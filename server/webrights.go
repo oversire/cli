@@ -16,7 +16,7 @@ var (
 		"POST /v1/group/renew", "POST /v1/group/leave", "POST /v1/group/rekey", "POST /v1/group/poke", "POST /v1/group/take-home",
 		"POST /v1/leases/{name}", "DELETE /v1/leases/{name}",
 		"POST /v1/state-owner", "POST /v1/presence", "PUT /v1/mirror/docs", "POST /v1/store/ops",
-		"POST /v1/member-calls/{id}/result", "POST /v1/app-calls/{id}/result", "POST /v1/hooks/{harness}",
+		"POST /v1/hooks/{harness}",
 	}
 	// The writes of a browser that can only read and answer.
 	webAnswers = []string{

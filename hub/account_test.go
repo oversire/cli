@@ -153,7 +153,7 @@ func newRig(t *testing.T) *rig {
 // run runs an action as a command of a person on this machine.
 func (r *rig) run(id, args string) wire.AppCallResult {
 	r.t.Helper()
-	res, _, err := r.acts.Take(context.Background(), wire.AppCall{ID: "1", Action: id, Args: json.RawMessage(args)})
+	res, err := r.acts.Do(context.Background(), wire.MemberCall{Action: id, Args: json.RawMessage(args), From: wire.MemberCaller{Machine: "mbp"}, CLI: &wire.MemberCLI{}})
 	return r.answered(res, err)
 }
 
@@ -320,7 +320,7 @@ func TestAccount(t *testing.T) {
 		{name: "answer of a runner", setup: func(r *rig) { r.login(codeClient) },
 			act: func(r *rig) wire.AppCallResult {
 				click := func(args string) wire.AppCallResult {
-					res, _, err := r.acts.TakeMember(context.Background(), wire.MemberCall{ID: "1", Action: "cloud.answer", From: wire.MemberCaller{Machine: "mba"}, Args: json.RawMessage(args)})
+					res, err := r.acts.Do(context.Background(), wire.MemberCall{Action: "cloud.answer", From: wire.MemberCaller{Machine: "mba"}, Args: json.RawMessage(args)})
 					return r.answered(res, err)
 				}
 				click(`{"session":"s1","permission":"p1","allow":false}`)
@@ -364,15 +364,15 @@ func TestAccountAccess(t *testing.T) {
 	r := newRig(t)
 	click := wire.MemberCaller{Machine: "mba"}
 	for id, args := range map[string]string{"cloud.login": `{"url":"x","credential":"y"}`, "cloud.logout": `{}`, "cloud.setEnabled": `{"on":true}`, "cloud.runnerCode": `{}`} {
-		agent, _, err := r.acts.Take(context.Background(), wire.AppCall{Action: id, Agent: "claude s", Args: json.RawMessage(args)})
+		agent, err := r.acts.Do(context.Background(), wire.MemberCall{Action: id, From: wire.MemberCaller{Machine: "mbp"}, CLI: &wire.MemberCLI{Agent: "claude s"}, Args: json.RawMessage(args)})
 		if got := r.answered(agent, err).Summary; got != "An agent cannot run "+id+". Ask the user to run it." {
 			t.Error(got)
 		}
-		app, _, err := r.acts.TakeMember(context.Background(), wire.MemberCall{Action: id, From: click, Args: json.RawMessage(args)})
+		app, err := r.acts.Do(context.Background(), wire.MemberCall{Action: id, From: click, Args: json.RawMessage(args)})
 		if got := r.answered(app, err).Summary; got != "This Mac is a client. Run it on the home Mac mbp." {
 			t.Error(got)
 		}
-		cli, _, err := r.acts.Take(context.Background(), wire.AppCall{Action: id, Client: &click, Args: json.RawMessage(args)})
+		cli, err := r.acts.Do(context.Background(), wire.MemberCall{Action: id, From: click, CLI: &wire.MemberCLI{}, Args: json.RawMessage(args)})
 		if got := r.answered(cli, err).Summary; got != id+" runs only from a CLI on mbp." {
 			t.Error(got)
 		}

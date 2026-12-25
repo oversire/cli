@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/membercall"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
@@ -91,13 +90,15 @@ func TestStatusFreshOnce(t *testing.T) {
 	a.getJSON("/v1/ci/status?repo=o/r&ref=main&fresh=1", 200, &roll)
 }
 
-func TestStatusFreshAppClosedFreesTheWindow(t *testing.T) {
+func TestStatusFreshFailureFreesTheWindow(t *testing.T) {
 	a := seeded(t)
-	a.calls.reply = func(wire.MemberCall) (wire.AppCallResult, error) { return wire.AppCallResult{}, membercall.ErrNoSource }
-	if e := a.errText("/v1/ci/status?repo=o/r&ref=main&fresh=1", 503); e != "The OverSire app on mba is not open." {
+	a.calls.reply = func(wire.MemberCall) (wire.AppCallResult, error) {
+		return wire.AppCallResult{Status: wire.AppCallFailed, Summary: "GitHub said no."}, nil
+	}
+	if e := a.errText("/v1/ci/status?repo=o/r&ref=main&fresh=1", 502); e != "GitHub said no." {
 		t.Fatal(e)
 	}
-	a.errText("/v1/ci/status?repo=o/r&ref=main&fresh=1", 503)
+	a.errText("/v1/ci/status?repo=o/r&ref=main&fresh=1", 502)
 }
 
 func TestRunsLimit(t *testing.T) {
@@ -174,14 +175,6 @@ func jobsBody(run string, attempt int, jobs ...wire.CIJob) wire.CIJobsDoc {
 		Jobs: jobs, Failures: []wire.CIFailureView{}, FetchedAt: t0}
 }
 
-func TestRunMissAppClosed(t *testing.T) {
-	a := seeded(t)
-	a.calls.reply = func(wire.MemberCall) (wire.AppCallResult, error) { return wire.AppCallResult{}, membercall.ErrNoSource }
-	if e := a.errText("/v1/ci/runs/9001?repo=o/r", 503); e != "The OverSire app on mba is not open." {
-		t.Fatal(e)
-	}
-}
-
 func TestAppResultErrors(t *testing.T) {
 	a := seeded(t)
 	for _, c := range []struct {
@@ -192,7 +185,6 @@ func TestAppResultErrors(t *testing.T) {
 	}{
 		{wire.AppCallResult{Status: wire.AppCallFailed, Summary: "GitHub said no."}, nil, 502, "GitHub said no."},
 		{wire.AppCallResult{Status: wire.AppCallNotAllowed, Summary: "Not tracked."}, nil, 422, "Not tracked."},
-		{wire.AppCallResult{}, membercall.ErrBusy, 429, "mba is busy. Try again."},
 		{wire.AppCallResult{Status: wire.AppCallOK, Data: []byte(`[1]`)}, nil, 502, "The OverSire app sent no jobs for run 9001."},
 	} {
 		c := c

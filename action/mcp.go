@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/appcall"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -85,7 +84,7 @@ func (m *mcp) serve(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, http.StatusForbidden, "browser fetch not allowed")
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, appcall.MaxCallBody))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxCallBody))
 	if err != nil {
 		server.WriteError(w, http.StatusRequestEntityTooLarge, "The call is too large.")
 		return
@@ -238,8 +237,8 @@ func (m *mcp) call(r *http.Request, params json.RawMessage) (any, *rpcError) {
 	return m.run(r, specs[i], in.Arguments.Input), nil
 }
 
-// run sends the call to the table as an app call of a CLI, so it gets the rules of a command. A caller by MCP is
-// always an agent: the daemon cannot see who approved a call in the client.
+// run sends the call to the table as a command does, so it gets the rules of a command. A caller by MCP is always an
+// agent: the daemon cannot see who approved a call in the client.
 func (m *mcp) run(r *http.Request, s Spec, input json.RawMessage) mcpResult {
 	if len(input) == 0 || string(input) == "null" {
 		input = json.RawMessage("{}")
@@ -251,20 +250,14 @@ func (m *mcp) run(r *http.Request, s Spec, input json.RawMessage) mcpResult {
 		}
 	}
 	session, _, _ := strings.Cut(r.Header.Get(mcpSession), ".")
-	c := wire.AppCall{ID: "m-" + wire.RandomHex(8), Action: s.ID, Args: input,
-		Agent: cmp.Or(server.WhoCalls(r, "").Name, clientName(session), "mcp")}
-	if from, _ := server.CallerFrom(r.Context()); from.IsCLI() || server.ForwardedVia(r) != "" {
-		c.Client = &wire.MemberCaller{Machine: from.Machine, Name: from.Name, Device: from.DeviceID}
-	}
-	res, handled, err := m.book.Take(r.Context(), c)
+	who := server.WhoCalls(r, m.book.o.Machine)
+	in := wire.ActionRequest{Args: input, Agent: cmp.Or(server.WhoCalls(r, "").Name, clientName(session), "mcp")}
+	res, err := m.book.command(r.Context(), s, who, mayHop(r), in)
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
-		a := appcall.Action{Name: s.ID, Args: input, Read: s.Kind == Read}
-		return toolResult(a.TimeoutMessage("The daemon"), true)
+		return toolResult(s.timeoutText("The daemon", input), true)
 	case err != nil:
 		return toolResult(err.Error(), true)
-	case !handled:
-		return toolResult("OverSire waits for the state of its app. Run oversire status.", true)
 	}
 	text := res.Summary
 	if len(res.Data) > 0 && string(res.Data) != "null" {

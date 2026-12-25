@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/appcall"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
@@ -164,7 +163,7 @@ func (o *Ops) once(ctx context.Context, key string, window time.Duration, wait b
 	o.mu.Unlock()
 
 	// The write goes on when the caller leaves, so its row and its key stay correct.
-	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), appcall.Wait)
+	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), action.Wait)
 	defer cancel()
 	res, err := write(work)
 

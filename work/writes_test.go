@@ -91,8 +91,7 @@ func (r *rig) written() []string {
 
 // run is call for an agent, or for a person at a CLI.
 func (r *rig) run(ctx context.Context, id, args, agent string) (wire.AppCallResult, error) {
-	res, _, err := r.book.Take(ctx, wire.AppCall{ID: "c1", Action: id, Args: json.RawMessage(args), Agent: agent})
-	return res, err
+	return r.book.Do(ctx, wire.MemberCall{Action: id, Args: json.RawMessage(args), From: wire.MemberCaller{Machine: "mbp"}, CLI: &wire.MemberCLI{Agent: agent}})
 }
 
 // flaky is a tracker whose writes of one item fail.

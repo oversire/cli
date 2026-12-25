@@ -272,7 +272,7 @@ func TestWorktreeList(t *testing.T) {
 			tc.mini(r.mini)
 			book := action.NewBook(action.Options{Machine: "mbp"})
 			book.Add(r.cleaner.Actions()...)
-			res, _, err := book.Take(t.Context(), wire.AppCall{ID: "c-1", Action: "worktree.list", Args: json.RawMessage(`{}`)})
+			res, err := book.Do(t.Context(), wire.MemberCall{Action: "worktree.list", Args: json.RawMessage(`{}`), From: wire.MemberCaller{Machine: "mbp"}, CLI: &wire.MemberCLI{}})
 			r.must(err)
 			var got wire.GroupWorktrees
 			r.must(json.Unmarshal(res.Data, &got))
@@ -294,7 +294,7 @@ func TestRemove(t *testing.T) {
 	book.Add(r.cleaner.Actions()...)
 	call := func(id, args, agent string) wire.AppCallResult {
 		t.Helper()
-		res, _, err := book.Take(t.Context(), wire.AppCall{ID: "c-" + wire.RandomHex(4), Action: id, Args: json.RawMessage(args), Agent: agent})
+		res, err := book.Do(t.Context(), wire.MemberCall{Action: id, Args: json.RawMessage(args), From: wire.MemberCaller{Machine: "mbp"}, CLI: &wire.MemberCLI{Agent: agent}})
 		r.must(err)
 		return res
 	}
@@ -319,7 +319,7 @@ func TestRemove(t *testing.T) {
 	r.mbp.hold = make(chan struct{})
 	first := make(chan wire.AppCallResult)
 	go func() {
-		res, _, _ := book.Take(context.Background(), wire.AppCall{ID: "c-1", Action: "worktree.remove", Args: json.RawMessage(`{"key":"FAKE-1"}`)})
+		res, _ := book.Do(context.Background(), wire.MemberCall{Action: "worktree.remove", Args: json.RawMessage(`{"key":"FAKE-1"}`), From: wire.MemberCaller{Machine: "mbp"}, CLI: &wire.MemberCLI{}})
 		first <- res
 	}()
 	<-r.mbp.hold

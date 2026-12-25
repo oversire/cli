@@ -241,8 +241,7 @@ func (p *pulls) written() []string {
 }
 
 func (p *pulls) run(ctx context.Context, id, args, agent string) (wire.AppCallResult, error) {
-	res, _, err := p.book.Take(ctx, wire.AppCall{ID: "c1", Action: id, Args: json.RawMessage(args), Agent: agent})
-	return res, err
+	return p.book.Do(ctx, wire.MemberCall{Action: id, Args: json.RawMessage(args), From: wire.MemberCaller{Machine: "mbp"}, CLI: &wire.MemberCLI{Agent: agent}})
 }
 
 const (

@@ -404,12 +404,6 @@ func TestRoutesLoopbackOnly(t *testing.T) {
 	if code, body := do("GET", "/v1/app", ""); code != 200 || !strings.Contains(body, `"canOpen":true`) {
 		t.Fatal(code, body)
 	}
-	if code, body := do("PUT", "/v1/app/settings", `{"autoOpen":false,"via":"cli"}`); code != 200 || !strings.Contains(body, `"autoOpen":false`) {
-		t.Fatal(code, body)
-	}
-	if code, _ := do("PUT", "/v1/app/settings", `{"autoOpen":false,"x":1}`); code != 400 {
-		t.Fatal(code)
-	}
 	if code, body := do("POST", "/v1/app/open", ""); code != 200 || !strings.Contains(body, `"connected":true`) {
 		t.Fatal(code, body)
 	}

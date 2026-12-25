@@ -312,28 +312,14 @@ func (o *Opener) SetAutoOpen(v wire.AppOpenSettings) (wire.AppOpenState, error) 
 	return o.State(), nil
 }
 
-// Routes gives GET /v1/app, PUT /v1/app/settings and POST /v1/app/open. All are loopback only.
+// Routes gives GET /v1/app and POST /v1/app/open. All are loopback only.
 func (o *Opener) Routes() []server.Route {
 	return []server.Route{
 		{Pattern: "GET /v1/app", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, _ *http.Request) {
 			server.WriteJSON(w, http.StatusOK, o.State())
 		}},
-		{Pattern: "PUT /v1/app/settings", Access: server.LoopbackOnly, Handle: o.serveSettings},
 		{Pattern: "POST /v1/app/open", Access: server.LoopbackOnly, Handle: o.serveOpen},
 	}
-}
-
-func (o *Opener) serveSettings(w http.ResponseWriter, r *http.Request) {
-	var v wire.AppOpenSettings
-	if !server.Decode(w, r, maxSettingsBody, "", &v) {
-		return
-	}
-	s, err := o.SetAutoOpen(v)
-	if err != nil {
-		server.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	server.WriteJSON(w, http.StatusOK, s)
 }
 
 func (o *Opener) serveOpen(w http.ResponseWriter, r *http.Request) {

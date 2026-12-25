@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -87,6 +88,8 @@ func appDaemon(t *testing.T, c *cli, extra ...server.Route) *fakeApp {
 	relay := appcall.New(srv.Deliver, func() bool { return srv.HasClient(true) }, 2*time.Second)
 	relay.Log = c.log
 	appRelay = relay
+	// The book answers an app call of an older CLI. This fake daemon answers it with the fake app.
+	extra = slices.DeleteFunc(extra, func(r server.Route) bool { return r.Pattern == "POST /v1/app-calls" })
 	srv.Handle(append(relay.Routes(), extra...)...)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})

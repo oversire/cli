@@ -202,17 +202,13 @@ func (r *rig) track(repo string) {
 // call runs the action as a CLI does, or as a click in the app.
 func (r *rig) call(id, args string, app bool) (wire.AppCallResult, any) {
 	r.t.Helper()
-	var res wire.AppCallResult
-	var handled bool
-	var err error
-	raw := json.RawMessage(args)
-	if app {
-		res, handled, err = r.book.TakeMember(r.t.Context(), wire.MemberCall{ID: "c1", Action: id, Args: raw, From: wire.MemberCaller{Machine: "mba"}})
-	} else {
-		res, handled, err = r.book.Take(r.t.Context(), wire.AppCall{ID: "c1", Action: id, Args: raw})
+	c := wire.MemberCall{Action: id, Args: json.RawMessage(args), From: wire.MemberCaller{Machine: "mba"}}
+	if !app {
+		c.From.Machine, c.CLI = "mbp", &wire.MemberCLI{}
 	}
-	if err != nil || !handled {
-		r.t.Fatalf("%s: handled %v: %v", id, handled, err)
+	res, err := r.book.Do(r.t.Context(), c)
+	if err != nil {
+		r.t.Fatalf("%s: %v", id, err)
 	}
 	var data any
 	if res.Data != nil {

@@ -8,12 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
+	"strings"
 
-	"github.com/oversire/cli/appcall"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -60,7 +62,7 @@ type Spec struct {
 type Door string
 
 const (
-	DoorCLI Door = "cli" // the route, app calls and MCP
+	DoorCLI Door = "cli" // the route and MCP
 	DoorApp Door = "app" // the clicks of a client app
 )
 
@@ -131,11 +133,13 @@ type Owner interface {
 	AppHolds() bool
 	// Wait ends when the daemon owns or an app holds the lease.
 	Wait(ctx context.Context) error
+	// Hint tells why the daemon does not own, and what to do.
+	Hint() string
 }
 
 type Options struct {
-	Keeper Owner              // nil: the daemon always owns
-	Home   appcall.HomeCaller // nil: this machine is home
+	Keeper Owner    // nil: the daemon always owns
+	Home   *Forward // nil: this machine is home
 	// AppHere tells if the app of this Mac is connected.
 	AppHere func() bool
 	// NoHome is why this machine runs no action as home (Windows). Empty: it can.
@@ -222,20 +226,10 @@ func (b *Book) Invoke(ctx context.Context, who server.Who, id string, args map[s
 	return json.Unmarshal(raw, out)
 }
 
-// Take answers an app call (appcall.LocalCaller).
-func (b *Book) Take(ctx context.Context, c wire.AppCall) (wire.AppCallResult, bool, error) {
-	call := Call{Who: server.Who{Type: wire.ActorHuman, Via: "cli", Machine: b.o.Machine}, Door: DoorCLI, Args: c.Args}
-	if c.Client != nil {
-		call.Who.Via, call.Who.Machine = "cli@"+c.Client.Machine, c.Client.Machine
-	}
-	if c.Agent != "" {
-		call.Who.Type, call.Who.Name = wire.ActorAgent, c.Agent
-	}
-	return b.take(ctx, c, call, c.Client != nil)
-}
-
-// TakeMember answers a member call (membercall.Relay.Local).
-func (b *Book) TakeMember(ctx context.Context, c wire.MemberCall) (wire.AppCallResult, bool, error) {
+// Do runs the click of a client app, or a command that comes as a member call. It runs only on home. An error is
+// ErrNotHome or the end of the context: each other refusal is a result.
+func (b *Book) Do(ctx context.Context, c wire.MemberCall) (wire.AppCallResult, error) {
+	c.ID = cmp.Or(c.ID, "m-"+wire.RandomHex(8))
 	call := Call{Who: server.Who{Type: wire.ActorHuman, Via: "app@" + c.From.Machine, Machine: c.From.Machine}, Door: DoorApp, Args: c.Args}
 	if c.CLI != nil {
 		call.Door = DoorCLI
@@ -247,71 +241,110 @@ func (b *Book) TakeMember(ctx context.Context, c wire.MemberCall) (wire.AppCallR
 			call.Who.Type, call.Who.Name = wire.ActorAgent, c.CLI.Agent
 		}
 	}
-	return b.take(ctx, wire.AppCall{ID: c.ID, Action: c.Action, Args: c.Args}, call, true)
-}
-
-// take runs a call that came for an app. handled false: the call goes to the app. A call with a client does not go
-// on to home.
-func (b *Book) take(ctx context.Context, c wire.AppCall, call Call, client bool) (wire.AppCallResult, bool, error) {
-	home := b.awayFrom()
-	// No app can run a call here, so the call does not go to one.
-	if home == "" && b.o.NoHome != "" {
-		return result(c.ID, Answer{}, NotAllowed("%s", b.o.NoHome)), true, nil
+	away := b.away()
+	if away == "" && b.o.NoHome != "" {
+		return result(c.ID, Answer{}, NotAllowed("%s", b.o.NoHome)), nil
 	}
 	s, ok := b.specs[c.Action]
-	if !ok {
-		return wire.AppCallResult{}, false, nil
+	switch {
+	case !ok:
+		return result(c.ID, Answer{}, NotAllowed("Update OverSire on this Mac.")), nil
+	case away != "" && s.HostOnly && call.Door == DoorCLI:
+		return result(c.ID, Answer{}, hostOnly(s, away)), nil
+	case away != "":
+		return wire.AppCallResult{}, ErrNotHome
 	}
-	if home != "" {
-		// The args can hold a secret, so they do not leave this machine.
-		if s.HostOnly && call.Door == DoorCLI {
-			return result(c.ID, Answer{}, hostOnly(s, home)), true, nil
+	if err := b.owned(ctx); err != nil {
+		if _, ok := errors.AsType[*CallError](err); ok {
+			return result(c.ID, Answer{}, err), nil
 		}
-		if client {
-			return wire.AppCallResult{}, true, ErrNotHome
-		}
-		res, err := b.o.Home.Do(ctx, c)
-		return res, true, err
+		return wire.AppCallResult{}, err
 	}
-	if k := b.o.Keeper; k != nil && !k.Owns() {
-		if k.AppHolds() || !b.o.AppHere() {
-			return wire.AppCallResult{}, false, nil
-		}
-		// A new app is connected and did not give its state yet.
-		wait, cancel := context.WithTimeout(ctx, appcall.Wait)
-		defer cancel()
-		if err := k.Wait(wait); errors.Is(err, context.DeadlineExceeded) {
-			return result(c.ID, Answer{}, fmt.Errorf("OverSire on %s did not give its state to the daemon yet. Try again in a minute.", b.o.Machine)), true, nil
-		} else if err != nil {
-			return wire.AppCallResult{}, true, err
-		}
-		if !k.Owns() {
-			return wire.AppCallResult{}, false, nil
-		}
-	}
-	res, err := b.answer(ctx, c.ID, s, call)
-	return res, true, err
+	return b.answer(ctx, c.ID, s, call)
 }
 
-// awayFrom gives the home machine when it is not this machine, else "".
-func (b *Book) awayFrom() string {
+// Command runs an action for this daemon, as a command of this machine does.
+func (b *Book) Command(ctx context.Context, id string, in wire.ActionRequest) (wire.AppCallResult, error) {
+	s, ok := b.specs[id]
+	if !ok {
+		return wire.AppCallResult{}, ErrUnknown
+	}
+	return b.command(ctx, s, server.Who{Type: wire.ActorHuman, Via: "cli", Machine: b.o.Machine}, true, in)
+}
+
+// command runs the call of a command: here on home, else on home by the forward. hop is false for a call that came
+// from another machine. An error is a CallError or the end of the context.
+func (b *Book) command(ctx context.Context, s Spec, who server.Who, hop bool, in wire.ActionRequest) (wire.AppCallResult, error) {
+	var none wire.AppCallResult
+	id := "a-" + wire.RandomHex(8)
+	away := b.away()
+	switch {
+	case away == "" && b.o.NoHome != "":
+		return result(id, Answer{}, NotAllowed("%s", b.o.NoHome)), nil
+	case away == "":
+	// The args can hold a secret, so they do not leave this machine.
+	case s.HostOnly:
+		return none, &CallError{http.StatusConflict, hostOnly(s, away).Error()}
+	case !hop:
+		return none, &CallError{http.StatusConflict, ErrNotHome.Error()}
+	default:
+		res, err := b.o.Home.Do(ctx, s.ID, in)
+		if errors.Is(err, errNoAnswer) {
+			err = &CallError{http.StatusGatewayTimeout, s.timeoutText(away+" (home)", in.Args)}
+		}
+		return res, err
+	}
+	if err := b.owned(ctx); err != nil {
+		return none, err
+	}
+	if in.Agent != "" {
+		who.Type, who.Name = wire.ActorAgent, in.Agent
+	}
+	return b.answer(ctx, id, s, Call{Who: who, Door: DoorCLI, Args: in.Args})
+}
+
+// away gives the home machine when it is not this machine, else "".
+func (b *Book) away() string {
 	if b.o.Home == nil {
 		return ""
 	}
-	if home, _ := b.o.Home.Home(); home != b.o.Machine {
-		return home
+	if _, name, isHome, _ := b.o.Home.Home(); !isHome {
+		return name
 	}
 	return ""
+}
+
+// owned gives nil when the daemon has the state of the automatic work. It runs no action without it.
+func (b *Book) owned(ctx context.Context) error {
+	k := b.o.Keeper
+	if k == nil || k.Owns() {
+		return nil
+	}
+	if !k.AppHolds() && b.o.AppHere() {
+		// A new app is connected and did not give its state yet.
+		wait, cancel := context.WithTimeout(ctx, Wait)
+		defer cancel()
+		if err := k.Wait(wait); errors.Is(err, context.DeadlineExceeded) {
+			return &CallError{http.StatusServiceUnavailable,
+				"OverSire on " + b.o.Machine + " did not give its state to the daemon yet. Try again in a minute."}
+		} else if err != nil {
+			return err
+		}
+		if k.Owns() {
+			return nil
+		}
+	}
+	return &CallError{http.StatusServiceUnavailable, k.Hint()}
 }
 
 func hostOnly(s Spec, home string) error {
 	return NotAllowed("%s runs only from a CLI on %s.", s.ID, home)
 }
 
-// answer checks the access and runs the method, at most appcall.Wait. The end of the context is an error of the
+// answer checks the access and runs the method, at most Wait. The end of the context is an error of the
 // call, not an answer. The log never holds the args.
 func (b *Book) answer(ctx context.Context, id string, s Spec, c Call) (wire.AppCallResult, error) {
-	ctx, cancel := context.WithTimeout(ctx, appcall.Wait)
+	ctx, cancel := context.WithTimeout(ctx, Wait)
 	defer cancel()
 	var a Answer
 	var err error
@@ -356,21 +389,30 @@ func (s Spec) info() wire.ActionInfo {
 		Args: append([]Arg{}, s.Args...), HumanOnly: s.HumanOnly, HomeOnly: s.HostOnly, AppOnly: s.AppOnly}
 }
 
-// Routes gives the route of one action, the list of the table and MCP.
+// Routes gives the route of one action, the list of the table, MCP, the clicks of a client app, and the answers to
+// an older oversire.
 func (b *Book) Routes() []server.Route {
 	return []server.Route{
 		{Pattern: "POST /v1/actions/{id}", Access: server.Member, Handle: server.LocalOrForwarded(b.serveRun)},
 		{Pattern: "GET /v1/actions/{id}", Access: server.Member, Handle: server.LocalOrForwarded(b.serveRun)},
 		{Pattern: "GET /v1/actions", Access: server.Member, Handle: b.serveList},
 		{Pattern: "POST /v1/mcp", Access: server.Member, Handle: server.LocalOrForwarded((&mcp{book: b}).serve)},
+		{Pattern: "POST /v1/member-calls", Access: server.Member, Handle: b.serveMember},
+		{Pattern: "POST /v1/app-calls", Access: server.Member, Handle: serveOld},
+		{Pattern: "PUT /v1/app/settings", Access: server.LoopbackOnly, Handle: serveOld},
 	}
 }
 
-// serveRun answers 404 for an unknown id and while the daemon does not own the actions. The CLI then sends an app call.
-// A GET has the args in the query, and runs only a read: a browser with no full access reads with it.
+// serveOld answers the routes that an older oversire calls. It shows the text and stops.
+func serveOld(w http.ResponseWriter, _ *http.Request) {
+	server.WriteError(w, http.StatusServiceUnavailable, "This oversire is older than the daemon. Run: oversire update")
+}
+
+// serveRun runs one action. A GET has the args in the query, and runs only a read: a browser with no full access
+// reads with it.
 func (b *Book) serveRun(w http.ResponseWriter, r *http.Request) {
 	s, ok := b.specs[r.PathValue("id")]
-	if !ok || b.o.Keeper != nil && !b.o.Keeper.Owns() {
+	if !ok {
 		server.WriteError(w, http.StatusNotFound, ErrUnknown.Error())
 		return
 	}
@@ -378,7 +420,7 @@ func (b *Book) serveRun(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch {
 	case r.Method == http.MethodPost:
-		err = server.ReadJSON(r, appcall.MaxCallBody, &in)
+		err = server.ReadJSON(r, MaxCallBody, &in)
 	case s.Kind != Read:
 		w.Header().Set("Allow", http.MethodPost)
 		server.WriteError(w, http.StatusMethodNotAllowed, "Only a read runs with GET.")
@@ -399,17 +441,119 @@ func (b *Book) serveRun(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, http.StatusBadRequest, "bad json")
 		return
 	}
-	c := Call{Who: server.WhoCalls(r, b.o.Machine), Door: DoorCLI, Args: in.Args}
-	if in.Agent != "" {
-		c.Who.Type, c.Who.Name = wire.ActorAgent, in.Agent
+	res, err := b.command(r.Context(), s, server.WhoCalls(r, b.o.Machine), mayHop(r), in)
+	var refused *CallError
+	switch {
+	case errors.As(err, &refused):
+		server.WriteError(w, refused.Status, refused.Text)
+	case errors.Is(err, context.DeadlineExceeded):
+		server.WriteError(w, http.StatusGatewayTimeout, s.timeoutText("The daemon", in.Args))
+	case err != nil:
+		server.WriteError(w, http.StatusServiceUnavailable, err.Error())
+	default:
+		server.WriteJSON(w, http.StatusOK, res)
 	}
-	res, err := b.answer(r.Context(), "a-"+wire.RandomHex(8), s, c)
-	if err != nil {
-		a := appcall.Action{Name: s.ID, Args: in.Args, Read: s.Kind == Read}
-		server.WriteError(w, http.StatusGatewayTimeout, a.TimeoutMessage("The daemon"))
+}
+
+// mayHop is false for the call of a paired CLI and of a member: it does not go on to home.
+func mayHop(r *http.Request) bool {
+	c, _ := server.CallerFrom(r.Context())
+	return !c.IsCLI() && server.ForwardedVia(r) == ""
+}
+
+// serveMember runs the click of a client app. Only home runs it, and only an app sends it.
+func (b *Book) serveMember(w http.ResponseWriter, r *http.Request) {
+	c, _ := server.CallerFrom(r.Context())
+	switch away := b.away(); {
+	case away != "":
+		server.WriteJSON(w, http.StatusConflict, map[string]string{"error": away + " is home", "home": away})
+		return
+	case c.Kind == string(wire.DeviceDaemon):
+		server.WriteError(w, http.StatusForbidden, "only an app sends member calls")
 		return
 	}
-	server.WriteJSON(w, http.StatusOK, res)
+	body, err := io.ReadAll(io.LimitReader(r.Body, MaxCallBody+1))
+	if len(body) > MaxCallBody {
+		server.WriteError(w, http.StatusRequestEntityTooLarge, "The call is too large.")
+		return
+	}
+	// A field "from" in the body is ignored: the credential tells who clicked.
+	var in wire.MemberCallRequest
+	if err == nil {
+		err = json.Unmarshal(body, &in)
+	}
+	var args map[string]json.RawMessage
+	switch {
+	case err != nil:
+		server.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	case in.Action == "":
+		server.WriteError(w, http.StatusBadRequest, "no action")
+		return
+	case len(in.Args) > 0 && (json.Unmarshal(in.Args, &args) != nil || args == nil):
+		server.WriteError(w, http.StatusBadRequest, "args must be a JSON object")
+		return
+	}
+	from := wire.MemberCaller{Machine: c.Machine, Name: c.Name, Device: c.DeviceID}
+	if c.Loopback {
+		from = wire.MemberCaller{Machine: b.o.Machine}
+	}
+	res, err := b.Do(r.Context(), wire.MemberCall{Action: in.Action, Args: in.Args, From: from})
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		server.WriteError(w, http.StatusGatewayTimeout, b.specs[in.Action].timeoutText(b.o.Machine, in.Args))
+	case err != nil:
+		server.WriteError(w, http.StatusServiceUnavailable, err.Error())
+	default:
+		server.WriteJSON(w, http.StatusOK, res)
+	}
+}
+
+var safeWord = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+var shellQuoter = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", `\$`, "`", "\\`")
+
+// timeoutText is the text of a call with no answer in time. who is the subject of the sentence. A change can be made
+// after the timeout, so the text tells the caller to check first.
+func (s Spec) timeoutText(who string, args json.RawMessage) string {
+	if s.Kind == Read {
+		return who + " did not answer in time. Try again."
+	}
+	return who + " did not answer in time. The change can be made already. " +
+		"Check it before you try again, for example with: " + s.checkHint(args) + "."
+}
+
+// checkHint is a command that shows if the change of the call is there.
+func (s Spec) checkHint(raw json.RawMessage) string {
+	var args struct {
+		Project string `json:"project"`
+		Title   string `json:"title"`
+		Key     string `json:"key"`
+	}
+	_ = json.Unmarshal(raw, &args)
+	project := ""
+	if safeWord.MatchString(args.Project) {
+		project = " --project " + args.Project
+	}
+	switch {
+	case s.ID == "item.create":
+		title := strings.Join(strings.Fields(args.Title), " ")
+		if title == "" {
+			return "oversire item list" + project
+		}
+		return "oversire item list" + project + ` --text "` + shellQuoter.Replace(title) + `"`
+	case s.ID == "vendor.run":
+		return "a read command of the vendor CLI, with oversire vendor run"
+	case s.ID == "vendor.install" || s.ID == "vendor.remove":
+		return "oversire vendor ls"
+	case s.ID == "vendorAccount.add" || s.ID == "vendorAccount.remove":
+		return "oversire vendor account ls"
+	case s.ID == "epic.create":
+		return "oversire epic list" + project
+	case safeWord.MatchString(args.Key):
+		return "oversire item show " + args.Key
+	}
+	return "oversire item list"
 }
 
 // serveList answers also while the daemon does not own: the table has no secret and no data of the user.

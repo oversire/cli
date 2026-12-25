@@ -14,7 +14,7 @@ import (
 )
 
 func init() {
-	coverRoutes("app auto-open", "GET /v1/app", "PUT /v1/app/settings")
+	coverRoutes("app auto-open", "GET /v1/app")
 	coverRoute("POST /v1/app/open", "app open")
 	coverAction("app.loginItem", "app login-item")
 	coverAction("app.setLoginItem", "app login-item")

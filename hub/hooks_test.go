@@ -243,7 +243,7 @@ func (r *hooksRig) follow(repos []string, workspaces ...string) {
 }
 
 func (r *hooksRig) call(id, args, agent string) wire.AppCallResult {
-	res, _, err := r.acts.Take(context.Background(), wire.AppCall{ID: "c", Action: id, Args: json.RawMessage(args), Agent: agent})
+	res, err := r.acts.Do(context.Background(), wire.MemberCall{Action: id, Args: json.RawMessage(args), From: wire.MemberCaller{Machine: "mbp"}, CLI: &wire.MemberCLI{Agent: agent}})
 	if err != nil {
 		r.t.Fatal(id, err)
 	}
