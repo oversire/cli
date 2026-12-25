@@ -91,6 +91,9 @@ h1:focus {
 .f.end {
   justify-content: flex-end;
 }
+.f.wrap {
+  flex-wrap: wrap;
+}
 /* Only for a screen reader. */
 .sr {
   position: absolute;
