@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/oversire/cli/internal/core/app"
@@ -39,6 +40,8 @@ var (
 	ErrOtherProject = errors.New("tracker: it is of another project")
 	ErrKeyTaken     = errors.New("tracker: the key is taken")
 	ErrTooLarge     = errors.New("tracker: the file is too large")
+	// ErrFrozen refuses a write while a new home copies the tickets. A person reads the text as it is.
+	ErrFrozen = errors.New("The home moves now. Try again in a minute.") //nolint:staticcheck // a person reads the text
 )
 
 // StaleError refuses a write of a title or a body that names an old revision.
@@ -69,9 +72,25 @@ type querier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
+// gate is the database of the store. A freeze stops each write of the store.
+type gate struct {
+	*store.DB
+	now   func() time.Time
+	until atomic.Int64 // Unix milliseconds
+}
+
+func (g *gate) Tx(ctx context.Context, fn func(tx *store.Tx) error) error {
+	return g.DB.Tx(ctx, func(tx *store.Tx) error {
+		if g.now().UnixMilli() < g.until.Load() {
+			return ErrFrozen
+		}
+		return fn(tx)
+	})
+}
+
 // Store holds the tickets in the main database, and the bytes of the files in dir.
 type Store struct {
-	db  *store.DB
+	db  *gate
 	log *event.Log
 	dir string
 	now func() time.Time
@@ -84,7 +103,7 @@ type Store struct {
 
 // New makes the store. dir is the folder of the files. The tables come with Module.
 func New(db *store.DB, log *event.Log, dir string, now func() time.Time) *Store {
-	s := &Store{db: db, log: log, dir: dir, now: now, subs: map[chan Change]struct{}{}}
+	s := &Store{db: &gate{DB: db, now: now}, log: log, dir: dir, now: now, subs: map[chan Change]struct{}{}}
 	s.reads = func(ctx context.Context) querier { return db.Read(ctx) }
 	return s
 }

@@ -6,14 +6,21 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/tracker"
+	"github.com/oversire/cli/provider/oversire"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -32,6 +39,13 @@ func (f *fakeTaker) TakeHome(_ context.Context, base, token string) (int, bool, 
 	f.base, f.token = base, token
 	return f.records, f.offline, f.err
 }
+
+// ticketsTaker is a required taker of a machine that has tickets.
+type ticketsTaker struct{ fakeTaker }
+
+func (*ticketsTaker) Feature(context.Context) (string, error) { return wire.FeatureTickets, nil }
+
+func (*ticketsTaker) Release() {}
 
 // postHome posts machine to /v1/group/home on n, as the CLI does. It gives the status and the body.
 func postHome(t *testing.T, n *node, machine string) (int, []byte) {
@@ -169,14 +183,19 @@ func TestMoveHomeStopsAtAnOldDaemon(t *testing.T) {
 	for name, c := range map[string]struct {
 		features []string
 		takes    bool // the daemon has the route
+		tickets  bool // the old home has tickets
 	}{
 		"no take-home route": {features: []string{wire.FeatureActions}},
 		"no feature actions": {takes: true},
+		"no feature tickets": {features: []string{wire.FeatureActions}, takes: true, tickets: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			clock := newClock()
 			a, b := newNode(t, "a", clock), newNode(t, "b", clock)
 			join(t, a, b)
+			if c.tickets {
+				a.syncer.WithRequiredTaker(&ticketsTaker{})
+			}
 			id, home := b.store.Info()
 			addr := b.net.Listener.Addr().String()
 			b.net.Close()
@@ -451,5 +470,155 @@ func TestRecoverHomeMovesHome(t *testing.T) {
 		pl != (homeRecoveredPayload{From: "a", To: "b", SilentSeconds: 1200}) || d.Summary != "b is the home; a was offline for 20 min" ||
 		d.ActorType != wire.ActorHuman || d.Via != "cli" {
 		t.Fatalf("%+v %s", d, d.Payload)
+	}
+}
+
+// ticketHome gives n the built-in ticket store as its required taker, with the routes of an old home. files gives the
+// status of the file route, when it must fail.
+func ticketHome(t *testing.T, n *node, files *atomic.Int32) *tracker.Store {
+	t.Helper()
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "core.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	log, err := event.New(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := tracker.New(db, log, t.TempDir(), time.Now)
+	if err := db.Migrate(t.Context(), "tracker", s.Module().Schema); err != nil {
+		t.Fatal(err)
+	}
+	home := oversire.NewHome(s)
+	n.syncer.WithRequiredTaker(home)
+	for pattern, handle := range home.Routes() {
+		n.netMux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+			switch _, ok := n.store.Verify(token); {
+			case !ok:
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+			case r.PathValue("sha") != "" && files.Load() != 0:
+				http.Error(w, "no", int(files.Load()))
+			default:
+				handle(w, r)
+			}
+		})
+	}
+	return s
+}
+
+// writeTicket makes a project, an item with a comment and a file.
+func writeTicket(t *testing.T, s *tracker.Store) error {
+	t.Helper()
+	sha, _, err := s.PutBytes(t.Context(), strings.NewReader("a screenshot"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	projects, err := s.Apply(t.Context(), tracker.Batch{Ops: []tracker.Op{
+		tracker.CreateProject{ProjectDraft: tracker.ProjectDraft{Key: "ABC", Name: "ABC"}},
+	}})
+	if err != nil {
+		return err
+	}
+	_, err = s.Apply(t.Context(), tracker.Batch{Ops: []tracker.Op{
+		tracker.CreateItem{Project: projects[0].ID, As: "i", ItemDraft: tracker.ItemDraft{Title: "one"}},
+		tracker.AddComment{Item: "@i", Body: "note"},
+		tracker.AddFile{Item: "@i", Name: "a.png", SHA256: sha},
+	}})
+	return err
+}
+
+func exported(t *testing.T, s *tracker.Store) tracker.Counts {
+	t.Helper()
+	counts, err := s.Export(t.Context(), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return counts
+}
+
+func TestMoveHomeWithTickets(t *testing.T) {
+	for _, cloud := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cloud %t", cloud), func(t *testing.T) {
+			clock := newClock()
+			a, b := newNode(t, "a", clock), newNode(t, "b", clock)
+			join(t, a, b)
+			if cloud {
+				for _, n := range []*node{a, b} {
+					g := n.group(t)
+					g.Cloud, g.Version = &wire.GroupCloud{Hub: "hub.example", Account: "acct"}, g.Version+1
+					if _, err := n.store.Merge("a", g); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			var broken atomic.Int32
+			old := ticketHome(t, a, &broken)
+			taken := ticketHome(t, b, new(atomic.Int32))
+			if err := writeTicket(t, old); err != nil {
+				t.Fatal(err)
+			}
+			other := &fakeTaker{}
+			b.syncer.WithHomeTaker(other)
+
+			// A copy that fails stops the move, and the old home writes again.
+			broken.Store(http.StatusInternalServerError)
+			if code, body := postHome(t, a, "b"); code != http.StatusBadGateway || a.group(t).Home != "a" {
+				t.Fatalf("%d %s", code, body)
+			}
+			if _, err := old.EnsureUser(t.Context(), "flarco"); err != nil {
+				t.Fatalf("the old home after a failed move: %v", err)
+			}
+
+			broken.Store(0)
+			code, body := postHome(t, a, "b")
+			var out homeMove
+			if code != http.StatusOK || json.Unmarshal(body, &out) != nil || out.Records == 0 || a.group(t).Home != "b" {
+				t.Fatalf("%d %s", code, body)
+			}
+			want, got := exported(t, old), exported(t, taken)
+			if !maps.Equal(got, want) || got["items"] != 1 || got["comments"] != 1 || got["files"] != 1 {
+				t.Errorf("counts %v, want %v", got, want)
+			}
+			hashes, err := taken.Hashes(t.Context())
+			if err != nil || len(hashes) != 1 {
+				t.Fatalf("%q %v", hashes, err)
+			}
+			if data, err := os.ReadFile(taken.Path(hashes[0])); err != nil || string(data) != "a screenshot" {
+				t.Errorf("file %q %v", data, err)
+			}
+			_, err = old.EnsureUser(t.Context(), "flarco")
+			if !errors.Is(err, tracker.ErrFrozen) || err.Error() != "The home moves now. Try again in a minute." {
+				t.Errorf("a write of the old home: %v", err)
+			}
+			// With a cloud, only the tickets move.
+			if wantCalls := map[bool]int{false: 1, true: 0}[cloud]; other.calls != wantCalls {
+				t.Errorf("%d calls of the other taker, want %d", other.calls, wantCalls)
+			}
+		})
+	}
+}
+
+func TestMoveHomeOldHomeSilent(t *testing.T) {
+	clock := newClock()
+	a, b := newNode(t, "a", clock), newNode(t, "b", clock)
+	join(t, a, b)
+	ticketHome(t, b, new(atomic.Int32))
+	other := &fakeTaker{offline: true}
+	b.syncer.WithHomeTaker(other)
+	a.net.Close()
+	b.store.Seen("a")
+	clock.Add(20 * time.Minute)
+
+	code, body := postRecover(t, b, "a", false)
+	var e homeRefusal
+	want := "a does not answer, and its tickets are only there. Wait for it, or use --force if a is lost and restore a backup."
+	if code != http.StatusConflict || json.Unmarshal(body, &e) != nil || e.Error != want || b.group(t).Home != "a" || other.calls != 0 {
+		t.Fatalf("%d %s, home %s", code, body, b.group(t).Home)
+	}
+	code, body = postRecover(t, b, "a", true)
+	if code != http.StatusOK || b.group(t).Home != "b" || other.calls != 1 {
+		t.Fatalf("%d %s, home %s", code, body, b.group(t).Home)
 	}
 }

@@ -288,7 +288,7 @@ func (c *cli) groupPeers(ctx context.Context, d daemonClient, args []string) err
 
 // homeTimeout is the HTTP limit of the routes that move the home: the daemon copies the stores before it answers,
 // longer than the usual limit of 30 s.
-const homeTimeout = 150 * time.Second
+const homeTimeout = 11 * time.Minute
 
 // slow gives a copy of d with the HTTP limit homeTimeout.
 func (d daemonClient) slow() daemonClient {
