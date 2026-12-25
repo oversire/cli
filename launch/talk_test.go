@@ -155,7 +155,8 @@ func TestTalk(t *testing.T) {
 					s.Cwd, s.Reason = "/code/fake/.wt/fake-4", wire.ReasonQuestion
 				})}
 			},
-			summary: "2 sessions.", data: `"machine":"mini","key":"FAKE-4","local":false,"agent":"claude","state":"needsInput"`},
+			summary: "2 sessions.", data: `"machine":"mini","id":"b","key":"FAKE-4","title":"Paint it","local":false,"agent":"claude","runtime":"oversire",` +
+				`"state":"needsInput","since":"0001-01-01T00:00:00Z","workspace":"w1"}],"offline":[{"machine":"gone"}]`},
 
 		{name: "the sessions of a machine", setup: there(session("b", "work:FAKE-1")), id: "machine.sessions", args: `{"machine":"Mini"}`,
 			summary: "1 session.", data: `"machine":"mini"`},

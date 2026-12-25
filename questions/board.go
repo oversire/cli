@@ -122,24 +122,6 @@ func (b *Board) find(ctx context.Context, id string) (*found, error) {
 	return nil, nil
 }
 
-type boardItem struct {
-	ID          string            `json:"id"`
-	Text        string            `json:"text"`
-	Kind        wire.QuestionKind `json:"kind"`
-	Options     []string          `json:"options"`
-	AllowsOther bool              `json:"allowsOther"`
-}
-
-type boardRow struct {
-	ID         string           `json:"id"`
-	Key        *string          `json:"key"`
-	State      string           `json:"state"`
-	Via        wire.QuestionVia `json:"via"`
-	Answerable bool             `json:"answerable"`
-	AskedAt    string           `json:"askedAt"`
-	Items      []boardItem      `json:"items"`
-}
-
 func (b *Board) list(ctx context.Context, c action.Call) (action.Answer, error) {
 	var in struct{ All bool }
 	if err := c.Decode(&in); err != nil {
@@ -163,13 +145,14 @@ func (b *Board) Of(ctx context.Context, key string) (out []work.QuestionFact) {
 		for n, i := range row.Items {
 			texts[n] = i.Text
 		}
-		out = append(out, work.QuestionFact{ID: row.ID, Text: strings.Join(texts, " / "), Items: len(row.Items), Via: row.Via, AskedAt: row.AskedAt})
+		out = append(out, work.QuestionFact{ID: row.ID, Text: strings.Join(texts, " / "), Items: len(row.Items), Via: row.Via,
+			AskedAt: row.AskedAt.Format(time.RFC3339)})
 	}
 	return out
 }
 
 // rows gives the questions that are not hidden, oldest first. all adds the closed ones.
-func (b *Board) rows(ctx context.Context, all bool) []boardRow {
+func (b *Board) rows(ctx context.Context, all bool) []wire.QuestionRow {
 	list, _ := b.read(ctx, b.machines())
 	list = slices.DeleteFunc(list, func(f found) bool { return f.q.Dismissed || !all && f.q.State != wire.QuestionOpen })
 	slices.SortFunc(list, func(x, y found) int { return byAge(x.q.DaemonQuestion, y.q.DaemonQuestion) })
@@ -179,11 +162,12 @@ func (b *Board) rows(ctx context.Context, all bool) []boardRow {
 			keys[s.Machine+"\n"+s.ID] = b.keyOf(s)
 		}
 	}
-	rows := []boardRow{}
+	rows := []wire.QuestionRow{}
 	for _, f := range list {
 		q := f.q
-		row := boardRow{ID: f.id(), State: q.State, Via: q.Via, Answerable: q.Answerable,
-			AskedAt: q.AskedAt.UTC().Format(time.RFC3339), Items: []boardItem{}}
+		row := wire.QuestionRow{ID: f.id(), Machine: f.machine, Session: q.Session, Harness: q.Harness, State: q.State, Via: q.Via,
+			Answerable: q.Answerable, AskedAt: q.AskedAt.UTC().Truncate(time.Second), ExpiresAt: q.ExpiresAt, KeepGoing: q.KeepGoing,
+			Items: []wire.QuestionRowItem{}}
 		if !q.Answerable {
 			row.Via = wire.ViaWaiting
 		}
@@ -191,11 +175,15 @@ func (b *Board) rows(ctx context.Context, all bool) []boardRow {
 			row.Key = &k
 		}
 		for _, it := range q.Items {
-			labels := []string{}
+			labels, details := []string{}, []string{}
 			for _, o := range it.Options {
-				labels = append(labels, o.Label)
+				labels, details = append(labels, o.Label), append(details, o.Detail)
 			}
-			row.Items = append(row.Items, boardItem{ID: it.ID, Text: it.Text, Kind: it.Kind, Options: labels, AllowsOther: it.AllowsOther})
+			if !slices.ContainsFunc(details, func(d string) bool { return d != "" }) {
+				details = nil
+			}
+			row.Items = append(row.Items, wire.QuestionRowItem{ID: it.ID, Text: it.Text, Kind: it.Kind, Options: labels,
+				AllowsOther: it.AllowsOther, Header: it.Header, Why: it.Why, Details: details})
 		}
 		rows = append(rows, row)
 	}

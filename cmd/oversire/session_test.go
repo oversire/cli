@@ -157,6 +157,49 @@ func TestSessionLsMachineAsksTheApp(t *testing.T) {
 	}
 }
 
+// OVERSIRE-1312: --machine passes a call to another machine of the group. session.list gives its sessions.
+func TestSessionCommandsOfAnotherMachine(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	list := wire.MachineSessions{Sessions: []wire.SessionRow{
+		{Machine: "mbp", ID: "a", Key: "OVERSIRE-12", Agent: "claude", Runtime: wire.RuntimeOrca, State: "working"},
+		{Machine: "mini", ID: "old", Key: "OVERSIRE-12", Agent: "claude", Runtime: wire.RuntimeOrca, State: "done"},
+		{Machine: "mini", ID: "b", Key: "OVERSIRE-12", Agent: "claude", Runtime: wire.RuntimeOversire, State: "working"},
+	}}
+	data, err := json.Marshal(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := func(v any) func(http.ResponseWriter, *http.Request) {
+		return func(w http.ResponseWriter, _ *http.Request) { json.NewEncoder(w).Encode(v) }
+	}
+	d := &sesDaemon{routes: map[string]func(http.ResponseWriter, *http.Request){
+		"GET /v1/actions/session.list":  answer(wire.AppCallResult{Status: wire.AppCallOK, Data: data}),
+		"GET /v1/sessions/b/turns":      answer(wire.SessionTurnsPage{Turns: []wire.SessionTurn{}}),
+		"POST /v1/sessions/b/handover":  answer(struct{}{}),
+		"PUT /v1/sessions/b/keep-going": answer(wire.SessionAuto{KeepGoing: true}),
+		"POST /v1/sessions/b/resume":    answer(wire.DaemonSession{ID: "b"}),
+		"GET /v1/questions/q1/given":    answer(map[string]any{}),
+		"POST /v1/questions/q1/hold":    answer(wire.KeepGoingPlan{State: wire.KeepGoingHeld}),
+	}}
+	fakeDaemon(t, c, d)
+	for _, tc := range []struct{ args, want string }{
+		{"session turns OVERSIRE-12 --machine mini", "GET /v1/sessions/b/turns?after=0&machine=mini "},
+		{"session handover b --view chat --machine Mini", `POST /v1/sessions/b/handover?machine=mini {"view":"chat"}`},
+		{"session keep-going b on --machine mini", `PUT /v1/sessions/b/keep-going?machine=mini {"on":true}`},
+		{"session resume b --machine mini", "POST /v1/sessions/b/resume?machine=mini {}"},
+		{"question show q1 --machine mini", "GET /v1/questions/q1/given?machine=mini "},
+		{"question hold q1 --machine mini", "POST /v1/questions/q1/hold?machine=mini {}"},
+	} {
+		if err := c.dispatch(context.Background(), strings.Fields(tc.args)); err != nil || d.last() != tc.want {
+			t.Errorf("%s: %v, sent %q", tc.args, err, d.last())
+		}
+	}
+	if err := c.dispatch(context.Background(), strings.Fields("session turns zz --machine mini")); err == nil ||
+		!strings.Contains(err.Error(), "There is no session zz on mini.") {
+		t.Error(err)
+	}
+}
+
 func TestSessionShowByKey(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	d := &sesDaemon{sessions: sampleSessions()}

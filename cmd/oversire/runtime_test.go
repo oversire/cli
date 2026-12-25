@@ -113,6 +113,12 @@ func TestRuntimeRetry(t *testing.T) {
 	if r, _ := d.last(); r != "POST /v1/runtimes/orca/retry" {
 		t.Fatal(r)
 	}
+	if err := c.runtime(context.Background(), []string{"retry", "orca", "--machine", "mini"}); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := d.last(); r != "POST /v1/runtimes/orca/retry?machine=mini" {
+		t.Fatal(r)
+	}
 	if !strings.Contains(out.String(), "Connected orca again.") {
 		t.Fatal(out)
 	}

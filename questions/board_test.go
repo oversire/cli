@@ -78,20 +78,20 @@ func TestBoard(t *testing.T) {
 	run := func(id, args string) (action.Answer, error) {
 		return acts.Run(context.Background(), id, action.Call{Args: json.RawMessage(args)})
 	}
-	rows := func(args string) []boardRow {
+	rows := func(args string) []wire.QuestionRow {
 		t.Helper()
 		a, err := run("question.list", args)
 		if err != nil {
 			t.Fatal(err)
 		}
 		data, _ := json.Marshal(a.Data)
-		var out struct{ Questions []boardRow }
+		var out struct{ Questions []wire.QuestionRow }
 		if err := json.Unmarshal(data, &out); err != nil {
 			t.Fatal(err)
 		}
 		return out.Questions
 	}
-	ids := func(list []boardRow) (out []string) {
+	ids := func(list []wire.QuestionRow) (out []string) {
 		for _, r := range list {
 			out = append(out, r.ID+" "+r.State)
 		}
@@ -106,7 +106,7 @@ func TestBoard(t *testing.T) {
 		t.Fatalf("list %v, want %v", ids(list), want)
 	}
 	first := list[0]
-	if first.Key == nil || *first.Key != "A-1" || list[1].Key != nil || first.AskedAt != "2026-10-22T08:59:00Z" ||
+	if first.Key == nil || *first.Key != "A-1" || list[1].Key != nil || first.AskedAt.Format(time.RFC3339) != "2026-10-22T08:59:00Z" ||
 		list[2].Via != wire.ViaWaiting || !reflect.DeepEqual(list[1].Items[0].Options, []string{"Allow", "Deny"}) {
 		t.Fatalf("rows: %+v", list)
 	}

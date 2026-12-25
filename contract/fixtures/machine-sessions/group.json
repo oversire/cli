@@ -1,0 +1,24 @@
+{
+  "sessions": [
+    {
+      "machine": "mbp",
+      "id": "s-4f1c",
+      "key": "OVERSIRE-12",
+      "title": "Show the sessions of the group",
+      "local": true,
+      "agent": "claude",
+      "runtime": "oversire",
+      "account": "claude:personal",
+      "view": "chat",
+      "state": "limited",
+      "since": "2026-10-22T09:33:20Z",
+      "repo": "oversire/cli",
+      "branch": "oversire-12",
+      "workspace": "ws-1",
+      "message": "I wait for the limit to reset.",
+      "auto": { "keepGoing": true, "allowed": 2, "answered": 1, "inRow": 0 },
+      "limit": { "resetsAt": "2026-10-22T11:00:00Z", "resume": "planned", "resumeAt": "2026-10-22T11:01:00Z", "inRow": 0, "cap": 3 }
+    }
+  ],
+  "offline": [{ "machine": "mini", "lastSeen": "2026-10-22T08:00:00Z" }]
+}

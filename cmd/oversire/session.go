@@ -29,9 +29,9 @@ const sessionUsage = `usage:
   oversire session ls [--machine M] [--json]
   oversire session show <id|KEY> [--json]
   oversire session ask <id|KEY> "<text>" [--timeout 3m] [--write] [--json]
-  oversire session turns <id|KEY> [--after N] [--limit N] [--json]
+  oversire session turns <id|KEY> [--machine M] [--after N] [--limit N] [--json]
   oversire session watch <id|KEY> [--view chat|terminal] [--after N]
-  oversire session handover <id|KEY> --view chat|terminal
+  oversire session handover <id|KEY> --view chat|terminal [--machine M]
   oversire session answer <id> --permission P --allow|--deny
   oversire session answer <id> --question Q --item I ("<text>" | --choice LABEL...) [--note N]
   oversire session start KEY [--root DIR] [--agent A] [--model M] [--in tab|workspace] [--note TEXT]
@@ -42,13 +42,14 @@ const sessionUsage = `usage:
   oversire session tail KEY [--lines N]
   oversire session result approve|ask|hold|blocked|snooze KEY
   oversire session refresh KEY... | --all
-  oversire session keep-going <id|KEY> [on|off] [--json]
-  oversire session resume <id|KEY> [--at <HH:MM|RFC 3339>] [--json]
+  oversire session keep-going <id|KEY> [on|off] [--machine M] [--json]
+  oversire session resume <id|KEY> [--at <HH:MM|RFC 3339>] [--machine M] [--json]
   oversire session account <id> [<name>]
 <id|KEY> is a session id, or the key of an item. A key finds the live session of that item.
 ask is read-only by default: the agent answers and changes no file. --write lifts that. The timeout is 10 min at most.
 watch prints the turns (chat) or the screen (terminal) of the session until you press Ctrl-C.
 ls takes the local daemon. With --machine M for another machine, it asks each machine of the group.
+turns, handover, keep-going and resume take --machine M for a session of another machine of the group.
 start, plan, send, reveal, history, tail and result need no app: the daemon runs them. start, send and plan run only
 when a human runs the command.
 refresh reads the sessions again with AI and writes their status, also while a session works. --all reads the open
@@ -100,6 +101,49 @@ func (s sessionClient) lookup(ctx context.Context, ref string) (wire.DaemonSessi
 		return ses, fmt.Errorf("There is no session for %s.", key)
 	}
 	return ses, nil
+}
+
+// at gives the session ref of machine, and the query that passes a call to that machine. With no machine, or with
+// this machine, it is lookup and no query. For another machine, ref is a session id or the key of an item, and
+// session.list gives the session.
+func (s sessionClient) at(ctx context.Context, ref, machine, self string) (wire.DaemonSession, url.Values, error) {
+	q := url.Values{}
+	if machine == "" || strings.EqualFold(machine, self) {
+		x, err := s.lookup(ctx, ref)
+		return x, q, err
+	}
+	var res wire.AppCallResult
+	if err := s.call(ctx, http.MethodGet, "/v1/actions/session.list", nil, &res); err != nil {
+		return wire.DaemonSession{}, q, err
+	}
+	var data wire.MachineSessions
+	if res.Status != wire.AppCallOK || json.Unmarshal(res.Data, &data) != nil {
+		return wire.DaemonSession{}, q, fmt.Errorf("The sessions of the group cannot be read: %s", res.Summary)
+	}
+	key, kerr := ticket.NormalKey(ref)
+	var found *wire.SessionRow
+	for i, x := range data.Sessions {
+		ended := x.State == string(wire.PhaseDone) || x.State == string(wire.PhaseFailed)
+		if strings.EqualFold(x.Machine, machine) && (x.ID == ref || kerr == nil && x.Key == key && (found == nil || !ended)) {
+			found = &data.Sessions[i]
+		}
+	}
+	if found == nil {
+		return wire.DaemonSession{}, q, fmt.Errorf("There is no session %s on %s.", ref, machine)
+	}
+	q.Set("machine", found.Machine)
+	x := wire.DaemonSession{ID: found.ID, Machine: found.Machine, Runtime: found.Runtime, Harness: found.Agent, View: found.View,
+		Auto: found.Auto, State: wire.SessionPhase(found.State)}
+	return x, q, nil
+}
+
+// sessionPath is the route of a session, with the query of at.
+func sessionPath(id, rest string, q url.Values) string {
+	path := "/v1/sessions/" + url.PathEscape(id) + rest
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	return path
 }
 
 // ask posts the ask and reads the reply for each status: an error status has a reply with a code and a message.
@@ -174,6 +218,8 @@ func (c *cli) session(ctx context.Context, args []string) error {
 	}
 	return &exitError{2, fmt.Errorf("unknown session command %q\n%s", args[0], sessionUsage)}
 }
+
+const machineFlagHelp = "the machine of the session; the default is this machine"
 
 // sessionFlags makes a flag set that prints nothing; a parse error is a usage error.
 func sessionFlags(name string) *flag.FlagSet {
@@ -413,6 +459,7 @@ func (c *cli) sessionTurns(ctx context.Context, args []string) error {
 	fs := sessionFlags("turns")
 	after := fs.Int("after", 0, "show the turns after this seq")
 	limit := fs.Int("limit", 0, "the most turns to show; 0 is the daemon default")
+	machine := fs.String("machine", "", machineFlagHelp)
 	asJSON := fs.Bool("json", false, "print the raw page as JSON")
 	pos, err := workerParse(fs, args)
 	if err != nil {
@@ -425,16 +472,16 @@ func (c *cli) sessionTurns(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	x, err := s.lookup(ctx, pos[0])
+	x, q, err := s.at(ctx, pos[0], *machine, c.machine())
 	if err != nil {
 		return err
 	}
-	q := url.Values{"after": {strconv.Itoa(*after)}}
+	q.Set("after", strconv.Itoa(*after))
 	if *limit > 0 {
 		q.Set("limit", strconv.Itoa(*limit))
 	}
 	var page wire.SessionTurnsPage
-	if err := s.call(ctx, http.MethodGet, "/v1/sessions/"+url.PathEscape(x.ID)+"/turns?"+q.Encode(), nil, &page); err != nil {
+	if err := s.call(ctx, http.MethodGet, sessionPath(x.ID, "/turns", q), nil, &page); err != nil {
 		return err
 	}
 	if *asJSON {
@@ -547,6 +594,7 @@ func (c *cli) sessionWatch(ctx context.Context, args []string) error {
 func (c *cli) sessionHandover(ctx context.Context, args []string) error {
 	fs := sessionFlags("handover")
 	view := fs.String("view", "", "chat or terminal")
+	machine := fs.String("machine", "", machineFlagHelp)
 	pos, err := workerParse(fs, args)
 	if err != nil {
 		return sessionUsageErr(err)
@@ -558,11 +606,11 @@ func (c *cli) sessionHandover(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	x, err := s.lookup(ctx, pos[0])
+	x, q, err := s.at(ctx, pos[0], *machine, c.machine())
 	if err != nil {
 		return err
 	}
-	if err := s.call(ctx, http.MethodPost, "/v1/sessions/"+url.PathEscape(x.ID)+"/handover", wire.SessionHandover{View: wire.SessionView(*view)}, nil); err != nil {
+	if err := s.call(ctx, http.MethodPost, sessionPath(x.ID, "/handover", q), wire.SessionHandover{View: wire.SessionView(*view)}, nil); err != nil {
 		return err
 	}
 	fmt.Fprintf(c.out, "Handed the session %s to the %s view.\n", x.ID, *view)
@@ -777,6 +825,7 @@ func (c *cli) sessionRefresh(ctx context.Context, args []string) error {
 // sessionKeepGoing turns Keep going on or off for a session, or prints its state.
 func (c *cli) sessionKeepGoing(ctx context.Context, args []string) error {
 	fs := sessionFlags("keep-going")
+	machine := fs.String("machine", "", machineFlagHelp)
 	asJSON := fs.Bool("json", false, "print the raw counts as JSON")
 	pos, err := workerParse(fs, args)
 	if err != nil {
@@ -789,7 +838,7 @@ func (c *cli) sessionKeepGoing(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	x, err := s.lookup(ctx, pos[0])
+	x, q, err := s.at(ctx, pos[0], *machine, c.machine())
 	if err != nil {
 		return err
 	}
@@ -798,7 +847,7 @@ func (c *cli) sessionKeepGoing(ctx context.Context, args []string) error {
 		auto = *x.Auto
 	}
 	if len(pos) == 2 {
-		if err := s.call(ctx, http.MethodPut, "/v1/sessions/"+url.PathEscape(x.ID)+"/keep-going", wire.KeepGoingSwitch{On: pos[1] == "on"}, &auto); err != nil {
+		if err := s.call(ctx, http.MethodPut, sessionPath(x.ID, "/keep-going", q), wire.KeepGoingSwitch{On: pos[1] == "on"}, &auto); err != nil {
 			return err
 		}
 	}
@@ -817,6 +866,7 @@ func (c *cli) sessionKeepGoing(ctx context.Context, args []string) error {
 func (c *cli) sessionResume(ctx context.Context, args []string) error {
 	fs := sessionFlags("resume")
 	atText := fs.String("at", "", "HH:MM or RFC 3339; the default is now")
+	machine := fs.String("machine", "", machineFlagHelp)
 	asJSON := fs.Bool("json", false, "print the raw session as JSON")
 	pos, err := workerParse(fs, args)
 	if err != nil {
@@ -845,12 +895,12 @@ func (c *cli) sessionResume(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	x, err := s.lookup(ctx, pos[0])
+	x, q, err := s.at(ctx, pos[0], *machine, c.machine())
 	if err != nil {
 		return err
 	}
 	var out wire.DaemonSession
-	if err := s.call(ctx, http.MethodPost, "/v1/sessions/"+url.PathEscape(x.ID)+"/resume", req, &out); err != nil {
+	if err := s.call(ctx, http.MethodPost, sessionPath(x.ID, "/resume", q), req, &out); err != nil {
 		return err
 	}
 	if *asJSON {
@@ -930,11 +980,11 @@ const sessionHelp = `  oversire session ls [--machine M] [--json]           list
   oversire session show <id|KEY> [--json]              show one session (a key finds the session of an item)
   oversire session ask <id|KEY> "<text>" [--timeout 3m] [--write] [--json]
                                                        send a text and print the reply of the turn (read-only unless --write)
-  oversire session turns <id|KEY> [--after N] [--limit N] [--json]
+  oversire session turns <id|KEY> [--machine M] [--after N] [--limit N] [--json]
                                                        show the turns of a chat session
   oversire session watch <id|KEY> [--view chat|terminal] [--after N]
                                                        print the live turns or screen until Ctrl-C
-  oversire session handover <id|KEY> --view chat|terminal
+  oversire session handover <id|KEY> --view chat|terminal [--machine M]
                                                        move a session to the chat or the terminal view
   oversire session answer <id> --permission P --allow|--deny | --question Q --item I ("<text>" | --choice LABEL...) [--note N]
                                                        answer the open permission or question of a session
@@ -948,9 +998,9 @@ const sessionHelp = `  oversire session ls [--machine M] [--json]           list
   oversire session result approve|ask|hold|blocked|snooze KEY
                                                        act on the end-of-turn result of the session of an item
   oversire session refresh KEY... | --all              read the sessions again with AI and write their status
-  oversire session keep-going <id|KEY> [on|off] [--json]
+  oversire session keep-going <id|KEY> [on|off] [--machine M] [--json]
                                                        turn Keep going on or off for a session, or show its counts
-  oversire session resume <id|KEY> [--at <HH:MM|RFC 3339>] [--json]
+  oversire session resume <id|KEY> [--at <HH:MM|RFC 3339>] [--machine M] [--json]
                                                        resume a limited session now, or plan a resume at a time
   oversire session account <id> [<name>]             record or show the Claude account of a session (an optional override for a hand-started session)
 `

@@ -497,8 +497,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	srv.Handle(lease.NewRoutes(leases, store).Routes()...)
 	srv.Handle(keeper.Routes(store)...)
-	srv.Handle(asks.Routes()...)
-	srv.Handle(kg.Routes()...)
+	srv.Handle(onMember(store, asks.Routes(), "GET /v1/questions/{id}/given")...)
+	srv.Handle(onMember(store, kg.Routes(), "POST /v1/questions/{id}/hold", "PUT /v1/sessions/{id}/keep-going")...)
 	srv.Handle(onMember(store, res.Routes(), "POST /v1/sessions/{id}/resume")...)
 	appCalls := appcall.New(srv.Deliver, func() bool { return srv.HasClient(true) }, appcall.Wait)
 	appCalls.Log = c.log
@@ -1002,13 +1002,13 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(updates.Routes(ciFwd.Wrap)...)
 	runtimeAPI := runtime.NewAPI(reg, filepath.Join(data, "files"), time.Now)
 	runtimeAPI.Log = c.log
-	srv.Handle(runtimeAPI.Routes()...)
+	srv.Handle(onMember(store, runtimeAPI.Routes(), "POST /v1/sessions/{id}/handover", "POST /v1/runtimes/{id}/retry")...)
 	agentAPI := agents.NewAPI(models)
 	agentAPI.Log = c.log
 	srv.Handle(agentAPI.Routes()...)
 	streams := term.NewAPI(book, reg, srv.Hold, time.Now)
 	streams.Log = c.log
-	srv.Handle(streams.Routes()...)
+	srv.Handle(onMember(store, streams.Routes(), "GET /v1/sessions/{id}/turns")...)
 	direct := orders.NewDirect(runner, func(m any) { srv.Notify(false, m) }, time.Now, func() string { _, home := store.Info(); return home })
 	direct.Log = c.log
 	srv.Handle(direct.Routes()...)
