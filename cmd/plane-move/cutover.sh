@@ -73,12 +73,13 @@ echo "Projects $list. Copy: $((need / 1024)) MB in $keep."
 step "What can still write to these projects"
 "$tool" check --project "$list" --dir "$pulls" --data "$config" ||
   die "the load stops for this. Nothing changed"
+# These commands only show. Some exit with a code when they have nothing to show.
 for p in "${names[@]}"; do
-  oversire autopilot --project "$p"
-  oversire queue ls --project "$p"
+  oversire autopilot --project "$p" || true
+  oversire queue ls --project "$p" || true
 done
-oversire runbook runs --open
-oversire conduct status
+oversire runbook runs --open || true
+oversire conduct status || true
 sessions=$(oversire session ls)
 echo "Sessions of these projects on this machine:"
 echo "$sessions" | grep -E "[[:space:]]($(join '|'))-[0-9]+([[:space:]]|$)" || echo "  none"
@@ -163,6 +164,9 @@ for i in $(seq 120); do
   sleep 1
 done
 echo "The daemon answers. It was off for $((SECONDS - stopped_at)) seconds."
+
+step "Compare through the daemon"
+"$tool" compare --project "$list" --dir "$pulls" --data "$config" 2>&1 | tee "$saved/compare-daemon.txt"
 
 step "Check by eye"
 cat <<EOF
