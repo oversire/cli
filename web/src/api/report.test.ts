@@ -15,9 +15,10 @@ function start(answer = true) {
     sent.push(JSON.parse(body))
     return answer
   })
-  const r = new Reporter(post)
+  const tell = vi.fn()
+  const r = new Reporter(post, globalThis, Date.now, tell)
   const tick = (ms = 5000) => vi.advanceTimersByTimeAsync(ms)
-  return { r, post, sent, tick }
+  return { r, post, sent, tell, tick }
 }
 
 it('counts the same failure up and sends one batch', async () => {
@@ -42,6 +43,35 @@ it('counts the same failure up and sends one batch', async () => {
       before: ['go settings/machines'],
     },
   ])
+})
+
+it('tells the user one time of each different failure that no part shows', () => {
+  const t = start()
+  for (const err of [
+    new ApiError(500, 'Internal'),
+    new ApiError(500, 'Internal'),
+    new ApiError(409, 'The queue changed.'),
+    new ApiError(401, 'Pair again.'),
+    new TypeError('rows is undefined'),
+    new TypeError('rows is undefined'),
+    new DOMException('stop', 'AbortError'),
+  ])
+    t.r.uncaught('promise', err)
+  expect(t.tell.mock.calls.map(([o]) => [o.title, o.body])).toEqual([
+    ['Not saved', 'The daemon answered with an error (500). OverSire has the report.'],
+    ['Not saved', 'The queue changed.'],
+    ['This action did not work', 'OverSire has the report.'],
+  ])
+})
+
+it('gives the text of a part that stopped', () => {
+  const t = start()
+  t.r.step('go item/:key/time')
+  const boom = new TypeError('spans.map is not a function')
+  t.r.report('render', boom, { part: 'item/time' })
+  const text = t.r.text('item/time', boom)
+  for (const part of ['item/time', 'TypeError: spans.map is not a function', 'before: go item/:key/time'])
+    expect(text).toContain(part)
 })
 
 it('sends at most 30 reports in a minute and counts the rest', async () => {

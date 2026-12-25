@@ -1,6 +1,7 @@
 import { canWrite } from '../../api/session'
 import { type RouteProps, slotTabs } from '../../shell/registry'
 import { navigate, setQuery } from '../../shell/router'
+import { Boundary } from '../../ui/Boundary'
 import { Button } from '../../ui/Button'
 import { NavTabs } from '../../ui/NavTabs'
 import { PageHead } from '../../ui/PageHead'
@@ -53,7 +54,11 @@ export function Work(props: RouteProps) {
         }
       />
       <NavTabs label="Work" tabs={tabs.map((t) => ({ to: `work/${t.id}`, label: t.label }))} />
-      {tab && <tab.view {...props} />}
+      {tab && (
+        <Boundary part={`work/${tab.id}`}>
+          <tab.view {...props} />
+        </Boundary>
+      )}
       {dialog === 'item' && (
         <NewItem initial={values(query)} onClose={close} made={(key) => navigate(`item/${key}`)} />
       )}

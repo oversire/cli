@@ -1,5 +1,6 @@
 // The item page: item/:key/:tab?. It owns the slot "item".
 import { type PageArea, type RouteProps, type SlotTab, slotTabs } from '../../shell/registry'
+import { Boundary } from '../../ui/Boundary'
 import { Loaded } from '../../ui/Loaded'
 import { NavTabs } from '../../ui/NavTabs'
 import { useItem } from './data'
@@ -18,7 +19,7 @@ function ItemPage({ params, query }: RouteProps) {
   const read = useItem(key)
   const item = read.data.value
   const tabs = slotTabs('item')
-  const Tab = (tabs.find((t) => t.id === params.tab) ?? tabs[0])?.view
+  const shown = tabs.find((t) => t.id === params.tab) ?? tabs[0]
   return (
     <div class="pg it-page">
       <div class="it-head">
@@ -32,7 +33,17 @@ function ItemPage({ params, query }: RouteProps) {
           ...(t.id === 'subitems' && item?.subTotal ? { count: item.subTotal } : {}),
         }))}
       />
-      <Loaded of={read}>{() => (Tab ? <Tab params={{ ...params, key }} query={query} /> : <p />)}</Loaded>
+      <Loaded of={read}>
+        {() =>
+          shown ? (
+            <Boundary part={`item/${shown.id}`}>
+              <shown.view params={{ ...params, key }} query={query} />
+            </Boundary>
+          ) : (
+            <p />
+          )
+        }
+      </Loaded>
     </div>
   )
 }

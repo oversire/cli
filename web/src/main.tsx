@@ -7,6 +7,7 @@ import { firstPage, theme } from './shell/prefs'
 import { register } from './shell/registry'
 import { current, navigate, startRouter } from './shell/router'
 import { App, shellArea, viewState } from './shell/Shell'
+import { Boundary } from './ui/Boundary'
 import './styles/tokens.css'
 import './styles/base.css'
 import './styles/parts.css'
@@ -24,4 +25,10 @@ notices.start()
 if (fresh && current.peek().path === '' && firstPage.peek()) navigate(firstPage.peek(), { replace: true })
 
 const host = document.getElementById('app')
-if (host) render(<App />, host)
+if (host)
+  render(
+    <Boundary part="app" page>
+      <App />
+    </Boundary>,
+    host,
+  )

@@ -1,6 +1,8 @@
 import { effect } from '@preact/signals'
+import { notices } from '../shell/notices'
 import { registry } from '../shell/registry'
 import { current } from '../shell/router'
+import { toast } from '../ui/toast'
 import { ApiError, type CallEnd, errorText, headers, newTrace, onCallEnd, userTrace } from './client'
 import { connection, live, version } from './live'
 import type { WebReport, WebReports } from './wire/web'
@@ -8,7 +10,7 @@ import type { WebReport, WebReports } from './wire/web'
 // The failures of this tab go to the log of the daemon (web.json WebReports).
 
 type Kind = WebReport['kind']
-type More = { call?: string; status?: number; trace?: string }
+type More = { part?: string; call?: string; status?: number; trace?: string }
 type Timers = Pick<typeof globalThis, 'setTimeout'>
 // False: the daemon did not take the body. The tab keeps the reports.
 type Post = (body: string) => Promise<boolean>
@@ -36,9 +38,25 @@ function stackOf(err: unknown): string {
     .slice(0, 4000)
 }
 
+// The words of the notice of a failure that no part of the page shows. undefined: no notice.
+function noticeOf(err: unknown): { title: string; body: string } | undefined {
+  if (err instanceof ApiError) {
+    if (err.status === 401) return undefined // the pair page tells it
+    const body =
+      err.status >= 500
+        ? `The daemon answered with an error (${err.status}). OverSire has the report.`
+        : errorText(err)
+    return { title: 'Not saved', body }
+  }
+  if (messageOf(err) === undefined) return undefined
+  return { title: 'This action did not work', body: 'OverSire has the report.' }
+}
+
 export class Reporter {
   private readonly queue = new Map<string, WebReport>()
   private readonly steps: string[] = []
+  private readonly stopped = new Map<string, WebReport>() // the last report of each part
+  private readonly told = new Set<string>() // the notices of this tab
   private readonly tab = Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16)).join('')
   private build: string | undefined // the daemon that gave this page
   private page = 'unknown' // the route pattern
@@ -54,6 +72,7 @@ export class Reporter {
     private readonly post: Post,
     private readonly timers: Timers = globalThis,
     private readonly now: () => number = Date.now,
+    private readonly tell: typeof toast = toast,
   ) {}
 
   report(kind: Kind, err: unknown, more: More = {}): void {
@@ -65,11 +84,11 @@ export class Reporter {
     }
     const stack = stackOf(err)
     const own = stack.split('\n').find((line) => /:\d+:\d+/.test(line))
-    const key = [kind, message, own, more.call].join('\n')
+    const key = [kind, more.part, message, own, more.call].join('\n')
     const same = this.queue.get(key)
     if (same) same.count++
     else {
-      this.queue.set(key, {
+      const report: WebReport = {
         kind,
         message,
         ...(stack ? { stack } : {}),
@@ -79,7 +98,9 @@ export class Reporter {
         count: 1,
         before: [...this.steps],
         at: new Date(this.now()).toISOString(),
-      })
+      }
+      this.queue.set(key, report)
+      if (more.part) this.stopped.set(more.part, report)
       const oldest = this.queue.keys().next().value
       if (this.queue.size > KEPT && oldest !== undefined) {
         this.queue.delete(oldest)
@@ -87,6 +108,32 @@ export class Reporter {
       }
     }
     this.arm()
+  }
+
+  // A failure that reached the window. The user gets one notice for each different one.
+  uncaught(kind: 'error' | 'promise', err: unknown): void {
+    this.report(kind, err)
+    const notice = noticeOf(err)
+    if (!notice) return
+    const key = [notice.body, err instanceof Error ? err.message : String(err)].join('\n')
+    if (this.told.has(key)) return
+    this.told.add(key)
+    this.tell({ ...notice, state: 'fail' })
+  }
+
+  // The text of "Copy report": what the daemon got about the part that stopped.
+  text(part: string, err: unknown): string {
+    const report = this.stopped.get(part)
+    return [
+      `OverSire web report: ${part}`,
+      report?.message ?? errorText(err),
+      report && `page ${report.route} · trace ${report.trace} · ${report.at}`,
+      this.build && `build ${this.build}`,
+      report?.before?.length && `before: ${report.before.join(' · ')}`,
+      stackOf(err),
+    ]
+      .filter(Boolean)
+      .join('\n')
   }
 
   // Keeps the last steps. They go with each report. A step has no query and no text of the user.
@@ -168,11 +215,13 @@ export class Reporter {
 
   // Listens to the failures of the page. main.tsx calls it before the first draw.
   start(): void {
-    addEventListener('error', (e) => this.report('error', e.error ?? e.message))
-    addEventListener('unhandledrejection', (e) => this.report('promise', e.reason))
-    addEventListener('vite:preloadError', (e) =>
-      this.report('preload', (e as Event & { payload?: unknown }).payload),
-    )
+    addEventListener('error', (e) => this.uncaught('error', e.error ?? e.message))
+    addEventListener('unhandledrejection', (e) => this.uncaught('promise', e.reason))
+    addEventListener('vite:preloadError', (e) => {
+      e.preventDefault() // the import then gives no module
+      notices.newVersion()
+      this.report('preload', (e as Event & { payload?: unknown }).payload)
+    })
     addEventListener('pagehide', () => void this.flush())
     addEventListener('click', newTrace, true)
     addEventListener('submit', newTrace, true)

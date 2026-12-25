@@ -113,7 +113,11 @@ export function reloadLive(): Promise<void>   // loads each resource in use agai
 - After a write, call `reload()`.
 - Draw with `<Loaded of={r}>{(data) => ...}</Loaded>`. It shows the loading, error (with Retry) and stale states.
 
-`src/api/report.ts`: the failures of a tab go to `POST /v1/web-reports`. `main.tsx` calls `reporter.start()`. It reports an error, a rejected promise, a preload that fails, a call with status 500 or more and a lost connection. A page does not call it. An `ApiError` is no error report, because `client.ts` tells of the call. A step and a report have no query and no text of the user. The build keeps the names of the functions, so a stack in the log names them.
+`src/api/report.ts`: the failures of a tab go to `POST /v1/web-reports`. `main.tsx` calls `reporter.start()`. It reports an error, a rejected promise, a preload that fails, a call with status 500 or more and a lost connection. A page does not call it. An `ApiError` is no error report, because `client.ts` tells of the call. A step and a report have no query and no text of the user. A failure that reaches the window also gives one toast for each different error. The build keeps the names of the functions, so a stack in the log names them.
+
+`ui/Boundary.tsx` stops a throw at one part and shows the error card there. The shell has one at the route view, at the sidebar, at the bar, at the palette and at each nav badge (`small`). A page with a tab slot has one at its tab view. Put one around a new part that can stop on its own. The catalog section "Error card" shows it.
+
+`notices.newVersion()` (`shell/notices.ts`) offers a reload one time, after a daemon update or when a file of the page does not load. A preload that fails gives no module: a caller of `import()` handles that.
 
 ## 5. Page registration, `src/shell/registry.ts` [1192]
 
@@ -215,6 +219,7 @@ Common props (`class`, `data-fid`, native attributes) are not listed. CSS classe
 | `ask(o)` | `{title, body, yes, risk?}` gives `Promise<boolean>` |
 | `toast(o)` | `{title, body?, state?, actions?: {label, run}[]}`; 3 at most |
 | `announce(text)` | polite live region |
+| `Boundary` | `part` (the name in the report), `small?` (a badge), `page?` (the card has the frame of a page), children |
 
 `OpenIn` [1203]: `target: {key | session | artifact | logs, file?}`. It shows "Show in Finder" and "Open in Terminal" when `session.local` is true.
 

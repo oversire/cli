@@ -1035,6 +1035,24 @@ ul.rows {
   border-radius: 12px;
   background: var(--soft);
 }
+/* The card of a part that stopped (Boundary). */
+.stopped {
+  --on: var(--soft);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px 16px;
+}
+.stopped h2 {
+  font-size: 13px;
+}
+.stopped .k {
+  overflow-wrap: anywhere;
+}
+.stopped .f {
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
 
 /* Layers */
 .pop {

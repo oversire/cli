@@ -1,6 +1,7 @@
 // The epic page: the head, the tabs of the slot "epic" and the tab of the path.
 import type { FunctionComponent } from 'preact'
 import { type PageArea, type RouteProps, slotTabs } from '../../shell/registry'
+import { Boundary } from '../../ui/Boundary'
 import { NavTabs } from '../../ui/NavTabs'
 import { Changes } from './changes'
 import { Head } from './head'
@@ -21,7 +22,11 @@ function EpicPage(props: RouteProps) {
         label="Epic"
         tabs={tabs.map((t, i) => ({ to: i === 0 && !tab ? base : `${base}/${t.id}`, label: t.label }))}
       />
-      {shown && <shown.view {...props} />}
+      {shown && (
+        <Boundary part={`epic/${shown.id}`}>
+          <shown.view {...props} />
+        </Boundary>
+      )}
     </div>
   )
 }

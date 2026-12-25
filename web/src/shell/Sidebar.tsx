@@ -2,6 +2,7 @@ import { get } from '../api/client'
 import { connection } from '../api/live'
 import { type Resource, useResource } from '../api/resource'
 import type { DaemonInfo } from '../api/wire/daemon'
+import { Boundary } from '../ui/Boundary'
 import { Icon } from '../ui/Icon'
 import { IconButton } from '../ui/IconButton'
 import { Link } from '../ui/Link'
@@ -39,6 +40,14 @@ export function currentNav(): string | undefined {
 }
 
 export function NavBadge({ entry }: { entry: NavEntry }) {
+  return (
+    <Boundary part={`badge/${entry.id}`} small>
+      <Badge entry={entry} />
+    </Boundary>
+  )
+}
+
+function Badge({ entry }: { entry: NavEntry }) {
   const badge = entry.badge?.value
   if (!badge) return null
   if (!badge.state) {

@@ -1,6 +1,6 @@
 import { signal } from '@preact/signals'
 import type { ComponentChildren } from 'preact'
-import { useState } from 'preact/hooks'
+import { useRef, useState } from 'preact/hooks'
 import { ApiError } from '../../api/client'
 import type { Resource } from '../../api/resource'
 import type { PageArea } from '../../shell/registry'
@@ -9,6 +9,7 @@ import { Avatar } from '../../ui/Avatar'
 import { announce } from '../../ui/announce'
 import { ask } from '../../ui/ask'
 import { Bar } from '../../ui/Bar'
+import { Boundary } from '../../ui/Boundary'
 import { Box } from '../../ui/Box'
 import { Button } from '../../ui/Button'
 import { Checkbox } from '../../ui/Checkbox'
@@ -442,6 +443,60 @@ function Live({ scheme }: { scheme: string }) {
   )
 }
 
+// It fails one time, so "Try again" draws it.
+function Part({ armed }: { armed: { current: boolean }; draw: number }) {
+  if (armed.current) {
+    armed.current = false
+    throw new Error('A test error of the catalog.')
+  }
+  return <p class="s m">This part works.</p>
+}
+
+function Errors() {
+  const first = useRef(false)
+  const later = useRef(false)
+  const [mounted, setMounted] = useState(0)
+  const [draw, setDraw] = useState(0)
+  return (
+    <Section title="Error card">
+      <div class="f wrap">
+        <Button
+          onClick={() => {
+            first.current = true
+            setMounted(mounted + 1)
+          }}
+        >
+          Throw at the first draw
+        </Button>
+        <Button
+          onClick={() => {
+            later.current = true
+            setDraw(draw + 1)
+          }}
+        >
+          Throw at a later draw
+        </Button>
+        <Button
+          onClick={() => {
+            throw new Error('A test error of a click.')
+          }}
+        >
+          Throw in a click
+        </Button>
+        <StatusGlyph state="warn" label="Count not available" />
+      </div>
+      {mounted > 0 && (
+        <Boundary key={mounted} part="catalog/first">
+          <Part armed={first} draw={mounted} />
+        </Boundary>
+      )}
+      <Boundary part="catalog/later">
+        <Part armed={later} draw={draw} />
+      </Boundary>
+    </Section>
+  )
+}
+
 function Column({ scheme, children }: { scheme: 'light' | 'dark'; children: ComponentChildren }) {
   return (
     <div class="cat-col" style={{ colorScheme: scheme }}>
@@ -469,6 +524,7 @@ function Catalog() {
             <Forms />
             <Marks />
             <Live scheme={scheme} />
+            <Errors />
             <Section title="Markdown">
               <Markdown text={SAMPLE} />
             </Section>
