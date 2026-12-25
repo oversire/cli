@@ -108,6 +108,7 @@ func TestExplainRun(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			t.Cleanup(func() { oplog.Close() })
 			out := ai.NewOutputs(store.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), time.Now)
 			cause := owned{aijobs.NewCause(client, out, repo{}, repo{}, repo{})}
 			explainer := ci.NewExplainer(repo{}, oplog, nil, cause, ci.NewLimiter(time.Minute, time.Now), nil)

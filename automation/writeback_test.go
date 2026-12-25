@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -47,7 +49,7 @@ func (r *rig) bind(key, group string) {
 	_, b := r.binder()
 	it, err := r.board.Item(key)
 	r.must(err)
-	_, err = b.Bind(r.t.Context(), server.Who{Type: wire.ActorHuman, Name: "ann"}, it.Subject(), binding.Request{Group: group, Branch: "feat"}, "create")
+	_, err = b.Bind(r.t.Context(), server.Who{Type: wire.ActorHuman, Name: "ann"}, it.Subject(), binding.Request{Group: abs(group), Branch: "feat"}, "create")
 	r.must(err)
 }
 
@@ -216,7 +218,7 @@ func TestWriteBack(t *testing.T) {
 				}
 			}},
 		{name: "a new binding, then the same one", want: "doing [] links=0 blocks=1",
-			has: "- Worktree: `/w/fake-1` on mbp\n- Branch: `feat`\n- Open in OverSire: oversire://item/FAKE-1",
+			has: "- Worktree: `" + abs("/w/fake-1") + "` on mbp\n- Branch: `feat`\n- Open in OverSire: oversire://item/FAKE-1",
 			run: func(w *writeRig) {
 				w.look()
 				w.bind("FAKE-1", "/w/fake-1")
@@ -225,7 +227,7 @@ func TestWriteBack(t *testing.T) {
 				w.bind("FAKE-1", "/w/fake-1")
 				w.look()
 			}},
-		{name: "a bind to another folder", want: "doing [] links=0 blocks=2", has: "- Worktree: `/w/other` on mbp",
+		{name: "a bind to another folder", want: "doing [] links=0 blocks=2", has: "- Worktree: `" + abs("/w/other") + "` on mbp",
 			run: func(w *writeRig) {
 				w.bind("FAKE-1", "/w/fake-1")
 				w.look()
@@ -401,7 +403,8 @@ func (g group) Call(_ context.Context, machine, _, route string, _, out any) err
 
 func TestBinds(t *testing.T) {
 	tree := func(path, repo, from, key string) wire.WorktreeInfo {
-		return wire.WorktreeInfo{Path: path, Repo: repo, Branch: "feat", Ahead: 1, Guess: &wire.WorktreeGuess{Key: key, From: from}}
+		// git gives a path with slashes on each system.
+		return wire.WorktreeInfo{Path: filepath.ToSlash(abs(path)), Repo: repo, Branch: "feat", Ahead: 1, Guess: &wire.WorktreeGuess{Key: key, From: from}}
 	}
 	clean := tree("/w/a/one", "one", "cwd", "FAKE-1")
 	clean.Ahead = 0
@@ -413,6 +416,7 @@ func TestBinds(t *testing.T) {
 		owns    bool
 		want    []string // "key dir machine parent"
 		review  bool     // a review folder of FAKE-4 and a wrong parent of FAKE-3
+		unix    bool     // not on Windows
 	}{
 		{name: "a guess from the path", trees: []wire.WorktreeInfo{tree("/w/a/one", "one", "cwd", "FAKE-1")}, want: []string{"FAKE-1 /w/a/one mbp "}},
 		{name: "a group of two repos", trees: []wire.WorktreeInfo{tree("/w/a/one", "one", "prompt", "FAKE-1"), tree("/w/a/two", "two", "prompt", "FAKE-1")},
@@ -420,13 +424,16 @@ func TestBinds(t *testing.T) {
 		{name: "a guess from the branch", trees: []wire.WorktreeInfo{tree("/w/a/one", "one", "branch", "FAKE-1")}},
 		{name: "a worktree with no change", trees: []wire.WorktreeInfo{clean}},
 		{name: "an item with a binding", have: "/w/old", trees: []wire.WorktreeInfo{tree("/w/a/one", "one", "cwd", "FAKE-1")}, want: []string{"FAKE-1 /w/old mbp "}},
-		{name: "a folder of a binding", have: "/w/a", trees: []wire.WorktreeInfo{tree("/w/a/one", "one", "cwd", "FAKE-3")}, want: []string{"FAKE-1 /w/a mbp "}},
+		{name: "a folder of a binding", unix: true, have: "/w/a", trees: []wire.WorktreeInfo{tree("/w/a/one", "one", "cwd", "FAKE-3")}, want: []string{"FAKE-1 /w/a mbp "}},
 		{name: "an unknown key", trees: []wire.WorktreeInfo{tree("/w/a/one", "one", "cwd", "FAKE-99")}},
 		{name: "a machine that is offline", offline: true},
 		{name: "no ownership", owns: true, trees: []wire.WorktreeInfo{tree("/w/a/one", "one", "cwd", "FAKE-1")}},
 		{name: "a review folder and a moved item", review: true, want: []string{"FAKE-3 /w/three mbp FAKE-1", "FAKE-4 /w/four mini FAKE-1"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			if c.unix && runtime.GOOS == "windows" {
+				t.Skip("only the home runs binds, and Windows is never the home: owned compares git paths with native paths")
+			}
 			r := newRig(t)
 			r.owns = !c.owns
 			x, binder := r.binder()
@@ -447,12 +454,13 @@ func TestBinds(t *testing.T) {
 				r.must(store.NewCollection[wire.WorktreeBinding](r.oplog, wire.CollectionWorktreeBindings, func() string { return "mbp" }).Put("FAKE-3", wrong))
 				g.machines = []string{"mbp", "mini"}
 				g.answers["mini /v1/reviews?kind=code"] = wire.ReviewsPage{Reviews: []wire.ReviewSummary{
-					{Key: "FAKE-4", Kind: wire.ReviewCode, Group: "/w/four", Machine: "mini", Root: "/w"}}}
+					{Key: "FAKE-4", Kind: wire.ReviewCode, Group: abs("/w/four"), Machine: "mini", Root: abs("/w")}}}
 			}
 			r.must(automation.NewBinds(r.deps(), g, x, binder).Look(t.Context()))
 			var got []string
 			for _, b := range x.All() {
-				got = append(got, fmt.Sprintf("%s %s %s %s", b.Key, b.Dir(), b.Machine, b.Parent))
+				dir := filepath.ToSlash(strings.TrimPrefix(b.Dir(), filepath.VolumeName(b.Dir())))
+				got = append(got, fmt.Sprintf("%s %s %s %s", b.Key, dir, b.Machine, b.Parent))
 			}
 			if !slices.Equal(got, c.want) {
 				t.Errorf("bindings %q, want %q", got, c.want)

@@ -50,9 +50,9 @@ func TestOpenIn(t *testing.T) {
 		want []string
 	}{
 		{name: "worktree", req: wire.OpenInRequest{In: "finder", Key: "a-1"}, code: 204, want: []string{"open", "-R", tree}},
-		{name: "file", req: wire.OpenInRequest{In: "finder", Key: "A-1", File: "a.go"}, code: 204, want: []string{"open", "-R", tree + "/a.go"}},
+		{name: "file", req: wire.OpenInRequest{In: "finder", Key: "A-1", File: "a.go"}, code: 204, want: []string{"open", "-R", filepath.Join(tree, "a.go")}},
 		{name: "session", req: wire.OpenInRequest{In: "terminal", Session: "s-1"}, code: 204, want: []string{"open", "-a", "Terminal", session}},
-		{name: "artifact", req: wire.OpenInRequest{In: "finder", Artifact: "art-1"}, code: 204, want: []string{"open", "-R", drafts + "/art-1"}},
+		{name: "artifact", req: wire.OpenInRequest{In: "finder", Artifact: "art-1"}, code: 204, want: []string{"open", "-R", filepath.Join(drafts, "art-1")}},
 		{name: "logs on Linux", goos: "linux", req: wire.OpenInRequest{In: "finder", Logs: true}, code: 204, want: []string{"xdg-open", logs}},
 		{name: "a terminal on Linux", goos: "linux", req: wire.OpenInRequest{In: "terminal", Logs: true}, code: 409},
 		{name: "a terminal on a file", req: wire.OpenInRequest{In: "terminal", Key: "A-1", File: "a.go"}, code: 400},

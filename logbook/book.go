@@ -104,6 +104,13 @@ func (f *files) write(line wire.LogLine) {
 	f.size += n
 }
 
+// Close closes the log file. Each later record goes only to the writer of New.
+func (b *Book) Close() {
+	b.files.mu.Lock()
+	defer b.files.mu.Unlock()
+	b.files.close()
+}
+
 // SetLevel sets the lowest level that the daemon writes.
 func (b *Book) SetLevel(l slog.Level) { b.level.Set(l) }
 

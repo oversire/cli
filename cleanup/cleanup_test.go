@@ -313,7 +313,9 @@ func TestRemove(t *testing.T) {
 	expect(call("worktree.remove", `{"key":"FAKE-2"}`, ""), no, "FAKE-2 has nothing to remove that is safe.")
 
 	// The lines that the caller chose.
-	expect(call("worktree.remove", `{"key":"FAKE-1","lines":["branch|`+r.main+`|fake-1/old"]}`, ""), ok, "Removed 1 thing of FAKE-1.")
+	branch, err := json.Marshal("branch|" + r.main + "|fake-1/old")
+	r.must(err)
+	expect(call("worktree.remove", `{"key":"FAKE-1","lines":[`+string(branch)+`]}`, ""), ok, "Removed 1 thing of FAKE-1.")
 
 	// A second run at the same time. The hooks setting reaches the runtime.
 	r.mbp.hold = make(chan struct{})

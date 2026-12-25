@@ -40,7 +40,7 @@ func (r *rig) runtimeSettings() {
 
 // free is the launch of a session with no item.
 func free(title, prompt string, change ...func(*wire.LaunchRequest)) wire.LaunchRequest {
-	p := wire.LaunchRequest{Repo: "/code/fake", Title: title, InPlace: true, Prompt: prompt, Agent: "claude", Profile: "claude",
+	p := wire.LaunchRequest{Repo: repoDir, Title: title, InPlace: true, Prompt: prompt, Agent: "claude", Profile: "claude",
 		Command: "claude -n " + title}
 	for _, f := range change {
 		f(&p)
@@ -207,7 +207,7 @@ func TestSessionOptions(t *testing.T) {
 	if err := json.Unmarshal(res.Data, &got); err != nil {
 		t.Fatal(res.Summary, err)
 	}
-	want := wire.SessionProject{Key: "FAKE", Name: "Fake project", Folder: "/code/fake", Agent: "claude", Intake: true}
+	want := wire.SessionProject{Key: "FAKE", Name: "Fake project", Folder: repoDir, Agent: "claude", Intake: true}
 	if len(got.Projects) != 1 || got.Projects[0] != want || got.Machine != "mbp" || !got.Intake || got.MaxBytes != 10<<20 {
 		t.Fatalf("%+v", got)
 	}

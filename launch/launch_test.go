@@ -210,6 +210,15 @@ type rig struct {
 	desk             *launch.Desk
 }
 
+// abs makes a Unix path of a test absolute on each system.
+func abs(path string) string {
+	out, _ := filepath.Abs(path)
+	return out
+}
+
+// repoDir is the saved workspace folder of FAKE.
+var repoDir = abs("/code/fake")
+
 var fake = provider.Project{Identifier: "FAKE", Title: "Fake project",
 	Ref: wire.ProjectRef{Account: wire.AccountID{Provider: "fake-tracker", ID: "fake"}, ID: "p1", Key: "FAKE"}}
 
@@ -247,7 +256,7 @@ func newRig(t *testing.T) *rig {
 	r.set, err = settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: r.rows})
 	must(err)
 	r.edit(settings.Projects, func(v map[string]any) {
-		v["orca"] = map[string]any{"roots": map[string]any{fake.Ref.StoreKey(): "/code/fake"}}
+		v["orca"] = map[string]any{"roots": map[string]any{fake.Ref.StoreKey(): repoDir}}
 	})
 
 	catalog := agents.NewCatalog(oplog, accounts{}, r.rows, func() string { return "mbp" }, clock)
@@ -327,7 +336,7 @@ func (r *rig) link(key, pane, machine string) {
 // bind gives key the folder dir of mbp.
 func (r *rig) bind(key, dir string) {
 	r.t.Helper()
-	b := wire.WorktreeBinding{Key: key, Machine: "mbp", Root: "/code/fake", Group: dir, Branch: "door", Mode: wire.WorktreeOwn, Source: "link"}
+	b := wire.WorktreeBinding{Key: key, Machine: "mbp", Root: repoDir, Group: dir, Branch: "door", Mode: wire.WorktreeOwn, Source: "link"}
 	if err := r.bindings.Put(key, b); err != nil {
 		r.t.Fatal(err)
 	}
@@ -354,8 +363,8 @@ const subItems = "\n\nWhen you set the parent to Done, set each finished sub-ite
 func request(n string, tab *wire.LaunchTab, change ...func(*wire.LaunchRequest)) wire.LaunchRequest {
 	key, low := "FAKE-"+n, "fake-"+n
 	slug := map[string]string{"1": "fix-the-door", "2": "oil-it", "3": "the-hinge"}[n]
-	p := wire.LaunchRequest{Repo: "/code/fake", Name: key, Note: "https://x/" + key, Branch: low + "/" + slug, Key: "work:" + key,
-		Prompt: "work on https://x/" + key + " in worktree group .wt/" + low + subItems, Tab: tab, WorkDir: "/code/fake/.wt/" + low,
+	p := wire.LaunchRequest{Repo: repoDir, Name: key, Note: "https://x/" + key, Branch: low + "/" + slug, Key: "work:" + key,
+		Prompt: "work on https://x/" + key + " in worktree group .wt/" + low + subItems, Tab: tab, WorkDir: filepath.Join(repoDir, ".wt", low),
 		Title: key + " · claude", Agent: "claude", Profile: "claude", Command: "claude -n " + key}
 	for _, f := range change {
 		f(&p)
@@ -372,6 +381,7 @@ func TestStart(t *testing.T) {
 	reviewer := func(p *wire.LaunchRequest) {
 		p.Profile, p.Title, p.Effort, p.Env = "reviewer", p.Name+" · reviewer", "high", map[string]string{"ITEM": p.Name}
 	}
+	door := abs("/work/door")
 	for _, tc := range []struct {
 		name  string
 		setup func(*rig)
@@ -406,7 +416,7 @@ func TestStart(t *testing.T) {
 			want: request("1", nil, func(p *wire.LaunchRequest) { p.WorkDir, p.Title, p.Branch = "", "", "" })},
 		{name: "a bound folder",
 			setup: func(r *rig) {
-				err := r.bindings.Put("FAKE-1", wire.WorktreeBinding{Key: "FAKE-1", Machine: "mbp", Root: "/code/fake", Group: "/work/door",
+				err := r.bindings.Put("FAKE-1", wire.WorktreeBinding{Key: "FAKE-1", Machine: "mbp", Root: repoDir, Group: door,
 					Branch: "door", Mode: wire.WorktreeOwn, Source: "link"})
 				if err != nil {
 					r.t.Fatal(err)
@@ -414,7 +424,7 @@ func TestStart(t *testing.T) {
 			},
 			args: `{"key":"FAKE-1"}`,
 			want: request("1", doors, func(p *wire.LaunchRequest) {
-				p.WorkDir, p.Branch, p.Prompt = "/work/door", "door", "work on https://x/FAKE-1 in worktree group /work/door"+subItems
+				p.WorkDir, p.Branch, p.Prompt = door, "door", "work on https://x/FAKE-1 in worktree group "+door+subItems
 			})},
 		{name: "the sessions on a second machine", setup: func(r *rig) { r.sessionsOn("mini") }, args: `{"key":"FAKE-1"}`, on: "mini",
 			want: request("1", doors)},
@@ -522,7 +532,7 @@ func TestPlan(t *testing.T) {
 		got := r.self.starts[0]
 		prompt := got.Prompt
 		got.Prompt = ""
-		want := wire.LaunchRequest{Repo: "/code/fake", Name: "FAKE-4", Title: "Plan · FAKE-4 +1", Key: "plan:FAKE-4+FAKE-1", Tab: doors,
+		want := wire.LaunchRequest{Repo: repoDir, Name: "FAKE-4", Title: "Plan · FAKE-4 +1", Key: "plan:FAKE-4+FAKE-1", Tab: doors,
 			Agent: "claude", Profile: "claude", Command: "claude -n plan-fake-4-2"}
 		if !reflect.DeepEqual(got, want) {
 			g, _ := json.Marshal(got)

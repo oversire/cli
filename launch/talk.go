@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -185,6 +186,7 @@ func (d *Desk) stepSessions(ctx context.Context, key string, all []MachineSessio
 }
 
 func inside(path, dir string) bool {
+	path, dir = filepath.ToSlash(path), filepath.ToSlash(dir)
 	return path == dir || strings.HasPrefix(path, dir+"/")
 }
 

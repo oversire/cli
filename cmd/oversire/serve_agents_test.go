@@ -58,6 +58,7 @@ func agentActions(t *testing.T) *action.Book {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { oplog.Close() })
 	rows, err := events.Open(filepath.Join(dir, "events.db"), nil)
 	if err != nil {
 		t.Fatal(err)

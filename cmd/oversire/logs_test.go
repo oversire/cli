@@ -13,7 +13,9 @@ func TestLogsCommand(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	level := &slog.LevelVar{}
 	book := logbook.New(&strings.Builder{}, level)
-	if err := book.Keep(t.TempDir()); err != nil {
+	dir := t.TempDir()
+	t.Cleanup(book.Close)
+	if err := book.Keep(dir); err != nil {
 		t.Fatal(err)
 	}
 	appDaemon(t, c, book.Routes(true, func(string) error { return nil })...)

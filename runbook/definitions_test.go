@@ -562,7 +562,7 @@ func newGroupRig(t *testing.T) *groupRig {
 		must(err)
 	}
 	edit(settings.Projects, func(v map[string]any) {
-		v["orca"] = map[string]any{"roots": map[string]any{project.Ref.StoreKey(): "/code/fake"}}
+		v["orca"] = map[string]any{"roots": map[string]any{project.Ref.StoreKey(): abs("/code/fake")}}
 	})
 	catalog := agentdir.NewCatalog(oplog, noAccounts{}, rows, device, home.c.now)
 	_, err = catalog.Put(wire.AgentDef{Name: "reviewer", CLI: "claude", Model: "opus", Effort: "high"}, byPerson)
@@ -604,6 +604,12 @@ func newGroupRig(t *testing.T) *groupRig {
 	return &groupRig{home: home, mini: mini, down: down, machines: machines, books: books, starter: starter, edit: edit, must: must}
 }
 
+// abs makes a Unix path of a test absolute on each system.
+func abs(path string) string {
+	out, _ := filepath.Abs(path)
+	return out
+}
+
 // TestStarter starts runs from the definitions, through the real routes of the engine of each machine.
 func TestStarter(t *testing.T) {
 	g := newGroupRig(t)
@@ -617,7 +623,7 @@ func TestStarter(t *testing.T) {
 	must(err)
 	run = home.run(t, run.ID)
 	if run.Item.Key != "FAKE-1" || run.Title != "Fix door 1" || run.Notes != "n" || run.Origin != "cli" ||
-		run.Place != wire.PlaceTab || run.WorkDir != "/code/fake/.wt/fake-1" {
+		run.Place != wire.PlaceTab || run.WorkDir != abs("/code/fake/.wt/fake-1") {
 		t.Fatalf("%+v", run)
 	}
 	if req := home.l.last(); req.Agent != "claude" || req.Model != "opus" || req.Effort != "high" || req.Profile != "reviewer" {
@@ -634,7 +640,7 @@ func TestStarter(t *testing.T) {
 		ask  RunAsk
 		want string // a part of the error, or "place workDir runbook step" of the run
 	}{
-		{name: "the runbook Ship", key: "FAKE-2", want: "tab /code/fake/.wt/fake-2 ship implement"},
+		{name: "the runbook Ship", key: "FAKE-2", want: "tab " + abs("/code/fake/.wt/fake-2") + " ship implement"},
 		{name: "in a workspace, at a step", key: "FAKE-3", ask: RunAsk{In: "Workspace", At: "review"}, want: "  ship review"},
 		{name: "Plan reads the repo in place", key: "FAKE-4", ask: RunAsk{Runbook: "plan"}, want: "tab  plan plan"},
 		{name: "an open run", key: "FAKE-2", want: "FAKE-2 has the open run "},
@@ -671,7 +677,7 @@ func TestStarter(t *testing.T) {
 	edit(settings.Projects, func(v map[string]any) { delete(v, "orca") })
 	for _, tc := range []struct{ key, root, want string }{
 		{"FAKE-3", "", "FAKE has no saved Orca workspace."},
-		{"FAKE-4", "/code/other", "/code/other"},
+		{"FAKE-4", abs("/code/other"), abs("/code/other")},
 	} {
 		run, err = start(tc.key, RunAsk{Root: tc.root})
 		if err == nil {

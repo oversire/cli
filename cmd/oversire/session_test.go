@@ -193,6 +193,15 @@ func TestSessionCommandsOfAnotherMachine(t *testing.T) {
 		},
 	}}
 	fakeDaemon(t, c, d)
+	// This machine is "mbp", not the host name: a CI runner can have the name "mini".
+	cfg, _, err := c.paths.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Name = "mbp"
+	if err := c.paths.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct{ args, want string }{
 		{"session turns OVERSIRE-12 --machine mini", "GET /v1/sessions/b/turns?after=0&machine=mini "},
 		{"session watch b --machine mini", "GET /v1/sessions/b/stream?machine=mini "},

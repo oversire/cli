@@ -162,6 +162,7 @@ func newEnv(t *testing.T, engine map[string]any) *env {
 	if e.rows, err = events.Open(filepath.Join(dir, "events.db"), time.Now); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { e.rows.Close() })
 	e.o = ai.Options{Path: filepath.Join(dir, "ai.json"), Settings: e.book, Vault: agentsecret.NewKeychain(nil, "", "oversire.ai", filepath.Join(dir, "secrets"), nil),
 		HTTP: hs.Client(), Start: e.cli, Limits: &limits{}, Usage: e.rows, Machine: func() string { return "mbp" },
 		Now:   func() time.Time { return e.clock },

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -87,6 +88,7 @@ func TestTalk(t *testing.T) {
 	home := func(list ...wire.DaemonSession) func(*rig) { return func(r *rig) { r.self.live = list } }
 	there := func(list ...wire.DaemonSession) func(*rig) { return func(r *rig) { r.mini.live = list } }
 	const send = `{"key":"fake-1","text":"go on"}`
+	door := abs("/work/door")
 	for _, tc := range []struct {
 		name  string
 		setup func(*rig)
@@ -129,14 +131,14 @@ func TestTalk(t *testing.T) {
 			summary: "$ go test\nok", self: []string{"read p9 40"}},
 		{name: "the only live session in the bound folder", id: "session.tail", args: `{"key":"FAKE-1","lines":900}`,
 			setup: func(r *rig) {
-				r.bind("FAKE-1", "/work/door")
-				r.self.live = []wire.DaemonSession{session("f", "", func(s *wire.DaemonSession) { s.Cwd = "/work/door/cli" })}
+				r.bind("FAKE-1", door)
+				r.self.live = []wire.DaemonSession{session("f", "", func(s *wire.DaemonSession) { s.Cwd = filepath.Join(door, "cli") })}
 			},
 			summary: "$ go test\nok", self: []string{"read f 200"}},
 		{name: "two sessions in the bound folder", id: "session.tail", args: `{"key":"FAKE-1"}`,
 			setup: func(r *rig) {
-				r.bind("FAKE-1", "/work/door")
-				in := func(s *wire.DaemonSession) { s.Cwd = "/work/door" }
+				r.bind("FAKE-1", door)
+				in := func(s *wire.DaemonSession) { s.Cwd = door }
 				r.self.live = []wire.DaemonSession{session("f", "", in), session("g", "", in)}
 			},
 			status: wire.AppCallNotAllowed, summary: "FAKE-1 has no session."},

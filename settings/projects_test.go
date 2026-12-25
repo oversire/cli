@@ -29,6 +29,11 @@ func TestProjectActions(t *testing.T) {
 		t.Fatal(err)
 	}
 	ws := filepath.Join(root, "ws")
+	// quote makes a JSON string: a Windows path has backslashes.
+	quote := func(s string) string {
+		b, _ := json.Marshal(s)
+		return string(b)
+	}
 	r.acts.Add(settings.NewProjectActions(r.book, settings.ProjectSources{
 		Projects: func() []provider.Project {
 			return []provider.Project{
@@ -56,13 +61,13 @@ func TestProjectActions(t *testing.T) {
 		{"project.setLinks", `{"project":"ACME","add":["a b"]}`, "a b is not an org or owner/repo.", ""},
 		{"project.setLinks", `{"project":"ACME","root":"ws"}`, "The workspace folder ws is not an absolute path.", ""},
 		{"project.setLinks", `{"project":"ACME","remove":["x"]}`, "ACME has no GitHub link x. Links: none.", ""},
-		{"project.setLinks", `{"project":"acme","add":[" acme/app/ ","ACME/APP"],"root":"` + ws + `/","branchTemplate":" {key} "}`,
+		{"project.setLinks", `{"project":"acme","add":[" acme/app/ ","ACME/APP"],"root":` + quote(ws+"/") + `,"branchTemplate":" {key} "}`,
 			"ACME links: acme/app. Workspace: " + ws + ". Not linked: acme/lib.", "github,orcaRoot,branchTemplate"},
-		{"project.setLinks", `{"project":"ACME","add":["acme/app"],"root":"` + ws + `"}`, "ACME links: acme/app.", ""},
+		{"project.setLinks", `{"project":"ACME","add":["acme/app"],"root":` + quote(ws) + `}`, "ACME links: acme/app.", ""},
 		{"project.setLinks", `{"project":"ACME","remove":["ACME/app"],"add":["acme"],"branchTemplate":""}`,
 			"ACME links: acme. Workspace: " + ws + ".", "github,branchTemplate"},
-		{"project.links", `{"dirs":["` + ws + `/app/src"]}`, `"root":"` + ws + `","missing":[]`, ""},
-		{"project.links", `{"dirs":["` + ws + `-other"]}`, "No project matches", ""},
+		{"project.links", `{"dirs":[` + quote(ws+"/app/src") + `]}`, `"root":` + quote(ws) + `,"missing":[]`, ""},
+		{"project.links", `{"dirs":[` + quote(ws+"-other") + `]}`, "No project matches", ""},
 
 		{"project.setReview", `{"project":"nope","mode":"pr"}`, "OverSire has no loaded project nope.", ""},
 		{"project.setReview", `{"project":"ACME","mode":"both"}`, "mode is auto, local or pr.", ""},

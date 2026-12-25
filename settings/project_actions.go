@@ -513,7 +513,7 @@ func (a *ProjectActions) setLinks(ctx context.Context, c action.Call) (action.An
 	old := a.root(p)
 	root := old
 	if in.Root != nil {
-		if root = strings.TrimSpace(*in.Root); root != "" && !strings.HasPrefix(root, "/") && !strings.HasPrefix(root, "~") {
+		if root = strings.TrimSpace(*in.Root); root != "" && !filepath.IsAbs(root) && !strings.HasPrefix(root, "/") && !strings.HasPrefix(root, "~") {
 			return action.Answer{}, errors.New("The workspace folder " + root + " is not an absolute path.")
 		}
 		if len(root) > 1 {

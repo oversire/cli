@@ -108,6 +108,12 @@ func TestRunner(t *testing.T) {
 	})
 }
 
+// abs makes a Unix path of a test absolute on each system.
+func abs(path string) string {
+	out, _ := filepath.Abs(path)
+	return out
+}
+
 type vendors struct{ p provider.Provider }
 
 func (v vendors) Provider(context.Context, wire.AccountID) (provider.Provider, error) {

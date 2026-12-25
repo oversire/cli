@@ -45,6 +45,7 @@ func TestLogRoutes(t *testing.T) {
 	var stderr strings.Builder
 	book := logbook.New(&stderr, &slog.LevelVar{})
 	dir := t.TempDir()
+	t.Cleanup(book.Close)
 	if err := book.Keep(dir); err != nil {
 		t.Fatal(err)
 	}
