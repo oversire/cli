@@ -25,6 +25,8 @@ import (
 	"github.com/oversire/cli/gitwatch"
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/internal/core/proc"
+	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
@@ -36,7 +38,6 @@ import (
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -163,14 +164,14 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	desk := launch.NewDesk(launch.Options{Board: board, Settings: set, Agents: agents.NewCatalog(oplog, nil, writer, device, time.Now),
 		Binder: binder, Bindings: index, Group: machines, Links: store.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device),
 		Now: time.Now})
-	sources := settings.ProjectSources{Projects: func() []settings.Project {
+	sources := webserver.ProjectSources{Projects: func() []settings.Project {
 		var out []settings.Project
 		for _, p := range projects {
 			out = append(out, p.Ref.SettingsProject(p.Identifier))
 		}
 		return out
 	}}
-	books := runbook.NewDefinitions(runbook.DefOptions{Settings: set, Projects: settings.NewProjectActions(set, sources),
+	books := runbook.NewDefinitions(runbook.DefOptions{Settings: set, Projects: webserver.NewProjectActions(set, sources),
 		Tracked: sources.Projects, Machine: "mbp", Rows: noRows{}, Agents: func() []string { return []string{"claude"} }})
 	relations := work.NewRelations(board, filepath.Join(dir, "relations.json"))
 	must(relations.Load(ctx, []string{"FAKE-1", "FAKE-2"}))

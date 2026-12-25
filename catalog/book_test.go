@@ -14,12 +14,12 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/catalog"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/oversire/oversiretest"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
 )
 

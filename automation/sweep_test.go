@@ -22,12 +22,12 @@ import (
 	"github.com/oversire/cli/gitwatch"
 	machines "github.com/oversire/cli/group"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )

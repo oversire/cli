@@ -14,6 +14,7 @@ import (
 	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/events"
 	webstream "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/orders"
 	"github.com/oversire/cli/pace"
@@ -22,7 +23,6 @@ import (
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/snap"
 	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/term"
@@ -136,9 +136,9 @@ func openStarts(o launch.Options, oplog *homestore.OpLog, device func() string) 
 
 // openRunbooks makes the runbook definitions of the home, and their actions with those of the project settings
 // (OVERSIRE-1277). inUse reads the runs of the group and lanes the queue: both work after the start of serve.
-func openRunbooks(ctx context.Context, book *settings.Book, src settings.ProjectSources, shared *agents.Catalog, inUse func(ctx context.Context, id string) error,
+func openRunbooks(ctx context.Context, book *settings.Book, src webstream.ProjectSources, shared *agents.Catalog, inUse func(ctx context.Context, id string) error,
 	lanes func() ([]wire.QueueLane, error), machine string, rows settings.Rows) (*runbook.Definitions, []action.Spec) {
-	projects := settings.NewProjectActions(book, src)
+	projects := webstream.NewProjectActions(book, src)
 	var books *runbook.Definitions
 	books = runbook.NewDefinitions(runbook.DefOptions{Settings: book, Projects: projects, Tracked: src.Projects, Machine: machine, Rows: rows,
 		Agents: func() []string { return src.Agents(ctx) },

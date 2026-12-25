@@ -9,9 +9,9 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/catalog"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
 )
 

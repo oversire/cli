@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/link"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
 )
 

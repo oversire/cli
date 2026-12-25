@@ -13,8 +13,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/oversire/cli/action"
+	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
 )
 
@@ -50,7 +51,7 @@ type CheckProblem struct {
 // DefOptions holds what the definitions read and write.
 type DefOptions struct {
 	Settings  *settings.Book
-	Projects  *settings.ProjectActions
+	Projects  *webserver.ProjectActions
 	Tracked   func() []settings.Project
 	Agents    func() []string // the agents that a step can use
 	MakeAgent func(ctx context.Context, who server.Who, d wire.AgentDef) error

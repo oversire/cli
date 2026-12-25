@@ -1,17 +1,17 @@
-package settings
+package server
 
 import (
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/settings"
 )
 
 // AccountLabel is a defined agent account: its id and its name in the texts.
@@ -19,7 +19,7 @@ type AccountLabel struct{ ID, Label string }
 
 // ProjectSources are the parts of the daemon that the project actions read.
 type ProjectSources struct {
-	Projects func() []Project                              // the tracked projects
+	Projects func() []settings.Project                     // the tracked projects
 	Agents   func(ctx context.Context) []string            // the agents that a project can name
 	Accounts func() []AccountLabel                         // the defined agent accounts
 	Branch   func(ctx context.Context, repo string) string // the default branch of owner/name, or ""
@@ -27,112 +27,112 @@ type ProjectSources struct {
 
 // ProjectActions are the actions on the settings of one project.
 type ProjectActions struct {
-	b   *Book
+	b   *settings.Book
 	src ProjectSources
 }
 
 // NewProjectActions gives the project actions over the settings book.
-func NewProjectActions(b *Book, src ProjectSources) *ProjectActions {
+func NewProjectActions(b *settings.Book, src ProjectSources) *ProjectActions {
 	return &ProjectActions{b: b, src: src}
 }
 
 // Actions gives the entries of the table.
-func (a *ProjectActions) Actions() []action.Spec {
-	project := action.Arg{Name: "project", Type: action.String, Help: "The project identifier.", Required: true}
-	read := []action.Arg{
-		{Name: "project", Type: action.String, Help: "The project identifier. Optional."},
-		{Name: "key", Type: action.String, Help: "An item key, for example OVERSIRE-12."},
-		{Name: "dirs", Type: action.Strings, Help: "Folders of the caller. The workspace folder that holds one of them picks the project."},
+func (a *ProjectActions) Actions() []Action {
+	project := ActionArg{Name: "project", Type: ArgString, Help: "The project identifier.", Required: true}
+	read := []ActionArg{
+		{Name: "project", Type: ArgString, Help: "The project identifier. Optional."},
+		{Name: "key", Type: ArgString, Help: "An item key, for example OVERSIRE-12."},
+		{Name: "dirs", Type: ArgStrings, Help: "Folders of the caller. The workspace folder that holds one of them picks the project."},
 	}
-	str := func(name, help string) action.Arg { return action.Arg{Name: name, Type: action.String, Help: help} }
-	return []action.Spec{
-		{ID: "project.setLook", Title: "Set the look of a project", Kind: action.Change, Command: "project look",
+	str := func(name, help string) ActionArg { return ActionArg{Name: name, Type: ArgString, Help: help} }
+	return []Action{
+		{ID: "project.setLook", Title: "Set the look of a project", Kind: ActionChange, Command: "project look",
 			Help: "Changes how a project shows: the source of its icon, the color of its letter, and if it is hidden or muted. " +
 				"A missing arg stays as it is. Returns the changed fields.",
-			Args: []action.Arg{project,
+			Args: []ActionArg{project,
 				str("icon", "auto, upload, tracker, letter, repo:owner/name or org:name."),
 				str("color", "#RRGGBB, or none."),
-				{Name: "hidden", Type: action.Bool, Help: "True: the sidebar does not show the project."},
-				{Name: "muted", Type: action.Bool, Help: "True: the project sends no notice."}},
+				{Name: "hidden", Type: ArgBool, Help: "True: the sidebar does not show the project."},
+				{Name: "muted", Type: ArgBool, Help: "True: the project sends no notice."}},
 			Run: a.setLook},
-		{ID: "project.artifacts", Title: "Artifact target", Kind: action.Read, Command: "project artifacts", Args: []action.Arg{project},
+		{ID: "project.artifacts", Title: "Artifact target", Kind: ActionRead, Command: "project artifacts", Args: []ActionArg{project},
 			Help: "Gives where the new artifacts of a project go. Returns {project, target, label}: the raw target (mac or claude:<name>; null is This Mac) and its title.",
 			Run:  a.artifacts},
-		{ID: "project.setArtifacts", Title: "Set the artifact target", Kind: action.Change, Command: "project artifacts",
+		{ID: "project.setArtifacts", Title: "Set the artifact target", Kind: ActionChange, Command: "project artifacts",
 			Help: "Changes where the new artifacts of a project go: mac, claude:<name> (a defined account of Claude of home); none goes back to This Mac. " +
 				"The old artifacts stay: run oversire artifact move to move them. Returns {project, target, label}, as project.artifacts does.",
-			Args: []action.Arg{project, {Name: "to", Type: action.String, Help: "mac, claude:<name> or none.", Required: true}},
+			Args: []ActionArg{project, {Name: "to", Type: ArgString, Help: "mac, claude:<name> or none.", Required: true}},
 			Run:  a.setArtifacts},
-		{ID: "project.links", Title: "Project links", Kind: action.Read, Command: "project links", Args: read,
+		{ID: "project.links", Title: "Project links", Kind: ActionRead, Command: "project links", Args: read,
 			Help: "Gives the Links card of a project: the GitHub links, the workspace folder and the branch template. Give `project`, or `key` and `dirs` (folders) to find the project. " +
 				"Returns {project, github, root, branchTemplate, missing}. missing lists the repos of the workspace folder that no link covers.",
 			Run: a.links},
-		{ID: "project.setLinks", Title: "Set the project links", Kind: action.Change, Command: "project links",
+		{ID: "project.setLinks", Title: "Set the project links", Kind: ActionChange, Command: "project links",
 			Help: "Changes the Links card of a project. A missing arg stays as it is. Returns the new links, as project.links does.",
-			Args: []action.Arg{project,
-				{Name: "add", Type: action.Strings, Help: "GitHub links to add: an org or owner/repo."},
-				{Name: "remove", Type: action.Strings, Help: "GitHub links to remove."},
-				{Name: "set", Type: action.Strings, Help: "Replaces all GitHub links. Not with add or remove."},
+			Args: []ActionArg{project,
+				{Name: "add", Type: ArgStrings, Help: "GitHub links to add: an org or owner/repo."},
+				{Name: "remove", Type: ArgStrings, Help: "GitHub links to remove."},
+				{Name: "set", Type: ArgStrings, Help: "Replaces all GitHub links. Not with add or remove."},
 				str("root", "The workspace folder, an absolute path. An empty string clears it."),
 				str("branchTemplate", "The branch name template. An empty string clears it.")},
 			Run: a.setLinks},
-		{ID: "project.sessions", Title: "Sessions open in", Kind: action.Read, Command: "project sessions", Args: read,
+		{ID: "project.sessions", Title: "Sessions open in", Kind: ActionRead, Command: "project sessions", Args: read,
 			Help: "Gives where the sessions of a project open, and with which agent and model. `openIn` tab: each session is a pane of the tab of its epic, " +
 				"else of its parent item, else of the item, in the main workspace `root`; the code goes to the group `group`. workspace: an own Orca workspace for each item. " +
 				"`agent` is the agent of the sessions, or null for the default agent of OverSire; `model` is its model, or null for the default of the agent. " +
 				"Give `project`, or `key` and `dirs` (folders) to find the project. Returns {project, openIn, root, group, agent, model}.",
 			Run: a.sessions},
-		{ID: "project.setSessions", Title: "Set where sessions open", Kind: action.Change, Command: "project sessions",
+		{ID: "project.setSessions", Title: "Set where sessions open", Kind: ActionChange, Command: "project sessions",
 			Help: "Changes the sessions of a project: `openIn` tab (a pane of a tab of the main workspace) or workspace (an own Orca workspace for each item); " +
 				"`agent` (an agent name, or `orca:<id>` for an agent kind of Orca; empty: the default agent of OverSire); " +
 				"`model` (the model of that agent; empty: the default of the agent). A missing arg stays. Returns the setting, as project.sessions does.",
-			Args: []action.Arg{project,
+			Args: []ActionArg{project,
 				str("openIn", "tab or workspace."),
 				str("agent", "The agent of the sessions: an agent name, or orca:<id> for an agent kind of Orca. Empty: the default agent of OverSire."),
 				str("model", "The model of that agent. Empty: the default of the agent.")},
 			Run: a.setSessions},
-		{ID: "project.review", Title: "Review setting", Kind: action.Read, Command: "project review", Args: read,
+		{ID: "project.review", Title: "Review setting", Kind: ActionRead, Command: "project review", Args: read,
 			Help: "Gives where the code of a project is reviewed: in OverSire or as a pull request. Give `project`, or `key` and `dirs` (folders) to find the project. " +
 				"Returns {project, mode, effective, detected, root, repos, merge, shipMerges, cleanup, line}.",
 			Run: a.review},
-		{ID: "project.setReview", Title: "Set the review setting", Kind: action.Change, Command: "project review",
+		{ID: "project.setReview", Title: "Set the review setting", Kind: ActionChange, Command: "project review",
 			Help: "Changes where the code of a project is reviewed. A missing arg stays as it is. Returns the new review setting, as project.review does.",
-			Args: []action.Arg{project,
+			Args: []ActionArg{project,
 				str("mode", "auto, local or pr."),
-				{Name: "bases", Type: action.Object, Help: "The base branch of each repo: folder name to branch. An empty branch clears the base."},
+				{Name: "bases", Type: ArgObject, Help: "The base branch of each repo: folder name to branch. An empty branch clears the base."},
 				str("merge", "squash, merge or rebase."),
-				{Name: "shipMerges", Type: action.Bool, Help: "True: an agent merges the pull request when CI passes."},
-				{Name: "landMerges", Type: action.Bool, Help: "The old name of shipMerges. Read for one release."},
-				{Name: "cleanup", Type: action.Bool, Help: "True: remove the worktree group after the merge."}},
+				{Name: "shipMerges", Type: ArgBool, Help: "True: an agent merges the pull request when CI passes."},
+				{Name: "landMerges", Type: ArgBool, Help: "The old name of shipMerges. Read for one release."},
+				{Name: "cleanup", Type: ArgBool, Help: "True: remove the worktree group after the merge."}},
 			Run: a.setReview},
 	}
 }
 
 // Match gives the project of a read: the explicit project, else the project of the key, else the project with the
 // longest workspace folder that holds a dir. Two projects with the same folder give no project.
-func (a *ProjectActions) Match(c action.Call) (Project, error) {
+func (a *ProjectActions) Match(c Call) (settings.Project, error) {
 	var in struct {
 		Project string   `json:"project"`
 		Key     string   `json:"key"`
 		Dirs    []string `json:"dirs"`
 	}
 	if err := c.Decode(&in); err != nil {
-		return Project{}, err
+		return settings.Project{}, err
 	}
 	projects := a.src.Projects()
-	find := func(name string) (Project, bool) {
-		i := slices.IndexFunc(projects, func(p Project) bool { return strings.EqualFold(p.Identifier, name) })
+	find := func(name string) (settings.Project, bool) {
+		i := slices.IndexFunc(projects, func(p settings.Project) bool { return strings.EqualFold(p.Identifier, name) })
 		if i < 0 {
-			return Project{}, false
+			return settings.Project{}, false
 		}
 		return projects[i], true
 	}
-	none := func() (Project, error) {
+	none := func() (settings.Project, error) {
 		at := in.Project
 		if at == "" && len(in.Dirs) > 0 {
 			at = in.Dirs[0]
 		}
-		return Project{}, errors.New("No project matches " + cmp.Or(at, in.Key, "here") + ". Pass --project.")
+		return settings.Project{}, errors.New("No project matches " + cmp.Or(at, in.Key, "here") + ". Pass --project.")
 	}
 	if in.Project != "" {
 		if p, ok := find(in.Project); ok {
@@ -155,30 +155,30 @@ func (a *ProjectActions) Match(c action.Call) (Project, error) {
 }
 
 // Named gives the project of a change.
-func (a *ProjectActions) Named(name string) (Project, error) {
+func (a *ProjectActions) Named(name string) (settings.Project, error) {
 	for _, p := range a.src.Projects() {
 		if strings.EqualFold(p.Identifier, name) {
 			return p, nil
 		}
 	}
-	return Project{}, action.NotAllowed("OverSire has no loaded project %s.", name)
+	return settings.Project{}, NotAllowed("OverSire has no loaded project %s.", name)
 }
 
-func (a *ProjectActions) local(p Project) ProjectSettings {
+func (a *ProjectActions) local(p settings.Project) settings.ProjectSettings {
 	return a.b.Now().Project(p.Identifier)
 }
 
 // root gives the workspace folder of a project, or "".
-func (a *ProjectActions) root(p Project) string {
+func (a *ProjectActions) root(p settings.Project) string {
 	return a.b.Now().Root(p)
 }
 
-func (a *ProjectActions) reviewOf(ctx context.Context, p Project) action.Answer {
+func (a *ProjectActions) reviewOf(ctx context.Context, p settings.Project) Answer {
 	s := a.local(p).Review
 	root := a.root(p)
-	_, reason := Detect(root)
-	r := wire.ProjectReview{Project: p.Identifier, Mode: cmp.Or(s.Mode, "auto"), Detected: reason, Root: root,
-		Repos: ReviewRepos(ctx, root, s.Bases), Merge: string(s.MergeMethod()), ShipMerges: s.Ships(), Cleanup: true}
+	_, reason := settings.Detect(root)
+	r := settings.ProjectReview{Project: p.Identifier, Mode: cmp.Or(s.Mode, "auto"), Detected: reason, Root: root,
+		Repos: settings.ReviewRepos(ctx, root, s.Bases), Merge: string(s.MergeMethod()), ShipMerges: s.Ships(), Cleanup: true}
 	if s.Cleanup != nil {
 		r.Cleanup = *s.Cleanup
 	}
@@ -189,22 +189,22 @@ func (a *ProjectActions) reviewOf(ctx context.Context, p Project) action.Answer 
 		}
 	}
 	r.Line = reviewLine(r)
-	return action.Answer{Summary: r.Line, Data: struct {
-		wire.ProjectReview
+	return Answer{Summary: r.Line, Data: struct {
+		settings.ProjectReview
 		LandMerges bool `json:"landMerges"` // the old name of shipMerges, for an older CLI (OVERSIRE-789)
 	}{r, r.ShipMerges}}
 }
 
 // reviewLine is the "This session" review line of the ticket skill.
-func reviewLine(r wire.ProjectReview) string {
+func reviewLine(r settings.ProjectReview) string {
 	switch r.Effective {
 	case "local":
 		return "- Review: in OverSire. Ship merges locally. No push."
 	case "pr":
 	default:
-		return "- Review: unknown. " + NoRoot
+		return "- Review: unknown. " + settings.NoRoot
 	}
-	base := func(repo wire.ProjectReviewRepo) string {
+	base := func(repo settings.ProjectReviewRepo) string {
 		return cmp.Or(repo.Base, repo.GithubDefault, "GitHub default")
 	}
 	bases := "GitHub default"
@@ -228,95 +228,116 @@ func reviewLine(r wire.ProjectReview) string {
 	return "- Review: pull request. Base: " + bases + ". Merge: " + merge + ". Ship merges: " + ship + "."
 }
 
-func (a *ProjectActions) review(ctx context.Context, c action.Call) (action.Answer, error) {
+func (a *ProjectActions) review(ctx context.Context, c Call) (Answer, error) {
 	p, err := a.Match(c)
 	if err != nil {
-		return action.Answer{}, err
+		return Answer{}, err
 	}
 	return a.reviewOf(ctx, p), nil
 }
 
-func (a *ProjectActions) setReview(ctx context.Context, c action.Call) (action.Answer, error) {
-	var in struct {
-		Project    string          `json:"project"`
-		Mode       *string         `json:"mode"`
-		Merge      *string         `json:"merge"`
-		Bases      json.RawMessage `json:"bases"`
-		ShipMerges *bool           `json:"shipMerges"`
-		LandMerges *bool           `json:"landMerges"`
-		Cleanup    *bool           `json:"cleanup"`
-	}
-	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
-	}
-	p, err := a.Named(in.Project)
-	if err != nil {
-		return action.Answer{}, err
-	}
+// reviewArgs are the args of project.setReview. A nil field stays.
+type reviewArgs struct {
+	Project    string          `json:"project"`
+	Mode       *string         `json:"mode"`
+	Merge      *string         `json:"merge"`
+	Bases      json.RawMessage `json:"bases"`
+	ShipMerges *bool           `json:"shipMerges"`
+	LandMerges *bool           `json:"landMerges"`
+	Cleanup    *bool           `json:"cleanup"`
+}
+
+func (in reviewArgs) ship() *bool { return cmp.Or(in.ShipMerges, in.LandMerges) }
+
+// check gives the bases of the args, or the error of args that give no good change.
+func (in reviewArgs) check() (map[string]string, error) {
 	if in.Mode != nil && !slices.Contains([]string{"auto", "local", "pr"}, *in.Mode) {
-		return action.Answer{}, errors.New("mode is auto, local or pr.")
+		return nil, errors.New("mode is auto, local or pr.") //nolint:staticcheck // a person reads the text
 	}
 	if in.Merge != nil && !slices.Contains([]string{"squash", "merge", "rebase"}, *in.Merge) {
-		return action.Answer{}, errors.New("merge is squash, merge or rebase.")
+		return nil, errors.New("merge is squash, merge or rebase.") //nolint:staticcheck // a person reads the text
 	}
 	var bases map[string]string
 	if in.Bases != nil && json.Unmarshal(in.Bases, &bases) != nil {
-		return action.Answer{}, errors.New("bases maps a folder name to a branch.")
+		return nil, errors.New("bases maps a folder name to a branch.") //nolint:staticcheck // a person reads the text
 	}
-	ship := cmp.Or(in.ShipMerges, in.LandMerges)
-	if in.Mode == nil && in.Merge == nil && in.Bases == nil && ship == nil && in.Cleanup == nil {
-		return action.Answer{}, action.NotAllowed("Give a change.")
+	if in.Mode == nil && in.Merge == nil && in.Bases == nil && in.ship() == nil && in.Cleanup == nil {
+		return nil, NotAllowed("Give a change.")
+	}
+	return bases, nil
+}
+
+// apply writes the change into the review settings of a project, and gives the names of the changed fields.
+func (in reviewArgs) apply(review map[string]any, have settings.ReviewSettings, bases map[string]string) []string {
+	var fields []string
+	set := func(key, field string, changed bool, v any) {
+		if changed {
+			review[key], fields = v, append(fields, field)
+		}
+	}
+	if in.Mode != nil {
+		set("mode", "reviewMode", *in.Mode != cmp.Or(have.Mode, "auto"), *in.Mode)
+	}
+	next, changed := changedBases(have.Bases, bases)
+	set("bases", "reviewBases", changed, next)
+	if in.Merge != nil {
+		set("merge", "reviewMerge", *in.Merge != cmp.Or(have.Merge, "squash"), *in.Merge)
+	}
+	if ship := in.ship(); ship != nil {
+		old := cmp.Or(have.ShipMerges, have.LandMerges)
+		set("shipMerges", "reviewShipMerges", *ship != (old == nil || *old), *ship)
+		delete(review, "landMerges")
+	}
+	if in.Cleanup != nil {
+		set("cleanup", "reviewCleanup", *in.Cleanup != (have.Cleanup == nil || *have.Cleanup), *in.Cleanup)
+	}
+	return fields
+}
+
+// changedBases puts the given bases over the ones that the project has. An empty branch clears the base.
+func changedBases(have, given map[string]string) (next map[string]string, changed bool) {
+	next = map[string]string{}
+	maps.Copy(next, have)
+	for folder, base := range given {
+		base = strings.TrimSpace(base)
+		changed = changed || next[folder] != base
+		if base == "" {
+			delete(next, folder)
+		} else {
+			next[folder] = base
+		}
+	}
+	return next, changed
+}
+
+func (a *ProjectActions) setReview(ctx context.Context, c Call) (Answer, error) {
+	var in reviewArgs
+	if err := c.Decode(&in); err != nil {
+		return Answer{}, err
+	}
+	p, err := a.Named(in.Project)
+	if err != nil {
+		return Answer{}, err
+	}
+	bases, err := in.check()
+	if err != nil {
+		return Answer{}, err
 	}
 	have := a.local(p).Review
 	err = a.b.EditProject(ctx, c.Who, p.Identifier, func(project, _ map[string]any) ([]string, error) {
-		review := Object(project, "review")
-		var fields []string
-		set := func(key, field string, changed bool, v any) {
-			if changed {
-				review[key], fields = v, append(fields, field)
-			}
-		}
-		if in.Mode != nil {
-			set("mode", "reviewMode", *in.Mode != cmp.Or(have.Mode, "auto"), *in.Mode)
-		}
-		next, changed := map[string]string{}, false
-		for folder, base := range have.Bases {
-			next[folder] = base
-		}
-		for folder, base := range bases {
-			base = strings.TrimSpace(base)
-			changed = changed || next[folder] != base
-			if base == "" {
-				delete(next, folder)
-			} else {
-				next[folder] = base
-			}
-		}
-		set("bases", "reviewBases", changed, next)
-		if in.Merge != nil {
-			set("merge", "reviewMerge", *in.Merge != cmp.Or(have.Merge, "squash"), *in.Merge)
-		}
-		if ship != nil {
-			old := cmp.Or(have.ShipMerges, have.LandMerges)
-			set("shipMerges", "reviewShipMerges", *ship != (old == nil || *old), *ship)
-			delete(review, "landMerges")
-		}
-		if in.Cleanup != nil {
-			set("cleanup", "reviewCleanup", *in.Cleanup != (have.Cleanup == nil || *have.Cleanup), *in.Cleanup)
-		}
-		return fields, nil
+		return in.apply(settings.Object(project, "review"), have, bases), nil
 	})
 	if err != nil {
-		return action.Answer{}, err
+		return Answer{}, err
 	}
 	return a.reviewOf(ctx, p), nil
 }
 
-func (a *ProjectActions) linksOf(ctx context.Context, p Project) action.Answer {
+func (a *ProjectActions) linksOf(ctx context.Context, p settings.Project) Answer {
 	local := a.local(p)
-	r := wire.ProjectLinks{Project: p.Identifier, Github: append([]string{}, local.GitHub...), Root: a.root(p),
+	r := settings.ProjectLinks{Project: p.Identifier, Github: append([]string{}, local.GitHub...), Root: a.root(p),
 		BranchTemplate: local.BranchTemplate, Missing: []string{}}
-	for _, repo := range ReviewRepos(ctx, r.Root, nil) {
+	for _, repo := range settings.ReviewRepos(ctx, r.Root, nil) {
 		owner, _, _ := strings.Cut(repo.Repo, "/")
 		if repo.Repo != "" && !hasFold(r.Github, repo.Repo) && !hasFold(r.Github, owner) {
 			r.Missing = append(r.Missing, repo.Repo)
@@ -329,74 +350,60 @@ func (a *ProjectActions) linksOf(ctx context.Context, p Project) action.Answer {
 	if len(r.Missing) > 0 {
 		line += " Not linked: " + strings.Join(r.Missing, ", ") + "."
 	}
-	return action.Answer{Summary: line, Data: r}
+	return Answer{Summary: line, Data: r}
 }
 
 func hasFold(list []string, s string) bool {
 	return slices.ContainsFunc(list, func(e string) bool { return strings.EqualFold(e, s) })
 }
 
-func (a *ProjectActions) links(ctx context.Context, c action.Call) (action.Answer, error) {
+func (a *ProjectActions) links(ctx context.Context, c Call) (Answer, error) {
 	p, err := a.Match(c)
 	if err != nil {
-		return action.Answer{}, err
+		return Answer{}, err
 	}
 	return a.linksOf(ctx, p), nil
 }
 
-func (a *ProjectActions) setLinks(ctx context.Context, c action.Call) (action.Answer, error) {
-	var in struct {
-		Project        string   `json:"project"`
-		Add            []string `json:"add"`
-		Remove         []string `json:"remove"`
-		Set            []string `json:"set"` // nil: keep
-		Root           *string  `json:"root"`
-		BranchTemplate *string  `json:"branchTemplate"`
-	}
-	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
-	}
-	p, err := a.Named(in.Project)
-	if err != nil {
-		return action.Answer{}, err
-	}
+// linksArgs are the args of project.setLinks. A nil field stays.
+type linksArgs struct {
+	Project        string   `json:"project"`
+	Add            []string `json:"add"`
+	Remove         []string `json:"remove"`
+	Set            []string `json:"set"` // nil: keep
+	Root           *string  `json:"root"`
+	BranchTemplate *string  `json:"branchTemplate"`
+}
+
+func (in linksArgs) check() error {
 	if len(in.Add) == 0 && len(in.Remove) == 0 && in.Set == nil && in.Root == nil && in.BranchTemplate == nil {
-		return action.Answer{}, action.NotAllowed("Give a change.")
+		return NotAllowed("Give a change.")
 	}
 	if in.Set != nil && len(in.Add)+len(in.Remove) > 0 {
-		return action.Answer{}, action.NotAllowed("Give set, or add and remove. Not both.")
+		return NotAllowed("Give set, or add and remove. Not both.")
 	}
-	clean := func(list []string) ([]string, error) {
-		out := []string{}
-		for _, l := range list {
-			n, ok := NormalLink(l)
-			if !ok {
-				return nil, errors.New(l + " is not an org or owner/repo.")
-			}
-			if !hasFold(out, n) {
-				out = append(out, n)
-			}
-		}
-		return out, nil
-	}
-	add, err := clean(in.Add)
+	return nil
+}
+
+// links gives the GitHub links of a project after the change. old are the links that it has.
+func (in linksArgs) links(identifier string, old []string) ([]string, error) {
+	add, err := cleanLinks(in.Add)
 	if err != nil {
-		return action.Answer{}, err
+		return nil, err
 	}
-	remove, err := clean(in.Remove)
+	remove, err := cleanLinks(in.Remove)
 	if err != nil {
-		return action.Answer{}, err
+		return nil, err
 	}
-	have := a.local(p)
-	github := slices.Clone(have.GitHub)
+	github := slices.Clone(old)
 	if in.Set != nil {
-		if github, err = clean(in.Set); err != nil {
-			return action.Answer{}, err
+		if github, err = cleanLinks(in.Set); err != nil {
+			return nil, err
 		}
 	}
 	for _, l := range remove {
 		if !hasFold(github, l) {
-			return action.Answer{}, action.NotAllowed("%s has no GitHub link %s. Links: %s.", p.Identifier, l, cmp.Or(strings.Join(have.GitHub, ", "), "none"))
+			return nil, NotAllowed("%s has no GitHub link %s. Links: %s.", identifier, l, cmp.Or(strings.Join(old, ", "), "none"))
 		}
 		github = slices.DeleteFunc(github, func(e string) bool { return strings.EqualFold(e, l) })
 	}
@@ -405,15 +412,59 @@ func (a *ProjectActions) setLinks(ctx context.Context, c action.Call) (action.An
 			github = append(github, l)
 		}
 	}
+	return github, nil
+}
+
+// root gives the workspace folder after the change.
+func (in linksArgs) root(old string) (string, error) {
+	if in.Root == nil {
+		return old, nil
+	}
+	root := strings.TrimSpace(*in.Root)
+	if root != "" && !filepath.IsAbs(root) && !strings.HasPrefix(root, "/") && !strings.HasPrefix(root, "~") {
+		return "", errors.New("The workspace folder " + root + " is not an absolute path.")
+	}
+	if len(root) > 1 {
+		root = strings.TrimSuffix(root, "/")
+	}
+	return root, nil
+}
+
+func cleanLinks(list []string) ([]string, error) {
+	out := []string{}
+	for _, l := range list {
+		n, ok := settings.NormalLink(l)
+		if !ok {
+			return nil, errors.New(l + " is not an org or owner/repo.")
+		}
+		if !hasFold(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out, nil
+}
+
+func (a *ProjectActions) setLinks(ctx context.Context, c Call) (Answer, error) {
+	var in linksArgs
+	if err := c.Decode(&in); err != nil {
+		return Answer{}, err
+	}
+	p, err := a.Named(in.Project)
+	if err != nil {
+		return Answer{}, err
+	}
+	if err := in.check(); err != nil {
+		return Answer{}, err
+	}
+	have := a.local(p)
+	github, err := in.links(p.Identifier, have.GitHub)
+	if err != nil {
+		return Answer{}, err
+	}
 	old := a.root(p)
-	root := old
-	if in.Root != nil {
-		if root = strings.TrimSpace(*in.Root); root != "" && !filepath.IsAbs(root) && !strings.HasPrefix(root, "/") && !strings.HasPrefix(root, "~") {
-			return action.Answer{}, errors.New("The workspace folder " + root + " is not an absolute path.")
-		}
-		if len(root) > 1 {
-			root = strings.TrimSuffix(root, "/")
-		}
+	root, err := in.root(old)
+	if err != nil {
+		return Answer{}, err
 	}
 	err = a.b.EditProject(ctx, c.Who, p.Identifier, func(project, roots map[string]any) ([]string, error) {
 		var fields []string
@@ -439,12 +490,12 @@ func (a *ProjectActions) setLinks(ctx context.Context, c action.Call) (action.An
 		return fields, nil
 	})
 	if err != nil {
-		return action.Answer{}, err
+		return Answer{}, err
 	}
 	return a.linksOf(ctx, p), nil
 }
 
-func (a *ProjectActions) sessionsOf(p Project) action.Answer {
+func (a *ProjectActions) sessionsOf(p settings.Project) Answer {
 	local := a.local(p)
 	r := struct {
 		Project string `json:"project"`
@@ -470,39 +521,31 @@ func (a *ProjectActions) sessionsOf(p Project) action.Answer {
 	case r.Agent != "":
 		line += " Sessions use " + r.Agent + "."
 	}
-	return action.Answer{Summary: line, Data: r}
+	return Answer{Summary: line, Data: r}
 }
 
-func (a *ProjectActions) sessions(_ context.Context, c action.Call) (action.Answer, error) {
+func (a *ProjectActions) sessions(_ context.Context, c Call) (Answer, error) {
 	p, err := a.Match(c)
 	if err != nil {
-		return action.Answer{}, err
+		return Answer{}, err
 	}
 	return a.sessionsOf(p), nil
 }
 
-func (a *ProjectActions) setSessions(ctx context.Context, c action.Call) (action.Answer, error) {
-	var in struct {
-		Project string  `json:"project"`
-		OpenIn  *string `json:"openIn"`
-		Agent   *string `json:"agent"`
-		Model   *string `json:"model"`
-	}
-	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
-	}
-	p, err := a.Named(in.Project)
-	if err != nil {
-		return action.Answer{}, err
-	}
-	if in.OpenIn == nil && in.Agent == nil && in.Model == nil {
-		return action.Answer{}, action.NotAllowed("Give a change.")
-	}
-	have := a.local(p)
+// sessionsArgs are the args of project.setSessions. A nil field stays.
+type sessionsArgs struct {
+	Project string  `json:"project"`
+	OpenIn  *string `json:"openIn"`
+	Agent   *string `json:"agent"`
+	Model   *string `json:"model"`
+}
+
+// sessionValues gives the keys that the args change, each with its new value. An empty value clears the key.
+func (a *ProjectActions) sessionValues(ctx context.Context, in sessionsArgs, have settings.ProjectSettings) (map[string]string, error) {
 	values := map[string]string{}
 	if in.OpenIn != nil {
 		if v := strings.ToLower(*in.OpenIn); v != "tab" && v != "workspace" {
-			return action.Answer{}, errors.New("openIn is tab or workspace.")
+			return nil, errors.New("openIn is tab or workspace.") //nolint:staticcheck // a person reads the text
 		} else if v != cmp.Or(have.SessionsIn, "tab") {
 			values["sessionsIn"] = v
 		}
@@ -511,7 +554,7 @@ func (a *ProjectActions) setSessions(ctx context.Context, c action.Call) (action
 		name := strings.TrimSpace(*in.Agent)
 		if name != "" {
 			if agents := a.src.Agents(ctx); !slices.Contains(agents, name) {
-				return action.Answer{}, action.NotAllowed("There is no agent %s. The agents: %s.", name, strings.Join(agents, ", "))
+				return nil, NotAllowed("There is no agent %s. The agents: %s.", name, strings.Join(agents, ", "))
 			}
 		}
 		if name != have.Agent {
@@ -520,6 +563,25 @@ func (a *ProjectActions) setSessions(ctx context.Context, c action.Call) (action
 	}
 	if in.Model != nil && strings.TrimSpace(*in.Model) != have.AgentModel {
 		values["agentModel"] = strings.TrimSpace(*in.Model)
+	}
+	return values, nil
+}
+
+func (a *ProjectActions) setSessions(ctx context.Context, c Call) (Answer, error) {
+	var in sessionsArgs
+	if err := c.Decode(&in); err != nil {
+		return Answer{}, err
+	}
+	p, err := a.Named(in.Project)
+	if err != nil {
+		return Answer{}, err
+	}
+	if in.OpenIn == nil && in.Agent == nil && in.Model == nil {
+		return Answer{}, NotAllowed("Give a change.")
+	}
+	values, err := a.sessionValues(ctx, in, a.local(p))
+	if err != nil {
+		return Answer{}, err
 	}
 	err = a.b.EditProject(ctx, c.Who, p.Identifier, func(project, _ map[string]any) ([]string, error) {
 		var fields []string
@@ -537,7 +599,7 @@ func (a *ProjectActions) setSessions(ctx context.Context, c action.Call) (action
 		return fields, nil
 	})
 	if err != nil {
-		return action.Answer{}, err
+		return Answer{}, err
 	}
 	return a.sessionsOf(p), nil
 }
@@ -556,7 +618,7 @@ func (a *ProjectActions) targetLabel(target string) string {
 	return "Claude · " + strings.ToUpper(name[:1]) + name[1:] + " (no account)"
 }
 
-func (a *ProjectActions) artifactsOf(p Project) (action.Answer, string) {
+func (a *ProjectActions) artifactsOf(p settings.Project) (Answer, string) {
 	target := a.local(p).ArtifactTarget()
 	label := a.targetLabel(target)
 	r := struct {
@@ -567,38 +629,38 @@ func (a *ProjectActions) artifactsOf(p Project) (action.Answer, string) {
 	if target != "" {
 		r.Target = &target
 	}
-	return action.Answer{Summary: "New artifacts of " + p.Identifier + " go to " + label + ".", Data: r}, target
+	return Answer{Summary: "New artifacts of " + p.Identifier + " go to " + label + ".", Data: r}, target
 }
 
-func (a *ProjectActions) artifacts(_ context.Context, c action.Call) (action.Answer, error) {
+func (a *ProjectActions) artifacts(_ context.Context, c Call) (Answer, error) {
 	var in struct {
 		Project string `json:"project"`
 	}
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return Answer{}, err
 	}
 	p, err := a.Named(in.Project)
 	if err != nil {
-		return action.Answer{}, err
+		return Answer{}, err
 	}
 	answer, _ := a.artifactsOf(p)
 	return answer, nil
 }
 
-func (a *ProjectActions) setArtifacts(ctx context.Context, c action.Call) (action.Answer, error) {
+func (a *ProjectActions) setArtifacts(ctx context.Context, c Call) (Answer, error) {
 	var in struct {
 		Project string `json:"project"`
 		To      string `json:"to"`
 	}
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return Answer{}, err
 	}
 	p, err := a.Named(in.Project)
 	if err != nil {
-		return action.Answer{}, err
+		return Answer{}, err
 	}
-	if in.To != "none" && (ProjectSettings{Artifacts: in.To}).ArtifactTarget() == "" {
-		return action.Answer{}, errors.New("to is mac, claude:<name> or none.")
+	if in.To != "none" && (settings.ProjectSettings{Artifacts: in.To}).ArtifactTarget() == "" {
+		return Answer{}, errors.New("to is mac, claude:<name> or none.") //nolint:staticcheck // a person reads the text
 	}
 	// The row is written also when the target stays.
 	err = a.b.EditProject(ctx, c.Who, p.Identifier, func(project, _ map[string]any) ([]string, error) {
@@ -609,7 +671,7 @@ func (a *ProjectActions) setArtifacts(ctx context.Context, c action.Call) (actio
 		return []string{"artifacts"}, nil
 	})
 	if err != nil {
-		return action.Answer{}, err
+		return Answer{}, err
 	}
 	answer, target := a.artifactsOf(p)
 	if target != "" {
@@ -628,32 +690,28 @@ func iconChoice(v string) (string, bool) {
 	case v == "upload" || v == "tracker" || v == "letter":
 		return v, true
 	case kind == "repo" || kind == "org":
-		g, ok := NormalLink(value)
+		g, ok := settings.NormalLink(value)
 		return kind + ":" + g, ok && strings.Contains(g, "/") == (kind == "repo")
 	}
 	return "", false
 }
 
-func (a *ProjectActions) setLook(ctx context.Context, c action.Call) (action.Answer, error) {
-	var in struct {
-		Project string  `json:"project"`
-		Icon    *string `json:"icon"`
-		Color   *string `json:"color"`
-		Hidden  *bool   `json:"hidden"`
-		Muted   *bool   `json:"muted"`
-	}
-	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
-	}
-	p, err := a.Named(in.Project)
-	if err != nil {
-		return action.Answer{}, err
-	}
+// lookArgs are the args of project.setLook. A nil field stays.
+type lookArgs struct {
+	Project string  `json:"project"`
+	Icon    *string `json:"icon"`
+	Color   *string `json:"color"`
+	Hidden  *bool   `json:"hidden"`
+	Muted   *bool   `json:"muted"`
+}
+
+// values gives the keys that the args change. A nil value removes the key.
+func (in lookArgs) values() (map[string]any, error) {
 	values := map[string]any{} // nil removes the key
 	if in.Icon != nil {
 		icon, ok := iconChoice(*in.Icon)
 		if !ok {
-			return action.Answer{}, action.NotAllowed("The icon is auto, upload, tracker, letter, repo:owner/name or org:name.")
+			return nil, NotAllowed("The icon is auto, upload, tracker, letter, repo:owner/name or org:name.")
 		}
 		values["icon"] = nil
 		if icon != "" {
@@ -667,7 +725,7 @@ func (a *ProjectActions) setLook(ctx context.Context, c action.Call) (action.Ans
 		case colorRE.MatchString(v):
 			values["color"] = v
 		default:
-			return action.Answer{}, action.NotAllowed("The color is #RRGGBB or none.")
+			return nil, NotAllowed("The color is #RRGGBB or none.")
 		}
 	}
 	for key, v := range map[string]*bool{"hidden": in.Hidden, "muted": in.Muted} {
@@ -680,7 +738,23 @@ func (a *ProjectActions) setLook(ctx context.Context, c action.Call) (action.Ans
 		}
 	}
 	if len(values) == 0 {
-		return action.Answer{}, action.NotAllowed("Give a change.")
+		return nil, NotAllowed("Give a change.")
+	}
+	return values, nil
+}
+
+func (a *ProjectActions) setLook(ctx context.Context, c Call) (Answer, error) {
+	var in lookArgs
+	if err := c.Decode(&in); err != nil {
+		return Answer{}, err
+	}
+	p, err := a.Named(in.Project)
+	if err != nil {
+		return Answer{}, err
+	}
+	values, err := in.values()
+	if err != nil {
+		return Answer{}, err
 	}
 	var fields []string
 	err = a.b.EditProject(ctx, c.Who, p.Identifier, func(project, _ map[string]any) ([]string, error) {
@@ -698,7 +772,7 @@ func (a *ProjectActions) setLook(ctx context.Context, c action.Call) (action.Ans
 		return fields, nil
 	})
 	if err != nil {
-		return action.Answer{}, err
+		return Answer{}, err
 	}
-	return action.Answer{Summary: "The look of " + p.Identifier + " is set.", Data: map[string]any{"project": p.Identifier, "fields": fields}}, nil
+	return Answer{Summary: "The look of " + p.Identifier + " is set.", Data: map[string]any{"project": p.Identifier, "fields": fields}}, nil
 }

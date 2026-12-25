@@ -25,7 +25,6 @@ import (
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
-	"github.com/oversire/cli/wire"
 )
 
 type Section string
@@ -149,7 +148,7 @@ func Open(o Options) (*Book, error) {
 		}
 	}
 	if err != nil {
-		b.bad = fmt.Errorf("The settings file %s is not valid: %w", o.Path, err)
+		b.bad = fmt.Errorf("The settings file %s is not valid: %w", o.Path, err) //nolint:staticcheck // a person reads the text
 		return b, b.bad
 	}
 	return b, nil
@@ -568,7 +567,7 @@ func (b *Book) row(ctx context.Context, who event.Actor, s Section, keys []strin
 	b.o.Rows.Add(ctx, event.Draft{
 		ID:        fmt.Sprintf("settings:%s:-:%s:%d", b.o.Machine, s, now.UnixNano()),
 		At:        now,
-		Kind:      wire.KindSettingsChanged,
+		Kind:      KindSettingsChanged,
 		ActorType: who.Type,
 		Actor:     who.Name,
 		Via:       who.Via,
@@ -616,24 +615,10 @@ func (b *Book) take(in map[string]any) ([]Section, []func([]Section), error) {
 	var changed []Section
 	var errs []error
 	for _, s := range Sections() {
-		var v map[string]any
-		switch {
-		case s.ofDaemon() || hashed && given[string(s)] == nil:
+		if s.ofDaemon() || hashed && given[string(s)] == nil {
 			continue
-		case s.flat():
-			v = map[string]any{}
-			for k := range defaultOf(s) {
-				if e, ok := in[k]; ok {
-					v[k] = e
-				}
-			}
-			// The doc of an app has no sessions key when the home runs the sessions.
-			if e, ok := in[string(Sessions)]; ok && s == Sessions {
-				v[string(Sessions)] = e
-			}
-		default:
-			v, _ = in[string(s)].(map[string]any)
 		}
+		v := docSection(in, s)
 		if len(v) == 0 && s != Sessions {
 			continue
 		}
@@ -659,6 +644,25 @@ func (b *Book) take(in map[string]any) ([]Section, []func([]Section), error) {
 		}
 	}
 	return changed, slices.Clone(b.watch), errors.Join(errs...)
+}
+
+// docSection gives the value of a section in a settings doc of an app, or nil.
+func docSection(doc map[string]any, s Section) map[string]any {
+	if !s.flat() {
+		v, _ := doc[string(s)].(map[string]any)
+		return v
+	}
+	v := map[string]any{}
+	for k := range defaultOf(s) {
+		if e, ok := doc[k]; ok {
+			v[k] = e
+		}
+	}
+	// The doc of an app has no sessions key when the home runs the sessions.
+	if e, ok := doc[string(Sessions)]; ok && s == Sessions {
+		v[string(Sessions)] = e
+	}
+	return v
 }
 
 // Doc gives the body of the settings doc (HomeSettings v1). The sections of the daemon are not in it.

@@ -15,9 +15,73 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/gitremote"
 	"github.com/oversire/cli/internal/core/proc"
-	base "github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/wire"
 )
+
+// Project is one tracked project, for the functions that read its settings.
+type Project struct{ Account, ID, Identifier string }
+
+// StoreKey is the key of projects.orca.roots.
+func (p Project) StoreKey() string { return p.Account + "/" + p.ID }
+
+type MergeMethod string
+
+const (
+	MethodMerge  MergeMethod = "merge"
+	MethodRebase MergeMethod = "rebase"
+	MethodSquash MergeMethod = "squash"
+)
+
+// ProjectLinks is the data of the actions project.links and project.setLinks: the Links card of a project.
+type ProjectLinks struct {
+	Project        string   `json:"project"`
+	Github         []string `json:"github"` // each an org or owner/repo
+	Root           string   `json:"root,omitempty"`
+	BranchTemplate string   `json:"branchTemplate,omitempty"`
+	Missing        []string `json:"missing"` // repos of the workspace folder that no link covers
+}
+
+// ProjectReview is the data of the action project.review and the args of project.setReview.
+type ProjectReview struct {
+	Project    string              `json:"project"`
+	Mode       string              `json:"mode"`      // auto, local or pr
+	Effective  string              `json:"effective"` // local, pr or unknown
+	Detected   string              `json:"detected"`
+	Root       string              `json:"root,omitempty"`
+	Repos      []ProjectReviewRepo `json:"repos"`
+	Merge      string              `json:"merge"` // squash, merge or rebase
+	ShipMerges bool                `json:"shipMerges"`
+	Cleanup    bool                `json:"cleanup"`
+	Line       string              `json:"line"`
+}
+
+// UnmarshalJSON also reads landMerges, the old name of shipMerges, from an app before OVERSIRE-789.
+func (r *ProjectReview) UnmarshalJSON(data []byte) error {
+	type plain ProjectReview
+	var v struct {
+		plain
+		ShipMerges *bool `json:"shipMerges"`
+		LandMerges *bool `json:"landMerges"`
+	}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	*r = ProjectReview(v.plain)
+	switch {
+	case v.ShipMerges != nil:
+		r.ShipMerges = *v.ShipMerges
+	case v.LandMerges != nil:
+		r.ShipMerges = *v.LandMerges
+	}
+	return nil
+}
+
+// ProjectReviewRepo is one repo of the workspace folder of a project.
+type ProjectReviewRepo struct {
+	Folder        string `json:"folder"`
+	Repo          string `json:"repo,omitempty"`
+	Base          string `json:"base,omitempty"`
+	GithubDefault string `json:"githubDefault,omitempty"`
+}
 
 // ProjectSettings is one entry of projects.settings: the keys that the daemon reads.
 type ProjectSettings struct {
@@ -68,19 +132,17 @@ func (r ReviewSettings) Ships() bool {
 }
 
 // MergeMethod gives squash (the default), merge or rebase.
-func (r ReviewSettings) MergeMethod() wire.MergeMethod {
-	return wire.MergeMethod(cmp.Or(r.Merge, "squash"))
+func (r ReviewSettings) MergeMethod() MergeMethod {
+	return MergeMethod(cmp.Or(r.Merge, "squash"))
 }
 
 // ArtifactTarget gives mac or claude:<name>. It gives "" for no target, which is This Mac.
 func (p ProjectSettings) ArtifactTarget() string {
-	if _, account, err := wire.ParseArtifactTarget(p.Artifacts); err != nil || p.Artifacts != "mac" && account == "" {
+	if _, account, err := ParseArtifactTarget(p.Artifacts); err != nil || p.Artifacts != "mac" && account == "" {
 		return ""
 	}
 	return p.Artifacts
 }
-
-type Project = base.Project
 
 // Under gives the project with the longest workspace folder that holds a dir. Two projects with the same folder give
 // no project.
@@ -142,15 +204,15 @@ func exists(path string) bool {
 }
 
 // ReviewRepos gives the git repos of a workspace folder: the folder itself, or its folders that are git repos.
-func ReviewRepos(ctx context.Context, root string, bases map[string]string) []wire.ProjectReviewRepo {
-	out := []wire.ProjectReviewRepo{}
+func ReviewRepos(ctx context.Context, root string, bases map[string]string) []ProjectReviewRepo {
+	out := []ProjectReviewRepo{}
 	if root == "" {
 		return out
 	}
 	path := Expand(root)
 	git := proc.NewGit(proc.Local{})
 	add := func(dir, folder string) {
-		r := wire.ProjectReviewRepo{Folder: folder, Base: bases[folder]}
+		r := ProjectReviewRepo{Folder: folder, Base: bases[folder]}
 		remote, err := git.Run(ctx, dir, "config", "--get", "remote.origin.url")
 		if remote = strings.TrimSpace(remote); err == nil && gitremote.Host(remote) == "github.com" {
 			r.Repo, _ = gitremote.ParseRemote(remote)
@@ -225,7 +287,7 @@ func (b *Book) EditProject(ctx context.Context, who event.Actor, identifier stri
 	b.o.Rows.Add(ctx, event.Draft{
 		ID:        fmt.Sprintf("settings:%s:%s:projects:%d", b.o.Machine, key, now.UnixNano()),
 		At:        now,
-		Kind:      wire.KindProjectSettingsChanged,
+		Kind:      KindProjectSettingsChanged,
 		Project:   identifier,
 		ActorType: who.Type,
 		Actor:     who.Name,

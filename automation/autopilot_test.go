@@ -26,6 +26,8 @@ import (
 	"github.com/oversire/cli/binding"
 	machines "github.com/oversire/cli/group"
 	"github.com/oversire/cli/internal/core/proc"
+	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
@@ -35,7 +37,6 @@ import (
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -248,8 +249,8 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 		Rows:    func(context.Context, server.Who, wire.EventDraft) error { return nil }})
 	desk := launch.NewDesk(launch.Options{Board: r.board, Settings: r.settings, Agents: catalog, Binder: binder, Bindings: index, Group: group,
 		Links: store.NewCollection[wire.AgentLink](r.oplog, wire.CollectionAgentLinks, device), Now: clock})
-	sources := settings.ProjectSources{Projects: func() []settings.Project { return nil }}
-	books := runbook.NewDefinitions(runbook.DefOptions{Settings: r.settings, Projects: settings.NewProjectActions(r.settings, sources),
+	sources := webserver.ProjectSources{Projects: func() []settings.Project { return nil }}
+	books := runbook.NewDefinitions(runbook.DefOptions{Settings: r.settings, Projects: webserver.NewProjectActions(r.settings, sources),
 		Tracked: sources.Projects, Machine: "mbp", Rows: noSettingsRows{}, Agents: func() []string { return []string{"claude"} }})
 	starter := runbook.NewStarter(runbook.StartOptions{Desk: desk, Board: r.board, Books: books})
 	relations := work.NewRelations(r.board, filepath.Join(r.data, "relations.json"))

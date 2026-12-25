@@ -13,9 +13,9 @@ import (
 	"github.com/oversire/cli/internal/backup"
 	"github.com/oversire/cli/internal/core/app"
 	corestore "github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 )
 
 // openBackup makes the backup of the data folder. db and hasItems are nil for a restore.

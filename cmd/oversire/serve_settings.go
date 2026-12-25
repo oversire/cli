@@ -23,6 +23,8 @@ import (
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
+	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/lease"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll/docs"
@@ -30,7 +32,6 @@ import (
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/vendors"
 	"github.com/oversire/cli/wire"
 )
@@ -181,10 +182,10 @@ func (h *homeSettings) summaries(ctx context.Context) []settings.AccountSummary 
 }
 
 // projectSources gives the parts of the daemon that the project actions read.
-func (h *homeSettings) projectSources(cat *catalog.Book, shared *agents.Catalog, defs *agentaccount.Defs, reg *runtime.Registry) settings.ProjectSources {
+func (h *homeSettings) projectSources(cat *catalog.Book, shared *agents.Catalog, defs *agentaccount.Defs, reg *runtime.Registry) webserver.ProjectSources {
 	var mu sync.Mutex
 	branches := map[string]string{} // the default branch by owner/name, read one time
-	return settings.ProjectSources{
+	return webserver.ProjectSources{
 		Projects: func() []settings.Project {
 			var out []settings.Project
 			for _, p := range cat.Tracked() {
@@ -233,18 +234,18 @@ func (h *homeSettings) projectSources(cat *catalog.Book, shared *agents.Catalog,
 			slices.Sort(kinds)
 			return append(menu, kinds...)
 		},
-		Accounts: func() []settings.AccountLabel {
+		Accounts: func() []webserver.AccountLabel {
 			views, err := defs.List()
 			if err != nil {
 				h.c.log.Warn("settings: list the agent accounts", "err", err)
 			}
-			var out []settings.AccountLabel
+			var out []webserver.AccountLabel
 			for _, v := range views {
 				label := v.Def.DisplayLabel()
 				if v.Def.Label != "" {
 					label = "Claude · " + label
 				}
-				out = append(out, settings.AccountLabel{ID: v.Def.ID, Label: label})
+				out = append(out, webserver.AccountLabel{ID: v.Def.ID, Label: label})
 			}
 			return out
 		},

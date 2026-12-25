@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
 )
 

@@ -2122,7 +2122,9 @@ The layout:
 | `migrate` | The move from an `oversire-runner` install. |
 | `internal/core/proc` | The child process runner and the git runner. |
 | `internal/core/app` | The run of the modules, the refusals and the strict JSON decode. |
-| `internal/server` | The route and caller types, the JSON replies, the live stream and the web reports. |
+| `internal/settings` | The settings book of the home, its typed view and the types of its sections. |
+| `internal/adapter/peer` | The HTTP call to the daemon of a different machine. |
+| `internal/server` | The route, caller and action types, the JSON replies, the live stream, the web reports, and the settings and project actions. |
 | `internal/fleet` | The access level of a browser. |
 | `provider` | The seams of a tracker, a code host and a CI, the registry and the call gate. |
 | `provider/github` | The one door to GitHub: `gh` calls, kept answers and block rules. |

@@ -10,7 +10,8 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/artifact"
 	"github.com/oversire/cli/group"
-	"github.com/oversire/cli/settings"
+	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/wire"
 )
 
@@ -18,15 +19,20 @@ func init() {
 	internalRoute("GET /v1/settings", "a new home copies the settings of the old home")
 }
 
+type settingsDrafts []wire.EventDraft
+
+func (d *settingsDrafts) Add(_ context.Context, row wire.EventDraft) { *d = append(*d, row) }
+
 // The commands change a real settings book of the daemon.
 func TestSettingsCommand(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	book, err := settings.Open(settings.Options{Path: filepath.Join(t.TempDir(), "settings.json"), Machine: "mbp", Rows: noRows{}, Log: c.log})
+	var rows settingsDrafts
+	book, err := settings.Open(settings.Options{Path: filepath.Join(t.TempDir(), "settings.json"), Machine: "mbp", Rows: &rows, Log: c.log})
 	if err != nil {
 		t.Fatal(err)
 	}
 	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
-	acts.Add(book.Actions()...)
+	acts.Add(webserver.SettingsActions(book)...)
 	appDaemon(t, c, acts.Routes()...)
 	file := filepath.Join(t.TempDir(), "ci.json")
 	if err := os.WriteFile(file, []byte(`{"runsPerRepo":20}`), 0o600); err != nil {
@@ -53,6 +59,18 @@ func TestSettingsCommand(t *testing.T) {
 			t.Errorf("%s: %s", tc.args, got)
 		}
 	}
+	catalog, err := wire.LoadEventCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("rows %+v", rows)
+	}
+	for _, row := range rows {
+		if p := catalog.Problems(row); len(p) > 0 {
+			t.Error(p)
+		}
+	}
 	// A client reads a conflict from the data of the failed call.
 	res, err := c.callAction(context.Background(), c.newAppFlags("settings"), "settings.patch",
 		map[string]any{"section": "ci", "value": map[string]any{}, "baseHash": "old"})
@@ -71,9 +89,9 @@ func TestProjectSettingsOfTheDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
-	acts.Add(settings.NewProjectActions(book, settings.ProjectSources{
+	acts.Add(webserver.NewProjectActions(book, webserver.ProjectSources{
 		Projects: func() []settings.Project { return []settings.Project{{Identifier: "ACME", ID: "p1"}} },
-		Accounts: func() []settings.AccountLabel { return nil },
+		Accounts: func() []webserver.AccountLabel { return nil },
 	}).Actions()...)
 	appDaemon(t, c, acts.Routes()...)
 

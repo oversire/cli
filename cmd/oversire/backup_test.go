@@ -7,8 +7,9 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/action"
+	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker"
-	"github.com/oversire/cli/settings"
 )
 
 func init() {
@@ -42,7 +43,7 @@ func TestBackupCommand(t *testing.T) {
 	write(item)
 	backups := c.openBackup(data, "mbp", dbs.core, dbs.tickets.HasItems, book.Now)
 	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
-	acts.Add(book.Actions()...)
+	acts.Add(webserver.SettingsActions(book)...)
 	acts.Add(backupActions(backups)...)
 	appDaemon(t, c, acts.Routes()...)
 	cfg, _, err := c.paths.LoadConfig()

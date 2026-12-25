@@ -9,7 +9,7 @@ import (
 
 	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/internal/core/obs"
-	"github.com/oversire/cli/settings"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/wire"
 )
 

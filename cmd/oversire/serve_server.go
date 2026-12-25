@@ -135,10 +135,10 @@ func (c *cli) buildActions(ctx context.Context, p *parts) error {
 	acts := action.NewBook(action.Options{Keeper: keeper, Home: action.NewForward(store, &http.Client{Transport: homeTransport}),
 		NoHome: noHome, Machine: cfg.Machine(), Version: version, Log: c.log, Human: capt.Human()})
 	addAgentActions(acts, selfMachine, agentCatalog, accDefs, accRoutes, importRoutes, pricesBook, eventRoutes)
-	acts.Add(prefs.book.Actions()...)
+	acts.Add(webstream.SettingsActions(prefs.book)...)
 	acts.Add(backupActions(backups)...)
 	srv.Handle(acts.Routes()...)
-	srv.Handle(prefs.book.Routes()...)
+	srv.Handle(webstream.SettingsRoutes(prefs.book)...)
 	p.acts = acts
 	return nil
 }

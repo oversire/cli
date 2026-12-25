@@ -22,13 +22,14 @@ import (
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/group"
+	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -98,8 +99,8 @@ func (r *defRig) reopen() {
 	}
 	r.set = set
 	app := []settings.Project{{Identifier: "APP", Account: "ocral", ID: "p1"}}
-	src := settings.ProjectSources{Projects: func() []settings.Project { return app }}
-	projects := settings.NewProjectActions(set, src)
+	src := webserver.ProjectSources{Projects: func() []settings.Project { return app }}
+	projects := webserver.NewProjectActions(set, src)
 	r.books = NewDefinitions(DefOptions{Settings: set, Projects: projects, Tracked: src.Projects, Machine: "mbp", Rows: r.rows,
 		Agents: func() []string { return r.agents },
 		MakeAgent: func(_ context.Context, _ server.Who, d wire.AgentDef) error {
