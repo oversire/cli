@@ -248,8 +248,6 @@ function AutopilotDialog({ project, onClose }: { project: string; onClose(): voi
   )
 }
 
-const QUIET = [5, 10, 15, 30, 60].map((n) => ({ value: String(n), label: `${n} minutes` }))
-
 export function QueueRules() {
   const { book, set } = useSettings('agents')
   return (
@@ -257,30 +255,6 @@ export function QueueRules() {
       <SettingsBody of={book} page="runbooks">
         {({ value }) => (
           <div class="fm">
-            <SettingRow label="AI checks on quiet sessions" help="Ask me shows a card. Auto acts at once.">
-              {(control) => (
-                <Select
-                  {...control}
-                  value={(value.aiMode as string) || 'ask'}
-                  options={[
-                    { value: 'off', label: 'Off' },
-                    { value: 'ask', label: 'Ask me' },
-                    { value: 'auto', label: 'Auto' },
-                  ]}
-                  onChange={(e) => void set({ aiMode: e.currentTarget.value })}
-                />
-              )}
-            </SettingRow>
-            <SettingRow label="Quiet after" help="A session with no output this long gets a check.">
-              {(control) => (
-                <Select
-                  {...control}
-                  value={String(value.quietMinutes ?? 10)}
-                  options={QUIET}
-                  onChange={(e) => void set({ quietMinutes: Number(e.currentTarget.value) })}
-                />
-              )}
-            </SettingRow>
             <Text
               label="Add to the queue by label"
               help="A tracker label that adds the item to the queue."

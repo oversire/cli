@@ -46,8 +46,6 @@ export const machines: Parts<'machines' | 'runbooks'> = {
       'Slots of a project',
       'Start rule of a queue',
       'Autopilot',
-      'AI checks on quiet sessions',
-      'Quiet after',
       'Add to the queue by label',
       'Remove finished worktrees automatically',
       'Feature areas',
