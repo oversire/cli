@@ -130,10 +130,11 @@ func (b *Book) List(ctx context.Context) wire.NeedsList {
 	snoozed, _ := b.s.Snoozes.All()
 	rows = slices.DeleteFunc(rows, func(r wire.NeedsRow) bool { return snoozed[r.ID].Until.After(b.now()) })
 	// Kind first. A failure that a session watches comes after one that no session watches. Then the newest first.
+	// The key is last, so that rows of one time keep their order between two reads.
 	slices.SortStableFunc(rows, func(x, y wire.NeedsRow) int {
 		watched := map[bool]int{true: 1}
 		return cmp.Or(cmp.Compare(slices.Index(kinds, x.Kind), slices.Index(kinds, y.Kind)),
-			cmp.Compare(watched[x.Watched], watched[y.Watched]), y.At.Compare(x.At))
+			cmp.Compare(watched[x.Watched], watched[y.Watched]), y.At.Compare(x.At), cmp.Compare(x.Key, y.Key))
 	})
 	out := wire.NeedsList{Rows: []wire.NeedsRow{}}
 	seen := map[string]bool{}
