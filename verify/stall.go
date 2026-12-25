@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/wire"
 )
 
@@ -103,7 +104,7 @@ func (w *stallWatch) idle(now time.Time) time.Duration { return now.Sub(w.movedA
 
 // StallRows writes the verify.run.stalled row. The broker finds it with a type check on rows, as it does for ToolRows.
 type StallRows interface {
-	OnStalled(run wire.VerifyRun, s wire.DaemonSession, episode int, idle time.Duration)
+	OnStalled(ctx context.Context, run wire.VerifyRun, s wire.DaemonSession, episode int, idle time.Duration)
 }
 
 // watchStalls samples the CPU time of each running command one time, then marks or clears the stall of each run.
@@ -162,7 +163,7 @@ func (b *Broker) watchStalls(ctx context.Context) {
 // setStall sets the stall mark of a running run, or clears it with nil. A new mark starts an episode and writes a row.
 // A mark that does not change does nothing.
 func (b *Broker) setStall(ctx context.Context, l *liveRun, s *wire.VerifyStall) {
-	ctx = context.WithoutCancel(ctx)
+	ctx = obs.WithTrace(context.WithoutCancel(ctx), l.trace)
 	b.mu.Lock()
 	if l.ending || b.live[l.run.ID] != l || l.run.State != wire.VerifyRunning || l.run.Stall.Equal(s) {
 		b.mu.Unlock()
@@ -184,7 +185,7 @@ func (b *Broker) setStall(ctx context.Context, l *liveRun, s *wire.VerifyStall) 
 	b.publish(ctx, run)
 	b.poke(l)
 	if rows, ok := b.rows.(StallRows); ok && episode > 0 {
-		rows.OnStalled(run, b.session(l), episode, b.clock().Sub(s.Since))
+		rows.OnStalled(ctx, run, b.session(l), episode, b.clock().Sub(s.Since))
 	}
 }
 

@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,7 +22,7 @@ const AccountTTL = 30 * 24 * time.Hour
 
 // EventAdder takes the event rows (capture.Writer).
 type EventAdder interface {
-	Add(session string, d wire.EventDraft)
+	Add(ctx context.Context, session string, d wire.EventDraft)
 }
 
 // Accounts keeps the Claude account of each harness session. An explicit record of the CLI
@@ -80,7 +81,7 @@ func (a *Accounts) load() {
 // Record keeps the explicit account of a session: source cli, at the time of the clock.
 // It writes the file and a session.account_set row. An empty session or a bad account is
 // a refusal.
-func (a *Accounts) Record(harnessSession, account string) (wire.SessionAccount, error) {
+func (a *Accounts) Record(ctx context.Context, harnessSession, account string) (wire.SessionAccount, error) {
 	if harnessSession == "" {
 		return wire.SessionAccount{}, server.Refuse(server.Invalid, "The session id is empty.")
 	}
@@ -104,7 +105,7 @@ func (a *Accounts) Record(harnessSession, account string) (wire.SessionAccount, 
 	a.records = next
 	if a.events != nil {
 		payload, _ := json.Marshal(map[string]string{"account": account, "source": "cli"})
-		a.events.Add(harnessSession, wire.EventDraft{ID: "session:" + harnessSession + ":account", At: rec.At,
+		a.events.Add(ctx, harnessSession, wire.EventDraft{ID: "session:" + harnessSession + ":account", At: rec.At,
 			Kind: wire.KindSessionAccountSet, ActorType: wire.ActorHuman, Via: "cli",
 			Summary: fmt.Sprintf("Session %s now holds the Claude account %s (recorded).", shortSession(harnessSession), account),
 			Payload: payload})
@@ -182,7 +183,7 @@ func (a *Accounts) putRoute(w http.ResponseWriter, r *http.Request) {
 	if !server.Decode(w, r, maxAccountBody, "session account", &in) {
 		return
 	}
-	rec, err := a.Record(r.PathValue("session"), in.Account)
+	rec, err := a.Record(r.Context(), r.PathValue("session"), in.Account)
 	if err != nil {
 		server.Fail(w, err)
 		return

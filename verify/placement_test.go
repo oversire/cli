@@ -152,7 +152,7 @@ type placementRows struct {
 	rows []wire.EventDraft
 }
 
-func (p *placementRows) AddFor(_ wire.DaemonSession, d wire.EventDraft) {
+func (p *placementRows) AddFor(_ context.Context, _ wire.DaemonSession, d wire.EventDraft) {
 	p.mu.Lock()
 	p.rows = append(p.rows, d)
 	p.mu.Unlock()

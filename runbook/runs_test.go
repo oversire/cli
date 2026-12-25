@@ -1,6 +1,7 @@
 package runbook
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -39,7 +40,7 @@ func TestRuns(t *testing.T) {
 		return func() {
 			run, _, err := runs.Of(t.Context(), key)
 			if err == nil {
-				_, err = g.home.e.Done(run.ID, run.Current, wire.StepDone{Verdict: wire.VerdictDone})
+				_, err = g.home.e.Done(context.Background(), run.ID, run.Current, wire.StepDone{Verdict: wire.VerdictDone})
 			}
 			if err != nil {
 				t.Fatal(err)

@@ -248,7 +248,7 @@ func (t *Target) runDeps(ctx context.Context, run wire.VerifyRun, s DepsStep, ha
 	}
 	t.writeMarker(s, hash)
 	if rows, ok := t.b.rows.(DepsRows); ok {
-		rows.OnDepsInstalled(run, t.b.o.Machine, s.Repo, s.Rel, s.Manager, s.Lockfile, t.clock().Sub(start))
+		rows.OnDepsInstalled(ctx, run, t.b.o.Machine, s.Repo, s.Rel, s.Manager, s.Lockfile, t.clock().Sub(start))
 	}
 	return nil
 }

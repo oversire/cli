@@ -2,6 +2,7 @@ package capture
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"slices"
 	"strconv"
@@ -42,7 +43,7 @@ func (r *SessionRows) OnSend(s wire.DaemonSession, action string, at time.Time) 
 	rows := r.rows(s, action, at)
 	r.mu.Unlock()
 	for _, d := range rows {
-		r.w.AddFor(s, d)
+		r.w.AddFor(context.Background(), s, d)
 	}
 }
 

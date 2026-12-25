@@ -1,6 +1,7 @@
 package pace
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"strconv"
@@ -23,7 +24,9 @@ func (f *fakeAccounts) ReachAt(account, ref string, target float64) *time.Time {
 
 type fakeEvents struct{ rows []wire.EventDraft }
 
-func (f *fakeEvents) AddFor(_ wire.DaemonSession, d wire.EventDraft) { f.rows = append(f.rows, d) }
+func (f *fakeEvents) AddFor(_ context.Context, _ wire.DaemonSession, d wire.EventDraft) {
+	f.rows = append(f.rows, d)
+}
 
 func (f *fakeEvents) take() []wire.EventDraft {
 	rows := f.rows

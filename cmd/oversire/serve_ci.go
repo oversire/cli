@@ -43,7 +43,7 @@ func ciOps(d ciServe) *ci.Ops {
 		},
 		Wrote: func(ctx context.Context, _ server.Who, row *wire.EventDraft, r wire.VendorRefresh) error {
 			if row != nil {
-				d.rows.Add("", *row)
+				d.rows.Add(ctx, "", *row)
 			}
 			_, err := d.poller.Refresh(ctx, r)
 			return err

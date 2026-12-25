@@ -15,7 +15,7 @@ import (
 
 type noRows struct{}
 
-func (noRows) AddFor(wire.DaemonSession, wire.EventDraft) {}
+func (noRows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
 
 func TestBind(t *testing.T) {
 	now := time.Date(2026, 10, 1, 12, 0, 0, 500, time.UTC)

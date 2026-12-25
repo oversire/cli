@@ -134,7 +134,7 @@ func (p *Pilot) Look(ctx context.Context) error {
 	}
 	now := p.d.Now()
 	if p.d.Owns() {
-		p.pauseRows(records, global, m.LastLook, now)
+		p.pauseRows(ctx, records, global, m.LastLook, now)
 		m.LastLook = now
 	}
 	if !p.nextEnd.IsZero() && !now.Before(p.nextEnd) {
@@ -220,7 +220,7 @@ func (p *Pilot) project(ctx context.Context, l *look, pr *project, snap work.Sna
 		item := pr.items[key]
 		if item.State == itemRunning && item.Run == "" && item.Step != string(queue.StepMerge) {
 			var keep bool
-			if item, keep, err = p.lostStart(l, pr, item); err != nil {
+			if item, keep, err = p.lostStart(ctx, l, pr, item); err != nil {
 				return nil, err
 			} else if !keep {
 				delete(pr.items, key)
@@ -262,7 +262,7 @@ func (p *Pilot) project(ctx context.Context, l *look, pr *project, snap work.Sna
 		case ActMerge:
 			l.merges = append(l.merges, func() error { return p.merge(ctx, l, pr, key) })
 		case ActStop:
-			errs = append(errs, p.stop(pr, key, a.Step, a.Reason, a.Note))
+			errs = append(errs, p.stop(ctx, pr, key, a.Step, a.Reason, a.Note))
 		case ActBack:
 			errs = append(errs, p.edit(key, func(r *wire.QueueAutopilotItem) { r.State, r.Stop, r.Note = itemRunning, "", "" }))
 		case ActWaits:
@@ -270,7 +270,7 @@ func (p *Pilot) project(ctx context.Context, l *look, pr *project, snap work.Sna
 		case ActFinish:
 			errs = append(errs, p.finish(ctx, l, pr, key))
 		case ActHolds:
-			p.paceRows(l, pr, a)
+			p.paceRows(ctx, l, pr, a)
 		case ActTurnOff:
 			_, err := p.d.Switch.Off(ctx, autopilotActor, pr.id, a.Reason)
 			held, errs = nil, append(errs, err)
@@ -306,7 +306,7 @@ func (p *Pilot) book(project string, step queue.Step) (wire.Runbook, bool) {
 // lostStart is for a record with no run id: the daemon stopped, or the answer of the start was lost. It takes the id of
 // the run that it finds. With no run, the item goes back to the order one time, and then it stops. keep is false when
 // the record is not an input of this look.
-func (p *Pilot) lostStart(l *look, pr *project, item wire.QueueAutopilotItem) (wire.QueueAutopilotItem, bool, error) {
+func (p *Pilot) lostStart(ctx context.Context, l *look, pr *project, item wire.QueueAutopilotItem) (wire.QueueAutopilotItem, bool, error) {
 	key := strings.ToUpper(item.Key)
 	run, ok, known := l.runs.Of(key)
 	book, _ := p.book(pr.id, queue.Step(item.Step))
@@ -316,7 +316,7 @@ func (p *Pilot) lostStart(l *look, pr *project, item wire.QueueAutopilotItem) (w
 			return item, true, nil
 		}
 		item.Run = run.ID
-		p.startedRow(pr, key, queue.Step(item.Step), run, "")
+		p.startedRow(ctx, pr, key, queue.Step(item.Step), run, "")
 		return item, true, p.edit(key, func(r *wire.QueueAutopilotItem) { r.Run = run.ID })
 	case !known || len(l.runs.Offline) > 0 || !p.d.Owns() || l.now.Sub(item.UpdatedAt) < startSettle:
 		l.wait[key] = true
@@ -324,7 +324,7 @@ func (p *Pilot) lostStart(l *look, pr *project, item wire.QueueAutopilotItem) (w
 	case l.back[key]:
 		delete(l.back, key)
 		item.State = itemStopped // this look does not start it again
-		return item, true, p.stop(pr, key, queue.Step(item.Step), stopStartFailed, "The run of the step did not start.")
+		return item, true, p.stop(ctx, pr, key, queue.Step(item.Step), stopStartFailed, "The run of the step did not start.")
 	}
 	l.back[key] = true
 	return item, false, p.d.Switch.DeleteItem(key)
@@ -426,9 +426,9 @@ func (p *Pilot) start(ctx context.Context, pr *project, key string, step queue.S
 	case errors.Is(err, group.ErrOffline) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled):
 		return nil // the next look reads the runs
 	case err != nil:
-		return p.stop(pr, key, step, stopStartFailed, err.Error())
+		return p.stop(ctx, pr, key, step, stopStartFailed, err.Error())
 	}
-	p.startedRow(pr, key, step, run, why)
+	p.startedRow(ctx, pr, key, step, run, why)
 	return p.edit(key, func(r *wire.QueueAutopilotItem) { r.Run = run.ID })
 }
 
@@ -447,7 +447,7 @@ func (p *Pilot) approve(ctx context.Context, pr *project, key string) error {
 	case err != nil && lost(err):
 		return nil
 	case err != nil:
-		return p.stop(pr, key, queue.StepPlan, stopPlanReview, err.Error())
+		return p.stop(ctx, pr, key, queue.StepPlan, stopPlanReview, err.Error())
 	}
 	why := ""
 	if n := slices.IndexFunc(pr.order, func(r queue.Row) bool { return strings.EqualFold(r.Key, key) }); n >= 0 {
@@ -517,7 +517,7 @@ func (p *Pilot) merge(ctx context.Context, l *look, pr *project, key string) err
 	if errors.As(err, &remote) {
 		note = remote.Message
 	}
-	return p.stop(pr, key, queue.StepMerge, stopMergeConflict, note)
+	return p.stop(ctx, pr, key, queue.StepMerge, stopMergeConflict, note)
 }
 
 // finish closes the record of an item that is merged or Done.
@@ -565,7 +565,7 @@ func (p *Pilot) merged(ctx context.Context, pr *project, key string, review *wir
 			add(r.Name)
 		}
 	}
-	p.row(wire.KindAutopilotItemMerged, fmt.Sprintf("autopilot:%s:merged:%d", key, at.Unix()), key, pr.id,
+	p.row(ctx, wire.KindAutopilotItemMerged, fmt.Sprintf("autopilot:%s:merged:%d", key, at.Unix()), key, pr.id,
 		"Autopilot merged "+key+": "+strings.Join(repos, ", "), map[string]any{"project": pr.id, "repos": repos, "commits": commits})
 	delete(p.resent, key)
 	return p.edit(key, func(r *wire.QueueAutopilotItem) {
@@ -600,7 +600,7 @@ var stopLabels = map[string]string{stopDecision: "a decision", stopBlocked: "a f
 var stepNames = map[queue.Step]string{queue.StepPlan: "Plan", queue.StepShip: "Ship", queue.StepMerge: "Merge"}
 
 // stop stops the item for you. Its slot goes on. One row for each id.
-func (p *Pilot) stop(pr *project, key string, step queue.Step, reason, note string) error {
+func (p *Pilot) stop(ctx context.Context, pr *project, key string, step queue.Step, reason, note string) error {
 	if !p.d.Owns() {
 		return nil
 	}
@@ -620,23 +620,23 @@ func (p *Pilot) stop(pr *project, key string, step queue.Step, reason, note stri
 	if note != "" {
 		payload["note"] = wire.Clip(note, 200)
 	}
-	p.row(wire.KindAutopilotItemStopped, "autopilot:"+key+":stopped:"+reason+":"+stamp, key, pr.id,
+	p.row(ctx, wire.KindAutopilotItemStopped, "autopilot:"+key+":stopped:"+reason+":"+stamp, key, pr.id,
 		"Autopilot stopped "+key+" at "+stepNames[step]+": "+stopLabels[reason], payload)
 	return nil
 }
 
-func (p *Pilot) startedRow(pr *project, key string, step queue.Step, run wire.RunbookRun, why string) {
+func (p *Pilot) startedRow(ctx context.Context, pr *project, key string, step queue.Step, run wire.RunbookRun, why string) {
 	payload := map[string]any{"project": pr.id, "step": step, "runbook": run.Runbook.ID, "run": run.ID, "slots": p.d.Queue.Slots(pr.pk)}
 	summary := "Autopilot started " + key + " at " + stepNames[step]
 	if why != "" {
 		payload["why"] = why
 		summary += " (" + why + ")"
 	}
-	p.row(wire.KindAutopilotItemStarted, "autopilot:"+key+":started:"+string(step)+":"+run.ID, key, pr.id, summary, payload)
+	p.row(ctx, wire.KindAutopilotItemStarted, "autopilot:"+key+":started:"+string(step)+":"+run.ID, key, pr.id, summary, payload)
 }
 
 // paceRows writes one pace.held row for each account of the pace that stops a start of the project (OVERSIRE-1145).
-func (p *Pilot) paceRows(l *look, pr *project, a Action) {
+func (p *Pilot) paceRows(ctx context.Context, l *look, pr *project, a Action) {
 	if a.Key == "" {
 		return
 	}
@@ -660,31 +660,31 @@ func (p *Pilot) paceRows(l *look, pr *project, a Action) {
 		if lim.Window != "" {
 			payload["window"] = lim.Window
 		}
-		p.row(wire.KindPaceHeld, "pace:held:"+a.Key+":"+account+":"+stamp, a.Key, pr.id,
+		p.row(ctx, wire.KindPaceHeld, "pace:held:"+a.Key+":"+account+":"+stamp, a.Key, pr.id,
 			"Autopilot held the start of "+a.Key+" at "+stepNames[a.Step]+": "+p.d.Switch.HoldText(lim.Why, lim.Agent, lim.Until), payload)
 	}
 }
 
 // pauseRows writes the row of each pause that ended after the last look.
-func (p *Pilot) pauseRows(records map[string]wire.QueueAutopilot, g wire.QueueAutopilotGlobal, last, now time.Time) {
+func (p *Pilot) pauseRows(ctx context.Context, records map[string]wire.QueueAutopilot, g wire.QueueAutopilotGlobal, last, now time.Time) {
 	ended := func(until *time.Time) bool {
 		return until != nil && !last.IsZero() && until.After(last) && !until.After(now)
 	}
 	for _, r := range records {
 		if r.Mode == "on" && ended(r.PausedUntil) {
-			p.row(wire.KindAutopilotResumed, fmt.Sprintf("autopilot:%s:resumed:%d", strings.ToLower(r.Identifier), r.PausedUntil.Unix()), "",
+			p.row(ctx, wire.KindAutopilotResumed, fmt.Sprintf("autopilot:%s:resumed:%d", strings.ToLower(r.Identifier), r.PausedUntil.Unix()), "",
 				r.Identifier, "Autopilot of "+r.Identifier+" resumed: the pause ended", map[string]any{"project": r.Identifier, "reason": "pause-ended"})
 		}
 	}
 	if ended(g.PausedUntil) {
-		p.row(wire.KindAutopilotResumedAll, fmt.Sprintf("autopilot:all:resumed:%d", g.PausedUntil.Unix()), "", "",
+		p.row(ctx, wire.KindAutopilotResumedAll, fmt.Sprintf("autopilot:all:resumed:%d", g.PausedUntil.Unix()), "", "",
 			"All projects resumed: the pause ended", map[string]any{"reason": "pause-ended"})
 	}
 }
 
 // row writes a row of autopilot with a fixed id: the events table keeps one.
-func (p *Pilot) row(kind, id, key, project, summary string, payload map[string]any) {
+func (p *Pilot) row(ctx context.Context, kind, id, key, project, summary string, payload map[string]any) {
 	raw, _ := json.Marshal(payload) // maps of plain values
-	p.d.Rows.Add("", wire.EventDraft{ID: id, Kind: kind, At: p.d.Now(), ActorType: autopilotActor.Type, Actor: autopilotActor.Name,
+	p.d.Rows.Add(ctx, "", wire.EventDraft{ID: id, Kind: kind, At: p.d.Now(), ActorType: autopilotActor.Type, Actor: autopilotActor.Name,
 		Via: autopilotActor.Via, Item: key, Project: project, Summary: summary, Payload: raw})
 }

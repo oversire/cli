@@ -2,6 +2,7 @@ package agentaccount
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"hash/fnv"
 	"log/slog"
@@ -20,7 +21,7 @@ const snapshotKeep = 7 * 24 * time.Hour
 
 // Events takes the limits.* rows (*capture.Writer).
 type Events interface {
-	AddFor(s wire.DaemonSession, d wire.EventDraft)
+	AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventDraft)
 }
 
 // Doer sends an HTTP request (*http.Client).
@@ -99,7 +100,7 @@ func OpenLedger(o LedgerOptions) (*Ledger, error) {
 }
 
 // Merge replaces the snapshot of r.Machine, merges all rows and writes the rows of the crossed levels.
-func (l *Ledger) Merge(r wire.AgentAccountReport) (wire.AgentAccountsPage, error) {
+func (l *Ledger) Merge(ctx context.Context, r wire.AgentAccountReport) (wire.AgentAccountsPage, error) {
 	r.Accounts = slices.Clone(r.Accounts)
 	l.mu.Lock()
 	now := l.clock()
@@ -108,17 +109,17 @@ func (l *Ledger) Merge(r wire.AgentAccountReport) (wire.AgentAccountsPage, error
 	rows, err := l.apply(now)
 	page := l.pageLocked()
 	l.mu.Unlock()
-	l.emit(rows)
+	l.emit(ctx, rows)
 	return page, err
 }
 
 // SetSecrets replaces the rows of the token secrets on home, then merges as Merge does.
-func (l *Ledger) SetSecrets(rows []wire.AgentAccount) {
+func (l *Ledger) SetSecrets(ctx context.Context, rows []wire.AgentAccount) {
 	l.mu.Lock()
 	l.st.Secrets = append([]wire.AgentAccount{}, rows...)
 	events, err := l.apply(l.clock())
 	l.mu.Unlock()
-	l.emit(events)
+	l.emit(ctx, events)
 	if err != nil {
 		l.log.Warn("agentaccount: cannot save the secret accounts", "err", err)
 	}
@@ -220,12 +221,12 @@ func (l *Ledger) saveLocked() error {
 	return nil
 }
 
-func (l *Ledger) emit(rows []wire.EventDraft) {
+func (l *Ledger) emit(ctx context.Context, rows []wire.EventDraft) {
 	if l.events == nil {
 		return
 	}
 	for _, d := range rows {
-		l.events.AddFor(wire.DaemonSession{}, d)
+		l.events.AddFor(ctx, wire.DaemonSession{}, d)
 	}
 }
 

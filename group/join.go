@@ -61,7 +61,7 @@ type request struct {
 
 // Rows writes the rows of the daemon (capture.Writer).
 type Rows interface {
-	AddFor(s wire.DaemonSession, d wire.EventDraft)
+	AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventDraft)
 }
 
 // Joins runs the join flows: codes (invite, offer) and requests that wait for approval.
@@ -120,19 +120,19 @@ func (j *Joins) code(into map[string]time.Time) (wire.GroupInvite, error) {
 }
 
 // Join admits the machine or app of r when its code is a valid invite. The code is then used.
-func (j *Joins) Join(r wire.JoinRequest) (wire.JoinResult, error) {
+func (j *Joins) Join(ctx context.Context, r wire.JoinRequest) (wire.JoinResult, error) {
 	if !j.take(j.invites, r.Code) {
 		return wire.JoinResult{}, ErrBadCode
 	}
 	res, err := j.store.Admit(r)
 	if err == nil {
-		j.paired(res, "code", server.Who{Type: wire.ActorSystem, Via: "daemon"})
+		j.paired(ctx, res, "code", server.Who{Type: wire.ActorSystem, Via: "daemon"})
 	}
 	return res, err
 }
 
 // paired writes the device.paired row of a join result. by is code or approval.
-func (j *Joins) paired(res wire.JoinResult, by string, who server.Who) {
+func (j *Joins) paired(ctx context.Context, res wire.JoinResult, by string, who server.Who) {
 	if j.Rows == nil {
 		return
 	}
@@ -141,7 +141,7 @@ func (j *Joins) paired(res wire.JoinResult, by string, who server.Who) {
 	if i < 0 {
 		return
 	}
-	j.Rows.AddFor(wire.DaemonSession{}, deviceRow(res.Group.Devices[i], wire.KindDevicePaired, "paired",
+	j.Rows.AddFor(ctx, wire.DaemonSession{}, deviceRow(res.Group.Devices[i], wire.KindDevicePaired, "paired",
 		"Paired "+res.Group.Devices[i].Name, map[string]string{"by": by}, who, j.clock()))
 }
 
@@ -155,17 +155,17 @@ func deviceRow(d wire.GroupDevice, kind, suffix, summary string, more map[string
 }
 
 // AddBrowser adds the paired browser name with the access a, and writes its device.paired row.
-func (j *Joins) AddBrowser(name string, a wire.WebAccess, who server.Who) (wire.GroupDevice, error) {
+func (j *Joins) AddBrowser(ctx context.Context, name string, a wire.WebAccess, who server.Who) (wire.GroupDevice, error) {
 	d, err := j.store.AddWeb(name)
 	if err == nil && j.Rows != nil {
-		j.Rows.AddFor(wire.DaemonSession{}, deviceRow(d, wire.KindDevicePaired, "paired", "Paired "+d.Name,
+		j.Rows.AddFor(ctx, wire.DaemonSession{}, deviceRow(d, wire.KindDevicePaired, "paired", "Paired "+d.Name,
 			map[string]string{"by": "code", "access": string(a)}, who, j.clock()))
 	}
 	return d, err
 }
 
 // AccessChanged writes the device.access_changed row of the paired browser d.
-func (j *Joins) AccessChanged(d wire.GroupDevice, a wire.WebAccess, who server.Who) {
+func (j *Joins) AccessChanged(ctx context.Context, d wire.GroupDevice, a wire.WebAccess, who server.Who) {
 	if j.Rows == nil {
 		return
 	}
@@ -174,7 +174,7 @@ func (j *Joins) AccessChanged(d wire.GroupDevice, a wire.WebAccess, who server.W
 		level = "read and answer"
 	}
 	at := j.clock()
-	j.Rows.AddFor(wire.DaemonSession{}, deviceRow(d, wire.KindDeviceAccessChanged, "access:"+strconv.FormatInt(at.UnixMilli(), 10),
+	j.Rows.AddFor(ctx, wire.DaemonSession{}, deviceRow(d, wire.KindDeviceAccessChanged, "access:"+strconv.FormatInt(at.UnixMilli(), 10),
 		"Changed "+d.Name+" to "+level, map[string]string{"access": string(a)}, who, at))
 }
 
@@ -242,11 +242,11 @@ func (j *Joins) Pending() []Pending {
 
 // Decide approves or denies a join request.
 func (j *Joins) Decide(id string, approve bool) error {
-	return j.decide(id, approve, server.Who{Type: wire.ActorHuman, Via: "daemon"})
+	return j.decide(context.Background(), id, approve, server.Who{Type: wire.ActorHuman, Via: "daemon"})
 }
 
 // decide is Decide. who is the caller for the device.paired row.
-func (j *Joins) decide(id string, approve bool, who server.Who) error {
+func (j *Joins) decide(ctx context.Context, id string, approve bool, who server.Who) error {
 	j.mu.Lock()
 	q, ok := j.requests[id]
 	switch {
@@ -274,7 +274,7 @@ func (j *Joins) decide(id string, approve bool, who server.Who) error {
 	j.mu.Lock()
 	q.state, q.result = StatusApproved, res
 	j.mu.Unlock()
-	j.paired(res, "approval", who)
+	j.paired(ctx, res, "approval", who)
 	return nil
 }
 
@@ -483,10 +483,10 @@ func (j *Joins) Routes() []server.Route {
 			}
 		}},
 		{Pattern: "POST /v1/group/requests/{id}/approve", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
-			reply(w, map[string]bool{"ok": true}, j.decide(r.PathValue("id"), true, approver(r, j.store.Self().Machine)))
+			reply(w, map[string]bool{"ok": true}, j.decide(r.Context(), r.PathValue("id"), true, approver(r, j.store.Self().Machine)))
 		}},
 		{Pattern: "POST /v1/group/requests/{id}/deny", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
-			reply(w, map[string]bool{"ok": true}, j.decide(r.PathValue("id"), false, approver(r, j.store.Self().Machine)))
+			reply(w, map[string]bool{"ok": true}, j.decide(r.Context(), r.PathValue("id"), false, approver(r, j.store.Self().Machine)))
 		}},
 		{Pattern: "POST /v1/group/join", Access: server.Public, Handle: j.Limited(func(w http.ResponseWriter, r *http.Request) {
 			var req wire.JoinRequest
@@ -494,7 +494,7 @@ func (j *Joins) Routes() []server.Route {
 				writeErr(w, err)
 				return
 			}
-			res, err := j.Join(req)
+			res, err := j.Join(r.Context(), req)
 			reply(w, res, err)
 		})},
 		{Pattern: "POST /v1/group/offer", Access: server.Public, Handle: j.Limited(func(w http.ResponseWriter, r *http.Request) {

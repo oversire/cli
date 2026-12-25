@@ -2,6 +2,7 @@ package agents
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -47,7 +48,7 @@ type AccountRecords interface {
 
 // Events takes the event rows (*capture.Writer).
 type Events interface {
-	AddFor(s wire.DaemonSession, d wire.EventDraft)
+	AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventDraft)
 }
 
 // Sessions lists the sessions of this machine (*sessions.Book).
@@ -175,7 +176,7 @@ func (c *Catalog) view(d wire.AgentDef, used map[string][]string) wire.AgentView
 }
 
 // Put checks and saves an agent. A body that changes nothing writes nothing. The caller sets no stamp: Put sets it.
-func (c *Catalog) Put(d wire.AgentDef, by server.Who) (wire.AgentView, error) {
+func (c *Catalog) Put(ctx context.Context, d wire.AgentDef, by server.Who) (wire.AgentView, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := c.check(&d); err != nil {
@@ -209,13 +210,13 @@ func (c *Catalog) Put(d wire.AgentDef, by server.Who) (wire.AgentView, error) {
 	if d.Account != "" {
 		pl["account"] = d.Account
 	}
-	c.add(by, wire.EventDraft{ID: "daemon:agent:" + d.Name + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
+	c.add(ctx, by, wire.EventDraft{ID: "daemon:agent:" + d.Name + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
 		Kind: wire.KindAgentChanged, Summary: summary, Payload: mustJSON(pl)})
 	return c.view(d, c.used()), nil
 }
 
 // Remove deletes an agent. The home store then drops its secrets (agentsecret.Home.Forget).
-func (c *Catalog) Remove(name string, by server.Who) error {
+func (c *Catalog) Remove(ctx context.Context, name string, by server.Who) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if _, ok, err := c.read(name); err != nil || !ok {
@@ -228,7 +229,7 @@ func (c *Catalog) Remove(name string, by server.Who) error {
 	if err := c.write(name, nil); err != nil {
 		return err
 	}
-	c.add(by, wire.EventDraft{ID: "daemon:agent:" + name + ":rm:" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
+	c.add(ctx, by, wire.EventDraft{ID: "daemon:agent:" + name + ":rm:" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
 		Kind: wire.KindAgentRemoved, Summary: label(name) + " removed (shared)",
 		Payload: mustJSON(map[string]any{"agent": name, "scope": "shared"})})
 	return nil
@@ -255,12 +256,12 @@ func (c *Catalog) write(name string, d *wire.AgentDef) error {
 	return err
 }
 
-func (c *Catalog) add(by server.Who, d wire.EventDraft) {
+func (c *Catalog) add(ctx context.Context, by server.Who, d wire.EventDraft) {
 	if c.events == nil {
 		return
 	}
 	d.ActorType, d.Actor, d.Via = by.Type, by.Name, by.Via
-	c.events.AddFor(wire.DaemonSession{}, d)
+	c.events.AddFor(ctx, wire.DaemonSession{}, d)
 }
 
 // check normalizes d and refuses it with one clear text.

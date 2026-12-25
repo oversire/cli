@@ -57,7 +57,7 @@ func (r *Routes) ack(w http.ResponseWriter, req *http.Request) {
 		server.WriteError(w, http.StatusBadRequest, msg)
 		return
 	}
-	res, err := r.ledger.Ack(in, r.actor(req, in.Via, in.Agent))
+	res, err := r.ledger.Ack(req.Context(), in, r.actor(req, in.Via, in.Agent))
 	switch {
 	case errors.Is(err, ErrNoAccount), errors.Is(err, ErrNoWindow):
 		server.WriteError(w, http.StatusNotFound, err.Error())
@@ -92,7 +92,7 @@ func (r *Routes) levels(w http.ResponseWriter, req *http.Request) {
 		server.WriteError(w, http.StatusBadRequest, "The via text has at most 200 characters.")
 		return
 	}
-	out, err := r.ledger.SetLevels(in, r.actor(req, in.Via, server.WhoCalls(req, "").Name))
+	out, err := r.ledger.SetLevels(req.Context(), in, r.actor(req, in.Via, server.WhoCalls(req, "").Name))
 	switch {
 	case errors.Is(err, ErrBadLevels):
 		server.WriteError(w, http.StatusBadRequest, err.Error())

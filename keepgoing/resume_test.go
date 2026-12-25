@@ -235,7 +235,7 @@ func TestCapFromSettings(t *testing.T) {
 func TestResumeNowPlansAtNow(t *testing.T) {
 	r := newResumeRig(t)
 	r.limit("s1", nil, "inst-1")
-	s, err := r.res.ResumeAt("s1", r.now, "now")
+	s, err := r.res.ResumeAt(context.Background(), "s1", r.now, "now")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,12 +266,12 @@ func TestResumeNowPlansAtNow(t *testing.T) {
 
 func TestResumeNowRefusesANotLimitedSession(t *testing.T) {
 	r := newResumeRig(t)
-	if _, err := r.res.ResumeAt("nope", r.now, "now"); !errors.Is(err, ErrNoSession) {
+	if _, err := r.res.ResumeAt(context.Background(), "nope", r.now, "now"); !errors.Is(err, ErrNoSession) {
 		t.Fatalf("unknown session: %v", err)
 	}
 	st := wire.PhaseWorking
 	r.book.Apply(sessions.Patch{ID: "s1", Source: sessions.SourceHook, At: r.now, Runtime: ptr(wire.RuntimeCLI), State: &st})
-	if _, err := r.res.ResumeAt("s1", r.now, "now"); !errors.Is(err, ErrNotLimited) {
+	if _, err := r.res.ResumeAt(context.Background(), "s1", r.now, "now"); !errors.Is(err, ErrNotLimited) {
 		t.Fatalf("not limited: %v", err)
 	}
 }
@@ -409,7 +409,7 @@ func TestSwitchOffCancelsResume(t *testing.T) {
 	r := newResumeRig(t)
 	resets := resumeNow.Add(time.Hour)
 	r.limit("s1", &resets, "inst-1")
-	r.res.Switched("s1", false)
+	r.res.Switched(context.Background(), "s1", false)
 	s, _ := r.book.Get("s1")
 	if s.Limit == nil || s.Limit.Resume != wire.LimitOff || s.Limit.ResumeAt != nil {
 		t.Fatalf("limit %+v", s.Limit)
@@ -424,8 +424,8 @@ func TestSwitchOnPlansAgain(t *testing.T) {
 	r := newResumeRig(t)
 	resets := resumeNow.Add(time.Hour)
 	r.limit("s1", &resets, "inst-1")
-	r.res.Switched("s1", false)
-	r.res.Switched("s1", true)
+	r.res.Switched(context.Background(), "s1", false)
+	r.res.Switched(context.Background(), "s1", true)
 	s, _ := r.book.Get("s1")
 	want := resets.Add(time.Minute)
 	if s.Limit == nil || s.Limit.Resume != wire.LimitPlanned || s.Limit.ResumeAt == nil || !s.Limit.ResumeAt.Equal(want) {

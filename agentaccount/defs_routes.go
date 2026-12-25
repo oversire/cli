@@ -90,7 +90,7 @@ func (d *Defs) put(self func() string) http.HandlerFunc {
 			server.WriteError(w, http.StatusBadRequest, "The id in the body must be the id in the path.")
 			return
 		}
-		v, err := d.Put(def, server.WhoCalls(r, self()))
+		v, err := d.Put(r.Context(), def, server.WhoCalls(r, self()))
 		if err != nil {
 			failDef(w, err)
 			return
@@ -105,7 +105,7 @@ func (d *Defs) remove(self func() string) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		if err := d.Remove(id, server.WhoCalls(r, self())); err != nil {
+		if err := d.Remove(r.Context(), id, server.WhoCalls(r, self())); err != nil {
 			failDef(w, err)
 			return
 		}

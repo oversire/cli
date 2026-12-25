@@ -28,7 +28,7 @@ type fakeEvents struct {
 	rows []wire.EventDraft
 }
 
-func (e *fakeEvents) AddFor(_ wire.DaemonSession, d wire.EventDraft) {
+func (e *fakeEvents) AddFor(_ context.Context, _ wire.DaemonSession, d wire.EventDraft) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.rows = append(e.rows, d)

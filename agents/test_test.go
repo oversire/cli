@@ -90,7 +90,7 @@ func newTestFixture(t *testing.T, state wire.DaemonSession) *testFixture {
 	f.catalog.WithTests(f.run, f.book, nil, nil)
 	f.catalog.testWait = 200 * time.Millisecond
 	str := func(s string) *string { return &s }
-	_, err := f.catalog.Put(wire.AgentDef{Name: "glm", CLI: "claude", Account: "claude:zai", Model: "glm-5.3", Mode: wire.ModeSkip,
+	_, err := f.catalog.Put(context.Background(), wire.AgentDef{Name: "glm", CLI: "claude", Account: "claude:zai", Model: "glm-5.3", Mode: wire.ModeSkip,
 		Env: []wire.AgentEnvVar{{Key: "ITEM", Value: str("{name}")}, {Key: "AGENT_KEY", Secret: true}}}, person)
 	if err != nil {
 		t.Fatal(err)
@@ -156,13 +156,13 @@ func TestAgentTestFailures(t *testing.T) {
 	if _, err := f.catalog.Test(context.Background(), "none", wire.AgentTestRequest{Machine: "mbp"}, f.run); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing agent: %v", err)
 	}
-	if _, err := f.catalog.Put(wire.AgentDef{Name: "far", CLI: "claude", RunsOn: []string{"mba"}}, person); err != nil {
+	if _, err := f.catalog.Put(context.Background(), wire.AgentDef{Name: "far", CLI: "claude", RunsOn: []string{"mba"}}, person); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.catalog.Test(context.Background(), "far", wire.AgentTestRequest{Machine: "mbp"}, f.run); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("runs on: %v", err)
 	}
-	if _, err := f.catalog.Put(wire.AgentDef{Name: "shell"}, person); err != nil {
+	if _, err := f.catalog.Put(context.Background(), wire.AgentDef{Name: "shell"}, person); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.catalog.Test(context.Background(), "shell", wire.AgentTestRequest{Machine: "mbp"}, f.run); !errors.Is(err, ErrInvalid) {

@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -21,7 +22,7 @@ type memEvents struct {
 	sessions []string
 }
 
-func (m *memEvents) Add(session string, d wire.EventDraft) {
+func (m *memEvents) Add(_ context.Context, session string, d wire.EventDraft) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.rows = append(m.rows, d)
@@ -61,7 +62,7 @@ func TestAccountsExplicitWins(t *testing.T) {
 	if acc, src, ok := a.Account("h1"); !ok || acc != "btd" || src != "defined" {
 		t.Fatalf("defined: %q %q %v", acc, src, ok)
 	}
-	if _, err := a.Record("h1", "personal"); err != nil {
+	if _, err := a.Record(context.Background(), "h1", "personal"); err != nil {
 		t.Fatal(err)
 	}
 	if acc, src, ok := a.Account("h1"); !ok || acc != "personal" || src != "cli" {
@@ -198,7 +199,7 @@ func TestAccountsRecordWritesTheEvent(t *testing.T) {
 	book, path := accountsBook(t)
 	events := &memEvents{}
 	a := NewAccounts(path, book, func() time.Time { return t0 }).WithEvents(events)
-	if _, err := a.Record("39b71979-1ce9-402b-8a6e-9d2f4c1b7e03", "btd"); err != nil {
+	if _, err := a.Record(context.Background(), "39b71979-1ce9-402b-8a6e-9d2f4c1b7e03", "btd"); err != nil {
 		t.Fatal(err)
 	}
 	rows := events.of(wire.KindSessionAccountSet)

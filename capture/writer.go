@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/wire"
 )
 
@@ -85,8 +86,8 @@ func (w *Writer) WithTokens(f TokenFiller) *Writer {
 func (w *Writer) Human() string { return w.human }
 
 // Add completes d from the session of the book with that id (it can be "") and queues it.
-// Each empty field gets a value: session, repo, item, parent, machine, actor and on_behalf.
-func (w *Writer) Add(session string, d wire.EventDraft) {
+// Each empty field gets a value: session, repo, item, parent, machine, actor, on_behalf and the trace of ctx.
+func (w *Writer) Add(ctx context.Context, session string, d wire.EventDraft) {
 	if w == nil {
 		return
 	}
@@ -104,11 +105,12 @@ func (w *Writer) Add(session string, d wire.EventDraft) {
 		}
 		w.mu.Unlock()
 	}
-	w.AddFor(s, d)
+	w.AddFor(ctx, s, d)
 }
 
 // AddFor is Add with the session in hand. It does not call the book.
-func (w *Writer) AddFor(s wire.DaemonSession, d wire.EventDraft) {
+func (w *Writer) AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventDraft) {
+	d.Trace = cmp.Or(d.Trace, obs.Trace(ctx))
 	if d.Session == "" {
 		d.Session = cmp.Or(s.Key, s.ID)
 	}

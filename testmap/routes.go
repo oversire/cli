@@ -20,7 +20,7 @@ const maxBody = 4 << 20
 
 // Events writes event rows. capture.Writer implements it.
 type Events interface {
-	AddFor(s wire.DaemonSession, d wire.EventDraft)
+	AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventDraft)
 }
 
 // Routes are the /v1/test-maps routes and GET|PUT /v1/verify/settings.
@@ -121,7 +121,7 @@ func (rt *Routes) human(r *http.Request, project string) Actor {
 var system = Actor{Type: wire.ActorSystem, Name: "oversire", Via: "daemon"}
 
 // changed writes the verify.map.changed row and sends the testMap frame.
-func (rt *Routes) changed(m wire.TestMap, by Actor, action wire.TestMapAction, source wire.TestMapSource, ch Change, newRev bool, onBehalf string) {
+func (rt *Routes) changed(ctx context.Context, m wire.TestMap, by Actor, action wire.TestMapAction, source wire.TestMapSource, ch Change, newRev bool, onBehalf string) {
 	if rt.events != nil {
 		id := fmt.Sprintf("testmap:%s:%d", m.Repo, m.Revision)
 		if !newRev {
@@ -139,7 +139,7 @@ func (rt *Routes) changed(m wire.TestMap, by Actor, action wire.TestMapAction, s
 		if newRev {
 			summary += fmt.Sprintf(" (rev %d)", m.Revision)
 		}
-		rt.events.AddFor(wire.DaemonSession{}, wire.EventDraft{
+		rt.events.AddFor(ctx, wire.DaemonSession{}, wire.EventDraft{
 			ID: id, At: rt.clock(), Kind: wire.KindVerifyMapChanged, Project: by.Project, Repo: m.Repo,
 			ActorType: by.Type, Actor: by.Name, OnBehalf: onBehalf, Via: "verify", Summary: summary, Payload: payload,
 		})
@@ -241,7 +241,7 @@ func (rt *Routes) put(w http.ResponseWriter, r *http.Request) {
 	if by.Type == wire.ActorSystem {
 		source = wire.SourceDefault
 	}
-	rt.changed(m, by, action, source, Diff(old, m), true, "")
+	rt.changed(r.Context(), m, by, action, source, Diff(old, m), true, "")
 	server.WriteJSON(w, http.StatusOK, m)
 }
 
@@ -301,7 +301,7 @@ func (rt *Routes) restore(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	rt.changed(m, by, wire.MapRestored, wire.SourceUser, Diff(old, m), true, "")
+	rt.changed(r.Context(), m, by, wire.MapRestored, wire.SourceUser, Diff(old, m), true, "")
 	server.WriteJSON(w, http.StatusOK, m)
 }
 
@@ -342,7 +342,7 @@ func (rt *Routes) keep(w http.ResponseWriter, r *http.Request, repo string, p wi
 	if !existed {
 		ch = Diff(wire.TestMap{}, wire.TestMap{Suites: p.Suites})
 	}
-	rt.changed(m, by, wire.MapProposed, wire.SourceAI, ch, false, "")
+	rt.changed(r.Context(), m, by, wire.MapProposed, wire.SourceAI, ch, false, "")
 	server.WriteJSON(w, http.StatusOK, m)
 }
 
@@ -367,9 +367,9 @@ func (rt *Routes) decide(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.Approve {
-		rt.changed(m, by, wire.MapApproved, wire.SourceAI, Diff(old, m), true, "")
+		rt.changed(r.Context(), m, by, wire.MapApproved, wire.SourceAI, Diff(old, m), true, "")
 	} else {
-		rt.changed(m, by, wire.MapRejected, wire.SourceAI, Change{}, false, "")
+		rt.changed(r.Context(), m, by, wire.MapRejected, wire.SourceAI, Change{}, false, "")
 	}
 	server.WriteJSON(w, http.StatusOK, m)
 }
@@ -391,7 +391,7 @@ func (rt *Routes) graph(w http.ResponseWriter, r *http.Request) {
 	}
 	if !ch.Empty() {
 		if m, ok, err := rt.book.Map(repo); err == nil && ok {
-			rt.changed(m, system, wire.MapRefreshed, wire.SourceDefault, ch, false, "")
+			rt.changed(r.Context(), m, system, wire.MapRefreshed, wire.SourceDefault, ch, false, "")
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -566,7 +566,7 @@ func (rt *Routes) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if fields := settingsFields(old, out); rt.events != nil && project != "" && len(fields) > 0 {
 		payload, _ := json.Marshal(map[string]any{"project": project, "fields": fields, "label": "Verify of " + repo})
-		rt.events.AddFor(wire.DaemonSession{}, wire.EventDraft{
+		rt.events.AddFor(r.Context(), wire.DaemonSession{}, wire.EventDraft{
 			ID: fmt.Sprintf("verifysettings:%s:%d", repo, rt.clock().UnixMilli()), At: rt.clock(), Kind: "project.settings_changed",
 			Project: project, Repo: repo, ActorType: wire.ActorHuman, Via: "verify",
 			Summary: fmt.Sprintf("Verify settings of %s changed: %s", repo, strings.Join(fields, ", ")), Payload: payload,

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/png"
 	"net/http"
@@ -44,7 +45,7 @@ func TestSnap(t *testing.T) {
 	t.Cleanup(func() { m.Close() })
 	at := time.Date(2026, 12, 25, 10, 15, 0, 0, time.UTC)
 	book := snap.NewBook(snap.Options{Dir: filepath.Join(dir, "snaps"), Machine: "mbp", Settings: set,
-		Rows: func(string, wire.EventDraft) {}, Now: func() time.Time { return at }, Board: work.NewBoard(work.Options{Docs: docs.New(docs.Config{Store: m}), Settings: set})})
+		Rows: func(context.Context, string, wire.EventDraft) {}, Now: func() time.Time { return at }, Board: work.NewBoard(work.Options{Docs: docs.New(docs.Config{Store: m}), Settings: set})})
 	mux := http.NewServeMux()
 	for _, r := range book.Routes(func(h http.HandlerFunc) http.HandlerFunc { return h }) {
 		mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {

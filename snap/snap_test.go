@@ -127,7 +127,7 @@ func (w rows) Append(_ context.Context, d []wire.EventDraft) ([]wire.Event, erro
 	return nil, nil
 }
 
-func (rows) AddFor(wire.DaemonSession, wire.EventDraft) {}
+func (rows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
@@ -172,7 +172,7 @@ func newRig(t *testing.T) *rig {
 		Session: func(id string) (wire.DaemonSession, bool) {
 			return wire.DaemonSession{ID: id, Runtime: "orca"}, id == "s1"
 		},
-		Rows: func(_ string, d wire.EventDraft) { r.rows = append(r.rows, d) }, Vendor: vendors{}.Name, Now: clock})
+		Rows: func(_ context.Context, _ string, d wire.EventDraft) { r.rows = append(r.rows, d) }, Vendor: vendors{}.Name, Now: clock})
 	mux := http.NewServeMux()
 	for _, route := range r.book.Routes(func(h http.HandlerFunc) http.HandlerFunc { return h }) {
 		if route.Access != server.Member {

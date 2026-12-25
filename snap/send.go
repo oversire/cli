@@ -228,7 +228,7 @@ func (s *sending) upload(ctx context.Context, summary string) (string, error) {
 	if len(missing) > 0 {
 		summary = fmt.Sprintf("%s is made, but %d files did not upload: %s. Send the basket again.", s.r.Key, len(missing), cause)
 	}
-	return summary, s.done(missing)
+	return summary, s.done(ctx, missing)
 }
 
 // session types the notes and the paths of the pictures into a session of this machine.
@@ -255,11 +255,11 @@ func (s *sending) session(ctx context.Context, id string) (string, error) {
 		return "", err
 	}
 	s.r.To, s.r.Session = wire.SnapToSession, to.ID
-	return "Sent " + shots(len(s.r.Shots)) + " to the session.", s.done(nil)
+	return "Sent " + shots(len(s.r.Shots)) + " to the session.", s.done(ctx, nil)
 }
 
 // done keeps where the basket went, and writes the row of the first send.
-func (s *sending) done(missing []string) error {
+func (s *sending) done(ctx context.Context, missing []string) error {
 	first, now := s.r.State == wire.SnapOpen, s.b.o.Now().UTC().Truncate(time.Second)
 	s.r.State, s.r.Missing, s.r.SentAt = wire.SnapSent, missing, &now
 	if len(missing) > 0 {
@@ -277,7 +277,7 @@ func (s *sending) done(missing []string) error {
 	if s.r.Project != "" {
 		summary += " of " + s.r.Project
 	}
-	s.b.row(s.who, s.r, wire.KindSnapSent, "snap:"+s.r.ID+":sent", s.r.Key, summary+" to "+target,
+	s.b.row(ctx, s.who, s.r, wire.KindSnapSent, "snap:"+s.r.ID+":sent", s.r.Key, summary+" to "+target,
 		map[string]any{"target": s.r.To})
 	return nil
 }

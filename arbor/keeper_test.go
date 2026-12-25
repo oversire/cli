@@ -139,7 +139,7 @@ type fakeRows struct {
 	rows []wire.EventDraft
 }
 
-func (f *fakeRows) AddFor(_ wire.DaemonSession, d wire.EventDraft) {
+func (f *fakeRows) AddFor(_ context.Context, _ wire.DaemonSession, d wire.EventDraft) {
 	f.mu.Lock()
 	f.rows = append(f.rows, d)
 	f.mu.Unlock()

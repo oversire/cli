@@ -44,7 +44,7 @@ type eventRows struct {
 	drafts []wire.EventDraft
 }
 
-func (r *eventRows) AddFor(_ wire.DaemonSession, d wire.EventDraft) {
+func (r *eventRows) AddFor(_ context.Context, _ wire.DaemonSession, d wire.EventDraft) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.drafts = append(r.drafts, d)
@@ -565,7 +565,7 @@ func newGroupRig(t *testing.T) *groupRig {
 		v["orca"] = map[string]any{"roots": map[string]any{project.Ref.StoreKey(): abs("/code/fake")}}
 	})
 	catalog := agentdir.NewCatalog(oplog, noAccounts{}, rows, device, home.c.now)
-	_, err = catalog.Put(wire.AgentDef{Name: "reviewer", CLI: "claude", Model: "opus", Effort: "high"}, byPerson)
+	_, err = catalog.Put(context.Background(), wire.AgentDef{Name: "reviewer", CLI: "claude", Model: "opus", Effort: "high"}, byPerson)
 	must(err)
 
 	self := wire.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}

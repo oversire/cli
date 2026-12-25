@@ -35,7 +35,9 @@ func (vendorRunner) Exec(_ context.Context, c proc.Cmd) (proc.Exit, error) {
 
 type vendorRows struct{ rows []wire.EventDraft }
 
-func (r *vendorRows) AddFor(_ wire.DaemonSession, d wire.EventDraft) { r.rows = append(r.rows, d) }
+func (r *vendorRows) AddFor(_ context.Context, _ wire.DaemonSession, d wire.EventDraft) {
+	r.rows = append(r.rows, d)
+}
 
 // vendorBook is the action table of the home "mbp" with no app: one Plane account and a plane-cli on the PATH.
 func vendorBook(t *testing.T) (book *action.Book, rows *vendorRows, bin string) {

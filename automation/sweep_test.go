@@ -68,7 +68,7 @@ func (d *runtimeFake) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 type gitRows struct{ got []wire.EventDraft }
 
-func (g *gitRows) Add(_ string, d wire.EventDraft) { g.got = append(g.got, d) }
+func (g *gitRows) Add(_ context.Context, _ string, d wire.EventDraft) { g.got = append(g.got, d) }
 
 type secrets map[string]string
 

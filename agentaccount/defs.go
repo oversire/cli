@@ -225,7 +225,7 @@ func (d *Defs) forgetLinks() {
 }
 
 // Put checks and saves an account. A body that changes nothing writes nothing. Put sets the stamp.
-func (d *Defs) Put(def wire.AgentAccountDef, by server.Who) (wire.AgentAccountView, error) {
+func (d *Defs) Put(ctx context.Context, def wire.AgentAccountDef, by server.Who) (wire.AgentAccountView, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if def.Env == nil {
@@ -263,14 +263,14 @@ func (d *Defs) Put(def wire.AgentAccountDef, by server.Who) (wire.AgentAccountVi
 			action, summary = "created", "Account "+def.ID+" created"
 		}
 		pl["action"] = action
-		d.add(by, wire.EventDraft{ID: "account:" + def.ID + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
+		d.add(ctx, by, wire.EventDraft{ID: "account:" + def.ID + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
 			Kind: wire.KindAccountChanged, Summary: summary, Payload: mustJSON(pl)})
 	}
 	return d.Get(def.ID)
 }
 
 // Remove deletes an account that no agent uses. The home store then drops its secrets (agentsecret.Home.Forget).
-func (d *Defs) Remove(id string, by server.Who) error {
+func (d *Defs) Remove(ctx context.Context, id string, by server.Who) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if _, ok, err := d.Account(id); err != nil || !ok {
@@ -296,7 +296,7 @@ func (d *Defs) Remove(id string, by server.Who) error {
 		return err
 	}
 	now := d.clock().UTC()
-	d.add(by, wire.EventDraft{ID: "account:" + id + ":rm:" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
+	d.add(ctx, by, wire.EventDraft{ID: "account:" + id + ":rm:" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
 		Kind: wire.KindAccountRemoved, Summary: "Account " + id + " removed", Payload: mustJSON(map[string]string{"account": id})})
 	return nil
 }
@@ -335,12 +335,12 @@ func (d *Defs) write(id string, def *wire.AgentAccountDef) error {
 	return nil
 }
 
-func (d *Defs) add(by server.Who, e wire.EventDraft) {
+func (d *Defs) add(ctx context.Context, by server.Who, e wire.EventDraft) {
 	if d.events == nil {
 		return
 	}
 	e.ActorType, e.Actor, e.Via = by.Type, by.Name, by.Via
-	d.events.AddFor(wire.DaemonSession{}, e)
+	d.events.AddFor(ctx, wire.DaemonSession{}, e)
 }
 
 func mustJSON(v any) json.RawMessage {

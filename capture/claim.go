@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"context"
 	"strconv"
 	"time"
 
@@ -30,7 +31,7 @@ func (r *ClaimRows) OnClaim(c sessions.Claim, role string) {
 	if len(c.Freed) > 0 {
 		pl["freed"] = c.Freed
 	}
-	r.w.AddFor(s, wire.EventDraft{
+	r.w.AddFor(context.Background(), s, wire.EventDraft{
 		ID:   ID("claim", s.ID, s.Key, strconv.FormatInt(now.UnixMilli(), 10)),
 		Kind: wire.KindSessionClaimed, ActorType: wire.ActorAgent, Via: "cli", At: now,
 		Summary: summary, Payload: payload(pl),

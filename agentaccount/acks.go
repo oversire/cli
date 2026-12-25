@@ -2,6 +2,7 @@ package agentaccount
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -36,7 +37,7 @@ type Actor struct {
 
 // Ack adds an acknowledge for each matching window at Warn or higher, or removes the matching acks with Undo.
 // No account: all accounts. No window: each window. It gives the records that it added or removed.
-func (l *Ledger) Ack(req wire.AgentAccountAckRequest, by Actor) (wire.AgentAccountAckResult, error) {
+func (l *Ledger) Ack(ctx context.Context, req wire.AgentAccountAckRequest, by Actor) (wire.AgentAccountAckResult, error) {
 	l.mu.Lock()
 	now := l.clock().UTC()
 	res := wire.AgentAccountAckResult{Acks: []wire.AgentAccountAck{}}
@@ -84,13 +85,13 @@ func (l *Ledger) Ack(req wire.AgentAccountAckRequest, by Actor) (wire.AgentAccou
 		err = l.saveLocked()
 	}
 	l.mu.Unlock()
-	l.emit(rows)
+	l.emit(ctx, rows)
 	return res, err
 }
 
 // SetLevels checks and saves the levels, writes settings.changed, and runs the crossings with the new levels.
 // The same levels again write nothing. The answer has no via.
-func (l *Ledger) SetLevels(in wire.AgentLimitLevels, by Actor) (wire.AgentLimitLevels, error) {
+func (l *Ledger) SetLevels(ctx context.Context, in wire.AgentLimitLevels, by Actor) (wire.AgentLimitLevels, error) {
 	if err := CheckLevels(in); err != nil {
 		return wire.AgentLimitLevels{}, err
 	}
@@ -123,7 +124,7 @@ func (l *Ledger) SetLevels(in wire.AgentLimitLevels, by Actor) (wire.AgentLimitL
 	l.st.Levels = in
 	rows, err := l.apply(now)
 	l.mu.Unlock()
-	l.emit(append([]wire.EventDraft{changed}, rows...))
+	l.emit(ctx, append([]wire.EventDraft{changed}, rows...))
 	return in, err
 }
 

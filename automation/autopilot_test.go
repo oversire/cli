@@ -184,7 +184,7 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 		dir := filepath.Join(r.data, member.Machine)
 		m := &sessionsMachine{}
 		m.engine = runbook.NewEngine(runbook.NewStore(filepath.Join(dir, "runbooks")), m, m, sessionBook{}, member.Machine,
-			func(wire.RunbookRun) {}, clock)
+			func(context.Context, wire.RunbookRun) {}, clock)
 		m.reviews = review.NewEngine(review.Deps{Store: review.NewStore(filepath.Join(dir, "reviews")), Git: review.NewGit(proc.Local{}),
 			Repos: folderRepos(root), Sessions: noSessions{}, Machine: member.Machine, Clock: clock, Bindings: index})
 		mux := http.NewServeMux()
@@ -335,7 +335,7 @@ func (r *pilotRig) finish(key string, v wire.Verdict) {
 	r.t.Helper()
 	for _, run := range r.on.engine.List(key) {
 		if run.State.Open() {
-			_, err := r.on.engine.Done(run.ID, run.Current, wire.StepDone{Verdict: v})
+			_, err := r.on.engine.Done(context.Background(), run.ID, run.Current, wire.StepDone{Verdict: v})
 			r.must(err)
 			return
 		}

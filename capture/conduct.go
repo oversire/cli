@@ -2,6 +2,7 @@ package capture
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -54,7 +55,7 @@ func (r *ConductRows) OnChange(run wire.ConductRun) {
 		if t != nil {
 			d.ParentItem = t.Parent
 		}
-		r.w.Add("", d)
+		r.w.Add(context.Background(), "", d)
 	}
 }
 

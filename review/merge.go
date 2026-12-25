@@ -266,13 +266,13 @@ parts:
 				if m.rm.Result == wire.MergeRebased {
 					mode = "rebase"
 				}
-				e.eventBy(self.ID, p.key, "git:"+sha+":refs/heads/"+m.repo.Base, wire.KindGitMerge, actor,
+				e.eventBy(ctx, self.ID, p.key, "git:"+sha+":refs/heads/"+m.repo.Base, wire.KindGitMerge, actor,
 					fmt.Sprintf("Merged %s into %s (%s)", m.repo.Branch, m.repo.Base, m.repo.Name),
 					map[string]any{"sha": sha, "ref": "refs/heads/" + m.repo.Base, "branch": m.repo.Branch, "mode": mode,
 						"commits": m.repo.Ahead, "worktree": m.g.primary(m.repo.Name), "from": m.from})
 			}
 			if len(names) > 0 {
-				e.eventBy(self.ID, p.key, fmt.Sprintf("review:code:%s:shipped:%d", p.key, now.UnixMilli()), wire.KindItemShipped, actor,
+				e.eventBy(ctx, self.ID, p.key, fmt.Sprintf("review:code:%s:shipped:%d", p.key, now.UnixMilli()), wire.KindItemShipped, actor,
 					"Shipped "+strings.Join(names, ", "), map[string]any{"repos": names, "group": p.g.Rel()})
 			}
 		}
@@ -390,7 +390,7 @@ func (e *Engine) UpdatePR(ctx context.Context, key string, u wire.PRUpdate) (wir
 		if haveGroup {
 			rel = g.Rel()
 		}
-		e.event(key, fmt.Sprintf("review:code:%s:shipped:%d", key, e.d.Clock().UnixMilli()), wire.KindItemShipped, wire.ActorSystem,
+		e.event(ctx, key, fmt.Sprintf("review:code:%s:shipped:%d", key, e.d.Clock().UnixMilli()), wire.KindItemShipped, wire.ActorSystem,
 			"Shipped "+strings.Join(names, ", "), map[string]any{"repos": names, "group": rel})
 	}
 	if !u.Cleanup {

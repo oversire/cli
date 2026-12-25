@@ -89,7 +89,7 @@ func (e *Engine) Submit(ctx context.Context, key string, s wire.SubmitReview) (w
 	if round.Summary != "" {
 		summary += ". " + round.Summary
 	}
-	e.event(key, fmt.Sprintf("review:%s:%s:%d", kind, key, n), rowKind, wire.ActorHuman, summary,
+	e.event(ctx, key, fmt.Sprintf("review:%s:%s:%d", kind, key, n), rowKind, wire.ActorHuman, summary,
 		map[string]any{"kind": kind, "round": n, "comments": len(batch)})
 	if s.Verdict == wire.VerdictRequestChanges {
 		e.deliver(ctx, kind, key, n, s.Launch)

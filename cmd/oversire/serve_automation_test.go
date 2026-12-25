@@ -98,7 +98,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	// The sessions machine: the real runbook engine on a launcher that keeps the launches, and one worktree.
 	launched := &bookLauncher{book: sessions.NewBook("mbp", "", nil, nil)}
 	engine := runbook.NewEngine(runbook.NewStore(filepath.Join(dir, "runbooks")), launched, onePicker{}, launched.book, "mbp",
-		func(wire.RunbookRun) {}, time.Now)
+		func(context.Context, wire.RunbookRun) {}, time.Now)
 	mux := http.NewServeMux()
 	for _, route := range runbook.NewRoutes(engine, device).Routes() {
 		mux.HandleFunc(route.Pattern, func(w http.ResponseWriter, req *http.Request) {
