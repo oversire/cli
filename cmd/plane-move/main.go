@@ -23,6 +23,7 @@ const (
 	usage     = `usage:
   plane-move pull --project P --dir D [--per-minute 20] [--changed] [--events FILE] [--workspace ocral]
   plane-move pull --probe --project P --dir D
+  plane-move copy --to HOME
   plane-move load --project P[,P…] --dir D --data HOME [--user NAME] [--real]
   plane-move refs --data HOME
 HOME is the folder of a daemon home. The Plane token of pull comes from PLANE_API_TOKEN.`
@@ -43,6 +44,16 @@ func run(ctx context.Context, args []string, token string, in io.Reader, out io.
 		return errors.New(usage)
 	}
 	switch args[0] {
+	case "copy":
+		flags := flag.NewFlagSet("plane-move copy", flag.ContinueOnError)
+		to := flags.String("to", "", "the folder of the new daemon home")
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		if flags.NArg() > 0 || *to == "" {
+			return errors.New(usage)
+		}
+		return (&Copy{To: *to, Out: out}).Run(ctx)
 	case "load":
 		return load(ctx, args[1:], in, out)
 	case "refs":

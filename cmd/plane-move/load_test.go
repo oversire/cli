@@ -15,9 +15,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/events"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/tracker"
+	"github.com/oversire/cli/lease"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/oversire"
 	"github.com/oversire/cli/server"
@@ -181,12 +183,12 @@ func find(t *testing.T, all []row, pairs ...string) row {
 	return nil
 }
 
-func addEvents(t *testing.T, home string, drafts ...wire.EventDraft) {
+func addEvents(t *testing.T, data string, drafts ...wire.EventDraft) {
 	t.Helper()
 	ctx := context.Background()
 	var files []*corestore.DB
 	for _, name := range []string{"core.db", "telemetry.db"} {
-		db, err := corestore.Open(ctx, filepath.Join(home, "data", name))
+		db, err := corestore.Open(ctx, filepath.Join(data, name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -273,7 +275,7 @@ func fullPulls(t *testing.T) folder {
 
 func TestLoadGolden(t *testing.T) {
 	home := testHome(t)
-	addEvents(t, home,
+	addEvents(t, filepath.Join(home, "data"),
 		wire.EventDraft{ID: "plane-comment:c1", Kind: "comment.created", Item: "FRITZ-1", Actor: "codex"},
 		wire.EventDraft{ID: "plane:" + fid(1) + ":created", Kind: "item.created", Item: "FRITZ-1"},
 	)
@@ -353,7 +355,7 @@ func TestLoadNextNumber(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			home := testHome(t)
 			if tc.event != "" {
-				addEvents(t, home, wire.EventDraft{ID: "t:1", Kind: "comment.created", Item: tc.event})
+				addEvents(t, filepath.Join(home, "data"), wire.EventDraft{ID: "t:1", Kind: "comment.created", Item: tc.event})
 			}
 			if tc.mark != "" {
 				put(t, home, "read-marks", tc.mark, obj{"id": tc.mark})
@@ -850,6 +852,106 @@ func TestRefsUnknownPlace(t *testing.T) {
 				t.Errorf("the load changed the home: %v", items)
 			}
 		})
+	}
+}
+
+func TestCopyIsQuiet(t *testing.T) {
+	testHome(t)
+	user, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	real, data := filepath.Join(user, ".config", "oversire", "daemon"), filepath.Join(user, ".local", "share", "oversire")
+	for path, text := range map[string]string{
+		filepath.Join(real, "config.json"): `{"name":"mbp","hub":"https://hub.example.com","device":"d1","roles":["serve","runner"],` +
+			`"keepAwake":true}`,
+		filepath.Join(real, "settings.json"): `{"v":1,"sections":{"repos":{"value":{"repos":["a/b"],"orgs":["a"]}},` +
+			`"backup":{"value":{"folder":"/backup","keepDays":30}},` +
+			`"agents":{"value":{"aiMode":"auto","startLabel":"go","botUser":"bot"}}}}`,
+		filepath.Join(real, "group.json"):                   `{}`,
+		filepath.Join(real, "token"):                        "secret",
+		filepath.Join(data, "vendor-accounts.json"):         `{}`,
+		filepath.Join(data, "owner.json"):                   `{}`,
+		filepath.Join(data, "sessions.json"):                `{}`,
+		filepath.Join(data, "runbooks", "r1.json"):          `{}`,
+		filepath.Join(data, "automation", "epics.json"):     `{}`,
+		filepath.Join(data, "tickets", "files", "ab", "cd"): "bytes",
+		filepath.Join(data, "snaps", "s1", "basket.json"):   `{}`,
+		filepath.Join(data, "snaps", "s1", "1.png"):         "picture",
+	} {
+		writeFile(t, path, text)
+	}
+	addEvents(t, data, wire.EventDraft{ID: "t:0", Kind: "comment.created", Item: "A-1"})
+	withLog := func(path string, fn func(*homestore.OpLog)) {
+		log, err := homestore.Open(path, time.Now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = log.Close() }()
+		fn(log)
+	}
+	withLog(filepath.Join(data, "store.db"), func(log *homestore.OpLog) {
+		c := homestore.NewCollection[json.RawMessage](log, "read-marks", func() string { return "mbp" })
+		if err := c.Put("A-1", json.RawMessage(`{"id":"A-1"}`)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	settingsBefore := readText(t, filepath.Join(real, "settings.json"))
+
+	to := filepath.Join(t.TempDir(), "copy")
+	if err := (&Copy{To: to, Out: io.Discard}).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	var cfg config.Config
+	if err := json.Unmarshal([]byte(readText(t, filepath.Join(to, "config.json"))), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Hub != "" || cfg.Paired() || cfg.KeepAwake || !slices.Equal(cfg.Roles, []string{"serve"}) || cfg.Machine() != "mbp" ||
+		cfg.ServeOrDefault().ListenPort() == config.DefaultPort || cfg.ServeOrDefault().UseTailscale() || cfg.DataDir != "" {
+		t.Errorf("config = %+v", cfg)
+	}
+	for _, name := range []string{"group.json", "token", "data/vendor-accounts.json", "data/owner.json", "data/sessions.json",
+		"data/runbooks", "data/snaps/s1/1.png"} {
+		if _, err := os.Stat(filepath.Join(to, filepath.FromSlash(name))); !os.IsNotExist(err) {
+			t.Errorf("%s is in the copy: %v", name, err)
+		}
+	}
+	for _, name := range []string{"data/automation/epics.json", "data/tickets/files/ab/cd", "data/snaps/s1/basket.json"} {
+		if _, err := os.Stat(filepath.Join(to, filepath.FromSlash(name))); err != nil {
+			t.Error(err)
+		}
+	}
+	// A home with no mirror takes the automatic work at once, but not this one.
+	keeper := lease.NewKeeper(lease.KeeperOptions{Book: lease.NewBook(filepath.Join(to, "data", "leases.json"), time.Now),
+		Path: filepath.Join(to, "data", "owner.json"), Self: "mbp", IsHome: func() bool { return true },
+		Fresh: func() bool { return true }})
+	if keeper.Owns() {
+		t.Error("the daemon of the copy does the automatic work")
+	}
+	book, err := settings.Open(settings.Options{Path: filepath.Join(to, "settings.json"), Machine: "mbp", Rows: noRows{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := book.Now()
+	if len(set.Repos.Repos) != 0 || len(set.Repos.Orgs) != 0 || set.Backup.Folder != "" || set.Agents.AIMode != "off" ||
+		set.Agents.StartLabel != "" || set.Agents.BotUser != "" {
+		t.Errorf("settings = %+v, %+v, %+v", set.Repos, set.Backup, set.Agents)
+	}
+	withLog(filepath.Join(to, "data", "store.db"), func(log *homestore.OpLog) {
+		if marks, err := log.Records("read-marks"); err != nil || marks["A-1"] == nil {
+			t.Errorf("read marks = %v, %v", marks, err)
+		}
+	})
+	if got := readText(t, filepath.Join(real, "settings.json")); got != settingsBefore {
+		t.Errorf("the settings of the installed home changed: %s", got)
+	}
+
+	f := newFolder(t)
+	f.project("FRITZ", pidF, v1Item(fid(1), 1, "FRITZ-backlog"))
+	f.mustLoad(to, "FRITZ")
+	if err := (&Copy{To: to, Out: io.Discard}).Run(context.Background()); err == nil {
+		t.Error("a second copy wrote into a folder with data")
 	}
 }
 
