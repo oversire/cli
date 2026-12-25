@@ -431,6 +431,29 @@ func TestLoadParentOtherProject(t *testing.T) {
 	}
 }
 
+func TestLoadDuplicateWithoutTarget(t *testing.T) {
+	home := testHome(t)
+	f := newFolder(t)
+	f.project("FRITZ", pidF, v1Item(fid(1), 1, "FRITZ-backlog"))
+	f.put("FRITZ/intake-v1/0001.json", v1List(obj{"id": "in1", "issue": fid(1), "status": 2, "duplicate_to": fid(9)}))
+	report := f.mustLoad(home, "FRITZ")
+	find(t, rows(t, home, "items"), "id", fid(1), "triage", "duplicate", "duplicate_of", "")
+	note := "FRITZ-1: the item that it duplicates is not in this load, so the duplicate has no target"
+	if !slices.Contains(report.Notes, note) {
+		t.Errorf("notes = %q", report.Notes)
+	}
+	out, err := (&Compare{Projects: []string{"FRITZ"}, Dir: f.dir, Home: home}).Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The target that does not move is no silent loss.
+	for _, l := range out.Lines {
+		if l.Kind == "intake duplicate" && len(l.Differences) != 1 {
+			t.Errorf("differences = %q", l.Differences)
+		}
+	}
+}
+
 func TestLoadEpicEventKey(t *testing.T) {
 	home := testHome(t)
 	fullPulls(t).mustLoad(home, "FRITZ")

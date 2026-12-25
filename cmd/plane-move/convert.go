@@ -370,8 +370,12 @@ func (c *converter) item(p *rawProject, i *itemRow, statuses, labels map[string]
 		if triage == "snoozed" {
 			snoozed = millisOf(in.SnoozedTill)
 		}
-		if other := string(in.DuplicateTo); triage == "duplicate" && c.moved.keys[other] != "" {
-			duplicate = other
+		if triage == "duplicate" {
+			if other := string(in.DuplicateTo); c.moved.keys[other] != "" {
+				duplicate = other
+			} else {
+				c.note("%s: the item that it duplicates is not in this load, so the duplicate has no target", key)
+			}
 		}
 		c.origin("intake", string(cmp.Or(in.IntakeID, i.ID)), key, c.itemURL(key), id)
 	}

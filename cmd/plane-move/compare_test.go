@@ -145,9 +145,13 @@ func TestCompareFindsEach(t *testing.T) {
 		"intake duplicate": item("triage = ''", "4"),
 		"intake declined":  item("triage = ''", "6"),
 		"intake snoozed":   item("triage = ''", "7"),
-		"old activities":   sqlDamage("DELETE FROM old_activity WHERE kind = 'created'"),
-		"origins":          sqlDamage("DELETE FROM origins WHERE kind = 'comment' AND old_id = 'c1'"),
-		"next number":      sqlDamage("UPDATE projects SET next_number = 3 WHERE id = '" + pidF + "'"),
+		// The data of a duplicate and of a declined item, which OverSire does not show.
+		"intake duplicate: the target": item("duplicate_of = ''", "4"),
+		"titles: a duplicate item":     item("title = 'x'", "4"),
+		"bodies: a declined item":      item("body = body || ' more'", "6"),
+		"old activities":               sqlDamage("DELETE FROM old_activity WHERE kind = 'created'"),
+		"origins":                      sqlDamage("DELETE FROM origins WHERE kind = 'comment' AND old_id = 'c1'"),
+		"next number":                  sqlDamage("UPDATE projects SET next_number = 3 WHERE id = '" + pidF + "'"),
 		"areas": record("item-areas", key+"/"+fid(1),
 			obj{"id": key + "/" + fid(1), "item": lost, "areas": []string{}, "source": "user", "updatedAt": t0}),
 		"favorites":  record("pins", "item:FRITZ-1", obj{"id": "item:FRITZ-1", "subject": subjectOf("item", lost)}),
@@ -162,11 +166,14 @@ func TestCompareFindsEach(t *testing.T) {
 			obj{"id": key + "/" + fid(1), "subject": subjectOf("item", lost), "paths": []string{}, "at": t0}),
 	}
 	for _, kind := range compareKinds {
-		t.Run(kind, func(t *testing.T) {
-			damage := damages[kind]
-			if damage == nil {
-				t.Fatal("no damage for this kind")
-			}
+		if damages[kind] == nil {
+			t.Errorf("no damage for the kind %s", kind)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(damages)) {
+		t.Run(name, func(t *testing.T) {
+			kind, _, _ := strings.Cut(name, ": ")
+			damage := damages[name]
 			damaged := t.TempDir()
 			if err := os.CopyFS(damaged, os.DirFS(home)); err != nil {
 				t.Fatal(err)
@@ -249,7 +256,12 @@ func TestCompareShow(t *testing.T) {
 	if seen != 3 {
 		t.Errorf("lines of oversire = %d", seen)
 	}
-	if slices.Contains(asked, "intake FRITZ-1") {
-		t.Errorf("an item that is not in the intake was read there: %q", asked)
+	for _, not := range []string{"intake FRITZ-1", "item FRITZ-4", "item FRITZ-6"} { // FRITZ-4 is a duplicate, FRITZ-6 declined
+		if slices.Contains(asked, not) {
+			t.Errorf("%s was read: %q", not, asked)
+		}
+	}
+	if note := "FRITZ: 2 declined and duplicate items compared in the store only"; !slices.Contains(out.Notes, note) {
+		t.Errorf("notes = %q", out.Notes)
 	}
 }

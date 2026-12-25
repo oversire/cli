@@ -373,6 +373,8 @@ func (c *Compare) Run(ctx context.Context) (Comparison, error) {
 		store.references(p, plane, have)
 		out.Lines = append(out.Lines, diff(p.key, plane, have)...)
 		out.lost(p.key, plane)
+		out.Notes = append(out.Notes, fmt.Sprintf("%s: %d declined and duplicate items compared in the store only", p.key,
+			len(plane["intake declined"])+len(plane["intake duplicate"])))
 	}
 
 	moved := movedItems{workspace: pulls[0].workspace, web: home.web(), keys: map[string]string{}, ids: map[string]string{}}
@@ -405,7 +407,7 @@ func (c *Compare) Run(ctx context.Context) (Comparison, error) {
 	return out, nil
 }
 
-// show reads each item and epic through the daemon, as a user does.
+// show reads each item and epic through the daemon, as a user does. OverSire shows no declined and no duplicate item.
 func (c *Compare) show(ctx context.Context, p *planePull, out *Comparison) error {
 	read := func(into any, args ...string) error {
 		data, err := c.Show(ctx, args...)
@@ -460,8 +462,12 @@ func (c *Compare) show(ctx context.Context, p *planePull, out *Comparison) error
 		list.Differences = append(list.Differences, key+": only in the list")
 	}
 
-	line := ComparedKind{Project: p.key, Kind: "oversire item show", Plane: len(ids)}
+	line := ComparedKind{Project: p.key, Kind: "oversire item show"}
 	for _, id := range ids {
+		if kind := p.triage(id); kind == "declined" || kind == "duplicate" {
+			continue
+		}
+		line.Plane++
 		item := p.items[id]
 		key := p.itemKey(item)
 		var view wire.ItemView
@@ -682,8 +688,12 @@ func readPlane(dir string) (*planePull, error) {
 		}
 		if p.intake[id] == nil {
 			p.intake[id] = in
-		} else if p.intake[id]["status"] == nil {
-			p.intake[id]["status"] = in["status"]
+		} else {
+			for _, name := range []string{"status", "duplicate_to"} {
+				if p.intake[id][name] == nil {
+					p.intake[id][name] = in[name]
+				}
+			}
 		}
 		if detail != nil {
 			detail["id"] = id
@@ -920,7 +930,11 @@ func (p *planePull) facts(others map[string]string) (facts, error) {
 		}
 		if in, ok := p.intake[id]; ok {
 			if kind := p.triage(id); kind != "" {
-				f.set("intake "+kind, key, "")
+				target := ""
+				if kind == "duplicate" {
+					target = text(in["duplicate_to"])
+				}
+				f.set("intake "+kind, key, cmp.Or(others[target], target))
 			}
 			f.set("origins", "intake "+cmp.Or(text(in["id"]), id), "")
 		}
@@ -1175,7 +1189,7 @@ func (s *storeData) facts(p *planePull) facts {
 			f.set("archived items", key, "")
 		}
 		if r["triage"] != "" {
-			f.set("intake "+r["triage"], key, "")
+			f.set("intake "+r["triage"], key, cmp.Or(all[r["duplicate_of"]], r["duplicate_of"]))
 		}
 		for _, picture := range mdSourceRE.FindAllStringSubmatch(r["body"], -1) {
 			f.set("pictures in texts", key+" "+cmp.Or(p.own[picture[1]], picture[1]), "")
