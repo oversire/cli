@@ -1,0 +1,22 @@
+{
+  "project": "CAR",
+  "id": "ep-1",
+  "shortId": "4a44bd",
+  "eventKey": "EPIC-7C21B1F0C2D4",
+  "title": "Accounts",
+  "state": "active",
+  "url": "https://app.plane.so/acme/epics/ep-1",
+  "goal": "Sign in with a key.",
+  "startDate": "2026-12-01",
+  "targetDate": "2027-01-15",
+  "lead": "Ada",
+  "progress": { "done": 1, "total": 2, "open": 1, "started": 0, "readyToClose": false },
+  "forecast": { "start": "2026-12-24", "end": "2027-01-10", "lateBy": 0 },
+  "relations": { "loaded": 2, "total": 2, "failed": 0 },
+  "done": ["CAR-7"],
+  "steps": [
+    { "number": 1, "key": "CAR-42", "title": "Fix the login", "state": "ready", "waitsOnStep": 1, "waitsOnKey": "CAR-7", "start": "2026-12-24", "end": "2026-12-26", "slack": 0, "critical": true }
+  ],
+  "members": [{ "key": "CAR-7", "title": "Ship the API", "status": "Done", "state": "done" }],
+  "next": "CAR-42"
+}

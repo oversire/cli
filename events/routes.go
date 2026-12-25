@@ -123,7 +123,12 @@ func (r *Routes) item(w http.ResponseWriter, req *http.Request) {
 // keeps the rows from that time. `at` is Unix milliseconds.
 func (r *Routes) rows(w http.ResponseWriter, req *http.Request) {
 	q := req.URL.Query()
-	after, limit, ok := cursor(w, q.Get("after"), q.Get("limit"))
+	newest := q.Get("newest") == "1"
+	from := q.Get("after")
+	if newest {
+		from = q.Get("before")
+	}
+	after, limit, ok := cursor(w, from, q.Get("limit"))
 	if !ok {
 		return
 	}
@@ -142,7 +147,11 @@ func (r *Routes) rows(w http.ResponseWriter, req *http.Request) {
 		where += " AND at >= ?"
 		args = append(args, t.UnixMilli())
 	}
-	page, err := r.store.page(req.Context(), where, args, kindList(q.Get("kinds")), after, limit)
+	read := r.store.page
+	if newest {
+		read = r.store.newest
+	}
+	page, err := read(req.Context(), where, args, kindList(q.Get("kinds")), after, limit)
 	if err != nil {
 		server.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -243,7 +252,7 @@ func cursor(w http.ResponseWriter, a, l string) (after int64, limit int, ok bool
 	var err error
 	if a != "" {
 		if after, err = strconv.ParseInt(a, 10, 64); err != nil || after < 0 {
-			server.WriteError(w, http.StatusBadRequest, "after must be a seq")
+			server.WriteError(w, http.StatusBadRequest, "after and before must be a seq")
 			return 0, 0, false
 		}
 	}

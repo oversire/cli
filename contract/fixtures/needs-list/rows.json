@@ -1,0 +1,37 @@
+{
+  "rows": [
+    {
+      "id": "gate|OVERSIRE-12|1798070400",
+      "kind": "gate",
+      "key": "OVERSIRE-12",
+      "title": "Add the web pages",
+      "reason": "Approve to start Ship · Plan is done",
+      "at": "2026-12-24T00:00:00Z",
+      "page": "item/OVERSIRE-12/runbook",
+      "acts": [
+        { "label": "Approve", "path": "/v1/actions/runbook.approve", "body": { "args": { "key": "OVERSIRE-12" } } }
+      ]
+    },
+    {
+      "id": "runFailed|cli #41|1798066800",
+      "kind": "runFailed",
+      "key": "cli #41",
+      "title": "",
+      "reason": "ci #41 failed · main",
+      "detail": "mini",
+      "at": "2026-12-23T23:00:00Z",
+      "page": "runs",
+      "watched": true,
+      "acts": [
+        {
+          "label": "Re-run failed",
+          "path": "/v1/actions/ci.rerun",
+          "body": { "args": { "repo": "oversire/cli", "run": "900", "failedOnly": true } },
+          "ask": "Run the failed jobs again?"
+        }
+      ]
+    }
+  ],
+  "working": 2,
+  "waiting": 1
+}

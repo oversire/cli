@@ -1,0 +1,6 @@
+/* The forms of the dialogs: the rows of .dg inside a form. */
+.dg-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}

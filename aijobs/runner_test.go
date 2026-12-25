@@ -6,8 +6,10 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -140,6 +142,28 @@ func (h *jobsHome) count(part string) (n int) {
 		}
 	}
 	return n
+}
+
+func TestDigestRoute(t *testing.T) {
+	h := newJobsHome(t, time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC), 0)
+	get := func() (rec wire.CIDigest) {
+		w := httptest.NewRecorder()
+		h.DigestRoutes(func(f http.HandlerFunc) http.HandlerFunc { return f })[0].Handle(w, httptest.NewRequest("GET", "/v1/ci/digest", nil))
+		if err := wire.Decode(w.Body.Bytes(), &rec); err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	if rec := get(); rec.Day != "" || rec.Facts == nil {
+		t.Errorf("no record: %+v", rec)
+	}
+	saved := wire.CIDigest{Day: "2026-10-01", Facts: []string{"1 runs."}, Summary: "Fine."}
+	if err := h.Out.Put("ci-digest", "today", saved.Day, saved, 1); err != nil {
+		t.Fatal(err)
+	}
+	if rec := get(); !reflect.DeepEqual(rec, saved) {
+		t.Errorf("record %+v", rec)
+	}
 }
 
 type digestRecord struct {

@@ -1,0 +1,14 @@
+{
+  "projects": [
+    {
+      "identifier": "CAR",
+      "name": "Carromator",
+      "account": "acme",
+      "vendor": "plane",
+      "url": "https://app.plane.so/acme/projects/p1",
+      "open": 12,
+      "inProgress": 3,
+      "blocked": 1
+    }
+  ]
+}

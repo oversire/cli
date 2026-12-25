@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"text/tabwriter"
+
+	"github.com/oversire/cli/wire"
 )
 
 const repoUsage = `  oversire repo ls --available [OWNER] [--json]        list the repos of the owners, and which are tracked
@@ -51,6 +53,8 @@ func (c *cli) catalogCommand(ctx context.Context, family, sub string, args []str
 		name = pos[0]
 	}
 	switch {
+	case sub == "ls" && family == "project" && !*available && !*all && name == "":
+		return c.runApp(ctx, f, "project.list", map[string]any{}, c.printProjects)
 	case sub == "ls" && *available && !*all:
 		return c.runApp(ctx, f, action, map[string]any{scope: name}, c.printAvailable)
 	case sub == "catalog-refresh" && !*available && !*all:
@@ -67,6 +71,19 @@ func (c *cli) catalogCommand(ctx context.Context, family, sub string, args []str
 		return c.runApp(ctx, f, action, map[string]any{one: name}, nil)
 	}
 	return f.usage(usage, nil)
+}
+
+func (c *cli) printProjects(data json.RawMessage) error {
+	var list wire.ProjectList
+	if err := json.Unmarshal(data, &list); err != nil {
+		return err
+	}
+	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "KEY\tOPEN\tIN PROGRESS\tBLOCKED\tNAME")
+	for _, p := range list.Projects {
+		fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%s\n", p.Identifier, p.Open, p.InProgress, p.Blocked, p.Name)
+	}
+	return tw.Flush()
 }
 
 func (c *cli) printAvailable(data json.RawMessage) error {

@@ -43,6 +43,14 @@ func TestEventsLsKinds(t *testing.T) {
 		}
 	}
 	out.Reset()
+	got = nil
+	if err := c.events(context.Background(), []string{"ls", "--newest", "--before", "9"}); err != nil {
+		t.Fatal(err)
+	}
+	if got[0] != "/v1/events/rows?before=9&newest=1" || !strings.Contains(out.String(), "Use --before 8.") {
+		t.Fatalf("%v %s", got, out.String())
+	}
+	out.Reset()
 	if err := c.events(context.Background(), []string{"ls", "--json"}); err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +95,7 @@ func TestEventsListProjectAndSince(t *testing.T) {
 }
 
 func TestEventsLsUsage(t *testing.T) {
-	cases := [][]string{nil, {"x"}, {"ls", "--tree"}, {"ls", "extra"}, {"ls", "--limit", "5000"}, {"ls", "--after", "-1"},
+	cases := [][]string{nil, {"x"}, {"ls", "--tree"}, {"ls", "extra"}, {"ls", "--limit", "5000"}, {"ls", "--after", "-1"}, {"ls", "--before", "3"}, {"ls", "--newest", "--item", "X-1"},
 		{"ls", "--since", "yesterday"}, {"ls", "--item", "X-1", "--project", "CAR"}, {"ls", "--item", "X-1", "--since", "2026-10-30T09:00:00Z"}}
 	for _, args := range cases {
 		c, _, _ := testCLI(t, "")

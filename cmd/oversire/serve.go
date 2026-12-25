@@ -499,7 +499,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(keeper.Routes(store)...)
 	srv.Handle(asks.Routes()...)
 	srv.Handle(kg.Routes()...)
-	srv.Handle(res.Routes()...)
+	srv.Handle(onMember(store, res.Routes(), "POST /v1/sessions/{id}/resume")...)
 	appCalls := appcall.New(srv.Deliver, func() bool { return srv.HasClient(true) }, appcall.Wait)
 	appCalls.Log = c.log
 	appOpener := appopen.New(appopen.Options{Paths: c.paths, GOOS: goos, Run: proc.Local{}, Rows: capt, Machine: cfg.Machine(), Wait: appopen.Wait, Now: time.Now,
@@ -899,6 +899,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	cause, jobOptions := c.serveAI(aiServe{data: data, goos: goos, machine: cfg.Machine, device: device, settings: prefs.book, oplog: oplog,
 		rows: rows, probe: probe, accounts: accLedger, tokens: vendorAccounts, poller: poller, jobs: ciRead, logs: ciLogs,
 		keeper: keeper, acts: acts, srv: srv})
+	acts.Add(work.NewDrafts(board, jobOptions.AI).Actions()...)
 	ops := ciOps(ciServe{index: ciIndex, logs: ciLogs, read: ciRead, poller: poller, plan: plan, changes: feed.Changes,
 		settings: prefs.book, oplog: oplog, device: device, rows: capt})
 	ciIndex.Mark = ops.Mark
@@ -912,8 +913,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	jobsRead := jobsServe{sessions: sessionHost{machine: cfg.Machine(), reg: reg, book: book, group: store, settings: prefs.book, log: c.log},
 		feed: feed, plan: plan, ci: ciBook, oplog: oplog, device: device, explain: explainer.Auto, findings: findings, changed: findingNotify,
 		acts: acts, board: board, rows: rows}
+	srv.Handle(jobOptions.DigestRoutes(ciFwd.Wrap)...)
 	jobs, status = c.serveJobs(jobOptions, jobsRead)
 	status.WithHooks(aijobs.Hooks{Send: starts.Send, Release: works.Release})
+	srv.Handle(needsServe{machine: cfg.Machine(), acts: acts, runs: runs, starts: starts, keyOf: keyOf, places: places, status: status,
+		board: board, feed: feed, plan: plan, oplog: oplog, device: device, log: c.log}.book().Routes(ciFwd.Wrap)...)
 	var order review.Order
 	if cfg.Review != nil {
 		order = cfg.Review.Order
@@ -1021,7 +1025,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}, time.Now)
 	runbooks.Log = c.log
 	runbooks.Groups = bindings.GroupPath
-	srv.Handle(runbook.NewRoutes(runbooks, func() string { _, home := store.Info(); return home }).Routes()...)
+	stepRoutes := runbook.NewRoutes(runbooks, func() string { _, home := store.Info(); return home }).Routes()
+	srv.Handle(onMember(store, stepRoutes, "POST /v1/runbook-runs/{id}/steps/{step}/done")...)
 	workers := worker.NewEngine(worker.NewStore(filepath.Join(data, "worker-sessions")), book, reg, review.NewGit(c.cmds), runner, reg, capture.NewWorkerRows(capt).OnChange, time.Now).
 		WithPace(pace.NewStarts(accBook, paceBook, store, nil, capt))
 	workers.Log = c.log
@@ -1041,7 +1046,14 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}, time.Now)
 	conducts.Log = c.log
 	paceReg.OnBind(paceBind{conducts}.bound)
-	srv.Handle(conduct.NewRoutes(conducts, ciFwd, cfg.Machine(), rows.UsageSum).WithLaunch(reg, runner).WithAgents(agentCatalog.List).Routes()...)
+	srv.Handle(conduct.NewRoutes(conducts, ciFwd, cfg.Machine(), rows.UsageSum).WithLaunch(reg, runner).WithAgents(agentCatalog.List).
+		WithRoots(func(project string) string {
+			s, err := board.Project(project)
+			if err != nil {
+				return ""
+			}
+			return settings.Expand(prefs.book.Now().Root(s.Summary.Ref, s.Summary.Identifier))
+		}).Routes()...)
 	// The session workers of a run on another machine of the group, and the git copies between the daemons (OVERSIRE-1158).
 	srv.Handle(conduct.NewRemote(store, conduct.NewKit(proc.Local{}, verify.NewGit()), workers, func(_ context.Context, id string) (wire.ConductRun, error) {
 		r, ok := conducts.Get(id)
@@ -1117,6 +1129,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		}
 		return nil
 	}}).Routes()...)
+	srv.Handle(catchUps(board, rows, reviews, status, jobOptions).Routes(ciFwd.Wrap)...)
+	srv.Handle(work.NewImages(board).Routes(ciFwd.Wrap)...)
 	acts.Add(pullRequests(reviewServe{board: board, settings: prefs.book, acts: acts, itemOf: itemOf, landing: landing,
 		log: c.log}).Actions()...)
 	// launchd kills the process 20 s after the stop signal.

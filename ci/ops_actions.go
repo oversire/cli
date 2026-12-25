@@ -333,8 +333,8 @@ func (o *Ops) runRow(repo string, r wire.CIRun, ignored map[string]wire.IgnoredF
 	return row
 }
 
-// failing gives the failures that count: the latest run of each workflow failed, and the user did not ignore it.
-func failing(runs []wire.CIRun, ignored map[string]wire.IgnoredFailure) []wire.CIRun {
+// Failing gives the failures that count: the latest run of each workflow failed, and the user did not ignore it.
+func Failing(runs []wire.CIRun, ignored map[string]wire.IgnoredFailure) []wire.CIRun {
 	seen := map[string]bool{}
 	return slices.DeleteFunc(slices.Clone(runs), func(r wire.CIRun) bool {
 		old := seen[workflowOf(r)]
@@ -377,7 +377,7 @@ func (o *Ops) listAction(_ context.Context, _ action.Call, a opsArgs) (action.An
 		runs := o.o.Index.repoRuns(st.Repo)
 		stuck := provider.StuckRuns(runs, now)
 		if a.Failed {
-			runs = failing(runs, ignored)
+			runs = Failing(runs, ignored)
 		}
 		for _, r := range runs {
 			if a.Branch == "" || r.HeadBranch == a.Branch {
