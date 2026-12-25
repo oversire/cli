@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -16,7 +17,7 @@ func NewVerifyRows(w *Writer) *VerifyRows { return &VerifyRows{w: w} }
 
 // OnEnd writes one row for an ended run. A cancelled run gives no row.
 // The row has the tool, never the command line or the output.
-func (r *VerifyRows) OnEnd(run wire.VerifyRun, s wire.DaemonSession) {
+func (r *VerifyRows) OnEnd(ctx context.Context, run wire.VerifyRun, s wire.DaemonSession) {
 	if run.State == wire.VerifyCancelled {
 		return
 	}
@@ -55,12 +56,12 @@ func (r *VerifyRows) OnEnd(run wire.VerifyRun, s wire.DaemonSession) {
 	if s.ID != "" {
 		d.ActorType = wire.ActorAgent
 	}
-	r.w.AddFor(s, d)
+	r.w.AddFor(ctx, s, d)
 }
 
 // OnStalled writes one verify.run.stalled row for each stall of a running run (verify.StallRows).
 // The row has the tool and the idle time, never the command line or the output.
-func (r *VerifyRows) OnStalled(run wire.VerifyRun, s wire.DaemonSession, episode int, idle time.Duration) {
+func (r *VerifyRows) OnStalled(ctx context.Context, run wire.VerifyRun, s wire.DaemonSession, episode int, idle time.Duration) {
 	pl := map[string]any{"run": run.ID, "repo": run.Repo, "tool": run.Tool, "machine": run.Machine,
 		"idleMs": max(idle.Milliseconds(), 0), "episode": episode}
 	if run.Requester != "" {
@@ -78,7 +79,7 @@ func (r *VerifyRows) OnStalled(run wire.VerifyRun, s wire.DaemonSession, episode
 			summary += ", the screen is locked"
 		}
 	}
-	r.w.AddFor(s, wire.EventDraft{
+	r.w.AddFor(ctx, s, wire.EventDraft{
 		ID: ID("verify", run.ID, "stalled", strconv.Itoa(episode)), At: at, Kind: wire.KindVerifyRunStalled, Via: "verify",
 		Item: run.Item, Repo: run.Repo, Machine: run.Machine, ActorType: wire.ActorSystem, Actor: "verify",
 		Summary: summary, Payload: payload(pl),
@@ -87,14 +88,14 @@ func (r *VerifyRows) OnStalled(run wire.VerifyRun, s wire.DaemonSession, episode
 
 // OnToolInstalled writes the verify.toolchain.installed row when a machine installs a pinned tool for a run (verify.ToolRows).
 // The row has the tool, never the command line.
-func (r *VerifyRows) OnToolInstalled(run wire.VerifyRun, machine string, tool wire.VerifyToolchain, took time.Duration) {
+func (r *VerifyRows) OnToolInstalled(ctx context.Context, run wire.VerifyRun, machine string, tool wire.VerifyToolchain, took time.Duration) {
 	version, _, _ := strings.Cut(tool.Version, " ")
 	pl := map[string]any{"run": run.ID, "repo": run.Repo, "tool": tool.Name, "version": version, "source": tool.Source,
 		"machine": machine, "durationMs": max(took.Milliseconds(), 0)}
 	if run.Requester != "" {
 		pl["requester"] = run.Requester
 	}
-	r.w.Add("", wire.EventDraft{
+	r.w.Add(ctx, "", wire.EventDraft{
 		ID: ID("verify", run.ID, tool.Name, "installed"), Kind: wire.KindVerifyToolchainInstalled, Via: "verify",
 		Item: run.Item, Repo: run.Repo, Machine: machine, ActorType: wire.ActorSystem, Actor: "verify",
 		Summary: fmt.Sprintf("Installed %s %s (%s) on %s in %s", tool.Name, version, tool.Source, machine, duration(took.Milliseconds())),
@@ -104,7 +105,7 @@ func (r *VerifyRows) OnToolInstalled(run wire.VerifyRun, machine string, tool wi
 
 // OnDepsInstalled writes the verify.deps.installed row when a machine installs the project packages, or runs the prepare command, for a run (verify.DepsRows).
 // The row has the manager, never the command line.
-func (r *VerifyRows) OnDepsInstalled(run wire.VerifyRun, machine, repo, path, manager, lockfile string, took time.Duration) {
+func (r *VerifyRows) OnDepsInstalled(ctx context.Context, run wire.VerifyRun, machine, repo, path, manager, lockfile string, took time.Duration) {
 	pl := map[string]any{"run": run.ID, "repo": repo, "manager": manager, "lockfile": lockfile, "machine": machine, "durationMs": max(took.Milliseconds(), 0)}
 	if path != "" {
 		pl["path"] = path
@@ -116,7 +117,7 @@ func (r *VerifyRows) OnDepsInstalled(run wire.VerifyRun, machine, repo, path, ma
 	if manager == "prepare" {
 		summary = fmt.Sprintf("Ran the prepare command of %s on %s in %s", repo, machine, duration(took.Milliseconds()))
 	}
-	r.w.Add("", wire.EventDraft{
+	r.w.Add(ctx, "", wire.EventDraft{
 		ID: ID("verify", run.ID, repo, path, manager, "deps"), Kind: wire.KindVerifyDepsInstalled, Via: "verify",
 		Item: run.Item, Repo: repo, Machine: machine, ActorType: wire.ActorSystem, Actor: "verify",
 		Summary: summary, Payload: payload(pl),
@@ -142,7 +143,7 @@ func duration(ms int64) string {
 }
 
 // OnStatus writes the verify.status.posted row (verify.Attestor). The row has no command line.
-func (r *VerifyRows) OnStatus(s wire.VerifyStatus) {
+func (r *VerifyRows) OnStatus(ctx context.Context, s wire.VerifyStatus) {
 	pl := map[string]any{"repo": s.Repo, "sha": s.SHA, "job": s.Job, "run": s.Run}
 	if s.Tree != "" {
 		pl["tree"] = s.Tree
@@ -153,7 +154,7 @@ func (r *VerifyRows) OnStatus(s wire.VerifyStatus) {
 	if s.State != "" {
 		pl["state"] = s.State
 	}
-	r.w.Add("", wire.EventDraft{
+	r.w.Add(ctx, "", wire.EventDraft{
 		ID: ID("verify", s.SHA, s.Job, "status"), At: s.At, Kind: wire.KindVerifyStatusPosted, Via: "verify",
 		Repo: s.Repo, Machine: s.Machine, ActorType: wire.ActorSystem,
 		Summary: fmt.Sprintf("Posted oversire/verify/%s on %s", s.Job, s.SHA[:min(len(s.SHA), 7)]),

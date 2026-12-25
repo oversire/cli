@@ -49,7 +49,7 @@ type Agents interface {
 
 // Events takes the event rows (capture.Writer).
 type Events interface {
-	AddFor(s wire.DaemonSession, d wire.EventDraft)
+	AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventDraft)
 }
 
 // Wrapper runs a handler on home (ci.Forward).
@@ -222,7 +222,7 @@ func (h *Home) changed(r *http.Request, scope, agent, key, action string) {
 		d.Summary = "Secret " + key + " of account " + agent + " " + verb
 		d.Payload = mustJSON(map[string]string{"account": agent, "key": key, "action": action})
 	}
-	h.add(wire.DaemonSession{}, d)
+	h.add(r.Context(), wire.DaemonSession{}, d)
 }
 
 // resolve answers the values to a daemon of the group over Tailscale, for its own machine. It refuses loopback
@@ -325,12 +325,12 @@ func (h *Home) Resolve(ctx context.Context, in wire.AgentSecretResolve) (wire.Ag
 	if len(all) == 0 {
 		return out, nil
 	}
-	h.resolved(in, agent, all, len(keys) > 0)
+	h.resolved(ctx, in, agent, all, len(keys) > 0)
 	return out, nil
 }
 
 // resolved writes secret.resolved. withAgent is false when only the account gave secrets.
-func (h *Home) resolved(in wire.AgentSecretResolve, agent string, keys []string, withAgent bool) {
+func (h *Home) resolved(ctx context.Context, in wire.AgentSecretResolve, agent string, keys []string, withAgent bool) {
 	now := h.clock()
 	noun := "secrets"
 	if len(keys) == 1 {
@@ -349,7 +349,7 @@ func (h *Home) resolved(in wire.AgentSecretResolve, agent string, keys []string,
 	if in.Order != "" {
 		pl["order"] = in.Order
 	}
-	h.add(wire.DaemonSession{Key: in.Order}, wire.EventDraft{ID: "secret:resolve:" + cmp.Or(in.Order, in.Machine) + ":" + strconv.FormatInt(now.UnixMilli(), 10),
+	h.add(ctx, wire.DaemonSession{Key: in.Order}, wire.EventDraft{ID: "secret:resolve:" + cmp.Or(in.Order, in.Machine) + ":" + strconv.FormatInt(now.UnixMilli(), 10),
 		At: now, Kind: "secret.resolved", ActorType: wire.ActorSystem, Actor: "agent-secrets", Via: "daemon",
 		Summary: fmt.Sprintf("%s got %d %s of %s", in.Machine, len(keys), noun, strings.Join(owners, " and ")), Payload: mustJSON(pl)})
 	h.Log.Info("agent secrets resolved", "machine", in.Machine, "order", in.Order, "account", in.Account, "keys", keys)
@@ -519,9 +519,9 @@ func (h *Home) notify() {
 	}
 }
 
-func (h *Home) add(s wire.DaemonSession, d wire.EventDraft) {
+func (h *Home) add(ctx context.Context, s wire.DaemonSession, d wire.EventDraft) {
 	if h.events != nil {
-		h.events.AddFor(s, d)
+		h.events.AddFor(ctx, s, d)
 	}
 }
 

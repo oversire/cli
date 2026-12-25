@@ -18,6 +18,7 @@ import (
 	"github.com/oversire/cli/allow"
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/orders"
 	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/runtime"
@@ -56,6 +57,7 @@ var errRestart = errors.New("daemon: restart with the new binary")
 var errMoved = errors.New("daemon: restart from the new folder")
 
 func (c *cli) run(ctx context.Context) error {
+	ctx = obs.WithTrace(ctx, "") // the daemon is no one command: each unit of its work has its own trace
 	// Before the first child of this image: the children that are here now come from the image before an in-place restart.
 	inherited, err := proc.Children(os.Getpid())
 	if err != nil {

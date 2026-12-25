@@ -57,6 +57,6 @@ func (l *Ledger) TakeHome(ctx context.Context, base, token string) (records int,
 	}
 	rows, err := l.apply(l.clock())
 	l.mu.Unlock()
-	l.emit(rows)
+	l.emit(ctx, rows)
 	return records, false, err
 }

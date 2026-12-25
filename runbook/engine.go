@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -81,7 +82,7 @@ type Engine struct {
 	runtimes Picker
 	sessions Sessions
 	machine  string
-	notify   func(wire.RunbookRun)
+	notify   func(context.Context, wire.RunbookRun)
 	clock    func() time.Time
 	since    time.Time
 	grace    time.Duration
@@ -92,13 +93,13 @@ type Engine struct {
 	wg        sync.WaitGroup
 }
 
-// NewEngine loads the runs of the store. notify gets each change of a run.
-func NewEngine(store *Store, launch Launcher, runtimes Picker, sessions Sessions, machine string, notify func(wire.RunbookRun), clock func() time.Time) *Engine {
+// NewEngine loads the runs of the store. notify gets each change of a run, with the context of the call that made it.
+func NewEngine(store *Store, launch Launcher, runtimes Picker, sessions Sessions, machine string, notify func(context.Context, wire.RunbookRun), clock func() time.Time) *Engine {
 	if clock == nil {
 		clock = time.Now
 	}
 	if notify == nil {
-		notify = func(wire.RunbookRun) {}
+		notify = func(context.Context, wire.RunbookRun) {}
 	}
 	e := &Engine{Log: slog.Default(), store: store, launch: launch, runtimes: runtimes, sessions: sessions, machine: machine,
 		notify: notify, clock: clock, since: clock(), grace: doneGrace, runs: map[string]*wire.RunbookRun{}, launching: map[string]bool{}}
@@ -119,7 +120,7 @@ func (e *Engine) Run(ctx context.Context) error {
 	t := time.NewTicker(tick)
 	defer t.Stop()
 	for {
-		e.check()
+		e.check(ctx)
 		select {
 		case <-ctx.Done():
 			return nil
@@ -129,13 +130,13 @@ func (e *Engine) Run(ctx context.Context) error {
 	}
 }
 
-func (e *Engine) check() {
+func (e *Engine) check(ctx context.Context) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	now := e.now()
 	for _, r := range e.runs {
 		if r.State.Open() && e.follow(r, now) {
-			e.changed(r)
+			e.changed(ctx, r)
 		}
 	}
 }
@@ -169,14 +170,14 @@ func (e *Engine) Start(ctx context.Context, s wire.RunbookStart) (wire.RunbookRu
 	}
 	*r = clone(r) // the run owns its runbook and agents, so a patch does not change the caller's copy
 	e.runs[id] = r
-	e.begin(r, r.Runbook.Steps[first].ID, 1)
-	e.changed(r)
+	e.begin(ctx, r, r.Runbook.Steps[first].ID, 1)
+	e.changed(ctx, r)
 	return clone(r), nil
 }
 
 // Done sets the verdict of the current step and goes to the next step.
 // A step whose session ended with no verdict takes a late verdict too.
-func (e *Engine) Done(run, step string, d wire.StepDone) (wire.RunbookRun, error) {
+func (e *Engine) Done(ctx context.Context, run, step string, d wire.StepDone) (wire.RunbookRun, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	r, st, err := e.step(run, step)
@@ -219,26 +220,26 @@ func (e *Engine) Done(run, step string, d wire.StepDone) (wire.RunbookRun, error
 		}
 	default:
 		r.State, r.Reason = wire.RunRunning, ""
-		e.advance(r, false)
+		e.advance(ctx, r, false)
 	}
-	e.changed(r)
+	e.changed(ctx, r)
 	return clone(r), nil
 }
 
 // Approve starts the step that waits at the gate.
-func (e *Engine) Approve(run string) (wire.RunbookRun, error) {
-	return e.change(run, func(r *wire.RunbookRun) error {
+func (e *Engine) Approve(ctx context.Context, run string) (wire.RunbookRun, error) {
+	return e.change(ctx, run, func(r *wire.RunbookRun) error {
 		if r.State != wire.RunGate {
 			return server.Refuse(server.Conflict, "The run does not wait at a gate. It is %s.", r.State)
 		}
-		e.begin(r, r.Current, nextRound(r, r.Current))
+		e.begin(ctx, r, r.Current, nextRound(r, r.Current))
 		return nil
 	})
 }
 
 // Pause pauses the run. A live step goes on, and the run stops after it.
-func (e *Engine) Pause(run string) (wire.RunbookRun, error) {
-	return e.change(run, func(r *wire.RunbookRun) error {
+func (e *Engine) Pause(ctx context.Context, run string) (wire.RunbookRun, error) {
+	return e.change(ctx, run, func(r *wire.RunbookRun) error {
 		if r.State != wire.RunRunning {
 			return server.Refuse(server.Conflict, "Only a running run can pause. The run is %s.", r.State)
 		}
@@ -249,8 +250,8 @@ func (e *Engine) Pause(run string) (wire.RunbookRun, error) {
 
 // Resume goes on with a paused run. A step that ended, failed or is blocked starts again as a new round.
 // After the round limit of a review, the fix step and the review run one more round.
-func (e *Engine) Resume(run string) (wire.RunbookRun, error) {
-	return e.change(run, func(r *wire.RunbookRun) error {
+func (e *Engine) Resume(ctx context.Context, run string) (wire.RunbookRun, error) {
+	return e.change(ctx, run, func(r *wire.RunbookRun) error {
 		if r.State != wire.RunPaused {
 			return server.Refuse(server.Conflict, "The run is not paused. It is %s.", r.State)
 		}
@@ -259,10 +260,10 @@ func (e *Engine) Resume(run string) (wire.RunbookRun, error) {
 		case sr != nil && sr.State.Live():
 			r.State, r.Reason = wire.RunRunning, ""
 		case sr == nil || sr.State == wire.StepEnded || sr.State == wire.StepFailed || sr.State == wire.StepBlocked || sr.State == wire.StepWaits:
-			e.begin(r, r.Current, nextRound(r, r.Current))
+			e.begin(ctx, r, r.Current, nextRound(r, r.Current))
 		default:
 			r.State, r.Reason = wire.RunRunning, ""
-			e.advance(r, true)
+			e.advance(ctx, r, true)
 		}
 		return nil
 	})
@@ -286,7 +287,7 @@ func (e *Engine) Stop(ctx context.Context, run string) (wire.RunbookRun, error) 
 		sr.State, sr.Ended, session = wire.StepEnded, &now, sr.Session
 	}
 	r.State, r.Reason = wire.RunStopped, reasonStopped
-	e.changed(r)
+	e.changed(ctx, r)
 	out, rt := clone(r), r.Runtime
 	e.mu.Unlock()
 	if session != nil {
@@ -298,22 +299,22 @@ func (e *Engine) Stop(ctx context.Context, run string) (wire.RunbookRun, error) 
 }
 
 // Retry starts a new round of the step. The step becomes the current step.
-func (e *Engine) Retry(run, step string) (wire.RunbookRun, error) {
-	return e.change(run, func(r *wire.RunbookRun) error {
+func (e *Engine) Retry(ctx context.Context, run, step string) (wire.RunbookRun, error) {
+	return e.change(ctx, run, func(r *wire.RunbookRun) error {
 		if r.Runbook.Step(step) == nil {
 			return server.Refuse(server.NotFound, "The runbook has no step %s.", step)
 		}
 		if sr := live(r); sr != nil {
 			return server.Refuse(server.Conflict, "The step %s runs now. Stop or skip it first.", sr.Step)
 		}
-		e.begin(r, step, nextRound(r, step))
+		e.begin(ctx, r, step, nextRound(r, step))
 		return nil
 	})
 }
 
 // Skip skips the current step, or a later step before it starts.
-func (e *Engine) Skip(run, step string) (wire.RunbookRun, error) {
-	return e.change(run, func(r *wire.RunbookRun) error {
+func (e *Engine) Skip(ctx context.Context, run, step string) (wire.RunbookRun, error) {
+	return e.change(ctx, run, func(r *wire.RunbookRun) error {
 		i := r.Runbook.Index(step)
 		if i < 0 {
 			return server.Refuse(server.NotFound, "The runbook has no step %s.", step)
@@ -337,14 +338,14 @@ func (e *Engine) Skip(run, step string) (wire.RunbookRun, error) {
 			sr.State, sr.Ended = wire.StepSkipped, &now
 		}
 		r.State, r.Reason = wire.RunRunning, ""
-		e.advance(r, false)
+		e.advance(ctx, r, false)
 		return nil
 	})
 }
 
 // Patch changes the agent or the prompt of a step that did not start, in the copy of the run.
-func (e *Engine) Patch(run, step string, p wire.StepPatch) (wire.RunbookRun, error) {
-	return e.change(run, func(r *wire.RunbookRun) error {
+func (e *Engine) Patch(ctx context.Context, run, step string, p wire.StepPatch) (wire.RunbookRun, error) {
+	return e.change(ctx, run, func(r *wire.RunbookRun) error {
 		st := r.Runbook.Step(step)
 		if st == nil {
 			return server.Refuse(server.NotFound, "The runbook has no step %s.", step)
@@ -422,7 +423,7 @@ func (e *Engine) RunEnd(id string) (time.Time, bool) {
 }
 
 // change runs f on an open run under the lock, then saves and tells the change.
-func (e *Engine) change(run string, f func(r *wire.RunbookRun) error) (wire.RunbookRun, error) {
+func (e *Engine) change(ctx context.Context, run string, f func(r *wire.RunbookRun) error) (wire.RunbookRun, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	r, err := e.get(run)
@@ -435,7 +436,7 @@ func (e *Engine) change(run string, f func(r *wire.RunbookRun) error) (wire.Runb
 	if err := f(r); err != nil {
 		return wire.RunbookRun{}, err
 	}
-	e.changed(r)
+	e.changed(ctx, r)
 	return clone(r), nil
 }
 
@@ -464,7 +465,7 @@ func (e *Engine) step(run, step string) (*wire.RunbookRun, *wire.RunbookStep, er
 }
 
 // advance goes to the step after the current one, which has a final state. force passes the round limit of a review.
-func (e *Engine) advance(r *wire.RunbookRun, force bool) {
+func (e *Engine) advance(ctx context.Context, r *wire.RunbookRun, force bool) {
 	i := r.Runbook.Index(r.Current)
 	st := r.Runbook.Steps[i]
 	sr := last(r, st.ID)
@@ -473,12 +474,12 @@ func (e *Engine) advance(r *wire.RunbookRun, force bool) {
 			e.pause(r, roundsText(st.Review.Rounds))
 			return
 		}
-		e.begin(r, st.Review.Fix, sr.Round)
+		e.begin(ctx, r, st.Review.Fix, sr.Round)
 		return
 	}
 	if review := fixOf(r.Runbook, st.ID); review != nil {
 		if sr.State == wire.StepComplete {
-			e.begin(r, review.ID, sr.Round+1)
+			e.begin(ctx, r, review.ID, sr.Round+1)
 			return
 		}
 		i = r.Runbook.Index(review.ID)
@@ -496,14 +497,14 @@ func (e *Engine) advance(r *wire.RunbookRun, force bool) {
 			r.Steps = append(r.Steps, wire.StepRun{Step: next.ID, Round: nextRound(r, next.ID), State: wire.StepWaits})
 			return
 		}
-		e.begin(r, next.ID, nextRound(r, next.ID))
+		e.begin(ctx, r, next.ID, nextRound(r, next.ID))
 		return
 	}
 	r.Current, r.State, r.Reason = "", wire.RunDone, ""
 }
 
-// begin makes the step round current and starts its session in the background.
-func (e *Engine) begin(r *wire.RunbookRun, step string, round int) {
+// begin makes the step round current and starts its session in the background, with the trace of ctx.
+func (e *Engine) begin(ctx context.Context, r *wire.RunbookRun, step string, round int) {
 	now := e.now()
 	// A retry of another step drops the round that waits at the gate.
 	if w := last(r, r.Current); w != nil && w.State == wire.StepWaits && r.Current != step {
@@ -520,13 +521,16 @@ func (e *Engine) begin(r *wire.RunbookRun, step string, round int) {
 	req := e.request(r, step, round)
 	e.launching[req.Key] = true
 	e.wg.Add(1)
-	go e.start(r.ID, step, round, r.Runtime, req)
+	go e.start(context.WithoutCancel(ctx), r.ID, step, round, r.Runtime, req)
 }
 
-func (e *Engine) start(run, step string, round int, rt string, req wire.LaunchRequest) {
+func (e *Engine) start(ctx context.Context, run, step string, round int, rt string, req wire.LaunchRequest) {
 	defer e.wg.Done()
+	ctx, unit := obs.Unit(obs.WithLogger(ctx, e.Log), "job", "runbook.step")
+	unit.Add(slog.String("run", run), slog.String("step", step), slog.Int("round", round))
 	order := runtime.Order{ID: "runbook-" + strings.TrimPrefix(req.Key, "runbook:"), ExpiresAt: e.clock().Add(launchTTL)}
-	st, err := e.launch.Launch(context.Background(), rt, order, req)
+	st, err := e.launch.Launch(ctx, rt, order, req)
+	unit.End(err)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	delete(e.launching, req.Key)
@@ -544,10 +548,9 @@ func (e *Engine) start(run, step string, round int, rt string, req wire.LaunchRe
 	}
 	now := e.now()
 	if err != nil {
-		e.Log.Warn("runbook launch", "run", run, "step", step, "round", round, "err", err)
 		sr.State, sr.Ended = wire.StepFailed, &now
 		e.pause(r, "The step did not start: "+err.Error())
-		e.changed(r)
+		e.changed(ctx, r)
 		return
 	}
 	s := st.Session
@@ -561,7 +564,7 @@ func (e *Engine) start(run, step string, round int, rt string, req wire.LaunchRe
 		sr.State = wire.StepWorking
 	}
 	e.follow(r, now)
-	e.changed(r)
+	e.changed(ctx, r)
 }
 
 // follow sets the state of the live step from its session. It tells if the run changed.
@@ -693,12 +696,12 @@ func paneTitle(r *wire.RunbookRun, step string, round int) string {
 }
 
 // changed saves the run and tells the change.
-func (e *Engine) changed(r *wire.RunbookRun) {
+func (e *Engine) changed(ctx context.Context, r *wire.RunbookRun) {
 	r.Updated = e.now()
 	if err := e.store.Save(*r); err != nil {
 		e.Log.Error("runbook save", "run", r.ID, "err", err)
 	}
-	e.notify(clone(r))
+	e.notify(ctx, clone(r))
 }
 
 func (e *Engine) now() time.Time { return e.clock().UTC().Truncate(time.Second) }

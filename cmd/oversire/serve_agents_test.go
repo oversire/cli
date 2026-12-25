@@ -165,4 +165,4 @@ func TestServeAgentActions(t *testing.T) {
 
 type noRows struct{}
 
-func (noRows) AddFor(wire.DaemonSession, wire.EventDraft) {}
+func (noRows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}

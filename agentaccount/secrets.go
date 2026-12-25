@@ -54,7 +54,7 @@ type homeCheck interface {
 
 // secretLedger takes the rows of the token secrets (*Ledger).
 type secretLedger interface {
-	SetSecrets(rows []wire.AgentAccount)
+	SetSecrets(ctx context.Context, rows []wire.AgentAccount)
 	Page() wire.AgentAccountsPage
 }
 
@@ -173,7 +173,7 @@ func (r *SecretReader) Run(ctx context.Context, home homeCheck, ledger secretLed
 			r.usePage(ledger.Page())
 			r.Tick(ctx)
 			if rows := r.Rows(); sent == nil || !reflect.DeepEqual(rows, sent) {
-				ledger.SetSecrets(rows)
+				ledger.SetSecrets(ctx, rows)
 				sent = rows
 			}
 		}

@@ -1,6 +1,7 @@
 package agentaccount
 
 import (
+	"context"
 	"os"
 	"runtime"
 	"strings"
@@ -12,10 +13,10 @@ import (
 
 func TestLedgerKeepsAcksOverRestart(t *testing.T) {
 	tl, _ := twoWindows(t)
-	if _, err := tl.SetLevels(wire.AgentLimitLevels{WarnAt: 75, HighAt: 95}, human); err != nil {
+	if _, err := tl.SetLevels(context.Background(), wire.AgentLimitLevels{WarnAt: 75, HighAt: 95}, human); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tl.Ack(wire.AgentAccountAckRequest{}, human); err != nil {
+	if _, err := tl.Ack(context.Background(), wire.AgentAccountAckRequest{}, human); err != nil {
 		t.Fatal(err)
 	}
 	before := tl.Page()

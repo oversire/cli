@@ -48,7 +48,7 @@ func (f *fakeGH) PostStatus(_ context.Context, repo, sha string, p StatusPost) e
 
 type statusRows struct{ got []wire.VerifyStatus }
 
-func (s *statusRows) OnStatus(st wire.VerifyStatus) { s.got = append(s.got, st) }
+func (s *statusRows) OnStatus(_ context.Context, st wire.VerifyStatus) { s.got = append(s.got, st) }
 
 type attestRig struct {
 	l    *Ledger

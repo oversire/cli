@@ -18,6 +18,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/wire"
 )
@@ -564,6 +565,7 @@ func writes(method string) bool {
 
 func (s *Server) onLoopback(route Route) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		obs.Current(req.Context()).Rename("request", route.Pattern)
 		c := Caller{Loopback: true}
 		if person, ok := req.Context().Value(personKey{}).(Caller); ok {
 			c = person
@@ -580,6 +582,7 @@ func (s *Server) onLoopback(route Route) http.Handler {
 
 func (s *Server) onTailnet(route Route) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		obs.Current(req.Context()).Rename("request", route.Pattern)
 		token := ""
 		if isAPI(req) {
 			token = s.SessionToken(req)

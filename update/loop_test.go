@@ -90,14 +90,14 @@ func TestLoopHint(t *testing.T) {
 
 type rowSink struct{ got []wire.EventDraft }
 
-func (r *rowSink) Add(_ string, d wire.EventDraft) { r.got = append(r.got, d) }
+func (r *rowSink) Add(_ context.Context, _ string, d wire.EventDraft) { r.got = append(r.got, d) }
 
 func TestLoopWritesTheMovedRow(t *testing.T) {
 	moved := Result{Latest: "0.2.2", Installed: "0.2.2", Exe: "/u/oversire", From: "/usr/local/bin/oversire"}
 	sink := &rowSink{}
 	l := NewLoop(&fakeChecker{r: moved}, "0.2.1", func() time.Time { return at }).WithEvents(sink)
 	_, _ = l.Check(context.Background())
-	l.done(l.lastResult())
+	l.done(context.Background(), l.lastResult())
 	if r := <-l.Installed(); r != moved {
 		t.Fatal(r)
 	}
@@ -125,7 +125,7 @@ func TestLoopWritesTheMovedRow(t *testing.T) {
 	sink.got = nil
 	l = NewLoop(&fakeChecker{r: Result{Latest: "0.2.2", Installed: "0.2.2"}}, "0.2.1", nil).WithEvents(sink)
 	_, _ = l.Check(context.Background())
-	l.done(l.lastResult())
+	l.done(context.Background(), l.lastResult())
 	if len(sink.got) != 0 {
 		t.Fatalf("rows %+v", sink.got)
 	}

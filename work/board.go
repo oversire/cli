@@ -339,7 +339,7 @@ func (b *Board) Wrote(ctx context.Context, who server.Who, verb string, row *wir
 		d.At, d.Machine = at, b.o.Machine()
 		d.ActorType, d.Actor, d.Via = who.Type, who.Name, who.Via // the writer names a person
 		d.ID = cmp.Or(d.ID, fmt.Sprintf("app:%s:%s:%s:%d", d.Machine, cmp.Or(d.Item, "-"), verb, at.UnixMilli()))
-		b.o.Rows.Add("", d)
+		b.o.Rows.Add(ctx, "", d)
 	}
 	if len(r.Projects) == 0 && len(r.Repos) == 0 {
 		return

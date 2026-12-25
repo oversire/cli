@@ -92,7 +92,7 @@ func NormalLink(s string) (string, bool) {
 // EditProject changes the settings of one project and writes one project.settings_changed row. change gets the
 // settings of the project and the folders of projects.orca.roots, and gives the names of the changed fields. No field
 // gives no change and no row.
-func (b *Book) EditProject(_ context.Context, who server.Who, identifier string, change func(project, roots map[string]any) ([]string, error)) error {
+func (b *Book) EditProject(ctx context.Context, who server.Who, identifier string, change func(project, roots map[string]any) ([]string, error)) error {
 	key := strings.ToUpper(identifier)
 	var fields []string
 	_, watch, err := b.commit(who, Projects, func(old map[string]any) (map[string]any, string, error) {
@@ -109,7 +109,7 @@ func (b *Book) EditProject(_ context.Context, who server.Who, identifier string,
 	}
 	now := time.Now().UTC()
 	payload, _ := json.Marshal(map[string]any{"project": identifier, "fields": fields})
-	b.o.Rows.AddFor(wire.DaemonSession{}, wire.EventDraft{
+	b.o.Rows.AddFor(ctx, wire.DaemonSession{}, wire.EventDraft{
 		ID:        fmt.Sprintf("settings:%s:%s:projects:%d", b.o.Machine, key, now.UnixNano()),
 		At:        now,
 		Kind:      wire.KindProjectSettingsChanged,

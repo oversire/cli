@@ -178,7 +178,7 @@ func (accounts) Account(string) (wire.AgentAccountDef, bool, error) {
 // rows takes the event rows.
 type rows struct{ drafts []wire.EventDraft }
 
-func (r *rows) AddFor(wire.DaemonSession, wire.EventDraft) {}
+func (r *rows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
 
 func (r *rows) Append(_ context.Context, d []wire.EventDraft) ([]wire.Event, error) {
 	r.drafts = append(r.drafts, d...)
@@ -266,7 +266,7 @@ func newRig(t *testing.T) *rig {
 		{Name: "bad", CLI: "claude", Command: "claude | tee log"},
 		{Name: "there", CLI: "codex", RunsOn: []string{"mini"}},
 	} {
-		_, err := catalog.Put(def, server.Who{Type: wire.ActorHuman})
+		_, err := catalog.Put(context.Background(), def, server.Who{Type: wire.ActorHuman})
 		must(err)
 	}
 

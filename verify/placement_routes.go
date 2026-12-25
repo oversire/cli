@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -17,7 +18,7 @@ const maxPlacementBody = 16 << 10
 
 // PlacementEvents writes the event row of a change (capture.Writer).
 type PlacementEvents interface {
-	AddFor(s wire.DaemonSession, d wire.EventDraft)
+	AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventDraft)
 }
 
 // PlacementRoutes are the routes of the Verify placement. Home keeps it. A member daemon forwards the call to home.
@@ -107,7 +108,7 @@ func (pr *PlacementRoutes) put(w http.ResponseWriter, r *http.Request) {
 		if via == "" {
 			via = "app@" + by
 		}
-		pr.record(by, via, keys, now)
+		pr.record(r.Context(), by, via, keys, now)
 		if pr.notify != nil {
 			pr.notify(wire.VerifyPlacementFrame{Type: "verifyPlacement", Placement: out})
 		}
@@ -116,7 +117,7 @@ func (pr *PlacementRoutes) put(w http.ResponseWriter, r *http.Request) {
 }
 
 // record writes the settings.changed row of a change. via is app@<by> or cli@<by>.
-func (pr *PlacementRoutes) record(by, via string, keys []string, now time.Time) {
+func (pr *PlacementRoutes) record(ctx context.Context, by, via string, keys []string, now time.Time) {
 	if pr.events == nil {
 		return
 	}
@@ -128,7 +129,7 @@ func (pr *PlacementRoutes) record(by, via string, keys []string, now time.Time) 
 		what = "Send runs to other machines"
 	}
 	payload, _ := json.Marshal(map[string]any{"section": "verify", "keys": keys, "from": by})
-	pr.events.AddFor(wire.DaemonSession{}, wire.EventDraft{
+	pr.events.AddFor(ctx, wire.DaemonSession{}, wire.EventDraft{
 		ID: fmt.Sprintf("verifyplacement:%d", now.UnixMilli()), At: now, Kind: "settings.changed",
 		ActorType: wire.ActorHuman, Via: via, Summary: what + " changed from " + by, Payload: payload,
 	})

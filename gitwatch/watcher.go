@@ -42,7 +42,7 @@ type Sessions interface {
 
 // Adder takes the rows (capture.Writer).
 type Adder interface {
-	Add(session string, d wire.EventDraft)
+	Add(ctx context.Context, session string, d wire.EventDraft)
 }
 
 // Items gives the item key of a place (events.Resolver).
@@ -242,7 +242,7 @@ func (w *Watcher) Scan(ctx context.Context) int {
 		dirs = append(dirs, r.dirs()...)
 		old, known := w.state.Repos[r.gitdir]
 		if known {
-			rows += w.worktreeRows(old, r.worktrees)
+			rows += w.worktreeRows(ctx, old, r.worktrees)
 		}
 		if !known || !sameWorktrees(old, r.worktrees) {
 			w.state.Repos[r.gitdir] = append([]worktree(nil), r.worktrees...)
@@ -438,7 +438,7 @@ func (w *Watcher) row(ctx context.Context, r repo, ref string, e entry) bool {
 		}
 		d.Item = w.items.Item(h)
 	}
-	w.out.Add(sess.ID, d)
+	w.out.Add(ctx, sess.ID, d)
 	if kind == wire.KindGitPush {
 		p := Push{Dir: dir, Remote: remote, Branch: branch, Ref: ref, SHA: e.new, Old: e.old, Worktree: wt, Email: e.email, At: d.At, Agent: sess.ID != ""}
 		for _, f := range w.onPush {
@@ -519,7 +519,7 @@ func (w *Watcher) agent(wt string, at time.Time) (wire.DaemonSession, bool) {
 	return wire.DaemonSession{}, false
 }
 
-func (w *Watcher) worktreeRows(old, now []worktree) int {
+func (w *Watcher) worktreeRows(ctx context.Context, old, now []worktree) int {
 	rows := 0
 	had := map[string]worktree{}
 	for _, t := range old {
@@ -535,19 +535,19 @@ func (w *Watcher) worktreeRows(old, now []worktree) int {
 		if at.IsZero() {
 			at = w.clock()
 		}
-		w.worktreeRow(t, wire.KindWorktreeAdded, at, "Added worktree "+filepath.Base(t.Path))
+		w.worktreeRow(ctx, t, wire.KindWorktreeAdded, at, "Added worktree "+filepath.Base(t.Path))
 		rows++
 	}
 	for _, t := range old {
 		if !has[t.Path] {
-			w.worktreeRow(t, wire.KindWorktreeRemoved, w.clock(), "Removed worktree "+filepath.Base(t.Path))
+			w.worktreeRow(ctx, t, wire.KindWorktreeRemoved, w.clock(), "Removed worktree "+filepath.Base(t.Path))
 			rows++
 		}
 	}
 	return rows
 }
 
-func (w *Watcher) worktreeRow(t worktree, kind string, at time.Time, summary string) {
+func (w *Watcher) worktreeRow(ctx context.Context, t worktree, kind string, at time.Time, summary string) {
 	verb := strings.TrimPrefix(kind, "worktree.")
 	d := wire.EventDraft{ID: "worktree:" + t.Path + ":" + verb + ":" + strconv.FormatInt(at.UnixMilli(), 10), At: at, Kind: kind,
 		ActorType: wire.ActorHuman, Via: "git", Summary: summary}
@@ -566,7 +566,7 @@ func (w *Watcher) worktreeRow(t worktree, kind string, at time.Time, summary str
 	if w.items != nil {
 		d.Item = w.items.Item(events.Hint{Path: t.Path, Branch: t.Branch})
 	}
-	w.out.Add("", d)
+	w.out.Add(ctx, "", d)
 }
 
 func (w *Watcher) save() {

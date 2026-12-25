@@ -135,7 +135,7 @@ func (vendors) Name(string) string { return "Fake" }
 
 type noRows struct{}
 
-func (noRows) AddFor(wire.DaemonSession, wire.EventDraft) {}
+func (noRows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
 
 type rows struct{ got []wire.EventDraft }
 

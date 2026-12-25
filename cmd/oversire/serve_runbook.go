@@ -20,8 +20,8 @@ func openRunbooks(ctx context.Context, book *settings.Book, src settings.Project
 	var books *runbook.Definitions
 	books = runbook.NewDefinitions(runbook.DefOptions{Settings: book, Projects: projects, Tracked: src.Projects, Machine: machine, Rows: rows,
 		Agents: func() []string { return src.Agents(ctx) },
-		MakeAgent: func(_ context.Context, who server.Who, d wire.AgentDef) error {
-			_, err := shared.Put(d, who)
+		MakeAgent: func(ctx context.Context, who server.Who, d wire.AgentDef) error {
+			_, err := shared.Put(ctx, d, who)
 			return err
 		},
 		InUse: func(ctx context.Context, id string) error {

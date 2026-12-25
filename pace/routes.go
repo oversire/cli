@@ -2,6 +2,7 @@ package pace
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -104,7 +105,7 @@ func (r *Routes) put(w http.ResponseWriter, req *http.Request) {
 	case err != nil:
 		server.Fail(w, err)
 	default:
-		r.changed(old, out, by, from)
+		r.changed(req.Context(), old, out, by, from)
 		server.WriteJSON(w, http.StatusOK, out)
 	}
 }
@@ -119,7 +120,7 @@ func (r *Routes) from(req *http.Request) string {
 }
 
 // changed writes the settings.changed row when a top-level key changed. from is the machine of the caller.
-func (r *Routes) changed(old, now wire.PaceSettings, by, from string) {
+func (r *Routes) changed(ctx context.Context, old, now wire.PaceSettings, by, from string) {
 	if r.events == nil {
 		return
 	}
@@ -140,7 +141,7 @@ func (r *Routes) changed(old, now wire.PaceSettings, by, from string) {
 		return
 	}
 	payload, _ := json.Marshal(map[string]any{"section": "pace", "keys": keys, "from": from})
-	r.events.AddFor(wire.DaemonSession{}, wire.EventDraft{
+	r.events.AddFor(ctx, wire.DaemonSession{}, wire.EventDraft{
 		ID: fmt.Sprintf("pace:%s:settings:%d", r.self(), now.Revision), At: r.clock(), Kind: wire.KindSettingsChanged,
 		ActorType: wire.ActorHuman, Via: by, Summary: "Pacing settings changed from " + from, Payload: payload,
 	})

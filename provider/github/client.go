@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/textproto"
 	"path/filepath"
@@ -202,8 +203,10 @@ func (c *Client) graphQL(ctx context.Context, query string, vars map[string]any,
 }
 
 // cli runs a gh command that is not "gh api", for example "gh search prs".
-func (c *Client) cli(ctx context.Context, args ...string) ([]byte, error) {
-	leave, err := c.gate.Enter(ctx)
+func (c *Client) cli(ctx context.Context, args ...string) (stdout []byte, err error) {
+	ctx, line := c.gate.Line(ctx, "github "+args[0], true) // each command of this kind is a read
+	defer func() { line.End(err) }()
+	leave, err := line.Enter(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -220,28 +223,32 @@ func (c *Client) cli(ctx context.Context, args ...string) ([]byte, error) {
 
 // call sends one "gh api" through the gate. A block starts before the call leaves the gate,
 // so that no parked call goes first.
-func (c *Client) call(ctx context.Context, method, path string, body []byte, extra ...string) (response, error) {
+func (c *Client) call(ctx context.Context, method, path string, body []byte, extra ...string) (_ response, err error) {
 	args := append([]string{"api", "-i", "-X", method, path}, extra...)
 	if body != nil {
 		args = append(args, "--input", "-")
 	}
-	leave, err := c.gate.Enter(ctx)
+	// A GraphQL query is a POST that reads.
+	read := method == http.MethodGet || method == http.MethodHead || path == "graphql" && !bytes.HasPrefix(body, []byte(`{"query":"mutation`))
+	ctx, line := c.gate.Line(ctx, "github "+method, read)
+	clean, _, _ := strings.Cut(path, "?")
+	line.Add(slog.String("path", clean))
+	defer func() { line.End(err) }()
+	leave, err := line.Enter(ctx)
 	if err != nil {
 		return response{}, err
 	}
 	defer leave()
-	start := c.env.Now()
 	out, err := c.exec(ctx, body, args)
 	if err != nil {
 		return response{}, err
 	}
 	resp, ok := parseResponse(out.stdout)
-	attrs := []any{"method", method, "path", path, "status", resp.status, "ms", c.env.Now().Sub(start).Milliseconds()}
+	line.Add(slog.Int("status", resp.status))
 	if resp.budget != nil {
-		attrs = append(attrs, "remaining", resp.budget.Remaining)
+		line.Add(slog.Int("remaining", resp.budget.Remaining))
 		c.gate.Record(cmp.Or(resp.header.Get("X-Ratelimit-Resource"), "core"), *resp.budget)
 	}
-	c.env.Log.Debug("github", attrs...)
 	if !ok {
 		return response{}, c.noAnswer(out)
 	}

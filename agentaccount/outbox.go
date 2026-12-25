@@ -53,7 +53,7 @@ func (o *Outbox) Flush(ctx context.Context) error {
 	r := o.book.Report()
 	base, token, self := o.home.HomeEndpoint()
 	if self {
-		page, err := o.ledger.Merge(r)
+		page, err := o.ledger.Merge(ctx, r)
 		o.book.UsePage(page)
 		return err
 	}

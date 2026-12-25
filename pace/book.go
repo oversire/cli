@@ -35,7 +35,7 @@ type Accounts interface {
 
 // Events takes the pace.* rows (*capture.Writer).
 type Events interface {
-	AddFor(s wire.DaemonSession, d wire.EventDraft)
+	AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventDraft)
 }
 
 type BookOptions struct {
@@ -293,7 +293,7 @@ func (b *Book) evaluate() wire.PacePage {
 	})
 	if b.events != nil {
 		for _, d := range rows {
-			b.events.AddFor(wire.DaemonSession{}, d)
+			b.events.AddFor(context.Background(), wire.DaemonSession{}, d)
 		}
 	}
 	return page

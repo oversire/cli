@@ -86,7 +86,7 @@ func (f *fakeSessions) UpdateAuto(id string, fn func(*wire.SessionAuto)) bool {
 
 type fakeRows struct{ got []wire.EventDraft }
 
-func (f *fakeRows) Add(_ string, d wire.EventDraft) { f.got = append(f.got, d) }
+func (f *fakeRows) Add(_ context.Context, _ string, d wire.EventDraft) { f.got = append(f.got, d) }
 
 func (f *fakeRows) kinds() string {
 	var out []string
@@ -331,7 +331,7 @@ func TestNotGoOnSkips(t *testing.T) {
 func TestHold(t *testing.T) {
 	r := newRig(t)
 	r.ask(goOnQuestion("turn:s1:1"))
-	p, err := r.d.Hold("turn:s1:1")
+	p, err := r.d.Hold(context.Background(), "turn:s1:1")
 	if err != nil || p.State != wire.KeepGoingHeld || p.Reason != wire.KeepReasonHeld || p.AnswerAt != nil {
 		t.Fatalf("%+v %v", p, err)
 	}
@@ -343,20 +343,20 @@ func TestHold(t *testing.T) {
 	if len(r.q.answers) != 0 {
 		t.Fatal("a held question gets no answer")
 	}
-	if _, err := r.d.Hold("turn:s1:1"); err != nil || len(r.rows.got) != 1 {
+	if _, err := r.d.Hold(context.Background(), "turn:s1:1"); err != nil || len(r.rows.got) != 1 {
 		t.Fatalf("a second hold changes nothing: %v", err)
 	}
 }
 
 func TestHoldWithoutPlan(t *testing.T) {
 	r := newRig(t)
-	if _, err := r.d.Hold("turn:s1:9"); !errors.Is(err, ErrNoPlan) {
+	if _, err := r.d.Hold(context.Background(), "turn:s1:9"); !errors.Is(err, ErrNoPlan) {
 		t.Fatalf("err %v", err)
 	}
 	q := goOnQuestion("turn:s1:1")
 	q.Answerable = false
 	r.ask(q)
-	if _, err := r.d.Hold(q.ID); !errors.Is(err, ErrNoPlan) {
+	if _, err := r.d.Hold(context.Background(), q.ID); !errors.Is(err, ErrNoPlan) {
 		t.Fatalf("a skipped question has no plan to hold: %v", err)
 	}
 }
@@ -364,7 +364,7 @@ func TestHoldWithoutPlan(t *testing.T) {
 func TestSessionSwitchOff(t *testing.T) {
 	r := newRig(t)
 	r.ask(goOnQuestion("turn:s1:1"))
-	auto, err := r.d.SetSession("s1", false)
+	auto, err := r.d.SetSession(context.Background(), "s1", false)
 	if err != nil || auto.KeepGoing {
 		t.Fatalf("%+v %v", auto, err)
 	}
@@ -377,11 +377,11 @@ func TestSessionSwitchOff(t *testing.T) {
 	if r.d.Plan("turn:s1:2") != nil || len(r.q.answers) != 0 || len(r.rows.got) != 0 {
 		t.Fatalf("no plan, no answer, no row: %+v", r.rows.got)
 	}
-	auto, err = r.d.SetSession("s1", true)
+	auto, err = r.d.SetSession(context.Background(), "s1", true)
 	if err != nil || !auto.KeepGoing || r.sw.Off("s1") {
 		t.Fatalf("%+v %v", auto, err)
 	}
-	if _, err := r.d.SetSession("none", true); !errors.Is(err, ErrNoSession) {
+	if _, err := r.d.SetSession(context.Background(), "none", true); !errors.Is(err, ErrNoSession) {
 		t.Fatalf("err %v", err)
 	}
 }
@@ -440,7 +440,7 @@ func TestAlreadyAnsweredMakesNoRow(t *testing.T) {
 
 func TestSessionEndForgets(t *testing.T) {
 	r := newRig(t)
-	if _, err := r.d.SetSession("s1", false); err != nil {
+	if _, err := r.d.SetSession(context.Background(), "s1", false); err != nil {
 		t.Fatal(err)
 	}
 	r.set.s.KeepGoing.On = true

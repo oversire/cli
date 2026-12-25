@@ -29,7 +29,7 @@ type ActivityRows interface {
 
 // EventAdder writes event rows (capture.Writer).
 type EventAdder interface {
-	Add(session string, d wire.EventDraft)
+	Add(ctx context.Context, session string, d wire.EventDraft)
 }
 
 // Wrapper runs a handler on home (ci.Forward).
@@ -112,12 +112,12 @@ func (r *Routes) put(w http.ResponseWriter, req *http.Request) {
 		server.Fail(w, err)
 		return
 	}
-	r.changed(old, out, by, from)
+	r.changed(req.Context(), old, out, by, from)
 	server.WriteJSON(w, http.StatusOK, out)
 }
 
 // changed writes the settings.changed row when a top-level key changed.
-func (r *Routes) changed(old, now wire.ApprovalSettings, by, from string) {
+func (r *Routes) changed(ctx context.Context, old, now wire.ApprovalSettings, by, from string) {
 	if r.events == nil {
 		return
 	}
@@ -134,7 +134,7 @@ func (r *Routes) changed(old, now wire.ApprovalSettings, by, from string) {
 		return
 	}
 	payload, _ := json.Marshal(map[string]any{"section": "approvals", "keys": keys, "from": from})
-	r.events.Add("", wire.EventDraft{
+	r.events.Add(ctx, "", wire.EventDraft{
 		ID: fmt.Sprintf("approvals:%s:settings:%d", r.self(), now.Revision), At: r.clock(), Kind: wire.KindSettingsChanged,
 		ActorType: wire.ActorHuman, Via: by, Summary: "Approval settings changed from " + from, Payload: payload,
 	})

@@ -560,6 +560,7 @@ func (s *Service) feedbackWaitRoute(w http.ResponseWriter, r *http.Request) {
 	if !server.Decode(w, r, maxPutBody, "artifact feedback wait: ", &in) {
 		return
 	}
+	server.MarkRead(r.Context())
 	page, err := s.feedback.Wait(r.Context(), r.PathValue("id"), in)
 	if err != nil {
 		server.Fail(w, err)

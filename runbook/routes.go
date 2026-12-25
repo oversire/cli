@@ -1,6 +1,7 @@
 package runbook
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -80,9 +81,9 @@ func (rt *Routes) get(w http.ResponseWriter, r *http.Request) {
 	server.WriteJSON(w, http.StatusOK, run)
 }
 
-func (rt *Routes) run(f func(string) (wire.RunbookRun, error)) http.HandlerFunc {
+func (rt *Routes) run(f func(context.Context, string) (wire.RunbookRun, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		run, err := f(r.PathValue("id"))
+		run, err := f(r.Context(), r.PathValue("id"))
 		reply(w, http.StatusOK, run, err)
 	}
 }
@@ -92,9 +93,9 @@ func (rt *Routes) stop(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, run, err)
 }
 
-func (rt *Routes) step(f func(run, step string) (wire.RunbookRun, error)) http.HandlerFunc {
+func (rt *Routes) step(f func(ctx context.Context, run, step string) (wire.RunbookRun, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		run, err := f(r.PathValue("id"), r.PathValue("step"))
+		run, err := f(r.Context(), r.PathValue("id"), r.PathValue("step"))
 		reply(w, http.StatusOK, run, err)
 	}
 }
@@ -104,7 +105,7 @@ func (rt *Routes) done(w http.ResponseWriter, r *http.Request) {
 	if !server.Decode(w, r, maxBody, "The body is not valid JSON: ", &d) {
 		return
 	}
-	run, err := rt.engine.Done(r.PathValue("id"), r.PathValue("step"), d)
+	run, err := rt.engine.Done(r.Context(), r.PathValue("id"), r.PathValue("step"), d)
 	reply(w, http.StatusOK, run, err)
 }
 
@@ -113,7 +114,7 @@ func (rt *Routes) patch(w http.ResponseWriter, r *http.Request) {
 	if !server.Decode(w, r, maxBody, "The body is not valid JSON: ", &p) {
 		return
 	}
-	run, err := rt.engine.Patch(r.PathValue("id"), r.PathValue("step"), p)
+	run, err := rt.engine.Patch(r.Context(), r.PathValue("id"), r.PathValue("step"), p)
 	reply(w, http.StatusOK, run, err)
 }
 

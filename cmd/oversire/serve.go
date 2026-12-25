@@ -1004,8 +1004,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	reports.add(book)
 	reports.add(direct)
 	runbookRows := capture.NewRunbookRows(capt)
-	runbooks = runbook.NewEngine(runbook.NewStore(filepath.Join(data, "runbooks")), runner, reg, book, cfg.Machine(), func(r wire.RunbookRun) {
-		runbookRows.OnChange(r)
+	runbooks = runbook.NewEngine(runbook.NewStore(filepath.Join(data, "runbooks")), runner, reg, book, cfg.Machine(), func(ctx context.Context, r wire.RunbookRun) {
+		runbookRows.OnChange(ctx, r)
 		srv.Notify(false, map[string]any{"type": "runbookRun", "run": r})
 		auto.Wake()
 	}, time.Now)

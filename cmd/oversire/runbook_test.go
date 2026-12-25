@@ -231,7 +231,7 @@ func TestRunbookRunsOfTheDaemon(t *testing.T) {
 	acts.Add(finding.NewFixer(finding.FixOptions{Findings: finding.NewRoutes(findings, nil, nil, nil, nil)}).Actions()...)
 
 	events := sessions.NewBook("mbp", "", eventlog.New(10), nil)
-	engine := runbook.NewEngine(runbook.NewStore(t.TempDir()), &bookLauncher{book: events}, onePicker{}, events, "mbp", func(wire.RunbookRun) {}, nil)
+	engine := runbook.NewEngine(runbook.NewStore(t.TempDir()), &bookLauncher{book: events}, onePicker{}, events, "mbp", func(context.Context, wire.RunbookRun) {}, nil)
 	engine.Log = c.log
 	app := appDaemon(t, c, append(acts.Routes(), runbook.NewRoutes(engine, func() string { return "" }).Routes()...)...)
 	cfg, _, err := c.paths.LoadConfig()

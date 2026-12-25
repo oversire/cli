@@ -98,7 +98,7 @@ type Bindings interface {
 
 // EventAdder takes the event rows (capture.Writer).
 type EventAdder interface {
-	Add(session string, d wire.EventDraft)
+	Add(ctx context.Context, session string, d wire.EventDraft)
 }
 
 // Engine keeps the reviews of this machine. mu guards the records and the roots.
@@ -279,7 +279,7 @@ func (e *Engine) codeDetail(ctx context.Context, key string) (wire.ReviewDetail,
 	}
 	if len(prints) > 0 {
 		e.mu.Lock()
-		e.unview(e.rec(kind, key), prints)
+		e.unview(ctx, e.rec(kind, key), prints)
 		viewed, stale = maps.Clone(e.recs[id(kind, key)].Viewed), maps.Clone(e.recs[id(kind, key)].Stale)
 		e.mu.Unlock()
 	}
@@ -833,12 +833,12 @@ func (e *Engine) save(r *record) {
 }
 
 // event writes one row about the item key.
-func (e *Engine) event(key, id, kind string, actor wire.ActorType, summary string, payload map[string]any) {
-	e.eventBy("", key, id, kind, actor, summary, payload)
+func (e *Engine) event(ctx context.Context, key, id, kind string, actor wire.ActorType, summary string, payload map[string]any) {
+	e.eventBy(ctx, "", key, id, kind, actor, summary, payload)
 }
 
 // eventBy writes one row about the item key for a book session. The writer fills the actor and the user from the session.
-func (e *Engine) eventBy(session, key, id, kind string, actor wire.ActorType, summary string, payload map[string]any) {
+func (e *Engine) eventBy(ctx context.Context, session, key, id, kind string, actor wire.ActorType, summary string, payload map[string]any) {
 	if e.d.Events == nil {
 		return
 	}
@@ -850,7 +850,7 @@ func (e *Engine) eventBy(session, key, id, kind string, actor wire.ActorType, su
 		d.Via = "cli"
 	}
 	d.Payload, _ = json.Marshal(payload)
-	e.d.Events.Add(session, d)
+	e.d.Events.Add(ctx, session, d)
 }
 
 func (e *Engine) now() time.Time { return e.d.Clock().UTC().Truncate(time.Second) }

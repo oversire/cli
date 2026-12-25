@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"context"
 	"fmt"
 	"sync"
 
@@ -40,7 +41,7 @@ func (r *WorkerRows) OnChange(c worker.Change) {
 	r.seen[d.ID] = true
 	r.mu.Unlock()
 	if !again {
-		r.w.Add(c.Session, d)
+		r.w.Add(context.Background(), c.Session, d)
 	}
 }
 

@@ -101,7 +101,7 @@ func (c *Catalog) getAction(_ context.Context, call action.Call) (action.Answer,
 }
 
 // saveAction changes only the given fields.
-func (c *Catalog) saveAction(_ context.Context, call action.Call) (action.Answer, error) {
+func (c *Catalog) saveAction(ctx context.Context, call action.Call) (action.Answer, error) {
 	var in struct {
 		Name    string
 		CLI     *string
@@ -136,7 +136,7 @@ func (c *Catalog) saveAction(_ context.Context, call action.Call) (action.Answer
 	if in.Env != nil {
 		d.Env = wire.WithPlainRows(d.Env, in.Env)
 	}
-	v, err := c.Put(d, call.Who)
+	v, err := c.Put(ctx, d, call.Who)
 	if err != nil {
 		return action.Answer{}, refused(err)
 	}
@@ -147,12 +147,12 @@ func (c *Catalog) saveAction(_ context.Context, call action.Call) (action.Answer
 	return action.Answer{Summary: "Agent " + in.Name + " " + verb + ".", Data: v}, nil
 }
 
-func (c *Catalog) removeAction(_ context.Context, call action.Call) (action.Answer, error) {
+func (c *Catalog) removeAction(ctx context.Context, call action.Call) (action.Answer, error) {
 	name, err := named(call)
 	if err != nil {
 		return action.Answer{}, err
 	}
-	if err := c.Remove(name, call.Who); err != nil {
+	if err := c.Remove(ctx, name, call.Who); err != nil {
 		return action.Answer{}, refused(err)
 	}
 	return action.Answer{Summary: "Agent " + name + " removed."}, nil

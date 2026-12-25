@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -1185,9 +1186,9 @@ func (b *Broker) Accept(ctx context.Context, run wire.VerifyRun, argv, env []str
 	if err := b.ledger.Merge(ctx, run); err != nil {
 		return err
 	}
-	rctx, cancel := context.WithCancel(b.base)
+	rctx, cancel := context.WithCancel(obs.WithTrace(b.base, obs.Trace(ctx)))
 	// The run has no waiter of this machine. The requester follows it, and Cancel stops it.
-	l := &liveRun{run: run, argv: argv, env: env, relDir: relDir, preface: preface, slot: slot, prepare: prepare, placed: true,
+	l := &liveRun{trace: obs.Trace(ctx), run: run, argv: argv, env: env, relDir: relDir, preface: preface, slot: slot, prepare: prepare, placed: true,
 		waiters: map[string]bool{"remote": true}, cancel: cancel, done: make(chan struct{}), changed: make(chan struct{})}
 	b.mu.Lock()
 	b.live[run.ID] = l

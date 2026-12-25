@@ -3,12 +3,14 @@ package orders
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -219,7 +221,7 @@ func (d *Direct) ordersFrom(w http.ResponseWriter, r *http.Request) bool {
 
 func (d *Direct) fromHome(c server.Caller) bool { return c.IsDaemon() && c.Machine == d.home() }
 
-// start runs o in the background unless it runs already. The order outlives the request r.
+// start runs o in the background unless it runs already. The order outlives the request r and keeps its trace.
 // The caller goes with the order: an order from loopback, from an app of the group or from home skips the allow list.
 func (d *Direct) start(o wire.WorkOrder, r *http.Request) {
 	c, ok := server.CallerFrom(r.Context())
@@ -227,11 +229,6 @@ func (d *Direct) start(o wire.WorkOrder, r *http.Request) {
 	if c.Loopback {
 		caller = "loopback"
 	}
-	log := d.Log.With("order", o.ID, "op", o.Payload.Op(), "runtime", o.Runtime, "via", "direct")
-	if l, ok := o.Payload.(wire.LaunchRequest); ok && l.Key != "" {
-		log = log.With("key", l.Key)
-	}
-	log.Info("order received", "caller", caller, "id", r.Header.Get(server.RequestID))
 	d.mu.Lock()
 	if _, ok := d.states[o.ID]; ok {
 		d.mu.Unlock()
@@ -239,21 +236,25 @@ func (d *Direct) start(o wire.WorkOrder, r *http.Request) {
 	}
 	d.states[o.ID] = wire.StateQueued
 	d.mu.Unlock()
+	ctx, line := obs.Unit(obs.WithLogger(context.WithoutCancel(r.Context()), d.Log), "order", string(o.Payload.Op()))
+	line.Add(slog.String("order", o.ID), slog.String("runtime", o.Runtime), slog.String("via", "direct"),
+		slog.String("caller", caller), slog.String("id", r.Header.Get(server.RequestID)))
+	if l, ok := o.Payload.(wire.LaunchRequest); ok && l.Key != "" {
+		line.Add(slog.String("key", l.Key))
+	}
+	switch {
+	case d.fromHome(c):
+		// The order of home is an order that the daemon gives itself.
+		ctx = server.WithCaller(ctx, self)
+	case ok:
+		ctx = server.WithCaller(ctx, c)
+	}
 	d.wg.Go(func() {
 		defer func() {
 			d.mu.Lock()
 			delete(d.states, o.ID)
 			d.mu.Unlock()
 		}()
-		ctx := context.Background()
-		switch {
-		case d.fromHome(c):
-			// The order of home is an order that the daemon gives itself.
-			ctx = server.WithCaller(ctx, self)
-		case ok:
-			ctx = server.WithCaller(ctx, c)
-		}
-		start := d.clock()
 		accepted := false
 		res, out := d.runner.Run(ctx, o, Hooks{Accepted: func() {
 			accepted = true
@@ -261,14 +262,22 @@ func (d *Direct) start(o wire.WorkOrder, r *http.Request) {
 			d.states[o.ID] = wire.StateAcked
 			d.mu.Unlock()
 			d.send(wire.Ack{Order: o.ID})
-			log.Info("order started")
 		}})
-		switch out {
-		case Busy:
+		var failed error
+		switch {
+		case out == Busy:
+			line.Add(slog.Bool("busy", true))
+			line.End(nil)
 			return
-		case Ran:
-			LogResult(log, res, accepted, d.clock().Sub(start))
+		case out != Ran: // a result of an earlier run
+		case res.State == wire.ResultExpired:
+			line.Add(slog.Bool("expired", true))
+		case res.State == wire.ResultFailed:
+			// An order that failed before the runtime started is refused.
+			line.Add(slog.Bool("started", accepted))
+			failed = errors.New(res.Result.Error)
 		}
+		line.End(failed)
 		d.send(res)
 		d.runner.MarkSent(o.ID)
 	})

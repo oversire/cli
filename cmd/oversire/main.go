@@ -23,6 +23,7 @@ import (
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/logbook"
 	"github.com/oversire/cli/migrate"
 	"github.com/oversire/cli/proc"
@@ -279,6 +280,7 @@ func main() {
 
 func (c *cli) dispatch(ctx context.Context, args []string) error {
 	cmd, rest := args[0], args[1:]
+	ctx = obs.WithTrace(ctx, obs.EnvironTrace())
 	if f, ok := families[cmd]; ok && f.run != nil {
 		c.local = c.local || f.local
 		return f.run(c, ctx, rest)

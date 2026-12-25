@@ -54,6 +54,7 @@ func (Local) Exec(ctx context.Context, c Cmd) (Exit, error) {
 	cmd := exec.Command(c.Exe, c.Args...)
 	cmd.Env = append([]string{}, c.Env...) // nil gives the environment of the daemon
 	cmd.Dir = c.Dir
+	trace(ctx, cmd)
 	out, errOut := &head{max: c.MaxStdout}, &head{max: c.MaxStderr}
 	cmd.Stdout, cmd.Stderr = out, errOut
 	cmd.WaitDelay = pipeGrace

@@ -69,7 +69,7 @@ func (f *defsFixture) putAgent(name, account string) {
 func TestDefsPutPreset(t *testing.T) {
 	f := newDefs(t)
 	def := wire.AgentAccountDef{ID: "claude:zai", Harness: "claude", Provider: wire.ProviderZAI, Login: wire.AccountLoginAPIKey, SecretKey: "ANTHROPIC_AUTH_TOKEN"}
-	v, err := f.defs.Put(def, person)
+	v, err := f.defs.Put(context.Background(), def, person)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestDefsPutPreset(t *testing.T) {
 	}
 	// A base URL of the user wins over the preset.
 	def.ID, def.BaseURL = "claude:proxy", "https://proxy.example.com/v1"
-	if v, err := f.defs.Put(def, person); err != nil || v.Def.BaseURL != "https://proxy.example.com/v1" {
+	if v, err := f.defs.Put(context.Background(), def, person); err != nil || v.Def.BaseURL != "https://proxy.example.com/v1" {
 		t.Fatalf("%+v %v", v.Def, err)
 	}
 }
@@ -115,7 +115,7 @@ func TestDefsPutValidates(t *testing.T) {
 			return d
 		}(), "sets CLAUDE_CODE_OAUTH_TOKEN already"},
 	} {
-		_, err := f.defs.Put(c.def, person)
+		_, err := f.defs.Put(context.Background(), c.def, person)
 		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v", c.name, err)
 		}
@@ -128,29 +128,29 @@ func TestDefsPutValidates(t *testing.T) {
 func TestDefsPutStale(t *testing.T) {
 	f := newDefs(t)
 	def := oauthDef("claude:btd", "CLAUDE_CODE_OAUTH_TOKEN")
-	f.defs.Put(def, person)
+	f.defs.Put(context.Background(), def, person)
 	f.now = t0.Add(time.Hour)
 	def.Label = "B"
-	f.defs.Put(def, person)
+	f.defs.Put(context.Background(), def, person)
 	def.Label, def.UpdatedAt = "C", t0
-	if _, err := f.defs.Put(def, person); !errors.Is(err, ErrStale) {
+	if _, err := f.defs.Put(context.Background(), def, person); !errors.Is(err, ErrStale) {
 		t.Fatalf("err = %v", err)
 	}
 }
 
 func TestDefsRemoveInUse(t *testing.T) {
 	f := newDefs(t)
-	f.defs.Put(oauthDef("claude:btd", "CLAUDE_CODE_OAUTH_TOKEN"), person)
+	f.defs.Put(context.Background(), oauthDef("claude:btd", "CLAUDE_CODE_OAUTH_TOKEN"), person)
 	f.putAgent("claude-btd", "claude:btd")
 	f.putAgent("other", "claude:btd")
-	err := f.defs.Remove("claude:btd", person)
+	err := f.defs.Remove(context.Background(), "claude:btd", person)
 	if !errors.Is(err, ErrInUse) || !strings.Contains(err.Error(), "claude-btd, other") {
 		t.Fatalf("err = %v", err)
 	}
 	if _, ok, _ := f.oplog.Record("agent-accounts", "claude:btd"); !ok {
 		t.Fatal("the account is gone")
 	}
-	if err := f.defs.Remove("claude:none", person); !errors.Is(err, ErrNotFound) {
+	if err := f.defs.Remove(context.Background(), "claude:none", person); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing: %v", err)
 	}
 }
@@ -176,8 +176,8 @@ func TestDefsRemoveDropsSecrets(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	f.defs.Put(oauthDef("claude:btd", "CLAUDE_CODE_OAUTH_TOKEN"), person)
-	if err := f.defs.Remove("claude:btd", person); err != nil {
+	f.defs.Put(context.Background(), oauthDef("claude:btd", "CLAUDE_CODE_OAUTH_TOKEN"), person)
+	if err := f.defs.Remove(context.Background(), "claude:btd", person); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := secrets.Value(ctx, "account", "claude:btd", "CLAUDE_CODE_OAUTH_TOKEN"); ok {
@@ -192,15 +192,15 @@ func TestDefsEvents(t *testing.T) {
 	f := newDefs(t)
 	def := wire.AgentAccountDef{ID: "claude:zai", Harness: "claude", Provider: wire.ProviderZAI, Login: wire.AccountLoginAPIKey, SecretKey: "ANTHROPIC_AUTH_TOKEN",
 		BaseURL: "https://api.z.ai/api/anthropic", Models: map[string]string{"opus": "glm-4.6"}}
-	f.defs.Put(def, person)
+	f.defs.Put(context.Background(), def, person)
 	f.now = t0.Add(time.Minute)
 	def.BaseURL, def.Models = "https://proxy.example.com/api", map[string]string{"opus": "glm-4.7"}
-	f.defs.Put(def, server.Who{Type: wire.ActorAgent, Name: "claude/s1", Via: "cli@mba", Machine: "mba"})
-	if _, err := f.defs.Put(def, person); err != nil { // no change: no row
+	f.defs.Put(context.Background(), def, server.Who{Type: wire.ActorAgent, Name: "claude/s1", Via: "cli@mba", Machine: "mba"})
+	if _, err := f.defs.Put(context.Background(), def, person); err != nil { // no change: no row
 		t.Fatal(err)
 	}
 	f.now = t0.Add(2 * time.Minute)
-	if err := f.defs.Remove("claude:zai", person); err != nil {
+	if err := f.defs.Remove(context.Background(), "claude:zai", person); err != nil {
 		t.Fatal(err)
 	}
 	rows := f.ledger.rows()
@@ -234,10 +234,10 @@ func TestDefsImportedEvent(t *testing.T) {
 	f := newDefs(t)
 	def := oauthDef("claude:btd", "CLAUDE_CODE_OAUTH_TOKEN")
 	def.ImportedFrom = "claude-btd"
-	f.defs.Put(def, person)
+	f.defs.Put(context.Background(), def, person)
 	f.now = t0.Add(time.Minute)
 	def.BaseURL = "https://proxy.example.com/api"
-	f.defs.Put(def, person)
+	f.defs.Put(context.Background(), def, person)
 	rows := f.ledger.rows()
 	if len(rows) != 2 || rows[0].Summary != "Account claude:btd imported from claude-btd" || !strings.Contains(string(rows[0].Payload), `"action":"imported"`) {
 		t.Fatalf("rows = %+v", rows)
@@ -258,8 +258,8 @@ func strs(v any) []string {
 
 func TestDefsListAndGet(t *testing.T) {
 	f := newDefs(t)
-	f.defs.Put(oauthDef("claude:btd", "CLAUDE_CODE_OAUTH_TOKEN"), person)
-	f.defs.Put(wire.AgentAccountDef{ID: "claude:personal", Harness: "claude", Provider: wire.ProviderAnthropic, Login: wire.AccountLoginSubscription}, person)
+	f.defs.Put(context.Background(), oauthDef("claude:btd", "CLAUDE_CODE_OAUTH_TOKEN"), person)
+	f.defs.Put(context.Background(), wire.AgentAccountDef{ID: "claude:personal", Harness: "claude", Provider: wire.ProviderAnthropic, Login: wire.AccountLoginSubscription}, person)
 	f.putAgent("claude-btd", "claude:btd")
 	f.keys.set("account", "claude:btd", "CLAUDE_CODE_OAUTH_TOKEN")
 	f.keys.set("account", "claude:personal", "X")

@@ -82,7 +82,7 @@ type srLedger struct {
 	set chan []wire.AgentAccount
 }
 
-func (l *srLedger) SetSecrets(rows []wire.AgentAccount) { l.set <- rows }
+func (l *srLedger) SetSecrets(_ context.Context, rows []wire.AgentAccount) { l.set <- rows }
 func (l *srLedger) Page() wire.AgentAccountsPage {
 	return wire.AgentAccountsPage{Levels: wire.DefaultAgentLimitLevels, Home: self}
 }
@@ -268,7 +268,7 @@ func TestSecretAndSessionJoin(t *testing.T) {
 	f := newSecretReader(t, visorClaude(), oauthSecret("reviewer"))
 	f.Tick(context.Background())
 	tl := newTestLedger(t)
-	tl.SetSecrets(f.Rows())
+	tl.SetSecrets(context.Background(), f.Rows())
 	// The book of mbp reports the session row of the same token, with the secret origin of the last page.
 	session := wire.AgentAccount{
 		ID: srID, Harness: "claude", Login: wire.AgentLoginToken,

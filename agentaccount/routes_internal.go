@@ -116,7 +116,7 @@ func (r *Routes) report(w http.ResponseWriter, req *http.Request) {
 		server.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	page, err := r.ledger.Merge(rep)
+	page, err := r.ledger.Merge(req.Context(), rep)
 	if err != nil {
 		server.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -178,7 +178,7 @@ func (r *Routes) Refresh(ctx context.Context) error {
 		wg   sync.WaitGroup
 	)
 	merge := func(rep wire.AgentAccountReport) {
-		if _, err := r.ledger.Merge(rep); err != nil {
+		if _, err := r.ledger.Merge(ctx, rep); err != nil {
 			mu.Lock()
 			errs = append(errs, err)
 			mu.Unlock()
@@ -207,7 +207,7 @@ func (r *Routes) Refresh(ctx context.Context) error {
 	merge(r.book.ReadNow(ctx))
 	if r.secrets != nil {
 		r.secrets.ReadNow(ctx)
-		r.ledger.SetSecrets(r.secrets.Rows())
+		r.ledger.SetSecrets(ctx, r.secrets.Rows())
 	}
 	wg.Wait()
 	return errors.Join(errs...)

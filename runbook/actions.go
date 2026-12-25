@@ -573,7 +573,7 @@ func (d *Definitions) fix(ctx context.Context, c action.Call) (action.Answer, er
 	d.mu.Lock()
 	if len(uses) == 0 {
 		// Only the new agent came: no step changed, so there is nothing to undo.
-		d.row(c.Who, *ev)
+		d.row(ctx, c.Who, *ev)
 	} else {
 		ev.fields = []string{"steps"}
 		err = d.change(ctx, c.Who, "Fix "+b.Name, ev, func(s *state) error {

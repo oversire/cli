@@ -20,7 +20,7 @@ import (
 
 type rows []wire.EventDraft
 
-func (r *rows) AddFor(_ wire.DaemonSession, d wire.EventDraft) { *r = append(*r, d) }
+func (r *rows) AddFor(_ context.Context, _ wire.DaemonSession, d wire.EventDraft) { *r = append(*r, d) }
 
 var (
 	person = server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}

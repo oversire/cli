@@ -8,6 +8,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/oversire/cli/internal/core/obs"
 )
 
 // Job is one automation. A job never runs two times at the same time.
@@ -75,13 +77,21 @@ func (r *Runner) run(ctx context.Context, job Job, bell <-chan struct{}) {
 	defer t.Stop()
 	logged := map[string]time.Time{} // the text of an error → its last log line
 	for ctx.Err() == nil {
-		if err := job.Look(ctx); err != nil && ctx.Err() == nil {
+		look, line := obs.Unit(obs.WithLogger(ctx, r.log), "job", job.Name)
+		line.Read()
+		err := job.Look(look)
+		if ctx.Err() != nil {
+			err = nil // the runner stops
+		}
+		if err != nil {
 			maps.DeleteFunc(logged, func(_ string, at time.Time) bool { return time.Since(at) >= time.Hour })
-			if _, ok := logged[err.Error()]; !ok {
+			if _, ok := logged[err.Error()]; ok {
+				line.Level(slog.LevelDebug) // the same failure as in the last hour
+			} else {
 				logged[err.Error()] = time.Now()
-				r.log.Warn("automations: "+job.Name, "err", err)
 			}
 		}
+		line.End(err)
 		select {
 		case <-ctx.Done():
 		case <-t.C:

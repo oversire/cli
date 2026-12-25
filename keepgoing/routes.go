@@ -19,7 +19,7 @@ func (d *Driver) Routes() []server.Route {
 }
 
 func (d *Driver) serveHold(w http.ResponseWriter, r *http.Request) {
-	p, err := d.Hold(r.PathValue("id"))
+	p, err := d.Hold(r.Context(), r.PathValue("id"))
 	if errors.Is(err, ErrNoPlan) {
 		server.WriteError(w, http.StatusNotFound, err.Error())
 		return
@@ -36,7 +36,7 @@ func (d *Driver) serveSwitch(w http.ResponseWriter, r *http.Request) {
 	if !server.Decode(w, r, maxBody, "", &sw) {
 		return
 	}
-	auto, err := d.SetSession(r.PathValue("id"), sw.On)
+	auto, err := d.SetSession(r.Context(), r.PathValue("id"), sw.On)
 	if errors.Is(err, ErrNoSession) {
 		server.WriteError(w, http.StatusNotFound, err.Error())
 		return

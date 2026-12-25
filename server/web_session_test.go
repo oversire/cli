@@ -46,7 +46,7 @@ func (m memSecrets) Delete(_ context.Context, a string) { delete(m, a) }
 
 type rows []wire.EventDraft
 
-func (r *rows) AddFor(_ wire.DaemonSession, d wire.EventDraft) { *r = append(*r, d) }
+func (r *rows) AddFor(_ context.Context, _ wire.DaemonSession, d wire.EventDraft) { *r = append(*r, d) }
 
 func (r rows) kinds() []string {
 	var out []string

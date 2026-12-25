@@ -107,7 +107,7 @@ func (x *Fixer) fix(ctx context.Context, call action.Call) (action.Answer, error
 			answer = action.Answer{Summary: key + " · Fix runbook started", Data: map[string]any{"item": key, "run": run}}
 		}
 	}
-	if _, err := x.o.Findings.set(f.ID, patch, by); err != nil {
+	if _, err := x.o.Findings.set(ctx, f.ID, patch, by); err != nil {
 		return action.Answer{}, fmt.Errorf("%s is made, but the finding did not change: %w", key, err)
 	}
 	return answer, failed

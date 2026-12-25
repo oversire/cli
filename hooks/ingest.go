@@ -278,7 +278,7 @@ func (g *Ingest) apply(ctx context.Context, harness string, call server.HookCall
 	if !ok {
 		// PreCompact, SubagentStop and the tools of a subagent change no session, but they make rows.
 		if g.rec != nil && patch.ID != "" {
-			g.rec.record(ev, p, patch.ID, "")
+			g.rec.record(ctx, ev, p, patch.ID, "")
 		}
 		g.countAllowed(ev, patch.ID)
 		ev.Session = patch.ID
@@ -318,7 +318,7 @@ func (g *Ingest) apply(ctx context.Context, harness string, call server.HookCall
 		if patch.Reason != nil {
 			reason = *patch.Reason
 		}
-		g.rec.record(ev, p, patch.ID, reason)
+		g.rec.record(ctx, ev, p, patch.ID, reason)
 	}
 	if g.questions != nil {
 		g.questions.OnHook(ev)

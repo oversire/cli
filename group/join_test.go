@@ -1,6 +1,7 @@
 package group
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"sync"
@@ -61,10 +62,10 @@ func TestInvite(t *testing.T) {
 	if err != nil || len(inv.Code) != 9 || inv.Via != "mbp" || !inv.ExpiresAt.Equal(clock.Now().Add(InviteTTL)) {
 		t.Fatalf("%+v %v", inv, err)
 	}
-	if _, err := j.Join(joinReq("mba", "AAAA-AAAA")); !errors.Is(err, ErrBadCode) {
+	if _, err := j.Join(context.Background(), joinReq("mba", "AAAA-AAAA")); !errors.Is(err, ErrBadCode) {
 		t.Fatal(err)
 	}
-	res, err := j.Join(joinReq("mba", strings.ToLower(inv.Code)))
+	res, err := j.Join(context.Background(), joinReq("mba", strings.ToLower(inv.Code)))
 	if err != nil || res.Secret == "" || res.Credential.Token == "" {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -72,20 +73,20 @@ func TestInvite(t *testing.T) {
 		t.Fatal("credential refused")
 	}
 	// One use.
-	if _, err := j.Join(joinReq("mini", inv.Code)); !errors.Is(err, ErrBadCode) {
+	if _, err := j.Join(context.Background(), joinReq("mini", inv.Code)); !errors.Is(err, ErrBadCode) {
 		t.Fatal(err)
 	}
 	// Expiry.
 	inv2, _ := j.Invite()
 	clock.Add(InviteTTL)
-	if _, err := j.Join(joinReq("mini", inv2.Code)); !errors.Is(err, ErrBadCode) {
+	if _, err := j.Join(context.Background(), joinReq("mini", inv2.Code)); !errors.Is(err, ErrBadCode) {
 		t.Fatal(err)
 	}
 	// An app gets no secret.
 	inv3, _ := j.Invite()
 	app := joinReq("mini", inv3.Code)
 	app.Kind = wire.DeviceApp
-	if res, err := j.Join(app); err != nil || res.Secret != "" {
+	if res, err := j.Join(context.Background(), app); err != nil || res.Secret != "" {
 		t.Fatalf("%+v %v", res, err)
 	}
 }

@@ -23,7 +23,7 @@ func (f *fixedInput) Input(_ context.Context, now time.Time) (Input, error) {
 
 type drafts struct{ rows []wire.EventDraft }
 
-func (d *drafts) Add(_ string, e wire.EventDraft) { d.rows = append(d.rows, e) }
+func (d *drafts) Add(_ context.Context, _ string, e wire.EventDraft) { d.rows = append(d.rows, e) }
 
 func (d *drafts) kinds() []string {
 	var out []string

@@ -16,7 +16,7 @@ import (
 
 type settingsRows struct{}
 
-func (settingsRows) AddFor(wire.DaemonSession, wire.EventDraft) {}
+func (settingsRows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
 
 // TestFix makes the item of a finding and starts its fix through the action table.
 func TestFix(t *testing.T) {
