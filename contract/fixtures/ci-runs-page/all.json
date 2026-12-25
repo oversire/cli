@@ -1,0 +1,28 @@
+{
+  "repo": "",
+  "runs": [
+    {
+      "id": "9001",
+      "attempt": 2,
+      "name": "test",
+      "workflow": "test",
+      "status": "completed",
+      "conclusion": "failure",
+      "branch": "oversire-1308",
+      "sha": "9d1e07a2c4b85f10e3a6d7b9c1f2e4a8b0d3c5e7",
+      "event": "pull_request",
+      "url": "https://github.com/oversire/cli/actions/runs/9001",
+      "updatedAt": "2026-12-24T10:04:12Z",
+      "repo": "oversire/cli",
+      "number": 412,
+      "title": "Add the live run page",
+      "item": "OVERSIRE-1308",
+      "ignored": true,
+      "flaky": true
+    }
+  ],
+  "asOf": "2026-12-24T10:05:00Z",
+  "source": "poll",
+  "stale": false,
+  "degraded": false
+}

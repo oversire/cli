@@ -159,11 +159,11 @@ Usage:
   oversire ticket done [KEY] [--session ID] [--out DIR]  pack the session transcript for the ticket
   oversire ci status [REF] [--repo R] [--fresh] [--json]
                                                        show the CI state of a commit, branch or PR (default: HEAD)
-  oversire ci ls [--branch B] [--sha S] [--pr N] [--workflow W] [--state S] [--limit N] [--json]
-                                                       list the CI runs of the repo
+  oversire ci ls [--all] [--branch B] [--sha S] [--pr N] [--workflow W] [--state S] [--limit N] [--json]
+                                                       list the CI runs of the repo, or of all tracked repos
   oversire ci show RUN [--jobs] [--attempt N] [--fresh] [--json]  show a run, with its jobs and failures
   oversire ci why RUN [--json]                         show why a run failed: job, step, messages and log tail
-  oversire ci explain RUN [--attempt N] [--job J] [--force] [--json]  explain a failed run: cause, fix, confidence (uses the AI engine of the daemon)
+  oversire ci explain RUN [--attempt N] [--job J] [--force | --cached] [--json]  explain a failed run: cause, fix, confidence (uses the AI engine of the daemon)
   oversire ci logs RUN|JOB [--failed] [--lines N] [--fresh] [--json]  print the tail of a job log
   oversire ci workflows [--fresh] [--json]             list the workflows of the repo
   oversire ci wait [REF] [--timeout 30m] [--until job|run|all] [--settle 60s] [--workflow W]... [--log-lines 40] [--json|--events]
@@ -178,9 +178,11 @@ Usage:
   oversire verify [--full] [--fresh] [--json] -- CMD   run a test command through the Verify broker (queue, one run for each key, cached pass)
   oversire verify ls [--repo OWNER/NAME] [--state STATE] [--limit N] [--json]
                                                        list the runs of the ledger
-  oversire verify show RUN [--log] [--json]            show a run or its log
+  oversire verify show RUN [--log [--tail BYTES]] [--json]  show a run or its log
+  oversire verify again RUN [--fresh] [--full]         run the command of an ended run again, in its folder
   oversire verify cancel RUN                           cancel a run
   oversire verify slots [N] [--take-remote on|off]     show or set the slots of this machine
+  oversire verify slots --all                          show the slots and the runs of each machine of the group
   oversire verify order [MACHINE...] [--clear] [--json]
                                                        show or set the machine order of the group for Verify runs
   oversire verify place [heavy|all|none] [--json]      show or set which runs go to other machines

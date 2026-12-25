@@ -73,6 +73,9 @@ func (s *stallRig) start(t *testing.T, argv ...string) string {
 	t.Helper()
 	a := s.request(t, s.req(argv...))
 	<-s.runner.started
+	s.mu.Lock()
+	s.frames = nil // only the frames of the stall marks count
+	s.mu.Unlock()
 	return a.Run.ID
 }
 
@@ -285,18 +288,18 @@ func TestMirrorCopiesTheStall(t *testing.T) {
 	there := run
 	there.State, there.StartedAt = wire.VerifyRunning, &start
 	r.b.mirror(ctx, l, there)
-	if got, _ := r.ledger.Get(ctx, run.ID); got.State != wire.VerifyRunning || got.Stall != nil || len(r.frames) != 0 {
+	if got, _ := r.ledger.Get(ctx, run.ID); got.State != wire.VerifyRunning || got.Stall != nil || len(r.frames) != 2 {
 		t.Fatalf("start %+v, %d frames", got, len(r.frames))
 	}
 	there.Stall = &wire.VerifyStall{Since: start, Hint: "No output and no CPU for 5 min."}
 	r.b.mirror(ctx, l, there)
 	r.b.mirror(ctx, l, there)
-	if got, _ := r.ledger.Get(ctx, run.ID); got.Stall == nil || !got.Stall.Equal(there.Stall) || len(r.frames) != 1 {
+	if got, _ := r.ledger.Get(ctx, run.ID); got.Stall == nil || !got.Stall.Equal(there.Stall) || len(r.frames) != 3 {
 		t.Fatalf("stall %+v, %d frames", got.Stall, len(r.frames))
 	}
 	there.Stall = nil
 	r.b.mirror(ctx, l, there)
-	if got, _ := r.ledger.Get(ctx, run.ID); got.Stall != nil || len(r.frames) != 2 || len(r.rows.stalls()) != 0 {
+	if got, _ := r.ledger.Get(ctx, run.ID); got.Stall != nil || len(r.frames) != 4 || len(r.rows.stalls()) != 0 {
 		t.Fatalf("clear %+v, %d frames, %d rows", got.Stall, len(r.frames), len(r.rows.stalls()))
 	}
 }

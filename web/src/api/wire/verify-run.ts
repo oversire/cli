@@ -10,6 +10,11 @@ export type UnitState = {
   state: "run" | "cached" | "passed" | "failed" | "suspect"
 }
 
+export type VerifyAgain = {
+  fresh?: boolean
+  full?: boolean
+}
+
 export type VerifyAnswer = "ran" | "shared" | "cached"
 
 export type VerifyClaim = {
@@ -54,11 +59,22 @@ export type VerifyLog = {
   done: boolean
   next: number
   run: string
+  spans?: VerifySpan[]
+}
+
+export type VerifyMachine = {
+  load?: VerifyLoad
+  machine: string
+  online: boolean
 }
 
 export type VerifyMachineSettings = {
   slots: number
   takeRemote: boolean
+}
+
+export type VerifyMachines = {
+  machines: VerifyMachine[]
 }
 
 export type VerifyPlace = "heavy" | "all" | "none"
@@ -146,6 +162,7 @@ export type VerifyRun = {
   envFault?: "prepare" | "toolchain" | "deps" | "tool" | "exit"
   exit?: number
   failedTests?: string[]
+  fromDir?: string
   full: boolean
   head?: string
   id: string
@@ -159,12 +176,14 @@ export type VerifyRun = {
   requester: string
   selection?: VerifySelection
   session?: string
+  spans?: VerifySpan[]
   stall?: VerifyStall
   startedAt?: Date
   state: VerifyRunState
   tool: string
   toolchains?: VerifyToolchain[]
   tree?: string
+  usualMs?: number
   waiters?: number
 }
 
@@ -190,6 +209,13 @@ export type VerifySelection = {
   suite?: string
   units?: UnitState[]
   unmapped?: number
+}
+
+export type VerifySpan = {
+  durationMs?: number
+  name: string
+  startedAt?: Date
+  state: "running" | "passed" | "cached" | "failed" | "skipped"
 }
 
 export type VerifyStall = {

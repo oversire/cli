@@ -651,6 +651,26 @@ func TestCIExplainJSON(t *testing.T) {
 	}
 }
 
+func TestCISavedExplanationAndAllRepos(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	fakeDaemon(t, c, &ciDaemon{h: func(_ int, w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.RequestURI() {
+		case "GET /v1/ci/runs/7/explain?repo=o%2Fr":
+			writeJSON(w, wire.CIExplanation{Repo: "o/r", Run: "7", Cause: "A saved cause.", Source: "cache", At: time.Now()})
+		case "GET /v1/ci/runs":
+			writeJSON(w, wire.CIRunsPage{Runs: []wire.CIRunView{{ID: "7", Repo: "o/two"}}})
+		default:
+			http.NotFound(w, r)
+		}
+	}})
+	for args, want := range map[string]string{"explain 7 --repo o/r --cached": "A saved cause.", "ls --all": "o/two  "} {
+		out.Reset()
+		if err := c.ci(context.Background(), strings.Fields(args)); err != nil || !strings.Contains(out.String(), want) {
+			t.Errorf("%s: %v %q", args, err, out)
+		}
+	}
+}
+
 // notifyDaemon answers POST /v1/ci/notify with ans, or with status and an error text.
 func notifyDaemon(status int, ans wire.CIWatchAnswer, msg string) (*ciDaemon, *[]wire.CIWatchRequest) {
 	var got []wire.CIWatchRequest

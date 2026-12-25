@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"text/tabwriter"
+
+	"github.com/oversire/cli/wire"
 )
 
 const prUsage = `usage:
@@ -141,16 +143,7 @@ func (c *cli) pr(ctx context.Context, args []string) error {
 
 func (c *cli) printPRList(data json.RawMessage) error {
 	var d struct {
-		PRs []struct {
-			Repo   string  `json:"repo"`
-			Number int     `json:"number"`
-			Title  string  `json:"title"`
-			State  string  `json:"state"`
-			Review string  `json:"review"`
-			Draft  bool    `json:"draft"`
-			Author string  `json:"author"`
-			Key    *string `json:"key"`
-		} `json:"prs"`
+		PRs []wire.PullRow `json:"prs"`
 	}
 	if err := json.Unmarshal(data, &d); err != nil {
 		return fmt.Errorf("The app answer is not valid: %w", err)
@@ -165,28 +158,15 @@ func (c *cli) printPRList(data json.RawMessage) error {
 		if p.Draft {
 			state += " draft"
 		}
-		key := ""
-		if p.Key != nil {
-			key = *p.Key
-		}
-		fmt.Fprintf(tw, "%s\t#%d\t%s\t%s\t%s\t%s\t%s\n", p.Repo, p.Number, state, dash(strings.ToLower(p.Review)), dash(key), p.Author, p.Title)
+		fmt.Fprintf(tw, "%s\t#%d\t%s\t%s\t%s\t%s\t%s\n", p.Repo, p.Number, state, dash(strings.ToLower(p.Review)), dash(p.Item), p.Author, p.Title)
 	}
 	return tw.Flush()
 }
 
 func (c *cli) printPR(data json.RawMessage) error {
 	var p struct {
-		URL       string  `json:"url"`
-		Head      string  `json:"head"`
-		Base      string  `json:"base"`
-		Review    string  `json:"review"`
-		Author    string  `json:"author"`
-		Key       *string `json:"key"`
-		Additions int     `json:"additions"`
-		Deletions int     `json:"deletions"`
-		Labels    []string
-		Body      string
-		Runs      []struct {
+		wire.PullRow
+		Runs []struct {
 			Workflow   string `json:"workflow"`
 			Status     string `json:"status"`
 			Conclusion string `json:"conclusion"`
@@ -195,12 +175,8 @@ func (c *cli) printPR(data json.RawMessage) error {
 	if err := json.Unmarshal(data, &p); err != nil {
 		return fmt.Errorf("The app answer is not valid: %w", err)
 	}
-	key := ""
-	if p.Key != nil {
-		key = *p.Key
-	}
 	fmt.Fprintf(c.out, "%s\nAuthor: %s. Item: %s. Review: %s.\nBranch: %s into %s. Size: +%d -%d.\n",
-		p.URL, p.Author, dash(key), dash(strings.ToLower(p.Review)), p.Head, p.Base, p.Additions, p.Deletions)
+		p.URL, p.Author, dash(p.Item), dash(strings.ToLower(p.Review)), p.Head, p.Base, p.Additions, p.Deletions)
 	if len(p.Labels) > 0 {
 		fmt.Fprintf(c.out, "Labels: %s\n", strings.Join(p.Labels, ", "))
 	}

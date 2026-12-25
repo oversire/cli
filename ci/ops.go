@@ -1,6 +1,7 @@
 package ci
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -458,6 +459,14 @@ func ignoreID(r wire.CIRun) string {
 		id += "#stuck"
 	}
 	return id
+}
+
+// Mark gives a run of a list or a page its item, its ignore mark and its flaky mark (Index.Mark).
+func (o *Ops) Mark(repo string, r wire.CIRun, v *wire.CIRunView) {
+	v.Item = o.o.ItemOf(repo, r)
+	_, v.Ignored, _ = o.o.Ignored.Get(ignoreID(r))
+	// The id of the record that automation.Flaky writes.
+	_, v.Flaky, _ = o.o.Outputs.Record(outputsKind, "ci-flaky:"+repo+"|"+cmp.Or(r.WorkflowName, r.Name))
 }
 
 // Ignore hides a failed or stuck run from the status light, or shows it again. It gives the text of the result.

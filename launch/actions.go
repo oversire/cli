@@ -23,6 +23,7 @@ func (d *Desk) Actions() []action.Spec {
 				arg("model", "The model of the agent, for example a model of an Orca agent. Empty: the model of the agent or of the project."),
 				arg("root", "The Orca workspace path."),
 				arg("in", "tab or workspace. Empty: the project setting."),
+				arg("note", "Text that the prompt of the agent gets at its end, for example what to fix."),
 				arg("machine", "Another machine of the group. Use order.start for it."),
 			}},
 		{ID: "session.plan", Title: "Plan items together", Kind: action.Outward, Command: "session plan", HumanOnly: true, Run: d.plan,
@@ -40,7 +41,7 @@ func arg(name, help string) action.Arg {
 }
 
 func (d *Desk) start(ctx context.Context, c action.Call) (action.Answer, error) {
-	var in struct{ Key, Agent, Model, Root, In, Machine string }
+	var in struct{ Key, Agent, Model, Root, In, Note, Machine string }
 	if err := c.Decode(&in); err != nil {
 		return action.Answer{}, err
 	}
@@ -48,7 +49,7 @@ func (d *Desk) start(ctx context.Context, c action.Call) (action.Answer, error) 
 		return action.Answer{}, action.NotAllowed("session.start runs on this Mac. Use order.start for %s.", in.Machine)
 	}
 	return d.finish(ctx, "session.start", c, func(ctx context.Context) (Started, string, error) {
-		s, err := d.Start(ctx, c.Who, in.Key, Ask{Agent: in.Agent, Model: in.Model, Root: in.Root, In: in.In})
+		s, err := d.Start(ctx, c.Who, in.Key, Ask{Agent: in.Agent, Model: in.Model, Root: in.Root, In: in.In, Note: in.Note})
 		return s, "A session for " + strings.ToUpper(strings.TrimSpace(in.Key)), err
 	})
 }

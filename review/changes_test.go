@@ -273,7 +273,8 @@ func TestChanges(t *testing.T) {
 		sent, rows            []string
 		reads                 int
 	}{
-		{name: "list", id: "pr.list", args: `{"mine":true,"state":"open"}`, status: ok, summary: "1 PR.", data: `"key":"FAKE-1"`},
+		{name: "list", id: "pr.list", args: `{"mine":true,"state":"open"}`, status: ok, summary: "1 PR.",
+			data: `"head":"FAKE-1","base":"main","draft":false,"author":"me","mine":true,"updatedAt":"2026-10-01T10:00:01Z","headSha":"abc1234","item":"FAKE-1","additions":3,"deletions":1}`},
 		{name: "list of the others", id: "pr.list", args: `{"mine":false}`, status: ok, summary: "0 PRs.", data: `{"prs":[],"total":0}`},
 		{name: "get", id: "pr.get", args: pr1, status: ok, summary: "fake/app#1 Add the fake (open).",
 			data: `"runs":[{"id":"3","workflow":"test"},{"id":"1","workflow":"lint"}]`},

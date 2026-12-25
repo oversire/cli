@@ -640,6 +640,28 @@
           "items": {
             "$ref": "#/$defs/CIFailureView"
           }
+        },
+        "repo": {
+          "description": "A list of runs has the next six fields.",
+          "type": "string"
+        },
+        "number": {
+          "type": "integer"
+        },
+        "title": {
+          "description": "The title of the run on the code host.",
+          "type": "string"
+        },
+        "item": {
+          "type": "string"
+        },
+        "ignored": {
+          "description": "The user ignores this failed or stuck attempt.",
+          "type": "boolean"
+        },
+        "flaky": {
+          "description": "The daemon marks the workflow of this run as flaky.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -654,6 +676,85 @@
         "updatedAt"
       ],
       "additionalProperties": false
+    },
+    "PullRow": {
+      "description": "One row of the actions pr.list and pr.get. pr.get also has `runs`, as run.list gives them.",
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string"
+        },
+        "number": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "head": {
+          "description": "The head branch.",
+          "type": "string"
+        },
+        "base": {
+          "type": "string"
+        },
+        "draft": {
+          "type": "boolean"
+        },
+        "author": {
+          "type": "string"
+        },
+        "mine": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "headSha": {
+          "type": "string"
+        },
+        "review": {
+          "description": "The review decision of the code host.",
+          "type": "string"
+        },
+        "item": {
+          "type": "string"
+        },
+        "additions": {
+          "type": "integer"
+        },
+        "deletions": {
+          "type": "integer"
+        },
+        "body": {
+          "type": "string"
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "repo",
+        "number",
+        "title",
+        "state",
+        "url",
+        "head",
+        "base",
+        "draft",
+        "author",
+        "mine",
+        "updatedAt"
+      ],
+      "additionalProperties": true
     },
     "CIRollup": {
       "description": "The answer of GET /v1/ci/status and GET /v1/ci/wait. Each answer type repeats the freshness fields (asOf, source, stale, degraded). `state` is `failure` also while a run runs, when one of its jobs has failed.",

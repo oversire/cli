@@ -13,6 +13,8 @@ func TestVerifyFixtures(t *testing.T) {
 	roundTrip[VerifyRunAnswer](t, "verify-run-answer")
 	roundTrip[VerifyRunsPage](t, "verify-runs-page")
 	roundTrip[VerifyLog](t, "verify-log")
+	roundTrip[VerifyMachines](t, "verify-machines")
+	roundTrip[VerifyAgain](t, "verify-again")
 	roundTrip[VerifyLoad](t, "verify-load")
 	roundTrip[VerifyMachineSettings](t, "verify-machine-settings")
 	roundTrip[VerifyPlacement](t, "verify-placement")
@@ -49,6 +51,7 @@ func TestVerifyFixtures(t *testing.T) {
 	roundTrip[VerifyFindingsAI](t, "verify-findings-ai")
 	roundTrip[VerifyNote](t, "verify-note")
 	roundTrip[CIStats](t, "ci-stats")
+	roundTrip[PullRow](t, "pull-row")
 	roundTrip[VerifyStats](t, "verify-stats")
 }
 

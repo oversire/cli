@@ -369,6 +369,8 @@ func TestStart(t *testing.T) {
 			want: request("3", &wire.LaunchTab{Key: "item:FAKE-3", Title: "FAKE-3"}, func(p *wire.LaunchRequest) {
 				p.Agent, p.RuntimeAgent, p.Profile, p.Command, p.Title = "opencode", "opencode", "orca:opencode", "", "FAKE-3 · opencode"
 			})},
+		{name: "a note goes after the prompt", args: `{"key":"FAKE-1","note":"Fix the red check."}`,
+			want: request("1", doors, func(p *wire.LaunchRequest) { p.Prompt += "\n\nFix the red check." })},
 		{name: "an own workspace", args: `{"key":"FAKE-1","in":"workspace"}`,
 			want: request("1", nil, func(p *wire.LaunchRequest) { p.WorkDir, p.Title, p.Branch = "", "", "" })},
 		{name: "a bound folder",

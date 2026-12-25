@@ -182,12 +182,6 @@ func (b *Broker) setStall(ctx context.Context, l *liveRun, s *wire.VerifyStall) 
 		b.log.Warn("verify: cannot write the run", "run", run.ID, "err", err)
 	}
 	b.publish(ctx, run)
-	b.mu.Lock()
-	ending := l.ending
-	b.mu.Unlock()
-	if b.notify != nil && !ending {
-		b.notify(wire.VerifyFrame{Type: "verify", Run: run.Summary()})
-	}
 	b.poke(l)
 	if rows, ok := b.rows.(StallRows); ok && episode > 0 {
 		rows.OnStalled(run, b.session(l), episode, b.clock().Sub(s.Since))

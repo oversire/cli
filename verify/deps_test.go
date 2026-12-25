@@ -200,7 +200,7 @@ func (r *targetRig) runWith(t *testing.T, id string, mod func(*wire.VerifyRemote
 
 func (r *targetRig) logOf(t *testing.T, id string) string {
 	t.Helper()
-	lg, err := r.n.b.ReadLog(context.Background(), id, 0, time.Second)
+	lg, err := r.n.b.ReadLog(context.Background(), id, 0, 0, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,7 +314,7 @@ func TestRemoteDepsOutputIsInTheRunLog(t *testing.T) {
 func TestLocalRunInstallsNoDeps(t *testing.T) {
 	r, runner := depsRig(t)
 	a := r.n.request(t, r.src, true, "sh", "-c", "true")
-	if got, err := r.n.b.Wait(context.Background(), a.Run.ID, 30*time.Second); err != nil || got.State != wire.VerifyPassed {
+	if got, err := waitEnd(context.Background(), r.n.b, a.Run.ID, 30*time.Second); err != nil || got.State != wire.VerifyPassed {
 		t.Fatalf("%v %+v", err, got)
 	}
 	if len(runner.calls("npm")) != 0 || len(runner.specs) != 1 {

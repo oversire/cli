@@ -27,10 +27,10 @@ import (
 
 const ciUsage = `usage:
   oversire ci status [REF] [--repo R] [--fresh] [--json]
-  oversire ci ls [--repo R] [--branch B] [--sha S] [--pr N] [--workflow W] [--state S] [--limit N] [--json]
+  oversire ci ls [--repo R | --all] [--branch B] [--sha S] [--pr N] [--workflow W] [--state S] [--limit N] [--json]
   oversire ci show RUN [--repo R] [--jobs] [--attempt N] [--fresh] [--json]
   oversire ci why RUN [--repo R] [--json]
-  oversire ci explain RUN [--repo R] [--attempt N] [--job J] [--force] [--json]
+  oversire ci explain RUN [--repo R] [--attempt N] [--job J] [--force | --cached] [--json]
   oversire ci logs RUN|JOB [--repo R] [--failed] [--lines N] [--fresh] [--json]
   oversire ci workflows [--repo R] [--fresh] [--json]
   oversire ci wait [REF] [--repo R] [--timeout 30m] [--until job|run|all] [--settle 60s] [--workflow W]... [--log-lines 40] [--json|--events]
@@ -156,6 +156,19 @@ func (cl ciClient) call(ctx context.Context, method, path string, body, out any)
 
 func (cl ciClient) Explain(ctx context.Context, id string, req wire.CIExplainRequest) (e wire.CIExplanation, err error) {
 	err = cl.post(ctx, "/v1/ci/runs/"+url.PathEscape(id)+"/explain", req, &e)
+	return e, err
+}
+
+// Saved gives the saved explanation of a run. It starts no AI job.
+func (cl ciClient) Saved(ctx context.Context, id string, req wire.CIExplainRequest) (e wire.CIExplanation, err error) {
+	q := url.Values{"repo": {req.Repo}}
+	if req.Attempt > 0 {
+		q.Set("attempt", strconv.Itoa(req.Attempt))
+	}
+	if req.Job != "" {
+		q.Set("job", req.Job)
+	}
+	err = cl.get(ctx, "/v1/ci/runs/"+url.PathEscape(id)+"/explain", q, &e)
 	return e, err
 }
 
@@ -459,19 +472,31 @@ func (c *cli) ciStatus(ctx context.Context, args []string) error {
 func (c *cli) ciLs(ctx context.Context, args []string) error {
 	var branch, sha, workflow, state *string
 	var pr, limit *int
+	var all *bool
 	_, repoFlag, asJSON, pos, err := c.ciFlags("ls", args, func(fs *flag.FlagSet) {
+		all = fs.Bool("all", false, "list the runs of all tracked repos")
 		branch, sha = fs.String("branch", "", "branch"), fs.String("sha", "", "commit SHA")
 		workflow, state = fs.String("workflow", "", "workflow name"), fs.String("state", "", "pending, running, success, failure or cancelled")
 		pr, limit = fs.Int("pr", 0, "PR number"), fs.Int("limit", 0, "the most runs")
 	})
-	if err != nil || len(pos) > 0 {
+	if err != nil || len(pos) > 0 || *all && *repoFlag != "" {
 		return ciUsageErr()
 	}
-	cl, repo, err := c.ciSetup(ctx, *repoFlag)
-	if err != nil {
-		return err
+	q := url.Values{}
+	var cl ciClient
+	if *all {
+		d, err := c.daemonClient()
+		if err != nil {
+			return err
+		}
+		cl = newCIClient(d)
+	} else {
+		var repo string
+		if cl, repo, err = c.ciSetup(ctx, *repoFlag); err != nil {
+			return err
+		}
+		q.Set("repo", repo)
 	}
-	q := url.Values{"repo": {repo}}
 	for k, v := range map[string]string{"branch": *branch, "sha": *sha, "workflow": *workflow, "state": *state} {
 		if v != "" {
 			q.Set(k, v)
@@ -551,8 +576,9 @@ func (c *cli) ciExplain(ctx context.Context, args []string) error {
 	attempt := f.fs.Int("attempt", 0, "the attempt")
 	job := f.fs.String("job", "", "a job id")
 	force := f.fs.Bool("force", false, "ask the AI engine again")
+	cached := f.fs.Bool("cached", false, "print the saved answer only; no AI job")
 	pos, err := f.parse(args)
-	if err != nil || len(pos) != 1 || *attempt < 0 {
+	if err != nil || len(pos) != 1 || *attempt < 0 || *cached && *force {
 		return ciUsageErr()
 	}
 	id, err := ciRunID(pos[0])
@@ -563,7 +589,13 @@ func (c *cli) ciExplain(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	e, err := cl.Explain(ctx, id, wire.CIExplainRequest{Repo: repo, Attempt: *attempt, Job: *job, Force: *force, Agent: f.agent()})
+	req := wire.CIExplainRequest{Repo: repo, Attempt: *attempt, Job: *job, Force: *force, Agent: f.agent()}
+	var e wire.CIExplanation
+	if *cached {
+		e, err = cl.Saved(ctx, id, req)
+	} else {
+		e, err = cl.Explain(ctx, id, req)
+	}
 	if err != nil {
 		return err
 	}
@@ -1429,6 +1461,9 @@ func (p ciPrinter) Runs(page wire.CIRunsPage) error {
 		fmt.Fprintln(p.w, "No runs found.")
 	}
 	for _, r := range page.Runs {
+		if page.Repo == "" { // the list of all repos
+			fmt.Fprintf(p.w, "%s  ", r.Repo)
+		}
 		fmt.Fprintf(p.w, "%s  %s  %s  %s  %s\n", p.runLine(r), short(r.SHA), r.Branch, r.UpdatedAt, r.URL)
 	}
 	return nil
@@ -1527,11 +1562,11 @@ func (p ciPrinter) Workflows(w wire.CIWorkflows) error {
 // ciHelp is the part of the main usage text for ci.
 const ciHelp = `  oversire ci status [REF] [--repo R] [--fresh] [--json]
                                                        show the CI state of a commit, branch or PR (default: HEAD)
-  oversire ci ls [--branch B] [--sha S] [--pr N] [--workflow W] [--state S] [--limit N] [--json]
-                                                       list the CI runs of the repo
+  oversire ci ls [--all] [--branch B] [--sha S] [--pr N] [--workflow W] [--state S] [--limit N] [--json]
+                                                       list the CI runs of the repo, or of all tracked repos
   oversire ci show RUN [--jobs] [--attempt N] [--fresh] [--json]  show a run, with its jobs and failures
   oversire ci why RUN [--json]                         show why a run failed: job, step, messages and log tail
-  oversire ci explain RUN [--attempt N] [--job J] [--force] [--json]  explain a failed run: cause, fix, confidence (uses the AI engine of the daemon)
+  oversire ci explain RUN [--attempt N] [--job J] [--force | --cached] [--json]  explain a failed run: cause, fix, confidence (uses the AI engine of the daemon)
   oversire ci logs RUN|JOB [--failed] [--lines N] [--fresh] [--json]  print the tail of a job log
   oversire ci workflows [--fresh] [--json]             list the workflows of the repo
   oversire ci wait [REF] [--timeout 30m] [--until job|run|all] [--settle 60s] [--workflow W]... [--log-lines 40] [--json|--events]

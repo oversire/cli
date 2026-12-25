@@ -1,0 +1,4 @@
+ [31m❯[39m src/ui/strip.test.ts [2m([22m[2m18 tests[22m[2m | [22m[31m1 failed[39m[2m)[22m[32m 41[2mms[22m[39m
+   [31m×[39m strip > keeps the order 5ms
+ ❯ |web| src/broken.test.ts (0 test)
+ ↓ src/later.test.ts (2 tests | 2 skipped)
