@@ -684,7 +684,8 @@ func TestOldBuiltinItem(t *testing.T) {
 
 	// The list of a named project, or of a time, has all closed items: the newest first, in pages.
 	for args, want := range map[string]string{
-		`{"project":"ABC","group":"done","limit":1}`:                          `"title":"Closed 399"`,
+		// The last ones can have the same millisecond. Then the title gives the order.
+		`{"project":"ABC","group":"done","limit":1}`:                          `"title":"Closed 39`,
 		`{"project":"ABC","group":"done","limit":2,"offset":401}`:             `"total":403`,
 		`{"project":"ABC","group":"done","text":"old child"}`:                 `"parent":"ABC-1"`,
 		`{"group":"done","updatedSince":"2000-01-01","limit":1,"offset":402}`: `"total":403`,
