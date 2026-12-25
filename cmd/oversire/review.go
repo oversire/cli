@@ -405,7 +405,7 @@ func (c *cli) reviewMerge(ctx context.Context, args []string) error {
 	ciOnly := fs.Bool("ci-only", false, "in pull request mode, stop after CI passes")
 	timeout := fs.Duration("timeout", defaultCITimeout, "in pull request mode, the longest wait for CI")
 	setDone := fs.Bool("set-done", false, "after a local merge, comment on each merged item and set it to done")
-	machine := machineFlag(fs)
+	machine := reviewMachineFlag(fs)
 	if err := fs.Parse(interleave(args)); err != nil || fs.NArg() != 1 || *timeout <= 0 {
 		return &exitError{2, errors.New(reviewUsage)}
 	}

@@ -88,7 +88,7 @@ func reviewQuery(kind, machine string) string {
 	return "?" + q.Encode()
 }
 
-func machineFlag(fs *flag.FlagSet) *string {
+func reviewMachineFlag(fs *flag.FlagSet) *string {
 	return fs.String("machine", "", "the machine of the group that has the review; empty is this one")
 }
 
@@ -138,7 +138,7 @@ func (c *cli) reviewShow(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("review show", flag.ContinueOnError)
 	kind := fs.String("kind", "", "code or plan; empty is the kind that the daemon finds")
 	asJSON := fs.Bool("json", false, "print the review as JSON")
-	machine := machineFlag(fs)
+	machine := reviewMachineFlag(fs)
 	key, _, err := reviewKeyArgs(fs, args, 0)
 	if err != nil {
 		return err
@@ -230,7 +230,7 @@ func (c *cli) reviewDiff(ctx context.Context, args []string) error {
 	path := fs.String("path", "", "only this file; with more than one repo, --repo is needed")
 	full := fs.Bool("full", false, "show the whole file, not only the changed hunks")
 	asJSON := fs.Bool("json", false, "print the diffs as JSON")
-	machine := machineFlag(fs)
+	machine := reviewMachineFlag(fs)
 	key, _, err := reviewKeyArgs(fs, args, 0)
 	if err != nil {
 		return err
@@ -327,7 +327,7 @@ func (c *cli) reviewComment(ctx context.Context, args []string) error {
 	side := fs.String("side", "", "old or new; empty is new")
 	block := fs.String("block", "", "the plan block id, for --kind plan")
 	bodyFile := fs.String("body-file", "", "the text of the comment: a file, or - for stdin")
-	machine := machineFlag(fs)
+	machine := reviewMachineFlag(fs)
 	key, _, err := reviewKeyArgs(fs, args, 0)
 	if err != nil {
 		return err
@@ -392,7 +392,7 @@ func onlyRepo(ctx context.Context, d daemonClient, key, machine string) (string,
 func (c *cli) reviewCommentEdit(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("review comment edit", flag.ContinueOnError)
 	bodyFile := fs.String("body-file", "", "the new text: a file, or - for stdin")
-	machine := machineFlag(fs)
+	machine := reviewMachineFlag(fs)
 	key, pos, err := reviewKeyArgs(fs, args, 1)
 	if err != nil {
 		return err
@@ -419,7 +419,7 @@ func (c *cli) reviewCommentEdit(ctx context.Context, args []string) error {
 func (c *cli) reviewCommentRm(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("review comment rm", flag.ContinueOnError)
 	kind := fs.String("kind", "", "code or plan; empty is the kind that the daemon finds")
-	machine := machineFlag(fs)
+	machine := reviewMachineFlag(fs)
 	key, pos, err := reviewKeyArgs(fs, args, 1)
 	if err != nil {
 		return err
@@ -444,7 +444,7 @@ func (c *cli) reviewSubmit(ctx context.Context, args []string) error {
 	kind := fs.String("kind", "", "code or plan; empty is the kind that the daemon finds")
 	bodyFile := fs.String("body-file", "", "the summary of the round: a file, or - for stdin")
 	post := fs.Bool("post-to-tracker", false, "post the round as a comment on the item")
-	machine := machineFlag(fs)
+	machine := reviewMachineFlag(fs)
 	key, _, err := reviewKeyArgs(fs, args, 0)
 	if err != nil {
 		return err
@@ -495,7 +495,7 @@ func (c *cli) reviewSubmit(ctx context.Context, args []string) error {
 
 func (c *cli) reviewFix(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("review fix", flag.ContinueOnError)
-	machine := machineFlag(fs)
+	machine := reviewMachineFlag(fs)
 	key, _, err := reviewKeyArgs(fs, args, 0)
 	if err != nil {
 		return err
@@ -514,7 +514,7 @@ func (c *cli) reviewFix(ctx context.Context, args []string) error {
 
 func (c *cli) reviewUnapprove(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("review unapprove", flag.ContinueOnError)
-	machine := machineFlag(fs)
+	machine := reviewMachineFlag(fs)
 	key, _, err := reviewKeyArgs(fs, args, 0)
 	if err != nil {
 		return err
