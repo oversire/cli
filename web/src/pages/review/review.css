@@ -231,3 +231,8 @@
 .rv-targets {
   overflow-wrap: anywhere;
 }
+
+.rv-part {
+  margin: 8px 0 4px;
+  font: 600 12px / 1.4 var(--mono);
+}

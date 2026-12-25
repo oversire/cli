@@ -20,6 +20,7 @@ import {
   count,
   pendingComments,
   type Sent,
+  type SubmitTarget,
   sentText,
   sessionText,
   submitBody,
@@ -57,17 +58,40 @@ function AgentSelect({ required, value, onChange }: AgentProps) {
   )
 }
 
+type SessionsProps = { targets: SubmitTarget[]; agent: string; onAgent(agent: string): void }
+
+// What each session does now, and the agent of a new session when one can start.
+function Sessions({ targets, agent, onAgent }: SessionsProps) {
+  const states = targets.map((t) => t.session?.state ?? 'none')
+  return (
+    <>
+      <ul class="rv-targets">
+        {targets.map((t) => (
+          <li key={t.key} class="s">
+            {targets.length > 1 && <b>{t.key}: </b>}
+            {sessionText(t.session)}
+          </li>
+        ))}
+      </ul>
+      {states.some((x) => x === 'none' || x === 'ended') && (
+        <AgentSelect required={states.includes('none')} value={agent} onChange={onAgent} />
+      )}
+    </>
+  )
+}
+
 type Props = {
   detail: ReviewDetail
   client: ReviewClient
+  initial?: Verdict
   onClose(): void
   onApproved: (() => void) | undefined // for code that can merge now
 }
 
-export function SubmitDialog({ detail, client, onClose, onApproved }: Props) {
+export function SubmitDialog({ detail, client, initial, onClose, onApproved }: Props) {
   const { summary: s } = detail
   const notes = pendingComments(detail.comments).length
-  const [verdict, setVerdict] = useState<Verdict>(notes ? 'requestChanges' : 'approve')
+  const [verdict, setVerdict] = useState<Verdict>(initial ?? (notes ? 'requestChanges' : 'approve'))
   const [summary, setSummary] = useState('')
   const [tracker, setTracker] = useState(false)
   const [agent, setAgent] = useState('')
@@ -76,9 +100,8 @@ export function SubmitDialog({ detail, client, onClose, onApproved }: Props) {
 
   const keys = result ? result.failed.map((f) => f.key) : submitKeys(detail, verdict)
   const targets = submitTargets(detail, keys)
-  const states = targets.map((t) => t.session?.state ?? 'none')
   const asks = verdict === 'requestChanges'
-  const needsAgent = asks && states.includes('none') && !agent
+  const needsAgent = asks && !agent && targets.some((t) => (t.session?.state ?? 'none') === 'none')
   const blocked = asks ? undefined : approveBlocked(detail)
   const empty = asks && !notes && !summary.trim() && !result
 
@@ -118,19 +141,7 @@ export function SubmitDialog({ detail, client, onClose, onApproved }: Props) {
       <Field label="Summary">
         <TextArea value={summary} onInput={(e) => setSummary(e.currentTarget.value)} />
       </Field>
-      {asks && (
-        <ul class="rv-targets">
-          {targets.map((t) => (
-            <li key={t.key} class="s">
-              {targets.length > 1 && <b>{t.key}: </b>}
-              {sessionText(t.session)}
-            </li>
-          ))}
-        </ul>
-      )}
-      {asks && states.some((x) => x === 'none' || x === 'ended') && (
-        <AgentSelect required={states.includes('none')} value={agent} onChange={setAgent} />
-      )}
+      {asks && <Sessions targets={targets} agent={agent} onAgent={setAgent} />}
       <Checkbox label="Also post the round on the tracker item" checked={tracker} onChange={setTracker} />
       {blocked && <p class="s m">{blocked}</p>}
       {empty && <p class="s m">Add a note or a summary.</p>}

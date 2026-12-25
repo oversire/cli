@@ -5,6 +5,7 @@ import type {
   DiffHunk,
   DiffLine,
   FileDiff,
+  LandedRepo,
   MergeRequest,
   MergeResult,
   NotPushed,
@@ -330,7 +331,8 @@ export function sessionText(s: ReviewSession | undefined): string {
 
 // The reason why an approval of code is not possible now.
 export function approveBlocked(d: ReviewDetail): string | undefined {
-  const { parts, state } = d.summary
+  const { kind, parts, state } = d.summary
+  if (kind === 'plan') return undefined
   if (parts) return parts.some((p) => p.state === 'ready') ? undefined : 'No part is ready to approve.'
   if (state === 'waiting') return 'The agent works. Approve after it ends.'
   if (state === 'conflict') return 'A repo has a conflict. Approve after the fix.'
@@ -460,6 +462,25 @@ export function conflictKey(res: MergeResult, key: string): string | undefined {
 // The daemon can still merge when the answer is lost. The page reads again and does not send again.
 export const lostAnswer = (err: unknown): boolean =>
   err instanceof ApiError && [0, 502, 503, 504].includes(err.status)
+
+// ---- Merged changes
+
+export const hasRange = (l: LandedRepo): l is LandedRepo & { from: string } => l.source !== 'none' && !!l.from
+
+// "mba:/Users/ada/app @ 829100e..dadb83a". With no range, only the place.
+export function landedLink(l: LandedRepo, machine: string): string {
+  const place = `${machine}:${l.path}`
+  if (!hasRange(l)) return place
+  const estimate = l.source === 'count' ? ' · estimate' : ''
+  return `${place} @ ${l.from.slice(0, 7)}..${l.to.slice(0, 7)}${estimate}`
+}
+
+export const diffCommand = (l: LandedRepo & { from: string }): string =>
+  `git -C ${quote(l.path)} diff ${l.from}..${l.to}`
+
+// The compare page of GitHub, when the commits are on origin.
+export const compareURL = (l: LandedRepo): string | undefined =>
+  l.pushed && l.web && hasRange(l) ? `${l.web}/compare/${l.from}...${l.to}` : undefined
 
 // ---- Arbor links
 

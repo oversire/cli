@@ -3,6 +3,7 @@ import { ApiError } from '../../api/client'
 import type {
   DiffHunk,
   DiffLine,
+  LandedRepo,
   ReviewComment,
   ReviewDetail,
   ReviewRepo,
@@ -14,13 +15,17 @@ import {
   anchorOf,
   changeStarts,
   commentsAt,
+  compareURL,
   conflictKey,
   deskAnswer,
   deskPath,
+  diffCommand,
   fileComments,
   fileGroups,
   findReview,
+  hasRange,
   hiddenComments,
+  landedLink,
   linesLabel,
   listGroups,
   lostAnswer,
@@ -417,5 +422,32 @@ describe('merge', () => {
     [new ApiError(409, 'The session works.'), false],
   ])('reads again after a lost answer: %s', (err, lost) => {
     expect(lostAnswer(err)).toBe(lost)
+  })
+})
+
+describe('a merged change', () => {
+  const landed: LandedRepo = {
+    name: 'cli',
+    path: '/w/cli',
+    base: 'main',
+    from: 'aaaaaaaaaa',
+    to: 'bbbbbbbbbb',
+    web: 'https://github.com/o/cli',
+    source: 'merge',
+    commits: 2,
+    pushed: true,
+  }
+
+  it.each<[Partial<LandedRepo>, string, string | undefined]>([
+    [{}, 'mbp:/w/cli @ aaaaaaa..bbbbbbb', 'https://github.com/o/cli/compare/aaaaaaaaaa...bbbbbbbbbb'],
+    [{ source: 'count', pushed: false }, 'mbp:/w/cli @ aaaaaaa..bbbbbbb · estimate', undefined],
+    [{ source: 'none' }, 'mbp:/w/cli', undefined],
+  ])('gives the links of %o', (patch, link, compare) => {
+    expect(landedLink({ ...landed, ...patch }, 'mbp')).toBe(link)
+    expect(compareURL({ ...landed, ...patch })).toBe(compare)
+  })
+
+  it('gives the git diff command of a range', () => {
+    expect(hasRange(landed) && diffCommand(landed)).toBe('git -C /w/cli diff aaaaaaaaaa..bbbbbbbbbb')
   })
 })

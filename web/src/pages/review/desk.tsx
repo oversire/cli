@@ -16,6 +16,7 @@ import { toast } from '../../ui/toast'
 import { ReviewClient, useDetail, useLinks, useReviews } from './api'
 import { DiffView, type Draft, type Landing } from './diff'
 import { FileList } from './files'
+import { Landed } from './landed'
 import { MergeDialog, requestFix } from './merge'
 import {
   codeAnchor,
@@ -71,7 +72,24 @@ function CodeDesk({ page, reviewKey, machine, query }: CodeProps) {
   return (
     <Loaded of={detail}>
       {(d) => (
-        <Desk detail={d} target={target} others={others} query={query} reload={() => void detail.reload()} />
+        <>
+          {page.machines?.map(
+            (m) =>
+              m.error && (
+                <p key={m.machine} class="note">
+                  <Status state="warn">{m.machine} does not answer</Status>
+                  <span class="grow">{m.error}</span>
+                </p>
+              ),
+          )}
+          <Desk
+            detail={d}
+            target={target}
+            others={others}
+            query={query}
+            reload={() => void detail.reload()}
+          />
+        </>
       )}
     </Loaded>
   )
@@ -331,6 +349,7 @@ function Desk({ detail, target, others, query, reload }: DeskProps) {
           ))}
         </div>
       )}
+      <Landed detail={detail} machine={machine} links={links?.landed ?? []} />
       <Rounds rounds={detail.rounds} />
       <Pending detail={detail} client={client} show={show} />
       {!file && <p class="empty">No changed files.</p>}
