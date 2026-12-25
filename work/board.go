@@ -451,6 +451,24 @@ func (b *Board) find(ctx context.Context, key string) (it Item, ok bool, err err
 	return it, true, nil
 }
 
+// deleted gives the deleted item of a key that can come back.
+func (b *Board) deleted(ctx context.Context, key string) (Item, bool) {
+	it, found, err := b.find(ctx, key)
+	if err != nil || found {
+		return Item{}, false
+	}
+	t, err := b.Tracker(ctx, it.Project.Summary.Ref.Account)
+	if err != nil {
+		return Item{}, false
+	}
+	remover, ok := t.(provider.ItemRemover)
+	if !ok {
+		return Item{}, false
+	}
+	it.Item, err = remover.DeletedItem(ctx, it.Ref())
+	return it, err == nil
+}
+
 // repos gives the tracked repos by name, with no case.
 func (b *Board) repos() []string {
 	c, _ := b.o.Docs.Catalog()

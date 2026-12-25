@@ -108,6 +108,9 @@ func (m *Images) download(w http.ResponseWriter, r *http.Request) {
 // open gives the bytes and the name of a file: from the tracker, or from the signed address that it gives.
 func (m *Images) open(ctx context.Context, key, id string) (io.ReadCloser, string, error) {
 	it, ok, err := m.b.find(ctx, key)
+	if err == nil && !ok {
+		it, ok = m.b.deleted(ctx, key)
+	}
 	switch {
 	case err != nil:
 		return nil, "", err

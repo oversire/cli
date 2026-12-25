@@ -199,8 +199,16 @@ export type ItemComment = {
   at: string
   author?: string
   body: string
+  edited?: boolean
   id: string
   url: string
+}
+
+export type ItemDeleted = {
+  agent?: string
+  at: string
+  by?: string
+  until: string
 }
 
 export type ItemDraft = {
@@ -254,11 +262,13 @@ export type ItemView = {
   assignees: string[]
   attachments?: ItemAttachment[]
   body?: string
+  can?: string[]
   commentCount: number
   comments?: ItemComment[]
   commentsNote?: string
   createdAt?: string
   cut?: string
+  deleted?: ItemDeleted
   dueDate?: string
   epic?: string
   epicInfo?: EpicInfo

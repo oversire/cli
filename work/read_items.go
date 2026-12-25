@@ -347,6 +347,13 @@ func (r *Reads) get(ctx context.Context, c action.Call) (action.Answer, error) {
 		return action.Answer{}, err
 	}
 	list, missing, err := r.find(ctx, in)
+	// The page of a deleted item reads it in full, to restore it.
+	if action.Refused(err) && len(in.Keys) == 0 && in.Full {
+		key := strings.ToUpper(strings.TrimSpace(in.Key))
+		if it, ok := r.b.deleted(ctx, key); ok {
+			list, err = []*reading{{key: key, it: it, s: withCategories(it.Project, r.b.o.Settings.Now())}}, nil
+		}
+	}
 	if err != nil {
 		return action.Answer{}, err
 	}
@@ -382,11 +389,26 @@ func (r *Reads) view(x *reading, p *pageData) any {
 		return action.Clip(out, action.ReadLimit)
 	}
 	for _, c := range x.comments {
-		out.Comments = append(out.Comments, wire.ItemComment{ID: c.ID, Author: c.Author, Agent: c.Agent, At: stamp(c.CreatedAt), URL: c.URL,
-			Body: c.Body})
+		out.Comments = append(out.Comments, commentRow(c))
 	}
 	r.full(x, p, &out)
+	if x.tracker != nil {
+		for _, c := range []provider.Capability{provider.CapCommentEdit, provider.CapLinkRemove, provider.CapAttachmentRemove,
+			provider.CapItemRemove} {
+			if provider.Has(x.tracker, c) {
+				out.Can = append(out.Can, string(c))
+			}
+		}
+	}
+	if !it.Item.DeletedAt.IsZero() {
+		out.Deleted = &wire.ItemDeleted{By: it.Item.UpdatedBy, Agent: it.Item.Agent, At: stamp(it.Item.DeletedAt),
+			Until: stamp(it.Item.RestoreBy)}
+	}
 	return action.Clip(out, cliLimit)
+}
+
+func commentRow(c provider.Comment) wire.ItemComment {
+	return wire.ItemComment{ID: c.ID, Author: c.Author, Agent: c.Agent, At: stamp(c.CreatedAt), Edited: c.Edited, URL: c.URL, Body: c.Body}
 }
 
 func (r *Reads) markdown(ctx context.Context, c action.Call) (action.Answer, error) {
