@@ -203,6 +203,9 @@ func (r *run) update(table, id string, c columns) error {
 
 // known checks that each id is in the table.
 func (r *run) known(table string, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
 	var missing sql.NullString
 	err := r.tx.QueryRowContext(r.tx.Context(), "SELECT MIN(value) FROM json_each(?) WHERE value NOT IN (SELECT id FROM "+
 		table+")", list(ids)).Scan(&missing)
@@ -217,7 +220,7 @@ func (r *run) known(table string, ids []string) error {
 
 // owned checks that each id of the table is of the project.
 func (r *run) owned(table, project string, ids []string) error {
-	if err := r.known(table, ids); err != nil {
+	if err := r.known(table, ids); err != nil || len(ids) == 0 {
 		return err
 	}
 	var other sql.NullString

@@ -93,6 +93,7 @@ func (s *Store) Module() app.Module {
 	return app.Module{
 		Name:   "tracker",
 		Schema: []store.Step{{Name: "tables", SQL: schema}},
+		Jobs:   []app.Job{{Name: "clean", Every: 24 * time.Hour, Run: s.clean}},
 	}
 }
 

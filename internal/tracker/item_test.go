@@ -410,8 +410,10 @@ func TestItemByOldURL(t *testing.T) {
 			t.Errorf("ItemByRef(%q) = %q, %v", ref, it.ID, err)
 		}
 	}
-	if _, err := f.s.ItemByRef(f.ctx(), "ABC-2"); !errors.Is(err, tracker.ErrNotFound) {
-		t.Errorf("error = %v", err)
+	for _, ref := range []string{"ABC-2", "", "/"} {
+		if _, err := f.s.ItemByRef(f.ctx(), ref); !errors.Is(err, tracker.ErrNotFound) {
+			t.Errorf("ItemByRef(%q): error = %v", ref, err)
+		}
 	}
 	f.refused(tracker.ErrKeyTaken, tracker.CreateProject{ProjectDraft: tracker.ProjectDraft{Key: "AB", Name: "n"}})
 }

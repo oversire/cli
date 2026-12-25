@@ -112,7 +112,7 @@ func (s *Store) Items(ctx context.Context, f ItemFilter) ([]Item, error) {
 		where += " AND (COALESCE(s.grp, '') NOT IN ('completed', 'cancelled') OR i.id IN (" + newest + "))"
 	}
 	q := s.reads(ctx)
-	items, err := queryItems(ctx, q, !f.Short, where+" ORDER BY i.activity_at DESC, i.number DESC", args...)
+	items, err := s.queryItems(ctx, q, !f.Short, where+" ORDER BY i.activity_at DESC, i.number DESC", args...)
 	if err != nil || f.Short {
 		return items, err
 	}
@@ -140,13 +140,16 @@ func (s *Store) ItemByRef(ctx context.Context, ref string) (Item, error) {
 		return it, err
 	}
 	url := strings.TrimSuffix(ref, "/")
+	if url == "" { // the origins with no key or URL hold ""
+		return Item{}, err
+	}
 	return s.one(ctx, q, ref, `i.id IN (SELECT item_id FROM origins WHERE kind = 'item'
 		AND (old_id = ? OR old_key = ? OR url IN (?, ?)))`, ref, ref, url, url+"/")
 }
 
 // one gives the first item of where that is not deleted, with all its data.
 func (s *Store) one(ctx context.Context, q querier, ref, where string, args ...any) (Item, error) {
-	items, err := queryItems(ctx, q, true, "i.deleted_at = 0 AND "+where+" LIMIT 1", args...)
+	items, err := s.queryItems(ctx, q, true, "i.deleted_at = 0 AND "+where+" LIMIT 1", args...)
 	if err != nil {
 		return Item{}, err
 	}
@@ -157,7 +160,7 @@ func (s *Store) one(ctx context.Context, q querier, ref, where string, args ...a
 }
 
 // queryItems reads the rows of the items that where selects. It reads no labels, people or comments.
-func queryItems(ctx context.Context, q querier, withBody bool, where string, args ...any) ([]Item, error) {
+func (s *Store) queryItems(ctx context.Context, q querier, withBody bool, where string, args ...any) ([]Item, error) {
 	body := "''"
 	if withBody {
 		body = "i.body"
@@ -175,6 +178,9 @@ func queryItems(ctx context.Context, q querier, withBody bool, where string, arg
 		it.SnoozedUntil, it.textAt = moment(snoozed), moment(textAt)
 		it.CreatedAt, it.UpdatedAt, it.ActivityAt = moment(created), moment(updated), moment(activity)
 		it.ArchivedAt, it.DeletedAt = moment(archived), moment(deleted)
+		if it.Triage == triageSnoozed && !it.SnoozedUntil.After(s.now()) {
+			it.Triage = triagePending // a snooze ends at its time, with no job
+		}
 		out = append(out, it)
 		return err
 	}, `SELECT i.id, i.project_id, p.key, COALESCE(i.number, 0), i.title, `+body+`, i.status_id, COALESCE(s.name, ''),
@@ -277,7 +283,7 @@ func (s *Store) Search(ctx context.Context, words, project string, limit int) ([
 	}
 	q := s.reads(ctx)
 	where, args := ItemFilter{Project: project}.where()
-	items, err := queryItems(ctx, q, true, `i.row IN (SELECT rowid FROM item_text WHERE item_text MATCH ?) AND `+where+`
+	items, err := s.queryItems(ctx, q, true, `i.row IN (SELECT rowid FROM item_text WHERE item_text MATCH ?) AND `+where+`
 		ORDER BY (SELECT bm25(item_text) FROM item_text WHERE item_text MATCH ? AND rowid = i.row), i.activity_at DESC LIMIT ?`,
 		slices.Concat([]any{strings.Join(terms, " ")}, args, []any{strings.Join(terms, " "), limit})...)
 	if err != nil {
@@ -369,7 +375,7 @@ func (r *run) anyItem(ref string) (Item, error) {
 	if err != nil {
 		return Item{}, err
 	}
-	items, err := queryItems(r.tx.Context(), r.tx, true, "i.id = ?", id)
+	items, err := r.s.queryItems(r.tx.Context(), r.tx, true, "i.id = ?", id)
 	if err != nil {
 		return Item{}, err
 	}
@@ -394,14 +400,14 @@ func (r *run) activity(it Item) error {
 
 func result(it Item) Result { return Result{ID: it.ID, Key: it.Key, Revision: it.Revision} }
 
-// ItemDraft is a new item. Status, Labels and Assignees are ids. Parent can be "@name".
+// ItemDraft is a new item. Status, Epic, Labels and Assignees are ids. Parent and Epic can be "@name".
 type ItemDraft struct {
 	Title, Body      string
 	Status           string // "": the first backlog status
 	Priority         string
 	Estimate         string
 	StartDay, DueDay string
-	Parent           string
+	Parent, Epic     string
 	Labels           []string
 	Assignees        []string // nil: the default assignee of the project
 }
@@ -419,6 +425,11 @@ func (op CreateItem) apply(r *run) (Result, error) {
 	}
 	if _, err := r.event(it, ItemCreated{Title: it.Title, State: it.State}, it.Title); err != nil {
 		return Result{}, err
+	}
+	if op.Epic != "" {
+		if err := r.setEpic(it, op.Epic); err != nil {
+			return Result{}, err
+		}
 	}
 	return result(it), nil
 }
@@ -454,11 +465,13 @@ func (r *run) createItem(project, as, triage string, d ItemDraft) (Item, error) 
 	if err != nil {
 		return Item{}, err
 	}
-	if err := r.replace("item_labels", id, d.Labels); err != nil {
-		return Item{}, err
-	}
-	if err := r.replace("item_people", id, d.Assignees); err != nil {
-		return Item{}, err
+	for table, ids := range map[string][]string{"item_labels": d.Labels, "item_people": d.Assignees} {
+		if len(ids) == 0 {
+			continue
+		}
+		if err := r.replace(table, id, ids); err != nil {
+			return Item{}, err
+		}
 	}
 	it, err := r.item(id)
 	if err != nil {
