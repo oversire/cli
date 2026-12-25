@@ -5,10 +5,10 @@ import { Dialog } from '../../../ui/Dialog'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 import { toast } from '../../../ui/toast'
 
-type Props = { title: string; onSave(secret: string): Promise<unknown>; onClose(): void }
+type Props = { title: string; help?: string; onSave(secret: string): Promise<unknown>; onClose(): void }
 
 // The secret stays only in the field: it is in no state, and the field is empty after the call.
-export function SecretDialog({ title, onSave, onClose }: Props) {
+export function SecretDialog({ title, help, onSave, onClose }: Props) {
   const id = useId()
   const field = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
@@ -29,7 +29,7 @@ export function SecretDialog({ title, onSave, onClose }: Props) {
   return (
     <Dialog title={title} onClose={onClose} width={420}>
       <p class="m" id={`${id}-help`}>
-        The value goes to the secret store of the home machine. This page never shows it again.
+        {help ?? 'The value goes to the secret store of the home machine. This page never shows it again.'}
       </p>
       <form
         class="secret"

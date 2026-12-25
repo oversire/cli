@@ -1,0 +1,47 @@
+.wrap {
+  flex-wrap: wrap;
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.rows.mch .row {
+  flex-wrap: wrap;
+  padding-block: 8px;
+  row-gap: 8px;
+}
+.rows.mch .row .two {
+  flex-basis: 180px;
+}
+.rows.mch.block .row .two {
+  flex-basis: 100%;
+}
+.mch .name {
+  font-weight: 500;
+}
+/* The text of a note takes its own line on a narrow screen. */
+.note > .txt {
+  flex: 1 1 200px;
+}
+.cmd {
+  overflow-wrap: anywhere;
+}
+.paircode {
+  font: 500 30px var(--mono);
+  letter-spacing: 0.2em;
+  text-align: center;
+}
+.step {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.step legend {
+  padding: 0 6px;
+  font-weight: 600;
+}
