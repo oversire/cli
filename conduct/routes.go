@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
 )
 
@@ -31,10 +33,11 @@ type Routes struct {
 	fwd    *ci.Forward
 	self   string // the machine of this daemon
 	tokens func(ctx context.Context, f events.UsageSumFilter) (wire.TokenCounts, int, error)
-	pick   Picker                           // gives the runtime of a launched conductor
-	launch Launcher                         // starts it
-	agents func() ([]wire.AgentView, error) // the agent definitions, for a dry run with session workers
-	root   func(project string) string      // the workspace folder of a project, for a launch with no root
+	pick   Picker                                // gives the runtime of a launched conductor
+	launch Launcher                              // starts it
+	group  interface{ Info() (id, home string) } // names home, which may send a launch here
+	agents func() ([]wire.AgentView, error)      // the agent definitions, for a dry run with session workers
+	root   func(project string) string           // the workspace folder of a project, for a launch with no root
 }
 
 // Launcher starts a session on a runtime of this machine (orders.Runner).
@@ -54,9 +57,10 @@ func NewRoutes(e *Engine, fwd *ci.Forward, self string, tokens func(ctx context.
 }
 
 // WithLaunch lets an app launch the conductor session (POST /v1/runs with launch): pick gives the runtime of the
-// sessions of this machine, and launch starts the session there. Without it, a launch gets 503.
-func (rt *Routes) WithLaunch(pick Picker, launch Launcher) *Routes {
-	rt.pick, rt.launch = pick, launch
+// sessions of this machine, and launch starts the session there. Without it, a launch gets 503. group names home
+// (group.Store): home sends the launch of a run whose conductor is on this machine.
+func (rt *Routes) WithLaunch(pick Picker, launch Launcher, group interface{ Info() (id, home string) }) *Routes {
+	rt.pick, rt.launch, rt.group = pick, launch, group
 	return rt
 }
 
@@ -81,7 +85,7 @@ func (rt *Routes) Routes() []server.Route {
 	return []server.Route{
 		{Pattern: "GET /v1/runs", Access: server.Member, Handle: home(rt.list)},
 		{Pattern: "GET /v1/runs/{id}", Access: server.Member, Handle: home(rt.get)},
-		{Pattern: "POST /v1/runs", Access: server.Member, Handle: server.RefuseDaemonUnlessForwarded(noDaemon, rt.start)},
+		{Pattern: "POST /v1/runs", Access: server.Member, Handle: rt.start},
 		write("POST /v1/runs/{id}/pause", rt.e.Pause),
 		write("POST /v1/runs/{id}/resume", rt.e.Resume),
 		write("POST /v1/runs/{id}/stop", rt.e.Stop),
@@ -126,9 +130,9 @@ func (rt *Routes) fillForecast(runs []wire.ConductRun) {
 	}
 }
 
-// start answers POST /v1/runs. A launch starts the conductor on this machine: it does not go to home, because
-// daemons do not order each other. Each other start runs on home, so a member forwards it: post answers 201 with
-// the run, or 200 with the preview of a dry run.
+// start answers POST /v1/runs. A launch starts the conductor on this machine: it does not go to home. Each other
+// start runs on home, so a member forwards it: post answers 201 with the run, or 200 with the preview of a dry run.
+// A daemon changes a run only for the CLI of its machine, and home also sends a launch here.
 func (rt *Routes) start(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
 	if err != nil || len(body) > maxBody {
@@ -138,6 +142,10 @@ func (rt *Routes) start(w http.ResponseWriter, r *http.Request) {
 	var s wire.ConductStart
 	if err := wire.Decode(body, &s); err != nil {
 		server.WriteError(w, http.StatusBadRequest, "bad json: "+err.Error())
+		return
+	}
+	if c, _ := server.CallerFrom(r.Context()); c.IsDaemon() && server.ForwardedVia(r) == "" && (!s.Launch || !rt.isHome(c.Machine)) {
+		server.WriteError(w, http.StatusForbidden, noDaemon)
 		return
 	}
 	if !s.Launch {
@@ -167,6 +175,11 @@ func (rt *Routes) post(w http.ResponseWriter, r *http.Request) {
 		server.WriteJSON(w, http.StatusCreated, run)
 		return
 	}
+	server.WriteJSON(w, http.StatusOK, rt.preview(s))
+}
+
+// preview gives the plan of a start. It names the agents of this daemon for session workers.
+func (rt *Routes) preview(s wire.ConductStart) wire.ConductPreview {
 	p := rt.e.Preview(s)
 	if s.Workers == wire.ConductSession && rt.agents != nil {
 		if list, err := rt.agents(); err == nil {
@@ -175,42 +188,55 @@ func (rt *Routes) post(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	server.WriteJSON(w, http.StatusOK, p)
+	return p
 }
 
-// launchConductor starts the conductor session of a launch on this machine, with the prompt that tells it to run
-// the start itself. The daemon saves no run: the record appears when the conductor runs the start.
+func (rt *Routes) isHome(machine string) bool {
+	if rt.group == nil {
+		return false
+	}
+	_, home := rt.group.Info()
+	return machine == home
+}
+
 func (rt *Routes) launchConductor(w http.ResponseWriter, r *http.Request, s wire.ConductStart) {
-	if s.Machine != rt.self {
-		server.WriteError(w, http.StatusConflict, fmt.Sprintf("Send the launch to the daemon of %s.", s.Machine))
+	out, code, err := rt.launchHere(r.Context(), s)
+	if err != nil {
+		server.WriteError(w, code, err.Error())
 		return
 	}
+	server.WriteJSON(w, http.StatusAccepted, out)
+}
+
+// launchHere starts the conductor session of a launch on this machine, with the prompt that tells it to run the
+// start itself. The daemon saves no run: the record appears when the conductor runs the start. code is the HTTP
+// status of an error.
+func (rt *Routes) launchHere(ctx context.Context, s wire.ConductStart) (out wire.ConductLaunched, code int, err error) {
+	if s.Machine != rt.self {
+		return out, http.StatusConflict, fmt.Errorf("Send the launch to the daemon of %s.", s.Machine)
+	}
 	if rt.pick == nil || rt.launch == nil {
-		server.WriteError(w, http.StatusServiceUnavailable, "This daemon cannot start a session.")
-		return
+		return out, http.StatusServiceUnavailable, errors.New("This daemon cannot start a session.")
 	}
 	if s.Root == "" && rt.root != nil {
 		s.Root = rt.root(s.Scope.Project)
 	}
 	if s.Root == "" {
-		server.WriteError(w, http.StatusConflict, fmt.Sprintf("The project %s has no workspace root. Set it in Settings › Projects.", s.Scope.Project))
-		return
+		return out, http.StatusConflict, fmt.Errorf("The project %s has no workspace root. Set it in Settings › Projects.", s.Scope.Project)
 	}
-	ctx := r.Context()
+	s.Root = settings.Expand(s.Root)
 	rtID, err := rt.pick.Pick(ctx, "")
 	if err != nil {
-		server.WriteError(w, http.StatusServiceUnavailable, err.Error())
-		return
+		return out, http.StatusServiceUnavailable, err
 	}
 	id := RunID(s.Scope)
 	order := runtime.Order{ID: "conduct-" + id + "-" + wire.RandomHex(4), ExpiresAt: rt.e.clock().Add(launchTTL)}
 	st, err := rt.launch.Launch(ctx, rtID, order, wire.LaunchRequest{Key: "conduct:" + id, InPlace: true, Repo: s.Root,
 		Agent: s.Conductor.Harness, Model: s.Conductor.Model, Prompt: ConductorPrompt(s)})
 	if err != nil {
-		server.WriteError(w, http.StatusBadGateway, err.Error())
-		return
+		return out, http.StatusBadGateway, err
 	}
-	server.WriteJSON(w, http.StatusAccepted, wire.ConductLaunched{Scope: s.Scope, Machine: rt.self, Session: cmp.Or(st.PaneKey, st.Session.ID), Key: "conduct:" + id})
+	return wire.ConductLaunched{Scope: s.Scope, Machine: rt.self, Session: cmp.Or(st.PaneKey, st.Session.ID), Key: "conduct:" + id}, 0, nil
 }
 
 func (rt *Routes) next(w http.ResponseWriter, r *http.Request) {

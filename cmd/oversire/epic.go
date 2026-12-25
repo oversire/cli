@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/appcall"
+	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
@@ -755,23 +756,8 @@ func days(n *int) string {
 	return fmt.Sprintf("%dd", *n)
 }
 
-// conductScopeData is the answer of epic.scope: the leaf tickets of a run of an epic or of a parent item.
-// conduct start reads it.
-type conductScopeData struct {
-	Kind, Project, Epic, ShortID, Key, Item, Title string
-	Relations                                      relations
-	Leaves                                         []scopeLeaf
-	Parents                                        []struct{ Key, Title string }
-}
-
-// scopeLeaf is one leaf ticket of a run scope. Blockers are open in the scope, External is open outside it.
-type scopeLeaf struct {
-	Key, Title, State, Status, Parent string
-	Blockers, External, Unknown       []string
-}
-
 func (c *cli) printScope(data json.RawMessage) error {
-	var s conductScopeData
+	var s conduct.Scope
 	if err := json.Unmarshal(data, &s); err != nil {
 		return fmt.Errorf("The app answer is not valid: %w", err)
 	}
@@ -785,7 +771,7 @@ func (c *cli) printScope(data json.RawMessage) error {
 			return err
 		}
 	}
-	if n := s.Relations.note(); n != "" {
+	if n := relations(s.Relations).note(); n != "" {
 		fmt.Fprintln(c.out, n)
 	}
 	return nil
