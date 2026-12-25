@@ -3,12 +3,14 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"mime"
 	"net/http"
 	"net/url"
@@ -27,25 +29,25 @@ import (
 const itemUsage = `usage:
   oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--created-since DATE] [--updated-since D] [--limit N]
   oversire item search <text> [--project P] [--limit N]
-  oversire item show <KEY> [--project P] [--full]
+  oversire item show <KEY>... [--project P] [--full]
   oversire item history <KEY> [--limit N]
   oversire item create --project P --title T [--body-file F|-] [--status S] [--priority X] [--parent KEY] [--label L]... [--epic E]
                        [--start DATE] [--due DATE] [--estimate E] [--worktree DIR|here] [--share-parent-group] [--make-group]
   oversire item bind <KEY> [--worktree DIR|here] [--share-parent-group]
   oversire item edit <KEY> [--title T] [--body-file F|-] [--start DATE] [--due DATE] [--estimate E]
-  oversire item status <KEY> <status> [--force] [--sub-items]
-  oversire item start <KEY>
-  oversire item done <KEY> [--force] [--sub-items]
+  oversire item status <KEY>... <status> [--force] [--sub-items]
+  oversire item start <KEY>...
+  oversire item done <KEY>... [--force] [--sub-items]
   oversire item reopen <KEY>
   oversire item assign <KEY> --me | PERSON... | --none
   oversire item priority <KEY> <name>
   oversire item label <KEY> --add|--remove|--set NAME... | --none
   oversire item areas <KEY> AREA... | --none
   oversire item comment <KEY> --body-file F|-
-  oversire item relate <KEY> --blocks|--blocked-by|--relates-to|--duplicate-of OTHER [--remove]
+  oversire item relate <KEY> (--blocks|--blocked-by|--relates-to|--duplicate-of OTHER)... [--remove]
   oversire item parent <KEY> <PARENT|none>
   oversire item link <KEY> <URL> [--title T]
-  oversire item attach <KEY> <FILE> [--name N]
+  oversire item attach <KEY> <FILE>... [--name N]
   oversire item batch [FILE|-] [--id ID] [--dry-run]
   oversire item context <KEY>
   oversire item catch-up <KEY> [--recap]
@@ -70,12 +72,17 @@ A DATE is YYYY-MM-DD. For --start, --due and --estimate, none removes the value.
 draft writes nothing to the tracker. image takes --intake INTAKE --project P for a picture of an intake item.
 --worktree sets the fixed worktree folder of the item: a path, a template with {key} (default .wt/{key}), or here for the
 working folder. --share-parent-group puts a sub-item in the group of its parent. --make-group makes the folder on this Mac.
---body-file - reads the text from stdin. The text has at most 1 MB. A file has at most 10 MB.
+--body-file - reads the text from stdin. The text has at most 1 MB.
+A file has at most 100 MB, for a linked tracker 10 MB. --name goes with one file.
+With more keys, or more relation flags, each run sends one item.batch and prints what each call did.
 context shows all that OverSire knows about the item. favorite adds the item to Favorites; --off removes it. read clears the unread mark.
 epic puts the item in an epic (the short ID, id, key or title), or takes it out with none.
 close-sub-items sets the open sub-items to done and keeps the parent open. --only limits the list to these keys. A human runs read and close-sub-items, not an agent.
 batch reads JSON from a file or stdin: a list of calls, or {"id", "calls"}. A call is {"action", "args", "as"}, and "@name"
-in the args of a later call is what the call with that "as" made. Send the same batch with the same id to go on.
+in the args of a later call is what the call with that "as" made. "bodyFile" in the args gives the body from a file,
+and "files" of item.attach can be a list of paths. A path is next to the batch file. With no --id, the id comes from
+the calls and the session: the same command changes nothing a second time. A project in OverSire makes all calls or
+none. A linked tracker makes them one after the other.
 The daemon runs the command.
 Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or the daemon is not ready.`
 
@@ -113,8 +120,7 @@ type itemFlags struct {
 	off, dryRun                                     bool
 	id                                              string
 	only                                            stringsFlag
-	// The relate flags by relation kind.
-	relate map[string]*string
+	blocks, blockedBy, relatesTo, duplicateOf       stringsFlag
 }
 
 func (it *itemFlags) register(fs *flag.FlagSet, sub string) {
@@ -168,9 +174,8 @@ func (it *itemFlags) register(fs *flag.FlagSet, sub string) {
 		fs.BoolVar(&it.none, "none", false, "remove all assignees")
 	case "relate":
 		fs.BoolVar(&it.remove, "remove", false, "remove the relation")
-		it.relate = map[string]*string{}
-		for flagName, kind := range map[string]string{"blocks": "blocks", "blocked-by": "blockedBy", "relates-to": "relatesTo", "duplicate-of": "duplicate"} {
-			it.relate[kind] = fs.String(flagName, "", "the key of the other item")
+		for name, v := range map[string]*stringsFlag{"blocks": &it.blocks, "blocked-by": &it.blockedBy, "relates-to": &it.relatesTo, "duplicate-of": &it.duplicateOf} {
+			fs.Var(v, name, "the key of the other item; repeat for more")
 		}
 	case "link":
 		fs.StringVar(&it.title, "title", "", "the link title")
@@ -279,13 +284,19 @@ func (c *cli) itemShow(ctx context.Context, args []string) error {
 	if err != nil {
 		return f.usage(itemUsage, err)
 	}
-	if len(pos) != 1 {
+	if len(pos) == 0 {
 		return f.usage(itemUsage, nil)
 	}
-	key, err := itemKey(pos[0], *f.project)
-	if err != nil {
-		return f.usage(itemUsage, err)
+	keys := make([]string, len(pos))
+	for i, k := range pos {
+		if keys[i], err = itemKey(k, *f.project); err != nil {
+			return f.usage(itemUsage, err)
+		}
 	}
+	if len(keys) > 1 {
+		return c.showMany(ctx, f, keys, *full)
+	}
+	key := keys[0]
 	if !*f.json && !*full {
 		return c.runAction(ctx, f, "item.markdown", map[string]any{"key": key}, c.printMarkdown)
 	}
@@ -335,6 +346,23 @@ func (c *cli) itemSub(ctx context.Context, sub string, args []string) error {
 	}
 	var action string
 	var show func(json.RawMessage) error
+	var calls []batchCall
+	// each sets the key. With more keys, the batch has one call of the action for each key.
+	each := func(keys []string) error {
+		for _, k := range keys {
+			key, err := itemKey(k, project)
+			if err != nil {
+				return err
+			}
+			args := maps.Clone(a)
+			args["key"] = key
+			calls = append(calls, batchCall{Action: action, Args: args})
+		}
+		if len(calls) == 1 {
+			a, calls = calls[0].Args, nil
+		}
+		return nil
+	}
 	switch sub {
 	case "list":
 		if err := want(0, 0); err != nil {
@@ -473,38 +501,40 @@ func (c *cli) itemSub(ctx context.Context, sub string, args []string) error {
 				a["title"] = it.title
 			}
 		}
-	case "status":
-		if err := want(2, 2); err != nil {
+	case "status", "done":
+		keys, status := pos, "done"
+		if sub == "status" {
+			if err := want(2, 1<<10); err != nil {
+				return err
+			}
+			keys, status = pos[:len(pos)-1], pos[len(pos)-1]
+		} else if err := want(1, 1<<10); err != nil {
 			return err
 		}
-		if err := first(); err != nil {
-			return bad(err)
-		}
 		action = "item.setStatus"
-		a["status"], a["force"] = pos[1], it.force
+		a["status"], a["force"] = status, it.force
 		if it.subItems {
 			a["subItems"] = true
 		}
-	case "done":
+		if err := each(keys); err != nil {
+			return bad(err)
+		}
+	case "start":
+		if err := want(1, 1<<10); err != nil {
+			return err
+		}
+		action = "item.start"
+		if err := each(pos); err != nil {
+			return bad(err)
+		}
+	case "reopen":
 		if err := want(1, 1); err != nil {
 			return err
 		}
 		if err := first(); err != nil {
 			return bad(err)
 		}
-		action = "item.setStatus"
-		a["status"], a["force"] = "done", it.force
-		if it.subItems {
-			a["subItems"] = true
-		}
-	case "start", "reopen":
-		if err := want(1, 1); err != nil {
-			return err
-		}
-		if err := first(); err != nil {
-			return bad(err)
-		}
-		action = "item." + sub
+		action = "item.reopen"
 	case "assign":
 		if err := want(1, 1<<10); err != nil {
 			return err
@@ -611,21 +641,7 @@ func (c *cli) itemSub(ctx context.Context, sub string, args []string) error {
 		if err := want(0, 1); err != nil {
 			return err
 		}
-		text, err := c.readBody(cmp.Or(strings.Join(pos, ""), "-"))
-		if err != nil {
-			return err
-		}
-		var file struct {
-			ID    string          `json:"id"`
-			Calls json.RawMessage `json:"calls"`
-		}
-		if json.Unmarshal([]byte(text), &file.Calls) != nil || !strings.HasPrefix(strings.TrimSpace(text), "[") {
-			if err := json.Unmarshal([]byte(text), &file); err != nil {
-				return bad(fmt.Errorf("the file is not a list of calls: %w", err))
-			}
-		}
-		action, show = "item.batch", c.printData
-		a["id"], a["calls"], a["dryRun"] = cmp.Or(it.id, file.ID), file.Calls, it.dryRun
+		return c.itemBatch(ctx, f, cmp.Or(strings.Join(pos, ""), "-"), it.id, it.dryRun)
 	case "relate":
 		if err := want(1, 1); err != nil {
 			return err
@@ -633,26 +649,28 @@ func (c *cli) itemSub(ctx context.Context, sub string, args []string) error {
 		if err := first(); err != nil {
 			return bad(err)
 		}
-		kind, other := "", ""
-		for k, v := range it.relate {
-			if *v == "" {
-				continue
-			}
-			if kind != "" {
-				return bad(errors.New("give only one relation flag"))
-			}
-			kind, other = k, *v
-		}
-		if kind == "" {
-			return bad(errors.New("give --blocks, --blocked-by, --relates-to or --duplicate-of"))
-		}
-		if other, err = itemKey(other, project); err != nil {
-			return bad(err)
-		}
 		action = "item.relate"
-		a["kind"], a["other"] = kind, other
 		if it.remove {
 			a["remove"] = true
+		}
+		for _, r := range []struct {
+			kind   string
+			others stringsFlag
+		}{{"blocks", it.blocks}, {"blockedBy", it.blockedBy}, {"relatesTo", it.relatesTo}, {"duplicate", it.duplicateOf}} {
+			for _, other := range r.others {
+				args := maps.Clone(a)
+				if args["other"], err = itemKey(other, project); err != nil {
+					return bad(err)
+				}
+				args["kind"] = r.kind
+				calls = append(calls, batchCall{Action: action, Args: args})
+			}
+		}
+		switch len(calls) {
+		case 0:
+			return bad(errors.New("give --blocks, --blocked-by, --relates-to or --duplicate-of"))
+		case 1:
+			a, calls = calls[0].Args, nil
 		}
 	case "parent":
 		if err := want(2, 2); err != nil {
@@ -684,20 +702,32 @@ func (c *cli) itemSub(ctx context.Context, sub string, args []string) error {
 			a["title"] = it.title
 		}
 	case "attach":
-		if err := want(2, 2); err != nil {
+		if err := want(2, 1<<10); err != nil {
 			return err
 		}
 		if err := first(); err != nil {
 			return bad(err)
 		}
-		name := it.name
-		if name == "" {
-			name = filepath.Base(pos[1])
-		}
-		if a, err = readAttachment(a, pos[1], name); err != nil {
-			return &exitError{2, err}
+		if it.name != "" && len(pos) > 2 {
+			return bad(errors.New("--name goes with one file"))
 		}
 		action = "item.attach"
+		// One small file goes in the call, which each daemon takes. Else the bytes go up first.
+		if st, err := os.Stat(pos[1]); len(pos) == 2 && (err != nil || st.Size() <= maxAttachBytes) {
+			if a, err = readAttachment(a, pos[1], cmp.Or(it.name, filepath.Base(pos[1]))); err != nil {
+				return &exitError{2, err}
+			}
+			break
+		}
+		var files []map[string]any
+		for _, path := range pos[1:] {
+			file, err := c.uploadFile(ctx, path, cmp.Or(it.name, filepath.Base(path)))
+			if err != nil {
+				return err
+			}
+			files = append(files, file)
+		}
+		a["files"] = files
 	case "context":
 		if err := want(1, 1); err != nil {
 			return err
@@ -750,6 +780,11 @@ func (c *cli) itemSub(ctx context.Context, sub string, args []string) error {
 			a["keys"] = keys
 		}
 	}
+	if calls != nil {
+		// Each run is a change of its own: a new id.
+		_, err := c.sendBatch(ctx, f, "cli-"+rand.Text(), calls, false)
+		return err
+	}
 	return c.runAction(ctx, f, action, a, show)
 }
 
@@ -784,22 +819,29 @@ func readAttachment(a map[string]any, path, name string) (map[string]any, error)
 		return nil, err
 	case st.IsDir():
 		return nil, fmt.Errorf("%s is a folder", path)
-	case st.Size() > maxAttachBytes:
-		return nil, fmt.Errorf("The file has %d MB. The limit is %d MB.", (st.Size()+1<<20-1)>>20, maxAttachBytes>>20)
 	}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
+	a["name"], a["mimeType"], a["data"] = name, mediaType(name, b), base64.StdEncoding.EncodeToString(b)
+	return a, nil
+}
+
+// mediaType is the type of a file by its name, else by its first bytes.
+func mediaType(name string, head []byte) string {
 	typ := mime.TypeByExtension(filepath.Ext(name))
 	if typ == "" {
-		typ = http.DetectContentType(b)
+		typ = http.DetectContentType(head)
 	}
 	if m, _, err := mime.ParseMediaType(typ); err == nil {
 		typ = m
 	}
-	a["name"], a["mimeType"], a["data"] = name, typ, base64.StdEncoding.EncodeToString(b)
-	return a, nil
+	return typ
+}
+
+func tooLarge(size, limit int64) error {
+	return fmt.Errorf("The file has %d MB. The limit is %d MB.", (size+1<<20-1)>>20, limit>>20)
 }
 
 // itemKey gives the normal key. With a project, a bare number N gives P-N.
@@ -984,7 +1026,7 @@ const itemHelp = `  oversire item list [--project P] [--group G[,G]] [--mine] [-
                                                        list the loaded items
   oversire item list --updated-since D                 list the items that changed from D, a day or an RFC 3339 time
   oversire item search <text> [--project P] [--limit N]  search the items of the trackers
-  oversire item show <KEY> [--project P]               print an item and its comments as Markdown
+  oversire item show <KEY>... [--project P]            print the items and their comments as Markdown
   oversire item show <KEY> --full --json               print all parts of the item page
   oversire item history <KEY> [--limit N]              show the history of an item
   oversire item draft [--title T] [--body-file F|-] [--tidy] [--key KEY] [--project P]
@@ -995,20 +1037,20 @@ const itemHelp = `  oversire item list [--project P] [--group G[,G]] [--mine] [-
   oversire item bind <KEY> [--worktree DIR|here] [--share-parent-group]
                                                        bind the item to a worktree group
   oversire item edit <KEY> [--title T] [--body-file F|-]  change the title or the description
-  oversire item status <KEY> <status> [--force] [--sub-items]  set the status: id, name, todo, progress, review, blocked or done
-  oversire item start <KEY>                            set the item in progress and assign it to you
-  oversire item done <KEY> [--force] [--sub-items]     set the item to done
+  oversire item status <KEY>... <status> [--force] [--sub-items]  set the status: id, name, todo, progress, review, blocked or done
+  oversire item start <KEY>...                         set the items in progress and assign them to you
+  oversire item done <KEY>... [--force] [--sub-items]  set the items to done
   oversire item reopen <KEY>                           move a done item back to in progress
   oversire item assign <KEY> --me | PERSON... | --none  add you, set the assignees, or remove all
   oversire item priority <KEY> <name>                  set the priority
   oversire item label <KEY> --add|--remove|--set NAME... | --none  add, remove or set the labels, by name
   oversire item areas <KEY> AREA... | --none           set the code areas (at most 6)
   oversire item comment <KEY> --body-file F|-          add a Markdown comment
-  oversire item relate <KEY> --blocks|--blocked-by|--relates-to|--duplicate-of OTHER [--remove]
+  oversire item relate <KEY> (--blocks|--blocked-by|--relates-to|--duplicate-of OTHER)... [--remove]
                                                        add or remove a relation
   oversire item parent <KEY> <PARENT|none>             set or remove the parent
   oversire item link <KEY> <URL> [--title T]           add a web link
-  oversire item attach <KEY> <FILE> [--name N]         upload a file (at most 10 MB)
+  oversire item attach <KEY> <FILE>... [--name N]      upload files (100 MB, for a linked tracker 10 MB)
   oversire item batch [FILE|-] [--id ID] [--dry-run]   make many changes in one call
   oversire item context <KEY>                          show all that OverSire knows about the item
   oversire item catch-up <KEY> [--recap]               show where the item stands; --recap adds AI text

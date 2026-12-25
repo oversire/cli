@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -110,7 +113,7 @@ func TestItemShowProjectMismatch(t *testing.T) {
 func TestItemShowBadUsage(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	appDaemon(t, c)
-	for _, args := range [][]string{{"item"}, {"item", "show"}, {"item", "show", "A-1", "B-2"}, {"item", "frob"}, {"item", "show", "nokey"}} {
+	for _, args := range [][]string{{"item"}, {"item", "show"}, {"item", "frob"}, {"item", "show", "nokey"}} {
 		if err := c.dispatch(context.Background(), args); exitCode(err) != 2 {
 			t.Errorf("%v: %v", args, err)
 		}
@@ -352,10 +355,8 @@ func TestItemRelateFlags(t *testing.T) {
 	}
 	call, got, _ := runItem(t, c, app, "item", "relate", "acme-1", "--blocks", "acme-2", "--remove")
 	wantArgs(t, "item.relate", map[string]any{"key": "ACME-1", "kind": "blocks", "other": "ACME-2", "remove": true}, call, got)
-	for _, args := range [][]string{{"item", "relate", "acme-1", "--blocks", "acme-2", "--relates-to", "acme-3"}, {"item", "relate", "acme-1"}} {
-		if err := c.dispatch(context.Background(), args); exitCode(err) != 2 {
-			t.Errorf("%v: %v", args, err)
-		}
+	if err := c.dispatch(context.Background(), []string{"item", "relate", "acme-1"}); exitCode(err) != 2 {
+		t.Error(err)
 	}
 }
 
@@ -407,10 +408,10 @@ func TestItemAttachTooLarge(t *testing.T) {
 	app := appDaemon(t, c)
 	file := filepath.Join(t.TempDir(), "big.bin")
 	f, _ := os.Create(file)
-	f.Truncate(11 << 20)
+	f.Truncate(101 << 20)
 	f.Close()
 	err := c.dispatch(context.Background(), []string{"item", "attach", "acme-1", file})
-	if exitCode(err) != 2 || !strings.Contains(err.Error(), "The file has 11 MB. The limit is 10 MB.") {
+	if exitCode(err) != 2 || !strings.Contains(err.Error(), "The file has 101 MB. The limit is 100 MB.") {
 		t.Fatal(err)
 	}
 	app.mu.Lock()
@@ -473,6 +474,119 @@ func TestItemBatchReadsTheFile(t *testing.T) {
 			wantArgs(t, "item.batch", map[string]any{"id": cmp.Or(in.id, "from-the-file"), "dryRun": true,
 				"calls": []any{map[string]any{"action": "item.start", "args": map[string]any{"key": "ACME-1"}}}}, call, got)
 		})
+	}
+}
+
+// TestItemBatchCommand runs one batch file with a body file and a file to upload.
+func TestItemBatchCommand(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	write("body.md", "The text.")
+	write("note.txt", "hello")
+	const sum = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824" // of "hello"
+	file := write("calls.json", `[{"as":"a","action":"item.create","args":{"project":"ACME","title":"T","bodyFile":"body.md"}},
+		{"action":"item.attach","args":{"key":"@a","files":["note.txt"]}}]`)
+	c, out, _ := testCLI(t, "")
+	var sent string
+	app := appDaemon(t, c, server.Route{Pattern: "PUT /v1/item-files/{sha256}", Access: server.LoopbackOnly, Bytes: true,
+		Handle: func(w http.ResponseWriter, r *http.Request) {
+			b, _ := io.ReadAll(r.Body)
+			sent = r.PathValue("sha256") + " " + string(b)
+			w.WriteHeader(http.StatusCreated)
+		}})
+	run := func(status wire.AppCallStatus, data ...string) (string, []string, error) {
+		out.Reset()
+		var args []string
+		app.answer = func(call appCall) wire.AppCallResult {
+			args = append(args, string(call.Args))
+			return wire.AppCallResult{ID: call.ID, Status: status, Summary: "1 call is not done.", Data: json.RawMessage(data[len(args)-1])}
+		}
+		err := c.dispatch(context.Background(), []string{"item", "batch", file})
+		return out.String(), args, err
+	}
+
+	// The command sends again while the daemon has more, with the same id and calls.
+	text, first, err := run(wire.AppCallOK, `{"more":true,"results":[{"action":"item.create","status":"ok","key":"ACME-1"}]}`,
+		`{"results":[{"as":"a","action":"item.create","status":"ok","key":"ACME-1"},{"action":"item.attach","status":"ok"}]}`)
+	if err != nil || len(first) != 2 || first[0] != first[1] || !strings.Contains(text, "ACME-1") || !strings.Contains(text, "@a") {
+		t.Fatalf("%v %v\n%s", err, first, text)
+	}
+	var got struct {
+		ID    string
+		Calls []struct{ Args map[string]any }
+	}
+	if err := json.Unmarshal([]byte(first[0]), &got); err != nil {
+		t.Fatal(err)
+	}
+	wantFiles := []any{map[string]any{"name": "note.txt", "mimeType": "text/plain", "sha256": sum}}
+	if sent != sum+" hello" || !strings.HasPrefix(got.ID, "cli-") || got.Calls[0].Args["body"] != "The text." ||
+		got.Calls[0].Args["bodyFile"] != nil || !reflect.DeepEqual(got.Calls[1].Args["files"], wantFiles) {
+		t.Fatalf("sent %q, call %s", sent, first[0])
+	}
+
+	// The same command again has the same id.
+	text, again, err := run(wire.AppCallOK, `{"atomic":true,"replayed":true,"results":[]}`)
+	if err != nil || again[0] != first[0] || text != "This batch was made before. Nothing changed.\n" {
+		t.Fatalf("%v %q %s", err, text, again)
+	}
+
+	// A call that is not done: exit 1, and at a linked tracker the calls that are done.
+	text, _, err = run(wire.AppCallFailed, `{"results":[{"action":"item.create","status":"ok","key":"ACME-1"},
+		{"action":"item.attach","status":"failed","error":"No access."}]}`)
+	if exitCode(err) != 1 || !strings.Contains(text, "No access.") || !strings.Contains(text, "These calls are done: 1.") {
+		t.Fatalf("%v\n%s", err, text)
+	}
+}
+
+func TestItemManyKeys(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	call := func(action string, args map[string]any) map[string]any { return map[string]any{"action": action, "args": args} }
+	status := func(key, s string) map[string]any {
+		return call("item.setStatus", map[string]any{"key": key, "status": s, "force": false})
+	}
+	relate := func(kind, other string) map[string]any {
+		return call("item.relate", map[string]any{"key": "ACME-1", "kind": kind, "other": other})
+	}
+	for _, tc := range []struct {
+		args  string
+		calls []any
+	}{
+		{"start acme-1 acme-2", []any{call("item.start", map[string]any{"key": "ACME-1"}), call("item.start", map[string]any{"key": "ACME-2"})}},
+		{"done 1 2 --project acme", []any{status("ACME-1", "done"), status("ACME-2", "done")}},
+		{"status acme-1 acme-2 review", []any{status("ACME-1", "review"), status("ACME-2", "review")}},
+		{"relate acme-1 --blocks acme-2 --blocked-by acme-3 --blocks acme-4",
+			[]any{relate("blocks", "ACME-2"), relate("blocks", "ACME-4"), relate("blockedBy", "ACME-3")}},
+	} {
+		t.Run(tc.args, func(t *testing.T) {
+			sent, got, err := runItem(t, c, app, append([]string{"item"}, strings.Fields(tc.args)...)...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if id, _ := got["id"].(string); !strings.HasPrefix(id, "cli-") {
+				t.Fatal(got)
+			}
+			delete(got, "id")
+			wantArgs(t, "item.batch", map[string]any{"calls": tc.calls, "dryRun": false}, sent, got)
+		})
+	}
+
+	// An old home does not know keys, and has no route for file bytes.
+	answerWith(app, wire.AppCallNotAllowed, "Give the key of an item, for example OVERSIRE-12.", "")
+	big := filepath.Join(t.TempDir(), "note.txt")
+	if err := os.WriteFile(big, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"item", "show", "acme-1", "acme-2"}, {"item", "attach", "acme-1", big, big}} {
+		if err := c.dispatch(context.Background(), args); err == nil || !strings.Contains(err.Error(), "Update oversire on the home.") {
+			t.Errorf("%v: %v", args, err)
+		}
 	}
 }
 
