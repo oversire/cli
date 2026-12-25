@@ -39,13 +39,16 @@ const artifactHelp = `  oversire artifact new [--name N] [--title T] [--kind pag
   oversire artifact put [<id|name>] <dir> [--name N] [--title T] [--ticket KEY]... [--project P] [--to T] [--json]
                                                        store the folder as a new version of an artifact and publish it; with no folder, save the draft
   oversire artifact snapshot <id|name> [--json]        save the newest state of the draft as a version with the label snapshot
-  oversire artifact ls [<id|name>] [--ticket KEY] [--project P] [--state S] [--limit N] [--json]
-                                                       list the newest artifacts; a filter or an id or name narrows the rows
+  oversire artifact ls [<id|name>] [--ticket KEY] [--project P] [--state S] [--limit N] [--all] [--machine M] [--json]
+                                                       list the newest artifacts; a filter or an id or name narrows the rows;
+                                                       on the home, --all adds the artifacts of the other machines
   oversire artifact open <id|name> [--local|--live]   open the published copy, or the This Mac link (--live is an alias of --local)
-  oversire artifact publish <id|name> [--json]        publish the latest version again to its target
-  oversire artifact move --project P --to T [--json]
+  oversire artifact publish <id|name> [--machine M] [--json]
+                                                       publish the latest version again to its target
+  oversire artifact move --project P --to T [--machine M] [--json]
                                                        move each artifact of a project to another target
-  oversire artifact move <id|name> --to T [--json]    move one artifact to another target
+  oversire artifact move <id|name> --to T [--machine M] [--json]
+                                                       move one artifact to another target
   oversire artifact link <id|name> --claude S --version V [--account A] [--bundle] [--json]
                                                        report the publish that the agent made on claude.ai
   oversire artifact pending [--json]                  list the artifacts that wait for this Claude session
@@ -53,15 +56,17 @@ const artifactHelp = `  oversire artifact new [--name N] [--title T] [--kind pag
                                                        import a Claude page into an artifact
   oversire artifact export <id|name> [--format pdf|png|html|md|docx] [--version N|--draft] [--board PATH] [--paper letter|a4] [-o FILE] [--json]
                                                        save the artifact as a file; the default format is the first of its kind (pdf)
-  oversire artifact shared <id|name> [--json]         mark the Claude page as shared (a person confirms the share in claude.ai)
-  oversire artifact share new <id|name> [--version N] [--label L] [--reuse] [--json]
+  oversire artifact shared <id|name> [--machine M] [--json]
+                                                       mark the Claude page as shared (a person confirms the share in claude.ai)
+  oversire artifact share new <id|name> [--version N] [--label L] [--reuse] [--machine M] [--json]
                                                        make a tailnet share link of the artifact (read-only); print the link
-  oversire artifact share ls <id|name> [--json]       list the share links of the artifact, with the revoked ones
-  oversire artifact share revoke <id|name> <share> [--json]
+  oversire artifact share ls <id|name> [--machine M] [--json]
+                                                       list the share links of the artifact, with the revoked ones
+  oversire artifact share revoke <id|name> <share> [--machine M] [--json]
                                                        revoke a share link; the link stops at the next load
   oversire artifact tickets <id|name> [--add KEY]... [--remove KEY]... [--json]
                                                        link an artifact to tickets, or remove the links
-  oversire artifact session <id|name> [--here | --set S | --clear] [--json]
+  oversire artifact session <id|name> [--here | --set S | --clear] [--machine M] [--json]
                                                        show the link of the artifact to an agent session, or change it
   oversire artifact comment ls <id|name> [--state pending|open|addressed|resolved] [--version N] [--in vN] [--json]
                                                        list the comment threads of an artifact with their replies, and where each anchor is in a newer version
@@ -84,21 +89,21 @@ const artifactUsage = `usage:
   oversire artifact system install <system> <id|name> [--json]
   oversire artifact put [<id|name>] <dir> [--to mac|claude|claude:<name>] [--name N] [--title T] [--ticket KEY]... [--project P] [--json]
   oversire artifact snapshot <id|name> [--json]
-  oversire artifact ls [<id|name>] [--ticket KEY] [--project P] [--state S] [--limit N] [--json]
+  oversire artifact ls [<id|name>] [--ticket KEY] [--project P] [--state S] [--limit N] [--all] [--machine M] [--json]
   oversire artifact open <id|name> [--local|--live]
-  oversire artifact publish <id|name> [--json]
-  oversire artifact move --project P --to T [--json]
-  oversire artifact move <id|name> --to T [--json]
+  oversire artifact publish <id|name> [--machine M] [--json]
+  oversire artifact move --project P --to T [--machine M] [--json]
+  oversire artifact move <id|name> --to T [--machine M] [--json]
   oversire artifact link <id|name> --claude <slug|url> --version <v> [--account <org>] [--bundle] [--json]
   oversire artifact pending [--json]
   oversire artifact pull <link> [--ticket KEY]... [--name N] [--dir D] [--json]
   oversire artifact export <id|name> [--format pdf|png|html|md|docx] [--version N|--draft] [--board PATH] [--paper letter|a4] [-o FILE] [--json]
-  oversire artifact shared <id|name> [--json]
-  oversire artifact share new <id|name> [--version N] [--label L] [--reuse] [--json]
-  oversire artifact share ls <id|name> [--json]
-  oversire artifact share revoke <id|name> <share> [--json]
+  oversire artifact shared <id|name> [--machine M] [--json]
+  oversire artifact share new <id|name> [--version N] [--label L] [--reuse] [--machine M] [--json]
+  oversire artifact share ls <id|name> [--machine M] [--json]
+  oversire artifact share revoke <id|name> <share> [--machine M] [--json]
   oversire artifact tickets <id|name> [--add KEY]... [--remove KEY]... [--json]
-  oversire artifact session <id|name> [--here | --set S | --clear] [--json]
+  oversire artifact session <id|name> [--here | --set S | --clear] [--machine M] [--json]
   oversire artifact comment ls <id|name> [--state pending|open|addressed|resolved] [--version N] [--in vN] [--json]
   oversire artifact comment add <id|name> --oid O "<text>" [--version N] [--json]
   oversire artifact comment reply <c> "<text>" [--addressed vN] [--json]
@@ -139,6 +144,9 @@ snapshot saves the newest state of the draft of <id|name> as a version with the 
 the copies stay on their versions. With no change, it prints No change: <name> stays at v<n>. A draft with no
 content yet is refused (exit 2).
 ls lists the artifacts, newest first. --ticket, --project and --state filter the rows; --limit caps the list (1-500).
+--all adds the artifacts of the other machines of the group and a MACHINE column; only the home daemon does it, and a
+machine that does not answer gets a line on stderr. --machine M takes an artifact of the machine M: ls <id>, publish,
+move, shared, session and share go to its daemon. A write with --machine is for a person: an agent gets 403.
 An id or a name lists the versions and the copies of that artifact. LABEL says how a version came: snapshot.
 The old form stays: ls <KEY> [<name>] means ls --ticket KEY, or ls <name>.
 open opens the published copy in the browser; --local opens the stable This Mac link, which shows the newest state;
@@ -418,7 +426,7 @@ func (c *cli) artifactSystemLs(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	page, err := d.Artifacts(ctx, nil, "", "", "design-system", 0)
+	page, err := d.Artifacts(ctx, nil, "", "", "design-system", 0, false)
 	if err != nil {
 		return artifactErr(err)
 	}
@@ -426,7 +434,7 @@ func (c *cli) artifactSystemLs(ctx context.Context, args []string) error {
 		return c.ciJSON(page)
 	}
 	fmt.Fprintf(c.out, "%d design system%s\n", len(page.Artifacts), plural(len(page.Artifacts)))
-	c.printArtifactRows(page.Artifacts)
+	c.printArtifactRows(page.Artifacts, false)
 	return nil
 }
 
@@ -481,6 +489,28 @@ func (c *cli) printArtifactSettings(s wire.ArtifactSettings) {
 
 // artifactRefID resolves an id or a name to the id of the artifact. The contract fields hold an id, and a name can
 // match the pattern of an id, so the route of the detail (which takes a name) does the resolution.
+func machineFlag(f *appFlags) *string {
+	return f.fs.String("machine", "", "the machine of the artifact, on the home")
+}
+
+// memberClient gives the daemon client of an artifact command with --machine. Such a call names the
+// agent of the caller, because the home refuses a forwarded write of an agent.
+func (c *cli) memberClient(f *appFlags, machine string) (daemonClient, error) {
+	d, err := c.daemonClient()
+	if d.machine = machine; machine != "" {
+		d.agent = f.agent()
+	}
+	return d, err
+}
+
+// on adds ?machine= to the path of an artifact call for an artifact of another machine.
+func (d daemonClient) on(path string) string {
+	if d.machine == "" {
+		return path
+	}
+	return path + "?machine=" + url.QueryEscape(d.machine)
+}
+
 func (c *cli) artifactRefID(ctx context.Context, d daemonClient, ref string) (string, error) {
 	det, err := d.ArtifactDetail(ctx, ref)
 	if err != nil {
@@ -670,6 +700,8 @@ func (c *cli) artifactLs(ctx context.Context, args []string) error {
 	f.fs.Var(tickets, "ticket", "a ticket to filter; use the flag once for each ticket")
 	state := f.fs.String("state", "", "the state of the copy: published, waiting, refused or failed")
 	limit := f.fs.Int("limit", 0, "the number of rows, 1 to 500")
+	all := f.fs.Bool("all", false, "add the artifacts of the other machines, on the home")
+	machine := machineFlag(f)
 	pos, err := f.parse(args)
 	if err != nil || len(pos) > 2 {
 		return f.usage(artifactUsage, err)
@@ -692,7 +724,10 @@ func (c *cli) artifactLs(ctx context.Context, args []string) error {
 		// No filter: the daemon gives the 20 newest.
 		*limit = 20
 	}
-	d, err := c.daemonClient()
+	if (ref == "" && *machine != "") || (ref != "" && *all) {
+		return f.usage(artifactUsage, errors.New("--all lists the artifacts; --machine reads one artifact"))
+	}
+	d, err := c.memberClient(f, *machine)
 	if err != nil {
 		return err
 	}
@@ -704,31 +739,40 @@ func (c *cli) artifactLs(ctx context.Context, args []string) error {
 		if *f.json {
 			return c.ciJSON(det)
 		}
-		c.printArtifactRows([]wire.ArtifactRow{det.Artifact})
+		c.printArtifactRows([]wire.ArtifactRow{det.Artifact}, false)
 		if d := det.Artifact.Draft; d != nil {
 			fmt.Fprintf(c.out, "DRAFT\t%s\t%d files\t%d bytes\t%s\n", det.Artifact.Name, d.Files, d.Bytes, d.At.Local().Format("2006-01-02 15:04"))
 		}
 		c.printArtifactVersions(det)
 		return nil
 	}
-	page, err := d.Artifacts(ctx, tickets.keys, *f.project, *state, "", *limit)
+	page, err := d.Artifacts(ctx, tickets.keys, *f.project, *state, "", *limit, *all)
 	if err != nil {
 		return artifactErr(err)
 	}
 	if *f.json {
 		return c.ciJSON(page)
 	}
+	for _, m := range page.Machines {
+		if m.Error != "" {
+			fmt.Fprintf(c.stderr(), "%s: %s\n", m.Machine, m.Error)
+		}
+	}
 	fmt.Fprintf(c.out, "%d artifacts\n", len(page.Artifacts))
-	c.printArtifactRows(page.Artifacts)
+	c.printArtifactRows(page.Artifacts, *all)
 	return nil
 }
 
-func (c *cli) printArtifactRows(rows []wire.ArtifactRow) {
+func (c *cli) printArtifactRows(rows []wire.ArtifactRow, machines bool) {
 	if len(rows) == 0 {
 		return
 	}
 	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tNAME\tTICKETS\tTARGET\tSTATE\tVERSION\tUPDATED")
+	head := "ID\tNAME\tTICKETS\tTARGET\tSTATE\tVERSION\tUPDATED"
+	if machines {
+		head += "\tMACHINE"
+	}
+	fmt.Fprintln(tw, head)
 	for _, r := range rows {
 		state, version := "-", "-"
 		if r.Copy != nil {
@@ -739,6 +783,9 @@ func (c *cli) printArtifactRows(rows []wire.ArtifactRow) {
 			version = strconv.Itoa(r.Copy.Version)
 		}
 		updated := r.UpdatedAt.Local().Format("2006-01-02 15:04")
+		if machines {
+			updated += "\t" + r.Machine
+		}
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, r.Name, strings.Join(r.Tickets, ","), artifact.TargetTitle(r.Target), state, version, updated)
 	}
 	tw.Flush()
@@ -797,11 +844,12 @@ func (c *cli) artifactOpen(ctx context.Context, args []string) error {
 // artifactPublish runs `oversire artifact publish <id|name>`.
 func (c *cli) artifactPublish(ctx context.Context, args []string) error {
 	f := c.newAppFlags("artifact publish")
+	machine := machineFlag(f)
 	pos, err := f.parse(args)
 	if err != nil || len(pos) != 1 {
 		return f.usage(artifactUsage, err)
 	}
-	d, err := c.daemonClient()
+	d, err := c.memberClient(f, *machine)
 	if err != nil {
 		return err
 	}
@@ -816,6 +864,7 @@ func (c *cli) artifactPublish(ctx context.Context, args []string) error {
 func (c *cli) artifactMove(ctx context.Context, args []string) error {
 	f := c.newAppFlags("artifact move")
 	to := f.fs.String("to", "", "the new target: mac, claude:<name>")
+	machine := machineFlag(f)
 	pos, err := f.parse(args)
 	if err != nil || *to == "" || (len(pos) == 0) == (*f.project == "") || len(pos) > 1 {
 		return f.usage(artifactUsage, err)
@@ -827,7 +876,7 @@ func (c *cli) artifactMove(ctx context.Context, args []string) error {
 	if len(pos) == 1 {
 		in.ID = pos[0]
 	}
-	d, err := c.daemonClient()
+	d, err := c.memberClient(f, *machine)
 	if err != nil {
 		return err
 	}
@@ -1077,11 +1126,12 @@ func (c *cli) artifactPull(ctx context.Context, args []string) error {
 // answers 403 to an agent.
 func (c *cli) artifactShared(ctx context.Context, args []string) error {
 	f := c.newAppFlags("artifact shared")
+	machine := machineFlag(f)
 	pos, err := f.parse(args)
 	if err != nil || len(pos) != 1 {
 		return f.usage(artifactUsage, err)
 	}
-	d, err := c.daemonClient()
+	d, err := c.memberClient(f, *machine)
 	if err != nil {
 		return err
 	}
@@ -1117,18 +1167,19 @@ func (c *cli) artifactShare(ctx context.Context, args []string) error {
 	return &exitError{2, fmt.Errorf("unknown artifact share command %q\n%s", args[0], artifactUsage)}
 }
 
-// artifactShareNew runs `oversire artifact share new <id|name> [--version N] [--label L] [--reuse] [--json]`.
+// artifactShareNew runs `oversire artifact share new <id|name> [--version N] [--label L] [--reuse] [--machine M] [--json]`.
 // It prints the link of the share.
 func (c *cli) artifactShareNew(ctx context.Context, args []string) error {
 	f := c.newAppFlags("artifact share new")
 	version := f.fs.Int("version", 0, "the saved version to share; the default is the latest")
 	label := f.fs.String("label", "", "a name for the share")
 	reuse := f.fs.Bool("reuse", false, "give the active share of the same scope and version in place of a new one")
+	machine := machineFlag(f)
 	pos, err := f.parse(args)
 	if err != nil || len(pos) != 1 || *version < 0 {
 		return f.usage(artifactUsage, err)
 	}
-	d, err := c.daemonClient()
+	d, err := c.memberClient(f, *machine)
 	if err != nil {
 		return err
 	}
@@ -1143,15 +1194,16 @@ func (c *cli) artifactShareNew(ctx context.Context, args []string) error {
 	return err
 }
 
-// artifactShareLs runs `oversire artifact share ls <id|name> [--json]`: the shares of the
+// artifactShareLs runs `oversire artifact share ls <id|name> [--machine M] [--json]`: the shares of the
 // artifact with the revoked ones, in a table.
 func (c *cli) artifactShareLs(ctx context.Context, args []string) error {
 	f := c.newAppFlags("artifact share ls")
+	machine := machineFlag(f)
 	pos, err := f.parse(args)
 	if err != nil || len(pos) != 1 {
 		return f.usage(artifactUsage, err)
 	}
-	d, err := c.daemonClient()
+	d, err := c.memberClient(f, *machine)
 	if err != nil {
 		return err
 	}
@@ -1178,15 +1230,16 @@ func (c *cli) artifactShareLs(ctx context.Context, args []string) error {
 	return tw.Flush()
 }
 
-// artifactShareRevoke runs `oversire artifact share revoke <id|name> <share> [--json]`: the
+// artifactShareRevoke runs `oversire artifact share revoke <id|name> <share> [--machine M] [--json]`: the
 // share ends, and its link stops at the next load.
 func (c *cli) artifactShareRevoke(ctx context.Context, args []string) error {
 	f := c.newAppFlags("artifact share revoke")
+	machine := machineFlag(f)
 	pos, err := f.parse(args)
 	if err != nil || len(pos) != 2 {
 		return f.usage(artifactUsage, err)
 	}
-	d, err := c.daemonClient()
+	d, err := c.memberClient(f, *machine)
 	if err != nil {
 		return err
 	}
@@ -1435,7 +1488,7 @@ func (c *cli) artifactCommentResolve(ctx context.Context, args []string) error {
 	return err
 }
 
-// artifactSession runs `oversire artifact session <id|name> [--here | --set S | --clear] [--json]`.
+// artifactSession runs `oversire artifact session <id|name> [--here | --set S | --clear] [--machine M] [--json]`.
 // With no flag it shows the link of the artifact. --here links the agent session that runs the
 // command, --set the session of an id, and --clear removes the link.
 func (c *cli) artifactSession(ctx context.Context, args []string) error {
@@ -1443,6 +1496,7 @@ func (c *cli) artifactSession(ctx context.Context, args []string) error {
 	here := f.fs.Bool("here", false, "link the agent session that runs this command")
 	set := f.fs.String("set", "", "the id of the session to link: an id of the session book, or a harness session id")
 	clear := f.fs.Bool("clear", false, "remove the link")
+	machine := machineFlag(f)
 	pos, err := f.parse(args)
 	targets := 0
 	for _, on := range []bool{*here, *set != "", *clear} {
@@ -1459,7 +1513,7 @@ func (c *cli) artifactSession(ctx context.Context, args []string) error {
 			return &exitError{2, errors.New("Run --here in an agent session, or use --set.")}
 		}
 	}
-	d, err := c.daemonClient()
+	d, err := c.memberClient(f, *machine)
 	if err != nil {
 		return err
 	}
@@ -1550,8 +1604,11 @@ func (d daemonClient) ArtifactPut(ctx context.Context, in wire.ArtifactPut) (wir
 
 // Artifacts gets GET /v1/artifacts. A ticket, a project, a state and a kind filter the rows; empty takes
 // all. limit 0 takes the default of the daemon.
-func (d daemonClient) Artifacts(ctx context.Context, tickets []string, project, state, kind string, limit int) (wire.ArtifactsPage, error) {
+func (d daemonClient) Artifacts(ctx context.Context, tickets []string, project, state, kind string, limit int, all bool) (wire.ArtifactsPage, error) {
 	q := url.Values{}
+	if all {
+		q.Set("all", "1")
+	}
 	for _, k := range tickets {
 		q.Add("ticket", k)
 	}
@@ -1579,7 +1636,7 @@ func (d daemonClient) Artifacts(ctx context.Context, tickets []string, project, 
 // ArtifactDetail gets GET /v1/artifacts/{id}. ref is an id or a unique name.
 func (d daemonClient) ArtifactDetail(ctx context.Context, ref string) (wire.ArtifactDetail, error) {
 	var det wire.ArtifactDetail
-	err := d.call(ctx, http.MethodGet, "/v1/artifacts/"+url.PathEscape(ref), nil, &det)
+	err := d.call(ctx, http.MethodGet, d.on("/v1/artifacts/"+url.PathEscape(ref)), nil, &det)
 	return det, err
 }
 
@@ -1587,7 +1644,7 @@ func (d daemonClient) ArtifactDetail(ctx context.Context, ref string) (wire.Arti
 func (d daemonClient) ArtifactPublish(ctx context.Context, ref, agent string) (wire.ArtifactAnswer, error) {
 	var ans wire.ArtifactAnswer
 	d.agent = agent
-	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(ref)+"/publish", nil, &ans)
+	err := d.call(ctx, http.MethodPost, d.on("/v1/artifacts/"+url.PathEscape(ref)+"/publish"), nil, &ans)
 	return ans, err
 }
 
@@ -1602,7 +1659,7 @@ func (d daemonClient) ArtifactSnapshot(ctx context.Context, ref, agent string) (
 // ArtifactMove posts POST /v1/artifacts/move.
 func (d daemonClient) ArtifactMove(ctx context.Context, in wire.ArtifactMove) (wire.ArtifactMoveResult, error) {
 	var res wire.ArtifactMoveResult
-	err := d.call(ctx, http.MethodPost, "/v1/artifacts/move", in, &res)
+	err := d.call(ctx, http.MethodPost, d.on("/v1/artifacts/move"), in, &res)
 	return res, err
 }
 
@@ -1673,7 +1730,7 @@ func exportFileName(h string) string {
 func (d daemonClient) ArtifactShared(ctx context.Context, ref, agent string) (wire.ArtifactRow, error) {
 	var row wire.ArtifactRow
 	d.agent = agent
-	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(ref)+"/shared", nil, &row)
+	err := d.call(ctx, http.MethodPost, d.on("/v1/artifacts/"+url.PathEscape(ref)+"/shared"), nil, &row)
 	return row, err
 }
 
@@ -1688,7 +1745,7 @@ func (d daemonClient) ArtifactTickets(ctx context.Context, ref string, in wire.A
 // and the sessions that a person can pick.
 func (d daemonClient) ArtifactSession(ctx context.Context, ref string) (wire.ArtifactSessionPage, error) {
 	var page wire.ArtifactSessionPage
-	err := d.call(ctx, http.MethodGet, "/v1/artifacts/"+url.PathEscape(ref)+"/session", nil, &page)
+	err := d.call(ctx, http.MethodGet, d.on("/v1/artifacts/"+url.PathEscape(ref)+"/session"), nil, &page)
 	return page, err
 }
 
@@ -1696,7 +1753,7 @@ func (d daemonClient) ArtifactSession(ctx context.Context, ref string) (wire.Art
 // or clears the link.
 func (d daemonClient) SetArtifactSession(ctx context.Context, ref string, in wire.ArtifactSessionSet) (wire.ArtifactSessionPage, error) {
 	var page wire.ArtifactSessionPage
-	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(ref)+"/session", in, &page)
+	err := d.call(ctx, http.MethodPost, d.on("/v1/artifacts/"+url.PathEscape(ref)+"/session"), in, &page)
 	return page, err
 }
 
@@ -1754,21 +1811,21 @@ func (d daemonClient) ArtifactInstall(ctx context.Context, id string, in wire.Ar
 // that reuse gives.
 func (d daemonClient) ArtifactShareNew(ctx context.Context, ref string, in wire.ArtifactShareNew) (wire.ArtifactShare, error) {
 	var out wire.ArtifactShare
-	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(ref)+"/shares", in, &out)
+	err := d.call(ctx, http.MethodPost, d.on("/v1/artifacts/"+url.PathEscape(ref)+"/shares"), in, &out)
 	return out, err
 }
 
 // ArtifactShares gets GET /v1/artifacts/{id}/shares.
 func (d daemonClient) ArtifactShares(ctx context.Context, ref string) (wire.ArtifactSharesPage, error) {
 	var out wire.ArtifactSharesPage
-	err := d.call(ctx, http.MethodGet, "/v1/artifacts/"+url.PathEscape(ref)+"/shares", nil, &out)
+	err := d.call(ctx, http.MethodGet, d.on("/v1/artifacts/"+url.PathEscape(ref)+"/shares"), nil, &out)
 	return out, err
 }
 
 // ArtifactShareRevoke posts POST /v1/artifacts/{id}/shares/{share}/revoke.
 func (d daemonClient) ArtifactShareRevoke(ctx context.Context, ref, id string) (wire.ArtifactShare, error) {
 	var out wire.ArtifactShare
-	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(ref)+"/shares/"+url.PathEscape(id)+"/revoke", nil, &out)
+	err := d.call(ctx, http.MethodPost, d.on("/v1/artifacts/"+url.PathEscape(ref)+"/shares/"+url.PathEscape(id)+"/revoke"), nil, &out)
 	return out, err
 }
 

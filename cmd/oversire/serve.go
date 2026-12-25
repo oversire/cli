@@ -860,6 +860,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	// The renderer of an export loads the page from the loopback port of this daemon.
 	artifactSvc, err = artifact.NewService(artifact.Deps{Root: artifactsDir, Store: artStore, Host: artHost, Machine: cfg.Machine(),
 		Home:     func() string { _, home := store.Info(); return home },
+		Group:    store,
 		Loopback: "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())),
 		Web:      web.Get, Link: ticketLink(acts), Events: capt, Accounts: accounts, Notify: func(m any) { srv.Notify(false, m) }, Clock: time.Now, Shares: shares,
 		Sessions: book, Sender: asker, Comments: artComments})

@@ -29,6 +29,7 @@ type daemonClient struct {
 	http    *http.Client
 	maxBody int64  // the largest answer; 0 is 1 MiB
 	agent   string // the agent session that runs the command; each call sends it as X-OverSire-Agent
+	machine string // the member that has the artifact of an artifact call; see on
 	// Client mode only: the credential, the paired daemon, the host of the pair and the other bases of the daemon.
 	token  string
 	target string

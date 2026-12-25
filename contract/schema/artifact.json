@@ -149,12 +149,23 @@
       "additionalProperties": false
     },
     "ArtifactsPage": {
-      "description": "The answer of GET /v1/artifacts. The rows are in the order of updatedAt, newest first, then id.",
+      "description": "The answer of GET /v1/artifacts. The rows are in the order of updatedAt, newest first, then id. With all=1, the home adds the rows of each member and names each machine in machines.",
       "type": "object",
       "properties": {
-        "artifacts": { "type": "array", "items": { "$ref": "#/$defs/ArtifactRow" } }
+        "artifacts": { "type": "array", "items": { "$ref": "#/$defs/ArtifactRow" } },
+        "machines": { "type": "array", "items": { "$ref": "#/$defs/ArtifactsMachine" } }
       },
       "required": ["artifacts"],
+      "additionalProperties": false
+    },
+    "ArtifactsMachine": {
+      "description": "One machine of an all=1 list. error says why the machine gave no rows.",
+      "type": "object",
+      "properties": {
+        "machine": { "type": "string", "minLength": 1 },
+        "error": { "type": "string", "minLength": 1 }
+      },
+      "required": ["machine"],
       "additionalProperties": false
     },
     "ArtifactVersion": {

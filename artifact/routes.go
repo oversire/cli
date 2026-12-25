@@ -16,14 +16,15 @@ import (
 // Routes gives the /v1 routes of the artifacts. The put and pull routes read a folder of the
 // machine of the daemon and the pending route reads the offers of this Mac, so they are
 // HostOnly; the other routes are Member, and link takes a paired CLI too (LoopbackOnly). The
-// export route answers the file of an export of a version or of the draft.
+// export route answers the file of an export of a version or of the draft. A route with onMember
+// takes ?machine=<member> for an artifact of that member.
 func (s *Service) Routes() []server.Route {
 	return []server.Route{
 		{Pattern: "POST /v1/artifacts", Access: server.HostOnly, Handle: s.newRoute},
 		{Pattern: "POST /v1/artifacts/put", Access: server.HostOnly, Handle: s.putRoute},
 		{Pattern: "GET /v1/artifacts", Access: server.Member, Handle: s.listRoute},
-		{Pattern: "GET /v1/artifacts/{id}", Access: server.Member, Handle: s.detailRoute},
-		{Pattern: "POST /v1/artifacts/{id}/publish", Access: server.Member, Handle: s.publishRoute},
+		{Pattern: "GET /v1/artifacts/{id}", Access: server.Member, Handle: s.onMember(s.detailRoute)},
+		{Pattern: "POST /v1/artifacts/{id}/publish", Access: server.Member, Handle: s.onMember(s.publishRoute)},
 		{Pattern: "POST /v1/artifacts/{id}/snapshot", Access: server.Member, Handle: s.snapshotRoute},
 		{Pattern: "GET /v1/artifacts/{id}/comments", Access: server.Member, Handle: s.commentsRoute},
 		{Pattern: "POST /v1/artifacts/{id}/comments", Access: server.Member, Handle: s.commentNewRoute},
@@ -32,17 +33,17 @@ func (s *Service) Routes() []server.Route {
 			Handle: server.HumanOnly("only a person resolves a comment", s.commentResolveRoute)},
 		{Pattern: "GET /v1/artifact-comments/{comment}/crop", Access: server.Member, Handle: s.cropRoute},
 		{Pattern: "POST /v1/artifacts/{id}/export", Access: server.Member, Handle: s.exportRoute},
-		{Pattern: "POST /v1/artifacts/{id}/shares", Access: server.Member, Handle: s.shareNewRoute},
-		{Pattern: "GET /v1/artifacts/{id}/shares", Access: server.Member, Handle: s.sharesRoute},
-		{Pattern: "POST /v1/artifacts/{id}/shares/{share}/revoke", Access: server.Member, Handle: s.shareRevokeRoute},
-		{Pattern: "POST /v1/artifacts/move", Access: server.Member, Handle: s.moveRoute},
+		{Pattern: "POST /v1/artifacts/{id}/shares", Access: server.Member, Handle: s.onMember(s.shareNewRoute)},
+		{Pattern: "GET /v1/artifacts/{id}/shares", Access: server.Member, Handle: s.onMember(s.sharesRoute)},
+		{Pattern: "POST /v1/artifacts/{id}/shares/{share}/revoke", Access: server.Member, Handle: s.onMember(s.shareRevokeRoute)},
+		{Pattern: "POST /v1/artifacts/move", Access: server.Member, Handle: s.onMember(s.moveRoute)},
 		{Pattern: "POST /v1/artifacts/{id}/link", Access: server.LoopbackOnly, Handle: s.linkRoute},
 		{Pattern: "GET /v1/artifacts/pending", Access: server.HostOnly, Handle: s.pendingRoute},
 		{Pattern: "POST /v1/artifacts/pull", Access: server.HostOnly, Handle: s.pullRoute},
-		{Pattern: "POST /v1/artifacts/{id}/shared", Access: server.Member, Handle: s.sharedRoute},
+		{Pattern: "POST /v1/artifacts/{id}/shared", Access: server.Member, Handle: s.onMember(s.sharedRoute)},
 		{Pattern: "POST /v1/artifacts/{id}/tickets", Access: server.Member, Handle: s.ticketsRoute},
-		{Pattern: "GET /v1/artifacts/{id}/session", Access: server.Member, Handle: s.sessionRoute},
-		{Pattern: "POST /v1/artifacts/{id}/session", Access: server.Member, Handle: s.setSessionRoute},
+		{Pattern: "GET /v1/artifacts/{id}/session", Access: server.Member, Handle: s.onMember(s.sessionRoute)},
+		{Pattern: "POST /v1/artifacts/{id}/session", Access: server.Member, Handle: s.onMember(s.setSessionRoute)},
 		{Pattern: "POST /v1/artifacts/{id}/systems", Access: server.HostOnly, Handle: s.installRoute},
 		{Pattern: "GET /v1/artifact-settings", Access: server.Member, Handle: s.settingsGet},
 		{Pattern: "PUT /v1/artifact-settings", Access: server.Member, Handle: s.settingsPut},
@@ -103,13 +104,18 @@ func (s *Service) listRoute(w http.ResponseWriter, r *http.Request) {
 		server.Fail(w, server.Refuse(server.Invalid, "The kind %q is not one of %s.", kind, strings.Join(wire.ArtifactKinds, ", ")))
 		return
 	}
-	server.WriteJSON(w, http.StatusOK, s.List(Filter{
+	page := s.List(Filter{
 		Ticket:  ticket,
 		Project: q.Get("project"),
 		State:   wire.ArtifactCopyState(q.Get("state")),
 		Kind:    kind,
 		Limit:   limit,
-	}))
+	})
+	// Only the home lists the members. A member ignores all.
+	if home := s.home(); q.Get("all") == "1" && s.group != nil && (home == "" || home == s.machine) {
+		page = s.listAll(r.Context(), page, q, limit)
+	}
+	server.WriteJSON(w, http.StatusOK, page)
 }
 
 func (s *Service) installRoute(w http.ResponseWriter, r *http.Request) {

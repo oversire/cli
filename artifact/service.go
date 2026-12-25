@@ -48,7 +48,9 @@ type Deps struct {
 	Root    string
 	Machine string
 	// Home gives the machine name of the home. Only its daemon sets the targets. Nil: no daemon does.
-	Home  func() string
+	Home func() string
+	// Group reaches the artifacts of the members. Nil: the daemon has only its own.
+	Group Group
 	Store *DraftStore
 	Host  *artifacts.Host
 	Web   func() string
@@ -95,6 +97,7 @@ type Service struct {
 	max      int64
 
 	home        func() string
+	group       Group
 	book        *Book
 	shares      *ShareBook
 	targetsPath string
@@ -159,7 +162,7 @@ func NewService(d Deps) (*Service, error) {
 		d.Home = func() string { return "" }
 	}
 	s := &Service{
-		root: d.Root, machine: d.Machine, home: d.Home, store: d.Store, host: d.Host, web: d.Web, link: d.Link,
+		root: d.Root, machine: d.Machine, home: d.Home, group: d.Group, store: d.Store, host: d.Host, web: d.Web, link: d.Link,
 		events: d.Events, accounts: d.Accounts, notify: d.Notify, now: d.Clock, max: d.MaxBytes, book: book, shares: d.Shares,
 		targetsPath: filepath.Join(d.Root, "targets.json"), hubs: newLiveHubs(), sums: newTreeSums(),
 		links: &sessionLinks{sessions: d.Sessions, sender: d.Sender, machine: d.Machine}, sent: map[string]wire.ArtifactSessionState{},
