@@ -309,7 +309,7 @@ The home makes one copy each day and checks it. It makes no daily copy when it h
 
 The database from before stays next to the new one. The command prints its path. On a new machine, set the folder first: `oversire backup folder PATH`.
 
-A backup has `core.db` and the files. It does not have the settings. When `oversire project ls` does not show a project after the restore, run `oversire project catalog-refresh home`, then `oversire project track home/KEY` for each project.
+A backup has `core.db` and the files. It does not have the settings. On a new machine, `oversire project ls` shows no project after the restore. Run `oversire project track home/KEY` for each project.
 
 ### Move of the home
 

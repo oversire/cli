@@ -148,11 +148,18 @@ func (b *Book) Import(body json.RawMessage) {
 
 func key(id wire.AccountID) string { return id.Provider + ":" + id.ID }
 
-// Run reads each list that is older than one day, and again after a change of the accounts. It writes the doc at the
-// start and after each pass.
+// Run reads each list that is older than one day, and again after a change of the accounts. At the start it also reads
+// the list of the built-in account. It writes the doc at the start and after each pass.
 func (b *Book) Run(ctx context.Context) error {
 	tick := time.NewTicker(time.Hour)
 	defer tick.Stop()
+	// The tickets of OverSire are local, and a restore changes them while the daemon is off.
+	builtin := b.trackers(provider.BuiltinAccount)
+	b.mu.Lock()
+	for _, id := range builtin {
+		b.stale[key(id)] = true
+	}
+	b.mu.Unlock()
 	b.Publish(ctx)
 	for {
 		b.readStale(ctx)

@@ -279,6 +279,34 @@ func TestTrack(t *testing.T) {
 }
 
 // A project of the built-in tracker that you untrack stays in the store.
+// A restore changes the tickets while the daemon is off, so a young list of the built-in account is read again.
+func TestRunReadsTheBuiltinList(t *testing.T) {
+	v := newVendors()
+	home := v.tracker(provider.BuiltinAccount)
+	set := newSettings(t, settings.Repos, nil)
+	puts := make(chan json.RawMessage, 10)
+	path := filepath.Join(t.TempDir(), "catalog.json")
+	open := func() *catalog.Book {
+		return catalog.New(catalog.Options{Path: path, Vendors: v, Settings: set,
+			Put: func(_ context.Context, body json.RawMessage) error { puts <- body; return nil }})
+	}
+	if err := open().Refresh(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	*home.list = append(*home.list, project(provider.BuiltinAccount, "p1", "APP"))
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	go func() { _ = open().Run(ctx) }()
+	<-puts // the doc of the cache
+	var s shown
+	if err := json.Unmarshal(<-puts, &s); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := s.text(), "| home: APP"; got != want {
+		t.Errorf("doc %q, want %q", got, want)
+	}
+}
+
 func TestTrackBuiltin(t *testing.T) {
 	b, _, _, _ := oversiretest.Open(t, "APP")
 	v := newVendors()
