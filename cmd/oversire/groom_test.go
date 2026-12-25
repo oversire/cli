@@ -46,7 +46,7 @@ func (noQuestions) Open() []wire.DaemonQuestion { return nil }
 
 // The commands run on the Groom of a real daemon.
 func TestGroomCommands(t *testing.T) {
-	c, out, _ := testCLI(t, "")
+	c, out, _ := testCLI(t, `[{"kind":"done","keys":["FAKE-2"],"reason":"r"}]`)
 	ctx, dir := t.Context(), t.TempDir()
 	must := func(err error) {
 		t.Helper()
@@ -85,7 +85,7 @@ func TestGroomCommands(t *testing.T) {
 	grooms := groom.New(board, journal, reviews)
 	held := sessions.NewBook("mbp", "", nil, nil)
 	launcher := &bookLauncher{book: held}
-	runs := groom.NewRuns(groom.RunOptions{Board: board, Settings: set, Launch: launcher, Runtimes: groomRuntimes{},
+	runs := groom.NewRuns(groom.RunOptions{Writes: grooms, Board: board, Settings: set, Launch: launcher, Runtimes: groomRuntimes{},
 		Agents: agents.NewCatalog(oplog, nil, nil, func() string { return "mbp" }, nil), Sessions: held, Questions: noQuestions{},
 		Reviews: reviews, Files: filepath.Join(dir, "files"), Busy: func(context.Context, string) bool { return false },
 		Owns: func() bool { return true }, Now: time.Now, Log: c.log})
@@ -122,11 +122,16 @@ func TestGroomCommands(t *testing.T) {
 		{"last", "No Groom to undo.\n"},
 		{"start fake --no-stale", "Groom starts for FAKE. It reads "},
 		{"last", "No Groom to undo. FAKE has a review that waits.\nFAKE: a review waits ("},
+		{"show", "FAKE\tready\n"},
+		{"show fake", "Scope: 0 intake, 0 backlog. Most items of one run: 200.\nSession: s1\n"},
+		{"start fake --dry-run", "Scope: 0 intake, 0 backlog."},
 		{"ask-again fake", "Groom of FAKE checks its lines again."},
 		{"undo FAKE", "No Groom to undo in FAKE."},
 		{"", "oversire groom undo <PROJECT>"},
 		{"undo", "give --project"},
 		{"frob", `unknown groom command "frob"`},
+		{"apply fake", "give --lines"},
+		{"apply fake --lines -", "Groom wrote 1 of 1 lines in FAKE."},
 	} {
 		if strings.HasPrefix(tc.out, "No Groom to undo. FAKE has a review") {
 			end()
@@ -139,6 +144,12 @@ func TestGroomCommands(t *testing.T) {
 		if got = out.String() + got; !strings.Contains(got, tc.out) {
 			t.Errorf("groom %s: %q", tc.args, got)
 		}
+	}
+	res, _, err := acts.Take(ctx, wire.AppCall{ID: "a-1", Action: "groom.apply", Agent: "claude",
+		Args: json.RawMessage(`{"project":"FAKE","lines":[]}`)})
+	must(err)
+	if res.Summary != "An agent cannot run groom.apply. Ask the user to run it." {
+		t.Errorf("an agent: %q", res.Summary)
 	}
 	if app.count() != 0 {
 		t.Error("the app got a call")

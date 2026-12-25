@@ -120,6 +120,17 @@ func TestIntakeShowIdNeedsProject(t *testing.T) {
 	wantArgs(t, "intake.list", map[string]any{"project": "ACME", "id": "3a9f", "detail": true}, call, got)
 }
 
+func TestIntakeAcceptAndQueue(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "Accept ACME-7: Add export.", `{}`)
+	call, got, err := runItem(t, c, app, "intake", "accept", "ACME-7", "--queue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantArgs(t, "intake.accept", map[string]any{"project": "ACME", "id": "ACME-7", "queue": true}, call, got)
+}
+
 func TestIntakeAcceptWithComment(t *testing.T) {
 	c, out, _ := testCLI(t, "Looks good.\n")
 	app := appDaemon(t, c)

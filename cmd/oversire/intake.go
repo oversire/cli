@@ -12,13 +12,15 @@ import (
 	"time"
 
 	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/wire"
 )
 
 const intakeUsage = `usage:
   oversire intake create --project P --title T [--body-file F|-] [--priority X]
   oversire intake list [--project P] [--status pending|snoozed|all] [--detail] [--limit N]
   oversire intake show <KEY> [--project P]
-  oversire intake accept|decline <KEY> [--comment-file F|-]
+  oversire intake accept <KEY> [--queue] [--comment-file F|-]
+  oversire intake decline <KEY> [--comment-file F|-]
   oversire intake snooze <KEY> --until YYYY-MM-DD | --days N [--comment-file F|-]
   oversire intake duplicate <KEY> --of KEEP [--comment-file F|-]
   oversire intake edit <KEY> [--title T] [--body-file F|-] [--priority X] [--parent KEY|none] [--blocks|--blocked-by|--relates-to|--duplicate-of OTHER] [--comment-file F|-]
@@ -107,7 +109,7 @@ func (c *cli) intakeCreate(ctx context.Context, args []string) error {
 type intakeFlags struct {
 	status, commentFile, until, of, bodyFile, priority, parent, title string
 	days, limit                                                       int
-	detail                                                            bool
+	detail, queue                                                     bool
 	// The relation flags by relation kind.
 	relate map[string]*string
 }
@@ -132,6 +134,9 @@ func (it *intakeFlags) register(fs *flag.FlagSet, sub string) {
 		for flagName, kind := range map[string]string{"blocks": "blocks", "blocked-by": "blockedBy", "relates-to": "relatesTo", "duplicate-of": "duplicate"} {
 			it.relate[kind] = fs.String(flagName, "", "the key of the other item")
 		}
+	}
+	if sub == "accept" {
+		fs.BoolVar(&it.queue, "queue", false, "also set the start label, so the work queue takes the item")
 	}
 	if sub != "list" && sub != "show" && sub != "delete" && sub != "enhance" {
 		fs.StringVar(&it.commentFile, "comment-file", "", "a Markdown comment for the work item: a file, or - for stdin")
@@ -190,6 +195,9 @@ func (c *cli) intakeSub(ctx context.Context, sub string, args []string) error {
 		action, show = "intake.list", c.printIntake
 		a["detail"] = true
 	case "accept", "decline", "delete":
+		if it.queue {
+			a["queue"] = true
+		}
 	case "enhance":
 		action, a = "enhance.start", map[string]any{"project": project, "item": id}
 	case "snooze":
@@ -327,17 +335,7 @@ func snoozeUntil(arg string, now time.Time) (string, error) {
 	return at.Format(time.RFC3339), nil
 }
 
-type intakeRow struct {
-	Project, Key, ID, Title, Priority, Author, Source, CreatedAt, Status, SnoozedUntil, Body string
-	Labels                                                                                   []string
-}
-
-type intakeData struct {
-	Items []intakeRow
-	Total int
-}
-
-func (r intakeRow) status() string {
+func intakeStatus(r wire.IntakeRow) string {
 	s := dash(r.Status)
 	if r.SnoozedUntil != "" {
 		s += " until " + localDay(r.SnoozedUntil)
@@ -355,7 +353,7 @@ func localDay(s string) string {
 }
 
 func (c *cli) printIntakeList(data json.RawMessage) error {
-	var d intakeData
+	var d wire.IntakeList
 	if err := json.Unmarshal(data, &d); err != nil {
 		return fmt.Errorf("The app answer is not valid: %w", err)
 	}
@@ -365,7 +363,7 @@ func (c *cli) printIntakeList(data json.RawMessage) error {
 	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(tw, "KEY\tSTATUS\tPRIORITY\tCREATED\tAUTHOR\tTITLE")
 	for _, r := range d.Items {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", dash(r.Key), r.status(), dash(r.Priority), localDay(r.CreatedAt), dash(r.Author), r.Title)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", dash(r.Key), intakeStatus(r), dash(r.Priority), localDay(r.CreatedAt), dash(r.Author), r.Title)
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -377,7 +375,7 @@ func (c *cli) printIntakeList(data json.RawMessage) error {
 }
 
 func (c *cli) printIntake(data json.RawMessage) error {
-	var d intakeData
+	var d wire.IntakeList
 	if err := json.Unmarshal(data, &d); err != nil {
 		return fmt.Errorf("The app answer is not valid: %w", err)
 	}
@@ -386,7 +384,7 @@ func (c *cli) printIntake(data json.RawMessage) error {
 	}
 	r := d.Items[0]
 	fmt.Fprintf(c.out, "\n# %s\n\n", r.Title)
-	facts := []string{"Key: " + dash(r.Key), "Status: " + r.status(), "Priority: " + dash(r.Priority), "Author: " + dash(r.Author)}
+	facts := []string{"Key: " + dash(r.Key), "Status: " + intakeStatus(r), "Priority: " + dash(r.Priority), "Author: " + dash(r.Author)}
 	if r.Source != "" {
 		facts = append(facts, "Source: "+r.Source)
 	}
@@ -395,9 +393,9 @@ func (c *cli) printIntake(data json.RawMessage) error {
 		facts = append(facts, "Labels: "+strings.Join(r.Labels, ", "))
 	}
 	fmt.Fprintln(c.out, strings.Join(facts, ". ")+".")
-	if strings.TrimSpace(r.Body) != "" {
-		fmt.Fprintf(c.out, "\n%s", r.Body)
-		if !strings.HasSuffix(r.Body, "\n") {
+	if r.Body != nil && strings.TrimSpace(*r.Body) != "" {
+		fmt.Fprintf(c.out, "\n%s", *r.Body)
+		if !strings.HasSuffix(*r.Body, "\n") {
 			fmt.Fprintln(c.out)
 		}
 	}
@@ -410,8 +408,9 @@ const intakeHelp = `  oversire intake create --project P --title T [--body-file 
   oversire intake list [--project P] [--status pending|snoozed|all] [--detail] [--limit N]
                                                        list the intake items
   oversire intake show <KEY> [--project P]             show one intake item with its body
-  oversire intake accept|decline <KEY> [--comment-file F|-]
-                                                       accept or decline an intake item
+  oversire intake accept <KEY> [--queue] [--comment-file F|-]
+                                                       accept an intake item; --queue sets the start label
+  oversire intake decline <KEY> [--comment-file F|-]   decline an intake item
   oversire intake snooze <KEY> --until YYYY-MM-DD | --days N [--comment-file F|-]
                                                        snooze an intake item
   oversire intake duplicate <KEY> --of KEEP [--comment-file F|-]

@@ -124,17 +124,7 @@ func (r *Reads) full(ctx context.Context, it Item, s Snap, comments []provider.C
 		}
 	}
 	if reader, ok := tracker.(provider.AttachmentReader); ok {
-		files, err := reader.Attachments(user, ref)
-		if err != nil {
-			note("attachments")
-		}
-		for _, f := range files {
-			a := wire.ItemAttachment{ID: f.ID, Name: f.Name, Size: int64(f.Size), MimeType: f.MimeType, At: stamp(f.CreatedAt)}
-			if a.URL, err = reader.AttachmentURL(user, ref, f); err != nil {
-				note("link of " + f.Name)
-			}
-			out.Attachments = append(out.Attachments, a)
-		}
+		out.Attachments = attachments(user, reader, ref, note)
 	}
 	if ids := pictureIDs(tracker, it.Item.Body, comments); len(ids) > 0 {
 		out.Images = map[string]string{}
@@ -156,6 +146,22 @@ func (r *Reads) full(ctx context.Context, it Item, s Snap, comments []provider.C
 		out.Relations = append(out.Relations, wire.ItemRelated{Kind: rel.Kind, Key: key, Title: other.Item.Title, Done: finished[key]})
 	}
 	return nil
+}
+
+// attachments reads the files of an item. note gets each part that did not load.
+func attachments(ctx context.Context, reader provider.AttachmentReader, ref wire.ItemRef, note func(string)) (out []wire.ItemAttachment) {
+	files, err := reader.Attachments(ctx, ref)
+	if err != nil {
+		note("attachments")
+	}
+	for _, f := range files {
+		a := wire.ItemAttachment{ID: f.ID, Name: f.Name, Size: int64(f.Size), MimeType: f.MimeType, At: stamp(f.CreatedAt)}
+		if a.URL, err = reader.AttachmentURL(ctx, ref, f); err != nil {
+			note("link of " + f.Name)
+		}
+		out = append(out, a)
+	}
+	return out
 }
 
 // pictureIDs gives the ids of the pictures in the description and the comments.

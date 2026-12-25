@@ -59,3 +59,40 @@ type GroomReview struct {
 	Error   string                     `json:"error,omitempty"`
 	Reply   string                     `json:"reply,omitempty"` // the last text of the agent, when it has no result
 }
+
+// GroomView is the data of groom.show.
+type GroomView struct {
+	Projects []GroomProject `json:"projects"`
+	Project  string         `json:"project,omitempty"`
+	Review   *GroomReview   `json:"review,omitempty"`
+	Session  *GroomSession  `json:"session,omitempty"`
+	Scope    *GroomScope    `json:"scope,omitempty"`
+	Labels   []string       `json:"labels"`
+	Last     *GroomLast     `json:"last,omitempty"`
+}
+
+type GroomProject struct {
+	Key    string `json:"key"`
+	Name   string `json:"name"`
+	Intake bool   `json:"intake"`
+	State  string `json:"state,omitempty"` // running, failed or ready
+}
+
+type GroomSession struct {
+	ID       string `json:"id"`
+	Question string `json:"question,omitempty"` // the open question
+}
+
+// GroomScope is what a run reads.
+type GroomScope struct {
+	Intake  int      `json:"intake"`
+	Backlog int      `json:"backlog"`
+	Skipped []string `json:"skipped"`
+	Max     int      `json:"max"`
+}
+
+// GroomLast is the Groom that Undo can take back.
+type GroomLast struct {
+	At      time.Time `json:"at"`
+	Changed []string  `json:"changed"` // the items that changed after it
+}

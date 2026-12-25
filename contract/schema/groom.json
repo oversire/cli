@@ -87,6 +87,63 @@
       },
       "required": ["keys", "intake", "open", "scope", "skipped", "rounds", "worked", "at"],
       "additionalProperties": false
+    },
+    "GroomView": {
+      "description": "The data of the action groom.show: the projects, and the Groom of one project.",
+      "type": "object",
+      "properties": {
+        "projects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": { "description": "The project identifier.", "type": "string" },
+              "name": { "type": "string" },
+              "intake": { "description": "The tracker of the project has an intake.", "type": "boolean" },
+              "state": { "description": "The state of its review: running, failed or ready. None without a review.", "type": "string" }
+            },
+            "required": ["key", "name", "intake"],
+            "additionalProperties": false
+          }
+        },
+        "project": { "description": "The identifier of the shown project.", "type": "string" },
+        "review": { "$ref": "#/$defs/GroomReview" },
+        "session": {
+          "description": "The Groom session of the review.",
+          "type": "object",
+          "properties": {
+            "id": { "type": "string" },
+            "question": { "description": "The id of the open question of the session.", "type": "string" }
+          },
+          "required": ["id"],
+          "additionalProperties": false
+        },
+        "scope": {
+          "description": "What a run with the given scope reads.",
+          "type": "object",
+          "properties": {
+            "intake": { "type": "integer", "minimum": 0 },
+            "backlog": { "type": "integer", "minimum": 0 },
+            "skipped": { "description": "The keys that the run does not read, because they are busy.", "type": "array", "items": { "type": "string" } },
+            "max": { "description": "The most items of one run.", "type": "integer", "minimum": 1 }
+          },
+          "required": ["intake", "backlog", "skipped", "max"],
+          "additionalProperties": false
+        },
+        "labels": { "description": "The labels of the loaded items of the project.", "type": "array", "items": { "type": "string" } },
+        "last": {
+          "description": "The Groom that Undo can take back.",
+          "type": "object",
+          "properties": {
+            "at": { "type": "string", "format": "date-time" },
+            "changed": { "description": "The items that changed after it. Undo leaves them.", "type": "array", "items": { "type": "string" } }
+          },
+          "required": ["at", "changed"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["projects", "labels"],
+      "additionalProperties": false
     }
   }
 }

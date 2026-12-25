@@ -95,8 +95,9 @@ Usage:
   oversire intake list [--project P] [--status pending|snoozed|all] [--detail] [--limit N]
                                                        list the intake items
   oversire intake show <KEY> [--project P]             show one intake item with its body
-  oversire intake accept|decline <KEY> [--comment-file F|-]
-                                                       accept or decline an intake item
+  oversire intake accept <KEY> [--queue] [--comment-file F|-]
+                                                       accept an intake item; --queue sets the start label
+  oversire intake decline <KEY> [--comment-file F|-]   decline an intake item
   oversire intake snooze <KEY> --until YYYY-MM-DD | --days N [--comment-file F|-]
                                                        snooze an intake item
   oversire intake duplicate <KEY> --of KEEP [--comment-file F|-]

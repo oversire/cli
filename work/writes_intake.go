@@ -59,7 +59,8 @@ func (x *IntakeWrites) Actions() []action.Spec {
 			Help: "Makes an intake item in a project. Returns the key, the work item id, the url and the intake item.", Run: x.b.whole("intake.create", x.create),
 			Args: []action.Arg{project, required("title", "The title."), arg("body", action.String, "The Markdown description."),
 				arg("priority", action.String, "A priority name.")}},
-		spec("intake.accept", "Accept", "intake accept", "Accepts an intake item: it becomes a work item.", plain("accept")),
+		spec("intake.accept", "Accept", "intake accept", "Accepts an intake item: it becomes a work item.", plain("accept"),
+			arg("queue", action.Bool, "True also sets the start label of the settings, so the work queue takes the item.")),
 		spec("intake.decline", "Decline", "intake decline", "Declines an intake item.", plain("decline")),
 		spec("intake.snooze", "Snooze", "intake snooze", "Hides an intake item until a day at 9:00.", x.snooze,
 			arg("days", action.Int, "Days from today. Default 1."),
@@ -85,6 +86,7 @@ func (x *IntakeWrites) run(title string, change intakeChange) itemRun {
 			Project string `json:"project"`
 			ID      string `json:"id"`
 			Comment string `json:"comment"`
+			Queue   bool   `json:"queue"` // intake.accept only
 		}
 		if err := c.Decode(&in); err != nil {
 			return action.Answer{}, err
@@ -106,7 +108,15 @@ func (x *IntakeWrites) run(title string, change intakeChange) itemRun {
 		if err != nil {
 			return action.Answer{}, err
 		}
-		if err := x.Triage(ctx, c.Who, p, hit, a, in.Comment); err != nil {
+		comment := in.Comment
+		if a.Kind == "accept" && in.Queue {
+			// The label goes first, with the comment: the accept is the last write.
+			if err := x.label(ctx, c.Who, p, hit, comment); err != nil {
+				return action.Answer{}, err
+			}
+			comment = ""
+		}
+		if err := x.Triage(ctx, c.Who, p, hit, a, comment); err != nil {
 			return action.Answer{}, err
 		}
 		if hit.Key != "" {
@@ -114,6 +124,47 @@ func (x *IntakeWrites) run(title string, change intakeChange) itemRun {
 		}
 		return action.Answer{Summary: title + ": " + hit.Item.Name + "."}, nil
 	}
+}
+
+// label adds the start label to the labels of an intake item. It makes the label when the project has none.
+func (x *IntakeWrites) label(ctx context.Context, w server.Who, p Snap, i IntakeHit, comment string) error {
+	name := x.b.o.Settings.Now().Agents.StartLabel
+	if name == "" {
+		return action.NotAllowed("No start label is set.")
+	}
+	project := p.Summary.Ref
+	t, err := x.b.Tracker(ctx, project.Account)
+	if err != nil {
+		return err
+	}
+	labels, err := Need[provider.LabelManager](x.b, t, "labels")
+	if err != nil {
+		return err
+	}
+	d, _, err := x.b.IntakeText(provider.WithUser(ctx), p, i.Item)
+	if err != nil {
+		return err
+	}
+	all, err := labels.Labels(provider.WithUser(ctx), project)
+	if err != nil {
+		return err
+	}
+	ids := []string{}
+	for _, word := range d.Labels {
+		if l, ok := findOption(all, word); ok {
+			ids = append(ids, l.ID)
+		}
+	}
+	start, ok := findOption(all, name)
+	if !ok {
+		if start.ID, err = labels.CreateLabel(provider.WithUser(ctx), project, name, labelColor); err != nil {
+			return fmt.Errorf("Could not find or make the label %q in the project: %w", name, err)
+		}
+	}
+	if !slices.Contains(ids, start.ID) {
+		ids = append(ids, start.ID)
+	}
+	return x.Triage(ctx, w, p, i, provider.IntakeAction{Kind: "update", Patch: wire.ItemPatch{Labels: ids}}, comment)
 }
 
 // Triage changes one intake item. A comment goes to the work item first: when it fails, the item stays as it is. The

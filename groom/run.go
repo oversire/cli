@@ -70,6 +70,7 @@ type Questions interface{ Open() []wire.DaemonQuestion }
 
 // RunOptions are the parts of Runs. All fields are necessary.
 type RunOptions struct {
+	Writes    *Groom // groom.show reads the Groom to undo
 	Board     *work.Board
 	Settings  *settings.Book
 	Launch    Launcher
@@ -145,7 +146,16 @@ type input struct {
 	skipped []string
 }
 
-// Actions gives groom.start and groom.askAgain.
+// picked are the items of a scope.
+type picked struct {
+	pending []provider.IntakeItem
+	backlog []provider.Item
+	skipped []string // the busy items
+	triager provider.IntakeTriager
+	numbers map[string]int // of the intake keys, by work item id
+}
+
+// Actions gives groom.start, groom.askAgain and groom.show.
 func (r *Runs) Actions() []action.Spec {
 	project := action.Arg{Name: "project", Type: action.String, Help: "The project identifier, for example OVERSIRE.", Required: true}
 	arg := func(name string, t action.ArgType, help string) action.Arg {
@@ -163,6 +173,11 @@ func (r *Runs) Actions() []action.Spec {
 		{ID: "groom.askAgain", Title: "Ask Groom again", Kind: action.Change, Command: "groom ask-again", Run: r.again,
 			Help: "The Groom session of a project checks its lines again and asks about each line that it is not sure about.",
 			Args: []action.Arg{project}},
+		{ID: "groom.show", Title: "Show Groom", Kind: action.Read, Command: "groom show", Run: r.show,
+			Help: "Gives the projects. With a project, it also gives its review, what a run reads and the Groom to undo.",
+			Args: []action.Arg{{Name: "project", Type: action.String, Help: project.Help},
+				arg("intakeOnly", action.Bool, "Count the intake only."),
+				arg("label", action.String, "Count only the backlog items with this label.")}},
 	}
 }
 
@@ -281,19 +296,10 @@ func (r *Runs) Start(ctx context.Context, project string, s Scope) (Started, err
 	return Started{Session: st.Session, Items: len(in.lines), Skipped: in.skipped}, nil
 }
 
-// read gives the pending intake items and the items of the category todo that are not busy.
-func (r *Runs) read(ctx context.Context, p work.Snap, s Scope) (input, error) {
+// pick selects the pending intake items and the items of the category todo that are not busy.
+func (r *Runs) pick(ctx context.Context, p work.Snap, s Scope) (picked, error) {
 	ident := p.Summary.Identifier
-	in := input{intake: map[string]json.RawMessage{}, skipped: []string{}}
-	areas, err := r.o.Board.Areas()
-	if err != nil {
-		return in, err
-	}
-	t, err := r.o.Board.Tracker(ctx, p.Summary.Ref.Account)
-	if err != nil {
-		return in, err
-	}
-	var backlog []provider.Item
+	out := picked{skipped: []string{}, numbers: map[string]int{}}
 	if !s.IntakeOnly {
 		for _, i := range p.Items {
 			if slices.ContainsFunc(p.Intake, func(n provider.IntakeItem) bool { return n.WorkItemID == i.ID }) {
@@ -304,34 +310,57 @@ func (r *Runs) read(ctx context.Context, p work.Snap, s Scope) (input, error) {
 				continue
 			}
 			if c != provider.StatusTodo || r.o.Busy(ctx, i.Key) {
-				in.skipped = append(in.skipped, i.Key)
+				out.skipped = append(out.skipped, i.Key)
 				continue
 			}
-			backlog = append(backlog, i)
+			out.backlog = append(out.backlog, i)
 		}
 	}
-	pending := slices.DeleteFunc(slices.Clone(p.Intake), func(i provider.IntakeItem) bool {
+	out.pending = slices.DeleteFunc(slices.Clone(p.Intake), func(i provider.IntakeItem) bool {
 		return i.Status != "" && i.Status != provider.IntakePending
 	})
-	var triager provider.IntakeTriager
-	numbers := map[string]int{}
-	if len(pending) > 0 {
-		if triager, err = work.Need[provider.IntakeTriager](r.o.Board, t, "intake"); err != nil {
-			return in, err
+	if len(out.pending) > 0 {
+		t, err := r.o.Board.Tracker(ctx, p.Summary.Ref.Account)
+		if err != nil {
+			return out, err
 		}
-		if numbers, err = triager.IntakeNumbers(ctx, p.Summary.Ref); err != nil {
-			return in, err
+		if out.triager, err = work.Need[provider.IntakeTriager](r.o.Board, t, "intake"); err != nil {
+			return out, err
+		}
+		if out.numbers, err = out.triager.IntakeNumbers(ctx, p.Summary.Ref); err != nil {
+			return out, err
 		}
 	}
-	pending = slices.DeleteFunc(pending, func(i provider.IntakeItem) bool {
-		key := fmt.Sprintf("%s-%d", ident, numbers[i.WorkItemID])
-		if numbers[i.WorkItemID] == 0 || !r.o.Busy(ctx, key) {
+	out.pending = slices.DeleteFunc(out.pending, func(i provider.IntakeItem) bool {
+		key := fmt.Sprintf("%s-%d", ident, out.numbers[i.WorkItemID])
+		if out.numbers[i.WorkItemID] == 0 || !r.o.Busy(ctx, key) {
 			return false
 		}
-		in.skipped = append(in.skipped, key)
+		out.skipped = append(out.skipped, key)
 		return true
 	})
-	slices.Sort(in.skipped)
+	slices.Sort(out.skipped)
+	return out, nil
+}
+
+// read gives the input of a run.
+func (r *Runs) read(ctx context.Context, p work.Snap, s Scope) (input, error) {
+	ident := p.Summary.Identifier
+	in := input{intake: map[string]json.RawMessage{}}
+	areas, err := r.o.Board.Areas()
+	if err != nil {
+		return in, err
+	}
+	t, err := r.o.Board.Tracker(ctx, p.Summary.Ref.Account)
+	if err != nil {
+		return in, err
+	}
+	found, err := r.pick(ctx, p, s)
+	if err != nil {
+		return in, err
+	}
+	in.skipped = found.skipped
+	pending, backlog, triager, numbers := found.pending, found.backlog, found.triager, found.numbers
 	if n := len(pending) + len(backlog); n > itemsMax {
 		return in, action.NotAllowed("One Groom run holds at most %d items. The scope has %d. Select Intake only or a label to stay under %d items.",
 			itemsMax, n, itemsMax)

@@ -50,3 +50,29 @@ export type GroomReview = {
   state?: string
   worked: number
 }
+
+export type GroomView = {
+  labels: string[]
+  last?: {
+    at: string
+    changed: string[]
+  }
+  project?: string
+  projects: {
+    intake: boolean
+    key: string
+    name: string
+    state?: string
+  }[]
+  review?: GroomReview
+  scope?: {
+    backlog: number
+    intake: number
+    max: number
+    skipped: string[]
+  }
+  session?: {
+    id: string
+    question?: string
+  }
+}

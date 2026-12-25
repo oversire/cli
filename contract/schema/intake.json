@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oversire.dev/contract/intake.json",
+  "title": "OverSire intake",
+  "description": "The intake items that the daemon gives to its pages (OVERSIRE-1315): the data of the action intake.list.",
+  "x-oversire-schema": 1,
+  "$defs": {
+    "IntakeRow": {
+      "description": "One intake item. detail adds body and labels. A call for one item with detail adds attachments, images and session.",
+      "type": "object",
+      "properties": {
+        "project": { "description": "The project identifier, for example OVERSIRE.", "type": "string" },
+        "tracker": { "description": "The name of the tracker, for example Plane.", "type": "string" },
+        "id": { "description": "The intake item id.", "type": "string" },
+        "workItemId": { "type": "string" },
+        "title": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "status": { "enum": ["pending", "snoozed"] },
+        "key": { "type": "string" },
+        "url": { "description": "The intake page of the tracker.", "type": "string" },
+        "priority": { "type": "string" },
+        "author": { "type": "string" },
+        "source": { "type": "string" },
+        "snoozedUntil": { "type": "string", "format": "date-time" },
+        "body": { "description": "The Markdown description.", "type": "string" },
+        "labels": { "description": "Label names.", "type": "array", "items": { "type": "string" } },
+        "attachments": { "type": "array", "items": { "$ref": "work.json#/$defs/ItemAttachment" } },
+        "images": { "description": "The address on the daemon of each picture of the body, by asset id.", "type": "object", "additionalProperties": { "type": "string" } },
+        "session": { "description": "The live session of the item. An Enhance session does not count.", "type": "string" },
+        "enhance": { "description": "The state of the Enhance of the item: running, ready, failed or applied.", "type": "string" }
+      },
+      "required": ["project", "tracker", "id", "workItemId", "title", "createdAt", "status"],
+      "additionalProperties": false
+    },
+    "IntakeList": {
+      "type": "object",
+      "properties": {
+        "items": { "type": "array", "items": { "$ref": "#/$defs/IntakeRow" } },
+        "total": { "description": "The count of the items before the limit.", "type": "integer", "minimum": 0 }
+      },
+      "required": ["items", "total"],
+      "additionalProperties": false
+    }
+  }
+}
