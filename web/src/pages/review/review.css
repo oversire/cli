@@ -181,3 +181,53 @@
     grid-template-columns: 30px 30px 14px;
   }
 }
+
+/* Notes, rounds and dialogs */
+.rv-acts:empty {
+  display: none;
+}
+.rv-note {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  font: 400 13px / 1.45 var(--sans);
+  background: var(--panel);
+}
+.rv-note .ta {
+  min-height: 70px;
+}
+.rv-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rv-reply {
+  padding-left: 10px;
+  border-left: 3px solid var(--edge);
+}
+.rv-pending .rv-note {
+  margin: 0 0 8px;
+}
+.rv-place {
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  font: 500 12px / 1.4 var(--mono);
+  color: var(--sky);
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.rv-rounds,
+.rv-targets {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  list-style: none;
+}
+.rv-targets {
+  overflow-wrap: anywhere;
+}

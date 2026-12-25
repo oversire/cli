@@ -1,31 +1,43 @@
 // The code desk: the tab "Changes" of an item.
-import { useMemo, useRef, useState } from 'preact/hooks'
+import type { ComponentChildren } from 'preact'
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { errorText } from '../../api/client'
 import { canWrite, session } from '../../api/session'
 import type { ReviewDetail, ReviewFile, ReviewsPage } from '../../api/wire/review'
 import { type Command, type RouteProps, useKeys } from '../../shell/registry'
 import { setQuery } from '../../shell/router'
 import { announce } from '../../ui/announce'
+import { Button } from '../../ui/Button'
 import { Link } from '../../ui/Link'
 import { Loaded } from '../../ui/Loaded'
+import { Section } from '../../ui/Section'
 import { Status } from '../../ui/Status'
 import { toast } from '../../ui/toast'
 import { ReviewClient, useDetail, useLinks, useReviews } from './api'
-import { DiffView, type Landing } from './diff'
+import { DiffView, type Draft, type Landing } from './diff'
 import { FileList } from './files'
+import { MergeDialog, requestFix } from './merge'
 import {
+  codeAnchor,
+  count,
   deskAnswer,
   deskPath,
+  fileComments,
   fileGroups,
   fileID,
   fileLink,
   filterFiles,
   findReview,
+  mainAction,
   ownerOf,
+  pendingComments,
+  placeLabel,
   rowMark,
   type Target,
 } from './model'
+import { Note, Rounds } from './notes'
 import { ArborLink } from './parts'
+import { SubmitDialog } from './submit'
 import './review.css'
 
 export function ChangesTab({ params, query }: RouteProps) {
@@ -93,7 +105,11 @@ function Head({
   target,
   others,
   refusal,
-}: Pick<DeskProps, 'detail' | 'target' | 'others'> & { refusal: string | undefined }) {
+  children,
+}: Pick<DeskProps, 'detail' | 'target' | 'others'> & {
+  refusal: string | undefined
+  children: ComponentChildren // the buttons
+}) {
   const s = detail.summary
   const mark = s.state === 'merged' ? undefined : rowMark(s)
   return (
@@ -112,7 +128,96 @@ function Head({
       ))}
       {s.note && <p class="s m">{s.note}</p>}
       {refusal && <p class="s m">{refusal}</p>}
+      <div class="f rv-wrap rv-acts">{children}</div>
     </div>
+  )
+}
+
+type ActionsProps = {
+  detail: ReviewDetail
+  client: ReviewClient
+  open(dialog: 'submit' | 'merge'): void
+}
+
+// The buttons of the head. One of them is the main one.
+function Actions({ detail, client, open }: ActionsProps) {
+  const { key, state, mode, approval, parts } = detail.summary
+  const action = mainAction(detail, canWrite.value)
+  if (!canWrite.value || state === 'merged') return null
+  const notes = pendingComments(detail.comments).length
+  const approved = parts ? parts.filter((p) => p.approval).map((p) => p.key) : approval ? [key] : []
+  const fix = () => void requestFix(client, key)
+  return (
+    <>
+      {action === 'notes' && (
+        <Button kind="main" onClick={() => open('submit')}>
+          Send {count(notes, 'note')}
+        </Button>
+      )}
+      {action === 'merge' && (
+        <Button kind="main" icon="merge" onClick={() => open('merge')}>
+          Merge
+        </Button>
+      )}
+      {action === 'fix' && (
+        <Button kind="main" onClick={fix}>
+          Fix the conflict
+        </Button>
+      )}
+      {action !== 'notes' && <Button onClick={() => open('submit')}>Submit review</Button>}
+      {action === 'notes' && mode !== 'pr' && <Button onClick={() => open('merge')}>Merge</Button>}
+      {action !== 'fix' && state === 'conflict' && <Button onClick={fix}>Ask an agent to fix it</Button>}
+      {approved.map((k) => (
+        <Button
+          key={k}
+          kind="ghost"
+          onClick={() =>
+            void client
+              .unapprove(k)
+              .catch((err) => toast({ title: 'The approval stays', body: errorText(err), state: 'fail' }))
+          }
+        >
+          {parts ? `Remove approval of ${k}` : 'Remove approval'}
+        </Button>
+      ))}
+    </>
+  )
+}
+
+function Pending({
+  detail,
+  client,
+  show,
+}: {
+  detail: ReviewDetail
+  client: ReviewClient
+  show(id: string): void
+}) {
+  const notes = pendingComments(detail.comments)
+  if (!notes.length) return null
+  return (
+    <Section title="Notes not sent" count={notes.length}>
+      <div class="rv-pending">
+        {notes.map((c) => {
+          const a = codeAnchor(c)
+          return (
+            <Note
+              key={c.id}
+              note={c}
+              client={canWrite.value ? client : undefined}
+              place={
+                a && (
+                  <button type="button" class="rv-place" onClick={() => show(`${c.key}:${a.repo}/${a.path}`)}>
+                    {detail.summary.parts ? `${c.key} · ` : ''}
+                    {placeLabel(c)}
+                  </button>
+                )
+              }
+            />
+          )
+        })}
+      </div>
+    </Section>
   )
 }
 
@@ -133,6 +238,41 @@ function PullRequests({ detail }: { detail: ReviewDetail }) {
   )
 }
 
+type DialogName = 'submit' | 'merge' | undefined
+
+// "?merge=1" opens the merge dialog. It never starts the merge.
+function useDialog(query: URLSearchParams): [DialogName, (dialog: DialogName) => void] {
+  const asked = query.get('merge') === '1'
+  const [dialog, setDialog] = useState<DialogName>(asked ? 'merge' : undefined)
+  useEffect(() => {
+    if (asked) setDialog('merge')
+  }, [asked])
+  const open = (next: DialogName) => {
+    setDialog(next)
+    if (!next) setQuery({ merge: undefined })
+  }
+  return [dialog, open]
+}
+
+type DialogsProps = {
+  detail: ReviewDetail
+  client: ReviewClient
+  dialog: DialogName
+  open(dialog: DialogName): void
+}
+
+function Dialogs({ detail, client, dialog, open }: DialogsProps) {
+  const { mode, machine } = detail.summary
+  const close = () => open(undefined)
+  if (!canWrite.value) return null
+  if (dialog === 'submit') {
+    const merge = mode === 'pr' ? undefined : () => open('merge')
+    return <SubmitDialog detail={detail} client={client} onClose={close} onApproved={merge} />
+  }
+  if (dialog !== 'merge' || mode === 'pr') return null
+  return <MergeDialog detail={detail} client={client} machine={machine} onClose={close} />
+}
+
 function Desk({ detail, target, others, query, reload }: DeskProps) {
   const { summary, files, comments } = detail
   const machine = target.machine
@@ -146,6 +286,8 @@ function Desk({ detail, target, others, query, reload }: DeskProps) {
   const id = file && fileID(file, summary.key)
   const land = useRef<Landing>(undefined)
   const show = (next: string) => setQuery({ file: next, full: undefined })
+  const [drafts, setDrafts] = useState<Record<string, Draft | undefined>>({})
+  const [dialog, setDialog] = useDialog(query)
 
   // Steps in the order of the list.
   const stepFile = (by: 1 | -1, landing: Landing) => {
@@ -174,7 +316,9 @@ function Desk({ detail, target, others, query, reload }: DeskProps) {
   const writes = canWrite.value && summary.state !== 'merged'
   return (
     <div class="rv">
-      <Head detail={detail} target={target} others={others} refusal={links?.refusal} />
+      <Head detail={detail} target={target} others={others} refusal={links?.refusal}>
+        <Actions detail={detail} client={client} open={setDialog} />
+      </Head>
       <PullRequests detail={detail} />
       {links && links.changes.length > 0 && (
         <div class="f rv-wrap">
@@ -187,6 +331,8 @@ function Desk({ detail, target, others, query, reload }: DeskProps) {
           ))}
         </div>
       )}
+      <Rounds rounds={detail.rounds} />
+      <Pending detail={detail} client={client} show={show} />
       {!file && <p class="empty">No changed files.</p>}
       {file && (
         <div class="rv-grid">
@@ -210,9 +356,14 @@ function Desk({ detail, target, others, query, reload }: DeskProps) {
             land={land}
             onStep={(by) => stepFile(by, by)}
             onViewed={writes ? (on) => void viewed(file, on) : undefined}
+            comments={fileComments(comments, file, summary.key)}
+            client={writes ? client : undefined}
+            draft={id ? drafts[id] : undefined}
+            setDraft={(draft) => id && setDrafts((all) => ({ ...all, [id]: draft }))}
           />
         </div>
       )}
+      <Dialogs detail={detail} client={client} dialog={dialog} open={setDialog} />
     </div>
   )
 }

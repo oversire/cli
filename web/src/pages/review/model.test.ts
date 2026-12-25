@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import { ApiError } from '../../api/client'
 import type {
   DiffHunk,
   DiffLine,
   ReviewComment,
   ReviewDetail,
   ReviewRepo,
+  ReviewRound,
   ReviewSummary,
   ReviewsPage,
 } from '../../api/wire/review'
@@ -12,6 +14,7 @@ import {
   anchorOf,
   changeStarts,
   commentsAt,
+  conflictKey,
   deskAnswer,
   deskPath,
   fileComments,
@@ -20,11 +23,20 @@ import {
   hiddenComments,
   linesLabel,
   listGroups,
+  lostAnswer,
   mainAction,
+  mergeRequest,
+  mergeRows,
   pickLine,
   pushCommand,
+  resultLines,
+  roundMark,
   rowMark,
+  sentText,
   stepChange,
+  submitBody,
+  submitEach,
+  submitKeys,
 } from './model'
 
 const repo = (patch: Partial<ReviewRepo> = {}): ReviewRepo => ({
@@ -282,5 +294,128 @@ describe('a folded review', () => {
     ])
     const notes = [comment({ key: 'X-10' }), comment({ id: 'c2', key: 'X-9' })]
     expect(fileComments(notes, files[0], 'X-9').map((c) => c.id)).toEqual(['c1'])
+  })
+})
+
+const round = (patch: Partial<ReviewRound> = {}): ReviewRound => ({
+  n: 1,
+  verdict: 'requestChanges',
+  count: 1,
+  delivery: 'sent',
+  submittedAt: '2026-01-02T00:00:00Z',
+  ...patch,
+})
+
+const part = (key: string, state: ReviewSummary['state'] = 'ready') => ({
+  key,
+  state,
+  root: '/w',
+  pending: 0,
+  unanswered: 0,
+  round: 2,
+})
+
+const parts = detail({
+  summary: summary({
+    key: 'X-9',
+    parts: [part('X-10'), part('X-11', 'waiting'), part('X-12', 'merged'), part('X-9')],
+    repos: [
+      repo({ item: 'X-10', merge: 'rebase', behind: 3 }),
+      repo({ item: 'X-11' }),
+      repo({ item: 'X-9', ahead: 0 }),
+    ],
+  }),
+  comments: [comment({ key: 'X-11' })],
+})
+
+describe('submit', () => {
+  it.each<[ReviewDetail, 'approve' | 'requestChanges', string[]]>([
+    [detail(), 'approve', ['X-1']],
+    [parts, 'requestChanges', ['X-11']],
+    [parts, 'approve', ['X-10', 'X-11', 'X-9']],
+    [{ ...parts, comments: [] }, 'requestChanges', ['X-10', 'X-9']],
+  ])('posts to each part that it can change %#', (d, verdict, keys) => {
+    expect(submitKeys(d, verdict)).toEqual(keys)
+  })
+
+  it('tells which part failed, and continues', async () => {
+    const sent = await submitEach(['X-10', 'X-11', 'X-9'], async (key) => {
+      if (key === 'X-10') throw new ApiError(409, 'The review is merged.')
+      return round(key === 'X-11' ? { error: 'no agent', delivery: 'newSession' } : { trackerError: 'down' })
+    })
+    expect(sentText(sent)).toBe(
+      'Sent to X-9. Not sent to X-10 (The review is merged). Not sent to X-11 (no agent).',
+    )
+    expect(sent.failed.map((f) => f.recorded)).toEqual([false, true])
+    expect(sent.tracker).toEqual(['X-9: down'])
+  })
+
+  const form = { kind: 'code', verdict: 'requestChanges', summary: ' ', tracker: false, agent: '' } as const
+
+  it('sends a summary and an agent only when they exist', () => {
+    const base = { kind: 'code', verdict: 'requestChanges', postToTracker: false, writeTracker: true }
+    expect(submitBody(form, false)).toEqual(base)
+    expect(submitBody({ ...form, agent: 'claude' }, true)).toEqual({
+      ...base,
+      summary: 'Send the last round again.',
+      launch: { cli: 'claude', profile: '' },
+    })
+  })
+
+  it.each<[Partial<ReviewRound>, string]>([
+    [{}, 'Agent works'],
+    [{ delivery: 'queued' }, 'Waits for the end of the turn'],
+    [{ delivery: 'none' }, 'No prompt'],
+    [{ delivery: 'none', verdict: 'approve' }, 'Approved'],
+    [{ error: 'x' }, 'Not sent'],
+    [{ answeredAt: '2026-01-03T00:00:00Z' }, 'Answered'],
+  ])('gives the word of the round %o', (patch, word) => {
+    expect(roundMark(round(patch)).word).toBe(word)
+  })
+})
+
+describe('merge', () => {
+  const rows = mergeRows(parts)
+
+  it('has one row for each part with the reason that stops it', () => {
+    expect(rows.map((r) => [r.key, r.lines, r.reason])).toEqual([
+      ['X-10', ['cli: rebase, 3 new commits on main'], undefined],
+      ['X-11', ['cli: fast-forward'], 'the agent works on round 2'],
+      ['X-12', [], 'merged'],
+      ['X-9', ['cli: no commits to merge'], 'no commits to merge'],
+    ])
+    expect(mergeRows(detail({ summary: summary({ repos: [repo({ merge: 'conflict' })] }) }))[0]?.reason).toBe(
+      'a repo has a conflict',
+    )
+  })
+
+  it.each<[string[], object]>([
+    [['X-10', 'X-11', 'X-9'], { removeGroup: true, setDone: true }],
+    [['X-10'], { removeGroup: true, setDone: false, items: ['X-10'] }],
+  ])('sets the item to Done only with all open parts %s', (picked, request) => {
+    expect(mergeRequest(rows, picked, true, true)).toEqual(request)
+  })
+
+  it('tells the result of each repo and finds the conflict', () => {
+    const res = {
+      merged: false,
+      removed: false,
+      notPushed: [],
+      repos: [
+        { name: 'cli', result: 'rebased' as const },
+        { name: 'web', item: 'X-10', result: 'conflict' as const, conflictFiles: ['a.ts'] },
+      ],
+    }
+    expect(resultLines(res)).toEqual(['cli: rebased, then merged', 'X-10 web: conflict in a.ts'])
+    expect(conflictKey(res, 'X-9')).toBe('X-10')
+    expect(conflictKey({ ...res, repos: [] }, 'X-9')).toBeUndefined()
+  })
+
+  it.each([
+    [new ApiError(0, 'no connection'), true],
+    [new ApiError(504, 'time'), true],
+    [new ApiError(409, 'The session works.'), false],
+  ])('reads again after a lost answer: %s', (err, lost) => {
+    expect(lostAnswer(err)).toBe(lost)
   })
 })

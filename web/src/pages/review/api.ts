@@ -3,11 +3,17 @@ import { useEffect } from 'preact/hooks'
 import { get, send } from '../../api/client'
 import { type Resource, useResource } from '../../api/resource'
 import type {
+  CommentDraft,
   FileDiff,
+  MergeRequest,
+  MergeResult,
+  ReviewComment,
   ReviewDetail,
   ReviewFile,
   ReviewLinks,
+  ReviewRound,
   ReviewsPage,
+  SubmitReview,
   ViewedMark,
 } from '../../api/wire/review'
 
@@ -84,6 +90,8 @@ export function useLinks(key: string, machine: string | undefined): Resource<Rev
   )
 }
 
+const kindOf = (note: ReviewComment) => ('block' in note.anchor ? 'plan' : 'code')
+
 // The writes to the reviews of one machine. Each one reads the desk again, also after a failure.
 export class ReviewClient {
   constructor(
@@ -93,6 +101,34 @@ export class ReviewClient {
 
   viewed(key: string, mark: ViewedMark): Promise<void> {
     return this.write('PUT', key, '/viewed', mark)
+  }
+
+  addNote(key: string, draft: CommentDraft): Promise<ReviewComment> {
+    return this.write('POST', key, '/comments', draft)
+  }
+
+  editNote(note: ReviewComment, text: string): Promise<ReviewComment> {
+    return this.write('PATCH', note.key, `/comments/${note.id}`, { text }, kindOf(note))
+  }
+
+  deleteNote(note: ReviewComment): Promise<void> {
+    return this.write('DELETE', note.key, `/comments/${note.id}`, undefined, kindOf(note))
+  }
+
+  submit(key: string, body: SubmitReview): Promise<ReviewRound> {
+    return this.write('POST', key, '/submit', body)
+  }
+
+  unapprove(key: string): Promise<void> {
+    return this.write('DELETE', key, '/approval')
+  }
+
+  merge(key: string, body: MergeRequest): Promise<MergeResult> {
+    return this.write('POST', key, '/merge', body)
+  }
+
+  fix(key: string): Promise<ReviewRound> {
+    return this.write('POST', key, '/fix')
   }
 
   private async write<T>(

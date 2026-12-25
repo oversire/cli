@@ -1,17 +1,25 @@
 // The pure logic of the review desk.
+import { ApiError, errorText } from '../../api/client'
 import type {
   CodeAnchor,
   DiffHunk,
   DiffLine,
   FileDiff,
+  MergeRequest,
+  MergeResult,
   NotPushed,
   ReviewComment,
   ReviewDetail,
   ReviewFile,
   ReviewFileLink,
   ReviewRepo,
+  ReviewRound,
+  ReviewSession,
+  ReviewState,
   ReviewSummary,
   ReviewsPage,
+  SubmitReview,
+  Verdict,
 } from '../../api/wire/review'
 import type { StatusKind } from '../../ui/StatusGlyph'
 
@@ -207,6 +215,16 @@ export function pickLine(pick: Pick | undefined, line: DiffLine, shift: boolean)
   return { side, start: at, end: at }
 }
 
+// The lines of a new note: the line with the focus, else the selection, else the first change.
+export function notePick(d: FileDiff, pick: Pick | undefined, focused: number | undefined): Pick | undefined {
+  const lines = flatLines(d)
+  const line = focused === undefined ? undefined : lines[focused]
+  if (line) return pick && inPick(pick, line) ? pick : pickLine(undefined, line, false)
+  if (pick) return pick
+  const first = lines[changeStarts(d.hunks)[0] ?? 0]
+  return first && pickLine(undefined, first, false)
+}
+
 export function inPick(pick: Pick | undefined, line: DiffLine): boolean {
   if (!pick) return false
   const n = numberOn(line, pick.side)
@@ -262,6 +280,186 @@ export function stepChange(starts: number[], at: number | undefined, by: 1 | -1)
   if (by > 0) return starts.find((s) => at === undefined || s > at)
   return [...starts].reverse().find((s) => at === undefined || s < at)
 }
+
+// ---- Rounds and submit
+
+export function roundMark(r: ReviewRound): Mark {
+  if (r.error) return { state: 'fail', word: 'Not sent' }
+  if (r.answeredAt) return { state: 'pass', word: 'Answered' }
+  if (r.delivery === 'none') {
+    return r.verdict === 'approve'
+      ? { state: 'pass', word: 'Approved' }
+      : { state: 'idle', word: 'No prompt' }
+  }
+  if (r.delivery === 'queued' && !r.deliveredAt) {
+    return { state: 'queue', word: 'Waits for the end of the turn' }
+  }
+  return { state: 'run', word: 'Agent works' }
+}
+
+// The reviews that one submit posts to. A folded review has one for each part that the submit can change.
+export function submitKeys(d: ReviewDetail, verdict: Verdict): string[] {
+  const { key, parts } = d.summary
+  if (!parts) return [key]
+  const noted = new Set(pendingComments(d.comments).map((c) => c.key))
+  const ready = verdict === 'approve' || noted.size === 0
+  const keys = parts.filter((p) => noted.has(p.key) || (ready && p.state === 'ready')).map((p) => p.key)
+  return keys.length ? keys : [key]
+}
+
+export type SubmitTarget = { key: string; session: ReviewSession | undefined }
+
+export function submitTargets(d: ReviewDetail, keys: string[]): SubmitTarget[] {
+  return keys.map((key) => ({
+    key,
+    session: d.summary.parts ? d.summary.parts.find((p) => p.key === key)?.session : d.summary.session,
+  }))
+}
+
+export function sessionText(s: ReviewSession | undefined): string {
+  const name = s?.harness ? `The ${s.harness} session` : 'The session'
+  if (s?.state === 'idle') return `${name} is idle. It gets the prompt now.`
+  if (s?.state === 'working') {
+    return `${name} works now. The prompt waits for the end of its turn, then the daemon sends it.`
+  }
+  if (s?.state === 'ended') {
+    return 'The session has ended. The daemon starts a new session in the same place with the prompt.'
+  }
+  return 'No agent is known for a new session. Choose the agent.'
+}
+
+// The reason why an approval of code is not possible now.
+export function approveBlocked(d: ReviewDetail): string | undefined {
+  const { parts, state } = d.summary
+  if (parts) return parts.some((p) => p.state === 'ready') ? undefined : 'No part is ready to approve.'
+  if (state === 'waiting') return 'The agent works. Approve after it ends.'
+  if (state === 'conflict') return 'A repo has a conflict. Approve after the fix.'
+  return undefined
+}
+
+export function submitLabel(kind: string, mode: string | undefined, v: Verdict, t: SubmitTarget[]): string {
+  if (v === 'requestChanges') {
+    return t.some((x) => x.session?.state === 'working') ? 'Submit, send at end of turn' : 'Submit'
+  }
+  if (kind === 'plan') return 'Approve plan'
+  return mode === 'pr' ? 'Approve' : 'Approve, then merge…'
+}
+
+export type SubmitForm = {
+  kind: 'code' | 'plan'
+  verdict: Verdict
+  summary: string
+  tracker: boolean
+  agent: string
+}
+
+// A round that was recorded and not sent has no new comment. The daemon takes it again only with a summary.
+export function submitBody(f: SubmitForm, recorded: boolean): SubmitReview {
+  const summary = f.summary.trim() || (recorded ? 'Send the last round again.' : '')
+  return {
+    kind: f.kind,
+    verdict: f.verdict,
+    postToTracker: f.tracker,
+    writeTracker: true,
+    ...(summary ? { summary } : {}),
+    ...(f.agent ? { launch: { cli: f.agent, profile: '' } } : {}),
+  }
+}
+
+export type Failed = { key: string; reason: string; recorded: boolean }
+export type Sent = { sent: string[]; failed: Failed[]; tracker: string[] }
+
+// Posts to one review after the other. A failure of one does not stop the next one.
+export async function submitEach(keys: string[], post: (key: string) => Promise<ReviewRound>): Promise<Sent> {
+  const done: Sent = { sent: [], failed: [], tracker: [] }
+  for (const key of keys) {
+    try {
+      const round = await post(key)
+      if (round.error) done.failed.push({ key, reason: round.error, recorded: true })
+      else done.sent.push(key)
+      if (round.trackerError) done.tracker.push(`${key}: ${round.trackerError}`)
+    } catch (err) {
+      done.failed.push({ key, reason: errorText(err), recorded: false })
+    }
+  }
+  return done
+}
+
+export function sentText({ sent, failed }: Sent): string {
+  const to = sent.length ? [`Sent to ${sent.join(', ')}.`] : []
+  return [...to, ...failed.map((f) => `Not sent to ${f.key} (${f.reason.replace(/\.$/, '')}).`)].join(' ')
+}
+
+// ---- Merge
+
+export type MergeRow = { key: string; lines: string[]; reason: string | undefined; merged: boolean }
+
+function repoLine(r: ReviewRepo): string {
+  if (r.merge === 'conflict') return `${r.name}: conflict in ${r.conflictFiles?.join(', ') ?? 'some files'}`
+  if (r.ahead === 0) return `${r.name}: no commits to merge`
+  if (r.merge === 'rebase') return `${r.name}: rebase, ${count(r.behind, 'new commit')} on ${r.base}`
+  return `${r.name}: fast-forward`
+}
+
+function mergeRow(key: string, state: ReviewState, round: number, repos: ReviewRepo[]): MergeRow {
+  let reason: string | undefined
+  if (repos.some((r) => r.merge === 'conflict')) reason = 'a repo has a conflict'
+  else if (state === 'waiting') reason = `the agent works${round ? ` on round ${round}` : ''}`
+  else if (!repos.some((r) => r.ahead > 0)) reason = 'no commits to merge'
+  const merged = state === 'merged'
+  return { key, lines: repos.map(repoLine), reason: merged ? 'merged' : reason, merged }
+}
+
+// One row for each part of a folded review, else one row.
+export function mergeRows({ summary: s }: ReviewDetail): MergeRow[] {
+  if (!s.parts) return [mergeRow(s.key, s.state, s.round, s.repos)]
+  return s.parts.map((p) =>
+    mergeRow(
+      p.key,
+      p.state,
+      p.round,
+      s.repos.filter((r) => (r.item ?? s.key) === p.key),
+    ),
+  )
+}
+
+// The item goes to Done only when the merge takes all open parts.
+export const canSetDone = (rows: MergeRow[], picked: string[]): boolean =>
+  rows.every((r) => r.merged || picked.includes(r.key))
+
+export function mergeRequest(
+  rows: MergeRow[],
+  picked: string[],
+  removeGroup: boolean,
+  setDone: boolean,
+): MergeRequest {
+  const all = canSetDone(rows, picked)
+  return { removeGroup, setDone: setDone && all, ...(all ? {} : { items: picked }) }
+}
+
+const RESULTS = {
+  merged: 'merged',
+  rebased: 'rebased, then merged',
+  conflict: 'conflict',
+  skipped: 'skipped',
+}
+
+export function resultLines(res: MergeResult): string[] {
+  return res.repos.map((r) => {
+    const files = r.conflictFiles?.length ? ` in ${r.conflictFiles.join(', ')}` : ''
+    return `${r.item ? `${r.item} ` : ''}${r.name}: ${RESULTS[r.result]}${files}`
+  })
+}
+
+// The review that has a conflict after a merge.
+export function conflictKey(res: MergeResult, key: string): string | undefined {
+  const stopped = res.repos.find((r) => r.result === 'conflict')
+  return stopped && (stopped.item ?? key)
+}
+
+// The daemon can still merge when the answer is lost. The page reads again and does not send again.
+export const lostAnswer = (err: unknown): boolean =>
+  err instanceof ApiError && [0, 502, 503, 504].includes(err.status)
 
 // ---- Arbor links
 
