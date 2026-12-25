@@ -16,7 +16,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	webstream "github.com/oversire/cli/internal/server"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
@@ -330,7 +330,7 @@ func (t *eventTail) socket(ctx context.Context) (connected bool, err error) {
 			if t.epoch == "" {
 				t.epoch, t.cursor = f.Epoch, f.Head
 			}
-			sub, err := json.Marshal(webstream.FeedSub{Sub: t.topics, After: &t.cursor, Epoch: t.epoch})
+			sub, err := json.Marshal(webserver.FeedSub{Sub: t.topics, After: &t.cursor, Epoch: t.epoch})
 			if err != nil {
 				return connected, fmt.Errorf("encode the topics: %w", err)
 			}

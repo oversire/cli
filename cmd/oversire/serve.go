@@ -34,7 +34,7 @@ import (
 	"github.com/oversire/cli/hub"
 	"github.com/oversire/cli/internal/backup"
 	"github.com/oversire/cli/internal/core/config"
-	webstream "github.com/oversire/cli/internal/server"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/keepgoing"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/lease"
@@ -108,7 +108,7 @@ type parts struct {
 	local       *localSessions
 	serveCfg    config.ServeConfig
 	dbs         *dataFiles
-	pageSignals *webstream.Signals
+	pageSignals *webserver.Signals
 
 	// buildSessionBook
 	rows        *events.Store
@@ -375,7 +375,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	if err != nil {
 		return nil, err
 	}
-	pageSignals := webstream.NewSignals()
+	pageSignals := webserver.NewSignals()
 	c.atExit = func() {
 		if err := dbs.close(); err != nil {
 			c.log.Warn("stop: close the data files", "err", err)

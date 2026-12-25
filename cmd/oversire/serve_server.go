@@ -17,7 +17,7 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/hub"
-	webstream "github.com/oversire/cli/internal/server"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/lease"
 	"github.com/oversire/cli/link"
 	"github.com/oversire/cli/pace"
@@ -54,8 +54,8 @@ func (c *cli) buildServer(ctx context.Context, p *parts) error {
 	}
 	srv := server.NewServer(serveCfg, info, store, hints, book, ingest)
 	srv.Log, srv.Names = c.log, web.Hosts
-	srv.Stream = webstream.NewStream(rows.Log(), pageSignals, version)
-	srv.Handle(server.WebReportRoute(webstream.NewReportBook(c.log, srv.RoutePattern, time.Now)))
+	srv.Stream = webserver.NewStream(rows.Log(), pageSignals, version)
+	srv.Handle(server.WebReportRoute(webserver.NewReportBook(c.log, srv.RoutePattern, time.Now)))
 	if c.logBook != nil {
 		srv.Handle(c.logBook.TraceRoute(rows.Log()))
 	}
@@ -110,7 +110,7 @@ func (c *cli) buildRoutes(ctx context.Context, p *parts) error {
 	leases.OnChange = func(l wire.Lease) {
 		keeper.Changed(l)
 		p.handover.Wake()
-		pageSignals.Changed(webstream.SignalGroup)
+		pageSignals.Changed(webserver.SignalGroup)
 	}
 	srv.Handle(lease.NewRoutes(leases, store).Routes()...)
 	srv.Handle(keeper.Routes(store)...)
@@ -135,10 +135,10 @@ func (c *cli) buildActions(ctx context.Context, p *parts) error {
 	acts := action.NewBook(action.Options{Keeper: keeper, Home: action.NewForward(store, &http.Client{Transport: homeTransport}),
 		NoHome: noHome, Machine: cfg.Machine(), Version: version, Log: c.log, Human: capt.Human()})
 	addAgentActions(acts, selfMachine, agentCatalog, accDefs, accRoutes, importRoutes, pricesBook, eventRoutes)
-	acts.Add(webstream.SettingsActions(prefs.book)...)
+	acts.Add(webserver.SettingsActions(prefs.book)...)
 	acts.Add(backupActions(backups)...)
 	srv.Handle(acts.Routes()...)
-	srv.Handle(webstream.SettingsRoutes(prefs.book)...)
+	srv.Handle(webserver.SettingsRoutes(prefs.book)...)
 	p.acts = acts
 	return nil
 }

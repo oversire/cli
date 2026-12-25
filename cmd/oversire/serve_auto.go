@@ -28,7 +28,7 @@ import (
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
-	webstream "github.com/oversire/cli/internal/server"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/needs"
@@ -218,7 +218,7 @@ func (c *cli) buildConductor(ctx context.Context, p *parts) error {
 	conductRows := capture.NewConductRows(capt)
 	conducts := conduct.NewEngine(conduct.NewStore(filepath.Join(data, "conduct")), paceBook, func(r wire.ConductRun) {
 		conductRows.OnChange(r)
-		pageSignals.Changed(webstream.SignalRuns)
+		pageSignals.Changed(webserver.SignalRuns)
 	}, time.Now)
 	conducts.Log = c.log
 	paceReg.OnBind(paceBind{conducts}.bound)
@@ -761,7 +761,7 @@ func (d noticesServe) serveNotices() func(context.Context) error {
 	d.srv.Handle(desk.Routes(d.wrap)...)
 	d.srv.Handle(light.Routes(d.wrap)...)
 	d.srv.Handle(pop.Routes(d.wrap)...)
-	d.srv.Handle(webstream.NewHandoffs(time.Now).Routes()...)
+	d.srv.Handle(webserver.NewHandoffs(time.Now).Routes()...)
 	d.srv.Handle(folders.Routes()...)
 	return desk.Run
 }

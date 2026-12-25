@@ -26,7 +26,7 @@ import (
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
-	webstream "github.com/oversire/cli/internal/server"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/lease"
 	"github.com/oversire/cli/poll"
@@ -363,7 +363,7 @@ func (c *cli) buildJobs(ctx context.Context, p *parts) error {
 	oplog, store, device, prefs, ciBook, srv := p.oplog, p.store, p.device, p.prefs, p.ciBook, p.srv
 	acts, feed, starts, plan, findings, jobOptions := p.acts, p.feed, p.starts, p.plan, p.findings, p.jobOptions
 	explainer := p.explainer
-	findingNotify := func(wire.VerifyFinding) { pageSignals.Changed(webstream.SignalFindings) }
+	findingNotify := func(wire.VerifyFinding) { pageSignals.Changed(webserver.SignalFindings) }
 	jobsRead := jobsServe{sessions: sessionHost{machine: cfg.Machine(), reg: reg, book: book, group: store, settings: prefs.book, log: c.log},
 		feed: feed, plan: plan, ci: ciBook, oplog: oplog, device: device, explain: explainer.Auto, findings: findings, changed: findingNotify,
 		acts: acts, board: p.board, rows: rows}

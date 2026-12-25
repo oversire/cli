@@ -16,7 +16,7 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/core/config"
-	webstream "github.com/oversire/cli/internal/server"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/keepgoing"
 	"github.com/oversire/cli/orcawatch"
 	"github.com/oversire/cli/questions"
@@ -213,10 +213,10 @@ func (h orcaHints) HintPane(pane string) {
 // sessionHints signals the pages at each hint of a session: the summary and the progress have no event row.
 type sessionHints struct {
 	*eventlog.Log
-	signals *webstream.Signals
+	signals *webserver.Signals
 }
 
 func (h sessionHints) Append(e wire.ProviderEvent) {
 	h.Log.Append(e)
-	h.signals.Changed(webstream.SignalSessions)
+	h.signals.Changed(webserver.SignalSessions)
 }

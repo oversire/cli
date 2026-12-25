@@ -24,7 +24,7 @@ import (
 
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/internal/core/config"
-	webstream "github.com/oversire/cli/internal/server"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/logbook"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/websession"
@@ -528,7 +528,7 @@ func TestWebReportRights(t *testing.T) {
 	h := newHome(t)
 	var log bytes.Buffer
 	lines := slog.New(logbook.New(&log, new(slog.LevelVar)))
-	h.srv.Handle(server.WebReportRoute(webstream.NewReportBook(lines, h.srv.RoutePattern, func() time.Time { return h.now })))
+	h.srv.Handle(server.WebReportRoute(webserver.NewReportBook(lines, h.srv.RoutePattern, func() time.Time { return h.now })))
 	const path, token = "/v1/web-reports", "ghp_0123456789abcdef0123"
 	body := `{"tab":"t1","reports":[{"kind":"call","message":"token=` + token + `","stack":"at f (a.js:1:2) ` + token + `",` +
 		`"count":1,"status":500,"call":"GET /v1/thing","before":["click ` + token + `","POST /v1/nothing/abc 403"],"at":"2026-12-24T10:00:00Z"}]}`

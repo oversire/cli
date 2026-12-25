@@ -17,7 +17,7 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
-	webstream "github.com/oversire/cli/internal/server"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/lease"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/runtime/orca"
@@ -40,7 +40,7 @@ func (c *cli) buildFleet(ctx context.Context, p *parts) error {
 	groupSecrets := secret.New(proc.Local{}, goos, secret.Group, filepath.Join(c.paths.Dir, "group.secret"), exec.LookPath)
 	orcaCLI.WithPairing(orca.NewPairing(secret.New(proc.Local{}, goos, secret.Orca, filepath.Join(c.paths.Dir, "orca.pairing"), exec.LookPath)))
 	store := group.NewStore(filepath.Join(c.paths.Dir, "group.json"), groupSecrets, time.Now,
-		func() { pageSignals.Changed(webstream.SignalGroup) })
+		func() { pageSignals.Changed(webserver.SignalGroup) })
 	store.Log = c.log
 	// A Windows machine cannot be the home (OVERSIRE-1191). Alone, it is the home of its own group and runs nothing.
 	noHome := ""
@@ -67,7 +67,7 @@ func (c *cli) buildFleet(ctx context.Context, p *parts) error {
 	if err := store.EnsureCreated(self); err != nil {
 		return err
 	}
-	joins := group.NewJoins(store, func() { pageSignals.Changed(webstream.SignalGroup) }, time.Now)
+	joins := group.NewJoins(store, func() { pageSignals.Changed(webserver.SignalGroup) }, time.Now)
 	joins.Rows = capt
 	syncer := group.NewSyncer(store, tailnet.Peers, c.log)
 	syncer.Rows = capt
