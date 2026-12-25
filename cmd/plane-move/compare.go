@@ -49,11 +49,13 @@ var (
 	blockRE      = regexp.MustCompile(`(?s)<p[^>]*>(?:[^<]|<[^/p][^>]*>|</[^p][^>]*>)*?(?:OverSire|Cat Eye) block ▾.*?(?:OverSire|Cat Eye) block ▴.*?</p>`)
 	htmlSourceRE = regexp.MustCompile(`<(?:img|image-component)\b[^>]*?\ssrc="(?:[^"]*/api/assets/[^"]*/)?` + uuidPattern + `/?"`)
 	mdSourceRE   = regexp.MustCompile(`!\[[^\]]*\]\(` + uuidPattern + `\)`)
-	mdOnlyRE     = regexp.MustCompile("!\\[[^\\]]*\\]\\([^)\\s]*\\)|(?m:^\\s*```[\\w+#-]*$)|(?m:^[\\s>]*(?:[0-9]+\\.|-)\\s+(?:\\[[ xX]\\])?)")
+	mdOnlyRE     = regexp.MustCompile("!\\[\\]\\([^)\\s]*\\)|(?m:^[\\s>]*(?:[0-9]+\\.|-)\\s+(?:\\[[ xX]\\])?)")
 	mdTargetRE   = regexp.MustCompile(`\]\([^)]*\)`)
-	urlRE        = regexp.MustCompile(`https?://[^\s)\]<>"']+`)
-	wordRE       = regexp.MustCompile(`[\p{L}\p{N}]+`)
-	itemKeyRE    = regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9]*-[0-9]+\b`)
+	// Marks of Markdown that a text of Plane can also have as plain words: a code fence and the number of a list.
+	mdMarkRE  = regexp.MustCompile("```[\\w+#-]*|\\b[0-9]+\\.(?:[^\\p{L}\\p{N}]|$)")
+	urlRE     = regexp.MustCompile(`https?://[^\s)\]<>"']+`)
+	wordRE    = regexp.MustCompile(`[\p{L}\p{N}]+`)
+	itemKeyRE = regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9]*-[0-9]+\b`)
 )
 
 const uuidPattern = `([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})`
@@ -615,6 +617,7 @@ func (p *planePull) mention(tag string) string {
 // plain is the text of the HTML that the store has to have.
 func (p *planePull) plain(source string) string {
 	source = blockRE.ReplaceAllString(source, "")
+	source = strings.ReplaceAll(source, "<code></code>", "``") // the editor of Plane splits a fence so
 	source = mentionRE.ReplaceAllStringFunc(source, p.mention)
 	return html.UnescapeString(tagRE.ReplaceAllString(source, " "))
 }
@@ -624,9 +627,9 @@ func plainMarkdown(source string) string {
 }
 
 // fingerprint tells the words of a text. Addresses and item keys do not count: load writes them in a new form. Link
-// targets do not count on both sides, because a text of Plane can have Markdown as plain words.
+// targets and marks do not count on both sides, because a text of Plane can have Markdown as plain words.
 func fingerprint(plain string) string {
-	plain = mdTargetRE.ReplaceAllString(plain, "]")
+	plain = mdMarkRE.ReplaceAllString(mdTargetRE.ReplaceAllString(plain, "]"), " ")
 	words := wordRE.FindAllString(strings.ToLower(itemKeyRE.ReplaceAllString(urlRE.ReplaceAllString(plain, " "), " ")), -1)
 	sum := sha256.Sum256([]byte(strings.Join(words, " ")))
 	return fmt.Sprintf("%d words %x", len(words), sum[:4])
