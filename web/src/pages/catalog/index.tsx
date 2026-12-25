@@ -18,6 +18,7 @@ import { Count } from '../../ui/Count'
 import { Dialog } from '../../ui/Dialog'
 import { Facts } from '../../ui/Facts'
 import { Field } from '../../ui/Field'
+import { FileLink } from '../../ui/FileLink'
 import { ICON_NAMES, Icon } from '../../ui/Icon'
 import { IconButton } from '../../ui/IconButton'
 import { Kbd } from '../../ui/Kbd'
@@ -170,6 +171,8 @@ function Buttons() {
         <IconButton icon="more" label="More" />
         <LinkButton to="catalog">Link button</LinkButton>
         <Link to="catalog">Link</Link>
+        <FileLink name="tracker.pdf" url="https://example.com/tracker.pdf" />
+        <FileLink name="home.pdf" url="/v1/item-files/none?key=CAT-1" />
         <Kbd>Mod+K</Kbd>
         <OpenIn target={{ logs: true }} />
       </div>

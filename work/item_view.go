@@ -101,12 +101,7 @@ func (x extras) row(s Snap, i provider.Item, below map[string]bool) wire.ItemRow
 	if n := slices.IndexFunc(s.Epics, func(e provider.Epic) bool { return e.ID == i.EpicID }); n >= 0 {
 		row.Epic = x.epics[epicSlot(s.Epics[n])]
 	}
-	for _, k := range s.Children(i.ID) {
-		row.SubTotal++
-		if s.finished(k, below) {
-			row.SubDone++
-		}
-	}
+	row.SubDone, row.SubTotal = s.progress(i.ID, below)
 	return row
 }
 
@@ -158,12 +153,45 @@ func (r *Reads) full(x *reading, p *pageData, out *wire.ItemView) {
 	if p.relations != nil || !loaded {
 		out.Notes = append(out.Notes, "The relations did not load.")
 	}
+	titles, err := r.b.titles(list)
+	if err != nil {
+		out.Notes = append(out.Notes, "The titles of the relations did not load.")
+	}
 	for _, rel := range list {
 		key := strings.ToUpper(rel.Item.Key)
-		other, _ := r.b.Item(key)
 		done, _ := p.finished(key)
-		out.Relations = append(out.Relations, wire.ItemRelated{Kind: rel.Kind, Key: key, Title: other.Item.Title, Done: done})
+		out.Relations = append(out.Relations, wire.ItemRelated{Kind: rel.Kind, Key: key, Title: titles[key], Done: done})
 	}
+}
+
+// titles gives the title of the other item of each relation by upper-case key. Those of built-in items that are not
+// loaded come from the ticket store in one read.
+func (b *Board) titles(list []wire.ItemRelation) (map[string]string, error) {
+	loaded, err := b.items()
+	if err != nil {
+		return nil, err
+	}
+	out, ids := map[string]string{}, []string{}
+	for _, r := range list {
+		key := strings.ToUpper(r.Item.Key)
+		if it, ok := loaded[key]; ok {
+			out[key] = it.Item.Title
+		} else if builtin(r.Item.Project.Account) {
+			ids = append(ids, r.Item.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	t, err := b.ticketStore()
+	if err != nil {
+		return out, err
+	}
+	items, err := t.ItemsByID(b.o.Base, ids)
+	for _, i := range items {
+		out[strings.ToUpper(i.Key)] = i.Title
+	}
+	return out, err
 }
 
 // attachments reads the files of an item. note gets each part that did not load.

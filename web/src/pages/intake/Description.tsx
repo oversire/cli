@@ -1,17 +1,19 @@
 // The description of an intake item: the view, the editor and the files.
 import { useEffect, useRef, useState } from 'preact/hooks'
+import { pictures } from '../../api/blobs'
 import { errorText } from '../../api/client'
 import type { IntakeList, IntakeRow } from '../../api/wire/intake'
 import { ask } from '../../ui/ask'
 import { Button } from '../../ui/Button'
 import { Field } from '../../ui/Field'
+import { FileLink } from '../../ui/FileLink'
 import { Markdown } from '../../ui/Markdown'
 import { Section } from '../../ui/Section'
 import { Select } from '../../ui/Select'
 import { TextArea } from '../../ui/TextArea'
 import { TextInput } from '../../ui/TextInput'
 import { toast } from '../../ui/toast'
-import { pictures, read, run } from './data'
+import { read, run } from './data'
 import { FILE_LIMIT, PRIORITIES, sizeText } from './triage'
 
 export function Description({ row }: { row: IntakeRow }) {
@@ -209,9 +211,7 @@ export function Files({ row, writable, onAttached }: FilesProps) {
           {files.map((f) => (
             <li class="row" key={f.id}>
               {f.url ? (
-                <a class="lk cut" href={f.url} target="_blank" rel="noopener noreferrer">
-                  {f.name}
-                </a>
+                <FileLink class="lk cut" name={f.name} url={f.url} />
               ) : (
                 <span class="cut">{f.name}</span>
               )}

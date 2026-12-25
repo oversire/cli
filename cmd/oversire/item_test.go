@@ -547,7 +547,9 @@ func TestItemBatchCommand(t *testing.T) {
 func TestItemManyKeys(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	call := func(action string, args map[string]any) map[string]any { return map[string]any{"action": action, "args": args} }
+	call := func(action string, args map[string]any) map[string]any {
+		return map[string]any{"action": action, "args": args}
+	}
 	status := func(key, s string) map[string]any {
 		return call("item.setStatus", map[string]any{"key": key, "status": s, "force": false})
 	}

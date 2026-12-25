@@ -25,7 +25,7 @@ cli/web/
   embed.go  serve.go  serve_test.go  types_test.go (generator)  dist/.gitkeep    [1192]
   index.html  package.json  package-lock.json  tsconfig.json  vite.config.ts  biome.json
   src/main.tsx
-  src/api/     client.ts  live.ts  resource.ts  wire/<schema>.ts (generated)   [1192]
+  src/api/     client.ts  blobs.ts  live.ts  resource.ts  wire/<schema>.ts (generated)   [1192]
   src/shell/   registry.ts  areas.ts  router.ts  keys.ts  prefs.ts  Shell.tsx  Sidebar.tsx  TabBar.tsx  Palette.tsx  Help.tsx  More.tsx  [1192]
   src/ui/      one file for each part (section 7)                              [1192, 1194]
   src/vendor/  markdown-it, highlight.js, Mermaid: third-party files. Do not edit  [1194]
@@ -59,6 +59,7 @@ export function onCallEnd(fn: (end: CallEnd) => void): void   // one listener, t
 - A 401 opens the `pair` page.
 - An `AbortError` goes to the caller unchanged. Each other failure is an `ApiError`.
 - `GET /v1/sessions` needs `query: {schema: 3}`.
+- `src/api/blobs.ts` reads bytes: `blobURL(path): Promise<string>` (an object URL), `homeFile(url)` (the path of a file that the home keeps) and `pictures(images)` (the `image` of `Markdown`).
 - Types: `import type { DaemonSession } from '../../api/wire/daemon'`.
 
 ## 4. Live data
@@ -221,6 +222,7 @@ Common props (`class`, `data-fid`, native attributes) are not listed. CSS classe
 | `toast(o)` | `{title, body?, state?, actions?: {label, run}[]}`; 3 at most |
 | `announce(text)` | polite live region |
 | `Boundary` | `part` (the name in the report), `small?` (a badge), `page?` (the card has the frame of a page), children |
+| `FileLink` | `name`, `url` of a file. A file of the home is a button that saves the bytes. Each other file is a link |
 
 `OpenIn` [1203]: `target: {key | session | artifact | logs, file?}`. It shows "Show in Finder" and "Open in Terminal" when `session.local` is true.
 

@@ -278,10 +278,10 @@ func TestRecap(t *testing.T) {
 	if choice.Kind != wire.CatchPendingChoice || choice.Key != "FAKE-20" || choice.Text != "Comments stay in SQLite." || choice.Event != "s7" {
 		t.Fatalf("choice %+v", choice)
 	}
-	if err := r.ups.Confirm("FAKE-2", "other"); !server.NotFound.Of(err) {
+	if err := r.ups.Confirm(r.t.Context(), "FAKE-2", "other"); !server.NotFound.Of(err) {
 		t.Fatalf("err %v", err)
 	}
-	if err := r.ups.Confirm("FAKE-2", choice.ID); err != nil {
+	if err := r.ups.Confirm(r.t.Context(), "FAKE-2", choice.ID); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.get(); got.Recap == nil || slices.ContainsFunc(got.Pending, func(p wire.CatchPending) bool { return p.ID != "" }) {

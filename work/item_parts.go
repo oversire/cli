@@ -13,7 +13,7 @@ import (
 )
 
 // ItemParts reads and changes the comments, files and links of an item, and archives, deletes and restores an item.
-// It also finds an item that is not loaded by its key.
+// A tracker ref is enough for it, so it also acts on an item that is not loaded.
 type ItemParts struct {
 	b *Board
 	x *Context // the sessions of an item
@@ -55,36 +55,6 @@ func (p *ItemParts) Actions() []action.Spec {
 		spec("item.restore", "Restore item", "item restore", "Brings back an item that was deleted in the last 30 days.",
 			action.Change, p.restore, key),
 	}
-}
-
-// find gives the item of the key: a loaded one, else one that the tracker of its project knows. With ok false the
-// tracker has no item of the key, and it holds only the project and the key.
-func (b *Board) find(ctx context.Context, key string) (it Item, ok bool, err error) {
-	it, notLoaded := b.Item(key)
-	if notLoaded == nil {
-		return it, true, nil
-	}
-	key = strings.ToUpper(strings.TrimSpace(key))
-	prefix, _, _ := strings.Cut(key, "-")
-	s, err := b.Project(prefix)
-	if err != nil {
-		return Item{}, false, notLoaded
-	}
-	t, err := b.Tracker(ctx, s.Summary.Ref.Account)
-	if err != nil {
-		return Item{}, false, err
-	}
-	resolver, can := t.(provider.ItemKeyResolver)
-	if !can {
-		return Item{}, false, notLoaded
-	}
-	it = Item{Project: s.ProjectSnapshot, Item: provider.Item{Key: key}}
-	ref, err := resolver.ItemByKey(ctx, key)
-	if errors.Is(err, provider.ErrNotFound) {
-		return it, false, nil
-	}
-	it.Item.ID, it.Item.Key, it.Item.URL = ref.ID, ref.Key, ref.URL
-	return it, err == nil, err
 }
 
 // at decodes the args into in and gives the write of the item of the key.

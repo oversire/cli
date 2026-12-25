@@ -236,13 +236,13 @@ func (x *Context) read(ctx context.Context, c action.Call) (action.Answer, error
 		f.Questions[n].Text = shorten(f.Questions[n].Text, factsText)
 	}
 	b := x.o.Board
-	items, err := b.items()
-	if err != nil {
-		return action.Answer{}, err
-	}
-	it, found := items[key]
-	if !found {
+	it, err := b.ask(ctx, key)
+	found := err == nil
+	switch {
+	case action.Refused(err):
 		f.Notes = append(f.Notes, "OverSire has no loaded item "+key+".")
+	case err != nil: // the code and the sessions are still known
+		f.Notes = append(f.Notes, "The item did not load: "+err.Error())
 	}
 	linked, err := x.code(&f)
 	if err != nil {
@@ -254,7 +254,7 @@ func (x *Context) read(ctx context.Context, c action.Call) (action.Answer, error
 	var s Snap
 	if found {
 		s = withCategories(it.Project, b.o.Settings.Now())
-		x.item(ctx, &f, s, it, items)
+		x.item(ctx, &f, s, it)
 	}
 	x.branch(&f, s, it, found)
 	x.runs(ctx, &f, linked)
@@ -347,7 +347,7 @@ func newestFirst(runs []wire.CIRun) {
 	slices.SortStableFunc(runs, func(a, b wire.CIRun) int { return cmp.Compare(b.UpdatedAt, a.UpdatedAt) })
 }
 
-func (x *Context) item(ctx context.Context, f *Facts, s Snap, it Item, items map[string]Item) {
+func (x *Context) item(ctx context.Context, f *Facts, s Snap, it Item) {
 	b := x.o.Board
 	row := s.row(it.Item)
 	row.StatusID = "" // WorkFacts has no status id
@@ -358,29 +358,14 @@ func (x *Context) item(ctx context.Context, f *Facts, s Snap, it Item, items map
 	for n := range f.SubItems {
 		f.SubItems[n].StatusID = ""
 	}
-	// The index counts also the sub-items that are not loaded.
-	states := map[string]string{}
-	for _, i := range s.Index {
-		if i.ParentID == it.Item.ID {
-			states[i.ID] = i.StateID
-		}
-	}
-	for _, i := range kids {
-		states[i.ID] = i.StatusOptionID
-	}
-	p := progressFact{Total: len(states)}
-	for id, status := range states {
-		if s.Closed(status) && !below[id] {
-			p.Done++
-		}
-	}
-	if p.Total > 0 {
+	var p progressFact
+	if p.Done, p.Total = s.progress(it.Item.ID, below); p.Total > 0 {
 		f.Progress = &p
 	}
 	if n := p.Total - len(kids); n > 0 {
 		f.Notes = append(f.Notes, fmt.Sprintf("%d sub-items are not loaded.", n))
 	}
-	x.relations(ctx, f, it, items)
+	x.relations(ctx, f, it)
 	areas, err := store.NewCollection[struct {
 		Item  wire.ItemRef `json:"item"`
 		Areas []string     `json:"areas"`
@@ -396,7 +381,7 @@ func (x *Context) item(ctx context.Context, f *Facts, s Snap, it Item, items map
 	x.activity(ctx, f, s, it)
 }
 
-func (x *Context) relations(ctx context.Context, f *Facts, it Item, items map[string]Item) {
+func (x *Context) relations(ctx context.Context, f *Facts, it Item) {
 	b := x.o.Board
 	t, err := b.Tracker(ctx, it.Project.Summary.Ref.Account)
 	if err != nil {
@@ -420,9 +405,13 @@ func (x *Context) relations(ctx context.Context, f *Facts, it Item, items map[st
 		return
 	}
 	f.Relations = []relationFact{}
+	titles, err := b.titles(list)
+	if err != nil {
+		f.Notes = append(f.Notes, "The titles of the relations did not load: "+err.Error())
+	}
 	outside := b.outside()
 	for _, r := range list {
-		row := relationFact{Kind: r.Kind, Key: r.Item.Key, Title: items[strings.ToUpper(r.Item.Key)].Item.Title}
+		row := relationFact{Kind: r.Kind, Key: r.Item.Key, Title: titles[strings.ToUpper(r.Item.Key)]}
 		if done, known := outside(r.Item.Key); known {
 			row.Done = &done
 		}

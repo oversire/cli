@@ -160,7 +160,7 @@ func (w *EpicWrites) move(ctx context.Context, who server.Who, s Snap, t epicTra
 
 func (w *EpicWrites) setEpic(ctx context.Context, c action.Call) (action.Answer, error) {
 	var in struct{ Key, Epic string }
-	it, s, err := w.b.open(c, &in, &in.Key)
+	it, s, err := w.b.open(ctx, c, &in, &in.Key)
 	if err != nil {
 		return action.Answer{}, err
 	}
@@ -399,18 +399,21 @@ func (w *EpicWrites) autoClose(ctx context.Context, c action.Call) (action.Answe
 		Data: map[string]any{"project": s.Summary.Identifier, "on": on}}, nil
 }
 
-// loaded gives the loaded items of the keys. It refuses the call when one is not there.
-func loaded(s Snap, keys []string) ([]provider.Item, error) {
+// loaded gives the items of the keys in the project. It refuses the call when one is not there.
+func (b *Board) loaded(s Snap, keys []string) ([]provider.Item, error) {
 	if len(keys) == 0 {
 		return nil, action.NotAllowed("Give the item keys.")
 	}
 	out := make([]provider.Item, len(keys))
 	for n, key := range keys {
-		at := slices.IndexFunc(s.Items, func(i provider.Item) bool { return strings.EqualFold(i.Key, key) })
-		if at < 0 {
+		it, err := b.Item(key)
+		if err != nil && !action.Refused(err) {
+			return nil, err
+		}
+		if err != nil || it.Project.Summary.Ref.StoreKey() != s.Summary.Ref.StoreKey() {
 			return nil, action.NotAllowed("%s has no loaded item %s.", s.Summary.Identifier, strings.ToUpper(key))
 		}
-		out[n] = s.Items[at]
+		out[n] = it.Item
 	}
 	return out, nil
 }
@@ -431,7 +434,7 @@ func (w *EpicWrites) addItems(ctx context.Context, c action.Call) (action.Answer
 	if err != nil {
 		return action.Answer{}, err
 	}
-	items, err := loaded(hit.Project, in.Keys)
+	items, err := w.b.loaded(hit.Project, in.Keys)
 	if err != nil {
 		return action.Answer{}, err
 	}
@@ -457,7 +460,7 @@ func (w *EpicWrites) removeItems(ctx context.Context, c action.Call) (action.Ans
 	if err != nil {
 		return action.Answer{}, err
 	}
-	items, err := loaded(s, in.Keys)
+	items, err := w.b.loaded(s, in.Keys)
 	if err != nil {
 		return action.Answer{}, err
 	}

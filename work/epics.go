@@ -44,7 +44,17 @@ func (b *Board) Epic(text, project string) (EpicHit, error) {
 	}
 	hits := findEpics(all, text)
 	if len(hits) == 1 {
-		return hits[0], nil
+		// The members of a built-in epic come with it, with their sub-items: the epic reads show their titles.
+		hit := hits[0]
+		var ids []string
+		of := hit.Project.epicOf()
+		for _, i := range hit.Project.Index {
+			if of(i.ID) == hit.Epic.ID {
+				ids = append(ids, i.ID)
+			}
+		}
+		hit.Project.ProjectSnapshot = b.filled(hit.Project.ProjectSnapshot, ids)
+		return hit, nil
 	}
 	labels := func(list []EpicHit, withProject bool) string {
 		out := make([]string, len(list))

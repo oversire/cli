@@ -51,6 +51,14 @@ func (b *Board) ShowItem(p wire.ProjectRef, i provider.Item) {
 	}, func(s *docs.ProjectSnapshot) { s.Items = append(s.Items, i) })
 }
 
+// showAsked keeps an item that a call asked for in view until the next read of its project.
+func (b *Board) showAsked(p wire.ProjectRef, i provider.Item) {
+	is := func(x provider.Item) bool { return x.ID == i.ID }
+	b.keep(p, func(s docs.ProjectSnapshot, at time.Time) bool {
+		return slices.ContainsFunc(s.Items, is) || after(s, at)
+	}, func(s *docs.ProjectSnapshot) { s.Items = append(s.Items, i) })
+}
+
 // ShowEpic shows a made epic until a read has it.
 func (b *Board) ShowEpic(p wire.ProjectRef, e provider.Epic) {
 	is := func(x provider.Epic) bool { return x.ID == e.ID }

@@ -1,4 +1,5 @@
 // The Plan tab: the plan that waits for a review, else the plan of the description.
+import { pictures } from '../../api/blobs'
 import { canWrite } from '../../api/session'
 import type { ReviewDetail } from '../../api/wire/review'
 import type { ItemView } from '../../api/wire/work'
@@ -11,7 +12,6 @@ import { Markdown } from '../../ui/Markdown'
 import { Section } from '../../ui/Section'
 import { Status } from '../../ui/Status'
 import { deskPath } from '../review/model'
-import { pictures } from '../work-kit/reads'
 import { run, useItem, useReview } from './data'
 import { planPart, planWaits } from './model'
 

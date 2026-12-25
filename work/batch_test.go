@@ -25,6 +25,17 @@ import (
 type stepped struct {
 	*providertest.FakeTracker
 	create func(title string) error // nil: no control
+	asked  []string                 // the reads of one item
+}
+
+func (s *stepped) Item(ctx context.Context, i wire.ItemRef) (provider.Item, error) {
+	s.asked = append(s.asked, "item "+i.ID)
+	return s.FakeTracker.Item(ctx, i)
+}
+
+func (s *stepped) ItemByKey(ctx context.Context, key string) (wire.ItemRef, error) {
+	s.asked = append(s.asked, "key "+key)
+	return s.FakeTracker.ItemByKey(ctx, key)
 }
 
 func (s *stepped) Create(ctx context.Context, p wire.ProjectRef, d provider.ItemDraft) (wire.ItemRef, error) {

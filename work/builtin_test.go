@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/core/event"
@@ -590,4 +591,188 @@ func TestBuiltinSubItems(t *testing.T) {
 	r.do("", "item.setStatus", `{"key":"ABC-3","status":"todo"}`)
 	r.do("", "item.closeSubItems", `{"key":"ABC-1"}`)
 	all("close", func(v wire.ItemView) bool { return v.Status == "Done" && len(v.Comments) == 1 })
+}
+
+// oldRig has a built-in project with 400 closed items. The first items are older than all that the board loads: ABC-1
+// with the sub-items ABC-2 and ABC-3, in the epic "Old work". The open ABC-4 relates to ABC-2.
+func oldRig(t *testing.T) *builtinRig {
+	r := newBuiltinRig(t, "ABC")
+	addContext(r.rig, contextFacts{})
+	r.book.Add(work.NewItemParts(r.board, work.NewContext(work.ContextOptions{Board: r.board,
+		Sessions: func(string) []work.SessionFact { return nil }})).Actions()...)
+	for _, args := range []string{`"title":"Old parent"`, `"title":"Old child","parent":"ABC-1"`,
+		`"title":"Old sibling","parent":"ABC-1"`, `"title":"Open one"`} {
+		r.do("", "item.create", `{"project":"ABC",`+args+`}`)
+	}
+	r.do("", "epic.create", `{"project":"ABC","title":"Old work"}`)
+	r.do("", "epic.addItems", `{"epic":"Old work","keys":["ABC-1","ABC-2"]}`)
+	r.do("", "item.relate", `{"key":"ABC-4","kind":"relatesTo","other":"ABC-2"}`)
+	r.do("", "item.comment", `{"key":"ABC-2","body":"From the start."}`)
+	for _, key := range []string{"ABC-2", "ABC-3", "ABC-1"} {
+		r.do("", "item.setStatus", `{"key":"`+key+`","status":"Done"}`)
+	}
+	open, err := r.board.Item("ABC-4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := open.Project.Summary.Ref
+	statuses, err := r.tracker.Statuses(t.Context(), project)
+	done := slices.IndexFunc(statuses, func(o provider.StatusOption) bool { return o.Name == "Done" })
+	if err != nil || done < 0 {
+		t.Fatal(statuses, err)
+	}
+	for n := range 400 {
+		if _, err := r.tracker.Create(t.Context(), project, provider.ItemDraft{Title: fmt.Sprintf("Closed %d", n),
+			Status: statuses[done].ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.do("", "item.comment", `{"key":"ABC-4","body":"The board reads the project again."}`)
+	for len(r.changes()) > 0 {
+	}
+	if got := r.read("item.list", `{"group":"done","limit":1000}`); strings.Contains(got, `"ABC-2"`) {
+		t.Fatal("the board loads ABC-2: the test shows nothing")
+	}
+	return r
+}
+
+// has checks that the data of a read has each part.
+func (r *builtinRig) has(id, args string, parts ...string) {
+	r.t.Helper()
+	got := r.read(id, args)
+	for _, part := range parts {
+		if !strings.Contains(got, part) {
+			r.t.Errorf("%s %s: no %s in %.2000s", id, args, part, got)
+		}
+	}
+}
+
+func TestOldBuiltinItem(t *testing.T) {
+	t.Parallel()
+	r := oldRig(t)
+
+	child := r.view("ABC-2")
+	got := fmt.Sprint(child.Title, child.Status, child.Parent, child.ParentInfo.Title, len(child.Siblings), len(child.Comments), child.Epic != "")
+	if want := fmt.Sprint("Old child", "Done", "ABC-1", "Old parent", 2, 1, true); got != want {
+		t.Errorf("ABC-2 = %s, want %s", got, want)
+	}
+	if rel := child.Relations; len(rel) != 1 || rel[0].Key != "ABC-4" || rel[0].Title != "Open one" || len(child.Notes) > 0 {
+		t.Errorf("the relations of ABC-2 = %+v %v", rel, child.Notes)
+	}
+	if rel := r.view("ABC-4").Relations; len(rel) != 1 || rel[0].Title != "Old child" || !rel[0].Done {
+		t.Errorf("the relations of ABC-4 = %+v", rel)
+	}
+	parent := r.view("ABC-1")
+	if subs := parent.SubItems; len(subs) != 2 || subs[0].Title != "Old child" || !subs[1].Done || parent.SubDone != 2 {
+		t.Errorf("the sub-items of ABC-1 = %+v, %d done", subs, parent.SubDone)
+	}
+	r.has("epic.show", `{"epic":"Old work"}`, `"key":"ABC-1","state":"done","status":"Done","title":"Old parent"`,
+		`"title":"Old child"`)
+	r.has("work.context", `{"key":"ABC-2"}`, `"title":"Old child"`, `"Open one"`)
+	r.has("item.history", `{"key":"ABC-3"}`, `"itemKey":"ABC-3"`)
+	r.has("item.markdown", `{"keys":["ABC-1","ABC-3","ABC-999"]}`, `"missing":["ABC-999"]`, "Old parent", "Old sibling")
+	ups := work.NewCatchUps(r.board, work.CatchUpDeps{
+		Rows:      func(context.Context, wire.EventQuery) (wire.EventPage, error) { return wire.EventPage{}, nil },
+		NotPushed: func(context.Context) []wire.NotPushed { return nil },
+		Status:    func(string) *wire.CatchStatus { return nil },
+		AI:        &fakeAI{},
+		Outputs:   ai.NewOutputs(store.NewCollection[wire.AIOutput](r.store, "ai-outputs", device), time.Now),
+	})
+	if up, err := ups.CatchUp(t.Context(), "abc-1"); err != nil || len(up.Board) < 2 || !slices.ContainsFunc(up.Board, func(row wire.CatchRow) bool { return row.Title == "Old child" }) {
+		t.Errorf("the catch-up of ABC-1 = %+v %v", up.Board, err)
+	}
+
+	// The list of a named project, or of a time, has all closed items: the newest first, in pages.
+	for args, want := range map[string]string{
+		`{"project":"ABC","group":"done","limit":1}`:                          `"title":"Closed 399"`,
+		`{"project":"ABC","group":"done","limit":2,"offset":401}`:             `"total":403`,
+		`{"project":"ABC","group":"done","text":"old child"}`:                 `"parent":"ABC-1"`,
+		`{"group":"done","updatedSince":"2000-01-01","limit":1,"offset":402}`: `"total":403`,
+	} {
+		r.has("item.list", args, want)
+	}
+
+	// Writes.
+	r.do("", "item.comment", `{"key":"ABC-2","body":"One more."}`)
+	if got := strings.Join(r.changes(), ", "); got != "comment.created fritz@example.com" {
+		t.Errorf("the rows of the comment = %q", got)
+	}
+	if got := r.view("ABC-2").Comments; len(got) != 2 {
+		t.Errorf("comments = %+v", got)
+	}
+	r.do("", "item.reopen", `{"key":"ABC-2"}`)
+	if got, up := r.view("ABC-2").Status, r.view("ABC-1").SubDone; got != "In Progress" || up != 1 {
+		t.Errorf("after reopen: %s, %d sub-items done", got, up)
+	}
+	r.has("item.list", `{"group":"progress"}`, `"ABC-2"`)
+	r.do("", "item.archive", `{"key":"ABC-3"}`)
+	if got := r.view("ABC-3").Title; got != "Old sibling" {
+		t.Errorf("the archived item = %q", got)
+	}
+	r.do("", "item.archive", `{"key":"ABC-3","on":false}`)
+	r.do("", "epic.addItems", `{"epic":"Old work","keys":["ABC-5"]}`)
+	r.has("epic.show", `{"epic":"Old work"}`, `"title":"Closed 0"`)
+
+	// A batch sees its own writes of old items: ABC-1 does not close with a sub-item that the batch opens.
+	out := r.batch("old-items", []string{call("item.setStatus", `{"key":"ABC-2","status":"done"}`),
+		call("item.setStatus", `{"key":"ABC-1","status":"todo"}`), call("item.setStatus", `{"key":"ABC-3","status":"todo"}`),
+		call("item.setStatus", `{"key":"ABC-1","status":"done"}`)})
+	if out.status == wire.AppCallOK || !strings.Contains(fmt.Sprint(out), "ABC-1 has 1 open sub-item") {
+		t.Errorf("the batch = %+v", out)
+	}
+}
+
+// A call of a person for one old item of a linked tracker costs one read, and each other caller costs none.
+func TestOldLinkedItemReads(t *testing.T) {
+	t.Parallel()
+	r := newBuiltinRig(t, "ABC")
+	r.book.Add(work.NewItemParts(r.board, work.NewContext(work.ContextOptions{Board: r.board,
+		Sessions: func(string) []work.SessionFact { return nil }})).Actions()...)
+	load := func() { r.loadClosed(time.Now(), 0) } // FAKE-1 is done, so the board does not have it
+	// asked gives the reads of one item since the last call.
+	asked := func() string {
+		out := strings.Join(r.linked.asked, ", ")
+		r.linked.asked = nil
+		return out
+	}
+	load()
+	if _, err := r.board.Item("FAKE-1"); err == nil || asked() != "" {
+		t.Fatal("a call with no person reads the item", err)
+	}
+
+	r.has("item.get", `{"key":"FAKE-1","full":true}`, "Ship the fake")
+	r.has("item.comments", `{"key":"FAKE-1"}`)
+	r.has("item.history", `{"key":"FAKE-1"}`)
+	r.has("item.get", `{"key":"fake-1"}`, "Ship the fake")
+	if got := asked(); got != "item i1" {
+		t.Errorf("the reads of one page = %q", got)
+	}
+
+	load() // the next read of the project drops it
+	r.do("", "item.reopen", `{"key":"FAKE-1"}`)
+	if got, status := asked(), r.rig.item("i1").StatusOptionID; got != "item i1" || status != "doing" {
+		t.Errorf("a write: reads %q, status %s", got, status)
+	}
+
+	// An item that is new since the read is not in the index.
+	load()
+	made, err := r.f.Create(t.Context(), r.project().Ref, provider.ItemDraft{Title: "New", Status: "done"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.has("item.get", `{"key":"`+made.Key+`"}`, "New")
+	if got := asked(); got != "key "+made.Key+", item "+made.ID {
+		t.Errorf("a new item: %q", got)
+	}
+
+	load()
+	for args, want := range map[string]string{`{"key":"FAKE-999"}`: "key FAKE-999", `{"key":"NOPE-1"}`: "",
+		`{"keys":["FAKE-1"]}`: ""} {
+		if _, err := r.run(t.Context(), "item.get", args, ""); err != nil {
+			t.Fatal(err)
+		}
+		if got := asked(); got != want {
+			t.Errorf("%s: reads %q, want %q", args, got, want)
+		}
+	}
 }

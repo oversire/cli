@@ -1,4 +1,4 @@
-import { ApiError, get, headers, send } from '../../api/client'
+import { ApiError, get, send } from '../../api/client'
 import type { AgentList } from '../../api/wire/agents'
 import type { AppCallResult } from '../../api/wire/app-call'
 import type {
@@ -50,25 +50,3 @@ export const needs = (signal?: AbortSignal) => at<NeedsList>('/v1/needs', signal
 export const catchUp = (key: string, signal?: AbortSignal) =>
   at<CatchUp>(`/v1/items/${encodeURIComponent(key)}/catch-up`, signal)
 export const digest = (signal?: AbortSignal) => at<CIDigest>('/v1/ci/digest', signal)
-
-const blobs = new Map<string, Promise<string | undefined>>()
-
-async function blobURL(path: string): Promise<string | undefined> {
-  // An <img> sends no CSRF header, so the page reads the bytes.
-  const res = await fetch(path, { headers: headers() })
-  return res.ok ? URL.createObjectURL(await res.blob()) : undefined
-}
-
-// The `image` of Markdown for the pictures of an item: `images` of ItemView.
-export function pictures(images: Record<string, string> = {}) {
-  return (src: string): Promise<string | undefined> => {
-    const path = images[src]
-    if (!path) return Promise.resolve(undefined)
-    let url = blobs.get(path)
-    if (!url) {
-      url = blobURL(path)
-      blobs.set(path, url)
-    }
-    return url
-  }
-}

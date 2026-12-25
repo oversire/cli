@@ -1,7 +1,7 @@
 // The data and the writes of the intake pages.
 import { computed } from '@preact/signals'
 import { useEffect } from 'preact/hooks'
-import { ApiError, errorText, get, headers, send } from '../../api/client'
+import { ApiError, errorText, get, send } from '../../api/client'
 import { type Resource, resource } from '../../api/resource'
 import { session } from '../../api/session'
 import type { AppCallResult } from '../../api/wire/app-call'
@@ -95,25 +95,3 @@ export const intakeBadge = computed(
     unwatched: () => void released?.then((release) => release()),
   },
 )
-
-const blobs = new Map<string, Promise<string | undefined>>()
-
-async function blobURL(path: string): Promise<string | undefined> {
-  // An <img> sends no CSRF header, so the page reads the bytes.
-  const res = await fetch(path, { headers: headers() })
-  return res.ok ? URL.createObjectURL(await res.blob()) : undefined
-}
-
-// The `image` of Markdown for the pictures of an intake item.
-export function pictures(images: Record<string, string> = {}) {
-  return (src: string): Promise<string | undefined> => {
-    const path = images[src]
-    if (!path) return Promise.resolve(undefined)
-    let url = blobs.get(path)
-    if (!url) {
-      url = blobURL(path)
-      blobs.set(path, url)
-    }
-    return url
-  }
-}

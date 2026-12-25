@@ -387,6 +387,9 @@ func (x *IntakeWrites) ref(ctx context.Context, p Snap, value string) (wire.Item
 			return s.Items[n].Ref(s.Summary.Ref), nil
 		}
 	}
+	if it, err := x.b.Item(value); err == nil {
+		return it.Ref(), nil
+	}
 	hit, err := x.b.FindIntake(ctx, p, value)
 	if err != nil {
 		return wire.ItemRef{}, action.NotAllowed("OverSire has no loaded item %s.", value)

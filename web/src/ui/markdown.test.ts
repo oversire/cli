@@ -28,6 +28,7 @@ describe('markdown', () => {
       ['href="http://here:7690/ui/work"'],
       ['target='],
     ],
+    ['makes no link of a file name', 'see README.md and run.sh', ['README.md and run.sh'], ['href']],
     ['makes no script link', '[a](javascript:alert(1))', ['[a]'], ['href']],
     [
       'makes a diagram box, with the source escaped',

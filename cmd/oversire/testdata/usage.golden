@@ -56,7 +56,7 @@ Usage:
                                                        show or set where the new artifacts of a project go
   oversire project runbooks [P] [--plan ID|default] [--ship ID|default] [--no-spec plan|hold] [--agent A|default]
                                                        show or set the Plan runbook, the Ship runbook and the rule for an item with no spec
-  oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--limit N]
+  oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--limit N] [--offset N]
                                                        list the loaded items
   oversire item search <text> [--project P] [--limit N]  search the items of the trackers
   oversire item show <KEY>... [--project P]            print the items and their comments as Markdown

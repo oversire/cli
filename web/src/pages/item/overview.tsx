@@ -5,6 +5,7 @@ import type { RelationKind } from '../../api/wire/actions'
 import type { ItemView } from '../../api/wire/work'
 import type { RouteProps } from '../../shell/registry'
 import { Button } from '../../ui/Button'
+import { FileLink } from '../../ui/FileLink'
 import { IconButton } from '../../ui/IconButton'
 import { Link } from '../../ui/Link'
 import { Section } from '../../ui/Section'
@@ -146,13 +147,7 @@ function Attachments({ item, changed }: Props) {
       <ul class="it-list">
         {files.map((f) => (
           <li key={f.id} class="f it-wrap">
-            {f.url ? (
-              <a href={f.url} target="_blank" rel="noopener noreferrer">
-                {f.name}
-              </a>
-            ) : (
-              <span>{f.name}</span>
-            )}
+            {f.url ? <FileLink name={f.name} url={f.url} /> : <span>{f.name}</span>}
             <span class="s m">{compact(f.size)}B</span>
           </li>
         ))}

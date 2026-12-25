@@ -27,7 +27,7 @@ import (
 )
 
 const itemUsage = `usage:
-  oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--created-since DATE] [--updated-since D] [--limit N]
+  oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--created-since DATE] [--updated-since D] [--limit N] [--offset N]
   oversire item search <text> [--project P] [--limit N]
   oversire item show <KEY>... [--project P] [--full]
   oversire item history <KEY> [--limit N]
@@ -75,7 +75,9 @@ The status is an id, a name, or one of todo, progress, review, blocked, done. A 
 --sub-items sets the open sub-items to the same status. --force closes a parent and keeps its sub-items open.
 An area has at most 32 lower-case letters, digits or hyphens. An item has at most 6 areas.
 A DATE is YYYY-MM-DD. For --start, --due and --estimate, none removes the value. The estimate uses the units of the tracker, for example S, M, L or XL.
---created-since lists only the loaded items. It leaves out an item with no creation time.
+--created-since leaves out an item with no creation time.
+item list shows the loaded items. With --project of an OverSire project, or with --updated-since, it also shows all closed
+	items of OverSire, the newest first. --offset gives the next page.
 item show and item context also take the old address of a moved ticket. item show gives the revision.
 --updated-since takes a DATE or an RFC 3339 time. --full implies --json and adds the parts of the item page.
 draft writes nothing to the tracker. image takes --intake INTAKE --project P for a picture of an intake item.
@@ -121,7 +123,7 @@ type itemFlags struct {
 	start, due, estimate, createdSince              string
 	updatedSince                                    string
 	labels                                          stringsFlag
-	limit                                           int
+	limit, offset                                   int
 	mine, force, me, none, remove                   bool
 	add, set, subItems                              bool
 	worktree                                        string
@@ -143,6 +145,7 @@ func (it *itemFlags) register(fs *flag.FlagSet, sub string) {
 		fs.StringVar(&it.createdSince, "created-since", "", "only loaded items made on this day or later, as YYYY-MM-DD")
 		fs.StringVar(&it.updatedSince, "updated-since", "", "the items that changed from this day or time on")
 		fs.IntVar(&it.limit, "limit", 0, "at most this many items")
+		fs.IntVar(&it.offset, "offset", 0, "leave out this many items, for the next page")
 	case "search":
 		fs.IntVar(&it.limit, "limit", 0, "at most this many results")
 	case "history":
@@ -414,6 +417,9 @@ func (c *cli) itemSub(ctx context.Context, sub string, args []string) error {
 		}
 		if it.limit > 0 {
 			a["limit"] = it.limit
+		}
+		if it.offset > 0 {
+			a["offset"] = it.offset
 		}
 	case "history":
 		if err := want(1, 1); err != nil {
@@ -1047,7 +1053,7 @@ func (c *cli) printSearch(data json.RawMessage) error {
 }
 
 // itemHelp is the part of the main usage text for item.
-const itemHelp = `  oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--limit N]
+const itemHelp = `  oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--limit N] [--offset N]
                                                        list the loaded items
   oversire item list --updated-since D                 list the items that changed from D, a day or an RFC 3339 time
   oversire item search <text> [--project P] [--limit N]  search the items of the trackers

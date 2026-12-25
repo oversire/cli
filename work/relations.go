@@ -151,8 +151,21 @@ func (r *Relations) list(ctx context.Context, p docs.ProjectSnapshot) bool {
 	}
 	// An item that is gone takes its record with it.
 	maps.DeleteFunc(r.records, func(_ string, rec relationRecord) bool { return rec.Item != nil && rec.Item.Project.ID == ref.ID })
+	// An item that the board did not load also gets a record: its page shows its relations.
+	items := map[string]provider.Item{}
+	for key := range all {
+		items[strings.ToUpper(key)] = provider.Item{Key: key}
+	}
+	for _, i := range p.Index {
+		if key := strings.ToUpper(i.Key); items[key].Key != "" {
+			items[key] = provider.Item{ID: i.ID, Key: i.Key}
+		}
+	}
 	for _, i := range p.Items {
-		key, item := strings.ToUpper(i.Key), i.Ref(ref)
+		items[strings.ToUpper(i.Key)] = i
+	}
+	for key, i := range items {
+		item := i.Ref(ref)
 		delete(r.failed, key)
 		r.records[key] = relationRecord{Relations: all[i.Key], At: now, ItemUpdatedAt: i.UpdatedAt, Item: &item}
 	}

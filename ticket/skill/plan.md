@@ -44,7 +44,7 @@ If the arguments (or Groom) give the keys, skip this step. Else ask with AskUser
 
 ### 2. Find the candidates
 
-- Read the work items with `oversire item list --project <PROJECT> --group todo --limit 200`. For a date scope, add `--created-since <YYYY-MM-DD>`. It filters the loaded items. For older closed items, use the pass-through (see the rules).
+- Read the work items with `oversire item list --project <PROJECT> --group todo --limit 200`. For a date scope, add `--created-since <YYYY-MM-DD>`. It filters the loaded items. An OverSire project also gives its closed items with `--group done`. For older closed items of a linked tracker, use the pass-through (see the rules).
 - Add the pending intake items: `oversire intake list --project <PROJECT> --limit 200 --json`. When it answers "<Tracker> has no intake", skip this step.
 - Keep only the items whose description has no Changes heading and no Tests heading (`## Changes` in old specs, `### Changes` in new specs).
 - Show a numbered table: #, key, title, created, state.

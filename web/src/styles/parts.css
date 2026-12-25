@@ -913,6 +913,17 @@ kbd {
 .row:hover {
   background: var(--soft);
 }
+/* A button that looks as a link. */
+button.file {
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  cursor: pointer;
+}
 .row .lk {
   color: inherit;
   text-decoration: none;

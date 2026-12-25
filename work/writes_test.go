@@ -55,9 +55,15 @@ func (r *rig) project() provider.Project {
 // load gives the board a read of the fake tracker that started at at.
 func (r *rig) load(at time.Time) {
 	r.t.Helper()
+	r.loadClosed(at, 100)
+}
+
+// loadClosed is load with at most limit closed items.
+func (r *rig) loadClosed(at time.Time, limit int) {
+	r.t.Helper()
 	ctx, p := r.t.Context(), r.project()
 	statuses, _ := r.f.Statuses(ctx, p.Ref)
-	items, _ := r.f.Items(ctx, p.Ref, time.Time{}, 100)
+	items, _ := r.f.Items(ctx, p.Ref, time.Time{}, limit)
 	index, _ := r.f.Index(ctx, p.Ref)
 	intake, _ := r.f.Intake(ctx, p.Ref)
 	epics, _ := r.f.Epics(ctx, p.Ref)
