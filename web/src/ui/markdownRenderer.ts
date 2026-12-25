@@ -22,6 +22,7 @@ export type MarkdownIt = {
   render(text: string): string
   use(plugin: unknown): MarkdownIt
   utils: { escapeHtml(text: string): string }
+  linkify: { set(o: { fuzzyLink: boolean }): unknown }
   renderer: Renderer
   core: { ruler: { push(name: string, rule: (state: State) => void): void } }
 }
@@ -150,6 +151,7 @@ export function markdownRenderer(libs: Libs, host: string): MarkdownIt {
     breaks: false,
     highlight: (code: string, lang: string) => (hljs ? highlight(hljs, code, lang) : ''),
   })
+  md.linkify.set({ fuzzyLink: false }) // README.md is a file, not a host
   if (libs.markdownitTaskLists) md.use(libs.markdownitTaskLists)
   pictures(md)
   otherHosts(md, host)
