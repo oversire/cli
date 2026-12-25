@@ -49,6 +49,7 @@ import (
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/hub"
+	webstream "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/keepgoing"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/lease"
@@ -104,11 +105,12 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	if err != nil {
 		return nil, err
 	}
+	pageSignals := webstream.NewSignals()
 	hints := eventlog.New(eventlog.DefaultCapacity)
 	if err := hints.Keep(ctx, rows); err != nil {
 		c.log.Warn("events: read the kept hints", "err", err)
 	}
-	book := sessions.NewBook(cfg.Machine(), filepath.Join(data, "sessions.json"), hints, time.Now)
+	book := sessions.NewBook(cfg.Machine(), filepath.Join(data, "sessions.json"), sessionHints{hints, pageSignals}, time.Now)
 	if err := clearOpenCodePaneIDs(book, data, c.log); err != nil {
 		c.log.Warn("sessions: clear the OpenCode pane ids", "err", err)
 	}
@@ -171,7 +173,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	capt.WithTokens(usageCapture)
 	local.OnUsage(usageCapture)
 	apStore := approve.NewStore(c.paths.Approvals(), time.Now)
-	asks := questions.NewChannel(book, screen, files, hints, time.Now).WithEvents(capt)
+	asks := questions.NewChannel(book, screen, files, sessionHints{hints, pageSignals}, time.Now).WithEvents(capt)
 	switches := approve.NewSwitches(c.paths.ApprovalSwitches())
 	kg := keepgoing.NewDriver(apStore, asks, book, capt, switches, time.Now)
 	res := keepgoing.NewResumer(apStore, book, switches, capt, time.Now)
@@ -218,6 +220,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		if srv != nil {
 			srv.Notify(false, map[string]string{"type": "group"})
 		}
+		pageSignals.Changed(webstream.SignalGroup)
 	})
 	store.Log = c.log
 	// A Windows machine cannot be the home (OVERSIRE-1191). Alone, it is the home of its own group and runs nothing.
@@ -250,6 +253,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			// A browser on this Mac approves a request too.
 			srv.DeliverTo(func(c server.Caller) bool { return c.Loopback }, m)
 		}
+		pageSignals.Changed(webstream.SignalGroup)
 	}, time.Now)
 	joins.Rows = capt
 	syncer := group.NewSyncer(store, tailnet.Peers, c.log)
@@ -335,6 +339,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		if srv != nil {
 			srv.Notify(false, map[string]any{"type": "store", "head": head})
 		}
+		pageSignals.Changed(webstream.SignalStore)
 		secretHome.Forget(ops)
 		boundOps(ops)
 		if _, _, self := store.HomeEndpoint(); self {
@@ -477,6 +482,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		keeper.Changed(l)
 		handover.Wake()
 		srv.Notify(false, map[string]any{"type": "lease", "lease": l})
+		pageSignals.Changed(webstream.SignalGroup)
 	}
 	srv.Handle(lease.NewRoutes(leases, store).Routes()...)
 	srv.Handle(keeper.Routes(store)...)
@@ -504,6 +510,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	feedChanged := func(m any) {
 		board.Changed()
 		srv.Notify(false, m)
+		pageSignals.Changed(webstream.SignalFeed)
 		ciIndex.Wake()
 		queued.Kick()
 		auto.Wake()
@@ -835,7 +842,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		Home:     func() string { _, home := store.Info(); return home },
 		Group:    store,
 		Loopback: "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())),
-		Web:      web.Get, Link: ticketLink(acts, cfg.Machine()), Events: capt, Accounts: accounts, Notify: func(m any) { srv.Notify(false, m) }, Clock: time.Now, Shares: shares,
+		Web:      web.Get, Link: ticketLink(acts, cfg.Machine()), Events: capt, Accounts: accounts, Clock: time.Now, Shares: shares,
+		Notify: func(m any) {
+			srv.Notify(false, m)
+			pageSignals.Changed(webstream.SignalArtifacts)
+		},
 		Sessions: book, Sender: asker, Comments: artComments})
 	if err != nil {
 		return nil, err
@@ -878,6 +889,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(explainer.Routes(ciFwd)...)
 	findingNotify := func(f wire.VerifyFinding) {
 		srv.Notify(false, wire.VerifyFindingFrame{Type: wire.FrameVerifyFinding, Finding: f})
+		pageSignals.Changed(webstream.SignalFindings)
 	}
 	jobsRead := jobsServe{sessions: sessionHost{machine: cfg.Machine(), reg: reg, book: book, group: store, settings: prefs.book, log: c.log},
 		feed: feed, plan: plan, ci: ciBook, oplog: oplog, device: device, explain: explainer.Auto, findings: findings, changed: findingNotify,
@@ -898,6 +910,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		Repos: reg, Sessions: book, Sender: asker, Launcher: runner, Picker: reg, Machine: cfg.Machine(), Order: order,
 		Notify: func(ev wire.ReviewEvent) {
 			srv.Notify(false, ev)
+			pageSignals.Changed(webstream.SignalReviews)
 			auto.Wake()
 			if arborKeeper != nil {
 				arborKeeper.Kick()
@@ -1007,6 +1020,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	runbooks = runbook.NewEngine(runbook.NewStore(filepath.Join(data, "runbooks")), runner, reg, book, cfg.Machine(), func(ctx context.Context, r wire.RunbookRun) {
 		runbookRows.OnChange(ctx, r)
 		srv.Notify(false, map[string]any{"type": "runbookRun", "run": r})
+		pageSignals.Changed(webstream.SignalRuns)
 		auto.Wake()
 	}, time.Now)
 	runbooks.Log = c.log
@@ -1029,6 +1043,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	conducts := conduct.NewEngine(conduct.NewStore(filepath.Join(data, "conduct")), paceBook, func(r wire.ConductRun) {
 		conductRows.OnChange(r)
 		srv.Notify(false, map[string]any{"type": "conductRun", "run": r})
+		pageSignals.Changed(webstream.SignalRuns)
 	}, time.Now)
 	conducts.Log = c.log
 	paceReg.OnBind(paceBind{conducts}.bound)
@@ -1085,6 +1100,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	broker.Turns = rows
 	vledger.OnChange = func(r wire.VerifyRun) {
 		srv.Notify(false, wire.VerifyFrame{Type: "verify", Run: r.Summary()})
+		pageSignals.Changed(webstream.SignalVerify)
 	}
 	verifyTarget = verify.NewTarget(filepath.Join(data, "verify", "target"), broker, verify.NewGit(), c.log)
 	broker.OnPrune = func(ctx context.Context, now time.Time) {
@@ -1096,7 +1112,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(verifyTarget.Routes()...)
 	srv.Handle(verifyMachine.Routes()...)
 	srv.Handle(verify.NewLedgerRoutes(vledger, ciFwd, cfg.Machine, time.Now).Routes()...)
-	srv.Handle(verify.NewPlacementRoutes(vledger, ciFwd, store, capt, func(m any) { srv.Notify(false, m) }, time.Now).Routes()...)
+	placed := func(m any) {
+		srv.Notify(false, m)
+		pageSignals.Changed(webstream.SignalVerify)
+	}
+	srv.Handle(verify.NewPlacementRoutes(vledger, ciFwd, store, capt, placed, time.Now).Routes()...)
 	syncer.WithHomeTaker(vledger)
 	testMaps, err := testmap.Open(filepath.Join(data, "testmaps.db"), time.Now)
 	if err != nil {
@@ -1111,7 +1131,10 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	selector.Log = c.log
 	broker.Selector = selector
 	mapRoutes := testmap.NewRoutes(testMaps, selector, testmap.NewCheckouts(reg.Repos, mapGit), mapGit, ciFwd, capt,
-		func(m any) { srv.Notify(false, m) }, store.Self, time.Now)
+		func(m any) {
+			srv.Notify(false, m)
+			pageSignals.Changed(webstream.SignalTestMap)
+		}, store.Self, time.Now)
 	mapRoutes.Explain, mapRoutes.AI = broker.Explain, aiClient.Run
 	srv.Handle(mapRoutes.Routes()...)
 	srv.Handle(verify.NewUnitPassRoutes(vledger, ciFwd).Routes()...)
@@ -1202,7 +1225,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	if keep := c.keepHooks(installer); keep != nil {
 		tasks = append(tasks, keep)
 	}
-	prefTasks, problemSet := c.serveWebPrefs(ctx, webPrefs{data: data, cfg: cfg, srv: srv, store: store, syncer: syncer,
+	prefTasks, problemSet := c.serveWebPrefs(ctx, webPrefs{data: data, cfg: cfg, srv: srv, signals: pageSignals, store: store, syncer: syncer,
 		home: prefs, catalog: cat, accounts: vendorAccounts, desk: desk, poller: poller, cloud: cloudHints, sync: stateSync,
 		owns: keeper.Owns, alerts: alertReporter, updates: updates, hooks: installer, ai: aiClient, forward: ciFwd})
 	tasks = append(tasks, prefTasks...)
@@ -1418,4 +1441,15 @@ func openVerifyRuns(ctx context.Context, ledger *verify.Ledger) (out []wire.Veri
 		out = append(out, page.Runs...)
 	}
 	return out, nil
+}
+
+// sessionHints signals the pages at each hint of a session: the summary and the progress have no event row.
+type sessionHints struct {
+	*eventlog.Log
+	signals *webstream.Signals
+}
+
+func (h sessionHints) Append(e wire.ProviderEvent) {
+	h.Log.Append(e)
+	h.signals.Changed(webstream.SignalSessions)
 }
