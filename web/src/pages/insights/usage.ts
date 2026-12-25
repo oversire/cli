@@ -188,13 +188,13 @@ function tiles(days: number, pages: Pages, stacked: Cell[], measure: Measure, ha
     was > 0 ? delta(now, was, { upIsBad: true, format }) : undefined
   const count_ = (x: number) => tokens(Math.round(x))
   const out: Tile[] = [
-    { label: `tokens, ${days} days`, value: tokens(count), delta: change(count, before, count_) },
+    { label: `Tokens, ${days} days`, value: tokens(count), delta: change(count, before, count_) },
   ]
   if (hasCost) {
     const was = pages.before ? costOf(pages.before.total.cost, before) : NO_COST
     const known = cost.kind !== 'notPriced' && cost.kind !== 'absent'
     out.push({
-      label: cost.kind === 'partly' ? 'est. cost · part not priced' : `est. cost, ${days} days`,
+      label: cost.kind === 'partly' ? 'Est. cost · part not priced' : `Est. cost, ${days} days`,
       value: costText(cost),
       delta: known ? change(cost.usd, was.usd, usd) : undefined,
     })
@@ -204,7 +204,7 @@ function tiles(days: number, pages: Pages, stacked: Cell[], measure: Measure, ha
     const now = week(-7)
     const format = measure === 'cost' ? usd : count_
     out.push({
-      label: measure === 'cost' ? 'est. cost, last 7 days' : 'last 7 days',
+      label: measure === 'cost' ? 'Est. cost, last 7 days' : 'Last 7 days',
       value: format(now),
       delta: change(now, week(-14, -7), format),
     })
@@ -212,9 +212,9 @@ function tiles(days: number, pages: Pages, stacked: Cell[], measure: Measure, ha
   const part = (n: number, of: number) => (of ? share(n / of) : '—')
   const scope = pages.scope.groups
   out.push(
-    { label: 'of tokens are cache reads', value: part(all.cacheRead, count) },
+    { label: 'Cache reads', value: part(all.cacheRead, count) },
     {
-      label: 'in subagents',
+      label: 'In subagents',
       value: part(
         sum(scope.filter((g) => g.key.scope === 'subagent').map(cellOf)).tokens,
         sum(scope.map(cellOf)).tokens,

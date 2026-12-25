@@ -200,6 +200,28 @@ const lineClass = (line: string, n: number) =>
         ? 'del'
         : ''
 
+function Evidence({ of }: { of: VerifyFinding['evidence'] }) {
+  return (
+    <Section title="Evidence">
+      {of.runs?.length ? (
+        <ul class="list">
+          {of.runs.slice(0, 8).map((r) => (
+            <li key={r.url}>
+              <a href={r.url} target="_blank" rel="noreferrer">
+                {r.number ? `run #${r.number}` : 'run'}
+              </a>
+              {r.minutes ? ` · ${int(r.minutes)} min` : ''}
+              {r.at ? ` · ${localDay(r.at)}` : ''}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p>{of.note ?? `${int(of.count)} ${of.count === 1 ? 'match' : 'matches'}`}</p>
+      )}
+    </Section>
+  )
+}
+
 function Detail({ f, reload }: { f: VerifyFinding; reload(): Promise<void> }) {
   const subject = f.subject || f.workflow
   const inEvidence = f.evidence.minutes
@@ -225,23 +247,7 @@ function Detail({ f, reload }: { f: VerifyFinding; reload(): Promise<void> }) {
           ...(f.state === 'ignored' && f.reason ? [{ term: 'Reason', value: f.reason }] : []),
         ]}
       />
-      <Section title="Evidence">
-        {f.evidence.runs?.length ? (
-          <ul class="list">
-            {f.evidence.runs.slice(0, 8).map((r) => (
-              <li key={r.url}>
-                <a href={r.url} target="_blank" rel="noreferrer">
-                  {r.number ? `run #${r.number}` : 'run'}
-                </a>
-                {r.minutes ? ` · ${int(r.minutes)} min` : ''}
-                {r.at ? ` · ${localDay(r.at)}` : ''}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p>{f.evidence.note ?? plural(f.evidence.count, 'match')}</p>
-        )}
-      </Section>
+      <Evidence of={f.evidence} />
       {f.why && <p>Why, from the AI: {f.why}</p>}
       {f.diff && (
         <Section title="Proposed change, not checked">
@@ -351,6 +357,7 @@ function Actions({ f, reload }: { f: VerifyFinding; reload(): Promise<void> }) {
     setBusy(false)
   }
   const start = async (mode: Plan['mode']) => {
+    if (busy) return
     setBusy(true)
     try {
       const p = await plan(f, mode)
@@ -379,6 +386,8 @@ function Actions({ f, reload }: { f: VerifyFinding; reload(): Promise<void> }) {
   }
 
   const fixing = f.state === 'inProgress'
+  // A fixed or an ignored finding has nothing to fix.
+  const open = f.state === 'new' || f.state === 'open'
   return (
     <div class="f wrap">
       {fixing && f.item && <Link to={`item/${f.item}`}>{progress(f.item, run)}</Link>}
@@ -392,18 +401,19 @@ function Actions({ f, reload }: { f: VerifyFinding; reload(): Promise<void> }) {
           Open item
         </LinkButton>
       )}
-      {!fixing && f.fix === 'mapChange' && (
+      {open && f.fix === 'mapChange' && (
         <Button kind="main" onClick={() => void testMap()}>
           Open the test map
         </Button>
       )}
-      {!fixing && f.fix !== 'mapChange' && write && (
-        <Button kind="main" disabled={busy} onClick={() => void start('session')}>
+      {/* Not `disabled`: it drops the focus, and the dialog gives the focus back to the button. */}
+      {open && f.fix !== 'mapChange' && write && (
+        <Button kind="main" aria-disabled={busy} onClick={() => void start('session')}>
           Fix in a session
         </Button>
       )}
-      {(f.state === 'new' || f.state === 'open') && write && (
-        <Button disabled={busy} onClick={() => void start('item')}>
+      {open && write && (
+        <Button aria-disabled={busy} onClick={() => void start('item')}>
           Make item only
         </Button>
       )}
@@ -412,7 +422,7 @@ function Actions({ f, reload }: { f: VerifyFinding; reload(): Promise<void> }) {
           Copy prompt
         </Button>
       )}
-      {!fixing && f.state !== 'ignored' && write && <Button onClick={() => ignore(true)}>Ignore…</Button>}
+      {open && write && <Button onClick={() => ignore(true)}>Ignore…</Button>}
       {asked && (
         <FixDialog
           f={f}

@@ -89,7 +89,7 @@ function Numbers({ s }: { s: VerifyStats }) {
           {s.slots.length ? (
             <ul class="hbars">
               {s.slots.map((m) => {
-                const text = `${one(m.used)} of ${m.total}`
+                const text = `${one(m.used).replace('.0', '')} of ${m.total}`
                 const full = m.total > 0 && m.used >= m.total
                 return (
                   <li key={m.machine}>
@@ -156,24 +156,25 @@ function Numbers({ s }: { s: VerifyStats }) {
 
 function Bypass({ b }: { b: VerifyBypass }) {
   const runs = b.verified + b.local
-  const table = (title: string, first: string, rows: VerifyBypassRow[]) => (
-    <Section title={title}>
-      <Table
-        head={[first, 'Verify', 'Local', 'Escapes', 'Git hooks', 'Refused', 'Not seen']}
-        rows={rows
-          .slice(0, 5)
-          .map((r) => [
-            r.name || 'No repository',
-            int(r.verified),
-            int(r.local),
-            int(r.escapes),
-            int(r.hookBypasses ?? 0),
-            int(r.refused),
-            int(r.unseenTurns),
-          ])}
-      />
-    </Section>
-  )
+  const table = (title: string, first: string, rows: VerifyBypassRow[]) =>
+    rows.length > 0 && (
+      <Section title={title}>
+        <Table
+          head={[first, 'Verify', 'Local', 'Escapes', 'Git hooks', 'Refused', 'Not seen']}
+          rows={rows
+            .slice(0, 5)
+            .map((r) => [
+              r.name || 'No repository',
+              int(r.verified),
+              int(r.local),
+              int(r.escapes),
+              int(r.hookBypasses ?? 0),
+              int(r.refused),
+              int(r.unseenTurns),
+            ])}
+        />
+      </Section>
+    )
   return (
     <>
       <Section title="Verify or local" end={<span class="s m">agents, from the hooks</span>}>
@@ -184,7 +185,7 @@ function Bypass({ b }: { b: VerifyBypass }) {
               value: runs ? `${int(b.verified)} of ${int(runs)} · ${percent(b.verified / runs)}` : '—',
             },
             { term: 'Local runs', value: int(b.local) },
-            { term: 'With OVERSIRE_VERIFY=off', value: int(b.escapes) },
+            { term: 'Escapes', value: int(b.escapes) },
             { term: 'Git hooks skipped', value: int(b.hookBypasses ?? 0) },
             { term: 'Refused by the gate', value: int(b.refused) },
             {

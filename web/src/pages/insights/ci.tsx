@@ -77,6 +77,8 @@ function Numbers({ stats, focus }: { stats: CIStats; focus: string }) {
     flaky.set(key, { repo: f.repo, workflow: f.workflow, times: (was?.times ?? 0) + 1, run: f.failedRun })
   }
   const all = focus ? ' (all repositories)' : ''
+  // The lists hold the top rows of all repositories. One repository can have no row in them.
+  const none = focus ? `The list of all repositories has no run of ${focus}.` : 'No runs in this period.'
   const longest = mine(stats.longest)
   const workflows = mine(stats.workflows)
   return (
@@ -102,11 +104,15 @@ function Numbers({ stats, focus }: { stats: CIStats; focus: string }) {
         <DayBars
           title={`Runs for each 7 days${all}`}
           column="Runs"
-          days={stats.weekly.map((w) => ({
-            key: w.weekStart,
-            label: `the week to ${day(new Date(Date.parse(w.weekStart) + 6 * 86_400_000).toISOString())}`,
-            value: w.runs,
-          }))}
+          days={stats.weekly.map((w) => {
+            const last = day(new Date(Date.parse(w.weekStart) + 6 * 86_400_000).toISOString())
+            return {
+              key: w.weekStart,
+              label: `the week to ${last}`,
+              when: `in the week to ${last}`,
+              value: w.runs,
+            }
+          })}
           text={(v) => plural(v, 'run')}
           format={int}
         />
@@ -131,7 +137,7 @@ function Numbers({ stats, focus }: { stats: CIStats; focus: string }) {
             ])}
           />
         ) : (
-          <p class="m">No runs in this period.</p>
+          <p class="m">{none}</p>
         )}
       </Section>
       <div class="two-c">
@@ -150,7 +156,7 @@ function Numbers({ stats, focus }: { stats: CIStats; focus: string }) {
               ])}
             />
           ) : (
-            <p class="m">No runs in this period.</p>
+            <p class="m">{none}</p>
           )}
         </Section>
         <Section title="Fail, then pass on the same commit" end={<span class="s m">flaky candidates</span>}>

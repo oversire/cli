@@ -126,21 +126,21 @@ describe('tiles', () => {
       before: page([], { n: 1000, cost: cost(10) }),
     })
     expect(texts(got).slice(0, 2)).toEqual([
-      ['tokens, 7 days', '2K', '▲ 50% · was 1K'],
-      ['est. cost, 7 days', '$12', '▲ 20% · was $10'],
+      ['Tokens, 7 days', '2K', '▲ 50% · was 1K'],
+      ['Est. cost, 7 days', '$12', '▲ 20% · was $10'],
     ])
   })
 
   it('takes the last 7 of 30 days from the day series', () => {
     const groups = at(30).keys.map((day, n) => ({ key: { day, model: 'm' }, n: n < 23 ? 100 : 200 }))
     const got = run(30, { day: page(groups) })
-    expect(texts(got)[1]).toEqual(['last 7 days', '1K', '▲ 100% · was 700'])
+    expect(texts(got)[1]).toEqual(['Last 7 days', '1K', '▲ 100% · was 700'])
   })
 
   it.each([
-    ['all tokens with a price', cost(3), 'est. cost, 7 days', '$3'],
-    ['some with no price', cost(3, 10), 'est. cost · part not priced', '$3'],
-    ['none with a price', cost(0, 100), 'est. cost, 7 days', 'not priced'],
+    ['all tokens with a price', cost(3), 'Est. cost, 7 days', '$3'],
+    ['some with no price', cost(3, 10), 'Est. cost · part not priced', '$3'],
+    ['none with a price', cost(0, 100), 'Est. cost, 7 days', 'not priced'],
   ])('shows the cost of %s', (_, c, label, value) => {
     const got = run(7, { day: page([], { n: 100, cost: c }) })
     expect(texts(got)[1]).toEqual([label, value, undefined])

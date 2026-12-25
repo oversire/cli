@@ -17,6 +17,9 @@
   line-height: 1.15;
   font-variant-numeric: tabular-nums;
 }
+.ins .tiles .under {
+  display: block;
+}
 .ins .tiles a {
   text-decoration: none;
 }
@@ -128,7 +131,12 @@
 }
 .ins td:first-child {
   white-space: normal;
-  overflow-wrap: anywhere;
+}
+.ins .seg {
+  flex-wrap: wrap;
+}
+.ins .seg label {
+  white-space: nowrap;
 }
 .ins .sec {
   flex-wrap: wrap;
@@ -185,6 +193,9 @@
 /* A repository under its organization. */
 .ins td .sub {
   padding-left: 14px;
+}
+.ins .btn[aria-disabled="true"] {
+  opacity: 0.45;
 }
 .ins .spark {
   fill: none;

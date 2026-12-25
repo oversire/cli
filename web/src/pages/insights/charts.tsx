@@ -72,7 +72,8 @@ function useBars(values: number[]) {
   const on = picked !== undefined && picked < values.length ? picked : values.indexOf(Math.max(0, ...values))
   const bar = (n: number, label: string): JSX.IntrinsicElements['g'] => ({
     class: n === on ? 'b on' : 'b',
-    tabIndex: n === on ? 0 : -1,
+    // SVG attribute names keep their case: `tabIndex` does nothing here.
+    tabindex: n === on ? 0 : -1,
     role: 'img',
     'aria-label': label,
     onFocus: () => pick(n),
@@ -109,7 +110,8 @@ function Axis({ first, last }: { first?: string | undefined; last?: string | und
   )
 }
 
-export type Day = { key: string; label: string; value: number; before?: number }
+// `when` is the words for the day in the sentence of a bar, else "on <label>".
+export type Day = { key: string; label: string; value: number; before?: number; when?: string }
 
 type DayBarsProps = {
   title: string
@@ -125,7 +127,7 @@ export function DayBars({ title, column, days, text, format, beforeNote }: DayBa
   const max = top(Math.max(0, ...days.flatMap((d) => [d.value, beforeNote ? (d.before ?? 0) : 0])))
   const w = 100 / Math.max(1, days.length)
   const say = (d: Day) =>
-    `${text(d.value)} on ${d.label}${beforeNote ? `, ${format(d.before ?? 0)} before` : ''}`
+    `${text(d.value)} ${d.when ?? `on ${d.label}`}${beforeNote ? `, ${format(d.before ?? 0)} before` : ''}`
   const here = days[on]
   return (
     <Chart

@@ -159,7 +159,7 @@ export function Tiles({ tiles }: { tiles: Tile[] }) {
                 <span class="sr">{t.delta.spoken}</span>
               </span>
             )}
-            {t.note && <span class="s m"> {t.note}</span>}
+            {t.note && <span class="s m under">{t.note}</span>}
           </>
         )
         return t.to ? (
