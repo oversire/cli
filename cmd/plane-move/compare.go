@@ -57,13 +57,11 @@ var (
 	wordRE    = regexp.MustCompile(`[\p{L}\p{N}]+`)
 	itemKeyRE = regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9]*-[0-9]+\b`)
 
-	// In a table and in code, also a fence of words, a break is not a hard break.
-	cutRE      = regexp.MustCompile("(?s)<table\\b.*?</table>|<pre\\b.*?</pre>|<code\\b[^>]*>.*?</code>|```.*?(?:```|\\z)")
-	breakRE    = regexp.MustCompile(`<br\b[^>]*>`)
-	blockEndRE = regexp.MustCompile(`^(?:\s|</(?:strong|em|b|i|s|del|a|span|u|mark)>)*(?:</?(?:p|div|li|ul|ol|blockquote|h[1-6])\b|$)`)
-	listTagRE  = regexp.MustCompile(`<(/?)(ul|ol|li)\b`)
-	markerRE   = regexp.MustCompile(`^(?:> ?)*( *)([-*+]|[0-9]{1,9}[.)])(?: +|$)`)
-	fenceRE    = regexp.MustCompile("^[> \t]*(?:(?:[-*+]|[0-9]+[.)]) +)?```")
+	tokenRE      = regexp.MustCompile(`<(/?)([a-z][a-z0-9-]*)[^>]*>|[^<]+`)
+	blockNameRE  = regexp.MustCompile(`^(?:p|div|li|ul|ol|blockquote|h[1-6]|br)$`)
+	markerRE     = regexp.MustCompile(`^(?:> ?)*( *)([-*+]|[0-9]{1,9}[.)])(?: +|$)`)
+	openFenceRE  = regexp.MustCompile("^([> \t]*(?:(?:[-*+]|[0-9]+[.)]) +)?)```[^`]*$")
+	closeFenceRE = regexp.MustCompile("^[> \t]*```+[ \t]*$")
 )
 
 const uuidPattern = `([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})`
@@ -153,26 +151,53 @@ func (f facts) set(kind, entity, value string) {
 }
 
 // htmlForm adds the forms of a text of Plane that its words do not tell: the breaks that show, and the number of list
-// items at each depth.
+// items at each depth. A fence of words is code: what it holds is no list and no break, and it starts a block.
 func (f facts) htmlForm(entity, source string) {
 	source = strings.ReplaceAll(blockRE.ReplaceAllString(source, ""), "<code></code>", "``")
-	source = cutRE.ReplaceAllString(source, "x")
-	breaks := 0
-	for _, after := range breakRE.Split(source, -1)[1:] {
-		if !blockEndRE.MatchString(after) {
-			breaks++
+	breaks, items := 0, []int{}
+	depth, verbatim := 0, 0
+	fence := -1     // the list depth of an open fence of words
+	broken := false // a break that shows when a text comes after it
+	shut := false   // the last text closed a fence
+	for _, t := range tokenRE.FindAllStringSubmatch(source, -1) {
+		closing, name := t[1] == "/", t[2]
+		switch name {
+		case "":
+			shut = false
+			if verbatim == 0 && strings.Count(t[0], "```")%2 == 1 {
+				if fence < 0 {
+					fence, broken = depth, false
+				} else {
+					fence, shut = -1, true
+				}
+			}
+		case "table", "pre", "code":
+			if closing {
+				verbatim--
+			} else {
+				verbatim++
+			}
+		case "ul", "ol":
+			if closing {
+				depth--
+			} else {
+				depth++
+			}
+		case "li":
+			if closing && depth <= fence {
+				fence = -1
+			} else if !closing && fence < 0 {
+				items = countAt(items, max(depth, 1))
+			}
 		}
-	}
-	depth, items := 0, []int{}
-	for _, t := range listTagRE.FindAllStringSubmatch(source, -1) {
 		switch {
-		case t[2] == "li" && t[1] == "":
-			items = countAt(items, max(depth, 1))
-		case t[2] == "li":
-		case t[1] == "":
-			depth++
-		default:
-			depth--
+		case name == "br":
+			broken, shut = verbatim == 0 && fence < 0 && !shut, false
+		case blockNameRE.MatchString(name):
+			broken = false
+		case broken && (name == "img" || name == "image-component" || name == "" && strings.TrimSpace(t[0]) != ""):
+			breaks++
+			broken = false
 		}
 	}
 	f.form(entity, breaks, items)
@@ -180,27 +205,37 @@ func (f facts) htmlForm(entity, source string) {
 
 // markdownForm is htmlForm of the Markdown of the store.
 func (f facts) markdownForm(entity, source string) {
-	breaks, items, fenced := 0, []int{}, false
+	breaks, items := 0, []int{}
+	fence := -1       // the column of an open fence
 	var columns []int // of the text of the open list items
-	lines := strings.Split(source, "\n")
-	for _, line := range lines {
-		if fenced {
-			fenced = !fenceRE.MatchString(line)
+	for _, line := range strings.Split(source, "\n") {
+		indent := len(line) - len(strings.TrimLeft(line, " "))
+		if line != "" && indent < fence {
+			fence = -1
+		}
+		mark := markerRE.FindStringSubmatch(line)
+		opens := openFenceRE.FindStringSubmatch(line)
+		if fence >= 0 {
+			if closeFenceRE.MatchString(line) {
+				fence = -1
+			}
 			continue
 		}
 		if strings.HasSuffix(line, "  ") {
 			breaks++
 		}
-		if m := markerRE.FindStringSubmatch(line); m != nil {
-			for len(columns) > 0 && len(m[1]) < columns[len(columns)-1] {
+		if mark != nil {
+			for len(columns) > 0 && len(mark[1]) < columns[len(columns)-1] {
 				columns = columns[:len(columns)-1]
 			}
-			columns = append(columns, len(m[1])+len(m[2])+1)
+			columns = append(columns, len(mark[1])+len(mark[2])+1)
 			items = countAt(items, len(columns))
-		} else if line != "" && line[0] != ' ' {
+		} else if line != "" && indent == 0 {
 			columns = nil
 		}
-		fenced = fenceRE.MatchString(line)
+		if opens != nil {
+			fence = len(opens[1])
+		}
 	}
 	f.form(entity, breaks, items)
 }

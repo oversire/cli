@@ -16,7 +16,7 @@ func TestMarkdownExport(t *testing.T) {
 			"a  \nb\n\n- c  \n  d\n\n> e  \n> f"},
 		{"no hard break in a table or in code", `<table><tr><td><p>a<br>b</p></td></tr></table><pre><code>c<br>d</code></pre><p><code>e<br>f</code></p>`,
 			"| a b |\n| --- |\n\n```\nc\nd\n```\n\n`e\nf`"},
-		{"no hard break in a fence of words", "<p><code></code>`go<br>a<br>```<br>b<br>c</p>", "```go\na\n```\nb  \nc"},
+		{"no hard break in a fence of words", "<p>z<br><code></code>`go<br>a<br>```<br>b<br>c</p>", "z\n```go\na\n```\nb  \nc"},
 		{"the indent of a marker", "<ol>" + strings.Repeat("<li><p>a</p></li>", 9) + "<li><p>b</p><p>c</p><ul><li><p>d</p></li></ul></li></ol>",
 			"1. a\n2. a\n3. a\n4. a\n5. a\n6. a\n7. a\n8. a\n9. a\n10. b\n\n    c\n    - d"},
 		{"code in a list item", "<ol><li><p>a</p><pre><code>b\n\nc\n</code></pre></li><li><pre class=\"language-go\"><code>d</code></pre></li></ol>",

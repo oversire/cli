@@ -375,19 +375,32 @@ func (w *writer) tableRow(open bool) {
 var (
 	blankRun   = regexp.MustCompile(`(?:^|[^\r\n])\n{3}|\r\n\n{3}`)
 	blankLines = regexp.MustCompile(`\n{3,}`)
+	// A line that starts a code fence, also after the marker of a list item.
+	fenceRE = regexp.MustCompile("^([ >]*(?:(?:[-*+]|[0-9]+[.)]) +)?)```(.*)$")
 )
 
 func (w *writer) finish() string {
 	lines := strings.Split(string(w.out), "\n")
 	blank := func(line string) bool { return strings.Trim(line, " >"+hardBreak) == "" }
-	fenced := false // Plane can have a fence as words, and Markdown reads it as code
+	fence := -1 // the column of an open fence. Plane can have a fence as words, and Markdown reads it as code.
 	for i, l := range lines {
 		l, broken := strings.CutSuffix(strings.TrimRight(l, " "), hardBreak)
 		l = strings.TrimRight(l, " ")
-		fence := strings.HasPrefix(strings.TrimLeft(l, " >-"), "```")
-		fenced = fenced != fence
-		// A break at the end of a block shows nothing.
-		if broken && !fence && !fenced && !blank(l) && i+1 < len(lines) && !blank(lines[i+1]) {
+		// A fence of a list item ends with the item.
+		if !blank(l) && len(l)-len(strings.TrimLeft(l, " ")) < fence {
+			fence = -1
+		}
+		code := fence >= 0
+		if m := fenceRE.FindStringSubmatch(l); m != nil {
+			switch {
+			case fence >= 0 && strings.TrimLeft(m[2], "` ") == "":
+				fence = -1
+			case fence < 0 && !strings.Contains(strings.TrimLeft(m[2], "`"), "`"):
+				fence, code = len(m[1]), true
+			}
+		}
+		// A break at the end of a block shows nothing. A fence starts a block too.
+		if broken && !code && !blank(l) && i+1 < len(lines) && !blank(lines[i+1]) && !fenceRE.MatchString(lines[i+1]) {
 			l += "  "
 		}
 		lines[i] = l
