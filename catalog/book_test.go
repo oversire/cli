@@ -16,6 +16,7 @@ import (
 	"github.com/oversire/cli/catalog"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/provider/oversire/oversiretest"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/settings"
@@ -274,6 +275,42 @@ func TestTrack(t *testing.T) {
 	plan := docs.PlanOf(set.Now(), c, nil, func(string) bool { return false })
 	if len(plan.Repos) != 1 || plan.Repos[0].Path != "fake/app" {
 		t.Errorf("plan repos %+v", plan.Repos)
+	}
+}
+
+// A project of the built-in tracker that you untrack stays in the store.
+func TestTrackBuiltin(t *testing.T) {
+	b, _, _, _ := oversiretest.Open(t, "APP")
+	v := newVendors()
+	v.add(oversiretest.Account, b)
+	set := newSettings(t, settings.Repos, nil)
+	book := catalog.New(catalog.Options{Path: filepath.Join(t.TempDir(), "catalog.json"), Vendors: v, Settings: set,
+		Put: func(context.Context, json.RawMessage) error { return nil }})
+	if err := book.Refresh(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	acts := action.NewBook(action.Options{Machine: "mbp"})
+	acts.Add(book.Actions()...)
+	run := func(id, args string) action.Answer {
+		t.Helper()
+		a, err := acts.Run(t.Context(), id, action.Call{Who: who, Args: json.RawMessage(args)})
+		if err != nil {
+			t.Fatal(id, err)
+		}
+		return a
+	}
+	for _, c := range []struct{ id, want, listed string }{
+		{"project.track", "Tracked home/APP.", `"key":"APP","name":"APP","tracked":true`},
+		{"project.untrack", "Untracked home/APP.", `"key":"APP","name":"APP","tracked":false`},
+	} {
+		if a := run(c.id, `{"project":"home/app"}`); a.Summary != c.want {
+			t.Errorf("%s: %q, want %q", c.id, a.Summary, c.want)
+		}
+		run("project.catalogRefresh", `{}`)
+		list, err := json.Marshal(run("project.available", `{}`).Data)
+		if err != nil || !strings.Contains(string(list), c.listed) {
+			t.Errorf("after %s: %s %v", c.id, list, err)
+		}
 	}
 }
 
