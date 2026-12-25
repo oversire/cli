@@ -79,7 +79,7 @@ func TestSpans(t *testing.T) {
 		s := newSpanReader(func() time.Time { return start })
 		s.write([]byte("Test Suite 'A' started at 10.\nok  \tpk"))
 		first := s.since(0)
-		s.write([]byte("g\t1.5s\n"))
+		s.write([]byte("g\t1.5s\r\n"))
 		want := []wire.VerifySpan{at(part("A", "running", 0), 0, 0), part("pkg", "passed", 1500)}
 		if got := s.since(0); len(first) != 1 || !reflect.DeepEqual(got, want) {
 			t.Errorf("first %s, then %s", spansText(first), spansText(got))
