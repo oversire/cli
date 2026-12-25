@@ -341,7 +341,7 @@ func (a *adapter) Update(ctx context.Context, i wire.ItemRef, patch wire.ItemPat
 	_, err := a.apply(ctx, tracker.EditItem{Item: i.ID, ItemPatch: tracker.ItemPatch{
 		Title: patch.Title, Body: patch.BodyMarkdown, Status: patch.Status, Priority: storedPriority(patch.Priority),
 		Estimate: patch.Estimate, StartDay: patch.StartDate, DueDay: patch.DueDate, Parent: patch.Parent,
-		Labels: patch.Labels, Assignees: patch.Assignees, Cause: tracker.Cause(provider.CauseOf(ctx)),
+		Labels: patch.Labels, Assignees: patch.Assignees, Revision: patch.Revision, Cause: tracker.Cause(provider.CauseOf(ctx)),
 	}})
 	return err
 }
@@ -751,7 +751,7 @@ func (a *adapter) Intake(ctx context.Context, p wire.ProjectRef, statuses ...pro
 }
 
 func detail(i tracker.Item) provider.IntakeDetail {
-	out := provider.IntakeDetail{Sequence: i.Number, Body: i.Body, Labels: []string{}}
+	out := provider.IntakeDetail{Sequence: i.Number, Body: i.Body, Labels: []string{}, Revision: i.Revision}
 	for _, l := range i.Labels {
 		out.Labels = append(out.Labels, l.Name)
 	}

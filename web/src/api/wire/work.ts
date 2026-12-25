@@ -195,6 +195,7 @@ export type ItemAttachment = {
 }
 
 export type ItemComment = {
+  agent?: string
   at: string
   author?: string
   body: string
@@ -275,6 +276,7 @@ export type ItemView = {
   priority?: string
   project: string
   relations?: ItemRelated[]
+  revision?: number
   siblings?: SubItemRow[]
   startDate?: string
   status?: string

@@ -233,6 +233,7 @@ type ItemView struct {
 	ItemRow
 	Body         string            `json:"body,omitempty"`
 	SubItems     []SubItemRow      `json:"subItems"`
+	Revision     int64             `json:"revision,omitempty"`
 	CommentCount int               `json:"commentCount"`
 	LastComment  *LastComment      `json:"lastComment,omitempty"`
 	CommentsNote string            `json:"commentsNote,omitempty"`
@@ -270,6 +271,7 @@ type LastComment struct {
 type ItemComment struct {
 	ID     string `json:"id"`
 	Author string `json:"author,omitempty"`
+	Agent  string `json:"agent,omitempty"` // the agent that wrote for the author
 	At     string `json:"at"`
 	Body   string `json:"body"`
 	URL    string `json:"url"`

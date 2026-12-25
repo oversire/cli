@@ -53,6 +53,7 @@ func (w *ItemWrites) Actions() []action.Spec {
 	start := arg("startDate", action.String, "The start day as YYYY-MM-DD. `none` or an empty text removes it.")
 	due := arg("dueDate", action.String, "The due day as YYYY-MM-DD. `none` or an empty text removes it.")
 	estimate := arg("estimate", action.String, "The estimate in the units of the tracker, for example M for Big Timer. `none` or an empty text removes it.")
+	revision := arg("revision", action.Int, "The revision that you read. The write fails when the title or the body changed after it.")
 	spec := func(id, title, command, help string, run itemRun, args ...action.Arg) action.Spec {
 		return action.Spec{ID: id, Title: title, Kind: action.Change, Command: command, Help: help,
 			Args: append([]action.Arg{key}, args...), Run: w.b.whole("", run)}
@@ -85,10 +86,11 @@ func (w *ItemWrites) Actions() []action.Spec {
 			arg("title", action.String, "The new title."),
 			arg("parent", action.String, "The key of the new parent item. `none` or an empty text removes the parent."), start, due, estimate,
 			arg("patch", action.Object, "The change: ItemPatch. `title`, `parent`, `startDate`, `dueDate` and `estimate` replace the same fields of it."),
-			arg("relations", action.Objects, "The relations to add: [ItemRelation].")),
+			arg("relations", action.Objects, "The relations to add: [ItemRelation]."), revision),
 		spec("item.edit", "Edit item", "item edit",
 			"Sets the title, the Markdown description, the dates and the estimate of an item in one write. Only the given fields change.", w.edit,
-			arg("title", action.String, "The title. Empty keeps it."), arg("body", action.String, "The Markdown description."), start, due, estimate),
+			arg("title", action.String, "The title. Empty keeps it."), arg("body", action.String, "The Markdown description."), start, due, estimate,
+			revision),
 		once(spec("item.comment", "Comment", "item comment", "Adds a Markdown comment to an item.", nil,
 			required("body", action.String, "The Markdown comment.")), w.comment),
 		spec("item.assignMe", "Assign to me", "item assign", "Assigns the item to the developer.", w.assignMe),
@@ -507,6 +509,7 @@ func (in schedule) apply(w *write, p *wire.ItemPatch) error {
 }
 
 func emptyPatch(p wire.ItemPatch) bool {
+	p.Revision = nil // a guard, not a change
 	raw, _ := json.Marshal(p)
 	return string(raw) == "{}"
 }
@@ -606,6 +609,7 @@ func (w *ItemWrites) update(ctx context.Context, c action.Call) (action.Answer, 
 		Title  *string `json:"title"`
 		Parent *string `json:"parent"`
 		schedule
+		Revision  *int64              `json:"revision"`
 		Patch     wire.ItemPatch      `json:"patch"`
 		Relations []wire.ItemRelation `json:"relations"`
 	}
@@ -617,6 +621,7 @@ func (w *ItemWrites) update(ctx context.Context, c action.Call) (action.Answer, 
 	if in.Title != nil {
 		patch.Title = in.Title
 	}
+	patch.Revision = cmp.Or(in.Revision, patch.Revision)
 	if err := in.schedule.apply(wr, &patch); err != nil {
 		return action.Answer{}, err
 	}
@@ -668,12 +673,13 @@ func (w *ItemWrites) edit(ctx context.Context, c action.Call) (action.Answer, er
 		Title string  `json:"title"`
 		Body  *string `json:"body"`
 		schedule
+		Revision *int64 `json:"revision"`
 	}
 	wr, err := w.target(ctx, c, &in, &in.Key)
 	if err != nil {
 		return action.Answer{}, err
 	}
-	patch := wire.ItemPatch{BodyMarkdown: in.Body}
+	patch := wire.ItemPatch{BodyMarkdown: in.Body, Revision: in.Revision}
 	if in.Title != "" {
 		patch.Title = &in.Title
 	}

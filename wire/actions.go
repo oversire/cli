@@ -17,6 +17,8 @@ type ItemPatch struct {
 	StartDate    *string  `json:"startDate,omitempty"` // YYYY-MM-DD
 	DueDate      *string  `json:"dueDate,omitempty"`
 	Estimate     *string  `json:"estimate,omitempty"`
+	// Revision is the revision that the writer read. A tracker with no revisions ignores it.
+	Revision *int64 `json:"revision,omitempty"`
 }
 
 // RelationKind is the kind of a relation, seen from the item that holds it.

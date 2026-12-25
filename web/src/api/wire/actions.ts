@@ -34,6 +34,7 @@ export type ItemPatch = {
   labels?: string[]
   parent?: string
   priority?: string
+  revision?: number
   startDate?: string
   status?: string
   title?: string

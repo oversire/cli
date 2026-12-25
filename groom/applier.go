@@ -406,24 +406,28 @@ func (x *pass) triage(ctx context.Context, i provider.IntakeItem, a provider.Int
 // describe writes the new description. The OverSire block of the old one stays at the end.
 func (x *pass) describe(ctx context.Context, t target, text string) error {
 	var old string
+	var revision int64
 	if t.intake != nil {
 		d, err := x.in.IntakeDetail(ctx, x.ref, *t.intake)
 		if err != nil {
 			return err
 		}
-		old = d.Body
+		old, revision = d.Body, d.Revision
 	} else {
 		i, err := x.t.Item(ctx, t.ref)
 		if err != nil {
 			return err
 		}
-		old = i.Body
+		old, revision = i.Body, i.Revision
 	}
 	body := keepingBlock(old, text)
 	if body == old {
 		return nil
 	}
 	e, patch := x.entry(t), wire.ItemPatch{BodyMarkdown: &body}
+	if revision > 0 {
+		patch.Revision = &revision
+	}
 	e.Body = &old
 	return x.step(ctx, e, func() error {
 		if t.intake != nil {

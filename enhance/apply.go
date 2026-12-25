@@ -40,6 +40,7 @@ type target struct {
 	view     wire.EnhanceView
 	changes  []change
 	labelIDs []string // of the labels that the item has
+	revision int64    // of the text that the changes start from; 0: the tracker has none
 }
 
 // Changes gives the Enhance of an item key or an intake item id, and the changes that Apply can write.
@@ -123,6 +124,9 @@ func (e *Enhance) write(ctx context.Context, who server.Who, rec review, t targe
 			duplicate = c.Value
 		}
 	}
+	if t.revision > 0 {
+		patch.Revision = &t.revision
+	}
 	if len(added) > 0 {
 		patch.Labels = append(slices.Clone(t.labelIDs), added...)
 	}
@@ -194,7 +198,7 @@ func (e *Enhance) target(ctx context.Context, rec review, skip []string) (target
 			if err != nil {
 				return t, err
 			}
-			t.view.Intake, body, priority, labels = hit.Item.ID, d.Body, hit.Item.Priority, d.Labels
+			t.view.Intake, body, priority, labels, t.revision = hit.Item.ID, d.Body, hit.Item.Priority, d.Labels, d.Revision
 		}
 	}
 	if t.view.Intake == "" {
@@ -202,7 +206,7 @@ func (e *Enhance) target(ctx context.Context, rec review, skip []string) (target
 		if err != nil {
 			return t, nil // declined or deleted: the result has nothing to write to
 		}
-		body, priority, labels = it.Item.Body, it.Item.Fields[provider.FieldPriority], it.Item.Labels
+		body, priority, labels, t.revision = it.Item.Body, it.Item.Fields[provider.FieldPriority], it.Item.Labels, it.Item.Revision
 	}
 	t.view.Queue = t.view.Intake != "" && e.o.Settings.Now().Agents.StartLabel != ""
 	if rec.State != stateReady || rec.Result == nil {

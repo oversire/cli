@@ -294,6 +294,7 @@ type IntakeDetail struct {
 	Sequence int      `json:"sequence,omitempty"`
 	Body     string   `json:"body"`
 	Labels   []string `json:"labels"` // never nil
+	Revision int64    `json:"revision,omitempty"`
 }
 
 type IntakeActionKind string // accept decline snooze duplicate delete pending update

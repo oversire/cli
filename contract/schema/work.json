@@ -400,6 +400,9 @@
             "$ref": "#/$defs/SubItemRow"
           }
         },
+        "revision": {
+          "type": "integer"
+        },
         "commentCount": {
           "type": "integer"
         },
@@ -542,6 +545,9 @@
           "type": "string"
         },
         "author": {
+          "type": "string"
+        },
+        "agent": {
           "type": "string"
         },
         "at": {

@@ -149,7 +149,7 @@ func (r *Reads) get(ctx context.Context, c action.Call) (action.Answer, error) {
 	if err != nil {
 		return action.Answer{}, err
 	}
-	out := wire.ItemView{ItemRow: s.row(it.Item), Body: strings.TrimSpace(it.Item.Body), CommentCount: it.Item.CommentCount,
+	out := wire.ItemView{ItemRow: s.row(it.Item), Body: strings.TrimSpace(it.Item.Body), Revision: it.Item.Revision, CommentCount: it.Item.CommentCount,
 		SubItems: s.subRows(s.Children(it.Item.ID))}
 	// The list holds no current comment data, so read the comments now.
 	last := it.Item.LastComment
@@ -168,7 +168,7 @@ func (r *Reads) get(ctx context.Context, c action.Call) (action.Answer, error) {
 	limit := action.ReadLimit
 	if in.Full {
 		for _, x := range list {
-			out.Comments = append(out.Comments, wire.ItemComment{ID: x.ID, Author: x.Author, At: stamp(x.CreatedAt), URL: x.URL, Body: x.Body})
+			out.Comments = append(out.Comments, wire.ItemComment{ID: x.ID, Author: x.Author, Agent: x.Agent, At: stamp(x.CreatedAt), URL: x.URL, Body: x.Body})
 		}
 		if err := r.full(ctx, it, s, list, &out); err != nil {
 			return action.Answer{}, err

@@ -122,6 +122,15 @@ func TestWrites(t *testing.T) {
 		t.Fatalf("links = %v, %v", list, err)
 	}
 
+	// A write of the text with a revision before the last text change is refused.
+	read, err := b.Item(ctx, i)
+	must(t, err)
+	body := "new text"
+	must(t, b.Update(ctx, i, wire.ItemPatch{BodyMarkdown: &body, Revision: &read.Revision}))
+	if err := b.Update(ctx, i, wire.ItemPatch{BodyMarkdown: &body, Revision: &read.Revision}); !errors.Is(err, provider.ErrStale) {
+		t.Fatalf("a stale write: %v", err)
+	}
+
 	// A linked item keeps the account of its tracker.
 	linked := wire.ItemRef{ID: "u1", Key: "DCE-1", URL: "https://plane.test/DCE-1",
 		Project: wire.ProjectRef{Account: wire.AccountID{Provider: "plane", ID: "acme"}, ID: "p1", Key: "DCE"}}
