@@ -1,0 +1,36 @@
+{
+  "items": [
+    {
+      "project": "FAKE",
+      "tracker": "Fake",
+      "id": "in-1",
+      "workItemId": "w-1",
+      "title": "JSON output",
+      "createdAt": "2026-12-01T09:00:00Z",
+      "status": "pending",
+      "key": "FAKE-3",
+      "url": "https://tracker.example/fake/intake",
+      "priority": "high",
+      "author": "Ada",
+      "source": "email",
+      "body": "Add a JSON output.\n\n![shot](a1)",
+      "labels": ["cli"],
+      "attachments": [{ "id": "f-1", "name": "log.txt", "size": 12, "url": "https://tracker.example/files/f-1" }],
+      "images": { "a1": "/v1/item-images/a1?project=FAKE&intake=in-1" },
+      "session": "s-1",
+      "enhance": "ready"
+    },
+    {
+      "project": "FAKE",
+      "tracker": "Fake",
+      "id": "in-2",
+      "workItemId": "w-2",
+      "title": "Later",
+      "createdAt": "2026-12-02T09:00:00Z",
+      "status": "snoozed",
+      "snoozedUntil": "2026-12-09T09:00:00Z",
+      "labels": []
+    }
+  ],
+  "total": 2
+}

@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oversire.dev/contract/intake.json",
+  "title": "OverSire intake",
+  "description": "The data of the pages of intake and Enhance (OVERSIRE-1315): the data of the actions intake.list and enhance.show. EnhanceResult is the JSON object in the oversire-result block of the last message of an Enhance session.",
+  "x-oversire-schema": 1,
+  "$defs": {
+    "IntakeRow": {
+      "description": "One intake item. detail adds body and labels. A call for one item with detail adds attachments, images and session.",
+      "type": "object",
+      "properties": {
+        "project": { "description": "The project identifier, for example OVERSIRE.", "type": "string" },
+        "tracker": { "description": "The name of the tracker, for example Plane.", "type": "string" },
+        "id": { "description": "The intake item id.", "type": "string" },
+        "workItemId": { "type": "string" },
+        "title": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "status": { "enum": ["pending", "snoozed"] },
+        "key": { "type": "string" },
+        "url": { "description": "The intake page of the tracker.", "type": "string" },
+        "priority": { "type": "string" },
+        "author": { "type": "string" },
+        "source": { "type": "string" },
+        "snoozedUntil": { "type": "string", "format": "date-time" },
+        "body": { "description": "The Markdown description.", "type": "string" },
+        "labels": { "description": "Label names.", "type": "array", "items": { "type": "string" } },
+        "attachments": { "type": "array", "items": { "$ref": "work.json#/$defs/ItemAttachment" } },
+        "images": { "description": "The address on the daemon of each picture of the body, by asset id.", "type": "object", "additionalProperties": { "type": "string" } },
+        "session": { "description": "The live session of the item. An Enhance session does not count.", "type": "string" },
+        "enhance": { "description": "The state of the Enhance of the item: running, ready, failed or applied.", "type": "string" }
+      },
+      "required": ["project", "tracker", "id", "workItemId", "title", "createdAt", "status"],
+      "additionalProperties": false
+    },
+    "IntakeList": {
+      "type": "object",
+      "properties": {
+        "items": { "type": "array", "items": { "$ref": "#/$defs/IntakeRow" } },
+        "total": { "description": "The count of the items before the limit.", "type": "integer", "minimum": 0 }
+      },
+      "required": ["items", "total"],
+      "additionalProperties": false
+    },
+    "AskedSession": {
+      "description": "The session of an AI review (Enhance, Groom).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "question": { "description": "The id of the open question of the session.", "type": "string" }
+      },
+      "required": ["id"],
+      "additionalProperties": false
+    },
+    "EnhanceResult": {
+      "type": "object",
+      "properties": {
+        "verdict": { "description": "clear, vague, duplicate, off_vision, reproduced or not_reproduced.", "type": "string" },
+        "description": { "type": "string" },
+        "priority": { "description": "urgent, high, medium or low. Absent: none.", "type": "string" },
+        "labels": { "type": "array", "items": { "type": "string" } },
+        "relations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": { "description": "blocked_by, blocks, duplicate or relates_to.", "type": "string" },
+              "key": { "type": "string" },
+              "reason": { "type": "string" }
+            },
+            "required": ["kind", "key"],
+            "additionalProperties": false
+          }
+        },
+        "findings": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["verdict", "description", "labels", "relations", "findings"],
+      "additionalProperties": false
+    },
+    "EnhanceChange": {
+      "description": "One change that Apply can write.",
+      "type": "object",
+      "properties": {
+        "id": { "description": "The value of skip of enhance.apply: description, priority, label:<name> or relation:<KEY>.", "type": "string" },
+        "kind": { "enum": ["description", "priority", "label", "relation", "duplicate"] },
+        "value": { "description": "The new description, the priority, the label name, or the key of the other item.", "type": "string" },
+        "old": { "description": "What the value replaces.", "type": "string" },
+        "relation": { "description": "relation: blockedBy, blocks or relatesTo.", "type": "string" },
+        "title": { "description": "The title of the other item.", "type": "string" },
+        "reason": { "type": "string" }
+      },
+      "required": ["id", "kind", "value"],
+      "additionalProperties": false
+    },
+    "EnhanceView": {
+      "description": "The data of the action enhance.show: one Enhance and the changes that it can write.",
+      "type": "object",
+      "properties": {
+        "target": { "description": "The subject: the item key, else the intake item id.", "type": "string" },
+        "project": { "type": "string" },
+        "intake": { "description": "The intake item id, while the item is in the intake.", "type": "string" },
+        "title": { "type": "string" },
+        "state": { "enum": ["running", "ready", "failed", "applied"] },
+        "result": { "$ref": "#/$defs/EnhanceResult" },
+        "original": { "description": "The description at the start of the run.", "type": "string" },
+        "changes": { "type": "array", "items": { "$ref": "#/$defs/EnhanceChange" } },
+        "queue": { "description": "The item can be accepted and queued.", "type": "boolean" },
+        "session": { "$ref": "#/$defs/AskedSession" },
+        "error": { "description": "failed: the text for the user.", "type": "string" },
+        "reply": { "description": "failed: the last text of the agent.", "type": "string" },
+        "at": { "description": "running: the start of the run. Else its end.", "type": "string", "format": "date-time" }
+      },
+      "required": ["target", "project", "title", "state", "original", "changes", "at"],
+      "additionalProperties": false
+    }
+  }
+}

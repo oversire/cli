@@ -20,7 +20,6 @@ import (
 	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/enhance"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/settings"
@@ -38,15 +37,11 @@ const (
 	bodyMax     = 600
 	staleDays   = 14
 	// timeout is the most work time of one run. The time that a question waits does not count.
-	timeout = time.Hour
-	// showTime is the time in which the daemon lists a started session.
-	showTime = 3 * time.Minute
+	timeout  = time.Hour
 	interval = 30 * time.Second
-	// historyChars holds a result block of itemsMax lines. The runtime routes give less.
-	historyChars = 200_000
-	replyMax     = 8000
-	orderTTL     = 30 * time.Minute
-	keep         = 50
+	replyMax = 8000
+	orderTTL = 30 * time.Minute
+	keep     = 50
 )
 
 var errTooLong = errors.New("The result is too long. Use a smaller scope.")
@@ -59,24 +54,16 @@ type Launcher interface {
 	Send(ctx context.Context, rt string, o runtime.Order, p wire.SendPayload) error
 }
 
-// Runtimes gives the runtime of a launch and the runtime of a session (runtime.Registry).
-type Runtimes interface {
-	Pick(ctx context.Context, id string) (string, error)
-	Get(id string) (runtime.Runtime, bool)
-}
-
-// Questions gives the open questions (questions.Channel).
-type Questions interface{ Open() []wire.DaemonQuestion }
-
 // RunOptions are the parts of Runs. All fields are necessary.
 type RunOptions struct {
+	Writes    *Groom // groom.show reads the Groom to undo
 	Board     *work.Board
 	Settings  *settings.Book
 	Launch    Launcher
-	Runtimes  Runtimes
+	Runtimes  enhance.Runtimes
 	Agents    *agents.Catalog // the env of the agent
 	Sessions  *sessions.Book
-	Questions Questions
+	Questions enhance.Questions
 	Reviews   *ai.Outputs
 	Files     string                             // the folder of POST /v1/files
 	Busy      func(context.Context, string) bool // the item has a live session or waits in a lane
@@ -87,27 +74,14 @@ type RunOptions struct {
 
 // Runs starts the Groom sessions and saves their reviews.
 type Runs struct {
-	o      RunOptions
-	born   time.Time
-	mu     sync.Mutex        // one start or one check at a time
-	clocks map[string]*clock // by project store key
+	o     RunOptions
+	turns *enhance.Turns
+	mu    sync.Mutex // one start or one check at a time
 }
 
-// clock counts the work time of one turn. It is not on the disk: after a restart, the count starts again.
-type clock struct {
-	at, since, asked time.Time
-	waited           time.Duration
+func NewRuns(o RunOptions) *Runs {
+	return &Runs{o: o, turns: enhance.NewTurns(o.Sessions, o.Questions, o.Runtimes, o.Now, o.Log)}
 }
-
-func (c *clock) worked(now time.Time) time.Duration {
-	d := now.Sub(c.since) - c.waited
-	if !c.asked.IsZero() {
-		d -= now.Sub(c.asked)
-	}
-	return d
-}
-
-func NewRuns(o RunOptions) *Runs { return &Runs{o: o, born: o.Now(), clocks: map[string]*clock{}} }
 
 // Scope is what a run reads.
 type Scope struct {
@@ -145,7 +119,16 @@ type input struct {
 	skipped []string
 }
 
-// Actions gives groom.start and groom.askAgain.
+// picked are the items of a scope.
+type picked struct {
+	pending []provider.IntakeItem
+	backlog []provider.Item
+	skipped []string // the busy items
+	triager provider.IntakeTriager
+	numbers map[string]int // of the intake keys, by work item id
+}
+
+// Actions gives groom.start, groom.askAgain and groom.show.
 func (r *Runs) Actions() []action.Spec {
 	project := action.Arg{Name: "project", Type: action.String, Help: "The project identifier, for example OVERSIRE.", Required: true}
 	arg := func(name string, t action.ArgType, help string) action.Arg {
@@ -163,6 +146,11 @@ func (r *Runs) Actions() []action.Spec {
 		{ID: "groom.askAgain", Title: "Ask Groom again", Kind: action.Change, Command: "groom ask-again", Run: r.again,
 			Help: "The Groom session of a project checks its lines again and asks about each line that it is not sure about.",
 			Args: []action.Arg{project}},
+		{ID: "groom.show", Title: "Show Groom", Kind: action.Read, Command: "groom show", Run: r.show,
+			Help: "Gives the projects. With a project, it also gives its review, what a run reads and the Groom to undo.",
+			Args: []action.Arg{{Name: "project", Type: action.String, Help: project.Help},
+				arg("intakeOnly", action.Bool, "Count the intake only."),
+				arg("label", action.String, "Count only the backlog items with this label.")}},
 	}
 }
 
@@ -219,7 +207,7 @@ func (r *Runs) Start(ctx context.Context, project string, s Scope) (Started, err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	key := keyPrefix + strings.ToUpper(ident)
+	key := startKey(ident)
 	if !enhance.Free(ctx, r.o.Sessions, r.o.Launch, func() runtime.Order { return r.order("stop") }, r.o.Log, key) {
 		return none, action.NotAllowed("Groom runs for %s already.", ident)
 	}
@@ -273,7 +261,6 @@ func (r *Runs) Start(ctx context.Context, project string, s Scope) (Started, err
 	if err := r.put(store, &rec); err != nil {
 		return none, err
 	}
-	delete(r.clocks, store)
 	st, err := r.o.Launch.Launch(ctx, rt, r.order("start"), req)
 	if err != nil {
 		return none, errors.Join(err, r.o.Reviews.Delete(reviewKind, store))
@@ -281,19 +268,10 @@ func (r *Runs) Start(ctx context.Context, project string, s Scope) (Started, err
 	return Started{Session: st.Session, Items: len(in.lines), Skipped: in.skipped}, nil
 }
 
-// read gives the pending intake items and the items of the category todo that are not busy.
-func (r *Runs) read(ctx context.Context, p work.Snap, s Scope) (input, error) {
+// pick selects the pending intake items and the items of the category todo that are not busy.
+func (r *Runs) pick(ctx context.Context, p work.Snap, s Scope) (picked, error) {
 	ident := p.Summary.Identifier
-	in := input{intake: map[string]json.RawMessage{}, skipped: []string{}}
-	areas, err := r.o.Board.Areas()
-	if err != nil {
-		return in, err
-	}
-	t, err := r.o.Board.Tracker(ctx, p.Summary.Ref.Account)
-	if err != nil {
-		return in, err
-	}
-	var backlog []provider.Item
+	out := picked{skipped: []string{}, numbers: map[string]int{}}
 	if !s.IntakeOnly {
 		for _, i := range p.Items {
 			if slices.ContainsFunc(p.Intake, func(n provider.IntakeItem) bool { return n.WorkItemID == i.ID }) {
@@ -304,34 +282,57 @@ func (r *Runs) read(ctx context.Context, p work.Snap, s Scope) (input, error) {
 				continue
 			}
 			if c != provider.StatusTodo || r.o.Busy(ctx, i.Key) {
-				in.skipped = append(in.skipped, i.Key)
+				out.skipped = append(out.skipped, i.Key)
 				continue
 			}
-			backlog = append(backlog, i)
+			out.backlog = append(out.backlog, i)
 		}
 	}
-	pending := slices.DeleteFunc(slices.Clone(p.Intake), func(i provider.IntakeItem) bool {
+	out.pending = slices.DeleteFunc(slices.Clone(p.Intake), func(i provider.IntakeItem) bool {
 		return i.Status != "" && i.Status != provider.IntakePending
 	})
-	var triager provider.IntakeTriager
-	numbers := map[string]int{}
-	if len(pending) > 0 {
-		if triager, err = work.Need[provider.IntakeTriager](r.o.Board, t, "intake"); err != nil {
-			return in, err
+	if len(out.pending) > 0 {
+		t, err := r.o.Board.Tracker(ctx, p.Summary.Ref.Account)
+		if err != nil {
+			return out, err
 		}
-		if numbers, err = triager.IntakeNumbers(ctx, p.Summary.Ref); err != nil {
-			return in, err
+		if out.triager, err = work.Need[provider.IntakeTriager](r.o.Board, t, "intake"); err != nil {
+			return out, err
+		}
+		if out.numbers, err = out.triager.IntakeNumbers(ctx, p.Summary.Ref); err != nil {
+			return out, err
 		}
 	}
-	pending = slices.DeleteFunc(pending, func(i provider.IntakeItem) bool {
-		key := fmt.Sprintf("%s-%d", ident, numbers[i.WorkItemID])
-		if numbers[i.WorkItemID] == 0 || !r.o.Busy(ctx, key) {
+	out.pending = slices.DeleteFunc(out.pending, func(i provider.IntakeItem) bool {
+		key := fmt.Sprintf("%s-%d", ident, out.numbers[i.WorkItemID])
+		if out.numbers[i.WorkItemID] == 0 || !r.o.Busy(ctx, key) {
 			return false
 		}
-		in.skipped = append(in.skipped, key)
+		out.skipped = append(out.skipped, key)
 		return true
 	})
-	slices.Sort(in.skipped)
+	slices.Sort(out.skipped)
+	return out, nil
+}
+
+// read gives the input of a run.
+func (r *Runs) read(ctx context.Context, p work.Snap, s Scope) (input, error) {
+	ident := p.Summary.Identifier
+	in := input{intake: map[string]json.RawMessage{}}
+	areas, err := r.o.Board.Areas()
+	if err != nil {
+		return in, err
+	}
+	t, err := r.o.Board.Tracker(ctx, p.Summary.Ref.Account)
+	if err != nil {
+		return in, err
+	}
+	found, err := r.pick(ctx, p, s)
+	if err != nil {
+		return in, err
+	}
+	in.skipped = found.skipped
+	pending, backlog, triager, numbers := found.pending, found.backlog, found.triager, found.numbers
 	if n := len(pending) + len(backlog); n > itemsMax {
 		return in, action.NotAllowed("One Groom run holds at most %d items. The scope has %d. Select Intake only or a label to stay under %d items.",
 			itemsMax, n, itemsMax)
@@ -451,7 +452,7 @@ func (r *Runs) AskAgain(ctx context.Context, project string) error {
 	case rec.State == wire.GroomRunning:
 		return action.NotAllowed("Groom runs for %s already.", ident)
 	}
-	s, ok := r.session(ident, rec.At)
+	s, ok := r.turns.Session(startKey(ident), rec.At)
 	if !ok || r.o.Sessions.Ended(s.ID) {
 		return action.NotAllowed("No Groom session of %s runs. Start a new Groom.", ident)
 	}
@@ -466,7 +467,6 @@ func (r *Runs) AskAgain(ctx context.Context, project string) error {
 	}
 	rec.Result, rec.Error, rec.Reply = nil, "", ""
 	rec.State, rec.At, rec.Rounds = wire.GroomRunning, at, rec.Rounds+1
-	delete(r.clocks, key)
 	return r.put(key, &rec)
 }
 
@@ -500,7 +500,6 @@ func (r *Runs) Check(ctx context.Context) {
 		key := p.Summary.Ref.StoreKey()
 		rec, ok := r.review(key)
 		if !ok || rec.State != wire.GroomRunning {
-			delete(r.clocks, key)
 			continue
 		}
 		if err := r.follow(ctx, p.Summary.Identifier, key, rec); err != nil {
@@ -515,111 +514,33 @@ func (r *Runs) review(key string) (wire.GroomReview, bool) {
 	return rec, ok
 }
 
-// session gives the session of the run of a project: the live one, else one that ended in this turn.
-func (r *Runs) session(ident string, turn time.Time) (wire.DaemonSession, bool) {
-	var ended *wire.DaemonSession
-	for _, s := range r.o.Sessions.All() {
-		if s.Key != keyPrefix+strings.ToUpper(ident) {
-			continue
-		}
-		if !r.o.Sessions.Ended(s.ID) {
-			return s, true
-		}
-		if ended == nil && !s.UpdatedAt.Before(turn) {
-			ended = &s
-		}
-	}
-	if ended != nil {
-		return *ended, true
-	}
-	return wire.DaemonSession{}, false
-}
+func startKey(ident string) string { return keyPrefix + strings.ToUpper(ident) }
 
-// follow ends the run of rec when its turn ends, the agent stops or the time is over.
+// follow ends the run of rec when its turn ends.
 func (r *Runs) follow(ctx context.Context, ident, key string, rec wire.GroomReview) error {
-	now := r.o.Now()
-	c := r.clocks[key]
-	if c == nil || !c.at.Equal(rec.At) {
-		c = &clock{at: rec.At, since: rec.At}
-		if rec.At.Before(r.born.Truncate(time.Second)) {
-			c.since = now
-		}
-		r.clocks[key] = c
-	}
-	s, ok := r.session(ident, rec.At)
-	if !ok {
-		// The sources report a session some time after the daemon start and after the launch.
-		if now.Sub(rec.At) <= showTime || now.Sub(r.born) <= showTime {
-			return nil
-		}
-		return r.end(key, rec, c, nil, noResult, "")
-	}
-	asking := s.State == wire.PhaseWaiting || s.Reason == wire.ReasonQuestion || slices.ContainsFunc(r.o.Questions.Open(), func(q wire.DaemonQuestion) bool {
-		return q.Session == s.ID || s.Terminal != "" && q.Terminal == s.Terminal
-	})
-	switch {
-	case r.o.Sessions.Ended(s.ID):
-		return r.collect(ctx, key, rec, c, s)
-	case s.State == wire.PhaseFailed:
-		return r.end(key, rec, c, nil, cmp.Or(s.LastMessage, "The session did not start."), "")
-	case s.State == wire.PhaseLimited:
-		text := "Usage limit"
-		if s.Limit != nil && s.Limit.ResetsAt != nil {
-			text += " until " + s.Limit.ResetsAt.Local().Format("15:04")
-		}
-		return r.end(key, rec, c, nil, text, "")
-	case asking:
-		if c.asked.IsZero() {
-			c.asked = now
-		}
+	turn, done := r.turns.Ended(ctx, startKey(ident), rec.At, time.Duration(rec.Worked*float64(time.Second)), timeout)
+	if !done {
 		return nil
 	}
-	if !c.asked.IsZero() {
-		c.waited, c.asked = c.waited+now.Sub(c.asked), time.Time{}
+	rec.Worked += turn.Worked.Seconds()
+	if turn.Failure != "" {
+		return r.end(key, rec, nil, turn.Failure, "")
 	}
-	// A done state from before the turn is the old result. An Orca session is done before its first prompt, and
-	// between two tool calls for a short time.
-	if s.State == wire.PhaseDone && !s.StateSince.Before(rec.At) &&
-		(s.Runtime == wire.RuntimeOversire || s.Prompt != "" && now.Sub(s.StateSince) >= runbook.EndWait) {
-		return r.collect(ctx, key, rec, c, s)
-	}
-	if rec.Worked+c.worked(now).Seconds() > timeout.Seconds() {
-		return r.end(key, rec, c, nil, "No result after 60 minutes of work. Open the session to look.", "")
-	}
-	return nil
-}
-
-// collect reads the result of the last turn. The last message of the session list is clipped.
-func (r *Runs) collect(ctx context.Context, key string, rec wire.GroomReview, c *clock, s wire.DaemonSession) error {
-	text := ""
-	if rt, ok := r.o.Runtimes.Get(s.Runtime); ok {
-		ref := s.Ref()
-		ref.ID = cmp.Or(s.Terminal, s.ID)
-		d, err := rt.History(ctx, ref, wire.NewHistoryBudget(0, 1, historyChars))
-		if err != nil {
-			r.o.Log.Warn("groom: read the session", "session", s.ID, "err", err)
-		} else if len(d.Last) > 0 {
-			text = d.Last[len(d.Last)-1].Text
-		}
-	}
-	for _, t := range []string{text, s.LastMessage} {
+	for _, t := range []string{turn.Text, turn.Last} {
 		if result, ok := parseResult(t); ok {
-			return r.end(key, rec, c, &result, "", "")
+			return r.end(key, rec, &result, "", "")
 		}
 	}
-	return r.end(key, rec, c, nil, noResult, cmp.Or(text, s.LastMessage))
+	return r.end(key, rec, nil, noResult, cmp.Or(turn.Text, turn.Last))
 }
 
 // end saves the result or the failure of a run.
-func (r *Runs) end(key string, rec wire.GroomReview, c *clock, result *wire.GroomResult, failure, reply string) error {
+func (r *Runs) end(key string, rec wire.GroomReview, result *wire.GroomResult, failure, reply string) error {
 	// The read of a session takes time: the user can discard the run, and the home can move.
 	if cur, ok := r.review(key); !ok || !cur.At.Equal(rec.At) || cur.State != wire.GroomRunning || !r.o.Owns() {
 		return nil
 	}
-	now := r.o.Now()
-	rec.Worked += c.worked(now).Seconds()
 	rec.At, rec.Result, rec.State = r.now(), result, ""
-	delete(r.clocks, key)
 	if result != nil {
 		err := r.put(key, &rec)
 		if !errors.Is(err, errTooLong) {

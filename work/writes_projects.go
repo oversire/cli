@@ -1,6 +1,7 @@
 package work
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -199,6 +200,9 @@ func (w *ProjectWrites) updateSettings(ctx context.Context, c action.Call) (acti
 	return action.Answer{Summary: fmt.Sprintf("Changed %s of %s in %s.", strings.Join(names, ", "), s.Summary.Identifier, w.b.o.Vendors.Name(t.ID()))}, nil
 }
 
+// labelColor is the color of a new label with no color.
+const labelColor = "#3B82F6"
+
 func (w *ProjectWrites) addLabel(ctx context.Context, c action.Call) (action.Answer, error) {
 	var in struct{ Project, Name, Color string }
 	s, err := w.open(c, &in, &in.Project)
@@ -217,11 +221,7 @@ func (w *ProjectWrites) addLabel(ctx context.Context, c action.Call) (action.Ans
 	if !ok || !provider.Has(t, provider.CapLabels) {
 		return action.Answer{}, action.NotAllowed("%s has no labels.", w.b.o.Vendors.Name(t.ID()))
 	}
-	color := in.Color
-	if color == "" {
-		color = "#3B82F6"
-	}
-	id, err := labels.CreateLabel(ctx, s.Summary.Ref, name, color)
+	id, err := labels.CreateLabel(ctx, s.Summary.Ref, name, cmp.Or(in.Color, labelColor))
 	if err != nil {
 		return action.Answer{}, err
 	}

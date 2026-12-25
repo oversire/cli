@@ -377,6 +377,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			func(ctx context.Context) error { return signals.Run(ctx) },
 			func(ctx context.Context) error { return landing.Run(ctx) },
 			func(ctx context.Context) error { return enhancer.Run(ctx) },
+			func(ctx context.Context) error { return enhancer.Follow(ctx) },
 			func(ctx context.Context) error { return auto.Run(ctx) },
 			func(ctx context.Context) error { return groomRuns.Run(ctx) }}})
 	// First: an old home without the state stops a move.
@@ -595,10 +596,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		Home: func() bool { _, _, self := store.MirrorHome(); return self },
 		Refresh: func(ctx context.Context, r wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
 			return poller.Refresh(ctx, r)
-		}}, data, func() work.Signals { return work.SignalsOf(book.All(), asks.Open()) }, bindings)
+		}, Sessions: book.All}, data, func() work.Signals { return work.SignalsOf(book.All(), asks.Open()) }, bindings)
 	acts.Add(reads...)
 	enhancer = openEnhance(enhance.Options{Board: board, Settings: prefs.book, Launch: runner, Runtimes: reg,
-		Agents: agentCatalog, Sessions: book, Owns: keeper.Owns, Polled: polled, Log: c.log}, data)
+		Agents: agentCatalog, Sessions: book, Questions: asks, Relations: relations, Actions: acts, Owns: keeper.Owns,
+		Polled: polled, Log: c.log}, oplog, device, data)
 	acts.Add(enhancer.Actions()...)
 	grooms, groomRuns = c.openGroom(groom.RunOptions{Board: board, Settings: prefs.book, Launch: runner, Runtimes: reg,
 		Agents: agentCatalog, Sessions: book, Questions: asks, Owns: keeper.Owns, Log: c.log,

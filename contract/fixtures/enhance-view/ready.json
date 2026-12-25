@@ -1,0 +1,25 @@
+{
+  "target": "FAKE-3",
+  "project": "FAKE",
+  "intake": "in-1",
+  "title": "JSON output",
+  "state": "ready",
+  "result": {
+    "verdict": "clear",
+    "description": "Add a JSON output to each command.",
+    "priority": "high",
+    "labels": ["cli"],
+    "relations": [{ "kind": "blocked_by", "key": "FAKE-1", "reason": "It adds the flag." }],
+    "findings": ["Two commands print JSON."]
+  },
+  "original": "JSON pls",
+  "changes": [
+    { "id": "description", "kind": "description", "value": "Add a JSON output to each command.\n\n## Original note\n\nJSON pls", "old": "JSON pls" },
+    { "id": "priority", "kind": "priority", "value": "high", "old": "none" },
+    { "id": "label:cli", "kind": "label", "value": "cli" },
+    { "id": "relation:FAKE-1", "kind": "relation", "value": "FAKE-1", "relation": "blockedBy", "title": "Add the flag", "reason": "It adds the flag." }
+  ],
+  "queue": true,
+  "session": { "id": "s-1" },
+  "at": "2026-12-01T09:05:00Z"
+}

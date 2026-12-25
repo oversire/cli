@@ -12,17 +12,20 @@ import (
 	"time"
 
 	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/wire"
 )
 
 const intakeUsage = `usage:
   oversire intake create --project P --title T [--body-file F|-] [--priority X]
   oversire intake list [--project P] [--status pending|snoozed|all] [--detail] [--limit N]
   oversire intake show <KEY> [--project P]
-  oversire intake accept|decline <KEY> [--comment-file F|-]
+  oversire intake accept <KEY> [--queue] [--comment-file F|-]
+  oversire intake decline <KEY> [--comment-file F|-]
   oversire intake snooze <KEY> --until YYYY-MM-DD | --days N [--comment-file F|-]
   oversire intake duplicate <KEY> --of KEEP [--comment-file F|-]
   oversire intake edit <KEY> [--title T] [--body-file F|-] [--priority X] [--parent KEY|none] [--blocks|--blocked-by|--relates-to|--duplicate-of OTHER] [--comment-file F|-]
-  oversire intake enhance <ID|KEY> [--project P]
+  oversire intake enhance <ID|KEY> [--project P] [--show]
+  oversire intake apply <ID|KEY> [--project P] [--skip F]... [--accept] [--queue]
   oversire intake triage-all <PROJECT>
   oversire intake delete <KEY>
 <KEY> is the key of the work item, a number with --project, or an intake id with --project.
@@ -33,7 +36,7 @@ Each command takes --json, --harness H and --session ID.
 --body-file - and --comment-file - read the text from stdin. The text has at most 1 MB.
 The app on this Mac runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
 
-// intake runs `oversire intake <create|list|show|accept|decline|snooze|duplicate|edit|enhance|triage-all|delete>`.
+// intake runs `oversire intake <create|list|show|accept|decline|snooze|duplicate|edit|enhance|apply|triage-all|delete>`.
 func (c *cli) intake(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(intakeUsage)}
@@ -43,7 +46,7 @@ func (c *cli) intake(ctx context.Context, args []string) error {
 		return c.intakeCreate(ctx, args[1:])
 	case "triage-all":
 		return c.intakeTriageAll(ctx, args[1:])
-	case "list", "show", "accept", "decline", "snooze", "duplicate", "edit", "enhance", "delete":
+	case "list", "show", "accept", "decline", "snooze", "duplicate", "edit", "enhance", "apply", "delete":
 		return c.intakeSub(ctx, args[0], args[1:])
 	}
 	return &exitError{2, fmt.Errorf("unknown intake command %q\n%s", args[0], intakeUsage)}
@@ -107,7 +110,8 @@ func (c *cli) intakeCreate(ctx context.Context, args []string) error {
 type intakeFlags struct {
 	status, commentFile, until, of, bodyFile, priority, parent, title string
 	days, limit                                                       int
-	detail                                                            bool
+	detail, queue, accept, show                                       bool
+	skip                                                              stringList
 	// The relation flags by relation kind.
 	relate map[string]*string
 }
@@ -133,7 +137,17 @@ func (it *intakeFlags) register(fs *flag.FlagSet, sub string) {
 			it.relate[kind] = fs.String(flagName, "", "the key of the other item")
 		}
 	}
-	if sub != "list" && sub != "show" && sub != "delete" && sub != "enhance" {
+	if sub == "accept" || sub == "apply" {
+		fs.BoolVar(&it.queue, "queue", false, "also set the start label, so the work queue takes the item")
+	}
+	switch sub {
+	case "apply":
+		fs.BoolVar(&it.accept, "accept", false, "also accept the intake item")
+		fs.Var(&it.skip, "skip", "a change of enhance --show that stays out")
+	case "enhance":
+		fs.BoolVar(&it.show, "show", false, "show the result of the last run")
+	}
+	if sub != "list" && sub != "show" && sub != "delete" && sub != "enhance" && sub != "apply" {
 		fs.StringVar(&it.commentFile, "comment-file", "", "a Markdown comment for the work item: a file, or - for stdin")
 	}
 }
@@ -179,6 +193,27 @@ func (c *cli) intakeSub(ctx context.Context, sub string, args []string) error {
 	if len(pos) != 1 {
 		return bad(nil)
 	}
+	// The result of an Enhance has its own project.
+	if sub == "apply" || sub == "enhance" && it.show {
+		target, err := enhanceTarget(pos[0], *f.project)
+		if err != nil {
+			return bad(err)
+		}
+		a["target"] = target
+		if it.show {
+			return c.runApp(ctx, f, "enhance.show", a, c.printEnhance)
+		}
+		if len(it.skip) > 0 {
+			a["skip"] = it.skip
+		}
+		if it.accept {
+			a["accept"] = true
+		}
+		if it.queue {
+			a["queue"] = true
+		}
+		return c.runApp(ctx, f, "enhance.apply", a, nil)
+	}
 	project, id, err := intakeRef(pos[0], *f.project)
 	if err != nil {
 		return bad(err)
@@ -190,6 +225,9 @@ func (c *cli) intakeSub(ctx context.Context, sub string, args []string) error {
 		action, show = "intake.list", c.printIntake
 		a["detail"] = true
 	case "accept", "decline", "delete":
+		if it.queue {
+			a["queue"] = true
+		}
 	case "enhance":
 		action, a = "enhance.start", map[string]any{"project": project, "item": id}
 	case "snooze":
@@ -277,6 +315,50 @@ func (it *intakeFlags) edit(c *cli, a map[string]any, project string) (err error
 
 var digits = regexp.MustCompile(`^[0-9]+$`)
 
+// enhanceTarget gives the target of an Enhance result: the key, else the text as an intake item id.
+func enhanceTarget(arg, project string) (string, error) {
+	arg = strings.TrimSpace(arg)
+	if k, err := keyIn(arg, project); err == nil {
+		return k, nil
+	}
+	if arg == "" || digits.MatchString(arg) {
+		return "", errors.New("give a key, an intake id, or --project with a number")
+	}
+	return arg, nil
+}
+
+// printEnhance prints the result of an Enhance and the changes that apply can write.
+func (c *cli) printEnhance(data json.RawMessage) error {
+	var v wire.EnhanceView
+	if err := json.Unmarshal(data, &v); err != nil {
+		return fmt.Errorf("The daemon answer is not valid: %w", err)
+	}
+	if v.Error != "" {
+		fmt.Fprintln(c.out, v.Error)
+	}
+	if v.Reply != "" {
+		fmt.Fprintf(c.out, "\n%s\n", v.Reply)
+	}
+	if v.Result != nil {
+		fmt.Fprintf(c.out, "Verdict: %s\n", v.Result.Verdict)
+		for _, finding := range v.Result.Findings {
+			fmt.Fprintf(c.out, "- %s\n", finding)
+		}
+	}
+	for _, ch := range v.Changes {
+		text := ch.Value
+		if ch.Kind == "description" {
+			fmt.Fprintf(c.out, "\n%s:\n%s\n", ch.ID, text)
+			continue
+		}
+		if ch.Old != "" {
+			text = ch.Old + " -> " + text
+		}
+		fmt.Fprintf(c.out, "%s: %s\n", ch.ID, strings.TrimSpace(ch.Relation+" "+text))
+	}
+	return nil
+}
+
 // intakeRef gives the project and the id for the app. A key gives its project and the key. A number with a project gives
 // P-N. Other text with a project is an intake id.
 func intakeRef(arg, project string) (proj, id string, err error) {
@@ -327,17 +409,7 @@ func snoozeUntil(arg string, now time.Time) (string, error) {
 	return at.Format(time.RFC3339), nil
 }
 
-type intakeRow struct {
-	Project, Key, ID, Title, Priority, Author, Source, CreatedAt, Status, SnoozedUntil, Body string
-	Labels                                                                                   []string
-}
-
-type intakeData struct {
-	Items []intakeRow
-	Total int
-}
-
-func (r intakeRow) status() string {
+func intakeStatus(r wire.IntakeRow) string {
 	s := dash(r.Status)
 	if r.SnoozedUntil != "" {
 		s += " until " + localDay(r.SnoozedUntil)
@@ -355,7 +427,7 @@ func localDay(s string) string {
 }
 
 func (c *cli) printIntakeList(data json.RawMessage) error {
-	var d intakeData
+	var d wire.IntakeList
 	if err := json.Unmarshal(data, &d); err != nil {
 		return fmt.Errorf("The app answer is not valid: %w", err)
 	}
@@ -365,7 +437,7 @@ func (c *cli) printIntakeList(data json.RawMessage) error {
 	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(tw, "KEY\tSTATUS\tPRIORITY\tCREATED\tAUTHOR\tTITLE")
 	for _, r := range d.Items {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", dash(r.Key), r.status(), dash(r.Priority), localDay(r.CreatedAt), dash(r.Author), r.Title)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", dash(r.Key), intakeStatus(r), dash(r.Priority), localDay(r.CreatedAt), dash(r.Author), r.Title)
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -377,7 +449,7 @@ func (c *cli) printIntakeList(data json.RawMessage) error {
 }
 
 func (c *cli) printIntake(data json.RawMessage) error {
-	var d intakeData
+	var d wire.IntakeList
 	if err := json.Unmarshal(data, &d); err != nil {
 		return fmt.Errorf("The app answer is not valid: %w", err)
 	}
@@ -386,7 +458,7 @@ func (c *cli) printIntake(data json.RawMessage) error {
 	}
 	r := d.Items[0]
 	fmt.Fprintf(c.out, "\n# %s\n\n", r.Title)
-	facts := []string{"Key: " + dash(r.Key), "Status: " + r.status(), "Priority: " + dash(r.Priority), "Author: " + dash(r.Author)}
+	facts := []string{"Key: " + dash(r.Key), "Status: " + intakeStatus(r), "Priority: " + dash(r.Priority), "Author: " + dash(r.Author)}
 	if r.Source != "" {
 		facts = append(facts, "Source: "+r.Source)
 	}
@@ -395,9 +467,9 @@ func (c *cli) printIntake(data json.RawMessage) error {
 		facts = append(facts, "Labels: "+strings.Join(r.Labels, ", "))
 	}
 	fmt.Fprintln(c.out, strings.Join(facts, ". ")+".")
-	if strings.TrimSpace(r.Body) != "" {
-		fmt.Fprintf(c.out, "\n%s", r.Body)
-		if !strings.HasSuffix(r.Body, "\n") {
+	if r.Body != nil && strings.TrimSpace(*r.Body) != "" {
+		fmt.Fprintf(c.out, "\n%s", *r.Body)
+		if !strings.HasSuffix(*r.Body, "\n") {
 			fmt.Fprintln(c.out)
 		}
 	}
@@ -410,8 +482,9 @@ const intakeHelp = `  oversire intake create --project P --title T [--body-file 
   oversire intake list [--project P] [--status pending|snoozed|all] [--detail] [--limit N]
                                                        list the intake items
   oversire intake show <KEY> [--project P]             show one intake item with its body
-  oversire intake accept|decline <KEY> [--comment-file F|-]
-                                                       accept or decline an intake item
+  oversire intake accept <KEY> [--queue] [--comment-file F|-]
+                                                       accept an intake item; --queue sets the start label
+  oversire intake decline <KEY> [--comment-file F|-]   decline an intake item
   oversire intake snooze <KEY> --until YYYY-MM-DD | --days N [--comment-file F|-]
                                                        snooze an intake item
   oversire intake duplicate <KEY> --of KEEP [--comment-file F|-]
@@ -419,6 +492,9 @@ const intakeHelp = `  oversire intake create --project P --title T [--body-file 
   oversire intake edit <KEY> [--title T] [--body-file F|-] [--priority X] [--parent KEY|none] [--blocks|--blocked-by|--relates-to|--duplicate-of OTHER]
                                                        change an intake item and keep it in the intake
   oversire intake enhance <ID|KEY> [--project P]       start Enhance for one item: an agent writes a better text
+  oversire intake enhance <ID|KEY> --show              show the result and the changes that apply can write
+  oversire intake apply <ID|KEY> [--skip F]... [--accept] [--queue]
+                                                       write the result of Enhance (a human only)
   oversire intake triage-all <PROJECT>                 start Enhance for each pending intake item
   oversire intake delete <KEY>                         delete an intake item and its work item (a human only)
 `

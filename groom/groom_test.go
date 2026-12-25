@@ -345,6 +345,15 @@ func line(kind, keys, more string) string {
 
 const review = `,"review":"2026-10-01T09:00:00.25Z"`
 
+func (r *rig) saveReview() {
+	r.must(r.reviews.Put("groom-review", r.p.Ref.StoreKey(), "", map[string]any{"at": "2026-10-01T09:00:00.25Z"}, 50))
+}
+
+func (r *rig) hasReview() bool {
+	_, ok := r.reviews.Body("groom-review", r.p.Ref.StoreKey(), new(any))
+	return ok
+}
+
 func TestGroom(t *testing.T) {
 	done, obsolete := line("done", "FAKE-2", `,"evidence":["commit a1","PR 2"]`), line("obsolete", "FAKE-3", "")
 	decline := line("done", "FAKE-4", "")
@@ -461,6 +470,22 @@ func TestGroom(t *testing.T) {
 		}, lines: done, writes: []string{"comment FAKE-2 Done: r"}, failed: map[string]string{"done:FAKE-2": "The project has no closed state."}},
 		{name: "keys that are not there", lines: line("done", "FAKE-99", "") + "," + line("fold", "FAKE-2", `,"parent":"NOPE-1"`),
 			failed: map[string]string{"done:FAKE-99": "FAKE-99 is not in this Groom run.", "fold:FAKE-2": "NOPE-1 is not a loaded item."}},
+		{name: "a written review goes", before: func(r *rig) { r.saveReview() }, lines: done, more: review,
+			writes: []string{"comment FAKE-2 Done: r", "status FAKE-2 done"}, rows: []string{"FAKE-2: Done: r"},
+			check: func(t *testing.T, r *rig) {
+				if r.hasReview() {
+					t.Error("the review stays")
+				}
+			}},
+		{name: "a review with a failed line stays", before: func(r *rig) {
+			r.saveReview()
+			r.f.fail["comment FAKE-2"] = "before"
+		}, lines: done, more: review, failed: map[string]string{"done:FAKE-2": "Fake: no access."},
+			check: func(t *testing.T, r *rig) {
+				if !r.hasReview() {
+					t.Error("the review is gone")
+				}
+			}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t)
