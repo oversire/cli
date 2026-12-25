@@ -21,6 +21,7 @@ type Settings struct {
 	Engine   EngineSettings
 	Snap     SnapSettings
 	Notices  wire.NoticeSettings
+	Backup   BackupSettings
 }
 
 type ReposSettings struct {
@@ -72,6 +73,12 @@ type RuntimeSettings struct {
 	SessionFilesPrompt  string `json:"sessionFilesPrompt"`
 	// The first message of a session on the screenshots of a snap basket.
 	SnapPrompt string `json:"snapPrompt"`
+}
+
+// BackupSettings is the backup of the tickets of the home.
+type BackupSettings struct {
+	Folder   string `json:"folder"`   // an absolute path; "" is no backup
+	KeepDays int    `json:"keepDays"` // days that each copy stays
 }
 
 // SnapSettings is the Snap basket.

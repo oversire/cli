@@ -19,7 +19,7 @@ var (
 	coreOrder = []string{"core/obs", "core/store", "core/event", "core/app"}
 	// coreBase holds the packages that import only core/obs and each other.
 	coreBase = []string{"core/config", "core/secret", "core/proc", "core/shellcmd", "core/gitremote"}
-	modules  = []string{"settings", "fleet", "vendors", "agent", "session", "ai", "tracker", "code", "checks", "usage",
+	modules  = []string{"backup", "settings", "fleet", "vendors", "agent", "session", "ai", "tracker", "code", "checks", "usage",
 		"artifact", "flow", "notify"}
 	edges = []string{"adapter", "server", "cli"}
 )

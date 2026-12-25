@@ -17,6 +17,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -41,19 +42,20 @@ const (
 	Engine   Section = "engine"
 	Snap     Section = "snap"
 	Notices  Section = "notices"
+	Backup   Section = "backup" // only a person changes it
 )
 
-var sections = []Section{Repos, CI, Projects, Linking, Agents, AIJobs, Sessions, Engine, Snap, Notices}
+var sections = []Section{Repos, CI, Projects, Linking, Agents, AIJobs, Sessions, Engine, Snap, Notices, Backup}
 
 var titles = map[Section]string{Repos: "Repos", CI: "CI", Projects: "Projects", Linking: "Linking",
 	Agents: "Agents", AIJobs: "AI jobs", Sessions: "Sessions", Engine: "AI engine", Snap: "Snap basket",
-	Notices: "Notification"}
+	Notices: "Notification", Backup: "Backup"}
 
 // Title is the name of the section in the texts.
 func (s Section) Title() string { return titles[s] }
 
 // ofDaemon tells that only the daemon has the section: it is not in the settings doc of the app.
-func (s Section) ofDaemon() bool { return s == Engine || s == Snap || s == Notices }
+func (s Section) ofDaemon() bool { return s == Engine || s == Snap || s == Notices || s == Backup }
 
 // flat tells that the doc holds the keys of the section at its top level.
 func (s Section) flat() bool { return s == Repos || s == CI || s == Sessions }
@@ -67,6 +69,7 @@ var (
 	ErrConflict = errors.New("the settings changed")
 	errInvalid  = errors.New("the value is not valid")
 	errRunbook  = errors.New("An agent cannot delete a runbook. Ask the user to run oversire runbook rm.")
+	errBackup   = errors.New("An agent cannot change the backup settings. Ask the user to run oversire backup folder.")
 )
 
 // AccountSummary is one service of the home in the settings doc, with no secret.
@@ -201,6 +204,8 @@ func (s *Settings) field(name Section) any {
 		return &s.Snap
 	case Notices:
 		return &s.Notices
+	case Backup:
+		return &s.Backup
 	}
 	return &s.Engine
 }
@@ -262,7 +267,10 @@ func hash(v any) string {
 // The app cannot decode the doc when a type differs.
 func valid(s Section, v map[string]any) bool {
 	var t Settings
-	return json.Unmarshal(canon(v), t.field(s)) == nil && sameTypes(defaultOf(s), v)
+	if json.Unmarshal(canon(v), t.field(s)) != nil || s == Backup && t.Backup.Folder != "" && !filepath.IsAbs(t.Backup.Folder) {
+		return false
+	}
+	return sameTypes(defaultOf(s), v)
 }
 
 func sameTypes(def, v any) bool {
@@ -345,6 +353,9 @@ func (b *Book) commit(who server.Who, s Section, next func(map[string]any) (map[
 	defer b.mu.Unlock()
 	if b.bad != nil {
 		return nil, nil, b.bad
+	}
+	if s == Backup && who.Type == wire.ActorAgent {
+		return nil, nil, errBackup
 	}
 	old := b.value(s)
 	v, from, err := next(old)

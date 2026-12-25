@@ -73,6 +73,17 @@ func Update(host string, status func() *wire.UpdateStatus) Source {
 	}
 }
 
+// Backup gives the fault of the backup of the tickets. fault gives "" for no fault.
+func Backup(host string, fault func() string) Source {
+	return func() []wire.Problem {
+		why := fault()
+		if why == "" {
+			return nil
+		}
+		return []wire.Problem{{ID: "backup", Area: "backup", Host: host, Subject: "Backup", Message: why, Route: "settings/general"}}
+	}
+}
+
 // Hooks gives the broken agent hooks. Hooks that the user removed are no problem.
 func Hooks(host string, status func() []wire.HarnessHooks) Source {
 	return func() (out []wire.Problem) {

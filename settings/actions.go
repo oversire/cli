@@ -14,7 +14,7 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-const sectionHelp = "repos, ci, projects, linking, agents, aiJobs, sessions, engine, snap or notices."
+const sectionHelp = "repos, ci, projects, linking, agents, aiJobs, sessions, engine, snap, notices or backup."
 
 // Actions gives the entries of the table that read and change the settings.
 func (b *Book) Actions() []action.Spec {
@@ -123,7 +123,7 @@ func (b *Book) answer(s Section, keys []string, err error) (action.Answer, error
 		return action.Answer{Data: map[string]bool{"conflict": true}}, errors.New("Changed on " + b.o.Machine + ". Look again.")
 	case errors.Is(err, errInvalid):
 		return action.Answer{}, action.NotAllowed("The value of %s is not valid.", s.Title())
-	case errors.Is(err, errRunbook):
+	case errors.Is(err, errRunbook), errors.Is(err, errBackup):
 		return action.Answer{}, action.NotAllowed("%s", err)
 	case err != nil:
 		return action.Answer{}, err

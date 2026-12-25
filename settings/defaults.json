@@ -266,5 +266,9 @@
   "snap": {
     "keepDays": 30,
     "sendMode": "agent"
+  },
+  "backup": {
+    "folder": "",
+    "keepDays": 14
   }
 }
