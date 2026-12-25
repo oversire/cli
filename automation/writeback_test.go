@@ -294,6 +294,24 @@ func (e *engine) RunAuto(_ context.Context, t wire.AITask) (wire.AIResult, error
 	return wire.AIResult{Text: "```json\n" + `{"done":["Fixed the door."],"files":["a.go"],"decisions":[],"questions":["Ship it?"]}` + "\n```"}, e.err
 }
 
+// The built-in tracker takes the links, the label and the review state. It has no block, so the item text stays.
+func TestWriteBackBuiltin(t *testing.T) {
+	w := newWriteRig(t)
+	home, ref, ids := w.builtin()
+	w.switchOff(settings.Agents, "moveToReview") // it is off at first: this sets it on
+	w.session("APP-1", wire.PhaseWorking)
+	w.look()
+	w.look()
+	item, err := home.Item(t.Context(), ref)
+	w.must(err)
+	links, err := home.(provider.LinkManager).Links(t.Context(), ref)
+	w.must(err)
+	if item.StatusOptionID != ids["Needs Review"] || !slices.Equal(item.Labels, []string{"session:working"}) ||
+		!slices.Equal(links, []string{prURL, runURL}) || item.Body != "The text." {
+		t.Errorf("status %s, labels %v, links %v, body %q", item.StatusOptionID, item.Labels, links, item.Body)
+	}
+}
+
 func TestSessionNote(t *testing.T) {
 	const comment = "**Session summary** (OverSire)\n\n**Done**\n- Fixed the door.\n\n**Files**\n- a.go\n\n**Open questions**\n- Ship it?\n"
 	type note struct {

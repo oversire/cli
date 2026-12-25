@@ -22,6 +22,7 @@ import (
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/provider/oversire/oversiretest"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/settings"
@@ -173,9 +174,16 @@ func (t *tracker) UpdateEpic(ctx context.Context, e provider.Epic, p provider.Ep
 	return t.FakeTracker.UpdateEpic(ctx, e, p)
 }
 
+// source is a tracker that the rig reads into the docs.
+type source interface {
+	provider.Tracker
+	provider.EpicTracker
+}
+
 type rig struct {
 	t         *testing.T
 	f         *tracker
+	src       source
 	p         wire.ProjectRef
 	board     *work.Board
 	docs      *docs.Book
@@ -210,6 +218,7 @@ func newRig(t *testing.T) *rig {
 	r.must(err)
 	r.f = &tracker{FakeTracker: providertest.NewFakeTracker()}
 	r.f.Caps = append(r.f.Caps, provider.CapEpics)
+	r.src = r.f
 	projects, err := r.f.Projects(t.Context())
 	r.must(err)
 	r.p = projects[0].Ref
@@ -246,19 +255,43 @@ func (r *rig) poll() {
 	r.t.Helper()
 	ctx := r.t.Context()
 	r.now = r.now.Add(time.Minute)
-	projects, err := r.f.Projects(ctx)
+	projects, err := r.src.Projects(ctx)
 	r.must(err)
-	statuses, err := r.f.Statuses(ctx, r.p)
+	statuses, err := r.src.Statuses(ctx, r.p)
 	r.must(err)
-	items, err := r.f.Items(ctx, r.p, time.Time{}, 100)
+	items, err := r.src.Items(ctx, r.p, time.Time{}, 100)
 	r.must(err)
-	index, err := r.f.Index(ctx, r.p)
+	index, err := r.src.Index(ctx, r.p)
 	r.must(err)
-	epics, err := r.f.Epics(ctx, r.p)
+	epics, err := r.src.Epics(ctx, r.p)
 	r.must(err)
 	r.must(r.docs.PutProject(ctx, poll.TrackerRead{Summary: projects[0], StatusOptions: statuses, Items: items, Index: index,
 		Epics: epics, FetchedAt: r.now}, nil))
 	r.board.Changed()
+}
+
+// builtin moves the rig to the built-in tracker with the project APP. It gives APP-1, which has the open sub-item APP-2,
+// and the status ids by name.
+func (r *rig) builtin() (oversiretest.Tracker, wire.ItemRef, map[string]string) {
+	r.t.Helper()
+	ctx := r.t.Context()
+	home, _, _, _ := oversiretest.Open(r.t, "APP")
+	r.src, r.vendor.p = home.(source), home
+	projects, err := home.Projects(ctx)
+	r.must(err)
+	r.p = projects[0].Ref
+	parent, err := home.Create(ctx, r.p, provider.ItemDraft{Title: "A door", BodyMarkdown: "The text."})
+	r.must(err)
+	_, err = home.Create(ctx, r.p, provider.ItemDraft{Title: "A part", Parent: parent.ID})
+	r.must(err)
+	list, err := home.Statuses(ctx, r.p)
+	r.must(err)
+	ids := map[string]string{}
+	for _, s := range list {
+		ids[s.Name] = s.ID
+	}
+	r.poll()
+	return home, parent, ids
 }
 
 // deps are new for each call, as after a restart: the memory is in its files.
@@ -442,6 +475,25 @@ func TestParentGuard(t *testing.T) {
 				t.Errorf("comment: %q", comments[0].Body)
 			}
 		})
+	}
+}
+
+// The guard reopens a parent of the built-in tracker, and its comment tells why.
+func TestParentGuardBuiltin(t *testing.T) {
+	r := newRig(t)
+	home, parent, ids := r.builtin()
+	for _, name := range []string{"In Progress", "Done"} {
+		id := ids[name]
+		r.must(home.Update(t.Context(), parent, wire.ItemPatch{Status: &id}))
+		r.poll()
+		r.must(automation.NewParentGuard(r.deps()).Look(t.Context()))
+	}
+	item, err := home.Item(t.Context(), parent)
+	r.must(err)
+	comments, err := home.Comments(t.Context(), parent)
+	r.must(err)
+	if item.StatusOptionID != ids["In Progress"] || len(comments) != 1 || !strings.Contains(comments[0].Body, "1 sub-item is open: APP-2") {
+		t.Errorf("status %s, comments %+v", item.StatusOptionID, comments)
 	}
 }
 
