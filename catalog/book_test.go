@@ -359,15 +359,15 @@ func TestCreateProject(t *testing.T) {
 		refused                bool
 	}{
 		{id: "project.create", args: `{"key":"new","name":"New one"}`, want: "NEW", listed: `"key":"NEW","name":"New one","tracked":true`},
-		{id: "project.create", args: `{"key":"app","name":"Again"}`, refused: true},
+		{id: "project.create", args: `{"key":"app","name":"Again"}`, refused: true, want: "has the key APP. Use a different key."},
 		{id: "project.archive", args: `{"project":"NEW"}`, want: "archived", listed: `"builtin":true,"projects":[{"key":"APP"`},
 		{id: "project.archive", args: `{"project":"NEW","on":false}`, want: "back", listed: `"key":"NEW"`},
 		{id: "project.archive", args: `{"project":"NONE"}`, refused: true},
 	} {
 		a, err := acts.Run(t.Context(), c.id, action.Call{Who: who, Args: json.RawMessage(c.args)})
 		if c.refused {
-			if err == nil {
-				t.Errorf("%s %s passed: %s", c.id, c.args, a.Summary)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("%s %s: %v %s", c.id, c.args, err, a.Summary)
 			}
 			continue
 		}
