@@ -578,7 +578,7 @@ func TestConductStartRefusesAnotherConductor(t *testing.T) {
 	c.wd = fakeRoot(t, false, "cli")
 	ctx := context.Background()
 	c.getenv = opencodeChild // an OpenCode session runs the command
-	const no = "This command makes this session the conductor. Start a conductor on another machine or harness from the app."
+	const no = "This command makes this session the conductor. To start a conductor on another machine or harness, use --launch."
 	for _, args := range [][]string{{"conduct", "start", "4a44bd", "--conductor", "claude"}, {"conduct", "start", "4a44bd", "--machine", "other-mac"}} {
 		if err := c.dispatch(ctx, args); exitCode(err) != 2 || err.Error() != no {
 			t.Errorf("%v: exit %d %v", args, exitCode(err), err)
@@ -587,6 +587,26 @@ func TestConductStartRefusesAnotherConductor(t *testing.T) {
 	// A dry run shows the plan of any conductor.
 	if err := c.dispatch(ctx, []string{"conduct", "start", "4a44bd", "--conductor", "claude", "--machine", "other-mac", "--dry-run"}); err != nil {
 		t.Fatal(err)
+	}
+	// --launch sends the choices to the actions of the daemon. They have the machine only when the flag gives it.
+	for _, tc := range []struct {
+		args         []string
+		action, want string
+	}{
+		{[]string{"4a44bd", "--launch", "--conductor", "claude", "--machine", "other-mac", "--repos", "cli,cloud", "--slots", "2"}, "conduct.start",
+			`{"epic":"4a44bd","conductor":"claude","machine":"other-mac","repos":["cli","cloud"],"slots":2,"workers":"subagent","agent":"","gateMerge":"touched","finish":"merge","finishCheck":null,"workerMachines":null}`},
+		{[]string{"oversire-12", "--launch", "--dry-run"}, "conduct.preview",
+			`{"key":"OVERSIRE-12","conductor":"","slots":4,"workers":"subagent","agent":"","gateMerge":"touched","finish":"merge","finishCheck":null,"workerMachines":null}`},
+	} {
+		app.calls = nil
+		if err := c.dispatch(ctx, append([]string{"conduct", "start"}, tc.args...)); err != nil {
+			t.Fatal(err)
+		}
+		var got, want map[string]any
+		if len(app.calls) != 1 || app.calls[0].Action != tc.action || json.Unmarshal(app.calls[0].Args, &got) != nil || json.Unmarshal([]byte(tc.want), &want) != nil ||
+			!reflect.DeepEqual(got, want) {
+			t.Fatalf("%v: %+v", tc.args, app.calls)
+		}
 	}
 	for _, args := range [][]string{{"conduct", "start"}, {"conduct", "start", "4a44bd", "OVERSIRE-1"}, {"conduct", "start", "4a44bd", "--workers", "session"},
 		{"conduct", "start", "4a44bd", "--nope"}} {

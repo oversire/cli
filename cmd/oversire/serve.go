@@ -1046,14 +1046,20 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}, time.Now)
 	conducts.Log = c.log
 	paceReg.OnBind(paceBind{conducts}.bound)
-	srv.Handle(conduct.NewRoutes(conducts, ciFwd, cfg.Machine(), rows.UsageSum).WithLaunch(reg, runner).WithAgents(agentCatalog.List).
-		WithRoots(func(project string) string {
-			s, err := board.Project(project)
-			if err != nil {
-				return ""
-			}
-			return settings.Expand(prefs.book.Now().Root(s.Summary.Ref, s.Summary.Identifier))
-		}).Routes()...)
+	// The workspace folder of a project and its GitHub links.
+	workspace := func(project string) (string, []string) {
+		s, err := board.Project(project)
+		if err != nil {
+			return "", nil
+		}
+		set := prefs.book.Now()
+		return set.Root(s.Summary.Ref, s.Summary.Identifier), set.Project(s.Summary.Identifier).GitHub
+	}
+	conductRoutes := conduct.NewRoutes(conducts, ciFwd, cfg.Machine(), rows.UsageSum).WithLaunch(reg, runner, store).WithAgents(agentCatalog.List).
+		WithRoots(func(project string) string { root, _ := workspace(project); return root })
+	srv.Handle(conductRoutes.Routes()...)
+	acts.Add(conductRoutes.Actions(conduct.StartDeps{Book: acts, Project: workspace, Machine: starts.Machine, Peers: store,
+		Spec: func(key string) (string, error) { it, err := board.Item(key); return it.Item.Body, err }})...)
 	// The session workers of a run on another machine of the group, and the git copies between the daemons (OVERSIRE-1158).
 	srv.Handle(conduct.NewRemote(store, conduct.NewKit(proc.Local{}, verify.NewGit()), workers, func(_ context.Context, id string) (wire.ConductRun, error) {
 		r, ok := conducts.Get(id)

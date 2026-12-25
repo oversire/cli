@@ -140,7 +140,8 @@ func TestServeFeatures(t *testing.T) {
 	// A family that serve does not add is not in the table.
 	for _, id := range []string{"alerts.show", "insights.summary", "people.list", "search.all", "runbook.list", "runbook.create",
 		"runbook.start", "runbook.approve", "project.runbooks",
-		"project.setLook", "project.trackerSettings", "project.memory", "project.setMemory", "project.removeMemory", "vendor.catalog"} {
+		"project.setLook", "project.trackerSettings", "project.memory", "project.setMemory", "project.removeMemory", "vendor.catalog",
+		"conduct.preview", "conduct.start"} {
 		if _, ok := secret[id]; !ok {
 			t.Errorf("the table has no %s", id)
 		}
