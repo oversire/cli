@@ -87,6 +87,14 @@ func (r *recorder) add(op provider.Op) {
 
 func isMade(id string) bool { return strings.HasPrefix(id, "@") }
 
+// Apply keeps the operations of a step inside the draft. See Atomic.
+func (r *recorder) Apply(_ context.Context, b provider.Batch) ([]provider.OpResult, bool, error) {
+	for _, op := range b.Ops {
+		r.add(op)
+	}
+	return make([]provider.OpResult, len(b.Ops)), false, nil
+}
+
 func (r *recorder) Create(_ context.Context, p wire.ProjectRef, d provider.ItemDraft) (wire.ItemRef, error) {
 	ref := wire.ItemRef{Project: p, ID: "@" + r.as, Key: "@" + r.as}
 	r.add(provider.Op{As: r.as, Project: p, Create: &d})

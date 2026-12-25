@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"regexp"
 	"slices"
@@ -23,8 +24,15 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// maxAttach is the largest file of item.attach, in bytes.
+// maxAttach is the largest file, in bytes, of the data form of item.attach and at a linked tracker.
 const maxAttach = 10 << 20
+
+// storedFile is a file of item.attach whose bytes the home has (PUT /v1/item-files/{sha256}).
+type storedFile struct {
+	Name     string `json:"name"`
+	MimeType string `json:"mimeType"`
+	SHA256   string `json:"sha256"`
+}
 
 var (
 	relationKinds = []wire.RelationKind{wire.RelBlockedBy, wire.RelBlocks, wire.RelRelatesTo, wire.RelDuplicate}
@@ -107,10 +115,15 @@ func (w *ItemWrites) Actions() []action.Spec {
 			arg("remove", action.Bool, "True removes the relation.")),
 		spec("item.link", "Add link", "item link", "Adds a web link to an item.", w.link,
 			required("url", action.String, "An http or https URL."), arg("title", action.String, "The link title. Default: the URL.")),
-		once(spec("item.attach", "Attach file", "item attach", fmt.Sprintf("Uploads a file to an item. The file is base64 text of at most %d MB. "+
-			"For an item that is not loaded yet, give `project`, `id` and `url` too.", maxAttach>>20), nil,
-			required("name", action.String, "The file name."), required("data", action.String, "The file bytes as base64."),
+		once(spec("item.attach", "Attach file", "item attach", fmt.Sprintf("Uploads files to an item. Give `name` and `data` for one file of "+
+			"at most %d MB, or `files` for bytes that the home has. For an item that is not loaded yet, give `project`, `id` and `url` too.",
+			maxAttach>>20), nil,
+			arg("name", action.String, "The file name."), arg("data", action.String, "The file bytes as base64."),
 			arg("mimeType", action.String, "The media type. Default application/octet-stream."),
+			action.Arg{Name: "files", Type: action.Objects, Help: "Files in place of name and data. Upload each with PUT /v1/item-files/{sha256} first.",
+				Fields: []action.Arg{required("name", action.String, "The file name."),
+					required("sha256", action.String, "The SHA-256 hash of the bytes, in lower case hex."),
+					arg("mimeType", action.String, "The media type. Default application/octet-stream.")}},
 			arg("project", action.String, "The project identifier, for example OVERSIRE."),
 			arg("id", action.String, "The work item id. For an item that is not loaded."),
 			arg("url", action.String, "The item URL. For an item that is not loaded.")), w.attach),
@@ -994,13 +1007,14 @@ func (w *ItemWrites) loose(key, project, id, link string) (Item, error) {
 
 func (w *ItemWrites) attach(ctx context.Context, c action.Call) (action.Answer, error) {
 	var in struct {
-		Key      string `json:"key"`
-		Name     string `json:"name"`
-		Data     string `json:"data"`
-		MimeType string `json:"mimeType"`
-		Project  string `json:"project"`
-		ID       string `json:"id"`
-		URL      string `json:"url"`
+		Key      string       `json:"key"`
+		Name     string       `json:"name"`
+		Data     string       `json:"data"`
+		MimeType string       `json:"mimeType"`
+		Files    []storedFile `json:"files"`
+		Project  string       `json:"project"`
+		ID       string       `json:"id"`
+		URL      string       `json:"url"`
 	}
 	if err := c.Decode(&in); err != nil {
 		return action.Answer{}, err
@@ -1017,27 +1031,112 @@ func (w *ItemWrites) attach(ctx context.Context, c action.Call) (action.Answer, 
 	if err != nil {
 		return action.Answer{}, err
 	}
+	if len(in.Files) > 0 {
+		if in.Name != "" || in.Data != "" {
+			return action.Answer{}, action.NotAllowed("Give name and data, or files, not both.")
+		}
+		return w.attachStored(ctx, wr, au, in.Files)
+	}
 	if in.Name == "" {
-		return action.Answer{}, action.NotAllowed("Give the file name.")
+		return action.Answer{}, action.NotAllowed("Give the file name and data, or files.")
 	}
 	data, err := base64.StdEncoding.DecodeString(in.Data)
 	if err != nil {
 		return action.Answer{}, action.NotAllowed("The data is not base64.")
 	}
 	if len(data) > maxAttach {
-		return action.Answer{}, action.NotAllowed("The file has %d MB. The limit is %d MB.", (len(data)+1<<20-1)>>20, maxAttach>>20)
+		return action.Answer{}, tooLarge(in.Name, len(data))
 	}
-	mime := in.MimeType
-	if mime == "" {
-		mime = "application/octet-stream"
-	}
+	mime := cmp.Or(in.MimeType, "application/octet-stream")
 	id, err := au.Attach(ctx, wr.ref(), provider.Upload{Name: in.Name, MimeType: mime, Data: data})
 	if err != nil {
 		return action.Answer{}, err
 	}
-	w.b.Wrote(ctx, c.Who, "attach", wr.row("item.attachment_added", in.Name,
-		map[string]any{"attachment": id, "name": in.Name, "size": len(data), "mimeType": mime}), wire.VendorRefresh{})
+	wr.attached(ctx, id, in.Name, mime, len(data))
 	return action.Answer{Summary: in.Name + " is attached to " + wr.key() + ".", Data: map[string]any{"id": id}}, nil
+}
+
+func tooLarge(name string, size int) error {
+	return action.NotAllowed("%s has %d MB. The limit is %d MB.", name, (size+1<<20-1)>>20, maxAttach>>20)
+}
+
+// attached writes the row of one new file.
+func (w *write) attached(ctx context.Context, id, name, mime string, size int) {
+	row := w.row("item.attachment_added", name, map[string]any{"attachment": id, "name": name, "size": size, "mimeType": mime})
+	row.ID = "app:" + w.b.o.Machine() + ":" + w.key() + ":attach:" + id // two files can come in the same millisecond
+	w.b.Wrote(ctx, w.who, "attach", row, wire.VendorRefresh{})
+}
+
+// attachStored attaches files whose bytes the store of the home has: all in one step at a BatchWriter, else one upload
+// for each.
+func (w *ItemWrites) attachStored(ctx context.Context, wr *write, au provider.AttachmentUploader, files []storedFile) (action.Answer, error) {
+	keeper, err := w.b.keeper(ctx)
+	if err != nil {
+		return action.Answer{}, err
+	}
+	for n, f := range files {
+		if f.Name == "" || !fileHash.MatchString(f.SHA256) {
+			return action.Answer{}, action.NotAllowed("Give the name and the sha256 of each file.")
+		}
+		has, err := keeper.HasBytes(ctx, f.SHA256)
+		if err != nil {
+			return action.Answer{}, err
+		}
+		if !has {
+			return action.Answer{}, action.NotAllowed("OverSire does not have the bytes of %s. Upload them first.", f.Name)
+		}
+		files[n].MimeType = cmp.Or(f.MimeType, "application/octet-stream")
+	}
+	ids := []string{}
+	if bw, ok := wr.t.(provider.BatchWriter); ok {
+		ops := make([]provider.Op, len(files))
+		for n, f := range files {
+			ops[n] = provider.Op{Item: wr.ref(),
+				File: &provider.FileDraft{Upload: provider.Upload{Name: f.Name, MimeType: f.MimeType}, SHA256: f.SHA256}}
+		}
+		results, _, err := bw.Apply(ctx, provider.Batch{Ops: ops})
+		if err != nil {
+			return action.Answer{}, err
+		}
+		for _, r := range results {
+			ids = append(ids, r.Ref.ID)
+		}
+	} else {
+		uploads := make([]provider.Upload, len(files))
+		for n, f := range files { // all reads come first, so a large file stops the call with no upload
+			data, err := readBytes(ctx, keeper, f.SHA256)
+			if err != nil {
+				return action.Answer{}, err
+			}
+			if len(data) > maxAttach {
+				return action.Answer{}, tooLarge(f.Name, len(data))
+			}
+			uploads[n] = provider.Upload{Name: f.Name, MimeType: f.MimeType, Data: data}
+		}
+		for n, u := range uploads {
+			id, err := au.Attach(ctx, wr.ref(), u)
+			if err != nil {
+				return action.Answer{}, fmt.Errorf("%s did not attach, and %d files before it did: %w", u.Name, n, err)
+			}
+			wr.attached(ctx, id, u.Name, u.MimeType, len(u.Data))
+			ids = append(ids, id)
+		}
+	}
+	summary := files[0].Name + " is attached to " + wr.key() + "."
+	if len(files) > 1 {
+		summary = fmt.Sprintf("%d files are attached to %s.", len(files), wr.key())
+	}
+	return action.Answer{Summary: summary, Data: map[string]any{"ids": ids}}, nil
+}
+
+// readBytes gives at most one byte more than maxAttach of the stored bytes.
+func readBytes(ctx context.Context, keeper provider.BytesKeeper, sha string) ([]byte, error) {
+	r, err := keeper.OpenBytes(ctx, sha)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	return io.ReadAll(io.LimitReader(r, maxAttach+1))
 }
 
 // CleanAreas keeps the tags that are areas: at most 6, lower case, no repeats. The rules are those of ItemAreas.clean
