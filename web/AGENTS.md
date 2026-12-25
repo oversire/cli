@@ -222,6 +222,7 @@ Common props (`class`, `data-fid`, native attributes) are not listed. CSS classe
 | `toast(o)` | `{title, body?, state?, actions?: {label, run}[]}`; 3 at most |
 | `announce(text)` | polite live region |
 | `Boundary` | `part` (the name in the report), `small?` (a badge), `page?` (the card has the frame of a page), children |
+| `StaleNote` | `onRead()`: the ticket changed under the text that the user holds |
 | `FileLink` | `name`, `url` of a file. A file of the home is a button that saves the bytes. Each other file is a link |
 
 `OpenIn` [1203]: `target: {key | session | artifact | logs, file?}`. It shows "Show in Finder" and "Open in Terminal" when `session.local` is true.

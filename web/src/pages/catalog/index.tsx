@@ -40,6 +40,7 @@ import { Section } from '../../ui/Section'
 import { Segmented } from '../../ui/Segmented'
 import { Select } from '../../ui/Select'
 import { Slots } from '../../ui/Slots'
+import { StaleNote } from '../../ui/StaleNote'
 import { Status } from '../../ui/Status'
 import { STATE_WORDS, StatusGlyph, type StatusKind } from '../../ui/StatusGlyph'
 import { Strip } from '../../ui/Strip'
@@ -206,6 +207,7 @@ function States() {
           <StatusGlyph key={s} state={s} label={STATE_WORDS[s]} />
         ))}
       </div>
+      <StaleNote onRead={() => toast({ title: 'Read again' })} />
       {RESOURCES.map((r, i) => (
         <Loaded key={i} of={r} empty={(text) => (text ? undefined : 'There is nothing to show.')}>
           {(text) => <p>{text}</p>}

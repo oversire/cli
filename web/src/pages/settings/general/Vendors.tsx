@@ -170,21 +170,27 @@ export function Vendors() {
               <Section
                 key={`${row.layer}:${row.id}`}
                 title={row.displayName}
-                end={<Status state={STATES[row.state].state}>{STATES[row.state].word}</Status>}
+                end={
+                  !row.auth.includes('builtin') && (
+                    <Status state={STATES[row.state].state}>{STATES[row.state].word}</Status>
+                  )
+                }
               >
                 <FormError text={row.error} />
                 <Facts items={facts(row)} />
                 <div class="f gen-acts">
-                  <Button
-                    small
-                    disabled={off}
-                    aria-label={`Check ${row.displayName}`}
-                    onClick={() =>
-                      void act('', () => runAction('vendorAccount.check', { account: row.id }), list)
-                    }
-                  >
-                    Check
-                  </Button>
+                  {!row.auth.includes('builtin') && (
+                    <Button
+                      small
+                      disabled={off}
+                      aria-label={`Check ${row.displayName}`}
+                      onClick={() =>
+                        void act('', () => runAction('vendorAccount.check', { account: row.id }), list)
+                      }
+                    >
+                      Check
+                    </Button>
+                  )}
                   {row.layer === 'tracker' && row.secret !== 'none' && (
                     <HomeOnly>
                       <Button

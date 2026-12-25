@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { ApiError } from './client'
-import { canWrite, loadSession, movedHome, session } from './session'
+import { canWrite, inOversire, loadSession, movedHome, session } from './session'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -32,4 +32,12 @@ it.each([
   [403, { home: 'mini' }, undefined],
 ])('reads the home of a %i answer %o', (status, body, home) => {
   expect(movedHome(new ApiError(status, 'no', body))).toEqual(home)
+})
+
+it.each([
+  ['http://mini:7690/ui/item/NOTES-12', true],
+  ['http://mini:7690/ui/project/NOTES', true],
+  ['https://app.plane.so/acme/browse/CAR-42/', false],
+])('tells if %s is a page of OverSire', (url, own) => {
+  expect(inOversire(url)).toBe(own)
 })

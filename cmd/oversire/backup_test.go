@@ -68,6 +68,7 @@ func TestBackupCommand(t *testing.T) {
 	}
 	const agent = " --harness claude --session s1"
 	run("folder", "No backup folder is set.")
+	run("status", "No backup folder is set.")
 	run("now", "no folder is set.")
 	run("folder "+folder+agent, "An agent cannot change the backup settings.")
 	run("folder relative", "The value of Backup is not valid.")
@@ -82,6 +83,8 @@ func TestBackupCommand(t *testing.T) {
 	run("ls", name)
 	run("check", "The backup is good: "+name)
 	run("check 2000-01-01T00-00-00", "there is no copy with this name")
+	run("status", "Folder: "+folder+". Last good copy: ")
+	run("status --json", `"items": 1`)
 
 	write(item)
 	run("restore "+name+agent, "An agent cannot run oversire backup restore.")

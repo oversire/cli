@@ -18,7 +18,8 @@ function ItemPage({ params, query }: RouteProps) {
   const key = (params.key ?? '').toUpperCase()
   const read = useItem(key)
   const item = read.data.value
-  const tabs = slotTabs('item')
+  // The other tabs have writes, and their reads do not give a deleted ticket.
+  const tabs = slotTabs('item').filter((t) => !item?.deleted || t.id === 'overview')
   const shown = tabs.find((t) => t.id === params.tab) ?? tabs[0]
   return (
     <div class="pg it-page">

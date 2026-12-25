@@ -1,18 +1,22 @@
 // The Overview tab: where the item stands, its text, its relations, links, files and comments, and the side column.
 import { useEffect, useState } from 'preact/hooks'
-import { canWrite } from '../../api/session'
 import type { RelationKind } from '../../api/wire/actions'
-import type { ItemView } from '../../api/wire/work'
+import type { ItemAttachment, ItemView } from '../../api/wire/work'
 import type { RouteProps } from '../../shell/registry'
+import { ask } from '../../ui/ask'
 import { Button } from '../../ui/Button'
 import { FileLink } from '../../ui/FileLink'
 import { IconButton } from '../../ui/IconButton'
 import { Link } from '../../ui/Link'
+import { useKeptFocus } from '../../ui/roving'
 import { Section } from '../../ui/Section'
 import { Select } from '../../ui/Select'
 import { Status } from '../../ui/Status'
 import { TextInput } from '../../ui/TextInput'
-import { readAt, run, useItem } from './data'
+import { toast } from '../../ui/toast'
+import { io } from '../work-kit/ItemMenu'
+import { write } from '../work-kit/state'
+import { canChange, readAt, run, useItem, writable } from './data'
 import { compact } from './model'
 import { Side } from './side'
 import { Stand } from './stand'
@@ -59,7 +63,7 @@ function AddRelation({ item, changed }: Props) {
 }
 
 function Relations({ item, changed }: Props) {
-  if (!item.relations?.length && !canWrite.value) return null
+  if (!item.relations?.length && !writable(item)) return null
   return (
     <Section title="Relations">
       <ul class="it-list">
@@ -73,7 +77,7 @@ function Relations({ item, changed }: Props) {
               {r.key} {r.title}
             </Link>
             <span class="grow" />
-            {canWrite.value && (
+            {writable(item) && (
               <IconButton
                 small
                 icon="x"
@@ -87,26 +91,43 @@ function Relations({ item, changed }: Props) {
           </li>
         ))}
       </ul>
-      {canWrite.value && <AddRelation item={item} changed={changed} />}
+      {writable(item) && <AddRelation item={item} changed={changed} />}
     </Section>
   )
 }
 
+async function removeLink(key: string, url: string, changed: () => void): Promise<void> {
+  if (!(await write(io, 'item.removeLink', { key, url }))) return
+  const undo = () => void run('item.link', { key, url }, changed)
+  toast({ title: 'The link is removed', actions: [{ label: 'Undo', run: undo }] })
+  changed()
+}
+
 function Links({ item, changed }: Props) {
   const [url, setURL] = useState('')
-  if (!item.links?.length && !canWrite.value) return null
+  const kept = useKeptFocus<HTMLUListElement>('li', 'button')
+  if (!item.links?.length && !writable(item)) return null
   return (
     <Section title="Links">
-      <ul class="it-list">
+      <ul class="it-list" {...kept}>
         {item.links?.map((l) => (
-          <li key={l}>
+          <li key={l} class="f it-wrap">
             <a href={l} target="_blank" rel="noopener noreferrer">
               {l}
             </a>
+            <span class="grow" />
+            {canChange(item, 'linkRemove') && (
+              <IconButton
+                small
+                icon="x"
+                label={`Remove the link ${l}`}
+                onClick={() => void removeLink(item.key, l, changed)}
+              />
+            )}
           </li>
         ))}
       </ul>
-      {canWrite.value && (
+      {writable(item) && (
         <form
           class="f it-wrap"
           onSubmit={async (e) => {
@@ -134,6 +155,38 @@ function Links({ item, changed }: Props) {
 // The address of a file is signed and gets old.
 const OLD_MS = 30 * 60_000
 
+async function removeFile(key: string, file: ItemAttachment, changed: () => void): Promise<void> {
+  const title = `Delete ${file.name}?`
+  if (!(await ask({ title, body: 'The file goes out of this ticket.', yes: 'Delete', risk: true }))) return
+  if (!(await write(io, 'item.removeAttachment', { key, id: file.id }))) return
+  toast({ title: 'The file is deleted', state: 'pass' })
+  changed()
+}
+
+// The list goes away with its last file, so it keeps the focus itself.
+function Files({ item, changed }: Props) {
+  const kept = useKeptFocus<HTMLUListElement>('li', 'button')
+  return (
+    <ul class="it-list" {...kept}>
+      {item.attachments?.map((f) => (
+        <li key={f.id} class="f it-wrap">
+          {f.url ? <FileLink name={f.name} url={f.url} /> : <span>{f.name}</span>}
+          <span class="s m">{compact(f.size)}B</span>
+          <span class="grow" />
+          {canChange(item, 'attachmentRemove') && (
+            <IconButton
+              small
+              icon="x"
+              label={`Delete ${f.name}`}
+              onClick={() => void removeFile(item.key, f, changed)}
+            />
+          )}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 function Attachments({ item, changed }: Props) {
   const files = item.attachments
   useEffect(() => {
@@ -144,14 +197,7 @@ function Attachments({ item, changed }: Props) {
   if (!files?.length) return null
   return (
     <Section title="Attachments" count={files.length}>
-      <ul class="it-list">
-        {files.map((f) => (
-          <li key={f.id} class="f it-wrap">
-            {f.url ? <FileLink name={f.name} url={f.url} /> : <span>{f.name}</span>}
-            <span class="s m">{compact(f.size)}B</span>
-          </li>
-        ))}
-      </ul>
+      <Files item={item} changed={changed} />
     </Section>
   )
 }
@@ -164,7 +210,7 @@ export function OverviewTab({ params }: RouteProps) {
   return (
     <div class="it-cols">
       <div class="it-main">
-        <Stand item={item} />
+        {!item.deleted && <Stand item={item} />}
         <Description item={item} changed={changed} />
         <Relations item={item} changed={changed} />
         <Links item={item} changed={changed} />

@@ -67,6 +67,7 @@ type availableRepo struct {
 
 type available struct {
 	ID        string             `json:"id"`
+	Builtin   bool               `json:"builtin,omitempty"` // the ticket store of OverSire
 	Projects  []availableProject `json:"projects,omitempty"`
 	Repos     []availableRepo    `json:"repos,omitempty"`
 	FetchedAt string             `json:"fetchedAt,omitempty"`
@@ -103,7 +104,7 @@ func (b *Book) availableProjects(_ context.Context, c action.Call) (action.Answe
 		if in.Workspace != "" && w.ID != in.Workspace {
 			continue
 		}
-		a := available{ID: w.ID, Error: w.Error}
+		a := available{ID: w.ID, Error: w.Error, Builtin: slices.Contains(trackers, wire.AccountID{Provider: provider.BuiltinID, ID: w.ID})}
 		if !w.FetchedAt.IsZero() {
 			a.FetchedAt = w.FetchedAt.Format(time.RFC3339)
 		}
@@ -231,9 +232,15 @@ func (b *Book) createProject(ctx context.Context, c action.Call) (action.Answer,
 		return action.Answer{}, err
 	}
 	// Two projects with one key would give two items with one key.
-	for _, p := range b.Tracked() {
+	taken := b.Tracked()
+	b.mu.Lock()
+	for _, w := range b.workspaces([]wire.AccountID{account}) {
+		taken = append(taken, w.Projects...)
+	}
+	b.mu.Unlock()
+	for _, p := range taken {
 		if strings.EqualFold(p.Identifier, in.Key) {
-			return action.Answer{}, action.NotAllowed("%s tracks a project with the key %s already.", p.Ref.Account.ID, p.Identifier)
+			return action.Answer{}, action.NotAllowed("The project %s has the key %s. Use a different key.", p.Title, p.Identifier)
 		}
 	}
 	made, err := maker.CreateProject(ctx, provider.ProjectDraft{Key: in.Key, Name: in.Name})

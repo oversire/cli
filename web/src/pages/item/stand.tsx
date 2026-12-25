@@ -40,7 +40,7 @@ const STATES: Record<string, { state: StatusKind; word: string }> = {
   stuck: { state: 'fail', word: 'Looks stuck' },
 }
 
-const TRACKERS: Record<string, string> = { plane: 'Plane', bigtimer: 'Big Timer' }
+const TRACKERS: Record<string, string> = { plane: 'Plane', bigtimer: 'Big Timer', oversire: 'OverSire' }
 
 const WORDS: Record<string, string> = { 'review.submitted': 'review', 'comment.created': 'comment' }
 

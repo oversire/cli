@@ -103,6 +103,7 @@ type Comment struct {
 	URL       string    `json:"url"`
 	Body      string    `json:"body,omitempty"`
 	Agent     string    `json:"agent,omitempty"` // the agent that wrote it
+	Edited    bool      `json:"edited,omitempty"`
 }
 
 // The keys of Item.Fields.
@@ -138,6 +139,9 @@ type Item struct {
 	// Revision guards a write of the title or the body. 0: the tracker has none.
 	Revision int64  `json:"revision,omitempty"`
 	Agent    string `json:"agent,omitempty"` // the agent of the last change
+	// Only ItemRemover.DeletedItem sets these. UpdatedBy and Agent then tell who deleted the item.
+	DeletedAt time.Time `json:"deletedAt,omitzero"`
+	RestoreBy time.Time `json:"restoreBy,omitzero"`
 }
 
 // Mine tells that me made the item or has it.

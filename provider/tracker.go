@@ -169,6 +169,8 @@ type LinkRemover interface {
 type ItemRemover interface {
 	ArchiveItem(ctx context.Context, i wire.ItemRef, on bool) error
 	DeleteItem(ctx context.Context, i wire.ItemRef) error
+	// DeletedItem gives a deleted item that can come back. The ref needs only the key.
+	DeletedItem(ctx context.Context, i wire.ItemRef) (Item, error)
 	RestoreItem(ctx context.Context, i wire.ItemRef) error
 }
 

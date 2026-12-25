@@ -197,7 +197,7 @@ func (op RemoveFile) apply(r *run) (Result, error) {
 // clean removes the old receipts, the items and the file rows that were deleted 30 days ago, and then the bytes that
 // no row names.
 func (s *Store) clean(ctx context.Context) error {
-	if err := s.purge(ctx, millis(s.now().Add(-retention))); err != nil {
+	if err := s.purge(ctx, millis(s.now().Add(-Retention))); err != nil {
 		return err
 	}
 	err := s.db.Tx(ctx, func(tx *store.Tx) error {

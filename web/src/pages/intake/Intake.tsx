@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'preact/hooks'
 import { useLooks } from '../../api/looks'
-import { canWrite } from '../../api/session'
+import { canWrite, inOversire } from '../../api/session'
 import type { IntakeRow } from '../../api/wire/intake'
 import { type Command, type RouteProps, useKeys } from '../../shell/registry'
 import { href, navigate } from '../../shell/router'
@@ -365,7 +365,7 @@ function More({ row, enhance, edit, d }: MoreProps) {
           Open session
         </LinkButton>
       )}
-      {row.url && (
+      {row.url && !inOversire(row.url) && (
         <a class="btn ghost sm" href={row.url} target="_blank" rel="noopener noreferrer">
           Open in {row.tracker}
         </a>

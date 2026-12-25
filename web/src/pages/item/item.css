@@ -70,6 +70,9 @@
   display: flex;
   gap: 10px;
 }
+.it-comment form {
+  margin-bottom: 12px;
+}
 .it-file:focus-within {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
