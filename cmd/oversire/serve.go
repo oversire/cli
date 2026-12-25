@@ -591,11 +591,12 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			prefs.write(ctx)
 		},
 		Live: func(id wire.AccountID) string { return poller.Live(id) }})
+	busy := func() work.Signals { return work.SignalsOf(book.All(), asks.Open()) }
 	board, relations, binder, reads := openWork(work.Options{Docs: feed, Vendors: desk, Settings: prefs.book, Store: oplog, Rows: capt, Machine: cfg.Machine, Log: c.log, Base: ctx,
 		Home: func() bool { _, _, self := store.MirrorHome(); return self },
 		Refresh: func(ctx context.Context, r wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
 			return poller.Refresh(ctx, r)
-		}}, data, func() work.Signals { return work.SignalsOf(book.All(), asks.Open()) }, bindings)
+		}}, data, busy, bindings)
 	acts.Add(reads...)
 	enhancer = openEnhance(enhance.Options{Board: board, Settings: prefs.book, Launch: runner, Runtimes: reg,
 		Agents: agentCatalog, Sessions: book, Owns: keeper.Owns, Polled: polled, Log: c.log}, data)
@@ -788,6 +789,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	starter := runbook.NewStarter(runbook.StartOptions{Desk: starts, Board: board, Books: runbookBooks})
 	runs = runbook.NewRuns(store, starter, runbookBooks)
 	acts.Add(runs.Actions()...)
+	acts.Add(work.PlanViewActions(board, relations, busy, planningRuns(runs, runbookBooks))...)
 	keeper.WithStart(func(ctx context.Context) {
 		if err := runbookBooks.Seed(ctx); err != nil {
 			c.log.Warn("runbooks: seed the defaults", "err", err)

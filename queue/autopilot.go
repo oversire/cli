@@ -691,6 +691,10 @@ func (a *Autopilot) Actions() []action.Spec {
 				"Returns AutopilotOverview."},
 		{ID: "autopilot.resumeAll", Title: "Resume all projects", Kind: action.Change, Command: "autopilot resume", Run: a.resumeAllAction,
 			Help: "Ends the global pause now. A project with its own pause stays paused. Returns AutopilotOverview."},
+		{ID: "queue.view", Title: "Queue pages", Kind: action.Read, Command: "queue show", Run: a.viewAction,
+			Args: []action.Arg{str("project", "The project identifier. Optional: without it, all projects.")},
+			Help: "Gives the queue of each project for the queue pages: the autopilot status, the lane, the map order, the items " +
+				"that need you, the items that merged today and the open plan changes. Returns QueueView."},
 	}
 }
 

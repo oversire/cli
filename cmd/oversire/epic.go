@@ -48,6 +48,7 @@ const projectUsage = `usage:
   oversire project statuses|labels|people [P] [--project P] [--json]
   oversire project labels [P] --add NAME [--color #RRGGBB]
   oversire project refresh [P] [--project P]
+  oversire project plan [P] [--project P] [--json]
   oversire project review [P] [--mode auto|local|pr] [--base REPO=BRANCH]... [--merge squash|merge|rebase] [--ship-merge on|off] [--cleanup on|off] [--json]
   oversire project links [P] [--add X]... [--remove X]... [--set X,Y|--none] [--root DIR|none] [--branch T|none] [--json]
   oversire project sessions [P] [--open-in tab|workspace] [--agent A|default] [--model M|default] [--json]
@@ -392,6 +393,7 @@ func (c *cli) project(ctx context.Context, args []string) error {
 		"statuses": {"project.statuses", c.printStatuses},
 		"labels":   {"project.labels", c.printLabels},
 		"people":   {"project.people", c.printPeople},
+		"plan":     {"project.plan", nil},
 	}
 	read, isRead := reads[sub]
 	if sub != "north-star" && sub != "refresh" && !isRead {
@@ -1002,6 +1004,7 @@ const projectHelp = `  oversire project north-star --project P [--set TEXT] show
                                                        list the statuses, labels or tracker members of a project
   oversire project labels [P] --add NAME [--color #RRGGBB]  make a label in the tracker project
   oversire project refresh [P] [--project P]           load the project from the tracker again
+  oversire project plan [P] [--json]                   the plan of a project: dates, slack, links and relation reads
   oversire project review [P] [--mode auto|local|pr] [--base REPO=BRANCH]... [--merge squash|merge|rebase] [--ship-merge on|off] [--cleanup on|off]
                                                        show or set how a project reviews code
   oversire project links [P] [--add X]... [--remove X]... [--set X,Y|--none] [--root DIR|none] [--branch T|none]

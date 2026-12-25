@@ -641,11 +641,12 @@ func TestProjectStatusesLabelsPeople(t *testing.T) {
 		"project.statuses": `[{"id":"s1","name":"Backlog","group":"backlog","category":"todo","color":"#000"},{"id":"s2","name":"Done","category":"done","color":"#0f0"}]`,
 		"project.labels":   `[{"id":"l1","name":"bug","color":"#f00"}]`,
 		"project.people":   `[{"id":"u1","name":"Ann","me":true},{"id":"u2","name":"Bo","me":false}]`,
+		"project.plan":     `{}`,
 	}
 	app.answer = func(call wire.AppCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "ok.", Data: json.RawMessage(data[call.Action])}
 	}
-	for _, sub := range []string{"statuses", "labels", "people"} {
+	for _, sub := range []string{"statuses", "labels", "people", "plan"} {
 		for _, args := range [][]string{{"project", sub, "oversire"}, {"project", sub, "--project", "oversire"}} {
 			out.Reset()
 			if err := c.dispatch(context.Background(), args); err != nil {

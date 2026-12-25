@@ -46,6 +46,20 @@ func openWork(o work.Options, data string, signals func() work.Signals, bindings
 		work.NewCreates(b, binder).Actions(), work.NewEpicWrites(b).Actions(), work.NewProjectWrites(b).Actions(), work.NewIntakeWrites(b, binder).Actions())
 }
 
+// planningRuns gives the items with an open run of the Plan runbook of the project: the map marks them.
+func planningRuns(runs *runbook.Runs, books *runbook.Definitions) func(context.Context, string) map[string]bool {
+	return func(ctx context.Context, project string) map[string]bool {
+		out := map[string]bool{}
+		plan, ok := books.Plan(project)
+		for _, r := range runs.All(ctx).Runs {
+			if ok && r.State.Open() && r.Runbook.ID == plan.ID {
+				out[r.Item.Key] = true
+			}
+		}
+		return out
+	}
+}
+
 // itemContext makes work.context. The sessions and the questions of an item come from all machines.
 func itemContext(o work.ContextOptions, starts *launch.Desk, asked *questions.Board, keyOf func(wire.DaemonSession) string,
 	places *events.Resolver, members *group.Store) *work.Context {

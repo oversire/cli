@@ -15,4 +15,6 @@ func TestWorkFixtures(t *testing.T) {
 	roundTrip[EpicView](t, "epic-view")
 	roundTrip[ItemDraft](t, "item-draft")
 	roundTrip[CIDigest](t, "ci-digest")
+	roundTrip[ProjectPlan](t, "project-plan")
+	roundTrip[QueueView](t, "queue-view")
 }

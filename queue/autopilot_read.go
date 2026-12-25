@@ -248,6 +248,15 @@ func (a *Autopilot) line(r wire.QueueAutopilot, g wire.QueueAutopilotGlobal) (st
 
 // status is the data of autopilot.get.
 func (a *Autopilot) status(ctx context.Context, p work.Snap) (wire.AutopilotStatus, error) {
+	v, pins, err := a.view(ctx, p)
+	if err != nil {
+		return wire.AutopilotStatus{}, err
+	}
+	return a.statusOf(ctx, p, v, pins)
+}
+
+// statusOf is status from a view that the caller has.
+func (a *Autopilot) statusOf(ctx context.Context, p work.Snap, v *view, pins []string) (wire.AutopilotStatus, error) {
 	var none wire.AutopilotStatus
 	r, err := a.record(p)
 	if err != nil {
@@ -258,10 +267,6 @@ func (a *Autopilot) status(ctx context.Context, p work.Snap) (wire.AutopilotStat
 		return none, err
 	}
 	items, err := a.items(r.Project)
-	if err != nil {
-		return none, err
-	}
-	v, pins, err := a.view(ctx, p)
 	if err != nil {
 		return none, err
 	}
