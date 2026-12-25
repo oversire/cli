@@ -196,7 +196,10 @@ func compare(ctx context.Context, args []string, out io.Writer) error {
 	}
 	c.Show = func(ctx context.Context, args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, "oversire", args...)
-		cmd.Env = append(os.Environ(), "OVERSIRE_DAEMON_HOME="+c.Home)
+		// The installed daemon needs no override. An override gives oversire a data folder in the config folder.
+		if dir, err := config.Dir(); err != nil || !sameFolder(c.Home, dir) {
+			cmd.Env = append(os.Environ(), "OVERSIRE_DAEMON_HOME="+c.Home)
+		}
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		data, err := cmd.Output()
