@@ -9,33 +9,32 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
 // ProjectSettings is one entry of projects.settings: the keys that the daemon reads.
 type ProjectSettings struct {
-	Icon           string          `json:"icon"`  // auto (the default), upload, tracker, letter, repo:o/r or org:o
-	Color          string          `json:"color"` // #RRGGBB
-	Hidden         bool            `json:"hidden"`
-	Muted          bool            `json:"muted"`
-	Notifications  json.RawMessage `json:"notifications,omitempty"` // an override of notices.items
-	Categories     poll.Categories `json:"categories"`
-	GitHub         []string        `json:"github"` // each an org or owner/repo
-	OrcaRoot       string          `json:"orcaRoot"`
-	BranchTemplate string          `json:"branchTemplate"`
-	Agent          string          `json:"agent"`
-	AgentModel     string          `json:"agentModel"`
-	Prompt         string          `json:"prompt"`     // wins over projects.runtime.prompt
-	SessionsIn     string          `json:"sessionsIn"` // tab (the default) or workspace
-	Artifacts      string          `json:"artifacts"`
-	Review         ReviewSettings  `json:"review"`
-	Runbook        string          `json:"runbook"`     // ships an item; empty: the runbook ship
-	PlanRunbook    string          `json:"planRunbook"` // empty: the runbook plan
-	NoSpec         string          `json:"noSpec"`      // plan (the default) or hold
-	Queue          QueueRules      `json:"queue"`
-	CloseDoneEpics *bool           `json:"closeDoneEpics"`
+	Icon           string            `json:"icon"`  // auto (the default), upload, tracker, letter, repo:o/r or org:o
+	Color          string            `json:"color"` // #RRGGBB
+	Hidden         bool              `json:"hidden"`
+	Muted          bool              `json:"muted"`
+	Notifications  json.RawMessage   `json:"notifications,omitempty"` // an override of notices.items
+	Categories     map[string]string `json:"categories"`
+	GitHub         []string          `json:"github"` // each an org or owner/repo
+	OrcaRoot       string            `json:"orcaRoot"`
+	BranchTemplate string            `json:"branchTemplate"`
+	Agent          string            `json:"agent"`
+	AgentModel     string            `json:"agentModel"`
+	Prompt         string            `json:"prompt"`     // wins over projects.runtime.prompt
+	SessionsIn     string            `json:"sessionsIn"` // tab (the default) or workspace
+	Artifacts      string            `json:"artifacts"`
+	Review         ReviewSettings    `json:"review"`
+	Runbook        string            `json:"runbook"`     // ships an item; empty: the runbook ship
+	PlanRunbook    string            `json:"planRunbook"` // empty: the runbook plan
+	NoSpec         string            `json:"noSpec"`      // plan (the default) or hold
+	Queue          QueueRules        `json:"queue"`
+	CloseDoneEpics *bool             `json:"closeDoneEpics"`
 	// FoldSubitems shows the code reviews of the sub-items in the row of the parent. Absent: on.
 	FoldSubitems *bool `json:"foldSubitems,omitempty"`
 }

@@ -15,6 +15,7 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/capture"
+	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
@@ -123,7 +124,7 @@ func (b *Board) snapshot(key string) (docs.ProjectSnapshot, bool) {
 
 // withCategories adds the categories that the user set for the statuses of the project.
 func withCategories(s docs.ProjectSnapshot, set settings.Settings) Snap {
-	return Snap{ProjectSnapshot: s, categories: set.Project(s.Summary.Identifier).Categories}
+	return Snap{ProjectSnapshot: s, categories: poll.CategoriesOf(set.Project(s.Summary.Identifier).Categories)}
 }
 
 // Finished tells that the item is closed, and all its sub-items at all levels are closed.

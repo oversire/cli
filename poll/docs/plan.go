@@ -60,7 +60,7 @@ func PlanOf(s settings.Settings, c Catalog, w []poll.Worktree, hooked func(repo 
 		}
 	}
 	for _, pr := range c.Projects {
-		p.Projects = append(p.Projects, poll.Project{Project: pr.Summary, Categories: s.Project(pr.Summary.Identifier).Categories})
+		p.Projects = append(p.Projects, poll.Project{Project: pr.Summary, Categories: poll.CategoriesOf(s.Project(pr.Summary.Identifier).Categories)})
 		p.Links.Projects = append(p.Links.Projects, pr.Summary.Identifier)
 	}
 	return p
