@@ -69,9 +69,8 @@ func NewWriter(store Store, places Places, sessions Sessions, machine, human str
 	if log == nil {
 		log = slog.Default()
 	}
-	if human == "" {
-		human = os.Getenv("USER")
-	}
+	// A row with no actor is not stored, and git and $USER can both be empty.
+	human = cmp.Or(human, os.Getenv("USER"), "user")
 	return &Writer{store: store, places: places, sessions: sessions, machine: machine, human: human, log: log,
 		queue: make(chan queued, queueSize), last: map[string]wire.DaemonSession{}}
 }
@@ -141,6 +140,7 @@ func (w *Writer) AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventD
 			d.OnBehalf = w.human
 		}
 	case wire.ActorSystem:
+		d.Via = cmp.Or(d.Via, "daemon")
 		if d.Actor == "" {
 			d.Actor = "oversire"
 		}

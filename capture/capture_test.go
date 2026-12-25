@@ -566,6 +566,21 @@ func (s *sink) Append(_ context.Context, drafts []wire.EventDraft) ([]wire.Event
 	return nil, nil
 }
 
+// git and $USER can both be empty, and a system caller can give no via. Such a row must not be lost.
+func TestARowWithNoNameIsKept(t *testing.T) {
+	t.Setenv("USER", "")
+	var got sink
+	w := NewWriter(&got, nil, book{}, "mini", "", nil)
+	row := wire.EventDraft{ID: "t:1", Kind: wire.KindSettingsChanged, ActorType: wire.ActorHuman, Via: "cli", Summary: "Changed"}
+	w.Add(context.Background(), "", row)
+	row.ID, row.ActorType, row.Via = "t:2", wire.ActorSystem, ""
+	w.Add(context.Background(), "", row)
+	w.Flush(context.Background())
+	if len(got) != 2 || got[0].Actor != "user" || got[1].Via != "daemon" {
+		t.Fatalf("rows %+v", got)
+	}
+}
+
 func TestARowHasTheTraceOfTheContext(t *testing.T) {
 	var got sink
 	w := NewWriter(&got, nil, book{}, "mini", "me@example.com", nil)
