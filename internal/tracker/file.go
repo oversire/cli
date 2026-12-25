@@ -80,6 +80,26 @@ func (s *Store) PutBytes(ctx context.Context, r io.Reader) (sha string, size int
 	return sha, size, nil
 }
 
+// HasBytes tells that the bytes of the hash are here. It gives them a new time, so the clean keeps them for the AddFile
+// that comes next.
+func (s *Store) HasBytes(ctx context.Context, sha string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if !hashPattern.MatchString(sha) {
+		return false, fmt.Errorf("%w: %q is not a hash", ErrInvalid, sha)
+	}
+	now := s.now()
+	err := os.Chtimes(s.Path(sha), now, now)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("tracker: bytes of a file: %w", err)
+	}
+	return true, nil
+}
+
 // Files gives the files of each item by its id.
 func (s *Store) Files(ctx context.Context, items []string) (map[string][]File, error) {
 	out := map[string][]File{}
