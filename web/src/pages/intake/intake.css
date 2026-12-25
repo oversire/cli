@@ -63,6 +63,32 @@
   overflow: auto;
   white-space: pre-wrap;
 }
+.intake-groom {
+  max-width: 820px;
+}
+.intake-groom ul {
+  list-style: none;
+}
+.intake-group > ul {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 10px;
+  padding-left: 28px;
+}
+.intake-groom .box ul {
+  padding-left: 18px;
+  list-style: disc;
+}
+.intake-line {
+  padding-left: 26px;
+}
+.intake-start {
+  max-width: 560px;
+}
+.intake-stale {
+  flex-wrap: wrap;
+}
 .intake-pick {
   max-height: 50vh;
   overflow-y: auto;

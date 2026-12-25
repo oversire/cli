@@ -173,6 +173,10 @@ func (g *Groom) Apply(ctx context.Context, who server.Who, r ApplyRequest) (Outc
 		out.Written = append(out.Written, l.ID())
 		g.b.Wrote(ctx, x.who, "groom-"+l.Kind, x.row(l), wire.VendorRefresh{})
 	}
+	// A written review is done. A review with a failed line stays for a try again.
+	if len(out.Failed) == 0 && !review.At.IsZero() && review.At.Equal(r.Review) {
+		_ = g.reviews.Delete(reviewKind, x.ref.StoreKey()) // the lines are written: an error changes nothing
+	}
 	g.b.Wrote(ctx, x.who, "", nil, wire.VendorRefresh{Projects: []wire.ProjectRef{x.ref}})
 	return out, nil
 }
