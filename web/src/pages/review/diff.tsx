@@ -1,0 +1,233 @@
+// The diff of one file: the changed lines with their numbers and signs, and no code colors.
+import { useEffect, useId, useMemo, useRef, useState } from 'preact/hooks'
+import type { DiffLine, FileDiff, ReviewFile } from '../../api/wire/review'
+import { type Command, useKeys } from '../../shell/registry'
+import { setQuery } from '../../shell/router'
+import { announce } from '../../ui/announce'
+import { Button } from '../../ui/Button'
+import { Loaded } from '../../ui/Loaded'
+import { listKeys } from '../../ui/roving'
+import { useDiff } from './api'
+import {
+  atLine,
+  changeStarts,
+  flatLines,
+  inPick,
+  lineSide,
+  numberOn,
+  type Pick,
+  pickLine,
+  stepChange,
+} from './model'
+import { ArborLink } from './parts'
+
+const SIGNS = { ctx: '', add: '+', del: '−' }
+const KINDS = { ctx: '', add: 'added ', del: 'removed ' }
+
+const lineOf = (target: EventTarget | null): number | undefined => {
+  const at = (target as HTMLElement | null)?.dataset?.at
+  return at === undefined ? undefined : Number(at)
+}
+
+type LineProps = {
+  line: DiffLine
+  at: number // the index of the line in the file
+  id: string
+  tabbed: boolean
+  picked: boolean
+  onPick(shift: boolean): void
+  onFocus(): void
+}
+
+function Line({ line, at, id, tabbed, picked, onPick, onFocus }: LineProps) {
+  const number = numberOn(line, lineSide(line))
+  return (
+    <div class={`rv-ln ${line.kind}${picked ? ' picked' : ''}`}>
+      <button
+        type="button"
+        class="rv-gut"
+        data-at={at}
+        tabIndex={tabbed ? 0 : -1}
+        aria-label={`Select ${KINDS[line.kind]}line ${number}`}
+        aria-describedby={id}
+        aria-pressed={picked}
+        onClick={(e) => onPick(e.shiftKey)}
+        onFocus={onFocus}
+      >
+        <span>{line.old}</span>
+        <span>{line.new}</span>
+        <span>{SIGNS[line.kind]}</span>
+      </button>
+      <code id={id}>{line.text}</code>
+    </div>
+  )
+}
+
+type LinesProps = {
+  diff: FileDiff
+  pick: Pick | undefined
+  setPick(pick: Pick): void
+}
+
+function Lines({ diff, pick, setPick }: LinesProps) {
+  const uid = useId()
+  const lines = flatLines(diff)
+  const [focus, setFocus] = useState<number>()
+  const tabbed = Math.min(focus ?? changeStarts(diff.hunks)[0] ?? 0, lines.length - 1)
+  // The arrows move between the lines. With Shift, they extend the selection.
+  const onKeyDown = (e: KeyboardEvent & { currentTarget: HTMLElement }) => {
+    const from = lines[lineOf(e.target) ?? -1]
+    if (!from) return
+    listKeys(e, [...e.currentTarget.querySelectorAll<HTMLElement>('[data-at]')])
+    const to = lines[lineOf(document.activeElement) ?? -1]
+    if (!e.shiftKey || !e.defaultPrevented || !to) return
+    const anchored = inPick(pick, from) ? pick : pickLine(undefined, from, false)
+    setPick(pickLine(anchored, to, true))
+  }
+  let next = 0
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: the keys come from the line buttons
+    <div class="rv-code" onKeyDown={onKeyDown}>
+      {diff.hunks.map((h) => {
+        const start = next
+        next += h.lines.length
+        return (
+          <div key={start}>
+            <div class="rv-hunk">{h.header}</div>
+            {h.lines.map((line, i) => (
+              <Line
+                key={start + i}
+                line={line}
+                at={start + i}
+                id={`${uid}-${start + i}`}
+                tabbed={start + i === tabbed}
+                picked={inPick(pick, line)}
+                onPick={(shift) => setPick(pickLine(pick, line, shift))}
+                onFocus={() => setFocus(start + i)}
+              />
+            ))}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+// 1 and -1: the first or the last change. 0: the name of the file.
+export type Landing = 1 | -1 | 0
+
+type Props = {
+  reviewKey: string // the review that holds the file
+  file: ReviewFile
+  machine: string | undefined
+  link: string | undefined // Arbor
+  full: boolean
+  merged: boolean
+  land: { current: Landing | undefined } // where the focus goes when the file opens
+  onStep(by: 1 | -1): void // to the next file
+  onViewed: ((viewed: boolean) => void) | undefined
+}
+
+// The place of "Open in Arbor": the picked line, else the first change.
+function arborURL(url: string, diff: FileDiff | undefined, pick: Pick | undefined, merged: boolean): string {
+  if (!diff || merged || diff.binary) return url
+  if (pick) return atLine(url, pick.side, Math.min(pick.start, pick.end))
+  const first = flatLines(diff)[changeStarts(diff.hunks)[0] ?? -1]
+  if (!first) return url
+  const side = lineSide(first)
+  return atLine(url, side, numberOn(first, side) ?? 1)
+}
+
+export function DiffView(props: Props) {
+  const { reviewKey, file, machine, link, full, merged, land, onStep, onViewed } = props
+  const diff = useDiff(reviewKey, machine, file, full)
+  const data = diff.data.value
+  const box = useRef<HTMLElement>(null)
+  const last = useRef<number | undefined>(undefined)
+  const [pick, setPick] = useState<Pick>()
+  const read = file.viewed && !file.viewedStale
+
+  const focusLine = (at: number) => {
+    const el = box.current?.querySelector<HTMLElement>(`[data-at="${at}"]`)
+    el?.focus({ preventScroll: true })
+    el?.scrollIntoView({ block: 'center' })
+    last.current = at
+  }
+
+  const move = (by: 1 | -1) => {
+    const d = diff.data.peek()
+    if (!d) return
+    const here = box.current?.contains(document.activeElement) ? lineOf(document.activeElement) : undefined
+    const next = stepChange(changeStarts(d.hunks), here ?? last.current, by)
+    if (next === undefined) onStep(by)
+    else focusLine(next)
+  }
+
+  // A step from another file lands on a change of this one, else on its name.
+  useEffect(() => {
+    const by = land.current
+    if (by === undefined || !data) return
+    land.current = undefined
+    const at = by ? stepChange(changeStarts(data.hunks), undefined, by) : undefined
+    if (at === undefined) box.current?.querySelector<HTMLElement>('h2')?.focus()
+    else focusLine(at)
+  }, [data])
+
+  const act = useRef({ move, onViewed, read })
+  act.current = { move, onViewed, read }
+  const commands = useMemo<Command[]>(
+    () => [
+      { id: 'review.next', title: 'Next change', keys: 'n', run: () => act.current.move(1) },
+      { id: 'review.previous', title: 'Previous change', keys: 'p', run: () => act.current.move(-1) },
+      {
+        id: 'review.viewed',
+        title: 'Mark the file as read',
+        keys: 'v',
+        run: () => {
+          const { onViewed, read } = act.current
+          if (!onViewed) return
+          onViewed(!read)
+          announce(read ? 'The file is not read' : 'The file is read')
+        },
+      },
+    ],
+    [],
+  )
+  useKeys(commands)
+
+  return (
+    <section class="rv-diff" ref={box} aria-label={file.path}>
+      <div class="rv-fh">
+        <h2 tabIndex={-1} title={file.path}>
+          {file.oldPath && `${file.oldPath} → `}
+          {file.path}
+        </h2>
+        <span class="k">
+          +{file.added} −{file.removed}
+        </span>
+        <span class="grow" />
+        {onViewed && (
+          <Button small aria-pressed={read} onClick={() => onViewed(!read)}>
+            Mark as read
+          </Button>
+        )}
+        <Button small aria-pressed={full} onClick={() => setQuery({ full: full ? undefined : '1' })}>
+          Show the full file
+        </Button>
+        {link && <ArborLink url={arborURL(link, data, pick, merged)} label="Open in Arbor" />}
+      </div>
+      <Loaded of={diff}>
+        {(d) => (
+          <>
+            {d.binary && <p class="note">This file is binary. The page shows no lines. Open it in Arbor.</p>}
+            {d.truncated && (
+              <p class="note">The diff is too long. The page shows a part of it. Open the file in Arbor.</p>
+            )}
+            {!d.binary && d.hunks.length === 0 && <p class="empty">No changed lines.</p>}
+            <Lines diff={d} pick={pick} setPick={setPick} />
+          </>
+        )}
+      </Loaded>
+    </section>
+  )
+}

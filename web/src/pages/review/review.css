@@ -1,0 +1,183 @@
+/* The review desk. */
+.rv {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+.rv-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rv-wrap {
+  flex-wrap: wrap;
+}
+.rv-links {
+  display: flex;
+  gap: 16px;
+  list-style: none;
+}
+.rv-grid {
+  display: grid;
+  grid-template-columns: minmax(200px, 270px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+/* The files */
+.rv-files {
+  position: sticky;
+  top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: calc(100vh - 40px);
+  min-width: 0;
+}
+.rv-files .inp {
+  min-width: 0;
+}
+.rv-list {
+  overflow: auto;
+  padding: 2px;
+}
+.rv-list h3 {
+  margin: 8px 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.rv-list ul {
+  list-style: none;
+}
+.rv-file {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 44px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.rv-file:hover {
+  background: var(--soft);
+}
+.rv-file[aria-current] {
+  background: var(--sel);
+  box-shadow: inset 3px 0 var(--ink);
+}
+.rv-file > .f {
+  width: 100%;
+  min-width: 0;
+}
+.rv-st {
+  flex: none;
+  width: 14px;
+  font: 600 11px / 1 var(--mono);
+  color: var(--mute);
+}
+
+/* The diff */
+.rv-diff {
+  min-width: 0;
+}
+.rv-fh {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  background: var(--panel);
+  box-shadow: 0 1px var(--line);
+}
+.rv-fh h2 {
+  overflow-wrap: anywhere;
+  font: 600 13px / 1.4 var(--mono);
+}
+.rv-code {
+  margin-top: 8px;
+  padding: 6px 0;
+  border-radius: 10px;
+  font: 400 12px / 20px var(--mono);
+  background: var(--soft);
+  tab-size: 4;
+}
+.rv-hunk {
+  padding: 4px 10px;
+  color: var(--mute);
+  overflow-wrap: anywhere;
+}
+.rv-ln {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.rv-ln code {
+  padding-right: 10px;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* The sign is the first signal of a changed line. The color is the second one. */
+.rv-ln.add {
+  background: var(--add);
+}
+.rv-ln.del {
+  background: var(--del);
+}
+.rv-gut {
+  display: grid;
+  grid-template-columns: 40px 40px 18px;
+  align-items: start;
+  min-height: 24px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--mute);
+  text-align: right;
+  cursor: pointer;
+  user-select: none;
+  scroll-margin-top: 60px;
+}
+.rv-gut span:last-child {
+  text-align: center;
+  color: var(--ink);
+}
+.rv-gut:hover {
+  background: var(--sel);
+}
+.rv-gut:focus-visible {
+  outline-offset: -2px;
+}
+.rv-ln.picked {
+  box-shadow: inset 3px 0 var(--ink);
+}
+.rv-ln.picked .rv-gut {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+@media (max-width: 760px) {
+  .rv-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rv-files {
+    position: static;
+    max-height: none;
+  }
+  .rv-list {
+    max-height: 38vh;
+  }
+  .rv-fh {
+    position: static;
+  }
+  .rv-gut {
+    grid-template-columns: 30px 30px 14px;
+  }
+}
