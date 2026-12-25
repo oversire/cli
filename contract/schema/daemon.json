@@ -150,6 +150,7 @@
         "machine": { "$ref": "#/$defs/MachineName" },
         "id": { "$ref": "#/$defs/DaemonSession/properties/id" },
         "key": { "description": "The item key, when OverSire knows it.", "type": "string" },
+        "kind": { "description": "The start of the session key: work, plan, enhance or groom. Open set.", "type": "string" },
         "title": { "description": "The title of the item, else the first line of the last prompt.", "type": "string" },
         "local": { "description": "On the machine of the caller.", "type": "boolean" },
         "agent": { "$ref": "#/$defs/DaemonSession/properties/harness" },

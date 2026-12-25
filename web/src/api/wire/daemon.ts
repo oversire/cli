@@ -483,6 +483,7 @@ export type SessionRow = {
   branch?: string
   id: string
   key?: string
+  kind?: string
   limit?: SessionLimit
   local: boolean
   machine: MachineName

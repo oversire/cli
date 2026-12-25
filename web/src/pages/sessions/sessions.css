@@ -1,0 +1,50 @@
+.sq .row {
+  flex-wrap: wrap;
+  row-gap: 6px;
+  padding-block: 8px;
+}
+.sq .row .two {
+  flex-basis: 260px;
+}
+.sq .row .lk {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.sq .row .act {
+  margin-left: auto;
+}
+.sq-when {
+  min-width: 90px;
+  text-align: right;
+}
+
+.sq-needs {
+  max-width: 720px;
+}
+.sq-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.sq-form fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.sq-form legend {
+  margin-bottom: 10px;
+  padding: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.sq-form .opt .grow {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sq-form .opt input[type="checkbox"] {
+  border-radius: 4px;
+}

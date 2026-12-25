@@ -221,6 +221,7 @@ type SessionRow struct {
 	Machine   string        `json:"machine"`
 	ID        string        `json:"id"`
 	Key       string        `json:"key,omitempty"`   // the item
+	Kind      string        `json:"kind,omitempty"`  // the start of the session key, for example enhance
 	Title     string        `json:"title,omitempty"` // the item title, else the first line of the prompt
 	Local     bool          `json:"local"`           // on the machine of the caller
 	Agent     string        `json:"agent"`

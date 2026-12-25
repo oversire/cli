@@ -414,6 +414,9 @@ func (d *Desk) list(ctx context.Context, c action.Call) (action.Answer, error) {
 				Agent: s.Harness, Runtime: s.Runtime, Account: s.Account, View: s.View, State: state, Since: s.StateSince,
 				Repo: s.Repo, Branch: s.Branch, Workspace: s.Workspace, Message: message, Auto: s.Auto, Limit: s.Limit,
 				Title: firstLine(s.Prompt, 100)}
+			if kind, _, found := strings.Cut(s.Key, ":"); found {
+				row.Kind = kind
+			}
 			if d.o.Board != nil && row.Key != "" {
 				if it, err := d.o.Board.Item(row.Key); err == nil {
 					row.Title = it.Item.Title

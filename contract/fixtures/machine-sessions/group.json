@@ -4,6 +4,7 @@
       "machine": "mbp",
       "id": "s-4f1c",
       "key": "OVERSIRE-12",
+      "kind": "work",
       "title": "Show the sessions of the group",
       "local": true,
       "agent": "claude",
