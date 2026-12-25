@@ -354,8 +354,16 @@
     position: sticky;
     bottom: 0;
     z-index: 4;
-    gap: 10px;
+    gap: 8px;
     background: var(--panel);
+  }
+  .plan-bar > .grow {
+    flex-basis: 150px;
+    min-width: 0;
+  }
+  .plan-bar > .plan-facts {
+    order: 1;
+    width: 100%;
   }
   .plan-tl {
     --label: 110px;

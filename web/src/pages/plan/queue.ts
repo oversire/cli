@@ -21,14 +21,13 @@ const reason = (why: string, slack: number | undefined, unblocks: number): strin
 }
 
 const busy = (p: QueueProject) => new Set(p.lane.running.map((r) => r.key))
-const waits = (e: { held?: boolean; waits?: string }) => e.held || !!e.waits
 
-// The entries of the lane that can start, then the ready items of the map order that are not in the lane.
+// The entries of the lane that have no hold, then the ready items of the map order that are not in the lane.
 export function nextRows(p: QueueProject): NextRow[] {
   const running = busy(p)
   const order = new Map(p.order.map((o) => [o.key, o]))
   const entries = p.lane.entries
-    .filter((e) => !waits(e) && !running.has(e.key))
+    .filter((e) => !e.held && !running.has(e.key))
     .map((e): NextRow => {
       const o = order.get(e.key)
       const why = e.pinned ? 'Pinned' : o ? reason(o.why, o.slack, o.unblocks) : e.why
@@ -45,10 +44,11 @@ export function nextRows(p: QueueProject): NextRow[] {
 }
 
 export function waitRows(p: QueueProject): WaitRow[] {
+  const running = busy(p)
   const entries = p.lane.entries
-    .filter(waits)
+    .filter((e) => e.held && !running.has(e.key))
     .map((e) => ({ key: e.key, title: e.title, text: e.waits || 'Held', entry: true }))
-  const known = new Set([...p.lane.entries.map((e) => e.key), ...busy(p)])
+  const known = new Set([...p.lane.entries.map((e) => e.key), ...running])
   const rest = p.order.flatMap((o) =>
     o.hold && !known.has(o.key) ? [{ key: o.key, title: o.title, text: o.hold, entry: false }] : [],
   )

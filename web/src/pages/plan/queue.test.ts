@@ -31,7 +31,7 @@ const project: QueueProject = {
     entries: [
       entry('OV-2', { pinned: true }),
       entry('OV-3', { pinned: true }),
-      entry('OV-4'),
+      entry('OV-4', { waits: 'OV-2 starts first.' }), // only the order
       entry('OV-5', { held: true, waits: 'Plan first' }),
     ],
     pins: ['OV-2', 'OV-3'],
@@ -50,7 +50,7 @@ const project: QueueProject = {
 }
 
 describe('the queue', () => {
-  it('has the entries that can start, then the rest of the map order', () => {
+  it('has the entries with no hold, then the rest of the map order', () => {
     expect(nextRows(project).map((r) => [r.key, r.entry, r.why])).toEqual([
       ['OV-2', true, 'Pinned'],
       ['OV-3', true, 'Pinned'],

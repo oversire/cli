@@ -64,7 +64,7 @@ export function Change({ change, changed }: { change: QueuePlanChange; changed()
     <div class="plan-change">
       <p class="s m">
         {timeText(change.createdAt, new Date())}
-        {change.overlaps && `. ${change.overlaps}`}
+        {change.overlaps && `. It will ${change.overlaps}.`}
       </p>
       <ul>
         {change.lines.map((l) => (
