@@ -470,6 +470,16 @@
         },
         "cut": {
           "type": "string"
+        },
+        "can": {
+          "type": "array",
+          "description": "The changes that the tracker has: commentEdit, linkRemove, attachmentRemove, itemRemove.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "deleted": {
+          "$ref": "#/$defs/ItemDeleted"
         }
       },
       "required": [
@@ -538,6 +548,28 @@
       ],
       "additionalProperties": false
     },
+    "ItemDeleted": {
+      "type": "object",
+      "properties": {
+        "by": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "until": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "until"
+      ],
+      "additionalProperties": false
+    },
     "ItemComment": {
       "type": "object",
       "properties": {
@@ -552,6 +584,9 @@
         },
         "at": {
           "type": "string"
+        },
+        "edited": {
+          "type": "boolean"
         },
         "body": {
           "type": "string"

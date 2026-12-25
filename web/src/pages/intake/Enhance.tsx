@@ -11,9 +11,10 @@ import { Loaded } from '../../ui/Loaded'
 import { Markdown } from '../../ui/Markdown'
 import { PageHead } from '../../ui/PageHead'
 import { Section } from '../../ui/Section'
+import { StaleNote } from '../../ui/StaleNote'
 import { Status } from '../../ui/Status'
 import { toast } from '../../ui/toast'
-import { enhanceView, run, useLive } from './data'
+import { enhanceView, read, run, useLive } from './data'
 import { applyCall, type Call, changeLabel, discardCall, sides, verdictWord } from './triage'
 
 export function Enhance({ params }: RouteProps) {
@@ -63,7 +64,7 @@ function Again({ view, reload }: Props) {
 }
 
 function Review({ view, reload }: Props) {
-  if (view.state === 'ready') return <Ready view={view} />
+  if (view.state === 'ready') return <Ready view={view} reload={reload} />
   if (view.state === 'running') return <Running view={view} />
   if (view.state === 'applied')
     return (
@@ -113,22 +114,31 @@ function Running({ view }: { view: EnhanceView }) {
   )
 }
 
-function Ready({ view }: { view: EnhanceView }) {
+function Ready({ view, reload }: Props) {
   const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(new Set())
   const [busy, setBusy] = useState(false)
+  const [stale, setStale] = useState(false)
   const toggle = (id: string, on: boolean) => {
     const next = new Set(unchecked)
     if (on) next.delete(id)
     else next.add(id)
     setUnchecked(next)
   }
-  const send = async (call: Call) => {
-    setBusy(true)
-    await finish(view, call)
-    setBusy(false)
-  }
   const checked = view.changes.some((c) => !unchecked.has(c.id))
   const { now, next } = sides(view)
+  const send = async (call: Call) => {
+    setBusy(true)
+    // Apply writes over the text in "Now". A newer text of the ticket stops it.
+    const writes =
+      call.id === 'enhance.apply' &&
+      view.changes.some((c) => c.kind === 'description' && !unchecked.has(c.id))
+    const fresh = writes
+      ? await read<EnhanceView>('enhance.show', { target: view.target }).catch(() => undefined)
+      : undefined
+    if (fresh && sides(fresh).now !== now) setStale(true)
+    else await finish(view, call)
+    setBusy(false)
+  }
   return (
     <>
       <Section title={`Verdict: ${verdictWord(view.result?.verdict ?? '')}`}>
@@ -171,6 +181,14 @@ function Ready({ view }: { view: EnhanceView }) {
           <p class="s m">Writes the checked lines. The item is already a ticket: no accept step.</p>
         )}
       </Section>
+      {stale && (
+        <StaleNote
+          onRead={() => {
+            setStale(false)
+            reload()
+          }}
+        />
+      )}
       {canWrite.value && (
         <div class="f intake-decide">
           {view.intake ? (

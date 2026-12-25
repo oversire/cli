@@ -248,6 +248,16 @@ type ItemView struct {
 	EpicInfo     *EpicInfo         `json:"epicInfo,omitempty"`
 	Notes        []string          `json:"notes,omitempty"` // the parts that did not load
 	Cut          string            `json:"cut,omitempty"`
+	Can          []string          `json:"can,omitempty"` // the changes that the tracker has, of commentEdit, linkRemove, attachmentRemove, itemRemove
+	Deleted      *ItemDeleted      `json:"deleted,omitempty"`
+}
+
+// ItemDeleted tells who deleted an item, and the last time for a restore.
+type ItemDeleted struct {
+	By    string `json:"by,omitempty"`
+	Agent string `json:"agent,omitempty"`
+	At    string `json:"at"`
+	Until string `json:"until"`
 }
 
 // SubItemRow is a sub-item or a sibling.
@@ -273,6 +283,7 @@ type ItemComment struct {
 	Author string `json:"author,omitempty"`
 	Agent  string `json:"agent,omitempty"` // the agent that wrote for the author
 	At     string `json:"at"`
+	Edited bool   `json:"edited,omitempty"`
 	Body   string `json:"body"`
 	URL    string `json:"url"`
 }

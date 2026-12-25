@@ -19,8 +19,8 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 )
 
-// retention is the time that a deleted item or file stays.
-const retention = 30 * 24 * time.Hour
+// Retention is the time that a deleted item or file stays.
+const Retention = 30 * 24 * time.Hour
 
 var keyRefPattern = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9]*)-([0-9]+)$`)
 
@@ -155,20 +155,21 @@ func keyWhere(ref string) (string, []any) {
 	return "i.number = ? AND (p.key = ? OR EXISTS(SELECT 1 FROM json_each(p.old_keys) WHERE value = ?))", []any{n, key, key}
 }
 
-// DeletedItem gives the deleted item of a key, for a restore.
+// DeletedItem gives the deleted item of a key.
 func (s *Store) DeletedItem(ctx context.Context, key string) (Item, error) {
 	where, args := keyWhere(key)
 	if where == "" {
 		return Item{}, fmt.Errorf("%w: item %s", ErrNotFound, key)
 	}
-	items, err := s.queryItems(ctx, s.reads(ctx), false, "i.deleted_at != 0 AND "+where, args...)
+	q := s.reads(ctx)
+	items, err := s.queryItems(ctx, q, true, "i.deleted_at != 0 AND "+where, args...)
 	if err != nil {
 		return Item{}, err
 	}
 	if len(items) == 0 {
 		return Item{}, fmt.Errorf("%w: no deleted item %s", ErrNotFound, key)
 	}
-	return items[0], nil
+	return items[0], fill(ctx, q, items)
 }
 
 // one gives the first item of where that is not deleted, with all its data.
@@ -923,9 +924,14 @@ func (op DeleteItem) apply(r *run) (Result, error) {
 	case err != nil:
 		return Result{}, fmt.Errorf("tracker: sub-items: %w", err)
 	case parent:
-		return Result{}, fmt.Errorf("%w: %s has sub-items", ErrState, it.Key)
+		return Result{}, fmt.Errorf("%w: %s has sub-items. Delete or move them first", ErrState, it.Key)
 	}
-	if _, err := r.exec("UPDATE items SET deleted_at = ?, activity_at = ? WHERE id = ?", millis(r.at), millis(r.at), it.ID); err != nil {
+	me, err := r.me()
+	if err != nil {
+		return Result{}, err
+	}
+	if _, err := r.exec("UPDATE items SET deleted_at = ?, updated_by = ?, updated_agent = ?, activity_at = ? WHERE id = ?",
+		millis(r.at), me.ID, r.agent, millis(r.at), it.ID); err != nil {
 		return Result{}, err
 	}
 	r.touch(it.Project, it.ID)
@@ -944,7 +950,7 @@ func (op RestoreItem) apply(r *run) (Result, error) {
 	if err != nil || it.DeletedAt.IsZero() {
 		return result(it), err
 	}
-	if r.at.Sub(it.DeletedAt) > retention {
+	if r.at.Sub(it.DeletedAt) > Retention {
 		return Result{}, fmt.Errorf("%w: %s was deleted more than 30 days ago", ErrNotFound, it.Key)
 	}
 	if it.Parent != "" {

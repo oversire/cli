@@ -356,7 +356,35 @@ function Cleanup({ item, changed }: Props) {
   )
 }
 
+// The facts of a deleted ticket, with no control.
+function Kept({ item }: { item: ItemView }) {
+  return (
+    <aside class="it-side" aria-label="Details">
+      <Facts
+        items={[
+          { term: 'State', value: item.status ?? 'None' },
+          {
+            term: 'Epic',
+            value: item.epicInfo ? (
+              <Link to={`epic/${item.project}/${encodeURIComponent(item.epicInfo.id)}`}>
+                {item.epicInfo.title}
+              </Link>
+            ) : (
+              'None'
+            ),
+          },
+          { term: 'Priority', value: capital(item.priority ?? 'none') },
+          { term: 'Assignee', value: item.assignees.join(', ') || 'None' },
+          { term: 'Labels', value: item.labels.join(', ') || 'None' },
+          { term: 'Changed', value: `${age(item.updatedAt, new Date())} ago` },
+        ]}
+      />
+    </aside>
+  )
+}
+
 export function Side({ item, changed }: Props) {
+  if (item.deleted) return <Kept item={item} />
   return (
     <aside class="it-side" aria-label="Details">
       <Fields item={item} changed={changed} />

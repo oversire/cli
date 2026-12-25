@@ -164,7 +164,7 @@ func (p *ItemParts) comments(ctx context.Context, c action.Call) (action.Answer,
 	slices.SortStableFunc(list, func(a, b provider.Comment) int { return a.CreatedAt.Compare(b.CreatedAt) })
 	out := []wire.ItemComment{}
 	for _, x := range list {
-		out = append(out, wire.ItemComment{ID: x.ID, Author: x.Author, Agent: x.Agent, At: stamp(x.CreatedAt), URL: x.URL, Body: x.Body})
+		out = append(out, commentRow(x))
 	}
 	return action.Answer{Summary: fmt.Sprintf("Comments of %s: %d.", w.key(), len(out)), Data: out}, nil
 }

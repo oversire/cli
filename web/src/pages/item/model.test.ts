@@ -3,12 +3,15 @@ import type { AgentSpan } from '../../api/wire/agent-span'
 import type { Event } from '../../api/wire/event'
 import type { ItemView } from '../../api/wire/work'
 import {
+  agentName,
   checkReport,
   compact,
+  deletedText,
   duration,
   type Facing,
   lanes,
   mainButton,
+  newerText,
   parentRule,
   planPart,
   runActs,
@@ -239,4 +242,33 @@ it.each([
   ['done', []],
 ] as const)('runActs of a %s run', (state, want) => {
   expect(runActs(state)).toEqual(want)
+})
+
+it.each([
+  ['claude b3641c90', 'Claude'],
+  ['codex', 'Codex'],
+  ['agent s1', 'an agent'],
+])('agentName of %s', (agent, want) => {
+  expect(agentName(agent)).toBe(want)
+})
+
+it.each([
+  [{ at: '2026-12-25T08:00:00', by: 'flarco' }, 'Deleted today by flarco.'],
+  [
+    { at: '2026-12-23T08:00:00', by: 'flarco', agent: 'claude s1' },
+    'Deleted on Dec 23 by flarco with Claude.',
+  ],
+  [{ at: '2026-12-23T08:00:00' }, 'Deleted on Dec 23.'],
+])('deletedText of %o', (deleted, want) => {
+  const text = deletedText({ ...deleted, until: '2027-01-24T08:00:00' }, new Date('2026-12-25T12:00:00'))
+  expect(text).toBe(`${want} You can restore it until Jan 24, with its comments, files and relations.`)
+})
+
+it.each([
+  [{ revision: 4, title: 'A', body: 'other' }, true],
+  [{ revision: 4, title: 'B', body: 'text' }, true],
+  [{ revision: 4, title: 'A', body: 'text' }, false], // only another field changed
+  [{ revision: 3, title: 'A', body: 'text' }, false],
+])('newerText of %o', (now, want) => {
+  expect(newerText({ revision: 3, title: 'A', body: 'text' }, now)).toBe(want)
 })

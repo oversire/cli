@@ -82,7 +82,7 @@ func TestItemParts(t *testing.T) {
 		read, want  string
 		row, before string
 	}{
-		{id: "item.editComment", args: comment + `,"body":"second"}`, read: "item.comments", before: "first", want: "second", row: "comment.updated"},
+		{id: "item.editComment", args: comment + `,"body":"second"}`, read: "item.comments", before: "first", want: `"edited":true,"body":"second"`, row: "comment.updated"},
 		{id: "item.deleteComment", args: comment + `}`, read: "item.comments", before: "second", want: "[]", row: "comment.deleted"},
 		{id: "item.removeLink", args: `{"key":"ABC-1","url":"https://x.test/1"}`, read: "item.links", before: "x.test/1", want: "[]", row: "item.updated"},
 		{id: "item.removeAttachment", args: `{"key":"ABC-1","id":"` + file + `"}`, read: "item.attachments", before: "a b.txt", want: "[]", row: "item.updated"},
@@ -110,7 +110,7 @@ func TestItemParts(t *testing.T) {
 }
 
 func TestDeleteRestoreArchive(t *testing.T) {
-	r, _, _ := partsRig(t)
+	r, mux, _ := partsRig(t)
 	r.changes()
 	for _, c := range []struct {
 		id, args, row string
@@ -131,6 +131,30 @@ func TestDeleteRestoreArchive(t *testing.T) {
 	}
 	if got := r.refused("item.delete", `{"key":"ABC-9"}`); !strings.Contains(got, "no item ABC-9") {
 		t.Errorf("an unknown item: %s", got)
+	}
+	r.do("", "item.create", `{"project":"ABC","title":"Child","parent":"ABC-1"}`)
+	if got := r.refused("item.delete", `{"key":"ABC-1"}`); !strings.HasPrefix(got, "ABC-1 has sub-items.") {
+		t.Errorf("an item with sub-items: %s", got)
+	}
+	r.do("", "item.update", `{"key":"ABC-2","parent":""}`)
+
+	// The page of a deleted item reads it in full, with its files.
+	file := r.do("", "item.attach", `{"key":"ABC-1","name":"a.txt","data":"Ynl0ZXM="}`)["id"].(string)
+	r.do("claude s1", "item.delete", `{"key":"ABC-1"}`)
+	got := r.read("item.get", `{"key":"abc-1","full":true}`)
+	for _, want := range []string{`"title":"One"`, `"name":"a.txt"`, `"agent":"claude s1","at":"`, `"until":"`,
+		`"can":["commentEdit","linkRemove","attachmentRemove","itemRemove"]`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("a deleted item = %s, want %s", got, want)
+		}
+	}
+	if strings.Contains(got, "did not load") {
+		t.Errorf("a deleted item has a false note: %s", got)
+	}
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/item-files/"+file+"?key=ABC-1", nil))
+	if w.Body.String() != "bytes" {
+		t.Errorf("a file of a deleted item: %d %s", w.Code, w.Body)
 	}
 }
 

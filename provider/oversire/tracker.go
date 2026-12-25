@@ -80,7 +80,8 @@ func failure(err error) error {
 	default:
 		kind = provider.ErrVendor
 	}
-	return &provider.Error{Kind: kind, Message: err.Error()}
+	// A person reads the text. The reason of the state follows the sentinel.
+	return &provider.Error{Kind: kind, Message: strings.TrimPrefix(err.Error(), tracker.ErrState.Error()+": ")}
 }
 
 // apply writes one operation as the agent of ctx.
@@ -250,7 +251,7 @@ func storedPriority(s *string) *string {
 }
 
 func (a *adapter) comment(key string, c tracker.Comment) provider.Comment {
-	return provider.Comment{ID: c.ID, Author: c.Author, Agent: c.Agent, CreatedAt: c.CreatedAt, Body: c.Body, URL: a.itemURL(key)}
+	return provider.Comment{ID: c.ID, Author: c.Author, Agent: c.Agent, CreatedAt: c.CreatedAt, Edited: !c.EditedAt.IsZero(), Body: c.Body, URL: a.itemURL(key)}
 }
 
 func (a *adapter) item(i tracker.Item) provider.Item {
@@ -440,6 +441,19 @@ func (a *adapter) ArchiveItem(ctx context.Context, i wire.ItemRef, on bool) erro
 func (a *adapter) DeleteItem(ctx context.Context, i wire.ItemRef) error {
 	_, err := a.apply(ctx, tracker.DeleteItem{Item: i.ID})
 	return err
+}
+
+func (a *adapter) DeletedItem(ctx context.Context, i wire.ItemRef) (provider.Item, error) {
+	it, err := a.s.DeletedItem(ctx, i.Key)
+	if err == nil && time.Since(it.DeletedAt) > tracker.Retention {
+		err = tracker.ErrNotFound
+	}
+	if err != nil {
+		return provider.Item{}, failure(err)
+	}
+	out := a.item(it)
+	out.DeletedAt, out.RestoreBy = it.DeletedAt, it.DeletedAt.Add(tracker.Retention)
+	return out, nil
 }
 
 // RestoreItem takes a ref with no ID too: no other read gives the id of a deleted item.

@@ -4,9 +4,12 @@ import type { VendorKind } from '../../../api/wire/app-call'
 import {
   addable,
   alertResult,
+  type BackupStatus,
+  backupFault,
   inSource,
   keyed,
   type LogSource,
+  lastCopy,
   lineText,
   logQuery,
   ownerGroups,
@@ -145,5 +148,34 @@ describe('the result of a cloud alert', () => {
   ])('%o', (change, want) => {
     const now = Date.parse('2026-01-01T00:05:00Z')
     expect(alertResult({ ...row, ...change }, now, { c1: 'discord' })).toBe(want)
+  })
+})
+
+describe('the backup', () => {
+  const status: BackupStatus = { folder: '/Volumes/B', items: 2914, files: 1 }
+  const now = new Date('2026-12-25T12:00:00')
+
+  it.each<[Partial<BackupStatus>, string]>([
+    [{}, 'No copy yet.'],
+    [
+      { lastGood: '2026-12-25T03:04:00' },
+      'Today, 3:04 AM, with 2,914 tickets and 1 file. Each file of the copy opened.',
+    ],
+    [
+      { lastGood: '2026-12-23T15:04:00', lost: 2 },
+      'Dec 23, 3:04 PM, with 2,914 tickets and 1 file. Files with no bytes: 2.',
+    ],
+  ])('the last copy %o', (change, want) => {
+    expect(lastCopy({ ...status, ...change }, now)).toBe(want)
+  })
+
+  it.each([
+    [
+      'backup: the folder is not there: /Volumes/B',
+      'The folder /Volumes/B is not there. Connect the disk, then select "Back up now".',
+    ],
+    ['backup: the disk is full', 'The disk is full. Select "Back up now" to try again.'],
+  ])('the fault %s', (fault, want) => {
+    expect(backupFault({ ...status, fault })).toBe(want)
   })
 })

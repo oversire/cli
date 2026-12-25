@@ -8,12 +8,14 @@ import { ask } from '../../../ui/ask'
 import { Button } from '../../../ui/Button'
 import { Checkbox } from '../../../ui/Checkbox'
 import { Dialog } from '../../../ui/Dialog'
+import { Field } from '../../../ui/Field'
 import { Link } from '../../../ui/Link'
 import { Loaded } from '../../../ui/Loaded'
 import { ProjectMark } from '../../../ui/ProjectMark'
 import { Section } from '../../../ui/Section'
 import { Select } from '../../../ui/Select'
 import { Tag } from '../../../ui/Tag'
+import { TextInput } from '../../../ui/TextInput'
 import { toast } from '../../../ui/toast'
 import { act, runAction, useAction, useGet, write } from '../agents/api'
 import { options } from '../agents/model'
@@ -24,10 +26,13 @@ import { read } from './model'
 
 type Workspace = {
   id: string
+  builtin?: boolean // the ticket store of OverSire
   projects?: { key: string; name: string; tracked: boolean }[]
   error?: string
 }
 type Available = { workspaces: Workspace[] }
+
+const nameOf = (w: Workspace) => (w.builtin ? 'OverSire' : w.id)
 
 type Entry = {
   artifacts?: string
@@ -77,7 +82,7 @@ function Picker({ available, book, onClose }: PickerProps) {
               return (
                 <fieldset key={w.id} class="gen-group" disabled={!canWrite.value}>
                   <legend>
-                    {w.id}{' '}
+                    {nameOf(w)}{' '}
                     <span class="s m">
                       {all ? `All ${projects.length}, with new projects` : `${projects.length} projects`}
                     </span>
@@ -129,6 +134,58 @@ type PickerProps = {
   onClose(): void
 }
 
+function NewProject({ onMade, onClose }: { onMade(): Promise<unknown>; onClose(): void }) {
+  const [name, setName] = useState('')
+  const [key, setKey] = useState('')
+  const [error, setError] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  const make = async () => {
+    if (busy) return
+    setBusy(true)
+    let done = ''
+    const failed = await write('', async () => {
+      done = await runAction('project.create', { key: key.trim(), name: name.trim() })
+    })
+    setBusy(false)
+    setError(failed)
+    if (failed) return
+    toast({ title: done, state: 'pass' })
+    onClose()
+    await onMade()
+  }
+  return (
+    <Dialog title="New project" onClose={onClose} width={460}>
+      <form
+        class="secret"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void make()
+        }}
+      >
+        <p class="m">The tickets stay in OverSire, on your home machine.</p>
+        <Field label="Name">
+          <TextInput value={name} required onInput={(e) => setName(e.currentTarget.value)} />
+        </Field>
+        <Field
+          label="Key"
+          hint="2 to 12 letters and numbers. A ticket gets this key and a number, for example GARDEN-1."
+        >
+          <TextInput value={key} required maxLength={12} onInput={(e) => setKey(e.currentTarget.value)} />
+        </Field>
+        <FormError text={error} />
+        <div class="f end">
+          <Button kind="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" kind="main" disabled={!name.trim() || !key.trim()} aria-disabled={busy}>
+            Make the project
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
 function Tracked() {
   const book = useSettings('projects')
   const available = useAction<Available>('project.available')
@@ -136,6 +193,7 @@ function Tracked() {
   const artifacts = useGet<ArtifactsPage>('/v1/artifacts?all=1')
   const looks = useLooks()
   const [picking, setPicking] = useState(false)
+  const [making, setMaking] = useState(false)
   const claude = (accounts.data.value?.defined ?? [])
     .filter((a) => a.def.harness === 'claude')
     .map((a) => ({ value: a.def.id, label: `Claude · ${a.def.label ?? a.def.id}` }))
@@ -167,9 +225,16 @@ function Tracked() {
     <Section
       title="Tracked projects"
       end={
-        <Button small onClick={() => setPicking(true)}>
-          Add or remove projects
-        </Button>
+        <>
+          <Button small onClick={() => setPicking(true)}>
+            Add or remove projects
+          </Button>
+          {canWrite.value && (
+            <Button small onClick={() => setMaking(true)}>
+              New project
+            </Button>
+          )}
+        </>
       }
     >
       <SettingsBody of={book.book} page="projects">
@@ -207,7 +272,7 @@ function Tracked() {
                               {entry.muted && <Tag>Muted</Tag>}
                             </>
                           }
-                          sub={detail(shown, w.id, entry)}
+                          sub={detail(shown, nameOf(w), entry)}
                         >
                           <Link
                             class="btn sm"
@@ -236,6 +301,12 @@ function Tracked() {
         )}
       </SettingsBody>
       {picking && <Picker available={available} book={book} onClose={() => setPicking(false)} />}
+      {making && (
+        <NewProject
+          onClose={() => setMaking(false)}
+          onMade={() => Promise.all([available.reload(), book.book.reload()])}
+        />
+      )}
     </Section>
   )
 }
