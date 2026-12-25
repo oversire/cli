@@ -62,7 +62,7 @@ type fakeEvents struct {
 }
 
 // Add keeps the row, and keeps the error when the daemon would drop the row (events.Normalize).
-func (e *fakeEvents) Add(_ string, d wire.EventDraft) {
+func (e *fakeEvents) Add(_ context.Context, _ string, d wire.EventDraft) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if _, err := events.Normalize(d); err != nil {

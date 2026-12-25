@@ -1,6 +1,7 @@
 package agentaccount
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -25,7 +26,7 @@ func twoWindows(t *testing.T) (*testLedger, *time.Time) {
 func TestAckOneWindow(t *testing.T) {
 	tl, reset := twoWindows(t)
 	tl.now = t0.Add(time.Minute)
-	res, err := tl.Ack(wire.AgentAccountAckRequest{Account: acctID, Window: "five_hour", Via: "app@mbp"}, human)
+	res, err := tl.Ack(context.Background(), wire.AgentAccountAckRequest{Account: acctID, Window: "five_hour", Via: "app@mbp"}, human)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +56,7 @@ func TestAckOneWindow(t *testing.T) {
 
 func TestAckAll(t *testing.T) {
 	tl, _ := twoWindows(t)
-	res, err := tl.Ack(wire.AgentAccountAckRequest{}, human)
+	res, err := tl.Ack(context.Background(), wire.AgentAccountAckRequest{}, human)
 	if err != nil || len(res.Acks) != 1 || res.Acks[0].Window != "five_hour" {
 		t.Fatalf("acks %+v %v", res.Acks, err)
 	}
@@ -64,7 +65,7 @@ func TestAckAll(t *testing.T) {
 func TestAckSkipsAHigherLevel(t *testing.T) {
 	tl := newTestLedger(t)
 	tl.merge("mbp", loginRow("mbp", t0, fiveHour(93, nil)))
-	res, err := tl.Ack(wire.AgentAccountAckRequest{Account: acctID, Window: "five_hour", Level: wire.AgentLevelWarn}, human)
+	res, err := tl.Ack(context.Background(), wire.AgentAccountAckRequest{Account: acctID, Window: "five_hour", Level: wire.AgentLevelWarn}, human)
 	if err != nil || len(res.Acks) != 0 {
 		t.Fatalf("acks %+v %v", res.Acks, err)
 	}
@@ -72,11 +73,11 @@ func TestAckSkipsAHigherLevel(t *testing.T) {
 
 func TestAckTwiceAddsNothing(t *testing.T) {
 	tl, _ := twoWindows(t)
-	if _, err := tl.Ack(wire.AgentAccountAckRequest{Account: acctID}, human); err != nil {
+	if _, err := tl.Ack(context.Background(), wire.AgentAccountAckRequest{Account: acctID}, human); err != nil {
 		t.Fatal(err)
 	}
 	tl.now = t0.Add(time.Minute)
-	res, err := tl.Ack(wire.AgentAccountAckRequest{Account: acctID}, human)
+	res, err := tl.Ack(context.Background(), wire.AgentAccountAckRequest{Account: acctID}, human)
 	if err != nil || len(res.Acks) != 0 || len(tl.Page().Acks) != 1 {
 		t.Fatalf("acks %+v %v", res.Acks, err)
 	}
@@ -87,12 +88,12 @@ func TestAckTwiceAddsNothing(t *testing.T) {
 
 func TestAckUndo(t *testing.T) {
 	tl, _ := twoWindows(t)
-	if _, err := tl.Ack(wire.AgentAccountAckRequest{Account: acctID}, human); err != nil {
+	if _, err := tl.Ack(context.Background(), wire.AgentAccountAckRequest{Account: acctID}, human); err != nil {
 		t.Fatal(err)
 	}
 	tl.rows()
 	tl.now = t0.Add(time.Minute)
-	res, err := tl.Ack(wire.AgentAccountAckRequest{Account: acctID, Undo: true}, human)
+	res, err := tl.Ack(context.Background(), wire.AgentAccountAckRequest{Account: acctID, Undo: true}, human)
 	if err != nil || len(res.Acks) != 1 || len(tl.Page().Acks) != 0 {
 		t.Fatalf("acks %+v %v", res.Acks, err)
 	}
@@ -112,7 +113,7 @@ func TestAckUndo(t *testing.T) {
 func TestAckByAnAgent(t *testing.T) {
 	tl, _ := twoWindows(t)
 	agent := Actor{Type: wire.ActorAgent, Name: "claude/5b1e2c4d", Via: "cli", Machine: "mbp"}
-	res, err := tl.Ack(wire.AgentAccountAckRequest{}, agent)
+	res, err := tl.Ack(context.Background(), wire.AgentAccountAckRequest{}, agent)
 	if err != nil || len(res.Acks) != 1 || res.Acks[0].By != "claude/5b1e2c4d" {
 		t.Fatalf("acks %+v %v", res.Acks, err)
 	}
@@ -123,11 +124,11 @@ func TestAckByAnAgent(t *testing.T) {
 
 func TestAckUnknownAccount(t *testing.T) {
 	tl, _ := twoWindows(t)
-	_, err := tl.Ack(wire.AgentAccountAckRequest{Account: "codex-0000"}, human)
+	_, err := tl.Ack(context.Background(), wire.AgentAccountAckRequest{Account: "codex-0000"}, human)
 	if !errors.Is(err, ErrNoAccount) || err.Error() != "No agent account codex-0000." {
 		t.Fatalf("err %v", err)
 	}
-	_, err = tl.Ack(wire.AgentAccountAckRequest{Account: acctID, Window: "monthly"}, human)
+	_, err = tl.Ack(context.Background(), wire.AgentAccountAckRequest{Account: acctID, Window: "monthly"}, human)
 	if !errors.Is(err, ErrNoWindow) || err.Error() != acctID+" has no window monthly." {
 		t.Fatalf("err %v", err)
 	}
@@ -135,7 +136,7 @@ func TestAckUnknownAccount(t *testing.T) {
 
 func TestSetLevelsWritesSettingsChanged(t *testing.T) {
 	tl := newTestLedger(t)
-	got, err := tl.SetLevels(wire.AgentLimitLevels{WarnAt: 60, HighAt: 90, Via: "cli"}, human)
+	got, err := tl.SetLevels(context.Background(), wire.AgentLimitLevels{WarnAt: 60, HighAt: 90, Via: "cli"}, human)
 	if err != nil || got != (wire.AgentLimitLevels{WarnAt: 60, HighAt: 90}) {
 		t.Fatalf("levels %+v %v", got, err)
 	}
@@ -151,13 +152,13 @@ func TestSetLevelsWritesSettingsChanged(t *testing.T) {
 	if err := json.Unmarshal(rows[0].Payload, &p); err != nil || p.Section != "limits" || !slices.Equal(p.Keys, []string{"warnAt"}) || p.From != "mbp" {
 		t.Fatalf("payload %s", rows[0].Payload)
 	}
-	if _, err := tl.SetLevels(wire.AgentLimitLevels{WarnAt: 60, HighAt: 90}, human); err != nil {
+	if _, err := tl.SetLevels(context.Background(), wire.AgentLimitLevels{WarnAt: 60, HighAt: 90}, human); err != nil {
 		t.Fatal(err)
 	}
 	if rows := tl.rows(); len(rows) != 0 {
 		t.Fatalf("the same values: rows %v", kinds(rows))
 	}
-	if _, err := tl.SetLevels(wire.AgentLimitLevels{WarnAt: 90, HighAt: 70}, human); !errors.Is(err, ErrBadLevels) {
+	if _, err := tl.SetLevels(context.Background(), wire.AgentLimitLevels{WarnAt: 90, HighAt: 70}, human); !errors.Is(err, ErrBadLevels) {
 		t.Fatalf("err %v", err)
 	}
 	if tl.Page().Levels != (wire.AgentLimitLevels{WarnAt: 60, HighAt: 90}) {
@@ -167,11 +168,11 @@ func TestSetLevelsWritesSettingsChanged(t *testing.T) {
 
 func TestSetLevelsRaisesAndDropsAcks(t *testing.T) {
 	tl, _ := twoWindows(t)
-	if _, err := tl.Ack(wire.AgentAccountAckRequest{Account: acctID}, human); err != nil {
+	if _, err := tl.Ack(context.Background(), wire.AgentAccountAckRequest{Account: acctID}, human); err != nil {
 		t.Fatal(err)
 	}
 	tl.rows()
-	if _, err := tl.SetLevels(wire.AgentLimitLevels{WarnAt: 60, HighAt: 80}, human); err != nil {
+	if _, err := tl.SetLevels(context.Background(), wire.AgentLimitLevels{WarnAt: 60, HighAt: 80}, human); err != nil {
 		t.Fatal(err)
 	}
 	rows := tl.rows()

@@ -111,7 +111,7 @@ func (d *Defs) getAction(_ context.Context, call action.Call) (action.Answer, er
 }
 
 // saveAction changes only the given fields.
-func (d *Defs) saveAction(_ context.Context, call action.Call) (action.Answer, error) {
+func (d *Defs) saveAction(ctx context.Context, call action.Call) (action.Answer, error) {
 	var in struct {
 		ID        string
 		Label     *string
@@ -160,7 +160,7 @@ func (d *Defs) saveAction(_ context.Context, call action.Call) (action.Answer, e
 	if in.Env != nil {
 		def.Env = wire.WithPlainRows(def.Env, in.Env)
 	}
-	v, err := d.Put(def, call.Who)
+	v, err := d.Put(ctx, def, call.Who)
 	if err != nil {
 		return action.Answer{}, refused(err)
 	}
@@ -171,12 +171,12 @@ func (d *Defs) saveAction(_ context.Context, call action.Call) (action.Answer, e
 	return action.Answer{Summary: "Account " + in.ID + " " + verb + ".", Data: v}, nil
 }
 
-func (d *Defs) removeAction(_ context.Context, call action.Call) (action.Answer, error) {
+func (d *Defs) removeAction(ctx context.Context, call action.Call) (action.Answer, error) {
 	id, err := d.resolve(call)
 	if err != nil {
 		return action.Answer{}, err
 	}
-	if err := d.Remove(id, call.Who); err != nil {
+	if err := d.Remove(ctx, id, call.Who); err != nil {
 		return action.Answer{}, refused(err)
 	}
 	return action.Answer{Summary: "Account " + id + " removed."}, nil
@@ -285,7 +285,7 @@ func OpenLevel(a wire.AgentAccount, acks []wire.AgentAccountAck) wire.AgentLimit
 	return worst
 }
 
-func (r *Routes) ackAction(_ context.Context, call action.Call) (action.Answer, error) {
+func (r *Routes) ackAction(ctx context.Context, call action.Call) (action.Answer, error) {
 	var in wire.AgentAccountAckRequest
 	if err := call.Decode(&in); err != nil {
 		return action.Answer{}, err
@@ -298,7 +298,7 @@ func (r *Routes) ackAction(_ context.Context, call action.Call) (action.Answer, 
 		return action.Answer{}, action.NotAllowed("%s", msg)
 	}
 	who := call.Who
-	if _, err := r.ledger.Ack(req, r.named(Actor{Type: who.Type, Name: who.Name, Via: who.Via, Machine: who.Machine})); err != nil {
+	if _, err := r.ledger.Ack(ctx, req, r.named(Actor{Type: who.Type, Name: who.Name, Via: who.Via, Machine: who.Machine})); err != nil {
 		return action.Answer{}, refused(err)
 	}
 	switch {
@@ -310,7 +310,7 @@ func (r *Routes) ackAction(_ context.Context, call action.Call) (action.Answer, 
 	return action.Answer{Summary: "All accounts acknowledged."}, nil
 }
 
-func (r *Routes) levelsAction(_ context.Context, call action.Call) (action.Answer, error) {
+func (r *Routes) levelsAction(ctx context.Context, call action.Call) (action.Answer, error) {
 	var in struct{ WarnAt, HighAt *int }
 	if err := call.Decode(&in); err != nil {
 		return action.Answer{}, err
@@ -323,7 +323,7 @@ func (r *Routes) levelsAction(_ context.Context, call action.Call) (action.Answe
 	}
 	who := call.Who
 	by := r.named(Actor{Type: who.Type, Name: who.Name, Via: who.Via, Machine: who.Machine})
-	if _, err := r.ledger.SetLevels(wire.AgentLimitLevels{WarnAt: *in.WarnAt, HighAt: *in.HighAt}, by); err != nil {
+	if _, err := r.ledger.SetLevels(ctx, wire.AgentLimitLevels{WarnAt: *in.WarnAt, HighAt: *in.HighAt}, by); err != nil {
 		return action.Answer{}, refused(err)
 	}
 	return action.Answer{Summary: fmt.Sprintf("Warn at %d%%, High at %d%%.", *in.WarnAt, *in.HighAt)}, nil

@@ -14,7 +14,7 @@ import (
 const module = "github.com/oversire/cli/"
 
 // obs writes the line of a vendor call, so provider and each adapter can import it.
-const obs = module + "internal/core/obs"
+const obsPkg = module + "internal/core/obs"
 
 type goImport struct {
 	dir  string // the folder of the file, from the module root
@@ -36,12 +36,12 @@ func TestImports(t *testing.T) {
 	rules := map[string]func(i goImport) bool{ // true: the import breaks the rule
 		"provider imports only the standard library, wire and core/obs": func(i goImport) bool {
 			first, _, _ := strings.Cut(i.path, "/")
-			return i.dir == "provider" && !i.test && strings.Contains(first, ".") && i.path != module+"wire" && i.path != obs
+			return i.dir == "provider" && !i.test && strings.Contains(first, ".") && i.path != module+"wire" && i.path != obsPkg
 		},
 		"an adapter imports only provider, wire and core/obs of this module": func(i goImport) bool {
 			local, ok := strings.CutPrefix(i.path, module)
 			a := adapterOf(i.dir)
-			return a != "" && !i.test && ok && local != "provider" && local != "wire" && i.path != obs &&
+			return a != "" && !i.test && ok && local != "provider" && local != "wire" && i.path != obsPkg &&
 				!(a == "provider/actions" && local == "provider/github")
 		},
 		"no adapter imports os/exec": func(i goImport) bool {

@@ -1,9 +1,11 @@
 package provider_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,6 +17,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
 )
@@ -300,4 +303,26 @@ func TestGateHTTP(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestGateLogsTheWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var out bytes.Buffer
+		ctx := obs.WithTrace(obs.WithLogger(t.Context(), slog.New(slog.NewTextHandler(&out, nil))), obs.NewTrace())
+		base := &answers{statuses: []int{429, 200}, header: http.Header{}}
+		g := gate(provider.GatesOptions{}, func(l *provider.Limits) { l.MaxWait = time.Minute })
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://x.test/a?token=abc", nil)
+		if _, err := g.HTTP(base).Do(req); err != nil {
+			t.Fatal(err)
+		}
+		// A read is at debug. It is at info here, because it waited.
+		for _, want := range []string{"level=INFO", "msg=vendor", "waited_ms=16000", "path=/a ", "status=200", "trace=" + obs.Trace(ctx)} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("no %q in %q", want, out.String())
+			}
+		}
+		if req.Header.Get("Traceparent") != "" {
+			t.Error("the vendor got the trace")
+		}
+	})
 }

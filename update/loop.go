@@ -33,7 +33,7 @@ type Checker interface {
 
 // EventAdder takes the event rows of the loop (capture.Writer).
 type EventAdder interface {
-	Add(session string, d wire.EventDraft)
+	Add(ctx context.Context, session string, d wire.EventDraft)
 }
 
 // Group tells the loop its place in the group (group.Syncer).
@@ -126,7 +126,7 @@ func (l *Loop) Arrived(ctx context.Context, prev string) {
 			exe = real
 		}
 		pl, _ := json.Marshal(map[string]string{"from": prev, "to": l.current, "exe": exe})
-		l.events.Add("", wire.EventDraft{ID: "daemon:updated:" + l.current + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
+		l.events.Add(ctx, "", wire.EventDraft{ID: "daemon:updated:" + l.current + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
 			Kind: wire.KindDaemonUpdated, Via: "daemon", ActorType: wire.ActorSystem,
 			Summary: "oversire " + prev + " → " + l.current, Payload: pl})
 	}
@@ -173,7 +173,7 @@ func (l *Loop) Run(ctx context.Context) {
 			return
 		}
 		if s.Installed != "" {
-			l.done(l.lastResult())
+			l.done(ctx, l.lastResult())
 			return
 		}
 		timer.Reset(l.every())
@@ -202,13 +202,13 @@ func (l *Loop) Check(ctx context.Context) (wire.UpdateStatus, error) {
 	l.status, l.last = &s, r
 	l.mu.Unlock()
 	if fresh {
-		l.failed(s)
+		l.failed(ctx, s)
 	}
 	return s, err
 }
 
 // failed writes the daemon.update_failed row. The caller calls it once for each new error text.
-func (l *Loop) failed(s wire.UpdateStatus) {
+func (l *Loop) failed(ctx context.Context, s wire.UpdateStatus) {
 	if l.events == nil {
 		return
 	}
@@ -222,7 +222,7 @@ func (l *Loop) failed(s wire.UpdateStatus) {
 		pl["fix"] = s.Fix
 	}
 	raw, _ := json.Marshal(pl)
-	l.events.Add("", wire.EventDraft{ID: "daemon:update_failed:" + s.Latest + ":" + strconv.FormatInt(s.CheckedAt.UnixMilli(), 10), At: s.CheckedAt,
+	l.events.Add(ctx, "", wire.EventDraft{ID: "daemon:update_failed:" + s.Latest + ":" + strconv.FormatInt(s.CheckedAt.UnixMilli(), 10), At: s.CheckedAt,
 		Kind: wire.KindDaemonUpdateFailed, Via: "daemon", ActorType: wire.ActorSystem,
 		Summary: cut(summary, 200), Payload: raw})
 }
@@ -242,11 +242,11 @@ func (l *Loop) lastResult() Result {
 }
 
 // done hands an install to the daemon. After a move, it writes the daemon.moved row first.
-func (l *Loop) done(r Result) {
+func (l *Loop) done(ctx context.Context, r Result) {
 	if r.Exe != "" && l.events != nil {
 		now := l.clock()
 		pl, _ := json.Marshal(map[string]string{"from": r.From, "to": r.Exe, "version": r.Installed, "reason": "no-write-access"})
-		l.events.Add("", wire.EventDraft{ID: "daemon:moved:" + r.Installed + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
+		l.events.Add(ctx, "", wire.EventDraft{ID: "daemon:moved:" + r.Installed + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
 			Kind: wire.KindDaemonMoved, Via: "daemon", ActorType: wire.ActorSystem,
 			Summary: "Moved oversire from " + filepath.Dir(r.From) + " to " + filepath.Dir(r.Exe) + ": no write access", Payload: pl})
 	}
@@ -294,7 +294,7 @@ func (l *Loop) Routes(home func(http.HandlerFunc) http.HandlerFunc) []server.Rou
 			if f, ok := w.(http.Flusher); ok {
 				f.Flush()
 			}
-			l.done(l.lastResult())
+			l.done(r.Context(), l.lastResult())
 		}
 	}}}
 }

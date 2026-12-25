@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/oversire/cli/internal/core/obs"
 )
 
 // TestExecChild is the child of TestExec. EXEC_CHILD is the mode.
@@ -94,5 +96,25 @@ func TestExec(t *testing.T) {
 	}
 	if _, err := (Local{}).Exec(context.Background(), Cmd{Exe: filepath.Join(dir, "no")}); err == nil {
 		t.Fatal("a child that does not start is an error")
+	}
+}
+
+func TestChildGetsTheTrace(t *testing.T) {
+	const id = "4bf92f3577b34da6a3ce929d0e0e4736"
+	t.Setenv(obs.EnvTrace, "")
+	os.Unsetenv(obs.EnvTrace) // t.Setenv puts the value back
+	args := []string{"-c", `printf %s "${OVERSIRE_TRACE-none}"`}
+	for _, c := range []struct {
+		ctx  context.Context
+		want string
+	}{{context.Background(), "none"}, {obs.WithTrace(context.Background(), id), id}} {
+		ran, _, err := Local{}.Run(c.ctx, "/bin/sh", args, nil)
+		if err != nil || string(ran) != c.want {
+			t.Errorf("Run: %q, %v, want %q", ran, err, c.want)
+		}
+		exit, err := Local{}.Exec(c.ctx, Cmd{Exe: "/bin/sh", Args: args, MaxStdout: 100})
+		if err != nil || string(exit.Stdout) != c.want {
+			t.Errorf("Exec: %q, %v, want %q", exit.Stdout, err, c.want)
+		}
 	}
 }

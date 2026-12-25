@@ -229,13 +229,13 @@ func (e *Engine) MarkViewed(ctx context.Context, key string, m wire.ViewedMark) 
 		delete(r.Prints, f)
 	}
 	e.changed(r, wire.EventReviewChanged)
-	e.viewedEvent(key, kind, wire.ActorHuman, f, summary)
+	e.viewedEvent(ctx, key, kind, wire.ActorHuman, f, summary)
 	return nil
 }
 
 // unview clears the marks of the files that changed after the mark, and keeps a hash for an old mark with none.
 // prints holds the hash of each viewed file now. Call it with e.mu held.
-func (e *Engine) unview(r *record, prints map[string]string) {
+func (e *Engine) unview(ctx context.Context, r *record, prints map[string]string) {
 	dirty := false
 	for f, p := range prints {
 		switch old, ok := r.Prints[f]; {
@@ -245,7 +245,7 @@ func (e *Engine) unview(r *record, prints map[string]string) {
 			delete(r.Viewed, f)
 			delete(r.Prints, f)
 			r.Stale = setKey(r.Stale, f, true)
-			e.viewedEvent(r.Key, wire.KindReviewUnviewed, wire.ActorSystem, f, f+" changed after it was viewed.")
+			e.viewedEvent(ctx, r.Key, wire.KindReviewUnviewed, wire.ActorSystem, f, f+" changed after it was viewed.")
 		default:
 			continue
 		}
@@ -256,9 +256,9 @@ func (e *Engine) unview(r *record, prints map[string]string) {
 	}
 }
 
-func (e *Engine) viewedEvent(key, kind string, actor wire.ActorType, f, summary string) {
+func (e *Engine) viewedEvent(ctx context.Context, key, kind string, actor wire.ActorType, f, summary string) {
 	repo, path, _ := strings.Cut(f, "/")
-	e.event(key, fmt.Sprintf("review:code:%s:%s:%s:%d", key, kind, f, e.d.Clock().UnixMilli()), kind, actor, summary,
+	e.event(ctx, key, fmt.Sprintf("review:code:%s:%s:%s:%d", key, kind, f, e.d.Clock().UnixMilli()), kind, actor, summary,
 		map[string]any{"kind": wire.ReviewCode, "repo": repo, "path": path})
 }
 
@@ -344,7 +344,7 @@ func (e *Engine) Ready(ctx context.Context, key string, rd wire.ReviewReady) (wi
 		}
 		payload["prs"] = nums
 	}
-	e.event(key, fmt.Sprintf("review:%s:%s:ready:%d", kind, key, now.UnixMilli()), wire.KindReviewReady, wire.ActorAgent, summary, payload)
+	e.event(ctx, key, fmt.Sprintf("review:%s:%s:ready:%d", kind, key, now.UnixMilli()), wire.KindReviewReady, wire.ActorAgent, summary, payload)
 	if kind == wire.ReviewPlan {
 		return e.planSummary(key), nil
 	}

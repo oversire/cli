@@ -81,7 +81,7 @@ type AccountSummary struct {
 
 // Rows writes the event rows (capture.Writer).
 type Rows interface {
-	AddFor(wire.DaemonSession, wire.EventDraft)
+	AddFor(context.Context, wire.DaemonSession, wire.EventDraft)
 }
 
 type Options struct {
@@ -297,8 +297,8 @@ func changedKeys(a, b map[string]any) []string {
 
 // Patch replaces the value of a section, when baseHash is the hash of the value now. A key that the value does not
 // have gets its default.
-func (b *Book) Patch(_ context.Context, who server.Who, s Section, value json.RawMessage, baseHash string) ([]string, error) {
-	return b.change(who, s, func(old map[string]any) (map[string]any, string, error) {
+func (b *Book) Patch(ctx context.Context, who server.Who, s Section, value json.RawMessage, baseHash string) ([]string, error) {
+	return b.change(ctx, who, s, func(old map[string]any) (map[string]any, string, error) {
 		if baseHash == "" || baseHash != hash(old) {
 			return nil, "", ErrConflict
 		}
@@ -320,20 +320,20 @@ func (b *Book) Patch(_ context.Context, who server.Who, s Section, value json.Ra
 }
 
 // Edit reads, changes and writes a section under one lock.
-func (b *Book) Edit(_ context.Context, who server.Who, s Section, change func(map[string]any) error) ([]string, error) {
-	return b.change(who, s, func(old map[string]any) (map[string]any, string, error) {
+func (b *Book) Edit(ctx context.Context, who server.Who, s Section, change func(map[string]any) error) ([]string, error) {
+	return b.change(ctx, who, s, func(old map[string]any) (map[string]any, string, error) {
 		next, _ := decodeObject(canon(old))
 		return next, "", change(next)
 	})
 }
 
 // change writes the value that next gives, and the row and the watchers when a key changed.
-func (b *Book) change(who server.Who, s Section, next func(map[string]any) (map[string]any, string, error)) ([]string, error) {
+func (b *Book) change(ctx context.Context, who server.Who, s Section, next func(map[string]any) (map[string]any, string, error)) ([]string, error) {
 	keys, watch, err := b.commit(who, s, next)
 	if err != nil || len(keys) == 0 {
 		return keys, err
 	}
-	b.row(who, s, keys)
+	b.row(ctx, who, s, keys)
 	for _, fn := range watch {
 		fn([]Section{s})
 	}
@@ -400,10 +400,10 @@ func (b *Book) save(entries map[Section]entry) error {
 	return nil
 }
 
-func (b *Book) row(who server.Who, s Section, keys []string) {
+func (b *Book) row(ctx context.Context, who server.Who, s Section, keys []string) {
 	now := time.Now().UTC()
 	payload, _ := json.Marshal(map[string]any{"section": s, "keys": keys, "from": who.Machine})
-	b.o.Rows.AddFor(wire.DaemonSession{}, wire.EventDraft{
+	b.o.Rows.AddFor(ctx, wire.DaemonSession{}, wire.EventDraft{
 		ID:        fmt.Sprintf("settings:%s:-:%s:%d", b.o.Machine, s, now.UnixNano()),
 		At:        now,
 		Kind:      wire.KindSettingsChanged,

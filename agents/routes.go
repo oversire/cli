@@ -85,7 +85,7 @@ func (c *Catalog) put(self func() string) http.HandlerFunc {
 			server.WriteError(w, http.StatusBadRequest, "The name in the body must be the name in the path.")
 			return
 		}
-		v, err := c.Put(d, server.WhoCalls(r, self()))
+		v, err := c.Put(r.Context(), d, server.WhoCalls(r, self()))
 		if err != nil {
 			fail(w, err)
 			return
@@ -141,7 +141,7 @@ func (c *Catalog) testHere(ctx context.Context, name string, in wire.AgentTestRe
 
 func (c *Catalog) remove(self func() string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if err := c.Remove(r.PathValue("name"), server.WhoCalls(r, self())); err != nil {
+		if err := c.Remove(r.Context(), r.PathValue("name"), server.WhoCalls(r, self())); err != nil {
 			fail(w, err)
 			return
 		}

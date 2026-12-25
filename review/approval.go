@@ -88,7 +88,7 @@ func (e *Engine) Unapprove(ctx context.Context, key string) error {
 	r.Approval = nil
 	e.changed(r, wire.EventReviewChanged)
 	e.mu.Unlock()
-	e.event(key, fmt.Sprintf("review:code:%s:%d:unapprove", key, n), wire.KindReviewUnapproved, wire.ActorHuman,
+	e.event(ctx, key, fmt.Sprintf("review:code:%s:%d:unapprove", key, n), wire.KindReviewUnapproved, wire.ActorHuman,
 		fmt.Sprintf("You withdrew the approval of round %d", n), map[string]any{"kind": wire.ReviewCode, "round": n})
 	return nil
 }

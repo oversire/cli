@@ -45,7 +45,7 @@ func (s *Sessions) Routes(srv *server.Server, https *HTTPS) []server.Route {
 				server.WriteError(w, http.StatusUnauthorized, "unauthorized")
 				return
 			}
-			if err := s.roster.LeaveDevice(c.DeviceID, server.WhoCalls(r, s.roster.Self().Machine)); err != nil {
+			if err := s.roster.LeaveDevice(r.Context(), c.DeviceID, server.WhoCalls(r, s.roster.Self().Machine)); err != nil {
 				server.WriteError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
@@ -67,7 +67,7 @@ func (s *Sessions) Routes(srv *server.Server, https *HTTPS) []server.Route {
 			if !server.Decode(w, r, bodyLimit, "web pair: ", &in) {
 				return
 			}
-			token, d, err := s.Pair(in.Code, in.Access, r.UserAgent())
+			token, d, err := s.Pair(r.Context(), in.Code, in.Access, r.UserAgent())
 			if err != nil {
 				s.fail(w, err)
 				return
@@ -97,7 +97,7 @@ func (s *Sessions) Routes(srv *server.Server, https *HTTPS) []server.Route {
 			if !server.Decode(w, r, bodyLimit, "web access: ", &in) {
 				return
 			}
-			if err := s.SetAccess(r.PathValue("id"), in.Access, server.WhoCalls(r, s.roster.Self().Machine)); err != nil {
+			if err := s.SetAccess(r.Context(), r.PathValue("id"), in.Access, server.WhoCalls(r, s.roster.Self().Machine)); err != nil {
 				s.fail(w, err)
 				return
 			}

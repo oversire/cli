@@ -36,7 +36,7 @@ type Runner interface {
 
 // Rows is *capture.Writer.
 type Rows interface {
-	AddFor(s wire.DaemonSession, d wire.EventDraft)
+	AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventDraft)
 }
 
 // CallsOptions are the parts that Calls uses. All are necessary.
@@ -357,7 +357,7 @@ func (c *Calls) run(ctx context.Context, call action.Call) (action.Answer, error
 		out := wire.VendorRunOutput{Vendor: cli.Binary, Account: name, Exit: exit.Code,
 			Stdout: clean(exit.Stdout, exit.Truncated, token), Stderr: clean(exit.Stderr, exit.Truncated, token),
 			Truncated: exit.Truncated, TimedOut: exit.TimedOut, Ms: exit.Took.Milliseconds()}
-		c.recordRun(call.Who, out, summaryWords(a.Args), t.project)
+		c.recordRun(runCtx, call.Who, out, summaryWords(a.Args), t.project)
 		e := end{answer: action.Answer{Summary: fmt.Sprintf("%s exit %d.", cli.Binary, out.Exit), Data: out}}
 		if out.TimedOut {
 			e.err = fmt.Errorf("%s did not end in %d s. OverSire stopped it. A change can be made already.", cli.Binary, int(runWait.Seconds()))
@@ -377,13 +377,13 @@ func (c *Calls) draft(who server.Who) wire.EventDraft {
 	return wire.EventDraft{At: c.o.Now(), Machine: c.o.Machine, ActorType: who.Type, Actor: who.Name, Via: who.Via}
 }
 
-func (c *Calls) add(d wire.EventDraft, payload map[string]any) {
+func (c *Calls) add(ctx context.Context, d wire.EventDraft, payload map[string]any) {
 	d.Payload, _ = json.Marshal(payload) // strings, numbers and booleans always marshal
-	c.o.Rows.AddFor(wire.DaemonSession{}, d)
+	c.o.Rows.AddFor(ctx, wire.DaemonSession{}, d)
 }
 
 // recordRun writes one vendor.call row. It has the command words, never the args.
-func (c *Calls) recordRun(who server.Who, out wire.VendorRunOutput, words []string, project string) {
+func (c *Calls) recordRun(ctx context.Context, who server.Who, out wire.VendorRunOutput, words []string, project string) {
 	d := c.draft(who)
 	d.ID, d.Kind, d.Project = "vendor:"+c.o.Machine+":"+wire.RandomHex(8), wire.KindVendorCall, strings.ToLower(project)
 	d.Summary = fmt.Sprintf("%s, exit %d", strings.Join(append([]string{out.Vendor}, words...), " "), out.Exit)
@@ -395,11 +395,11 @@ func (c *Calls) recordRun(who server.Who, out wire.VendorRunOutput, words []stri
 	if out.TimedOut {
 		payload["timedOut"] = true
 	}
-	c.add(d, payload)
+	c.add(ctx, d, payload)
 }
 
 // recordChange writes one vendor.installed or vendor.removed row. sha is the digest of an installed archive.
-func (c *Calls) recordChange(who server.Who, ch wire.VendorChange, sha string) {
+func (c *Calls) recordChange(ctx context.Context, who server.Who, ch wire.VendorChange, sha string) {
 	d := c.draft(who)
 	d.ID = "vendor-" + ch.Action + ":" + c.o.Machine + ":" + wire.RandomHex(8)
 	d.Kind, d.Summary = wire.KindVendorInstalled, "Installed "+ch.Binary+" "+ch.Version
@@ -414,7 +414,7 @@ func (c *Calls) recordChange(who server.Who, ch wire.VendorChange, sha string) {
 		}
 		payload["release"], payload["sha256"] = ch.Release, sha
 	}
-	c.add(d, payload)
+	c.add(ctx, d, payload)
 }
 
 // change runs vendor.install and vendor.remove.
@@ -443,7 +443,7 @@ func (c *Calls) change(ctx context.Context, call action.Call, remove bool) (acti
 	kind, work := "installing", func(ctx context.Context) (wire.VendorChange, error) { return c.install(ctx, call.Who, d) }
 	var wait <-chan time.Time // nil: a remove has no own limit
 	if remove {
-		kind, work = "removing", func(context.Context) (wire.VendorChange, error) { return c.remove(call.Who, d) }
+		kind, work = "removing", func(ctx context.Context) (wire.VendorChange, error) { return c.remove(ctx, call.Who, d) }
 	} else {
 		wait = time.After(installWait)
 	}
@@ -510,12 +510,12 @@ func (c *Calls) install(ctx context.Context, who server.Who, d provider.Descript
 	if ch.Path, err = in.install(ctx, d.ID, cli, o); err != nil {
 		return wire.VendorChange{}, err
 	}
-	c.recordChange(who, ch, o.sha256)
+	c.recordChange(ctx, who, ch, o.sha256)
 	return ch, nil
 }
 
 // remove is the work of one remove job.
-func (c *Calls) remove(who server.Who, d provider.Descriptor) (wire.VendorChange, error) {
+func (c *Calls) remove(ctx context.Context, who server.Who, d provider.Descriptor) (wire.VendorChange, error) {
 	ch := wire.VendorChange{Vendor: d.ID, Binary: d.CLI.Binary, Action: "unchanged"}
 	if c.o.Install.own(d.ID, d.CLI.Binary) == "" {
 		return ch, nil
@@ -525,6 +525,6 @@ func (c *Calls) remove(who server.Who, d provider.Descriptor) (wire.VendorChange
 		return wire.VendorChange{}, err
 	}
 	ch.Action, ch.Version = "removed", gone.String()
-	c.recordChange(who, ch, "")
+	c.recordChange(ctx, who, ch, "")
 	return ch, nil
 }

@@ -29,7 +29,7 @@ import (
 
 // Events is the event writer of the daemon.
 type Events interface {
-	Add(session string, d wire.EventDraft)
+	Add(ctx context.Context, session string, d wire.EventDraft)
 }
 
 // AccountLookup gives the Claude account of a harness session: its name, its source
@@ -942,7 +942,7 @@ func (s *Service) event(ctx context.Context, rec Record, in wire.ArtifactPut, ki
 	if len(native) > 0 {
 		id = native[0]
 	}
-	s.events.Add(in.Session, wire.EventDraft{
+	s.events.Add(ctx, in.Session, wire.EventDraft{
 		ID:        fmt.Sprintf("artifact:%s:%s:%s", rec.ID, strings.TrimPrefix(kind, "artifact."), id),
 		At:        now,
 		Kind:      kind,

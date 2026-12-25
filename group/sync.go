@@ -547,7 +547,7 @@ func (s *Syncer) homeMoved(r *http.Request, from, to string, records int) {
 		summary += fmt.Sprintf(": %d records moved", records)
 	}
 	payload, _ := json.Marshal(homeMovedPayload{From: from, To: to, Records: records})
-	s.Rows.AddFor(wire.DaemonSession{}, wire.EventDraft{ID: fmt.Sprintf("group:%s:home:%d", g.ID, at.UnixMilli()), At: at,
+	s.Rows.AddFor(r.Context(), wire.DaemonSession{}, wire.EventDraft{ID: fmt.Sprintf("group:%s:home:%d", g.ID, at.UnixMilli()), At: at,
 		Kind: wire.KindGroupHomeChanged, ActorType: who.Type, Actor: who.Name, Via: who.Via, Summary: summary, Payload: payload})
 }
 
@@ -695,7 +695,7 @@ func (s *Syncer) homeRecovered(r *http.Request, from, to string, silent time.Dur
 	who := server.WhoCalls(r, s.store.Self().Machine)
 	at := s.store.clock()
 	payload, _ := json.Marshal(homeRecoveredPayload{From: from, To: to, SilentSeconds: int(silent.Seconds()), Forced: forced, Records: records})
-	s.Rows.AddFor(wire.DaemonSession{}, wire.EventDraft{ID: fmt.Sprintf("group:%s:recovered:%d", g.ID, at.UnixMilli()), At: at,
+	s.Rows.AddFor(r.Context(), wire.DaemonSession{}, wire.EventDraft{ID: fmt.Sprintf("group:%s:recovered:%d", g.ID, at.UnixMilli()), At: at,
 		Kind: wire.KindGroupHomeRecovered, ActorType: who.Type, Actor: who.Name, Via: who.Via,
 		Summary: fmt.Sprintf("%s is the home; %s was offline for %s", to, from, OfflineFor(silent)), Payload: payload})
 }
@@ -735,18 +735,18 @@ func (s *Syncer) Discover(ctx context.Context, peers []server.Peer) []wire.Daemo
 }
 
 // revoked writes the device.revoked row of d. by is remove or leave.
-func (s *Syncer) revoked(d wire.GroupDevice, by string, who server.Who) {
+func (s *Syncer) revoked(ctx context.Context, d wire.GroupDevice, by string, who server.Who) {
 	if s.Rows != nil {
-		s.Rows.AddFor(wire.DaemonSession{}, deviceRow(d, wire.KindDeviceRevoked, "revoked", "Revoked "+d.Name,
+		s.Rows.AddFor(ctx, wire.DaemonSession{}, deviceRow(d, wire.KindDeviceRevoked, "revoked", "Revoked "+d.Name,
 			map[string]string{"by": by}, who, s.store.clock()))
 	}
 }
 
 // LeaveDevice removes the device id on its own request: a leave of an app or a CLI, or the sign out of a browser.
-func (s *Syncer) LeaveDevice(id string, who server.Who) error {
+func (s *Syncer) LeaveDevice(ctx context.Context, id string, who server.Who) error {
 	d, err := s.store.Leave(id)
 	if err == nil {
-		s.revoked(d, "leave", who)
+		s.revoked(ctx, d, "leave", who)
 	}
 	return err
 }
@@ -784,7 +784,7 @@ func (s *Syncer) Routes() []server.Route {
 				writeErr(w, ErrNotFound)
 				return
 			}
-			reply(w, ok, s.LeaveDevice(c.DeviceID, server.WhoCalls(r, s.store.Self().Machine)))
+			reply(w, ok, s.LeaveDevice(r.Context(), c.DeviceID, server.WhoCalls(r, s.store.Self().Machine)))
 		}},
 		{Pattern: "POST /v1/group/poke", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 			c, isDaemon := daemonCaller(r)
@@ -849,7 +849,7 @@ func (s *Syncer) Routes() []server.Route {
 			}
 			err := s.store.Remove(id)
 			if err == nil && known {
-				s.revoked(d, "remove", server.WhoCalls(r, s.store.Self().Machine))
+				s.revoked(r.Context(), d, "remove", server.WhoCalls(r, s.store.Self().Machine))
 			}
 			reply(w, ok, err)
 		}},

@@ -460,7 +460,7 @@ func (d *Desk) add(ctx context.Context, c action.Call) (action.Answer, error) {
 		payload["fields"] = fields
 	}
 	at := d.o.Now()
-	d.record(c.Who, at, "", wire.KindAccountChanged, "Vendor account "+name+" "+verb, payload)
+	d.record(ctx, c.Who, at, "", wire.KindAccountChanged, "Vendor account "+name+" "+verb, payload)
 	if was != nil && was.Account != id {
 		// The two rows of this call have one time.
 		if err := d.drop(ctx, c.Who, at, ":old", *was); err != nil {
@@ -506,7 +506,7 @@ func (d *Desk) drop(ctx context.Context, who server.Who, at time.Time, suffix st
 	delete(d.checks, r.Account)
 	delete(d.made, r.Account)
 	d.mu.Unlock()
-	d.record(who, at, suffix, wire.KindAccountRemoved, "Vendor account "+r.Name()+" removed",
+	d.record(ctx, who, at, suffix, wire.KindAccountRemoved, "Vendor account "+r.Name()+" removed",
 		map[string]any{"scope": "vendor", "account": r.Name(), "provider": r.Account.Provider})
 	if err := d.o.Dropped(ctx, who, r.Account); err != nil {
 		d.o.Log.Warn("vendors: remove the picks", "account", r.Name(), "err", err)
@@ -515,8 +515,8 @@ func (d *Desk) drop(ctx context.Context, who server.Who, at time.Time, suffix st
 }
 
 // record writes one row of a change.
-func (d *Desk) record(who server.Who, at time.Time, suffix, kind, summary string, payload map[string]any) {
+func (d *Desk) record(ctx context.Context, who server.Who, at time.Time, suffix, kind, summary string, payload map[string]any) {
 	b, _ := json.Marshal(payload) // strings and booleans always marshal
-	d.o.Rows.AddFor(wire.DaemonSession{}, wire.EventDraft{ID: fmt.Sprintf("account:%s:%d%s", d.o.Machine, at.UnixMilli(), suffix),
+	d.o.Rows.AddFor(ctx, wire.DaemonSession{}, wire.EventDraft{ID: fmt.Sprintf("account:%s:%d%s", d.o.Machine, at.UnixMilli(), suffix),
 		Kind: kind, At: at, Machine: d.o.Machine, ActorType: who.Type, Actor: who.Name, Via: who.Via, Summary: summary, Payload: b})
 }

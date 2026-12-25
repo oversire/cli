@@ -2,6 +2,7 @@ package hooks
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"regexp"
 	"strconv"
@@ -16,7 +17,7 @@ import (
 
 // EventAdder takes the event rows of the hook calls (capture.Writer).
 type EventAdder interface {
-	Add(session string, d wire.EventDraft)
+	Add(ctx context.Context, session string, d wire.EventDraft)
 }
 
 // SpanAdder takes the "you" spans of the hook calls (usage.Capture). AddSpans must not block.
@@ -80,7 +81,7 @@ func newRecorder(add EventAdder) *recorder {
 
 // record makes the rows of one hook call. reason is the session reason after the call (the book patch).
 // The feedback calls of the plugin are polls, not session events.
-func (r *recorder) record(ev Event, p payload, session string, reason wire.SessionReason) {
+func (r *recorder) record(ctx context.Context, ev Event, p payload, session string, reason wire.SessionReason) {
 	if ev.Name == FeedbackPending || ev.Name == FeedbackSettled {
 		return
 	}
@@ -91,7 +92,7 @@ func (r *recorder) record(ev Event, p payload, session string, reason wire.Sessi
 		r.spans.AddSpans(spans)
 	}
 	for _, d := range rows {
-		r.add.Add(session, d)
+		r.add.Add(ctx, session, d)
 	}
 }
 

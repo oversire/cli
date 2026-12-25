@@ -1,6 +1,7 @@
 package automation_test
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"reflect"
@@ -280,7 +281,7 @@ func (*paceAccounts) ReachAt(string, string, float64) *time.Time { return nil }
 
 type paceRows struct{}
 
-func (paceRows) AddFor(wire.DaemonSession, wire.EventDraft) {}
+func (paceRows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
 
 func TestLimits(t *testing.T) {
 	at := func(minutes int) *time.Time { v := decideAt.Add(time.Duration(minutes) * time.Minute); return &v }

@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -30,7 +31,7 @@ type fakeEvents struct {
 	rows []wire.EventDraft
 }
 
-func (f *fakeEvents) AddFor(_ wire.DaemonSession, d wire.EventDraft) {
+func (f *fakeEvents) AddFor(_ context.Context, _ wire.DaemonSession, d wire.EventDraft) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.rows = append(f.rows, d)
@@ -153,7 +154,7 @@ func TestCatalogPutValidates(t *testing.T) {
 		{"reserved env key", wire.AgentDef{Name: "x", CLI: "claude", Env: []wire.AgentEnvVar{{Key: "OVERSIRE_X", Value: str("1")}}}, "reserved"},
 		{"env with no value", wire.AgentDef{Name: "x", CLI: "claude", Env: []wire.AgentEnvVar{{Key: "A"}}}, "Type a value"},
 	} {
-		_, err := f.catalog.Put(c.def, person)
+		_, err := f.catalog.Put(context.Background(), c.def, person)
 		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v", c.name, err)
 		}
@@ -168,7 +169,7 @@ func TestCatalogPutValidates(t *testing.T) {
 
 func TestCatalogPutWritesStoreOp(t *testing.T) {
 	f := newFixture(t)
-	v, err := f.catalog.Put(wire.AgentDef{Name: "glm", CLI: "claude", Account: "claude:zai", Model: "glm-4.6", Mode: wire.ModeSkip}, person)
+	v, err := f.catalog.Put(context.Background(), wire.AgentDef{Name: "glm", CLI: "claude", Account: "claude:zai", Model: "glm-4.6", Mode: wire.ModeSkip}, person)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +202,7 @@ func TestCatalogPutWritesStoreOp(t *testing.T) {
 
 	// A save names the fields that changed. A save that changes nothing writes nothing.
 	f.now = t0.Add(time.Minute)
-	if _, err := f.catalog.Put(wire.AgentDef{Name: "glm", CLI: "claude", Account: "claude:zai", Model: "glm-4.7", Mode: wire.ModeSkip}, person); err != nil {
+	if _, err := f.catalog.Put(context.Background(), wire.AgentDef{Name: "glm", CLI: "claude", Account: "claude:zai", Model: "glm-4.7", Mode: wire.ModeSkip}, person); err != nil {
 		t.Fatal(err)
 	}
 	rows = f.events.take(t)
@@ -209,7 +210,7 @@ func TestCatalogPutWritesStoreOp(t *testing.T) {
 	if len(rows) != 1 || pl["action"] != "saved" || !slices.Equal(anyStrings(pl["fields"]), []string{"model"}) {
 		t.Fatalf("rows = %+v %s", rows, rows[0].Payload)
 	}
-	if _, err := f.catalog.Put(wire.AgentDef{Name: "glm", CLI: "claude", Account: "claude:zai", Model: "glm-4.7", Mode: wire.ModeSkip}, person); err != nil {
+	if _, err := f.catalog.Put(context.Background(), wire.AgentDef{Name: "glm", CLI: "claude", Account: "claude:zai", Model: "glm-4.7", Mode: wire.ModeSkip}, person); err != nil {
 		t.Fatal(err)
 	}
 	if rows := f.events.take(t); len(rows) != 0 {
@@ -232,31 +233,31 @@ func anyStrings(v any) []string {
 
 func TestCatalogPutStale(t *testing.T) {
 	f := newFixture(t)
-	if _, err := f.catalog.Put(wire.AgentDef{Name: "a", CLI: "claude"}, person); err != nil {
+	if _, err := f.catalog.Put(context.Background(), wire.AgentDef{Name: "a", CLI: "claude"}, person); err != nil {
 		t.Fatal(err)
 	}
 	f.now = t0.Add(time.Hour)
-	if _, err := f.catalog.Put(wire.AgentDef{Name: "a", CLI: "claude", Model: "x"}, person); err != nil {
+	if _, err := f.catalog.Put(context.Background(), wire.AgentDef{Name: "a", CLI: "claude", Model: "x"}, person); err != nil {
 		t.Fatal(err)
 	}
-	_, err := f.catalog.Put(wire.AgentDef{Name: "a", CLI: "claude", Model: "y", UpdatedAt: t0}, person)
+	_, err := f.catalog.Put(context.Background(), wire.AgentDef{Name: "a", CLI: "claude", Model: "y", UpdatedAt: t0}, person)
 	if !errors.Is(err, ErrStale) {
 		t.Fatalf("err = %v", err)
 	}
-	if _, err := f.catalog.Put(wire.AgentDef{Name: "a", CLI: "claude", Model: "y", UpdatedAt: t0.Add(time.Hour)}, person); err != nil {
+	if _, err := f.catalog.Put(context.Background(), wire.AgentDef{Name: "a", CLI: "claude", Model: "y", UpdatedAt: t0.Add(time.Hour)}, person); err != nil {
 		t.Fatalf("a current stamp: %v", err)
 	}
 }
 
 func TestCatalogRemove(t *testing.T) {
 	f := newFixture(t)
-	if err := f.catalog.Remove("a", person); !errors.Is(err, ErrNotFound) {
+	if err := f.catalog.Remove(context.Background(), "a", person); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing: %v", err)
 	}
-	f.catalog.Put(wire.AgentDef{Name: "a", CLI: "claude"}, person)
+	f.catalog.Put(context.Background(), wire.AgentDef{Name: "a", CLI: "claude"}, person)
 	f.events.take(t)
 	f.now = t0.Add(time.Minute)
-	if err := f.catalog.Remove("a", person); err != nil {
+	if err := f.catalog.Remove(context.Background(), "a", person); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok, _ := f.oplog.Record("agents", "a"); ok {
@@ -270,7 +271,7 @@ func TestCatalogRemove(t *testing.T) {
 		t.Fatalf("rows = %+v", rows)
 	}
 	// The same name can come back after the tombstone.
-	if _, err := f.catalog.Put(wire.AgentDef{Name: "a", CLI: "claude"}, person); err != nil {
+	if _, err := f.catalog.Put(context.Background(), wire.AgentDef{Name: "a", CLI: "claude"}, person); err != nil {
 		t.Fatalf("put after remove: %v", err)
 	}
 	if _, ok, _ := f.oplog.Record("agents", "a"); !ok {
@@ -285,8 +286,8 @@ func (f fakeSessions) All() []wire.DaemonSession { return f }
 func TestCatalogListAndGet(t *testing.T) {
 	f := newFixture(t)
 	f.catalog.WithSessions(fakeSessions{{ID: "s1", Key: "OVERSIRE-1", Profile: "b"}, {ID: "s2", Profile: "b"}, {ID: "s3", Profile: "other"}})
-	f.catalog.Put(wire.AgentDef{Name: "b", CLI: "claude"}, person)
-	f.catalog.Put(wire.AgentDef{Name: "a", CLI: "codex", Mode: wire.ModeSkip}, person)
+	f.catalog.Put(context.Background(), wire.AgentDef{Name: "b", CLI: "claude"}, person)
+	f.catalog.Put(context.Background(), wire.AgentDef{Name: "a", CLI: "codex", Mode: wire.ModeSkip}, person)
 	// The env record of all agents is not an agent.
 	f.oplog.Apply([]wire.StoreOp{{Schema: wire.StoreSchema, Collection: "agents", ID: "*", Op: wire.StorePut, HLC: "000000000000001-000000-x", Device: "x",
 		Record: json.RawMessage(`{"name":"*","env":[],"updatedAt":"2026-12-14T12:00:00Z"}`)}})

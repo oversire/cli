@@ -43,7 +43,7 @@ type Sessions interface {
 
 // EventAdder writes event rows (capture.Writer).
 type EventAdder interface {
-	Add(session string, d wire.EventDraft)
+	Add(ctx context.Context, session string, d wire.EventDraft)
 }
 
 type plan struct {
@@ -187,7 +187,7 @@ func (d *Driver) Opened(s wire.DaemonSession, q wire.DaemonQuestion) {
 	d.plans[q.ID] = p
 	d.mu.Unlock()
 	if skip != "" {
-		d.skipped(s.ID, q.ID, *p)
+		d.skipped(context.Background(), s.ID, q.ID, *p)
 	}
 	d.questions.Touch(s.ID)
 }
@@ -270,7 +270,7 @@ func (d *Driver) answer(ctx context.Context, id string) {
 		d.inRow[cp.session] = n
 		d.mu.Unlock()
 		d.sessions.UpdateAuto(cp.session, func(a *wire.SessionAuto) { a.Answered++; a.InRow = n })
-		d.answered(cp, id, n)
+		d.answered(ctx, cp, id, n)
 		d.drop(id)
 	case err == nil && (res.Result == wire.AnswerAlreadyAnswered || res.Result == wire.AnswerGone):
 		d.forgetSent(cp.session)
@@ -283,7 +283,7 @@ func (d *Driver) answer(ctx context.Context, id string) {
 			cp = *cur
 		}
 		d.mu.Unlock()
-		d.skipped(cp.session, id, cp)
+		d.skipped(ctx, cp.session, id, cp)
 		d.questions.Touch(cp.session)
 	}
 }
@@ -301,7 +301,7 @@ func (d *Driver) forgetSent(session string) {
 }
 
 // Hold stops Keep going for one question. The question waits for the user.
-func (d *Driver) Hold(id string) (wire.KeepGoingPlan, error) {
+func (d *Driver) Hold(ctx context.Context, id string) (wire.KeepGoingPlan, error) {
 	d.mu.Lock()
 	p := d.plans[id]
 	if p == nil {
@@ -321,14 +321,14 @@ func (d *Driver) Hold(id string) (wire.KeepGoingPlan, error) {
 	out := p.snapshot()
 	d.mu.Unlock()
 	if d.on(cp.session) {
-		d.skipped(cp.session, id, cp)
+		d.skipped(ctx, cp.session, id, cp)
 	}
 	d.questions.Touch(cp.session)
 	return out, nil
 }
 
 // SetSession turns Keep going on or off for one session. Off drops the plans of the session.
-func (d *Driver) SetSession(id string, on bool) (wire.SessionAuto, error) {
+func (d *Driver) SetSession(ctx context.Context, id string, on bool) (wire.SessionAuto, error) {
 	if _, ok := d.sessions.Get(id); !ok {
 		return wire.SessionAuto{}, ErrNoSession
 	}
@@ -347,7 +347,7 @@ func (d *Driver) SetSession(id string, on bool) (wire.SessionAuto, error) {
 		d.questions.Touch(id)
 	}
 	if d.resumer != nil {
-		d.resumer.Switched(id, on)
+		d.resumer.Switched(ctx, id, on)
 	}
 	if s, ok := d.sessions.Get(id); ok && s.Auto != nil {
 		return *s.Auto, nil
@@ -410,17 +410,17 @@ var skipWords = map[wire.KeepGoingReason]string{
 }
 
 // skipped writes the keepgoing.skipped row of a question.
-func (d *Driver) skipped(session, id string, p plan) {
+func (d *Driver) skipped(ctx context.Context, session, id string, p plan) {
 	if d.events == nil {
 		return
 	}
 	payload, _ := json.Marshal(map[string]any{"reason": p.Reason, "question": clip(p.question), "inRow": p.InRow})
-	d.events.Add(session, wire.EventDraft{ID: "keepgoing:" + id + ":skipped", At: d.clock(), Kind: wire.KindKeepGoingSkipped,
+	d.events.Add(ctx, session, wire.EventDraft{ID: "keepgoing:" + id + ":skipped", At: d.clock(), Kind: wire.KindKeepGoingSkipped,
 		ActorType: wire.ActorSystem, Actor: "oversire", Via: "daemon", Summary: "Keep going did not answer: " + skipWords[p.Reason], Payload: payload})
 }
 
 // answered writes the keepgoing.answered row of a question.
-func (d *Driver) answered(p plan, id string, inRow int) {
+func (d *Driver) answered(ctx context.Context, p plan, id string, inRow int) {
 	if d.events == nil {
 		return
 	}
@@ -431,7 +431,7 @@ func (d *Driver) answered(p plan, id string, inRow int) {
 	if p.Limit > 0 {
 		summary = fmt.Sprintf("Keep going answered, %d of %d in a row", inRow, p.Limit)
 	}
-	d.events.Add(p.session, wire.EventDraft{ID: "keepgoing:" + id + ":answered", At: now, Kind: wire.KindKeepGoingAnswered,
+	d.events.Add(ctx, p.session, wire.EventDraft{ID: "keepgoing:" + id + ":answered", At: now, Kind: wire.KindKeepGoingAnswered,
 		ActorType: wire.ActorSystem, Actor: "oversire", Via: "daemon", Summary: summary, Payload: payload})
 }
 

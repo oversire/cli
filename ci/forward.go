@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"syscall"
 
+	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -62,6 +63,7 @@ func (f *Forward) send(w http.ResponseWriter, req *http.Request, base, token, ho
 	out.URL.RawQuery = req.URL.RawQuery
 	out.Header.Set("Authorization", "Bearer "+token)
 	out.Header.Set(ForwardedHeader, "1")
+	obs.Inject(req.Context(), out.Header)
 	if agent := req.Header.Get(server.AgentHeader); agent != "" {
 		out.Header.Set(server.AgentHeader, agent)
 	}

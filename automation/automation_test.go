@@ -90,7 +90,9 @@ func TestRunner(t *testing.T) {
 		release <- struct{}{}
 		check("no more", -1, 2)
 		synctest.Wait()
+		mu.Lock()
 		before := looks["fast"]
+		mu.Unlock()
 		time.Sleep(3 * time.Minute) // the slow job is in its look
 		check("each minute", before+3, 3)
 		if n := lines.with("boom"); n != 1 {
@@ -123,7 +125,7 @@ func (vendors) Name(string) string { return "Fake" }
 
 type noSettingsRows struct{}
 
-func (noSettingsRows) AddFor(wire.DaemonSession, wire.EventDraft) {}
+func (noSettingsRows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
 
 type rows struct{ got []wire.EventDraft }
 

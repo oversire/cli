@@ -56,7 +56,7 @@ func (s *Starts) Hold(ctx context.Context, item, harness, defined string, work w
 	}
 	h, ok := s.ask(ctx, account, work)
 	if ok {
-		s.held(item, h, work)
+		s.held(ctx, item, h, work)
 	}
 	return h, ok
 }
@@ -116,7 +116,7 @@ type heldPayload struct {
 
 // held writes the pace.held row of a hold. The id has the item, the account and the end time: the events table keeps
 // one row for an id, so a start that the same hold stops again writes no second row.
-func (s *Starts) held(item string, h wire.PaceHold, work wire.PaceWork) {
+func (s *Starts) held(ctx context.Context, item string, h wire.PaceHold, work wire.PaceWork) {
 	if s.events == nil {
 		return
 	}
@@ -124,7 +124,7 @@ func (s *Starts) held(item string, h wire.PaceHold, work wire.PaceWork) {
 	if h.Until != nil {
 		until = strconv.FormatInt(h.Until.Unix(), 10)
 	}
-	s.events.AddFor(wire.DaemonSession{}, wire.EventDraft{
+	s.events.AddFor(ctx, wire.DaemonSession{}, wire.EventDraft{
 		ID: "pace:held:" + item + ":" + h.Account + ":" + until, At: s.clock().UTC(), Kind: wire.KindPaceHeld, Item: item,
 		ActorType: wire.ActorSystem, Actor: rowActor, Via: rowVia, Summary: "Start of " + item + " held: " + h.Text,
 		Payload: payload(heldPayload{Account: h.Account, Harness: h.Harness, Work: work, State: h.State, Window: h.Window, Until: h.Until}),

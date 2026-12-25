@@ -173,7 +173,7 @@ func newRig(t *testing.T, dir string) *rig {
 
 // reopen makes a new engine on the same folder, as a daemon restart does.
 func (g *rig) reopen() *Engine {
-	e := NewEngine(NewStore(g.dir), g.l, picker("orca"), g.b, "mbp", func(r wire.RunbookRun) {
+	e := NewEngine(NewStore(g.dir), g.l, picker("orca"), g.b, "mbp", func(_ context.Context, r wire.RunbookRun) {
 		g.mu.Lock()
 		g.frames = append(g.frames, r)
 		g.mu.Unlock()
@@ -203,7 +203,7 @@ func (g *rig) run(t *testing.T, id string) wire.RunbookRun {
 func (g *rig) done(t *testing.T, id, step string, v wire.Verdict, note string) wire.RunbookRun {
 	t.Helper()
 	g.e.wg.Wait()
-	if _, err := g.e.Done(id, step, wire.StepDone{Verdict: v, Note: note}); err != nil {
+	if _, err := g.e.Done(context.Background(), id, step, wire.StepDone{Verdict: v, Note: note}); err != nil {
 		t.Fatalf("done %s: %v", step, err)
 	}
 	return g.run(t, id)
@@ -305,7 +305,7 @@ func TestLinearRunToDone(t *testing.T) {
 	if g.l.count() != 2 || g.frameCount() < 3 {
 		t.Fatalf("%d launches, %d frames", g.l.count(), g.frameCount())
 	}
-	if _, err := g.e.Done(r.ID, "build", wire.StepDone{Verdict: wire.VerdictDone}); kind(err) != server.Conflict {
+	if _, err := g.e.Done(context.Background(), r.ID, "build", wire.StepDone{Verdict: wire.VerdictDone}); kind(err) != server.Conflict {
 		t.Fatalf("done on a done run: %v", err)
 	}
 }
@@ -404,7 +404,7 @@ func TestTabStepSessionStopsWhenTheStepEnds(t *testing.T) {
 		t.Fatalf("stops %+v", g.l.stops)
 	}
 	// A verdict on a step that is not live stops nothing.
-	if _, err := g.e.Done(r.ID, "build", wire.StepDone{Verdict: wire.VerdictDone}); kind(err) != server.Conflict {
+	if _, err := g.e.Done(context.Background(), r.ID, "build", wire.StepDone{Verdict: wire.VerdictDone}); kind(err) != server.Conflict {
 		t.Fatalf("done on a done run: %v", err)
 	}
 	if len(g.l.stops) != 2 {
@@ -444,7 +444,7 @@ func TestGapsOverTheLimitPause(t *testing.T) {
 		t.Fatal(r.Reason)
 	}
 	// Resume gives one more round.
-	if _, err := g.e.Resume(r.ID); err != nil {
+	if _, err := g.e.Resume(context.Background(), r.ID); err != nil {
 		t.Fatal(err)
 	}
 	r = g.run(t, r.ID)
@@ -469,20 +469,20 @@ func TestGateAndApprove(t *testing.T) {
 	if g.l.count() != 1 {
 		t.Fatal("the gate launched")
 	}
-	if _, err := g.e.Done(r.ID, "build", wire.StepDone{Verdict: wire.VerdictDone}); kind(err) != server.Conflict {
+	if _, err := g.e.Done(context.Background(), r.ID, "build", wire.StepDone{Verdict: wire.VerdictDone}); kind(err) != server.Conflict {
 		t.Fatalf("done at the gate: %v", err)
 	}
-	for _, f := range []func(string) (wire.RunbookRun, error){g.e.Pause, g.e.Resume} {
-		if _, err := f(r.ID); kind(err) != server.Conflict {
+	for _, f := range []func(context.Context, string) (wire.RunbookRun, error){g.e.Pause, g.e.Resume} {
+		if _, err := f(context.Background(), r.ID); kind(err) != server.Conflict {
 			t.Fatalf("pause or resume at the gate: %v", err)
 		}
 	}
-	if _, err := g.e.Approve(r.ID); err != nil {
+	if _, err := g.e.Approve(context.Background(), r.ID); err != nil {
 		t.Fatal(err)
 	}
 	r = g.run(t, r.ID)
 	expect(t, r, wire.RunRunning, "build", "plan.1:done build.1:working")
-	if _, err := g.e.Approve(r.ID); kind(err) != server.Conflict {
+	if _, err := g.e.Approve(context.Background(), r.ID); kind(err) != server.Conflict {
 		t.Fatalf("approve of a running run: %v", err)
 	}
 }
@@ -495,7 +495,7 @@ func TestBlockedPausesAndResumeRunsANewRound(t *testing.T) {
 	if r.Reason != "The item has no scope." {
 		t.Fatal(r.Reason)
 	}
-	if _, err := g.e.Resume(r.ID); err != nil {
+	if _, err := g.e.Resume(context.Background(), r.ID); err != nil {
 		t.Fatal(err)
 	}
 	r = g.run(t, r.ID)
@@ -525,7 +525,7 @@ func TestSessionFollow(t *testing.T) {
 	for _, c := range cases {
 		c.s.ID, c.s.Runtime = "pane-1", "orca"
 		g.b.set(c.s)
-		g.e.check()
+		g.e.check(context.Background())
 		r = g.run(t, r.ID)
 		if r.Steps[0].State != c.want {
 			t.Fatalf("%s %s: %s, want %s", c.s.State, c.s.Reason, r.Steps[0].State, c.want)
@@ -546,7 +546,7 @@ func TestLimitedStepKeepsWorking(t *testing.T) {
 	expect(t, r, wire.RunRunning, "plan", "plan.1:starting")
 	g.b.set(wire.DaemonSession{ID: "pane-1", Runtime: "orca", State: wire.PhaseLimited,
 		Limit: &wire.SessionLimit{Resume: wire.LimitPlanned, ResumeAt: &t0, InRow: 0, Cap: 3}})
-	g.e.check()
+	g.e.check(context.Background())
 	r = g.run(t, r.ID)
 	if r.Steps[0].State != wire.StepWorking || r.State != wire.RunRunning {
 		t.Fatalf("run %s, step %s", r.State, r.Steps[0].State)
@@ -559,7 +559,7 @@ func TestLimitedWithoutPlanPausesTheRun(t *testing.T) {
 		g.l.turn = false
 		r := g.start(t, linear())
 		g.b.set(wire.DaemonSession{ID: "pane-1", Runtime: "orca", State: wire.PhaseLimited, Limit: limit})
-		g.e.check()
+		g.e.check(context.Background())
 		r = g.run(t, r.ID)
 		expect(t, r, wire.RunPaused, "plan", "plan.1:ended")
 		if r.Reason != reasonEnded {
@@ -574,22 +574,22 @@ func TestShortDoneKeepsTheStep(t *testing.T) {
 	r := g.start(t, linear())
 	set := func(p wire.SessionPhase) {
 		g.b.set(wire.DaemonSession{ID: "pane-1", Runtime: "orca", State: p, Reason: wire.ReasonTurnEnd, Prompt: "x", StateSince: g.c.now()})
-		g.e.check()
+		g.e.check(context.Background())
 	}
 	set(wire.PhaseWorking)
 	set(wire.PhaseDone)
 	g.c.add(EndWait - time.Second)
-	g.e.check()
+	g.e.check(context.Background())
 	r = g.run(t, r.ID)
 	expect(t, r, wire.RunRunning, "plan", "plan.1:working")
 	set(wire.PhaseWorking)
 	g.c.add(time.Minute)
-	g.e.check()
+	g.e.check(context.Background())
 	expect(t, g.run(t, r.ID), wire.RunRunning, "plan", "plan.1:working")
 
 	set(wire.PhaseDone)
 	g.c.add(EndWait)
-	g.e.check()
+	g.e.check(context.Background())
 	r = g.run(t, r.ID)
 	if r.State != wire.RunPaused || r.Reason != reasonEnded || r.Steps[0].State != wire.StepEnded {
 		t.Fatalf("run %s %q, step %s", r.State, r.Reason, r.Steps[0].State)
@@ -601,19 +601,19 @@ func TestSessionGoneOrFailed(t *testing.T) {
 	r := g.start(t, linear())
 	g.b.set(wire.DaemonSession{ID: "pane-1", Runtime: "orca", State: wire.PhaseWorking})
 	g.b.drop("pane-1")
-	g.e.check()
+	g.e.check(context.Background())
 	if r = g.run(t, r.ID); r.Steps[0].State != wire.StepWorking {
 		t.Fatal("a gone session in the sync time ended the step")
 	}
 	g.c.add(SyncWait)
-	g.e.check()
+	g.e.check(context.Background())
 	r = g.run(t, r.ID)
 	expect(t, r, wire.RunPaused, "plan", "plan.1:ended")
 
 	g = newRig(t, "")
 	r = g.start(t, linear())
 	g.b.set(wire.DaemonSession{ID: "pane-1", Runtime: "oversire", State: wire.PhaseFailed, Reason: wire.ReasonError})
-	g.e.check()
+	g.e.check(context.Background())
 	r = g.run(t, r.ID)
 	expect(t, r, wire.RunPaused, "plan", "plan.1:ended")
 }
@@ -628,7 +628,7 @@ func TestLaunchFails(t *testing.T) {
 		t.Fatal(r.Reason)
 	}
 	delete(g.l.fail, "build")
-	g.e.Resume(r.ID)
+	g.e.Resume(context.Background(), r.ID)
 	r = g.run(t, r.ID)
 	expect(t, r, wire.RunRunning, "build", "plan.1:done build.1:failed build.2:working")
 }
@@ -655,19 +655,19 @@ func TestStop(t *testing.T) {
 func TestRetryAddsARound(t *testing.T) {
 	g := newRig(t, "")
 	r := g.start(t, linear())
-	if _, err := g.e.Retry(r.ID, "plan"); kind(err) != server.Conflict {
+	if _, err := g.e.Retry(context.Background(), r.ID, "plan"); kind(err) != server.Conflict {
 		t.Fatalf("retry of a live step: %v", err)
 	}
 	g.done(t, r.ID, "plan", wire.VerdictDone, "")
 	r = g.done(t, r.ID, "build", wire.VerdictBlocked, "No access.")
-	if _, err := g.e.Retry(r.ID, "plan"); err != nil {
+	if _, err := g.e.Retry(context.Background(), r.ID, "plan"); err != nil {
 		t.Fatal(err)
 	}
 	r = g.run(t, r.ID)
 	expect(t, r, wire.RunRunning, "plan", "plan.1:done build.1:blocked plan.2:working")
 	r = g.done(t, r.ID, "plan", wire.VerdictDone, "")
 	expect(t, r, wire.RunRunning, "build", "plan.1:done build.1:blocked plan.2:done build.2:working")
-	if _, err := g.e.Retry(r.ID, "nope"); kind(err) != server.NotFound {
+	if _, err := g.e.Retry(context.Background(), r.ID, "nope"); kind(err) != server.NotFound {
 		t.Fatalf("retry of no step: %v", err)
 	}
 }
@@ -677,10 +677,10 @@ func TestSkip(t *testing.T) {
 	b := linear()
 	b.Steps = append(b.Steps, wire.RunbookStep{ID: "ship", Name: "Ship", Agent: "claude", Prompt: prompt("Ship.")})
 	r := g.start(t, b)
-	if _, err := g.e.Skip(r.ID, "build"); err != nil {
+	if _, err := g.e.Skip(context.Background(), r.ID, "build"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := g.e.Skip(r.ID, "plan"); err != nil {
+	if _, err := g.e.Skip(context.Background(), r.ID, "plan"); err != nil {
 		t.Fatal(err)
 	}
 	r = g.run(t, r.ID)
@@ -688,7 +688,7 @@ func TestSkip(t *testing.T) {
 	if len(g.l.stops) != 1 || g.l.stops[0].ID != "term-1" {
 		t.Fatalf("the skip did not stop the session: %+v", g.l.stops)
 	}
-	if _, err := g.e.Skip(r.ID, "plan"); kind(err) != server.Conflict {
+	if _, err := g.e.Skip(context.Background(), r.ID, "plan"); kind(err) != server.Conflict {
 		t.Fatalf("skip of a past step: %v", err)
 	}
 	r = g.done(t, r.ID, "ship", wire.VerdictDone, "")
@@ -698,24 +698,24 @@ func TestSkip(t *testing.T) {
 func TestPatch(t *testing.T) {
 	g := newRig(t, "")
 	r := g.start(t, linear())
-	if _, err := g.e.Patch(r.ID, "plan", wire.StepPatch{Prompt: prompt("Other.")}); kind(err) != server.Conflict {
+	if _, err := g.e.Patch(context.Background(), r.ID, "plan", wire.StepPatch{Prompt: prompt("Other.")}); kind(err) != server.Conflict {
 		t.Fatalf("patch after the start: %v", err)
 	}
-	if _, err := g.e.Patch(r.ID, "build", wire.StepPatch{Agent: "codex"}); kind(err) != server.Invalid {
+	if _, err := g.e.Patch(context.Background(), r.ID, "build", wire.StepPatch{Agent: "codex"}); kind(err) != server.Invalid {
 		t.Fatalf("patch with an unknown agent: %v", err)
 	}
-	_, err := g.e.Patch(r.ID, "build", wire.StepPatch{Prompt: "No done {nope}."})
+	_, err := g.e.Patch(context.Background(), r.ID, "build", wire.StepPatch{Prompt: "No done {nope}."})
 	var e *Error
 	if !errors.As(err, &e) || e.Kind != server.Invalid || len(e.Problems) != 2 || e.Problems[0].Step != "build" {
 		t.Fatalf("patch with a bad prompt: %v", err)
 	}
-	if _, err := g.e.Patch(r.ID, "build", wire.StepPatch{}); kind(err) != server.Invalid {
+	if _, err := g.e.Patch(context.Background(), r.ID, "build", wire.StepPatch{}); kind(err) != server.Invalid {
 		t.Fatalf("empty patch: %v", err)
 	}
-	if _, err := g.e.Patch(r.ID, "nope", wire.StepPatch{Agent: "claude"}); kind(err) != server.NotFound {
+	if _, err := g.e.Patch(context.Background(), r.ID, "nope", wire.StepPatch{Agent: "claude"}); kind(err) != server.NotFound {
 		t.Fatalf("patch of no step: %v", err)
 	}
-	r, err = g.e.Patch(r.ID, "build", wire.StepPatch{Agent: "codex", Launch: &wire.AgentLaunch{CLI: "codex", Profile: "codex"}, Prompt: prompt("Build only the store of {key}.")})
+	r, err = g.e.Patch(context.Background(), r.ID, "build", wire.StepPatch{Agent: "codex", Launch: &wire.AgentLaunch{CLI: "codex", Profile: "codex"}, Prompt: prompt("Build only the store of {key}.")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -790,16 +790,16 @@ func TestWrongVerdicts(t *testing.T) {
 		{"review", wire.VerdictPass, server.Conflict},
 		{"nope", wire.VerdictDone, server.NotFound},
 	} {
-		if _, err := g.e.Done(r.ID, c.step, wire.StepDone{Verdict: c.v}); kind(err) != c.want {
+		if _, err := g.e.Done(context.Background(), r.ID, c.step, wire.StepDone{Verdict: c.v}); kind(err) != c.want {
 			t.Errorf("%s %s: %v", c.step, c.v, err)
 		}
 	}
-	_, err := g.e.Done(r.ID, "review", wire.StepDone{Verdict: wire.VerdictPass})
+	_, err := g.e.Done(context.Background(), r.ID, "review", wire.StepDone{Verdict: wire.VerdictPass})
 	if err == nil || err.Error() != "The step review is not the current step. The current step is implement (Implement)." {
 		t.Fatal(err)
 	}
 	g.done(t, r.ID, "implement", wire.VerdictDone, "")
-	if _, err := g.e.Done(r.ID, "review", wire.StepDone{Verdict: wire.VerdictDone}); kind(err) != server.Invalid {
+	if _, err := g.e.Done(context.Background(), r.ID, "review", wire.StepDone{Verdict: wire.VerdictDone}); kind(err) != server.Invalid {
 		t.Fatalf("done on a review: %v", err)
 	}
 	r = g.done(t, r.ID, "review", wire.VerdictGaps, strings.Repeat("é", 400))
@@ -811,12 +811,12 @@ func TestWrongVerdicts(t *testing.T) {
 func TestPauseAfterTheCurrentStep(t *testing.T) {
 	g := newRig(t, "")
 	r := g.start(t, linear())
-	r, err := g.e.Pause(r.ID)
+	r, err := g.e.Pause(context.Background(), r.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	expect(t, r, wire.RunPaused, "plan", "plan.1:working")
-	if _, err := g.e.Pause(r.ID); kind(err) != server.Conflict {
+	if _, err := g.e.Pause(context.Background(), r.ID); kind(err) != server.Conflict {
 		t.Fatalf("pause again: %v", err)
 	}
 	r = g.done(t, r.ID, "plan", wire.VerdictDone, "")
@@ -824,13 +824,13 @@ func TestPauseAfterTheCurrentStep(t *testing.T) {
 	if g.l.count() != 1 || r.Reason != reasonPaused {
 		t.Fatalf("%d launches, reason %q", g.l.count(), r.Reason)
 	}
-	g.e.Resume(r.ID)
+	g.e.Resume(context.Background(), r.ID)
 	r = g.run(t, r.ID)
 	expect(t, r, wire.RunRunning, "build", "plan.1:done build.1:working")
 
 	// Resume before the step ends: the step goes on.
-	g.e.Pause(r.ID)
-	g.e.Resume(r.ID)
+	g.e.Pause(context.Background(), r.ID)
+	g.e.Resume(context.Background(), r.ID)
 	r = g.run(t, r.ID)
 	expect(t, r, wire.RunRunning, "build", "plan.1:done build.1:working")
 }
@@ -860,12 +860,12 @@ func TestRestart(t *testing.T) {
 		raw.State, raw.Reason, raw.Steps[0].State, raw.Steps[0].Ended = wire.RunRunning, "", wire.StepStarting, nil
 		g.e.store.Save(raw)
 		e := g.reopen()
-		e.check()
+		e.check(context.Background())
 		if r = g.run(t, r.ID); r.Steps[0].State != wire.StepStarting {
 			t.Fatal("paused before the wait")
 		}
 		g.b.set(wire.DaemonSession{ID: "p9", Runtime: "orca", Key: stepKey(r.ID, "plan", 1), State: wire.PhaseWorking})
-		e.check()
+		e.check(context.Background())
 		if r = g.run(t, r.ID); r.Steps[0].DaemonSession != "p9" || r.Steps[0].State != wire.StepWorking {
 			t.Fatalf("the key did not find the session: %+v", r.Steps[0])
 		}
@@ -875,7 +875,7 @@ func TestRestart(t *testing.T) {
 		g.e.store.Save(raw)
 		e = g.reopen()
 		g.c.add(StartWait)
-		e.check()
+		e.check(context.Background())
 		r = g.run(t, r.ID)
 		expect(t, r, wire.RunPaused, "plan", "plan.1:failed")
 		if r.Reason != reasonNoStart {
@@ -886,13 +886,13 @@ func TestRestart(t *testing.T) {
 		g := newRig(t, "")
 		r := g.start(t, linear())
 		e := g.reopen()
-		e.check()
+		e.check(context.Background())
 		if r = g.run(t, r.ID); r.Steps[0].State != wire.StepWorking {
 			t.Fatal("ended in the sync time")
 		}
 		g.b.set(wire.DaemonSession{ID: "pane-1", Runtime: "orca", State: wire.PhaseWaiting, Reason: wire.ReasonQuestion})
 		g.c.add(SyncWait)
-		e.check()
+		e.check(context.Background())
 		if r = g.run(t, r.ID); r.Steps[0].State != wire.StepAsks {
 			t.Fatal(trail(r))
 		}
@@ -901,7 +901,7 @@ func TestRestart(t *testing.T) {
 
 		e = g.reopen()
 		g.c.add(SyncWait)
-		e.check()
+		e.check(context.Background())
 		r = g.run(t, r.ID)
 		expect(t, r, wire.RunPaused, "build", "plan.1:done build.1:ended")
 	})
@@ -913,29 +913,29 @@ func TestRestart(t *testing.T) {
 		g.done(t, gate.ID, "plan", wire.VerdictDone, "")
 		raw := g.startFor(t, linear(), "OVERSIRE-2")
 		e := g.reopen()
-		if _, err := e.Pause(raw.ID); err != nil {
+		if _, err := e.Pause(context.Background(), raw.ID); err != nil {
 			t.Fatal(err)
 		}
-		e.Done(raw.ID, "plan", wire.StepDone{Verdict: wire.VerdictDone})
+		e.Done(context.Background(), raw.ID, "plan", wire.StepDone{Verdict: wire.VerdictDone})
 		e.wg.Wait()
 
 		e = g.reopen()
 		g.c.add(time.Hour)
-		e.check()
+		e.check(context.Background())
 		r := g.run(t, gate.ID)
 		expect(t, r, wire.RunGate, "build", "plan.1:done build.1:waits")
 		r = g.run(t, raw.ID)
 		expect(t, r, wire.RunPaused, "plan", "plan.1:done")
-		e.Approve(gate.ID)
+		e.Approve(context.Background(), gate.ID)
 		r = g.run(t, gate.ID)
 		expect(t, r, wire.RunRunning, "build", "plan.1:done build.1:working")
-		e.Resume(raw.ID)
+		e.Resume(context.Background(), raw.ID)
 		r = g.done(t, raw.ID, "build", wire.VerdictDone, "")
 		expect(t, r, wire.RunDone, "", "plan.1:done build.1:done")
 		e.Stop(context.Background(), gate.ID)
 
 		e = g.reopen()
-		e.check()
+		e.check(context.Background())
 		if r = g.run(t, raw.ID); r.State != wire.RunDone {
 			t.Fatal(r.State)
 		}
@@ -981,7 +981,7 @@ func TestPatchKeepsTheStartCopy(t *testing.T) {
 	g := newRig(t, "")
 	b := linear()
 	r := g.start(t, b)
-	if _, err := g.e.Patch(r.ID, "build", wire.StepPatch{Agent: "x", Launch: &wire.AgentLaunch{CLI: "codex"}, Prompt: prompt("Other.")}); err != nil {
+	if _, err := g.e.Patch(context.Background(), r.ID, "build", wire.StepPatch{Agent: "x", Launch: &wire.AgentLaunch{CLI: "codex"}, Prompt: prompt("Other.")}); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := agents["x"]; ok || b.Steps[1].Prompt != prompt("Build {key}.") {
@@ -1002,7 +1002,7 @@ func TestOversireStepsDoNotWait(t *testing.T) {
 	// The daemon restarts, and the runtime does not know the session.
 	g.b.drop(r.Steps[0].DaemonSession)
 	e := g.reopen()
-	e.check()
+	e.check(context.Background())
 	r = g.run(t, r.ID)
 	expect(t, r, wire.RunPaused, "plan", "plan.1:ended")
 
@@ -1014,7 +1014,7 @@ func TestOversireStepsDoNotWait(t *testing.T) {
 	raw.State, raw.Reason, raw.Steps[0].State, raw.Steps[0].Ended = wire.RunRunning, "", wire.StepStarting, nil
 	g.e.store.Save(raw)
 	e = g.reopen()
-	e.check()
+	e.check(context.Background())
 	r = g.run(t, r.ID)
 	expect(t, r, wire.RunPaused, "plan", "plan.1:failed")
 	if r.Reason != reasonNoStart {

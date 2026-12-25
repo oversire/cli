@@ -28,7 +28,7 @@ func (f *fakeRows) Between(_ context.Context, kinds []string, since, until time.
 
 type fakeEvents struct{ got []wire.EventDraft }
 
-func (f *fakeEvents) Add(_ string, d wire.EventDraft) { f.got = append(f.got, d) }
+func (f *fakeEvents) Add(_ context.Context, _ string, d wire.EventDraft) { f.got = append(f.got, d) }
 
 type passWrap struct{}
 

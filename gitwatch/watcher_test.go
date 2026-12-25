@@ -24,7 +24,7 @@ type rows struct {
 	ses []string
 }
 
-func (r *rows) Add(session string, d wire.EventDraft) {
+func (r *rows) Add(_ context.Context, session string, d wire.EventDraft) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.got, r.ses = append(r.got, d), append(r.ses, session)

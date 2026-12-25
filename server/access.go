@@ -5,62 +5,79 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/oversire/cli/internal/core/obs"
 )
 
 // RequestID is the header that the app sends on each request. The app log and the daemon log both show it.
 const RequestID = "X-Request-Id"
 
-// slowRequest is the time after which a request that works is at level info (OVERSIRE-427).
+// slowRequest is the time after which the line of a request has the fact slow (OVERSIRE-427).
 const slowRequest = time.Second
 
-// accessLog writes one line for each request: the method, the path, the status, the time, the caller and the request id.
-// A failure has the error text. A read that works and a routine write are at level debug, unless they take slowRequest
-// or more. No headers, bodies or query.
+// accessLog writes one line for each request: the method, the path, the status, the time, the caller, the request id
+// and the trace. A failure has the error text. A read that works and a routine write are at level debug. No headers,
+// bodies or query.
 func (s *Server) accessLog(via string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		id := r.Header.Get(RequestID)
-		if id != "" {
+		facts := []slog.Attr{slog.String("method", r.Method), slog.String("path", r.URL.Path), slog.String("via", via)}
+		if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil && via != "loopback" {
+			facts = append(facts, slog.String("remote", host))
+		}
+		if id := r.Header.Get(RequestID); id != "" {
 			w.Header().Set(RequestID, id)
+			facts = append(facts, slog.String("id", id))
 		}
+		ctx := obs.WithLogger(obs.WithTrace(r.Context(), obs.Extract(r.Header)), s.Log)
+		ctx, line := obs.Unit(ctx, "request", r.Method+" "+r.URL.Path)
+		line.Add(facts...)
 		n := &note{caller: via}
-		attrs := func() []any {
-			a := []any{"method", r.Method, "path", r.URL.Path, "via", via, "caller", n.caller, "ms", time.Since(start).Milliseconds()}
-			if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil && via != "loopback" {
-				a = append(a, "remote", host)
-			}
-			if id != "" {
-				a = append(a, "id", id)
-			}
-			return a
+		socket := func(msg string) {
+			s.Log.LogAttrs(ctx, slog.LevelInfo, msg, append(slices.Clip(facts), slog.String("caller", n.caller),
+				slog.String("trace", obs.Trace(ctx)), slog.Int64("ms", time.Since(start).Milliseconds()))...)
 		}
-		rec := &recorder{ResponseWriter: w, onHijack: func() { s.Log.Info("websocket open", attrs()...) }}
-		next.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), noteKey{}, n)))
+		rec := &recorder{ResponseWriter: w, onHijack: func() { socket("websocket open") }}
+		next.ServeHTTP(rec, r.WithContext(context.WithValue(ctx, noteKey{}, n)))
 
 		if rec.hijacked {
-			s.Log.Info("websocket close", attrs()...)
+			socket("websocket close")
 			return
 		}
-		a := append(attrs(), "status", rec.code(), "bytes", rec.bytes)
-		switch code := rec.code(); {
-		case code >= 500:
-			s.Log.Error("request", append(a, "err", rec.errText())...)
+		code := rec.code()
+		line.Add(slog.String("caller", n.caller), slog.Int("bytes", rec.bytes))
+		// An action that answers has its own status in the line.
+		if line.Kind() != "op" || code != http.StatusOK {
+			line.Add(slog.Int("status", code))
+		}
+		if time.Since(start) >= slowRequest && !stream(r.URL.Path) {
+			line.Add(slog.Bool("slow", true))
+		}
+		var failed error
+		switch {
 		case code == http.StatusConflict && strings.HasPrefix(r.URL.Path, "/v1/leases/"):
 			// The lease has another holder. The renew of the other app gets this answer every 30 s.
-			s.Log.Debug("request", a...)
+			line.Read()
 		case code >= 400:
-			s.Log.Warn("request", append(a, "err", rec.errText())...)
-		case writes(r.Method) && !routine(r.URL.Path), time.Since(start) >= slowRequest && !stream(r.URL.Path):
-			s.Log.Info("request", a...)
-		default:
-			s.Log.Debug("request", a...)
+			failed = errors.New(rec.errText())
+			if code >= 500 {
+				line.Level(slog.LevelError)
+			}
+		case !writes(r.Method) || routine(r.URL.Path):
+			line.Read()
 		}
+		line.End(failed)
 	})
 }
+
+// MarkRead marks the work of ctx as a read for the log: it changes nothing.
+func MarkRead(ctx context.Context) { obs.Current(ctx).Read() }
 
 // routine tells a write that comes many times a minute: an agent hook, an event ack or a lease renew.
 func routine(path string) bool {

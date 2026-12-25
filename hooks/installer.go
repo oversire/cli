@@ -2,6 +2,7 @@ package hooks
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -296,7 +297,7 @@ func (i *Installer) record(r Repair) {
 	}
 	pl, _ := json.Marshal(map[string]string{"harness": r.Harness, "reason": r.Reason, "exe": i.exe})
 	now := time.Now()
-	i.events.Add("", wire.EventDraft{ID: "hooks:repaired:" + r.Harness + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
+	i.events.Add(context.Background(), "", wire.EventDraft{ID: "hooks:repaired:" + r.Harness + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
 		Kind: wire.KindHooksRepaired, Via: "daemon", ActorType: wire.ActorSystem,
 		Summary: summary, Payload: pl})
 }

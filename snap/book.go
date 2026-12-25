@@ -61,9 +61,9 @@ type Options struct {
 	Settings *settings.Book
 	Acts     *action.Book // the writes of the tracker
 	Desk     Desk
-	Session  func(id string) (wire.DaemonSession, bool) // a session of this machine
-	Rows     func(session string, d wire.EventDraft)    // the event rows
-	Vendor   func(id string) string                     // the name of a vendor
+	Session  func(id string) (wire.DaemonSession, bool)                   // a session of this machine
+	Rows     func(ctx context.Context, session string, d wire.EventDraft) // the event rows
+	Vendor   func(id string) string                                       // the name of a vendor
 	Now      func() time.Time
 }
 
@@ -242,7 +242,7 @@ func decode(raw []byte) ([]byte, image.Config, error) {
 }
 
 // Add keeps one screenshot.
-func (b *Book) Add(who server.Who, u Upload) (wire.SnapAdded, error) {
+func (b *Book) Add(ctx context.Context, who server.Who, u Upload) (wire.SnapAdded, error) {
 	var none wire.SnapAdded
 	data, cfg, err := decode(u.Image)
 	if err != nil {
@@ -280,7 +280,7 @@ func (b *Book) Add(who server.Who, u Upload) (wire.SnapAdded, error) {
 	if r.Project != "" {
 		of = " to the " + r.Project + " basket"
 	}
-	b.row(who, r, wire.KindSnapAdded, "snap:"+r.ID+":"+shot.ID, "", "Added a screenshot"+of, map[string]any{})
+	b.row(ctx, who, r, wire.KindSnapAdded, "snap:"+r.ID+":"+shot.ID, "", "Added a screenshot"+of, map[string]any{})
 	return wire.SnapAdded{Basket: r.ID, Shot: shot.ID}, nil
 }
 
@@ -373,10 +373,10 @@ func (b *Book) guess(app, title string) (found string) {
 }
 
 // row writes the event row of a basket. A title of a window is in no summary.
-func (b *Book) row(who server.Who, r record, kind, id, item, summary string, payload map[string]any) {
+func (b *Book) row(ctx context.Context, who server.Who, r record, kind, id, item, summary string, payload map[string]any) {
 	payload["basket"], payload["count"] = r.ID, len(r.Shots)
 	raw, _ := json.Marshal(payload) // strings and numbers
-	b.o.Rows("", wire.EventDraft{ID: id, At: b.o.Now().UTC(), Kind: kind, Item: item, Project: r.Project,
+	b.o.Rows(ctx, "", wire.EventDraft{ID: id, At: b.o.Now().UTC(), Kind: kind, Item: item, Project: r.Project,
 		Machine: b.o.Machine, ActorType: who.Type, Actor: who.Name, Via: who.Via, Summary: summary, Payload: raw})
 }
 

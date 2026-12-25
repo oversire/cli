@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/shellcmd"
 	"github.com/oversire/cli/testmap"
@@ -46,18 +47,18 @@ type Options struct {
 
 // RunRows writes the event row of a run that ended (capture.VerifyRows).
 type RunRows interface {
-	OnEnd(r wire.VerifyRun, s wire.DaemonSession)
+	OnEnd(ctx context.Context, r wire.VerifyRun, s wire.DaemonSession)
 }
 
 // ToolRows writes the verify.toolchain.installed row. It is not part of RunRows: the broker checks b.rows with a type check,
 // so RunRows and the test fakes stay as they are (capture.VerifyRows has both).
 type ToolRows interface {
-	OnToolInstalled(run wire.VerifyRun, machine string, tool wire.VerifyToolchain, took time.Duration)
+	OnToolInstalled(ctx context.Context, run wire.VerifyRun, machine string, tool wire.VerifyToolchain, took time.Duration)
 }
 
 // DepsRows writes the verify.deps.installed row. The broker finds it with a type check on rows, as it does for ToolRows.
 type DepsRows interface {
-	OnDepsInstalled(run wire.VerifyRun, machine, repo, path, manager, lockfile string, took time.Duration)
+	OnDepsInstalled(ctx context.Context, run wire.VerifyRun, machine, repo, path, manager, lockfile string, took time.Duration)
 }
 
 // Prepared is the folder of a placed run. Setup installs the project dependencies; nil means that there is nothing to install.
@@ -137,6 +138,7 @@ type Broker struct {
 // liveRun is a run that is queued or running. The broker mutex guards its fields.
 type liveRun struct {
 	run        wire.VerifyRun
+	trace      string // of the request; the rows of the run have it
 	flight     string
 	argv       []string
 	env        []string // in memory only; dropped when the command starts
@@ -353,8 +355,8 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 		b.mu.Unlock()
 		return wire.VerifyRunAnswer{}, err
 	}
-	rctx, cancel := context.WithCancel(b.base)
-	l := &liveRun{run: run, flight: flight, argv: argv, env: envList(req.Env, run.ID), root: root, build: build, remote: machine,
+	rctx, cancel := context.WithCancel(obs.WithTrace(b.base, obs.Trace(ctx)))
+	l := &liveRun{trace: obs.Trace(ctx), run: run, flight: flight, argv: argv, env: envList(req.Env, run.ID), root: root, build: build, remote: machine,
 		waiters: map[string]bool{waiter: true}, cancel: cancel, done: make(chan struct{}), changed: make(chan struct{})}
 	if picked {
 		l.in, l.remoteEnv, l.install, l.fresh, l.order = in, b.remoteEnv(req.Env), install, req.Fresh, pl.Order
@@ -885,7 +887,7 @@ func (b *Broker) ensurePins(ctx context.Context, run wire.VerifyRun, limit time.
 			return err
 		}
 		if rows, ok := b.rows.(ToolRows); ok && installed {
-			rows.OnToolInstalled(run, b.o.Machine, pin, b.clock().Sub(start))
+			rows.OnToolInstalled(ctx, run, b.o.Machine, pin, b.clock().Sub(start))
 		}
 	}
 	return nil
@@ -956,7 +958,7 @@ func (b *Broker) poke(l *liveRun) {
 
 // end writes the record of a run, then the row, then the frame.
 func (b *Broker) end(l *liveRun, state wire.VerifyRunState, exit *int, reason string) {
-	ctx := context.WithoutCancel(b.base)
+	ctx := obs.WithTrace(context.WithoutCancel(b.base), l.trace)
 	now := b.clock()
 	b.mu.Lock()
 	run := l.run
@@ -1029,7 +1031,7 @@ func (b *Broker) finish(ctx context.Context, l *liveRun, run wire.VerifyRun) {
 		run = final
 	}
 	if b.rows != nil && run.Machine == b.o.Machine {
-		b.rows.OnEnd(run, b.session(l))
+		b.rows.OnEnd(ctx, run, b.session(l))
 	}
 	if b.OnRunEnd != nil {
 		b.OnRunEnd(ctx, run)

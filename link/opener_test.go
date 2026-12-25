@@ -1,6 +1,7 @@
 package link
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -64,7 +65,9 @@ func (f fakeGroup) Self() wire.GroupMember       { return wire.GroupMember{Machi
 
 type fakeEvents struct{ rows []wire.EventDraft }
 
-func (f *fakeEvents) AddFor(_ wire.DaemonSession, d wire.EventDraft) { f.rows = append(f.rows, d) }
+func (f *fakeEvents) AddFor(_ context.Context, _ wire.DaemonSession, d wire.EventDraft) {
+	f.rows = append(f.rows, d)
+}
 
 var (
 	mbaV4  = netip.MustParseAddr("100.70.1.2")
@@ -144,7 +147,7 @@ func TestOpen(t *testing.T) {
 				r.s.screens = tc.screens(r)
 			}
 			p, _ := ParsePath("item/OVERSIRE-400", "")
-			res, err := r.o.Open(p, tc.on, wire.OpenCLI, "")
+			res, err := r.o.Open(context.Background(), p, tc.on, wire.OpenCLI, "")
 			if tc.err != nil {
 				if err == nil || err.Error() != tc.err.Error() || len(r.s.sent) != 0 || len(r.events.rows) != 0 {
 					t.Fatalf("got %+v, %v", res, err)
@@ -172,7 +175,7 @@ func TestOpenWithAnAgentWritesAnAgentRow(t *testing.T) {
 	r := newRig()
 	r.s.screens = r.both()
 	p, _ := ParsePath("item/OVERSIRE-400/changes", "OVERSIRE-402")
-	if _, err := r.o.Open(p, "", wire.OpenCLI, "claude s-1"); err != nil {
+	if _, err := r.o.Open(context.Background(), p, "", wire.OpenCLI, "claude s-1"); err != nil {
 		t.Fatal(err)
 	}
 	row := r.events.rows[0]

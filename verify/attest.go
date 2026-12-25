@@ -15,7 +15,9 @@ import (
 )
 
 // StatusRows writes the verify.status.posted row (capture.VerifyRows).
-type StatusRows interface{ OnStatus(s wire.VerifyStatus) }
+type StatusRows interface {
+	OnStatus(ctx context.Context, s wire.VerifyStatus)
+}
 
 const (
 	attestLimit   = 2 * time.Minute
@@ -154,7 +156,7 @@ func (a *Attestor) attest(ctx context.Context, p gitwatch.Push) {
 			continue
 		}
 		if added && a.rows != nil {
-			a.rows.OnStatus(st)
+			a.rows.OnStatus(ctx, st)
 		}
 	}
 }

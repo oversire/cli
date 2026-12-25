@@ -866,7 +866,7 @@ func (p planFor) Plan(id string) *wire.KeepGoingPlan { return p[id] }
 
 type rowLog struct{ rows []wire.EventDraft }
 
-func (l *rowLog) Add(_ string, d wire.EventDraft) { l.rows = append(l.rows, d) }
+func (l *rowLog) Add(_ context.Context, _ string, d wire.EventDraft) { l.rows = append(l.rows, d) }
 
 func TestObserverSeesOpenAndClose(t *testing.T) {
 	r := newRig(t)

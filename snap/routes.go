@@ -44,7 +44,7 @@ func (b *Book) Routes(home func(http.HandlerFunc) http.HandlerFunc) []server.Rou
 			return
 		}
 		q := r.URL.Query()
-		added, err := b.Add(server.WhoCalls(r, b.o.Machine), Upload{Basket: q.Get("basket"), Project: q.Get("project"),
+		added, err := b.Add(r.Context(), server.WhoCalls(r, b.o.Machine), Upload{Basket: q.Get("basket"), Project: q.Get("project"),
 			App: q.Get("app"), Title: q.Get("title"), Kind: wire.SnapKind(q.Get("kind")), Image: raw})
 		answer(w, http.StatusCreated, added, err)
 	}

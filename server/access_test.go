@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -46,6 +47,8 @@ func TestAccessLogLevels(t *testing.T) {
 		http.Error(w, "orca: exit 1\nmore", http.StatusBadGateway)
 	})
 	held := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusConflict) })
+	read := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { MarkRead(r.Context()) })
+	slow := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { time.Sleep(slowRequest) })
 	for _, c := range []struct {
 		h              http.Handler
 		method, target string
@@ -58,6 +61,8 @@ func TestAccessLogLevels(t *testing.T) {
 		{boom, "GET", "/v1/workspaces", "level=ERROR"},
 		{held, "POST", "/v1/leases/automations", "level=DEBUG"},
 		{held, "POST", "/v1/orders", "level=WARN"},
+		{read, "POST", "/v1/artifacts/a1/feedback/wait", "level=DEBUG"}, // an action of the kind read and a wait
+		{slow, "GET", "/v1/workspaces", "level=DEBUG"},
 	} {
 		line := logged(t, c.h, c.method, c.target, nil)
 		if !strings.Contains(line, c.level) {
@@ -69,13 +74,24 @@ func TestAccessLogLevels(t *testing.T) {
 	}
 }
 
-func TestAccessLogASlowReadIsInfo(t *testing.T) {
+func TestAccessLogMarksASlowRequest(t *testing.T) {
 	slow := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { time.Sleep(slowRequest) })
-	if line := logged(t, slow, "GET", "/v1/workspaces", nil); !strings.Contains(line, "level=INFO") {
-		t.Errorf("want INFO in %q", line)
+	if line := logged(t, slow, "GET", "/v1/workspaces", nil); !strings.Contains(line, "slow=true") {
+		t.Errorf("want slow in %q", line)
 	}
-	if line := logged(t, slow, "GET", "/v1/sessions/s1/stream", nil); !strings.Contains(line, "level=DEBUG") {
-		t.Errorf("want DEBUG in %q", line)
+	if line := logged(t, slow, "GET", "/v1/sessions/s1/stream", nil); strings.Contains(line, "slow=true") {
+		t.Errorf("want no slow in %q", line)
+	}
+}
+
+func TestAccessLogTrace(t *testing.T) {
+	const trace = "4bf92f3577b34da6a3ce929d0e0e4736"
+	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
+	for value, kept := range map[string]bool{"00-" + trace + "-00f067aa0ba902b7-01": true, "00-" + trace: false, "": false} {
+		line := logged(t, ok, "GET", "/v1/sessions", map[string]string{"Traceparent": value})
+		if strings.Contains(line, "trace="+trace) != kept || !regexp.MustCompile(`trace=[0-9a-f]{32} `).MatchString(line) {
+			t.Errorf("%q: %q", value, line)
+		}
 	}
 }
 

@@ -18,12 +18,13 @@ import (
 )
 
 const logsUsage = `usage:
-  oversire logs [--level debug|info|warn|error] [--grep T] [-n N] [--json]
+  oversire logs [--level debug|info|warn|error] [--source S] [--trace ID] [--grep T] [-n N] [--json]
   oversire logs level [debug|info]
   oversire logs clear
 The daemon of this machine keeps its log in <data>/logs/daemon.jsonl. The log holds no token, password or prompt.
---level shows that level and the higher levels. --grep shows the lines with that text. -n is the number of lines:
-200 by default, at most 2000. level with no value shows the level. OVERSIRE_LOG_LEVEL wins over the level.
+--level shows that level and the higher levels. --source shows the lines of one source. --trace shows the lines of one
+trace: give its first 6 characters or more. --grep shows the lines with that text. -n is the number of lines: 200 by
+default, at most 2000. level with no value shows the level. OVERSIRE_LOG_LEVEL wins over the level.
 Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon.`
 
 // logs runs `oversire logs [level|clear]`.
@@ -32,6 +33,7 @@ func (c *cli) logs(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("logs", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	level, grep := fs.String("level", "", ""), fs.String("grep", "", "")
+	source, trace := fs.String("source", "", ""), fs.String("trace", "", "")
 	n, asJSON := fs.Int("n", 200, ""), fs.Bool("json", false, "")
 	pos, err := workerParse(fs, args)
 	if err != nil || *n < 1 {
@@ -44,7 +46,7 @@ func (c *cli) logs(ctx context.Context, args []string) error {
 	var page wire.LogsPage
 	switch {
 	case len(pos) == 0:
-		q := url.Values{"level": {*level}, "q": {*grep}, "limit": {strconv.Itoa(*n)}}
+		q := url.Values{"level": {*level}, "source": {*source}, "trace": {*trace}, "q": {*grep}, "limit": {strconv.Itoa(*n)}}
 		if err := d.call(ctx, http.MethodGet, "/v1/logs?"+q.Encode(), nil, &page); err != nil {
 			return err
 		}
@@ -83,7 +85,8 @@ func (c *cli) logs(ctx context.Context, args []string) error {
 	return usage
 }
 
-const logsHelp = `  oversire logs [--level L] [--grep T] [-n N] [--json]  show the log of the daemon of this machine
+const logsHelp = `  oversire logs [--level L] [--source S] [--trace ID] [--grep T] [-n N] [--json]
+                                                       show the log of the daemon of this machine
   oversire logs level [debug|info]                     show or set the log level
   oversire logs clear                                  empty the log
 `

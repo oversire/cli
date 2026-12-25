@@ -63,7 +63,7 @@ const loginDays = 31
 
 // Events takes the event rows (*capture.Writer).
 type Events interface {
-	AddFor(s wire.DaemonSession, d wire.EventDraft)
+	AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventDraft)
 }
 
 // Book reads and writes the rate cards and the pricing of the accounts, and makes the engine.
@@ -445,7 +445,7 @@ func (b *Book) PutCard(ctx context.Context, c wire.RateCard, via string, by serv
 		}
 		summary += ")"
 	}
-	b.add(by, wire.EventDraft{ID: eventID("card", c.ID, now), At: now, Kind: wire.KindPriceChanged, Summary: summary, Payload: mustJSON(pl)})
+	b.add(ctx, by, wire.EventDraft{ID: eventID("card", c.ID, now), At: now, Kind: wire.KindPriceChanged, Summary: summary, Payload: mustJSON(pl)})
 	return b.Card(ctx, c.ID, nil)
 }
 
@@ -478,7 +478,7 @@ func changedModels(a, b []wire.RateRow) []string {
 
 // RemoveCard deletes a card that no account uses. The built-in card has no delete: its record goes and the built-in rows
 // come back (a reset).
-func (b *Book) RemoveCard(_ context.Context, id string, by server.Who) error {
+func (b *Book) RemoveCard(ctx context.Context, id string, by server.Who) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if _, ok, err := b.cards.Get(id); !ok {
@@ -509,7 +509,7 @@ func (b *Book) RemoveCard(_ context.Context, id string, by server.Who) error {
 	if err := writeError(id, b.cards.Delete(id)); err != nil {
 		return err
 	}
-	b.add(by, wire.EventDraft{ID: eventID("card", id, now), At: now, Kind: wire.KindPriceChanged, Summary: "Card " + id + " " + action,
+	b.add(ctx, by, wire.EventDraft{ID: eventID("card", id, now), At: now, Kind: wire.KindPriceChanged, Summary: "Card " + id + " " + action,
 		Payload: mustJSON(map[string]any{"target": "card", "card": id, "action": action})})
 	return nil
 }
@@ -592,7 +592,7 @@ func (b *Book) PutPricing(ctx context.Context, p wire.AccountPricing, by server.
 	if len(fields) > 0 {
 		pl["fields"] = fields
 	}
-	b.add(by, wire.EventDraft{ID: eventID("account", p.Account, now), At: now, Kind: wire.KindPriceChanged, Summary: summary, Payload: mustJSON(pl)})
+	b.add(ctx, by, wire.EventDraft{ID: eventID("account", p.Account, now), At: now, Kind: wire.KindPriceChanged, Summary: summary, Payload: mustJSON(pl)})
 	return b.Pricing(ctx, p.Account)
 }
 
@@ -613,7 +613,7 @@ func (b *Book) Forget(accepted []wire.StoreOp) {
 			slog.Warn("prices: forget the pricing of a removed account", "account", op.ID, "err", err)
 			continue
 		}
-		b.add(server.Who{Type: wire.ActorSystem, Via: "daemon"}, wire.EventDraft{ID: eventID("account", op.ID, now), At: now,
+		b.add(context.Background(), server.Who{Type: wire.ActorSystem, Via: "daemon"}, wire.EventDraft{ID: eventID("account", op.ID, now), At: now,
 			Kind: wire.KindPriceChanged, Summary: "Pricing of account " + op.ID + " removed",
 			Payload: mustJSON(map[string]any{"target": "account", "account": op.ID, "action": "removed", "reason": "account-removed"})})
 	}
@@ -631,12 +631,12 @@ func writeError(id string, err error) error {
 	return err
 }
 
-func (b *Book) add(by server.Who, d wire.EventDraft) {
+func (b *Book) add(ctx context.Context, by server.Who, d wire.EventDraft) {
 	if b.events == nil {
 		return
 	}
 	d.ActorType, d.Actor, d.Via = by.Type, by.Name, by.Via
-	b.events.AddFor(wire.DaemonSession{}, d)
+	b.events.AddFor(ctx, wire.DaemonSession{}, d)
 }
 
 func eventID(target, id string, at time.Time) string {

@@ -142,7 +142,7 @@ type stallRow struct {
 	idle    time.Duration
 }
 
-func (e *endRows) OnStalled(r wire.VerifyRun, _ wire.DaemonSession, episode int, idle time.Duration) {
+func (e *endRows) OnStalled(_ context.Context, r wire.VerifyRun, _ wire.DaemonSession, episode int, idle time.Duration) {
 	e.mu.Lock()
 	e.stall = append(e.stall, stallRow{r, episode, idle})
 	e.mu.Unlock()
@@ -150,19 +150,19 @@ func (e *endRows) OnStalled(r wire.VerifyRun, _ wire.DaemonSession, episode int,
 
 func (e *endRows) stalls() []stallRow { e.mu.Lock(); defer e.mu.Unlock(); return slices.Clone(e.stall) }
 
-func (e *endRows) OnDepsInstalled(_ wire.VerifyRun, _, repo, path, manager, _ string, _ time.Duration) {
+func (e *endRows) OnDepsInstalled(_ context.Context, _ wire.VerifyRun, _, repo, path, manager, _ string, _ time.Duration) {
 	e.mu.Lock()
 	e.deps = append(e.deps, manager+" "+repo+"/"+path)
 	e.mu.Unlock()
 }
 
-func (e *endRows) OnToolInstalled(r wire.VerifyRun, machine string, tool wire.VerifyToolchain, _ time.Duration) {
+func (e *endRows) OnToolInstalled(_ context.Context, r wire.VerifyRun, machine string, tool wire.VerifyToolchain, _ time.Duration) {
 	e.mu.Lock()
 	e.tools = append(e.tools, toolRow{r, machine, tool})
 	e.mu.Unlock()
 }
 
-func (e *endRows) OnEnd(r wire.VerifyRun, s wire.DaemonSession) {
+func (e *endRows) OnEnd(_ context.Context, r wire.VerifyRun, s wire.DaemonSession) {
 	e.mu.Lock()
 	e.runs, e.sess = append(e.runs, r), append(e.sess, s)
 	e.mu.Unlock()

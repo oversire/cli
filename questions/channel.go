@@ -145,7 +145,7 @@ func (c *Channel) WithPlans(p Plans) *Channel {
 
 // EventAdder takes the event rows (capture.Writer).
 type EventAdder interface {
-	Add(session string, d wire.EventDraft)
+	Add(ctx context.Context, session string, d wire.EventDraft)
 }
 
 // WithEvents writes a question.answered row for each answer that the daemon types.
@@ -852,7 +852,7 @@ func (c *Channel) answer(ctx context.Context, id string, a wire.QuestionAnswer, 
 		c.given[id] = a
 		c.mu.Unlock()
 		if human {
-			c.answered(rec.s, q, now)
+			c.answered(ctx, rec.s, q, now)
 		}
 		if q.Via == wire.ViaPermission && c.decide != nil {
 			c.decide.Decided(rec.s.ID, now)
@@ -873,7 +873,7 @@ func (c *Channel) answer(ctx context.Context, id string, a wire.QuestionAnswer, 
 }
 
 // answered writes the question.answered row of an answer from the app.
-func (c *Channel) answered(s wire.DaemonSession, q wire.DaemonQuestion, now time.Time) {
+func (c *Channel) answered(ctx context.Context, s wire.DaemonSession, q wire.DaemonQuestion, now time.Time) {
 	if c.events == nil {
 		return
 	}
@@ -882,7 +882,7 @@ func (c *Channel) answered(s wire.DaemonSession, q wire.DaemonQuestion, now time
 		text = q.Items[0].Text
 	}
 	payload, _ := json.Marshal(map[string]any{"question": text, "waitedSec": int(now.Sub(q.AskedAt).Round(time.Second) / time.Second), "channel": "app"})
-	c.events.Add(s.ID, wire.EventDraft{ID: "question:" + q.ID + ":answered", At: now, Kind: wire.KindQuestionAnswered,
+	c.events.Add(ctx, s.ID, wire.EventDraft{ID: "question:" + q.ID + ":answered", At: now, Kind: wire.KindQuestionAnswered,
 		ActorType: wire.ActorHuman, Via: "app", Summary: "You answered: " + text, Payload: payload})
 }
 

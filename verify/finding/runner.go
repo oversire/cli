@@ -84,9 +84,9 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 }
 
-func (r *Runner) emit(d wire.EventDraft) {
+func (r *Runner) emit(ctx context.Context, d wire.EventDraft) {
 	if r.events != nil {
-		r.events.Add("", d)
+		r.events.Add(ctx, "", d)
 	}
 }
 
@@ -114,7 +114,7 @@ func (r *Runner) Once(ctx context.Context) (Report, error) {
 		if err := ctx.Err(); err != nil {
 			return rep, err
 		}
-		if err := r.apply(d, in, long, &rep); err != nil {
+		if err := r.apply(ctx, d, in, long, &rep); err != nil {
 			return rep, err
 		}
 	}
@@ -139,7 +139,7 @@ func longRuns(in Input, now time.Time) []ciRun {
 	return out
 }
 
-func (r *Runner) apply(d Detector, in Input, long []ciRun, rep *Report) error {
+func (r *Runner) apply(ctx context.Context, d Detector, in Input, long []ciRun, rep *Report) error {
 	tr := TraitsOf(d)
 	din := in
 	if !tr.PerRun {
@@ -161,11 +161,11 @@ func (r *Runner) apply(d Detector, in Input, long []ciRun, rep *Report) error {
 		switch {
 		case opened:
 			rep.Opened++
-			r.emit(openedDraft(f))
+			r.emit(ctx, openedDraft(f))
 			r.notify(f)
 		case had && before.State != f.State:
 			rep.Changed++
-			r.emit(changedDraft(f, before.State, string(wire.ByDetector), reason))
+			r.emit(ctx, changedDraft(f, before.State, string(wire.ByDetector), reason))
 			r.notify(f)
 		}
 	}
@@ -174,7 +174,7 @@ func (r *Runner) apply(d Detector, in Input, long []ciRun, rep *Report) error {
 		return err
 	}
 	for _, repo := range repos {
-		if err := r.resolve(d, tr, repo, seen[repo], din, rep); err != nil {
+		if err := r.resolve(ctx, d, tr, repo, seen[repo], din, rep); err != nil {
 			return err
 		}
 	}
@@ -194,7 +194,7 @@ func (r *Runner) resolvable(d Detector, tr Traits, in Input) ([]string, error) {
 	return slices.DeleteFunc(repos, func(repo string) bool { return !have[repo] }), nil
 }
 
-func (r *Runner) resolve(d Detector, tr Traits, repo string, seen []string, in Input, rep *Report) error {
+func (r *Runner) resolve(ctx context.Context, d Detector, tr Traits, repo string, seen []string, in Input, rep *Report) error {
 	active, err := r.st.Active(d.ID(), repo)
 	if err != nil {
 		return err
@@ -220,7 +220,7 @@ func (r *Runner) resolve(d Detector, tr Traits, repo string, seen []string, in I
 	}
 	for _, f := range fixed {
 		rep.Fixed++
-		r.emit(changedDraft(f, before[f.ID], string(wire.ByDetector), "The detector found no more evidence."))
+		r.emit(ctx, changedDraft(f, before[f.ID], string(wire.ByDetector), "The detector found no more evidence."))
 		r.notify(f)
 	}
 	return nil

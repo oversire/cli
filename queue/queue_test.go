@@ -156,7 +156,7 @@ type rows struct {
 	drafts []wire.EventDraft
 }
 
-func (r *rows) AddFor(_ wire.DaemonSession, d wire.EventDraft) {
+func (r *rows) AddFor(_ context.Context, _ wire.DaemonSession, d wire.EventDraft) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.drafts = append(r.drafts, d)
@@ -269,7 +269,7 @@ func newRig(t *testing.T) *rig {
 	r.edit(settings.Agents, func(v map[string]any) { v["startLabel"] = "" })
 
 	catalog := agents.NewCatalog(oplog, accounts{}, r.rows, device, clock)
-	_, err = catalog.Put(wire.AgentDef{Name: "bad", CLI: "claude", Command: "claude | tee log"}, server.Who{Type: wire.ActorHuman})
+	_, err = catalog.Put(context.Background(), wire.AgentDef{Name: "bad", CLI: "claude", Command: "claude | tee log"}, server.Who{Type: wire.ActorHuman})
 	must(err)
 
 	self := wire.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}

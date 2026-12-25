@@ -22,7 +22,7 @@ func zaiDef() wire.AgentAccountDef {
 func checkFixture(t *testing.T, def wire.AgentAccountDef) (*defsFixture, *srFixture) {
 	t.Helper()
 	f := newDefs(t)
-	if _, err := f.defs.Put(def, person); err != nil {
+	if _, err := f.defs.Put(context.Background(), def, person); err != nil {
 		t.Fatal(err)
 	}
 	sr := newSecretReader(t, visorClaude())
@@ -126,7 +126,7 @@ func (f *fakeMachines) ReadMachine(_ context.Context, machine string) (wire.Agen
 
 func TestCheckSubscriptionAsksMachine(t *testing.T) {
 	f := newDefs(t)
-	f.defs.Put(wire.AgentAccountDef{ID: "claude:personal", Harness: "claude", Provider: wire.ProviderAnthropic, Login: wire.AccountLoginSubscription,
+	f.defs.Put(context.Background(), wire.AgentAccountDef{ID: "claude:personal", Harness: "claude", Provider: wire.ProviderAnthropic, Login: wire.AccountLoginSubscription,
 		Machines: []string{"mini", "mbp"}}, person)
 	fm := &fakeMachines{reps: map[string]wire.AgentAccountReport{
 		"mbp":  {Machine: "mbp", Accounts: []wire.AgentAccount{loginRow("mbp", t0, fiveHour(20, nil))}},
@@ -143,7 +143,7 @@ func TestCheckSubscriptionAsksMachine(t *testing.T) {
 		t.Fatalf("res = %+v", res)
 	}
 	// A machine that does not answer.
-	f.defs.Put(wire.AgentAccountDef{ID: "claude:any", Harness: "claude", Provider: wire.ProviderAnthropic, Login: wire.AccountLoginSubscription}, person)
+	f.defs.Put(context.Background(), wire.AgentAccountDef{ID: "claude:any", Harness: "claude", Provider: wire.ProviderAnthropic, Login: wire.AccountLoginSubscription}, person)
 	res, _ = f.defs.Check(context.Background(), "claude:any", "mba")
 	if res.OK || res.Error == nil || res.Error.Message != "mba did not answer." {
 		t.Fatalf("res = %+v", res)

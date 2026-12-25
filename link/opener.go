@@ -2,6 +2,7 @@ package link
 
 import (
 	"cmp"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -37,7 +38,7 @@ type Group interface {
 
 // Events writes the rows of the daemon (capture.Writer).
 type Events interface {
-	AddFor(s wire.DaemonSession, d wire.EventDraft)
+	AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventDraft)
 }
 
 var (
@@ -106,7 +107,7 @@ func (o *Opener) receivers(self string) (out []receiver) {
 }
 
 // Open sends the route to a client: one of the machine on, else the best one.
-func (o *Opener) Open(p Path, on string, src wire.OpenSource, agent string) (wire.OpenResult, error) {
+func (o *Opener) Open(ctx context.Context, p Path, on string, src wire.OpenSource, agent string) (wire.OpenResult, error) {
 	g, _ := o.group.Snapshot()
 	self := o.group.Self().Machine
 	if on != "" && !knows(g, self, on) {
@@ -125,7 +126,7 @@ func (o *Opener) Open(p Path, on string, src wire.OpenSource, agent string) (wir
 		}
 		idle := max(0, int(o.now().Sub(r.inputAt).Seconds()))
 		o.Log.Info("link open", "id", id, "route", p.Route, "machine", r.machine, "how", how, "source", src)
-		o.write(id, p, r.machine, how, src, agent)
+		o.write(ctx, id, p, r.machine, how, src, agent)
 		return wire.OpenResult{ID: id, Machine: r.machine, How: how, Idle: &idle, Group: g.Name}, nil
 	}
 	switch {
@@ -137,7 +138,7 @@ func (o *Opener) Open(p Path, on string, src wire.OpenSource, agent string) (wir
 	return wire.OpenResult{}, &NotRunningError{on}
 }
 
-func (o *Opener) write(id string, p Path, machine string, how wire.OpenHow, src wire.OpenSource, agent string) {
+func (o *Opener) write(ctx context.Context, id string, p Path, machine string, how wire.OpenHow, src wire.OpenSource, agent string) {
 	if o.events == nil {
 		return
 	}
@@ -152,7 +153,7 @@ func (o *Opener) write(id string, p Path, machine string, how wire.OpenHow, src 
 	if agent != "" {
 		d.ActorType, d.Actor = wire.ActorAgent, agent
 	}
-	o.events.AddFor(wire.DaemonSession{}, d)
+	o.events.AddFor(ctx, wire.DaemonSession{}, d)
 }
 
 func knows(g wire.Group, self, machine string) bool {
@@ -198,7 +199,7 @@ func (o *Opener) serveGo(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if r.Method != http.MethodHead && r.Header.Get("Sec-Purpose") != "prefetch" && o.allowRow() {
-		o.write(newID(), p, "", wire.OpenByClick, wire.OpenWeb, "")
+		o.write(r.Context(), newID(), p, "", wire.OpenByClick, wire.OpenWeb, "")
 	}
 	http.Redirect(w, r, to, http.StatusFound)
 }
@@ -232,7 +233,7 @@ func (o *Opener) serveOpen(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	res, err := o.Open(p, req.On, wire.OpenCLI, req.Agent)
+	res, err := o.Open(r.Context(), p, req.On, wire.OpenCLI, req.Agent)
 	if err != nil {
 		server.WriteError(w, openStatus(err), err.Error())
 		return

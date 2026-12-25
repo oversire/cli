@@ -1,6 +1,7 @@
 package keepgoing
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -192,7 +193,7 @@ func (r *Resumer) onStopFailure(session string, p limitPayload, now time.Time) {
 	pid := planID(session, l)
 	h := holder{session: session, resetsAt: copyTimePtr(l.ResetsAt), planned: resume == wire.LimitPlanned, seen: now, instance: p.Instance}
 	r.holders[pid] = h
-	r.limitedRow(session, l, now)
+	r.limitedRow(context.Background(), session, l, now)
 }
 
 func (r *Resumer) onPrompt(ev hooks.Event, p limitPayload, now time.Time) {
@@ -220,7 +221,7 @@ func (r *Resumer) onPrompt(ev hooks.Event, p limitPayload, now time.Time) {
 	}
 	if s.Limit != nil {
 		if s.Limit.Resume == wire.LimitPlanned {
-			r.canceledRow(session, "prompt", s.Limit.ResetsAt, now)
+			r.canceledRow(context.Background(), session, "prompt", s.Limit.ResetsAt, now)
 		}
 		r.book.ClearLimit(session)
 	}
@@ -254,7 +255,7 @@ func (r *Resumer) onResumed(session string, p limitPayload, now time.Time) {
 			text = r.settings.Get().LimitResume().Text
 		}
 		if s.Limit == nil || s.Limit.Provider != wire.LimitProviderPace {
-			r.resumedRow(session, s.Limit, text, now)
+			r.resumedRow(context.Background(), session, s.Limit, text, now)
 		}
 		delete(r.sent, session)
 		return
@@ -270,7 +271,7 @@ func (r *Resumer) onResumed(session string, p limitPayload, now time.Time) {
 			h.planned, h.sent = false, false
 			r.holders[pid] = h
 		}
-		r.canceledRow(session, "failed", resetsAt, now)
+		r.canceledRow(context.Background(), session, "failed", resetsAt, now)
 	}
 	delete(r.sent, session)
 	delete(r.resumed, session)
@@ -279,7 +280,7 @@ func (r *Resumer) onResumed(session string, p limitPayload, now time.Time) {
 func (r *Resumer) onSessionEnd(session string, now time.Time) {
 	for _, h := range r.holders {
 		if h.session == session && h.planned {
-			r.canceledRow(session, "sessionEnd", h.resetsAt, now)
+			r.canceledRow(context.Background(), session, "sessionEnd", h.resetsAt, now)
 			break
 		}
 	}
@@ -432,7 +433,7 @@ func cmpOr(a, b string) string {
 }
 
 // Switched handles the Keep going switch of a session. Off cancels the planned resume. On plans again when the reset is ahead.
-func (r *Resumer) Switched(session string, on bool) {
+func (r *Resumer) Switched(ctx context.Context, session string, on bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s, ok := r.book.Get(session)
@@ -449,7 +450,7 @@ func (r *Resumer) Switched(session string, on bool) {
 			l.ResumeAt = nil
 		})
 		if wasPlanned {
-			r.canceledRow(session, "off", resetsAt, now)
+			r.canceledRow(ctx, session, "off", resetsAt, now)
 		}
 		if h, ok := r.holders[pid]; ok {
 			h.planned, h.sent = false, false
@@ -479,7 +480,7 @@ func (r *Resumer) FromResume(session, prompt string) bool {
 }
 
 // ResumeAt plans a resume of a limited session at at. by is "now" or "at".
-func (r *Resumer) ResumeAt(id string, at time.Time, by string) (wire.DaemonSession, error) {
+func (r *Resumer) ResumeAt(ctx context.Context, id string, at time.Time, by string) (wire.DaemonSession, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s, ok := r.book.Get(id)
@@ -514,7 +515,7 @@ func (r *Resumer) ResumeAt(id string, at time.Time, by string) (wire.DaemonSessi
 	r.holders[pid] = h
 	delete(r.sent, id)
 	delete(r.resumed, id)
-	r.plannedRow(id, s2.Limit, at, by, now)
+	r.plannedRow(ctx, id, s2.Limit, at, by, now)
 	return s2, nil
 }
 
@@ -556,7 +557,7 @@ func (r *Resumer) Expect(id, text string) {
 	r.sent[id] = text
 }
 
-func (r *Resumer) limitedRow(session string, l *wire.SessionLimit, now time.Time) {
+func (r *Resumer) limitedRow(ctx context.Context, session string, l *wire.SessionLimit, now time.Time) {
 	if r.events == nil {
 		return
 	}
@@ -592,11 +593,11 @@ func (r *Resumer) limitedRow(session string, l *wire.SessionLimit, now time.Time
 	}
 	payload, _ := json.Marshal(pl)
 	id := fmt.Sprintf("limit:%s:%s:limited:%d", session, resetsKey(l.ResetsAt), l.InRow)
-	r.events.Add(session, wire.EventDraft{ID: id, At: now, Kind: wire.KindSessionLimited, ActorType: wire.ActorSystem,
+	r.events.Add(ctx, session, wire.EventDraft{ID: id, At: now, Kind: wire.KindSessionLimited, ActorType: wire.ActorSystem,
 		Actor: "auto-resume", Via: "hook", Summary: wire.Clip(summary, wire.MaxEventSummary), Payload: payload})
 }
 
-func (r *Resumer) resumedRow(session string, l *wire.SessionLimit, text string, now time.Time) {
+func (r *Resumer) resumedRow(ctx context.Context, session string, l *wire.SessionLimit, text string, now time.Time) {
 	if r.events == nil {
 		return
 	}
@@ -625,11 +626,11 @@ func (r *Resumer) resumedRow(session string, l *wire.SessionLimit, text string, 
 	}
 	payload, _ := json.Marshal(pl)
 	id := fmt.Sprintf("limit:%s:%s:resumed:%d", session, resetsKey(resetsAt), inRow)
-	r.events.Add(session, wire.EventDraft{ID: id, At: now, Kind: wire.KindSessionResumed, ActorType: wire.ActorSystem,
+	r.events.Add(ctx, session, wire.EventDraft{ID: id, At: now, Kind: wire.KindSessionResumed, ActorType: wire.ActorSystem,
 		Actor: "auto-resume", Via: "hook", Summary: summary, Payload: payload})
 }
 
-func (r *Resumer) plannedRow(session string, l *wire.SessionLimit, at time.Time, by string, now time.Time) {
+func (r *Resumer) plannedRow(ctx context.Context, session string, l *wire.SessionLimit, at time.Time, by string, now time.Time) {
 	if r.events == nil {
 		return
 	}
@@ -640,11 +641,11 @@ func (r *Resumer) plannedRow(session string, l *wire.SessionLimit, at time.Time,
 	payload, _ := json.Marshal(pl)
 	id := fmt.Sprintf("limit:%s:%s:planned:%d", session, resetsKey(l.ResetsAt), at.Unix())
 	summary := "Resume planned at " + at.UTC().Format(time.RFC3339)
-	r.events.Add(session, wire.EventDraft{ID: id, At: now, Kind: wire.KindSessionResumePlanned, ActorType: wire.ActorHuman,
+	r.events.Add(ctx, session, wire.EventDraft{ID: id, At: now, Kind: wire.KindSessionResumePlanned, ActorType: wire.ActorHuman,
 		Via: "app", Summary: summary, Payload: payload})
 }
 
-func (r *Resumer) canceledRow(session, reason string, resetsAt *time.Time, now time.Time) {
+func (r *Resumer) canceledRow(ctx context.Context, session, reason string, resetsAt *time.Time, now time.Time) {
 	if r.events == nil {
 		return
 	}
@@ -665,7 +666,7 @@ func (r *Resumer) canceledRow(session, reason string, resetsAt *time.Time, now t
 	case "failed":
 		summary = "Resume canceled: the resume did not go through"
 	}
-	r.events.Add(session, wire.EventDraft{ID: id, At: now, Kind: wire.KindSessionResumeCanceled, ActorType: wire.ActorSystem,
+	r.events.Add(ctx, session, wire.EventDraft{ID: id, At: now, Kind: wire.KindSessionResumeCanceled, ActorType: wire.ActorSystem,
 		Actor: "auto-resume", Via: "daemon", Summary: summary, Payload: payload})
 }
 
@@ -685,7 +686,7 @@ func (r *Resumer) serveResume(w http.ResponseWriter, req *http.Request) {
 	if body.At != nil {
 		at, by = *body.At, "at"
 	}
-	s, err := r.ResumeAt(req.PathValue("id"), at, by)
+	s, err := r.ResumeAt(req.Context(), req.PathValue("id"), at, by)
 	switch {
 	case errors.Is(err, ErrNoSession):
 		server.WriteError(w, http.StatusNotFound, err.Error())

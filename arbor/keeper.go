@@ -53,7 +53,7 @@ func NewHubClient(arborHome string) (Client, error) {
 
 // Rows writes the event rows of the daemon (capture.Writer).
 type Rows interface {
-	AddFor(s wire.DaemonSession, d wire.EventDraft)
+	AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventDraft)
 }
 
 // Options is the config of a keeper.
@@ -320,7 +320,7 @@ func (k *Keeper) pass(ctx context.Context, trigger string) error {
 			k.Kick()
 			return nil
 		}
-		k.rowStarted(now, info, startTrigger)
+		k.rowStarted(ctx, now, info, startTrigger)
 	case ferr != nil:
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -411,7 +411,7 @@ func (k *Keeper) pass(ctx context.Context, trigger string) error {
 			if root == "" {
 				root = folder
 			}
-			k.rowWorkspaceAdded(now, i, root, len(added.TakenIn))
+			k.rowWorkspaceAdded(ctx, now, i, root, len(added.TakenIn))
 		}
 	}
 
@@ -657,7 +657,7 @@ func (k *Keeper) folders(ctx context.Context) []string {
 	return slices.Compact(out)
 }
 
-func (k *Keeper) rowStarted(now time.Time, info hub.Info, trigger string) {
+func (k *Keeper) rowStarted(ctx context.Context, now time.Time, info hub.Info, trigger string) {
 	if k.o.Rows == nil {
 		return
 	}
@@ -671,10 +671,10 @@ func (k *Keeper) rowStarted(now time.Time, info hub.Info, trigger string) {
 		Kind: wire.KindArborStarted, Machine: k.o.Machine, ActorType: wire.ActorSystem, Actor: "arbor-keeper", Via: "daemon",
 		Summary: fmt.Sprintf("Arbor %s hub started on %s", info.Version, k.o.Machine), Payload: payload,
 	}
-	k.o.Rows.AddFor(wire.DaemonSession{}, d)
+	k.o.Rows.AddFor(ctx, wire.DaemonSession{}, d)
 }
 
-func (k *Keeper) rowWorkspaceAdded(now time.Time, index int, root string, took int) {
+func (k *Keeper) rowWorkspaceAdded(ctx context.Context, now time.Time, index int, root string, took int) {
 	if k.o.Rows == nil {
 		return
 	}
@@ -684,11 +684,11 @@ func (k *Keeper) rowWorkspaceAdded(now time.Time, index int, root string, took i
 		Kind: wire.KindArborWorkspaceAdded, Machine: k.o.Machine, ActorType: wire.ActorSystem, Actor: "arbor-keeper", Via: "daemon",
 		Summary: fmt.Sprintf("Arbor added 1 workspace (%d taken in)", took), Payload: payload,
 	}
-	k.o.Rows.AddFor(wire.DaemonSession{}, d)
+	k.o.Rows.AddFor(ctx, wire.DaemonSession{}, d)
 }
 
 // SetEnabled saves arbor.enabled and writes a settings.changed row on a change. Then it kicks the keeper.
-func (k *Keeper) SetEnabled(v wire.ArborSettings) (wire.ArborState, error) {
+func (k *Keeper) SetEnabled(ctx context.Context, v wire.ArborSettings) (wire.ArborState, error) {
 	k.cfgMu.Lock()
 	cfg, _, err := k.o.Paths.LoadConfig()
 	if err != nil {
@@ -712,7 +712,7 @@ func (k *Keeper) SetEnabled(v wire.ArborSettings) (wire.ArborState, error) {
 			via = "cli"
 		}
 		payload, _ := json.Marshal(map[string]any{"section": "arbor", "keys": []string{"enabled"}, "from": k.o.Machine})
-		k.o.Rows.AddFor(wire.DaemonSession{}, wire.EventDraft{
+		k.o.Rows.AddFor(ctx, wire.DaemonSession{}, wire.EventDraft{
 			ID: fmt.Sprintf("arbor-setting:%s:%d", k.o.Machine, now.UnixMilli()), At: now,
 			Kind: wire.KindSettingsChanged, Machine: k.o.Machine, ActorType: wire.ActorHuman, Via: via,
 			Summary: "Arbor settings changed from " + k.o.Machine, Payload: payload,
@@ -737,7 +737,7 @@ func (k *Keeper) Routes() []server.Route {
 			if !server.Decode(w, r, maxSettingsBody, "", &v) {
 				return
 			}
-			s, err := k.SetEnabled(v)
+			s, err := k.SetEnabled(r.Context(), v)
 			if err != nil {
 				server.WriteError(w, http.StatusInternalServerError, err.Error())
 				return

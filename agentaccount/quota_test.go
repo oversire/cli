@@ -121,7 +121,7 @@ func TestLedgerFoldsOneZAIAccount(t *testing.T) {
 	tl := newTestLedger(t)
 	secret := wire.AgentAccountOrigin{Kind: wire.OriginSecret, Scope: wire.AgentSecretAccount, Agent: "claude:zai", Key: "ANTHROPIC_AUTH_TOKEN"}
 	login := wire.AgentAccountOrigin{Kind: wire.OriginLogin, Machine: "mbp", Home: wire.OriginHomeUser}
-	tl.SetSecrets([]wire.AgentAccount{zaiRow("claude-zzz", t0, 30, zaiReset, secret)})
+	tl.SetSecrets(context.Background(), []wire.AgentAccount{zaiRow("claude-zzz", t0, 30, zaiReset, secret)})
 	open := zaiRow("opencode-aaa", t0.Add(time.Minute), 31, zaiReset, login)
 	open.Harness, open.Machines = "opencode", []string{"mbp"}
 	other := zaiRow("opencode-bbb", t0, 5, zaiReset.Add(time.Millisecond), login)

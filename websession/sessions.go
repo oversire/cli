@@ -5,6 +5,7 @@ package websession
 
 import (
 	"cmp"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -47,9 +48,9 @@ type Roster interface {
 	Snapshot() (wire.Group, bool)
 	Device(id string) (wire.GroupDevice, bool)
 	MemberEndpoint(machine string) (base, token string, ok bool)
-	AddBrowser(name string, a wire.WebAccess, who server.Who) (wire.GroupDevice, error)
-	LeaveDevice(id string, who server.Who) error
-	AccessChanged(d wire.GroupDevice, a wire.WebAccess, who server.Who)
+	AddBrowser(ctx context.Context, name string, a wire.WebAccess, who server.Who) (wire.GroupDevice, error)
+	LeaveDevice(ctx context.Context, id string, who server.Who) error
+	AccessChanged(ctx context.Context, d wire.GroupDevice, a wire.WebAccess, who server.Who)
 	Limited(http.HandlerFunc) http.HandlerFunc
 }
 
@@ -168,7 +169,7 @@ func (s *Sessions) take(code string) bool {
 }
 
 // Pair uses the code, adds the browser to the roster and makes its session.
-func (s *Sessions) Pair(code string, a wire.WebAccess, userAgent string) (string, wire.WebDevice, error) {
+func (s *Sessions) Pair(ctx context.Context, code string, a wire.WebAccess, userAgent string) (string, wire.WebDevice, error) {
 	if a != wire.WebAnswer && a != wire.WebFull {
 		return "", wire.WebDevice{}, errAccess
 	}
@@ -185,7 +186,7 @@ func (s *Sessions) Pair(code string, a wire.WebAccess, userAgent string) (string
 	token := tokenPrefix + base64.RawURLEncoding.EncodeToString(raw)
 	name := deviceName(userAgent)
 	who := server.Who{Type: wire.ActorHuman, Via: "web@" + name}
-	d, err := s.roster.AddBrowser(name, a, who)
+	d, err := s.roster.AddBrowser(ctx, name, a, who)
 	if err != nil {
 		return "", wire.WebDevice{}, err
 	}
@@ -193,7 +194,7 @@ func (s *Sessions) Pair(code string, a wire.WebAccess, userAgent string) (string
 	err = s.saveLocked(append(s.list, session{Device: d.DeviceID, Hash: hash(token), Access: a}))
 	s.mu.Unlock()
 	if err != nil {
-		return "", wire.WebDevice{}, errors.Join(err, s.roster.LeaveDevice(d.DeviceID, who))
+		return "", wire.WebDevice{}, errors.Join(err, s.roster.LeaveDevice(ctx, d.DeviceID, who))
 	}
 	return token, wire.WebDevice{DeviceID: d.DeviceID, Name: d.Name, Access: a, PairedAt: d.IssuedAt, Active: true}, nil
 }
@@ -212,7 +213,7 @@ func (s *Sessions) saveLocked(list []session) error {
 }
 
 // SetAccess changes the access of a browser and closes its sockets.
-func (s *Sessions) SetAccess(id string, a wire.WebAccess, who server.Who) error {
+func (s *Sessions) SetAccess(ctx context.Context, id string, a wire.WebAccess, who server.Who) error {
 	if a != wire.WebAnswer && a != wire.WebFull {
 		return errAccess
 	}
@@ -240,7 +241,7 @@ func (s *Sessions) SetAccess(id string, a wire.WebAccess, who server.Who) error 
 	if err != nil {
 		return err
 	}
-	s.roster.AccessChanged(d, a, who)
+	s.roster.AccessChanged(ctx, d, a, who)
 	s.srv.Drop(id)
 	return nil
 }

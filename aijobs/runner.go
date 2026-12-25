@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/ai"
+	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
 )
@@ -67,10 +68,15 @@ func (r *Runner) look(ctx context.Context, name string, after *time.Time, due fu
 	if ctx.Err() != nil || !r.o.Owns() || now.Before(*after) || !due(now) {
 		return
 	}
-	if err := job(ctx, now); err != nil && ctx.Err() == nil {
-		*after = now.Add(jobRetry)
-		r.o.Log.Warn("ai: job", "job", name, "err", err)
+	run, line := obs.Unit(obs.WithLogger(ctx, r.o.Log), "job", "ai."+name)
+	err := job(run, now)
+	if ctx.Err() != nil {
+		err = nil // the runner stops
 	}
+	if err != nil {
+		*after = now.Add(jobRetry)
+	}
+	line.End(err)
 }
 
 // Failed takes the runs of one read of the poller and returns at once. It asks for the reason of each new failure
@@ -91,9 +97,9 @@ func (r *Runner) Failed(repo string, runs []wire.CIRun, watched func(wire.CIRun)
 			continue
 		}
 		go func() {
-			if err := r.explain(context.Background(), repo, run); err != nil {
-				r.o.Log.Warn("ai: no reason of a failed run", "run", run.URL, "err", err)
-			}
+			ctx, line := obs.Unit(obs.WithLogger(context.Background(), r.o.Log), "job", "ai.failedRun")
+			line.Add(slog.String("run", run.URL))
+			line.End(r.explain(ctx, repo, run))
 		}()
 	}
 }

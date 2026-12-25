@@ -413,7 +413,7 @@ func (d *Definitions) change(ctx context.Context, who server.Who, label string, 
 		d.push(e)
 	}
 	if ev != nil {
-		d.row(who, *ev)
+		d.row(ctx, who, *ev)
 	}
 	return nil
 }
@@ -432,7 +432,7 @@ type event struct {
 	fix        string // the labels of the fixes
 }
 
-func (d *Definitions) row(who server.Who, e event) {
+func (d *Definitions) row(ctx context.Context, who server.Who, e event) {
 	payload := map[string]any{"runbook": e.id, "action": e.action}
 	text := "Runbook " + e.id + " " + e.action
 	if e.fix != "" {
@@ -449,7 +449,7 @@ func (d *Definitions) row(who server.Who, e event) {
 	}
 	raw, _ := json.Marshal(payload) // strings only
 	now := time.Now().UTC()
-	d.o.Rows.AddFor(wire.DaemonSession{}, wire.EventDraft{
+	d.o.Rows.AddFor(ctx, wire.DaemonSession{}, wire.EventDraft{
 		ID:        fmt.Sprintf("runbook:%s:%s:%s:%d", d.o.Machine, e.id, e.action, now.UnixNano()),
 		At:        now,
 		Kind:      wire.KindRunbookChanged,

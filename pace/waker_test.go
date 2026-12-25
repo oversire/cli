@@ -21,7 +21,7 @@ import (
 )
 
 // Add keeps a row of the Waker.
-func (f *fakeEvents) Add(_ string, d wire.EventDraft) { f.rows = append(f.rows, d) }
+func (f *fakeEvents) Add(_ context.Context, _ string, d wire.EventDraft) { f.rows = append(f.rows, d) }
 
 func (f *fakeEvents) kinds() string {
 	var out []string

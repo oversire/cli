@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -252,7 +253,7 @@ func (m *mcp) run(r *http.Request, s Spec, input json.RawMessage) mcpResult {
 	session, _, _ := strings.Cut(r.Header.Get(mcpSession), ".")
 	who := server.WhoCalls(r, m.book.o.Machine)
 	in := wire.ActionRequest{Args: input, Agent: cmp.Or(server.WhoCalls(r, "").Name, clientName(session), "mcp")}
-	res, err := m.book.command(r.Context(), s, who, mayHop(r), in)
+	res, err := m.book.command(r.Context(), s, who, mayHop(r), in, obs.Current(r.Context()))
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return toolResult(s.timeoutText("The daemon", input), true)
