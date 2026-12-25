@@ -286,7 +286,7 @@ func (r *consumption) nextRetry(ctx context.Context) (time.Time, error) {
 
 const (
 	FrameEvent = "event"
-	FrameLive  = "live" // the reader is at the head
+	FrameLive  = "live" // the reader is at the head: at the start, after a gap and after rows of no topic
 	FrameGap   = "gap"  // the reader must load its data again
 
 	// MaxBehind is the most rows that a reader can be behind the head, of all topics.
@@ -353,7 +353,8 @@ type stream struct {
 	match filter
 	out   chan Frame
 	pos   int64
-	live  bool // the reader got FrameLive after the start or the last gap
+	told  int64 // the seq of the last frame
+	live  bool  // the reader got FrameLive after the start or the last gap
 }
 
 // Subscribe gives the rows after the seq after that match one of the topics, then the new ones. The end of ctx
@@ -387,6 +388,7 @@ func (l *Log) Subscribe(ctx context.Context, list []string, after int64) (<-chan
 func (s *stream) send(ctx context.Context, f Frame) error {
 	select {
 	case s.out <- f:
+		s.told = f.Seq
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
@@ -426,7 +428,7 @@ func (s *stream) step(ctx context.Context) (more bool, err error) {
 		return true, nil
 	}
 	s.pos = head
-	if s.live {
+	if s.live && s.told >= head {
 		return false, nil
 	}
 	s.live = true
