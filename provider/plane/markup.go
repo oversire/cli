@@ -11,6 +11,9 @@ import (
 
 // This is a port of PlaneMarkup.swift. The app and the daemon write the same docs, so the output is byte-equal.
 
+// Markdown is markdown for cmd/plane-move, and goes away with that tool.
+func Markdown(html string, name func(id string) string) string { return markdown(html, name) }
+
 // markdown turns the editor HTML of Plane into Markdown. name gives the name of a mentioned user, or "".
 func markdown(html string, name func(id string) string) string {
 	var w writer
