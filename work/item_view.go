@@ -149,6 +149,10 @@ func (r *Reads) full(x *reading, p *pageData, out *wire.ItemView) {
 			out.Images[id] = imagePath + id + "?key=" + it.Item.Key
 		}
 	}
+	// The relations of a deleted ticket do not load.
+	if !it.Item.DeletedAt.IsZero() {
+		return
+	}
 	list, loaded := r.rel.Of(it.Item.Key)
 	if p.relations != nil || !loaded {
 		out.Notes = append(out.Notes, "The relations did not load.")

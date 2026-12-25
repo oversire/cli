@@ -143,6 +143,9 @@ func TestDeleteRestoreArchive(t *testing.T) {
 			t.Errorf("a deleted item = %s, want %s", got, want)
 		}
 	}
+	if strings.Contains(got, "did not load") {
+		t.Errorf("a deleted item has a false note: %s", got)
+	}
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/item-files/"+file+"?key=ABC-1", nil))
 	if w.Body.String() != "bytes" {
