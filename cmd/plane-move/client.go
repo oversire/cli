@@ -46,10 +46,10 @@ func gone(err error) bool {
 	return errors.As(err, &s) && (s.code == http.StatusNotFound || s.code == http.StatusGone)
 }
 
-// refused tells that Plane does not have the thing for this call. A bad token is not such a case.
+// refused is a final answer that is not about an unknown token.
 func refused(err error) bool {
 	var s statusError
-	return errors.As(err, &s) && s.code != http.StatusUnauthorized
+	return errors.As(err, &s) && s.code != http.StatusUnauthorized && s.code != http.StatusForbidden
 }
 
 type clock interface {

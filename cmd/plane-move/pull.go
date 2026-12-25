@@ -283,14 +283,32 @@ func (p *Pull) one(ctx context.Context, name, path string, query url.Values) ([]
 
 // none keeps that a call gave no data, so the next run does not ask again.
 func (p *Pull) none(name string, cause error) error {
+	file := p.path(filepath.FromSlash(name) + ".none.json")
+	if exists(file) {
+		return nil
+	}
 	var status statusError
 	errors.As(cause, &status)
-	return save(p.path(filepath.FromSlash(name)+".none.json"), strings.NewReader(fmt.Sprintf(`{"status":%d}`, status.code)))
+	return save(file, strings.NewReader(fmt.Sprintf(`{"status":%d}`, status.code)))
 }
 
 func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// absent tells that Plane has no data for a call. Plane gives 403, not 404, for a thing that it does not have.
+// A bad token gives 403 too, so one more call shows which it is.
+func (p *Pull) absent(ctx context.Context, err error) (bool, error) {
+	var status statusError
+	switch {
+	case gone(err):
+		return true, nil
+	case !errors.As(err, &status) || status.code != http.StatusForbidden:
+		return false, err
+	}
+	_, bad := p.client.get(ctx, p.client.v1()+"projects/"+p.mark.ProjectID+"/", nil)
+	return bad == nil, bad
 }
 
 // page is one answer of a list: a plain array, {results} of v1 or {data} of v2.
@@ -411,11 +429,12 @@ func (p *Pull) lists(ctx context.Context) error {
 	// optional reads a list that Plane does not always have.
 	optional := func(dir, path string, query url.Values) ([]json.RawMessage, error) {
 		rows, err := read(dir, path, query)
-		var status statusError
-		if errors.As(err, &status) && status.code != http.StatusUnauthorized && status.code != http.StatusForbidden {
+		missing, failed := p.absent(ctx, err)
+		// Plane gives 400 for a field that it does not have.
+		if missing || refused(failed) {
 			return rows, p.none(numbered(dir)(1), err)
 		}
-		return rows, err
+		return rows, failed
 	}
 	states, err := read("states", v1+"states/", nil)
 	if err != nil {
@@ -628,18 +647,19 @@ func (p *Pull) lookups(ctx context.Context) error {
 		}
 		name := "lookup/" + strconv.Itoa(n)
 		data, err := p.one(ctx, name, p.client.v2()+"work-items/"+p.project+"-"+strconv.Itoa(n)+"/", nil)
+		missing, failed := p.absent(ctx, err)
 		switch {
-		case gone(err) && n <= highest:
-			err = p.none(name, err)
-		case gone(err):
-			// A later item can take a number above the highest one, so it is not kept.
-			missed, err = missed+1, nil
-		case err == nil:
+		case failed != nil:
+			return failed
+		case !missing:
 			missed = 0
 			p.addItems([]json.RawMessage{data})
-		}
-		if err != nil {
-			return err
+		case n <= highest:
+			if err := p.none(name, err); err != nil {
+				return err
+			}
+		default: // a later item can take a number above the highest one, so this is not kept
+			missed++
 		}
 	}
 	return nil
@@ -751,11 +771,12 @@ func (p *Pull) details(ctx context.Context, stage string, kinds []string) error 
 				_, err = p.list(ctx, pages, p.itemPath(id, kind), nil)
 			}
 			// A pending intake item and a deleted item have no page.
-			if gone(err) {
-				err = p.none(name, err)
+			missing, failed := p.absent(ctx, err)
+			if missing {
+				failed = p.none(name, err)
 			}
-			if err != nil {
-				return err
+			if failed != nil {
+				return failed
 			}
 			p.done++
 		}
@@ -878,10 +899,10 @@ func (p *Pull) asset(ctx context.Context, id string) error {
 			break
 		}
 	}
-	var status statusError
+	missing, failed := p.absent(ctx, err)
 	// Plane gives 400 for an asset that had no upload.
-	if gone(err) || errors.As(err, &status) && status.code == http.StatusBadRequest {
+	if missing || refused(failed) {
 		return p.none(name, err)
 	}
-	return err
+	return failed
 }

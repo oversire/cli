@@ -80,6 +80,7 @@ type fake struct {
 	calls   []call
 	faults  map[int]fault // by the number of the API call
 	deny    int           // from this API call on the token is refused; 0: never
+	denial  int           // the status of a refused token
 	refuse  bool          // the storage refuses each signed address
 	files   []http.Header // of the requests to the storage
 }
@@ -95,7 +96,7 @@ func listed(id string, n int, state, updated string, more ...any) map[string]any
 const old = "2026-11-01T10:00:00.000000Z"
 
 func newFake(t *testing.T) *fake {
-	f := &fake{clock: &fakeClock{now: epoch}, faults: map[int]fault{}, items: []map[string]any{
+	f := &fake{clock: &fakeClock{now: epoch}, faults: map[int]fault{}, denial: http.StatusUnauthorized, items: []map[string]any{
 		listed("i1", 1, "done", old, "attachment_count", 1),
 		listed("i4", 4, "todo", old, "link_count", 0,
 			"description_html", `<p>x</p><image-component src="`+asset4+`" width="10"></image-component><img src="https://x.dev/a.png">`),
@@ -143,10 +144,15 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if f.deny > 0 && n >= f.deny || r.Header.Get("X-Api-Key") != secret {
-		answer(http.StatusUnauthorized, "{}")
+		answer(f.denial, "{}")
 		return
 	}
 	body, ok := f.body(r)
+	// As Plane does for a key with no item, and for an item that it does not show.
+	if !ok && (strings.HasPrefix(r.URL.Path, ws2+"work-items/") || r.URL.Path == pr2+"work-items/w5/attachments/") {
+		answer(http.StatusForbidden, `{"error":"You do not have the required permissions."}`)
+		return
+	}
 	if !ok {
 		answer(http.StatusNotFound, `{"error":"Not found"}`)
 		return
@@ -303,8 +309,9 @@ func TestPullResumes(t *testing.T) {
 	want := tree(t, filepath.Join(dir, "ENG"))
 	for file, text := range map[string]string{
 		"files/" + asset1: "bytes of " + asset1, "files/" + asset4: "bytes of " + asset4, "files/" + assetC: "bytes of " + assetC,
-		"items/0002.json": "", "lookup/3.json": "", "lookup/2.none.json": `{"status":404}`,
-		"item/w5/comments.none.json": `{"status":404}`, "item/i3/activities.json": "", "item/i1/attachments.json": "",
+		"items/0002.json": "", "lookup/3.json": "", "lookup/2.none.json": `{"status":403}`,
+		"item/w5/attachments.none.json": `{"status":403}`,
+		"item/w5/comments.none.json":    `{"status":404}`, "item/i3/activities.json": "", "item/i1/attachments.json": "",
 	} {
 		got, ok := want[file]
 		if !ok || text != "" && got != text {
@@ -329,7 +336,7 @@ func TestPullResumes(t *testing.T) {
 
 	for stop := 1; stop < before; stop++ {
 		f := newFake(t)
-		f.deny = stop
+		f.deny, f.denial = stop, []int{http.StatusUnauthorized, http.StatusForbidden}[stop%2]
 		dir := t.TempDir()
 		err := f.pull(dir).Run(context.Background())
 		if err == nil || !strings.Contains(err.Error(), "PLANE_API_TOKEN") || strings.Contains(err.Error(), secret) {
@@ -344,8 +351,8 @@ func TestPullResumes(t *testing.T) {
 			t.Fatalf("stop %d: %v", stop, err)
 		}
 		for _, path := range f.answered(next) {
-			// The signed address of a file is not kept, so the next run asks for it again.
-			if slices.Contains(first, path) && !strings.Contains(path, "/assets/") {
+			// The signed address of a file is not kept. The project tells if a 403 is from the token.
+			if slices.Contains(first, path) && !strings.Contains(path, "/assets/") && path != pr1 {
 				t.Fatalf("stop %d: asked again for %s", stop, path)
 			}
 		}
@@ -532,7 +539,7 @@ func TestProbe(t *testing.T) {
 		"counts in the v1 list: attachment_count, link_count",
 		"counts in the v2 list (fields): HTTP 404",
 		"route v1-archived-issues: HTTP 404",
-		"key lookup of numbers that the v1 list does not have: ENG-2 HTTP 404, ENG-3 archived, ENG-5 HTTP 404, ENG-7 HTTP 404",
+		"key lookup of numbers that the v1 list does not have: ENG-2 HTTP 403, ENG-3 archived, ENG-5 HTTP 403, ENG-7 HTTP 403",
 		"attachments ok (2 rows, count 1)",
 	} {
 		if !strings.Contains(out.String(), want) {
