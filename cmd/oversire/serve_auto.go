@@ -26,7 +26,6 @@ import (
 	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/group"
-	"github.com/oversire/cli/handoff"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	webstream "github.com/oversire/cli/internal/server"
@@ -762,7 +761,7 @@ func (d noticesServe) serveNotices() func(context.Context) error {
 	d.srv.Handle(desk.Routes(d.wrap)...)
 	d.srv.Handle(light.Routes(d.wrap)...)
 	d.srv.Handle(pop.Routes(d.wrap)...)
-	d.srv.Handle(handoff.New(time.Now).Routes()...)
+	d.srv.Handle(webstream.NewHandoffs(time.Now).Routes()...)
 	d.srv.Handle(folders.Routes()...)
 	return desk.Run
 }

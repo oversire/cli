@@ -10,6 +10,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -185,9 +186,15 @@ func depsByPath(deps []string, dirOf map[string]string) []string {
 	return out
 }
 
-// Stale is true when a .go file came or went in a folder that the graph does not know,
+// Stale is true when the folder of a unit has no .go file, when a .go file changed in a folder that the graph does not know,
 // or when a changed .go file imports an in-module package that its package did not import.
 func (goList) Stale(_ context.Context, dir string, g wire.TestGraph, changed []string) (bool, error) {
+	// go test fails on a removed package. changed does not show a package that was never committed.
+	for _, u := range g.Units {
+		if files, err := fs.Glob(os.DirFS(filepath.Join(dir, u.Name)), "*.go"); err != nil || len(files) == 0 {
+			return true, err
+		}
+	}
 	known := map[string]bool{}
 	for d := range g.Imports {
 		known[d] = true

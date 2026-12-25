@@ -1,4 +1,4 @@
-package handoff_test
+package server_test
 
 import (
 	"encoding/json"
@@ -8,14 +8,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/handoff"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/server"
 )
 
-func TestHandoff(t *testing.T) {
+// handoff is the Handoff and the HandoffRef of notice.json.
+type handoff struct {
+	Text string `json:"text,omitempty"`
+	ID   string `json:"id,omitempty"`
+}
+
+func TestHandoffs(t *testing.T) {
 	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
 	mux := http.NewServeMux()
-	for _, r := range handoff.New(func() time.Time { return now }).Routes() {
+	for _, r := range server.NewHandoffs(func() time.Time { return now }).Routes() {
 		mux.HandleFunc(r.Pattern, r.Handle)
 	}
 	call := func(method, path, body string) (int, string) {
@@ -25,9 +30,9 @@ func TestHandoff(t *testing.T) {
 	}
 	put := func(text string) string {
 		t.Helper()
-		body, _ := json.Marshal(wire.Handoff{Text: text})
+		body, _ := json.Marshal(handoff{Text: text})
 		code, out := call("POST", "/v1/handoff", string(body))
-		var ref wire.HandoffRef
+		var ref handoff
 		if err := json.Unmarshal([]byte(out), &ref); err != nil || code != 200 {
 			t.Fatalf("put: %d %s", code, out)
 		}
@@ -62,7 +67,7 @@ func TestHandoff(t *testing.T) {
 	}
 	// 64 KB at most.
 	for text, want := range map[int]int{64 << 10: 200, 64<<10 + 1: 400, 0: 400} {
-		body, _ := json.Marshal(wire.Handoff{Text: strings.Repeat("x", text)})
+		body, _ := json.Marshal(handoff{Text: strings.Repeat("x", text)})
 		if code, _ := call("POST", "/v1/handoff", string(body)); code != want {
 			t.Errorf("%d bytes: %d", text, code)
 		}

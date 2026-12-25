@@ -150,7 +150,3 @@ func (f fakeGo) Build(context.Context, string) (wire.TestGraph, error) {
 	*f.builds++
 	return f.graph, nil
 }
-
-func (fakeGo) Stale(context.Context, string, wire.TestGraph, []string) (bool, error) {
-	return false, nil
-}
