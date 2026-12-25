@@ -444,9 +444,15 @@ func (s *Server) closeLocked(match func(Caller) bool) {
 // Hold keeps the socket conn of the caller c, so that Drop closes it. Call release when the socket ends.
 func (s *Server) Hold(c Caller, conn *websocket.Conn) (release func()) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.held[conn] = c
-	s.closeStaleLocked(c, conn)
+	stale := s.staleLocked(c)
+	if !stale {
+		s.held[conn] = c
+	}
+	s.mu.Unlock()
+	if stale {
+		// Close before Hold returns, so that the handler reads no message of a revoked caller.
+		_ = conn.Close(CloseRevoked, "device revoked")
+	}
 	return func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -454,12 +460,9 @@ func (s *Server) Hold(c Caller, conn *websocket.Conn) (release func()) {
 	}
 }
 
-// closeStaleLocked closes a new socket when Drop or DropBrowsers ran for it after the server checked the
-// credential.
-func (s *Server) closeStaleLocked(c Caller, conn *websocket.Conn) {
-	if !c.Loopback && (c.DeviceID != "" && s.dropped[c.DeviceID] > c.drops || c.IsWeb() && s.webDropped > c.drops) {
-		go conn.Close(CloseRevoked, "device revoked")
-	}
+// staleLocked tells if Drop or DropBrowsers ran for c after the server checked its credential.
+func (s *Server) staleLocked(c Caller) bool {
+	return !c.Loopback && (c.DeviceID != "" && s.dropped[c.DeviceID] > c.drops || c.IsWeb() && s.webDropped > c.drops)
 }
 
 // dropCount gives the number of Drop and DropBrowsers calls until now. A request reads it before its credential check.
@@ -759,8 +762,12 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	c := &client{conn: conn, caller: caller, out: make(chan []byte, 16)}
 	s.mu.Lock()
+	if s.staleLocked(caller) {
+		s.mu.Unlock()
+		_ = conn.Close(CloseRevoked, "device revoked")
+		return
+	}
 	s.clients[c] = struct{}{}
-	s.closeStaleLocked(caller, conn)
 	close(s.joined)
 	s.joined = make(chan struct{})
 	s.mu.Unlock()
