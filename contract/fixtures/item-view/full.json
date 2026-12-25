@@ -1,0 +1,28 @@
+{
+  "key": "CAR-42",
+  "title": "Fix the login",
+  "url": "https://app.plane.so/acme/browse/CAR-42/",
+  "project": "CAR",
+  "status": "In Progress",
+  "statusId": "st-2",
+  "group": "progress",
+  "assignees": [],
+  "labels": [],
+  "updatedAt": "2026-12-24T09:12:00Z",
+  "body": "![shot](a1)",
+  "subItems": [{ "key": "CAR-43", "title": "Add the test", "status": "Todo", "statusId": "st-1", "done": false }],
+  "commentCount": 1,
+  "lastComment": { "id": "c1", "author": "Ada", "createdAt": "2026-12-23T10:00:00Z", "url": "https://app.plane.so/c1", "body": "Done." },
+  "comments": [{ "id": "c1", "author": "Ada", "at": "2026-12-23T10:00:00Z", "body": "Done.", "url": "https://app.plane.so/c1" }],
+  "links": ["https://github.com/acme/app/pull/7"],
+  "attachments": [
+    { "id": "f1", "name": "log.txt", "size": 2048, "mimeType": "text/plain", "at": "2026-12-22T10:00:00Z", "url": "https://files.example/log.txt" }
+  ],
+  "relations": [{ "kind": "blockedBy", "key": "CAR-7", "title": "Ship the API", "done": true }],
+  "areas": ["auth"],
+  "images": { "a1": "/v1/item-images/a1?key=CAR-42" },
+  "siblings": [{ "key": "CAR-42", "title": "Fix the login", "done": false }],
+  "parentInfo": { "key": "CAR-40", "title": "Sign in", "status": "In Progress", "closed": false, "done": 0, "total": 1 },
+  "epicInfo": { "id": "ep-1", "shortId": "4a44bd", "title": "Accounts", "done": 2, "total": 9, "targetDate": "2027-01-15" },
+  "notes": ["The attachments did not load."]
+}

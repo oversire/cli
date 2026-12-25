@@ -42,7 +42,7 @@ func openWork(o work.Options, data string, signals func() work.Signals, bindings
 			b.Wrote(ctx, who, "worktree", &row, wire.VendorRefresh{})
 			return nil
 		}})
-	return b, rel, binder, slices.Concat(work.NewReads(b).Actions(), work.NewEpicReads(b, rel, signals).Actions(), work.NewItemWrites(b, rel).Actions(),
+	return b, rel, binder, slices.Concat(work.NewReads(b, rel).Actions(), work.NewEpicReads(b, rel, signals).Actions(), work.NewItemWrites(b, rel).Actions(),
 		work.NewCreates(b, binder).Actions(), work.NewEpicWrites(b).Actions(), work.NewProjectWrites(b).Actions(), work.NewIntakeWrites(b, binder).Actions())
 }
 

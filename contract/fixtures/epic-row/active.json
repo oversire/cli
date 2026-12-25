@@ -1,0 +1,18 @@
+{
+  "project": "CAR",
+  "id": "ep-1",
+  "shortId": "4a44bd",
+  "eventKey": "EPIC-7C21B1F0C2D4",
+  "title": "Accounts",
+  "state": "active",
+  "progress": "2 of 9 done",
+  "next": ["CAR-42"],
+  "started": 1,
+  "total": 9,
+  "done": 2,
+  "lateDays": 3,
+  "health": "atRisk",
+  "targetDate": "2027-01-15",
+  "lead": "Ada",
+  "mine": true
+}

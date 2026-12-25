@@ -24,9 +24,9 @@ import (
 )
 
 const itemUsage = `usage:
-  oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--created-since DATE] [--limit N]
+  oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--created-since DATE] [--updated-since D] [--limit N]
   oversire item search <text> [--project P] [--limit N]
-  oversire item show <KEY> [--project P]
+  oversire item show <KEY> [--project P] [--full]
   oversire item history <KEY> [--limit N]
   oversire item create --project P --title T [--body-file F|-] [--status S] [--priority X] [--parent KEY] [--label L]... [--epic E]
                        [--start DATE] [--due DATE] [--estimate E] [--worktree DIR|here] [--share-parent-group] [--make-group]
@@ -64,6 +64,8 @@ The status is an id, a name, or one of todo, progress, review, blocked, done. A 
 An area has at most 32 lower-case letters, digits or hyphens. An item has at most 6 areas.
 A DATE is YYYY-MM-DD. For --start, --due and --estimate, none removes the value. The estimate uses the units of the tracker, for example S, M, L or XL.
 --created-since lists only the loaded items. It leaves out an item with no creation time.
+--updated-since takes a DATE or an RFC 3339 time. --full implies --json and adds the parts of the item page.
+draft writes nothing to the tracker. image takes --intake INTAKE --project P for a picture of an intake item.
 --worktree sets the fixed worktree folder of the item: a path, a template with {key} (default .wt/{key}), or here for the
 working folder. --share-parent-group puts a sub-item in the group of its parent. --make-group makes the folder on this Mac.
 --body-file - reads the text from stdin. The text has at most 1 MB. A file has at most 10 MB.
@@ -97,6 +99,7 @@ type itemFlags struct {
 	title, bodyFile, status, priority, parent, epic string
 	group, label, text, name                        string
 	start, due, estimate, createdSince              string
+	updatedSince                                    string
 	labels                                          stringsFlag
 	limit                                           int
 	mine, force, me, none, remove                   bool
@@ -117,6 +120,7 @@ func (it *itemFlags) register(fs *flag.FlagSet, sub string) {
 		fs.StringVar(&it.label, "label", "", "a label name")
 		fs.StringVar(&it.text, "text", "", "words in the key, title or body")
 		fs.StringVar(&it.createdSince, "created-since", "", "only loaded items made on this day or later, as YYYY-MM-DD")
+		fs.StringVar(&it.updatedSince, "updated-since", "", "the items that changed from this day or time on")
 		fs.IntVar(&it.limit, "limit", 0, "at most this many items")
 	case "search":
 		fs.IntVar(&it.limit, "limit", 0, "at most this many results")
@@ -250,6 +254,10 @@ func (c *cli) item(ctx context.Context, args []string) error {
 		return c.itemPage(ctx, args[0], args[1:])
 	case "time":
 		return c.itemTime(ctx, args[1:])
+	case "draft":
+		return c.itemDraft(ctx, args[1:])
+	case "image":
+		return c.itemImage(ctx, args[1:])
 	case "list", "search", "history", "create", "bind", "edit", "status", "start", "done", "reopen", "assign", "priority", "label", "areas", "comment", "relate", "parent", "link", "attach", "context", "favorite", "read", "epic", "close-sub-items":
 		return c.itemSub(ctx, args[0], args[1:])
 	}
@@ -258,6 +266,7 @@ func (c *cli) item(ctx context.Context, args []string) error {
 
 func (c *cli) itemShow(ctx context.Context, args []string) error {
 	f := c.newAppFlags("item show")
+	full := f.fs.Bool("full", false, "all parts of the item page, as JSON")
 	pos, err := f.parse(args)
 	if err != nil {
 		return f.usage(itemUsage, err)
@@ -269,10 +278,14 @@ func (c *cli) itemShow(ctx context.Context, args []string) error {
 	if err != nil {
 		return f.usage(itemUsage, err)
 	}
-	if !*f.json {
+	if !*f.json && !*full {
 		return c.runApp(ctx, f, "item.markdown", map[string]any{"key": key}, c.printMarkdown)
 	}
-	res, err := c.callApp(ctx, f, "item.get", map[string]any{"key": key})
+	a := map[string]any{"key": key}
+	if *full {
+		a["full"] = true
+	}
+	res, err := c.callApp(ctx, f, "item.get", a)
 	if err != nil {
 		return err
 	}
@@ -340,6 +353,9 @@ func (c *cli) itemSub(ctx context.Context, sub string, args []string) error {
 				return bad(err)
 			}
 			a["createdSince"] = it.createdSince
+		}
+		if it.updatedSince != "" {
+			a["updatedSince"] = it.updatedSince
 		}
 		if it.limit > 0 {
 			a["limit"] = it.limit
@@ -939,9 +955,14 @@ func (c *cli) printSearch(data json.RawMessage) error {
 // itemHelp is the part of the main usage text for item.
 const itemHelp = `  oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--limit N]
                                                        list the loaded items
+  oversire item list --updated-since D                 list the items that changed from D, a day or an RFC 3339 time
   oversire item search <text> [--project P] [--limit N]  search the items of the trackers
   oversire item show <KEY> [--project P]               print an item and its comments as Markdown
+  oversire item show <KEY> --full --json               print all parts of the item page
   oversire item history <KEY> [--limit N]              show the history of an item
+  oversire item draft [--title T] [--body-file F|-] [--tidy] [--key KEY] [--project P]
+                                                       with AI, draft a title, fields and project, or tidy a description
+  oversire item image <KEY> ID --out FILE              save a picture of an item
   oversire item create --project P --title T [--body-file F|-] [--status S] [--priority X] [--parent KEY] [--label L]... [--epic E]
                                                        make an item and print its key
   oversire item bind <KEY> [--worktree DIR|here] [--share-parent-group]

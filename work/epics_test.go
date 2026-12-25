@@ -246,6 +246,15 @@ func TestEpicReads(t *testing.T) {
 			if res.Status != cmpStatus(tc.status) || tc.summary != "" && res.Summary != tc.summary {
 				t.Fatalf("got %s %q", res.Status, res.Summary)
 			}
+			if res.Status == wire.AppCallOK {
+				// The data is that of the contract type, with no other field.
+				into := map[string]any{"epic.list": &[]wire.EpicRow{}, "epic.show": &wire.EpicView{}}[tc.id]
+				if into != nil {
+					if err := wire.Decode(res.Data, into); err != nil {
+						t.Errorf("%v\n%s", err, res.Data)
+					}
+				}
+			}
 			var want any
 			if tc.data != "" {
 				if err := json.Unmarshal([]byte(tc.data), &want); err != nil {

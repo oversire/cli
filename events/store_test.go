@@ -356,12 +356,15 @@ func TestRowsFilterByProjectAndSince(t *testing.T) {
 	}
 	since := t0.UTC().Format(time.RFC3339)
 	for query, want := range map[string]string{
-		"":                           "app:a app:b app:c app:d",
-		"project=car":                "app:a app:b",
-		"project=SLING":              "app:c app:d",
-		"since=" + since:             "app:b app:d",
-		"project=CAR&since=" + since: "app:b",
-		"kinds=queue.*":              "",
+		"":                                    "app:a app:b app:c app:d",
+		"project=car":                         "app:a app:b",
+		"project=SLING":                       "app:c app:d",
+		"since=" + since:                      "app:b app:d",
+		"project=CAR&since=" + since:          "app:b",
+		"kinds=queue.*":                       "",
+		"newest=1":                            "app:d app:c app:b app:a",
+		"newest=1&limit=2&before=4":           "app:c app:b",
+		"newest=1&project=sling&kinds=item.*": "app:d app:c",
 	} {
 		if got := ids(get(query)); got != want {
 			t.Errorf("%s: %q, want %q", query, got, want)

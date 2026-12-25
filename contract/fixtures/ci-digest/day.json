@@ -1,0 +1,5 @@
+{
+  "day": "2026-12-24",
+  "facts": ["4 runs in the last 24 h: 3 passed, 1 failed.", "Failures: app 1."],
+  "summary": "One run of app failed."
+}

@@ -42,6 +42,7 @@ const ciUsage = `usage:
   oversire ci approve RUN [--repo R] [--env NAME]... [--comment TEXT] [--json]
   oversire ci ignore RUN [--repo R] [--off] [--json]
   oversire ci stats [--repo R] [--days 7|30] [--json]
+  oversire ci digest [--json]
 ignore hides a failed or stuck run from the status light. --off shows the run again. stats shows the CI use of all repos; --repo limits the tables to one repo.
 REF is a SHA, a branch, #PR, a PR URL or a run URL. The default is HEAD. R is owner/name; the default is the origin of the git folder.
 RUN is a run id or a run URL. The writes take --harness H and --session ID. The default ref of dispatch is the branch with an upstream, else the default branch.
@@ -112,6 +113,8 @@ func (c *cli) ci(ctx context.Context, args []string) error {
 		return c.ciIgnore(ctx, rest)
 	case "stats":
 		return c.ciStats(ctx, rest)
+	case "digest":
+		return c.ciDigest(ctx, rest)
 	}
 	return ciUsageErr()
 }
@@ -251,6 +254,37 @@ func statsDays(days int) (string, error) {
 }
 
 // ciStats prints the CI use of the repos of the home daemon.
+func (c *cli) ciDigest(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("ci digest", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "print JSON")
+	words, err := parseMixed(fs, args, ciUsage)
+	if err != nil {
+		return err
+	}
+	if len(words) != 0 {
+		return ciUsageErr()
+	}
+	var d wire.CIDigest
+	if err := c.daemonCall(ctx, http.MethodGet, "/v1/ci/digest", nil, &d); err != nil {
+		return err
+	}
+	switch {
+	case *asJSON:
+		return c.printJSON(d)
+	case d.Day == "":
+		fmt.Fprintln(c.out, "There is no digest.")
+		return nil
+	}
+	fmt.Fprintf(c.out, "Digest of %s\n", d.Day)
+	if d.Summary != "" {
+		fmt.Fprintf(c.out, "%s\n\n", d.Summary)
+	}
+	for _, f := range d.Facts {
+		fmt.Fprintln(c.out, f)
+	}
+	return nil
+}
+
 func (c *cli) ciStats(ctx context.Context, args []string) error {
 	var days *int
 	_, repoFlag, asJSON, pos, err := c.ciFlags("stats", args, func(fs *flag.FlagSet) { days = fs.Int("days", 7, "7 or 30") })
@@ -1544,6 +1578,7 @@ const ciHelp = `  oversire ci status [REF] [--repo R] [--fresh] [--json]
   oversire ci approve RUN [--env NAME]... [--comment TEXT]  approve the deployments that wait on a run
   oversire ci ignore RUN [--off]                       hide a failed or stuck run from the status light, or show it again
   oversire ci stats [--days 7|30] [--json]             show the CI use of all repos: time, pass rate, reruns, hung runs
+  oversire ci digest [--json]                          show the digest of the morning
                   all ci commands take --repo owner/name; the default is the origin of the git folder
 `
 

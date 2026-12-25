@@ -150,6 +150,17 @@ func TestRoutesLaunchStartsTheConductorSession(t *testing.T) {
 	if code, body := send(t, "POST", plain+"/v1/runs", launchBody("mbp")); code != 503 || !strings.Contains(body, "cannot start a session") {
 		t.Fatalf("%d %s", code, body)
 	}
+	// A launch with no root takes the root of the project.
+	s.pickErr = nil
+	noRoot := strings.Replace(launchBody("mbp"), `"root":"/Users/fritz/Projects/oversire-workspace",`, `"root":"",`, 1)
+	if code, body := send(t, "POST", loop+"/v1/runs", noRoot); code != 409 || !strings.Contains(body, "OVERSIRE has no workspace root") {
+		t.Fatalf("%d %s", code, body)
+	}
+	rooted, _ := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).WithLaunch(s, s).
+		WithRoots(func(p string) string { return "/ws/" + p }).Routes())
+	if code, _ := send(t, "POST", rooted+"/v1/runs", noRoot); code != 202 || s.launch.Repo != "/ws/OVERSIRE" {
+		t.Fatalf("%d %+v", code, s.launch)
+	}
 	// A dry run does not launch.
 	if code, body := send(t, "POST", loop+"/v1/runs", strings.TrimSuffix(launchBody("mbp"), "}")+`,"dryRun":true}`); code != 400 || !strings.Contains(body, "does not launch") {
 		t.Fatalf("%d %s", code, body)

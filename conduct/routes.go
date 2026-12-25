@@ -34,6 +34,7 @@ type Routes struct {
 	pick   Picker                           // gives the runtime of a launched conductor
 	launch Launcher                         // starts it
 	agents func() ([]wire.AgentView, error) // the agent definitions, for a dry run with session workers
+	root   func(project string) string      // the workspace folder of a project, for a launch with no root
 }
 
 // Launcher starts a session on a runtime of this machine (orders.Runner).
@@ -56,6 +57,12 @@ func NewRoutes(e *Engine, fwd *ci.Forward, self string, tokens func(ctx context.
 // sessions of this machine, and launch starts the session there. Without it, a launch gets 503.
 func (rt *Routes) WithLaunch(pick Picker, launch Launcher) *Routes {
 	rt.pick, rt.launch = pick, launch
+	return rt
+}
+
+// WithRoots gives the workspace folder of a project, for a launch with no root: a web page knows no folder.
+func (rt *Routes) WithRoots(root func(project string) string) *Routes {
+	rt.root = root
 	return rt
 }
 
@@ -180,6 +187,13 @@ func (rt *Routes) launchConductor(w http.ResponseWriter, r *http.Request, s wire
 	}
 	if rt.pick == nil || rt.launch == nil {
 		server.WriteError(w, http.StatusServiceUnavailable, "This daemon cannot start a session.")
+		return
+	}
+	if s.Root == "" && rt.root != nil {
+		s.Root = rt.root(s.Scope.Project)
+	}
+	if s.Root == "" {
+		server.WriteError(w, http.StatusConflict, fmt.Sprintf("The project %s has no workspace root. Set it in Settings › Projects.", s.Scope.Project))
 		return
 	}
 	ctx := r.Context()

@@ -43,6 +43,7 @@ auto-close with no value shows the setting. on closes an epic when all its items
 The app on this Mac runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
 
 const projectUsage = `usage:
+  oversire project ls [--json]
   oversire project north-star --project P [--set TEXT] [--json]
   oversire project statuses|labels|people [P] [--project P] [--json]
   oversire project labels [P] --add NAME [--color #RRGGBB]
@@ -998,6 +999,7 @@ const projectHelp = `  oversire project north-star --project P [--set TEXT] show
                                                        show or set where the new artifacts of a project go
   oversire project runbooks [P] [--plan ID|default] [--ship ID|default] [--no-spec plan|hold] [--agent A|default]
                                                        show or set the Plan runbook, the Ship runbook and the rule for an item with no spec
+  oversire project ls [--json]                         list the projects with their counts of open items
   oversire project ls --available [ACCOUNT] [--json]   list the projects of the tracker accounts, and which are tracked
   oversire project track|untrack ACCOUNT/KEY           track a project, or stop
   oversire project track|untrack ACCOUNT --all         track all projects of an account, also new ones, or stop

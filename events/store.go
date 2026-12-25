@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -314,6 +315,19 @@ func (s *Store) Tail(ctx context.Context, after int64, limit int) (wire.EventPag
 }
 
 func (s *Store) page(ctx context.Context, where string, args []any, kinds []string, after int64, limit int) (wire.EventPage, error) {
+	return s.cut(ctx, "seq > ?", "seq", where, args, kinds, after, limit)
+}
+
+// newest gives the rows with a seq below before, newest first. 0 means from the newest row.
+func (s *Store) newest(ctx context.Context, where string, args []any, kinds []string, before int64, limit int) (wire.EventPage, error) {
+	if before == 0 {
+		before = math.MaxInt64
+	}
+	return s.cut(ctx, "seq < ?", "seq DESC", where, args, kinds, before, limit)
+}
+
+// cut reads one page from the row that cursor names, in the given order.
+func (s *Store) cut(ctx context.Context, cursor, order, where string, args []any, kinds []string, from int64, limit int) (wire.EventPage, error) {
 	if limit <= 0 {
 		limit = DefaultLimit
 	}
@@ -331,13 +345,13 @@ func (s *Store) page(ctx context.Context, where string, args []any, kinds []stri
 		}
 		where += " AND (" + strings.Join(or, " OR ") + ")"
 	}
-	args = append(args, after, limit+1)
-	rows, err := s.read.QueryContext(ctx, "SELECT "+columns+" FROM events WHERE "+where+" AND seq > ? ORDER BY seq LIMIT ?", args...)
+	args = append(args, from, limit+1)
+	rows, err := s.read.QueryContext(ctx, "SELECT "+columns+" FROM events WHERE "+where+" AND "+cursor+" ORDER BY "+order+" LIMIT ?", args...)
 	if err != nil {
 		return wire.EventPage{}, err
 	}
 	defer rows.Close()
-	p := wire.EventPage{Events: []wire.Event{}, Next: after}
+	p := wire.EventPage{Events: []wire.Event{}, Next: from % math.MaxInt64}
 	for rows.Next() {
 		e, err := scan(rows)
 		if err != nil {

@@ -195,3 +195,243 @@ type CatchRecap struct {
 type CatchConfirm struct {
 	ID string `json:"id"`
 }
+
+// ItemRow is one item of item.list.
+type ItemRow struct {
+	Key       string   `json:"key"`
+	Title     string   `json:"title"`
+	URL       string   `json:"url"`
+	Project   string   `json:"project"`
+	Status    string   `json:"status,omitempty"`
+	StatusID  string   `json:"statusId,omitempty"`
+	Group     string   `json:"group"`
+	Priority  string   `json:"priority,omitempty"`
+	Assignees []string `json:"assignees"`
+	Labels    []string `json:"labels"`
+	Parent    string   `json:"parent,omitempty"`
+	Epic      string   `json:"epic,omitempty"` // the short ID of the epic
+	UpdatedAt string   `json:"updatedAt"`
+	CreatedAt string   `json:"createdAt,omitempty"`
+	StartDate string   `json:"startDate,omitempty"`
+	DueDate   string   `json:"dueDate,omitempty"`
+	Estimate  string   `json:"estimate,omitempty"`
+	Favorite  bool     `json:"favorite,omitempty"`
+	Unread    bool     `json:"unread,omitempty"`
+	SubDone   int      `json:"subDone,omitempty"`
+	SubTotal  int      `json:"subTotal,omitempty"`
+}
+
+// ItemList is the data of item.list.
+type ItemList struct {
+	Items []ItemRow `json:"items"`
+	Total int       `json:"total"`
+	Cut   string    `json:"cut,omitempty"` // what the byte limit left out
+}
+
+// ItemView is the data of item.get. The fields after CommentsNote come only with full.
+type ItemView struct {
+	ItemRow
+	Body         string            `json:"body,omitempty"`
+	SubItems     []SubItemRow      `json:"subItems"`
+	CommentCount int               `json:"commentCount"`
+	LastComment  *LastComment      `json:"lastComment,omitempty"`
+	CommentsNote string            `json:"commentsNote,omitempty"`
+	Comments     []ItemComment     `json:"comments,omitempty"`
+	Links        []string          `json:"links,omitempty"`
+	Attachments  []ItemAttachment  `json:"attachments,omitempty"`
+	Relations    []ItemRelated     `json:"relations,omitempty"`
+	Areas        []string          `json:"areas,omitempty"`
+	Images       map[string]string `json:"images,omitempty"` // the source in the Markdown → the path of the picture
+	Siblings     []SubItemRow      `json:"siblings,omitempty"`
+	ParentInfo   *ParentInfo       `json:"parentInfo,omitempty"`
+	EpicInfo     *EpicInfo         `json:"epicInfo,omitempty"`
+	Notes        []string          `json:"notes,omitempty"` // the parts that did not load
+	Cut          string            `json:"cut,omitempty"`
+}
+
+// SubItemRow is a sub-item or a sibling.
+type SubItemRow struct {
+	Key      string `json:"key"`
+	Title    string `json:"title"`
+	Status   string `json:"status,omitempty"`
+	StatusID string `json:"statusId,omitempty"`
+	Done     bool   `json:"done"`
+}
+
+// LastComment is the newest comment of an item.
+type LastComment struct {
+	ID        string `json:"id"`
+	Author    string `json:"author,omitempty"`
+	CreatedAt string `json:"createdAt"`
+	URL       string `json:"url"`
+	Body      string `json:"body,omitempty"`
+}
+
+type ItemComment struct {
+	ID     string `json:"id"`
+	Author string `json:"author,omitempty"`
+	At     string `json:"at"`
+	Body   string `json:"body"`
+	URL    string `json:"url"`
+}
+
+// ItemAttachment is a file of an item. The URL is a signed link that ends after some time.
+type ItemAttachment struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Size     int64  `json:"size"`
+	MimeType string `json:"mimeType,omitempty"`
+	At       string `json:"at,omitempty"`
+	URL      string `json:"url,omitempty"`
+}
+
+// ItemRelated is a relation of an item with the facts of the other item.
+type ItemRelated struct {
+	Kind  RelationKind `json:"kind"`
+	Key   string       `json:"key"`
+	Title string       `json:"title"`
+	Done  bool         `json:"done"`
+}
+
+// ParentInfo is the parent of an item and the progress of its sub-items.
+type ParentInfo struct {
+	Key    string `json:"key"`
+	Title  string `json:"title"`
+	Status string `json:"status,omitempty"`
+	Closed bool   `json:"closed"`
+	Done   int    `json:"done"`
+	Total  int    `json:"total"`
+}
+
+// EpicInfo is the epic of an item and its progress.
+type EpicInfo struct {
+	ID         string `json:"id"`
+	ShortID    string `json:"shortId"`
+	Title      string `json:"title"`
+	Done       int    `json:"done"`
+	Total      int    `json:"total"`
+	TargetDate string `json:"targetDate,omitempty"`
+}
+
+// ProjectRow is a tracked project of project.list.
+type ProjectRow struct {
+	Identifier string `json:"identifier"`
+	Name       string `json:"name"`
+	Account    string `json:"account"`
+	Vendor     string `json:"vendor"`
+	URL        string `json:"url"`
+	Open       int    `json:"open"`
+	InProgress int    `json:"inProgress"`
+	Blocked    int    `json:"blocked"`
+}
+
+// ProjectList is the data of project.list.
+type ProjectList struct {
+	Projects []ProjectRow `json:"projects"`
+}
+
+// EpicRow is one row of epic.list.
+type EpicRow struct {
+	Project      string   `json:"project"`
+	ID           string   `json:"id"`
+	ShortID      string   `json:"shortId"`
+	EventKey     string   `json:"eventKey"` // the item of the event rows of the epic
+	Title        string   `json:"title"`
+	State        string   `json:"state"`
+	Progress     string   `json:"progress"` // "3 of 5 done"
+	Next         []string `json:"next"`
+	Started      int      `json:"started"`
+	Total        int      `json:"total"`
+	Done         int      `json:"done"`
+	LateDays     int      `json:"lateDays,omitempty"`
+	ReadyToClose bool     `json:"readyToClose,omitempty"`
+	Health       string   `json:"health,omitempty"`
+	TargetDate   string   `json:"targetDate,omitempty"`
+	Lead         string   `json:"lead,omitempty"`
+	Mine         bool     `json:"mine,omitempty"` // you lead it, or an item of it is yours
+}
+
+// EpicView is the data of epic.show.
+type EpicView struct {
+	Project    string         `json:"project"`
+	ID         string         `json:"id"`
+	ShortID    string         `json:"shortId"`
+	EventKey   string         `json:"eventKey"`
+	Title      string         `json:"title"`
+	State      string         `json:"state"`
+	URL        string         `json:"url"`
+	Goal       string         `json:"goal,omitempty"`
+	Health     string         `json:"health,omitempty"`
+	StartDate  string         `json:"startDate,omitempty"`
+	TargetDate string         `json:"targetDate,omitempty"`
+	LateDays   int            `json:"lateDays,omitempty"`
+	Lead       string         `json:"lead,omitempty"`
+	Mine       bool           `json:"mine,omitempty"`
+	Progress   EpicProgress   `json:"progress"`
+	Forecast   EpicForecast   `json:"forecast"`
+	Relations  RelationCounts `json:"relations"`
+	Done       []string       `json:"done"` // the keys of the done members
+	Steps      []EpicStep     `json:"steps"`
+	Members    []EpicMember   `json:"members"`
+	Next       string         `json:"next,omitempty"`
+}
+
+type EpicProgress struct {
+	Done         int  `json:"done"`
+	Total        int  `json:"total"`
+	Open         int  `json:"open"`
+	Started      int  `json:"started"`
+	ReadyToClose bool `json:"readyToClose"`
+}
+
+// EpicForecast holds days as YYYY-MM-DD. End is the last day of the open work.
+type EpicForecast struct {
+	Start  string `json:"start"`
+	End    string `json:"end,omitempty"`
+	LateBy *int   `json:"lateBy,omitempty"`
+}
+
+// RelationCounts counts the items whose relations loaded.
+type RelationCounts struct {
+	Loaded int `json:"loaded"`
+	Total  int `json:"total"`
+	Failed int `json:"failed"`
+}
+
+// EpicStep is one numbered open step.
+type EpicStep struct {
+	Number      int    `json:"number"`
+	Key         string `json:"key"`
+	Title       string `json:"title"`
+	State       string `json:"state"`
+	WaitsOnStep int    `json:"waitsOnStep,omitempty"`
+	WaitsOnKey  string `json:"waitsOnKey,omitempty"`
+	Start       string `json:"start,omitempty"`
+	End         string `json:"end,omitempty"`
+	Slack       *int   `json:"slack,omitempty"`
+	Critical    bool   `json:"critical,omitempty"`
+}
+
+type EpicMember struct {
+	Key    string `json:"key"`
+	Title  string `json:"title"`
+	Status string `json:"status,omitempty"`
+	State  string `json:"state,omitempty"`
+}
+
+// ItemDraft is the data of item.draft.
+type ItemDraft struct {
+	Title        string            `json:"title,omitempty"`
+	Alternatives []string          `json:"alternatives,omitempty"`
+	Fields       map[string]string `json:"fields,omitempty"` // field name → option name
+	Project      string            `json:"project,omitempty"`
+	Reason       string            `json:"reason,omitempty"`
+	Body         string            `json:"body,omitempty"` // of the mode tidy
+}
+
+// CIDigest is the digest of one day. An empty day means that there is no digest.
+type CIDigest struct {
+	Day     string   `json:"day"`
+	Facts   []string `json:"facts"`
+	Summary string   `json:"summary,omitempty"`
+}

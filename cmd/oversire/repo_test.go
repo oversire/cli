@@ -58,7 +58,6 @@ func TestCatalogCommands(t *testing.T) {
 		{"repo track fake-org --all", "Tracked all repos of fake-org."},
 		{"repo ls --available", "fake/app  tracked"},
 		{"repo untrack fake/app", "fake/app is not tracked."},
-		{"project ls", "oversire project ls --available"},
 		{"repo frob", "oversire repo ls --available"},
 	} {
 		out.Reset()

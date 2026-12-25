@@ -206,6 +206,892 @@
       "properties": { "id": { "type": "string" } },
       "required": ["id"],
       "additionalProperties": false
+    },
+    "ItemRow": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "statusId": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "priority": {
+          "type": "string"
+        },
+        "assignees": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "parent": {
+          "type": "string"
+        },
+        "epic": {
+          "type": "string",
+          "description": "The short ID of the epic."
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "startDate": {
+          "type": "string"
+        },
+        "dueDate": {
+          "type": "string"
+        },
+        "estimate": {
+          "type": "string"
+        },
+        "favorite": {
+          "type": "boolean"
+        },
+        "unread": {
+          "type": "boolean"
+        },
+        "subDone": {
+          "type": "integer"
+        },
+        "subTotal": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "key",
+        "title",
+        "url",
+        "project",
+        "group",
+        "assignees",
+        "labels",
+        "updatedAt"
+      ],
+      "additionalProperties": false
+    },
+    "ItemList": {
+      "type": "object",
+      "description": "The data of item.list.",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ItemRow"
+          }
+        },
+        "total": {
+          "type": "integer"
+        },
+        "cut": {
+          "type": "string",
+          "description": "What the byte limit left out."
+        }
+      },
+      "required": [
+        "items",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    "ItemView": {
+      "type": "object",
+      "description": "The data of item.get. The fields after commentsNote come only with full.",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "statusId": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "priority": {
+          "type": "string"
+        },
+        "assignees": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "parent": {
+          "type": "string"
+        },
+        "epic": {
+          "type": "string",
+          "description": "The short ID of the epic."
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "startDate": {
+          "type": "string"
+        },
+        "dueDate": {
+          "type": "string"
+        },
+        "estimate": {
+          "type": "string"
+        },
+        "favorite": {
+          "type": "boolean"
+        },
+        "unread": {
+          "type": "boolean"
+        },
+        "subDone": {
+          "type": "integer"
+        },
+        "subTotal": {
+          "type": "integer"
+        },
+        "body": {
+          "type": "string"
+        },
+        "subItems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SubItemRow"
+          }
+        },
+        "commentCount": {
+          "type": "integer"
+        },
+        "lastComment": {
+          "$ref": "#/$defs/LastComment"
+        },
+        "commentsNote": {
+          "type": "string"
+        },
+        "comments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ItemComment"
+          }
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "attachments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ItemAttachment"
+          }
+        },
+        "relations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ItemRelated"
+          }
+        },
+        "areas": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "images": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The source of a picture in the Markdown to its path on the daemon."
+        },
+        "siblings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SubItemRow"
+          }
+        },
+        "parentInfo": {
+          "$ref": "#/$defs/ParentInfo"
+        },
+        "epicInfo": {
+          "$ref": "#/$defs/EpicInfo"
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The parts that did not load."
+        },
+        "cut": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "title",
+        "url",
+        "project",
+        "group",
+        "assignees",
+        "labels",
+        "updatedAt",
+        "subItems",
+        "commentCount"
+      ],
+      "additionalProperties": false
+    },
+    "SubItemRow": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "statusId": {
+          "type": "string"
+        },
+        "done": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "key",
+        "title",
+        "done"
+      ],
+      "additionalProperties": false
+    },
+    "LastComment": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "author": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "createdAt",
+        "url"
+      ],
+      "additionalProperties": false
+    },
+    "ItemComment": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "author": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "body",
+        "url"
+      ],
+      "additionalProperties": false
+    },
+    "ItemAttachment": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        },
+        "mimeType": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string",
+          "description": "A signed link that ends after some time."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "size"
+      ],
+      "additionalProperties": false
+    },
+    "ItemRelated": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "actions.json#/$defs/RelationKind"
+        },
+        "key": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "done": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "key",
+        "title",
+        "done"
+      ],
+      "additionalProperties": false
+    },
+    "ParentInfo": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "closed": {
+          "type": "boolean"
+        },
+        "done": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "key",
+        "title",
+        "closed",
+        "done",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    "EpicInfo": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "shortId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "done": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "targetDate": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "shortId",
+        "title",
+        "done",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    "ProjectRow": {
+      "type": "object",
+      "properties": {
+        "identifier": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "account": {
+          "type": "string"
+        },
+        "vendor": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "open": {
+          "type": "integer"
+        },
+        "inProgress": {
+          "type": "integer"
+        },
+        "blocked": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "identifier",
+        "name",
+        "account",
+        "vendor",
+        "url",
+        "open",
+        "inProgress",
+        "blocked"
+      ],
+      "additionalProperties": false
+    },
+    "ProjectList": {
+      "type": "object",
+      "description": "The data of project.list.",
+      "properties": {
+        "projects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProjectRow"
+          }
+        }
+      },
+      "required": [
+        "projects"
+      ],
+      "additionalProperties": false
+    },
+    "EpicRow": {
+      "type": "object",
+      "description": "One row of epic.list.",
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "shortId": {
+          "type": "string"
+        },
+        "eventKey": {
+          "type": "string",
+          "description": "The item of the event rows of the epic."
+        },
+        "title": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "progress": {
+          "type": "string"
+        },
+        "next": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "started": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "done": {
+          "type": "integer"
+        },
+        "lateDays": {
+          "type": "integer"
+        },
+        "readyToClose": {
+          "type": "boolean"
+        },
+        "health": {
+          "type": "string"
+        },
+        "targetDate": {
+          "type": "string"
+        },
+        "lead": {
+          "type": "string"
+        },
+        "mine": {
+          "type": "boolean",
+          "description": "You lead it, or an item of it is yours."
+        }
+      },
+      "required": [
+        "project",
+        "id",
+        "shortId",
+        "eventKey",
+        "title",
+        "state",
+        "progress",
+        "next",
+        "started",
+        "total",
+        "done"
+      ],
+      "additionalProperties": false
+    },
+    "EpicView": {
+      "type": "object",
+      "description": "The data of epic.show.",
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "shortId": {
+          "type": "string"
+        },
+        "eventKey": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "goal": {
+          "type": "string"
+        },
+        "health": {
+          "type": "string"
+        },
+        "startDate": {
+          "type": "string"
+        },
+        "targetDate": {
+          "type": "string"
+        },
+        "lateDays": {
+          "type": "integer"
+        },
+        "lead": {
+          "type": "string"
+        },
+        "mine": {
+          "type": "boolean"
+        },
+        "progress": {
+          "$ref": "#/$defs/EpicProgress"
+        },
+        "forecast": {
+          "$ref": "#/$defs/EpicForecast"
+        },
+        "relations": {
+          "$ref": "#/$defs/RelationCounts"
+        },
+        "done": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The keys of the done members."
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EpicStep"
+          }
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EpicMember"
+          }
+        },
+        "next": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "id",
+        "shortId",
+        "eventKey",
+        "title",
+        "state",
+        "url",
+        "progress",
+        "forecast",
+        "relations",
+        "done",
+        "steps",
+        "members"
+      ],
+      "additionalProperties": false
+    },
+    "EpicProgress": {
+      "type": "object",
+      "properties": {
+        "done": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "open": {
+          "type": "integer"
+        },
+        "started": {
+          "type": "integer"
+        },
+        "readyToClose": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "done",
+        "total",
+        "open",
+        "started",
+        "readyToClose"
+      ],
+      "additionalProperties": false
+    },
+    "EpicForecast": {
+      "type": "object",
+      "description": "Days as YYYY-MM-DD.",
+      "properties": {
+        "start": {
+          "type": "string"
+        },
+        "end": {
+          "type": "string"
+        },
+        "lateBy": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start"
+      ],
+      "additionalProperties": false
+    },
+    "RelationCounts": {
+      "type": "object",
+      "properties": {
+        "loaded": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "failed": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "loaded",
+        "total",
+        "failed"
+      ],
+      "additionalProperties": false
+    },
+    "EpicStep": {
+      "type": "object",
+      "properties": {
+        "number": {
+          "type": "integer"
+        },
+        "key": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "waitsOnStep": {
+          "type": "integer"
+        },
+        "waitsOnKey": {
+          "type": "string"
+        },
+        "start": {
+          "type": "string"
+        },
+        "end": {
+          "type": "string"
+        },
+        "slack": {
+          "type": "integer"
+        },
+        "critical": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "number",
+        "key",
+        "title",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "EpicMember": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "title"
+      ],
+      "additionalProperties": false
+    },
+    "ItemDraft": {
+      "type": "object",
+      "description": "The data of item.draft.",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "alternatives": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "fields": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Field name to option name."
+        },
+        "project": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string",
+          "description": "Of the mode tidy."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "CIDigest": {
+      "type": "object",
+      "properties": {
+        "day": {
+          "type": "string",
+          "description": "Empty when there is no digest."
+        },
+        "facts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "day",
+        "facts"
+      ],
+      "additionalProperties": false
     }
   }
 }

@@ -29,10 +29,8 @@ type CatchUpDeps struct {
 	Rows      func(ctx context.Context, q wire.EventQuery) (wire.EventPage, error)
 	NotPushed func(ctx context.Context) []wire.NotPushed
 	Status    func(key string) *wire.CatchStatus
-	AI        interface {
-		Run(ctx context.Context, t wire.AITask) (wire.AIResult, error)
-	}
-	Outputs *ai.Outputs
+	AI        Engine
+	Outputs   *ai.Outputs
 }
 
 // CatchUps tells where an item stands, from the event rows of its tree (OVERSIRE-383). No AI: the recap adds only text.
