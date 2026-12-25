@@ -3,6 +3,8 @@ package wire
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/oversire/cli/internal/core/event"
 )
 
 // ProviderEvent is a hint that a subject changed (provider-event.json).
@@ -40,13 +42,13 @@ func SessionSubject(r SessionRef) SubjectRef {
 }
 
 // ActorType says who did it (event.json).
-type ActorType string
+type ActorType = event.ActorType
 
 const (
-	ActorHuman    ActorType = "human"
-	ActorAgent    ActorType = "agent"
-	ActorSystem   ActorType = "system"
-	ActorProvider ActorType = "provider"
+	ActorHuman    = event.ActorHuman
+	ActorAgent    = event.ActorAgent
+	ActorSystem   = event.ActorSystem
+	ActorProvider = event.ActorProvider
 )
 
 const (
@@ -55,28 +57,7 @@ const (
 )
 
 // EventDraft is one row of the events table before the home daemon gets it (event.json).
-type EventDraft struct {
-	ID         string          `json:"id"`
-	At         time.Time       `json:"at"`
-	Kind       string          `json:"kind"`
-	Item       string          `json:"item,omitempty"`
-	ParentItem string          `json:"parentItem,omitempty"`
-	Project    string          `json:"project,omitempty"`
-	Repo       string          `json:"repo,omitempty"`
-	Machine    string          `json:"machine,omitempty"`
-	Provider   string          `json:"provider,omitempty"`
-	Session    string          `json:"session,omitempty"`
-	Corr       string          `json:"corr,omitempty"`
-	ActorType  ActorType       `json:"actorType"`
-	Actor      string          `json:"actor"`
-	OnBehalf   string          `json:"onBehalf,omitempty"`
-	Via        string          `json:"via"`
-	Summary    string          `json:"summary"`
-	Payload    json.RawMessage `json:"payload,omitempty"`
-	Private    bool            `json:"private,omitempty"`
-	Trace      string          `json:"trace,omitempty"` // the work that made the row
-	Cause      string          `json:"cause,omitempty"` // the id of the event that caused the row
-}
+type EventDraft = event.Draft
 
 // Event is one row of the events table: a draft plus its place on the daemon that answers.
 type Event struct {

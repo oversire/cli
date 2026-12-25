@@ -205,7 +205,7 @@ func (s *Store) add(ctx context.Context, drafts []wire.EventDraft, copied bool) 
 	var seqs []int64
 	err := s.core.Tx(ctx, func(tx *store.Tx) error {
 		for _, d := range checked {
-			actor := event.Actor{Type: string(d.ActorType), Name: d.Actor, OnBehalf: d.OnBehalf, Via: d.Via}
+			actor := event.Actor{Type: d.ActorType, Name: d.Actor, OnBehalf: d.OnBehalf, Via: d.Via}
 			row := event.WithCause(event.WithActor(tx.Context(), actor), d.Cause, 0)
 			if d.Trace != "" {
 				row = obs.WithTrace(row, d.Trace)
@@ -299,7 +299,7 @@ func (s *Store) Between(ctx context.Context, kinds []string, since, until time.T
 func toWire(r event.Row) wire.Event {
 	return wire.Event{Seq: r.Seq, SeenAt: r.SeenAt, EventDraft: wire.EventDraft{ID: r.ID, At: r.At, Kind: r.Kind, Item: r.Item,
 		ParentItem: r.Parent, Project: r.Project, Repo: r.Repo, Machine: r.Machine, Provider: r.Provider, Session: r.Session,
-		Corr: r.Corr, ActorType: wire.ActorType(r.Actor.Type), Actor: r.Actor.Name, OnBehalf: r.Actor.OnBehalf, Via: r.Actor.Via,
+		Corr: r.Corr, ActorType: r.Actor.Type, Actor: r.Actor.Name, OnBehalf: r.Actor.OnBehalf, Via: r.Actor.Via,
 		Summary: r.Summary, Payload: r.Payload, Private: r.Private, Trace: r.Trace, Cause: r.Cause}}
 }
 

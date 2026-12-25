@@ -39,8 +39,45 @@ var (
 // Kind is the typed payload of a row. It marshals to a JSON object, or to null for no payload.
 type Kind interface{ Kind() string }
 
-// Actor says who did it. Type is human, agent, system or provider. Machine is for a row with no machine.
-type Actor struct{ Type, Name, OnBehalf, Via, Machine string }
+// ActorType says who did it (event.json).
+type ActorType string
+
+const (
+	ActorHuman    ActorType = "human"
+	ActorAgent    ActorType = "agent"
+	ActorSystem   ActorType = "system"
+	ActorProvider ActorType = "provider"
+)
+
+// Actor says who did it. Machine is for a row with no machine.
+type Actor struct {
+	Type                         ActorType
+	Name, OnBehalf, Via, Machine string
+}
+
+// Draft is one row of the events table before the home daemon gets it (event.json).
+type Draft struct {
+	ID         string          `json:"id"`
+	At         time.Time       `json:"at"`
+	Kind       string          `json:"kind"`
+	Item       string          `json:"item,omitempty"`
+	ParentItem string          `json:"parentItem,omitempty"`
+	Project    string          `json:"project,omitempty"`
+	Repo       string          `json:"repo,omitempty"`
+	Machine    string          `json:"machine,omitempty"`
+	Provider   string          `json:"provider,omitempty"`
+	Session    string          `json:"session,omitempty"`
+	Corr       string          `json:"corr,omitempty"`
+	ActorType  ActorType       `json:"actorType"`
+	Actor      string          `json:"actor"`
+	OnBehalf   string          `json:"onBehalf,omitempty"`
+	Via        string          `json:"via"`
+	Summary    string          `json:"summary"`
+	Payload    json.RawMessage `json:"payload,omitempty"`
+	Private    bool            `json:"private,omitempty"`
+	Trace      string          `json:"trace,omitempty"` // the work that made the row
+	Cause      string          `json:"cause,omitempty"` // the id of the event that caused the row
+}
 
 // Subject says what a row is about. An empty ID gets a new one.
 type Subject struct {
@@ -152,7 +189,7 @@ func newRow(ctx context.Context, k Kind, s Subject) (Row, error) {
 	}
 	a, ok := ctx.Value(actorKey{}).(Actor)
 	if !ok {
-		a = Actor{Type: "system", Name: "oversire", Via: "daemon"}
+		a = Actor{Type: ActorSystem, Name: "oversire", Via: "daemon"}
 	}
 	r.Actor = a
 	if r.Machine == "" {
@@ -184,7 +221,7 @@ func (r Row) check() error {
 		return bad("id %q is not <source>:<native id>", r.ID)
 	case !kindPattern.MatchString(r.Kind):
 		return bad("kind %q is not domain.verb", r.Kind)
-	case t != "human" && t != "agent" && t != "system" && t != "provider":
+	case t != ActorHuman && t != ActorAgent && t != ActorSystem && t != ActorProvider:
 		return bad("%s: actor type %q", r.ID, t)
 	case r.Actor.Name == "" || r.Actor.Via == "":
 		return bad("%s: no actor or via", r.ID)

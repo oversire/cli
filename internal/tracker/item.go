@@ -374,7 +374,7 @@ func (s *Store) History(ctx context.Context, id string) ([]Activity, error) {
 		}
 		for _, r := range p.Rows {
 			if r.Provider == provider {
-				out = append(out, Activity{ID: r.ID, Kind: r.Kind, Actor: r.Actor.Name, ActorType: r.Actor.Type,
+				out = append(out, Activity{ID: r.ID, Kind: r.Kind, Actor: r.Actor.Name, ActorType: string(r.Actor.Type),
 					Summary: r.Summary, At: r.At, Payload: r.Payload, Changes: changes[r.ID]})
 			}
 		}

@@ -143,7 +143,7 @@ func WithCaller(ctx context.Context, who server.Who, human string) context.Conte
 		name = agent
 	}
 	ctx = provider.WithAgent(ctx, agent)
-	return event.WithActor(ctx, event.Actor{Type: string(cmp.Or(who.Type, wire.ActorSystem)), Name: cmp.Or(name, "oversire"),
+	return event.WithActor(ctx, event.Actor{Type: cmp.Or(who.Type, wire.ActorSystem), Name: cmp.Or(name, "oversire"),
 		Via: cmp.Or(who.Via, "daemon"), Machine: who.Machine})
 }
 
