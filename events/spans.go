@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -56,10 +57,7 @@ func NormalizeSpan(r wire.AgentSpan) (wire.AgentSpan, error) {
 // AppendSpans writes the new span rows in one transaction and gives the rows that were new. A repeat id is a no-op.
 // A row with an item and no parent gets it from item_links. On a member that is not home, the new rows also go to spans_outbox.
 func (s *Store) AppendSpans(ctx context.Context, rows []wire.AgentSpan) ([]wire.AgentSpan, error) {
-	s.mu.Lock()
-	queue := s.queue != nil && s.queue()
-	s.mu.Unlock()
-	return s.addSpans(ctx, rows, queue)
+	return s.addSpans(ctx, rows, s.queued())
 }
 
 func (s *Store) addSpans(ctx context.Context, rows []wire.AgentSpan, queue bool) ([]wire.AgentSpan, error) {
@@ -71,50 +69,56 @@ func (s *Store) addSpans(ctx context.Context, rows []wire.AgentSpan, queue bool)
 }
 
 func (s *Store) insertSpans(ctx context.Context, rows []wire.AgentSpan, queue bool) ([]wire.AgentSpan, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := s.clock().UTC().Truncate(time.Millisecond)
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	out := []wire.AgentSpan{}
-	for _, raw := range rows {
+	checked := make([]wire.AgentSpan, len(rows))
+	var orphans []string
+	for i, raw := range rows {
 		r, err := NormalizeSpan(raw)
 		if err != nil {
 			return nil, err
 		}
 		if r.Item != "" && r.ParentItem == "" {
-			var p sql.NullString
-			if err := tx.QueryRowContext(ctx, "SELECT parent FROM item_links WHERE item = ?", r.Item).Scan(&p); err == nil {
-				r.ParentItem = p.String
-			}
+			orphans = append(orphans, r.Item)
 		}
-		var seq int64
-		err = tx.QueryRowContext(ctx, `INSERT INTO spans (id, start_ms, end_ms, seen_at, machine, harness, session, subagent, subagent_type,
+		checked[i] = r
+	}
+	now := s.clock().UTC().Truncate(time.Millisecond)
+	out := []wire.AgentSpan{}
+	err := s.telemetry.Tx(ctx, func(tx *store.Tx) error {
+		// The read is in the transaction: a SetLinks waits for it and then sees the new rows.
+		parents, err := s.log.Parents(tx.Context(), orphans)
+		if err != nil {
+			return err
+		}
+		for _, r := range checked {
+			if r.Item != "" && r.ParentItem == "" {
+				r.ParentItem = parents[r.Item]
+			}
+			var seq int64
+			err = tx.QueryRowContext(tx.Context(), `INSERT INTO spans (id, start_ms, end_ms, seen_at, machine, harness, session, subagent, subagent_type,
 			model, kind, sub, name, host, approx, source, turn, parent, waits_on, output_tokens, phase, runtime, agent, item, parent_item,
 			project, repo, tie) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO NOTHING RETURNING seq`,
-			r.ID, r.Start.UnixMilli(), r.End.UnixMilli(), now.UnixMilli(), r.Machine, r.Harness, r.Session, null(r.Subagent),
-			null(r.SubagentType), null(r.Model), string(r.Kind), null(r.Sub), null(r.Name), null(r.Host), r.Approx, string(r.Source),
-			nullInt(int64(r.Turn)), null(r.Parent), null(r.WaitsOn), nullInt(r.OutputTokens), null(string(r.Phase)), null(r.Runtime),
-			null(r.Agent), null(r.Item), null(r.ParentItem), null(r.Project), null(r.Repo), null(string(r.Tie))).Scan(&seq)
-		if err == sql.ErrNoRows {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		if queue {
-			if _, err := tx.ExecContext(ctx, "INSERT INTO spans_outbox (seq) VALUES (?)", seq); err != nil {
-				return nil, err
+				r.ID, r.Start.UnixMilli(), r.End.UnixMilli(), now.UnixMilli(), r.Machine, r.Harness, r.Session, null(r.Subagent),
+				null(r.SubagentType), null(r.Model), string(r.Kind), null(r.Sub), null(r.Name), null(r.Host), r.Approx, string(r.Source),
+				nullInt(int64(r.Turn)), null(r.Parent), null(r.WaitsOn), nullInt(r.OutputTokens), null(string(r.Phase)), null(r.Runtime),
+				null(r.Agent), null(r.Item), null(r.ParentItem), null(r.Project), null(r.Repo), null(string(r.Tie))).Scan(&seq)
+			if err == sql.ErrNoRows {
+				continue
 			}
+			if err != nil {
+				return err
+			}
+			if queue {
+				if _, err := tx.ExecContext(tx.Context(), "INSERT INTO spans_outbox (seq) VALUES (?)", seq); err != nil {
+					return err
+				}
+			}
+			out = append(out, r)
 		}
-		out = append(out, r)
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("events: append spans: %w", err)
 	}
 	return out, nil
 }
@@ -151,7 +155,7 @@ func (s *Store) SpansTail(ctx context.Context, after int64, limit int) (wire.Age
 		limit = DefaultLimit
 	}
 	limit = min(limit, MaxLimit)
-	rows, err := s.db.QueryContext(ctx, "SELECT "+spanColumns+" FROM spans WHERE seq > ? ORDER BY seq LIMIT ?", after, limit+1)
+	rows, err := s.telemetry.Read(ctx).QueryContext(ctx, "SELECT "+spanColumns+" FROM spans WHERE seq > ? ORDER BY seq LIMIT ?", after, limit+1)
 	if err != nil {
 		return wire.AgentSpanRowsPage{}, err
 	}
@@ -175,7 +179,7 @@ func (s *Store) SpansTail(ctx context.Context, after int64, limit int) (wire.Age
 // SpansHead is the last seq of the spans table.
 func (s *Store) SpansHead(ctx context.Context) (int64, error) {
 	var h sql.NullInt64
-	err := s.db.QueryRowContext(ctx, "SELECT MAX(seq) FROM spans").Scan(&h)
+	err := s.telemetry.Read(ctx).QueryRowContext(ctx, "SELECT MAX(seq) FROM spans").Scan(&h)
 	return h.Int64, err
 }
 
@@ -192,7 +196,8 @@ type SpanFilter struct {
 	Limit          int
 }
 
-func (f SpanFilter) where() (string, []any, error) {
+// where gives the condition of f. children are the sub-items of f.Items, which only a tree reads.
+func (f SpanFilter) where(children []string) (string, []any, error) {
 	var conds []string
 	var args []any
 	if f.Session != "" {
@@ -211,8 +216,8 @@ func (f SpanFilter) where() (string, []any, error) {
 			keyArgs = append(keyArgs, k)
 		}
 		if f.Tree {
-			conds = append(conds, "(item IN "+in+" OR parent_item IN "+in+" OR item IN (SELECT item FROM item_links WHERE parent IN "+in+"))")
-			args = append(append(append(args, keyArgs...), keyArgs...), keyArgs...)
+			conds = append(conds, "(item IN "+in+" OR parent_item IN "+in+" OR item IN (SELECT value FROM json_each(?)))")
+			args = append(append(append(args, keyArgs...), keyArgs...), jsonList(children))
 		} else {
 			conds, args = append(conds, "item IN "+in), append(args, keyArgs...)
 		}
@@ -239,7 +244,14 @@ func (f SpanFilter) where() (string, []any, error) {
 
 // Spans gives the spans that match f in start order, the next seq (the highest seq of the answer, or f.After) and more.
 func (s *Store) Spans(ctx context.Context, f SpanFilter) ([]wire.AgentSpan, int64, bool, error) {
-	where, args, err := f.where()
+	var children []string
+	if f.Tree {
+		var err error
+		if children, err = s.log.Children(ctx, f.Items); err != nil {
+			return nil, f.After, false, err
+		}
+	}
+	where, args, err := f.where(children)
 	if err != nil {
 		return nil, f.After, false, err
 	}
@@ -250,7 +262,7 @@ func (s *Store) Spans(ctx context.Context, f SpanFilter) ([]wire.AgentSpan, int6
 		q += " LIMIT ?"
 		args = append(args, limit+1)
 	}
-	rows, err := s.read.QueryContext(ctx, q, args...)
+	rows, err := s.telemetry.Read(ctx).QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, f.After, false, err
 	}
@@ -317,7 +329,7 @@ func (s *Store) publishSpans(rows []wire.AgentSpan) {
 
 // pendingSpans gives the rows in spans_outbox in seq order and the last seq among them.
 func (s *Store) pendingSpans(ctx context.Context, limit int) ([]wire.AgentSpan, int64, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT "+spanColumns+" FROM spans WHERE seq IN (SELECT seq FROM spans_outbox) ORDER BY seq LIMIT ?", limit)
+	rows, err := s.telemetry.Read(ctx).QueryContext(ctx, "SELECT "+spanColumns+" FROM spans WHERE seq IN (SELECT seq FROM spans_outbox) ORDER BY seq LIMIT ?", limit)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -335,15 +347,15 @@ func (s *Store) pendingSpans(ctx context.Context, limit int) ([]wire.AgentSpan, 
 }
 
 func (s *Store) sentSpans(ctx context.Context, lastSeq int64) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, err := s.db.ExecContext(ctx, "DELETE FROM spans_outbox WHERE seq <= ?", lastSeq)
-	return err
+	return s.telemetry.Tx(ctx, func(tx *store.Tx) error {
+		_, err := tx.ExecContext(tx.Context(), "DELETE FROM spans_outbox WHERE seq <= ?", lastSeq)
+		return err
+	})
 }
 
 // PendingSpans counts the rows in spans_outbox.
 func (s *Store) PendingSpans(ctx context.Context) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM spans_outbox").Scan(&n)
+	err := s.telemetry.Read(ctx).QueryRowContext(ctx, "SELECT COUNT(*) FROM spans_outbox").Scan(&n)
 	return n, err
 }

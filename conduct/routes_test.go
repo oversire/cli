@@ -9,14 +9,13 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/oversire/cli/ci"
-	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -325,11 +324,7 @@ func usage(id, session, sub string, at time.Time, input int64) wire.TokenUsage {
 }
 
 func TestGetFillsTheTokens(t *testing.T) {
-	st, err := events.Open(filepath.Join(t.TempDir(), "events.db"), time.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := eventstest.Open(t, time.Now)
 	r := run("r-a", wire.ConductRunning, t0)
 	t1, t2 := t0.Add(time.Hour), t0.Add(2*time.Hour)
 	r.Tickets = []wire.ConductWorker{

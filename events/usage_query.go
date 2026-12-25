@@ -3,6 +3,7 @@ package events
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -285,8 +286,12 @@ func (s *Store) usage(ctx context.Context, q wire.UsageQuery, links AccountLinks
 	}
 	if q.Item != "" {
 		if q.Tree {
-			where = append(where, "(item = ? OR parent_item = ? OR item IN (SELECT item FROM item_links WHERE parent = ?))")
-			args = append(args, q.Item, q.Item, q.Item)
+			children, err := s.log.Children(ctx, []string{q.Item})
+			if err != nil {
+				return page, err
+			}
+			where = append(where, "(item = ? OR parent_item = ? OR item IN (SELECT value FROM json_each(?)))")
+			args = append(args, q.Item, q.Item, jsonList(children))
 		} else {
 			eq("item", q.Item)
 		}
@@ -303,7 +308,7 @@ func (s *Store) usage(ctx context.Context, q wire.UsageQuery, links AccountLinks
 	if len(group) > 0 {
 		query += " GROUP BY " + strings.Join(group, ", ")
 	}
-	rows, err := s.read.QueryContext(ctx, query, args...)
+	rows, err := s.telemetry.Read(ctx).QueryContext(ctx, query, args...)
 	if err != nil {
 		return page, err
 	}
@@ -546,7 +551,7 @@ type epicIndex struct {
 
 func (s *Store) loadEpics(ctx context.Context) (*epicIndex, error) {
 	ep := &epicIndex{state: map[string]string{}, links: map[string]string{}, epics: map[string]bool{}}
-	rows, err := s.read.QueryContext(ctx, `SELECT item, COALESCE(parent_item, ''), kind FROM events
+	rows, err := s.core.Read(ctx).QueryContext(ctx, `SELECT item, COALESCE(parent_item, ''), kind FROM events
 		WHERE kind IN ('epic.item_added', 'epic.item_removed') AND item IS NOT NULL ORDER BY at, seq`)
 	if err != nil {
 		return nil, err
@@ -570,7 +575,7 @@ func (s *Store) loadEpics(ctx context.Context) (*epicIndex, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	links, err := s.read.QueryContext(ctx, "SELECT item, parent FROM item_links WHERE parent IS NOT NULL AND parent <> ''")
+	links, err := s.core.Read(ctx).QueryContext(ctx, "SELECT item, parent FROM item_links WHERE parent IS NOT NULL AND parent <> ''")
 	if err != nil {
 		return nil, err
 	}
@@ -620,3 +625,9 @@ func (e *epicIndex) EpicOf(item string) string {
 
 // ParentOf gives the parent of an item from item_links.
 func (e *epicIndex) ParentOf(item string) string { return e.links[item] }
+
+// jsonList gives keys as a JSON list for json_each, which has no limit on their number.
+func jsonList(keys []string) string {
+	b, _ := json.Marshal(keys) // strings always marshal
+	return string(b)
+}

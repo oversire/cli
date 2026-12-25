@@ -23,6 +23,7 @@ import (
 	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
@@ -77,11 +78,7 @@ func conductRunOf(id string, state wire.ConductState, session string, n int) wir
 // daemon knows one agent, codex-general.
 func conductRoutes(t *testing.T, runs ...wire.ConductRun) (*events.Store, []server.Route) {
 	t.Helper()
-	rows, err := events.Open(filepath.Join(t.TempDir(), "events.db"), time.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { rows.Close() })
+	rows := eventstest.Open(t, time.Now)
 	s := conduct.NewStore(filepath.Join(t.TempDir(), "conduct"))
 	for _, r := range runs {
 		if err := s.Save(r); err != nil {

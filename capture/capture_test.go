@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
@@ -26,11 +27,7 @@ func (b book) Get(id string) (wire.DaemonSession, bool) { s, ok := b[id]; return
 
 func open(t *testing.T) (*events.Store, *Writer) {
 	t.Helper()
-	st, err := events.Open(filepath.Join(t.TempDir(), "events.db"), time.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := eventstest.Open(t, time.Now)
 	runs := func(run string) string {
 		if run == "r1" {
 			return "OVERSIRE-9"

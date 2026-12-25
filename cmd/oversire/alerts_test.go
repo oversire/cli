@@ -18,7 +18,7 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/alerts"
-	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/events/eventstest"
 )
 
 const testWebhook = "https://discord.com/api/webhooks/1/x"
@@ -50,11 +50,7 @@ func alertsDaemon(t *testing.T, stdin string) (c *cli, out *bytes.Buffer, run *n
 		fmt.Fprint(w, answers[r.URL.Path])
 	}))
 	t.Cleanup(cloud.Close)
-	rows, err := events.Open(filepath.Join(t.TempDir(), "events.db"), time.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rows.Close() })
+	rows := eventstest.Open(t, time.Now)
 	reporter := alerts.NewReporter(alerts.ReporterConfig{Machine: "mbp", Book: alerts.NewBook(time.Now), Group: oneGroup{}, Rows: rows,
 		Log: slog.New(slog.DiscardHandler)})
 	reporter.SetHub(&alerts.HTTPHub{}, "DEV1")

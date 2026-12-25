@@ -1,10 +1,11 @@
 package events
 
 import (
+	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/obs"
+	"github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -23,11 +28,25 @@ var t0 = time.Date(2026, 10, 30, 9, 0, 0, 0, time.UTC)
 
 func open(t *testing.T) *Store {
 	t.Helper()
-	s, err := Open(filepath.Join(t.TempDir(), "events.db"), func() time.Time { return t0.Add(time.Hour) })
+	return openClock(t, func() time.Time { return t0.Add(time.Hour) })
+}
+
+// openClock is eventstest.Open for the tests of this package, which cannot import it.
+func openClock(t *testing.T, clock func() time.Time) *Store {
+	t.Helper()
+	dir := t.TempDir()
+	file := func(name string) *store.DB {
+		db, err := store.Open(context.Background(), filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+		return db
+	}
+	s, err := New(context.Background(), file("core.db"), file("telemetry.db"), clock)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { s.Close() })
 	return s
 }
 
@@ -171,30 +190,6 @@ func ids(p wire.EventPage) string {
 	return strings.Join(out, " ")
 }
 
-func TestRetentionKeepsTheSummary(t *testing.T) {
-	s, ctx := open(t), context.Background()
-	old := draft("hook:old", "turn.ended", "X-1")
-	prompt := draft("hook:prompt", "prompt.submitted", "X-1")
-	prompt.ActorType, prompt.Private, prompt.Summary = wire.ActorHuman, true, "fix the build"
-	fresh := draft("hook:new", "turn.ended", "X-1")
-	fresh.At = t0.Add(80 * 24 * time.Hour)
-	s.Append(ctx, []wire.EventDraft{old, prompt, fresh})
-	n, err := s.Prune(ctx, t0.Add(91*24*time.Hour))
-	if err != nil || n != 2 {
-		t.Fatalf("%d %v", n, err)
-	}
-	page, _ := s.Query(ctx, wire.EventQuery{Item: "X-1"})
-	if e := page.Events[0]; e.Payload != nil || e.Summary != "turn.ended X-1" {
-		t.Fatalf("old %+v", e)
-	}
-	if e := page.Events[1]; e.Payload != nil || e.Summary != "" {
-		t.Fatalf("prompt %+v", e)
-	}
-	if e := page.Events[2]; string(e.Payload) != `{"turn":1}` {
-		t.Fatalf("fresh %+v", e)
-	}
-}
-
 func TestSpoolDrain(t *testing.T) {
 	s, ctx := open(t), context.Background()
 	sp := NewSpool(filepath.Join(t.TempDir(), "events.spool"))
@@ -273,7 +268,7 @@ func TestOutboxSendsOnceAfterAFailure(t *testing.T) {
 		t.Fatalf("again %d", n)
 	}
 	// A second send of the same rows is a no-op on the home.
-	o.post(ctx, srv.URL, "tok", []wire.Event{{EventDraft: at}})
+	o.send(ctx, srv.URL+"/v1/events", "tok", wire.EventAppend{Events: []wire.EventDraft{at}})
 	page, _ := homeStore.Tail(ctx, 0, 0)
 	if ids(page) != "hook:1 hook:2" || !page.Events[0].At.Equal(t0) {
 		t.Fatalf("%+v", page)
@@ -511,32 +506,140 @@ func TestBetweenReadsKindsInThePeriod(t *testing.T) {
 	}
 }
 
-func TestOpenAddsTheUsageTieColumn(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "events.db")
-	db, err := sql.Open("sqlite", "file:"+path)
+// A stop between the two files leaves the old parent in telemetry.db. The next call repairs it.
+func TestSetLinksRepairsTelemetry(t *testing.T) {
+	s, ctx := open(t), context.Background()
+	usage := urow("claude:u1", t0)
+	usage.Item = "X-2"
+	span := srow("claude:s1", 0, time.Minute)
+	span.Item = "X-2"
+	s.AppendUsage(ctx, []wire.TokenUsage{usage})
+	s.AppendSpans(ctx, []wire.AgentSpan{span})
+	if _, _, err := s.Log().SetLinks(ctx, []event.Link{{Item: "X-2", Parent: "X-1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetLinks(ctx, []wire.ItemLink{{Item: "X-2", Parent: "X-1"}}); err != nil {
+		t.Fatal(err)
+	}
+	u, _ := s.UsageTail(ctx, 0, 0)
+	sp, _ := s.SpansTail(ctx, 0, 0)
+	if len(u.Rows) != 1 || len(sp.Rows) != 1 || u.Rows[0].ParentItem != "X-1" || sp.Rows[0].ParentItem != "X-1" {
+		t.Fatalf("%+v %+v", u.Rows, sp.Rows)
+	}
+}
+
+const (
+	reqTrace = "11111111111111111111111111111111" // the trace of each request of serveAs
+	rowTrace = "abcdef22222222222222222222222222"
+)
+
+// traces gives "id=trace/cause" of each row.
+func traces(t *testing.T, s *Store) string {
+	t.Helper()
+	page, err := s.Tail(context.Background(), 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.Exec(`CREATE TABLE usage (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, at INTEGER NOT NULL,
-		seen_at INTEGER NOT NULL, machine TEXT NOT NULL, harness TEXT NOT NULL, runtime TEXT, model TEXT NOT NULL, account TEXT,
-		observed_account TEXT, agent TEXT, session TEXT NOT NULL, subagent TEXT, subagent_type TEXT, subagent_task TEXT, role TEXT,
-		phase TEXT NOT NULL, item TEXT, parent_item TEXT, project TEXT, repo TEXT, input INTEGER NOT NULL, output INTEGER NOT NULL,
-		cache_read INTEGER NOT NULL, cache_write_5m INTEGER NOT NULL, cache_write_1h INTEGER NOT NULL, reasoning INTEGER NOT NULL);
-		INSERT INTO usage (id, at, seen_at, machine, harness, model, session, phase, input, output, cache_read, cache_write_5m,
-		cache_write_1h, reasoning) VALUES ('claude:old', 1, 1, 'mbp', 'claude', 'm', 's1', 'work', 1, 1, 0, 0, 0, 0)`)
-	db.Close()
-	if err != nil {
+	var out []string
+	for _, e := range page.Events {
+		out = append(out, e.ID+"="+e.Trace+"/"+e.Cause)
+	}
+	return strings.Join(out, " ")
+}
+
+func TestCopiedRowsKeepTheirTrace(t *testing.T) {
+	ctx := context.Background()
+	member, main, next := open(t), open(t), open(t)
+	own := draft("hook:own", "turn.ended", "X-1")
+	own.Trace, own.Cause = rowTrace, "hook:before"
+	srv := serveAs(t, main, daemonCaller)
+	o := NewOutbox(member, &home{base: srv.URL}, nil, nil)
+	member.Append(ctx, []wire.EventDraft{own, draft("hook:bare", "turn.ended", "X-1")})
+	if _, err := o.Flush(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
-		s, err := Open(path, nil)
+	want := "hook:own=" + rowTrace + "/hook:before hook:bare=/"
+	if got := traces(t, main); got != want {
+		t.Fatalf("home: %s", got)
+	}
+	if _, _, err := NewRoutes(next, nil, nil).TakeHome(obs.WithTrace(ctx, reqTrace), srv.URL, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := traces(t, next); got != want {
+		t.Fatalf("moved home: %s", got)
+	}
+	// A caller that is not a daemon gives its trace to a row with none.
+	o = NewOutbox(member, &home{base: serveAs(t, next, server.Caller{Kind: string(wire.DeviceCLI)}).URL}, nil, nil)
+	member.Append(ctx, []wire.EventDraft{draft("app:x", "item.viewed", "X-1")})
+	if _, err := o.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := traces(t, next); got != want+" app:x="+reqTrace+"/" {
+		t.Fatalf("cli: %s", got)
+	}
+}
+
+// oldHome refuses the fields that a daemon before trace and cause does not know.
+type oldHome struct{ refused int }
+
+func (h *oldHome) Do(r *http.Request) (*http.Response, error) {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return nil, err
+	}
+	if bytes.Contains(body, []byte(`"trace"`)) || bytes.Contains(body, []byte(`"cause"`)) {
+		h.refused++
+		return &http.Response{StatusCode: http.StatusBadRequest, Body: io.NopCloser(strings.NewReader(`unknown field "trace"`))}, nil
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+func TestOutboxDropsTheTraceForAnOldHome(t *testing.T) {
+	ctx := context.Background()
+	member, main := open(t), open(t)
+	client := &oldHome{}
+	o := NewOutbox(member, &home{base: serve(t, main).URL}, client, nil)
+	for _, id := range []string{"hook:1", "hook:2"} {
+		d := draft(id, "turn.ended", "X-1")
+		d.Trace, d.Cause = rowTrace, "hook:0"
+		member.Append(ctx, []wire.EventDraft{d})
+		if n, err := o.Flush(ctx); n != 1 || err != nil {
+			t.Fatalf("%s: %d %v", id, n, err)
+		}
+	}
+	if p, _ := member.Pending(ctx); p != 0 || client.refused != 1 {
+		t.Fatalf("pending %d, refused %d", p, client.refused)
+	}
+	if got := traces(t, main); got != "hook:1=/ hook:2=/" {
+		t.Fatalf("%s", got)
+	}
+}
+
+func TestRowsFilterByTrace(t *testing.T) {
+	s, ctx := open(t), context.Background()
+	traced := draft("app:a", "item.viewed", "X-1")
+	traced.Trace = rowTrace
+	s.Append(ctx, []wire.EventDraft{traced, draft("app:b", "item.viewed", "X-1")})
+	srv := serve(t, s)
+	for query, want := range map[string]string{
+		"trace=abcdef":                   "200 app:a",
+		"trace=" + rowTrace + "&limit=1": "200 app:a",
+		"trace=abcde9":                   "200 ",
+		"trace=abc":                      "400 ",
+		"trace=":                         "400 ",
+		"trace=abcdef&newest=1":          "400 ",
+		"trace=abcdef&kinds=item.*":      "400 ",
+	} {
+		resp, err := http.Get(srv.URL + "/v1/events/rows?" + query)
 		if err != nil {
 			t.Fatal(err)
 		}
-		page, err := s.UsageTail(context.Background(), 0, 0)
-		s.Close()
-		if err != nil || len(page.Rows) != 1 || page.Rows[0].Tie != "" {
-			t.Fatalf("%+v %v", page, err)
+		var p wire.EventPage
+		json.NewDecoder(resp.Body).Decode(&p)
+		resp.Body.Close()
+		if got := fmt.Sprintf("%d %s", resp.StatusCode, ids(p)); got != want {
+			t.Errorf("%s: %q, want %q", query, got, want)
 		}
 	}
 }

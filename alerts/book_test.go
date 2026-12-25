@@ -3,11 +3,10 @@ package alerts
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/wire"
 )
 
@@ -110,11 +109,7 @@ func TestBookUsesCauseForTheEnd(t *testing.T) {
 }
 
 func TestBookLoadsOpenWaitsAfterARestart(t *testing.T) {
-	st, err := events.Open(filepath.Join(t.TempDir(), "events.db"), clock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := eventstest.Open(t, clock)
 	var drafts []wire.EventDraft
 	for _, e := range []wire.Event{
 		startRow("hook:old", "mini", "s0", -26*60, `{"reason":"permission"}`),
