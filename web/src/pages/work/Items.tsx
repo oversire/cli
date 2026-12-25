@@ -1,0 +1,95 @@
+import type { RouteProps } from '../../shell/registry'
+import { setQuery } from '../../shell/router'
+import { Loaded } from '../../ui/Loaded'
+import { Rows } from '../../ui/Rows'
+import { Section } from '../../ui/Section'
+import { Segmented } from '../../ui/Segmented'
+import { Switch } from '../../ui/Switch'
+import { TextInput } from '../../ui/TextInput'
+import { ItemRow } from '../work-kit/ItemRow'
+import { filterRows, groupWork } from '../work-kit/item'
+import { useCleanup, useItems, useNeeds, usePlans, useQueue, useSessions } from './data'
+import { marksOf } from './work'
+
+export function ItemsTab({ query }: RouteProps) {
+  const mine = query.get('mine') === '1'
+  const by = query.get('by') === 'project' ? 'project' : 'state'
+  const text = query.get('q') ?? ''
+  const allDone = query.get('done') === '1'
+  const items = useItems(mine)
+  const needs = useNeeds()
+  const sessions = useSessions()
+  const queue = useQueue()
+  const cleanup = useCleanup()
+  const plans = usePlans()
+  const marks = marksOf(
+    needs.data.value?.rows ?? [],
+    sessions.data.value ?? [],
+    queue.data.value,
+    cleanup.data.value?.items ?? {},
+  )
+  const now = new Date()
+  return (
+    <>
+      <div class="work-bar">
+        <TextInput
+          type="search"
+          aria-label="Filter the items"
+          placeholder="Filter the items"
+          value={text}
+          onInput={(e) => setQuery({ q: e.currentTarget.value || undefined })}
+        />
+        <Segmented
+          label="Group by"
+          value={by}
+          options={[
+            { value: 'state', label: 'State' },
+            { value: 'project', label: 'Project' },
+          ]}
+          onChange={(v) => setQuery({ by: v === 'project' ? v : undefined })}
+        />
+        <Segmented
+          label="Assignee"
+          value={mine ? 'mine' : 'all'}
+          options={[
+            { value: 'all', label: 'All' },
+            { value: 'mine', label: 'Mine' },
+          ]}
+          onChange={(v) => setQuery({ mine: v === 'mine' ? '1' : undefined })}
+        />
+        <Switch
+          label="Show done"
+          checked={allDone}
+          onChange={(on) => setQuery({ done: on ? '1' : undefined })}
+        />
+      </div>
+      <Loaded of={items}>
+        {(data) => {
+          const groups = groupWork(filterRows(data.rows, { text }), { by, marks, now, allDone })
+          return (
+            <div class="work-groups">
+              {data.cut && <p class="note">The list is not complete. The daemon cut it.</p>}
+              {groups.length === 0 && <p class="empty">No items.</p>}
+              {groups.map((g) => (
+                <Section key={g.id} title={g.title} count={g.rows.length}>
+                  <Rows label={g.title}>
+                    {g.rows.map((r) => (
+                      <ItemRow
+                        key={r.key}
+                        item={r}
+                        marks={marks}
+                        now={now}
+                        plan={plans.data.value?.has(r.key) ?? false}
+                        changed={() => void items.reload()}
+                      />
+                    ))}
+                  </Rows>
+                </Section>
+              ))}
+            </div>
+          )
+        }}
+      </Loaded>
+    </>
+  )
+}
