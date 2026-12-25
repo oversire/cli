@@ -8,6 +8,7 @@ export type Event = {
   actor: string
   actorType: ActorType
   at: Date
+  cause?: string
   corr?: string
   id: string
   item?: Key
@@ -24,6 +25,7 @@ export type Event = {
   seq: number
   session?: string
   summary: string
+  trace?: string
   via: string
 }
 
@@ -40,6 +42,7 @@ export type EventDraft = {
   actor: string
   actorType: ActorType
   at: Date
+  cause?: string
   corr?: string
   id: string
   item?: Key
@@ -54,6 +57,7 @@ export type EventDraft = {
   repo?: string
   session?: string
   summary: string
+  trace?: string
   via: string
 }
 

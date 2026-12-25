@@ -12,6 +12,8 @@
   "actor": "claude/opus-5-5",
   "onBehalf": "flarco@gmail.com",
   "via": "hook",
+  "trace": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "cause": "hook:5f1c2a:turn-14:start",
   "summary": "Turn 14: 23 tools, 4 files, tests 2 run, 1 failed",
   "payload": {
     "turn": 14,
