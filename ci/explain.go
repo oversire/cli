@@ -61,7 +61,7 @@ func (e NoEngine) Error() string { return string(e) }
 func (e AIFailed) Error() string { return string(e) }
 
 // Explainer gives the cause of a failed run. It reads the shared cache first. On a miss, the daemon runs the AI
-// job, or it asks the source app when the app has the automatic work.
+// job. When it does not own the automatic work, the ci.explain call tells what to do.
 type Explainer struct {
 	app
 	runs    RunFinder

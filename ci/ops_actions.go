@@ -82,8 +82,8 @@ func summary(res wire.CIActionResult, err error) (action.Answer, error) {
 	return action.Answer{Summary: res.Summary}, err
 }
 
-// reading refuses a vendor read while the daemon does not read the CI. A read then goes to the app with a member call,
-// and that call can come back to this action.
+// reading refuses a vendor read while the daemon does not read the CI. The CI routes then call this action through
+// the book, so their answer has this refusal.
 func (o *Ops) reading() error {
 	if active(o.o.Read) {
 		return nil

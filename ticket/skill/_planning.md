@@ -15,7 +15,7 @@ Make an output folder for the planner next to the brief. Start one planner subag
 - Give a test for each change, with the test name and the case.
 - Mark each fact that it could not check with "(not checked)".
 - Return each open design question with its options and a recommendation.
-- Plan one ticket. Write parts that follow each other as the Steps of its spec. Propose sub-items only for a reason of "When to split" in the spec template, and write that reason in the Split section of the parent spec. Each sub-item gets its own Changes and Tests. Its Changes section names each file that it changes. Propose blocked-by relations among the sub-items: a sub-item that needs the code of another sub-item is blocked by it. Name the shared generated files (for example `cli-access.json`) in the parent spec. Main makes them one time at the end.
+- Plan one ticket. Write parts that follow each other as the Steps of its spec. Propose sub-items only for a reason of "When to split" in the spec template, and write that reason in the Split section of the parent spec. Each sub-item gets its own Changes and Tests. Its Changes section names each file that it changes. Propose blocked-by relations among the sub-items: a sub-item that needs the code of another sub-item is blocked by it. Name the shared generated files (for example `PromptFiles.swift`) in the parent spec. Main makes them one time at the end.
 - Keep the detail in proportion. A one-line fix gets a short spec, but it still names the function and the test.
 
 Do not type the spec again in this session. Use the files of the planner from here to the ticket update.
