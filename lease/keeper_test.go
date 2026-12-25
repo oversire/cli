@@ -35,13 +35,12 @@ func (r *keeperRig) boot() *Keeper {
 	r.book = NewBook(filepath.Join(r.dir, "leases.json"), time.Now)
 	r.k = NewKeeper(KeeperOptions{Book: r.book, Self: "mbp", Path: filepath.Join(r.dir, "owner.json"), NoHome: r.noHome,
 		IsHome: func() bool { return !r.away }, Home: func() string { return "mbp" }, Fresh: func() bool { return !r.used },
-		Run: []func(context.Context) error{func(ctx context.Context) error {
-			<-ctx.Done()
-			r.ended.Add(1)
-			return nil
-		}},
 		Log: slog.New(slog.DiscardHandler),
-	}).WithStart(func(context.Context) { r.started.Add(1) })
+	}).WithStart(func(context.Context) { r.started.Add(1) }).WithRun(func(ctx context.Context) error {
+		<-ctx.Done()
+		r.ended.Add(1)
+		return nil
+	})
 	r.book.OnChange = r.k.Changed
 	return r.k
 }

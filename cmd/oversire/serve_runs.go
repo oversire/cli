@@ -1,0 +1,230 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"time"
+
+	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/agents"
+	"github.com/oversire/cli/capture"
+	"github.com/oversire/cli/conduct"
+	"github.com/oversire/cli/events"
+	webstream "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/launch"
+	"github.com/oversire/cli/orders"
+	"github.com/oversire/cli/pace"
+	"github.com/oversire/cli/questions"
+	"github.com/oversire/cli/review"
+	"github.com/oversire/cli/runbook"
+	"github.com/oversire/cli/runtime"
+	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/settings"
+	"github.com/oversire/cli/snap"
+	homestore "github.com/oversire/cli/store"
+	"github.com/oversire/cli/term"
+	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/work"
+	"github.com/oversire/cli/worker"
+)
+
+// buildStarts builds the launch desk, the snaps and the question board.
+func (c *cli) buildStarts(ctx context.Context, p *parts) error {
+	cfg, data, book, capt, places, ciFwd := p.cfg, p.data, p.book, p.capt, p.places, p.ciFwd
+	oplog, store, agentCatalog, device, bindings, prefs := p.oplog, p.store, p.agentCatalog, p.device, p.bindings, p.prefs
+	srv, acts, desk, binder := p.srv, p.acts, p.desk, p.binder
+	starts := openStarts(launch.Options{Board: p.board, Settings: prefs.book, Agents: agentCatalog, Binder: binder, Bindings: bindings, Acts: acts, Files: filepath.Join(data, "files"), Group: store,
+		PlanBook: func(project string) (wire.Runbook, error) {
+			b, _ := p.runbookBooks.Plan(project)
+			return b, nil
+		}}, oplog, device)
+	acts.Add(starts.Actions()...)
+	snaps := snap.NewBook(snap.Options{Dir: filepath.Join(data, "snaps"), Machine: cfg.Machine(), Board: p.board, Settings: prefs.book,
+		Acts: acts, Desk: starts, Session: book.Get, Rows: capt.Add, Vendor: desk.Name, Now: time.Now})
+	srv.Handle(snaps.Routes(ciFwd.Wrap)...)
+	// A runbook session key names its run, not its item.
+	keyOf := func(s wire.DaemonSession) string {
+		return cmp.Or(places.Item(events.Hint{SessionKey: s.Key}), starts.KeyOf(s))
+	}
+	asked := questions.NewBoard(store, keyOf, func(ctx context.Context) (out []wire.DaemonSession) {
+		for _, m := range starts.All(ctx) {
+			out = append(out, m.Sessions...)
+		}
+		return out
+	})
+	acts.Add(asked.Actions()...)
+	p.starts, p.snaps, p.keyOf, p.asked = starts, snaps, keyOf, asked
+	return nil
+}
+
+// buildRunbooks builds the runbook definitions.
+func (c *cli) buildRunbooks(ctx context.Context, p *parts) error {
+	cfg, reg, capt, accDefs, agentCatalog, prefs := p.cfg, p.reg, p.capt, p.accDefs, p.agentCatalog, p.prefs
+	acts := p.acts
+	var projectActions []action.Spec
+	p.runbookBooks, projectActions = openRunbooks(ctx, prefs.book, prefs.projectSources(p.cat, agentCatalog, accDefs, reg), agentCatalog,
+		func(ctx context.Context, id string) error { return p.runs.InUse(ctx, id) },
+		func() ([]wire.QueueLane, error) { return p.works.Lanes() }, cfg.Machine(), capt)
+	acts.Add(projectActions...)
+	return nil
+}
+
+// buildRunbookRuns builds the runs of the runbooks and the plan view.
+func (c *cli) buildRunbookRuns(ctx context.Context, p *parts) error {
+	book, asks, store, acts, relations, starts := p.book, p.asks, p.store, p.acts, p.relations, p.starts
+	starter := runbook.NewStarter(runbook.StartOptions{Desk: starts, Board: p.board, Books: p.runbookBooks})
+	p.runs = runbook.NewRuns(store, starter, p.runbookBooks)
+	acts.Add(p.runs.Actions()...)
+	busy := func() work.Signals { return work.SignalsOf(book.All(), asks.Open()) }
+	acts.Add(work.PlanViewActions(p.board, relations, busy, planningRuns(p.runs, p.runbookBooks))...)
+	p.starter = starter
+	return nil
+}
+
+// buildRunners builds the direct orders, the runbook engine, the workers and the pace.
+func (c *cli) buildRunners(ctx context.Context, p *parts) error {
+	cfg, data, pageSignals, reg, reports, runner := p.cfg, p.data, p.pageSignals, p.reg, p.reports, p.runner
+	book, capt, accBook, apStore, ingest, res := p.book, p.capt, p.accBook, p.apStore, p.ingest, p.res
+	store, paceBook, bindings, srv := p.store, p.paceBook, p.bindings, p.srv
+	direct := orders.NewDirect(runner, time.Now, func() string { _, home := store.Info(); return home })
+	direct.Log = c.log
+	srv.Handle(direct.Routes()...)
+	claims := orders.NewClaims(runner, capture.NewClaimRows(capt).OnClaim)
+	claims.Log = c.log
+	srv.Handle(claims.Routes()...)
+	reports.add(book)
+	reports.add(direct)
+	runbookRows := capture.NewRunbookRows(capt)
+	p.runbooks = runbook.NewEngine(runbook.NewStore(filepath.Join(data, "runbooks")), runner, reg, book, cfg.Machine(), func(ctx context.Context, r wire.RunbookRun) {
+		runbookRows.OnChange(ctx, r)
+		pageSignals.Changed(webstream.SignalRuns)
+		p.auto.Wake()
+	}, time.Now)
+	p.runbooks.Log = c.log
+	p.runbooks.Groups = bindings.GroupPath
+	stepRoutes := runbook.NewRoutes(p.runbooks, func() string { _, home := store.Info(); return home }).Routes()
+	srv.Handle(onMember(store, stepRoutes, "POST /v1/runbook-runs/{id}/steps/{step}/done")...)
+	workers := worker.NewEngine(worker.NewStore(filepath.Join(data, "worker-sessions")), book, reg, review.NewGit(c.cmds), runner, reg, capture.NewWorkerRows(capt).OnChange, time.Now).
+		WithPace(pace.NewStarts(accBook, paceBook, store, nil, capt))
+	workers.Log = c.log
+	srv.Handle(worker.NewRoutes(workers).Routes()...)
+	// The pace gate of the pre-tool hook (OVERSIRE-1147): the registry of the automatic work and the keeper of its gate file.
+	paceReg := pace.NewRegistry(paceBook, data, book, workerFolder(filepath.Join(data, "worker-sessions")), p.runbooks, time.Now)
+	paceReg.Log = c.log
+	paceGate := pace.NewKeeper(paceBook, paceReg, pace.GatePath(data), paceStop{reg}, time.Now)
+	paceGate.Log = c.log
+	ingest.WithPace(paceGate)
+	srv.Handle(paceGate.Routes()...)
+	// The park and the wake of the paced work (OVERSIRE-1148).
+	paceWake := pace.NewWaker(paceBook, paceReg, book, res, paceSend{runner}, workers, review.NewGit(c.cmds), capt,
+		func() wire.AfterLimitSettings { return apStore.Get().LimitResume() }, time.Now)
+	paceWake.Log = c.log
+	ingest.AlsoTo(paceWake)
+	srv.Handle(paceWake.Routes()...)
+	p.workers, p.paceReg, p.paceGate, p.paceWake = workers, paceReg, paceGate, paceWake
+	return nil
+}
+
+// openStarts makes the starts of sessions (OVERSIRE-1271). The links of the sessions go to the home store.
+func openStarts(o launch.Options, oplog *homestore.OpLog, device func() string) *launch.Desk {
+	o.Links, o.Now = homestore.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device), time.Now
+	return launch.NewDesk(o)
+}
+
+// openRunbooks makes the runbook definitions of the home, and their actions with those of the project settings
+// (OVERSIRE-1277). inUse reads the runs of the group and lanes the queue: both work after the start of serve.
+func openRunbooks(ctx context.Context, book *settings.Book, src settings.ProjectSources, shared *agents.Catalog, inUse func(ctx context.Context, id string) error,
+	lanes func() ([]wire.QueueLane, error), machine string, rows settings.Rows) (*runbook.Definitions, []action.Spec) {
+	projects := settings.NewProjectActions(book, src)
+	var books *runbook.Definitions
+	books = runbook.NewDefinitions(runbook.DefOptions{Settings: book, Projects: projects, Tracked: src.Projects, Machine: machine, Rows: rows,
+		Agents: func() []string { return src.Agents(ctx) },
+		MakeAgent: func(ctx context.Context, who server.Who, d wire.AgentDef) error {
+			_, err := shared.Put(ctx, d, who)
+			return err
+		},
+		InUse: func(ctx context.Context, id string) error {
+			if err := inUse(ctx, id); err != nil {
+				return err
+			}
+			all, err := lanes()
+			if err != nil {
+				return err
+			}
+			for _, l := range all {
+				for _, e := range l.Entries {
+					if e.Runbook != id {
+						continue
+					}
+					b, err := books.Find(id)
+					if err != nil {
+						return err
+					}
+					return fmt.Errorf("%s waits in the queue with %s.", e.Key, b.Name)
+				}
+			}
+			return nil
+		},
+	})
+	return books, append(projects.Actions(), books.Actions()...)
+}
+
+// paceBind binds an entry of the pace registry to the ticket of its key in the conductor runs (OVERSIRE-1156): the
+// daemon binds a subagent at its first pace check, and marks it parked or working at each verdict. A Claude subagent
+// names its agent id; an OpenCode child is a session of its own. A session entry only moves the state.
+type paceBind struct{ e *conduct.Engine }
+
+func (p paceBind) bound(b pace.Bound) {
+	patch := wire.ConductWorkerPatch{}
+	switch {
+	case b.Kind != pace.KindSubagent: // a session entry only moves the state
+	case b.Agent != "": // a Claude subagent: its agent id, in the session of its conductor
+		patch.Kind, patch.Session, patch.Subagent = wire.ConductSubagent, b.Parent, b.Agent
+	default: // an OpenCode child: the session of the env is the id of the child
+		patch.Kind, patch.Subagent = wire.ConductSubagent, b.Session
+	}
+	patch.State = wire.WorkerWorking
+	if b.Verdict == wire.PacePark {
+		patch.State, patch.Until = wire.WorkerParked, b.Until
+	}
+	// A refusal of the engine (a park on a ticket that did not start, a run that closed) changes nothing.
+	_, _, _ = p.e.BindByKey(b.Key, patch, server.Who{Type: wire.ActorSystem})
+}
+
+// workerFolder reads the records of the worker folder at each call. The worker engine keeps its own store of the
+// same folder and reads it one time, so the pace registry does not share that cache.
+type workerFolder string
+
+func (d workerFolder) List() ([]worker.Record, error) { return worker.NewStore(string(d)).List() }
+
+// paceStop interrupts a parked worker for the pace gate. A session of the oversire runtime stops through its chat
+// source, as the worker engine does. The refusals end the turn of a session of each other runtime.
+type paceStop struct{ reg *runtime.Registry }
+
+func (p paceStop) Interrupt(ctx context.Context, s wire.DaemonSession) error {
+	if s.Runtime != wire.RuntimeOversire {
+		return runtime.ErrUnsupported
+	}
+	ctx, cancel := context.WithCancel(ctx) // ends the live feed of this call
+	defer cancel()
+	src, err := p.reg.Chat(ctx, s)
+	if errors.Is(err, term.ErrNoView) {
+		return server.Refuse(server.Conflict, "The session %s has no turns.", s.ID)
+	}
+	if err != nil {
+		return err
+	}
+	return src.Interrupt(ctx)
+}
+
+// paceSend sends the continue prompt of the pace to a session of a runtime, as the daemon does for a worker
+// (worker.Engine.Wake). The Orca runtime types the text; the oversire runtime adds the turn.
+type paceSend struct{ runner *orders.Runner }
+
+func (p paceSend) Send(ctx context.Context, s wire.DaemonSession, text string) error {
+	o := runtime.Order{ID: "pace-send-" + wire.RandomHex(8), ExpiresAt: time.Now().Add(2 * time.Minute)} // as worker.orderTTL
+	return p.runner.Send(ctx, s.Runtime, o, wire.SendPayload{Session: s.Ref(), Text: text, Origin: wire.OriginSystem})
+}

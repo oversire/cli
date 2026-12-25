@@ -26,6 +26,7 @@ import (
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
+	webstream "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/lease"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
@@ -341,4 +342,35 @@ func (f commitFiles) CommitFiles(ctx context.Context, repo, sha string) ([]strin
 		return nil, errors.New("No code host reads the files of " + repo + ".")
 	}
 	return r.CommitFiles(provider.WithUser(ctx), host.RepoRef(repo), sha)
+}
+
+// buildAI builds the AI engine.
+func (c *cli) buildAI(ctx context.Context, p *parts) error {
+	cfg, data, probe, rows, goos, oplog := p.cfg, p.data, p.probe, p.rows, p.goos, p.oplog
+	accLedger, device, keeper, prefs, srv, acts := p.accLedger, p.device, p.keeper, p.prefs, p.srv, p.acts
+	vendorAccounts, ciLogs := p.vendorAccounts, p.ciLogs
+	aiClient, cause, jobOptions := c.serveAI(aiServe{data: data, goos: goos, machine: cfg.Machine, device: device, settings: prefs.book, oplog: oplog,
+		rows: rows, probe: probe, accounts: accLedger, tokens: vendorAccounts, poller: p.poller, jobs: p.ciRead, logs: ciLogs,
+		keeper: keeper, acts: acts, srv: srv})
+	acts.Add(work.NewDrafts(p.board, jobOptions.AI).Actions()...)
+	p.aiClient, p.cause, p.jobOptions = aiClient, cause, jobOptions
+	return nil
+}
+
+// buildJobs builds the AI jobs.
+func (c *cli) buildJobs(ctx context.Context, p *parts) error {
+	cfg, pageSignals, reg, book, rows, ciFwd := p.cfg, p.pageSignals, p.reg, p.book, p.rows, p.ciFwd
+	oplog, store, device, prefs, ciBook, srv := p.oplog, p.store, p.device, p.prefs, p.ciBook, p.srv
+	acts, feed, starts, plan, findings, jobOptions := p.acts, p.feed, p.starts, p.plan, p.findings, p.jobOptions
+	explainer := p.explainer
+	findingNotify := func(wire.VerifyFinding) { pageSignals.Changed(webstream.SignalFindings) }
+	jobsRead := jobsServe{sessions: sessionHost{machine: cfg.Machine(), reg: reg, book: book, group: store, settings: prefs.book, log: c.log},
+		feed: feed, plan: plan, ci: ciBook, oplog: oplog, device: device, explain: explainer.Auto, findings: findings, changed: findingNotify,
+		acts: acts, board: p.board, rows: rows}
+	srv.Handle(jobOptions.DigestRoutes(ciFwd.Wrap)...)
+	var status *aijobs.Status
+	p.jobs, status = c.serveJobs(jobOptions, jobsRead)
+	status.WithHooks(aijobs.Hooks{Send: starts.Send, Release: p.works.Release})
+	p.findingNotify, p.jobsRead, p.status = findingNotify, jobsRead, status
+	return nil
 }

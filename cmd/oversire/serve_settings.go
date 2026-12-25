@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 
+	agentwire "github.com/trebi-ai/agent-wire"
+
 	"github.com/oversire/cli/agentaccount"
 	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/artifact"
@@ -27,7 +29,6 @@ import (
 	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/vendors"
 	"github.com/oversire/cli/wire"
-	agentwire "github.com/trebi-ai/agent-wire"
 )
 
 // homeSettings keeps the settings book of this machine and its doc in the mirror (OVERSIRE-1253).
@@ -284,4 +285,41 @@ func (h *homeSettings) shareTargets(svc *artifact.Service, syncer *group.Syncer)
 			apply()
 		}
 	})
+}
+
+// buildSettings builds the settings of the home.
+func (c *cli) buildSettings(ctx context.Context, p *parts) error {
+	cfg, capt, mirrors, keeper := p.cfg, p.capt, p.mirrors, p.keeper
+	prefs := c.openSettings(cfg.Machine(), capt, mirrors, keeper)
+	p.prefs = prefs
+	return nil
+}
+
+// buildCatalog builds the catalog of the home.
+func (c *cli) buildCatalog(ctx context.Context, p *parts) error {
+	data, keeper, prefs, acts, feed, planMoved := p.data, p.keeper, p.prefs, p.acts, p.feed, p.planMoved
+	p.cat = prefs.openCatalog(filepath.Join(data, "catalog.json"), func(ctx context.Context, body json.RawMessage) error {
+		if !keeper.Owns() {
+			return nil
+		}
+		err := feed.PutCatalog(ctx, body)
+		planMoved()
+		return err
+	})
+	acts.Add(p.cat.Actions()...)
+	return nil
+}
+
+// watchSettings adds the watcher that sends a change of the settings to the parts.
+func (c *cli) watchSettings(ctx context.Context, p *parts) error {
+	prefs, planMoved := p.prefs, p.planMoved
+	prefs.book.Watch(func(s []settings.Section) {
+		prefs.write(ctx)
+		if slices.Contains(s, settings.Repos) || slices.Contains(s, settings.Projects) {
+			p.cat.Publish(ctx)
+		}
+		planMoved()
+		p.auto.Wake()
+	})
+	return nil
 }

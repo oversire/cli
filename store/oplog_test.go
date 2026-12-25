@@ -317,7 +317,9 @@ func TestOpenMakesTheFolder(t *testing.T) {
 func TestRecordAndOnApply(t *testing.T) {
 	l := openLog(t)
 	var got []wire.StoreOp
-	l.OnApply(func(ops []wire.StoreOp, _ int) { got = append(got, ops...) })
+	var order []string
+	l.OnApply(func(ops []wire.StoreOp, _ int) { got, order = append(got, ops...), append(order, "first") })
+	l.OnApply(func([]wire.StoreOp, int) { order = append(order, "second") })
 	put := wire.StoreOp{Schema: 2, Collection: "agents", ID: "claude", Op: wire.StorePut, Record: json.RawMessage(`{"name":"claude","runsOn":["mba"]}`),
 		HLC: hlc(1000, 0, "mac"), Device: "mac"}
 	mustApply(t, l, put)
@@ -333,8 +335,8 @@ func TestRecordAndOnApply(t *testing.T) {
 	if _, ok, _ := l.Record("agents", "nope"); ok {
 		t.Fatal("a missing record")
 	}
-	if len(got) != 2 || got[1].Op != wire.StoreDelete {
-		t.Fatalf("on apply = %+v", got)
+	if len(got) != 2 || got[1].Op != wire.StoreDelete || !slices.Equal(order, []string{"first", "second", "first", "second"}) {
+		t.Fatalf("on apply = %+v %v", got, order)
 	}
 }
 

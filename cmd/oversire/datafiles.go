@@ -12,6 +12,7 @@ import (
 	"github.com/oversire/cli/internal/core/app"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/tracker"
+	"github.com/oversire/cli/provider/oversire"
 )
 
 // dataFiles are core.db and telemetry.db of the data folder, with the events and the tickets on them.
@@ -74,4 +75,12 @@ func (f *dataFiles) close() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// buildTickets builds the tickets of the home.
+func (c *cli) buildTickets(ctx context.Context, p *parts) error {
+	dbs := p.dbs
+	tickets := oversire.NewHome(dbs.tickets)
+	p.tickets = tickets
+	return nil
 }

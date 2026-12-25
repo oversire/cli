@@ -85,6 +85,7 @@ type Store struct {
 	notify  func()
 
 	mu        sync.Mutex
+	onChange  []func()
 	g         *wire.Group
 	self      wire.GroupMember
 	key       []byte
@@ -98,7 +99,7 @@ type Store struct {
 }
 
 // NewStore makes a store for path (group.json). notify runs after each change of the group, also after a merge.
-// It runs with the store lock held, so it must not call the store.
+// It runs after the functions of OnChange, with the store lock held, so it must not call the store.
 func NewStore(path string, secrets Secrets, clock func() time.Time, notify func()) *Store {
 	if clock == nil {
 		clock = time.Now
@@ -110,6 +111,20 @@ func NewStore(path string, secrets Secrets, clock func() time.Time, notify func(
 	dial.DialContext = (&net.Dialer{Timeout: callDial}).DialContext
 	return &Store{Log: slog.Default(), calls: peerClient{&http.Client{Transport: dial}}, path: path, secrets: secrets, clock: clock, notify: notify,
 		revoked: make(chan string, 64), changed: make(chan struct{}, 1)}
+}
+
+// OnChange adds fn, which runs as notify does. The functions run in the order of the calls, before notify.
+func (s *Store) OnChange(fn func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onChange = append(s.onChange, fn)
+}
+
+func (s *Store) notifyLocked() {
+	for _, fn := range s.onChange {
+		fn()
+	}
+	s.notify()
 }
 
 // SelfName gives the machine name of this machine in the group file at path, or "" with no group.
@@ -375,7 +390,7 @@ func (s *Store) Merge(from string, remote wire.Group) (changed bool, err error) 
 	for _, id := range fresh {
 		s.sendRevoked(id)
 	}
-	s.notify()
+	s.notifyLocked()
 	return true, nil
 }
 
@@ -748,7 +763,7 @@ func (s *Store) TakeRekey(from, secret string) error {
 		s.key, s.prev = old, nil
 		return err
 	}
-	s.notify()
+	s.notifyLocked()
 	return s.saveLocked()
 }
 
@@ -892,7 +907,7 @@ func (s *Store) commitLocked(local bool) error {
 	if err := s.saveLocked(); err != nil {
 		return err
 	}
-	s.notify()
+	s.notifyLocked()
 	if local {
 		select {
 		case s.changed <- struct{}{}:

@@ -1,0 +1,159 @@
+package main
+
+import (
+	"context"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	goruntime "runtime"
+	"slices"
+	"time"
+
+	"github.com/oversire/cli/accountimport"
+	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/alerts"
+	"github.com/oversire/cli/approve"
+	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/hub"
+	webstream "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/lease"
+	"github.com/oversire/cli/link"
+	"github.com/oversire/cli/pace"
+	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/websession"
+	"github.com/oversire/cli/wire"
+)
+
+// buildWebBase builds the web base of the links.
+func (c *cli) buildWebBase(ctx context.Context, p *parts) error {
+	serveCfg, tailnet := p.serveCfg, p.tailnet
+	web := link.NewWebBase(tailnet, serveCfg.ListenPort(), serveCfg.UseTailscale(), os.Hostname)
+	p.web = web
+	return nil
+}
+
+// buildServer builds the server, its stream, the browsers and HTTPS. It drains the event spool.
+func (c *cli) buildServer(ctx context.Context, p *parts) error {
+	cfg, data, hubHealth, pageSignals, reg, serveCfg := p.cfg, p.data, p.hubHealth, p.pageSignals, p.reg, p.serveCfg
+	updates, book, hints, rows, ingest, installer := p.updates, p.book, p.hints, p.rows, p.ingest, p.installer
+	watcher, joins, store, syncer, tailnet, web := p.watcher, p.joins, p.store, p.syncer, p.tailnet, p.web
+	alertReporter := p.alertReporter
+	info := func() wire.DaemonInfo {
+		d := wire.DaemonInfo{Machine: cfg.Machine(), Version: version, Contract: wire.DaemonContract, Roles: cfg.Roles, Runtimes: reg.IDs(), Harnesses: installer.Status(), OS: goruntime.GOOS}
+		d.Group, d.Home = store.Info()
+		d.Update = updates.Status()
+		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureLaunchTabs, wire.FeatureAgentSecrets, wire.FeatureMirror, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals, wire.FeatureKeepGoing, wire.FeatureUsageLimit, wire.FeatureUsage, wire.FeatureAgentDefs, wire.FeaturePrices, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureCLIClients, wire.FeatureArtifacts, wire.FeatureArbor, wire.FeatureVendorData, wire.FeatureActions, wire.FeatureTickets}
+		alertState := alertReporter.Status()
+		d.Alerts = &alertState
+		if p.arborKeeper != nil {
+			d.Arbor = p.arborKeeper.Info()
+		}
+		return d
+	}
+	srv := server.NewServer(serveCfg, info, store, hints, book, ingest)
+	srv.Log, srv.Names = c.log, web.Hosts
+	srv.Stream = webstream.NewStream(rows.Log(), pageSignals, version)
+	srv.Handle(server.WebReportRoute(webstream.NewReportBook(c.log, srv.RoutePattern, time.Now)))
+	if c.logBook != nil {
+		srv.Handle(c.logBook.TraceRoute(rows.Log()))
+	}
+	// The drain publishes to srv, so it comes after srv.
+	eventSpool := events.NewSpool(events.SpoolPath(data))
+	if n, err := eventSpool.Drain(ctx, rows); err != nil {
+		c.log.Warn("events: spool", "err", err)
+	} else if n > 0 {
+		c.log.Info("events: read the spool", "rows", n)
+	}
+	srv.Health = func() server.HealthSources {
+		return server.HealthSources{Hooks: hookHealth(installer.Status()), Orca: watcher.Health(), Hub: hubHealth()}
+	}
+	srv.Handle(joins.Routes()...)
+	srv.Handle(syncer.Routes()...)
+	browsers := websession.New(filepath.Join(c.paths.Dir, "web-sessions.json"), struct {
+		*group.Store
+		*group.Joins
+		*group.Syncer
+	}{store, joins, syncer}, srv, time.Now)
+	srv.Browsers = browsers
+	https := websession.NewHTTPS(c.paths, tailnet, srv, serveCfg.ListenPort(), c.log)
+	srv.Handle(browsers.Routes(srv, https)...)
+	p.srv, p.eventSpool, p.browsers, p.https = srv, eventSpool, browsers, https
+	return nil
+}
+
+// buildRoutes builds the routes of the parts that come before the server.
+func (c *cli) buildRoutes(ctx context.Context, p *parts) error {
+	pageSignals, capt, rows, usageCapture, apStore, asks := p.pageSignals, p.capt, p.rows, p.usageCapture, p.apStore, p.asks
+	kg, res, ciFwd, store, accDefs, accRoutes := p.kg, p.res, p.ciFwd, p.store, p.accDefs, p.accRoutes
+	agentCatalog, paceBook, paceSettings, secretHome, selfMachine, eventRoutes := p.agentCatalog, p.paceBook, p.paceSettings, p.secretHome, p.selfMachine, p.eventRoutes
+	pricesBook, bindings, keeper, leases, storeRoutes, tickets := p.pricesBook, p.bindings, p.keeper, p.leases, p.storeRoutes, p.tickets
+	alertReporter, srv := p.alertReporter, p.srv
+	srv.Handle(storeRoutes.Routes()...)
+	for pattern, handle := range tickets.Routes() {
+		srv.Handle(server.Route{Pattern: pattern, Access: server.Member, Handle: fromDaemon(handle)})
+	}
+	srv.Handle(bindings.Routes()...)
+	srv.Handle(secretHome.Routes()...)
+	srv.Handle(accRoutes.Routes()...)
+	srv.Handle(pace.NewRoutes(paceBook, paceSettings, store, capt, time.Now).WithForward(ciFwd).Routes()...)
+	srv.Handle(accDefs.Routes(ciFwd, selfMachine)...)
+	srv.Handle(agentCatalog.Routes(ciFwd, selfMachine)...)
+	srv.Handle(pricesBook.Routes(ciFwd, selfMachine)...)
+	importRoutes := accountimport.NewRoutes(accountimport.NewLoopHome(func() string { return srv.Listen().Loopback }))
+	srv.Handle(importRoutes.Routes()...)
+	srv.Handle(eventRoutes.Routes()...)
+	srv.Handle(usageCapture.Routes()...)
+	alertPairing := alerts.NewPairing(alertReporter, hubCredentials{c}, hub.Pair)
+	srv.Handle(alerts.NewRoutes(alertPairing).Routes()...)
+	leases.OnChange = func(l wire.Lease) {
+		keeper.Changed(l)
+		p.handover.Wake()
+		pageSignals.Changed(webstream.SignalGroup)
+	}
+	srv.Handle(lease.NewRoutes(leases, store).Routes()...)
+	srv.Handle(keeper.Routes(store)...)
+	srv.Handle(onMember(store, asks.Routes(), "GET /v1/questions/{id}/given")...)
+	srv.Handle(onMember(store, kg.Routes(), "POST /v1/questions/{id}/hold", "PUT /v1/sessions/{id}/keep-going")...)
+	srv.Handle(onMember(store, res.Routes(), "POST /v1/sessions/{id}/resume")...)
+	srv.Handle(approve.NewRoutes(apStore, rows, capt, ciFwd, func() string { return store.Self().Machine }, time.Now).Routes()...)
+	p.importRoutes, p.alertPairing = importRoutes, alertPairing
+	return nil
+}
+
+// buildActions builds the table of actions.
+func (c *cli) buildActions(ctx context.Context, p *parts) error {
+	cfg, capt, noHome, store, accDefs, accRoutes := p.cfg, p.capt, p.noHome, p.store, p.accDefs, p.accRoutes
+	agentCatalog, selfMachine, eventRoutes, pricesBook, keeper, prefs := p.agentCatalog, p.selfMachine, p.eventRoutes, p.pricesBook, p.keeper, p.prefs
+	backups, srv, importRoutes := p.backups, p.srv, p.importRoutes
+	// The actions of a member go to home. Home must answer "offline" in about 5 s, so the dial is short. The client
+	// has no Timeout: the forward sets the end of each call.
+	homeTransport := http.DefaultTransport.(*http.Transport).Clone()
+	homeTransport.DialContext = (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	// The table of actions. Each family adds its actions here: acts.Add(x.Actions()...), sorted.
+	acts := action.NewBook(action.Options{Keeper: keeper, Home: action.NewForward(store, &http.Client{Transport: homeTransport}),
+		NoHome: noHome, Machine: cfg.Machine(), Version: version, Log: c.log, Human: capt.Human()})
+	addAgentActions(acts, selfMachine, agentCatalog, accDefs, accRoutes, importRoutes, pricesBook, eventRoutes)
+	acts.Add(prefs.book.Actions()...)
+	acts.Add(backupActions(backups)...)
+	srv.Handle(acts.Routes()...)
+	srv.Handle(prefs.book.Routes()...)
+	p.acts = acts
+	return nil
+}
+
+// hookHealth is "broken" when a hook binary is missing, "stale" when no hook call comes while sessions run,
+// "live" when a harness has our hooks, else "off".
+func hookHealth(st []wire.HarnessHooks) string {
+	has := func(match func(h wire.HarnessHooks) bool) bool { return slices.ContainsFunc(st, match) }
+	switch {
+	case has(func(h wire.HarnessHooks) bool { return h.Problem == wire.HookExeMissing }):
+		return "broken"
+	case has(func(h wire.HarnessHooks) bool { return h.Problem == wire.HookStale }):
+		return "stale"
+	case has(func(h wire.HarnessHooks) bool { return h.Hooks == wire.HooksInstalled }):
+		return "live"
+	}
+	return "off"
+}

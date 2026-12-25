@@ -38,9 +38,7 @@ type KeeperOptions struct {
 	NoHome string
 	// Fresh tells that no app used this home before: it has no mirror source.
 	Fresh func() bool
-	// Run are the jobs of the automatic work.
-	Run []func(ctx context.Context) error
-	Log *slog.Logger
+	Log   *slog.Logger
 }
 
 // mark says that the state of the app is here. The daemon takes the lease only with it, because an old app gives the
@@ -54,6 +52,7 @@ type mark struct {
 type Keeper struct {
 	o     KeeperOptions
 	start []func(ctx context.Context)
+	jobs  []func(ctx context.Context) error
 	wake  chan struct{}
 
 	mu     sync.Mutex
@@ -87,6 +86,12 @@ func NewKeeper(o KeeperOptions) *Keeper {
 // WithStart adds steps that run before the jobs.
 func (k *Keeper) WithStart(fn ...func(ctx context.Context)) *Keeper {
 	k.start = append(k.start, fn...)
+	return k
+}
+
+// WithRun adds jobs of the automatic work.
+func (k *Keeper) WithRun(fn ...func(ctx context.Context) error) *Keeper {
+	k.jobs = append(k.jobs, fn...)
 	return k
 }
 
@@ -207,7 +212,7 @@ func (k *Keeper) startJobs(ctx context.Context) {
 			step(ctx)
 		}
 		var wg sync.WaitGroup
-		for _, job := range k.o.Run {
+		for _, job := range k.jobs {
 			if ctx.Err() != nil {
 				break
 			}
