@@ -22,3 +22,8 @@ export type MemoryEntry = {
 export type MemoryKind = "fact" | "vision"
 
 export type MemoryScope = "user" | "project" | "subject"
+
+export type ProjectMemory = {
+  facts: MemoryEntry[]
+  project: string
+}

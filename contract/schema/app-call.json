@@ -559,6 +559,105 @@
       },
       "required": ["projects"],
       "additionalProperties": false
+    },
+    "VendorCatalog": {
+      "description": "The data of the action vendor.catalog: each vendor that OverSire has.",
+      "type": "object",
+      "properties": {
+        "vendors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VendorKind"
+          }
+        }
+      },
+      "required": [
+        "vendors"
+      ],
+      "additionalProperties": false
+    },
+    "VendorKind": {
+      "description": "One vendor. A page draws the account form from its fields.",
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "minLength": 1
+        },
+        "layer": {
+          "type": "string",
+          "enum": [
+            "tracker",
+            "codeHost",
+            "ci"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VendorField"
+          }
+        },
+        "auth": {
+          "description": "As VendorAccountRow.auth.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "provider",
+        "layer",
+        "name",
+        "fields",
+        "auth"
+      ],
+      "additionalProperties": false
+    },
+    "VendorField": {
+      "description": "One value of an account form. A field of the kind secret goes in the arg token.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "text",
+            "secret",
+            "url",
+            "choice"
+          ]
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "optional": {
+          "type": "boolean"
+        },
+        "help": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "kind"
+      ],
+      "additionalProperties": false
     }
   }
 }

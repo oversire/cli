@@ -1,0 +1,31 @@
+{
+  "vendors": [
+    {
+      "provider": "plane",
+      "layer": "tracker",
+      "name": "Plane",
+      "fields": [
+        {
+          "key": "workspace",
+          "label": "Workspace",
+          "kind": "text"
+        },
+        {
+          "key": "token",
+          "label": "API token",
+          "kind": "secret",
+          "help": "From your profile."
+        },
+        {
+          "key": "host",
+          "label": "Web address",
+          "kind": "url",
+          "optional": true
+        }
+      ],
+      "auth": [
+        "token"
+      ]
+    }
+  ]
+}

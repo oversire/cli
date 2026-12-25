@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oversire.dev/contract/logs.json",
+  "title": "OverSire daemon log",
+  "description": "The log of the daemon (GET and DELETE /v1/logs, PUT /v1/logs/settings). No line holds a secret.",
+  "x-oversire-schema": 1,
+  "$defs": {
+    "LogLine": {
+      "description": "One record of the log.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "debug",
+            "info",
+            "warn",
+            "error"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "attrs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "at",
+        "level",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "LogsPage": {
+      "description": "The answer of GET /v1/logs. lines has the oldest first.",
+      "type": "object",
+      "properties": {
+        "lines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LogLine"
+          }
+        },
+        "level": {
+          "description": "The level that the daemon writes.",
+          "type": "string",
+          "enum": [
+            "debug",
+            "info",
+            "warn",
+            "error"
+          ]
+        },
+        "fixed": {
+          "description": "OVERSIRE_LOG_LEVEL is set, so it wins over the setting.",
+          "type": "boolean"
+        },
+        "more": {
+          "description": "There are older lines.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "lines",
+        "level"
+      ],
+      "additionalProperties": false
+    },
+    "LogsSettings": {
+      "description": "The body of PUT /v1/logs/settings.",
+      "type": "object",
+      "properties": {
+        "level": {
+          "type": "string",
+          "enum": [
+            "debug",
+            "info"
+          ]
+        }
+      },
+      "required": [
+        "level"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

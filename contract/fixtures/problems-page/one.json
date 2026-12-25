@@ -1,0 +1,13 @@
+{
+  "problems": [
+    {
+      "id": "vendor.plane:acme",
+      "area": "vendors",
+      "host": "mbp",
+      "subject": "plane:acme",
+      "message": "The token is not valid.",
+      "since": "2026-12-24T09:00:00Z",
+      "route": "settings/vendors"
+    }
+  ]
+}

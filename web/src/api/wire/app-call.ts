@@ -284,6 +284,10 @@ export type VendorCLIRow = {
   version?: string
 }
 
+export type VendorCatalog = {
+  vendors: VendorKind[]
+}
+
 export type VendorChange = {
   action: "installed" | "updated" | "unchanged" | "removed"
   binary: string
@@ -292,6 +296,23 @@ export type VendorChange = {
   release?: "trebi-catalog" | "github-release"
   vendor: string
   version?: string
+}
+
+export type VendorField = {
+  choices?: string[]
+  help?: string
+  key: string
+  kind: "text" | "secret" | "url" | "choice"
+  label: string
+  optional?: boolean
+}
+
+export type VendorKind = {
+  auth: string[]
+  fields: VendorField[]
+  layer: "tracker" | "codeHost" | "ci"
+  name: string
+  provider: string
 }
 
 export type VendorRunArgs = {

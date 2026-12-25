@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -281,6 +283,15 @@ func TestProjectWrites(t *testing.T) {
 		}, rows: []string{}, check: func(t *testing.T, r *rig) {
 			res, err := r.run(t.Context(), "project.trackerSettings", `{"project":"FAKE"}`, "")
 			var got work.TrackerSettings
+			var fixture, again any
+			raw, ferr := os.ReadFile("../contract/fixtures/project-tracker-settings/plane.json")
+			if ferr != nil || json.Unmarshal(raw, &got) != nil || json.Unmarshal(raw, &fixture) != nil {
+				t.Fatal(ferr)
+			}
+			if raw, ferr = json.Marshal(got); ferr != nil || json.Unmarshal(raw, &again) != nil || !reflect.DeepEqual(fixture, again) {
+				t.Errorf("the fixture and the Go type differ: %s", raw)
+			}
+			got = work.TrackerSettings{}
 			if err != nil || json.Unmarshal(res.Data, &got) != nil || got.Project != "FAKE" || got.Name == "" || len(got.Editable) == 0 {
 				t.Fatalf("%s %v", res.Data, err)
 			}

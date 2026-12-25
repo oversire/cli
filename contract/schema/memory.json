@@ -37,6 +37,27 @@
       },
       "required": ["id", "scope", "text", "source", "updatedAt"],
       "additionalProperties": false
+    },
+    "ProjectMemory": {
+      "description": "The data of the action project.memory: the facts of one project, the oldest first.",
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "minLength": 1
+        },
+        "facts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MemoryEntry"
+          }
+        }
+      },
+      "required": [
+        "project",
+        "facts"
+      ],
+      "additionalProperties": false
     }
   }
 }
