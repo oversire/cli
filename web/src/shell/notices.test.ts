@@ -151,3 +151,12 @@ it('opens the page of a link', () => {
   t.frame({ type: 'openRoute', open: { path: 'item/OVERSIRE-1', focus: 'r 1' } })
   expect(opened).toEqual(['/ui/item/OVERSIRE-1?focus=r%201'])
 })
+
+it('offers a reload for a new version one time', () => {
+  const t = start()
+  t.page.newVersion('0.3.118')
+  t.page.newVersion()
+  expect(t.told.map((n) => [n.title, n.actions?.map((a) => a.label)])).toEqual([
+    ['OverSire has a new version', ['Reload']],
+  ])
+})

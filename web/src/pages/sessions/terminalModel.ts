@@ -88,8 +88,10 @@ function keys(term: Terminal, o: PaneOptions): void {
 }
 
 export async function openPane(box: HTMLElement, o: PaneOptions) {
-  const [{ Terminal }] = await Promise.all([import('@xterm/xterm'), import('@xterm/xterm/css/xterm.css')])
-  const term = new Terminal({
+  const [xterm] = await Promise.all([import('@xterm/xterm'), import('@xterm/xterm/css/xterm.css')])
+  // A file that did not load gives no module (vite:preloadError). The page then offers a reload.
+  if (!xterm) return undefined
+  const term = new xterm.Terminal({
     fontFamily: getComputedStyle(box).getPropertyValue('--mono') || 'monospace',
     fontSize: FONT,
     lineHeight: 1.2,
@@ -146,4 +148,4 @@ export async function openPane(box: HTMLElement, o: PaneOptions) {
   }
 }
 
-export type Pane = Awaited<ReturnType<typeof openPane>>
+export type Pane = NonNullable<Awaited<ReturnType<typeof openPane>>>

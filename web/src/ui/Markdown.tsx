@@ -1,6 +1,7 @@
 // The only part that sets innerHTML. The HTML comes from markdown-it with raw HTML off, and from
 // mermaid with securityLevel "strict".
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { notices } from '../shell/notices'
 import { theme } from '../shell/prefs'
 import highlightURL from '../vendor/highlight.min.js?url'
 import markdownItURL from '../vendor/markdown-it.min.js?url'
@@ -23,6 +24,7 @@ function script(url: string): Promise<void> {
       el.async = false // they run in the order of the calls
       el.onload = () => ok()
       el.onerror = () => {
+        notices.newVersion() // an update of the daemon removes the old files
         el.remove()
         loading.delete(url)
         fail(new Error('A file of the Markdown view did not load.'))

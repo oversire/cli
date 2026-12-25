@@ -11,6 +11,7 @@ const REPORT_EVERY = 30_000
 export class PageNotices {
   private readonly shown = new Map<string, Notification>()
   private input = Date.now()
+  private offered = false // a reload, for a new version
 
   constructor(
     private readonly live: Live,
@@ -31,6 +32,17 @@ export class PageNotices {
       if (this.live.connection.value === 'open') this.report()
     })
     setInterval(() => this.report(), REPORT_EVERY)
+  }
+
+  // An open tab keeps the old files. Offers a reload, one time.
+  newVersion(version?: string): void {
+    if (this.offered) return
+    this.offered = true
+    this.tell({
+      title: 'OverSire has a new version',
+      ...(version ? { body: version } : {}),
+      actions: [{ label: 'Reload', run: () => location.reload() }],
+    })
   }
 
   // Asks the browser for the permission. Call it from a click of the user.
