@@ -119,10 +119,11 @@ func (x *IntakeWrites) run(title string, change intakeChange) itemRun {
 		if err := x.Triage(ctx, c.Who, p, hit, a, comment); err != nil {
 			return action.Answer{}, err
 		}
+		done := title // title is of all calls of the action
 		if hit.Key != "" {
-			title += " " + hit.Key
+			done += " " + hit.Key
 		}
-		return action.Answer{Summary: title + ": " + hit.Item.Name + "."}, nil
+		return action.Answer{Summary: done + ": " + hit.Item.Name + "."}, nil
 	}
 }
 
