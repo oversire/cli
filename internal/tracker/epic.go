@@ -109,7 +109,9 @@ type epicRow struct {
 	id, project, projectKey, title, goal, state, lead, startDay, targetDay, eventKey string
 }
 
-func (e epicRow) result() Result { return Result{ID: e.id, Key: e.eventKey} }
+func (e epicRow) result() Result {
+	return Result{ID: e.id, Key: e.eventKey, Project: e.project, Epic: e.id}
+}
 
 func (r *run) epic(ref string) (epicRow, error) {
 	id, err := r.id(ref)

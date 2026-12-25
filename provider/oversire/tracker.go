@@ -74,6 +74,8 @@ func failure(err error) error {
 		kind = provider.ErrStale
 	case errors.Is(err, tracker.ErrTooLarge):
 		kind = provider.ErrTooLarge
+	case errors.Is(err, tracker.ErrOtherBatch):
+		kind = provider.ErrOtherBatch
 	default:
 		kind = provider.ErrVendor
 	}
@@ -371,12 +373,14 @@ func (a *adapter) Create(ctx context.Context, p wire.ProjectRef, d provider.Item
 }
 
 func (a *adapter) Update(ctx context.Context, i wire.ItemRef, patch wire.ItemPatch) error {
-	_, err := a.apply(ctx, tracker.EditItem{Item: i.ID, ItemPatch: tracker.ItemPatch{
-		Title: patch.Title, Body: patch.BodyMarkdown, Status: patch.Status, Priority: storedPriority(patch.Priority),
-		Estimate: patch.Estimate, StartDay: patch.StartDate, DueDay: patch.DueDate, Parent: patch.Parent,
-		Labels: patch.Labels, Assignees: patch.Assignees, Revision: patch.Revision, Cause: tracker.Cause(provider.CauseOf(ctx)),
-	}})
+	_, err := a.apply(ctx, tracker.EditItem{Item: i.ID, ItemPatch: itemPatch(patch, provider.CauseOf(ctx))})
 	return err
+}
+
+func itemPatch(p wire.ItemPatch, why provider.Cause) tracker.ItemPatch {
+	return tracker.ItemPatch{Title: p.Title, Body: p.BodyMarkdown, Status: p.Status, Priority: storedPriority(p.Priority),
+		Estimate: p.Estimate, StartDay: p.StartDate, DueDay: p.DueDate, Parent: p.Parent, Labels: p.Labels,
+		Assignees: p.Assignees, Revision: p.Revision, Cause: tracker.Cause(why)}
 }
 
 func (a *adapter) AssignMe(ctx context.Context, i wire.ItemRef) error {
@@ -547,15 +551,19 @@ func (a *adapter) Relations(ctx context.Context, i wire.ItemRef) ([]wire.ItemRel
 }
 
 func (a *adapter) Relate(ctx context.Context, i wire.ItemRef, p wire.RelationPatch) error {
-	op := tracker.Relate{Item: i.ID}
+	_, err := a.apply(ctx, relate(i.ID, p))
+	return err
+}
+
+func relate(item string, p wire.RelationPatch) tracker.Relate {
+	op := tracker.Relate{Item: item}
 	for _, r := range p.Add {
 		op.Add = append(op.Add, stored(r))
 	}
 	for _, r := range p.Remove {
 		op.Remove = append(op.Remove, stored(r))
 	}
-	_, err := a.apply(ctx, op)
-	return err
+	return op
 }
 
 func (a *adapter) ProjectRelations(ctx context.Context, p wire.ProjectRef) (map[string][]wire.ItemRelation, error) {
@@ -871,9 +879,12 @@ func (a *adapter) Triage(ctx context.Context, p wire.ProjectRef, i provider.Inta
 		}
 		return a.Relate(ctx, item, wire.RelationPatch{Add: act.Relations})
 	}
-	_, err := a.apply(ctx, tracker.Triage{Item: i.WorkItemID, TriageAction: tracker.TriageAction{
-		Kind: string(act.Kind), Until: act.Until, DuplicateOf: act.DuplicateOf}})
+	_, err := a.apply(ctx, tracker.Triage{Item: i.WorkItemID, TriageAction: triageAction(act)})
 	return err
+}
+
+func triageAction(a provider.IntakeAction) tracker.TriageAction {
+	return tracker.TriageAction{Kind: string(a.Kind), Until: a.Until, DuplicateOf: a.DuplicateOf}
 }
 
 func day(s string) time.Time {
@@ -926,29 +937,33 @@ func (a *adapter) madeEpic(ctx context.Context, p wire.ProjectRef, epicID string
 }
 
 func (a *adapter) CreateEpic(ctx context.Context, p wire.ProjectRef, d provider.EpicDraft) (provider.Epic, error) {
-	res, err := a.apply(ctx, tracker.CreateEpic{Project: p.ID, EpicDraft: tracker.EpicDraft{
-		Title: d.Title, Goal: d.Goal, Lead: d.Lead, State: string(d.State),
-		StartDay: dayText(d.StartDate), TargetDay: dayText(d.TargetDate)}})
+	res, err := a.apply(ctx, tracker.CreateEpic{Project: p.ID, EpicDraft: epicDraft(d)})
 	if err != nil {
 		return provider.Epic{}, err
 	}
 	return a.madeEpic(ctx, p, res.ID)
 }
 
+func epicDraft(d provider.EpicDraft) tracker.EpicDraft {
+	return tracker.EpicDraft{Title: d.Title, Goal: d.Goal, Lead: d.Lead, State: string(d.State),
+		StartDay: dayText(d.StartDate), TargetDay: dayText(d.TargetDate)}
+}
+
+func epicPatch(p provider.EpicPatch, why provider.Cause) tracker.EpicPatch {
+	out := tracker.EpicPatch{Title: p.Title, Goal: p.Goal, Lead: p.Lead, State: (*string)(p.State), Cause: tracker.Cause(why)}
+	if p.StartDate != nil {
+		text := dayText(*p.StartDate)
+		out.StartDay = &text
+	}
+	if p.TargetDate != nil {
+		text := dayText(*p.TargetDate)
+		out.TargetDay = &text
+	}
+	return out
+}
+
 func (a *adapter) UpdateEpic(ctx context.Context, e provider.Epic, patch provider.EpicPatch) (provider.Epic, error) {
-	change := tracker.EpicPatch{Title: patch.Title, Goal: patch.Goal, Lead: patch.Lead,
-		Cause: tracker.Cause(provider.CauseOf(ctx))}
-	if patch.State != nil {
-		change.State = (*string)(patch.State)
-	}
-	if patch.StartDate != nil {
-		text := dayText(*patch.StartDate)
-		change.StartDay = &text
-	}
-	if patch.TargetDate != nil {
-		text := dayText(*patch.TargetDate)
-		change.TargetDay = &text
-	}
+	change := epicPatch(patch, provider.CauseOf(ctx))
 	if _, err := a.apply(ctx, tracker.EditEpic{Epic: e.ID, EpicPatch: change}); err != nil {
 		return provider.Epic{}, err
 	}

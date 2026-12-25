@@ -10,6 +10,7 @@ import (
 // Op is one change of an item, an intake item or an epic. One of the change fields is set. An id that is "@name" is
 // that of the earlier operation with that As.
 type Op struct {
+	Call    int // the index of the call of the writer
 	As      string
 	Project wire.ProjectRef // of Create, CreateIntake, CreateEpic and CreateLabel
 	Item    wire.ItemRef    // of a change of an item
@@ -42,6 +43,7 @@ type FileDraft struct {
 
 // OpResult is what one operation made or changed. Ref.ID is the id of the item, the comment, the file or the label.
 type OpResult struct {
+	Call     int // that of the operation
 	Ref      wire.ItemRef
 	Epic     string // the id of a made or changed epic
 	Revision int64
@@ -67,7 +69,8 @@ func (e *OpError) Error() string { return e.Err.Error() }
 func (e *OpError) Unwrap() error { return e.Err }
 
 // BatchWriter writes a batch in one step. It keeps the results under Caller and ID: a second call with them gives the
-// same results with replayed true, and changes nothing.
+// same results with replayed true, and changes nothing. Another Hash gives ErrOtherBatch. A batch with no Ops only asks
+// for the kept results. An OpError names the operation that stopped a batch.
 type BatchWriter interface {
 	Apply(ctx context.Context, b Batch) (r []OpResult, replayed bool, err error)
 }

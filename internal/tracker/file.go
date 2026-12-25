@@ -166,7 +166,7 @@ func (op AddFile) apply(r *run) (Result, error) {
 	if _, err := r.event(it, k, name); err != nil {
 		return Result{}, err
 	}
-	return Result{ID: id, Key: it.Key, Revision: it.Revision}, r.activity(it)
+	return part(it, id), r.activity(it)
 }
 
 // RemoveFile takes a file off its item.
@@ -191,16 +191,24 @@ func (op RemoveFile) apply(r *run) (Result, error) {
 	if _, err := r.event(it, ItemUpdated{Fields: []string{"attachments"}}, "attachments"); err != nil {
 		return Result{}, err
 	}
-	return Result{ID: op.ID, Key: it.Key, Revision: it.Revision}, r.activity(it)
+	return part(it, op.ID), r.activity(it)
 }
 
-// clean removes the items and the file rows that were deleted 30 days ago, and then the bytes that no row names.
+// clean removes the old receipts, the items and the file rows that were deleted 30 days ago, and then the bytes that
+// no row names.
 func (s *Store) clean(ctx context.Context) error {
 	if err := s.purge(ctx, millis(s.now().Add(-retention))); err != nil {
 		return err
 	}
+	err := s.db.Tx(ctx, func(tx *store.Tx) error {
+		_, err := tx.ExecContext(tx.Context(), "DELETE FROM batches WHERE created_at < ?", millis(s.now().Add(-receiptAge)))
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("tracker: clean the receipts: %w", err)
+	}
 	named := map[string]bool{}
-	err := each(ctx, s.reads(ctx), func(rows *sql.Rows) error {
+	err = each(ctx, s.reads(ctx), func(rows *sql.Rows) error {
 		var sha string
 		err := rows.Scan(&sha)
 		named[sha] = true

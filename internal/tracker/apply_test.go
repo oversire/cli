@@ -6,9 +6,11 @@ import (
 	"go/parser"
 	"go/token"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/oversire/cli/internal/tracker"
 )
@@ -63,6 +65,7 @@ func TestApplyNames(t *testing.T) {
 	}
 	r := f.apply(
 		tracker.CreateEpic{Project: f.project, As: "e", EpicDraft: tracker.EpicDraft{Title: "e"}},
+		tracker.AddLabel{Project: f.project, As: "l", Name: "ui"},
 		item("top", "", "@e"),
 		item("sub", "@top", "@e"),
 		tracker.CreateIntake{Project: f.project, As: "in", ItemDraft: tracker.ItemDraft{Title: "in"}},
@@ -71,6 +74,14 @@ func TestApplyNames(t *testing.T) {
 		tracker.AddComment{Item: "@in", Body: "c"},
 		tracker.Triage{Item: "@in", TriageAction: tracker.TriageAction{Kind: tracker.TriageDuplicate, DuplicateOf: "@top"}},
 	)
+	r = slices.Delete(r, 1, 2) // the label
+	f.apply(tracker.EditItem{Item: r[1].ID, ItemPatch: tracker.ItemPatch{Title: ptr("top")}},
+		tracker.AddLabel{Project: f.project, As: "l", Name: "api"},
+		tracker.EditItem{Item: r[1].ID, ItemPatch: tracker.ItemPatch{Labels: []string{"@l"}}},
+		tracker.CreateItem{Project: f.project, ItemDraft: tracker.ItemDraft{Title: "labelled", Labels: []string{"@l"}}})
+	if got := f.item(r[1].ID).Labels; len(got) != 1 || got[0].Name != "api" {
+		t.Errorf("labels = %+v", got)
+	}
 	sub := f.item(r[2].ID)
 	if sub.Parent != r[1].ID || sub.Epic != r[0].ID || f.item(r[3].ID).DuplicateOf != r[1].ID {
 		t.Errorf("sub = %+v", sub)
@@ -214,6 +225,65 @@ func TestInternalImports(t *testing.T) {
 }
 
 // BenchmarkBatch500 is one batch of the largest size: items with a comment, and blockers between them.
+// A batch with an id runs one time.
+func TestApplySameID(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	batch := func(id, hash string, dry bool, ops ...tracker.Op) ([]tracker.Result, error) {
+		return f.s.Apply(f.ctx(), tracker.Batch{Caller: "me", ID: id, Hash: hash, DryRun: dry, Ops: ops, Calls: make([]int, len(ops))})
+	}
+	create := tracker.CreateItem{Project: f.project, ItemDraft: tracker.ItemDraft{Title: "t"}}
+	_, err := batch("a", "1", false, create, edit("none", tracker.ItemPatch{}))
+	if !errors.Is(err, tracker.ErrNotFound) {
+		t.Fatalf("a failed batch: %v", err)
+	}
+	_, err = batch("a", "1", true, create)
+	f.ok(err)
+	none, err := batch("a", "1", false)
+	f.ok(err)
+	if len(none) != 0 {
+		t.Fatalf("a receipt stays of a failed batch or a dry run: %+v", none)
+	}
+
+	first, err := batch("a", "1", false, create)
+	f.ok(err)
+	for _, ops := range [][]tracker.Op{{create}, nil} {
+		again, err := batch("a", "1", false, ops...)
+		f.ok(err)
+		want := first[0]
+		want.Replayed = true
+		if len(again) != 1 || again[0] != want {
+			t.Errorf("the second call = %+v, want %+v", again, want)
+		}
+	}
+	if _, err := batch("a", "2", false, create); !errors.Is(err, tracker.ErrOtherBatch) {
+		t.Errorf("other calls with the id: %v", err)
+	}
+	items, err := f.s.Items(f.ctx(), tracker.ItemFilter{})
+	f.ok(err)
+	if len(items) != 1 || items[0].Key != "ABC-1" {
+		t.Errorf("items = %+v", items)
+	}
+
+	// A receipt of a writer has no results of the store. The daily job removes each receipt after 7 days.
+	saved := tracker.Receipt{Caller: "me", ID: "b", Hash: "1", Body: []byte(`{"done":1}`)}
+	f.ok(f.s.SaveReceipt(f.ctx(), saved))
+	saved.Body = []byte(`{"done":2}`)
+	f.ok(f.s.SaveReceipt(f.ctx(), saved))
+	got, err := f.s.Receipt(f.ctx(), "me", "b")
+	f.ok(err)
+	if string(got.Body) != `{"done":2}` || got.Hash != "1" {
+		t.Errorf("receipt = %+v", got)
+	}
+	f.now = f.now.Add(8 * 24 * time.Hour)
+	f.ok(f.s.Module().Jobs[0].Run(f.ctx()))
+	for _, id := range []string{"a", "b"} {
+		if _, err := f.s.Receipt(f.ctx(), "me", id); !errors.Is(err, tracker.ErrNotFound) {
+			t.Errorf("the old receipt %s: %v", id, err)
+		}
+	}
+}
+
 func BenchmarkBatch500(b *testing.B) {
 	f := newFixture(b)
 	var ops []tracker.Op
