@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -16,7 +17,10 @@ import (
 
 const imageMost = 20 << 20
 
-// Images serves the bytes of the pictures of the items, so a page holds no address of the tracker.
+var fileHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// Images serves the bytes of the pictures of the items, so a page holds no address of the tracker. It also takes the
+// bytes of a new file.
 type Images struct {
 	b      *Board
 	client *http.Client
@@ -24,9 +28,47 @@ type Images struct {
 
 func NewImages(b *Board) *Images { return &Images{b, &http.Client{Timeout: time.Minute}} }
 
-// Routes gives the picture route. home sends a call to the machine that reads the trackers.
+// Routes gives the picture route and the file route. home sends a call to the machine that reads the trackers.
 func (m *Images) Routes(home func(http.HandlerFunc) http.HandlerFunc) []server.Route {
-	return []server.Route{{Pattern: "GET /v1/item-images/{id}", Access: server.Member, Handle: home(m.get)}}
+	return []server.Route{
+		{Pattern: "GET /v1/item-images/{id}", Access: server.Member, Handle: home(m.get)},
+		{Pattern: "PUT /v1/item-files/{sha256}", Access: server.Member, Handle: home(m.put), Bytes: true},
+	}
+}
+
+// put keeps the bytes of a file under their hash in the ticket store, for an item.attach that comes next.
+func (m *Images) put(w http.ResponseWriter, r *http.Request) {
+	sha := r.PathValue("sha256")
+	if !fileHash.MatchString(sha) {
+		server.WriteError(w, http.StatusBadRequest, "Give the SHA-256 hash of the file: 64 characters, 0 to 9 and a to f.")
+		return
+	}
+	keeper, err := adapter[provider.BytesKeeper](r.Context(), m.b,
+		wire.AccountID{Provider: provider.BuiltinID, ID: provider.BuiltinAccount})
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	has, err := keeper.HasBytes(r.Context(), sha)
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	if has {
+		_, _ = io.Copy(io.Discard, r.Body) // the caller sends the whole file before it reads the answer
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	switch err := keeper.PutBytes(r.Context(), sha, r.Body); {
+	case errors.Is(err, provider.ErrTooLarge):
+		server.WriteError(w, http.StatusRequestEntityTooLarge, "The file is larger than 100 MB.")
+	case errors.Is(err, provider.ErrHash):
+		server.WriteError(w, http.StatusUnprocessableEntity, "The bytes have a different hash.")
+	case err != nil:
+		server.Fail(w, err)
+	default:
+		w.WriteHeader(http.StatusCreated)
+	}
 }
 
 func (m *Images) get(w http.ResponseWriter, r *http.Request) {
