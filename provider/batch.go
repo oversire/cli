@@ -27,13 +27,20 @@ type Op struct {
 	Link         *LinkDraft
 	File         *FileDraft
 	SetEpic      bool
-	Triage       *IntakeAction // not of the kind "update": that is a Patch and a Relate
+	Triage       *IntakeAction // a BatchWriter takes no "update": that is a Patch and a Relate
 	CreateEpic   *EpicDraft
 	EditEpic     *EpicPatch
+	Post         *EpicPost
 	CreateLabel  *LabelDraft // a later Patch.Labels can name it
 }
 
 type LinkDraft struct{ URL, Title string }
+
+// EpicPost is an epic update. An empty Health keeps the health of the epic.
+type EpicPost struct {
+	Health EpicHealth
+	Body   string // Markdown
+}
 
 // FileDraft is a new file of an item.
 type FileDraft struct {

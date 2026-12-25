@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -450,6 +451,29 @@ func TestItemCommentSends(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantArgs(t, "item.comment", map[string]any{"key": "ACME-1", "body": "Done in abc123.\n"}, call, got)
+}
+
+func TestItemBatchReadsTheFile(t *testing.T) {
+	calls := `[{"action":"item.start","args":{"key":"ACME-1"}}]`
+	for name, in := range map[string]struct{ stdin, id string }{
+		"list":   {calls, "from-the-flag"},
+		"object": {`{"id":"from-the-file","calls":` + calls + `}`, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, _, _ := testCLI(t, in.stdin)
+			app := appDaemon(t, c)
+			args := []string{"item", "batch", "--dry-run"}
+			if in.id != "" {
+				args = append(args, "--id", in.id)
+			}
+			call, got, err := runItem(t, c, app, args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantArgs(t, "item.batch", map[string]any{"id": cmp.Or(in.id, "from-the-file"), "dryRun": true,
+				"calls": []any{map[string]any{"action": "item.start", "args": map[string]any{"key": "ACME-1"}}}}, call, got)
+		})
+	}
 }
 
 func TestItemLabelModes(t *testing.T) {

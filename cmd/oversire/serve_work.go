@@ -29,7 +29,7 @@ const contextWait = 15 * time.Second
 
 // openWork makes the board of the loaded work, the relations of its items in the folder data, and the actions that
 // read and change them (OVERSIRE-1259, 1264, 1266).
-func openWork(o work.Options, data string, signals func() work.Signals, bindings *binding.Index) (*work.Board, *work.Relations, *binding.Binder, []action.Spec) {
+func openWork(o work.Options, data string, signals func() work.Signals, bindings *binding.Index, receipts work.Receipts) (*work.Board, *work.Relations, *binding.Binder, []action.Spec) {
 	b := work.NewBoard(o)
 	rel := work.NewRelations(b, filepath.Join(data, "relations.json"))
 	binder := binding.NewBinder(binding.Options{Index: bindings, Settings: o.Settings, Now: time.Now,
@@ -42,8 +42,11 @@ func openWork(o work.Options, data string, signals func() work.Signals, bindings
 			b.Wrote(ctx, who, "worktree", &row, wire.VendorRefresh{})
 			return nil
 		}})
-	return b, rel, binder, slices.Concat(work.NewReads(b, rel).Actions(), work.NewEpicReads(b, rel, signals).Actions(), work.NewItemWrites(b, rel).Actions(),
-		work.NewCreates(b, binder).Actions(), work.NewEpicWrites(b).Actions(), work.NewProjectWrites(b).Actions(), work.NewIntakeWrites(b, binder).Actions())
+	writes := work.Writes{Items: work.NewItemWrites(b, rel), Epics: work.NewEpicWrites(b), Intake: work.NewIntakeWrites(b, binder),
+		Creates: work.NewCreates(b, binder)}
+	return b, rel, binder, slices.Concat(work.NewReads(b, rel).Actions(), work.NewEpicReads(b, rel, signals).Actions(), writes.Items.Actions(),
+		writes.Creates.Actions(), writes.Epics.Actions(), work.NewProjectWrites(b).Actions(), writes.Intake.Actions(),
+		work.NewBatches(b, writes, receipts).Actions())
 }
 
 // planningRuns gives the items with an open run of the Plan runbook of the project: the map marks them.

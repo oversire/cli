@@ -75,6 +75,8 @@ func (a *adapter) change(ctx context.Context, op provider.Op) (tracker.Op, error
 		return tracker.CreateEpic{Project: op.Project.ID, As: op.As, EpicDraft: epicDraft(*op.CreateEpic)}, nil
 	case op.EditEpic != nil:
 		return tracker.EditEpic{Epic: op.Epic.ID, EpicPatch: epicPatch(*op.EditEpic, op.Cause)}, nil
+	case op.Post != nil:
+		return tracker.PostUpdate{Epic: op.Epic.ID, Health: string(op.Post.Health), Body: op.Post.Body}, nil
 	case op.CreateLabel != nil:
 		return tracker.AddLabel{Project: op.Project.ID, As: op.As, Name: op.CreateLabel.Name, Color: op.CreateLabel.Color}, nil
 	}

@@ -259,6 +259,9 @@ func TestApplySameID(t *testing.T) {
 	if _, err := batch("a", "2", false, create); !errors.Is(err, tracker.ErrOtherBatch) {
 		t.Errorf("other calls with the id: %v", err)
 	}
+	if rows := f.rows("ABC-1"); len(rows) != 1 || rows[0].Corr != "a" {
+		t.Errorf("rows = %+v", rows)
+	}
 	items, err := f.s.Items(f.ctx(), tracker.ItemFilter{})
 	f.ok(err)
 	if len(items) != 1 || items[0].Key != "ABC-1" {

@@ -63,6 +63,7 @@ type run struct {
 	tx    *store.Tx
 	at    time.Time
 	agent string
+	batch string // the ID of the batch: the corr of its rows
 
 	user      Person
 	names     map[string]Result // by As
@@ -87,7 +88,7 @@ func (s *Store) Apply(ctx context.Context, b Batch) ([]Result, error) {
 				return err
 			}
 		}
-		r := &run{s: s, tx: tx, at: s.now(), agent: b.Agent, names: map[string]Result{}, commented: map[string]bool{}}
+		r := &run{s: s, tx: tx, at: s.now(), agent: b.Agent, batch: b.ID, names: map[string]Result{}, commented: map[string]bool{}}
 		for i, op := range b.Ops {
 			res, err := op.apply(r)
 			if err != nil {
@@ -303,7 +304,7 @@ func (r *run) emit(projectKey string, k event.Kind, sub event.Subject) (id strin
 	if sub.ID == "" {
 		sub.ID = provider + ":" + uuid.NewString()
 	}
-	sub.Project, sub.Provider, sub.At = strings.ToLower(projectKey), provider, r.at
+	sub.Project, sub.Provider, sub.At, sub.Corr = strings.ToLower(projectKey), provider, r.at, r.batch
 	if err := event.Emit(r.tx, k, sub); err != nil {
 		return "", fmt.Errorf("tracker: %s: %w", k.Kind(), err)
 	}
