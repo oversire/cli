@@ -107,7 +107,9 @@ function Project({ project, list }: ProjectProps) {
     <div class="pg intake-groom">
       <PageHead
         title={lines ? headline(lines.changes.length) : 'Groom'}
-        answer="An agent reads the intake and the code. Nothing changes before you apply."
+        {...(lines
+          ? { answer: 'An agent read the intake and the code. Nothing changes before you apply.' }
+          : {})}
         crumb={CRUMB}
         actions={
           <>
@@ -336,7 +338,8 @@ function Counts({ scope }: { scope: GroomView['scope'] }) {
 function Skipped({ keys }: { keys: string[] }) {
   return (
     <p class="s m">
-      {keys.length} items have a live session, a lane or a started state. Groom does not change them.
+      {keys.length === 1 ? '1 item has' : `${keys.length} items have`} a live session, a lane or a started
+      state. Groom does not change them.
     </p>
   )
 }
@@ -435,8 +438,8 @@ function Vague({ lines, title }: { lines: GroomProposal[]; title: Title }) {
   if (!lines.length) return null
   return (
     <section class="intake-group">
-      <b>✦ Vague ({lines.length})</b>
-      <p class="s m">The items stay and get Enhance after Apply.</p>
+      <b>✦ Kept as vague ({lines.length})</b>
+      <p class="s m">The items stay. They can get Enhance after Apply.</p>
       <ul>
         {lines.map((p) => (
           <li key={lineID(p)}>

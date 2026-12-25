@@ -63,7 +63,7 @@
   overflow: auto;
   white-space: pre-wrap;
 }
-.intake-groom {
+.pg.intake-groom {
   max-width: 820px;
 }
 .intake-groom ul {
@@ -94,6 +94,10 @@
   overflow-y: auto;
 }
 .intake-pick button.lk {
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
   padding: 0;
   text-align: left;
 }

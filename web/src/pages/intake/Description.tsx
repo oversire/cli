@@ -58,6 +58,13 @@ export function Editor({ row, onClose }: { row: IntakeRow; onClose(saved: boolea
     return kept ? (JSON.parse(kept) as Draft) : { ...fieldsOf(row), from: fieldsOf(row) }
   })
   const [busy, setBusy] = useState(false)
+  const form = useRef<HTMLFormElement>(null)
+  // The editor takes the focus, and gives it back to the control that opened it.
+  useEffect(() => {
+    const from = document.activeElement as HTMLElement | null
+    form.current?.querySelector('input')?.focus()
+    return () => from?.focus()
+  }, [])
   const change = (patch: Partial<Fields>) => {
     const next = { ...draft, ...patch }
     localStorage.setItem(store, JSON.stringify(next))
@@ -85,6 +92,7 @@ export function Editor({ row, onClose }: { row: IntakeRow; onClose(saved: boolea
 
   return (
     <form
+      ref={form}
       class="intake-edit"
       onSubmit={(e) => {
         e.preventDefault()
@@ -95,12 +103,7 @@ export function Editor({ row, onClose }: { row: IntakeRow; onClose(saved: boolea
       }}
     >
       <Field label="Title">
-        <TextInput
-          autoFocus
-          required
-          value={draft.title}
-          onInput={(e) => change({ title: e.currentTarget.value })}
-        />
+        <TextInput required value={draft.title} onInput={(e) => change({ title: e.currentTarget.value })} />
       </Field>
       <Field label="Priority">
         <Select
