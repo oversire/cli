@@ -16,9 +16,9 @@ import (
 	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/binding"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )

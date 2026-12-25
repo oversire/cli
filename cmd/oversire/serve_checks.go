@@ -12,11 +12,11 @@ import (
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/internal/core/proc"
-	webstream "github.com/oversire/cli/internal/server"
+	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/testmap"
 	"github.com/oversire/cli/verify"
@@ -118,7 +118,7 @@ func (c *cli) buildVerify(ctx context.Context, p *parts) error {
 		capture.NewVerifyRows(capt), book, time.Now, c.log, verifyHome, verifyPlacer, verifyOutbox)
 	broker.Turns = rows
 	vledger.OnChange = func(r wire.VerifyRun) {
-		pageSignals.Changed(webstream.SignalVerify)
+		pageSignals.Changed(webserver.SignalVerify)
 	}
 	verifyTarget = verify.NewTarget(filepath.Join(data, "verify", "target"), broker, verify.NewGit(), c.log)
 	broker.OnPrune = func(ctx context.Context, now time.Time) {
@@ -130,7 +130,7 @@ func (c *cli) buildVerify(ctx context.Context, p *parts) error {
 	srv.Handle(verifyTarget.Routes()...)
 	srv.Handle(verifyMachine.Routes()...)
 	srv.Handle(verify.NewLedgerRoutes(vledger, ciFwd, cfg.Machine, time.Now).Routes()...)
-	placed := func() { pageSignals.Changed(webstream.SignalVerify) }
+	placed := func() { pageSignals.Changed(webserver.SignalVerify) }
 	srv.Handle(verify.NewPlacementRoutes(vledger, ciFwd, store, capt, placed, time.Now).Routes()...)
 	testMaps, err := testmap.Open(filepath.Join(data, "testmaps.db"), time.Now)
 	if err != nil {
@@ -144,7 +144,7 @@ func (c *cli) buildVerify(ctx context.Context, p *parts) error {
 	selector.Log = c.log
 	broker.Selector = selector
 	mapRoutes := testmap.NewRoutes(testMaps, selector, testmap.NewCheckouts(reg.Repos, mapGit), mapGit, ciFwd, capt,
-		func() { pageSignals.Changed(webstream.SignalTestMap) }, store.Self, time.Now)
+		func() { pageSignals.Changed(webserver.SignalTestMap) }, store.Self, time.Now)
 	mapRoutes.Explain, mapRoutes.AI = broker.Explain, aiClient.Run
 	srv.Handle(mapRoutes.Routes()...)
 	srv.Handle(verify.NewUnitPassRoutes(vledger, ciFwd).Routes()...)

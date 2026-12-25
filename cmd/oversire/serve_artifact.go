@@ -11,7 +11,7 @@ import (
 
 	"github.com/oversire/cli/artifact"
 	"github.com/oversire/cli/ask"
-	webstream "github.com/oversire/cli/internal/server"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/link"
 	webui "github.com/oversire/cli/web"
 )
@@ -67,7 +67,7 @@ func (c *cli) buildArtifacts(ctx context.Context, p *parts) error {
 		Group:    store,
 		Loopback: "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())),
 		Web:      web.Get, Link: ticketLink(acts, cfg.Machine()), Events: capt, Accounts: accounts, Clock: time.Now, Shares: shares,
-		Changed:  func() { pageSignals.Changed(webstream.SignalArtifacts) },
+		Changed:  func() { pageSignals.Changed(webserver.SignalArtifacts) },
 		Sessions: book, Sender: asker, Comments: artComments})
 	if err != nil {
 		return err

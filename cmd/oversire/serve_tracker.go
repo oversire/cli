@@ -23,7 +23,8 @@ import (
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/core/config"
-	webstream "github.com/oversire/cli/internal/server"
+	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/problems"
@@ -31,7 +32,6 @@ import (
 	"github.com/oversire/cli/questions"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/vendors"
@@ -269,7 +269,7 @@ type webPrefs struct {
 	data     string
 	cfg      config.Config
 	srv      *server.Server
-	signals  *webstream.Signals
+	signals  *webserver.Signals
 	store    *group.Store
 	home     *homeSettings
 	catalog  *catalog.Book
@@ -300,7 +300,7 @@ func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]named[func(conte
 		if err := c.logBook.Keep(filepath.Join(d.data, "logs")); err != nil {
 			c.log.Warn("logs: no file", "err", err)
 		}
-		d.srv.Handle(c.logBook.Routes(c.env("OVERSIRE_LOG_LEVEL") != "", c.saveLogLevel)...)
+		d.srv.Handle(webserver.LogRoutes(c.logBook, c.env("OVERSIRE_LOG_LEVEL") != "", c.saveLogLevel)...)
 	}
 
 	set := problems.NewSet(
@@ -360,7 +360,7 @@ func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]named[func(conte
 			}
 			return out
 		},
-		Changed: func() { d.signals.Changed(webstream.SignalLooks) },
+		Changed: func() { d.signals.Changed(webserver.SignalLooks) },
 	})
 	if isHome() {
 		if err := icons.ImportUploads(filepath.Join(c.paths.Dir, "icons")); err != nil {
@@ -371,7 +371,7 @@ func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]named[func(conte
 	d.home.book.Watch(func(s []settings.Section) {
 		if slices.Contains(s, settings.Projects) {
 			icons.Kick()
-			d.signals.Changed(webstream.SignalLooks)
+			d.signals.Changed(webserver.SignalLooks)
 		}
 	})
 	return []named[func(context.Context) error]{{"problems", set.Run}, {"icons", icons.Run}}, set, icons

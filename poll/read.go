@@ -210,6 +210,18 @@ func (c Categories) done(r TrackerRead, status string) bool {
 	return cat == provider.StatusDone
 }
 
+// CategoriesOf gives the categories of the string map of the settings.
+func CategoriesOf(set map[string]string) Categories {
+	if set == nil {
+		return nil
+	}
+	c := Categories{}
+	for id, category := range set {
+		c[id] = provider.StatusCategory(category)
+	}
+	return c
+}
+
 // Diff gives the changes from old to new. With no old read there are none.
 func Diff(old *TrackerRead, new TrackerRead, cat Categories) []ItemDiff {
 	if old == nil {

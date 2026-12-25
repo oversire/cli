@@ -2,6 +2,8 @@ package testmap
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -208,9 +210,22 @@ func TestSelectStaleGraphRebuilds(t *testing.T) {
 	if len(r.maps.graphs) != 1 || r.maps.graphs[0].Suite != "go:." || r.maps.graphs[0].Branch != "main" {
 		t.Fatalf("graphs to home %+v", r.maps.graphs)
 	}
+	// A removed package leaves no unit. A command that names only that package gets no selection.
+	if err := os.RemoveAll(filepath.Join(r.dir, "b")); err != nil {
+		t.Fatal(err)
+	}
+	ad := r.sel.adapters[0].(fakeGo)
+	ad.graph.Units = ad.graph.Units[:1]
+	r.sel.adapters[0] = ad
+	if sel := r.run(t, r.req("go", "test", "./...")); r.builds != 2 || len(sel.Units) != 1 || sel.Units[0].Name != "a" {
+		t.Fatalf("builds %d, units %+v after a removed package", r.builds, sel.Units)
+	}
+	if sel := r.run(t, r.req("go", "test", "./b")); sel.Mode != wire.SelectOff || sel.Reason == "" {
+		t.Fatalf("only the removed package: %+v", sel)
+	}
 	writeFiles(t, r.dir, map[string]string{"go.mod": "module example.com/m\n\ngo 1.22\n"})
 	r.run(t, r.req("go", "test", "./..."))
-	if r.builds != 2 {
+	if r.builds != 3 {
 		t.Fatalf("builds %d after a go.mod change", r.builds)
 	}
 }

@@ -17,7 +17,7 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
-	webstream "github.com/oversire/cli/internal/server"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
@@ -48,7 +48,7 @@ func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 	polled := make(chan struct{}, 1) // a doc changed; Enhance reads the intake
 	feedChanged := func() {
 		p.board.Changed()
-		pageSignals.Changed(webstream.SignalFeed)
+		pageSignals.Changed(webserver.SignalFeed)
 		ciIndex.Wake()
 		queued.Kick()
 		p.auto.Wake()

@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/review"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )

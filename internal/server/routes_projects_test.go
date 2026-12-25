@@ -1,4 +1,4 @@
-package settings_test
+package server_test
 
 import (
 	"context"
@@ -9,9 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/settings"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/settings"
 )
 
 func TestProjectActions(t *testing.T) {
@@ -34,17 +33,16 @@ func TestProjectActions(t *testing.T) {
 		b, _ := json.Marshal(s)
 		return string(b)
 	}
-	r.acts.Add(settings.NewProjectActions(r.book, settings.ProjectSources{
-		Projects: func() []provider.Project {
-			return []provider.Project{
-				{Identifier: "ACME", Ref: wire.ProjectRef{ID: "p1"}},
-				{Identifier: "BETA", Ref: wire.ProjectRef{ID: "p2"}},
-			}
+	r.add(server.NewProjectActions(r.book, server.ProjectSources{
+		Projects: func() []settings.Project {
+			return []settings.Project{{Identifier: "ACME", ID: "p1"}, {Identifier: "BETA", ID: "p2"}}
 		},
-		Agents:   func(context.Context) []string { return []string{"claude", "orca:opencode"} },
-		Accounts: func() []wire.AgentAccountDef { return []wire.AgentAccountDef{{ID: "claude:btd", Label: "Work"}} },
-		Branch:   func(_ context.Context, repo string) string { return map[string]string{"acme/app": "main"}[repo] },
-	}).Actions()...)
+		Agents: func(context.Context) []string { return []string{"claude", "orca:opencode"} },
+		Accounts: func() []server.AccountLabel {
+			return []server.AccountLabel{{ID: "claude:btd", Label: "Claude · Work"}}
+		},
+		Branch: func(_ context.Context, repo string) string { return map[string]string{"acme/app": "main"}[repo] },
+	}).Actions())
 
 	for _, tc := range []struct {
 		id, args string
@@ -127,7 +125,7 @@ func TestProjectActions(t *testing.T) {
 		fields := ""
 		for _, row := range r.rows[before:] {
 			var p struct{ Fields []string }
-			if row.Kind != wire.KindProjectSettingsChanged || row.Project != "ACME" || json.Unmarshal(row.Payload, &p) != nil {
+			if row.Kind != settings.KindProjectSettingsChanged || row.Project != "ACME" || json.Unmarshal(row.Payload, &p) != nil {
 				t.Errorf("%s %s: row %+v", tc.id, tc.args, row)
 			}
 			fields = strings.Join(p.Fields, ",")

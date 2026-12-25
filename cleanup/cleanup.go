@@ -21,11 +21,11 @@ import (
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/internal/core/gitremote"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -178,7 +178,7 @@ func (c *Cleaner) seen(ctx context.Context, folders []wire.WorktreeInfo) []strin
 		c.o.Log.Warn("cleanup: no projects", "err", err)
 	}
 	for _, p := range projects {
-		if root := settings.Expand(set.Root(p.Summary.Ref, p.Summary.Identifier)); root != "" {
+		if root := settings.Expand(set.Root(p.Summary.Ref.SettingsProject(p.Summary.Identifier))); root != "" {
 			if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
 				dirs = append(dirs, root)
 			}

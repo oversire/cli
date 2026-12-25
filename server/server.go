@@ -22,7 +22,7 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/proc"
-	webstream "github.com/oversire/cli/internal/server"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -72,7 +72,7 @@ type addrSource interface {
 // or the session cookie of a paired browser).
 type Server struct {
 	Log      *slog.Logger
-	Stream   *webstream.Stream    // nil: GET /v1/stream answers 503
+	Stream   *webserver.Stream    // nil: GET /v1/stream answers 503
 	Health   func() HealthSources // nil: each source is "off"
 	Web      func() string        // the base of the web links; nil gives none
 	Browsers Browsers             // nil: no browser session is valid
@@ -754,7 +754,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	c := &client{conn: conn, caller: caller, stream: webstream.NewClient()}
+	c := &client{conn: conn, caller: caller, stream: webserver.NewClient()}
 	if !s.join(c) {
 		return
 	}
@@ -764,20 +764,20 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 }
 
 // WebReportRoute takes the failures of the pages. Only a browser calls it.
-func WebReportRoute(book *webstream.ReportBook) Route {
+func WebReportRoute(book *webserver.ReportBook) Route {
 	return Route{Pattern: "POST /v1/web-reports", Access: Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 		c, _ := CallerFrom(r.Context())
 		if !c.IsWeb() {
 			http.NotFound(w, r)
 			return
 		}
-		var in webstream.WebReports
-		err := ReadJSON(r, webstream.MaxReportBody, &in)
+		var in webserver.WebReports
+		err := ReadJSON(r, webserver.MaxReportBody, &in)
 		if err == nil {
 			err = book.Add(r.Context(), cmp.Or(c.DeviceID, "loopback"), in)
 		}
 		switch {
-		case errors.Is(err, webstream.ErrTooMany):
+		case errors.Is(err, webserver.ErrTooMany):
 			WriteError(w, http.StatusTooManyRequests, err.Error())
 		case errors.Is(err, ErrTooLarge):
 			WriteError(w, http.StatusRequestEntityTooLarge, err.Error())
@@ -822,7 +822,7 @@ type client struct {
 	conn   *websocket.Conn
 	caller Caller
 	out    chan []byte       // nil on /v1/stream
-	stream *webstream.Client // nil on /v1/connect
+	stream *webserver.Client // nil on /v1/connect
 	id     uint64
 	screen *Screen // nil until the client sends its state
 }

@@ -15,10 +15,11 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/capture"
+	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
@@ -123,7 +124,7 @@ func (b *Board) snapshot(key string) (docs.ProjectSnapshot, bool) {
 
 // withCategories adds the categories that the user set for the statuses of the project.
 func withCategories(s docs.ProjectSnapshot, set settings.Settings) Snap {
-	return Snap{ProjectSnapshot: s, categories: set.Project(s.Summary.Identifier).Categories}
+	return Snap{ProjectSnapshot: s, categories: poll.CategoriesOf(set.Project(s.Summary.Identifier).Categories)}
 }
 
 // Finished tells that the item is closed, and all its sub-items at all levels are closed.
@@ -225,12 +226,12 @@ func (b *Board) ProjectAt(project string, dirs []string) (docs.ProjectSnapshot, 
 	if err != nil {
 		return docs.ProjectSnapshot{}, err
 	}
-	list := make([]provider.Project, len(all))
+	list := make([]settings.Project, len(all))
 	for i, s := range all {
-		list[i] = s.Summary
+		list[i] = s.Summary.Ref.SettingsProject(s.Summary.Identifier)
 	}
 	if p, ok := b.o.Settings.Now().Under(list, dirs); ok {
-		return all[slices.IndexFunc(list, func(x provider.Project) bool { return x.Ref == p.Ref })].ProjectSnapshot, nil
+		return all[slices.Index(list, p)].ProjectSnapshot, nil
 	}
 	return docs.ProjectSnapshot{}, action.NotAllowed("Give --project. No project has this folder as your workspace.")
 }

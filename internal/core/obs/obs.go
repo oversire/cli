@@ -1,4 +1,5 @@
-// Package obs carries the trace of a piece of work and writes one log line for each unit of work.
+// Package obs carries the trace of a piece of work, writes one log line for each unit of work and keeps the log of the
+// daemon.
 package obs
 
 import (

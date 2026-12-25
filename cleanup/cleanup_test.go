@@ -25,6 +25,7 @@ import (
 	"github.com/oversire/cli/gitwatch"
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
@@ -34,7 +35,6 @@ import (
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -662,4 +662,4 @@ func (r *rig) edit(s settings.Section, change func(map[string]any)) {
 
 type noRows struct{}
 
-func (noRows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
+func (noRows) Add(context.Context, wire.EventDraft) {}

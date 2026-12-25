@@ -4,9 +4,6 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
-
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/wire"
 )
 
 // Settings is the typed view of the settings. It holds only the keys that Go code reads.
@@ -14,13 +11,13 @@ type Settings struct {
 	Repos    ReposSettings
 	CI       CISettings
 	Projects ProjectsSettings
-	Linking  poll.LinkRules
+	Linking  LinkRules
 	Agents   AgentsSettings
 	AIJobs   AIJobsSettings
 	Sessions SessionsSettings
 	Engine   EngineSettings
 	Snap     SnapSettings
-	Notices  wire.NoticeSettings
+	Notices  NoticeSettings
 	Backup   BackupSettings
 }
 
@@ -66,8 +63,8 @@ type RuntimeSettings struct {
 	Commands map[string]string          `json:"commands"`
 	Profiles map[string]json.RawMessage `json:"profiles"`
 	// Runbooks is nil when the settings have no list yet.
-	Runbooks        []wire.Runbook `json:"runbooks"`
-	FixRunbookAdded bool           `json:"fixRunbookAdded"`
+	Runbooks        []Runbook `json:"runbooks"`
+	FixRunbookAdded bool      `json:"fixRunbookAdded"`
 	// The first message of a new session with an intake item, and of one with files and no item.
 	SessionIntakePrompt string `json:"sessionIntakePrompt"`
 	SessionFilesPrompt  string `json:"sessionFilesPrompt"`
@@ -83,8 +80,8 @@ type BackupSettings struct {
 
 // SnapSettings is the Snap basket.
 type SnapSettings struct {
-	KeepDays int             `json:"keepDays"` // days that a sent basket stays: 7, 30 or 90
-	SendMode wire.SnapTarget `json:"sendMode"` // the target of a send with none: intake or agent
+	KeepDays int        `json:"keepDays"` // days that a sent basket stays: 7, 30 or 90
+	SendMode SnapTarget `json:"sendMode"` // the target of a send with none: intake or agent
 }
 
 type AgentsSettings struct {
@@ -170,7 +167,7 @@ type EngineSettings struct {
 }
 
 // DefaultRunbooks gives the runbooks of a new home: Plan, Ship and Fix.
-func DefaultRunbooks() []wire.Runbook {
+func DefaultRunbooks() []Runbook {
 	var p ProjectsSettings
 	// The embedded defaults always decode.
 	_ = json.Unmarshal(canon(defaultOf(Projects)), &p)
@@ -183,7 +180,7 @@ func (s Settings) Project(identifier string) ProjectSettings {
 }
 
 // ItemNotices gives the item notices of a project: the ones of all projects, with the override of the project.
-func (s Settings) ItemNotices(identifier string) wire.ItemNotices {
+func (s Settings) ItemNotices(identifier string) ItemNotices {
 	out := s.Notices.Items
 	if raw := s.Project(identifier).Notifications; len(raw) > 0 {
 		_ = json.Unmarshal(raw, &out) // a switch that does not decode keeps the value of all projects

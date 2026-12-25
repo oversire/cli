@@ -26,6 +26,8 @@ import (
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/group"
+	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/orders"
@@ -37,7 +39,6 @@ import (
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -156,7 +157,9 @@ type rows struct {
 	drafts []wire.EventDraft
 }
 
-func (r *rows) AddFor(_ context.Context, _ wire.DaemonSession, d wire.EventDraft) {
+func (r *rows) AddFor(ctx context.Context, _ wire.DaemonSession, d wire.EventDraft) { r.Add(ctx, d) }
+
+func (r *rows) Add(_ context.Context, d wire.EventDraft) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.drafts = append(r.drafts, d)
@@ -304,8 +307,10 @@ func newRig(t *testing.T) *rig {
 		Rows:    func(context.Context, server.Who, wire.EventDraft) error { return nil }})
 	r.desk = launch.NewDesk(launch.Options{Board: r.board, Settings: r.set, Agents: catalog, Binder: binder, Group: machines,
 		Links: store.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device), Now: clock})
-	sources := settings.ProjectSources{Projects: func() []provider.Project { return []provider.Project{fake, app} }}
-	r.books = runbook.NewDefinitions(runbook.DefOptions{Settings: r.set, Projects: settings.NewProjectActions(r.set, sources),
+	sources := webserver.ProjectSources{Projects: func() []settings.Project {
+		return []settings.Project{fake.Ref.SettingsProject(fake.Identifier), app.Ref.SettingsProject(app.Identifier)}
+	}}
+	r.books = runbook.NewDefinitions(runbook.DefOptions{Settings: r.set, Projects: webserver.NewProjectActions(r.set, sources),
 		Tracked: sources.Projects, Machine: "mbp", Rows: r.rows, Agents: func() []string { return []string{"claude"} }})
 	must(r.books.Seed(t.Context()))
 	r.open()

@@ -25,6 +25,7 @@ import (
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/orders"
@@ -35,7 +36,6 @@ import (
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -178,6 +178,8 @@ func (accounts) Account(string) (wire.AgentAccountDef, bool, error) {
 
 // rows takes the event rows.
 type rows struct{ drafts []wire.EventDraft }
+
+func (r *rows) Add(context.Context, wire.EventDraft) {}
 
 func (r *rows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
 

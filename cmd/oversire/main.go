@@ -26,7 +26,6 @@ import (
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
-	"github.com/oversire/cli/logbook"
 	"github.com/oversire/cli/migrate"
 	"github.com/oversire/cli/service"
 	"github.com/oversire/cli/update"
@@ -132,7 +131,7 @@ type cli struct {
 	out     io.Writer
 	errOut  io.Writer // nil is os.Stderr
 	log     *slog.Logger
-	logBook *logbook.Book // the handler of log; nil in a test
+	logBook *obs.Book // the handler of log; nil in a test
 	level   *slog.LevelVar
 	cmds    *proc.Logged // the runner of the daemon commands; it writes a line for each one
 	secrets *secret.Store
@@ -336,7 +335,7 @@ func newCLI() (*cli, error) {
 	paths := config.Paths{Dir: dir}
 	run := proc.Local{}
 	level := new(slog.LevelVar)
-	logs := logbook.New(os.Stderr, level)
+	logs := obs.NewBook(os.Stderr, level)
 	log := slog.New(logs)
 	slog.SetDefault(log) // the lines of packages with no logger are redacted too
 	c := &cli{

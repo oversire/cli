@@ -7,15 +7,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
 type noRows struct{}
 
-func (noRows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
+func (noRows) Add(context.Context, wire.EventDraft) {}
 
 func TestBind(t *testing.T) {
 	now := time.Date(2026, 10, 1, 12, 0, 0, 500, time.UTC)

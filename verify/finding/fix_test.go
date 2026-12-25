@@ -9,14 +9,14 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
 )
 
 type settingsRows struct{}
 
-func (settingsRows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
+func (settingsRows) Add(context.Context, wire.EventDraft) {}
 
 // TestFix makes the item of a finding and starts its fix through the action table.
 func TestFix(t *testing.T) {

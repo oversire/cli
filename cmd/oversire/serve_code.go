@@ -13,12 +13,12 @@ import (
 	"github.com/oversire/cli/gitwatch"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
-	webstream "github.com/oversire/cli/internal/server"
+	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runtime"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -34,7 +34,7 @@ func (c *cli) buildBindings(ctx context.Context, p *parts) error {
 	}
 	boundOps := followBindings(bindings, syncer.Share("/v1/worktree-bindings", bindings.Page))
 	oplog.OnApply(func(ops []wire.StoreOp, _ int) {
-		pageSignals.Changed(webstream.SignalStore)
+		pageSignals.Changed(webserver.SignalStore)
 		secretHome.Forget(ops)
 		boundOps(ops)
 		if _, _, self := store.HomeEndpoint(); self {
@@ -57,7 +57,7 @@ func (c *cli) buildReviews(ctx context.Context, p *parts) error {
 	reviews := review.NewEngine(review.Deps{Store: reviewStore, Git: review.NewGit(c.cmds),
 		Repos: reg, Sessions: book, Sender: asker, Launcher: runner, Picker: reg, Machine: cfg.Machine(), Order: order,
 		Notify: func(ev wire.ReviewEvent) {
-			pageSignals.Changed(webstream.SignalReviews)
+			pageSignals.Changed(webserver.SignalReviews)
 			p.auto.Wake()
 			if p.arborKeeper != nil {
 				p.arborKeeper.Kick()

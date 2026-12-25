@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/oversire/cli/internal/settings"
 )
 
 // The defined agent accounts. Contract: contract/schema/store.json (AgentAccountDef), agent-account.json and agents.json.
@@ -57,8 +59,7 @@ var (
 // ValidAccountID reports whether s is <harness>:<name>.
 func ValidAccountID(s string) bool { return accountID.MatchString(s) }
 
-// LoginAccountName is the reserved name of the Mac login row of the prices: the usage with no defined account.
-const LoginAccountName = "login"
+const LoginAccountName = settings.LoginAccountName
 
 // LoginAccountID gives the id of the Mac login row of a harness, for example claude:login.
 func LoginAccountID(harness string) string { return harness + ":" + LoginAccountName }

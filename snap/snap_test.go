@@ -26,6 +26,7 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
@@ -34,7 +35,6 @@ import (
 	"github.com/oversire/cli/provider/oversire/oversiretest"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/snap"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
@@ -134,7 +134,7 @@ func (w rows) Append(_ context.Context, d []wire.EventDraft) ([]wire.Event, erro
 	return nil, nil
 }
 
-func (rows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
+func (rows) Add(context.Context, wire.EventDraft) {}
 
 func newRig(t *testing.T) *rig {
 	t.Helper()

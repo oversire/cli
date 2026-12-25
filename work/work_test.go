@@ -14,13 +14,13 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -51,7 +51,7 @@ func (silent) Timeline(context.Context, wire.ItemRef, []provider.StatusOption, s
 
 type noRows struct{}
 
-func (noRows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
+func (noRows) Add(context.Context, wire.EventDraft) {}
 
 // bare is a tracker with no capability.
 type bare struct{ provider.Tracker }

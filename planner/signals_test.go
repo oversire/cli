@@ -16,6 +16,7 @@ import (
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/planner"
 	"github.com/oversire/cli/poll"
@@ -23,7 +24,6 @@ import (
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -31,7 +31,7 @@ import (
 
 type noRows struct{}
 
-func (noRows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
+func (noRows) Add(context.Context, wire.EventDraft) {}
 
 func device() string { return "mbp" }
 

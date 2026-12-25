@@ -15,9 +15,9 @@ import (
 	"time"
 
 	machines "github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -311,7 +311,7 @@ func (l *Landing) settle(ctx context.Context, ln *landing) (LandResult, error) {
 		if err != nil {
 			return res, err
 		}
-		if p := it.Project.Summary; l.o.Settings.Now().ReviewMode(p.Ref, p.Identifier) != "pr" {
+		if p := it.Project.Summary; l.o.Settings.Now().ReviewMode(p.Ref.SettingsProject(p.Identifier)) != "pr" {
 			l.drop(ln)
 			return res, nil
 		}

@@ -63,7 +63,7 @@ func (b *Book) importApp(path string, s Section, pick func(app map[string]any) m
 		return err
 	}
 	// The error has no text of the file: it can hold a key.
-	app, err := decodeObject(raw)
+	app, err := DecodeObject(raw)
 	if err != nil {
 		return fmt.Errorf("%s is not valid JSON", path)
 	}

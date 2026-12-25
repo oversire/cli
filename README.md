@@ -2114,6 +2114,7 @@ The layout:
 | `events` | The events table: the store on `core.db` and `telemetry.db`, the move of an old `events.db`, the item links, the outbox to the home, the spool, the retention, the item resolver and the `/v1/events` routes. |
 | `lease` | The leases of the home member: the book in `leases.json` and the `/v1/leases` routes. |
 | `allow` | The allow list. |
+| `internal/core/obs` | The trace, the line of each unit of work and the log of the daemon. |
 | `internal/core/config` | The config folder, `config.json` and `state.json`. |
 | `internal/core/secret` | The token storage, and the Keychain store of one service. |
 | `agentsecret` | The secret env of the agents: the index of the keys, the `/v1/agent-secrets` routes on home and the resolve at a launch. |
@@ -2122,7 +2123,9 @@ The layout:
 | `migrate` | The move from an `oversire-runner` install. |
 | `internal/core/proc` | The child process runner and the git runner. |
 | `internal/core/app` | The run of the modules, the refusals and the strict JSON decode. |
-| `internal/server` | The route and caller types, the JSON replies, the live stream and the web reports. |
+| `internal/settings` | The settings book of the home, its typed view and the types of its sections. |
+| `internal/adapter/peer` | The HTTP call to the daemon of a different machine. |
+| `internal/server` | The route, caller and action types, the JSON replies, the live stream, the web reports, the log routes, and the settings and project actions. |
 | `internal/fleet` | The access level of a browser. |
 | `provider` | The seams of a tracker, a code host and a CI, the registry and the call gate. |
 | `provider/github` | The one door to GitHub: `gh` calls, kept answers and block rules. |

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/settings"
 )
 
 // ProviderEvent is a hint that a subject changed (provider-event.json).
@@ -195,8 +196,8 @@ const (
 	KindDevicePaired              = "device.paired"
 	KindDeviceRevoked             = "device.revoked"
 	KindDeviceAccessChanged       = "device.access_changed"
-	KindSettingsChanged           = "settings.changed"
-	KindProjectSettingsChanged    = "project.settings_changed"
+	KindSettingsChanged           = settings.KindSettingsChanged
+	KindProjectSettingsChanged    = settings.KindProjectSettingsChanged
 	KindSessionLimited            = "session.limited"
 	KindSessionResumed            = "session.resumed"
 	KindSessionResumePlanned      = "session.resume_planned"

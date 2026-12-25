@@ -26,10 +26,10 @@ import (
 	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/group"
-	"github.com/oversire/cli/handoff"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
-	webstream "github.com/oversire/cli/internal/server"
+	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/needs"
 	"github.com/oversire/cli/notices"
@@ -45,7 +45,6 @@ import (
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/snap"
 	"github.com/oversire/cli/statuslight"
 	homestore "github.com/oversire/cli/store"
@@ -219,7 +218,7 @@ func (c *cli) buildConductor(ctx context.Context, p *parts) error {
 	conductRows := capture.NewConductRows(capt)
 	conducts := conduct.NewEngine(conduct.NewStore(filepath.Join(data, "conduct")), paceBook, func(r wire.ConductRun) {
 		conductRows.OnChange(r)
-		pageSignals.Changed(webstream.SignalRuns)
+		pageSignals.Changed(webserver.SignalRuns)
 	}, time.Now)
 	conducts.Log = c.log
 	paceReg.OnBind(paceBind{conducts}.bound)
@@ -230,7 +229,7 @@ func (c *cli) buildConductor(ctx context.Context, p *parts) error {
 			return "", nil
 		}
 		set := prefs.book.Now()
-		return set.Root(s.Summary.Ref, s.Summary.Identifier), set.Project(s.Summary.Identifier).GitHub
+		return set.Root(s.Summary.Ref.SettingsProject(s.Summary.Identifier)), set.Project(s.Summary.Identifier).GitHub
 	}
 	conductRoutes := conduct.NewRoutes(conducts, ciFwd, cfg.Machine(), rows.UsageSum).WithLaunch(reg, runner, store).WithAgents(agentCatalog.List).
 		WithRoots(func(project string) string { root, _ := workspace(project); return root })
@@ -762,7 +761,7 @@ func (d noticesServe) serveNotices() func(context.Context) error {
 	d.srv.Handle(desk.Routes(d.wrap)...)
 	d.srv.Handle(light.Routes(d.wrap)...)
 	d.srv.Handle(pop.Routes(d.wrap)...)
-	d.srv.Handle(handoff.New(time.Now).Routes()...)
+	d.srv.Handle(webserver.NewHandoffs(time.Now).Routes()...)
 	d.srv.Handle(folders.Routes()...)
 	return desk.Run
 }

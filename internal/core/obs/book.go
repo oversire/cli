@@ -1,6 +1,4 @@
-// Package logbook keeps the log of the daemon: each record goes to stderr and, redacted, to a file that the Logs
-// page reads (OVERSIRE-1318).
-package logbook
+package obs
 
 import (
 	"bufio"
@@ -18,9 +16,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/oversire/cli/internal/core/obs"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -29,7 +24,16 @@ const (
 	maxFile  = 5 << 20
 )
 
-// Book is the slog handler of the daemon.
+// LogLine is one record of the daemon log (logs.json LogLine). It holds no secret.
+type LogLine struct {
+	At      time.Time         `json:"at"`
+	Level   string            `json:"level"` // debug, info, warn or error
+	Message string            `json:"message"`
+	Attrs   map[string]string `json:"attrs,omitempty"`
+}
+
+// Book is the slog handler of the daemon: each record goes to a writer and, redacted, to a file that the Logs page
+// reads (OVERSIRE-1318).
 type Book struct {
 	files  *files
 	level  *slog.LevelVar
@@ -45,8 +49,8 @@ type files struct {
 	size int
 }
 
-// New gives a book that writes text to w. It writes no file until Keep.
-func New(w io.Writer, level *slog.LevelVar) *Book {
+// NewBook gives a book that writes text to w. It writes no file until Keep.
+func NewBook(w io.Writer, level *slog.LevelVar) *Book {
 	return &Book{files: &files{}, level: level, next: slog.NewTextHandler(w, &slog.HandlerOptions{Level: level})}
 }
 
@@ -83,7 +87,7 @@ func (f *files) close() {
 }
 
 // write keeps one line. A failure is silent: the log cannot log its own failure.
-func (f *files) write(line wire.LogLine) {
+func (f *files) write(line LogLine) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.file == nil {
@@ -105,7 +109,7 @@ func (f *files) write(line wire.LogLine) {
 	f.size += n
 }
 
-// Close closes the log file. Each later record goes only to the writer of New.
+// Close closes the log file. Each later record goes only to the writer of NewBook.
 func (b *Book) Close() {
 	b.files.mu.Lock()
 	defer b.files.mu.Unlock()
@@ -132,11 +136,11 @@ func (b *Book) Handle(ctx context.Context, r slog.Record) error {
 		flatten(attrs, b.prefix, a)
 		return true
 	})
-	if t := obs.Trace(ctx); t != "" && attrs[b.prefix+"trace"] == "" {
+	if t := Trace(ctx); t != "" && attrs[b.prefix+"trace"] == "" {
 		out.AddAttrs(slog.String("trace", t))
 		attrs[b.prefix+"trace"] = t
 	}
-	b.files.write(wire.LogLine{At: r.Time.UTC(), Level: strings.ToLower(r.Level.String()), Message: out.Message, Attrs: attrs})
+	b.files.write(LogLine{At: r.Time.UTC(), Level: strings.ToLower(r.Level.String()), Message: out.Message, Attrs: attrs})
 	return b.next.Handle(ctx, out)
 }
 
@@ -213,34 +217,36 @@ type Filter struct {
 	Limit  int        // the newest lines
 }
 
+// matches tells if the filter picks the line. Limit plays no part.
+func (f Filter) matches(l LogLine) bool {
+	var level slog.Level
+	if level.UnmarshalText([]byte(l.Level)) != nil || level < f.Level || !f.Before.IsZero() && !l.At.Before(f.Before) {
+		return false
+	}
+	if f.Source != "" && l.Attrs["source"] != f.Source || !strings.HasPrefix(l.Attrs["trace"], f.Trace) {
+		return false
+	}
+	query := strings.ToLower(f.Query)
+	has := func(text string) bool { return strings.Contains(strings.ToLower(text), query) }
+	if query == "" || has(l.Message) {
+		return true
+	}
+	for k, v := range l.Attrs {
+		if has(k + "=" + v) {
+			return true
+		}
+	}
+	return false
+}
+
 // Read gives the lines that match, oldest first. more tells that older lines match too.
-func (b *Book) Read(f Filter) (lines []wire.LogLine, more bool, err error) {
+func (b *Book) Read(f Filter) (lines []LogLine, more bool, err error) {
 	b.files.mu.Lock()
 	dir := b.files.dir
 	b.files.mu.Unlock()
-	lines = []wire.LogLine{}
+	lines = []LogLine{}
 	if dir == "" {
 		return lines, false, nil
-	}
-	query := strings.ToLower(f.Query)
-	match := func(l wire.LogLine) bool {
-		var level slog.Level
-		if level.UnmarshalText([]byte(l.Level)) != nil || level < f.Level || !f.Before.IsZero() && !l.At.Before(f.Before) {
-			return false
-		}
-		if f.Source != "" && l.Attrs["source"] != f.Source || !strings.HasPrefix(l.Attrs["trace"], f.Trace) {
-			return false
-		}
-		has := func(text string) bool { return strings.Contains(strings.ToLower(text), query) }
-		if query == "" || has(l.Message) {
-			return true
-		}
-		for k, v := range l.Attrs {
-			if has(k + "=" + v) {
-				return true
-			}
-		}
-		return false
 	}
 	for _, name := range []string{oldName, fileName} {
 		file, err := os.Open(filepath.Join(dir, name))
@@ -253,8 +259,8 @@ func (b *Book) Read(f Filter) (lines []wire.LogLine, more bool, err error) {
 		s := bufio.NewScanner(file)
 		s.Buffer(nil, maxFile)
 		for s.Scan() {
-			var l wire.LogLine
-			if json.Unmarshal(s.Bytes(), &l) == nil && match(l) {
+			var l LogLine
+			if json.Unmarshal(s.Bytes(), &l) == nil && f.matches(l) {
 				lines = append(lines, l)
 			}
 		}
