@@ -875,6 +875,10 @@ func TestHTTPSSet(t *testing.T) {
 			if err != nil {
 				h.t.Fatal(err)
 			}
+			// The dial can end before the server took the connection over; a close of the port would cut it then.
+			if !h.srv.WaitClient(h.t.Context(), false) {
+				h.t.Fatal("no client")
+			}
 			if r := h.want(h.setHTTPS(false), http.StatusOK); r.body != `{"on":false}`+"\n" || h.portOpen() || h.saved() {
 				h.t.Fatal(r.body)
 			}
