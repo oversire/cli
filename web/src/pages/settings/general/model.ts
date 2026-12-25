@@ -30,18 +30,6 @@ export function pickValues(which: Top, pick: Pick): Record<string, boolean> {
   return pick === 'off' ? values : { ...values, [sound]: pick === 'sound' }
 }
 
-export type Workflow = 'off' | 'branch' | 'repo'
-
-export function workflowOf(ci: unknown): Workflow {
-  if (!read(ci, 'oneRowPerWorkflow')) return 'off'
-  return read(ci, 'latestAcrossBranches') ? 'repo' : 'branch'
-}
-
-export const workflowValues = (v: Workflow) => ({
-  oneRowPerWorkflow: v !== 'off',
-  latestAcrossBranches: v === 'repo',
-})
-
 export type Owner = { id: string; repos?: { repo: string; tracked: boolean }[]; error?: string }
 export type Hook = { target: string; vendor: string; state: string; detail?: string; hint?: string }
 export type RepoFilter = 'all' | 'tracked' | 'problems'
