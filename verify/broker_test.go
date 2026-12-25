@@ -238,6 +238,45 @@ func (r *rig) finish(t *testing.T, id string) wire.VerifyRun {
 	return run
 }
 
+// homeRun waits until the ledger of n has the run in a state.
+func homeRun(t *testing.T, n *node, id string, state wire.VerifyRunState) wire.VerifyRun {
+	t.Helper()
+	var r wire.VerifyRun
+	for range 500 {
+		if r, _ = n.ledger.Get(context.Background(), id); r.State == state {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return r
+}
+
+func waitRun(t *testing.T, n *node, id string) wire.VerifyRun {
+	t.Helper()
+	r, err := waitEnd(context.Background(), n.b, id, 30*time.Second)
+	if err != nil || !r.State.Done() {
+		t.Fatalf("%v %+v", err, r)
+	}
+	return r
+}
+
+// waitEnd waits for the end of a run that is live here: an end or a hand back, with its rows. Wait gives a run also
+// when it starts or stalls. For another run it is one Wait.
+func waitEnd(ctx context.Context, b *Broker, id string, max time.Duration) (wire.VerifyRun, error) {
+	b.mu.Lock()
+	l := b.live[id]
+	b.mu.Unlock()
+	if l == nil {
+		return b.Wait(ctx, id, max)
+	}
+	select {
+	case <-l.done:
+	case <-time.After(max):
+	case <-ctx.Done():
+	}
+	return b.Get(ctx, id)
+}
+
 func TestCachedPass(t *testing.T) {
 	r := newRig(t, nil)
 	a := r.request(t, r.req("go", "test", "./..."))
