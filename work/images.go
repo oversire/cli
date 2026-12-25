@@ -40,6 +40,14 @@ func (m *Images) Routes(home func(http.HandlerFunc) http.HandlerFunc) []server.R
 	}
 }
 
+// keeper gives the store of the file bytes of the home. A draft has that of its board.
+func (b *Board) keeper(ctx context.Context) (provider.BytesKeeper, error) {
+	for b.base != nil {
+		b = b.base
+	}
+	return adapter[provider.BytesKeeper](ctx, b, wire.AccountID{Provider: provider.BuiltinID, ID: provider.BuiltinAccount})
+}
+
 // put keeps the bytes of a file under their hash in the ticket store, for an item.attach that comes next.
 func (m *Images) put(w http.ResponseWriter, r *http.Request) {
 	sha := r.PathValue("sha256")
@@ -47,8 +55,7 @@ func (m *Images) put(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, http.StatusBadRequest, "Give the SHA-256 hash of the file: 64 characters, 0 to 9 and a to f.")
 		return
 	}
-	keeper, err := adapter[provider.BytesKeeper](r.Context(), m.b,
-		wire.AccountID{Provider: provider.BuiltinID, ID: provider.BuiltinAccount})
+	keeper, err := m.b.keeper(r.Context())
 	if err != nil {
 		server.Fail(w, err)
 		return

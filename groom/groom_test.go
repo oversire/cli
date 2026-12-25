@@ -21,6 +21,7 @@ import (
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/provider/oversire/oversiretest"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/settings"
@@ -660,5 +661,88 @@ func TestUndo(t *testing.T) {
 				tc.check(t, r)
 			}
 		})
+	}
+}
+
+// TestGroomLineIsAtomic runs Groom on the ticket store of the daemon: a line that fails changes nothing.
+func TestGroomLineIsAtomic(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	b, _, _, _ := oversiretest.Open(t, "ABC")
+	r := &rig{t: t, items: map[string]wire.ItemRef{}}
+	projects, err := b.Projects(ctx)
+	r.must(err)
+	p := projects[0]
+	create := func(title, parent string) wire.ItemRef {
+		ref, err := b.Create(ctx, p.Ref, provider.ItemDraft{Title: title, Parent: parent})
+		r.must(err)
+		return ref
+	}
+	parent := create("Parent", "")
+	sub, open := create("Sub", parent.ID), create("Open", "")
+	note, entry, err := b.(provider.IntakeCreator).CreateIntake(ctx, p.Ref, provider.ItemDraft{Title: "Note"})
+	r.must(err)
+
+	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), nil)
+	r.must(err)
+	t.Cleanup(func() { m.Close() })
+	oplog, err := store.Open(filepath.Join(dir, "store.db"), time.Now)
+	r.must(err)
+	t.Cleanup(func() { oplog.Close() })
+	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
+	r.must(err)
+	book := docs.New(docs.Config{Store: m})
+	board := work.NewBoard(work.Options{Docs: book, Vendors: vendors{b}, Settings: set, Store: oplog, Machine: device, Now: time.Now,
+		Rows: capture.NewWriter(&rows{}, nil, nil, "mbp", "fritz", nil),
+		Refresh: func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
+			return wire.VendorRefreshAnswer{}, nil
+		}})
+	statuses, err := b.Statuses(ctx, p.Ref)
+	r.must(err)
+	items, err := b.Items(ctx, p.Ref, time.Time{}, 100)
+	r.must(err)
+	waiting, err := b.(provider.IntakeTriager).Intake(ctx, p.Ref)
+	r.must(err)
+	r.must(book.PutProject(ctx, poll.TrackerRead{Summary: p, StatusOptions: statuses, Items: items, Intake: waiting, FetchedAt: time.Now()}, nil))
+	board.Changed()
+	g := groom.New(board, groom.NewJournal(filepath.Join(dir, "groom"), store.NewAdopter(dir, filepath.Join(dir, "adopted.json")), time.Now),
+		ai.NewOutputs(store.NewCollection[wire.AIOutput](oplog, "ai-outputs", device), time.Now))
+	r.acts = action.NewBook(action.Options{Machine: "mbp"})
+	r.acts.Add(g.Actions()...)
+
+	var got applied
+	args, err := json.Marshal(map[string]any{"project": "ABC", "intake": map[string]any{note.Key: entry}, "lines": []wire.GroomProposal{
+		{Kind: "obsolete", Keys: []string{parent.Key}, Reason: "Not needed."},
+		{Kind: "obsolete", Keys: []string{open.Key}, Reason: "Old."},
+		{Kind: "fold", Keys: []string{note.Key}, Parent: open.Key},
+	}})
+	r.must(err)
+	r.must(r.run("groom.apply", string(args), &got))
+	if len(got.Outcome.Written) != 2 || len(got.Outcome.Failed) != 1 {
+		t.Fatalf("outcome: %+v", got.Outcome)
+	}
+	state := func(ref wire.ItemRef) string {
+		i, err := b.Item(ctx, ref)
+		r.must(err)
+		comments, err := b.Comments(ctx, ref)
+		r.must(err)
+		n := slices.IndexFunc(statuses, func(o provider.StatusOption) bool { return o.ID == i.StatusOptionID })
+		return fmt.Sprintf("%s %d %q", statuses[n].Group, len(comments), i.ParentID)
+	}
+	check := func(when string, ref wire.ItemRef, want string) {
+		if got := state(ref); got != want {
+			t.Errorf("%s: %s is %s, want %s", when, ref.Key, got, want)
+		}
+	}
+	check("apply", parent, `backlog 0 ""`)
+	check("apply", sub, `backlog 0 "`+parent.ID+`"`)
+	check("apply", open, `cancelled 1 ""`)
+	check("apply", note, `backlog 0 "`+open.ID+`"`)
+
+	r.must(r.run("groom.undo", `{"project":"ABC"}`, &groom.Undone{}))
+	check("undo", open, `backlog 2 ""`)
+	check("undo", note, `backlog 1 ""`)
+	if waiting, err := b.(provider.IntakeTriager).Intake(ctx, p.Ref); err != nil || len(waiting) != 1 {
+		t.Errorf("intake after undo: %v %v", waiting, err)
 	}
 }

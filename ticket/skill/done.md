@@ -30,7 +30,7 @@ If `oversire ticket skill delegate` ran for this ticket:
 Run `oversire ticket done <KEY>`. It writes the transcript of this session as gzip files and prints one line for each file: `<path><TAB><name>`. If the ticket has a worker, it also writes the turns of the worker (`<KEY>-worker-turns`). A line with no TAB is a note, for example that there is no worker. Show it to the user and go on.
 
 - List the files of the ticket: `oversire item attachment ls <KEY>`. Delete each file whose name starts with the session part of the names (for example `claude-session-<id>`, `codex-session-<id>`, or `<KEY>-worker-turns`): `oversire item attachment rm <KEY> <ID>`. When the answer is "Plane has no delete of files", use `oversire vendor run --project <PROJECT> -- wi attachment delete <KEY> <ID>` (<PROJECT> is the key prefix of <KEY>). When another tracker gives such an answer, skip the delete. Thus the ticket keeps only the latest transcript of this session.
-- Upload each file: `oversire item attach <KEY> <path> --name <name>`. If it answers "<Tracker> has no attachments", skip the upload and tell the user.
+- Upload all files with one command: `oversire item attach <KEY> <path>...`. Each file keeps its name. Add the UI renders of the work to the same command. If it answers "<Tracker> has no attachments", skip the upload and tell the user.
 
 ## 5. Report
 

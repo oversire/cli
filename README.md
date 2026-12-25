@@ -631,22 +631,23 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire activity list [--project P] [--unread] [--limit N] [--json]` | List the tracker activity, newest first: AT, KEY, ACTOR and TEXT. A star marks an unread row. N is 1 to 200; the default is 30. |
 | `oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--created-since DATE] [--limit N]` | List the loaded items as a table: KEY, STATUS, ASSIGNEES, TITLE. DUE and EST columns show when an item has them. `--created-since` keeps the items made on that day (YYYY-MM-DD) or later. It drops an item with no creation time. `--group` takes `todo`, `progress`, `review`, `blocked` or `done`, separated by commas. `--mine` keeps your items. |
 | `oversire item search <text> [--project P] [--limit N]` | Search the items of the trackers. It also finds items that the daemon has not read. It prints KEY, STATUS and TITLE. |
-| `oversire item show <KEY> [--project P] [--json]` | Print an item and its comments as Markdown. `--project` lets you give only the number. `--json` prints the item object of `item.get`. The daemon answers: it reads the comments from the tracker. It gives the revision when the tracker has one. It also takes the old address of a moved ticket, as `item context` does. See "Work reads". |
+| `oversire item show <KEY>... [--project P] [--json]` | Print items and their comments as Markdown. `--project` lets you give only the number. `--json` prints the item object of `item.get`; with more keys, `{items, missing}`. Exit 1: a key has no loaded item. The daemon answers: it reads the comments from the tracker. It gives the revision when the tracker has one. It also takes the old address of a moved ticket, as `item context` does. See "Work reads". |
 | `oversire item history <KEY> [--limit N]` | Print the timeline of an item, oldest first: time, actor and change. `--limit` keeps the newest N entries. The tracker must have a timeline. |
 | `oversire item create --project P --title T [--body-file F\|-] [--status S] [--priority X] [--parent KEY] [--label L]... [--epic E] [--worktree DIR\|here] [--share-parent-group] [--make-group]` | Make an item. It prints the key, then the worktree lines: `Worktree: .wt/acme-9 on mbp`, `Branch:` and `Review in:` (the parent). The daemon binds each new item to a worktree folder, by default `.wt/{key}`. `--worktree here` binds the working folder. `--share-parent-group` puts a sub-item in the group of its parent. `--make-group` makes the folder on this Mac. Status, priority and label names map to ids in the daemon. |
 | `oversire item bind <KEY> [--worktree DIR\|here] [--share-parent-group]` | Bind an item to a worktree folder. The review of the item then reads that folder, also when it is outside `.wt/`. |
 | `oversire item edit <KEY> [--title T] [--body-file F\|-] [--start DATE] [--due DATE] [--estimate E] [--revision N]` | Change the title, the Markdown description, the start day, the due day or the estimate. A DATE is YYYY-MM-DD. `none` removes a value. A bad date exits with code 2. The tracker must support dates or estimates. With `--revision`, the write fails when the title or the description changed after that revision. |
-| `oversire item status <KEY> <status> [--force] [--sub-items]` | Set the status. The status is an id, a name, or `todo`, `progress`, `review`, `blocked` or `done`. `--force` closes a parent that has open sub-items. `--sub-items` sets the open sub-items at all levels to the same status. |
-| `oversire item start <KEY>`, `done <KEY> [--force] [--sub-items]`, `reopen <KEY>` | Set the item in progress and assign it to you, set it to done, or move it back to in progress. |
+| `oversire item status <KEY>... <status> [--force] [--sub-items]` | Set the status. The status is an id, a name, or `todo`, `progress`, `review`, `blocked` or `done`. `--force` closes a parent that has open sub-items. `--sub-items` sets the open sub-items at all levels to the same status. |
+| `oversire item start <KEY>...`, `done <KEY>... [--force] [--sub-items]`, `reopen <KEY>` | Set the item in progress and assign it to you, set it to done, or move it back to in progress. With more keys, `status`, `start` and `done` send one batch and print what each call did. |
 | `oversire item assign <KEY> --me \| PERSON... \| --none` | `--me` adds you and keeps the others. A person is an id, a name or `me`. A list replaces the assignees. `--none` removes all. |
 | `oversire item priority <KEY> <name>` | Set the priority. |
 | `oversire item label <KEY> --add\|--remove\|--set NAME... \| --none` | Add labels, remove labels, set exactly these labels, or remove all. A name is a label name or id. An unknown name gives the list of the labels. |
 | `oversire item areas <KEY> AREA... \| --none` | Set the code areas of the item. An area has 1 to 32 lower-case letters, digits or hyphens. An item has at most 6 areas. The queue does not start two items with the same area at a time. |
 | `oversire item comment <KEY> --body-file F\|-` | Add a Markdown comment. |
-| `oversire item relate <KEY> --blocks\|--blocked-by\|--relates-to\|--duplicate-of OTHER [--remove]` | Add or remove a relation. Give exactly one flag. |
+| `oversire item relate <KEY> (--blocks\|--blocked-by\|--relates-to\|--duplicate-of OTHER)... [--remove]` | Add or remove relations. A flag can come many times, and the kinds can mix. More than one relation goes as one batch. |
 | `oversire item parent <KEY> <PARENT\|none>` | Set the parent, or remove it with `none`. |
 | `oversire item link <KEY> <URL> [--title T]` | Add a web link. The URL is http or https. |
-| `oversire item attach <KEY> <FILE> [--name N]` | Upload a file of at most 10 MB. |
+| `oversire item attach <KEY> <FILE>... [--name N]` | Upload files of at most 100 MB each, for a linked tracker 10 MB. `--name` goes with one file. |
+| `oversire item batch [FILE\|-] [--id ID] [--dry-run] [--json]` | Make many changes of items, epics and intake in one call. See "Batches". |
 | `oversire item attachment ls KEY...`, `get KEY ID --out FILE`, `rm KEY ID` | List the files of an item, save one, or remove one. Plane and Big Timer do not remove a file. |
 | `oversire item comments KEY...`, `comment edit KEY ID --body-file F\|-`, `comment rm KEY ID` | List the comments with their ids, change one, or remove one. |
 | `oversire item links KEY...`, `unlink KEY URL` | List the web links, or remove one. |
@@ -961,7 +962,7 @@ The daemon has one table of actions (OVERSIRE-1252, package `action`). Each entr
 | `POST /v1/actions/{id}` | loopback, a paired CLI, or a member daemon that forwards the call of its CLI | Body `ActionRequest` `{args, agent?, command?}`, at most 16 MiB. Answers 200 with the `AppCallResult`. 404: the table has no such id. 409: this machine is not the home, and the call came from another machine or the action runs only on home. 503: the daemon does not own the actions, and the text tells what to do. 502, 503 and 504 can also be the answers of the home. 504: the action did not end in 60 s. |
 | `PUT /v1/cloud/account` | loopback, a person only | Body `CloudHandover` `{hub, device, token, on}`: the sign-in of an old app of the home. 200 with `CloudHandoverAnswer` `{taken, signedOut}`. 409: this machine is not the home. 400: not an https URL. |
 
-A command posts `/v1/actions/{id}`. No command opens the app. The body limit is 16 MiB. An attachment goes in `args` as base64 text, so the limit of a file is 10 MB. A tracker that lacks a feature answers `notAllowed` with "<Tracker> has no X." (for example Big Timer has no links, attachments, labels, priority or intake).
+A command posts `/v1/actions/{id}`. No command opens the app. The body limit is 16 MiB. One file of at most 10 MB goes in `args` as base64 text. More files, or a larger one, go up first (see "Batches"). A tracker that lacks a feature answers `notAllowed` with "<Tracker> has no X." (for example Big Timer has no links, attachments, labels, priority or intake).
 
 A daemon that is not the home sends the call of its machine to `POST /v1/actions/{id}` on the home, with the group credential and the headers `X-OverSire-Forwarded: 1`, `X-OverSire-Via: cli@<machine>` and `X-OverSire-Agent`. A forwarded call and the call of a paired CLI do not go on (no second hop). An action that runs only on home does not leave the machine, because its args can hold a secret. The daemon waits 95 s for the home, and the CLI waits 100 s. There is no retry, because a change must not run two times.
 
@@ -999,7 +1000,7 @@ There is one tool for each family of ids (`item`, `ci`, `queue`). The input is `
 
 #### Work reads
 
-The daemon answers `item.get`, `item.markdown`, `item.history`, `item.list`, `activity.list`, `intake.list`, `project.northStar`, `project.statuses`, `project.labels`, `project.people`, `epic.list`, `epic.show`, `epic.plan` and `epic.scope` from the data that it loaded (OVERSIRE-1259). `item.get`, `item.markdown`, `item.history`, `project.labels`, `project.people` and some `intake.list` calls also read the tracker. The data of a read has at most 24,000 bytes, and 256,000 bytes for `item.markdown` and `item.list` of a command.
+The daemon answers `item.get`, `item.markdown`, `item.history`, `item.list`, `activity.list`, `intake.list`, `project.northStar`, `project.statuses`, `project.labels`, `project.people`, `epic.list`, `epic.show`, `epic.plan` and `epic.scope` from the data that it loaded (OVERSIRE-1259). `item.get` and `item.markdown` take `keys` in place of `key`, at most 200: the answer is `{items, missing, more}`. `item.get`, `item.markdown`, `item.history`, `project.labels`, `project.people` and some `intake.list` calls also read the tracker. The data of a read has at most 24,000 bytes, and 256,000 bytes for `item.markdown` and `item.list` of a command.
 
 The plans and the run scope use the relations of the items. The daemon of the home reads them in the background and keeps them in `<data>/relations.json`, for 24 hours or until the item changes. An `epic` read waits at most 20 s for the first 20 keys with no record. A summary tells when not all relations are loaded.
 
@@ -1016,6 +1017,16 @@ A status write to a parent with open sub-items gives `notAllowed`, unless `force
 #### Epic and project writes
 
 The daemon runs `item.setEpic`, `epic.create`, `epic.update`, `epic.close`, `epic.autoClose`, `epic.addItems`, `epic.removeItems`, `project.setNorthStar`, `project.updateSettings`, `project.addLabel` and `project.refresh` (OVERSIRE-1266). An agent can run each of them. A repeat of `epic.create`, or of an `epic.update` with a health or a note, does not write two times. When an item of `epic.addItems` or `epic.removeItems` does not move, the call stops and tells how many items moved before it. `project.refresh` waits at most 60 s for the read.
+
+#### Batches
+
+`item.batch` takes many calls of the table: `{id, calls: [{action, args, as?}], dryRun?}`, at most 500 calls. It holds changes of items, epics and intake, and no action that needs an approval. `"@name"` in the args of a call is what the earlier call with that `as` made. All items of a batch are in projects of one tracker account.
+
+For a project in OverSire, all calls are made or none. For a linked tracker, the calls run one after the other. The calls before a failed call stay, and a call that uses the failed one does not run. No new call starts after 35 s: the answer has `more`, and the same batch with the same id goes on. The daemon keeps the answer of an id for 7 days, so a second send makes no change. A new item gets its default worktree binding after the changes.
+
+`oversire item batch` reads a JSON file: a list of calls, or `{"id", "calls"}`. In the file, `bodyFile` gives a `body` from a file, and `files` of `item.attach` can be a list of paths. A path is next to the file. With no id, the id comes from the calls and the agent session.
+
+A large file goes to the home before the call that attaches it: `PUT /v1/item-files/{sha256}`, then `item.attach` with `files: [{name, mimeType, sha256}]`. The home keeps bytes that no item uses for 24 hours.
 
 #### Intake writes
 
@@ -1668,6 +1679,7 @@ The daemon owns the agent runtimes of this machine: `oversire`, and `orca` when 
 | `POST /v1/items/{key}/seen` | Member access, people only. Sets the last look. Answers the `CatchUp`. |
 | `GET /v1/item-images/{id}?key=` or `?project=&intake=` | member | The bytes of a picture of an item or of an intake item: PNG, JPEG, GIF or WebP by content, at most 20 MB. An id that is not a picture of the item gets 404. |
 | `GET /v1/item-files/{id}?key=` | member | The bytes of a file of an item, as a download (`Content-Disposition: attachment`). A member sends the call to home. The command is `item attachment get`. |
+| `PUT /v1/item-files/{sha256}` | member | Body: the file, `application/octet-stream`, at most 100 MB. The home keeps the bytes for a later `item.attach`. 201: new bytes. 204: the home has them. 400: not a SHA-256 hash. 413: too large. 422: the bytes have a different hash. |
 | `GET /v1/ci/digest` | member | The last digest of the morning: `day`, `facts` and `summary`. An empty `day` means that there is none. |
 | `POST /v1/sessions/{id}/handover` | Member access. Body `SessionHandover` `{view}`, with `chat` or `terminal`. Moves an `oversire` session between its chat (agent-wire) and the agent CLI in a terminal, and answers 202. A move to the terminal starts at the end of the turn. A move to chat waits until the user quits the agent CLI. The `view` of the session in `/v1/sessions` and in the `session` frames tells where it is. 400: a bad view. 404: no such session. 409: the session ended, starts, or moves now. 501: the agent CLI has no resume command (only claude and codex have one). The runtimes that can move a session have the capability `sessionHandover`. |
 

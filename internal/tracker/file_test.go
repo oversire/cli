@@ -65,9 +65,9 @@ func TestAddFileOnePerHash(t *testing.T) {
 	}
 	body, file, err := f.s.OpenFile(f.ctx(), r[0].ID)
 	f.ok(err)
-	defer body.Close()
 	got, err := io.ReadAll(body)
 	f.ok(err)
+	f.ok(body.Close())
 	if string(got) != "same bytes" || file.Name != "one.txt" || file.Size != 10 || file.Item != a.ID {
 		t.Errorf("file = %+v %q", file, got)
 	}

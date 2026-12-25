@@ -24,7 +24,7 @@ If the session has no investigation (the user only gave an idea), the brief is t
 - State: Todo (see below). Use "In Progress" only if the user said to work it now.
 - Follow the rules of the user for the lead and the assignee.
 - Make the ticket with `oversire item create --project <PROJECT> --title <T> --body-file <file> --status todo`. It prints the key. Add `--priority <name>` or `--label <name>` when they apply and the tracker has them.
-- Sub-items: make one for each part that the spec proposes, with `oversire item create --project <PROJECT> --title <T> --body-file <sub-n.md> --status todo --parent <KEY>`. Each sub-item holds its own short Overview, Changes and Tests. This works on Plane and on Big Timer. Then add the blocked-by relations among the sub-items that the spec proposes: `oversire item relate <SUB> --blocked-by <OTHER>`.
+- Sub-items: make one for each part that the spec proposes. Each sub-item holds its own short Overview, Changes and Tests. This works on Plane and on Big Timer. Make the ticket, the sub-items and the blocked-by relations of the spec in one `oversire item batch` file, not with single commands. "Make the epic and the tickets" of `oversire ticket skill epic` shows the form of the file. To add one relation later, run `oversire item relate <SUB> --blocked-by <OTHER>`.
 - Epic: if the work is a part of a larger goal, list the epics (`oversire epic list --project <PROJECT>`). Put the ticket in the epic that the user names, or ask when one epic fits clearly. After you make the ticket, add it with `oversire epic add "<epic>" <KEY>`. Skip this when the project has no epics, or when the command exits with 3 (the daemon does not answer or is not ready).
 
 {{template "todo" .}}

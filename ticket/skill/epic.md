@@ -20,14 +20,28 @@ Give each part its own output folder. When several planners run, start the check
 
 Each part is one ticket that can merge alone. Make as few tickets as possible: two tickets need a reason of "When to split" (`oversire ticket skill spec`). Parts that follow each other are steps of one ticket. If a ticket needs a split of its own, make sub-items of that ticket, not more tickets in the epic.
 
-## 3. Make the tickets
+## 3. Make the epic and the tickets
 
-For each part:
+Write the file `batch.json` and run it with `oversire item batch`. One command makes the epic, the tickets, the sub-items and the blockers. Each ticket follows "Make the ticket" of `oversire ticket skill new`: title, description, state, lead and assignee.
 
-- Make the ticket as `oversire ticket skill new` tells (title, description with its spec, state, lead, assignee).
-- Add the tickets to the epic: `oversire epic add "<epic>" <KEY>...`. One command takes all the keys. `<epic>` is the short ID of the epic (the ID column of `oversire epic list`), or its title.
+```json
+[
+  {"as": "e", "action": "epic.create", "args": {"project": "<PROJECT>", "title": "<title>", "goal": "<goal>"}},
+  {"as": "a", "action": "item.create", "args": {"project": "<PROJECT>", "title": "<T>", "bodyFile": "spec-a.md", "status": "todo", "epic": "@e"}},
+  {"action": "item.assign", "args": {"key": "@a", "people": ["<person>"]}},
+  {"as": "a1", "action": "item.create", "args": {"project": "<PROJECT>", "title": "<T>", "bodyFile": "sub-1.md", "status": "todo", "parent": "@a"}},
+  {"as": "b", "action": "item.create", "args": {"project": "<PROJECT>", "title": "<T>", "bodyFile": "spec-b.md", "status": "todo", "epic": "@e"}},
+  {"action": "item.relate", "args": {"key": "@b", "kind": "blockedBy", "other": "@a"}}
+]
+```
 
-An item is in one epic. If an item is in a different epic already, ask the user before you move it. `oversire epic add` moves it. `oversire epic remove <KEY>...` takes items out of their epic.
+- `"as"` names what a call makes. A later call uses it as `"@name"`. `bodyFile` is a path next to the file.
+- For an epic that exists, leave out the `epic.create` call, and give its short ID in place of `@e`.
+- To move tickets that exist into the epic, run `oversire epic add "<epic>" <KEY>...` after the batch. An item is in one epic. Ask the user first if an item is in a different epic.
+- First run `oversire item batch batch.json --dry-run`. Correct each call that is not done. Then run it with no `--dry-run`. It prints the key of each ticket.
+- When the command gets no answer, run the same command again. It does not make a change two times.
+- A project in OverSire makes all calls or none.
+- A linked tracker (Plane, Big Timer) is not all or nothing. The calls before a failed call stay, and the command names them. Remove them from the file, and put their keys in place of their `"@name"` in the other calls. Then run the command again.
 
 {{template "todo" .}}
 ## 4. Report
