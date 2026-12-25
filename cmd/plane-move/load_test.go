@@ -702,6 +702,23 @@ func TestRewriteReferences(t *testing.T) {
 	}
 }
 
+// TestRefs: refs finds nothing after a load, and names a new place.
+func TestRefs(t *testing.T) {
+	home := testHome(t)
+	writeReferences(t, home)
+	fullPulls(t).mustLoad(home, "FRITZ")
+	var out bytes.Buffer
+	refs := &Refs{Home: home, Out: &out}
+	if err := refs.Run(context.Background()); err != nil {
+		t.Errorf("refs: %v\n%s", err, out.String())
+	}
+	writeFile(t, filepath.Join(home, "data", "later.json"), `{"root":"acme/`+pidF+`"}`)
+	out.Reset()
+	if err := refs.Run(context.Background()); err == nil || !strings.Contains(out.String(), "later.json") {
+		t.Errorf("refs: %v\n%s", err, out.String())
+	}
+}
+
 func TestRecordsAfterMove(t *testing.T) {
 	home := testHome(t)
 	writeReferences(t, home)

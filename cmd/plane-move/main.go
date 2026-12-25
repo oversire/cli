@@ -24,6 +24,7 @@ const (
   plane-move pull --project P --dir D [--per-minute 20] [--changed] [--events FILE] [--workspace ocral]
   plane-move pull --probe --project P --dir D
   plane-move load --project P[,P…] --dir D --data HOME [--user NAME] [--real]
+  plane-move refs --data HOME
 HOME is the folder of a daemon home. The Plane token of pull comes from PLANE_API_TOKEN.`
 )
 
@@ -44,6 +45,16 @@ func run(ctx context.Context, args []string, token string, in io.Reader, out io.
 	switch args[0] {
 	case "load":
 		return load(ctx, args[1:], in, out)
+	case "refs":
+		flags := flag.NewFlagSet("plane-move refs", flag.ContinueOnError)
+		data := flags.String("data", "", "the folder of the daemon home")
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		if flags.NArg() > 0 || *data == "" {
+			return errors.New(usage)
+		}
+		return (&Refs{Home: *data, Out: out}).Run(ctx)
 	case "pull":
 	default:
 		return errors.New(usage)

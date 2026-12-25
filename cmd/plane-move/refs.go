@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -496,4 +497,56 @@ func openOrder(record any) bool {
 		return true
 	}
 	return false
+}
+
+// Refs searches a home for places that name a moved project with the old account. It writes nothing.
+type Refs struct {
+	Home string
+	Out  io.Writer
+}
+
+func (c *Refs) Run(ctx context.Context) (err error) {
+	home, err := openHome(c.Home)
+	if err != nil {
+		return err
+	}
+	if err := home.stopped(ctx); err != nil {
+		return err
+	}
+	data, err := openData(ctx, home.data)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, data.close()) }()
+	rows, _, err := data.export(ctx)
+	if err != nil {
+		return err
+	}
+	moved := movedItems{web: home.web(), keys: map[string]string{}, ids: map[string]string{}}
+	var projects []string
+	for _, o := range rows["origins"] {
+		if o["kind"] == "project" && o["vendor"] == planeVendor {
+			id, _ := o["old_id"].(string)
+			moved.workspace, _ = o["account"].(string)
+			projects = append(projects, id)
+		}
+	}
+	if len(projects) == 0 {
+		return errors.New("the store has no project that moved from Plane")
+	}
+	found, err := references{home: home, records: data.records}.plan(newRewriter(moved, projects), nil)
+	if err != nil {
+		return err
+	}
+	places := slices.Compact(slices.Sorted(slices.Values(append(found.places, found.left...))))
+	for _, place := range places {
+		if _, err := fmt.Fprintln(c.Out, place); err != nil {
+			return err
+		}
+	}
+	if len(places) > 0 {
+		return fmt.Errorf("%d places name a moved project with the account %s", len(places), moved.workspace)
+	}
+	_, err = fmt.Fprintln(c.Out, "no place names a moved project with the old account")
+	return err
 }
