@@ -107,7 +107,7 @@ async function create(d: Draft, files: File[]): Promise<string | undefined> {
   if (!together) {
     for (const file of files) await write(io, 'item.attach', await attach(made.key, file))
   }
-  toast({ title: made.note ?? `${made.key} is made.` })
+  toast({ title: [`${made.key} is made.`, made.note].filter(Boolean).join(' ') })
   return made.key
 }
 
