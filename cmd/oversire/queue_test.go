@@ -141,6 +141,18 @@ func TestQueueLs(t *testing.T) {
 			t.Fatalf("no %q in %q", want, out)
 		}
 	}
+	out.Reset()
+	answerWith(app, wire.AppCallOK, "1 project.", `{"projects":[{"key":"SLING","slots":2,"autopilot":{"state":"on"},
+		"lane":{"running":[{"key":"SLING-1"}],"entries":[{"key":"SLING-2"}]},"needs":[{"key":"SLING-4"}]}]}`)
+	if err := c.dispatch(context.Background(), []string{"queue", "show", "sling"}); err != nil {
+		t.Fatal(err)
+	}
+	if last := app.last(t); last.Action != "queue.view" || string(last.Args) != `{"project":"SLING"}` {
+		t.Fatal(last.Action, string(last.Args))
+	}
+	if want := "1 project.\n\nSLING: autopilot on, 2 slots\nRunning: SLING-1\nQueue: SLING-2\nNeeds you: SLING-4\n"; out.String() != want {
+		t.Fatalf("got %q", out)
+	}
 }
 
 // OVERSIRE-1091: queue pin puts an item at the top of the queue of its project. --off removes the pin.

@@ -790,6 +790,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	starter := runbook.NewStarter(runbook.StartOptions{Desk: starts, Board: board, Books: runbookBooks})
 	runs = runbook.NewRuns(store, starter, runbookBooks)
 	acts.Add(runs.Actions()...)
+	busy := func() work.Signals { return work.SignalsOf(book.All(), asks.Open()) }
+	acts.Add(work.PlanViewActions(board, relations, busy, planningRuns(runs, runbookBooks))...)
 	keeper.WithStart(func(ctx context.Context) {
 		if err := runbookBooks.Seed(ctx); err != nil {
 			c.log.Warn("runbooks: seed the defaults", "err", err)

@@ -11,10 +11,12 @@ import (
 	"text/tabwriter"
 
 	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/wire"
 )
 
 const queueUsage = `usage:
   oversire queue ls [--project P] [--json]
+  oversire queue show [P] [--json]
   oversire queue add KEY [KEY...] [--runbook ID]
   oversire queue rm KEY
   oversire queue pin KEY [--off]
@@ -23,6 +25,7 @@ const queueUsage = `usage:
   oversire queue slots P N
   oversire queue rules P [--start slot|ci|done|tonight] [--after-plan ship|stop]
 Each command takes --json, --harness H and --session ID.
+show gives each project: the autopilot state, what runs, the next entries and what needs you.
 The entries of a lane follow the map order: pins first, then the critical items, then the least slack, then the items that unblock the most work.
 add keeps the order of the keys: the first goes to its priority place, the next ones right after it.
 pin puts the item at the top of the queue of its project, before the map order. --off removes the pin.
@@ -45,6 +48,7 @@ The daemon runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage,
 
 // queueHelp is the part of the main usage text for queue and plan.
 const queueHelp = `  oversire queue ls [--project P] [--json]             list the queue lanes, their slots, pins and entries
+  oversire queue show [P] [--json]                     show the queue of each project, as the queue pages do
   oversire queue add KEY [KEY...] [--runbook ID]         put items in the queue, in the order of the keys
   oversire queue rm KEY                                take an item out of the queue
   oversire queue pin KEY [--off]                       pin an item to the top of the queue of its project (--off removes the pin)
@@ -65,7 +69,7 @@ func init() {
 	addFamily(family{name: "plan", order: 345, usage: planHelp, run: (*cli).plan})
 }
 
-// queue runs `oversire queue <ls|add|rm|pin|move|start|slots|rules>`. add takes one or more keys.
+// queue runs `oversire queue <ls|show|add|rm|pin|move|start|slots|rules>`. add takes one or more keys.
 func (c *cli) queue(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(queueUsage)}
@@ -87,7 +91,7 @@ func (c *cli) queue(ctx context.Context, args []string) error {
 	case "rules":
 		f.fs.StringVar(&start, "start", "", "when the next item starts: slot, ci, done or tonight")
 		f.fs.StringVar(&afterPlan, "after-plan", "", "what happens to a plan that passes its review: ship or stop")
-	case "ls", "rm", "slots":
+	case "ls", "show", "rm", "slots":
 	default:
 		return f.usage(queueUsage, fmt.Errorf("unknown queue command %q", sub))
 	}
@@ -111,6 +115,18 @@ func (c *cli) queue(ctx context.Context, args []string) error {
 			a["project"] = p
 		}
 		action, show = "queue.list", c.printQueue
+	case "show":
+		if len(pos) > 1 {
+			return f.usage(queueUsage, nil)
+		}
+		if len(pos) == 1 {
+			p, err := ticket.NormalProject(pos[0])
+			if err != nil {
+				return f.usage(queueUsage, err)
+			}
+			a["project"] = p
+		}
+		action, show = "queue.view", c.printQueueView
 	case "slots":
 		if len(pos) != 2 {
 			return f.usage(queueUsage, nil)
@@ -336,6 +352,37 @@ func (c *cli) printPlans(data json.RawMessage) error {
 		fmt.Fprintln(c.out)
 		for _, l := range pl.Lines {
 			fmt.Fprintf(c.out, "  %d  %s  %s\n", l.Index, l.Text, l.Reason)
+		}
+	}
+	return nil
+}
+
+// printQueueView shows the queue of each project: the state, what runs, the entries and what needs you.
+func (c *cli) printQueueView(data json.RawMessage) error {
+	var v wire.QueueView
+	if err := json.Unmarshal(data, &v); err != nil {
+		return fmt.Errorf("The app answer is not valid: %w", err)
+	}
+	keys := func(n int, key func(int) string) string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = key(i)
+		}
+		return dash(strings.Join(out, " "))
+	}
+	for _, p := range v.Projects {
+		l := p.Lane
+		fmt.Fprintf(c.out, "\n%s: autopilot %s, %d slot%s\n", p.Key, p.Autopilot.State, p.Slots, plural(p.Slots))
+		fmt.Fprintf(c.out, "Running: %s\n", keys(len(l.Running), func(i int) string { return l.Running[i].Key }))
+		fmt.Fprintf(c.out, "Queue: %s\n", keys(len(l.Entries), func(i int) string { return l.Entries[i].Key }))
+		if len(p.Needs) > 0 {
+			fmt.Fprintf(c.out, "Needs you: %s\n", keys(len(p.Needs), func(i int) string { return p.Needs[i].Key }))
+		}
+		for _, s := range p.Suggestions {
+			fmt.Fprintf(c.out, "Plan change %s: oversire plan ls\n", s.ID)
+		}
+		if p.PlanError != "" {
+			fmt.Fprintln(c.out, p.PlanError)
 		}
 	}
 	return nil

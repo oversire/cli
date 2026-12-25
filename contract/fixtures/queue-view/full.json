@@ -1,0 +1,94 @@
+{
+  "pausedUntil": "2026-11-18T18:00:00Z",
+  "projects": [
+    {
+      "key": "FAKE",
+      "name": "Fake",
+      "slots": 2,
+      "autopilot": {
+        "project": "FAKE",
+        "name": "Fake",
+        "state": "paused",
+        "pausedBy": "all",
+        "slots": 2,
+        "busy": 1,
+        "ask": {
+          "state": "waits",
+          "agent": "claude",
+          "at": "2026-11-18T12:00:00Z"
+        }
+      },
+      "lane": {
+        "running": [
+          {
+            "key": "FAKE-1",
+            "title": "Schema"
+          }
+        ],
+        "pins": [
+          "FAKE-2"
+        ],
+        "startWhen": "slot",
+        "afterPlan": "ship",
+        "entries": [
+          {
+            "key": "FAKE-2",
+            "title": "Page",
+            "pinned": true,
+            "why": "pinned",
+            "waits": "Waits on the open blockers FAKE-1.",
+            "held": true
+          }
+        ]
+      },
+      "order": [
+        {
+          "key": "FAKE-2",
+          "title": "Page",
+          "hold": "waits on FAKE-1",
+          "why": "pinned",
+          "unblocks": 0
+        },
+        {
+          "key": "FAKE-4",
+          "title": "Docs",
+          "why": "slack",
+          "slack": 3,
+          "unblocks": 1
+        }
+      ],
+      "needs": [
+        {
+          "key": "FAKE-5",
+          "title": "Icons",
+          "step": "ship",
+          "reason": "merge",
+          "note": "A conflict in web/app.ts."
+        }
+      ],
+      "merged": [
+        {
+          "key": "FAKE-6",
+          "title": "Colors",
+          "what": "plan+code",
+          "at": "2026-11-18T09:00:00Z"
+        }
+      ],
+      "suggestions": [
+        {
+          "id": "s-1",
+          "createdAt": "2026-11-18T08:00:00Z",
+          "overlaps": "lower the overlaps from 3 to 0",
+          "lines": [
+            {
+              "index": 0,
+              "text": "Move FAKE-4 to the start.",
+              "reason": "It unblocks the page."
+            }
+          ]
+        }
+      ],
+      "planError": "The relations did not load."
+    }
+  ]
+}

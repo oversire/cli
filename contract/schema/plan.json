@@ -1,0 +1,560 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oversire.dev/contract/plan.json",
+  "title": "OverSire plan pages",
+  "description": "The data of the reads that the web pages of the plan and the queues use (OVERSIRE-1314).",
+  "x-oversire-schema": 1,
+  "$defs": {
+    "ProjectPlan": {
+      "description": "The data of the action project.plan: the map and the timeline of one project.",
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "start": {
+          "description": "Today.",
+          "type": "string",
+          "format": "date"
+        },
+        "end": {
+          "description": "The last day of the open work.",
+          "type": "string",
+          "format": "date"
+        },
+        "items": {
+          "description": "Each one after its blockers.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlanItem"
+          }
+        },
+        "epics": {
+          "description": "The open epics.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlanEpic"
+          }
+        },
+        "external": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlanExternal"
+          }
+        },
+        "edges": {
+          "description": "The drawn links. A link that a longer path also gives is not one.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlanLink"
+          }
+        },
+        "relations": {
+          "$ref": "#/$defs/PlanRelations"
+        }
+      },
+      "required": [
+        "project",
+        "start",
+        "end",
+        "items",
+        "epics",
+        "external",
+        "edges",
+        "relations"
+      ],
+      "additionalProperties": false
+    },
+    "PlanItem": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "done",
+            "working",
+            "input",
+            "waits",
+            "nospec",
+            "ready"
+          ]
+        },
+        "epic": {
+          "description": "The id of the epic. Empty: no epic.",
+          "type": "string"
+        },
+        "days": {
+          "type": "integer"
+        },
+        "start": {
+          "description": "A done item has no dates and no slack.",
+          "type": "string",
+          "format": "date"
+        },
+        "end": {
+          "description": "The last day of the work.",
+          "type": "string",
+          "format": "date"
+        },
+        "slack": {
+          "type": "integer"
+        },
+        "critical": {
+          "type": "boolean"
+        },
+        "noSpec": {
+          "type": "boolean"
+        },
+        "started": {
+          "type": "boolean"
+        },
+        "planning": {
+          "description": "A run of the Plan runbook is open.",
+          "type": "boolean"
+        },
+        "blockers": {
+          "description": "Open blockers in the plan.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dependents": {
+          "description": "Open items that wait on the item, also keys of external.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "external": {
+          "description": "Open blockers outside the plan.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "key",
+        "title",
+        "state",
+        "epic",
+        "days",
+        "critical",
+        "noSpec",
+        "started",
+        "planning",
+        "blockers",
+        "dependents",
+        "external"
+      ],
+      "additionalProperties": false
+    },
+    "PlanEpic": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "done": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "due": {
+          "type": "string",
+          "format": "date"
+        },
+        "late": {
+          "description": "The days that the forecast ends after the due day.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "done",
+        "total",
+        "late"
+      ],
+      "additionalProperties": false
+    },
+    "PlanExternal": {
+      "description": "An item outside the plan with a link to it. An item that no loaded project has gives no title and no state.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "state": {
+          "description": "The name of the status.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "title",
+        "project",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "PlanLink": {
+      "description": "from blocks to.",
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "additionalProperties": false
+    },
+    "PlanRelations": {
+      "description": "The relation reads of the plan.",
+      "type": "object",
+      "properties": {
+        "loaded": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "failed": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "loaded",
+        "total",
+        "failed"
+      ],
+      "additionalProperties": false
+    },
+    "QueueView": {
+      "description": "The data of the action queue.view: the queue of each project.",
+      "type": "object",
+      "properties": {
+        "pausedUntil": {
+          "description": "The end of the pause of all projects.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "projects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QueueProject"
+          }
+        }
+      },
+      "required": [
+        "projects"
+      ],
+      "additionalProperties": false
+    },
+    "QueueProject": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "description": "The identifier of the project.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "slots": {
+          "type": "integer"
+        },
+        "autopilot": {
+          "$ref": "app-call.json#/$defs/AutopilotStatus"
+        },
+        "lane": {
+          "$ref": "#/$defs/QueueViewLane"
+        },
+        "order": {
+          "description": "The open items of the map in queue order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QueueOrderRow"
+          }
+        },
+        "needs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QueueNeed"
+          }
+        },
+        "merged": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QueueMerged"
+          }
+        },
+        "suggestions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QueuePlanChange"
+          }
+        },
+        "planError": {
+          "description": "Why the map order is not known.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "name",
+        "slots",
+        "autopilot",
+        "lane",
+        "order",
+        "needs",
+        "merged",
+        "suggestions"
+      ],
+      "additionalProperties": false
+    },
+    "QueueViewLane": {
+      "type": "object",
+      "properties": {
+        "running": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QueueItem"
+          }
+        },
+        "pins": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "startWhen": {
+          "type": "string"
+        },
+        "afterPlan": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "entries": {
+          "description": "In queue order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QueueViewEntry"
+          }
+        }
+      },
+      "required": [
+        "running",
+        "pins",
+        "startWhen",
+        "afterPlan",
+        "entries"
+      ],
+      "additionalProperties": false
+    },
+    "QueueItem": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "title"
+      ],
+      "additionalProperties": false
+    },
+    "QueueViewEntry": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "why": {
+          "type": "string"
+        },
+        "waits": {
+          "description": "Why it does not start now.",
+          "type": "string"
+        },
+        "held": {
+          "description": "A blocker, its state or its area stops the start.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "key",
+        "title",
+        "pinned",
+        "why"
+      ],
+      "additionalProperties": false
+    },
+    "QueueOrderRow": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "hold": {
+          "type": "string"
+        },
+        "why": {
+          "description": "pinned, critical, slack or not planned.",
+          "type": "string"
+        },
+        "slack": {
+          "type": "integer"
+        },
+        "unblocks": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "key",
+        "title",
+        "why",
+        "unblocks"
+      ],
+      "additionalProperties": false
+    },
+    "QueueNeed": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "step": {
+          "type": "string"
+        },
+        "reason": {
+          "description": "input, or a stop of autopilot.",
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "title",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "QueueMerged": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "what": {
+          "description": "code or plan+code.",
+          "type": "string"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "key",
+        "title"
+      ],
+      "additionalProperties": false
+    },
+    "QueuePlanChange": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "overlaps": {
+          "type": "string"
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QueuePlanLine"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "createdAt",
+        "lines"
+      ],
+      "additionalProperties": false
+    },
+    "QueuePlanLine": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "index",
+        "text",
+        "reason"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

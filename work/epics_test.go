@@ -29,6 +29,7 @@ type relTracker struct {
 	*providertest.FakeTracker
 	mu    sync.Mutex
 	by    map[string][]string // key → the keys that block it
+	out   map[string][]string // key → the keys that it blocks
 	fail  map[string]bool
 	delay time.Duration
 	calls []string // "user KEY" or "low KEY"
@@ -41,7 +42,7 @@ func (t *relTracker) Relations(ctx context.Context, ref wire.ItemRef) ([]wire.It
 		who = "user "
 	}
 	t.calls = append(t.calls, who+ref.Key)
-	delay, failed, by := t.delay, t.fail[ref.Key], t.by[ref.Key]
+	delay, failed, by, blocks := t.delay, t.fail[ref.Key], t.by[ref.Key], t.out[ref.Key]
 	t.mu.Unlock()
 	time.Sleep(delay)
 	if failed {
@@ -50,6 +51,9 @@ func (t *relTracker) Relations(ctx context.Context, ref wire.ItemRef) ([]wire.It
 	var out []wire.ItemRelation
 	for _, k := range by {
 		out = append(out, wire.ItemRelation{Kind: wire.RelBlockedBy, Item: wire.ItemRef{Project: ref.Project, ID: k, Key: k}})
+	}
+	for _, k := range blocks {
+		out = append(out, wire.ItemRelation{Kind: wire.RelBlocks, Item: wire.ItemRef{Project: ref.Project, ID: k, Key: k}})
 	}
 	return out, nil
 }
@@ -88,7 +92,7 @@ func newPlanRig(t *testing.T, now func() time.Time, home func() bool, sig work.S
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &planRig{tracker: &relTracker{FakeTracker: providertest.NewFakeTracker(), by: map[string][]string{}, fail: map[string]bool{}},
+	r := &planRig{tracker: &relTracker{FakeTracker: providertest.NewFakeTracker(), by: map[string][]string{}, out: map[string][]string{}, fail: map[string]bool{}},
 		path: filepath.Join(dir, "relations.json")}
 	r.docs = docs.New(docs.Config{Store: m, Now: now, Notify: func(wire.MirrorFrame) {
 		if r.board != nil {
@@ -129,6 +133,24 @@ func (r *planRig) put(p poll.TrackerRead) {
 	}
 }
 
+// loadRelations reads the relations of all items of the testdata files.
+func (r *planRig) loadRelations() {
+	r.t.Helper()
+	keys := []string{}
+	for n := 1; n <= 99; n++ {
+		keys = append(keys, fmt.Sprintf("OPS-%d", n))
+	}
+	for n := 300; n <= 499; n++ {
+		keys = append(keys, fmt.Sprintf("OVERSIRE-%d", n))
+	}
+	// One call reads at most 20 keys.
+	for range 3 {
+		if err := r.rel.Load(r.t.Context(), keys); err != nil {
+			r.t.Fatal(err)
+		}
+	}
+}
+
 // demoSignals are the signals of the demo plan: 421 waits for an answer, 425 and 460 are in work.
 func demoSignals() work.Signals {
 	return work.SignalsOf([]wire.DaemonSession{
@@ -144,23 +166,8 @@ func demoSignals() work.Signals {
 
 func TestEpicReads(t *testing.T) {
 	today := func() time.Time { return time.Date(2026, 11, 18, 12, 0, 0, 0, time.Local) }
-	load := func(r *planRig) {
-		keys := []string{}
-		for n := 1; n <= 99; n++ {
-			keys = append(keys, fmt.Sprintf("OPS-%d", n))
-		}
-		for n := 300; n <= 499; n++ {
-			keys = append(keys, fmt.Sprintf("OVERSIRE-%d", n))
-		}
-		// One call reads at most 20 keys.
-		for range 3 {
-			if err := r.rel.Load(r.t.Context(), keys); err != nil {
-				r.t.Fatal(err)
-			}
-		}
-	}
 	all := newPlanRig(t, today, nil, demoSignals(), "plan_demo.json", "plan_cases.json")
-	load(all)
+	all.loadRelations()
 	for _, tc := range []struct {
 		name, id, args string
 		status         wire.AppCallStatus
