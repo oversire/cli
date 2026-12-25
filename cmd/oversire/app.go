@@ -6,22 +6,29 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/oversire/cli/appopen"
+	"github.com/oversire/cli/proc"
+	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
 )
 
 const appUsage = `usage:
   oversire app run <action> ['<args as a JSON object>'] [--json]
   oversire app open [--json]
-  oversire app login-item
+  oversire app login-item [on|off|status]
   oversire app auto-open`
 
 // appHelp is the part of the main usage text for app.
 const appHelp = `  oversire app run <action> ['<json args>']            run an action of the daemon
                                                        epic, project, item, intake, people, activity, app and vendor take --json, --harness H and --session ID
   oversire app open                                    open the OverSire app on this Mac and wait until it connects (30 s at most)
-  oversire app login-item [on|off]                     change it in OverSire, Settings, General
+  oversire app login-item [on|off|status]              open OverSire at login (app 2.0 or later)
   oversire app auto-open [on|off]                      no command opens the app now
 `
 
@@ -41,7 +48,7 @@ func (c *cli) app(ctx context.Context, args []string) error {
 	case "open":
 		return c.appOpen(ctx, args[1:])
 	case "login-item":
-		return &exitError{1, errors.New("Change Open OverSire at login in OverSire, Settings, General.")}
+		return c.appLoginItem(ctx, args[1:])
 	case "auto-open":
 		return &exitError{1, errors.New("No command opens the app now.")}
 	}
@@ -65,6 +72,45 @@ func (c *cli) appRun(ctx context.Context, args []string) error {
 		}
 	}
 	return c.runAction(ctx, f, pos[0], a, c.printData)
+}
+
+// appLoginItem runs `oversire app login-item`: the flag of the menu bar app, which owns the login item.
+func (c *cli) appLoginItem(ctx context.Context, args []string) error {
+	verb := "status"
+	if len(args) > 0 {
+		verb = args[0]
+	}
+	if _, ok := parseOnOff(verb); len(args) > 1 || !ok && verb != "status" {
+		return &exitError{2, errors.New(appUsage)}
+	}
+	apps := c.apps
+	if apps == nil {
+		apps = appopen.Paths(c.home)
+	}
+	for _, app := range apps {
+		plist, err := os.ReadFile(filepath.Join(app, "Contents", "Info.plist"))
+		if err != nil {
+			continue
+		}
+		// An app before 2.0 does not know the flag and would start its window.
+		major, _, _ := strings.Cut(verify.BundleVersion(plist), ".")
+		if n, _ := strconv.Atoi(major); n < 2 {
+			return &exitError{1, errors.New("Change Open OverSire at login in OverSire, Settings, General.")}
+		}
+		var run appopen.Runner = proc.Local{}
+		if c.bundle != nil {
+			run = c.bundle
+		}
+		out, _, err := run.Run(ctx, filepath.Join(app, "Contents", "MacOS", "oversire"), []string{"--login-item", verb}, nil)
+		if text := strings.TrimSpace(string(out)); err != nil && text != "" {
+			return &exitError{1, errors.New(text)}
+		} else if err != nil {
+			return err
+		}
+		_, err = c.out.Write(out)
+		return err
+	}
+	return &exitError{3, appopen.ErrNotFound}
 }
 
 // appOpen runs `oversire app open`. The daemon opens the app and waits until it connects.

@@ -89,12 +89,19 @@ func New(o Options) *Opener {
 		o.Exists = func(p string) bool { _, err := os.Stat(p); return err == nil }
 	}
 	if o.Apps == nil {
-		o.Apps = []string{"/Applications/OverSire.app"}
-		if home, err := os.UserHomeDir(); err == nil {
-			o.Apps = append(o.Apps, filepath.Join(home, "Applications", "OverSire.app"))
-		}
+		home, _ := os.UserHomeDir()
+		o.Apps = Paths(home)
 	}
 	return &Opener{o: o}
+}
+
+// Paths are the places of the OverSire app for a user with this home folder, in the order to try them.
+func Paths(home string) []string {
+	paths := []string{"/Applications/OverSire.app"}
+	if home != "" {
+		paths = append(paths, filepath.Join(home, "Applications", "OverSire.app"))
+	}
+	return paths
 }
 
 func (o *Opener) connected() bool { return o.o.Connected != nil && o.o.Connected() }
