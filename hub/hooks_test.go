@@ -96,7 +96,8 @@ type hooksRig struct {
 }
 
 func (r *hooksRig) Accounts() []wire.AccountID {
-	return []wire.AccountID{{Provider: "plane", ID: "acme"}, {Provider: "bigtimer", ID: "big"}}
+	return []wire.AccountID{{Provider: "plane", ID: "acme"}, {Provider: "bigtimer", ID: "big"},
+		{Provider: provider.BuiltinID, ID: provider.BuiltinAccount}}
 }
 
 func (r *hooksRig) Layer(wire.AccountID) provider.Layer { return provider.LayerTracker }
@@ -289,6 +290,14 @@ func (r *hooksRig) want(writes []string, vendors string) {
 
 func hookAt(id, url string, last int) provider.RepoWebhook {
 	return provider.RepoWebhook{ID: id, URL: url, Active: true, LastStatus: last}
+}
+
+// The cloud cannot reach the store of the home, so it gets nothing of the built-in tracker.
+func TestNoWorkSetForBuiltin(t *testing.T) {
+	r := newHooksRig(t, signed(true, `{}`))
+	if got := r.list(r.call("cloud.hooks", `{}`, "")); !slices.Equal(got, []string{"big pollingOnly polls only"}) {
+		t.Error(got)
+	}
 }
 
 func TestHooks(t *testing.T) {
