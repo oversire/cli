@@ -1,21 +1,31 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+
 	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/store"
+	webstream "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
 func init() {
 	coverRoute("GET /v1/items/{key}/events", "events ls")
 	coverRoute("GET /v1/events/rows", "events ls")
+	coverRoute("GET /v1/stream", "events tail")
 }
 
 func eventRow(seq int64, kind, item, actor, summary string) wire.Event {
@@ -114,5 +124,193 @@ func TestEventsLsNoDaemon(t *testing.T) {
 	var e *exitError
 	if err := c.events(context.Background(), []string{"ls"}); !errors.As(err, &e) || e.code != 3 {
 		t.Fatalf("%v", err)
+	}
+}
+
+// tailLog tells the cursor of each subscription of a stream.
+type tailLog struct {
+	*event.Log
+	subs chan int64
+}
+
+func (l tailLog) Subscribe(ctx context.Context, topics []string, after int64) (<-chan event.Frame, error) {
+	frames, err := l.Log.Subscribe(ctx, topics, after)
+	if err == nil {
+		l.subs <- after
+	}
+	return frames, err
+}
+
+// tailHome is a daemon with a stream and the route of the rows on one event log.
+type tailHome struct {
+	t     *testing.T
+	db    *store.DB
+	log   tailLog
+	conns chan *websocket.Conn
+}
+
+func newTailHome(t *testing.T, c *cli) *tailHome {
+	t.Helper()
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "core.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	log, err := event.New(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &tailHome{t: t, db: db, log: tailLog{log, make(chan int64, 8)}, conns: make(chan *websocket.Conn, 8)}
+	stream := webstream.NewStream(h.log, webstream.NewSignals(), "test")
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/stream", func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		h.conns <- conn
+		_ = stream.Serve(context.Background(), conn, webstream.NewClient(), func([]byte) {})
+	})
+	mux.HandleFunc("GET /v1/events/rows", func(w http.ResponseWriter, r *http.Request) {
+		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+		p, err := log.Page(r.Context(), event.Query{After: after, Limit: 2})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		page := wire.EventPage{Next: p.Next, Head: p.Head, More: p.More}
+		for _, row := range p.Rows {
+			e := eventRow(row.Seq, row.Kind, row.Item, "claude", "")
+			page.Events = append(page.Events, e)
+		}
+		writeJSON(w, page)
+	})
+	fakeDaemon(t, c, mux)
+	return h
+}
+
+// emit adds one row for each item, in one change.
+func (h *tailHome) emit(items ...string) {
+	h.t.Helper()
+	err := h.db.Tx(context.Background(), func(tx *store.Tx) error {
+		for _, item := range items {
+			if err := event.Emit(tx, tailKind{}, event.Subject{Item: item}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+type tailKind struct{}
+
+func (tailKind) Kind() string { return "ticket.made" }
+
+func TestEventsTail(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	h := newTailHome(t, c)
+	out, outw := io.Pipe()
+	errOut, errw := io.Pipe()
+	c.out, c.errOut = outw, errw
+	h.emit("X-0") // before the start: not printed
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- c.events(ctx, []string{"tail"}) }()
+
+	read := func(r io.Reader) <-chan string {
+		lines := make(chan string, 64)
+		go func() {
+			for s := bufio.NewScanner(r); s.Scan(); {
+				lines <- s.Text()
+			}
+		}()
+		return lines
+	}
+	rows, notes := read(out), read(errOut)
+	want := func(lines <-chan string, text string) {
+		t.Helper()
+		select {
+		case got := <-lines:
+			if !strings.Contains(got, text) {
+				t.Fatalf("%q, want %q", got, text)
+			}
+		case err := <-done:
+			t.Fatal("the tail ended:", err)
+		case <-time.After(30 * time.Second):
+			t.Fatal("no line with", text)
+		}
+	}
+	subscribed := func(after int64) *websocket.Conn {
+		t.Helper()
+		select {
+		case got := <-h.log.subs:
+			if got != after {
+				t.Fatalf("subscribed after %d, want %d", got, after)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("no subscription")
+		}
+		return <-h.conns
+	}
+	conn := subscribed(1)
+	h.emit("X-1", "X-2", "X-3") // more than one page
+	for _, item := range []string{"X-1", "X-2", "X-3"} {
+		want(rows, "ticket.made  "+item+"  claude")
+	}
+	// After a loss it connects again and continues at its cursor.
+	_ = conn.CloseNow()
+	h.emit("X-4")
+	conn = subscribed(4)
+	want(rows, "X-4")
+	// Too many rows are a gap. The tail continues at the head.
+	_ = conn.CloseNow()
+	err := h.db.Tx(ctx, func(tx *store.Tx) error {
+		tx.Touch("event")
+		_, err := tx.ExecContext(tx.Context(), `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i <= ?)
+			INSERT INTO events (id, at, seen_at, kind, actor_type, actor, via, summary)
+			SELECT 'm:' || i, 0, 0, 'turn.ended', 'system', 'oversire', 'daemon', '' FROM n`, event.MaxBehind)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	subscribed(5)
+	want(notes, "rows were lost")
+	h.emit("X-5")
+	want(rows, "X-5")
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEventsTailRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		old  bool // the daemon has no stream
+		code int
+		want string
+	}{
+		{name: "old daemon", old: true, code: 1, want: "Update oversire."},
+		{name: "bad topic", args: []string{"--kinds", "nonsense"}, code: 1, want: "bad form"},
+		{name: "tree without item", args: []string{"--tree"}, code: 2, want: "--tree needs --item"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _, _ := testCLI(t, "")
+			if tc.old {
+				fakeDaemon(t, c, http.NotFoundHandler())
+			} else {
+				newTailHome(t, c)
+			}
+			err := c.events(context.Background(), append([]string{"tail"}, tc.args...))
+			if e, ok := errors.AsType[*exitError](err); !ok || e.code != tc.code || !strings.Contains(err.Error(), tc.want) {
+				t.Fatal(err)
+			}
+		})
 	}
 }
