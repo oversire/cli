@@ -191,7 +191,8 @@ export type Source = (typeof SOURCES)[number]['value']
 
 const PREFIXES: [Source, string[]][] = [
   ['tracker', ['item.created', 'item.updated', 'item.state_changed', 'item.attachment_added']],
-  ['tracker', ['item.link_added', 'comment.', 'epic.', 'intake.', 'artifact.', 'vendor.call']],
+  ['tracker', ['item.link_added', 'item.archived', 'item.deleted', 'item.restored']],
+  ['tracker', ['comment.', 'epic.', 'intake.', 'artifact.', 'vendor.call']],
   ['github', ['git.', 'ci.', 'pr.', 'release.']],
   ['agents', ['session.claimed', 'session.started', 'session.ended', 'session.account_set', 'turn.']],
   ['agents', ['wait.', 'worker.', 'subagent.', 'context.', 'conduct.', 'groom.', 'sweep.', 'review.ready']],

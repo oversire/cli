@@ -18,6 +18,7 @@ const OVERSIRE: Domain = {
     'artifact.*',
     'automation.*',
     'autopilot.*',
+    'backup.*',
     'daemon.*',
     'device.*',
     'group.*',

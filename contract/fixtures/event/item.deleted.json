@@ -1,0 +1,18 @@
+{
+  "seq": 902,
+  "id": "oversire:0f0c0902",
+  "at": "2026-12-25T10:02:00Z",
+  "seenAt": "2026-12-25T10:02:00Z",
+  "kind": "item.deleted",
+  "item": "ABC-13",
+  "project": "abc",
+  "machine": "mbp",
+  "provider": "oversire",
+  "actorType": "agent",
+  "actor": "claude b3641c90",
+  "via": "cli",
+  "summary": "Wrong ticket",
+  "payload": {
+    "title": "Wrong ticket"
+  }
+}

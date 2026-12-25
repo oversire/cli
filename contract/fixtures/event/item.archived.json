@@ -1,0 +1,19 @@
+{
+  "seq": 901,
+  "id": "oversire:0f0c0901",
+  "at": "2026-12-25T10:01:00Z",
+  "seenAt": "2026-12-25T10:01:00Z",
+  "kind": "item.archived",
+  "item": "ABC-12",
+  "project": "abc",
+  "machine": "mbp",
+  "provider": "oversire",
+  "actorType": "human",
+  "actor": "flarco",
+  "via": "daemon",
+  "summary": "Old login page",
+  "payload": {
+    "title": "Old login page",
+    "archived": true
+  }
+}

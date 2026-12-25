@@ -1,0 +1,15 @@
+{
+  "seq": 909,
+  "id": "oversire:0f0c0909",
+  "at": "2026-12-25T10:09:00Z",
+  "seenAt": "2026-12-25T10:09:00Z",
+  "kind": "backup.failed",
+  "machine": "mbp",
+  "actorType": "system",
+  "actor": "backup",
+  "via": "daemon",
+  "summary": "The backup folder is not there.",
+  "payload": {
+    "fault": "The backup folder is not there."
+  }
+}

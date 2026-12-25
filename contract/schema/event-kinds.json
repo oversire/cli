@@ -2404,7 +2404,8 @@
       "actorTypes": [
         "human",
         "provider",
-        "agent"
+        "agent",
+        "system"
       ],
       "private": false,
       "summary": "the title",
@@ -2427,7 +2428,8 @@
       "actorTypes": [
         "human",
         "provider",
-        "agent"
+        "agent",
+        "system"
       ],
       "private": false,
       "summary": "the changed fields",
@@ -2454,7 +2456,8 @@
       "actorTypes": [
         "human",
         "agent",
-        "provider"
+        "provider",
+        "system"
       ],
       "private": false,
       "summary": "the first line of the comment",
@@ -2476,7 +2479,8 @@
       "domain": "tracker",
       "actorTypes": [
         "human",
-        "agent"
+        "agent",
+        "system"
       ],
       "private": false,
       "summary": "the link title",
@@ -2501,7 +2505,8 @@
       "domain": "tracker",
       "actorTypes": [
         "human",
-        "agent"
+        "agent",
+        "system"
       ],
       "private": false,
       "summary": "the file name",
@@ -2524,6 +2529,241 @@
         "additionalProperties": false,
         "required": [
           "name"
+        ]
+      }
+    },
+    {
+      "kind": "item.archived",
+      "domain": "tracker",
+      "actorTypes": [
+        "human",
+        "agent",
+        "system"
+      ],
+      "private": false,
+      "summary": "the title",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "archived": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "title",
+          "archived"
+        ]
+      }
+    },
+    {
+      "kind": "item.deleted",
+      "domain": "tracker",
+      "actorTypes": [
+        "human",
+        "agent",
+        "system"
+      ],
+      "private": false,
+      "summary": "the title",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "title"
+        ]
+      }
+    },
+    {
+      "kind": "item.restored",
+      "domain": "tracker",
+      "actorTypes": [
+        "human",
+        "agent",
+        "system"
+      ],
+      "private": false,
+      "summary": "the title",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "title"
+        ]
+      }
+    },
+    {
+      "kind": "comment.updated",
+      "domain": "tracker",
+      "actorTypes": [
+        "human",
+        "agent",
+        "system"
+      ],
+      "private": false,
+      "summary": "a fixed line",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "comment": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "comment"
+        ]
+      }
+    },
+    {
+      "kind": "comment.deleted",
+      "domain": "tracker",
+      "actorTypes": [
+        "human",
+        "agent",
+        "system"
+      ],
+      "private": false,
+      "summary": "a fixed line",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "comment": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "comment"
+        ]
+      }
+    },
+    {
+      "kind": "project.created",
+      "domain": "tracker",
+      "actorTypes": [
+        "human",
+        "agent",
+        "system"
+      ],
+      "private": false,
+      "summary": "the project name",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project",
+          "name"
+        ]
+      }
+    },
+    {
+      "kind": "project.archived",
+      "domain": "tracker",
+      "actorTypes": [
+        "human",
+        "agent",
+        "system"
+      ],
+      "private": false,
+      "summary": "the project name",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "archived": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project",
+          "name",
+          "archived"
+        ]
+      }
+    },
+    {
+      "kind": "backup.done",
+      "domain": "system",
+      "actorTypes": [
+        "system",
+        "human",
+        "agent"
+      ],
+      "private": false,
+      "summary": "the name of the copy",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "items": {
+            "type": "integer"
+          },
+          "files": {
+            "type": "integer"
+          },
+          "bytes": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ]
+      }
+    },
+    {
+      "kind": "backup.failed",
+      "domain": "system",
+      "actorTypes": [
+        "system",
+        "human",
+        "agent"
+      ],
+      "private": false,
+      "summary": "why the copy failed",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "fault": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "fault"
         ]
       }
     },
@@ -2665,7 +2905,8 @@
       "actorTypes": [
         "human",
         "provider",
-        "agent"
+        "agent",
+        "system"
       ],
       "private": false,
       "summary": "the title",
@@ -2687,7 +2928,8 @@
       "domain": "tracker",
       "actorTypes": [
         "human",
-        "agent"
+        "agent",
+        "system"
       ],
       "private": false,
       "summary": "the new item",
@@ -2712,7 +2954,8 @@
       "domain": "tracker",
       "actorTypes": [
         "human",
-        "agent"
+        "agent",
+        "system"
       ],
       "private": false,
       "summary": "the title",
@@ -2737,7 +2980,8 @@
       "domain": "tracker",
       "actorTypes": [
         "human",
-        "agent"
+        "agent",
+        "system"
       ],
       "private": false,
       "summary": "the title",
@@ -2762,7 +3006,8 @@
       "domain": "tracker",
       "actorTypes": [
         "human",
-        "agent"
+        "agent",
+        "system"
       ],
       "private": false,
       "summary": "the title",
@@ -2787,7 +3032,8 @@
       "domain": "tracker",
       "actorTypes": [
         "human",
-        "agent"
+        "agent",
+        "system"
       ],
       "private": false,
       "summary": "the title",
@@ -2809,7 +3055,8 @@
       "domain": "tracker",
       "actorTypes": [
         "human",
-        "agent"
+        "agent",
+        "system"
       ],
       "private": false,
       "summary": "the title",
@@ -2838,7 +3085,8 @@
       "actorTypes": [
         "human",
         "provider",
-        "agent"
+        "agent",
+        "system"
       ],
       "private": false,
       "summary": "the epic title",
@@ -2868,7 +3116,8 @@
       "actorTypes": [
         "human",
         "provider",
-        "agent"
+        "agent",
+        "system"
       ],
       "private": false,
       "summary": "Added to the epic title",
@@ -2897,7 +3146,8 @@
       "actorTypes": [
         "human",
         "provider",
-        "agent"
+        "agent",
+        "system"
       ],
       "private": false,
       "summary": "Removed from the epic title",
@@ -2926,7 +3176,8 @@
       "actorTypes": [
         "human",
         "agent",
-        "provider"
+        "provider",
+        "system"
       ],
       "private": false,
       "summary": "the epic title and the changed fields",

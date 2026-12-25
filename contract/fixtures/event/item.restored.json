@@ -1,0 +1,18 @@
+{
+  "seq": 903,
+  "id": "oversire:0f0c0903",
+  "at": "2026-12-25T10:03:00Z",
+  "seenAt": "2026-12-25T10:03:00Z",
+  "kind": "item.restored",
+  "item": "ABC-13",
+  "project": "abc",
+  "machine": "mbp",
+  "provider": "oversire",
+  "actorType": "human",
+  "actor": "flarco",
+  "via": "daemon",
+  "summary": "Wrong ticket",
+  "payload": {
+    "title": "Wrong ticket"
+  }
+}

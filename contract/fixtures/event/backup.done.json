@@ -1,0 +1,18 @@
+{
+  "seq": 908,
+  "id": "oversire:0f0c0908",
+  "at": "2026-12-25T10:08:00Z",
+  "seenAt": "2026-12-25T10:08:00Z",
+  "kind": "backup.done",
+  "machine": "mbp",
+  "actorType": "system",
+  "actor": "backup",
+  "via": "daemon",
+  "summary": "2026-12-25T02-00",
+  "payload": {
+    "name": "2026-12-25T02-00",
+    "items": 412,
+    "files": 87,
+    "bytes": 18874368
+  }
+}

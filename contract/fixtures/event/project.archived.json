@@ -1,0 +1,19 @@
+{
+  "seq": 907,
+  "id": "oversire:0f0c0907",
+  "at": "2026-12-25T10:07:00Z",
+  "seenAt": "2026-12-25T10:07:00Z",
+  "kind": "project.archived",
+  "project": "abc",
+  "machine": "mbp",
+  "provider": "oversire",
+  "actorType": "human",
+  "actor": "flarco",
+  "via": "daemon",
+  "summary": "Alpha",
+  "payload": {
+    "project": "7c1d",
+    "name": "Alpha",
+    "archived": true
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "seq": 904,
+  "id": "oversire:0f0c0904",
+  "at": "2026-12-25T10:04:00Z",
+  "seenAt": "2026-12-25T10:04:00Z",
+  "kind": "comment.updated",
+  "item": "ABC-12",
+  "project": "abc",
+  "machine": "mbp",
+  "provider": "oversire",
+  "actorType": "human",
+  "actor": "flarco",
+  "via": "daemon",
+  "summary": "Comment edited",
+  "payload": {
+    "comment": "5b7e"
+  }
+}
