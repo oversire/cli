@@ -1,25 +1,43 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/oversire/cli/config"
-	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/settings"
+	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
 // copyPort is the port of the daemon of a copy.
 const copyPort = 7795
+
+// quiet is the sandbox of the daemon of a copy. It is the second wall: the copy also has its automatic work off.
+const quiet = `(version 1)
+(allow default)
+; It writes only into the copy.
+(deny file-write*)
+(allow file-write* (subpath %q) (literal "/dev/null"))
+; No network and no unix socket, also not to the installed daemon. It only answers this machine on its port.
+(deny network*)
+(allow network-bind (local ip "localhost:%d"))
+(allow network-inbound (local ip "localhost:%[2]d"))
+; No agent, Orca, gh or ssh.
+(deny process-exec*)
+(allow process-exec* (literal %q) (literal %q) (subpath %q))
+`
 
 var (
 	// verify.db has the push check of each repository. Without it, the daemon of the copy writes hooks into them.
@@ -32,13 +50,42 @@ var (
 
 // Copy makes a daemon home that has the data of the installed one, and that does no work on its own.
 type Copy struct {
-	To  string
-	Out io.Writer
+	To       string
+	Oversire string                       // the binary of the daemon of the copy; "": the one on PATH
+	Lookup   func(string) (string, error) // exec.LookPath
+	Out      io.Writer
+}
+
+// program gives the real path of a program. The sandbox permits only real paths.
+func (c *Copy) program(name string) (string, error) {
+	path, err := c.Lookup(name)
+	if err == nil {
+		path, err = filepath.Abs(path)
+	}
+	if err == nil {
+		path, err = filepath.EvalSymlinks(path)
+	}
+	if err != nil {
+		return "", fmt.Errorf("the copy needs %s: %w", name, err)
+	}
+	return path, nil
 }
 
 // Run reads the installed home, which can have a daemon that runs. It writes only into To, which must not be there or
 // be empty.
 func (c *Copy) Run(ctx context.Context) error {
+	sandbox, err := c.program("sandbox-exec") // no copy without its sandbox
+	if err != nil {
+		return err
+	}
+	git, err := c.program("git")
+	if err != nil {
+		return err
+	}
+	oversire, err := c.program(cmp.Or(c.Oversire, "oversire"))
+	if err != nil {
+		return err
+	}
 	user, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -57,6 +104,12 @@ func (c *Copy) Run(ctx context.Context) error {
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return err
 	}
+	if err := os.MkdirAll(filepath.Join(to, "tmp"), 0o700); err != nil {
+		return err
+	}
+	if to, err = filepath.EvalSymlinks(to); err != nil {
+		return err
+	}
 	data := filepath.Join(to, "data")
 	if err := os.MkdirAll(data, 0o700); err != nil {
 		return err
@@ -70,10 +123,9 @@ func (c *Copy) Run(ctx context.Context) error {
 	if err := config.WriteJSON(paths.Config(), cfg); err != nil {
 		return err
 	}
-	// An app that holds the automations lease stops all automatic work of the daemon, also after the end of the lease.
-	lease := wire.Lease{Name: mirror.LeaseAutomations, Holder: "plane-move", HolderName: "a copy of plane-move", Epoch: 1,
-		Until: time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)}
-	if err := config.WriteJSON(filepath.Join(data, "leases.json"), map[string]wire.Lease{lease.Name: lease}); err != nil {
+	// With this mark the daemon of the copy has the state, so it takes the automations lease and answers each read.
+	mark := map[string]any{"at": time.Now().UTC(), "by": "plane-move"}
+	if err := config.WriteJSON(filepath.Join(data, "owner.json"), mark); err != nil {
 		return err
 	}
 
@@ -106,13 +158,23 @@ func (c *Copy) Run(ctx context.Context) error {
 			}
 		}
 	}
-	if err := c.settings(ctx, from.paths.Settings(), paths.Settings(), cfg.Machine()); err != nil {
+	if err := c.settings(ctx, from.paths.Settings(), paths.Settings(), data, cfg.Machine()); err != nil {
+		return err
+	}
+	if err := c.records(filepath.Join(data, "store.db"), cfg.Machine()); err != nil {
+		return err
+	}
+	profile := filepath.Join(to, "quiet.sb")
+	rules := fmt.Sprintf(quiet, to, copyPort, oversire, git,
+		filepath.Join(filepath.Dir(filepath.Dir(git)), "libexec", "git-core"))
+	if err := os.WriteFile(profile, []byte(rules), 0o600); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintf(c.Out, `The copy is in %[1]s.
   Load it:          plane-move load --project … --dir … --data %[1]s
-  Start its daemon: OVERSIRE_DAEMON_HOME=%[1]s oversire daemon run   (http://127.0.0.1:%[2]d)
-`, to, copyPort)
+  Start its daemon: TMPDIR=%[2]q OVERSIRE_DAEMON_HOME=%[1]q %[3]s -f %[4]q %[5]q daemon run   (http://127.0.0.1:%[6]d)
+Do not start it without the sandbox: the daemon reads the paths of your repositories.
+`, to, filepath.Join(to, "tmp"), sandbox, profile, oversire, copyPort)
 	return err
 }
 
@@ -141,32 +203,105 @@ func (c *Copy) file(from, to string) error {
 	return os.WriteFile(to, data, 0o600)
 }
 
-// settings copies the settings, without what starts work outside of the automations: polls of a code host, a backup, the
-// triggers of the queue and AI jobs.
-func (c *Copy) settings(ctx context.Context, from, to, machine string) error {
-	if err := c.file(from, to); errors.Is(err, fs.ErrNotExist) {
-		return nil
-	} else if err != nil {
+// settings copies the settings, and puts each automatic work and each AI job to off.
+func (c *Copy) settings(ctx context.Context, from, to, data, machine string) error {
+	if err := c.file(from, to); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	book, err := settings.Open(settings.Options{Path: to, Machine: machine, Rows: noRows{}})
 	if err != nil {
 		return err
 	}
+	// Epic auto-close is on for each project that does not say no.
+	identifiers := slices.Collect(maps.Keys(book.Now().Projects.Settings))
+	rows, err := query(ctx, filepath.Join(data, "core.db"),
+		"SELECT DISTINCT upper(project) AS identifier FROM events WHERE project IS NOT NULL AND project != ''")
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for _, r := range rows {
+		identifiers = append(identifiers, r["identifier"])
+	}
+	projects := map[string]any{}
+	for _, identifier := range identifiers {
+		projects[identifier] = map[string]any{"closeDoneEpics": false}
+	}
+
+	off := func(names ...string) map[string]any {
+		out := map[string]any{}
+		for _, name := range names {
+			out[name] = false
+		}
+		return out
+	}
+	agents := off("enhanceVague")
+	maps.Copy(agents, map[string]any{"aiMode": "off", "startLabel": "", "botUser": "",
+		"ci": off("cancel", "approve"), "pr": off("comment", "review", "merge", "close", "deleteBranch"),
+		"writeBack": off("enabled", "links", "labels", "block", "moveToReview", "sessionComment"),
+		"cleanup":   off("auto", "runHooks")})
 	who := server.Who{Type: wire.ActorHuman, Name: "plane-move", Via: "cli", Machine: machine}
 	for section, values := range map[settings.Section]map[string]any{
-		settings.Repos:  {"repos": []any{}, "orgs": []any{}},
-		settings.Backup: {"folder": ""},
-		settings.Agents: {"aiMode": "off", "startLabel": "", "botUser": ""},
+		settings.Repos:    {"repos": []any{}, "orgs": []any{}},
+		settings.Backup:   {"folder": ""},
+		settings.Agents:   agents,
+		settings.AIJobs:   off("ciExplain", "flaky", "digest", "agentChecks", "intakeAgent", "sessionSummary"),
+		settings.Engine:   off("enabled"),
+		settings.Projects: {"reopenOpenParents": false, "settings": projects},
 	} {
 		_, err := book.Edit(ctx, who, section, func(value map[string]any) error {
-			for name, v := range values {
-				value[name] = v
-			}
+			overlay(value, values)
 			return nil
 		})
 		if err != nil {
 			return fmt.Errorf("settings %s: %w", section, err)
+		}
+	}
+	return nil
+}
+
+// overlay writes the values of from into into, and keeps each other value of an object.
+func overlay(into, from map[string]any) {
+	for name, v := range from {
+		child, ok := v.(map[string]any)
+		if have, isObject := into[name].(map[string]any); ok && isObject {
+			overlay(have, child)
+		} else {
+			into[name] = v
+		}
+	}
+}
+
+// records puts each lane, each autopilot and each job of the copy to off.
+func (c *Copy) records(path, machine string) (err error) {
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	log, err := homestore.Open(path, time.Now)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, log.Close()) }()
+	for name, off := range map[string]map[string]any{ // nil: the record goes, as a running item would go on
+		"queue-lanes":           {"entries": []any{}},
+		"queue-autopilot":       {"mode": "off"},
+		"queue-autopilot-items": nil,
+		"jobs":                  {"enabled": false},
+	} {
+		records := homestore.NewCollection[map[string]any](log, name, func() string { return machine })
+		all, err := records.All()
+		if err != nil {
+			return err
+		}
+		for id, record := range all {
+			if off == nil {
+				err = records.Delete(id)
+			} else {
+				maps.Copy(record, off)
+				err = records.Put(id, record)
+			}
+			if err != nil {
+				return fmt.Errorf("%s %s: %w", name, id, err)
+			}
 		}
 	}
 	return nil

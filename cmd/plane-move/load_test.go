@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -881,7 +883,7 @@ func TestCopyIsQuiet(t *testing.T) {
 	} {
 		writeFile(t, path, text)
 	}
-	addEvents(t, data, wire.EventDraft{ID: "t:0", Kind: "comment.created", Item: "A-1"})
+	addEvents(t, data, wire.EventDraft{ID: "t:0", Kind: "comment.created", Item: "A-1", Project: "a"})
 	withLog := func(path string, fn func(*homestore.OpLog)) {
 		log, err := homestore.Open(path, time.Now)
 		if err != nil {
@@ -896,11 +898,63 @@ func TestCopyIsQuiet(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+	put := func(log *homestore.OpLog, collection, id, record string) {
+		c := homestore.NewCollection[json.RawMessage](log, collection, func() string { return "mbp" })
+		if err := c.Put(id, json.RawMessage(record)); err != nil {
+			t.Fatal(collection, err)
+		}
+	}
+	withLog(filepath.Join(data, "store.db"), func(log *homestore.OpLog) {
+		at := `"2026-01-02T10:00:00Z"`
+		put(log, "queue-lanes", "a", `{"project":"a","identifier":"A","pins":["A-1"],"entries":[{"key":"A-1","title":"x",`+
+			`"condition":"","added":`+at+`,"source":"you"}]}`)
+		put(log, "queue-autopilot", "a", `{"project":"a","identifier":"A","mode":"on","updatedAt":`+at+`}`)
+		put(log, "queue-autopilot-items", "A-1", `{"key":"A-1","project":"a","step":"plan","state":"running","startedAt":`+at+
+			`,"updatedAt":`+at+`}`)
+		put(log, "jobs", "j", `{"id":"j","kind":"digest","trigger":{"type":"manual"},"scope":[],"enabled":true,"autonomy":"suggest"}`)
+	})
 	settingsBefore := readText(t, filepath.Join(real, "settings.json"))
 
+	bin := t.TempDir()
+	for _, name := range []string{"sandbox-exec", "git", "oversire"} {
+		writeFile(t, filepath.Join(bin, name), "")
+	}
+	missing := ""
+	lookup := func(name string) (string, error) {
+		if name == missing {
+			return "", exec.ErrNotFound
+		}
+		return filepath.Join(bin, name), nil
+	}
+
 	to := filepath.Join(t.TempDir(), "copy")
-	if err := (&Copy{To: to, Out: io.Discard}).Run(context.Background()); err != nil {
+	missing = "sandbox-exec"
+	if err := (&Copy{To: to, Lookup: lookup, Out: io.Discard}).Run(context.Background()); err == nil {
+		t.Error("a copy with no sandbox")
+	}
+	if _, err := os.Stat(to); !os.IsNotExist(err) {
+		t.Errorf("the refused copy wrote: %v", err)
+	}
+	missing = ""
+	var out strings.Builder
+	if err := (&Copy{To: to, Lookup: lookup, Out: &out}).Run(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+	to, err = filepath.EvalSymlinks(to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each start command has the sandbox.
+	if started := strings.Count(out.String(), "daemon run"); started != 1 ||
+		!strings.Contains(out.String(), "sandbox-exec -f "+strconv.Quote(filepath.Join(to, "quiet.sb"))) {
+		t.Errorf("output = %s", out.String())
+	}
+	profile := readText(t, filepath.Join(to, "quiet.sb"))
+	for _, want := range []string{"(deny file-write*)", "(deny network*)", "(deny process-exec*)", strconv.Quote(to),
+		`(local ip "localhost:7795")`, "oversire", "git-core"} {
+		if !strings.Contains(profile, want) {
+			t.Errorf("the profile has no %s:\n%s", want, profile)
+		}
 	}
 
 	var cfg config.Config
@@ -911,7 +965,7 @@ func TestCopyIsQuiet(t *testing.T) {
 		cfg.ServeOrDefault().ListenPort() == config.DefaultPort || cfg.ServeOrDefault().UseTailscale() || cfg.DataDir != "" {
 		t.Errorf("config = %+v", cfg)
 	}
-	for _, name := range []string{"group.json", "token", "data/vendor-accounts.json", "data/owner.json", "data/sessions.json",
+	for _, name := range []string{"group.json", "token", "data/vendor-accounts.json", "data/leases.json", "data/sessions.json",
 		"data/runbooks", "data/snaps/s1/1.png"} {
 		if _, err := os.Stat(filepath.Join(to, filepath.FromSlash(name))); !os.IsNotExist(err) {
 			t.Errorf("%s is in the copy: %v", name, err)
@@ -922,12 +976,12 @@ func TestCopyIsQuiet(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	// A home with no mirror takes the automatic work at once, but not this one.
+	// The daemon of the copy has the state, so it answers each read.
 	keeper := lease.NewKeeper(lease.KeeperOptions{Book: lease.NewBook(filepath.Join(to, "data", "leases.json"), time.Now),
 		Path: filepath.Join(to, "data", "owner.json"), Self: "mbp", IsHome: func() bool { return true },
-		Fresh: func() bool { return true }})
-	if keeper.Owns() {
-		t.Error("the daemon of the copy does the automatic work")
+		Fresh: func() bool { return false }})
+	if !keeper.Owns() {
+		t.Error("the daemon of the copy does not have the state")
 	}
 	book, err := settings.Open(settings.Options{Path: filepath.Join(to, "settings.json"), Machine: "mbp", Rows: noRows{}})
 	if err != nil {
@@ -935,12 +989,28 @@ func TestCopyIsQuiet(t *testing.T) {
 	}
 	set := book.Now()
 	if len(set.Repos.Repos) != 0 || len(set.Repos.Orgs) != 0 || set.Backup.Folder != "" || set.Agents.AIMode != "off" ||
-		set.Agents.StartLabel != "" || set.Agents.BotUser != "" {
-		t.Errorf("settings = %+v, %+v, %+v", set.Repos, set.Backup, set.Agents)
+		set.Agents.StartLabel != "" || set.Agents.BotUser != "" || set.Agents.WriteBack.Enabled || set.Agents.Cleanup.Auto ||
+		set.Agents.CI.Cancel || set.AIJobs.Flaky || set.AIJobs.CIExplain || set.Projects.ReopenOpenParents {
+		t.Errorf("settings = %+v", set)
+	}
+	if on := set.Project("A").CloseDoneEpics; on == nil || *on {
+		t.Error("an epic of the copy closes on its own")
 	}
 	withLog(filepath.Join(to, "data", "store.db"), func(log *homestore.OpLog) {
 		if marks, err := log.Records("read-marks"); err != nil || marks["A-1"] == nil {
 			t.Errorf("read marks = %v, %v", marks, err)
+		}
+		for name, want := range map[string]string{"queue-lanes": `"entries":[]`, "queue-autopilot": `"mode":"off"`,
+			"queue-autopilot-items": "", "jobs": `"enabled":false`} {
+			all, err := log.Records(name)
+			if err != nil || (want == "") != (len(all) == 0) {
+				t.Errorf("%s = %s, %v", name, all, err)
+			}
+			for _, record := range all {
+				if !strings.Contains(string(record), want) {
+					t.Errorf("%s = %s", name, record)
+				}
+			}
 		}
 	})
 	if got := readText(t, filepath.Join(real, "settings.json")); got != settingsBefore {
@@ -950,7 +1020,7 @@ func TestCopyIsQuiet(t *testing.T) {
 	f := newFolder(t)
 	f.project("FRITZ", pidF, v1Item(fid(1), 1, "FRITZ-backlog"))
 	f.mustLoad(to, "FRITZ")
-	if err := (&Copy{To: to, Out: io.Discard}).Run(context.Background()); err == nil {
+	if err := (&Copy{To: to, Lookup: lookup, Out: io.Discard}).Run(context.Background()); err == nil {
 		t.Error("a second copy wrote into a folder with data")
 	}
 }

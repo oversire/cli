@@ -26,7 +26,7 @@ const (
 	usage     = `usage:
   plane-move pull --project P --dir D [--per-minute 20] [--changed] [--events FILE] [--workspace ocral]
   plane-move pull --probe --project P --dir D
-  plane-move copy --to HOME
+  plane-move copy --to HOME [--oversire PATH]
   plane-move load --project P[,P…] --dir D --data HOME [--user NAME] [--real]
   plane-move compare --project P[,P…] --dir D --data HOME [--json]
   plane-move refs --data HOME
@@ -51,13 +51,14 @@ func run(ctx context.Context, args []string, token string, in io.Reader, out io.
 	case "copy":
 		flags := flag.NewFlagSet("plane-move copy", flag.ContinueOnError)
 		to := flags.String("to", "", "the folder of the new daemon home")
+		oversire := flags.String("oversire", "", "the binary of the daemon of the copy (default: oversire on PATH)")
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
 		if flags.NArg() > 0 || *to == "" {
 			return errors.New(usage)
 		}
-		return (&Copy{To: *to, Out: out}).Run(ctx)
+		return (&Copy{To: *to, Oversire: *oversire, Lookup: exec.LookPath, Out: out}).Run(ctx)
 	case "load":
 		return load(ctx, args[1:], in, out)
 	case "compare":
