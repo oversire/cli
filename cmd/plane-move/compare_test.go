@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -172,5 +173,44 @@ func TestCompareFindsEach(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// compare reads through a daemon that loads only some items of a large project.
+func TestCompareShow(t *testing.T) {
+	home := testHome(t)
+	f := comparePulls(t)
+	f.mustLoad(home, "FRITZ")
+	// An open connection is the sign of a daemon that runs.
+	db, err := sql.Open("sqlite", filepath.Join(home, "data", "core.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec("SELECT count(*) FROM items"); err != nil {
+		t.Fatal(err)
+	}
+
+	c := &Compare{Projects: []string{"FRITZ"}, Dir: f.dir, Home: home,
+		Show: func(_ context.Context, args ...string) ([]byte, error) {
+			if args[0] == "epic" {
+				return []byte(`{"status":"ok","data":{"title":"` + map[string]string{"m1": "Release", "m2": "Old"}[args[2]] + `"}}`), nil
+			}
+			return nil, errors.New("exit status 1: oversire: OverSire has no loaded item " + args[2] + ".")
+		}}
+	out, err := c.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range out.Lines {
+		switch {
+		case l.Kind == "oversire item show" && !slices.Equal(l.Differences, []string{"the daemon loads no item of the project"}):
+			t.Errorf("item show = %q", l.Differences)
+		case l.Kind == "oversire epic show" && (l.Store != 2 || len(l.Differences) > 0):
+			t.Errorf("epic show = %d, %q", l.Store, l.Differences)
+		}
+	}
+	if !slices.ContainsFunc(out.Notes, func(n string) bool { return strings.Contains(n, "does not load") }) {
+		t.Errorf("notes = %q", out.Notes)
 	}
 }

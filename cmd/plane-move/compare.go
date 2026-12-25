@@ -309,11 +309,20 @@ func (c *Compare) show(ctx context.Context, p *planePull, out *Comparison) error
 	}
 	ids := slices.Sorted(maps.Keys(p.items))
 	rand.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] })
-	for _, id := range ids[:min(samples, len(ids))] {
+	outside := 0
+	for _, id := range ids {
+		if line.Plane == samples {
+			break
+		}
 		item := p.items[id]
 		key := p.itemKey(item)
 		var view wire.ItemView
 		if err := read(&view, "item", "show", key, "--full", "--json"); err != nil {
+			// The daemon loads only the newest items of a project (projects.itemsPerProject).
+			if strings.Contains(err.Error(), "has no loaded item") {
+				outside++
+				continue
+			}
 			return err
 		}
 		line.Plane++
@@ -346,16 +355,25 @@ func (c *Compare) show(ctx context.Context, p *planePull, out *Comparison) error
 			line.Differences = append(line.Differences, key+": oversire shows no relation")
 		}
 	}
+	if outside > 0 {
+		out.Notes = append(out.Notes, fmt.Sprintf("%s: the daemon does not load %d of the items that compare asked for", p.key, outside))
+		if line.Plane == 0 {
+			line.Differences = append(line.Differences, "the daemon loads no item of the project")
+		}
+	}
 	epics := ComparedKind{Project: p.key, Kind: "oversire epic show"}
 	members := p.epicMembers()
 	for _, m := range p.modules {
 		if text(m["name"]) == "" {
 			continue
 		}
-		var view wire.EpicView
-		if err := read(&view, "epic", "show", text(m["id"]), "--project", p.key, "--json"); err != nil {
+		var answer struct {
+			Data wire.EpicView `json:"data"`
+		}
+		if err := read(&answer, "epic", "show", text(m["id"]), "--project", p.key, "--json"); err != nil {
 			return err
 		}
+		view := answer.Data
 		epics.Plane++
 		if view.Title != "" {
 			epics.Store++
