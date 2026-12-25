@@ -132,6 +132,11 @@ func TestDeleteRestoreArchive(t *testing.T) {
 	if got := r.refused("item.delete", `{"key":"ABC-9"}`); !strings.Contains(got, "no item ABC-9") {
 		t.Errorf("an unknown item: %s", got)
 	}
+	r.do("", "item.create", `{"project":"ABC","title":"Child","parent":"ABC-1"}`)
+	if got := r.refused("item.delete", `{"key":"ABC-1"}`); !strings.HasPrefix(got, "ABC-1 has sub-items.") {
+		t.Errorf("an item with sub-items: %s", got)
+	}
+	r.do("", "item.update", `{"key":"ABC-2","parent":""}`)
 
 	// The page of a deleted item reads it in full, with its files.
 	file := r.do("", "item.attach", `{"key":"ABC-1","name":"a.txt","data":"Ynl0ZXM="}`)["id"].(string)

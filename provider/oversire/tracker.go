@@ -80,7 +80,8 @@ func failure(err error) error {
 	default:
 		kind = provider.ErrVendor
 	}
-	return &provider.Error{Kind: kind, Message: err.Error()}
+	// A person reads the text. The reason of the state follows the sentinel.
+	return &provider.Error{Kind: kind, Message: strings.TrimPrefix(err.Error(), tracker.ErrState.Error()+": ")}
 }
 
 // apply writes one operation as the agent of ctx.

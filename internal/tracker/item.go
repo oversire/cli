@@ -924,7 +924,7 @@ func (op DeleteItem) apply(r *run) (Result, error) {
 	case err != nil:
 		return Result{}, fmt.Errorf("tracker: sub-items: %w", err)
 	case parent:
-		return Result{}, fmt.Errorf("%w: %s has sub-items", ErrState, it.Key)
+		return Result{}, fmt.Errorf("%w: %s has sub-items. Delete or move them first", ErrState, it.Key)
 	}
 	me, err := r.me()
 	if err != nil {
