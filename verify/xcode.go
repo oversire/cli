@@ -20,6 +20,14 @@ var (
 	plistBuild   = regexp.MustCompile(`<key>ProductBuildVersion</key>\s*<string>([^<]+)</string>`)
 )
 
+// BundleVersion gives CFBundleShortVersionString of an XML property list, or "".
+func BundleVersion(plist []byte) string {
+	if m := plistVersion.FindSubmatch(plist); m != nil {
+		return string(m[1])
+	}
+	return ""
+}
+
 // FindXcodeApps lists /Applications/Xcode*.app with the version of each.
 func FindXcodeApps() []XcodeApp {
 	paths, _ := filepath.Glob("/Applications/Xcode*.app")
@@ -29,11 +37,11 @@ func FindXcodeApps() []XcodeApp {
 		if err != nil {
 			continue
 		}
-		v, bld := plistVersion.FindSubmatch(b), plistBuild.FindSubmatch(b)
-		if v == nil || bld == nil {
+		v, bld := BundleVersion(b), plistBuild.FindSubmatch(b)
+		if v == "" || bld == nil {
 			continue
 		}
-		apps = append(apps, XcodeApp{Path: p, Version: string(v[1]), Build: string(bld[1])})
+		apps = append(apps, XcodeApp{Path: p, Version: v, Build: string(bld[1])})
 	}
 	return apps
 }
