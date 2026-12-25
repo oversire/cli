@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +19,7 @@ import (
 
 	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/logbook"
 	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
 )
@@ -525,12 +525,6 @@ func (c *Client) record(ctx context.Context, t wire.AITask, r reply) {
 	}
 }
 
-// The token shapes of the Redactor of the app.
-var (
-	namedSecret = regexp.MustCompile(`(?i)\b(x-api-key|authorization|api[-_]?key|access[-_]?token|token|secret|password)(["']?\s*[:=]\s*["']?)(bearer\s+|basic\s+|token\s+)?[^\s"',}]+`)
-	tokenShape  = regexp.MustCompile(`\b(sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|plane_api_[A-Za-z0-9]{12,}|xox[abpcs]-[A-Za-z0-9-]{10,})`)
-)
-
 // redact masks the key, the known secrets and each token shape. A value shorter than 8 characters is not a
 // secret: its mask breaks plain words.
 func (c *Client) redact(ctx context.Context, text string) string {
@@ -543,6 +537,5 @@ func (c *Client) redact(ctx context.Context, text string) string {
 			text = strings.ReplaceAll(text, s, mask)
 		}
 	}
-	text = namedSecret.ReplaceAllString(text, "${1}${2}"+mask)
-	return tokenShape.ReplaceAllLiteralString(text, mask)
+	return logbook.Mask(text)
 }

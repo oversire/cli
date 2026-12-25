@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,6 +31,8 @@ type daemonClient struct {
 	maxBody int64  // the largest answer; 0 is 1 MiB
 	agent   string // the agent session that runs the command; each call sends it as X-OverSire-Agent
 	machine string // the member that has the artifact of an artifact call; see on
+	// contentType is the type of a body that is not JSON.
+	contentType string
 	// Client mode only: the credential, the paired daemon, the host of the pair and the other bases of the daemon.
 	token  string
 	target string
@@ -124,7 +127,7 @@ func (d daemonClient) do(ctx context.Context, method, path string, body []byte) 
 		if rerr != nil {
 			return nil, rerr
 		}
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", cmp.Or(d.contentType, "application/json"))
 		d.authorize(req)
 		var resp *http.Response
 		if resp, err = hc.Do(req); err == nil {

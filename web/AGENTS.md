@@ -73,6 +73,7 @@ Frames are hints. The daemon drops a frame when a client is slow. Read the data 
 | `store` | home store changed | queue, plan, shared state, settings |
 | `verify`, `verifyPlacement`, `verifyFinding` | Verify run or finding changed | Verify runs, load, findings |
 | `testMap` | test map revision | test map |
+| `projectLooks` | look of a project changed | `GET /v1/project-looks` (`api/looks.ts`) |
 | `conductRun`, `runbookRun` | run changed | conductor run, runbook run |
 | `review` | review changed | review list and page |
 | `artifact` | artifact changed | artifacts |

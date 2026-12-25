@@ -896,7 +896,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	acts.Add(alerts.NewSettings(alerts.SettingsOptions{Cloud: cloudHints.account, Link: alertPairing,
 		Reporter: alertReporter, Now: time.Now, Name: cfg.Machine()}).Actions()...)
 	srv.Handle(ci.NewRoutes(ciIndex, ciLogs, members, ciRead, ciLimit, ciFwd, store.Self, findings.ActiveCount).Routes()...)
-	cause, jobOptions := c.serveAI(aiServe{data: data, goos: goos, machine: cfg.Machine, device: device, settings: prefs.book, oplog: oplog,
+	aiClient, cause, jobOptions := c.serveAI(aiServe{data: data, goos: goos, machine: cfg.Machine, device: device, settings: prefs.book, oplog: oplog,
 		rows: rows, probe: probe, accounts: accLedger, tokens: vendorAccounts, poller: poller, jobs: ciRead, logs: ciLogs,
 		keeper: keeper, acts: acts, srv: srv})
 	acts.Add(work.NewDrafts(board, jobOptions.AI).Actions()...)
@@ -999,7 +999,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	ciNotify.Log = c.log
 	srv.Handle(ciNotify.Routes()...)
 	srv.Handle(installer.Routes(hooks.NewSettings(c.paths))...)
-	srv.Handle(updates.Routes()...)
+	srv.Handle(updates.Routes(ciFwd.Wrap)...)
 	runtimeAPI := runtime.NewAPI(reg, filepath.Join(data, "files"), time.Now)
 	runtimeAPI.Log = c.log
 	srv.Handle(runtimeAPI.Routes()...)
@@ -1120,7 +1120,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	broker.Selector = selector
 	mapRoutes := testmap.NewRoutes(testMaps, selector, testmap.NewCheckouts(reg.Repos, mapGit), mapGit, ciFwd, capt,
 		func(m any) { srv.Notify(false, m) }, store.Self, time.Now)
-	mapRoutes.Explain = broker.Explain
+	mapRoutes.Explain, mapRoutes.AI = broker.Explain, aiClient.Run
 	srv.Handle(mapRoutes.Routes()...)
 	srv.Handle(verify.NewUnitPassRoutes(vledger, ciFwd).Routes()...)
 	srv.Handle(review.NewRoutes(reviews, review.RouteDeps{Machines: store, Acts: acts, Settings: prefs.book.Now, Arbor: func() *wire.ArborInfo {
@@ -1210,6 +1210,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	if keep := c.keepHooks(installer); keep != nil {
 		tasks = append(tasks, keep)
 	}
+	tasks = append(tasks, c.serveWebPrefs(ctx, webPrefs{data: data, cfg: cfg, srv: srv, store: store, syncer: syncer,
+		home: prefs, catalog: cat, accounts: vendorAccounts, desk: desk, poller: poller, cloud: cloudHints, sync: stateSync,
+		owns: keeper.Owns, alerts: alertReporter, updates: updates, hooks: installer, ai: aiClient, forward: ciFwd})...)
 	return tasks, nil
 }
 

@@ -18,9 +18,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// maxNorthStar is MemoryDraft.maxText of the app.
-const maxNorthStar = 500
-
 var settingsLabels = map[provider.SettingsField]string{
 	"name": "name", "description": "description", "logo": "logo", "lead": "lead", "defaultAssignee": "default assignee",
 	"visibility": "visibility", "features": "features", "labels": "labels",
@@ -45,7 +42,7 @@ func (w *ProjectWrites) Actions() []action.Spec {
 	}
 	return []action.Spec{
 		spec("project.setNorthStar", "Set north star", "project north-star",
-			fmt.Sprintf("Sets the north star of a project: 1 to %d characters.", maxNorthStar), w.setNorthStar,
+			fmt.Sprintf("Sets the north star of a project: 1 to %d characters.", maxMemoryText), w.setNorthStar,
 			required("text", action.String, "The north star text.")),
 		spec("project.updateSettings", "Update project settings", "project settings", "Changes the settings of a project in its tracker: "+
 			"name, description, logo, lead, default assignee, visibility, features or new labels.", w.updateSettings,
@@ -54,6 +51,16 @@ func (w *ProjectWrites) Actions() []action.Spec {
 			required("name", action.String, "The label name."),
 			action.Arg{Name: "color", Type: action.String, Help: "The color. Default #3B82F6."}),
 		spec("project.refresh", "Refresh project", "project refresh", "Loads a project again from the tracker.", w.refresh),
+		{ID: "project.trackerSettings", Title: "Project settings in the tracker", Kind: action.Read, Command: "project settings",
+			Help: "Gives the settings of a project in its tracker, and the fields that OverSire can change.",
+			Args: []action.Arg{project}, Run: w.trackerSettings},
+		{ID: "project.memory", Title: "Project memory", Kind: action.Read, Command: "project memory",
+			Help: "Gives the facts of a project that the AI jobs read.", Args: []action.Arg{project}, Run: w.memory},
+		spec("project.setMemory", "Set a fact", "project memory",
+			fmt.Sprintf("Adds a fact of a project, or changes the fact of id: 1 to %d characters.", maxMemoryText), w.setMemory,
+			required("text", action.String, "The fact."), action.Arg{Name: "id", Type: action.String, Help: "The id of the fact to change."}),
+		spec("project.removeMemory", "Delete a fact", "project memory", "Deletes a fact of a project.", w.removeMemory,
+			required("id", action.String, "The id of the fact.")),
 	}
 }
 
@@ -84,8 +91,8 @@ func (w *ProjectWrites) setNorthStar(ctx context.Context, c action.Call) (action
 	text := strings.TrimSpace(in.Text)
 	length := utf8.RuneCountInString(text)
 	switch {
-	case length > maxNorthStar:
-		return action.Answer{}, fmt.Errorf("A north star has at most %d characters. This one has %d.", maxNorthStar, length)
+	case length > maxMemoryText:
+		return action.Answer{}, fmt.Errorf("A north star has at most %d characters. This one has %d.", maxMemoryText, length)
 	case text == "":
 		return action.Answer{}, action.NotAllowed("Give a text.")
 	}

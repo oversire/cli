@@ -83,6 +83,7 @@ func init() {
 	coverRoute("POST /v1/test-maps/restore", "testmap restore")
 	coverRoute("POST /v1/test-maps/proposal", "testmap propose")
 	coverRoute("POST /v1/test-maps/decide", "testmap decide")
+	coverRoute("POST /v1/test-maps/ask", "testmap ask")
 }
 
 // mapDaemon serves the test map routes at revision 3 and records each write.
@@ -193,6 +194,21 @@ func TestTestmapDecide(t *testing.T) {
 	}
 	if err := c.testmap(ctx, []string{"decide", "maybe", "--repo", "o/m"}); exitCode(err) != 2 {
 		t.Errorf("maybe: %v", err)
+	}
+}
+
+func TestTestmapAsk(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	d := &mapDaemon{state: wire.TestMapActive, pending: &wire.TestMapProposal{Mode: "check", Suites: []wire.TestMapSuite{}}}
+	fakeDaemon(t, c, d)
+	if err := c.testmap(context.Background(), []string{"ask", "o/m", "--mode", "check"}); err != nil {
+		t.Fatal(err)
+	}
+	if d.path != "/v1/test-maps/ask" || d.query != "mode=check&repo=o%2Fm" || !strings.Contains(out.String(), "A proposal (check) waits.") {
+		t.Errorf("%s %s %q", d.path, d.query, out.String())
+	}
+	if err := c.testmap(context.Background(), []string{"ask", "o/m", "--mode", "guess"}); exitCode(err) != 2 {
+		t.Error(err)
 	}
 }
 

@@ -54,7 +54,7 @@ func TestLoopDevBuild(t *testing.T) {
 func TestUpdateRoute(t *testing.T) {
 	f := &fakeChecker{r: Result{Latest: "0.2.2", Installed: "0.2.2"}}
 	l := NewLoop(f, "0.2.1", func() time.Time { return at })
-	r := l.Routes()[0]
+	r := l.Routes(onHome)[0]
 	if r.Pattern != "POST /v1/update" || r.Access != server.Member {
 		t.Fatalf("%+v", r)
 	}
@@ -138,6 +138,10 @@ type fakeGroup struct {
 
 func (f *fakeGroup) Home() bool                  { return f.home }
 func (f *fakeGroup) HintUpdates(context.Context) { f.hints <- struct{}{} }
+
+func (f *fakeGroup) HintUpdate(_ context.Context, machine string) (bool, bool) {
+	return machine != "gone", machine == "mba"
+}
 
 func TestLoopEvery(t *testing.T) {
 	l := NewLoop(&fakeChecker{}, "0.3.52", nil)
@@ -244,13 +248,27 @@ func TestArrived(t *testing.T) {
 	}
 }
 
+// onHome runs a route as the home does.
+func onHome(h http.HandlerFunc) http.HandlerFunc { return h }
+
 func TestUpdateRouteHint(t *testing.T) {
-	f := &fakeChecker{r: Result{Latest: "0.2.2", Installed: "0.2.2"}}
-	l := NewLoop(f, "0.2.1", nil)
-	w := httptest.NewRecorder()
-	l.Routes()[0].Handle(w, httptest.NewRequest(http.MethodPost, "/v1/update?hint=1", nil))
-	if w.Code != http.StatusAccepted || f.n != 0 || !drained(l) {
-		t.Fatal(w.Code, f.n)
+	for _, c := range []struct {
+		query  string
+		status int
+		own    bool // the daemon asks itself to check
+	}{
+		{"hint=1", http.StatusAccepted, true},
+		{"machine=mba", http.StatusAccepted, false},
+		{"machine=mini", http.StatusBadGateway, false},
+		{"machine=gone", http.StatusNotFound, false},
+	} {
+		f := &fakeChecker{r: Result{Latest: "0.2.2", Installed: "0.2.2"}}
+		l := NewLoop(f, "0.2.1", nil).WithGroup(&fakeGroup{home: true})
+		w := httptest.NewRecorder()
+		l.Routes(onHome)[0].Handle(w, httptest.NewRequest(http.MethodPost, "/v1/update?"+c.query, nil))
+		if w.Code != c.status || f.n != 0 || drained(l) != c.own {
+			t.Error(c.query, w.Code, f.n, w.Body)
+		}
 	}
 }
 

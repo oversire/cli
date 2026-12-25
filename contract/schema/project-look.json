@@ -1,0 +1,205 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oversire.dev/contract/project-look.json",
+  "title": "OverSire project look",
+  "description": "How a project shows (GET /v1/project-looks), and the settings of a project at its tracker.",
+  "x-oversire-schema": 1,
+  "$defs": {
+    "ProjectLook": {
+      "description": "How one project shows.",
+      "type": "object",
+      "properties": {
+        "mark": {
+          "type": "string",
+          "enum": [
+            "image",
+            "emoji",
+            "letter"
+          ]
+        },
+        "emoji": {
+          "type": "string"
+        },
+        "color": {
+          "description": "#RRGGBB of the letter. Missing: the page picks one.",
+          "type": "string"
+        },
+        "hidden": {
+          "type": "boolean"
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "rev": {
+          "description": "Changes with the image of GET /v1/projects/{key}/icon.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "mark"
+      ],
+      "additionalProperties": false
+    },
+    "ProjectLooks": {
+      "description": "The answer of GET /v1/project-looks, by the upper-case project identifier.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/ProjectLook"
+      }
+    },
+    "TrackerLogo": {
+      "description": "The logo of a project at its tracker.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "emoji",
+            "icon",
+            "image"
+          ]
+        },
+        "value": {
+          "type": "string"
+        },
+        "color": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "TrackerStatus": {
+      "description": "A status or a label.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "color": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "color"
+      ],
+      "additionalProperties": false
+    },
+    "TrackerMember": {
+      "type": "object",
+      "properties": {
+        "person": {
+          "$ref": "refs.json#/$defs/PersonRef"
+        },
+        "role": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "person"
+      ],
+      "additionalProperties": false
+    },
+    "ProjectTrackerSettings": {
+      "description": "The data of the action project.trackerSettings.",
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "minLength": 1
+        },
+        "editable": {
+          "description": "The fields that the adapter can change.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "logo": {
+          "$ref": "#/$defs/TrackerLogo"
+        },
+        "lead": {
+          "$ref": "refs.json#/$defs/PersonRef"
+        },
+        "defaultAssignee": {
+          "$ref": "refs.json#/$defs/PersonRef"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": [
+            "public",
+            "private"
+          ]
+        },
+        "statuses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TrackerStatus"
+          }
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TrackerStatus"
+          }
+        },
+        "priorities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TrackerMember"
+          }
+        },
+        "features": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        },
+        "readOnlyFeatures": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "project",
+        "editable",
+        "name",
+        "statuses",
+        "labels",
+        "priorities",
+        "members",
+        "features",
+        "readOnlyFeatures"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

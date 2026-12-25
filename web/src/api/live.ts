@@ -13,6 +13,7 @@ export type FrameType =
   | 'lease'
   | 'mirror'
   | 'poke'
+  | 'projectLooks'
   | 'review'
   | 'runbookRun'
   | 'store'

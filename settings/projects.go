@@ -16,6 +16,10 @@ import (
 
 // ProjectSettings is one entry of projects.settings: the keys that the daemon reads.
 type ProjectSettings struct {
+	Icon           string          `json:"icon"`  // auto (the default), upload, tracker, letter, repo:o/r or org:o
+	Color          string          `json:"color"` // #RRGGBB
+	Hidden         bool            `json:"hidden"`
+	Muted          bool            `json:"muted"`
 	Categories     poll.Categories `json:"categories"`
 	GitHub         []string        `json:"github"` // each an org or owner/repo
 	OrcaRoot       string          `json:"orcaRoot"`

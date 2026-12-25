@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// projectSettings runs `oversire project settings`. The patch is a ProjectSettingsPatch: a missing key keeps the value, a null clears it.
+// projectSettings runs `oversire project settings`. With no change flag it reads. The patch is a ProjectSettingsPatch: a missing key keeps the value, a null clears it.
 func (c *cli) projectSettings(ctx context.Context, args []string) error {
 	f := c.newAppFlags("project settings")
 	name := f.fs.String("name", "", "the new project name")
@@ -20,14 +20,8 @@ func (c *cli) projectSettings(ctx context.Context, args []string) error {
 	if err != nil {
 		return f.usage(projectUsage, err)
 	}
-	if len(pos) > 1 {
-		return f.usage(projectUsage, nil)
-	}
-	if len(pos) == 1 {
-		if *f.project != "" && !strings.EqualFold(*f.project, pos[0]) {
-			return f.usage(projectUsage, errors.New("the project argument and --project differ"))
-		}
-		*f.project = pos[0]
+	if err := f.takeProject(pos); err != nil {
+		return f.usage(projectUsage, err)
 	}
 	p, err := f.projectArg()
 	if err != nil {
@@ -73,6 +67,9 @@ func (c *cli) projectSettings(ctx context.Context, args []string) error {
 		default:
 			patch[v.key] = v.val
 		}
+	}
+	if len(patch) == 0 && !given["patch-file"] {
+		return c.runApp(ctx, f, "project.trackerSettings", map[string]any{"project": p}, c.printData)
 	}
 	if len(patch) == 0 {
 		return f.usage(projectUsage, errors.New("give a flag that changes a setting"))
