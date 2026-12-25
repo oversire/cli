@@ -1,0 +1,21 @@
+/* A phone has no room for the title and the buttons in one line. */
+@media (max-width: 760px) {
+  .pulls .row {
+    flex-wrap: wrap;
+    padding-block: 8px;
+  }
+  .pulls .row .two {
+    flex-basis: calc(100% - 28px);
+  }
+  .pulls .row .two .lk,
+  .pulls .row .two .cut {
+    white-space: normal;
+  }
+  .pulls .row .act {
+    margin-left: 28px;
+  }
+}
+
+.pulls .btn[aria-disabled="true"] {
+  opacity: 0.45;
+}
