@@ -28,7 +28,7 @@ export function TextView({ row, text, state, stream }: Props) {
   return (
     <>
       <div class="note">
-        <span class="grow">
+        <span class="grow sq-text">
           <b>{`No live stream from ${runtimeName(row.runtime)} on ${row.machine}${why}.`}</b>
           <br />
           The screen is read each second. There is no color and no cursor. Keys go as text plus Return.
@@ -48,7 +48,7 @@ export function TextView({ row, text, state, stream }: Props) {
       </section>
       {state.writable ? (
         <form
-          class="f wrap"
+          class="f sq-wrap"
           onSubmit={(e) => {
             e.preventDefault()
             stream.send({ type: 'send', text: `${line}\r` })

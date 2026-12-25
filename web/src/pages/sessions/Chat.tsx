@@ -43,14 +43,14 @@ function MessageBox({ stream }: { stream: SessionStream }) {
   }
   return (
     <form
-      class="f top wrap"
+      class="f top sq-wrap"
       onSubmit={(e) => {
         e.preventDefault()
         post()
       }}
     >
       <TextArea
-        class="grow sq-message"
+        class="sq-message"
         aria-label="Write to the agent"
         placeholder="Write to the agent"
         rows={2}

@@ -75,7 +75,7 @@ export function KeepGoing({ q, now }: { q: QuestionRow; now: number }) {
     await questionList().reload()
   }
   return (
-    <p class="f wrap m">
+    <p class="f sq-wrap m">
       <span class="grow">{text}</span>
       {q.keepGoing?.state === 'planned' && (
         <Button small onClick={() => void hold()}>
@@ -138,7 +138,7 @@ export function QuestionForm({ q }: { q: QuestionRow }) {
         <fieldset data-item="0">
           <legend>{item.text}</legend>
           <ItemWhy item={item} />
-          <div class="f wrap">
+          <div class="f sq-wrap">
             {item.options.map((option, n) => (
               <Button
                 key={option}

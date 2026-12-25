@@ -196,7 +196,7 @@ export function LiveTerminal(props: Props) {
   }
   return (
     <>
-      <div ref={bar} class="f wrap" role="toolbar" aria-label="Terminal" tabIndex={-1}>
+      <div ref={bar} class="f sq-wrap" role="toolbar" aria-label="Terminal" tabIndex={-1}>
         {holderText(state.holder) && <span class="tag">{holderText(state.holder)}</span>}
         {state.cols > 0 && <span class="tag">{`${state.cols} × ${state.rows}`}</span>}
         <span class="grow" />

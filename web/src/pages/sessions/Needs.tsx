@@ -63,7 +63,7 @@ function Body({ q, row, now }: { q: QuestionRow; row: SessionRow | undefined; no
   const out = results.value[q.id]
   if (delayed.held.value.has(q.id)) {
     return (
-      <p class="f wrap">
+      <p class="f sq-wrap">
         <Status state="wait">The answer goes out in 5 s.</Status>
         <Button small onClick={() => undo(q)}>
           Undo

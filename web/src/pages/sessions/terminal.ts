@@ -97,6 +97,8 @@ export async function openPane(box: HTMLElement, o: PaneOptions) {
     screenReaderMode: o.screenReader,
     cursorBlink: !matchMedia('(prefers-reduced-motion: reduce)').matches,
     theme: colors(box),
+    // Some colors of a program are too light for the background.
+    minimumContrastRatio: 4.5,
     // OSC 8 links only, and only http and https. The page asks before it opens one.
     linkHandler: { activate: (_, url) => o.onLink(url), allowNonHttpProtocols: false },
   })

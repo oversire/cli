@@ -145,11 +145,9 @@ function QuestionBox({ q, now }: { q: QuestionRow; now: number }) {
   const held = delayed.held.value.has(q.id)
   return (
     <Box>
-      <div class="f wrap">
+      <div class="f sq-wrap">
         <Status state="you">Needs you</Status>
-        <b class="grow sq-question">
-          {q.items.map((i) => i.text).join(' / ') || 'The agent asks a question.'}
-        </b>
+        <b class="grow sq-text">{q.items.map((i) => i.text).join(' / ') || 'The agent asks a question.'}</b>
         {held ? (
           <Button small onClick={() => undo(q)}>
             Undo
@@ -183,9 +181,9 @@ function LimitBox({ row, now }: { row: SessionRow; now: number }) {
   const left = reset ? Math.max(0, Math.ceil((reset.getTime() - now) / 60_000)) : 0
   return (
     <Box>
-      <div class="f wrap">
+      <div class="f sq-wrap">
         <Status state="wait">Usage limit</Status>
-        <span class="grow">
+        <span class="grow sq-text">
           {reset
             ? `Resets at ${reset.toLocaleTimeString()}, in ${left} min.`
             : 'The reset time is not known.'}
@@ -399,7 +397,7 @@ export function ItemSessions({ params }: RouteProps) {
           return (
             <>
               {list.length > 1 && (
-                <fieldset class="f wrap sq-picks">
+                <fieldset class="f sq-wrap sq-picks">
                   <legend class="sr">Session</legend>
                   {list.map((s) => (
                     <Button
@@ -414,8 +412,8 @@ export function ItemSessions({ params }: RouteProps) {
                   ))}
                 </fieldset>
               )}
-              <div class="f wrap">
-                <p class="grow">
+              <div class="f sq-wrap">
+                <p class="grow sq-text">
                   <Link to={sessionPath(row)}>{row.title || row.id}</Link>
                   <span class="s m"> {since(row, asked, now)}</span>
                 </p>

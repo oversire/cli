@@ -13,7 +13,7 @@ const MARKS: Record<StreamState['phase'], StatusKind> = {
 
 export function StreamNote({ state }: { state: StreamState }) {
   return (
-    <div class="f wrap s">
+    <div class="f sq-wrap s">
       <Status state={MARKS[state.phase]}>{phaseWord(state)}</Status>
       <span class="m">{state.ended || state.error}</span>
     </div>
