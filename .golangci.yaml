@@ -1,0 +1,87 @@
+# yaml-language-server: $schema=https://golangci-lint.run/jsonschema/golangci.jsonschema.json
+# The lint of the new tree: golangci-lint run ./internal/...
+version: "2"
+
+run:
+  timeout: 10m
+  tests: true
+
+linters:
+  default: standard
+  enable:
+    - containedctx
+    - depguard
+    - funlen
+    - gochecknoglobals
+    - gochecknoinits
+    - gocyclo
+    - misspell
+    - revive
+    - sloglint
+    - unconvert
+
+  settings:
+    # Only packages from outside. internal/imports_test.go holds the order of our packages.
+    depguard:
+      rules:
+        http:
+          files:
+            - "!**/internal/core/obs/**"
+            - "!**/internal/adapter/**"
+            - "!**/internal/server/**"
+            - "!**/internal/cli/**"
+            - "!$test"
+          deny:
+            - pkg: net/http
+              desc: only core/obs, adapter, server and cli use HTTP
+        exec:
+          files:
+            - "!**/internal/core/proc/**"
+            - "!$test"
+          deny:
+            - pkg: os/exec
+              desc: core/proc starts each child process
+    funlen:
+      lines: 80
+      statements: 60
+    gocyclo:
+      min-complexity: 15
+    sloglint:
+      context: scope
+    revive:
+      rules:
+        - name: exported
+          disabled: true
+        - name: package-comments
+          disabled: true
+        - name: var-naming
+        - name: error-return
+        - name: context-as-argument
+        - name: unexported-return
+
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    rules:
+      - path: _test\.go
+        linters:
+          - funlen
+          - gocyclo
+          - gochecknoglobals
+    # The old tree has no lint.
+    paths-except:
+      - ^internal/
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+  uniq-by-line: true

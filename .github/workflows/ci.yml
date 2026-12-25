@@ -38,6 +38,19 @@ jobs:
       - shell: bash
         run: go test -timeout 6m $PACKAGES
 
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.14.0
+          args: ./internal/...
+
   web:
     runs-on: ubuntu-latest
     timeout-minutes: 10
