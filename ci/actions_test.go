@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/membercall"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -226,22 +225,6 @@ func TestRerunExpectsNextAttempt(t *testing.T) {
 	w.getJSON("/v1/ci/runs/9?repo=o/r", 200, &ans)
 	if ans.Run.Attempt != 2 || ans.Run.Conclusion != "failure" {
 		t.Fatalf("the run changed: %+v", ans.Run)
-	}
-}
-
-func TestNoSourceIs503(t *testing.T) {
-	w := writesAPI(t)
-	w.calls.reply = func(wire.MemberCall) (wire.AppCallResult, error) { return wire.AppCallResult{}, membercall.ErrNoSource }
-	if e := w.postErr("/v1/ci/runs/9/rerun", wire.CIActionRequest{Repo: "o/r"}, 503); e != "The OverSire app on mba is not open." {
-		t.Fatal(e)
-	}
-}
-
-func TestBusyIs429(t *testing.T) {
-	w := writesAPI(t)
-	w.calls.reply = func(wire.MemberCall) (wire.AppCallResult, error) { return wire.AppCallResult{}, membercall.ErrBusy }
-	if e := w.postErr("/v1/ci/runs/9/rerun", wire.CIActionRequest{Repo: "o/r"}, 429); e != "mba is busy. Try again." {
-		t.Fatal(e)
 	}
 }
 

@@ -31,7 +31,7 @@ question, so it also answers a question of another machine. --machine M answers 
 dismiss hides an open question in OverSire. The agent still waits.
 hold stops Keep going for this one question. The question waits for you.
 The dismiss command and the --all and --app flags need the home daemon, not the app.
-Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
+Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or the daemon is not ready.`
 
 func questionUsageErr(err error) error {
 	if err == nil {
@@ -87,7 +87,7 @@ func (c *cli) questionLs(ctx context.Context, args []string) error {
 		return questionUsageErr(nil)
 	}
 	if *all {
-		return c.runApp(ctx, f, "question.list", map[string]any{"all": true}, c.printQuestionRows)
+		return c.runAction(ctx, f, "question.list", map[string]any{"all": true}, c.printQuestionRows)
 	}
 	s, err := c.sessionClient()
 	if err != nil {
@@ -123,7 +123,7 @@ func (c *cli) printQuestionRows(data json.RawMessage) error {
 		}
 	}
 	if err := json.Unmarshal(data, &d); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	if len(d.Questions) == 0 {
 		return nil
@@ -218,7 +218,7 @@ func (c *cli) questionAnswer(ctx context.Context, args []string) error {
 		if *note != "" {
 			a["note"] = *note
 		}
-		return c.runApp(ctx, f, "question.answer", a, nil)
+		return c.runAction(ctx, f, "question.answer", a, nil)
 	}
 	s, err := c.sessionClient()
 	if err != nil {
@@ -284,7 +284,7 @@ func (c *cli) questionDismiss(ctx context.Context, args []string) error {
 	if len(pos) != 1 {
 		return questionUsageErr(nil)
 	}
-	return c.runApp(ctx, f, "question.dismiss", map[string]any{"id": pos[0]}, nil)
+	return c.runAction(ctx, f, "question.dismiss", map[string]any{"id": pos[0]}, nil)
 }
 
 // questionHold stops Keep going for one question.

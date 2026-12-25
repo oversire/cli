@@ -98,7 +98,7 @@ func (c *cli) arborSet(ctx context.Context, on bool, args []string) error {
 		return f.usage(arborUsage, err)
 	}
 	if f.agent() != "" {
-		return &exitError{1, errors.New(msgAgentAutoOpen)}
+		return &exitError{1, errors.New("An agent cannot change this setting. Ask the user to run it.")}
 	}
 	d, err := c.daemonClient()
 	if err != nil {

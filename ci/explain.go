@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/appcall"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -62,7 +61,7 @@ func (e NoEngine) Error() string { return string(e) }
 func (e AIFailed) Error() string { return string(e) }
 
 // Explainer gives the cause of a failed run. It reads the shared cache first. On a miss, the daemon runs the AI
-// job, or it asks the source app when the app has the automatic work.
+// job. When it does not own the automatic work, the ci.explain call tells what to do.
 type Explainer struct {
 	app
 	runs    RunFinder
@@ -118,7 +117,7 @@ func (e *Explainer) handle(w http.ResponseWriter, r *http.Request) {
 	if !server.Decode(w, r, explainBody, "", &req) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), appcall.Wait)
+	ctx, cancel := context.WithTimeout(r.Context(), action.Wait)
 	defer cancel()
 	res, err := e.Explain(ctx, r.PathValue("id"), req)
 	if err != nil {

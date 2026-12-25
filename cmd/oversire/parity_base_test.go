@@ -77,8 +77,7 @@ func init() {
 	internalRoutesFor("the app pulls the event log page and acks it", "GET /v1/events", "POST /v1/ack")
 	internalRoutesFor("the ingest of the hooks of the agent CLIs (`oversire hook` posts it)", "POST /v1/hooks/{harness}")
 	internalRoutesFor("the daemon resolves the env of a session start", "POST /v1/agent-secrets/resolve")
-	internalRoutesFor("the transport of each app command (`oversire item`, `epic`, `project` and the rest send the call here)", "POST /v1/app-calls")
-	internalRoutesFor("the app posts the result of a call", "POST /v1/app-calls/{id}/result")
+	internalRoutesFor("the routes of an older oversire: they answer with an error", "POST /v1/app-calls", "PUT /v1/app/settings")
 	internalRoutesFor("a protocol between the app and its own daemon: the list of the vendor accounts", "PUT /v1/vendor-accounts")
 	internalRoutesFor("a move of home: the new home copies the accounts of the old home", "GET /v1/vendor-accounts")
 	internalRoutesFor("the home daemon sends its worktree bindings to each member (`oversire item bind` sets one)", "PUT /v1/worktree-bindings")
@@ -93,7 +92,7 @@ func init() {
 		"POST /v1/group/take-home")
 	internalRoutesFor("the automation lease of the app on the home machine", "POST /v1/leases/{name}", "DELETE /v1/leases/{name}")
 	internalRoutesFor("the app sends its idle time", "POST /v1/presence")
-	internalRoutesFor("a client app calls its home app", "POST /v1/member-calls", "POST /v1/member-calls/{id}/result")
+	internalRoutesFor("a client app sends its clicks to the home daemon", "POST /v1/member-calls")
 	internalRoutesFor("the mirror of a client app", "GET /v1/mirror", "GET /v1/mirror/docs", "GET /v1/mirror/index", "PUT /v1/mirror/docs")
 	internalRoutesFor("the work orders of the app (`oversire ticket stop` uses them)", "POST /v1/orders", "GET /v1/orders/{id}")
 	internalRoutesFor("the UI state of the diff page", "PUT /v1/reviews/{key}/viewed")
@@ -107,6 +106,4 @@ func init() {
 		"GET /v1/verify/git/{path...}", "POST /v1/verify/git/{path...}", "POST /v1/verify/remote", "PUT /v1/verify/remote/{id}/files", "POST /v1/verify/remote/{id}/cancel",
 		"POST /v1/verify/ledger/claim", "PUT /v1/verify/ledger/runs/{id}", "GET /v1/verify/ledger/runs/{id}", "GET /v1/verify/ledger/runs",
 		"POST /v1/verify/unit-passes", "POST /v1/verify/unit-passes/query", "POST /v1/verify/findings/ai")
-
-	// The commands that run the allowed app actions. The id is a string literal in cmd/oversire or ci (or it is in builtIDs).
 }

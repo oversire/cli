@@ -14,8 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/appcall"
-	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -58,7 +56,6 @@ type rig struct {
 	op        *Opener
 	run       *fakeRun
 	rows      *fakeRows
-	paths     config.Paths
 	connected atomic.Bool
 	reaches   atomic.Bool // WaitConnected result
 	exists    map[string]bool
@@ -69,12 +66,12 @@ type rig struct {
 // newRig makes an opener with an app in /Applications. A test with no app clears r.exists.
 func newRig(t *testing.T, goos string) *rig {
 	t.Helper()
-	r := &rig{run: &fakeRun{}, rows: &fakeRows{}, paths: config.Paths{Dir: t.TempDir()},
+	r := &rig{run: &fakeRun{}, rows: &fakeRows{},
 		exists: map[string]bool{"/Applications/OverSire.app": true}}
 	r.reaches.Store(true)
 	r.now = time.Date(2026, 12, 9, 0, 17, 0, 0, time.UTC)
 	r.op = New(Options{
-		Paths: r.paths, GOOS: goos, Run: r.run, Rows: r.rows, Machine: "mbp", Wait: 20 * time.Millisecond,
+		GOOS: goos, Run: r.run, Rows: r.rows, Machine: "mbp", Wait: 20 * time.Millisecond,
 		Connected: r.connected.Load,
 		WaitConnected: func(context.Context) bool {
 			if r.reaches.Load() {
@@ -93,23 +90,21 @@ func newRig(t *testing.T, goos string) *rig {
 	return r
 }
 
-func (r *rig) setAuto(t *testing.T, on bool) {
-	t.Helper()
-	if err := r.paths.SaveConfig(config.Config{App: &config.AppConfig{AutoOpen: &on}}); err != nil {
-		t.Fatal(err)
-	}
+var itemCreate = wire.AppOpenRequest{Command: "item create", Agent: "claude s1"}
+
+func (r *rig) open() error {
+	_, err := r.op.Open(context.Background(), itemCreate, "")
+	return err
 }
 
-var itemCreate = wire.AppCall{Action: "item.create", Args: json.RawMessage(`{"title":"Secret title"}`), Command: "item create", Agent: "claude s1"}
-
-func TestOpenForSharesOneOpen(t *testing.T) {
+func TestOpenSharesOneOpen(t *testing.T) {
 	r := newRig(t, "darwin")
 	r.run.hold = make(chan struct{})
 	var wg sync.WaitGroup
 	errs := make(chan error, 2)
 	for range 2 {
 		wg.Add(1)
-		go func() { defer wg.Done(); errs <- r.op.OpenFor(context.Background(), itemCreate) }()
+		go func() { defer wg.Done(); errs <- r.open() }()
 	}
 	for i := 0; r.run.count() == 0 && i < 200; i++ {
 		time.Sleep(5 * time.Millisecond)
@@ -134,41 +129,10 @@ func TestOpenForSharesOneOpen(t *testing.T) {
 	}
 }
 
-func TestOpenForConnectedDoesNothing(t *testing.T) {
-	r := newRig(t, "darwin")
-	r.connected.Store(true)
-	if err := r.op.OpenFor(context.Background(), itemCreate); err != nil || r.run.count() != 0 {
-		t.Fatal(err, r.run.count())
-	}
-}
-
-func TestOpenForOffGivesNoApp(t *testing.T) {
-	r := newRig(t, "darwin")
-	r.setAuto(t, false)
-	if err := r.op.OpenFor(context.Background(), itemCreate); !errors.Is(err, appcall.ErrNoApp) {
-		t.Fatal(err)
-	}
-	if r.run.count() != 0 || len(r.rows.rows) != 0 {
-		t.Fatal("it ran")
-	}
-}
-
-func TestOpenForNotMacGivesNoApp(t *testing.T) {
-	for _, goos := range []string{"", "linux"} {
-		r := newRig(t, goos)
-		if err := r.op.OpenFor(context.Background(), itemCreate); !errors.Is(err, appcall.ErrNoApp) || r.run.count() != 0 {
-			t.Fatal(goos, err)
-		}
-		if r.op.State().CanOpen {
-			t.Fatal("canOpen on " + goos)
-		}
-	}
-}
-
-func TestOpenForTimeout(t *testing.T) {
+func TestOpenTimeout(t *testing.T) {
 	r := newRig(t, "darwin")
 	r.reaches.Store(false)
-	err := r.op.OpenFor(context.Background(), itemCreate)
+	err := r.open()
 	if !errors.Is(err, ErrTimeout) || errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}
@@ -182,10 +146,10 @@ func TestOpenForTimeout(t *testing.T) {
 	}
 }
 
-func TestOpenForOpenFails(t *testing.T) {
+func TestOpenOpenFails(t *testing.T) {
 	r := newRig(t, "darwin")
 	r.run.err = errors.New("exit 1")
-	err := r.op.OpenFor(context.Background(), itemCreate)
+	err := r.open()
 	if !errors.Is(err, ErrOpenFailed) || errors.Is(err, ErrNotFound) || err.Error() != "The OverSire app did not open. Open it, then try again." {
 		t.Fatal(err)
 	}
@@ -196,11 +160,11 @@ func TestOpenForOpenFails(t *testing.T) {
 	}
 }
 
-func TestOpenForNoAppRefusesAtOnce(t *testing.T) {
+func TestOpenNoAppRefusesAtOnce(t *testing.T) {
 	r := newRig(t, "darwin")
 	r.exists = map[string]bool{}
-	err := r.op.OpenFor(context.Background(), itemCreate)
-	if !errors.Is(err, ErrNotFound) || !errors.Is(err, appcall.ErrNotOnMac) || err.Error() != "The OverSire app is not on this Mac. Install it, then try again." {
+	err := r.open()
+	if !errors.Is(err, ErrNotFound) || err.Error() != "The OverSire app is not on this Mac. Install it, then try again." {
 		t.Fatal(err)
 	}
 	if s := r.op.State(); r.run.count() != 0 || len(r.rows.rows) != 0 || s.Last != nil || s.Opening {
@@ -208,17 +172,7 @@ func TestOpenForNoAppRefusesAtOnce(t *testing.T) {
 	}
 }
 
-func TestOpenForNoAppWinsOverAutoOpenOff(t *testing.T) {
-	r := newRig(t, "darwin")
-	r.exists = map[string]bool{}
-	r.setAuto(t, false)
-	err := r.op.OpenFor(context.Background(), itemCreate)
-	if !errors.Is(err, ErrNotFound) || errors.Is(err, appcall.ErrNoApp) || r.run.count() != 0 {
-		t.Fatal(err)
-	}
-}
-
-func TestOpenForPrefersApplications(t *testing.T) {
+func TestOpenPrefersApplications(t *testing.T) {
 	var calls [][]string
 	for _, app := range []string{"/Applications/OverSire.app", "/Users/x/Applications/OverSire.app", ""} {
 		r := newRig(t, "darwin")
@@ -226,7 +180,7 @@ func TestOpenForPrefersApplications(t *testing.T) {
 		if app != "" {
 			r.exists[app] = true
 		}
-		err := r.op.OpenFor(context.Background(), itemCreate)
+		err := r.open()
 		calls = append(calls, r.run.calls...)
 		if app == "" {
 			// No app at a known path: the daemon runs no open.
@@ -250,80 +204,51 @@ func TestOpenForPrefersApplications(t *testing.T) {
 	}
 }
 
-func TestRowNamesCommandNotArgs(t *testing.T) {
-	r := newRig(t, "darwin")
-	if err := r.op.OpenFor(context.Background(), itemCreate); err != nil {
-		t.Fatal(err)
-	}
-	d := r.rows.rows[0]
-	if d.Kind != wire.KindAppOpened || d.ActorType != wire.ActorSystem || d.Actor != "auto-open" || d.Via != "daemon" {
-		t.Fatalf("%+v", d)
-	}
-	if d.Summary != "Opened the OverSire app for oversire item create. Ready in 6 s." || strings.Contains(string(d.Payload)+d.Summary, "Secret") {
-		t.Fatal(d.Summary, string(d.Payload))
-	}
-	if d.ID != "appopen:mbp:1796775420000" {
-		t.Fatal(d.ID)
-	}
+// The row names the command and the caller: a human or an agent, on this Mac or with a paired CLI.
+func TestOpenRow(t *testing.T) {
 	cat, err := wire.LoadEventCatalog()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := cat.Problems(d); len(p) > 0 {
-		t.Fatal(p)
-	}
-}
-
-func TestSettingIsLive(t *testing.T) {
-	r := newRig(t, "darwin")
-	if _, err := r.op.SetAutoOpen(wire.AppOpenSettings{AutoOpen: false}); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.op.OpenFor(context.Background(), itemCreate); !errors.Is(err, appcall.ErrNoApp) {
-		t.Fatal(err)
-	}
-	// A hand edit of config.json applies with no restart.
-	r.setAuto(t, true)
-	if err := r.op.OpenFor(context.Background(), itemCreate); err != nil || r.run.count() != 1 {
-		t.Fatal(err, r.run.count())
-	}
-}
-
-func TestPutWritesSettingsChangedOnChange(t *testing.T) {
-	r := newRig(t, "darwin")
-	set := func(on bool, via string) wire.AppOpenState {
-		s, err := r.op.SetAutoOpen(wire.AppOpenSettings{AutoOpen: on, Via: via})
-		if err != nil {
+	for _, tc := range []struct {
+		agent, client string
+		actorType     wire.ActorType
+		via           string
+	}{
+		{"claude s1", "", wire.ActorAgent, "cli"},
+		{"", "mba", wire.ActorHuman, "cli@mba"},
+	} {
+		r := newRig(t, "darwin")
+		if _, err := r.op.Open(context.Background(), wire.AppOpenRequest{Command: "app open", Agent: tc.agent}, tc.client); err != nil {
 			t.Fatal(err)
 		}
-		return s
+		d := r.rows.rows[0]
+		if d.Kind != wire.KindAppOpened || d.ActorType != tc.actorType || d.Actor != tc.agent || d.Via != tc.via {
+			t.Fatalf("%+v", d)
+		}
+		if d.Summary != "Opened the OverSire app for oversire app open. Ready in 6 s." || d.ID != "appopen:mbp:1796775420000" {
+			t.Fatal(d.Summary, d.ID)
+		}
+		if p := cat.Problems(d); len(p) > 0 {
+			t.Fatal(p)
+		}
 	}
-	if s := set(false, "app@mbp"); s.AutoOpen {
-		t.Fatal(s)
+}
+
+func TestOpenNeedsMac(t *testing.T) {
+	for _, goos := range []string{"", "linux"} {
+		r := newRig(t, goos)
+		if err := r.open(); !errors.Is(err, ErrCannotOpen) || r.run.count() != 0 || r.op.State().CanOpen {
+			t.Fatal(goos, err)
+		}
 	}
-	if len(r.rows.rows) != 1 {
-		t.Fatal(r.rows.rows)
-	}
-	d := r.rows.rows[0]
-	if d.Kind != "settings.changed" || d.ActorType != wire.ActorHuman || d.Via != "app@mbp" {
-		t.Fatalf("%+v", d)
-	}
-	var p map[string]any
-	json.Unmarshal(d.Payload, &p)
-	if p["section"] != "startup" || p["from"] != "mbp" || !slices.Equal(p["keys"].([]any), []any{"autoOpen"}) {
-		t.Fatal(p)
-	}
-	cat, _ := wire.LoadEventCatalog()
-	if pr := cat.Problems(d); len(pr) > 0 {
-		t.Fatal(pr)
-	}
-	set(false, "cli")
-	if len(r.rows.rows) != 1 {
-		t.Fatal("off to off wrote a row")
-	}
-	set(true, "")
-	if len(r.rows.rows) != 2 || r.rows.rows[1].Via != "cli" {
-		t.Fatal(r.rows.rows)
+}
+
+func TestOpenConnectedDoesNothing(t *testing.T) {
+	r := newRig(t, "darwin")
+	r.connected.Store(true)
+	if err := r.open(); err != nil || r.run.count() != 0 {
+		t.Fatal(err, r.run.count())
 	}
 }
 
@@ -332,27 +257,10 @@ func TestStateKeepsLast(t *testing.T) {
 	if r.op.State().Last != nil {
 		t.Fatal("last before an open")
 	}
-	r.op.OpenFor(context.Background(), itemCreate)
+	r.open()
 	s := r.op.State()
 	if s.Last == nil || s.Last.Command != "item create" || s.Last.Result != wire.AppOpenOK || s.Last.WaitMs != 6000 || s.Last.Agent != "claude s1" || !s.Connected {
 		t.Fatalf("%+v", s)
-	}
-}
-
-func TestOpenCommandOpensWhenOff(t *testing.T) {
-	r := newRig(t, "darwin")
-	r.setAuto(t, false)
-	s, err := r.op.Open(context.Background(), wire.AppOpenRequest{Command: "app open", Agent: "claude s1"})
-	if err != nil || !s.Connected || r.run.count() != 1 {
-		t.Fatal(s, err)
-	}
-	d := r.rows.rows[0]
-	if d.ActorType != wire.ActorAgent || d.Actor != "claude s1" || d.Via != "cli" {
-		t.Fatalf("%+v", d)
-	}
-	r = newRig(t, "linux")
-	if _, err := r.op.Open(context.Background(), wire.AppOpenRequest{}); !errors.Is(err, ErrCannotOpen) {
-		t.Fatal(err)
 	}
 }
 
@@ -370,7 +278,7 @@ func TestRoutesLoopbackOnly(t *testing.T) {
 	}
 	net := httptest.NewServer(netMux)
 	defer net.Close()
-	for _, tc := range [][2]string{{"GET", "/v1/app"}, {"PUT", "/v1/app/settings"}, {"POST", "/v1/app/open"}} {
+	for _, tc := range [][2]string{{"GET", "/v1/app"}, {"POST", "/v1/app/open"}} {
 		req, _ := http.NewRequest(tc[0], net.URL+tc[1], strings.NewReader("{}"))
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -403,12 +311,6 @@ func TestRoutesLoopbackOnly(t *testing.T) {
 	}
 	if code, body := do("GET", "/v1/app", ""); code != 200 || !strings.Contains(body, `"canOpen":true`) {
 		t.Fatal(code, body)
-	}
-	if code, body := do("PUT", "/v1/app/settings", `{"autoOpen":false,"via":"cli"}`); code != 200 || !strings.Contains(body, `"autoOpen":false`) {
-		t.Fatal(code, body)
-	}
-	if code, _ := do("PUT", "/v1/app/settings", `{"autoOpen":false,"x":1}`); code != 400 {
-		t.Fatal(code)
 	}
 	if code, body := do("POST", "/v1/app/open", ""); code != 200 || !strings.Contains(body, `"connected":true`) {
 		t.Fatal(code, body)
@@ -458,30 +360,5 @@ func TestStateCanOpenNeedsAnApp(t *testing.T) {
 	r.connected.Store(true)
 	if !r.op.State().CanOpen {
 		t.Fatal("canOpen is false with an app connected")
-	}
-}
-
-func TestOpenForARemoteCallOpensTheApp(t *testing.T) {
-	r := newRig(t, "darwin")
-	call := itemCreate
-	call.Client = &wire.MemberCaller{Machine: "mba", Name: "oversire CLI on mba", Device: "D9"}
-	if err := r.op.OpenFor(context.Background(), call); err != nil {
-		t.Fatal(err)
-	}
-	if r.run.count() != 1 || len(r.rows.rows) != 1 {
-		t.Fatalf("%d runs, %d rows", r.run.count(), len(r.rows.rows))
-	}
-	d := r.rows.rows[0]
-	var p map[string]any
-	json.Unmarshal(d.Payload, &p)
-	if p["client"] != "mba" || p["trigger"] != "app-call" {
-		t.Fatal(string(d.Payload))
-	}
-	cat, err := wire.LoadEventCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if pr := cat.Problems(d); len(pr) > 0 {
-		t.Fatal(pr)
 	}
 }

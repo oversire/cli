@@ -78,7 +78,7 @@ func TestCloudLoginJSONHasNoCode(t *testing.T) {
 
 func TestCloudLoginURLFromStatus(t *testing.T) {
 	c, _, _, app := cloudCLI(t, "ABCD-EFGH\n")
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		data := `{}`
 		if call.Action == "cloud.status" {
 			data = `{"url":"https://hub.example.com/"}`
@@ -356,7 +356,7 @@ func TestCloudCommandsOfTheDaemon(t *testing.T) {
 		"cloud.repairHooks":  "This Mac is a client. Run it on the home Mac mbp.",
 		"cloud.setRetention": "This Mac is not connected to the cloud.",
 	} {
-		res, _, err := acts.TakeMember(context.Background(), wire.MemberCall{ID: "m", Action: id, Args: json.RawMessage(`{"hours":1}`),
+		res, err := acts.Do(context.Background(), wire.MemberCall{ID: "m", Action: id, Args: json.RawMessage(`{"hours":1}`),
 			From: wire.MemberCaller{Machine: "mba"}})
 		if err != nil || !strings.HasPrefix(res.Summary, want) {
 			t.Error(id, res.Summary, err)

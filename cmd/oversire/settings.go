@@ -48,7 +48,7 @@ func (c *cli) settingsCommand(ctx context.Context, args []string) error {
 	}
 	switch {
 	case sub == "show" && len(pos) <= 1 && *file == "":
-		return c.runApp(ctx, f, "settings.show", map[string]any{"section": section}, c.printSections)
+		return c.runAction(ctx, f, "settings.show", map[string]any{"section": section}, c.printSections)
 	case sub == "set" && len(pos) > 1 && *file == "":
 		values := map[string]any{}
 		for _, kv := range pos[1:] {
@@ -60,7 +60,7 @@ func (c *cli) settingsCommand(ctx context.Context, args []string) error {
 				values[k] = json.RawMessage(v)
 			}
 		}
-		return c.runApp(ctx, f, "settings.set", map[string]any{"section": section, "values": values}, nil)
+		return c.runAction(ctx, f, "settings.set", map[string]any{"section": section, "values": values}, nil)
 	case sub == "patch" && len(pos) == 1 && *file != "":
 		value, err := c.readBody(*file)
 		if err != nil {
@@ -69,15 +69,15 @@ func (c *cli) settingsCommand(ctx context.Context, args []string) error {
 		if !json.Valid([]byte(value)) {
 			return f.usage(usage, errors.New("the file must hold a JSON object"))
 		}
-		res, err := c.callApp(ctx, f, "settings.show", map[string]any{"section": section})
+		res, err := c.callAction(ctx, f, "settings.show", map[string]any{"section": section})
 		if err != nil {
 			return err
 		}
 		var now shownSections
 		if res.Status != wire.AppCallOK || json.Unmarshal(res.Data, &now) != nil {
-			return c.showApp(f, res, nil)
+			return c.showAction(f, res, nil)
 		}
-		return c.runApp(ctx, f, "settings.patch",
+		return c.runAction(ctx, f, "settings.patch",
 			map[string]any{"section": section, "value": json.RawMessage(value), "baseHash": now.Sections[section].Hash}, nil)
 	}
 	return f.usage(usage, nil)

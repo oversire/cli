@@ -74,10 +74,10 @@ func (c *cli) projectSessions(ctx context.Context, args []string) error {
 		read["project"] = project
 	}
 	if len(change) == 0 {
-		return c.runApp(ctx, f, "project.sessions", read, c.printProjectSessions)
+		return c.runAction(ctx, f, "project.sessions", read, c.printProjectSessions)
 	}
 	if project == "" {
-		res, err := c.callApp(ctx, f, "project.sessions", read)
+		res, err := c.callAction(ctx, f, "project.sessions", read)
 		if err != nil {
 			return err
 		}
@@ -88,7 +88,7 @@ func (c *cli) projectSessions(ctx context.Context, args []string) error {
 		project = cur.Project
 	}
 	change["project"] = project
-	return c.runApp(ctx, f, "project.setSessions", change, c.printProjectSessions)
+	return c.runAction(ctx, f, "project.setSessions", change, c.printProjectSessions)
 }
 
 // projectSessionsData is the answer of project.sessions and project.setSessions: {project, openIn, root, group, agent, model}.

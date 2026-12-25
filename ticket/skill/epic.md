@@ -2,7 +2,7 @@
 
 Goal: one epic for one goal, and one planned ticket for each part of the goal. On Plane, an epic is a module.
 
-The OverSire app on this Mac reads and changes the epics: use the `oversire epic` commands. Each command takes `--json`. Exit code 3 means that no daemon or no app answers: tell the user to open the OverSire app, and stop. When the app answers that it has no loaded item, wait one minute for its refresh and run the command again.
+Read and change the epics with the `oversire epic` commands. Each command takes `--json`. Exit code 3 means that the daemon does not answer or is not ready: show the error text, and stop. When the answer is that no item is loaded, wait one minute for the refresh and run the command again.
 
 ## 1. Find or make the epic
 

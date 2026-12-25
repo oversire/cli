@@ -6,7 +6,7 @@ Goal: this session becomes the conductor of a run. A run is an epic ("run epic 4
 
 - A single ticket needs no conductor: use `oversire ticket skill ship`.
 - Do not edit code, except a merge conflict in the run worktree. Never push.
-- Exit 3 means that no daemon or no app answers. Tell the user to open the OverSire app.
+- Exit 3 means that the daemon does not answer or is not ready. Show the error text.
 
 ## 1. Find the scope
 

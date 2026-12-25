@@ -145,7 +145,7 @@ func TestGroomCommands(t *testing.T) {
 			t.Errorf("groom %s: %q", tc.args, got)
 		}
 	}
-	res, _, err := acts.Take(ctx, wire.AppCall{ID: "a-1", Action: "groom.apply", Agent: "claude",
+	res, err := acts.Do(ctx, wire.MemberCall{ID: "a-1", Action: "groom.apply", From: wire.MemberCaller{Machine: "mbp"}, CLI: &wire.MemberCLI{Agent: "claude"},
 		Args: json.RawMessage(`{"project":"FAKE","lines":[]}`)})
 	must(err)
 	if res.Summary != "An agent cannot run groom.apply. Ask the user to run it." {

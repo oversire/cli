@@ -15,7 +15,7 @@ func (c *cli) sessionOptions(ctx context.Context, args []string) error {
 	if pos, err := f.parse(args); err != nil || len(pos) != 0 {
 		return sessionUsageErr(err)
 	}
-	return c.runApp(ctx, f, "session.options", map[string]any{}, c.printData)
+	return c.runAction(ctx, f, "session.options", map[string]any{}, c.printData)
 }
 
 // sessionNew starts a session with no item. It uploads the files to the daemon, then runs the action session.new.
@@ -58,5 +58,5 @@ func (c *cli) sessionNew(ctx context.Context, args []string) error {
 		}
 		a["files"] = res.Paths
 	}
-	return c.runApp(ctx, f, "session.new", a, nil)
+	return c.runAction(ctx, f, "session.new", a, nil)
 }

@@ -34,20 +34,6 @@ export type ActionsPage = {
   actions: ActionInfo[]
 }
 
-export type AppCall = {
-  action: string
-  agent?: string
-  args: Record<string, unknown>
-  client?: MemberCaller
-  command?: string
-  id: string
-}
-
-export type AppCallFrame = {
-  call: AppCall
-  type: "appCall"
-}
-
 export type AppCallResult = {
   data?: unknown
   id: string
@@ -189,11 +175,6 @@ export type MemberCall = {
   }
   from: MemberCaller
   id: string
-}
-
-export type MemberCallFrame = {
-  call: MemberCall
-  type: "memberCall"
 }
 
 export type MemberCallRequest = {

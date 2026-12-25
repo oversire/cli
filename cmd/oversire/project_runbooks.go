@@ -74,10 +74,10 @@ func (c *cli) projectRunbooks(ctx context.Context, args []string) error {
 		read["project"] = project
 	}
 	if len(change) == 0 {
-		return c.runApp(ctx, f, "project.runbooks", read, c.printProjectRunbooks)
+		return c.runAction(ctx, f, "project.runbooks", read, c.printProjectRunbooks)
 	}
 	if project == "" {
-		res, err := c.callApp(ctx, f, "project.runbooks", read)
+		res, err := c.callAction(ctx, f, "project.runbooks", read)
 		if err != nil {
 			return err
 		}
@@ -88,7 +88,7 @@ func (c *cli) projectRunbooks(ctx context.Context, args []string) error {
 		project = cur.Project
 	}
 	change["project"] = project
-	return c.runApp(ctx, f, "project.setRunbooks", change, c.printProjectRunbooks)
+	return c.runAction(ctx, f, "project.setRunbooks", change, c.printProjectRunbooks)
 }
 
 // printProjectRunbooks prints the Plan runbook, the Ship runbook, the rule for an item with no spec and the agent of one session.

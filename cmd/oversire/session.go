@@ -68,7 +68,7 @@ summary shows the AI summary of a session, and --new writes a new one. about ans
 Both use the AI engine of the machine of the session.
 account records the Claude account of a session that no OverSire launch recorded, or shows it. The name is the
 part after claude:, for example btd.
-Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
+Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or the daemon is not ready.`
 
 // sessionClient calls the session routes of the local daemon. A missing daemon gives exit code 3.
 type sessionClient struct{ d daemonClient }
@@ -269,14 +269,14 @@ func (c *cli) sessionAct(ctx context.Context, sub string, args []string) error {
 	}
 	switch {
 	case sub == "stop":
-		return c.runApp(ctx, f, "session.stop", in, nil)
+		return c.runAction(ctx, f, "session.stop", in, nil)
 	case sub == "about":
 		in["question"] = pos[1]
-		return c.runApp(ctx, f, "session.about", in, nil)
+		return c.runAction(ctx, f, "session.about", in, nil)
 	case *fresh:
-		return c.runApp(ctx, f, "session.summarize", in, c.printSummary)
+		return c.runAction(ctx, f, "session.summarize", in, c.printSummary)
 	}
-	return c.runApp(ctx, f, "session.summary", in, c.printSummary)
+	return c.runAction(ctx, f, "session.summary", in, c.printSummary)
 }
 
 // printSummary prints the AI summary of a session. A session with no summary has no data.
@@ -286,7 +286,7 @@ func (c *cli) printSummary(data json.RawMessage) error {
 		return nil
 	}
 	if err := json.Unmarshal(data, &s); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	for _, part := range []struct {
 		title string
@@ -389,7 +389,7 @@ func sessionState(s wire.DaemonSession) string {
 func (c *cli) sessionLsRemote(ctx context.Context, machine string, asJSON bool) error {
 	f := c.newAppFlags("session ls")
 	*f.json = asJSON
-	res, err := c.callApp(ctx, f, "session.list", map[string]any{})
+	res, err := c.callAction(ctx, f, "session.list", map[string]any{})
 	if err != nil {
 		return err
 	}
@@ -400,7 +400,7 @@ func (c *cli) sessionLsRemote(ctx context.Context, machine string, asJSON bool) 
 	}
 	if res.Status == wire.AppCallOK && !asJSON {
 		if err := json.Unmarshal(res.Data, &data); err != nil {
-			return fmt.Errorf("The app answer is not valid: %w", err)
+			return fmt.Errorf("The answer is not valid: %w", err)
 		}
 		tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
 		fmt.Fprintln(tw, "MACHINE\tITEM\tAGENT\tSTATE\tREPO\tBRANCH")
@@ -417,7 +417,7 @@ func (c *cli) sessionLsRemote(ctx context.Context, machine string, asJSON bool) 
 		}
 		return tw.Flush()
 	}
-	return c.showApp(f, res, nil)
+	return c.showAction(f, res, nil)
 }
 
 // sessionShow prints one session.
@@ -820,7 +820,7 @@ func (c *cli) sessionApp(ctx context.Context, sub string, args []string) error {
 			a["lines"] = lines
 		}
 	}
-	return c.runApp(ctx, f, action, a, show)
+	return c.runAction(ctx, f, action, a, show)
 }
 
 // sessionPlan starts one Plan session for many items of one project, in the given order (OVERSIRE-1088).
@@ -847,7 +847,7 @@ func (c *cli) sessionPlan(ctx context.Context, args []string) error {
 	if s := strings.TrimSpace(*why); s != "" {
 		a["why"] = s
 	}
-	return c.runApp(ctx, f, "session.plan", a, nil)
+	return c.runAction(ctx, f, "session.plan", a, nil)
 }
 
 // sessionResult acts on the end-of-turn result of the session of an item.
@@ -869,7 +869,7 @@ func (c *cli) sessionResult(ctx context.Context, args []string) error {
 	if err != nil {
 		return sessionUsageErr(err)
 	}
-	return c.runApp(ctx, f, actions[args[0]], map[string]any{"key": key}, nil)
+	return c.runAction(ctx, f, actions[args[0]], map[string]any{"key": key}, nil)
 }
 
 // sessionRefresh reads the status of sessions again (status.refresh).
@@ -889,7 +889,7 @@ func (c *cli) sessionRefresh(ctx context.Context, args []string) error {
 			return sessionUsageErr(err)
 		}
 	}
-	return c.runApp(ctx, f, "status.refresh", map[string]any{"keys": keys, "all": *all}, func(data json.RawMessage) error {
+	return c.runAction(ctx, f, "status.refresh", map[string]any{"keys": keys, "all": *all}, func(data json.RawMessage) error {
 		var records []aijobs.Record
 		if err := json.Unmarshal(data, &records); err != nil {
 			return err

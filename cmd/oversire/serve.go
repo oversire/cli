@@ -29,7 +29,6 @@ import (
 	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/alerts"
-	"github.com/oversire/cli/appcall"
 	"github.com/oversire/cli/appopen"
 	"github.com/oversire/cli/approve"
 	"github.com/oversire/cli/arbor"
@@ -55,7 +54,6 @@ import (
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/lease"
 	"github.com/oversire/cli/link"
-	"github.com/oversire/cli/membercall"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/orcawatch"
 	"github.com/oversire/cli/orders"
@@ -438,7 +436,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		d := wire.DaemonInfo{Machine: cfg.Machine(), Version: version, Contract: wire.DaemonContract, Roles: cfg.Roles, Runtimes: reg.IDs(), Harnesses: installer.Status(), OS: goruntime.GOOS}
 		d.Group, d.Home = store.Info()
 		d.Update = updates.Status()
-		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureLaunchTabs, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureAppOpen, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals, wire.FeatureKeepGoing, wire.FeatureUsageLimit, wire.FeatureUsage, wire.FeatureAgentDefs, wire.FeaturePrices, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureCLIClients, wire.FeatureArtifacts, wire.FeatureArbor, wire.FeatureVendorAccounts, wire.FeatureVendorData, wire.FeatureActions}
+		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureLaunchTabs, wire.FeatureAgentSecrets, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureAppOpen, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals, wire.FeatureKeepGoing, wire.FeatureUsageLimit, wire.FeatureUsage, wire.FeatureAgentDefs, wire.FeaturePrices, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureCLIClients, wire.FeatureArtifacts, wire.FeatureArbor, wire.FeatureVendorAccounts, wire.FeatureVendorData, wire.FeatureActions}
 		alertState := alertReporter.Status()
 		d.Alerts = &alertState
 		if arborKeeper != nil {
@@ -492,26 +490,20 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(onMember(store, asks.Routes(), "GET /v1/questions/{id}/given")...)
 	srv.Handle(onMember(store, kg.Routes(), "POST /v1/questions/{id}/hold", "PUT /v1/sessions/{id}/keep-going")...)
 	srv.Handle(onMember(store, res.Routes(), "POST /v1/sessions/{id}/resume")...)
-	appCalls := appcall.New(srv.Deliver, func() bool { return srv.HasClient(true) }, appcall.Wait)
-	appCalls.Log = c.log
-	appOpener := appopen.New(appopen.Options{Paths: c.paths, GOOS: goos, Run: proc.Local{}, Rows: capt, Machine: cfg.Machine(), Wait: appopen.Wait, Now: time.Now,
+	appOpener := appopen.New(appopen.Options{GOOS: goos, Run: proc.Local{}, Rows: capt, Machine: cfg.Machine(), Wait: appopen.Wait, Now: time.Now,
 		Connected:     func() bool { return srv.HasClient(true) },
 		WaitConnected: func(ctx context.Context) bool { return srv.WaitClient(ctx, true) }})
-	appCalls.Opener = appOpener
-	// The app calls of a machine with no app go to home. Home must answer "offline" in about 5 s, so the dial is
-	// short. The client has no Timeout: the forward sets the end of each call.
+	// The actions of a member go to home. Home must answer "offline" in about 5 s, so the dial is short. The client
+	// has no Timeout: the forward sets the end of each call.
 	homeTransport := http.DefaultTransport.(*http.Transport).Clone()
 	homeTransport.DialContext = (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext
-	appCalls.Home = appcall.NewForward(store, &http.Client{Transport: homeTransport})
-	appCalls.Hint = keeper.Hint
 	// The table of actions. Each family adds its actions here: acts.Add(x.Actions()...), sorted.
-	acts := action.NewBook(action.Options{Keeper: keeper, Home: appCalls.Home,
+	acts := action.NewBook(action.Options{Keeper: keeper, Home: action.NewForward(store, &http.Client{Transport: homeTransport}),
 		AppHere: func() bool { return srv.HasClient(true) }, NoHome: noHome, Machine: cfg.Machine(), Version: version, Log: c.log})
 	addAgentActions(acts, selfMachine, agentCatalog, accDefs, accRoutes, importRoutes, pricesBook, eventRoutes)
 	acts.Add(prefs.book.Actions()...)
 	srv.Handle(acts.Routes()...)
 	srv.Handle(prefs.book.Routes()...)
-	srv.Handle(appCalls.Routes()...)
 	srv.Handle(appOpener.Routes()...)
 	// The poll of the vendors (OVERSIRE-1176). The hand-over starts it when the daemon is the reader.
 	var feed *docs.Book
@@ -813,7 +805,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	acts.Add(vendors.NewCalls(vendors.CallsOptions{Accounts: vendorAccounts, Providers: registry, Run: proc.Local{},
 		Install: vendorInstaller, Rows: capt, Machine: cfg.Machine(), Environ: os.Getenv,
 		Paths: []string{"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"}, Now: time.Now}).Actions()...)
-	appCalls.Local = acts
 	// The artifacts of the daemon: the store, the This Mac host page, the comments and the routes.
 	artifactsDir := filepath.Join(data, "artifacts")
 	var artifactSvc *artifact.Service
@@ -871,10 +862,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(accounts.Routes()...)
 	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/artifact-snapshots/", "/share/", "/bridge", "/bridge/confirm"}, artifactSvc.Web())
 	srv.HandleWeb([]string{"/ui/", "/{$}"}, webui.NewHandler(webui.Dist(), srv.PageOrigin))
-	members := membercall.New(srv.DeliverTo, mirrors, store, store.Self, appcall.Wait)
-	members.Log = c.log
-	members.Local = acts
-	srv.Handle(members.Routes()...)
 	opener := link.NewOpener(srv, link.NewBook(time.Now), store, capt, time.Now)
 	opener.Log = c.log
 	opener.Home = func() (string, bool) { base, _, self := store.MirrorHome(); return base, self }
@@ -886,14 +873,14 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	if err != nil {
 		return nil, err
 	}
-	ciLogs := ci.NewLogs(ciBook, ciIndex, members, ciRead, ciLimit, store.Self)
+	ciLogs := ci.NewLogs(ciBook, ciIndex, acts, ciRead, ciLimit, store.Self)
 	acts.Add(work.NewLive(board, relations, poller, ciLogs, grooms.Changed).Actions()...)
 	acts.Add(work.NewPeople(board, poller, store.Members).Actions()...)
 	acts.Add(work.NewSearch(board, poller, book, 0).Actions()...)
 	acts.Add(work.NewInsights(board, poller, rows, book).Actions()...)
 	acts.Add(alerts.NewSettings(alerts.SettingsOptions{Cloud: cloudHints.account, Link: alertPairing,
 		Reporter: alertReporter, Now: time.Now, Name: cfg.Machine()}).Actions()...)
-	srv.Handle(ci.NewRoutes(ciIndex, ciLogs, members, ciRead, ciLimit, ciFwd, store.Self, findings.ActiveCount).Routes()...)
+	srv.Handle(ci.NewRoutes(ciIndex, ciLogs, acts, ciRead, ciLimit, ciFwd, store.Self, findings.ActiveCount).Routes()...)
 	aiClient, cause, jobOptions := c.serveAI(aiServe{data: data, goos: goos, machine: cfg.Machine, device: device, settings: prefs.book, oplog: oplog,
 		rows: rows, probe: probe, accounts: accLedger, tokens: vendorAccounts, poller: poller, jobs: ciRead, logs: ciLogs,
 		keeper: keeper, acts: acts, srv: srv})
@@ -902,7 +889,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		settings: prefs.book, oplog: oplog, device: device, rows: capt})
 	ciIndex.Mark = ops.Mark
 	acts.Add(ops.Actions()...)
-	explainer := ci.NewExplainer(ciIndex, oplog, members, cause, ci.NewLimiter(10*time.Minute, time.Now), store.Self)
+	explainer := ci.NewExplainer(ciIndex, oplog, acts, cause, ci.NewLimiter(10*time.Minute, time.Now), store.Self)
 	acts.Add(explainer.Actions()...)
 	srv.Handle(explainer.Routes(ciFwd)...)
 	findingNotify := func(f wire.VerifyFinding) {

@@ -36,7 +36,7 @@ hooks shows the webhook of each repo and Plane workspace that you follow. It ask
 hooks repair makes or repairs webhooks. A TARGET is owner/repo or a workspace. With no TARGET it repairs each webhook that is not live.
 retention sets how many hours the cloud keeps the events, 1 to 720.
 Only a person runs login, logout, on, off and hooks repair, on the home machine. An agent cannot run them.
-Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
+Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or the daemon is not ready.`
 
 // openBrowser opens a URL in the browser of the person. Tests swap it.
 var openBrowser = func(ctx context.Context, url string) error {
@@ -62,7 +62,7 @@ func (c *cli) cloud(ctx context.Context, args []string) error {
 		if len(pos) > 0 {
 			return f.usage(cloudUsage, nil)
 		}
-		return c.runApp(ctx, f, "cloud.status", map[string]any{}, c.printCloudStatus)
+		return c.runAction(ctx, f, "cloud.status", map[string]any{}, c.printCloudStatus)
 	case "login":
 		return c.cloudLogin(ctx, args[1:])
 	case "logout":
@@ -81,7 +81,7 @@ func (c *cli) cloud(ctx context.Context, args []string) error {
 		if err != nil {
 			return f.usage(cloudUsage, nil)
 		}
-		return c.runApp(ctx, f, "cloud.setRetention", map[string]any{"hours": hours}, nil)
+		return c.runAction(ctx, f, "cloud.setRetention", map[string]any{"hours": hours}, nil)
 	}
 	return &exitError{2, fmt.Errorf("unknown cloud command %q\n%s", args[0], cloudUsage)}
 }
@@ -106,7 +106,7 @@ func (c *cli) cloudPerson(ctx context.Context, word, action string, call map[str
 	if call == nil {
 		call = map[string]any{}
 	}
-	return c.runApp(ctx, f, action, call, nil)
+	return c.runAction(ctx, f, action, call, nil)
 }
 
 // cloudHooks runs `oversire cloud hooks [repair [TARGET...]]`.
@@ -129,7 +129,7 @@ func (c *cli) cloudHooks(ctx context.Context, args []string) error {
 	case len(pos) > 0:
 		call["targets"] = pos
 	}
-	return c.runApp(ctx, f, action, call, c.printCloudHooks)
+	return c.runAction(ctx, f, action, call, c.printCloudHooks)
 }
 
 func (c *cli) printCloudHooks(data json.RawMessage) error {
@@ -196,19 +196,19 @@ func (c *cli) cloudLogin(ctx context.Context, args []string) error {
 	if *url != "" {
 		call["url"] = base
 	}
-	res, err := c.callApp(ctx, f, "cloud.login", call)
+	res, err := c.callAction(ctx, f, "cloud.login", call)
 	if err != nil {
 		if isTimeout(err) {
 			return &exitError{1, errors.New("The daemon did not answer in time. It can still end the login. Run oversire cloud status.")}
 		}
 		return err
 	}
-	return c.showApp(f, res, nil)
+	return c.showAction(f, res, nil)
 }
 
 // cloudURL gives the cloud URL that the home machine holds. There is no default URL, and a logout clears it.
 func (c *cli) cloudURL(ctx context.Context, f *appFlags) (string, error) {
-	res, err := c.callApp(ctx, f, "cloud.status", map[string]any{})
+	res, err := c.callAction(ctx, f, "cloud.status", map[string]any{})
 	if err != nil {
 		return "", err
 	}

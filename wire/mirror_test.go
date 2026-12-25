@@ -14,7 +14,6 @@ func TestMirrorFixtures(t *testing.T) {
 func TestMemberCallFixtures(t *testing.T) {
 	roundTrip[MemberCall](t, "member-call")
 	roundTrip[MemberCallRequest](t, "member-call-request")
-	roundTrip[MemberCallFrame](t, "member-call-frame")
 }
 
 func TestMirrorKindCI(t *testing.T) {

@@ -301,7 +301,7 @@ func (c *cli) findingRank(ctx context.Context, args []string) error {
 	if err != nil || len(pos) > 0 {
 		return findingsUsageErr()
 	}
-	return c.runApp(ctx, f, "finding.rank", map[string]any{}, nil)
+	return c.runAction(ctx, f, "finding.rank", map[string]any{}, nil)
 }
 
 // findingFix makes an item for a finding, and with --mode session starts the Fix runbook. The app refuses an agent.
@@ -316,5 +316,5 @@ func (c *cli) findingFix(ctx context.Context, args []string) error {
 	if *f.project != "" {
 		in["project"] = *f.project
 	}
-	return c.runApp(ctx, f, "finding.fix", in, nil)
+	return c.runAction(ctx, f, "finding.fix", in, nil)
 }

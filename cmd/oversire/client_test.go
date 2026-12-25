@@ -414,12 +414,13 @@ func TestClientModeRefusesLocalFolderCommands(t *testing.T) {
 	}
 }
 
-// appCallTarget is a target that answers each app call with the output of a vendor CLI.
-func appCallTarget(t *testing.T, got *[]wire.AppCall) *fakeTarget {
+// appCallTarget is a target that answers each action with the output of a vendor CLI.
+func appCallTarget(t *testing.T, got *[]appCall) *fakeTarget {
 	var mu sync.Mutex
-	return newFakeTarget(t, server.Route{Pattern: "POST /v1/app-calls", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
-		var call wire.AppCall
-		_ = json.NewDecoder(r.Body).Decode(&call)
+	return newFakeTarget(t, server.Route{Pattern: "POST /v1/actions/{id}", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
+		var in wire.ActionRequest
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		call := appCall{ID: "a-1", Action: r.PathValue("id"), Args: in.Args, Agent: in.Agent, Command: in.Command}
 		mu.Lock()
 		*got = append(*got, call)
 		mu.Unlock()
@@ -453,7 +454,7 @@ func TestClientModeRunsVerifyDirectly(t *testing.T) {
 }
 
 func TestClientVendorRunSendsNoCwd(t *testing.T) {
-	var got []wire.AppCall
+	var got []appCall
 	ft := appCallTarget(t, &got)
 	c, out := clientCLI(t, "")
 	pairByCode(t, c, ft)

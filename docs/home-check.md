@@ -75,7 +75,7 @@ curl -s -X DELETE -H 'Content-Type: application/json' 'http://127.0.0.1:7790/v1/
 
 Before the day (person): install the new daemon and app on mbp. Open the app one time. Wait until `curl -s http://127.0.0.1:7690/v1/state-owner` gives `daemon`. Before that, the answer `none` and the status line "Automations: wait for the OverSire app on mbp." are correct.
 
-Start (person): quit OverSire on mbp and mba. Set `"app":{"autoOpen":false}` in the daemon config. `pgrep -fl oversire` shows only `oversire daemon run` and its helpers, and no `OverSire.app`.
+Start (person): quit OverSire on mbp and mba. `pgrep -fl oversire` shows only `oversire daemon run` and its helpers, and no `OverSire.app`.
 
 | Step | When | Do | Answer |
 | --- | --- | --- | --- |

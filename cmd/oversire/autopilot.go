@@ -160,48 +160,48 @@ func (c *cli) autopilot(ctx context.Context, args []string) error {
 	switch sub {
 	case "":
 		if all {
-			return c.runApp(ctx, f, "autopilot.list", target, c.printAutopilotOverview)
+			return c.runAction(ctx, f, "autopilot.list", target, c.printAutopilotOverview)
 		}
 		if *f.project != "" {
-			return c.runApp(ctx, f, "autopilot.get", target, c.printAutopilotStatus)
+			return c.runAction(ctx, f, "autopilot.get", target, c.printAutopilotStatus)
 		}
-		return c.runApp(ctx, f, "autopilot.list", target, c.printAutopilotHere)
+		return c.runAction(ctx, f, "autopilot.list", target, c.printAutopilotHere)
 	case "on":
 		a, err := autopilotOnArgs(target, given, slots, epic, keys, plans)
 		if err != nil {
 			return f.usage(autopilotUsage, err)
 		}
 		if dryRun {
-			return c.runApp(ctx, f, "autopilot.preview", a, c.printAutopilotPreview)
+			return c.runAction(ctx, f, "autopilot.preview", a, c.printAutopilotPreview)
 		}
 		a["on"] = true
 		return c.autopilotOn(ctx, f, target, a)
 	case "off":
 		target["on"] = false
-		return c.runApp(ctx, f, "autopilot.set", target, c.printAutopilotStatus)
+		return c.runAction(ctx, f, "autopilot.set", target, c.printAutopilotStatus)
 	case "pause":
 		if all {
-			return c.runApp(ctx, f, "autopilot.pauseAll", map[string]any{"for": spec}, c.printAutopilotOverview)
+			return c.runAction(ctx, f, "autopilot.pauseAll", map[string]any{"for": spec}, c.printAutopilotOverview)
 		}
 		target["for"] = spec
-		return c.runApp(ctx, f, "autopilot.pause", target, c.printAutopilotStatus)
+		return c.runAction(ctx, f, "autopilot.pause", target, c.printAutopilotStatus)
 	case "resume":
 		if all {
-			return c.runApp(ctx, f, "autopilot.resumeAll", target, c.printAutopilotOverview)
+			return c.runAction(ctx, f, "autopilot.resumeAll", target, c.printAutopilotOverview)
 		}
-		return c.runApp(ctx, f, "autopilot.resume", target, c.printAutopilotStatus)
+		return c.runAction(ctx, f, "autopilot.resume", target, c.printAutopilotStatus)
 	case "skip":
 		key, err := ticket.NormalKey(pos[0])
 		if err != nil {
 			return f.usage(autopilotUsage, err)
 		}
-		return c.runApp(ctx, f, "autopilot.skip", map[string]any{"key": key}, nil)
+		return c.runAction(ctx, f, "autopilot.skip", map[string]any{"key": key}, nil)
 	case "answer":
 		target["answer"] = pos[0]
-		return c.runApp(ctx, f, "autopilot.answer", target, c.printAutopilotStatus)
+		return c.runAction(ctx, f, "autopilot.answer", target, c.printAutopilotStatus)
 	case "agents":
 		target["on"] = pos[0] == "on"
-		return c.runApp(ctx, f, "autopilot.agents", target, nil)
+		return c.runAction(ctx, f, "autopilot.agents", target, nil)
 	}
 	return c.autopilotLog(ctx, f, since)
 }
@@ -282,16 +282,16 @@ func autopilotPauseSpec(words []string) (string, error) {
 // autopilotOn turns autopilot on. When an agent asks and the daemon waits for the yes of the user, the command polls
 // autopilot.get until the answer or the end of the wait.
 func (c *cli) autopilotOn(ctx context.Context, f *appFlags, target, a map[string]any) error {
-	res, err := c.callApp(ctx, f, "autopilot.set", a)
+	res, err := c.callAction(ctx, f, "autopilot.set", a)
 	if err != nil {
 		return err
 	}
 	if *f.json || res.Status != wire.AppCallOK {
-		return c.showApp(f, res, nil)
+		return c.showAction(f, res, nil)
 	}
 	var st wire.AutopilotStatus
 	if json.Unmarshal(res.Data, &st) != nil || st.Ask == nil || st.Ask.State != "waits" {
-		return c.showApp(f, res, c.printAutopilotStatus)
+		return c.showAction(f, res, c.printAutopilotStatus)
 	}
 	fmt.Fprintln(c.out, res.Summary)
 	fmt.Fprintln(c.out, "Waits for your yes in OverSire…")
@@ -305,7 +305,7 @@ func (c *cli) autopilotOn(ctx context.Context, f *appFlags, target, a map[string
 		if time.Now().After(deadline) {
 			return &exitError{1, errors.New("No answer yet. The question stays open in OverSire. Run oversire autopilot to see the state.")}
 		}
-		res, err = c.callApp(ctx, f, "autopilot.get", target)
+		res, err = c.callAction(ctx, f, "autopilot.get", target)
 		if err != nil {
 			return err
 		}
@@ -345,7 +345,7 @@ func (c *cli) autopilotLog(ctx context.Context, f *appFlags, since string) error
 		if err != nil {
 			return f.usage(autopilotUsage, err)
 		}
-		res, err := c.callApp(ctx, f, "autopilot.get", target)
+		res, err := c.callAction(ctx, f, "autopilot.get", target)
 		if err != nil {
 			return err
 		}

@@ -72,8 +72,8 @@ working folder. --share-parent-group puts a sub-item in the group of its parent.
 context shows all that OverSire knows about the item. favorite adds the item to Favorites; --off removes it. read clears the unread mark.
 epic puts the item in an epic (the short ID, id, key or title), or takes it out with none.
 close-sub-items sets the open sub-items to done and keeps the parent open. --only limits the list to these keys. A human runs read and close-sub-items, not an agent.
-The daemon runs the command, but item epic runs in the app on this Mac.
-Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
+The daemon runs the command.
+Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or the daemon is not ready.`
 
 const (
 	maxBodyBytes   = 1 << 20
@@ -223,7 +223,7 @@ func day(flagName, v string, allowNone bool) error {
 	return nil
 }
 
-// schedule puts the set date and estimate flags into the args of the app call.
+// schedule puts the set date and estimate flags into the args of the action.
 func (it *itemFlags) schedule(a map[string]any, allowNone bool) error {
 	for _, d := range []struct{ flag, arg, v string }{{"start", "startDate", it.start}, {"due", "dueDate", it.due}} {
 		if d.v == "" {
@@ -279,13 +279,13 @@ func (c *cli) itemShow(ctx context.Context, args []string) error {
 		return f.usage(itemUsage, err)
 	}
 	if !*f.json && !*full {
-		return c.runApp(ctx, f, "item.markdown", map[string]any{"key": key}, c.printMarkdown)
+		return c.runAction(ctx, f, "item.markdown", map[string]any{"key": key}, c.printMarkdown)
 	}
 	a := map[string]any{"key": key}
 	if *full {
 		a["full"] = true
 	}
-	res, err := c.callApp(ctx, f, "item.get", a)
+	res, err := c.callAction(ctx, f, "item.get", a)
 	if err != nil {
 		return err
 	}
@@ -417,14 +417,14 @@ func (c *cli) itemSub(ctx context.Context, sub string, args []string) error {
 			return bad(err)
 		}
 		if it.makeGroup {
-			res, err := c.callApp(ctx, f, action, a)
+			res, err := c.callAction(ctx, f, action, a)
 			if err != nil {
 				return err
 			}
 			if res.Status == wire.AppCallOK {
 				c.makeGroup(res.Data)
 			}
-			return c.showApp(f, res, show)
+			return c.showAction(f, res, show)
 		}
 	case "bind":
 		if err := want(1, 1); err != nil {
@@ -723,7 +723,7 @@ func (c *cli) itemSub(ctx context.Context, sub string, args []string) error {
 			a["keys"] = keys
 		}
 	}
-	return c.runApp(ctx, f, action, a, show)
+	return c.runAction(ctx, f, action, a, show)
 }
 
 // readBody reads the text of --body-file: a file, or - for stdin.
@@ -802,7 +802,7 @@ func itemKey(arg, project string) (string, error) {
 func (c *cli) printMarkdown(data json.RawMessage) error {
 	var d struct{ Markdown, CommentsNote string }
 	if err := json.Unmarshal(data, &d); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	fmt.Fprintf(c.out, "\n%s", d.Markdown)
 	if !strings.HasSuffix(d.Markdown, "\n") {
@@ -876,7 +876,7 @@ func (c *cli) printItems(data json.RawMessage) error {
 		Total int
 	}
 	if err := json.Unmarshal(data, &d); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	if len(d.Items) == 0 {
 		return nil
@@ -924,7 +924,7 @@ func (c *cli) printHistory(data json.RawMessage) error {
 		}
 	}
 	if err := json.Unmarshal(data, &d); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
 	for _, e := range d.Entries {
@@ -939,7 +939,7 @@ func (c *cli) printSearch(data json.RawMessage) error {
 		Items []struct{ Key, Title, Status string }
 	}
 	if err := json.Unmarshal(data, &d); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	if len(d.Items) == 0 {
 		return nil

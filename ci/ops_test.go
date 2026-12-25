@@ -142,9 +142,9 @@ func (r *opsRig) call(id, args, agent string) wire.AppCallResult {
 	if strings.HasPrefix(id, "run.") && id != "run.ignore" {
 		c.CLI = nil
 	}
-	res, handled, err := r.book.TakeMember(context.Background(), c)
-	if err != nil || !handled {
-		r.t.Fatalf("%s: handled %v, err %v", id, handled, err)
+	res, err := r.book.Do(context.Background(), c)
+	if err != nil {
+		r.t.Fatalf("%s: %v", id, err)
 	}
 	return res
 }
@@ -327,7 +327,7 @@ func TestOps(t *testing.T) {
 	t.Run("the typed route with no app", func(t *testing.T) {
 		r := newOpsRig(t)
 		a := newAPI(t)
-		a.env, a.routes.x, a.routes.calls = r.env, r.x, bookCaller{r.book}
+		a.env, a.routes.x, a.routes.calls = r.env, r.x, r.book
 		resp, err := http.Post(a.srv.URL+"/v1/ci/runs/4/rerun", "application/json", strings.NewReader(`{"repo":"fake/app"}`))
 		if err != nil {
 			t.Fatal(err)
@@ -383,12 +383,4 @@ func TestOps(t *testing.T) {
 			t.Errorf("%d records, the oldest is there: %v, %v", len(all), oldest, err)
 		}
 	})
-}
-
-// bookCaller is membercall.Relay with the table of actions as its local answer.
-type bookCaller struct{ book *action.Book }
-
-func (c bookCaller) Do(ctx context.Context, call wire.MemberCall) (wire.AppCallResult, error) {
-	res, _, err := c.book.TakeMember(ctx, call)
-	return res, err
 }

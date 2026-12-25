@@ -1,6 +1,6 @@
 package wire
 
-// ProjectLinks is the data of the app calls project.links and project.setLinks: the Links card of a project.
+// ProjectLinks is the data of the actions project.links and project.setLinks: the Links card of a project.
 type ProjectLinks struct {
 	Project        string   `json:"project"`
 	Github         []string `json:"github"` // each an org or owner/repo
@@ -9,7 +9,7 @@ type ProjectLinks struct {
 	Missing        []string `json:"missing"` // repos of the workspace folder that no link covers
 }
 
-// ProjectRunbooks is the data of the app calls project.runbooks and project.setRunbooks: the runbooks of a project.
+// ProjectRunbooks is the data of the actions project.runbooks and project.setRunbooks: the runbooks of a project.
 type ProjectRunbooks struct {
 	Project string `json:"project"`
 	Plan    string `json:"plan,omitempty"`  // the runbook that plans an item

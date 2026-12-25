@@ -156,21 +156,21 @@ func (w *world) newCalls(install *Installer) {
 	w.book.Add(calls.Actions()...)
 }
 
-func vendorCall(action string, args any) wire.AppCall {
+func vendorCall(action string, args any) wire.MemberCall {
 	b, _ := json.Marshal(args)
-	return wire.AppCall{ID: "c-1", Action: action, Args: b, Agent: "claude s1"}
+	return wire.MemberCall{ID: "c-1", Action: action, Args: b, From: wire.MemberCaller{Machine: "mba"}, CLI: &wire.MemberCLI{Agent: "claude s1"}}
 }
 
-func runCall(project, account string, args ...string) wire.AppCall {
+func runCall(project, account string, args ...string) wire.MemberCall {
 	return vendorCall("vendor.run", wire.VendorRunArgs{Project: project, Account: account, Args: args})
 }
 
 // take wants an answer of the daemon.
-func (w *world) take(c wire.AppCall) wire.AppCallResult {
+func (w *world) take(c wire.MemberCall) wire.AppCallResult {
 	w.t.Helper()
-	res, handled, err := w.book.Take(context.Background(), c)
-	if !handled || err != nil || res.ID != c.ID {
-		w.t.Fatal(handled, err, res)
+	res, err := w.book.Do(context.Background(), c)
+	if err != nil || res.ID != c.ID {
+		w.t.Fatal(err, res)
 	}
 	return res
 }
@@ -191,8 +191,8 @@ func TestTakeDecides(t *testing.T) {
 	skill := vendorCall("vendor.skill", wire.VendorSkillArgs{Vendor: "plane"})
 	install := vendorCall("vendor.install", wire.VendorActionArgs{Vendor: "github"})
 	remove := vendorCall("vendor.remove", wire.VendorActionArgs{Vendor: "plane"})
-	remote := func(c wire.AppCall) wire.AppCall {
-		c.Client = &wire.MemberCaller{Machine: "mbp"}
+	remote := func(c wire.MemberCall) wire.MemberCall {
+		c.From.Machine = "mbp"
 		return c
 	}
 	noToken := []wire.VendorAccountSecret{secretRow("plane:ocral", "", map[string]string{"workspace": "ocral"}), secretRow("github:oversire", "", nil)}
@@ -201,7 +201,7 @@ func TestTakeDecides(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name    string
-		call    wire.AppCall
+		call    wire.MemberCall
 		setup   func(*world)
 		noLinks bool
 		rows    []wire.VendorAccountSecret
@@ -272,10 +272,10 @@ func TestTakeDecides(t *testing.T) {
 
 	t.Run("a member app", func(t *testing.T) {
 		w := newWorld(t, defaultRows(), defaultLinks())
-		res, handled, err := w.book.TakeMember(context.Background(), wire.MemberCall{ID: "m-1", Action: "vendor.run",
+		res, err := w.book.Do(context.Background(), wire.MemberCall{ID: "m-1", Action: "vendor.run",
 			Args: planeRun.Args, From: wire.MemberCaller{Machine: "mbp"}})
-		if !handled || err != nil || res.Status != wire.AppCallNotAllowed || len(w.run.ran()) != 0 {
-			t.Fatal(handled, err, res)
+		if err != nil || res.Status != wire.AppCallNotAllowed || len(w.run.ran()) != 0 {
+			t.Fatal(err, res)
 		}
 	})
 }
@@ -347,7 +347,7 @@ func TestRun(t *testing.T) {
 	t.Run("a paired CLI gives no folder, and a human", func(t *testing.T) {
 		before, rowsBefore := len(w.run.ran()), len(w.rows.all())
 		call := vendorCall("vendor.run", wire.VendorRunArgs{Project: "OVERSIRE", Args: []string{"wi"}, Cwd: "/other"})
-		call.Agent, call.Client = "", &wire.MemberCaller{Machine: "mbp"}
+		call.CLI.Agent, call.From.Machine = "", "mbp"
 		w.take(call)
 		e := w.rows.all()[rowsBefore]
 		if w.run.ran()[before].Dir != "" || e.Via != "cli@mbp" || e.ActorType != wire.ActorHuman || e.Project != "oversire" {
@@ -451,15 +451,12 @@ func TestRunHidesTheToken(t *testing.T) {
 func TestRunOneAtATime(t *testing.T) {
 	w := newWorld(t, defaultRows(), defaultLinks())
 	w.run.started, w.run.hold = make(chan struct{}, 8), make(chan struct{})
-	type end struct {
-		handled bool
-		err     error
-	}
-	take := func(ctx context.Context, c wire.AppCall) chan end {
+	type end struct{ err error }
+	take := func(ctx context.Context, c wire.MemberCall) chan end {
 		done := make(chan end, 1)
 		go func() {
-			_, handled, err := w.book.Take(ctx, c)
-			done <- end{handled, err}
+			_, err := w.book.Do(ctx, c)
+			done <- end{err}
 		}()
 		return done
 	}
@@ -485,11 +482,11 @@ func TestRunOneAtATime(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 	leave()
-	if e := <-left; !e.handled || !errors.Is(e.err, context.Canceled) {
+	if e := <-left; !errors.Is(e.err, context.Canceled) {
 		t.Fatal("a call that waits", e)
 	}
 	cancel()
-	if e := <-first; !e.handled || !errors.Is(e.err, context.Canceled) {
+	if e := <-first; !errors.Is(e.err, context.Canceled) {
 		t.Fatal("a call that runs returns before the command ends", e)
 	}
 	if n := len(w.rows.all()); n != 0 {

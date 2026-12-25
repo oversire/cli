@@ -152,7 +152,7 @@ func newSettingsRig(t *testing.T, signedIn bool) *settingsRig {
 
 func (g *settingsRig) run(t *testing.T, id, args, agent string) wire.AppCallResult {
 	t.Helper()
-	res, _, err := g.acts.Take(context.Background(), wire.AppCall{ID: "c1", Action: id, Args: json.RawMessage(args), Agent: agent})
+	res, err := g.acts.Do(context.Background(), wire.MemberCall{Action: id, Args: json.RawMessage(args), From: wire.MemberCaller{Machine: "mbp"}, CLI: &wire.MemberCLI{Agent: agent}})
 	if err != nil {
 		t.Fatal(err)
 	}

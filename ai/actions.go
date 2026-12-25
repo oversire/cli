@@ -44,7 +44,7 @@ type CLI struct {
 	Jobs      bool   `json:"jobs"`
 }
 
-// Routes gives the route of the key. A key is not an action argument: action calls go through relays.
+// Routes gives the route of the key. A key is not an action argument: action calls go to other machines.
 func (c *Client) Routes() []server.Route {
 	return []server.Route{{Pattern: "PUT /v1/ai/key", Access: server.HostOnly, Handle: c.putKey}}
 }

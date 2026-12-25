@@ -378,7 +378,6 @@ const NoWindowsHome = "A Windows machine cannot be the home. The home is a macOS
 const (
 	FeatureLaunchEnv        = "launch-env"         // LaunchRequest.Env reaches the agent process
 	FeatureAgentSecrets     = "agent-secrets"      // the /v1/agent-secrets routes and LaunchRequest.EnvSecrets
-	FeatureAppCalls         = "app-calls"          // the /v1/app-calls routes: the oversire commands that the app runs
 	FeatureMirror           = "mirror"             // the /v1/mirror routes: the mirror feed for the client apps
 	FeatureMemberCalls      = "member-calls"       // the /v1/member-calls routes: the clicks of a client app
 	FeatureMirrorCI         = "mirror-ci"          // the mirror kinds ciJobs, ciChecks and ciState, and the query with=ci
@@ -393,7 +392,7 @@ const (
 	FeatureLinks            = "links"              // the routes /go/, /v1/presence and /v1/open, and the frame openRoute
 	FeatureTestMaps         = "test-maps"          // the /v1/test-maps routes, /v1/verify/settings, /v1/verify/unit-passes and the frame testMap
 	FeatureVerifyPlacement  = "verify-placement"   // GET|PUT /v1/verify/placement, VerifyClaimAnswer.Placement and the frame verifyPlacement
-	FeatureAppOpen          = "app-open"           // GET /v1/app, PUT /v1/app/settings and POST /v1/app/open (loopback only)
+	FeatureAppOpen          = "app-open"           // GET /v1/app and POST /v1/app/open (loopback only)
 	FeatureVerifyAttest     = "verify-attest"      // CI attestation: /v1/verify/covered, /v1/verify/statuses and the pre-push hook
 	FeatureCloudAlerts      = "cloud-alerts"       // POST /v1/alerts/link and DaemonInfo.Alerts
 	FeatureAgentAccounts    = "agent-accounts"     // the /v1/agent-accounts routes and oversire limits

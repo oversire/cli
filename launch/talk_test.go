@@ -289,11 +289,11 @@ func TestReveal(t *testing.T) {
 			if tc.setup != nil {
 				tc.setup(r)
 			}
-			call := wire.AppCall{ID: "c-1", Action: "session.reveal", Args: json.RawMessage(tc.args)}
+			call := wire.MemberCall{ID: "c-1", Action: "session.reveal", Args: json.RawMessage(tc.args), From: wire.MemberCaller{Machine: "mbp"}, CLI: &wire.MemberCLI{}}
 			if tc.from != "" {
-				call.Client = &wire.MemberCaller{Machine: tc.from}
+				call.From.Machine = tc.from
 			}
-			res, _, err := r.acts.Take(t.Context(), call)
+			res, err := r.acts.Do(t.Context(), call)
 			if err != nil || res.Summary != tc.summary || !slices.Equal(r.self.calls, tc.calls) {
 				t.Errorf("%v %s %q %q", err, res.Status, res.Summary, r.self.calls)
 			}

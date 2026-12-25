@@ -32,7 +32,7 @@ func autopilotFixture(t *testing.T, name string) string {
 
 // autopilotAnswer makes the fake app answer the fixture for one action, and "ok." with no data for the others.
 func autopilotAnswer(app *fakeApp, action, fixture string) {
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		res := wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "ok."}
 		if call.Action == action {
 			res.Data = json.RawMessage(fixture)
@@ -319,7 +319,7 @@ func TestAutopilotOnWaitsForTheConfirm(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	c.clock, c.zone = autopilotNow, time.UTC
 	app := appDaemon(t, c)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		data := asks
 		if call.Action == "autopilot.get" {
 			data = confirmed
@@ -354,7 +354,7 @@ func TestAutopilotOnDeclined(t *testing.T) {
 	declined := strings.Replace(asks, `"waits"`, `"declined"`, 1)
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		data := asks
 		if call.Action == "autopilot.get" {
 			data = declined
@@ -608,7 +608,7 @@ func TestAutopilotLogTakesTheProjectOfTheFolder(t *testing.T) {
 func TestAutopilotNoApp(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/app-calls" {
+		if !strings.HasPrefix(r.URL.Path, "/v1/actions/") {
 			http.NotFound(w, r)
 			return
 		}

@@ -69,10 +69,10 @@ func (c *cli) projectSettings(ctx context.Context, args []string) error {
 		}
 	}
 	if len(patch) == 0 && !given["patch-file"] {
-		return c.runApp(ctx, f, "project.trackerSettings", map[string]any{"project": p}, c.printData)
+		return c.runAction(ctx, f, "project.trackerSettings", map[string]any{"project": p}, c.printData)
 	}
 	if len(patch) == 0 {
 		return f.usage(projectUsage, errors.New("give a flag that changes a setting"))
 	}
-	return c.runApp(ctx, f, "project.updateSettings", map[string]any{"project": p, "patch": patch}, nil)
+	return c.runAction(ctx, f, "project.updateSettings", map[string]any{"project": p, "patch": patch}, nil)
 }

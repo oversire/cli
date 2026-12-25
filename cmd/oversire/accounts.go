@@ -96,7 +96,7 @@ func (c *cli) printAccountRows(rows []accountRow) {
 
 // appData runs an app action. A failed result is an error with its summary.
 func (c *cli) appData(ctx context.Context, f *appFlags, action string) (json.RawMessage, error) {
-	res, err := c.callApp(ctx, f, action, map[string]any{})
+	res, err := c.callAction(ctx, f, action, map[string]any{})
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +113,7 @@ func (c *cli) vendorAccountRows(ctx context.Context, f *appFlags) ([]accountRow,
 	}
 	var in []wire.VendorAccountRow
 	if err := json.Unmarshal(data, &in); err != nil {
-		return nil, fmt.Errorf("The app answer is not valid: %w", err)
+		return nil, fmt.Errorf("The answer is not valid: %w", err)
 	}
 	rows := make([]accountRow, 0, len(in))
 	for _, r := range in {
@@ -140,7 +140,7 @@ func (c *cli) cloudAccountRow(ctx context.Context, f *appFlags) ([]accountRow, e
 		Hub     *struct{ Devices []struct{} }
 	}
 	if err := json.Unmarshal(data, &d); err != nil {
-		return nil, fmt.Errorf("The app answer is not valid: %w", err)
+		return nil, fmt.Errorf("The answer is not valid: %w", err)
 	}
 	row := accountRow{Kind: "cloud", ID: "cloud", Provider: "cloud", State: "loggedOut", Detail: "run oversire cloud login"}
 	if d.URL == "" {

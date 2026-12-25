@@ -340,7 +340,7 @@ func (r *rig) sessionsOn(machine string) {
 // call runs the action as a CLI does.
 func (r *rig) call(id, args, agent string) wire.AppCallResult {
 	r.t.Helper()
-	res, _, err := r.acts.Take(r.t.Context(), wire.AppCall{ID: "c-" + wire.RandomHex(4), Action: id, Args: json.RawMessage(args), Agent: agent})
+	res, err := r.acts.Do(r.t.Context(), wire.MemberCall{Action: id, Args: json.RawMessage(args), From: wire.MemberCaller{Machine: "mbp"}, CLI: &wire.MemberCLI{Agent: agent}})
 	if err != nil {
 		r.t.Fatal(err)
 	}

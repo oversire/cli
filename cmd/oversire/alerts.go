@@ -23,7 +23,7 @@ const alertsUsage = `usage:
   oversire alerts history [--days N] [--json]
 The home machine runs each command and calls the cloud. Cloud alerts are in the paid plans.
 The webhook URL is a secret: give it on stdin, never in the command line. channel is for a human only.
-Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
+Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or the daemon is not ready.`
 
 const (
 	msgAlertsURLArg   = "Do not put the URL in the command line. Give it on stdin."
@@ -63,7 +63,7 @@ func (c *cli) alertsShow(ctx context.Context, args []string) error {
 	if err != nil || len(pos) > 0 {
 		return f.usage(alertsUsage, err)
 	}
-	return c.runApp(ctx, f, "alerts.show", map[string]any{}, c.printAlerts)
+	return c.runAction(ctx, f, "alerts.show", map[string]any{}, c.printAlerts)
 }
 
 func (c *cli) alertsSet(ctx context.Context, args []string) error {
@@ -109,7 +109,7 @@ func (c *cli) alertsSet(ctx context.Context, args []string) error {
 	if len(a) == 0 {
 		return f.usage(alertsUsage, errors.New("give a field to change"))
 	}
-	return c.runApp(ctx, f, "alerts.set", a, c.printAlerts)
+	return c.runAction(ctx, f, "alerts.set", a, c.printAlerts)
 }
 
 // parseRequests reads a list of request kinds, separated by commas.
@@ -173,7 +173,7 @@ func (c *cli) alertsChannelAdd(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return c.runApp(ctx, f, "alerts.channelAdd", map[string]any{"kind": *kind, "name": strings.TrimSpace(*name), "url": url}, c.printAlertChannel)
+	return c.runAction(ctx, f, "alerts.channelAdd", map[string]any{"kind": *kind, "name": strings.TrimSpace(*name), "url": url}, c.printAlertChannel)
 }
 
 func (c *cli) alertsChannelTest(ctx context.Context, args []string) error {
@@ -188,13 +188,13 @@ func (c *cli) alertsChannelTest(ctx context.Context, args []string) error {
 	}
 	switch {
 	case len(pos) == 1 && *kind == "":
-		return c.runApp(ctx, f, "alerts.channelTest", map[string]any{"id": pos[0]}, c.printAlertTest)
+		return c.runAction(ctx, f, "alerts.channelTest", map[string]any{"id": pos[0]}, c.printAlertTest)
 	case len(pos) == 0 && *kind != "":
 		url, err := c.webhookURL()
 		if err != nil {
 			return err
 		}
-		return c.runApp(ctx, f, "alerts.channelTest", map[string]any{"kind": *kind, "url": url}, c.printAlertTest)
+		return c.runAction(ctx, f, "alerts.channelTest", map[string]any{"kind": *kind, "url": url}, c.printAlertTest)
 	}
 	return f.usage(alertsUsage, errors.New("give the channel id, or --kind and the URL on stdin"))
 }
@@ -205,7 +205,7 @@ func (c *cli) alertsChannelRemove(ctx context.Context, args []string) error {
 	if err != nil || len(pos) != 1 {
 		return f.usage(alertsUsage, err)
 	}
-	return c.runApp(ctx, f, "alerts.channelRemove", map[string]any{"id": pos[0]}, nil)
+	return c.runAction(ctx, f, "alerts.channelRemove", map[string]any{"id": pos[0]}, nil)
 }
 
 func (c *cli) alertsHistory(ctx context.Context, args []string) error {
@@ -222,7 +222,7 @@ func (c *cli) alertsHistory(ctx context.Context, args []string) error {
 		}
 		a["days"] = *days
 	}
-	return c.runApp(ctx, f, "alerts.history", a, c.printAlertHistory)
+	return c.runAction(ctx, f, "alerts.history", a, c.printAlertHistory)
 }
 
 type alertChannel struct {

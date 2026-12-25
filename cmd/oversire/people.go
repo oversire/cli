@@ -21,7 +21,7 @@ The daemon runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage,
 const activityUsage = `usage:
   oversire activity list [--project P] [--unread] [--limit N] [--json]
 The list has the tracker activity, newest first. A star marks an unread row. N is 1 to 200; the default is 30.
-The app on this Mac runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
+The daemon runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or the daemon is not ready.`
 
 const maxActivityLimit = 200
 
@@ -60,7 +60,7 @@ func (c *cli) people(ctx context.Context, args []string) error {
 	if p != "" {
 		a["project"] = p
 	}
-	return c.runApp(ctx, f, "people.list", a, c.printPersonDetails)
+	return c.runAction(ctx, f, "people.list", a, c.printPersonDetails)
 }
 
 // peopleShow runs `oversire people show ID`.
@@ -73,7 +73,7 @@ func (c *cli) peopleShow(ctx context.Context, args []string) error {
 	if len(pos) != 1 || strings.TrimSpace(pos[0]) == "" {
 		return f.usage(peopleUsage, nil)
 	}
-	return c.runApp(ctx, f, "people.get", map[string]any{"id": pos[0]}, c.printPerson)
+	return c.runAction(ctx, f, "people.get", map[string]any{"id": pos[0]}, c.printPerson)
 }
 
 // printPerson prints one person. It has the email, which the list leaves out.
@@ -83,7 +83,7 @@ func (c *cli) printPerson(data json.RawMessage) error {
 		Sources, Machines      []string
 	}
 	if err := json.Unmarshal(data, &p); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
 	fmt.Fprintf(tw, "ID\t%s\nLogin\t%s\nEmail\t%s\nSources\t%s\nMachines\t%s\n", p.ID, dash(p.Login), dash(p.Email),
@@ -98,7 +98,7 @@ func (c *cli) printPersonDetails(data json.RawMessage) error {
 		Sources, Machines []string
 	}
 	if err := json.Unmarshal(data, &rows); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	if len(rows) == 0 {
 		return nil
@@ -148,7 +148,7 @@ func (c *cli) activity(ctx context.Context, args []string) error {
 		}
 		a["limit"] = *limit
 	}
-	return c.runApp(ctx, f, "activity.list", a, c.printActivity)
+	return c.runAction(ctx, f, "activity.list", a, c.printActivity)
 }
 
 // printActivity prints the rows of activity.list: {entries: [...]}.
@@ -160,7 +160,7 @@ func (c *cli) printActivity(data json.RawMessage) error {
 		}
 	}
 	if err := json.Unmarshal(data, &d); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	if len(d.Entries) == 0 {
 		return nil

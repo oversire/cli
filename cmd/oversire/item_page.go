@@ -48,7 +48,7 @@ func (c *cli) itemDraft(ctx context.Context, args []string) error {
 		}
 		a["body"] = body
 	}
-	return c.runApp(ctx, f, "item.draft", a, c.printDraft)
+	return c.runAction(ctx, f, "item.draft", a, c.printDraft)
 }
 
 func (c *cli) printDraft(data json.RawMessage) error {

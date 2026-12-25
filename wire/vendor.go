@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// VendorRunArgs is the args of the app call vendor.run (app-call.json VendorRunArgs). Set Project or Account.
+// VendorRunArgs is the args of the action vendor.run (app-call.json VendorRunArgs). Set Project or Account.
 type VendorRunArgs struct {
 	Project string   `json:"project,omitempty"`
 	Account string   `json:"account,omitempty"`
@@ -84,7 +84,7 @@ type VendorAccountRow struct {
 	Live        string            `json:"live,omitempty"`
 }
 
-// VendorAccountAddArgs is the args of the app call vendorAccount.add (app-call.json VendorAccountAddArgs).
+// VendorAccountAddArgs is the args of the action vendorAccount.add (app-call.json VendorAccountAddArgs).
 // Token is a secret: it goes on stdin of the command and never in a log.
 type VendorAccountAddArgs struct {
 	Provider  string            `json:"provider"`
@@ -94,7 +94,7 @@ type VendorAccountAddArgs struct {
 	Replacing string            `json:"replacing,omitempty"`
 }
 
-// VendorActionArgs is the args of the app calls vendor.install and vendor.remove (app-call.json VendorActionArgs).
+// VendorActionArgs is the args of the actions vendor.install and vendor.remove (app-call.json VendorActionArgs).
 type VendorActionArgs struct {
 	Vendor string `json:"vendor"`
 }
@@ -129,7 +129,7 @@ func (r VendorCLIRow) Problem() string {
 	return ""
 }
 
-// VendorSkillArgs is the args of the app call vendor.skill (app-call.json VendorSkillArgs).
+// VendorSkillArgs is the args of the action vendor.skill (app-call.json VendorSkillArgs).
 type VendorSkillArgs struct {
 	Vendor string `json:"vendor"`
 }

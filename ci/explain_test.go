@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/membercall"
 	"github.com/oversire/cli/wire"
 )
 
@@ -234,14 +233,6 @@ func TestExplainNotFailed(t *testing.T) {
 	}
 	if n := len(x.calls.actions()); n != 0 {
 		t.Fatalf("%d calls", n)
-	}
-}
-
-func TestExplainNoApp(t *testing.T) {
-	x := explainAPI(t)
-	x.calls.reply = func(wire.MemberCall) (wire.AppCallResult, error) { return wire.AppCallResult{}, membercall.ErrNoSource }
-	if e := x.errText("9002", wire.CIExplainRequest{Repo: "o/r"}, 503); !strings.Contains(e, "not open") {
-		t.Fatal(e)
 	}
 }
 

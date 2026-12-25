@@ -215,7 +215,7 @@ func (c *cli) queue(ctx context.Context, args []string) error {
 			}
 		}
 	}
-	return c.runApp(ctx, f, action, a, show)
+	return c.runAction(ctx, f, action, a, show)
 }
 
 // printQueue shows each lane: its slots, the running items, the pins, and a table of the entries with their pin and why each has its place.
@@ -236,7 +236,7 @@ func (c *cli) printQueue(data json.RawMessage) error {
 		Plans []struct{ ID string }
 	}
 	if err := json.Unmarshal(data, &q); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	for _, l := range q.Lanes {
 		fmt.Fprintf(c.out, "\n%s: %d slot%s, running: %s\n", l.Project, l.Slots, plural(l.Slots), dash(strings.Join(l.Running, " ")))
@@ -307,14 +307,14 @@ func (c *cli) plan(ctx context.Context, args []string) error {
 		if len(pos) > 0 {
 			return f.usage(planUsage, nil)
 		}
-		return c.runApp(ctx, f, "plan.list", a, c.printPlans)
+		return c.runAction(ctx, f, "plan.list", a, c.printPlans)
 	}
 	if len(pos) != 1 {
 		return f.usage(planUsage, nil)
 	}
 	a["id"] = pos[0]
 	if sub == "dismiss" {
-		return c.runApp(ctx, f, "plan.dismiss", a, nil)
+		return c.runAction(ctx, f, "plan.dismiss", a, nil)
 	}
 	if drop != "" {
 		lines := []int{}
@@ -327,7 +327,7 @@ func (c *cli) plan(ctx context.Context, args []string) error {
 		}
 		a["drop"] = lines
 	}
-	return c.runApp(ctx, f, "plan.accept", a, nil)
+	return c.runAction(ctx, f, "plan.accept", a, nil)
 }
 
 // printPlans shows each open plan change and its numbered lines.
@@ -342,7 +342,7 @@ func (c *cli) printPlans(data json.RawMessage) error {
 		}
 	}
 	if err := json.Unmarshal(data, &p); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	for _, pl := range p.Plans {
 		fmt.Fprintf(c.out, "\n%s  %s  %s", pl.ID, dash(pl.Project), pl.Title)
@@ -361,7 +361,7 @@ func (c *cli) printPlans(data json.RawMessage) error {
 func (c *cli) printQueueView(data json.RawMessage) error {
 	var v wire.QueueView
 	if err := json.Unmarshal(data, &v); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	keys := func(n int, key func(int) string) string {
 		out := make([]string, n)

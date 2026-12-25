@@ -57,16 +57,6 @@ This folder owns the types that the daemon (Go), the app (Swift) and the cloud (
 4. In `cloud`, update `types.ts` and `decode.ts` when the cloud reads the type. A new fixture folder always needs a line in `TYPES` of `test/contract.test.ts`. A new schema file with a version above 1 needs a line in `VERSIONS` there. An extra event fixture `event/<kind>-<case>.json` needs a line in `special` there.
 5. Run `scripts/contract-check.sh` here.
 
-## Exception: cli-access.json
-
-Until OVERSIRE-1185, the app writes `schema/cli-access.json`. It tells which app actions the command line can run.
-
-1. Change `AppCalls` in `oversire`. The freeze rule applies.
-2. Run `OVERSIRE_WRITE_CONTRACT=1 swift test --filter AppActionsParityTests` in `oversire`. It writes `oversire/Contract/schema/cli-access.json`.
-3. Copy this one file to `cli/contract/schema/` and `cloud/src/contract/schema/`.
-4. Add the command in `cli`. Run `scripts/contract-check.sh` in `cli`. It compares this file as all others.
-5. Merge in the normal order, `cli` first.
-
 ## Tests
 
 Each fixture must decode, encode again and give the same JSON (compare with sorted keys).
@@ -74,7 +64,7 @@ Go: `go test ./wire`. Swift: `swift test --filter ContractTests`. TypeScript: `n
 
 ## Version rule
 
-Each schema file has `"x-oversire-schema"`. It is 1 for most files. `daemon.json` and `artifact.json` are 3. `actions.json`, `app-call.json`, `jobs.json`, `store.json` and `suggestion.json` are 2. The messages that cross the network
+Each schema file has `"x-oversire-schema"`. It is 1 for most files. `app-call.json`, `daemon.json` and `artifact.json` are 3. `actions.json`, `jobs.json`, `store.json` and `suggestion.json` are 2. The messages that cross the network
 (`ProviderEvent`, `AITask`, `AIResult`) carry the same number in their `schema` field.
 
 - A new optional field is compatible. Keep the number.

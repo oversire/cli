@@ -1036,7 +1036,7 @@ func TestTicketSkillOldAppAnswer(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	c.home, c.wd = t.TempDir(), "/w"
 	app := appDaemon(t, c)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		b := []byte(`{"project":"BIG","mode":"pr","effective":"pr","detected":"","repos":[],"merge":"squash","landMerges":true,"cleanup":true,"line":"x"}`)
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "x", Data: b}
 	}
@@ -1054,7 +1054,7 @@ func TestTicketSkillReviewLine(t *testing.T) {
 	c.home, c.wd = t.TempDir(), "/w"
 	app := appDaemon(t, c)
 	line := "- Review: pull request. Base: dev. Merge: squash. Ship merges: yes."
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		b, _ := json.Marshal(wire.ProjectReview{Project: "BIG", Mode: "pr", Effective: "pr", Merge: "squash", ShipMerges: true, Cleanup: true,
 			Repos: []wire.ProjectReviewRepo{{Folder: "big-timer", Base: "dev"}}, Line: line})
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: line, Data: b}

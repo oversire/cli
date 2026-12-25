@@ -25,7 +25,7 @@ const (
 	runWait   = 45 * time.Second
 	maxStdout = 1 << 20
 	maxStderr = 64 << 10
-	// installWait is under the 60 s of the relay. A longer install goes on.
+	// installWait is under the 60 s of a call. A longer install goes on.
 	installWait = 50 * time.Second
 )
 

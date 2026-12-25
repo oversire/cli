@@ -1,48 +1,24 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://oversire.dev/contract/app-call.json",
-  "title": "OverSire app calls",
-  "description": "A CLI command that the app runs (OVERSIRE-484). The CLI calls its local daemon. The daemon sends AppCallFrame on the WebSocket /v1/connect of the app on the same Mac (loopback only). The app runs the action from its action catalog and sends AppCallResult to POST /v1/app-calls/{id}/result. The app runs only the actions of its allowed list. Other actions give notAllowed. The daemon advertises the feature app-calls in DaemonInfo.features. A daemon with no connected app that is not the home sends the call of its own CLI to POST /v1/app-calls on the home daemon, with its daemon credential and the headers X-OverSire-Forwarded and X-OverSire-Via cli@<machine> (OVERSIRE-1027). A member call (OVERSIRE-528) is an app call from a client app: the client sends MemberCallRequest to POST /v1/member-calls on the home daemon, the daemon sends MemberCallFrame on the WebSocket of the source app of the mirror, and the source app answers with AppCallResult to POST /v1/member-calls/{id}/result. The daemon advertises the feature member-calls. The daemon also has one table of actions (OVERSIRE-1252): POST /v1/actions/{id} runs one entry with an ActionRequest and answers with an AppCallResult, and GET /v1/actions gives an ActionsPage. HTTP 404: the table has no such id, or the daemon does not own the actions yet, so the caller sends an app call. The daemon advertises the feature actions.",
-  "x-oversire-schema": 2,
+  "title": "OverSire actions",
+  "description": "The actions of the daemon (OVERSIRE-1252). POST /v1/actions/{id} runs one entry of the table of actions with an ActionRequest and answers with an AppCallResult. GET /v1/actions gives an ActionsPage. A machine that is not home sends the action of its own CLI to POST /v1/actions/{id} on the home daemon, with its daemon credential and the headers X-OverSire-Forwarded and X-OverSire-Via cli@<machine> (OVERSIRE-1027). A member call (OVERSIRE-528) is an action of a client app: the client sends MemberCallRequest to POST /v1/member-calls on the home daemon, and the home daemon answers with an AppCallResult. The daemon advertises the features actions and member-calls.",
+  "x-oversire-schema": 3,
   "$defs": {
-    "AppCall": {
-      "description": "One action for the app. action is an id of the action catalog, for example epic.list. args holds the args of the action. agent names the agent that ran the command. The events of a change name it as the actor.",
-      "type": "object",
-      "properties": {
-        "id": { "description": "The id of the call. The daemon makes it.", "type": "string", "minLength": 1 },
-        "action": { "description": "A free string, an id of the action catalog. The CI actions are below (ci.json). A `ci.*` read action on a repo that OverSire does not track answers notAllowed.\n\nci.log: args {repo, jobId, lines?} (lines 1 to 2000, default 200), data CILogView (P1).\nci.jobs: args {repo, runId, attempt?, fresh?}, data CIJobsDoc (P1).\nci.workflows: args {repo}, data CIWorkflows (P1).\nci.refresh: args {repo}, no data. The app fetches the runs of the repo once (P1).\nci.rerun, ci.rerunJob, ci.cancel, ci.dispatch, ci.approve: args CIActionRequest, data CIActionResult (P2).\nci.explain: args CIExplainRequest plus runId, data CIExplanation (P3). The app runs the AI task on a cache miss.\n\nvendor.install, vendor.remove: args VendorActionArgs, data VendorChange. Local CLI only.", "type": "string", "minLength": 1 },
-        "args": { "type": "object" },
-        "agent": { "description": "For example codex or claude. Absent: a human ran the command.", "type": "string", "minLength": 1 },
-        "command": { "description": "The command words without the args, for example item create. The daemon names it in the app.opened event.", "type": "string", "minLength": 1 },
-        "client": { "description": "The paired oversire CLI on another machine, or the daemon of a machine with no app that forwards the call of its CLI. The daemon fills it from the credential and drops a value of the body. Absent: the CLI of this Mac.", "$ref": "#/$defs/MemberCaller" }
-      },
-      "required": ["id", "action", "args"],
-      "additionalProperties": false
-    },
     "AppCallStatus": {
-      "description": "ok: the action ran. failed: the action ran and did not work. notAllowed: the action did not run (not in the allowed list, a bad arg, an unknown project or epic).",
+      "description": "ok: the action ran. failed: the action ran and did not work. notAllowed: the action did not run (no such action, a bad arg, an unknown project or epic).",
       "enum": ["ok", "failed", "notAllowed"]
     },
     "AppCallResult": {
-      "description": "The answer of the app to one AppCall. summary is one short text for a human. data is the JSON result of a read action, for --json.",
+      "description": "The answer of one action. summary is one short text for a human. data is the JSON result of a read action, for --json.",
       "type": "object",
       "properties": {
-        "id": { "description": "The id of the AppCall.", "type": "string", "minLength": 1 },
+        "id": { "description": "The id of the call.", "type": "string", "minLength": 1 },
         "status": { "$ref": "#/$defs/AppCallStatus" },
         "summary": { "type": "string" },
         "data": { "description": "Any JSON value." }
       },
       "required": ["id", "status", "summary"],
-      "additionalProperties": false
-    },
-    "AppCallFrame": {
-      "description": "The frame of the daemon on the WebSocket of the app.",
-      "type": "object",
-      "properties": {
-        "type": { "const": "appCall" },
-        "call": { "$ref": "#/$defs/AppCall" }
-      },
-      "required": ["type", "call"],
       "additionalProperties": false
     },
     "MemberCaller": {
@@ -57,7 +33,7 @@
       "additionalProperties": false
     },
     "MemberCallRequest": {
-      "description": "The body of POST /v1/member-calls. action is an id of the action catalog. args holds the args of the action.",
+      "description": "The body of POST /v1/member-calls. action is an id of the table of actions. args holds the args of the action.",
       "type": "object",
       "properties": {
         "action": { "type": "string", "minLength": 1 },
@@ -67,7 +43,7 @@
       "additionalProperties": false
     },
     "MemberCall": {
-      "description": "One action for the source app, from a client app. The result is AppCallResult. A refused call gives notAllowed. A settings conflict gives failed with data {\"conflict\": true}.",
+      "description": "One action of a client app. The home daemon makes it from a MemberCallRequest and runs it. The result is AppCallResult. A refused call gives notAllowed. A settings conflict gives failed with data {\"conflict\": true}.",
       "type": "object",
       "properties": {
         "id": { "description": "The id of the call. The daemon makes it.", "type": "string", "minLength": 1 },
@@ -75,25 +51,15 @@
         "args": { "type": "object" },
         "from": { "$ref": "#/$defs/MemberCaller" },
         "cli": {
-          "description": "Set when an oversire command sends the call through a daemon. The app names the agent as the actor, via cli@<machine>. Absent: a click of a client app.",
+          "description": "Set when an oversire command sends the call through a daemon. The daemon names the agent as the actor, via cli@<machine>. Absent: a click of a client app.",
           "type": "object",
           "properties": {
-            "agent": { "description": "<harness> <session>, as AppCall.agent. Absent: a human ran the command.", "type": "string", "minLength": 1 }
+            "agent": { "description": "<harness> <session>. Absent: a human ran the command.", "type": "string", "minLength": 1 }
           },
           "additionalProperties": false
         }
       },
       "required": ["id", "action", "args", "from"],
-      "additionalProperties": false
-    },
-    "MemberCallFrame": {
-      "description": "The frame of the daemon on the WebSocket of the source app.",
-      "type": "object",
-      "properties": {
-        "type": { "const": "memberCall" },
-        "call": { "$ref": "#/$defs/MemberCall" }
-      },
-      "required": ["type", "call"],
       "additionalProperties": false
     },
     "ActionKind": { "description": "read: changes nothing. change: changes data. outward: other people see the change. settings: changes a setting.", "enum": ["read", "change", "outward", "settings"] },
@@ -137,10 +103,10 @@
       "additionalProperties": false
     },
     "ActionRequest": {
-      "description": "The body of POST /v1/actions/{id}. agent and command are as in AppCall.",
+      "description": "The body of POST /v1/actions/{id}. agent names the agent that ran the command. Absent: a human ran it. command is the command words without the args, for example item create.",
       "type": "object",
       "properties": {
-        "args": { "type": "object" },
+        "args": { "description": "The keys depend on the action. The CI actions are below (ci.json). A `ci.*` read action on a repo that OverSire does not track answers notAllowed.\n\nci.log: args {repo, jobId, lines?} (lines 1 to 2000, default 200), data CILogView (P1).\nci.jobs: args {repo, runId, attempt?, fresh?}, data CIJobsDoc (P1).\nci.workflows: args {repo}, data CIWorkflows (P1).\nci.refresh: args {repo}, no data. The daemon fetches the runs of the repo once (P1).\nci.rerun, ci.rerunJob, ci.cancel, ci.dispatch, ci.approve: args CIActionRequest, data CIActionResult (P2).\nci.explain: args CIExplainRequest plus runId, data CIExplanation (P3). The daemon runs the AI task on a cache miss.\n\nvendor.install, vendor.remove: args VendorActionArgs, data VendorChange. Local CLI only.", "type": "object" },
         "agent": { "type": "string" },
         "command": { "type": "string" }
       },
@@ -148,7 +114,7 @@
       "additionalProperties": false
     },
     "VendorRunArgs": {
-      "description": "The args of the app call vendor.run. The app runs the vendor CLI of an account with the token of its Keychain (OVERSIRE-567). Give exactly one of project and account. project is a project key and the app takes its tracker account. account is <provider>:<id> or <id>. args is the command of the vendor CLI with its flags, command first. cwd is the working folder. The app serves vendor.list, vendor.run and vendor.skill only from the CLI (this Mac or a paired cli device), never from a member call. A paired CLI sends no cwd. The app ignores cwd for a call with client.",
+      "description": "The args of the action vendor.run. The app runs the vendor CLI of an account with the token of its Keychain (OVERSIRE-567). Give exactly one of project and account. project is a project key and the app takes its tracker account. account is <provider>:<id> or <id>. args is the command of the vendor CLI with its flags, command first. cwd is the working folder. The app serves vendor.list, vendor.run and vendor.skill only from the CLI (this Mac or a paired cli device), never from a member call. A paired CLI sends no cwd. The app ignores cwd for a call with client.",
       "type": "object",
       "properties": {
         "project": { "type": "string", "minLength": 1 },
@@ -217,7 +183,7 @@
       "additionalProperties": false
     },
     "VendorAccountAddArgs": {
-      "description": "The args of the app call vendorAccount.add. values holds the fields that are not secret, for example workspace or server. token is a secret. Only a person on the home machine runs vendorAccount.add, never an agent. replace changes an account that exists. replacing is <provider>:<id> of the account that a form changes. A change with no token keeps the stored one.",
+      "description": "The args of the action vendorAccount.add. values holds the fields that are not secret, for example workspace or server. token is a secret. Only a person on the home machine runs vendorAccount.add, never an agent. replace changes an account that exists. replacing is <provider>:<id> of the account that a form changes. A change with no token keeps the stored one.",
       "type": "object",
       "properties": {
         "provider": { "type": "string", "minLength": 1 },
@@ -230,7 +196,7 @@
       "additionalProperties": false
     },
     "VendorSkillArgs": {
-      "description": "The args of the app call vendor.skill. vendor is a provider id: plane, bigtimer or github. The app serves vendor.skill only from the local CLI, never from a member call. It is a read and writes no event.",
+      "description": "The args of the action vendor.skill. vendor is a provider id: plane, bigtimer or github. The app serves vendor.skill only from the local CLI, never from a member call. It is a read and writes no event.",
       "type": "object",
       "properties": {
         "vendor": { "type": "string", "minLength": 1 }
@@ -252,7 +218,7 @@
       "additionalProperties": false
     },
     "VendorActionArgs": {
-      "description": "The args of the app calls vendor.install and vendor.remove (OVERSIRE-582). vendor is a provider id, for example plane. The app serves them only from the local CLI, never from a member call.",
+      "description": "The args of the actions vendor.install and vendor.remove (OVERSIRE-582). vendor is a provider id, for example plane. The app serves them only from the local CLI, never from a member call.",
       "type": "object",
       "properties": {
         "vendor": { "type": "string", "minLength": 1 }
@@ -276,7 +242,7 @@
       "additionalProperties": false
     },
     "ProjectLinks": {
-      "description": "The data of the app calls project.links and project.setLinks: the Links card of a project. github lists the links, each an org or owner/repo. root is the workspace folder. missing lists the owner/name repos of the workspace folder that no link covers.",
+      "description": "The data of the actions project.links and project.setLinks: the Links card of a project. github lists the links, each an org or owner/repo. root is the workspace folder. missing lists the owner/name repos of the workspace folder that no link covers.",
       "type": "object",
       "properties": {
         "project": { "type": "string", "minLength": 1 },
@@ -289,7 +255,7 @@
       "additionalProperties": false
     },
     "ProjectRunbooks": {
-      "description": "The data of the app calls project.runbooks and project.setRunbooks (OVERSIRE-1079): the runbooks of a project. plan and ship are runbook ids: the runbook that plans an item of the project and the runbook that ships it. A missing plan, ship or agent is the default of the app. noSpec is the rule for an item with no spec: plan (plan it first) or hold.",
+      "description": "The data of the actions project.runbooks and project.setRunbooks (OVERSIRE-1079): the runbooks of a project. plan and ship are runbook ids: the runbook that plans an item of the project and the runbook that ships it. A missing plan, ship or agent is the default of the app. noSpec is the rule for an item with no spec: plan (plan it first) or hold.",
       "type": "object",
       "properties": {
         "project": { "type": "string", "minLength": 1 },
@@ -302,7 +268,7 @@
       "additionalProperties": false
     },
     "ProjectReview": {
-      "description": "The data of the app call project.review and the args of project.setReview (OVERSIRE-615). mode is the setting: auto, local or pr. effective is what applies to the folder of the call: local, pr, or unknown when the app cannot tell. detected says why auto chose it. repos lists the repos of the workspace folder with the base branch of the setting and the GitHub default. line is the text of \"This session\" in the ticket skill. The app renders it and the CLI prints it as it is.",
+      "description": "The data of the action project.review and the args of project.setReview (OVERSIRE-615). mode is the setting: auto, local or pr. effective is what applies to the folder of the call: local, pr, or unknown when the app cannot tell. detected says why auto chose it. repos lists the repos of the workspace folder with the base branch of the setting and the GitHub default. line is the text of \"This session\" in the ticket skill. The app renders it and the CLI prints it as it is.",
       "type": "object",
       "properties": {
         "project": { "type": "string", "minLength": 1 },
@@ -334,7 +300,7 @@
       "additionalProperties": false
     },
     "AutopilotStatus": {
-      "description": "The data of the app calls autopilot.get, autopilot.set, autopilot.pause and autopilot.resume (OVERSIRE-1097): the Autopilot switch of one project and what runs. state is on, paused or off. When state is paused, pausedBy names the pause that holds: the pause of the project (project) or the global pause (all). The global pause wins over the state of the project.",
+      "description": "The data of the actions autopilot.get, autopilot.set, autopilot.pause and autopilot.resume (OVERSIRE-1097): the Autopilot switch of one project and what runs. state is on, paused or off. When state is paused, pausedBy names the pause that holds: the pause of the project (project) or the global pause (all). The global pause wins over the state of the project.",
       "type": "object",
       "properties": {
         "project": { "description": "The identifier of the project, for example OVERSIRE.", "type": "string", "minLength": 1 },
@@ -464,7 +430,7 @@
       "additionalProperties": false
     },
     "AutopilotPreview": {
-      "description": "The data of the app call autopilot.preview (autopilot on --dry-run, OVERSIRE-1097): the order, the runbooks, the merge rule, the stop rules and the forecast of a project. The call changes nothing. A refusal says why on does not apply.",
+      "description": "The data of the action autopilot.preview (autopilot on --dry-run, OVERSIRE-1097): the order, the runbooks, the merge rule, the stop rules and the forecast of a project. The call changes nothing. A refusal says why on does not apply.",
       "type": "object",
       "properties": {
         "project": { "description": "The identifier of the project, for example OVERSIRE.", "type": "string", "minLength": 1 },
@@ -529,7 +495,7 @@
       "additionalProperties": false
     },
     "AutopilotOverview": {
-      "description": "The data of the app calls autopilot.list, autopilot.pauseAll and autopilot.resumeAll (OVERSIRE-1097): the global pause and one line for each project that has a switch. here is the status of the project of the folders of the call, when one matches.",
+      "description": "The data of the actions autopilot.list, autopilot.pauseAll and autopilot.resumeAll (OVERSIRE-1097): the global pause and one line for each project that has a switch. here is the status of the project of the folders of the call, when one matches.",
       "type": "object",
       "properties": {
         "allPausedUntil": { "description": "The end of the global pause. Absent or in the past: no global pause.", "type": "string", "format": "date-time" },

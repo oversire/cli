@@ -27,7 +27,7 @@ rm removes the finished worktrees of the item (and the merged branches). The dae
 With no --force, rm removes only the lines that are safe. --force also removes a worktree with changes that are not in the base branch.
 --line ID limits the cleanup to that line of the cleanup list of the item. Repeat it for more lines.
 An agent cannot run rm. Ask the user to run it. An agent can run rm --dry-run.
-Exit codes: 0 ok, 1 refused or failed, 2 usage, 3 no daemon or no app.`
+Exit codes: 0 ok, 1 refused or failed, 2 usage, 3 no daemon or the daemon is not ready.`
 
 // worktree runs `oversire worktree <ls|bindings|rm>`.
 func (c *cli) worktree(ctx context.Context, args []string) error {
@@ -104,7 +104,7 @@ func worktreeRow(w wire.WorktreeInfo) string {
 func (c *cli) worktreeListAll(ctx context.Context, asJSON bool) error {
 	f := c.newAppFlags("worktree ls")
 	*f.json = asJSON
-	return c.runApp(ctx, f, "worktree.list", map[string]any{}, func(data json.RawMessage) error {
+	return c.runAction(ctx, f, "worktree.list", map[string]any{}, func(data json.RawMessage) error {
 		var g wire.GroupWorktrees
 		if err := json.Unmarshal(data, &g); err != nil {
 			return err
@@ -203,7 +203,7 @@ func (c *cli) worktreeRemove(ctx context.Context, args []string) error {
 		if *force || len(lines) > 0 {
 			return f.usage(worktreeUsage, errors.New("--dry-run takes no --force and no --line"))
 		}
-		return c.runApp(ctx, f, "worktree.lines", a, c.printCleanupLines)
+		return c.runAction(ctx, f, "worktree.lines", a, c.printCleanupLines)
 	}
 	if *force {
 		a["force"] = true
@@ -211,7 +211,7 @@ func (c *cli) worktreeRemove(ctx context.Context, args []string) error {
 	if len(lines) > 0 {
 		a["lines"] = lines
 	}
-	return c.runApp(ctx, f, "worktree.remove", a, nil)
+	return c.runAction(ctx, f, "worktree.remove", a, nil)
 }
 
 func (c *cli) printCleanupLines(data json.RawMessage) error {

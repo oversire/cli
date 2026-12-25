@@ -118,12 +118,10 @@ func ticketLink(acts *action.Book) func(ctx context.Context, agent, key, url, ti
 		if err != nil {
 			return err
 		}
-		res, handled, err := acts.Take(ctx, wire.AppCall{ID: "a-" + wire.RandomHex(8), Action: "item.link", Args: args, Agent: agent})
+		res, err := acts.Command(ctx, "item.link", wire.ActionRequest{Args: args, Agent: agent})
 		switch {
 		case err != nil:
 			return err
-		case !handled:
-			return errors.New("the daemon does not run the actions yet")
 		case res.Status != wire.AppCallOK:
 			return errors.New(res.Summary)
 		}

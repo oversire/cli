@@ -46,7 +46,7 @@ const ciUsage = `usage:
 ignore hides a failed or stuck run from the status light. --off shows the run again. stats shows the CI use of all repos; --repo limits the tables to one repo.
 REF is a SHA, a branch, #PR, a PR URL or a run URL. The default is HEAD. R is owner/name; the default is the origin of the git folder.
 RUN is a run id or a run URL. The writes take --harness H and --session ID. The default ref of dispatch is the branch with an upstream, else the default branch.
-Exit codes of wait: 0 success, 1 failed or cancelled, 2 usage, 3 no daemon or no app, 4 timeout, 5 no runs.
+Exit codes of wait: 0 success, 1 failed or cancelled, 2 usage, 3 no daemon or the daemon is not ready, 4 timeout, 5 no runs.
 Exit codes of the writes: 0 ok (also when nothing changed), 1 refused or failed, 2 usage, 3 no daemon, no app or home offline; with --wait the codes of wait.
 With --notify, wait ends at once with exit 0 and OverSire types the result into the agent session when the runs end.
 If the runs have ended already, --notify works as a normal wait. It gives exit 2 for a session that cannot take text.
@@ -492,7 +492,7 @@ func (c *cli) ciPrinter() ciPrinter {
 
 func (c *cli) ciStatus(ctx context.Context, args []string) error {
 	var fresh *bool
-	_, repoFlag, asJSON, pos, err := c.ciFlags("status", args, func(fs *flag.FlagSet) { fresh = fs.Bool("fresh", false, "ask the app to fetch now") })
+	_, repoFlag, asJSON, pos, err := c.ciFlags("status", args, func(fs *flag.FlagSet) { fresh = fs.Bool("fresh", false, "fetch now") })
 	if err != nil {
 		return &exitError{exitCIUsage, err}
 	}
@@ -567,7 +567,7 @@ func (c *cli) ciShow(ctx context.Context, args []string) error {
 	var jobs, fresh *bool
 	var attempt *int
 	_, repoFlag, asJSON, pos, err := c.ciFlags("show", args, func(fs *flag.FlagSet) {
-		jobs, fresh = fs.Bool("jobs", false, "print the jobs"), fs.Bool("fresh", false, "ask the app to fetch now")
+		jobs, fresh = fs.Bool("jobs", false, "print the jobs"), fs.Bool("fresh", false, "fetch now")
 		attempt = fs.Int("attempt", 0, "the attempt")
 	})
 	if err != nil || len(pos) != 1 {
@@ -654,7 +654,7 @@ func (c *cli) ciLogs(ctx context.Context, args []string) error {
 	var failed, fresh *bool
 	var lines *int
 	_, repoFlag, asJSON, pos, err := c.ciFlags("logs", args, func(fs *flag.FlagSet) {
-		failed, fresh = fs.Bool("failed", false, "the argument is a run; print the log of each failed job"), fs.Bool("fresh", false, "ask the app to fetch now")
+		failed, fresh = fs.Bool("failed", false, "the argument is a run; print the log of each failed job"), fs.Bool("fresh", false, "fetch now")
 		lines = fs.Int("lines", 0, "the last N lines; 0 is the daemon default")
 	})
 	if err != nil || len(pos) != 1 || *lines < 0 {
@@ -711,7 +711,7 @@ func (c *cli) ciLogs(ctx context.Context, args []string) error {
 
 func (c *cli) ciWorkflows(ctx context.Context, args []string) error {
 	var fresh *bool
-	_, repoFlag, asJSON, pos, err := c.ciFlags("workflows", args, func(fs *flag.FlagSet) { fresh = fs.Bool("fresh", false, "ask the app to fetch now") })
+	_, repoFlag, asJSON, pos, err := c.ciFlags("workflows", args, func(fs *flag.FlagSet) { fresh = fs.Bool("fresh", false, "fetch now") })
 	if err != nil || len(pos) > 0 {
 		return ciUsageErr()
 	}
@@ -957,7 +957,7 @@ func (w *ciWaiter) checkStale(r wire.CIRollup) error {
 		w.staleSince = time.Now()
 	}
 	if time.Since(w.staleSince) >= ciStaleGrace {
-		return &exitError{exitCINoSource, errors.New("The OverSire app is not open, so the CI state is old. Open it, or check CI on the web.")}
+		return &exitError{exitCINoSource, errors.New("The daemon does not poll the CI, so the CI state is old. Run oversire status, or check CI on the web.")}
 	}
 	return nil
 }
@@ -1266,9 +1266,9 @@ type ciPrinter struct {
 // Fresh prints a line when the answer is old or the quota is low.
 func (p ciPrinter) Fresh(f wire.CIFreshness) {
 	if f.Stale && !f.AsOf.IsZero() {
-		fmt.Fprintf(p.w, "The CI state is %d min old. The OverSire app is not open, or it does not poll.\n", int(p.now().Sub(f.AsOf)/time.Minute))
+		fmt.Fprintf(p.w, "The CI state is %d min old. The daemon does not poll it. Run: oversire status\n", int(p.now().Sub(f.AsOf)/time.Minute))
 	} else if f.Stale {
-		fmt.Fprintln(p.w, "The CI state is old. The OverSire app is not open, or it does not poll.")
+		fmt.Fprintln(p.w, "The CI state is old. The daemon does not poll it. Run: oversire status")
 	}
 	if f.Degraded {
 		fmt.Fprintln(p.w, "The GitHub quota is low. OverSire fetches less.")
@@ -1615,7 +1615,7 @@ const ciHelp = `  oversire ci status [REF] [--repo R] [--fresh] [--json]
   oversire ci logs RUN|JOB [--failed] [--lines N] [--fresh] [--json]  print the tail of a job log
   oversire ci workflows [--fresh] [--json]             list the workflows of the repo
   oversire ci wait [REF] [--timeout 30m] [--until job|run|all] [--settle 60s] [--workflow W]... [--log-lines 40] [--json|--events]
-                                                       block until the CI ends or a job fails (exit 0 pass, 1 fail, 3 no app, 4 timeout, 5 no runs)
+                                                       block until the CI ends or a job fails (exit 0 pass, 1 fail, 3 no daemon, 4 timeout, 5 no runs)
   oversire ci watches [--json]                         list the CI watches of the group and the notify jobs of this machine
   oversire ci rerun RUN [--failed | --job JOB] [--wait]  run a CI run, its failed jobs or one job again
   oversire ci cancel RUN                               cancel a CI run

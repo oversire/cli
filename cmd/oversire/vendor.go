@@ -69,9 +69,9 @@ func (c *cli) vendorList(ctx context.Context, args []string) error {
 		return f.usage(vendorUsage, nil)
 	}
 	if *available {
-		return c.runApp(ctx, f, "vendor.catalog", map[string]any{}, c.printVendorCatalog)
+		return c.runAction(ctx, f, "vendor.catalog", map[string]any{}, c.printVendorCatalog)
 	}
-	return c.runApp(ctx, f, "vendor.list", map[string]any{}, c.printVendors)
+	return c.runAction(ctx, f, "vendor.list", map[string]any{}, c.printVendors)
 }
 
 func (c *cli) printVendorCatalog(data json.RawMessage) error {
@@ -100,7 +100,7 @@ func (c *cli) vendorSkill(ctx context.Context, args []string) error {
 	if len(pos) != 1 {
 		return f.usage(vendorUsage, nil)
 	}
-	return c.runApp(ctx, f, "vendor.skill", map[string]any{"vendor": pos[0]}, c.printVendorSkill)
+	return c.runAction(ctx, f, "vendor.skill", map[string]any{"vendor": pos[0]}, c.printVendorSkill)
 }
 
 func (c *cli) printVendorSkill(data json.RawMessage) error {
@@ -122,7 +122,7 @@ func (c *cli) vendorChange(ctx context.Context, action string, args []string) er
 	if len(pos) != 1 || pos[0] == "" {
 		return f.usage(vendorUsage, errors.New("give one vendor, for example plane"))
 	}
-	return c.runApp(ctx, f, action, map[string]any{"vendor": strings.ToLower(pos[0])}, nil)
+	return c.runAction(ctx, f, action, map[string]any{"vendor": strings.ToLower(pos[0])}, nil)
 }
 
 // vendorRun writes the stdout and the stderr of the vendor CLI as they are. A vendor exit that is not 0 gives exit 1.
@@ -164,7 +164,7 @@ func (c *cli) vendorRun(ctx context.Context, args []string) error {
 		call["cwd"] = wd
 	}
 
-	res, err := c.callApp(ctx, f, "vendor.run", call)
+	res, err := c.callAction(ctx, f, "vendor.run", call)
 	if err != nil {
 		return err
 	}

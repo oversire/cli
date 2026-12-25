@@ -28,7 +28,7 @@ Usage:
                                                        print the history digest of a session
   oversire step done --run <id> --step <step> --verdict pass|gaps|done|skipped|blocked [--note <text>]
                                                        end a runbook step (the agent of the step runs it)
-  oversire epic list [--project P]                     list the epics (the app on this Mac runs each epic command)
+  oversire epic list [--project P]                     list the epics (the daemon runs each epic command)
   oversire epic show <epic> [--project P]              show an epic: progress, forecast and numbered steps
   oversire epic plan --project P                       show the plan of the open epics
   oversire epic plan <epic> [--project P]              show the plan of one epic
@@ -107,7 +107,7 @@ Usage:
   oversire people list [--project P] [--json]          list the people of the trackers, code hosts and machines
   oversire activity list [--project P] [--unread] [--limit N] [--json]
                                                        list the tracker activity, newest first
-  oversire app run <action> ['<json args>']            run an action of the allowed list of the app on this Mac
+  oversire app run <action> ['<json args>']            run an action of the daemon
                                                        epic, project, item, intake, people, activity, app and vendor take --json, --harness H and --session ID
   oversire vendor ls [--json]                          list the vendor CLIs that OverSire can run, with the version and the state
   oversire vendor run [--project P | --account A] -- <command> [flags]
@@ -168,7 +168,7 @@ Usage:
   oversire ci logs RUN|JOB [--failed] [--lines N] [--fresh] [--json]  print the tail of a job log
   oversire ci workflows [--fresh] [--json]             list the workflows of the repo
   oversire ci wait [REF] [--timeout 30m] [--until job|run|all] [--settle 60s] [--workflow W]... [--log-lines 40] [--json|--events]
-                                                       block until the CI ends or a job fails (exit 0 pass, 1 fail, 3 no app, 4 timeout, 5 no runs)
+                                                       block until the CI ends or a job fails (exit 0 pass, 1 fail, 3 no daemon, 4 timeout, 5 no runs)
   oversire ci watches [--json]                         list the CI watches of the group and the notify jobs of this machine
   oversire ci rerun RUN [--failed | --job JOB] [--wait]  run a CI run, its failed jobs or one job again
   oversire ci cancel RUN                               cancel a CI run

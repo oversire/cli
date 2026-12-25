@@ -112,7 +112,7 @@ func whoami(ctx context.Context, d daemonClient) (machine string, home bool) {
 func (c *cli) trackerWrites(ctx context.Context, command string, writes []review.Write) string {
 	f := c.newAppFlags(command)
 	return review.Apply(writes, func(w review.Write) error {
-		res, err := c.callApp(ctx, f, w.Action, w.Args)
+		res, err := c.callAction(ctx, f, w.Action, w.Args)
 		if err == nil && res.Status != wire.AppCallOK {
 			err = errors.New(res.Summary)
 		}
