@@ -1,7 +1,7 @@
 import type { Resource } from '../../api/resource'
 import { canWrite } from '../../api/session'
 import type { RouteProps } from '../../shell/registry'
-import { setQuery } from '../../shell/router'
+import { navigate, setQuery } from '../../shell/router'
 import { Button } from '../../ui/Button'
 import { Chips } from '../../ui/Chips'
 import { IconButton } from '../../ui/IconButton'
@@ -42,7 +42,10 @@ export function RunsActions() {
       </Button>
       <Menu
         trigger={<IconButton icon="more" label="More actions" />}
-        items={[{ label: 'Run a workflow…', icon: 'runs', run: () => showWorkflow() }]}
+        items={[
+          { label: 'Run a workflow…', icon: 'runs', run: () => showWorkflow() },
+          { label: 'Start a conductor run…', icon: 'runs', run: () => navigate('run/conduct/new') },
+        ]}
       />
     </>
   )

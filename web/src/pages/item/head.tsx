@@ -64,6 +64,9 @@ function moreItems(item: ItemView, changed: () => void, hasRun: boolean, rename:
     : []
   if (canWrite.value) {
     own.push(
+      ...(openSubs(item.subItems)
+        ? [{ label: 'Run all sub-items…', run: () => navigate(`run/conduct/new?key=${key}`) }]
+        : []),
       { label: 'Rename', run: rename },
       { label: 'Enhance', run: () => navigate(`intake/enhance/${key}`) },
       ...(item.unread
