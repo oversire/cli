@@ -300,7 +300,7 @@ func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]named[func(conte
 		if err := c.logBook.Keep(filepath.Join(d.data, "logs")); err != nil {
 			c.log.Warn("logs: no file", "err", err)
 		}
-		d.srv.Handle(c.logBook.Routes(c.env("OVERSIRE_LOG_LEVEL") != "", c.saveLogLevel)...)
+		d.srv.Handle(webserver.LogRoutes(c.logBook, c.env("OVERSIRE_LOG_LEVEL") != "", c.saveLogLevel)...)
 	}
 
 	set := problems.NewSet(

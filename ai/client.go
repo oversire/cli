@@ -18,9 +18,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/logbook"
 	"github.com/oversire/cli/wire"
 )
 
@@ -535,5 +535,5 @@ func (c *Client) redact(ctx context.Context, text string) string {
 			text = strings.ReplaceAll(text, s, mask)
 		}
 	}
-	return logbook.Mask(text)
+	return obs.Mask(text)
 }

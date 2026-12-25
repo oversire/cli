@@ -57,7 +57,7 @@ func (c *cli) buildServer(ctx context.Context, p *parts) error {
 	srv.Stream = webserver.NewStream(rows.Log(), pageSignals, version)
 	srv.Handle(server.WebReportRoute(webserver.NewReportBook(c.log, srv.RoutePattern, time.Now)))
 	if c.logBook != nil {
-		srv.Handle(c.logBook.TraceRoute(rows.Log()))
+		srv.Handle(webserver.TraceRoute(c.logBook, rows.Log()))
 	}
 	// The drain publishes to srv, so it comes after srv.
 	eventSpool := events.NewSpool(events.SpoolPath(data))

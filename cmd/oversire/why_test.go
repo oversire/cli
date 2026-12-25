@@ -9,7 +9,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/events/eventstest"
-	"github.com/oversire/cli/logbook"
+	"github.com/oversire/cli/internal/core/obs"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -17,7 +18,7 @@ func init() { coverRoute("GET /v1/traces/{trace}", "why") }
 
 func TestWhy(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	book := logbook.New(&strings.Builder{}, &slog.LevelVar{})
+	book := obs.NewBook(&strings.Builder{}, &slog.LevelVar{})
 	dir := t.TempDir()
 	t.Cleanup(book.Close)
 	if err := book.Keep(dir); err != nil {
@@ -29,7 +30,7 @@ func TestWhy(t *testing.T) {
 		ActorType: wire.ActorProvider, Actor: "github", Via: "poll", Item: "OVERSIRE-12", Summary: "Test failed", Trace: trace}}); err != nil {
 		t.Fatal(err)
 	}
-	appDaemon(t, c, book.TraceRoute(rows.Log()))
+	appDaemon(t, c, webserver.TraceRoute(book, rows.Log()))
 	slog.New(book).Warn("request", "name", "GET /v1/x", "trace", trace, "err", "no file")
 	run := func(args ...string) (string, int) {
 		t.Helper()

@@ -6,19 +6,20 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/logbook"
+	"github.com/oversire/cli/internal/core/obs"
+	webserver "github.com/oversire/cli/internal/server"
 )
 
 func TestLogsCommand(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	level := &slog.LevelVar{}
-	book := logbook.New(&strings.Builder{}, level)
+	book := obs.NewBook(&strings.Builder{}, level)
 	dir := t.TempDir()
 	t.Cleanup(book.Close)
 	if err := book.Keep(dir); err != nil {
 		t.Fatal(err)
 	}
-	appDaemon(t, c, book.Routes(true, func(string) error { return nil })...)
+	appDaemon(t, c, webserver.LogRoutes(book, true, func(string) error { return nil })...)
 	log := slog.New(book)
 	log.Info("poll done", "account", "plane:acme")
 	log.Warn("poll failed")

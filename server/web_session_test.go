@@ -24,8 +24,8 @@ import (
 
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/obs"
 	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/logbook"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/websession"
 	"github.com/oversire/cli/wire"
@@ -527,7 +527,7 @@ func TestPairLogsNoSecret(t *testing.T) {
 func TestWebReportRights(t *testing.T) {
 	h := newHome(t)
 	var log bytes.Buffer
-	lines := slog.New(logbook.New(&log, new(slog.LevelVar)))
+	lines := slog.New(obs.NewBook(&log, new(slog.LevelVar)))
 	h.srv.Handle(server.WebReportRoute(webserver.NewReportBook(lines, h.srv.RoutePattern, func() time.Time { return h.now })))
 	const path, token = "/v1/web-reports", "ghp_0123456789abcdef0123"
 	body := `{"tab":"t1","reports":[{"kind":"call","message":"token=` + token + `","stack":"at f (a.js:1:2) ` + token + `",` +

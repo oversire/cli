@@ -1,87 +1,64 @@
-package logbook_test
+package server_test
 
 import (
+	"context"
 	"encoding/json"
-	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/eventlog"
-	"github.com/oversire/cli/events/eventstest"
-	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/obs"
-	"github.com/oversire/cli/logbook"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/server"
 )
 
-type answerBrowser struct{}
+// traceRows stands in for the event log.
+type traceRows []event.Row
 
-func (answerBrowser) Verify(token string) (server.Caller, bool) {
-	return server.Caller{DeviceID: "web1", Access: wire.WebAnswer}, token == "t"
+func (rows *traceRows) ByTrace(_ context.Context, prefix string, _ int) ([]event.Row, error) {
+	var out []event.Row
+	for _, r := range *rows {
+		if strings.HasPrefix(r.Trace, prefix) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 func TestLogRoutes(t *testing.T) {
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
-	off := false
-	info := func() wire.DaemonInfo { return wire.DaemonInfo{Machine: "mbp", Contract: wire.DaemonContract} }
-	events := eventlog.New(1)
-	srv := server.NewServer(config.ServeConfig{Port: port, Tailscale: &off}, info, nil, events, sessions.NewBook("mbp", "", events, nil), nil)
-	srv.Log = slog.New(slog.DiscardHandler)
-	srv.Names, srv.Browsers = func() []string { return []string{"mbp"} }, answerBrowser{}
-
 	var stderr strings.Builder
-	book := logbook.New(&stderr, &slog.LevelVar{})
+	book := obs.NewBook(&stderr, &slog.LevelVar{})
 	dir := t.TempDir()
 	t.Cleanup(book.Close)
 	if err := book.Keep(dir); err != nil {
 		t.Fatal(err)
 	}
 	saved := ""
-	srv.Handle(book.Routes(false, func(level string) error { saved = level; return nil })...)
-	rows := eventstest.Open(t, time.Now)
-	srv.Handle(book.TraceRoute(rows.Log()))
-	done := make(chan struct{})
-	go func() { _ = srv.Run(t.Context()); close(done) }()
-	t.Cleanup(func() { <-done })
-
-	call := func(method, path, body string) (int, string) {
-		t.Helper()
-		var resp *http.Response
-		for range 100 {
-			req, _ := http.NewRequest(method, "http://"+ln.Addr().String()+path, strings.NewReader(body))
-			req.Header.Set("Content-Type", "application/json")
-			if resp, err = http.DefaultClient.Do(req); err == nil {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
+	rows := &traceRows{}
+	mux := http.NewServeMux()
+	routes := server.LogRoutes(book, false, func(level string) error { saved = level; return nil })
+	for _, r := range append(routes, server.TraceRoute(book, rows)) {
+		// The log holds texts of the user.
+		if r.Access != server.LoopbackOnly {
+			t.Error(r.Pattern, r.Access)
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		b, _ := io.ReadAll(resp.Body)
-		return resp.StatusCode, string(b)
+		mux.HandleFunc(r.Pattern, r.Handle)
 	}
-	page := func(query string) wire.LogsPage {
+	call := func(method, path, body string) (int, string) {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+		return w.Code, w.Body.String()
+	}
+	page := func(query string) server.LogsPage {
 		t.Helper()
 		code, body := call(http.MethodGet, "/v1/logs"+query, "")
-		var p wire.LogsPage
+		var p server.LogsPage
 		if code != http.StatusOK || json.Unmarshal([]byte(body), &p) != nil {
 			t.Fatal(code, body)
 		}
@@ -140,20 +117,18 @@ func TestLogRoutes(t *testing.T) {
 	// A trace has its events, log lines and web reports in the order of time. A web report has the time of the page.
 	const other = "4bf92f0000000000000000000000000a"
 	start := time.Now().Add(-time.Hour).UTC().Truncate(time.Millisecond)
-	draft := wire.EventDraft{ActorType: wire.ActorSystem, Actor: "poll", Via: "daemon", Kind: "session.started", Trace: trace}
+	draft := event.Row{Kind: "session.started", Trace: trace}
 	first, private, older := draft, draft, draft
 	first.ID, first.At, first.Summary, first.Item = "github:run/1", start, "Test failed", "OVERSIRE-12"
 	private.ID, private.At, private.Summary, private.Private, private.Cause = "claude:turn/1", start.Add(2*time.Minute), "my secret plan", true, "github:run/1"
 	older.ID, older.At, older.Trace = "github:run/0", start.Add(-time.Minute), other
-	if _, err := rows.Append(t.Context(), []wire.EventDraft{first, private, older}); err != nil {
-		t.Fatal(err)
-	}
+	*rows = traceRows{first, private, older}
 	slog.New(book).Info("web", "source", "web", "kind", "render", "err", "rows is undefined", "trace", trace,
 		"at", start.Add(time.Minute).Format(time.RFC3339Nano))
-	trail := func(prefix string) wire.TracePage {
+	trail := func(prefix string) server.TracePage {
 		t.Helper()
 		code, body := call(http.MethodGet, "/v1/traces/"+prefix, "")
-		var p wire.TracePage
+		var p server.TracePage
 		if code != http.StatusOK || json.Unmarshal([]byte(body), &p) != nil {
 			t.Fatal(code, body)
 		}
@@ -178,20 +153,6 @@ func TestLogRoutes(t *testing.T) {
 	}
 	if code, _ := call(http.MethodGet, "/v1/traces/4bf92", ""); code != http.StatusBadRequest {
 		t.Fatal(code)
-	}
-
-	// A browser with the level "Read and answer" does not read the log.
-	for _, path := range []string{"/v1/logs", "/v1/traces/" + trace} {
-		r := httptest.NewRequest(http.MethodGet, "http://mbp:7443"+path, nil)
-		r.Header.Set("X-Forwarded-For", "100.64.0.2")
-		r.Header.Set("X-Forwarded-Proto", "https")
-		r.Header.Set(server.CSRFHeader, "1")
-		r.Header.Set("Cookie", "__Secure-oversire_"+strconv.Itoa(port)+"=t")
-		w := httptest.NewRecorder()
-		srv.Proxied().ServeHTTP(w, r)
-		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "read and answer") {
-			t.Fatal(path, w.Code, w.Body)
-		}
 	}
 
 	if code, _ := call(http.MethodDelete, "/v1/logs", ""); code != http.StatusOK || len(page("").Lines) != 0 {
