@@ -1,4 +1,5 @@
 import { current, navigate } from '../shell/router'
+import type { AppCallResult } from './wire/app-call'
 
 // ApiError is each failure of a call. Status 0 is no connection.
 export class ApiError extends Error {
@@ -55,6 +56,17 @@ export function send<T>(
   const init: RequestInit = { method, headers: { 'Content-Type': 'application/json' } }
   if (body !== undefined) init.body = JSON.stringify(body)
   return call<T>(path, init, o)
+}
+
+export type BatchCall = { as?: string; action: string; args: object }
+
+// Makes many changes in one call (item.batch). The home stops after its time limit: the same id sends the rest.
+export async function batch(calls: BatchCall[]): Promise<AppCallResult> {
+  const args = { id: hex(16), calls }
+  for (;;) {
+    const r = await send<AppCallResult>('POST', '/v1/actions/item.batch', { args })
+    if (!(r.data as { more?: boolean } | undefined)?.more) return r
+  }
 }
 
 // Gives the WebSocket URL of a stream route on the host of the page.
