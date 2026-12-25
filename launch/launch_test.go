@@ -31,6 +31,7 @@ import (
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/provider/oversire/oversiretest"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
@@ -185,10 +186,16 @@ func (r *rows) Append(_ context.Context, d []wire.EventDraft) ([]wire.Event, err
 	return nil, nil
 }
 
-// vendors gives the fake tracker.
-type vendors struct{ f *providertest.FakeTracker }
+// vendors gives the fake tracker, and the built-in tracker for its account.
+type vendors struct {
+	f    *providertest.FakeTracker
+	home *provider.Tracker
+}
 
-func (v vendors) Provider(context.Context, wire.AccountID) (provider.Provider, error) {
+func (v vendors) Provider(_ context.Context, id wire.AccountID) (provider.Provider, error) {
+	if id == oversiretest.Account {
+		return *v.home, nil
+	}
 	return v.f, nil
 }
 func (vendors) Name(string) string          { return "Fake" }
@@ -209,6 +216,7 @@ type rig struct {
 	read             poll.TrackerRead // the loaded project
 	files            string           // the folder of the uploaded files
 	desk             *launch.Desk
+	home             provider.Tracker // the built-in tracker
 }
 
 // abs makes a Unix path of a test absolute on each system.
@@ -289,7 +297,7 @@ func newRig(t *testing.T) *rig {
 	r.bindings = store.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, device)
 	r.links = store.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device)
 	r.writer = capture.NewWriter(r.rows, nil, nil, "mbp", "fritz", nil)
-	board := work.NewBoard(work.Options{Docs: d, Vendors: vendors{r.tracker}, Settings: r.set, Rows: r.writer, Machine: device, Now: clock,
+	board := work.NewBoard(work.Options{Docs: d, Vendors: vendors{r.tracker, &r.home}, Settings: r.set, Rows: r.writer, Machine: device, Now: clock,
 		Refresh: func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
 			return wire.VendorRefreshAnswer{}, nil
 		}})

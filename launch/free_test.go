@@ -7,11 +7,13 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/provider/oversire/oversiretest"
 	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
 )
@@ -197,6 +199,41 @@ func TestSessionNew(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A new session makes its intake item and its file in the built-in tracker.
+func TestFreeSessionBuiltin(t *testing.T) {
+	home, _, _, _ := oversiretest.Open(t, "APP")
+	r := newRig(t)
+	r.home = home
+	projects, err := home.Projects(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := projects[0]
+	if err := r.docs.PutProject(t.Context(), poll.TrackerRead{Summary: app, FetchedAt: now, Intake: []provider.IntakeItem{}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	r.edit(settings.Projects, func(v map[string]any) {
+		v["orca"] = map[string]any{"roots": map[string]any{app.Ref.StoreKey(): repoDir}}
+	})
+	args, err := json.Marshal(map[string]any{"project": "APP", "prompt": "The window sticks", "intake": true,
+		"files": []string{r.upload("a.txt", "data of a.txt")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := r.call("session.new", string(args), ""); res.Status != wire.AppCallOK || len(r.self.starts) != 1 ||
+		!strings.Contains(r.self.starts[0].Prompt, "APP-1") {
+		t.Fatalf("%s %q %+v", res.Status, res.Summary, r.self.starts)
+	}
+	made, err := home.(provider.IntakeTriager).Intake(t.Context(), app.Ref)
+	if err != nil || len(made) != 1 {
+		t.Fatalf("intake %+v %v", made, err)
+	}
+	files, err := home.(provider.AttachmentReader).Attachments(t.Context(), wire.ItemRef{Project: app.Ref, ID: made[0].WorkItemID})
+	if err != nil || len(files) != 1 || files[0].Name != "a.txt" {
+		t.Errorf("files %+v %v", files, err)
 	}
 }
 
