@@ -40,6 +40,41 @@ func (m *Images) Routes(home func(http.HandlerFunc) http.HandlerFunc) []server.R
 	}
 }
 
+// put keeps the bytes of a file under their hash in the ticket store, for an item.attach that comes next.
+func (m *Images) put(w http.ResponseWriter, r *http.Request) {
+	sha := r.PathValue("sha256")
+	if !fileHash.MatchString(sha) {
+		server.WriteError(w, http.StatusBadRequest, "Give the SHA-256 hash of the file: 64 characters, 0 to 9 and a to f.")
+		return
+	}
+	keeper, err := adapter[provider.BytesKeeper](r.Context(), m.b,
+		wire.AccountID{Provider: provider.BuiltinID, ID: provider.BuiltinAccount})
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	has, err := keeper.HasBytes(r.Context(), sha)
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	if has {
+		_, _ = io.Copy(io.Discard, r.Body) // the caller sends the whole file before it reads the answer
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	switch err := keeper.PutBytes(r.Context(), sha, r.Body); {
+	case errors.Is(err, provider.ErrTooLarge):
+		server.WriteError(w, http.StatusRequestEntityTooLarge, "The file is larger than 100 MB.")
+	case errors.Is(err, provider.ErrHash):
+		server.WriteError(w, http.StatusUnprocessableEntity, "The bytes have a different hash.")
+	case err != nil:
+		server.Fail(w, err)
+	default:
+		w.WriteHeader(http.StatusCreated)
+	}
+}
+
 // download sends a file as an attachment, so a browser does not show it as a page.
 func (m *Images) download(w http.ResponseWriter, r *http.Request) {
 	key, id := r.URL.Query().Get("key"), r.PathValue("id")
@@ -98,41 +133,6 @@ func (m *Images) open(ctx context.Context, key, id string) (io.ReadCloser, strin
 	}
 	body, err := m.signed(ctx, "file", address)
 	return body, files[n].Name, err
-}
-
-// put keeps the bytes of a file under their hash in the ticket store, for an item.attach that comes next.
-func (m *Images) put(w http.ResponseWriter, r *http.Request) {
-	sha := r.PathValue("sha256")
-	if !fileHash.MatchString(sha) {
-		server.WriteError(w, http.StatusBadRequest, "Give the SHA-256 hash of the file: 64 characters, 0 to 9 and a to f.")
-		return
-	}
-	keeper, err := adapter[provider.BytesKeeper](r.Context(), m.b,
-		wire.AccountID{Provider: provider.BuiltinID, ID: provider.BuiltinAccount})
-	if err != nil {
-		server.Fail(w, err)
-		return
-	}
-	has, err := keeper.HasBytes(r.Context(), sha)
-	if err != nil {
-		server.Fail(w, err)
-		return
-	}
-	if has {
-		_, _ = io.Copy(io.Discard, r.Body) // the caller sends the whole file before it reads the answer
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	switch err := keeper.PutBytes(r.Context(), sha, r.Body); {
-	case errors.Is(err, provider.ErrTooLarge):
-		server.WriteError(w, http.StatusRequestEntityTooLarge, "The file is larger than 100 MB.")
-	case errors.Is(err, provider.ErrHash):
-		server.WriteError(w, http.StatusUnprocessableEntity, "The bytes have a different hash.")
-	case err != nil:
-		server.Fail(w, err)
-	default:
-		w.WriteHeader(http.StatusCreated)
-	}
 }
 
 func (m *Images) get(w http.ResponseWriter, r *http.Request) {
