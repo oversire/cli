@@ -203,7 +203,7 @@ type ConductLogLine struct {
 	Actor     string    `json:"actor,omitempty"` // the name of an agent; empty for a person
 }
 
-// ConductRun is the record of a run: the answer of the /v1/runs routes and the run of a conductRun frame.
+// ConductRun is the record of a run: the answer of the /v1/runs routes.
 type ConductRun struct {
 	ID           string            `json:"id"`
 	Scope        ConductScope      `json:"scope"`

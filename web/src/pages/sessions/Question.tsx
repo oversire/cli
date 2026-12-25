@@ -1,7 +1,7 @@
 // The question form, the send of an answer and the Keep going line.
 import { signal } from '@preact/signals'
 import { useMemo, useRef, useState } from 'preact/hooks'
-import { errorText, send } from '../../api/client'
+import { errorText, headers, send } from '../../api/client'
 import { session } from '../../api/session'
 import type { DaemonAnswerResult, QuestionRow, QuestionRowItem } from '../../api/wire/daemon'
 import { useKeys } from '../../shell/registry'
@@ -35,7 +35,7 @@ async function post(q: QuestionRow, items: AnswerItems): Promise<DaemonAnswerRes
   const res = await fetch(path, {
     method: 'POST',
     keepalive: true,
-    headers: { 'Content-Type': 'application/json', 'X-OverSire-CSRF': '1' },
+    headers: headers({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(body),
   })
   return answerResult(await res.json().catch(() => ({})), res.status)

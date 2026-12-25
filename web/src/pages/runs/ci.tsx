@@ -65,7 +65,7 @@ function explanation(run: CIRunView) {
         throw err
       }
     },
-    { store: true },
+    ['state/store'],
   )
 }
 
@@ -155,7 +155,7 @@ function Jobs({ run, jobs, job }: { run: CIRunView; jobs: CIJob[]; job: CIJob })
 
 function JobLog({ run, job }: { run: CIRunView; job: CIJob }) {
   const r = useData(
-    resource(`runs:job-log:${run.repo}:${job.id}`, (signal) => jobLines(run, job.id, signal), {}),
+    resource(`runs:job-log:${run.repo}:${job.id}`, (signal) => jobLines(run, job.id, signal), []),
   )
   const log = r.data.value
   const lines = useMemo(() => (log ? new LogBook().add(log.lines.join('\n'), true) : []), [log])
@@ -316,7 +316,7 @@ export function CIPage({ params, query }: RouteProps) {
     resource(
       `runs:ci-run:${repo}:${id}:${attempt ?? ''}`,
       (signal) => get<CIRunAnswer>(runRoute(id), { query: { repo, attempt }, signal }),
-      { mirror: true, store: true },
+      ['state/feed', 'state/store'],
     ),
   )
   const run = r.data.value?.run

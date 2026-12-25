@@ -23,21 +23,21 @@ type PlacementEvents interface {
 
 // PlacementRoutes are the routes of the Verify placement. Home keeps it. A member daemon forwards the call to home.
 type PlacementRoutes struct {
-	l      *Ledger
-	fwd    *ci.Forward
-	g      Members
-	events PlacementEvents
-	notify func(any)
-	clock  func() time.Time
-	mu     sync.Mutex
+	l       *Ledger
+	fwd     *ci.Forward
+	g       Members
+	events  PlacementEvents
+	changed func()
+	clock   func() time.Time
+	mu      sync.Mutex
 }
 
-// NewPlacementRoutes makes the routes. events and notify can be nil.
-func NewPlacementRoutes(l *Ledger, fwd *ci.Forward, g Members, events PlacementEvents, notify func(any), clock func() time.Time) *PlacementRoutes {
+// NewPlacementRoutes makes the routes. events and changed can be nil.
+func NewPlacementRoutes(l *Ledger, fwd *ci.Forward, g Members, events PlacementEvents, changed func(), clock func() time.Time) *PlacementRoutes {
 	if clock == nil {
 		clock = time.Now
 	}
-	return &PlacementRoutes{l: l, fwd: fwd, g: g, events: events, notify: notify, clock: clock}
+	return &PlacementRoutes{l: l, fwd: fwd, g: g, events: events, changed: changed, clock: clock}
 }
 
 func (pr *PlacementRoutes) Routes() []server.Route {
@@ -109,8 +109,8 @@ func (pr *PlacementRoutes) put(w http.ResponseWriter, r *http.Request) {
 			via = "app@" + by
 		}
 		pr.record(r.Context(), by, via, keys, now)
-		if pr.notify != nil {
-			pr.notify(wire.VerifyPlacementFrame{Type: "verifyPlacement", Placement: out})
+		if pr.changed != nil {
+			pr.changed()
 		}
 	}
 	server.WriteJSON(w, http.StatusOK, out)

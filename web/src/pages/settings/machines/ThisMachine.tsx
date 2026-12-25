@@ -36,12 +36,12 @@ export function Tests() {
   const slots = useResource(
     'machines:slots',
     (signal) => get<VerifyMachineSettings>('/v1/verify/machine', { signal }),
-    { store: true },
+    ['state/store'],
   )
   const placement = useResource(
     'machines:placement',
     (signal) => get<VerifyPlacement>('/v1/verify/placement', { signal }),
-    { verifyPlacement: true, store: true },
+    ['state/verify', 'state/store'],
   )
   const here = session.value?.machine ?? 'this machine'
   const setMachine = async (value: VerifyMachineSettings) => {
@@ -161,12 +161,12 @@ export function Hooks() {
   const hooks = useResource(
     'machines:hooks',
     (signal) => get<HarnessHooks[]>('/v1/hooks/install', { signal }),
-    {},
+    [],
   )
   const settings = useResource(
     'machines:hook-settings',
     (signal) => get<HookSettings>('/v1/hooks/settings', { signal }),
-    {},
+    [],
   )
   const here = session.value?.machine ?? 'this machine'
   const change = async (method: 'POST' | 'DELETE', name: string) => {
@@ -256,7 +256,7 @@ function Runtimes({ machine }: { machine: string }) {
   const runtimes = useResource(
     `machines:runtimes:${machine}`,
     (signal) => get<DaemonRuntimesPage>('/v1/runtimes', { query, signal }),
-    { group: true },
+    ['state/group'],
   )
   const [pairing, setPairing] = useState<DaemonRuntime>()
   const path = (id: string, verb: 'pair' | 'retry'): `/v1/${string}` =>

@@ -79,9 +79,10 @@ func (s *Server) accessLog(via string, next http.Handler) http.Handler {
 // MarkRead marks the work of ctx as a read for the log: it changes nothing.
 func MarkRead(ctx context.Context) { obs.Current(ctx).Read() }
 
-// routine tells a write that comes many times a minute: an agent hook, an event ack or a lease renew.
+// routine tells a write that comes many times a minute: an agent hook, an event ack, a lease renew or a report of
+// a page.
 func routine(path string) bool {
-	return path == "/v1/ack" || strings.HasPrefix(path, "/v1/hooks/") || strings.HasPrefix(path, "/v1/leases/")
+	return path == "/v1/ack" || path == "/v1/web-reports" || strings.HasPrefix(path, "/v1/hooks/") || strings.HasPrefix(path, "/v1/leases/")
 }
 
 // stream tells a request that stays open by design: the live view of a session.

@@ -29,7 +29,7 @@ export const useProjects = () =>
         projects.map((p) => read<AutopilotStatus>('autopilot.get', { project: p.identifier }, signal)),
       )
     },
-    { store: true, mirror: true, poke: true },
+    ['state/store', 'state/feed', 'state/sessions'],
   )
 
 const STATES: Record<AutopilotStatus['state'], { state: StatusKind; word: string }> = {
@@ -156,7 +156,7 @@ function AutopilotDialog({ project, onClose }: { project: string; onClose(): voi
   const status = useResource(
     `runbooks:autopilot:${project}`,
     (signal) => read<AutopilotStatus>('autopilot.get', { project }, signal),
-    { store: true, mirror: true, poke: true },
+    ['state/store', 'state/feed', 'state/sessions'],
   )
   const projects = useProjects()
   const run = async (id: string, args: object = {}) => {

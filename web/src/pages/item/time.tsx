@@ -71,9 +71,12 @@ function Turns({ turns }: { turns: Turn[] }) {
 
 // The sessions that the daemon could not tie to an item. The user ties one to this item.
 function Untied({ itemKey, changed }: { itemKey: string; changed(): void }) {
-  const list = useResource('item.untied', (signal) => get<AgentUntiedPage>('/v1/spans/untied', { signal }), {
-    event: true,
-  })
+  const list = useResource('item.untied', (signal) => get<AgentUntiedPage>('/v1/spans/untied', { signal }), [
+    'kind/session.*',
+    'kind/turn.*',
+    'kind/item.time_tied',
+    'kind/item.time_untied',
+  ])
   const sessions = list.data.value?.sessions ?? []
   if (!sessions.length || !canWrite.value) return null
   const tie = async (session: string) => {
@@ -116,7 +119,7 @@ export function TimeTab({ params, query }: RouteProps) {
     `item.spans:${key}:${subs}:${agent}`,
     async (signal) =>
       (await pages<AgentSpanPage>(itemPath(key, '/spans'), filter, signal)).flatMap((p) => p.spans),
-    { event: true },
+    [`item/${key}`],
   ).data.value
   const changed = () => void time.reload()
 

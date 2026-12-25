@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, errorText, get, send, streamURL } from './client'
+import { ApiError, causes, errorText, get, newTrace, send, streamURL } from './client'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -71,6 +71,21 @@ describe('get and send', () => {
     })
     await expect(get('/v1/a')).rejects.toBe(abort)
   })
+})
+
+it('sends one trace for each action of the user, or the trace of the change', async () => {
+  const fetch = answer(200, '{}')
+  const changed = new AbortController()
+  causes.set(changed.signal, 'b'.repeat(32))
+  await get('/v1/a')
+  await get('/v1/a')
+  newTrace()
+  await get('/v1/a')
+  await get('/v1/a', { signal: changed.signal })
+  const sent = fetch.mock.calls.map((c) => (c[1].headers as Record<string, string>).traceparent ?? '')
+  for (const h of sent) expect(h).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/)
+  const [first, second, third, fourth] = sent.map((h) => h.split('-')[1])
+  expect([second === first, third === first, fourth]).toEqual([true, false, 'b'.repeat(32)])
 })
 
 it('gives a stream URL on the host of the page', () => {

@@ -17,6 +17,14 @@ The key stays on the home machine, in its secret store. AI stays off until Test 
 
 The daemon of each machine keeps its log in `<data>/logs/daemon.jsonl`. The log holds no token, password or prompt. The page `/ui/settings/logs` and `oversire logs` show it. See "Log" in the [README](../README.md).
 
+### Web reports
+
+A page of the browser reports its own failures to the daemon (`POST /v1/web-reports`). The daemon writes one line for each report, with the message `web` and `source=web`. A tab counts an equal failure one time and sends at most 30 reports in a minute. The daemon takes at most 60 reports in a minute from one browser. `oversire logs --source web` shows the lines.
+
+### Why
+
+`oversire why <trace>` shows the events, the log lines and the web reports of one trace in the order of time. Take the trace from a line of `oversire logs` or from `oversire events ls --json`. A trace shows which call, job or event started the work.
+
 ### Problems
 
 A problem is a part that does not work now. It comes from the present state of the part, never from a log line. The sources are the vendor accounts, the polls, the cloud connection, the cloud alerts, a failed update, the agent hooks, the AI engine and, on the home, a member daemon that does not answer for 10 minutes.

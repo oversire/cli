@@ -1,7 +1,7 @@
 // The data and the writes of the intake pages.
 import { computed } from '@preact/signals'
 import { useEffect } from 'preact/hooks'
-import { ApiError, errorText, get, send } from '../../api/client'
+import { ApiError, errorText, get, headers, send } from '../../api/client'
 import { type Resource, resource } from '../../api/resource'
 import { session } from '../../api/session'
 import type { AppCallResult } from '../../api/wire/app-call'
@@ -12,7 +12,7 @@ import type { Badge } from '../../shell/registry'
 import { toast } from '../../ui/toast'
 import { type Call, headline } from './triage'
 
-const LIVE = { mirror: true, store: true, poke: true } as const
+const LIVE = ['state/feed', 'state/store', 'state/sessions'] as const
 
 export async function read<T>(id: string, args: object, signal?: AbortSignal): Promise<T> {
   const query = { args: JSON.stringify(args) }
@@ -58,7 +58,7 @@ export const enhanceView = (target: string) =>
 
 // For an item with no Enhance: there is nothing to read.
 export const noEnhance = () =>
-  resource<EnhanceView | undefined>('intake:no-enhance', async () => undefined, {})
+  resource<EnhanceView | undefined>('intake:no-enhance', async () => undefined, [])
 
 // The items that a merge can go into.
 export const openItems = (project: string) =>
@@ -66,7 +66,7 @@ export const openItems = (project: string) =>
     `intake:items:${project}`,
     (signal) =>
       read<ItemList>('item.list', { project, group: 'todo,progress,review,blocked', limit: 200 }, signal),
-    { mirror: true },
+    ['state/feed'],
   )
 
 // The projects and if each one has an intake.
@@ -100,7 +100,7 @@ const blobs = new Map<string, Promise<string | undefined>>()
 
 async function blobURL(path: string): Promise<string | undefined> {
   // An <img> sends no CSRF header, so the page reads the bytes.
-  const res = await fetch(path, { headers: { 'X-OverSire-CSRF': '1' } })
+  const res = await fetch(path, { headers: headers() })
   return res.ok ? URL.createObjectURL(await res.blob()) : undefined
 }
 

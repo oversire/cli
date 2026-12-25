@@ -36,17 +36,9 @@ type Routes struct {
 	human    string // the user of this machine, the actor of a human tie row
 }
 
-// NewRoutes makes the routes. notify sends a frame to the WebSocket clients (server.Server.Notify).
-func NewRoutes(store *Store, notify func(any), log *slog.Logger) *Routes {
+func NewRoutes(store *Store, log *slog.Logger) *Routes {
 	if log == nil {
 		log = slog.Default()
-	}
-	if notify != nil {
-		store.Subscribe(func(rows []wire.Event) {
-			for _, e := range rows {
-				notify(wire.NewEventFrame(e))
-			}
-		})
 	}
 	return &Routes{store: store, client: &http.Client{Timeout: 30 * time.Second}, log: log}
 }

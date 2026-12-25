@@ -2,8 +2,7 @@
 import { effect } from '@preact/signals'
 import { errorText, send } from '../api/client'
 import { type Live, live } from '../api/live'
-import type { OpenRouteFrame } from '../api/wire/link'
-import type { ClientState, Notice, NoticeCall, NoticeFrame, NoticeRemovedFrame } from '../api/wire/notice'
+import type { ClientState, Notice, NoticeCall } from '../api/wire/notice'
 import { toast } from '../ui/toast'
 import { navigate } from './router'
 
@@ -12,6 +11,7 @@ const REPORT_EVERY = 30_000
 export class PageNotices {
   private readonly shown = new Map<string, Notification>()
   private input = Date.now()
+  private offered = false // a reload, for a new version
 
   constructor(
     private readonly live: Live,
@@ -19,11 +19,11 @@ export class PageNotices {
   ) {}
 
   start(): void {
-    this.live.subscribe('notice', (f) => this.show((f as unknown as NoticeFrame).notice))
-    this.live.subscribe('noticeRemoved', (f) => this.remove((f as unknown as NoticeRemovedFrame).ids))
-    this.live.subscribe('openRoute', (f) => {
-      const { path, focus } = (f as unknown as OpenRouteFrame).open
-      navigate(focus ? `${path}?focus=${encodeURIComponent(focus)}` : path)
+    this.live.onClient('notice', (m) => m.notice && this.show(m.notice))
+    this.live.onClient('noticeRemoved', (m) => this.remove(m.ids ?? []))
+    this.live.onClient('openRoute', ({ open }) => {
+      if (!open) return
+      navigate(open.focus ? `${open.path}?focus=${encodeURIComponent(open.focus)}` : open.path)
     })
     for (const type of ['pointerdown', 'keydown']) {
       addEventListener(type, () => (this.input = Date.now()), { capture: true, passive: true })
@@ -32,6 +32,17 @@ export class PageNotices {
       if (this.live.connection.value === 'open') this.report()
     })
     setInterval(() => this.report(), REPORT_EVERY)
+  }
+
+  // An open tab keeps the old files. Offers a reload, one time.
+  newVersion(version?: string): void {
+    if (this.offered) return
+    this.offered = true
+    this.tell({
+      title: 'OverSire has a new version',
+      ...(version ? { body: version } : {}),
+      actions: [{ label: 'Reload', run: () => location.reload() }],
+    })
   }
 
   // Asks the browser for the permission. Call it from a click of the user.

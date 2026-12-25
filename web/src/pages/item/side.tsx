@@ -67,7 +67,7 @@ function Edit({
 }
 
 function Assignee({ item, changed }: Props) {
-  const list = useAction<Person[]>('project.people', { project: item.project }, {}).data.value
+  const list = useAction<Person[]>('project.people', { project: item.project }, []).data.value
   const names = item.assignees.join(', ')
   if (!canWrite.value || !list) return <span>{names || 'None'}</span>
   return (
@@ -85,7 +85,7 @@ function Assignee({ item, changed }: Props) {
 }
 
 function Labels({ item, changed }: Props) {
-  const list = useAction<Label[]>('project.labels', { project: item.project }, {}).data.value
+  const list = useAction<Label[]>('project.labels', { project: item.project }, []).data.value
   const [open, setOpen] = useState(false)
   return (
     <div class="it-form">
@@ -116,7 +116,7 @@ function useBinding(key: string): WorktreeBinding | undefined {
   return useResource(
     `item.binding:${key}`,
     (signal) => get<{ bindings: WorktreeBinding[] }>('/v1/worktree-bindings', { query: { key }, signal }),
-    { store: true },
+    ['state/store'],
   ).data.value?.bindings[0]
 }
 
@@ -192,7 +192,7 @@ function Epic({ item }: { item: ItemView }) {
   const rows = useResource(
     `item.epics:${item.project}`,
     (signal) => epicList({ project: item.project }, signal),
-    { mirror: true },
+    ['state/feed'],
   ).data.value
   if (!epic) return null
   const next = rows?.find((e) => e.id === epic.id)?.next.find((k) => k !== item.key)
@@ -253,7 +253,7 @@ function Worktree({ item, changed }: Props) {
     `item.links:${item.key}`,
     (signal) =>
       get<ReviewLinks>(`/v1/reviews/${encodeURIComponent(item.key)}/links`, { signal }).catch(() => null),
-    { review: true },
+    ['state/reviews'],
   ).data.value
   const [path, setPath] = useState<string>()
   const link = async () => {
@@ -323,11 +323,9 @@ function Worktree({ item, changed }: Props) {
 }
 
 function Cleanup({ item, changed }: Props) {
-  const read = useAction<{ items: Record<string, CleanupLine[]> }>(
-    'worktree.lines',
-    { key: item.key },
-    { store: true },
-  )
+  const read = useAction<{ items: Record<string, CleanupLine[]> }>('worktree.lines', { key: item.key }, [
+    'state/store',
+  ])
   const lines = read.data.value?.items[item.key] ?? []
   if (!lines.length) return null
   const safe = lines.filter((l) => l.safe && l.removable)

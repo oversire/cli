@@ -1,6 +1,9 @@
 package wire
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // WebAccess is the level of a browser.
 type WebAccess string
@@ -20,6 +23,8 @@ type WebSession struct {
 	DeviceID string    `json:"deviceId,omitempty"`
 	Name     string    `json:"name,omitempty"`
 	HTTPS    string    `json:"https,omitempty"` // absent: HTTPS is off
+	// Stream is the FeedHead of stream.json. Only GET /v1/web/session gives it.
+	Stream json.RawMessage `json:"stream,omitempty"`
 }
 
 // WebPair is the body of POST /v1/web/pair.

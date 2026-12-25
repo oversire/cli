@@ -15,6 +15,7 @@ import (
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/hooks"
+	webstream "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/problems"
 	"github.com/oversire/cli/projecticon"
@@ -32,6 +33,7 @@ type webPrefs struct {
 	data     string
 	cfg      config.Config
 	srv      *server.Server
+	signals  *webstream.Signals
 	store    *group.Store
 	syncer   *group.Syncer
 	home     *homeSettings
@@ -121,7 +123,7 @@ func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]func(context.Con
 			}
 			return out
 		},
-		Changed: func() { d.srv.Notify(false, map[string]string{"type": "projectLooks"}) },
+		Changed: func() { d.signals.Changed(webstream.SignalLooks) },
 	})
 	if isHome() {
 		if err := icons.ImportUploads(filepath.Join(c.paths.Dir, "icons")); err != nil {
@@ -133,7 +135,7 @@ func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]func(context.Con
 	d.home.book.Watch(func(s []settings.Section) {
 		if slices.Contains(s, settings.Projects) {
 			icons.Kick()
-			d.srv.Notify(false, map[string]string{"type": "projectLooks"})
+			d.signals.Changed(webstream.SignalLooks)
 		}
 	})
 	return []func(context.Context) error{set.Run, icons.Run}, set

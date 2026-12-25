@@ -16,8 +16,6 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 	"github.com/trebi-ai/trebi-artifacts/live"
-
-	"github.com/oversire/cli/wire"
 )
 
 // draftTick is the scan rate of the watcher of a draft.
@@ -29,10 +27,9 @@ const draftFrameWindow = 2 * time.Second
 // liveEntry is the stream of the draft of one artifact: the hub of its viewers, the watcher
 // of its folder, and the throttle of its frames.
 type liveEntry struct {
-	hub     *live.Hub
-	cancel  context.CancelFunc
-	id      string
-	tickets []string
+	hub    *live.Hub
+	cancel context.CancelFunc
+	id     string
 
 	mu        sync.Mutex
 	lastFrame time.Time
@@ -55,7 +52,7 @@ func (s *Service) get(rec Record) *liveEntry {
 		return e
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	e := &liveEntry{hub: live.NewHub(s.draftDir(rec.ID)), cancel: cancel, id: rec.ID, tickets: rec.Tickets}
+	e := &liveEntry{hub: live.NewHub(s.draftDir(rec.ID)), cancel: cancel, id: rec.ID}
 	s.hubs.entries[rec.ID] = e
 	// A stream that connects gets the last timeline first.
 	e.hub.SendTimeline(s.timeline(rec))
@@ -90,8 +87,8 @@ func (s *Service) release(id string) {
 	delete(s.hubs.entries, id)
 }
 
-// publishDraft sends the changed paths to the viewers and sends a draft frame, at most once
-// each window. A change inside the window sets a trailing frame.
+// publishDraft sends the changed paths to the viewers and tells the change, at most once
+// each window. A change inside the window sets a trailing one.
 func (s *Service) publishDraft(e *liveEntry, c live.Change) {
 	e.hub.Send(c)
 	e.mu.Lock()
@@ -99,7 +96,7 @@ func (s *Service) publishDraft(e *liveEntry, c live.Change) {
 	now := time.Now()
 	if e.trailing == nil && now.Sub(e.lastFrame) >= draftFrameWindow {
 		e.lastFrame = now
-		s.draftFrame(e)
+		s.draftChanged(e)
 		return
 	}
 	if e.trailing != nil {
@@ -114,15 +111,13 @@ func (s *Service) publishDraft(e *liveEntry, c live.Change) {
 		e.trailing = nil
 		e.lastFrame = time.Now()
 		e.mu.Unlock()
-		s.draftFrame(e)
+		s.draftChanged(e)
 	})
 }
 
-// draftFrame sends the frame of a change of a draft, and the timeline that counts the change.
-func (s *Service) draftFrame(e *liveEntry) {
-	if s.notify != nil {
-		s.notify(wire.ArtifactFrame{Type: "artifact", ID: e.id, Tickets: e.tickets, Draft: true})
-	}
+// draftChanged tells of a change of a draft, and sends the timeline that counts the change.
+func (s *Service) draftChanged(e *liveEntry) {
+	s.onChange()
 	if rec, ok := s.book.Get(e.id); ok {
 		s.pushTimeline(rec)
 	}

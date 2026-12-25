@@ -1,0 +1,11 @@
+{
+  "kind": "call",
+  "message": "the store is busy",
+  "route": "item/:key",
+  "trace": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "count": 2,
+  "status": 503,
+  "call": "GET /v1/items/APP-7",
+  "before": ["go item/:key", "event turn.ended", "GET /v1/items/APP-7 503"],
+  "at": "2026-12-25T10:00:00Z"
+}

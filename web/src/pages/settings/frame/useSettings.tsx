@@ -33,12 +33,12 @@ async function read(section: Section, signal: AbortSignal): Promise<Shown> {
 
 // One section of the shared settings.
 export function useSettings(section: Section) {
-  // A write of the book changes the settings doc of the feed: that is a "mirror" frame.
-  const book = useResource(`settings:${section}`, (signal) => read(section, signal), {
-    store: true,
-    group: true,
-    mirror: true,
-  })
+  // A write of the book changes the settings doc of the feed: that is "state/feed".
+  const book = useResource(`settings:${section}`, (signal) => read(section, signal), [
+    'state/store',
+    'state/group',
+    'state/feed',
+  ])
   // Gives true when the daemon took the write. Then, and after a conflict, it reads the section again.
   const write = async (id: string, args: object): Promise<boolean> => {
     let ok = false

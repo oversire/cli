@@ -144,7 +144,9 @@ func (l *Light) Update(ctx context.Context, list wire.NeedsList) {
 	}
 	l.last = &light
 	for _, s := range l.srv.Screens() {
-		l.srv.SendScreen(s.ID, wire.StatusLightFrame{Type: wire.FrameStatusLight, Light: light})
+		if !s.Stream {
+			l.srv.SendScreen(s.ID, wire.StatusLightFrame{Type: wire.FrameStatusLight, Light: light})
+		}
 	}
 }
 
@@ -152,7 +154,7 @@ func (l *Light) Update(ctx context.Context, list wire.NeedsList) {
 func (l *Light) Screen(s server.Screen) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.last != nil {
+	if l.last != nil && !s.Stream {
 		l.srv.SendScreen(s.ID, wire.StatusLightFrame{Type: wire.FrameStatusLight, Light: *l.last})
 	}
 }

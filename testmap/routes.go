@@ -26,15 +26,15 @@ type Events interface {
 // Routes are the /v1/test-maps routes and GET|PUT /v1/verify/settings.
 // The map routes and the settings routes run on home; a member forwards them. Refresh, outline and explain run on the machine that has the checkout.
 type Routes struct {
-	book   *Book
-	sel    *Selector
-	outs   Checkouts
-	git    Git
-	fwd    *ci.Forward
-	events Events
-	notify func(any)
-	self   func() wire.GroupMember
-	clock  func() time.Time
+	book     *Book
+	sel      *Selector
+	outs     Checkouts
+	git      Git
+	fwd      *ci.Forward
+	events   Events
+	onChange func()
+	self     func() wire.GroupMember
+	clock    func() time.Time
 	// AI runs an AI task (ai.Client.Run). nil answers 501.
 	AI func(context.Context, wire.AITask) (wire.AIResult, error)
 	// Explain gives the selection of a command with no run (verify.Broker.Explain). nil answers 501.
@@ -43,12 +43,12 @@ type Routes struct {
 	SettingsSet func()
 }
 
-// NewRoutes makes the routes. events and notify can be nil.
-func NewRoutes(book *Book, sel *Selector, outs Checkouts, git Git, fwd *ci.Forward, events Events, notify func(any), self func() wire.GroupMember, clock func() time.Time) *Routes {
+// NewRoutes makes the routes. events and changed can be nil.
+func NewRoutes(book *Book, sel *Selector, outs Checkouts, git Git, fwd *ci.Forward, events Events, changed func(), self func() wire.GroupMember, clock func() time.Time) *Routes {
 	if clock == nil {
 		clock = time.Now
 	}
-	return &Routes{book: book, sel: sel, outs: outs, git: git, fwd: fwd, events: events, notify: notify, self: self, clock: clock}
+	return &Routes{book: book, sel: sel, outs: outs, git: git, fwd: fwd, events: events, onChange: changed, self: self, clock: clock}
 }
 
 func (rt *Routes) Routes() []server.Route {
@@ -120,7 +120,7 @@ func (rt *Routes) human(r *http.Request, project string) Actor {
 
 var system = Actor{Type: wire.ActorSystem, Name: "oversire", Via: "daemon"}
 
-// changed writes the verify.map.changed row and sends the testMap frame.
+// changed writes the verify.map.changed row and tells the change.
 func (rt *Routes) changed(ctx context.Context, m wire.TestMap, by Actor, action wire.TestMapAction, source wire.TestMapSource, ch Change, newRev bool, onBehalf string) {
 	if rt.events != nil {
 		id := fmt.Sprintf("testmap:%s:%d", m.Repo, m.Revision)
@@ -144,8 +144,8 @@ func (rt *Routes) changed(ctx context.Context, m wire.TestMap, by Actor, action 
 			ActorType: by.Type, Actor: by.Name, OnBehalf: onBehalf, Via: "verify", Summary: summary, Payload: payload,
 		})
 	}
-	if rt.notify != nil {
-		rt.notify(wire.TestMapFrame{Type: "testMap", Repo: m.Repo, Revision: m.Revision})
+	if rt.onChange != nil {
+		rt.onChange()
 	}
 }
 
@@ -430,9 +430,8 @@ func (rt *Routes) suspect(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	if rt.notify != nil {
-		m, _, _ := rt.book.Map(repo)
-		rt.notify(wire.TestMapFrame{Type: "testMap", Repo: repo, Revision: m.Revision})
+	if rt.onChange != nil {
+		rt.onChange()
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

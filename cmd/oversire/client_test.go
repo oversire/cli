@@ -49,11 +49,9 @@ func newFakeTarget(t *testing.T, extra ...server.Route) *fakeTarget {
 	if err := ft.store.EnsureCreated(wire.GroupMember{Machine: "mbp", Host: "127.0.0.1", Port: port}); err != nil {
 		t.Fatal(err)
 	}
-	ft.joins = group.NewJoins(ft.store, func(v any) {
-		if m, ok := v.(map[string]any); ok {
-			if id, _ := m["request"].(string); id != "" {
-				ft.requests <- id
-			}
+	ft.joins = group.NewJoins(ft.store, func() {
+		if p := ft.joins.Pending(); len(p) > 0 {
+			ft.requests <- p[len(p)-1].Request
 		}
 	}, nil)
 	routes := append(ft.joins.Routes(), group.NewSyncer(ft.store, nil, nil).Routes()...)

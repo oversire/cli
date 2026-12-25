@@ -183,7 +183,7 @@ function Workflow({ first }: { first: string | undefined }) {
     `runs:workflows:${repo}`,
     (signal) =>
       repo ? get<CIWorkflows>('/v1/ci/workflows', { query: { repo }, signal }) : Promise.resolve(undefined),
-    {},
+    [],
   )
   useData(list)
   const workflows = list.data.value?.workflows ?? []

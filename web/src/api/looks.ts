@@ -1,5 +1,5 @@
 // The looks of the projects and the object URLs of their images.
-import { ApiError, get } from './client'
+import { ApiError, get, headers } from './client'
 import { type Resource, useResource } from './resource'
 import type { ProjectLook, ProjectLooks } from './wire/project-look'
 
@@ -10,7 +10,7 @@ let images = new Map<string, string>() // key and rev to object URL
 // The client reads only JSON, and an img element sends no CSRF header.
 async function image(key: string, signal: AbortSignal): Promise<string> {
   const res = await fetch(`/v1/projects/${encodeURIComponent(key)}/icon`, {
-    headers: { 'X-OverSire-CSRF': '1' },
+    headers: headers(undefined, signal),
     signal,
   })
   if (!res.ok) throw new ApiError(res.status, `HTTP ${res.status}`)
@@ -39,5 +39,5 @@ async function load(signal: AbortSignal): Promise<Record<string, Look>> {
 }
 
 export function useLooks(): Resource<Record<string, Look>> {
-  return useResource('project-looks', load, { projectLooks: true })
+  return useResource('project-looks', load, ['state/looks'])
 }

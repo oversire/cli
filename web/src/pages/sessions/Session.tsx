@@ -38,7 +38,7 @@ const summaryOf = (row: SessionRow): Resource<SessionSummary | null> =>
       read<SessionSummary | null>('session.summary', { id: row.id, machine: row.machine }, signal).then(
         (s) => s ?? null,
       ),
-    {},
+    [],
   )
 
 const summarizing = signal<string | undefined>(undefined)

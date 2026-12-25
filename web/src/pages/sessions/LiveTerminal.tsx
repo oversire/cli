@@ -135,6 +135,7 @@ export function LiveTerminal(props: Props) {
       onLink: (url) => void openLink(url),
       onDraw: () => requestAnimationFrame(() => onDrawn.current()),
     }).then((made) => {
+      if (!made) return
       if (gone) return made.dispose()
       open = made
       setPane(made)

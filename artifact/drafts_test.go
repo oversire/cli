@@ -61,8 +61,8 @@ func TestNewMakesDraftAndRecord(t *testing.T) {
 	if bad := e.events.badRows(); len(bad) != 0 {
 		t.Fatalf("the daemon would drop the row: %v", bad)
 	}
-	if len(e.frames.got) != 1 || e.frames.got[0].ID != rec.ID {
-		t.Fatalf("frames %+v", e.frames.got)
+	if e.changes.count() != 1 {
+		t.Fatalf("changes %d", e.changes.count())
 	}
 }
 
@@ -413,11 +413,11 @@ func TestWatcherStopsWithoutClients(t *testing.T) {
 	if n != 0 {
 		t.Fatalf("the watcher stays: %d entries", n)
 	}
-	before := len(e.frames.got)
+	before := e.changes.count()
 	draftWrite(t, out.Draft, "b.html", plainHTML)
 	time.Sleep(600 * time.Millisecond)
-	if len(e.frames.got) != before {
-		t.Fatalf("a write with no viewer sent a frame: %d", len(e.frames.got)-before)
+	if e.changes.count() != before {
+		t.Fatalf("a write with no viewer told of a change: %d", e.changes.count()-before)
 	}
 }
 
@@ -435,40 +435,18 @@ func TestDraftFrameThrottle(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer res.Body.Close()
+	before := e.changes.count() // artifact.created told of one
 	for i := range 10 {
 		draftWrite(t, out.Draft, "f"+string(rune('0'+i))+".html", plainHTML)
 		time.Sleep(100 * time.Millisecond)
 	}
 	deadline := time.Now().Add(4 * time.Second)
-	for time.Now().Before(deadline) {
-		if len(draftFrames(e)) >= 2 {
-			break
-		}
+	for time.Now().Before(deadline) && e.changes.count()-before < 2 {
 		time.Sleep(50 * time.Millisecond)
 	}
-	got := draftFrames(e)
-	n := len(got)
-	if n != 2 {
-		t.Fatalf("draft frames %d, want 2", n)
+	if n := e.changes.count() - before; n != 2 {
+		t.Fatalf("draft changes %d, want 2", n)
 	}
-	for _, f := range got {
-		if f.ID != out.Artifact.ID {
-			t.Fatalf("frame %+v", f)
-		}
-	}
-}
-
-// draftFrames gives the frames of a change of a draft (the frame of artifact.created is not one).
-func draftFrames(e *env) []wire.ArtifactFrame {
-	e.frames.mu.Lock()
-	defer e.frames.mu.Unlock()
-	var got []wire.ArtifactFrame
-	for _, f := range e.frames.got {
-		if f.Draft {
-			got = append(got, f)
-		}
-	}
-	return got
 }
 
 func TestDraftCommentsOff(t *testing.T) {

@@ -1,0 +1,29 @@
+{
+  "trace": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "rows": [
+    {
+      "at": "2026-12-24T10:00:00Z",
+      "signal": "event",
+      "source": "github",
+      "text": "ci.completed: Test failed on main",
+      "item": "OVERSIRE-1290"
+    },
+    {
+      "at": "2026-12-24T10:00:01Z",
+      "signal": "log",
+      "source": "poll",
+      "text": "request POST /v1/questions/q1/answer the file is not there",
+      "cause": "github:run/1/1"
+    },
+    {
+      "at": "2026-12-24T10:00:02Z",
+      "signal": "web",
+      "source": "web",
+      "text": "web render TypeError: rows is undefined"
+    }
+  ],
+  "others": [
+    "4bf92f0000000000000000000000000a"
+  ],
+  "more": true
+}

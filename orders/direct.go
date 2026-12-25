@@ -22,12 +22,10 @@ const (
 )
 
 // Direct takes work orders from the apps of the group and from the daemon of home, without the hub.
-// The results and the session states go to the WebSocket clients as runner.json frames.
 type Direct struct {
 	Log *slog.Logger
 
 	runner *Runner
-	notify func(any)
 	clock  func() time.Time
 	home   func() string // the machine of the home daemon; empty: no group
 
@@ -54,8 +52,8 @@ type PermissionBody struct {
 	Allow      *bool   `json:"allow"`
 }
 
-func NewDirect(runner *Runner, notify func(any), clock func() time.Time, home func() string) *Direct {
-	return &Direct{Log: slog.Default(), runner: runner, notify: notify, clock: clock, home: home,
+func NewDirect(runner *Runner, clock func() time.Time, home func() string) *Direct {
+	return &Direct{Log: slog.Default(), runner: runner, clock: clock, home: home,
 		states: map[string]wire.State{}, sessions: map[string]wire.RunnerSession{}}
 }
 
@@ -68,7 +66,7 @@ func (d *Direct) Routes() []server.Route {
 	}
 }
 
-// Report keeps the session for the answer routes and sends it as a session frame. It does not block.
+// Report keeps the session for the answer routes. It does not block.
 func (d *Direct) Report(s wire.RunnerSession) {
 	d.mu.Lock()
 	if s.State.Ended() {
@@ -77,7 +75,6 @@ func (d *Direct) Report(s wire.RunnerSession) {
 		d.sessions[s.ID] = s
 	}
 	d.mu.Unlock()
-	d.send(wire.Session{Session: s})
 }
 
 // Wait returns after the started orders end.
@@ -104,7 +101,6 @@ func (d *Direct) post(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if res, ok := d.runner.Result(o.ID); ok {
-		d.send(res)
 		server.WriteJSON(w, http.StatusOK, OrderState{State: wire.State(res.State), Result: res.Result})
 		return
 	}
@@ -160,7 +156,6 @@ func (d *Direct) permission(w http.ResponseWriter, r *http.Request) {
 	s.Permission = nil
 	d.answered(s, now)
 	d.mu.Unlock()
-	d.send(wire.Session{Session: s})
 	d.start(o, r)
 	server.WriteJSON(w, http.StatusOK, o)
 }
@@ -193,7 +188,6 @@ func (d *Direct) answer(w http.ResponseWriter, r *http.Request) {
 	s.Question = nil
 	d.answered(s, now)
 	d.mu.Unlock()
-	d.send(wire.Session{Session: s})
 	d.start(o, r)
 	server.WriteJSON(w, http.StatusOK, o)
 }
@@ -261,7 +255,6 @@ func (d *Direct) start(o wire.WorkOrder, r *http.Request) {
 			d.mu.Lock()
 			d.states[o.ID] = wire.StateAcked
 			d.mu.Unlock()
-			d.send(wire.Ack{Order: o.ID})
 		}})
 		var failed error
 		switch {
@@ -278,16 +271,6 @@ func (d *Direct) start(o wire.WorkOrder, r *http.Request) {
 			failed = errors.New(res.Result.Error)
 		}
 		line.End(failed)
-		d.send(res)
 		d.runner.MarkSent(o.ID)
 	})
-}
-
-func (d *Direct) send(m wire.Message) {
-	b, err := wire.Encode(m)
-	if err != nil {
-		d.Log.Error("direct frame", "err", err)
-		return
-	}
-	d.notify(json.RawMessage(b))
 }

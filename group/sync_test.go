@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,7 +32,7 @@ type node struct {
 	store  *Store
 	joins  *Joins
 	syncer *Syncer
-	frames frames
+	joined atomic.Int32 // the changes that joins told: a new request, or the end of an ask
 	loop   *httptest.Server
 	net    *httptest.Server
 	netMux *http.ServeMux
@@ -50,13 +51,12 @@ func newNodeV(t *testing.T, name, version string, clock *fakeClock) *node {
 	t.Cleanup(func() { n.loop.Close(); n.net.Close() })
 	port := n.net.Listener.Addr().(*net.TCPAddr).Port
 
-	n.store = NewStore(filepath.Join(t.TempDir(), "group.json"), newSecrets(), clock.Now,
-		func() { n.frames.add(map[string]any{"type": "group"}) })
+	n.store = NewStore(filepath.Join(t.TempDir(), "group.json"), newSecrets(), clock.Now, nil)
 	self := wire.GroupMember{Machine: name, Host: "127.0.0.1", Addrs: []string{"127.0.0.1"}, Port: port, Roles: []string{"serve"}, Version: version}
 	if err := n.store.EnsureCreated(self); err != nil {
 		t.Fatal(err)
 	}
-	n.joins = NewJoins(n.store, n.frames.add, clock.Now)
+	n.joins = NewJoins(n.store, func() { n.joined.Add(1) }, clock.Now)
 	n.joins.pollEvery = 10 * time.Millisecond
 	// Each OS of the CI runs the moves of the home.
 	n.syncer = NewSyncer(n.store, nil, slog.New(slog.DiscardHandler)).WithOS("linux")
@@ -171,18 +171,17 @@ func TestThreeDaemons(t *testing.T) {
 	clock.Add(time.Second)
 	var p wire.JoinPending
 	c.local(t, http.MethodPost, "/v1/group/ask", map[string]string{"host": b.addr()}, &p)
-	fr := b.frames.last("joinRequest")
-	if fr == nil || fr["confirm"] != p.Confirm || fr["machine"] != "c" {
-		t.Fatalf("%+v", fr)
+	if b.joined.Load() == 0 {
+		t.Fatal("b did not tell of the request")
 	}
 	var pending []Pending
 	b.local(t, http.MethodGet, "/v1/group/requests", nil, &pending)
-	if len(pending) != 1 || pending[0].Request != p.Request {
+	if len(pending) != 1 || pending[0].Request != p.Request || pending[0].Confirm != p.Confirm || pending[0].Machine != "c" {
 		t.Fatalf("%+v", pending)
 	}
 	b.local(t, http.MethodPost, "/v1/group/requests/"+p.Request+"/approve", map[string]any{}, nil)
 	waitFor(t, "c adopts the group", func() bool { id, _ := c.store.Info(); return id == groupID })
-	waitFor(t, "joinResult frame", func() bool { f := c.frames.last("joinResult"); return f != nil && f["status"] == StatusApproved })
+	waitFor(t, "the end of the ask of c", func() bool { return c.joined.Load() > 0 })
 
 	// All three converge within two sync rounds.
 	rounds(ctx, 2, a, b, c)
@@ -282,7 +281,7 @@ func TestDenyOverHTTP(t *testing.T) {
 	var p wire.JoinPending
 	b.local(t, http.MethodPost, "/v1/group/ask", map[string]string{"host": a.addr()}, &p)
 	a.local(t, http.MethodPost, "/v1/group/requests/"+p.Request+"/deny", map[string]any{}, nil)
-	waitFor(t, "denied frame", func() bool { f := b.frames.last("joinResult"); return f != nil && f["status"] == StatusDenied })
+	waitFor(t, "the end of the ask of b", func() bool { return b.joined.Load() > 0 })
 	if b.group(t).ID == a.group(t).ID {
 		t.Fatal("b joined")
 	}

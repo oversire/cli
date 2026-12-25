@@ -367,7 +367,7 @@ func TestCommentEvents(t *testing.T) {
 	e := newEnv(t, 0)
 	rec := putPage(t, e, "ui-preview")
 	path, web := "/v1/artifacts/"+rec.ID+"/comments", "/artifacts/"+rec.LinkToken+"/comments"
-	before, frames := len(e.events.rows), len(e.frames.got)
+	before, frames := len(e.events.rows), e.changes.count()
 	api(t, e, http.MethodPost, path, `{"oid":"cta-start","text":"secret one"}`, "claude s1")
 	api(t, e, http.MethodPost, path, `{"oid":"cta-start","text":"secret two"}`, "")
 	if row := e.svc.List(Filter{}).Artifacts[0]; row.Comments != 1 {
@@ -414,8 +414,8 @@ func TestCommentEvents(t *testing.T) {
 			}
 		}
 	}
-	if rows != 5 || len(e.events.rows) != before+rows || len(e.frames.got) != frames+rows || len(e.events.of("artifact.commented")) != 0 {
-		t.Fatalf("rows %d of %d, frames %d of %d", rows, len(e.events.rows)-before, len(e.frames.got)-frames, rows)
+	if rows != 5 || len(e.events.rows) != before+rows || e.changes.count() != frames+rows || len(e.events.of("artifact.commented")) != 0 {
+		t.Fatalf("rows %d of %d, frames %d of %d", rows, len(e.events.rows)-before, e.changes.count()-frames, rows)
 	}
 	if row := e.svc.List(Filter{}).Artifacts[0]; row.Comments != 2 {
 		t.Fatalf("the row does not count the submitted threads: %+v", row)

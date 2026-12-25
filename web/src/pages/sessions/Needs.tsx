@@ -35,7 +35,7 @@ function Given({ q }: { q: QuestionRow }) {
     resource(
       `sessions.given:${q.id}`,
       (signal) => get<{ answer: RunnerAnswer | null }>(path, { query: { machine: q.machine }, signal }),
-      {},
+      [],
     ),
   )
   const items = given.data.value?.answer?.items

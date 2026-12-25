@@ -45,7 +45,7 @@ class Log {
     if (oldest === undefined) return
     const page = await this.read(undefined, oldest)
     this.feed = { events: [...(this.feed?.events ?? []), ...page.events], more: page.more }
-    await resource(this.key, this.load, { event: true }).reload()
+    await resource(this.key, this.load, ['kind/*']).reload()
   }
 
   get key(): string {
@@ -144,8 +144,8 @@ export function Activity({ query }: RouteProps) {
   const kind = query.get('kind') ?? 'all'
   const project = query.get('project') ?? ''
   const log = logOf(kind, project)
-  const feed = useResource(log.key, log.load, { event: true })
-  const projects = useResource('project.list', projectList, { mirror: true })
+  const feed = useResource(log.key, log.load, ['kind/*'])
+  const projects = useResource('project.list', projectList, ['state/feed'])
   const older = () =>
     void log.older().catch((err: Error) => {
       toast({ title: err.message, state: 'fail' })

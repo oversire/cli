@@ -50,11 +50,6 @@ export type VerifyFinding = {
   workflow?: string
 }
 
-export type VerifyFindingFrame = {
-  finding: VerifyFinding
-  type: "verifyFinding"
-}
-
 export type VerifyFindingPatch = {
   item?: string
   pr?: string

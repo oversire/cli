@@ -153,8 +153,8 @@ func TestDirectLogsNoSecretValue(t *testing.T) {
 		t.Fatalf("post = %d %s", code, body)
 	}
 	g.d.Wait()
-	if res := g.results(); len(res) != 1 || res[0].State != wire.ResultDone {
-		t.Fatalf("results = %+v", res)
+	if _, st := g.state(t, "wo-1"); st.State != wire.StateDone {
+		t.Fatalf("state = %+v", st)
 	}
 	slog.New(slog.NewTextHandler(&buf, nil)).Info("launch", "req", g.rts.calls[0].Payload)
 	if strings.Contains(buf.String(), "VALUE") || !strings.Contains(buf.String(), "ANTHROPIC_AUTH_TOKEN") {

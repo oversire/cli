@@ -76,7 +76,7 @@ func agentActions(t *testing.T) *action.Book {
 	book := action.NewBook(action.Options{Machine: "mbp", Log: log})
 	imports := accountimport.NewRoutes(noImport{})
 	addAgentActions(book, self, catalog, defs, agentaccount.NewRoutes(nil, ledger, nil, nil, nil, nil, nil, nil), imports,
-		prices.NewBook(oplog, defs, catalog, rows, ledger, noRows{}, nil, nil, self), events.NewRoutes(rows, nil, log).WithMachine("mbp", "Sam"))
+		prices.NewBook(oplog, defs, catalog, rows, ledger, noRows{}, nil, nil, self), events.NewRoutes(rows, log).WithMachine("mbp", "Sam"))
 	return book
 }
 

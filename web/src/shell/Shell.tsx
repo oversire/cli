@@ -5,6 +5,7 @@ import { reloadLive } from '../api/resource'
 import { canWrite, type Home, loadSession, movedHome } from '../api/session'
 import { announce, announcement } from '../ui/announce'
 import { AskHost } from '../ui/ask'
+import { Boundary } from '../ui/Boundary'
 import { Button } from '../ui/Button'
 import { LinkButton } from '../ui/LinkButton'
 import { MenuHost } from '../ui/Menu'
@@ -14,6 +15,7 @@ import { Toasts, toast } from '../ui/toast'
 import { Help, helpOpen } from './Help'
 import { isEditable, isMac, KeyReader } from './keys'
 import { More } from './More'
+import { notices } from './notices'
 import { Palette, paletteOpen } from './Palette'
 import { theme } from './prefs'
 import { type PageArea, pageCommands, registry } from './registry'
@@ -153,7 +155,12 @@ function Page() {
   if (!match) return <NotFound />
   if (!('view' in match.route)) return null
   const View = match.route.view
-  return <View key={path} params={match.params} query={query} />
+  // A new path starts with no error.
+  return (
+    <Boundary key={path} part={match.route.path.split('/:')[0] || 'home'} page>
+      <View params={match.params} query={query} />
+    </Boundary>
+  )
 }
 
 // Up and Down move between the rows of the page.
@@ -189,19 +196,13 @@ function useGlobalKeys(): void {
   }, [])
 }
 
-// An open tab keeps the old files. After a daemon update, offer a reload.
+// After a daemon update, offer a reload.
 function useUpdateNotice(): void {
-  const version = useDaemon().data.value?.version
+  const version = live.version.value
   const seen = useRef<string | undefined>(undefined)
   useEffect(() => {
     if (!version) return
-    if (seen.current && seen.current !== version) {
-      toast({
-        title: 'OverSire has a new version',
-        body: version,
-        actions: [{ label: 'Reload', run: () => location.reload() }],
-      })
-    }
+    if (seen.current && seen.current !== version) notices.newVersion(version)
     seen.current = version
   }, [version])
 }
@@ -227,13 +228,19 @@ function Frame() {
   return (
     <>
       <div class="shell">
-        <Sidebar />
+        <Boundary part="sidebar">
+          <Sidebar />
+        </Boundary>
         <main class="sheet">
           <Page />
         </main>
-        <TabBar />
+        <Boundary part="tabbar">
+          <TabBar />
+        </Boundary>
       </div>
-      <Palette />
+      <Boundary part="palette">
+        <Palette />
+      </Boundary>
       <Help />
       <AskHost />
       <MenuHost />
@@ -270,7 +277,8 @@ export function App() {
   const check = () => {
     setGate({ state: 'wait' })
     loadSession().then(
-      () => {
+      (session) => {
+        if (session.stream) live.prime(session.stream)
         live.start()
         setGate({ state: 'open' })
       },

@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/coder/websocket"
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/runbook"
@@ -49,7 +48,7 @@ type onePicker struct{}
 func (onePicker) Pick(context.Context, string) (string, error) { return wire.RuntimeOversire, nil }
 
 // stepDaemon runs a real server with the runbook engine on a free loopback port, and points the config of c at it.
-func stepDaemon(t *testing.T, c *cli) (base string, frames <-chan wire.RunbookRun) {
+func stepDaemon(t *testing.T, c *cli) (base string, runs <-chan wire.RunbookRun) {
 	t.Helper()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -69,10 +68,9 @@ func stepDaemon(t *testing.T, c *cli) (base string, frames <-chan wire.RunbookRu
 	}
 	srv := server.NewServer(cfg, info, nil, events, book, nil)
 	srv.Log = c.log
+	out := make(chan wire.RunbookRun, 64)
 	engine := runbook.NewEngine(runbook.NewStore(filepath.Join(t.TempDir(), "runbooks")), &bookLauncher{book: book}, onePicker{}, book, "mbp",
-		func(_ context.Context, r wire.RunbookRun) {
-			srv.Notify(false, map[string]any{"type": "runbookRun", "run": r})
-		}, nil)
+		func(_ context.Context, r wire.RunbookRun) { out <- r }, nil)
 	engine.Log = c.log
 	srv.Handle(runbook.NewRoutes(engine, func() string { return "" }).Routes()...)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -82,61 +80,31 @@ func stepDaemon(t *testing.T, c *cli) (base string, frames <-chan wire.RunbookRu
 	t.Cleanup(func() { cancel(); <-done })
 	base = "http://127.0.0.1:" + strconv.Itoa(port)
 
-	var conn *websocket.Conn
 	for i := 0; ; i++ {
-		dctx, dcancel := context.WithTimeout(ctx, time.Second)
-		conn, _, err = websocket.Dial(dctx, "ws://127.0.0.1:"+strconv.Itoa(port)+"/v1/connect", nil)
-		dcancel()
+		conn, err := net.DialTimeout("tcp4", "127.0.0.1:"+strconv.Itoa(port), time.Second)
 		if err == nil {
-			break
+			conn.Close()
+			return base, out
 		}
-		if i == 50 {
+		if i == 100 {
 			t.Fatal(err)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	out := make(chan wire.RunbookRun, 64)
-	go func() {
-		defer close(out)
-		for {
-			_, data, err := conn.Read(ctx)
-			if err != nil {
-				return
-			}
-			var f struct {
-				Type string          `json:"type"`
-				Run  wire.RunbookRun `json:"run"`
-			}
-			if json.Unmarshal(data, &f) == nil && f.Type == "runbookRun" {
-				// Only the keys "run" and "type" are in the frame.
-				var keys map[string]json.RawMessage
-				json.Unmarshal(data, &keys)
-				if len(keys) != 2 {
-					t.Errorf("frame %s", data)
-				}
-				out <- f.Run
-			}
-		}
-	}()
-	t.Cleanup(func() { conn.CloseNow() })
-	return base, out
 }
 
-// await reads frames until f is true for one.
-func await(t *testing.T, frames <-chan wire.RunbookRun, f func(wire.RunbookRun) bool) wire.RunbookRun {
+// await reads the runs that the engine tells until f is true for one.
+func await(t *testing.T, runs <-chan wire.RunbookRun, f func(wire.RunbookRun) bool) wire.RunbookRun {
 	t.Helper()
 	timeout := time.After(3 * time.Second)
 	for {
 		select {
-		case r, ok := <-frames:
-			if !ok {
-				t.Fatal("the socket closed")
-			}
+		case r := <-runs:
 			if f(r) {
 				return r
 			}
 		case <-timeout:
-			t.Fatal("no frame")
+			t.Fatal("no run")
 		}
 	}
 }
@@ -151,7 +119,7 @@ func working(step string) func(wire.RunbookRun) bool {
 // The review passes, so its fix step does not run.
 func TestStepDoneRunsATwoStepRunbook(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	base, frames := stepDaemon(t, c)
+	base, runs := stepDaemon(t, c)
 	ctx := context.Background()
 	d, _ := c.daemonClient()
 	start := wire.RunbookStart{
@@ -167,7 +135,7 @@ func TestStepDoneRunsATwoStepRunbook(t *testing.T) {
 	if err := d.call(ctx, "POST", "/v1/runbook-runs", start, &run); err != nil {
 		t.Fatal(err)
 	}
-	await(t, frames, working("plan"))
+	await(t, runs, working("plan"))
 	step := func(args ...string) string {
 		t.Helper()
 		out.Reset()
@@ -179,14 +147,14 @@ func TestStepDoneRunsATwoStepRunbook(t *testing.T) {
 	if s := step("--step", "plan", "--verdict", "done", "--note", strings.Repeat("x", 400)); s != "Step 1 of 3 Plan: done. Next: Review." {
 		t.Fatal(s)
 	}
-	r := await(t, frames, working("review"))
+	r := await(t, runs, working("review"))
 	if len([]rune(r.Steps[0].Note)) != runbook.MaxNote {
 		t.Fatal("the note is not cut")
 	}
 	if s := step("--step", "review", "--verdict", "pass"); s != "Step 2 of 3 Review: pass. Next: done." {
 		t.Fatal(s)
 	}
-	r = await(t, frames, func(r wire.RunbookRun) bool { return r.State == wire.RunDone })
+	r = await(t, runs, func(r wire.RunbookRun) bool { return r.State == wire.RunDone })
 	if trail := fmt.Sprintf("%d %s %s", len(r.Steps), r.Steps[2].Step, r.Steps[2].State); trail != "3 fix skipped" {
 		t.Fatal(trail)
 	}

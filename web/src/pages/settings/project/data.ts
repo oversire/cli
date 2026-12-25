@@ -1,5 +1,5 @@
 // The reads and writes of the project settings.
-import { ApiError, errorText, get, send } from '../../../api/client'
+import { ApiError, errorText, get, headers, send } from '../../../api/client'
 import { type Resource, useResource } from '../../../api/resource'
 import { session } from '../../../api/session'
 import type { AppCallResult } from '../../../api/wire/app-call'
@@ -15,10 +15,10 @@ export async function readAction<T>(id: string, args: object, signal?: AbortSign
 
 // The answer of an action of one project. A write of the daemon gives a "mirror" or a "store" frame.
 export function useProjectRead<T>(id: string, project: string): Resource<T> {
-  return useResource(`pset:${id}:${project}`, (signal) => readAction<T>(id, { project }, signal), {
-    mirror: true,
-    store: true,
-  })
+  return useResource(`pset:${id}:${project}`, (signal) => readAction<T>(id, { project }, signal), [
+    'state/feed',
+    'state/store',
+  ])
 }
 
 const failed = (err: unknown) => toast({ title: 'Not saved', body: errorText(err), state: 'fail' })
@@ -53,7 +53,7 @@ const icon = (project: string) => `/v1/projects/${encodeURIComponent(project)}/i
 async function image(path: string, init: RequestInit): Promise<Response> {
   const res = await fetch(path, {
     ...init,
-    headers: { 'X-OverSire-CSRF': '1', ...init.headers },
+    headers: headers(init.headers as Record<string, string> | undefined),
   })
   if (!res.ok && res.status !== 404) {
     const body = (await res.json().catch(() => ({}))) as { error?: string }

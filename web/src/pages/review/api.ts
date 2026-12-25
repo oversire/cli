@@ -20,7 +20,7 @@ import type {
 export const reviewPath = (key: string, tail = ''): `/v1/${string}` =>
   `/v1/reviews/${encodeURIComponent(key)}${tail}`
 
-// Also reads again on focus and each minute: a member sends no frame to this daemon for each change.
+// Also reads again on focus and each minute: a member sends no signal to this daemon for each change.
 function useLive<T>(r: Resource<T>): Resource<T> {
   useEffect(() => {
     const again = () => void r.reload()
@@ -41,7 +41,7 @@ export function useReviews(merged: boolean): Resource<ReviewsPage> {
       `reviews:${merged}`,
       (signal) =>
         get<ReviewsPage>('/v1/reviews', { query: { all: 1, merged: merged ? 1 : undefined }, signal }),
-      { review: true, group: true },
+      ['state/reviews', 'state/group'],
     ),
   )
 }
@@ -54,7 +54,7 @@ export function useDetail({ key, kind, machine, fold }: Place): Resource<ReviewD
       `review:${kind}:${machine ?? ''}:${fold}:${key}`,
       (signal) =>
         get<ReviewDetail>(reviewPath(key), { query: { kind, machine, fold: fold ? 1 : undefined }, signal }),
-      { review: true, group: true },
+      ['state/reviews', 'state/group'],
     ),
   )
 }
@@ -75,7 +75,7 @@ export function useDiff(
           query: { repo, path, context: full ? 'full' : undefined, machine },
           signal,
         }),
-      { review: true },
+      ['state/reviews'],
     ),
   )
 }
@@ -85,7 +85,7 @@ export function useLinks(key: string, machine: string | undefined): Resource<Rev
     useResource(
       `links:${machine ?? ''}:${key}`,
       (signal) => get<ReviewLinks>(reviewPath(key, '/links'), { query: { machine }, signal }),
-      { review: true, group: true },
+      ['state/reviews', 'state/group'],
     ),
   )
 }

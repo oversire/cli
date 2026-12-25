@@ -58,7 +58,7 @@ type Deps struct {
 	Link     func(ctx context.Context, agent, key, url, title string) error
 	Events   Events
 	Accounts AccountLookup
-	Notify   func(msg any)
+	Changed  func() // an artifact or a draft changed
 	Clock    func() time.Time
 	MaxBytes int64
 	// Loopback is the origin that the renderer of an export loads: http://127.0.0.1:<port>.
@@ -92,7 +92,7 @@ type Service struct {
 	link     func(ctx context.Context, agent, key, url, title string) error
 	events   Events
 	accounts AccountLookup
-	notify   func(msg any)
+	onChange func()
 	now      func() time.Time
 	max      int64
 
@@ -161,9 +161,12 @@ func NewService(d Deps) (*Service, error) {
 	if d.Home == nil {
 		d.Home = func() string { return "" }
 	}
+	if d.Changed == nil {
+		d.Changed = func() {}
+	}
 	s := &Service{
 		root: d.Root, machine: d.Machine, home: d.Home, group: d.Group, store: d.Store, host: d.Host, web: d.Web, link: d.Link,
-		events: d.Events, accounts: d.Accounts, notify: d.Notify, now: d.Clock, max: d.MaxBytes, book: book, shares: d.Shares,
+		events: d.Events, accounts: d.Accounts, onChange: d.Changed, now: d.Clock, max: d.MaxBytes, book: book, shares: d.Shares,
 		targetsPath: filepath.Join(d.Root, "targets.json"), hubs: newLiveHubs(), sums: newTreeSums(),
 		links: &sessionLinks{sessions: d.Sessions, sender: d.Sender, machine: d.Machine}, sent: map[string]wire.ArtifactSessionState{},
 		comments: d.Comments, commentHub: newCommentHub(),
@@ -966,7 +969,7 @@ func ticketEventRecord(rec Record, key string) Record {
 }
 
 func (s *Service) changed(rec Record) {
-	// The frame makes the app read the row again, so the state of the link is sent from now.
+	// A client reads the row again, so the state of the link is sent from now.
 	state := wire.ArtifactSessionNone
 	if rec.Session != nil {
 		state = s.links.view(rec.ID, rec.Session).State
@@ -974,9 +977,7 @@ func (s *Service) changed(rec Record) {
 	s.mu.Lock()
 	s.sent[rec.ID] = state
 	s.mu.Unlock()
-	if s.notify != nil {
-		s.notify(wire.ArtifactFrame{Type: "artifact", ID: rec.ID, Tickets: rec.Tickets})
-	}
+	s.onChange()
 }
 
 // row makes the wire row of a record.

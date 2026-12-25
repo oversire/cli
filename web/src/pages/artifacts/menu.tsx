@@ -188,7 +188,7 @@ function Versions({ of, close }: PanelProps) {
   const r = useResource(
     `artifact:${of.row.machine}:${of.row.id}`,
     (signal) => of.get<ArtifactDetail>('', signal),
-    { artifact: true },
+    ['kind/artifact.*', 'state/artifacts'],
   )
   return (
     <Dialog title={`Versions of ${of.label}`} onClose={close}>
@@ -259,7 +259,7 @@ function Move({ of, close }: PanelProps) {
       const answer = await get<AppCallResult>('/v1/actions/account.list', { signal })
       return (answer.data as AgentAccountView[]).map((a) => a.def).filter((d) => d.harness === 'claude')
     },
-    { store: true },
+    ['state/store'],
   )
   return (
     <Dialog title={`Move ${of.label} to`} onClose={close}>
@@ -293,7 +293,7 @@ function LinkSession({ of, close }: PanelProps) {
   const r = useResource(
     `artifact-session:${of.row.machine}:${of.row.id}`,
     (signal) => of.get<ArtifactSessionPage>('/session', signal),
-    { artifact: true },
+    ['kind/artifact.*', 'state/artifacts'],
   )
   return (
     <Dialog title={`Link ${of.label} to a session`} onClose={close}>
@@ -320,7 +320,7 @@ function Shares({ of, close }: PanelProps) {
   const r = useResource(
     `artifact-shares:${of.row.machine}:${of.row.id}`,
     (signal) => of.get<ArtifactSharesPage>('/shares', signal),
-    { artifact: true },
+    ['kind/artifact.*', 'state/artifacts'],
   )
   const active = (page: ArtifactSharesPage) => page.shares.filter((s) => !s.revokedAt)
   return (

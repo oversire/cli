@@ -5,7 +5,7 @@ import type { Marks } from '../work-kit/item'
 import { epicList, itemList, needs, projectList, read, statuses } from '../work-kit/reads'
 
 // The key and the loader of the dialogs of the work kit.
-export const useProjects = () => useResource('project.list', projectList, { mirror: true })
+export const useProjects = () => useResource('project.list', projectList, ['state/feed'])
 
 export type Plan = {
   end?: string
@@ -14,23 +14,23 @@ export type Plan = {
 }
 
 export const usePlan = (project: string) =>
-  useResource(`project-plan:${project}`, (signal) => read<Plan>('epic.plan', { project }, signal), {
-    mirror: true,
-    store: true,
-  })
+  useResource(`project-plan:${project}`, (signal) => read<Plan>('epic.plan', { project }, signal), [
+    'state/feed',
+    'state/store',
+  ])
 
 export const useEpics = (project: string) =>
-  useResource<EpicRow[]>(`project-epics:${project}`, (signal) => epicList({ project }, signal), {
-    mirror: true,
-  })
+  useResource<EpicRow[]>(`project-epics:${project}`, (signal) => epicList({ project }, signal), [
+    'state/feed',
+  ])
 
 export const useStates = (project: string) =>
-  useResource(`project-states:${project}`, () => statuses(project), { mirror: true })
+  useResource(`project-states:${project}`, () => statuses(project), ['state/feed'])
 
 export const useQueue = (project: string) =>
-  useResource(`project-queue:${project}`, (signal) => read<Queue>('queue.list', { project }, signal), {
-    store: true,
-  })
+  useResource(`project-queue:${project}`, (signal) => read<Queue>('queue.list', { project }, signal), [
+    'state/store',
+  ])
 
 type Queue = { lanes: { entries: { key: string; title: string }[] }[] }
 
@@ -40,9 +40,7 @@ const useList = (project: string, group: string) =>
   useResource(
     `project-items:${project}:${group}`,
     (signal) => itemList({ project, group, limit: LIMIT }, signal),
-    {
-      mirror: true,
-    },
+    ['state/feed'],
   )
 
 // The open items and the done items of a project. `more` says what the daemon did not send.
@@ -62,11 +60,11 @@ export function useItems(project: string) {
 
 // What the daemon knows of the keys: who waits, what fails, which sessions run and what is queued.
 export function useMarks(project: string): Marks & { sessions: ReadonlySet<string> } {
-  const waits = useResource('project-needs', needs, { poke: true, event: true })
+  const waits = useResource('project-needs', needs, ['state/sessions', 'kind/session.*', 'kind/wait.*'])
   const list = useResource(
     'project-sessions',
     (signal) => read<{ sessions: { key?: string; state: string }[] }>('session.list', {}, signal),
-    { poke: true },
+    ['state/sessions'],
   )
   const queued = useQueue(project)
   const rows = waits.data.value?.rows ?? []

@@ -29,7 +29,7 @@ export function NewEpic({ project = '', onClose, made }: Props) {
   })
   const set = (patch: Partial<typeof d>) => setDraft((old) => ({ ...old, ...patch }))
   const [busy, setBusy] = useState(false)
-  const projects = useResource('project.list', projectList, { mirror: true })
+  const projects = useResource('project.list', projectList, ['state/feed'])
   const ready = !busy && canWrite.value && Boolean(d.project && d.title.trim())
 
   const submit = async () => {

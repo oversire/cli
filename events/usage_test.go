@@ -23,7 +23,7 @@ func urow(id string, at time.Time) wire.TokenUsage {
 // serveAs serves the routes with a fixed caller.
 func serveAs(t *testing.T, s *Store, c server.Caller) *httptest.Server {
 	mux := http.NewServeMux()
-	for _, r := range NewRoutes(s, nil, nil).Routes() {
+	for _, r := range NewRoutes(s, nil).Routes() {
 		mux.HandleFunc(r.Pattern, r.Handle)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -237,7 +237,7 @@ func TestTakeHomeCopiesUsage(t *testing.T) {
 	old.AppendUsage(ctx, rows)
 	srv := serveAs(t, old, daemonCaller)
 	next.QueueWhen(func() bool { return true })
-	n, offline, err := NewRoutes(next, nil, nil).TakeHome(ctx, srv.URL, "")
+	n, offline, err := NewRoutes(next, nil).TakeHome(ctx, srv.URL, "")
 	if err != nil || offline || n != 1200 {
 		t.Fatalf("%d %v %v", n, offline, err)
 	}
@@ -256,7 +256,7 @@ func TestTakeHomeCopiesUsage(t *testing.T) {
 func TestTakeHomeUsageOldHomeHasNoRoute(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	defer srv.Close()
-	n, offline, err := NewRoutes(open(t), nil, nil).TakeHome(context.Background(), srv.URL, "")
+	n, offline, err := NewRoutes(open(t), nil).TakeHome(context.Background(), srv.URL, "")
 	if n != 0 || offline || err != nil {
 		t.Fatalf("%d %v %v", n, offline, err)
 	}

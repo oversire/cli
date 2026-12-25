@@ -1,4 +1,4 @@
-import { ApiError, get, send } from '../../api/client'
+import { ApiError, get, headers, send } from '../../api/client'
 import type { AgentList } from '../../api/wire/agents'
 import type { AppCallResult } from '../../api/wire/app-call'
 import type {
@@ -55,7 +55,7 @@ const blobs = new Map<string, Promise<string | undefined>>()
 
 async function blobURL(path: string): Promise<string | undefined> {
   // An <img> sends no CSRF header, so the page reads the bytes.
-  const res = await fetch(path, { headers: { 'X-OverSire-CSRF': '1' } })
+  const res = await fetch(path, { headers: headers() })
   return res.ok ? URL.createObjectURL(await res.blob()) : undefined
 }
 

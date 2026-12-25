@@ -1,0 +1,5 @@
+{
+  "t": "client",
+  "type": "noticeRemoved",
+  "ids": ["n1", "n2"]
+}

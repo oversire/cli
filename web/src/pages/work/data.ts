@@ -5,7 +5,7 @@ import type { ItemRow } from '../../api/wire/work'
 import { itemList, needs, queue, read } from '../work-kit/reads'
 import type { Session } from './model'
 
-const shared = { mirror: true, poke: true, store: true } as const
+const shared = ['state/feed', 'state/sessions', 'state/store'] as const
 
 const WEEK = 7 * 86_400_000
 
@@ -38,7 +38,7 @@ export const useSessions = () =>
   useResource(
     'work.sessions',
     async (signal) => (await read<{ sessions: Session[] }>('session.list', {}, signal)).sessions,
-    { poke: true, event: true },
+    ['state/sessions', 'kind/session.*', 'kind/wait.*'],
   )
 
 // The worktrees that wait for a cleanup. One read for each visit.
@@ -46,7 +46,7 @@ export const useCleanup = () =>
   useResource(
     'work.lines',
     (signal) => read<{ items?: Record<string, unknown> }>('worktree.lines', {}, signal),
-    {},
+    [],
   )
 
 export const usePlans = () =>
@@ -59,5 +59,5 @@ export const usePlans = () =>
       })
       return new Set(page.reviews.filter((r) => r.kind === 'plan' && r.state === 'ready').map((r) => r.key))
     },
-    { review: true },
+    ['state/reviews'],
   )

@@ -3,7 +3,7 @@ import { ApiError, errorText, get, type Query, send } from '../../api/client'
 import { useResource } from '../../api/resource'
 import type { AgentTimePage } from '../../api/wire/agent-span'
 import type { DaemonSessionsPage } from '../../api/wire/daemon'
-import type { Event, EventFrame, EventPage } from '../../api/wire/event'
+import type { Event, EventPage } from '../../api/wire/event'
 import type { ReviewDetail } from '../../api/wire/review'
 import type { RunbookRun } from '../../api/wire/runbook'
 import { toast } from '../../ui/toast'
@@ -17,12 +17,6 @@ export const itemPath = (key: string, tail = ''): `/v1/${string}` =>
 // When each item was read: a link of an attachment is signed and gets old.
 export const readAt = new Map<string, number>()
 
-// True for a row of the item or of a sub-item.
-const about = (key: string) => (frame: Record<string, unknown>) => {
-  const e = (frame as unknown as EventFrame).event
-  return !e || e.item === key || e.parentItem === key
-}
-
 export const useItem = (key: string) =>
   useResource(
     `item:${key}`,
@@ -31,17 +25,23 @@ export const useItem = (key: string) =>
       readAt.set(key, Date.now())
       return view
     },
-    { mirror: true, store: true, event: about(key) },
+    ['state/feed', 'state/store', `item/${key}`],
   )
 
 export const useNeeds = () =>
-  useResource('item.needs', needs, { poke: true, review: true, runbookRun: true, store: true, mirror: true })
+  useResource('item.needs', needs, [
+    'state/sessions',
+    'state/reviews',
+    'state/runs',
+    'state/store',
+    'state/feed',
+  ])
 
 export const useSessions = () =>
   useResource(
     'item.sessions',
     (signal) => get<DaemonSessionsPage>('/v1/sessions', { query: { schema: 3 }, signal }),
-    { poke: true },
+    ['state/sessions'],
   )
 
 // The review of the key, or null when there is none.
@@ -56,22 +56,22 @@ export const useReview = (key: string, kind: 'code' | 'plan') =>
         throw err
       }
     },
-    { review: true, group: true },
+    ['state/reviews', 'state/group'],
   )
 
 export const useCatchUp = (key: string) =>
-  useResource(`item.catchup:${key}`, (signal) => catchUp(key, signal), {
-    event: about(key),
-    poke: true,
-    store: true,
-    review: true,
-  })
+  useResource(`item.catchup:${key}`, (signal) => catchUp(key, signal), [
+    `item/${key}`,
+    'state/sessions',
+    'state/store',
+    'state/reviews',
+  ])
 
 export const useRuns = (key: string) =>
   useResource(
     `item.runs:${key}`,
     (signal) => get<RunbookRun[]>('/v1/runbook-runs', { query: { item: key }, signal }),
-    { runbookRun: true },
+    ['state/runs'],
   )
 
 // Reads the pages of a cursor route to its end, at most 20 pages.
@@ -97,7 +97,7 @@ export const useEvents = (key: string) =>
     `item.events:${key}`,
     async (signal): Promise<Event[]> =>
       (await pages<EventPage>(itemPath(key, '/events'), { tree: 1 }, signal)).flatMap((p) => p.events),
-    { event: about(key) },
+    [`item/${key}`],
   )
 
 export const useTime = (key: string, subs: boolean, agent: string) =>
@@ -108,10 +108,10 @@ export const useTime = (key: string, subs: boolean, agent: string) =>
         query: { tree: subs ? 1 : undefined, agent: agent || undefined },
         signal,
       }),
-    { event: true },
+    [`item/${key}`],
   )
 
-export const useProjects = () => useResource('project.list', projectList, { mirror: true })
+export const useProjects = () => useResource('project.list', projectList, ['state/feed'])
 
 export const useAction = <T>(id: string, args: object, on: Parameters<typeof useResource>[2]) =>
   useResource(`${id}:${JSON.stringify(args)}`, (signal) => read<T>(id, args, signal), on)

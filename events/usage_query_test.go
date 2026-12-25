@@ -287,7 +287,7 @@ func (f fakeHome) Info() (string, string)               { return "g1", "mba" }
 
 func usageServer(t *testing.T, s *Store, h UsageHome, header string) *httptest.Server {
 	mux := http.NewServeMux()
-	for _, r := range NewRoutes(s, nil, nil).WithHome(h).Routes() {
+	for _, r := range NewRoutes(s, nil).WithHome(h).Routes() {
 		mux.HandleFunc(r.Pattern, r.Handle)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -318,7 +318,7 @@ func TestUsageRouteForwardsToHome(t *testing.T) {
 	seed(t, member, qrow("m", t0, 1, 0, nil))
 	var gotAuth, gotFwd, gotQuery string
 	homeMux := http.NewServeMux()
-	for _, r := range NewRoutes(homeStore, nil, nil).WithHome(fakeHome{self: true}).Routes() {
+	for _, r := range NewRoutes(homeStore, nil).WithHome(fakeHome{self: true}).Routes() {
 		homeMux.HandleFunc(r.Pattern, r.Handle)
 	}
 	homeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -527,7 +527,7 @@ func TestUsageRouteCost(t *testing.T) {
 	seed(t, s, qrow("a", t0, 7, 0, nil))
 	mux := http.NewServeMux()
 	fc := &fakeCoster{}
-	for _, r := range NewRoutes(s, nil, nil).WithHome(fakeHome{self: true}).WithCoster(fc).Routes() {
+	for _, r := range NewRoutes(s, nil).WithHome(fakeHome{self: true}).WithCoster(fc).Routes() {
 		mux.HandleFunc(r.Pattern, r.Handle)
 	}
 	srv := httptest.NewServer(mux)

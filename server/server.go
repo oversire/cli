@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +21,7 @@ import (
 
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/internal/core/obs"
+	webstream "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/wire"
 )
@@ -69,6 +72,7 @@ type addrSource interface {
 // or the session cookie of a paired browser).
 type Server struct {
 	Log      *slog.Logger
+	Stream   *webstream.Stream    // nil: GET /v1/stream answers 503
 	Health   func() HealthSources // nil: each source is "off"
 	Web      func() string        // the base of the web links; nil gives none
 	Browsers Browsers             // nil: no browser session is valid
@@ -93,7 +97,6 @@ type Server struct {
 	port    int
 	nets    map[netip.Addr]*http.Server
 	clients map[*client]struct{}
-	joined  chan struct{} // closed and replaced when a client connects
 
 	lastClient uint64 // the id of the newest client
 	onScreen   []func(Screen)
@@ -111,7 +114,7 @@ func NewServer(cfg config.ServeConfig, info func() wire.DaemonInfo, v Verifier, 
 		Log: slog.Default(), cfg: cfg, info: info, verifier: v, events: events, sessions: sessions, hooks: hooks,
 		tailnet: NewTailnet(proc.Local{}), now: time.Now,
 		loopMux: http.NewServeMux(), netMux: http.NewServeMux(),
-		nets: map[netip.Addr]*http.Server{}, clients: map[*client]struct{}{}, joined: make(chan struct{}),
+		nets: map[netip.Addr]*http.Server{}, clients: map[*client]struct{}{},
 		held: map[*websocket.Conn]Caller{}, dropped: map[string]uint64{},
 	}
 	s.started = s.now()
@@ -119,6 +122,7 @@ func NewServer(cfg config.ServeConfig, info func() wire.DaemonInfo, v Verifier, 
 		Route{Pattern: "GET /v1/whoami", Access: Public, Handle: s.whoami},
 		Route{Pattern: "GET /v1/health", Access: Member, Handle: s.health},
 		Route{Pattern: "GET /v1/connect", Access: Member, Handle: s.connect},
+		Route{Pattern: "GET /v1/stream", Access: Member, Handle: s.stream},
 		Route{Pattern: "GET /v1/events", Access: Member, Handle: s.eventsPage},
 		Route{Pattern: "POST /v1/ack", Access: Member, Handle: s.ack},
 		Route{Pattern: "GET /v1/sessions", Access: Member, Handle: s.sessionList},
@@ -169,71 +173,29 @@ func (s *Server) isWeb(path string) bool {
 	return false
 }
 
-// Notify sends msg as a JSON text frame to each WebSocket client. loopbackOnly skips the Tailscale clients.
-func (s *Server) Notify(loopbackOnly bool, msg any) { s.Deliver(loopbackOnly, msg) }
-
-// Deliver is Notify, and gives the number of clients that took the frame. A client with a full buffer drops it.
-func (s *Server) Deliver(loopbackOnly bool, msg any) int {
-	return s.DeliverTo(func(c Caller) bool { return !loopbackOnly || c.isLocalApp() }, msg)
-}
-
-// DeliverTo sends msg to each WebSocket client whose caller matches. It gives the number of clients that took the frame.
-func (s *Server) DeliverTo(match func(Caller) bool, msg any) int {
+// NotifyShim sends msg as a JSON text frame to each client of /v1/connect. A client with a full buffer drops it.
+func (s *Server) NotifyShim(msg any) {
 	b, err := json.Marshal(msg)
 	if err != nil {
 		s.Log.Error("notify", "err", err)
-		return 0
+		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	n := 0
 	for c := range s.clients {
-		if match(c.caller) && c.send(b) {
-			n++
-		}
-	}
-	return n
-}
-
-// HasClient tells if a WebSocket client is connected. loopbackOnly counts only the app of this Mac: a client on
-// loopback that is no browser.
-func (s *Server) HasClient(loopbackOnly bool) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for c := range s.clients {
-		if !loopbackOnly || c.caller.isLocalApp() {
-			return true
-		}
-	}
-	return false
-}
-
-// WaitClient waits until a WebSocket client is connected, or ctx ends. loopbackOnly counts as in HasClient.
-func (s *Server) WaitClient(ctx context.Context, loopbackOnly bool) bool {
-	for {
-		s.mu.Lock()
-		for c := range s.clients {
-			if !loopbackOnly || c.caller.isLocalApp() {
-				s.mu.Unlock()
-				return true
-			}
-		}
-		joined := s.joined
-		s.mu.Unlock()
-		select {
-		case <-joined:
-		case <-ctx.Done():
-			return false
+		if c.stream == nil {
+			c.send(b)
 		}
 	}
 }
 
-// HasCaller tells if a connected WebSocket client matches.
+// HasCaller tells if a connected WebSocket client matches. A client of /v1/stream counts after it told what it
+// can show: else "events tail" looks like an open page.
 func (s *Server) HasCaller(match func(Caller) bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for c := range s.clients {
-		if match(c.caller) {
+		if (c.stream == nil || c.screen != nil) && match(c.caller) {
 			return true
 		}
 	}
@@ -301,7 +263,6 @@ func (s *Server) Run(ctx context.Context) error {
 			}
 		})
 	}
-	wg.Go(func() { s.pokeLoop(ctx) })
 	if s.verifier != nil {
 		wg.Go(func() { s.revokeLoop(ctx) })
 	}
@@ -379,22 +340,6 @@ func (s *Server) rebind(addrs []netip.Addr) {
 			_ = srv.Close()
 			delete(s.nets, a)
 			s.Log.Info("tailnet close", "addr", a)
-		}
-	}
-}
-
-func (s *Server) pokeLoop(ctx context.Context) {
-	pokes, cancel := s.events.Subscribe()
-	defer cancel()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case _, ok := <-pokes:
-			if !ok {
-				return
-			}
-			s.Notify(false, map[string]any{"type": "poke", "head": s.events.Page(0, 1).Head})
 		}
 	}
 }
@@ -762,9 +707,8 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, answer)
 }
 
-// connect is the WebSocket of the app. It speaks the frames of the cloud hub: "ping" gets "pong", and JSON frames
-// {"type":"poke"} and {"type":"store"} tell the client to read again. The frame {"type":"ci","event":"watches","watches":[…]}
-// gives the source app the full list of CI watches.
+// connect is the socket of the shim. It gets the frames statusLight, notice, noticeRemoved, openRoute and group,
+// and it gets "pong" for "ping".
 func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	caller, _ := CallerFrom(r.Context())
 	conn, err := websocket.Accept(w, r, nil)
@@ -774,24 +718,10 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	c := &client{conn: conn, caller: caller, out: make(chan []byte, 16)}
-	s.mu.Lock()
-	if s.staleLocked(caller) {
-		s.mu.Unlock()
-		_ = conn.Close(CloseRevoked, "device revoked")
+	if !s.join(c) {
 		return
 	}
-	s.lastClient++
-	c.id = s.lastClient
-	s.clients[c] = struct{}{}
-	close(s.joined)
-	s.joined = make(chan struct{})
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.clients, c)
-		s.mu.Unlock()
-		conn.CloseNow()
-	}()
+	defer s.leave(c)
 	go c.writeLoop(ctx, cancel)
 	for {
 		rctx, done := context.WithTimeout(ctx, socketIdle)
@@ -810,17 +740,96 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// client is one WebSocket connection.
+// stream is the socket of a page: the protocol of internal/server.
+func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
+	if s.Stream == nil {
+		WriteError(w, http.StatusServiceUnavailable, "The live stream is not available.")
+		return
+	}
+	caller, _ := CallerFrom(r.Context())
+	conn, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	c := &client{conn: conn, caller: caller, stream: webstream.NewClient()}
+	if !s.join(c) {
+		return
+	}
+	defer s.leave(c)
+	err = s.Stream.Serve(context.Background(), conn, c.stream, func(data []byte) { s.clientState(c, data) })
+	s.Log.Debug("a stream ends", "err", err)
+}
+
+// WebReportRoute takes the failures of the pages. Only a browser calls it.
+func WebReportRoute(book *webstream.ReportBook) Route {
+	return Route{Pattern: "POST /v1/web-reports", Access: Member, Handle: func(w http.ResponseWriter, r *http.Request) {
+		c, _ := CallerFrom(r.Context())
+		if !c.IsWeb() {
+			http.NotFound(w, r)
+			return
+		}
+		var in webstream.WebReports
+		err := ReadJSON(r, webstream.MaxReportBody, &in)
+		if err == nil {
+			err = book.Add(r.Context(), cmp.Or(c.DeviceID, "loopback"), in)
+		}
+		switch {
+		case errors.Is(err, webstream.ErrTooMany):
+			WriteError(w, http.StatusTooManyRequests, err.Error())
+		case errors.Is(err, ErrTooLarge):
+			WriteError(w, http.StatusRequestEntityTooLarge, err.Error())
+		case err != nil:
+			WriteError(w, http.StatusBadRequest, err.Error())
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}}
+}
+
+// RoutePattern gives the pattern of the route of a call, or "" when no route matches.
+func (s *Server) RoutePattern(method, path string) string {
+	_, pattern := s.loopMux.Handler(&http.Request{Method: method, Host: "localhost", URL: &url.URL{Path: path}})
+	return pattern
+}
+
+// join adds a socket. False: the access of its caller changed after the check, and the socket is closed.
+func (s *Server) join(c *client) bool {
+	s.mu.Lock()
+	if s.staleLocked(c.caller) {
+		s.mu.Unlock()
+		_ = c.conn.Close(CloseRevoked, "device revoked")
+		return false
+	}
+	defer s.mu.Unlock()
+	s.lastClient++
+	c.id = s.lastClient
+	s.clients[c] = struct{}{}
+	return true
+}
+
+func (s *Server) leave(c *client) {
+	s.mu.Lock()
+	delete(s.clients, c)
+	s.mu.Unlock()
+	_ = c.conn.CloseNow()
+}
+
+// client is one WebSocket connection, of /v1/connect or of /v1/stream.
 type client struct {
 	conn   *websocket.Conn
 	caller Caller
-	out    chan []byte
+	out    chan []byte       // nil on /v1/stream
+	stream *webstream.Client // nil on /v1/connect
 	id     uint64
 	screen *Screen // nil until the client sends its state
 }
 
-// send drops the frame when the buffer is full: a poke in the buffer already tells the client to read.
+// send gives the frame b to the client. False: the buffer is full. /v1/connect drops the frame then.
+// /v1/stream closes the socket.
 func (c *client) send(b []byte) bool {
+	if c.stream != nil {
+		return c.stream.Send(b)
+	}
 	select {
 	case c.out <- b:
 		return true

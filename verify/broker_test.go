@@ -206,7 +206,7 @@ func newRig(t *testing.T, mod func(*Options)) *rig {
 	r.ledger.OnChange = func(run wire.VerifyRun) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		r.frames = append(r.frames, wire.VerifyFrame{Type: "verify", Run: run.Summary()})
+		r.frames = append(r.frames, run.Summary())
 	}
 	r.b = NewBroker(o, k, r.ledger, r.logs, NewQueue(o.Slots), r.runner, r.rows, fakeSessions{{ID: "s1", Key: "work:X-1", State: wire.PhaseWorking, Cwd: filepath.Join(dir, "sub")}},
 		r.clock.Now, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, nil)
@@ -604,8 +604,8 @@ func TestEndWritesTheRow(t *testing.T) {
 	if len(r.rows.runs) != 1 || r.rows.runs[0].ID != a.Run.ID || r.rows.runs[0].Command == "" {
 		t.Fatalf("rows %+v", r.rows.runs)
 	}
-	f, ok := r.frames[2].(wire.VerifyFrame)
-	if !ok || f.Type != "verify" || f.Run.ID != a.Run.ID || f.Run.Command != "" || f.Run.State != wire.VerifyPassed {
+	f, ok := r.frames[2].(wire.VerifyRun)
+	if !ok || f.ID != a.Run.ID || f.Command != "" || f.State != wire.VerifyPassed {
 		t.Fatalf("frame %+v", r.frames[2])
 	}
 	// The working session of the repo folder wins over the named one.

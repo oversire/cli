@@ -73,43 +73,6 @@ func TestEpochReset(t *testing.T) {
 	}
 }
 
-func TestSubscribers(t *testing.T) {
-	l := New(10)
-	c, cancel := l.Subscribe()
-	slow, cancelSlow := l.Subscribe()
-	defer cancelSlow()
-	for i := 1; i <= 3; i++ {
-		l.Append(ev(i))
-		select {
-		case <-c:
-		case <-time.After(time.Second):
-			t.Fatal("no poke")
-		}
-	}
-	// The slow subscriber never reads. Append must not block.
-	done := make(chan struct{})
-	go func() {
-		for i := 0; i < 100; i++ {
-			l.Append(ev(i))
-		}
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("append blocks")
-	}
-	<-slow
-	<-c
-	cancel()
-	l.Append(ev(0))
-	select {
-	case <-c:
-		t.Fatal("poke after cancel")
-	default:
-	}
-}
-
 // blockKeeper holds each SaveHint until release closes. A nil release does not block.
 type blockKeeper struct {
 	release chan struct{}

@@ -297,7 +297,7 @@ func TestTieRouteForwardsToHome(t *testing.T) {
 	addSpans(t, homeStore, untiedSpan("claude:a", 0, time.Minute))
 	var gotBody, gotAgent, gotVia, gotType string
 	homeMux := http.NewServeMux()
-	for _, r := range NewRoutes(homeStore, nil, nil).WithHome(fakeHome{self: true}).WithMachine("mba", "fritz").Routes() {
+	for _, r := range NewRoutes(homeStore, nil).WithHome(fakeHome{self: true}).WithMachine("mba", "fritz").Routes() {
 		homeMux.HandleFunc(r.Pattern, r.Handle)
 	}
 	homeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -313,7 +313,7 @@ func TestTieRouteForwardsToHome(t *testing.T) {
 	defer homeSrv.Close()
 	memberServer := func(h UsageHome, fwd string) *httptest.Server {
 		mux := http.NewServeMux()
-		for _, r := range NewRoutes(member, nil, nil).WithHome(h).WithMachine("mini", "fritz").Routes() {
+		for _, r := range NewRoutes(member, nil).WithHome(h).WithMachine("mini", "fritz").Routes() {
 			mux.HandleFunc(r.Pattern, r.Handle)
 		}
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

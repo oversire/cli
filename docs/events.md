@@ -35,7 +35,7 @@ The table is SQLite, in `<data>/core.db` of each daemon (see "The two files"). T
 | `trace` | The request or the job that made the row, as hex characters. A copied row keeps its trace. An old row has none. |
 | `cause` | The id of the event that caused the row. Most rows have none. |
 
-`oversire events ls --trace ID` and `GET /v1/events/rows?trace=ID` give the rows of one trace. `ID` is the trace or its first 6 characters or more.
+`oversire events ls --trace ID` and `GET /v1/events/rows?trace=ID` give the rows of one trace. `ID` is the trace or its first 6 characters or more. `oversire why ID` shows these rows together with the log lines of the trace.
 
 The table `item_links` keeps the parent of each item. The daemon gets the links from the tracker (`POST /v1/events/links` takes them too). A row with no `parent_item` gets the parent from this table.
 
@@ -194,7 +194,7 @@ A write from an `oversire` command names the agent as the actor. This holds for 
    **The daemon reader.** The home daemon (`cli/poll`) reads the repos and the tracker projects, compares each answer with the stored state, and writes one row for each difference: `ci.*`, `pr.*`, `item.*`, `comment.created`, `intake.created` and `epic.*`. The ids are those of an action and of a webhook, so a repeat is dropped. A pull request or epic of a first read gives no row, and a run older than 3 days gives none. `VendorMark` of a refresh names the agent or the system as the actor.
 3. **The outbox.** A member daemon sends its rows to `POST /v1/events` of the home daemon, in `seq` order, at least once. When the home does not answer, the rows wait and the outbox tries again: 2 s, then twice as long, at most 5 min. The home drops a repeat by its id. The `at` time stays the time of the change. An older home refuses `trace` and `cause` with 400. Then the outbox sends the rows again without them.
 4. **The spool.** When the daemon does not answer a writer, the writer keeps the rows in `<data>/events.spool`. `oversire ticket applied` is such a writer. A refusal or a server error is not spooled. The daemon reads the spool at the start and each 10 s.
-5. **The readers.** `GET /v1/items/{key}/events?tree=1&after=&kinds=&limit=` gives the rows of an item and its sub-items. A new row also goes out as an `event` frame on the daemon socket. The web UI reads the open pages again.
+5. **The readers.** `GET /v1/items/{key}/events?tree=1&after=&kinds=&limit=` gives the rows of an item and its sub-items. A new row also goes out as an `event` frame on `GET /v1/stream` to each client that watches a topic of the row. The frame has no summary and no payload. The web UI then reads the data again. `oversire events tail` prints each new row.
 
 When the home moves to another daemon, the new home copies all rows of the old home (`GET /v1/events/rows`).
 

@@ -13,12 +13,6 @@ export type MirrorDoc = {
   v: number
 }
 
-export type MirrorFrame = {
-  epoch: string
-  head: number
-  type: "mirror"
-}
-
 export type MirrorHead = {
   appVersion?: string
   epoch: string

@@ -24,6 +24,8 @@ import (
 
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/group"
+	webstream "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/logbook"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/websession"
 	"github.com/oversire/cli/wire"
@@ -101,6 +103,7 @@ func newHome(t *testing.T) *home {
 		*group.Syncer
 	}{h.store, joins, syncer}, srv, clock)
 	srv.Browsers = sessions
+	srv.Stream = server.NewTestStream(t)
 	h.srv = srv
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -374,7 +377,9 @@ func TestWebSession(t *testing.T) {
 			h.want(h.page("", http.MethodDelete, "/v1/web/session", ""), http.StatusUnauthorized)
 			h.want(h.send(loopHost, http.MethodDelete, "/v1/web/session", ""), http.StatusConflict)
 			r := h.want(h.send(loopHost, http.MethodGet, "/v1/web/session", ""), http.StatusOK)
-			if r.body != `{"machine":"mbp","home":"mbp","local":true,"access":"full"}`+"\n" || r.cookie != nil {
+			// The answer has where the live stream is, so that the app loses no change.
+			if !strings.HasPrefix(r.body, `{"machine":"mbp","home":"mbp","local":true,"access":"full","stream":{"epoch":"`) ||
+				!strings.HasSuffix(r.body, `"head":0,"state":{}}}`+"\n") || r.cookie != nil {
 				h.t.Fatal(r.body)
 			}
 		}},
@@ -518,6 +523,38 @@ func TestPairLogsNoSecret(t *testing.T) {
 	}
 }
 
+// Only a browser reports a failure. The texts go to the log with no secret.
+func TestWebReportRights(t *testing.T) {
+	h := newHome(t)
+	var log bytes.Buffer
+	lines := slog.New(logbook.New(&log, new(slog.LevelVar)))
+	h.srv.Handle(server.WebReportRoute(webstream.NewReportBook(lines, h.srv.RoutePattern, func() time.Time { return h.now })))
+	const path, token = "/v1/web-reports", "ghp_0123456789abcdef0123"
+	body := `{"tab":"t1","reports":[{"kind":"call","message":"token=` + token + `","stack":"at f (a.js:1:2) ` + token + `",` +
+		`"count":1,"status":500,"call":"GET /v1/thing","before":["click ` + token + `","POST /v1/nothing/abc 403"],"at":"2026-12-24T10:00:00Z"}]}`
+	full, answer := h.pair(wire.WebFull), h.pair(wire.WebAnswer)
+
+	h.want(h.from(loopHost, "", "", http.MethodPost, path, body), http.StatusNoContent)
+	h.want(h.page(full.token, http.MethodPost, path, body), http.StatusNoContent)
+	h.want(h.page(answer.token, http.MethodPost, path, body), http.StatusNoContent)
+	h.want(h.send(loopHost, http.MethodPost, path, body, "Origin", loopHost), http.StatusForbidden)
+	h.want(h.from(loopHost, "", "", http.MethodPost, path, body, "Origin", "http://evil.example"), http.StatusForbidden)
+	h.want(h.page("", http.MethodPost, path, body), http.StatusUnauthorized)
+	h.want(h.send(loopHost, http.MethodPost, path, body), http.StatusNotFound)
+	h.want(h.page(full.token, http.MethodPost, path, `{"extra":1}`), http.StatusBadRequest)
+	h.want(h.page(full.token, http.MethodPost, path, `{"tab":"`+strings.Repeat("x", 70_000)+`"}`), http.StatusRequestEntityTooLarge)
+
+	text := log.String()
+	if strings.Contains(text, token) || strings.Count(text, "msg=web") != 3 {
+		t.Fatal(text)
+	}
+	for _, part := range []string{"source=web", `call="GET /v1/thing"`, "POST unknown 403"} {
+		if !strings.Contains(text, part) {
+			t.Errorf("no %s in %s", part, text)
+		}
+	}
+}
+
 func TestDeviceName(t *testing.T) {
 	for _, tc := range []struct{ agent, want string }{
 		{iphone, "Safari on iPhone"},
@@ -587,7 +624,10 @@ func alive(t *testing.T, conn *websocket.Conn) (bool, websocket.StatusCode) {
 	defer cancel()
 	_ = conn.Write(ctx, websocket.MessageText, []byte("ping"))
 	_, data, err := conn.Read(ctx)
-	return string(data) == "pong", websocket.CloseStatus(err)
+	if strings.HasPrefix(string(data), `{"t":"hello"`) { // /v1/stream
+		_, data, err = conn.Read(ctx)
+	}
+	return string(data) == "pong" || strings.HasPrefix(string(data), `{"t":"pong"`), websocket.CloseStatus(err)
 }
 
 func TestRevokeClosesSockets(t *testing.T) {
@@ -649,7 +689,8 @@ func TestRevokeClosesSockets(t *testing.T) {
 				}
 				return
 			}
-			sockets := []*websocket.Conn{h.socket(ts.URL, "/v1/connect", one.token), h.socket(ts.URL, "/v1/held", one.token)}
+			sockets := []*websocket.Conn{h.socket(ts.URL, "/v1/connect", one.token), h.socket(ts.URL, "/v1/held", one.token),
+				h.socket(ts.URL, "/v1/stream", one.token)}
 			kept := h.socket(ts.URL, "/v1/connect", other.token)
 			for _, conn := range append(sockets, kept) {
 				if ok, code := alive(t, conn); !ok {
@@ -876,8 +917,11 @@ func TestHTTPSSet(t *testing.T) {
 				h.t.Fatal(err)
 			}
 			// The dial can end before the server took the connection over; a close of the port would cut it then.
-			if !h.srv.WaitClient(h.t.Context(), false) {
-				h.t.Fatal("no client")
+			for deadline := time.Now().Add(30 * time.Second); !h.srv.HasCaller(func(server.Caller) bool { return true }); {
+				if time.Now().After(deadline) {
+					h.t.Fatal("no client")
+				}
+				time.Sleep(5 * time.Millisecond)
 			}
 			if r := h.want(h.setHTTPS(false), http.StatusOK); r.body != `{"on":false}`+"\n" || h.portOpen() || h.saved() {
 				h.t.Fatal(r.body)

@@ -12,9 +12,9 @@ type Props = SectionProps & { settings: ProjectTrackerSettings | undefined }
 
 export function Appearance({ project, row, tracker, local, settings }: Props) {
   const looks = useLooks()
-  const upload = useResource(`pset-upload:${project}`, (signal) => hasUpload(project, signal), {
-    projectLooks: true,
-  })
+  const upload = useResource(`pset-upload:${project}`, (signal) => hasUpload(project, signal), [
+    'state/looks',
+  ])
   const look = looks.data.value?.[project]
   const name = row?.name ?? project
   const hue = look?.color ?? local.color ?? 'var(--sky)'

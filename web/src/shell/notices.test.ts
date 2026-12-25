@@ -59,7 +59,7 @@ function start() {
   const ws = FakeSocket.last()
   ws.open()
   const states = () => ws.sent.filter((m) => m !== 'ping').map((m) => JSON.parse(m))
-  const frame = (f: object) => ws.frame(JSON.stringify(f))
+  const frame = (f: object) => ws.frame(JSON.stringify({ t: 'client', ...f }))
   return { page, told, states, frame }
 }
 
@@ -150,4 +150,13 @@ it('opens the page of a link', () => {
   const t = start()
   t.frame({ type: 'openRoute', open: { path: 'item/OVERSIRE-1', focus: 'r 1' } })
   expect(opened).toEqual(['/ui/item/OVERSIRE-1?focus=r%201'])
+})
+
+it('offers a reload for a new version one time', () => {
+  const t = start()
+  t.page.newVersion('0.3.118')
+  t.page.newVersion()
+  expect(t.told.map((n) => [n.title, n.actions?.map((a) => a.label)])).toEqual([
+    ['OverSire has a new version', ['Reload']],
+  ])
 })

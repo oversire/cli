@@ -25,7 +25,7 @@ export const ciStats = ({ org, days }: Range): Resource<CIStats> =>
   resource(
     `insights:ci:${days}:${org}`,
     (signal) => get<CIStats>('/v1/ci/stats', { query: { days, org: org || undefined }, signal }),
-    { mirror: true },
+    ['state/feed'],
   )
 
 // The counts of the findings by state. They hold for all states, so one finding is enough.
@@ -37,7 +37,7 @@ export const findingCounts = (org: string): Resource<VerifyFindingsPage> =>
         query: { limit: 1, org: org || undefined },
         signal,
       }),
-    { verifyFinding: true },
+    ['kind/verify.finding.*', 'state/findings'],
   )
 
 // Keeps a shared resource live while the view is mounted.

@@ -1,5 +1,6 @@
 // Generated from contract/schema/web.json by "go test ./web -run TestWireTypes -update". Do not edit.
 import type * as daemon from './daemon'
+import type * as stream from './stream'
 
 export type WebAccess = "answer" | "full"
 
@@ -41,6 +42,28 @@ export type WebPair = {
   code: string
 }
 
+export type WebReport = {
+  at: daemon.Date
+  before?: string[]
+  call?: string
+  count: number
+  kind: "render" | "error" | "promise" | "call" | "network" | "preload"
+  message: string
+  part?: string
+  route?: string
+  stack?: string
+  status?: number
+  trace?: string
+}
+
+export type WebReports = {
+  build?: string
+  dropped?: number
+  refused?: number
+  reports: WebReport[]
+  tab: string
+}
+
 export type WebSession = {
   access: WebAccess
   deviceId?: string
@@ -50,4 +73,5 @@ export type WebSession = {
   local: boolean
   machine: daemon.MachineName
   name?: string
+  stream?: stream.FeedHead
 }

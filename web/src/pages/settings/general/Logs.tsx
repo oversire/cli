@@ -21,9 +21,24 @@ import { StatusGlyph } from '../../../ui/StatusGlyph'
 import { toast } from '../../../ui/toast'
 import { act, useGet } from '../agents/api'
 import { SettingRow } from '../frame/SettingRow'
-import { keyed, LOG_MAX, LOG_STEP, type LogFilter, logQuery, logText } from './model'
+import {
+  inSource,
+  keyed,
+  LOG_MAX,
+  LOG_STEP,
+  type LogFilter,
+  type LogSource,
+  lineText,
+  logQuery,
+  logText,
+} from './model'
 
 const EVERY = 5000
+const SOURCES = [
+  { value: 'all', label: 'All' },
+  { value: 'daemon', label: 'Daemon' },
+  { value: 'web', label: 'Web pages' },
+]
 const FILTERS = [
   { value: 'all', label: 'All' },
   { value: 'warn', label: 'Warnings and errors' },
@@ -73,7 +88,7 @@ function Problems() {
 }
 
 // The query of the lines that show. The resource reads it at each load.
-let shown = logQuery('all', '', LOG_STEP)
+let shown = logQuery('all', 'all', '', LOG_STEP)
 
 // The lines. The list is one Tab stop: Up and Down move between the lines, Enter opens one.
 function Lines({ page }: { page: LogsPage }) {
@@ -116,7 +131,7 @@ function Lines({ page }: { page: LogsPage }) {
               {line.level !== 'info' && (
                 <b class={line.level === 'error' ? 'k-err' : 'k-ask'}>{line.level.toUpperCase()} </b>
               )}
-              {line.message}
+              {lineText(line)}
             </span>
           </button>
           {key === open && (
@@ -141,24 +156,26 @@ function Lines({ page }: { page: LogsPage }) {
 
 export function Logs({ query }: RouteProps) {
   const level = (FILTERS.find((f) => f.value === query.get('level'))?.value ?? 'all') as LogFilter
+  const source = (SOURCES.find((f) => f.value === query.get('source'))?.value ?? 'all') as LogSource
   const q = query.get('q') ?? ''
   const [limit, setLimit] = useState(LOG_STEP)
-  shown = logQuery(level, q, limit)
+  shown = logQuery(level, source, q, limit)
   const logs = useResource(
     'settings-logs',
     (signal) => get<LogsPage>('/v1/logs', { query: shown, signal }),
-    {},
+    [],
   )
-  useEffect(() => void logs.reload(), [logs, level, q, limit])
+  useEffect(() => void logs.reload(), [logs, level, source, q, limit])
   useEffect(() => {
     const timer = setInterval(() => void logs.reload(), EVERY)
     return () => clearInterval(timer)
   }, [logs])
 
   const page = logs.data.value
+  const lines = inSource(page?.lines ?? [], source)
   const copyAll = async () => {
     try {
-      await copy(logText(page?.lines ?? []))
+      await copy(logText(lines))
       announce('Copied the lines')
       toast({ title: 'Copied the lines', state: 'pass' })
     } catch (err) {
@@ -189,14 +206,20 @@ export function Logs({ query }: RouteProps) {
             onChange={(e) => setQuery({ q: e.currentTarget.value || undefined })}
           />
           <Segmented
+            label="Source"
+            options={SOURCES}
+            value={source}
+            onChange={(v) => setQuery({ source: v === 'all' ? undefined : v })}
+          />
+          <Segmented
             label="Level"
             options={FILTERS}
             value={level}
             onChange={(v) => setQuery({ level: v === 'all' ? undefined : v })}
           />
         </div>
-        <Loaded of={logs} empty={(d) => (d.lines.length ? undefined : 'No line.')}>
-          {(d) => <Lines page={d} />}
+        <Loaded of={logs} empty={() => (lines.length ? undefined : 'No line.')}>
+          {(d) => <Lines page={{ ...d, lines }} />}
         </Loaded>
         <div class="f gen-acts">
           {page?.more && limit < LOG_MAX && (
@@ -205,7 +228,7 @@ export function Logs({ query }: RouteProps) {
             </Button>
           )}
           <span class="grow" />
-          <Button small icon="copy" disabled={!page?.lines.length} onClick={() => void copyAll()}>
+          <Button small icon="copy" disabled={!lines.length} onClick={() => void copyAll()}>
             Copy
           </Button>
           <Button small kind="risk" disabled={!canWrite.value} onClick={() => void clear()}>

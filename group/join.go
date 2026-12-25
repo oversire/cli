@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"math/big"
 	"net"
@@ -69,7 +70,7 @@ type Joins struct {
 	Rows Rows // device.paired; nil writes no rows
 
 	store     *Store
-	notify    func(any) // a frame to the loopback WebSocket clients
+	changed   func() // the join requests or the result of a join changed
 	clock     func() time.Time
 	peers     peerClient
 	pollEvery time.Duration
@@ -81,14 +82,14 @@ type Joins struct {
 	hits     map[string][]time.Time
 }
 
-func NewJoins(store *Store, notify func(any), clock func() time.Time) *Joins {
+func NewJoins(store *Store, changed func(), clock func() time.Time) *Joins {
 	if clock == nil {
 		clock = time.Now
 	}
-	if notify == nil {
-		notify = func(any) {}
+	if changed == nil {
+		changed = func() {}
 	}
-	return &Joins{store: store, notify: notify, clock: clock, peers: peerClient{&http.Client{Timeout: 15 * time.Second}},
+	return &Joins{store: store, changed: changed, clock: clock, peers: peerClient{&http.Client{Timeout: 15 * time.Second}},
 		pollEvery: time.Second, invites: map[string]time.Time{}, offers: map[string]time.Time{},
 		requests: map[string]*request{}, hits: map[string][]time.Time{}}
 }
@@ -188,7 +189,7 @@ func (j *Joins) take(from map[string]time.Time, code string) bool {
 	return ok && j.clock().Before(exp)
 }
 
-// Request opens a join request that waits for approval on this machine. The loopback clients get a joinRequest frame.
+// Request opens a join request that waits for approval on this machine.
 func (j *Joins) Request(r wire.JoinRequest) (wire.JoinPending, error) {
 	if r.Machine == "" || len(r.Nonce) < 8 {
 		return wire.JoinPending{}, ErrBadInput
@@ -220,8 +221,7 @@ func (j *Joins) Request(r wire.JoinRequest) (wire.JoinPending, error) {
 		expires: j.clock().Add(RequestTTL).UTC(), state: StatusPending}
 	j.requests[q.id] = q
 	j.mu.Unlock()
-	j.notify(map[string]any{"type": "joinRequest", "request": q.id, "machine": r.Machine, "host": r.Host,
-		"kind": r.Kind, "confirm": q.confirm, "expiresAt": q.expires})
+	j.changed()
 	return wire.JoinPending{Request: q.id, Confirm: q.confirm, ExpiresAt: q.expires}, nil
 }
 
@@ -357,7 +357,7 @@ func (j *Joins) Enter(ctx context.Context, host, code string) (wire.Group, error
 }
 
 // Ask sends a join request to the member at host, and polls for the decision in the background.
-// The loopback clients get a joinResult frame with the status at the end.
+// It tells the change at the end.
 func (j *Joins) Ask(ctx context.Context, host string) (wire.JoinPending, error) {
 	if !j.store.Alone() {
 		return wire.JoinPending{}, ErrInGroup
@@ -375,12 +375,10 @@ func (j *Joins) Ask(ctx context.Context, host string) (wire.JoinPending, error) 
 func (j *Joins) await(base, host string, p wire.JoinPending, nonce string) {
 	ctx, cancel := context.WithTimeout(context.Background(), p.ExpiresAt.Sub(j.clock())+30*time.Second)
 	defer cancel()
-	status, err := j.poll(ctx, base, p.Request, nonce)
-	msg := map[string]any{"type": "joinResult", "host": host, "request": p.Request, "status": status}
-	if err != nil {
-		msg["error"] = err.Error()
+	if status, err := j.poll(ctx, base, p.Request, nonce); err != nil {
+		slog.Warn("group: the join did not end", "host", host, "status", status, "err", err)
 	}
-	j.notify(msg)
+	j.changed()
 }
 
 // poll asks for the decision each pollEvery. With an approval, it adopts the group.

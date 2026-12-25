@@ -427,8 +427,8 @@ func TestSetTicketsWritesEventsAndLink(t *testing.T) {
 	if links := e.app.links(); len(links) != 1 || !strings.Contains(string(links[0].Args), `"A-1"`) {
 		t.Fatalf("links %+v", links)
 	}
-	if frames := e.frames.got; len(frames) != 2 || frames[1].ID != row.ID || frames[1].Tickets[1] != "A-1" {
-		t.Fatalf("frames %+v", frames)
+	if n := e.changes.count(); n != 2 {
+		t.Fatalf("changes %d", n)
 	}
 	e.app.calls = nil
 	row, err = e.svc.SetTickets(context.Background(), "ui-preview", wire.ArtifactTickets{Remove: []string{"A-1"}}, "")

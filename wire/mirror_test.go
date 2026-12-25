@@ -7,7 +7,6 @@ func TestMirrorFixtures(t *testing.T) {
 	roundTrip[MirrorHead](t, "mirror-head")
 	roundTrip[MirrorPage](t, "mirror-page")
 	roundTrip[MirrorIndex](t, "mirror-index")
-	roundTrip[MirrorFrame](t, "mirror-frame")
 }
 
 func TestMirrorKindCI(t *testing.T) {

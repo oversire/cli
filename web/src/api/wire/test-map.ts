@@ -60,12 +60,6 @@ export type TestMapExport = {
   settings: verifyRun.VerifyRepoSettings[]
 }
 
-export type TestMapFrame = {
-  repo: string
-  revision: number
-  type: "testMap"
-}
-
 export type TestMapHistory = {
   revisions: TestMapRevision[]
 }

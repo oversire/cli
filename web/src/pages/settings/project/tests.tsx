@@ -227,7 +227,7 @@ function History({ repo, view, model }: { repo: string; view: TestMapView; model
   const history = useResource(
     `pset-history:${repo}`,
     (signal) => get<TestMapHistory>(`/v1/test-maps/history`, { query: { repo, limit: 20 }, signal }),
-    { testMap: true },
+    ['kind/verify.map.changed', 'state/testmap'],
   )
   const line = (r: TestMapRevision) =>
     [r.action, r.actor, r.via, when(r.at), r.summary].filter(Boolean).join(' · ')
@@ -561,7 +561,7 @@ function VerifyCard({ project, repos }: { project: string; repos: string[] }) {
   const verify = useResource(
     `pset-verify:${project}:${repos.join(',')}`,
     (signal) => readVerify(project, repos, signal),
-    { store: true, mirror: true },
+    ['state/store', 'state/feed'],
   )
   // Reads the settings again first: the route takes the whole object.
   const change = async (of: string[], next: (s: VerifyRepoSettings) => VerifyRepoSettings) => {
@@ -712,8 +712,9 @@ function Maps({
 }
 
 export function Tests({ project, local }: SectionProps) {
-  const maps = useResource('pset-maps', (signal) => get<TestMapsPage>('/v1/test-maps', { signal }), {
-    testMap: true,
-  })
+  const maps = useResource('pset-maps', (signal) => get<TestMapsPage>('/v1/test-maps', { signal }), [
+    'kind/verify.map.changed',
+    'state/testmap',
+  ])
   return <Maps project={project} github={local.github ?? []} maps={maps} />
 }

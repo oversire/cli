@@ -8,13 +8,14 @@ import type { EpicView } from '../../api/wire/work'
 import { epicView } from '../work-kit/reads'
 
 export const useEpic = ({ project = '', id = '' }: Record<string, string>) =>
-  useResource(`epic-show:${project}/${id}`, (signal) => epicView(id, project, signal), {
-    mirror: true,
-    store: true,
-  })
+  useResource(`epic-show:${project}/${id}`, (signal) => epicView(id, project, signal), [
+    'state/feed',
+    'state/store',
+  ])
 
 const MAX_ITEMS = 80 // as the app
 const BATCH = 8
+const itemTopic = (key: string) => `item/${key}` as const
 
 // The rows of the epic, its members and their sub-items. The daemon has no one read for them.
 async function events(keys: string[], signal: AbortSignal): Promise<Event[]> {
@@ -35,7 +36,7 @@ async function events(keys: string[], signal: AbortSignal): Promise<Event[]> {
 
 export function useEvents(view: EpicView) {
   const keys = [view.eventKey, ...view.members.map((m) => m.key).slice(0, MAX_ITEMS)]
-  return useResource(`epic-events:${keys.join()}`, (signal) => events(keys, signal), { event: true })
+  return useResource(`epic-events:${keys.join()}`, (signal) => events(keys, signal), keys.map(itemTopic))
 }
 
 export function useUsage(view: EpicView) {
@@ -48,18 +49,19 @@ export function useUsage(view: EpicView) {
         query: { epic: view.eventKey, by: 'item', cost: 1, since },
         signal,
       }),
-    { poke: true },
+    ['state/sessions'],
   )
 }
 
 export function useTime(view: EpicView) {
+  const keys = [view.eventKey, ...view.members.map((m) => m.key).slice(0, MAX_ITEMS)]
   return useResource(
-    `epic-time:${view.eventKey}`,
+    `epic-time:${keys.join()}`,
     (signal) =>
       get<AgentTimePage>(`/v1/items/${encodeURIComponent(view.eventKey)}/time`, {
         query: { tree: 1 },
         signal,
       }),
-    { event: true },
+    keys.map(itemTopic),
   )
 }

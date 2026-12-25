@@ -249,12 +249,6 @@ type VerifyPlacement struct {
 	UpdatedBy string      `json:"updatedBy,omitempty"` // the machine of the change
 }
 
-// VerifyPlacementFrame is a frame of GET /v1/connect: the placement changed.
-type VerifyPlacementFrame struct {
-	Type      string          `json:"type"`
-	Placement VerifyPlacement `json:"placement"`
-}
-
 // VerifyClaim is the request of a machine to the home ledger.
 type VerifyClaim struct {
 	Key     string `json:"key"`
@@ -393,12 +387,6 @@ type VerifyStatus struct {
 
 type VerifyStatusesPage struct {
 	Statuses []VerifyStatus `json:"statuses"`
-}
-
-// VerifyFrame is a frame of GET /v1/connect: a run that changed.
-type VerifyFrame struct {
-	Type string    `json:"type"`
-	Run  VerifyRun `json:"run"`
 }
 
 // The modes of a selection.

@@ -22,11 +22,11 @@ export function Browsers() {
   const devices = useResource(
     'machines:browsers',
     (signal) => get<WebDevicesPage>('/v1/web/devices', { signal }),
-    { group: true },
+    ['state/group'],
   )
-  const https = useResource('machines:https', (signal) => get<WebHttps>('/v1/web/https', { signal }), {
-    group: true,
-  })
+  const https = useResource('machines:https', (signal) => get<WebHttps>('/v1/web/https', { signal }), [
+    'state/group',
+  ])
   const [code, setCode] = useState<WebCode>()
   const s = session.value
   const pair = async () => setCode(await write(() => send<WebCode>('POST', '/v1/web/codes', {})))

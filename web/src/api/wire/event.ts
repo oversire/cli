@@ -61,11 +61,6 @@ export type EventDraft = {
   via: string
 }
 
-export type EventFrame = {
-  event: Event
-  type: "event"
-}
-
 export type EventPage = {
   events: Event[]
   head: number

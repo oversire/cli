@@ -508,23 +508,6 @@
       ],
       "additionalProperties": false
     },
-    "VerifyPlacementFrame": {
-      "description": "A frame of GET /v1/connect: the placement changed.",
-      "type": "object",
-      "properties": {
-        "type": {
-          "const": "verifyPlacement"
-        },
-        "placement": {
-          "$ref": "#/$defs/VerifyPlacement"
-        }
-      },
-      "required": [
-        "type",
-        "placement"
-      ],
-      "additionalProperties": false
-    },
     "VerifyClaim": {
       "description": "The request of a machine to the home ledger.",
       "type": "object",
@@ -872,23 +855,6 @@
       },
       "required": [
         "statuses"
-      ],
-      "additionalProperties": false
-    },
-    "VerifyFrame": {
-      "description": "A frame of GET /v1/connect: a run that changed.",
-      "type": "object",
-      "properties": {
-        "type": {
-          "const": "verify"
-        },
-        "run": {
-          "$ref": "#/$defs/VerifyRun"
-        }
-      },
-      "required": [
-        "type",
-        "run"
       ],
       "additionalProperties": false
     },

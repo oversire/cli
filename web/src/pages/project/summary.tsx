@@ -47,7 +47,7 @@ function Goal({ project }: { project: string }) {
     async (signal) =>
       // A project with no goal gives no data.
       (await read<{ text: string } | undefined>('project.northStar', { project }, signal)) ?? { text: '' },
-    { store: true },
+    ['state/store'],
   )
   const [editing, setEditing] = useState(false)
   return (

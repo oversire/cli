@@ -305,6 +305,16 @@ func TestSubscribe(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("the channel stays open")
 	}
+
+	// A row of no topic moves the place of the reader.
+	other := subscribe(head, "session/s1")
+	if got := frames(t, other); got != fmt.Sprintf("live:%d", head) {
+		t.Fatalf("at the head: %q", got)
+	}
+	emit(ctx, t, db, note{kind: "ticket.made"}, event.Subject{ID: "t:4", Item: "X-4"})
+	if f := next(t, other); f.Type != event.FrameLive || f.Seq != head+1 {
+		t.Fatalf("after a row of no topic: %+v", f)
+	}
 }
 
 // batch is the most rows that a subscription holds in memory.

@@ -47,7 +47,7 @@ export function usePlan(project: string) {
   const plan = useResource(
     `plan.view:${project}`,
     (signal) => read<ProjectPlan>('project.plan', { project }, signal),
-    { mirror: true, store: true },
+    ['state/feed', 'state/store'],
   )
   const relations = plan.data.value?.relations
   const loading = !!relations && relations.loaded < relations.total
@@ -63,7 +63,7 @@ export const useQueues = (project?: string) =>
   useResource(
     `plan.queue:${project ?? ''}`,
     (signal) => read<QueueView>('queue.view', project ? { project } : {}, signal),
-    { store: true, mirror: true, poke: true, runbookRun: true },
+    ['state/store', 'state/feed', 'state/sessions', 'state/runs'],
   )
 
 // The runbook that a project plans with or ships with. A daemon with no settings book gives the default.

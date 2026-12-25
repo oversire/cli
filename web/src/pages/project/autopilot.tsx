@@ -49,7 +49,7 @@ function TurnOn({ project, done }: { project: string; done(turned: boolean): voi
   const preview = useResource(
     `project-preview:${project}`,
     (signal) => read<AutopilotPreview>('autopilot.preview', { project }, signal),
-    { store: true },
+    ['state/store'],
   )
   const on = async () => {
     if (await write(io, 'autopilot.set', { project, on: true })) done(true)
@@ -77,7 +77,7 @@ export function Autopilot({ project }: { project: string }) {
   const status = useResource(
     `project-autopilot:${project}`,
     (signal) => read<AutopilotStatus>('autopilot.get', { project }, signal),
-    { store: true, event: true },
+    ['state/store', `project/${project}`],
   )
   const [asked, setAsked] = useState(false)
   const s = status.data.value

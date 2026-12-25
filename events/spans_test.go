@@ -307,7 +307,7 @@ func TestTakeHomeCopiesSpans(t *testing.T) {
 	}
 	srv := serveAs(t, old, daemonCaller)
 	next.QueueWhen(func() bool { return true })
-	n, offline, err := NewRoutes(next, nil, nil).TakeHome(ctx, srv.URL, "")
+	n, offline, err := NewRoutes(next, nil).TakeHome(ctx, srv.URL, "")
 	if err != nil || offline || n != 1200 {
 		t.Fatalf("%d %v %v", n, offline, err)
 	}
@@ -334,13 +334,13 @@ func TestTakeHomeSpansOldHomeHasNoRoute(t *testing.T) {
 		http.Redirect(w, r, inner.URL+r.URL.RequestURI(), http.StatusTemporaryRedirect)
 	}))
 	defer srv.Close()
-	n, offline, err := NewRoutes(open(t), nil, nil).TakeHome(ctx, srv.URL, "")
+	n, offline, err := NewRoutes(open(t), nil).TakeHome(ctx, srv.URL, "")
 	if n != 1 || offline || err != nil {
 		t.Fatalf("%d %v %v", n, offline, err)
 	}
 	none := httptest.NewServer(http.NotFoundHandler())
 	defer none.Close()
-	if n, offline, err := NewRoutes(open(t), nil, nil).TakeHome(ctx, none.URL, ""); n != 0 || offline || err != nil {
+	if n, offline, err := NewRoutes(open(t), nil).TakeHome(ctx, none.URL, ""); n != 0 || offline || err != nil {
 		t.Fatalf("%d %v %v", n, offline, err)
 	}
 }
@@ -387,7 +387,7 @@ func TestTakeHomeRetiesAfterTheCopy(t *testing.T) {
 	old.Append(ctx, []wire.EventDraft{{ID: "t:1", At: t0.Add(time.Minute), Kind: "comment.created", Item: "OVERSIRE-900",
 		ActorType: wire.ActorAgent, Actor: "claude s1", Via: "cli", Summary: "comment"}})
 	srv := serveAs(t, old, daemonCaller)
-	if _, _, err := NewRoutes(next, nil, nil).TakeHome(ctx, srv.URL, ""); err != nil {
+	if _, _, err := NewRoutes(next, nil).TakeHome(ctx, srv.URL, ""); err != nil {
 		t.Fatal(err)
 	}
 	got, _, _, _ := next.Spans(ctx, SpanFilter{Session: "s1"})

@@ -83,11 +83,11 @@ export function Send({ basket, project, onProject, flush, reload, query }: Props
   const busy = useSignal(false)
   const key = useSignal(query.get('key') ?? '')
   const target = useSignal(query.get('session') ?? '')
-  const projects = useResource('snap.projects', projectKeys, { mirror: true })
+  const projects = useResource('snap.projects', projectKeys, ['state/feed'])
   const sessions = useResource(
     'snap.sessions',
     (signal) => get<DaemonSessionsPage>('/v1/sessions', { query: { schema: 3 }, signal }),
-    { poke: true },
+    ['state/sessions'],
   )
 
   async function go(body: SnapSend) {

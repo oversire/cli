@@ -151,7 +151,7 @@ function Local({ value, set, clis }: { value: Engine; set: Change; clis: Resourc
       harness
         ? await get<AgentModels>(`/v1/agents/${encodeURIComponent(harness)}/models`, { signal })
         : undefined,
-    {},
+    [],
   )
   const detect = async () => {
     setBusy(true)

@@ -216,14 +216,6 @@ type ArtifactAnswer struct {
 	SessionLink *ArtifactLinkNote `json:"sessionLink,omitempty"`
 }
 
-// ArtifactFrame is the frame of the daemon after each change of an artifact.
-type ArtifactFrame struct {
-	Type    string   `json:"type"`
-	ID      string   `json:"id"`
-	Tickets []string `json:"tickets"`
-	Draft   bool     `json:"draft,omitempty"`
-}
-
 // ArtifactDraft is the state of the draft folder of an artifact (artifact.json ArtifactDraft).
 type ArtifactDraft struct {
 	Files int       `json:"files"`

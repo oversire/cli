@@ -261,7 +261,7 @@ function AgentEditor({ opened, draft, note, clis, accounts, agents, onClose, onO
       d.cli
         ? await get<AgentModels>(`/v1/agents/${encodeURIComponent(d.cli)}/models`, { signal })
         : undefined,
-    {},
+    [],
   )
   const off = !canWrite.value
   const set = (part: Partial<AgentDraft>) => setDraft((old) => ({ ...old, ...part }))
@@ -483,7 +483,7 @@ function AllEnv() {
           throw err
         },
       ),
-    { store: true, group: true, mirror: true },
+    ['state/store', 'state/group', 'state/feed'],
   )
   return (
     <Section title="Env for all agents">

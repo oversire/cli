@@ -2,6 +2,7 @@ import { get } from '../api/client'
 import { connection } from '../api/live'
 import { type Resource, useResource } from '../api/resource'
 import type { DaemonInfo } from '../api/wire/daemon'
+import { Boundary } from '../ui/Boundary'
 import { Icon } from '../ui/Icon'
 import { IconButton } from '../ui/IconButton'
 import { Link } from '../ui/Link'
@@ -14,7 +15,7 @@ import { type NavEntry, type NavSection, registry } from './registry'
 import { current } from './router'
 
 export function useDaemon(): Resource<DaemonInfo> {
-  return useResource('whoami', (signal) => get<DaemonInfo>('/v1/whoami', { signal }), {})
+  return useResource('whoami', (signal) => get<DaemonInfo>('/v1/whoami', { signal }), [])
 }
 
 const CONNECTION: Record<string, [StatusKind, string]> = {
@@ -39,6 +40,14 @@ export function currentNav(): string | undefined {
 }
 
 export function NavBadge({ entry }: { entry: NavEntry }) {
+  return (
+    <Boundary part={`badge/${entry.id}`} small>
+      <Badge entry={entry} />
+    </Boundary>
+  )
+}
+
+function Badge({ entry }: { entry: NavEntry }) {
   const badge = entry.badge?.value
   if (!badge) return null
   if (!badge.state) {

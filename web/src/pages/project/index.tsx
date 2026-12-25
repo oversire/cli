@@ -1,5 +1,6 @@
 // The project page: the head, the tabs of the slot "project" and the tab of the path.
 import { type PageArea, type RouteProps, slotTabs } from '../../shell/registry'
+import { Boundary } from '../../ui/Boundary'
 import { NavTabs } from '../../ui/NavTabs'
 import { Board } from './board'
 import { useProjects } from './data'
@@ -26,7 +27,11 @@ function ProjectPage(props: RouteProps) {
             label="Project"
             tabs={tabs.map((t, i) => ({ to: i === 0 && !tab ? base : `${base}/${t.id}`, label: t.label }))}
           />
-          {shown && <shown.view {...props} />}
+          {shown && (
+            <Boundary part={`project/${shown.id}`}>
+              <shown.view {...props} />
+            </Boundary>
+          )}
         </>
       )}
     </div>

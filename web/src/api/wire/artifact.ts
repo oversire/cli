@@ -89,13 +89,6 @@ export type ArtifactFile = {
   path: string
 }
 
-export type ArtifactFrame = {
-  draft?: boolean
-  id: ArtifactId
-  tickets: Key[]
-  type: "artifact"
-}
-
 export type ArtifactId = string
 
 export type ArtifactInstall = {

@@ -29,6 +29,8 @@ export default defineConfig(({ mode }) => {
       emptyOutDir: true,
       assetsInlineLimit: 0,
       sourcemap: false,
+      // A stack in the log then has the names of the functions.
+      rolldownOptions: { output: { keepNames: true } },
       target: 'es2022',
       // These have light-dark(). For older ones, the build rewrites it, and color-scheme on a part fails.
       cssTarget: ['chrome123', 'edge123', 'firefox120', 'safari17.5'],

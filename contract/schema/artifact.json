@@ -372,18 +372,6 @@
       "required": ["artifact", "version", "next"],
       "additionalProperties": false
     },
-    "ArtifactFrame": {
-      "description": "The frame of the daemon on its WebSocket after each change of an artifact. id is the artifact and tickets its ticket keys. draft is true when only the draft changed.",
-      "type": "object",
-      "properties": {
-        "type": { "const": "artifact" },
-        "id": { "$ref": "#/$defs/ArtifactId" },
-        "tickets": { "type": "array", "items": { "$ref": "#/$defs/Key" }, "maxItems": 50 },
-        "draft": { "type": "boolean" }
-      },
-      "required": ["type", "id", "tickets"],
-      "additionalProperties": false
-    },
     "ArtifactTargets": {
       "description": "The project targets that the app pushes to each daemon (GET and PUT /v1/artifact-targets). projects maps a project key to a target.",
       "type": "object",

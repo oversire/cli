@@ -54,9 +54,9 @@ function keep(d: Draft): void {
 }
 
 export const useOptions = () =>
-  useResource('start.options', (signal) => read<SessionOptions>('session.options', {}, signal), {
-    store: true,
-  })
+  useResource('start.options', (signal) => read<SessionOptions>('session.options', {}, signal), [
+    'state/store',
+  ])
 
 // The URL only fills the fields. The user starts the session.
 export function NewSession({ query }: RouteProps) {
@@ -427,9 +427,9 @@ function Files({ files, add, remove }: FilesProps) {
 }
 
 function ItemCard({ id, onRemove }: { id: string; onRemove: (() => void) | undefined }) {
-  const of = useResource(`start.item:${id}`, (signal) => read<ItemView>('item.get', { key: id }, signal), {
-    store: true,
-  })
+  const of = useResource(`start.item:${id}`, (signal) => read<ItemView>('item.get', { key: id }, signal), [
+    'state/store',
+  ])
   return (
     <div class="note">
       <span class="k">{id}</span>

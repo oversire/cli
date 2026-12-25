@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://oversire.dev/contract/notice.json",
   "title": "OverSire notices",
-  "description": "The notices of the home daemon (OVERSIRE-1323). A client of GET /v1/connect sends ClientState at the connect, on a change and each 30 s. The daemon sends each notice to one client: a shim before a page, then the smallest idle time. Only daemon code gives a label, a method or a path of a button. The shim posts only a path that starts with /v1/ on the home daemon.",
+  "description": "The notices of the home daemon (OVERSIRE-1323). The shim on GET /v1/connect and a page on GET /v1/stream send ClientState at the connect, on a change and each 30 s. The daemon sends each notice to one client: a shim before a page, then the smallest idle time. Only daemon code gives a label, a method or a path of a button. The shim posts only a path that starts with /v1/ on the home daemon.",
   "x-oversire-schema": 1,
   "$defs": {
     "NoticeCall": {
@@ -79,7 +79,7 @@
       "additionalProperties": false
     },
     "ClientState": {
-      "description": "The message of a client on GET /v1/connect. notices: the client can show a notice now. links: the client takes openRoute. idle: the seconds since the last input of the user.",
+      "description": "The message of a client on GET /v1/connect. A page sends it on GET /v1/stream. notices: the client can show a notice now. links: the client takes openRoute. idle: the seconds since the last input of the user.",
       "type": "object",
       "properties": {
         "type": { "const": "client" },

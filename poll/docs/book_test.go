@@ -24,7 +24,7 @@ type rig struct {
 	t      *testing.T
 	store  *mirror.Store
 	book   *docs.Book
-	frames []wire.MirrorFrame
+	frames int        // the changes that the book told
 	mu     sync.Mutex // the keepers write at the same time
 }
 
@@ -37,10 +37,10 @@ func newRig(t *testing.T, now func() time.Time) *rig {
 	}
 	t.Cleanup(func() { s.Close() })
 	r := &rig{t: t, store: s}
-	r.book = docs.New(docs.Config{Store: s, Now: now, Notify: func(f wire.MirrorFrame) {
+	r.book = docs.New(docs.Config{Store: s, Now: now, Changed: func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		r.frames = append(r.frames, f)
+		r.frames++
 	}})
 	return r
 }
@@ -103,8 +103,8 @@ func TestMarkReady(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if !r.store.Head().Ready || len(r.frames) != 1 || r.frames[0].Type != wire.FrameMirror {
-		t.Fatalf("ready %v frames %+v", r.store.Head().Ready, r.frames)
+	if !r.store.Head().Ready || r.frames != 1 {
+		t.Fatalf("ready %v frames %d", r.store.Head().Ready, r.frames)
 	}
 }
 
@@ -124,8 +124,8 @@ func TestPutProjectOrder(t *testing.T) {
 	}
 	last := func() wire.MirrorDoc { f := r.feed(); return f[len(f)-1] }
 	put()
-	if d := last(); d.Kind != wire.MirrorProject || len(r.frames) != 3 || len(r.ids(wire.MirrorItem)) != 1200 {
-		t.Fatalf("last %s, %d frames", d.Kind, len(r.frames))
+	if d := last(); d.Kind != wire.MirrorProject || r.frames != 3 || len(r.ids(wire.MirrorItem)) != 1200 {
+		t.Fatalf("last %s, %d frames", d.Kind, r.frames)
 	}
 	seq := last().Seq
 	read.FetchedAt, read.Me = at.Add(time.Minute), wire.PersonRef{}

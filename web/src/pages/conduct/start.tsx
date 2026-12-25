@@ -67,7 +67,7 @@ function Watch({ item, id }: { item: string; id: number }) {
   const runs = useResource(
     `conduct:start:${id}`,
     (signal) => get<ConductRun[]>('/v1/runs', { query: { open: 1 }, signal }),
-    { conductRun: true },
+    ['state/runs'],
   )
   useEffect(() => {
     const timer = setInterval(() => void runs.reload(), READ_MS)
@@ -122,8 +122,8 @@ function StartDialog({ query }: { query: URLSearchParams }) {
   const [busy, setBusy] = useState(false)
   const [refusal, setRefusal] = useState<string>()
   const [started, setStarted] = useState<{ item: string; id: number; text: string }>()
-  const info = useResource('whoami', (signal) => get<DaemonInfo>('/v1/whoami', { signal }), {})
-  const group = useResource('conduct:group', (signal) => get<Group>('/v1/group', { signal }), { group: true })
+  const info = useResource('whoami', (signal) => get<DaemonInfo>('/v1/whoami', { signal }), [])
+  const group = useResource('conduct:group', (signal) => get<Group>('/v1/group', { signal }), ['state/group'])
   const machines = group.data.value?.members.map((m) => m.machine) ?? []
   const harnesses = info.data.value?.harnesses.map((h) => h.name) ?? []
   const data = plan?.data

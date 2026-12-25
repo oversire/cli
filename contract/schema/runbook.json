@@ -116,7 +116,7 @@
       "additionalProperties": false
     },
     "RunbookRun": {
-      "description": "The answer of the /v1/runbook-runs routes, and the run of a runbookRun frame on the event stream.",
+      "description": "The answer of the /v1/runbook-runs routes.",
       "type": "object",
       "properties": {
         "id": { "$ref": "#/$defs/RunID" },

@@ -26,9 +26,7 @@ function RunLink({ view }: { view: EpicView }) {
   const runs = useResource(
     'epic-runs',
     (signal) => get<ConductRun[]>('/v1/runs', { query: { open: 1 }, signal }),
-    {
-      conductRun: true,
-    },
+    ['state/runs'],
   )
   const open = runs.data.value?.find(
     (r) => r.scope.project === view.project && r.scope.shortId === view.shortId,
