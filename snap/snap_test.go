@@ -421,7 +421,7 @@ func TestSnapSend(t *testing.T) {
 			check: func(t *testing.T, r *rig, k wire.SnapBasket) {
 				dir := filepath.Join(r.dir, k.ID, "download")
 				if len(r.desk.starts) != 1 || !strings.HasPrefix(r.desk.starts[0], k.Key+" Intake item "+k.Key) ||
-					!strings.Contains(r.desk.starts[0], "(1 shots)") || !strings.Contains(r.desk.starts[0], "--dir "+dir) ||
+					!strings.Contains(r.desk.starts[0], "(1 shots)") || !strings.Contains(r.desk.starts[0], "--out "+dir) ||
 					strings.Contains(r.desk.starts[0], "\n") {
 					t.Errorf("starts: %q", r.desk.starts)
 				}
