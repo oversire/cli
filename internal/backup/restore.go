@@ -15,8 +15,8 @@ import (
 )
 
 var (
-	ErrInUse = errors.New("The daemon runs. Stop it first: oversire daemon uninstall")
-	ErrNewer = errors.New("The copy is of a newer version. Update oversire first")
+	ErrInUse = errors.New("backup: the daemon runs. Stop it first: oversire daemon uninstall")
+	ErrNewer = errors.New("backup: the copy is of a newer version. Update oversire first")
 )
 
 // Restore puts the copy name back as the database and the files of the data folder. No process must have the
@@ -34,7 +34,7 @@ func (b *Backup) Restore(ctx context.Context, name, data string) (Report, error)
 		return m.Report, err
 	}
 	if err := b.inspect(ctx, &state{}, filepath.Join(folder, name), m); err != nil {
-		return m.Report, fmt.Errorf("The check of the copy %s failed: %w", name, err)
+		return m.Report, fmt.Errorf("backup: the check of the copy %s failed: %w", name, err)
 	}
 	if err := b.known(ctx, filepath.Join(folder, name, dbName)); err != nil {
 		return m.Report, err

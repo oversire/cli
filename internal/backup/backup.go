@@ -51,9 +51,9 @@ const (
 )
 
 var (
-	ErrNoFolder = errors.New("No backup folder is set. Set one: oversire backup folder PATH")
-	ErrAway     = errors.New("The backup folder is not there")
-	ErrNoCopy   = errors.New("There is no copy with this name")
+	ErrNoFolder = errors.New("backup: no folder is set. Set one: oversire backup folder PATH")
+	ErrAway     = errors.New("backup: the folder is not there")
+	ErrNoCopy   = errors.New("backup: there is no copy with this name")
 )
 
 // Options is what a Backup needs. Restore needs no DB. The other calls need no Schema.
@@ -243,7 +243,7 @@ func (b *Backup) copy(ctx context.Context, s *state) (r Report, err error) {
 	tmp := filepath.Join(s.Folder, r.Name+tmpSuffix)
 	// Mkdir and not MkdirAll: a folder of a disk that went away is not made on the system disk.
 	if err := errors.Join(os.RemoveAll(tmp), os.Mkdir(tmp, 0o700)); err != nil {
-		return r, fmt.Errorf("The backup folder is not writable: %w", err)
+		return r, fmt.Errorf("backup: the folder is not writable: %w", err)
 	}
 	defer func() {
 		if err != nil {
@@ -255,7 +255,7 @@ func (b *Backup) copy(ctx context.Context, s *state) (r Report, err error) {
 		return r, err
 	}
 	if err := b.inspect(ctx, s, tmp, m); err != nil {
-		return m.Report, fmt.Errorf("The check of the new copy failed: %w", err)
+		return m.Report, fmt.Errorf("backup: the check of the new copy failed: %w", err)
 	}
 	if err := os.Rename(tmp, filepath.Join(s.Folder, r.Name)); err != nil {
 		return m.Report, fmt.Errorf("backup: rename the copy: %w", err)
@@ -342,7 +342,7 @@ func (b *Backup) space(folder string, files []stored) error {
 		return err
 	}
 	if free < need {
-		return fmt.Errorf("The backup disk is full: it needs %d MB and has %d MB", need>>20, free>>20)
+		return fmt.Errorf("backup: the disk is full: it needs %d MB and has %d MB", need>>20, free>>20)
 	}
 	return nil
 }
@@ -357,7 +357,7 @@ func copyBytes(to, from string, f stored) error {
 	}
 	for _, dir := range []string{to, filepath.Dir(target)} {
 		if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-			return fmt.Errorf("The backup folder is not writable: %w", err)
+			return fmt.Errorf("backup: the folder is not writable: %w", err)
 		}
 	}
 	sum, err := copyFile(target, bytesPath(from, f.SHA))
@@ -365,7 +365,7 @@ func copyBytes(to, from string, f stored) error {
 		return fmt.Errorf("backup: copy the file %s: %w", f.SHA, err)
 	}
 	if sum != f.SHA {
-		return errors.Join(fmt.Errorf("The file %s is damaged at its source", f.SHA), os.Remove(target))
+		return errors.Join(fmt.Errorf("backup: the file %s is damaged at its source", f.SHA), os.Remove(target))
 	}
 	return nil
 }
@@ -449,13 +449,13 @@ func reach(ctx context.Context, folder string) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-time.After(answerTime):
-		return errors.New("The backup folder does not answer. A privacy question can wait on the screen of this machine")
+		return errors.New("backup: the folder does not answer. A privacy question can wait on the screen of this machine")
 	case err := <-found:
 		if errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("%w: %s", ErrAway, folder)
 		}
 		if err != nil {
-			return fmt.Errorf("The backup folder does not open: %w", err)
+			return fmt.Errorf("backup: the folder does not open: %w", err)
 		}
 		return nil
 	}
@@ -472,7 +472,7 @@ func (b *Backup) Check(ctx context.Context, name string) (Report, error) {
 		return m.Report, err
 	}
 	if err := b.inspect(ctx, &s, filepath.Join(s.Folder, m.Name), m); err != nil {
-		return m.Report, b.failed(ctx, s, m.Name, fmt.Errorf("The check of the copy %s failed: %w", m.Name, err))
+		return m.Report, b.failed(ctx, s, m.Name, fmt.Errorf("backup: the check of the copy %s failed: %w", m.Name, err))
 	}
 	return m.Report, b.save(s)
 }
