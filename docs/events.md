@@ -35,7 +35,7 @@ The table is SQLite, in `<data>/core.db` of each daemon (see "The two files"). T
 | `trace` | The request or the job that made the row, as hex characters. A copied row keeps its trace. An old row has none. |
 | `cause` | The id of the event that caused the row. Most rows have none. |
 
-`oversire events ls --trace ID` and `GET /v1/events/rows?trace=ID` give the rows of one trace. `ID` is the trace or its first 6 characters or more.
+`oversire events ls --trace ID` and `GET /v1/events/rows?trace=ID` give the rows of one trace. `ID` is the trace or its first 6 characters or more. `oversire why ID` shows these rows together with the log lines of the trace.
 
 The table `item_links` keeps the parent of each item. The daemon gets the links from the tracker (`POST /v1/events/links` takes them too). A row with no `parent_item` gets the parent from this table.
 

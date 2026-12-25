@@ -90,7 +90,7 @@ func (b *ReportBook) Add(ctx context.Context, from string, in WebReports) error 
 	for _, r := range in.Reports {
 		level, _ := reportLevel(r.Kind)
 		attrs := []slog.Attr{slog.String("source", "web"), slog.String("kind", r.Kind), slog.String("err", cut(r.Message, maxMessage)),
-			slog.Int("count", max(r.Count, 1)), slog.String("from", from), slog.String("tab", cut(in.Tab, maxShort)), slog.Time("at", r.At)}
+			slog.Int("count", max(r.Count, 1)), slog.String("from", from), slog.String("tab", cut(in.Tab, maxShort)), slog.String("at", r.At.UTC().Format(time.RFC3339Nano))}
 		add := func(key, value string, limit int) {
 			if value != "" {
 				attrs = append(attrs, slog.String(key, cut(value, limit)))

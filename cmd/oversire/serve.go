@@ -443,6 +443,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Log, srv.Names = c.log, web.Hosts
 	srv.Stream = webstream.NewStream(rows.Log(), pageSignals, version)
 	srv.Handle(server.WebReportRoute(webstream.NewReportBook(c.log, srv.RoutePattern, time.Now)))
+	if c.logBook != nil {
+		srv.Handle(c.logBook.TraceRoute(rows.Log()))
+	}
 	// The drain publishes to srv, so it comes after srv.
 	eventSpool := events.NewSpool(events.SpoolPath(data))
 	if n, err := eventSpool.Drain(ctx, rows); err != nil {

@@ -48,6 +48,9 @@ export function errorText(e: unknown): string
 export function headers(more?: Record<string, string>, signal?: AbortSignal): Record<string, string>  // for a direct fetch
 export const causes: WeakMap<AbortSignal, string>   // the trace of a load that a change caused. resource.ts fills it
 export function newTrace(): void                    // a new action of the user
+export const userTrace: () => string                // the trace of the last action
+export type CallEnd = { call: string; status: number; trace: string; error?: string }  // call = "GET /v1/x", no query
+export function onCallEnd(fn: (end: CallEnd) => void): void   // one listener, the reporter
 ```
 
 - `send` always sets `Content-Type: application/json`. A 204 reply gives `undefined`.
@@ -69,6 +72,7 @@ export function matches(topic: Topic, e: FeedEvent): boolean
 export const connection: ReadonlySignal<'connecting' | 'open' | 'closed'>
 export const version: ReadonlySignal<string | undefined>   // of the daemon
 export type Change = { trace?: string; event?: FeedEvent }
+export function onStep(fn: (text: string) => void): void   // each event and signal, for the reporter
 ```
 
 A change is a hint. Read the data again with GET. Do not build state from a change. A `Topic` is the rows of the events table or a signal. A signal tells of data that changes with no row.
@@ -108,6 +112,8 @@ export function reloadLive(): Promise<void>   // loads each resource in use agai
 - A failed reload keeps the old data and sets `error`.
 - After a write, call `reload()`.
 - Draw with `<Loaded of={r}>{(data) => ...}</Loaded>`. It shows the loading, error (with Retry) and stale states.
+
+`src/api/report.ts`: the failures of a tab go to `POST /v1/web-reports`. `main.tsx` calls `reporter.start()`. It reports an error, a rejected promise, a preload that fails, a call with status 500 or more and a lost connection. A page does not call it. An `ApiError` is no error report, because `client.ts` tells of the call. A step and a report have no query and no text of the user. The build keeps the names of the functions, so a stack in the log names them.
 
 ## 5. Page registration, `src/shell/registry.ts` [1192]
 

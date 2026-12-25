@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://oversire.dev/contract/logs.json",
   "title": "OverSire daemon log",
-  "description": "The log of the daemon (GET and DELETE /v1/logs, PUT /v1/logs/settings). No line holds a secret.",
+  "description": "The log of the daemon (GET and DELETE /v1/logs, PUT /v1/logs/settings, GET /v1/traces/{trace}). No line holds a secret.",
   "x-oversire-schema": 1,
   "$defs": {
     "LogLine": {
@@ -88,6 +88,78 @@
       },
       "required": [
         "level"
+      ],
+      "additionalProperties": false
+    },
+    "TraceRow": {
+      "description": "One event or one log line of a trace.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "signal": {
+          "description": "web is a report of a page of the browser.",
+          "type": "string",
+          "enum": [
+            "event",
+            "log",
+            "web"
+          ]
+        },
+        "source": {
+          "type": "string"
+        },
+        "text": {
+          "description": "A private event gives only its kind.",
+          "type": "string"
+        },
+        "item": {
+          "type": "string"
+        },
+        "cause": {
+          "description": "The id of the event that started the work.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "signal",
+        "source",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "TracePage": {
+      "description": "The answer of GET /v1/traces/{trace}. rows has the oldest first.",
+      "type": "object",
+      "properties": {
+        "trace": {
+          "description": "The newest trace that fits the characters, or empty when no trace fits.",
+          "type": "string"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TraceRow"
+          }
+        },
+        "others": {
+          "description": "The other traces that fit the characters.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "more": {
+          "description": "The trace has more rows.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "trace",
+        "rows"
       ],
       "additionalProperties": false
     }

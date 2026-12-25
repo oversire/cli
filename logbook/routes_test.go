@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/eventlog"
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/logbook"
 	"github.com/oversire/cli/server"
@@ -52,6 +54,8 @@ func TestLogRoutes(t *testing.T) {
 	}
 	saved := ""
 	srv.Handle(book.Routes(false, func(level string) error { saved = level; return nil })...)
+	rows := eventstest.Open(t, time.Now)
+	srv.Handle(book.TraceRoute(rows.Log()))
 	done := make(chan struct{})
 	go func() { _ = srv.Run(t.Context()); close(done) }()
 	t.Cleanup(func() { <-done })
@@ -133,16 +137,61 @@ func TestLogRoutes(t *testing.T) {
 		}
 	}
 
+	// A trace has its events, log lines and web reports in the order of time. A web report has the time of the page.
+	const other = "4bf92f0000000000000000000000000a"
+	start := time.Now().Add(-time.Hour).UTC().Truncate(time.Millisecond)
+	draft := wire.EventDraft{ActorType: wire.ActorSystem, Actor: "poll", Via: "daemon", Kind: "session.started", Trace: trace}
+	first, private, older := draft, draft, draft
+	first.ID, first.At, first.Summary, first.Item = "github:run/1", start, "Test failed", "OVERSIRE-12"
+	private.ID, private.At, private.Summary, private.Private, private.Cause = "claude:turn/1", start.Add(2*time.Minute), "my secret plan", true, "github:run/1"
+	older.ID, older.At, older.Trace = "github:run/0", start.Add(-time.Minute), other
+	if _, err := rows.Append(t.Context(), []wire.EventDraft{first, private, older}); err != nil {
+		t.Fatal(err)
+	}
+	slog.New(book).Info("web", "source", "web", "kind", "render", "err", "rows is undefined", "trace", trace,
+		"at", start.Add(time.Minute).Format(time.RFC3339Nano))
+	trail := func(prefix string) wire.TracePage {
+		t.Helper()
+		code, body := call(http.MethodGet, "/v1/traces/"+prefix, "")
+		var p wire.TracePage
+		if code != http.StatusOK || json.Unmarshal([]byte(body), &p) != nil {
+			t.Fatal(code, body)
+		}
+		return p
+	}
+	got := trail("4bf92f")
+	var text []string
+	for _, r := range got.Rows {
+		text = append(text, r.Signal+" "+r.Source+" "+r.Text+" "+r.Item+r.Cause)
+	}
+	want := []string{
+		"event github session.started: Test failed OVERSIRE-12",
+		"web web web render rows is undefined ",
+		"event claude session.started github:run/1",
+		"log poll traced ",
+	}
+	if got.Trace != trace || !slices.Equal(got.Others, []string{other}) || !slices.Equal(text, want) {
+		t.Fatalf("%s %v %q", got.Trace, got.Others, text)
+	}
+	if none := trail("aaaaaa"); none.Trace != "" || len(none.Rows) != 0 {
+		t.Fatalf("%+v", none)
+	}
+	if code, _ := call(http.MethodGet, "/v1/traces/4bf92", ""); code != http.StatusBadRequest {
+		t.Fatal(code)
+	}
+
 	// A browser with the level "Read and answer" does not read the log.
-	r := httptest.NewRequest(http.MethodGet, "http://mbp:7443/v1/logs", nil)
-	r.Header.Set("X-Forwarded-For", "100.64.0.2")
-	r.Header.Set("X-Forwarded-Proto", "https")
-	r.Header.Set(server.CSRFHeader, "1")
-	r.Header.Set("Cookie", "__Secure-oversire_"+strconv.Itoa(port)+"=t")
-	w := httptest.NewRecorder()
-	srv.Proxied().ServeHTTP(w, r)
-	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "read and answer") {
-		t.Fatal(w.Code, w.Body)
+	for _, path := range []string{"/v1/logs", "/v1/traces/" + trace} {
+		r := httptest.NewRequest(http.MethodGet, "http://mbp:7443"+path, nil)
+		r.Header.Set("X-Forwarded-For", "100.64.0.2")
+		r.Header.Set("X-Forwarded-Proto", "https")
+		r.Header.Set(server.CSRFHeader, "1")
+		r.Header.Set("Cookie", "__Secure-oversire_"+strconv.Itoa(port)+"=t")
+		w := httptest.NewRecorder()
+		srv.Proxied().ServeHTTP(w, r)
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "read and answer") {
+			t.Fatal(path, w.Code, w.Body)
+		}
 	}
 
 	if code, _ := call(http.MethodDelete, "/v1/logs", ""); code != http.StatusOK || len(page("").Lines) != 0 {

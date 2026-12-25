@@ -17,3 +17,19 @@ export type LogsPage = {
 export type LogsSettings = {
   level: "debug" | "info"
 }
+
+export type TracePage = {
+  more?: boolean
+  others?: string[]
+  rows: TraceRow[]
+  trace: string
+}
+
+export type TraceRow = {
+  at: string
+  cause?: string
+  item?: string
+  signal: "event" | "log" | "web"
+  source: string
+  text: string
+}
