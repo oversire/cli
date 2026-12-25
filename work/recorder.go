@@ -248,7 +248,7 @@ func (r *recorder) Triage(ctx context.Context, p wire.ProjectRef, i provider.Int
 		return nil
 	}
 	r.add(provider.Op{Item: item, Intake: i, Triage: &a})
-	if a.Kind != "accept" {
+	if a.Kind != "accept" || r.d == nil {
 		return nil
 	}
 	key := i.WorkItemID

@@ -98,6 +98,8 @@ type pass struct {
 	t   provider.Tracker
 	in  provider.IntakeTriager // nil: the tracker has no intake
 
+	follow func(func()) // runs a function after the writes of the line
+
 	intake     map[string]provider.IntakeItem // by upper-case key
 	pending    map[string]bool                // the ids of the pending intake items
 	pendingErr error
@@ -110,6 +112,18 @@ func (g *Groom) pass(ctx context.Context, who server.Who, p work.Snap) (*pass, e
 	}
 	in, _ := t.(provider.IntakeTriager)
 	return &pass{g: g, who: who, p: p, ref: p.Summary.Ref, t: t, in: in, intake: map[string]provider.IntakeItem{}}, nil
+}
+
+// line makes the writes of one line. A project in OverSire gets all of them or none.
+func (x *pass) line(ctx context.Context, write func(*pass) error) error {
+	return work.Atomic(ctx, x.t, func(t provider.Tracker, follow func(func())) error {
+		y := *x
+		y.t, y.follow = t, follow
+		if y.in != nil {
+			y.in = t.(provider.IntakeTriager)
+		}
+		return write(&y)
+	})
 }
 
 // Apply writes the lines one item at a time. Each step reads the item first and skips a write that is there, so a second
@@ -166,7 +180,7 @@ func (g *Groom) Apply(ctx context.Context, who server.Who, r ApplyRequest) (Outc
 			}
 			continue
 		}
-		if err := x.write(ctx, l); err != nil {
+		if err := x.line(ctx, func(y *pass) error { return y.write(ctx, l) }); err != nil {
 			out.Failed[l.ID()] = err.Error()
 			continue
 		}
@@ -382,8 +396,10 @@ func (x *pass) step(ctx context.Context, e entry, write func() error, show func(
 	if err := write(); err != nil {
 		return err
 	}
-	_ = x.g.j.written(x.ref.Key, e.Key) // the entry line is enough for Undo
-	x.wrote(ctx, e.Ref, show)
+	x.follow(func() {
+		_ = x.g.j.written(x.ref.Key, e.Key) // the entry line is enough for Undo
+		x.wrote(ctx, e.Ref, show)
+	})
 	return nil
 }
 
@@ -496,7 +512,7 @@ func (x *pass) close(ctx context.Context, t target, state string, a provider.Int
 		if err := x.step(ctx, e, func() error { return x.triage(ctx, *t.intake, a) }, nil); err != nil {
 			return err
 		}
-		x.triaged(t.intake.ID)
+		x.follow(func() { x.triaged(t.intake.ID) })
 		return nil
 	}
 	if state == "" {
@@ -536,7 +552,7 @@ func (x *pass) fold(ctx context.Context, t target, parent wire.ItemRef) error {
 			return x.triage(ctx, *t.intake, provider.IntakeAction{Kind: "accept"})
 		}, nil)
 		if err == nil {
-			x.triaged(t.intake.ID)
+			x.follow(func() { x.triaged(t.intake.ID) })
 		}
 		return err
 	}
@@ -583,7 +599,7 @@ func (g *Groom) Undo(ctx context.Context, who server.Who, project string) (Undon
 			out.Left = append(out.Left, e.Key)
 			continue
 		}
-		if err := x.putBack(ctx, e.entry); err != nil {
+		if err := x.line(ctx, func(y *pass) error { return y.putBack(ctx, e.entry) }); err != nil {
 			out.Failed[e.Key] = err.Error()
 			continue
 		}
@@ -671,16 +687,18 @@ func (x *pass) putBack(ctx context.Context, e entry) error {
 	if err := x.t.Comment(ctx, e.Ref, "Groom undone."); err != nil {
 		return err
 	}
-	x.wrote(ctx, e.Ref, func(i *provider.Item) {
-		if e.Status != nil {
-			i.StatusOptionID = *e.Status
-		}
-		if e.Parent != nil {
-			i.ParentID = *e.Parent
-		}
-		if e.Body != nil {
-			i.Body = *e.Body
-		}
+	x.follow(func() {
+		x.wrote(ctx, e.Ref, func(i *provider.Item) {
+			if e.Status != nil {
+				i.StatusOptionID = *e.Status
+			}
+			if e.Parent != nil {
+				i.ParentID = *e.Parent
+			}
+			if e.Body != nil {
+				i.Body = *e.Body
+			}
+		})
 	})
 	return nil
 }
