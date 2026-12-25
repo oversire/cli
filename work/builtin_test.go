@@ -534,7 +534,7 @@ func TestAttachFiles(t *testing.T) {
 	for _, tc := range []struct{ args, summary string }{
 		{`{"key":"ABC-1","files":` + files(strings.Repeat("0", 64)) + `}`, "OverSire does not have the bytes of f0.txt. Upload them first."},
 		{`{"key":"ABC-1","name":"a","data":"aGk=","files":` + files(one) + `}`, "Give name and data, or files, not both."},
-		{`{"key":"ABC-1"}`, "Give the file name and data, or files."},
+		{`{"key":"ABC-1"}`, "Give the file name."},
 	} {
 		if res, _ := r.call("item.attach", tc.args); res.Status != wire.AppCallNotAllowed || res.Summary != tc.summary {
 			t.Errorf("%s: %s %s", tc.args, res.Status, res.Summary)
@@ -558,4 +558,36 @@ func TestAttachFiles(t *testing.T) {
 	if err != nil || len(sent) != 1 || sent[0].Name != "f0.txt" || sent[0].Size != len("two") {
 		t.Errorf("sent %+v, %v", sent, err)
 	}
+}
+
+// One action that writes many items works alone and in a batch.
+func TestBuiltinSubItems(t *testing.T) {
+	r := newBuiltinRig(t, "ABC")
+	r.do("", "item.create", `{"project":"ABC","title":"Parent"}`)
+	r.do("", "item.create", `{"project":"ABC","title":"One","parent":"ABC-1"}`)
+	r.do("", "item.create", `{"project":"ABC","title":"Two","parent":"ABC-2"}`)
+	r.do("", "epic.create", `{"project":"ABC","title":"Big work"}`)
+	all := func(what string, want func(wire.ItemView) bool) {
+		t.Helper()
+		for _, key := range []string{"ABC-2", "ABC-3"} {
+			if v := r.view(key); !want(v) {
+				t.Errorf("%s: %s is %s in %q with %d comments", what, key, v.Status, v.Epic, len(v.Comments))
+			}
+		}
+	}
+
+	r.do("", "epic.addItems", `{"epic":"Big work","keys":["ABC-2","ABC-3"]}`)
+	all("add", func(v wire.ItemView) bool { return v.Epic != "" })
+	r.do("", "item.setStatus", `{"key":"ABC-1","status":"done","subItems":true}`)
+	all("status", func(v wire.ItemView) bool { return v.Status == "Done" })
+	r.do("", "item.setStatus", `{"key":"ABC-1","status":"todo","subItems":false}`)
+	r.do("", "item.setStatus", `{"key":"ABC-2","status":"todo"}`)
+	r.do("", "item.setStatus", `{"key":"ABC-3","status":"todo"}`)
+	r.done("close-and-move", call("item.setStatus", `{"key":"ABC-1","status":"done","subItems":true}`),
+		call("epic.removeItems", `{"project":"ABC","keys":["ABC-2","ABC-3"]}`))
+	all("batch", func(v wire.ItemView) bool { return v.Status == "Done" && v.Epic == "" })
+	r.do("", "item.setStatus", `{"key":"ABC-2","status":"todo"}`)
+	r.do("", "item.setStatus", `{"key":"ABC-3","status":"todo"}`)
+	r.do("", "item.closeSubItems", `{"key":"ABC-1"}`)
+	all("close", func(v wire.ItemView) bool { return v.Status == "Done" && len(v.Comments) == 1 })
 }

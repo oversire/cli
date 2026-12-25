@@ -229,12 +229,15 @@ func mark(who server.Who, id, status string) wire.VendorMark {
 	return wire.VendorMark{Kind: "item", ID: id, Status: status, ActorType: who.Type, Actor: who.Name, Via: who.Via}
 }
 
-// setState writes the status of one item, shows it and keeps its mark. The caller reads the project at the end.
-func (w *write) setState(ctx context.Context, ref wire.ItemRef, statusID, marked string) error {
-	if err := w.t.Update(ctx, ref, wire.ItemPatch{Status: &statusID}); err != nil {
+// setState writes the status of one item with t, then shows it and keeps its mark. follow is that of Atomic. The
+// caller reads the project at the end.
+func (w *write) setState(ctx context.Context, t provider.Tracker, follow func(func()), ref wire.ItemRef, statusID, marked string) error {
+	if err := t.Update(ctx, ref, wire.ItemPatch{Status: &statusID}); err != nil {
 		return err
 	}
-	w.b.marked(ctx, w.project(), ref.Key, mark(w.who, ref.ID, marked), func(i *provider.Item) { i.StatusOptionID = statusID })
+	follow(func() {
+		w.b.marked(ctx, w.project(), ref.Key, mark(w.who, ref.ID, marked), func(i *provider.Item) { i.StatusOptionID = statusID })
+	})
 	return nil
 }
 
@@ -252,7 +255,8 @@ func (w *write) read(ctx context.Context) {
 }
 
 // SetStatus sets the status of a loaded item, and with subItems of each open sub-item at all levels, parents first. A
-// failure stops no other write. It does not refuse a parent with open sub-items: see Snap.CloseRefusal.
+// built-in project changes all of them or none. At a linked tracker a failure stops no other write. It does not refuse a
+// parent with open sub-items: see Snap.CloseRefusal.
 func (b *Board) SetStatus(ctx context.Context, who server.Who, i Item, to provider.StatusOption, subItems bool) error {
 	return b.SetStatusFor(ctx, who, i, to, subItems, provider.Cause{})
 }
@@ -270,21 +274,27 @@ func (b *Board) SetStatusFor(ctx context.Context, who server.Who, i Item, to pro
 	}
 	failed := 0
 	var last error
-	for n, id := range ids {
-		// The daemon writes the row of the item. The read writes the row of each sub-item.
-		marked, call := "", ctx
-		if n == 0 {
-			marked, call = to.ID, provider.WithCause(ctx, why)
+	err = Atomic(ctx, w.t, func(t provider.Tracker, follow func(func())) error {
+		for n, id := range ids {
+			// The daemon writes the row of the item. The read writes the row of each sub-item.
+			marked, call := "", ctx
+			if n == 0 {
+				marked, call = to.ID, provider.WithCause(ctx, why)
+			}
+			if err := w.setState(call, t, follow, w.s.ref(id, i.Item.URL), to.ID, marked); err != nil {
+				failed, last = failed+1, err
+				continue
+			}
+			if n == 0 {
+				follow(func() { b.Wrote(ctx, who, cmp.Or(why.Reason, "state"), w.stateRow(to, why), wire.VendorRefresh{}) })
+			}
 		}
-		if err := w.setState(call, w.s.ref(id, i.Item.URL), to.ID, marked); err != nil {
-			failed, last = failed+1, err
-			continue
-		}
-		if n == 0 {
-			b.Wrote(ctx, who, cmp.Or(why.Reason, "state"), w.stateRow(to, why), wire.VendorRefresh{})
-		}
-	}
+		return nil
+	})
 	w.read(ctx)
+	if err != nil {
+		return err
+	}
 	if failed > 0 && subItems {
 		return fmt.Errorf("Could not set %d of %d items to %s", failed, len(ids), to.Name)
 	}
@@ -832,7 +842,7 @@ func (w *ItemWrites) start(ctx context.Context, c action.Call) (action.Answer, e
 	}
 	// A project with no progress status only assigns.
 	if to, ok := wr.s.first("", provider.StatusProgress); ok && to.ID != wr.item.Item.StatusOptionID {
-		if err := wr.setState(ctx, wr.ref(), to.ID, to.ID); err != nil {
+		if err := wr.setState(ctx, wr.t, atOnce, wr.ref(), to.ID, to.ID); err != nil {
 			return action.Answer{}, err
 		}
 		w.b.Wrote(ctx, c.Who, "state", wr.stateRow(to, provider.Cause{}), wire.VendorRefresh{})
@@ -888,16 +898,22 @@ func (w *ItemWrites) closeSubItems(ctx context.Context, c action.Call) (action.A
 		return action.Answer{}, action.NotAllowed("%s has no status done.", wr.s.Summary.Identifier)
 	}
 	failed := 0
-	for _, ref := range refs {
-		if err := wr.setState(ctx, ref, to.ID, ""); err != nil {
-			failed++
-			continue
+	err = Atomic(ctx, wr.t, func(t provider.Tracker, follow func(func())) error {
+		for _, ref := range refs {
+			if err := wr.setState(ctx, t, follow, ref, to.ID, ""); err != nil {
+				failed++
+				continue
+			}
+			if err := t.Comment(ctx, ref, "OverSire closed this sub-item with its parent "+wr.key()+"."); err != nil {
+				w.b.o.Log.Warn("work: no comment on a closed sub-item", "item", ref.Key, "err", err)
+			}
 		}
-		if err := wr.t.Comment(ctx, ref, "OverSire closed this sub-item with its parent "+wr.key()+"."); err != nil {
-			w.b.o.Log.Warn("work: no comment on a closed sub-item", "item", ref.Key, "err", err)
-		}
-	}
+		return nil
+	})
 	wr.read(ctx)
+	if err != nil {
+		return action.Answer{}, err
+	}
 	if failed > 0 {
 		return action.Answer{}, fmt.Errorf("Could not close %d of %d sub-items", failed, len(refs))
 	}
@@ -1038,14 +1054,14 @@ func (w *ItemWrites) attach(ctx context.Context, c action.Call) (action.Answer, 
 		return w.attachStored(ctx, wr, au, in.Files)
 	}
 	if in.Name == "" {
-		return action.Answer{}, action.NotAllowed("Give the file name and data, or files.")
+		return action.Answer{}, action.NotAllowed("Give the file name.")
 	}
 	data, err := base64.StdEncoding.DecodeString(in.Data)
 	if err != nil {
 		return action.Answer{}, action.NotAllowed("The data is not base64.")
 	}
 	if len(data) > maxAttach {
-		return action.Answer{}, tooLarge(in.Name, len(data))
+		return action.Answer{}, action.NotAllowed("The file has %d MB. The limit is %d MB.", (len(data)+1<<20-1)>>20, maxAttach>>20)
 	}
 	mime := cmp.Or(in.MimeType, "application/octet-stream")
 	id, err := au.Attach(ctx, wr.ref(), provider.Upload{Name: in.Name, MimeType: mime, Data: data})

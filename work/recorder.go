@@ -42,10 +42,39 @@ type recorder struct {
 	made   map[string][]provider.StatusOption // by project id, the new labels
 }
 
+func newRecorder(t storeTracker) *recorder {
+	return &recorder{storeTracker: t, labels: map[string][]string{}, made: map[string][]provider.StatusOption{}}
+}
+
+// Atomic gives run a tracker that makes all writes of run in one step, or none of them when run or the step fails.
+// follow runs a function after the writes. A tracker with no BatchWriter makes each write at once: run gets t.
+func Atomic(ctx context.Context, t provider.Tracker, run func(t provider.Tracker, follow func(func())) error) error {
+	s, ok := t.(storeTracker)
+	if !ok {
+		return run(t, atOnce)
+	}
+	r := newRecorder(s)
+	var later []func()
+	if err := run(r, func(f func()) { later = append(later, f) }); err != nil {
+		return err
+	}
+	if len(r.ops) > 0 {
+		if _, _, err := s.Apply(ctx, provider.Batch{Ops: r.ops}); err != nil {
+			return err
+		}
+	}
+	for _, f := range later {
+		f()
+	}
+	return nil
+}
+
+func atOnce(f func()) { f() }
+
 // draft gives a board for the plan of a batch. It reads from b, a change of it stays in it, and its tracker of the
 // account of t records the writes.
 func (b *Board) draft(t storeTracker) (*Board, *recorder) {
-	r := &recorder{storeTracker: t, labels: map[string][]string{}, made: map[string][]provider.StatusOption{}}
+	r := newRecorder(t)
 	o := b.o
 	o.Vendors = draftVendors{b.o.Vendors, r}
 	o.Refresh = func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
@@ -87,7 +116,7 @@ func (r *recorder) add(op provider.Op) {
 
 func isMade(id string) bool { return strings.HasPrefix(id, "@") }
 
-// Apply keeps the operations of a step inside the draft. See Atomic.
+// Apply keeps the operations of a step inside the draft, for example those of Atomic.
 func (r *recorder) Apply(_ context.Context, b provider.Batch) ([]provider.OpResult, bool, error) {
 	for _, op := range b.Ops {
 		r.add(op)
