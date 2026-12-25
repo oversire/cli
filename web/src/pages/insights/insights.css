@@ -141,6 +141,28 @@
   gap: 24px;
   min-width: 0;
 }
+.ins .wrap {
+  flex-wrap: wrap;
+}
+.ins .list {
+  padding-left: 18px;
+}
+.ins pre.diff {
+  overflow-x: auto;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--soft);
+  font: 12px / 1.5 var(--mono);
+}
+.ins .diff .add {
+  background: var(--add);
+  color: var(--grn);
+}
+.ins .diff .del {
+  background: var(--del);
+  color: var(--ver);
+}
 /* A repository under its organization. */
 .ins td .sub {
   padding-left: 14px;

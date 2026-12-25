@@ -1,6 +1,6 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect } from 'preact/hooks'
-import { get, send } from '../../api/client'
+import { ApiError, get, send } from '../../api/client'
 import { type Resource, resource } from '../../api/resource'
 import type { AppCallResult } from '../../api/wire/app-call'
 import type { CIStats } from '../../api/wire/ci-stats'
@@ -44,6 +44,16 @@ export const findingCounts = (org: string): Resource<VerifyFindingsPage> =>
 export function useLive<T>(r: Resource<T>): Resource<T> {
   useEffect(() => r.use(), [r])
   return r
+}
+
+// Reads with an entry of the action table. A refusal is an error.
+export async function readAction<T>(id: string, args: Record<string, unknown> = {}, signal?: AbortSignal) {
+  const r = await get<AppCallResult>(`/v1/actions/${id}`, {
+    query: { args: JSON.stringify(args) },
+    ...(signal ? { signal } : {}),
+  })
+  if (r.status !== 'ok') throw new ApiError(0, r.summary)
+  return r.data as T
 }
 
 // Runs a change of the action table. A refusal is an error.

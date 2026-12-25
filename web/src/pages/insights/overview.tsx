@@ -2,7 +2,6 @@ import { useState } from 'preact/hooks'
 import { ApiError, errorText, get } from '../../api/client'
 import { resource } from '../../api/resource'
 import { canWrite } from '../../api/session'
-import type { AppCallResult } from '../../api/wire/app-call'
 import type { CIRepoStats, CIStats } from '../../api/wire/ci-stats'
 import type { VerifyNote } from '../../api/wire/verify-findings-ai'
 import type { RouteProps } from '../../shell/registry'
@@ -15,7 +14,19 @@ import { Section } from '../../ui/Section'
 import { toast } from '../../ui/toast'
 import { DayBars, Spark, Table } from './charts'
 import { ciAnswer, day, delta, int, one, percent, periodText, plural } from './format'
-import { act, ciStats, DaysSwitch, Frame, findingCounts, keep, OrgMenu, range, Tiles, useLive } from './frame'
+import {
+  act,
+  ciStats,
+  DaysSwitch,
+  Frame,
+  findingCounts,
+  keep,
+  OrgMenu,
+  range,
+  readAction,
+  Tiles,
+  useLive,
+} from './frame'
 
 // The data of insights.summary.
 type Summary = {
@@ -29,11 +40,7 @@ type Summary = {
 
 const summary = resource(
   'insights:summary',
-  async (signal) => {
-    const r = await get<AppCallResult>('/v1/actions/insights.summary', { query: { args: '{}' }, signal })
-    if (r.status !== 'ok') throw new ApiError(0, r.summary)
-    return r.data as Summary
-  },
+  (signal) => readAction<Summary>('insights.summary', {}, signal),
   { mirror: true, poke: true },
 )
 

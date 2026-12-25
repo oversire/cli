@@ -2,12 +2,14 @@ import { computed } from '@preact/signals'
 import type { PageArea } from '../../shell/registry'
 import { navigate } from '../../shell/router'
 import { CI } from './ci'
+import { Finding, Findings } from './findings'
 import { findingCounts } from './frame'
 import { Overview } from './overview'
 
 const VIEWS = [
   { path: 'insights', title: 'Insights', view: Overview },
   { path: 'insights/ci', title: 'Insights: CI', view: CI },
+  { path: 'insights/findings', title: 'Insights: Findings', view: Findings },
 ]
 
 // The badge counts the new findings. The read starts when the sidebar first shows it.
@@ -26,6 +28,7 @@ export const area: PageArea = {
   routes: [
     ...VIEWS.map((v) => ({ path: v.path, view: v.view, nav: 'insights' })),
     { path: 'insights/ci/:org/:repo', view: CI, nav: 'insights' },
+    { path: 'insights/findings/:id', view: Finding, nav: 'insights' },
   ],
   nav: [
     { id: 'insights', to: 'insights', label: 'Insights', icon: 'stats', section: 'main', order: 80, badge },
