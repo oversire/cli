@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"math"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
 )
@@ -54,6 +56,9 @@ func (p *Poller) start(j *job) {
 	}
 	j.running, j.due, j.direct, j.user, j.extra, j.resync, j.waiters = true, time.Time{}, false, false, nil, false, nil
 	p.wg.Add(1)
+	ctx, line := obs.Unit(obs.WithLogger(ctx, p.c.Env.Log), "job", "poll."+j.kind.String())
+	line.Read()
+	line.Add(slog.String("account", j.account.Provider+":"+j.account.ID), slog.String("place", j.place()))
 	go func() {
 		defer p.wg.Done()
 		var err error
@@ -70,6 +75,10 @@ func (p *Poller) start(j *job) {
 			err = r.watchCommit(ctx)
 		}
 		p.end(r, err, provider.IsUser(ctx))
+		if p.ctx.Err() != nil {
+			err = nil // the poller stops
+		}
+		line.End(err)
 	}()
 }
 
@@ -99,7 +108,6 @@ func (p *Poller) end(r *reading, err error, user bool) {
 		j.busy, j.budget, j.retries = r.page.Busy, r.page.Budget, 0
 		a.err, a.stopped, a.polledAt = "", false, p.now()
 	} else {
-		p.c.Env.Log.Warn("poll: read", "account", j.account.Provider+":"+j.account.ID, "place", j.place(), "err", err)
 		j.pace.failed(err, online)
 		a.err = err.Error()
 		failures = []wire.VendorFailure{{Place: j.place(), Error: err.Error()}}

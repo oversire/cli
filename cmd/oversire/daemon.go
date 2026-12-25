@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/orders"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
@@ -84,8 +85,9 @@ var clientTransport = func() http.RoundTripper {
 	return t
 }()
 
-// authorize adds the agent and the credential of the CLI to req.
+// authorize adds the agent, the credential of the CLI and the trace of its context to req.
 func (d daemonClient) authorize(req *http.Request) {
+	obs.Inject(req.Context(), req.Header)
 	if d.agent != "" {
 		req.Header.Set(server.AgentHeader, d.agent)
 	}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/eventlog"
+	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/logbook"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
@@ -117,7 +118,16 @@ func TestLogRoutes(t *testing.T) {
 			t.Errorf("%q: %+v", query, got)
 		}
 	}
-	for _, bad := range []string{"?level=loud", "?limit=0", "?before=yesterday"} {
+	const trace = "4bf92f3577b34da6a3ce929d0e0e4736"
+	// The trace of the context goes into the line.
+	slog.New(book).InfoContext(obs.WithTrace(t.Context(), trace), "traced", "source", "poll", "token", "hunter2")
+	for query, want := range map[string]int{"?source=poll": 1, "?source=pol": 0, "?trace=4bf92f": 1, "?trace=" + trace: 1, "?trace=aaaaaa": 0} {
+		got := page(query).Lines
+		if len(got) != want || want == 1 && (got[0].Attrs["trace"] != trace || got[0].Attrs["token"] == "hunter2") {
+			t.Errorf("%q: %+v", query, got)
+		}
+	}
+	for _, bad := range []string{"?level=loud", "?limit=0", "?before=yesterday", "?trace=4bf92", "?trace=4BF92F"} {
 		if code, _ := call(http.MethodGet, "/v1/logs"+bad, ""); code != http.StatusBadRequest {
 			t.Errorf("%s: %d", bad, code)
 		}

@@ -12,12 +12,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"testing/synctest"
 
+	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -363,4 +365,41 @@ func TestGetRunsOnlyReads(t *testing.T) {
 	if _, get := call("GET", "/v1/actions/t.read", "", browser); get != post {
 		t.Errorf("GET %q, POST %q", get, post)
 	}
+}
+
+// The request unit stands for the line of the access log.
+func TestAnActionWritesOneLine(t *testing.T) {
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	b := NewBook(Options{Machine: "mbp", Log: log})
+	b.Add(Spec{ID: "t.run", Title: "Run", Help: "Runs.", Kind: Change, Command: "t run",
+		Run: func(context.Context, Call) (Answer, error) { return Answer{}, nil }})
+	start := func(kind, name string) (context.Context, *obs.Work) {
+		logs.Reset()
+		return obs.Unit(obs.WithLogger(context.Background(), log), kind, name)
+	}
+	lines := func(want ...string) {
+		t.Helper()
+		got := strings.Split(strings.TrimSpace(logs.String()), "\n")
+		if !slices.EqualFunc(got, want, strings.Contains) {
+			t.Errorf("lines %q, want %q", got, want)
+		}
+	}
+
+	ctx, request := start("request", "POST /v1/actions/t.run")
+	serve(b, httptest.NewRequest(http.MethodPost, "/v1/actions/t.run", strings.NewReader(`{}`)).WithContext(ctx), server.Caller{Loopback: true})
+	request.End(nil)
+	lines("msg=op name=t.run")
+	for _, want := range []string{"actor=human", "status=ok"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("no %q in %q", want, logs.String())
+		}
+	}
+
+	ctx, job := start("job", "sweep")
+	if _, err := b.Run(ctx, "t.run", Call{}); err != nil {
+		t.Fatal(err)
+	}
+	job.End(nil)
+	lines("msg=op name=t.run", "msg=job name=sweep")
 }

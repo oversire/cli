@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"math"
 	"net/http"
@@ -18,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/wire"
 )
 
@@ -140,9 +143,42 @@ type Gate struct {
 	budgets  map[string]wire.CIBudget
 }
 
-// Enter waits for a slot and a token. Call leave after the request.
+// Line is the log line of one call to a vendor. It counts the waits of the call in the gate.
+type Line struct {
+	*obs.Work
+	gate   *Gate
+	read   bool
+	waited time.Duration
+}
+
+// Line starts the log line of one call to the vendor. read tells that the call changes nothing.
+func (g *Gate) Line(ctx context.Context, name string, read bool) (context.Context, *Line) {
+	ctx, w := obs.Unit(ctx, "vendor", name)
+	w.Add(slog.String("gate", g.key))
+	return ctx, &Line{Work: w, gate: g, read: read}
+}
+
+// Enter is Gate.Enter. It keeps the time of the wait.
+func (l *Line) Enter(ctx context.Context) (func(), error) {
+	start := l.gate.o.Now()
+	leave, err := l.gate.Enter(ctx)
+	l.waited += l.gate.o.Now().Sub(start)
+	return leave, err
+}
+
+// End writes the line. A read that works is at debug, unless it waited a second or more.
+func (l *Line) End(err error) {
+	if l.read && l.waited < time.Second {
+		l.Read()
+	}
+	l.Work.End(err)
+}
+
+// Enter waits for a slot and a token, and adds the wait to the unit of ctx. Call leave after the request.
 // Errors: ErrRateLimited during a block that is longer than MaxWait, and the error of ctx.
 func (g *Gate) Enter(ctx context.Context) (leave func(), err error) {
+	start := g.o.Now()
+	defer func() { obs.Current(ctx).Add(slog.Duration("waited_ms", g.o.Now().Sub(start))) }()
 	user := IsUser(ctx)
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -329,10 +365,26 @@ type gatedHTTP struct {
 	base HTTP
 }
 
-func (h gatedHTTP) Do(req *http.Request) (*http.Response, error) {
+func (h gatedHTTP) Do(req *http.Request) (answer *http.Response, failed error) {
+	vendor, _, _ := strings.Cut(h.gate.key, ":")
+	ctx, line := h.gate.Line(req.Context(), vendor+" "+req.Method, req.Method == http.MethodGet || req.Method == http.MethodHead)
+	line.Add(slog.String("path", req.URL.Path))
+	defer func() {
+		err := failed
+		if answer != nil {
+			line.Add(slog.Int("status", answer.StatusCode))
+			if left := answer.Header.Get("X-RateLimit-Remaining"); left != "" {
+				line.Add(slog.String("remaining", left))
+			}
+			if answer.StatusCode >= 400 {
+				err = fmt.Errorf("HTTP %d", answer.StatusCode)
+			}
+		}
+		line.End(err)
+	}()
 	var limited *http.Response // the last 429
 	for attempt := 0; ; attempt++ {
-		leave, err := h.gate.Enter(req.Context())
+		leave, err := line.Enter(ctx)
 		if err != nil {
 			if limited != nil && errors.Is(err, ErrRateLimited) {
 				return limited, nil

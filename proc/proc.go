@@ -10,15 +10,24 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
+
+	"github.com/oversire/cli/internal/core/obs"
 )
 
 // Local runs commands on this machine.
 type Local struct{}
 
+// trace gives the trace of ctx to the child of cmd.
+func trace(ctx context.Context, cmd *exec.Cmd) {
+	if t := obs.Trace(ctx); t != "" {
+		cmd.Env = append(cmd.Environ(), obs.EnvTrace+"="+t)
+	}
+}
+
 // Run starts exe with args, writes stdin to it and waits. stdout and stderr come back also on an error.
 func (Local) Run(ctx context.Context, exe string, args []string, stdin []byte) ([]byte, []byte, error) {
 	cmd := exec.CommandContext(ctx, exe, args...)
+	trace(ctx, cmd)
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
@@ -43,28 +52,25 @@ func NewLogged(log *slog.Logger) *Logged {
 }
 
 func (l *Logged) Run(ctx context.Context, exe string, args []string, stdin []byte) ([]byte, []byte, error) {
-	start := time.Now()
+	_, unit := obs.Unit(obs.WithLogger(ctx, l.log), "command", filepath.Base(exe))
 	out, errOut, err := Local{}.Run(ctx, exe, args, stdin)
-	line := short(args)
-	a := []any{"exe", filepath.Base(exe), "args", line, "ms", time.Since(start).Milliseconds()}
+	unit.Add(slog.String("exe", filepath.Base(exe)), slog.String("args", short(args)))
 	key := exe + "\x00" + strings.Join(args, "\x00")
 	if err == nil {
 		l.seen(key, "")
-		l.log.Debug("command", a...)
+		unit.Read()
+		unit.End(nil)
 		return out, errOut, nil
 	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() >= 0 {
-		a = append(a, "exit", exit.ExitCode())
-	} else {
-		a = append(a, "err", err)
+		unit.Add(slog.Int("exit", exit.ExitCode()))
 	}
-	a = append(a, "stderr", tail(errOut))
+	unit.Add(slog.String("stderr", tail(errOut)))
 	if l.seen(key, err.Error()+tail(errOut)) {
-		l.log.Debug("command", a...)
-	} else {
-		l.log.Warn("command", a...)
+		unit.Level(slog.LevelDebug)
 	}
+	unit.End(err)
 	return out, errOut, err
 }
 

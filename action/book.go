@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -178,12 +179,18 @@ func (b *Book) Specs() []Spec {
 	return out
 }
 
-// Run runs one action for a Go caller, with no access check.
-func (b *Book) Run(ctx context.Context, id string, c Call) (Answer, error) {
+// Run runs one action for a Go caller, with no access check. It has a log line of its own.
+func (b *Book) Run(ctx context.Context, id string, c Call) (a Answer, err error) {
 	s, ok := b.specs[id]
 	if !ok {
 		return Answer{}, ErrUnknown
 	}
+	ctx, line := obs.Unit(obs.WithLogger(ctx, b.o.Log), "op", s.ID)
+	line.Add(slog.String("actor", string(c.Who.Type)), slog.String("via", c.Who.Via))
+	if s.Kind == Read {
+		line.Read()
+	}
+	defer func() { line.End(err) }()
 	return s.Run(ctx, c)
 }
 
@@ -209,12 +216,13 @@ func (b *Book) Command(ctx context.Context, who server.Who, id string, in wire.A
 	if !ok {
 		return wire.AppCallResult{}, ErrUnknown
 	}
-	return b.command(ctx, s, who, true, in)
+	return b.command(ctx, s, who, true, in, nil)
 }
 
 // command runs the call of a command: here on home, else on home by the forward. hop is false for a call that came
-// from another machine. An error is a CallError or the end of the context.
-func (b *Book) command(ctx context.Context, s Spec, who server.Who, hop bool, in wire.ActionRequest) (wire.AppCallResult, error) {
+// from another machine. line is the log line of the request that is the call; nil: the call has a line of its own. An
+// error is a CallError or the end of the context.
+func (b *Book) command(ctx context.Context, s Spec, who server.Who, hop bool, in wire.ActionRequest, line *obs.Work) (wire.AppCallResult, error) {
 	var none wire.AppCallResult
 	id := "a-" + wire.RandomHex(8)
 	away := b.away()
@@ -240,7 +248,7 @@ func (b *Book) command(ctx context.Context, s Spec, who server.Who, hop bool, in
 	if in.Agent != "" {
 		who.Type, who.Name = wire.ActorAgent, in.Agent
 	}
-	return b.answer(ctx, id, s, Call{Who: who, Args: in.Args})
+	return b.answer(ctx, id, s, Call{Who: who, Args: in.Args}, line)
 }
 
 // away gives the home machine when it is not this machine, else "".
@@ -268,7 +276,14 @@ func hostOnly(s Spec, home string) error {
 
 // answer checks the access and runs the method, at most Wait. The end of the context is an error of the
 // call, not an answer. The log never holds the args.
-func (b *Book) answer(ctx context.Context, id string, s Spec, c Call) (wire.AppCallResult, error) {
+func (b *Book) answer(ctx context.Context, id string, s Spec, c Call, line *obs.Work) (wire.AppCallResult, error) {
+	own := line == nil
+	if own {
+		ctx, line = obs.Unit(obs.WithLogger(ctx, b.o.Log), "op", s.ID)
+	} else {
+		line.Rename("op", s.ID)
+	}
+	line.Add(slog.String("actor", string(c.Who.Type)), slog.String("via", c.Who.Via))
 	ctx, cancel := context.WithTimeout(ctx, Wait)
 	defer cancel()
 	var a Answer
@@ -284,11 +299,21 @@ func (b *Book) answer(ctx context.Context, id string, s Spec, c Call) (wire.AppC
 		a, err = s.Run(ctx, c)
 	}
 	if err != nil && ctx.Err() != nil {
-		b.o.Log.Warn("action: no result", "id", s.ID, "actor", c.Who.Type, "err", ctx.Err())
+		line.Level(slog.LevelWarn)
+		line.Add(slog.String("status", "noResult"))
+		if own {
+			line.End(ctx.Err())
+		}
 		return wire.AppCallResult{}, ctx.Err()
 	}
 	res := result(id, a, err)
-	b.o.Log.Info("action", "id", s.ID, "actor", c.Who.Type, "name", c.Who.Name, "via", c.Who.Via, "status", res.Status)
+	line.Add(slog.String("status", string(res.Status)))
+	if s.Kind == Read && res.Status == wire.AppCallOK {
+		server.MarkRead(ctx)
+	}
+	if own {
+		line.End(err)
+	}
 	return res, nil
 }
 
@@ -370,7 +395,7 @@ func (b *Book) serveRun(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, http.StatusBadRequest, "bad json")
 		return
 	}
-	res, err := b.command(r.Context(), s, server.WhoCalls(r, b.o.Machine), mayHop(r), in)
+	res, err := b.command(r.Context(), s, server.WhoCalls(r, b.o.Machine), mayHop(r), in, obs.Current(r.Context()))
 	var refused *CallError
 	switch {
 	case errors.As(err, &refused):

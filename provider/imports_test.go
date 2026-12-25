@@ -31,9 +31,9 @@ func adapterOf(dir string) string {
 
 func TestImports(t *testing.T) {
 	rules := map[string]func(i goImport) bool{ // true: the import breaks the rule
-		"provider imports only the standard library and wire": func(i goImport) bool {
+		"provider imports only the standard library, wire and obs": func(i goImport) bool {
 			first, _, _ := strings.Cut(i.path, "/")
-			return i.dir == "provider" && !i.test && strings.Contains(first, ".") && i.path != module+"wire"
+			return i.dir == "provider" && !i.test && strings.Contains(first, ".") && i.path != module+"wire" && i.path != module+"internal/core/obs"
 		},
 		"an adapter imports only provider and wire of this module": func(i goImport) bool {
 			local, ok := strings.CutPrefix(i.path, module)

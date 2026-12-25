@@ -3,6 +3,7 @@ package logbook
 import (
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -14,6 +15,8 @@ const (
 	defaultLines = 200
 	maxLines     = 2000
 )
+
+var traceStart = regexp.MustCompile(`^[0-9a-f]{6,32}$`)
 
 // Routes gives the log routes. The log holds titles and texts of the user, so only full access reads it.
 // fixed tells that the env sets the level. save keeps the level of the setting.
@@ -31,7 +34,11 @@ func (b *Book) Routes(fixed bool, save func(level string) error) []server.Route 
 	}
 	read := func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		f := Filter{Level: slog.LevelDebug, Query: q.Get("q"), Limit: defaultLines}
+		f := Filter{Level: slog.LevelDebug, Query: q.Get("q"), Source: q.Get("source"), Trace: q.Get("trace"), Limit: defaultLines}
+		if f.Trace != "" && !traceStart.MatchString(f.Trace) {
+			server.WriteError(w, http.StatusBadRequest, "Give trace as 6 to 32 hex characters.")
+			return
+		}
 		var err error
 		if v := q.Get("level"); v != "" {
 			err = f.Level.UnmarshalText([]byte(v))

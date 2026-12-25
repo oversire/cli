@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/wire"
 )
 
@@ -131,6 +132,10 @@ func (b *Book) Handle(ctx context.Context, r slog.Record) error {
 		flatten(attrs, b.prefix, a)
 		return true
 	})
+	if t := obs.Trace(ctx); t != "" && attrs[b.prefix+"trace"] == "" {
+		out.AddAttrs(slog.String("trace", t))
+		attrs[b.prefix+"trace"] = t
+	}
 	b.files.write(wire.LogLine{At: r.Time.UTC(), Level: strings.ToLower(r.Level.String()), Message: out.Message, Attrs: attrs})
 	return b.next.Handle(ctx, out)
 }
@@ -202,6 +207,8 @@ func flatten(into map[string]string, prefix string, a slog.Attr) {
 type Filter struct {
 	Level  slog.Level // the lowest level
 	Query  string     // a part of the message or of an attribute, in any case
+	Source string     // the attribute source
+	Trace  string     // the start of the attribute trace
 	Before time.Time  // only older lines
 	Limit  int        // the newest lines
 }
@@ -219,6 +226,9 @@ func (b *Book) Read(f Filter) (lines []wire.LogLine, more bool, err error) {
 	match := func(l wire.LogLine) bool {
 		var level slog.Level
 		if level.UnmarshalText([]byte(l.Level)) != nil || level < f.Level || !f.Before.IsZero() && !l.At.Before(f.Before) {
+			return false
+		}
+		if f.Source != "" && l.Attrs["source"] != f.Source || !strings.HasPrefix(l.Attrs["trace"], f.Trace) {
 			return false
 		}
 		has := func(text string) bool { return strings.Contains(strings.ToLower(text), query) }

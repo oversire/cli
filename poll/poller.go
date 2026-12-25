@@ -92,6 +92,9 @@ const (
 	watchJob                  // one watched commit
 )
 
+// String names the kind in the log.
+func (k jobKind) String() string { return [...]string{"ci", "host", "project", "poll", "watch"}[k] }
+
 // job is one thing that the poller reads again and again.
 type job struct {
 	kind    jobKind

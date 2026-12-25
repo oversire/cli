@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -92,6 +93,7 @@ func (f *Forward) Do(ctx context.Context, id string, r wire.ActionRequest) (wire
 		return none, f.noRoute(home)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	obs.Inject(wait, req.Header)
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set(server.ForwardedHeader, "1")
 	req.Header.Set(server.ViaHeader, "cli@"+f.g.Self().Machine)
