@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -24,9 +25,11 @@ import (
 const verifyUsage = `Usage:
   oversire verify [--full] [--fresh] [--json] -- <command>   run a test command through the Verify broker
   oversire verify ls [--repo OWNER/NAME] [--state STATE] [--limit N] [--json]
-  oversire verify show RUN [--log] [--json]
+  oversire verify show RUN [--log [--tail BYTES]] [--json]
+  oversire verify again RUN [--fresh] [--full]   run the command of an ended run again, in its folder
   oversire verify cancel RUN
   oversire verify slots [N] [--take-remote on|off]   show or set the slots of this machine
+  oversire verify slots --all   show the slots and the runs of each machine of the group
   oversire verify order [MACHINE...] [--clear] [--json]   show or set the machine order of the group for Verify runs
   oversire verify place [heavy|all|none] [--json]   show or set which runs go to other machines
   oversire verify findings [--state S]... [--repo R]... [--json]   list the CI waste that the daemon found
@@ -108,8 +111,11 @@ func (cl verifyClient) run(ctx context.Context, id string, wait time.Duration) (
 	return r, err
 }
 
-func (cl verifyClient) log(ctx context.Context, id string, after int64, wait time.Duration) (l wire.VerifyLog, err error) {
+func (cl verifyClient) log(ctx context.Context, id string, after, tail int64, wait time.Duration) (l wire.VerifyLog, err error) {
 	path := fmt.Sprintf("/v1/verify/runs/%s/log?after=%d&wait=%s", url.PathEscape(id), after, wait)
+	if tail > 0 {
+		path += fmt.Sprintf("&tail=%d", tail)
+	}
 	err = cl.call(ctx, http.MethodGet, path, wait, nil, &l)
 	return l, err
 }
@@ -132,6 +138,8 @@ func (c *cli) verify(ctx context.Context, args []string) error {
 			return c.verifyLs(ctx, args[1:])
 		case "show":
 			return c.verifyShow(ctx, args[1:])
+		case "again":
+			return c.verifyAgain(ctx, args[1:])
 		case "cancel":
 			return c.verifyCancel(ctx, args[1:])
 		case "slots":
@@ -262,7 +270,7 @@ func (c *cli) verifyFollow(ctx context.Context, cl verifyClient, a wire.VerifyRu
 	for {
 		var done bool
 		if stream {
-			l, err := cl.log(ctx, id, after, verifyLogWait)
+			l, err := cl.log(ctx, id, after, 0, verifyLogWait)
 			if err != nil {
 				if ctx.Err() != nil {
 					return interrupted()
@@ -446,6 +454,9 @@ func (c *cli) verifyLs(ctx context.Context, args []string) error {
 
 // verifySlots shows or sets the slots and the take-remote switch of this machine.
 func (c *cli) verifySlots(ctx context.Context, args []string) error {
+	if slices.Equal(args, []string{"--all"}) {
+		return c.verifyMachines(ctx)
+	}
 	var slots int
 	var take string
 	for i := 0; i < len(args); i++ {
@@ -569,18 +580,27 @@ func (c *cli) verifyPlacement(ctx context.Context, cl verifyClient, asJSON, set 
 
 func (c *cli) verifyShow(ctx context.Context, args []string) error {
 	var asLog, asJSON bool
+	var tail int64
 	var pos []string
-	for _, a := range args {
-		switch a {
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; a {
 		case "--log":
 			asLog = true
 		case "--json":
 			asJSON = true
+		case "--tail":
+			i++
+			if i < len(args) {
+				tail, _ = strconv.ParseInt(args[i], 10, 64)
+			}
+			if tail <= 0 {
+				return verifyUsageErr()
+			}
 		default:
 			pos = append(pos, a)
 		}
 	}
-	if len(pos) != 1 || strings.HasPrefix(pos[0], "-") {
+	if len(pos) != 1 || strings.HasPrefix(pos[0], "-") || tail > 0 && !asLog {
 		return verifyUsageErr()
 	}
 	cl, err := c.verifyClient()
@@ -590,12 +610,12 @@ func (c *cli) verifyShow(ctx context.Context, args []string) error {
 	if asLog {
 		var after int64
 		for {
-			l, err := cl.log(ctx, pos[0], after, 0)
+			l, err := cl.log(ctx, pos[0], after, tail, 0)
 			if err != nil {
 				return err
 			}
 			io.WriteString(c.out, l.Data)
-			after = l.Next
+			after, tail = l.Next, 0
 			if l.Done || l.Data == "" {
 				return nil
 			}
@@ -630,6 +650,65 @@ func (c *cli) verifyShow(ctx context.Context, args []string) error {
 		fmt.Fprintf(c.out, "failed %s\n", t)
 	}
 	return nil
+}
+
+// verifyAgain runs the command of an ended run again, and follows it as `verify -- <command>` does.
+func (c *cli) verifyAgain(ctx context.Context, args []string) error {
+	begun := time.Now()
+	var in wire.VerifyAgain
+	var pos []string
+	for _, a := range args {
+		switch a {
+		case "--fresh":
+			in.Fresh = true
+		case "--full":
+			in.Full = true
+		default:
+			pos = append(pos, a)
+		}
+	}
+	if len(pos) != 1 || strings.HasPrefix(pos[0], "-") {
+		return verifyUsageErr()
+	}
+	cl, err := c.verifyClient()
+	if err != nil {
+		return err
+	}
+	var a wire.VerifyRunAnswer
+	if err := cl.call(ctx, http.MethodPost, "/v1/verify/runs/"+url.PathEscape(pos[0])+"/again", verifySubmitWait, in, &a); err != nil {
+		return err
+	}
+	if a.Answer == wire.VerifyCached {
+		return c.verifyCached(a, false)
+	}
+	return c.verifyFollow(ctx, cl, a, true, begun)
+}
+
+// verifyMachines prints the load of each machine of the group.
+func (c *cli) verifyMachines(ctx context.Context) error {
+	cl, err := c.verifyClient()
+	if err != nil {
+		return err
+	}
+	var out wire.VerifyMachines
+	if err := cl.call(ctx, http.MethodGet, "/v1/verify/machines", verifyRunWait, nil, &out); err != nil {
+		return err
+	}
+	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "MACHINE\tSTATE\tSLOTS\tRUNNING\tQUEUED\tTAKES REMOTE")
+	for _, m := range out.Machines {
+		l := m.Load
+		if l == nil {
+			fmt.Fprintf(tw, "%s\toffline\t-\t-\t-\t-\n", m.Machine)
+			continue
+		}
+		takes := "off"
+		if l.TakeRemote {
+			takes = "on"
+		}
+		fmt.Fprintf(tw, "%s\tonline\t%d\t%d\t%d\t%s\n", m.Machine, l.Slots, l.Running, l.Queued, takes)
+	}
+	return tw.Flush()
 }
 
 func (c *cli) verifyCancel(ctx context.Context, args []string) error {
@@ -722,9 +801,11 @@ func (c *cli) verifyStats(ctx context.Context, args []string) error {
 const verifyHelp = `  oversire verify [--full] [--fresh] [--json] -- CMD   run a test command through the Verify broker (queue, one run for each key, cached pass)
   oversire verify ls [--repo OWNER/NAME] [--state STATE] [--limit N] [--json]
                                                        list the runs of the ledger
-  oversire verify show RUN [--log] [--json]            show a run or its log
+  oversire verify show RUN [--log [--tail BYTES]] [--json]  show a run or its log
+  oversire verify again RUN [--fresh] [--full]         run the command of an ended run again, in its folder
   oversire verify cancel RUN                           cancel a run
   oversire verify slots [N] [--take-remote on|off]     show or set the slots of this machine
+  oversire verify slots --all                          show the slots and the runs of each machine of the group
   oversire verify order [MACHINE...] [--clear] [--json]
                                                        show or set the machine order of the group for Verify runs
   oversire verify place [heavy|all|none] [--json]      show or set which runs go to other machines

@@ -1,0 +1,3 @@
+web:test:  [32m✓[39m src/ui/strip.test.ts [2m([22m[2m18 tests[22m[2m)[22m[32m 39[2mms[22m[39m
+apps/api test: ok  	github.com/o/r/api	1.5s
+[36mcloud:test: [0m ✓ test/contract.test.ts (1035 tests) 178ms

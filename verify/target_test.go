@@ -133,7 +133,7 @@ func (r *targetRig) sendFiles(t *testing.T, id string, body []byte) int {
 // finish waits for the run and for its slot.
 func (r *targetRig) finish(t *testing.T, id string) wire.VerifyRun {
 	t.Helper()
-	run, err := r.n.b.Wait(context.Background(), id, 30*time.Second)
+	run, err := waitEnd(context.Background(), r.n.b, id, 30*time.Second)
 	if err != nil || !run.State.Done() {
 		t.Fatalf("%v %+v", err, run)
 	}
@@ -159,7 +159,7 @@ func (r *targetRig) idle(t *testing.T) {
 // handedBack waits for a run that the target gave back for a failed prepare.
 func (r *targetRig) handedBack(t *testing.T, id string) wire.VerifyRun {
 	t.Helper()
-	run, err := r.n.b.Wait(context.Background(), id, 30*time.Second)
+	run, err := waitEnd(context.Background(), r.n.b, id, 30*time.Second)
 	if err != nil || run.State != wire.VerifyQueued || run.EnvFault != wire.EnvFaultPrepare || run.Reason == "" {
 		t.Fatalf("%v %+v", err, run)
 	}
@@ -776,7 +776,7 @@ func TestRemoteInstallFailureStaysOnRequester(t *testing.T) {
 	if a.Run.Machine != "mbp" {
 		t.Fatalf("placed on %q: %s", a.Run.Machine, a.Run.Reason)
 	}
-	run, err := member.b.Wait(context.Background(), a.Run.ID, 30*time.Second)
+	run, err := waitEnd(context.Background(), member.b, a.Run.ID, 30*time.Second)
 	if err != nil || run.State != wire.VerifyPassed || run.Machine != "mba" || !strings.HasPrefix(run.Reason, "Ran here. mbp said: Cannot install node 22.19.0 with mise:") {
 		t.Fatalf("%v %+v", err, run)
 	}
@@ -1151,11 +1151,28 @@ func handBackRig(t *testing.T, runner Runner) (home, member *node, src string) {
 
 func waitRun(t *testing.T, n *node, id string) wire.VerifyRun {
 	t.Helper()
-	r, err := n.b.Wait(context.Background(), id, 30*time.Second)
+	r, err := waitEnd(context.Background(), n.b, id, 30*time.Second)
 	if err != nil || !r.State.Done() {
 		t.Fatalf("%v %+v", err, r)
 	}
 	return r
+}
+
+// waitEnd waits for the end of a run that is live here: an end or a hand back, with its rows. Wait gives a run also
+// when it starts or stalls. For another run it is one Wait.
+func waitEnd(ctx context.Context, b *Broker, id string, max time.Duration) (wire.VerifyRun, error) {
+	b.mu.Lock()
+	l := b.live[id]
+	b.mu.Unlock()
+	if l == nil {
+		return b.Wait(ctx, id, max)
+	}
+	select {
+	case <-l.done:
+	case <-time.After(max):
+	case <-ctx.Done():
+	}
+	return b.Get(ctx, id)
 }
 
 // homeRun waits until the ledger of n has the run in a state.
@@ -1205,7 +1222,7 @@ func TestRemoteEnvExitsHandBack(t *testing.T) {
 			if r.Machine != "mba" || r.Reason != want || r.EnvFault != "" || runner.locals() != 1 || rows != 0 {
 				t.Fatalf("local runs %d, rows %d, %+v", runner.locals(), rows, r)
 			}
-			lg, err := member.b.ReadLog(context.Background(), a.Run.ID, 0, time.Second)
+			lg, err := member.b.ReadLog(context.Background(), a.Run.ID, 0, 0, time.Second)
 			if err != nil || !strings.HasPrefix(lg.Data, "--- mbp could not run it. Its log: ---\nstart\nvitest: command not found\n") {
 				t.Fatalf("%v %q", err, lg.Data)
 			}
@@ -1311,7 +1328,7 @@ func TestRemoteMapsAnAbsoluteToolByName(t *testing.T) {
 	if err != nil || !slices.Equal(argv, []string{found, "-c", "true"}) {
 		t.Fatalf("%v %v", argv, err)
 	}
-	lg, err := r.n.b.ReadLog(context.Background(), "vr_abs", 0, time.Second)
+	lg, err := r.n.b.ReadLog(context.Background(), "vr_abs", 0, 0, time.Second)
 	if want := "oversire: /nope/bin/sh is not on mbt. The run uses " + found + ".\n"; err != nil || !strings.HasPrefix(lg.Data, want) {
 		t.Fatalf("%v %q", err, lg.Data)
 	}
@@ -1322,7 +1339,7 @@ func TestRemoteMapsAnAbsoluteToolByName(t *testing.T) {
 		t.Fatalf("%d %s", code, text)
 	}
 	r2.finish(t, "vr_same")
-	lg, _ = r2.n.b.ReadLog(context.Background(), "vr_same", 0, time.Second)
+	lg, _ = r2.n.b.ReadLog(context.Background(), "vr_same", 0, 0, time.Second)
 	runner.mu.Lock()
 	got := runner.specs[1].Argv[0]
 	runner.mu.Unlock()

@@ -321,14 +321,19 @@ func (r *Routes) status(w http.ResponseWriter, req *http.Request) {
 
 // runQuery reads the filters of a list of runs.
 func (q query) runQuery() (rq RunQuery, err error) {
-	if rq.Repo, err = q.repo(); err != nil {
-		return rq, err
+	if q.Get("repo") != "" { // no repo lists all tracked repos
+		if rq.Repo, err = q.repo(); err != nil {
+			return rq, err
+		}
 	}
 	if rq.Limit, err = q.intIn("limit", defaultRuns, 1, maxRuns); err != nil {
 		return rq, err
 	}
 	if rq.PR, err = q.intIn("pr", 0, 1, math.MaxInt32); err != nil {
 		return rq, err
+	}
+	if rq.PR != 0 && rq.Repo == "" {
+		return rq, invalid("Give the repo with pr.")
 	}
 	rq.Branch, rq.SHA, rq.Workflow = q.Get("branch"), q.Get("sha"), q.Get("workflow")
 	switch rq.State = wire.CIRollupState(q.Get("state")); rq.State {

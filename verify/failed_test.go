@@ -19,6 +19,8 @@ func TestFailedTests(t *testing.T) {
 		{"pytest", "FAILED tests/test_a.py::test_x - assert 1 == 2\n", []string{"tests/test_a.py::test_x"}},
 		{"npm test", "--- FAIL: TestA\nFAILED x\n", nil},
 		{"go test", "ok  \tpkg\t0.1s\n", nil},
+		{"sh", " \x1b[41m FAIL \x1b[49m src/a.test.ts > sums > adds\r\n FAIL  |web| src/b.test.tsx [ src/b.test.tsx ]\nweb:test:  FAIL  src/c.test.js > runs\n",
+			[]string{"src/a.test.ts > sums > adds", "src/b.test.tsx", "src/c.test.js > runs"}},
 	}
 	for _, c := range cases {
 		if got := FailedTests(c.tool, []byte(c.log)); !reflect.DeepEqual(got, c.want) {

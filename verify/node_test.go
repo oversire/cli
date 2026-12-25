@@ -43,7 +43,7 @@ func newNode(t *testing.T, name string, srv *lateServer, g *fakeGroup, runner Ru
 	o := Options{Machine: name, Slots: 2, Timeout: time.Minute, Background: true, EnvNames: func() []string { return []string{"MODE"} },
 		TakeRemote: n.take.Load, TmpDir: filepath.Join(n.dir, "tmp")}
 	k := NewKeyer(git, nil, filepath.Join(n.dir, "keys"))
-	n.b = NewBroker(o, k, n.ledger, NewLogs(filepath.Join(n.dir, "logs"), MaxLog), NewQueue(2), runner, n.rows, nil, func(any) {}, clock, quiet,
+	n.b = NewBroker(o, k, n.ledger, NewLogs(filepath.Join(n.dir, "logs"), MaxLog), NewQueue(2), runner, n.rows, nil, clock, quiet,
 		home, NewPlacer(g, n.ledger, client, clock), n.outbox)
 	t.Cleanup(n.b.Close)
 	n.target = NewTarget(filepath.Join(n.dir, "target"), n.b, NewGit(), quiet)

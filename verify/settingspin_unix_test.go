@@ -91,7 +91,7 @@ func TestRemoteSettingsPinPlacesAndInstalls(t *testing.T) {
 	if a.Run.Machine != "mbp" {
 		t.Fatalf("placed on %q: %s", a.Run.Machine, a.Run.Reason)
 	}
-	run, err := member.b.Wait(context.Background(), a.Run.ID, 30*time.Second)
+	run, err := waitEnd(context.Background(), member.b, a.Run.ID, 30*time.Second)
 	if err != nil || run.State != wire.VerifyPassed || run.Machine != "mbp" {
 		t.Fatalf("%v %+v", err, run)
 	}

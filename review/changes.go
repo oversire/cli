@@ -139,16 +139,10 @@ func (c *Changes) Actions() []action.Spec {
 // Reads.
 
 // prRow is one pull request of pr.list and pr.get.
-func (c *Changes) prRow(user, repo string, p provider.ChangeRequest) map[string]any {
-	row := map[string]any{"repo": repo, "number": p.Number, "title": p.Title, "state": p.State, "url": p.URL, "head": p.HeadRefName,
-		"base": p.BaseRefName, "draft": p.IsDraft, "author": p.Author.Login, "mine": mine(user, p), "updatedAt": p.UpdatedAt, "key": nil}
-	if p.ReviewDecision != "" {
-		row["review"] = p.ReviewDecision
-	}
-	if key := c.o.ItemOf(repo, p); key != "" {
-		row["key"] = key
-	}
-	return row
+func (c *Changes) prRow(user, repo string, p provider.ChangeRequest) wire.PullRow {
+	return wire.PullRow{Repo: repo, Number: p.Number, Title: p.Title, State: p.State, URL: p.URL, Head: p.HeadRefName,
+		Base: p.BaseRefName, Draft: p.IsDraft, Author: p.Author.Login, Mine: mine(user, p), UpdatedAt: p.UpdatedAt,
+		HeadSHA: p.HeadSHA, Review: p.ReviewDecision, Item: c.o.ItemOf(repo, p), Additions: p.Additions, Deletions: p.Deletions}
 }
 
 func mine(user string, p provider.ChangeRequest) bool {
@@ -183,7 +177,7 @@ func (c *Changes) list(_ context.Context, call action.Call) (action.Answer, erro
 	if a.Limit != nil {
 		limit = min(200, max(1, *a.Limit))
 	}
-	rows := []map[string]any{}
+	rows := []wire.PullRow{}
 	for _, f := range all[:min(len(all), limit)] {
 		rows = append(rows, c.prRow(user, f.repo, f.pr))
 	}
@@ -191,7 +185,7 @@ func (c *Changes) list(_ context.Context, call action.Call) (action.Answer, erro
 	if len(all) == 1 {
 		summary = "1 PR."
 	}
-	return action.Answer{Summary: summary, Data: action.Clip(map[string]any{"prs": rows, "total": len(all)}, action.ReadLimit)}, nil
+	return action.Answer{Summary: summary, Data: action.Clip(map[string]any{"prs": rows, "total": len(all)}, rowLimit(call))}, nil
 }
 
 // loaded gives a loaded pull request and the name of its tracked repo.
@@ -221,17 +215,24 @@ func (c *Changes) get(ctx context.Context, call action.Call) (action.Answer, err
 	if !ok {
 		return action.Answer{}, noLoaded(a.Repo, a.Number)
 	}
-	row := c.prRow(user, repo, p)
-	labels := []string{}
+	row := struct {
+		wire.PullRow
+		Runs []map[string]any `json:"runs"`
+	}{c.prRow(user, repo, p), c.runs(ctx, repo, p.HeadRefName)}
+	row.Body = p.Body
 	for _, l := range p.Labels {
-		labels = append(labels, l.Name)
-	}
-	row["additions"], row["deletions"], row["labels"], row["runs"] = p.Additions, p.Deletions, labels, c.runs(ctx, repo, p.HeadRefName)
-	if p.Body != "" {
-		row["body"] = p.Body
+		row.Labels = append(row.Labels, l.Name)
 	}
 	return action.Answer{Summary: fmt.Sprintf("%s#%d %s (%s).", repo, p.Number, p.Title, strings.ToLower(p.State)),
-		Data: action.Clip(row, action.ReadLimit)}, nil
+		Data: action.Clip(row, rowLimit(call))}, nil
+}
+
+// rowLimit is the byte limit of a read of pull requests. A command and a web page get more than an AI tool.
+func rowLimit(call action.Call) int {
+	if call.Door == action.DoorCLI {
+		return 256_000
+	}
+	return action.ReadLimit
 }
 
 // runs gives the latest run of each workflow on branch, as run.list gives them. A repo with no CI gives none.

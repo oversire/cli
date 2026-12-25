@@ -901,6 +901,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		keeper: keeper, acts: acts, srv: srv})
 	ops := ciOps(ciServe{index: ciIndex, logs: ciLogs, read: ciRead, poller: poller, plan: plan, changes: feed.Changes,
 		settings: prefs.book, oplog: oplog, device: device, rows: capt})
+	ciIndex.Mark = ops.Mark
 	acts.Add(ops.Actions()...)
 	explainer := ci.NewExplainer(ciIndex, oplog, members, cause, ci.NewLimiter(10*time.Minute, time.Now), store.Self)
 	acts.Add(explainer.Actions()...)
@@ -1076,8 +1077,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		},
 		Warm: func() []string { return verifyTarget.Warm() }, TmpDir: filepath.Join(data, "verify", "tmp")},
 		verifyKeys, vledger, verify.NewLogs(filepath.Join(data, "verify", "logs"), verify.MaxLog), verifyQueue, verify.Exec{},
-		capture.NewVerifyRows(capt), book, func(m any) { srv.Notify(false, m) }, time.Now, c.log, verifyHome, verifyPlacer, verifyOutbox)
+		capture.NewVerifyRows(capt), book, time.Now, c.log, verifyHome, verifyPlacer, verifyOutbox)
 	broker.Turns = rows
+	vledger.OnChange = func(r wire.VerifyRun) {
+		srv.Notify(false, wire.VerifyFrame{Type: "verify", Run: r.Summary()})
+	}
 	verifyTarget = verify.NewTarget(filepath.Join(data, "verify", "target"), broker, verify.NewGit(), c.log)
 	broker.OnPrune = func(ctx context.Context, now time.Time) {
 		if err := verifyTarget.Prune(ctx, now); err != nil {

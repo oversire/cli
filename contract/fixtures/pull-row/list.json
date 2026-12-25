@@ -1,0 +1,16 @@
+{
+  "repo": "oversire/cli",
+  "number": 128,
+  "title": "Add the live run page",
+  "state": "OPEN",
+  "url": "https://github.com/oversire/cli/pull/128",
+  "head": "oversire-1308",
+  "base": "main",
+  "draft": false,
+  "author": "flarco",
+  "mine": true,
+  "updatedAt": "2026-12-24T10:00:00Z",
+  "headSha": "9d1e07a2c4b85f10e3a6d7b9c1f2e4a8b0d3c5e7",
+  "review": "APPROVED",
+  "item": "OVERSIRE-1308"
+}

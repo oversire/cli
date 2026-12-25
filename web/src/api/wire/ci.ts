@@ -238,12 +238,18 @@ export type CIRunView = {
   etaS?: number
   event: string
   failures?: CIFailureView[]
+  flaky?: boolean
   id: string
+  ignored?: boolean
+  item?: string
   jobs?: CIJob[]
   name: string
+  number?: number
+  repo?: string
   sha: string
   startedAt?: string
   status: CIRunStatus
+  title?: string
   updatedAt: string
   url: string
   workflow?: string
@@ -325,3 +331,24 @@ export type CIWorkflows = {
 }
 
 export type Date = string
+
+export type PullRow = {
+  additions?: number
+  author: string
+  base: string
+  body?: string
+  deletions?: number
+  draft: boolean
+  head: string
+  headSha?: string
+  item?: string
+  labels?: string[]
+  mine: boolean
+  number: number
+  repo: string
+  review?: string
+  state: string
+  title: string
+  updatedAt: string
+  url: string
+}

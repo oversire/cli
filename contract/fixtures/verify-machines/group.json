@@ -1,0 +1,19 @@
+{
+  "machines": [
+    {
+      "machine": "mbp",
+      "online": true,
+      "load": {
+        "machine": "mbp",
+        "slots": 2,
+        "running": 1,
+        "queued": 0,
+        "takeRemote": false
+      }
+    },
+    {
+      "machine": "mini",
+      "online": false
+    }
+  ]
+}

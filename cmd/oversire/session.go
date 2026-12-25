@@ -34,7 +34,7 @@ const sessionUsage = `usage:
   oversire session handover <id|KEY> --view chat|terminal
   oversire session answer <id> --permission P --allow|--deny
   oversire session answer <id> --question Q --item I ("<text>" | --choice LABEL...) [--note N]
-  oversire session start KEY [--root DIR] [--agent A] [--model M] [--in tab|workspace]
+  oversire session start KEY [--root DIR] [--agent A] [--model M] [--in tab|workspace] [--note TEXT]
   oversire session plan KEY [KEY...] [--why TEXT]
   oversire session send KEY "<text>"
   oversire session reveal KEY
@@ -625,7 +625,7 @@ func (c *cli) sessionAnswer(ctx context.Context, args []string) error {
 // sessionApp runs the session actions that take an item key: start, send, reveal, history and tail.
 func (c *cli) sessionApp(ctx context.Context, sub string, args []string) error {
 	f := c.newAppFlags("session " + sub)
-	var root, agent, model string
+	var root, agent, model, note string
 	var place *string
 	var lines int
 	switch sub {
@@ -634,6 +634,7 @@ func (c *cli) sessionApp(ctx context.Context, sub string, args []string) error {
 		f.fs.StringVar(&agent, "agent", "", "the agent: a CLI such as claude, or orca:<id> for an agent kind of Orca; the default is the project default")
 		f.fs.StringVar(&model, "model", "", "the model of the agent, for example a model of an Orca agent; the default is the model of the agent")
 		place = f.fs.String("in", "", "where the session opens: tab or workspace; the default is the setting of the project")
+		f.fs.StringVar(&note, "note", "", "text that the prompt of the agent gets at its end")
 	case "tail":
 		f.fs.IntVar(&lines, "lines", 0, "the number of lines, 200 at most")
 	}
@@ -666,6 +667,9 @@ func (c *cli) sessionApp(ctx context.Context, sub string, args []string) error {
 		}
 		if model != "" {
 			a["model"] = model
+		}
+		if note != "" {
+			a["note"] = note
 		}
 		if place != nil && *place != "" {
 			if *place != "tab" && *place != "workspace" {
@@ -934,7 +938,7 @@ const sessionHelp = `  oversire session ls [--machine M] [--json]           list
                                                        move a session to the chat or the terminal view
   oversire session answer <id> --permission P --allow|--deny | --question Q --item I ("<text>" | --choice LABEL...) [--note N]
                                                        answer the open permission or question of a session
-  oversire session start KEY [--root DIR] [--agent A] [--model M] [--in tab|workspace]
+  oversire session start KEY [--root DIR] [--agent A] [--model M] [--in tab|workspace] [--note TEXT]
                                                        start an agent session for an item (a human only)
   oversire session plan KEY [KEY...] [--why TEXT]      start one Plan session for many items of one project, in the given order (a human only)
   oversire session send KEY "<text>"                   type a text into the agent terminal of an item (a human only)

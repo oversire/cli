@@ -151,8 +151,8 @@ func TestPRLsAndShow(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
 	answerWith(app, wire.AppCallOK, "2 PRs.", `{"total":2,"prs":[
-		{"repo":"o/r","number":5,"title":"Add pr","state":"OPEN","review":"APPROVED","draft":false,"author":"me","key":"OVERSIRE-660"},
-		{"repo":"o/r","number":4,"title":"Wip","state":"OPEN","review":"","draft":true,"author":"me","key":null}]}`)
+		{"repo":"o/r","number":5,"title":"Add pr","state":"OPEN","review":"APPROVED","draft":false,"author":"me","item":"OVERSIRE-660"},
+		{"repo":"o/r","number":4,"title":"Wip","state":"OPEN","review":"","draft":true,"author":"me"}]}`)
 	if err := prRun(t, c, "ls", "--repo", "o/r", "--state", "open", "--mine", "--limit", "10"); err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,7 @@ func TestPRLsAndShow(t *testing.T) {
 
 	out.Reset()
 	answerWith(app, wire.AppCallOK, "o/r#5 Add pr (open).", `{"url":"https://github.com/o/r/pull/5","head":"OVERSIRE-660/pr","base":"main","review":"APPROVED",
-		"author":"me","key":"OVERSIRE-660","additions":10,"deletions":2,"labels":["agent"],"body":"The text.",
+		"author":"me","item":"OVERSIRE-660","additions":10,"deletions":2,"labels":["agent"],"body":"The text.",
 		"runs":[{"workflow":"CI","status":"completed","conclusion":"success"}]}`)
 	if err := prRun(t, c, "show", "5", "--repo", "o/r"); err != nil {
 		t.Fatal(err)

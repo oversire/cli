@@ -431,11 +431,14 @@ func (b *Broker) putFiles(ctx context.Context, target, token, path string) error
 func (b *Broker) followRemote(ctx context.Context, l *liveRun, base, token string) error {
 	id, machine := l.run.ID, l.remote
 	last := b.clock()
+	// The first read does not wait: a run that started before it shows at once.
+	query := url.Values{}
 	for {
 		var r wire.VerifyRun
 		cctx, cancel := context.WithTimeout(ctx, followWait+callTimeout)
-		_, err := doJSON(cctx, b.place.client, http.MethodGet, base+"/v1/verify/runs/"+url.PathEscape(id), url.Values{"wait": {followWait.String()}}, token, false, nil, &r)
+		_, err := doJSON(cctx, b.place.client, http.MethodGet, base+"/v1/verify/runs/"+url.PathEscape(id), query, token, false, nil, &r)
 		cancel()
+		query.Set("wait", followWait.String())
 		var se *statusError
 		switch {
 		case ctx.Err() != nil:
@@ -508,7 +511,8 @@ func (b *Broker) cancelRemote(base, token, id string) {
 	_, _ = doJSON(ctx, b.place.client, http.MethodPost, base+"/v1/verify/remote/"+url.PathEscape(id)+"/cancel", nil, token, false, struct{}{}, nil)
 }
 
-// mirror copies the start and the stall mark of a run on the target to the local record. The target writes the stall row.
+// mirror copies the start and the stall mark of a run on the target to the local record and to home. The target
+// writes the stall row.
 func (b *Broker) mirror(ctx context.Context, l *liveRun, r wire.VerifyRun) {
 	if r.State != wire.VerifyRunning {
 		return
@@ -520,22 +524,21 @@ func (b *Broker) mirror(ctx context.Context, l *liveRun, r wire.VerifyRun) {
 		b.mu.Unlock()
 		return
 	}
-	if started {
-		l.run.State, l.run.StartedAt = wire.VerifyRunning, r.StartedAt
-	}
-	l.run.Stall = r.Stall
 	run := l.run
 	b.mu.Unlock()
 	ctx = context.WithoutCancel(ctx)
+	if started {
+		run.State, run.StartedAt = wire.VerifyRunning, r.StartedAt
+		run.UsualMs = cmp.Or(b.usual(ctx, run), r.UsualMs) // this machine has more runs of the command
+	}
+	run.Stall = r.Stall
+	b.mu.Lock()
+	l.run = run
+	b.mu.Unlock()
 	if err := b.ledger.Update(ctx, run); err != nil {
 		b.log.Warn("verify: cannot write the run", "run", run.ID, "err", err)
 	}
-	if stall {
-		b.publish(ctx, run)
-		if b.notify != nil {
-			b.notify(wire.VerifyFrame{Type: "verify", Run: run.Summary()})
-		}
-	}
+	b.publish(ctx, run)
 	b.poke(l)
 }
 
@@ -544,19 +547,23 @@ func (b *Broker) endRemote(ctx context.Context, l *liveRun, r wire.VerifyRun) {
 	b.mu.Lock()
 	run := l.run
 	run.State, run.StartedAt, run.EndedAt, run.DurationMs, run.Exit = r.State, r.StartedAt, r.EndedAt, r.DurationMs, r.Exit
-	run.FailedTests, run.Dir, run.Machine, run.Waiters = r.FailedTests, r.Dir, cmp.Or(r.Machine, l.remote), 0
+	run.FailedTests, run.Spans, run.Machine, run.Waiters = r.FailedTests, r.Spans, cmp.Or(r.Machine, l.remote), 0
+	run.FromDir, run.Dir = run.Dir, r.Dir
 	run.Reason = cmp.Or(r.Reason, run.Reason)
 	b.mu.Unlock()
 	b.finish(context.WithoutCancel(ctx), l, run)
 }
 
 // remoteLog reads the log of a run from the machine that runs it.
-func (b *Broker) remoteLog(ctx context.Context, run wire.VerifyRun, after int64, wait time.Duration) (wire.VerifyLog, error) {
+func (b *Broker) remoteLog(ctx context.Context, run wire.VerifyRun, after, tail int64, wait time.Duration) (wire.VerifyLog, error) {
 	b.mu.Lock()
 	live := b.live[run.ID] != nil
 	b.mu.Unlock()
 	if base, token, ok := b.place.Endpoint(run.Machine); ok {
 		q := url.Values{"after": {fmt.Sprint(after)}, "wait": {wait.String()}}
+		if tail > 0 {
+			q.Set("tail", fmt.Sprint(tail))
+		}
 		cctx, cancel := context.WithTimeout(ctx, wait+callTimeout)
 		var lg wire.VerifyLog
 		_, err := doJSON(cctx, b.place.client, http.MethodGet, base+"/v1/verify/runs/"+url.PathEscape(run.ID)+"/log", q, token, false, nil, &lg)

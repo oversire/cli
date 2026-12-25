@@ -24,7 +24,7 @@ func TestEndToEndRealCommand(t *testing.T) {
 	defer ledger.Close()
 	k := NewKeyer(NewGit(), noMiseTools(), t.TempDir())
 	b := NewBroker(Options{Machine: "m", Slots: 1, Timeout: time.Minute, EnvNames: func() []string { return nil }},
-		k, ledger, NewLogs(t.TempDir(), MaxLog), NewQueue(1), Exec{}, &endRows{}, nil, func(any) {}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, nil)
+		k, ledger, NewLogs(t.TempDir(), MaxLog), NewQueue(1), Exec{}, &endRows{}, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, nil)
 	defer b.Close()
 	ctx := context.Background()
 	req := func(argv ...string) wire.VerifyRequest {
@@ -35,7 +35,7 @@ func TestEndToEndRealCommand(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r, err := b.Wait(ctx, a.Run.ID, time.Minute)
+		r, err := waitEnd(ctx, b, a.Run.ID, time.Minute)
 		if err != nil {
 			t.Fatal(err)
 		}

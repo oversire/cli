@@ -1,0 +1,6 @@
+--- FAIL: TestEndFindsTheSession (0.03s)
+FAIL
+FAIL	github.com/oversire/cli/verify	2.679s
+FAIL	github.com/oversire/cli/broken [build failed]
+?   	github.com/oversire/cli/cmd/tool	[no test files]
+FAIL

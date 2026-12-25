@@ -110,7 +110,6 @@ type Broker struct {
 	runner   Runner
 	rows     RunRows
 	sessions Sessions
-	notify   func(any)
 	clock    func() time.Time
 	log      *slog.Logger
 	home     *HomeClient // nil: no group ledger
@@ -124,6 +123,8 @@ type Broker struct {
 	base       context.Context
 	baseCancel context.CancelFunc
 	wg         sync.WaitGroup
+
+	machines machineList
 
 	mu      sync.Mutex
 	live    map[string]*liveRun // by run id
@@ -158,6 +159,7 @@ type liveRun struct {
 	done       chan struct{} // closed when the run has ended
 	changed    chan struct{} // closed and replaced at each log write
 	watch      stallWatch    // the stall state of the command
+	spans      *spanReader   // set when the log is open
 	ending     bool          // finish or handBack writes the last record; no stall mark after it
 
 	movable bool        // the run waits for a slot here and can go to another machine
@@ -165,8 +167,8 @@ type liveRun struct {
 	move    chan Choice // a new choice of machine; buffer of 1
 }
 
-// NewBroker makes a broker. rows, sessions, notify, home, place and outbox can be nil. With no home, the ledger is local only.
-func NewBroker(o Options, k *Keyer, l *Ledger, logs *Logs, q *Queue, r Runner, rows RunRows, sessions Sessions, notify func(any), clock func() time.Time, log *slog.Logger,
+// NewBroker makes a broker. rows, sessions, home, place and outbox can be nil. With no home, the ledger is local only.
+func NewBroker(o Options, k *Keyer, l *Ledger, logs *Logs, q *Queue, r Runner, rows RunRows, sessions Sessions, clock func() time.Time, log *slog.Logger,
 	home *HomeClient, place *Placer, outbox *Outbox) *Broker {
 	if clock == nil {
 		clock = time.Now
@@ -176,7 +178,7 @@ func NewBroker(o Options, k *Keyer, l *Ledger, logs *Logs, q *Queue, r Runner, r
 	}
 	o.Grace, o.KeepFor = cmp.Or(o.Grace, defaultGrace), cmp.Or(o.KeepFor, defaultKeep)
 	o.StallAfter = cmp.Or(o.StallAfter, defaultStallAfter)
-	b := &Broker{o: o, keyer: k, ledger: l, logs: logs, queue: q, runner: r, rows: rows, sessions: sessions, notify: notify, clock: clock, log: log,
+	b := &Broker{o: o, keyer: k, ledger: l, logs: logs, queue: q, runner: r, rows: rows, sessions: sessions, clock: clock, log: log,
 		home: home, place: place, outbox: outbox, after: time.After, cpu: newCPUSampler(), screen: readScreenLock,
 		live: map[string]*liveRun{}, flights: map[string]*liveRun{}, pinLocks: map[string]chan struct{}{}}
 	b.started = clock()
@@ -415,6 +417,27 @@ func (b *Broker) cachedUnits(ctx context.Context, run wire.VerifyRun, sel wire.V
 	return wire.VerifyRunAnswer{Run: got, Answer: wire.VerifyCached}, nil
 }
 
+// Again starts the command of a run that is over one more time, in the folder of its request. The command and the
+// folder come from the record of the run, so the caller gives none.
+func (b *Broker) Again(ctx context.Context, id string, in wire.VerifyAgain) (wire.VerifyRunAnswer, error) {
+	run, err := b.Get(ctx, id)
+	if err != nil {
+		return wire.VerifyRunAnswer{}, err
+	}
+	if !run.State.Done() {
+		return wire.VerifyRunAnswer{}, server.Refuse(server.Conflict, "The run is not over.")
+	}
+	cmds, ok := shellcmd.Split(run.Command)
+	if !ok || len(cmds) != 1 {
+		return wire.VerifyRunAnswer{}, server.Refuse(server.Conflict, "The record of the run has no command.")
+	}
+	req := wire.VerifyRequest{Dir: cmp.Or(run.FromDir, run.Dir), Fresh: in.Fresh, Full: in.Full, Item: run.Item}
+	for _, w := range cmds[0] {
+		req.Argv = append(req.Argv, w.Text)
+	}
+	return b.Request(ctx, req)
+}
+
 // Explain gives the selection of a command with no run.
 func (b *Broker) Explain(ctx context.Context, dir string, argv []string) (wire.VerifySelection, error) {
 	if b.Selector == nil {
@@ -624,12 +647,16 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 		b.end(l, wire.VerifyError, nil, "Cannot write the log: "+err.Error())
 		return
 	}
+	spans := newSpanReader(b.clock)
+	b.mu.Lock()
+	l.spans = spans
+	b.mu.Unlock()
 	out := &pokeWriter{w: w, b: b, l: l}
 	if preface != "" {
-		_, _ = io.WriteString(w, preface+"\n")
+		_, _ = io.WriteString(out, preface+"\n")
 	}
 	if note != "" {
-		_, _ = io.WriteString(w, note+"\n")
+		_, _ = io.WriteString(out, note+"\n")
 	}
 	// The install runs while the run is queued, so the pass time does not include it.
 	if setup != nil {
@@ -643,9 +670,9 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 			return
 		}
 	}
-	now := b.clock()
+	now, usual := b.clock(), b.usual(ctx, run)
 	b.mu.Lock()
-	l.run.State, l.run.StartedAt = wire.VerifyRunning, &now
+	l.run.State, l.run.StartedAt, l.run.UsualMs = wire.VerifyRunning, &now, usual
 	running := l.run
 	l.env = nil
 	b.mu.Unlock()
@@ -763,9 +790,6 @@ func (b *Broker) setPlace(ctx context.Context, l *liveRun, machine, reason strin
 		b.log.Warn("verify: cannot write the run", "run", run.ID, "err", err)
 	}
 	b.publish(ctx, run)
-	if b.notify != nil {
-		b.notify(wire.VerifyFrame{Type: "verify", Run: run.Summary()})
-	}
 	b.poke(l)
 }
 
@@ -834,9 +858,6 @@ func (b *Broker) handBack(l *liveRun, fault, why string) {
 	}
 	l.run = run
 	b.mu.Unlock()
-	if b.notify != nil {
-		b.notify(wire.VerifyFrame{Type: "verify", Run: run.Summary()})
-	}
 	b.poke(l)
 	close(l.done)
 }
@@ -920,6 +941,7 @@ type pokeWriter struct {
 }
 
 func (p *pokeWriter) Write(d []byte) (int, error) {
+	p.l.spans.write(d) // before the log, so that a reader never gets data with no parts
 	n, err := p.w.Write(d)
 	p.b.wrote(p.l)
 	return n, err
@@ -948,6 +970,9 @@ func (b *Broker) end(l *liveRun, state wire.VerifyRunState, exit *int, reason st
 	}
 	if run.StartedAt != nil {
 		run.DurationMs = now.Sub(*run.StartedAt).Milliseconds()
+	}
+	if l.spans != nil {
+		run.Spans = l.spans.since(0)
 	}
 	b.mu.Unlock()
 	if tool, hidden := HidesExit(l.argv); hidden && state == wire.VerifyPassed {
@@ -1009,9 +1034,6 @@ func (b *Broker) finish(ctx context.Context, l *liveRun, run wire.VerifyRun) {
 	if b.OnRunEnd != nil {
 		b.OnRunEnd(ctx, run)
 	}
-	if b.notify != nil {
-		b.notify(wire.VerifyFrame{Type: "verify", Run: run.Summary()})
-	}
 	b.poke(l)
 	close(l.done)
 }
@@ -1063,22 +1085,34 @@ func (b *Broker) Get(ctx context.Context, id string) (wire.VerifyRun, error) {
 	return r, nil
 }
 
-// Wait gives the run when it ends, or after max. A run that is over comes at once.
+// Wait gives the run when it ends, when it starts, when its stall changes, or after max. A run that is over comes at once.
 // For a run on another machine, home holds the call.
 func (b *Broker) Wait(ctx context.Context, id string, max time.Duration) (wire.VerifyRun, error) {
 	b.mu.Lock()
 	l := b.live[id]
-	b.mu.Unlock()
 	if l != nil && max > 0 {
+		state, stall := l.run.State, l.run.Stall
 		t := time.NewTimer(max)
-		select {
-		case <-l.done:
-		case <-t.C:
-		case <-ctx.Done():
+		defer t.Stop()
+		// The end comes with done, after its row. Thus a done state is not a change here.
+		for waiting := true; waiting && (l.run.State.Done() || l.run.State == state && l.run.Stall.Equal(stall)); {
+			changed := l.changed
+			b.mu.Unlock()
+			select {
+			case <-changed:
+			case <-l.done:
+				waiting = false
+			case <-t.C:
+				waiting = false
+			case <-ctx.Done():
+				waiting = false
+			}
+			b.mu.Lock()
 		}
-		t.Stop()
+		b.mu.Unlock()
 		return b.Get(ctx, id)
 	}
+	b.mu.Unlock()
 	r, err := b.Get(ctx, id)
 	if err != nil || l != nil || max <= 0 || r.State.Done() || r.Machine == b.o.Machine || b.home == nil {
 		return r, err
@@ -1091,9 +1125,10 @@ func (b *Broker) Wait(ctx context.Context, id string, max time.Duration) (wire.V
 	}
 	t := time.NewTimer(max)
 	defer t.Stop()
+	state, stall := r.State, r.Stall
 	for !r.State.Done() {
 		changed := b.ledger.Changes()
-		if r, err = b.ledger.Get(ctx, id); err != nil || r.State.Done() {
+		if r, err = b.ledger.Get(ctx, id); err != nil || r.State != state || !r.Stall.Equal(stall) {
 			break
 		}
 		select {
@@ -1118,17 +1153,27 @@ func (b *Broker) List(ctx context.Context, q ListQuery) (wire.VerifyRunsPage, er
 	return b.ledger.List(ctx, q)
 }
 
-// ReadLog gives the log of a run from a byte offset. With no new data, it waits up to wait for more, or for the end of the run.
-// For a run on another machine, it reads the log from that machine.
-func (b *Broker) ReadLog(ctx context.Context, id string, after int64, wait time.Duration) (wire.VerifyLog, error) {
+// ReadLog gives the log of a run from a byte offset, with the parts that changed after it. tail above 0 starts at the
+// first line in the last tail bytes, and gives all parts. With no new data, it waits up to wait for more, or for the
+// end of the run. For a run on another machine, it reads the log from that machine.
+func (b *Broker) ReadLog(ctx context.Context, id string, after, tail int64, wait time.Duration) (wire.VerifyLog, error) {
 	if run, err := b.Get(ctx, id); err == nil && run.Machine != b.o.Machine && b.place != nil {
-		return b.remoteLog(ctx, run, after, wait)
+		return b.remoteLog(ctx, run, after, tail, wait)
+	}
+	since := after
+	if tail > 0 {
+		var err error
+		if after, err = b.logs.TailStart(id, tail); err != nil {
+			return wire.VerifyLog{}, err
+		}
+		since = 0
 	}
 	for {
 		b.mu.Lock()
 		var changed chan struct{}
+		var spans *spanReader
 		if l := b.live[id]; l != nil {
-			changed = l.changed
+			changed, spans = l.changed, l.spans
 		}
 		b.mu.Unlock()
 		run, err := b.ledger.Get(ctx, id)
@@ -1138,6 +1183,10 @@ func (b *Broker) ReadLog(ctx context.Context, id string, after int64, wait time.
 		lg, err := b.logs.Read(id, after, logChunk)
 		if err != nil {
 			return lg, err
+		}
+		lg.Spans = run.Spans
+		if spans != nil {
+			lg.Spans = spans.since(since) // after the read of the log
 		}
 		over := run.State.Done()
 		if lg.Data != "" || over || wait <= 0 || changed == nil {
@@ -1187,6 +1236,58 @@ func (b *Broker) Cancel(id string) error {
 		return err
 	}
 	return nil
+}
+
+// usual gives the median time of the last passes of the same command, or 0 with too few passes.
+func (b *Broker) usual(ctx context.Context, run wire.VerifyRun) int64 {
+	d, err := b.ledger.PassDurationsFor(ctx, run.Repo, run.Command, heavySample)
+	if err != nil || len(d) < commandPasses {
+		return 0
+	}
+	return median(d)
+}
+
+// machineList is the last answer of Machines.
+type machineList struct {
+	sync.Mutex
+	at   time.Time
+	list []wire.VerifyMachine
+}
+
+// machinesFor is the time that an answer of Machines stays.
+const machinesFor = 5 * time.Second
+
+// Machines gives the load of this machine and of each member of the group. A member that does not answer in the
+// time of a placement is offline.
+func (b *Broker) Machines(ctx context.Context) wire.VerifyMachines {
+	c := &b.machines
+	c.Lock()
+	defer c.Unlock()
+	if c.list != nil && b.clock().Sub(c.at) < machinesFor {
+		return wire.VerifyMachines{Machines: c.list}
+	}
+	own := b.Load()
+	list := []wire.VerifyMachine{{Machine: b.o.Machine, Online: true, Load: &own}}
+	if b.place != nil {
+		for _, m := range b.place.g.Members() {
+			if m.Machine != b.o.Machine {
+				list = append(list, wire.VerifyMachine{Machine: m.Machine})
+			}
+		}
+	}
+	var wg sync.WaitGroup
+	for i := 1; i < len(list); i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			// Another caller waits for this answer too, so the end of one request does not stop the calls.
+			list[i].Load, _ = b.place.load(context.WithoutCancel(ctx), list[i].Machine)
+			list[i].Online = list[i].Load != nil
+		}()
+	}
+	wg.Wait()
+	c.at, c.list = b.clock(), list
+	return wire.VerifyMachines{Machines: list}
 }
 
 // sweep cancels the runs whose grace time is over.

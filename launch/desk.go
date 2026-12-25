@@ -47,8 +47,9 @@ type Desk struct{ o Options }
 
 func NewDesk(o Options) *Desk { return &Desk{o} }
 
-// Ask is what a caller of Start chooses. An empty field takes the setting. In is tab or workspace.
-type Ask struct{ Agent, Model, Root, In string }
+// Ask is what a caller of Start chooses. An empty field takes the setting. In is tab or workspace. Note goes
+// after the prompt.
+type Ask struct{ Agent, Model, Root, In, Note string }
 
 // Vars are the values of the placeholders of an agent command and env.
 type Vars struct{ Name, Key, Title string }
@@ -122,6 +123,9 @@ func (d *Desk) Start(ctx context.Context, who server.Who, key string, a Ask) (St
 	}
 	req := wire.LaunchRequest{Repo: place.Root, Name: key, Note: it.Item.URL, Branch: place.Branch, Key: "work:" + key,
 		Prompt: workPrompt(cmp.Or(project.Prompt, set.Projects.Runtime.Prompt), it.Item, place.Group), Tab: place.Tab, WorkDir: place.WorkDir}
+	if note := strings.TrimSpace(a.Note); note != "" {
+		req.Prompt += "\n\n" + note
+	}
 	agent.Apply(&req)
 	if place.Tab != nil {
 		req.Title = key + " · " + strings.TrimPrefix(agent.Profile, "orca:")

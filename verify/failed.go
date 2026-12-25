@@ -14,10 +14,13 @@ var (
 	swiftFail  = regexp.MustCompile(`(?m)^(?:[✘✗] )?Test (.+?) failed`)
 	cargoFail  = regexp.MustCompile(`(?m)^test (\S+) \.\.\. FAILED`)
 	pytestFail = regexp.MustCompile(`(?m)^FAILED (\S+)`)
+	// vitestFail is a line of the failed tests of vitest: a file, and the name of a test of it.
+	vitestFail = regexp.MustCompile(`(?m)^(?:\S+(?: \S+)?: )?\s*FAIL\s+(?:\|[^|\n]+\|\s+|\S+  +)?(\S+\.[cm]?[jt]sx?)(?: \[[^\]\n]*\])?( > .+?)?\s*$`)
 )
 
 // FailedTests reads the names of the failed tests from the log of a run. tool is the tool name of the run, for example "go test".
-// Only Go, XCTest, swift-testing, Cargo and pytest are known. Other tools give none.
+// Go, XCTest, swift-testing, Cargo and pytest are known by the tool. Vitest is known for each tool, because a
+// script or a package manager starts it.
 func FailedTests(tool string, log []byte) []string {
 	var names []string
 	text := string(log)
@@ -44,6 +47,12 @@ func FailedTests(tool string, log []byte) []string {
 	case "pytest":
 		add(pytestFail, func(m []string) string { return m[1] })
 	}
+	lines := strings.Split(text, "\n")
+	for i, l := range lines {
+		lines[i] = plainLine(l)
+	}
+	text = strings.Join(lines, "\n")
+	add(vitestFail, func(m []string) string { return m[1] + m[2] })
 	seen := map[string]bool{}
 	out := names[:0]
 	for _, n := range names {

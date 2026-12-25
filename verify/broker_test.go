@@ -74,6 +74,7 @@ type fakeRunner struct {
 	specs   []Spec
 	result  Result
 	output  string
+	early   string // written before the run waits
 	block   chan struct{}
 	started chan struct{}
 	pid     int
@@ -85,6 +86,7 @@ func (f *fakeRunner) Run(ctx context.Context, s Spec) Result {
 	f.mu.Lock()
 	f.specs = append(f.specs, s)
 	res, out, block, pid := f.result, f.output, f.block, f.pid
+	early := f.early
 	if pid > 0 {
 		pid += len(f.specs) - 1
 	}
@@ -92,6 +94,7 @@ func (f *fakeRunner) Run(ctx context.Context, s Spec) Result {
 	if pid > 0 && s.Started != nil {
 		s.Started(pid)
 	}
+	_, _ = io.WriteString(s.Out, early)
 	f.started <- struct{}{}
 	if block != nil {
 		select {
@@ -200,8 +203,13 @@ func newRig(t *testing.T, mod func(*Options)) *rig {
 		mod(&o)
 	}
 	k := NewKeyer(r.git, nil, t.TempDir())
+	r.ledger.OnChange = func(run wire.VerifyRun) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.frames = append(r.frames, wire.VerifyFrame{Type: "verify", Run: run.Summary()})
+	}
 	r.b = NewBroker(o, k, r.ledger, r.logs, NewQueue(o.Slots), r.runner, r.rows, fakeSessions{{ID: "s1", Key: "work:X-1", State: wire.PhaseWorking, Cwd: filepath.Join(dir, "sub")}},
-		func(m any) { r.mu.Lock(); r.frames = append(r.frames, m); r.mu.Unlock() }, r.clock.Now, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, nil)
+		r.clock.Now, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, nil)
 	// Registered last, so it runs first: no run writes a file after the folders go.
 	t.Cleanup(r.b.Close)
 	return r
@@ -223,7 +231,7 @@ func (r *rig) request(t *testing.T, req wire.VerifyRequest) wire.VerifyRunAnswer
 // finish waits for the end of a run.
 func (r *rig) finish(t *testing.T, id string) wire.VerifyRun {
 	t.Helper()
-	run, err := r.b.Wait(context.Background(), id, time.Minute)
+	run, err := waitEnd(context.Background(), r.b, id, time.Minute)
 	if err != nil || !run.State.Done() {
 		t.Fatalf("run %+v %v", run, err)
 	}
@@ -551,15 +559,15 @@ func TestEndWritesTheRow(t *testing.T) {
 	req.Session = "other"
 	a := r.request(t, req)
 	r.finish(t, a.Run.ID)
-	waitFor(t, func() bool { r.mu.Lock(); defer r.mu.Unlock(); return len(r.frames) == 1 })
+	waitFor(t, func() bool { r.mu.Lock(); defer r.mu.Unlock(); return len(r.frames) == 3 }) // queued, running, passed
 	r.rows.mu.Lock()
 	defer r.rows.mu.Unlock()
 	if len(r.rows.runs) != 1 || r.rows.runs[0].ID != a.Run.ID || r.rows.runs[0].Command == "" {
 		t.Fatalf("rows %+v", r.rows.runs)
 	}
-	f, ok := r.frames[0].(wire.VerifyFrame)
+	f, ok := r.frames[2].(wire.VerifyFrame)
 	if !ok || f.Type != "verify" || f.Run.ID != a.Run.ID || f.Run.Command != "" || f.Run.State != wire.VerifyPassed {
-		t.Fatalf("frame %+v", r.frames[0])
+		t.Fatalf("frame %+v", r.frames[2])
 	}
 	// The working session of the repo folder wins over the named one.
 	if r.rows.sess[0].ID != "s1" {
@@ -673,13 +681,13 @@ func TestReadLogFollowsTheRun(t *testing.T) {
 	a := r.request(t, r.req("go", "test"))
 	<-r.runner.started
 	// Nothing yet, no wait.
-	lg, err := r.b.ReadLog(context.Background(), a.Run.ID, 0, 0)
+	lg, err := r.b.ReadLog(context.Background(), a.Run.ID, 0, 0, 0)
 	if err != nil || lg.Data != "" || lg.Done {
 		t.Fatalf("log %+v %v", lg, err)
 	}
 	got := make(chan wire.VerifyLog, 1)
 	go func() {
-		l, _ := r.b.ReadLog(context.Background(), a.Run.ID, 0, time.Minute)
+		l, _ := r.b.ReadLog(context.Background(), a.Run.ID, 0, 0, time.Minute)
 		got <- l
 	}()
 	close(r.runner.block)
@@ -688,11 +696,11 @@ func TestReadLogFollowsTheRun(t *testing.T) {
 		t.Fatalf("log %+v", l)
 	}
 	r.finish(t, a.Run.ID)
-	end, err := r.b.ReadLog(context.Background(), a.Run.ID, l.Next, time.Minute)
+	end, err := r.b.ReadLog(context.Background(), a.Run.ID, l.Next, 0, time.Minute)
 	if err != nil || end.Data != "" || !end.Done {
 		t.Fatalf("end %+v %v", end, err)
 	}
-	if _, err := r.b.ReadLog(context.Background(), "none", 0, 0); !errors.Is(err, ErrNotFound) {
+	if _, err := r.b.ReadLog(context.Background(), "none", 0, 0, 0); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("err %v", err)
 	}
 }
@@ -784,7 +792,7 @@ func TestHomeCachedAnswersOnAMember(t *testing.T) {
 	member := newNode(t, "B", ms, mg, runner, gf, nil)
 	dir := t.TempDir()
 	a := home.request(t, dir, false, "go", "test", "./...")
-	if _, err := home.b.Wait(context.Background(), a.Run.ID, 10*time.Second); err != nil {
+	if _, err := waitEnd(context.Background(), home.b, a.Run.ID, 10*time.Second); err != nil {
 		t.Fatal(err)
 	}
 	b := member.request(t, dir, false, "go", "test", "./...")
@@ -806,7 +814,7 @@ func TestHomeOfflineRunsLocally(t *testing.T) {
 	runner := newFakeRunner()
 	n := newNode(t, "B", ms, g, runner, &fakeGit{tree: "tree1"}, nil)
 	a := n.request(t, t.TempDir(), false, "go", "test", "./...")
-	r, err := n.b.Wait(context.Background(), a.Run.ID, 10*time.Second)
+	r, err := waitEnd(context.Background(), n.b, a.Run.ID, 10*time.Second)
 	if err != nil || r.State != wire.VerifyPassed || r.Machine != "B" {
 		t.Fatalf("%v %+v", err, r)
 	}
@@ -839,7 +847,7 @@ func TestHeartbeatEach30s(t *testing.T) {
 		}
 	}
 	close(runner.block)
-	if _, err := n.b.Wait(context.Background(), a.Run.ID, 10*time.Second); err != nil {
+	if _, err := waitEnd(context.Background(), n.b, a.Run.ID, 10*time.Second); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -856,7 +864,7 @@ func TestRemoteFallsBackOnce(t *testing.T) {
 	fixed, _ := fixedClock(t0)
 	n := newNode(t, "B", ms, g, runner, gitOK{&fakeGit{tree: "tree1"}}, fixed)
 	a := n.request(t, t.TempDir(), true, "go", "test", "./...")
-	r, err := n.b.Wait(context.Background(), a.Run.ID, 10*time.Second)
+	r, err := waitEnd(context.Background(), n.b, a.Run.ID, 10*time.Second)
 	if err != nil || r.State != wire.VerifyPassed || r.Machine != "B" || !strings.Contains(r.Reason, "The toolchain differs.") {
 		t.Fatalf("%v %+v", err, r)
 	}
@@ -879,7 +887,7 @@ func TestHeavyRunRecordsWhyItStaysHere(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "go.mod", "module x\n")
 	a := n.request(t, dir, true, "go", "test", "./...")
-	r, err := n.b.Wait(context.Background(), a.Run.ID, 10*time.Second)
+	r, err := waitEnd(context.Background(), n.b, a.Run.ID, 10*time.Second)
 	if err != nil || r.State != wire.VerifyPassed || r.Machine != "B" {
 		t.Fatalf("%v %+v", err, r)
 	}
@@ -936,7 +944,7 @@ func (r *moveRig) queued(t *testing.T, n int) {
 
 func (r *moveRig) ended(t *testing.T, id string) wire.VerifyRun {
 	t.Helper()
-	run, err := r.b.Wait(context.Background(), id, 10*time.Second)
+	run, err := waitEnd(context.Background(), r.b, id, 10*time.Second)
 	if err != nil || !run.State.Done() {
 		t.Fatalf("%v %+v", err, run)
 	}
@@ -1144,7 +1152,7 @@ func stayRig(t *testing.T, pl *wire.VerifyPlacement) (*node, *homeStub, string) 
 func (n *node) stays(t *testing.T, dir string, full bool) wire.VerifyRun {
 	t.Helper()
 	a := n.request(t, dir, full, "go", "test", "./...")
-	r, err := n.b.Wait(context.Background(), a.Run.ID, 10*time.Second)
+	r, err := waitEnd(context.Background(), n.b, a.Run.ID, 10*time.Second)
 	if err != nil || r.State != wire.VerifyPassed || r.Machine != "B" {
 		t.Fatalf("%v %+v", err, r)
 	}
