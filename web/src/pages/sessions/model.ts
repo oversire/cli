@@ -1,5 +1,5 @@
 // The state, the group and the texts of one session row.
-import type { QuestionRow, SessionRow } from '../../api/wire/daemon'
+import type { QuestionRow, SessionRow, SessionSummary } from '../../api/wire/daemon'
 import type { StatusKind } from '../../ui/StatusGlyph'
 
 export type GroupId = 'you' | 'run' | 'done' | 'stopped'
@@ -58,3 +58,21 @@ export function age(since: string, now: number): string {
 
 export const sessionPath = (row: { machine: string; id: string }) =>
   `session/${encodeURIComponent(row.id)}?machine=${encodeURIComponent(row.machine)}`
+
+// A note for the next person or agent that takes the item.
+export function handoff(row: SessionRow, summary: SessionSummary | undefined): string {
+  const lines = [`Hand-off for ${row.key ?? row.id}${row.title ? `: ${row.title}` : ''}`, '']
+  if (row.repo) lines.push(`Repository: ${row.repo}${row.branch ? `, branch ${row.branch}` : ''}`)
+  lines.push(`Agent: ${who(row)}`)
+  if (!summary) return lines.join('\n')
+  const parts = {
+    Done: summary.done,
+    Files: summary.files,
+    Decisions: summary.decisions,
+    'Open questions': summary.questions,
+  }
+  for (const [title, list] of Object.entries(parts)) {
+    if (list.length) lines.push('', `## ${title}`, ...list.map((line) => `- ${line}`))
+  }
+  return lines.join('\n')
+}

@@ -48,3 +48,63 @@
 .sq-form .opt input[type="checkbox"] {
   border-radius: 4px;
 }
+
+.sq-session {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.sq-question {
+  min-width: 200px;
+  overflow-wrap: anywhere;
+}
+.sq-view {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.sq-turns {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 60vh;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+.sq-turn {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sq-turn.user {
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--soft);
+}
+.sq-tool {
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.sq-message {
+  min-height: 44px;
+  flex-basis: 260px;
+}
+.sq-screen {
+  max-height: 60vh;
+  overflow: auto;
+}
+.sq-screen pre {
+  margin: 0;
+}
+.sq-list {
+  margin: 4px 0 12px;
+  padding-left: 18px;
+}
+.sq-picks {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
