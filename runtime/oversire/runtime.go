@@ -44,8 +44,6 @@ const (
 	keepLines = 1000
 	maxText   = 500
 	forget    = 24 * time.Hour
-	// replayQuiet ends a replay that gets no event for this time.
-	replayQuiet = 2 * time.Second
 )
 
 // The labels that OverSire puts on a visor session.
@@ -172,8 +170,8 @@ var (
 	sessionID    = regexp.MustCompile(`^s-[0-9a-f]+$`)
 )
 
-// Boot reads the sessions of the visor and follows its events. It returns when the state of each
-// session is known, so the reports are right before the daemon serves.
+// Boot reads the sessions of the visor and replays the events of each one. It returns when the state of each
+// session is known, so the reports are right before the daemon serves. Then it follows the later events.
 func (rt *Runtime) Boot(ctx context.Context) error {
 	info, err := rt.host.Info(ctx)
 	if err != nil {
@@ -183,74 +181,82 @@ func (rt *Runtime) Boot(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("read the sessions of the session host: %w", err)
 	}
+	// prune forgets a session that ended a day ago, so Boot does not read its events.
+	old := rt.now().Add(-forget)
+	all = slices.DeleteFunc(all, func(vs agentvisor.Session) bool {
+		return vs.State == agentvisor.StateExited && vs.UpdatedAt.Before(old)
+	})
+	adopted := make([]*session, len(all))
 	rt.mu.Lock()
-	for _, vs := range all {
-		rt.adoptLocked(vs)
+	for i, vs := range all {
+		adopted[i] = rt.adoptLocked(vs)
 	}
 	rt.mu.Unlock()
+	for i, vs := range all {
+		if err := rt.replay(ctx, adopted[i], vs.ID, info.Seq); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			rt.log.Warn("read the events of a session", "session", adopted[i].id, "err", err)
+		}
+	}
 	follow, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	// No filter: the head can be an event of another backend, and a filtered replay never gets to it.
-	stream, err := rt.host.Events(follow, agentvisor.Filter{}, 0)
+	stream, err := rt.host.Events(follow, agentvisor.Filter{}, info.Seq)
 	if err != nil {
 		cancel()
 		return fmt.Errorf("follow the session host: %w", err)
 	}
-	caught := make(chan struct{})
 	rt.mu.Lock()
-	rt.cancel, rt.done = cancel, make(chan struct{})
+	rt.cancel, rt.done, rt.live = cancel, make(chan struct{}), true
+	rt.prune()
 	rt.mu.Unlock()
-	go rt.follow(follow, stream, info.Seq, caught)
-	select {
-	case <-caught:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
+	for _, s := range rt.all() {
+		s.wake()
+	}
+	go rt.follow(follow, stream)
+	return nil
+}
+
+// replay applies the events of one visor session up to head, with no reports. The stream has no mark at the
+// end of the log, so the usage of the session gives the seq of its last event. Session.Seq cannot: the visor
+// saves a session before it writes the event, so after a restart the value is old.
+func (rt *Runtime) replay(ctx context.Context, s *session, vid string, head uint64) error {
+	last, err := rt.host.SessionUsage(ctx, vid)
+	if err != nil || last.Seq == 0 {
+		return err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stream, err := rt.host.Events(ctx, agentvisor.Filter{Session: vid}, 0)
+	if err != nil {
+		return err
+	}
+	defer stream.Close() //nolint:errcheck // Close of a stream gives nil
+	for {
+		e, err := stream.Next(ctx)
+		if err != nil || e.Seq > head {
+			return err
+		}
+		s.apply(e)
+		if e.Seq >= last.Seq {
+			return nil
+		}
 	}
 }
 
-// follow applies the events of the visor. The events up to head are the replay: they set the state
-// with no reports. At head each session reports once and arms its permission expiry.
-func (rt *Runtime) follow(ctx context.Context, stream *agentvisor.EventStream, head uint64, caught chan struct{}) {
+// follow applies the live events of the visor.
+func (rt *Runtime) follow(ctx context.Context, stream *agentvisor.EventStream) {
 	defer close(rt.done)
 	defer stream.Close() //nolint:errcheck // Close of a stream gives nil
-	live := false
-	goLive := func() {
-		live = true
-		rt.mu.Lock()
-		rt.live = true
-		rt.prune()
-		rt.mu.Unlock()
-		for _, s := range rt.all() {
-			s.wake()
-		}
-		close(caught)
-	}
-	if head == 0 {
-		goLive()
-	}
 	for {
-		next, stop := ctx, context.CancelFunc(func() {})
-		if !live {
-			next, stop = context.WithTimeout(ctx, replayQuiet)
-		}
-		e, err := stream.Next(next)
-		stop()
-		if !live && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-			// The visor forgot the session of the head event during the replay.
-			rt.log.Warn("the replay of the session host stopped before its head", "head", head)
-			goLive()
-			continue
-		}
+		e, err := stream.Next(ctx)
 		if err != nil {
 			if ctx.Err() == nil {
 				rt.log.Warn("the event stream of the session host ended", "err", err)
 			}
-			if !live {
-				goLive()
-			}
 			return
 		}
-		if fn := rt.onEvent.Load(); live && fn != nil {
+		if fn := rt.onEvent.Load(); fn != nil {
 			(*fn)(e)
 		}
 		if s := rt.forVisor(ctx, e.Session); s != nil {
@@ -263,9 +269,6 @@ func (rt *Runtime) follow(ctx context.Context, stream *agentvisor.EventStream, h
 				}
 			}
 			s.apply(e)
-		}
-		if !live && e.Seq >= head {
-			goLive()
 		}
 	}
 }
