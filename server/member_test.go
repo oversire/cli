@@ -20,10 +20,11 @@ func (f fakeMembers) MemberEndpoint(machine string) (string, string, bool) {
 }
 
 func TestOnMember(t *testing.T) {
-	var got *http.Request
+	// A channel: the "too-slow" answer comes from the home, maybe while the member still handles the request.
+	seen := make(chan *http.Request, 1)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/remote/{what}", func(w http.ResponseWriter, r *http.Request) {
-		got = r.Clone(r.Context())
+		seen <- r.Clone(r.Context())
 		http.SetCookie(w, &http.Cookie{Name: "member", Value: "x"})
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		switch r.PathValue("what") {
@@ -70,12 +71,23 @@ func TestOnMember(t *testing.T) {
 		{"agent-write", "POST", "/v1/remote/x?machine=mini", with(full, AgentHeader, "claude"), 403, "agent", false},
 		{"socket", "GET", "/v1/remote/x?machine=mini", with(with(full, "Upgrade", "websocket"), "Connection", "Upgrade"), 400, "socket", false},
 	} {
-		got = nil
 		header := tc.header
 		for name, value := range map[string]string{ForwardedHeader: "1", ViaHeader: "cli@mbp", "Sec-Fetch-Mode": "cors"} {
 			header = with(header, name, value)
 		}
 		body := expect(t, tc.name, tc.code, tc.method, w.net.URL+tc.path, "", header)
+		var got *http.Request
+		if tc.forwarded {
+			select {
+			case got = <-seen:
+			case <-time.After(10 * time.Second):
+			}
+		} else {
+			select {
+			case got = <-seen:
+			default:
+			}
+		}
 		if !strings.Contains(body, tc.body) || (got != nil) != tc.forwarded {
 			t.Errorf("%s: %s, forwarded %v", tc.name, body, got != nil)
 		}
