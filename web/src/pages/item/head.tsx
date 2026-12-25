@@ -13,6 +13,7 @@ import { Link } from '../../ui/Link'
 import { LinkButton } from '../../ui/LinkButton'
 import { Menu, type MenuItem, openMenu } from '../../ui/Menu'
 import { PageHead } from '../../ui/PageHead'
+import { useKeptFocus } from '../../ui/roving'
 import { Status } from '../../ui/Status'
 import { Tag } from '../../ui/Tag'
 import { TextInput } from '../../ui/TextInput'
@@ -246,12 +247,13 @@ function ParentRules({ item, changed }: Props) {
 }
 
 function Deleted({ item, changed }: Props) {
-  if (!item.deleted) return null
+  // The focus goes to the title when Restore takes the note away.
+  const kept = useKeptFocus<HTMLDivElement>('button')
   return (
-    <div class="note">
+    <div class="note" {...kept}>
       <div class="grow">
         <b>This ticket is deleted</b>
-        <div class="s m">{deletedText(item.deleted, new Date())}</div>
+        <div class="s m">{item.deleted && deletedText(item.deleted, new Date())}</div>
       </div>
       {canWrite.value && (
         <Button small kind="main" onClick={() => void run('item.restore', { key: item.key }, changed)}>
@@ -293,7 +295,7 @@ export function Head({ itemKey, item, changed }: { itemKey: string; item?: ItemV
           )
         }
       />
-      {item && <Deleted item={item} changed={changed} />}
+      {item?.deleted && <Deleted item={item} changed={changed} />}
       {item && !item.deleted && <ParentRules item={item} changed={changed} />}
       {item?.notes?.map((n) => (
         <div key={n} class="note">
