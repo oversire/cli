@@ -1967,13 +1967,27 @@ On macOS, `daemon install --keep-awake` keeps the Mac awake while the daemon run
 
 ## Log
 
-The daemon writes its log to stderr. The service puts it in the log of the table above.
+The daemon writes its log to stderr. The service puts it in the log of the table above. The daemon also keeps the lines in `<data>/logs/daemon.jsonl`. `oversire logs` and the page `/ui/settings/logs` show them.
 
 - **Level.** The default level is `info`. Set `"log": {"level": "debug"}` in `config.json`, or set `OVERSIRE_LOG_LEVEL` (`debug`, `info`, `warn` or `error`). The variable wins over the file. A bad value gives a warning and the level `info`.
-- **Requests.** Each request to the local API writes one `request` line: the method, the path, the status, the time in `ms`, the listener (`via`), the caller and the request id. A failure has the error text. A write is at `info`. A read that works, an agent hook and an event ack are at `debug`. A request that takes 1 s or more is at `info`, except the live session view. The line has no headers, no body and no query. A WebSocket writes `websocket open` and `websocket close`.
+- **Units.** Each unit of work writes one line when it ends. The message is the kind of the unit. The line has `name`, `trace`, `ok` and the time in `ms`. A failure has the error text in `err`. It is at `warn`.
+
+  | Kind | Unit | Level of a success |
+  |---|---|---|
+  | `request` | One request to the local API. | A write is at `info`. A read, a wait for feedback, an agent hook, an event ack and a lease renew are at `debug`. |
+  | `op` | One action. | `info`. A read is at `debug`. |
+  | `job` | One run of an automation, an AI job, a poll read or a runbook step. | An automation and a poll read are at `debug`. The other jobs are at `info`. |
+  | `order` | One direct work order. | `info` |
+  | `vendor` | One call to GitHub or to a tracker. | A write is at `info`. A read is at `debug`, and at `info` when it waited 1 s or more. |
+  | `command` | One child process: Orca, Tailscale, git and others. | `debug` |
+  | `consumer` | One read of the events by a reader. | `debug` |
+
+- **Requests.** A `request` line has the method, the path, the status, the listener (`via`), the caller and the request id. A request with status 500 or more is at `error`. A request that takes 1 s or more has `slow`, except the live session view. The line has no headers, no body and no query. A WebSocket writes `websocket open` and `websocket close`.
+- **Actions.** A call of an action over the API writes only the `op` line, with the facts of the request. It also has the actor, the `via` of the caller and the status of the action.
 - **Request id.** A client can send `X-Request-Id` on a request. The daemon sends it back and writes it as `id`. Use the id to join the two sides.
-- **Orders.** A work order writes `order received` (with the request id), `order started` and one end line: `order done`, `order failed`, `order refused` or `order expired`.
-- **Commands.** Each Orca, Tailscale and git command writes a `command` line at `debug`, with its arguments (each cut to 80 characters) and the time. A failure is at `warn` with the exit code and the end of stderr. The same failure again is at `debug`. The line has no stdin and no stdout.
+- **Trace.** A trace is 32 hex characters. It joins the lines and the event rows of one piece of work. The daemon takes it from the `traceparent` header of a request, else it makes a new one. Each CLI command has one trace. A member sends the trace to home. A child process gets it in `OVERSIRE_TRACE`. A vendor and the cloud hub do not get it. `oversire logs --trace <start>` shows the lines of one trace. `--source` shows the lines of one source, for example `visor`.
+- **Orders.** A direct work order writes one `order` line with the order id, the caller and the request id. An order from the cloud hub writes `order started` and one end line: `order done`, `order failed`, `order refused` or `order expired`.
+- **Commands.** A `command` line has the arguments (each cut to 80 characters). A failure has the exit code and the end of stderr. The same failure again is at `debug`. The line has no stdin and no stdout.
 - **Runtimes.** A runtime error on `GET /v1/workspaces` is at `warn` when it changes, and a line comes when the runtime works again.
 
 ## Security model
