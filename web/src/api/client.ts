@@ -26,6 +26,14 @@ let act = hex(16)
 export function newTrace(): void {
   act = hex(16)
 }
+export const userTrace = (): string => act
+
+// The end of one call: "<METHOD> <path>" with no query, and the status. 0 is no connection.
+export type CallEnd = { call: string; status: number; trace: string; error?: string }
+let ended: (end: CallEnd) => void = () => {}
+export function onCallEnd(fn: (end: CallEnd) => void): void {
+  ended = fn
+}
 
 // The headers of each call. The daemon refuses a browser request with no CSRF header: a page of another origin
 // cannot set it.
@@ -73,7 +81,13 @@ function withQuery(path: string, query: Query = {}): string {
 
 async function call<T>(path: string, init: RequestInit, o: CallOptions): Promise<T> {
   if (o.signal) init.signal = o.signal
-  init.headers = headers(init.headers as Record<string, string>, o.signal)
+  const sent = headers(init.headers as Record<string, string>, o.signal)
+  init.headers = sent
+  const end = (status: number, error?: string): void => {
+    const call = `${init.method} ${path.split('?')[0]}`
+    const trace = sent.traceparent?.split('-')[1] ?? act
+    ended({ call, status, trace, ...(error === undefined ? {} : { error }) })
+  }
   let res: Response
   let text: string
   try {
@@ -81,18 +95,30 @@ async function call<T>(path: string, init: RequestInit, o: CallOptions): Promise
     text = await res.text()
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') throw err
+    end(0, errorText(err))
     throw new ApiError(0, errorText(err))
   }
-  if (res.status === 204) return undefined as T
+  if (res.status === 204) {
+    end(204)
+    return undefined as T
+  }
   let body: unknown
   try {
     body = JSON.parse(text)
   } catch {
-    if (res.ok) throw new ApiError(res.status, 'The answer is not JSON.')
+    if (res.ok) {
+      end(res.status)
+      throw new ApiError(res.status, 'The answer is not JSON.')
+    }
   }
-  if (res.ok) return body as T
+  if (res.ok) {
+    end(res.status)
+    return body as T
+  }
   // This browser has no access: it pairs again.
   if (res.status === 401 && current.peek().path !== 'pair') navigate('pair', { replace: true })
   const message = (body as { error?: unknown } | undefined)?.error
-  throw new ApiError(res.status, typeof message === 'string' ? message : `HTTP ${res.status}`, body)
+  const why = typeof message === 'string' ? message : `HTTP ${res.status}`
+  end(res.status, why)
+  throw new ApiError(res.status, why, body)
 }

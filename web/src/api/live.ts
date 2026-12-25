@@ -76,6 +76,7 @@ export class Live {
   private readonly watchers = new Set<Watcher>()
   private readonly resets = new Set<() => void>()
   private readonly clients = new Set<{ type: ClientType; fn: (m: FeedClient) => void }>()
+  private step: (text: string) => void = () => {}
   private ws: WebSocket | undefined
   private delay = RETRY_FIRST
   private started = false
@@ -124,6 +125,11 @@ export class Live {
     const entry = { type, fn }
     this.clients.add(entry)
     return () => this.clients.delete(entry)
+  }
+
+  // Tells fn each change in words, for the report of a failure.
+  onStep(fn: (text: string) => void): void {
+    this.step = fn
   }
 
   // Sends a message of this client. With no open socket, it is lost.
@@ -207,6 +213,7 @@ export class Live {
   }
 
   private row(event: FeedEvent): void {
+    this.step(`event ${event.kind}`)
     this.tell((t) => matches(t, event), { trace: event.trace, event })
   }
 
@@ -230,7 +237,10 @@ export class Live {
   private revise(state: FeedRevisions): void {
     const changed = new Set<string>()
     for (const [name, revision] of Object.entries(state)) {
-      if (this.revisions[name] !== revision) changed.add(`state/${name}`)
+      if (this.revisions[name] !== revision) {
+        changed.add(`state/${name}`)
+        this.step(`state ${name}`)
+      }
       this.revisions[name] = revision
     }
     this.tell((t) => changed.has(t))
