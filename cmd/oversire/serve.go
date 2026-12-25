@@ -92,6 +92,19 @@ import (
 	"github.com/oversire/cli/zaiquota"
 )
 
+// named is a part of the serve role with its name in the order lists.
+type named[T any] struct {
+	name string
+	part T
+}
+
+func namesOf[T any](list []named[T]) (out []string) {
+	for _, n := range list {
+		out = append(out, n.name)
+	}
+	return out
+}
+
 // spoolInterval is how often the daemon reads the hook spool.
 const spoolInterval = 10 * time.Second
 
@@ -381,19 +394,19 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			func(ctx context.Context) error { return enhancer.Follow(ctx) },
 			func(ctx context.Context) error { return auto.Run(ctx) },
 			func(ctx context.Context) error { return groomRuns.Run(ctx) }}})
-	// First: an old home without the state stops a move.
-	syncer.WithHomeTaker(keeper)
+	// The keeper is first: an old home without the state stops a move.
+	takers := []named[group.HomeTaker]{{"keeper", keeper}}
 	storeRoutes := homestore.NewRoutes(oplog, store, c.log)
-	syncer.WithHomeTaker(storeRoutes)
+	takers = append(takers, named[group.HomeTaker]{"store records", storeRoutes})
 	eventRoutes := events.NewRoutes(rows, c.log).WithHome(store).WithAccountLinks(accLedger).WithCoster(pricesBook).
 		WithMachine(cfg.Machine(), capt.Human())
-	syncer.WithHomeTaker(eventRoutes)
-	syncer.WithHomeTaker(accLedger)
-	syncer.WithHomeTaker(mirrors)
+	takers = append(takers, named[group.HomeTaker]{"events", eventRoutes}, named[group.HomeTaker]{"account ledger", accLedger},
+		named[group.HomeTaker]{"mirrors", mirrors})
 	prefs := c.openSettings(cfg.Machine(), capt, mirrors, keeper)
-	syncer.WithHomeTaker(prefs.book)
+	takers = append(takers, named[group.HomeTaker]{"settings", prefs.book})
 	tickets := oversire.NewHome(dbs.tickets)
-	syncer.WithRequiredTaker(tickets)
+	required := named[group.RequiredTaker]{"tickets", tickets}
+	syncer.WithRequiredTaker(required.part)
 	backups := c.openBackup(data, cfg.Machine(), dbs.core, dbs.tickets.HasItems, prefs.book.Now)
 	prefs.book.Watch(func(changed []settings.Section) {
 		if slices.Contains(changed, settings.Backup) && isHome() {
@@ -557,7 +570,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	if err != nil {
 		return nil, err
 	}
-	syncer.WithHomeTaker(vendorAccounts)
+	takers = append(takers, named[group.HomeTaker]{"vendor accounts", vendorAccounts})
 	srv.Handle(vendorAccounts.Routes()...)
 	// The vendor commands. An app of release 1 uses the same folder of copies.
 	vendorRoot := filepath.Join(filepath.Dir(c.paths.Dir), "vendors")
@@ -727,7 +740,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	})
 	prefs.feed, prefs.desk, prefs.accounts, prefs.registry = feed, desk, vendorAccounts, registry
 	// After the docs: the jobs do not read old state.
-	keeper.WithStart(prefs.write, stateSync.CatchUp)
+	keeperSteps := []named[func(context.Context)]{{"settings doc", prefs.write}, {"cloud catch up", stateSync.CatchUp}}
 	planMoved := func() {
 		poller.PlanChanged()
 		webhooks.Changed()
@@ -795,14 +808,14 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	acts.Add(runs.Actions()...)
 	busy := func() work.Signals { return work.SignalsOf(book.All(), asks.Open()) }
 	acts.Add(work.PlanViewActions(board, relations, busy, planningRuns(runs, runbookBooks))...)
-	keeper.WithStart(func(ctx context.Context) {
+	keeperSteps = append(keeperSteps, named[func(context.Context)]{"runbook seed", func(ctx context.Context) {
 		if err := runbookBooks.Seed(ctx); err != nil {
 			c.log.Warn("runbooks: seed the defaults", "err", err)
 		}
 		if err := prefs.book.RenewPrompts(ctx, server.Who{Type: wire.ActorSystem, Machine: cfg.Machine()}); err != nil {
 			c.log.Warn("settings: renew the default prompts", "err", err)
 		}
-	})
+	}})
 	prefs.book.Watch(func(s []settings.Section) {
 		prefs.write(ctx)
 		if slices.Contains(s, settings.Repos) || slices.Contains(s, settings.Projects) {
@@ -988,7 +1001,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 				}},
 		})
 	srv.Handle(memory.Routes()...)
-	syncer.WithHomeTaker(memory)
+	takers = append(takers, named[group.HomeTaker]{"automation memory", memory})
 	// A failure that gets a re-run has no AI reason yet.
 	watched = func(repo string, run wire.CIRun) bool { return flaky.Takes(repo, run) || jobsRead.watched(repo, run) }
 	ciWatches := ci.NewWatches(ciIndex, time.Now)
@@ -1128,13 +1141,13 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(verify.NewLedgerRoutes(vledger, ciFwd, cfg.Machine, time.Now).Routes()...)
 	placed := func() { pageSignals.Changed(webstream.SignalVerify) }
 	srv.Handle(verify.NewPlacementRoutes(vledger, ciFwd, store, capt, placed, time.Now).Routes()...)
-	syncer.WithHomeTaker(vledger)
+	takers = append(takers, named[group.HomeTaker]{"verify ledger", vledger})
 	testMaps, err := testmap.Open(filepath.Join(data, "testmaps.db"), time.Now)
 	if err != nil {
 		return nil, err
 	}
 	testMaps.CachePath = filepath.Join(data, "testmaps-cache.json")
-	syncer.WithHomeTaker(testMaps)
+	takers = append(takers, named[group.HomeTaker]{"test maps", testMaps})
 	mapGit := proc.NewGit(c.cmds)
 	mapClient := testmap.NewClient(store, testMaps, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), testMaps.CachePath, &http.Client{})
 	selector := testmap.NewSelector(mapClient, verify.NewUnitStore(vledger, verifyHome), mapGit, testmap.Adapters(proc.Local{}),
@@ -1213,27 +1226,70 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			}
 		}
 	}
-	tasks := []func(context.Context) error{srv.Run, book.Run, ingest.Run, watcher.Run, syncer.Run, asks.Run, kg.Run, drain, c.pruneStore(oplog), c.pruneMirror(mirrors), ciIndex.Run, ciWatches.Run, ciNotify.Resume, c.pruneCI(ciBook, findings), findingRunner.Run, runbooks.Run, reviews.Run, workers.Run, broker.Run, verifyOutbox.Run, attestor.Run, arborKeeper.Run, artifactSvc.Feedback().Run, artifactSvc.Crops().Run,
-		func(ctx context.Context) error { return hookInstaller.Run(ctx, gitRows.GitDirs, pushModes) },
-		func(ctx context.Context) error { return wrapperSync.Run(ctx, gitRows.GitDirs, verifyHome.RepoSettings) },
-		outbox.Run, retier.Run, alertReporter.Run, cloudHints.Run, hints.Run, capt.Run, gitRows.Run, web.Run, dbs.run,
-		approve.NewFollower(store, apStore, nil, c.log).Run, accBook.Run, accOutbox.Run, linker.Run, func(ctx context.Context) error { return accSecrets.Run(ctx, store, accLedger) },
-		paceBook.Run, handover.Run, keeper.Run, queued.Run, backupJob(backups, dbs, isHome)}
-	if serveCfg.UseTailscale() {
-		tasks = append(tasks, https.Run)
+	type task = named[func(context.Context) error]
+	tasks := []task{
+		{"server", srv.Run},
+		{"session book", book.Run},
+		{"hook ingest", ingest.Run},
+		{"orca watcher", watcher.Run},
+		{"group sync", syncer.Run},
+		{"questions", asks.Run},
+		{"keep going", kg.Run},
+		{"spool drain", drain},
+		{"store prune", c.pruneStore(oplog)},
+		{"mirror prune", c.pruneMirror(mirrors)},
+		{"ci index", ciIndex.Run},
+		{"ci watches", ciWatches.Run},
+		{"ci notify", ciNotify.Resume},
+		{"ci prune", c.pruneCI(ciBook, findings)},
+		{"findings", findingRunner.Run},
+		{"runbooks", runbooks.Run},
+		{"reviews", reviews.Run},
+		{"workers", workers.Run},
+		{"verify broker", broker.Run},
+		{"verify outbox", verifyOutbox.Run},
+		{"verify attest", attestor.Run},
+		{"arbor", arborKeeper.Run},
+		{"artifact feedback", artifactSvc.Feedback().Run},
+		{"artifact crops", artifactSvc.Crops().Run},
+		{"push hooks", func(ctx context.Context) error { return hookInstaller.Run(ctx, gitRows.GitDirs, pushModes) }},
+		{"verify wrappers", func(ctx context.Context) error { return wrapperSync.Run(ctx, gitRows.GitDirs, verifyHome.RepoSettings) }},
+		{"event outbox", outbox.Run},
+		{"event retie", retier.Run},
+		{"alerts", alertReporter.Run},
+		{"cloud hints", cloudHints.Run},
+		{"event hints", hints.Run},
+		{"capture", capt.Run},
+		{"git watch", gitRows.Run},
+		{"web base", web.Run},
+		{"data files", dbs.run},
+		{"approval follow", approve.NewFollower(store, apStore, nil, c.log).Run},
+		{"account book", accBook.Run},
+		{"account outbox", accOutbox.Run},
+		{"account linker", linker.Run},
+		{"account secrets", func(ctx context.Context) error { return accSecrets.Run(ctx, store, accLedger) }},
+		{"pace book", paceBook.Run},
+		{"poll handover", handover.Run},
+		{"keeper", keeper.Run},
+		{"queue", queued.Run},
+		{"backup", backupJob(backups, dbs, isHome)},
 	}
-	tasks = append(tasks, paceGate.Run, paceWake.Run, relations.Run, func(ctx context.Context) error { webhooks.Run(ctx); return nil })
+	if serveCfg.UseTailscale() {
+		tasks = append(tasks, task{"https", https.Run})
+	}
+	tasks = append(tasks, task{"pace gate", paceGate.Run}, task{"pace wake", paceWake.Run}, task{"relations", relations.Run},
+		task{"webhooks", func(ctx context.Context) error { webhooks.Run(ctx); return nil }})
 	if logins != nil {
-		tasks = append(tasks, func(ctx context.Context) error { return logins.Run(ctx, accBook) })
+		tasks = append(tasks, task{"account logins", func(ctx context.Context) error { return logins.Run(ctx, accBook) }})
 	}
 	// A daemon with a home override (a test or a second daemon) does not read the transcripts of the user.
 	if c.home != "" && config.Home() == "" {
-		tasks = append(tasks, usageCapture.Run)
+		tasks = append(tasks, task{"usage capture", usageCapture.Run})
 	}
 	if keep := c.keepHooks(installer); keep != nil {
-		tasks = append(tasks, keep)
+		tasks = append(tasks, task{"hook upkeep", keep})
 	}
-	prefTasks, problemSet := c.serveWebPrefs(ctx, webPrefs{data: data, cfg: cfg, srv: srv, signals: pageSignals, store: store, syncer: syncer,
+	prefTasks, problemSet, icons := c.serveWebPrefs(ctx, webPrefs{data: data, cfg: cfg, srv: srv, signals: pageSignals, store: store,
 		home: prefs, catalog: cat, accounts: vendorAccounts, desk: desk, poller: poller, cloud: cloudHints, sync: stateSync,
 		owns: keeper.Owns, alerts: alertReporter, updates: updates, hooks: installer, ai: aiClient, forward: ciFwd,
 		backup: func() string {
@@ -1247,11 +1303,26 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			return backups.Status().Problem(time.Now(), items)
 		}})
 	tasks = append(tasks, prefTasks...)
-	tasks = append(tasks, noticesServe{needsServe: needsReads, rows: needsBook, srv: srv, store: store, events: rows,
+	takers = append(takers, named[group.HomeTaker]{"icons", icons})
+	noticeTask := noticesServe{needsServe: needsReads, rows: needsBook, srv: srv, store: store, events: rows,
 		settings: prefs.book.Now, problems: problemSet, state: keeper.State, joins: joins, verify: vledger, repoRuns: repoRuns, flaky: flaky, queue: works,
 		accounts: accLedger, pace: paceBook, bindings: bindings, snaps: snaps, artifacts: artifactsDir, data: data, run: c.cmds,
-		wrap: ciFwd.Wrap}.serveNotices())
-	return tasks, nil
+		wrap: ciFwd.Wrap}.serveNotices()
+	tasks = append(tasks, task{"notices", noticeTask})
+
+	for _, t := range takers {
+		syncer.WithHomeTaker(t.part)
+	}
+	for _, step := range keeperSteps {
+		keeper.WithStart(step.part)
+	}
+	// TestServeOrder reads this line.
+	c.log.Debug("serve: order", "required", required.name, "takers", namesOf(takers), "starts", namesOf(keeperSteps), "tasks", namesOf(tasks))
+	run := make([]func(context.Context) error, 0, len(tasks))
+	for _, t := range tasks {
+		run = append(run, t.part)
+	}
+	return run, nil
 }
 
 // keepHooks installs the hooks again at the start and then each hour, when a hook table is old or a hook binary is missing.

@@ -35,7 +35,6 @@ type webPrefs struct {
 	srv      *server.Server
 	signals  *webstream.Signals
 	store    *group.Store
-	syncer   *group.Syncer
 	home     *homeSettings
 	catalog  *catalog.Book
 	accounts *vendors.Accounts
@@ -57,8 +56,8 @@ type forwarder interface {
 	Wrap(http.HandlerFunc) http.HandlerFunc
 }
 
-// serveWebPrefs adds the routes and gives the tasks and the problems.
-func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]func(context.Context) error, *problems.Set) {
+// serveWebPrefs adds the routes and gives the tasks, the problems and the icons.
+func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]named[func(context.Context) error], *problems.Set, *projecticon.Book) {
 	self := d.cfg.Machine()
 	isHome := func() bool { _, _, home := d.store.MirrorHome(); return home }
 	if c.logBook != nil {
@@ -133,14 +132,13 @@ func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]func(context.Con
 		}
 	}
 	d.srv.Handle(icons.Routes(d.forward.Wrap)...)
-	d.syncer.WithHomeTaker(icons)
 	d.home.book.Watch(func(s []settings.Section) {
 		if slices.Contains(s, settings.Projects) {
 			icons.Kick()
 			d.signals.Changed(webstream.SignalLooks)
 		}
 	})
-	return []func(context.Context) error{set.Run, icons.Run}, set
+	return []named[func(context.Context) error]{{"problems", set.Run}, {"icons", icons.Run}}, set, icons
 }
 
 // saveLogLevel keeps the log level in the config.
