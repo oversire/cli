@@ -11,6 +11,7 @@ import (
 
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/wire"
 )
 
 const imageMost = 20 << 20
@@ -30,20 +31,16 @@ func (m *Images) Routes(home func(http.HandlerFunc) http.HandlerFunc) []server.R
 
 func (m *Images) get(w http.ResponseWriter, r *http.Request) {
 	q, id := r.URL.Query(), r.PathValue("id")
-	var address string
+	var data []byte
 	var err error
 	switch {
 	case q.Get("key") != "":
-		address, err = m.ofItem(r.Context(), q.Get("key"), id)
+		data, err = m.ofItem(r.Context(), q.Get("key"), id)
 	case q.Get("project") != "" && q.Get("intake") != "":
-		address, err = m.ofIntake(r.Context(), q.Get("project"), q.Get("intake"), id)
+		data, err = m.ofIntake(r.Context(), q.Get("project"), q.Get("intake"), id)
 	default:
 		server.WriteError(w, http.StatusBadRequest, "Give key, or project and intake.")
 		return
-	}
-	var data []byte
-	if err == nil && address != "" {
-		data, err = m.fetch(r.Context(), address)
 	}
 	if err != nil {
 		server.WriteError(w, http.StatusBadGateway, err.Error())
@@ -65,74 +62,96 @@ func (m *Images) get(w http.ResponseWriter, r *http.Request) {
 	w.Write(data)
 }
 
-// ofItem gives the address of a picture of the description, a comment or an attachment. No picture gives no address.
-func (m *Images) ofItem(ctx context.Context, key, id string) (string, error) {
+// ofItem gives a picture of the description, a comment or an attachment. No picture gives no bytes.
+func (m *Images) ofItem(ctx context.Context, key, id string) ([]byte, error) {
 	it, err := m.b.Item(key)
 	if err != nil {
-		return "", nil
+		return nil, nil
 	}
 	t, err := m.b.Tracker(ctx, it.Project.Summary.Ref.Account)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	ctx = provider.WithUser(ctx)
 	if assets, ok := t.(provider.AssetResolver); ok {
 		if slices.Contains(assets.AssetIDs(it.Item.Body), id) {
-			return assets.AssetURL(ctx, id)
+			return m.asset(ctx, assets, id)
 		}
 		comments, err := t.Comments(ctx, it.Ref())
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		if slices.Contains(pictureIDs(t, "", comments), id) {
-			return assets.AssetURL(ctx, id)
+			return m.asset(ctx, assets, id)
 		}
 	}
 	reader, ok := t.(provider.AttachmentReader)
 	if !ok {
-		return "", nil
+		return nil, nil
 	}
 	files, err := reader.Attachments(ctx, it.Ref())
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	n := slices.IndexFunc(files, func(a provider.Attachment) bool { return a.ID == id && strings.HasPrefix(a.MimeType, "image/") })
 	if n < 0 {
-		return "", nil
+		return nil, nil
 	}
-	return reader.AttachmentURL(ctx, it.Ref(), files[n])
+	if opener, ok := t.(provider.FileOpener); ok {
+		return picture(opener.OpenFile(ctx, it.Ref(), id))
+	}
+	address, err := reader.AttachmentURL(ctx, it.Ref(), files[n])
+	if err != nil {
+		return nil, err
+	}
+	return m.fetch(ctx, address)
 }
 
-// ofIntake gives the address of a picture of the description of an intake item.
-func (m *Images) ofIntake(ctx context.Context, project, intake, id string) (string, error) {
+// ofIntake gives a picture of the description of an intake item.
+func (m *Images) ofIntake(ctx context.Context, project, intake, id string) ([]byte, error) {
 	s, err := m.b.Project(project)
 	if err != nil {
-		return "", nil
+		return nil, nil
 	}
 	hit, err := m.b.FindIntake(ctx, s, intake)
 	if errors.Is(err, provider.ErrNotFound) {
-		return "", nil
+		return nil, nil
 	}
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	d, _, err := m.b.IntakeText(ctx, s, hit.Item)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	t, err := m.b.Tracker(ctx, s.Summary.Ref.Account)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	assets, ok := t.(provider.AssetResolver)
 	if !ok || !slices.Contains(assets.AssetIDs(d.Body), id) {
-		return "", nil
+		return nil, nil
 	}
-	return assets.AssetURL(provider.WithUser(ctx), id)
+	return m.asset(provider.WithUser(ctx), assets, id)
 }
 
-// fetch reads a signed address. It sends no token.
+// asset gives a picture of a text. A text can hold a picture of a different item, thus the file is of no one item.
+func (m *Images) asset(ctx context.Context, assets provider.AssetResolver, id string) ([]byte, error) {
+	if opener, ok := assets.(provider.FileOpener); ok {
+		return picture(opener.OpenFile(ctx, wire.ItemRef{}, id))
+	}
+	address, err := assets.AssetURL(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return m.fetch(ctx, address)
+}
+
+// fetch reads a signed address. It sends no token. No address gives no bytes.
 func (m *Images) fetch(ctx context.Context, address string) ([]byte, error) {
+	if address == "" {
+		return nil, nil
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return nil, errors.New("The address of the picture is not correct.")
@@ -145,7 +164,20 @@ func (m *Images) fetch(ctx context.Context, address string) ([]byte, error) {
 	if res.StatusCode != http.StatusOK {
 		return nil, errors.New("The picture did not load: " + res.Status)
 	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, imageMost+1))
+	return limited(res.Body)
+}
+
+// picture reads a file that the tracker opened.
+func picture(r io.ReadCloser, _ provider.Attachment, err error) ([]byte, error) {
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	return limited(r)
+}
+
+func limited(r io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, imageMost+1))
 	if err != nil || len(data) > imageMost {
 		return nil, errors.New("The picture is larger than 20 MB, or did not load.")
 	}

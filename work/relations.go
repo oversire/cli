@@ -169,12 +169,20 @@ func (r *Relations) Load(ctx context.Context, keys []string) error {
 		return err
 	}
 	listed := map[string]bool{} // by store key
+	list := func(p docs.ProjectSnapshot) {
+		if place := p.Summary.Ref.StoreKey(); !listed[place] {
+			listed[place] = r.list(provider.WithUser(ctx), p)
+		}
+	}
 	for _, k := range keys {
 		if i, known := items[strings.ToUpper(k)]; known {
-			place := i.Project.Summary.Ref.StoreKey()
-			if _, done := listed[place]; !done {
-				listed[place] = r.list(provider.WithUser(ctx), i.Project)
-			}
+			list(i.Project)
+		}
+	}
+	// A linked item also shows the relations that built-in items have with it.
+	for _, i := range items {
+		if builtin(i.Project.Summary.Ref.Account) {
+			list(i.Project)
 		}
 	}
 	now := r.b.o.Now()

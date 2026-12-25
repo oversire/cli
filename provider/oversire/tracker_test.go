@@ -6,41 +6,22 @@ import (
 	"errors"
 	"io"
 	"maps"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/oversire/cli/internal/core/event"
-	"github.com/oversire/cli/internal/core/store"
-	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/oversire"
+	"github.com/oversire/cli/provider/oversire/oversiretest"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
 )
 
-// builtin is the tracker of one new store.
-type builtin interface {
-	provider.Tracker
-	provider.ProjectMaker
-}
-
-func open(t *testing.T) (builtin, *event.Log) {
+func open(t *testing.T) (oversiretest.Tracker, *event.Log) {
 	t.Helper()
-	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "core.db"))
-	must(t, err)
-	t.Cleanup(func() { db.Close() })
-	log, err := event.New(t.Context(), db)
-	must(t, err)
-	s := tracker.New(db, log, t.TempDir(), time.Now)
-	must(t, db.Migrate(t.Context(), "tracker", s.Module().Schema))
-	d := oversire.Descriptor(s, func() string { return "https://mac.test" })
-	p, err := provider.NewRegistry(d).Make(provider.Account{
-		ID: wire.AccountID{Provider: d.ID, ID: provider.BuiltinAccount}}, provider.Env{})
-	must(t, err)
-	return p.(builtin), log
+	b, _, _, log := oversiretest.Open(t)
+	return b, log
 }
 
 func must(t *testing.T, err error) {
@@ -50,14 +31,14 @@ func must(t *testing.T, err error) {
 	}
 }
 
-func project(t *testing.T, b builtin, key string) wire.ProjectRef {
+func project(t *testing.T, b oversiretest.Tracker, key string) wire.ProjectRef {
 	t.Helper()
 	p, err := b.CreateProject(t.Context(), provider.ProjectDraft{Key: key, Name: key})
 	must(t, err)
 	return p.Ref
 }
 
-func create(t *testing.T, b builtin, p wire.ProjectRef, title string) wire.ItemRef {
+func create(t *testing.T, b oversiretest.Tracker, p wire.ProjectRef, title string) wire.ItemRef {
 	t.Helper()
 	ref, err := b.Create(t.Context(), p, provider.ItemDraft{Title: title})
 	must(t, err)

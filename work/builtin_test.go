@@ -1,0 +1,448 @@
+package work_test
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/oversire/cli/capture"
+	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/core/event"
+	corestore "github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/mirror"
+	"github.com/oversire/cli/poll"
+	"github.com/oversire/cli/poll/docs"
+	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/provider/oversire/oversiretest"
+	"github.com/oversire/cli/provider/providertest"
+	"github.com/oversire/cli/settings"
+	"github.com/oversire/cli/store"
+	vendorbook "github.com/oversire/cli/vendors"
+	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/work"
+)
+
+// linkedDesk gives the fake tracker for each account that is not the built-in one.
+type linkedDesk struct {
+	*vendorbook.Desk
+	linked provider.Provider
+}
+
+func (d linkedDesk) Provider(ctx context.Context, id wire.AccountID) (provider.Provider, error) {
+	if id == oversiretest.Account {
+		return d.Desk.Provider(ctx, id)
+	}
+	return d.linked, nil
+}
+
+// builtinRig is a board on the ticket store of the daemon, with the real poller, docs and event store. Its rig.f is a
+// linked tracker: rig.load puts its project on the board.
+type builtinRig struct {
+	*rig
+	tracker oversiretest.Tracker
+	rel     *work.Relations
+	events  *events.Store
+	frames  atomic.Int64
+	seen    int64         // the last row that changes gave
+	cursor  func() string // of the live feed
+	intake  string        // the key of the last intake item
+}
+
+func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
+	t.Helper()
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	adapter, registry, db, _ := oversiretest.Open(t, keys...)
+	telemetry, err := corestore.Open(ctx, filepath.Join(dir, "telemetry.db"))
+	must(err)
+	t.Cleanup(func() { telemetry.Close() })
+	rows, err := events.New(ctx, db, telemetry, time.Now)
+	must(err)
+	accounts, err := vendorbook.NewAccounts(vendorbook.Options{Path: filepath.Join(dir, "accounts.json"), Builtin: registry.Builtin(),
+		Plan: func() vendorbook.Plan { return vendorbook.Plan{} }})
+	must(err)
+	desk := vendorbook.NewDesk(vendorbook.DeskOptions{Accounts: accounts, Providers: registry})
+	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), time.Now)
+	must(err)
+	t.Cleanup(func() { m.Close() })
+	oplog, err := store.Open(filepath.Join(dir, "store.db"), time.Now)
+	must(err)
+	t.Cleanup(func() { oplog.Close() })
+	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
+	must(err)
+
+	linked := providertest.NewFakeTracker()
+	r := &builtinRig{rig: &rig{t: t, store: oplog, settings: set, f: linked}, tracker: adapter, events: rows}
+	r.docs = docs.New(docs.Config{Store: m, Notify: func(wire.MirrorFrame) {
+		r.board.Changed()
+		r.frames.Add(1)
+	}})
+	projects, err := adapter.Projects(ctx)
+	must(err)
+	plan := poll.Plan{TrackerEvery: 30 * time.Minute, ItemLimit: 100}
+	var refs []wire.ProjectRef
+	for _, p := range projects {
+		plan.Projects, refs = append(plan.Projects, poll.Project{Project: p}), append(refs, p.Ref)
+	}
+	cursors := poll.OpenCursors(filepath.Join(dir, "cursors.json"))
+	poller := poll.New(poll.Config{Registry: registry, Accounts: accounts.List, Desk: desk, Plan: func() poll.Plan { return plan },
+		Docs: r.docs, Rows: rows, Cursors: cursors, Machine: device})
+	refresh := func(ctx context.Context, vr wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
+		vr.Wait = 30
+		return poller.Refresh(ctx, vr)
+	}
+	r.writer = capture.NewWriter(rows, nil, nil, "mbp", "fritz@example.com", nil)
+	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: linkedDesk{desk, linked}, Settings: set, Store: oplog, Rows: r.writer, Machine: device,
+		Refresh: refresh})
+	r.actions(dir, time.Now)
+	r.rel = work.NewRelations(r.board, filepath.Join(dir, "epic-relations.json"))
+	r.book.Add(work.NewEpicReads(r.board, r.rel, func() work.Signals { return work.Signals{} }).Actions()...)
+	r.cursor = func() string { return string(cursors.Get("oversire/home")) }
+	run, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = poller.Run(run) // it gives the error of the context
+	}()
+	t.Cleanup(func() {
+		stop()
+		<-done
+	})
+	// The poller starts in its goroutine.
+	for end := time.Now().Add(30 * time.Second); ; time.Sleep(time.Millisecond) {
+		answer, err := refresh(ctx, wire.VendorRefresh{Projects: refs})
+		if err == nil && answer.Done && len(answer.Failed) == 0 {
+			return r
+		}
+		if time.Now().After(end) {
+			t.Fatal(answer.Failed, err)
+		}
+	}
+}
+
+// do runs an action of a person, or of an agent with a name.
+func (r *builtinRig) do(agent, id, args string) map[string]any {
+	r.t.Helper()
+	res, err := r.run(r.t.Context(), id, args, agent)
+	if err != nil || res.Status != wire.AppCallOK {
+		r.t.Fatalf("%s %s: %s %s %v", id, args, res.Status, res.Summary, err)
+	}
+	var data map[string]any
+	if res.Data != nil {
+		if err := json.Unmarshal(res.Data, &data); err != nil {
+			r.t.Fatal(err)
+		}
+	}
+	return data
+}
+
+// view gives item.get with the full data.
+func (r *builtinRig) view(key string) wire.ItemView {
+	r.t.Helper()
+	raw, err := json.Marshal(r.do("", "item.get", fmt.Sprintf(`{"key":%q,"full":true}`, key)))
+	var v wire.ItemView
+	if err == nil {
+		err = json.Unmarshal(raw, &v)
+	}
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return v
+}
+
+// changes gives the rows that are new since the last call, as "kind actor".
+func (r *builtinRig) changes() []string {
+	r.t.Helper()
+	r.writer.Flush(r.t.Context())
+	page, err := r.events.Log().Page(r.t.Context(), event.Query{After: r.seen, Limit: 500})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	var out []string
+	for _, row := range page.Rows {
+		r.seen = row.Seq
+		out = append(out, row.Kind+" "+row.Actor.Name)
+	}
+	return out
+}
+
+// relations gives the relations of an item as "kind key done".
+func (r *builtinRig) relations(key string) string {
+	r.t.Helper()
+	var out []string
+	for _, x := range r.view(key).Relations {
+		out = append(out, fmt.Sprintf("%s %s %v", x.Kind, x.Key, x.Done))
+	}
+	return strings.Join(out, ", ")
+}
+
+// png is the start of a PNG file: enough for the content type.
+const png = "\x89PNG\r\n\x1a\n0000"
+
+var builtinWrites = []struct {
+	agent, id, args string
+	rows            string // the rows of the change
+}{
+	{"", "item.create", `{"project":"ABC","title":"One"}`, "item.created"},
+	{"claude s1", "item.setStatus", `{"key":"ABC-1","status":"In Progress"}`, "item.state_changed"},
+	{"", "item.edit", `{"key":"ABC-1","title":"First","body":"Text."}`, "item.updated"},
+	{"claude s1", "item.comment", `{"key":"ABC-1","body":"Done."}`, "comment.created"},
+	{"", "item.link", `{"key":"ABC-1","url":"https://example.com/pr/1"}`, "item.link_added"},
+	{"claude s1", "item.attach", `{"key":"ABC-1","name":"a.txt","data":"Ynl0ZXM="}`, "item.attachment_added"},
+	{"", "epic.create", `{"project":"ABC","title":"Big work"}`, "epic.created"},
+	{"claude s1", "epic.addItems", `{"epic":"Big work","keys":["ABC-1"]}`, "epic.item_added"},
+	{"", "item.create", `{"project":"ABC","title":"Two"}`, "item.created"},
+	{"claude s1", "item.relate", `{"key":"ABC-1","kind":"blockedBy","other":"ABC-2"}`, "item.updated"},
+	{"", "intake.create", `{"project":"ABC","title":"Report"}`, "intake.created"},
+	{"", "intake.accept", `{"project":"ABC","id":"$intake"}`, "intake.accepted"},
+}
+
+// write runs a write of builtinWrites. It puts the id of the last intake item into its args.
+func (r *builtinRig) write(agent, id, args string) {
+	r.t.Helper()
+	data := r.do(agent, id, strings.ReplaceAll(args, "$intake", r.intake))
+	if id == "intake.create" {
+		r.intake = data["key"].(string)
+	}
+}
+
+func TestOneRowForEachChange(t *testing.T) {
+	r := newBuiltinRig(t, "ABC")
+	r.changes()
+	for _, w := range builtinWrites {
+		r.write(w.agent, w.id, w.args)
+		actor := "fritz@example.com"
+		if w.agent != "" {
+			actor = w.agent
+		}
+		if got := strings.Join(r.changes(), ", "); got != w.rows+" "+actor {
+			t.Errorf("%s %s: rows %q, want %q", w.id, w.args, got, w.rows+" "+actor)
+		}
+	}
+}
+
+func TestBuiltinWriteSendsMirrorFrame(t *testing.T) {
+	r := newBuiltinRig(t, "ABC")
+	sent := func(what string, before int64) {
+		t.Helper()
+		for end := time.Now().Add(30 * time.Second); r.frames.Load() == before; time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%s: no frame", what)
+			}
+		}
+	}
+	// The first poll of the live feed is the baseline: it has no events.
+	for end := time.Now().Add(30 * time.Second); r.cursor() == ""; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the live feed did not start")
+		}
+	}
+	for _, w := range builtinWrites {
+		before := r.frames.Load()
+		r.write(w.agent, w.id, w.args)
+		sent(w.id+" "+w.args, before)
+	}
+	// A write with no read after it comes by the live feed.
+	item, err := r.board.Item("ABC-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := r.frames.Load()
+	if err := r.tracker.Comment(t.Context(), item.Ref(), "From the store."); err != nil {
+		t.Fatal(err)
+	}
+	sent("a comment with no read", before)
+}
+
+func TestRelateRefreshesBothProjects(t *testing.T) {
+	r := newBuiltinRig(t, "ABC", "XYZ")
+	r.do("", "item.create", `{"project":"ABC","title":"Blocked one"}`)
+	r.do("", "item.create", `{"project":"XYZ","title":"Blocker"}`)
+	r.do("", "epic.create", `{"project":"ABC","title":"Big work"}`)
+	r.do("", "epic.addItems", `{"epic":"Big work","keys":["ABC-1"]}`)
+	r.do("", "item.relate", `{"key":"ABC-1","kind":"blockedBy","other":"XYZ-1"}`)
+
+	has := func(what string, got any, part string) {
+		t.Helper()
+		raw, err := json.Marshal(got)
+		if err != nil || !strings.Contains(string(raw), part) {
+			t.Errorf("%s: %s has no %s (%v)", what, raw, part, err)
+		}
+	}
+	if a, b := r.relations("ABC-1"), r.relations("XYZ-1"); a != "blockedBy XYZ-1 false" || b != "blocks ABC-1 false" {
+		t.Errorf("relations = %q and %q", a, b)
+	}
+	// The blocker of another project holds the item on each surface.
+	has("the plan of the epic", r.do("", "epic.plan", `{"epic":"Big work"}`), `XYZ-1`)
+	has("the scope of the epic", r.do("", "epic.scope", `{"epic":"Big work"}`), `XYZ-1`)
+	has("the next item of the epic", r.do("", "epic.show", `{"epic":"Big work"}`), `"next"`)
+
+	r.do("", "item.setStatus", `{"key":"XYZ-1","status":"Done"}`)
+	if got := r.relations("ABC-1"); got != "blockedBy XYZ-1 true" {
+		t.Errorf("the relation of a done item = %q", got)
+	}
+}
+
+func TestBuiltinCategories(t *testing.T) {
+	r := newBuiltinRig(t, "ABC")
+	r.do("", "item.create", `{"project":"ABC","title":"One"}`)
+	for word, status := range map[string]string{"review": "Needs Review", "blocked": "Blocked", "done": "Done", "todo": "Todo",
+		"progress": "In Progress"} {
+		r.do("", "item.setStatus", fmt.Sprintf(`{"key":"ABC-1","status":%q}`, word))
+		if got := r.view("ABC-1").Status; got != status {
+			t.Errorf("%s gives %q, want %q", word, got, status)
+		}
+	}
+}
+
+func TestCloseSubItems(t *testing.T) {
+	r := newBuiltinRig(t, "ABC")
+	r.do("", "item.create", `{"project":"ABC","title":"Parent"}`)
+	r.do("", "item.create", `{"project":"ABC","title":"Child","parent":"ABC-1"}`)
+	r.do("", "item.create", `{"project":"ABC","title":"Grandchild","parent":"ABC-2"}`)
+	r.do("", "item.closeSubItems", `{"key":"ABC-1"}`)
+	for _, key := range []string{"ABC-2", "ABC-3"} {
+		if v := r.view(key); v.Status != "Done" || v.CommentCount != 1 {
+			t.Errorf("%s: %s, %d comments", key, v.Status, v.CommentCount)
+		}
+	}
+}
+
+func TestCommentAgentKeepsRead(t *testing.T) {
+	r := newBuiltinRig(t, "ABC")
+	r.do("", "item.create", `{"project":"ABC","title":"One"}`)
+	r.do("", "item.markRead", `{"key":"ABC-1"}`)
+	r.do("claude s1", "item.comment", `{"key":"ABC-1","body":"Done."}`)
+	v := r.view("ABC-1")
+	if v.Unread || len(v.Comments) != 1 || v.Comments[0].Agent != "claude s1" || v.Comments[0].Author == "claude s1" {
+		t.Errorf("unread %v, comments %+v", v.Unread, v.Comments)
+	}
+}
+
+func TestBuiltinPicture(t *testing.T) {
+	r := newBuiltinRig(t, "ABC")
+	r.do("", "item.create", `{"project":"ABC","title":"One"}`)
+	upload := func() string {
+		t.Helper()
+		data := r.do("", "item.attach", fmt.Sprintf(`{"key":"ABC-1","name":"a.png","mimeType":"image/png","data":%q}`,
+			base64.StdEncoding.EncodeToString([]byte(png))))
+		return data["id"].(string)
+	}
+	id := upload()
+	mux := http.NewServeMux()
+	for _, route := range work.NewImages(r.board).Routes(func(h http.HandlerFunc) http.HandlerFunc { return h }) {
+		mux.HandleFunc(route.Pattern, route.Handle)
+	}
+	get := func(path string) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+		if w.Code != http.StatusOK {
+			return fmt.Sprint(w.Code)
+		}
+		return w.Header().Get("Content-Type")
+	}
+	r.do("", "item.create", `{"project":"ABC","title":"Copy","body":"![shot](`+id+`)"}`)
+	for path, want := range map[string]string{
+		"/v1/item-images/" + id + "?key=ABC-1": "image/png", // an attachment
+		"/v1/item-images/" + id + "?key=ABC-2": "image/png", // the same picture in the text of another item
+		"/v1/item-images/none?key=ABC-1":       "404",
+	} {
+		if got := get(path); got != want {
+			t.Errorf("%s = %s, want %s", path, got, want)
+		}
+	}
+}
+
+func TestShortIDSameID(t *testing.T) {
+	r := newBuiltinRig(t, "ABC")
+	made := r.do("", "epic.create", `{"project":"ABC","title":"Big work"}`)
+	id, short := made["id"].(string), made["shortId"].(string)
+	r.do("", "epic.update", `{"epic":"`+short+`","title":"Small work"}`)
+	shown := r.do("", "epic.show", `{"epic":"`+short+`"}`)
+	raw, _ := json.Marshal(shown)
+	if !strings.HasSuffix(id, short) || !strings.Contains(string(raw), `"id":"`+id+`"`) || !strings.Contains(string(raw), "Small work") {
+		t.Errorf("id %s, short %s, shown %s", id, short, raw)
+	}
+}
+
+func TestRelateLinkedFromBothSides(t *testing.T) {
+	r := newBuiltinRig(t, "ABC")
+	r.load(time.Now())
+	r.do("", "item.create", `{"project":"ABC","title":"One"}`)
+	r.do("", "item.create", `{"project":"ABC","title":"Two"}`)
+	r.do("", "item.relate", `{"key":"FAKE-2","kind":"blocks","other":"ABC-1"}`)
+	r.do("", "item.relate", `{"key":"ABC-2","kind":"blockedBy","other":"FAKE-2"}`)
+	for key, want := range map[string]string{
+		"ABC-1": "blockedBy FAKE-2 false", "ABC-2": "blockedBy FAKE-2 false",
+		"FAKE-2": "blocks ABC-1 false, blocks ABC-2 false",
+	} {
+		if got := r.relations(key); got != want {
+			t.Errorf("%s: %q, want %q", key, got, want)
+		}
+	}
+	// The linked tracker gets no write.
+	item, err := r.board.Item("FAKE-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list, err := r.f.Relations(t.Context(), item.Ref()); err != nil || len(list) != 0 {
+		t.Errorf("the linked tracker has %v, %v", list, err)
+	}
+	r.do("", "item.relate", `{"key":"FAKE-2","kind":"blocks","other":"ABC-1","remove":true}`)
+	if a, b := r.relations("ABC-1"), r.relations("FAKE-2"); a != "" || b != "blocks ABC-2 false" {
+		t.Errorf("after the remove: %q and %q", a, b)
+	}
+}
+
+// An open linked blocker holds, a done one frees, and one that no loaded project has holds.
+func TestLinkedBlockerStates(t *testing.T) {
+	r := newBuiltinRig(t, "ABC")
+	r.load(time.Now())
+	r.do("", "item.create", `{"project":"ABC","title":"One"}`)
+	r.do("", "item.relate", `{"key":"ABC-1","kind":"blockedBy","other":"FAKE-2"}`)
+	blockers := func() string {
+		t.Helper()
+		if err := r.rel.Load(t.Context(), []string{"ABC-1"}); err != nil {
+			t.Fatal(err)
+		}
+		open, _ := r.board.Blockers(r.rel, "ABC-1")
+		return strings.Join(open, " ")
+	}
+	if got := blockers(); got != "FAKE-2" {
+		t.Errorf("an open blocker: %q", got)
+	}
+	r.do("", "item.setStatus", `{"key":"FAKE-2","status":"done"}`)
+	r.load(time.Now())
+	if got := blockers(); got != "" {
+		t.Errorf("a done blocker: %q", got)
+	}
+	item, err := r.board.Item("ABC-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	away := wire.ItemRef{ID: "gone", Key: "FAKE-99", Project: r.project().Ref}
+	if err := r.tracker.(provider.RelationManager).Relate(t.Context(), item.Ref(),
+		wire.RelationPatch{Add: []wire.ItemRelation{{Kind: wire.RelBlockedBy, Item: away}}}); err != nil {
+		t.Fatal(err)
+	}
+	// The relation came with no write of the board, so a new list of relations reads it.
+	r.rel.Forget("ABC-1")
+	if got := blockers(); got != "FAKE-99" {
+		t.Errorf("a blocker that is not loaded: %q", got)
+	}
+}

@@ -19,8 +19,8 @@ type flight struct {
 	err     error
 }
 
-// Finish runs a write to its end with the context of the daemon, so a caller that leaves does not stop it. That caller
-// gets the error of ctx. once names a write that must not run again on a repeat: a call with the once of a running
+// Finish runs a write to its end: its context has the values of ctx and the end of the daemon, so a caller that leaves
+// does not stop it. That caller gets the error of ctx. once names a write that must not run again on a repeat: a call with the once of a running
 // write waits for it, and the first repeat after a write that no caller saw gets its answer. A failed write keeps
 // nothing.
 func (b *Board) Finish(ctx context.Context, once string, run func(context.Context) (action.Answer, error)) (action.Answer, error) {
@@ -38,7 +38,7 @@ func (b *Board) Finish(ctx context.Context, once string, run func(context.Contex
 		if once != "" {
 			b.flights[once] = f
 		}
-		go b.fly(once, f, run)
+		go b.fly(context.WithoutCancel(ctx), once, f, run)
 	}
 	f.waiting++
 	b.mu.Unlock()
@@ -57,8 +57,11 @@ func (b *Board) Finish(ctx context.Context, once string, run func(context.Contex
 	return f.a, f.err
 }
 
-func (b *Board) fly(once string, f *flight, run func(context.Context) (action.Answer, error)) {
-	a, err := run(b.o.Base)
+func (b *Board) fly(ctx context.Context, once string, f *flight, run func(context.Context) (action.Answer, error)) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(b.o.Base, cancel)()
+	a, err := run(ctx)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	f.a, f.err = a, err

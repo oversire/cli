@@ -168,6 +168,13 @@ func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider
 			}
 			return r.at
 		}})
+	r.actions(dir, clock)
+	return r
+}
+
+// actions makes the action book of the board.
+func (r *rig) actions(dir string, clock func() time.Time) {
+	oplog, set := r.store, r.settings
 	bindings := binding.NewIndex("mbp", nil)
 	oplog.OnApply(func(ops []wire.StoreOp, _ int) { bindings.Apply(ops) })
 	binder := binding.NewBinder(binding.Options{Index: bindings, Settings: set, Now: clock,
@@ -176,7 +183,7 @@ func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider
 			r.board.Wrote(ctx, who, "worktree", &row, wire.VendorRefresh{})
 			return nil
 		}})
-	r.book = action.NewBook(action.Options{Machine: "mbp"})
+	r.book = action.NewBook(action.Options{Machine: "mbp", Human: "fritz@example.com"})
 	r.book.Add(work.NewCreates(r.board, binder).Actions()...)
 	r.book.Add(work.NewReads(r.board, work.NewRelations(r.board, filepath.Join(dir, "read-relations.json"))).Actions()...)
 	r.book.Add(work.NewEpicWrites(r.board).Actions()...)
@@ -185,7 +192,6 @@ func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider
 	r.book.Add(work.NewItemWrites(r.board, work.NewRelations(r.board, filepath.Join(dir, "relations.json"))).Actions()...)
 	machines := func() []wire.GroupMember { return []wire.GroupMember{{Machine: "mbp"}, {Machine: "mba"}} }
 	r.book.Add(work.NewPeople(r.board, repos{providertest.NewFakeCI(), providertest.NewFakeCodeHost()}, machines).Actions()...)
-	return r
 }
 
 // track adds a repo to the tracked repos.

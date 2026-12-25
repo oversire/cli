@@ -150,7 +150,8 @@ type AttachmentRemover interface {
 	RemoveAttachment(ctx context.Context, i wire.ItemRef, id string) error
 }
 
-// FileOpener gives the bytes of a file of an item. The caller closes them.
+// FileOpener gives the bytes of a file of an item. With an item with no id, it gives a file of each item. The caller
+// closes them.
 type FileOpener interface {
 	OpenFile(ctx context.Context, i wire.ItemRef, id string) (io.ReadCloser, Attachment, error)
 }
