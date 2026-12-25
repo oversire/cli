@@ -11,8 +11,7 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/shellcmd"
-	"github.com/oversire/cli/verify"
+	"github.com/oversire/cli/internal/core/shellcmd"
 	"github.com/oversire/cli/wire"
 )
 
@@ -270,14 +269,14 @@ func strongKind(argv []string) (wire.SpanKind, string, bool) {
 			return wire.SpanRemote, "tracker", true
 		}
 	}
-	if verify.IsTestOrBuild(argv) {
+	if shellcmd.IsTestOrBuild(argv) {
 		inner := argv
 		if prog == "oversire" {
 			if i := slices.Index(argv, "--"); i > 0 {
 				inner = argv[i+1:]
 			}
 		}
-		if _, build := verify.Describe(inner); build {
+		if _, build := shellcmd.Describe(inner); build {
 			return wire.SpanMachine, "build", true
 		}
 		return wire.SpanMachine, "test", true

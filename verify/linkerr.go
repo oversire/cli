@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/oversire/cli/internal/core/shellcmd"
 )
 
 var linkErrors = [][]byte{
@@ -38,7 +40,7 @@ func (l *linkWatch) Write(p []byte) (int, error) {
 // cleanBuild removes the SwiftPM build folder of a command in a slot. It tells if a folder was there.
 // Only a swift command has one. A run in the folder of the user never gets here.
 func cleanBuild(argv []string, dir string) bool {
-	if tool, _ := Describe(argv); !strings.HasPrefix(tool, "swift") {
+	if tool, _ := shellcmd.Describe(argv); !strings.HasPrefix(tool, "swift") {
 		return false
 	}
 	build := filepath.Join(dir, ".build")

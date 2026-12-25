@@ -1,19 +1,17 @@
-package verify
+package shellcmd
 
 import (
 	"path"
 	"slices"
 	"strings"
-
-	"github.com/oversire/cli/shellcmd"
 )
 
-// simple gives the words of a simple command after the env prefix, and tells if the Escape prefix was there.
-func simple(c []shellcmd.Word) (args []string, escaped bool) {
-	c = shellcmd.WithoutRedirects(c)
-	prog, escaped := shellcmd.Program(c, Escape)
+// Simple gives the words of a simple command after the env prefix, and tells if the VerifyEscape prefix was there.
+func Simple(c []Word) (args []string, escaped bool) {
+	c = WithoutRedirects(c)
+	prog, escaped := Program(c, VerifyEscape)
 	if escaped {
-		prog, _ = shellcmd.Program(slices.DeleteFunc(slices.Clone(c), func(w shellcmd.Word) bool { return w.Text == Escape }), Escape)
+		prog, _ = Program(slices.DeleteFunc(slices.Clone(c), func(w Word) bool { return w.Text == VerifyEscape }), VerifyEscape)
 	}
 	for _, w := range prog {
 		args = append(args, w.Text)
@@ -22,14 +20,14 @@ func simple(c []shellcmd.Word) (args []string, escaped bool) {
 }
 
 // SkipsHooks tells if a shell line has a git command that skips the git hooks.
-// escaped is true when each such command has the Escape prefix.
+// escaped is true when each such command has the VerifyEscape prefix.
 func SkipsHooks(command string) (skips, escaped bool) {
-	cmds, ok := shellcmd.Split(command)
+	cmds, ok := Split(command)
 	if !ok {
 		return false, false
 	}
 	for _, c := range cmds {
-		args, esc := simple(c)
+		args, esc := Simple(c)
 		if len(args) == 0 || path.Base(args[0]) != "git" || !gitSkipsHooks(args[1:]) {
 			continue
 		}
@@ -41,8 +39,14 @@ func SkipsHooks(command string) (skips, escaped bool) {
 	return skips, escaped
 }
 
-// gitOptValue lists the global git options that take the next word as value.
-var gitOptValue = []string{"-c", "-C", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix", "--config-env"}
+// gitOptValue tells if a global git option takes the next word as value.
+func gitOptValue(a string) bool {
+	switch a {
+	case "-c", "-C", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix", "--config-env":
+		return true
+	}
+	return false
+}
 
 // gitSkipsHooks reads the arguments of a git command (after "git").
 // It finds -c core.hooksPath=..., and --no-verify for commit, push and merge, and -n for commit.
@@ -59,7 +63,7 @@ func gitSkipsHooks(args []string) bool {
 			return true
 		case strings.HasPrefix(a, "--config-env=") && isHooksPath(strings.TrimPrefix(a, "--config-env=")):
 			return true
-		case slices.Contains(gitOptValue, a):
+		case gitOptValue(a):
 			i++
 		case strings.HasPrefix(a, "-"):
 		default:
@@ -74,8 +78,15 @@ func isHooksPath(kv string) bool {
 	return strings.EqualFold(k, "core.hookspath")
 }
 
-// commitOptValue lists the options of commit, push and merge that take the next word as value.
-var commitOptValue = []string{"-m", "-F", "-C", "-c", "-t", "--message", "--file", "--template", "--author", "--date", "--reuse-message", "--reedit-message", "-X", "--strategy-option", "--strategy", "--repo", "--receive-pack", "--exec"}
+// commitOptValue tells if an option of commit, push or merge takes the next word as value.
+func commitOptValue(a string) bool {
+	switch a {
+	case "-m", "-F", "-C", "-c", "-t", "--message", "--file", "--template", "--author", "--date", "--reuse-message",
+		"--reedit-message", "-X", "--strategy-option", "--strategy", "--repo", "--receive-pack", "--exec":
+		return true
+	}
+	return false
+}
 
 func subSkipsHooks(sub string, args []string) bool {
 	switch sub {
@@ -88,7 +99,7 @@ func subSkipsHooks(sub string, args []string) bool {
 		switch {
 		case a == "--":
 			return false
-		case slices.Contains(commitOptValue, a):
+		case commitOptValue(a):
 			i++
 		case a == "--no-verify":
 			return true

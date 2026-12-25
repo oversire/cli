@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/verify"
+	"github.com/oversire/cli/internal/core/shellcmd"
 	"github.com/oversire/cli/wire"
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -55,7 +55,7 @@ func Analyze(command string, env Env) Analysis {
 	}
 	out.TestsOnly = len(out.Commands) > 0
 	for _, c := range out.Commands {
-		if len(c.Argv) > 0 && !verify.IsTestOrBuild(c.Argv) && !slices.Contains(testHelpers, path.Base(c.Argv[0])) {
+		if len(c.Argv) > 0 && !shellcmd.IsTestOrBuild(c.Argv) && !slices.Contains(testHelpers, path.Base(c.Argv[0])) {
 			out.TestsOnly = false
 		}
 	}

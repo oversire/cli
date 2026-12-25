@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/core/shellcmd"
 	"github.com/oversire/cli/spankind"
-	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
 )
 
@@ -455,7 +455,7 @@ func (t *turnTrack) count(p payload, redirect string) {
 	var in map[string]any
 	_ = json.Unmarshal(p.ToolInput, &in)
 	cmd, _ := in["command"].(string)
-	hookBypass := cmd != "" && verify.Classify(cmd) == verify.UseHookBypass
+	hookBypass := cmd != "" && shellcmd.Classify(cmd) == shellcmd.UseHookBypass
 	switch {
 	case redirect == "":
 	case redirect == "verify" && hookBypass:
@@ -486,12 +486,12 @@ func (t *turnTrack) count(p payload, redirect string) {
 		t.hookBypasses++
 	}
 	if cmd != "" && redirect == "" {
-		switch verify.Classify(cmd) {
-		case verify.UseVerify:
+		switch shellcmd.Classify(cmd) {
+		case shellcmd.UseVerify:
 			t.testsVerified++
-		case verify.UseLocal:
+		case shellcmd.UseLocal:
 			t.testsLocal++
-		case verify.UseEscape:
+		case shellcmd.UseEscape:
 			t.testsLocal++
 			t.verifyBypasses++
 		}

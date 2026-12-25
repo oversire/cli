@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/shellcmd"
+	"github.com/oversire/cli/internal/core/shellcmd"
 )
 
 // shellOpts are the shell options that change which failure reaches the exit code.
@@ -54,7 +54,7 @@ func HidesExit(argv []string) (tool string, hidden bool) {
 	for i, a := range argv {
 		words[i] = shellcmd.Word{Text: a}
 	}
-	args, _ := simple(words)
+	args, _ := shellcmd.Simple(words)
 	if len(args) == 0 || !slices.Contains([]string{"sh", "bash", "zsh"}, path.Base(args[0])) {
 		return "", false
 	}
@@ -69,7 +69,7 @@ func HidesExit(argv []string) (tool string, hidden bool) {
 	}
 	cmds := make([][]string, len(list))
 	for i, c := range list {
-		cmds[i], _ = simple(c.Words)
+		cmds[i], _ = shellcmd.Simple(c.Words)
 	}
 	for i, c := range cmds {
 		if len(c) == 0 {
@@ -79,8 +79,8 @@ func HidesExit(argv []string) (tool string, hidden bool) {
 			opts.read(c[1:])
 			continue
 		}
-		if heavy(path.Base(c[0]), c[1:]) && !slices.ContainsFunc(cmds[i+1:], setsExit) && losesFailure(list, i, opts) {
-			tool, _ = Describe(append([]string{path.Base(c[0])}, c[1:]...))
+		if shellcmd.Heavy(path.Base(c[0]), c[1:]) && !slices.ContainsFunc(cmds[i+1:], setsExit) && losesFailure(list, i, opts) {
+			tool, _ = shellcmd.Describe(append([]string{path.Base(c[0])}, c[1:]...))
 			return tool, true
 		}
 	}

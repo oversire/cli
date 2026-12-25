@@ -1,10 +1,13 @@
-// Package shellcmd reads shell command lines for the PreToolUse Gates.
+// Package shellcmd reads shell command lines for the PreToolUse Gates and tells what kind of command they run.
 package shellcmd
 
 import (
 	"regexp"
 	"strings"
 )
+
+// VerifyEscape is the env prefix that lets a test or build command run with no Verify.
+const VerifyEscape = "OVERSIRE_VERIFY=off"
 
 // Word is one shell word with its quotes removed.
 type Word struct {
