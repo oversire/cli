@@ -13,7 +13,7 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-const backupUsage = `  oversire backup now|ls [--json]                       copy the tickets to the backup folder of the home, or list the copies
+const backupUsage = `  oversire backup now|ls|status [--json]                copy the tickets to the home's backup folder, list or show the state
   oversire backup check [NAME] [--json]
   oversire backup folder [PATH] [--json]                show or set the backup folder of the home
   oversire backup restore NAME [--json]                 put a copy back; the daemon of this machine must be off
@@ -31,7 +31,7 @@ func init() {
 	addFamily(family{name: "backup", order: 389, usage: backupUsage, run: (*cli).backup})
 }
 
-// backup runs `oversire backup now|ls|check|folder|restore`.
+// backup runs `oversire backup now|ls|status|check|folder|restore`.
 func (c *cli) backup(ctx context.Context, args []string) error {
 	usage := backupUsage + "\n" + backupHelp
 	sub := ""
@@ -48,6 +48,8 @@ func (c *cli) backup(ctx context.Context, args []string) error {
 		return c.runAction(ctx, f, "backup.now", map[string]any{}, nil)
 	case sub == "ls" && len(pos) == 0:
 		return c.runAction(ctx, f, "backup.ls", map[string]any{}, c.printBackups)
+	case sub == "status" && len(pos) == 0:
+		return c.runAction(ctx, f, "backup.status", map[string]any{}, nil)
 	case sub == "check" && len(pos) <= 1:
 		call := map[string]any{}
 		if len(pos) == 1 {

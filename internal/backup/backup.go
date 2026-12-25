@@ -118,16 +118,22 @@ type state struct {
 	Fault    string    `json:"fault,omitempty"`
 	SameDisk bool      `json:"sameDisk,omitempty"`
 	Lost     int       `json:"lost,omitempty"` // of the last good copy
+	Items    int       `json:"items,omitempty"`
+	Files    int       `json:"files,omitempty"`
+	FaultAt  time.Time `json:"faultAt,omitzero"`
 }
 
 // Status is the state of the backup of the present folder.
 type Status struct {
-	Folder   string
-	LastName string
-	LastGood time.Time
-	Fault    string
-	SameDisk bool // the folder is on the disk of the data
-	Lost     int  // files of the last good copy with no bytes
+	Folder   string    `json:"folder"`
+	LastName string    `json:"lastName,omitempty"`
+	LastGood time.Time `json:"lastGood,omitzero"`
+	Items    int       `json:"items"` // of the last good copy
+	Files    int       `json:"files"` // of the last good copy
+	Fault    string    `json:"fault,omitempty"`
+	FaultAt  time.Time `json:"faultAt,omitzero"` // the last run that failed
+	SameDisk bool      `json:"sameDisk,omitempty"` // the folder is on the disk of the data
+	Lost     int       `json:"lost,omitempty"`     // files of the last good copy with no bytes
 }
 
 // Problem gives what a person must do, or "". items tells if the tickets have an item.
@@ -151,7 +157,8 @@ func (s Status) Problem(now time.Time, items bool) string {
 // Status reads the result of the last run. It does not touch the folder.
 func (b *Backup) Status() Status {
 	s := b.load(b.o.Folder())
-	return Status{Folder: s.Folder, LastName: s.Name, LastGood: s.Good, Fault: s.Fault, SameDisk: s.SameDisk, Lost: s.Lost}
+	return Status{Folder: s.Folder, LastName: s.Name, LastGood: s.Good, Items: s.Items, Files: s.Files, Fault: s.Fault,
+		FaultAt: s.FaultAt, SameDisk: s.SameDisk, Lost: s.Lost}
 }
 
 // Daily makes a copy when the last good copy is older than a day, or when the last run failed. Without a folder it
@@ -194,7 +201,8 @@ func (b *Backup) Run(ctx context.Context) (Report, error) {
 	if err != nil {
 		return r, b.failed(ctx, s, r.Name, err)
 	}
-	s.Name, s.Good, s.Fault, s.Lost = r.Name, r.At, "", r.Lost
+	s.Name, s.Good, s.Fault, s.FaultAt, s.Lost = r.Name, r.At, "", time.Time{}, r.Lost
+	s.Items, s.Files = r.Counts["items"], r.Files
 	if err := b.save(s); err != nil {
 		return r, err
 	}
@@ -215,7 +223,7 @@ func (b *Backup) failed(ctx context.Context, s state, name string, err error) er
 	}
 	fault := err.Error()
 	before := s.Fault
-	s.Fault = fault
+	s.Fault, s.FaultAt = fault, b.o.Now().UTC()
 	errs := []error{err, b.save(s)}
 	if fault != before {
 		id := "oversire:backup-failed:" + strconv.FormatInt(b.o.Now().UnixMilli(), 10)

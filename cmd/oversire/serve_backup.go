@@ -81,6 +81,12 @@ func backupActions(b *backup.Backup) []action.Spec {
 				}
 				return action.Answer{Summary: fmt.Sprintf("%d backups in %s.", len(list), b.Status().Folder), Data: list}, nil
 			}},
+		{ID: "backup.status", Title: "Read the state of the backup", Kind: action.Read, Command: "backup status",
+			Help: "Gives the backup folder of the home, the last good copy and the last fault.",
+			Run: func(context.Context, action.Call) (action.Answer, error) {
+				s := b.Status()
+				return action.Answer{Summary: statusText(s), Data: s}, nil
+			}},
 		{ID: "backup.check", Title: "Check a backup", Kind: action.Change, Command: "backup check",
 			Help: "Checks one copy: the database, the counts and the files. Once a week it reads each file again.",
 			Args: []action.Arg{{Name: "name", Type: action.String, Help: "The name of the copy. Without it, the newest one."}},
@@ -104,6 +110,21 @@ func backupText(r backup.Report) string {
 	text := fmt.Sprintf("%s, %d items, %d files, %d MB.", r.Name, r.Counts["items"], r.Files, (r.Bytes+1<<20-1)>>20)
 	if r.Lost > 0 {
 		text += fmt.Sprintf(" Files with no bytes: %d.", r.Lost)
+	}
+	return text
+}
+
+func statusText(s backup.Status) string {
+	if s.Folder == "" {
+		return "No backup folder is set."
+	}
+	text := "Folder: " + s.Folder + ". No good copy yet."
+	if !s.LastGood.IsZero() {
+		text = fmt.Sprintf("Folder: %s. Last good copy: %s, %d items, %d files.", s.Folder,
+			s.LastGood.Local().Format(time.DateTime), s.Items, s.Files)
+	}
+	if s.Fault != "" {
+		text += " The last backup failed: " + s.Fault
 	}
 	return text
 }
