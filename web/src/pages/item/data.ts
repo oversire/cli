@@ -1,11 +1,13 @@
 // The reads and the writes of the item page.
 import { ApiError, errorText, get, type Query, send } from '../../api/client'
 import { useResource } from '../../api/resource'
+import { canWrite } from '../../api/session'
 import type { AgentTimePage } from '../../api/wire/agent-span'
 import type { DaemonSessionsPage } from '../../api/wire/daemon'
 import type { Event, EventPage } from '../../api/wire/event'
 import type { ReviewDetail } from '../../api/wire/review'
 import type { RunbookRun } from '../../api/wire/runbook'
+import type { ItemView } from '../../api/wire/work'
 import { toast } from '../../ui/toast'
 import { io } from '../work-kit/ItemMenu'
 import { catchUp, itemView, needs, projectList, read } from '../work-kit/reads'
@@ -13,6 +15,13 @@ import { write } from '../work-kit/state'
 
 export const itemPath = (key: string, tail = ''): `/v1/${string}` =>
   `/v1/items/${encodeURIComponent(key)}${tail}`
+
+// A deleted ticket takes no write. It can only come back.
+export const writable = (item: ItemView): boolean => canWrite.value && !item.deleted
+
+// A tracker that lacks a change does not show its control.
+export const canChange = (item: ItemView, change: string): boolean =>
+  writable(item) && !!item.can?.includes(change)
 
 // When each item was read: a link of an attachment is signed and gets old.
 export const readAt = new Map<string, number>()

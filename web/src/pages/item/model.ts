@@ -5,7 +5,7 @@ import type { Event } from '../../api/wire/event'
 import type { ReviewSummary } from '../../api/wire/review'
 import type { RunbookRun, RunState, StepRun, StepState } from '../../api/wire/runbook'
 import type { TokenCounts } from '../../api/wire/token-usage'
-import type { ItemView, NeedsRow, SubItemRow } from '../../api/wire/work'
+import type { ItemDeleted, ItemView, NeedsRow, SubItemRow } from '../../api/wire/work'
 import type { StatusKind } from '../../ui/StatusGlyph'
 
 export type MainButton = { label: string } & ({ to: string } | { action: string; args: object })
@@ -301,3 +301,27 @@ export function runActs(state: RunState): ('approve' | 'pause' | 'resume' | 'sto
   if (state === 'paused') return ['resume', 'stop']
   return state === 'failed' ? ['stop'] : []
 }
+
+// "claude b3641c90" is the harness and the session of the agent that wrote for a person.
+export function agentName(agent: string): string {
+  const harness = agent.split(' ')[0] ?? ''
+  if (harness === 'agent' || harness === 'mcp') return 'an agent'
+  return harness.charAt(0).toUpperCase() + harness.slice(1)
+}
+
+export function deletedText({ at, by, agent, until }: ItemDeleted, now: Date): string {
+  const day = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  const when = new Date(at).toDateString() === now.toDateString() ? 'today' : `on ${day(at)}`
+  const who = by ? ` by ${by}${agent ? ` with ${agentName(agent)}` : ''}` : ''
+  return `Deleted ${when}${who}. You can restore it until ${day(until)}, with its comments, files and relations.`
+}
+
+// The words of a ticket that an editor started from. A ticket with no revision has no guard.
+export type Base = { revision?: number | undefined; title: string; body?: string | undefined }
+
+export const baseOf = ({ revision, title, body }: ItemView): Base => ({ revision, title, body })
+
+export const newerText = (base: Base, now: Base): boolean =>
+  !!base.revision &&
+  now.revision !== base.revision &&
+  (now.title !== base.title || (now.body ?? '') !== (base.body ?? ''))

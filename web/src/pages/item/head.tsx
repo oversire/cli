@@ -17,11 +17,12 @@ import { Status } from '../../ui/Status'
 import { Tag } from '../../ui/Tag'
 import { TextInput } from '../../ui/TextInput'
 import { toast } from '../../ui/toast'
-import { copy, itemMenu } from '../work-kit/ItemMenu'
+import { copy, io, itemMenu } from '../work-kit/ItemMenu'
 import { read } from '../work-kit/reads'
 import { StateMenu } from '../work-kit/StateMenu'
-import { run, useNeeds, useReview, useRuns, useSessions } from './data'
-import { type MainButton, mainButton, openSubs, parentRule, planWaits, stepper } from './model'
+import { write } from '../work-kit/state'
+import { canChange, run, useNeeds, useReview, useRuns, useSessions, writable } from './data'
+import { deletedText, type MainButton, mainButton, openSubs, parentRule, planWaits, stepper } from './model'
 
 type Props = { item: ItemView; changed(): void }
 
@@ -54,6 +55,22 @@ function Main({ item, changed }: Props) {
   )
 }
 
+async function archive(key: string, changed: () => void): Promise<void> {
+  if (!(await write(io, 'item.archive', { key }))) return
+  const undo = () => void run('item.archive', { key, on: false }, changed)
+  toast({ title: `${key} is archived`, actions: [{ label: 'Undo', run: undo }] })
+  changed()
+}
+
+async function remove(key: string, changed: () => void): Promise<void> {
+  const body = 'The ticket goes out of all lists. You can restore it for 30 days.'
+  if (!(await ask({ title: `Delete ${key}?`, body, yes: 'Delete', risk: true }))) return
+  if (!(await write(io, 'item.delete', { key }))) return
+  const undo = () => void run('item.restore', { key }, changed)
+  toast({ title: `${key} is deleted`, actions: [{ label: 'Undo', run: undo }] })
+  changed()
+}
+
 function moreItems(item: ItemView, changed: () => void, hasRun: boolean, rename: () => void): MenuItem[] {
   const { key } = item
   const base = itemMenu(item, changed).filter(
@@ -75,7 +92,19 @@ function moreItems(item: ItemView, changed: () => void, hasRun: boolean, rename:
     )
   }
   const markdown = `[${key} ${item.title}](${location.origin + href(`item/${key}`)})`
-  return [...own, ...base, { label: 'Copy Markdown link', icon: 'copy', run: () => void copy(markdown) }]
+  const hide: MenuItem[] = canChange(item, 'itemRemove')
+    ? [
+        'separator',
+        { label: 'Archive', run: () => void archive(key, changed) },
+        { label: 'Delete', risk: true, run: () => void remove(key, changed) },
+      ]
+    : []
+  return [
+    ...own,
+    ...base,
+    { label: 'Copy Markdown link', icon: 'copy', run: () => void copy(markdown) },
+    ...hide,
+  ]
 }
 
 function Rename({ item, changed, onClose }: Props & { onClose(): void }) {
@@ -134,7 +163,7 @@ function Place({ item, changed }: Props) {
   const open = openSubs(item.subItems)
   return (
     <span class="it-place">
-      <StateMenu item={item} changed={changed} />
+      {writable(item) ? <StateMenu item={item} changed={changed} /> : <Tag>{item.status ?? 'No state'}</Tag>}
       {open > 0 && <span class="s">{open} sub-items open</span>}
       {item.priority && item.priority.toLowerCase() !== 'none' && <Tag>{item.priority}</Tag>}
       {epic && (
@@ -142,7 +171,7 @@ function Place({ item, changed }: Props) {
           {epic.title}
         </Link>
       )}
-      {canWrite.value && (
+      {writable(item) && (
         <Button
           small
           kind="ghost"
@@ -216,6 +245,23 @@ function ParentRules({ item, changed }: Props) {
   return null
 }
 
+function Deleted({ item, changed }: Props) {
+  if (!item.deleted) return null
+  return (
+    <div class="note">
+      <div class="grow">
+        <b>This ticket is deleted</b>
+        <div class="s m">{deletedText(item.deleted, new Date())}</div>
+      </div>
+      {canWrite.value && (
+        <Button small kind="main" onClick={() => void run('item.restore', { key: item.key }, changed)}>
+          Restore
+        </Button>
+      )}
+    </div>
+  )
+}
+
 const crumbOf = (key: string, project: string) => [
   { to: 'work', label: 'Work' },
   { to: `project/${project}`, label: project },
@@ -234,7 +280,8 @@ export function Head({ itemKey, item, changed }: { itemKey: string; item?: ItemV
         crumb={crumbOf(itemKey, item?.project ?? itemKey.replace(/-\d+$/, ''))}
         answer={item && <Place item={item} changed={changed} />}
         actions={
-          item && (
+          item &&
+          !item.deleted && (
             <>
               <Main item={item} changed={changed} />
               <IconButton icon="link" label="Copy the link" onClick={() => void copy(link)} />
@@ -246,7 +293,8 @@ export function Head({ itemKey, item, changed }: { itemKey: string; item?: ItemV
           )
         }
       />
-      {item && <ParentRules item={item} changed={changed} />}
+      {item && <Deleted item={item} changed={changed} />}
+      {item && !item.deleted && <ParentRules item={item} changed={changed} />}
       {item?.notes?.map((n) => (
         <div key={n} class="note">
           <Status state="warn">{n}</Status>

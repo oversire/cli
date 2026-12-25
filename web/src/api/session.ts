@@ -19,6 +19,9 @@ export async function loadSession(): Promise<WebSession> {
   }
 }
 
+// The page of a ticket, a project or an intake item of the built-in store. It has no tracker to open.
+export const inOversire = (url: string): boolean => /\/ui\/(item|project|intake)\/[^/]+$/.test(url)
+
 export type Home = { name: string; url?: string }
 
 // The home of a 409 answer of a machine that is not the home. Only a web address makes a link.

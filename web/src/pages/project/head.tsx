@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks'
 import { useResource } from '../../api/resource'
-import { canWrite } from '../../api/session'
+import { canWrite, inOversire } from '../../api/session'
 import type { ProjectRow } from '../../api/wire/work'
 import { navigate } from '../../shell/router'
 import { Button, buttonClass } from '../../ui/Button'
@@ -28,9 +28,11 @@ function Actions({ project }: { project: ProjectRow }) {
           <Button onClick={() => setMaking('epic')}>New epic</Button>
         </>
       )}
-      <a class={buttonClass('ghost')} href={project.url} target="_blank" rel="noopener noreferrer">
-        Open in the tracker
-      </a>
+      {!inOversire(project.url) && (
+        <a class={buttonClass('ghost')} href={project.url} target="_blank" rel="noopener noreferrer">
+          Open in the tracker
+        </a>
+      )}
       {making === 'item' && (
         <NewItem
           initial={{ project: key }}

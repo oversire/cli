@@ -1,4 +1,4 @@
-import { canWrite } from '../../api/session'
+import { canWrite, inOversire } from '../../api/session'
 import type { ItemRow } from '../../api/wire/work'
 import { href, navigate } from '../../shell/router'
 import { ask } from '../../ui/ask'
@@ -83,7 +83,9 @@ export function itemMenu(item: ItemFacts, changed: () => void): MenuItem[] {
     ...(canWrite.value ? writes(item, changed) : []),
     { label: 'Copy link', icon: 'link', run: () => void copyLink(path) },
     { label: 'Copy key', icon: 'copy', run: () => void copy(item.key) },
-    { label: 'Open in the tracker', run: () => void window.open(item.url, '_blank', 'noopener') },
+    ...(inOversire(item.url)
+      ? []
+      : [{ label: 'Open in the tracker', run: () => void window.open(item.url, '_blank', 'noopener') }]),
   ]
 }
 

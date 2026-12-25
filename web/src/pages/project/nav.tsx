@@ -3,7 +3,7 @@ import { computed, effect } from '@preact/signals'
 import { get } from '../../api/client'
 import { useLooks } from '../../api/looks'
 import { resource } from '../../api/resource'
-import { canWrite, session } from '../../api/session'
+import { canWrite, inOversire, session } from '../../api/session'
 import type { ProjectLooks } from '../../api/wire/project-look'
 import type { ProjectRow } from '../../api/wire/work'
 import type { NavEntry } from '../../shell/registry'
@@ -85,7 +85,9 @@ function entry(project: ProjectRow, order: number): NavEntry {
     menu: [
       { label: 'Only this project', run: () => navigate(onlyProject(current.peek().path, key)) },
       { label: 'Settings', icon: 'gear', run: () => navigate(`${to}/settings`) },
-      { label: 'Open in the tracker', run: () => void window.open(project.url, '_blank', 'noopener') },
+      ...(inOversire(project.url)
+        ? []
+        : [{ label: 'Open in the tracker', run: () => void window.open(project.url, '_blank', 'noopener') }]),
       { label: 'Copy link', icon: 'link', run: () => void copyLink(to) },
       ...(canWrite.value
         ? [
