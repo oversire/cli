@@ -154,7 +154,7 @@ function Suite({ suite, view }: { suite: TestMapSuite; view: TestMapView }) {
   return (
     <>
       <h4>
-        {suiteTitle(suite, view)} <span class="s m">in {suite.root}</span>
+        {suiteTitle(suite, view)} {suite.root !== '.' && <span class="s m">in {suite.root}</span>}
       </h4>
       {units.length > 0 && (
         <ul class="pset-units" aria-label={`Units of ${suite.id}`}>
@@ -600,18 +600,20 @@ function VerifyCard({ project, repos }: { project: string; repos: string[] }) {
                   Before push
                   <p class="s m">What happens when a push has no local pass.</p>
                 </div>
-                <Segmented
-                  label="Before push"
-                  value={first?.pushCheck ?? 'warn'}
-                  options={[
-                    { value: 'warn', label: 'Warn' },
-                    { value: 'block', label: 'Block' },
-                    { value: 'off', label: 'Off' },
-                  ]}
-                  onChange={(v) =>
-                    void change(repos, (s) => ({ ...s, pushCheck: v as VerifyRepoSettings['pushCheck'] }))
-                  }
-                />
+                <fieldset class="pset-plain" disabled={!canWrite.value}>
+                  <Segmented
+                    label="Before push"
+                    value={first?.pushCheck ?? 'warn'}
+                    options={[
+                      { value: 'warn', label: 'Warn' },
+                      { value: 'block', label: 'Block' },
+                      { value: 'off', label: 'Off' },
+                    ]}
+                    onChange={(v) =>
+                      void change(repos, (s) => ({ ...s, pushCheck: v as VerifyRepoSettings['pushCheck'] }))
+                    }
+                  />
+                </fieldset>
               </div>
               <Jobs verify={v} change={change} />
             </div>
@@ -698,7 +700,7 @@ function Maps({
                 project={project}
                 repo={repo}
                 view={page.maps.find((m) => m.repo === repo)}
-                reload={maps.reload}
+                reload={() => maps.reload()}
               />
             ))}
             <VerifyCard project={project} repos={repos} />

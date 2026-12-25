@@ -100,19 +100,28 @@ export function Memory({ project, row }: SectionProps) {
   )
   const facts = useProjectRead<ProjectMemory>('project.memory', project)
   const [editing, setEditing] = useState<string>() // a fact id, or "" for a new fact
-  const write = async (id: string, args: object, reload: () => Promise<void>) => {
+  // The focus goes back to the button that opened an editor.
+  const opener = useRef<string | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (editing !== undefined) opener.current = editing
+    else if (opener.current !== undefined) {
+      document.querySelector<HTMLElement>(`[data-fid="fact:${opener.current}"]`)?.focus()
+      opener.current = undefined
+    }
+  }, [editing])
+  const write = async (id: string, args: object, of: { reload(): Promise<void> }) => {
     const done = await run(id, { project, ...args })
-    if (done) await reload()
+    if (done) await of.reload()
     return done
   }
   const saveFact = async (text: string, id?: string) => {
-    const done = await write('project.setMemory', id ? { id, text } : { text }, facts.reload)
+    const done = await write('project.setMemory', id ? { id, text } : { text }, facts)
     if (done) setEditing(undefined)
     return done
   }
   const remove = async (f: MemoryEntry) => {
     if (!(await ask({ title: 'Delete the entry', body: f.text, yes: 'Delete', risk: true }))) return
-    await write('project.removeMemory', { id: f.id }, facts.reload)
+    await write('project.removeMemory', { id: f.id }, facts)
   }
   return (
     <>
@@ -127,7 +136,7 @@ export function Memory({ project, row }: SectionProps) {
               saved={text}
               lines={5}
               placeholder="What this project is for, and what is out of scope."
-              save={(t) => write('project.setNorthStar', { text: t }, star.reload)}
+              save={(t) => write('project.setNorthStar', { text: t }, star)}
             />
           )}
         </Loaded>
@@ -136,7 +145,7 @@ export function Memory({ project, row }: SectionProps) {
         title="Project memory"
         end={
           <CanWrite>
-            <Button small icon="plus" onClick={() => setEditing('')}>
+            <Button small icon="plus" data-fid="fact:" onClick={() => setEditing('')}>
               Add entry
             </Button>
           </CanWrite>
@@ -163,7 +172,12 @@ export function Memory({ project, row }: SectionProps) {
                     <span class="grow">{f.text}</span>
                     <span class="s m">{who(f)}</span>
                     <CanWrite>
-                      <Button small aria-label={`Edit entry: ${f.text}`} onClick={() => setEditing(f.id)}>
+                      <Button
+                        small
+                        data-fid={`fact:${f.id}`}
+                        aria-label={`Edit entry: ${f.text}`}
+                        onClick={() => setEditing(f.id)}
+                      >
                         Edit
                       </Button>
                       <Button

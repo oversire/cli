@@ -27,6 +27,24 @@
 .pset-wrap {
   flex-wrap: wrap;
 }
+/* On a narrow page, a control goes below its text and does not make the text thin. */
+.pset li > .grow,
+.pset .fr > .grow,
+.pset .note > .grow {
+  flex: 1 1 210px;
+}
+.pset .fr > .ta {
+  flex: 1 1 320px;
+}
+.pset .fr .ctl {
+  display: flex;
+}
+.pset-plain {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
 .pset-add {
   margin: 8px 0;
 }
@@ -54,9 +72,6 @@
   height: 9px;
   margin-right: 7px;
   border-radius: 50%;
-}
-.pset-preview {
-  font-size: 28px;
 }
 .pset-colors {
   display: flex;
@@ -142,4 +157,15 @@
 .pset-row > .inp {
   flex: 1 1 140px;
   min-width: 0;
+}
+@media (max-width: 760px) {
+  .pset-group {
+    flex: none;
+    flex-direction: row;
+    align-items: center;
+    margin: 0 10px 0 0;
+  }
+  .pset-label {
+    white-space: nowrap;
+  }
 }
