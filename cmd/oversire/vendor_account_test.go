@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
@@ -274,7 +274,7 @@ func TestVendorAccountDaemonAnswers(t *testing.T) {
 		providertest.Answer{Status: http.StatusUnauthorized})
 	yes := func() bool { return true }
 	accounts, err := vendors.NewAccounts(vendors.Options{
-		Vault: agentsecret.NewKeychain(proc.Local{}, "linux", vendors.Service, t.TempDir(), func(string) (string, error) { return "", exec.ErrNotFound }),
+		Vault: secret.NewKeychain(proc.Local{}, "linux", vendors.Service, t.TempDir(), func(string) (string, error) { return "", exec.ErrNotFound }),
 		Path:  filepath.Join(t.TempDir(), "vendor-accounts.json"), Home: yes, Plan: func() vendors.Plan { return vendors.Plan{} }, Log: c.log})
 	if err != nil {
 		t.Fatal(err)

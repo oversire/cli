@@ -24,10 +24,10 @@ import (
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/core/obs"
+	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/logbook"
 	"github.com/oversire/cli/migrate"
 	"github.com/oversire/cli/proc"
-	"github.com/oversire/cli/secret"
 	"github.com/oversire/cli/service"
 	"github.com/oversire/cli/update"
 )

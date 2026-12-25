@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/agentsecret"
+	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
@@ -163,7 +164,7 @@ func (secretGroup) Self() wire.GroupMember       { return wire.GroupMember{Machi
 func TestDefsRemoveDropsSecrets(t *testing.T) {
 	f := newDefs(t)
 	dir := t.TempDir()
-	vault := agentsecret.NewKeychain(nil, "", agentsecret.Service, filepath.Join(dir, "v"), func(string) (string, error) { return "", exec.ErrNotFound })
+	vault := secret.NewKeychain(nil, "", agentsecret.Service, filepath.Join(dir, "v"), func(string) (string, error) { return "", exec.ErrNotFound })
 	secrets, err := agentsecret.NewStore(vault, filepath.Join(dir, "index.json"), nil)
 	if err != nil {
 		t.Fatal(err)

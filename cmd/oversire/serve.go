@@ -49,6 +49,7 @@ import (
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/internal/core/secret"
 	webstream "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/keepgoing"
 	"github.com/oversire/cli/launch"
@@ -71,7 +72,6 @@ import (
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/runtime/orca"
-	"github.com/oversire/cli/secret"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/settings"
@@ -273,7 +273,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	ciClient := &http.Client{Timeout: 330 * time.Second}
 	ciFwd := ci.NewForward(store, ciClient)
 	// The agent secrets live on home. A daemon that is not home forwards the key routes and resolves through home.
-	secretValues, err := agentsecret.NewStore(agentsecret.NewKeychain(proc.Local{}, goos, agentsecret.Service, filepath.Join(data, "agent-secrets"), exec.LookPath),
+	secretValues, err := agentsecret.NewStore(secret.NewKeychain(proc.Local{}, goos, agentsecret.Service, filepath.Join(data, "agent-secrets"), exec.LookPath),
 		filepath.Join(data, "agent-secrets.json"), time.Now)
 	if err != nil {
 		return nil, err
@@ -541,7 +541,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	registry := providers(dbs.tickets, web.Get)
 	vendorAccounts, err = vendors.NewAccounts(vendors.Options{
 		Builtin: registry.Builtin(),
-		Vault:   agentsecret.NewKeychain(proc.Local{}, goos, vendors.Service, filepath.Join(data, "vendor-secrets"), exec.LookPath),
+		Vault:   secret.NewKeychain(proc.Local{}, goos, vendors.Service, filepath.Join(data, "vendor-secrets"), exec.LookPath),
 		Path:    filepath.Join(data, "vendor-accounts.json"), Log: c.log, Home: isHome,
 		Plan: func() vendors.Plan {
 			lists, _ := feed.Catalog()

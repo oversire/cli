@@ -22,10 +22,10 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
+	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
@@ -161,7 +161,7 @@ func newEnv(t *testing.T, engine map[string]any) *env {
 	maps.Copy(values, engine)
 	e.set(person, values)
 	e.rows = eventstest.Open(t, time.Now)
-	e.o = ai.Options{Path: filepath.Join(dir, "ai.json"), Settings: e.book, Vault: agentsecret.NewKeychain(nil, "", "oversire.ai", filepath.Join(dir, "secrets"), nil),
+	e.o = ai.Options{Path: filepath.Join(dir, "ai.json"), Settings: e.book, Vault: secret.NewKeychain(nil, "", "oversire.ai", filepath.Join(dir, "secrets"), nil),
 		HTTP: hs.Client(), Start: e.cli, Limits: &limits{}, Usage: e.rows, Machine: func() string { return "mbp" },
 		Now:   func() time.Time { return e.clock },
 		Sleep: func(_ context.Context, d time.Duration) error { e.slept = append(e.slept, d); return nil },

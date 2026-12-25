@@ -24,10 +24,10 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
@@ -274,7 +274,7 @@ func testAccount(t *testing.T, hubURL string, client *http.Client) *hub.Account 
 	rows := eventstest.Open(t, time.Now)
 	account, err := hub.NewAccount(hub.AccountOptions{
 		Path:  filepath.Join(dir, "cloud.json"),
-		Vault: agentsecret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(dir, "v"), func(string) (string, error) { return "", exec.ErrNotFound }),
+		Vault: secret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(dir, "v"), func(string) (string, error) { return "", exec.ErrNotFound }),
 		HTTP:  client, Name: "mbp", Human: "me@example.com", Home: func() (bool, string) { return true, "mbp" },
 		Tracks: func() ([]string, []string) { return nil, nil }, Status: func() hub.Live { return hub.Live{State: "live"} },
 		Rows: rows, Now: time.Now, Log: slog.New(slog.DiscardHandler),
@@ -515,7 +515,7 @@ func TestCloudStateSync(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	vault := agentsecret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(data, "cloud-secrets"), func(string) (string, error) { return "", exec.ErrNotFound })
+	vault := secret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(data, "cloud-secrets"), func(string) (string, error) { return "", exec.ErrNotFound })
 	if err := vault.Set(context.Background(), "A", "account-token"); err != nil {
 		t.Fatal(err)
 	}

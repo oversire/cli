@@ -17,10 +17,10 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/store"
@@ -75,7 +75,7 @@ func newJobsHome(t *testing.T, at time.Time, used int) *jobsHome {
 		}
 	}
 	client := ai.New(ai.Options{Path: state, Settings: book,
-		Vault: agentsecret.NewKeychain(nil, "", "oversire.ai", filepath.Join(dir, "secrets"), nil), HTTP: &http.Client{Transport: service(h.serve)},
+		Vault: secret.NewKeychain(nil, "", "oversire.ai", filepath.Join(dir, "secrets"), nil), HTTP: &http.Client{Transport: service(h.serve)},
 		Usage: noUsage{}, Machine: func() string { return "mbp" }, Now: now, Log: slog.New(slog.DiscardHandler)})
 	if err := client.SetKey(context.Background(), wire.AIKeySet{Key: "test-key-0001"}); err != nil {
 		t.Fatal(err)

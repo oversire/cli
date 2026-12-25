@@ -18,8 +18,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -50,7 +50,7 @@ var ErrNoToken = errors.New("The account has no token.")
 
 // Options are the parts that Accounts uses. All but Builtin and OnChange are necessary.
 type Options struct {
-	Vault agentsecret.Vault
+	Vault secret.Vault
 	Path  string      // the index file
 	Home  func() bool // this machine is home
 	Plan  func() Plan

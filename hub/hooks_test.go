@@ -21,8 +21,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
@@ -185,7 +185,7 @@ func newHooksRig(t *testing.T, file string) *hooksRig {
 		plane: &planeHooks{FakeTracker: providertest.NewFakeTracker()},
 	}
 	dir := t.TempDir()
-	vault := agentsecret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(dir, "v"), func(string) (string, error) { return "", exec.ErrNotFound })
+	vault := secret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(dir, "v"), func(string) (string, error) { return "", exec.ErrNotFound })
 	path := filepath.Join(dir, "cloud.json")
 	if file != "" {
 		if err := os.WriteFile(path, []byte(file), 0o600); err != nil {

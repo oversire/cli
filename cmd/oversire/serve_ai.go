@@ -18,13 +18,13 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/agentaccount"
-	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/lease"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
@@ -71,7 +71,7 @@ type aiServe struct {
 func (c *cli) serveAI(d aiServe) (*ai.Client, ci.Causer, aijobs.Options) {
 	client := ai.New(ai.Options{
 		Path: filepath.Join(d.data, "ai.json"), Settings: d.settings,
-		Vault: agentsecret.NewKeychain(proc.Local{}, d.goos, aiService, filepath.Join(d.data, "ai-secrets"), exec.LookPath),
+		Vault: secret.NewKeychain(proc.Local{}, d.goos, aiService, filepath.Join(d.data, "ai-secrets"), exec.LookPath),
 		// A redirect can take the key to another host.
 		HTTP:  &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		Start: d.probe, Limits: d.accounts, Usage: d.rows, Machine: d.machine, Now: time.Now, Log: c.log,

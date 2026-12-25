@@ -19,6 +19,7 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
+	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -81,7 +82,7 @@ func newHome(t *testing.T, g *fakeGroup) *homeFixture {
 	t.Helper()
 	dir := t.TempDir()
 	index := filepath.Join(dir, "index.json")
-	st, err := NewStore(NewKeychain(nil, "", Service, filepath.Join(dir, "v"), noLook), index, nil)
+	st, err := NewStore(secret.NewKeychain(nil, "", Service, filepath.Join(dir, "v"), noLook), index, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

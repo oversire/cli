@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/server"
@@ -56,7 +56,7 @@ func (c *cli) serveCloud(d cloudServe) (*homestore.CloudSync, *hub.Hooks, error)
 	var stateSync *homestore.CloudSync
 	account, err := hub.NewAccount(hub.AccountOptions{
 		Path:  filepath.Join(d.data, "cloud.json"),
-		Vault: agentsecret.NewKeychain(proc.Local{}, d.goos, cloudService, filepath.Join(d.data, "cloud-secrets"), exec.LookPath),
+		Vault: secret.NewKeychain(proc.Local{}, d.goos, cloudService, filepath.Join(d.data, "cloud-secrets"), exec.LookPath),
 		HTTP:  client,
 		Home:  d.home, Name: d.machine, Human: d.human, Rows: d.rows, Now: time.Now, Log: c.log,
 		Tracks: func() (repos, workspaces []string) { return follows(d.plan()) },

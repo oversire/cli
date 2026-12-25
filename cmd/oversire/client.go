@@ -20,8 +20,8 @@ import (
 
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/proc"
-	"github.com/oversire/cli/secret"
 	"github.com/oversire/cli/wire"
 )
 

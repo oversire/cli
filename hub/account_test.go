@@ -18,10 +18,10 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -113,7 +113,7 @@ type rig struct {
 	cloud   *fakeCloud
 	dir     string
 	account *hub.Account
-	vault   *agentsecret.Keychain
+	vault   *secret.Keychain
 	rows    *events.Store
 	acts    *action.Book
 	log     *bytes.Buffer
@@ -125,7 +125,7 @@ type rig struct {
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	r := &rig{t: t, cloud: newFakeCloud(t), dir: t.TempDir(), log: &bytes.Buffer{}, home: "mbp"}
-	r.vault = agentsecret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(r.dir, "cloud-secrets"),
+	r.vault = secret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(r.dir, "cloud-secrets"),
 		func(string) (string, error) { return "", exec.ErrNotFound })
 	var err error
 	r.rows = eventstest.Open(t, time.Now)
