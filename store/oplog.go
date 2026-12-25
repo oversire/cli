@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf16"
@@ -107,7 +108,7 @@ func check(op wire.StoreOp, path string) error {
 	if op.Op == wire.StoreDelete {
 		return fmt.Errorf("%s: a delete has no record", path)
 	}
-	if utf16Len(op.Record) > maxRecordBytes {
+	if utf16Len(rec) > maxRecordBytes {
 		return fmt.Errorf("%s: record too large", path)
 	}
 	if s, ok := recordShapes[op.Collection]; ok {
@@ -124,14 +125,17 @@ func hubWrites(op wire.StoreOp, path string) error {
 	return nil
 }
 
-// utf16Len is the length of the compact JSON in UTF-16 units, like JSON.stringify(record).length.
-func utf16Len(raw json.RawMessage) int {
+// utf16Len is the length of the record in UTF-16 units, like JSON.stringify(record).length. The escapes of the client
+// do not count: Swift writes "\/" for "/".
+func utf16Len(record any) int {
 	var b bytes.Buffer
-	if json.Compact(&b, raw) != nil {
-		return len(raw)
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	if e.Encode(record) != nil {
+		return maxRecordBytes + 1
 	}
 	n := 0
-	for _, r := range b.String() {
+	for _, r := range strings.TrimSuffix(b.String(), "\n") {
 		n += utf16.RuneLen(r)
 	}
 	return n
