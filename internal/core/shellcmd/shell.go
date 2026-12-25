@@ -18,7 +18,6 @@ type Word struct {
 var (
 	redirectOp = regexp.MustCompile(`^[0-9]*(>>?|<|&>>?|>&|<&)`)
 	assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
-	keywords   = map[string]bool{"if": true, "then": true, "else": true, "elif": true, "do": true, "while": true, "until": true, "!": true, "{": true}
 )
 
 // Command is one simple command of a line.
@@ -42,126 +41,177 @@ func Split(s string) (cmds [][]Word, ok bool) {
 
 // List is Split with the operators.
 func List(s string) (cmds []Command, ok bool) {
-	r := []rune(s)
-	var cur []Word
-	var buf strings.Builder
-	var has, quoted, wantDelim, tick bool
-	depth := 0
-	var pending []string
-	flushWord := func() {
-		if !has {
-			return
-		}
-		t := buf.String()
-		switch {
-		case wantDelim:
-			pending, wantDelim = append(pending, t), false
-		case strings.HasPrefix(t, "<<") && !strings.HasPrefix(t, "<<<"):
-			if d := strings.TrimPrefix(strings.TrimPrefix(t, "<<"), "-"); d != "" {
-				pending = append(pending, d)
-			} else {
-				wantDelim = true
-			}
-		}
-		cur = append(cur, Word{t, quoted})
-		buf.Reset()
-		has, quoted = false, false
-	}
-	flushCmd := func(op string) {
-		flushWord()
-		if len(cur) > 0 {
-			cmds = append(cmds, Command{cur, op, depth})
-		} else if n := len(cmds); n > 0 && cmds[n-1].End == ")" && op != "" {
-			cmds[n-1].End = op
-		}
-		cur = nil
-		switch op {
-		case "(":
-			depth++
-		case ")":
-			depth--
+	l := &lexer{r: []rune(s)}
+	for i := 0; i < len(l.r); i++ {
+		if i, ok = l.read(i); !ok {
+			return nil, false
 		}
 	}
-	for i := 0; i < len(r); i++ {
-		c := r[i]
-		switch {
-		case c == '\'':
-			j := i + 1
-			for j < len(r) && r[j] != '\'' {
-				j++
-			}
-			if j == len(r) {
-				return nil, false
-			}
-			buf.WriteString(string(r[i+1 : j]))
-			has, quoted, i = true, true, j
-		case c == '"':
-			j := i + 1
-			for ; j < len(r) && r[j] != '"'; j++ {
-				if r[j] == '\\' && j+1 < len(r) && strings.ContainsRune("$`\"\\", r[j+1]) {
-					j++
-				}
-				buf.WriteRune(r[j])
-			}
-			if j == len(r) {
-				return nil, false
-			}
-			has, quoted, i = true, true, j
-		case c == '\\':
-			if i+1 < len(r) && r[i+1] != '\n' {
-				buf.WriteRune(r[i+1])
-				has = true
-			}
+	l.endCommand("")
+	return l.cmds, true
+}
+
+// lexer holds the state of List.
+type lexer struct {
+	r                            []rune
+	cmds                         []Command
+	cur                          []Word
+	buf                          strings.Builder
+	has, quoted, wantDelim, tick bool
+	depth                        int
+	pending                      []string // the delimiters of the heredocs of this line
+}
+
+// read reads the text at i and gives the index of its last rune. ok is false for an open quote.
+func (l *lexer) read(i int) (end int, ok bool) {
+	switch c := l.r[i]; c {
+	case '\'':
+		return l.single(i)
+	case '"':
+		return l.double(i)
+	case '\\':
+		if i+1 < len(l.r) && l.r[i+1] != '\n' {
+			l.add(l.r[i+1])
+		}
+		i++
+	case ' ', '\t':
+		l.endWord()
+	case '#':
+		if l.has {
+			l.add(c)
+			break
+		}
+		for i+1 < len(l.r) && l.r[i+1] != '\n' {
 			i++
-		case c == ' ' || c == '\t':
-			flushWord()
-		case c == '#' && !has:
-			for i+1 < len(r) && r[i+1] != '\n' {
-				i++
-			}
-		case c == '\n':
-			flushCmd("\n")
-			if len(pending) > 0 {
-				i = skipHeredocs(r, i+1, pending) - 1
-				pending = nil
-			}
-		case c == '|' && i+1 < len(r) && r[i+1] == '|':
-			flushCmd("||")
-			i++
-		case c == '|':
-			flushCmd("|")
-			if i+1 < len(r) && r[i+1] == '&' {
-				i++
-			}
-		case c == ';' || c == '(' || c == ')':
-			flushCmd(string(c))
-		case c == '`':
-			if tick = !tick; tick {
-				flushCmd("(")
-			} else {
-				flushCmd(")")
-			}
-		case c == '$' && i+1 < len(r) && r[i+1] == '(':
-			flushCmd("(")
-			i++
-		case c == '&':
-			prev := buf.String()
-			if has && (strings.HasSuffix(prev, ">") || strings.HasSuffix(prev, "<")) || i+1 < len(r) && r[i+1] == '>' {
-				buf.WriteRune(c)
-				has = true
-			} else if i+1 < len(r) && r[i+1] == '&' {
-				flushCmd("&&")
-				i++
-			} else {
-				flushCmd("&")
-			}
-		default:
-			buf.WriteRune(c)
-			has = true
+		}
+	case '\n':
+		l.endCommand("\n")
+		if len(l.pending) > 0 {
+			i = skipHeredocs(l.r, i+1, l.pending) - 1
+			l.pending = nil
+		}
+	default:
+		return l.operator(i), true
+	}
+	return i, true
+}
+
+func (l *lexer) single(i int) (end int, ok bool) {
+	j := i + 1
+	for j < len(l.r) && l.r[j] != '\'' {
+		j++
+	}
+	if j == len(l.r) {
+		return 0, false
+	}
+	l.buf.WriteString(string(l.r[i+1 : j]))
+	l.has, l.quoted = true, true
+	return j, true
+}
+
+func (l *lexer) double(i int) (end int, ok bool) {
+	j := i + 1
+	for ; j < len(l.r) && l.r[j] != '"'; j++ {
+		if l.r[j] == '\\' && j+1 < len(l.r) && strings.ContainsRune("$`\"\\", l.r[j+1]) {
+			j++
+		}
+		l.buf.WriteRune(l.r[j])
+	}
+	if j == len(l.r) {
+		return 0, false
+	}
+	l.has, l.quoted = true, true
+	return j, true
+}
+
+// operator reads an operator, or else a rune of a word. It gives the index of the last rune.
+func (l *lexer) operator(i int) int {
+	c, next := l.r[i], rune(0)
+	if i+1 < len(l.r) {
+		next = l.r[i+1]
+	}
+	switch {
+	case c == '|' && next == '|':
+		l.endCommand("||")
+		return i + 1
+	case c == '|':
+		l.endCommand("|")
+		if next == '&' {
+			return i + 1
+		}
+	case c == ';' || c == '(' || c == ')':
+		l.endCommand(string(c))
+	case c == '`':
+		if l.tick = !l.tick; l.tick {
+			l.endCommand("(")
+		} else {
+			l.endCommand(")")
+		}
+	case c == '$' && next == '(':
+		l.endCommand("(")
+		return i + 1
+	case c == '&':
+		return l.ampersand(i, next)
+	default:
+		l.add(c)
+	}
+	return i
+}
+
+// ampersand reads "&", "&&" or the "&" of a redirection.
+func (l *lexer) ampersand(i int, next rune) int {
+	prev := l.buf.String()
+	switch {
+	case l.has && (strings.HasSuffix(prev, ">") || strings.HasSuffix(prev, "<")) || next == '>':
+		l.add('&')
+	case next == '&':
+		l.endCommand("&&")
+		return i + 1
+	default:
+		l.endCommand("&")
+	}
+	return i
+}
+
+func (l *lexer) add(c rune) {
+	l.buf.WriteRune(c)
+	l.has = true
+}
+
+func (l *lexer) endWord() {
+	if !l.has {
+		return
+	}
+	t := l.buf.String()
+	switch {
+	case l.wantDelim:
+		l.pending, l.wantDelim = append(l.pending, t), false
+	case strings.HasPrefix(t, "<<") && !strings.HasPrefix(t, "<<<"):
+		if d := strings.TrimPrefix(strings.TrimPrefix(t, "<<"), "-"); d != "" {
+			l.pending = append(l.pending, d)
+		} else {
+			l.wantDelim = true
 		}
 	}
-	flushCmd("")
-	return cmds, true
+	l.cur = append(l.cur, Word{t, l.quoted})
+	l.buf.Reset()
+	l.has, l.quoted = false, false
+}
+
+func (l *lexer) endCommand(op string) {
+	l.endWord()
+	if len(l.cur) > 0 {
+		l.cmds = append(l.cmds, Command{l.cur, op, l.depth})
+	} else if n := len(l.cmds); n > 0 && l.cmds[n-1].End == ")" && op != "" {
+		l.cmds[n-1].End = op
+	}
+	l.cur = nil
+	switch op {
+	case "(":
+		l.depth++
+	case ")":
+		l.depth--
+	}
 }
 
 // skipHeredocs gives the index after the bodies of the heredocs that start at from.
@@ -198,8 +248,6 @@ func WithoutRedirects(w []Word) []Word {
 	return out
 }
 
-var wrappers = map[string]bool{"env": true, "command": true, "exec": true, "time": true, "nohup": true}
-
 // Program skips assignments, keywords and wrappers (with their flags) at the start of a simple command.
 // prog starts at the program word. escaped is true when a word equals escape.
 func Program(w []Word, escape string) (prog []Word, escaped bool) {
@@ -208,9 +256,9 @@ func Program(w []Word, escape string) (prog []Word, escaped bool) {
 		switch {
 		case t == escape:
 			return nil, true
-		case assignment.MatchString(t) || keywords[t]:
+		case assignment.MatchString(t) || keyword(t):
 			w = w[1:]
-		case wrappers[t] && !w[0].Quoted:
+		case wrapper(t) && !w[0].Quoted:
 			w = w[1:]
 			for len(w) > 0 && strings.HasPrefix(w[0].Text, "-") {
 				w = w[1:]
@@ -220,6 +268,23 @@ func Program(w []Word, escape string) (prog []Word, escaped bool) {
 		}
 	}
 	return nil, false
+}
+
+func keyword(t string) bool {
+	switch t {
+	case "if", "then", "else", "elif", "do", "while", "until", "!", "{":
+		return true
+	}
+	return false
+}
+
+// wrapper tells if the program runs the command of its arguments.
+func wrapper(t string) bool {
+	switch t {
+	case "env", "command", "exec", "time", "nohup":
+		return true
+	}
+	return false
 }
 
 var safeWord = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
