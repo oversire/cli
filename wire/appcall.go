@@ -2,19 +2,6 @@ package wire
 
 import "encoding/json"
 
-// AppCall is one action that a CLI command asks the app on this Mac to run (app-call.json).
-// Agent is empty when a human ran the command.
-type AppCall struct {
-	ID     string          `json:"id"`
-	Action string          `json:"action"`
-	Args   json.RawMessage `json:"args"`
-	Agent  string          `json:"agent,omitempty"`
-	// Command is the command words without the args, for example "item create". The app.opened row names it.
-	Command string `json:"command,omitempty"`
-	// Client is the paired CLI on another machine that sent the call. The daemon fills it from the credential.
-	Client *MemberCaller `json:"client,omitempty"`
-}
-
 type AppCallStatus string
 
 const (
@@ -29,14 +16,6 @@ type AppCallResult struct {
 	Status  AppCallStatus   `json:"status"`
 	Summary string          `json:"summary"`
 	Data    json.RawMessage `json:"data,omitempty"`
-}
-
-// FrameAppCall is the type of AppCallFrame on GET /v1/connect.
-const FrameAppCall = "appCall"
-
-type AppCallFrame struct {
-	Type string  `json:"type"`
-	Call AppCall `json:"call"`
 }
 
 // MemberCaller is the app that sent a member call. The daemon fills it from the credential of the request.
@@ -65,12 +44,4 @@ type MemberCall struct {
 // MemberCLI is the oversire command that sent a member call. Agent is empty when a human ran it.
 type MemberCLI struct {
 	Agent string `json:"agent,omitempty"`
-}
-
-// FrameMemberCall is the type of MemberCallFrame on GET /v1/connect.
-const FrameMemberCall = "memberCall"
-
-type MemberCallFrame struct {
-	Type string     `json:"type"`
-	Call MemberCall `json:"call"`
 }

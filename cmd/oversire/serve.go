@@ -436,7 +436,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		d := wire.DaemonInfo{Machine: cfg.Machine(), Version: version, Contract: wire.DaemonContract, Roles: cfg.Roles, Runtimes: reg.IDs(), Harnesses: installer.Status(), OS: goruntime.GOOS}
 		d.Group, d.Home = store.Info()
 		d.Update = updates.Status()
-		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureLaunchTabs, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureAppOpen, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals, wire.FeatureKeepGoing, wire.FeatureUsageLimit, wire.FeatureUsage, wire.FeatureAgentDefs, wire.FeaturePrices, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureCLIClients, wire.FeatureArtifacts, wire.FeatureArbor, wire.FeatureVendorAccounts, wire.FeatureVendorData, wire.FeatureActions}
+		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureLaunchTabs, wire.FeatureAgentSecrets, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureAppOpen, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals, wire.FeatureKeepGoing, wire.FeatureUsageLimit, wire.FeatureUsage, wire.FeatureAgentDefs, wire.FeaturePrices, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureCLIClients, wire.FeatureArtifacts, wire.FeatureArbor, wire.FeatureVendorAccounts, wire.FeatureVendorData, wire.FeatureActions}
 		alertState := alertReporter.Status()
 		d.Alerts = &alertState
 		if arborKeeper != nil {
@@ -490,7 +490,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(onMember(store, asks.Routes(), "GET /v1/questions/{id}/given")...)
 	srv.Handle(onMember(store, kg.Routes(), "POST /v1/questions/{id}/hold", "PUT /v1/sessions/{id}/keep-going")...)
 	srv.Handle(onMember(store, res.Routes(), "POST /v1/sessions/{id}/resume")...)
-	appOpener := appopen.New(appopen.Options{Paths: c.paths, GOOS: goos, Run: proc.Local{}, Rows: capt, Machine: cfg.Machine(), Wait: appopen.Wait, Now: time.Now,
+	appOpener := appopen.New(appopen.Options{GOOS: goos, Run: proc.Local{}, Rows: capt, Machine: cfg.Machine(), Wait: appopen.Wait, Now: time.Now,
 		Connected:     func() bool { return srv.HasClient(true) },
 		WaitConnected: func(ctx context.Context) bool { return srv.WaitClient(ctx, true) }})
 	// The actions of a member go to home. Home must answer "offline" in about 5 s, so the dial is short. The client

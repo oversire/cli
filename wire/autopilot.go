@@ -2,7 +2,7 @@ package wire
 
 import "time"
 
-// AutopilotStatus is the data of the app calls autopilot.get, autopilot.set, autopilot.pause and autopilot.resume
+// AutopilotStatus is the data of the actions autopilot.get, autopilot.set, autopilot.pause and autopilot.resume
 // (app-call.json AutopilotStatus): the Autopilot switch of one project and what runs. Project is the identifier of the project.
 type AutopilotStatus struct {
 	Project        string              `json:"project"`
@@ -98,7 +98,7 @@ type AutopilotNext struct {
 	Run   string `json:"run,omitempty"`
 }
 
-// AutopilotPreview is the data of the app call autopilot.preview (autopilot on --dry-run): the order, the runbooks,
+// AutopilotPreview is the data of the action autopilot.preview (autopilot on --dry-run): the order, the runbooks,
 // the merge rule, the stop rules and the forecast of a project. The call changes nothing.
 type AutopilotPreview struct {
 	Project        string              `json:"project"`
@@ -146,7 +146,7 @@ type AutopilotMerge struct {
 	Base   string `json:"base,omitempty"`
 }
 
-// AutopilotOverview is the data of the app calls autopilot.list, autopilot.pauseAll and autopilot.resumeAll:
+// AutopilotOverview is the data of the actions autopilot.list, autopilot.pauseAll and autopilot.resumeAll:
 // the global pause and one line for each project that has a switch.
 type AutopilotOverview struct {
 	AllPausedUntil *time.Time             `json:"allPausedUntil,omitempty"`

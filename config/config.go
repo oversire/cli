@@ -127,7 +127,6 @@ type Config struct {
 	Review  *ReviewConfig `json:"review,omitempty"`
 	Hooks   *HooksConfig  `json:"hooks,omitempty"`
 	Verify  *VerifyConfig `json:"verify,omitempty"`
-	App     *AppConfig    `json:"app,omitempty"`
 	Arbor   *ArborConfig  `json:"arbor,omitempty"`
 }
 
@@ -154,17 +153,6 @@ func (c Config) ArborHome() string {
 		return ""
 	}
 	return c.Arbor.Home
-}
-
-// AppConfig sets how the daemon treats the OverSire app on this Mac.
-type AppConfig struct {
-	// AutoOpen lets the daemon open the app for an app call when it is closed. nil is on.
-	AutoOpen *bool `json:"autoOpen,omitempty"`
-}
-
-// AppAutoOpen tells if the daemon opens the app for an app call. The default is on.
-func (c Config) AppAutoOpen() bool {
-	return c.App == nil || c.App.AutoOpen == nil || *c.App.AutoOpen
 }
 
 // HooksConfig sets the agent hooks of this machine.

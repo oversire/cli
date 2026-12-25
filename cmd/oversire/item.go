@@ -223,7 +223,7 @@ func day(flagName, v string, allowNone bool) error {
 	return nil
 }
 
-// schedule puts the set date and estimate flags into the args of the app call.
+// schedule puts the set date and estimate flags into the args of the action.
 func (it *itemFlags) schedule(a map[string]any, allowNone bool) error {
 	for _, d := range []struct{ flag, arg, v string }{{"start", "startDate", it.start}, {"due", "dueDate", it.due}} {
 		if d.v == "" {

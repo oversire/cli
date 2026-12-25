@@ -93,9 +93,10 @@ type ActionsPage struct {
 	Actions []ActionInfo `json:"actions"`
 }
 
-// ActionRequest is the body of POST /v1/actions/{id}. Agent and Command are as in AppCall.
+// ActionRequest is the body of POST /v1/actions/{id}. Agent is empty when a human ran the command.
 type ActionRequest struct {
-	Args    json.RawMessage `json:"args"`
-	Agent   string          `json:"agent,omitempty"`
-	Command string          `json:"command,omitempty"`
+	Args  json.RawMessage `json:"args"`
+	Agent string          `json:"agent,omitempty"`
+	// Command is the command words without the args, for example "item create".
+	Command string `json:"command,omitempty"`
 }

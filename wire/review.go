@@ -99,7 +99,7 @@ type PRUpdateResult struct {
 	Kept    string `json:"kept,omitempty"`
 }
 
-// ProjectReview is the data of the app call project.review and the args of project.setReview.
+// ProjectReview is the data of the action project.review and the args of project.setReview.
 type ProjectReview struct {
 	Project    string              `json:"project"`
 	Mode       string              `json:"mode"`      // auto, local or pr
