@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/group"
-	"github.com/oversire/cli/handoff"
 	"github.com/oversire/cli/internal/core/config"
+	webstream "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/notices"
 	"github.com/oversire/cli/openin"
 	"github.com/oversire/cli/popover"
@@ -65,7 +65,7 @@ func TestNoticeCommands(t *testing.T) {
 		Keep: desk.Keep}, now)
 	same := func(h http.HandlerFunc) http.HandlerFunc { return h }
 	mux := http.NewServeMux()
-	for _, routes := range [][]server.Route{desk.Routes(same), light.Routes(same), pop.Routes(same), handoff.New(now).Routes(),
+	for _, routes := range [][]server.Route{desk.Routes(same), light.Routes(same), pop.Routes(same), webstream.NewHandoffs(now).Routes(),
 		openin.Folders{Machine: "mbp", GOOS: "plan9", Logs: t.TempDir()}.Routes()} {
 		for _, r := range routes {
 			mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
