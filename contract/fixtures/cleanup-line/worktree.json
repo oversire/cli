@@ -1,0 +1,10 @@
+{
+  "id": "worktree:/code/fake/.wt/fake-1/cli",
+  "kind": "worktree",
+  "title": "fake-1/cli",
+  "detail": "Merged into main.",
+  "safe": true,
+  "removable": true,
+  "machine": "mbp",
+  "folder": "/code/fake/.wt/fake-1/cli"
+}

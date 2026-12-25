@@ -24,6 +24,9 @@ func roundTrip[T any](t *testing.T, kind string) {
 
 func TestDaemonFixtures(t *testing.T) {
 	roundTrip[DaemonSession](t, "daemon-session")
+	roundTrip[CleanupLine](t, "cleanup-line")
+	roundTrip[NewSession](t, "new-session")
+	roundTrip[SessionOptions](t, "session-options")
 	roundTrip[AppCall](t, "app-call")
 	roundTrip[AppCallResult](t, "app-call-result")
 	roundTrip[AppOpenState](t, "app-open-state")

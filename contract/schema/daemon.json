@@ -864,6 +864,76 @@
       },
       "required": ["account", "reason"],
       "additionalProperties": false
+    },
+    "CleanupLine": {
+      "description": "One thing that a finished item left behind (the actions worktree.lines and worktree.remove). kind is an open set.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "kind": { "enum": ["pane", "session", "card", "worktree", "group", "localBranch", "remoteBranch", "pr"] },
+        "title": { "type": "string" },
+        "detail": { "type": "string" },
+        "safe": { "description": "The removal loses no work.", "type": "boolean" },
+        "removable": { "type": "boolean" },
+        "machine": { "$ref": "#/$defs/MachineName" },
+        "workspace": { "description": "The id for the runtime.", "type": "string" },
+        "folder": { "description": "A branch line: the main checkout.", "type": "string" },
+        "url": { "type": "string" }
+      },
+      "required": ["id", "kind", "title", "detail", "safe", "removable"],
+      "additionalProperties": false
+    },
+    "NewSession": {
+      "description": "A session with no item (the action session.new). An empty machine is the sessions machine, an empty agent the agent of the project. files are paths that POST /v1/files of the daemon gave. intake makes an intake item first.",
+      "type": "object",
+      "properties": {
+        "project": { "type": "string" },
+        "prompt": { "type": "string" },
+        "title": { "type": "string" },
+        "machine": { "type": "string" },
+        "agent": { "type": "string" },
+        "files": { "type": "array", "items": { "type": "string" } },
+        "intake": { "type": "boolean" }
+      },
+      "required": ["project"],
+      "additionalProperties": false
+    },
+    "SessionOptions": {
+      "description": "What a person can choose for a new session (the action session.options). machine is Run sessions on. intake is the default of the intake choice. maxBytes is the limit of the files of a session with no intake item.",
+      "type": "object",
+      "properties": {
+        "projects": { "type": "array", "items": { "$ref": "#/$defs/SessionProject" } },
+        "agents": { "type": "array", "items": { "type": "string" } },
+        "machines": { "type": "array", "items": { "$ref": "#/$defs/SessionMachine" } },
+        "machine": { "$ref": "#/$defs/MachineName" },
+        "intake": { "type": "boolean" },
+        "maxBytes": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["projects", "agents", "machines", "machine", "intake", "maxBytes"],
+      "additionalProperties": false
+    },
+    "SessionProject": {
+      "description": "A tracked project. No folder: the project has none. intake: the tracker takes intake items.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "minLength": 1 },
+        "name": { "type": "string" },
+        "folder": { "type": "string" },
+        "agent": { "type": "string" },
+        "intake": { "type": "boolean" }
+      },
+      "required": ["key", "name", "agent", "intake"],
+      "additionalProperties": false
+    },
+    "SessionMachine": {
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/MachineName" },
+        "name": { "type": "string" },
+        "online": { "type": "boolean" }
+      },
+      "required": ["id", "name", "online"],
+      "additionalProperties": false
     }
   }
 }

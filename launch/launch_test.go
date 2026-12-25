@@ -31,6 +31,7 @@ import (
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/settings"
@@ -134,6 +135,12 @@ func serve(t *testing.T, machine string, caller server.Caller) *daemon {
 		server.WriteJSON(w, http.StatusOK, wire.DaemonRuntimesPage{Runtimes: []wire.DaemonRuntime{
 			{ID: "oversire", Reachable: true, Capabilities: []string{"workspaces", "agentKinds"}}}})
 	})
+	mux.HandleFunc("POST /v1/files", func(w http.ResponseWriter, req *http.Request) {
+		var body wire.WorkspaceFiles
+		json.NewDecoder(req.Body).Decode(&body)
+		d.did("file %s %s", body.Files[0].Name, body.Files[0].Data)
+		server.WriteJSON(w, http.StatusOK, wire.WorkspaceFilesResult{Paths: []string{"/up/" + body.Files[0].Name}})
+	})
 	mux.HandleFunc("GET /v1/sessions", func(w http.ResponseWriter, _ *http.Request) {
 		server.WriteJSON(w, http.StatusOK, wire.DaemonSessionsPage{Sessions: d.live})
 	})
@@ -175,6 +182,14 @@ func (r *rows) Append(_ context.Context, d []wire.EventDraft) ([]wire.Event, err
 	return nil, nil
 }
 
+// vendors gives the fake tracker.
+type vendors struct{ f *providertest.FakeTracker }
+
+func (v vendors) Provider(context.Context, wire.AccountID) (provider.Provider, error) {
+	return v.f, nil
+}
+func (vendors) Name(string) string { return "Fake" }
+
 type rig struct {
 	t                *testing.T
 	self, mini, gone *daemon
@@ -185,6 +200,10 @@ type rig struct {
 	rows             *rows
 	writer           *capture.Writer
 	noPlan           bool
+	tracker          *providertest.FakeTracker
+	docs             *docs.Book
+	read             poll.TrackerRead // the loaded project
+	files            string           // the folder of the uploaded files
 }
 
 var fake = provider.Project{Identifier: "FAKE", Title: "Fake project",
@@ -202,7 +221,8 @@ func newRig(t *testing.T) *rig {
 	}
 	dir := t.TempDir()
 	r := &rig{t: t, rows: &rows{}, self: serve(t, "mbp", server.Caller{Loopback: true}),
-		mini: serve(t, "mini", server.Caller{Kind: string(wire.DeviceDaemon), Machine: "mbp"}), gone: &daemon{}}
+		mini: serve(t, "mini", server.Caller{Kind: string(wire.DeviceDaemon), Machine: "mbp"}), gone: &daemon{},
+		tracker: providertest.NewFakeTracker(), files: filepath.Join(dir, "files")}
 
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), clock)
 	must(err)
@@ -213,8 +233,9 @@ func newRig(t *testing.T) *rig {
 	}
 	read := poll.TrackerRead{Summary: fake, FetchedAt: now, Epics: []provider.Epic{{ID: "e1", Key: "FAKE-E1", Title: "Doors"}},
 		Items: []provider.Item{item("1", "Fix the door", "e1", ""), item("2", "Oil it", "", "i3"), item("3", "The hinge", "", ""),
-			item("4", "Paint it", "e1", "")}}
+			item("4", "Paint it", "e1", "")}, Intake: []provider.IntakeItem{}}
 	must(d.PutProject(t.Context(), read, nil))
+	r.docs, r.read = d, read
 
 	oplog, err := store.Open(filepath.Join(dir, "store.db"), clock)
 	must(err)
@@ -254,18 +275,23 @@ func newRig(t *testing.T) *rig {
 	r.bindings = store.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, device)
 	r.links = store.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device)
 	r.writer = capture.NewWriter(r.rows, nil, nil, "mbp", "fritz", nil)
-	board := work.NewBoard(work.Options{Docs: d, Settings: r.set, Rows: r.writer, Machine: device, Now: clock})
+	board := work.NewBoard(work.Options{Docs: d, Vendors: vendors{r.tracker}, Settings: r.set, Rows: r.writer, Machine: device, Now: clock,
+		Refresh: func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
+			return wire.VendorRefreshAnswer{}, nil
+		}})
 	binder := binding.NewBinder(binding.Options{Index: index, Settings: r.set, Now: clock, Records: r.bindings,
 		Rows: func(context.Context, server.Who, wire.EventDraft) error { return nil }})
+	r.acts = action.NewBook(action.Options{Machine: "mbp"})
 	desk := launch.NewDesk(launch.Options{Board: board, Settings: r.set, Agents: catalog, Binder: binder, Bindings: index, Group: machines, Links: r.links,
-		Now: clock, PlanBook: func(string) (wire.Runbook, error) {
+		Acts: r.acts, Files: r.files, Now: clock, PlanBook: func(string) (wire.Runbook, error) {
 			if r.noPlan {
 				return wire.Runbook{}, errors.New("no book")
 			}
 			return wire.Runbook{ID: "plan", Steps: []wire.RunbookStep{{ID: "plan", Agent: "claude"}}}, nil
 		}})
-	r.acts = action.NewBook(action.Options{Machine: "mbp"})
 	r.acts.Add(desk.Actions()...)
+	r.acts.Add(work.NewIntakeWrites(board, binder).Actions()...)
+	r.acts.Add(work.NewItemWrites(board, work.NewRelations(board, filepath.Join(dir, "relations.json"))).Actions()...)
 	return r
 }
 

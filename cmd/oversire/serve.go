@@ -605,7 +605,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		Busy: func(ctx context.Context, key string) bool { return works.Busy(ctx, key) }}, oplog, device, data)
 	acts.Add(grooms.Actions()...)
 	acts.Add(groomRuns.Actions()...)
-	starts := openStarts(launch.Options{Board: board, Settings: prefs.book, Agents: agentCatalog, Binder: binder, Bindings: bindings, Group: store,
+	starts := openStarts(launch.Options{Board: board, Settings: prefs.book, Agents: agentCatalog, Binder: binder, Bindings: bindings, Acts: acts, Files: filepath.Join(data, "files"), Group: store,
 		PlanBook: func(project string) (wire.Runbook, error) {
 			b, _ := runbookBooks.Plan(project)
 			return b, nil
