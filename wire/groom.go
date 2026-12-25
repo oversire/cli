@@ -65,7 +65,7 @@ type GroomView struct {
 	Projects []GroomProject `json:"projects"`
 	Project  string         `json:"project,omitempty"`
 	Review   *GroomReview   `json:"review,omitempty"`
-	Session  *AskedSession `json:"session,omitempty"`
+	Session  *AskedSession  `json:"session,omitempty"`
 	Scope    *GroomScope    `json:"scope,omitempty"`
 	Labels   []string       `json:"labels"`
 	Last     *GroomLast     `json:"last,omitempty"`

@@ -75,7 +75,7 @@ type EnhanceView struct {
 	Original string          `json:"original"`
 	Changes  []EnhanceChange `json:"changes"`
 	Queue    bool            `json:"queue,omitempty"`
-	Session  *AskedSession  `json:"session,omitempty"`
+	Session  *AskedSession   `json:"session,omitempty"`
 	Error    string          `json:"error,omitempty"`
 	Reply    string          `json:"reply,omitempty"`
 	At       time.Time       `json:"at"`
