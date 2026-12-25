@@ -22,7 +22,7 @@ import { Status } from '../../ui/Status'
 import type { StatusKind } from '../../ui/StatusGlyph'
 import { age } from '../work-kit/item'
 import { digest, queue } from '../work-kit/reads'
-import { type Track, tracks } from './home'
+import { type Track, tracks } from './model'
 
 const HOURS = 6 * 3_600_000
 

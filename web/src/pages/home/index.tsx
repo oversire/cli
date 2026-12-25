@@ -3,7 +3,7 @@ import type { Badge, PageArea } from '../../shell/registry'
 import { navigate } from '../../shell/router'
 import { delayed, needsNow, questions } from './data'
 import { Home } from './Home'
-import { waiting } from './home'
+import { waiting } from './model'
 
 // Leaving the tab sends each answer that waits.
 if (typeof document !== 'undefined') {

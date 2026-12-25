@@ -18,7 +18,7 @@ import { io } from '../work-kit/ItemMenu'
 import { age } from '../work-kit/item'
 import { write } from '../work-kit/state'
 import { needsNow } from './data'
-import { questionOf } from './home'
+import { questionOf } from './model'
 
 const FILTERS = [
   { value: 'all', label: 'All', kinds: [] },

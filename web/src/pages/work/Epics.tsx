@@ -21,7 +21,7 @@ import { io } from '../work-kit/ItemMenu'
 import { epicList } from '../work-kit/reads'
 import { write } from '../work-kit/state'
 import { useItems, useSessions } from './data'
-import { agentsOn, closed, shownEpics } from './work'
+import { agentsOn, closed, shownEpics } from './model'
 
 const date = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' })
 

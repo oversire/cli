@@ -2,7 +2,7 @@
 import { resource } from '../../api/resource'
 import { needs, read } from '../work-kit/reads'
 import { Delayed } from './answers'
-import type { Question } from './home'
+import type { Question } from './model'
 
 // The frames that change what waits.
 const changes = {

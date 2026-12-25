@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { Event } from '../../api/wire/event'
-import { tracks, waiting } from './home'
+import { tracks, waiting } from './model'
 
 const at = (minute: number) => Date.UTC(2026, 11, 24, 10, minute)
 

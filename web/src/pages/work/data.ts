@@ -3,7 +3,7 @@ import { get } from '../../api/client'
 import { useResource } from '../../api/resource'
 import type { ItemRow } from '../../api/wire/work'
 import { itemList, needs, queue, read } from '../work-kit/reads'
-import type { Session } from './work'
+import type { Session } from './model'
 
 const shared = { mirror: true, poke: true, store: true } as const
 

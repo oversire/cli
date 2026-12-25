@@ -9,7 +9,7 @@ import { Section } from '../../ui/Section'
 import { toast } from '../../ui/toast'
 import { age } from '../work-kit/item'
 import { delayed, needsNow, questions } from './data'
-import { type Question, questionOf } from './home'
+import { type Question, questionOf } from './model'
 
 // A tab can close while the answer goes out, so the request has keepalive. A failure is an Error with its text.
 async function post(q: Question, choice: string): Promise<void> {

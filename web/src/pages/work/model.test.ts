@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { EpicRow, NeedsRow } from '../../api/wire/work'
-import { marksOf, shownEpics } from './work'
+import { marksOf, shownEpics } from './model'
 
 const epic = (id: string, o: Partial<EpicRow> = {}): EpicRow => ({
   id,
