@@ -260,7 +260,13 @@ func (c *client) read(d time.Duration) (frame, error) {
 	case f := <-c.frames:
 		return f, nil
 	case err := <-c.err:
-		return frame{}, err
+		select {
+		case f := <-c.frames: // pump queues each frame before the error
+			c.err <- err
+			return f, nil
+		default:
+			return frame{}, err
+		}
 	case <-time.After(d):
 		return frame{}, errors.New("no frame")
 	}
