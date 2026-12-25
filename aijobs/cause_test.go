@@ -27,7 +27,7 @@ const runURL = "https://github.com/o/r/actions/runs/9"
 
 type noRows struct{}
 
-func (noRows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
+func (noRows) Add(context.Context, wire.EventDraft) {}
 
 type noUsage struct{}
 

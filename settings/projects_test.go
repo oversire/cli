@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
 )
@@ -35,15 +34,14 @@ func TestProjectActions(t *testing.T) {
 		return string(b)
 	}
 	r.acts.Add(settings.NewProjectActions(r.book, settings.ProjectSources{
-		Projects: func() []provider.Project {
-			return []provider.Project{
-				{Identifier: "ACME", Ref: wire.ProjectRef{ID: "p1"}},
-				{Identifier: "BETA", Ref: wire.ProjectRef{ID: "p2"}},
-			}
+		Projects: func() []settings.Project {
+			return []settings.Project{{Identifier: "ACME", ID: "p1"}, {Identifier: "BETA", ID: "p2"}}
 		},
-		Agents:   func(context.Context) []string { return []string{"claude", "orca:opencode"} },
-		Accounts: func() []wire.AgentAccountDef { return []wire.AgentAccountDef{{ID: "claude:btd", Label: "Work"}} },
-		Branch:   func(_ context.Context, repo string) string { return map[string]string{"acme/app": "main"}[repo] },
+		Agents: func(context.Context) []string { return []string{"claude", "orca:opencode"} },
+		Accounts: func() []settings.AccountLabel {
+			return []settings.AccountLabel{{ID: "claude:btd", Label: "Claude · Work"}}
+		},
+		Branch: func(_ context.Context, repo string) string { return map[string]string{"acme/app": "main"}[repo] },
 	}).Actions()...)
 
 	for _, tc := range []struct {

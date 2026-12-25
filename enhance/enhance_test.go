@@ -47,7 +47,7 @@ func (vendors) Emitted(string, string) bool { return false }
 
 type noRows struct{}
 
-func (noRows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
+func (noRows) Add(context.Context, wire.EventDraft) {}
 
 // desk is the fake tracker that also edits an intake item.
 type desk struct {

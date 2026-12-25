@@ -226,12 +226,12 @@ func (b *Board) ProjectAt(project string, dirs []string) (docs.ProjectSnapshot, 
 	if err != nil {
 		return docs.ProjectSnapshot{}, err
 	}
-	list := make([]provider.Project, len(all))
+	list := make([]settings.Project, len(all))
 	for i, s := range all {
-		list[i] = s.Summary
+		list[i] = s.Summary.Ref.SettingsProject(s.Summary.Identifier)
 	}
 	if p, ok := b.o.Settings.Now().Under(list, dirs); ok {
-		return all[slices.IndexFunc(list, func(x provider.Project) bool { return x.Ref == p.Ref })].ProjectSnapshot, nil
+		return all[slices.Index(list, p)].ProjectSnapshot, nil
 	}
 	return docs.ProjectSnapshot{}, action.NotAllowed("Give --project. No project has this folder as your workspace.")
 }

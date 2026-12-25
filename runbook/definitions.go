@@ -13,7 +13,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
@@ -52,7 +51,7 @@ type CheckProblem struct {
 type DefOptions struct {
 	Settings  *settings.Book
 	Projects  *settings.ProjectActions
-	Tracked   func() []provider.Project
+	Tracked   func() []settings.Project
 	Agents    func() []string // the agents that a step can use
 	MakeAgent func(ctx context.Context, who server.Who, d wire.AgentDef) error
 	InUse     func(ctx context.Context, id string) error // why the runbook cannot go, or nil
@@ -449,7 +448,7 @@ func (d *Definitions) row(ctx context.Context, who server.Who, e event) {
 	}
 	raw, _ := json.Marshal(payload) // strings only
 	now := time.Now().UTC()
-	d.o.Rows.AddFor(ctx, wire.DaemonSession{}, wire.EventDraft{
+	d.o.Rows.Add(ctx, wire.EventDraft{
 		ID:        fmt.Sprintf("runbook:%s:%s:%s:%d", d.o.Machine, e.id, e.action, now.UnixNano()),
 		At:        now,
 		Kind:      wire.KindRunbookChanged,

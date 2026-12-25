@@ -38,7 +38,7 @@ var (
 
 type noRows struct{}
 
-func (noRows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
+func (noRows) Add(context.Context, wire.EventDraft) {}
 
 // fakeCLI is the agent-wire seam: each turn answers reply.
 type fakeCLI struct {

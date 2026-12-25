@@ -134,7 +134,7 @@ func (w rows) Append(_ context.Context, d []wire.EventDraft) ([]wire.Event, erro
 	return nil, nil
 }
 
-func (rows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
+func (rows) Add(context.Context, wire.EventDraft) {}
 
 func newRig(t *testing.T) *rig {
 	t.Helper()

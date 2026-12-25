@@ -31,7 +31,7 @@ import (
 
 type noRows struct{}
 
-func (noRows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
+func (noRows) Add(context.Context, wire.EventDraft) {}
 
 func device() string { return "mbp" }
 

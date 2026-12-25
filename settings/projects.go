@@ -5,11 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/gitremote"
+	"github.com/oversire/cli/internal/core/proc"
+	base "github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/wire"
 )
 
@@ -74,6 +80,114 @@ func (p ProjectSettings) ArtifactTarget() string {
 	return p.Artifacts
 }
 
+type Project = base.Project
+
+// Under gives the project with the longest workspace folder that holds a dir. Two projects with the same folder give
+// no project.
+func (s Settings) Under(projects []Project, dirs []string) (Project, bool) {
+	var best []Project
+	longest := 0
+	for _, p := range projects {
+		root := s.Root(p)
+		if root == "" {
+			continue
+		}
+		root = filepath.Clean(Expand(root))
+		if !slices.ContainsFunc(dirs, func(d string) bool {
+			rel, err := filepath.Rel(root, filepath.Clean(Expand(d)))
+			return err == nil && filepath.IsLocal(rel)
+		}) {
+			continue
+		}
+		switch {
+		case len(root) > longest:
+			longest, best = len(root), []Project{p}
+		case len(root) == longest:
+			best = append(best, p)
+		}
+	}
+	if len(best) != 1 {
+		return Project{}, false
+	}
+	return best[0], true
+}
+
+// Root gives the workspace folder of a project as the user wrote it, or "".
+func (s Settings) Root(p Project) string {
+	return cmp.Or(s.Projects.Orca.Roots[p.StoreKey()], s.Project(p.Identifier).OrcaRoot)
+}
+
+// ReviewMode tells how a project reviews: "pr", "local" or "unknown". Auto looks at the workspace folder.
+func (s Settings) ReviewMode(p Project) string {
+	if m := s.Project(p.Identifier).Review.Mode; m != "" && m != "auto" {
+		return m
+	}
+	mode, _ := Detect(s.Root(p))
+	return cmp.Or(mode, "unknown")
+}
+
+// Expand puts the home folder in place of a ~ at the start of a path.
+func Expand(path string) string {
+	if path == "~" || strings.HasPrefix(path, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, strings.TrimPrefix(path, "~"))
+		}
+	}
+	return path
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// ReviewRepos gives the git repos of a workspace folder: the folder itself, or its folders that are git repos.
+func ReviewRepos(ctx context.Context, root string, bases map[string]string) []wire.ProjectReviewRepo {
+	out := []wire.ProjectReviewRepo{}
+	if root == "" {
+		return out
+	}
+	path := Expand(root)
+	git := proc.NewGit(proc.Local{})
+	add := func(dir, folder string) {
+		r := wire.ProjectReviewRepo{Folder: folder, Base: bases[folder]}
+		remote, err := git.Run(ctx, dir, "config", "--get", "remote.origin.url")
+		if remote = strings.TrimSpace(remote); err == nil && gitremote.Host(remote) == "github.com" {
+			r.Repo, _ = gitremote.ParseRemote(remote)
+		}
+		out = append(out, r)
+	}
+	if exists(filepath.Join(path, ".git")) {
+		add(path, filepath.Base(path))
+		return out
+	}
+	entries, _ := os.ReadDir(path) // sorted by name; a missing folder gives no repo
+	for _, e := range entries {
+		dir := filepath.Join(path, e.Name())
+		if !strings.HasPrefix(e.Name(), ".") && exists(filepath.Join(dir, ".git")) {
+			add(dir, e.Name())
+		}
+	}
+	return out
+}
+
+// NoRoot tells how to set the workspace folder of a project.
+const NoRoot = "Set the workspace folder in Project settings › Links, or run: oversire project links --root DIR."
+
+// Detect tells what Auto sees in the workspace folder: pr, local, or "" when it cannot tell.
+func Detect(root string) (mode, reason string) {
+	path := Expand(root)
+	switch {
+	case root == "":
+		return "", NoRoot
+	case !exists(path):
+		return "local", "The workspace folder is not on this Mac."
+	case exists(filepath.Join(path, ".git")):
+		return "pr", "The workspace folder is one git repo."
+	}
+	return "local", "The workspace folder holds many repos."
+}
+
 var linkPart = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 
 // NormalLink gives the clean text of an org or an owner/repo link.
@@ -91,14 +205,14 @@ func NormalLink(s string) (string, bool) {
 // EditProject changes the settings of one project and writes one project.settings_changed row. change gets the
 // settings of the project and the folders of projects.orca.roots, and gives the names of the changed fields. No field
 // gives no change and no row.
-func (b *Book) EditProject(ctx context.Context, who server.Who, identifier string, change func(project, roots map[string]any) ([]string, error)) error {
+func (b *Book) EditProject(ctx context.Context, who event.Actor, identifier string, change func(project, roots map[string]any) ([]string, error)) error {
 	key := strings.ToUpper(identifier)
 	var fields []string
 	_, watch, err := b.commit(who, Projects, func(old map[string]any) (map[string]any, string, error) {
-		next, _ := decodeObject(canon(old))
-		all := object(next, "settings")
+		next, _ := DecodeObject(canon(old))
+		all := Object(next, "settings")
 		var err error
-		if fields, err = change(object(all, key), object(object(next, "orca"), "roots")); len(fields) == 0 {
+		if fields, err = change(Object(all, key), Object(Object(next, "orca"), "roots")); len(fields) == 0 {
 			return old, "", err
 		}
 		return next, "", err
@@ -108,7 +222,7 @@ func (b *Book) EditProject(ctx context.Context, who server.Who, identifier strin
 	}
 	now := time.Now().UTC()
 	payload, _ := json.Marshal(map[string]any{"project": identifier, "fields": fields})
-	b.o.Rows.AddFor(ctx, wire.DaemonSession{}, wire.EventDraft{
+	b.o.Rows.Add(ctx, event.Draft{
 		ID:        fmt.Sprintf("settings:%s:%s:projects:%d", b.o.Machine, key, now.UnixNano()),
 		At:        now,
 		Kind:      wire.KindProjectSettingsChanged,
@@ -125,8 +239,8 @@ func (b *Book) EditProject(ctx context.Context, who server.Who, identifier strin
 	return nil
 }
 
-// object gives the object at key k of v. It makes the object when there is none.
-func object(v map[string]any, k string) map[string]any {
+// Object gives the object at key k of v. It makes the object when there is none.
+func Object(v map[string]any, k string) map[string]any {
 	o, ok := v[k].(map[string]any)
 	if !ok {
 		o = map[string]any{}

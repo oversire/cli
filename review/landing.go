@@ -311,7 +311,7 @@ func (l *Landing) settle(ctx context.Context, ln *landing) (LandResult, error) {
 		if err != nil {
 			return res, err
 		}
-		if p := it.Project.Summary; l.o.Settings.Now().ReviewMode(p.Ref, p.Identifier) != "pr" {
+		if p := it.Project.Summary; l.o.Settings.Now().ReviewMode(p.Ref.SettingsProject(p.Identifier)) != "pr" {
 			l.drop(ln)
 			return res, nil
 		}

@@ -152,9 +152,9 @@ func (a *Autopilot) refusal(p work.Snap) string {
 	id := p.Summary.Identifier
 	low := strings.ToLower(id)
 	switch {
-	case set.Root(p.Summary.Ref, id) == "":
+	case set.Root(p.Summary.Ref.SettingsProject(id)) == "":
 		return low + " has no Orca workspace. Set it in Settings › Projects."
-	case set.ReviewMode(p.Summary.Ref, id) == "pr":
+	case set.ReviewMode(p.Summary.Ref.SettingsProject(id)) == "pr":
 		return low + " reviews code in pull requests. Autopilot merges only on the home."
 	}
 	if _, ok := a.o.Books.Ship(id); !ok {

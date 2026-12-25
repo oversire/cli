@@ -5,24 +5,23 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/internal/core/gitremote"
-	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
 )
 
+// AccountLabel is a defined agent account: its id and its name in the texts.
+type AccountLabel struct{ ID, Label string }
+
 // ProjectSources are the parts of the daemon that the project actions read.
 type ProjectSources struct {
-	Projects func() []provider.Project                     // the tracked projects
+	Projects func() []Project                              // the tracked projects
 	Agents   func(ctx context.Context) []string            // the agents that a project can name
-	Accounts func() []wire.AgentAccountDef                 // the defined agent accounts
+	Accounts func() []AccountLabel                         // the defined agent accounts
 	Branch   func(ctx context.Context, repo string) string // the default branch of owner/name, or ""
 }
 
@@ -36,8 +35,6 @@ type ProjectActions struct {
 func NewProjectActions(b *Book, src ProjectSources) *ProjectActions {
 	return &ProjectActions{b: b, src: src}
 }
-
-const noRoot = "Set the workspace folder in Project settings › Links, or run: oversire project links --root DIR."
 
 // Actions gives the entries of the table.
 func (a *ProjectActions) Actions() []action.Spec {
@@ -113,29 +110,29 @@ func (a *ProjectActions) Actions() []action.Spec {
 
 // Match gives the project of a read: the explicit project, else the project of the key, else the project with the
 // longest workspace folder that holds a dir. Two projects with the same folder give no project.
-func (a *ProjectActions) Match(c action.Call) (provider.Project, error) {
+func (a *ProjectActions) Match(c action.Call) (Project, error) {
 	var in struct {
 		Project string   `json:"project"`
 		Key     string   `json:"key"`
 		Dirs    []string `json:"dirs"`
 	}
 	if err := c.Decode(&in); err != nil {
-		return provider.Project{}, err
+		return Project{}, err
 	}
 	projects := a.src.Projects()
-	find := func(name string) (provider.Project, bool) {
-		i := slices.IndexFunc(projects, func(p provider.Project) bool { return strings.EqualFold(p.Identifier, name) })
+	find := func(name string) (Project, bool) {
+		i := slices.IndexFunc(projects, func(p Project) bool { return strings.EqualFold(p.Identifier, name) })
 		if i < 0 {
-			return provider.Project{}, false
+			return Project{}, false
 		}
 		return projects[i], true
 	}
-	none := func() (provider.Project, error) {
+	none := func() (Project, error) {
 		at := in.Project
 		if at == "" && len(in.Dirs) > 0 {
 			at = in.Dirs[0]
 		}
-		return provider.Project{}, errors.New("No project matches " + cmp.Or(at, in.Key, "here") + ". Pass --project.")
+		return Project{}, errors.New("No project matches " + cmp.Or(at, in.Key, "here") + ". Pass --project.")
 	}
 	if in.Project != "" {
 		if p, ok := find(in.Project); ok {
@@ -157,137 +154,35 @@ func (a *ProjectActions) Match(c action.Call) (provider.Project, error) {
 	return none()
 }
 
-// Under gives the project with the longest workspace folder that holds a dir. Two projects with the same folder give
-// no project.
-func (s Settings) Under(projects []provider.Project, dirs []string) (provider.Project, bool) {
-	var best []provider.Project
-	longest := 0
-	for _, p := range projects {
-		root := s.Root(p.Ref, p.Identifier)
-		if root == "" {
-			continue
-		}
-		root = filepath.Clean(Expand(root))
-		if !slices.ContainsFunc(dirs, func(d string) bool {
-			rel, err := filepath.Rel(root, filepath.Clean(Expand(d)))
-			return err == nil && filepath.IsLocal(rel)
-		}) {
-			continue
-		}
-		switch {
-		case len(root) > longest:
-			longest, best = len(root), []provider.Project{p}
-		case len(root) == longest:
-			best = append(best, p)
-		}
-	}
-	if len(best) != 1 {
-		return provider.Project{}, false
-	}
-	return best[0], true
-}
-
 // Named gives the project of a change.
-func (a *ProjectActions) Named(name string) (provider.Project, error) {
+func (a *ProjectActions) Named(name string) (Project, error) {
 	for _, p := range a.src.Projects() {
 		if strings.EqualFold(p.Identifier, name) {
 			return p, nil
 		}
 	}
-	return provider.Project{}, action.NotAllowed("OverSire has no loaded project %s.", name)
+	return Project{}, action.NotAllowed("OverSire has no loaded project %s.", name)
 }
 
-func (a *ProjectActions) local(p provider.Project) ProjectSettings {
+func (a *ProjectActions) local(p Project) ProjectSettings {
 	return a.b.Now().Project(p.Identifier)
 }
 
 // root gives the workspace folder of a project, or "".
-func (a *ProjectActions) root(p provider.Project) string {
-	return a.b.Now().Root(p.Ref, p.Identifier)
+func (a *ProjectActions) root(p Project) string {
+	return a.b.Now().Root(p)
 }
 
-// Root gives the workspace folder of a project as the user wrote it, or "".
-func (s Settings) Root(ref wire.ProjectRef, identifier string) string {
-	return cmp.Or(s.Projects.Orca.Roots[ref.StoreKey()], s.Project(identifier).OrcaRoot)
-}
-
-// ReviewMode tells how a project reviews: "pr", "local" or "unknown". Auto looks at the workspace folder.
-func (s Settings) ReviewMode(ref wire.ProjectRef, identifier string) string {
-	if m := s.Project(identifier).Review.Mode; m != "" && m != "auto" {
-		return m
-	}
-	mode, _ := detect(s.Root(ref, identifier))
-	return cmp.Or(mode, "unknown")
-}
-
-// Expand puts the home folder in place of a ~ at the start of a path.
-func Expand(path string) string {
-	if path == "~" || strings.HasPrefix(path, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
-			return filepath.Join(home, strings.TrimPrefix(path, "~"))
-		}
-	}
-	return path
-}
-
-func exists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
-}
-
-// repos gives the git repos of a workspace folder: the folder itself, or its folders that are git repos.
-func repos(ctx context.Context, root string, bases map[string]string) []wire.ProjectReviewRepo {
-	out := []wire.ProjectReviewRepo{}
-	if root == "" {
-		return out
-	}
-	path := Expand(root)
-	add := func(dir, folder string) {
-		r := wire.ProjectReviewRepo{Folder: folder, Base: bases[folder]}
-		raw, err := exec.CommandContext(ctx, "git", "-C", dir, "config", "--get", "remote.origin.url").Output()
-		if remote := strings.TrimSpace(string(raw)); err == nil && gitremote.Host(remote) == "github.com" {
-			r.Repo, _ = gitremote.ParseRemote(remote)
-		}
-		out = append(out, r)
-	}
-	if exists(filepath.Join(path, ".git")) {
-		add(path, filepath.Base(path))
-		return out
-	}
-	entries, _ := os.ReadDir(path) // sorted by name; a missing folder gives no repo
-	for _, e := range entries {
-		dir := filepath.Join(path, e.Name())
-		if !strings.HasPrefix(e.Name(), ".") && exists(filepath.Join(dir, ".git")) {
-			add(dir, e.Name())
-		}
-	}
-	return out
-}
-
-// detect tells what Auto sees in the workspace folder: pr, local, or "" when it cannot tell.
-func detect(root string) (mode, reason string) {
-	path := Expand(root)
-	switch {
-	case root == "":
-		return "", noRoot
-	case !exists(path):
-		return "local", "The workspace folder is not on this Mac."
-	case exists(filepath.Join(path, ".git")):
-		return "pr", "The workspace folder is one git repo."
-	}
-	return "local", "The workspace folder holds many repos."
-}
-
-func (a *ProjectActions) reviewOf(ctx context.Context, p provider.Project) action.Answer {
+func (a *ProjectActions) reviewOf(ctx context.Context, p Project) action.Answer {
 	s := a.local(p).Review
 	root := a.root(p)
-	_, reason := detect(root)
+	_, reason := Detect(root)
 	r := wire.ProjectReview{Project: p.Identifier, Mode: cmp.Or(s.Mode, "auto"), Detected: reason, Root: root,
-		Repos: repos(ctx, root, s.Bases), Merge: string(s.MergeMethod()), ShipMerges: s.Ships(), Cleanup: true}
+		Repos: ReviewRepos(ctx, root, s.Bases), Merge: string(s.MergeMethod()), ShipMerges: s.Ships(), Cleanup: true}
 	if s.Cleanup != nil {
 		r.Cleanup = *s.Cleanup
 	}
-	r.Effective = a.b.Now().ReviewMode(p.Ref, p.Identifier)
+	r.Effective = a.b.Now().ReviewMode(p)
 	for i, repo := range r.Repos {
 		if repo.Repo != "" {
 			r.Repos[i].GithubDefault = a.src.Branch(ctx, repo.Repo)
@@ -307,7 +202,7 @@ func reviewLine(r wire.ProjectReview) string {
 		return "- Review: in OverSire. Ship merges locally. No push."
 	case "pr":
 	default:
-		return "- Review: unknown. " + noRoot
+		return "- Review: unknown. " + NoRoot
 	}
 	base := func(repo wire.ProjectReviewRepo) string {
 		return cmp.Or(repo.Base, repo.GithubDefault, "GitHub default")
@@ -374,7 +269,7 @@ func (a *ProjectActions) setReview(ctx context.Context, c action.Call) (action.A
 	}
 	have := a.local(p).Review
 	err = a.b.EditProject(ctx, c.Who, p.Identifier, func(project, _ map[string]any) ([]string, error) {
-		review := object(project, "review")
+		review := Object(project, "review")
 		var fields []string
 		set := func(key, field string, changed bool, v any) {
 			if changed {
@@ -417,11 +312,11 @@ func (a *ProjectActions) setReview(ctx context.Context, c action.Call) (action.A
 	return a.reviewOf(ctx, p), nil
 }
 
-func (a *ProjectActions) linksOf(ctx context.Context, p provider.Project) action.Answer {
+func (a *ProjectActions) linksOf(ctx context.Context, p Project) action.Answer {
 	local := a.local(p)
 	r := wire.ProjectLinks{Project: p.Identifier, Github: append([]string{}, local.GitHub...), Root: a.root(p),
 		BranchTemplate: local.BranchTemplate, Missing: []string{}}
-	for _, repo := range repos(ctx, r.Root, nil) {
+	for _, repo := range ReviewRepos(ctx, r.Root, nil) {
 		owner, _, _ := strings.Cut(repo.Repo, "/")
 		if repo.Repo != "" && !hasFold(r.Github, repo.Repo) && !hasFold(r.Github, owner) {
 			r.Missing = append(r.Missing, repo.Repo)
@@ -527,9 +422,10 @@ func (a *ProjectActions) setLinks(ctx context.Context, c action.Call) (action.An
 		}
 		if root != old {
 			delete(project, "orcaRoot")
-			delete(roots, p.Ref.StoreKey())
+			key := p.StoreKey()
+			delete(roots, key)
 			if root != "" {
-				project["orcaRoot"], roots[p.Ref.StoreKey()] = root, root
+				project["orcaRoot"], roots[key] = root, root
 			}
 			fields = append(fields, "orcaRoot")
 		}
@@ -548,7 +444,7 @@ func (a *ProjectActions) setLinks(ctx context.Context, c action.Call) (action.An
 	return a.linksOf(ctx, p), nil
 }
 
-func (a *ProjectActions) sessionsOf(p provider.Project) action.Answer {
+func (a *ProjectActions) sessionsOf(p Project) action.Answer {
 	local := a.local(p)
 	r := struct {
 		Project string `json:"project"`
@@ -654,16 +550,13 @@ func (a *ProjectActions) targetLabel(target string) string {
 	}
 	for _, d := range a.src.Accounts() {
 		if d.ID == target {
-			if d.Label != "" {
-				return "Claude · " + d.Label
-			}
-			return d.DisplayLabel()
+			return d.Label
 		}
 	}
 	return "Claude · " + strings.ToUpper(name[:1]) + name[1:] + " (no account)"
 }
 
-func (a *ProjectActions) artifactsOf(p provider.Project) (action.Answer, string) {
+func (a *ProjectActions) artifactsOf(p Project) (action.Answer, string) {
 	target := a.local(p).ArtifactTarget()
 	label := a.targetLabel(target)
 	r := struct {

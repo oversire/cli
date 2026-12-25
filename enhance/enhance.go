@@ -261,7 +261,7 @@ func (e *Enhance) find(ctx context.Context, p work.Snap, item string) (subject, 
 // launch starts the session of s in the workspace folder of the project.
 func (e *Enhance) launch(ctx context.Context, p work.Snap, s subject) (Session, error) {
 	set := e.o.Settings.Now()
-	root := settings.Expand(set.Root(p.Summary.Ref, p.Summary.Identifier))
+	root := settings.Expand(set.Root(p.Summary.Ref.SettingsProject(p.Summary.Identifier)))
 	if root == "" {
 		return Session{}, action.NotAllowed("Choose an Orca workspace for %s first: start any item of the project once.", p.Summary.Identifier)
 	}

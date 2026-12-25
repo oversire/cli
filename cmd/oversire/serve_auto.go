@@ -230,7 +230,7 @@ func (c *cli) buildConductor(ctx context.Context, p *parts) error {
 			return "", nil
 		}
 		set := prefs.book.Now()
-		return set.Root(s.Summary.Ref, s.Summary.Identifier), set.Project(s.Summary.Identifier).GitHub
+		return set.Root(s.Summary.Ref.SettingsProject(s.Summary.Identifier)), set.Project(s.Summary.Identifier).GitHub
 	}
 	conductRoutes := conduct.NewRoutes(conducts, ciFwd, cfg.Machine(), rows.UsageSum).WithLaunch(reg, runner, store).WithAgents(agentCatalog.List).
 		WithRoots(func(project string) string { root, _ := workspace(project); return root })

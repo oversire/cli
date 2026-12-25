@@ -16,7 +16,6 @@ import (
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/settings"
@@ -55,7 +54,7 @@ func TestRunbookOfTheDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
-	acts.Add(runbook.NewDefinitions(runbook.DefOptions{Settings: book, Tracked: func() []provider.Project { return nil },
+	acts.Add(runbook.NewDefinitions(runbook.DefOptions{Settings: book, Tracked: func() []settings.Project { return nil },
 		Agents: func() []string { return []string{"claude"} }, Machine: "mbp", Rows: noRows{}}).Actions()...)
 	app := appDaemon(t, c, acts.Routes()...)
 	file := writeTemp(t, "r.json", `{"name":"Mine","steps":[{"name":"Do","agent":"claude","prompt":"Do {key}. {done}"}]}`)

@@ -2,6 +2,12 @@ package settings
 
 import "encoding/json"
 
+// Project is one tracked project, for the functions that read its settings.
+type Project struct{ Account, ID, Identifier string }
+
+// StoreKey is the key of projects.orca.roots.
+func (p Project) StoreKey() string { return p.Account + "/" + p.ID }
+
 type MergeMethod string
 
 const (

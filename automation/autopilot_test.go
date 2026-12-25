@@ -248,7 +248,7 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 		Rows:    func(context.Context, server.Who, wire.EventDraft) error { return nil }})
 	desk := launch.NewDesk(launch.Options{Board: r.board, Settings: r.settings, Agents: catalog, Binder: binder, Bindings: index, Group: group,
 		Links: store.NewCollection[wire.AgentLink](r.oplog, wire.CollectionAgentLinks, device), Now: clock})
-	sources := settings.ProjectSources{Projects: func() []provider.Project { return nil }}
+	sources := settings.ProjectSources{Projects: func() []settings.Project { return nil }}
 	books := runbook.NewDefinitions(runbook.DefOptions{Settings: r.settings, Projects: settings.NewProjectActions(r.settings, sources),
 		Tracked: sources.Projects, Machine: "mbp", Rows: noSettingsRows{}, Agents: func() []string { return []string{"claude"} }})
 	starter := runbook.NewStarter(runbook.StartOptions{Desk: desk, Board: r.board, Books: books})

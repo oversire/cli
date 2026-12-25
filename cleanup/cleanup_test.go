@@ -662,4 +662,4 @@ func (r *rig) edit(s settings.Section, change func(map[string]any)) {
 
 type noRows struct{}
 
-func (noRows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
+func (noRows) Add(context.Context, wire.EventDraft) {}

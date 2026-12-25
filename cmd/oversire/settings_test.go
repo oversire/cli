@@ -10,7 +10,6 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/artifact"
 	"github.com/oversire/cli/group"
-	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
 )
@@ -73,10 +72,8 @@ func TestProjectSettingsOfTheDaemon(t *testing.T) {
 	}
 	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
 	acts.Add(settings.NewProjectActions(book, settings.ProjectSources{
-		Projects: func() []provider.Project {
-			return []provider.Project{{Identifier: "ACME", Ref: wire.ProjectRef{ID: "p1"}}}
-		},
-		Accounts: func() []wire.AgentAccountDef { return nil },
+		Projects: func() []settings.Project { return []settings.Project{{Identifier: "ACME", ID: "p1"}} },
+		Accounts: func() []settings.AccountLabel { return nil },
 	}).Actions()...)
 	appDaemon(t, c, acts.Routes()...)
 

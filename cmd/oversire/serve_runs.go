@@ -67,7 +67,7 @@ func (c *cli) buildRunbooks(ctx context.Context, p *parts) error {
 	var projectActions []action.Spec
 	p.runbookBooks, projectActions = openRunbooks(ctx, prefs.book, prefs.projectSources(p.cat, agentCatalog, accDefs, reg), agentCatalog,
 		func(ctx context.Context, id string) error { return p.runs.InUse(ctx, id) },
-		func() ([]wire.QueueLane, error) { return p.works.Lanes() }, cfg.Machine(), capt)
+		func() ([]wire.QueueLane, error) { return p.works.Lanes() }, cfg.Machine(), settingsRows{capt})
 	acts.Add(projectActions...)
 	return nil
 }

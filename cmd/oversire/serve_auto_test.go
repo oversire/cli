@@ -163,7 +163,13 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	desk := launch.NewDesk(launch.Options{Board: board, Settings: set, Agents: agents.NewCatalog(oplog, nil, writer, device, time.Now),
 		Binder: binder, Bindings: index, Group: machines, Links: store.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device),
 		Now: time.Now})
-	sources := settings.ProjectSources{Projects: func() []provider.Project { return projects }}
+	sources := settings.ProjectSources{Projects: func() []settings.Project {
+		var out []settings.Project
+		for _, p := range projects {
+			out = append(out, p.Ref.SettingsProject(p.Identifier))
+		}
+		return out
+	}}
 	books := runbook.NewDefinitions(runbook.DefOptions{Settings: set, Projects: settings.NewProjectActions(set, sources),
 		Tracked: sources.Projects, Machine: "mbp", Rows: noRows{}, Agents: func() []string { return []string{"claude"} }})
 	relations := work.NewRelations(board, filepath.Join(dir, "relations.json"))

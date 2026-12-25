@@ -178,7 +178,7 @@ func (c *Cleaner) seen(ctx context.Context, folders []wire.WorktreeInfo) []strin
 		c.o.Log.Warn("cleanup: no projects", "err", err)
 	}
 	for _, p := range projects {
-		if root := settings.Expand(set.Root(p.Summary.Ref, p.Summary.Identifier)); root != "" {
+		if root := settings.Expand(set.Root(p.Summary.Ref.SettingsProject(p.Summary.Identifier))); root != "" {
 			if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
 				dirs = append(dirs, root)
 			}

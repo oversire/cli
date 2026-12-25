@@ -127,7 +127,7 @@ func (vendors) Emitted(string, string) bool { return false }
 
 type noSettingsRows struct{}
 
-func (noSettingsRows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
+func (noSettingsRows) Add(context.Context, wire.EventDraft) {}
 
 type rows struct{ got []wire.EventDraft }
 

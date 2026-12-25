@@ -51,7 +51,7 @@ func (silent) Timeline(context.Context, wire.ItemRef, []provider.StatusOption, s
 
 type noRows struct{}
 
-func (noRows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
+func (noRows) Add(context.Context, wire.EventDraft) {}
 
 // bare is a tracker with no capability.
 type bare struct{ provider.Tracker }

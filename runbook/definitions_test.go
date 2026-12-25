@@ -44,7 +44,11 @@ type eventRows struct {
 	drafts []wire.EventDraft
 }
 
-func (r *eventRows) AddFor(_ context.Context, _ wire.DaemonSession, d wire.EventDraft) {
+func (r *eventRows) AddFor(ctx context.Context, _ wire.DaemonSession, d wire.EventDraft) {
+	r.Add(ctx, d)
+}
+
+func (r *eventRows) Add(_ context.Context, d wire.EventDraft) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.drafts = append(r.drafts, d)
@@ -93,8 +97,8 @@ func (r *defRig) reopen() {
 		r.t.Fatal(err)
 	}
 	r.set = set
-	app := []provider.Project{{Identifier: "APP", Title: "App", Ref: wire.ProjectRef{Account: wire.AccountID{Provider: "plane", ID: "ocral"}, ID: "p1", Key: "APP"}}}
-	src := settings.ProjectSources{Projects: func() []provider.Project { return app }}
+	app := []settings.Project{{Identifier: "APP", Account: "ocral", ID: "p1"}}
+	src := settings.ProjectSources{Projects: func() []settings.Project { return app }}
 	projects := settings.NewProjectActions(set, src)
 	r.books = NewDefinitions(DefOptions{Settings: set, Projects: projects, Tracked: src.Projects, Machine: "mbp", Rows: r.rows,
 		Agents: func() []string { return r.agents },

@@ -27,7 +27,7 @@ var who = server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}
 
 type noRows struct{}
 
-func (noRows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
+func (noRows) Add(context.Context, wire.EventDraft) {}
 
 type vendors struct {
 	ids  []wire.AccountID

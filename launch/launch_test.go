@@ -179,6 +179,8 @@ func (accounts) Account(string) (wire.AgentAccountDef, bool, error) {
 // rows takes the event rows.
 type rows struct{ drafts []wire.EventDraft }
 
+func (r *rows) Add(context.Context, wire.EventDraft) {}
+
 func (r *rows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
 
 func (r *rows) Append(_ context.Context, d []wire.EventDraft) ([]wire.Event, error) {

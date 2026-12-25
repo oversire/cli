@@ -201,7 +201,7 @@ func (r *Runs) Start(ctx context.Context, project string, s Scope) (Started, err
 	}
 	ident := p.Summary.Identifier
 	set := r.o.Settings.Now()
-	root := settings.Expand(set.Root(p.Summary.Ref, ident))
+	root := settings.Expand(set.Root(p.Summary.Ref.SettingsProject(ident)))
 	if root == "" {
 		return none, action.NotAllowed("Choose an Orca workspace for %s first: start any item of the project once.", ident)
 	}

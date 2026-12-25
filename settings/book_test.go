@@ -5,8 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
@@ -21,7 +20,14 @@ import (
 
 type rows []wire.EventDraft
 
-func (r *rows) AddFor(_ context.Context, _ wire.DaemonSession, d wire.EventDraft) { *r = append(*r, d) }
+func (r *rows) Add(_ context.Context, d wire.EventDraft) { *r = append(*r, d) }
+
+// peers answers the calls of TakeHome.
+type peers func(url, token string, out any) error
+
+func (p peers) Do(_ context.Context, _, url, token string, _, out any) error {
+	return p(url, token, out)
+}
 
 var (
 	person = server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}
@@ -30,11 +36,12 @@ var (
 )
 
 type rig struct {
-	t    *testing.T
-	path string
-	book *settings.Book
-	acts *action.Book
-	rows rows
+	t     *testing.T
+	path  string
+	book  *settings.Book
+	acts  *action.Book
+	rows  rows
+	peers settings.Peers
 }
 
 func newRig(t *testing.T) *rig {
@@ -45,7 +52,7 @@ func newRig(t *testing.T) *rig {
 
 func (r *rig) open() {
 	r.t.Helper()
-	b, err := settings.Open(settings.Options{Path: r.path, Machine: "mbp", Rows: &r.rows})
+	b, err := settings.Open(settings.Options{Path: r.path, Machine: "mbp", Rows: &r.rows, Peers: r.peers})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -345,30 +352,46 @@ func TestTakeHome(t *testing.T) {
 	if err := old.patch(person, "ci", `{"runsPerRepo":20}`); err != nil {
 		t.Fatal(err)
 	}
-	gone := httptest.NewServer(http.NotFoundHandler())
-	gone.Close()
-	mux := http.NewServeMux()
-	for _, route := range old.book.Routes() {
-		mux.HandleFunc(route.Pattern, route.Handle)
-	}
-	home, none := httptest.NewServer(mux), httptest.NewServer(http.NotFoundHandler())
-	defer home.Close()
-	defer none.Close()
+	home := peers(func(url, token string, out any) error {
+		if url != "http://home/v1/settings" || token != "token" {
+			t.Errorf("call %q %q", url, token)
+		}
+		stored, err := old.book.Stored()
+		if err != nil {
+			return err
+		}
+		raw, err := json.Marshal(stored)
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(raw, out)
+	})
+	fails := func(err error) peers { return func(string, string, any) error { return err } }
 	for _, tc := range []struct {
-		name, base string
-		records    int
-		offline    bool
-		runs       int
+		name    string
+		peers   peers
+		records int
+		offline bool
+		runs    int
+		err     string
 	}{
-		{name: "copies the file", base: home.URL, records: 2, runs: 20},
-		{name: "an old home with no route", base: none.URL, runs: 10},
-		{name: "no answer", base: gone.URL, offline: true, runs: 10},
+		{name: "copies the file", peers: home, records: 2, runs: 20},
+		{name: "an old home with no route", peers: fails(&app.RemoteError{Code: 404, Status: "404 Not Found"}), runs: 10},
+		{name: "a home with an error", peers: fails(&app.RemoteError{Code: 500, Status: "500 Internal Server Error"}), runs: 10,
+			err: "settings: the old home answered 500 Internal Server Error"},
+		{name: "no answer", peers: fails(app.ErrDown), offline: true, runs: 10},
 	} {
 		r := newRig(t)
-		n, offline, err := r.book.TakeHome(context.Background(), tc.base, "token")
+		r.peers = tc.peers
+		r.open()
+		n, offline, err := r.book.TakeHome(context.Background(), "http://home", "token")
+		text := ""
+		if err != nil {
+			text = err.Error()
+		}
 		r.open()
 		_, url, ok := r.book.EngineAddress()
-		if err != nil || n != tc.records || offline != tc.offline || r.book.Now().CI.RunsPerRepo != tc.runs ||
+		if text != tc.err || n != tc.records || offline != tc.offline || r.book.Now().CI.RunsPerRepo != tc.runs ||
 			ok != (tc.records > 0) || ok && url != "https://ai.example" {
 			t.Errorf("%s: %d %v %v %q", tc.name, n, offline, err, url)
 		}

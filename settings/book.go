@@ -11,11 +11,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"log/slog"
 	"maps"
-	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -24,8 +22,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/wire"
 )
 
@@ -45,14 +44,17 @@ const (
 	Backup   Section = "backup" // only a person changes it
 )
 
-var sections = []Section{Repos, CI, Projects, Linking, Agents, AIJobs, Sessions, Engine, Snap, Notices, Backup}
-
-var titles = map[Section]string{Repos: "Repos", CI: "CI", Projects: "Projects", Linking: "Linking",
-	Agents: "Agents", AIJobs: "AI jobs", Sessions: "Sessions", Engine: "AI engine", Snap: "Snap basket",
-	Notices: "Notification", Backup: "Backup"}
+// Sections gives each section, in the order of the doc.
+func Sections() []Section {
+	return []Section{Repos, CI, Projects, Linking, Agents, AIJobs, Sessions, Engine, Snap, Notices, Backup}
+}
 
 // Title is the name of the section in the texts.
-func (s Section) Title() string { return titles[s] }
+func (s Section) Title() string {
+	return map[Section]string{Repos: "Repos", CI: "CI", Projects: "Projects", Linking: "Linking",
+		Agents: "Agents", AIJobs: "AI jobs", Sessions: "Sessions", Engine: "AI engine", Snap: "Snap basket",
+		Notices: "Notification", Backup: "Backup"}[s]
+}
 
 // ofDaemon tells that only the daemon has the section: it is not in the settings doc of the app.
 func (s Section) ofDaemon() bool { return s == Engine || s == Snap || s == Notices || s == Backup }
@@ -67,9 +69,9 @@ var defaultsJSON []byte
 
 var (
 	ErrConflict = errors.New("the settings changed")
-	errInvalid  = errors.New("the value is not valid")
-	errRunbook  = errors.New("An agent cannot delete a runbook. Ask the user to run oversire runbook rm.")
-	errBackup   = errors.New("An agent cannot change the backup settings. Ask the user to run oversire backup folder.")
+	ErrInvalid  = errors.New("the value is not valid")
+	errRunbook  = app.Refuse(app.Invalid, "An agent cannot delete a runbook. Ask the user to run oversire runbook rm.")
+	errBackup   = app.Refuse(app.Invalid, "An agent cannot change the backup settings. Ask the user to run oversire backup folder.")
 )
 
 // AccountSummary is one service of the home in the settings doc, with no secret.
@@ -82,15 +84,22 @@ type AccountSummary struct {
 	Features    []string `json:"features"`
 }
 
-// Rows writes the event rows (capture.Writer).
+// Rows writes the event rows.
 type Rows interface {
-	AddFor(context.Context, wire.DaemonSession, wire.EventDraft)
+	Add(ctx context.Context, d event.Draft)
+}
+
+// Peers is one HTTP call to a different daemon. An answer that is not 2xx gives *app.RemoteError. No answer gives an
+// error that is app.ErrDown.
+type Peers interface {
+	Do(ctx context.Context, method, url, token string, in, out any) error
 }
 
 type Options struct {
 	Path    string
 	Machine string
 	Rows    Rows
+	Peers   Peers
 	Log     *slog.Logger
 }
 
@@ -146,6 +155,9 @@ func Open(o Options) (*Book, error) {
 	return b, nil
 }
 
+// Machine gives the machine of the book.
+func (b *Book) Machine() string { return b.o.Machine }
+
 // Usable tells that the book has a good file with shared settings. The sections of the daemon alone do not count.
 func (b *Book) Usable() bool {
 	b.mu.Lock()
@@ -172,12 +184,33 @@ func (b *Book) Watch(fn func([]Section)) {
 	b.watch = append(b.watch, fn)
 }
 
+// Shown is one section as settings.show gives it.
+type Shown struct {
+	Value map[string]any `json:"value"`
+	Hash  string         `json:"hash"`
+}
+
+// Show gives the value and the hash of each named section. A bad file gives its error.
+func (b *Book) Show(names []Section) (map[Section]Shown, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.bad != nil {
+		return nil, b.bad
+	}
+	out := map[Section]Shown{}
+	for _, s := range names {
+		v := b.value(s)
+		out[s] = Shown{v, hash(v)}
+	}
+	return out, nil
+}
+
 // Now gives the typed settings.
 func (b *Book) Now() Settings {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var s Settings
-	for _, name := range sections {
+	for _, name := range Sections() {
 		// A value in the file passed this decode before.
 		_ = json.Unmarshal(canon(b.value(name)), s.field(name))
 	}
@@ -214,7 +247,7 @@ func (s *Settings) field(name Section) any {
 func (b *Book) value(s Section) map[string]any {
 	var stored map[string]any
 	if e, ok := b.file.Sections[s]; ok {
-		stored, _ = decodeObject(e.Value)
+		stored, _ = DecodeObject(e.Value)
 	}
 	return withDefaults(s, stored)
 }
@@ -228,12 +261,13 @@ func withDefaults(s Section, v map[string]any) map[string]any {
 }
 
 func defaultOf(s Section) map[string]any {
-	all, _ := decodeObject(defaultsJSON)
+	all, _ := DecodeObject(defaultsJSON)
 	v, _ := all[string(s)].(map[string]any)
 	return v
 }
 
-func decodeObject(raw []byte) (map[string]any, error) {
+// DecodeObject reads a JSON object and keeps its numbers as they are.
+func DecodeObject(raw []byte) (map[string]any, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var v map[string]any
@@ -241,13 +275,10 @@ func decodeObject(raw []byte) (map[string]any, error) {
 		return nil, err
 	}
 	if v == nil {
-		return nil, errInvalid
+		return nil, ErrInvalid
 	}
 	return v, nil
 }
-
-// swiftText changes the two places where the JSON of Go differs from the JSON of the app.
-var swiftText = strings.NewReplacer(`\\`, `\\`, `\u2028`, "\u2028", `\u2029`, "\u2029", `/`, `\/`)
 
 // canon gives the bytes of the app for a value: sorted keys and escaped slashes.
 func canon(v any) []byte {
@@ -255,7 +286,9 @@ func canon(v any) []byte {
 	enc := json.NewEncoder(&out)
 	enc.SetEscapeHTML(false)
 	_ = enc.Encode(v) // a decoded JSON value and the types of this package always encode
-	return []byte(swiftText.Replace(strings.TrimSuffix(out.String(), "\n")))
+	// The two places where the JSON of Go differs from the JSON of the app.
+	swift := strings.NewReplacer(`\\`, `\\`, `\u2028`, "\u2028", `\u2029`, "\u2029", `/`, `\/`)
+	return []byte(swift.Replace(strings.TrimSuffix(out.String(), "\n")))
 }
 
 func hash(v any) string {
@@ -305,14 +338,14 @@ func changedKeys(a, b map[string]any) []string {
 
 // Patch replaces the value of a section, when baseHash is the hash of the value now. A key that the value does not
 // have gets its default.
-func (b *Book) Patch(ctx context.Context, who server.Who, s Section, value json.RawMessage, baseHash string) ([]string, error) {
+func (b *Book) Patch(ctx context.Context, who event.Actor, s Section, value json.RawMessage, baseHash string) ([]string, error) {
 	return b.change(ctx, who, s, func(old map[string]any) (map[string]any, string, error) {
 		if baseHash == "" || baseHash != hash(old) {
 			return nil, "", ErrConflict
 		}
-		given, err := decodeObject(value)
+		given, err := DecodeObject(value)
 		if err != nil {
-			return nil, "", errInvalid
+			return nil, "", ErrInvalid
 		}
 		next := withDefaults(s, given)
 		if err := keepRunbooks(who, s, old, next); err != nil {
@@ -320,7 +353,7 @@ func (b *Book) Patch(ctx context.Context, who server.Who, s Section, value json.
 		}
 		// An app that sends this value again in its settings doc changes nothing.
 		from := ""
-		if who.Type == wire.ActorHuman && strings.HasPrefix(who.Via, "app") {
+		if who.Type == event.ActorHuman && strings.HasPrefix(who.Via, "app") {
 			from = hash(next)
 		}
 		return next, from, nil
@@ -328,19 +361,97 @@ func (b *Book) Patch(ctx context.Context, who server.Who, s Section, value json.
 }
 
 // Edit reads, changes and writes a section under one lock.
-func (b *Book) Edit(ctx context.Context, who server.Who, s Section, change func(map[string]any) error) ([]string, error) {
+func (b *Book) Edit(ctx context.Context, who event.Actor, s Section, change func(map[string]any) error) ([]string, error) {
 	return b.change(ctx, who, s, func(old map[string]any) (map[string]any, string, error) {
-		next, _ := decodeObject(canon(old))
+		next, _ := DecodeObject(canon(old))
 		return next, "", change(next)
 	})
 }
 
-// oldLines are the lines of the default prompts from before `oversire item attachment`, each with its new line.
-var oldLines = map[string][2]string{
-	"refinePrompt":        {oldFiles, newFiles},
-	"sessionIntakePrompt": {oldFiles, newFiles},
-	"snapPrompt": {"Download them: oversire vendor run --project {project} -- wi attachment download {item} --dir {dir}",
-		"Download them: oversire item attachment ls {key}, then for each file oversire item attachment get {key} ID --out {dir}/NAME"},
+// Set sets the values of one section by their paths, for example ci.approve. An agent removes no runbook with it.
+func (b *Book) Set(ctx context.Context, who event.Actor, s Section, values map[string]any) ([]string, error) {
+	return b.Edit(ctx, who, s, func(v map[string]any) error {
+		old, _ := DecodeObject(canon(v))
+		// A parent comes before its keys.
+		for _, path := range slices.Sorted(maps.Keys(values)) {
+			if !setPath(s, v, path, values[path]) {
+				return app.Refuse(app.Invalid, "%s has no setting %s.", s.Title(), path)
+			}
+		}
+		return keepRunbooks(who, s, old, v)
+	})
+}
+
+// keepRunbooks refuses a settings command of an agent that removes a runbook. An agent adds and changes runbooks.
+// Only a person removes one: an open run or the queue can use it (OVERSIRE-1277).
+func keepRunbooks(who event.Actor, s Section, old, next map[string]any) error {
+	if s != Projects || who.Type != event.ActorAgent {
+		return nil
+	}
+	ids := func(projects map[string]any) []any {
+		runtime, _ := projects["runtime"].(map[string]any)
+		list, _ := runtime["runbooks"].([]any)
+		var out []any
+		for _, r := range list {
+			m, _ := r.(map[string]any)
+			out = append(out, m["id"])
+		}
+		return out
+	}
+	have := ids(next)
+	if slices.ContainsFunc(ids(old), func(id any) bool { return !slices.Contains(have, id) }) {
+		return errRunbook
+	}
+	return nil
+}
+
+// setPath sets one key of a section by its dot path. A null removes the key. It gives false for a path that the
+// section and its typed view do not have. A map with free keys takes a new last word.
+func setPath(s Section, v map[string]any, path string, value any) bool {
+	var t Settings
+	typ := reflect.TypeOf(t.field(s)).Elem()
+	var def any = defaultOf(s)
+	words := strings.Split(path, ".")
+	for i, word := range words {
+		defs, _ := def.(map[string]any)
+		next, known := fieldType(typ, word)
+		_, present := v[word]
+		if i == len(words)-1 {
+			if value == nil {
+				delete(v, word)
+			} else {
+				v[word] = value
+			}
+			return present || known || defs != nil && len(defs) == 0 // an empty default map has free keys
+		}
+		child, ok := v[word].(map[string]any)
+		if !ok {
+			// A struct key with no value yet. A missing key of a free map is unknown.
+			if present || !known || typ.Kind() == reflect.Map {
+				return false
+			}
+			child = map[string]any{}
+			v[word] = child
+		}
+		v, typ, def = child, next, defs[word]
+	}
+	return false
+}
+
+// fieldType gives the type below one key of a typed view. known is false when the type does not name the key.
+func fieldType(t reflect.Type, key string) (next reflect.Type, known bool) {
+	switch {
+	case t == nil:
+	case t.Kind() == reflect.Map:
+		return t.Elem(), true
+	case t.Kind() == reflect.Struct:
+		for f := range t.Fields() {
+			if name, _, _ := strings.Cut(f.Tag.Get("json"), ","); name == key {
+				return f.Type, true
+			}
+		}
+	}
+	return nil, false
 }
 
 const (
@@ -350,11 +461,18 @@ const (
 )
 
 // RenewPrompts gives a stored prompt that is equal to its old default the new default. It keeps a text of the user.
-func (b *Book) RenewPrompts(ctx context.Context, who server.Who) error {
+func (b *Book) RenewPrompts(ctx context.Context, who event.Actor) error {
 	if b.Unset() {
 		return nil
 	}
 	defaults, _ := defaultOf(Projects)["runtime"].(map[string]any)
+	// The lines of the default prompts from before `oversire item attachment`, each with its new line.
+	oldLines := map[string][2]string{
+		"refinePrompt":        {oldFiles, newFiles},
+		"sessionIntakePrompt": {oldFiles, newFiles},
+		"snapPrompt": {"Download them: oversire vendor run --project {project} -- wi attachment download {item} --dir {dir}",
+			"Download them: oversire item attachment ls {key}, then for each file oversire item attachment get {key} ID --out {dir}/NAME"},
+	}
 	_, err := b.Edit(ctx, who, Projects, func(v map[string]any) error {
 		runtime, _ := v["runtime"].(map[string]any)
 		for key, line := range oldLines {
@@ -369,7 +487,7 @@ func (b *Book) RenewPrompts(ctx context.Context, who server.Who) error {
 }
 
 // change writes the value that next gives, and the row and the watchers when a key changed.
-func (b *Book) change(ctx context.Context, who server.Who, s Section, next func(map[string]any) (map[string]any, string, error)) ([]string, error) {
+func (b *Book) change(ctx context.Context, who event.Actor, s Section, next func(map[string]any) (map[string]any, string, error)) ([]string, error) {
 	keys, watch, err := b.commit(who, s, next)
 	if err != nil || len(keys) == 0 {
 		return keys, err
@@ -381,13 +499,13 @@ func (b *Book) change(ctx context.Context, who server.Who, s Section, next func(
 	return keys, nil
 }
 
-func (b *Book) commit(who server.Who, s Section, next func(map[string]any) (map[string]any, string, error)) ([]string, []func([]Section), error) {
+func (b *Book) commit(who event.Actor, s Section, next func(map[string]any) (map[string]any, string, error)) ([]string, []func([]Section), error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.bad != nil {
 		return nil, nil, b.bad
 	}
-	if s == Backup && who.Type == wire.ActorAgent {
+	if s == Backup && who.Type == event.ActorAgent {
 		return nil, nil, errBackup
 	}
 	old := b.value(s)
@@ -396,7 +514,7 @@ func (b *Book) commit(who server.Who, s Section, next func(map[string]any) (map[
 		return nil, nil, err
 	}
 	if !valid(s, v) {
-		return nil, nil, errInvalid
+		return nil, nil, ErrInvalid
 	}
 	maps.DeleteFunc(v, func(_ string, e any) bool { return e == nil })
 	keys := changedKeys(old, v)
@@ -408,7 +526,7 @@ func (b *Book) commit(who server.Who, s Section, next func(map[string]any) (map[
 	if from != "" {
 		e.From = from
 	}
-	if s == Engine && who.Type == wire.ActorHuman {
+	if s == Engine && who.Type == event.ActorHuman {
 		e.Address = personAddress(e.Address, old, v)
 	}
 	// Nothing to write: no new value, no new hash of an app and no new address.
@@ -444,10 +562,10 @@ func (b *Book) save(entries map[Section]entry) error {
 	return nil
 }
 
-func (b *Book) row(ctx context.Context, who server.Who, s Section, keys []string) {
+func (b *Book) row(ctx context.Context, who event.Actor, s Section, keys []string) {
 	now := time.Now().UTC()
 	payload, _ := json.Marshal(map[string]any{"section": s, "keys": keys, "from": who.Machine})
-	b.o.Rows.AddFor(ctx, wire.DaemonSession{}, wire.EventDraft{
+	b.o.Rows.Add(ctx, event.Draft{
 		ID:        fmt.Sprintf("settings:%s:-:%s:%d", b.o.Machine, s, now.UnixNano()),
 		At:        now,
 		Kind:      wire.KindSettingsChanged,
@@ -473,7 +591,7 @@ func (b *Book) EngineAddress() (format, baseURL string, ok bool) {
 // Import takes each section of a settings doc of an app that the app changed since its last value here. It gives the
 // sections with another value.
 func (b *Book) Import(doc json.RawMessage) ([]Section, error) {
-	in, err := decodeObject(doc)
+	in, err := DecodeObject(doc)
 	if err != nil {
 		return nil, fmt.Errorf("settings doc: %w", err)
 	}
@@ -497,7 +615,7 @@ func (b *Book) take(in map[string]any) ([]Section, []func([]Section), error) {
 	entries := map[Section]entry{}
 	var changed []Section
 	var errs []error
-	for _, s := range sections {
+	for _, s := range Sections() {
 		var v map[string]any
 		switch {
 		case s.ofDaemon() || hashed && given[string(s)] == nil:
@@ -556,7 +674,7 @@ func (b *Book) Doc(accounts []AccountSummary) json.RawMessage {
 	}
 	hashes := map[string]string{}
 	doc := map[string]any{"v": 1, "accounts": accounts, "hashes": hashes}
-	for _, s := range sections {
+	for _, s := range Sections() {
 		if s.ofDaemon() {
 			continue
 		}
@@ -571,11 +689,12 @@ func (b *Book) Doc(accounts []AccountSummary) json.RawMessage {
 		}
 	}
 	// The app writes the keys of an account summary in sorted order too.
-	plain, _ := decodeObject(canon(doc))
+	plain, _ := DecodeObject(canon(doc))
 	return canon(plain)
 }
 
-type stored struct {
+// Stored is the file as GET /v1/settings gives it: each entry with the hash of its value.
+type Stored struct {
 	Sections map[Section]storedSection `json:"sections"`
 }
 
@@ -584,45 +703,35 @@ type storedSection struct {
 	Hash string `json:"hash"`
 }
 
-// Routes gives the settings of the file, with their hashes, to a new home.
-func (b *Book) Routes() []server.Route {
-	return []server.Route{{Pattern: "GET /v1/settings", Access: server.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		if b.bad != nil {
-			server.WriteError(w, http.StatusInternalServerError, b.bad.Error())
-			return
-		}
-		out := stored{Sections: map[Section]storedSection{}}
-		for s, e := range b.file.Sections {
-			out.Sections[s] = storedSection{entry: e, Hash: hash(b.value(s))}
-		}
-		server.WriteJSON(w, http.StatusOK, out)
-	}}}
+// Stored gives the entries of the file. A bad file gives its error.
+func (b *Book) Stored() (Stored, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.bad != nil {
+		return Stored{}, b.bad
+	}
+	out := Stored{Sections: map[Section]storedSection{}}
+	for s, e := range b.file.Sections {
+		out.Sections[s] = storedSection{entry: e, Hash: hash(b.value(s))}
+	}
+	return out, nil
 }
 
 // TakeHome copies the settings of the old home (group.HomeTaker). An old daemon has none.
 func (b *Book) TakeHome(ctx context.Context, base, token string) (int, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/settings", nil)
-	if err != nil {
-		return 0, false, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
+	var in Stored
+	err := b.o.Peers.Do(ctx, "GET", base+"/v1/settings", token, nil, &in)
+	remote, answered := errors.AsType[*app.RemoteError](err)
+	switch {
+	case errors.Is(err, app.ErrDown):
 		return 0, true, nil
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
+	case answered && remote.Code == 404:
 		return 0, false, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return 0, false, fmt.Errorf("settings: the old home answered %s", resp.Status)
-	}
-	var in stored
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<22)).Decode(&in); err != nil {
+	case answered:
+		return 0, false, fmt.Errorf("settings: the old home answered %s", remote.Status)
+	case err != nil:
 		return 0, false, fmt.Errorf("settings: the answer of the old home: %w", err)
 	}
 	entries := map[Section]entry{}
