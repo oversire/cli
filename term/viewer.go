@@ -130,7 +130,8 @@ func (v *viewer) readLoop(ctx context.Context) {
 	}
 }
 
-func (v *viewer) pinger(ctx context.Context, cancel func()) {
+// pinger ends a socket that does not answer.
+func pinger(ctx context.Context, conn *websocket.Conn, cancel func()) {
 	t := time.NewTicker(pingEvery)
 	defer t.Stop()
 	for {
@@ -139,7 +140,7 @@ func (v *viewer) pinger(ctx context.Context, cancel func()) {
 			return
 		case <-t.C:
 			pctx, done := context.WithTimeout(ctx, writeTimeout)
-			err := v.conn.Ping(pctx)
+			err := conn.Ping(pctx)
 			done()
 			if err != nil {
 				cancel()

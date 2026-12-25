@@ -1008,6 +1008,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(agentAPI.Routes()...)
 	streams := term.NewAPI(book, reg, srv.Hold, time.Now)
 	streams.Log = c.log
+	streams.Relay = term.NewRelay(store, srv.Hold)
 	srv.Handle(onMember(store, streams.Routes(), "GET /v1/sessions/{id}/turns")...)
 	direct := orders.NewDirect(runner, func(m any) { srv.Notify(false, m) }, time.Now, func() string { _, home := store.Info(); return home })
 	direct.Log = c.log

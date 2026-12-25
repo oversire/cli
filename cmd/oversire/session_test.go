@@ -180,10 +180,19 @@ func TestSessionCommandsOfAnotherMachine(t *testing.T) {
 		"POST /v1/sessions/b/resume":    answer(wire.DaemonSession{ID: "b"}),
 		"GET /v1/questions/q1/given":    answer(map[string]any{}),
 		"POST /v1/questions/q1/hold":    answer(wire.KeepGoingPlan{State: wire.KeepGoingHeld}),
+		"GET /v1/sessions/b/stream": func(w http.ResponseWriter, r *http.Request) {
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			_, _, _ = conn.Read(r.Context())
+			_ = conn.Close(websocket.StatusNormalClosure, "")
+		},
 	}}
 	fakeDaemon(t, c, d)
 	for _, tc := range []struct{ args, want string }{
 		{"session turns OVERSIRE-12 --machine mini", "GET /v1/sessions/b/turns?after=0&machine=mini "},
+		{"session watch b --machine mini", "GET /v1/sessions/b/stream?machine=mini "},
 		{"session handover b --view chat --machine Mini", `POST /v1/sessions/b/handover?machine=mini {"view":"chat"}`},
 		{"session keep-going b on --machine mini", `PUT /v1/sessions/b/keep-going?machine=mini {"on":true}`},
 		{"session resume b --machine mini", "POST /v1/sessions/b/resume?machine=mini {}"},

@@ -30,7 +30,7 @@ const sessionUsage = `usage:
   oversire session show <id|KEY> [--json]
   oversire session ask <id|KEY> "<text>" [--timeout 3m] [--write] [--json]
   oversire session turns <id|KEY> [--machine M] [--after N] [--limit N] [--json]
-  oversire session watch <id|KEY> [--view chat|terminal] [--after N]
+  oversire session watch <id|KEY> [--view chat|terminal] [--after N] [--machine M]
   oversire session handover <id|KEY> --view chat|terminal [--machine M]
   oversire session answer <id> --permission P --allow|--deny
   oversire session answer <id> --question Q --item I ("<text>" | --choice LABEL...) [--note N]
@@ -49,7 +49,7 @@ const sessionUsage = `usage:
 ask is read-only by default: the agent answers and changes no file. --write lifts that. The timeout is 10 min at most.
 watch prints the turns (chat) or the screen (terminal) of the session until you press Ctrl-C.
 ls takes the local daemon. With --machine M for another machine, it asks each machine of the group.
-turns, handover, keep-going and resume take --machine M for a session of another machine of the group.
+turns, watch, handover, keep-going and resume take --machine M for a session of another machine of the group.
 start, plan, send, reveal, history, tail and result need no app: the daemon runs them. start, send and plan run only
 when a human runs the command.
 refresh reads the sessions again with AI and writes their status, also while a session works. --all reads the open
@@ -506,6 +506,7 @@ func (c *cli) sessionWatch(ctx context.Context, args []string) error {
 	fs := sessionFlags("watch")
 	view := fs.String("view", "", "chat or terminal; the default is the view of the session")
 	after := fs.Int("after", 0, "chat view: start after this seq")
+	machine := fs.String("machine", "", machineFlagHelp)
 	pos, err := workerParse(fs, args)
 	if err != nil {
 		return sessionUsageErr(err)
@@ -517,7 +518,7 @@ func (c *cli) sessionWatch(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	x, err := s.lookup(ctx, pos[0])
+	x, q, err := s.at(ctx, pos[0], *machine, c.machine())
 	if err != nil {
 		return err
 	}
@@ -534,7 +535,7 @@ func (c *cli) sessionWatch(ctx context.Context, args []string) error {
 	if s.d.token != "" {
 		opts = &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + s.d.token}}}
 	}
-	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(s.d.base, "http")+"/v1/sessions/"+url.PathEscape(x.ID)+"/stream", opts)
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(s.d.base, "http")+sessionPath(x.ID, "/stream", q), opts)
 	if err != nil {
 		return &exitError{3, s.d.noAnswer()}
 	}
@@ -982,7 +983,7 @@ const sessionHelp = `  oversire session ls [--machine M] [--json]           list
                                                        send a text and print the reply of the turn (read-only unless --write)
   oversire session turns <id|KEY> [--machine M] [--after N] [--limit N] [--json]
                                                        show the turns of a chat session
-  oversire session watch <id|KEY> [--view chat|terminal] [--after N]
+  oversire session watch <id|KEY> [--view chat|terminal] [--after N] [--machine M]
                                                        print the live turns or screen until Ctrl-C
   oversire session handover <id|KEY> --view chat|terminal [--machine M]
                                                        move a session to the chat or the terminal view

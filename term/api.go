@@ -30,7 +30,8 @@ const (
 
 // API serves GET /v1/sessions/{id}/stream and GET /v1/sessions/{id}/turns.
 type API struct {
-	Log *slog.Logger
+	Log   *slog.Logger
+	Relay *Relay // the sessions of other machines; nil: none
 
 	sessions Sessions
 	open     Opener
@@ -115,6 +116,10 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, http.StatusForbidden, "a web page cannot open a session stream")
 		return
 	}
+	if m := r.URL.Query().Get("machine"); a.Relay != nil && m != "" && m != a.Relay.members.Self().Machine {
+		a.Relay.Stream(w, r, m)
+		return
+	}
 	ses, ok := a.sessions.Get(r.PathValue("id"))
 	if !ok {
 		server.WriteError(w, http.StatusNotFound, "no session")
@@ -138,7 +143,7 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) {
 	v := newViewer(conn, ses.ID, a.leases, a.now)
 	v.readOnly = caller.ReadOnly()
 	go v.readLoop(ctx)
-	go v.pinger(ctx, cancel)
+	go pinger(ctx, conn, cancel)
 	log := a.Log.With("session", ses.ID, "view", attach.View)
 
 	switch attach.View {
