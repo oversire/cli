@@ -137,6 +137,9 @@ func (c *cli) itemDownload(ctx context.Context, f *appFlags, key, id, out string
 		}
 		return d.statusError(res, data)
 	}
+	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(out), ".oversire-*")
 	if err != nil {
 		return err

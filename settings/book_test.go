@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -178,6 +179,46 @@ func TestBook(t *testing.T) {
 				t.Error(p)
 			}
 		})
+	}
+}
+
+// A stored prompt that is equal to its old default gets the new default. A text of the user stays.
+func TestRenewPrompts(t *testing.T) {
+	const oldFiles = "Its files: oversire vendor run --project {project} -- wi attachment download {item} --dir .oversire/{key}"
+	const newFiles = "Its files: oversire item attachment ls {key} lists them. " +
+		"oversire item attachment get {key} ID --out .oversire/{key}/NAME saves one."
+	b, err := settings.Open(settings.Options{Path: filepath.Join(t.TempDir(), "settings.json"), Machine: "mbp", Rows: &rows{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit := func(change func(runtime map[string]any)) {
+		t.Helper()
+		if _, err := b.Edit(t.Context(), person, settings.Projects, func(v map[string]any) error {
+			change(v["runtime"].(map[string]any))
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var defaults, got map[string]any
+	edit(func(runtime map[string]any) {
+		defaults = maps.Clone(runtime)
+		refine := defaults["refinePrompt"].(string)
+		if !strings.Contains(refine, newFiles) {
+			t.Fatalf("the default has no %q", newFiles)
+		}
+		runtime["refinePrompt"] = strings.Replace(refine, newFiles, oldFiles, 1)
+		runtime["sessionIntakePrompt"] = "My text. " + oldFiles
+	})
+	if err := b.RenewPrompts(t.Context(), person); err != nil {
+		t.Fatal(err)
+	}
+	edit(func(runtime map[string]any) { got = maps.Clone(runtime) })
+	for key, want := range map[string]any{"refinePrompt": defaults["refinePrompt"], "sessionIntakePrompt": "My text. " + oldFiles,
+		"snapPrompt": defaults["snapPrompt"]} {
+		if got[key] != want {
+			t.Errorf("%s = %q, want %q", key, got[key], want)
+		}
 	}
 }
 

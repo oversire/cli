@@ -799,6 +799,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		if err := runbookBooks.Seed(ctx); err != nil {
 			c.log.Warn("runbooks: seed the defaults", "err", err)
 		}
+		if err := prefs.book.RenewPrompts(ctx, server.Who{Type: wire.ActorSystem, Machine: cfg.Machine()}); err != nil {
+			c.log.Warn("settings: renew the default prompts", "err", err)
+		}
 	})
 	prefs.book.Watch(func(s []settings.Section) {
 		prefs.write(ctx)

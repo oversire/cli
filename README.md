@@ -283,6 +283,38 @@ The visor keeps its state in `<data>/visor`, and it serves its API on `<data>/vi
 
 To change the data folder or the number of slots, set `dataDir` or `maxSessions` in `config.json`. `hub pair` keeps these fields.
 
+## Tickets of OverSire
+
+OverSire has its own ticket store (provider `oversire`, account `oversire:home`). It needs no vendor and no token. The home keeps it in `<data>/core.db`, and the bytes of the files in `<data>/tickets/files/`. These tickets have no other copy, thus set a backup folder.
+
+```sh
+oversire project create APP --name "My app"
+oversire item create --project APP --title "First ticket"
+oversire backup folder /Volumes/Backup/oversire
+```
+
+`item`, `epic`, `intake` and `project` work on these tickets as on a linked tracker. An item of a linked tracker and an item of the store can have a relation.
+
+### Backup
+
+Set the folder with `oversire backup folder PATH`. Use a disk that is not the disk of the data. `""` stops the backup.
+
+The home makes one copy each day and checks it. `oversire backup now` makes one at once. The daemon keeps each copy of the last `backup.keepDays` days (14) and the newest copy of each of the last 8 weeks. A problem shows when there is no folder, when the last good copy is older than 48 hours, when a check failed, or when a file of a ticket has no bytes.
+
+### Restore
+
+1. Stop the daemon: `oversire daemon uninstall`, or end `oversire daemon run`.
+2. Run `oversire backup ls`, then `oversire backup restore NAME`. The command checks the copy first. It changes nothing when the check fails.
+3. Start the daemon: `oversire daemon install`.
+
+The database from before stays next to the new one. The command prints its path. On a new machine, set the folder first: `oversire backup folder PATH`.
+
+### Move of the home
+
+`oversire group home <machine>` moves the tickets with the home. The new home copies the rows and the files. The old home refuses writes during the copy: "The home moves now. Try again in a minute." A new home with no ticket store cannot take the tickets.
+
+When the old home is lost, `oversire group recover-home --force` makes this machine the home. The tickets are only on the lost machine, thus restore a backup after that.
+
 ## History
 
 A `sessionHistory` order gives a `SessionDigest` (`contract/schema/session-digest.json`): the earlier turns in short, and the last turns with the full agent text.
@@ -383,9 +415,12 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire group requests`, `approve <id>`, `deny <id>` | List and decide the join requests. |
 | `oversire group request-code`, `admit <machine> <code>` | Join the other way: the new machine shows a code, and a member admits it. |
 | `oversire group remove <machine or device>`, `rotate` | Remove a member, a shim or a CLI, or make a new group secret. |
-| `oversire group home <machine>` | Move the home to a member. The command runs only on the home. It asks the new home to copy the stores first (`POST /v1/group/take-home`, internal). Then it moves the home, the automations and the mirror source. A new home that does not answer stops the move with 502. A Windows machine cannot be the home, so it refuses the move. |
+| `oversire group home <machine>` | Move the home to a member. The command runs only on the home. It asks the new home to copy the stores first (`POST /v1/group/take-home`, internal). Then it moves the home, the automations and the mirror source. A new home that does not answer stops the move with 502. The tickets of OverSire move with the home (see "Tickets of OverSire"). A Windows machine cannot be the home, so it refuses the move. |
 | `oversire group recover-home [--from <machine>] [--force] [--yes]` | Make this machine the home when the home machine is lost for good. The command runs on a WORKER: a member that is not the home. The daemon refuses when the old home answers `whoami`, or when its `lastSeen` in the roster is less than 15 min ago and there is no `--force`. The command prints the old home and asks you to type its name. `--yes` asks nothing and needs `--from`. The old home becomes a WORKER when it comes back. The move writes one `group.home_recovered` row. A Windows machine refuses. |
 | `oversire group take-state [--yes]` | Give the state to the daemon of the home when an old app holds it and cannot run a new version. It asks one time: the daemon uses its own copy. Changes that only an old OverSire app has do not come to the daemon. An agent cannot run it. |
+| `oversire backup now\|ls`, `check [NAME]` | Copy the tickets of OverSire to the backup folder now, list the copies, or check one (without NAME, the newest). |
+| `oversire backup folder [PATH]` | Show or set the backup folder of the home. Only a person sets it. |
+| `oversire backup restore NAME` | Put a copy back on this machine. The daemon must be off. Only a person runs it. |
 | `oversire group peers [--json]` | List the daemons that answer on the tailnet: machine, version, group and address. Use the address as the host of `group ask` and `join`. |
 | `oversire group ask <host>` | Ask the member at host to add this machine. It prints the request id and the confirm code. A member runs `group approve <id>`. Only a machine with no group can ask. |
 | `oversire machine sessions M [--json]` | List the agent sessions on machine M of the group (`machine.sessions`). The daemon runs the `machine` commands. An offline machine gives a notice. |
@@ -461,6 +496,8 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire project statuses\|labels\|people [P] [--project P]` | List the statuses (name, group, category, id), the labels or the tracker members of a project. `people` marks you with `(you)`. A tracker without labels answers "<Tracker> has no labels." |
 | `oversire project labels [P] --add NAME [--color #RRGGBB]` | Make a label in the tracker project. It prints the id. The default color is `#3B82F6`. `--color` needs `--add`. |
 | `oversire project refresh [P] [--project P]` | Load the project from the tracker again. |
+| `oversire project create KEY --name N`, `project archive KEY [--undo]` | Make a project of the tickets of OverSire, or take it out of the lists. |
+| `oversire project statuses [P] --add NAME --group G` | Make a status. G is `backlog`, `unstarted`, `started`, `completed` or `cancelled`. |
 | `oversire project review [P] [--project P] [--mode auto\|local\|pr] [--base REPO=BRANCH]... [--merge squash\|merge\|rebase] [--ship-merge on\|off] [--cleanup on\|off]` | Show or set the review mode of a project. With no flag it prints the setting, the mode in use, the mode that the daemon detects, the merge method, the ship and cleanup switches and the base of each repo. A flag sets the value. `--base REPO=` clears the base of a repo. The daemon runs it. See "Pull request mode". |
 | `oversire project links [P] [--project P] [--add X]... [--remove X]... [--set X,Y\|--none] [--root DIR\|none] [--branch T\|none]` | Show or set the Links card of a project: the GitHub links (an org or `owner/repo`), the workspace folder and the branch name template. With no flag it prints the card and the repos of the workspace folder that no link covers. `--set` replaces all links, `--none` removes all. The value `none` clears `--root` and `--branch`. A bad link is a usage error. The daemon runs it and saves the change in its settings. |
 | `oversire project artifacts [P] [--to mac\|claude:<name>\|none]` | Show or set where the new artifacts of a project go: This Mac (the default) or a defined account of Claude (`claude:<name>`, see `/ui/settings/accounts`). With no flag it prints the target and its title. `--to` changes the target; `none` goes back to This Mac. The old artifacts stay where they are: run `oversire artifact move --project P --to T` to move them. A bad target is a usage error. The daemon runs it. |
@@ -592,11 +629,11 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire activity list [--project P] [--unread] [--limit N] [--json]` | List the tracker activity, newest first: AT, KEY, ACTOR and TEXT. A star marks an unread row. N is 1 to 200; the default is 30. |
 | `oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--created-since DATE] [--limit N]` | List the loaded items as a table: KEY, STATUS, ASSIGNEES, TITLE. DUE and EST columns show when an item has them. `--created-since` keeps the items made on that day (YYYY-MM-DD) or later. It drops an item with no creation time. `--group` takes `todo`, `progress`, `review`, `blocked` or `done`, separated by commas. `--mine` keeps your items. |
 | `oversire item search <text> [--project P] [--limit N]` | Search the items of the trackers. It also finds items that the daemon has not read. It prints KEY, STATUS and TITLE. |
-| `oversire item show <KEY> [--project P] [--json]` | Print an item and its comments as Markdown. `--project` lets you give only the number. `--json` prints the item object of `item.get`. The daemon answers: it reads the comments from the tracker (Plane or Big Timer). See "Work reads". |
+| `oversire item show <KEY> [--project P] [--json]` | Print an item and its comments as Markdown. `--project` lets you give only the number. `--json` prints the item object of `item.get`. The daemon answers: it reads the comments from the tracker. It gives the revision when the tracker has one. It also takes the old address of a moved ticket, as `item context` does. See "Work reads". |
 | `oversire item history <KEY> [--limit N]` | Print the timeline of an item, oldest first: time, actor and change. `--limit` keeps the newest N entries. The tracker must have a timeline. |
 | `oversire item create --project P --title T [--body-file F\|-] [--status S] [--priority X] [--parent KEY] [--label L]... [--epic E] [--worktree DIR\|here] [--share-parent-group] [--make-group]` | Make an item. It prints the key, then the worktree lines: `Worktree: .wt/acme-9 on mbp`, `Branch:` and `Review in:` (the parent). The daemon binds each new item to a worktree folder, by default `.wt/{key}`. `--worktree here` binds the working folder. `--share-parent-group` puts a sub-item in the group of its parent. `--make-group` makes the folder on this Mac. Status, priority and label names map to ids in the daemon. |
 | `oversire item bind <KEY> [--worktree DIR\|here] [--share-parent-group]` | Bind an item to a worktree folder. The review of the item then reads that folder, also when it is outside `.wt/`. |
-| `oversire item edit <KEY> [--title T] [--body-file F\|-] [--start DATE] [--due DATE] [--estimate E]` | Change the title, the Markdown description, the start day, the due day or the estimate. A DATE is YYYY-MM-DD. `none` removes a value. A bad date exits with code 2. The tracker must support dates or estimates. |
+| `oversire item edit <KEY> [--title T] [--body-file F\|-] [--start DATE] [--due DATE] [--estimate E] [--revision N]` | Change the title, the Markdown description, the start day, the due day or the estimate. A DATE is YYYY-MM-DD. `none` removes a value. A bad date exits with code 2. The tracker must support dates or estimates. With `--revision`, the write fails when the title or the description changed after that revision. |
 | `oversire item status <KEY> <status> [--force] [--sub-items]` | Set the status. The status is an id, a name, or `todo`, `progress`, `review`, `blocked` or `done`. `--force` closes a parent that has open sub-items. `--sub-items` sets the open sub-items at all levels to the same status. |
 | `oversire item start <KEY>`, `done <KEY> [--force] [--sub-items]`, `reopen <KEY>` | Set the item in progress and assign it to you, set it to done, or move it back to in progress. |
 | `oversire item assign <KEY> --me \| PERSON... \| --none` | `--me` adds you and keeps the others. A person is an id, a name or `me`. A list replaces the assignees. `--none` removes all. |
@@ -608,6 +645,11 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire item parent <KEY> <PARENT\|none>` | Set the parent, or remove it with `none`. |
 | `oversire item link <KEY> <URL> [--title T]` | Add a web link. The URL is http or https. |
 | `oversire item attach <KEY> <FILE> [--name N]` | Upload a file of at most 10 MB. |
+| `oversire item attachment ls KEY...`, `get KEY ID --out FILE`, `rm KEY ID` | List the files of an item, save one, or remove one. Plane and Big Timer do not remove a file. |
+| `oversire item comments KEY...`, `comment edit KEY ID --body-file F\|-`, `comment rm KEY ID` | List the comments with their ids, change one, or remove one. |
+| `oversire item links KEY...`, `unlink KEY URL` | List the web links, or remove one. |
+| `oversire item archive KEY... [--undo]` | Take items out of the lists, or bring them back. An item with a live session stays. |
+| `oversire item delete KEY...`, `restore KEY...` | Delete items, or bring them back in 30 days. An item with sub-items or with a live session stays. An agent needs the approval for a delete. |
 | `oversire item context <KEY> [--json]` | Show all that OverSire knows about an item: sub-items, relations, areas, branch, PRs, runs, sessions, questions and the queue state. It prints JSON. The daemon answers. |
 | `oversire item usage <KEY> [--tree] [--by phase\|agent\|model\|session\|day] [--since D] [--until D] [--cost] [--json]` | Show the tokens of an item. Default `--by phase`. `--tree` adds the sub-items. See "Usage totals". |
 | `oversire item time <KEY> [--tree] [--wall] [--spans] [--agent main\|ID] [--since T] [--until T] [--json]` | Show the agent time of an item: model, machine, remote, you and tools, the phases, the agents, the waits on you, the commands and the longest spans. `--tree` adds the sub-items (or the items of an epic) with one row for each item. `--wall` adds the wall time. `--spans` lists the spans. See "Agent time". |
@@ -1623,6 +1665,7 @@ The daemon owns the agent runtimes of this machine: `oversire`, and `orca` when 
 | `POST /v1/items/{key}/catch-up/confirm` | Member access, people only. Body `CatchConfirm` `{id}`. Answers the `CatchUp`. 404: no such choice. |
 | `POST /v1/items/{key}/seen` | Member access, people only. Sets the last look. Answers the `CatchUp`. |
 | `GET /v1/item-images/{id}?key=` or `?project=&intake=` | member | The bytes of a picture of an item or of an intake item: PNG, JPEG, GIF or WebP by content, at most 20 MB. An id that is not a picture of the item gets 404. |
+| `GET /v1/item-files/{id}?key=` | member | The bytes of a file of an item, as a download (`Content-Disposition: attachment`). A member sends the call to home. The command is `item attachment get`. |
 | `GET /v1/ci/digest` | member | The last digest of the morning: `day`, `facts` and `summary`. An empty `day` means that there is none. |
 | `POST /v1/sessions/{id}/handover` | Member access. Body `SessionHandover` `{view}`, with `chat` or `terminal`. Moves an `oversire` session between its chat (agent-wire) and the agent CLI in a terminal, and answers 202. A move to the terminal starts at the end of the turn. A move to chat waits until the user quits the agent CLI. The `view` of the session in `/v1/sessions` and in the `session` frames tells where it is. 400: a bad view. 404: no such session. 409: the session ended, starts, or moves now. 501: the agent CLI has no resume command (only claude and codex have one). The runtimes that can move a session have the capability `sessionHandover`. |
 
@@ -2094,7 +2137,7 @@ The `oversire` agent skill (OVERSIRE-434) makes, plans, works and closes tracker
 - `autopilot` runs `oversire autopilot on --dry-run`, shows the plan, and runs `oversire autopilot on`. OverSire asks for a yes. After the yes the session can end. Pause and off run at once.
 - `run` makes this session the conductor of a run (an epic or the sub-items of a parent, see "Conductor runs"): `oversire conduct start <scope> --dry-run`, then the start, then it follows `oversire conduct playbook`. The prompt of each worker is `conduct/text/worker.md`: the rules of a worker, the spec files in `$RUN/specs/`, the report in `$RUN/reports/` and the UI shots in `$RUN/shots/`.
 - `delegate` starts a background Overseer (model sonnet) with a fixed prompt. The Overseer drives a worker through `oversire worker` (see "Workers"): `worker start`, then `worker wait --timeout 8m` in a loop, then one action for each wake. It gives back `READY: ...` or `BLOCKED: ...`. `done` runs `oversire worker stop`, and `oversire ticket done` packs the turns of the worker as `<KEY>-worker-turns` beside the transcript.
-- The skill uses `oversire item`, `oversire project` and `oversire intake` for each tracker (Plane and Big Timer). It uses `oversire vendor run` for the list and delete of attachments. The CLI makes no tracker calls.
+- The skill uses `oversire item`, `oversire project` and `oversire intake` for each tracker (OverSire, Plane and Big Timer). It uses `oversire vendor run` only for the delete of an attachment on Plane. The CLI makes no tracker calls.
 - `TestSkillCommandsExist` fails when the body names an `oversire` command that is not in the usage.
 
 ## Release

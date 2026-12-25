@@ -111,7 +111,7 @@ func TestItemAttachmentGet(t *testing.T) {
 		io.WriteString(w, "bytes")
 	}})
 	dir := t.TempDir()
-	file := filepath.Join(dir, "a.txt")
+	file := filepath.Join(dir, "new", "a.txt")
 	if err := c.dispatch(context.Background(), []string{"item", "attachment", "get", "fake-1", "f1", "--out", file}); err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestItemAttachmentGet(t *testing.T) {
 		t.Errorf("an unknown file: %v", err)
 	}
 	// A failed download keeps the file and leaves no temporary file.
-	left, err := os.ReadDir(dir)
+	left, err := os.ReadDir(filepath.Dir(file))
 	if err != nil || len(left) != 1 {
 		t.Errorf("files = %v, %v", left, err)
 	}

@@ -335,6 +335,39 @@ func (b *Book) Edit(ctx context.Context, who server.Who, s Section, change func(
 	})
 }
 
+// oldLines are the lines of the default prompts from before `oversire item attachment`, each with its new line.
+var oldLines = map[string][2]string{
+	"refinePrompt":        {oldFiles, newFiles},
+	"sessionIntakePrompt": {oldFiles, newFiles},
+	"snapPrompt": {"Download them: oversire vendor run --project {project} -- wi attachment download {item} --dir {dir}",
+		"Download them: oversire item attachment ls {key}, then for each file oversire item attachment get {key} ID --out {dir}/NAME"},
+}
+
+const (
+	oldFiles = "Its files: oversire vendor run --project {project} -- wi attachment download {item} --dir .oversire/{key}"
+	newFiles = "Its files: oversire item attachment ls {key} lists them. " +
+		"oversire item attachment get {key} ID --out .oversire/{key}/NAME saves one."
+)
+
+// RenewPrompts gives a stored prompt that is equal to its old default the new default. It keeps a text of the user.
+func (b *Book) RenewPrompts(ctx context.Context, who server.Who) error {
+	if b.Unset() {
+		return nil
+	}
+	defaults, _ := defaultOf(Projects)["runtime"].(map[string]any)
+	_, err := b.Edit(ctx, who, Projects, func(v map[string]any) error {
+		runtime, _ := v["runtime"].(map[string]any)
+		for key, line := range oldLines {
+			stored, _ := runtime[key].(string)
+			if next, _ := defaults[key].(string); stored != "" && strings.Replace(stored, line[0], line[1], 1) == next {
+				runtime[key] = next
+			}
+		}
+		return nil
+	})
+	return err
+}
+
 // change writes the value that next gives, and the row and the watchers when a key changed.
 func (b *Book) change(ctx context.Context, who server.Who, s Section, next func(map[string]any) (map[string]any, string, error)) ([]string, error) {
 	keys, watch, err := b.commit(who, s, next)

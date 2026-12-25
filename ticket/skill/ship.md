@@ -82,7 +82,7 @@ Goal: one run takes a ticket from its text to {{if eq .Review.Mode "pr"}}a merge
   - Post the result comment: `oversire item comment <KEY> --body-file <file>`.
   - Set the ticket to Done: `oversire item done <KEY>`.
   - Each sub-item is Done since its merge into the parent branch. For a sub-item that is not Done, run `oversire item comment <SUB> --body-file -`, then `oversire item done <SUB>`.
-  - Run `oversire ticket done <KEY>`. Delete the old transcript attachments with `oversire vendor run --project <PROJECT> -- wi attachment list|delete`. Upload the new files with `oversire item attach`.
+  - Run `oversire ticket done <KEY>`. Delete the old transcript attachments as step 4 of `done` tells (`oversire item attachment ls|rm`). Upload the new files with `oversire item attach`.
 {{if eq .Review.Mode "pr" -}}
 - OverSire sets Done after the PR merge. Check the state with `oversire item show <KEY>`. Set Done only if it is not Done. Do not set Done for an open PR.
 {{else -}}
