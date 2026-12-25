@@ -1,0 +1,209 @@
+.ins .two-c {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px 44px;
+  align-items: start;
+}
+.ins .tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 22px;
+}
+.ins .big {
+  display: block;
+  margin: 5px 0 4px;
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.ins .tiles .under {
+  display: block;
+}
+.ins .tiles a {
+  text-decoration: none;
+}
+.ins .tiles a:hover .big {
+  text-decoration: underline;
+}
+.ins .tiles .fail,
+.ins .tiles .pass {
+  color: var(--c);
+}
+.ins .value {
+  min-height: 18px;
+  text-align: right;
+}
+.ins .axis {
+  font-size: 11px;
+  margin: 2px 0 4px;
+}
+.ins .plot {
+  display: block;
+  overflow: visible;
+  box-shadow: 0 1px var(--line);
+}
+.ins .plot .hit {
+  fill: transparent;
+}
+.ins .plot .val {
+  fill: var(--edge);
+}
+.ins .plot .before {
+  fill: none;
+  stroke: var(--edge);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+}
+.ins .plot .b:hover .val,
+.ins .plot .b.on .val {
+  fill: var(--sky);
+}
+.ins .plot.cells {
+  box-shadow: none;
+}
+.ins .plot .cell {
+  fill: var(--sky);
+  stroke: var(--line);
+}
+.ins .plot .b.on .cell {
+  stroke: var(--ink);
+}
+.ins .mark {
+  stroke: var(--panel);
+  stroke-width: 1.5;
+  fill: var(--panel);
+}
+.ins .legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  list-style: none;
+  margin-top: 8px;
+}
+.ins .legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ins .hbars {
+  list-style: none;
+}
+.ins .hbars li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 34px;
+}
+.ins .hbars .name {
+  width: 42%;
+}
+.ins .hbars .bar {
+  flex: 1;
+}
+.ins .hbars .bar > i {
+  background: var(--edge);
+}
+.ins .num {
+  min-width: 72px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.ins .tbl {
+  overflow-x: auto;
+}
+.ins table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.ins th {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--mute);
+}
+.ins th,
+.ins td {
+  padding: 6px 12px 6px 0;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.ins td:first-child {
+  white-space: normal;
+}
+.ins .seg {
+  flex-wrap: wrap;
+}
+.ins .seg label {
+  white-space: nowrap;
+}
+.ins .sec {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 32px;
+}
+.ins .stack {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+.ins .wrap {
+  flex-wrap: wrap;
+}
+.ins .list {
+  padding-left: 18px;
+}
+.ins pre.diff {
+  overflow-x: auto;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--soft);
+  font: 12px / 1.5 var(--mono);
+}
+.ins .diff .add {
+  background: var(--add);
+  color: var(--grn);
+}
+.ins .diff .del {
+  background: var(--del);
+  color: var(--ver);
+}
+.ins .limits {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.ins .windows {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px 22px;
+  margin-top: 8px;
+}
+.ins .windows p {
+  margin-top: 6px;
+}
+.ins .windows .warn,
+.ins .windows .fail {
+  color: var(--c);
+}
+/* A repository under its organization. */
+.ins td .sub {
+  padding-left: 14px;
+}
+.ins .btn[aria-disabled="true"] {
+  opacity: 0.45;
+}
+.ins .spark {
+  fill: none;
+  stroke: var(--edge);
+  stroke-width: 1.5;
+}
+@media (max-width: 760px) {
+  .ins .two-c {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

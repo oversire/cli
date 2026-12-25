@@ -327,7 +327,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire ci dispatch WORKFLOW [--ref REF] [-f key=value]... [--wait] [--timeout 30m] [--json]` | Start a workflow on a ref. WORKFLOW is its id, name or file name. The default ref is the branch of the git folder when it has an upstream, else the default branch. The output shows the ref. |
 | `oversire ci approve RUN [--env NAME]... [--comment TEXT] [--json]` | Approve the deployments that wait for a review on a run. The default is all environments that wait. |
 | `oversire ci ignore RUN [--repo R] [--off] [--json]` | Hide a failed or stuck run from the status light. `--off` shows it again. The daemon keeps the mark (`run.ignore`). RUN is an id or a run URL. |
-| `oversire ci stats [--repo R] [--days 7\|30] [--json]` | Show the CI use of the repos on home: runs, minutes, pass rate, median and p90 time, reruns, hung runs, and a table of repos and workflows. `--repo` limits the stats to its owner and the tables to the repo. `GET /v1/ci/stats`. |
+| `oversire ci stats [--repo R] [--days 7\|30] [--report] [--json]` | Show the CI use of the repos on home: runs, minutes, pass rate, median and p90 time, reruns, hung runs, and a table of repos and workflows. `--repo` limits the stats to its owner and the tables to the repo. `GET /v1/ci/stats`. `--report` prints a Markdown report for an agent (`?report=1`). |
 | `oversire pr ls [--repo R] [--state S] [--mine] [--limit N] [--json]` | List the pull requests that OverSire loaded, with the item key of each. Without `--repo` it uses the origin of the git folder, or all repos. The app does it (`pr.list`). |
 | `oversire pr show N [--repo R] [--json]` | Show a pull request: branches, review, size, labels, latest runs and body (`pr.get`). |
 | `oversire pr approve\|request-changes\|comment N [--repo R] [--body-file F\|-]` | Approve, ask for changes or comment. `request-changes` and `comment` need `--body-file`. `-` reads stdin. |
@@ -1565,7 +1565,7 @@ While the daemon owns the automatic work, it asks the AI engine on Monday after 
 
 A new finding writes the event `verify.finding.opened`. A change of state writes `verify.finding.changed`. Both send the frame `{"type":"verifyFinding","finding":{...}}` on `GET /v1/connect`.
 
-`oversire verify findings [--state S]... [--repo R]... [--org O] [--limit N] [--json]` lists them. `findings show ID`, `findings ignore ID --reason R [--days N|--always]`, `findings state ID new|open|inProgress [--item KEY] [--session ID]`, `findings run` and `findings rank` do the rest. `findings show` also prints the AI fields (the diff is marked "proposed, not checked") and the links: item, run, session and PR.
+`oversire verify findings [--state S]... [--repo R]... [--org O] [--limit N] [--json]` lists them. `findings show ID`, `findings ignore ID --reason R [--days N|--always]`, `findings state ID new|open|inProgress [--item KEY] [--session ID]`, `findings run` and `findings rank` do the rest. `findings show` also prints the AI fields (the diff is marked "proposed, not checked") and the links: item, run, session and PR. The list has the What changed note above it. `findings show ID --prompt` prints the text of "Copy prompt" (the field `prompt` of `GET /v1/verify/findings/{id}`).
 
 ### Test maps
 

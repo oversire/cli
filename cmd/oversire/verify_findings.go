@@ -18,7 +18,7 @@ import (
 
 const findingsUsage = `usage:
   oversire verify findings [--state S]... [--repo R]... [--org O]... [--limit N] [--json]
-  oversire verify findings show ID [--json]
+  oversire verify findings show ID [--prompt] [--json]
   oversire verify findings ignore ID --reason TEXT [--days N | --always] [--json]
   oversire verify findings state ID new|open|inProgress [--item KEY] [--session ID] [--json]
   oversire verify findings run [--json]
@@ -27,7 +27,9 @@ const findingsUsage = `usage:
 A finding is a pattern of CI waste that the home daemon found in 30 days of history. The daemon runs the detectors each hour.
 rank asks the AI engine to rank the findings again and to write the What changed note. The daemon does it each Monday.
 fix makes a tracker item for the finding. The mode session (default) also starts the Fix runbook. A human runs it, not an agent.
-show prints the rank, the reason and the fix steps of the weekly AI job, and the links of the fix.
+The list has the What changed note of the weekly AI job above it.
+show prints the rank, the reason and the fix steps of the weekly AI job, and the links of the fix. --prompt prints only the
+text of "Copy prompt".
 The state inProgress needs --item or --session, or a link that the finding has.
 --by agent marks a change as one of an agent. The default is agent in an agent session (CLAUDE_CODE_SESSION_ID, CODEX_THREAD_ID or OPENCODE_SESSION_ID), else human.`
 
@@ -100,6 +102,9 @@ func (c *cli) findingList(ctx context.Context, args []string) error {
 	if *asJSON {
 		return c.ciJSON(page)
 	}
+	if err := c.printNote(ctx, d); err != nil {
+		return err
+	}
 	if len(page.Findings) == 0 {
 		fmt.Fprintln(c.out, "No findings.")
 		return nil
@@ -118,6 +123,20 @@ func (c *cli) findingList(ctx context.Context, args []string) error {
 	return nil
 }
 
+// printNote prints the What changed note. A home with no note gives 404, and the list stands alone.
+func (c *cli) printNote(ctx context.Context, d daemonClient) error {
+	var n wire.VerifyNote
+	err := d.call(ctx, http.MethodGet, "/v1/verify/note", nil, &n)
+	if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusNotFound {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "What changed (%s):\n%s\n\n", n.At.Format(time.DateOnly), strings.TrimSpace(n.Text))
+	return nil
+}
+
 func (c *cli) findingID(args []string, setup func(fs *flag.FlagSet)) (id string, asJSON *bool, by *string, err error) {
 	_, asJSON, by, pos, err := c.findingFlags("id", args, setup)
 	if err != nil || len(pos) != 1 {
@@ -127,7 +146,8 @@ func (c *cli) findingID(args []string, setup func(fs *flag.FlagSet)) (id string,
 }
 
 func (c *cli) findingShow(ctx context.Context, args []string) error {
-	id, asJSON, _, err := c.findingID(args, nil)
+	var prompt *bool
+	id, asJSON, _, err := c.findingID(args, func(fs *flag.FlagSet) { prompt = fs.Bool("prompt", false, "print the text of Copy prompt") })
 	if err != nil {
 		return err
 	}
@@ -141,6 +161,10 @@ func (c *cli) findingShow(ctx context.Context, args []string) error {
 	}
 	if *asJSON {
 		return c.ciJSON(f)
+	}
+	if *prompt {
+		fmt.Fprintln(c.out, f.Prompt)
+		return nil
 	}
 	c.printFinding(f)
 	return nil

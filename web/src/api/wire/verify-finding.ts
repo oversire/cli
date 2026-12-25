@@ -32,6 +32,7 @@ export type VerifyFinding = {
   minutes30d?: number
   openedAt: Date
   pr?: string
+  prompt?: string
   rank?: number
   reason?: string
   repo: string

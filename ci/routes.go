@@ -605,5 +605,8 @@ func (r *Routes) stats(w http.ResponseWriter, req *http.Request) {
 		r.fail(w, err)
 		return
 	}
+	if q.flag("report") {
+		s.Report = report(s)
+	}
 	server.WriteJSON(w, http.StatusOK, s)
 }

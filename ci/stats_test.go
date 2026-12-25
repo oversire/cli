@@ -183,7 +183,7 @@ func TestCIStatsRouteDaysValidation(t *testing.T) {
 		t.Fatal(e)
 	}
 	var got map[string]any
-	a.getJSON("/v1/ci/stats?days=7", 200, &got)
+	a.getJSON("/v1/ci/stats?days=7&report=1", 200, &got)
 	raw, err := os.ReadFile(filepath.Join("..", "contract", "fixtures", "ci-stats", "seven-days.json"))
 	if err != nil {
 		t.Fatal(err)

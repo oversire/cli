@@ -141,7 +141,9 @@ func (in *Insights) summary(ctx context.Context, _ action.Call) (action.Answer, 
 	}
 	return action.Answer{
 		Summary: fmt.Sprintf("%d failing %s · %d %s wait · %d items in progress.", failing, runWord, reviews, reviewWord, progress),
-		Data:    map[string]any{"runs": runs, "prs": prs, "items": items, "merged": merged, "sessions": sessions},
+		Data: map[string]any{"runs": runs, "prs": prs, "items": items, "merged": merged, "sessions": sessions,
+			// The first day of the week that the counts of each day are of.
+			"weekStart": w[0].Format(time.DateOnly)},
 	}, nil
 }
 

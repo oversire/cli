@@ -41,7 +41,7 @@ const ciUsage = `usage:
   oversire ci dispatch WORKFLOW [--repo R] [--ref REF] [-f key=value]... [--wait] [--timeout 30m] [--json]
   oversire ci approve RUN [--repo R] [--env NAME]... [--comment TEXT] [--json]
   oversire ci ignore RUN [--repo R] [--off] [--json]
-  oversire ci stats [--repo R] [--days 7|30] [--json]
+  oversire ci stats [--repo R] [--days 7|30] [--report] [--json]
   oversire ci digest [--json]
 ignore hides a failed or stuck run from the status light. --off shows the run again. stats shows the CI use of all repos; --repo limits the tables to one repo.
 REF is a SHA, a branch, #PR, a PR URL or a run URL. The default is HEAD. R is owner/name; the default is the origin of the git folder.
@@ -300,7 +300,11 @@ func (c *cli) ciDigest(ctx context.Context, args []string) error {
 
 func (c *cli) ciStats(ctx context.Context, args []string) error {
 	var days *int
-	_, repoFlag, asJSON, pos, err := c.ciFlags("stats", args, func(fs *flag.FlagSet) { days = fs.Int("days", 7, "7 or 30") })
+	var report *bool
+	_, repoFlag, asJSON, pos, err := c.ciFlags("stats", args, func(fs *flag.FlagSet) {
+		days = fs.Int("days", 7, "7 or 30")
+		report = fs.Bool("report", false, "print the Markdown report for an agent")
+	})
 	if err != nil || len(pos) > 0 {
 		return ciUsageErr()
 	}
@@ -310,6 +314,9 @@ func (c *cli) ciStats(ctx context.Context, args []string) error {
 		return err
 	}
 	q.Set("days", d)
+	if *report {
+		q.Set("report", "1")
+	}
 	repo := ""
 	if *repoFlag != "" {
 		if repo, err = c.ciRepo(ctx, *repoFlag); err != nil {
@@ -327,6 +334,10 @@ func (c *cli) ciStats(ctx context.Context, args []string) error {
 	}
 	if *asJSON {
 		return c.ciJSON(s)
+	}
+	if *report {
+		fmt.Fprint(c.out, s.Report)
+		return nil
 	}
 	c.printCIStats(s, repo)
 	return nil
@@ -1612,7 +1623,7 @@ const ciHelp = `  oversire ci status [REF] [--repo R] [--fresh] [--json]
                                                        start a workflow on a ref (default: the branch with an upstream)
   oversire ci approve RUN [--env NAME]... [--comment TEXT]  approve the deployments that wait on a run
   oversire ci ignore RUN [--off]                       hide a failed or stuck run from the status light, or show it again
-  oversire ci stats [--days 7|30] [--json]             show the CI use of all repos: time, pass rate, reruns, hung runs
+  oversire ci stats [--days 7|30] [--report] [--json]  show the CI use of all repos: time, pass rate, reruns, hung runs
   oversire ci digest [--json]                          show the digest of the morning
                   all ci commands take --repo owner/name; the default is the origin of the git folder
 `
