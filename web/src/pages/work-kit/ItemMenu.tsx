@@ -28,6 +28,9 @@ async function copy(text: string): Promise<void> {
   toast({ title: 'Copied', body: text })
 }
 
+// Copies the address of a page of the app, or the address of a vendor.
+export const copyLink = (to: string) => copy(/^https?:/.test(to) ? to : location.origin + href(to))
+
 async function run(id: string, args: object, changed: () => void): Promise<void> {
   const r = await write(io, id, args)
   if (!r) return
@@ -78,7 +81,7 @@ export function itemMenu(item: ItemFacts, changed: () => void): MenuItem[] {
   return [
     { label: 'Open', run: () => navigate(path) },
     ...(canWrite.value ? writes(item, changed) : []),
-    { label: 'Copy link', icon: 'link', run: () => void copy(location.origin + href(path)) },
+    { label: 'Copy link', icon: 'link', run: () => void copyLink(path) },
     { label: 'Copy key', icon: 'copy', run: () => void copy(item.key) },
     { label: 'Open in the tracker', run: () => void window.open(item.url, '_blank', 'noopener') },
   ]
