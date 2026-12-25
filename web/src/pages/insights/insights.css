@@ -163,6 +163,25 @@
   background: var(--del);
   color: var(--ver);
 }
+.ins .limits {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.ins .windows {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px 22px;
+  margin-top: 8px;
+}
+.ins .windows p {
+  margin-top: 6px;
+}
+.ins .windows .warn,
+.ins .windows .fail {
+  color: var(--c);
+}
 /* A repository under its organization. */
 .ins td .sub {
   padding-left: 14px;

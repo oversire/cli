@@ -4,12 +4,16 @@ import { navigate } from '../../shell/router'
 import { CI } from './ci'
 import { Finding, Findings } from './findings'
 import { findingCounts } from './frame'
+import { Load } from './load'
 import { Overview } from './overview'
+import { Usage } from './usageTab'
 
 const VIEWS = [
   { path: 'insights', title: 'Insights', view: Overview },
   { path: 'insights/ci', title: 'Insights: CI', view: CI },
+  { path: 'insights/load', title: 'Insights: Test load', view: Load },
   { path: 'insights/findings', title: 'Insights: Findings', view: Findings },
+  { path: 'insights/usage', title: 'Insights: Usage', view: Usage },
 ]
 
 // The badge counts the new findings. The read starts when the sidebar first shows it.
