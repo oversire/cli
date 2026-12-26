@@ -74,7 +74,7 @@ func (g fakeGit) GroupRepos(_ context.Context, _, key string) ([]review.ReviewRe
 func sweepRig(t *testing.T, d SweepDaemon) (Sweeper, string) {
 	t.Helper()
 	root := t.TempDir()
-	os.MkdirAll(filepath.Join(root, ".wt", "a-1", "app"), 0o755)
+	must(t, os.MkdirAll(filepath.Join(root, ".wt", "a-1", "app"), 0o755))
 	return Sweeper{Daemon: d, Git: fakeGit{groups: []string{"A-1"}}, Ledger: session.NewLedger(filepath.Join(t.TempDir(), "tickets")),
 		Root: root, Now: func() time.Time { return t0 }}, root
 }
@@ -85,7 +85,7 @@ func TestSweepRows(t *testing.T) {
 		page:     review.ReviewsPage{NotPushed: []work.NotPushed{{Repo: "app", Base: "main", Ahead: 1, Items: []string{"A-1"}}}},
 	}
 	s, root := sweepRig(t, d)
-	s.Ledger.Add(session.TicketSession{Key: "A-1", Harness: "claude", Session: "c9", Role: "work", At: t0.Add(-2 * time.Hour)})
+	must(t, s.Ledger.Add(session.TicketSession{Key: "A-1", Harness: "claude", Session: "c9", Role: "work", At: t0.Add(-2 * time.Hour)}))
 	rep, err := s.Sweep(context.Background(), []string{"a-1"}, "")
 	if err != nil || !rep.Daemon || len(rep.Rows) != 1 {
 		t.Fatal(rep, err)
@@ -113,8 +113,8 @@ func TestSweepMarksSelf(t *testing.T) {
 	}}
 	s, _ := sweepRig(t, d)
 	s.Caller = session.Caller{PaneKey: "p1", Terminal: "term-h2", HarnessSession: "h-ledger"}
-	s.Ledger.Add(session.TicketSession{Key: "A-1", Harness: "claude", Session: "h-ledger", Role: "work", At: t0.Add(-time.Hour)})
-	s.Ledger.Add(session.TicketSession{Key: "A-2", Harness: "claude", Session: "h2", Role: "work", At: t0.Add(-time.Hour)})
+	must(t, s.Ledger.Add(session.TicketSession{Key: "A-1", Harness: "claude", Session: "h-ledger", Role: "work", At: t0.Add(-time.Hour)}))
+	must(t, s.Ledger.Add(session.TicketSession{Key: "A-2", Harness: "claude", Session: "h2", Role: "work", At: t0.Add(-time.Hour)}))
 	rep, err := s.Sweep(context.Background(), []string{"A-1", "A-2"}, "")
 	if err != nil || len(rep.Rows) != 2 {
 		t.Fatal(rep, err)
@@ -144,8 +144,8 @@ func TestSweepDiscoversKeys(t *testing.T) {
 		{ID: "b", Runtime: "orca", Key: "work:B-1", State: session.PhaseWorking},
 	}}
 	s, root := sweepRig(t, d)
-	os.MkdirAll(filepath.Join(root, ".wt", "a-2"), 0o755)
-	s.Ledger.Add(session.TicketSession{Key: "A-3", Session: "x", Role: "work", At: t0})
+	must(t, os.MkdirAll(filepath.Join(root, ".wt", "a-2"), 0o755))
+	must(t, s.Ledger.Add(session.TicketSession{Key: "A-3", Session: "x", Role: "work", At: t0}))
 	rep, err := s.Sweep(context.Background(), nil, "a")
 	if err != nil {
 		t.Fatal(err)
@@ -179,7 +179,7 @@ func TestSweepFindsASharedPlanSession(t *testing.T) {
 
 func TestSweepNoDaemon(t *testing.T) {
 	s, _ := sweepRig(t, fakeSweepDaemon{err: session.ErrNoDaemon})
-	s.Ledger.Add(session.TicketSession{Key: "A-1", Session: "x", Role: "work", At: t0})
+	must(t, s.Ledger.Add(session.TicketSession{Key: "A-1", Session: "x", Role: "work", At: t0}))
 	rep, err := s.Sweep(context.Background(), []string{"A-1"}, "")
 	if err != nil || rep.Daemon || len(rep.Warnings) != 1 {
 		t.Fatal(rep, err)

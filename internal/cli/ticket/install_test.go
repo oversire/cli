@@ -7,6 +7,13 @@ import (
 	"testing"
 )
 
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestInstallWritesClaudeAndCodex(t *testing.T) {
 	home := t.TempDir()
 	i := NewInstaller(home)
@@ -38,13 +45,13 @@ func TestRefreshOnlyOldFiles(t *testing.T) {
 		t.Fatal("refresh made a file", got, err)
 	}
 	p := filepath.Join(home, ".claude", "skills", "oversire", "SKILL.md")
-	os.MkdirAll(filepath.Dir(p), 0o755)
-	os.WriteFile(p, []byte("old "+mark+"\n"), 0o644)
+	must(t, os.MkdirAll(filepath.Dir(p), 0o755))
+	must(t, os.WriteFile(p, []byte("old "+mark+"\n"), 0o644))
 	got, err := i.Refresh()
 	if err != nil || len(got) != 1 || !got[0].Changed {
 		t.Fatal(got, err)
 	}
-	if b, _ := os.ReadFile(p); string(b) != thin["claude"] {
+	if b, _ := os.ReadFile(p); string(b) != thinFiles()["claude"] {
 		t.Fatal(string(b))
 	}
 	if _, err := os.Stat(filepath.Join(home, ".codex")); err == nil {
@@ -55,8 +62,8 @@ func TestRefreshOnlyOldFiles(t *testing.T) {
 func TestInstallKeepsForeignFile(t *testing.T) {
 	home := t.TempDir()
 	p := filepath.Join(home, ".claude", "skills", "oversire", "SKILL.md")
-	os.MkdirAll(filepath.Dir(p), 0o755)
-	os.WriteFile(p, []byte("mine"), 0o644)
+	must(t, os.MkdirAll(filepath.Dir(p), 0o755))
+	must(t, os.WriteFile(p, []byte("mine"), 0o644))
 	if _, err := NewInstaller(home).Install(); err == nil {
 		t.Fatal("no error")
 	}
