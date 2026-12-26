@@ -77,8 +77,7 @@ func (l *Hints) Head() int64 {
 	return l.head
 }
 
-// Append adds the event and pokes each subscriber. A slow subscriber misses pokes, not events.
-// With a keeper, it queues the hint for Run. A full queue drops the hint.
+// Append adds the event. With a keeper, it queues the hint for Run. A full queue drops the hint.
 func (l *Hints) Append(e ProviderEvent) {
 	l.mu.Lock()
 	en := hintEntry{seq: l.head + 1, e: e}
