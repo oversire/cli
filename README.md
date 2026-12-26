@@ -2118,6 +2118,7 @@ The layout:
 | `internal/core/secret` | The token storage, and the Keychain store of one service. |
 | `internal/session` | The session types, the session book, the account of each session and the event rows of the book. |
 | `internal/session/ask` | Sends a question to a session and waits for the turn end (`POST /v1/sessions/{id}/ask`). |
+| `internal/session/hooks` | The harnesses of the hooks, their plugins, the installer, the hook settings and the watch of the harness settings files. |
 | `internal/agent` | The types of the agent definitions, the agent accounts and the secret names. |
 | `internal/agent/agents` | The catalog of the shared agents: their checks, the env of a start and the test of an agent. |
 | `internal/agent/agentsecret` | The secret env of the agents on home: the index of the keys, the values and the resolve at a launch. |
@@ -2133,7 +2134,7 @@ The layout:
 | `internal/adapter/aiapi` | The calls with the API key, in the OpenAI and the Anthropic format. |
 | `internal/adapter/peer` | The HTTP call to the daemon of a different machine. |
 | `internal/adapter/zaiquota` | The plan quota of a z.ai GLM Coding Plan key. |
-| `internal/server` | The route, caller and action types, the JSON replies, the live stream, the web reports, the log routes, the `/v1/agents`, `/v1/agent-secrets`, `/v1/agent-accounts` and `/v1/ai/key` routes, the account and ask routes of the sessions, and the settings, project, account, import and AI actions. |
+| `internal/server` | The route, caller and action types, the JSON replies, the live stream, the web reports, the log routes, the `/v1/agents`, `/v1/agent-secrets`, `/v1/agent-accounts`, `/v1/ai/key`, `/v1/hooks/install` and `/v1/hooks/settings` routes, the account and ask routes of the sessions, and the settings, project, account, import and AI actions. |
 | `internal/fleet` | The access level of a browser. |
 | `provider` | The seams of a tracker, a code host and a CI, the registry and the call gate. |
 | `provider/github` | The one door to GitHub: `gh` calls, kept answers and block rules. |
