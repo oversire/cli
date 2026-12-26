@@ -16,6 +16,7 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/core/obs"
+	"github.com/oversire/cli/internal/flow/conduct"
 	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/session"
@@ -194,7 +195,7 @@ func eventFixture(t *testing.T, kind string) wire.Event {
 
 func TestConductRows(t *testing.T) {
 	st, w := openWith(t, nil, "flarco@gmail.com")
-	r := NewConductRows(w)
+	r := conduct.NewRows(w)
 	t0 := time.Date(2026, 12, 21, 20, 10, 0, 0, time.UTC)
 	const conductor, worker = "opencode/ses_d69f83e8", "opencode/ses_d69e0177"
 	run := wire.ConductRun{ID: "r-4a44bd", Scope: wire.ConductScope{Kind: wire.ConductEpic, Project: "OVERSIRE", ShortID: "4a44bd", Item: "EPIC-7C21B1F0C2D4", Title: "Critical path"},
@@ -270,13 +271,13 @@ func TestConductRows(t *testing.T) {
 
 func TestConductRowsWriteEachLineOnce(t *testing.T) {
 	st, w := open(t)
-	r := NewConductRows(w)
+	r := conduct.NewRows(w)
 	t0 := time.Date(2026, 12, 21, 20, 10, 0, 0, time.UTC)
 	run := wire.ConductRun{ID: "r-a", Scope: wire.ConductScope{Kind: wire.ConductParent, Key: "OVERSIRE-1097", Item: "OVERSIRE-1097"}, Machine: "mbp",
 		State: wire.ConductRunning, Started: t0, Log: []wire.ConductLogLine{{At: t0, Kind: wire.KindConductStarted, ActorType: wire.ActorHuman}}}
 	r.OnChange(run)
 	r.OnChange(run)
-	NewConductRows(w).OnChange(run) // a restart: the ids are the same, so the store drops the rows.
+	conduct.NewRows(w).OnChange(run) // a restart: the ids are the same, so the store drops the rows.
 	run.Log = append(run.Log,
 		wire.ConductLogLine{At: t0, Text: "1091 parked before its tests.", ActorType: wire.ActorSystem, Actor: "oversire"},
 		wire.ConductLogLine{At: t0.Add(time.Minute), Kind: wire.KindConductPaused, Text: "Run paused.", ActorType: wire.ActorHuman})
@@ -303,7 +304,7 @@ func TestConductRowsFinishOutcome(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			st, w := open(t)
-			NewConductRows(w).OnChange(wire.ConductRun{ID: "r", Scope: wire.ConductScope{Kind: wire.ConductParent, Key: "OVERSIRE-1097", Item: "OVERSIRE-1097"},
+			conduct.NewRows(w).OnChange(wire.ConductRun{ID: "r", Scope: wire.ConductScope{Kind: wire.ConductParent, Key: "OVERSIRE-1097", Item: "OVERSIRE-1097"},
 				State: c.state, Finish: c.finish, Tickets: []wire.ConductWorker{{Key: "OVERSIRE-1101", State: wire.WorkerMerged}, {Key: "OVERSIRE-1100", State: wire.WorkerWorking}},
 				Log: []wire.ConductLogLine{{Kind: wire.KindConductFinished, ActorType: wire.ActorHuman}}})
 			w.Flush(context.Background())
@@ -339,7 +340,7 @@ func TestConductRowsUseTheTicketAndItsParent(t *testing.T) {
 			{At: t0, Kind: wire.KindConductWorkerStarted, Key: "OVERSIRE-9", ActorType: wire.ActorAgent, Actor: conductor},
 			{At: t0, Kind: wire.KindConductPaused, Text: "Run paused.", ActorType: wire.ActorHuman},
 		}}
-	NewConductRows(w).OnChange(run)
+	conduct.NewRows(w).OnChange(run)
 	w.Flush(context.Background())
 
 	tree := item(t, st, "OVERSIRE-1097")
