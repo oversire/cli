@@ -31,7 +31,7 @@ const (
 // LandingOptions are the dependencies of the step after the last merge.
 type LandingOptions struct {
 	Board    *work.Board
-	Docs     PullDocs
+	Docs     pullDocs
 	Settings *settings.Book
 	Group    *fleet.Roster
 	// ItemOf gives the item key of a pull request that no review lists.

@@ -26,9 +26,9 @@ import (
 // ChangeOptions are the parts of Changes.
 type ChangeOptions struct {
 	Board    *work.Board
-	Docs     PullDocs
+	Docs     pullDocs
 	Settings *settings.Book
-	Acts     ActionRunner // run.list, item.link and item.setStatus
+	Acts     actionRunner // run.list, item.link and item.setStatus
 	ItemOf   func(repo string, c code.ChangeRequest) string
 	// Listed gives the pull requests of the code review of key.
 	Listed func(ctx context.Context, key string) []ReviewPR
@@ -45,13 +45,13 @@ func NewChanges(o ChangeOptions) *Changes {
 	return &Changes{o: o}
 }
 
-// ActionRunner runs an action of the table (action.Book).
-type ActionRunner interface {
+// actionRunner runs an action of the table (action.Book).
+type actionRunner interface {
 	Run(ctx context.Context, id string, c app.Call) (app.Answer, error)
 }
 
-// PullDocs gives the loaded pull requests (docs.Book).
-type PullDocs interface {
+// pullDocs gives the loaded pull requests (docs.Book).
+type pullDocs interface {
 	CodeUser() string
 	TrackedRepos(s settings.Settings) []string // by name, with no case
 	Changes(repo string) ([]code.ChangeRequest, bool)
@@ -65,7 +65,7 @@ type repoChanges struct {
 
 // loadedChanges gives the loaded pull requests of the tracked repo repo, with no case, or of each tracked repo when
 // repo is empty. user is the login of the user on the code host.
-func loadedChanges(b *work.Board, d PullDocs, repo string) (user string, out []repoChanges) {
+func loadedChanges(b *work.Board, d pullDocs, repo string) (user string, out []repoChanges) {
 	for _, r := range d.TrackedRepos(b.Options().Settings.Now()) {
 		if repo == "" || strings.EqualFold(r, repo) {
 			list, _ := d.Changes(r)
@@ -75,8 +75,8 @@ func loadedChanges(b *work.Board, d PullDocs, repo string) (user string, out []r
 	return d.CodeUser(), out
 }
 
-// OpenAsk is the input of review.openPR.
-type OpenAsk struct {
+// openAsk is the input of review.openPR.
+type openAsk struct {
 	Key     string `json:"key"`
 	Remote  string `json:"remote"`
 	Folder  string `json:"folder"`
@@ -87,8 +87,8 @@ type OpenAsk struct {
 	HeadSHA string `json:"headSha"`
 }
 
-// MergeAsk is the input of review.mergePR.
-type MergeAsk struct {
+// mergeAsk is the input of review.mergePR.
+type mergeAsk struct {
 	Key     string               `json:"key"`
 	Repo    string               `json:"repo"`
 	Number  int                  `json:"number"`
@@ -463,7 +463,7 @@ func (c *Changes) deleteBranch(ctx context.Context, call app.Call) (app.Answer, 
 
 func (c *Changes) openAction(ctx context.Context, call app.Call) (app.Answer, error) {
 	var a struct {
-		OpenAsk
+		openAsk
 		Body *string `json:"body"` // an empty body is a body
 	}
 	if err := call.Decode(&a); err != nil {
@@ -472,8 +472,8 @@ func (c *Changes) openAction(ctx context.Context, call app.Call) (app.Answer, er
 	if a.Body == nil {
 		return app.Answer{}, app.NotAllowed(openNeeds)
 	}
-	a.OpenAsk.Body = *a.Body
-	pr, err := c.Open(ctx, call.Who, a.OpenAsk)
+	a.openAsk.Body = *a.Body
+	pr, err := c.openPR(ctx, call.Who, a.openAsk)
 	if err != nil {
 		return app.Answer{}, err
 	}
@@ -489,9 +489,9 @@ func sameCommit(a, b string) bool {
 	return a != "" && b != "" && (strings.HasPrefix(a, b) || strings.HasPrefix(b, a))
 }
 
-// Open opens the pull request of a pushed branch, or updates the open one. It links it to the item and sets the item
+// openPR opens the pull request of a pushed branch, or updates the open one. It links it to the item and sets the item
 // to In review. A branch with a merged pull request at HeadSHA and no open one gives that one, and nothing changes.
-func (c *Changes) Open(ctx context.Context, who event.Actor, a OpenAsk) (ReviewPR, error) {
+func (c *Changes) openPR(ctx context.Context, who event.Actor, a openAsk) (ReviewPR, error) {
 	a.Key = strings.ToUpper(strings.TrimSpace(a.Key))
 	if a.Key == "" || a.Remote == "" || a.Branch == "" || a.Title == "" || a.HeadSHA == "" {
 		return ReviewPR{}, app.NotAllowed(openNeeds)
@@ -519,7 +519,7 @@ func (c *Changes) Open(ctx context.Context, who event.Actor, a OpenAsk) (ReviewP
 }
 
 // publish updates or opens the pull request on the code host. Then it writes the rows and the item.
-func (c *Changes) publish(ctx context.Context, who event.Actor, it work.Item, repo string, a OpenAsk,
+func (c *Changes) publish(ctx context.Context, who event.Actor, it work.Item, repo string, a openAsk,
 	draft code.ChangeDraft) (app.Answer, error) {
 	h, err := codeHost(ctx, c.o.Board, repo)
 	if err != nil {
@@ -588,12 +588,12 @@ func (c *Changes) itemWrite(ctx context.Context, who event.Actor, id string, arg
 }
 
 func (c *Changes) mergeAction(ctx context.Context, call app.Call) (app.Answer, error) {
-	var a MergeAsk
+	var a mergeAsk
 	if err := call.Decode(&a); err != nil {
 		return app.Answer{}, err
 	}
 	a.Method = cmp.Or(a.Method, c.projectMethod(a.Key))
-	res, err := c.Merge(ctx, call.Who, a)
+	res, err := c.mergePR(ctx, call.Who, a)
 	if err != nil {
 		return app.Answer{}, err
 	}
@@ -609,9 +609,9 @@ func (c *Changes) projectMethod(key string) settings.MergeMethod {
 	return c.o.Settings.Now().Project(project).Review.MergeMethod()
 }
 
-// Merge merges one pull request of the review of a key, when its head is still HeadSHA. Then it records the merge,
+// mergePR merges one pull request of the review of a key, when its head is still HeadSHA. Then it records the merge,
 // runs Landed and reads the repo again.
-func (c *Changes) Merge(ctx context.Context, who event.Actor, a MergeAsk) (LandResult, error) {
+func (c *Changes) mergePR(ctx context.Context, who event.Actor, a mergeAsk) (LandResult, error) {
 	a.Key = strings.ToUpper(strings.TrimSpace(a.Key))
 	a.Method = cmp.Or(a.Method, c.projectMethod(a.Key))
 	switch {
@@ -635,7 +635,7 @@ func (c *Changes) Merge(ctx context.Context, who event.Actor, a MergeAsk) (LandR
 	return res, err
 }
 
-func (c *Changes) merge(ctx context.Context, who event.Actor, a MergeAsk) (LandResult, error) {
+func (c *Changes) merge(ctx context.Context, who event.Actor, a mergeAsk) (LandResult, error) {
 	var listed ReviewPR
 	for _, p := range c.o.Listed(ctx, a.Key) {
 		if strings.EqualFold(p.Repo, a.Repo) && p.Number == a.Number {
@@ -676,7 +676,7 @@ func (c *Changes) merge(ctx context.Context, who event.Actor, a MergeAsk) (LandR
 
 // mergeable reads the pull request of a from the code host. It gives it only when it is open and its head is the
 // commit of a.
-func (c *Changes) mergeable(ctx context.Context, a MergeAsk, branch string) (code.CodeHost, code.ChangeRequest, error) {
+func (c *Changes) mergeable(ctx context.Context, a mergeAsk, branch string) (code.CodeHost, code.ChangeRequest, error) {
 	var none code.ChangeRequest
 	h, err := codeHost(ctx, c.o.Board, a.Repo)
 	if err != nil {
