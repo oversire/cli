@@ -13,10 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/finding"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/app"
 )
 
 // The limits of the input and of the note.
@@ -30,20 +30,20 @@ var errRuns = errors.New("The job runs now.")
 
 // FindingStore reads the findings and keeps the result of the AI (*finding.Store).
 type FindingStore interface {
-	List(q finding.Query) (wire.VerifyFindingsPage, error)
-	PutAI(in wire.VerifyFindingsAI) (int, []wire.VerifyFinding, error)
-	Note() (wire.VerifyNote, bool, error)
+	List(q finding.Query) (checks.VerifyFindingsPage, error)
+	PutAI(in checks.VerifyFindingsAI) (int, []checks.VerifyFinding, error)
+	Note() (checks.VerifyNote, bool, error)
 }
 
 // Stats gives the CI totals of the last days and of the days before.
-type Stats func(ctx context.Context, days int) (current, previous wire.CITotals, since, until time.Time, err error)
+type Stats func(ctx context.Context, days int) (current, previous checks.CITotals, since, until time.Time, err error)
 
 // Findings ranks the active findings and writes the What changed note, one time each ISO week.
 type Findings struct {
 	o       Options
 	st      FindingStore
 	stats   Stats
-	changed func(wire.VerifyFinding)
+	changed func(checks.VerifyFinding)
 
 	running sync.Mutex
 	mu      sync.Mutex
@@ -51,7 +51,7 @@ type Findings struct {
 }
 
 // NewFindings makes the job. changed gets each finding that a result changed.
-func NewFindings(o Options, st FindingStore, stats Stats, changed func(wire.VerifyFinding)) *Findings {
+func NewFindings(o Options, st FindingStore, stats Stats, changed func(checks.VerifyFinding)) *Findings {
 	return &Findings{o: o, st: st, stats: stats, changed: changed}
 }
 
@@ -75,19 +75,19 @@ func (f *Findings) Due(now time.Time) bool {
 }
 
 // Actions gives "Rank again" for the table of the daemon.
-func (f *Findings) Actions() []action.Spec {
-	return []action.Spec{{ID: "finding.rank", Title: "Rank findings again", Kind: action.Change, Command: "verify findings rank",
+func (f *Findings) Actions() []app.Action {
+	return []app.Action{{ID: "finding.rank", Title: "Rank findings again", Kind: app.ActionChange, Command: "verify findings rank",
 		Help: "Asks the AI engine to rank the active findings again and to write the What changed note.",
-		Run: func(ctx context.Context, _ action.Call) (action.Answer, error) {
+		Run: func(ctx context.Context, _ app.Call) (app.Answer, error) {
 			// The two AI calls can take longer than the wait of a call. The result still goes to the store.
 			n, err := f.Rank(context.WithoutCancel(ctx))
 			if errors.Is(err, errRuns) || errors.Is(err, ai.ErrNotConfigured) {
-				return action.Answer{}, action.NotAllowed("%s", err)
+				return app.Answer{}, app.NotAllowed("%s", err)
 			}
 			if err != nil {
-				return action.Answer{}, err
+				return app.Answer{}, err
 			}
-			return action.Answer{Summary: fmt.Sprintf("Ranked %d findings.", n), Data: map[string]int{"updated": n}}, nil
+			return app.Answer{Summary: fmt.Sprintf("Ranked %d findings.", n), Data: map[string]int{"updated": n}}, nil
 		}}}
 }
 
@@ -102,12 +102,12 @@ func (f *Findings) rank(ctx context.Context, auto bool) (int, error) {
 	defer f.running.Unlock()
 	now := f.o.Now()
 	week := isoWeek(now)
-	page, err := f.st.List(finding.Query{Limit: 200, States: []wire.VerifyFindingState{wire.FindingNew, wire.FindingOpen, wire.FindingInProgress}})
+	page, err := f.st.List(finding.Query{Limit: 200, States: []checks.VerifyFindingState{checks.FindingNew, checks.FindingOpen, checks.FindingInProgress}})
 	if err != nil {
 		return 0, err
 	}
 	list := page.Findings
-	slices.SortFunc(list, func(a, b wire.VerifyFinding) int {
+	slices.SortFunc(list, func(a, b checks.VerifyFinding) int {
 		return cmp.Or(cmp.Compare(b.Minutes30d, a.Minutes30d), strings.Compare(a.ID, b.ID))
 	})
 	list = list[:min(len(list), maxFindings)]
@@ -120,13 +120,13 @@ func (f *Findings) rank(ctx context.Context, auto bool) (int, error) {
 	if auto {
 		ask = f.o.AI.RunAuto
 	}
-	out := wire.VerifyFindingsAI{Week: week, At: now.UTC(), Findings: []wire.VerifyFindingAI{}}
+	out := checks.VerifyFindingsAI{Week: week, At: now.UTC(), Findings: []checks.VerifyFindingAI{}}
 	failure := statsErr
-	reply := func(kind, id string, in wire.AIInput) (wire.AIResult, bool) {
+	reply := func(kind, id string, in ai.AIInput) (ai.AIResult, bool) {
 		if !f.o.Owns() {
-			return wire.AIResult{}, false
+			return ai.AIResult{}, false
 		}
-		res, err := ask(ctx, wire.AITask{Schema: 1, ID: id + ":" + week, Kind: kind, Input: in})
+		res, err := ask(ctx, ai.AITask{Schema: 1, ID: id + ":" + week, Kind: kind, Input: in})
 		failure = cmp.Or(failure, err)
 		return res, err == nil
 	}
@@ -142,7 +142,7 @@ func (f *Findings) rank(ctx context.Context, auto bool) (int, error) {
 		for i, x := range list {
 			texts[i], ids[x.ID] = findingText(x), true
 		}
-		in := wire.AIInput{Text: strings.Join(texts, "\n\n"), Context: map[string]string{"facts": strings.Join(facts, "\n")}}
+		in := ai.AIInput{Text: strings.Join(texts, "\n\n"), Context: map[string]string{"facts": strings.Join(facts, "\n")}}
 		if res, ok := reply("findingRank", "findings-rank", in); ok {
 			ranked, ok := parseRank(res.Text, ids)
 			if !ok {
@@ -156,10 +156,10 @@ func (f *Findings) rank(ctx context.Context, auto bool) (int, error) {
 		for _, x := range list[:min(len(list), 5)] {
 			top = append(top, x.Title+" ("+x.Repo+")")
 		}
-		in := wire.AIInput{Text: strings.Join(facts, "\n"), Context: map[string]string{"previous": strings.Join(before, "\n"), "findings": strings.Join(top, "\n")}}
+		in := ai.AIInput{Text: strings.Join(facts, "\n"), Context: map[string]string{"previous": strings.Join(before, "\n"), "findings": strings.Join(top, "\n")}}
 		if res, ok := reply("ciNote", "ci-note", in); ok {
 			if text := parseNote(res.Text); text != "" {
-				out.Note = &wire.VerifyFindingsNote{Text: text, Period: wire.VerifyNotePeriod{Since: since, Until: until}}
+				out.Note = &checks.VerifyFindingsNote{Text: text, Period: checks.VerifyNotePeriod{Since: since, Until: until}}
 				out.Model = model(res.Engine)
 			} else {
 				failure = cmp.Or(failure, errors.New("The AI reply had no note."))
@@ -193,7 +193,7 @@ func (f *Findings) rank(ctx context.Context, auto bool) (int, error) {
 }
 
 // findingText is the text of one finding for the rank task. Summaries only.
-func findingText(f wire.VerifyFinding) string {
+func findingText(f checks.VerifyFinding) string {
 	cost := "cost unknown"
 	if m := cmp.Or(f.Minutes30d, f.Evidence.Minutes); m != 0 {
 		cost = grouped(m) + " min in 30 days"
@@ -230,7 +230,7 @@ func findingText(f wire.VerifyFinding) string {
 	return s + "\nEvidence: " + strings.Join(lines, "; ")
 }
 
-func factLines(t wire.CITotals) []string {
+func factLines(t checks.CITotals) []string {
 	out := []string{"CI runs: " + strconv.Itoa(t.Runs), "CI minutes: " + grouped(t.Minutes),
 		fmt.Sprintf("Pass rate: %d%%", int(math.Round(t.PassRate*100))),
 		fmt.Sprintf("Median run: %.1f min, p90: %.1f min", t.MedianMinutes, t.P90Minutes), "Reruns: " + strconv.Itoa(t.Reruns)}
@@ -254,29 +254,29 @@ func grouped(x float64) string {
 }
 
 // parseRank gives the ranked findings of ids, with the ranks 1, 2, 3 in the order of the reply. false: no JSON.
-func parseRank(reply string, ids map[string]bool) ([]wire.VerifyFindingAI, bool) {
+func parseRank(reply string, ids map[string]bool) ([]checks.VerifyFindingAI, bool) {
 	raw, ok := ai.Object(reply)
 	var o struct{ Findings []map[string]any }
 	if !ok || json.Unmarshal(raw, &o) != nil || o.Findings == nil {
 		return nil, false
 	}
-	var out []wire.VerifyFindingAI
+	var out []checks.VerifyFindingAI
 	seen := map[string]bool{}
 	for i, x := range o.Findings {
 		id, _ := x["id"].(string)
 		why, hasWhy := x["why"].(string)
 		word, _ := x["fix"].(string)
-		fix := wire.VerifyFixKind(word)
+		fix := checks.VerifyFixKind(word)
 		if !ids[id] || seen[id] || !hasWhy || !fix.Valid() {
 			continue
 		}
 		seen[id] = true
-		a := wire.VerifyFindingAI{ID: id, Rank: i + 1, Why: twoSentences(why), Fix: fix}
+		a := checks.VerifyFindingAI{ID: id, Rank: i + 1, Why: twoSentences(why), Fix: fix}
 		if n, ok := x["rank"].(float64); ok && n == math.Trunc(n) {
 			a.Rank = int(n)
 		}
-		if word, _ := x["fixShape"].(string); fix == wire.FixWorkOrder && wire.VerifyFixShape(word).Valid() {
-			a.FixShape = wire.VerifyFixShape(word)
+		if word, _ := x["fixShape"].(string); fix == checks.FixWorkOrder && checks.VerifyFixShape(word).Valid() {
+			a.FixShape = checks.VerifyFixShape(word)
 		}
 		if diff, _ := x["diff"].(string); strings.TrimSpace(diff) != "" {
 			a.Diff = diff
@@ -289,7 +289,7 @@ func parseRank(reply string, ids map[string]bool) ([]wire.VerifyFindingAI, bool)
 		}
 		out = append(out, a)
 	}
-	slices.SortStableFunc(out, func(a, b wire.VerifyFindingAI) int { return cmp.Compare(a.Rank, b.Rank) })
+	slices.SortStableFunc(out, func(a, b checks.VerifyFindingAI) int { return cmp.Compare(a.Rank, b.Rank) })
 	for i := range out {
 		out[i].Rank = i + 1
 	}

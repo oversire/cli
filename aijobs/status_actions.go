@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/core/app"
 )
 
 // Hooks are what the actions of a session result do outside of the record.
@@ -23,30 +23,30 @@ func (j *Status) WithHooks(h Hooks) *Status {
 
 const snoozeFor = 24 * time.Hour
 
-func (j *Status) resultActions() []action.Spec {
-	args := []action.Arg{
-		{Name: "key", Type: action.String, Help: "The key of the item, for example OVERSIRE-12."},
-		{Name: "id", Type: action.String, Help: "The status id."},
-		{Name: "result", Type: action.Object, Help: "A result that the app made with no AI. The daemon keeps it, then acts."},
+func (j *Status) resultActions() []app.Action {
+	args := []app.ActionArg{
+		{Name: "key", Type: app.ArgString, Help: "The key of the item, for example OVERSIRE-12."},
+		{Name: "id", Type: app.ArgString, Help: "The status id."},
+		{Name: "result", Type: app.ArgObject, Help: "A result that the app made with no AI. The daemon keeps it, then acts."},
 	}
-	spec := func(id, title, command, help string, act func(context.Context, Record) error) action.Spec {
-		return action.Spec{ID: id, Title: title, Kind: action.Change, Command: command,
+	spec := func(id, title, command, help string, act func(context.Context, Record) error) app.Action {
+		return app.Action{ID: id, Title: title, Kind: app.ActionChange, Command: command,
 			Help: help + " Give the item key or the status id.", Args: args,
-			Run: func(ctx context.Context, c action.Call) (action.Answer, error) {
+			Run: func(ctx context.Context, c app.Call) (app.Answer, error) {
 				r, err := j.result(c)
 				if err == nil {
 					err = act(ctx, r)
 				}
 				if err != nil {
-					return action.Answer{}, err
+					return app.Answer{}, err
 				}
-				return action.Answer{Summary: title + ": " + r.Key + ".", Data: j.current(r)}, nil
+				return app.Answer{Summary: title + ": " + r.Key + ".", Data: j.current(r)}, nil
 			}}
 	}
 	set := func(change func(*Record)) func(context.Context, Record) error {
 		return func(_ context.Context, r Record) error { return j.change(r, change) }
 	}
-	return []action.Spec{
+	return []app.Action{
 		spec("status.approve", "Approve result", "session result approve",
 			"Accepts the end-of-turn result of the session. A stuck session gets its nudge. A finished one frees its queue slot.", j.approve),
 		spec("status.ask", "Ask the agent", "session result ask",
@@ -73,7 +73,7 @@ func (j *Status) resultActions() []action.Spec {
 
 // result gives the record that a call names: by id, else by key. A result that the call gives is kept first, when
 // the store has no newer one.
-func (j *Status) result(c action.Call) (Record, error) {
+func (j *Status) result(c app.Call) (Record, error) {
 	var in struct {
 		Key, ID string
 		Result  *Record
@@ -104,12 +104,12 @@ func (j *Status) result(c action.Call) (Record, error) {
 	if name == "" {
 		name = "it"
 	}
-	return Record{}, action.NotAllowed("No session result for %s.", name)
+	return Record{}, app.NotAllowed("No session result for %s.", name)
 }
 
 func (j *Status) keep(r Record) error {
 	if r.ID == "" || r.Key == "" {
-		return action.NotAllowed("The result needs an id and a key.")
+		return app.NotAllowed("The result needs an id and a key.")
 	}
 	r.Key = strings.ToUpper(r.Key)
 	j.write.Lock()

@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -31,7 +31,7 @@ type Options struct {
 // Runner starts the jobs of the daemon (OVERSIRE-1187). Each job asks Owns again before each paid call and each write.
 type Runner struct {
 	o        Options
-	explain  func(ctx context.Context, repo string, run wire.CIRun) error
+	explain  func(ctx context.Context, repo string, run checks.CIRun) error
 	digest   *Digest
 	findings *Findings
 	start    time.Time
@@ -40,7 +40,7 @@ type Runner struct {
 	tried map[string]bool // the failed runs that had their call
 }
 
-func NewRunner(o Options, explain func(ctx context.Context, repo string, run wire.CIRun) error, digest *Digest, findings *Findings) *Runner {
+func NewRunner(o Options, explain func(ctx context.Context, repo string, run checks.CIRun) error, digest *Digest, findings *Findings) *Runner {
 	return &Runner{o: o, explain: explain, digest: digest, findings: findings, start: o.Now(), tried: map[string]bool{}}
 }
 
@@ -81,7 +81,7 @@ func (r *Runner) look(ctx context.Context, name string, after *time.Time, due fu
 
 // Failed takes the runs of one read of the poller and returns at once. It asks for the reason of each new failure
 // that no session watches and that has none. A run has one call: a person asks for the next one.
-func (r *Runner) Failed(repo string, runs []wire.CIRun, watched func(wire.CIRun) bool) {
+func (r *Runner) Failed(repo string, runs []checks.CIRun, watched func(checks.CIRun) bool) {
 	if !r.o.Settings.Now().AIJobs.CIExplain || !r.o.Owns() {
 		return
 	}

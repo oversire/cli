@@ -12,12 +12,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -30,7 +30,7 @@ const (
 
 // Book is the session book (session.Book).
 type Book interface {
-	Get(id string) (wire.DaemonSession, bool)
+	Get(id string) (session.DaemonSession, bool)
 }
 
 // Summaries makes the summary of a session and answers questions about it. The work is on the machine of the
@@ -39,16 +39,16 @@ type Summaries struct{ o SummaryOptions }
 
 type SummaryOptions struct {
 	Book    Book
-	History func(context.Context, wire.DaemonSession, wire.HistoryBudget) (wire.SessionDigest, error)
+	History func(context.Context, session.DaemonSession, session.HistoryBudget) (session.SessionDigest, error)
 	Chats   interface {
-		Chat(context.Context, wire.DaemonSession) (runtime.TurnSource, error)
+		Chat(context.Context, session.DaemonSession) (runtime.TurnSource, error)
 	}
-	Screen func(context.Context, wire.DaemonSession) ([]string, error)
+	Screen func(context.Context, session.DaemonSession) ([]string, error)
 	AI     interface {
-		Run(context.Context, wire.AITask) (wire.AIResult, error)
+		Run(context.Context, ai.AITask) (ai.AIResult, error)
 	}
 	Out  *ai.Outputs
-	Item func(wire.DaemonSession) (key, title string)
+	Item func(session.DaemonSession) (key, title string)
 	// Group gives and calls the daemons of the group (group.Store).
 	Group interface {
 		server.Members
@@ -60,22 +60,22 @@ type SummaryOptions struct {
 func NewSummaries(o SummaryOptions) *Summaries { return &Summaries{o} }
 
 // Get gives the last summary of a session of this machine.
-func (s *Summaries) Get(id string) (wire.SessionSummary, bool) {
-	var out wire.SessionSummary
+func (s *Summaries) Get(id string) (session.SessionSummary, bool) {
+	var out session.SessionSummary
 	_, ok := s.o.Out.Body(summaryKind, id, &out)
 	return out, ok
 }
 
 // Make writes a new summary of a session of this machine and keeps it.
-func (s *Summaries) Make(ctx context.Context, id string) (wire.SessionSummary, error) {
-	var out wire.SessionSummary
+func (s *Summaries) Make(ctx context.Context, id string) (session.SessionSummary, error) {
+	var out session.SessionSummary
 	ses, text, err := s.read(ctx, id)
 	if err != nil {
 		return out, err
 	}
 	key, title := s.o.Item(ses)
-	res, err := s.o.AI.Run(ctx, wire.AITask{Schema: 1, ID: "sessionSummary:" + id, Kind: "sessionSummary",
-		Input: wire.AIInput{Text: text, Context: map[string]string{"key": key, "title": title}}})
+	res, err := s.o.AI.Run(ctx, ai.AITask{Schema: 1, ID: "sessionSummary:" + id, Kind: "sessionSummary",
+		Input: ai.AIInput{Text: text, Context: map[string]string{"key": key, "title": title}}})
 	if err != nil {
 		return out, err
 	}
@@ -95,21 +95,21 @@ func (s *Summaries) Make(ctx context.Context, id string) (wire.SessionSummary, e
 // About answers a question about a session of this machine. It keeps nothing.
 func (s *Summaries) About(ctx context.Context, id, question string) (string, error) {
 	if strings.TrimSpace(question) == "" {
-		return "", action.NotAllowed("Give a question.")
+		return "", app.NotAllowed("Give a question.")
 	}
 	_, text, err := s.read(ctx, id)
 	if err != nil {
 		return "", err
 	}
-	res, err := s.o.AI.Run(ctx, wire.AITask{Schema: 1, ID: "question:" + id, Kind: "question",
-		Input: wire.AIInput{Text: text, Context: map[string]string{"question": question}}})
+	res, err := s.o.AI.Run(ctx, ai.AITask{Schema: 1, ID: "question:" + id, Kind: "question",
+		Input: ai.AIInput{Text: text, Context: map[string]string{"question": question}}})
 	return res.Text, err
 }
 
 var errNoSession = errors.New("no session")
 
 // read gives a session and its text: the history, else the turns, else the screen.
-func (s *Summaries) read(ctx context.Context, id string) (wire.DaemonSession, string, error) {
+func (s *Summaries) read(ctx context.Context, id string) (session.DaemonSession, string, error) {
 	ses, ok := s.o.Book.Get(id)
 	if !ok {
 		return ses, "", errNoSession
@@ -124,17 +124,17 @@ func (s *Summaries) read(ctx context.Context, id string) (wire.DaemonSession, st
 		}
 	}
 	if text == "" {
-		return ses, "", action.NotAllowed("The session has no text yet.")
+		return ses, "", app.NotAllowed("The session has no text yet.")
 	}
 	// The end of a long session tells the most.
 	return ses, strings.ToValidUTF8(text[max(0, len(text)-textLimit):], ""), nil
 }
 
 // SessionText gives the history of a session as the text of an AI task, or "" for a session with no turn.
-func SessionText(ctx context.Context, history func(context.Context, wire.DaemonSession, wire.HistoryBudget) (wire.SessionDigest, error),
-	s wire.DaemonSession) (string, error) {
-	earlier, full, chars := 100, wire.DefaultFull, textLimit
-	digest, err := history(ctx, s, wire.HistoryBudget{Earlier: &earlier, Full: &full, MaxChars: &chars})
+func SessionText(ctx context.Context, history func(context.Context, session.DaemonSession, session.HistoryBudget) (session.SessionDigest, error),
+	s session.DaemonSession) (string, error) {
+	earlier, full, chars := 100, session.DefaultFull, textLimit
+	digest, err := history(ctx, s, session.HistoryBudget{Earlier: &earlier, Full: &full, MaxChars: &chars})
 	if err != nil {
 		return "", err
 	}
@@ -142,7 +142,7 @@ func SessionText(ctx context.Context, history func(context.Context, wire.DaemonS
 }
 
 // transcript gives the first lines of a history and as many of the last lines as fit.
-func transcript(d wire.SessionDigest) string {
+func transcript(d session.SessionDigest) string {
 	var parts []string
 	for _, t := range d.Earlier {
 		parts = append(parts, "user: "+t.Prompt, "assistant: "+t.Closing)
@@ -166,7 +166,7 @@ func transcript(d wire.SessionDigest) string {
 	return strings.ToValidUTF8(text, "")
 }
 
-func (s *Summaries) turns(ctx context.Context, ses wire.DaemonSession) string {
+func (s *Summaries) turns(ctx context.Context, ses session.DaemonSession) string {
 	ctx, cancel := context.WithCancel(ctx) // ends the live turns
 	defer cancel()
 	src, err := s.o.Chats.Chat(ctx, ses)
@@ -208,7 +208,7 @@ func (s *Summaries) Routes() []server.Route {
 
 // serveGet answers null for a session with no summary.
 func (s *Summaries) serveGet(w http.ResponseWriter, r *http.Request) {
-	var out *wire.SessionSummary
+	var out *session.SessionSummary
 	if got, ok := s.Get(r.PathValue("id")); ok {
 		out = &got
 	}
@@ -242,18 +242,18 @@ func (s *Summaries) reply(w http.ResponseWriter, out any, err error) {
 }
 
 // Actions gives the entries of the table. They run on the home, and call the machine of the session.
-func (s *Summaries) Actions() []action.Spec {
-	args := []action.Arg{
-		{Name: "id", Type: action.String, Help: "The session id from session.list.", Required: true},
-		{Name: "machine", Type: action.String, Help: "The machine of the session. Default: this machine."},
+func (s *Summaries) Actions() []app.Action {
+	args := []app.ActionArg{
+		{Name: "id", Type: app.ArgString, Help: "The session id from session.list.", Required: true},
+		{Name: "machine", Type: app.ArgString, Help: "The machine of the session. Default: this machine."},
 	}
-	return []action.Spec{
-		{ID: "session.summary", Title: "Session summary", Kind: action.Read, Command: "session summary", Run: s.summary, Args: args,
+	return []app.Action{
+		{ID: "session.summary", Title: "Session summary", Kind: app.ActionRead, Command: "session summary", Run: s.summary, Args: args,
 			Help: "Reads the last AI summary of a session: done, files, decisions and open questions."},
-		{ID: "session.summarize", Title: "Summarize session", Kind: action.Change, Command: "session summary", Run: s.summarize,
+		{ID: "session.summarize", Title: "Summarize session", Kind: app.ActionChange, Command: "session summary", Run: s.summarize,
 			Args: args, Help: "Writes a new AI summary of a session, with the AI engine of its machine."},
-		{ID: "session.about", Title: "Ask about session", Kind: action.Change, Command: "session about", Run: s.about,
-			Args: append(args[:2:2], action.Arg{Name: "question", Type: action.String, Help: "The question.", Required: true}),
+		{ID: "session.about", Title: "Ask about session", Kind: app.ActionChange, Command: "session about", Run: s.about,
+			Args: append(args[:2:2], app.ActionArg{Name: "question", Type: app.ArgString, Help: "The question.", Required: true}),
 			Help: "Answers a question about a session from its transcript. The agent of the session gets no text."},
 	}
 }
@@ -261,7 +261,7 @@ func (s *Summaries) Actions() []action.Spec {
 type sessionArgs struct{ ID, Machine, Question string }
 
 // args reads the args of a call. The default machine is this machine.
-func (s *Summaries) args(c action.Call) (in sessionArgs, err error) {
+func (s *Summaries) args(c app.Call) (in sessionArgs, err error) {
 	err = c.Decode(&in)
 	if in.Machine == "" {
 		in.Machine = s.o.Group.Self().Machine
@@ -277,48 +277,48 @@ func (s *Summaries) call(ctx context.Context, in sessionArgs, method, rest strin
 	remote, ok := errors.AsType[*fleet.RemoteError](err)
 	switch {
 	case ok && remote.Text != "":
-		return action.NotAllowed("%s", remote.Text)
+		return app.NotAllowed("%s", remote.Text)
 	case ok && (remote.Code == http.StatusNotFound || remote.Code == http.StatusMethodNotAllowed):
 		return fmt.Errorf("Update oversire on %s.", in.Machine)
 	}
 	return err
 }
 
-func (s *Summaries) summary(ctx context.Context, c action.Call) (action.Answer, error) {
+func (s *Summaries) summary(ctx context.Context, c app.Call) (app.Answer, error) {
 	in, err := s.args(c)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
-	var out *wire.SessionSummary
+	var out *session.SessionSummary
 	if err := s.call(ctx, in, http.MethodGet, "/summary", nil, &out); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	if out == nil {
-		return action.Answer{Summary: "The session has no summary."}, nil
+		return app.Answer{Summary: "The session has no summary."}, nil
 	}
-	return action.Answer{Summary: "The summary is ready.", Data: out}, nil
+	return app.Answer{Summary: "The summary is ready.", Data: out}, nil
 }
 
-func (s *Summaries) summarize(ctx context.Context, c action.Call) (action.Answer, error) {
+func (s *Summaries) summarize(ctx context.Context, c app.Call) (app.Answer, error) {
 	in, err := s.args(c)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
-	var out wire.SessionSummary
+	var out session.SessionSummary
 	if err := s.call(ctx, in, http.MethodPost, "/summary", nil, &out); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
-	return action.Answer{Summary: "The summary is ready.", Data: out}, nil
+	return app.Answer{Summary: "The summary is ready.", Data: out}, nil
 }
 
-func (s *Summaries) about(ctx context.Context, c action.Call) (action.Answer, error) {
+func (s *Summaries) about(ctx context.Context, c app.Call) (app.Answer, error) {
 	in, err := s.args(c)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	var out aboutReply
 	if err := s.call(ctx, in, http.MethodPost, "/about", aboutRequest{in.Question}, &out); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
-	return action.Answer{Summary: out.Answer, Data: out}, nil
+	return app.Answer{Summary: out.Answer, Data: out}, nil
 }
