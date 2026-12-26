@@ -10,14 +10,14 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/oversire/cli/wire"
-	"github.com/trebi-ai/agent-wire"
+	"github.com/oversire/cli/internal/session"
+	agentwire "github.com/trebi-ai/agent-wire"
 )
 
 // Reader makes the digest of one session of a harness.
 type Reader interface {
-	// Digest reads the session, a transcript file or a harness session id.
-	Digest(session string, b *wire.HistoryBudget, source string) (wire.SessionDigest, error)
+	// Digest reads ref, a transcript file or a harness session id.
+	Digest(ref string, b *session.HistoryBudget, source string) (session.SessionDigest, error)
 }
 
 // ErrNoSession means that the reader found no transcript for the session.
@@ -31,7 +31,7 @@ func ForHarness(harness, home string) (Reader, error) {
 	case Codex:
 		return NewTranscriptReader(agentwire.Codex, filepath.Join(home, ".codex")), nil
 	}
-	return nil, fmt.Errorf("The runner cannot read the history of the harness %q. Only %s and %s are supported.", harness, Claude, Codex)
+	return nil, fmt.Errorf("The runner cannot read the history of the harness %q. Only %s and %s are supported.", harness, Claude, Codex) //nolint:staticcheck // the user reads this text
 }
 
 // ForUser is ForHarness with the home folder of this user.

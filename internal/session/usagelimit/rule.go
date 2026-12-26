@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/app"
 )
 
 // Error is the error of a hook call that stopped a session.
@@ -79,7 +79,7 @@ func (r Rule) Match(e Error) (time.Time, bool) {
 type Table []Rule
 
 // Rules is the provider table. China has no daylight saving time, so a fixed +08:00 is safe.
-var Rules = Table{{
+var Rules = Table{{ //nolint:gochecknoglobals // a table that no one writes
 	Providers: []string{"zai", "zhipuai"},
 	Code:      "1308",
 	Pattern:   regexp.MustCompile(`reset at (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})`),
@@ -100,7 +100,7 @@ const MaxMessage = 300
 
 // Find checks e with the rules. A quota error with no rule match is a limit with an unknown reset time.
 func (t Table) Find(e Error) Found {
-	f := Found{Provider: e.Provider, Code: e.Code(), Message: wire.Clip(e.Message, MaxMessage)}
+	f := Found{Provider: e.Provider, Code: e.Code(), Message: app.Clip(e.Message, MaxMessage)}
 	for _, r := range t {
 		if at, ok := r.Match(e); ok {
 			f.Limit, f.ResetsAt = true, at

@@ -9,8 +9,8 @@ import (
 	agentvisor "github.com/trebi-ai/agent-visor"
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/digest"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/session/digest"
 	"github.com/oversire/cli/runtime/oversire"
 	"github.com/oversire/cli/wire"
 )

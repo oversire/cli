@@ -1,23 +1,26 @@
 package wire
 
-import "time"
+import (
+	"time"
+
+	"github.com/oversire/cli/internal/session"
+)
 
 // The time spans of the agent sessions. Contract: contract/schema/agent-span.json.
 
 // MaxSpanAppend is the most rows in one POST /v1/spans/rows.
 const MaxSpanAppend = 500
 
-// SpanKind is the kind of a span. Open set: keep a value that you do not know and count it as no kind.
-type SpanKind string
+// SpanKind is in internal/session.
+type SpanKind = session.SpanKind
 
-// The five counted kinds, and SpanSubagent: the wait on a subagent, which is not agent time.
 const (
-	SpanModel    SpanKind = "model"
-	SpanMachine  SpanKind = "machine"
-	SpanRemote   SpanKind = "remote"
-	SpanYou      SpanKind = "you"
-	SpanTool     SpanKind = "tool"
-	SpanSubagent SpanKind = "subagent"
+	SpanModel    = session.SpanModel
+	SpanMachine  = session.SpanMachine
+	SpanRemote   = session.SpanRemote
+	SpanYou      = session.SpanYou
+	SpanTool     = session.SpanTool
+	SpanSubagent = session.SpanSubagent
 )
 
 // SpanSource tells where a span comes from. Open set.

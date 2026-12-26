@@ -12,12 +12,12 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/internal/core/shellcmd"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 // Classifier gives the kind, the sub-kind and the span name of a tool call.
 type Classifier interface {
-	Tool(harness, cwd, name string, input json.RawMessage) (kind wire.SpanKind, sub, spanName string)
+	Tool(harness, cwd, name string, input json.RawMessage) (kind session.SpanKind, sub, spanName string)
 }
 
 // Tools has the tool rules. Remote tells if an MCP server is on another host; nil means that all servers are local.
@@ -26,60 +26,60 @@ type Tools struct {
 }
 
 // subagentTools start a subagent. agent-wire has no such list.
-var subagentTools = []string{"Task", "Agent"}
+var subagentTools = []string{"Task", "Agent"} //nolint:gochecknoglobals // a list that no one writes
 
 // IsSubagentTool tells if the tool starts a subagent. The pace gate reads the same list as the span kinds.
 func IsSubagentTool(name string) bool { return slices.Contains(subagentTools, name) }
 
 // Tool puts a tool call into a kind. The name is the tool name, or the command head for a shell call.
-func (k Tools) Tool(harness, cwd, name string, input json.RawMessage) (wire.SpanKind, string, string) {
+func (k Tools) Tool(harness, cwd, name string, input json.RawMessage) (session.SpanKind, string, string) {
 	if r, ok := agentwire.Hooks(agentwire.Harness(harness)); ok {
 		if r.Question(name) {
-			return wire.SpanYou, "question", name
+			return session.SpanYou, "question", name
 		}
 		if r.Plan != "" && name == r.Plan {
-			return wire.SpanYou, "plan", name
+			return session.SpanYou, "plan", name
 		}
 	}
 	switch {
 	case slices.Contains(subagentTools, name):
-		return wire.SpanSubagent, "", name
+		return session.SpanSubagent, "", name
 	case name == "Bash" || name == "command":
 		var in struct {
 			Command string `json:"command"`
 		}
 		_ = json.Unmarshal(input, &in)
 		if strings.TrimSpace(in.Command) == "" {
-			return wire.SpanMachine, "other", name
+			return session.SpanMachine, "other", name
 		}
 		return CommandKind(in.Command)
 	case name == "WebFetch" || name == "WebSearch" || name == "web_search":
-		return wire.SpanRemote, "web", name
+		return session.SpanRemote, "web", name
 	case name == "fileChange":
-		return wire.SpanTool, "edit", name
+		return session.SpanTool, "edit", name
 	}
 	if server, ok := mcpServer(name); ok {
 		return k.mcpKind(server, cwd, name)
 	}
 	switch kind := agentwire.ClassifyTool(name); kind {
 	case agentwire.ToolExec:
-		return wire.SpanMachine, "other", name
+		return session.SpanMachine, "other", name
 	default:
-		return wire.SpanTool, string(kind), name
+		return session.SpanTool, string(kind), name
 	}
 }
 
 // Event puts a stored-transcript tool event into a kind. subAgent marks a tool that starts or waits on a subagent.
-func (k Tools) Event(harness, cwd string, t agentwire.ToolEvent, subAgent bool) (wire.SpanKind, string, string) {
+func (k Tools) Event(harness, cwd string, t agentwire.ToolEvent, subAgent bool) (session.SpanKind, string, string) {
 	if subAgent {
-		return wire.SpanSubagent, "", t.Name
+		return session.SpanSubagent, "", t.Name
 	}
 	if r, ok := agentwire.Hooks(agentwire.Harness(harness)); ok {
 		if r.Question(t.Name) {
-			return wire.SpanYou, "question", t.Name
+			return session.SpanYou, "question", t.Name
 		}
 		if r.Plan != "" && t.Name == r.Plan {
-			return wire.SpanYou, "plan", t.Name
+			return session.SpanYou, "plan", t.Name
 		}
 	}
 	switch t.Kind {
@@ -93,7 +93,7 @@ func (k Tools) Event(harness, cwd string, t agentwire.ToolEvent, subAgent bool) 
 			command = in.Command
 		}
 		if strings.TrimSpace(command) == "" {
-			return wire.SpanMachine, "other", t.Name
+			return session.SpanMachine, "other", t.Name
 		}
 		return CommandKind(command)
 	case agentwire.ToolMCP:
@@ -105,27 +105,27 @@ func (k Tools) Event(harness, cwd string, t agentwire.ToolEvent, subAgent bool) 
 	case agentwire.ToolSearch:
 		switch strings.ToLower(t.Name) {
 		case "web_search", "websearch", "webfetch":
-			return wire.SpanRemote, "web", t.Name
+			return session.SpanRemote, "web", t.Name
 		}
 	case agentwire.ToolEdit:
 		if t.Name == "fileChange" {
-			return wire.SpanTool, "edit", t.Name
+			return session.SpanTool, "edit", t.Name
 		}
 	}
-	return wire.SpanTool, string(t.Kind), t.Name
+	return session.SpanTool, string(t.Kind), t.Name
 }
 
 // mcpKind puts a call of an MCP server into a kind.
-func (k Tools) mcpKind(server, cwd, name string) (wire.SpanKind, string, string) {
+func (k Tools) mcpKind(server, cwd, name string) (session.SpanKind, string, string) {
 	switch {
 	case strings.HasPrefix(server, "claude_ai_"):
-		return wire.SpanRemote, "mcp", name
+		return session.SpanRemote, "mcp", name
 	case strings.HasPrefix(server, "plugin_"):
-		return wire.SpanTool, "mcp", name
+		return session.SpanTool, "mcp", name
 	case k.Remote != nil && k.Remote(server, cwd):
-		return wire.SpanRemote, "mcp", name
+		return session.SpanRemote, "mcp", name
 	}
-	return wire.SpanTool, "mcp", name
+	return session.SpanTool, "mcp", name
 }
 
 // mcpServer gives the server of an MCP tool name: mcp__<server>__<tool> (Claude) or mcp:<server>/<tool> (Codex).
@@ -144,7 +144,7 @@ func mcpServer(name string) (string, bool) {
 var (
 	subWord = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 	// valueFlags are the global flags that take the next word as a value.
-	valueFlags = map[string][]string{
+	valueFlags = map[string][]string{ //nolint:gochecknoglobals // a table that no one writes
 		"git":    {"-C", "-c", "--git-dir", "--work-tree", "--namespace"},
 		"go":     {"-C"},
 		"npm":    {"--prefix", "-C"},
@@ -156,9 +156,9 @@ var (
 		"gh":     {"-R", "--repo"},
 	}
 	// skipped are the words of the shell that start no program.
-	skipped = map[string]bool{"cd": true, "export": true, "for": true, "case": true, "select": true, "done": true, "fi": true,
+	skipped = map[string]bool{"cd": true, "export": true, "for": true, "case": true, "select": true, "done": true, "fi": true, //nolint:gochecknoglobals // a table that no one writes
 		"esac": true, "}": true, "function": true}
-	oneSub = map[string]bool{"git": true, "gh": true, "go": true, "npm": true, "pnpm": true, "yarn": true, "swift": true,
+	oneSub = map[string]bool{"git": true, "gh": true, "go": true, "npm": true, "pnpm": true, "yarn": true, "swift": true, //nolint:gochecknoglobals // a table that no one writes
 		"cargo": true, "docker": true}
 )
 
@@ -186,10 +186,10 @@ func subs(prog string, args []string, n int) []string {
 // CommandKind puts a shell command line into a kind. It takes the first simple command that is remote or a test
 // or build, else the first command. The head is the program name and its sub-command words, never a flag,
 // a path, a value or an assignment.
-func CommandKind(cmd string) (kind wire.SpanKind, sub, head string) {
+func CommandKind(cmd string) (kind session.SpanKind, sub, head string) {
 	cmds, ok := shellcmd.Split(cmd)
 	if !ok {
-		return wire.SpanMachine, "other", firstWord(cmd)
+		return session.SpanMachine, "other", firstWord(cmd)
 	}
 	var first []string
 	for _, c := range cmds {
@@ -212,62 +212,20 @@ func CommandKind(cmd string) (kind wire.SpanKind, sub, head string) {
 		}
 	}
 	if first == nil {
-		return wire.SpanMachine, "other", firstWord(cmd)
+		return session.SpanMachine, "other", firstWord(cmd)
 	}
 	if path.Base(first[0]) == "git" {
-		return wire.SpanMachine, "git", commandHead(first)
+		return session.SpanMachine, "git", commandHead(first)
 	}
-	return wire.SpanMachine, "other", commandHead(first)
+	return session.SpanMachine, "other", commandHead(first)
 }
 
 // strongKind gives the kind of a command that is remote or a test or build.
-func strongKind(argv []string) (wire.SpanKind, string, bool) {
+func strongKind(argv []string) (session.SpanKind, string, bool) {
 	prog := path.Base(argv[0])
-	s := subs(prog, argv[1:], 2)
-	at := func(i int) string {
-		if i < len(s) {
-			return s[i]
-		}
-		return ""
-	}
-	switch prog {
-	case "git":
-		switch at(0) {
-		case "push", "fetch", "pull", "clone":
-			return wire.SpanRemote, "git", true
-		}
-	case "gh":
-		return wire.SpanRemote, "gh", true
-	case "curl", "wget":
-		return wire.SpanRemote, "http", true
-	case "ssh", "scp":
-		return wire.SpanRemote, "ssh", true
-	case "npm":
-		switch at(0) {
-		case "install", "i", "ci":
-			return wire.SpanRemote, "deps", true
-		}
-	case "go":
-		if at(0) == "mod" && at(1) == "download" {
-			return wire.SpanRemote, "deps", true
-		}
-	case "docker":
-		if at(0) == "pull" {
-			return wire.SpanRemote, "deps", true
-		}
-	case "oversire":
-		switch at(0) {
-		case "ci":
-			if at(1) == "wait" {
-				return wire.SpanRemote, "ci", true
-			}
-		case "review":
-			if at(1) == "ready" || at(1) == "merge" {
-				return wire.SpanRemote, "review", true
-			}
-		case "item", "epic", "intake":
-			return wire.SpanRemote, "tracker", true
-		}
+	// The two empty words let remoteSub read s[0] and s[1].
+	if sub, ok := remoteSub(prog, append(subs(prog, argv[1:], 2), "", "")); ok {
+		return session.SpanRemote, sub, true
 	}
 	if shellcmd.IsTestOrBuild(argv) {
 		inner := argv
@@ -277,11 +235,41 @@ func strongKind(argv []string) (wire.SpanKind, string, bool) {
 			}
 		}
 		if _, build := shellcmd.Describe(inner); build {
-			return wire.SpanMachine, "build", true
+			return session.SpanMachine, "build", true
 		}
-		return wire.SpanMachine, "test", true
+		return session.SpanMachine, "test", true
 	}
 	return "", "", false
+}
+
+// remoteSub gives the sub-kind of a command that waits on another host.
+func remoteSub(prog string, s []string) (string, bool) {
+	switch prog {
+	case "git":
+		return "git", slices.Contains([]string{"push", "fetch", "pull", "clone"}, s[0])
+	case "gh":
+		return "gh", true
+	case "curl", "wget":
+		return "http", true
+	case "ssh", "scp":
+		return "ssh", true
+	case "npm":
+		return "deps", slices.Contains([]string{"install", "i", "ci"}, s[0])
+	case "go":
+		return "deps", s[0] == "mod" && s[1] == "download"
+	case "docker":
+		return "deps", s[0] == "pull"
+	case "oversire":
+		switch s[0] {
+		case "ci":
+			return "ci", s[1] == "wait"
+		case "review":
+			return "review", s[1] == "ready" || s[1] == "merge"
+		case "item", "epic", "intake":
+			return "tracker", true
+		}
+	}
+	return "", false
 }
 
 // commandHead gives the program name and its sub-command words.
