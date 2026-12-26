@@ -1,6 +1,6 @@
 //go:build !windows
 
-package oversire
+package visor
 
 import (
 	"cmp"
@@ -12,8 +12,8 @@ import (
 	agentvisor "github.com/trebi-ai/agent-visor"
 
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
 )
 
 // TestLive runs a real harness. Set OVERSIRE_LIVE=1, and OVERSIRE_LIVE_AGENT for an agent other than claude.
@@ -38,14 +38,14 @@ func TestLive(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	st, err := rt.Launch(ctx, runtime.Order{ID: "live"}, wire.LaunchRequest{Repo: repo, Name: "LIVE-1", Agent: agent, Prompt: "Answer with the one word hello. Do not use tools."})
+	st, err := rt.Launch(ctx, runtime.Order{ID: "live"}, session.LaunchRequest{Repo: repo, Name: "LIVE-1", Agent: agent, Prompt: "Answer with the one word hello. Do not use tools."})
 	ref := st.Session
 	if err != nil {
 		t.Fatal(err)
 	}
 	for {
 		s, _ := rec.latest(ref.ID)
-		if s.State == wire.SessionWaitingInput {
+		if s.State == session.SessionWaitingInput {
 			t.Logf("summary %q", s.Summary)
 			break
 		}

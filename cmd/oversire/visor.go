@@ -18,12 +18,12 @@ import (
 	visorcli "github.com/trebi-ai/agent-visor/cli"
 
 	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/internal/adapter/visor"
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/runtime/orca"
-	"github.com/oversire/cli/runtime/oversire"
 	"github.com/oversire/cli/usage"
 )
 
@@ -103,7 +103,7 @@ func (f visorForward) Forward(ctx context.Context, harness string, payload []byt
 // The sessions run in holders, so they live through a restart of the daemon.
 type localSessions struct {
 	visor  *agentvisor.Visor
-	rt     *oversire.Runtime
+	rt     *visor.Runtime
 	orca   *vorca.Backend // nil when this machine has no Orca CLI
 	gate   *orca.PollGate // the shared Orca read; nil with no Orca
 	polled atomic.Pointer[func()]
@@ -139,7 +139,7 @@ func (c *cli) openSessions(ctx context.Context, cfg config.Config, data string, 
 		HolderCommand: []string{c.exe, "visor", "hold"},
 		HookCommand:   []string{c.exe, "visor", "--home", home, "hook"},
 		// A handover runs the agent CLI in a terminal: claude and codex resume there.
-		TerminalCommand: oversire.TerminalCommand,
+		TerminalCommand: visor.TerminalCommand,
 		Logger:          c.log.With("source", "visor"),
 		// The daemon updates itself. A visor upgrade must not replace it.
 		Exec: func(string, []string, []string) error {
@@ -150,7 +150,7 @@ func (c *cli) openSessions(ctx context.Context, cfg config.Config, data string, 
 		return nil, err
 	}
 	l.visor = v
-	l.rt = oversire.New(oversire.Options{Runner: cfg.Device, DataDir: data, Slots: cfg.Sessions()}, v, c.cmds, reps)
+	l.rt = visor.New(visor.Options{Runner: cfg.Device, DataDir: data, Slots: cfg.Sessions()}, v, c.cmds, reps)
 	return l, nil
 }
 
@@ -214,4 +214,4 @@ func (l *localSessions) Close(ctx context.Context) {
 }
 
 // idleRuntime is the oversire runtime with no visor, for its id in the status.
-func idleRuntime() runtime.Runtime { return oversire.New(oversire.Options{}, nil, nil, nil) }
+func idleRuntime() runtime.Runtime { return visor.New(visor.Options{}, nil, nil, nil) }

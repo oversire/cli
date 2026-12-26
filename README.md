@@ -2081,7 +2081,7 @@ The daemon writes its log to stderr. The service puts it in the log of the table
 ```bash
 go vet ./...
 go test ./...
-OVERSIRE_LIVE=1 go test -run TestLive ./runtime/oversire   # a real harness (OVERSIRE_LIVE_AGENT, default claude)
+OVERSIRE_LIVE=1 go test -run TestLive ./internal/adapter/visor   # a real harness (OVERSIRE_LIVE_AGENT, default claude)
 scripts/contract-check.sh   # compare ../cloud/src/contract and the fixtures of the shim with contract/
 (cd web && npm ci && npm run lint && npm test && npm run build)   # the web UI
 ```
@@ -2104,7 +2104,7 @@ The layout:
 | `hub` | The WebSocket client and the journal of finished orders. |
 | `ask` | The summary of a session and the questions about it (`/v1/sessions/{id}/summary` and `/about`). |
 | `orders` | The one run path of each order (`Runner`), and the direct orders from the paired devices of the group (`Direct`). |
-| `runtime` | The drivers of the runtimes. `runtime/orca` is the Orca driver for the local Orca. It starts, sends to and stops sessions through the `orca` backend of the visor. `runtime/oversire` is the agent-visor client. |
+| `runtime` | The Orca driver. `runtime/orca` is the Orca driver for the local Orca. It starts, sends to and stops sessions through the `orca` backend of the visor. |
 | `digest` | The transcript readers that make a `SessionDigest`. |
 | `store` | The home store: the op log in SQLite and the `/v1/store/ops` routes. |
 | `gitwatch` | Makes the git event rows from the reflogs, with kqueue on macOS. |
@@ -2133,6 +2133,7 @@ The layout:
 | `internal/ai` | The AI engine: the short AI tasks on the agent CLI of the user or on an API key, the prompts and the results. |
 | `internal/adapter/aiapi` | The calls with the API key, in the OpenAI and the Anthropic format. |
 | `internal/adapter/peer` | The HTTP call to the daemon of a different machine. |
+| `internal/adapter/visor` | The runtime `oversire`: agent sessions with no Orca, on agent-visor. |
 | `internal/adapter/zaiquota` | The plan quota of a z.ai GLM Coding Plan key. |
 | `internal/server` | The HTTP edge: the route, caller and action types, the JSON replies, the live stream, the web reports, the live view of a session (`term*.go`), and the routes and actions of each module (`routes_<area>.go`). |
 | `internal/fleet` | The access level of a browser. |

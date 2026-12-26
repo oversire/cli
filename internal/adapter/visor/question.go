@@ -1,6 +1,6 @@
 //go:build !windows
 
-package oversire
+package visor
 
 import (
 	"context"
@@ -14,7 +14,8 @@ import (
 	agentvisor "github.com/trebi-ai/agent-visor"
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/session"
 )
 
 // askTool is the Claude Code tool that asks the user. agent-wire sends it as a permission request.
@@ -37,7 +38,7 @@ type askInput struct {
 }
 
 type openQuestion struct {
-	question wire.RunnerQuestion
+	question session.RunnerQuestion
 	texts    []string // the question text of each item, the keys of the answers
 	input    map[string]any
 }
@@ -55,21 +56,21 @@ func parseAsk(p *agentwire.Permission, round int, at time.Time) (*openQuestion, 
 	if len(in.Questions) == 0 {
 		return nil, errors.New("no questions")
 	}
-	q := wire.RunnerQuestion{ID: p.ID, Round: round, AskedAt: at}
+	q := session.RunnerQuestion{ID: p.ID, Round: round, AskedAt: at}
 	oq := &openQuestion{input: raw}
 	for i, x := range in.Questions {
-		item := wire.RunnerQuestionItem{
-			ID: fmt.Sprintf("q%d", i+1), Header: x.Header, Text: wire.ClipWithEllipsis(x.Question, 2000), Kind: wire.QuestionSingle,
-			Options: []wire.QuestionOption{}, AllowsOther: true,
+		item := session.RunnerQuestionItem{
+			ID: fmt.Sprintf("q%d", i+1), Header: x.Header, Text: app.ClipWithEllipsis(x.Question, 2000), Kind: session.QuestionSingle,
+			Options: []session.QuestionOption{}, AllowsOther: true,
 		}
 		if x.MultiSelect {
-			item.Kind = wire.QuestionMulti
+			item.Kind = session.QuestionMulti
 		}
 		if len(x.Options) == 0 {
-			item.Kind, item.AllowsOther = wire.QuestionFree, false
+			item.Kind, item.AllowsOther = session.QuestionFree, false
 		}
 		for _, o := range x.Options {
-			item.Options = append(item.Options, wire.QuestionOption{Label: o.Label, Detail: o.Description})
+			item.Options = append(item.Options, session.QuestionOption{Label: o.Label, Detail: o.Description})
 		}
 		q.Items = append(q.Items, item)
 		oq.texts = append(oq.texts, x.Question)
@@ -98,7 +99,7 @@ func (s *visorSession) askQuestion(p *agentwire.Permission, at time.Time) bool {
 }
 
 // answerQuestion gives the answers to the agent as the updated input of AskUserQuestion.
-func (s *visorSession) answerQuestion(ctx context.Context, a wire.QuestionAnswer) error {
+func (s *visorSession) answerQuestion(ctx context.Context, a session.QuestionAnswer) error {
 	s.mu.Lock()
 	oq := s.question
 	if oq == nil || oq.question.ID != a.ID {
@@ -144,7 +145,7 @@ func (s *visorSession) answerQuestion(ctx context.Context, a wire.QuestionAnswer
 
 // answerEscalation gives the answer of the user to the worker as a user message. Call it with s.mu held:
 // it unlocks s.mu, as say needs the lock.
-func (s *visorSession) answerEscalation(ctx context.Context, a wire.QuestionAnswer) error {
+func (s *visorSession) answerEscalation(ctx context.Context, a session.QuestionAnswer) error {
 	var parts []string
 	if len(a.Items) > 0 {
 		parts = append(parts, strings.TrimSpace(a.Items[0].Other))
@@ -162,7 +163,7 @@ func (s *visorSession) answerEscalation(ctx context.Context, a wire.QuestionAnsw
 	s.show()
 	s.publish()
 	s.mu.Unlock()
-	return s.say(ctx, text, wire.OriginUser)
+	return s.say(ctx, text, session.OriginUser)
 }
 
 // clearQuestion drops the open question and goes on working. An escalation stays. Call it with s.mu held.

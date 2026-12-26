@@ -1,6 +1,6 @@
 //go:build !windows
 
-package oversire
+package visor
 
 import (
 	"context"
@@ -14,7 +14,6 @@ import (
 
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
 )
 
 // counted ends each turn with a result that has usage.
@@ -60,9 +59,9 @@ func (c turnSink) next(t *testing.T) session.VisorTurn {
 	}
 }
 
-func (f fixture) overseen(t *testing.T, name string) wire.SessionRef {
+func (f fixture) overseen(t *testing.T, name string) session.SessionRef {
 	t.Helper()
-	st, err := f.rt.Launch(context.Background(), runtime.Order{ID: "o-" + name}, wire.LaunchRequest{Repo: f.repo, Name: name, Agent: "fake", Prompt: "go", Overseer: "claude-1"})
+	st, err := f.rt.Launch(context.Background(), runtime.Order{ID: "o-" + name}, session.LaunchRequest{Repo: f.repo, Name: name, Agent: "fake", Prompt: "go", Overseer: "claude-1"})
 	ref := st.Session
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +69,7 @@ func (f fixture) overseen(t *testing.T, name string) wire.SessionRef {
 	return ref
 }
 
-func (f fixture) inspect(t *testing.T, ref wire.SessionRef) runtime.Inspection {
+func (f fixture) inspect(t *testing.T, ref session.SessionRef) runtime.Inspection {
 	t.Helper()
 	in, err := f.rt.Inspect(context.Background(), ref)
 	if err != nil {
@@ -87,15 +86,15 @@ func TestSpecAddsTheOverseerLabelAndAuto(t *testing.T) {
 		return spy
 	})
 	ref := f.overseen(t, "APP-20")
-	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 	spy.mu.Lock()
 	sp := spy.spec
 	spy.mu.Unlock()
-	if sp.Labels[labelOverseer] != "claude-1" || sp.Permissions.Mode != agentwire.PermissionAuto || sp.PromptKind != string(wire.OriginOverseer) || sp.Raw["sandbox"] != "danger-full-access" {
+	if sp.Labels[labelOverseer] != "claude-1" || sp.Permissions.Mode != agentwire.PermissionAuto || sp.PromptKind != string(session.OriginOverseer) || sp.Raw["sandbox"] != "danger-full-access" {
 		t.Fatalf("overseen spec %#v", sp)
 	}
 	plain := f.launch(t, "APP-21", runtime.Order{ID: "o2"})
-	f.rec.wait(t, plain.ID, wire.SessionWaitingInput)
+	f.rec.wait(t, plain.ID, session.SessionWaitingInput)
 	spy.mu.Lock()
 	sp = spy.spec
 	spy.mu.Unlock()
@@ -108,7 +107,7 @@ func TestAdoptedSessionKeepsTheOverseer(t *testing.T) {
 	t.Parallel()
 	f := setup(t, chat, Options{})
 	ref := f.overseen(t, "APP-22")
-	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 	if err := f.rt.Stop(context.Background(), ref); err != nil {
 		t.Fatal(err)
 	}
@@ -123,9 +122,9 @@ func TestFirstPromptOfAnOverseenStartIsOverseer(t *testing.T) {
 	t.Parallel()
 	f := setup(t, chat, Options{})
 	ref := f.overseen(t, "APP-23")
-	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 	u := userTurns(t, ref.ID, f.rt)
-	if len(u) != 1 || u[0].Text != "go" || u[0].Origin != wire.OriginOverseer {
+	if len(u) != 1 || u[0].Text != "go" || u[0].Origin != session.OriginOverseer {
 		t.Fatalf("user turns %+v", u)
 	}
 }
@@ -134,9 +133,9 @@ func TestResultUsageAddsTokens(t *testing.T) {
 	t.Parallel()
 	f := setup(t, counted, Options{})
 	ref := f.launch(t, "APP-24", runtime.Order{ID: "o1"})
-	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 	waitFor(t, func() bool { return f.inspect(t, ref).Tokens == 15 })
-	if err := f.rt.Send(context.Background(), wire.SendPayload{Session: ref, Text: "more"}); err != nil {
+	if err := f.rt.Send(context.Background(), session.SendPayload{Session: ref, Text: "more"}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { return f.inspect(t, ref).Tokens == 30 })
@@ -146,7 +145,7 @@ func TestResultUsageCountsCache(t *testing.T) {
 	t.Parallel()
 	f := setup(t, cached, Options{})
 	ref := f.launch(t, "APP-24", runtime.Order{ID: "o1"})
-	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 	waitFor(t, func() bool { return f.inspect(t, ref).Tokens == 1015 })
 }
 
@@ -167,8 +166,8 @@ func TestRuntimeSendsVisorTurn(t *testing.T) {
 	if len(m) != 2 || m[0].MessageID != "m1" || m[0].Input != 3 || m[1].MessageID != "m2" || m[1].CacheCreation != 20 || m[1].ParentToolUseID != "tool_9" {
 		t.Fatalf("messages %+v", m)
 	}
-	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
-	if err := f.rt.Send(context.Background(), wire.SendPayload{Session: ref, Text: "more"}); err != nil {
+	f.rec.wait(t, ref.ID, session.SessionWaitingInput)
+	if err := f.rt.Send(context.Background(), session.SendPayload{Session: ref, Text: "more"}); err != nil {
 		t.Fatal(err)
 	}
 	second := sink.next(t)
@@ -195,11 +194,11 @@ func TestInspectGivesTheLastTurnAndAnUnknownSessionIsNotFound(t *testing.T) {
 	t.Parallel()
 	f := setup(t, chat, Options{})
 	ref := f.launch(t, "APP-25", runtime.Order{ID: "o1"})
-	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 	if in := f.inspect(t, ref); in.LastTurn.IsZero() || !in.AskedAt.IsZero() {
 		t.Fatalf("inspection %+v", in)
 	}
-	_, err := f.rt.Inspect(context.Background(), wire.SessionRef{ID: "s-nope"})
+	_, err := f.rt.Inspect(context.Background(), session.SessionRef{ID: "s-nope"})
 	if !errors.Is(err, runtime.ErrNotFound) {
 		t.Fatalf("unknown session: %v", err)
 	}
@@ -209,7 +208,7 @@ func TestPublishHidesTheAskOfAnOverseenSession(t *testing.T) {
 	t.Parallel()
 	f := setup(t, asks, Options{})
 	ref := f.overseen(t, "APP-26")
-	s := f.rec.wait(t, ref.ID, wire.SessionWaitingPermission)
+	s := f.rec.wait(t, ref.ID, session.SessionWaitingPermission)
 	if s.Permission != nil || s.Question != nil {
 		t.Fatalf("the report shows the ask: %+v", s)
 	}
@@ -230,7 +229,7 @@ func TestEscalateNilPublishesTheOpenAsk(t *testing.T) {
 	t.Parallel()
 	f := setup(t, asks, Options{})
 	ref := f.overseen(t, "APP-27")
-	f.rec.wait(t, ref.ID, wire.SessionWaitingPermission)
+	f.rec.wait(t, ref.ID, session.SessionWaitingPermission)
 	if err := f.rt.Escalate(context.Background(), ref, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -238,18 +237,18 @@ func TestEscalateNilPublishesTheOpenAsk(t *testing.T) {
 	if s.Permission == nil || s.Permission.ID != "p-1" {
 		t.Fatalf("report %+v", s)
 	}
-	if err := f.rt.Send(context.Background(), wire.SendPayload{Session: ref, Permission: &wire.PermissionAnswer{ID: "p-1", Allow: true}}); err != nil {
+	if err := f.rt.Send(context.Background(), session.SendPayload{Session: ref, Permission: &session.PermissionAnswer{ID: "p-1", Allow: true}}); err != nil {
 		t.Fatal(err)
 	}
-	s = f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	s = f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 	if s.Permission != nil {
 		t.Fatalf("report %+v", s)
 	}
 }
 
-func escalation(id string) *wire.RunnerQuestion {
-	return &wire.RunnerQuestion{ID: id, AskedAt: time.Now().UTC(), Items: []wire.RunnerQuestionItem{
-		{ID: "q", Text: "Which database?", Kind: wire.QuestionFree, AllowsOther: true}}}
+func escalation(id string) *session.RunnerQuestion {
+	return &session.RunnerQuestion{ID: id, AskedAt: time.Now().UTC(), Items: []session.RunnerQuestionItem{
+		{ID: "q", Text: "Which database?", Kind: session.QuestionFree, AllowsOther: true}}}
 }
 
 func TestEscalateQuestionSurvivesATurnEnd(t *testing.T) {
@@ -257,7 +256,7 @@ func TestEscalateQuestionSurvivesATurnEnd(t *testing.T) {
 	f := setup(t, chat, Options{})
 	ctx := context.Background()
 	ref := f.overseen(t, "APP-28")
-	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 	if err := f.rt.Escalate(ctx, ref, escalation("esc-1")); err != nil {
 		t.Fatal(err)
 	}
@@ -271,14 +270,14 @@ func TestEscalateQuestionSurvivesATurnEnd(t *testing.T) {
 		t.Fatal("an id with no esc- prefix")
 	}
 	// The agent writes text and ends a turn.
-	if err := f.rt.Send(ctx, wire.SendPayload{Session: ref, Text: "more", Origin: wire.OriginOverseer}); err != nil {
+	if err := f.rt.Send(ctx, session.SendPayload{Session: ref, Text: "more", Origin: session.OriginOverseer}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool {
 		lines, _ := f.rt.Read(ctx, ref, 10)
 		return strings.Count(strings.Join(lines, "\n"), "turn ") == 2
 	})
-	if s, _ := f.rec.latest(ref.ID); s.Question == nil || s.Question.ID != "esc-1" || s.State != wire.SessionWaitingInput {
+	if s, _ := f.rec.latest(ref.ID); s.Question == nil || s.Question.ID != "esc-1" || s.State != session.SessionWaitingInput {
 		t.Fatalf("report after the turn %+v", s)
 	}
 	if in := f.inspect(t, ref); in.Session.Question == nil || !in.AskedAt.IsZero() {
@@ -292,25 +291,25 @@ func TestEscalateAnswerGoesToTheWorkerAsUserText(t *testing.T) {
 	f := setupWith(t, chat, Options{}, func(v *agentvisor.Visor) Host { host = &recordingHost{Host: v}; return host })
 	ctx := context.Background()
 	ref := f.overseen(t, "APP-29")
-	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 	if err := f.rt.Escalate(ctx, ref, escalation("esc-1")); err != nil {
 		t.Fatal(err)
 	}
-	a := wire.QuestionAnswer{ID: "esc-1", Items: []wire.QuestionAnswerItem{{ID: "q", Other: "Use SQLite."}}}
-	if err := f.rt.Send(ctx, wire.SendPayload{Session: ref, Answer: &a}); err != nil {
+	a := session.QuestionAnswer{ID: "esc-1", Items: []session.QuestionAnswerItem{{ID: "q", Other: "Use SQLite."}}}
+	if err := f.rt.Send(ctx, session.SendPayload{Session: ref, Answer: &a}); err != nil {
 		t.Fatal(err)
 	}
-	if got := host.last(); got.Text != "Use SQLite." || got.Kind != string(wire.OriginUser) {
+	if got := host.last(); got.Text != "Use SQLite." || got.Kind != string(session.OriginUser) {
 		t.Fatalf("input %+v", got)
 	}
 	waitFor(t, func() bool { return len(userTurns(t, ref.ID, f.rt)) == 2 })
-	if u := userTurns(t, ref.ID, f.rt); u[1].Text != "Use SQLite." || u[1].Origin != wire.OriginUser {
+	if u := userTurns(t, ref.ID, f.rt); u[1].Text != "Use SQLite." || u[1].Origin != session.OriginUser {
 		t.Fatalf("user turns %+v", u)
 	}
 	if s, _ := f.rec.latest(ref.ID); s.Question != nil {
 		t.Fatalf("report %+v", s)
 	}
-	if err := f.rt.Send(ctx, wire.SendPayload{Session: ref, Answer: &a}); !errors.Is(err, ErrAnswered) {
+	if err := f.rt.Send(ctx, session.SendPayload{Session: ref, Answer: &a}); !errors.Is(err, ErrAnswered) {
 		t.Fatalf("a repeat: %v", err)
 	}
 }
@@ -320,12 +319,12 @@ func TestEscalateAnswerNeedsText(t *testing.T) {
 	f := setup(t, chat, Options{})
 	ctx := context.Background()
 	ref := f.overseen(t, "APP-30")
-	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 	if err := f.rt.Escalate(ctx, ref, escalation("esc-1")); err != nil {
 		t.Fatal(err)
 	}
-	a := wire.QuestionAnswer{ID: "esc-1", Items: []wire.QuestionAnswerItem{{ID: "q"}}}
-	if err := f.rt.Send(ctx, wire.SendPayload{Session: ref, Answer: &a}); err == nil {
+	a := session.QuestionAnswer{ID: "esc-1", Items: []session.QuestionAnswerItem{{ID: "q"}}}
+	if err := f.rt.Send(ctx, session.SendPayload{Session: ref, Answer: &a}); err == nil {
 		t.Fatal("an empty answer")
 	}
 	if in := f.inspect(t, ref); in.Session.Question == nil {
@@ -338,10 +337,10 @@ func TestOverseenPermissionUsesTheLongTimeout(t *testing.T) {
 	f := setup(t, asks, Options{PermissionTimeout: time.Minute, OverseenTimeout: 2 * time.Hour})
 	ref := f.overseen(t, "APP-31")
 	plain := f.launch(t, "APP-32", runtime.Order{ID: "o2"})
-	f.rec.wait(t, ref.ID, wire.SessionWaitingPermission)
-	f.rec.wait(t, plain.ID, wire.SessionWaitingPermission)
+	f.rec.wait(t, ref.ID, session.SessionWaitingPermission)
+	f.rec.wait(t, plain.ID, session.SessionWaitingPermission)
 	for _, c := range []struct {
-		ref  wire.SessionRef
+		ref  session.SessionRef
 		want time.Duration
 	}{{ref, 2 * time.Hour}, {plain, time.Minute}} {
 		in := f.inspect(t, c.ref)

@@ -1,6 +1,6 @@
 //go:build !windows
 
-package oversire
+package visor
 
 import (
 	"cmp"
@@ -14,8 +14,8 @@ import (
 	agentvisor "github.com/trebi-ai/agent-visor"
 	agentwire "github.com/trebi-ai/agent-wire"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
 )
 
 // handoverWait is how long Handover waits for an early refusal of the visor before it answers.
@@ -44,17 +44,17 @@ func TerminalCommand(l agentvisor.Launch) ([]string, error) {
 }
 
 // viewOf is the view of a visor session kind.
-func viewOf(k agentvisor.Kind) wire.SessionView {
+func viewOf(k agentvisor.Kind) session.SessionView {
 	if k == agentvisor.KindPTY {
-		return wire.SessionViewTerminal
+		return session.SessionViewTerminal
 	}
-	return wire.SessionViewChat
+	return session.SessionViewChat
 }
 
 // Handover moves the session at the end of its turn. A move to chat waits until the user quits the
 // agent CLI. The visor refuses a bad move at once, so Handover waits a short time for a refusal.
-func (rt *Runtime) Handover(ctx context.Context, id string, view wire.SessionView) error {
-	s, err := rt.session(wire.SessionRef{ID: id})
+func (rt *Runtime) Handover(ctx context.Context, id string, view session.SessionView) error {
+	s, err := rt.session(session.SessionRef{ID: id})
 	if err != nil {
 		return fmt.Errorf("%w: %s", runtime.ErrNotFound, id)
 	}
@@ -73,7 +73,7 @@ func (rt *Runtime) Handover(ctx context.Context, id string, view wire.SessionVie
 		return fmt.Errorf("%w: the session moves now", runtime.ErrConflict)
 	}
 	to := agentvisor.KindWire
-	if view == wire.SessionViewTerminal {
+	if view == session.SessionViewTerminal {
 		to = agentvisor.KindPTY
 	}
 	done := make(chan error, 1)
@@ -121,8 +121,8 @@ func (s *visorSession) setKind(k agentvisor.Kind) {
 }
 
 // Terminal opens the terminal of a session that runs in a PTY after a handover.
-func (rt *Runtime) Terminal(ctx context.Context, d wire.DaemonSession) (runtime.Source, error) {
-	s, err := rt.session(wire.SessionRef{ID: d.ID})
+func (rt *Runtime) Terminal(ctx context.Context, d session.DaemonSession) (runtime.Source, error) {
+	s, err := rt.session(session.SessionRef{ID: d.ID})
 	if err != nil {
 		return nil, runtime.ErrNoView
 	}
@@ -151,7 +151,7 @@ type visorTerm struct {
 }
 
 func (t *visorTerm) Caps() runtime.Caps {
-	return runtime.Caps{Source: wire.SourceStream, Writable: true, Resizable: true}
+	return runtime.Caps{Source: session.SourceStream, Writable: true, Resizable: true}
 }
 
 func (t *visorTerm) Attach(ctx context.Context, _ runtime.Viewport) (runtime.Snapshot, <-chan runtime.Chunk, error) {

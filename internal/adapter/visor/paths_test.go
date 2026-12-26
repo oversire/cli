@@ -1,6 +1,6 @@
 //go:build !windows
 
-package oversire
+package visor
 
 import (
 	"context"
@@ -12,8 +12,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 func write(t *testing.T, path, text string) {
@@ -62,19 +63,24 @@ func TestChangedPaths(t *testing.T) {
 	}
 }
 
+type reportedPaths struct {
+	Order string
+	Paths session.ChangedPaths
+}
+
 type pathsRecorder struct {
 	recorder
 	pmu   sync.Mutex
-	paths []wire.Paths
+	paths []reportedPaths
 }
 
-func (r *pathsRecorder) ReportPaths(order string, p wire.ChangedPaths) {
+func (r *pathsRecorder) ReportPaths(order string, p session.ChangedPaths) {
 	r.pmu.Lock()
-	r.paths = append(r.paths, wire.Paths{Order: order, Paths: p})
+	r.paths = append(r.paths, reportedPaths{Order: order, Paths: p})
 	r.pmu.Unlock()
 }
 
-func (r *pathsRecorder) all() []wire.Paths {
+func (r *pathsRecorder) all() []reportedPaths {
 	r.pmu.Lock()
 	defer r.pmu.Unlock()
 	return slices.Clone(r.paths)
@@ -85,18 +91,18 @@ func TestTurnReportsChangedPathsOnce(t *testing.T) {
 	f := setup(t, chat, Options{})
 	rec := &pathsRecorder{}
 	f.rt.report = rec
-	item := wire.ItemRef{Project: wire.ProjectRef{Account: wire.AccountID{Provider: "plane", ID: "ocral"}, ID: "p1", Key: "APP"}, ID: "i9", Key: "APP-9", URL: "u"}
-	st, err := f.rt.Launch(context.Background(), runtime.Order{ID: "o9"}, wire.LaunchRequest{Repo: f.repo, Item: &item, Agent: "fake", Prompt: "go"})
+	item := session.ItemRef{Project: session.ProjectRef{Account: vendors.AccountID{Provider: "plane", ID: "ocral"}, ID: "p1", Key: "APP"}, ID: "i9", Key: "APP-9", URL: "u"}
+	st, err := f.rt.Launch(context.Background(), runtime.Order{ID: "o9"}, session.LaunchRequest{Repo: f.repo, Item: &item, Agent: "fake", Prompt: "go"})
 	ref := st.Session
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	rec.wait(t, ref.ID, session.SessionWaitingInput)
 	dir := f.workdir(t, "APP-9").Path
 	write(t, filepath.Join(dir, "x.go"), "x")
 	turn := func(text string) {
 		t.Helper()
-		if err := f.rt.Send(context.Background(), wire.SendPayload{Session: ref, Text: text}); err != nil {
+		if err := f.rt.Send(context.Background(), session.SendPayload{Session: ref, Text: text}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -1,6 +1,6 @@
 //go:build !windows
 
-package oversire
+package visor
 
 import (
 	"context"
@@ -11,24 +11,24 @@ import (
 	agentvisor "github.com/trebi-ai/agent-visor"
 	"github.com/trebi-ai/agent-visor/workdir"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 // Repos gives the projects of the visor.
-func (rt *Runtime) Repos(ctx context.Context) ([]wire.DaemonRepo, error) {
+func (rt *Runtime) Repos(ctx context.Context) ([]session.DaemonRepo, error) {
 	ps, err := rt.host.Projects(ctx, agentvisor.Filter{})
 	if err != nil {
 		return nil, err
 	}
-	out := []wire.DaemonRepo{}
+	out := []session.DaemonRepo{}
 	for _, p := range ps {
-		out = append(out, wire.DaemonRepo{ID: p.ID, Runtime: ID, Name: p.Name, Path: p.Path, Folder: !p.Git})
+		out = append(out, session.DaemonRepo{ID: p.ID, Runtime: ID, Name: p.Name, Path: p.Path, Folder: !p.Git})
 	}
 	return out, nil
 }
 
 // Workspaces gives the active workdirs of the visor, each with its OverSire sessions as terminals.
-func (rt *Runtime) Workspaces(ctx context.Context) ([]wire.DaemonWorkspace, error) {
+func (rt *Runtime) Workspaces(ctx context.Context) ([]session.DaemonWorkspace, error) {
 	wds, err := rt.host.Workdirs(ctx, agentvisor.Filter{})
 	if err != nil {
 		return nil, err
@@ -45,14 +45,14 @@ func (rt *Runtime) Workspaces(ctx context.Context) ([]wire.DaemonWorkspace, erro
 	if err != nil {
 		return nil, err
 	}
-	out := []wire.DaemonWorkspace{}
+	out := []session.DaemonWorkspace{}
 	for _, w := range wds {
 		if w.State != agentvisor.WorkdirActive {
 			continue
 		}
-		ws := wire.DaemonWorkspace{
+		ws := session.DaemonWorkspace{
 			ID: workspaceID(projects[w.Project], w), Runtime: ID, Repo: w.Project, Path: w.Path, Name: w.Key,
-			Kind: wire.WorkspaceKind(w.Kind), Branch: w.Branch, LastActivity: w.UpdatedAt,
+			Kind: session.WorkspaceKind(w.Kind), Branch: w.Branch, LastActivity: w.UpdatedAt,
 		}
 		for _, vs := range vss {
 			if vs.Workdir != w.ID {
@@ -65,7 +65,7 @@ func (rt *Runtime) Workspaces(ctx context.Context) ([]wire.DaemonWorkspace, erro
 				ws.LastActivity = vs.UpdatedAt
 			}
 			id := vs.Labels[LabelSession]
-			ws.Terminals = append(ws.Terminals, wire.DaemonTerminal{ID: id, Title: vs.Title, Session: id, Orphaned: vs.State == agentvisor.StateLost})
+			ws.Terminals = append(ws.Terminals, session.DaemonTerminal{ID: id, Title: vs.Title, Session: id, Orphaned: vs.State == agentvisor.StateLost})
 		}
 		out = append(out, ws)
 	}
@@ -82,8 +82,8 @@ func workspaceID(p agentvisor.Project, w agentvisor.Workdir) string {
 
 // RemoveWorkspace stops the sessions of the workdir and removes it. The visor runs the teardown script
 // of the repository, so runHooks has no effect.
-func (rt *Runtime) RemoveWorkspace(ctx context.Context, id string, force, _ bool) (wire.WorkspaceRemoval, error) {
-	var none wire.WorkspaceRemoval
+func (rt *Runtime) RemoveWorkspace(ctx context.Context, id string, force, _ bool) (session.WorkspaceRemoval, error) {
+	var none session.WorkspaceRemoval
 	wds, err := rt.host.Workdirs(ctx, agentvisor.Filter{})
 	if err != nil {
 		return none, err
@@ -118,7 +118,7 @@ func (rt *Runtime) RemoveWorkspace(ctx context.Context, id string, force, _ bool
 			continue
 		}
 		var stopErr error
-		if s, err := rt.session(wire.SessionRef{ID: vs.Labels[LabelSession]}); err == nil {
+		if s, err := rt.session(session.SessionRef{ID: vs.Labels[LabelSession]}); err == nil {
 			stopErr = s.stop(ctx)
 		} else {
 			stopErr = rt.host.Stop(ctx, vs.ID)

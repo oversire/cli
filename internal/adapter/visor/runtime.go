@@ -1,10 +1,10 @@
 //go:build !windows
 
-// Package oversire runs agent sessions without Orca, on agent-visor. Each item session gets a
+// Package visor runs agent sessions without Orca, on agent-visor. Each item session gets a
 // git worktree (a visor workdir with the item key), and the visor holds the harness process.
 // A session lives through a restart of the daemon. OverSire keeps the queue, the item, the
 // permission expiry and the reports.
-package oversire
+package visor
 
 import (
 	"bufio"
@@ -27,10 +27,11 @@ import (
 	agentvisor "github.com/trebi-ai/agent-visor"
 	agentwire "github.com/trebi-ai/agent-wire"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/digest"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -69,13 +70,13 @@ const restartPrompt = "The machine or the session host restarted during your tur
 
 // Reporter receives each new state of a session. Report must not block.
 type Reporter interface {
-	Report(s wire.RunnerSession)
+	Report(s session.RunnerSession)
 }
 
 // PathsReporter receives the changed paths of the worktree of an item session after each turn.
 // A Reporter can also be a PathsReporter. ReportPaths must not block.
 type PathsReporter interface {
-	ReportPaths(order string, p wire.ChangedPaths)
+	ReportPaths(order string, p session.ChangedPaths)
 }
 
 // Host is the part of agent-visor that the runtime uses. *agentvisor.Visor and *agentvisor.Client have it.
@@ -354,7 +355,7 @@ func (rt *Runtime) all() []*visorSession {
 // and this runtime has no tabs, so it does not read Tab.Key. The agent starts when a slot is free.
 // A session that has no slot at o.ExpiresAt fails. agent-wire has no command line, so r.Command has no effect.
 // An agent kind of a runtime (r.RuntimeAgent) starts only in a runtime that lists agent kinds, for example Orca.
-func (rt *Runtime) Launch(ctx context.Context, o runtime.Order, r wire.LaunchRequest) (runtime.Started, error) {
+func (rt *Runtime) Launch(ctx context.Context, o runtime.Order, r session.LaunchRequest) (runtime.Started, error) {
 	var none runtime.Started
 	if r.RuntimeAgent != "" {
 		return none, fmt.Errorf("%w: the oversire runtime cannot start the agent kind %s.", runtime.ErrUnsupported, r.RuntimeAgent)
@@ -372,7 +373,7 @@ func (rt *Runtime) Launch(ctx context.Context, o runtime.Order, r wire.LaunchReq
 	if !rt.knows(agentwire.Harness(r.Agent)) {
 		return none, fmt.Errorf("The oversire runtime does not know the agent %q.", r.Agent)
 	}
-	if _, ok := wire.ModeFlags(r.Agent, wire.ModePlan); wire.AgentMode(r.Mode) == wire.ModePlan && !ok {
+	if _, ok := agent.ModeFlags(r.Agent, agent.ModePlan); agent.AgentMode(r.Mode) == agent.ModePlan && !ok {
 		return none, fmt.Errorf("The oversire runtime has no plan mode for the agent %s.", r.Agent)
 	}
 	repo := filepath.Clean(r.Repo)
@@ -396,11 +397,11 @@ func (rt *Runtime) Launch(ctx context.Context, o runtime.Order, r wire.LaunchReq
 	if err != nil {
 		return none, err
 	}
-	id := "s-" + wire.RandomHex(8)
+	id := "s-" + app.RandomHex(8)
 	ref := sessionRef(repo, key, id)
 	now := rt.now().UTC()
-	s := newSession(rt, wire.RunnerSession{ID: id, Runner: rt.opts.Runner, Session: ref, Order: o.ID, Agent: r.Agent, Repo: r.Repo, Branch: w.Branch, Item: r.Item,
-		State: wire.SessionQueued, StartedAt: now, UpdatedAt: now}, dir)
+	s := newSession(rt, session.RunnerSession{ID: id, Runner: rt.opts.Runner, Session: ref, Order: o.ID, Agent: r.Agent, Repo: r.Repo, Branch: w.Branch, Item: r.Item,
+		State: session.SessionQueued, StartedAt: now, UpdatedAt: now}, dir)
 	s.req, s.workdir, s.live, s.overseer = r, w.ID, true, r.Overseer
 	rt.mu.Lock()
 	rt.prune()
@@ -421,7 +422,7 @@ func (rt *Runtime) knows(h agentwire.Harness) bool {
 	return h != agentwire.Native && slices.Contains(agentwire.Harnesses(), h)
 }
 
-func (rt *Runtime) Stop(ctx context.Context, ref wire.SessionRef) error {
+func (rt *Runtime) Stop(ctx context.Context, ref session.SessionRef) error {
 	s, err := rt.session(ref)
 	if err != nil {
 		return err
@@ -430,7 +431,7 @@ func (rt *Runtime) Stop(ctx context.Context, ref wire.SessionRef) error {
 }
 
 // Read gives the last lines of the transcript. A session from before agent-visor reads its transcript file.
-func (rt *Runtime) Read(_ context.Context, ref wire.SessionRef, lines int) ([]string, error) {
+func (rt *Runtime) Read(_ context.Context, ref session.SessionRef, lines int) ([]string, error) {
 	if s, err := rt.session(ref); err == nil {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -454,7 +455,7 @@ func (rt *Runtime) Read(_ context.Context, ref wire.SessionRef, lines int) ([]st
 }
 
 // Send answers the open permission prompt or question of p, else gives the text to the agent as a user message.
-func (rt *Runtime) Send(ctx context.Context, p wire.SendPayload) error {
+func (rt *Runtime) Send(ctx context.Context, p session.SendPayload) error {
 	s, err := rt.session(p.Session)
 	if err != nil {
 		return err
@@ -469,7 +470,7 @@ func (rt *Runtime) Send(ctx context.Context, p wire.SendPayload) error {
 }
 
 // History reads the transcript of the harness session. A session from before agent-visor reads its session file.
-func (rt *Runtime) History(_ context.Context, ref wire.SessionRef, b wire.HistoryBudget) (wire.SessionDigest, error) {
+func (rt *Runtime) History(_ context.Context, ref session.SessionRef, b session.HistoryBudget) (session.SessionDigest, error) {
 	var m sessionMeta
 	s, err := rt.session(ref)
 	if err == nil {
@@ -477,18 +478,18 @@ func (rt *Runtime) History(_ context.Context, ref wire.SessionRef, b wire.Histor
 		m = sessionMeta{Agent: s.info.Agent, HarnessSession: s.vendorID}
 		s.mu.Unlock()
 	} else if !sessionID.MatchString(ref.ID) {
-		return wire.SessionDigest{}, err
+		return session.SessionDigest{}, err
 	} else if data, rerr := os.ReadFile(rt.metaPath(ref.ID)); rerr != nil || json.Unmarshal(data, &m) != nil {
-		return wire.SessionDigest{}, err
+		return session.SessionDigest{}, err
 	}
 	if m.HarnessSession == "" {
-		return wire.SessionDigest{}, fmt.Errorf("The session %s has no %s session id yet.", ref.ID, m.Agent)
+		return session.SessionDigest{}, fmt.Errorf("The session %s has no %s session id yet.", ref.ID, m.Agent)
 	}
 	r, err := rt.digests(m.Agent)
 	if err != nil {
-		return wire.SessionDigest{}, err
+		return session.SessionDigest{}, err
 	}
-	d, err := r.Digest(m.HarnessSession, &b, wire.DigestFromRunner)
+	d, err := r.Digest(m.HarnessSession, &b, session.DigestFromRunner)
 	if errors.Is(err, digest.ErrNoSession) {
 		return d, fmt.Errorf("The runner found no %s transcript for the session %s (%s).", m.Agent, ref.ID, m.HarnessSession)
 	}
@@ -537,7 +538,7 @@ func (rt *Runtime) prune() {
 	}
 }
 
-func (rt *Runtime) session(ref wire.SessionRef) (*visorSession, error) {
+func (rt *Runtime) session(ref session.SessionRef) (*visorSession, error) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	s, ok := rt.sessions[ref.ID]
@@ -549,7 +550,7 @@ func (rt *Runtime) session(ref wire.SessionRef) (*visorSession, error) {
 
 // visorID gives the visor session of a runtime session. ok is false for no session or a session that did not start.
 func (rt *Runtime) visorID(id string) (string, bool) {
-	s, err := rt.session(wire.SessionRef{ID: id})
+	s, err := rt.session(session.SessionRef{ID: id})
 	if err != nil {
 		return "", false
 	}
@@ -604,7 +605,7 @@ func (rt *Runtime) SessionSpans(ctx context.Context, id string, after uint64) (a
 }
 
 // Inspect gives the asks of the session, also the hidden ones of an overseen session, with its tokens and times.
-func (rt *Runtime) Inspect(_ context.Context, ref wire.SessionRef) (runtime.Inspection, error) {
+func (rt *Runtime) Inspect(_ context.Context, ref session.SessionRef) (runtime.Inspection, error) {
 	s, err := rt.session(ref)
 	if err != nil {
 		return runtime.Inspection{}, err
@@ -629,7 +630,7 @@ func (rt *Runtime) Inspect(_ context.Context, ref wire.SessionRef) (runtime.Insp
 
 // Escalate shows the open ask of an overseen session to the user (q nil), or sets q as its open question.
 // The id of q starts with escPrefix. Only the daemon keeps q: a restart drops it.
-func (rt *Runtime) Escalate(_ context.Context, ref wire.SessionRef, q *wire.RunnerQuestion) error {
+func (rt *Runtime) Escalate(_ context.Context, ref session.SessionRef, q *session.RunnerQuestion) error {
 	s, err := rt.session(ref)
 	if err != nil {
 		return err
@@ -656,7 +657,7 @@ func (rt *Runtime) Escalate(_ context.Context, ref wire.SessionRef, q *wire.Runn
 	return nil
 }
 
-func firstText(q *wire.RunnerQuestion) string {
+func firstText(q *session.RunnerQuestion) string {
 	if len(q.Items) == 0 {
 		return ""
 	}

@@ -1,6 +1,6 @@
 //go:build !windows
 
-package oversire
+package visor
 
 import (
 	"context"
@@ -12,14 +12,15 @@ import (
 	agentvisor "github.com/trebi-ai/agent-visor"
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/session"
 )
 
 // expiredReason goes to the agent with a deny at the expiry time.
 const expiredReason = "No answer came before the expiry time."
 
 type openPermission struct {
-	prompt wire.PermissionPrompt
+	prompt session.PermissionPrompt
 	timer  *time.Timer
 	at     time.Time // when the agent asked
 }
@@ -39,7 +40,7 @@ func (s *visorSession) ask(p *agentwire.Permission, at time.Time) {
 	if s.overseer != "" {
 		timeout = s.rt.opts.OverseenTimeout
 	}
-	op := &openPermission{at: at.UTC(), prompt: wire.PermissionPrompt{ID: p.ID, Tool: tool, Text: wire.ClipWithEllipsis(text, maxText), ExpiresAt: at.Add(timeout).UTC()}}
+	op := &openPermission{at: at.UTC(), prompt: session.PermissionPrompt{ID: p.ID, Tool: tool, Text: app.ClipWithEllipsis(text, maxText), ExpiresAt: at.Add(timeout).UTC()}}
 	s.permissions = append(s.permissions, op)
 	s.log.add("? " + tool + ": " + op.prompt.Text)
 	if s.live {
