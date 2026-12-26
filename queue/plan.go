@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/wire"
 )
 
@@ -149,24 +149,24 @@ func (d planDraft) overlaps() string {
 	return "keep the overlaps at " + strconv.Itoa(o.After)
 }
 
-func (q *Queue) planActions() []action.Spec {
-	id := action.Arg{Name: "id", Type: action.String, Help: "The suggestion id.", Required: true}
-	return []action.Spec{
-		{ID: "plan.list", Title: "Plan changes", Kind: action.Read, Command: "plan ls", Run: q.listPlans,
+func (q *Queue) planActions() []app.Action {
+	id := app.ActionArg{Name: "id", Type: app.ArgString, Help: "The suggestion id.", Required: true}
+	return []app.Action{
+		{ID: "plan.list", Title: "Plan changes", Kind: app.ActionRead, Command: "plan ls", Run: q.listPlans,
 			Help: "Lists the open Planner plan changes. Each has an id, its project, and its lines with the index that `drop` " +
 				"of plan.accept takes. Returns {plans}."},
-		{ID: "plan.accept", Title: "Apply plan", Kind: action.Change, Command: "plan accept", Run: q.acceptPlan,
+		{ID: "plan.accept", Title: "Apply plan", Kind: app.ActionChange, Command: "plan accept", Run: q.acceptPlan,
 			Help: "Applies a Planner change. `drop` lists the line indexes to leave out.",
-			Args: []action.Arg{id, {Name: "drop", Type: action.Strings, Help: "Line indexes to leave out."}}},
-		{ID: "plan.dismiss", Title: "Dismiss plan", Kind: action.Change, Command: "plan dismiss", Run: q.dismissPlan,
-			Help: "Dismisses a Planner change.", Args: []action.Arg{id}},
+			Args: []app.ActionArg{id, {Name: "drop", Type: app.ArgStrings, Help: "Line indexes to leave out."}}},
+		{ID: "plan.dismiss", Title: "Dismiss plan", Kind: app.ActionChange, Command: "plan dismiss", Run: q.dismissPlan,
+			Help: "Dismisses a Planner change.", Args: []app.ActionArg{id}},
 	}
 }
 
-func (q *Queue) listPlans(context.Context, action.Call) (action.Answer, error) {
+func (q *Queue) listPlans(context.Context, app.Call) (app.Answer, error) {
 	open, err := q.openPlans()
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	plans := []map[string]any{}
 	for _, p := range open {
@@ -182,23 +182,23 @@ func (q *Queue) listPlans(context.Context, action.Call) (action.Answer, error) {
 		}
 		plans = append(plans, row)
 	}
-	return action.Answer{Summary: number(len(plans), "open plan change") + ".", Data: map[string]any{"plans": plans}}, nil
+	return app.Answer{Summary: number(len(plans), "open plan change") + ".", Data: map[string]any{"plans": plans}}, nil
 }
 
-func (q *Queue) acceptPlan(ctx context.Context, c action.Call) (action.Answer, error) {
+func (q *Queue) acceptPlan(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in struct {
 		ID   string
 		Drop []json.Number // the CLI sends numbers, other callers send text
 	}
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	open, err := q.openPlans()
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	if !slices.ContainsFunc(open, func(p openPlan) bool { return p.ID == in.ID }) {
-		return action.Answer{}, action.NotAllowed("No open plan change %s.", in.ID)
+		return app.Answer{}, app.NotAllowed("No open plan change %s.", in.ID)
 	}
 	var drop []int
 	for _, n := range in.Drop {
@@ -213,19 +213,19 @@ func (q *Queue) acceptPlan(ctx context.Context, c action.Call) (action.Answer, e
 	if !live {
 		line += " The cloud applies it in at most 5 minutes."
 	}
-	return action.Answer{Summary: line}, err
+	return app.Answer{Summary: line}, err
 }
 
-func (q *Queue) dismissPlan(ctx context.Context, c action.Call) (action.Answer, error) {
+func (q *Queue) dismissPlan(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in struct{ ID string }
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	if in.ID == "" {
-		return action.Answer{}, action.NotAllowed("Give the suggestion id.")
+		return app.Answer{}, app.NotAllowed("Give the suggestion id.")
 	}
 	_, err := q.decide(ctx, in.ID, "dismissed", nil)
-	return action.Answer{Summary: "The plan change is dismissed."}, err
+	return app.Answer{Summary: "The plan change is dismissed."}, err
 }
 
 // decide sets the state of an open suggestion. It tells if the link to the cloud is live.

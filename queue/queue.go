@@ -9,21 +9,20 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"net/http"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/launch"
+	"github.com/oversire/cli/internal/flow/runbook"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/launch"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/runbook"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -110,9 +109,9 @@ func (q *Queue) facts(ctx context.Context) (facts, error) {
 	machine := q.o.Desk.Machine()
 	var page wire.DaemonSessionsPage
 	var f facts
-	err := q.o.Desk.Call(ctx, machine, http.MethodGet, "/v1/sessions?schema=3", nil, &page)
+	err := q.o.Desk.Call(ctx, machine, "GET", "/v1/sessions?schema=3", nil, &page)
 	if err == nil {
-		err = q.o.Desk.Call(ctx, machine, http.MethodGet, "/v1/runbook-runs?open=1", nil, &f.runs)
+		err = q.o.Desk.Call(ctx, machine, "GET", "/v1/runbook-runs?open=1", nil, &f.runs)
 	}
 	f.sessions = page.Sessions
 	return f, err
@@ -123,10 +122,10 @@ func keysOf(s wire.DaemonSession) []string {
 	if strings.HasPrefix(s.Key, "enhance:") || strings.HasPrefix(s.Key, "refine:") {
 		return nil
 	}
-	if keys := ticket.PlanItems(s); len(keys) > 0 {
+	if keys := session.PlanItems(s); len(keys) > 0 {
 		return keys
 	}
-	if k, ok := ticket.ItemOf(s); ok {
+	if k, ok := session.ItemOf(s); ok {
 		return []string{k}
 	}
 	return nil
@@ -134,7 +133,7 @@ func keysOf(s wire.DaemonSession) []string {
 
 // live tells that a session or a run of the item key is not at its end.
 func (f facts) live(key string) bool {
-	return slices.ContainsFunc(f.sessions, func(s wire.DaemonSession) bool { return ticket.Live(s) && slices.Contains(keysOf(s), key) }) ||
+	return slices.ContainsFunc(f.sessions, func(s wire.DaemonSession) bool { return session.Live(s) && slices.Contains(keysOf(s), key) }) ||
 		slices.ContainsFunc(f.runs, func(r wire.RunbookRun) bool { return r.Item.Key == key })
 }
 
@@ -145,7 +144,7 @@ func (f facts) ran(e wire.QueueEntry, since time.Time) bool {
 		if s.StartedAt != nil {
 			at = *s.StartedAt
 		}
-		return s.Key == "work:"+e.Key && ticket.Live(s) && !at.Before(since)
+		return s.Key == "work:"+e.Key && session.Live(s) && !at.Before(since)
 	}) || slices.ContainsFunc(f.runs, func(r wire.RunbookRun) bool {
 		return r.Item.Key == e.Key && e.Runbook != "" && r.Runbook.ID == e.Runbook && !r.Started.Before(since)
 	})
@@ -258,13 +257,13 @@ func (v *view) startRule() string {
 }
 
 // item finds a loaded item of all projects.
-func (v *view) item(key string) (work.Snap, provider.Item, bool) {
+func (v *view) item(key string) (work.Snap, source.Item, bool) {
 	for _, s := range v.projects {
-		if i := slices.IndexFunc(s.Items, func(i provider.Item) bool { return strings.EqualFold(i.Key, key) }); i >= 0 {
+		if i := slices.IndexFunc(s.Items, func(i source.Item) bool { return strings.EqualFold(i.Key, key) }); i >= 0 {
 			return s, s.Items[i], true
 		}
 	}
-	return work.Snap{}, provider.Item{}, false
+	return work.Snap{}, source.Item{}, false
 }
 
 // holds tells if a start condition holds now. above is the last item that started in the lane, or "".
@@ -343,7 +342,7 @@ func (v *view) pick(lane wire.QueueLane, above string) choice {
 func (v *view) order(pins []string) mapOrder {
 	return mapOrder{nodes: v.nodes, pins: pins, priority: func(key string) string {
 		_, i, _ := v.item(key)
-		return i.Fields[provider.FieldPriority]
+		return i.Fields[source.FieldPriority]
 	}}
 }
 
@@ -458,7 +457,7 @@ func (q *Queue) laneView(l wire.QueueLane, f facts) (v *view, ok bool, err error
 }
 
 // row writes the row of a change of the queue.
-func (q *Queue) row(ctx context.Context, who server.Who, verb, kind, key, project, summary string, payload map[string]any) {
+func (q *Queue) row(ctx context.Context, who event.Actor, verb, kind, key, project, summary string, payload map[string]any) {
 	raw, _ := json.Marshal(payload) // strings, numbers and bools
 	row := wire.EventDraft{Kind: kind, Item: key, Project: strings.ToLower(project), Summary: summary, Payload: raw}
 	q.o.Board.Wrote(ctx, who, verb, &row, wire.VendorRefresh{})
@@ -473,7 +472,7 @@ type Added struct {
 
 // Add adds the items, in the given order, as one block in the lane of each project (OVERSIRE-1089): the first new key of
 // a lane goes to its priority place, each next one right after it. The lane then follows the map order.
-func (q *Queue) Add(ctx context.Context, who server.Who, keys []string, runbookID string) (Added, error) {
+func (q *Queue) Add(ctx context.Context, who event.Actor, keys []string, runbookID string) (Added, error) {
 	r := Added{Added: []string{}, Queued: []string{}, Unknown: []string{}}
 	with := ""
 	if runbookID != "" {
@@ -531,7 +530,7 @@ func (q *Queue) add(r *Added, keys []string, runbookID string) ([]wire.QueueLane
 		}
 		var found bool
 		for _, s := range projects {
-			i := slices.IndexFunc(s.Items, func(i provider.Item) bool { return strings.EqualFold(i.Key, key) })
+			i := slices.IndexFunc(s.Items, func(i source.Item) bool { return strings.EqualFold(i.Key, key) })
 			if i < 0 {
 				continue
 			}
@@ -615,7 +614,7 @@ func (q *Queue) Move(key string, by int) (string, error) {
 	}
 	n := slices.IndexFunc(lanes, func(l wire.QueueLane) bool { return slices.Contains(l.Pins, key) })
 	if n < 0 {
-		return "", action.NotAllowed("%s follows the map order. Pin it first: oversire queue pin %s.", key, key)
+		return "", app.NotAllowed("%s follows the map order. Pin it first: oversire queue pin %s.", key, key)
 	}
 	l := lanes[n]
 	at := slices.Index(l.Pins, key)
@@ -628,7 +627,7 @@ func (q *Queue) Move(key string, by int) (string, error) {
 		return "", err
 	}
 	if !ok {
-		return "", action.NotAllowed("OverSire has no loaded project %s.", l.Identifier)
+		return "", app.NotAllowed("OverSire has no loaded project %s.", l.Identifier)
 	}
 	_, err = q.change(v, func(l *wire.QueueLane) {
 		l.Pins = slices.Insert(slices.DeleteFunc(l.Pins, func(k string) bool { return k == key }), to, key)
@@ -638,7 +637,7 @@ func (q *Queue) Move(key string, by int) (string, error) {
 
 // Pin puts the item on top of the pins of its project, or takes its pin away. The lane stays, also with no entry.
 // It is false when nothing changed.
-func (q *Queue) Pin(ctx context.Context, who server.Who, key string, on bool) (bool, error) {
+func (q *Queue) Pin(ctx context.Context, who event.Actor, key string, on bool) (bool, error) {
 	it, err := q.o.Board.Item(key)
 	if err != nil {
 		return false, err
@@ -688,7 +687,7 @@ type StartResult struct {
 
 // Start starts the entry of the key now, with no slot check and no blocker check. After a failed start the entry keeps
 // its place and the lane shows the error. An entry that runs already leaves the lane.
-func (q *Queue) Start(ctx context.Context, who server.Who, key string, o StartOptions) (StartResult, error) {
+func (q *Queue) Start(ctx context.Context, who event.Actor, key string, o StartOptions) (StartResult, error) {
 	key = strings.ToUpper(strings.TrimSpace(key))
 	one, _ := q.starts.LoadOrStore(key, new(sync.Mutex))
 	mu := one.(*sync.Mutex)
@@ -699,13 +698,13 @@ func (q *Queue) Start(ctx context.Context, who server.Who, key string, o StartOp
 		return StartResult{}, err
 	}
 	if i < 0 {
-		return StartResult{}, action.NotAllowed("%s is not in the queue.", key)
+		return StartResult{}, app.NotAllowed("%s is not in the queue.", key)
 	}
 	e := lane.Entries[i]
 	e.Runbook = cmp.Or(o.Runbook, e.Runbook)
 	it, err := q.o.Board.Item(key)
 	if err != nil {
-		return StartResult{}, action.NotAllowed("%s is not in the queue of %s.", key, lane.Project)
+		return StartResult{}, app.NotAllowed("%s is not in the queue of %s.", key, lane.Project)
 	}
 	f, err := q.facts(ctx)
 	if err != nil {
@@ -724,13 +723,13 @@ func (q *Queue) Start(ctx context.Context, who server.Who, key string, o StartOp
 	id := it.Project.Summary.Identifier
 	if cmp.Or(o.Root, set.Projects.Orca.Roots[it.Project.Summary.Ref.StoreKey()], set.Project(id).OrcaRoot) == "" {
 		text := "Choose an Orca workspace for " + id + ": use Start now once."
-		return StartResult{}, q.failed(lane, text, action.NotAllowed("%s", text))
+		return StartResult{}, q.failed(lane, text, app.NotAllowed("%s", text))
 	}
 	var res StartResult
 	if e.Runbook != "" {
 		if _, err := q.o.Books.Find(e.Runbook); err != nil {
 			text := key + " waits for the runbook " + e.Runbook + ", and it is gone. Remove the entry and add it again."
-			return res, q.failed(lane, text, action.NotAllowed("%s", text))
+			return res, q.failed(lane, text, app.NotAllowed("%s", text))
 		}
 		if err := q.o.Desk.KeepRoot(ctx, who, it.Project, o.Root); err != nil {
 			return res, err
@@ -760,19 +759,19 @@ func (q *Queue) Start(ctx context.Context, who server.Who, key string, o StartOp
 	if e.Runbook != "" {
 		payload["runbook"] = e.Runbook
 	}
-	q.row(ctx, server.Who{Type: wire.ActorSystem, Name: "queue", Via: cmp.Or(who.Via, "daemon")}, "picked", wire.KindQueuePicked, key, id,
+	q.row(ctx, event.Actor{Type: wire.ActorSystem, Name: "queue", Via: cmp.Or(who.Via, "daemon")}, "picked", wire.KindQueuePicked, key, id,
 		"Started from the "+lane.Project+" lane", payload)
 	return res, nil
 }
 
 // running gives the refusal of an entry that runs already, else nil.
 func (q *Queue) running(f facts, e wire.QueueEntry) error {
-	if slices.ContainsFunc(f.sessions, func(s wire.DaemonSession) bool { return s.Key == "work:"+e.Key && ticket.Live(s) }) {
+	if slices.ContainsFunc(f.sessions, func(s wire.DaemonSession) bool { return s.Key == "work:"+e.Key && session.Live(s) }) {
 		return q.o.Desk.Live(e.Key)
 	}
 	for _, r := range f.runs {
 		if e.Runbook != "" && r.Item.Key == e.Key && r.Runbook.ID == e.Runbook {
-			return action.NotAllowed("%s has the open run %s.", e.Key, r.ID)
+			return app.NotAllowed("%s has the open run %s.", e.Key, r.ID)
 		}
 	}
 	return nil
@@ -886,7 +885,7 @@ func (q *Queue) Order(ctx context.Context, project string) ([]Row, error) {
 		return nil, err
 	}
 	if !v.plan.Read() {
-		return nil, action.NotAllowed("OverSire has not read the relations of %s yet.", v.snap.Summary.Identifier)
+		return nil, app.NotAllowed("OverSire has not read the relations of %s yet.", v.snap.Summary.Identifier)
 	}
 	return v.rows(lane.Pins), nil
 }

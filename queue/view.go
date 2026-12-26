@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -134,11 +134,11 @@ func (v *view) needs(status wire.AutopilotStatus) []wire.QueueNeed {
 	return out
 }
 
-func (a *Autopilot) viewAction(ctx context.Context, c action.Call) (action.Answer, error) {
+func (a *Autopilot) viewAction(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in struct{ Project string }
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	view, err := a.View(ctx, in.Project)
-	return action.Answer{Summary: number(len(view.Projects), "project") + ".", Data: view}, err
+	return app.Answer{Summary: number(len(view.Projects), "project") + ".", Data: view}, err
 }
