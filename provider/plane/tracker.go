@@ -93,7 +93,7 @@ func newTracker(a provider.Account, env provider.Env) (*tracker, error) {
 	gate := env.Gates.Get(id+":"+workspace, limits)
 	return &tracker{
 		api: api{host: host, web: web, workspace: workspace, token: a.Token, log: env.Log,
-			http: gate.HTTP(timeout{env.HTTP}), plain: env.HTTP},
+			http: provider.GateHTTP(gate, timeout{env.HTTP}), plain: env.HTTP},
 		env: env, account: account,
 		projects: map[string]*project{}, refs: map[string]wire.ItemRef{}, misses: map[string]time.Time{},
 	}, nil

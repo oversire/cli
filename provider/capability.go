@@ -3,10 +3,12 @@ package provider
 import (
 	"fmt"
 	"slices"
+
+	"github.com/oversire/cli/internal/vendors"
 )
 
-// Capability is an optional part of a provider. The strings are those of the app.
-type Capability string
+// Capability is an optional part of a provider.
+type Capability = vendors.Capability
 
 // The flags: they have no interface.
 const (

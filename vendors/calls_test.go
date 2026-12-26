@@ -148,8 +148,8 @@ func (w *world) newCalls(install *Installer) {
 	}
 	calls := NewCalls(CallsOptions{
 		Accounts: w.a,
-		Providers: provider.NewRegistry(plane.Descriptor(), bigtimer.Descriptor(), github.Descriptor(), actions.Descriptor(),
-			oversire.Descriptor(nil, nil)),
+		Providers: provider.NewRegistry(plane.Descriptor(provider.Env{}), bigtimer.Descriptor(provider.Env{}), github.Descriptor(provider.Env{}),
+			actions.Descriptor(provider.Env{}), oversire.Descriptor(nil, nil)),
 		Run: w.run, Install: install, Rows: w.rows, Machine: "mba",
 		Environ: func(k string) string { return w.environ[k] },
 		Paths:   []string{w.paths}, Now: time.Now,

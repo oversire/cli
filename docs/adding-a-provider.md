@@ -25,7 +25,7 @@ The ticket store of the daemon is the built-in tracker (`provider/oversire`). It
 
 ## 2. Make the package
 
-Make `provider/<vendor>/`. The package has one exported `Descriptor` and one type for the adapter.
+Make `provider/<vendor>/`. The package has one exported `Descriptor(env provider.Env)` and one type for the adapter.
 
 ## 3. Fill in the descriptor
 
@@ -36,13 +36,13 @@ Make `provider/<vendor>/`. The package has one exported `Descriptor` and one typ
 - `Fields` are the inputs of the account form. The value of the first secret field is `Account.Token`.
 - `Auth` is the list of the sign-in methods.
 - `CLI` holds the data of the command line tool of the vendor. It is nil when the vendor has no tool.
-- `Make` does no I/O.
+- `Make` does no I/O. It gets the account only, and it keeps the `Env` of `Descriptor`.
 
 A code host or CI adapter accepts `Values["repos"]` with one repo. `Poll` then covers only this repo. All instances of one login share its ETag cache and login name.
 
 ## 4. Implement the base interface
 
-`provider.Provider` is in `provider/provider.go`.
+`provider.Provider` is `vendors.Adapter` in `internal/vendors/adapter.go`. `provider.NewRegistry` also checks the layer interface.
 
 - `ID` is the descriptor id. It is equal to `Account().Provider`.
 - `PollPolicy` gives the smallest poll interval and the requests for each hour.
@@ -89,11 +89,11 @@ The gate limits the calls of one login. A block of the vendor stops all of them.
 
 ```go
 gate := env.Gates.Get(key, provider.Limits{PerMinute: 60, Concurrent: 4, Reserved: 1})
-http := gate.HTTP(env.HTTP)
+http := provider.GateHTTP(gate, env.HTTP)
 ```
 
 - `key` names the login. It holds no token.
-- `gate.HTTP` handles a 429. For a `Runner`, call `gate.Enter` before the command and `gate.Block` for a limit.
+- `GateHTTP` handles a 429. For a `Runner`, call `gate.Enter` before the command and `gate.Block` for a limit.
 - Give the quota of the answers to `gate.Record`.
 
 ## 8. Record fixtures

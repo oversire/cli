@@ -59,7 +59,15 @@ func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 	}
 	feed := docs.New(docs.Config{Store: mirrors, Changed: feedChanged,
 		May: func() bool { return !p.handover.AppReads() }, Log: c.log})
-	registry := providers(dbs.tickets, web.Get)
+	// Not proc.Logged: the args of a vendor command do not go to the log.
+	// One Env for all adapters: all calls of one login share one gate. A redirect can take the token of a header
+	// to another host.
+	providerEnv := provider.Env{
+		HTTP:   &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		Runner: proc.Local{}, Gates: provider.NewGates(provider.GatesOptions{}), CacheDir: filepath.Join(data, "provider"),
+		Now: time.Now, Log: c.log,
+	}
+	registry := providers(providerEnv, dbs.tickets, web.Get)
 	vendorAccounts, err := vendors.NewAccounts(vendors.Options{
 		Builtin: registry.Builtin(),
 		Vault:   secret.NewKeychain(proc.Local{}, goos, vendors.Service, filepath.Join(data, "vendor-secrets"), exec.LookPath),
@@ -91,15 +99,7 @@ func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 	// The downloads follow redirects and have no token.
 	vendorInstaller := vendors.NewInstaller(vendors.InstallerOptions{HTTP: &http.Client{}, Run: proc.Local{}, Root: vendorRoot,
 		GOOS: goos, GOARCH: goruntime.GOARCH, UserAgent: "OverSire/" + version, CatalogKey: catalogKey})
-	// Not proc.Logged: the args of a vendor command do not go to the log.
-	// One Env for all adapters: all calls of one login share one gate. A redirect can take the token of a header
-	// to another host.
-	providerEnv := provider.Env{
-		HTTP:   &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		Runner: proc.Local{}, Gates: provider.NewGates(provider.GatesOptions{}), CacheDir: filepath.Join(data, "provider"),
-		Now: time.Now, Log: c.log,
-	}
-	desk := vendors.NewDesk(vendors.DeskOptions{Accounts: vendorAccounts, Providers: registry, Env: providerEnv,
+	desk := vendors.NewDesk(vendors.DeskOptions{Accounts: vendorAccounts, Providers: registry,
 		Rows: capt, Machine: cfg.Machine(), Now: time.Now, Log: c.log, Dropped: prefs.dropAccount,
 		Forget: func(ctx context.Context, workspace string) error { return p.webhooks.Forget(ctx, workspace) },
 		OnCheck: func(id wire.AccountID) {

@@ -721,19 +721,19 @@ func TestUpdateChange(t *testing.T) {
 }
 
 func TestDescriptor(t *testing.T) {
-	d := Descriptor()
+	d := Descriptor(newRig(t).env)
 	if slices.ContainsFunc(d.Fields, func(f provider.Field) bool { return f.Kind == provider.FieldSecret }) {
 		t.Fatal("a secret field")
 	}
 	for owner, want := range map[string]string{"acme": "acme", "": "home"} {
 		a := provider.Account{ID: wire.AccountID{Provider: "github", ID: "home"},
 			Values: map[string]string{"owner": owner, "repos": "acme/app, acme/web"}}
-		p, err := d.Make(a, newRig(t).env)
+		p, err := d.Make(a)
 		if err != nil || p.Account() != (wire.AccountID{Provider: "github", ID: want}) {
 			t.Fatal(p, err)
 		}
 		a.ID.ID = want
-		if _, err := provider.NewRegistry(d).Make(a, newRig(t).env); err != nil {
+		if _, err := provider.NewRegistry(d).Make(a); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -66,10 +66,9 @@ func adapter(t *testing.T, url, tok string, c *clock) *adapterType {
 	if c.at.IsZero() {
 		c.at = time.Unix(1_790_000_000, 0)
 	}
-	p, err := bigtimer.Descriptor().Make(
-		provider.Account{ID: wire.AccountID{Provider: "bigtimer", ID: "trial"}, Values: map[string]string{"server": url}, Token: tok},
+	p, err := bigtimer.Descriptor(
 		provider.Env{Now: c.now, HTTP: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}},
-	)
+	).Make(provider.Account{ID: wire.AccountID{Provider: "bigtimer", ID: "trial"}, Values: map[string]string{"server": url}, Token: tok})
 	if err != nil {
 		t.Fatal(err)
 	}

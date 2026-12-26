@@ -289,7 +289,7 @@ func TestGateHTTP(t *testing.T) {
 				g := gate(provider.GatesOptions{}, func(l *provider.Limits) { l.MaxWait = c.maxWait })
 				req, _ := http.NewRequest(http.MethodPost, "https://x.test/a", strings.NewReader("hello"))
 				start := time.Now()
-				resp, err := g.HTTP(base).Do(req)
+				resp, err := provider.GateHTTP(g, base).Do(req)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -312,7 +312,7 @@ func TestGateLogsTheWait(t *testing.T) {
 		base := &answers{statuses: []int{429, 200}, header: http.Header{}}
 		g := gate(provider.GatesOptions{}, func(l *provider.Limits) { l.MaxWait = time.Minute })
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://x.test/a?token=abc", nil)
-		if _, err := g.HTTP(base).Do(req); err != nil {
+		if _, err := provider.GateHTTP(g, base).Do(req); err != nil {
 			t.Fatal(err)
 		}
 		// A read is at debug. It is at info here, because it waited.

@@ -36,7 +36,7 @@ func Descriptor(s *tracker.Store, web func() string) provider.Descriptor {
 	return provider.Descriptor{
 		ID: id, Layer: provider.LayerTracker, Name: "OverSire",
 		Auth: []string{provider.AuthBuiltin}, Emits: tracker.Kinds(),
-		Make: func(a provider.Account, _ provider.Env) (provider.Provider, error) {
+		Make: func(a provider.Account) (provider.Provider, error) {
 			return &adapter{s: s, web: web, account: a.ID}, nil
 		},
 	}

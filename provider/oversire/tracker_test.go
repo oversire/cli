@@ -269,7 +269,7 @@ func TestHomeTakesTickets(t *testing.T) {
 
 func TestFrozenWrite(t *testing.T) {
 	s := tickets(t)
-	p, err := oversire.Descriptor(s, func() string { return "" }).Make(provider.Account{ID: oversiretest.Account}, provider.Env{})
+	p, err := oversire.Descriptor(s, func() string { return "" }).Make(provider.Account{ID: oversiretest.Account})
 	must(t, err)
 	must(t, s.Freeze(t.Context(), time.Minute))
 	_, err = p.(provider.ProjectMaker).CreateProject(t.Context(), provider.ProjectDraft{Key: "ABC", Name: "a"})

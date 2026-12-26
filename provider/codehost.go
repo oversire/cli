@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/wire"
 )
 
@@ -62,23 +63,11 @@ type CommitFileReader interface {
 	CommitFiles(ctx context.Context, r wire.RepoRef, sha string) ([]string, error)
 }
 
-// RepoWebhook is a webhook of a repo.
-type RepoWebhook struct {
-	ID, URL    string
-	Active     bool
-	LastStatus int // the HTTP status of the last delivery, 0 for none
-}
-
-type RepoWebhookSpec struct {
-	URL, Secret string
-	Events      []string
-}
-
-type RepoWebhookManager interface {
-	RepoWebhooks(ctx context.Context, repo string) ([]RepoWebhook, error)
-	SaveRepoWebhook(ctx context.Context, repo, id string, h RepoWebhookSpec) (RepoWebhook, error) // id "" makes one
-	DeleteRepoWebhook(ctx context.Context, repo, id string) error                                 // no error when it is gone
-}
+type (
+	RepoWebhook        = vendors.RepoWebhook
+	RepoWebhookSpec    = vendors.RepoWebhookSpec
+	RepoWebhookManager = vendors.RepoWebhookManager
+)
 
 // OwnerLister gives the owners whose repos the login can pick.
 type OwnerLister interface {

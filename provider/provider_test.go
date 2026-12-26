@@ -80,8 +80,8 @@ func TestStatusError(t *testing.T) {
 
 func TestRegistry(t *testing.T) {
 	account := wire.AccountID{Provider: "ci", ID: "acme"}
-	maker := func(p provider.Provider) func(provider.Account, provider.Env) (provider.Provider, error) {
-		return func(provider.Account, provider.Env) (provider.Provider, error) { return p, nil }
+	maker := func(p provider.Provider) func(provider.Account) (provider.Provider, error) {
+		return func(provider.Account) (provider.Provider, error) { return p, nil }
 	}
 	good := maker(fakeCI{account: account})
 	r := provider.NewRegistry(
@@ -113,7 +113,7 @@ func TestRegistry(t *testing.T) {
 			Make: maker(fakeCI{account: wire.AccountID{Provider: "ci", ID: "other"}})}, "id of the account"},
 		"nil make": {provider.Descriptor{ID: "ci", Name: "Buildkite", Layer: provider.LayerCI}, "OverSire has no adapter for Buildkite."},
 	} {
-		p, err := provider.NewRegistry(c.d).Make(provider.Account{ID: account}, provider.Env{})
+		p, err := provider.NewRegistry(c.d).Make(provider.Account{ID: account})
 		switch {
 		case c.want == "" && (err != nil || p == nil):
 			t.Errorf("%s: %v", name, err)

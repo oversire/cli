@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/wire"
 )
 
@@ -427,8 +428,4 @@ type SettingsPatch struct {
 	NewLabels                                            []LabelDraft
 }
 
-type Webhook struct {
-	ID, URL string
-	Secret  string // only in the answer of RegisterWebhook; never in a log
-	Active  bool
-}
+type Webhook = vendors.Webhook
