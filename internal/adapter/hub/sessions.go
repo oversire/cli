@@ -4,25 +4,26 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/flow/orders"
+	"github.com/oversire/cli/internal/session"
 )
 
 // sessionBox keeps the latest state of each session until the hub has it.
 // A live session stays, so that it goes out again after each welcome.
 type sessionBox struct {
 	mu     sync.Mutex
-	latest map[string]wire.RunnerSession
+	latest map[string]session.RunnerSession
 	dirty  map[string]bool
 	// paths keeps the latest changed paths of each order until a send.
-	paths map[string]wire.Paths
+	paths map[string]orders.Paths
 	kick  chan struct{}
 }
 
 func newSessionBox() *sessionBox {
-	return &sessionBox{latest: map[string]wire.RunnerSession{}, dirty: map[string]bool{}, paths: map[string]wire.Paths{}, kick: make(chan struct{}, 1)}
+	return &sessionBox{latest: map[string]session.RunnerSession{}, dirty: map[string]bool{}, paths: map[string]orders.Paths{}, kick: make(chan struct{}, 1)}
 }
 
-func (b *sessionBox) putPaths(p wire.Paths) {
+func (b *sessionBox) putPaths(p orders.Paths) {
 	b.mu.Lock()
 	b.paths[p.Order] = p
 	b.mu.Unlock()
@@ -30,20 +31,20 @@ func (b *sessionBox) putPaths(p wire.Paths) {
 }
 
 // takePaths gives the paths to send, oldest first.
-func (b *sessionBox) takePaths() []wire.Paths {
+func (b *sessionBox) takePaths() []orders.Paths {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	out := make([]wire.Paths, 0, len(b.paths))
+	out := make([]orders.Paths, 0, len(b.paths))
 	for _, p := range b.paths {
 		out = append(out, p)
 	}
 	clear(b.paths)
-	slices.SortFunc(out, func(x, y wire.Paths) int { return x.Paths.At.Compare(y.Paths.At) })
+	slices.SortFunc(out, func(x, y orders.Paths) int { return x.Paths.At.Compare(y.Paths.At) })
 	return out
 }
 
 // pathsFailed keeps p for the next send, unless a newer report replaced it.
-func (b *sessionBox) pathsFailed(p wire.Paths) {
+func (b *sessionBox) pathsFailed(p orders.Paths) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if _, ok := b.paths[p.Order]; !ok {
@@ -51,7 +52,7 @@ func (b *sessionBox) pathsFailed(p wire.Paths) {
 	}
 }
 
-func (b *sessionBox) put(s wire.RunnerSession) {
+func (b *sessionBox) put(s session.RunnerSession) {
 	b.mu.Lock()
 	b.latest[s.ID] = s
 	b.dirty[s.ID] = true
@@ -77,20 +78,20 @@ func (b *sessionBox) wake() {
 }
 
 // take gives the sessions to send, oldest update first.
-func (b *sessionBox) take() []wire.RunnerSession {
+func (b *sessionBox) take() []session.RunnerSession {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	out := make([]wire.RunnerSession, 0, len(b.dirty))
+	out := make([]session.RunnerSession, 0, len(b.dirty))
 	for id := range b.dirty {
 		out = append(out, b.latest[id])
 	}
 	clear(b.dirty)
-	slices.SortFunc(out, func(x, y wire.RunnerSession) int { return x.UpdatedAt.Compare(y.UpdatedAt) })
+	slices.SortFunc(out, func(x, y session.RunnerSession) int { return x.UpdatedAt.Compare(y.UpdatedAt) })
 	return out
 }
 
 // sent records the result of one send. The hub keeps an ended session, so the box drops it.
-func (b *sessionBox) sent(s wire.RunnerSession, ok bool) {
+func (b *sessionBox) sent(s session.RunnerSession, ok bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.dirty[s.ID] {

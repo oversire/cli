@@ -496,12 +496,12 @@ func (e *Engine) advance(ctx context.Context, r *RunbookRun, force bool) {
 			e.pause(r, roundsText(st.Review.Rounds))
 			return
 		}
-		e.begin(ctx, r, st.Review.Fix, sr.Round)
+		e.begin(ctx, r, st.Review.Fix, max(sr.Round, nextRound(r, st.Review.Fix)))
 		return
 	}
 	if review := fixOf(r.Runbook, st.ID); review != nil {
 		if sr.State == StepComplete {
-			e.begin(ctx, r, review.ID, sr.Round+1)
+			e.begin(ctx, r, review.ID, nextRound(r, review.ID))
 			return
 		}
 		i = r.Runbook.Index(review.ID)

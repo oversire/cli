@@ -68,9 +68,8 @@ type Runner interface {
 
 // Fetcher is the network: it gets one image from an HTTPS address.
 type Fetcher interface {
-	// Trust lets each later Fetch reach these hosts, also at a private address.
-	Trust(hosts []string)
-	Fetch(ctx context.Context, address string) ([]byte, error)
+	// Fetch can reach the trusted hosts also at a private address.
+	Fetch(ctx context.Context, address string, trusted []string) ([]byte, error)
 }
 
 // Options are the parts of the daemon that Book reads.

@@ -390,7 +390,7 @@ func TestFetchBackChecksTheReportCommits(t *testing.T) {
 // lsRemote runs git ls-remote on the git route of a daemon with the token of a daemon, and gives ref → commit.
 func lsRemote(t *testing.T, ctx context.Context, url, token string) map[string]string { //nolint:revive // t comes first in a test helper
 	t.Helper()
-	cmd := exec.CommandContext(ctx, "git", "ls-remote", url)
+	cmd := exec.CommandContext(ctx, "git", "ls-remote", "--refs", url)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader",
 		"GIT_CONFIG_VALUE_0=Authorization: Bearer "+token, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
 	out, err := cmd.CombinedOutput()
@@ -444,11 +444,9 @@ func TestGitRouteShowsOnlyTheRunBranches(t *testing.T) {
 	url, k := func(machine, repo string) string {
 		return m.daemons[machine] + "/v1/conduct/git/r-4a44bd/" + repo + ".git"
 	}, conduct.NewKit(&conduct.RecordingGit{}, verify.NewGit())
-	// On the machine of the run: the run branch, and no other branch (main, or a branch of no run). HEAD is the
-	// main branch of the repo: git always advertises it.
+	// On the machine of the run: the run branch, and no other branch (main, or a branch of no run).
 	gitAt(t, ctx, filepath.Join(m.roots["mbp"], "cli"), "branch", "secret")
-	main := gitAt(t, ctx, filepath.Join(m.roots["mbp"], "cli"), "rev-parse", "HEAD")
-	if refs := lsRemote(t, ctx, url("mbp", "cli"), "tok-mini"); !reflect.DeepEqual(refs, map[string]string{"HEAD": main, "refs/heads/epic-4a44bd": m.heads["cli"]}) {
+	if refs := lsRemote(t, ctx, url("mbp", "cli"), "tok-mini"); !reflect.DeepEqual(refs, map[string]string{"refs/heads/epic-4a44bd": m.heads["cli"]}) {
 		t.Fatalf("%q", refs)
 	}
 	// On the machine of a worker: the branch of its ticket, and no other branch.
@@ -462,14 +460,48 @@ func TestGitRouteShowsOnlyTheRunBranches(t *testing.T) {
 	}
 	m.set(func(r *conduct.ConductRun) { r.Tickets[0].Machine, r.Tickets[0].Root = "mini", m.roots["mini"] })
 	head := gitAt(t, ctx, filepath.Join(m.roots["mini"], ".wt", "oversire-1068", "cli"), "rev-parse", "HEAD")
-	// HEAD is the main branch of the repo: git always advertises it.
-	mainMini := gitAt(t, ctx, filepath.Join(m.roots["mini"], "cli"), "rev-parse", "HEAD")
-	if refs := lsRemote(t, ctx, url("mini", "cli"), "tok-mbp"); !reflect.DeepEqual(refs, map[string]string{"HEAD": mainMini, "refs/heads/oversire-1068": head}) {
+	if refs := lsRemote(t, ctx, url("mini", "cli"), "tok-mbp"); !reflect.DeepEqual(refs, map[string]string{"refs/heads/oversire-1068": head}) {
 		t.Fatalf("%q", refs)
 	}
 	// A hidden branch cannot be fetched by name.
 	if _, err := k.Fetch(ctx, filepath.Join(m.roots["mini"], "cli"), m.daemons["mbp"], "tok-mini", "r-4a44bd", "cli", "main", "refs/heads/nope"); err == nil {
 		t.Fatal("the fetch of main from mbp worked")
+	}
+}
+
+// A daemon of the group cannot read a commit of a hidden branch, also with its hash.
+func TestGitRouteHidesTheOtherCommits(t *testing.T) {
+	ctx := context.Background()
+	m := newMachines(t)
+	cli, url := filepath.Join(m.roots["mbp"], "cli"), m.daemons["mbp"]+"/v1/conduct/git/r-4a44bd/cli.git"
+	secret := gitAt(t, ctx, cli, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "secret")
+	gitAt(t, ctx, cli, "branch", "secret", secret)
+	for _, c := range []struct {
+		name, want string
+		env        []string
+		ok         bool
+	}{
+		{"the run branch", "refs/heads/epic-4a44bd", nil, true},
+		{"the run branch, dumb protocol", "refs/heads/epic-4a44bd", []string{"GIT_SMART_HTTP=0"}, false},
+		{"the hidden branch, dumb protocol", "refs/heads/secret", []string{"GIT_SMART_HTTP=0"}, false},
+		{"the hidden commit", secret, nil, false},
+	} {
+		cmd := exec.CommandContext(ctx, "git", "-c", "http.extraHeader=Authorization: Bearer tok-mini", "fetch", "--no-tags", url, c.want)
+		cmd.Dir, cmd.Env = gitRoot(t, ctx, "cli")+"/cli", append(os.Environ(), append(c.env, "GIT_TERMINAL_PROMPT=0")...)
+		if out, err := cmd.CombinedOutput(); (err == nil) != c.ok {
+			t.Errorf("%s: %v: %s", c.name, err, out)
+		}
+	}
+	for _, path := range []string{"/HEAD", "/objects/" + secret[:2] + "/" + secret[2:]} {
+		if code, _ := send(t, http.MethodGet, url+path, "", "Authorization", "Bearer tok-mini"); code != http.StatusForbidden {
+			t.Errorf("%s: %d", path, code)
+		}
+	}
+	// A client that asks for the hash with no look at the refs.
+	body := "0032want " + secret + "\n00000009done\n"
+	if _, answer := send(t, http.MethodPost, url+"/git-upload-pack", body, "Authorization", "Bearer tok-mini",
+		"Content-Type", "application/x-git-upload-pack-request"); !strings.Contains(answer, "not our ref") {
+		t.Errorf("%q", answer)
 	}
 }
 

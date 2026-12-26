@@ -29,8 +29,8 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("The hub answered %d %s: %s", e.Code, http.StatusText(e.Code), e.Text)
 }
 
-// Unwrap gives the status to a module, which does not know this type.
-func (e *StatusError) Unwrap() error { return &app.RemoteError{Code: e.Code} }
+// Unwrap gives the status and the body to a module, which does not know this type.
+func (e *StatusError) Unwrap() error { return &app.RemoteError{Code: e.Code, Body: []byte(e.Text)} }
 
 // Do sends in as JSON and reads the answer into out. A nil in sends no body. A nil out reads no answer.
 func (a *API) Do(ctx context.Context, method, path string, in, out any) error {
@@ -54,7 +54,7 @@ func (a *API) Do(ctx context.Context, method, path string, in, out any) error {
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := a.HTTP.Do(req)
 	if err != nil {
-		return fmt.Errorf("The hub %s is not reachable: %w", a.Hub, err)
+		return fmt.Errorf("The hub %s is not reachable: %w", a.Hub, err) //nolint:staticcheck // a person reads the text
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
@@ -69,7 +69,7 @@ func (a *API) Do(ctx context.Context, method, path string, in, out any) error {
 		return nil
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(out); err != nil {
-		return fmt.Errorf("The hub answer is not valid: %w", err)
+		return fmt.Errorf("The hub answer is not valid: %w", err) //nolint:staticcheck // a person reads the text
 	}
 	return nil
 }

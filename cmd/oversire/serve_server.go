@@ -17,7 +17,7 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/alerts"
 	"github.com/oversire/cli/events"
-	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/agent/accountimport"
 	"github.com/oversire/cli/internal/session/approve"
 
