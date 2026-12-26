@@ -20,7 +20,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/trebi-ai/trebi-artifacts"
+	artifacts "github.com/trebi-ai/trebi-artifacts"
 
 	"github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/core/app"
@@ -231,47 +231,17 @@ func (c *cli) artifact(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(artifactUsage)}
 	}
-	switch args[0] {
-	case "new":
-		return c.artifactNew(ctx, args[1:])
-	case "guide":
-		return c.artifactGuide(ctx, args[1:])
-	case "system":
-		return c.artifactSystem(ctx, args[1:])
-	case "put":
-		return c.artifactPut(ctx, args[1:])
-	case "snapshot":
-		return c.artifactSnapshot(ctx, args[1:])
-	case "ls":
-		return c.artifactLs(ctx, args[1:])
-	case "open":
-		return c.artifactOpen(ctx, args[1:])
-	case "publish":
-		return c.artifactPublish(ctx, args[1:])
-	case "move":
-		return c.artifactMove(ctx, args[1:])
-	case "link":
-		return c.artifactLink(ctx, args[1:])
-	case "pending":
-		return c.artifactPending(ctx, args[1:])
-	case "pull":
-		return c.artifactPull(ctx, args[1:])
-	case "export":
-		return c.artifactExport(ctx, args[1:])
-	case "shared":
-		return c.artifactShared(ctx, args[1:])
-	case "share":
-		return c.artifactShare(ctx, args[1:])
-	case "tickets":
-		return c.artifactTickets(ctx, args[1:])
-	case "session":
-		return c.artifactSession(ctx, args[1:])
-	case "comment":
-		return c.artifactComment(ctx, args[1:])
-	case "feedback":
-		return c.artifactFeedback(ctx, args[1:])
+	run, ok := map[string]func(context.Context, []string) error{
+		"new": c.artifactNew, "guide": c.artifactGuide, "system": c.artifactSystem, "put": c.artifactPut,
+		"snapshot": c.artifactSnapshot, "ls": c.artifactLs, "open": c.artifactOpen, "publish": c.artifactPublish,
+		"move": c.artifactMove, "link": c.artifactLink, "pending": c.artifactPending, "pull": c.artifactPull,
+		"export": c.artifactExport, "shared": c.artifactShared, "share": c.artifactShare, "tickets": c.artifactTickets,
+		"session": c.artifactSession, "comment": c.artifactComment, "feedback": c.artifactFeedback,
+	}[args[0]]
+	if !ok {
+		return &exitError{2, fmt.Errorf("unknown artifact command %q\n%s", args[0], artifactUsage)}
 	}
-	return &exitError{2, fmt.Errorf("unknown artifact command %q\n%s", args[0], artifactUsage)}
+	return run(ctx, args[1:])
 }
 
 // artifactErr maps a failed call: exit 3 without a daemon, exit 2 for a refused value, exit 4 for a 503
@@ -583,32 +553,8 @@ func (c *cli) artifactPut(ctx context.Context, args []string) error {
 		ref = pos[0]
 	}
 	in := artifact.ArtifactPut{Dir: dir, Name: *name, Title: *title, Tickets: tickets.keys, To: *to, Session: *f.session, Harness: *f.harness, Agent: f.agent(), Caller: c.linkCaller()}
-	switch {
-	case ref == "":
-	case ticketKeyRe.MatchString(ref):
-		// The old form: put <KEY> <dir>.
-		in.Tickets = append(in.Tickets, ref)
-		if *name == "" {
-			in.Name = strings.TrimSuffix(filepath.Base(dir), filepath.Ext(dir))
-		}
-	case artifactIDRe.MatchString(ref):
-		in.ID = ref
-	default:
-		in.Name = ref
-	}
-	if dir != "" && !filepath.IsAbs(dir) {
-		wd, err := c.workdir()
-		if err != nil {
-			return err
-		}
-		dir = filepath.Join(wd, dir)
-		in.Dir = dir
-	}
-	if in.Session == "" {
-		// Only Claude names the session of a nested agent in the env. A Codex thread id is not a session of a put.
-		if s := c.env("CLAUDE_CODE_SESSION_ID"); s != "" {
-			in.Session, in.Harness = s, "claude"
-		}
+	if err := c.completePut(&in, ref); err != nil {
+		return err
 	}
 	d, err := c.daemonClient()
 	if err != nil {
@@ -619,6 +565,37 @@ func (c *cli) artifactPut(ctx context.Context, args []string) error {
 		return artifactErr(err)
 	}
 	return c.artifactAnswer(ans, *f.json, "Saved")
+}
+
+// completePut reads ref into the request, makes the folder absolute and takes the session from the env.
+func (c *cli) completePut(in *artifact.ArtifactPut, ref string) error {
+	switch {
+	case ref == "":
+	case ticketKeyRe.MatchString(ref):
+		// The old form: put <KEY> <dir>.
+		in.Tickets = append(in.Tickets, ref)
+		if in.Name == "" {
+			in.Name = strings.TrimSuffix(filepath.Base(in.Dir), filepath.Ext(in.Dir))
+		}
+	case artifactIDRe.MatchString(ref):
+		in.ID = ref
+	default:
+		in.Name = ref
+	}
+	if in.Dir != "" && !filepath.IsAbs(in.Dir) {
+		wd, err := c.workdir()
+		if err != nil {
+			return err
+		}
+		in.Dir = filepath.Join(wd, in.Dir)
+	}
+	if in.Session == "" {
+		// Only Claude names the session of a nested agent in the env. A Codex thread id is not a session of a put.
+		if s := c.env("CLAUDE_CODE_SESSION_ID"); s != "" {
+			in.Session, in.Harness = s, "claude"
+		}
+	}
+	return nil
 }
 
 // artifactIDRe matches the id of an artifact: a slug and four characters.
@@ -693,57 +670,82 @@ func (c *cli) printLinkNote(n *artifact.ArtifactLinkNote, id string) {
 // artifactLs runs `oversire artifact ls [<id|name>]` or `ls <KEY> [<name>]`.
 func (c *cli) artifactLs(ctx context.Context, args []string) error {
 	f := c.newAppFlags("artifact ls")
-	tickets := &keyList{}
-	f.fs.Var(tickets, "ticket", "a ticket to filter; use the flag once for each ticket")
-	state := f.fs.String("state", "", "the state of the copy: published, waiting, refused or failed")
-	limit := f.fs.Int("limit", 0, "the number of rows, 1 to 500")
-	all := f.fs.Bool("all", false, "add the artifacts of the other machines, on the home")
+	var l artifactList
+	f.fs.Var(&l.tickets, "ticket", "a ticket to filter; use the flag once for each ticket")
+	f.fs.StringVar(&l.state, "state", "", "the state of the copy: published, waiting, refused or failed")
+	f.fs.IntVar(&l.limit, "limit", 0, "the number of rows, 1 to 500")
+	f.fs.BoolVar(&l.all, "all", false, "add the artifacts of the other machines, on the home")
 	machine := machineFlag(f)
 	pos, err := f.parse(args)
 	if err != nil || len(pos) > 2 {
 		return f.usage(artifactUsage, err)
 	}
-	ref := ""
-	if len(pos) == 2 {
-		if !ticketKeyRe.MatchString(pos[0]) {
-			return f.usage(artifactUsage, errors.New("give a ticket key and a name, or one id or name"))
-		}
-		tickets.keys = append(tickets.keys, pos[0])
-		ref = pos[1]
-	} else if len(pos) == 1 {
-		if ticketKeyRe.MatchString(pos[0]) {
-			tickets.keys = append(tickets.keys, pos[0])
-		} else {
-			ref = pos[0]
-		}
-	}
-	if ref == "" && len(tickets.keys) == 0 && *f.project == "" && *state == "" && *limit == 0 {
-		// No filter: the daemon gives the 20 newest.
-		*limit = 20
-	}
-	if (ref == "" && *machine != "") || (ref != "" && *all) {
-		return f.usage(artifactUsage, errors.New("--all lists the artifacts; --machine reads one artifact"))
+	if err := l.words(pos, *f.project, *machine); err != nil {
+		return f.usage(artifactUsage, err)
 	}
 	d, err := c.memberClient(f, *machine)
 	if err != nil {
 		return err
 	}
-	if ref != "" {
-		det, err := d.ArtifactDetail(ctx, ref)
-		if err != nil {
-			return artifactErr(err)
-		}
-		if *f.json {
-			return c.ciJSON(det)
-		}
-		c.printArtifactRows([]artifact.ArtifactRow{det.Artifact}, false)
-		if d := det.Artifact.Draft; d != nil {
-			fmt.Fprintf(c.out, "DRAFT\t%s\t%d files\t%d bytes\t%s\n", det.Artifact.Name, d.Files, d.Bytes, d.At.Local().Format("2006-01-02 15:04"))
-		}
-		c.printArtifactVersions(det)
-		return nil
+	if l.ref != "" {
+		return c.showArtifact(ctx, d, f, l.ref)
 	}
-	page, err := d.Artifacts(ctx, tickets.keys, *f.project, *state, "", *limit, *all)
+	return c.listArtifacts(ctx, d, f, l)
+}
+
+// artifactList is what `oversire artifact ls` asks for. ref is one artifact; with no ref it is a list.
+type artifactList struct {
+	ref, state string
+	tickets    keyList
+	limit      int
+	all        bool
+}
+
+// words reads an id or a name, or a ticket key and a name, and refuses flags that do not go with them.
+func (l *artifactList) words(pos []string, project, machine string) error {
+	if len(pos) == 2 {
+		if !ticketKeyRe.MatchString(pos[0]) {
+			return errors.New("give a ticket key and a name, or one id or name")
+		}
+		l.tickets.keys = append(l.tickets.keys, pos[0])
+		l.ref = pos[1]
+	} else if len(pos) == 1 {
+		if ticketKeyRe.MatchString(pos[0]) {
+			l.tickets.keys = append(l.tickets.keys, pos[0])
+		} else {
+			l.ref = pos[0]
+		}
+	}
+	if l.ref == "" && len(l.tickets.keys) == 0 && project == "" && l.state == "" && l.limit == 0 {
+		// No filter: the daemon gives the 20 newest.
+		l.limit = 20
+	}
+	if (l.ref == "" && machine != "") || (l.ref != "" && l.all) {
+		return errors.New("--all lists the artifacts; --machine reads one artifact")
+	}
+	return nil
+}
+
+// showArtifact prints one artifact with its versions.
+func (c *cli) showArtifact(ctx context.Context, d daemonClient, f *appFlags, ref string) error {
+	det, err := d.ArtifactDetail(ctx, ref)
+	if err != nil {
+		return artifactErr(err)
+	}
+	if *f.json {
+		return c.ciJSON(det)
+	}
+	c.printArtifactRows([]artifact.ArtifactRow{det.Artifact}, false)
+	if d := det.Artifact.Draft; d != nil {
+		fmt.Fprintf(c.out, "DRAFT\t%s\t%d files\t%d bytes\t%s\n", det.Artifact.Name, d.Files, d.Bytes, d.At.Local().Format("2006-01-02 15:04"))
+	}
+	c.printArtifactVersions(det)
+	return nil
+}
+
+// listArtifacts prints the artifacts that the filter keeps.
+func (c *cli) listArtifacts(ctx context.Context, d daemonClient, f *appFlags, l artifactList) error {
+	page, err := d.Artifacts(ctx, l.tickets.keys, *f.project, l.state, "", l.limit, l.all)
 	if err != nil {
 		return artifactErr(err)
 	}
@@ -756,7 +758,7 @@ func (c *cli) artifactLs(ctx context.Context, args []string) error {
 		}
 	}
 	fmt.Fprintf(c.out, "%d artifacts\n", len(page.Artifacts))
-	c.printArtifactRows(page.Artifacts, *all)
+	c.printArtifactRows(page.Artifacts, l.all)
 	return nil
 }
 
@@ -943,45 +945,39 @@ func (c *cli) artifactLink(ctx context.Context, args []string) error {
 }
 
 // exportFormats are the formats of the --format flag of `oversire artifact export`.
-var exportFormats = []string{"pdf", "png", "html", "md", "docx"}
+var exportFormats = []string{"pdf", "png", "html", "md", "docx"} //nolint:gochecknoglobals // a constant table
 
 // artifactExport runs `oversire artifact export <id|name> [--format F] [--version N|--draft] [--board PATH]
 // [--paper letter|a4] [-o FILE] [--json]`. The daemon makes the file; the command writes it to -o, else to the
 // current folder under the name of the answer.
 func (c *cli) artifactExport(ctx context.Context, args []string) error {
 	f := c.newAppFlags("artifact export")
+	var in artifact.ArtifactExport
 	format := f.fs.String("format", "", "the format of the file: pdf, png, html, md or docx; the default is the first format of the kind")
-	version := f.fs.Int("version", 0, "the saved version to export; the default is the latest")
-	draft := f.fs.Bool("draft", false, "export the draft folder")
-	board := f.fs.String("board", "", "one board of a canvas, for png")
-	paper := f.fs.String("paper", "", "the paper of a pdf: letter (the default) or a4")
+	f.fs.IntVar(&in.Version, "version", 0, "the saved version to export; the default is the latest")
+	f.fs.BoolVar(&in.Draft, "draft", false, "export the draft folder")
+	f.fs.StringVar(&in.Board, "board", "", "one board of a canvas, for png")
+	f.fs.StringVar(&in.Paper, "paper", "", "the paper of a pdf: letter (the default) or a4")
 	file := f.fs.String("o", "", "the file to write; the default is the name of the export in the current folder. - writes to stdout")
 	pos, err := f.parse(args)
-	if err != nil || len(pos) != 1 || (*version != 0 && *draft) || (*paper != "" && *paper != "letter" && *paper != "a4") ||
-		(*format != "" && !slices.Contains(exportFormats, *format)) || (*file == "-" && *f.json) {
+	in.Format = artifact.ArtifactExportFormat(*format)
+	if err != nil || len(pos) != 1 || !goodExport(in) || (*file == "-" && *f.json) {
 		return f.usage(artifactUsage, err)
 	}
 	d, err := c.daemonClient()
 	if err != nil {
 		return err
 	}
-	in := artifact.ArtifactExport{Format: artifact.ArtifactExportFormat(*format), Version: *version, Draft: *draft, Board: *board, Paper: *paper}
 	if in.Format == "" {
-		// The default is the first format of the kind, as the Export control of the page takes it.
-		det, err := d.ArtifactDetail(ctx, pos[0])
-		if err != nil {
-			return artifactErr(err)
+		if in.Format, err = d.exportFormat(ctx, pos[0]); err != nil {
+			return err
 		}
-		if len(det.ExportFormats) == 0 {
-			return &exitError{2, fmt.Errorf("%s has no format of export.", artifactOf(det.Artifact))}
-		}
-		in.Format = det.ExportFormats[0]
 	}
 	name, body, err := d.ArtifactExport(ctx, pos[0], in)
 	if err != nil {
 		return artifactErr(err)
 	}
-	defer body.Close()
+	defer func() { _ = body.Close() }()
 	data, err := io.ReadAll(body)
 	if err != nil {
 		return err
@@ -990,13 +986,34 @@ func (c *cli) artifactExport(ctx context.Context, args []string) error {
 		_, err = c.out.Write(data)
 		return err
 	}
-	path := *file
-	if path == "" {
-		path = name
+	return c.saveExport(f, cmp.Or(*file, name, "artifact."+cmp.Or(*format, "pdf")), string(in.Format), data)
+}
+
+// goodExport says if the flags of an export go together.
+func goodExport(in artifact.ArtifactExport) bool {
+	switch {
+	case in.Version != 0 && in.Draft:
+		return false
+	case in.Paper != "" && in.Paper != "letter" && in.Paper != "a4":
+		return false
 	}
-	if path == "" {
-		path = "artifact." + cmp.Or(*format, "pdf")
+	return in.Format == "" || slices.Contains(exportFormats, string(in.Format))
+}
+
+// exportFormat gives the first format of the kind of an artifact, as the Export control of the page takes it.
+func (d daemonClient) exportFormat(ctx context.Context, ref string) (artifact.ArtifactExportFormat, error) {
+	det, err := d.ArtifactDetail(ctx, ref)
+	if err != nil {
+		return "", artifactErr(err)
 	}
+	if len(det.ExportFormats) == 0 {
+		return "", &exitError{2, fmt.Errorf("%s has no format of export.", artifactOf(det.Artifact))}
+	}
+	return det.ExportFormats[0], nil
+}
+
+// saveExport writes the file of an export and says where it is.
+func (c *cli) saveExport(f *appFlags, path, format string, data []byte) error {
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		return err
 	}
@@ -1004,15 +1021,14 @@ func (c *cli) artifactExport(ctx context.Context, args []string) error {
 	if abs, err := filepath.Abs(path); err == nil {
 		shown = abs
 	}
-	got := string(in.Format)
 	if *f.json {
 		return c.ciJSON(struct {
 			File   string `json:"file"`
 			Bytes  int    `json:"bytes"`
 			Format string `json:"format"`
-		}{File: shown, Bytes: len(data), Format: got})
+		}{File: shown, Bytes: len(data), Format: format})
 	}
-	_, err = fmt.Fprintf(c.out, "Saved %s (%s, %d bytes)\n", shown, got, len(data))
+	_, err := fmt.Fprintf(c.out, "Saved %s (%s, %d bytes)\n", shown, format, len(data))
 	return err
 }
 
@@ -1296,7 +1312,7 @@ func (c *cli) artifactComment(ctx context.Context, args []string) error {
 }
 
 // commentStates are the states that `comment ls --state` takes.
-var commentStates = []string{"pending", "open", "addressed", "resolved"}
+var commentStates = []string{"pending", "open", "addressed", "resolved"} //nolint:gochecknoglobals // a constant table
 
 // artifactCommentLs runs `oversire artifact comment ls <id|name> [--state S] [--version N] [--in vN] [--json]`: each thread
 // of the artifact on a line, and each reply under its thread. --version keeps the threads that start at that version.
@@ -1331,17 +1347,22 @@ func (c *cli) artifactCommentLs(ctx context.Context, args []string) error {
 	if *f.json {
 		return c.ciJSON(page)
 	}
-	if len(page.Comments) == 0 {
-		_, err = fmt.Fprintln(c.out, "No comments.")
+	return c.printComments(page.Comments, n)
+}
+
+// printComments prints each thread with its replies. in is the version of the anchor status.
+func (c *cli) printComments(comments []artifacts.Comment, in int) error {
+	if len(comments) == 0 {
+		_, err := fmt.Fprintln(c.out, "No comments.")
 		return err
 	}
 	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tSTATE\tVERSION\tANCHOR\tPLACE\tAUTHOR\tTEXT")
-	for _, root := range page.Comments {
+	for _, root := range comments {
 		if root.ParentID == "" {
-			fmt.Fprintf(tw, "%s\t%s\tfrom v%d\t%s\t%s\t%s\t%s\n", root.ID, root.State, root.Version, anchorStatus(root, n), commentPlace(root.Anchor), root.Author, commentLine(root.Text))
+			fmt.Fprintf(tw, "%s\t%s\tfrom v%d\t%s\t%s\t%s\t%s\n", root.ID, root.State, root.Version, anchorStatus(root, in), commentPlace(root.Anchor), root.Author, commentLine(root.Text))
 		}
-		for _, reply := range page.Comments {
+		for _, reply := range comments {
 			if reply.ParentID == root.ID {
 				fmt.Fprintf(tw, "  %s\t%s\t\t\t\t%s\t%s\n", reply.ID, reply.State, reply.Author, commentLine(reply.Text))
 			}
