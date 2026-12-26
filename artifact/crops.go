@@ -14,7 +14,6 @@ import (
 	"io/fs"
 	"log"
 	"math"
-	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -467,12 +466,13 @@ func (c *crops) save(com artifacts.Comment, img image.Image) (artifacts.CommentC
 // changes nothing. The square moves inside the picture at an edge. A small picture is whole.
 // Errors: errTurned; the errors of the decode.
 func cutPicture(raw []byte, pt artifacts.ImagePoint) (image.Image, error) {
-	switch http.DetectContentType(raw) {
-	case "image/png", "image/gif":
-	case "image/jpeg":
-		if exifOrientation(raw) != 1 {
-			return nil, errTurned
-		}
+	// A bad file of a known format gets its format too: Decode then gives the error.
+	_, format, _ := image.DecodeConfig(bytes.NewReader(raw))
+	// The magics that image has for GIF and JPEG also match bytes that are not such a file.
+	switch {
+	case format == "png":
+	case format == "gif" && (bytes.HasPrefix(raw, []byte("GIF87a")) || bytes.HasPrefix(raw, []byte("GIF89a"))):
+	case format == "jpeg" && bytes.HasPrefix(raw, []byte("\xff\xd8\xff")) && exifOrientation(raw) == 1:
 	default:
 		return nil, errTurned
 	}
