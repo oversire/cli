@@ -300,15 +300,7 @@ func (st *startActions) plan(ctx context.Context, c app.Call) (ConductStart, Con
 	if root = cmp.Or(a.Root, root); root == "" {
 		return none(app.NotAllowed("The project %s has no workspace root. Set it in Settings › Projects.", scope.Project))
 	}
-	known, err := (&Kit{}).Repos(settings.Expand(root))
-	if err != nil || len(known) == 0 {
-		// The root is not on this machine: the linked repos of the project.
-		for _, link := range github {
-			if _, repo, ok := strings.Cut(link, "/"); ok {
-				known = append(known, repo)
-			}
-		}
-	}
+	known := knownRepos(root, github)
 	s, err := scope.Start(ConductWorkerKind(a.Workers), known, a.Repos, st.d.Spec)
 	if err != nil {
 		return none(err)
@@ -341,6 +333,20 @@ func (st *startActions) plan(ctx context.Context, c app.Call) (ConductStart, Con
 		p.Lines = PreviewLines(p)
 	}
 	return s, p, nil
+}
+
+// knownRepos gives the repos of the workspace root. When the root is not on this machine: the linked repos of
+// the project (github, each org or org/repo).
+func knownRepos(root string, github []string) []string {
+	known, err := (&Kit{}).Repos(settings.Expand(root))
+	if err != nil || len(known) == 0 {
+		for _, link := range github {
+			if _, repo, ok := strings.Cut(link, "/"); ok {
+				known = append(known, repo)
+			}
+		}
+	}
+	return known
 }
 
 // scope reads the scope of the run from the tracker (epic.scope).

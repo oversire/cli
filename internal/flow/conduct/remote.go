@@ -118,23 +118,9 @@ func (rm *Remote) StartHere(ctx context.Context, from string, daemon bool, s Rem
 	if err != nil {
 		return out, err
 	}
-	self := rm.g.Self().Machine
-	w := ticket(&run, s.Key)
-	switch {
-	case !daemon:
-		return out, errors.New("Only a daemon of the group can start a worker here.") //nolint:staticcheck // a person reads the text
-	case from != run.Machine:
-		return out, app.Refuse(app.Conflict, "Only the daemon of %s starts the workers of the run %s. This daemon is %s.", run.Machine, run.ID, from)
-	case !run.State.Open():
-		return out, app.Refuse(app.Conflict, "The run %s is %s.", run.ID, run.State)
-	case !slices.Contains(run.WorkerMachines, self):
-		return out, app.Refuse(app.Conflict, "The run %s does not let workers run on %s.", run.ID, self)
-	case w == nil:
-		return out, app.Refuse(app.NotFound, "The run %s has no ticket %s.", run.ID, s.Key)
-	case w.Kind != ConductSession:
-		return out, app.Refuse(app.Conflict, "The ticket %s is a subagent of the conductor. It runs on %s.", s.Key, run.Machine)
-	case w.State != WorkerStarting:
-		return out, app.Refuse(app.Conflict, "The ticket %s is %s. It cannot start a worker.", s.Key, w.State)
+	w, err := run.grant(from, daemon, rm.g.Self().Machine, s.Key)
+	if err != nil {
+		return out, err
 	}
 	root, into, repos := cmp.Or(s.Root, run.Root), baseRef+run.ID+"/base", reposOf(&run, w)
 	for _, repo := range run.Repos {
@@ -172,6 +158,29 @@ func (rm *Remote) StartHere(ctx context.Context, from string, daemon bool, s Rem
 	}
 	out.Session, out.Base = rec.Session, refs
 	return out, nil
+}
+
+// grant gives the ticket key of the run when the run lets the caller start its worker on the machine self, else
+// the reason why not.
+func (r *ConductRun) grant(from string, daemon bool, self, key string) (*ConductWorker, error) {
+	w := ticket(r, key)
+	switch {
+	case !daemon:
+		return nil, errors.New("Only a daemon of the group can start a worker here.") //nolint:staticcheck // a person reads the text
+	case from != r.Machine:
+		return nil, app.Refuse(app.Conflict, "Only the daemon of %s starts the workers of the run %s. This daemon is %s.", r.Machine, r.ID, from)
+	case !r.State.Open():
+		return nil, app.Refuse(app.Conflict, "The run %s is %s.", r.ID, r.State)
+	case !slices.Contains(r.WorkerMachines, self):
+		return nil, app.Refuse(app.Conflict, "The run %s does not let workers run on %s.", r.ID, self)
+	case w == nil:
+		return nil, app.Refuse(app.NotFound, "The run %s has no ticket %s.", r.ID, key)
+	case w.Kind != ConductSession:
+		return nil, app.Refuse(app.Conflict, "The ticket %s is a subagent of the conductor. It runs on %s.", key, r.Machine)
+	case w.State != WorkerStarting:
+		return nil, app.Refuse(app.Conflict, "The ticket %s is %s. It cannot start a worker.", key, w.State)
+	}
+	return w, nil
 }
 
 // StartThere asks the daemon of machine to start the worker there (StartHere), with the group token.

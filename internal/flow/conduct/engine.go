@@ -193,51 +193,55 @@ func (e *Engine) Next(ctx context.Context, id string, req ConductNextRequest, wh
 		return out, nil
 	}
 	e.mu.Unlock()
-	_, err := e.change(id, func(r *ConductRun) error {
-		changed := false
-		if r.Conductor.Session == "" && req.Session != "" {
-			r.Conductor.Session, changed = req.Session, true
-		}
-		for key, external := range req.External {
-			if w := ticket(r, key); w != nil && !slices.Equal(w.External, external) {
-				w.External, changed = nonNil(external), true
-			}
-		}
-		account, now := accountOf(r), e.now()
-		hold, held := e.hold(account)
-		for i := range r.Tickets {
-			w := &r.Tickets[i]
-			switch {
-			case w.State == WorkerStarting:
-				out.Starting = append(out.Starting, w.Key)
-			case w.State != WorkerOpen, !ready(r, w):
-			case r.State == ConductPaused:
-				out.Held = append(out.Held, ConductHeld{Key: w.Key, Why: "paused"})
-			case Busy(*r) >= Allowed(r.Slots, Busy(*r), held):
-				h := ConductHeld{Key: w.Key, Why: "slots"}
-				if held {
-					h = ConductHeld{Key: w.Key, Why: "pace", Until: hold.Until, Account: hold.Account}
-				}
-				out.Held = append(out.Held, h)
-			default:
-				w.State, w.Kind, w.Account, w.Started = WorkerStarting, r.Workers, account, &now
-				w.Group, w.Branch = filepath.Join(r.Root, ".wt", GroupName(w.Key)), GroupName(w.Key)
-				e.log(r, KindConductWorkerStarted, w.Key, fmt.Sprintf("%s started (%s).", w.Key, w.Kind), who)
-				out.Start = append(out.Start, ConductStartItem{Key: w.Key, Title: w.Title, Parent: w.Parent, Kind: w.Kind,
-					Repos: reposOf(r, w), Group: w.Group, Branch: w.Branch})
-				changed = true
-			}
-		}
-		e.summarize(r, &out, held)
-		if !changed {
-			return errUnchanged
-		}
-		return nil
-	})
+	_, err := e.change(id, func(r *ConductRun) error { return e.claim(r, req, who, &out) })
 	if err != nil && !errors.Is(err, errUnchanged) {
 		return ConductNext{}, err
 	}
 	return out, nil
+}
+
+// claim is the change of Next: it binds the conductor, sets the blockers outside the run, and starts each ready
+// ticket into out. It gives errUnchanged when the run did not change.
+func (e *Engine) claim(r *ConductRun, req ConductNextRequest, who event.Actor, out *ConductNext) error {
+	changed := false
+	if r.Conductor.Session == "" && req.Session != "" {
+		r.Conductor.Session, changed = req.Session, true
+	}
+	for key, external := range req.External {
+		if w := ticket(r, key); w != nil && !slices.Equal(w.External, external) {
+			w.External, changed = nonNil(external), true
+		}
+	}
+	account, now := accountOf(r), e.now()
+	hold, held := e.hold(account)
+	for i := range r.Tickets {
+		w := &r.Tickets[i]
+		switch {
+		case w.State == WorkerStarting:
+			out.Starting = append(out.Starting, w.Key)
+		case w.State != WorkerOpen, !ready(r, w):
+		case r.State == ConductPaused:
+			out.Held = append(out.Held, ConductHeld{Key: w.Key, Why: "paused"})
+		case Busy(*r) >= Allowed(r.Slots, Busy(*r), held):
+			h := ConductHeld{Key: w.Key, Why: "slots"}
+			if held {
+				h = ConductHeld{Key: w.Key, Why: "pace", Until: hold.Until, Account: hold.Account}
+			}
+			out.Held = append(out.Held, h)
+		default:
+			w.State, w.Kind, w.Account, w.Started = WorkerStarting, r.Workers, account, &now
+			w.Group, w.Branch = filepath.Join(r.Root, ".wt", GroupName(w.Key)), GroupName(w.Key)
+			e.log(r, KindConductWorkerStarted, w.Key, fmt.Sprintf("%s started (%s).", w.Key, w.Kind), who)
+			out.Start = append(out.Start, ConductStartItem{Key: w.Key, Title: w.Title, Parent: w.Parent, Kind: w.Kind,
+				Repos: reposOf(r, w), Group: w.Group, Branch: w.Branch})
+			changed = true
+		}
+	}
+	e.summarize(r, out, held)
+	if !changed {
+		return errUnchanged
+	}
+	return nil
 }
 
 // PatchWorker binds a session or a subagent to a ticket, sets its kind, harness, model, account, machine and root,
@@ -271,6 +275,12 @@ func patchTicket(r *ConductRun, id, key string, p ConductWorkerPatch) error {
 	default:
 		return app.Refuse(app.Conflict, "The ticket %s is %s. It cannot become %s.", key, w.State, p.State)
 	}
+	w.set(p)
+	return nil
+}
+
+// set sets the fields of the ticket that the patch names. An empty field keeps its value.
+func (w *ConductWorker) set(p ConductWorkerPatch) {
 	if p.Kind != "" {
 		w.Kind = p.Kind
 	}
@@ -283,7 +293,6 @@ func patchTicket(r *ConductRun, id, key string, p ConductWorkerPatch) error {
 			*f.to = f.v
 		}
 	}
-	return nil
 }
 
 // Report records the report of a worker. A ticket that holds a slot goes to reported, or to blocked: its slot is
@@ -530,16 +539,9 @@ func (e *Engine) make(s ConductStart) ConductRun {
 
 // problems gives each refusal of the body of a start: the invalid values, then the conflicts with the open runs.
 func (e *Engine) problems(s ConductStart) []error {
-	keys, unknown := map[string]bool{}, []string{}
+	keys := map[string]bool{}
 	for _, t := range s.Tickets {
 		keys[t.Key] = true
-	}
-	for _, t := range s.Tickets {
-		for _, b := range t.Blockers {
-			if !keys[b] {
-				unknown = append(unknown, b+" is a blocker of "+t.Key+", but it is not a ticket of the run.")
-			}
-		}
 	}
 	var errs []error
 	for _, c := range []struct {
@@ -561,10 +563,21 @@ func (e *Engine) problems(s ConductStart) []error {
 			errs = append(errs, app.Refuse(app.Invalid, "%s", c.text))
 		}
 	}
-	for _, u := range unknown {
-		errs = append(errs, app.Refuse(app.Invalid, "%s", u))
+	for _, t := range s.Tickets {
+		for _, b := range t.Blockers {
+			if !keys[b] {
+				errs = append(errs, app.Refuse(app.Invalid, "%s is a blocker of %s, but it is not a ticket of the run.", b, t.Key))
+			}
+		}
 	}
-	id := RunID(s.Scope)
+	return append(errs, e.conflicts(s.Scope, keys)...)
+}
+
+// conflicts gives the refusals of a start against the open runs: an open run of the scope, and each ticket in keys
+// that an open run has.
+func (e *Engine) conflicts(scope ConductScope, keys map[string]bool) []error {
+	var errs []error
+	id := RunID(scope)
 	for _, other := range slices.Sorted(maps.Keys(e.runs)) {
 		r := e.runs[other]
 		if !r.State.Open() {

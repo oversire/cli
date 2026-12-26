@@ -81,17 +81,7 @@ func conductLine(run ConductRun, l ConductLogLine, t *ConductWorker) (string, ma
 		return fmt.Sprintf("Worker started: %s (%s)", l.Key, t.Kind), p
 	case KindConductWorkerReported:
 		if rep := t.Report; rep != nil {
-			var passed, failed int
-			for _, c := range rep.Tests {
-				passed, failed = passed+c.Passed, failed+c.Failed
-			}
-			p["verdict"], p["commits"], p["passed"], p["failed"], p["differs"], p["open"] =
-				rep.Verdict, len(rep.Commits), passed, failed, len(rep.Differs), len(rep.Open)
-			s := fmt.Sprintf("Worker reported %s: %s, %d passed", l.Key, rep.Verdict, passed)
-			if failed > 0 {
-				s += fmt.Sprintf(", %d failed", failed)
-			}
-			return s, p
+			return rep.line(l.Key, p), p
 		}
 	case KindConductMerged:
 		if m := t.Merge; m != nil {
@@ -122,6 +112,21 @@ func conductLine(run ConductRun, l ConductLogLine, t *ConductWorker) (string, ma
 		return fmt.Sprintf("Run finished: %s, %d of %d tickets merged", outcome, merged, len(run.Tickets)), p
 	}
 	return l.Kind, p
+}
+
+// line gives the summary of a report of the ticket key, and puts its counts in the payload.
+func (rep *ConductReport) line(key string, p map[string]any) string {
+	var passed, failed int
+	for _, c := range rep.Tests {
+		passed, failed = passed+c.Passed, failed+c.Failed
+	}
+	p["verdict"], p["commits"], p["passed"], p["failed"], p["differs"], p["open"] =
+		rep.Verdict, len(rep.Commits), passed, failed, len(rep.Differs), len(rep.Open)
+	s := fmt.Sprintf("Worker reported %s: %s, %d passed", key, rep.Verdict, passed)
+	if failed > 0 {
+		s += fmt.Sprintf(", %d failed", failed)
+	}
+	return s
 }
 
 // finishOutcome names how the run ended: merged to main, a wait for the user, a failed gate 3, or a stop.
