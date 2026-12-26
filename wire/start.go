@@ -1,37 +1,12 @@
 package wire
 
-// NewSession is a session with no item that a person starts (session.new).
-type NewSession struct {
-	Project string   `json:"project"`
-	Prompt  string   `json:"prompt,omitempty"`
-	Title   string   `json:"title,omitempty"`   // the title of the intake item
-	Machine string   `json:"machine,omitempty"` // empty: the sessions machine
-	Agent   string   `json:"agent,omitempty"`   // empty: the agent of the project
-	Files   []string `json:"files,omitempty"`   // paths that POST /v1/files of this daemon gave
-	Intake  bool     `json:"intake,omitempty"`  // true: make an intake item first
-}
+import "github.com/oversire/cli/internal/flow/launch"
 
-// SessionOptions is what a person can choose for a new session (session.options).
-type SessionOptions struct {
-	Projects []SessionProject `json:"projects"`
-	Agents   []string         `json:"agents"`
-	Machines []SessionMachine `json:"machines"`
-	Machine  string           `json:"machine"` // Run sessions on
-	Intake   bool             `json:"intake"`  // the default of the intake choice
-	MaxBytes int              `json:"maxBytes"`
-}
-
-// SessionProject is a tracked project. Folder is empty when the project has none.
-type SessionProject struct {
-	Key    string `json:"key"`
-	Name   string `json:"name"`
-	Folder string `json:"folder,omitempty"`
-	Agent  string `json:"agent"`
-	Intake bool   `json:"intake"` // the tracker takes intake items
-}
-
-type SessionMachine struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Online bool   `json:"online"`
-}
+// The types of a start are in internal/flow/launch.
+type (
+	NewSession     = launch.NewSession
+	SessionOptions = launch.SessionOptions
+	SessionProject = launch.SessionProject
+	SessionMachine = launch.SessionMachine
+	AgentLink      = launch.AgentLink
+)

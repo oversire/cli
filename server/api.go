@@ -63,6 +63,7 @@ const (
 	ViaHeader       = webserver.ViaHeader
 	ForwardedHeader = webserver.ForwardedHeader
 	CSRFHeader      = webserver.CSRFHeader
+	RequestID       = webserver.RequestID
 )
 
 var (

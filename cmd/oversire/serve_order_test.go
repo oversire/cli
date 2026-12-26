@@ -14,13 +14,12 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/allow"
 	"github.com/oversire/cli/hub"
 	"github.com/oversire/cli/internal/adapter/visor"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/orders"
 	"github.com/oversire/cli/update"
 )
 
@@ -43,7 +42,7 @@ func TestServeOrder(t *testing.T) {
 	reps := &reports{}
 	local := &localSessions{rt: visor.New(visor.Options{}, nil, nil, nil), log: c.log}
 	probe := agentwire.New(agentwire.Options{ClientName: "oversire", LedgerPath: filepath.Join(data, "agents.json"), Logger: c.log})
-	runner := orders.NewRunner(orderRuntimes{reg}, allow.File{Path: c.paths.Allow()}, hub.OpenJournal(c.paths.Journal()), time.Now)
+	runner := orders.NewRunner(orderRuntimes{reg}, orders.AllowFile{Path: c.paths.Allow()}, hub.OpenJournal(c.paths.Journal()), time.Now)
 	_, err := c.serveTasks(t.Context(), cfg, "", reg, data, func() string { return "off" }, runner, reps,
 		update.NewLoop(c.newUpdater(), version, time.Now), probe, probe, local)
 	if c.atExit != nil {

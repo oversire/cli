@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/flow/pace"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/worker"
 )
 
 var t0 = time.Date(2026, 10, 29, 9, 0, 0, 0, time.UTC)
@@ -1094,11 +1094,11 @@ func TestAutopilotStepPromptHasThePaceRule(t *testing.T) {
 	}
 	r = g.run(t, r.ID)
 	req := g.l.last()
-	if !strings.HasPrefix(req.Prompt, "Implement OVERSIRE-341. Then run "+DoneCommand(r.ID, "implement")+" --verdict done.") || !strings.HasSuffix(req.Prompt, "\n\n"+worker.PaceRule) {
+	if !strings.HasPrefix(req.Prompt, "Implement OVERSIRE-341. Then run "+DoneCommand(r.ID, "implement")+" --verdict done.") || !strings.HasSuffix(req.Prompt, "\n\n"+pace.PaceRule) {
 		t.Fatalf("prompt %q", req.Prompt)
 	}
 	g.done(t, r.ID, "implement", wire.VerdictDone, "Stored.")
-	if req = g.l.last(); !strings.HasSuffix(req.Prompt, "\n\n"+worker.PaceRule) {
+	if req = g.l.last(); !strings.HasSuffix(req.Prompt, "\n\n"+pace.PaceRule) {
 		t.Fatalf("the second step %q", req.Prompt)
 	}
 	g.startFor(t, small(0), "OVERSIRE-9")

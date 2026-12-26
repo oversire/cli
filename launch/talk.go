@@ -16,7 +16,7 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/orders"
+	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )

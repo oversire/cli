@@ -16,7 +16,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/oversire/cli/orders"
+	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/wire"
 )
 

@@ -25,12 +25,13 @@ import (
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/orders"
+	webserver "github.com/oversire/cli/internal/server"
 	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
-	"github.com/oversire/cli/orders"
 	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
@@ -123,7 +124,7 @@ func serve(t *testing.T, machine string, caller server.Caller) *daemon {
 	t.Helper()
 	d := &daemon{}
 	book := sessionbook.NewBook(machine, filepath.Join(t.TempDir(), "sessions.json"), eventlog.New(10), clock)
-	direct := orders.NewDirect(orders.NewRunner(d, deny{}, &journal{res: map[string]wire.Result{}}, clock).WithKeys(book).WithEnv(d),
+	direct := webserver.NewDirectOrders(orders.NewRunner(d, deny{}, &journal{res: map[string]wire.Result{}}, clock).WithKeys(book).WithEnv(d),
 		clock, func() string { return "mbp" })
 	direct.Log = slog.New(slog.DiscardHandler)
 	mux := http.NewServeMux()

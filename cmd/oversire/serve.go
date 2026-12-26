@@ -41,6 +41,7 @@ import (
 	"github.com/oversire/cli/internal/adapter/orca"
 	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/checks/verify"
+	"github.com/oversire/cli/internal/flow/orders"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/keepgoing"
@@ -53,13 +54,11 @@ import (
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/needs"
-	"github.com/oversire/cli/orders"
 	"github.com/oversire/cli/pace"
 	"github.com/oversire/cli/planner"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/problems"
-	"github.com/oversire/cli/projecticon"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/review"
@@ -358,7 +357,7 @@ type parts struct {
 	// buildWebPrefs
 	prefTasks  []named[func(context.Context) error]
 	problemSet *problems.Set
-	icons      *projecticon.Book
+	icons      *webserver.IconRoutes
 
 	// buildNotices
 	noticeTask func(context.Context) error
