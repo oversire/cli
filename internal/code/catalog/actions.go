@@ -316,46 +316,50 @@ func (b *Book) pickProject(track bool) func(context.Context, app.Call) (app.Answ
 		}
 		k = strings.ToUpper(k)
 		trackers := b.trackers("")
-		missing := app.NotAllowed("No project %s in %s.", k, account)
 		err := b.edit(ctx, c.Who, settings.Projects, func(v map[string]any) error {
-			s := settings.ProjectsSettings{Picked: texts(v["picked"]), AllOf: texts(v["allOf"])}
-			b.mu.Lock()
-			defer b.mu.Unlock()
-			var p *vendors.ProjectRef
-			for _, w := range b.workspaces(trackers) {
-				for _, x := range w.Projects {
-					if w.ID == account && strings.EqualFold(x.Identifier, k) {
-						p = &x.Ref
-					}
-				}
-			}
-			if p == nil {
-				return missing
-			}
-			all := slices.Contains(s.AllOf, account)
-			if !track {
-				switch {
-				case all:
-					return app.NotAllowed("%s comes with all projects of %s. Untrack them first.", k, account)
-				case !slices.Contains(s.Picked, p.StoreKey()):
-					return app.NotAllowed("%s is not tracked.", k)
-				}
-				v["picked"] = list(slices.DeleteFunc(s.Picked, func(x string) bool { return x == p.StoreKey() }))
-				return nil
-			}
-			if all || slices.Contains(s.Picked, p.StoreKey()) {
-				return app.NotAllowed("%s is tracked already.", k)
-			}
-			for _, holder := range b.tracked(s, trackers) {
-				if strings.EqualFold(holder.Identifier, k) {
-					return app.NotAllowed("%s has the key %s, and %s tracks it.", account, k, holder.Ref.Account.ID)
-				}
-			}
-			v["picked"] = list(append(s.Picked, p.StoreKey()))
-			return nil
+			return b.setPick(v, trackers, account, k, track)
 		})
 		return done(err, track, account+"/"+k)
 	}
+}
+
+// setPick tracks or untracks one project in a value of the projects settings.
+func (b *Book) setPick(v map[string]any, trackers []vendors.AccountID, account, k string, track bool) error {
+	s := settings.ProjectsSettings{Picked: texts(v["picked"]), AllOf: texts(v["allOf"])}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var p *vendors.ProjectRef
+	for _, w := range b.workspaces(trackers) {
+		for _, x := range w.Projects {
+			if w.ID == account && strings.EqualFold(x.Identifier, k) {
+				p = &x.Ref
+			}
+		}
+	}
+	if p == nil {
+		return app.NotAllowed("No project %s in %s.", k, account)
+	}
+	all := slices.Contains(s.AllOf, account)
+	if !track {
+		switch {
+		case all:
+			return app.NotAllowed("%s comes with all projects of %s. Untrack them first.", k, account)
+		case !slices.Contains(s.Picked, p.StoreKey()):
+			return app.NotAllowed("%s is not tracked.", k)
+		}
+		v["picked"] = list(slices.DeleteFunc(s.Picked, func(x string) bool { return x == p.StoreKey() }))
+		return nil
+	}
+	if all || slices.Contains(s.Picked, p.StoreKey()) {
+		return app.NotAllowed("%s is tracked already.", k)
+	}
+	for _, holder := range b.tracked(s, trackers) {
+		if strings.EqualFold(holder.Identifier, k) {
+			return app.NotAllowed("%s has the key %s, and %s tracks it.", account, k, holder.Ref.Account.ID)
+		}
+	}
+	v["picked"] = list(append(s.Picked, p.StoreKey()))
+	return nil
 }
 
 func (b *Book) pickAccount(ctx context.Context, who event.Actor, account string, track bool) (app.Answer, error) {
@@ -387,67 +391,80 @@ func (b *Book) pickRepo(track bool) func(context.Context, app.Call) (app.Answer,
 		if err := c.Decode(&in); err != nil {
 			return app.Answer{}, err
 		}
-		login, _, ok := strings.Cut(in.Repo, "/")
-		switch {
-		case in.All && in.Owner != "" && in.Repo == "":
-			login = in.Owner
-		case in.All || in.Owner != "" || !ok:
-			return app.Answer{}, app.NotAllowed("Give the repo as owner/name, or an owner with all.")
-		}
-		var listed []string
-		b.mu.Lock()
-		if i := b.owner(login); i >= 0 {
-			login, listed = b.cache.Owners[i].Login, b.cache.Owners[i].Repos
-		} else if in.All && track {
-			b.mu.Unlock()
-			return app.Answer{}, app.NotAllowed("No owner %s.", login)
-		}
-		b.mu.Unlock()
-		repo := in.Repo
-		if i := slices.IndexFunc(listed, func(r string) bool { return strings.EqualFold(r, repo) }); i >= 0 {
-			repo = listed[i]
-		} else if !in.All && track {
-			return app.Answer{}, app.NotAllowed("%s is not a repo that %s lists.", repo, login)
+		login, repo, err := b.listed(in.Repo, in.Owner, in.All, track)
+		if err != nil {
+			return app.Answer{}, err
 		}
 		name := repo
 		if in.All {
 			name = "all repos of " + login
 		}
-		err := b.edit(ctx, c.Who, settings.Repos, func(v map[string]any) error {
-			repos, orgs := texts(v["repos"]), texts(v["orgs"])
-			whole := hasFold(orgs, login)
-			same := func(x string) bool { return strings.EqualFold(x, repo) }
-			switch {
-			case in.All:
-				if whole && track {
-					return app.NotAllowed("All repos of %s are tracked already.", login)
-				}
-				orgs = slices.DeleteFunc(orgs, func(x string) bool { return strings.EqualFold(x, login) })
-				if track {
-					orgs = append(orgs, login)
-				}
-				repos = slices.DeleteFunc(repos, func(x string) bool {
-					o, _, _ := strings.Cut(x, "/")
-					return strings.EqualFold(o, login)
-				})
-			case !track && whole:
-				return app.NotAllowed("%s comes with all repos of %s. Untrack them first.", repo, login)
-			case track && (whole || slices.ContainsFunc(repos, same)):
-				return app.NotAllowed("%s is tracked already.", repo)
-			case track:
-				repos = append(repos, repo)
-			case !slices.ContainsFunc(repos, same):
-				return app.NotAllowed("%s is not tracked.", repo)
-			default:
-				repos = slices.DeleteFunc(repos, same)
-			}
-			slices.SortFunc(repos, fold)
-			slices.SortFunc(orgs, fold)
-			v["repos"], v["orgs"] = list(repos), list(orgs)
-			return nil
+		err = b.edit(ctx, c.Who, settings.Repos, func(v map[string]any) error {
+			return setRepos(v, login, repo, in.All, track)
 		})
 		return done(err, track, name)
 	}
+}
+
+// listed checks the args of a repo pick and gives the owner and the repo with the case of the lists.
+func (b *Book) listed(repo, owner string, all, track bool) (string, string, error) {
+	login, _, ok := strings.Cut(repo, "/")
+	switch {
+	case all && owner != "" && repo == "":
+		login = owner
+	case all || owner != "" || !ok:
+		return "", "", app.NotAllowed("Give the repo as owner/name, or an owner with all.")
+	}
+	var repos []string
+	b.mu.Lock()
+	if i := b.owner(login); i >= 0 {
+		login, repos = b.cache.Owners[i].Login, b.cache.Owners[i].Repos
+	} else if all && track {
+		b.mu.Unlock()
+		return "", "", app.NotAllowed("No owner %s.", login)
+	}
+	b.mu.Unlock()
+	if i := slices.IndexFunc(repos, func(r string) bool { return strings.EqualFold(r, repo) }); i >= 0 {
+		repo = repos[i]
+	} else if !all && track {
+		return "", "", app.NotAllowed("%s is not a repo that %s lists.", repo, login)
+	}
+	return login, repo, nil
+}
+
+// setRepos tracks or untracks a repo, or all repos of an owner, in a value of the repos settings.
+func setRepos(v map[string]any, login, repo string, all, track bool) error {
+	repos, orgs := texts(v["repos"]), texts(v["orgs"])
+	whole := hasFold(orgs, login)
+	same := func(x string) bool { return strings.EqualFold(x, repo) }
+	switch {
+	case all:
+		if whole && track {
+			return app.NotAllowed("All repos of %s are tracked already.", login)
+		}
+		orgs = slices.DeleteFunc(orgs, func(x string) bool { return strings.EqualFold(x, login) })
+		if track {
+			orgs = append(orgs, login)
+		}
+		repos = slices.DeleteFunc(repos, func(x string) bool {
+			o, _, _ := strings.Cut(x, "/")
+			return strings.EqualFold(o, login)
+		})
+	case !track && whole:
+		return app.NotAllowed("%s comes with all repos of %s. Untrack them first.", repo, login)
+	case track && (whole || slices.ContainsFunc(repos, same)):
+		return app.NotAllowed("%s is tracked already.", repo)
+	case track:
+		repos = append(repos, repo)
+	case !slices.ContainsFunc(repos, same):
+		return app.NotAllowed("%s is not tracked.", repo)
+	default:
+		repos = slices.DeleteFunc(repos, same)
+	}
+	slices.SortFunc(repos, fold)
+	slices.SortFunc(orgs, fold)
+	v["repos"], v["orgs"] = list(repos), list(orgs)
+	return nil
 }
 
 func (b *Book) edit(ctx context.Context, who event.Actor, s settings.Section, change func(map[string]any) error) error {

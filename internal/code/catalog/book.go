@@ -327,32 +327,10 @@ func (b *Book) readRepos(ctx context.Context, login string) error {
 	}
 	logins := []string{login}
 	if login == "" {
-		var user string
-		var orgs []string
-		p, err := b.o.Vendors.Provider(ctx, host)
-		if err == nil {
-			l, ok := p.(code.OwnerLister)
-			if !ok {
-				return errNoLogin
-			}
-			user, orgs, err = l.Owners(ctx)
-		}
-		if err != nil {
+		var err error
+		if logins, err = b.readOwners(ctx, host); err != nil {
 			return err
 		}
-		slices.SortFunc(orgs, fold)
-		logins = append([]string{user}, orgs...)
-		b.mu.Lock()
-		owners := make([]owner, len(logins))
-		for i, l := range logins {
-			owners[i] = owner{Login: l, Repos: []string{}}
-			if j := b.owner(l); j >= 0 {
-				owners[i] = b.cache.Owners[j]
-			}
-		}
-		b.cache.User, b.cache.Owners, b.cache.OwnersAt = user, owners, b.o.Now().UTC()
-		b.save()
-		b.mu.Unlock()
 	}
 	var first error
 	for _, l := range logins {
@@ -384,6 +362,37 @@ func (b *Book) readRepos(ctx context.Context, login string) error {
 		}
 	}
 	return first
+}
+
+// readOwners reads the owners of the login into the cache and gives their logins.
+func (b *Book) readOwners(ctx context.Context, host vendors.AccountID) ([]string, error) {
+	var user string
+	var orgs []string
+	p, err := b.o.Vendors.Provider(ctx, host)
+	if err == nil {
+		l, ok := p.(code.OwnerLister)
+		if !ok {
+			return nil, errNoLogin
+		}
+		user, orgs, err = l.Owners(ctx)
+	}
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(orgs, fold)
+	logins := append([]string{user}, orgs...)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	owners := make([]owner, len(logins))
+	for i, l := range logins {
+		owners[i] = owner{Login: l, Repos: []string{}}
+		if j := b.owner(l); j >= 0 {
+			owners[i] = b.cache.Owners[j]
+		}
+	}
+	b.cache.User, b.cache.Owners, b.cache.OwnersAt = user, owners, b.o.Now().UTC()
+	b.save()
+	return logins, nil
 }
 
 func fold(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) }
