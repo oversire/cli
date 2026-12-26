@@ -355,6 +355,12 @@ func (l *Records) apply(ops []StoreOp) (StoreApplyResult, error) {
 	if len(accepted) == 0 {
 		head = l.Head()
 	}
+	l.keep(accepted, records)
+	return StoreApplyResult{Accepted: accepted, Head: head}, nil
+}
+
+// keep puts the accepted ops into the collections that were read. records holds the stored record of each op.
+func (l *Records) keep(accepted []StoreOp, records []json.RawMessage) {
 	l.liveMu.Lock()
 	defer l.liveMu.Unlock()
 	for i, op := range accepted {
@@ -367,7 +373,6 @@ func (l *Records) apply(ops []StoreOp) (StoreApplyResult, error) {
 			delete(live, op.ID)
 		}
 	}
-	return StoreApplyResult{Accepted: accepted, Head: head}, nil
 }
 
 // Head is the last seq. It does not go back when the log is pruned.
