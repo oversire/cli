@@ -83,7 +83,7 @@ func (d *Digest) Make(ctx context.Context, now time.Time) error {
 		return err
 	}
 	if rec.Summary = strings.TrimSpace(res.Text); rec.Summary == "" {
-		return errors.New("The AI reply had no summary.")
+		return errors.New("The AI reply had no summary.") //nolint:staticcheck // a person reads the text
 	}
 	return d.put(ctx, rec)
 }
@@ -136,7 +136,7 @@ func (d *Digest) lines(now time.Time) []string {
 }
 
 // urgency ranks the states of the sessions of one item, the most urgent first.
-var urgency = []session.SessionPhase{session.PhaseWaiting, session.PhaseLimited, session.PhaseWorking, session.PhaseStarting, session.PhaseDone, session.PhaseFailed}
+var urgency = []session.SessionPhase{session.PhaseWaiting, session.PhaseLimited, session.PhaseWorking, session.PhaseStarting, session.PhaseDone, session.PhaseFailed} //nolint:gochecknoglobals // a fixed list
 
 // itemSessions gives the most urgent session of each item. A plan session of many items counts for each of them.
 // The Enhance and Groom sessions are not of an item, as in the app.

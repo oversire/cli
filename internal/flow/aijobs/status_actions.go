@@ -163,7 +163,7 @@ func (j *Status) ask(ctx context.Context, r Record) error {
 // tell sends text to the session. A failed send keeps the result open.
 func (j *Status) tell(ctx context.Context, r Record, text string) error {
 	if err := j.hooks.Send(ctx, r.Key, text); err != nil {
-		return fmt.Errorf("Could not send to the session of %s: %s", r.Key, err)
+		return fmt.Errorf("Could not send to the session of %s: %s", r.Key, err) //nolint:staticcheck // a person reads the text
 	}
 	return j.change(r, approved)
 }

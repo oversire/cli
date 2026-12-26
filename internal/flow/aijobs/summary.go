@@ -83,7 +83,7 @@ func (s *Summaries) Make(ctx context.Context, id string) (session.SessionSummary
 	}
 	raw, ok := ai.Object(res.Text)
 	if !ok || json.Unmarshal(raw, &out) != nil || len(out.Done)+len(out.Files)+len(out.Decisions)+len(out.Questions) == 0 {
-		return out, errors.New("The AI reply has no summary.")
+		return out, errors.New("The AI reply has no summary.") //nolint:staticcheck // a person reads the text
 	}
 	for _, list := range []*[]string{&out.Done, &out.Files, &out.Decisions, &out.Questions} {
 		if *list == nil {
@@ -237,7 +237,7 @@ func (s *Summaries) call(ctx context.Context, in sessionArgs, method, rest strin
 	case ok && remote.Text != "":
 		return app.NotAllowed("%s", remote.Text)
 	case ok && (remote.Code == statusNotFound || remote.Code == statusNotServed):
-		return fmt.Errorf("Update oversire on %s.", in.Machine)
+		return fmt.Errorf("Update oversire on %s.", in.Machine) //nolint:staticcheck // a person reads the text
 	}
 	return err
 }

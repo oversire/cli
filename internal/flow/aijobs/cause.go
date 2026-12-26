@@ -104,7 +104,7 @@ func (c *Cause) Explain(ctx context.Context, run checks.CIRun, repo, job string,
 	out.Repo, out.Run, out.Attempt, out.Job, out.At, out.Source = repo, run.ID, attempt, failed.ID, res.At, "ai"
 	body := map[string]string{"cause": out.Cause, "fix": out.Fix, "confidence": out.Confidence, "at": out.At.Format(dateMillis)}
 	if err := c.out.Put(causeKind, key, key, body, causeKeep); err != nil {
-		slog.Warn("aijobs: cannot save the cause", "run", run.URL, "err", err)
+		slog.WarnContext(ctx, "aijobs: cannot save the cause", "run", run.URL, "err", err)
 	}
 	return out, nil
 }

@@ -26,7 +26,7 @@ const (
 	statDays    = 7
 )
 
-var errRuns = errors.New("The job runs now.")
+var errRuns = errors.New("The job runs now.") //nolint:staticcheck // a person reads the text
 
 // FindingStore reads the findings and keeps the result of the AI (*finding.Store).
 type FindingStore interface {
@@ -102,83 +102,125 @@ func (f *Findings) rank(ctx context.Context, auto bool) (int, error) {
 	defer f.running.Unlock()
 	now := f.o.Now()
 	week := isoWeek(now)
-	page, err := f.st.List(finding.Query{Limit: 200, States: []checks.VerifyFindingState{checks.FindingNew, checks.FindingOpen, checks.FindingInProgress}})
+	list, err := f.costliest()
 	if err != nil {
 		return 0, err
 	}
-	list := page.Findings
-	slices.SortFunc(list, func(a, b checks.VerifyFinding) int {
-		return cmp.Or(cmp.Compare(b.Minutes30d, a.Minutes30d), strings.Compare(a.ID, b.ID))
-	})
-	list = list[:min(len(list), maxFindings)]
 	current, previous, since, until, statsErr := f.stats(ctx, statDays)
 	var facts, before []string
 	if statsErr == nil {
 		facts, before = factLines(current), factLines(previous)
 	}
-	ask := f.o.AI.Run
-	if auto {
-		ask = f.o.AI.RunAuto
+	r := &rankRun{f: f, auto: auto, failure: statsErr,
+		out: checks.VerifyFindingsAI{Week: week, At: now.UTC(), Findings: []checks.VerifyFindingAI{}}}
+	r.rank(ctx, list, facts)
+	r.note(ctx, list, facts, before, checks.VerifyNotePeriod{Since: since, Until: until})
+	return f.write(ctx, r)
+}
+
+// costliest gives the active findings that the job reads.
+func (f *Findings) costliest() ([]checks.VerifyFinding, error) {
+	page, err := f.st.List(finding.Query{Limit: 200, States: []checks.VerifyFindingState{checks.FindingNew, checks.FindingOpen, checks.FindingInProgress}})
+	if err != nil {
+		return nil, err
 	}
-	out := checks.VerifyFindingsAI{Week: week, At: now.UTC(), Findings: []checks.VerifyFindingAI{}}
-	failure := statsErr
-	reply := func(kind, id string, in ai.AIInput) (ai.AIResult, bool) {
-		if !f.o.Owns() {
-			return ai.AIResult{}, false
-		}
-		res, err := ask(ctx, ai.AITask{Schema: 1, ID: id + ":" + week, Kind: kind, Input: in})
-		failure = cmp.Or(failure, err)
-		return res, err == nil
+	list := page.Findings
+	slices.SortFunc(list, func(a, b checks.VerifyFinding) int {
+		return cmp.Or(cmp.Compare(b.Minutes30d, a.Minutes30d), strings.Compare(a.ID, b.ID))
+	})
+	return list[:min(len(list), maxFindings)], nil
+}
+
+// rankRun is the result of the two tasks of one run, and the first failure of them.
+type rankRun struct {
+	f       *Findings
+	auto    bool
+	out     checks.VerifyFindingsAI
+	failure error
+}
+
+// reply runs one task. false: the daemon does not have the automatic work, or the task failed.
+func (r *rankRun) reply(ctx context.Context, kind, id string, in ai.AIInput) (ai.AIResult, bool) {
+	if !r.f.o.Owns() {
+		return ai.AIResult{}, false
 	}
-	model := func(engine string) string {
-		cfg := f.o.Settings.Now().Engine
-		if engine != "local-cli" {
-			return cfg.Model
-		}
-		return strings.Join(slices.DeleteFunc([]string{cfg.CLIHarness, cfg.CLIModel}, func(s string) bool { return s == "" }), " · ")
+	ask := r.f.o.AI.Run
+	if r.auto {
+		ask = r.f.o.AI.RunAuto
 	}
-	if len(list) > 0 {
-		texts, ids := make([]string, len(list)), map[string]bool{}
-		for i, x := range list {
-			texts[i], ids[x.ID] = findingText(x), true
-		}
-		in := ai.AIInput{Text: strings.Join(texts, "\n\n"), Context: map[string]string{"facts": strings.Join(facts, "\n")}}
-		if res, ok := reply("findingRank", "findings-rank", in); ok {
-			ranked, ok := parseRank(res.Text, ids)
-			if !ok {
-				failure = cmp.Or(failure, errors.New("The AI reply had no rank."))
-			}
-			out.Findings, out.Model = append(out.Findings, ranked...), model(res.Engine)
-		}
+	res, err := ask(ctx, ai.AITask{Schema: 1, ID: id + ":" + r.out.Week, Kind: kind, Input: in})
+	r.failure = cmp.Or(r.failure, err)
+	return res, err == nil
+}
+
+// rank runs the rank task.
+func (r *rankRun) rank(ctx context.Context, list []checks.VerifyFinding, facts []string) {
+	if len(list) == 0 {
+		return
 	}
-	if len(facts) > 0 {
-		var top []string
-		for _, x := range list[:min(len(list), 5)] {
-			top = append(top, x.Title+" ("+x.Repo+")")
-		}
-		in := ai.AIInput{Text: strings.Join(facts, "\n"), Context: map[string]string{"previous": strings.Join(before, "\n"), "findings": strings.Join(top, "\n")}}
-		if res, ok := reply("ciNote", "ci-note", in); ok {
-			if text := parseNote(res.Text); text != "" {
-				out.Note = &checks.VerifyFindingsNote{Text: text, Period: checks.VerifyNotePeriod{Since: since, Until: until}}
-				out.Model = model(res.Engine)
-			} else {
-				failure = cmp.Or(failure, errors.New("The AI reply had no note."))
-			}
-		}
+	texts, ids := make([]string, len(list)), map[string]bool{}
+	for i, x := range list {
+		texts[i], ids[x.ID] = findingText(x), true
 	}
+	in := ai.AIInput{Text: strings.Join(texts, "\n\n"), Context: map[string]string{"facts": strings.Join(facts, "\n")}}
+	res, ok := r.reply(ctx, "findingRank", "findings-rank", in)
+	if !ok {
+		return
+	}
+	ranked, ok := parseRank(res.Text, ids)
+	if !ok {
+		r.failure = cmp.Or(r.failure, errors.New("The AI reply had no rank.")) //nolint:staticcheck // a person reads the text
+	}
+	r.out.Findings, r.out.Model = append(r.out.Findings, ranked...), r.f.model(res.Engine)
+}
+
+// note runs the note task. It needs the CI facts.
+func (r *rankRun) note(ctx context.Context, list []checks.VerifyFinding, facts, before []string, period checks.VerifyNotePeriod) {
+	if len(facts) == 0 {
+		return
+	}
+	var top []string
+	for _, x := range list[:min(len(list), 5)] {
+		top = append(top, x.Title+" ("+x.Repo+")")
+	}
+	in := ai.AIInput{Text: strings.Join(facts, "\n"), Context: map[string]string{"previous": strings.Join(before, "\n"), "findings": strings.Join(top, "\n")}}
+	res, ok := r.reply(ctx, "ciNote", "ci-note", in)
+	if !ok {
+		return
+	}
+	text := parseNote(res.Text)
+	if text == "" {
+		r.failure = cmp.Or(r.failure, errors.New("The AI reply had no note.")) //nolint:staticcheck // a person reads the text
+		return
+	}
+	r.out.Note = &checks.VerifyFindingsNote{Text: text, Period: period}
+	r.out.Model = r.f.model(res.Engine)
+}
+
+// model names the model of an engine.
+func (f *Findings) model(engine string) string {
+	cfg := f.o.Settings.Now().Engine
+	if engine != "local-cli" {
+		return cfg.Model
+	}
+	return strings.Join(slices.DeleteFunc([]string{cfg.CLIHarness, cfg.CLIModel}, func(s string) bool { return s == "" }), " · ")
+}
+
+// write gives the result of a run to the store, and each changed finding to changed.
+func (f *Findings) write(ctx context.Context, r *rankRun) (int, error) {
 	f.mu.Lock()
 	f.partial = ""
-	if failure != nil {
-		f.partial = week
+	if r.failure != nil {
+		f.partial = r.out.Week
 	}
 	f.mu.Unlock()
 	if ctx.Err() != nil || !f.o.Owns() {
-		return 0, cmp.Or(ctx.Err(), errors.New("The daemon does not have the automatic work now."))
+		return 0, cmp.Or(ctx.Err(), errors.New("The daemon does not have the automatic work now.")) //nolint:staticcheck // a person reads the text
 	}
-	if len(out.Findings) == 0 && out.Note == nil {
-		return 0, cmp.Or(failure, errors.New("No findings and no CI stats."))
+	if len(r.out.Findings) == 0 && r.out.Note == nil {
+		return 0, cmp.Or(r.failure, errors.New("No findings and no CI stats.")) //nolint:staticcheck // a person reads the text
 	}
-	n, changed, err := f.st.PutAI(out)
+	n, changed, err := f.st.PutAI(r.out)
 	for _, x := range changed {
 		f.changed(x)
 	}
@@ -186,8 +228,8 @@ func (f *Findings) rank(ctx context.Context, auto bool) (int, error) {
 		return 0, err
 	}
 	// A job tries a failed task again in an hour. A person has the result of the other task now.
-	if auto {
-		return n, failure
+	if r.auto {
+		return n, r.failure
 	}
 	return n, nil
 }
@@ -263,30 +305,11 @@ func parseRank(reply string, ids map[string]bool) ([]checks.VerifyFindingAI, boo
 	var out []checks.VerifyFindingAI
 	seen := map[string]bool{}
 	for i, x := range o.Findings {
-		id, _ := x["id"].(string)
-		why, hasWhy := x["why"].(string)
-		word, _ := x["fix"].(string)
-		fix := checks.VerifyFixKind(word)
-		if !ids[id] || seen[id] || !hasWhy || !fix.Valid() {
+		a, ok := rankedFinding(x, i+1, ids)
+		if !ok || seen[a.ID] {
 			continue
 		}
-		seen[id] = true
-		a := checks.VerifyFindingAI{ID: id, Rank: i + 1, Why: twoSentences(why), Fix: fix}
-		if n, ok := x["rank"].(float64); ok && n == math.Trunc(n) {
-			a.Rank = int(n)
-		}
-		if word, _ := x["fixShape"].(string); fix == checks.FixWorkOrder && checks.VerifyFixShape(word).Valid() {
-			a.FixShape = checks.VerifyFixShape(word)
-		}
-		if diff, _ := x["diff"].(string); strings.TrimSpace(diff) != "" {
-			a.Diff = diff
-		}
-		steps, _ := x["steps"].([]any)
-		for _, step := range steps {
-			if s, _ := step.(string); strings.TrimSpace(s) != "" {
-				a.Steps = append(a.Steps, strings.TrimSpace(s))
-			}
-		}
+		seen[a.ID] = true
 		out = append(out, a)
 	}
 	slices.SortStableFunc(out, func(a, b checks.VerifyFindingAI) int { return cmp.Compare(a.Rank, b.Rank) })
@@ -294,6 +317,35 @@ func parseRank(reply string, ids map[string]bool) ([]checks.VerifyFindingAI, boo
 		out[i].Rank = i + 1
 	}
 	return out, true
+}
+
+// rankedFinding reads one entry of the reply. rank is its rank when the entry gives none.
+// false: the entry has no known id, no why or no known fix.
+func rankedFinding(x map[string]any, rank int, ids map[string]bool) (checks.VerifyFindingAI, bool) {
+	id, _ := x["id"].(string)
+	why, hasWhy := x["why"].(string)
+	word, _ := x["fix"].(string)
+	fix := checks.VerifyFixKind(word)
+	if !ids[id] || !hasWhy || !fix.Valid() {
+		return checks.VerifyFindingAI{}, false
+	}
+	a := checks.VerifyFindingAI{ID: id, Rank: rank, Why: twoSentences(why), Fix: fix}
+	if n, ok := x["rank"].(float64); ok && n == math.Trunc(n) {
+		a.Rank = int(n)
+	}
+	if word, _ := x["fixShape"].(string); fix == checks.FixWorkOrder && checks.VerifyFixShape(word).Valid() {
+		a.FixShape = checks.VerifyFixShape(word)
+	}
+	if diff, _ := x["diff"].(string); strings.TrimSpace(diff) != "" {
+		a.Diff = diff
+	}
+	steps, _ := x["steps"].([]any)
+	for _, step := range steps {
+		if s, _ := step.(string); strings.TrimSpace(s) != "" {
+			a.Steps = append(a.Steps, strings.TrimSpace(s))
+		}
+	}
+	return a, true
 }
 
 // twoSentences gives the first two sentences of s on one line.

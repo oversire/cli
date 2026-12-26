@@ -242,7 +242,7 @@ func (j *Status) look(ctx context.Context, reads *sync.WaitGroup) {
 		reads.Go(func() {
 			defer j.release(key)
 			if _, err := j.read(ctx, key, s, trigger, lines); err != nil && ctx.Err() == nil {
-				j.o.Log.Warn("ai: status", "key", key, "err", err)
+				j.o.Log.WarnContext(ctx, "ai: status", "key", key, "err", err)
 			}
 		})
 	}
@@ -293,7 +293,7 @@ func (j *Status) quiet(ctx context.Context, s session.DaemonSession) (string, []
 	}
 	lines, err := j.w.Screen(ctx, s)
 	if err != nil {
-		j.o.Log.Debug("ai: status: screen", "session", s.ID, "err", err)
+		j.o.Log.DebugContext(ctx, "ai: status: screen", "session", s.ID, "err", err)
 		return "", nil, false
 	}
 	seen := screen{text: screenText(lines), since: s.UpdatedAt, updated: s.UpdatedAt, read: now}
@@ -373,7 +373,7 @@ func (j *Status) decisions(ctx context.Context, key string) []event.Record {
 	for {
 		page, err := j.w.Rows(ctx, q)
 		if err != nil {
-			j.o.Log.Warn("ai: status: events", "key", key, "err", err)
+			j.o.Log.WarnContext(ctx, "ai: status: events", "key", key, "err", err)
 			return nil
 		}
 		rows = append(rows, page.Events...)
@@ -399,47 +399,89 @@ func (j *Status) decisions(ctx context.Context, key string) []event.Record {
 func (j *Status) read(ctx context.Context, key string, s session.DaemonSession, trigger string, lines []string) (Record, error) {
 	old, before := j.stored(key)
 	msg, now := messageHash(s.LastMessage), j.o.Now()
-	title, body, status := "", "", "unknown"
-	var subject *event.SubjectRef
-	if item, err := j.w.Board.Item(key); err == nil {
-		title, body, status = item.Item.Title, item.Item.Body, categoryWords[j.w.Board.Category(item)]
-		ref := session.ItemSubject(item.Ref())
-		subject = &ref
+	seen := j.see(ctx, key, s, lines)
+	decisions := j.decisions(ctx, key)
+	since := j.quietSince(s)
+	phase, state := phaseWords(s.State, trigger, old, msg, decisions)
+	pr, ci := j.w.Links(key)
+	earlier, last, turns := history(seen.digest)
+	input := ai.AIInput{Context: map[string]string{
+		"key": key, "title": seen.title, "status": seen.status, "description": clip(seen.body, 8000, ""), "turns": turns,
+		"earlier": earlier, "last": last, "screen": tail(seen.screen, 2000), "state": state,
+		"idle": strconv.Itoa(int(now.Sub(since) / time.Minute)), "ci": ci, "pr": pr, "previous": old.Reply.Headline,
+		"decisions": decisionLines(decisions, now),
+	}}
+	reply, err := j.askStatus(ctx, key, trigger, ai.AITask{Schema: 1, ID: "status:" + key, Kind: "status", Subject: seen.subject, Input: input})
+	if err != nil {
+		return Record{}, err
 	}
+	r := Record{ID: app.RandomHex(8), Key: key, Reply: reply, At: j.o.Now().UTC().Truncate(time.Millisecond), Trigger: trigger,
+		ByAI: true, Phase: phase, Message: msg, Since: since.UTC().Truncate(time.Millisecond),
+		Read: readText(seen.digest, seen.body != "", seen.live), Handled: "open", Partial: seen.partial}
+	// With the AI mode auto, a quiet session with a done result frees its queue slot with no question (OVERSIRE-1296).
+	if phase == "quiet" && reply.State == "done" && j.hooks.Release != nil && j.o.Settings.Now().Agents.AIMode == "auto" {
+		approved(&r)
+		j.hooks.Release(key)
+	}
+	return j.put(r, before)
+}
 
-	var digest *session.SessionDigest
-	partial := ""
+// sight is what one read sees of a session and of its item.
+type sight struct {
+	title, body, status string
+	subject             *event.SubjectRef
+	digest              *session.SessionDigest
+	partial             string
+	live                bool // the screen is a part of the input
+	screen              string
+}
+
+// see reads the item, the history and, for a session that works or has no history, the screen.
+func (j *Status) see(ctx context.Context, key string, s session.DaemonSession, lines []string) sight {
+	v := sight{status: "unknown"}
+	if item, err := j.w.Board.Item(key); err == nil {
+		v.title, v.body, v.status = item.Item.Title, item.Item.Body, categoryWords[j.w.Board.Category(item)]
+		ref := session.ItemSubject(item.Ref())
+		v.subject = &ref
+	}
 	chars := historyChars
 	switch d, err := j.w.History(ctx, s, session.HistoryBudget{MaxChars: &chars}); {
 	case err == nil:
-		digest = &d
+		v.digest = &d
 	case !errors.Is(err, runtime.ErrUnsupported):
-		partial = "The history read failed: " + err.Error()
+		v.partial = "The history read failed: " + err.Error()
 	}
-	live := s.State == session.PhaseWorking || digest == nil
-	text := ""
-	if live {
-		if lines == nil {
-			var err error
-			if lines, err = j.w.Screen(ctx, s); err != nil {
-				j.o.Log.Debug("ai: status: screen", "session", s.ID, "err", err)
-			}
+	v.live = s.State == session.PhaseWorking || v.digest == nil
+	if !v.live {
+		return v
+	}
+	if lines == nil {
+		var err error
+		if lines, err = j.w.Screen(ctx, s); err != nil {
+			j.o.Log.DebugContext(ctx, "ai: status: screen", "session", s.ID, "err", err)
 		}
-		text = screenText(lines)
 	}
+	v.screen = screenText(lines)
+	return v
+}
 
-	decisions := j.decisions(ctx, key)
-	since := s.UpdatedAt
+// quietSince gives the time of the last change of the session: of its screen when that is newer.
+func (j *Status) quietSince(s session.DaemonSession) time.Time {
 	j.mu.Lock()
+	defer j.mu.Unlock()
 	if seen, ok := j.screens[s.ID]; ok && seen.updated.Equal(s.UpdatedAt) {
-		since = seen.since
+		return seen.since
 	}
-	j.mu.Unlock()
-	phase, state := "working", "Working"
+	return s.UpdatedAt
+}
+
+// phaseWords gives the phase of the record and the words of the state for the prompt.
+func phaseWords(at session.SessionPhase, trigger string, old Record, msg string, decisions []event.Record) (phase, state string) {
+	phase, state = "working", "Working"
 	switch {
-	case s.State == session.PhaseWaiting:
+	case at == session.PhaseWaiting:
 		phase, state = "needsInput", "Needs input"
-	case s.State == session.PhaseDone:
+	case at == session.PhaseDone:
 		phase, state = "done", "Session done"
 	case trigger == idle:
 		phase, state = "quiet", "Quiet"
@@ -448,39 +490,27 @@ func (j *Status) read(ctx context.Context, key string, s session.DaemonSession, 
 		(len(decisions) == 0 || !decisions[len(decisions)-1].At.After(old.At)) {
 		state = "Blocked on you"
 	}
-	pr, ci := j.w.Links(key)
-	earlier, last, turns := history(digest)
-	input := ai.AIInput{Context: map[string]string{
-		"key": key, "title": title, "status": status, "description": clip(body, 8000, ""), "turns": turns,
-		"earlier": earlier, "last": last, "screen": tail(text, 2000), "state": state,
-		"idle": strconv.Itoa(int(now.Sub(since) / time.Minute)), "ci": ci, "pr": pr, "previous": old.Reply.Headline,
-		"decisions": decisionLines(decisions, now),
-	}}
+	return phase, state
+}
 
+// askStatus runs the status task of key, and only on the daemon that has the automatic work.
+func (j *Status) askStatus(ctx context.Context, key, trigger string, task ai.AITask) (Reply, error) {
 	if !j.o.Owns() {
-		return Record{}, errors.New("This daemon does not run the automatic work now.")
+		return Reply{}, errors.New("This daemon does not run the automatic work now.") //nolint:staticcheck // a person reads the text
 	}
 	call := j.o.AI.RunAuto
 	if trigger == manual {
 		call = j.o.AI.Run
 	}
-	res, err := call(ctx, ai.AITask{Schema: 1, ID: "status:" + key, Kind: "status", Subject: subject, Input: input})
+	res, err := call(ctx, task)
 	if err != nil {
-		return Record{}, err
+		return Reply{}, err
 	}
 	reply, ok := parseReply(res.Text, key)
 	if !ok {
-		return Record{}, errors.New("The AI reply had no status.")
+		return Reply{}, errors.New("The AI reply had no status.") //nolint:staticcheck // a person reads the text
 	}
-	r := Record{ID: app.RandomHex(8), Key: key, Reply: reply, At: j.o.Now().UTC().Truncate(time.Millisecond), Trigger: trigger,
-		ByAI: true, Phase: phase, Message: msg, Since: since.UTC().Truncate(time.Millisecond),
-		Read: readText(digest, body != "", live), Handled: "open", Partial: partial}
-	// With the AI mode auto, a quiet session with a done result frees its queue slot with no question (OVERSIRE-1296).
-	if phase == "quiet" && reply.State == "done" && j.hooks.Release != nil && j.o.Settings.Now().Agents.AIMode == "auto" {
-		approved(&r)
-		j.hooks.Release(key)
-	}
-	return j.put(r, before)
+	return reply, nil
 }
 
 // put writes r. The record of the store is the source: when a person changed it during the read of the same
@@ -512,7 +542,8 @@ func messageHash(s string) string {
 	return strconv.FormatUint(h.Sum64(), 16)
 }
 
-var categoryWords = map[source.StatusCategory]string{source.StatusTodo: "Todo", source.StatusProgress: "In progress",
+var categoryWords = map[source.StatusCategory]string{ //nolint:gochecknoglobals // a fixed table
+	source.StatusTodo: "Todo", source.StatusProgress: "In progress",
 	source.StatusReview: "In review", source.StatusBlocked: "Blocked", source.StatusDone: "Done"}
 
 func flat(s string) string { return strings.ReplaceAll(s, "\n", " ") }
