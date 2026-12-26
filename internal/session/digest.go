@@ -8,11 +8,16 @@ const (
 	DigestFromRunner = "runner"
 )
 
-// HistoryBudget tells how much of the history a reader keeps. A nil field takes its default.
+// How much of the history a reader keeps. A missing field takes its default.
+//
+//contract:session-digest
 type HistoryBudget struct {
-	Earlier  *int `json:"earlier,omitempty"`
-	Full     *int `json:"full,omitempty"`
-	MaxChars *int `json:"maxChars,omitempty"`
+	// The number of earlier turns, before the last ones.
+	Earlier *int `json:"earlier,omitempty" contract:"minimum=0 default=12"`
+	// The number of last turns with the full agent text.
+	Full *int `json:"full,omitempty" contract:"minimum=0 default=3"`
+	// The maximum length of the agent text of one last turn. The reader keeps the end of the text.
+	MaxChars *int `json:"maxChars,omitempty" contract:"minimum=1 default=4000"`
 }
 
 // The defaults of HistoryBudget.
@@ -45,33 +50,56 @@ func NewHistoryBudget(earlier, full, maxChars int) HistoryBudget {
 	return HistoryBudget{Earlier: &earlier, Full: &full, MaxChars: &maxChars}
 }
 
+//contract:session-digest
 type EarlierTurn struct {
-	Prompt      string `json:"prompt"`
-	Closing     string `json:"closing"`
-	Interrupted bool   `json:"interrupted,omitempty"`
+	// The first 120 characters of the human prompt.
+	Prompt string `json:"prompt" contract:"maxLength=120"`
+	// The first 700 characters of the last text block of the agent in the turn.
+	Closing string `json:"closing" contract:"maxLength=700"`
+	// The developer stopped the turn. Missing means false.
+	Interrupted bool `json:"interrupted,omitempty"`
 }
 
+//contract:session-digest
 type LastTurn struct {
-	Prompt      string `json:"prompt"`
-	Text        string `json:"text"`
-	Tools       int    `json:"tools"`
-	Interrupted bool   `json:"interrupted,omitempty"`
+	// The first 1500 characters of the human prompt.
+	Prompt string `json:"prompt" contract:"maxLength=1500"`
+	// The text blocks of the agent, joined with an empty line. Tool input and output are left out.
+	Text string `json:"text"`
+	// The number of tool calls in the turn.
+	Tools int `json:"tools" contract:"minimum=0"`
+	// The developer stopped the turn. Missing means false.
+	Interrupted bool `json:"interrupted,omitempty"`
 }
 
-// SessionDigest is a short record of the history of one agent session (session-digest.json).
+// A turn is a human prompt and the agent output until the next human prompt. The reader skips meta lines,
+// sidechain lines, compaction summaries, tool results and notices (a prompt that starts with '<', but not
+// '<pasted'). A prompt that starts with '[Request interrupted' marks the turn before it. A turn without agent text
+// is left out.
+//
+//contract:session-digest
 type SessionDigest struct {
-	Harness   string        `json:"harness"`
-	SessionID string        `json:"sessionId"`
-	Source    string        `json:"source"`
-	Turns     int           `json:"turns"`
-	Earlier   []EarlierTurn `json:"earlier"`
-	Last      []LastTurn    `json:"last"`
-	Truncated bool          `json:"truncated"`
+	// The agent-wire harness name, for example claude.
+	Harness string `json:"harness" contract:"minLength=1"`
+	// The harness session id.
+	SessionID string `json:"sessionId" contract:"minLength=1"`
+	// Where the digest comes from. A reader that does not know a value keeps it.
+	Source string `json:"source" contract:"enum=file|orca-terminal|runner"`
+	// The number of turns in the session.
+	Turns int `json:"turns" contract:"minimum=0"`
+	// The earlier turns, oldest first.
+	Earlier []EarlierTurn `json:"earlier"`
+	// The last turns, oldest first.
+	Last []LastTurn `json:"last"`
+	// The reader left out turns or cut the text of a last turn.
+	Truncated bool `json:"truncated"`
 }
 
-// HistoryPayload asks for the history of a session as a SessionDigest.
+// Read the history of a session as a SessionDigest. A runner that does not know the op fails the order.
+//
+//contract:work-order
 type HistoryPayload struct {
-	Session SessionRef     `json:"session"`
+	Session SessionRef     `json:"session" contract:"ref=refs.SessionRef"`
 	Budget  *HistoryBudget `json:"budget,omitempty"`
 }
 

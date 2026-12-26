@@ -37,6 +37,9 @@ func Encode(m Message) ([]byte, error) {
 	return json.Marshal(fields)
 }
 
+// terminal: the bytes of a terminal. chat: the turns of a session that has no terminal (oversire runtime).
+//
+//contract:session-stream
 type StreamView string
 
 const (
@@ -44,6 +47,10 @@ const (
 	ViewChat     StreamView = "chat"
 )
 
+// stream: live bytes from the runtime. poll: the daemon reads the screen as text each 1 s (no color, not
+// resizable). wire: turns from the agent-wire events (chat view).
+//
+//contract:session-stream
 type StreamSource string
 
 const (
@@ -52,6 +59,10 @@ const (
 	SourceWire   StreamSource = "wire"
 )
 
+// Who sets the size of the terminal. you: this viewer. other: another viewer. desktop: the runtime UI (Orca).
+// none: nobody, the size of the runtime UI applies.
+//
+//contract:session-stream
 type LeaseHolder string
 
 const (
@@ -61,6 +72,7 @@ const (
 	HolderNone    LeaseHolder = "none"
 )
 
+//contract:session-stream
 type TurnRole string
 
 const (
@@ -78,12 +90,16 @@ const (
 	ToolFailed  ToolStatus = "failed"
 )
 
-// TurnTool is the tool call of a tool turn.
+// The tool call of a tool turn.
+//
+//contract:session-stream
 type TurnTool struct {
-	Name    string     `json:"name"`
-	Status  ToolStatus `json:"status"`
-	Input   string     `json:"input,omitempty"`   // at most 200 characters
-	Summary string     `json:"summary,omitempty"` // at most 2000 characters
+	Name   string     `json:"name" contract:"minLength=1"`
+	Status ToolStatus `json:"status"`
+	// The tool input, clipped to 200 characters.
+	Input string `json:"input,omitempty" contract:"maxLength=200"`
+	// The start of the result, clipped to 2000 characters.
+	Summary string `json:"summary,omitempty" contract:"maxLength=2000"`
 }
 
 // TurnOrigin tells who wrote a user turn. Empty means user.
@@ -95,17 +111,26 @@ const (
 	OriginSystem   TurnOrigin = "system" // the restart text of the daemon
 )
 
-// SessionTurn is one turn of the chat view. A tool turn that changes state comes again with the same Seq.
+// One turn of the chat view. seq starts at 1 for each session and goes up by 1. A tool turn that changes state
+// comes again with the same seq.
+//
+//contract:session-stream
 type SessionTurn struct {
-	Seq    int        `json:"seq"`
-	Role   TurnRole   `json:"role"`
-	At     time.Time  `json:"at"`
-	Text   string     `json:"text"`
-	Tool   *TurnTool  `json:"tool,omitempty"`
+	Seq  int       `json:"seq" contract:"minimum=1"`
+	Role TurnRole  `json:"role"`
+	At   time.Time `json:"at" contract:"format=date-time"`
+	// Markdown. Empty for a tool turn.
+	Text string    `json:"text"`
+	Tool *TurnTool `json:"tool,omitempty"`
+	// Who wrote a user turn. user: a person (the default). overseer: an overseer agent. system: the restart text
+	// of the daemon.
 	Origin TurnOrigin `json:"origin,omitempty"`
 }
 
-// SessionTurnsPage is the answer of GET /v1/sessions/{id}/turns. More is true when the daemon cut the page.
+// The answer of GET /v1/sessions/{id}/turns?after=&limit= on the daemon, with Member access. The turns after seq,
+// oldest first. more: true when the daemon cut the page at limit.
+//
+//contract:session-stream
 type SessionTurnsPage struct {
 	Turns []SessionTurn `json:"turns"`
 	More  bool          `json:"more"`
@@ -113,63 +138,79 @@ type SessionTurnsPage struct {
 
 // Client frames.
 
+// The first frame. cols and rows: the size of the view, for a later control. after: the chat view sends the last
+// turn seq that it has.
 type StreamAttach struct {
 	View  StreamView `json:"view"`
-	Cols  int        `json:"cols,omitempty"`
-	Rows  int        `json:"rows,omitempty"`
-	After *int       `json:"after,omitempty"`
+	Cols  int        `json:"cols,omitempty" contract:"minimum=1"`
+	Rows  int        `json:"rows,omitempty" contract:"minimum=1"`
+	After *int       `json:"after,omitempty" contract:"minimum=0"`
 }
 
+// The client drew all the binary data up to seq.
 type StreamAck struct {
-	Seq uint64 `json:"seq"`
+	Seq uint64 `json:"seq" contract:"minimum=0"`
 }
 
+// Take control: the terminal gets this size. Send it again when the view changes size.
 type StreamControl struct {
-	Cols int `json:"cols"`
-	Rows int `json:"rows"`
+	Cols int `json:"cols" contract:"minimum=1"`
+	Rows int `json:"rows" contract:"minimum=1"`
 }
 
+// Give back the size to the runtime UI.
 type StreamRelease struct{}
 
+// Text for the agent. The chat view uses it. It goes the same path as a sessionSend order.
 type StreamSend struct {
-	Text string `json:"text"`
+	Text string `json:"text" contract:"minLength=1"`
 }
 
+// Stop the current turn of the agent. The session stays open. A terminal view gets Ctrl+C.
 type StreamInterrupt struct{}
 
 // Daemon frames.
 
+// The answer to attach. reason: why the source is poll, text for the user.
 type StreamAttached struct {
-	Source    StreamSource `json:"source"`
-	Cols      int          `json:"cols"`
-	Rows      int          `json:"rows"`
-	Writable  bool         `json:"writable"`
-	Resizable bool         `json:"resizable"`
-	Title     string       `json:"title,omitempty"`
-	Reason    string       `json:"reason,omitempty"` // why the source is poll
+	Source StreamSource `json:"source"`
+	Cols   int          `json:"cols" contract:"minimum=0"`
+	Rows   int          `json:"rows" contract:"minimum=0"`
+	// The client can send input.
+	Writable bool `json:"writable"`
+	// The client can take control of the size.
+	Resizable bool   `json:"resizable"`
+	Title     string `json:"title,omitempty"`
+	Reason    string `json:"reason,omitempty"` // why the source is poll
 }
 
+// The terminal has a new size. A snapshot comes next.
 type StreamResized struct {
-	Cols int `json:"cols"`
-	Rows int `json:"rows"`
+	Cols int `json:"cols" contract:"minimum=1"`
+	Rows int `json:"rows" contract:"minimum=1"`
 }
 
+// The size holder changed.
 type StreamLease struct {
 	Holder LeaseHolder `json:"holder"`
 }
 
+// Turns of the chat view, from seq from to seq to. One frame has at most 64 KB of JSON.
 type StreamTurns struct {
-	From  int           `json:"from"`
-	To    int           `json:"to"`
+	From  int           `json:"from" contract:"minimum=1"`
+	To    int           `json:"to" contract:"minimum=1"`
 	Turns []SessionTurn `json:"turns"`
 }
 
+// The session or its terminal ended. The daemon closes the socket next. reason: exited, removed or closed. Open
+// set.
 type StreamEnded struct {
-	Reason string `json:"reason"`
+	Reason string `json:"reason" contract:"minLength=1"`
 }
 
+// A frame failed. code: badFrame, notWritable, notResizable, sourceFailed. Open set. message: text for the user.
 type StreamError struct {
-	Code    string `json:"code"`
+	Code    string `json:"code" contract:"minLength=1"`
 	Message string `json:"message"`
 }
 

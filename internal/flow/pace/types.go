@@ -17,7 +17,15 @@ const KindPaceHeld = "pace.held"
 // and the prompt of each step of an autopilot run too.
 const PaceRule = "At each safe point (after a commit, before a test run), run `oversire pace gate`. When it says park, end your turn with the result PARKED."
 
-// PaceLevel is the state of a window or an account. Open set.
+// The state of a window or an account. on_pace: the use is at or under the line plus the margin; a window that
+// was ahead is on_pace again only when its use is at or under the line. ahead: the use is over the line by more
+// than the margin. at_reserve: the use reached 100% minus the reserve, or the vendor refused a call. off: pacing
+// is off, for all accounts or for this one. unread: the account gives no quota numbers, or the window has no
+// length or no resetsAt. failed: the last read failed or is more than 30 min old. New automatic starts wait on
+// ahead, at_reserve and failed. Work that runs goes on. Open set: a reader keeps a value that it does not know.
+// The order is off, unread, on_pace, failed, ahead, at_reserve.
+//
+//contract:pace
 type PaceLevel string
 
 const (
@@ -49,21 +57,31 @@ func (l PaceLevel) Rank() int {
 // HoldsStarts is true for the states on which new automatic starts wait: ahead, at_reserve and failed.
 func (l PaceLevel) HoldsStarts() bool { return l == PaceAhead || l == PaceAtReserve || l == PaceFailed }
 
-// PaceReserve is the part of a window, in percent, that automatic work keeps for the user.
+// The part of a window, in percent, that automatic work keeps for the user.
+//
+//contract:pace
 type PaceReserve struct {
-	FiveHour int `json:"fiveHour"` // windows of up to 1 day
-	Week     int `json:"week"`     // windows of up to 7 days
-	Month    int `json:"month"`    // longer windows
+	// Windows of up to 1 day: five_hour, daily and a custom window of at most 1440 min.
+	FiveHour int `json:"fiveHour" contract:"minimum=0 maximum=90"`
+	// Windows of more than 1 day and up to 7 days: weekly.
+	Week int `json:"week" contract:"minimum=0 maximum=90"`
+	// Longer windows: monthly.
+	Month int `json:"month" contract:"minimum=0 maximum=90"`
 }
 
-// PaceApplies is the kinds of automatic work that the states ahead, at_reserve and failed hold.
+// The kinds of automatic work that the states ahead, at_reserve and failed hold.
+//
+//contract:pace
 type PaceApplies struct {
 	Runs      bool `json:"runs"`
 	Autopilot bool `json:"autopilot"`
 	Delegated bool `json:"delegated"`
 }
 
-// PaceWork is a kind of automatic work.
+// A kind of automatic work. run: a runbook run or a Conductor run. autopilot: the Autopilot of a project.
+// delegated: a delegated ticket.
+//
+//contract:pace
 type PaceWork string
 
 const (
@@ -108,26 +126,42 @@ const (
 	PaceOverrideCustom PaceOverride = "custom"
 )
 
-// PaceAccountSetting is the setting of one account. An account that is not in the list follows the settings.
+// The setting of one account. off: the account is not paced. reserve: the account keeps its own reserve. An
+// account that is not in the list follows the settings.
+//
+//contract:pace
 type PaceAccountSetting struct {
-	Account string       `json:"account"`
+	Account string       `json:"account" contract:"ref=agent-account.AgentAccountID"`
 	Off     bool         `json:"off,omitempty"`
 	Reserve *PaceReserve `json:"reserve,omitempty"`
 }
 
-// PaceSettings are the settings on home, and the body of PUT /v1/pace/settings. Via is set only in the PUT body.
+// The settings on home, and the body of PUT /v1/pace/settings. The defaults: on; reserve 20, 10, 10; margin 5;
+// atReserve park; wake pace; applies to each kind of work. A PUT must send the revision that it read. An old
+// revision gives 409 with the current settings. via is set only in the PUT body.
+//
+//contract:pace
 type PaceSettings struct {
-	Revision  int                  `json:"revision"`
-	UpdatedAt *time.Time           `json:"updatedAt,omitempty"`
-	UpdatedBy string               `json:"updatedBy,omitempty"`
-	On        bool                 `json:"on"`
-	Reserve   PaceReserve          `json:"reserve"`
-	Margin    int                  `json:"margin"` // 0 to 20 points
-	AtReserve PaceAtReserveMode    `json:"atReserve"`
-	Wake      PaceWake             `json:"wake"`
-	Applies   PaceApplies          `json:"applies"`
-	Accounts  []PaceAccountSetting `json:"accounts,omitempty"`
-	Via       string               `json:"via,omitempty"`
+	// Grows with each change. A PUT must send the revision that it read.
+	Revision  int        `json:"revision" contract:"minimum=0"`
+	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
+	// Who made the last change, for example app@mbp or cli@mini.
+	UpdatedBy string `json:"updatedBy,omitempty" contract:"minLength=1 maxLength=200"`
+	// The master switch.
+	On      bool        `json:"on"`
+	Reserve PaceReserve `json:"reserve"`
+	// The margin in points. A window is ahead only when its use is over the line by more than the margin.
+	Margin int `json:"margin" contract:"minimum=0 maximum=20"`
+	// park: phase 2 parks the workers of the account at the reserve. hold: the workers go on, and only new starts wait.
+	AtReserve PaceAtReserveMode `json:"atReserve"`
+	// How parked workers wake. pace: when each window of the account is on pace again. reset: at the reset of the
+	// window that parked them.
+	Wake    PaceWake    `json:"wake"`
+	Applies PaceApplies `json:"applies"`
+	// The settings of single accounts. At most 200, and an account id is in the list one time.
+	Accounts []PaceAccountSetting `json:"accounts,omitempty" contract:"maxItems=200"`
+	// The program, for example cli or app@mbp. Only in the PUT body.
+	Via string `json:"via,omitempty" contract:"minLength=1 maxLength=200"`
 }
 
 // MaxPaceAccounts is the most account settings.
@@ -201,56 +235,95 @@ func (r PaceReserve) validate(name string) error {
 	return nil
 }
 
-// PaceWindow is one plan limit window with its pace. The percents are line, used and headroom.
+// One plan limit window with its pace.
+//
+//contract:pace
 type PaceWindow struct {
-	Ref       string     `json:"ref"`
-	Minutes   int        `json:"minutes"` // 0: not known
-	Used      float64    `json:"used"`
-	Line      float64    `json:"line"` // 0 when the window is unread
-	Reserve   int        `json:"reserve"`
-	Headroom  float64    `json:"headroom"` // 100 − reserve − used
-	State     PaceLevel  `json:"state"`
-	ResetsAt  *time.Time `json:"resetsAt,omitempty"`
-	Until     *time.Time `json:"until,omitempty"`     // when new automatic starts go again
-	ReserveAt *time.Time `json:"reserveAt,omitempty"` // when the use reaches the reserve at the rate of the last hour
+	Ref string `json:"ref" contract:"ref=agent-account.WindowRef"`
+	// The window length: minutes of the window, else the length of its key. 0: not known.
+	Minutes int `json:"minutes" contract:"minimum=0"`
+	// The use in percent.
+	Used float64 `json:"used" contract:"minimum=0 maximum=100"`
+	// The pace line in percent. 0 when the window is unread.
+	Line float64 `json:"line" contract:"minimum=0 maximum=100"`
+	// The reserve of the window kind.
+	Reserve int `json:"reserve" contract:"minimum=0 maximum=90"`
+	// The room in points before the use reaches the reserve: 100 − reserve − used.
+	Headroom float64   `json:"headroom"`
+	State    PaceLevel `json:"state"`
+	// Absent: not known.
+	ResetsAt *time.Time `json:"resetsAt,omitempty"`
+	// When new automatic starts go again. ahead: the time when the line reaches the use. at_reserve: the reset.
+	// Absent in the other states.
+	Until *time.Time `json:"until,omitempty"`
+	// When the use reaches the reserve at the rate of the last hour, from the use history of the window. Only with
+	// a rising use.
+	ReserveAt *time.Time `json:"reserveAt,omitempty"`
 }
 
-// PaceState is the pace of one account. The worst window sets the state. A writer sets Machines and Windows to non-nil slices.
+// The pace of one account. line, used and headroom are those of the worst window, or 0 when there is none.
+// Go-only: a writer sets Machines and Windows to non-nil slices.
+//
+//contract:pace
 type PaceState struct {
-	Account  string       `json:"account"`
-	Harness  string       `json:"harness"`
-	Plan     string       `json:"plan,omitempty"`
-	Defined  string       `json:"defined,omitempty"` // the AgentAccountDef id that this account matches
-	Machines []string     `json:"machines"`
-	State    PaceLevel    `json:"state"`
-	Worst    string       `json:"worst,omitempty"` // the WindowRef of the window that sets the state
-	Line     float64      `json:"line"`            // those of the worst window, or 0
-	Used     float64      `json:"used"`
-	Headroom float64      `json:"headroom"`
-	Until    *time.Time   `json:"until,omitempty"`  // the until of the worst window
-	WakeAt   *time.Time   `json:"wakeAt,omitempty"` // when parked workers wake
-	Since    *time.Time   `json:"since,omitempty"`  // when the state began
+	Account string `json:"account" contract:"ref=agent-account.AgentAccountID"`
+	// An agent-wire harness name, for example claude or codex.
+	Harness string `json:"harness" contract:"minLength=1"`
+	// The vendor plan name. Absent: not known.
+	Plan string `json:"plan,omitempty" contract:"minLength=1 maxLength=80"`
+	// The id of the defined account (store.json AgentAccountDef) that this account matches. Absent: no definition
+	// links to it.
+	Defined string `json:"defined,omitempty" contract:"ref=store.AgentAccountDefID"`
+	// The machines where a daemon saw the account.
+	Machines []string  `json:"machines" contract:"uniqueItems items.ref=daemon.MachineName"`
+	State    PaceLevel `json:"state"`
+	// The WindowRef of the window that sets the state. Absent when no window is paced.
+	Worst    string  `json:"worst,omitempty" contract:"ref=agent-account.WindowRef"`
+	Line     float64 `json:"line" contract:"minimum=0 maximum=100"`
+	Used     float64 `json:"used" contract:"minimum=0 maximum=100"`
+	Headroom float64 `json:"headroom"`
+	// The until of the worst window. Absent when new starts go.
+	Until *time.Time `json:"until,omitempty"`
+	// When parked workers wake. wake pace: when each window is on pace again. wake reset: the reset of the window
+	// at the reserve. Absent when no window holds.
+	WakeAt *time.Time `json:"wakeAt,omitempty"`
+	// When the state began.
+	Since *time.Time `json:"since,omitempty"`
+	// follow: the account follows the settings. off: pacing is off for the account. custom: the account keeps its
+	// own reserve.
 	Override PaceOverride `json:"override"`
-	Reserve  PaceReserve  `json:"reserve"`
-	Windows  []PaceWindow `json:"windows"`
+	// The reserve of the account: that of the settings, or its own.
+	Reserve PaceReserve `json:"reserve"`
+	// The windows with their pace. Empty when the account is off, gives no quota numbers, or the read failed.
+	Windows []PaceWindow `json:"windows"`
 }
 
-// PacePage is the answer of GET /v1/pace on home. The accounts are in the order of their state, the worst first.
+// The answer of GET /v1/pace on home. The accounts are in the order of their state, the worst first.
+//
+//contract:pace
 type PacePage struct {
 	Settings PaceSettings `json:"settings"`
 	Accounts []PaceState  `json:"accounts"`
-	Home     string       `json:"home,omitempty"` // the machine that computed the pace
-	At       time.Time    `json:"at"`
+	// The machine that computed the pace.
+	Home string `json:"home,omitempty" contract:"ref=daemon.MachineName"`
+	// The time of the evaluation.
+	At time.Time `json:"at"`
 }
 
-// PaceHold is why the new automatic starts of an account wait.
+// Why the new automatic starts of an account wait. The daemon gives it to the start gate. The pace.held rows use
+// its fields.
+//
+//contract:pace
 type PaceHold struct {
-	Account string     `json:"account"`
-	Harness string     `json:"harness,omitempty"`
-	State   PaceLevel  `json:"state"`
-	Window  string     `json:"window,omitempty"`
-	Until   *time.Time `json:"until,omitempty"`
-	Text    string     `json:"text"`
+	Account string    `json:"account" contract:"ref=agent-account.AgentAccountID"`
+	Harness string    `json:"harness,omitempty" contract:"minLength=1"`
+	State   PaceLevel `json:"state"`
+	// The window that sets the state. Absent for failed.
+	Window string `json:"window,omitempty" contract:"ref=agent-account.WindowRef"`
+	// When new automatic starts go again. Absent for failed.
+	Until *time.Time `json:"until,omitempty"`
+	// One line for the user and the agents. No email, no token, no vendor account id.
+	Text string `json:"text" contract:"minLength=1 maxLength=500"`
 }
 
 // The verdict of POST /v1/pace/gate. The gate route and its types are not in the contract: only the CLI and the

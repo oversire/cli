@@ -102,12 +102,17 @@ const (
 	EnvFromLogin    = "login"    // the secret key
 )
 
-// AgentEnvPreview is one env row that the daemon sets for a session of the account. A secret row has no value.
+// One env row that the daemon sets for a session of the account. A secret row has no value. from: account (the
+// base URL and the env rows), provider (the switch and the region of bedrock and vertex), models (the model map),
+// login (the secret key).
+//
+//contract:agent-account
 type AgentEnvPreview struct {
-	Key    string  `json:"key"`
-	Value  *string `json:"value,omitempty"`
+	Key string `json:"key" contract:"maxLength=200 pattern=^[A-Za-z_][A-Za-z0-9_]*$"`
+	// Absent for a secret.
+	Value  *string `json:"value,omitempty" contract:"maxLength=8192"`
 	Secret bool    `json:"secret"`
-	From   string  `json:"from"`
+	From   string  `json:"from" contract:"enum=account|provider|models|login"`
 }
 
 func plainRow(key, value, from string) AgentEnvPreview {
@@ -356,73 +361,101 @@ func mapKeys[M ~map[string]V, V any](m M) func(yield func(string) bool) {
 	}
 }
 
-// AgentAccountView is one defined account with what home knows about it. Secrets holds keys, never values.
+// One defined account with what home knows about it. secrets holds the keys of the account secrets, never the
+// values. observed holds the ids of the observed accounts (limits) that link to it.
+//
+//contract:agent-account
 type AgentAccountView struct {
-	Def      AgentAccountDef   `json:"def"`
-	Agents   []string          `json:"agents"`
-	Secrets  []AgentSecretKey  `json:"secrets"`
-	Observed []string          `json:"observed"` // the ids of the observed accounts that link to this account
+	Def AgentAccountDef `json:"def" contract:"ref=store.AgentAccountDef"`
+	// The names of the agents that use the account.
+	Agents   []string          `json:"agents" contract:"items.minLength=1 items.maxLength=200"`
+	Secrets  []AgentSecretKey  `json:"secrets" contract:"items.ref=daemon.AgentSecretKey"`
+	Observed []string          `json:"observed" contract:"items.ref=AgentAccountID"` // the ids of the observed accounts that link to this account
 	Env      []AgentEnvPreview `json:"env"`
 }
 
-// AgentAccountCheckRequest is the body of POST /v1/agent-accounts/{id}/check.
+// The body of POST /v1/agent-accounts/{id}/check. machine: the machine that reads the account. Absent: the machine
+// of the daemon that answers.
+//
+//contract:agent-account
 type AgentAccountCheckRequest struct {
-	Machine string `json:"machine,omitempty"`
+	Machine string `json:"machine,omitempty" contract:"ref=daemon.MachineName"`
 }
 
-// AgentAccountCheck is the answer of the check: the daemon reads the account with the env of the defined account.
+// The answer of the check: the daemon starts the harness with the env of the account and reads the account. ok:
+// the harness gave an account. error says why not.
+//
+//contract:agent-account
 type AgentAccountCheck struct {
-	Account  string             `json:"account"`
-	Machine  string             `json:"machine"`
+	Account  string             `json:"account" contract:"ref=store.AgentAccountDefID"`
+	Machine  string             `json:"machine" contract:"ref=daemon.MachineName"`
 	OK       bool               `json:"ok"`
 	Observed *AgentAccount      `json:"observed,omitempty"`
 	Error    *AgentAccountError `json:"error,omitempty"`
 	At       time.Time          `json:"at"`
 }
 
-// AgentAccountImportRequest is the body of POST /v1/agent-accounts/import. A request that is not a dry run needs a person.
+// The body of POST /v1/agent-accounts/import. from: script names or files. Absent: the wrapper scripts in the bin
+// folder of the user. dryRun: only the plan. agents: also make an agent for each script. names: script name to the
+// account id. agentNames: script name to the agent name. A request that is not a dry run needs a person.
+//
+//contract:agent-account
 type AgentAccountImportRequest struct {
-	From       []string          `json:"from,omitempty"`
+	From       []string          `json:"from,omitempty" contract:"maxItems=100 items.minLength=1 items.maxLength=1024"`
 	DryRun     bool              `json:"dryRun"`
 	Agents     bool              `json:"agents,omitempty"`
-	Names      map[string]string `json:"names,omitempty"`      // script name to account id
-	AgentNames map[string]string `json:"agentNames,omitempty"` // script name to agent name
+	Names      map[string]string `json:"names,omitempty" contract:"values.ref=store.AgentAccountDefID"`           // script name to account id
+	AgentNames map[string]string `json:"agentNames,omitempty" contract:"values.minLength=1 values.maxLength=200"` // script name to agent name
 }
 
-// ImportScript is one wrapper script and what the import makes of it. It holds env keys, never a value.
+// One wrapper script and what the import makes of it. It holds no value: only the env keys.
+//
+//contract:agent-account
 type ImportScript struct {
-	Script        string            `json:"script"`
-	Path          string            `json:"path"`
-	Account       string            `json:"account"`
-	Provider      AgentProvider     `json:"provider"`
-	Login         AgentAccountLogin `json:"login"`
-	SecretKey     string            `json:"secretKey,omitempty"`
-	BaseURL       string            `json:"baseUrl,omitempty"`
-	Models        map[string]string `json:"models,omitempty"`
-	EnvKeys       []string          `json:"envKeys"`
-	SecretEnvKeys []string          `json:"secretEnvKeys"`
-	Agent         string            `json:"agent,omitempty"`
-	UsedBy        []string          `json:"usedBy"`
-	Skipped       string            `json:"skipped,omitempty"`
-	Exists        bool              `json:"exists"`
+	// The script name.
+	Script    string            `json:"script" contract:"minLength=1 maxLength=200"`
+	Path      string            `json:"path" contract:"minLength=1 maxLength=1024"`
+	Account   string            `json:"account" contract:"ref=store.AgentAccountDefID"`
+	Provider  AgentProvider     `json:"provider" contract:"ref=store.AgentProvider"`
+	Login     AgentAccountLogin `json:"login" contract:"ref=store.AgentAccountLogin"`
+	SecretKey string            `json:"secretKey,omitempty" contract:"maxLength=200 pattern=^[A-Za-z_][A-Za-z0-9_]*$"`
+	BaseURL   string            `json:"baseUrl,omitempty" contract:"maxLength=500"`
+	Models    map[string]string `json:"models,omitempty" contract:"values.minLength=1 values.maxLength=200"`
+	// The plain env keys.
+	EnvKeys []string `json:"envKeys" contract:"items.maxLength=200"`
+	// The keys that go to the secret store.
+	SecretEnvKeys []string `json:"secretEnvKeys" contract:"items.maxLength=200"`
+	// The agent that the import makes. Absent: none.
+	Agent string `json:"agent,omitempty" contract:"minLength=1 maxLength=200"`
+	// The names of the commands or agents that call the script.
+	UsedBy []string `json:"usedBy" contract:"items.maxLength=200"`
+	// Why the import skips the script, for example the same secret as another script.
+	Skipped string `json:"skipped,omitempty" contract:"maxLength=500"`
+	// true: the account exists already.
+	Exists bool `json:"exists"`
 }
 
-// AgentAccountImportPlan is what the import would do.
+// Go-only: AgentAccountImportPlan is what the import would do.
+//
+//contract:agent-account
 type AgentAccountImportPlan struct {
 	Scripts []ImportScript `json:"scripts"`
 }
 
-// ImportFailure is one script that the import could not make into an account.
+// Go-only: ImportFailure is one script that the import could not make into an account.
 type ImportFailure struct {
-	Script string `json:"script"`
-	Error  string `json:"error"`
+	Script string `json:"script" contract:"minLength=1 maxLength=200"`
+	Error  string `json:"error" contract:"maxLength=500"`
 }
 
-// AgentAccountImportResult is the answer of POST /v1/agent-accounts/import. Secrets holds scope/agent/KEY, never a value.
+// The answer of POST /v1/agent-accounts/import. secrets: the refs scope/agent/KEY that the import set, never the
+// values.
+//
+//contract:agent-account
 type AgentAccountImportResult struct {
 	Plan     AgentAccountImportPlan `json:"plan"`
-	Accounts []string               `json:"accounts"`
-	Agents   []string               `json:"agents"`
-	Secrets  []string               `json:"secrets"`
+	Accounts []string               `json:"accounts" contract:"items.ref=store.AgentAccountDefID"`
+	Agents   []string               `json:"agents" contract:"items.minLength=1 items.maxLength=200"`
+	Secrets  []string               `json:"secrets" contract:"items.maxLength=500"`
 	Failed   []ImportFailure        `json:"failed"`
 }

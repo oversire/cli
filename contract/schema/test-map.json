@@ -6,40 +6,165 @@
   "x-oversire-schema": 1,
   "$defs": {
     "Date": {
-      "type": "string",
-      "format": "date-time"
+      "format": "date-time",
+      "type": "string"
     },
-    "TestMapKind": {
-      "enum": [
-        "swiftpm",
-        "go",
-        "xcode",
-        "node",
-        "cargo",
-        "ai",
-        "manual"
-      ]
+    "TestDirCount": {
+      "additionalProperties": false,
+      "description": "The number of files in a folder.",
+      "properties": {
+        "dir": {
+          "type": "string"
+        },
+        "files": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "dir",
+        "files"
+      ],
+      "type": "object"
     },
-    "TestMapState": {
-      "enum": [
-        "active",
-        "off"
-      ]
+    "TestGraph": {
+      "additionalProperties": false,
+      "description": "The units of one suite that an adapter reads from the build manifests. It is derived data, not a part of the map.",
+      "properties": {
+        "base": {
+          "description": "The commit that the graph comes from.",
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "builtAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "imports": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": "Go: the in-module imports of each package.",
+          "type": "object"
+        },
+        "kind": {
+          "$ref": "#/$defs/TestMapKind"
+        },
+        "machine": {
+          "type": "string"
+        },
+        "manifest": {
+          "description": "The hash of the manifest files.",
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "suite": {
+          "description": "The suite id: <kind>:<root>.",
+          "type": "string"
+        },
+        "units": {
+          "items": {
+            "$ref": "#/$defs/TestGraphUnit"
+          },
+          "type": "array"
+        },
+        "version": {
+          "description": "The version of the adapter. A new version builds the graph again.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "repo",
+        "suite",
+        "kind",
+        "version",
+        "manifest",
+        "units",
+        "builtAt"
+      ],
+      "type": "object"
     },
-    "TestMapTarget": {
-      "description": "What a changed path selects: every test, no test or the listed units.",
-      "enum": [
-        "all",
-        "none",
-        "units"
-      ]
+    "TestGraphUnit": {
+      "additionalProperties": false,
+      "description": "A test unit of a build graph.",
+      "properties": {
+        "args": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "deps": {
+          "description": "The names of the other modules or packages that the unit uses.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "label": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "reads": {
+          "items": {
+            "$ref": "#/$defs/TestRead"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "reads"
+      ],
+      "type": "object"
     },
-    "TestMapSource": {
-      "enum": [
-        "default",
-        "user",
-        "ai"
-      ]
+    "TestMap": {
+      "additionalProperties": false,
+      "description": "The test map of one repo. It lives in the home store, not in the repo.",
+      "properties": {
+        "pending": {
+          "$ref": "#/$defs/TestMapProposal"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "revision": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/TestMapState"
+        },
+        "suites": {
+          "items": {
+            "$ref": "#/$defs/TestMapSuite"
+          },
+          "type": "array"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "updatedBy": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "revision",
+        "state",
+        "suites",
+        "updatedAt"
+      ],
+      "type": "object"
     },
     "TestMapAction": {
       "enum": [
@@ -52,544 +177,147 @@
         "restored"
       ]
     },
-    "TestMapRule": {
-      "description": "A path rule.",
-      "type": "object",
+    "TestMapDecide": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/test-maps/decide: approve or reject the pending proposal.",
       "properties": {
-        "glob": {
-          "type": "string"
-        },
-        "target": {
-          "$ref": "#/$defs/TestMapTarget"
-        },
-        "units": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "source": {
-          "$ref": "#/$defs/TestMapSource"
-        },
-        "note": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "glob",
-        "target"
-      ],
-      "additionalProperties": false
-    },
-    "TestMapUnit": {
-      "description": "A test unit, for example a SwiftPM test target or a Go package.",
-      "type": "object",
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "globs": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "args": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
-      },
-      "required": [
-        "name",
-        "globs"
-      ],
-      "additionalProperties": false
-    },
-    "TestMapSuite": {
-      "description": "One suite of a repo.",
-      "type": "object",
-      "properties": {
-        "id": {
-          "description": "<kind>:<root>",
-          "type": "string"
-        },
-        "kind": {
-          "$ref": "#/$defs/TestMapKind"
-        },
-        "root": {
-          "type": "string"
-        },
-        "command": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "units": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/TestMapUnit"
-          }
-        },
-        "rules": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/TestMapRule"
-          }
-        },
-        "options": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          }
-        }
-      },
-      "required": [
-        "id",
-        "kind",
-        "root"
-      ],
-      "additionalProperties": false
-    },
-    "TestMapProposal": {
-      "description": "A change that waits for approval.",
-      "type": "object",
-      "properties": {
-        "mode": {
-          "enum": [
-            "draft",
-            "check"
-          ]
-        },
-        "base": {
-          "description": "The revision that the proposal follows.",
-          "type": "integer",
-          "minimum": 0
-        },
-        "suites": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/TestMapSuite"
-          }
-        },
-        "notes": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "engine": {
-          "type": "string"
-        },
-        "at": {
-          "$ref": "#/$defs/Date"
-        }
-      },
-      "required": [
-        "mode",
-        "base",
-        "suites",
-        "at"
-      ],
-      "additionalProperties": false
-    },
-    "TestMap": {
-      "description": "The test map of one repo. It lives in the home store, not in the repo.",
-      "type": "object",
-      "properties": {
-        "repo": {
-          "type": "string"
-        },
-        "revision": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "state": {
-          "$ref": "#/$defs/TestMapState"
-        },
-        "suites": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/TestMapSuite"
-          }
-        },
-        "pending": {
-          "$ref": "#/$defs/TestMapProposal"
-        },
-        "updatedAt": {
-          "$ref": "#/$defs/Date"
-        },
-        "updatedBy": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "repo",
-        "revision",
-        "state",
-        "suites",
-        "updatedAt"
-      ],
-      "additionalProperties": false
-    },
-    "TestMapRevision": {
-      "description": "One entry of the history of a test map.",
-      "type": "object",
-      "properties": {
-        "repo": {
-          "type": "string"
-        },
-        "revision": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "at": {
-          "$ref": "#/$defs/Date"
-        },
-        "actorType": {
-          "enum": [
-            "human",
-            "agent",
-            "system"
-          ]
-        },
-        "actor": {
-          "type": "string"
-        },
-        "via": {
-          "type": "string"
-        },
-        "action": {
-          "$ref": "#/$defs/TestMapAction"
-        },
-        "summary": {
-          "type": "string"
-        },
-        "map": {
-          "$ref": "#/$defs/TestMap"
-        }
-      },
-      "required": [
-        "repo",
-        "revision",
-        "at",
-        "actorType",
-        "actor",
-        "action",
-        "map"
-      ],
-      "additionalProperties": false
-    },
-    "TestRead": {
-      "description": "A folder that a test unit reads.",
-      "type": "object",
-      "properties": {
-        "path": {
-          "description": "The folder or file from the repo root, with / as separator.",
-          "type": "string"
-        },
-        "deep": {
-          "description": "true: the folder and all its subfolders. false: only the files directly in the folder.",
+        "approve": {
           "type": "boolean"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    },
-    "TestGraphUnit": {
-      "description": "A test unit of a build graph.",
-      "type": "object",
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "label": {
-          "type": "string"
-        },
-        "reads": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/TestRead"
-          }
-        },
-        "deps": {
-          "description": "The names of the other modules or packages that the unit uses.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "args": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
-      },
-      "required": [
-        "name",
-        "reads"
-      ],
-      "additionalProperties": false
-    },
-    "TestGraph": {
-      "description": "The units of one suite that an adapter reads from the build manifests. It is derived data, not a part of the map.",
-      "type": "object",
-      "properties": {
-        "repo": {
-          "type": "string"
-        },
-        "suite": {
-          "description": "The suite id: <kind>:<root>.",
-          "type": "string"
-        },
-        "kind": {
-          "$ref": "#/$defs/TestMapKind"
-        },
-        "version": {
-          "description": "The version of the adapter. A new version builds the graph again.",
-          "type": "integer",
-          "minimum": 0
         },
         "base": {
-          "description": "The commit that the graph comes from.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "project": {
           "type": "string"
         },
-        "branch": {
-          "type": "string"
-        },
-        "manifest": {
-          "description": "The hash of the manifest files.",
-          "type": "string"
-        },
-        "units": {
-          "type": "array",
+        "suites": {
+          "description": "The suites after an edit of the proposal. Absent: the proposal as it is.",
           "items": {
-            "$ref": "#/$defs/TestGraphUnit"
-          }
-        },
-        "imports": {
-          "description": "Go: the in-module imports of each package.",
-          "type": "object",
-          "additionalProperties": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        },
-        "builtAt": {
-          "$ref": "#/$defs/Date"
-        },
-        "machine": {
-          "type": "string"
+            "$ref": "#/$defs/TestMapSuite"
+          },
+          "type": "array"
         }
       },
       "required": [
-        "repo",
-        "suite",
-        "kind",
-        "version",
-        "manifest",
-        "units",
-        "builtAt"
+        "approve",
+        "base"
       ],
-      "additionalProperties": false
+      "type": "object"
     },
-    "TestDirCount": {
-      "description": "The number of files in a folder.",
-      "type": "object",
+    "TestMapExplain": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/test-maps/explain.",
       "properties": {
+        "argv": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
         "dir": {
           "type": "string"
-        },
-        "files": {
-          "type": "integer",
-          "minimum": 0
         }
       },
       "required": [
         "dir",
-        "files"
+        "argv"
       ],
-      "additionalProperties": false
+      "type": "object"
     },
-    "TestUnmapped": {
-      "description": "The files that no unit reads and no rule matches. A change to one runs all units.",
-      "type": "object",
-      "properties": {
-        "files": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "dirs": {
-          "maxItems": 20,
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/TestDirCount"
-          }
-        },
-        "base": {
-          "description": "The commit of the count.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "files",
-        "dirs"
-      ],
-      "additionalProperties": false
-    },
-    "TestSuspect": {
-      "description": "A unit that failed in a full run while the ledger had a pass for its key: a possible map error.",
-      "type": "object",
-      "properties": {
-        "suite": {
-          "type": "string"
-        },
-        "unit": {
-          "type": "string"
-        },
-        "run": {
-          "type": "string"
-        },
-        "at": {
-          "$ref": "#/$defs/Date"
-        }
-      },
-      "required": [
-        "suite",
-        "unit",
-        "run",
-        "at"
-      ],
-      "additionalProperties": false
-    },
-    "TestMapView": {
-      "description": "A test map with its graphs, the unmapped files and the suspects of the last 35 days.",
-      "type": "object",
-      "properties": {
-        "repo": {
-          "type": "string"
-        },
-        "revision": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "state": {
-          "$ref": "#/$defs/TestMapState"
-        },
-        "suites": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/TestMapSuite"
-          }
-        },
-        "pending": {
-          "$ref": "#/$defs/TestMapProposal"
-        },
-        "updatedAt": {
-          "$ref": "#/$defs/Date"
-        },
-        "updatedBy": {
-          "type": "string"
-        },
-        "graphs": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/TestGraph"
-          }
-        },
-        "unmapped": {
-          "$ref": "#/$defs/TestUnmapped"
-        },
-        "suspects": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/TestSuspect"
-          }
-        }
-      },
-      "required": [
-        "repo",
-        "revision",
-        "state",
-        "suites",
-        "updatedAt"
-      ],
-      "additionalProperties": false
-    },
-    "TestMapsPage": {
-      "description": "The answer of GET /v1/test-maps.",
-      "type": "object",
+    "TestMapExport": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/test-maps/export, for a new home.",
       "properties": {
         "maps": {
-          "type": "array",
           "items": {
-            "$ref": "#/$defs/TestMapView"
-          }
+            "$ref": "#/$defs/TestMap"
+          },
+          "type": "array"
+        },
+        "revisions": {
+          "items": {
+            "$ref": "#/$defs/TestMapRevision"
+          },
+          "type": "array"
+        },
+        "settings": {
+          "items": {
+            "$ref": "verify-run.json#/$defs/VerifyRepoSettings"
+          },
+          "type": "array"
         }
       },
       "required": [
-        "maps"
+        "maps",
+        "revisions",
+        "settings"
       ],
-      "additionalProperties": false
+      "type": "object"
     },
     "TestMapHistory": {
+      "additionalProperties": false,
       "description": "The answer of GET /v1/test-maps/history. Newest first.",
-      "type": "object",
       "properties": {
         "revisions": {
-          "type": "array",
           "items": {
             "$ref": "#/$defs/TestMapRevision"
-          }
+          },
+          "type": "array"
         }
       },
       "required": [
         "revisions"
       ],
-      "additionalProperties": false
+      "type": "object"
+    },
+    "TestMapKind": {
+      "enum": [
+        "swiftpm",
+        "go",
+        "xcode",
+        "node",
+        "cargo",
+        "ai",
+        "manual"
+      ]
     },
     "TestMapOutline": {
+      "additionalProperties": false,
       "description": "The paths of a checkout for an AI draft. It holds paths only, never file text.",
-      "type": "object",
       "properties": {
-        "repo": {
-          "type": "string"
+        "ciCommands": {
+          "description": "The run: lines of the CI workflows that hold test.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "dirs": {
+          "items": {
+            "$ref": "#/$defs/TestDirCount"
+          },
+          "type": "array"
         },
         "head": {
           "type": "string"
         },
-        "paths": {
-          "maxItems": 400,
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "dirs": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/TestDirCount"
-          }
-        },
         "manifests": {
-          "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "type": "array"
         },
-        "ciCommands": {
-          "description": "The run: lines of the CI workflows that hold test.",
-          "type": "array",
+        "paths": {
           "items": {
             "type": "string"
-          }
+          },
+          "maxItems": 400,
+          "type": "array"
+        },
+        "repo": {
+          "type": "string"
         },
         "truncated": {
           "type": "boolean"
@@ -601,28 +329,70 @@
         "dirs",
         "manifests"
       ],
-      "additionalProperties": false
+      "type": "object"
+    },
+    "TestMapProposal": {
+      "additionalProperties": false,
+      "description": "A change that waits for approval.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "base": {
+          "description": "The revision that the proposal follows.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "engine": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "draft",
+            "check"
+          ]
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "suites": {
+          "items": {
+            "$ref": "#/$defs/TestMapSuite"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "mode",
+        "base",
+        "suites",
+        "at"
+      ],
+      "type": "object"
     },
     "TestMapPut": {
+      "additionalProperties": false,
       "description": "The body of PUT /v1/test-maps.",
-      "type": "object",
       "properties": {
         "base": {
           "description": "The revision that the edit follows. 0 for a new map.",
-          "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "type": "integer"
+        },
+        "project": {
+          "type": "string"
         },
         "state": {
           "$ref": "#/$defs/TestMapState"
         },
         "suites": {
-          "type": "array",
           "items": {
             "$ref": "#/$defs/TestMapSuite"
-          }
-        },
-        "project": {
-          "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -630,119 +400,297 @@
         "state",
         "suites"
       ],
-      "additionalProperties": false
+      "type": "object"
     },
     "TestMapRestore": {
+      "additionalProperties": false,
       "description": "The body of POST /v1/test-maps/restore.",
-      "type": "object",
       "properties": {
-        "revision": {
-          "description": "The revision to restore.",
-          "type": "integer",
-          "minimum": 0
-        },
         "base": {
-          "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "type": "integer"
         },
         "project": {
           "type": "string"
+        },
+        "revision": {
+          "description": "The revision to restore.",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
         "revision",
         "base"
       ],
-      "additionalProperties": false
+      "type": "object"
     },
-    "TestMapDecide": {
-      "description": "The body of POST /v1/test-maps/decide: approve or reject the pending proposal.",
-      "type": "object",
+    "TestMapRevision": {
+      "additionalProperties": false,
+      "description": "One entry of the history of a test map.",
       "properties": {
-        "approve": {
-          "type": "boolean"
+        "action": {
+          "$ref": "#/$defs/TestMapAction"
         },
-        "base": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "suites": {
-          "description": "The suites after an edit of the proposal. Absent: the proposal as it is.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/TestMapSuite"
-          }
-        },
-        "project": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "approve",
-        "base"
-      ],
-      "additionalProperties": false
-    },
-    "TestMapExplain": {
-      "description": "The body of POST /v1/test-maps/explain.",
-      "type": "object",
-      "properties": {
-        "dir": {
+        "actor": {
           "type": "string"
         },
-        "argv": {
-          "minItems": 1,
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
-      },
-      "required": [
-        "dir",
-        "argv"
-      ],
-      "additionalProperties": false
-    },
-    "TestMapExport": {
-      "description": "The answer of GET /v1/test-maps/export, for a new home.",
-      "type": "object",
-      "properties": {
-        "maps": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/TestMap"
-          }
+        "actorType": {
+          "enum": [
+            "human",
+            "agent",
+            "system"
+          ]
         },
-        "revisions": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/TestMapRevision"
-          }
+        "at": {
+          "$ref": "#/$defs/Date"
         },
-        "settings": {
-          "type": "array",
-          "items": {
-            "$ref": "verify-run.json#/$defs/VerifyRepoSettings"
-          }
-        }
-      },
-      "required": [
-        "maps",
-        "revisions",
-        "settings"
-      ],
-      "additionalProperties": false
-    },
-    "UnitPass": {
-      "description": "A pass of one test unit, by unit key. The ledger keeps it.",
-      "type": "object",
-      "properties": {
-        "key": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
+        "map": {
+          "$ref": "#/$defs/TestMap"
         },
         "repo": {
+          "type": "string"
+        },
+        "revision": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "via": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "revision",
+        "at",
+        "actorType",
+        "actor",
+        "action",
+        "map"
+      ],
+      "type": "object"
+    },
+    "TestMapRule": {
+      "additionalProperties": false,
+      "description": "A path rule.",
+      "properties": {
+        "glob": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/TestMapSource"
+        },
+        "target": {
+          "$ref": "#/$defs/TestMapTarget"
+        },
+        "units": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "glob",
+        "target"
+      ],
+      "type": "object"
+    },
+    "TestMapSource": {
+      "enum": [
+        "default",
+        "user",
+        "ai"
+      ]
+    },
+    "TestMapState": {
+      "enum": [
+        "active",
+        "off"
+      ]
+    },
+    "TestMapSuite": {
+      "additionalProperties": false,
+      "description": "One suite of a repo.",
+      "properties": {
+        "command": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "<kind>:<root>",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/TestMapKind"
+        },
+        "options": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "root": {
+          "type": "string"
+        },
+        "rules": {
+          "items": {
+            "$ref": "#/$defs/TestMapRule"
+          },
+          "type": "array"
+        },
+        "units": {
+          "items": {
+            "$ref": "#/$defs/TestMapUnit"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "root"
+      ],
+      "type": "object"
+    },
+    "TestMapTarget": {
+      "description": "What a changed path selects: every test, no test or the listed units.",
+      "enum": [
+        "all",
+        "none",
+        "units"
+      ]
+    },
+    "TestMapUnit": {
+      "additionalProperties": false,
+      "description": "A test unit, for example a SwiftPM test target or a Go package.",
+      "properties": {
+        "args": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "globs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "globs"
+      ],
+      "type": "object"
+    },
+    "TestMapView": {
+      "additionalProperties": false,
+      "description": "A test map with its graphs, the unmapped files and the suspects of the last 35 days.",
+      "properties": {
+        "graphs": {
+          "items": {
+            "$ref": "#/$defs/TestGraph"
+          },
+          "type": "array"
+        },
+        "pending": {
+          "$ref": "#/$defs/TestMapProposal"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "revision": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/TestMapState"
+        },
+        "suites": {
+          "items": {
+            "$ref": "#/$defs/TestMapSuite"
+          },
+          "type": "array"
+        },
+        "suspects": {
+          "items": {
+            "$ref": "#/$defs/TestSuspect"
+          },
+          "type": "array"
+        },
+        "unmapped": {
+          "$ref": "#/$defs/TestUnmapped"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "updatedBy": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "revision",
+        "state",
+        "suites",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "TestMapsPage": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/test-maps.",
+      "properties": {
+        "maps": {
+          "items": {
+            "$ref": "#/$defs/TestMapView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "maps"
+      ],
+      "type": "object"
+    },
+    "TestRead": {
+      "additionalProperties": false,
+      "description": "A folder that a test unit reads.",
+      "properties": {
+        "deep": {
+          "description": "true: the folder and all its subfolders. false: only the files directly in the folder.",
+          "type": "boolean"
+        },
+        "path": {
+          "description": "The folder or file from the repo root, with / as separator.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "TestSuspect": {
+      "additionalProperties": false,
+      "description": "A unit that failed in a full run while the ledger had a pass for its key: a possible map error.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "run": {
           "type": "string"
         },
         "suite": {
@@ -750,15 +698,67 @@
         },
         "unit": {
           "type": "string"
+        }
+      },
+      "required": [
+        "suite",
+        "unit",
+        "run",
+        "at"
+      ],
+      "type": "object"
+    },
+    "TestUnmapped": {
+      "additionalProperties": false,
+      "description": "The files that no unit reads and no rule matches. A change to one runs all units.",
+      "properties": {
+        "base": {
+          "description": "The commit of the count.",
+          "type": "string"
         },
-        "run": {
+        "dirs": {
+          "items": {
+            "$ref": "#/$defs/TestDirCount"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
+        "files": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "files",
+        "dirs"
+      ],
+      "type": "object"
+    },
+    "UnitPass": {
+      "additionalProperties": false,
+      "description": "A pass of one test unit, by unit key. The ledger keeps it.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "key": {
+          "pattern": "^[0-9a-f]{64}$",
           "type": "string"
         },
         "machine": {
           "type": "string"
         },
-        "at": {
-          "$ref": "#/$defs/Date"
+        "repo": {
+          "type": "string"
+        },
+        "run": {
+          "type": "string"
+        },
+        "suite": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
         }
       },
       "required": [
@@ -770,40 +770,40 @@
         "machine",
         "at"
       ],
-      "additionalProperties": false
+      "type": "object"
     },
     "UnitPassQuery": {
+      "additionalProperties": false,
       "description": "The body of POST /v1/verify/unit-passes/query.",
-      "type": "object",
       "properties": {
         "keys": {
-          "maxItems": 5000,
-          "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "maxItems": 5000,
+          "type": "array"
         }
       },
       "required": [
         "keys"
       ],
-      "additionalProperties": false
+      "type": "object"
     },
     "UnitPassesPage": {
+      "additionalProperties": false,
       "description": "The answer of POST /v1/verify/unit-passes/query, and the body of POST /v1/verify/unit-passes. A key with no pass is not in the list.",
-      "type": "object",
       "properties": {
         "passes": {
-          "type": "array",
           "items": {
             "$ref": "#/$defs/UnitPass"
-          }
+          },
+          "type": "array"
         }
       },
       "required": [
         "passes"
       ],
-      "additionalProperties": false
+      "type": "object"
     }
   }
 }

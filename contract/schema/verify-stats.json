@@ -6,249 +6,53 @@
   "x-oversire-schema": 1,
   "$defs": {
     "Date": {
-      "type": "string",
-      "format": "date-time"
-    },
-    "VerifyCounts": {
-      "description": "The request counts of one period.",
-      "type": "object",
-      "properties": {
-        "requests": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "ran": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "cached": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "shared": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "ciJobsCovered": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "CI jobs that a local pass covered. Absent until the daemon posts statuses."
-        },
-        "savedSeconds": {
-          "type": "number",
-          "minimum": 0,
-          "description": "The run time of the runs that a cached or shared answer did not run again."
-        }
-      },
-      "required": [
-        "requests",
-        "ran",
-        "cached",
-        "shared",
-        "savedSeconds"
-      ],
-      "additionalProperties": false
-    },
-    "VerifySlots": {
-      "description": "The slots of one machine.",
-      "type": "object",
-      "properties": {
-        "machine": {
-          "type": "string"
-        },
-        "used": {
-          "type": "number",
-          "minimum": 0
-        },
-        "total": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "machine",
-        "used",
-        "total"
-      ],
-      "additionalProperties": false
-    },
-    "VerifyWaits": {
-      "description": "The waits for a slot.",
-      "type": "object",
-      "properties": {
-        "medianSeconds": {
-          "type": "number",
-          "minimum": 0
-        },
-        "p90Seconds": {
-          "type": "number",
-          "minimum": 0
-        },
-        "over5min": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "peakQueue": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "The most requests in the queue at the same time."
-        },
-        "peakAt": {
-          "$ref": "#/$defs/Date"
-        },
-        "memoryPressure": {
-          "enum": [
-            "normal",
-            "warn",
-            "critical"
-          ]
-        }
-      },
-      "required": [
-        "medianSeconds",
-        "p90Seconds",
-        "over5min",
-        "peakQueue"
-      ],
-      "additionalProperties": false
-    },
-    "VerifyRepoStats": {
-      "description": "The requests of one repo.",
-      "type": "object",
-      "properties": {
-        "repo": {
-          "type": "string"
-        },
-        "requests": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "cachedRate": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1
-        },
-        "medianSeconds": {
-          "type": "number",
-          "minimum": 0,
-          "description": "The median time of a run that ran."
-        },
-        "selected": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "Selected targets of the last run. Absent without a test map."
-        },
-        "targets": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "mapKind": {
-          "type": "string"
-        },
-        "mapState": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "repo",
-        "requests",
-        "cachedRate",
-        "medianSeconds"
-      ],
-      "additionalProperties": false
-    },
-    "VerifyBypassRow": {
-      "description": "The counts of one agent (harness/model) or one repo. An empty name is no repo.",
-      "type": "object",
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "turns": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "unseenTurns": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "verified": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "local": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "escapes": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "refused": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "hookBypasses": {
-          "description": "Git commands that skip the git hooks.",
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "name",
-        "turns",
-        "unseenTurns",
-        "verified",
-        "local",
-        "escapes",
-        "refused"
-      ],
-      "additionalProperties": false
+      "format": "date-time",
+      "type": "string"
     },
     "VerifyBypass": {
+      "additionalProperties": false,
       "description": "The use of Verify by the agents in the period, from the turn.ended rows of the events table of the daemon. turns: turns with hook counts. unseenTurns: turns of Orca sessions that the hooks did not see. local includes escapes.",
-      "type": "object",
       "properties": {
-        "turns": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "unseenTurns": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "verified": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "local": {
-          "type": "integer",
-          "minimum": 0
+        "agents": {
+          "items": {
+            "$ref": "#/$defs/VerifyBypassRow"
+          },
+          "type": "array"
         },
         "escapes": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "refused": {
-          "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "type": "integer"
         },
         "hookBypasses": {
           "description": "Git commands that skip the git hooks.",
-          "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "type": "integer"
         },
-        "agents": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/VerifyBypassRow"
-          }
+        "local": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "refused": {
+          "minimum": 0,
+          "type": "integer"
         },
         "repos": {
-          "type": "array",
           "items": {
             "$ref": "#/$defs/VerifyBypassRow"
-          }
+          },
+          "type": "array"
+        },
+        "turns": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unseenTurns": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "verified": {
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -261,12 +65,190 @@
         "agents",
         "repos"
       ],
-      "additionalProperties": false
+      "type": "object"
+    },
+    "VerifyBypassRow": {
+      "additionalProperties": false,
+      "description": "The counts of one agent (harness/model) or one repo. An empty name is no repo.",
+      "properties": {
+        "escapes": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "hookBypasses": {
+          "description": "Git commands that skip the git hooks.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "local": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "refused": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "turns": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unseenTurns": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "verified": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "turns",
+        "unseenTurns",
+        "verified",
+        "local",
+        "escapes",
+        "refused"
+      ],
+      "type": "object"
+    },
+    "VerifyCounts": {
+      "additionalProperties": false,
+      "description": "The request counts of one period.",
+      "properties": {
+        "cached": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ciJobsCovered": {
+          "description": "CI jobs that a local pass covered. Absent until the daemon posts statuses.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ran": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "requests": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "savedSeconds": {
+          "description": "The run time of the runs that a cached or shared answer did not run again.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "shared": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "requests",
+        "ran",
+        "cached",
+        "shared",
+        "savedSeconds"
+      ],
+      "type": "object"
+    },
+    "VerifyRepoStats": {
+      "additionalProperties": false,
+      "description": "The requests of one repo.",
+      "properties": {
+        "cachedRate": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "mapKind": {
+          "type": "string"
+        },
+        "mapState": {
+          "type": "string"
+        },
+        "medianSeconds": {
+          "description": "The median time of a run that ran.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "requests": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "selected": {
+          "description": "Selected targets of the last run. Absent without a test map.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "targets": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "repo",
+        "requests",
+        "cachedRate",
+        "medianSeconds"
+      ],
+      "type": "object"
+    },
+    "VerifySlots": {
+      "additionalProperties": false,
+      "description": "The slots of one machine.",
+      "properties": {
+        "machine": {
+          "type": "string"
+        },
+        "total": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "used": {
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "machine",
+        "used",
+        "total"
+      ],
+      "type": "object"
     },
     "VerifyStats": {
+      "additionalProperties": false,
       "description": "The Verify stats of the last `days` days.",
-      "type": "object",
       "properties": {
+        "byHour": {
+          "description": "Requests for each hour of the day, local time of the daemon. All organizations.",
+          "items": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 24,
+          "minItems": 24,
+          "type": "array"
+        },
+        "bypass": {
+          "$ref": "#/$defs/VerifyBypass"
+        },
+        "cached": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ciJobsCovered": {
+          "description": "CI jobs that a local pass covered. Absent until the daemon posts statuses.",
+          "minimum": 0,
+          "type": "integer"
+        },
         "days": {
           "enum": [
             7,
@@ -276,68 +258,46 @@
         "org": {
           "type": "string"
         },
+        "previous": {
+          "$ref": "#/$defs/VerifyCounts"
+        },
+        "ran": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repos": {
+          "items": {
+            "$ref": "#/$defs/VerifyRepoStats"
+          },
+          "type": "array"
+        },
+        "requests": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "savedSeconds": {
+          "description": "The run time of the runs that a cached or shared answer did not run again.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "shared": {
+          "minimum": 0,
+          "type": "integer"
+        },
         "since": {
           "$ref": "#/$defs/Date"
+        },
+        "slots": {
+          "items": {
+            "$ref": "#/$defs/VerifySlots"
+          },
+          "type": "array"
         },
         "until": {
           "$ref": "#/$defs/Date"
         },
-        "requests": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "ran": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "cached": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "shared": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "ciJobsCovered": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "CI jobs that a local pass covered. Absent until the daemon posts statuses."
-        },
-        "savedSeconds": {
-          "type": "number",
-          "minimum": 0,
-          "description": "The run time of the runs that a cached or shared answer did not run again."
-        },
-        "previous": {
-          "$ref": "#/$defs/VerifyCounts"
-        },
-        "slots": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/VerifySlots"
-          }
-        },
-        "byHour": {
-          "type": "array",
-          "items": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "minItems": 24,
-          "maxItems": 24,
-          "description": "Requests for each hour of the day, local time of the daemon. All organizations."
-        },
         "waits": {
           "$ref": "#/$defs/VerifyWaits"
-        },
-        "repos": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/VerifyRepoStats"
-          }
-        },
-        "bypass": {
-          "$ref": "#/$defs/VerifyBypass"
         }
       },
       "required": [
@@ -355,7 +315,47 @@
         "waits",
         "repos"
       ],
-      "additionalProperties": false
+      "type": "object"
+    },
+    "VerifyWaits": {
+      "additionalProperties": false,
+      "description": "The waits for a slot.",
+      "properties": {
+        "medianSeconds": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "memoryPressure": {
+          "enum": [
+            "normal",
+            "warn",
+            "critical"
+          ]
+        },
+        "over5min": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "p90Seconds": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "peakAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "peakQueue": {
+          "description": "The most requests in the queue at the same time.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "medianSeconds",
+        "p90Seconds",
+        "over5min",
+        "peakQueue"
+      ],
+      "type": "object"
     }
   }
 }

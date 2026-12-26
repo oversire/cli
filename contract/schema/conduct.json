@@ -5,400 +5,1241 @@
   "description": "A run is one scope of work on one integration branch: an epic or a parent item, with one worker for each leaf ticket. A conductor session drives the run with the oversire conduct commands. The home daemon keeps the record (/v1/runs). The run branch is epic-<short id> or <key in lower case>, from main. Each worker has its own branch from the run branch. Nothing is pushed. Dates are ISO 8601 UTC.",
   "x-oversire-schema": 1,
   "$defs": {
-    "Date": { "type": "string", "format": "date-time" },
-    "RunID": {
-      "description": "r- and the short id of the epic or the key of the parent in lower case, for example r-4a44bd or r-oversire-1097. A next run of the same scope adds a suffix.",
-      "type": "string",
-      "pattern": "^r-[a-z0-9-]{1,60}$"
+    "ConductConductor": {
+      "additionalProperties": false,
+      "description": "The session that drives the run. It follows the playbook and does not edit code.",
+      "properties": {
+        "account": {
+          "$ref": "store.json#/$defs/AgentAccountDefID",
+          "description": "The defined account id, <harness>:<id>."
+        },
+        "harness": {
+          "$ref": "#/$defs/Harness"
+        },
+        "model": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "session": {
+          "description": "The session id in the harness.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
     },
-    "Repo": { "description": "The name of a repo of the workspace: its folder name, for example oversire.", "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$", "maxLength": 60 },
-    "Path": { "description": "An absolute path on the machine of the run.", "type": "string", "minLength": 1, "maxLength": 1024 },
-    "Sha": { "description": "A git commit, abbreviated or full.", "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
-    "Shas": {
-      "description": "Repo to commit.",
-      "type": "object",
-      "additionalProperties": { "$ref": "#/$defs/Sha" }
+    "ConductDiffer": {
+      "additionalProperties": false,
+      "description": "A file of the work that the spec named differently.",
+      "properties": {
+        "file": {
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string"
+        },
+        "why": {
+          "maxLength": 300,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "why"
+      ],
+      "type": "object"
     },
-    "Harness": { "description": "The name of an agent harness, for example claude, codex or opencode. Open set.", "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
-    "ConductScopeKind": {
-      "description": "epic: the leaf tickets of an epic. parent: the children of a parent item. The parent itself has no worker.",
-      "enum": ["epic", "parent"]
-    },
-    "ConductWorkerKind": {
-      "description": "subagent: a native subagent of the conductor, in the process of its harness. session: an oversire worker session, for another harness, account or machine.",
-      "enum": ["subagent", "session"]
-    },
-    "ConductMergeGate": {
-      "description": "Gate 2, after a merge into the run branch. touched: only when the merge touches files that merged tickets touch. each: after each merge. off: gate 2 does not run.",
-      "enum": ["touched", "each", "off"]
+    "ConductFinish": {
+      "additionalProperties": false,
+      "description": "The end of a run: gate 3, then the merge to main or a stop.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "begin": {
+          "description": "True: the body only marks the start of the finish. The run goes to finishing, and the daemon saves no finish.",
+          "type": "boolean"
+        },
+        "gate": {
+          "$ref": "#/$defs/ConductGate",
+          "description": "Gate 3. Absent when it did not run."
+        },
+        "main": {
+          "$ref": "#/$defs/Shas",
+          "description": "Repo to the merge commit on main. Empty when the run does not merge."
+        },
+        "note": {
+          "description": "Why the run stopped.",
+          "maxLength": 2000,
+          "type": "string"
+        },
+        "stopped": {
+          "description": "True when the run stopped before the merge to main: the mode stop, or a failed gate 3.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "main",
+        "at"
+      ],
+      "type": "object"
     },
     "ConductFinishMode": {
       "description": "Gate 3 always runs the full suites and the extra commands of the run. merge: then the daemon merges the run branch to main locally. stop: then the run waits for you.",
-      "enum": ["merge", "stop"]
+      "enum": [
+        "merge",
+        "stop"
+      ]
+    },
+    "ConductForecast": {
+      "additionalProperties": false,
+      "description": "When the run ends. There is no forecast before 3 merged tickets. Then it is the remaining tickets × the median ticket time ÷ the allowed slots. The median is that of merged − started for the merged tickets.",
+      "properties": {
+        "allowed": {
+          "description": "The slots that the pace allows.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "done": {
+          "$ref": "#/$defs/Date",
+          "description": "When the last ticket merges, at that pace."
+        },
+        "medianSec": {
+          "description": "The median of merged − started for the merged tickets, in seconds.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "remaining": {
+          "description": "The tickets that are not merged or skipped.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "description": "One line for the CLI and the app, for example: About 6 h 40 m: 20 tickets left, 1 h 20 m each, 4 slots.",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "remaining",
+        "medianSec",
+        "allowed",
+        "done",
+        "text"
+      ],
+      "type": "object"
+    },
+    "ConductGate": {
+      "additionalProperties": false,
+      "description": "The result of gate 2 or gate 3 on the run branch.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "gate": {
+          "description": "2 or 3.",
+          "enum": [
+            2,
+            3
+          ]
+        },
+        "runs": {
+          "items": {
+            "$ref": "#/$defs/ConductGateRun"
+          },
+          "maxItems": 100,
+          "type": "array"
+        },
+        "state": {
+          "description": "skipped: the gate did not run, for gate 2 with the mode off or touched.",
+          "enum": [
+            "passed",
+            "failed",
+            "skipped"
+          ]
+        },
+        "trees": {
+          "$ref": "#/$defs/Shas",
+          "description": "Repo to the tree sha that the gate ran on."
+        }
+      },
+      "required": [
+        "gate",
+        "state",
+        "runs",
+        "trees",
+        "at"
+      ],
+      "type": "object"
+    },
+    "ConductGateRun": {
+      "additionalProperties": false,
+      "description": "One command of a gate 2 or gate 3 run.",
+      "properties": {
+        "cmd": {
+          "description": "The command and its arguments.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "type": "array"
+        },
+        "dir": {
+          "$ref": "#/$defs/Path",
+          "description": "The folder where the command ran."
+        },
+        "failed": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "passed": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repo": {
+          "$ref": "#/$defs/Repo"
+        },
+        "state": {
+          "description": "passed, failed or cached: Verify answered a former pass.",
+          "enum": [
+            "passed",
+            "failed",
+            "cached"
+          ]
+        },
+        "verify": {
+          "description": "The id of the Verify run.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "dir",
+        "cmd",
+        "state",
+        "passed",
+        "failed"
+      ],
+      "type": "object"
+    },
+    "ConductGates": {
+      "additionalProperties": false,
+      "description": "The gate settings of a run. Gate 1 is the localized tests of the spec, and each worker runs it.",
+      "properties": {
+        "extra": {
+          "description": "The extra commands of gate 3, as <repo>:<command line>, for example oversire:./build.sh --selftest.",
+          "items": {
+            "maxLength": 500,
+            "pattern": "^[a-z0-9][a-z0-9._-]*:\\S.*$",
+            "type": "string"
+          },
+          "maxItems": 10,
+          "type": "array"
+        },
+        "finish": {
+          "$ref": "#/$defs/ConductFinishMode"
+        },
+        "merge": {
+          "$ref": "#/$defs/ConductMergeGate"
+        }
+      },
+      "required": [
+        "merge",
+        "finish",
+        "extra"
+      ],
+      "type": "object"
+    },
+    "ConductHeld": {
+      "additionalProperties": false,
+      "description": "A ready ticket that does not start. why is slots (all slots are in use), pace (the account is ahead of its pace, at its reserve, or its read failed) or paused (the run is paused). For pace, until and account come from the pace hold.",
+      "properties": {
+        "account": {
+          "$ref": "agent-account.json#/$defs/AgentAccountID",
+          "description": "The agent account that the pace holds."
+        },
+        "key": {
+          "$ref": "review.json#/$defs/Key"
+        },
+        "until": {
+          "$ref": "#/$defs/Date",
+          "description": "When the starts of the account go again."
+        },
+        "why": {
+          "enum": [
+            "slots",
+            "pace",
+            "paused"
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "why"
+      ],
+      "type": "object"
+    },
+    "ConductLaunched": {
+      "additionalProperties": false,
+      "description": "The answer of POST /v1/runs with launch: the daemon started the conductor session on its machine. The run record appears when the conductor runs the start.",
+      "properties": {
+        "key": {
+          "description": "The start key of the conductor session: conduct:<run id>.",
+          "pattern": "^conduct:r-[a-z0-9-]{1,60}$",
+          "type": "string"
+        },
+        "machine": {
+          "$ref": "daemon.json#/$defs/MachineName",
+          "description": "The machine of the conductor session."
+        },
+        "scope": {
+          "$ref": "#/$defs/ConductScope"
+        },
+        "session": {
+          "description": "The session id of the conductor, in the book of the daemon.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "scope",
+        "machine",
+        "key"
+      ],
+      "type": "object"
+    },
+    "ConductLogLine": {
+      "additionalProperties": false,
+      "description": "One line of the log of a run. The log keeps the newest 500 lines.",
+      "properties": {
+        "actor": {
+          "description": "The name of the agent. Absent for a person: the writer of the rows names the user.",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "actorType": {
+          "$ref": "event.json#/$defs/ActorType"
+        },
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "key": {
+          "$ref": "review.json#/$defs/Key",
+          "description": "The ticket of the line, when it is about one ticket."
+        },
+        "kind": {
+          "description": "The event kind of the line, for example conduct.paused. Absent for a line with no row.",
+          "pattern": "^[a-z_]+(\\.[a-z_]+)+$",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "text",
+        "actorType"
+      ],
+      "type": "object"
+    },
+    "ConductMerge": {
+      "additionalProperties": false,
+      "description": "The merge of a worker branch into the run branch.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "commits": {
+          "$ref": "#/$defs/Shas",
+          "description": "Repo to the merge commit."
+        },
+        "conflicts": {
+          "description": "The files in conflict.",
+          "items": {
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 100,
+          "type": "array"
+        },
+        "gate": {
+          "$ref": "#/$defs/ConductGate",
+          "description": "Gate 2 after the merge, when it ran."
+        },
+        "state": {
+          "description": "merged, conflict, or gateFailed: the merge stays and the run pauses until a fixed conduct merge passes.",
+          "enum": [
+            "merged",
+            "conflict",
+            "gateFailed"
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "commits",
+        "conflicts",
+        "at"
+      ],
+      "type": "object"
+    },
+    "ConductMergeGate": {
+      "description": "Gate 2, after a merge into the run branch. touched: only when the merge touches files that merged tickets touch. each: after each merge. off: gate 2 does not run.",
+      "enum": [
+        "touched",
+        "each",
+        "off"
+      ]
+    },
+    "ConductNext": {
+      "additionalProperties": false,
+      "description": "The answer of POST /v1/runs/{id}/next. start: the tickets that start now; the conductor makes the group and the prompt of each, then spawns a worker. starting: the claimed tickets that have no worker yet; do not spawn them again. held: the ready tickets that do not start. running counts the tickets that hold a slot, after the starts. allowed is slots when the pace lets the account start, else the count of the running workers. waits counts the open tickets that wait for a blocker. done is true when each ticket is merged or skipped. paused and stopped tell the state of the run.",
+      "properties": {
+        "allowed": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "forecast": {
+          "$ref": "#/$defs/ConductForecast"
+        },
+        "held": {
+          "items": {
+            "$ref": "#/$defs/ConductHeld"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "run": {
+          "$ref": "#/$defs/RunID"
+        },
+        "running": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "slots": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "start": {
+          "items": {
+            "$ref": "#/$defs/ConductStartItem"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "starting": {
+          "items": {
+            "$ref": "review.json#/$defs/Key"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
+        "stopped": {
+          "type": "boolean"
+        },
+        "waits": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "run",
+        "start",
+        "starting",
+        "held",
+        "running",
+        "slots",
+        "allowed",
+        "waits",
+        "done",
+        "paused",
+        "stopped"
+      ],
+      "type": "object"
+    },
+    "ConductNextRequest": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/runs/{id}/next.",
+      "properties": {
+        "external": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "review.json#/$defs/Key"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "description": "Ticket key to its open blockers outside the run, as the CLI read them last. A key that is absent keeps its stored list.",
+          "type": "object"
+        },
+        "session": {
+          "description": "The conductor session. It binds the run when the run has no conductor session, as after a launch.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ConductPreview": {
+      "additionalProperties": false,
+      "description": "The answer of POST /v1/runs with dryRun. run is the run that the start would make. problems lists what stops the start. lines are the text lines of conduct start --dry-run, so the CLI and the app show the same text.",
+      "properties": {
+        "account": {
+          "$ref": "store.json#/$defs/AgentAccountDefID",
+          "description": "The account of the next starts: that of the conductor, or that of the agent of the session workers."
+        },
+        "agents": {
+          "description": "The names of the agent definitions of the daemon, for session workers. Empty for subagents.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 200,
+          "type": "array"
+        },
+        "allowed": {
+          "description": "The slots that the pace allows now: slots, or the count of the running workers when the pace holds the account.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "hold": {
+          "$ref": "pace.json#/$defs/PaceHold",
+          "description": "Why the pace holds the account now. Absent when the starts can go."
+        },
+        "lines": {
+          "description": "The text lines of the plan: run, scope, branch, workers, gates, pace, forecast, problems.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 60,
+          "type": "array"
+        },
+        "problems": {
+          "description": "What stops the start: an open run of the scope, a ticket in another open run, a blocker that is not a ticket of the run. Empty: the start can go.",
+          "items": {
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 50,
+          "type": "array"
+        },
+        "run": {
+          "$ref": "#/$defs/ConductRun"
+        }
+      },
+      "required": [
+        "run",
+        "allowed",
+        "agents",
+        "problems",
+        "lines"
+      ],
+      "type": "object"
+    },
+    "ConductReport": {
+      "additionalProperties": false,
+      "description": "The JSON report of a worker (oversire worker done --report-file).",
+      "properties": {
+        "commits": {
+          "$ref": "#/$defs/Shas",
+          "description": "Repo to the head commit of the worker branch."
+        },
+        "differs": {
+          "items": {
+            "$ref": "#/$defs/ConductDiffer"
+          },
+          "maxItems": 50,
+          "type": "array"
+        },
+        "note": {
+          "description": "The note of the report.",
+          "maxLength": 2000,
+          "type": "string"
+        },
+        "open": {
+          "description": "What is open at the end, for example a manual check.",
+          "items": {
+            "maxLength": 300,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
+        "shots": {
+          "description": "The count of the UI shots in $RUN/shots/<key>.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tests": {
+          "description": "The test commands of gate 1.",
+          "items": {
+            "$ref": "#/$defs/ConductTest"
+          },
+          "maxItems": 50,
+          "type": "array"
+        },
+        "verdict": {
+          "description": "done: the work is complete. blocked: the worker cannot go on.",
+          "enum": [
+            "done",
+            "blocked"
+          ]
+        }
+      },
+      "required": [
+        "verdict",
+        "commits",
+        "tests",
+        "differs",
+        "shots",
+        "open"
+      ],
+      "type": "object"
+    },
+    "ConductRun": {
+      "additionalProperties": false,
+      "description": "The record of a run: the answer of the /v1/runs routes. The daemon keeps one file for each run in <data>/conduct/<run>.json, so a run goes on after a restart.",
+      "properties": {
+        "agent": {
+          "description": "The OverSire agent name of a session worker.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "agentAccount": {
+          "$ref": "store.json#/$defs/AgentAccountDefID",
+          "description": "The defined account id of the workers, <harness>:<id>."
+        },
+        "base": {
+          "$ref": "#/$defs/Shas",
+          "description": "Repo to the commit of main at the fork."
+        },
+        "branch": {
+          "description": "The run branch, from main in each repo: epic-<short id> or <key in lower case>.",
+          "maxLength": 80,
+          "pattern": "^[a-z0-9][a-z0-9_-]*$",
+          "type": "string"
+        },
+        "conductor": {
+          "$ref": "#/$defs/ConductConductor"
+        },
+        "ended": {
+          "$ref": "#/$defs/Date",
+          "description": "When the run ended: done or stopped."
+        },
+        "files": {
+          "$ref": "#/$defs/Path",
+          "description": "$RUN in the prompts: the folder of the run files on the machine of the conductor, <data>/conduct-files/<run>."
+        },
+        "finish": {
+          "$ref": "#/$defs/ConductFinish",
+          "description": "The end of the run, when gate 3 ran."
+        },
+        "forecast": {
+          "$ref": "#/$defs/ConductForecast",
+          "description": "When the run ends at the pace of its account. The routes fill it on the read; the daemon does not save it."
+        },
+        "gates": {
+          "$ref": "#/$defs/ConductGates"
+        },
+        "id": {
+          "$ref": "#/$defs/RunID"
+        },
+        "log": {
+          "description": "The log of the run, oldest first.",
+          "items": {
+            "$ref": "#/$defs/ConductLogLine"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
+        "machine": {
+          "$ref": "daemon.json#/$defs/MachineName",
+          "description": "The machine of the conductor. Git runs there."
+        },
+        "reason": {
+          "description": "Why the run is paused, waiting or stopped. User text.",
+          "maxLength": 2000,
+          "type": "string"
+        },
+        "repos": {
+          "description": "The repos of the run. A worker group has a worktree for each repo of its ticket, and a link to the run worktree for each other repo.",
+          "items": {
+            "$ref": "#/$defs/Repo"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "type": "array"
+        },
+        "root": {
+          "$ref": "#/$defs/Path",
+          "description": "The workspace root. The run worktree is <root>/.wt/<branch>/<repo>."
+        },
+        "scope": {
+          "$ref": "#/$defs/ConductScope"
+        },
+        "slots": {
+          "description": "The most workers that run at the same time.",
+          "maximum": 16,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "started": {
+          "$ref": "#/$defs/Date"
+        },
+        "state": {
+          "$ref": "#/$defs/ConductState"
+        },
+        "tickets": {
+          "description": "The leaf tickets of the run, in the order of the plan.",
+          "items": {
+            "$ref": "#/$defs/ConductWorker"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
+        "tokens": {
+          "$ref": "token-usage.json#/$defs/TokenCounts",
+          "description": "The tokens of the run: the conductor and all its workers."
+        },
+        "updated": {
+          "$ref": "#/$defs/Date"
+        },
+        "workerMachines": {
+          "description": "The other machines of the group where the run lets session workers start (conduct start --worker-machines). The list is the grant: no command changes it after the start, and the grant ends when the run closes.",
+          "items": {
+            "$ref": "daemon.json#/$defs/MachineName"
+          },
+          "maxItems": 10,
+          "type": "array"
+        },
+        "workers": {
+          "$ref": "#/$defs/ConductWorkerKind"
+        },
+        "worktree": {
+          "$ref": "#/$defs/Path",
+          "description": "The folder of the run worktree group, <root>/.wt/<branch>."
+        }
+      },
+      "required": [
+        "id",
+        "scope",
+        "machine",
+        "root",
+        "repos",
+        "branch",
+        "worktree",
+        "base",
+        "files",
+        "slots",
+        "workers",
+        "gates",
+        "conductor",
+        "state",
+        "tickets",
+        "log",
+        "started",
+        "updated"
+      ],
+      "type": "object"
+    },
+    "ConductScope": {
+      "additionalProperties": false,
+      "description": "The epic or the parent item of a run.",
+      "properties": {
+        "epic": {
+          "description": "The id of the epic in its tracker. Only with the kind epic.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "item": {
+          "description": "The item of the event rows: the event key of the epic, or the key of the parent.",
+          "maxLength": 60,
+          "minLength": 1,
+          "type": "string"
+        },
+        "key": {
+          "$ref": "review.json#/$defs/Key",
+          "description": "The key of the parent, or the key of the epic on a tracker that has epic keys."
+        },
+        "kind": {
+          "$ref": "#/$defs/ConductScopeKind"
+        },
+        "project": {
+          "description": "The key of the project, for example OVERSIRE.",
+          "maxLength": 50,
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "type": "string"
+        },
+        "shortId": {
+          "description": "The short id of the epic, for example 4a44bd. Only with the kind epic.",
+          "maxLength": 60,
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "description": "The title of the epic or of the parent.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "project",
+        "item",
+        "title"
+      ],
+      "type": "object"
+    },
+    "ConductScopeKind": {
+      "description": "epic: the leaf tickets of an epic. parent: the children of a parent item. The parent itself has no worker.",
+      "enum": [
+        "epic",
+        "parent"
+      ]
+    },
+    "ConductStart": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/runs: the choices of a start and the scope as the CLI read it. tickets are the leaf tickets in plan order, in the state open. With dryRun the daemon answers a ConductPreview and saves nothing. With launch the daemon of machine starts the conductor session and answers a ConductLaunched; the conductor then runs the start itself. dryRun and launch do not go together.",
+      "properties": {
+        "agent": {
+          "description": "The OverSire agent name of a session worker.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "agentAccount": {
+          "$ref": "store.json#/$defs/AgentAccountDefID",
+          "description": "The defined account id of the workers, <harness>:<id>."
+        },
+        "base": {
+          "$ref": "#/$defs/Shas",
+          "description": "Repo to the commit of main at the fork."
+        },
+        "branch": {
+          "description": "The run branch. Absent: the daemon derives it from the scope.",
+          "maxLength": 80,
+          "pattern": "^[a-z0-9][a-z0-9_-]*$",
+          "type": "string"
+        },
+        "conductor": {
+          "$ref": "#/$defs/ConductConductor"
+        },
+        "dryRun": {
+          "description": "True: the daemon answers the plan and makes nothing.",
+          "type": "boolean"
+        },
+        "files": {
+          "$ref": "#/$defs/Path",
+          "description": "$RUN in the prompts. Absent: the daemon uses <data>/conduct-files/<run>."
+        },
+        "gates": {
+          "$ref": "#/$defs/ConductGates"
+        },
+        "launch": {
+          "description": "True: an app asks the daemon of machine to start the conductor session. The daemon saves no run.",
+          "type": "boolean"
+        },
+        "machine": {
+          "$ref": "daemon.json#/$defs/MachineName",
+          "description": "The machine of the conductor. Git runs there."
+        },
+        "repos": {
+          "description": "The repos of the run.",
+          "items": {
+            "$ref": "#/$defs/Repo"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "type": "array"
+        },
+        "root": {
+          "$ref": "#/$defs/Path",
+          "description": "The workspace root. The run worktree is <root>/.wt/<branch>/<repo>."
+        },
+        "scope": {
+          "$ref": "#/$defs/ConductScope"
+        },
+        "slots": {
+          "description": "The most workers that run at the same time, 1 to 8.",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "tickets": {
+          "description": "The leaf tickets of the run, in the order of the plan.",
+          "items": {
+            "$ref": "#/$defs/ConductWorker"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
+        "workerMachines": {
+          "description": "The other machines of the group where the run lets session workers start. Each name is a member of the group, and not the machine of the run.",
+          "items": {
+            "$ref": "daemon.json#/$defs/MachineName"
+          },
+          "maxItems": 10,
+          "type": "array"
+        },
+        "workers": {
+          "$ref": "#/$defs/ConductWorkerKind"
+        },
+        "worktree": {
+          "$ref": "#/$defs/Path",
+          "description": "The folder of the run worktree group. Absent: the daemon derives it from the root and the branch."
+        }
+      },
+      "required": [
+        "scope",
+        "machine",
+        "root",
+        "repos",
+        "slots",
+        "workers",
+        "gates",
+        "conductor"
+      ],
+      "type": "object"
+    },
+    "ConductStartItem": {
+      "additionalProperties": false,
+      "description": "A ticket that starts. The daemon fills each field but prompt. The CLI makes the group and writes the prompt file, then the conductor spawns a worker with the file.",
+      "properties": {
+        "branch": {
+          "description": "The branch of the worker: the key in lower case.",
+          "pattern": "^[a-z0-9][a-z0-9_-]*$",
+          "type": "string"
+        },
+        "group": {
+          "$ref": "#/$defs/Path",
+          "description": "The worker group: <root>/.wt/<key in lower case>."
+        },
+        "key": {
+          "$ref": "review.json#/$defs/Key"
+        },
+        "kind": {
+          "$ref": "#/$defs/ConductWorkerKind"
+        },
+        "note": {
+          "description": "Why the start failed and the ticket is open again. The CLI fills it; prompt is then absent.",
+          "maxLength": 2000,
+          "type": "string"
+        },
+        "parent": {
+          "$ref": "review.json#/$defs/Key",
+          "description": "The key of the parent item in the tracker."
+        },
+        "prompt": {
+          "$ref": "#/$defs/Path",
+          "description": "The file of the prompt of the worker, an absolute path. The CLI fills it."
+        },
+        "repos": {
+          "description": "The repos that get a worktree: those of the ticket, else all the repos of the run.",
+          "items": {
+            "$ref": "#/$defs/Repo"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "title",
+        "kind",
+        "repos",
+        "group",
+        "branch"
+      ],
+      "type": "object"
     },
     "ConductState": {
       "description": "running: starts go when a slot and the pace allow. paused: no new start, and the running workers go on. finishing: gate 3 runs. waiting: the run needs you (gate 3 failed, or the run stops before the merge to main). done: merged to main. stopped: a person or the conductor ended the run.",
-      "enum": ["running", "paused", "finishing", "waiting", "done", "stopped"]
+      "enum": [
+        "running",
+        "paused",
+        "finishing",
+        "waiting",
+        "done",
+        "stopped"
+      ]
+    },
+    "ConductTest": {
+      "additionalProperties": false,
+      "description": "One test command of a report.",
+      "properties": {
+        "cmd": {
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string"
+        },
+        "failed": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "passed": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cmd",
+        "passed",
+        "failed"
+      ],
+      "type": "object"
+    },
+    "ConductWorker": {
+      "additionalProperties": false,
+      "description": "One leaf ticket of a run. A worker runs only on a leaf ticket.",
+      "properties": {
+        "account": {
+          "$ref": "store.json#/$defs/AgentAccountDefID",
+          "description": "The defined account id, <harness>:<id>."
+        },
+        "blockers": {
+          "description": "The keys of the run that the ticket waits for.",
+          "items": {
+            "$ref": "review.json#/$defs/Key"
+          },
+          "maxItems": 50,
+          "type": "array"
+        },
+        "branch": {
+          "description": "The branch of the worker: the key in lower case.",
+          "pattern": "^[a-z0-9][a-z0-9_-]*$",
+          "type": "string"
+        },
+        "external": {
+          "description": "The open blockers of the ticket outside the run.",
+          "items": {
+            "$ref": "review.json#/$defs/Key"
+          },
+          "maxItems": 50,
+          "type": "array"
+        },
+        "group": {
+          "$ref": "#/$defs/Path",
+          "description": "The worker group: <root>/.wt/<key in lower case>."
+        },
+        "harness": {
+          "$ref": "#/$defs/Harness"
+        },
+        "key": {
+          "$ref": "review.json#/$defs/Key"
+        },
+        "kind": {
+          "$ref": "#/$defs/ConductWorkerKind"
+        },
+        "machine": {
+          "$ref": "daemon.json#/$defs/MachineName",
+          "description": "The machine of a session worker that runs on another machine of the group. Absent: the machine of the run."
+        },
+        "merge": {
+          "$ref": "#/$defs/ConductMerge",
+          "description": "The merge into the run branch."
+        },
+        "merged": {
+          "$ref": "#/$defs/Date"
+        },
+        "model": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "note": {
+          "description": "The note of the report, or why the ticket is blocked or skipped.",
+          "maxLength": 2000,
+          "type": "string"
+        },
+        "parent": {
+          "$ref": "review.json#/$defs/Key",
+          "description": "The key of the parent item in the tracker."
+        },
+        "report": {
+          "$ref": "#/$defs/ConductReport",
+          "description": "The report of the worker."
+        },
+        "reported": {
+          "$ref": "#/$defs/Date"
+        },
+        "repos": {
+          "description": "The repos that the spec of the ticket names. A spec that names no repo gets all the repos of the run.",
+          "items": {
+            "$ref": "#/$defs/Repo"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
+        "root": {
+          "$ref": "#/$defs/Path",
+          "description": "The workspace root on that machine. The worker group is <root>/.wt/<key in lower case>."
+        },
+        "session": {
+          "description": "The session id of a session worker, in its harness.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "started": {
+          "$ref": "#/$defs/Date"
+        },
+        "state": {
+          "$ref": "#/$defs/ConductWorkerState"
+        },
+        "subagent": {
+          "description": "The id of the subagent in the harness of the conductor.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "tokens": {
+          "$ref": "token-usage.json#/$defs/TokenCounts",
+          "description": "The tokens of the worker."
+        },
+        "until": {
+          "$ref": "#/$defs/Date",
+          "description": "The wake time of a parked worker."
+        }
+      },
+      "required": [
+        "key",
+        "title",
+        "blockers",
+        "external",
+        "repos",
+        "kind",
+        "state"
+      ],
+      "type": "object"
+    },
+    "ConductWorkerKind": {
+      "description": "subagent: a native subagent of the conductor, in the process of its harness. session: an oversire worker session, for another harness, account or machine.",
+      "enum": [
+        "subagent",
+        "session"
+      ]
+    },
+    "ConductWorkerPatch": {
+      "additionalProperties": false,
+      "description": "The body of PATCH /v1/runs/{id}/workers/{key}. It binds a session or a subagent, sets the kind, the harness, the model, the account, the machine and the root, and moves the state: starting to working, working to parked, parked to working, or starting to open (a release after a failed group). An absent field keeps its value.",
+      "properties": {
+        "account": {
+          "$ref": "store.json#/$defs/AgentAccountDefID",
+          "description": "The defined account id, <harness>:<id>."
+        },
+        "harness": {
+          "$ref": "#/$defs/Harness"
+        },
+        "kind": {
+          "$ref": "#/$defs/ConductWorkerKind"
+        },
+        "machine": {
+          "$ref": "daemon.json#/$defs/MachineName",
+          "description": "The machine of a session worker on another machine of the group. It must be in workerMachines of the run."
+        },
+        "model": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "note": {
+          "description": "The note of the worker, for example why the group failed.",
+          "maxLength": 2000,
+          "type": "string"
+        },
+        "root": {
+          "$ref": "#/$defs/Path",
+          "description": "The workspace root on that machine. Absent: the root of the run."
+        },
+        "session": {
+          "description": "The session id of a session worker, in its harness.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/ConductWorkerState"
+        },
+        "subagent": {
+          "description": "The id of the subagent in the harness of the conductor.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "until": {
+          "$ref": "#/$defs/Date",
+          "description": "The wake time of a parked worker."
+        }
+      },
+      "type": "object"
     },
     "ConductWorkerState": {
       "description": "open: the ticket does not run. starting: the conductor starts it. working: it works. parked: it waits for the pace until `until`. reported: the worker reported, and the conductor merges. blocked: the report says blocked. merged: merged into the run branch. skipped: the ticket gets no worker. starting, working and parked hold a slot.",
-      "enum": ["open", "starting", "working", "parked", "reported", "blocked", "merged", "skipped"]
+      "enum": [
+        "open",
+        "starting",
+        "working",
+        "parked",
+        "reported",
+        "blocked",
+        "merged",
+        "skipped"
+      ]
     },
-    "ConductScope": {
-      "description": "The epic or the parent item of a run.",
-      "type": "object",
-      "properties": {
-        "kind": { "$ref": "#/$defs/ConductScopeKind" },
-        "project": { "description": "The key of the project, for example OVERSIRE.", "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$", "maxLength": 50 },
-        "epic": { "description": "The id of the epic in its tracker. Only with the kind epic.", "type": "string", "minLength": 1 },
-        "shortId": { "description": "The short id of the epic, for example 4a44bd. Only with the kind epic.", "type": "string", "minLength": 1, "maxLength": 60 },
-        "key": { "description": "The key of the parent, or the key of the epic on a tracker that has epic keys.", "$ref": "review.json#/$defs/Key" },
-        "item": { "description": "The item of the event rows: the event key of the epic, or the key of the parent.", "type": "string", "minLength": 1, "maxLength": 60 },
-        "title": { "description": "The title of the epic or of the parent.", "type": "string" }
-      },
-      "required": ["kind", "project", "item", "title"],
-      "additionalProperties": false
+    "Date": {
+      "format": "date-time",
+      "type": "string"
     },
-    "ConductGates": {
-      "description": "The gate settings of a run. Gate 1 is the localized tests of the spec, and each worker runs it.",
-      "type": "object",
-      "properties": {
-        "merge": { "$ref": "#/$defs/ConductMergeGate" },
-        "finish": { "$ref": "#/$defs/ConductFinishMode" },
-        "extra": {
-          "description": "The extra commands of gate 3, as <repo>:<command line>, for example oversire:./build.sh --selftest.",
-          "type": "array",
-          "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*:\\S.*$", "maxLength": 500 },
-          "maxItems": 10
-        }
-      },
-      "required": ["merge", "finish", "extra"],
-      "additionalProperties": false
+    "Harness": {
+      "description": "The name of an agent harness, for example claude, codex or opencode. Open set.",
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "type": "string"
     },
-    "ConductConductor": {
-      "description": "The session that drives the run. It follows the playbook and does not edit code.",
-      "type": "object",
-      "properties": {
-        "session": { "description": "The session id in the harness.", "type": "string", "minLength": 1 },
-        "harness": { "$ref": "#/$defs/Harness" },
-        "model": { "type": "string", "minLength": 1 },
-        "account": { "description": "The defined account id, <harness>:<id>.", "$ref": "store.json#/$defs/AgentAccountDefID" }
-      },
-      "additionalProperties": false
+    "Path": {
+      "description": "An absolute path on the machine of the run.",
+      "maxLength": 1024,
+      "minLength": 1,
+      "type": "string"
     },
-    "ConductTest": {
-      "description": "One test command of a report.",
-      "type": "object",
-      "properties": {
-        "cmd": { "type": "string", "minLength": 1, "maxLength": 500 },
-        "passed": { "type": "integer", "minimum": 0 },
-        "failed": { "type": "integer", "minimum": 0 }
-      },
-      "required": ["cmd", "passed", "failed"],
-      "additionalProperties": false
+    "Repo": {
+      "description": "The name of a repo of the workspace: its folder name, for example oversire.",
+      "maxLength": 60,
+      "pattern": "^[a-z0-9][a-z0-9._-]*$",
+      "type": "string"
     },
-    "ConductDiffer": {
-      "description": "A file of the work that the spec named differently.",
-      "type": "object",
-      "properties": {
-        "file": { "type": "string", "minLength": 1, "maxLength": 500 },
-        "why": { "type": "string", "minLength": 1, "maxLength": 300 }
-      },
-      "required": ["file", "why"],
-      "additionalProperties": false
+    "RunID": {
+      "description": "r- and the short id of the epic or the key of the parent in lower case, for example r-4a44bd or r-oversire-1097. A next run of the same scope adds a suffix.",
+      "pattern": "^r-[a-z0-9-]{1,60}$",
+      "type": "string"
     },
-    "ConductReport": {
-      "description": "The JSON report of a worker (oversire worker done --report-file).",
-      "type": "object",
-      "properties": {
-        "verdict": { "description": "done: the work is complete. blocked: the worker cannot go on.", "enum": ["done", "blocked"] },
-        "note": { "description": "The note of the report.", "type": "string", "maxLength": 2000 },
-        "commits": { "description": "Repo to the head commit of the worker branch.", "$ref": "#/$defs/Shas" },
-        "tests": { "description": "The test commands of gate 1.", "type": "array", "items": { "$ref": "#/$defs/ConductTest" }, "maxItems": 50 },
-        "differs": { "type": "array", "items": { "$ref": "#/$defs/ConductDiffer" }, "maxItems": 50 },
-        "shots": { "description": "The count of the UI shots in $RUN/shots/<key>.", "type": "integer", "minimum": 0 },
-        "open": { "description": "What is open at the end, for example a manual check.", "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 300 }, "maxItems": 20 }
-      },
-      "required": ["verdict", "commits", "tests", "differs", "shots", "open"],
-      "additionalProperties": false
+    "Sha": {
+      "description": "A git commit, abbreviated or full.",
+      "pattern": "^[0-9a-f]{7,40}$",
+      "type": "string"
     },
-    "ConductGateRun": {
-      "description": "One command of a gate 2 or gate 3 run.",
-      "type": "object",
-      "properties": {
-        "repo": { "$ref": "#/$defs/Repo" },
-        "dir": { "description": "The folder where the command ran.", "$ref": "#/$defs/Path" },
-        "cmd": { "description": "The command and its arguments.", "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1, "maxItems": 50 },
-        "verify": { "description": "The id of the Verify run.", "type": "string", "minLength": 1 },
-        "state": { "description": "passed, failed or cached: Verify answered a former pass.", "enum": ["passed", "failed", "cached"] },
-        "passed": { "type": "integer", "minimum": 0 },
-        "failed": { "type": "integer", "minimum": 0 }
+    "Shas": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Sha"
       },
-      "required": ["repo", "dir", "cmd", "state", "passed", "failed"],
-      "additionalProperties": false
-    },
-    "ConductGate": {
-      "description": "The result of gate 2 or gate 3 on the run branch.",
-      "type": "object",
-      "properties": {
-        "gate": { "description": "2 or 3.", "enum": [2, 3] },
-        "state": { "description": "skipped: the gate did not run, for gate 2 with the mode off or touched.", "enum": ["passed", "failed", "skipped"] },
-        "runs": { "type": "array", "items": { "$ref": "#/$defs/ConductGateRun" }, "maxItems": 100 },
-        "trees": { "description": "Repo to the tree sha that the gate ran on.", "$ref": "#/$defs/Shas" },
-        "at": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["gate", "state", "runs", "trees", "at"],
-      "additionalProperties": false
-    },
-    "ConductMerge": {
-      "description": "The merge of a worker branch into the run branch.",
-      "type": "object",
-      "properties": {
-        "state": { "description": "merged, conflict, or gateFailed: the merge stays and the run pauses until a fixed conduct merge passes.", "enum": ["merged", "conflict", "gateFailed"] },
-        "commits": { "description": "Repo to the merge commit.", "$ref": "#/$defs/Shas" },
-        "conflicts": { "description": "The files in conflict.", "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 500 }, "maxItems": 100 },
-        "gate": { "description": "Gate 2 after the merge, when it ran.", "$ref": "#/$defs/ConductGate" },
-        "at": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["state", "commits", "conflicts", "at"],
-      "additionalProperties": false
-    },
-    "ConductFinish": {
-      "description": "The end of a run: gate 3, then the merge to main or a stop.",
-      "type": "object",
-      "properties": {
-        "begin": { "description": "True: the body only marks the start of the finish. The run goes to finishing, and the daemon saves no finish.", "type": "boolean" },
-        "gate": { "description": "Gate 3. Absent when it did not run.", "$ref": "#/$defs/ConductGate" },
-        "main": { "description": "Repo to the merge commit on main. Empty when the run does not merge.", "$ref": "#/$defs/Shas" },
-        "stopped": { "description": "True when the run stopped before the merge to main: the mode stop, or a failed gate 3.", "type": "boolean" },
-        "note": { "description": "Why the run stopped.", "type": "string", "maxLength": 2000 },
-        "at": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["main", "at"],
-      "additionalProperties": false
-    },
-    "ConductWorker": {
-      "description": "One leaf ticket of a run. A worker runs only on a leaf ticket.",
-      "type": "object",
-      "properties": {
-        "key": { "$ref": "review.json#/$defs/Key" },
-        "title": { "type": "string" },
-        "parent": { "description": "The key of the parent item in the tracker.", "$ref": "review.json#/$defs/Key" },
-        "blockers": { "description": "The keys of the run that the ticket waits for.", "type": "array", "items": { "$ref": "review.json#/$defs/Key" }, "maxItems": 50 },
-        "external": { "description": "The open blockers of the ticket outside the run.", "type": "array", "items": { "$ref": "review.json#/$defs/Key" }, "maxItems": 50 },
-        "repos": { "description": "The repos that the spec of the ticket names. A spec that names no repo gets all the repos of the run.", "type": "array", "items": { "$ref": "#/$defs/Repo" }, "maxItems": 20 },
-        "kind": { "$ref": "#/$defs/ConductWorkerKind" },
-        "state": { "$ref": "#/$defs/ConductWorkerState" },
-        "group": { "description": "The worker group: <root>/.wt/<key in lower case>.", "$ref": "#/$defs/Path" },
-        "branch": { "description": "The branch of the worker: the key in lower case.", "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
-        "session": { "description": "The session id of a session worker, in its harness.", "type": "string", "minLength": 1 },
-        "subagent": { "description": "The id of the subagent in the harness of the conductor.", "type": "string", "minLength": 1 },
-        "harness": { "$ref": "#/$defs/Harness" },
-        "model": { "type": "string", "minLength": 1 },
-        "account": { "description": "The defined account id, <harness>:<id>.", "$ref": "store.json#/$defs/AgentAccountDefID" },
-        "machine": { "description": "The machine of a session worker that runs on another machine of the group. Absent: the machine of the run.", "$ref": "daemon.json#/$defs/MachineName" },
-        "root": { "description": "The workspace root on that machine. The worker group is <root>/.wt/<key in lower case>.", "$ref": "#/$defs/Path" },
-        "until": { "description": "The wake time of a parked worker.", "$ref": "#/$defs/Date" },
-        "note": { "description": "The note of the report, or why the ticket is blocked or skipped.", "type": "string", "maxLength": 2000 },
-        "report": { "description": "The report of the worker.", "$ref": "#/$defs/ConductReport" },
-        "merge": { "description": "The merge into the run branch.", "$ref": "#/$defs/ConductMerge" },
-        "tokens": { "description": "The tokens of the worker.", "$ref": "token-usage.json#/$defs/TokenCounts" },
-        "started": { "$ref": "#/$defs/Date" },
-        "reported": { "$ref": "#/$defs/Date" },
-        "merged": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["key", "title", "blockers", "external", "repos", "kind", "state"],
-      "additionalProperties": false
-    },
-    "ConductLogLine": {
-      "description": "One line of the log of a run. The log keeps the newest 500 lines.",
-      "type": "object",
-      "properties": {
-        "at": { "$ref": "#/$defs/Date" },
-        "kind": { "description": "The event kind of the line, for example conduct.paused. Absent for a line with no row.", "type": "string", "pattern": "^[a-z_]+(\\.[a-z_]+)+$" },
-        "key": { "description": "The ticket of the line, when it is about one ticket.", "$ref": "review.json#/$defs/Key" },
-        "text": { "type": "string", "minLength": 1, "maxLength": 500 },
-        "actorType": { "$ref": "event.json#/$defs/ActorType" },
-        "actor": { "description": "The name of the agent. Absent for a person: the writer of the rows names the user.", "type": "string", "minLength": 1, "maxLength": 200 }
-      },
-      "required": ["at", "text", "actorType"],
-      "additionalProperties": false
-    },
-    "ConductRun": {
-      "description": "The record of a run: the answer of the /v1/runs routes. The daemon keeps one file for each run in <data>/conduct/<run>.json, so a run goes on after a restart.",
-      "type": "object",
-      "properties": {
-        "id": { "$ref": "#/$defs/RunID" },
-        "scope": { "$ref": "#/$defs/ConductScope" },
-        "machine": { "description": "The machine of the conductor. Git runs there.", "$ref": "daemon.json#/$defs/MachineName" },
-        "root": { "description": "The workspace root. The run worktree is <root>/.wt/<branch>/<repo>.", "$ref": "#/$defs/Path" },
-        "repos": { "description": "The repos of the run. A worker group has a worktree for each repo of its ticket, and a link to the run worktree for each other repo.", "type": "array", "items": { "$ref": "#/$defs/Repo" }, "minItems": 1, "maxItems": 20 },
-        "branch": { "description": "The run branch, from main in each repo: epic-<short id> or <key in lower case>.", "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$", "maxLength": 80 },
-        "worktree": { "description": "The folder of the run worktree group, <root>/.wt/<branch>.", "$ref": "#/$defs/Path" },
-        "base": { "description": "Repo to the commit of main at the fork.", "$ref": "#/$defs/Shas" },
-        "files": { "description": "$RUN in the prompts: the folder of the run files on the machine of the conductor, <data>/conduct-files/<run>.", "$ref": "#/$defs/Path" },
-        "slots": { "description": "The most workers that run at the same time.", "type": "integer", "minimum": 1, "maximum": 16 },
-        "workers": { "$ref": "#/$defs/ConductWorkerKind" },
-        "agent": { "description": "The OverSire agent name of a session worker.", "type": "string", "minLength": 1 },
-        "agentAccount": { "description": "The defined account id of the workers, <harness>:<id>.", "$ref": "store.json#/$defs/AgentAccountDefID" },
-        "workerMachines": { "description": "The other machines of the group where the run lets session workers start (conduct start --worker-machines). The list is the grant: no command changes it after the start, and the grant ends when the run closes.", "type": "array", "items": { "$ref": "daemon.json#/$defs/MachineName" }, "maxItems": 10 },
-        "gates": { "$ref": "#/$defs/ConductGates" },
-        "conductor": { "$ref": "#/$defs/ConductConductor" },
-        "state": { "$ref": "#/$defs/ConductState" },
-        "reason": { "description": "Why the run is paused, waiting or stopped. User text.", "type": "string", "maxLength": 2000 },
-        "tickets": { "description": "The leaf tickets of the run, in the order of the plan.", "type": "array", "items": { "$ref": "#/$defs/ConductWorker" }, "maxItems": 500 },
-        "finish": { "description": "The end of the run, when gate 3 ran.", "$ref": "#/$defs/ConductFinish" },
-        "log": { "description": "The log of the run, oldest first.", "type": "array", "items": { "$ref": "#/$defs/ConductLogLine" }, "maxItems": 500 },
-        "tokens": { "description": "The tokens of the run: the conductor and all its workers.", "$ref": "token-usage.json#/$defs/TokenCounts" },
-        "forecast": { "description": "When the run ends at the pace of its account. The routes fill it on the read; the daemon does not save it.", "$ref": "#/$defs/ConductForecast" },
-        "started": { "$ref": "#/$defs/Date" },
-        "updated": { "$ref": "#/$defs/Date" },
-        "ended": { "description": "When the run ended: done or stopped.", "$ref": "#/$defs/Date" }
-      },
-      "required": ["id", "scope", "machine", "root", "repos", "branch", "worktree", "base", "files", "slots", "workers", "gates", "conductor", "state", "tickets", "log", "started", "updated"],
-      "additionalProperties": false
-    },
-    "ConductStart": {
-      "description": "The body of POST /v1/runs: the choices of a start and the scope as the CLI read it. tickets are the leaf tickets in plan order, in the state open. With dryRun the daemon answers a ConductPreview and saves nothing. With launch the daemon of machine starts the conductor session and answers a ConductLaunched; the conductor then runs the start itself. dryRun and launch do not go together.",
-      "type": "object",
-      "properties": {
-        "scope": { "$ref": "#/$defs/ConductScope" },
-        "machine": { "description": "The machine of the conductor. Git runs there.", "$ref": "daemon.json#/$defs/MachineName" },
-        "root": { "description": "The workspace root. The run worktree is <root>/.wt/<branch>/<repo>.", "$ref": "#/$defs/Path" },
-        "repos": { "description": "The repos of the run.", "type": "array", "items": { "$ref": "#/$defs/Repo" }, "minItems": 1, "maxItems": 20 },
-        "branch": { "description": "The run branch. Absent: the daemon derives it from the scope.", "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$", "maxLength": 80 },
-        "worktree": { "description": "The folder of the run worktree group. Absent: the daemon derives it from the root and the branch.", "$ref": "#/$defs/Path" },
-        "base": { "description": "Repo to the commit of main at the fork.", "$ref": "#/$defs/Shas" },
-        "files": { "description": "$RUN in the prompts. Absent: the daemon uses <data>/conduct-files/<run>.", "$ref": "#/$defs/Path" },
-        "slots": { "description": "The most workers that run at the same time, 1 to 8.", "type": "integer", "minimum": 1, "maximum": 8 },
-        "workers": { "$ref": "#/$defs/ConductWorkerKind" },
-        "agent": { "description": "The OverSire agent name of a session worker.", "type": "string", "minLength": 1 },
-        "agentAccount": { "description": "The defined account id of the workers, <harness>:<id>.", "$ref": "store.json#/$defs/AgentAccountDefID" },
-        "workerMachines": { "description": "The other machines of the group where the run lets session workers start. Each name is a member of the group, and not the machine of the run.", "type": "array", "items": { "$ref": "daemon.json#/$defs/MachineName" }, "maxItems": 10 },
-        "gates": { "$ref": "#/$defs/ConductGates" },
-        "conductor": { "$ref": "#/$defs/ConductConductor" },
-        "tickets": { "description": "The leaf tickets of the run, in the order of the plan.", "type": "array", "items": { "$ref": "#/$defs/ConductWorker" }, "maxItems": 500 },
-        "dryRun": { "description": "True: the daemon answers the plan and makes nothing.", "type": "boolean" },
-        "launch": { "description": "True: an app asks the daemon of machine to start the conductor session. The daemon saves no run.", "type": "boolean" }
-      },
-      "required": ["scope", "machine", "root", "repos", "slots", "workers", "gates", "conductor"],
-      "additionalProperties": false
-    },
-    "ConductNextRequest": {
-      "description": "The body of POST /v1/runs/{id}/next.",
-      "type": "object",
-      "properties": {
-        "session": { "description": "The conductor session. It binds the run when the run has no conductor session, as after a launch.", "type": "string", "minLength": 1 },
-        "external": { "description": "Ticket key to its open blockers outside the run, as the CLI read them last. A key that is absent keeps its stored list.", "type": "object", "additionalProperties": { "type": "array", "items": { "$ref": "review.json#/$defs/Key" }, "maxItems": 50 } }
-      },
-      "additionalProperties": false
-    },
-    "ConductStartItem": {
-      "description": "A ticket that starts. The daemon fills each field but prompt. The CLI makes the group and writes the prompt file, then the conductor spawns a worker with the file.",
-      "type": "object",
-      "properties": {
-        "key": { "$ref": "review.json#/$defs/Key" },
-        "title": { "type": "string" },
-        "parent": { "description": "The key of the parent item in the tracker.", "$ref": "review.json#/$defs/Key" },
-        "kind": { "$ref": "#/$defs/ConductWorkerKind" },
-        "repos": { "description": "The repos that get a worktree: those of the ticket, else all the repos of the run.", "type": "array", "items": { "$ref": "#/$defs/Repo" }, "minItems": 1, "maxItems": 20 },
-        "group": { "description": "The worker group: <root>/.wt/<key in lower case>.", "$ref": "#/$defs/Path" },
-        "branch": { "description": "The branch of the worker: the key in lower case.", "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
-        "prompt": { "description": "The file of the prompt of the worker, an absolute path. The CLI fills it.", "$ref": "#/$defs/Path" },
-        "note": { "description": "Why the start failed and the ticket is open again. The CLI fills it; prompt is then absent.", "type": "string", "maxLength": 2000 }
-      },
-      "required": ["key", "title", "kind", "repos", "group", "branch"],
-      "additionalProperties": false
-    },
-    "ConductHeld": {
-      "description": "A ready ticket that does not start. why is slots (all slots are in use), pace (the account is ahead of its pace, at its reserve, or its read failed) or paused (the run is paused). For pace, until and account come from the pace hold.",
-      "type": "object",
-      "properties": {
-        "key": { "$ref": "review.json#/$defs/Key" },
-        "why": { "enum": ["slots", "pace", "paused"] },
-        "until": { "description": "When the starts of the account go again.", "$ref": "#/$defs/Date" },
-        "account": { "description": "The agent account that the pace holds.", "$ref": "agent-account.json#/$defs/AgentAccountID" }
-      },
-      "required": ["key", "why"],
-      "additionalProperties": false
-    },
-    "ConductWorkerPatch": {
-      "description": "The body of PATCH /v1/runs/{id}/workers/{key}. It binds a session or a subagent, sets the kind, the harness, the model, the account, the machine and the root, and moves the state: starting to working, working to parked, parked to working, or starting to open (a release after a failed group). An absent field keeps its value.",
-      "type": "object",
-      "properties": {
-        "state": { "$ref": "#/$defs/ConductWorkerState" },
-        "kind": { "$ref": "#/$defs/ConductWorkerKind" },
-        "session": { "description": "The session id of a session worker, in its harness.", "type": "string", "minLength": 1 },
-        "subagent": { "description": "The id of the subagent in the harness of the conductor.", "type": "string", "minLength": 1 },
-        "harness": { "$ref": "#/$defs/Harness" },
-        "model": { "type": "string", "minLength": 1 },
-        "account": { "description": "The defined account id, <harness>:<id>.", "$ref": "store.json#/$defs/AgentAccountDefID" },
-        "machine": { "description": "The machine of a session worker on another machine of the group. It must be in workerMachines of the run.", "$ref": "daemon.json#/$defs/MachineName" },
-        "root": { "description": "The workspace root on that machine. Absent: the root of the run.", "$ref": "#/$defs/Path" },
-        "until": { "description": "The wake time of a parked worker.", "$ref": "#/$defs/Date" },
-        "note": { "description": "The note of the worker, for example why the group failed.", "type": "string", "maxLength": 2000 }
-      },
-      "additionalProperties": false
-    },
-    "ConductForecast": {
-      "description": "When the run ends. There is no forecast before 3 merged tickets. Then it is the remaining tickets × the median ticket time ÷ the allowed slots. The median is that of merged − started for the merged tickets.",
-      "type": "object",
-      "properties": {
-        "remaining": { "description": "The tickets that are not merged or skipped.", "type": "integer", "minimum": 0 },
-        "medianSec": { "description": "The median of merged − started for the merged tickets, in seconds.", "type": "integer", "minimum": 0 },
-        "allowed": { "description": "The slots that the pace allows.", "type": "integer", "minimum": 1 },
-        "done": { "description": "When the last ticket merges, at that pace.", "$ref": "#/$defs/Date" },
-        "text": { "description": "One line for the CLI and the app, for example: About 6 h 40 m: 20 tickets left, 1 h 20 m each, 4 slots.", "type": "string", "minLength": 1, "maxLength": 200 }
-      },
-      "required": ["remaining", "medianSec", "allowed", "done", "text"],
-      "additionalProperties": false
-    },
-    "ConductPreview": {
-      "description": "The answer of POST /v1/runs with dryRun. run is the run that the start would make. problems lists what stops the start. lines are the text lines of conduct start --dry-run, so the CLI and the app show the same text.",
-      "type": "object",
-      "properties": {
-        "run": { "$ref": "#/$defs/ConductRun" },
-        "allowed": { "description": "The slots that the pace allows now: slots, or the count of the running workers when the pace holds the account.", "type": "integer", "minimum": 0 },
-        "account": { "description": "The account of the next starts: that of the conductor, or that of the agent of the session workers.", "$ref": "store.json#/$defs/AgentAccountDefID" },
-        "hold": { "description": "Why the pace holds the account now. Absent when the starts can go.", "$ref": "pace.json#/$defs/PaceHold" },
-        "agents": { "description": "The names of the agent definitions of the daemon, for session workers. Empty for subagents.", "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 200 },
-        "problems": { "description": "What stops the start: an open run of the scope, a ticket in another open run, a blocker that is not a ticket of the run. Empty: the start can go.", "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 500 }, "maxItems": 50 },
-        "lines": { "description": "The text lines of the plan: run, scope, branch, workers, gates, pace, forecast, problems.", "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 60 }
-      },
-      "required": ["run", "allowed", "agents", "problems", "lines"],
-      "additionalProperties": false
-    },
-    "ConductLaunched": {
-      "description": "The answer of POST /v1/runs with launch: the daemon started the conductor session on its machine. The run record appears when the conductor runs the start.",
-      "type": "object",
-      "properties": {
-        "scope": { "$ref": "#/$defs/ConductScope" },
-        "machine": { "description": "The machine of the conductor session.", "$ref": "daemon.json#/$defs/MachineName" },
-        "session": { "description": "The session id of the conductor, in the book of the daemon.", "type": "string", "minLength": 1 },
-        "key": { "description": "The start key of the conductor session: conduct:<run id>.", "type": "string", "pattern": "^conduct:r-[a-z0-9-]{1,60}$" }
-      },
-      "required": ["scope", "machine", "key"],
-      "additionalProperties": false
-    },
-    "ConductNext": {
-      "description": "The answer of POST /v1/runs/{id}/next. start: the tickets that start now; the conductor makes the group and the prompt of each, then spawns a worker. starting: the claimed tickets that have no worker yet; do not spawn them again. held: the ready tickets that do not start. running counts the tickets that hold a slot, after the starts. allowed is slots when the pace lets the account start, else the count of the running workers. waits counts the open tickets that wait for a blocker. done is true when each ticket is merged or skipped. paused and stopped tell the state of the run.",
-      "type": "object",
-      "properties": {
-        "run": { "$ref": "#/$defs/RunID" },
-        "start": { "type": "array", "items": { "$ref": "#/$defs/ConductStartItem" }, "maxItems": 8 },
-        "starting": { "type": "array", "items": { "$ref": "review.json#/$defs/Key" }, "maxItems": 500 },
-        "held": { "type": "array", "items": { "$ref": "#/$defs/ConductHeld" }, "maxItems": 500 },
-        "running": { "type": "integer", "minimum": 0 },
-        "slots": { "type": "integer", "minimum": 1 },
-        "allowed": { "type": "integer", "minimum": 0 },
-        "waits": { "type": "integer", "minimum": 0 },
-        "done": { "type": "boolean" },
-        "paused": { "type": "boolean" },
-        "stopped": { "type": "boolean" },
-        "forecast": { "$ref": "#/$defs/ConductForecast" }
-      },
-      "required": ["run", "start", "starting", "held", "running", "slots", "allowed", "waits", "done", "paused", "stopped"],
-      "additionalProperties": false
+      "description": "Repo to commit.",
+      "type": "object"
     }
   }
 }

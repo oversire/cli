@@ -6,122 +6,288 @@
   "x-oversire-schema": 1,
   "$defs": {
     "AllowSummary": {
+      "additionalProperties": false,
       "description": "A summary of the local allow list. The hub shows it. The runner checks the full list.",
-      "type": "object",
       "properties": {
-        "runtimes": { "type": "array", "items": { "$ref": "refs.json#/$defs/ProviderID" } },
-        "repos": { "description": "The number of repos or workspaces in the list.", "type": "integer", "minimum": 0 },
-        "agents": { "type": "array", "items": { "type": "string" } }
+        "agents": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "repos": {
+          "description": "The number of repos or workspaces in the list.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "runtimes": {
+          "items": {
+            "$ref": "refs.json#/$defs/ProviderID"
+          },
+          "type": "array"
+        }
       },
-      "required": ["runtimes", "repos", "agents"],
-      "additionalProperties": false
-    },
-    "RunnerState": {
-      "description": "Collection runners, one record for each runner device (id = device). Only the hub writes it, on each hello and close.",
-      "type": "object",
-      "properties": {
-        "device": { "type": "string", "minLength": 1 },
-        "version": { "type": "string" },
-        "contract": { "type": "integer" },
-        "runtimes": { "type": "array", "items": { "$ref": "refs.json#/$defs/ProviderID" } },
-        "os": { "type": "string" },
-        "allow": { "$ref": "#/$defs/AllowSummary" },
-        "online": { "type": "boolean" },
-        "lastSeen": { "description": "The last hello or close.", "type": "string", "format": "date-time" }
-      },
-      "required": ["device", "version", "contract", "runtimes", "online", "lastSeen"],
-      "additionalProperties": false
+      "required": [
+        "runtimes",
+        "repos",
+        "agents"
+      ],
+      "type": "object"
     },
     "RunnerMessage": {
       "oneOf": [
         {
+          "additionalProperties": false,
           "description": "Runner to hub, first after each connect.",
-          "type": "object",
           "properties": {
-            "type": { "const": "hello" },
-            "version": { "description": "The runner version.", "type": "string" },
-            "contract": { "description": "The x-oversire-schema number of work-order.json that the runner knows.", "type": "integer" },
-            "runtimes": { "description": "The AgentRuntime provider ids that the runner hosts.", "type": "array", "items": { "$ref": "refs.json#/$defs/ProviderID" } },
-            "os": { "description": "For example darwin/arm64.", "type": "string" },
-            "allow": { "$ref": "#/$defs/AllowSummary" }
+            "allow": {
+              "$ref": "#/$defs/AllowSummary"
+            },
+            "contract": {
+              "description": "The x-oversire-schema number of work-order.json that the runner knows.",
+              "type": "integer"
+            },
+            "os": {
+              "description": "For example darwin/arm64.",
+              "type": "string"
+            },
+            "runtimes": {
+              "description": "The AgentRuntime provider ids that the runner hosts.",
+              "items": {
+                "$ref": "refs.json#/$defs/ProviderID"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "hello"
+            },
+            "version": {
+              "description": "The runner version.",
+              "type": "string"
+            }
           },
-          "required": ["type", "version", "contract", "runtimes"],
-          "additionalProperties": false
+          "required": [
+            "type",
+            "version",
+            "contract",
+            "runtimes"
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "Runner to hub: the runner has the order and starts it.",
-          "type": "object",
-          "properties": { "type": { "const": "ack" }, "order": { "type": "string", "minLength": 1 } },
-          "required": ["type", "order"],
-          "additionalProperties": false
+          "properties": {
+            "order": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": {
+              "const": "ack"
+            }
+          },
+          "required": [
+            "type",
+            "order"
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "Runner to hub: the end of an order.",
-          "type": "object",
           "properties": {
-            "type": { "const": "result" },
-            "order": { "type": "string", "minLength": 1 },
-            "state": { "enum": ["done", "failed", "expired"] },
-            "result": { "$ref": "work-order.json#/$defs/WorkOrderResult" }
+            "order": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "result": {
+              "$ref": "work-order.json#/$defs/WorkOrderResult"
+            },
+            "state": {
+              "enum": [
+                "done",
+                "failed",
+                "expired"
+              ]
+            },
+            "type": {
+              "const": "result"
+            }
           },
-          "required": ["type", "order", "state"],
-          "additionalProperties": false
+          "required": [
+            "type",
+            "order",
+            "state"
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "Runner to hub: the new state of a session of the oversire runtime. The runner sends it on each change of state, summary or permission prompt.",
-          "type": "object",
-          "properties": { "type": { "const": "session" }, "session": { "$ref": "work-order.json#/$defs/RunnerSession" } },
-          "required": ["type", "session"],
-          "additionalProperties": false
+          "properties": {
+            "session": {
+              "$ref": "work-order.json#/$defs/RunnerSession"
+            },
+            "type": {
+              "const": "session"
+            }
+          },
+          "required": [
+            "type",
+            "session"
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "Runner to hub: the changed paths of the worktree of a sessionStart order, after each turn. Only when the set changes. Only paths, never file text.",
-          "type": "object",
           "properties": {
-            "type": { "const": "paths" },
-            "order": { "description": "The sessionStart order.", "type": "string", "minLength": 1 },
-            "paths": { "$ref": "store.json#/$defs/ChangedPaths" }
+            "order": {
+              "description": "The sessionStart order.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "paths": {
+              "$ref": "store.json#/$defs/ChangedPaths"
+            },
+            "type": {
+              "const": "paths"
+            }
           },
-          "required": ["type", "order", "paths"],
-          "additionalProperties": false
+          "required": [
+            "type",
+            "order",
+            "paths"
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "Hub to runner: the hello is accepted.",
-          "type": "object",
           "properties": {
-            "type": { "const": "welcome" },
-            "device": { "type": "string" },
-            "contract": { "description": "The newest work-order schema number of the hub.", "type": "integer" }
+            "contract": {
+              "description": "The newest work-order schema number of the hub.",
+              "type": "integer"
+            },
+            "device": {
+              "type": "string"
+            },
+            "type": {
+              "const": "welcome"
+            }
           },
-          "required": ["type", "device", "contract"],
-          "additionalProperties": false
+          "required": [
+            "type",
+            "device",
+            "contract"
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "Hub to runner: the hello is refused. The hub then closes the socket.",
-          "type": "object",
           "properties": {
-            "type": { "const": "refused" },
-            "reason": { "type": "string" },
-            "contracts": { "description": "The schema numbers that the hub accepts.", "type": "array", "items": { "type": "integer" } }
+            "contracts": {
+              "description": "The schema numbers that the hub accepts.",
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "type": {
+              "const": "refused"
+            }
           },
-          "required": ["type", "reason", "contracts"],
-          "additionalProperties": false
+          "required": [
+            "type",
+            "reason",
+            "contracts"
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "Hub to runner: an order to do. The hub sends it again after a reconnect until the runner acks it.",
-          "type": "object",
-          "properties": { "type": { "const": "order" }, "order": { "$ref": "work-order.json#/$defs/WorkOrder" } },
-          "required": ["type", "order"],
-          "additionalProperties": false
+          "properties": {
+            "order": {
+              "$ref": "work-order.json#/$defs/WorkOrder"
+            },
+            "type": {
+              "const": "order"
+            }
+          },
+          "required": [
+            "type",
+            "order"
+          ],
+          "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "Hub to runner: a newer runner exists. The runner checks its release feed.",
-          "type": "object",
-          "properties": { "type": { "const": "update" }, "version": { "type": "string" } },
-          "required": ["type", "version"],
-          "additionalProperties": false
+          "properties": {
+            "type": {
+              "const": "update"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "version"
+          ],
+          "type": "object"
         }
       ]
+    },
+    "RunnerState": {
+      "additionalProperties": false,
+      "description": "Collection runners, one record for each runner device (id = device). Only the hub writes it, on each hello and close.",
+      "properties": {
+        "allow": {
+          "$ref": "#/$defs/AllowSummary"
+        },
+        "contract": {
+          "type": "integer"
+        },
+        "device": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "lastSeen": {
+          "description": "The last hello or close.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "os": {
+          "type": "string"
+        },
+        "runtimes": {
+          "items": {
+            "$ref": "refs.json#/$defs/ProviderID"
+          },
+          "type": "array"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "device",
+        "version",
+        "contract",
+        "runtimes",
+        "online",
+        "lastSeen"
+      ],
+      "type": "object"
     }
   }
 }
