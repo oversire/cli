@@ -17,7 +17,7 @@ import (
 
 	arborhub "github.com/oversire/arbor/hub"
 
-	arborlinks "github.com/oversire/cli/arbor"
+	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
@@ -240,10 +240,10 @@ func (c *cli) arborLink(ctx context.Context, args []string) error {
 		if part == key && !slices.ContainsFunc(links.Changes, func(l wire.ReviewChangesLink) bool { return l.Part == part }) {
 			part = "" // not a folded review: the item is the whole review
 		}
-		var out []arborlinks.Link
+		var out []review.ArborLink
 		for _, l := range links.Changes {
 			if l.Part == part {
-				out = append(out, arborlinks.Link{Title: l.Title, URL: l.URL})
+				out = append(out, review.ArborLink{Title: l.Title, URL: l.URL})
 			}
 		}
 		if len(out) == 0 {
@@ -285,7 +285,7 @@ func (c *cli) arborLink(ctx context.Context, args []string) error {
 		link += side + strconv.Itoa(line)
 	}
 	if *asJSON {
-		return c.printJSON(arborlinks.Link{Title: path + " on " + det.Summary.Machine, URL: link})
+		return c.printJSON(review.ArborLink{Title: path + " on " + det.Summary.Machine, URL: link})
 	}
 	fmt.Fprintln(c.out, link)
 	return nil

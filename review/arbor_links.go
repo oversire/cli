@@ -1,23 +1,24 @@
-package arbor
+package review
 
 import (
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/oversire/cli/wire"
 )
 
-// Link is one Arbor address with the title of the group that it opens.
-type Link struct {
+// ArborLink is one Arbor address with the title of the group that it opens.
+type ArborLink struct {
 	Title string `json:"title"`
 	URL   string `json:"url"`
 }
 
-// Changes gives the changes addresses of all parts of a review, or of one part. Empty for a plan or a merged review.
+// arborChanges gives the changes addresses of all parts of a review, or of one part. Empty for a plan or a merged review.
 // The rules are the same as ArborLinks.changes in the app (OVERSIRE-1063).
-func Changes(base string, s wire.ReviewSummary, part string) []Link {
+func arborChanges(base string, s wire.ReviewSummary, part string) []ArborLink {
 	if s.Kind == wire.ReviewPlan || s.State == wire.ReviewMerged {
 		return nil
 	}
@@ -32,7 +33,7 @@ func Changes(base string, s wire.ReviewSummary, part string) []Link {
 			groups[key] = g
 			order = append(order, key)
 		}
-		if partValue != "" && !contains(g.parts, partValue) {
+		if partValue != "" && !slices.Contains(g.parts, partValue) {
 			g.parts = append(g.parts, partValue)
 		}
 	}
@@ -53,21 +54,21 @@ func Changes(base string, s wire.ReviewSummary, part string) []Link {
 		}
 		add(s.Root, s.Group, changesBase(s, ""))
 	}
-	out := make([]Link, 0, len(order))
+	out := make([]ArborLink, 0, len(order))
 	for _, key := range order {
 		g := groups[key]
 		query := [][2]string{{"base", g.baseQuery}}
 		for _, p := range g.parts {
 			query = append(query, [2]string{"part", p})
 		}
-		out = append(out, Link{Title: title(g.folder, s.Machine), URL: joinAddress(base, g.folder, "changes", query, "")})
+		out = append(out, ArborLink{Title: title(g.folder, s.Machine), URL: joinAddress(base, g.folder, "changes", query, "")})
 	}
 	return out
 }
 
-// File gives the diff view of a file in its worktree, or the compare view in a merged local review.
+// arborFile gives the diff view of a file in its worktree, or the compare view in a merged local review.
 // A deleted file uses the old side of the hash, and a binary file has no hash.
-func File(base string, s wire.ReviewSummary, f wire.ReviewFile, line int, old bool) (string, bool) {
+func arborFile(base string, s wire.ReviewSummary, f wire.ReviewFile, line int, old bool) (string, bool) {
 	if s.Kind == wire.ReviewPlan {
 		return "", false
 	}
@@ -88,7 +89,7 @@ func File(base string, s wire.ReviewSummary, f wire.ReviewFile, line int, old bo
 		view := "compare/" + landed.From + "..." + landed.To + "/" + f.Path
 		return joinAddress(base, landed.Path, view, nil, ""), true
 	}
-	wt := worktree(f, s)
+	wt := arborWorktree(f, s)
 	fragment := ""
 	if line > 0 && !f.Binary {
 		if old || f.Status == wire.FileDeleted {
@@ -101,8 +102,8 @@ func File(base string, s wire.ReviewSummary, f wire.ReviewFile, line int, old bo
 	return joinAddress(base, wt, "diff/"+f.Path, query, fragment), true
 }
 
-// Landed gives the compare view of the landed range of a merged local review.
-func Landed(base string, l wire.LandedRepo) (string, bool) {
+// arborLanded gives the compare view of the landed range of a merged local review.
+func arborLanded(base string, l wire.LandedRepo) (string, bool) {
 	if l.From == "" {
 		return "", false
 	}
@@ -118,15 +119,6 @@ type changeGroup struct {
 	folder    string
 	baseQuery string
 	parts     []string
-}
-
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 func title(folder, machine string) string {
@@ -209,7 +201,7 @@ func pullRequest(s wire.ReviewSummary, repo string) (wire.ReviewPR, bool) {
 	return wire.ReviewPR{}, false
 }
 
-func worktree(f wire.ReviewFile, s wire.ReviewSummary) string {
+func arborWorktree(f wire.ReviewFile, s wire.ReviewSummary) string {
 	for _, r := range s.Repos {
 		if r.Name == f.Repo && r.Item == f.Item && r.Path != "" {
 			return r.Path

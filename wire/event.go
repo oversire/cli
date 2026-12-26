@@ -2,6 +2,7 @@ package wire
 
 import (
 	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/code/arbor"
 	"github.com/oversire/cli/internal/code/gitwatch"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
@@ -93,8 +94,8 @@ const (
 	KindTurnStarted               = session.KindTurnStarted
 	KindTurnEnded                 = session.KindTurnEnded
 	KindHooksRepaired             = session.KindHooksRepaired
-	KindArborStarted              = "arbor.started"
-	KindArborWorkspaceAdded       = "arbor.workspace_added"
+	KindArborStarted              = arbor.KindArborStarted
+	KindArborWorkspaceAdded       = arbor.KindArborWorkspaceAdded
 	KindDaemonMoved               = "daemon.moved"
 	KindDaemonUpdated             = "daemon.updated"
 	KindDaemonUpdateFailed        = "daemon.update_failed"

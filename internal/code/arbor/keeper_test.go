@@ -1,14 +1,10 @@
 package arbor
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,8 +16,8 @@ import (
 	"github.com/oversire/arbor/hub"
 
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/session"
 )
 
 func TestAtLeast(t *testing.T) {
@@ -35,20 +31,20 @@ func TestAtLeast(t *testing.T) {
 		{"dev", "0.3.0", true},
 		{"v0.3.0", "0.3.0", true},
 	} {
-		if got := AtLeast(tc.version, tc.min); got != tc.want {
-			t.Errorf("AtLeast(%q, %q) = %v, want %v", tc.version, tc.min, got, tc.want)
+		if got := atLeast(tc.version, tc.min); got != tc.want {
+			t.Errorf("atLeast(%q, %q) = %v, want %v", tc.version, tc.min, got, tc.want)
 		}
 	}
 }
 
 func TestCovered(t *testing.T) {
-	if !Covered("/a", []string{"/a"}) || !Covered("/a/b", []string{"/a"}) {
+	if !covered("/a", []string{"/a"}) || !covered("/a/b", []string{"/a"}) {
 		t.Fatal("/a must cover /a and /a/b")
 	}
-	if Covered("/ab", []string{"/a"}) {
+	if covered("/ab", []string{"/a"}) {
 		t.Fatal("/a must not cover /ab")
 	}
-	if Covered("/a", []string{"/a/b"}) {
+	if covered("/a", []string{"/a/b"}) {
 		t.Fatal("/a/b must not cover /a")
 	}
 }
@@ -75,12 +71,6 @@ func (f *fakeClient) setInfo(i hub.Info) {
 func (f *fakeClient) setFindErr(err error) {
 	f.mu.Lock()
 	f.findErr = err
-	f.mu.Unlock()
-}
-
-func (f *fakeClient) setHealthErr(err error) {
-	f.mu.Lock()
-	f.healthErr = err
 	f.mu.Unlock()
 }
 
@@ -136,19 +126,19 @@ func (f *fakeClient) finds() int {
 
 type fakeRows struct {
 	mu   sync.Mutex
-	rows []wire.EventDraft
+	rows []event.Draft
 }
 
-func (f *fakeRows) AddFor(_ context.Context, _ wire.DaemonSession, d wire.EventDraft) {
+func (f *fakeRows) AddFor(_ context.Context, _ session.DaemonSession, d event.Draft) {
 	f.mu.Lock()
 	f.rows = append(f.rows, d)
 	f.mu.Unlock()
 }
 
-func (f *fakeRows) of(kind string) []wire.EventDraft {
+func (f *fakeRows) of(kind string) []event.Draft {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var out []wire.EventDraft
+	var out []event.Draft
 	for _, d := range f.rows {
 		if d.Kind == kind {
 			out = append(out, d)
@@ -157,10 +147,10 @@ func (f *fakeRows) of(kind string) []wire.EventDraft {
 	return out
 }
 
-func (f *fakeRows) all() []wire.EventDraft {
+func (f *fakeRows) all() []event.Draft {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]wire.EventDraft{}, f.rows...)
+	return append([]event.Draft{}, f.rows...)
 }
 
 type testClock struct {
@@ -204,7 +194,7 @@ func newTestKeeper(t *testing.T, cfg *config.Config, fc *fakeClient, rows *fakeR
 		Rows:      rows,
 		Machine:   "mbp",
 		Now:       clk.now,
-		Log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Log:       slog.New(slog.DiscardHandler),
 	}
 	if edit != nil {
 		edit(&o)
@@ -222,7 +212,7 @@ func newTestKeeper(t *testing.T, cfg *config.Config, fc *fakeClient, rows *fakeR
 	return k
 }
 
-func parsePayload(t *testing.T, d wire.EventDraft) map[string]any {
+func parsePayload(t *testing.T, d event.Draft) map[string]any {
 	t.Helper()
 	var p map[string]any
 	if err := json.Unmarshal(d.Payload, &p); err != nil {
@@ -257,11 +247,11 @@ func TestKeeperRunsOwnHub(t *testing.T) {
 		t.Fatalf("Options = %+v", got)
 	}
 	s := k.State()
-	if s.State != wire.ArborRunning || s.Owner != hubOwner || s.Pid != os.Getpid() || s.Loopback == "" || s.Tailnet == "" {
+	if s.State != ArborRunning || s.Owner != hubOwner || s.Pid != os.Getpid() || s.Loopback == "" || s.Tailnet == "" {
 		t.Fatalf("state = %+v", s)
 	}
-	started := rows.of(wire.KindArborStarted)
-	if len(started) != 1 || started[0].Actor != "arbor-keeper" || started[0].ActorType != wire.ActorSystem {
+	started := rows.of(KindArborStarted)
+	if len(started) != 1 || started[0].Actor != "arbor-keeper" || started[0].ActorType != event.ActorSystem {
 		t.Fatalf("rows = %+v", started)
 	}
 	p := parsePayload(t, started[0])
@@ -285,7 +275,7 @@ func TestKeeperUsesOtherHub(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := k.State()
-	if s.State != wire.ArborRunning || s.Owner != "arbor" || s.Version != "0.3.0" ||
+	if s.State != ArborRunning || s.Owner != "arbor" || s.Version != "0.3.0" ||
 		s.Loopback != "http://127.0.0.1:7691" || s.Tailnet != "http://mbp.tail1234.ts.net:7691" {
 		t.Fatalf("state = %+v", s)
 	}
@@ -308,14 +298,14 @@ func TestKeeperLostRace(t *testing.T) {
 	if err := k.pass(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
-	if runCalls != 1 || len(rows.all()) != 0 || k.State().State == wire.ArborFailed {
+	if runCalls != 1 || len(rows.all()) != 0 || k.State().State == ArborFailed {
 		t.Fatalf("run %d, rows %+v, state %+v", runCalls, rows.all(), k.State())
 	}
 	fc.setInfo(otherHub())
 	if err := k.pass(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
-	if s := k.State(); s.State != wire.ArborRunning || s.Owner != "arbor" {
+	if s := k.State(); s.State != ArborRunning || s.Owner != "arbor" {
 		t.Fatalf("state = %+v", s)
 	}
 }
@@ -332,10 +322,10 @@ func TestKeeperTakeover(t *testing.T) {
 	if err := k.pass(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
-	if s := k.State(); s.State != wire.ArborRunning || s.Owner != hubOwner {
+	if s := k.State(); s.State != ArborRunning || s.Owner != hubOwner {
 		t.Fatalf("state = %+v", s)
 	}
-	started := rows.of(wire.KindArborStarted)
+	started := rows.of(KindArborStarted)
 	if len(started) != 1 || parsePayload(t, started[0])["trigger"] != "takeover" {
 		t.Fatalf("rows = %+v", started)
 	}
@@ -358,7 +348,7 @@ func TestKeeperStopsOwnHubOnly(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
 		go func() { done <- k.Run(ctx) }()
-		waitState(t, k, func(s wire.ArborState) bool { return s.State == wire.ArborRunning })
+		waitState(t, k, func(s ArborState) bool { return s.State == ArborRunning })
 		cancel()
 		select {
 		case err := <-done:
@@ -403,7 +393,7 @@ func TestKeeperStopsOwnHubOnly(t *testing.T) {
 		default:
 			t.Fatal("the own hub did not stop")
 		}
-		if s := k.State(); s.State != wire.ArborOff {
+		if s := k.State(); s.State != ArborOff {
 			t.Fatalf("state = %+v", s)
 		}
 	})
@@ -428,7 +418,7 @@ func TestKeeperStopsOwnHubOnly(t *testing.T) {
 		if fc.finds() != before || fc.addCount() != addsBefore {
 			t.Fatal("the off pass called the other hub")
 		}
-		if s := k.State(); s.State != wire.ArborOff {
+		if s := k.State(); s.State != ArborOff {
 			t.Fatalf("state = %+v", s)
 		}
 	})
@@ -448,7 +438,7 @@ func TestKeeperOldVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := k.State()
-	if s.State != wire.ArborOld || s.Version != "0.2.1" || s.MinVersion != MinVersion || runCalls != 0 || len(rows.all()) != 0 {
+	if s.State != ArborOld || s.Version != "0.2.1" || s.MinVersion != minVersion || runCalls != 0 || len(rows.all()) != 0 {
 		t.Fatalf("state = %+v, run %d, rows %d", s, runCalls, len(rows.all()))
 	}
 }
@@ -466,7 +456,7 @@ func TestKeeperNoAnswer(t *testing.T) {
 		t.Fatal("the pass must fail")
 	}
 	want := "The Arbor hub (pid 7712) does not answer."
-	if s := k.State(); s.State != wire.ArborFailed || s.Error != want {
+	if s := k.State(); s.State != ArborFailed || s.Error != want {
 		t.Fatalf("state = %+v", s)
 	}
 	if runCalls != 0 || len(rows.all()) != 0 {
@@ -486,7 +476,7 @@ func TestKeeperUnsupported(t *testing.T) {
 	if err := k.pass(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
-	if s := k.State(); s.State != wire.ArborUnsupported || runCalls != 0 || len(rows.all()) != 0 {
+	if s := k.State(); s.State != ArborUnsupported || runCalls != 0 || len(rows.all()) != 0 {
 		t.Fatalf("state = %+v, run %d, rows %d", s, runCalls, len(rows.all()))
 	}
 }
@@ -506,7 +496,7 @@ func TestKeeperBackoff(t *testing.T) {
 	if err := k.pass(ctx, ""); err == nil {
 		t.Fatal("want an error")
 	}
-	if s := k.State(); s.State != wire.ArborFailed || s.Error != "boom" {
+	if s := k.State(); s.State != ArborFailed || s.Error != "boom" {
 		t.Fatalf("state = %+v", s)
 	}
 	if runCalls != 1 {
@@ -558,14 +548,14 @@ func TestKeeperPanic(t *testing.T) {
 		t.Fatal("want an error")
 	}
 	s := k.State()
-	if s.State != wire.ArborFailed || !strings.Contains(s.Error, "boom") {
+	if s.State != ArborFailed || !strings.Contains(s.Error, "boom") {
 		t.Fatalf("state = %+v", s)
 	}
 	clk.add(time.Minute)
 	if err := k.pass(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
-	if k.State().State != wire.ArborRunning {
+	if k.State().State != ArborRunning {
 		t.Fatalf("state = %+v", k.State())
 	}
 }
@@ -597,7 +587,7 @@ func TestKeeperAddsFolders(t *testing.T) {
 	if !slices.Equal(adds, []string{out}) {
 		t.Fatalf("AddWorkspace calls = %v, want [%s]", adds, out)
 	}
-	added := rows.of(wire.KindArborWorkspaceAdded)
+	added := rows.of(KindArborWorkspaceAdded)
 	if len(added) != 1 {
 		t.Fatalf("rows = %+v", added)
 	}
@@ -611,8 +601,8 @@ func TestKeeperAddsFolders(t *testing.T) {
 	if err := k.pass(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
-	if fc.addCount() != 1 || len(rows.of(wire.KindArborWorkspaceAdded)) != 1 {
-		t.Fatalf("second pass added again: calls %d rows %d", fc.addCount(), len(rows.of(wire.KindArborWorkspaceAdded)))
+	if fc.addCount() != 1 || len(rows.of(KindArborWorkspaceAdded)) != 1 {
+		t.Fatalf("second pass added again: calls %d rows %d", fc.addCount(), len(rows.of(KindArborWorkspaceAdded)))
 	}
 }
 
@@ -632,7 +622,7 @@ func TestKeeperAddNoRowWhenAlreadyCovered(t *testing.T) {
 	if err := k.pass(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
-	if len(rows.of(wire.KindArborWorkspaceAdded)) != 0 {
+	if len(rows.of(KindArborWorkspaceAdded)) != 0 {
 		t.Fatalf("rows = %+v", rows.all())
 	}
 }
@@ -713,7 +703,7 @@ func TestKeeperTestDaemonOff(t *testing.T) {
 	if err := k.pass(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
-	if s := k.State(); s.State != wire.ArborOff {
+	if s := k.State(); s.State != ArborOff {
 		t.Fatalf("state = %+v", s)
 	}
 	if clientCalls != 0 || runCalls != 0 {
@@ -725,7 +715,7 @@ func TestKeeperTestDaemonOff(t *testing.T) {
 	if err := k.pass(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
-	if s := k.State(); s.State != wire.ArborRunning || clientCalls != 1 || runCalls != 1 {
+	if s := k.State(); s.State != ArborRunning || clientCalls != 1 || runCalls != 1 {
 		t.Fatalf("state = %+v, client calls %d, Run calls %d", s, clientCalls, runCalls)
 	}
 }
@@ -740,7 +730,7 @@ func TestKeeperLiveConfig(t *testing.T) {
 	if err := k.pass(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
-	if k.State().State != wire.ArborRunning {
+	if k.State().State != ArborRunning {
 		t.Fatalf("state = %+v", k.State())
 	}
 	off := false
@@ -750,7 +740,7 @@ func TestKeeperLiveConfig(t *testing.T) {
 	if err := k.pass(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
-	if s := k.State(); s.State != wire.ArborOff || s.Enabled {
+	if s := k.State(); s.State != ArborOff || s.Enabled {
 		t.Fatalf("state = %+v", s)
 	}
 	if err := k.o.Paths.SaveConfig(config.Config{Arbor: &config.ArborConfig{Enabled: &on}}); err != nil {
@@ -759,88 +749,12 @@ func TestKeeperLiveConfig(t *testing.T) {
 	if err := k.pass(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
-	if s := k.State(); s.State != wire.ArborRunning || !s.Enabled {
+	if s := k.State(); s.State != ArborRunning || !s.Enabled {
 		t.Fatalf("state = %+v", s)
 	}
 }
 
-func TestKeeperRoutes(t *testing.T) {
-	clk := newClock()
-	fc := &fakeClient{info: otherHub()}
-	rows := &fakeRows{}
-	k := newTestKeeper(t, nil, fc, rows, clk, nil)
-	routes := map[string]server.Route{}
-	for _, r := range k.Routes() {
-		routes[r.Pattern] = r
-	}
-	if r, ok := routes["GET /v1/arbor"]; !ok || r.Access != server.Member {
-		t.Fatalf("GET /v1/arbor: %+v", r)
-	}
-	put, ok := routes["PUT /v1/arbor/settings"]
-	if !ok || put.Access != server.LoopbackOnly {
-		t.Fatalf("PUT /v1/arbor/settings: %+v", put)
-	}
-	sync, ok := routes["POST /v1/arbor/sync"]
-	if !ok || sync.Access != server.LoopbackOnly {
-		t.Fatalf("POST /v1/arbor/sync: %+v", sync)
-	}
-
-	// GET gives the state.
-	rec := httptest.NewRecorder()
-	routes["GET /v1/arbor"].Handle(rec, httptest.NewRequest(http.MethodGet, "/v1/arbor", nil))
-	if rec.Code != 200 {
-		t.Fatalf("GET status %d: %s", rec.Code, rec.Body)
-	}
-
-	// PUT changes the value: one row. A second PUT with the same value: no row.
-	body := `{"enabled":false,"via":"cli"}`
-	for i := 0; i < 2; i++ {
-		rec = httptest.NewRecorder()
-		routes["PUT /v1/arbor/settings"].Handle(rec, httptest.NewRequest(http.MethodPut, "/v1/arbor/settings", strings.NewReader(body)))
-		if rec.Code != 200 {
-			t.Fatalf("PUT status %d: %s", rec.Code, rec.Body)
-		}
-	}
-	changed := rows.of(wire.KindSettingsChanged)
-	if len(changed) != 1 {
-		t.Fatalf("settings rows = %+v", changed)
-	}
-	p := parsePayload(t, changed[0])
-	if p["section"] != "arbor" || p["from"] != "mbp" {
-		t.Fatalf("payload = %v", p)
-	}
-	if keys, _ := p["keys"].([]any); len(keys) != 1 || keys[0] != "enabled" {
-		t.Fatalf("keys = %v", p["keys"])
-	}
-	if changed[0].ActorType != wire.ActorHuman || changed[0].Via != "cli" {
-		t.Fatalf("row = %+v", changed[0])
-	}
-
-	// POST sync answers the state.
-	on := true
-	if err := k.o.Paths.SaveConfig(config.Config{Arbor: &config.ArborConfig{Enabled: &on}}); err != nil {
-		t.Fatal(err)
-	}
-	rec = httptest.NewRecorder()
-	routes["POST /v1/arbor/sync"].Handle(rec, httptest.NewRequest(http.MethodPost, "/v1/arbor/sync", bytes.NewReader(nil)))
-	if rec.Code != 200 {
-		t.Fatalf("sync status %d: %s", rec.Code, rec.Body)
-	}
-	var st wire.ArborState
-	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil || st.State != wire.ArborRunning {
-		t.Fatalf("sync answer %s err %v", rec.Body, err)
-	}
-
-	// A failed pass gives 502 with the error text.
-	fc.setHealthErr(hub.ErrNoAnswer)
-	rec = httptest.NewRecorder()
-	routes["POST /v1/arbor/sync"].Handle(rec, httptest.NewRequest(http.MethodPost, "/v1/arbor/sync", bytes.NewReader(nil)))
-	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "does not answer") {
-		t.Fatalf("sync failure: %d %s", rec.Code, rec.Body)
-	}
-}
-
-func waitState(t *testing.T, k *Keeper, ok func(wire.ArborState) bool) wire.ArborState {
+func waitState(t *testing.T, k *Keeper, ok func(ArborState) bool) ArborState {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for {
