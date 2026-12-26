@@ -2,9 +2,12 @@ package approve
 
 import (
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/oversire/cli/internal/session"
+	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -12,11 +15,17 @@ import (
 type expansion struct {
 	text    string
 	unknown []string
+	whole   bool // the shell does not split this word
 }
 
-// expand fills in a word. It also reads the commands in $( ) of the word.
-func (a *analyzer) expand(w *syntax.Word) expansion {
-	var e expansion
+// expand fills in a word that the shell splits, such as an argument. It also reads the commands in $( )
+// of the word.
+func (a *analyzer) expand(w *syntax.Word) expansion { return a.fill(w, expansion{}) }
+
+// value fills in a word that the shell does not split, such as the value of an assignment.
+func (a *analyzer) value(w *syntax.Word) expansion { return a.fill(w, expansion{whole: true}) }
+
+func (a *analyzer) fill(w *syntax.Word, e expansion) expansion {
 	for i, p := range w.Parts {
 		a.part(&e, p, false, i == 0)
 	}
@@ -28,18 +37,25 @@ func (a *analyzer) part(e *expansion, p syntax.WordPart, quoted, first bool) {
 	case *syntax.Lit:
 		v := p.Value
 		if first && !quoted && (v == "~" || strings.HasPrefix(v, "~/")) {
-			a.variable(e, "HOME")
+			a.variable(e, "HOME", false)
 			v = v[1:]
 		}
 		e.text += unescape(v, quoted)
 	case *syntax.SglQuoted:
-		e.text += p.Value
+		v := p.Value
+		if p.Dollar { // $'a\tb'
+			var err error
+			if v, err = expand.Literal(nil, &syntax.Word{Parts: []syntax.WordPart{p}}); err != nil {
+				v = unknownPart
+			}
+		}
+		e.text += v
 	case *syntax.DblQuoted:
 		for _, q := range p.Parts {
 			a.part(e, q, true, false)
 		}
 	case *syntax.ParamExp:
-		a.param(e, p)
+		a.param(e, p, !quoted && !e.whole)
 	case *syntax.CmdSubst:
 		a.cmdSubst(p)
 		e.text += unknownPart
@@ -53,9 +69,13 @@ func (a *analyzer) part(e *expansion, p syntax.WordPart, quoted, first bool) {
 	}
 }
 
-func (a *analyzer) param(e *expansion, p *syntax.ParamExp) {
-	plain := p.Param != nil && !p.Excl && !p.Length && !p.Width && !p.IsSet && p.Index == nil && p.Slice == nil && p.Repl == nil && p.Exp == nil && p.Names == 0
-	if !plain {
+// plainParam tells if p is $name or ${name}.
+func plainParam(p *syntax.ParamExp) bool {
+	return p.Param != nil && !p.Excl && !p.Length && !p.Width && !p.IsSet && p.Index == nil && p.Slice == nil && p.Repl == nil && p.Exp == nil && p.Names == 0
+}
+
+func (a *analyzer) param(e *expansion, p *syntax.ParamExp, split bool) {
+	if !plainParam(p) {
 		a.scan(p)
 		if p.Param != nil {
 			e.unknown = append(e.unknown, "$"+p.Param.Value)
@@ -63,15 +83,26 @@ func (a *analyzer) param(e *expansion, p *syntax.ParamExp) {
 		e.text += unknownPart
 		return
 	}
-	a.variable(e, p.Param.Value)
+	a.variable(e, p.Param.Value, split)
 }
 
-// variable adds the value of a variable to a word.
-func (a *analyzer) variable(e *expansion, name string) {
+// variable adds the value of a variable to a word. split: the value is not in quotes, so bash splits it at
+// space, tab and line end, and reads it as a glob. zsh does not.
+func (a *analyzer) variable(e *expansion, name string, split bool) {
 	v, ok := a.lookup(name)
+	_, ifs := a.vars["IFS"] // with a new IFS, bash can split each value
+	switch {
+	case !ok:
+		v = unknownPart
+	case split && (ifs || strings.ContainsAny(v, " \t\n*?[")):
+		// The shells run different words. A secret path in one of them stays one.
+		if slices.ContainsFunc(append(strings.Fields(v), v), SecretPath) {
+			a.group(session.GroupSecrets)
+		}
+		v, ok = splitPart, false
+	}
 	if !ok {
 		e.unknown = append(e.unknown, "$"+name)
-		v = unknownPart
 	}
 	e.text += v
 }
@@ -111,6 +142,54 @@ func unescape(s string, quoted bool) string {
 			}
 		}
 		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// numberText matches an empty text and a number of a shell, also with a base such as 10#09.
+var numberText = regexp.MustCompile(`^\s*([+-]?(0[xX][0-9a-fA-F]+|[0-9]+(#\w*)?))?\s*$`)
+
+// operand checks an operand of -eq and the other number tests of [[ ]]. bash runs it as arithmetic, which can
+// set a variable, also through the name of a variable. So the text must be a number or a plain name.
+func (a *analyzer) operand(x syntax.TestExpr) {
+	w, ok := x.(*syntax.Word)
+	if !ok {
+		a.unsure("arithmetic")
+		return
+	}
+	text := a.lineText(w.Parts)
+	for range maxLoops { // a name can give a name
+		if numberText.MatchString(text) {
+			return
+		}
+		if !syntax.ValidName(text) {
+			break
+		}
+		// A value from outside of the line is data.
+		if text = strings.ReplaceAll(a.vars[text], unknownPart, ""); text == "" {
+			return
+		}
+	}
+	a.unsure("arithmetic")
+}
+
+// lineText gives the text of a word that the line writes. A part that the check cannot read gives no text.
+func (a *analyzer) lineText(parts []syntax.WordPart) string {
+	var b strings.Builder
+	for _, p := range parts {
+		switch p := p.(type) {
+		case *syntax.Lit:
+			b.WriteString(p.Value)
+		case *syntax.SglQuoted:
+			b.WriteString(p.Value)
+		case *syntax.DblQuoted:
+			b.WriteString(a.lineText(p.Parts))
+		case *syntax.ParamExp:
+			if plainParam(p) {
+				v, _ := a.lookup(p.Param.Value)
+				b.WriteString(strings.ReplaceAll(v, unknownPart, ""))
+			}
+		}
 	}
 	return b.String()
 }

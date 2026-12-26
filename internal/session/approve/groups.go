@@ -107,6 +107,16 @@ func subcommandGroup(prog string, pos []string) session.AskGroup {
 	return ""
 }
 
+// wordGroups tells if the words of prog select its group.
+func wordGroups(prog string) bool {
+	switch prog {
+	case "gh", "oversire", "cargo", "terraform", "tofu", "brew", "security", "wrangler",
+		"npm", "pnpm", "yarn", "bun", "npx", "bunx", "pnpx":
+		return true
+	}
+	return false
+}
+
 // wordAt gives the word at i, or "".
 func wordAt(words []string) func(i int) string {
 	return func(i int) string {

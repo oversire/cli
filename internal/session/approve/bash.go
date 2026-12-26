@@ -18,6 +18,8 @@ const (
 	maxLoops  = 6 // loops in loops
 	// unknownPart marks the part of a word that the check cannot read.
 	unknownPart = "\x00"
+	// splitPart marks a known value that bash makes into other words. zsh keeps it as one word.
+	splitPart = unknownPart + "s"
 )
 
 // Env is what the check knows about the session.
@@ -33,7 +35,7 @@ type Command struct {
 	// Unknown lists the variables with no known value ("$NAME") and other unknown input ("xargs input").
 	Unknown   []string
 	Redirects []string // the files that its redirects name
-	From      string   // "", "$()", "bash -c" or "npm run <name>"
+	From      string   // "", "$()", "bash -c", "trap" or "npm run <name>"
 }
 
 // Analysis is what the check found in a shell line.
@@ -72,6 +74,7 @@ type analyzer struct {
 	from     string
 	depth    int
 	loops    int
+	piped    bool // in a part of a pipeline that reads the part before it
 }
 
 func (a *analyzer) unsure(why string) {
@@ -194,7 +197,7 @@ func (a *analyzer) foreground(s *syntax.Stmt) {
 			a.stmt(c.Stmt)
 		}
 	case *syntax.DeclClause:
-		a.decl(c)
+		a.declStmt(c, s.Redirs)
 	case *syntax.TestClause, *syntax.ArithmCmd:
 		a.scan(c)
 	case *syntax.LetClause:
@@ -221,6 +224,8 @@ func (a *analyzer) compoundRedirects(rs []*syntax.Redirect) {
 func (a *analyzer) binary(b *syntax.BinaryCmd) {
 	if b.Op == syntax.Pipe || b.Op == syntax.PipeAll {
 		a.sub(func() { a.stmt(b.X) })
+		defer func(piped bool) { a.piped = piped }(a.piped)
+		a.piped = true
 		a.maybe(func() { a.stmt(b.Y) }) // zsh runs the last part in the shell itself
 		return
 	}
@@ -298,6 +303,12 @@ func (a *analyzer) scan(n syntax.Node) {
 		case *syntax.ProcSubst:
 			a.unsure("process substitution")
 			return false
+		case *syntax.BinaryTest:
+			switch p.Op {
+			case syntax.TsEql, syntax.TsNeq, syntax.TsLss, syntax.TsLeq, syntax.TsGtr, syntax.TsGeq:
+				a.operand(p.X)
+				a.operand(p.Y)
+			}
 		}
 		a.sideEffect(x)
 		return true
@@ -309,6 +320,14 @@ func (a *analyzer) cmdSubst(p *syntax.CmdSubst) {
 		a.from = "$()"
 		a.stmts(p.Stmts)
 	})
+}
+
+func (a *analyzer) declStmt(c *syntax.DeclClause, redirs []*syntax.Redirect) {
+	if len(redirs) > 0 {
+		a.maybe(func() { a.decl(c) }) // the redirect can fail, and then the old values stay
+		return
+	}
+	a.decl(c)
 }
 
 // decl handles export, declare and typeset. The other forms (local, readonly, nameref) can stop a later value,
@@ -387,14 +406,17 @@ func (a *analyzer) assign(as *syntax.Assign) {
 		a.scan(as)
 		value = unknownPart
 	case as.Value != nil:
-		value = a.expand(as.Value).text
+		value = a.value(as.Value).text
 	}
 	a.vars[as.Name.Value] = value
 }
 
 func (a *analyzer) call(c *syntax.CallExpr, redirs []*syntax.Redirect) {
 	cmd := Command{}
-	a.redirects(redirs, &cmd)
+	input := a.redirects(redirs, &cmd)
+	if input != nil && a.piped {
+		input = append(input, unknownPart) // zsh gives the pipe and the redirect to the command
+	}
 	for _, w := range c.Args {
 		e := a.expand(w)
 		if e.text == "" && !quoted(w) {
@@ -409,9 +431,7 @@ func (a *analyzer) call(c *syntax.CallExpr, redirs []*syntax.Redirect) {
 	}
 	if len(cmd.Argv) == 0 {
 		// With no program, the assignments stay in the shell.
-		for _, as := range c.Assigns {
-			a.assign(as)
-		}
+		a.keep(c.Assigns, len(redirs) > 0)
 		if len(cmd.Redirects) > 0 || len(cmd.Unknown) > 0 {
 			a.record(cmd)
 		}
@@ -425,7 +445,24 @@ func (a *analyzer) call(c *syntax.CallExpr, redirs []*syntax.Redirect) {
 			prefix[as.Name.Value] = a.vars[as.Name.Value]
 		}
 	})
-	a.run(cmd, prefix)
+	a.run(cmd, prefix, input)
+	// A POSIX shell keeps the prefix of a special builtin.
+	switch cmd.Argv[0] {
+	case ":", ".", "break", "continue", "exec", "exit", "return", "set", "shift", "times", "trap", "unset":
+		for name := range prefix {
+			a.vars[name] = unknownPart
+		}
+	}
+}
+
+// keep sets the variables of assignments with no program. With a redirect that fails, zsh keeps the old value.
+func (a *analyzer) keep(assigns []*syntax.Assign, redirected bool) {
+	for _, as := range assigns {
+		a.assign(as)
+		if redirected {
+			a.vars[as.Name.Value] = unknownPart
+		}
+	}
 }
 
 func quoted(w *syntax.Word) bool {
@@ -438,42 +475,64 @@ func quoted(w *syntax.Word) bool {
 	})
 }
 
-// redirects reads the targets of redirects and the commands in here-documents.
-func (a *analyzer) redirects(rs []*syntax.Redirect, c *Command) {
+// redirects reads the targets of redirects and the commands in here-documents. input holds the texts
+// that they put on the standard input, with unknownPart for a text that the check cannot read.
+func (a *analyzer) redirects(rs []*syntax.Redirect, c *Command) (input []string) {
 	for _, r := range rs {
 		if r.N != nil && strings.HasPrefix(r.N.Value, "{") {
 			a.vars[strings.Trim(r.N.Value, "{}")] = unknownPart // {name}>file sets name
 		}
+		text := unknownPart
 		switch r.Op {
 		case syntax.Hdoc, syntax.DashHdoc:
-			if r.Hdoc != nil {
-				a.expand(r.Hdoc)
-			}
+			text = a.heredoc(r)
 		case syntax.WordHdoc:
-			hasCmd := false
-			syntax.Walk(r.Word, func(n syntax.Node) bool {
-				switch n.(type) {
-				case *syntax.CmdSubst, *syntax.ProcSubst:
-					hasCmd = true
-				}
-				return !hasCmd
-			})
-			if hasCmd {
-				a.unsure("here-string")
-			}
-			a.scan(r.Word)
+			text = a.hereString(r.Word)
 		default:
 			if r.Word != nil {
 				e := a.expand(r.Word)
 				c.Redirects = append(c.Redirects, e.text)
 				c.Unknown = append(c.Unknown, e.unknown...)
 			}
+			if r.Op != syntax.RdrIn && r.Op != syntax.RdrInOut && r.Op != syntax.DplIn {
+				continue
+			}
+		}
+		if r.N == nil || r.N.Value == "0" {
+			input = append(input, text)
 		}
 	}
+	return input
+}
+
+// heredoc reads a here-document. It gives the text that the command gets, or unknownPart.
+func (a *analyzer) heredoc(r *syntax.Redirect) string {
+	if r.Hdoc != nil {
+		a.value(r.Hdoc)
+	}
+	// Only the text of a quoted delimiter is sure to be that text.
+	switch {
+	case !quoted(r.Word) && !strings.Contains(r.Word.Lit(), `\`):
+		return unknownPart
+	case r.Hdoc == nil:
+		return ""
+	}
+	return r.Hdoc.Lit()
+}
+
+func (a *analyzer) hereString(w *syntax.Word) string {
+	syntax.Walk(w, func(n syntax.Node) bool {
+		switch n.(type) {
+		case *syntax.CmdSubst, *syntax.ProcSubst:
+			a.unsure("here-string")
+		}
+		return true
+	})
+	return a.value(w).text
 }
 
 // run follows wrappers (env, timeout, bash -c, npm run) down to the commands that really run.
-func (a *analyzer) run(c Command, prefix map[string]string) {
+func (a *analyzer) run(c Command, prefix map[string]string, input []string) {
 	for len(c.Argv) > 0 {
 		prog := path.Base(c.Argv[0])
 		if a.builtin(prog, c, prefix) {
@@ -481,8 +540,7 @@ func (a *analyzer) run(c Command, prefix map[string]string) {
 		}
 		switch prog {
 		case "bash", "sh", "zsh", "dash", "ksh":
-			if script, ok := shellScript(c.Argv[1:]); ok {
-				a.shell(script, prefix)
+			if a.shell(c, prefix, input) {
 				return
 			}
 		case "npm", "pnpm", "yarn", "bun":
@@ -498,10 +556,16 @@ func (a *analyzer) run(c Command, prefix map[string]string) {
 				defer func(dir string) { a.dir = dir }(a.dir)
 				a.dir = ""
 			}
+		case "xargs":
+			input = nil // xargs reads the input itself
 		}
 		inner, more, isWrapper := unwrap(prog, c.Argv[1:])
 		if !isWrapper {
 			a.record(c)
+			return
+		}
+		if hidden(c.Argv[1:len(c.Argv)-len(inner)], inner) {
+			a.unsure("program")
 			return
 		}
 		if inner == nil {
@@ -514,12 +578,23 @@ func (a *analyzer) run(c Command, prefix map[string]string) {
 	}
 }
 
+// hidden tells if the check cannot read the program of a wrapper, or bash can make it from the words
+// of the wrapper.
+func hidden(own, inner []string) bool {
+	if len(inner) > 0 && (isSplit(inner[0]) || strings.Contains(path.Base(inner[0]), unknownPart)) {
+		return true
+	}
+	return slices.ContainsFunc(own, isSplit)
+}
+
+func isSplit(word string) bool { return strings.Contains(word, splitPart) }
+
 // builtin handles a command that can change the shell. It tells if prog is one.
 func (a *analyzer) builtin(prog string, c Command, prefix map[string]string) bool {
 	args := c.Argv[1:]
 	switch prog {
-	case "eval", "source", ".", "export", "declare", "typeset", "local", "readonly", "let", "integer", "float":
-		// The check does not read the words of the builtins that declare or calculate here.
+	case "eval", "source", ".", "alias", "export", "declare", "typeset", "local", "readonly", "let", "integer", "float":
+		// The check does not read the words of the builtins that run text, declare or calculate here.
 		a.unsure(prog)
 		return true
 	case "cd":
@@ -530,6 +605,10 @@ func (a *analyzer) builtin(prog string, c Command, prefix map[string]string) boo
 		}
 	case "popd":
 		args = []string{unknownPart}
+	case "trap":
+		a.record(c)
+		a.trap(args)
+		return true
 	case "unset", "read", "mapfile", "readarray", "getopts", "printf", "print", "wait":
 		a.record(c)
 		a.writes(prog, args)
@@ -557,20 +636,60 @@ func (a *analyzer) reenv(prog string, args []string, prefix map[string]string) (
 		if name, value, ok := strings.Cut(x, "="); ok && !strings.HasPrefix(x, "-") {
 			prefix[name] = value
 		}
-		if prog == "env" && (strings.HasPrefix(x, "-C") || strings.HasPrefix(x, "--chdir")) {
+		if prog != "env" || !strings.HasPrefix(x, "-") {
+			continue
+		}
+		switch flag, _ := argFlag(x, envArgFlags); {
+		case flag == "-C" || strings.HasPrefix(x, "--chdir"):
 			moves = true
+		case flag == "-S" || strings.HasPrefix(x, "--split-string"):
+			a.unsure("env -S") // env makes its command from a text
 		}
 	}
 	return moves
 }
 
-// shell reads the script of a shell -c call.
-func (a *analyzer) shell(script string, prefix map[string]string) {
+// shell reads the script that a shell gets as text. It tells false when the shell runs a script file or
+// only prints.
+func (a *analyzer) shell(c Command, prefix map[string]string, input []string) (read bool) {
+	script, from := shellCall(c.Argv[1:])
+	switch {
+	case from == shellFile:
+		if isSplit(script) {
+			a.unsure("shell script")
+		}
+		return false
+	case from == shellInput && input == nil:
+		a.unsure("shell input")
+		return true
+	case from == shellInput:
+		script = strings.Join(input, "\n")
+	}
+	// The arguments of the script and the redirects can name a secret file.
+	if slices.ContainsFunc(c.Argv[1:], SecretPath) || slices.ContainsFunc(c.Redirects, SecretPath) {
+		a.group(session.GroupSecrets)
+	}
 	if strings.Contains(script, unknownPart) {
 		a.unsure("shell script")
-		return
+		return true
 	}
 	a.nested(script, a.dir, a.childVars(prefix), "bash -c")
+	return true
+}
+
+// trap reads the script of a trap. It runs at a time that the check does not know, so the folder and
+// the variables that it gets are unknown.
+func (a *analyzer) trap(args []string) {
+	if len(args) > 0 && args[0] == "--" {
+		args = args[1:]
+	}
+	switch {
+	case len(args) > 0 && strings.Contains(args[0], unknownPart):
+		a.unsure("trap")
+	// With one word, trap resets a signal. "-" and "" set no script, and a flag only prints.
+	case len(args) > 1 && args[0] != "" && !strings.HasPrefix(args[0], "-"):
+		a.nested(args[0], "", map[string]string{"HOME": unknownPart, "TMPDIR": unknownPart}, "trap")
+	}
 }
 
 // record adds a command and its groups.
@@ -579,9 +698,7 @@ func (a *analyzer) record(c Command) {
 	a.out.Commands = append(a.out.Commands, c)
 	gs := groupsOf(c, a.env)
 	for _, g := range gs {
-		if !slices.Contains(a.out.Groups, g) {
-			a.out.Groups = append(a.out.Groups, g)
-		}
+		a.group(g)
 	}
 	if len(c.Unknown) == 0 {
 		return
@@ -590,13 +707,21 @@ func (a *analyzer) record(c Command) {
 	if len(c.Argv) > 0 {
 		prog = path.Base(c.Argv[0])
 	}
-	if len(gs) > 0 || prog == "rm" || prog == "git" {
+	// The first two words after most programs select the group.
+	split := wordGroups(prog) && slices.ContainsFunc(c.Argv[1:min(3, len(c.Argv))], isSplit)
+	if len(gs) > 0 || prog == "rm" || prog == "git" || split {
 		u := c.Unknown[0]
 		if strings.HasPrefix(u, "$") {
 			a.unsure("variable " + u)
 		} else {
 			a.unsure("unknown " + u)
 		}
+	}
+}
+
+func (a *analyzer) group(g session.AskGroup) {
+	if !slices.Contains(a.out.Groups, g) {
+		a.out.Groups = append(a.out.Groups, g)
 	}
 }
 
@@ -626,18 +751,64 @@ func (a *analyzer) chdir(args []string, prefix map[string]string) {
 	a.vars["PWD"], a.vars["OLDPWD"] = cmp.Or(a.dir, unknownPart), unknownPart
 }
 
-// shellScript gives the script text of `bash -c`. Flags such as -lc count.
-func shellScript(args []string) (string, bool) {
-	for i, x := range args {
-		if !strings.HasPrefix(x, "-") || x == "--" {
-			return "", false
-		}
-		if !strings.HasPrefix(x, "--") && strings.Contains(x, "c") && i+1 < len(args) {
-			return args[i+1], true
+type shellSource int
+
+const (
+	shellFile  shellSource = iota // a script file, or no script
+	shellText                     // the word after -c
+	shellInput                    // the standard input
+)
+
+// shellCall tells where a shell gets its script. script is the text of -c or the name of the script file.
+func shellCall(args []string) (script string, from shellSource) {
+	on, off, args := shellFlags(args)
+	switch text := strings.Contains(on+off, "c"); {
+	case !text && strings.Contains(on, "n"):
+		return "", shellFile // the shell runs nothing
+	case text && len(args) == 0:
+		return unknownPart, shellText
+	case text:
+		return args[0], shellText
+	case strings.Contains(on+off, "s") || len(args) == 0 || args[0] == "/dev/stdin" || args[0] == "/dev/fd/0":
+		return "", shellInput
+	}
+	return args[0], shellFile
+}
+
+// shellFlags reads the flags of a shell. on holds the letters of the -x words and off those of the +x words.
+// --version and --help count as -n.
+func shellFlags(args []string) (on, off string, rest []string) {
+	for len(args) > 0 {
+		x := args[0]
+		switch {
+		case x == "-" || x == "--":
+			return on, off, args[1:]
+		case strings.HasPrefix(x, "--"):
+			args = args[1:]
+			switch x {
+			case "--version", "--help":
+				on += "n"
+			case "--rcfile", "--init-file":
+				args = args[min(1, len(args)):]
+			}
+		case len(x) > 1 && (x[0] == '-' || x[0] == '+'):
+			if x[0] == '-' {
+				on += x[1:]
+			} else {
+				off += x[1:]
+			}
+			names := strings.Count(x, "o") + strings.Count(x, "O") // each one takes a name
+			args = args[1:]
+			args = args[min(names, len(args)):]
+		default:
+			return on, off, args
 		}
 	}
-	return "", false
+	return on, off, nil
 }
+
+// envArgFlags are the flags of env that take an argument.
+var envArgFlags = []string{"-u", "-C", "-P", "-S"} //nolint:gochecknoglobals // a constant list
 
 // unwrap gives the command that a wrapper runs. more is true when the wrapper adds input (xargs).
 // inner is nil when the wrapper runs no command. ok is false when prog is no wrapper.
@@ -645,7 +816,7 @@ func unwrap(prog string, args []string) (inner []string, more, ok bool) {
 	switch prog {
 	case "nohup", "builtin": // the command starts at the first argument
 	case "env":
-		args = dropWhile(skipFlags(args, "-u", "-C", "-S"), func(x string) bool { return strings.Contains(x, "=") && !strings.HasPrefix(x, "-") })
+		args = dropWhile(skipFlags(args, envArgFlags...), func(x string) bool { return strings.Contains(x, "=") && !strings.HasPrefix(x, "-") })
 	case "timeout":
 		args = skipFlags(args, "-s", "-k")
 		args = args[min(1, len(args)):] // the duration
@@ -684,11 +855,27 @@ func skipFlags(args []string, withArg ...string) []string {
 		if f == "--" {
 			break
 		}
-		if slices.Contains(withArg, f) && len(args) > 0 {
+		if flag, value := argFlag(f, withArg); flag != "" && value == "" && len(args) > 0 {
 			args = args[1:]
 		}
 	}
 	return args
+}
+
+// argFlag finds the flag of withArg in one word, also in a group such as -iu. value is the rest of the word.
+func argFlag(word string, withArg []string) (flag, value string) {
+	if slices.Contains(withArg, word) {
+		return word, ""
+	}
+	if strings.HasPrefix(word, "--") {
+		return "", ""
+	}
+	for i := 1; i < len(word); i++ {
+		if f := "-" + word[i:i+1]; slices.Contains(withArg, f) {
+			return f, word[i+1:]
+		}
+	}
+	return "", ""
 }
 
 func dropWhile(args []string, drop func(string) bool) []string {
