@@ -226,6 +226,10 @@ func (c *Client) read(ctx, sctx context.Context, conn *websocket.Conn) error {
 			conn.Close(websocket.StatusNormalClosure, "refused")
 			return &RefusedError{Reason: m.Reason, Contracts: m.Contracts}
 		case orders.Order:
+			if m.Order.Payload == nil {
+				c.badMessage(ctx, data, errors.New("it has no payload"))
+				continue
+			}
 			c.orders.Go(func() { c.handle(ctx, m.Order) })
 		case orders.Update:
 			if c.OnUpdate != nil {
