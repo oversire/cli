@@ -36,13 +36,6 @@ type SkillReview struct {
 	ShipMerges, Cleanup bool
 }
 
-// ImpactedTests is the test scope of each agent in each project. The skill, the prompt of a worker, the worker text
-// of a conductor run and the fix prompt of a review hold it.
-const ImpactedTests = "Run only the impacted tests, through `oversire verify -- <command>`. A test is impacted when it covers code of your diff: " +
-	"the tests of the changed packages, modules or files, of the direct callers of a changed exported name, and of the readers of a changed shared file " +
-	"(a contract, a schema, a fixture). The impacted tests must cover each changed behavior. Do not run a full suite. " +
-	"Do not run a test again when its inputs did not change."
-
 type Skill struct {
 	fs   fs.FS
 	tmpl *template.Template

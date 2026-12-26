@@ -2128,6 +2128,7 @@ The layout:
 | `internal/usage` | The usage, span and price types, the time math, the tie math, and the store of the usage rows and spans on `telemetry.db`, with its retention. |
 | `internal/code/wtgroup` | The folders of a worktree group. |
 | `internal/code/binding` | The bindings of items to worktrees and the worktree scan. |
+| `internal/code/review` | The types of the review gate. |
 | `internal/code/openin` | Shows a folder in the file manager or in a terminal of this machine. |
 | `internal/code/gitwatch` | Makes the git event rows from the reflogs, with kqueue on macOS. |
 | `service` | LaunchAgent, systemd unit and logon task. |

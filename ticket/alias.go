@@ -5,7 +5,7 @@ import (
 	"github.com/oversire/cli/internal/tracker/groom"
 )
 
-// internal/session holds the session ledger, and internal/tracker/groom the Groom check and the applied lines.
+// internal/session holds the session ledger and the test scope, and internal/tracker/groom the Groom check and the applied lines.
 type (
 	Actor         = groom.Actor
 	AppliedLine   = groom.AppliedLine
@@ -14,6 +14,8 @@ type (
 	SessionLister = session.SessionLister
 	SessionRecord = session.TicketSession
 )
+
+const ImpactedTests = session.ImpactedTests
 
 var (
 	AppliedDrafts = groom.AppliedDrafts
