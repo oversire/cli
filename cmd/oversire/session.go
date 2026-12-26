@@ -197,39 +197,18 @@ func (c *cli) session(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(sessionUsage)}
 	}
+	commands := map[string]func(context.Context, []string) error{
+		"ls": c.sessionLs, "show": c.sessionShow, "ask": c.sessionAsk, "turns": c.sessionTurns, "watch": c.sessionWatch,
+		"handover": c.sessionHandover, "answer": c.sessionAnswer, "plan": c.sessionPlan, "options": c.sessionOptions,
+		"new": c.sessionNew, "result": c.sessionResult, "refresh": c.sessionRefresh, "keep-going": c.sessionKeepGoing,
+		"resume": c.sessionResume, "account": c.sessionAccount,
+	}
+	if run, ok := commands[args[0]]; ok {
+		return run(ctx, args[1:])
+	}
 	switch args[0] {
-	case "ls":
-		return c.sessionLs(ctx, args[1:])
-	case "show":
-		return c.sessionShow(ctx, args[1:])
-	case "ask":
-		return c.sessionAsk(ctx, args[1:])
-	case "turns":
-		return c.sessionTurns(ctx, args[1:])
-	case "watch":
-		return c.sessionWatch(ctx, args[1:])
-	case "handover":
-		return c.sessionHandover(ctx, args[1:])
-	case "answer":
-		return c.sessionAnswer(ctx, args[1:])
 	case "start", "send", "reveal", "history", "tail":
 		return c.sessionApp(ctx, args[0], args[1:])
-	case "plan":
-		return c.sessionPlan(ctx, args[1:])
-	case "options":
-		return c.sessionOptions(ctx, args[1:])
-	case "new":
-		return c.sessionNew(ctx, args[1:])
-	case "result":
-		return c.sessionResult(ctx, args[1:])
-	case "refresh":
-		return c.sessionRefresh(ctx, args[1:])
-	case "keep-going":
-		return c.sessionKeepGoing(ctx, args[1:])
-	case "resume":
-		return c.sessionResume(ctx, args[1:])
-	case "account":
-		return c.sessionAccount(ctx, args[1:])
 	case "stop", "summary", "about":
 		return c.sessionAct(ctx, args[0], args[1:])
 	}
@@ -602,36 +581,50 @@ func (c *cli) sessionWatch(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	v := session.StreamView(*view)
-	if v == "" {
-		v = session.ViewTerminal
+	at := session.StreamAttach{View: session.StreamView(*view), Cols: 120, Rows: 40}
+	if at.View == "" {
+		at.View = session.ViewTerminal
 		if x.View == session.SessionViewChat || (x.View == "" && x.Runtime == agent.RuntimeOversire) {
-			v = session.ViewChat
+			at.View = session.ViewChat
 		}
+	}
+	if at.View == session.ViewChat {
+		at.After = after
 	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	conn, err := s.attach(ctx, sessionPath(x.ID, "/stream", q), at)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.CloseNow() }()
+	return c.sessionFollow(ctx, conn)
+}
+
+// attach opens the live stream at path and attaches with at. The caller closes the connection.
+func (s sessionClient) attach(ctx context.Context, path string, at session.StreamAttach) (*websocket.Conn, error) {
 	var opts *websocket.DialOptions
 	if s.d.token != "" {
 		opts = &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + s.d.token}}}
 	}
-	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(s.d.base, "http")+sessionPath(x.ID, "/stream", q), opts)
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(s.d.base, "http")+path, opts)
 	if err != nil {
-		return &exitError{3, s.d.noAnswer()}
+		return nil, &exitError{3, s.d.noAnswer()}
 	}
-	defer conn.CloseNow()
 	conn.SetReadLimit(4 << 20)
-	at := session.StreamAttach{View: v, Cols: 120, Rows: 40}
-	if v == session.ViewChat {
-		at.After = after
-	}
 	frame, err := session.Encode(at)
+	if err == nil {
+		err = conn.Write(ctx, websocket.MessageText, frame)
+	}
 	if err != nil {
-		return err
+		_ = conn.CloseNow()
+		return nil, err
 	}
-	if err := conn.Write(ctx, websocket.MessageText, frame); err != nil {
-		return err
-	}
+	return conn, nil
+}
+
+// sessionFollow prints each frame of the stream until the session ends, the daemon closes it or ctx ends.
+func (c *cli) sessionFollow(ctx context.Context, conn *websocket.Conn) error {
 	for {
 		typ, data, err := conn.Read(ctx)
 		if err != nil {
@@ -641,15 +634,8 @@ func (c *cli) sessionWatch(ctx context.Context, args []string) error {
 			return err
 		}
 		if typ == websocket.MessageBinary {
-			_, seq, out, err := session.DecodeBinary(data)
-			if err != nil {
+			if err := c.sessionOutput(ctx, conn, data); err != nil {
 				return err
-			}
-			if _, err := c.out.Write(out); err != nil {
-				return err
-			}
-			if ack, err := session.Encode(session.StreamAck{Seq: seq}); err == nil {
-				_ = conn.Write(ctx, websocket.MessageText, ack)
 			}
 			continue
 		}
@@ -669,6 +655,21 @@ func (c *cli) sessionWatch(ctx context.Context, args []string) error {
 			return &exitError{1, fmt.Errorf("%s: %s", f.Code, f.Message)}
 		}
 	}
+}
+
+// sessionOutput writes the terminal output of a binary frame and acknowledges it.
+func (c *cli) sessionOutput(ctx context.Context, conn *websocket.Conn, data []byte) error {
+	_, seq, out, err := session.DecodeBinary(data)
+	if err != nil {
+		return err
+	}
+	if _, err := c.out.Write(out); err != nil {
+		return err
+	}
+	if ack, err := session.Encode(session.StreamAck{Seq: seq}); err == nil {
+		_ = conn.Write(ctx, websocket.MessageText, ack)
+	}
+	return nil
 }
 
 // sessionHandover moves the view of a session to chat or terminal.
@@ -698,131 +699,155 @@ func (c *cli) sessionHandover(ctx context.Context, args []string) error {
 	return nil
 }
 
+// sessionReply is the answer of one call of session answer: to a permission or to a question.
+type sessionReply struct {
+	permission, question, item, note string
+	allow, deny                      bool
+	choices                          stringList
+	pos                              []string // the session id, then the text of an answer
+}
+
+// request gives the route below the session and the body of the answer.
+func (a sessionReply) request() (string, any, error) {
+	if a.permission != "" {
+		if len(a.pos) != 1 || a.allow == a.deny || a.item != "" || len(a.choices) > 0 || a.note != "" {
+			return "", nil, sessionUsageErr(nil)
+		}
+		return "/permission", map[string]any{"permission": a.permission, "allow": a.allow}, nil
+	}
+	text := ""
+	if len(a.pos) == 2 {
+		text = a.pos[1]
+	}
+	if len(a.pos) > 2 || a.item == "" || a.allow || a.deny || (strings.TrimSpace(text) == "") == (len(a.choices) == 0) {
+		return "", nil, sessionUsageErr(errors.New("give the item and an answer: a text or a --choice"))
+	}
+	it := session.QuestionAnswerItem{ID: a.item, Choices: []string(a.choices), Other: text}
+	if it.Choices == nil {
+		it.Choices = []string{}
+	}
+	return "/answer", session.QuestionAnswer{ID: a.question, Items: []session.QuestionAnswerItem{it}, Note: a.note}, nil
+}
+
 // sessionAnswer answers the open permission or question of a session of a direct order.
 func (c *cli) sessionAnswer(ctx context.Context, args []string) error {
 	fs := sessionFlags("answer")
-	permission := fs.String("permission", "", "the id of the permission to answer")
-	allow := fs.Bool("allow", false, "allow the permission")
-	deny := fs.Bool("deny", false, "deny the permission")
-	question := fs.String("question", "", "the id of the question to answer")
-	item := fs.String("item", "", "the id of the question item to answer")
-	note := fs.String("note", "", "a note for the agent")
-	var choices stringList
-	fs.Var(&choices, "choice", "an option label of the item; repeat it for more")
-	pos, err := workerParse(fs, args)
-	if err != nil {
+	var a sessionReply
+	fs.StringVar(&a.permission, "permission", "", "the id of the permission to answer")
+	fs.BoolVar(&a.allow, "allow", false, "allow the permission")
+	fs.BoolVar(&a.deny, "deny", false, "deny the permission")
+	fs.StringVar(&a.question, "question", "", "the id of the question to answer")
+	fs.StringVar(&a.item, "item", "", "the id of the question item to answer")
+	fs.StringVar(&a.note, "note", "", "a note for the agent")
+	fs.Var(&a.choices, "choice", "an option label of the item; repeat it for more")
+	var err error
+	if a.pos, err = workerParse(fs, args); err != nil {
 		return sessionUsageErr(err)
 	}
-	if len(pos) < 1 || (*permission == "") == (*question == "") {
+	if len(a.pos) < 1 || (a.permission == "") == (a.question == "") {
 		return sessionUsageErr(nil)
 	}
-	path := "/v1/runner-sessions/" + url.PathEscape(pos[0])
-	var body any
-	switch {
-	case *permission != "":
-		if len(pos) != 1 || *allow == *deny || *item != "" || len(choices) > 0 || *note != "" {
-			return sessionUsageErr(nil)
-		}
-		body = map[string]any{"permission": *permission, "allow": *allow}
-		path += "/permission"
-	default:
-		text := ""
-		if len(pos) == 2 {
-			text = pos[1]
-		}
-		if len(pos) > 2 || *item == "" || *allow || *deny || (strings.TrimSpace(text) == "") == (len(choices) == 0) {
-			return sessionUsageErr(errors.New("give the item and an answer: a text or a --choice"))
-		}
-		it := session.QuestionAnswerItem{ID: *item, Choices: []string(choices), Other: text}
-		if it.Choices == nil {
-			it.Choices = []string{}
-		}
-		body = session.QuestionAnswer{ID: *question, Items: []session.QuestionAnswerItem{it}, Note: *note}
-		path += "/answer"
+	rest, body, err := a.request()
+	if err != nil {
+		return err
 	}
 	s, err := c.sessionClient()
 	if err != nil {
 		return err
 	}
-	if err := s.call(ctx, http.MethodPost, path, body, nil); err != nil {
+	if err := s.call(ctx, http.MethodPost, "/v1/runner-sessions/"+url.PathEscape(a.pos[0])+rest, body, nil); err != nil {
 		return err
 	}
 	fmt.Fprintln(c.out, "Answered the session.")
 	return nil
 }
 
-// sessionApp runs the session actions that take an item key: start, send, reveal, history and tail.
-func (c *cli) sessionApp(ctx context.Context, sub string, args []string) error {
-	f := c.newAppFlags("session " + sub)
-	var root, agent, model, note string
-	var place *string
-	var lines int
+// sessionAppCall is one call of a session action on an item.
+type sessionAppCall struct {
+	key, root, agent, model, note, place string
+	lines                                int
+	pos                                  []string
+}
+
+func parseSessionApp(f *appFlags, sub string, args []string) (sessionAppCall, error) {
+	var a sessionAppCall
 	switch sub {
 	case "start":
-		f.fs.StringVar(&root, "root", "", "the Orca workspace folder; the default is the saved workspace of the project")
-		f.fs.StringVar(&agent, "agent", "", "the agent: a CLI such as claude, or orca:<id> for an agent kind of Orca; the default is the project default")
-		f.fs.StringVar(&model, "model", "", "the model of the agent, for example a model of an Orca agent; the default is the model of the agent")
-		place = f.fs.String("in", "", "where the session opens: tab or workspace; the default is the setting of the project")
-		f.fs.StringVar(&note, "note", "", "text that the prompt of the agent gets at its end")
+		f.fs.StringVar(&a.root, "root", "", "the Orca workspace folder; the default is the saved workspace of the project")
+		f.fs.StringVar(&a.agent, "agent", "", "the agent: a CLI such as claude, or orca:<id> for an agent kind of Orca; the default is the project default")
+		f.fs.StringVar(&a.model, "model", "", "the model of the agent, for example a model of an Orca agent; the default is the model of the agent")
+		f.fs.StringVar(&a.place, "in", "", "where the session opens: tab or workspace; the default is the setting of the project")
+		f.fs.StringVar(&a.note, "note", "", "text that the prompt of the agent gets at its end")
 	case "tail":
-		f.fs.IntVar(&lines, "lines", 0, "the number of lines, 200 at most")
+		f.fs.IntVar(&a.lines, "lines", 0, "the number of lines, 200 at most")
 	}
-	pos, err := f.parse(args)
-	if err != nil {
-		return sessionUsageErr(err)
+	var err error
+	if a.pos, err = f.parse(args); err != nil {
+		return a, sessionUsageErr(err)
 	}
 	want := 1
 	if sub == "send" {
 		want = 2
 	}
-	if len(pos) != want || lines < 0 || lines > 200 {
-		return sessionUsageErr(nil)
+	if len(a.pos) != want || a.lines < 0 || a.lines > 200 {
+		return a, sessionUsageErr(nil)
 	}
-	key, err := session.NormalKey(pos[0])
+	if a.key, err = session.NormalKey(a.pos[0]); err != nil {
+		return a, sessionUsageErr(err)
+	}
+	return a, nil
+}
+
+// start adds the flags of session start that have a value to args.
+func (a sessionAppCall) start(args map[string]any) error {
+	if a.root != "" {
+		args["root"] = a.root
+	}
+	if a.agent != "" {
+		args["agent"] = a.agent
+	}
+	if a.model != "" {
+		args["model"] = a.model
+	}
+	if a.note != "" {
+		args["note"] = a.note
+	}
+	if a.place != "" {
+		if a.place != "tab" && a.place != "workspace" {
+			return sessionUsageErr(errors.New("--in takes tab or workspace"))
+		}
+		args["in"] = a.place
+	}
+	return nil
+}
+
+// sessionApp runs the session actions that take an item key: start, send, reveal, history and tail.
+func (c *cli) sessionApp(ctx context.Context, sub string, args []string) error {
+	f := c.newAppFlags("session " + sub)
+	call, err := parseSessionApp(f, sub, args)
 	if err != nil {
-		return sessionUsageErr(err)
+		return err
 	}
-	a := map[string]any{"key": key}
+	a := map[string]any{"key": call.key}
 	var show func(json.RawMessage) error
-	var action string
 	switch sub {
 	case "start":
-		action = "session.start"
-		if root != "" {
-			a["root"] = root
-		}
-		if agent != "" {
-			a["agent"] = agent
-		}
-		if model != "" {
-			a["model"] = model
-		}
-		if note != "" {
-			a["note"] = note
-		}
-		if place != nil && *place != "" {
-			if *place != "tab" && *place != "workspace" {
-				return sessionUsageErr(errors.New("--in takes tab or workspace"))
-			}
-			a["in"] = *place
+		if err := call.start(a); err != nil {
+			return err
 		}
 	case "send":
-		action = "session.send"
-		if strings.TrimSpace(pos[1]) == "" {
+		if strings.TrimSpace(call.pos[1]) == "" {
 			return sessionUsageErr(errors.New("the text is empty"))
 		}
-		a["text"] = pos[1]
-	case "reveal":
-		action = "session.reveal"
+		a["text"] = call.pos[1]
 	case "history":
-		action, show = "session.history", c.printData
+		show = c.printData
 	case "tail":
-		action = "session.tail"
-		if lines > 0 {
-			a["lines"] = lines
+		if call.lines > 0 {
+			a["lines"] = call.lines
 		}
 	}
-	return c.runAction(ctx, f, action, a, show)
+	return c.runAction(ctx, f, "session."+sub, a, show)
 }
 
 // sessionPlan starts one Plan session for many items of one project, in the given order (OVERSIRE-1088).
