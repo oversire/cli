@@ -1,4 +1,4 @@
-package wire
+package usage
 
 import (
 	"errors"
@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/oversire/cli/internal/agent"
 )
 
 // The prices of the agent accounts and the estimated cost. USD only. Contract: contract/schema/store.json (RateRow,
@@ -294,7 +296,7 @@ func (c RateCard) Check() error { return joinProblems(c.Problems()) }
 // Problems gives the problems of the pricing, one line each, in a fixed order. The Swift AccountPricing.problems gives the same lines.
 func (p AccountPricing) Problems() []string {
 	var out []string
-	if !ValidAccountID(p.Account) {
+	if !agent.ValidAccountID(p.Account) {
 		out = append(out, "The account id is <harness>:<name>, for example claude:btd.")
 	}
 	if p.Card != "" && !ValidCardID(p.Card) {
