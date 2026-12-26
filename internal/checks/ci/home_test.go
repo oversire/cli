@@ -24,15 +24,15 @@ func homeServer(t *testing.T, s *seen) *httptest.Server {
 		case "/v1/ci/wait":
 			if r.URL.Query().Get("repo") == "o/x" {
 				w.WriteHeader(http.StatusNotFound)
-				w.Write([]byte(`{"error":"OverSire does not track o/x."}`))
+				_, _ = w.Write([]byte(`{"error":"OverSire does not track o/x."}`))
 				return
 			}
-			json.NewEncoder(w).Encode(checks.CIRollup{Repo: "o/r", State: checks.CIRunning, Rev: "r1"})
+			_ = json.NewEncoder(w).Encode(checks.CIRollup{Repo: "o/r", State: checks.CIRunning, Rev: "r1"})
 		case "/v1/ci/watches":
-			json.NewEncoder(w).Encode(checks.CIWatchAnswer{Done: false, Notify: "queued"})
+			_ = json.NewEncoder(w).Encode(checks.CIWatchAnswer{Done: false, Notify: "queued"})
 		default:
 			w.WriteHeader(http.StatusNotFound)
-			w.Write([]byte(`{"error":"OverSire does not track o/x."}`))
+			_, _ = w.Write([]byte(`{"error":"OverSire does not track o/x."}`))
 		}
 	})))
 	t.Cleanup(srv.Close)

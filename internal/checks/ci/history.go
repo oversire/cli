@@ -83,7 +83,7 @@ func (b *Book) PutJobs(repo, run string, attempt int, jobs []checks.CIJob) error
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // it does nothing after a commit
 	if _, err := tx.Exec("DELETE FROM jobs WHERE repo = ? AND run = ? AND attempt = ?", repo, run, attempt); err != nil {
 		return err
 	}
@@ -224,9 +224,9 @@ func (b *Book) attach(runs []HistoryRun, q HistoryQuery) error {
 				continue
 			}
 			j.CreatedAt, j.StartedAt, j.CompletedAt = isoMillis(created), isoMillis(started), isoMillis(completed)
-			json.Unmarshal([]byte(labels), &j.Labels)
+			_ = json.Unmarshal([]byte(labels), &j.Labels)
 			if steps != "" {
-				json.Unmarshal([]byte(steps), &j.Steps)
+				_ = json.Unmarshal([]byte(steps), &j.Steps)
 			}
 			runs[i].addJob(j, q.WithJobs)
 		}

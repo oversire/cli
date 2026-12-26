@@ -142,7 +142,7 @@ func (b *Book) PutRuns(repo string, runs []checks.CIRun) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // it does nothing after a commit
 	for _, r := range runs {
 		updated := parseTime(r.UpdatedAt)
 		if updated.IsZero() {

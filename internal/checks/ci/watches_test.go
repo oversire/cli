@@ -178,7 +178,7 @@ func TestWatchesRunDropsEnded(t *testing.T) {
 	a, w, f := newWatches(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { w.Run(ctx); close(done) }()
+	go func() { _ = w.Run(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
 	if _, err := w.Add(checks.CIWatchRequest{Repo: "o/r", Ref: "main"}, "mba"); err != nil {
 		t.Fatal(err)

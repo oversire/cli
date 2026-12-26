@@ -26,7 +26,7 @@ type FakeCI struct {
 	approved map[string]bool // run ids
 }
 
-var account = vendors.AccountID{Provider: "fake-ci", ID: "fake"}
+func account() vendors.AccountID { return vendors.AccountID{Provider: "fake-ci", ID: "fake"} }
 
 func NewFakeCI() *FakeCI {
 	c := &FakeCI{Caps: []vendors.Capability{checks.CapCancel, checks.CapRerun}, approved: map[string]bool{}}
@@ -36,8 +36,8 @@ func NewFakeCI() *FakeCI {
 	return c
 }
 
-func (c *FakeCI) ID() string                  { return account.Provider }
-func (c *FakeCI) Account() vendors.AccountID  { return account }
+func (c *FakeCI) ID() string                  { return account().Provider }
+func (c *FakeCI) Account() vendors.AccountID  { return account() }
 func (c *FakeCI) Flags() []vendors.Capability { return slices.Clone(c.Caps) }
 
 func (c *FakeCI) PollPolicy() vendors.PollPolicy {
@@ -77,7 +77,7 @@ func (c *FakeCI) add(branch, event, status, conclusion string) checks.CIRun {
 }
 
 func (c *FakeCI) RepoRef(path string) vendors.RepoRef {
-	return vendors.RepoRef{Account: account, Path: path, URL: "https://code.fake/" + path}
+	return vendors.RepoRef{Account: account(), Path: path, URL: "https://code.fake/" + path}
 }
 
 func (c *FakeCI) Workflows(context.Context, vendors.RepoRef) ([]checks.CIWorkflow, error) {
@@ -191,7 +191,7 @@ func (c *FakeCI) Dispatch(_ context.Context, r vendors.RepoRef, _, ref string, _
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	run := c.add(ref, "workflow_dispatch", "queued", "")
-	return &checks.RunRef{Account: account, Repo: &r, ID: run.ID, Attempt: run.Attempt}, nil
+	return &checks.RunRef{Account: account(), Repo: &r, ID: run.ID, Attempt: run.Attempt}, nil
 }
 
 func (c *FakeCI) DeployGates(_ context.Context, ref checks.RunRef) ([]checks.DeployGate, error) {

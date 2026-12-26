@@ -54,20 +54,9 @@ func NewWatches(index RollupIndex, clock func() time.Time) *Watches {
 
 // Add adds or extends the watch of a ref. A rollup that has ended gives done and no watch.
 func (w *Watches) Add(req checks.CIWatchRequest, machine string) (checks.CIWatchAnswer, error) {
-	ref, err := ParseRef(req.Ref)
+	ref, repo, ttl, err := watchTarget(req)
 	if err != nil {
-		return checks.CIWatchAnswer{}, invalid("Give the ref.")
-	}
-	ttl := req.TTL
-	if ttl == 0 {
-		ttl = defaultWatchTTL
-	}
-	if ttl < minWatchTTL || ttl > maxWatchTTL {
-		return checks.CIWatchAnswer{}, ErrBadTTL
-	}
-	repo := strings.TrimSpace(req.Repo)
-	if parts := strings.Split(repo, "/"); len(parts) < 2 || slices.Contains(parts, "") {
-		return checks.CIWatchAnswer{}, invalid("Give the repo as owner/name.")
+		return checks.CIWatchAnswer{}, err
 	}
 	st, err := w.index.Repo(repo)
 	if err != nil {
@@ -97,13 +86,38 @@ func (w *Watches) Add(req checks.CIWatchRequest, machine string) (checks.CIWatch
 		nw.Branch = req.Ref
 	}
 	nw.ID = watchID(nw)
+	nw = w.keep(nw)
+	return checks.CIWatchAnswer{Watch: &nw, Rollup: &roll}, nil
+}
 
+// watchTarget checks a request and gives its ref, its repo and its time to live in seconds.
+func watchTarget(req checks.CIWatchRequest) (ref Ref, repo string, ttl int, err error) {
+	ref, err = ParseRef(req.Ref)
+	if err != nil {
+		return ref, "", 0, invalid("Give the ref.")
+	}
+	ttl = req.TTL
+	if ttl == 0 {
+		ttl = defaultWatchTTL
+	}
+	if ttl < minWatchTTL || ttl > maxWatchTTL {
+		return ref, "", 0, ErrBadTTL
+	}
+	repo = strings.TrimSpace(req.Repo)
+	if parts := strings.Split(repo, "/"); len(parts) < 2 || slices.Contains(parts, "") {
+		return ref, "", 0, invalid("Give the repo as owner/name.")
+	}
+	return ref, repo, ttl, nil
+}
+
+// keep stores the watch and sends the live list. A watch that is there keeps its data and takes the later end.
+func (w *Watches) keep(nw checks.CIWatch) checks.CIWatch {
 	w.mu.Lock()
 	if old, ok := w.list[nw.ID]; ok {
-		nw = old
-		if old.ExpiresAt == nil || exp.After(*old.ExpiresAt) {
-			nw.ExpiresAt, nw.TTL = &exp, ttl
+		if old.ExpiresAt == nil || nw.ExpiresAt.After(*old.ExpiresAt) {
+			old.ExpiresAt, old.TTL = nw.ExpiresAt, nw.TTL
 		}
+		nw = old
 	} else if len(w.list) >= maxWatches {
 		w.dropFirstToExpire()
 	}
@@ -111,7 +125,7 @@ func (w *Watches) Add(req checks.CIWatchRequest, machine string) (checks.CIWatch
 	list := w.live()
 	w.mu.Unlock()
 	w.send(list)
-	return checks.CIWatchAnswer{Watch: &nw, Rollup: &roll}, nil
+	return nw
 }
 
 func watchID(x checks.CIWatch) string {

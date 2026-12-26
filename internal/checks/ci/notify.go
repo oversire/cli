@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -31,12 +30,13 @@ const (
 	notifyFloor    = time.Second
 	notifySendTry  = 3
 	notifyLineMax  = 200
+	statusNotFound = 404
 )
 
 var (
-	ErrNoSession  = errors.New("OverSire does not know this agent session.")
-	ErrCannotSend = errors.New("OverSire cannot send text into this session. Use oversire ci wait without --notify.")
-	ErrFull       = errors.New("OverSire has too many notify jobs. Wait for one to end.")
+	ErrNoSession  = errors.New("OverSire does not know this agent session.")                                          //nolint:staticcheck // a person reads the text
+	ErrCannotSend = errors.New("OverSire cannot send text into this session. Use oversire ci wait without --notify.") //nolint:staticcheck // a person reads the text
+	ErrFull       = errors.New("OverSire has too many notify jobs. Wait for one to end.")                             //nolint:staticcheck // a person reads the text
 )
 
 // SessionFinder finds a session of this daemon (the session book).
@@ -101,7 +101,7 @@ func NewNotifier(sessions SessionFinder, sender Sender, waiter RollupWaiter, wat
 }
 
 // Start adds the watch and queues the job. A rollup that has ended gives done and no job.
-func (n *Notifier) Start(_ context.Context, req checks.CIWatchRequest) (checks.CIWatchAnswer, error) {
+func (n *Notifier) Start(ctx context.Context, req checks.CIWatchRequest) (checks.CIWatchAnswer, error) {
 	until, err := checks.ParseCIWaitUntil(string(req.Until))
 	if err != nil {
 		return checks.CIWatchAnswer{}, invalid("%s", err)
@@ -148,7 +148,7 @@ func (n *Notifier) Start(_ context.Context, req checks.CIWatchRequest) (checks.C
 	err = n.save()
 	n.mu.Unlock()
 	if err != nil {
-		n.Log.Warn("ci notify: save the jobs", "err", err)
+		n.Log.WarnContext(ctx, "ci notify: save the jobs", "err", err)
 	}
 	n.launch(job, false)
 	return checks.CIWatchAnswer{Watch: ans.Watch, Notify: "queued"}, nil
@@ -286,7 +286,7 @@ func (n *Notifier) run(j NotifyJob, extend bool) {
 		switch {
 		case n.ctx.Err() != nil:
 			return
-		case errors.As(err, &he) && he.Status == http.StatusNotFound:
+		case errors.As(err, &he) && he.Status == statusNotFound:
 			n.finish(j, notFoundText(j, he.Text))
 			return
 		case err != nil:

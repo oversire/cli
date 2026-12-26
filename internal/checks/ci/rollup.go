@@ -97,46 +97,56 @@ func (s runSet) state(others []checks.CICheck) (checks.CIRollupState, bool) {
 	if len(s) == 0 && len(others) == 0 {
 		return checks.CINone, false
 	}
-	var fail, run, pend, cancel bool
-	done := true
+	var t tally
 	for _, v := range s {
-		if v.Status != "completed" && len(v.FailedJobs()) > 0 {
-			fail = true
-		}
-		switch {
-		case v.Status == "in_progress":
-			run, done = true, false
-		case v.Status != "completed":
-			pend, done = true, false
-		case failed(v.Conclusion):
-			fail = true
-		case v.Conclusion == "cancelled":
-			cancel = true
-		}
+		t.addRun(v)
 	}
 	for _, c := range others {
-		switch c.State {
-		case checks.CICheckFailure:
-			fail = true
-		case checks.CICheckRunning:
-			run, done = true, false
-		case checks.CICheckPending:
-			pend, done = true, false
-		case checks.CICheckCancelled:
-			cancel = true
-		}
+		t.addCheck(c)
 	}
 	switch {
-	case fail:
-		return checks.CIFailure, done
-	case run:
+	case t.fail:
+		return checks.CIFailure, !t.run && !t.pend
+	case t.run:
 		return checks.CIRunning, false
-	case pend:
+	case t.pend:
 		return checks.CIPending, false
-	case cancel:
+	case t.cancel:
 		return checks.CICancelled, true
 	}
 	return checks.CISuccess, true
+}
+
+// tally records what the runs and the checks of a set do.
+type tally struct{ fail, run, pend, cancel bool }
+
+func (t *tally) addRun(v checks.CIRunView) {
+	if v.Status != "completed" && len(v.FailedJobs()) > 0 {
+		t.fail = true
+	}
+	switch {
+	case v.Status == "in_progress":
+		t.run = true
+	case v.Status != "completed":
+		t.pend = true
+	case failed(v.Conclusion):
+		t.fail = true
+	case v.Conclusion == "cancelled":
+		t.cancel = true
+	}
+}
+
+func (t *tally) addCheck(c checks.CICheck) {
+	switch c.State {
+	case checks.CICheckFailure:
+		t.fail = true
+	case checks.CICheckRunning:
+		t.run = true
+	case checks.CICheckPending:
+		t.pend = true
+	case checks.CICheckCancelled:
+		t.cancel = true
+	}
 }
 
 // eta is the mean duration of the completed runs of the workflow in the last 3 days. It is the rule of

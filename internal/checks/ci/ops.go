@@ -209,7 +209,7 @@ func (o *Ops) wrote(ctx context.Context, row *event.Draft, repo string, marks ..
 		o.o.Events.Add(ctx, *row)
 	}
 	if err := o.o.Refresh(ctx, repo, marks); err != nil {
-		slog.Warn("ci: no read after a write", "repo", repo, "err", err)
+		slog.WarnContext(ctx, "ci: no read after a write", "repo", repo, "err", err)
 	}
 }
 
@@ -305,23 +305,10 @@ func (o *Ops) Dispatch(ctx context.Context, who event.Actor, d DispatchAsk) (che
 	if d.Ref == "" {
 		return checks.CIActionResult{}, app.Refuse(app.Invalid, "Give the ref (a branch or a tag).")
 	}
-	if len(d.Inputs) > maxInputs {
-		return checks.CIActionResult{}, app.Refuse(app.Invalid, "A workflow takes at most %d inputs. This call has %d.", maxInputs, len(d.Inputs))
+	inputs, keys, err := d.inputs()
+	if err != nil {
+		return checks.CIActionResult{}, err
 	}
-	inputs := map[string]string{}
-	keys := []string{}
-	for k, v := range d.Inputs {
-		switch v := v.(type) {
-		case string:
-			inputs[k] = v
-		case bool, float64, int, json.Number:
-			inputs[k] = fmt.Sprint(v)
-		default:
-			return checks.CIActionResult{}, app.Refuse(app.Invalid, "The input %s must be a string.", k)
-		}
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
 	repoRef := r.p.RepoRef(r.name)
 	list, err := r.p.Workflows(ctx, repoRef)
 	if err != nil {
@@ -369,6 +356,27 @@ func (o *Ops) Dispatch(ctx context.Context, who event.Actor, d DispatchAsk) (che
 	})
 }
 
+// inputs gives the inputs as text, and their names in order.
+func (d DispatchAsk) inputs() (values map[string]string, names []string, err error) {
+	if len(d.Inputs) > maxInputs {
+		return nil, nil, app.Refuse(app.Invalid, "A workflow takes at most %d inputs. This call has %d.", maxInputs, len(d.Inputs))
+	}
+	values, names = map[string]string{}, []string{}
+	for k, v := range d.Inputs {
+		switch v := v.(type) {
+		case string:
+			values[k] = v
+		case bool, float64, int, json.Number:
+			values[k] = fmt.Sprint(v)
+		default:
+			return nil, nil, app.Refuse(app.Invalid, "The input %s must be a string.", k)
+		}
+		names = append(names, k)
+	}
+	slices.Sort(names)
+	return values, names, nil
+}
+
 // findWorkflow gives a workflow by its id, its name or its file name.
 func findWorkflow(name string, list []checks.CIWorkflow) (checks.CIWorkflow, bool) {
 	for _, match := range []func(checks.CIWorkflow) bool{
@@ -403,13 +411,7 @@ func (o *Ops) Approve(ctx context.Context, who event.Actor, a ApproveAsk) (check
 	if err != nil {
 		return checks.CIActionResult{}, err
 	}
-	var ids, names []string
-	for _, g := range gates {
-		wanted := func(env string) bool { return strings.EqualFold(env, g.Name) }
-		if g.CanApprove && (len(a.Environments) == 0 || slices.ContainsFunc(a.Environments, wanted)) {
-			ids, names = append(ids, g.ID), append(names, g.Name)
-		}
-	}
+	ids, names := a.pick(gates)
 	before, res, err := r.read(ctx, ref)
 	if err != nil {
 		return checks.CIActionResult{}, err
@@ -417,19 +419,9 @@ func (o *Ops) Approve(ctx context.Context, who event.Actor, a ApproveAsk) (check
 	if len(ids) == 0 {
 		return noop(res, "Run "+a.Run+" waits for no deployment that you can approve."), nil
 	}
-	comment := a.Comment
-	switch {
-	case comment != "":
-	case who.Type != event.ActorAgent:
-		comment = "Approved from OverSire"
-	case who.Name == "":
-		comment = "Approved by an agent via OverSire"
-	default:
-		comment = "Approved by " + who.Name + " via OverSire"
-	}
 	list := strings.Join(names, ", ")
-	if err := gating.ApproveGates(ctx, ref, ids, comment); errors.Is(err, vendors.ErrForbidden) {
-		return checks.CIActionResult{}, fmt.Errorf("You are not a reviewer of %s.", list)
+	if err := gating.ApproveGates(ctx, ref, ids, a.comment(who)); errors.Is(err, vendors.ErrForbidden) {
+		return checks.CIActionResult{}, fmt.Errorf("You are not a reviewer of %s.", list) //nolint:staticcheck // a person reads the text
 	} else if err != nil {
 		return checks.CIActionResult{}, err
 	}
@@ -439,6 +431,30 @@ func (o *Ops) Approve(ctx context.Context, who event.Actor, a ApproveAsk) (check
 	row := o.row(who, r, &before, "ci.approved", "approved:"+strings.Join(ids, ","), runTitle(r.name, before)+" approved for "+list, p)
 	o.wrote(ctx, row, r.name)
 	return res, nil
+}
+
+// pick gives the gates that the ask names and that the user can approve.
+func (a ApproveAsk) pick(gates []checks.DeployGate) (ids, names []string) {
+	for _, g := range gates {
+		wanted := func(env string) bool { return strings.EqualFold(env, g.Name) }
+		if g.CanApprove && (len(a.Environments) == 0 || slices.ContainsFunc(a.Environments, wanted)) {
+			ids, names = append(ids, g.ID), append(names, g.Name)
+		}
+	}
+	return ids, names
+}
+
+// comment gives the review comment. An ask with none says who approved.
+func (a ApproveAsk) comment(who event.Actor) string {
+	switch {
+	case a.Comment != "":
+		return a.Comment
+	case who.Type != event.ActorAgent:
+		return "Approved from OverSire"
+	case who.Name == "":
+		return "Approved by an agent via OverSire"
+	}
+	return "Approved by " + who.Name + " via OverSire"
 }
 
 // source gives the id prefix of the rows of the CI and the vendor of the rows.

@@ -86,12 +86,12 @@ func TestWatchesRoutes(t *testing.T) {
 		}
 		defer resp.Body.Close()
 		var b bytes.Buffer
-		b.ReadFrom(resp.Body)
+		_, _ = b.ReadFrom(resp.Body)
 		return resp.StatusCode, b.String()
 	}
 	code, body := post(`{"repo":"o/r","ref":"#212"}`)
 	var ans checks.CIWatchAnswer
-	if json.Unmarshal([]byte(body), &ans); code != 200 || ans.Watch == nil || ans.Watch.Machine != "mba" {
+	if _ = json.Unmarshal([]byte(body), &ans); code != 200 || ans.Watch == nil || ans.Watch.Machine != "mba" {
 		t.Fatalf("%d %s", code, body)
 	}
 	if code, body := post(`{"repo":"o/other","ref":"main"}`); code != 404 || !strings.Contains(body, "does not track") {

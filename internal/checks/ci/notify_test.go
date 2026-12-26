@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -93,12 +92,6 @@ func (f *fakeAdder) AddWatch(_ context.Context, req checks.CIWatchRequest) (chec
 	return f.ans, f.err
 }
 
-func (f *fakeAdder) fail(err error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.err = err
-}
-
 func (f *fakeAdder) count() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -132,7 +125,7 @@ func newNotifyEnv(t *testing.T, reply func(n int, q WaitQuery) (checks.CIRollup,
 		sender: &fakeSender{}, waiter: &fakeWaiter{reply: reply}, adder: &fakeAdder{}, clk: &clock{t: t0}, dir: t.TempDir(),
 	}
 	e.n = NewNotifier(e.sessions, e.sender, e.waiter, e.adder, e.dir, e.clk.now)
-	e.n.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	e.n.Log = slog.New(slog.DiscardHandler)
 	e.n.idleStep, e.n.retry, e.n.floor = time.Millisecond, 5*time.Millisecond, 5*time.Millisecond
 	t.Cleanup(func() { e.n.cancel(); e.n.wg.Wait() })
 	return e

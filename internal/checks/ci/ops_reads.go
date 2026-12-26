@@ -47,7 +47,7 @@ func (o *Ops) Log(ctx context.Context, repo, job string, lines int) (checks.CILo
 	case errors.Is(err, ErrUntracked), errors.Is(err, ErrNoCIData), errors.Is(err, ErrMissingCapability):
 		return v, app.Refuse(app.Unavailable, "%s", err)
 	}
-	return v, fmt.Errorf("The log of job %s is not available. %w", job, err)
+	return v, fmt.Errorf("The log of job %s is not available. %w", job, err) //nolint:staticcheck // a person reads the text
 }
 
 // loaded gives a run of the index with the name of its repo.
@@ -86,7 +86,7 @@ func (o *Ops) Jobs(ctx context.Context, repo, run string, num int, fresh bool) (
 	}
 	d, err := o.o.Read.Jobs(ctx, st.Repo, run, num)
 	if err != nil {
-		return d, fmt.Errorf("The jobs of run %s are not available. %w", run, err)
+		return d, fmt.Errorf("The jobs of run %s are not available. %w", run, err) //nolint:staticcheck // a person reads the text
 	}
 	return d, nil
 }
@@ -103,7 +103,7 @@ func (o *Ops) Workflows(ctx context.Context, repo string) (checks.CIWorkflows, e
 	}
 	list, err := o.o.Read.Workflows(ctx, st.Repo)
 	if err != nil {
-		return none, fmt.Errorf("The workflows of %s are not available: %w", st.Repo, err)
+		return none, fmt.Errorf("The workflows of %s are not available: %w", st.Repo, err) //nolint:staticcheck // a person reads the text
 	}
 	if list.Workflows == nil {
 		list.Workflows = []checks.CIWorkflow{}
@@ -122,7 +122,7 @@ func (o *Ops) Refresh(ctx context.Context, repo string) (string, error) {
 		return "", err
 	}
 	if err := o.o.Read.Refresh(ctx, st.Repo); err != nil {
-		return "", fmt.Errorf("The runs of %s did not load. %w", st.Repo, err)
+		return "", fmt.Errorf("The runs of %s did not load. %w", st.Repo, err) //nolint:staticcheck // a person reads the text
 	}
 	o.o.Index.Wake()
 	return st.Repo, nil

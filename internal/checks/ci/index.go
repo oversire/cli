@@ -207,68 +207,60 @@ func (x *Index) apply(p checks.FeedPage) {
 }
 
 func (x *Index) applyDoc(d checks.FeedDoc) error {
+	if d.Deleted {
+		x.dropDoc(d)
+		return nil
+	}
 	switch d.Kind {
 	case kindRuns:
-		if d.Deleted {
-			return nil
-		}
-		var b checks.CIRunsDoc
-		if err := json.Unmarshal(d.Body, &b); err != nil {
-			return err
-		}
-		return x.book.PutRuns(d.ID, b.Runs)
+		return decoded(d.Body, func(b checks.CIRunsDoc) error { return x.book.PutRuns(d.ID, b.Runs) })
 	case kindPRs:
-		if d.Deleted {
-			delete(x.prs, d.ID)
+		return decoded(d.Body, func(b checks.CIPRsDoc) error {
+			x.prs[d.ID] = b.PRs
 			return nil
-		}
-		var b checks.CIPRsDoc
-		if err := json.Unmarshal(d.Body, &b); err != nil {
-			return err
-		}
-		x.prs[d.ID] = b.PRs
+		})
 	case kindJobs:
-		if d.Deleted {
-			delete(x.jobs, d.ID)
-			return nil
-		}
-		var b checks.CIJobsDoc
-		if err := json.Unmarshal(d.Body, &b); err != nil {
-			return err
-		}
-		x.jobs[d.ID] = b
-		return x.book.PutJobs(b.Repo, b.Run, b.Attempt, b.Jobs)
+		return decoded(d.Body, func(b checks.CIJobsDoc) error {
+			x.jobs[d.ID] = b
+			return x.book.PutJobs(b.Repo, b.Run, b.Attempt, b.Jobs)
+		})
 	case kindHistory:
-		if d.Deleted {
-			return nil
-		}
-		var b checks.CIHistoryDoc
-		if err := json.Unmarshal(d.Body, &b); err != nil {
-			return err
-		}
-		return x.putHistory(b, d.ID)
+		return decoded(d.Body, func(b checks.CIHistoryDoc) error { return x.putHistory(b, d.ID) })
 	case kindChecks:
-		if d.Deleted {
-			delete(x.checks, d.ID)
+		return decoded(d.Body, func(b checks.CIChecksDoc) error {
+			x.checks[d.ID] = b
 			return nil
-		}
-		var b checks.CIChecksDoc
-		if err := json.Unmarshal(d.Body, &b); err != nil {
-			return err
-		}
-		x.checks[d.ID] = b
+		})
 	case kindState:
-		if d.Deleted {
-			x.state = nil
+		return decoded(d.Body, func(b checks.CIStateDoc) error {
+			x.state = &b
 			return nil
-		}
-		var b checks.CIStateDoc
-		if err := json.Unmarshal(d.Body, &b); err != nil {
-			return err
-		}
-		x.state = &b
+		})
 	}
 	return nil
+}
+
+// dropDoc forgets a deleted doc. The book keeps the runs and the history.
+func (x *Index) dropDoc(d checks.FeedDoc) {
+	switch d.Kind {
+	case kindPRs:
+		delete(x.prs, d.ID)
+	case kindJobs:
+		delete(x.jobs, d.ID)
+	case kindChecks:
+		delete(x.checks, d.ID)
+	case kindState:
+		x.state = nil
+	}
+}
+
+// decoded reads the body of a doc and gives it to use.
+func decoded[T any](body []byte, use func(T) error) error {
+	var b T
+	if err := json.Unmarshal(body, &b); err != nil {
+		return err
+	}
+	return use(b)
 }
 
 // SourceMachine gives the machine of the source app, for the texts.
