@@ -14,16 +14,22 @@ const (
 	CleanupPR           CleanupKind = "pr"
 )
 
-// CleanupLine is one thing that a finished item left behind (actions worktree.lines and worktree.remove).
+// One thing that a finished item left behind (the actions worktree.lines and worktree.remove). kind is an open
+// set.
+//
+//contract:daemon
 type CleanupLine struct {
-	ID        string      `json:"id"`
-	Kind      CleanupKind `json:"kind"`
-	Title     string      `json:"title"`
-	Detail    string      `json:"detail"`
-	Safe      bool        `json:"safe"`
-	Removable bool        `json:"removable"`
-	Machine   string      `json:"machine,omitempty"`
-	Workspace string      `json:"workspace,omitempty"` // the id for the runtime
-	Folder    string      `json:"folder,omitempty"`    // a branch line: the main checkout
-	URL       string      `json:"url,omitempty"`
+	ID     string      `json:"id" contract:"minLength=1"`
+	Kind   CleanupKind `json:"kind"`
+	Title  string      `json:"title"`
+	Detail string      `json:"detail"`
+	// The removal loses no work.
+	Safe      bool   `json:"safe"`
+	Removable bool   `json:"removable"`
+	Machine   string `json:"machine,omitempty" contract:"ref=MachineName"`
+	// The id for the runtime.
+	Workspace string `json:"workspace,omitempty"`
+	// A branch line: the main checkout.
+	Folder string `json:"folder,omitempty"`
+	URL    string `json:"url,omitempty"`
 }

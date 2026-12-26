@@ -15,8 +15,11 @@ import (
 
 // The JSON keys are those of the mirror bodies.
 
+// The logo of a project at its tracker.
+//
+//contract:project-look TrackerLogo
 type ProjectLogo struct {
-	Kind  string `json:"kind"` // emoji, icon, image
+	Kind  string `json:"kind" contract:"enum=emoji|icon|image type=string"` // emoji, icon, image
 	Value string `json:"value"`
 	Color string `json:"color,omitempty"`
 }
@@ -40,7 +43,11 @@ const (
 	StatusDone     StatusCategory = "done"
 )
 
-// StatusOption is a status, or an option of another single-select field (Priority).
+// A status or a label.
+//
+// Go-only: also an option of another single-select field (Priority).
+//
+//contract:project-look TrackerStatus
 type StatusOption struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
@@ -295,11 +302,11 @@ type IntakeItem struct {
 	WorkItemID   string       `json:"workItemId"`
 	Name         string       `json:"name"`
 	Priority     string       `json:"priority,omitempty"`
-	CreatedAt    time.Time    `json:"createdAt"`
+	CreatedAt    time.Time    `json:"createdAt" contract:"format=date-time"`
 	Author       string       `json:"author,omitempty"`
 	Source       string       `json:"source,omitempty"`
-	Status       IntakeStatus `json:"status,omitempty"`
-	SnoozedUntil time.Time    `json:"snoozedUntil,omitzero"`
+	Status       IntakeStatus `json:"status,omitempty" contract:"open"`
+	SnoozedUntil time.Time    `json:"snoozedUntil,omitzero" contract:"format=date-time"`
 }
 
 type IntakeDetail struct {
@@ -401,6 +408,7 @@ type EpicPatch struct {
 	StartDate, TargetDate *time.Time
 }
 
+//contract:project-look TrackerMember
 type ProjectMember struct {
 	Person vendors.PersonRef `json:"person"`
 	Role   string            `json:"role,omitempty"`
@@ -414,7 +422,7 @@ type ProjectSettings struct {
 	Logo             *ProjectLogo       `json:"logo,omitempty"`
 	Lead             *vendors.PersonRef `json:"lead,omitempty"`
 	DefaultAssignee  *vendors.PersonRef `json:"defaultAssignee,omitempty"`
-	Visibility       string             `json:"visibility,omitempty"` // public, private
+	Visibility       string             `json:"visibility,omitempty" contract:"enum=public|private type=string"` // public, private
 	Statuses         []StatusOption     `json:"statuses"`
 	Labels           []StatusOption     `json:"labels"`
 	Priorities       []string           `json:"priorities"`

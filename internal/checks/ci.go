@@ -13,11 +13,12 @@ import (
 
 // The CI data of the mirror feed and the answers of GET /v1/ci. Contract: ci.json.
 
+//contract:refs
 type RunRef struct {
 	Account vendors.AccountID `json:"account"`
 	Repo    *vendors.RepoRef  `json:"repo,omitempty"`
 	ID      string            `json:"id"`
-	Attempt int               `json:"attempt"`
+	Attempt int               `json:"attempt" contract:"minimum=1"`
 }
 
 func RunSubject(r RunRef) event.SubjectRef {
@@ -25,6 +26,7 @@ func RunSubject(r RunRef) event.SubjectRef {
 	return event.SubjectRef{Kind: "run", Ref: b}
 }
 
+//contract:refs
 type JobRef struct {
 	Run RunRef `json:"run"`
 	ID  string `json:"id"`

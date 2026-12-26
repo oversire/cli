@@ -28,28 +28,47 @@ var (
 	ErrTooMany   = errors.New("too many reports")
 )
 
-// WebReport is one failure of a page: the WebReport of web.json.
+// One failure of a page. A call path has no query. The daemon writes the route pattern in place of the path, and
+// it cuts a long text.
+//
+//contract:web
 type WebReport struct {
-	Kind    string    `json:"kind"`
-	Part    string    `json:"part,omitempty"`
-	Message string    `json:"message"`
-	Stack   string    `json:"stack,omitempty"`
-	Route   string    `json:"route,omitempty"` // the pattern of the page
-	Trace   string    `json:"trace,omitempty"`
-	Count   int       `json:"count"`
-	Status  int       `json:"status,omitempty"`
-	Call    string    `json:"call,omitempty"`   // "<METHOD> <path>"
-	Before  []string  `json:"before,omitempty"` // the last steps, the newest last
-	At      time.Time `json:"at"`
+	// render: a part of a page stopped. error and promise: an error with no catch. call: a 5xx answer. network: no
+	// connection. preload: a file of the page did not load.
+	Kind string `json:"kind" contract:"enum=render|error|promise|call|network|preload"`
+	// The part of the page that stopped.
+	Part    string `json:"part,omitempty"`
+	Message string `json:"message"`
+	Stack   string `json:"stack,omitempty"`
+	// The route pattern of the page.
+	Route string `json:"route,omitempty"` // the pattern of the page
+	// The trace of the action that failed: 32 hex characters.
+	Trace string `json:"trace,omitempty"`
+	// How many times the same failure came.
+	Count int `json:"count" contract:"minimum=1"`
+	// The status of a call.
+	Status int `json:"status,omitempty"`
+	// <METHOD> <path> of a call.
+	Call string `json:"call,omitempty"`
+	// The last steps before the failure, the newest last: go <route>, <METHOD> <path> <status>, event <kind>,
+	// state <signal>.
+	Before []string  `json:"before,omitempty"` // the last steps, the newest last
+	At     time.Time `json:"at" contract:"ref=daemon.Date"`
 }
 
-// WebReports is one call of a tab: the WebReports of web.json.
+// The body of POST /v1/web-reports: at most 64 KB and 20 reports. Only a browser sends it.
+//
+//contract:web
 type WebReports struct {
-	Tab     string      `json:"tab"`
+	// A random id of the tab.
+	Tab string `json:"tab"`
+	// The version of the daemon that gave the page.
 	Build   string      `json:"build,omitempty"`
-	Reports []WebReport `json:"reports"`
-	Refused int         `json:"refused,omitempty"` // calls that the daemon refused
-	Dropped int         `json:"dropped,omitempty"` // reports over the limit of the tab
+	Reports []WebReport `json:"reports" contract:"maxItems=20"`
+	// The calls that the daemon refused with a 4xx status.
+	Refused int `json:"refused,omitempty" contract:"minimum=0"`
+	// The reports over the limit of the tab.
+	Dropped int `json:"dropped,omitempty" contract:"minimum=0"`
 }
 
 // ReportBook writes the reports of the pages to the log of the daemon. The handler of the log masks the secrets.

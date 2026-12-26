@@ -5,536 +5,1567 @@
   "description": "The records of the state that OverSire owns. Each record type is one collection. Dates are ISO 8601.",
   "x-oversire-schema": 2,
   "$defs": {
-    "Date": { "type": "string", "format": "date-time" },
-    "QueueEntry": {
-      "type": "object",
-      "properties": {
-        "key": { "description": "Item key, for example TOWERTAIL-2.", "type": "string" },
-        "title": { "type": "string" },
-        "condition": { "enum": ["slot", "ciPassed", "done", "tonight"] },
-        "added": { "$ref": "#/$defs/Date" },
-        "source": { "enum": ["you", "label", "assignee"] },
-        "runbook": { "description": "The Runbook id (runbook.json) that the start runs. Absent: one session.", "type": "string", "minLength": 1 }
-      },
-      "required": ["key", "title", "condition", "added", "source"],
-      "additionalProperties": false
-    },
-    "QueueLane": {
-      "description": "Collection queue-lanes. The id is the project.",
-      "type": "object",
-      "properties": {
-        "project": { "description": "The store key of the project.", "type": "string" },
-        "identifier": { "type": "string" },
-        "entries": { "type": "array", "items": { "$ref": "#/$defs/QueueEntry" } },
-        "pins": { "description": "Pinned item keys, first first. A pin can name a ready item that is no entry. Absent: none.", "type": "array", "items": { "type": "string" } }
-      },
-      "required": ["project", "identifier", "entries"],
-      "additionalProperties": false
-    },
-    "QueueLaneState": {
-      "description": "Collection queue-lane-state. The id is the project. The queue writes it, not the user.",
-      "type": "object",
-      "properties": {
-        "project": { "description": "The store key of the project.", "type": "string" },
-        "lastStarted": { "description": "Item key of the last start in the lane.", "type": "string" },
-        "error": { "description": "Why the lane cannot start.", "type": "string" },
-        "updatedAt": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["project", "updatedAt"],
-      "additionalProperties": false
-    },
-    "ReadMark": {
-      "description": "Collection read-marks. The id is the item key in upper case.",
-      "type": "object",
-      "properties": {
-        "id": { "description": "Item key, for example OVERSIRE-2.", "type": "string" },
-        "readAt": { "description": "When the user read the item. Absent: not read.", "$ref": "#/$defs/Date" },
-        "lookedAt": { "description": "The last look at the item page.", "$ref": "#/$defs/Date" }
-      },
-      "required": ["id"],
-      "additionalProperties": false
-    },
-    "QueueTrigger": {
-      "description": "Collection queue-triggers. The id is the key.",
-      "type": "object",
-      "properties": {
-        "key": { "type": "string" },
-        "at": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["key", "at"],
-      "additionalProperties": false
-    },
-    "IgnoredFailure": {
-      "description": "Collection ignored-failures. The id is the run URL, #, and the attempt.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string" },
-        "at": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["id", "at"],
-      "additionalProperties": false
-    },
-    "Pin": {
-      "description": "Collection pins.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string" },
-        "subject": { "$ref": "refs.json#/$defs/SubjectRef" },
-        "at": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["id", "subject", "at"],
-      "additionalProperties": false
-    },
-    "Snooze": {
-      "description": "Collection snoozes.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string" },
-        "subject": { "$ref": "refs.json#/$defs/SubjectRef" },
-        "until": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["id", "subject", "until"],
-      "additionalProperties": false
-    },
-    "Note": {
-      "description": "Collection notes. A private note. It does not go to the vendor.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string" },
-        "subject": { "$ref": "refs.json#/$defs/SubjectRef" },
-        "text": { "type": "string" },
-        "at": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["id", "subject", "text", "at"],
-      "additionalProperties": false
-    },
-    "AgentLink": {
-      "description": "Collection agent-links. The id is the key.",
-      "type": "object",
-      "properties": {
-        "key": { "description": "Item key, upper case.", "type": "string" },
-        "workspace": { "$ref": "refs.json#/$defs/WorkspaceRef" },
-        "pane": { "type": "string" },
-        "at": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["key", "workspace", "at"],
-      "additionalProperties": false
-    },
-    "ItemAreas": {
-      "description": "Collection item-areas. The code areas of one item. The id is the store key of the item: <ProjectRef.storeKey>/<item id>. Area tags live only here, not as tracker labels.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "item": { "$ref": "refs.json#/$defs/ItemRef" },
-        "areas": { "type": "array", "items": { "$ref": "suggestion.json#/$defs/Area" }, "maxItems": 6 },
-        "source": { "description": "Who wrote the areas.", "enum": ["user", "suggestion"] },
-        "suggestion": { "description": "The Suggestion id when the source is suggestion.", "type": "string" },
-        "updatedAt": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["id", "item", "areas", "source", "updatedAt"],
-      "additionalProperties": false
-    },
-    "PlannerSettings": {
-      "description": "Collection planner-settings. The Planner settings of one project. The id is the project.",
-      "type": "object",
-      "properties": {
-        "project": { "description": "The store key of the project, the same as QueueLane.project.", "type": "string", "minLength": 1 },
-        "mode": { "description": "off: no plan job; the gate still holds orders. hourly: at most one plan change each hour. live: a plan change about 2 minutes after a change. Open set: an unknown mode acts as hourly.", "type": "string", "minLength": 1 },
-        "holdLimit": { "description": "Seconds. A held order older than this is a heldLong trigger.", "type": "integer", "minimum": 60 },
-        "triggers": { "description": "The PlannerTrigger kinds that wake the Planner. Missing: all.", "type": "array", "items": { "type": "string" } },
-        "sharedFeature": { "description": "serial: two items do not hold the same feature area at the same time. parallel: they can. Core areas are always serial.", "enum": ["serial", "parallel"] },
-        "slots": { "description": "The number of items that run at the same time.", "type": "integer", "minimum": 1, "maximum": 10 },
-        "updatedAt": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["project", "mode", "holdLimit", "sharedFeature", "slots", "updatedAt"],
-      "additionalProperties": false
-    },
-    "AreaRule": {
-      "description": "A path rule of an area. The glob matches a path relative to the repo root: * is one path part, ** is any number of parts.",
-      "type": "object",
-      "properties": {
-        "glob": { "type": "string", "minLength": 1, "maxLength": 200 },
-        "source": { "description": "user wins over learned and graph.", "enum": ["user", "learned", "graph"] }
-      },
-      "required": ["glob", "source"],
-      "additionalProperties": false
-    },
-    "AreaDef": {
-      "type": "object",
-      "properties": {
-        "name": { "$ref": "suggestion.json#/$defs/Area" },
-        "kind": { "$ref": "suggestion.json#/$defs/AreaKind" },
-        "rules": { "type": "array", "items": { "$ref": "#/$defs/AreaRule" } },
-        "proposed": { "description": "True: the hub proposes the area from the import graph. The user accepts it in Settings. Missing: false.", "type": "boolean" }
-      },
-      "required": ["name", "kind", "rules"],
-      "additionalProperties": false
-    },
-    "AreaCatalog": {
-      "description": "Collection area-catalog. The code areas of one project. The id is the project.",
-      "type": "object",
-      "properties": {
-        "project": { "description": "The store key of the project.", "type": "string", "minLength": 1 },
-        "areas": { "type": "array", "items": { "$ref": "#/$defs/AreaDef" } },
-        "updatedAt": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["project", "areas", "updatedAt"],
-      "additionalProperties": false
-    },
-    "AreaClaim": {
-      "description": "Collection area-claims. The areas that a running item holds. The id is the ItemAreas id of the item. Only the gate writes it.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "item": { "$ref": "refs.json#/$defs/ItemRef" },
-        "areas": { "type": "array", "items": { "$ref": "suggestion.json#/$defs/Area" } },
-        "at": { "$ref": "#/$defs/Date" },
-        "grown": { "description": "The areas that the claim got after the start, from the changed paths.", "type": "array", "items": { "$ref": "#/$defs/ClaimArea" } },
-        "blocked": { "description": "Areas outside the claim that an other claim holds. The next order of the item waits.", "type": "array", "items": { "$ref": "#/$defs/ClaimArea" } }
-      },
-      "required": ["id", "item", "areas", "at", "grown"],
-      "additionalProperties": false
-    },
-    "ClaimArea": {
-      "type": "object",
-      "properties": {
-        "area": { "$ref": "suggestion.json#/$defs/Area" },
-        "at": { "$ref": "#/$defs/Date" },
-        "by": { "description": "For a blocked area: the item that holds it.", "$ref": "refs.json#/$defs/ItemRef" }
-      },
-      "required": ["area", "at"],
-      "additionalProperties": false
-    },
-    "AreaCandidates": {
-      "description": "Collection area-candidates. Area candidates from the import graph of the repos of one project, made on the Mac. The id is the project. Only paths, no code.",
-      "type": "object",
-      "properties": {
-        "project": { "type": "string", "minLength": 1 },
-        "at": { "$ref": "#/$defs/Date" },
-        "hubs": { "description": "Files or folders that many files import. Core area candidates.", "type": "array", "items": { "$ref": "#/$defs/GraphHub" }, "maxItems": 50 },
-        "clusters": { "description": "Groups of files that import each other. Feature area candidates.", "type": "array", "items": { "$ref": "#/$defs/GraphCluster" }, "maxItems": 50 }
-      },
-      "required": ["project", "at", "hubs", "clusters"],
-      "additionalProperties": false
-    },
-    "GraphHub": {
-      "type": "object",
-      "properties": {
-        "glob": { "type": "string", "minLength": 1 },
-        "importers": { "description": "The number of files that import it.", "type": "integer", "minimum": 0 }
-      },
-      "required": ["glob", "importers"],
-      "additionalProperties": false
-    },
-    "GraphCluster": {
-      "type": "object",
-      "properties": {
-        "name": { "$ref": "suggestion.json#/$defs/Area" },
-        "globs": { "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 20 }
-      },
-      "required": ["name", "globs"],
-      "additionalProperties": false
-    },
-    "ChangedPaths": {
-      "description": "Collection changed-paths. The paths that the running work of one subject changed: git diff against the base plus untracked files. Only paths, never file text. The id is the ItemAreas id of the item, or the session key.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "subject": { "$ref": "refs.json#/$defs/SubjectRef" },
-        "paths": { "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 500 },
-        "at": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["id", "subject", "paths", "at"],
-      "additionalProperties": false
-    },
     "AIOutput": {
+      "additionalProperties": false,
       "description": "Collection ai-outputs. The result of one automatic AI job. The Macs of the user share it, so only the app that owns the automations runs the job (OVERSIRE-327). The id is <kind>:<subject>. hash is the hash of the job input: a record with another hash does not count for a new input. body is the app form of the result.",
-      "type": "object",
       "properties": {
-        "id": { "type": "string", "minLength": 1, "maxLength": 600 },
-        "kind": { "description": "Open set: ci-explanation, ci-digest, session-status, enhance-written (the mark that Enhance wrote its review to the item), groom-review (the Groom result of a project, until Apply or Discard), ci-flaky (a flaky workflow; the subject is repo|workflow, at is its last flaky run).", "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
-        "subject": { "description": "An item key, a run key or a day.", "type": "string", "minLength": 1, "maxLength": 500 },
-        "hash": { "type": "string", "maxLength": 200 },
-        "body": { "type": "object" },
-        "at": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["id", "kind", "subject", "hash", "body", "at"],
-      "additionalProperties": false
-    },
-    "SessionStatus": {
-      "description": "The body of an AI output of the kind session-status: where the session of one item stands. The daemon writes it (OVERSIRE-1187) and the app shows it. message is the FNV-1a 64 hash, in hex, of the last message of the agent. screen and told come only from an app before the daemon job.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "key": { "type": "string", "minLength": 1 },
-        "reply": {
-          "type": "object",
-          "properties": {
-            "state": { "enum": ["working", "done", "unfinished", "blocked", "stuck"] },
-            "headline": { "type": "string" },
-            "done": { "type": "array", "items": { "type": "string" } },
-            "next": { "type": "array", "items": { "type": "string" } },
-            "needsYou": {
-              "description": "The steps that only the developer can do.",
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "text": { "type": "string", "minLength": 1 },
-                  "kind": { "description": "manual-check, secret, approval, login, deploy or other.", "type": "string" }
-                },
-                "required": ["text", "kind"],
-                "additionalProperties": false
-              }
-            },
-            "blockedBy": { "type": "array", "items": { "type": "string" } },
-            "nudge": { "type": "string" }
-          },
-          "required": ["state", "headline", "done", "next", "needsYou", "blockedBy", "nudge"],
-          "additionalProperties": false
+        "at": {
+          "$ref": "#/$defs/Date"
         },
-        "ticks": { "description": "One for each step of needsYou.", "type": "array", "items": { "type": "boolean" } },
-        "at": { "$ref": "#/$defs/Date" },
-        "trigger": { "enum": ["turnEnd", "idle", "manual", "decision"] },
-        "byAI": { "type": "boolean" },
-        "phase": { "description": "The daemon writes working, needsInput, done or quiet.", "type": "string" },
-        "screen": { "type": "string" },
-        "message": { "type": "string" },
-        "since": { "description": "The screen is the same since then.", "$ref": "#/$defs/Date" },
-        "read": { "description": "What the job read, in words.", "type": "string" },
-        "handled": { "enum": ["open", "approved", "held"] },
-        "snoozedUntil": { "$ref": "#/$defs/Date" },
-        "told": { "$ref": "#/$defs/Date" },
-        "partial": { "description": "Why the job read the screen only.", "type": "string" }
+        "body": {
+          "type": "object"
+        },
+        "hash": {
+          "maxLength": 200,
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 600,
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "description": "Open set: ci-explanation, ci-digest, session-status, enhance-written (the mark that Enhance wrote its review to the item), groom-review (the Groom result of a project, until Apply or Discard), ci-flaky (a flaky workflow; the subject is repo|workflow, at is its last flaky run).",
+          "pattern": "^[a-z][a-z0-9-]{0,63}$",
+          "type": "string"
+        },
+        "subject": {
+          "description": "An item key, a run key or a day.",
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string"
+        }
       },
-      "required": ["id", "key", "reply", "ticks", "at", "trigger", "byAI", "read", "handled"],
-      "additionalProperties": false
+      "required": [
+        "id",
+        "kind",
+        "subject",
+        "hash",
+        "body",
+        "at"
+      ],
+      "type": "object"
     },
-    "AgentEnvVar": {
-      "description": "One env row of an agent. A secret row has no value: the value is on the home daemon (daemon.json AgentSecretSet). A value can hold the placeholders {name}, {KEY}, {key} and {title}.",
-      "type": "object",
+    "AccountPricing": {
+      "additionalProperties": false,
+      "description": "Collection agent-prices. The id is account. How one defined account is priced. subscription needs fee. card needs card. none has no other field. The rules by kind are in the checks of each language, not here. A change applies to all past usage. USD only.",
       "properties": {
-        "key": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "maxLength": 200 },
-        "value": { "description": "Absent for a secret.", "type": "string", "maxLength": 8192 },
-        "secret": { "type": "boolean" }
+        "account": {
+          "$ref": "#/$defs/AgentAccountDefID"
+        },
+        "card": {
+          "$ref": "#/$defs/RateCardID",
+          "description": "card only. The rate card of the account."
+        },
+        "discountPct": {
+          "description": "card only. It multiplies with the discount of the card.",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "number"
+        },
+        "fee": {
+          "description": "USD for each period. subscription only. At most 6 decimals.",
+          "exclusiveMinimum": 0,
+          "maximum": 100000,
+          "type": "number"
+        },
+        "kind": {
+          "enum": [
+            "subscription",
+            "card",
+            "none"
+          ]
+        },
+        "period": {
+          "description": "subscription only. Absent: monthly.",
+          "enum": [
+            "monthly",
+            "yearly"
+          ]
+        },
+        "renewDay": {
+          "description": "subscription only. A day later than the end of a month uses the last day. Absent: 1.",
+          "maximum": 31,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "renewMonth": {
+          "description": "yearly only. Absent: 1.",
+          "maximum": 12,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "updatedBy": {
+          "description": "The machine of the last edit.",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "weighCard": {
+          "$ref": "#/$defs/RateCardID",
+          "description": "subscription only. The card that weighs the tokens. Absent: anthropic-api."
+        }
       },
-      "required": ["key", "secret"],
-      "additionalProperties": false
+      "required": [
+        "account",
+        "kind",
+        "updatedAt"
+      ],
+      "type": "object"
     },
-    "AgentDef": {
-      "description": "Collection agents. One shared agent: on all the Macs of the user. The id is the agent name. The id * holds the env for all agents and only uses env. The env of an agent wins over the env for all agents.",
-      "type": "object",
+    "AgentAccountDef": {
+      "additionalProperties": false,
+      "description": "Collection agent-accounts. One defined account of a harness, on home: how the harness logs in and where its calls go. The id is id. The secret value is never here: it is on the home daemon (scope account, agent = id, key = secretKey or the key of a secret env row). Many agents share one account (AgentDef.account).",
       "properties": {
-        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
-        "cli": { "description": "The base CLI: an agent-wire harness name. Absent: a terminal-only agent.", "type": "string", "minLength": 1, "maxLength": 64 },
-        "command": { "description": "The start command template. Absent: the derived command (harness, mode, flags).", "type": "string", "minLength": 1, "maxLength": 2000 },
-        "account": { "description": "The AgentAccountDef id. Absent: the login of the Mac for the harness.", "$ref": "#/$defs/AgentAccountDefID" },
-        "model": { "description": "Absent: Auto, the default of the CLI.", "type": "string", "minLength": 1, "maxLength": 200 },
-        "effort": { "description": "Absent: Auto. Open set: low, medium, high, max.", "type": "string", "minLength": 1, "maxLength": 40 },
-        "mode": { "description": "The permission mode. Absent: the default of the harness.", "$ref": "#/$defs/AgentMode" },
-        "flags": { "description": "Extra flags for the derived command. A flag has no control character and no shell operator.", "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^(?!.*\\$\\()[^\\u0000-\\u001f\\u007f;|&`<>]+$" }, "maxItems": 20 },
-        "runsOn": { "description": "The machine names that can start the agent. Absent: any machine.", "type": "array", "items": { "$ref": "daemon.json#/$defs/MachineName" }, "maxItems": 50 },
-        "env": { "type": "array", "items": { "$ref": "#/$defs/AgentEnvVar" }, "maxItems": 64 },
-        "updatedAt": { "$ref": "#/$defs/Date" },
-        "updatedBy": { "description": "The machine of the last edit.", "type": "string", "minLength": 1, "maxLength": 200 }
+        "baseUrl": {
+          "description": "An https URL, or an http URL to a loopback or .lan host. No user, query or fragment.",
+          "maxLength": 500,
+          "pattern": "^(https://[^\\s?#@]+|http://(localhost|127\\.0\\.0\\.1|\\[::1\\]|[A-Za-z0-9.-]+\\.lan)(:[0-9]+)?(/[^\\s?#@]*)?)$",
+          "type": "string"
+        },
+        "env": {
+          "description": "Extra env of the harness process. A secret row has no value.",
+          "items": {
+            "$ref": "#/$defs/AgentEnvVar"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
+        "harness": {
+          "description": "An agent-wire harness name. It equals the part of id before the colon.",
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/AgentAccountDefID"
+        },
+        "importedFrom": {
+          "description": "The name of the wrapper script that the import read. Never the path.",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "label": {
+          "description": "Absent: the harness and the name, for example Claude · Btd.",
+          "maxLength": 80,
+          "minLength": 1,
+          "type": "string"
+        },
+        "login": {
+          "$ref": "#/$defs/AgentAccountLogin"
+        },
+        "machines": {
+          "description": "The machines that can use the account. Absent: all machines of the group.",
+          "items": {
+            "$ref": "daemon.json#/$defs/MachineName"
+          },
+          "maxItems": 50,
+          "type": "array"
+        },
+        "models": {
+          "additionalProperties": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "description": "Model alias to model id. Absent: the models of the harness.",
+          "propertyNames": {
+            "enum": [
+              "default",
+              "opus",
+              "sonnet",
+              "haiku",
+              "small"
+            ]
+          },
+          "type": "object"
+        },
+        "provider": {
+          "$ref": "#/$defs/AgentProvider"
+        },
+        "region": {
+          "description": "The cloud region of bedrock and vertex.",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "secretKey": {
+          "description": "The env key of the secret, for example CLAUDE_CODE_OAUTH_TOKEN. Required when login is not subscription. Absent for subscription.",
+          "maxLength": 200,
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "type": "string"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "updatedBy": {
+          "description": "The machine of the last edit.",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        }
       },
-      "required": ["name", "env", "updatedAt"],
-      "additionalProperties": false
-    },
-    "AgentMode": {
-      "description": "The permission mode of an agent. ask: the harness asks. plan: plan mode. acceptEdits: file edits pass, other tools ask. skip: no permission prompt. A harness that has no flag for a mode refuses it (OverSireCore AgentCommand.modeFlags).",
-      "enum": ["ask", "plan", "acceptEdits", "skip"]
+      "required": [
+        "id",
+        "harness",
+        "provider",
+        "login",
+        "env",
+        "updatedAt"
+      ],
+      "type": "object"
     },
     "AgentAccountDefID": {
       "description": "<harness>:<name>, for example claude:btd. The part before the colon is the harness of the account. The colon keeps the id apart from an observed account id (agent-account.json AgentAccountID). The name login is reserved: <harness>:login is the Mac login row of the prices (prices.json AccountPriceView macLogin), the usage with no defined account. A defined account cannot have it.",
-      "type": "string",
-      "pattern": "^[a-z][a-z0-9-]{0,31}:[a-z0-9][a-z0-9-]{0,47}$"
-    },
-    "AgentProvider": {
-      "description": "Where the calls of the account go. One harness can use many providers.",
-      "enum": ["anthropic", "bedrock", "vertex", "openrouter", "zai", "openai", "custom"]
+      "pattern": "^[a-z][a-z0-9-]{0,31}:[a-z0-9][a-z0-9-]{0,47}$",
+      "type": "string"
     },
     "AgentAccountLogin": {
       "description": "How the harness logs in. subscription: the login of each Mac, no secret. oauth: a login token in secretKey (the observed login token). api_key: an API key in secretKey.",
-      "enum": ["subscription", "oauth", "api_key"]
+      "enum": [
+        "subscription",
+        "oauth",
+        "api_key"
+      ]
     },
-    "AgentAccountDef": {
-      "description": "Collection agent-accounts. One defined account of a harness, on home: how the harness logs in and where its calls go. The id is id. The secret value is never here: it is on the home daemon (scope account, agent = id, key = secretKey or the key of a secret env row). Many agents share one account (AgentDef.account).",
-      "type": "object",
+    "AgentDef": {
+      "additionalProperties": false,
+      "description": "Collection agents. One shared agent: on all the Macs of the user. The id is the agent name. The id * holds the env for all agents and only uses env. The env of an agent wins over the env for all agents.",
       "properties": {
-        "id": { "$ref": "#/$defs/AgentAccountDefID" },
-        "label": { "description": "Absent: the harness and the name, for example Claude · Btd.", "type": "string", "minLength": 1, "maxLength": 80 },
-        "harness": { "description": "An agent-wire harness name. It equals the part of id before the colon.", "type": "string", "minLength": 1, "maxLength": 32 },
-        "provider": { "$ref": "#/$defs/AgentProvider" },
-        "login": { "$ref": "#/$defs/AgentAccountLogin" },
-        "secretKey": { "description": "The env key of the secret, for example CLAUDE_CODE_OAUTH_TOKEN. Required when login is not subscription. Absent for subscription.", "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "maxLength": 200 },
-        "baseUrl": { "description": "An https URL, or an http URL to a loopback or .lan host. No user, query or fragment.", "type": "string", "maxLength": 500, "pattern": "^(https://[^\\s?#@]+|http://(localhost|127\\.0\\.0\\.1|\\[::1\\]|[A-Za-z0-9.-]+\\.lan)(:[0-9]+)?(/[^\\s?#@]*)?)$" },
-        "region": { "description": "The cloud region of bedrock and vertex.", "type": "string", "minLength": 1, "maxLength": 64 },
-        "models": { "description": "Model alias to model id. Absent: the models of the harness.", "type": "object", "propertyNames": { "enum": ["default", "opus", "sonnet", "haiku", "small"] }, "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 200 } },
-        "env": { "description": "Extra env of the harness process. A secret row has no value.", "type": "array", "items": { "$ref": "#/$defs/AgentEnvVar" }, "maxItems": 32 },
-        "machines": { "description": "The machines that can use the account. Absent: all machines of the group.", "type": "array", "items": { "$ref": "daemon.json#/$defs/MachineName" }, "maxItems": 50 },
-        "importedFrom": { "description": "The name of the wrapper script that the import read. Never the path.", "type": "string", "minLength": 1, "maxLength": 200 },
-        "updatedAt": { "$ref": "#/$defs/Date" },
-        "updatedBy": { "description": "The machine of the last edit.", "type": "string", "minLength": 1, "maxLength": 200 }
+        "account": {
+          "$ref": "#/$defs/AgentAccountDefID",
+          "description": "The AgentAccountDef id. Absent: the login of the Mac for the harness."
+        },
+        "cli": {
+          "description": "The base CLI: an agent-wire harness name. Absent: a terminal-only agent.",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "command": {
+          "description": "The start command template. Absent: the derived command (harness, mode, flags).",
+          "maxLength": 2000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "effort": {
+          "description": "Absent: Auto. Open set: low, medium, high, max.",
+          "maxLength": 40,
+          "minLength": 1,
+          "type": "string"
+        },
+        "env": {
+          "items": {
+            "$ref": "#/$defs/AgentEnvVar"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "flags": {
+          "description": "Extra flags for the derived command. A flag has no control character and no shell operator.",
+          "items": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^(?!.*\\$\\()[^\\u0000-\\u001f\\u007f;|&`<>]+$",
+            "type": "string"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
+        "mode": {
+          "$ref": "#/$defs/AgentMode",
+          "description": "The permission mode. Absent: the default of the harness."
+        },
+        "model": {
+          "description": "Absent: Auto, the default of the CLI.",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "runsOn": {
+          "description": "The machine names that can start the agent. Absent: any machine.",
+          "items": {
+            "$ref": "daemon.json#/$defs/MachineName"
+          },
+          "maxItems": 50,
+          "type": "array"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "updatedBy": {
+          "description": "The machine of the last edit.",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        }
       },
-      "required": ["id", "harness", "provider", "login", "env", "updatedAt"],
-      "additionalProperties": false
+      "required": [
+        "name",
+        "env",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "AgentEnvVar": {
+      "additionalProperties": false,
+      "description": "One env row of an agent. A secret row has no value: the value is on the home daemon (daemon.json AgentSecretSet). A value can hold the placeholders {name}, {KEY}, {key} and {title}.",
+      "properties": {
+        "key": {
+          "maxLength": 200,
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "type": "string"
+        },
+        "secret": {
+          "type": "boolean"
+        },
+        "value": {
+          "description": "Absent for a secret.",
+          "maxLength": 8192,
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "secret"
+      ],
+      "type": "object"
+    },
+    "AgentLink": {
+      "additionalProperties": false,
+      "description": "Collection agent-links. The id is the key.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "key": {
+          "description": "Item key, upper case.",
+          "type": "string"
+        },
+        "pane": {
+          "type": "string"
+        },
+        "workspace": {
+          "$ref": "refs.json#/$defs/WorkspaceRef"
+        }
+      },
+      "required": [
+        "key",
+        "workspace",
+        "at"
+      ],
+      "type": "object"
+    },
+    "AgentMode": {
+      "description": "The permission mode of an agent. ask: the harness asks. plan: plan mode. acceptEdits: file edits pass, other tools ask. skip: no permission prompt. A harness that has no flag for a mode refuses it (OverSireCore AgentCommand.modeFlags).",
+      "enum": [
+        "ask",
+        "plan",
+        "acceptEdits",
+        "skip"
+      ]
+    },
+    "AgentProvider": {
+      "description": "Where the calls of the account go. One harness can use many providers.",
+      "enum": [
+        "anthropic",
+        "bedrock",
+        "vertex",
+        "openrouter",
+        "zai",
+        "openai",
+        "custom"
+      ]
+    },
+    "AreaCandidates": {
+      "additionalProperties": false,
+      "description": "Collection area-candidates. Area candidates from the import graph of the repos of one project, made on the Mac. The id is the project. Only paths, no code.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "clusters": {
+          "description": "Groups of files that import each other. Feature area candidates.",
+          "items": {
+            "$ref": "#/$defs/GraphCluster"
+          },
+          "maxItems": 50,
+          "type": "array"
+        },
+        "hubs": {
+          "description": "Files or folders that many files import. Core area candidates.",
+          "items": {
+            "$ref": "#/$defs/GraphHub"
+          },
+          "maxItems": 50,
+          "type": "array"
+        },
+        "project": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "at",
+        "hubs",
+        "clusters"
+      ],
+      "type": "object"
+    },
+    "AreaCatalog": {
+      "additionalProperties": false,
+      "description": "Collection area-catalog. The code areas of one project. The id is the project.",
+      "properties": {
+        "areas": {
+          "items": {
+            "$ref": "#/$defs/AreaDef"
+          },
+          "type": "array"
+        },
+        "project": {
+          "description": "The store key of the project.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Date"
+        }
+      },
+      "required": [
+        "project",
+        "areas",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "AreaClaim": {
+      "additionalProperties": false,
+      "description": "Collection area-claims. The areas that a running item holds. The id is the ItemAreas id of the item. Only the gate writes it.",
+      "properties": {
+        "areas": {
+          "items": {
+            "$ref": "suggestion.json#/$defs/Area"
+          },
+          "type": "array"
+        },
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "blocked": {
+          "description": "Areas outside the claim that an other claim holds. The next order of the item waits.",
+          "items": {
+            "$ref": "#/$defs/ClaimArea"
+          },
+          "type": "array"
+        },
+        "grown": {
+          "description": "The areas that the claim got after the start, from the changed paths.",
+          "items": {
+            "$ref": "#/$defs/ClaimArea"
+          },
+          "type": "array"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "item": {
+          "$ref": "refs.json#/$defs/ItemRef"
+        }
+      },
+      "required": [
+        "id",
+        "item",
+        "areas",
+        "at",
+        "grown"
+      ],
+      "type": "object"
+    },
+    "AreaDef": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "$ref": "suggestion.json#/$defs/AreaKind"
+        },
+        "name": {
+          "$ref": "suggestion.json#/$defs/Area"
+        },
+        "proposed": {
+          "description": "True: the hub proposes the area from the import graph. The user accepts it in Settings. Missing: false.",
+          "type": "boolean"
+        },
+        "rules": {
+          "items": {
+            "$ref": "#/$defs/AreaRule"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "rules"
+      ],
+      "type": "object"
+    },
+    "AreaRule": {
+      "additionalProperties": false,
+      "description": "A path rule of an area. The glob matches a path relative to the repo root: * is one path part, ** is any number of parts.",
+      "properties": {
+        "glob": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "source": {
+          "description": "user wins over learned and graph.",
+          "enum": [
+            "user",
+            "learned",
+            "graph"
+          ]
+        }
+      },
+      "required": [
+        "glob",
+        "source"
+      ],
+      "type": "object"
+    },
+    "ChangedPaths": {
+      "additionalProperties": false,
+      "description": "Collection changed-paths. The paths that the running work of one subject changed: git diff against the base plus untracked files. Only paths, never file text. The id is the ItemAreas id of the item, or the session key.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "paths": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
+        "subject": {
+          "$ref": "refs.json#/$defs/SubjectRef"
+        }
+      },
+      "required": [
+        "id",
+        "subject",
+        "paths",
+        "at"
+      ],
+      "type": "object"
+    },
+    "ClaimArea": {
+      "additionalProperties": false,
+      "properties": {
+        "area": {
+          "$ref": "suggestion.json#/$defs/Area"
+        },
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "by": {
+          "$ref": "refs.json#/$defs/ItemRef",
+          "description": "For a blocked area: the item that holds it."
+        }
+      },
+      "required": [
+        "area",
+        "at"
+      ],
+      "type": "object"
+    },
+    "Date": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "GraphCluster": {
+      "additionalProperties": false,
+      "properties": {
+        "globs": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
+        "name": {
+          "$ref": "suggestion.json#/$defs/Area"
+        }
+      },
+      "required": [
+        "name",
+        "globs"
+      ],
+      "type": "object"
+    },
+    "GraphHub": {
+      "additionalProperties": false,
+      "properties": {
+        "glob": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "importers": {
+          "description": "The number of files that import it.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "glob",
+        "importers"
+      ],
+      "type": "object"
+    },
+    "IgnoredFailure": {
+      "additionalProperties": false,
+      "description": "Collection ignored-failures. The id is the run URL, #, and the attempt.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "at"
+      ],
+      "type": "object"
+    },
+    "ItemAreas": {
+      "additionalProperties": false,
+      "description": "Collection item-areas. The code areas of one item. The id is the store key of the item: <ProjectRef.storeKey>/<item id>. Area tags live only here, not as tracker labels.",
+      "properties": {
+        "areas": {
+          "items": {
+            "$ref": "suggestion.json#/$defs/Area"
+          },
+          "maxItems": 6,
+          "type": "array"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "item": {
+          "$ref": "refs.json#/$defs/ItemRef"
+        },
+        "source": {
+          "description": "Who wrote the areas.",
+          "enum": [
+            "user",
+            "suggestion"
+          ]
+        },
+        "suggestion": {
+          "description": "The Suggestion id when the source is suggestion.",
+          "type": "string"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Date"
+        }
+      },
+      "required": [
+        "id",
+        "item",
+        "areas",
+        "source",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "Note": {
+      "additionalProperties": false,
+      "description": "Collection notes. A private note. It does not go to the vendor.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "id": {
+          "type": "string"
+        },
+        "subject": {
+          "$ref": "refs.json#/$defs/SubjectRef"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "subject",
+        "text",
+        "at"
+      ],
+      "type": "object"
+    },
+    "Pin": {
+      "additionalProperties": false,
+      "description": "Collection pins.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "id": {
+          "type": "string"
+        },
+        "subject": {
+          "$ref": "refs.json#/$defs/SubjectRef"
+        }
+      },
+      "required": [
+        "id",
+        "subject",
+        "at"
+      ],
+      "type": "object"
+    },
+    "PlannerSettings": {
+      "additionalProperties": false,
+      "description": "Collection planner-settings. The Planner settings of one project. The id is the project.",
+      "properties": {
+        "holdLimit": {
+          "description": "Seconds. A held order older than this is a heldLong trigger.",
+          "minimum": 60,
+          "type": "integer"
+        },
+        "mode": {
+          "description": "off: no plan job; the gate still holds orders. hourly: at most one plan change each hour. live: a plan change about 2 minutes after a change. Open set: an unknown mode acts as hourly.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "project": {
+          "description": "The store key of the project, the same as QueueLane.project.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "sharedFeature": {
+          "description": "serial: two items do not hold the same feature area at the same time. parallel: they can. Core areas are always serial.",
+          "enum": [
+            "serial",
+            "parallel"
+          ]
+        },
+        "slots": {
+          "description": "The number of items that run at the same time.",
+          "maximum": 10,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "triggers": {
+          "description": "The PlannerTrigger kinds that wake the Planner. Missing: all.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Date"
+        }
+      },
+      "required": [
+        "project",
+        "mode",
+        "holdLimit",
+        "sharedFeature",
+        "slots",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "QueueAutopilot": {
+      "additionalProperties": false,
+      "description": "Collection queue-autopilot. The id is the project (ProjectRef.storeKey). The user and agents write it through the autopilot actions. The engine does not write it, except `scope-done` (see below).",
+      "properties": {
+        "agentsMay": {
+          "description": "Agents turn autopilot on for this project with no question. Absent: false.",
+          "type": "boolean"
+        },
+        "ask": {
+          "additionalProperties": false,
+          "description": "The ask of an agent to turn autopilot on. It waits for the answer of a person (autopilot.answer).",
+          "properties": {
+            "agent": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "at": {
+              "$ref": "#/$defs/Date",
+              "description": "The time of the ask, then of the answer."
+            },
+            "epic": {
+              "type": "string"
+            },
+            "keys": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "type": "array"
+            },
+            "plans": {
+              "enum": [
+                "auto",
+                "review"
+              ]
+            },
+            "slots": {
+              "maximum": 4,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "state": {
+              "enum": [
+                "waits",
+                "confirmed",
+                "declined"
+              ]
+            }
+          },
+          "required": [
+            "agent",
+            "at",
+            "state"
+          ],
+          "type": "object"
+        },
+        "by": {
+          "description": "human, or the name of the agent, of the last change.",
+          "type": "string"
+        },
+        "identifier": {
+          "description": "The identifier of the project, for example OVERSIRE.",
+          "type": "string"
+        },
+        "mode": {
+          "description": "on: autopilot takes the ready items in the slots. off: it starts nothing. A pause keeps the mode on.",
+          "enum": [
+            "on",
+            "off"
+          ]
+        },
+        "pausedUntil": {
+          "$ref": "#/$defs/Date",
+          "description": "The end of the pause of the project. Absent or in the past: no pause."
+        },
+        "plans": {
+          "description": "auto: a plan that passes its review goes on to Ship. review: it stops for you. Absent: auto.",
+          "enum": [
+            "auto",
+            "review"
+          ]
+        },
+        "project": {
+          "description": "The store key of the project, the same as QueueLane.project.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "scope": {
+          "additionalProperties": false,
+          "description": "The items that autopilot takes. Absent: the whole project, and it stays on. epic: the ready items of that epic. keys: only these items. A scope that is done turns the mode to off: the engine writes it (scope-done).",
+          "properties": {
+            "epic": {
+              "type": "string"
+            },
+            "keys": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "since": {
+          "$ref": "#/$defs/Date",
+          "description": "The time of the last turn on."
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Date"
+        }
+      },
+      "required": [
+        "project",
+        "identifier",
+        "mode",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "QueueAutopilotGlobal": {
+      "additionalProperties": false,
+      "description": "Collection queue-autopilot-global. One record with the id `all`. The global pause of autopilot in all projects. The user and agents write it through `autopilot.pauseAll` and `autopilot.resumeAll`. The engine does not write it.",
+      "properties": {
+        "by": {
+          "description": "human, or the name of the agent, of the last change.",
+          "type": "string"
+        },
+        "id": {
+          "const": "all"
+        },
+        "pausedUntil": {
+          "$ref": "#/$defs/Date",
+          "description": "The end of the global pause. Absent or in the past: no global pause. The global pause wins over the state of each project, and the switches stay."
+        },
+        "spec": {
+          "description": "The pause spec that the user chose, for example `until mon`.",
+          "type": "string"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Date"
+        }
+      },
+      "required": [
+        "id",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "QueueAutopilotItem": {
+      "additionalProperties": false,
+      "description": "Collection queue-autopilot-items. The id is the item key. One record for each item that autopilot took. The automation owner writes it.",
+      "properties": {
+        "key": {
+          "description": "Item key, upper case, the same as the id.",
+          "type": "string"
+        },
+        "note": {
+          "description": "A short note on the stop or the wait. No agent text.",
+          "maxLength": 200,
+          "type": "string"
+        },
+        "project": {
+          "description": "The store key of the project.",
+          "type": "string"
+        },
+        "run": {
+          "description": "The RunbookRun id of the step.",
+          "type": "string"
+        },
+        "startedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "state": {
+          "description": "running: the step runs. waits: the item needs you. stopped: autopilot stopped the item (stop says why). merged: the merge and the close are done. skipped: you skipped the item until the next turn on.",
+          "enum": [
+            "running",
+            "waits",
+            "stopped",
+            "merged",
+            "skipped"
+          ]
+        },
+        "step": {
+          "description": "The step of the item. plan: the Plan runbook (an item with no spec). ship: the Ship runbook. merge: the local merge and the close.",
+          "enum": [
+            "plan",
+            "ship",
+            "merge"
+          ]
+        },
+        "stop": {
+          "description": "Why autopilot stopped the item. Open set: decision (a gate waits for you), blocked (a failed test), review-gaps, step-ended (a step ended with no verdict), merge-conflict, account-limit, start-failed, plan-review (the plan stops for you).",
+          "minLength": 1,
+          "type": "string"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Date"
+        }
+      },
+      "required": [
+        "key",
+        "project",
+        "step",
+        "state",
+        "startedAt",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "QueueEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "added": {
+          "$ref": "#/$defs/Date"
+        },
+        "condition": {
+          "enum": [
+            "slot",
+            "ciPassed",
+            "done",
+            "tonight"
+          ]
+        },
+        "key": {
+          "description": "Item key, for example TOWERTAIL-2.",
+          "type": "string"
+        },
+        "runbook": {
+          "description": "The Runbook id (runbook.json) that the start runs. Absent: one session.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "you",
+            "label",
+            "assignee"
+          ]
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "title",
+        "condition",
+        "added",
+        "source"
+      ],
+      "type": "object"
+    },
+    "QueueLane": {
+      "additionalProperties": false,
+      "description": "Collection queue-lanes. The id is the project.",
+      "properties": {
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/QueueEntry"
+          },
+          "type": "array"
+        },
+        "identifier": {
+          "type": "string"
+        },
+        "pins": {
+          "description": "Pinned item keys, first first. A pin can name a ready item that is no entry. Absent: none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "project": {
+          "description": "The store key of the project.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "identifier",
+        "entries"
+      ],
+      "type": "object"
+    },
+    "QueueLaneState": {
+      "additionalProperties": false,
+      "description": "Collection queue-lane-state. The id is the project. The queue writes it, not the user.",
+      "properties": {
+        "error": {
+          "description": "Why the lane cannot start.",
+          "type": "string"
+        },
+        "lastStarted": {
+          "description": "Item key of the last start in the lane.",
+          "type": "string"
+        },
+        "project": {
+          "description": "The store key of the project.",
+          "type": "string"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Date"
+        }
+      },
+      "required": [
+        "project",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "QueueTrigger": {
+      "additionalProperties": false,
+      "description": "Collection queue-triggers. The id is the key.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "at"
+      ],
+      "type": "object"
+    },
+    "RateCard": {
+      "additionalProperties": false,
+      "description": "Collection rate-cards. The id is id. The prices of the models for each 1M tokens, with a start day for each price. USD only. The id anthropic-api replaces the built-in reference card.",
+      "properties": {
+        "baseModel": {
+          "description": "The model of the row whose input price is one weight unit for a model with no row (a subscription spread).",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "discountPct": {
+          "description": "A discount for all the models of the card.",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "number"
+        },
+        "id": {
+          "$ref": "#/$defs/RateCardID"
+        },
+        "name": {
+          "maxLength": 80,
+          "minLength": 1,
+          "type": "string"
+        },
+        "provider": {
+          "description": "An AgentProvider raw value. Open set.",
+          "maxLength": 40,
+          "minLength": 1,
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/RateRow"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "updatedBy": {
+          "description": "The machine of the last edit.",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "rows",
+        "updatedAt"
+      ],
+      "type": "object"
     },
     "RateCardID": {
       "description": "The id of a rate card. anthropic-api is the built-in reference card.",
-      "type": "string",
-      "pattern": "^[a-z0-9][a-z0-9-]{0,47}$"
+      "pattern": "^[a-z0-9][a-z0-9-]{0,47}$",
+      "type": "string"
     },
     "RateRow": {
+      "additionalProperties": false,
       "description": "One price row of a rate card: the price of one model from one day. USD for each 1M tokens, at most 6 decimals. A card refuses two rows with the same normal model and the same validFrom. A model that no row matches has no price on the card.",
-      "type": "object",
       "properties": {
-        "model": { "description": "A model id. A usage model matches the row with an equal id, else the row with an equal normal form (lower case, no [..] suffix, no vendor prefix, no date or Bedrock suffix).", "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[^\\u0000-\\u001f\\u007f]+$" },
-        "validFrom": { "description": "The first day of the row, YYYY-MM-DD. The row with the latest validFrom on or before the day of the tokens applies. Before the first validFrom of a model, its first row applies.", "type": "string", "format": "date", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
-        "input": { "type": "number", "minimum": 0, "maximum": 10000 },
-        "output": { "description": "Includes the reasoning tokens.", "type": "number", "minimum": 0, "maximum": 10000 },
-        "write5m": { "description": "Cache write, 5 minute time to live.", "type": "number", "minimum": 0, "maximum": 10000 },
-        "write1h": { "description": "Cache write, 1 hour time to live.", "type": "number", "minimum": 0, "maximum": 10000 },
-        "cacheRead": { "type": "number", "minimum": 0, "maximum": 10000 },
-        "note": { "type": "string", "minLength": 1, "maxLength": 120 }
-      },
-      "required": ["model", "validFrom", "input", "output", "write5m", "write1h", "cacheRead"],
-      "additionalProperties": false
-    },
-    "RateCard": {
-      "description": "Collection rate-cards. The id is id. The prices of the models for each 1M tokens, with a start day for each price. USD only. The id anthropic-api replaces the built-in reference card.",
-      "type": "object",
-      "properties": {
-        "id": { "$ref": "#/$defs/RateCardID" },
-        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "provider": { "description": "An AgentProvider raw value. Open set.", "type": "string", "minLength": 1, "maxLength": 40 },
-        "discountPct": { "description": "A discount for all the models of the card.", "type": "number", "minimum": 0, "maximum": 100 },
-        "baseModel": { "description": "The model of the row whose input price is one weight unit for a model with no row (a subscription spread).", "type": "string", "minLength": 1, "maxLength": 200 },
-        "rows": { "type": "array", "items": { "$ref": "#/$defs/RateRow" }, "maxItems": 500 },
-        "updatedAt": { "$ref": "#/$defs/Date" },
-        "updatedBy": { "description": "The machine of the last edit.", "type": "string", "minLength": 1, "maxLength": 200 }
-      },
-      "required": ["id", "name", "rows", "updatedAt"],
-      "additionalProperties": false
-    },
-    "AccountPricing": {
-      "description": "Collection agent-prices. The id is account. How one defined account is priced. subscription needs fee. card needs card. none has no other field. The rules by kind are in the checks of each language, not here. A change applies to all past usage. USD only.",
-      "type": "object",
-      "properties": {
-        "account": { "$ref": "#/$defs/AgentAccountDefID" },
-        "kind": { "enum": ["subscription", "card", "none"] },
-        "fee": { "description": "USD for each period. subscription only. At most 6 decimals.", "type": "number", "exclusiveMinimum": 0, "maximum": 100000 },
-        "period": { "description": "subscription only. Absent: monthly.", "enum": ["monthly", "yearly"] },
-        "renewDay": { "description": "subscription only. A day later than the end of a month uses the last day. Absent: 1.", "type": "integer", "minimum": 1, "maximum": 31 },
-        "renewMonth": { "description": "yearly only. Absent: 1.", "type": "integer", "minimum": 1, "maximum": 12 },
-        "weighCard": { "description": "subscription only. The card that weighs the tokens. Absent: anthropic-api.", "$ref": "#/$defs/RateCardID" },
-        "card": { "description": "card only. The rate card of the account.", "$ref": "#/$defs/RateCardID" },
-        "discountPct": { "description": "card only. It multiplies with the discount of the card.", "type": "number", "minimum": 0, "maximum": 100 },
-        "updatedAt": { "$ref": "#/$defs/Date" },
-        "updatedBy": { "description": "The machine of the last edit.", "type": "string", "minLength": 1, "maxLength": 200 }
-      },
-      "required": ["account", "kind", "updatedAt"],
-      "additionalProperties": false
-    },
-    "WorktreeBinding": {
-      "description": "Collection worktree-bindings. The id is the item key. The fixed worktree folder of one item: the app writes it when it makes the item.",
-      "type": "object",
-      "properties": {
-        "key": { "description": "The item key in upper case, the same as the id.", "type": "string", "pattern": "^[A-Z0-9][A-Z0-9_-]*$", "minLength": 1, "maxLength": 60 },
-        "machine": { "description": "The group member that holds the folder.", "$ref": "daemon.json#/$defs/MachineName" },
-        "root": { "description": "The absolute workspace root on that machine.", "type": "string", "minLength": 1, "maxLength": 1024 },
-        "group": { "description": "The group folder, relative to root (.wt/oversire-402) or absolute. It has no .. part.", "type": "string", "minLength": 1, "maxLength": 1024 },
-        "branch": { "description": "The planned branch. Empty: none.", "type": "string", "maxLength": 250 },
-        "parent": { "description": "The key of the parent item.", "type": "string", "pattern": "^[A-Z0-9][A-Z0-9_-]*$", "minLength": 1, "maxLength": 60 },
-        "mode": { "description": "own: the item has its own group. parent: group is the group of the parent.", "enum": ["own", "parent"] },
-        "source": { "description": "The path that wrote the binding.", "enum": ["create", "intake", "session", "auto", "link"] },
-        "updatedAt": { "$ref": "#/$defs/Date" },
-        "updatedBy": { "description": "The name of the actor of the last write.", "type": "string", "minLength": 1, "maxLength": 200 }
-      },
-      "required": ["key", "machine", "root", "group", "branch", "mode", "source", "updatedAt"],
-      "additionalProperties": false
-    },
-    "QueueAutopilot": {
-      "description": "Collection queue-autopilot. The id is the project (ProjectRef.storeKey). The user and agents write it through the autopilot actions. The engine does not write it, except `scope-done` (see below).",
-      "type": "object",
-      "properties": {
-        "project": { "description": "The store key of the project, the same as QueueLane.project.", "type": "string", "minLength": 1 },
-        "identifier": { "description": "The identifier of the project, for example OVERSIRE.", "type": "string" },
-        "mode": { "description": "on: autopilot takes the ready items in the slots. off: it starts nothing. A pause keeps the mode on.", "enum": ["on", "off"] },
-        "pausedUntil": { "description": "The end of the pause of the project. Absent or in the past: no pause.", "$ref": "#/$defs/Date" },
-        "scope": { "description": "The items that autopilot takes. Absent: the whole project, and it stays on. epic: the ready items of that epic. keys: only these items. A scope that is done turns the mode to off: the engine writes it (scope-done).", "type": "object", "properties": { "epic": { "type": "string" }, "keys": { "type": "array", "items": { "type": "string" }, "maxItems": 50 } }, "additionalProperties": false },
-        "plans": { "description": "auto: a plan that passes its review goes on to Ship. review: it stops for you. Absent: auto.", "enum": ["auto", "review"] },
-        "agentsMay": { "description": "Agents turn autopilot on for this project with no question. Absent: false.", "type": "boolean" },
-        "since": { "description": "The time of the last turn on.", "$ref": "#/$defs/Date" },
-        "by": { "description": "human, or the name of the agent, of the last change.", "type": "string" },
-        "updatedAt": { "$ref": "#/$defs/Date" },
-        "ask": {
-          "description": "The ask of an agent to turn autopilot on. It waits for the answer of a person (autopilot.answer).",
-          "type": "object",
-          "properties": {
-            "agent": { "type": "string", "minLength": 1 },
-            "at": { "description": "The time of the ask, then of the answer.", "$ref": "#/$defs/Date" },
-            "state": { "enum": ["waits", "confirmed", "declined"] },
-            "slots": { "type": "integer", "minimum": 1, "maximum": 4 },
-            "epic": { "type": "string" },
-            "keys": { "type": "array", "items": { "type": "string" }, "maxItems": 50 },
-            "plans": { "enum": ["auto", "review"] }
-          },
-          "required": ["agent", "at", "state"],
-          "additionalProperties": false
+        "cacheRead": {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "number"
+        },
+        "input": {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "number"
+        },
+        "model": {
+          "description": "A model id. A usage model matches the row with an equal id, else the row with an equal normal form (lower case, no [..] suffix, no vendor prefix, no date or Bedrock suffix).",
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$",
+          "type": "string"
+        },
+        "note": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "output": {
+          "description": "Includes the reasoning tokens.",
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "number"
+        },
+        "validFrom": {
+          "description": "The first day of the row, YYYY-MM-DD. The row with the latest validFrom on or before the day of the tokens applies. Before the first validFrom of a model, its first row applies.",
+          "format": "date",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "write1h": {
+          "description": "Cache write, 1 hour time to live.",
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "number"
+        },
+        "write5m": {
+          "description": "Cache write, 5 minute time to live.",
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "number"
         }
       },
-      "required": ["project", "identifier", "mode", "updatedAt"],
-      "additionalProperties": false
+      "required": [
+        "model",
+        "validFrom",
+        "input",
+        "output",
+        "write5m",
+        "write1h",
+        "cacheRead"
+      ],
+      "type": "object"
     },
-    "QueueAutopilotItem": {
-      "description": "Collection queue-autopilot-items. The id is the item key. One record for each item that autopilot took. The automation owner writes it.",
-      "type": "object",
+    "ReadMark": {
+      "additionalProperties": false,
+      "description": "Collection read-marks. The id is the item key in upper case.",
       "properties": {
-        "key": { "description": "Item key, upper case, the same as the id.", "type": "string" },
-        "project": { "description": "The store key of the project.", "type": "string" },
-        "step": { "description": "The step of the item. plan: the Plan runbook (an item with no spec). ship: the Ship runbook. merge: the local merge and the close.", "enum": ["plan", "ship", "merge"] },
-        "state": { "description": "running: the step runs. waits: the item needs you. stopped: autopilot stopped the item (stop says why). merged: the merge and the close are done. skipped: you skipped the item until the next turn on.", "enum": ["running", "waits", "stopped", "merged", "skipped"] },
-        "stop": { "description": "Why autopilot stopped the item. Open set: decision (a gate waits for you), blocked (a failed test), review-gaps, step-ended (a step ended with no verdict), merge-conflict, account-limit, start-failed, plan-review (the plan stops for you).", "type": "string", "minLength": 1 },
-        "note": { "description": "A short note on the stop or the wait. No agent text.", "type": "string", "maxLength": 200 },
-        "run": { "description": "The RunbookRun id of the step.", "type": "string" },
-        "startedAt": { "$ref": "#/$defs/Date" },
-        "updatedAt": { "$ref": "#/$defs/Date" }
+        "id": {
+          "description": "Item key, for example OVERSIRE-2.",
+          "type": "string"
+        },
+        "lookedAt": {
+          "$ref": "#/$defs/Date",
+          "description": "The last look at the item page."
+        },
+        "readAt": {
+          "$ref": "#/$defs/Date",
+          "description": "When the user read the item. Absent: not read."
+        }
       },
-      "required": ["key", "project", "step", "state", "startedAt", "updatedAt"],
-      "additionalProperties": false
+      "required": [
+        "id"
+      ],
+      "type": "object"
     },
-    "QueueAutopilotGlobal": {
-      "description": "Collection queue-autopilot-global. One record with the id `all`. The global pause of autopilot in all projects. The user and agents write it through `autopilot.pauseAll` and `autopilot.resumeAll`. The engine does not write it.",
-      "type": "object",
+    "SessionStatus": {
+      "additionalProperties": false,
+      "description": "The body of an AI output of the kind session-status: where the session of one item stands. The daemon writes it (OVERSIRE-1187) and the app shows it. message is the FNV-1a 64 hash, in hex, of the last message of the agent. screen and told come only from an app before the daemon job.",
       "properties": {
-        "id": { "const": "all" },
-        "pausedUntil": { "description": "The end of the global pause. Absent or in the past: no global pause. The global pause wins over the state of each project, and the switches stay.", "$ref": "#/$defs/Date" },
-        "spec": { "description": "The pause spec that the user chose, for example `until mon`.", "type": "string" },
-        "by": { "description": "human, or the name of the agent, of the last change.", "type": "string" },
-        "updatedAt": { "$ref": "#/$defs/Date" }
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "byAI": {
+          "type": "boolean"
+        },
+        "handled": {
+          "enum": [
+            "open",
+            "approved",
+            "held"
+          ]
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "key": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "partial": {
+          "description": "Why the job read the screen only.",
+          "type": "string"
+        },
+        "phase": {
+          "description": "The daemon writes working, needsInput, done or quiet.",
+          "type": "string"
+        },
+        "read": {
+          "description": "What the job read, in words.",
+          "type": "string"
+        },
+        "reply": {
+          "additionalProperties": false,
+          "properties": {
+            "blockedBy": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "done": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "headline": {
+              "type": "string"
+            },
+            "needsYou": {
+              "description": "The steps that only the developer can do.",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "description": "manual-check, secret, approval, login, deploy or other.",
+                    "type": "string"
+                  },
+                  "text": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "text",
+                  "kind"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "next": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "nudge": {
+              "type": "string"
+            },
+            "state": {
+              "enum": [
+                "working",
+                "done",
+                "unfinished",
+                "blocked",
+                "stuck"
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "headline",
+            "done",
+            "next",
+            "needsYou",
+            "blockedBy",
+            "nudge"
+          ],
+          "type": "object"
+        },
+        "screen": {
+          "type": "string"
+        },
+        "since": {
+          "$ref": "#/$defs/Date",
+          "description": "The screen is the same since then."
+        },
+        "snoozedUntil": {
+          "$ref": "#/$defs/Date"
+        },
+        "ticks": {
+          "description": "One for each step of needsYou.",
+          "items": {
+            "type": "boolean"
+          },
+          "type": "array"
+        },
+        "told": {
+          "$ref": "#/$defs/Date"
+        },
+        "trigger": {
+          "enum": [
+            "turnEnd",
+            "idle",
+            "manual",
+            "decision"
+          ]
+        }
       },
-      "required": ["id", "updatedAt"],
-      "additionalProperties": false
+      "required": [
+        "id",
+        "key",
+        "reply",
+        "ticks",
+        "at",
+        "trigger",
+        "byAI",
+        "read",
+        "handled"
+      ],
+      "type": "object"
+    },
+    "Snooze": {
+      "additionalProperties": false,
+      "description": "Collection snoozes.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "subject": {
+          "$ref": "refs.json#/$defs/SubjectRef"
+        },
+        "until": {
+          "$ref": "#/$defs/Date"
+        }
+      },
+      "required": [
+        "id",
+        "subject",
+        "until"
+      ],
+      "type": "object"
     },
     "StoreOp": {
+      "additionalProperties": false,
       "description": "One write to a synced collection. The hub keeps an op log of them. Last write wins for each collection and id, by hlc.",
-      "type": "object",
       "properties": {
-        "schema": { "description": "The x-oversire-schema number of store.json that the writer uses.", "type": "integer", "minimum": 1 },
-        "collection": { "type": "string", "minLength": 1 },
-        "id": { "type": "string", "minLength": 1 },
-        "op": { "enum": ["put", "delete"] },
-        "record": { "description": "The record of a put. Missing for a delete.", "type": "object" },
+        "collection": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "device": {
+          "description": "The device id of the writer.",
+          "minLength": 1,
+          "type": "string"
+        },
         "hlc": {
           "description": "Hybrid clock: milliseconds since 1970 (15 digits), a counter (6 digits) and the device id. The text order is the time order.",
-          "type": "string",
-          "pattern": "^[0-9]{15}-[0-9]{6}-.+$"
+          "pattern": "^[0-9]{15}-[0-9]{6}-.+$",
+          "type": "string"
         },
-        "device": { "description": "The device id of the writer.", "type": "string", "minLength": 1 }
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "op": {
+          "enum": [
+            "put",
+            "delete"
+          ]
+        },
+        "record": {
+          "description": "The record of a put. Missing for a delete.",
+          "type": "object"
+        },
+        "schema": {
+          "description": "The x-oversire-schema number of store.json that the writer uses.",
+          "minimum": 1,
+          "type": "integer"
+        }
       },
-      "required": ["schema", "collection", "id", "op", "hlc", "device"],
-      "additionalProperties": false
+      "required": [
+        "schema",
+        "collection",
+        "id",
+        "op",
+        "hlc",
+        "device"
+      ],
+      "type": "object"
+    },
+    "WorktreeBinding": {
+      "additionalProperties": false,
+      "description": "Collection worktree-bindings. The id is the item key. The fixed worktree folder of one item: the app writes it when it makes the item.",
+      "properties": {
+        "branch": {
+          "description": "The planned branch. Empty: none.",
+          "maxLength": 250,
+          "type": "string"
+        },
+        "group": {
+          "description": "The group folder, relative to root (.wt/oversire-402) or absolute. It has no .. part.",
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string"
+        },
+        "key": {
+          "description": "The item key in upper case, the same as the id.",
+          "maxLength": 60,
+          "minLength": 1,
+          "pattern": "^[A-Z0-9][A-Z0-9_-]*$",
+          "type": "string"
+        },
+        "machine": {
+          "$ref": "daemon.json#/$defs/MachineName",
+          "description": "The group member that holds the folder."
+        },
+        "mode": {
+          "description": "own: the item has its own group. parent: group is the group of the parent.",
+          "enum": [
+            "own",
+            "parent"
+          ]
+        },
+        "parent": {
+          "description": "The key of the parent item.",
+          "maxLength": 60,
+          "minLength": 1,
+          "pattern": "^[A-Z0-9][A-Z0-9_-]*$",
+          "type": "string"
+        },
+        "root": {
+          "description": "The absolute workspace root on that machine.",
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string"
+        },
+        "source": {
+          "description": "The path that wrote the binding.",
+          "enum": [
+            "create",
+            "intake",
+            "session",
+            "auto",
+            "link"
+          ]
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "updatedBy": {
+          "description": "The name of the actor of the last write.",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "machine",
+        "root",
+        "group",
+        "branch",
+        "mode",
+        "source",
+        "updatedAt"
+      ],
+      "type": "object"
     }
   }
 }

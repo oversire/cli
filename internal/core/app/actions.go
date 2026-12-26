@@ -9,9 +9,12 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 )
 
-// read: changes nothing. change: changes data. outward: other people see the change. settings: changes a setting.
+// The risk of an action. read: shows data. change: changes the work. outward: other people see it. settings:
+// changes how OverSire works.
 //
+//contract:actions
 //contract:app-call
+//contract:doc app-call ActionKind read: changes nothing. change: changes data. outward: other people see the change. settings: changes a setting.
 type ActionKind string
 
 const (

@@ -12,44 +12,55 @@ import (
 	"github.com/oversire/cli/internal/settings"
 )
 
+//contract:refs
 type AccountID struct {
-	Provider string `json:"provider"`
-	ID       string `json:"id"`
+	Provider string `json:"provider" contract:"ref=ProviderID"`
+	ID       string `json:"id" contract:"minLength=1"`
 }
 
+//contract:refs
 type PersonRef struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Login string `json:"login,omitempty"`
 }
 
+//contract:refs
 type RepoRef struct {
 	Account AccountID `json:"account"`
-	Path    string    `json:"path"` // "org/repo"
-	URL     string    `json:"url"`
+	// org/repo or group/sub/project
+	Path string `json:"path"`
+	URL  string `json:"url" contract:"format=uri"`
 }
 
-// PersonDetail is one person, joined from trackers, code hosts and machines.
+// One person, joined from trackers, code hosts and machines. Empty lists stay out.
+//
+//contract:refs
 type PersonDetail struct {
-	ID       string   `json:"id"`
-	Name     string   `json:"name"`
-	Login    string   `json:"login,omitempty"`
-	Email    string   `json:"email,omitempty"`
-	Sources  []string `json:"sources,omitempty"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Login string `json:"login,omitempty"`
+	Email string `json:"email,omitempty"`
+	// The accounts that know the person: <provider>:<account>.
+	Sources []string `json:"sources,omitempty"`
+	// The machines of the person, by name.
 	Machines []string `json:"machines,omitempty"`
 }
 
+//contract:refs
 type ProjectRef struct {
 	Account AccountID `json:"account"`
 	ID      string    `json:"id"`
-	Key     string    `json:"key,omitempty"`
+	// A label, for example OVERSIRE. Not part of the identity.
+	Key string `json:"key,omitempty"`
 }
 
+//contract:refs
 type ItemRef struct {
 	Project ProjectRef `json:"project"`
 	ID      string     `json:"id"`
 	Key     string     `json:"key"`
-	URL     string     `json:"url"`
+	URL     string     `json:"url" contract:"format=uri"`
 }
 
 // StoreKey is "<account id>/<id>", the same as ProjectRef.storeKey in the app.
@@ -63,19 +74,27 @@ func (p ProjectRef) SettingsProject(identifier string) settings.Project {
 // ItemAreasID is the store id of the item records (ItemAreas.id(of:) in the app).
 func (r ItemRef) ItemAreasID() string { return r.Project.StoreKey() + "/" + r.ID }
 
-// ProviderEvent is a hint that a subject changed (provider-event.json).
+// Go-only: ProviderEvent is a hint that a subject changed (provider-event.json).
+//
+//contract:provider-event root
 type ProviderEvent struct {
-	ID       string           `json:"id"`
-	Schema   int              `json:"schema"`
-	Provider string           `json:"provider"`
-	Account  AccountID        `json:"account"`
-	Kind     string           `json:"kind"`
-	Action   string           `json:"action"`
-	Subject  event.SubjectRef `json:"subject"`
-	At       time.Time        `json:"at"`
-	Summary  *EventSummary    `json:"summary,omitempty"`
+	// Delivery id. The merge step drops repeats.
+	ID       string    `json:"id" contract:"minLength=1"`
+	Schema   int       `json:"schema" contract:"const=1"`
+	Provider string    `json:"provider" contract:"ref=refs.ProviderID"`
+	Account  AccountID `json:"account"`
+	// Open set: item, comment, intake, change, run, job, push, session.
+	Kind string `json:"kind"`
+	// created, updated, completed, deleted, and vendor words.
+	Action  string           `json:"action"`
+	Subject event.SubjectRef `json:"subject"`
+	At      time.Time        `json:"at" contract:"format=date-time"`
+	Summary *EventSummary    `json:"summary,omitempty"`
 }
 
+// Enough for a notice without a fetch.
+//
+//contract:provider-event
 type EventSummary struct {
 	Title      string `json:"title,omitempty"`
 	Status     string `json:"status,omitempty"`
@@ -83,21 +102,29 @@ type EventSummary struct {
 	Actor      string `json:"actor,omitempty"`
 }
 
-// EventsPage is the answer of GET /v1/events?after=<seq>.
+// The answer of GET /v1/events?after=<seq>, on the cloud hub and on a daemon. The app reads it as CloudEventsPage.
+//
+//contract:daemon
 type EventsPage struct {
-	Events    []ProviderEvent `json:"events"`
-	Head      int64           `json:"head"`
-	Next      int64           `json:"next"`
-	More      bool            `json:"more"`
-	Truncated bool            `json:"truncated"`
+	Events []ProviderEvent `json:"events" contract:"items.ref=provider-event.root"`
+	// The newest seq.
+	Head int64 `json:"head" contract:"minimum=0"`
+	// The after value of the next call.
+	Next int64 `json:"next" contract:"minimum=0"`
+	More bool  `json:"more"`
+	// The log lost events after the after value. The reader does a full read.
+	Truncated bool `json:"truncated"`
 }
 
-// VendorMark names the actor of a change that the app or an agent made (vendor-data.json VendorMark).
-// Kind is item, epic or run.
+// Names the actor of a change that the app or an agent made.
+//
+//contract:vendor-data
 type VendorMark struct {
-	Kind      string          `json:"kind"`
-	ID        string          `json:"id"`
-	Attempt   int             `json:"attempt,omitempty"`
+	Kind string `json:"kind" contract:"enum=item|epic|run"`
+	ID   string `json:"id" contract:"minLength=1"`
+	// Only a run.
+	Attempt int `json:"attempt,omitempty" contract:"minimum=1"`
+	// The status option id that the app wrote. The poll then gives no state row.
 	Status    string          `json:"status,omitempty"`
 	ActorType event.ActorType `json:"actorType"`
 	Actor     string          `json:"actor,omitempty"`
@@ -325,25 +352,33 @@ type VendorSkillOutput struct {
 	Markdown  string `json:"markdown"`
 }
 
-// VendorAccountState is the poll state of one account of the daemon (vendor-data.json VendorAccountState).
+// The poll state of one account.
+//
+//contract:vendor-data
 type VendorAccountState struct {
-	Account      AccountID  `json:"account"`
-	Ready        bool       `json:"ready"`
-	PolledAt     *time.Time `json:"polledAt,omitempty"`
+	Account AccountID `json:"account"`
+	// Each feed of the account had a first read.
+	Ready    bool       `json:"ready"`
+	PolledAt *time.Time `json:"polledAt,omitempty"`
+	// The vendor allows no call before this time.
 	BlockedUntil *time.Time `json:"blockedUntil,omitempty"`
 	Error        string     `json:"error,omitempty"`
-	Live         string     `json:"live,omitempty"`
+	// Only an account with a live feed.
+	Live string `json:"live,omitempty" contract:"enum=off|connecting|live|retrying|stopped"`
 }
 
-// VendorFailure is the failed read of one place: a repo, or <account id>/<project id>.
+// Go-only: VendorFailure is the failed read of one place: a repo, or <account id>/<project id>.
 type VendorFailure struct {
+	// A repo, or <account id>/<project id>.
 	Place string `json:"place"`
 	Error string `json:"error"`
 }
 
-// VendorProjectLink ties a project identifier to the account of its tracker.
+// The tracker account of a project identifier.
+//
+//contract:daemon
 type VendorProjectLink struct {
-	Identifier string    `json:"identifier"`
+	Identifier string    `json:"identifier" contract:"minLength=1"`
 	Account    AccountID `json:"account"`
 }
 
@@ -354,35 +389,46 @@ const (
 	DeviceRoleReporter = "reporter"
 )
 
-// CloudLoginResult is the data of the action cloud.login (account.json). It holds no token. Role is empty for an old relay.
+// What a login of this Mac to OverSire Cloud gives (the action cloud.login). It holds no token. The role is absent
+// when an old relay has no whoami.
+//
+//contract:account
 type CloudLoginResult struct {
-	URL    string `json:"url"`
+	URL    string `json:"url" contract:"minLength=1"`
 	Device string `json:"device"`
-	Role   string `json:"role,omitempty"`
+	Role   string `json:"role,omitempty" contract:"ref=DeviceRole"`
 }
 
-// PairResult is the answer of POST /pair on the hub (account.json). The token shows only once.
+// The answer to POST /pair {code, name}. The token shows only once. The app keeps it in the Keychain.
+//
+//contract:account
 type PairResult struct {
-	Token     string `json:"token"`
-	DeviceID  string `json:"deviceId"`
-	Role      string `json:"role"`
-	Account   string `json:"account"`
-	HookRoute string `json:"hookRoute"`
+	Token     string `json:"token" contract:"pattern=^[0-9a-f]{64}$"`
+	DeviceID  string `json:"deviceId" contract:"pattern=^[0-9A-F]{16}$"`
+	Role      string `json:"role" contract:"ref=DeviceRole"`
+	Account   string `json:"account" contract:"minLength=1"`
+	HookRoute string `json:"hookRoute" contract:"ref=HookRoute"`
 }
 
-// WhoAmI is the answer of GET /v1/whoami on the hub (account.json). An old relay sends only deviceId.
+// The answer to GET /v1/whoami. An old relay sends only deviceId. An old device token has a null account until the
+// single-tenant migration.
+//
+//contract:account
 type WhoAmI struct {
-	DeviceID  string `json:"deviceId"`
-	Role      string `json:"role,omitempty"`
-	Account   string `json:"account,omitempty"`
-	HookRoute string `json:"hookRoute,omitempty"`
+	DeviceID  string `json:"deviceId" contract:"minLength=1"`
+	Role      string `json:"role,omitempty" contract:"ref=DeviceRole"`
+	Account   string `json:"account,omitempty" contract:"type=string|null"`
+	HookRoute string `json:"hookRoute,omitempty" contract:"ref=HookRoute anyOfNull"`
 }
 
-// CloudHandover is the sign-in that the app gives to the home daemon, PUT /v1/cloud/account (account.json).
+// The sign-in that the app gives to the home daemon (PUT /v1/cloud/account). The token is a secret: no log and no
+// answer holds it.
+//
+//contract:account
 type CloudHandover struct {
-	Hub    string `json:"hub"`
-	Device string `json:"device"`
-	Token  string `json:"token"`
+	Hub    string `json:"hub" contract:"minLength=1"`
+	Device string `json:"device" contract:"minLength=1"`
+	Token  string `json:"token" contract:"minLength=1"`
 	On     bool   `json:"on"`
 }
 
@@ -391,7 +437,10 @@ func (h CloudHandover) LogValue() slog.Value {
 	return slog.GroupValue(slog.String("hub", h.Hub), slog.String("device", h.Device), slog.Bool("on", h.On))
 }
 
-// CloudHandoverAnswer tells what the daemon did with the sign-in of the app.
+// The answer to PUT /v1/cloud/account. taken: the daemon keeps the sign-in now. signedOut: a person signed this
+// device out on the daemon, so the app turns its live updates off.
+//
+//contract:account
 type CloudHandoverAnswer struct {
 	Taken     bool `json:"taken"`
 	SignedOut bool `json:"signedOut"` // a person signed this device out on the daemon
@@ -406,17 +455,24 @@ const (
 	KindAccountRemoved  = "account.removed"
 )
 
-// VendorRefresh asks for a read now (vendor-data.json VendorRefresh). Wait is in seconds.
+// A request for a read now.
+//
+//contract:vendor-data
 type VendorRefresh struct {
 	Projects []ProjectRef `json:"projects,omitempty"`
 	Repos    []string     `json:"repos,omitempty"`
-	Wait     int          `json:"wait,omitempty"`
-	Marks    []VendorMark `json:"marks,omitempty"`
-	Hint     bool         `json:"hint,omitempty"`
+	// The most seconds that the answer waits for the reads.
+	Wait  int          `json:"wait,omitempty" contract:"minimum=0 maximum=60"`
+	Marks []VendorMark `json:"marks,omitempty"`
+	// Read soon and answer at once.
+	Hint bool `json:"hint,omitempty"`
 }
 
-// VendorRefreshAnswer is the answer to a VendorRefresh (vendor-data.json VendorRefreshAnswer).
+// Go-only: VendorRefreshAnswer is the answer to a VendorRefresh (vendor-data.json VendorRefreshAnswer).
+//
+//contract:vendor-data
 type VendorRefreshAnswer struct {
+	// Each read ended.
 	Done   bool            `json:"done"`
 	Failed []VendorFailure `json:"failed"`
 }

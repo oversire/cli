@@ -39,7 +39,10 @@ var (
 // Kind is the typed payload of a row. It marshals to a JSON object, or to null for no payload.
 type Kind interface{ Kind() string }
 
-// ActorType says who did it (event.json).
+// human: a person (the user, or a tracker member). agent: a coding agent. system: the daemon or the app on its own
+// (queue, runbook, automation). provider: a vendor system (github-actions).
+//
+//contract:event
 type ActorType string
 
 const (
@@ -55,58 +58,100 @@ type Actor struct {
 	Name, OnBehalf, Via, Machine string
 }
 
-// Draft is one row of the events table before the home daemon gets it (event.json).
+// An Event before the home daemon gets it: no seq, no seenAt. The body of POST /v1/events.
+//
+//contract:event EventDraft
 type Draft struct {
-	ID         string          `json:"id"`
-	At         time.Time       `json:"at"`
-	Kind       string          `json:"kind"`
-	Item       string          `json:"item,omitempty"`
-	ParentItem string          `json:"parentItem,omitempty"`
-	Project    string          `json:"project,omitempty"`
-	Repo       string          `json:"repo,omitempty"`
-	Machine    string          `json:"machine,omitempty"`
-	Provider   string          `json:"provider,omitempty"`
-	Session    string          `json:"session,omitempty"`
-	Corr       string          `json:"corr,omitempty"`
-	ActorType  ActorType       `json:"actorType"`
-	Actor      string          `json:"actor"`
-	OnBehalf   string          `json:"onBehalf,omitempty"`
-	Via        string          `json:"via"`
-	Summary    string          `json:"summary"`
-	Payload    json.RawMessage `json:"payload,omitempty"`
-	Private    bool            `json:"private,omitempty"`
-	Trace      string          `json:"trace,omitempty"` // the work that made the row
-	Cause      string          `json:"cause,omitempty"` // the id of the event that caused the row
+	// <source>:<native id>, for example git:9d1e07a2:refs/heads/oversire-374 or gha:812:1:completed. A poll and a
+	// webhook of the same change give the same id. A repeat is a no-op.
+	ID string `json:"id" contract:"maxLength=300 pattern=^[a-z][a-z0-9-]*:.+$"`
+	// When it happened. An outbox keeps this time.
+	At   time.Time `json:"at"`
+	Kind string    `json:"kind" contract:"ref=Kind"`
+	// Absent when no rule finds one.
+	Item string `json:"item,omitempty" contract:"ref=Key"`
+	// Set at write time when known. The item_links table corrects it later.
+	ParentItem string `json:"parentItem,omitempty" contract:"ref=Key"`
+	// The tracker project, for example oversire.
+	Project string `json:"project,omitempty"`
+	// owner/name, for example oversire/cli.
+	Repo string `json:"repo,omitempty"`
+	// The machine where it happened, for example mini.
+	Machine string `json:"machine,omitempty"`
+	// The adapter of a provider row (plane, github). Absent for local sources.
+	Provider string `json:"provider,omitempty"`
+	// The session key or id, for example work:OVERSIRE-374.
+	Session string `json:"session,omitempty"`
+	// Pairs rows: wait.started with wait.ended, turn.started with turn.ended.
+	Corr      string    `json:"corr,omitempty"`
+	ActorType ActorType `json:"actorType"`
+	// An email, harness/model (claude/opus-5-5), queue, runbook:<name>, github-actions.
+	Actor string `json:"actor" contract:"minLength=1"`
+	// The human who started it, for agent and system rows.
+	OnBehalf string `json:"onBehalf,omitempty"`
+	// hook, git, app@<machine>, cli, cli@<machine> (an `oversire` command on another machine), web (a browser on
+	// this machine), web@<browser> (a paired browser), poll, webhook, daemon.
+	Via string `json:"via" contract:"minLength=1"`
+	// At most 200 code points. The only text that leaves the home daemon, and only when private is false.
+	Summary string `json:"summary" contract:"maxLength=200"`
+	// The fields of the kind (event-kinds.json). At most 4 KB. Kept 90 days on the home, never mirrored.
+	Payload json.RawMessage `json:"payload,omitempty" contract:"type=object"`
+	// True for prompt text: the summary does not leave the user's Macs either. Absent means false.
+	Private bool `json:"private,omitempty" contract:"const=true"`
+	// 32 lower case hex characters. The piece of work that made the row. The log lines of that work have the same
+	// trace.
+	Trace string `json:"trace,omitempty"` // the work that made the row
+	// The id of the event that caused this row.
+	Cause string `json:"cause,omitempty"` // the id of the event that caused the row
 }
 
 // EventDraft is Draft, as the name of the field that Record embeds.
 type EventDraft = Draft
 
-// Record is one event of the wire (event.json): a draft plus its place on the daemon that answers.
+// One row of the events table. An EventDraft plus seq and seenAt.
+//
+//contract:event Event id:ref=EventDraft/properties/id actor,at,cause,corr,item,machine,onBehalf,parentItem,payload,private,project,provider,repo,session,summary,trace,via:nodoc
 type Record struct {
-	Seq    int64     `json:"seq"`
+	// The row number on the daemon that answers. Only a cursor: each daemon has its own.
+	Seq int64 `json:"seq" contract:"minimum=1"`
+	// When the daemon that answers got it.
 	SeenAt time.Time `json:"seenAt"`
 	EventDraft
 }
 
-// EventQuery is the URL query of GET /v1/items/{key}/events.
+// The query of GET /v1/items/{key}/events, as URL parameters. GET /v1/events/rows takes only after and limit.
+//
+//contract:event query item:ref=Key after:minimum=0 limit:minimum=1 limit:maximum=1000
 type EventQuery struct {
-	Item  string
-	Tree  bool
+	Item string
+	// Also the rows where parentItem is the item.
+	Tree bool
+	// A seq: only rows after it.
 	After int64
+	// Only these kinds. A kind that ends with .* takes the whole domain (git.*).
 	Kinds []string
+	// At most 1000. Default 500.
 	Limit int
 }
 
-// EventPage is the answer of GET /v1/items/{key}/events.
+// The answer of GET /v1/items/{key}/events. Rows in seq order.
+//
+//contract:event
 type EventPage struct {
 	Events []Record `json:"events"`
-	Next   int64    `json:"next"`
-	Head   int64    `json:"head"`
-	More   bool     `json:"more"`
+	// The after value of the next page.
+	Next int64 `json:"next" contract:"minimum=0"`
+	// The last seq of the daemon.
+	Head int64 `json:"head" contract:"minimum=0"`
+	More bool  `json:"more"`
 }
 
-// SubjectRef names any thing on the wire. Ref stays raw, because the runner only makes item subjects.
+// Any thing that an event or an AI task names.
+//
+// Go-only: Ref stays raw, because the runner only makes item subjects.
+//
+//contract:refs raw
+//contract:raw {"oneOf":[{"$ref":"#/$defs/subject/project"},{"$ref":"#/$defs/subject/item"},{"$ref":"#/$defs/subject/repo"},{"$ref":"#/$defs/subject/change"},{"$ref":"#/$defs/subject/run"},{"$ref":"#/$defs/subject/job"},{"$ref":"#/$defs/subject/workspace"},{"$ref":"#/$defs/subject/session"}]}
 type SubjectRef struct {
 	Kind string          `json:"kind"`
 	Ref  json.RawMessage `json:"ref"`

@@ -8,24 +8,38 @@ import (
 	"github.com/oversire/cli/internal/vendors"
 )
 
-// ItemPatch is a write to a tracker item. A nil field stays as it is. "" removes Parent, StartDate,
-// DueDate and Estimate. An empty list that is not nil clears.
+// A write to a tracker item. A missing field stays as it is.
+//
+//contract:actions
 type ItemPatch struct {
-	Title        *string  `json:"title,omitempty"`
-	Status       *string  `json:"status,omitempty"`   // status option id
-	Priority     *string  `json:"priority,omitempty"` // priority option id
-	Assignees    []string `json:"assignees,omitzero"` // person ids
-	Labels       []string `json:"labels,omitzero"`    // label ids
-	Parent       *string  `json:"parent,omitempty"`
-	BodyMarkdown *string  `json:"bodyMarkdown,omitempty"`
-	StartDate    *string  `json:"startDate,omitempty"` // YYYY-MM-DD
-	DueDate      *string  `json:"dueDate,omitempty"`
-	Estimate     *string  `json:"estimate,omitempty"`
-	// Revision is the revision that the writer read. A tracker with no revisions ignores it.
+	Title *string `json:"title,omitempty"`
+	// Status option id.
+	Status *string `json:"status,omitempty"`
+	// Priority option id.
+	Priority *string `json:"priority,omitempty"`
+	// Person ids.
+	Assignees []string `json:"assignees,omitzero"`
+	// Label ids.
+	Labels []string `json:"labels,omitzero"`
+	// Item id. An empty string removes the parent.
+	Parent       *string `json:"parent,omitempty"`
+	BodyMarkdown *string `json:"bodyMarkdown,omitempty"`
+	// A day as YYYY-MM-DD. An empty string removes the date.
+	StartDate *string `json:"startDate,omitempty" contract:"pattern=^(\\d{4}-\\d{2}-\\d{2})?$"`
+	// A day as YYYY-MM-DD. An empty string removes the date.
+	DueDate *string `json:"dueDate,omitempty" contract:"pattern=^(\\d{4}-\\d{2}-\\d{2})?$"`
+	// The label of the tracker, for example M. An empty string removes it.
+	Estimate *string `json:"estimate,omitempty"`
+	// The revision that the writer read. The write fails when the title or the body changed after it. A tracker
+	// with no revisions ignores it.
 	Revision *int64 `json:"revision,omitempty"`
 }
 
-// RelationKind is the kind of a relation, seen from the item that holds it.
+// The kind of a relation, seen from the item that holds it. A blocks B is the same relation as B blockedBy A. The
+// tracker keeps the relations: OverSire keeps no second graph. A duplicate B: A tells the same problem as B, and B
+// stays. Schema 2 added duplicate (Groom, OVERSIRE-336).
+//
+//contract:actions
 type RelationKind string
 
 const (
@@ -46,12 +60,16 @@ func (k RelationKind) Inverse() RelationKind {
 	return k
 }
 
+//contract:actions
 type ItemRelation struct {
-	Kind RelationKind    `json:"kind"`
-	Item vendors.ItemRef `json:"item"` // the other item
+	Kind RelationKind `json:"kind"`
+	// The other item.
+	Item vendors.ItemRef `json:"item"`
 }
 
-// RelationPatch is a write to the relations of one item.
+// A write to the relations of one item. The adapter adds before it removes.
+//
+//contract:actions
 type RelationPatch struct {
 	Add    []ItemRelation `json:"add"`
 	Remove []ItemRelation `json:"remove"`

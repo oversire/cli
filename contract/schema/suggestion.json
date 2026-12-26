@@ -5,168 +5,426 @@
   "description": "The only output of an AI job. The user accepts or dismisses it. An accepted proposal becomes a vendor write, a work order or a memory entry. Dates are ISO 8601 UTC.",
   "x-oversire-schema": 2,
   "$defs": {
-    "Date": { "type": "string", "format": "date-time" },
+    "Area": {
+      "description": "A code area tag, for example queue-ui. Lower case.",
+      "pattern": "^[a-z0-9-]{1,32}$",
+      "type": "string"
+    },
+    "AreaKind": {
+      "description": "Open set: core (shared code that many items use, for example the contract or a protocol) and feature (one UI page, the docs). A reader that does not know a kind acts as core.",
+      "minLength": 1,
+      "type": "string"
+    },
+    "AreaLine": {
+      "additionalProperties": false,
+      "description": "A change to the areas of one item. A line from the real diff names the paths in its reason.",
+      "properties": {
+        "add": {
+          "items": {
+            "$ref": "#/$defs/Area"
+          },
+          "maxItems": 6,
+          "type": "array"
+        },
+        "item": {
+          "$ref": "refs.json#/$defs/ItemRef"
+        },
+        "reason": {
+          "$ref": "#/$defs/Reason"
+        },
+        "remove": {
+          "items": {
+            "$ref": "#/$defs/Area"
+          },
+          "maxItems": 6,
+          "type": "array"
+        }
+      },
+      "required": [
+        "item",
+        "add",
+        "remove",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "Date": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "OrderLine": {
+      "additionalProperties": false,
+      "description": "Move one entry of a queue lane. The hub applies it to the queue-lanes record.",
+      "properties": {
+        "after": {
+          "description": "The entry to move behind. null: the top of the lane.",
+          "oneOf": [
+            {
+              "$ref": "refs.json#/$defs/ItemRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "item": {
+          "$ref": "refs.json#/$defs/ItemRef"
+        },
+        "lane": {
+          "description": "The queue lane id: the store key of the project.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/Reason"
+        }
+      },
+      "required": [
+        "item",
+        "lane",
+        "after",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "Overlaps": {
+      "additionalProperties": false,
+      "description": "The overlap count of the lane: now, and with all lines of the plan change.",
+      "properties": {
+        "after": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "before": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "before",
+        "after"
+      ],
+      "type": "object"
+    },
+    "PlanDraft": {
+      "additionalProperties": false,
+      "description": "A plan change: the proposal of the Planner for one queue lane. The subject of the suggestion is the project. The lines of the proposal, for SuggestionEdit.drop, are in this order: each order line, each relations line, then each areas line.",
+      "properties": {
+        "areas": {
+          "items": {
+            "$ref": "#/$defs/AreaLine"
+          },
+          "type": "array"
+        },
+        "kinds": {
+          "additionalProperties": {
+            "$ref": "#/$defs/AreaKind"
+          },
+          "description": "The kind of each area in the areas lines that the area catalog does not have. On accept, the hub adds these areas to the catalog.",
+          "type": "object"
+        },
+        "order": {
+          "items": {
+            "$ref": "#/$defs/OrderLine"
+          },
+          "type": "array"
+        },
+        "overlaps": {
+          "$ref": "#/$defs/Overlaps"
+        },
+        "relations": {
+          "items": {
+            "$ref": "#/$defs/RelationLine"
+          },
+          "type": "array"
+        },
+        "triggers": {
+          "items": {
+            "$ref": "#/$defs/PlannerTrigger"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "order",
+        "relations",
+        "areas",
+        "triggers"
+      ],
+      "type": "object"
+    },
+    "PlannerTrigger": {
+      "additionalProperties": false,
+      "description": "A change that made the Planner look again.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "kind": {
+          "description": "Open set: itemCreated, queued, itemDone, prMerged, ciFailed, reopened, pathsChanged, heldLong, visionChanged, claimGrown, claimBlocked.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "subject": {
+          "$ref": "refs.json#/$defs/SubjectRef"
+        }
+      },
+      "required": [
+        "kind",
+        "subject",
+        "at"
+      ],
+      "type": "object"
+    },
     "Proposal": {
       "description": "What happens on accept. The target is the subject of the suggestion.",
       "oneOf": [
         {
-          "type": "object",
+          "additionalProperties": false,
           "properties": {
-            "type": { "const": "itemPatch" },
-            "patch": { "$ref": "actions.json#/$defs/ItemPatch" },
+            "patch": {
+              "$ref": "actions.json#/$defs/ItemPatch"
+            },
             "relations": {
               "description": "Relations of the subject to add on accept. Only to items that the job input names. The hub drops none: a cycle fails the accept.",
-              "type": "array",
-              "items": { "$ref": "actions.json#/$defs/ItemRelation" }
+              "items": {
+                "$ref": "actions.json#/$defs/ItemRelation"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "itemPatch"
             }
           },
-          "required": ["type", "patch"],
-          "additionalProperties": false
+          "required": [
+            "type",
+            "patch"
+          ],
+          "type": "object"
         },
         {
-          "type": "object",
-          "properties": { "type": { "const": "changeAction" }, "action": { "$ref": "actions.json#/$defs/ChangeAction" } },
-          "required": ["type", "action"],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "$ref": "actions.json#/$defs/ChangeAction"
+            },
+            "type": {
+              "const": "changeAction"
+            }
+          },
+          "required": [
+            "type",
+            "action"
+          ],
+          "type": "object"
         },
         {
-          "type": "object",
-          "properties": { "type": { "const": "runAction" }, "action": { "$ref": "actions.json#/$defs/RunAction" } },
-          "required": ["type", "action"],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "$ref": "actions.json#/$defs/RunAction"
+            },
+            "type": {
+              "const": "runAction"
+            }
+          },
+          "required": [
+            "type",
+            "action"
+          ],
+          "type": "object"
         },
         {
-          "type": "object",
-          "properties": { "type": { "const": "workOrder" }, "order": { "$ref": "work-order.json#/$defs/WorkOrderDraft" } },
-          "required": ["type", "order"],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "properties": {
+            "order": {
+              "$ref": "work-order.json#/$defs/WorkOrderDraft"
+            },
+            "type": {
+              "const": "workOrder"
+            }
+          },
+          "required": [
+            "type",
+            "order"
+          ],
+          "type": "object"
         },
         {
-          "type": "object",
-          "properties": { "type": { "const": "memory" }, "memory": { "$ref": "memory.json#/$defs/MemoryDraft" } },
-          "required": ["type", "memory"],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "properties": {
+            "memory": {
+              "$ref": "memory.json#/$defs/MemoryDraft"
+            },
+            "type": {
+              "const": "memory"
+            }
+          },
+          "required": [
+            "type",
+            "memory"
+          ],
+          "type": "object"
         },
         {
-          "type": "object",
-          "properties": { "type": { "const": "plan" }, "plan": { "$ref": "#/$defs/PlanDraft" } },
-          "required": ["type", "plan"],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "properties": {
+            "plan": {
+              "$ref": "#/$defs/PlanDraft"
+            },
+            "type": {
+              "const": "plan"
+            }
+          },
+          "required": [
+            "type",
+            "plan"
+          ],
+          "type": "object"
         }
       ]
     },
-    "Area": {
-      "description": "A code area tag, for example queue-ui. Lower case.",
-      "type": "string",
-      "pattern": "^[a-z0-9-]{1,32}$"
-    },
-    "AreaKind": {
-      "description": "Open set: core (shared code that many items use, for example the contract or a protocol) and feature (one UI page, the docs). A reader that does not know a kind acts as core.",
-      "type": "string",
-      "minLength": 1
-    },
-    "Reason": { "description": "One sentence: why the line helps.", "type": "string", "maxLength": 200 },
-    "OrderLine": {
-      "description": "Move one entry of a queue lane. The hub applies it to the queue-lanes record.",
-      "type": "object",
-      "properties": {
-        "item": { "$ref": "refs.json#/$defs/ItemRef" },
-        "lane": { "description": "The queue lane id: the store key of the project.", "type": "string", "minLength": 1 },
-        "after": { "description": "The entry to move behind. null: the top of the lane.", "oneOf": [{ "$ref": "refs.json#/$defs/ItemRef" }, { "type": "null" }] },
-        "reason": { "$ref": "#/$defs/Reason" }
-      },
-      "required": ["item", "lane", "after", "reason"],
-      "additionalProperties": false
+    "Reason": {
+      "description": "One sentence: why the line helps.",
+      "maxLength": 200,
+      "type": "string"
     },
     "RelationLine": {
+      "additionalProperties": false,
       "description": "A RelationPatch of one item.",
-      "type": "object",
       "properties": {
-        "item": { "$ref": "refs.json#/$defs/ItemRef" },
-        "add": { "type": "array", "items": { "$ref": "actions.json#/$defs/ItemRelation" } },
-        "remove": { "type": "array", "items": { "$ref": "actions.json#/$defs/ItemRelation" } },
-        "reason": { "$ref": "#/$defs/Reason" }
+        "add": {
+          "items": {
+            "$ref": "actions.json#/$defs/ItemRelation"
+          },
+          "type": "array"
+        },
+        "item": {
+          "$ref": "refs.json#/$defs/ItemRef"
+        },
+        "reason": {
+          "$ref": "#/$defs/Reason"
+        },
+        "remove": {
+          "items": {
+            "$ref": "actions.json#/$defs/ItemRelation"
+          },
+          "type": "array"
+        }
       },
-      "required": ["item", "add", "remove", "reason"],
-      "additionalProperties": false
+      "required": [
+        "item",
+        "add",
+        "remove",
+        "reason"
+      ],
+      "type": "object"
     },
-    "AreaLine": {
-      "description": "A change to the areas of one item. A line from the real diff names the paths in its reason.",
-      "type": "object",
+    "Suggestion": {
+      "additionalProperties": false,
+      "description": "Collection suggestions.",
       "properties": {
-        "item": { "$ref": "refs.json#/$defs/ItemRef" },
-        "add": { "type": "array", "items": { "$ref": "#/$defs/Area" }, "maxItems": 6 },
-        "remove": { "type": "array", "items": { "$ref": "#/$defs/Area" }, "maxItems": 6 },
-        "reason": { "$ref": "#/$defs/Reason" }
+        "body": {
+          "description": "Markdown.",
+          "type": "string"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "decidedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "decidedBy": {
+          "description": "The device id that accepted or dismissed.",
+          "type": "string"
+        },
+        "dedupeKey": {
+          "description": "Subject, kind and subject version. A job does not write a second open suggestion with the same key.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "edit": {
+          "$ref": "#/$defs/SuggestionEdit",
+          "description": "Set with state accepted. On accept, the hub drops these lines from the proposal, saves the edited proposal and removes the edit."
+        },
+        "error": {
+          "description": "Why the accepted proposal failed.",
+          "type": "string"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "jobRun": {
+          "description": "The JobRun id that wrote the suggestion.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "The Job kind. Open set: triage, failureReason, digest, changeSummary, tidy, memoryUpkeep, plan.",
+          "type": "string"
+        },
+        "proposal": {
+          "$ref": "#/$defs/Proposal",
+          "description": "Missing: the suggestion only informs. Accept then sets it to done. A reader that does not know the proposal type keeps it as it is. Schema 1 had the type sequence. A schema 2 reader keeps it as an unknown type. The hub does not write it."
+        },
+        "state": {
+          "$ref": "#/$defs/SuggestionState"
+        },
+        "subject": {
+          "$ref": "refs.json#/$defs/SubjectRef"
+        },
+        "subjectVersion": {
+          "description": "The vendor version of the subject, for example its updatedAt or head SHA. An open plan change keeps its id and gets a new subjectVersion when a new trigger updates it.",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
       },
-      "required": ["item", "add", "remove", "reason"],
-      "additionalProperties": false
-    },
-    "PlannerTrigger": {
-      "description": "A change that made the Planner look again.",
-      "type": "object",
-      "properties": {
-        "kind": { "description": "Open set: itemCreated, queued, itemDone, prMerged, ciFailed, reopened, pathsChanged, heldLong, visionChanged, claimGrown, claimBlocked.", "type": "string", "minLength": 1 },
-        "subject": { "$ref": "refs.json#/$defs/SubjectRef" },
-        "at": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["kind", "subject", "at"],
-      "additionalProperties": false
-    },
-    "Overlaps": {
-      "description": "The overlap count of the lane: now, and with all lines of the plan change.",
-      "type": "object",
-      "properties": { "before": { "type": "integer", "minimum": 0 }, "after": { "type": "integer", "minimum": 0 } },
-      "required": ["before", "after"],
-      "additionalProperties": false
-    },
-    "PlanDraft": {
-      "description": "A plan change: the proposal of the Planner for one queue lane. The subject of the suggestion is the project. The lines of the proposal, for SuggestionEdit.drop, are in this order: each order line, each relations line, then each areas line.",
-      "type": "object",
-      "properties": {
-        "order": { "type": "array", "items": { "$ref": "#/$defs/OrderLine" } },
-        "relations": { "type": "array", "items": { "$ref": "#/$defs/RelationLine" } },
-        "areas": { "type": "array", "items": { "$ref": "#/$defs/AreaLine" } },
-        "triggers": { "type": "array", "items": { "$ref": "#/$defs/PlannerTrigger" } },
-        "overlaps": { "$ref": "#/$defs/Overlaps" },
-        "kinds": { "description": "The kind of each area in the areas lines that the area catalog does not have. On accept, the hub adds these areas to the catalog.", "type": "object", "additionalProperties": { "$ref": "#/$defs/AreaKind" } }
-      },
-      "required": ["order", "relations", "areas", "triggers"],
-      "additionalProperties": false
+      "required": [
+        "id",
+        "subject",
+        "kind",
+        "title",
+        "body",
+        "state",
+        "dedupeKey",
+        "subjectVersion",
+        "createdAt",
+        "expiresAt"
+      ],
+      "type": "object"
     },
     "SuggestionEdit": {
+      "additionalProperties": false,
       "description": "What the user removed before Accept. The user can only remove lines, never add text. Only a plan proposal takes an edit.",
-      "type": "object",
       "properties": {
-        "drop": { "description": "The indexes of the proposal lines to drop.", "type": "array", "items": { "type": "integer", "minimum": 0 } }
+        "drop": {
+          "description": "The indexes of the proposal lines to drop.",
+          "items": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
       },
-      "required": ["drop"],
-      "additionalProperties": false
+      "required": [
+        "drop"
+      ],
+      "type": "object"
     },
-    "SuggestionState": { "enum": ["open", "accepted", "dismissed", "expired", "done", "failed"] },
-    "Suggestion": {
-      "description": "Collection suggestions.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "subject": { "$ref": "refs.json#/$defs/SubjectRef" },
-        "kind": { "description": "The Job kind. Open set: triage, failureReason, digest, changeSummary, tidy, memoryUpkeep, plan.", "type": "string" },
-        "title": { "type": "string" },
-        "body": { "description": "Markdown.", "type": "string" },
-        "proposal": { "description": "Missing: the suggestion only informs. Accept then sets it to done. A reader that does not know the proposal type keeps it as it is. Schema 1 had the type sequence. A schema 2 reader keeps it as an unknown type. The hub does not write it.", "$ref": "#/$defs/Proposal" },
-        "edit": { "description": "Set with state accepted. On accept, the hub drops these lines from the proposal, saves the edited proposal and removes the edit.", "$ref": "#/$defs/SuggestionEdit" },
-        "state": { "$ref": "#/$defs/SuggestionState" },
-        "dedupeKey": { "description": "Subject, kind and subject version. A job does not write a second open suggestion with the same key.", "type": "string", "minLength": 1 },
-        "subjectVersion": { "description": "The vendor version of the subject, for example its updatedAt or head SHA. An open plan change keeps its id and gets a new subjectVersion when a new trigger updates it.", "type": "string" },
-        "createdAt": { "$ref": "#/$defs/Date" },
-        "expiresAt": { "$ref": "#/$defs/Date" },
-        "decidedAt": { "$ref": "#/$defs/Date" },
-        "decidedBy": { "description": "The device id that accepted or dismissed.", "type": "string" },
-        "jobRun": { "description": "The JobRun id that wrote the suggestion.", "type": "string" },
-        "error": { "description": "Why the accepted proposal failed.", "type": "string" }
-      },
-      "required": ["id", "subject", "kind", "title", "body", "state", "dedupeKey", "subjectVersion", "createdAt", "expiresAt"],
-      "additionalProperties": false
+    "SuggestionState": {
+      "enum": [
+        "open",
+        "accepted",
+        "dismissed",
+        "expired",
+        "done",
+        "failed"
+      ]
     }
   }
 }

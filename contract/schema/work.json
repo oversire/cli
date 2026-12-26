@@ -5,709 +5,422 @@
   "description": "The data of the reads that the web pages of home, items, projects and epics use (OVERSIRE-1304).",
   "x-oversire-schema": 1,
   "$defs": {
-    "NeedsKind": {
-      "description": "Why a row waits for the user, in rank order. Open set.",
-      "type": "string"
-    },
-    "NeedsAct": {
-      "description": "One button of a row. With no path, the button opens the page of the row.",
-      "type": "object",
+    "CIDigest": {
+      "additionalProperties": false,
       "properties": {
-        "label": { "type": "string" },
-        "path": { "description": "A POST route of the daemon.", "type": "string", "pattern": "^/v1/" },
-        "body": { "description": "The body of the POST.", "type": "object" },
-        "ask": { "description": "Ask this question before the POST.", "type": "string" }
+        "day": {
+          "description": "Empty when there is no digest.",
+          "type": "string"
+        },
+        "facts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "summary": {
+          "type": "string"
+        }
       },
-      "required": ["label"],
-      "additionalProperties": false
+      "required": [
+        "day",
+        "facts"
+      ],
+      "type": "object"
     },
-    "NeedsRow": {
-      "type": "object",
+    "CatchConfirm": {
+      "additionalProperties": false,
       "properties": {
-        "id": { "description": "kind|key|seconds. A new event gives a new id, so a snooze does not hide it.", "type": "string" },
-        "kind": { "$ref": "#/$defs/NeedsKind" },
-        "key": { "description": "An item key, or a name of a run, a pull request or a repo.", "type": "string" },
-        "title": { "description": "The title of the item. Empty: not known.", "type": "string" },
-        "reason": { "type": "string" },
-        "detail": { "description": "A second line. A row of a different machine names it here.", "type": "string" },
-        "at": { "type": "string", "format": "date-time" },
-        "page": { "description": "The web page, a path below /ui/, or the address of a pull request.", "type": "string" },
-        "watched": { "description": "A session works on the failed run.", "type": "boolean" },
-        "acts": { "type": "array", "items": { "$ref": "#/$defs/NeedsAct" } }
+        "id": {
+          "type": "string"
+        }
       },
-      "required": ["id", "kind", "key", "title", "reason", "at", "page", "acts"],
-      "additionalProperties": false
+      "required": [
+        "id"
+      ],
+      "type": "object"
     },
-    "NeedsSnooze": {
-      "description": "The body of POST /v1/needs/snooze. No hours: one day.",
-      "type": "object",
+    "CatchCounts": {
+      "additionalProperties": false,
       "properties": {
-        "id": { "type": "string" },
-        "hours": { "type": "integer", "minimum": 0, "maximum": 8760 }
+        "ciFails": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ciFixed": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "commits": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "merges": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "questions": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "releases": {
+          "minimum": 0,
+          "type": "integer"
+        }
       },
-      "required": ["id"],
-      "additionalProperties": false
+      "required": [
+        "commits",
+        "ciFails",
+        "ciFixed",
+        "releases",
+        "merges",
+        "questions"
+      ],
+      "type": "object"
     },
-    "NeedsList": {
-      "description": "The answer of GET /v1/needs: one row for each key, the most urgent first.",
-      "type": "object",
+    "CatchLine": {
+      "additionalProperties": false,
       "properties": {
-        "rows": { "type": "array", "items": { "$ref": "#/$defs/NeedsRow" } },
-        "working": { "description": "The sessions that work now.", "type": "integer", "minimum": 0 },
-        "waiting": { "description": "The rows where an agent waits for the user.", "type": "integer", "minimum": 0 }
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "ids": {
+          "description": "The event rows of the line.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "mark": {
+          "$ref": "#/$defs/CatchMark"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
       },
-      "required": ["rows", "working", "waiting"],
-      "additionalProperties": false
+      "required": [
+        "mark",
+        "text",
+        "ids"
+      ],
+      "type": "object"
     },
     "CatchMark": {
       "description": "The mark of a key or of a line: merged, failed, yours, works, todo, release or note. Open set. A page shows each mark with a shape and a word.",
       "type": "string"
     },
     "CatchNow": {
-      "type": "object",
+      "additionalProperties": false,
       "properties": {
-        "mark": { "$ref": "#/$defs/CatchMark" },
-        "key": { "type": "string" },
-        "text": { "type": "string" },
-        "since": { "type": "string", "format": "date-time" },
         "action": {
-          "type": "string",
-          "description": "The button: reviewCode, reviewPlan, answer or continueSession. Open set."
+          "description": "The button: reviewCode, reviewPlan, answer or continueSession. Open set.",
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "mark": {
+          "$ref": "#/$defs/CatchMark"
+        },
+        "since": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
         }
       },
-      "required": ["mark", "key", "text", "since"],
-      "additionalProperties": false
-    },
-    "CatchRow": {
-      "type": "object",
-      "properties": {
-        "key": { "type": "string" },
-        "title": { "type": "string" },
-        "mark": { "$ref": "#/$defs/CatchMark" },
-        "note": { "type": "string" },
-        "at": { "type": "string", "format": "date-time" },
-        "ships": {
-          "description": "The release tags that hold the key.",
-          "type": "array",
-          "items": { "type": "string" }
-        }
-      },
-      "required": ["key", "title", "mark", "note", "ships"],
-      "additionalProperties": false
+      "required": [
+        "mark",
+        "key",
+        "text",
+        "since"
+      ],
+      "type": "object"
     },
     "CatchPending": {
-      "type": "object",
+      "additionalProperties": false,
       "properties": {
-        "kind": { "type": "string", "description": "review, question, choice or notPushed. Open set." },
-        "key": { "type": "string" },
-        "text": { "type": "string" },
-        "yours": { "type": "boolean" },
-        "event": { "type": "string" },
-        "id": { "type": "string", "description": "The id of a choice, for confirm." },
-        "reason": { "type": "string" }
-      },
-      "required": ["kind", "text", "yours"],
-      "additionalProperties": false
-    },
-    "CatchCounts": {
-      "type": "object",
-      "properties": {
-        "commits": { "type": "integer", "minimum": 0},
-        "ciFails": { "type": "integer", "minimum": 0},
-        "ciFixed": { "type": "integer", "minimum": 0},
-        "releases": { "type": "integer", "minimum": 0},
-        "merges": { "type": "integer", "minimum": 0},
-        "questions": { "type": "integer", "minimum": 0}
-      },
-      "required": ["commits", "ciFails", "ciFixed", "releases", "merges", "questions"],
-      "additionalProperties": false
-    },
-    "CatchLine": {
-      "type": "object",
-      "properties": {
-        "mark": { "$ref": "#/$defs/CatchMark" },
-        "text": { "type": "string" },
-        "at": { "type": "string", "format": "date-time" },
-        "ids": { "description": "The event rows of the line.", "type": "array", "items": { "type": "string" } },
-        "reason": { "type": "string" }
-      },
-      "required": ["mark", "text", "ids"],
-      "additionalProperties": false
-    },
-    "CatchWords": {
-      "type": "object",
-      "properties": {
-        "text": { "type": "string" },
-        "key": { "type": "string" },
-        "kind": { "type": "string", "description": "The event kind." },
-        "at": { "type": "string", "format": "date-time" }
-      },
-      "required": ["text", "key", "kind", "at"],
-      "additionalProperties": false
-    },
-    "CatchStep": {
-      "type": "object",
-      "properties": { "text": { "type": "string" }, "kind": { "type": "string" } },
-      "required": ["text", "kind"],
-      "additionalProperties": false
-    },
-    "CatchStatus": {
-      "type": "object",
-      "properties": {
-        "state": { "type": "string" },
-        "headline": { "type": "string" },
-        "steps": {
-          "description": "What only the user can do.",
-          "type": "array",
-          "items": { "$ref": "#/$defs/CatchStep" }
+        "event": {
+          "type": "string"
         },
-        "at": { "type": "string", "format": "date-time" },
-        "byAI": { "type": "boolean" },
-        "handled": { "type": "string" }
-      },
-      "required": ["state", "headline", "steps", "at", "byAI", "handled"],
-      "additionalProperties": false
-    },
-    "CatchRecap": {
-      "description": "The AI text of the rows since the last look. Its agent choices are pending points.",
-      "type": "object",
-      "properties": {
-        "lines": { "type": "array", "items": { "$ref": "#/$defs/CatchLine" } },
-        "decided": { "type": "array", "items": { "$ref": "#/$defs/CatchLine" } },
-        "at": { "type": "string", "format": "date-time" }
-      },
-      "required": ["lines", "decided", "at"],
-      "additionalProperties": false
-    },
-    "CatchUp": {
-      "type": "object",
-      "properties": {
-        "now": { "$ref": "#/$defs/CatchNow" },
-        "board": {
-          "description": "One row for each sub-item.",
-          "type": "array",
-          "items": { "$ref": "#/$defs/CatchRow" }
+        "id": {
+          "description": "The id of a choice, for confirm.",
+          "type": "string"
         },
-        "pending": { "type": "array", "items": { "$ref": "#/$defs/CatchPending" } },
-        "since": { "type": "string", "format": "date-time", "description": "The last look of the user." },
-        "folded": { "type": "boolean", "description": "Nothing is new since the last look." },
-        "counts": { "$ref": "#/$defs/CatchCounts" },
-        "lines": { "type": "array", "items": { "$ref": "#/$defs/CatchLine" } },
-        "lastWords": { "$ref": "#/$defs/CatchWords" },
-        "decided": { "type": "array", "items": { "$ref": "#/$defs/CatchLine" } },
-        "status": { "$ref": "#/$defs/CatchStatus" },
-        "recap": { "$ref": "#/$defs/CatchRecap" }
-      },
-      "required": ["board", "pending", "folded", "counts", "lines", "decided"],
-      "additionalProperties": false
-    },
-    "CatchConfirm": {
-      "type": "object",
-      "properties": { "id": { "type": "string" } },
-      "required": ["id"],
-      "additionalProperties": false
-    },
-    "ItemRow": {
-      "type": "object",
-      "properties": {
         "key": {
           "type": "string"
         },
-        "title": {
-          "type": "string"
-        },
-        "url": {
-          "type": "string"
-        },
-        "project": {
-          "type": "string"
-        },
-        "status": {
-          "type": "string"
-        },
-        "statusId": {
-          "type": "string"
-        },
-        "group": {
-          "type": "string"
-        },
-        "priority": {
-          "type": "string"
-        },
-        "assignees": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "labels": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "parent": {
-          "type": "string"
-        },
-        "epic": {
-          "type": "string",
-          "description": "The short ID of the epic."
-        },
-        "updatedAt": {
-          "type": "string"
-        },
-        "createdAt": {
-          "type": "string"
-        },
-        "startDate": {
-          "type": "string"
-        },
-        "dueDate": {
-          "type": "string"
-        },
-        "estimate": {
-          "type": "string"
-        },
-        "favorite": {
-          "type": "boolean"
-        },
-        "unread": {
-          "type": "boolean"
-        },
-        "subDone": {
-          "type": "integer"
-        },
-        "subTotal": {
-          "type": "integer"
-        }
-      },
-      "required": [
-        "key",
-        "title",
-        "url",
-        "project",
-        "group",
-        "assignees",
-        "labels",
-        "updatedAt"
-      ],
-      "additionalProperties": false
-    },
-    "ItemList": {
-      "type": "object",
-      "description": "The data of item.list.",
-      "properties": {
-        "items": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ItemRow"
-          }
-        },
-        "total": {
-          "type": "integer"
-        },
-        "cut": {
-          "type": "string",
-          "description": "What the byte limit left out."
-        }
-      },
-      "required": [
-        "items",
-        "total"
-      ],
-      "additionalProperties": false
-    },
-    "ItemView": {
-      "type": "object",
-      "description": "The data of item.get. The fields after commentsNote come only with full.",
-      "properties": {
-        "key": {
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        },
-        "url": {
-          "type": "string"
-        },
-        "project": {
-          "type": "string"
-        },
-        "status": {
-          "type": "string"
-        },
-        "statusId": {
-          "type": "string"
-        },
-        "group": {
-          "type": "string"
-        },
-        "priority": {
-          "type": "string"
-        },
-        "assignees": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "labels": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "parent": {
-          "type": "string"
-        },
-        "epic": {
-          "type": "string",
-          "description": "The short ID of the epic."
-        },
-        "updatedAt": {
-          "type": "string"
-        },
-        "createdAt": {
-          "type": "string"
-        },
-        "startDate": {
-          "type": "string"
-        },
-        "dueDate": {
-          "type": "string"
-        },
-        "estimate": {
-          "type": "string"
-        },
-        "favorite": {
-          "type": "boolean"
-        },
-        "unread": {
-          "type": "boolean"
-        },
-        "subDone": {
-          "type": "integer"
-        },
-        "subTotal": {
-          "type": "integer"
-        },
-        "body": {
-          "type": "string"
-        },
-        "subItems": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/SubItemRow"
-          }
-        },
-        "revision": {
-          "type": "integer"
-        },
-        "commentCount": {
-          "type": "integer"
-        },
-        "lastComment": {
-          "$ref": "#/$defs/LastComment"
-        },
-        "commentsNote": {
-          "type": "string"
-        },
-        "comments": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ItemComment"
-          }
-        },
-        "links": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "attachments": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ItemAttachment"
-          }
-        },
-        "relations": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ItemRelated"
-          }
-        },
-        "areas": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "images": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          },
-          "description": "The source of a picture in the Markdown to its path on the daemon."
-        },
-        "siblings": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/SubItemRow"
-          }
-        },
-        "parentInfo": {
-          "$ref": "#/$defs/ParentInfo"
-        },
-        "epicInfo": {
-          "$ref": "#/$defs/EpicInfo"
-        },
-        "notes": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "The parts that did not load."
-        },
-        "cut": {
-          "type": "string"
-        },
-        "can": {
-          "type": "array",
-          "description": "The changes that the tracker has: commentEdit, linkRemove, attachmentRemove, itemRemove.",
-          "items": {
-            "type": "string"
-          }
-        },
-        "deleted": {
-          "$ref": "#/$defs/ItemDeleted"
-        }
-      },
-      "required": [
-        "key",
-        "title",
-        "url",
-        "project",
-        "group",
-        "assignees",
-        "labels",
-        "updatedAt",
-        "subItems",
-        "commentCount"
-      ],
-      "additionalProperties": false
-    },
-    "SubItemRow": {
-      "type": "object",
-      "properties": {
-        "key": {
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        },
-        "status": {
-          "type": "string"
-        },
-        "statusId": {
-          "type": "string"
-        },
-        "done": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "key",
-        "title",
-        "done"
-      ],
-      "additionalProperties": false
-    },
-    "LastComment": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "author": {
-          "type": "string"
-        },
-        "createdAt": {
-          "type": "string"
-        },
-        "url": {
-          "type": "string"
-        },
-        "body": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "createdAt",
-        "url"
-      ],
-      "additionalProperties": false
-    },
-    "ItemDeleted": {
-      "type": "object",
-      "properties": {
-        "by": {
-          "type": "string"
-        },
-        "agent": {
-          "type": "string"
-        },
-        "at": {
-          "type": "string"
-        },
-        "until": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "at",
-        "until"
-      ],
-      "additionalProperties": false
-    },
-    "ItemComment": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "author": {
-          "type": "string"
-        },
-        "agent": {
-          "type": "string"
-        },
-        "at": {
-          "type": "string"
-        },
-        "edited": {
-          "type": "boolean"
-        },
-        "body": {
-          "type": "string"
-        },
-        "url": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "at",
-        "body",
-        "url"
-      ],
-      "additionalProperties": false
-    },
-    "ItemAttachment": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "size": {
-          "type": "integer"
-        },
-        "mimeType": {
-          "type": "string"
-        },
-        "at": {
-          "type": "string"
-        },
-        "url": {
-          "type": "string",
-          "description": "A signed link that ends after some time."
-        }
-      },
-      "required": [
-        "id",
-        "name",
-        "size"
-      ],
-      "additionalProperties": false
-    },
-    "ItemRelated": {
-      "type": "object",
-      "properties": {
         "kind": {
-          "$ref": "actions.json#/$defs/RelationKind"
-        },
-        "key": {
+          "description": "review, question, choice or notPushed. Open set.",
           "type": "string"
         },
-        "title": {
+        "reason": {
           "type": "string"
         },
-        "done": {
+        "text": {
+          "type": "string"
+        },
+        "yours": {
           "type": "boolean"
         }
       },
       "required": [
         "kind",
-        "key",
-        "title",
-        "done"
+        "text",
+        "yours"
       ],
-      "additionalProperties": false
+      "type": "object"
     },
-    "ParentInfo": {
-      "type": "object",
+    "CatchRecap": {
+      "additionalProperties": false,
+      "description": "The AI text of the rows since the last look. Its agent choices are pending points.",
       "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "decided": {
+          "items": {
+            "$ref": "#/$defs/CatchLine"
+          },
+          "type": "array"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/CatchLine"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "lines",
+        "decided",
+        "at"
+      ],
+      "type": "object"
+    },
+    "CatchRow": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
         "key": {
           "type": "string"
         },
+        "mark": {
+          "$ref": "#/$defs/CatchMark"
+        },
+        "note": {
+          "type": "string"
+        },
+        "ships": {
+          "description": "The release tags that hold the key.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "title": {
           "type": "string"
-        },
-        "status": {
-          "type": "string"
-        },
-        "closed": {
-          "type": "boolean"
-        },
-        "done": {
-          "type": "integer"
-        },
-        "total": {
-          "type": "integer"
         }
       },
       "required": [
         "key",
         "title",
-        "closed",
-        "done",
-        "total"
+        "mark",
+        "note",
+        "ships"
       ],
-      "additionalProperties": false
+      "type": "object"
+    },
+    "CatchStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "byAI": {
+          "type": "boolean"
+        },
+        "handled": {
+          "type": "string"
+        },
+        "headline": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "steps": {
+          "description": "What only the user can do.",
+          "items": {
+            "$ref": "#/$defs/CatchStep"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "state",
+        "headline",
+        "steps",
+        "at",
+        "byAI",
+        "handled"
+      ],
+      "type": "object"
+    },
+    "CatchStep": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "CatchUp": {
+      "additionalProperties": false,
+      "properties": {
+        "board": {
+          "description": "One row for each sub-item.",
+          "items": {
+            "$ref": "#/$defs/CatchRow"
+          },
+          "type": "array"
+        },
+        "counts": {
+          "$ref": "#/$defs/CatchCounts"
+        },
+        "decided": {
+          "items": {
+            "$ref": "#/$defs/CatchLine"
+          },
+          "type": "array"
+        },
+        "folded": {
+          "description": "Nothing is new since the last look.",
+          "type": "boolean"
+        },
+        "lastWords": {
+          "$ref": "#/$defs/CatchWords"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/CatchLine"
+          },
+          "type": "array"
+        },
+        "now": {
+          "$ref": "#/$defs/CatchNow"
+        },
+        "pending": {
+          "items": {
+            "$ref": "#/$defs/CatchPending"
+          },
+          "type": "array"
+        },
+        "recap": {
+          "$ref": "#/$defs/CatchRecap"
+        },
+        "since": {
+          "description": "The last look of the user.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/CatchStatus"
+        }
+      },
+      "required": [
+        "board",
+        "pending",
+        "folded",
+        "counts",
+        "lines",
+        "decided"
+      ],
+      "type": "object"
+    },
+    "CatchWords": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "description": "The event kind.",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "key",
+        "kind",
+        "at"
+      ],
+      "type": "object"
+    },
+    "EpicForecast": {
+      "additionalProperties": false,
+      "description": "Days as YYYY-MM-DD.",
+      "properties": {
+        "end": {
+          "type": "string"
+        },
+        "lateBy": {
+          "type": "integer"
+        },
+        "start": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "start"
+      ],
+      "type": "object"
     },
     "EpicInfo": {
-      "type": "object",
+      "additionalProperties": false,
       "properties": {
+        "done": {
+          "type": "integer"
+        },
         "id": {
           "type": "string"
         },
         "shortId": {
           "type": "string"
         },
+        "targetDate": {
+          "type": "string"
+        },
         "title": {
           "type": "string"
         },
-        "done": {
-          "type": "integer"
-        },
         "total": {
           "type": "integer"
-        },
-        "targetDate": {
-          "type": "string"
         }
       },
       "required": [
@@ -717,123 +430,117 @@
         "done",
         "total"
       ],
-      "additionalProperties": false
+      "type": "object"
     },
-    "ProjectRow": {
-      "type": "object",
+    "EpicMember": {
+      "additionalProperties": false,
       "properties": {
-        "identifier": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "account": {
-          "type": "string"
-        },
-        "vendor": {
-          "type": "string"
-        },
-        "url": {
-          "type": "string"
-        },
-        "open": {
-          "type": "integer"
-        },
-        "inProgress": {
-          "type": "integer"
-        },
-        "blocked": {
-          "type": "integer"
-        }
-      },
-      "required": [
-        "identifier",
-        "name",
-        "account",
-        "vendor",
-        "url",
-        "open",
-        "inProgress",
-        "blocked"
-      ],
-      "additionalProperties": false
-    },
-    "ProjectList": {
-      "type": "object",
-      "description": "The data of project.list.",
-      "properties": {
-        "projects": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ProjectRow"
-          }
-        }
-      },
-      "required": [
-        "projects"
-      ],
-      "additionalProperties": false
-    },
-    "EpicRow": {
-      "type": "object",
-      "description": "One row of epic.list.",
-      "properties": {
-        "project": {
-          "type": "string"
-        },
-        "id": {
-          "type": "string"
-        },
-        "shortId": {
-          "type": "string"
-        },
-        "eventKey": {
-          "type": "string",
-          "description": "The item of the event rows of the epic."
-        },
-        "title": {
+        "key": {
           "type": "string"
         },
         "state": {
           "type": "string"
         },
-        "progress": {
+        "status": {
           "type": "string"
         },
-        "next": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "title"
+      ],
+      "type": "object"
+    },
+    "EpicProgress": {
+      "additionalProperties": false,
+      "properties": {
+        "done": {
+          "type": "integer"
+        },
+        "open": {
+          "type": "integer"
+        },
+        "readyToClose": {
+          "type": "boolean"
         },
         "started": {
           "type": "integer"
         },
         "total": {
           "type": "integer"
-        },
+        }
+      },
+      "required": [
+        "done",
+        "total",
+        "open",
+        "started",
+        "readyToClose"
+      ],
+      "type": "object"
+    },
+    "EpicRow": {
+      "additionalProperties": false,
+      "description": "One row of epic.list.",
+      "properties": {
         "done": {
           "type": "integer"
         },
-        "lateDays": {
-          "type": "integer"
-        },
-        "readyToClose": {
-          "type": "boolean"
+        "eventKey": {
+          "description": "The item of the event rows of the epic.",
+          "type": "string"
         },
         "health": {
           "type": "string"
         },
-        "targetDate": {
+        "id": {
           "type": "string"
+        },
+        "lateDays": {
+          "type": "integer"
         },
         "lead": {
           "type": "string"
         },
         "mine": {
-          "type": "boolean",
-          "description": "You lead it, or an item of it is yours."
+          "description": "You lead it, or an item of it is yours.",
+          "type": "boolean"
+        },
+        "next": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "progress": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "readyToClose": {
+          "type": "boolean"
+        },
+        "shortId": {
+          "type": "string"
+        },
+        "started": {
+          "type": "integer"
+        },
+        "state": {
+          "type": "string"
+        },
+        "targetDate": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "total": {
+          "type": "integer"
         }
       },
       "required": [
@@ -849,32 +556,66 @@
         "total",
         "done"
       ],
-      "additionalProperties": false
+      "type": "object"
     },
-    "EpicView": {
-      "type": "object",
-      "description": "The data of epic.show.",
+    "EpicStep": {
+      "additionalProperties": false,
       "properties": {
-        "project": {
+        "critical": {
+          "type": "boolean"
+        },
+        "end": {
           "type": "string"
         },
-        "id": {
+        "key": {
           "type": "string"
         },
-        "shortId": {
-          "type": "string"
+        "number": {
+          "type": "integer"
         },
-        "eventKey": {
-          "type": "string"
+        "slack": {
+          "type": "integer"
         },
-        "title": {
+        "start": {
           "type": "string"
         },
         "state": {
           "type": "string"
         },
-        "url": {
+        "title": {
           "type": "string"
+        },
+        "waitsOnKey": {
+          "type": "string"
+        },
+        "waitsOnStep": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "number",
+        "key",
+        "title",
+        "state"
+      ],
+      "type": "object"
+    },
+    "EpicView": {
+      "additionalProperties": false,
+      "description": "The data of epic.show.",
+      "properties": {
+        "done": {
+          "description": "The keys of the done members.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "eventKey": {
+          "type": "string"
+        },
+        "forecast": {
+          "$ref": "#/$defs/EpicForecast"
         },
         "goal": {
           "type": "string"
@@ -882,10 +623,7 @@
         "health": {
           "type": "string"
         },
-        "startDate": {
-          "type": "string"
-        },
-        "targetDate": {
+        "id": {
           "type": "string"
         },
         "lateDays": {
@@ -894,38 +632,49 @@
         "lead": {
           "type": "string"
         },
+        "members": {
+          "items": {
+            "$ref": "#/$defs/EpicMember"
+          },
+          "type": "array"
+        },
         "mine": {
           "type": "boolean"
+        },
+        "next": {
+          "type": "string"
         },
         "progress": {
           "$ref": "#/$defs/EpicProgress"
         },
-        "forecast": {
-          "$ref": "#/$defs/EpicForecast"
+        "project": {
+          "type": "string"
         },
         "relations": {
           "$ref": "#/$defs/RelationCounts"
         },
-        "done": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "The keys of the done members."
+        "shortId": {
+          "type": "string"
+        },
+        "startDate": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
         },
         "steps": {
-          "type": "array",
           "items": {
             "$ref": "#/$defs/EpicStep"
-          }
+          },
+          "type": "array"
         },
-        "members": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/EpicMember"
-          }
+        "targetDate": {
+          "type": "string"
         },
-        "next": {
+        "title": {
+          "type": "string"
+        },
+        "url": {
           "type": "string"
         }
       },
@@ -944,65 +693,695 @@
         "steps",
         "members"
       ],
-      "additionalProperties": false
+      "type": "object"
     },
-    "EpicProgress": {
-      "type": "object",
+    "ItemAttachment": {
+      "additionalProperties": false,
       "properties": {
-        "done": {
+        "at": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "mimeType": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "size": {
           "type": "integer"
+        },
+        "url": {
+          "description": "A signed link that ends after some time.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "size"
+      ],
+      "type": "object"
+    },
+    "ItemComment": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "author": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "edited": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "body",
+        "url"
+      ],
+      "type": "object"
+    },
+    "ItemDeleted": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        },
+        "until": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "until"
+      ],
+      "type": "object"
+    },
+    "ItemDraft": {
+      "additionalProperties": false,
+      "description": "The data of item.draft.",
+      "properties": {
+        "alternatives": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "body": {
+          "description": "Of the mode tidy.",
+          "type": "string"
+        },
+        "fields": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Field name to option name.",
+          "type": "object"
+        },
+        "project": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "ItemList": {
+      "additionalProperties": false,
+      "description": "The data of item.list.",
+      "properties": {
+        "cut": {
+          "description": "What the byte limit left out.",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ItemRow"
+          },
+          "type": "array"
         },
         "total": {
           "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "total"
+      ],
+      "type": "object"
+    },
+    "ItemRelated": {
+      "additionalProperties": false,
+      "properties": {
+        "done": {
+          "type": "boolean"
         },
-        "open": {
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "actions.json#/$defs/RelationKind"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "key",
+        "title",
+        "done"
+      ],
+      "type": "object"
+    },
+    "ItemRow": {
+      "additionalProperties": false,
+      "properties": {
+        "assignees": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "dueDate": {
+          "type": "string"
+        },
+        "epic": {
+          "description": "The short ID of the epic.",
+          "type": "string"
+        },
+        "estimate": {
+          "type": "string"
+        },
+        "favorite": {
+          "type": "boolean"
+        },
+        "group": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "priority": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "startDate": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "statusId": {
+          "type": "string"
+        },
+        "subDone": {
           "type": "integer"
         },
-        "started": {
+        "subTotal": {
           "type": "integer"
         },
-        "readyToClose": {
+        "title": {
+          "type": "string"
+        },
+        "unread": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "title",
+        "url",
+        "project",
+        "group",
+        "assignees",
+        "labels",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "ItemView": {
+      "additionalProperties": false,
+      "description": "The data of item.get. The fields after commentsNote come only with full.",
+      "properties": {
+        "areas": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "assignees": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "attachments": {
+          "items": {
+            "$ref": "#/$defs/ItemAttachment"
+          },
+          "type": "array"
+        },
+        "body": {
+          "type": "string"
+        },
+        "can": {
+          "description": "The changes that the tracker has: commentEdit, linkRemove, attachmentRemove, itemRemove.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "commentCount": {
+          "type": "integer"
+        },
+        "comments": {
+          "items": {
+            "$ref": "#/$defs/ItemComment"
+          },
+          "type": "array"
+        },
+        "commentsNote": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "cut": {
+          "type": "string"
+        },
+        "deleted": {
+          "$ref": "#/$defs/ItemDeleted"
+        },
+        "dueDate": {
+          "type": "string"
+        },
+        "epic": {
+          "description": "The short ID of the epic.",
+          "type": "string"
+        },
+        "epicInfo": {
+          "$ref": "#/$defs/EpicInfo"
+        },
+        "estimate": {
+          "type": "string"
+        },
+        "favorite": {
+          "type": "boolean"
+        },
+        "group": {
+          "type": "string"
+        },
+        "images": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The source of a picture in the Markdown to its path on the daemon.",
+          "type": "object"
+        },
+        "key": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "lastComment": {
+          "$ref": "#/$defs/LastComment"
+        },
+        "links": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "notes": {
+          "description": "The parts that did not load.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "parentInfo": {
+          "$ref": "#/$defs/ParentInfo"
+        },
+        "priority": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "relations": {
+          "items": {
+            "$ref": "#/$defs/ItemRelated"
+          },
+          "type": "array"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "siblings": {
+          "items": {
+            "$ref": "#/$defs/SubItemRow"
+          },
+          "type": "array"
+        },
+        "startDate": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "statusId": {
+          "type": "string"
+        },
+        "subDone": {
+          "type": "integer"
+        },
+        "subItems": {
+          "items": {
+            "$ref": "#/$defs/SubItemRow"
+          },
+          "type": "array"
+        },
+        "subTotal": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string"
+        },
+        "unread": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "title",
+        "url",
+        "project",
+        "group",
+        "assignees",
+        "labels",
+        "updatedAt",
+        "subItems",
+        "commentCount"
+      ],
+      "type": "object"
+    },
+    "LastComment": {
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "createdAt",
+        "url"
+      ],
+      "type": "object"
+    },
+    "NeedsAct": {
+      "additionalProperties": false,
+      "description": "One button of a row. With no path, the button opens the page of the row.",
+      "properties": {
+        "ask": {
+          "description": "Ask this question before the POST.",
+          "type": "string"
+        },
+        "body": {
+          "description": "The body of the POST.",
+          "type": "object"
+        },
+        "label": {
+          "type": "string"
+        },
+        "path": {
+          "description": "A POST route of the daemon.",
+          "pattern": "^/v1/",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "type": "object"
+    },
+    "NeedsKind": {
+      "description": "Why a row waits for the user, in rank order. Open set.",
+      "type": "string"
+    },
+    "NeedsList": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/needs: one row for each key, the most urgent first.",
+      "properties": {
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/NeedsRow"
+          },
+          "type": "array"
+        },
+        "waiting": {
+          "description": "The rows where an agent waits for the user.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "working": {
+          "description": "The sessions that work now.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "rows",
+        "working",
+        "waiting"
+      ],
+      "type": "object"
+    },
+    "NeedsRow": {
+      "additionalProperties": false,
+      "properties": {
+        "acts": {
+          "items": {
+            "$ref": "#/$defs/NeedsAct"
+          },
+          "type": "array"
+        },
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "detail": {
+          "description": "A second line. A row of a different machine names it here.",
+          "type": "string"
+        },
+        "id": {
+          "description": "kind|key|seconds. A new event gives a new id, so a snooze does not hide it.",
+          "type": "string"
+        },
+        "key": {
+          "description": "An item key, or a name of a run, a pull request or a repo.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/NeedsKind"
+        },
+        "page": {
+          "description": "The web page, a path below /ui/, or the address of a pull request.",
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "title": {
+          "description": "The title of the item. Empty: not known.",
+          "type": "string"
+        },
+        "watched": {
+          "description": "A session works on the failed run.",
           "type": "boolean"
         }
       },
       "required": [
-        "done",
-        "total",
-        "open",
-        "started",
-        "readyToClose"
+        "id",
+        "kind",
+        "key",
+        "title",
+        "reason",
+        "at",
+        "page",
+        "acts"
       ],
-      "additionalProperties": false
+      "type": "object"
     },
-    "EpicForecast": {
-      "type": "object",
-      "description": "Days as YYYY-MM-DD.",
+    "NeedsSnooze": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/needs/snooze. No hours: one day.",
       "properties": {
-        "start": {
+        "hours": {
+          "maximum": 8760,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "ParentInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "closed": {
+          "type": "boolean"
+        },
+        "done": {
+          "type": "integer"
+        },
+        "key": {
           "type": "string"
         },
-        "end": {
+        "status": {
           "type": "string"
         },
-        "lateBy": {
+        "title": {
+          "type": "string"
+        },
+        "total": {
           "type": "integer"
         }
       },
       "required": [
-        "start"
+        "key",
+        "title",
+        "closed",
+        "done",
+        "total"
       ],
-      "additionalProperties": false
+      "type": "object"
+    },
+    "ProjectList": {
+      "additionalProperties": false,
+      "description": "The data of project.list.",
+      "properties": {
+        "projects": {
+          "items": {
+            "$ref": "#/$defs/ProjectRow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "projects"
+      ],
+      "type": "object"
+    },
+    "ProjectRow": {
+      "additionalProperties": false,
+      "properties": {
+        "account": {
+          "type": "string"
+        },
+        "blocked": {
+          "type": "integer"
+        },
+        "identifier": {
+          "type": "string"
+        },
+        "inProgress": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "open": {
+          "type": "integer"
+        },
+        "url": {
+          "type": "string"
+        },
+        "vendor": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "identifier",
+        "name",
+        "account",
+        "vendor",
+        "url",
+        "open",
+        "inProgress",
+        "blocked"
+      ],
+      "type": "object"
     },
     "RelationCounts": {
-      "type": "object",
+      "additionalProperties": false,
       "properties": {
+        "failed": {
+          "type": "integer"
+        },
         "loaded": {
           "type": "integer"
         },
         "total": {
-          "type": "integer"
-        },
-        "failed": {
           "type": "integer"
         }
       },
@@ -1011,128 +1390,33 @@
         "total",
         "failed"
       ],
-      "additionalProperties": false
+      "type": "object"
     },
-    "EpicStep": {
-      "type": "object",
+    "SubItemRow": {
+      "additionalProperties": false,
       "properties": {
-        "number": {
-          "type": "integer"
-        },
-        "key": {
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        },
-        "state": {
-          "type": "string"
-        },
-        "waitsOnStep": {
-          "type": "integer"
-        },
-        "waitsOnKey": {
-          "type": "string"
-        },
-        "start": {
-          "type": "string"
-        },
-        "end": {
-          "type": "string"
-        },
-        "slack": {
-          "type": "integer"
-        },
-        "critical": {
+        "done": {
           "type": "boolean"
-        }
-      },
-      "required": [
-        "number",
-        "key",
-        "title",
-        "state"
-      ],
-      "additionalProperties": false
-    },
-    "EpicMember": {
-      "type": "object",
-      "properties": {
-        "key": {
-          "type": "string"
         },
-        "title": {
+        "key": {
           "type": "string"
         },
         "status": {
           "type": "string"
         },
-        "state": {
+        "statusId": {
+          "type": "string"
+        },
+        "title": {
           "type": "string"
         }
       },
       "required": [
         "key",
-        "title"
+        "title",
+        "done"
       ],
-      "additionalProperties": false
-    },
-    "ItemDraft": {
-      "type": "object",
-      "description": "The data of item.draft.",
-      "properties": {
-        "title": {
-          "type": "string"
-        },
-        "alternatives": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "fields": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          },
-          "description": "Field name to option name."
-        },
-        "project": {
-          "type": "string"
-        },
-        "reason": {
-          "type": "string"
-        },
-        "body": {
-          "type": "string",
-          "description": "Of the mode tidy."
-        }
-      },
-      "required": [],
-      "additionalProperties": false
-    },
-    "CIDigest": {
-      "type": "object",
-      "properties": {
-        "day": {
-          "type": "string",
-          "description": "Empty when there is no digest."
-        },
-        "facts": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "summary": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "day",
-        "facts"
-      ],
-      "additionalProperties": false
+      "type": "object"
     }
   }
 }

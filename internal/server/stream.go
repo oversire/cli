@@ -102,12 +102,15 @@ func NewStream(log EventLog, signals *Signals, version string) *Stream {
 	return &Stream{log: log, signals: signals, version: version}
 }
 
-// Head is where the stream is now: the FeedHead of stream.json.
+// Where the stream is now. The epoch names the event log. The boot changes at each start of the daemon: the
+// revisions start again then.
+//
+//contract:stream FeedHead
 type Head struct {
 	Epoch string            `json:"epoch"`
 	Boot  string            `json:"boot"`
-	Head  int64             `json:"head"`
-	State map[Signal]uint64 `json:"state"`
+	Head  int64             `json:"head" contract:"minimum=0"`
+	State map[Signal]uint64 `json:"state" contract:"ref=FeedRevisions"`
 }
 
 // Head gives where the stream is now. A client that reads its data after this loses no change.
@@ -119,12 +122,19 @@ func (s *Stream) Head(ctx context.Context) (Head, error) {
 	return Head{Epoch: s.log.Epoch(), Boot: s.signals.boot, Head: head, State: s.signals.revisions()}, nil
 }
 
-// FeedSub is what a client reads. A new one replaces the old one.
+// What the client reads. A new one replaces the old one. A topic is item/<KEY> (the item or its parent),
+// session/<id>, project/<KEY>, machine/<name>, kind/<kind>, kind/<domain>.* or kind/*. A bad topic closes the
+// socket with 1008.
+//
+//contract:stream
 type FeedSub struct {
-	Sub   []string `json:"sub"`
-	After *int64   `json:"after,omitempty"` // nil: the head
-	Epoch string   `json:"epoch,omitempty"`
-	State bool     `json:"state,omitempty"`
+	Sub []string `json:"sub" contract:"maxItems=200"`
+	// Start after this row. Absent: start at the head.
+	After *int64 `json:"after,omitempty" contract:"minimum=0"` // nil: the head
+	// The epoch of after.
+	Epoch string `json:"epoch,omitempty"`
+	// The client wants state frames.
+	State bool `json:"state,omitempty"`
 }
 
 // The frames of the daemon.
@@ -137,15 +147,22 @@ const (
 	framePong  = "pong"
 )
 
+// The first frame.
+//
+//contract:stream FeedHello
 type helloFrame struct {
-	T       string `json:"t"`
+	T string `json:"t" contract:"const=hello"`
+	// The version of the daemon.
 	Version string `json:"version"`
 	Head
 }
 
+// One event row that matches a topic. It holds no summary, payload or actor.
+//
+//contract:stream FeedEvent
 type eventFrame struct {
-	T       string `json:"t"`
-	Seq     int64  `json:"seq"`
+	T       string `json:"t" contract:"const=event"`
+	Seq     int64  `json:"seq" contract:"minimum=1"`
 	Kind    string `json:"kind"`
 	Item    string `json:"item,omitempty"`
 	Parent  string `json:"parent,omitempty"`
@@ -156,20 +173,30 @@ type eventFrame struct {
 	Trace   string `json:"trace,omitempty"`
 }
 
+// The new revision of each state signal that changed.
+//
+//contract:stream FeedState
 type stateFrame struct {
-	T     string            `json:"t"`
-	State map[Signal]uint64 `json:"state"`
+	T     string            `json:"t" contract:"const=state"`
+	State map[Signal]uint64 `json:"state" contract:"ref=FeedRevisions"`
 }
 
-// seqFrame is a live or a pong frame.
+// The client has each row up to seq.
+//
+//contract:stream FeedLive t:const=live
+//contract:stream FeedPong t:const=pong
+//contract:doc stream FeedPong The answer to ping. seq is the place of the reader of this client, not the head of the log.
 type seqFrame struct {
 	T   string `json:"t"`
-	Seq int64  `json:"seq"`
+	Seq int64  `json:"seq" contract:"minimum=0"`
 }
 
+// The client cannot get the rows after its cursor. It must read its data again. The stream continues after head.
+//
+//contract:stream FeedGap
 type gapFrame struct {
-	T    string `json:"t"`
-	Head int64  `json:"head"`
+	T    string `json:"t" contract:"const=gap"`
+	Head int64  `json:"head" contract:"minimum=0"`
 }
 
 const (

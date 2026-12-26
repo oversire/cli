@@ -149,3 +149,202 @@ type AgentSpanSub string
 //
 //contract:agent-span Date format=date-time
 type SpanDate string
+
+// Plain env of the agent process, with the placeholders filled. The daemon sets it before the command runs. Keys follow
+// store.json AgentEnvVar. A daemon without the launch-env feature ignores it.
+//
+//contract:actions LaunchEnv keys.pattern=^[A-Za-z_][A-Za-z0-9_]*$ values.maxLength=8192 maxProperties=64
+type LaunchEnv map[string]string
+
+// Secret env: env key to the secret on the home daemon. The runner gets the values from home at start
+// (POST /v1/agent-secrets/resolve). The order never holds a value.
+//
+//contract:actions LaunchEnvSecrets keys.pattern=^[A-Za-z_][A-Za-z0-9_]*$ values.ref=AgentSecretRef maxProperties=64
+type LaunchEnvSecrets map[string]any
+
+// The target of a copy: mac (This Mac) or claude:<name>, the id of a Claude defined account. The name is lowercase;
+// display labels come from the account definition in the app.
+//
+//contract:artifact ArtifactTarget pattern=^(mac|claude:[a-z0-9][a-z0-9-]{0,47})$
+type ArtifactTarget string
+
+// The kind of a bundle: html (a plain page), doc, canvas, report, react, or design-system (a folder that holds
+// README.md, tokens.json and tokens.css).
+//
+//contract:artifact ArtifactKind enum=html|doc|canvas|report|react|design-system type=string
+type ArtifactKind string
+
+// The tier of a bundle: A (a plain page), B (needs a static copy), C (needs a host).
+//
+//contract:artifact ArtifactTier enum=A|B|C type=string
+type ArtifactTier string
+
+// The id of an artifact: a slug of its name, then a hyphen and four characters of 0-9 and a-z (no i, l, o, u).
+//
+//contract:artifact ArtifactId pattern=^[a-z0-9][a-z0-9-]{0,39}-[0-9a-z]{4}$
+type ArtifactID string
+
+// The key of a ticket in the tracker, for example ACME-142.
+//
+//contract:artifact Key pattern=^[A-Z][A-Z0-9]*-[0-9]+$
+type TicketKey string
+
+// The daemon name (config name, default the host name). Unique in a group.
+//
+//contract:daemon MachineName minLength=1
+type MachineName string
+
+// Open set.
+//
+//contract:daemon DaemonRole enum=serve|runner
+type DaemonRole string
+
+// An item key in upper case, for example OVERSIRE-374.
+//
+//contract:event Key pattern=^[A-Z0-9][A-Z0-9_-]*$ minLength=1 maxLength=60
+type EventKey string
+
+// domain.verb. An open set: the catalog is event-kinds.json. A reader keeps a row of a kind that it does not know.
+//
+//contract:event Kind pattern=^[a-z]+(\.[a-z_]+)+$ maxLength=60
+type EventKind string
+
+// Open set. merge: two or more items tell one problem, and keep stays. done: the code does it already. obsolete: the
+// item is no longer valid, or it works against the vision. fold: the item is a part of parent. relate: add relation.
+// vague: the item stays and needs Enhance. A decoder keeps an unknown kind. The app shows it as a line that it cannot
+// apply.
+//
+//contract:groom GroomKind minLength=1 maxLength=40
+type GroomKind string
+
+// The first segment of a route path. These are the heads that the router accepts.
+//
+//contract:link RouteHead enum=home|inbox|intake|activity|work|mine|sessions|agents|queue|plan|runs|run|prs|insights|settings|project|item|epic|artifacts|pr|session|needs|groom|snap
+type RouteHead string
+
+// A route of the web UI without the scheme, for example item/OVERSIRE-400/changes or run/oversire/oversire/123. The
+// first segment is a RouteHead, in any case.
+//
+//contract:link RoutePath maxLength=256 pattern=^[A-Za-z]+(/[A-Za-z0-9][A-Za-z0-9._:-]{0,99}){0,4}$
+type RoutePath string
+
+// The row to show on the page, for example a sub-item key.
+//
+//contract:link Focus pattern=^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$
+type Focus string
+
+// The answer of GET /v1/project-looks, by the upper-case project identifier.
+//
+//contract:project-look ProjectLooks values.ref=ProjectLook
+type ProjectLooks map[string]any
+
+// Open set: plane, github, github-actions, orca, and later vendors.
+//
+//contract:refs ProviderID pattern=^[a-z0-9][a-z0-9-]*$
+type ProviderID string
+
+// The item key in upper case, for example SLING-170. The group of a code review is .wt/<key in lower case>.
+//
+//contract:review Key pattern=^[A-Z0-9][A-Z0-9_-]*$ minLength=1 maxLength=60
+type ReviewKey string
+
+//contract:review Verdict enum=requestChanges|approve
+type Verdict string
+
+// A line, or the lines from..line, of one file. side old is a line of the base.
+//
+//contract:review
+type CodeAnchor struct {
+	Repo string `json:"repo" contract:"minLength=1"`
+	Path string `json:"path" contract:"minLength=1"`
+	Line int    `json:"line" contract:"minimum=1"`
+	From int    `json:"from,omitempty" contract:"minimum=1"`
+	Side string `json:"side,omitempty" contract:"enum=old|new"`
+}
+
+// One block of the plan.
+//
+//contract:review
+type PlanAnchor struct {
+	Block string `json:"block" contract:"minLength=1"`
+}
+
+// <harness>:<name>, for example claude:btd. The part before the colon is the harness of the account. The colon keeps
+// the id apart from an observed account id (agent-account.json AgentAccountID). The name login is reserved:
+// <harness>:login is the Mac login row of the prices (prices.json AccountPriceView macLogin), the usage with no defined
+// account. A defined account cannot have it.
+//
+//contract:store AgentAccountDefID pattern=^[a-z][a-z0-9-]{0,31}:[a-z0-9][a-z0-9-]{0,47}$
+type AgentAccountDefID string
+
+// The id of a rate card. anthropic-api is the built-in reference card.
+//
+//contract:store RateCardID pattern=^[a-z0-9][a-z0-9-]{0,47}$
+type RateCardID string
+
+// One revision for each signal: sessions, feed, store, verify, findings, testmap, runs, reviews, artifacts, group,
+// looks. A signal with no change since the start of the daemon is absent.
+//
+//contract:stream FeedRevisions values.minimum=0
+type FeedRevisions map[string]uint64
+
+// A message for this client only: the frame of notice.json or link.json with the field t.
+//
+//contract:stream
+type FeedClient struct {
+	T      string   `json:"t" contract:"const=client"`
+	Type   string   `json:"type" contract:"enum=notice|noticeRemoved|openRoute"`
+	Notice any      `json:"notice,omitempty" contract:"ref=notice.Notice"`
+	IDs    []string `json:"ids,omitempty"`
+	Open   any      `json:"open,omitempty" contract:"ref=link.OpenRoute"`
+}
+
+// Go-only: the members of refs.json subject, one for each kind of a SubjectRef.
+
+//contract:refs subject/project
+type ProjectSubject struct {
+	Kind string `json:"kind" contract:"const=project"`
+	Ref  any    `json:"ref" contract:"ref=ProjectRef"`
+}
+
+//contract:refs subject/item
+type ItemSubject struct {
+	Kind string `json:"kind" contract:"const=item"`
+	Ref  any    `json:"ref" contract:"ref=ItemRef"`
+}
+
+//contract:refs subject/repo
+type RepoSubject struct {
+	Kind string `json:"kind" contract:"const=repo"`
+	Ref  any    `json:"ref" contract:"ref=RepoRef"`
+}
+
+//contract:refs subject/change
+type ChangeSubject struct {
+	Kind string `json:"kind" contract:"const=change"`
+	Ref  any    `json:"ref" contract:"ref=ChangeRef"`
+}
+
+//contract:refs subject/run
+type RunSubject struct {
+	Kind string `json:"kind" contract:"const=run"`
+	Ref  any    `json:"ref" contract:"ref=RunRef"`
+}
+
+//contract:refs subject/job
+type JobSubject struct {
+	Kind string `json:"kind" contract:"const=job"`
+	Ref  any    `json:"ref" contract:"ref=JobRef"`
+}
+
+//contract:refs subject/workspace
+type WorkspaceSubject struct {
+	Kind string `json:"kind" contract:"const=workspace"`
+	Ref  any    `json:"ref" contract:"ref=WorkspaceRef"`
+}
+
+//contract:refs subject/session
+type SessionSubject struct {
+	Kind string `json:"kind" contract:"const=session"`
+	Ref  any    `json:"ref" contract:"ref=SessionRef"`
+}

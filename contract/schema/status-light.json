@@ -6,26 +6,83 @@
   "x-oversire-schema": 1,
   "$defs": {
     "StatusLight": {
-      "type": "object",
+      "additionalProperties": false,
       "properties": {
-        "state": { "enum": ["none", "running", "failed", "passing"] },
-        "badge": { "enum": ["none", "hourglass", "cross", "check"] },
-        "pulse": { "type": "boolean" },
-        "dot": { "description": "Something waits for the user.", "type": "boolean" },
-        "problem": { "type": "boolean" },
-        "verifyWait": { "description": "A test run waits more than 2 minutes.", "type": "boolean" },
-        "limit": { "enum": ["", "high", "reached"] },
-        "shots": { "description": "The pictures of the snap basket. 0 shows nothing.", "type": "integer", "minimum": 0 },
-        "label": { "description": "The tooltip after \"OverSire, \".", "type": "string" }
+        "badge": {
+          "enum": [
+            "none",
+            "hourglass",
+            "cross",
+            "check"
+          ]
+        },
+        "dot": {
+          "description": "Something waits for the user.",
+          "type": "boolean"
+        },
+        "label": {
+          "description": "The tooltip after \"OverSire, \".",
+          "type": "string"
+        },
+        "limit": {
+          "enum": [
+            "",
+            "high",
+            "reached"
+          ]
+        },
+        "problem": {
+          "type": "boolean"
+        },
+        "pulse": {
+          "type": "boolean"
+        },
+        "shots": {
+          "description": "The pictures of the snap basket. 0 shows nothing.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "enum": [
+            "none",
+            "running",
+            "failed",
+            "passing"
+          ]
+        },
+        "verifyWait": {
+          "description": "A test run waits more than 2 minutes.",
+          "type": "boolean"
+        }
       },
-      "required": ["state", "badge", "pulse", "dot", "problem", "verifyWait", "limit", "shots", "label"],
-      "additionalProperties": false
+      "required": [
+        "state",
+        "badge",
+        "pulse",
+        "dot",
+        "problem",
+        "verifyWait",
+        "limit",
+        "shots",
+        "label"
+      ],
+      "type": "object"
     },
     "StatusLightFrame": {
-      "type": "object",
-      "properties": { "type": { "const": "statusLight" }, "light": { "$ref": "#/$defs/StatusLight" } },
-      "required": ["type", "light"],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "properties": {
+        "light": {
+          "$ref": "#/$defs/StatusLight"
+        },
+        "type": {
+          "const": "statusLight"
+        }
+      },
+      "required": [
+        "type",
+        "light"
+      ],
+      "type": "object"
     }
   }
 }

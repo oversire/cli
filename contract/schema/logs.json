@@ -6,30 +6,30 @@
   "x-oversire-schema": 1,
   "$defs": {
     "LogLine": {
+      "additionalProperties": false,
       "description": "One record of the log.",
-      "type": "object",
       "properties": {
         "at": {
-          "type": "string",
-          "format": "date-time"
+          "format": "date-time",
+          "type": "string"
+        },
+        "attrs": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
         },
         "level": {
-          "type": "string",
           "enum": [
             "debug",
             "info",
             "warn",
             "error"
-          ]
+          ],
+          "type": "string"
         },
         "message": {
           "type": "string"
-        },
-        "attrs": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          }
         }
       },
       "required": [
@@ -37,31 +37,31 @@
         "level",
         "message"
       ],
-      "additionalProperties": false
+      "type": "object"
     },
     "LogsPage": {
+      "additionalProperties": false,
       "description": "The answer of GET /v1/logs. lines has the oldest first.",
-      "type": "object",
       "properties": {
-        "lines": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/LogLine"
-          }
+        "fixed": {
+          "description": "OVERSIRE_LOG_LEVEL is set, so it wins over the setting.",
+          "type": "boolean"
         },
         "level": {
           "description": "The level that the daemon writes.",
-          "type": "string",
           "enum": [
             "debug",
             "info",
             "warn",
             "error"
-          ]
+          ],
+          "type": "string"
         },
-        "fixed": {
-          "description": "OVERSIRE_LOG_LEVEL is set, so it wins over the setting.",
-          "type": "boolean"
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/LogLine"
+          },
+          "type": "array"
         },
         "more": {
           "description": "There are older lines.",
@@ -72,54 +72,86 @@
         "lines",
         "level"
       ],
-      "additionalProperties": false
+      "type": "object"
     },
     "LogsSettings": {
+      "additionalProperties": false,
       "description": "The body of PUT /v1/logs/settings.",
-      "type": "object",
       "properties": {
         "level": {
-          "type": "string",
           "enum": [
             "debug",
             "info"
-          ]
+          ],
+          "type": "string"
         }
       },
       "required": [
         "level"
       ],
-      "additionalProperties": false
+      "type": "object"
+    },
+    "TracePage": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/traces/{trace}. rows has the oldest first.",
+      "properties": {
+        "more": {
+          "description": "The trace has more rows.",
+          "type": "boolean"
+        },
+        "others": {
+          "description": "The other traces that fit the characters.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/TraceRow"
+          },
+          "type": "array"
+        },
+        "trace": {
+          "description": "The newest trace that fits the characters, or empty when no trace fits.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "trace",
+        "rows"
+      ],
+      "type": "object"
     },
     "TraceRow": {
+      "additionalProperties": false,
       "description": "One event or one log line of a trace.",
-      "type": "object",
       "properties": {
         "at": {
-          "type": "string",
-          "format": "date-time"
+          "format": "date-time",
+          "type": "string"
+        },
+        "cause": {
+          "description": "The id of the event that started the work.",
+          "type": "string"
+        },
+        "item": {
+          "type": "string"
         },
         "signal": {
           "description": "web is a report of a page of the browser.",
-          "type": "string",
           "enum": [
             "event",
             "log",
             "web"
-          ]
+          ],
+          "type": "string"
         },
         "source": {
           "type": "string"
         },
         "text": {
           "description": "A private event gives only its kind.",
-          "type": "string"
-        },
-        "item": {
-          "type": "string"
-        },
-        "cause": {
-          "description": "The id of the event that started the work.",
           "type": "string"
         }
       },
@@ -129,39 +161,7 @@
         "source",
         "text"
       ],
-      "additionalProperties": false
-    },
-    "TracePage": {
-      "description": "The answer of GET /v1/traces/{trace}. rows has the oldest first.",
-      "type": "object",
-      "properties": {
-        "trace": {
-          "description": "The newest trace that fits the characters, or empty when no trace fits.",
-          "type": "string"
-        },
-        "rows": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/TraceRow"
-          }
-        },
-        "others": {
-          "description": "The other traces that fit the characters.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "more": {
-          "description": "The trace has more rows.",
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "trace",
-        "rows"
-      ],
-      "additionalProperties": false
+      "type": "object"
     }
   }
 }

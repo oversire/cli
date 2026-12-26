@@ -45,43 +45,73 @@ const (
 	PeriodYearly  PricePeriod = "yearly"
 )
 
-// RateRow is the price of one model from one day. USD for each 1M tokens. Output includes the reasoning tokens.
+// One price row of a rate card: the price of one model from one day. USD for each 1M tokens, at most 6 decimals. A
+// card refuses two rows with the same normal model and the same validFrom. A model that no row matches has no
+// price on the card.
+//
+//contract:store
 type RateRow struct {
-	Model     string  `json:"model"`
-	ValidFrom string  `json:"validFrom"` // YYYY-MM-DD
-	Input     float64 `json:"input"`
-	Output    float64 `json:"output"`
-	Write5m   float64 `json:"write5m"`
-	Write1h   float64 `json:"write1h"`
-	CacheRead float64 `json:"cacheRead"`
-	Note      string  `json:"note,omitempty"`
+	// A model id. A usage model matches the row with an equal id, else the row with an equal normal form (lower
+	// case, no [..] suffix, no vendor prefix, no date or Bedrock suffix).
+	Model string `json:"model" contract:"minLength=1 maxLength=200 pattern=^[^\\u0000-\\u001f\\u007f]+$"`
+	// The first day of the row, YYYY-MM-DD. The row with the latest validFrom on or before the day of the tokens
+	// applies. Before the first validFrom of a model, its first row applies.
+	ValidFrom string  `json:"validFrom" contract:"pattern=^\\d{4}-\\d{2}-\\d{2}$ format=date"`
+	Input     float64 `json:"input" contract:"minimum=0 maximum=10000"`
+	// Includes the reasoning tokens.
+	Output float64 `json:"output" contract:"minimum=0 maximum=10000"`
+	// Cache write, 5 minute time to live.
+	Write5m float64 `json:"write5m" contract:"minimum=0 maximum=10000"`
+	// Cache write, 1 hour time to live.
+	Write1h   float64 `json:"write1h" contract:"minimum=0 maximum=10000"`
+	CacheRead float64 `json:"cacheRead" contract:"minimum=0 maximum=10000"`
+	Note      string  `json:"note,omitempty" contract:"minLength=1 maxLength=120"`
 }
 
-// RateCard is a record of the collection rate-cards.
+// Collection rate-cards. The id is id. The prices of the models for each 1M tokens, with a start day for each
+// price. USD only. The id anthropic-api replaces the built-in reference card.
+//
+//contract:store
 type RateCard struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	Provider    string    `json:"provider,omitempty"`
-	DiscountPct *float64  `json:"discountPct,omitempty"`
-	BaseModel   string    `json:"baseModel,omitempty"` // the row whose input price is one weight unit for a model with no row
-	Rows        []RateRow `json:"rows"`
-	UpdatedAt   time.Time `json:"updatedAt"`
-	UpdatedBy   string    `json:"updatedBy,omitempty"`
+	ID   string `json:"id" contract:"ref=RateCardID"`
+	Name string `json:"name" contract:"minLength=1 maxLength=80"`
+	// An AgentProvider raw value. Open set.
+	Provider string `json:"provider,omitempty" contract:"minLength=1 maxLength=40"`
+	// A discount for all the models of the card.
+	DiscountPct *float64 `json:"discountPct,omitempty" contract:"minimum=0 maximum=100"`
+	// The model of the row whose input price is one weight unit for a model with no row (a subscription spread).
+	BaseModel string    `json:"baseModel,omitempty" contract:"minLength=1 maxLength=200"`
+	Rows      []RateRow `json:"rows" contract:"maxItems=500"`
+	UpdatedAt time.Time `json:"updatedAt"`
+	// The machine of the last edit.
+	UpdatedBy string `json:"updatedBy,omitempty" contract:"minLength=1 maxLength=200"`
 }
 
-// AccountPricing is a record of the collection agent-prices. The id is Account.
+// Collection agent-prices. The id is account. How one defined account is priced. subscription needs fee. card
+// needs card. none has no other field. The rules by kind are in the checks of each language, not here. A change
+// applies to all past usage. USD only.
+//
+//contract:store
 type AccountPricing struct {
-	Account     string      `json:"account"`
-	Kind        PricingKind `json:"kind"`
-	Fee         *float64    `json:"fee,omitempty"`         // subscription: USD for each period
-	Period      PricePeriod `json:"period,omitempty"`      // subscription. Empty: monthly
-	RenewDay    *int        `json:"renewDay,omitempty"`    // subscription. Absent: 1
-	RenewMonth  *int        `json:"renewMonth,omitempty"`  // yearly. Absent: 1
-	WeighCard   string      `json:"weighCard,omitempty"`   // subscription. Empty: anthropic-api
-	Card        string      `json:"card,omitempty"`        // card kind
-	DiscountPct *float64    `json:"discountPct,omitempty"` // card kind; multiplies with the discount of the card
-	UpdatedAt   time.Time   `json:"updatedAt"`
-	UpdatedBy   string      `json:"updatedBy,omitempty"`
+	Account string      `json:"account" contract:"ref=AgentAccountDefID"`
+	Kind    PricingKind `json:"kind"`
+	// USD for each period. subscription only. At most 6 decimals.
+	Fee *float64 `json:"fee,omitempty" contract:"maximum=100000 exclusiveMinimum=0"` // subscription: USD for each period
+	// subscription only. Absent: monthly.
+	Period PricePeriod `json:"period,omitempty"` // subscription. Empty: monthly
+	// subscription only. A day later than the end of a month uses the last day. Absent: 1.
+	RenewDay *int `json:"renewDay,omitempty" contract:"minimum=1 maximum=31"` // subscription. Absent: 1
+	// yearly only. Absent: 1.
+	RenewMonth *int `json:"renewMonth,omitempty" contract:"minimum=1 maximum=12"` // yearly. Absent: 1
+	// subscription only. The card that weighs the tokens. Absent: anthropic-api.
+	WeighCard string `json:"weighCard,omitempty" contract:"ref=RateCardID"` // subscription. Empty: anthropic-api
+	// card only. The rate card of the account.
+	Card string `json:"card,omitempty" contract:"ref=RateCardID"` // card kind
+	// card only. It multiplies with the discount of the card.
+	DiscountPct *float64  `json:"discountPct,omitempty" contract:"minimum=0 maximum=100"` // card kind; multiplies with the discount of the card
+	UpdatedAt   time.Time `json:"updatedAt"`
+	// The machine of the last edit.
+	UpdatedBy string `json:"updatedBy,omitempty" contract:"minLength=1 maxLength=200"`
 }
 
 // The parts of UsageCost.usd, for each token kind. USD.

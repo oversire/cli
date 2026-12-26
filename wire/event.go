@@ -62,22 +62,30 @@ type EventQuery = event.EventQuery
 // EventPage is the answer of GET /v1/items/{key}/events.
 type EventPage = event.EventPage
 
-// EventAppend is the body of POST /v1/events.
+// The body of POST /v1/events.
+//
+//contract:event
 type EventAppend struct {
-	Events []EventDraft `json:"events"`
+	Events []EventDraft `json:"events" contract:"maxItems=500"`
 }
 
+// The answer of POST /v1/events. accepted counts the new rows; a repeat id is not new.
+//
+//contract:event
 type EventAppendResult struct {
-	Accepted int   `json:"accepted"`
-	Head     int64 `json:"head"`
+	Accepted int   `json:"accepted" contract:"minimum=0"`
+	Head     int64 `json:"head" contract:"minimum=0"`
 }
 
 // ItemLink is the parent of an item, from the tracker.
 type ItemLink = source.ItemLink
 
-// ItemLinks is the body of POST /v1/events/links.
+// The body of POST /v1/events/links. The app sends the parent of each item after a tracker poll. The daemon sets
+// parentItem on the old rows again.
+//
+//contract:event
 type ItemLinks struct {
-	Links []ItemLink `json:"links"`
+	Links []ItemLink `json:"links" contract:"maxItems=2000"`
 }
 
 // The kinds of contract/schema/event-kinds.json that the daemon writes.

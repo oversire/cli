@@ -5,131 +5,353 @@
   "description": "One row of the events table (OVERSIRE-377). Each change in the work makes one row: agent sessions, turns, waits, your prompts and decisions, git, CI, provider activity, automation. The home daemon holds the full table. Each other daemon keeps a local copy and sends its rows to the home. The kinds are in event-kinds.json. Routes: POST /v1/events, POST /v1/events/links, GET /v1/items/{key}/events, GET /v1/events/rows. The live tail is the frame {type: event} on the WebSocket of the daemon. The SQL columns use snake_case (seen_at, parent_item, actor_type, on_behalf). Dates are ISO 8601 UTC.",
   "x-oversire-schema": 1,
   "$defs": {
-    "Date": { "type": "string", "format": "date-time" },
-    "Key": { "description": "An item key in upper case, for example OVERSIRE-374.", "type": "string", "pattern": "^[A-Z0-9][A-Z0-9_-]*$", "minLength": 1, "maxLength": 60 },
-    "Kind": { "description": "domain.verb. An open set: the catalog is event-kinds.json. A reader keeps a row of a kind that it does not know.", "type": "string", "pattern": "^[a-z]+(\\.[a-z_]+)+$", "maxLength": 60 },
     "ActorType": {
       "description": "human: a person (the user, or a tracker member). agent: a coding agent. system: the daemon or the app on its own (queue, runbook, automation). provider: a vendor system (github-actions).",
-      "enum": ["human", "agent", "system", "provider"]
+      "enum": [
+        "human",
+        "agent",
+        "system",
+        "provider"
+      ]
     },
-    "EventDraft": {
-      "description": "An Event before the home daemon gets it: no seq, no seenAt. The body of POST /v1/events.",
-      "type": "object",
-      "properties": {
-        "id": { "description": "<source>:<native id>, for example git:9d1e07a2:refs/heads/oversire-374 or gha:812:1:completed. A poll and a webhook of the same change give the same id. A repeat is a no-op.", "type": "string", "pattern": "^[a-z][a-z0-9-]*:.+$", "maxLength": 300 },
-        "at": { "description": "When it happened. An outbox keeps this time.", "$ref": "#/$defs/Date" },
-        "kind": { "$ref": "#/$defs/Kind" },
-        "item": { "description": "Absent when no rule finds one.", "$ref": "#/$defs/Key" },
-        "parentItem": { "description": "Set at write time when known. The item_links table corrects it later.", "$ref": "#/$defs/Key" },
-        "project": { "description": "The tracker project, for example oversire.", "type": "string" },
-        "repo": { "description": "owner/name, for example oversire/cli.", "type": "string" },
-        "machine": { "description": "The machine where it happened, for example mini.", "type": "string" },
-        "provider": { "description": "The adapter of a provider row (plane, github). Absent for local sources.", "type": "string" },
-        "session": { "description": "The session key or id, for example work:OVERSIRE-374.", "type": "string" },
-        "corr": { "description": "Pairs rows: wait.started with wait.ended, turn.started with turn.ended.", "type": "string" },
-        "actorType": { "$ref": "#/$defs/ActorType" },
-        "actor": { "description": "An email, harness/model (claude/opus-5-5), queue, runbook:<name>, github-actions.", "type": "string", "minLength": 1 },
-        "onBehalf": { "description": "The human who started it, for agent and system rows.", "type": "string" },
-        "via": { "description": "hook, git, app@<machine>, cli, cli@<machine> (an `oversire` command on another machine), web (a browser on this machine), web@<browser> (a paired browser), poll, webhook, daemon.", "type": "string", "minLength": 1 },
-        "summary": { "description": "At most 200 code points. The only text that leaves the home daemon, and only when private is false.", "type": "string", "maxLength": 200 },
-        "payload": { "description": "The fields of the kind (event-kinds.json). At most 4 KB. Kept 90 days on the home, never mirrored.", "type": "object" },
-        "private": { "description": "True for prompt text: the summary does not leave the user's Macs either. Absent means false.", "const": true },
-        "trace": { "description": "32 lower case hex characters. The piece of work that made the row. The log lines of that work have the same trace.", "type": "string" },
-        "cause": { "description": "The id of the event that caused this row.", "type": "string" }
-      },
-      "required": ["id", "at", "kind", "actorType", "actor", "via", "summary"],
-      "additionalProperties": false
+    "Date": {
+      "format": "date-time",
+      "type": "string"
     },
     "Event": {
+      "additionalProperties": false,
       "description": "One row of the events table. An EventDraft plus seq and seenAt.",
-      "type": "object",
       "properties": {
-        "seq": { "description": "The row number on the daemon that answers. Only a cursor: each daemon has its own.", "type": "integer", "minimum": 1 },
-        "seenAt": { "description": "When the daemon that answers got it.", "$ref": "#/$defs/Date" },
-        "id": { "$ref": "#/$defs/EventDraft/properties/id" },
-        "at": { "$ref": "#/$defs/Date" },
-        "kind": { "$ref": "#/$defs/Kind" },
-        "item": { "$ref": "#/$defs/Key" },
-        "parentItem": { "$ref": "#/$defs/Key" },
-        "project": { "type": "string" },
-        "repo": { "type": "string" },
-        "machine": { "type": "string" },
-        "provider": { "type": "string" },
-        "session": { "type": "string" },
-        "corr": { "type": "string" },
-        "actorType": { "$ref": "#/$defs/ActorType" },
-        "actor": { "type": "string", "minLength": 1 },
-        "onBehalf": { "type": "string" },
-        "via": { "type": "string", "minLength": 1 },
-        "summary": { "type": "string", "maxLength": 200 },
-        "payload": { "type": "object" },
-        "private": { "const": true },
-        "trace": { "type": "string" },
-        "cause": { "type": "string" }
+        "actor": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "actorType": {
+          "$ref": "#/$defs/ActorType"
+        },
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "cause": {
+          "type": "string"
+        },
+        "corr": {
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/EventDraft/properties/id"
+        },
+        "item": {
+          "$ref": "#/$defs/Key"
+        },
+        "kind": {
+          "$ref": "#/$defs/Kind"
+        },
+        "machine": {
+          "type": "string"
+        },
+        "onBehalf": {
+          "type": "string"
+        },
+        "parentItem": {
+          "$ref": "#/$defs/Key"
+        },
+        "payload": {
+          "type": "object"
+        },
+        "private": {
+          "const": true
+        },
+        "project": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "seenAt": {
+          "$ref": "#/$defs/Date",
+          "description": "When the daemon that answers got it."
+        },
+        "seq": {
+          "description": "The row number on the daemon that answers. Only a cursor: each daemon has its own.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "session": {
+          "type": "string"
+        },
+        "summary": {
+          "maxLength": 200,
+          "type": "string"
+        },
+        "trace": {
+          "type": "string"
+        },
+        "via": {
+          "minLength": 1,
+          "type": "string"
+        }
       },
-      "required": ["seq", "seenAt", "id", "at", "kind", "actorType", "actor", "via", "summary"],
-      "additionalProperties": false
-    },
-    "EventQuery": {
-      "description": "The query of GET /v1/items/{key}/events, as URL parameters. GET /v1/events/rows takes only after and limit.",
-      "type": "object",
-      "properties": {
-        "item": { "$ref": "#/$defs/Key" },
-        "tree": { "description": "Also the rows where parentItem is the item.", "type": "boolean" },
-        "after": { "description": "A seq: only rows after it.", "type": "integer", "minimum": 0 },
-        "kinds": { "description": "Only these kinds. A kind that ends with .* takes the whole domain (git.*).", "type": "array", "items": { "type": "string" } },
-        "limit": { "description": "At most 1000. Default 500.", "type": "integer", "minimum": 1, "maximum": 1000 }
-      },
-      "additionalProperties": false
-    },
-    "EventPage": {
-      "description": "The answer of GET /v1/items/{key}/events. Rows in seq order.",
-      "type": "object",
-      "properties": {
-        "events": { "type": "array", "items": { "$ref": "#/$defs/Event" } },
-        "next": { "description": "The after value of the next page.", "type": "integer", "minimum": 0 },
-        "head": { "description": "The last seq of the daemon.", "type": "integer", "minimum": 0 },
-        "more": { "type": "boolean" }
-      },
-      "required": ["events", "next", "head", "more"],
-      "additionalProperties": false
+      "required": [
+        "seq",
+        "seenAt",
+        "id",
+        "at",
+        "kind",
+        "actorType",
+        "actor",
+        "via",
+        "summary"
+      ],
+      "type": "object"
     },
     "EventAppend": {
+      "additionalProperties": false,
       "description": "The body of POST /v1/events.",
-      "type": "object",
       "properties": {
-        "events": { "type": "array", "items": { "$ref": "#/$defs/EventDraft" }, "maxItems": 500 }
+        "events": {
+          "items": {
+            "$ref": "#/$defs/EventDraft"
+          },
+          "maxItems": 500,
+          "type": "array"
+        }
       },
-      "required": ["events"],
-      "additionalProperties": false
+      "required": [
+        "events"
+      ],
+      "type": "object"
     },
     "EventAppendResult": {
+      "additionalProperties": false,
       "description": "The answer of POST /v1/events. accepted counts the new rows; a repeat id is not new.",
-      "type": "object",
       "properties": {
-        "accepted": { "type": "integer", "minimum": 0 },
-        "head": { "type": "integer", "minimum": 0 }
+        "accepted": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "head": {
+          "minimum": 0,
+          "type": "integer"
+        }
       },
-      "required": ["accepted", "head"],
-      "additionalProperties": false
+      "required": [
+        "accepted",
+        "head"
+      ],
+      "type": "object"
+    },
+    "EventDraft": {
+      "additionalProperties": false,
+      "description": "An Event before the home daemon gets it: no seq, no seenAt. The body of POST /v1/events.",
+      "properties": {
+        "actor": {
+          "description": "An email, harness/model (claude/opus-5-5), queue, runbook:<name>, github-actions.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "actorType": {
+          "$ref": "#/$defs/ActorType"
+        },
+        "at": {
+          "$ref": "#/$defs/Date",
+          "description": "When it happened. An outbox keeps this time."
+        },
+        "cause": {
+          "description": "The id of the event that caused this row.",
+          "type": "string"
+        },
+        "corr": {
+          "description": "Pairs rows: wait.started with wait.ended, turn.started with turn.ended.",
+          "type": "string"
+        },
+        "id": {
+          "description": "<source>:<native id>, for example git:9d1e07a2:refs/heads/oversire-374 or gha:812:1:completed. A poll and a webhook of the same change give the same id. A repeat is a no-op.",
+          "maxLength": 300,
+          "pattern": "^[a-z][a-z0-9-]*:.+$",
+          "type": "string"
+        },
+        "item": {
+          "$ref": "#/$defs/Key",
+          "description": "Absent when no rule finds one."
+        },
+        "kind": {
+          "$ref": "#/$defs/Kind"
+        },
+        "machine": {
+          "description": "The machine where it happened, for example mini.",
+          "type": "string"
+        },
+        "onBehalf": {
+          "description": "The human who started it, for agent and system rows.",
+          "type": "string"
+        },
+        "parentItem": {
+          "$ref": "#/$defs/Key",
+          "description": "Set at write time when known. The item_links table corrects it later."
+        },
+        "payload": {
+          "description": "The fields of the kind (event-kinds.json). At most 4 KB. Kept 90 days on the home, never mirrored.",
+          "type": "object"
+        },
+        "private": {
+          "const": true,
+          "description": "True for prompt text: the summary does not leave the user's Macs either. Absent means false."
+        },
+        "project": {
+          "description": "The tracker project, for example oversire.",
+          "type": "string"
+        },
+        "provider": {
+          "description": "The adapter of a provider row (plane, github). Absent for local sources.",
+          "type": "string"
+        },
+        "repo": {
+          "description": "owner/name, for example oversire/cli.",
+          "type": "string"
+        },
+        "session": {
+          "description": "The session key or id, for example work:OVERSIRE-374.",
+          "type": "string"
+        },
+        "summary": {
+          "description": "At most 200 code points. The only text that leaves the home daemon, and only when private is false.",
+          "maxLength": 200,
+          "type": "string"
+        },
+        "trace": {
+          "description": "32 lower case hex characters. The piece of work that made the row. The log lines of that work have the same trace.",
+          "type": "string"
+        },
+        "via": {
+          "description": "hook, git, app@<machine>, cli, cli@<machine> (an `oversire` command on another machine), web (a browser on this machine), web@<browser> (a paired browser), poll, webhook, daemon.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "kind",
+        "actorType",
+        "actor",
+        "via",
+        "summary"
+      ],
+      "type": "object"
+    },
+    "EventPage": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/items/{key}/events. Rows in seq order.",
+      "properties": {
+        "events": {
+          "items": {
+            "$ref": "#/$defs/Event"
+          },
+          "type": "array"
+        },
+        "head": {
+          "description": "The last seq of the daemon.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "more": {
+          "type": "boolean"
+        },
+        "next": {
+          "description": "The after value of the next page.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "events",
+        "next",
+        "head",
+        "more"
+      ],
+      "type": "object"
+    },
+    "EventQuery": {
+      "additionalProperties": false,
+      "description": "The query of GET /v1/items/{key}/events, as URL parameters. GET /v1/events/rows takes only after and limit.",
+      "properties": {
+        "after": {
+          "description": "A seq: only rows after it.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "item": {
+          "$ref": "#/$defs/Key"
+        },
+        "kinds": {
+          "description": "Only these kinds. A kind that ends with .* takes the whole domain (git.*).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "description": "At most 1000. Default 500.",
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "tree": {
+          "description": "Also the rows where parentItem is the item.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
     },
     "ItemLink": {
-      "type": "object",
+      "additionalProperties": false,
       "properties": {
-        "item": { "$ref": "#/$defs/Key" },
-        "parent": { "description": "Absent: the item has no parent now.", "$ref": "#/$defs/Key" }
+        "item": {
+          "$ref": "#/$defs/Key"
+        },
+        "parent": {
+          "$ref": "#/$defs/Key",
+          "description": "Absent: the item has no parent now."
+        }
       },
-      "required": ["item"],
-      "additionalProperties": false
+      "required": [
+        "item"
+      ],
+      "type": "object"
     },
     "ItemLinks": {
+      "additionalProperties": false,
       "description": "The body of POST /v1/events/links. The app sends the parent of each item after a tracker poll. The daemon sets parentItem on the old rows again.",
-      "type": "object",
       "properties": {
-        "links": { "type": "array", "items": { "$ref": "#/$defs/ItemLink" }, "maxItems": 2000 }
+        "links": {
+          "items": {
+            "$ref": "#/$defs/ItemLink"
+          },
+          "maxItems": 2000,
+          "type": "array"
+        }
       },
-      "required": ["links"],
-      "additionalProperties": false
+      "required": [
+        "links"
+      ],
+      "type": "object"
+    },
+    "Key": {
+      "description": "An item key in upper case, for example OVERSIRE-374.",
+      "maxLength": 60,
+      "minLength": 1,
+      "pattern": "^[A-Z0-9][A-Z0-9_-]*$",
+      "type": "string"
+    },
+    "Kind": {
+      "description": "domain.verb. An open set: the catalog is event-kinds.json. A reader keeps a row of a kind that it does not know.",
+      "maxLength": 60,
+      "pattern": "^[a-z]+(\\.[a-z_]+)+$",
+      "type": "string"
     }
   }
 }
