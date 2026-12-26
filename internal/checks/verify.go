@@ -1,4 +1,4 @@
-package wire
+package checks
 
 import (
 	"fmt"
@@ -49,9 +49,6 @@ var exactVersion = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 // IsExactVersion is true for x.y.z.
 func IsExactVersion(v string) bool { return exactVersion.MatchString(v) }
 
-// unpinnable are the toolchains that Verify reads from the machine, not from mise.
-var unpinnable = []string{"daemon", "packageManager", "xcodebuild"}
-
 // ParseVerifyPin reads TOOL@VERSION. It cuts at the last "@", so npm:@biomejs/biome@1.9.4 works.
 func ParseVerifyPin(s string) (VerifyToolchain, error) {
 	i := strings.LastIndex(s, "@")
@@ -60,15 +57,14 @@ func ParseVerifyPin(s string) (VerifyToolchain, error) {
 		name, version = s[:i], s[i+1:]
 	}
 	if name == "" || version == "" || strings.ContainsAny(s, " \t\r\n") {
-		return VerifyToolchain{}, fmt.Errorf("Give the pin as TOOL@VERSION, not %q.", s)
+		return VerifyToolchain{}, fmt.Errorf("Give the pin as TOOL@VERSION, not %q.", s) //nolint:staticcheck // a person reads the text
 	}
 	if !IsExactVersion(version) {
-		return VerifyToolchain{}, fmt.Errorf("The pin %q needs an exact version, such as golangci-lint@2.14.0.", s)
+		return VerifyToolchain{}, fmt.Errorf("The pin %q needs an exact version, such as golangci-lint@2.14.0.", s) //nolint:staticcheck // a person reads the text
 	}
-	for _, u := range unpinnable {
-		if name == u {
-			return VerifyToolchain{}, fmt.Errorf("Verify cannot pin %s.", name)
-		}
+	// Verify reads these toolchains from the machine, not from mise.
+	if slices.Contains([]string{"daemon", "packageManager", "xcodebuild"}, name) {
+		return VerifyToolchain{}, fmt.Errorf("Verify cannot pin %s.", name) //nolint:staticcheck // a person reads the text
 	}
 	return VerifyToolchain{Name: name, Version: version, Source: PinSourceSettings}, nil
 }
@@ -350,7 +346,7 @@ func ParseVerifyOS(names []string) ([]string, error) {
 		case "linux", "mac", "windows":
 			out = append(out, n)
 		default:
-			return nil, fmt.Errorf("The system %q is not known. Use any, mac, linux or windows.", n)
+			return nil, fmt.Errorf("The system %q is not known. Use any, mac, linux or windows.", n) //nolint:staticcheck // a person reads the text
 		}
 	}
 	slices.Sort(out)
