@@ -59,7 +59,7 @@ type Syncer struct {
 	logged    map[string]bool // "machine base" pairs that the log named
 }
 
-// Follower takes the version that the home runs (update.Loop).
+// Follower takes the version that the home runs (Loop).
 type Follower interface{ Follow(version string) }
 
 // poke is a call of POST /v1/group/poke: the machine and the address that it called from.

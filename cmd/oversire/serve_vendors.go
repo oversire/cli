@@ -16,6 +16,7 @@ import (
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/adapter/releases"
 	"github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/cli/selfupdate"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
@@ -27,7 +28,6 @@ import (
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/review"
-	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/wire"
 )
 
@@ -100,7 +100,7 @@ func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 	}
 	// The downloads follow redirects and have no token.
 	vendorInstaller := vendors.NewInstaller(vendors.InstallerOptions{Get: releases.New(&http.Client{}, "OverSire/"+version).Get,
-		Extract: update.Extract, Run: proc.Local{}, Root: vendorRoot, GOOS: goos, GOARCH: goruntime.GOARCH, CatalogKey: catalogKey})
+		Extract: selfupdate.Extract, Run: proc.Local{}, Root: vendorRoot, GOOS: goos, GOARCH: goruntime.GOARCH, CatalogKey: catalogKey})
 	desk := vendors.NewDesk(vendors.DeskOptions{Accounts: vendorAccounts, Providers: registry,
 		Rows: capt, Machine: cfg.Machine(), Now: time.Now, Log: c.log, Dropped: prefs.dropAccount,
 		Forget: func(ctx context.Context, workspace string) error { return p.webhooks.Forget(ctx, workspace) },

@@ -91,9 +91,6 @@ const (
 	KindHooksRepaired          = session.KindHooksRepaired
 	KindArborStarted           = arbor.KindArborStarted
 	KindArborWorkspaceAdded    = arbor.KindArborWorkspaceAdded
-	KindDaemonMoved            = "daemon.moved"
-	KindDaemonUpdated          = "daemon.updated"
-	KindDaemonUpdateFailed     = "daemon.update_failed"
 	KindTurnInterrupted        = session.KindTurnInterrupted
 	KindWaitStarted            = session.KindWaitStarted
 	KindWaitEnded              = session.KindWaitEnded

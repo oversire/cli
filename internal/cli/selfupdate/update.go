@@ -1,5 +1,5 @@
-// Package update replaces the CLI with the latest GitHub release.
-package update
+// Package selfupdate replaces the CLI with the latest GitHub release.
+package selfupdate
 
 import (
 	"archive/tar"
@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/fleet"
 )
 
 const (
@@ -41,6 +42,9 @@ type Runner interface {
 	Run(ctx context.Context, exe string, args []string, stdin []byte) (stdout, stderr []byte, err error)
 }
 
+var _ fleet.Checker = (*Updater)(nil)
+
+// Updater finds, checks and installs a release.
 type Updater struct {
 	http    Doer
 	run     Runner
@@ -63,45 +67,17 @@ func (u *Updater) WithUserBin(dir string) *Updater {
 	return u
 }
 
-// Result is one check. Installed is empty when this build is the latest.
-// After a move, Exe is the new binary and From is the old one. Both are empty for an install in place.
-type Result struct {
-	Latest, Installed string
-	Exe, From         string
-}
-
-// WriteError is a binary folder that the user cannot write. Move is the folder of a failed move, if any.
-type WriteError struct {
-	Dir  string
-	Exe  string
-	Move string
-	Err  error
-}
-
-func (e *WriteError) Error() string {
-	msg := fmt.Sprintf("update: no write access to %s. Give your user write access to it, or remove %s and install the CLI again with install.sh", e.Dir, e.Exe)
-	if e.Move != "" {
-		msg += fmt.Sprintf(", and the move to %s failed: %v", e.Move, e.Err)
-	}
-	return msg
-}
-
-func (e *WriteError) Unwrap() error { return e.Err }
-
-// ErrDev: a dev build does not update.
-var ErrDev = errors.New("update: a dev build does not update")
-
 // Check installs a newer release. Latest is set also when the install fails.
-func (u *Updater) Check(ctx context.Context) (Result, error) {
+func (u *Updater) Check(ctx context.Context) (fleet.Result, error) {
 	if u.version == "dev" || u.version == "" {
-		return Result{}, ErrDev
+		return fleet.Result{}, fleet.ErrDev
 	}
 	tag, download, err := u.latest(ctx)
 	if err != nil {
-		return Result{}, err
+		return fleet.Result{}, err
 	}
 	version := strings.TrimPrefix(tag, "v")
-	r := Result{Latest: version}
+	r := fleet.Result{Latest: version}
 	if !app.Newer(tag, u.version) {
 		return r, nil
 	}
@@ -183,7 +159,7 @@ func (u *Updater) get(ctx context.Context, url string) ([]byte, error) {
 // binary in userBin and gives its path. The old file stays as it is. An install in place gives "".
 func (u *Updater) replace(ctx context.Context, bin []byte) (string, error) {
 	err := u.put(ctx, bin, u.exe)
-	var we *WriteError
+	var we *fleet.WriteError
 	if !errors.As(err, &we) || u.userBin == "" {
 		return "", err
 	}
@@ -204,7 +180,7 @@ func (u *Updater) put(ctx context.Context, bin []byte, exe string) error {
 	next := exe + ".new"
 	if err := os.WriteFile(next, bin, 0o755); err != nil {
 		if errors.Is(err, fs.ErrPermission) {
-			return &WriteError{Dir: filepath.Dir(exe), Exe: exe, Err: err}
+			return &fleet.WriteError{Dir: filepath.Dir(exe), Exe: exe, Err: err}
 		}
 		return fmt.Errorf("update: %w", err)
 	}

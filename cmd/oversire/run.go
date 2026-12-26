@@ -17,14 +17,14 @@ import (
 
 	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/adapter/orca"
+	"github.com/oversire/cli/internal/cli/service"
 	"github.com/oversire/cli/internal/code/wtgroup"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/service"
-	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/wire"
 )
 
@@ -130,7 +130,7 @@ func (c *cli) run(ctx context.Context) error {
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	updates := update.NewLoop(c.newUpdater(), version, time.Now)
+	updates := fleet.NewLoop(c.newUpdater(), version, time.Now)
 	updates.Log = c.log
 
 	var tasks []func(context.Context) error
@@ -178,7 +178,7 @@ func (c *cli) run(ctx context.Context) error {
 		return err
 	}
 	tasks = append(tasks, local.Serve)
-	if c.env("XPC_SERVICE_NAME") == service.Current.Label && config.Home() == "" {
+	if c.env("XPC_SERVICE_NAME") == service.Current().Label && config.Home() == "" {
 		tasks = append(tasks, service.NewLogRotator(c.service.LogPath(), c.log).Run)
 	}
 
@@ -224,7 +224,7 @@ const reloadWait = 30 * time.Second
 // job until launchd boots it out, so the job of an old install keeps the old process type.
 // It tells if it started the reload job.
 func (c *cli) reloadServiceIfOld(ctx context.Context, data string) bool {
-	if c.env("XPC_SERVICE_NAME") != service.Current.Label || config.Home() != "" || !c.service.Outdated() {
+	if c.env("XPC_SERVICE_NAME") != service.Current().Label || config.Home() != "" || !c.service.Outdated() {
 		return false
 	}
 	marker := filepath.Join(data, "service-reload")
