@@ -18,8 +18,8 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
+	"github.com/oversire/cli/internal/session/questions"
 	"github.com/oversire/cli/keepgoing"
-	"github.com/oversire/cli/questions"
 	"github.com/oversire/cli/wire"
 )
 
