@@ -23,7 +23,7 @@ import (
 	"github.com/trebi-ai/trebi-artifacts"
 
 	"github.com/oversire/cli/internal/artifact"
-	"github.com/oversire/cli/ticket"
+	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -284,7 +284,7 @@ func artifactErr(err error) error {
 	if errors.As(err, &e) {
 		return err
 	}
-	if errors.Is(err, ticket.ErrNoDaemon) {
+	if errors.Is(err, sessionbook.ErrNoDaemon) {
 		return &exitError{3, err}
 	}
 	var de *daemonError

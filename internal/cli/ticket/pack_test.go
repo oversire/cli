@@ -26,7 +26,7 @@ func writeTranscript(t *testing.T, lines int) (string, []byte) {
 		fmt.Fprintf(&b, `{"n":%d,"text":%q}`+"\n", i, noise)
 	}
 	p := filepath.Join(t.TempDir(), "s.jsonl")
-	os.WriteFile(p, b.Bytes(), 0o600)
+	must(t, os.WriteFile(p, b.Bytes(), 0o600))
 	return p, b.Bytes()
 }
 

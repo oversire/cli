@@ -11,7 +11,8 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/wire"
 )
 
@@ -175,7 +176,7 @@ func (c *cli) intakeSub(ctx context.Context, sub string, args []string) error {
 			a["status"] = s
 		}
 		if *f.project != "" {
-			if a["project"], err = ticket.NormalProject(*f.project); err != nil {
+			if a["project"], err = groom.NormalProject(*f.project); err != nil {
 				return bad(err)
 			}
 		}
@@ -364,11 +365,11 @@ func (c *cli) printEnhance(data json.RawMessage) error {
 func intakeRef(arg, project string) (proj, id string, err error) {
 	arg = strings.TrimSpace(arg)
 	if project != "" {
-		if proj, err = ticket.NormalProject(project); err != nil {
+		if proj, err = groom.NormalProject(project); err != nil {
 			return "", "", err
 		}
 	}
-	if k, kerr := ticket.NormalKey(arg); kerr == nil {
+	if k, kerr := session.NormalKey(arg); kerr == nil {
 		p, _, _ := strings.Cut(k, "-")
 		if proj != "" && proj != p {
 			return "", "", fmt.Errorf("the key is not in project %s", proj)
@@ -393,7 +394,7 @@ func keyIn(arg, project string) (string, error) {
 	if digits.MatchString(strings.TrimSpace(arg)) {
 		return itemKey(arg, project)
 	}
-	return ticket.NormalKey(arg)
+	return session.NormalKey(arg)
 }
 
 // snoozeUntil gives 09:00 local time on the day as RFC 3339. A day that has no 09:00 ahead is an error.

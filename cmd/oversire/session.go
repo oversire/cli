@@ -20,7 +20,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/oversire/cli/internal/flow/aijobs"
-	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
 )
@@ -75,7 +75,7 @@ type sessionClient struct{ d daemonClient }
 
 func (s sessionClient) call(ctx context.Context, method, path string, body, out any) error {
 	err := s.d.call(ctx, method, path, body, out)
-	if errors.Is(err, ticket.ErrNoDaemon) {
+	if errors.Is(err, session.ErrNoDaemon) {
 		return &exitError{3, err}
 	}
 	return err
@@ -88,7 +88,7 @@ func (s sessionClient) lookup(ctx context.Context, ref string) (wire.DaemonSessi
 	if de, ok := errors.AsType[*daemonError](err); !ok || de.Status != http.StatusNotFound {
 		return ses, err
 	}
-	key, kerr := ticket.NormalKey(ref)
+	key, kerr := session.NormalKey(ref)
 	if kerr != nil {
 		return ses, err
 	}
@@ -98,7 +98,7 @@ func (s sessionClient) lookup(ctx context.Context, ref string) (wire.DaemonSessi
 	}
 	found := false
 	for _, c := range page.Sessions {
-		if !ticket.HasItem(c, key) {
+		if !session.HasItem(c, key) {
 			continue
 		}
 		live, was := c.State != wire.PhaseDone && c.State != wire.PhaseFailed, ses.State != wire.PhaseDone && ses.State != wire.PhaseFailed
@@ -129,7 +129,7 @@ func (s sessionClient) at(ctx context.Context, ref, machine, self string) (wire.
 	if res.Status != wire.AppCallOK || json.Unmarshal(res.Data, &data) != nil {
 		return wire.DaemonSession{}, q, fmt.Errorf("The sessions of the group cannot be read: %s", res.Summary)
 	}
-	key, kerr := ticket.NormalKey(ref)
+	key, kerr := session.NormalKey(ref)
 	var found *wire.SessionRow
 	for i, x := range data.Sessions {
 		ended := x.State == string(wire.PhaseDone) || x.State == string(wire.PhaseFailed)
@@ -353,7 +353,7 @@ func (c *cli) sessionLs(ctx context.Context, args []string) error {
 	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tITEM\tHARNESS\tRUNTIME\tSTATE\tREPO\tBRANCH")
 	for _, x := range page.Sessions {
-		item, _ := ticket.ItemOf(x)
+		item, _ := session.ItemOf(x)
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", x.ID, dash(item), x.Harness, x.Runtime, sessionState(x), dash(x.Repo), dash(x.Branch))
 	}
 	return tw.Flush()
@@ -442,7 +442,7 @@ func (c *cli) sessionShow(ctx context.Context, args []string) error {
 	if *asJSON {
 		return c.printJSON(x)
 	}
-	item, _ := ticket.ItemOf(x)
+	item, _ := session.ItemOf(x)
 	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
 	row := func(k, v string) {
 		if v != "" {
@@ -776,7 +776,7 @@ func (c *cli) sessionApp(ctx context.Context, sub string, args []string) error {
 	if len(pos) != want || lines < 0 || lines > 200 {
 		return sessionUsageErr(nil)
 	}
-	key, err := ticket.NormalKey(pos[0])
+	key, err := session.NormalKey(pos[0])
 	if err != nil {
 		return sessionUsageErr(err)
 	}
@@ -837,7 +837,7 @@ func (c *cli) sessionPlan(ctx context.Context, args []string) error {
 	}
 	keys := make([]string, 0, len(pos))
 	for _, p := range pos {
-		key, err := ticket.NormalKey(p)
+		key, err := session.NormalKey(p)
 		if err != nil {
 			return sessionUsageErr(err)
 		}
@@ -865,7 +865,7 @@ func (c *cli) sessionResult(ctx context.Context, args []string) error {
 	if len(pos) != 1 {
 		return sessionUsageErr(nil)
 	}
-	key, err := ticket.NormalKey(pos[0])
+	key, err := session.NormalKey(pos[0])
 	if err != nil {
 		return sessionUsageErr(err)
 	}
@@ -885,7 +885,7 @@ func (c *cli) sessionRefresh(ctx context.Context, args []string) error {
 	}
 	keys := make([]string, len(pos))
 	for i, p := range pos {
-		if keys[i], err = ticket.NormalKey(p); err != nil {
+		if keys[i], err = session.NormalKey(p); err != nil {
 			return sessionUsageErr(err)
 		}
 	}
@@ -986,7 +986,7 @@ func (c *cli) sessionResume(ctx context.Context, args []string) error {
 		return c.printJSON(out)
 	}
 	label := out.ID
-	if item, ok := ticket.ItemOf(out); ok {
+	if item, ok := session.ItemOf(out); ok {
 		label = item
 	}
 	resumeAt := now

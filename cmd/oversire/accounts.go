@@ -11,7 +11,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -45,7 +45,7 @@ func (c *cli) accounts(ctx context.Context, args []string) error {
 	failed := map[string]string{}
 
 	agents, err := c.agentAccountRows(ctx)
-	if errors.Is(err, ticket.ErrNoDaemon) {
+	if errors.Is(err, session.ErrNoDaemon) {
 		return &exitError{3, err}
 	}
 	if err != nil {

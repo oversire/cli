@@ -11,8 +11,8 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/review"
-	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
 
@@ -113,7 +113,7 @@ func (c *cli) projectLinks(ctx context.Context, args []string) error {
 	}
 	project := ""
 	if *f.project != "" {
-		if project, err = ticket.NormalProject(*f.project); err != nil {
+		if project, err = groom.NormalProject(*f.project); err != nil {
 			return f.usage(projectUsage, err)
 		}
 	}

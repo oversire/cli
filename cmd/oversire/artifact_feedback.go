@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -71,7 +71,7 @@ func (c *cli) artifactFeedbackWait(ctx context.Context, args []string) error {
 		page, err := d.ArtifactFeedbackWait(ctx, pos[0], in)
 		lastErr = nil
 		switch {
-		case errors.Is(err, ticket.ErrNoDaemon):
+		case errors.Is(err, session.ErrNoDaemon):
 			// A daemon that restarts or updates does not answer for a moment. A minute with no answer is an error.
 			lastErr = err
 			if failing.IsZero() {

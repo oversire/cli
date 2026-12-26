@@ -22,7 +22,7 @@ import (
 	"github.com/oversire/cli/internal/checks/verify"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/flow/conduct"
-	"github.com/oversire/cli/ticket"
+	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -282,7 +282,7 @@ func (c *cli) conductScope(ctx context.Context, f *appFlags, ref string) (conduc
 
 // scopeArgs names the scope of a call: the key of a parent item, else an epic.
 func scopeArgs(ref string) map[string]any {
-	if k, err := ticket.NormalKey(ref); err == nil {
+	if k, err := sessionbook.NormalKey(ref); err == nil {
 		return map[string]any{"key": k}
 	}
 	return map[string]any{"epic": ref}
@@ -695,7 +695,7 @@ func (c *cli) conductBind(ctx context.Context, args []string) error {
 	if err != nil {
 		return conductErr(err)
 	}
-	key, err := ticket.NormalKey(pos[0])
+	key, err := sessionbook.NormalKey(pos[0])
 	if err != nil {
 		return &exitError{2, fmt.Errorf("%w\n%s", err, conductUsage)}
 	}
@@ -881,7 +881,7 @@ func (c *cli) conductMerge(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	key, err := ticket.NormalKey(pos[0])
+	key, err := sessionbook.NormalKey(pos[0])
 	if err != nil {
 		return &exitError{2, fmt.Errorf("%w\n%s", err, conductUsage)}
 	}

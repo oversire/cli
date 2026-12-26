@@ -17,8 +17,9 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/flow/conduct"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/review"
-	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
 
@@ -154,7 +155,7 @@ func (f *appFlags) projectArg(keys ...string) (string, error) {
 	if p == "" {
 		return "", errors.New("give --project")
 	}
-	return ticket.NormalProject(p)
+	return groom.NormalProject(p)
 }
 
 func (f *appFlags) usage(text string, err error) error {
@@ -211,7 +212,7 @@ func (c *cli) epic(ctx context.Context, args []string) error {
 			return f.usage(epicUsage, nil)
 		}
 		for _, k := range pos[from:] {
-			n, err := ticket.NormalKey(k)
+			n, err := session.NormalKey(k)
 			if err != nil {
 				return f.usage(epicUsage, err)
 			}
@@ -281,7 +282,7 @@ func (c *cli) epic(ctx context.Context, args []string) error {
 			return f.usage(epicUsage, nil)
 		}
 		// A ticket key names the parent item. The rest names an epic.
-		if k, err := ticket.NormalKey(pos[0]); err == nil {
+		if k, err := session.NormalKey(pos[0]); err == nil {
 			a["key"] = k
 		} else {
 			a["epic"] = pos[0]
@@ -922,7 +923,7 @@ func (c *cli) projectReview(ctx context.Context, args []string) error {
 	}
 	project := ""
 	if *f.project != "" {
-		if project, err = ticket.NormalProject(*f.project); err != nil {
+		if project, err = groom.NormalProject(*f.project); err != nil {
 			return f.usage(projectUsage, err)
 		}
 	}

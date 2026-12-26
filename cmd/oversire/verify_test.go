@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -157,7 +157,7 @@ func TestVerifySendsTheTicketOfTheSession(t *testing.T) {
 	c, _, _ := verifyCLI(t)
 	f := &fakeVerifyDaemon{answer: wire.VerifyRunAnswer{Answer: wire.VerifyCached, Run: wire.VerifyRun{ID: "vr_1", Machine: "mbp", State: wire.VerifyPassed}}}
 	f.serve(t, c)
-	if err := c.ledger().Add(ticket.SessionRecord{Key: "X-7", Harness: "claude", Session: "h1", Role: "work", At: time.Now()}); err != nil {
+	if err := c.ledger().Add(session.TicketSession{Key: "X-7", Harness: "claude", Session: "h1", Role: "work", At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	c.getenv = func(k string) string {

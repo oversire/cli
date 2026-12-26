@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/oversire/cli/internal/session"
 )
 
 func TestBodyRendersEachVerb(t *testing.T) {
@@ -616,7 +618,7 @@ func TestWorkBodyRunsSubagentsInParallel(t *testing.T) {
 		"git merge --abort",
 		"worktree remove <root>/.wt/<sub>/<repo>",
 		"A blocker is Done only after its merge into the parent branch.",
-		ImpactedTests,
+		session.ImpactedTests,
 		"with no `--full`",
 		"PromptFiles.swift",
 		"Tests use fakes for the services of this machine",

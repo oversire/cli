@@ -24,13 +24,13 @@ import (
 
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
+	"github.com/oversire/cli/internal/cli/ticket"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/flow/orders"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
 )
@@ -149,7 +149,7 @@ func TestTicketWorkPrintsEarlierDigest(t *testing.T) {
 func TestPrintDigestCodex(t *testing.T) {
 	c, out := ticketTest(t)
 	putCodexTranscript(t, c.home, ticketCodexID)
-	if err := c.ledger().Add(ticket.SessionRecord{Key: "OVERSIRE-7", Harness: "codex", Session: ticketCodexID,
+	if err := c.ledger().Add(session.TicketSession{Key: "OVERSIRE-7", Harness: "codex", Session: ticketCodexID,
 		Machine: c.machine(), Cwd: c.wd, Role: "new", At: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestTicketDoneCodex(t *testing.T) {
 
 func TestTicketWorkTranscriptElsewhere(t *testing.T) {
 	c, out := ticketTest(t)
-	c.ledger().Add(ticket.SessionRecord{Key: "A-1", Harness: "claude", Session: "s1", Machine: "far", Role: "new"})
+	c.ledger().Add(session.TicketSession{Key: "A-1", Harness: "claude", Session: "s1", Machine: "far", Role: "new"})
 	if err := c.ticket([]string{"work", "A-1", "--session", "s2"}); err != nil {
 		t.Fatal(err)
 	}
