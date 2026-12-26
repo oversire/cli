@@ -29,6 +29,11 @@ func (b book) Get(id string) (wire.DaemonSession, bool) { s, ok := b[id]; return
 
 func open(t *testing.T) (*events.Store, *Writer) {
 	t.Helper()
+	return openWith(t, nil, "me@example.com")
+}
+
+func openWith(t *testing.T, sessions session.RowSessions, human string) (*events.Store, *Writer) {
+	t.Helper()
 	st := eventstest.Open(t, time.Now)
 	runs := func(run string) string {
 		if run == "r1" {
@@ -36,7 +41,7 @@ func open(t *testing.T) (*events.Store, *Writer) {
 		}
 		return ""
 	}
-	return st, NewWriter(st, events.NewResolver(st, runs), nil, "mini", "me@example.com", nil)
+	return st, NewWriter(st, events.NewResolver(st, runs), sessions, "mini", human, nil)
 }
 
 func item(t *testing.T, st *events.Store, key string) []wire.Event {
@@ -66,16 +71,16 @@ func kinds(rows []wire.Event) []string {
 }
 
 func TestWriterFillsTheRow(t *testing.T) {
-	st, w := open(t)
+	sessions := book{"s1": {ID: "s1", Key: "work:OVERSIRE-380", Harness: "claude", Model: "opus", Repo: "oversire/cli", Cwd: "/x"}}
+	st, w := openWith(t, sessions, "me@example.com")
 	if _, err := st.SetLinks(context.Background(), []wire.ItemLink{{Item: "OVERSIRE-380", Parent: "OVERSIRE-377"}}); err != nil {
 		t.Fatal(err)
 	}
-	w.sessions = book{"s1": {ID: "s1", Key: "work:OVERSIRE-380", Harness: "claude", Model: "opus", Repo: "oversire/cli", Cwd: "/x"}}
 	w.AddSession(context.Background(), "s1", wire.EventDraft{ID: "t:1", Kind: wire.KindTurnStarted, ActorType: wire.ActorAgent, Via: "hook", Summary: "Turn 1 started",
 		Payload: json.RawMessage(`{"turn":1}`)})
 	w.AddSession(context.Background(), "", wire.EventDraft{ID: "t:2", Kind: wire.KindPromptSubmitted, Item: "OVERSIRE-380", ActorType: wire.ActorHuman, Via: "hook", Summary: "hi", Private: true,
 		Payload: json.RawMessage(`{"turn":1}`)})
-	delete(w.sessions.(book), "s1")
+	delete(sessions, "s1")
 	w.AddSession(context.Background(), "s1", wire.EventDraft{ID: "t:3", Kind: wire.KindSessionEnded, ActorType: wire.ActorSystem, Via: "hook", Summary: "Session ended"})
 	w.AddSession(context.Background(), "", wire.EventDraft{ID: "t:bad", Kind: "nodot", ActorType: wire.ActorHuman, Via: "hook"})
 	w.Flush(context.Background())
@@ -188,8 +193,7 @@ func eventFixture(t *testing.T, kind string) wire.Event {
 }
 
 func TestConductRows(t *testing.T) {
-	st, w := open(t)
-	w.human = "flarco@gmail.com"
+	st, w := openWith(t, nil, "flarco@gmail.com")
 	r := NewConductRows(w)
 	t0 := time.Date(2026, 12, 21, 20, 10, 0, 0, time.UTC)
 	const conductor, worker = "opencode/ses_d69f83e8", "opencode/ses_d69e0177"
