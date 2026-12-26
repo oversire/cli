@@ -2104,7 +2104,6 @@ The layout:
 | `hub` | The WebSocket client and the journal of finished orders. |
 | `ask` | The summary of a session and the questions about it (`/v1/sessions/{id}/summary` and `/about`). |
 | `agents` | The route `GET /v1/agents/{agent}/models`. |
-| `term` | The route `GET /v1/sessions/{id}/stream`: the viewers, the acks, the size lease and the `Source` and `TurnSource` interfaces of the runtimes. |
 | `orders` | The one run path of each order (`Runner`), and the direct orders from the paired devices of the group (`Direct`). |
 | `runtime` | The drivers of the runtimes. `runtime/orca` is the Orca driver for the local Orca. It starts, sends to and stops sessions through the `orca` backend of the visor. `runtime/oversire` is the agent-visor client. |
 | `digest` | The transcript readers that make a `SessionDigest`. |
@@ -2132,7 +2131,7 @@ The layout:
 | `internal/settings` | The settings book of the home, its typed view and the types of its sections. |
 | `internal/adapter/peer` | The HTTP call to the daemon of a different machine. |
 | `internal/adapter/zaiquota` | The plan quota of a z.ai GLM Coding Plan key. |
-| `internal/server` | The route, caller and action types, the JSON replies, the live stream, the web reports, the log routes, the `/v1/agent-secrets` and `/v1/agent-accounts` routes, the account and ask routes of the sessions, the runtime routes, and the settings, project, account and import actions. |
+| `internal/server` | The route, caller and action types, the JSON replies, the live stream, the web reports, the log routes, the `/v1/agent-secrets` and `/v1/agent-accounts` routes, the account and ask routes of the sessions, the runtime routes, the live view of a session (`/v1/sessions/{id}/stream`: the viewers, the acks, the relay and the size lease), and the settings, project, account and import actions. |
 | `internal/fleet` | The access level of a browser. |
 | `provider` | The seams of a tracker, a code host and a CI, the registry and the call gate. |
 | `provider/github` | The one door to GitHub: `gh` calls, kept answers and block rules. |

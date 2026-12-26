@@ -1,4 +1,4 @@
-package term
+package server
 
 import (
 	"context"
@@ -8,51 +8,50 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
 )
 
 // The flow rules of one viewer.
 const (
-	MaxInFlight   = 512 << 10 // binary bytes that the client did not ack
-	LagReset      = 5 * time.Second
-	MaxTurnsFrame = 64 << 10
-	pingEvery     = 30 * time.Second
-	writeTimeout  = 10 * time.Second
-	readLimit     = 1 << 20 // a large paste
+	maxInFlight   = 512 << 10 // binary bytes that the client did not ack
+	lagReset      = 5 * time.Second
+	maxTurnsFrame = 64 << 10
+	termPingEvery = 30 * time.Second
+	termReadLimit = 1 << 20 // a large paste
 )
 
 // clientFrame is one client frame for the main loop. Exactly one field is set.
 type clientFrame struct {
-	input []byte       // binary input frame
-	msg   wire.Message // JSON frame, never an ack
+	input []byte          // binary input frame
+	msg   session.Message // JSON frame, never an ack
 }
 
 // viewer is one WebSocket on the stream of one session.
 type viewer struct {
 	conn     *websocket.Conn
 	session  string
-	leases   *Leases
+	leases   *sizeLeases
 	now      func() time.Time
 	readOnly bool // a browser that can only read: no input, no size, no send, no interrupt
 
 	sent    uint64 // binary bytes sent; only the main loop writes it
 	acked   atomic.Uint64
-	ackSeen chan struct{}         // a new ack came
-	holder  chan wire.LeaseHolder // the newest holder only
-	frames  chan clientFrame      // client frames in socket order
-	failed  chan error            // the read loop stopped
+	ackSeen chan struct{}            // a new ack came
+	holder  chan session.LeaseHolder // the newest holder only
+	frames  chan clientFrame         // client frames in socket order
+	failed  chan error               // the read loop stopped
 }
 
-func newViewer(conn *websocket.Conn, session string, leases *Leases, now func() time.Time) *viewer {
+func newViewer(conn *websocket.Conn, id string, leases *sizeLeases, now func() time.Time) *viewer {
 	return &viewer{
-		conn: conn, session: session, leases: leases, now: now,
-		ackSeen: make(chan struct{}, 1), holder: make(chan wire.LeaseHolder, 1),
+		conn: conn, session: id, leases: leases, now: now,
+		ackSeen: make(chan struct{}, 1), holder: make(chan session.LeaseHolder, 1),
 		frames: make(chan clientFrame, 64), failed: make(chan error, 1),
 	}
 }
 
-func (v *viewer) leaseChanged(h wire.LeaseHolder) {
+func (v *viewer) leaseChanged(h session.LeaseHolder) {
 	for {
 		select {
 		case v.holder <- h:
@@ -66,8 +65,8 @@ func (v *viewer) leaseChanged(h wire.LeaseHolder) {
 	}
 }
 
-func (v *viewer) send(ctx context.Context, m wire.Message) error {
-	b, err := wire.Encode(m)
+func (v *viewer) send(ctx context.Context, m session.Message) error {
+	b, err := session.Encode(m)
 	if err != nil {
 		return err
 	}
@@ -76,15 +75,15 @@ func (v *viewer) send(ctx context.Context, m wire.Message) error {
 	return v.conn.Write(wctx, websocket.MessageText, b)
 }
 
-func (v *viewer) sendBinary(ctx context.Context, op wire.StreamOp, data []byte) error {
+func (v *viewer) sendBinary(ctx context.Context, op session.StreamOp, data []byte) error {
 	v.sent += uint64(len(data))
 	wctx, done := context.WithTimeout(ctx, writeTimeout)
 	defer done()
-	return v.conn.Write(wctx, websocket.MessageBinary, wire.EncodeBinary(op, v.sent, data))
+	return v.conn.Write(wctx, websocket.MessageBinary, session.EncodeBinary(op, v.sent, data))
 }
 
 func (v *viewer) fail(ctx context.Context, code, msg string) {
-	_ = v.send(ctx, wire.StreamError{Code: code, Message: msg})
+	_ = v.send(ctx, session.StreamError{Code: code, Message: msg})
 }
 
 // readLoop sends the frames of the client to the main loop. Acks go to acked at once.
@@ -96,8 +95,8 @@ func (v *viewer) readLoop(ctx context.Context) {
 			return
 		}
 		if typ == websocket.MessageBinary {
-			op, _, p, err := wire.DecodeBinary(data)
-			if err != nil || op != wire.OpInput {
+			op, _, p, err := session.DecodeBinary(data)
+			if err != nil || op != session.OpInput {
 				v.fail(ctx, "badFrame", "The daemon takes only input in a binary frame.")
 				continue
 			}
@@ -108,12 +107,12 @@ func (v *viewer) readLoop(ctx context.Context) {
 			}
 			continue
 		}
-		m, err := wire.DecodeClientFrame(data)
+		m, err := session.DecodeClientFrame(data)
 		if err != nil {
 			v.fail(ctx, "badFrame", err.Error())
 			continue
 		}
-		if a, ok := m.(wire.StreamAck); ok {
+		if a, ok := m.(session.StreamAck); ok {
 			if a.Seq > v.acked.Load() {
 				v.acked.Store(a.Seq)
 			}
@@ -133,7 +132,7 @@ func (v *viewer) readLoop(ctx context.Context) {
 
 // pinger ends a socket that does not answer.
 func pinger(ctx context.Context, conn *websocket.Conn, cancel func()) {
-	t := time.NewTicker(pingEvery)
+	t := time.NewTicker(termPingEvery)
 	defer t.Stop()
 	for {
 		select {
@@ -176,11 +175,11 @@ func (v *viewer) terminal(ctx context.Context, src runtime.Source, size runtime.
 		return err
 	}
 	defer func() { stop() }()
-	if err := v.send(ctx, wire.StreamAttached{Source: caps.Source, Cols: snap.Size.Cols, Rows: snap.Size.Rows,
+	if err := v.send(ctx, session.StreamAttached{Source: caps.Source, Cols: snap.Size.Cols, Rows: snap.Size.Rows,
 		Writable: caps.Writable, Resizable: caps.Resizable, Reason: caps.Reason}); err != nil {
 		return err
 	}
-	if err := v.sendBinary(ctx, wire.OpSnapshot, snap.Data); err != nil {
+	if err := v.sendBinary(ctx, session.OpSnapshot, snap.Data); err != nil {
 		return err
 	}
 	v.leases.join(v.session, v)
@@ -196,20 +195,20 @@ func (v *viewer) terminal(ctx context.Context, src runtime.Source, size runtime.
 	stale := false // the queue was dropped: attach again when the client catches up
 	for {
 		var in <-chan runtime.Chunk
-		if v.inFlight() < MaxInFlight && !stale {
+		if v.inFlight() < maxInFlight && !stale {
 			in = chunks
 			pausedAt = time.Time{}
 		} else if pausedAt.IsZero() {
 			pausedAt = v.now()
 		}
-		if stale && v.inFlight() < MaxInFlight {
+		if stale && v.inFlight() < maxInFlight {
 			stop()
 			if snap, chunks, stop, err = attach(); err != nil {
 				v.fail(ctx, "sourceFailed", err.Error())
 				return err
 			}
 			stale = false
-			if err := v.sendBinary(ctx, wire.OpSnapshot, snap.Data); err != nil {
+			if err := v.sendBinary(ctx, session.OpSnapshot, snap.Data); err != nil {
 				return err
 			}
 			continue
@@ -221,11 +220,11 @@ func (v *viewer) terminal(ctx context.Context, src runtime.Source, size runtime.
 			return err
 		case <-v.ackSeen:
 		case h := <-v.holder:
-			if err := v.send(ctx, wire.StreamLease{Holder: h}); err != nil {
+			if err := v.send(ctx, session.StreamLease{Holder: h}); err != nil {
 				return err
 			}
 		case <-tick.C:
-			if !pausedAt.IsZero() && !stale && v.now().Sub(pausedAt) >= LagReset {
+			if !pausedAt.IsZero() && !stale && v.now().Sub(pausedAt) >= lagReset {
 				stale = true
 				stop()
 			}
@@ -258,11 +257,11 @@ func (v *viewer) terminal(ctx context.Context, src runtime.Source, size runtime.
 func (v *viewer) chunk(ctx context.Context, c runtime.Chunk) error {
 	switch {
 	case c.Output != nil:
-		return v.sendBinary(ctx, wire.OpOutput, c.Output)
+		return v.sendBinary(ctx, session.OpOutput, c.Output)
 	case c.Repaint != nil:
-		return v.sendBinary(ctx, wire.OpSnapshot, c.Repaint.Data)
+		return v.sendBinary(ctx, session.OpSnapshot, c.Repaint.Data)
 	case c.Resized != nil:
-		return v.send(ctx, wire.StreamResized{Cols: c.Resized.Cols, Rows: c.Resized.Rows})
+		return v.send(ctx, session.StreamResized{Cols: c.Resized.Cols, Rows: c.Resized.Rows})
 	case c.TakeBack:
 		v.leases.takeBack(v.session)
 	}
@@ -280,9 +279,9 @@ func (v *viewer) terminalInput(ctx context.Context, src runtime.Source, caps run
 	}
 }
 
-func (v *viewer) terminalFrame(ctx context.Context, src runtime.Source, caps runtime.Caps, m wire.Message) {
+func (v *viewer) terminalFrame(ctx context.Context, src runtime.Source, caps runtime.Caps, m session.Message) {
 	switch f := m.(type) {
-	case wire.StreamControl:
+	case session.StreamControl:
 		if !caps.Resizable {
 			v.fail(ctx, "notResizable", "This source cannot change the size of the terminal.")
 			return
@@ -292,13 +291,13 @@ func (v *viewer) terminalFrame(ctx context.Context, src runtime.Source, caps run
 			return
 		}
 		v.leases.take(v.session, v)
-	case wire.StreamRelease:
+	case session.StreamRelease:
 		if v.leases.release(v.session, v) {
 			if err := src.Control(ctx, nil); err != nil {
 				v.fail(ctx, "sourceFailed", err.Error())
 			}
 		}
-	case wire.StreamSend:
+	case session.StreamSend:
 		if !caps.Writable {
 			v.fail(ctx, "notWritable", "This view cannot type into the terminal.")
 			return
@@ -306,7 +305,7 @@ func (v *viewer) terminalFrame(ctx context.Context, src runtime.Source, caps run
 		if err := src.Write(ctx, []byte(f.Text)); err != nil {
 			v.fail(ctx, "sourceFailed", err.Error())
 		}
-	case wire.StreamInterrupt:
+	case session.StreamInterrupt:
 		if !caps.Writable {
 			v.fail(ctx, "notWritable", "This view cannot type into the terminal.")
 			return
@@ -326,14 +325,14 @@ func (v *viewer) chat(ctx context.Context, src runtime.TurnSource, after int) er
 		v.fail(ctx, "sourceFailed", err.Error())
 		return err
 	}
-	attached := wire.StreamAttached{Source: wire.SourceWire, Writable: !v.readOnly}
+	attached := session.StreamAttached{Source: session.SourceWire, Writable: !v.readOnly}
 	if v.readOnly {
 		attached.Reason = readOnlyReason
 	}
 	if err := v.send(ctx, attached); err != nil {
 		return err
 	}
-	for _, f := range TurnFrames(history) {
+	for _, f := range turnFrames(history) {
 		if err := v.send(ctx, f); err != nil {
 			return err
 		}
@@ -355,9 +354,9 @@ func (v *viewer) chat(ctx context.Context, src runtime.TurnSource, after int) er
 			}
 			var err error
 			switch f := cf.msg.(type) {
-			case wire.StreamSend:
+			case session.StreamSend:
 				err = src.Send(ctx, f.Text)
-			case wire.StreamInterrupt:
+			case session.StreamInterrupt:
 				err = src.Interrupt(ctx)
 			default:
 				v.fail(ctx, "badFrame", "The chat view takes only send and interrupt frames.")
@@ -373,7 +372,7 @@ func (v *viewer) chat(ctx context.Context, src runtime.TurnSource, after int) er
 				}
 				return v.end(ctx, "exited")
 			}
-			if err := v.send(ctx, wire.StreamTurns{From: t.Seq, To: t.Seq, Turns: []wire.SessionTurn{t}}); err != nil {
+			if err := v.send(ctx, session.StreamTurns{From: t.Seq, To: t.Seq, Turns: []session.SessionTurn{t}}); err != nil {
 				return err
 			}
 		}
@@ -381,25 +380,25 @@ func (v *viewer) chat(ctx context.Context, src runtime.TurnSource, after int) er
 }
 
 func (v *viewer) end(ctx context.Context, reason string) error {
-	_ = v.send(ctx, wire.StreamEnded{Reason: reason})
+	_ = v.send(ctx, session.StreamEnded{Reason: reason})
 	return v.conn.Close(websocket.StatusNormalClosure, reason)
 }
 
-// TurnFrames splits turns into frames of at most MaxTurnsFrame bytes of JSON. A larger turn goes alone.
-func TurnFrames(turns []wire.SessionTurn) []wire.StreamTurns {
-	var out []wire.StreamTurns
-	var cur []wire.SessionTurn
+// turnFrames splits turns into frames of at most maxTurnsFrame bytes of JSON. A larger turn goes alone.
+func turnFrames(turns []session.SessionTurn) []session.StreamTurns {
+	var out []session.StreamTurns
+	var cur []session.SessionTurn
 	size := 0
 	const overhead = 64 // {"type":"turns","from":…,"to":…,"turns":[]}
 	flush := func() {
 		if len(cur) > 0 {
-			out = append(out, wire.StreamTurns{From: cur[0].Seq, To: cur[len(cur)-1].Seq, Turns: cur})
+			out = append(out, session.StreamTurns{From: cur[0].Seq, To: cur[len(cur)-1].Seq, Turns: cur})
 			cur, size = nil, 0
 		}
 	}
 	for _, t := range turns {
 		b, _ := json.Marshal(t)
-		if len(cur) > 0 && overhead+size+len(b)+1 > MaxTurnsFrame {
+		if len(cur) > 0 && overhead+size+len(b)+1 > maxTurnsFrame {
 			flush()
 		}
 		cur = append(cur, t)

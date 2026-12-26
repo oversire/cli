@@ -22,7 +22,6 @@ import (
 	"github.com/oversire/cli/orcawatch"
 	"github.com/oversire/cli/questions"
 	"github.com/oversire/cli/runtime/orca"
-	"github.com/oversire/cli/term"
 	"github.com/oversire/cli/wire"
 )
 
@@ -134,10 +133,8 @@ func (c *cli) buildSessionAPI(ctx context.Context, p *parts) error {
 	agentAPI := agents.NewAPI(models)
 	agentAPI.Log = c.log
 	srv.Handle(agentAPI.Routes()...)
-	streams := term.NewAPI(book, reg, srv.Hold, time.Now)
-	streams.Log = c.log
-	streams.Relay = term.NewRelay(store, srv.Hold)
-	srv.Handle(onMember(store, streams.Routes(), "GET /v1/sessions/{id}/turns")...)
+	streams := webserver.TermRoutes(webserver.TermOptions{Sessions: book, Open: reg, Hold: srv.Hold, Members: store, Log: c.log, Now: time.Now})
+	srv.Handle(onMember(store, streams, "GET /v1/sessions/{id}/turns")...)
 	p.runtimeAPI = runtimeAPI
 	return nil
 }
