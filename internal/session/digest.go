@@ -68,3 +68,11 @@ type SessionDigest struct {
 	Last      []LastTurn    `json:"last"`
 	Truncated bool          `json:"truncated"`
 }
+
+// HistoryPayload asks for the history of a session as a SessionDigest.
+type HistoryPayload struct {
+	Session SessionRef     `json:"session"`
+	Budget  *HistoryBudget `json:"budget,omitempty"`
+}
+
+func (HistoryPayload) Op() Op { return OpSessionHistory }
