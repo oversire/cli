@@ -137,13 +137,7 @@ func (b *Book) Apply(p Patch) {
 		if p.End {
 			return
 		}
-		start := p.At
-		if !p.Since.IsZero() && p.Since.Before(start) {
-			start = p.Since
-		}
-		e = &entry{s: DaemonSession{ID: p.ID, Machine: b.machine, State: PhaseStarting, StateSince: p.At, StartedAt: &start,
-			UpdatedAt: p.At, Sources: []string{}}}
-		b.byID[p.ID] = e
+		e = b.add(p)
 	}
 	before := copySession(e.s)
 	e.merge(p)
@@ -177,8 +171,44 @@ func (b *Book) Apply(p Patch) {
 	b.flush(p.At)
 }
 
+// add puts a new session of the first patch p in the book.
+func (b *Book) add(p Patch) *entry {
+	start := p.At
+	if !p.Since.IsZero() && p.Since.Before(start) {
+		start = p.Since
+	}
+	e := &entry{s: DaemonSession{ID: p.ID, Machine: b.machine, State: PhaseStarting, StateSince: p.At, StartedAt: &start,
+		UpdatedAt: p.At, Sources: []string{}}}
+	b.byID[p.ID] = e
+	return e
+}
+
 // merge applies the fields of p by the precedence rules.
 func (e *entry) merge(p Patch) {
+	e.mergeFields(p)
+	e.mergeLimit(p)
+	if p.Source != "" && p.Source != FromPace && !slices.Contains(e.s.Sources, string(p.Source)) {
+		e.s.Sources = append(e.s.Sources, string(p.Source))
+		sort.Strings(e.s.Sources)
+	}
+
+	if e.ownsState(p) {
+		e.mergeState(p)
+	}
+	switch p.Source {
+	case FromHook:
+		e.lastHook = p.At
+	case FromOrca:
+		e.lastOrca = p.At
+	}
+	// Needs input: a done turn that ends with a question.
+	if e.s.State == PhaseDone && e.s.Reason == "" && TurnQuestion(e.s.LastMessage) != "" {
+		e.s.Reason = ReasonQuestion
+	}
+}
+
+// mergeFields copies each field of p that does not depend on the precedence.
+func (e *entry) mergeFields(p Patch) {
 	set := func(dst *string, v *string) {
 		if v != nil {
 			*dst = *v
@@ -213,6 +243,9 @@ func (e *entry) merge(p Patch) {
 	if p.LastMessage != nil {
 		e.s.LastMessage = app.Clip(*p.LastMessage, MaxSessionLastMessage)
 	}
+}
+
+func (e *entry) mergeLimit(p Patch) {
 	if p.Limit != nil {
 		l := &SessionLimit{Provider: p.Limit.Provider, Code: p.Limit.Code, Message: p.Limit.Message, Resume: LimitUnknownReset}
 		if p.Limit.ResetsAt != nil {
@@ -227,37 +260,30 @@ func (e *entry) merge(p Patch) {
 	if p.End {
 		e.s.Limit = nil
 	}
-	if p.Source != "" && p.Source != FromPace && !slices.Contains(e.s.Sources, string(p.Source)) {
-		e.s.Sources = append(e.s.Sources, string(p.Source))
-		sort.Strings(e.s.Sources)
-	}
+}
 
-	if e.ownsState(p) {
-		// A park of the pace with a planned resume stays against each state but a new turn (working, starting).
-		keepLimited := p.Source == FromOrca && e.s.State == PhaseLimited && p.State != nil && *p.State != PhaseWorking
-		if l := e.s.Limit; p.State != nil && e.s.State == PhaseLimited && l != nil && l.Provider == LimitProviderPace && l.Resume == LimitPlanned &&
-			*p.State != PhaseWorking && *p.State != PhaseStarting {
-			keepLimited = true
-		}
-		if p.State != nil && !keepLimited {
-			e.s.State = *p.State
-			if p.Reason == nil {
-				e.s.Reason = ""
-			}
-		}
-		if p.Reason != nil && !keepLimited && (*p.Reason != ReasonMonitoring || p.Source == FromOrca) {
-			e.s.Reason = *p.Reason
+// keepsLimit tells whether a limited session stays limited against the state of p.
+func (e *entry) keepsLimit(p Patch) bool {
+	keepLimited := p.Source == FromOrca && e.s.State == PhaseLimited && p.State != nil && *p.State != PhaseWorking
+	// A park of the pace with a planned resume stays against each state but a new turn (working, starting).
+	if l := e.s.Limit; p.State != nil && e.s.State == PhaseLimited && l != nil && l.Provider == LimitProviderPace && l.Resume == LimitPlanned &&
+		*p.State != PhaseWorking && *p.State != PhaseStarting {
+		keepLimited = true
+	}
+	return keepLimited
+}
+
+// mergeState sets the state and the reason of a patch that owns them.
+func (e *entry) mergeState(p Patch) {
+	keepLimited := e.keepsLimit(p)
+	if p.State != nil && !keepLimited {
+		e.s.State = *p.State
+		if p.Reason == nil {
+			e.s.Reason = ""
 		}
 	}
-	switch p.Source {
-	case FromHook:
-		e.lastHook = p.At
-	case FromOrca:
-		e.lastOrca = p.At
-	}
-	// Needs input: a done turn that ends with a question.
-	if e.s.State == PhaseDone && e.s.Reason == "" && TurnQuestion(e.s.LastMessage) != "" {
-		e.s.Reason = ReasonQuestion
+	if p.Reason != nil && !keepLimited && (*p.Reason != ReasonMonitoring || p.Source == FromOrca) {
+		e.s.Reason = *p.Reason
 	}
 }
 
@@ -680,7 +706,7 @@ func (b *Book) Unkey(ref string) {
 }
 
 // ErrNoSession is the error of Claim for an unknown or ended session.
-var ErrNoSession = errors.New("The daemon has no live session with this id.")
+var ErrNoSession = errors.New("The daemon has no live session with this id.") //nolint:staticcheck // a person reads the text
 
 // Claim is the result of Book.Claim. It is also the answer of POST /v1/sessions/claim.
 type Claim struct {
@@ -758,13 +784,13 @@ func (b *Book) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
-			b.Save(true)
+			_ = b.Save(true) // the daemon stops: there is no later try
 			return nil
 		case <-house.C:
 			now := b.clock()
 			b.Flush(now)
 			b.Prune(now)
-			b.Save(false)
+			_ = b.Save(false) // the book stays dirty only until the next change
 			rearm()
 		case <-b.kick:
 			rearm()

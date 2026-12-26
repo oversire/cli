@@ -559,7 +559,9 @@ func TestSetAccountOnlyExisting(t *testing.T) {
 		t.Fatal("SetAccount made an entry")
 	}
 	b.Apply(orca("s", 0, PhaseWorking))
-	b.Save(true)
+	if err := b.Save(true); err != nil {
+		t.Fatal(err)
+	}
 	if !b.SetAccount("s", "claude-0123") {
 		t.Fatal("a known id gave false")
 	}
