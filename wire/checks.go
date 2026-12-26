@@ -78,6 +78,18 @@ type (
 	UnitState             = checks.UnitState
 )
 
+// verify-stats.json
+type (
+	VerifyCounts       = checks.VerifyCounts
+	VerifySlots        = checks.VerifySlots
+	VerifyWaits        = checks.VerifyWaits
+	VerifyRepoStats    = checks.VerifyRepoStats
+	VerifyStats        = checks.VerifyStats
+	VerifyBypassCounts = checks.VerifyBypassCounts
+	VerifyBypassRow    = checks.VerifyBypassRow
+	VerifyBypass       = checks.VerifyBypass
+)
+
 // test-map.json
 type (
 	TestMapKind     = checks.TestMapKind

@@ -373,7 +373,7 @@ func TestNotifierTimeout(t *testing.T) {
 func TestNotifierRetriesAfterError(t *testing.T) {
 	e := newNotifyEnv(t, func(n int, _ WaitQuery) (checks.CIRollup, error) {
 		if n < 3 {
-			return checks.CIRollup{}, &HomeError{Text: "mbp (home) is offline."}
+			return checks.CIRollup{}, &checks.HomeError{Text: "mbp (home) is offline."}
 		}
 		return failedRollup(), nil
 	})
@@ -468,7 +468,7 @@ func TestNotifierUnknownRun(t *testing.T) {
 		if n == 1 {
 			return checks.CIRollup{Repo: "o/r", Ref: "9002", State: checks.CINone, Rev: "r0"}, nil
 		}
-		return checks.CIRollup{}, &HomeError{Status: http.StatusNotFound, Text: "OverSire has no run 9002 in o/r."}
+		return checks.CIRollup{}, &checks.HomeError{Status: http.StatusNotFound, Text: "OverSire has no run 9002 in o/r."}
 	})
 	e.adder.ans = checks.CIWatchAnswer{Rollup: &checks.CIRollup{Repo: "o/r", Ref: "9002", State: checks.CINone}}
 	req := e.req("s1")

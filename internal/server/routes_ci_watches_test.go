@@ -189,7 +189,7 @@ func TestNotifierRoutes(t *testing.T) {
 		t.Fatalf("%v %+v", err, jobs)
 	}
 	// Last: the running job of s1 also gets this answer, and then it ends.
-	homeFake.fail(&ci.HomeError{Status: 404, Text: "OverSire does not track o/r."})
+	homeFake.fail(&checks.HomeError{Status: 404, Text: "OverSire does not track o/r."})
 	if code, body := post(`{"repo":"o/r","ref":"dev","notify":{"session":"s1"}}`); code != 404 || !strings.Contains(body, "does not track") {
 		t.Fatalf("%d %s", code, body)
 	}

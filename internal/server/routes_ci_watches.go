@@ -87,7 +87,7 @@ func (c *CINotify) post(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ans, err := c.n.Start(r.Context(), req)
-	var he *ci.HomeError
+	var he *checks.HomeError
 	switch {
 	case err == nil:
 		WriteJSON(w, http.StatusOK, ans)

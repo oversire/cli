@@ -82,7 +82,7 @@ func TestHomeClientErrors(t *testing.T) {
 	var s seen
 	home := homeServer(t, &s)
 	h := ci.NewHomeClient(homeIs{machine: "mba", home: "mbp", base: home.URL, token: "tok"}, "", nil, peer.NewForwarded(http.DefaultClient))
-	var he *ci.HomeError
+	var he *checks.HomeError
 	if _, err := h.Wait(context.Background(), ci.WaitQuery{Repo: "o/x", Ref: "main"}); !errors.As(err, &he) || he.Status != 404 || he.Text != "OverSire does not track o/x." {
 		t.Fatalf("%v", err)
 	}

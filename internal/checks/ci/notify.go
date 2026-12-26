@@ -282,7 +282,7 @@ func (n *Notifier) run(j NotifyJob, extend bool) {
 		began := time.Now()
 		roll, done, err := n.step(j, extend, since, left)
 		extend = true
-		var he *HomeError
+		var he *checks.HomeError
 		switch {
 		case n.ctx.Err() != nil:
 			return

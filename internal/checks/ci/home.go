@@ -16,14 +16,6 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 )
 
-// HomeError is a refusal or a failure of the home daemon. Status is 0 when home gave no answer.
-type HomeError struct {
-	Status int
-	Text   string
-}
-
-func (e *HomeError) Error() string { return e.Text }
-
 // HomeFinder is the group (fleet.Roster).
 type HomeFinder interface {
 	MirrorHome() (base, token string, self bool)
@@ -82,7 +74,7 @@ func (h *HomeClient) do(ctx context.Context, method, path string, q url.Values, 
 	}
 	if err := json.Unmarshal(data[:min(len(data), maxHomeAnswer)], out); err != nil {
 		_, home := h.g.Info()
-		return &HomeError{Text: home + " (home) sent an answer that is not valid."}
+		return &checks.HomeError{Text: home + " (home) sent an answer that is not valid."}
 	}
 	return nil
 }
@@ -97,7 +89,7 @@ func (h *HomeClient) failure(ctx context.Context, err error) error {
 		if text == "" {
 			text = fmt.Sprintf("%s (home) answered %s.", home, remote.Status)
 		}
-		return &HomeError{Status: remote.Code, Text: text}
+		return &checks.HomeError{Status: remote.Code, Text: text}
 	case !errors.Is(err, app.ErrDown):
 		return err // the request itself
 	case ctx.Err() != nil:
@@ -105,9 +97,9 @@ func (h *HomeClient) failure(ctx context.Context, err error) error {
 	}
 	var dns *net.DNSError
 	if errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EHOSTUNREACH) || errors.As(err, &dns) {
-		return &HomeError{Text: fmt.Sprintf("%s cannot reach %s (home).", h.g.Self().Machine, home)}
+		return &checks.HomeError{Text: fmt.Sprintf("%s cannot reach %s (home).", h.g.Self().Machine, home)}
 	}
-	return &HomeError{Text: home + " (home) is offline."}
+	return &checks.HomeError{Text: home + " (home) is offline."}
 }
 
 // WaitQuery holds the parameters of GET /v1/ci/wait.

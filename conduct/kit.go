@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/verify"
+	"github.com/oversire/cli/internal/checks/verify"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/wtgroup"
 )

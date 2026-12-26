@@ -45,6 +45,7 @@ type (
 	Who         = event.Actor
 	Refusal     = app.Refusal
 	RefusalKind = app.Kind
+	Members     = webserver.Members
 )
 
 const (
@@ -65,6 +66,8 @@ const (
 )
 
 var (
+	OnMember   = webserver.OnMember
+	writes     = webserver.Writes
 	WithCaller = webserver.WithCaller
 	CallerFrom = webserver.CallerFrom
 	WhoCalls   = webserver.WhoCalls

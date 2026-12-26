@@ -23,17 +23,9 @@ type Home interface {
 	MirrorHome() (base, token string, self bool)
 }
 
-// HomeError is an error answer of home. Status 0 means that home did not answer.
-type HomeError struct {
-	Status int
-	Text   string
-}
-
-func (e *HomeError) Error() string { return e.Text }
-
 // Offline tells if home did not answer.
 func Offline(err error) bool {
-	var he *HomeError
+	var he *checks.HomeError
 	return errors.As(err, &he) && (he.Status == 0 || he.Status >= 502)
 }
 
@@ -155,7 +147,7 @@ func (c *Client) Create(ctx context.Context, m checks.TestMap) (checks.TestMap, 
 	var out checks.TestMap
 	err := c.do(ctx, "PUT", "/v1/test-maps", url.Values{"repo": {m.Repo}, "actor": {"system"}},
 		checks.TestMapPut{Base: 0, State: m.State, Suites: m.Suites}, &out)
-	var he *HomeError
+	var he *checks.HomeError
 	if errors.As(err, &he) && he.Status == statusConflict {
 		got, ok, err := c.Map(ctx, m.Repo)
 		if err == nil && ok {
@@ -191,7 +183,7 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 		base, token, peers = c.local, "", c.peers
 	}
 	if base == "" {
-		return &HomeError{Text: "The group has no home."}
+		return &checks.HomeError{Text: "The group has no home."}
 	}
 	ctx, cancel := context.WithTimeout(ctx, clientTimeout)
 	defer cancel()
@@ -204,13 +196,13 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 	var remote *app.RemoteError
 	switch {
 	case errors.As(err, &remote):
-		return &HomeError{Status: remote.Code, Text: cmp.Or(remote.Text, fmt.Sprintf("home answered %d", remote.Code))}
+		return &checks.HomeError{Status: remote.Code, Text: cmp.Or(remote.Text, fmt.Sprintf("home answered %d", remote.Code))}
 	case errors.Is(err, app.ErrDown):
 		var noAnswer *url.Error
 		if errors.As(err, &noAnswer) {
 			err = noAnswer // the text has no words of Peers
 		}
-		return &HomeError{Text: "home is offline: " + err.Error()}
+		return &checks.HomeError{Text: "home is offline: " + err.Error()}
 	case err != nil && !errors.Is(err, app.ErrBadAnswer):
 		return err
 	}

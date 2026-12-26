@@ -12,21 +12,21 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/capture"
+	"github.com/oversire/cli/gitwatch"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/checks/testmap"
+	"github.com/oversire/cli/internal/checks/verify"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
-
-	"github.com/oversire/cli/internal/checks/finding"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -163,8 +163,8 @@ func (c *cli) buildVerify(ctx context.Context, p *parts) error {
 		},
 		Warm: func() []string { return verifyTarget.Warm() }, TmpDir: filepath.Join(data, "verify", "tmp")},
 		verifyKeys, vledger, verify.NewLogs(filepath.Join(data, "verify", "logs"), verify.MaxLog), verifyQueue, proc.Tree{},
-		capture.NewVerifyRows(capt), book, time.Now, c.log, verifyHome, verifyPlacer, verifyOutbox)
-	broker.Turns = rows
+		verify.NewRows(capt), book, time.Now, c.log, verifyHome, verifyPlacer, verifyOutbox)
+	broker.Turns = rows.Log()
 	vledger.OnChange = func(r wire.VerifyRun) {
 		pageSignals.Changed(webserver.SignalVerify)
 	}
@@ -174,12 +174,12 @@ func (c *cli) buildVerify(ctx context.Context, p *parts) error {
 			c.log.Warn("verify: cannot prune the target", "err", err)
 		}
 	}
-	srv.Handle(broker.Routes()...)
-	srv.Handle(verifyTarget.Routes()...)
-	srv.Handle(verifyMachine.Routes()...)
-	srv.Handle(verify.NewLedgerRoutes(vledger, ciFwd, cfg.Machine, time.Now).Routes()...)
+	srv.Handle(webserver.NewVerifyRoutes(broker).Routes()...)
+	srv.Handle(webserver.NewVerifyTargetRoutes(verifyTarget, broker).Routes()...)
+	srv.Handle(webserver.NewVerifyMachineRoutes(verifyMachine).Routes()...)
+	srv.Handle(webserver.NewVerifyLedgerRoutes(vledger, ciFwd, cfg.Machine, time.Now).Routes()...)
 	placed := func() { pageSignals.Changed(webserver.SignalVerify) }
-	srv.Handle(verify.NewPlacementRoutes(vledger, ciFwd, store, capt, placed, time.Now).Routes()...)
+	srv.Handle(webserver.NewVerifyPlacementRoutes(vledger, ciFwd, store, capt, placed, time.Now).Routes()...)
 	testMaps, err := testmap.Open(filepath.Join(data, "testmaps.db"), time.Now)
 	if err != nil {
 		return err
@@ -196,7 +196,7 @@ func (c *cli) buildVerify(ctx context.Context, p *parts) error {
 		func() { pageSignals.Changed(webserver.SignalTestMap) }, store.Self, time.Now)
 	mapRoutes.Explain, mapRoutes.AI = broker.Explain, aiClient.Run
 	srv.Handle(mapRoutes.Routes()...)
-	srv.Handle(verify.NewUnitPassRoutes(vledger, ciFwd).Routes()...)
+	srv.Handle(webserver.NewVerifyUnitPassRoutes(vledger, ciFwd).Routes()...)
 	p.verifyHome, p.verifyOutbox, p.broker, p.testMaps, p.mapRoutes = verifyHome, verifyOutbox, broker, testMaps, mapRoutes
 	return nil
 }
@@ -206,9 +206,9 @@ func (c *cli) buildAttest(ctx context.Context, p *parts) error {
 	cfg, data, capt, ciFwd, vledger, srv := p.cfg, p.data, p.capt, p.ciFwd, p.vledger, p.srv
 	gitRows, broker, mapRoutes, testMaps, verifyHome := p.gitRows, p.broker, p.mapRoutes, p.testMaps, p.verifyHome
 	// CI attestation: the daemon that sees the push posts oversire/verify/<job> through gh, and keeps the pre-push hooks.
-	attestor := verify.NewAttestor(verify.NewGit(), verifyHome, verify.NewGH(c.cmds.Run), capture.NewVerifyRows(capt), cfg.Machine(), time.Now, c.log)
+	attestor := verify.NewAttestor(verify.NewGit(), verifyHome, verify.NewGH(c.cmds.Run), verify.NewRows(capt), cfg.Machine(), time.Now, c.log)
 	broker.OnRunEnd = attestor.OnRunEnd
-	gitRows.OnPush(attestor.OnPush)
+	gitRows.OnPush(func(ctx context.Context, p gitwatch.Push) { attestor.OnPush(ctx, verify.Push(p)) })
 	hookInstaller := verify.NewHookInstaller(verify.NewGit(), c.log)
 	wrapperSync := verify.NewWrapperSync(verify.NewGit(), verify.WrappersPath(data), c.log)
 	mapRoutes.SettingsSet = func() { hookInstaller.Poke(); wrapperSync.Poke() }
@@ -216,8 +216,8 @@ func (c *cli) buildAttest(ctx context.Context, p *parts) error {
 		s, err := verifyHome.RepoSettings(ctx, repo)
 		return s.PushCheck, err
 	}
-	srv.Handle(verify.NewRepoRoutes(vledger, testMaps, ciFwd, cfg.Machine).Routes()...)
-	srv.Handle(hookInstaller.Routes()...)
+	srv.Handle(webserver.NewVerifyRepoRoutes(vledger, testMaps, ciFwd, cfg.Machine).Routes()...)
+	srv.Handle(webserver.VerifyHookRoute(hookInstaller))
 	p.attestor, p.hookInstaller, p.wrapperSync, p.pushModes = attestor, hookInstaller, wrapperSync, pushModes
 	return nil
 }

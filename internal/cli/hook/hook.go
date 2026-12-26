@@ -39,7 +39,7 @@ type Approver interface {
 	Approve(r session.ApprovalRequest) *session.HookApproval
 }
 
-// Gate decides if a tool call is refused. ciredirect.Gate, verify.Gate and pace.Gate implement it.
+// Gate decides if a tool call is refused. checks.CIGate, verify.Gate and pace.Gate implement it.
 // A Gate that is also a sessionhooks.CallGate gets the identity of the call.
 type Gate interface {
 	Refuse(cwd, tool string, input json.RawMessage) (reason string, refused bool)

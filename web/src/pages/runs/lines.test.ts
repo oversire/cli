@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import cargo from '../../../../verify/testdata/spans/cargo.txt?raw'
-import goFailed from '../../../../verify/testdata/spans/go-failed.txt?raw'
-import prefix from '../../../../verify/testdata/spans/prefix.txt?raw'
-import swift from '../../../../verify/testdata/spans/swift-testing.txt?raw'
-import vitest from '../../../../verify/testdata/spans/vitest.txt?raw'
-import xctest from '../../../../verify/testdata/spans/xctest.txt?raw'
+import cargo from '../../../../internal/checks/verify/testdata/spans/cargo.txt?raw'
+import goFailed from '../../../../internal/checks/verify/testdata/spans/go-failed.txt?raw'
+import prefix from '../../../../internal/checks/verify/testdata/spans/prefix.txt?raw'
+import swift from '../../../../internal/checks/verify/testdata/spans/swift-testing.txt?raw'
+import vitest from '../../../../internal/checks/verify/testdata/spans/vitest.txt?raw'
+import xctest from '../../../../internal/checks/verify/testdata/spans/xctest.txt?raw'
 import { LogBook, lineOfTest } from './lines'
 
 // "unit kind" of each line that has a text.
