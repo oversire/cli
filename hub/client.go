@@ -193,7 +193,11 @@ func (c *Client) session(ctx context.Context) error {
 		return err
 	}
 	go keepAlive(sctx, conn, c.PingEvery, cancel)
+	return c.read(ctx, sctx, conn)
+}
 
+// read handles the messages of one connection until it ends. Orders keep ctx, all else ends with sctx.
+func (c *Client) read(ctx, sctx context.Context, conn *websocket.Conn) error {
 	pushing := false
 	for {
 		kind, data, err := conn.Read(sctx)

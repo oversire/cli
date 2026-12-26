@@ -130,31 +130,38 @@ func (h *Hints) session(ctx context.Context) error {
 	defer cancel(nil)
 	go keepAlive(ctx, conn, pingEvery, func() { cancel(errors.New("ping failed")) })
 	poke := make(chan struct{}, 1)
-	go func() {
-		for {
-			_, data, err := conn.Read(ctx)
-			if err != nil {
-				cancel(err)
-				return
-			}
-			var m struct {
-				Type string `json:"type"`
-			}
-			if json.Unmarshal(data, &m) != nil {
-				continue
-			}
-			switch m.Type {
-			case "poke":
-				select {
-				case poke <- struct{}{}:
-				default:
-				}
-			case "store":
-				stored()
-			}
-		}
-	}()
+	go listen(ctx, conn, cancel, poke, stored)
+	return h.follow(ctx, poke)
+}
 
+// listen reads the signals of the hub. A failed read cancels the connection.
+func listen(ctx context.Context, conn *websocket.Conn, cancel context.CancelCauseFunc, poke chan<- struct{}, stored func()) {
+	for {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			cancel(err)
+			return
+		}
+		var m struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(data, &m) != nil {
+			continue
+		}
+		switch m.Type {
+		case "poke":
+			select {
+			case poke <- struct{}{}:
+			default:
+			}
+		case "store":
+			stored()
+		}
+	}
+}
+
+// follow reads the hooks and the events at connect and on each signal, until ctx ends.
+func (h *Hints) follow(ctx context.Context, poke <-chan struct{}) error {
 	if err := h.hooks(ctx); err != nil {
 		return err
 	}
