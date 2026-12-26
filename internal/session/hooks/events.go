@@ -27,7 +27,6 @@ const maxPromptText = 2000
 var (
 	testCommand = regexp.MustCompile(`\b(go test|swift test|npm (run )?test|pnpm (run )?test|yarn test|npx (vitest|jest)|vitest|jest|pytest|cargo test|xcodebuild test|make test|bun test)\b`)
 	testFailed  = regexp.MustCompile(`(?m)^(--- )?FAIL\b|\b[1-9]\d* (failed|failing|failures?)\b|Test Suite .* failed|\bTests? failed\b`)
-	editTools   = map[string]bool{"Edit": true, "Write": true, "MultiEdit": true, "NotebookEdit": true, "apply_patch": true}
 )
 
 // recorder keeps the open turn and the open wait of each session in memory, and makes the rows of each hook call.
@@ -145,7 +144,51 @@ func askName(p Payload) string {
 	return p.ToolName
 }
 
+// hookRows makes the rows and the spans of one hook call.
+type hookRows struct {
+	ev     Event
+	p      Payload
+	id     string // the session book id
+	reason session.SessionReason
+	s      *sessionTrack
+	out    []event.Draft
+	spans  []session.YouSpan
+}
+
 func (r *recorder) rows(ev Event, p Payload, id string, reason session.SessionReason) ([]event.Draft, []session.YouSpan) {
+	h := &hookRows{ev: ev, p: p, id: id, reason: reason, s: r.track(ev, p, id)}
+	// A refused call gets no PostToolUse, so its PreToolUse counts it.
+	redirect := ""
+	if ev.Name == "PreToolUse" {
+		redirect = ev.Redirect
+	}
+	// A rule that allowed the call writes one row and opens no wait. A held call writes its row, then waits as usual.
+	if ev.Name == "PermissionRequest" && ev.Approval != nil {
+		row := h.approvalRow()
+		if ev.Approval.Allowed() {
+			// The rule decided at the reply of the hook: no wait on you.
+			return []event.Draft{row}, nil
+		}
+		h.out = append(h.out, row)
+	}
+	h.asks()
+	// A subagent call only counts its tools.
+	if p.AgentID != "" && ev.Name != "SubagentStop" {
+		h.countSubagent(redirect)
+		return h.out, h.spans
+	}
+	if ev.Name == "SessionStart" && p.Source == "compact" {
+		return nil, h.spans
+	}
+	h.event(redirect)
+	if ev.Name == "SessionEnd" {
+		delete(r.by, id)
+	}
+	return h.out, h.spans
+}
+
+// track gives the state of a session, with the model and the harness session id of this call.
+func (r *recorder) track(ev Event, p Payload, id string) *sessionTrack {
 	s := r.by[id]
 	if s == nil {
 		s = &sessionTrack{harness: ev.Harness, started: ev.At}
@@ -155,257 +198,285 @@ func (r *recorder) rows(ev Event, p Payload, id string, reason session.SessionRe
 		s.model = p.Model
 	}
 	s.hs = cmp.Or(p.SessionID, s.hs, id)
-	name := ev.Name
-	at := ev.At
-	mk := func(kind string, actor event.ActorType, summary string, payload map[string]any) event.Draft {
-		d := event.Draft{ID: "hook:" + id + ":" + strings.ToLower(name) + ":" + strconv.FormatInt(at.UnixMicro(), 10) + ":" + kind,
-			At: at, Kind: kind, ActorType: actor, Via: "hook", Summary: summary}
-		if actor == event.ActorAgent {
-			d.Actor = session.AgentActor(s.harness, s.model)
-		}
-		if payload != nil {
-			d.Payload, _ = json.Marshal(payload)
-		}
-		return d
+	return s
+}
+
+// event adds the rows of a call of the main agent, or of the end of a subagent.
+func (h *hookRows) event(redirect string) {
+	switch h.ev.Name {
+	case "SessionStart":
+		h.sessionStarted()
+	case "UserPromptSubmit":
+		h.prompt()
+	case "PreToolUse":
+		h.preTool(redirect)
+	case "PostToolUse":
+		h.postTool()
+	case "PermissionRequest":
+		h.permission()
+	case "Notification":
+		h.notification()
+	case "PreCompact":
+		h.compacted()
+	case "SubagentStop":
+		h.subagentEnded()
+	case "Stop", "StopFailure", "Interrupt":
+		h.stopped()
+	case "SessionEnd":
+		h.sessionEnded()
 	}
-	var out []event.Draft
-	var spans []session.YouSpan
-	endWait := func(actor event.ActorType, cause session.WaitEnd) {
-		if s.wait == nil {
-			return
-		}
-		// A question at the end of a turn waits for you until the prompt or the answer: that is the decision.
-		if s.wait.atTurnEnd && (cause == session.EndPrompt || cause == session.EndAnswer) {
-			spans = append(spans, s.span("question", "", "", "", s.wait.at, at, false))
-		}
-		d := mk(session.KindWaitEnded, actor, "Wait ended: "+s.wait.reason, map[string]any{"reason": s.wait.reason, "waitedSec": secs(at.Sub(s.wait.at)), "cause": cause})
-		d.Corr = s.wait.id
-		out = append(out, d)
-		s.wait = nil
+}
+
+func (h *hookRows) draft(kind string, actor event.ActorType, summary string, payload map[string]any) event.Draft {
+	d := event.Draft{ID: "hook:" + h.id + ":" + strings.ToLower(h.ev.Name) + ":" + strconv.FormatInt(h.ev.At.UnixMicro(), 10) + ":" + kind,
+		At: h.ev.At, Kind: kind, ActorType: actor, Via: "hook", Summary: summary}
+	if actor == event.ActorAgent {
+		d.Actor = session.AgentActor(h.s.harness, h.s.model)
 	}
-	startWait := func(why, tool, question string, atTurnEnd bool) {
-		if s.wait != nil {
-			return
-		}
-		pl := map[string]any{"reason": why}
-		if atTurnEnd {
-			pl["atTurnEnd"] = true
-		}
-		if tool != "" {
-			pl["tool"] = tool
-		}
-		if question != "" {
-			pl["question"] = ClipText(question)
-		}
-		summary := "Waits for " + why
-		if question != "" {
-			summary += ": " + question
-		} else if tool != "" {
-			summary += ": " + tool
-		}
-		d := mk(session.KindWaitStarted, event.ActorAgent, summary, pl)
-		d.Corr = d.ID
-		s.wait = &waitTrack{id: d.ID, reason: why, at: at, atTurnEnd: atTurnEnd}
-		out = append(out, d)
+	if payload != nil {
+		d.Payload, _ = json.Marshal(payload)
 	}
-	endTurn := func(interrupted bool) {
-		t := s.turn
-		if t == nil {
-			return
-		}
-		if s.idle != nil {
-			t.add(s.idle)
-			s.idle = nil
-		}
-		pl := map[string]any{"turn": t.n, "tools": t.tools, "durationSec": secs(at.Sub(t.at))}
-		for k, v := range map[string]int{"toolErrors": t.toolErrors, "filesEdited": len(t.files), "testsRun": t.testsRun, "testsFailed": t.testsFailed, "ciRedirects": t.ciRedirects, "verifyRedirects": t.verifyRedirects,
-			"paceRedirects": t.paceRedirects, "testsVerified": t.testsVerified, "testsLocal": t.testsLocal, "verifyBypasses": t.verifyBypasses, "hookBypasses": t.hookBypasses} {
-			if v > 0 {
-				pl[k] = v
-			}
-		}
-		if interrupted {
-			pl["interrupted"] = true
-		}
-		summary := "Turn " + strconv.Itoa(t.n) + " ended: " + strconv.Itoa(t.tools) + " tools"
-		if n := len(t.files); n > 0 {
-			summary += ", " + strconv.Itoa(n) + " files"
-		}
-		if t.testsFailed > 0 {
-			summary += ", tests failed"
-		}
-		d := mk(session.KindTurnEnded, event.ActorAgent, summary, pl)
-		d.Corr = t.id
-		out = append(out, d)
-		if interrupted {
-			i := mk(session.KindTurnInterrupted, event.ActorHuman, "You stopped turn "+strconv.Itoa(t.n), map[string]any{"turn": t.n})
-			i.Corr = t.id
-			out = append(out, i)
-		}
-		s.turn = nil
+	return d
+}
+
+func (h *hookRows) endWait(actor event.ActorType, cause session.WaitEnd) {
+	w := h.s.wait
+	if w == nil {
+		return
 	}
-	// A refused call gets no PostToolUse, so its PreToolUse counts it.
-	redirect := ""
-	if name == "PreToolUse" {
-		redirect = ev.Redirect
+	// A question at the end of a turn waits for you until the prompt or the answer: that is the decision.
+	if w.atTurnEnd && (cause == session.EndPrompt || cause == session.EndAnswer) {
+		h.spans = append(h.spans, h.s.span("question", "", "", "", w.at, h.ev.At, false))
 	}
-	// A rule that allowed the call writes one row and opens no wait. A held call writes its row, then waits as usual.
-	if name == "PermissionRequest" && ev.Approval != nil {
-		row := approvalRow(mk, ev.Approval, p)
-		if ev.Approval.Allowed() {
-			// The rule decided at the reply of the hook: no wait on you.
-			return []event.Draft{row}, nil
-		}
-		out = append(out, row)
+	d := h.draft(session.KindWaitEnded, actor, "Wait ended: "+w.reason, map[string]any{"reason": w.reason, "waitedSec": secs(h.ev.At.Sub(w.at)), "cause": cause})
+	d.Corr = w.id
+	h.out = append(h.out, d)
+	h.s.wait = nil
+}
+
+func (h *hookRows) startWait(why, tool, question string, atTurnEnd bool) {
+	if h.s.wait != nil {
+		return
 	}
-	switch name {
+	pl := map[string]any{"reason": why}
+	if atTurnEnd {
+		pl["atTurnEnd"] = true
+	}
+	if tool != "" {
+		pl["tool"] = tool
+	}
+	if question != "" {
+		pl["question"] = ClipText(question)
+	}
+	summary := "Waits for " + why
+	if question != "" {
+		summary += ": " + question
+	} else if tool != "" {
+		summary += ": " + tool
+	}
+	d := h.draft(session.KindWaitStarted, event.ActorAgent, summary, pl)
+	d.Corr = d.ID
+	h.s.wait = &waitTrack{id: d.ID, reason: why, at: h.ev.At, atTurnEnd: atTurnEnd}
+	h.out = append(h.out, d)
+}
+
+func (h *hookRows) endTurn(interrupted bool) {
+	s := h.s
+	t := s.turn
+	if t == nil {
+		return
+	}
+	if s.idle != nil {
+		t.add(s.idle)
+		s.idle = nil
+	}
+	pl := t.payload(h.ev.At, interrupted)
+	summary := "Turn " + strconv.Itoa(t.n) + " ended: " + strconv.Itoa(t.tools) + " tools"
+	if n := len(t.files); n > 0 {
+		summary += ", " + strconv.Itoa(n) + " files"
+	}
+	if t.testsFailed > 0 {
+		summary += ", tests failed"
+	}
+	d := h.draft(session.KindTurnEnded, event.ActorAgent, summary, pl)
+	d.Corr = t.id
+	h.out = append(h.out, d)
+	if interrupted {
+		i := h.draft(session.KindTurnInterrupted, event.ActorHuman, "You stopped turn "+strconv.Itoa(t.n), map[string]any{"turn": t.n})
+		i.Corr = t.id
+		h.out = append(h.out, i)
+	}
+	s.turn = nil
+}
+
+// asks opens or closes the approvals that wait for you.
+func (h *hookRows) asks() {
+	s, p, at := h.s, h.p, h.ev.At
+	switch h.ev.Name {
 	case "PermissionRequest":
 		s.asks = append(s.asks, askTrack{agent: p.AgentID, agentType: p.AgentType, at: at, name: askName(p)})
 	case "PreToolUse", "PostToolUse":
-		spans = append(spans, s.closeAsks(p.AgentID, true, at)...)
+		h.spans = append(h.spans, s.closeAsks(p.AgentID, true, at)...)
 	case "SubagentStop":
 		if p.AgentID != "" {
-			spans = append(spans, s.closeAsks(p.AgentID, false, at)...)
+			h.spans = append(h.spans, s.closeAsks(p.AgentID, false, at)...)
 		}
 	case "Stop", "StopFailure", "Interrupt", "UserPromptSubmit", "SessionEnd":
-		spans = append(spans, s.closeAsks("*", false, at)...)
+		h.spans = append(h.spans, s.closeAsks("*", false, at)...)
 	}
-	// A subagent call only counts its tools. A background subagent runs after its turn: its calls wait in the idle tally.
-	if p.AgentID != "" && name != "SubagentStop" {
-		if name == "PostToolUse" || redirect != "" {
-			t := s.turn
-			if t == nil {
-				if s.idle == nil {
-					s.idle = &turnTrack{files: map[string]bool{}}
-				}
-				t = s.idle
-			}
-			t.count(p, redirect)
-		}
-		return out, spans
-	}
-	switch name {
-	case "SessionStart":
-		if p.Source == "compact" {
-			return nil, spans
-		}
-		pl := map[string]any{"harness": s.harness}
-		if s.model != "" {
-			pl["model"] = s.model
-		}
-		if cwd := cmp.Or(p.Cwd, ev.Env.WorktreePath); cwd != "" {
-			pl["cwd"] = cwd
-		}
-		if ev.Env.PaneKey != "" {
-			pl["runtime"] = agent.RuntimeOrca
-		}
-		summary := "Session started"
-		if p.Source == "resume" {
-			summary = "Session resumed"
-		}
-		out = append(out, mk(session.KindSessionStarted, event.ActorAgent, summary, pl))
-	case "UserPromptSubmit":
-		if ev.Own {
-			endWait(event.ActorSystem, session.EndPrompt)
-		} else {
-			endWait(event.ActorHuman, session.EndPrompt)
-		}
-		// A new prompt while a turn is open: the user stopped that turn.
-		endTurn(true)
-		s.turns++
-		steer := s.turns > 1
-		t := &turnTrack{n: s.turns, at: at, files: map[string]bool{}}
-		start := mk(session.KindTurnStarted, event.ActorAgent, "Turn "+strconv.Itoa(t.n)+" started", map[string]any{"turn": t.n, "steer": steer})
-		start.Corr = start.ID
-		t.id = start.ID
-		s.turn = t
-		text := []rune(strings.TrimSpace(p.Prompt))
-		if len(text) > maxPromptText {
-			text = append(text[:maxPromptText-1], '…')
-		}
-		if ev.Own {
-			out = append(out, start)
-			break
-		}
-		prompt := mk(session.KindPromptSubmitted, event.ActorHuman, string(text), map[string]any{"turn": t.n, "steer": steer, "text": string(text)})
-		prompt.Private, prompt.Corr = true, start.ID
-		out = append(out, prompt, start)
-	case "PreToolUse":
-		if redirect != "" && s.turn != nil {
-			s.turn.count(p, redirect)
-		}
-		switch {
-		case reason == session.ReasonQuestion:
-			startWait("question", p.ToolName, firstQuestion(p.ToolInput), false)
-		case p.ToolName == "ExitPlanMode":
-			startWait("plan", p.ToolName, "", false)
-		default:
-			endWait(event.ActorHuman, session.EndAnswer)
-		}
-	case "PostToolUse":
-		endWait(event.ActorHuman, session.EndAnswer)
-		if s.turn != nil {
-			s.turn.count(p, "")
-		}
-	case "PermissionRequest":
-		why := "permission"
-		if reason == session.ReasonQuestion {
-			why = "question"
-		}
-		startWait(why, p.ToolName, ToolInputText(p.ToolInput), false)
-	case "Notification":
-		switch p.NotificationType {
-		case "permission_prompt":
-			startWait("permission", "", "", false)
-		case "idle_prompt", "elicitation_dialog":
-			startWait("input", "", "", false)
-		}
-	case "PreCompact":
-		trigger, actor := "auto", event.ActorAgent
-		if p.Trigger == "manual" {
-			trigger, actor = "manual", event.ActorHuman
-		}
-		out = append(out, mk(session.KindContextCompacted, actor, "Context compacted ("+trigger+")", map[string]any{"trigger": trigger}))
-	case "SubagentStop":
-		pl := map[string]any{}
-		summary := "Subagent ended"
-		if p.AgentType != "" {
-			pl["agentType"] = p.AgentType
-			summary += ": " + p.AgentType
-		}
-		if p.AgentID != "" {
-			pl["agentId"] = p.AgentID
-		}
-		out = append(out, mk(session.KindSubagentEnded, event.ActorAgent, summary, pl))
-	case "Stop", "StopFailure", "Interrupt":
-		endWait(event.ActorAgent, session.EndAgent)
-		endTurn(reason == session.ReasonInterrupted)
-		// A turn that ends with a question waits for the answer. A plain end waits for the idle_prompt notification.
-		if reason == session.ReasonQuestion {
-			startWait("question", "", "", true)
-		}
-	case "SessionEnd":
-		endWait(event.ActorSystem, session.EndSessionEnd)
-		if s.turn == nil && s.idle != nil {
-			s.turn = &turnTrack{n: s.turns, at: at, files: map[string]bool{}}
-		}
-		endTurn(false)
-		actor := event.ActorHuman
-		if p.Reason == "other" || p.Reason == "" {
-			actor = event.ActorAgent
-		}
-		pl := map[string]any{"turns": s.turns, "durationSec": secs(at.Sub(s.started))}
-		if p.Reason != "" {
-			pl["reason"] = p.Reason
-		}
-		out = append(out, mk(session.KindSessionEnded, actor, "Session ended", pl))
-		delete(r.by, id)
-	}
-	return out, spans
 }
 
-// approvalRow makes the row of a check in the hook. mk is the row maker of the call.
-func approvalRow(mk func(string, event.ActorType, string, map[string]any) event.Draft, a *session.HookApproval, p Payload) event.Draft {
+// countSubagent counts a tool of a subagent. A background subagent runs after its turn: its calls wait in the idle tally.
+func (h *hookRows) countSubagent(redirect string) {
+	if h.ev.Name != "PostToolUse" && redirect == "" {
+		return
+	}
+	t := h.s.turn
+	if t == nil {
+		if h.s.idle == nil {
+			h.s.idle = &turnTrack{files: map[string]bool{}}
+		}
+		t = h.s.idle
+	}
+	t.count(h.p, redirect)
+}
+
+func (h *hookRows) sessionStarted() {
+	pl := map[string]any{"harness": h.s.harness}
+	if h.s.model != "" {
+		pl["model"] = h.s.model
+	}
+	if cwd := cmp.Or(h.p.Cwd, h.ev.Env.WorktreePath); cwd != "" {
+		pl["cwd"] = cwd
+	}
+	if h.ev.Env.PaneKey != "" {
+		pl["runtime"] = agent.RuntimeOrca
+	}
+	summary := "Session started"
+	if h.p.Source == "resume" {
+		summary = "Session resumed"
+	}
+	h.out = append(h.out, h.draft(session.KindSessionStarted, event.ActorAgent, summary, pl))
+}
+
+func (h *hookRows) prompt() {
+	if h.ev.Own {
+		h.endWait(event.ActorSystem, session.EndPrompt)
+	} else {
+		h.endWait(event.ActorHuman, session.EndPrompt)
+	}
+	// A new prompt while a turn is open: the user stopped that turn.
+	h.endTurn(true)
+	s := h.s
+	s.turns++
+	steer := s.turns > 1
+	t := &turnTrack{n: s.turns, at: h.ev.At, files: map[string]bool{}}
+	start := h.draft(session.KindTurnStarted, event.ActorAgent, "Turn "+strconv.Itoa(t.n)+" started", map[string]any{"turn": t.n, "steer": steer})
+	start.Corr = start.ID
+	t.id = start.ID
+	s.turn = t
+	if h.ev.Own {
+		h.out = append(h.out, start)
+		return
+	}
+	text := []rune(strings.TrimSpace(h.p.Prompt))
+	if len(text) > maxPromptText {
+		text = append(text[:maxPromptText-1], '…')
+	}
+	prompt := h.draft(session.KindPromptSubmitted, event.ActorHuman, string(text), map[string]any{"turn": t.n, "steer": steer, "text": string(text)})
+	prompt.Private, prompt.Corr = true, start.ID
+	h.out = append(h.out, prompt, start)
+}
+
+func (h *hookRows) preTool(redirect string) {
+	if redirect != "" && h.s.turn != nil {
+		h.s.turn.count(h.p, redirect)
+	}
+	switch {
+	case h.reason == session.ReasonQuestion:
+		h.startWait("question", h.p.ToolName, firstQuestion(h.p.ToolInput), false)
+	case h.p.ToolName == "ExitPlanMode":
+		h.startWait("plan", h.p.ToolName, "", false)
+	default:
+		h.endWait(event.ActorHuman, session.EndAnswer)
+	}
+}
+
+func (h *hookRows) postTool() {
+	h.endWait(event.ActorHuman, session.EndAnswer)
+	if h.s.turn != nil {
+		h.s.turn.count(h.p, "")
+	}
+}
+
+func (h *hookRows) permission() {
+	why := "permission"
+	if h.reason == session.ReasonQuestion {
+		why = "question"
+	}
+	h.startWait(why, h.p.ToolName, ToolInputText(h.p.ToolInput), false)
+}
+
+func (h *hookRows) notification() {
+	switch h.p.NotificationType {
+	case "permission_prompt":
+		h.startWait("permission", "", "", false)
+	case "idle_prompt", "elicitation_dialog":
+		h.startWait("input", "", "", false)
+	}
+}
+
+func (h *hookRows) compacted() {
+	trigger, actor := "auto", event.ActorAgent
+	if h.p.Trigger == "manual" {
+		trigger, actor = "manual", event.ActorHuman
+	}
+	h.out = append(h.out, h.draft(session.KindContextCompacted, actor, "Context compacted ("+trigger+")", map[string]any{"trigger": trigger}))
+}
+
+func (h *hookRows) subagentEnded() {
+	pl := map[string]any{}
+	summary := "Subagent ended"
+	if h.p.AgentType != "" {
+		pl["agentType"] = h.p.AgentType
+		summary += ": " + h.p.AgentType
+	}
+	if h.p.AgentID != "" {
+		pl["agentId"] = h.p.AgentID
+	}
+	h.out = append(h.out, h.draft(session.KindSubagentEnded, event.ActorAgent, summary, pl))
+}
+
+func (h *hookRows) stopped() {
+	h.endWait(event.ActorAgent, session.EndAgent)
+	h.endTurn(h.reason == session.ReasonInterrupted)
+	// A turn that ends with a question waits for the answer. A plain end waits for the idle_prompt notification.
+	if h.reason == session.ReasonQuestion {
+		h.startWait("question", "", "", true)
+	}
+}
+
+func (h *hookRows) sessionEnded() {
+	s := h.s
+	h.endWait(event.ActorSystem, session.EndSessionEnd)
+	if s.turn == nil && s.idle != nil {
+		s.turn = &turnTrack{n: s.turns, at: h.ev.At, files: map[string]bool{}}
+	}
+	h.endTurn(false)
+	actor := event.ActorHuman
+	if h.p.Reason == "other" || h.p.Reason == "" {
+		actor = event.ActorAgent
+	}
+	pl := map[string]any{"turns": s.turns, "durationSec": secs(h.ev.At.Sub(s.started))}
+	if h.p.Reason != "" {
+		pl["reason"] = h.p.Reason
+	}
+	h.out = append(h.out, h.draft(session.KindSessionEnded, actor, "Session ended", pl))
+}
+
+// approvalRow makes the row of a check in the hook.
+func (h *hookRows) approvalRow() event.Draft {
+	a, p := h.ev.Approval, h.p
 	pl := map[string]any{"tool": p.ToolName}
 	if a.Rule != "" {
 		pl["rule"] = a.Rule
@@ -421,10 +492,25 @@ func approvalRow(mk func(string, event.ActorType, string, map[string]any) event.
 		if p.AgentID != "" {
 			summary += " (helper agent)"
 		}
-		return mk(session.KindApprovalAllowed, event.ActorSystem, summary, pl)
+		return h.draft(session.KindApprovalAllowed, event.ActorSystem, summary, pl)
 	}
 	pl["group"] = a.Group
-	return mk(session.KindApprovalHeld, event.ActorSystem, "Asked you: "+a.Group.Title(), pl)
+	return h.draft(session.KindApprovalHeld, event.ActorSystem, "Asked you: "+a.Group.Title(), pl)
+}
+
+// payload is the payload of the turn.ended row of a turn that ends at at.
+func (t *turnTrack) payload(at time.Time, interrupted bool) map[string]any {
+	pl := map[string]any{"turn": t.n, "tools": t.tools, "durationSec": secs(at.Sub(t.at))}
+	for k, v := range map[string]int{"toolErrors": t.toolErrors, "filesEdited": len(t.files), "testsRun": t.testsRun, "testsFailed": t.testsFailed, "ciRedirects": t.ciRedirects, "verifyRedirects": t.verifyRedirects,
+		"paceRedirects": t.paceRedirects, "testsVerified": t.testsVerified, "testsLocal": t.testsLocal, "verifyBypasses": t.verifyBypasses, "hookBypasses": t.hookBypasses} {
+		if v > 0 {
+			pl[k] = v
+		}
+	}
+	if interrupted {
+		pl["interrupted"] = true
+	}
+	return pl
 }
 
 // add adds the counts of o.
@@ -452,6 +538,33 @@ func (t *turnTrack) count(p Payload, redirect string) {
 	_ = json.Unmarshal(p.ToolInput, &in)
 	cmd, _ := in["command"].(string)
 	hookBypass := cmd != "" && shellcmd.Classify(cmd) == shellcmd.UseHookBypass
+	t.countRedirect(redirect, hookBypass)
+	var resp map[string]any
+	_ = json.Unmarshal(p.ToolResponse, &resp)
+	if e, _ := resp["is_error"].(bool); e {
+		t.toolErrors++
+	} else if e, _ := resp["error"].(string); e != "" {
+		t.toolErrors++
+	}
+	t.countFile(p.ToolName, in)
+	if hookBypass {
+		t.hookBypasses++
+	}
+	if cmd != "" && redirect == "" {
+		t.countUse(cmd)
+	}
+	if cmd == "" || !testCommand.MatchString(cmd) {
+		return
+	}
+	t.testsRun++
+	out, _ := resp["stdout"].(string)
+	errOut, _ := resp["stderr"].(string)
+	if testFailed.MatchString(out) || testFailed.MatchString(errOut) {
+		t.testsFailed++
+	}
+}
+
+func (t *turnTrack) countRedirect(redirect string, hookBypass bool) {
 	switch {
 	case redirect == "":
 	case redirect == "verify" && hookBypass:
@@ -462,44 +575,34 @@ func (t *turnTrack) count(p Payload, redirect string) {
 	default:
 		t.ciRedirects++
 	}
-	var resp map[string]any
-	_ = json.Unmarshal(p.ToolResponse, &resp)
-	if e, _ := resp["is_error"].(bool); e {
-		t.toolErrors++
-	} else if e, _ := resp["error"].(string); e != "" {
-		t.toolErrors++
-	}
-	if editTools[p.ToolName] {
-		if f, _ := in["file_path"].(string); f != "" {
-			t.files[f] = true
-		} else if f, _ := in["notebook_path"].(string); f != "" {
-			t.files[f] = true
-		} else {
-			t.files[p.ToolName+strconv.Itoa(t.tools)] = true
-		}
-	}
-	if hookBypass {
-		t.hookBypasses++
-	}
-	if cmd != "" && redirect == "" {
-		switch shellcmd.Classify(cmd) {
-		case shellcmd.UseVerify:
-			t.testsVerified++
-		case shellcmd.UseLocal:
-			t.testsLocal++
-		case shellcmd.UseEscape:
-			t.testsLocal++
-			t.verifyBypasses++
-		}
-	}
-	if cmd == "" || !testCommand.MatchString(cmd) {
+}
+
+// countFile adds the file of an edit tool. An edit with no path counts as its own file.
+func (t *turnTrack) countFile(tool string, in map[string]any) {
+	switch tool {
+	case "Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch":
+	default:
 		return
 	}
-	t.testsRun++
-	out, _ := resp["stdout"].(string)
-	errOut, _ := resp["stderr"].(string)
-	if testFailed.MatchString(out) || testFailed.MatchString(errOut) {
-		t.testsFailed++
+	if f, _ := in["file_path"].(string); f != "" {
+		t.files[f] = true
+	} else if f, _ := in["notebook_path"].(string); f != "" {
+		t.files[f] = true
+	} else {
+		t.files[tool+strconv.Itoa(t.tools)] = true
+	}
+}
+
+// countUse counts how a command that ran uses Verify.
+func (t *turnTrack) countUse(cmd string) {
+	switch shellcmd.Classify(cmd) {
+	case shellcmd.UseVerify:
+		t.testsVerified++
+	case shellcmd.UseLocal:
+		t.testsLocal++
+	case shellcmd.UseEscape:
+		t.testsLocal++
+		t.verifyBypasses++
 	}
 }
 

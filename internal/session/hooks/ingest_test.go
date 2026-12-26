@@ -167,7 +167,9 @@ func TestDrainSpool(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "spool", "hooks.jsonl")
 	writeSpool(t, path, "claude", time.Unix(900, 0), session.HookCall{Payload: read(t, "payloads/claude/UserPromptSubmit.json")})
 	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
-	f.WriteString("not json\n")
+	if _, err := f.WriteString("not json\n"); err != nil {
+		t.Fatal(err)
+	}
 	f.Close()
 	writeSpool(t, path, "codex", time.Unix(901, 0), session.HookCall{Payload: read(t, "payloads/codex/UserPromptSubmit.json")})
 

@@ -270,51 +270,59 @@ func (g *Ingest) apply(ctx context.Context, harness string, call session.HookCal
 		return session.HookAnswer{}, "", errors.New("the hook payload is not JSON")
 	}
 	p := ReadPayload(payload)
-	redirect := call.Redirect
-	if redirect == "" && call.Redirected {
-		redirect = "ci" // a spool line from before the gate names
-	}
-	ev := Event{Harness: harness, Name: p.HookEventName, Payload: json.RawMessage(payload), Env: env, At: at, Redirected: call.Redirected, Redirect: redirect, Approval: call.Approval}
+	ev := newEvent(harness, p, call, at)
 	patch, ok := h.Map(ev)
 	if isOpenCode(harness) {
 		if held := g.route(ctx, harness, call, p, &patch, at, replay); held {
 			return session.HookAnswer{}, "", nil
 		}
 	}
-	if !ok {
-		// PreCompact, SubagentStop and the tools of a subagent change no session, but they make rows.
-		if g.rec != nil && patch.ID != "" {
-			g.rec.record(ctx, ev, p, patch.ID, "")
-		}
-		g.countAllowed(ev, patch.ID)
-		ev.Session = patch.ID
-		switch ev.Name {
-		case LimitPending, LimitResume, LimitResumed:
-			for _, s := range g.sinks {
-				s.OnHook(ev)
-			}
-		case FeedbackSettled:
-			// A spooled or held confirm still counts.
-			if g.inbox != nil {
-				g.inbox.Settle(ctx, p.SessionID, p.Batch, p.OK, p.Error)
-			}
-		}
-		return g.answer(ev), ev.Session, nil
+	if ok {
+		g.applyPatch(ctx, &ev, p, patch)
+	} else {
+		g.applyNoPatch(ctx, &ev, p, patch.ID)
 	}
+	return g.answer(ev), ev.Session, nil
+}
+
+// newEvent is the event of a hook call.
+func newEvent(harness string, p Payload, call session.HookCall, at time.Time) Event {
+	redirect := call.Redirect
+	if redirect == "" && call.Redirected {
+		redirect = "ci" // a spool line from before the gate names
+	}
+	return Event{Harness: harness, Name: p.HookEventName, Payload: call.Payload, Env: call.Env, At: at,
+		Redirected: call.Redirected, Redirect: redirect, Approval: call.Approval}
+}
+
+// applyNoPatch handles a call that changes no session. PreCompact, SubagentStop and the tools of a subagent make rows.
+func (g *Ingest) applyNoPatch(ctx context.Context, ev *Event, p Payload, id string) {
+	if g.rec != nil && id != "" {
+		g.rec.record(ctx, *ev, p, id, "")
+	}
+	g.countAllowed(*ev, id)
+	ev.Session = id
+	switch ev.Name {
+	case LimitPending, LimitResume, LimitResumed:
+		for _, s := range g.sinks {
+			s.OnHook(*ev)
+		}
+	case FeedbackSettled:
+		// A spooled or held confirm still counts.
+		if g.inbox != nil {
+			g.inbox.Settle(ctx, p.SessionID, p.Batch, p.OK, p.Error)
+		}
+	}
+}
+
+// applyPatch books the patch of a call, then tells the recorder, the sinks and the hinter.
+func (g *Ingest) applyPatch(ctx context.Context, ev *Event, p Payload, patch session.Patch) {
 	g.track(&patch, ev.Name, p, ev.Approval.Allowed())
 	if ev.Name == "Stop" {
-		if patch.LastMessage == nil && p.TranscriptPath != "" && g.lastMessage != nil {
-			if msg, ok := g.lastMessage(harness, p.TranscriptPath); ok {
-				patch.LastMessage = &msg
-			}
-		}
-		// Needs input: a turn that ends with a question.
-		if patch.LastMessage != nil && patch.Reason != nil && *patch.Reason == session.ReasonTurnEnd && session.TurnQuestion(*patch.LastMessage) != "" {
-			patch.Reason = new(session.ReasonQuestion)
-		}
+		g.stopPatch(&patch, ev.Harness, p)
 	}
 	g.book.Apply(patch)
-	g.countAllowed(ev, patch.ID)
+	g.countAllowed(*ev, patch.ID)
 	ev.Session = patch.ID
 	if ev.Name == "UserPromptSubmit" && g.ownPrompt != nil {
 		ev.Own = g.ownPrompt(patch.ID, p.Prompt)
@@ -324,18 +332,29 @@ func (g *Ingest) apply(ctx context.Context, harness string, call session.HookCal
 		if patch.Reason != nil {
 			reason = *patch.Reason
 		}
-		g.rec.record(ctx, ev, p, patch.ID, reason)
+		g.rec.record(ctx, *ev, p, patch.ID, reason)
 	}
 	if g.questions != nil {
-		g.questions.OnHook(ev)
+		g.questions.OnHook(*ev)
 	}
 	for _, s := range g.sinks {
-		s.OnHook(ev)
+		s.OnHook(*ev)
 	}
 	if patch.Runtime != nil && *patch.Runtime == agent.RuntimeOrca && g.hinter != nil {
 		g.hinter.HintPane(patch.ID)
 	}
-	return g.answer(ev), ev.Session, nil
+}
+
+// stopPatch adds the last reply to the patch of a Stop call. A turn that ends with a question needs input.
+func (g *Ingest) stopPatch(patch *session.Patch, harness string, p Payload) {
+	if patch.LastMessage == nil && p.TranscriptPath != "" && g.lastMessage != nil {
+		if msg, ok := g.lastMessage(harness, p.TranscriptPath); ok {
+			patch.LastMessage = &msg
+		}
+	}
+	if patch.LastMessage != nil && patch.Reason != nil && *patch.Reason == session.ReasonTurnEnd && session.TurnQuestion(*patch.LastMessage) != "" {
+		patch.Reason = new(session.ReasonQuestion)
+	}
 }
 
 func isOpenCode(harness string) bool { return harness == "opencode" || harness == "opencode2" }
@@ -350,85 +369,92 @@ func (g *Ingest) remapCLI(harness string, call session.HookCall, p Payload, at t
 	if h == nil {
 		return session.Patch{}
 	}
-	redirect := call.Redirect
-	if redirect == "" && call.Redirected {
-		redirect = "ci"
-	}
-	ev := Event{Harness: harness, Name: p.HookEventName, Payload: json.RawMessage(call.Payload), Env: clearOrcaEnv(call.Env), At: at,
-		Redirected: call.Redirected, Redirect: redirect, Approval: call.Approval}
-	patch, _ := h.Map(ev)
+	call.Env = clearOrcaEnv(call.Env)
+	patch, _ := h.Map(newEvent(harness, p, call, at))
 	return patch
 }
 
 // route picks the book entry of an OpenCode hook call by its session id, and holds calls that wait for a pane bind.
 func (g *Ingest) route(ctx context.Context, harness string, call session.HookCall, p Payload, patch *session.Patch, at time.Time, replay bool) (held bool) {
-	sid := p.SessionID
-	if sid == "" {
+	if p.SessionID == "" {
 		return false
 	}
 	for {
-		var expireID string
 		g.bindMu.Lock()
-		if !replay {
-			if gr := g.held[sid]; gr != nil {
-				g.appendHeldLocked(gr, heldCall{harness: harness, call: call, at: at})
-				g.bindMu.Unlock()
-				return true
-			}
-		}
-		if e, ok := g.book.OrcaByHarness(sid); ok {
-			patch.ID = e.ID
-			patch.HarnessSession = nil
-			if e.ID != call.Env.PaneKey {
-				patch.Workspace, patch.Terminal, patch.Cwd = nil, nil, nil
-				if p.Cwd != "" {
-					patch.Cwd = new(p.Cwd)
-				}
-			}
-			g.bindMu.Unlock()
-			return false
-		}
-		now := g.clock()
-		if exp, ok := g.unbound[sid]; ok {
-			if now.Before(exp) {
-				*patch = g.remapCLI(harness, call, p, at)
-				g.bindMu.Unlock()
-				return false
-			}
-			delete(g.unbound, sid)
-		}
-		if call.Env.PaneKey == "" {
-			g.bindMu.Unlock()
-			return false
-		}
-		if h := g.byName[harness]; h != nil {
-			if a, ok := h.(Asking); ok && a.Asks(p.HookEventName) {
-				*patch = g.remapCLI(harness, call, p, at)
-				g.bindMu.Unlock()
-				return false
-			}
-		}
-		if replay {
-			*patch = g.remapCLI(harness, call, p, at)
-			g.bindMu.Unlock()
-			return false
-		}
-		if len(g.held) >= maxHeldGroups {
-			if id := g.oldestHeldLocked(); id != "" {
-				gr := g.held[id]
-				gr.toCLI, gr.replaying = true, true
-				g.markUnboundLocked(id, now)
-				expireID = id
-			}
-		}
-		if expireID == "" {
-			g.held[sid] = &holdGroup{calls: []heldCall{{harness: harness, call: call, at: at}}, first: now}
-			g.bindMu.Unlock()
-			return true
-		}
+		held, expire := g.routeLocked(heldCall{harness: harness, call: call, at: at}, p, patch, replay)
 		g.bindMu.Unlock()
-		g.drain(ctx, expireID)
+		if expire == "" {
+			return held
+		}
+		g.drain(ctx, expire)
 	}
+}
+
+// routeLocked is one try of route. When expire names a held group, route drains it and tries again.
+func (g *Ingest) routeLocked(hc heldCall, p Payload, patch *session.Patch, replay bool) (held bool, expire string) {
+	sid, pane := p.SessionID, hc.call.Env.PaneKey
+	if !replay {
+		if gr := g.held[sid]; gr != nil {
+			g.appendHeldLocked(gr, hc)
+			return true, ""
+		}
+	}
+	if e, ok := g.book.OrcaByHarness(sid); ok {
+		patch.ID = e.ID
+		patch.HarnessSession = nil
+		if e.ID != pane {
+			patch.Workspace, patch.Terminal, patch.Cwd = nil, nil, nil
+			if p.Cwd != "" {
+				patch.Cwd = new(p.Cwd)
+			}
+		}
+		return false, ""
+	}
+	now := g.clock()
+	// A call that the harness waits for cannot wait for a pane bind.
+	if !g.unboundLocked(sid, now) {
+		if pane == "" {
+			return false, ""
+		}
+		if !g.asks(hc.harness, p.HookEventName) && !replay {
+			return g.holdLocked(sid, hc, now)
+		}
+	}
+	*patch = g.remapCLI(hc.harness, hc.call, p, hc.at)
+	return false, ""
+}
+
+// unboundLocked reports that no pane binds the session. It drops an old mark.
+func (g *Ingest) unboundLocked(sid string, now time.Time) bool {
+	exp, ok := g.unbound[sid]
+	if !ok {
+		return false
+	}
+	if now.Before(exp) {
+		return true
+	}
+	delete(g.unbound, sid)
+	return false
+}
+
+// asks reports that the harness waits for the answer of the event.
+func (g *Ingest) asks(harness, event string) bool {
+	a, ok := g.byName[harness].(Asking)
+	return ok && a.Asks(event)
+}
+
+// holdLocked starts a held group. A full table first gives its oldest group to expire.
+func (g *Ingest) holdLocked(sid string, hc heldCall, now time.Time) (held bool, expire string) {
+	if len(g.held) >= maxHeldGroups {
+		if id := g.oldestHeldLocked(); id != "" {
+			gr := g.held[id]
+			gr.toCLI, gr.replaying = true, true
+			g.markUnboundLocked(id, now)
+			return false, id
+		}
+	}
+	g.held[sid] = &holdGroup{calls: []heldCall{hc}, first: now}
+	return true, ""
 }
 
 func (g *Ingest) appendHeldLocked(gr *holdGroup, hc heldCall) {
