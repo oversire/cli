@@ -43,7 +43,6 @@ type (
 	Peer        = webserver.Peer
 	Caller      = webserver.Caller
 	Who         = event.Actor
-	Refusal     = app.Refusal
 	RefusalKind = app.Kind
 	Members     = webserver.Members
 )
@@ -79,13 +78,8 @@ var (
 	ReadJSON    = webserver.ReadJSON
 	Decode      = webserver.Decode
 	Refuse      = app.Refuse
-	Status      = webserver.Status
 	Fail        = webserver.Fail
 
-	RefuseDaemon                = webserver.RefuseDaemon
-	RefuseDaemonUnlessHome      = webserver.RefuseDaemonUnlessHome
-	RefuseDaemonUnlessForwarded = webserver.RefuseDaemonUnlessForwarded
-	LocalOrForwarded            = webserver.LocalOrForwarded
-	HumanOnly                   = webserver.HumanOnly
-	ForwardedVia                = webserver.ForwardedVia
+	LocalOrForwarded = webserver.LocalOrForwarded
+	ForwardedVia     = webserver.ForwardedVia
 )

@@ -13,13 +13,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/flow/automation"
+
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/groom"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/internal/flow/automation"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
 	"github.com/oversire/cli/mirror"
@@ -164,7 +165,7 @@ type rig struct {
 	docs     *docs.Book
 	board    *work.Board
 	rows     *rows
-	writer   *capture.Writer
+	writer   *session.Writer
 	reviews  *ai.Outputs
 	app, dir string // the config folder of the app and the folder of the journals
 	g        *groom.Groom
@@ -219,7 +220,7 @@ func newRig(t *testing.T) *rig {
 	r.settings = set
 	clock := func() time.Time { return r.now }
 	r.docs = docs.New(docs.Config{Store: m})
-	r.writer = capture.NewWriter(r.rows, nil, nil, "mbp", "fritz", nil)
+	r.writer = session.NewWriter(r.rows, nil, nil, "mbp", "fritz", nil)
 	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: vendors{r.f}, Settings: set, Rows: r.writer, Store: oplog, Machine: device, Now: clock,
 		Refresh: func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
 			return wire.VendorRefreshAnswer{}, nil
@@ -695,7 +696,7 @@ func TestGroomLineIsAtomic(t *testing.T) {
 	r.must(err)
 	book := docs.New(docs.Config{Store: m})
 	board := work.NewBoard(work.Options{Docs: book, Vendors: vendors{b}, Settings: set, Store: oplog, Machine: device, Now: time.Now,
-		Rows: capture.NewWriter(&rows{}, nil, nil, "mbp", "fritz", nil),
+		Rows: session.NewWriter(&rows{}, nil, nil, "mbp", "fritz", nil),
 		Refresh: func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
 			return wire.VendorRefreshAnswer{}, nil
 		}})

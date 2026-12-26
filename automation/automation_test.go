@@ -13,12 +13,11 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/oversire/cli/automation"
-	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
-	flow "github.com/oversire/cli/internal/flow/automation"
+	"github.com/oversire/cli/internal/flow/automation"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
 	"github.com/oversire/cli/mirror"
@@ -188,7 +187,7 @@ type rig struct {
 	board     *work.Board
 	docs      *docs.Book
 	settings  *settings.Book
-	writer    *capture.Writer
+	writer    *session.Writer
 	rows      *rows
 	app, data string
 	now       time.Time
@@ -226,7 +225,7 @@ func newRig(t *testing.T) *rig {
 	_, err = r.f.Create(t.Context(), r.p, provider.ItemDraft{Title: "A part", Status: "todo", Parent: "i1"})
 	r.must(err)
 	r.docs = docs.New(docs.Config{Store: m, Now: clock})
-	r.writer = capture.NewWriter(r.rows, nil, nil, "mbp", "fritz@example.com", nil)
+	r.writer = session.NewWriter(r.rows, nil, nil, "mbp", "fritz@example.com", nil)
 	r.vendor = &vendors{r.f}
 	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: r.vendor, Settings: r.settings, Store: oplog, Rows: r.writer,
 		Machine: func() string { return "mbp" }, Now: clock,
@@ -297,7 +296,7 @@ func (r *rig) builtin() (builtintest.Tracker, wire.ItemRef, map[string]string) {
 // deps are new for each call, as after a restart: the memory is in its files.
 func (r *rig) deps() automation.Deps {
 	return automation.Deps{Board: r.board, Since: func() time.Time { return r.since }, Settings: r.settings,
-		Memory: automation.NewMemory(filepath.Join(r.data, "automation"), flow.NewAdopter(r.app, filepath.Join(r.data, "adopted.json"))),
+		Memory: automation.NewMemory(filepath.Join(r.data, "automation"), automation.NewAdopter(r.app, filepath.Join(r.data, "adopted.json"))),
 		Owns:   func() bool { return r.owns }, Now: func() time.Time { return r.now }, Log: slog.Default()}
 }
 

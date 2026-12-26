@@ -50,7 +50,6 @@ const (
 	AgentSecretAccount = agent.AgentSecretAccount
 	AgentSecretShared  = agent.AgentSecretShared
 	AllAgents          = agent.AllAgents
-	MaxEnvVars         = agent.MaxEnvVars
 	MaxEnvValue        = agent.MaxEnvValue
 	MaxAccountEnv      = agent.MaxAccountEnv
 	LoginAccountName   = agent.LoginAccountName
@@ -85,14 +84,8 @@ const (
 
 	AgentSourceProbe = agent.AgentSourceProbe
 
-	OriginLogin  = agent.OriginLogin
 	OriginSecret = agent.OriginSecret
 
-	AccountErrUnsupported = agent.AccountErrUnsupported
-	AccountErrFailed      = agent.AccountErrFailed
-
-	KindAgentChanged       = agent.KindAgentChanged
-	KindAgentRemoved       = agent.KindAgentRemoved
 	KindLimitsWarned       = agent.KindLimitsWarned
 	KindLimitsReached      = agent.KindLimitsReached
 	KindLimitsReset        = agent.KindLimitsReset
@@ -104,15 +97,11 @@ var (
 	DefaultAgentLimitLevels = agent.DefaultAgentLimitLevels
 )
 
-func WithPlainRows(rows []AgentEnvVar, plain map[string]string) []AgentEnvVar {
-	return agent.WithPlainRows(rows, plain)
-}
 func ModeFlags(harness string, m AgentMode) ([]string, bool) { return agent.ModeFlags(harness, m) }
 func FlagProblems(flags []string) []string                   { return agent.FlagProblems(flags) }
 func ValidAccountID(s string) bool                           { return agent.ValidAccountID(s) }
 func LoginAccountID(harness string) string                   { return agent.LoginAccountID(harness) }
 func LoginHarness(id string) (string, bool)                  { return agent.LoginHarness(id) }
 func LoginLabel(harness string) string                       { return agent.LoginLabel(harness) }
-func EnvProblems(env []AgentEnvVar, owner string) []string   { return agent.EnvProblems(env, owner) }
 func ValidBaseURL(s string) bool                             { return agent.ValidBaseURL(s) }
 func CheckEnvKey(key string) error                           { return agent.CheckEnvKey(key) }

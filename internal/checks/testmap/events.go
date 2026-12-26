@@ -13,7 +13,7 @@ import (
 	"github.com/oversire/cli/internal/session"
 )
 
-// Events writes event rows. capture.Writer implements it.
+// Events writes event rows. session.Writer implements it.
 type Events interface {
 	AddFor(ctx context.Context, s session.DaemonSession, d event.Draft)
 }

@@ -10,6 +10,5 @@ type (
 	LogLine      = obs.LogLine
 	LogsPage     = server.LogsPage
 	LogsSettings = server.LogsSettings
-	TraceRow     = server.TraceRow
 	TracePage    = server.TracePage
 )

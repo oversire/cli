@@ -36,7 +36,7 @@ type ChangeLabel struct {
 	Color string `json:"color,omitempty"`
 }
 
-// ChangeRequest is an entry of the prs doc. It is a superset of wire.CIPullRef.
+// ChangeRequest is an entry of the prs doc. It is a superset of checks.CIPullRef.
 type ChangeRequest struct {
 	Number         int           `json:"number"`
 	Title          string        `json:"title"`

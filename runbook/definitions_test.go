@@ -21,10 +21,10 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/fleet"
 
-	"github.com/oversire/cli/capture"
 	agentdir "github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/flow/runbook/runbooktest"
+	"github.com/oversire/cli/internal/session"
 
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
@@ -666,7 +666,7 @@ func newGroupRig(t *testing.T) *groupRig {
 
 	index := binding.NewIndex("mbp", nil)
 	oplog.OnApply(func(ops []wire.StoreOp, _ int) { index.Apply(ops) })
-	writer := capture.NewWriter(rows, nil, nil, "mbp", "fritz", nil)
+	writer := session.NewWriter(rows, nil, nil, "mbp", "fritz", nil)
 	board := work.NewBoard(work.Options{Docs: d, Settings: set, Rows: writer, Machine: device, Now: home.c.Now})
 	binder := binding.NewBinder(binding.Options{Index: index, Settings: set, Now: home.c.Now,
 		Records: fleet.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, device),

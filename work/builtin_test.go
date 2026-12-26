@@ -15,13 +15,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/signedfile"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
+	sessionbook "github.com/oversire/cli/internal/session"
 
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/settings"
@@ -121,7 +121,7 @@ func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
 		r.mu.Unlock()
 		return poller.Refresh(ctx, vr)
 	}
-	r.writer = capture.NewWriter(rows, nil, nil, "mbp", "fritz@example.com", nil)
+	r.writer = sessionbook.NewWriter(rows, nil, nil, "mbp", "fritz@example.com", nil)
 	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: linkedDesk{desk, r.linked}, Settings: set, Store: oplog, Rows: r.writer, Machine: device,
 		Refresh: refresh, Now: func() time.Time { return time.Now().Add(time.Duration(r.late.Load())) }})
 	r.actions(dir, time.Now)

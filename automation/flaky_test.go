@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/automation"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/provider"

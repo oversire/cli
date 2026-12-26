@@ -76,7 +76,7 @@ When the runtime gives a feature that no capability names yet:
 
 ## 7. Events
 
-Each session of the runtime gives event rows (see [events.md](events.md)). The session book makes them for you: `capture.SessionRows` writes `session.*`, `turn.*` and `wait.*` from the state changes of each session. Thus a runtime that reports its sessions to the book needs no more code. Check these points:
+Each session of the runtime gives event rows (see [events.md](events.md)). The session book makes them for you: `session.SessionRows` writes `session.*`, `turn.*` and `wait.*` from the state changes of each session. Thus a runtime that reports its sessions to the book needs no more code. Check these points:
 
 - The session states go through `working`, `waiting` (with a reason), `limited` and `done` or `failed`. A missing state gives a missing row.
 - Set `Key` (the start key, for example `work:OVERSIRE-12`), `Cwd` and `Branch` on the session. The writer finds the item from them.

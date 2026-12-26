@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"github.com/oversire/cli/internal/checks"
-	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/vendors"
 )
@@ -16,25 +15,14 @@ type Capability = vendors.Capability
 
 // The capabilities of a tracker. internal/tracker/source holds them.
 const (
-	CapPriority         = source.CapPriority
-	CapSubItems         = source.CapSubItems
-	CapDates            = source.CapDates
-	CapEstimate         = source.CapEstimate
-	CapIntake           = source.CapIntake
-	CapLabels           = source.CapLabels
-	CapEpics            = source.CapEpics
-	CapEpicHealth       = source.CapEpicHealth
-	CapAttachmentRemove = source.CapAttachmentRemove
-	CapCommentEdit      = source.CapCommentEdit
-	CapLinkRemove       = source.CapLinkRemove
-	CapItemRemove       = source.CapItemRemove
+	CapPriority = source.CapPriority
+	CapLabels   = source.CapLabels
+	CapEpics    = source.CapEpics
 )
 
 // The flags of a code host and a CI: they have no interface.
 const (
-	CapChangeActions = code.CapChangeActions
-	CapRerun         = checks.CapRerun
-	CapCancel        = checks.CapCancel
+	CapRerun = checks.CapRerun
 )
 
 // Each of these has one interface.

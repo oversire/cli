@@ -47,6 +47,10 @@ func TestChangedPaths(t *testing.T) {
 	write(t, filepath.Join(dir, "d.txt"), "d")
 	gitOut(t, dir, "add", "d.txt")
 	gitOut(t, dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "d") // a commit on the branch
+	// Git quotes such names without -z: one is in the diff, one is untracked.
+	write(t, filepath.Join(dir, "é d.txt"), "e")
+	gitOut(t, dir, "add", "é d.txt")
+	write(t, filepath.Join(dir, " new\nline.txt"), "n")
 	// A new commit on the base does not count.
 	write(t, filepath.Join(repo, "main.txt"), "m")
 	gitOut(t, repo, "add", ".")
@@ -57,7 +61,7 @@ func TestChangedPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	slices.Sort(got)
-	want := []string{"a.txt", "d.txt", "new/c.txt", "src/b.txt"}
+	want := []string{" new\nline.txt", "a.txt", "d.txt", "new/c.txt", "src/b.txt", "é d.txt"}
 	if !slices.Equal(got, want) {
 		t.Errorf("paths %v, want %v", got, want)
 	}

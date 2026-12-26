@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/orca"
 	"github.com/oversire/cli/internal/core/config"
@@ -44,7 +43,7 @@ func (c *cli) buildSessionBook(ctx context.Context, p *parts) error {
 		return r.Item.Key
 	})
 	email, _, _ := c.cmds.Run(ctx, "git", []string{"config", "--global", "user.email"}, nil)
-	capt := capture.NewWriter(rows, places, book, cfg.Machine(), strings.TrimSpace(string(email)), c.log)
+	capt := session.NewWriter(rows, places, book, cfg.Machine(), strings.TrimSpace(string(email)), c.log)
 	updates.WithEvents(capt)
 	// The explicit Claude accounts of the sessions. The artifact router asks them.
 	accounts := session.NewAccounts(filepath.Join(data, "session-accounts.json"), book, time.Now).WithEvents(capt)

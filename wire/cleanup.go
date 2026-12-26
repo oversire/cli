@@ -10,7 +10,6 @@ type (
 )
 
 const (
-	CleanupCard         = cleanup.CleanupCard
 	CleanupWorktree     = cleanup.CleanupWorktree
 	CleanupGroup        = cleanup.CleanupGroup
 	CleanupLocalBranch  = cleanup.CleanupLocalBranch

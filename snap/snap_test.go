@@ -24,10 +24,11 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/snap"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
 	"github.com/oversire/cli/launch"
@@ -37,7 +38,6 @@ import (
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/snap"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -164,7 +164,7 @@ func newRig(t *testing.T) *rig {
 	r.set, err = settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: rows{r}})
 	must(err)
 
-	writer := capture.NewWriter(rows{r}, nil, nil, "mbp", "fritz", nil)
+	writer := session.NewWriter(rows{r}, nil, nil, "mbp", "fritz", nil)
 	board := work.NewBoard(work.Options{Docs: d, Vendors: vendors{r.tracker}, Settings: r.set, Rows: writer,
 		Machine: func() string { return "mbp" }, Now: clock,
 		Refresh: func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {

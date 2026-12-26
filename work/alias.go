@@ -7,7 +7,6 @@ import (
 	"github.com/oversire/cli/internal/flow/views"
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/usage/insights"
-	"github.com/oversire/cli/internal/vendors"
 )
 
 type (
@@ -17,12 +16,8 @@ type (
 	Context         = views.Context
 	ContextOptions  = views.ContextOptions
 	Creates         = work.Creates
-	Item            = work.Item
 	NewItem         = work.NewItem
 	Options         = work.Options
-	Plan            = work.Plan
-	PlanNode        = work.PlanNode
-	PlanScope       = work.PlanScope
 	QueueFact       = queue.QueueFact
 	Receipts        = work.Receipts
 	Relations       = work.Relations
@@ -34,9 +29,6 @@ type (
 )
 
 var (
-	Atomic           = work.Atomic
-	CleanAreas       = work.CleanAreas
-	KeyOrder         = work.KeyOrder
 	NewBatches       = work.NewBatches
 	NewBoard         = work.NewBoard
 	NewCatchUps      = work.NewCatchUps
@@ -57,7 +49,3 @@ var (
 	PlanViewActions  = work.PlanViewActions
 	SignalsOf        = work.SignalsOf
 )
-
-func Need[T any](b *Board, p vendors.Adapter, what string) (T, error) {
-	return work.Need[T](b, p, what)
-}

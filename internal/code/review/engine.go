@@ -100,7 +100,7 @@ type Bindings interface {
 	Children(parent string) []binding.WorktreeBinding
 }
 
-// EventAdder takes the event rows (capture.Writer).
+// EventAdder takes the event rows (session.Writer).
 type EventAdder interface {
 	AddSession(ctx context.Context, session string, d event.Draft)
 }

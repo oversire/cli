@@ -29,7 +29,7 @@ func (s *Store) Prune(ctx context.Context, now time.Time) (int, error) {
 			return err
 		})
 		if err != nil {
-			return total, fmt.Errorf("events: prune: %w", err)
+			return total, fmt.Errorf("usage: prune: %w", err)
 		}
 		s.Invalidate()
 	}

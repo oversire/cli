@@ -73,7 +73,7 @@ type RemovedStore interface {
 	SetRemoved(harness string, removed bool) error
 }
 
-// EventAdder takes the event rows of the hooks (capture.Writer).
+// EventAdder takes the event rows of the hooks (session.Writer).
 type EventAdder interface {
 	AddSession(ctx context.Context, session string, d event.Draft)
 }

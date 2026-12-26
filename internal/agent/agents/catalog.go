@@ -29,7 +29,7 @@ type Accounts interface {
 	Account(id string) (agent.AgentAccountDef, bool, error)
 }
 
-// Rows takes the event rows (*capture.Writer).
+// Rows takes the event rows (*session.Writer).
 type Rows interface {
 	Add(ctx context.Context, d event.Draft)
 }

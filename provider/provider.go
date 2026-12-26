@@ -30,7 +30,6 @@ type (
 	ChangeAuthor       = code.ChangeAuthor
 	ChangeLabel        = code.ChangeLabel
 	ChangeRequest      = code.ChangeRequest
-	ChangeFile         = code.ChangeFile
 	ChangeDraft        = code.ChangeDraft
 	CommitFileReader   = code.CommitFileReader
 	OwnerLister        = code.OwnerLister
@@ -42,6 +41,5 @@ type (
 	CommitChecker      = checks.CommitChecker
 
 	RepoWebhook        = vendors.RepoWebhook
-	RepoWebhookSpec    = vendors.RepoWebhookSpec
 	RepoWebhookManager = vendors.RepoWebhookManager
 )

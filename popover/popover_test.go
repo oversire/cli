@@ -12,10 +12,10 @@ import (
 
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/notify/notices"
+	"github.com/oversire/cli/internal/notify/popover"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/popover"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -127,7 +127,7 @@ func TestPopover(t *testing.T) {
 			srv.Handle(server.Route{Pattern: p, Access: server.Member, Handle: record})
 		}
 		desk := notices.NewDesk(notices.Sources{}, webserver.NewNotifyClients(srv), func() time.Time { return now })
-		pop := popover.New(popover.Sources{
+		pop := popover.NewBuilder(popover.Sources{
 			Needs:  func(context.Context) wire.NeedsList { return wire.NeedsList{Rows: tc.in.rows} },
 			Runs:   func() map[string][]wire.CIRun { return map[string][]wire.CIRun{"o/r": tc.in.runs} },
 			ItemOf: func(string, wire.CIRun) string { return "A-1" },

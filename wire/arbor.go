@@ -11,7 +11,6 @@ type (
 
 const (
 	ArborOff         = arbor.ArborOff
-	ArborStarting    = arbor.ArborStarting
 	ArborRunning     = arbor.ArborRunning
 	ArborOld         = arbor.ArborOld
 	ArborFailed      = arbor.ArborFailed

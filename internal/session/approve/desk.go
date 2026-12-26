@@ -22,7 +22,7 @@ type ActivityRows interface {
 	Between(ctx context.Context, kinds []string, since, until time.Time, limit int) ([]event.Record, error)
 }
 
-// EventAdder writes event rows (capture.Writer).
+// EventAdder writes event rows (session.Writer).
 type EventAdder interface {
 	AddSession(ctx context.Context, session string, d event.Draft)
 }

@@ -8,12 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/flow/automation"
+
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/groom"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/internal/flow/automation"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"

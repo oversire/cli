@@ -52,7 +52,7 @@ type Heads interface {
 	GroupRepos(ctx context.Context, root, key string) ([]review.ReviewRepo, bool, error)
 }
 
-// EventAdder takes the event rows (capture.Writer).
+// EventAdder takes the event rows (session.Writer).
 type EventAdder interface {
 	AddSession(ctx context.Context, session string, d event.Draft)
 }

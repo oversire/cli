@@ -1117,7 +1117,7 @@ The daemon keeps the row and its summary. After 90 days it clears the payload an
 
 `GET /v1/events` (the ProviderEvent hints) keeps its last 2000 entries in `core.db`, so the feed lives through a restart.
 
-The daemon writes these rows itself (package `capture`, OVERSIRE-380):
+The daemon writes these rows itself (`session.Writer`, OVERSIRE-380):
 
 | Source | Rows |
 |---|---|
@@ -2104,7 +2104,6 @@ The layout:
 | `cmd/oversire` | The commands. |
 | `wire` | The Go types of the wire contract. |
 | `digest` | The transcript readers that make a `SessionDigest`. |
-| `capture` | Makes the event rows of the daemon: the hook calls, the questions, the reviews and the runbooks. |
 | `events` | The events table: the store on `core.db`, the move of an old `events.db`, the item links, the outbox to the home, the spool, the item resolver and the `/v1/events` routes. |
 | `lease` | The leases of the home member: the book in `leases.json` and the `/v1/leases` routes. |
 | `internal/core/obs` | The trace, the line of each unit of work and the log of the daemon. |

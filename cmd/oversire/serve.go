@@ -12,7 +12,6 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/catalog"
 	"github.com/oversire/cli/enhance"
 	"github.com/oversire/cli/events"
@@ -109,7 +108,7 @@ type parts struct {
 	hints       *vendors.Hints
 	book        *session.Book
 	places      *events.Resolver
-	capt        *capture.Writer
+	capt        *session.Writer
 	accounts    *session.Accounts
 	watch       *sessionhooks.Watch
 	sessionRows *session.SessionRows

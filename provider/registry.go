@@ -19,7 +19,6 @@ const (
 	LayerCodeHost = vendors.LayerCodeHost
 	LayerCI       = vendors.LayerCI
 
-	AuthBuiltin    = vendors.AuthBuiltin
 	BuiltinID      = vendors.BuiltinID
 	BuiltinAccount = vendors.BuiltinAccount
 )

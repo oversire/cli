@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/automation"
+	"github.com/oversire/cli/internal/flow/automation"
 	"github.com/oversire/cli/internal/flow/pace"
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/wire"
