@@ -76,8 +76,3 @@ func (s *Service) stableLocal(rec Record) string {
 	}
 	return s.web() + "/artifacts/" + rec.LinkToken
 }
-
-// local gives the same stable link, for the local field of a row and for "Open local".
-func (s *Service) local(rec Record) string {
-	return s.stableLocal(rec)
-}
