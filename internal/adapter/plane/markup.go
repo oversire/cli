@@ -55,7 +55,7 @@ func (w *writer) read(html string, name func(id string) string) string {
 }
 
 // entities is the list of the Swift code, with amp last. html.UnescapeString decodes more.
-var entities = [][2]string{{"&lt;", "<"}, {"&gt;", ">"}, {"&quot;", `"`}, {"&#39;", "'"}, {"&#x27;", "'"},
+var entities = [][2]string{{"&lt;", "<"}, {"&gt;", ">"}, {"&quot;", `"`}, {"&#39;", "'"}, {"&#x27;", "'"}, //nolint:gochecknoglobals // a fixed table that no code changes
 	{"&nbsp;", " "}, {"&#160;", " "}, {"&amp;", "&"}}
 
 func decodeEntities(s string) string {
@@ -122,7 +122,7 @@ func (w *writer) add(s ...string) {
 // ends: as in Swift, "\r\n" is one character, so it does not end with "\n".
 func (w *writer) ends(s string) bool {
 	tail := string(w.out[max(0, len(w.out)-len(s)-1):])
-	return strings.HasSuffix(tail, s) && !(strings.HasPrefix(s, "\n") && tail == "\r"+s)
+	return strings.HasSuffix(tail, s) && (!strings.HasPrefix(s, "\n") || tail != "\r"+s)
 }
 
 func (w *writer) newLine() {
@@ -186,9 +186,9 @@ func (w *writer) block() {
 	}
 }
 
-var inCell = []string{"p", "div", "br", "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6"}
+var inCell = []string{"p", "div", "br", "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6"} //nolint:gochecknoglobals // a fixed table that no code changes
 
-var marks = map[string]string{"strong": "**", "b": "**", "em": "_", "i": "_", "s": "~~", "del": "~~", "strike": "~~"}
+var marks = map[string]string{"strong": "**", "b": "**", "em": "_", "i": "_", "s": "~~", "del": "~~", "strike": "~~"} //nolint:gochecknoglobals // a fixed table that no code changes
 
 func (w *writer) tag(t tag) {
 	// A table cell holds one line. Its paragraphs and breaks become spaces.
@@ -747,7 +747,7 @@ const (
 	wrapped  = `(` + solid + `|` + solid + `[^` + lineEnds + `]*?` + solid + `)`
 )
 
-var inlineRules = []struct {
+var inlineRules = []struct { //nolint:gochecknoglobals // a fixed table that no code changes
 	re *regexp.Regexp
 	to string
 }{
@@ -758,7 +758,7 @@ var inlineRules = []struct {
 	{regexp.MustCompile(`~~` + wrapped + `~~`), `<s>${1}</s>`},
 }
 
-var escaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")
+var escaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;") //nolint:gochecknoglobals // a fixed table that no code changes
 
 func escape(s string) string { return escaper.Replace(s) }
 

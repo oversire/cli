@@ -93,9 +93,10 @@ func broken(files []goFile) []string {
 			// An external test is a client of its package. It can drive the package through the edges.
 			case from != "" && !allows(from, to) && (!f.client || !slices.Contains(edges, to)):
 				out = append(out, f.path+" imports "+local+": "+from+" cannot import "+to)
-			case !inside && to == "adapter" && dir != "cmd/oversire" && dir != "provider/providertest" &&
+			// cmd/plane-move reads the text of Plane. It goes away with the move.
+			case !inside && to == "adapter" && dir != "cmd/oversire" && dir != "cmd/plane-move" && dir != "provider/providertest" &&
 				!strings.HasSuffix(f.path, "_test.go"):
-				out = append(out, f.path+" imports "+local+": only cmd/oversire, providertest and a test import an adapter")
+				out = append(out, f.path+" imports "+local+": only cmd/oversire, cmd/plane-move, providertest and a test import an adapter")
 			}
 		}
 	}
@@ -172,6 +173,7 @@ func TestImportRules(t *testing.T) {
 		{"a base package imports a base package", "internal/core/gitremote/remote.go", "internal/core/proc", 0},
 		{"a folder below a unit", "internal/adapter/plane/api.go", "internal/adapter/httpx", 0},
 		{"cmd/oversire imports an adapter", "cmd/oversire/serve.go", "internal/adapter/github", 0},
+		{"the move tool imports an adapter", "cmd/plane-move/convert.go", "internal/adapter/plane", 0},
 		{"the old tree imports core", "provider/gate.go", "internal/core/obs", 0},
 		{"an external test of a module imports an edge", "internal/fleet/sync_test.go", "internal/server", 0},
 	} {

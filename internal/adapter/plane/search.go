@@ -8,17 +8,17 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 var keyRE = regexp.MustCompile(`^[A-Za-z0-9]+-[0-9]+$`)
 
 // ItemByKey finds the item of the workspace with this key, in any project.
-func (t *tracker) ItemByKey(ctx context.Context, key string) (wire.ItemRef, error) {
-	notFound := &provider.Error{Kind: provider.ErrNotFound}
+func (t *tracker) ItemByKey(ctx context.Context, key string) (vendors.ItemRef, error) {
+	notFound := &vendors.Error{Kind: vendors.ErrNotFound}
 	if !keyRE.MatchString(key) {
-		return wire.ItemRef{}, notFound
+		return vendors.ItemRef{}, notFound
 	}
 	upper := strings.ToUpper(key)
 	if r, ok := t.keptRef(func(_, other string) bool { return strings.ToUpper(other) == upper }); ok {
@@ -33,17 +33,17 @@ func (t *tracker) ItemByKey(ctx context.Context, key string) (wire.ItemRef, erro
 	err := t.get(ctx, t.api.v2()+"/work-items/"+upper+"/", nil, &r)
 	switch {
 	case gone(err):
-		return wire.ItemRef{}, notFound
+		return vendors.ItemRef{}, notFound
 	case err != nil:
-		return wire.ItemRef{}, err
+		return vendors.ItemRef{}, err
 	case r.ID == "" || r.Sequence == 0:
-		return wire.ItemRef{}, provider.Decoding("Plane gave no work item")
+		return vendors.ItemRef{}, vendors.Decoding("Plane gave no work item")
 	}
 	prefix := upper[:strings.LastIndex(upper, "-")]
 	pid := string(cmp.Or(r.ProjectID, r.Project))
 	if pid == "" {
 		if _, err := t.listProjects(ctx); err != nil {
-			return wire.ItemRef{}, err
+			return vendors.ItemRef{}, err
 		}
 		t.mu.Lock()
 		for id, s := range t.projects {
@@ -53,21 +53,21 @@ func (t *tracker) ItemByKey(ctx context.Context, key string) (wire.ItemRef, erro
 		}
 		t.mu.Unlock()
 		if pid == "" {
-			return wire.ItemRef{}, notFound
+			return vendors.ItemRef{}, notFound
 		}
 	}
 	var identifier string
 	t.with(pid, func(s *project) { identifier = cmp.Or(s.identifier, prefix) })
-	out := t.newRef(wire.ProjectRef{Account: t.account, ID: pid, Key: identifier}, string(r.ID),
+	out := t.newRef(vendors.ProjectRef{Account: t.account, ID: pid, Key: identifier}, string(r.ID),
 		identifier+"-"+strconv.Itoa(r.Sequence))
 	t.keepRef(out)
 	return out, nil
 }
 
 // SearchItems: a kept item comes in full. Another hit has only the id, the title and the key.
-func (t *tracker) SearchItems(ctx context.Context, query string, projects []wire.ProjectRef, limit int) ([]provider.Item, error) {
+func (t *tracker) SearchItems(ctx context.Context, query string, projects []vendors.ProjectRef, limit int) ([]source.Item, error) {
 	text := strings.TrimSpace(query)
-	out := []provider.Item{}
+	out := []source.Item{}
 	if text == "" || limit <= 0 || projects != nil && len(projects) == 0 {
 		return out, nil
 	}
@@ -82,7 +82,7 @@ func (t *tracker) SearchItems(ctx context.Context, query string, projects []wire
 		return nil, err
 	}
 	if r.Issues == nil {
-		return nil, provider.Decoding("the answer of Plane has no list")
+		return nil, vendors.Decoding("the answer of Plane has no list")
 	}
 	for _, hit := range r.Issues {
 		pid := string(hit.ProjectID)
@@ -103,7 +103,7 @@ type searchHit struct {
 }
 
 // searchQuery: only holds the ids of projects. The search of Plane takes one project or all.
-func searchQuery(text string, projects []wire.ProjectRef, only map[string]bool, limit int) url.Values {
+func searchQuery(text string, projects []vendors.ProjectRef, only map[string]bool, limit int) url.Values {
 	q := url.Values{"search": {text}, "workspace_search": {"true"}, "limit": {strconv.Itoa(limit)}}
 	switch {
 	case len(only) == 1:
@@ -116,8 +116,8 @@ func searchQuery(text string, projects []wire.ProjectRef, only map[string]bool, 
 }
 
 // found gives the kept item of a hit, else an item with the id, the title and the key.
-func (t *tracker) found(projectID string, hit searchHit) provider.Item {
-	var item provider.Item
+func (t *tracker) found(projectID string, hit searchHit) source.Item {
+	var item source.Item
 	var kept bool
 	t.with(projectID, func(s *project) {
 		s.identifier = cmp.Or(hit.Identifier, s.identifier)
@@ -127,7 +127,7 @@ func (t *tracker) found(projectID string, hit searchHit) provider.Item {
 		return item
 	}
 	key := hit.Identifier + "-" + strconv.Itoa(hit.Sequence)
-	item = provider.Item{ID: string(hit.ID), Key: key, Title: key, URL: t.api.itemURL(key),
+	item = source.Item{ID: string(hit.ID), Key: key, Title: key, URL: t.api.itemURL(key),
 		Fields: map[string]string{}, Assignees: []string{}, Labels: []string{}}
 	if hit.Name != nil {
 		item.Title = *hit.Name

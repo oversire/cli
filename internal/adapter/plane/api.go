@@ -18,7 +18,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const (
@@ -29,8 +30,8 @@ const (
 
 type api struct {
 	host, web, workspace, token string
-	http                        provider.HTTP // through the gate
-	plain                       provider.HTTP // no key and no gate, for storage
+	http                        HTTP // through the gate
+	plain                       HTTP // no key and no gate, for storage
 	log                         *slog.Logger
 }
 
@@ -44,7 +45,7 @@ func (a *api) projectWeb(project string) string {
 func (a *api) itemURL(key string) string { return a.web + "/" + a.workspace + "/browse/" + key + "/" }
 
 // timeout limits one attempt, with the read of the body. It is below the gate, so a wait there does not count.
-type timeout struct{ base provider.HTTP }
+type timeout struct{ base HTTP }
 
 func (t timeout) Do(req *http.Request) (*http.Response, error) {
 	ctx, cancel := context.WithTimeout(req.Context(), attemptTimeout)
@@ -75,11 +76,11 @@ func (a *api) send(ctx context.Context, method, path string, query url.Values, b
 	}
 	resp, err := a.http.Do(req)
 	if err != nil {
-		var known *provider.Error // the block of the gate
+		var known *vendors.Error // the block of the gate
 		if errors.As(err, &known) {
 			return err
 		}
-		return provider.Transport(err)
+		return vendors.Transport(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	return a.answer(req, resp, out)
@@ -100,7 +101,7 @@ func (a *api) request(ctx context.Context, method, path string, query url.Values
 	}
 	req, err := http.NewRequestWithContext(ctx, method, address, payload)
 	if err != nil {
-		return nil, provider.Transport(err)
+		return nil, vendors.Transport(err)
 	}
 	req.Header.Set("X-Api-Key", a.token)
 	req.Header.Set("Accept", "application/json")
@@ -118,20 +119,20 @@ func (a *api) answer(req *http.Request, resp *http.Response, out any) error {
 		if err != nil {
 			to = &url.URL{}
 		}
-		return provider.Vendor(strconv.Itoa(resp.StatusCode), "Plane moved to "+to.Scheme+"://"+to.Host+". Set it as the host.")
+		return vendors.Vendor(strconv.Itoa(resp.StatusCode), "Plane moved to "+to.Scheme+"://"+to.Host+". Set it as the host.")
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
-		return provider.Transport(err)
+		return vendors.Transport(err)
 	}
 	if resp.StatusCode >= 300 {
 		return a.failure(resp, data)
 	}
 	if len(data) > maxBody {
-		return provider.Decoding("the answer of Plane is too large")
+		return vendors.Decoding("the answer of Plane is too large")
 	}
 	if out != nil && json.Unmarshal(data, out) != nil {
-		return provider.Decoding("the answer of Plane has a wrong form")
+		return vendors.Decoding("the answer of Plane has a wrong form")
 	}
 	return nil
 }
@@ -145,14 +146,14 @@ func (a *api) failure(resp *http.Response, data []byte) error {
 	}
 	_ = json.Unmarshal(data, &body) // an HTML page has no text for the user
 	str := func(v any) string { s, _ := v.(string); return s }
-	if resp.StatusCode == http.StatusNotFound && str(body.Code) == provider.CodePendingIntake {
-		return provider.Vendor(provider.CodePendingIntake, a.clean(cmp.Or(str(body.Error), "The item is pending in the intake")))
+	if resp.StatusCode == http.StatusNotFound && str(body.Code) == vendors.CodePendingIntake {
+		return vendors.Vendor(vendors.CodePendingIntake, a.clean(cmp.Or(str(body.Error), "The item is pending in the intake")))
 	}
 	message := "Plane gave HTTP " + strconv.Itoa(resp.StatusCode)
 	if text := cmp.Or(str(body.Detail), str(body.Error), str(body.Message)); text != "" {
 		message = "Plane: " + a.clean(text)
 	}
-	return provider.StatusError(resp.StatusCode, resp.Header, message)
+	return vendors.StatusError(resp.StatusCode, vendors.RetryAfter(resp.Header.Get("Retry-After")), message)
 }
 
 // clean removes the token and cuts the text.
@@ -191,7 +192,7 @@ func (r *rows) add(page []json.RawMessage) (int, error) {
 			Member ref `json:"member"`
 		}
 		if json.Unmarshal(data, &key) != nil {
-			return 0, provider.Decoding("a row of a Plane list has a wrong form")
+			return 0, vendors.Decoding("a row of a Plane list has a wrong form")
 		}
 		id := cmp.Or(key.ID, key.Issue, key.Member)
 		if id != "" && !r.seen[id] {
@@ -207,7 +208,7 @@ func decodeRows[T any](list []row) ([]T, error) {
 	out := make([]T, len(list))
 	for i, r := range list {
 		if json.Unmarshal(r.data, &out[i]) != nil {
-			return nil, provider.Decoding("a row of a Plane list has a wrong type")
+			return nil, vendors.Decoding("a row of a Plane list has a wrong type")
 		}
 	}
 	return out, nil
@@ -216,7 +217,7 @@ func decodeRows[T any](list []row) ([]T, error) {
 const uploadTimeout = 2 * time.Minute
 
 // upload sends a file to the storage form of an attachment. The address is signed, so no error holds it.
-func (a *api) upload(ctx context.Context, address string, fields map[string]any, f provider.Upload) error {
+func (a *api) upload(ctx context.Context, address string, fields map[string]any, f source.Upload) error {
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	for _, key := range slices.Sorted(maps.Keys(fields)) {
@@ -241,7 +242,7 @@ func (a *api) upload(ctx context.Context, address string, fields map[string]any,
 	}
 	limited, cancel := context.WithTimeout(ctx, uploadTimeout)
 	defer cancel()
-	silent := &provider.Error{Kind: provider.ErrTransport, Message: "Storage gave no answer for " + f.Name}
+	silent := &vendors.Error{Kind: vendors.ErrTransport, Message: "Storage gave no answer for " + f.Name}
 	req, err := http.NewRequestWithContext(limited, http.MethodPost, address, &body)
 	if err != nil {
 		return silent
@@ -257,7 +258,7 @@ func (a *api) upload(ctx context.Context, address string, fields map[string]any,
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		status := strconv.Itoa(resp.StatusCode)
-		return provider.Vendor(status, "Storage gave HTTP "+status+" for "+f.Name)
+		return vendors.Vendor(status, "Storage gave HTTP "+status+" for "+f.Name)
 	}
 	return nil
 }
@@ -293,7 +294,7 @@ func (a *api) page(ctx context.Context, path string, query url.Values) (page, er
 		return page{}, err
 	}
 	if p.Results == nil {
-		return page{}, provider.Decoding("the answer of Plane has no list")
+		return page{}, vendors.Decoding("the answer of Plane has no list")
 	}
 	return p, nil
 }

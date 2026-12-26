@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/adapter/adaptertest"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 func TestSetBlock(t *testing.T) {
@@ -22,7 +22,7 @@ func TestSetBlock(t *testing.T) {
 		later = `<p>A later note &nbsp;</p>`
 	)
 	legacy := "<p>Cat Eye block ▾ (Cat Eye updates this part)</p>" + old + "<p>Cat Eye block ▴</p>"
-	work := wire.ItemRef{Project: ocral, ID: "w1", Key: "OVERSIRE-1"}
+	work := vendors.ItemRef{Project: ocral, ID: "w1", Key: "OVERSIRE-1"}
 	url := host + "/projects/" + pid + "/issues/w1/"
 	for _, c := range []struct {
 		name, body, want string // want "": no write
@@ -41,10 +41,10 @@ func TestSetBlock(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			item, err := json.Marshal(map[string]string{"id": "w1", "description_html": c.body})
 			check(t, err)
-			answers := providertest.NewAnswers()
-			answers.On("GET", url, providertest.Answer{Body: string(item)})
-			answers.On("PATCH", url, providertest.Answer{Body: "{}"})
-			p := build(t, provider.Account{ID: ocral.Account, Token: token}, env(answers, newClock())).(provider.BlockWriter)
+			answers := adaptertest.NewAnswers()
+			answers.On("GET", url, adaptertest.Answer{Body: string(item)})
+			answers.On("PATCH", url, adaptertest.Answer{Body: "{}"})
+			p := build(t, vendors.Account{ID: ocral.Account, Token: token}, env(answers, newClock())).(source.BlockWriter)
 			changed, err := p.SetBlock(ctx, work, "- Session: done")
 			if (err != nil) != c.fails || changed != (c.want != "") {
 				t.Fatalf("changed %t, error %v", changed, err)

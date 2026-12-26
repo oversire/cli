@@ -17,9 +17,10 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/adapter/adaptertest"
+	"github.com/oversire/cli/internal/adapter/plane"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const (
@@ -28,59 +29,59 @@ const (
 	intake = p1 + "intake-issues/i2/"
 )
 
-var asked = provider.IntakeItem{ID: "n2", WorkItemID: "i2"}
+var asked = source.IntakeItem{ID: "n2", WorkItemID: "i2"}
 
 func ptr[T any](v T) *T { return &v }
 
 func TestWriteBodies(t *testing.T) {
-	triage := func(a provider.IntakeAction) func(tracker) error {
+	triage := func(a source.IntakeAction) func(tracker) error {
 		return func(p tracker) error { return p.Triage(ctx, project, asked, a) }
 	}
 	status := func(body string) []string { return []string{"PATCH " + intake + "status/ " + body} }
-	related := func(kind wire.RelationKind, id string) wire.ItemRelation {
-		return wire.ItemRelation{Kind: kind, Item: ref(id)}
+	related := func(kind source.RelationKind, id string) source.ItemRelation {
+		return source.ItemRelation{Kind: kind, Item: ref(id)}
 	}
 	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.Local)
-	epic := provider.Epic{ID: "m1", Project: project}
+	epic := source.Epic{ID: "m1", Project: project}
 	for _, c := range []struct {
 		name  string
 		write func(tracker) error
 		want  []string
 		err   error
 	}{
-		{name: "an empty patch", write: func(p tracker) error { return p.Update(ctx, ref("i1"), wire.ItemPatch{}) }},
+		{name: "an empty patch", write: func(p tracker) error { return p.Update(ctx, ref("i1"), source.ItemPatch{}) }},
 		{name: "a patch that clears", write: func(p tracker) error {
-			return p.Update(ctx, ref("i1"), wire.ItemPatch{Parent: ptr(""), StartDate: ptr(""), DueDate: ptr(""),
+			return p.Update(ctx, ref("i1"), source.ItemPatch{Parent: ptr(""), StartDate: ptr(""), DueDate: ptr(""),
 				Assignees: []string{}, Labels: []string{}})
 		}, want: []string{patchI + ` {"assignees":[],"labels":[],"parent":null,"start_date":null,"target_date":null}`}},
 		{name: "a patch with values", write: func(p tracker) error {
-			return p.Update(ctx, ref("i1"), wire.ItemPatch{Title: ptr("New"), Status: ptr("s2"), Priority: ptr("low"),
+			return p.Update(ctx, ref("i1"), source.ItemPatch{Title: ptr("New"), Status: ptr("s2"), Priority: ptr("low"),
 				BodyMarkdown: ptr("**b**"), Parent: ptr("i2"), DueDate: ptr("2026-12-01"), Assignees: []string{"u1"}})
 		}, want: []string{patchI + ` {"assignees":["u1"],"description_html":"<p><strong>b</strong></p>","name":"New","parent":"i2",` +
 			`"priority":"low","state":"s2","target_date":"2026-12-01"}`}},
 		{name: "a short draft", write: func(p tracker) error {
-			made, err := p.Create(ctx, project, provider.ItemDraft{Title: "T"})
+			made, err := p.Create(ctx, project, source.ItemDraft{Title: "T"})
 			if made.Key != "ENG-101" || !strings.HasSuffix(made.URL, "/acme/browse/ENG-101/") {
 				t.Error("the new ref:", made)
 			}
 			return err
 		}, want: []string{issues + ` {"name":"T"}`}},
 		{name: "a full draft", write: func(p tracker) error {
-			_, err := p.Create(ctx, project, provider.ItemDraft{Title: "T", BodyMarkdown: "x", Status: "s1", Priority: "high",
+			_, err := p.Create(ctx, project, source.ItemDraft{Title: "T", BodyMarkdown: "x", Status: "s1", Priority: "high",
 				Labels: []string{"l1"}, Parent: "i1", StartDate: "2026-11-01", DueDate: "2026-11-02"})
 			return err
 		}, want: []string{issues + ` {"description_html":"<p>x</p>","labels":["l1"],"name":"T","parent":"i1","priority":"high",` +
 			`"start_date":"2026-11-01","state":"s1","target_date":"2026-11-02"}`}},
-		{name: "a draft with an estimate", err: provider.ErrUnsupported, write: func(p tracker) error {
-			_, err := p.Create(ctx, project, provider.ItemDraft{Title: "T", Estimate: "M"})
+		{name: "a draft with an estimate", err: vendors.ErrUnsupported, write: func(p tracker) error {
+			_, err := p.Create(ctx, project, source.ItemDraft{Title: "T", Estimate: "M"})
 			return err
 		}},
-		{name: "an intake draft with an estimate", err: provider.ErrUnsupported, write: func(p tracker) error {
-			_, _, err := p.CreateIntake(ctx, project, provider.ItemDraft{Title: "T", Estimate: "M"})
+		{name: "an intake draft with an estimate", err: vendors.ErrUnsupported, write: func(p tracker) error {
+			_, _, err := p.CreateIntake(ctx, project, source.ItemDraft{Title: "T", Estimate: "M"})
 			return err
 		}},
-		{name: "a patch with an estimate", err: provider.ErrUnsupported, write: func(p tracker) error {
-			return p.Update(ctx, ref("i1"), wire.ItemPatch{Estimate: ptr("M")})
+		{name: "a patch with an estimate", err: vendors.ErrUnsupported, write: func(p tracker) error {
+			return p.Update(ctx, ref("i1"), source.ItemPatch{Estimate: ptr("M")})
 		}},
 		{name: "a comment", write: func(p tracker) error { return p.Comment(ctx, ref("i1"), "a <b>") },
 			want: []string{issues + `i1/comments/ {"comment_html":"<p>a &lt;b&gt;</p>"}`}},
@@ -90,22 +91,22 @@ func TestWriteBodies(t *testing.T) {
 		}, want: []string{"POST " + p1 + `labels/ {"color":"#0072B2","name":"ui"}`}},
 		{name: "a link", write: func(p tracker) error { return p.AddLink(ctx, ref("i1"), "https://x.dev", "Spec") },
 			want: []string{issues + `i1/links/ {"title":"Spec","url":"https://x.dev"}`}},
-		{name: "accept", write: triage(provider.IntakeAction{Kind: "accept"}), want: status(`{"status":1}`)},
-		{name: "decline", write: triage(provider.IntakeAction{Kind: "decline"}), want: status(`{"status":-1}`)},
-		{name: "pending", write: triage(provider.IntakeAction{Kind: "pending"}), want: status(`{"status":-2}`)},
-		{name: "snooze", write: triage(provider.IntakeAction{Kind: "snooze", Until: time.Date(2026, 11, 1, 10, 0, 0, 5, time.FixedZone("", 3600))}),
+		{name: "accept", write: triage(source.IntakeAction{Kind: "accept"}), want: status(`{"status":1}`)},
+		{name: "decline", write: triage(source.IntakeAction{Kind: "decline"}), want: status(`{"status":-1}`)},
+		{name: "pending", write: triage(source.IntakeAction{Kind: "pending"}), want: status(`{"status":-2}`)},
+		{name: "snooze", write: triage(source.IntakeAction{Kind: "snooze", Until: time.Date(2026, 11, 1, 10, 0, 0, 5, time.FixedZone("", 3600))}),
 			want: status(`{"snoozed_till":"2026-11-01T09:00:00Z","status":0}`)},
-		{name: "duplicate", write: triage(provider.IntakeAction{Kind: "duplicate", DuplicateOf: "i1"}),
+		{name: "duplicate", write: triage(source.IntakeAction{Kind: "duplicate", DuplicateOf: "i1"}),
 			want: status(`{"duplicate_to":"i1","status":2}`)},
-		{name: "delete", write: triage(provider.IntakeAction{Kind: "delete"}), want: []string{"DELETE " + intake}},
-		{name: "an unknown action", write: triage(provider.IntakeAction{Kind: "nope"}), err: provider.ErrUnsupported},
-		{name: "an intake update", write: triage(provider.IntakeAction{Kind: "update", Patch: wire.ItemPatch{Title: ptr("New")},
-			Relations: []wire.ItemRelation{related(wire.RelRelatesTo, "i1")}}),
+		{name: "delete", write: triage(source.IntakeAction{Kind: "delete"}), want: []string{"DELETE " + intake}},
+		{name: "an unknown action", write: triage(source.IntakeAction{Kind: "nope"}), err: vendors.ErrUnsupported},
+		{name: "an intake update", write: triage(source.IntakeAction{Kind: "update", Patch: source.ItemPatch{Title: ptr("New")},
+			Relations: []source.ItemRelation{related(source.RelRelatesTo, "i1")}}),
 			want: []string{"PATCH " + p1 + `issues/i2/ {"name":"New"}`, "POST " + p1 + `work-items/i2/relations/ {"issues":["i1"],"relation_type":"relates_to"}`}},
 		{name: "relations", write: func(p tracker) error {
-			return p.Relate(ctx, ref("i1"), wire.RelationPatch{
-				Add:    []wire.ItemRelation{related(wire.RelRelatesTo, "i2"), related(wire.RelBlocks, "i3"), related(wire.RelBlocks, "i4")},
-				Remove: []wire.ItemRelation{related(wire.RelBlocks, "i6"), related(wire.RelDuplicate, "i5"), related(wire.RelBlockedBy, "i6")}})
+			return p.Relate(ctx, ref("i1"), source.RelationPatch{
+				Add:    []source.ItemRelation{related(source.RelRelatesTo, "i2"), related(source.RelBlocks, "i3"), related(source.RelBlocks, "i4")},
+				Remove: []source.ItemRelation{related(source.RelBlocks, "i6"), related(source.RelDuplicate, "i5"), related(source.RelBlockedBy, "i6")}})
 		}, want: []string{
 			"POST " + p1 + `work-items/i1/relations/ {"issues":["i3","i4"],"relation_type":"blocking"}`,
 			"POST " + p1 + `work-items/i1/relations/ {"issues":["i2"],"relation_type":"relates_to"}`,
@@ -113,21 +114,21 @@ func TestWriteBodies(t *testing.T) {
 			"POST " + p1 + `work-items/i1/relations/remove/ {"related_issue":"i6"}`,
 		}},
 		{name: "a new epic", write: func(p tracker) error {
-			_, err := p.CreateEpic(ctx, project, provider.EpicDraft{Title: "E"})
+			_, err := p.CreateEpic(ctx, project, source.EpicDraft{Title: "E"})
 			return err
 		}, want: []string{"POST " + p1v2 + `modules/ {"name":"E","status":"planned"}`}},
 		{name: "a full new epic", write: func(p tracker) error {
-			_, err := p.CreateEpic(ctx, project, provider.EpicDraft{Title: "E", Goal: "G", Lead: "u1", State: provider.EpicCanceled,
+			_, err := p.CreateEpic(ctx, project, source.EpicDraft{Title: "E", Goal: "G", Lead: "u1", State: source.EpicCanceled,
 				StartDate: day, TargetDate: day})
 			return err
 		}, want: []string{"POST " + p1v2 + `modules/ {"description":"G","lead_id":"u1","name":"E","start_date":"2026-11-30",` +
 			`"status":"cancelled","target_date":"2026-11-30"}`}},
 		{name: "an epic that clears", write: func(p tracker) error {
-			_, err := p.UpdateEpic(ctx, epic, provider.EpicPatch{Goal: ptr(""), Lead: ptr(""), StartDate: &time.Time{}, TargetDate: &time.Time{}})
+			_, err := p.UpdateEpic(ctx, epic, source.EpicPatch{Goal: ptr(""), Lead: ptr(""), StartDate: &time.Time{}, TargetDate: &time.Time{}})
 			return err
 		}, want: []string{"PATCH " + p1v2 + `modules/m1/ {"description":"","lead_id":null,"start_date":null,"target_date":null}`}},
 		{name: "an empty epic patch", write: func(p tracker) error {
-			got, err := p.UpdateEpic(ctx, epic, provider.EpicPatch{})
+			got, err := p.UpdateEpic(ctx, epic, source.EpicPatch{})
 			if got.Title != "Alpha" {
 				t.Error("the read:", got.Title)
 			}
@@ -136,25 +137,25 @@ func TestWriteBodies(t *testing.T) {
 		{name: "no epic", write: func(p tracker) error { return p.SetEpic(ctx, ref("i1"), "") },
 			want: []string{"POST " + p1v2 + `modules/m1/work-items/ {"remove":["i1"]}`}},
 		{name: "settings", write: func(p tracker) error {
-			return p.UpdateSettings(ctx, project, provider.SettingsPatch{Name: ptr("New"), Description: ptr("**b**"), Lead: ptr(""),
-				DefaultAssignee: ptr("u1"), Visibility: ptr("public"), Logo: &provider.ProjectLogo{Kind: "emoji", Value: "⭐️"},
+			return p.UpdateSettings(ctx, project, source.SettingsPatch{Name: ptr("New"), Description: ptr("**b**"), Lead: ptr(""),
+				DefaultAssignee: ptr("u1"), Visibility: ptr("public"), Logo: &source.ProjectLogo{Kind: "emoji", Value: "⭐️"},
 				Features:  map[string]bool{"iterations": true, "modules": false, "intake": true, "pages": false, "timeTracking": true, "estimates": false},
-				NewLabels: []provider.LabelDraft{{Name: "ui", Color: "#000"}}})
+				NewLabels: []source.LabelDraft{{Name: "ui", Color: "#000"}}})
 		}, want: []string{"PATCH " + p1 + ` {"cycle_view":true,"default_assignee":"u1","description_html":"<p><strong>b</strong></p>",` +
 			`"estimate":null,"intake_view":true,"is_time_tracking_enabled":true,"logo_props":{"emoji":{"value":"11088-65039"},"in_use":"emoji"},` +
 			`"module_view":false,"name":"New","network":2,"page_view":false,"project_lead":null}`,
 			"POST " + p1 + `labels/ {"color":"#000","name":"ui"}`}},
 		{name: "an icon, private, estimates on", write: func(p tracker) error {
-			return p.UpdateSettings(ctx, project, provider.SettingsPatch{Visibility: ptr("private"), Features: map[string]bool{"estimates": true},
-				Logo: &provider.ProjectLogo{Kind: "icon", Value: "bolt", Color: "#e9a21a"}})
+			return p.UpdateSettings(ctx, project, source.SettingsPatch{Visibility: ptr("private"), Features: map[string]bool{"estimates": true},
+				Logo: &source.ProjectLogo{Kind: "icon", Value: "bolt", Color: "#e9a21a"}})
 		}, want: []string{"PATCH " + p1 + ` {"logo_props":{"icon":{"color":"#e9a21a","name":"bolt"},"in_use":"icon"},"network":0}`}},
 		{name: "a logo with no kind", write: func(p tracker) error {
-			return p.UpdateSettings(ctx, project, provider.SettingsPatch{Logo: &provider.ProjectLogo{}})
+			return p.UpdateSettings(ctx, project, source.SettingsPatch{Logo: &source.ProjectLogo{}})
 		}, want: []string{"PATCH " + p1 + ` {"logo_props":{}}`}},
-		{name: "an image logo", err: provider.ErrUnsupported, write: func(p tracker) error {
-			return p.UpdateSettings(ctx, project, provider.SettingsPatch{Logo: &provider.ProjectLogo{Kind: "image"}})
+		{name: "an image logo", err: vendors.ErrUnsupported, write: func(p tracker) error {
+			return p.UpdateSettings(ctx, project, source.SettingsPatch{Logo: &source.ProjectLogo{Kind: "image"}})
 		}},
-		{name: "empty settings", write: func(p tracker) error { return p.UpdateSettings(ctx, project, provider.SettingsPatch{}) }},
+		{name: "empty settings", write: func(p tracker) error { return p.UpdateSettings(ctx, project, source.SettingsPatch{}) }},
 		{name: "a webhook", write: func(p tracker) error {
 			_, err := p.RegisterWebhook(ctx, "https://relay.dev/plane/acme")
 			return err
@@ -184,7 +185,7 @@ func TestAssignMe(t *testing.T) {
 	} {
 		s, _, p := start(t)
 		s.set(p1+"issues/", item("i1", 1, "s1", 10, "assignees", c.assignees))
-		if err := p.(provider.SelfAssigner).AssignMe(ctx, ref("i1")); err != nil {
+		if err := p.(source.SelfAssigner).AssignMe(ctx, ref("i1")); err != nil {
 			t.Errorf("%s: %v", c.name, err)
 		}
 		if got := s.written(); !slices.Equal(got, c.want) {
@@ -203,17 +204,17 @@ func (c counted) Do(r *http.Request) (*http.Response, error) {
 
 func TestWriteNotRepeated(t *testing.T) {
 	address := "https://api.plane.so/api/v1/workspaces/acme/projects/P1/issues/i1/comments/"
-	a := provider.Account{ID: account, Token: token}
+	a := vendors.Account{ID: account, Token: token}
 	for _, c := range []struct {
 		name    string
-		answers []providertest.Answer
+		answers []adaptertest.Answer
 		calls   int
 		err     error
 	}{
-		{"500", []providertest.Answer{{Status: 500}, {Status: 201}}, 1, provider.ErrVendor},
-		{"429", []providertest.Answer{{Status: 429}, {Status: 201, Body: `{}`}}, 2, nil},
+		{"500", []adaptertest.Answer{{Status: 500}, {Status: 201}}, 1, vendors.ErrVendor},
+		{"429", []adaptertest.Answer{{Status: 429}, {Status: 201, Body: `{}`}}, 2, nil},
 	} {
-		answers := providertest.NewAnswers()
+		answers := adaptertest.NewAnswers()
 		answers.On("POST", address, c.answers...)
 		err := build(t, a, env(answers, newClock())).Comment(ctx, ref("i1"), "x")
 		if n := len(answers.Requests()); n != c.calls || !errors.Is(err, c.err) {
@@ -222,8 +223,8 @@ func TestWriteNotRepeated(t *testing.T) {
 	}
 	synctest.Test(t, func(t *testing.T) {
 		calls := 0
-		e := provider.Env{HTTP: counted{&calls}, Gates: provider.NewGates(provider.GatesOptions{}), Now: time.Now, Log: slog.New(slog.DiscardHandler)}
-		if err := build(t, a, e).Comment(ctx, ref("i1"), "x"); calls != 1 || !errors.Is(err, provider.ErrTransport) {
+		e := plane.Env{HTTP: counted{&calls}, Gates: vendors.NewGates(vendors.GatesOptions{}), Now: time.Now, Log: slog.New(slog.DiscardHandler)}
+		if err := build(t, a, e).Comment(ctx, ref("i1"), "x"); calls != 1 || !errors.Is(err, vendors.ErrTransport) {
 			t.Errorf("timeout: %d calls, %v", calls, err)
 		}
 	})
@@ -242,31 +243,31 @@ func (d during) Do(r *http.Request) (*http.Response, error) {
 }
 
 func TestReadAfterWrite(t *testing.T) {
-	title := func(want string) func([]provider.Item, []provider.Epic) bool {
-		return func(items []provider.Item, _ []provider.Epic) bool {
-			return slices.ContainsFunc(items, func(i provider.Item) bool { return i.Title == want })
+	title := func(want string) func([]source.Item, []source.Epic) bool {
+		return func(items []source.Item, _ []source.Epic) bool {
+			return slices.ContainsFunc(items, func(i source.Item) bool { return i.Title == want })
 		}
 	}
-	first := func(f func(provider.Item) bool) func([]provider.Item, []provider.Epic) bool {
-		return func(items []provider.Item, _ []provider.Epic) bool {
-			return slices.ContainsFunc(items, func(i provider.Item) bool { return i.ID == "i1" && f(i) })
+	first := func(f func(source.Item) bool) func([]source.Item, []source.Epic) bool {
+		return func(items []source.Item, _ []source.Epic) bool {
+			return slices.ContainsFunc(items, func(i source.Item) bool { return i.ID == "i1" && f(i) })
 		}
 	}
-	moved := first(func(i provider.Item) bool { return i.ActivityAt.Hour() == 12 })
-	rename := func(p tracker) error { return p.Update(ctx, ref("i1"), wire.ItemPatch{Title: ptr("New")}) }
+	moved := first(func(i source.Item) bool { return i.ActivityAt.Hour() == 12 })
+	rename := func(p tracker) error { return p.Update(ctx, ref("i1"), source.ItemPatch{Title: ptr("New")}) }
 	for _, c := range []struct {
 		name  string
 		lost  string
 		write func(tracker) error
-		seen  func([]provider.Item, []provider.Epic) bool
+		seen  func([]source.Item, []source.Epic) bool
 	}{
 		{name: "create", write: func(p tracker) error {
-			_, err := p.Create(ctx, project, provider.ItemDraft{Title: "New"})
+			_, err := p.Create(ctx, project, source.ItemDraft{Title: "New"})
 			return err
 		}, seen: title("New")},
 		{name: "update", write: rename, seen: title("New")},
 		{name: "a lost answer", lost: "issues/i1", write: func(p tracker) error {
-			if err := rename(p); !errors.Is(err, provider.ErrVendor) {
+			if err := rename(p); !errors.Is(err, vendors.ErrVendor) {
 				return errors.New("no error")
 			}
 			return nil
@@ -274,42 +275,42 @@ func TestReadAfterWrite(t *testing.T) {
 		{name: "comment", write: func(p tracker) error { return p.Comment(ctx, ref("i1"), "x") }, seen: moved},
 		{name: "link", write: func(p tracker) error { return p.AddLink(ctx, ref("i1"), "https://x.dev", "x") }, seen: moved},
 		{name: "relation", write: func(p tracker) error {
-			return p.Relate(ctx, ref("i1"), wire.RelationPatch{Add: []wire.ItemRelation{{Kind: wire.RelBlocks, Item: ref("i2")}}})
+			return p.Relate(ctx, ref("i1"), source.RelationPatch{Add: []source.ItemRelation{{Kind: source.RelBlocks, Item: ref("i2")}}})
 		}, seen: moved},
 		{name: "attachment", write: func(p tracker) error {
-			_, err := p.Attach(ctx, ref("i1"), provider.Upload{Name: "a.txt", MimeType: "text/plain", Data: []byte("a")})
+			_, err := p.Attach(ctx, ref("i1"), source.Upload{Name: "a.txt", MimeType: "text/plain", Data: []byte("a")})
 			return err
 		}, seen: moved},
 		{name: "an accepted intake item", write: func(p tracker) error {
-			_, made, err := p.CreateIntake(ctx, project, provider.ItemDraft{Title: "New"})
+			_, made, err := p.CreateIntake(ctx, project, source.ItemDraft{Title: "New"})
 			if err != nil {
 				return err
 			}
 			if _, err := p.Items(ctx, project, time.Time{}, 50); err != nil {
 				return err
 			}
-			return p.Triage(ctx, project, made, provider.IntakeAction{Kind: "accept"})
+			return p.Triage(ctx, project, made, source.IntakeAction{Kind: "accept"})
 		}, seen: title("New")},
 		{name: "set epic", write: func(p tracker) error { return p.SetEpic(ctx, ref("i1"), "") },
-			seen: first(func(i provider.Item) bool { return i.EpicID == "" })},
+			seen: first(func(i source.Item) bool { return i.EpicID == "" })},
 		{name: "a new epic", write: func(p tracker) error {
-			_, err := p.CreateEpic(ctx, project, provider.EpicDraft{Title: "Beta"})
+			_, err := p.CreateEpic(ctx, project, source.EpicDraft{Title: "Beta"})
 			return err
-		}, seen: func(_ []provider.Item, e []provider.Epic) bool { return len(e) == 2 }},
+		}, seen: func(_ []source.Item, e []source.Epic) bool { return len(e) == 2 }},
 		{name: "a changed epic", write: func(p tracker) error {
-			_, err := p.UpdateEpic(ctx, provider.Epic{ID: "m1", Project: project}, provider.EpicPatch{State: ptr(provider.EpicDone)})
+			_, err := p.UpdateEpic(ctx, source.Epic{ID: "m1", Project: project}, source.EpicPatch{State: ptr(source.EpicDone)})
 			return err
-		}, seen: func(_ []provider.Item, e []provider.Epic) bool { return len(e) == 1 && e[0].State == provider.EpicDone }},
+		}, seen: func(_ []source.Item, e []source.Epic) bool { return len(e) == 1 && e[0].State == source.EpicDone }},
 		{name: "Modules off", write: func(p tracker) error {
-			return p.UpdateSettings(ctx, project, provider.SettingsPatch{Features: map[string]bool{"modules": false}})
-		}, seen: func(_ []provider.Item, e []provider.Epic) bool { return e == nil }},
+			return p.UpdateSettings(ctx, project, source.SettingsPatch{Features: map[string]bool{"modules": false}})
+		}, seen: func(_ []source.Item, e []source.Epic) bool { return e == nil }},
 	} {
 		s, _, p := start(t)
-		read := func() ([]provider.Item, []provider.Epic) {
+		read := func() ([]source.Item, []source.Epic) {
 			items, err := p.Items(ctx, project, time.Time{}, 50)
 			check(t, err)
 			epics, err := p.Epics(ctx, project)
-			if !errors.Is(err, provider.ErrUnsupported) {
+			if !errors.Is(err, vendors.ErrUnsupported) {
 				check(t, err)
 			}
 			return items, epics
@@ -328,7 +329,7 @@ func TestReadAfterWrite(t *testing.T) {
 	s := newServer(t)
 	var write func()
 	p := build(t, acct(s.url), env(during{&write}, newClock()))
-	write = func() { check(t, p.Comment(provider.WithUser(ctx), ref("i1"), "x")) }
+	write = func() { check(t, p.Comment(vendors.WithUser(ctx), ref("i1"), "x")) }
 	for range 2 {
 		_, err := p.Index(ctx, project)
 		check(t, err)
@@ -355,22 +356,22 @@ const (
 
 func TestIntakeOff(t *testing.T) {
 	address := host + "/projects/" + recordedProject + "/"
-	p1 := wire.ProjectRef{Account: ocral.Account, ID: recordedProject, Key: "OVERSIRE"}
+	p1 := vendors.ProjectRef{Account: ocral.Account, ID: recordedProject, Key: "OVERSIRE"}
 	for _, c := range []struct{ project, code, want string }{
-		{"project-intake-off", provider.CodeIntakeOff, "Intake is off for OVERSIRE in Plane."},
+		{"project-intake-off", vendors.CodeIntakeOff, "Intake is off for OVERSIRE in Plane."},
 		{"project", "400", "Plane: bad name"},
 	} {
 		answers, p := fixtures(t, map[string]string{address: c.project})
-		answers.On("POST", address+"intake-issues/", providertest.Answer{Status: 400, Body: `{"error":"bad name"}`})
-		_, _, err := p.CreateIntake(ctx, p1, provider.ItemDraft{Title: "x"})
-		if err == nil || err.Error() != c.want || provider.Code(err) != c.code {
+		answers.On("POST", address+"intake-issues/", adaptertest.Answer{Status: 400, Body: `{"error":"bad name"}`})
+		_, _, err := p.CreateIntake(ctx, p1, source.ItemDraft{Title: "x"})
+		if err == nil || err.Error() != c.want || vendors.Code(err) != c.code {
 			t.Errorf("%s: %v", c.project, err)
 		}
 	}
 
 	answers, p := fixtures(t, map[string]string{})
-	answers.On("POST", address+"intake-issues/", providertest.Answer{Body: recorded(t, "intake-create")})
-	item, made, err := p.CreateIntake(ctx, p1, provider.ItemDraft{Title: "x"})
+	answers.On("POST", address+"intake-issues/", adaptertest.Answer{Body: recorded(t, "intake-create")})
+	item, made, err := p.CreateIntake(ctx, p1, source.ItemDraft{Title: "x"})
 	check(t, err)
 	equal(t, "created", []string{item.Key, item.ID, made.ID, made.WorkItemID},
 		`["OVERSIRE-118","`+recordedWork+`","37259b68-394f-41dd-a45d-d1adf005d688","`+recordedWork+`"]`)
@@ -387,8 +388,8 @@ func TestSetEpic(t *testing.T) {
 	}{
 		{name: "another epic", epic: "m2", want: []string{add, remove}, left: `["m2"]`},
 		{name: "the same epic", epic: "m1", left: `["m1"]`},
-		{name: "a failed add", epic: "m2", fail: "modules/m2/", err: provider.ErrVendor, left: `["m1"]`},
-		{name: "an epic of another project", epic: "zz", err: provider.ErrUnsupported, left: `["m1"]`},
+		{name: "a failed add", epic: "m2", fail: "modules/m2/", err: vendors.ErrVendor, left: `["m1"]`},
+		{name: "an epic of another project", epic: "zz", err: vendors.ErrUnsupported, left: `["m1"]`},
 	} {
 		s, _, p := start(t)
 		s.set(p1v2+"modules/", obj{"id": "m1", "name": "A"}, obj{"id": "m2", "name": "B"})
@@ -407,10 +408,10 @@ func TestSetEpic(t *testing.T) {
 
 	s, _, p := start(t)
 	s.object(p1, obj{"id": "P1", "identifier": "ENG", "module_view": false})
-	_, errCreate := p.CreateEpic(ctx, project, provider.EpicDraft{Title: "x"})
-	_, errUpdate := p.UpdateEpic(ctx, provider.Epic{ID: "m1", Project: project}, provider.EpicPatch{Title: ptr("x")})
+	_, errCreate := p.CreateEpic(ctx, project, source.EpicDraft{Title: "x"})
+	_, errUpdate := p.UpdateEpic(ctx, source.Epic{ID: "m1", Project: project}, source.EpicPatch{Title: ptr("x")})
 	for i, err := range []error{errCreate, errUpdate, p.SetEpic(ctx, ref("i1"), "m1")} {
-		if !errors.Is(err, provider.ErrUnsupported) {
+		if !errors.Is(err, vendors.ErrUnsupported) {
 			t.Errorf("Modules off, write %d: %v", i, err)
 		}
 	}
@@ -443,16 +444,16 @@ func form(t *testing.T, r *http.Request) []string {
 
 func TestAttach(t *testing.T) {
 	base := host2 + "/projects/" + recordedProject + "/work-items/" + recordedWork + "/attachments/"
-	item := wire.ItemRef{Project: wire.ProjectRef{Account: ocral.Account, ID: recordedProject}, ID: recordedWork}
-	file := provider.Upload{Name: `snap "1".png`, MimeType: "image/png", Data: []byte("png")}
-	setup := func() (*providertest.Answers, tracker) {
+	item := vendors.ItemRef{Project: vendors.ProjectRef{Account: ocral.Account, ID: recordedProject}, ID: recordedWork}
+	file := source.Upload{Name: `snap "1".png`, MimeType: "image/png", Data: []byte("png")}
+	setup := func() (*adaptertest.Answers, tracker) {
 		answers, p := fixtures(t, map[string]string{})
-		answers.On("POST", base, providertest.Answer{Body: recorded(t, "attachment-presign")})
-		answers.On("PATCH", base+recordedAsset+"/", providertest.Answer{Body: recorded(t, "attachment-confirm")})
+		answers.On("POST", base, adaptertest.Answer{Body: recorded(t, "attachment-presign")})
+		answers.On("PATCH", base+recordedAsset+"/", adaptertest.Answer{Body: recorded(t, "attachment-confirm")})
 		return answers, p
 	}
 	answers, p := setup()
-	answers.On("POST", storage, providertest.Answer{Status: 204})
+	answers.On("POST", storage, adaptertest.Answer{Status: 204})
 	id, err := p.Attach(ctx, item, file)
 	check(t, err)
 	sent := answers.Requests()
@@ -475,9 +476,9 @@ func TestAttach(t *testing.T) {
 
 	for _, c := range []struct {
 		name, want string
-		answer     []providertest.Answer
+		answer     []adaptertest.Answer
 	}{
-		{"refused", `Storage gave HTTP 403 for snap "1".png`, []providertest.Answer{{Status: 403, Body: storage}}},
+		{"refused", `Storage gave HTTP 403 for snap "1".png`, []adaptertest.Answer{{Status: 403, Body: storage}}},
 		{"no answer", `Storage gave no answer for snap "1".png`, nil},
 	} {
 		answers, p := setup()
@@ -508,10 +509,10 @@ func TestWebhookSecret(t *testing.T) {
 		t.Error("error:", err)
 	}
 
-	answers := providertest.NewAnswers()
-	answers.On("POST", "https://api.plane.so/api/v2/workspaces/acme/webhooks/?fields=all", providertest.Answer{Body: `{"id":"h2"}`})
-	cloud := build(t, provider.Account{ID: account, Token: token}, env(answers, newClock()))
-	if _, err := cloud.RegisterWebhook(context.Background(), address.String()); !errors.Is(err, provider.ErrDecoding) {
+	answers := adaptertest.NewAnswers()
+	answers.On("POST", "https://api.plane.so/api/v2/workspaces/acme/webhooks/?fields=all", adaptertest.Answer{Body: `{"id":"h2"}`})
+	cloud := build(t, vendors.Account{ID: account, Token: token}, env(answers, newClock()))
+	if _, err := cloud.RegisterWebhook(context.Background(), address.String()); !errors.Is(err, vendors.ErrDecoding) {
 		t.Error("no secret:", err)
 	}
 }
@@ -519,11 +520,11 @@ func TestWebhookSecret(t *testing.T) {
 // sent gives the HTML that Create sends for a body.
 func sent(t *testing.T, markdown string) string {
 	t.Helper()
-	answers := providertest.NewAnswers()
+	answers := adaptertest.NewAnswers()
 	address := "https://api.plane.so/api/v1/workspaces/acme/projects/P1/issues/"
-	answers.On("POST", address, providertest.Answer{Body: `{"id":"a","sequence_id":1}`})
-	p := build(t, provider.Account{ID: account, Token: token}, env(answers, newClock()))
-	_, err := p.Create(ctx, project, provider.ItemDraft{Title: "T", BodyMarkdown: markdown})
+	answers.On("POST", address, adaptertest.Answer{Body: `{"id":"a","sequence_id":1}`})
+	p := build(t, vendors.Account{ID: account, Token: token}, env(answers, newClock()))
+	_, err := p.Create(ctx, project, source.ItemDraft{Title: "T", BodyMarkdown: markdown})
 	check(t, err)
 	var body struct {
 		HTML string `json:"description_html"`

@@ -1,42 +1,35 @@
-package provider_test
+package vendors_test
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"io"
-	"log/slog"
-	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"github.com/oversire/cli/internal/core/obs"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
-var limits = provider.Limits{
+var limits = vendors.Limits{
 	PerMinute: 60, Concurrent: 2, Reserved: 1, MaxWait: time.Minute,
 	FirstBlock: 15 * time.Second, MaxBlock: time.Minute, Quiet: 10 * time.Minute,
 }
 
-func gate(o provider.GatesOptions, edit ...func(*provider.Limits)) *provider.Gate {
+func gate(o vendors.GatesOptions, edit ...func(*vendors.Limits)) *vendors.Gate {
 	l := limits
 	for _, f := range edit {
 		f(&l)
 	}
-	return provider.NewGates(o).Get("plane:acme", l)
+	return vendors.NewGates(o).Get("plane:acme", l)
 }
 
 // pass enters and leaves, and gives the time of the wait.
-func pass(t *testing.T, ctx context.Context, g *provider.Gate) time.Duration {
+func pass(t *testing.T, ctx context.Context, g *vendors.Gate) time.Duration { //nolint:revive // t comes first in a test helper
 	t.Helper()
 	start := time.Now()
 	leave, err := g.Enter(ctx)
@@ -48,7 +41,7 @@ func pass(t *testing.T, ctx context.Context, g *provider.Gate) time.Duration {
 }
 
 // park starts a call that waits, and gives its result channel.
-func park(ctx context.Context, g *provider.Gate, done func()) <-chan error {
+func park(ctx context.Context, g *vendors.Gate, done func()) <-chan error {
 	out := make(chan error, 1)
 	go func() {
 		leave, err := g.Enter(ctx)
@@ -66,18 +59,18 @@ func park(ctx context.Context, g *provider.Gate, done func()) <-chan error {
 
 func wantLimited(t *testing.T, err error, after time.Duration) {
 	t.Helper()
-	var e *provider.Error
-	if !errors.Is(err, provider.ErrRateLimited) || !errors.As(err, &e) || e.RetryAfter != after {
+	var e *vendors.Error
+	if !errors.Is(err, vendors.ErrRateLimited) || !errors.As(err, &e) || e.RetryAfter != after {
 		t.Errorf("want ErrRateLimited after %v, got %v %+v", after, err, e)
 	}
 }
 
 func TestGate(t *testing.T) {
 	bg := context.Background()
-	user := provider.WithUser(bg)
+	user := vendors.WithUser(bg)
 	for name, run := range map[string]func(t *testing.T){
 		"burst and calls each minute": func(t *testing.T) {
-			g := gate(provider.GatesOptions{}, func(l *provider.Limits) { l.PerMinute, l.Burst = 6, 2 })
+			g := gate(vendors.GatesOptions{}, func(l *vendors.Limits) { l.PerMinute, l.Burst = 6, 2 })
 			for i, want := range []time.Duration{0, 0, 10 * time.Second, 10 * time.Second} {
 				if got := pass(t, bg, g); got != want {
 					t.Errorf("call %d waits %v", i, got)
@@ -85,7 +78,7 @@ func TestGate(t *testing.T) {
 			}
 		},
 		"user before background": func(t *testing.T) {
-			g := gate(provider.GatesOptions{}, func(l *provider.Limits) { l.Concurrent, l.Reserved = 1, 0 })
+			g := gate(vendors.GatesOptions{}, func(l *vendors.Limits) { l.Concurrent, l.Reserved = 1, 0 })
 			leave, _ := g.Enter(bg)
 			var order []string
 			park(bg, g, func() { order = append(order, "background") })
@@ -97,7 +90,7 @@ func TestGate(t *testing.T) {
 			}
 		},
 		"user takes the next token": func(t *testing.T) {
-			g := gate(provider.GatesOptions{}, func(l *provider.Limits) { l.Burst = 1 })
+			g := gate(vendors.GatesOptions{}, func(l *vendors.Limits) { l.Burst = 1 })
 			pass(t, bg, g)
 			start := time.Now()
 			var background, person time.Duration
@@ -110,7 +103,7 @@ func TestGate(t *testing.T) {
 			}
 		},
 		"reserved slot": func(t *testing.T) {
-			g := gate(provider.GatesOptions{})
+			g := gate(vendors.GatesOptions{})
 			leave, _ := g.Enter(bg)
 			second := park(bg, g, nil)
 			if got := pass(t, user, g); got != 0 || len(second) != 0 {
@@ -122,7 +115,7 @@ func TestGate(t *testing.T) {
 			}
 		},
 		"cancel of a parked call": func(t *testing.T) {
-			g := gate(provider.GatesOptions{}, func(l *provider.Limits) { l.Concurrent, l.Reserved = 1, 0 })
+			g := gate(vendors.GatesOptions{}, func(l *vendors.Limits) { l.Concurrent, l.Reserved = 1, 0 })
 			leave, _ := g.Enter(bg)
 			ctx, cancel := context.WithCancel(user)
 			parked := park(ctx, g, nil)
@@ -137,8 +130,8 @@ func TestGate(t *testing.T) {
 			}
 		},
 		"vendor time and an empty bucket after it": func(t *testing.T) {
-			g := gate(provider.GatesOptions{})
-			g.Block(provider.BlockSecondary, 20*time.Second, time.Now().Add(time.Hour))
+			g := gate(vendors.GatesOptions{})
+			g.Block(vendors.BlockSecondary, 20*time.Second, time.Now().Add(time.Hour))
 			// 21 s of block, then one token for each second.
 			for _, want := range []time.Duration{22 * time.Second, time.Second} {
 				if got := pass(t, bg, g); got != want {
@@ -147,32 +140,32 @@ func TestGate(t *testing.T) {
 			}
 		},
 		"empty quota": func(t *testing.T) {
-			b := gate(provider.GatesOptions{}).Block(provider.BlockPrimary, 0, time.Now().Add(30*time.Second))
-			if got := b.Until.Sub(b.Since); got != 31*time.Second || b.Kind != provider.BlockPrimary {
+			b := gate(vendors.GatesOptions{}).Block(vendors.BlockPrimary, 0, time.Now().Add(30*time.Second))
+			if got := b.Until.Sub(b.Since); got != 31*time.Second || b.Kind != vendors.BlockPrimary {
 				t.Error(got, b.Kind)
 			}
 		},
 		"doubled wait, cap and strike reset": func(t *testing.T) {
-			g := gate(provider.GatesOptions{})
+			g := gate(vendors.GatesOptions{})
 			for i, want := range []time.Duration{15, 30, 60, 60} {
-				b := g.Block(provider.BlockSecondary, 0, time.Time{})
+				b := g.Block(vendors.BlockSecondary, 0, time.Time{})
 				if got := b.Until.Sub(b.Since); got != want*time.Second || b.Strikes != i+1 {
 					t.Error(got, b.Strikes)
 				}
 				time.Sleep(time.Until(b.Until))
 			}
 			time.Sleep(limits.Quiet)
-			if b := g.Block(provider.BlockSecondary, 0, time.Time{}); b.Strikes != 1 {
+			if b := g.Block(vendors.BlockSecondary, 0, time.Time{}); b.Strikes != 1 {
 				t.Error("strikes after a quiet time:", b.Strikes)
 			}
 		},
 		"longer block wins": func(t *testing.T) {
 			var seen []string
-			g := gate(provider.GatesOptions{OnBlock: func(key string, b provider.Block) {
+			g := gate(vendors.GatesOptions{OnBlock: func(key string, b vendors.Block) {
 				seen = append(seen, key+" "+b.Until.Sub(b.Since).String())
 			}})
 			for _, after := range []time.Duration{30, 5, 90} {
-				g.Block(provider.BlockSecondary, after*time.Second, time.Time{})
+				g.Block(vendors.BlockSecondary, after*time.Second, time.Time{})
 			}
 			b, ok := g.Blocked()
 			if !ok || b.Strikes != 1 || !slices.Equal(seen, []string{"plane:acme 31s", "plane:acme 1m31s"}) {
@@ -180,33 +173,33 @@ func TestGate(t *testing.T) {
 			}
 		},
 		"MaxWait": func(t *testing.T) {
-			g := gate(provider.GatesOptions{})
-			g.Block(provider.BlockSecondary, 90*time.Second, time.Time{})
+			g := gate(vendors.GatesOptions{})
+			g.Block(vendors.BlockSecondary, 90*time.Second, time.Time{})
 			_, err := g.Enter(user)
 			wantLimited(t, err, 91*time.Second)
 			time.Sleep(31 * time.Second)
 			if got := pass(t, bg, g); got != time.Minute+time.Second {
 				t.Error(got)
 			}
-			none := gate(provider.GatesOptions{}, func(l *provider.Limits) { l.MaxWait = 0 })
-			none.Block(provider.BlockSecondary, time.Second, time.Time{})
+			none := gate(vendors.GatesOptions{}, func(l *vendors.Limits) { l.MaxWait = 0 })
+			none.Block(vendors.BlockSecondary, time.Second, time.Time{})
 			_, err = none.Enter(bg)
 			wantLimited(t, err, 2*time.Second)
 		},
 		"a parked call fails when a block starts": func(t *testing.T) {
-			g := gate(provider.GatesOptions{})
+			g := gate(vendors.GatesOptions{})
 			leave, _ := g.Enter(bg)
 			defer leave()
 			parked := park(bg, g, nil)
-			g.Block(provider.BlockSecondary, time.Hour, time.Time{})
+			g.Block(vendors.BlockSecondary, time.Hour, time.Time{})
 			wantLimited(t, <-parked, time.Hour+time.Second)
 		},
 		"old budget and a budget out of order": func(t *testing.T) {
-			gates := provider.NewGates(provider.GatesOptions{})
+			gates := vendors.NewGates(vendors.GatesOptions{})
 			g := gates.Get("github:b", limits)
-			gates.Get("github:a", limits).Block(provider.BlockPrimary, time.Hour, time.Time{})
+			gates.Get("github:a", limits).Block(vendors.BlockPrimary, time.Hour, time.Time{})
 			now := time.Now()
-			for _, b := range []wire.CIBudget{
+			for _, b := range []vendors.Budget{
 				{Remaining: 9, ResetAt: now},
 				{Remaining: 500, ResetAt: now.Add(time.Hour)}, // a new window
 				{Remaining: 1, ResetAt: now},                  // an old window
@@ -221,8 +214,8 @@ func TestGate(t *testing.T) {
 			}
 		},
 		"a block after a restart, and an expired file": func(t *testing.T) {
-			o := provider.GatesOptions{Dir: filepath.Join(t.TempDir(), "gates")}
-			want := gate(o).Block(provider.BlockSecondary, 30*time.Second, time.Time{})
+			o := vendors.GatesOptions{Dir: filepath.Join(t.TempDir(), "gates")}
+			want := gate(o).Block(vendors.BlockSecondary, 30*time.Second, time.Time{})
 			files, _ := filepath.Glob(filepath.Join(o.Dir, "*.json"))
 			if len(files) != 1 || strings.Contains(files[0], "acme") {
 				t.Fatal(files)
@@ -239,90 +232,11 @@ func TestGate(t *testing.T) {
 			if _, ok := g.Blocked(); ok || pass(t, bg, g) != 0 {
 				t.Error("an expired block stops calls")
 			}
-			if b := g.Block(provider.BlockSecondary, 0, time.Time{}); b.Strikes != 1 {
+			if b := g.Block(vendors.BlockSecondary, 0, time.Time{}); b.Strikes != 1 {
 				t.Error(b.Strikes)
 			}
 		},
 	} {
 		t.Run(name, func(t *testing.T) { synctest.Test(t, run) })
 	}
-}
-
-// answers gives one status for each call and keeps the bodies of the requests.
-type answers struct {
-	statuses []int
-	header   http.Header
-	bodies   []string
-}
-
-func (a *answers) Do(r *http.Request) (*http.Response, error) {
-	var body []byte
-	if r.Body != nil {
-		body, _ = io.ReadAll(r.Body)
-	}
-	a.bodies = append(a.bodies, string(body))
-	status := a.statuses[len(a.bodies)-1]
-	return &http.Response{StatusCode: status, Header: a.header, Body: io.NopCloser(strings.NewReader(strconv.Itoa(status)))}, nil
-}
-
-func TestGateHTTP(t *testing.T) {
-	for name, c := range map[string]struct {
-		statuses []int
-		maxWait  time.Duration
-		reset    time.Duration // of an empty quota
-		calls    int
-		status   int
-		took     time.Duration
-	}{
-		"429 then 200":    {statuses: []int{429, 200}, maxWait: time.Minute, calls: 2, status: 200, took: 16 * time.Second},
-		"three times 429": {statuses: []int{429, 429, 429}, maxWait: time.Minute, calls: 3, status: 429, took: 47 * time.Second},
-		"no wait":         {statuses: []int{429}, calls: 1, status: 429},
-		"empty quota":     {statuses: []int{429, 200}, maxWait: time.Minute, reset: 40 * time.Second, calls: 2, status: 200, took: 42 * time.Second},
-	} {
-		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				base := &answers{statuses: c.statuses, header: http.Header{}}
-				if c.reset > 0 {
-					base.header.Set("X-RateLimit-Remaining", "0")
-					base.header.Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(c.reset).Unix(), 10))
-				}
-				g := gate(provider.GatesOptions{}, func(l *provider.Limits) { l.MaxWait = c.maxWait })
-				req, _ := http.NewRequest(http.MethodPost, "https://x.test/a", strings.NewReader("hello"))
-				start := time.Now()
-				resp, err := provider.GateHTTP(g, base).Do(req)
-				if err != nil {
-					t.Fatal(err)
-				}
-				got, _ := io.ReadAll(resp.Body)
-				if resp.StatusCode != c.status || string(got) != strconv.Itoa(c.status) || time.Since(start) != c.took {
-					t.Error(resp.StatusCode, string(got), time.Since(start))
-				}
-				if !slices.Equal(base.bodies, slices.Repeat([]string{"hello"}, c.calls)) {
-					t.Error(base.bodies)
-				}
-			})
-		})
-	}
-}
-
-func TestGateLogsTheWait(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		var out bytes.Buffer
-		ctx := obs.WithTrace(obs.WithLogger(t.Context(), slog.New(slog.NewTextHandler(&out, nil))), obs.NewTrace())
-		base := &answers{statuses: []int{429, 200}, header: http.Header{}}
-		g := gate(provider.GatesOptions{}, func(l *provider.Limits) { l.MaxWait = time.Minute })
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://x.test/a?token=abc", nil)
-		if _, err := provider.GateHTTP(g, base).Do(req); err != nil {
-			t.Fatal(err)
-		}
-		// A read is at debug. It is at info here, because it waited.
-		for _, want := range []string{"level=INFO", "msg=vendor", "waited_ms=16000", "path=/a ", "status=200", "trace=" + obs.Trace(ctx)} {
-			if !strings.Contains(out.String(), want) {
-				t.Errorf("no %q in %q", want, out.String())
-			}
-		}
-		if req.Header.Get("Traceparent") != "" {
-			t.Error("the vendor got the trace")
-		}
-	})
 }
