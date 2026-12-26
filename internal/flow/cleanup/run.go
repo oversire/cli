@@ -272,7 +272,7 @@ func (c *Cleaner) branchStops(ctx context.Context, key string, force bool) error
 }
 
 func (c *Cleaner) deleteLocal(ctx context.Context, key string, l CleanupLine, force bool) (string, error) {
-	name := l.ID[strings.LastIndex(l.ID, "|")+1:]
+	name := strings.TrimPrefix(l.ID, "branch|"+l.Folder+"|")
 	if !force {
 		base := c.git.Base(ctx, l.Folder)
 		if base == "" {

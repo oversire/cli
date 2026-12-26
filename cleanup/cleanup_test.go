@@ -345,6 +345,22 @@ func TestRemove(t *testing.T) {
 	}
 }
 
+// Git permits | in a branch name. The line id has the same character between its parts.
+func TestRemoveBranchWithBar(t *testing.T) {
+	r := newRig(t)
+	r.branch("fake-1/x|old")
+	r.branch("old")
+	lines, err := r.cleaner.Lines(t.Context(), "FAKE-1")
+	r.must(err)
+	done, errs := r.cleaner.Run(t.Context(), person, "FAKE-1", lines, false)
+	if want := []string{"Deleted local branch fake-1/x|old"}; len(errs) != 0 || !slices.Equal(done, want) {
+		t.Fatalf("done %v, errs %v, want %v", done, errs, want)
+	}
+	if got := strings.Fields(r.git(r.main, "for-each-ref", "--format=%(refname:short)", "refs/heads")); !slices.Equal(got, []string{"main", "old"}) {
+		t.Errorf("branches %v", got)
+	}
+}
+
 var person = server.Who{Type: wire.ActorHuman, Via: "cli"}
 
 // daemon is the /v1 API of one machine of the group.
