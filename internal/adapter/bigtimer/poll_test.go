@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // brief drops the id and the time of each event.
-func brief(t *testing.T, page provider.EventPage) []string {
+func brief(t *testing.T, page vendors.EventPage) []string {
 	out := []string{}
 	for _, e := range events(t, page) {
 		out = append(out, strings.Join(strings.Fields(e)[:3], " "))
@@ -34,8 +34,8 @@ func TestPoll(t *testing.T) {
 	}
 	for _, c := range []struct {
 		name     string
-		since    provider.Cursor // "": the baseline of the row
-		learn    bool            // the adapter reads the issues and the epics first
+		since    vendors.Cursor // "": the baseline of the row
+		learn    bool           // the adapter reads the issues and the epics first
 		act      func(w world)
 		want     []string
 		baseline bool
@@ -150,7 +150,7 @@ func TestPoll(t *testing.T) {
 		t.Error("1200 changes:", len(page.Events), n, err)
 	}
 	s.fixed["GET /v1/changes"] = func(w http.ResponseWriter, _ *http.Request) { problem(w, 500, "boom", "Down.") }
-	if _, err := a.Poll(ctx, page.Cursor); provider.Code(err) != "boom" {
+	if _, err := a.Poll(ctx, page.Cursor); vendors.Code(err) != "boom" {
 		t.Error("a failed page:", err)
 	}
 }

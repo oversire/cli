@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const maxChangePages = 20
@@ -52,15 +52,15 @@ func (t *tracker) changes(ctx context.Context, since int64, limit int) (changesP
 	return page, err
 }
 
-func cursor(seq int64) provider.Cursor { return provider.Cursor(strconv.FormatInt(seq, 10)) }
+func cursor(seq int64) vendors.Cursor { return vendors.Cursor(strconv.FormatInt(seq, 10)) }
 
 // baseline starts at the head of the feed with no events.
-func (t *tracker) baseline(ctx context.Context) (provider.EventPage, error) {
+func (t *tracker) baseline(ctx context.Context) (vendors.EventPage, error) {
 	page, err := t.changes(ctx, 0, 1)
 	if err != nil {
-		return provider.EventPage{}, err
+		return vendors.EventPage{}, err
 	}
-	return provider.EventPage{Cursor: cursor(page.Head), Baseline: true}, nil
+	return vendors.EventPage{Cursor: cursor(page.Head), Baseline: true}, nil
 }
 
 // poll holds the state of one Poll.
@@ -70,11 +70,11 @@ type poll struct {
 	projects bool      // the projects were read
 	baseline bool      // a change that the events cannot name
 	seen     map[string]bool
-	out      []wire.ProviderEvent
+	out      []vendors.ProviderEvent
 }
 
 // Poll reads the change feed. The cursor is its seq.
-func (t *tracker) Poll(ctx context.Context, since provider.Cursor) (provider.EventPage, error) {
+func (t *tracker) Poll(ctx context.Context, since vendors.Cursor) (vendors.EventPage, error) {
 	seq, err := strconv.ParseInt(string(since), 10, 64)
 	if err != nil {
 		return t.baseline(ctx)
@@ -82,15 +82,15 @@ func (t *tracker) Poll(ctx context.Context, since provider.Cursor) (provider.Eve
 	var feed []changesPage
 	for more := true; more; {
 		page, err := t.changes(ctx, seq, pageSize)
-		if provider.Code(err) == "cursor_expired" {
+		if vendors.Code(err) == "cursor_expired" {
 			return t.baseline(ctx)
 		}
 		if err != nil {
-			return provider.EventPage{}, err
+			return vendors.EventPage{}, err
 		}
 		feed, seq, more = append(feed, page), page.Next, page.More
 		if more && len(feed) == maxChangePages {
-			return provider.EventPage{Cursor: cursor(page.Head), Baseline: true}, nil
+			return vendors.EventPage{Cursor: cursor(page.Head), Baseline: true}, nil
 		}
 	}
 	p := &poll{t: t, seen: map[string]bool{}}
@@ -101,11 +101,11 @@ func (t *tracker) Poll(ctx context.Context, since provider.Cursor) (provider.Eve
 		}
 		for _, c := range page.Changes {
 			if err := p.add(ctx, c); err != nil {
-				return provider.EventPage{}, err
+				return vendors.EventPage{}, err
 			}
 		}
 	}
-	return provider.EventPage{Events: p.out, Cursor: cursor(seq), Baseline: p.baseline}, nil
+	return vendors.EventPage{Events: p.out, Cursor: cursor(seq), Baseline: p.baseline}, nil
 }
 
 func (p *poll) add(ctx context.Context, c change) error {
@@ -154,12 +154,12 @@ func (p *poll) emit(id, kind, action, issueID string, k knownIssue, at time.Time
 		return
 	}
 	p.seen[id] = true
-	e := wire.ProviderEvent{
+	e := vendors.ProviderEvent{
 		ID: id, Schema: 1, Provider: vendorID, Account: p.t.account, Kind: kind, Action: action,
-		Subject: wire.ItemSubject(p.t.ref(issueID, k)), At: at,
+		Subject: session.ItemSubject(p.t.ref(issueID, k)), At: at,
 	}
 	if title != "" {
-		e.Summary = &wire.EventSummary{Title: title}
+		e.Summary = &vendors.EventSummary{Title: title}
 	}
 	p.out = append(p.out, e)
 }
@@ -251,7 +251,7 @@ func (t *tracker) known(ctx context.Context, id string) (knownIssue, bool, error
 		return k, true, nil
 	}
 	r, err := t.row(ctx, id)
-	if errors.Is(err, provider.ErrNotFound) {
+	if errors.Is(err, vendors.ErrNotFound) {
 		return k, false, nil
 	}
 	return knownIssue{r.Key, r.Project, r.Kind == "epic"}, err == nil, err

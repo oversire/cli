@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // The server refuses an unknown key, so each body has only its own keys. A nil value is null and clears.
@@ -50,7 +50,7 @@ func (t *tracker) assign(ctx context.Context, id, member string, out any) error 
 }
 
 // AssignMe makes the user of the token the one assignee.
-func (t *tracker) AssignMe(ctx context.Context, i wire.ItemRef) error {
+func (t *tracker) AssignMe(ctx context.Context, i vendors.ItemRef) error {
 	me, err := t.Probe(ctx)
 	if err != nil {
 		return err
@@ -65,17 +65,17 @@ func (t *tracker) AssignMe(ctx context.Context, i wire.ItemRef) error {
 func size(estimate string) (string, error) {
 	s := strings.ToUpper(strings.TrimSpace(estimate))
 	if !slices.Contains([]string{"S", "M", "L", "XL"}, s) {
-		return "", provider.Vendor("validation", "Big Timer sizes: S, M, L, XL.")
+		return "", vendors.Vendor("validation", "Big Timer sizes: S, M, L, XL.")
 	}
 	return s, nil
 }
 
-func (t *tracker) Create(ctx context.Context, p wire.ProjectRef, d provider.ItemDraft) (wire.ItemRef, error) {
+func (t *tracker) Create(ctx context.Context, p vendors.ProjectRef, d source.ItemDraft) (vendors.ItemRef, error) {
 	if d.Priority != "" {
-		return wire.ItemRef{}, provider.Unsupported(provider.CapPriority)
+		return vendors.ItemRef{}, vendors.Unsupported(source.CapPriority)
 	}
 	if len(d.Labels) > 0 {
-		return wire.ItemRef{}, provider.Unsupported(provider.CapLabels)
+		return vendors.ItemRef{}, vendors.Unsupported(source.CapLabels)
 	}
 	in := body{"project_uuid": p.ID, "title": d.Title}
 	in.set("details", d.BodyMarkdown)
@@ -86,25 +86,25 @@ func (t *tracker) Create(ctx context.Context, p wire.ProjectRef, d provider.Item
 	if d.Estimate != "" {
 		s, err := size(d.Estimate)
 		if err != nil {
-			return wire.ItemRef{}, err
+			return vendors.ItemRef{}, err
 		}
 		in["size"] = s
 	}
 	var r issue
 	if err := t.post(ctx, "/v1/issues", in, &r); err != nil {
-		return wire.ItemRef{}, err
+		return vendors.ItemRef{}, err
 	}
 	t.remember(r)
-	return wire.ItemRef{Project: p, ID: r.UUID, Key: r.Key, URL: itemURL(r.Key)}, nil
+	return vendors.ItemRef{Project: p, ID: r.UUID, Key: r.Key, URL: itemURL(r.Key)}, nil
 }
 
 // Update sends the patch, then the assignee. The two writes are not atomic.
-func (t *tracker) Update(ctx context.Context, i wire.ItemRef, p wire.ItemPatch) error {
+func (t *tracker) Update(ctx context.Context, i vendors.ItemRef, p source.ItemPatch) error {
 	if p.Priority != nil {
-		return provider.Unsupported(provider.CapPriority)
+		return vendors.Unsupported(source.CapPriority)
 	}
 	if p.Labels != nil {
-		return provider.Unsupported(provider.CapLabels)
+		return vendors.Unsupported(source.CapLabels)
 	}
 	in := body{}
 	if p.Title != nil {
@@ -144,19 +144,19 @@ func (t *tracker) Update(ctx context.Context, i wire.ItemRef, p wire.ItemPatch) 
 	return t.assign(ctx, i.ID, first, nil)
 }
 
-func (t *tracker) Comment(ctx context.Context, i wire.ItemRef, markdown string) error {
+func (t *tracker) Comment(ctx context.Context, i vendors.ItemRef, markdown string) error {
 	return t.post(ctx, issuePath(i.ID)+"/comments", body{"body": markdown}, nil)
 }
 
-var serverKinds = map[wire.RelationKind]string{
-	wire.RelBlockedBy: "blocked_by", wire.RelBlocks: "blocks", wire.RelRelatesTo: "relates", wire.RelDuplicate: "duplicate_of",
+var serverKinds = map[source.RelationKind]string{ //nolint:gochecknoglobals // a fixed table that no code changes
+	source.RelBlockedBy: "blocked_by", source.RelBlocks: "blocks", source.RelRelatesTo: "relates", source.RelDuplicate: "duplicate_of",
 }
 
 // Relate adds first, then removes each link to the other item with a matching kind.
-func (t *tracker) Relate(ctx context.Context, i wire.ItemRef, p wire.RelationPatch) error {
+func (t *tracker) Relate(ctx context.Context, i vendors.ItemRef, p source.RelationPatch) error {
 	for _, r := range slices.Concat(p.Add, p.Remove) {
 		if serverKinds[r.Kind] == "" {
-			return provider.Unsupported(provider.CapRelations)
+			return vendors.Unsupported(source.CapRelations)
 		}
 	}
 	for _, r := range p.Add {
@@ -180,7 +180,7 @@ func (t *tracker) Relate(ctx context.Context, i wire.ItemRef, p wire.RelationPat
 			}
 			done[l.UUID] = true
 			err := t.c.call(ctx, http.MethodDelete, issuePath(i.ID)+"/relations/"+l.UUID, nil, nil, nil)
-			if err != nil && !errors.Is(err, provider.ErrNotFound) {
+			if err != nil && !errors.Is(err, vendors.ErrNotFound) {
 				return err
 			}
 		}
@@ -188,9 +188,9 @@ func (t *tracker) Relate(ctx context.Context, i wire.ItemRef, p wire.RelationPat
 	return nil
 }
 
-var epicStatuses = map[provider.EpicState]string{
-	provider.EpicPlanned: "open", provider.EpicActive: "in_progress", provider.EpicPaused: "blocked",
-	provider.EpicDone: "done", provider.EpicCanceled: "cancelled",
+var epicStatuses = map[source.EpicState]string{ //nolint:gochecknoglobals // a fixed table that no code changes
+	source.EpicPlanned: "open", source.EpicActive: "in_progress", source.EpicPaused: "blocked",
+	source.EpicDone: "done", source.EpicCanceled: "cancelled",
 }
 
 // date is the reverse of day: "" for a zero time.
@@ -201,18 +201,18 @@ func date(at time.Time) string {
 	return at.In(time.Local).Format(time.DateOnly)
 }
 
-func (t *tracker) CreateEpic(ctx context.Context, p wire.ProjectRef, d provider.EpicDraft) (provider.Epic, error) {
-	in := body{"project_uuid": p.ID, "title": d.Title, "kind": "epic", "status": epicStatuses[cmp.Or(d.State, provider.EpicPlanned)]}
+func (t *tracker) CreateEpic(ctx context.Context, p vendors.ProjectRef, d source.EpicDraft) (source.Epic, error) {
+	in := body{"project_uuid": p.ID, "title": d.Title, "kind": "epic", "status": epicStatuses[cmp.Or(d.State, source.EpicPlanned)]}
 	in.set("details", d.Goal)
 	in.set("start_date", date(d.StartDate))
 	in.set("due_date", date(d.TargetDate))
 	var r issue
 	if err := t.post(ctx, "/v1/issues", in, &r); err != nil {
-		return provider.Epic{}, err
+		return source.Epic{}, err
 	}
 	if d.Lead != "" {
 		if err := t.assign(ctx, r.UUID, d.Lead, &r); err != nil {
-			return provider.Epic{}, err
+			return source.Epic{}, err
 		}
 	}
 	t.remember(r)
@@ -220,7 +220,7 @@ func (t *tracker) CreateEpic(ctx context.Context, p wire.ProjectRef, d provider.
 }
 
 // UpdateEpic sends the patch, then the lead. The two writes are not atomic.
-func (t *tracker) UpdateEpic(ctx context.Context, e provider.Epic, p provider.EpicPatch) (provider.Epic, error) {
+func (t *tracker) UpdateEpic(ctx context.Context, e source.Epic, p source.EpicPatch) (source.Epic, error) {
 	in := body{}
 	if p.Title != nil {
 		in["title"] = *p.Title
@@ -237,29 +237,29 @@ func (t *tracker) UpdateEpic(ctx context.Context, e provider.Epic, p provider.Ep
 	}
 	if len(in) > 0 {
 		if err := t.patch(ctx, e.ID, in); err != nil {
-			return provider.Epic{}, err
+			return source.Epic{}, err
 		}
 	}
 	if p.Lead != nil {
 		if err := t.assign(ctx, e.ID, *p.Lead, nil); err != nil {
-			return provider.Epic{}, err
+			return source.Epic{}, err
 		}
 	}
 	r, err := t.row(ctx, e.ID)
 	if err != nil {
-		return provider.Epic{}, err
+		return source.Epic{}, err
 	}
 	return epic(r, e.Project), nil
 }
 
 // SetEpic: the server refuses a sub-item, which has the epic of its parent.
-func (t *tracker) SetEpic(ctx context.Context, i wire.ItemRef, epicID string) error {
+func (t *tracker) SetEpic(ctx context.Context, i vendors.ItemRef, epicID string) error {
 	in := body{}
 	in.patch("epic_uuid", &epicID)
 	return t.patch(ctx, i.ID, in)
 }
 
-func (t *tracker) PostEpicUpdate(ctx context.Context, e provider.Epic, h provider.EpicHealth, markdown string) error {
+func (t *tracker) PostEpicUpdate(ctx context.Context, e source.Epic, h source.EpicHealth, markdown string) error {
 	in := body{"body": markdown}
 	in.set("health", string(h))
 	return t.post(ctx, issuePath(e.ID)+"/comments", in, nil)

@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/adapter/adaptertest"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const (
@@ -51,8 +51,8 @@ func localZone(t *testing.T, hours int) {
 func TestFixtures(t *testing.T) {
 	localZone(t, 2)
 	ctx := context.Background()
-	answers := providertest.NewAnswers()
-	on := func(path, body string) { answers.On("GET", host+path, providertest.Answer{Body: body}) }
+	answers := adaptertest.NewAnswers()
+	on := func(path, body string) { answers.On("GET", host+path, adaptertest.Answer{Body: body}) }
 	items := "/v1/issues?kind=issue&limit=500&order=activity&project=" + acme
 	on(items+"&status=open%2Cin_progress%2Cblocked%2Cclient_reviewing", testdata(t, "issue_page"))
 	on(strings.Replace(items, "limit=500", "limit=10", 1), testdata(t, "issue_page"))
@@ -68,13 +68,13 @@ func TestFixtures(t *testing.T) {
 	on("/v1/issues/019a1b2c-3d4e-7f80-9a1b-2c3d4e5f6073", `{"uuid":"019a1b2c-3d4e-7f80-9a1b-2c3d4e5f6073","project_uuid":"`+acme+`","number":9,"key":"ACME-9"}`)
 
 	a := fixed(t, answers, &clock{at: time.Unix(1_790_000_000, 0)})
-	p := wire.ProjectRef{Account: a.raw.Account(), ID: acme, Key: "ACME"}
-	ref := wire.ItemRef{Project: p, ID: invoice, Key: "ACME-142", URL: "bigtimer://issue/ACME-142"}
+	p := vendors.ProjectRef{Account: a.raw.Account(), ID: acme, Key: "ACME"}
+	ref := vendors.ItemRef{Project: p, ID: invoice, Key: "ACME-142", URL: "bigtimer://issue/ACME-142"}
 	list, err := a.Items(ctx, p, time.Time{}, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
-	byKey := map[string]provider.Item{}
+	byKey := map[string]source.Item{}
 	for _, i := range list {
 		byKey[i.Key] = i
 	}
@@ -107,7 +107,7 @@ func TestFixtures(t *testing.T) {
 	}{
 		{"item with an epic", byKey["ACME-142"], `{"id":"` + invoice + `","key":"ACME-142","title":"Fix the invoice export","url":"bigtimer://issue/ACME-142","statusOptionId":"open","fields":{"Start":"2026-10-26"},"assignees":[],"labels":[],"author":"Ada","updatedBy":"Bob","updatedAt":"2026-10-23T14:02:11Z","activityAt":"2026-10-25T08:30:00Z","commentCount":2,"mentionsMe":false,"epicId":"` + epicID + `","createdAt":"2026-10-20T09:12:00Z"}`},
 		{"sub-item", byKey["ACME-143"].EpicID, `"` + epicID + `"`},
-		{"epic", epics[slices.IndexFunc(epics, func(e provider.Epic) bool { return e.ID == epicID })],
+		{"epic", epics[slices.IndexFunc(epics, func(e source.Epic) bool { return e.ID == epicID })],
 			`{"id":"` + epicID + `","key":"ACME-140","title":"Invoicing v2","state":"active","nativeState":"in_progress","lead":"019a0000-0000-7000-8000-000000000002","startDate":"2026-10-18T22:00:00Z","targetDate":"2026-12-14T22:00:00Z","url":"bigtimer://issue/ACME-140","project":{"account":` + account + `,"id":"` + acme + `","key":"ACME"},"createdAt":"2026-10-19T09:00:00Z","updatedAt":"2026-10-24T09:00:00Z","health":"at_risk","counts":{"total":2,"done":0,"inProgress":0,"blocked":0,"estimateMinutes":0}}`},
 		{"timeline", lines(timeline), `["2026-10-20T09:00:00Z|Status: none → Open|Ada","2026-10-24T10:12:00Z|Status: Open → In progress|Ada","2026-10-25T16:40:00Z|Assigned Bob|mcp",` +
 			`"2026-10-25T17:00:00Z|Unassigned Bob|app","2026-10-25T17:01:00Z|Due: none → 2026-12-01|app",` +
@@ -122,7 +122,7 @@ func TestFixtures(t *testing.T) {
 	}
 }
 
-func lines(list []provider.ActivityEntry) []string {
+func lines(list []source.ActivityEntry) []string {
 	var out []string
 	for _, e := range list {
 		out = append(out, e.At.Format(time.RFC3339)+"|"+e.Text+"|"+e.Actor)
@@ -131,11 +131,11 @@ func lines(list []provider.ActivityEntry) []string {
 }
 
 // events gives "kind action key id at" of each event.
-func events(t *testing.T, page provider.EventPage) []string {
+func events(t *testing.T, page vendors.EventPage) []string {
 	t.Helper()
 	out := []string{}
 	for _, e := range page.Events {
-		var ref wire.ItemRef
+		var ref vendors.ItemRef
 		if err := json.Unmarshal(e.Subject.Ref, &ref); err != nil {
 			t.Fatal(err)
 		}
@@ -144,7 +144,7 @@ func events(t *testing.T, page provider.EventPage) []string {
 	return out
 }
 
-func titles(list []provider.Item) string {
+func titles(list []source.Item) string {
 	var out []string
 	for _, i := range list {
 		out = append(out, i.Title)
@@ -216,10 +216,10 @@ func TestItems(t *testing.T) {
 	}
 }
 
-func find(list []provider.Item, id string) (provider.Item, bool) {
-	n := slices.IndexFunc(list, func(i provider.Item) bool { return i.ID == id })
+func find(list []source.Item, id string) (source.Item, bool) {
+	n := slices.IndexFunc(list, func(i source.Item) bool { return i.ID == id })
 	if n < 0 {
-		return provider.Item{}, false
+		return source.Item{}, false
 	}
 	return list[n], true
 }
@@ -248,9 +248,10 @@ func TestIndex(t *testing.T) {
 		var first string
 		for n := range count {
 			with := obj{}
-			if n == 0 {
+			switch n {
+			case 0:
 				with["epic_uuid"] = epic
-			} else if n == 1 {
+			case 1:
 				with["parent_uuid"] = first
 			}
 			id := s.add("p1", "x", with)
@@ -261,7 +262,7 @@ func TestIndex(t *testing.T) {
 		a := adapter(t, s.URL, token, &clock{})
 		stubs, err := a.Index(ctx, s.project("p1"))
 		if count > 5000 {
-			if provider.Code(err) != "index_truncated" || stubs != nil {
+			if vendors.Code(err) != "index_truncated" || stubs != nil {
 				t.Error(count, len(stubs), err)
 			}
 			continue
@@ -289,7 +290,7 @@ func TestMembersFail(t *testing.T) {
 	for _, step := range []struct {
 		name string
 		down bool
-		ref  wire.ItemRef
+		ref  vendors.ItemRef
 		want string // the assignee, or the code of the error
 	}{
 		{"the first read fails", true, gone, "boom"},
@@ -303,7 +304,7 @@ func TestMembersFail(t *testing.T) {
 		}
 		c.at = c.at.Add(2 * time.Hour)
 		i, err := a.Item(ctx, step.ref)
-		got := provider.Code(err)
+		got := vendors.Code(err)
 		if err == nil {
 			got = strings.Join(i.Assignees, ",")
 		}
@@ -323,10 +324,10 @@ func TestFind(t *testing.T) {
 	s.add("p1", "big", obj{"kind": "epic"})  // ACME-2
 	s.add("p2", "see acme-1 and a + b", nil) // BETA-1
 	a := adapter(t, s.URL, token, &clock{})
-	both := []wire.ProjectRef{s.project("p1"), s.project("p2")}
+	both := []vendors.ProjectRef{s.project("p1"), s.project("p2")}
 	for _, c := range []struct {
 		name, text string
-		projects   []wire.ProjectRef
+		projects   []vendors.ProjectRef
 		limit      int
 		byKey      string // the key that ItemByKey gives, "" for ErrNotFound
 		want       string // the titles of the search
@@ -339,11 +340,11 @@ func TestFind(t *testing.T) {
 		{name: "text", text: " a + b ", projects: both, limit: 10, want: "see acme-1 and a + b|a + b", calls: 1},
 		{name: "one project", text: "a + b", projects: both[1:], limit: 10, want: "see acme-1 and a + b", calls: 1},
 		{name: "empty text", text: "  ", limit: 10},
-		{name: "no projects", text: "a", projects: []wire.ProjectRef{}, limit: 10},
+		{name: "no projects", text: "a", projects: []vendors.ProjectRef{}, limit: 10},
 		{name: "no limit", text: "a"},
 	} {
 		ref, err := a.ItemByKey(ctx, c.text)
-		if ref.Key != c.byKey || c.byKey == "" && !errors.Is(err, provider.ErrNotFound) || c.byKey != "" && ref.Project.Key != "ACME" {
+		if ref.Key != c.byKey || c.byKey == "" && !errors.Is(err, vendors.ErrNotFound) || c.byKey != "" && ref.Project.Key != "ACME" {
 			t.Errorf("%s: by key %v %v", c.name, ref, err)
 		}
 		_, _ = a.Members(ctx)
@@ -358,7 +359,7 @@ func TestFind(t *testing.T) {
 	}
 }
 
-func joined(list []provider.Item) string {
+func joined(list []source.Item) string {
 	var out []string
 	for _, i := range list {
 		out = append(out, i.Title)
@@ -371,13 +372,13 @@ func TestRelations(t *testing.T) {
 	for _, c := range []struct {
 		stored string
 		from   bool // the item is the first end
-		want   wire.RelationKind
+		want   source.RelationKind
 	}{
-		{"blocks", true, wire.RelBlocks},
-		{"blocks", false, wire.RelBlockedBy},
-		{"relates", true, wire.RelRelatesTo},
-		{"duplicates", true, wire.RelDuplicate},
-		{"duplicates", false, wire.RelDuplicate},
+		{"blocks", true, source.RelBlocks},
+		{"blocks", false, source.RelBlockedBy},
+		{"relates", true, source.RelRelatesTo},
+		{"duplicates", true, source.RelDuplicate},
+		{"duplicates", false, source.RelDuplicate},
 		{"clones", true, ""},
 	} {
 		s := newServer(t)
@@ -404,10 +405,10 @@ func TestRelations(t *testing.T) {
 			t.Errorf("%s %v: a deleted link gave %v %v", c.stored, c.from, events(t, page), err)
 		}
 	}
-	for status, want := range map[int]error{404: nil, 403: provider.ErrForbidden} {
+	for status, want := range map[int]error{404: nil, 403: vendors.ErrForbidden} {
 		s := newServer(t)
 		s.fixed["GET /v1/issues/x/relations"] = func(w http.ResponseWriter, _ *http.Request) { problem(w, status, "no", "No.") }
-		list, err := adapter(t, s.URL, token, &clock{}).Relations(ctx, wire.ItemRef{ID: "x"})
+		list, err := adapter(t, s.URL, token, &clock{}).Relations(ctx, vendors.ItemRef{ID: "x"})
 		if !errors.Is(err, want) || len(list) != 0 {
 			t.Error(status, list, err)
 		}

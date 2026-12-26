@@ -8,14 +8,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // LiveFeedTimeout: two keep-alives of 25 s and a margin.
 func (t *tracker) LiveFeedTimeout() time.Duration { return time.Minute }
 
 // LiveFeed reads the event stream. The data of an event is not read: the caller polls from its own cursor.
-func (t *tracker) LiveFeed(ctx context.Context, lastID string, got func(provider.LiveSignal)) error {
+func (t *tracker) LiveFeed(ctx context.Context, lastID string, got func(vendors.LiveSignal)) error {
 	header := http.Header{}
 	header.Set("Accept", "text/event-stream")
 	header.Set("Accept-Encoding", "identity")
@@ -29,7 +29,7 @@ func (t *tracker) LiveFeed(ctx context.Context, lastID string, got func(provider
 	}
 	defer resp.Body.Close()
 	if !strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
-		return provider.Vendor("not_a_stream", "The server did not answer with an event stream.")
+		return vendors.Vendor("not_a_stream", "The server did not answer with an event stream.")
 	}
 	lines := bufio.NewScanner(resp.Body)
 	lines.Buffer(nil, 1<<20)
@@ -46,9 +46,9 @@ func (t *tracker) LiveFeed(ctx context.Context, lastID string, got func(provider
 			}
 			event, id, pending = "", "", false
 		case name == "": // a keep-alive starts with ":"
-			got(provider.LiveSignal{Kind: provider.LiveAlive})
+			got(vendors.LiveSignal{Kind: vendors.LiveAlive})
 		case name == "retry":
-			got(provider.LiveSignal{Kind: provider.LiveAlive})
+			got(vendors.LiveSignal{Kind: vendors.LiveAlive})
 		case name == "event":
 			event, pending = value, true
 		case name == "id":
@@ -64,15 +64,15 @@ func (t *tracker) LiveFeed(ctx context.Context, lastID string, got func(provider
 	if err == nil {
 		err = io.ErrUnexpectedEOF
 	}
-	return provider.Transport(err)
+	return vendors.Transport(err)
 }
 
-func signal(event, id string) provider.LiveSignal {
+func signal(event, id string) vendors.LiveSignal {
 	switch event {
 	case "changes":
-		return provider.LiveSignal{Kind: provider.LiveChanged, ID: id}
+		return vendors.LiveSignal{Kind: vendors.LiveChanged, ID: id}
 	case "resync":
-		return provider.LiveSignal{Kind: provider.LiveResync, ID: id}
+		return vendors.LiveSignal{Kind: vendors.LiveResync, ID: id}
 	}
-	return provider.LiveSignal{Kind: provider.LiveAlive, ID: id}
+	return vendors.LiveSignal{Kind: vendors.LiveAlive, ID: id}
 }

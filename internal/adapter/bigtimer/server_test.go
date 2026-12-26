@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/bigtimer"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/adapter/bigtimer"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const token = "btk_good"
@@ -67,8 +67,8 @@ func adapter(t *testing.T, url, tok string, c *clock) *adapterType {
 		c.at = time.Unix(1_790_000_000, 0)
 	}
 	p, err := bigtimer.Descriptor(
-		provider.Env{Now: c.now, HTTP: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}},
-	).Make(provider.Account{ID: wire.AccountID{Provider: "bigtimer", ID: "trial"}, Values: map[string]string{"server": url}, Token: tok})
+		bigtimer.Env{Now: c.now, HTTP: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}},
+	).Make(vendors.Account{ID: vendors.AccountID{Provider: "bigtimer", ID: "trial"}, Values: map[string]string{"server": url}, Token: tok})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,35 +76,35 @@ func adapter(t *testing.T, url, tok string, c *clock) *adapterType {
 }
 
 type full interface {
-	provider.Tracker
-	provider.MemberLister
-	provider.TimelineReader
-	provider.RelationManager
-	provider.ItemSearcher
-	provider.ItemKeyResolver
-	provider.EpicTracker
-	provider.EpicUpdater
-	provider.LiveFeeder
-	provider.SelfAssigner
+	source.Tracker
+	source.MemberLister
+	source.TimelineReader
+	source.RelationManager
+	source.ItemSearcher
+	source.ItemKeyResolver
+	source.EpicTracker
+	source.EpicUpdater
+	vendors.LiveFeeder
+	source.SelfAssigner
 }
 
 type adapterType struct {
 	full
-	raw provider.Provider
+	raw vendors.Adapter
 }
 
-func (s *server) project(id string) wire.ProjectRef {
+func (s *server) project(id string) vendors.ProjectRef {
 	for _, p := range s.projects {
 		if p["uuid"] == id {
-			return wire.ProjectRef{Account: wire.AccountID{Provider: "bigtimer", ID: strings.TrimPrefix(s.URL, "http://")}, ID: id, Key: p["issue_prefix"].(string)}
+			return vendors.ProjectRef{Account: vendors.AccountID{Provider: "bigtimer", ID: strings.TrimPrefix(s.URL, "http://")}, ID: id, Key: p["issue_prefix"].(string)}
 		}
 	}
-	return wire.ProjectRef{ID: id}
+	return vendors.ProjectRef{ID: id}
 }
 
-func (s *server) ref(id string) wire.ItemRef {
+func (s *server) ref(id string) vendors.ItemRef {
 	v := s.view(s.find(id))
-	return wire.ItemRef{Project: s.project(v["project_uuid"].(string)), ID: id, Key: v["key"].(string), URL: "bigtimer://issue/" + v["key"].(string)}
+	return vendors.ItemRef{Project: s.project(v["project_uuid"].(string)), ID: id, Key: v["key"].(string), URL: "bigtimer://issue/" + v["key"].(string)}
 }
 
 func (s *server) now() string {

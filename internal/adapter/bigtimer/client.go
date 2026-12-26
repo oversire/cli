@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const (
@@ -28,7 +28,7 @@ const (
 // client sends the requests of one server and token.
 type client struct {
 	base, token string
-	http        provider.HTTP
+	http        HTTP
 	now         func() time.Time
 
 	mu      sync.Mutex
@@ -41,7 +41,7 @@ func (c *client) open(ctx context.Context, method, path string, query url.Values
 	stopped := !c.refused.IsZero() && c.now().Sub(c.refused) < refusedPause
 	c.mu.Unlock()
 	if stopped {
-		return nil, &provider.Error{Kind: provider.ErrUnauthorized}
+		return nil, &vendors.Error{Kind: vendors.ErrUnauthorized}
 	}
 	target := c.base + path
 	if len(query) > 0 {
@@ -57,7 +57,7 @@ func (c *client) open(ctx context.Context, method, path string, query url.Values
 	}
 	req, err := http.NewRequestWithContext(ctx, method, target, in)
 	if err != nil {
-		return nil, provider.Transport(err)
+		return nil, vendors.Transport(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/json")
@@ -68,7 +68,7 @@ func (c *client) open(ctx context.Context, method, path string, query url.Values
 	maps.Copy(req.Header, header)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, provider.Transport(err)
+		return nil, vendors.Transport(err)
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return resp, nil
@@ -94,11 +94,11 @@ func (c *client) call(ctx context.Context, method, path string, query url.Values
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	switch {
 	case err != nil:
-		return provider.Transport(err)
+		return vendors.Transport(err)
 	case len(data) > maxBody:
-		return provider.Decoding(path + " is too large")
+		return vendors.Decoding(path + " is too large")
 	case out != nil && json.Unmarshal(data, out) != nil:
-		return provider.Decoding(path)
+		return vendors.Decoding(path)
 	}
 	return nil
 }
@@ -141,21 +141,21 @@ func (c *client) statusError(req *http.Request, resp *http.Response) error {
 	status := resp.StatusCode
 	switch status {
 	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusTooManyRequests:
-		return provider.StatusError(status, resp.Header, "")
+		return vendors.StatusError(status, vendors.RetryAfter(resp.Header.Get("Retry-After")), "")
 	}
 	if wait, _ := strconv.Atoi(resp.Header.Get("Retry-After")); status == http.StatusServiceUnavailable && wait > 0 {
-		return &provider.Error{Kind: provider.ErrRateLimited, Code: p.Code, Message: clean(p.Detail), RetryAfter: time.Duration(wait) * time.Second}
+		return &vendors.Error{Kind: vendors.ErrRateLimited, Code: p.Code, Message: clean(p.Detail), RetryAfter: time.Duration(wait) * time.Second}
 	}
 	if status >= 300 && status < 400 {
 		to, err := req.URL.Parse(resp.Header.Get("Location"))
 		if err != nil {
 			to = req.URL
 		}
-		return provider.Vendor(strconv.Itoa(status), clean("Big Timer moved to "+to.Scheme+"://"+to.Host+". Set it as the server."))
+		return vendors.Vendor(strconv.Itoa(status), clean("Big Timer moved to "+to.Scheme+"://"+to.Host+". Set it as the server."))
 	}
 	if status == http.StatusBadRequest && p.Code == "validation" {
 		if text := ruleText(req.URL.Path, p.Errors); text != "" {
-			return provider.Vendor(p.Code, clean(text))
+			return vendors.Vendor(p.Code, clean(text))
 		}
 	}
 	code, text := p.Code, p.Detail
@@ -166,7 +166,7 @@ func (c *client) statusError(req *http.Request, resp *http.Response) error {
 		text = http.StatusText(status)
 	}
 	short := []rune(clean(text))
-	return provider.Vendor(code, string(short[:min(len(short), 160)]))
+	return vendors.Vendor(code, string(short[:min(len(short), 160)]))
 }
 
 // ruleText gives simple text for a broken rule of a link, a parent or an epic, else "".

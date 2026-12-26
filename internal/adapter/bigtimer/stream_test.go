@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 func TestLiveFeed(t *testing.T) {
@@ -36,11 +36,11 @@ func TestLiveFeed(t *testing.T) {
 		{name: "small pieces", lastID: "7", chunks: []string{"eve", "nt: chan", "ges\r\nid", ": 12\ndata: {", "}\n", "\n"}, want: []string{"changed 12"}},
 		{name: "a cut event", chunks: []string{"event: changes\nid: 5\n"}},
 		{name: "another content type", answer: status(200, http.Header{"Content-Type": {"text/html"}}, "<html>"),
-			check: func(err error) bool { return provider.Code(err) == "not_a_stream" }},
+			check: func(err error) bool { return vendors.Code(err) == "not_a_stream" }},
 		{name: "maintenance", answer: status(503, http.Header{"Retry-After": {"20"}}, `{"code":"maintenance"}`),
 			check: func(err error) bool {
-				var e *provider.Error
-				return errors.As(err, &e) && e.Kind == provider.ErrRateLimited && e.RetryAfter == 20*time.Second
+				var e *vendors.Error
+				return errors.As(err, &e) && e.Kind == vendors.ErrRateLimited && e.RetryAfter == 20*time.Second
 			}},
 	} {
 		s := newServer(t)
@@ -51,7 +51,7 @@ func TestLiveFeed(t *testing.T) {
 		var got []string
 		done := make(chan error, 1)
 		go func() {
-			done <- a.LiveFeed(context.Background(), c.lastID, func(sig provider.LiveSignal) { got = append(got, string(sig.Kind)+" "+sig.ID) })
+			done <- a.LiveFeed(context.Background(), c.lastID, func(sig vendors.LiveSignal) { got = append(got, string(sig.Kind)+" "+sig.ID) })
 		}()
 		if c.answer == nil {
 			for _, chunk := range append(c.chunks, "") {
@@ -63,7 +63,7 @@ func TestLiveFeed(t *testing.T) {
 			t.Errorf("%s: %q", c.name, got)
 		}
 		if c.check == nil {
-			c.check = func(err error) bool { return errors.Is(err, provider.ErrTransport) }
+			c.check = func(err error) bool { return errors.Is(err, vendors.ErrTransport) }
 		}
 		if !c.check(err) {
 			t.Errorf("%s: %v", c.name, err)
@@ -79,7 +79,7 @@ func TestLiveFeed(t *testing.T) {
 	a := adapter(t, s.URL, token, &clock{})
 	ctx, cancel := context.WithCancel(context.Background())
 	alive, done := make(chan struct{}, 1), make(chan error, 1)
-	go func() { done <- a.LiveFeed(ctx, "", func(provider.LiveSignal) { alive <- struct{}{} }) }()
+	go func() { done <- a.LiveFeed(ctx, "", func(vendors.LiveSignal) { alive <- struct{}{} }) }()
 	s.stream <- ": keep-alive\n"
 	<-alive
 	cancel()
