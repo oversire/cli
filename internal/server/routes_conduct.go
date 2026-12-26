@@ -410,10 +410,14 @@ func (rt *ConductRemoteRoutes) gitHTTP(w http.ResponseWriter, r *http.Request) {
 	caller, _ := CallerFrom(r.Context())
 	// git hides each ref, then shows the branches of the run again (a ! entry undoes an earlier pattern).
 	env := []string{"GIT_PROJECT_ROOT=" + root, "GIT_HTTP_EXPORT_ALL=1", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull,
-		"REMOTE_USER=" + caller.Machine, "GIT_CONFIG_COUNT=" + strconv.Itoa(1+len(branches)), "GIT_CONFIG_KEY_0=transfer.hideRefs", "GIT_CONFIG_VALUE_0=refs/"}
+		"REMOTE_USER=" + caller.Machine, "GIT_CONFIG_COUNT=" + strconv.Itoa(2+len(branches)),
+		"GIT_CONFIG_KEY_0=http.getanyfile", "GIT_CONFIG_VALUE_0=false", // no dumb protocol: it reads the files of all branches
+		"GIT_CONFIG_KEY_1=transfer.hideRefs", "GIT_CONFIG_VALUE_1=refs/"}
 	for i, b := range branches {
-		env = append(env, "GIT_CONFIG_KEY_"+strconv.Itoa(i+1)+"=transfer.hideRefs", "GIT_CONFIG_VALUE_"+strconv.Itoa(i+1)+"=!refs/heads/"+b)
+		env = append(env, "GIT_CONFIG_KEY_"+strconv.Itoa(i+2)+"=transfer.hideRefs", "GIT_CONFIG_VALUE_"+strconv.Itoa(i+2)+"=!refs/heads/"+b)
 	}
+	// Protocol v2 gives each commit by its hash, also a hidden one. Without the header, git uses the older smart protocol.
+	r.Header.Del("Git-Protocol")
 	// http-backend serves the repo at <root>/<repo>/.git, a repo with a work tree.
 	r.URL.Path = "/v1/conduct/git/" + repo + "/.git/" + rest
 	r.Body = http.MaxBytesReader(w, r.Body, maxGitBody)
