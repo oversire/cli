@@ -14,18 +14,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
-// HomeError is a refusal or a failure of the home daemon. Status is 0 when home gave no answer.
-type HomeError struct {
-	Status int
-	Text   string
-}
-
-func (e *HomeError) Error() string { return e.Text }
+// HomeError is a refusal or a failure of the home daemon.
+type HomeError = checks.HomeError
 
 // ForwardedHeader marks a request that a member daemon sent to home.
 const ForwardedHeader = server.ForwardedHeader

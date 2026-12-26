@@ -94,7 +94,7 @@ func TestClientAnswers(t *testing.T) {
 		body   string
 		cut    bool
 		found  bool   // Map finds the map
-		bad    bool   // Map and PutGraph give a *HomeError with this status
+		bad    bool   // Map and PutGraph give a *checks.HomeError with this status
 		mapErr string // Map gives this error
 	}{
 		{name: "good", status: 200, body: page, found: true},
@@ -112,7 +112,7 @@ func TestClientAnswers(t *testing.T) {
 			if found != c.found || (err == nil) != (c.mapErr == "") || err != nil && !strings.Contains(err.Error(), c.mapErr) {
 				t.Fatalf("map: %v %v", found, err)
 			}
-			var he *testmap.HomeError
+			var he *checks.HomeError
 			if errors.As(err, &he) != c.bad || c.bad && he.Status != c.status {
 				t.Fatalf("map error: %#v", err)
 			}
@@ -129,7 +129,7 @@ func TestClientNoAnswer(t *testing.T) {
 	put := func(base string) error {
 		return newClient(&fakeHome{base: base}, "", "").PutGraph(context.Background(), checks.TestGraph{Repo: "o/m"})
 	}
-	var he *testmap.HomeError
+	var he *checks.HomeError
 	err := put("http://127.0.0.1:1")
 	if !errors.As(err, &he) || he.Status != 0 || !testmap.Offline(err) ||
 		!strings.HasPrefix(he.Text, `home is offline: Put "http://127.0.0.1:1/v1/test-maps/graph?repo=o%2Fm": `) {

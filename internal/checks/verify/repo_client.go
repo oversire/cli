@@ -34,7 +34,7 @@ func (h *HomeClient) Statuses(ctx context.Context, repo, sha string) ([]checks.V
 // AddStatus calls POST /v1/verify/statuses. added is false when home has the record (409).
 func (h *HomeClient) AddStatus(ctx context.Context, s checks.VerifyStatus) (added bool, err error) {
 	err = h.do(ctx, "POST", "/v1/verify/statuses", nil, 0, s, nil)
-	var he *HomeError
+	var he *checks.HomeError
 	if errors.As(err, &he) && he.Status == statusConflict {
 		return false, nil
 	}

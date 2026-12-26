@@ -330,7 +330,7 @@ func TestHomePutDropsTheStallForAnOldHome(t *testing.T) {
 	}
 	// A 400 for a run with no mark stays an error, with no second put.
 	bodies = nil
-	var he *HomeError
+	var he *checks.HomeError
 	if err := h.Put(ctx, checks.VerifyRun{ID: "vr_bad"}); !errors.As(err, &he) || he.Status != http.StatusBadRequest || len(bodies) != 1 {
 		t.Fatalf("%v, %d puts", err, len(bodies))
 	}

@@ -1188,7 +1188,7 @@ func (b *Broker) session(l *liveRun) session.DaemonSession {
 func (b *Broker) Get(ctx context.Context, id string) (checks.VerifyRun, error) {
 	r, err := b.ledger.Get(ctx, id)
 	if errors.Is(err, ErrNotFound) && b.home != nil && !b.home.IsHome() {
-		var he *HomeError
+		var he *checks.HomeError
 		hr, herr := b.home.Get(ctx, id, 0)
 		switch {
 		case herr == nil:
