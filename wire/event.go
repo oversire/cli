@@ -8,6 +8,7 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/usage/prices"
 	"github.com/oversire/cli/internal/vendors"
 )
@@ -39,7 +40,7 @@ const (
 
 const (
 	MaxEventSummary = event.MaxSummary
-	MaxEventPayload = 4096
+	MaxEventPayload = event.MaxPayload
 )
 
 // EventDraft is one row of the events table before the home daemon gets it (event.json).
@@ -47,6 +48,11 @@ type EventDraft = event.Draft
 
 // Event is one row of the events table: a draft plus its place on the daemon that answers.
 type Event = event.Record
+
+// EventCatalog is contract/schema/event-kinds.json. Tests check rows against it.
+type EventCatalog = event.Catalog
+
+var LoadEventCatalog = event.LoadCatalog
 
 // EventQuery is the URL query of GET /v1/items/{key}/events.
 type EventQuery struct {
@@ -75,11 +81,8 @@ type EventAppendResult struct {
 	Head     int64 `json:"head"`
 }
 
-// ItemLink is the parent of an item, from the tracker. An empty parent: no parent now.
-type ItemLink struct {
-	Item   string `json:"item"`
-	Parent string `json:"parent,omitempty"`
-}
+// ItemLink is the parent of an item, from the tracker.
+type ItemLink = source.ItemLink
 
 // ItemLinks is the body of POST /v1/events/links.
 type ItemLinks struct {

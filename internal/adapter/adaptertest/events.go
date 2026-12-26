@@ -1,15 +1,15 @@
-package providertest
+package adaptertest
 
 import (
 	"errors"
 	"fmt"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/event"
 )
 
 // EventRows checks each row against the event catalog, and refuses a repeated id.
-func EventRows(ds []wire.EventDraft) error {
-	cat, err := wire.LoadEventCatalog()
+func EventRows(ds []event.Draft) error {
+	cat, err := event.LoadCatalog()
 	if err != nil {
 		return err
 	}

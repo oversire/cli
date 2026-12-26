@@ -1,4 +1,4 @@
-package poll
+package source
 
 import (
 	"cmp"
@@ -8,9 +8,8 @@ import (
 	"strings"
 	"time"
 
-	engine "github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // The rows of the provider events. The ids are those of ProviderEvents.swift, so a webhook, the app and the daemon
@@ -18,35 +17,30 @@ import (
 
 type payload = map[string]any
 
-func parseTime(s string) time.Time {
-	t, _ := time.Parse(time.RFC3339, s)
-	return t
-}
-
 // markOf gives the newest mark of an item or an epic.
-func markOf(marks []wire.VendorMark, kind, id string) (wire.VendorMark, bool) {
+func markOf(marks []vendors.VendorMark, kind, id string) (vendors.VendorMark, bool) {
 	for _, m := range slices.Backward(marks) {
 		if m.Kind == kind && m.ID == id {
 			return m, true
 		}
 	}
-	return wire.VendorMark{}, false
+	return vendors.VendorMark{}, false
 }
 
 // TrackerRows gives the rows of the changes of one read of a project. An item mark of an agent or the system names
 // the actor of its item. A mark with a status drops the state row: the app wrote it.
-func TrackerRows(c engine.RowContext, changes []ItemDiff, old *TrackerRead, new TrackerRead, marks []wire.VendorMark) []wire.EventDraft {
+func TrackerRows(c vendors.RowContext, changes []ItemDiff, old *TrackerRead, new TrackerRead, marks []vendors.VendorMark) []event.Draft {
 	vendor := new.Summary.Ref.Account.Provider
 	project := strings.ToLower(new.Summary.Identifier)
 	byID := new.items()
-	var out []wire.EventDraft
+	var out []event.Draft
 	// add writes one row. user "": the tracker does not name who did it.
-	add := func(kind, id, itemID, user string, at time.Time, summary string, p payload) *wire.EventDraft {
-		actorType, actor := wire.ActorHuman, user
+	add := func(kind, id, itemID, user string, at time.Time, summary string, p payload) *event.Draft {
+		actorType, actor := event.ActorHuman, user
 		if actor == "" {
-			actorType, actor = wire.ActorProvider, vendor
+			actorType, actor = event.ActorProvider, vendor
 		}
-		if m, ok := markOf(marks, "item", itemID); ok && m.ActorType != wire.ActorHuman && (m.ActorType != wire.ActorSystem || kind == "item.state_changed") {
+		if m, ok := markOf(marks, "item", itemID); ok && m.ActorType != event.ActorHuman && (m.ActorType != event.ActorSystem || kind == "item.state_changed") {
 			actorType, actor = m.ActorType, cmp.Or(m.Actor, string(m.ActorType))
 		}
 		d := c.Draft(id, at, kind, actorType, actor, summary, p)
@@ -54,7 +48,7 @@ func TrackerRows(c engine.RowContext, changes []ItemDiff, old *TrackerRead, new 
 		out = append(out, d)
 		return &out[len(out)-1]
 	}
-	row := func(kind, suffix string, i provider.Item, user, summary string, p payload) {
+	row := func(kind, suffix string, i Item, user, summary string, p payload) {
 		add(kind, vendor+":"+i.ID+":"+suffix, i.ID, user, i.UpdatedAt, summary, p).Item = i.Key
 	}
 	ms := func(t time.Time) string { return strconv.FormatInt(t.UnixMilli(), 10) }
@@ -72,7 +66,7 @@ func TrackerRows(c engine.RowContext, changes []ItemDiff, old *TrackerRead, new 
 			}
 			row("item.created", "created", i, i.Author, i.Title, p)
 		case "status":
-			written := slices.ContainsFunc(marks, func(m wire.VendorMark) bool {
+			written := slices.ContainsFunc(marks, func(m vendors.VendorMark) bool {
 				return m.Kind == "item" && m.ID == i.ID && m.Status != "" && m.Status == i.StatusOptionID
 			})
 			if written || ch.To == "" {
@@ -114,7 +108,7 @@ func TrackerRows(c engine.RowContext, changes []ItemDiff, old *TrackerRead, new 
 		return out
 	}
 	for _, x := range new.Intake {
-		if !slices.ContainsFunc(old.Intake, func(o provider.IntakeItem) bool { return o.ID == x.ID }) {
+		if !slices.ContainsFunc(old.Intake, func(o IntakeItem) bool { return o.ID == x.ID }) {
 			add("intake.created", vendor+"-intake:"+x.ID+":created", x.WorkItemID, x.Author, x.CreatedAt, x.Name,
 				payload{"intake": x.ID, "title": x.Name})
 		}
@@ -122,10 +116,10 @@ func TrackerRows(c engine.RowContext, changes []ItemDiff, old *TrackerRead, new 
 	return out
 }
 
-func epicByID(list []provider.Epic, id string) (provider.Epic, bool) {
-	i := slices.IndexFunc(list, func(e provider.Epic) bool { return e.ID == id })
+func epicByID(list []Epic, id string) (Epic, bool) {
+	i := slices.IndexFunc(list, func(e Epic) bool { return e.ID == id })
 	if i < 0 {
-		return provider.Epic{}, false
+		return Epic{}, false
 	}
 	return list[i], true
 }
@@ -143,7 +137,7 @@ func (r TrackerRead) epicOf() map[string]string {
 }
 
 // openItems gives the count of the items of an epic that are not closed.
-func (r TrackerRead) openItems(e provider.Epic) int {
+func (r TrackerRead) openItems(e Epic) int {
 	if e.Counts != nil {
 		return e.Counts.Total - e.Counts.Done
 	}
@@ -166,7 +160,7 @@ func (r TrackerRead) openItems(e provider.Epic) int {
 
 // EpicRows gives the rows of the epic changes of one read. With no old epics there are none.
 // An item mark names the actor of add and remove, an epic mark that of the other rows. me is the name of the user.
-func EpicRows(c engine.RowContext, old *TrackerRead, new TrackerRead, marks []wire.VendorMark, me string) []wire.EventDraft {
+func EpicRows(c vendors.RowContext, old *TrackerRead, new TrackerRead, marks []vendors.VendorMark, me string) []event.Draft {
 	if old == nil || old.Epics == nil || new.Epics == nil {
 		return nil
 	}
@@ -183,15 +177,15 @@ func EpicRows(c engine.RowContext, old *TrackerRead, new TrackerRead, marks []wi
 			}
 		}
 	}
-	var out []wire.EventDraft
+	var out []event.Draft
 	add := func(kind, id string, at time.Time, item, parent, markKind, markID, summary string, p payload) {
-		actorType, actor := wire.ActorProvider, vendor
-		if m, ok := markOf(marks, markKind, markID); ok && (m.ActorType != wire.ActorSystem || kind == "epic.closed") {
+		actorType, actor := event.ActorProvider, vendor
+		if m, ok := markOf(marks, markKind, markID); ok && (m.ActorType != event.ActorSystem || kind == "epic.closed") {
 			switch name := cmp.Or(m.Actor, me); {
-			case m.ActorType != wire.ActorHuman:
+			case m.ActorType != event.ActorHuman:
 				actorType, actor = m.ActorType, cmp.Or(m.Actor, string(m.ActorType))
 			case name != "":
-				actorType, actor = wire.ActorHuman, name
+				actorType, actor = event.ActorHuman, name
 			}
 		}
 		d := c.Draft(vendor+":"+id, at, kind, actorType, actor, summary, p)
@@ -222,12 +216,12 @@ func EpicRows(c engine.RowContext, old *TrackerRead, new TrackerRead, marks []wi
 		at := orNow(e.UpdatedAt)
 		if e.State.Closed() && !was.State.Closed() {
 			state := "canceled"
-			if e.State == provider.EpicDone {
+			if e.State == EpicDone {
 				state = "done"
 			}
 			body := p()
 			body["state"], body["open"] = state, new.openItems(e)
-			if m, ok := markOf(marks, "epic", e.ID); ok && m.ActorType == wire.ActorSystem {
+			if m, ok := markOf(marks, "epic", e.ID); ok && m.ActorType == event.ActorSystem {
 				body["reason"] = "all-items-done"
 			}
 			epic("epic.closed", "closed:"+ms(at), at, e.Title+" "+state, body)
@@ -245,13 +239,13 @@ func EpicRows(c engine.RowContext, old *TrackerRead, new TrackerRead, marks []wi
 			epic("epic.updated", "health:"+ms(at), at, summary, body)
 		}
 	}
-	title := func(id string) (provider.Epic, string) {
+	title := func(id string) (Epic, string) {
 		e, ok := epicByID(new.Epics, id)
 		if !ok {
 			e, ok = epicByID(old.Epics, id)
 		}
 		if !ok {
-			return provider.Epic{}, id
+			return Epic{}, id
 		}
 		return e, e.Title
 	}
@@ -294,14 +288,20 @@ func EpicRows(c engine.RowContext, old *TrackerRead, new TrackerRead, marks []wi
 }
 
 // ItemLinks gives the parent of each loaded item. An item whose parent is not loaded gives no link.
-func ItemLinks(r TrackerRead) []wire.ItemLink {
+func ItemLinks(r TrackerRead) []ItemLink {
 	items, index := r.items(), r.indexed()
-	var out []wire.ItemLink
+	var out []ItemLink
 	for _, i := range r.Items {
 		parent := cmp.Or(i.ParentID, index[i.ID].ParentID)
 		if p, ok := items[parent]; parent == "" || ok {
-			out = append(out, wire.ItemLink{Item: i.Key, Parent: p.Key})
+			out = append(out, ItemLink{Item: i.Key, Parent: p.Key})
 		}
 	}
 	return out
+}
+
+// ItemLink is the parent of an item. An empty parent: no parent now.
+type ItemLink struct {
+	Item   string `json:"item"`
+	Parent string `json:"parent,omitempty"`
 }

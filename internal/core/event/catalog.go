@@ -1,4 +1,4 @@
-package wire
+package event
 
 import (
 	"encoding/json"
@@ -10,8 +10,8 @@ import (
 	"unicode/utf8"
 )
 
-// EventKindSpec is one entry of contract/schema/event-kinds.json.
-type EventKindSpec struct {
+// KindSpec is one entry of contract/schema/event-kinds.json.
+type KindSpec struct {
 	Kind       string      `json:"kind"`
 	Domain     string      `json:"domain"`
 	ActorTypes []ActorType `json:"actorTypes"`
@@ -23,23 +23,23 @@ type EventKindSpec struct {
 	} `json:"payload"`
 }
 
-// EventCatalog is contract/schema/event-kinds.json. Tests check rows against it.
-type EventCatalog map[string]EventKindSpec
+// Catalog is contract/schema/event-kinds.json. Tests check rows against it.
+type Catalog map[string]KindSpec
 
-// LoadEventCatalog reads the catalog of this checkout.
-func LoadEventCatalog() (EventCatalog, error) {
+// LoadCatalog reads the catalog of this checkout.
+func LoadCatalog() (Catalog, error) {
 	_, file, _, _ := runtime.Caller(0)
-	data, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "contract", "schema", "event-kinds.json"))
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", "contract", "schema", "event-kinds.json"))
 	if err != nil {
 		return nil, err
 	}
 	var doc struct {
-		Kinds []EventKindSpec `json:"kinds"`
+		Kinds []KindSpec `json:"kinds"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return nil, err
 	}
-	c := EventCatalog{}
+	c := Catalog{}
 	for _, k := range doc.Kinds {
 		c[k.Kind] = k
 	}
@@ -47,7 +47,7 @@ func LoadEventCatalog() (EventCatalog, error) {
 }
 
 // Problems tells why a row does not follow the catalog. Empty when it does.
-func (c EventCatalog) Problems(d EventDraft) []string {
+func (c Catalog) Problems(d Draft) []string {
 	k, ok := c[d.Kind]
 	if !ok {
 		return []string{fmt.Sprintf("kind %s is not in event-kinds.json", d.Kind)}
@@ -75,11 +75,11 @@ func (c EventCatalog) Problems(d EventDraft) []string {
 			out = append(out, fmt.Sprintf("%s: payload needs %s", d.Kind, f))
 		}
 	}
-	if utf8.RuneCountInString(d.Summary) > MaxEventSummary {
+	if utf8.RuneCountInString(d.Summary) > MaxSummary {
 		out = append(out, fmt.Sprintf("%s: summary too long", d.Kind))
 	}
-	if len(d.Payload) > MaxEventPayload {
-		out = append(out, fmt.Sprintf("%s: payload over %d bytes", d.Kind, MaxEventPayload))
+	if len(d.Payload) > MaxPayload {
+		out = append(out, fmt.Sprintf("%s: payload over %d bytes", d.Kind, MaxPayload))
 	}
 	return out
 }

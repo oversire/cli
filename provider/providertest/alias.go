@@ -24,6 +24,7 @@ var (
 	NewReplay  = adaptertest.NewReplay
 	GH         = adaptertest.GH
 	Provider   = adaptertest.Provider
+	EventRows  = adaptertest.EventRows
 	CodeHost   = adaptertest.CodeHost
 	CI         = adaptertest.CI
 )

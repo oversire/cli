@@ -21,7 +21,7 @@ import (
 const (
 	// The limits of a row are those of the wire contract (event.json).
 	MaxSummary = 200
-	maxPayload = 4096
+	MaxPayload = 4096
 	// maxCauses stops consumers that cause each other without an end.
 	maxCauses = 16
 	topic     = "event" // the store topic of a new row
@@ -259,7 +259,7 @@ func payload(k Kind) (json.RawMessage, error) {
 		return nil, nil
 	case p[0] != '{':
 		return nil, errors.New("the payload is not an object")
-	case len(p) > maxPayload:
+	case len(p) > MaxPayload:
 		return json.RawMessage(`{}`), nil
 	}
 	return p, nil

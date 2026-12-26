@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/tracker/source"
 	engine "github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
@@ -19,6 +20,15 @@ import (
 
 // Cursors keeps the cursor of each feed.
 type Cursors = engine.Cursors
+
+// The read of a project. internal/tracker/source holds it.
+type (
+	TrackerRead = source.TrackerRead
+	ItemDiff    = source.ItemDiff
+	Categories  = source.Categories
+)
+
+var CategoriesOf = source.CategoriesOf
 
 var OpenCursors = engine.OpenCursors
 
