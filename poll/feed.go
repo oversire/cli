@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	engine "github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
@@ -130,8 +131,8 @@ func (p *Poller) hooked(repo string) bool {
 	return slices.ContainsFunc(p.plan.Repos, func(r Repo) bool { return r.Path == repo && r.Hooked })
 }
 
-func (r *reading) rowContext() RowContext {
-	return RowContext{Machine: r.p.c.Machine(), Now: r.p.now()}
+func (r *reading) rowContext() engine.RowContext {
+	return engine.RowContext{Machine: r.p.c.Machine(), Now: r.p.now()}
 }
 
 // links gives the link data, with the pull requests of the repo.
@@ -234,19 +235,19 @@ func (r *reading) runs(ctx context.Context) error {
 	links := r.links(repo, prs)
 	marks, _ := r.p.marksOf(repo, start)
 	c := r.rowContext()
-	rows := RunRows(c, ci.ID(), repo, old, runs, marks, func(run wire.CIRun) string { return links.OfRun(repo, run) })
+	rows := checks.RunRows(c, ci.ID(), repo, old, runs, marks, func(run wire.CIRun) string { return links.OfRun(repo, run) })
 	for _, run := range runs {
 		at := parseTime(run.UpdatedAt)
 		if run.Conclusion != "failure" || at.IsZero() || c.Now.Sub(at) >= failuresAge {
 			continue
 		}
 		i := slices.IndexFunc(rows, func(d wire.EventDraft) bool {
-			return d.Kind == "ci.completed" && strings.HasSuffix(d.ID, ":"+runKey(run)+":completed")
+			return d.Kind == "ci.completed" && strings.HasSuffix(d.ID, ":"+run.Key()+":completed")
 		})
 		if i >= 0 {
 			// A row without the failed steps is better than no row.
 			failed, _ := ci.Failures(ctx, runRef(run), nil)
-			rows[i] = WithFailures(rows[i], failed)
+			rows[i] = checks.WithFailures(rows[i], failed)
 		}
 	}
 	if err := r.write(ctx, rows); err != nil {

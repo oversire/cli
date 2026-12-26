@@ -1,6 +1,10 @@
-package wire
+package checks
 
-import "time"
+import (
+	"time"
+
+	"github.com/oversire/cli/internal/core/event"
+)
 
 // The test map of a repo. Contract: test-map.json.
 
@@ -98,15 +102,15 @@ type TestMap struct {
 
 // TestMapRevision is one entry of the history of a test map.
 type TestMapRevision struct {
-	Repo      string        `json:"repo"`
-	Revision  int           `json:"revision"`
-	At        time.Time     `json:"at"`
-	ActorType ActorType     `json:"actorType"`
-	Actor     string        `json:"actor"`
-	Via       string        `json:"via,omitempty"`
-	Action    TestMapAction `json:"action"`
-	Summary   string        `json:"summary,omitempty"`
-	Map       TestMap       `json:"map"`
+	Repo      string          `json:"repo"`
+	Revision  int             `json:"revision"`
+	At        time.Time       `json:"at"`
+	ActorType event.ActorType `json:"actorType"`
+	Actor     string          `json:"actor"`
+	Via       string          `json:"via,omitempty"`
+	Action    TestMapAction   `json:"action"`
+	Summary   string          `json:"summary,omitempty"`
+	Map       TestMap         `json:"map"`
 }
 
 // TestRead is a folder or a file that a unit reads. Deep: the folder and all subfolders.

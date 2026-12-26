@@ -20,7 +20,7 @@ import (
 
 const (
 	// The limits of a row are those of the wire contract (event.json).
-	maxSummary = 200
+	MaxSummary = 200
 	maxPayload = 4096
 	// maxCauses stops consumers that cause each other without an end.
 	maxCauses = 16
@@ -265,11 +265,11 @@ func payload(k Kind) (json.RawMessage, error) {
 	return p, nil
 }
 
-// clip gives s on one line, with at most maxSummary code points.
+// clip gives s on one line, with at most MaxSummary code points.
 func clip(s string) string {
 	s = strings.Join(strings.Fields(s), " ")
-	if r := []rune(s); len(r) > maxSummary {
-		return string(r[:maxSummary-1]) + "…"
+	if r := []rune(s); len(r) > MaxSummary {
+		return string(r[:MaxSummary-1]) + "…"
 	}
 	return s
 }
