@@ -1,6 +1,11 @@
 package verify
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -8,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -123,4 +129,87 @@ func fixedClock(t time.Time) (func() time.Time, func(time.Duration)) {
 	var mu sync.Mutex
 	return func() time.Time { mu.Lock(); defer mu.Unlock(); return t },
 		func(d time.Duration) { mu.Lock(); t = t.Add(d); mu.Unlock() }
+}
+
+// testPeer is internal/adapter/peer for these tests: the old tree cannot import an adapter. Verify gives Do only a
+// *[]byte out.
+type testPeer struct {
+	client    *http.Client // nil is http.DefaultClient
+	forwarded bool
+}
+
+// testHome is the home client of a test daemon.
+func testHome(g HomeFinder, local string) *HomeClient {
+	return NewHomeClient(g, local, testPeer{}, testPeer{forwarded: true})
+}
+
+func (p testPeer) send(ctx context.Context, method, url, token string, body io.Reader, size int64) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, url, body)
+	if err != nil {
+		return nil, err
+	}
+	if size > 0 {
+		req.ContentLength = size
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if p.forwarded {
+		req.Header.Set(app.ForwardedHeader, "1")
+	}
+	client := p.client
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", app.ErrDown, err)
+	}
+	return resp, nil
+}
+
+// refused gives the error of an answer that is not 2xx.
+func refused(resp *http.Response, data []byte) *app.RemoteError {
+	var body struct{ Error string }
+	_ = json.Unmarshal(data, &body)
+	return &app.RemoteError{Code: resp.StatusCode, Status: resp.Status, Text: body.Error, Body: data}
+}
+
+func (p testPeer) Do(ctx context.Context, method, url, token string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		raw, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(raw)
+	}
+	resp, err := p.send(ctx, method, url, token, body, 0)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if resp.StatusCode/100 != 2 {
+		return refused(resp, data)
+	}
+	*out.(*[]byte) = data
+	if err != nil {
+		return fmt.Errorf("%w: %w", app.ErrBadAnswer, err)
+	}
+	return nil
+}
+
+func (p testPeer) Upload(ctx context.Context, url, token string, body io.Reader, size int64) error {
+	resp, err := p.send(ctx, http.MethodPut, url, token, body, size)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		data, _ := io.ReadAll(resp.Body)
+		return refused(resp, data)
+	}
+	return nil
 }

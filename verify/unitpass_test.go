@@ -46,7 +46,7 @@ func TestUnitPassesForward(t *testing.T) {
 	home := serve(t, NewUnitPassRoutes(homeLedger, ci.NewForward(&fakeGroup{self: "mbp", home: "mbp"}, http.DefaultClient)).Routes())
 	g := &fakeGroup{self: "mba", home: "mbp", homeBase: home.URL, homeToken: "tok-mba"}
 	local, _ := testLedger(t)
-	store := NewUnitStore(local, NewHomeClient(g, "", http.DefaultClient))
+	store := NewUnitStore(local, testHome(g, ""))
 	ctx := context.Background()
 	if err := store.AddUnitPasses(ctx, []wire.UnitPass{unitPass("k1", "mba", t0)}); err != nil {
 		t.Fatal(err)

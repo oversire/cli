@@ -1200,7 +1200,7 @@ func TestRemotePrepareFailureHandsBack(t *testing.T) {
 	runner := &slotRunner{}
 	home, member, src := handBackRig(t, runner)
 	home.target.FilesWait = 10 * time.Millisecond
-	member.b.place.client.Transport = dropFiles{http.DefaultTransport}
+	member.b.place.peers = testPeer{client: &http.Client{Transport: dropFiles{http.DefaultTransport}}}
 	write(t, src, "a.txt", "dirty\n")
 	a := member.request(t, src, true, "sh", "-c", "true")
 	r := waitRun(t, member, a.Run.ID)

@@ -77,7 +77,7 @@ func newAttestRig(t *testing.T, remote string) *attestRig {
 		[]server.Route{settingsRoute})
 	clock, move := fixedClock(t0)
 	r.move = move
-	r.a = NewAttestor(attestGit{remote: remote}, NewHomeClient(g, srv.URL, http.DefaultClient), r.gh, r.rows, "mbp", clock, nil)
+	r.a = NewAttestor(attestGit{remote: remote}, testHome(g, srv.URL), r.gh, r.rows, "mbp", clock, nil)
 	return r
 }
 

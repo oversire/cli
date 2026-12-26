@@ -40,7 +40,7 @@ func claimServer(t *testing.T, s *seenReq) *httptest.Server {
 func TestHomeClientSelfUsesLocal(t *testing.T) {
 	var s seenReq
 	local := claimServer(t, &s)
-	h := NewHomeClient(&fakeGroup{self: "mbp", home: "mbp", homeBase: "http://127.0.0.1:1"}, local.URL, http.DefaultClient)
+	h := testHome(&fakeGroup{self: "mbp", home: "mbp", homeBase: "http://127.0.0.1:1"}, local.URL)
 	a, err := h.Claim(context.Background(), wire.VerifyClaim{Key: "k", Machine: "mbp"})
 	if err != nil || a.Run == nil || a.Run.ID != "vr_1" {
 		t.Fatalf("%v %+v", err, a)
@@ -54,7 +54,7 @@ func TestHomeClientSelfUsesLocal(t *testing.T) {
 func TestHomeClientMemberSendsTokenAndForwarded(t *testing.T) {
 	var s seenReq
 	home := claimServer(t, &s)
-	h := NewHomeClient(&fakeGroup{self: "mba", home: "mbp", homeBase: home.URL, homeToken: "tok"}, "http://127.0.0.1:1", http.DefaultClient)
+	h := testHome(&fakeGroup{self: "mba", home: "mbp", homeBase: home.URL, homeToken: "tok"}, "http://127.0.0.1:1")
 	if _, err := h.Claim(context.Background(), wire.VerifyClaim{Key: "k", Machine: "mba"}); err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestHomeClientOffline(t *testing.T) {
 	dead := httptest.NewServer(http.NotFoundHandler())
 	base := dead.URL
 	dead.Close()
-	h := NewHomeClient(&fakeGroup{self: "mba", home: "mbp", homeBase: base, homeToken: "tok"}, "", http.DefaultClient)
+	h := testHome(&fakeGroup{self: "mba", home: "mbp", homeBase: base, homeToken: "tok"}, "")
 	_, err := h.Claim(context.Background(), wire.VerifyClaim{Key: "k", Machine: "mba"})
 	if err == nil || !Offline(err) || !strings.Contains(err.Error(), "mbp (home)") {
 		t.Fatalf("%v", err)
@@ -85,7 +85,7 @@ func TestHomeClientStatusErrors(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	t.Cleanup(srv.Close)
-	h := NewHomeClient(&fakeGroup{self: "mba", home: "mbp", homeBase: srv.URL, homeToken: "tok"}, "", http.DefaultClient)
+	h := testHome(&fakeGroup{self: "mba", home: "mbp", homeBase: srv.URL, homeToken: "tok"}, "")
 	err := h.Put(context.Background(), wire.VerifyRun{ID: "a"})
 	if err == nil || Offline(err) || homeGone(err) || !strings.Contains(err.Error(), "Only the machine") {
 		t.Fatalf("%v", err)
@@ -119,7 +119,7 @@ func TestHomeClientAnswers(t *testing.T) {
 		{name: "bad URL", base: "http://[fe80::1%en0]:1", fail: "mbp (home) is offline."},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			h := NewHomeClient(&fakeGroup{self: "mba", home: "mbp", homeBase: c.base, homeToken: "tok"}, "", http.DefaultClient)
+			h := testHome(&fakeGroup{self: "mba", home: "mbp", homeBase: c.base, homeToken: "tok"}, "")
 			p, err := h.List(context.Background(), ListQuery{Repo: c.name})
 			text := ""
 			if err != nil {

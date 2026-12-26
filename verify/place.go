@@ -39,7 +39,7 @@ const handBackWait = 10 * time.Minute
 type Placer struct {
 	g       Members
 	l       *Ledger
-	client  *http.Client
+	peers   Peers
 	clock   func() time.Time
 	Timeout time.Duration // for each load call; 0 is one second
 
@@ -74,11 +74,11 @@ func (p *Placer) gaveBack(machine, repo string, now time.Time) (note string, ok 
 	return fmt.Sprintf("gave back a run of %s %d min ago (%s)", repo, int(now.Sub(h.at).Minutes()), h.fault), true
 }
 
-func NewPlacer(g Members, l *Ledger, client *http.Client, clock func() time.Time) *Placer {
+func NewPlacer(g Members, l *Ledger, peers Peers, clock func() time.Time) *Placer {
 	if clock == nil {
 		clock = time.Now
 	}
-	return &Placer{g: g, l: l, client: client, clock: clock}
+	return &Placer{g: g, l: l, peers: peers, clock: clock}
 }
 
 // Heavy is true for a run that was asked with --full. Else it is true when the median of the last 10 passes of the same command is 60 s or more.
@@ -340,7 +340,7 @@ func (p *Placer) load(ctx context.Context, machine string) (*wire.VerifyLoad, st
 	ctx, cancel := context.WithTimeout(ctx, cmpDuration(p.Timeout, loadTimeout))
 	defer cancel()
 	var l wire.VerifyLoad
-	if _, err := doJSON(ctx, p.client, http.MethodGet, base+"/v1/verify/load", nil, token, false, nil, &l); err != nil {
+	if _, err := doJSON(ctx, p.peers, http.MethodGet, base+"/v1/verify/load", nil, token, nil, &l); err != nil {
 		return nil, "no answer to the load call"
 	}
 	return &l, ""

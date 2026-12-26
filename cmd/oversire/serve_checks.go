@@ -11,6 +11,7 @@ import (
 
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
 
@@ -100,13 +101,15 @@ func (c *cli) buildVerify(ctx context.Context, p *parts) error {
 	verifyKeys := verify.NewKeyer(verify.NewGit(), verifyTools, filepath.Join(data, "verify", "tmp"))
 	// Runs and files go between machines without an overall timeout. Each call sets its own.
 	verifyClient := &http.Client{}
-	verifyHome := verify.NewHomeClient(store, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), verifyClient)
+	verifyPeers := peer.New(verifyClient)
+	vledger.Peers = verifyPeers
+	verifyHome := verify.NewHomeClient(store, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), verifyPeers, peer.NewForwarded(verifyClient))
 	verifySettings := verify.NewSettingsCache(verifyHome, time.Now)
 	verifySettings.Log = c.log
 	verifyKeys.Settings = verifySettings.Get
 	verifyQueue := verify.NewQueue(cfg.VerifySlots())
 	verifyMachine := verify.NewMachineSettings(c.paths, verifyQueue)
-	verifyPlacer := verify.NewPlacer(store, vledger, verifyClient, time.Now)
+	verifyPlacer := verify.NewPlacer(store, vledger, verifyPeers, time.Now)
 	verifyOutbox := verify.NewOutbox(vledger, verifyHome, c.log)
 	var verifyTarget *verify.Target
 	broker := verify.NewBroker(verify.Options{Machine: cfg.Machine(), Slots: cfg.VerifySlots(), Timeout: cfg.VerifyTimeout(), Background: cfg.VerifyBackground(),

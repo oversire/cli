@@ -22,6 +22,7 @@ func testLedger(t *testing.T) (*Ledger, *time.Time) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { l.Close() })
+	l.Peers = testPeer{}
 	return l, &now
 }
 

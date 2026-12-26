@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -26,8 +25,8 @@ type Ledger struct {
 
 	mu      sync.Mutex
 	changed chan struct{} // closed and replaced at each write
-	// Client reads the old home in TakeHome. nil is a client with a time limit.
-	Client *http.Client
+	// Peers reads the old home. TakeHome needs it.
+	Peers Peers
 	// OnChange runs after a write that changes the state, the stall mark or the machine of a run. Set it before the
 	// first write. It can run with a lock of the broker, so it must not call the broker.
 	OnChange func(wire.VerifyRun)

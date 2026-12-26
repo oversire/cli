@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -122,7 +123,6 @@ func (b *Broker) runRemote(ctx context.Context, l *liveRun) error {
 			rem.Links = append(rem.Links, wire.VerifyRemoteLink{Repo: ln.Repo, Path: ln.Path, Head: ln.Head, Files: tars[n+1] != "", Base: linkBase[n][0], BaseHead: linkBase[n][1]})
 		}
 	}
-	client := b.place.client
 	// The target can install the pins before it answers.
 	post := callTimeout
 	if len(l.install) > 0 || slices.ContainsFunc(run.Toolchains, func(p wire.VerifyToolchain) bool {
@@ -132,7 +132,7 @@ func (b *Broker) runRemote(ctx context.Context, l *liveRun) error {
 	}
 	cctx, cancel := context.WithTimeout(ctx, post)
 	var accepted wire.VerifyRun
-	_, err = doJSON(cctx, client, http.MethodPost, base+"/v1/verify/remote", nil, token, false, rem, &accepted)
+	_, err = doJSON(cctx, b.place.peers, http.MethodPost, base+"/v1/verify/remote", nil, token, rem, &accepted)
 	cancel()
 	if err != nil {
 		var se *statusError
@@ -408,23 +408,12 @@ func (b *Broker) putFiles(ctx context.Context, target, token, path string) error
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, target, f)
-	if err != nil {
-		return err
+	err = b.place.peers.Upload(ctx, target, token, f, st.Size())
+	var remote *app.RemoteError
+	if errors.As(err, &remote) {
+		return fmt.Errorf("status %d %s", remote.Code, bytes.TrimSpace(remote.Body))
 	}
-	req.ContentLength = st.Size()
-	req.Header.Set("Content-Type", "application/x-tar")
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := b.place.client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-		return fmt.Errorf("status %d %s", resp.StatusCode, bytes.TrimSpace(data))
-	}
-	return nil
+	return cause(err)
 }
 
 // followRemote waits for the run on the target and copies its state. After 90 s with no answer it gives an error.
@@ -436,7 +425,7 @@ func (b *Broker) followRemote(ctx context.Context, l *liveRun, base, token strin
 	for {
 		var r wire.VerifyRun
 		cctx, cancel := context.WithTimeout(ctx, followWait+callTimeout)
-		_, err := doJSON(cctx, b.place.client, http.MethodGet, base+"/v1/verify/runs/"+url.PathEscape(id), query, token, false, nil, &r)
+		_, err := doJSON(cctx, b.place.peers, http.MethodGet, base+"/v1/verify/runs/"+url.PathEscape(id), query, token, nil, &r)
 		cancel()
 		query.Set("wait", followWait.String())
 		var se *statusError
@@ -480,7 +469,7 @@ func (b *Broker) remoteTail(ctx context.Context, base, token, id string, lines i
 	for range handBackPages {
 		cctx, cancel := context.WithTimeout(ctx, callTimeout)
 		var lg wire.VerifyLog
-		_, err := doJSON(cctx, b.place.client, http.MethodGet, base+"/v1/verify/runs/"+url.PathEscape(id)+"/log", url.Values{"after": {fmt.Sprint(after)}}, token, false, nil, &lg)
+		_, err := doJSON(cctx, b.place.peers, http.MethodGet, base+"/v1/verify/runs/"+url.PathEscape(id)+"/log", url.Values{"after": {fmt.Sprint(after)}}, token, nil, &lg)
 		cancel()
 		if err != nil {
 			return ""
@@ -508,7 +497,7 @@ func (b *Broker) remoteTail(ctx context.Context, base, token, id string, lines i
 func (b *Broker) cancelRemote(base, token, id string) {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
-	_, _ = doJSON(ctx, b.place.client, http.MethodPost, base+"/v1/verify/remote/"+url.PathEscape(id)+"/cancel", nil, token, false, struct{}{}, nil)
+	_, _ = doJSON(ctx, b.place.peers, http.MethodPost, base+"/v1/verify/remote/"+url.PathEscape(id)+"/cancel", nil, token, struct{}{}, nil)
 }
 
 // mirror copies the start and the stall mark of a run on the target to the local record and to home. The target
@@ -566,7 +555,7 @@ func (b *Broker) remoteLog(ctx context.Context, run wire.VerifyRun, after, tail 
 		}
 		cctx, cancel := context.WithTimeout(ctx, wait+callTimeout)
 		var lg wire.VerifyLog
-		_, err := doJSON(cctx, b.place.client, http.MethodGet, base+"/v1/verify/runs/"+url.PathEscape(run.ID)+"/log", q, token, false, nil, &lg)
+		_, err := doJSON(cctx, b.place.peers, http.MethodGet, base+"/v1/verify/runs/"+url.PathEscape(run.ID)+"/log", q, token, nil, &lg)
 		cancel()
 		if err == nil {
 			return lg, nil

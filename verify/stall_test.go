@@ -320,7 +320,7 @@ func TestHomePutDropsTheStallForAnOldHome(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(srv.Close)
-	h := NewHomeClient(&fakeGroup{self: "B", home: "A", homeBase: srv.URL, homeToken: "tok"}, "", srv.Client())
+	h := testHome(&fakeGroup{self: "B", home: "A", homeBase: srv.URL, homeToken: "tok"}, "")
 	ctx := context.Background()
 	run := wire.VerifyRun{ID: "vr_1", State: wire.VerifyRunning, Stall: &wire.VerifyStall{Since: t0, Hint: "h"}}
 	if err := h.Put(ctx, run); err != nil {
