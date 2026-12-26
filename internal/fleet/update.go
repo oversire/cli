@@ -234,7 +234,8 @@ func (l *Loop) Check(ctx context.Context) (UpdateStatus, error) {
 		if errors.As(err, &we) {
 			s.Fix = UpdateFixMove
 		}
-		l.Log.Warn("update check failed", "err", err)
+		// The line has no trace of the request that asked for the check.
+		l.Log.WarnContext(context.Background(), "update check failed", "err", err)
 	}
 	l.mu.Lock()
 	fresh := s.Error != "" && (l.status == nil || l.status.Error != s.Error)

@@ -178,7 +178,7 @@ func (c *cli) run(ctx context.Context) error {
 		return err
 	}
 	tasks = append(tasks, local.Serve)
-	if c.env("XPC_SERVICE_NAME") == service.Current.Label && config.Home() == "" {
+	if c.env("XPC_SERVICE_NAME") == service.Current().Label && config.Home() == "" {
 		tasks = append(tasks, service.NewLogRotator(c.service.LogPath(), c.log).Run)
 	}
 
@@ -224,7 +224,7 @@ const reloadWait = 30 * time.Second
 // job until launchd boots it out, so the job of an old install keeps the old process type.
 // It tells if it started the reload job.
 func (c *cli) reloadServiceIfOld(ctx context.Context, data string) bool {
-	if c.env("XPC_SERVICE_NAME") != service.Current.Label || config.Home() != "" || !c.service.Outdated() {
+	if c.env("XPC_SERVICE_NAME") != service.Current().Label || config.Home() != "" || !c.service.Outdated() {
 		return false
 	}
 	marker := filepath.Join(data, "service-reload")

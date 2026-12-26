@@ -42,6 +42,9 @@ type Runner interface {
 	Run(ctx context.Context, exe string, args []string, stdin []byte) (stdout, stderr []byte, err error)
 }
 
+var _ fleet.Checker = (*Updater)(nil)
+
+// Updater finds, checks and installs a release.
 type Updater struct {
 	http    Doer
 	run     Runner

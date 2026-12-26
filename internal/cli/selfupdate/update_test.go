@@ -37,8 +37,12 @@ func targz(t *testing.T, name string, data []byte) []byte {
 		name string
 		data []byte
 	}{{"README.md", []byte("readme")}, {name, data}} {
-		tw.WriteHeader(&tar.Header{Name: f.name, Mode: 0o755, Size: int64(len(f.data)), Typeflag: tar.TypeReg})
-		tw.Write(f.data)
+		if err := tw.WriteHeader(&tar.Header{Name: f.name, Mode: 0o755, Size: int64(len(f.data)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(f.data); err != nil {
+			t.Fatal(err)
+		}
 	}
 	tw.Close()
 	gz.Close()
@@ -49,7 +53,9 @@ func zipped(t *testing.T, name string, data []byte) []byte {
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	w, _ := zw.Create(name)
-	w.Write(data)
+	if _, err := w.Write(data); err != nil {
+		t.Fatal(err)
+	}
 	zw.Close()
 	return buf.Bytes()
 }
@@ -106,9 +112,20 @@ func (c *codesign) Run(_ context.Context, exe string, args []string, _ []byte) (
 	return nil, []byte("Executable=/x\nIdentifier=oversire\nTeamIdentifier=" + c.team + "\n"), nil
 }
 
+// readOnly takes the write access to dir away until the test ends.
+func readOnly(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) }) // the temporary folder goes away in any case
+}
+
 func exeFile(t *testing.T) string {
 	exe := filepath.Join(t.TempDir(), "oversire")
-	os.WriteFile(exe, []byte("old"), 0o755)
+	if err := os.WriteFile(exe, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	return exe
 }
 
@@ -196,8 +213,7 @@ func TestUpdateWithoutWriteAccess(t *testing.T) {
 	archive := targz(t, "oversire", []byte("new"))
 	f := newFeed("v0.2.0", name, archive, sha(archive)+"  "+name+"\n")
 	exe := exeFile(t)
-	os.Chmod(filepath.Dir(exe), 0o555)
-	t.Cleanup(func() { os.Chmod(filepath.Dir(exe), 0o755) })
+	readOnly(t, filepath.Dir(exe))
 	got, err := NewUpdater(f, &codesign{}, latestURL, "0.1.0", "linux", "amd64", exe).Check(context.Background())
 	var we *fleet.WriteError
 	if err == nil || !errors.As(err, &we) || we.Dir != filepath.Dir(exe) || !strings.Contains(err.Error(), "no write access to "+filepath.Dir(exe)) || got.Latest != "0.2.0" {
@@ -211,8 +227,7 @@ func lockedExe(t *testing.T) string {
 		t.Skip("folder modes")
 	}
 	exe := exeFile(t)
-	os.Chmod(filepath.Dir(exe), 0o555)
-	t.Cleanup(func() { os.Chmod(filepath.Dir(exe), 0o755) })
+	readOnly(t, filepath.Dir(exe))
 	return exe
 }
 
@@ -246,8 +261,7 @@ func TestUpdateMovesToTheUserFolder(t *testing.T) {
 func TestUpdateMoveFails(t *testing.T) {
 	exe := lockedExe(t)
 	userBin := t.TempDir()
-	os.Chmod(userBin, 0o555)
-	t.Cleanup(func() { os.Chmod(userBin, 0o755) })
+	readOnly(t, userBin)
 	u := NewUpdater(darwinFeed(t), &codesign{team: TeamID, valid: true}, latestURL, "0.1.0", "darwin", "arm64", exe).WithUserBin(userBin)
 	got, err := u.Check(context.Background())
 	var we *fleet.WriteError

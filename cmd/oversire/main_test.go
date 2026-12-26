@@ -298,7 +298,7 @@ func TestReloadOnce(t *testing.T) {
 	c.service = service.NewManager("darwin", dir, 501, "/bin/oversire", run)
 	c.getenv = func(k string) string {
 		if k == "XPC_SERVICE_NAME" {
-			return service.Current.Label
+			return service.Current().Label
 		}
 		return ""
 	}

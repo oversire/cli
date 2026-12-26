@@ -75,9 +75,9 @@ func (r *LogRotator) Run(ctx context.Context) error {
 	defer t.Stop()
 	for {
 		if ok, err := r.Rotate(); err != nil {
-			r.Log.Warn("log rotate", "err", err)
+			r.Log.WarnContext(ctx, "log rotate", "err", err)
 		} else if ok {
-			r.Log.Info("log rotated", "old", r.name(1))
+			r.Log.InfoContext(ctx, "log rotated", "old", r.name(1))
 		}
 		select {
 		case <-ctx.Done():
