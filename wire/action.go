@@ -9,25 +9,8 @@ import (
 )
 
 type (
-	ActionKind    = app.ActionKind
-	ActionArgType = app.ActionArgType
-	ActionArg     = app.ActionArg
-)
-
-const (
-	ActionRead     = app.ActionRead
-	ActionChange   = app.ActionChange
-	ActionOutward  = app.ActionOutward
-	ActionSettings = app.ActionSettings
-)
-
-const (
-	ArgString  = app.ArgString
-	ArgInt     = app.ArgInt
-	ArgBool    = app.ArgBool
-	ArgStrings = app.ArgStrings
-	ArgObject  = app.ArgObject
-	ArgObjects = app.ArgObjects
+	ActionKind = app.ActionKind
+	ActionArg  = app.ActionArg
 )
 
 // One entry of the table of actions. command holds the command words, for example item status. humanOnly: each

@@ -25,7 +25,6 @@ type IgnoredFailure = checks.IgnoredFailure
 
 // The types of an op are in internal/fleet.
 type (
-	StoreOpKind      = fleet.StoreOpKind
 	StoreOp          = fleet.StoreOp
 	StoreOps         = fleet.StoreOps
 	StoreApplyResult = fleet.StoreApplyResult

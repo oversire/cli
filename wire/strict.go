@@ -6,6 +6,5 @@ import "github.com/oversire/cli/internal/core/app"
 var Decode = app.Decode
 
 // The pure value functions are in internal/core/app.
-func Clip(s string, n int) string             { return app.Clip(s, n) }
 func ClipWithEllipsis(s string, n int) string { return app.ClipWithEllipsis(s, n) }
 func RandomHex(n int) string                  { return app.RandomHex(n) }

@@ -17,12 +17,9 @@ type (
 	DaemonSessionsPage = session.DaemonSessionsPage
 	SessionRow         = session.SessionRow
 	SessionSummary     = session.SessionSummary
-	OfflineMachine     = session.OfflineMachine
 	MachineSessions    = session.MachineSessions
 	ResumeRequest      = session.ResumeRequest
 	SessionAccount     = session.SessionAccount
-	WaitEnd            = session.WaitEnd
-	RunnerSessionState = session.RunnerSessionState
 	RunnerSession      = session.RunnerSession
 
 	RuntimeAgent         = session.RuntimeAgent
@@ -34,7 +31,6 @@ type (
 	DaemonRepo           = session.DaemonRepo
 	DaemonReposPage      = session.DaemonReposPage
 	DaemonTerminal       = session.DaemonTerminal
-	WorkspaceKind        = session.WorkspaceKind
 	DaemonWorkspace      = session.DaemonWorkspace
 	DaemonWorkspacesPage = session.DaemonWorkspacesPage
 	WorkspaceRemove      = session.WorkspaceRemove
@@ -44,7 +40,6 @@ type (
 	WorkspaceFilesResult = session.WorkspaceFilesResult
 
 	RunnerQuestion      = session.RunnerQuestion
-	RunnerQuestionItem  = session.RunnerQuestionItem
 	QuestionOption      = session.QuestionOption
 	QuestionVia         = session.QuestionVia
 	DaemonQuestionItem  = session.DaemonQuestionItem
@@ -64,23 +59,16 @@ type (
 	AskGroup           = session.AskGroup
 	AfterLimitSettings = session.AfterLimitSettings
 	ApprovalSettings   = session.ApprovalSettings
-	KeepGoingReason    = session.KeepGoingReason
 	KeepGoingPlan      = session.KeepGoingPlan
 	SessionAuto        = session.SessionAuto
 	KeepGoingSwitch    = session.KeepGoingSwitch
-	ApprovalVerdict    = session.ApprovalVerdict
-	HookApproval       = session.HookApproval
 
-	HookEnv       = session.HookEnv
-	HookState     = session.HookState
-	HookSettings  = session.HookSettings
-	HookProblem   = session.HookProblem
-	HarnessHooks  = session.HarnessHooks
-	HookError     = session.HookError
-	ResumeOrder   = session.ResumeOrder
-	HookOutput    = session.HookOutput
-	FeedbackOrder = session.FeedbackOrder
-	HookAnswer    = session.HookAnswer
+	HookEnv      = session.HookEnv
+	HookState    = session.HookState
+	HookSettings = session.HookSettings
+	HarnessHooks = session.HarnessHooks
+	ResumeOrder  = session.ResumeOrder
+	HookAnswer   = session.HookAnswer
 
 	Op                 = session.Op
 	Payload            = session.Payload
@@ -103,23 +91,12 @@ type (
 	Message          = session.Message
 	Unknown          = session.Unknown
 	StreamView       = session.StreamView
-	StreamSource     = session.StreamSource
-	LeaseHolder      = session.LeaseHolder
-	TurnRole         = session.TurnRole
-	ToolStatus       = session.ToolStatus
 	TurnTool         = session.TurnTool
-	TurnOrigin       = session.TurnOrigin
 	SessionTurn      = session.SessionTurn
 	SessionTurnsPage = session.SessionTurnsPage
 	StreamAttach     = session.StreamAttach
 	StreamAck        = session.StreamAck
-	StreamControl    = session.StreamControl
-	StreamRelease    = session.StreamRelease
-	StreamSend       = session.StreamSend
-	StreamInterrupt  = session.StreamInterrupt
 	StreamAttached   = session.StreamAttached
-	StreamResized    = session.StreamResized
-	StreamLease      = session.StreamLease
 	StreamTurns      = session.StreamTurns
 	StreamEnded      = session.StreamEnded
 	StreamError      = session.StreamError
@@ -136,36 +113,22 @@ const (
 	ReasonQuestion           = session.ReasonQuestion
 	ReasonPermission         = session.ReasonPermission
 	ReasonTurnEnd            = session.ReasonTurnEnd
-	ReasonInterrupted        = session.ReasonInterrupted
 	ReasonError              = session.ReasonError
-	ReasonMonitoring         = session.ReasonMonitoring
 	SessionViewChat          = session.SessionViewChat
 	SessionViewTerminal      = session.SessionViewTerminal
 	LimitPlanned             = session.LimitPlanned
 	LimitUnknownReset        = session.LimitUnknownReset
-	LimitOutOfRange          = session.LimitOutOfRange
 	LimitOff                 = session.LimitOff
 	LimitStopped             = session.LimitStopped
-	LimitSent                = session.LimitSent
-	LimitFailed              = session.LimitFailed
 	LimitProviderPace        = session.LimitProviderPace
 	SessionSourceHook        = session.SessionSourceHook
-	SessionSourceOrca        = session.SessionSourceOrca
-	SessionSourceWire        = session.SessionSourceWire
-	MaxSessionLastMessage    = session.MaxSessionLastMessage
-	SessionQueued            = session.SessionQueued
-	SessionStarting          = session.SessionStarting
-	SessionWorking           = session.SessionWorking
 	SessionWaitingInput      = session.SessionWaitingInput
 	SessionWaitingPermission = session.SessionWaitingPermission
-	SessionDone              = session.SessionDone
-	SessionFailed            = session.SessionFailed
 
-	StreamLive     = session.StreamLive
-	StreamTextOnly = session.StreamTextOnly
-	KindWorktree   = session.KindWorktree
-	KindFolder     = session.KindFolder
-	KindMain       = session.KindMain
+	StreamLive   = session.StreamLive
+	KindWorktree = session.KindWorktree
+	KindFolder   = session.KindFolder
+	KindMain     = session.KindMain
 
 	QuestionSingle        = session.QuestionSingle
 	QuestionMulti         = session.QuestionMulti
@@ -175,56 +138,30 @@ const (
 	ViaTurn               = session.ViaTurn
 	ViaWaiting            = session.ViaWaiting
 	QuestionApprove       = session.QuestionApprove
-	OptionAllow           = session.OptionAllow
-	OptionDeny            = session.OptionDeny
 	AnswerSent            = session.AnswerSent
 	AnswerAlreadyAnswered = session.AnswerAlreadyAnswered
 	AnswerGone            = session.AnswerGone
 	AnswerError           = session.AnswerError
 	MaxAskText            = session.MaxAskText
-	MaxAskReply           = session.MaxAskReply
-	MaxAskScreenTail      = session.MaxAskScreenTail
 	DefaultAskTimeout     = session.DefaultAskTimeout
 	MaxAskTimeout         = session.MaxAskTimeout
 	AskReadOnlyLine       = session.AskReadOnlyLine
 	AskBusy               = session.AskBusy
-	AskTimeout            = session.AskTimeout
-	AskBadRequest         = session.AskBadRequest
-	AskNoSession          = session.AskNoSession
-	AskUnsupported        = session.AskUnsupported
-	AskSendFailed         = session.AskSendFailed
-	AskGone               = session.AskGone
-	EndAnswer             = session.EndAnswer
-	EndPrompt             = session.EndPrompt
-	EndAgent              = session.EndAgent
-	EndSessionEnd         = session.EndSessionEnd
-	EndGone               = session.EndGone
 
-	RuleWorktreeBash        = session.RuleWorktreeBash
-	RuleWorktreeEdits       = session.RuleWorktreeEdits
-	RuleTestsBuilds         = session.RuleTestsBuilds
-	RuleAllBash             = session.RuleAllBash
-	GroupPush               = session.GroupPush
-	GroupDeploy             = session.GroupDeploy
-	GroupMerge              = session.GroupMerge
-	GroupDeleteWork         = session.GroupDeleteWork
-	GroupSystem             = session.GroupSystem
-	GroupSecrets            = session.GroupSecrets
-	MaxKeepGoingReply       = session.MaxKeepGoingReply
-	KeepGoingPlanned        = session.KeepGoingPlanned
-	KeepGoingHeld           = session.KeepGoingHeld
-	KeepGoingStopped        = session.KeepGoingStopped
-	KeepGoingSkipped        = session.KeepGoingSkipped
-	KeepReasonNotGoOn       = session.KeepReasonNotGoOn
-	KeepReasonChoice        = session.KeepReasonChoice
-	KeepReasonOptions       = session.KeepReasonOptions
-	KeepReasonInquiry       = session.KeepReasonInquiry
-	KeepReasonNotAnswerable = session.KeepReasonNotAnswerable
-	KeepReasonHeld          = session.KeepReasonHeld
-	KeepReasonLimit         = session.KeepReasonLimit
-	KeepReasonFailed        = session.KeepReasonFailed
-	VerdictAllowed          = session.VerdictAllowed
-	VerdictHeld             = session.VerdictHeld
+	RuleWorktreeBash  = session.RuleWorktreeBash
+	RuleWorktreeEdits = session.RuleWorktreeEdits
+	RuleTestsBuilds   = session.RuleTestsBuilds
+	RuleAllBash       = session.RuleAllBash
+	GroupPush         = session.GroupPush
+	GroupDeploy       = session.GroupDeploy
+	GroupMerge        = session.GroupMerge
+	GroupDeleteWork   = session.GroupDeleteWork
+	GroupSystem       = session.GroupSystem
+	GroupSecrets      = session.GroupSecrets
+	KeepGoingHeld     = session.KeepGoingHeld
+	KeepReasonHeld    = session.KeepReasonHeld
+	VerdictAllowed    = session.VerdictAllowed
+	VerdictHeld       = session.VerdictHeld
 
 	HooksInstalled = session.HooksInstalled
 	HooksMissing   = session.HooksMissing
@@ -234,10 +171,6 @@ const (
 	HookStale      = session.HookStale
 	HookRemoved    = session.HookRemoved
 
-	OpSessionStart   = session.OpSessionStart
-	OpSessionRead    = session.OpSessionRead
-	OpSessionHistory = session.OpSessionHistory
-
 	DigestFromFile   = session.DigestFromFile
 	DigestFromRunner = session.DigestFromRunner
 	DefaultEarlier   = session.DefaultEarlier
@@ -246,26 +179,15 @@ const (
 
 	ViewTerminal   = session.ViewTerminal
 	ViewChat       = session.ViewChat
-	SourceStream   = session.SourceStream
-	SourcePoll     = session.SourcePoll
 	SourceWire     = session.SourceWire
-	HolderYou      = session.HolderYou
-	HolderOther    = session.HolderOther
-	HolderDesktop  = session.HolderDesktop
-	HolderNone     = session.HolderNone
 	RoleUser       = session.RoleUser
 	RoleAssistant  = session.RoleAssistant
 	RoleTool       = session.RoleTool
-	RoleSystem     = session.RoleSystem
-	ToolRunning    = session.ToolRunning
-	ToolDone       = session.ToolDone
 	ToolFailed     = session.ToolFailed
-	OriginUser     = session.OriginUser
 	OriginOverseer = session.OriginOverseer
 	OriginSystem   = session.OriginSystem
 	OpSnapshot     = session.OpSnapshot
 	OpOutput       = session.OpOutput
-	OpInput        = session.OpInput
 )
 
 var (

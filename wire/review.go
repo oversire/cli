@@ -18,27 +18,17 @@ type (
 	PullRow           = review.PullRow
 	PRUpdate          = review.PRUpdate
 	PRUpdateResult    = review.PRUpdateResult
-	ReviewSession     = review.ReviewSession
-	ReviewCommit      = review.ReviewCommit
 	ReviewRepo        = review.ReviewRepo
-	ReviewHead        = review.ReviewHead
-	ReviewApproval    = review.ReviewApproval
 	ReviewSummary     = review.ReviewSummary
 	ReviewPart        = review.ReviewPart
 	ReviewsPage       = review.ReviewsPage
 	ReviewMachine     = review.ReviewMachine
-	LandedSource      = review.LandedSource
-	LandedRepo        = review.LandedRepo
 	BackfillRequest   = review.BackfillRequest
-	BackfillRow       = review.BackfillRow
 	BackfillResult    = review.BackfillResult
 	ReviewFile        = review.ReviewFile
-	DiffLine          = review.DiffLine
-	DiffHunk          = review.DiffHunk
 	FileDiff          = review.FileDiff
 	Anchor            = review.Anchor
 	ReviewComment     = review.ReviewComment
-	Delivery          = review.Delivery
 	ReviewRound       = review.ReviewRound
 	PlanBlock         = review.PlanBlock
 	PlanSubitem       = review.PlanSubitem
@@ -51,14 +41,12 @@ type (
 	SubmitReview      = review.SubmitReview
 	ReviewReady       = review.ReviewReady
 	MergeRequest      = review.MergeRequest
-	MergeOutcome      = review.MergeOutcome
 	RepoMerge         = review.RepoMerge
 	MergeResult       = review.MergeResult
 	ReviewEvent       = review.ReviewEvent
 	ReviewLinks       = review.ReviewLinks
 	ReviewChangesLink = review.ReviewChangesLink
 	ReviewFileLink    = review.ReviewFileLink
-	ReviewLandedLink  = review.ReviewLandedLink
 )
 
 const (
@@ -70,30 +58,14 @@ const (
 	ReviewConflict   = review.ReviewConflict
 	ReviewMerged     = review.ReviewMerged
 
-	MergeFastForward = review.MergeFastForward
-	MergeRebase      = review.MergeRebase
-	MergeConflict    = review.MergeConflict
-
-	ReviewSessionIdle    = review.ReviewSessionIdle
-	ReviewSessionWorking = review.ReviewSessionWorking
-	ReviewSessionEnded   = review.ReviewSessionEnded
-	ReviewSessionNone    = review.ReviewSessionNone
-
-	ReviewModeLocal = review.ReviewModeLocal
-	ReviewModePR    = review.ReviewModePR
-	PROpen          = review.PROpen
-	PRMerged        = review.PRMerged
-	PRClosed        = review.PRClosed
+	ReviewModePR = review.ReviewModePR
+	PROpen       = review.PROpen
+	PRMerged     = review.PRMerged
+	PRClosed     = review.PRClosed
 
 	ApprovalStaleHeads  = review.ApprovalStaleHeads
 	ApprovalStaleWorked = review.ApprovalStaleWorked
 
-	LandedMerge  = review.LandedMerge
-	LandedReflog = review.LandedReflog
-	LandedCount  = review.LandedCount
-	LandedNone   = review.LandedNone
-
-	DiffCtx = review.DiffCtx
 	DiffAdd = review.DiffAdd
 	DiffDel = review.DiffDel
 
@@ -104,20 +76,12 @@ const (
 	VerdictRequestChanges = review.VerdictRequestChanges
 	VerdictApprove        = review.VerdictApprove
 
-	DeliverySent       = review.DeliverySent
-	DeliveryQueued     = review.DeliveryQueued
 	DeliveryNewSession = review.DeliveryNewSession
-	DeliveryNone       = review.DeliveryNone
 
-	MergeMerged  = review.MergeMerged
-	MergeRebased = review.MergeRebased
-	MergeStopped = review.MergeStopped
-	MergeSkipped = review.MergeSkipped
+	MergeMerged = review.MergeMerged
 
-	EventReviewReady    = review.EventReviewReady
-	EventReviewChanged  = review.EventReviewChanged
-	EventReviewMerged   = review.EventReviewMerged
-	EventReviewConflict = review.EventReviewConflict
+	EventReviewReady  = review.EventReviewReady
+	EventReviewMerged = review.EventReviewMerged
 )
 
 type (
@@ -130,12 +94,7 @@ type NotPushed = work.NotPushed
 
 type MergeCaller = session.MergeCaller
 
-// FileStatus: A, M, D or R.
-type FileStatus = code.FileStatus
-
 const (
-	FileAdded    = code.FileAdded
 	FileModified = code.FileModified
 	FileDeleted  = code.FileDeleted
-	FileRenamed  = code.FileRenamed
 )

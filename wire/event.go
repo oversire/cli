@@ -9,7 +9,6 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/conduct"
 	"github.com/oversire/cli/internal/flow/launch"
-	"github.com/oversire/cli/internal/flow/pace"
 	"github.com/oversire/cli/internal/flow/queue"
 	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/flow/snap"
@@ -38,11 +37,6 @@ const (
 	ActorAgent    = event.ActorAgent
 	ActorSystem   = event.ActorSystem
 	ActorProvider = event.ActorProvider
-)
-
-const (
-	MaxEventSummary = event.MaxSummary
-	MaxEventPayload = event.MaxPayload
 )
 
 // EventDraft is one row of the events table before the home daemon gets it (event.json).
@@ -85,10 +79,8 @@ const (
 	KindSessionStarted         = session.KindSessionStarted
 	KindSessionEnded           = session.KindSessionEnded
 	KindSessionClaimed         = session.KindSessionClaimed
-	KindSessionAccountSet      = session.KindSessionAccountSet
 	KindTurnStarted            = session.KindTurnStarted
 	KindTurnEnded              = session.KindTurnEnded
-	KindHooksRepaired          = session.KindHooksRepaired
 	KindArborStarted           = arbor.KindArborStarted
 	KindArborWorkspaceAdded    = arbor.KindArborWorkspaceAdded
 	KindTurnInterrupted        = session.KindTurnInterrupted
@@ -102,9 +94,6 @@ const (
 	KindReviewSubmitted        = review.KindReviewSubmitted
 	KindReviewApproved         = review.KindReviewApproved
 	KindReviewUnapproved       = review.KindReviewUnapproved
-	KindReviewViewed           = review.KindReviewViewed
-	KindReviewUnviewed         = review.KindReviewUnviewed
-	KindItemShipped            = review.KindItemShipped
 	KindPlanStarted            = launch.KindPlanStarted
 	KindWorktreeAdded          = gitwatch.KindWorktreeAdded
 	KindWorktreeRemoved        = gitwatch.KindWorktreeRemoved
@@ -126,8 +115,6 @@ const (
 	KindAutopilotResumedAll    = queue.KindAutopilotResumedAll
 	KindAutopilotItemStarted   = queue.KindAutopilotItemStarted
 	KindAutopilotItemSkipped   = queue.KindAutopilotItemSkipped
-	KindAutopilotItemStopped   = queue.KindAutopilotItemStopped
-	KindAutopilotItemMerged    = queue.KindAutopilotItemMerged
 	KindRunbookStepStarted     = runbook.KindRunbookStepStarted
 	KindRunbookStepEnded       = runbook.KindRunbookStepEnded
 	KindRunbookChanged         = runbook.KindRunbookChanged
@@ -136,7 +123,6 @@ const (
 	KindGroomUndone            = groom.KindGroomUndone
 	KindGroupHomeChanged       = fleet.KindGroupHomeChanged
 	KindGroupHomeRecovered     = fleet.KindGroupHomeRecovered
-	KindSweepApplied           = groom.KindSweepApplied
 	KindWorkerStarted          = worker.KindWorkerStarted
 	KindWorkerAnswered         = worker.KindWorkerAnswered
 	KindWorkerNudged           = worker.KindWorkerNudged
@@ -156,14 +142,9 @@ const (
 	KindDeviceAccessChanged    = fleet.KindDeviceAccessChanged
 	KindSettingsChanged        = settings.KindSettingsChanged
 	KindProjectSettingsChanged = settings.KindProjectSettingsChanged
-	KindSessionLimited         = session.KindSessionLimited
-	KindSessionResumed         = session.KindSessionResumed
-	KindSessionResumePlanned   = session.KindSessionResumePlanned
-	KindSessionResumeCanceled  = session.KindSessionResumeCanceled
 	KindVendorCall             = vendors.KindVendorCall
 	KindVendorInstalled        = vendors.KindVendorInstalled
 	KindVendorRemoved          = vendors.KindVendorRemoved
-	KindSnapAdded              = snap.KindSnapAdded
 	KindSnapSent               = snap.KindSnapSent
 )
 
@@ -191,9 +172,6 @@ const (
 	KindAlertChannelTested  = alerts.KindAlertChannelTested
 	KindAlertChannelPaused  = alerts.KindAlertChannelPaused
 )
-
-// The pace kind that automation writes. Contract: pace.json.
-const KindPaceHeld = pace.KindPaceHeld
 
 // The Verify kinds. Contract: verify-run.json.
 const (

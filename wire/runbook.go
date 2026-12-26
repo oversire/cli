@@ -26,7 +26,6 @@ type (
 
 const (
 	PlaceTab           = runbook.PlaceTab
-	PlaceWorkspace     = runbook.PlaceWorkspace
 	RunOriginAutopilot = runbook.RunOriginAutopilot
 
 	RunRunning = runbook.RunRunning
@@ -42,15 +41,10 @@ const (
 	StepAsks     = runbook.StepAsks
 	StepPass     = runbook.StepPass
 	StepGaps     = runbook.StepGaps
-	StepComplete = runbook.StepComplete
 	StepSkipped  = runbook.StepSkipped
 	StepBlocked  = runbook.StepBlocked
 	StepEnded    = runbook.StepEnded
 	StepFailed   = runbook.StepFailed
 
-	VerdictPass    = runbook.VerdictPass
-	VerdictGaps    = runbook.VerdictGaps
-	VerdictDone    = runbook.VerdictDone
-	VerdictSkipped = runbook.VerdictSkipped
-	VerdictBlocked = runbook.VerdictBlocked
+	VerdictDone = runbook.VerdictDone
 )

@@ -11,14 +11,7 @@ type (
 	LogReader      = checks.LogReader
 	JobRerunner    = checks.JobRerunner
 	Dispatcher     = checks.Dispatcher
-	DeployGate     = checks.DeployGate
 	GateApprover   = checks.GateApprover
-	StuckRun       = checks.StuckRun
 )
 
 const RunPageSize = checks.RunPageSize
-
-var (
-	StuckRuns       = checks.StuckRuns
-	QueuedTooLongAt = checks.QueuedTooLongAt
-)
