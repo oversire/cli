@@ -30,6 +30,32 @@ func newStore(t *testing.T) (*Store, *clock) {
 	return st, c
 }
 
+// must fails the test on the error of a setup step.
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func seed(t *testing.T, st *Store, c Candidate) {
+	t.Helper()
+	_, _, err := st.Upsert(c)
+	must(t, err)
+}
+
+func setState(t *testing.T, st *Store, id string, patch checks.VerifyFindingPatch, by string) {
+	t.Helper()
+	_, err := st.SetState(id, patch, by)
+	must(t, err)
+}
+
+func putAI(t *testing.T, st *Store, in checks.VerifyFindingsAI) {
+	t.Helper()
+	_, _, err := st.PutAI(in)
+	must(t, err)
+}
+
 func TestStoreDedupeKey(t *testing.T) {
 	st, c := newStore(t)
 	a, opened, err := st.Upsert(candidate("a.yml"))
@@ -53,8 +79,8 @@ func TestStoreDedupeKey(t *testing.T) {
 
 func TestStoreResolveMarksFixed(t *testing.T) {
 	st, c := newStore(t)
-	st.Upsert(candidate("a.yml"))
-	st.Upsert(candidate("b.yml"))
+	seed(t, st, candidate("a.yml"))
+	seed(t, st, candidate("b.yml"))
 	c.add(time.Hour)
 	fixed, err := st.Resolve("noTimeout", "acme/app", []string{"a.yml"}, c.t)
 	if err != nil || len(fixed) != 1 || fixed[0].Subject != "b.yml" || fixed[0].State != checks.FindingFixed {
@@ -74,8 +100,10 @@ func TestStoreResolveMarksFixed(t *testing.T) {
 
 func TestStoreReopensFixedWhenWasteReturns(t *testing.T) {
 	st, c := newStore(t)
-	st.Upsert(candidate("a.yml"))
-	st.Resolve("noTimeout", "acme/app", nil, c.t)
+	seed(t, st, candidate("a.yml"))
+	if _, err := st.Resolve("noTimeout", "acme/app", nil, c.t); err != nil {
+		t.Fatal(err)
+	}
 	c.add(time.Hour)
 	f, opened, err := st.Upsert(candidate("a.yml"))
 	if err != nil || opened || f.State != checks.FindingOpen || f.ChangedBy != checks.ByDetector {
@@ -104,7 +132,7 @@ func TestStoreIgnoredUntilThenOpen(t *testing.T) {
 func TestStoreIgnoredAlwaysStays(t *testing.T) {
 	st, c := newStore(t)
 	f, _, _ := st.Upsert(candidate("a.yml"))
-	st.SetState(f.ID, checks.VerifyFindingPatch{State: checks.FindingIgnored, Reason: "never"}, string(checks.ByHuman))
+	setState(t, st, f.ID, checks.VerifyFindingPatch{State: checks.FindingIgnored, Reason: "never"}, string(checks.ByHuman))
 	c.add(400 * 24 * time.Hour)
 	if g, _, _ := st.Upsert(candidate("a.yml")); g.State != checks.FindingIgnored {
 		t.Fatalf("state %s", g.State)
@@ -149,10 +177,10 @@ func TestStoreListOrderCountsAndPaging(t *testing.T) {
 	other := candidate("x")
 	other.Repo = "beta/lib"
 	for _, c := range []Candidate{low, high, other, candidate("m")} {
-		st.Upsert(c)
+		seed(t, st, c)
 	}
 	f, _, _ := st.Upsert(candidate("m"))
-	st.SetState(f.ID, checks.VerifyFindingPatch{State: checks.FindingInProgress, Item: "OVERSIRE-1"}, "human")
+	setState(t, st, f.ID, checks.VerifyFindingPatch{State: checks.FindingInProgress, Item: "OVERSIRE-1"}, "human")
 	page, err := st.List(Query{Limit: 2})
 	if err != nil || len(page.Findings) != 2 || page.Findings[0].Subject != "high" || page.Next != "2" {
 		t.Fatalf("got %+v %v", page, err)
@@ -176,15 +204,17 @@ func TestStoreListOrderCountsAndPaging(t *testing.T) {
 
 func TestStorePruneDropsOldFixed(t *testing.T) {
 	st, c := newStore(t)
-	st.Upsert(candidate("a.yml"))
-	st.Resolve("noTimeout", "acme/app", nil, c.t)
+	seed(t, st, candidate("a.yml"))
+	if _, err := st.Resolve("noTimeout", "acme/app", nil, c.t); err != nil {
+		t.Fatal(err)
+	}
 	c.add(89 * 24 * time.Hour)
-	st.Prune(c.t)
+	must(t, st.Prune(c.t))
 	if p, _ := st.List(Query{}); len(p.Findings) != 1 {
 		t.Fatal("pruned too early")
 	}
 	c.add(2 * 24 * time.Hour)
-	st.Prune(c.t)
+	must(t, st.Prune(c.t))
 	if p, _ := st.List(Query{}); len(p.Findings) != 0 {
 		t.Fatal("not pruned")
 	}
@@ -195,7 +225,7 @@ func TestStoreLastRun(t *testing.T) {
 	if st.LastRun() != nil {
 		t.Fatal("want nil")
 	}
-	st.SetLastRun(c.t)
+	must(t, st.SetLastRun(c.t))
 	if got := st.LastRun(); got == nil || !got.Equal(c.t) {
 		t.Fatalf("got %v", got)
 	}
@@ -261,7 +291,7 @@ func TestStorePutAIDropsOldRanks(t *testing.T) {
 	st, c := newStore(t)
 	a, _, _ := st.Upsert(candidate("a.yml"))
 	b, _, _ := st.Upsert(candidate("b.yml"))
-	st.PutAI(aiWrite(c, checks.VerifyFindingAI{ID: a.ID, Rank: 1, Why: "a", Fix: checks.FixItem}, checks.VerifyFindingAI{ID: b.ID, Rank: 2, Why: "b", Fix: checks.FixItem}))
+	putAI(t, st, aiWrite(c, checks.VerifyFindingAI{ID: a.ID, Rank: 1, Why: "a", Fix: checks.FixItem}, checks.VerifyFindingAI{ID: b.ID, Rank: 2, Why: "b", Fix: checks.FixItem}))
 	c.add(7 * 24 * time.Hour)
 	n, changed, err := st.PutAI(aiWrite(c, checks.VerifyFindingAI{ID: b.ID, Rank: 1, Why: "b2", Fix: checks.FixItem}))
 	if err != nil || n != 1 || len(changed) != 2 {
@@ -287,23 +317,23 @@ func TestStoreNoteNewest(t *testing.T) {
 	since := c.t.Add(-7 * 24 * time.Hour)
 	in := aiWrite(c)
 	in.Note = &checks.VerifyFindingsNote{Text: "old", Period: checks.VerifyNotePeriod{Since: since, Until: c.t}}
-	st.PutAI(in)
+	putAI(t, st, in)
 	in.Note.Text = "first"
-	st.PutAI(in)
+	putAI(t, st, in)
 	c.add(7 * 24 * time.Hour)
 	in = aiWrite(c)
 	in.Week = "2026-W24"
 	in.Note = &checks.VerifyFindingsNote{Text: "second", Period: checks.VerifyNotePeriod{Since: since, Until: c.t}}
-	st.PutAI(in)
+	putAI(t, st, in)
 	// A write without a note keeps the note.
-	st.PutAI(aiWrite(c))
+	putAI(t, st, aiWrite(c))
 	n, ok, err := st.Note()
 	if err != nil || !ok || n.Week != "2026-W24" || n.Text != "second" || !n.At.Equal(c.t) || n.Model != "m1" || n.Since == nil || !n.Since.Equal(since) ||
 		n.Until == nil || !n.Until.Equal(c.t) {
 		t.Fatalf("got %+v %v %v", n, ok, err)
 	}
 	var weeks int
-	st.db.QueryRow("SELECT COUNT(*) FROM notes").Scan(&weeks)
+	must(t, st.db.QueryRow("SELECT COUNT(*) FROM notes").Scan(&weeks))
 	if weeks != 2 {
 		t.Fatalf("%d notes", weeks)
 	}
@@ -312,7 +342,7 @@ func TestStoreNoteNewest(t *testing.T) {
 func TestStoreUpsertKeepsAIFields(t *testing.T) {
 	st, c := newStore(t)
 	f, _, _ := st.Upsert(candidate("a.yml"))
-	st.PutAI(aiWrite(c, checks.VerifyFindingAI{ID: f.ID, Rank: 1, Why: "w", Fix: checks.FixMapChange, Steps: []string{"s"}}))
+	putAI(t, st, aiWrite(c, checks.VerifyFindingAI{ID: f.ID, Rank: 1, Why: "w", Fix: checks.FixMapChange, Steps: []string{"s"}}))
 	c.add(time.Hour)
 	g, _, err := st.Upsert(candidate("a.yml"))
 	if err != nil || g.Fix != checks.FixMapChange || g.Rank != 1 || g.Why != "w" || len(g.Steps) != 1 || g.AIAt == nil {
@@ -330,7 +360,7 @@ func TestSetStateInProgressNeedsLinks(t *testing.T) {
 	if err != nil || g.Session != "s_1" || g.PR != "https://x/pull/1" {
 		t.Fatalf("session: %+v %v", g, err)
 	}
-	st.SetState(f.ID, checks.VerifyFindingPatch{State: checks.FindingOpen}, "human")
+	setState(t, st, f.ID, checks.VerifyFindingPatch{State: checks.FindingOpen}, "human")
 	// The session on the finding is enough.
 	if _, err := st.SetState(f.ID, checks.VerifyFindingPatch{State: checks.FindingInProgress}, "human"); err != nil {
 		t.Fatal(err)
@@ -346,7 +376,7 @@ func TestInProgressWithoutRunEndOpensAfter14Days(t *testing.T) {
 	st.RunEnds = runEnds{}
 	f, _, _ := st.Upsert(candidate("a.yml"))
 	// The run is not known here: it ran on another machine.
-	st.SetState(f.ID, checks.VerifyFindingPatch{State: checks.FindingInProgress, Item: "OVERSIRE-1", Run: "rb_far"}, "human")
+	setState(t, st, f.ID, checks.VerifyFindingPatch{State: checks.FindingInProgress, Item: "OVERSIRE-1", Run: "rb_far"}, "human")
 	c.add(14*24*time.Hour - time.Hour)
 	if g, _, reason, _ := st.upsert(candidate("a.yml")); g.State != checks.FindingInProgress || reason != "" {
 		t.Fatalf("13 days: %s %q", g.State, reason)

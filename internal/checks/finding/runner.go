@@ -79,7 +79,7 @@ func (r *Runner) Run(ctx context.Context) error {
 		case <-r.after(wait):
 		}
 		if _, err := r.Once(ctx); err != nil && ctx.Err() == nil {
-			r.Log.Warn("verify findings: run the detectors", "err", err)
+			r.Log.WarnContext(ctx, "verify findings: run the detectors", "err", err)
 		}
 		wait = runEvery
 	}

@@ -97,7 +97,7 @@ func TestLocalMachineFacts(t *testing.T) {
 		}
 	}
 	cfg := filepath.Join(home, "config.xml")
-	os.WriteFile(cfg, []byte(`<configuration><folder id="a" path="~/Sync"></folder><folder id="b" path=""></folder></configuration>`), 0o600)
+	must(t, os.WriteFile(cfg, []byte(`<configuration><folder id="a" path="~/Sync"></folder><folder id="b" path=""></folder></configuration>`), 0o600))
 	m := LocalMachine{Machine: "mbp", Home: home, Syncthing: cfg,
 		Roots: func(context.Context) []string { return []string{sync, code} },
 		Exec:  mdutil{code}}

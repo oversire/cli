@@ -77,16 +77,9 @@ func (x *Fixer) Fix(ctx context.Context, who event.Actor, in FixAsk) (FixResult,
 	if who.Type == event.ActorAgent {
 		by = string(checks.ByAgent)
 	}
-	// An open finding with an item keeps it: the last try made it. A finding that the detector opened again gets a new one.
-	key, made := f.Item, false
-	if f.State != checks.FindingOpen || f.ChangedBy == checks.ByDetector {
-		key = ""
-	}
-	if key == "" {
-		if key, err = x.create(ctx, who, f, in.Project); err != nil {
-			return FixResult{}, err
-		}
-		made = true
+	key, made, err := x.item(ctx, who, f, in.Project)
+	if err != nil {
+		return FixResult{}, err
 	}
 	answer := FixResult{Summary: key + " made", Data: map[string]any{"item": key}}
 	if !made {
@@ -95,18 +88,33 @@ func (x *Fixer) Fix(ctx context.Context, who event.Actor, in FixAsk) (FixResult,
 	patch := checks.VerifyFindingPatch{State: checks.FindingOpen, Item: key}
 	var failed error
 	if session {
-		run, err := x.o.Start(ctx, who, key, fixRunbook)
-		if err != nil {
-			failed = refused("%s has the finding. The Fix runbook did not start: %s", key, err)
-		} else {
-			patch.State, patch.Run = checks.FindingInProgress, run
-			answer = FixResult{Summary: key + " · Fix runbook started", Data: map[string]any{"item": key, "run": run}}
-		}
+		failed = x.start(ctx, who, key, &answer, &patch)
 	}
 	if _, err := x.o.Findings.SetState(ctx, f.ID, patch, by); err != nil {
 		return FixResult{}, fmt.Errorf("%s is made, but the finding did not change: %w", key, err)
 	}
 	return answer, failed
+}
+
+// item gives the item of the finding, and makes it when there is none. An open finding with an item keeps it: the last
+// try made it. A finding that the detector opened again gets a new one.
+func (x *Fixer) item(ctx context.Context, who event.Actor, f checks.VerifyFinding, project string) (key string, made bool, err error) {
+	if f.Item != "" && f.State == checks.FindingOpen && f.ChangedBy != checks.ByDetector {
+		return f.Item, false, nil
+	}
+	key, err = x.create(ctx, who, f, project)
+	return key, err == nil, err
+}
+
+// start starts the Fix runbook on the item key. A start that works changes the answer and the patch.
+func (x *Fixer) start(ctx context.Context, who event.Actor, key string, answer *FixResult, patch *checks.VerifyFindingPatch) error {
+	run, err := x.o.Start(ctx, who, key, fixRunbook)
+	if err != nil {
+		return refused("%s has the finding. The Fix runbook did not start: %s", key, err)
+	}
+	patch.State, patch.Run = checks.FindingInProgress, run
+	*answer = FixResult{Summary: key + " · Fix runbook started", Data: map[string]any{"item": key, "run": run}}
+	return nil
 }
 
 // CopyPrompt is the text of "Copy prompt", with the review line of the only project that links the repo.
@@ -172,20 +180,22 @@ func itemBody(f checks.VerifyFinding, review string) string {
 	return s.String()
 }
 
-// The fix prompts, one for each detector. The app has the same text.
-var prompts = map[string]string{
-	"passedInputs":      "Make {workflow} in {repo} skip a run on a tree that already passed. Use a path filter or a check of the tree id. Evidence: {evidence}.",
-	"doubleTrigger":     "Make {workflow} in {repo} run one time for each PR push. Limit the push trigger to the main branch, or add a concurrency group. Evidence: {evidence}.",
-	"staleRuns":         "Add a concurrency group with `cancel-in-progress: true` to {workflow} in {repo}, by workflow and branch. Do not cancel runs on the main branch. Evidence: {evidence}.",
-	"noTimeout":         "Add `timeout-minutes` to each job of {workflow} in {repo}. Use 3x the p90 of the evidence, rounded up to 5 minutes. Do not change other steps. Evidence: {evidence}.",
-	"coldBuild":         "Add a cache step to the slow job of {workflow} in {repo}. Key the cache on the lock files of the build tool. Evidence: {evidence}.",
-	"releaseTestsAgain": "Make the release of {workflow} in {repo} skip the tests when the same tree already passed in CI. Keep the build and the publish steps. Evidence: {evidence}.",
-	"fanOut":            "Make the runs in other repos that {repo} starts by repository_dispatch start only when they must. Add a path or event filter in {workflow}. Evidence: {evidence}.",
-	"flaky":             "Find the test or step of {workflow} in {repo} that fails and then passes on the same commit. Make it stable or mark it. Do not remove the test. Evidence: {evidence}.",
-	"reruns":            "Find why the runs of {workflow} in {repo} need a second attempt. Fix the cause in the workflow or the setup, not with an automatic retry. Evidence: {evidence}.",
-	"pushBeforePass":    "Add a local check before a push in {repo}: a pre-push hook or a step in the agent instructions that runs Verify first. Evidence: {evidence}.",
-	"machineSetup":      "Move the build folders of {repo} out of the synced or indexed folder, or add them to the ignore list of the sync tool. Change only the setup files. Evidence: {evidence}.",
-	"mapError":          "Correct the test map of {repo}, so that the change of the evidence selects the test that failed. Change only the map. Evidence: {evidence}.",
+// fixPrompts gives the fix prompt of each detector. The app has the same text.
+func fixPrompts() map[string]string {
+	return map[string]string{
+		"passedInputs":      "Make {workflow} in {repo} skip a run on a tree that already passed. Use a path filter or a check of the tree id. Evidence: {evidence}.",
+		"doubleTrigger":     "Make {workflow} in {repo} run one time for each PR push. Limit the push trigger to the main branch, or add a concurrency group. Evidence: {evidence}.",
+		"staleRuns":         "Add a concurrency group with `cancel-in-progress: true` to {workflow} in {repo}, by workflow and branch. Do not cancel runs on the main branch. Evidence: {evidence}.",
+		"noTimeout":         "Add `timeout-minutes` to each job of {workflow} in {repo}. Use 3x the p90 of the evidence, rounded up to 5 minutes. Do not change other steps. Evidence: {evidence}.",
+		"coldBuild":         "Add a cache step to the slow job of {workflow} in {repo}. Key the cache on the lock files of the build tool. Evidence: {evidence}.",
+		"releaseTestsAgain": "Make the release of {workflow} in {repo} skip the tests when the same tree already passed in CI. Keep the build and the publish steps. Evidence: {evidence}.",
+		"fanOut":            "Make the runs in other repos that {repo} starts by repository_dispatch start only when they must. Add a path or event filter in {workflow}. Evidence: {evidence}.",
+		"flaky":             "Find the test or step of {workflow} in {repo} that fails and then passes on the same commit. Make it stable or mark it. Do not remove the test. Evidence: {evidence}.",
+		"reruns":            "Find why the runs of {workflow} in {repo} need a second attempt. Fix the cause in the workflow or the setup, not with an automatic retry. Evidence: {evidence}.",
+		"pushBeforePass":    "Add a local check before a push in {repo}: a pre-push hook or a step in the agent instructions that runs Verify first. Evidence: {evidence}.",
+		"machineSetup":      "Move the build folders of {repo} out of the synced or indexed folder, or add them to the ignore list of the sync tool. Change only the setup files. Evidence: {evidence}.",
+		"mapError":          "Correct the test map of {repo}, so that the change of the evidence selects the test that failed. Change only the map. Evidence: {evidence}.",
+	}
 }
 
 const (
@@ -196,7 +206,7 @@ const (
 
 // prompt fills the template of the detector. item is "" when the finding has no item yet.
 func prompt(f checks.VerifyFinding, item, review string) string {
-	t, ok := prompts[f.Detector]
+	t, ok := fixPrompts()[f.Detector]
 	if !ok {
 		t = defaultPrompt
 	}

@@ -109,10 +109,6 @@ func FindingID(detector, repo, subject string) string {
 	return "vf_" + hex.EncodeToString(sum[:8])
 }
 
-func active(st checks.VerifyFindingState) bool {
-	return st == checks.FindingNew || st == checks.FindingOpen || st == checks.FindingInProgress
-}
-
 type row interface{ Scan(dest ...any) error }
 
 func scan(r row) (checks.VerifyFinding, error) {
@@ -249,7 +245,10 @@ func (s *Store) Active(detector, repo string) ([]checks.VerifyFinding, error) {
 // ActiveCount gives the number of new, open and in-progress findings of the repo. An error gives 0.
 func (s *Store) ActiveCount(repo string) int {
 	var n int
-	s.db.QueryRow("SELECT COUNT(*) FROM findings WHERE repo = ? COLLATE NOCASE AND state IN ('new', 'open', 'inProgress')", repo).Scan(&n)
+	err := s.db.QueryRow("SELECT COUNT(*) FROM findings WHERE repo = ? COLLATE NOCASE AND state IN ('new', 'open', 'inProgress')", repo).Scan(&n)
+	if err != nil {
+		return 0
+	}
 	return n
 }
 
@@ -345,6 +344,28 @@ func (s *Store) List(q Query) (checks.VerifyFindingsPage, error) {
 	return page, nil
 }
 
+// allows refuses a change of the state of f that by cannot make, or that needs a value that it does not have.
+func allows(f checks.VerifyFinding, ch checks.VerifyFindingPatch, by string) error {
+	switch ch.State {
+	case checks.FindingNew, checks.FindingOpen:
+	case checks.FindingInProgress:
+		if ch.Item == "" && ch.Session == "" && f.Item == "" && f.Session == "" {
+			return badState("Give an item or a session for a finding in progress.")
+		}
+	case checks.FindingFixed:
+		if by != string(checks.ByDetector) {
+			return badState("Only the detector sets a finding to fixed.")
+		}
+	case checks.FindingIgnored:
+		if strings.TrimSpace(ch.Reason) == "" {
+			return badState("Give a reason to ignore a finding.")
+		}
+	default:
+		return badState(fmt.Sprintf("Unknown state %q.", ch.State))
+	}
+	return nil
+}
+
 // SetState changes the state of a finding. by is "human", "agent" or "detector". Only the detector sets `fixed`.
 // `ignored` needs a reason. It stays until patch.Until, or for ever when Until is nil.
 func (s *Store) SetState(id string, ch checks.VerifyFindingPatch, by string) (checks.VerifyFinding, error) {
@@ -355,22 +376,8 @@ func (s *Store) SetState(id string, ch checks.VerifyFindingPatch, by string) (ch
 	if !ok {
 		return f, ErrNotFound
 	}
-	switch ch.State {
-	case checks.FindingNew, checks.FindingOpen:
-	case checks.FindingInProgress:
-		if ch.Item == "" && ch.Session == "" && f.Item == "" && f.Session == "" {
-			return f, badState("Give an item or a session for a finding in progress.")
-		}
-	case checks.FindingFixed:
-		if by != string(checks.ByDetector) {
-			return f, badState("Only the detector sets a finding to fixed.")
-		}
-	case checks.FindingIgnored:
-		if strings.TrimSpace(ch.Reason) == "" {
-			return f, badState("Give a reason to ignore a finding.")
-		}
-	default:
-		return f, badState(fmt.Sprintf("Unknown state %q.", ch.State))
+	if err := allows(f, ch, by); err != nil {
+		return f, err
 	}
 	now := s.now().UTC()
 	f.State, f.ChangedAt, f.ChangedBy = ch.State, &now, checks.FindingBy(by)
@@ -415,6 +422,51 @@ func validAI(in checks.VerifyFindingsAI) error {
 	return nil
 }
 
+// putRanks writes the AI fields of each known finding that in names. named gives the place of each one in changed.
+func putRanks(q querier, in checks.VerifyFindingsAI, at time.Time) (named map[string]int, changed []checks.VerifyFinding, err error) {
+	named = map[string]int{}
+	for _, a := range in.Findings {
+		f, ok, err := get(q, a.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !ok {
+			continue
+		}
+		f.Rank, f.Why, f.Fix, f.FixShape, f.Diff, f.Steps, f.AIAt, f.AIModel = a.Rank, a.Why, a.Fix, a.FixShape, a.Diff, a.Steps, &at, in.Model
+		if err := put(q, f); err != nil {
+			return nil, nil, err
+		}
+		if i, ok := named[f.ID]; ok {
+			changed[i] = f
+			continue
+		}
+		named[f.ID] = len(changed)
+		changed = append(changed, f)
+	}
+	return named, changed, nil
+}
+
+// dropRanks removes the rank of each active finding that is not in named, and gives those findings.
+func dropRanks(q querier, named map[string]int) ([]checks.VerifyFinding, error) {
+	all, err := read(q, "SELECT body FROM findings WHERE state IN ('new', 'open', 'inProgress') ORDER BY id")
+	if err != nil {
+		return nil, err
+	}
+	var out []checks.VerifyFinding
+	for _, f := range all {
+		if _, ok := named[f.ID]; ok || f.Rank == 0 {
+			continue
+		}
+		f.Rank = 0
+		if err := put(q, f); err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, nil
+}
+
 // PutAI writes the result of the weekly AI job. It refuses all of in with ErrBadAI when one part is bad. It writes the AI fields
 // of each finding that in names and keeps the state. It skips an unknown id. A new rank list removes the rank of the other
 // active findings. A missing note keeps the old note. updated counts the named findings. changed holds all findings that
@@ -427,44 +479,19 @@ func (s *Store) PutAI(in checks.VerifyFindingsAI) (updated int, changed []checks
 	if err != nil {
 		return 0, nil, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // no effect after Commit
 	at := in.At.UTC()
-	named := map[string]int{}
-	for _, a := range in.Findings {
-		f, ok, err := get(tx, a.ID)
-		if err != nil {
-			return 0, nil, err
-		}
-		if !ok {
-			continue
-		}
-		f.Rank, f.Why, f.Fix, f.FixShape, f.Diff, f.Steps, f.AIAt, f.AIModel = a.Rank, a.Why, a.Fix, a.FixShape, a.Diff, a.Steps, &at, in.Model
-		if err := put(tx, f); err != nil {
-			return 0, nil, err
-		}
-		if i, ok := named[f.ID]; ok {
-			changed[i] = f
-			continue
-		}
-		named[f.ID] = len(changed)
-		changed = append(changed, f)
+	named, changed, err := putRanks(tx, in, at)
+	if err != nil {
+		return 0, nil, err
 	}
 	updated = len(changed)
 	if len(in.Findings) > 0 {
-		all, err := read(tx, "SELECT body FROM findings WHERE state IN ('new', 'open', 'inProgress') ORDER BY id")
+		dropped, err := dropRanks(tx, named)
 		if err != nil {
 			return 0, nil, err
 		}
-		for _, f := range all {
-			if _, ok := named[f.ID]; ok || f.Rank == 0 {
-				continue
-			}
-			f.Rank = 0
-			if err := put(tx, f); err != nil {
-				return 0, nil, err
-			}
-			changed = append(changed, f)
-		}
+		changed = append(changed, dropped...)
 	}
 	if n := in.Note; n != nil {
 		_, err := tx.Exec(`INSERT INTO notes (week, text, at, model, since, until) VALUES (?, ?, ?, ?, ?, ?)

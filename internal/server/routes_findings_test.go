@@ -96,17 +96,24 @@ func (r *findingRig) do(t *testing.T, method, path, body string, hdr ...string) 
 	return resp.StatusCode, b
 }
 
+func decodeFinding(t *testing.T, b []byte, v any) {
+	t.Helper()
+	if err := json.Unmarshal(b, v); err != nil {
+		t.Fatalf("%v: %s", err, b)
+	}
+}
+
 func TestFindingsRoutesListGetState(t *testing.T) {
 	rg := serveFindings(t, "")
 	code, b := rg.do(t, "POST", "/v1/verify/findings/run", "")
 	var rep finding.Report
-	json.Unmarshal(b, &rep)
+	decodeFinding(t, b, &rep)
 	if code != 200 || rep.Opened != 1 {
 		t.Fatalf("run: %d %s", code, b)
 	}
 	code, b = rg.do(t, "GET", "/v1/verify/findings?state=new,open&repo=acme/app", "")
 	var page checks.VerifyFindingsPage
-	json.Unmarshal(b, &page)
+	decodeFinding(t, b, &page)
 	if code != 200 || len(page.Findings) != 1 || page.LastRun == nil || page.Counts[checks.FindingNew] != 1 {
 		t.Fatalf("list: %d %s", code, b)
 	}
@@ -122,7 +129,7 @@ func TestFindingsRoutesListGetState(t *testing.T) {
 	}
 	code, b = rg.do(t, "POST", "/v1/verify/findings/"+id+"/state", `{"state":"ignored","reason":"known"}`)
 	var f checks.VerifyFinding
-	json.Unmarshal(b, &f)
+	decodeFinding(t, b, &f)
 	if code != 200 || f.State != checks.FindingIgnored || f.ChangedBy != checks.ByHuman || len(rg.told) != 2 {
 		t.Fatalf("ignore: %d %s", code, b)
 	}
@@ -131,7 +138,7 @@ func TestFindingsRoutesListGetState(t *testing.T) {
 		t.Fatalf("event %+v", last)
 	}
 	code, b = rg.do(t, "POST", "/v1/verify/findings/"+id+"/state?by=agent", `{"state":"inProgress","item":"OVERSIRE-5"}`)
-	json.Unmarshal(b, &f)
+	decodeFinding(t, b, &f)
 	if code != 200 || f.ChangedBy != checks.ByAgent || f.Item != "OVERSIRE-5" || rg.ev.got[len(rg.ev.got)-1].ActorType != event.ActorAgent {
 		t.Fatalf("agent: %d %s", code, b)
 	}
@@ -162,7 +169,7 @@ func TestFindingsRoutesForwardToHome(t *testing.T) {
 	member := serveFindings(t, home.url)
 	code, b := member.do(t, "GET", "/v1/verify/findings", "")
 	var page checks.VerifyFindingsPage
-	json.Unmarshal(b, &page)
+	decodeFinding(t, b, &page)
 	if code != 200 || len(page.Findings) != 1 {
 		t.Fatalf("list: %d %s", code, b)
 	}
@@ -200,7 +207,7 @@ func TestFindingsAIRoute(t *testing.T) {
 	}
 	code, b = rg.do(t, "GET", "/v1/verify/note", "")
 	var n checks.VerifyNote
-	json.Unmarshal(b, &n)
+	decodeFinding(t, b, &n)
 	if code != 200 || n.Week != "2026-W50" || n.Text != "a\nb" || n.Since == nil {
 		t.Fatalf("note: %d %s", code, b)
 	}
@@ -212,10 +219,6 @@ func TestVerifyNoteRoute404WhenEmpty(t *testing.T) {
 		t.Fatalf("got %d %s", code, b)
 	}
 }
-
-type settingsRows struct{}
-
-func (settingsRows) Add(context.Context, event.Draft) {}
 
 // TestFindingFix makes the item of a finding and starts its fix through the action table.
 func TestFindingFix(t *testing.T) {

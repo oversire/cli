@@ -55,9 +55,8 @@ type Git interface {
 type GitWorkflows struct {
 	git   Git
 	roots func(ctx context.Context) []string
-	// ctx binds the reads to the run.
-	ctx context.Context
-	mu  sync.Mutex
+	ctx   context.Context //nolint:containedctx // the reads of one run stop with it: WorkflowFacts.File has no context
+	mu    sync.Mutex
 	// dirs caches the checkout of each repo.
 	dirs map[string]string
 }
@@ -105,8 +104,14 @@ func (g *GitWorkflows) File(repo, path string) (string, bool) {
 	return "", false
 }
 
-// buildDirNames are the folders that a build writes.
-var buildDirNames = map[string]bool{".build": true, "node_modules": true, "target": true, "dist": true, "build": true, "DerivedData": true}
+// isBuildDir tells if a build writes the folder of this name.
+func isBuildDir(name string) bool {
+	switch name {
+	case ".build", "node_modules", "target", "dist", "build", "DerivedData":
+		return true
+	}
+	return false
+}
 
 // Exec runs one child process (proc.Local).
 type Exec interface {
@@ -200,7 +205,7 @@ func findBuildDirs(root string, depth int) []string {
 		}
 		p := filepath.Join(root, e.Name())
 		switch {
-		case buildDirNames[e.Name()]:
+		case isBuildDir(e.Name()):
 			out = append(out, p)
 		case depth > 0 && !strings.HasPrefix(e.Name(), "."):
 			out = append(out, findBuildDirs(p, depth-1)...)
