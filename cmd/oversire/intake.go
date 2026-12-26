@@ -61,14 +61,8 @@ func (c *cli) intakeTriageAll(ctx context.Context, args []string) error {
 	if err != nil {
 		return f.usage(intakeUsage, err)
 	}
-	if len(pos) > 1 {
-		return f.usage(intakeUsage, nil)
-	}
-	if len(pos) == 1 {
-		if *f.project != "" && !strings.EqualFold(*f.project, pos[0]) {
-			return f.usage(intakeUsage, errors.New("the project argument and --project differ"))
-		}
-		*f.project = pos[0]
+	if err := f.projectWord(intakeUsage, pos); err != nil {
+		return err
 	}
 	p, err := f.projectArg()
 	if err != nil {
@@ -130,14 +124,7 @@ func (it *intakeFlags) register(fs *flag.FlagSet, sub string) {
 	case "duplicate":
 		fs.StringVar(&it.of, "of", "", "the key of the item that the intake item duplicates")
 	case "edit":
-		fs.StringVar(&it.title, "title", "", "the new title")
-		fs.StringVar(&it.bodyFile, "body-file", "", "the new Markdown description: a file, or - for stdin")
-		fs.StringVar(&it.priority, "priority", "", "a priority name")
-		fs.StringVar(&it.parent, "parent", "", "the key of the parent item, or none")
-		it.relate = map[string]*string{}
-		for flagName, kind := range map[string]string{"blocks": "blocks", "blocked-by": "blockedBy", "relates-to": "relatesTo", "duplicate-of": "duplicate"} {
-			it.relate[kind] = fs.String(flagName, "", "the key of the other item")
-		}
+		it.registerEdit(fs)
 	}
 	if sub == "accept" || sub == "apply" {
 		fs.BoolVar(&it.queue, "queue", false, "also set the start label, so the work queue takes the item")
@@ -154,6 +141,17 @@ func (it *intakeFlags) register(fs *flag.FlagSet, sub string) {
 	}
 }
 
+func (it *intakeFlags) registerEdit(fs *flag.FlagSet) {
+	fs.StringVar(&it.title, "title", "", "the new title")
+	fs.StringVar(&it.bodyFile, "body-file", "", "the new Markdown description: a file, or - for stdin")
+	fs.StringVar(&it.priority, "priority", "", "a priority name")
+	fs.StringVar(&it.parent, "parent", "", "the key of the parent item, or none")
+	it.relate = map[string]*string{}
+	for flagName, kind := range map[string]string{"blocks": "blocks", "blocked-by": "blockedBy", "relates-to": "relatesTo", "duplicate-of": "duplicate"} {
+		it.relate[kind] = fs.String(flagName, "", "the key of the other item")
+	}
+}
+
 // intakeSub runs each intake command except create.
 func (c *cli) intakeSub(ctx context.Context, sub string, args []string) error {
 	f := c.newAppFlags("intake " + sub)
@@ -163,68 +161,103 @@ func (c *cli) intakeSub(ctx context.Context, sub string, args []string) error {
 	if err != nil {
 		return f.usage(intakeUsage, err)
 	}
-	bad := func(err error) error { return f.usage(intakeUsage, err) }
-	a := map[string]any{}
 	if sub == "list" {
-		if len(pos) > 0 {
-			return bad(nil)
-		}
-		if it.status != "" {
-			s := strings.ToLower(it.status)
-			if s != "pending" && s != "snoozed" && s != "all" {
-				return bad(fmt.Errorf("the status is pending, snoozed or all, not %q", it.status))
-			}
-			a["status"] = s
-		}
-		if *f.project != "" {
-			if a["project"], err = groom.NormalProject(*f.project); err != nil {
-				return bad(err)
-			}
-		}
-		if it.detail {
-			a["detail"] = true
-		}
-		if it.limit < 0 {
-			return bad(errors.New("the limit is not negative"))
-		}
-		if it.limit > 0 {
-			a["limit"] = it.limit
-		}
-		return c.runAction(ctx, f, "intake.list", a, c.printIntakeList)
+		return c.intakeList(ctx, f, &it, pos)
 	}
 	if len(pos) != 1 {
-		return bad(nil)
+		return f.usage(intakeUsage, nil)
 	}
 	// The result of an Enhance has its own project.
 	if sub == "apply" || sub == "enhance" && it.show {
-		target, err := enhanceTarget(pos[0], *f.project)
-		if err != nil {
-			return bad(err)
-		}
-		a["target"] = target
-		if it.show {
-			return c.runAction(ctx, f, "enhance.show", a, c.printEnhance)
-		}
-		if len(it.skip) > 0 {
-			a["skip"] = it.skip
-		}
-		if it.accept {
-			a["accept"] = true
-		}
-		if it.queue {
-			a["queue"] = true
-		}
-		return c.runAction(ctx, f, "enhance.apply", a, nil)
+		return c.intakeResult(ctx, f, &it, pos[0])
 	}
 	project, id, err := intakeRef(pos[0], *f.project)
 	if err != nil {
-		return bad(err)
+		return f.usage(intakeUsage, err)
 	}
-	a["project"], a["id"] = project, id
-	action, show := "intake."+sub, (func(json.RawMessage) error)(nil)
+	action, a, err := c.intakeAction(&it, sub, project, id)
+	if err != nil {
+		if _, ok := errors.AsType[*exitError](err); ok {
+			return err
+		}
+		return f.usage(intakeUsage, err)
+	}
+	if err := c.intakeComment(f, &it, a); err != nil {
+		return err
+	}
+	var show func(json.RawMessage) error
+	if sub == "show" {
+		show = c.printIntake
+	}
+	return c.runAction(ctx, f, action, a, show)
+}
+
+// intakeList runs `oversire intake list`.
+func (c *cli) intakeList(ctx context.Context, f *appFlags, it *intakeFlags, pos []string) error {
+	if len(pos) > 0 {
+		return f.usage(intakeUsage, nil)
+	}
+	a, err := it.listArgs(*f.project)
+	if err != nil {
+		return f.usage(intakeUsage, err)
+	}
+	return c.runAction(ctx, f, "intake.list", a, c.printIntakeList)
+}
+
+func (it *intakeFlags) listArgs(project string) (a map[string]any, err error) {
+	a = map[string]any{}
+	if it.status != "" {
+		s := strings.ToLower(it.status)
+		if s != "pending" && s != "snoozed" && s != "all" {
+			return nil, fmt.Errorf("the status is pending, snoozed or all, not %q", it.status)
+		}
+		a["status"] = s
+	}
+	if project != "" {
+		if a["project"], err = groom.NormalProject(project); err != nil {
+			return nil, err
+		}
+	}
+	if it.detail {
+		a["detail"] = true
+	}
+	if it.limit < 0 {
+		return nil, errors.New("the limit is not negative")
+	}
+	if it.limit > 0 {
+		a["limit"] = it.limit
+	}
+	return a, nil
+}
+
+// intakeResult runs `intake apply` and `intake enhance --show` on the result of an Enhance.
+func (c *cli) intakeResult(ctx context.Context, f *appFlags, it *intakeFlags, arg string) error {
+	target, err := enhanceTarget(arg, *f.project)
+	if err != nil {
+		return f.usage(intakeUsage, err)
+	}
+	a := map[string]any{"target": target}
+	if it.show {
+		return c.runAction(ctx, f, "enhance.show", a, c.printEnhance)
+	}
+	if len(it.skip) > 0 {
+		a["skip"] = it.skip
+	}
+	if it.accept {
+		a["accept"] = true
+	}
+	if it.queue {
+		a["queue"] = true
+	}
+	return c.runAction(ctx, f, "enhance.apply", a, nil)
+}
+
+// intakeAction gives the action of sub and its arguments for the item id of the project.
+func (c *cli) intakeAction(it *intakeFlags, sub, project, id string) (action string, a map[string]any, err error) {
+	action, a = "intake."+sub, map[string]any{"project": project, "id": id}
 	switch sub {
 	case "show":
-		action, show = "intake.list", c.printIntake
+		action = "intake.list"
 		a["detail"] = true
 	case "accept", "decline", "delete":
 		if it.queue {
@@ -233,43 +266,45 @@ func (c *cli) intakeSub(ctx context.Context, sub string, args []string) error {
 	case "enhance":
 		action, a = "enhance.start", map[string]any{"project": project, "item": id}
 	case "snooze":
-		switch {
-		case it.until != "" && it.days != 0:
-			return bad(errors.New("give --until or --days, not both"))
-		case it.until != "":
-			if a["until"], err = snoozeUntil(it.until, time.Now()); err != nil {
-				return bad(err)
-			}
-		case it.days > 0:
-			a["days"] = it.days
-		default:
-			return bad(errors.New("give --until YYYY-MM-DD or --days N"))
-		}
+		err = it.snooze(a)
 	case "duplicate":
 		if it.of == "" {
-			return bad(errors.New("give --of with the key of the item to keep"))
+			return "", nil, errors.New("give --of with the key of the item to keep")
 		}
-		if a["of"], err = keyIn(it.of, project); err != nil {
-			return bad(err)
-		}
+		a["of"], err = keyIn(it.of, project)
 		action = "intake.merge"
 	case "edit":
-		if err := it.edit(c, a, project); err != nil {
-			if _, ok := errors.AsType[*exitError](err); ok {
-				return err
-			}
-			return bad(err)
-		}
+		err = it.edit(c, a, project)
 	}
-	if it.commentFile != "" {
-		if it.commentFile == "-" && it.bodyFile == "-" {
-			return bad(errors.New("only one of --body-file and --comment-file can read stdin"))
-		}
-		if a["comment"], err = c.readBody(it.commentFile); err != nil {
-			return err
-		}
+	return action, a, err
+}
+
+// snooze puts the time of `intake snooze` in the args.
+func (it *intakeFlags) snooze(a map[string]any) (err error) {
+	switch {
+	case it.until != "" && it.days != 0:
+		return errors.New("give --until or --days, not both")
+	case it.until != "":
+		a["until"], err = snoozeUntil(it.until, time.Now())
+		return err
+	case it.days > 0:
+		a["days"] = it.days
+	default:
+		return errors.New("give --until YYYY-MM-DD or --days N")
 	}
-	return c.runAction(ctx, f, action, a, show)
+	return nil
+}
+
+// intakeComment reads --comment-file into the args.
+func (c *cli) intakeComment(f *appFlags, it *intakeFlags, a map[string]any) (err error) {
+	if it.commentFile == "" {
+		return nil
+	}
+	if it.commentFile == "-" && it.bodyFile == "-" {
+		return f.usage(intakeUsage, errors.New("only one of --body-file and --comment-file can read stdin"))
+	}
+	a["comment"], err = c.readBody(it.commentFile)
+	return err
 }
 
 // edit puts the flags of `intake edit` in the args.
