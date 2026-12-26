@@ -249,7 +249,7 @@ func (f *Feedback) takeWaiting(ctx context.Context, rec Record, ses session.Daem
 		return page, false, nil
 	}
 	if w.Session != "" && (ses.ID != "" || w.Harness != "") {
-		_ = f.s.linkWait(ctx, rec, ses, w.Session, w.Harness)
+		_ = f.s.linkWait(ctx, rec, ses, w.Session, w.Harness) // the call gets the batch also with no new link
 	}
 	fb, err := f.Show(ctx, batches[0].ID)
 	return ArtifactFeedbackPage{Batches: []ArtifactFeedback{fb}}, true, err
@@ -367,7 +367,7 @@ func (f *Feedback) sendRuntime(ctx context.Context, artifact, batch string) {
 	} else {
 		d.Error = err.Error()
 	}
-	_, _ = f.s.comments.Claim(ctx, batch, []string{ArtifactDeliverySending}, d)
+	_, _ = f.s.comments.Claim(ctx, batch, []string{ArtifactDeliverySending}, d) // a failed write leaves the batch sending, and the next start queues it
 }
 
 // idle tells if the batch had no runtime send in the last retryFor.
@@ -423,7 +423,7 @@ func (f *Feedback) Settle(ctx context.Context, harnessSession, batch string, ok 
 			d.Session = ses.ID
 		}
 	}
-	_, _ = f.s.comments.Claim(ctx, batch, from, d)
+	_, _ = f.s.comments.Claim(ctx, batch, from, d) // the hook takes no error
 }
 
 // Show gives the batch id with its message and its delivery. It only reads. Errors: NotFound for an unknown batch.
@@ -472,7 +472,7 @@ func (f *Feedback) Run(ctx context.Context) error {
 	sending := []string{ArtifactDeliverySending}
 	if batches, err := f.s.comments.Batches(ctx, BatchFilter{States: sending}); err == nil {
 		for _, b := range batches {
-			_, _ = f.s.comments.Claim(ctx, b.ID, sending, ArtifactDelivery{State: ArtifactDeliveryQueued})
+			_, _ = f.s.comments.Claim(ctx, b.ID, sending, ArtifactDelivery{State: ArtifactDeliveryQueued}) // the next start tries again
 		}
 	}
 	for _, rec := range f.s.book.List(Filter{}) {
