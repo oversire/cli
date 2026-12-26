@@ -46,15 +46,14 @@ type (
 )
 
 const (
-	CollectionAgents        = agent.CollectionAgents
-	CollectionAgentAccounts = agent.CollectionAgentAccounts
-	AgentSecretAccount      = agent.AgentSecretAccount
-	AgentSecretShared       = agent.AgentSecretShared
-	AllAgents               = agent.AllAgents
-	MaxEnvVars              = agent.MaxEnvVars
-	MaxEnvValue             = agent.MaxEnvValue
-	MaxAccountEnv           = agent.MaxAccountEnv
-	LoginAccountName        = agent.LoginAccountName
+	CollectionAgents   = agent.CollectionAgents
+	AgentSecretAccount = agent.AgentSecretAccount
+	AgentSecretShared  = agent.AgentSecretShared
+	AllAgents          = agent.AllAgents
+	MaxEnvVars         = agent.MaxEnvVars
+	MaxEnvValue        = agent.MaxEnvValue
+	MaxAccountEnv      = agent.MaxAccountEnv
+	LoginAccountName   = agent.LoginAccountName
 
 	ModeAsk         = agent.ModeAsk
 	ModePlan        = agent.ModePlan

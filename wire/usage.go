@@ -36,12 +36,10 @@ type (
 	AgentTimeWaits        = usage.AgentTimeWaits
 	AgentTimePage         = usage.AgentTimePage
 
-	PricingKind      = usage.PricingKind
 	PricePeriod      = usage.PricePeriod
 	RateRow          = usage.RateRow
 	RateCard         = usage.RateCard
 	AccountPricing   = usage.AccountPricing
-	CostKinds        = usage.CostKinds
 	UsageCost        = usage.UsageCost
 	RateCardView     = usage.RateCardView
 	AccountPeriod    = usage.AccountPeriod
@@ -81,16 +79,14 @@ const (
 	TieManual         = usage.TieManual
 	MaxUntiedSessions = usage.MaxUntiedSessions
 
-	CollectionRateCards   = usage.CollectionRateCards
-	CollectionAgentPrices = usage.CollectionAgentPrices
-	BuiltInCard           = usage.BuiltInCard
-	MaxCardRows           = usage.MaxCardRows
-	MaxFee                = usage.MaxFee
-	PricingSubscription   = usage.PricingSubscription
-	PricingCard           = usage.PricingCard
-	PricingNone           = usage.PricingNone
-	PeriodMonthly         = usage.PeriodMonthly
-	PeriodYearly          = usage.PeriodYearly
+	BuiltInCard         = usage.BuiltInCard
+	MaxCardRows         = usage.MaxCardRows
+	MaxFee              = usage.MaxFee
+	PricingSubscription = usage.PricingSubscription
+	PricingCard         = usage.PricingCard
+	PricingNone         = usage.PricingNone
+	PeriodMonthly       = usage.PeriodMonthly
+	PeriodYearly        = usage.PeriodYearly
 )
 
 var (

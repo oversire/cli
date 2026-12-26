@@ -1,6 +1,6 @@
 # Prices and cost
 
-The home daemon calculates the estimated cost of the usage. The code is the package `cli/prices`. Only the home daemon calculates cost. The web UI and the CLI read it. A cost is never stored: the daemon calculates it again for each request. All money is in USD. Tokens stay raw.
+The home daemon calculates the estimated cost of the usage. The code is the package `cli/internal/usage/prices`. Only the home daemon calculates cost. The web UI and the CLI read it. A cost is never stored: the daemon calculates it again for each request. All money is in USD. Tokens stay raw.
 
 The price is on the account, not on the agent. The record `agent-prices` of an account (id `<harness>:<id>`) has one of three kinds.
 
