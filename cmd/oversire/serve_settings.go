@@ -21,6 +21,7 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	agentwire "github.com/trebi-ai/agent-wire"
 
+	"github.com/oversire/cli/internal/adapter/orca"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
@@ -28,7 +29,6 @@ import (
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
