@@ -12,7 +12,7 @@ The agent runtimes are not providers. See `adding-a-runtime.md`.
 
 ## 1. Rules
 
-- An adapter is in `internal/adapter/<vendor>/`. It imports only `internal/core`, the modules and `internal/adapter`. Plane is the last adapter in `provider/plane/`.
+- An adapter is in `internal/adapter/<vendor>/`. It imports only `internal/core`, the modules and `internal/adapter`.
 - An adapter does not import `os/exec`. All HTTP goes through `Env.HTTP`. All child processes go through `Env.Runner`.
 - Only `cmd/oversire` and test files import an adapter. Only test files import `providertest` and `adaptertest`.
 - A token never goes into a log, a fixture, a gate key or argv.

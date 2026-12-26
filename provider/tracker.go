@@ -69,7 +69,6 @@ type (
 	Epic               = source.Epic
 	EpicDraft          = source.EpicDraft
 	EpicPatch          = source.EpicPatch
-	ProjectMember      = source.ProjectMember
 	ProjectSettings    = source.ProjectSettings
 	SettingsField      = source.SettingsField
 	LabelDraft         = source.LabelDraft

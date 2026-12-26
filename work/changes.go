@@ -1,9 +1,13 @@
 package work
 
 import (
+	"context"
+	"slices"
 	"strings"
 
+	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/wire"
 )
 
 // RepoChanges are the loaded pull requests of one tracked repo.
@@ -14,18 +18,29 @@ type RepoChanges struct {
 
 // Changes gives the loaded pull requests of the tracked repo repo, with no case, or of each tracked repo when repo is
 // empty. user is the login of the user on the code host.
-func (b *Board) Changes(repo string) (user string, out []RepoChanges) {
-	c, _ := b.o.Docs.Catalog()
-	for _, r := range b.repos() {
+func Changes(b *Board, d *docs.Book, repo string) (user string, out []RepoChanges) {
+	c, _ := d.Catalog()
+	for _, r := range TrackedRepos(b, d) {
 		if repo == "" || strings.EqualFold(r, repo) {
-			list, _ := b.o.Docs.Changes(r)
+			list, _ := d.Changes(r)
 			out = append(out, RepoChanges{Repo: r, List: list})
 		}
 	}
 	return c.Repos.User, out
 }
 
-// Named finds a status of the project of an item by id, by name or by category word.
-func (b *Board) Named(i Item, word string) (provider.StatusOption, bool) {
-	return withCategories(i.Project, b.o.Settings.Now()).named(word)
+// TrackedRepos gives the tracked repos by name, with no case.
+func TrackedRepos(b *Board, d *docs.Book) []string {
+	c, _ := d.Catalog()
+	var out []string
+	for _, r := range docs.PlanOf(b.Options().Settings.Now(), c, nil, func(string) bool { return false }).Repos {
+		out = append(out, r.Path)
+	}
+	slices.SortFunc(out, func(x, y string) int { return strings.Compare(strings.ToLower(x), strings.ToLower(y)) })
+	return out
+}
+
+// Host gives the code host adapter of an account.
+func Host(ctx context.Context, b *Board, account wire.AccountID) (provider.CodeHost, error) {
+	return Adapter[provider.CodeHost](ctx, b, account)
 }

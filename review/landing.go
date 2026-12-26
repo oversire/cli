@@ -16,6 +16,7 @@ import (
 
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -31,6 +32,7 @@ const (
 // LandingOptions are the dependencies of the step after the last merge.
 type LandingOptions struct {
 	Board    *work.Board
+	Docs     *docs.Book
 	Settings *settings.Book
 	Group    *fleet.Roster
 	// ItemOf gives the item key of a pull request that no review lists.
@@ -274,7 +276,7 @@ func (l *Landing) takeEnded(listed []wire.ReviewSummary, all bool) {
 
 // merged reads a pull request that a review shows as open, when the open list of its repo does not have it.
 func (l *Landing) merged(ctx context.Context, p wire.ReviewPR) bool {
-	_, repos := l.o.Board.Changes(p.Repo)
+	_, repos := work.Changes(l.o.Board, l.o.Docs, p.Repo)
 	for _, r := range repos {
 		if slices.ContainsFunc(r.List, func(c provider.ChangeRequest) bool { return c.Number == p.Number }) {
 			return false

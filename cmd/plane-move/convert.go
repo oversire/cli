@@ -21,9 +21,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/oversire/cli/internal/adapter/plane"
 	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/plane"
 	"github.com/oversire/cli/wire"
 )
 

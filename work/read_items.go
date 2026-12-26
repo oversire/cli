@@ -11,10 +11,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/source"
+	twork "github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const (
@@ -24,7 +26,7 @@ const (
 	historyKept  = 200
 	activityRead = 500
 	detailCap    = 50
-	membersKept  = 10 * time.Minute
+	MembersKept  = 10 * time.Minute
 
 	keysMost   = 200 // the most keys of one item.get or item.markdown
 	eachMost   = 20  // the most items of one call whose tracker reads one item at a time
@@ -39,63 +41,63 @@ type Reads struct {
 	rel *Relations
 
 	mu      sync.Mutex
-	members map[wire.AccountID]memberList
+	members map[vendors.AccountID]MemberList
 }
 
-type memberList struct {
-	at   time.Time
-	list []wire.PersonDetail
+type MemberList struct {
+	At   time.Time
+	List []vendors.PersonDetail
 }
 
 func NewReads(b *Board, rel *Relations) *Reads {
-	return &Reads{b: b, rel: rel, members: map[wire.AccountID]memberList{}}
+	return &Reads{b: b, rel: rel, members: map[vendors.AccountID]MemberList{}}
 }
 
 // Actions gives the entries of the table.
-func (r *Reads) Actions() []action.Spec {
-	arg := func(name string, t action.ArgType, help string) action.Arg {
-		return action.Arg{Name: name, Type: t, Help: help}
+func (r *Reads) Actions() []app.Action {
+	arg := func(name string, t app.ActionArgType, help string) app.ActionArg {
+		return app.ActionArg{Name: name, Type: t, Help: help}
 	}
-	required := func(name, help string) action.Arg {
-		return action.Arg{Name: name, Type: action.String, Help: help, Required: true}
+	required := func(name, help string) app.ActionArg {
+		return app.ActionArg{Name: name, Type: app.ArgString, Help: help, Required: true}
 	}
 	key := required("key", "The item key, for example OVERSIRE-12.")
-	one := arg("key", action.String, key.Help+" Give key or keys.")
-	keys := arg("keys", action.Strings, fmt.Sprintf("At most %d item keys, in place of key. The answer is {items, missing, more}: "+
+	one := arg("key", app.ArgString, key.Help+" Give key or keys.")
+	keys := arg("keys", app.ArgStrings, fmt.Sprintf("At most %d item keys, in place of key. The answer is {items, missing, more}: "+
 		"give the keys of more in a new call.", keysMost))
-	project := arg("project", action.String, "The project identifier, for example OVERSIRE.")
+	project := arg("project", app.ArgString, "The project identifier, for example OVERSIRE.")
 	of := required("project", project.Help)
-	read := func(id, title, command, help string, run func(context.Context, action.Call) (action.Answer, error), args ...action.Arg) action.Spec {
-		return action.Spec{ID: id, Title: title, Kind: action.Read, Command: command, Help: help, Args: args, Run: run}
+	read := func(id, title, command, help string, run func(context.Context, app.Call) (app.Answer, error), args ...app.ActionArg) app.Action {
+		return app.Action{ID: id, Title: title, Kind: app.ActionRead, Command: command, Help: help, Args: args, Run: run}
 	}
-	return []action.Spec{
+	return []app.Action{
 		read("activity.list", "Activity", "activity list",
 			"Lists the tracker activity, newest first: status changes, comments, assignments. Returns {entries}.", r.activity,
-			project, arg("unread", action.Bool, "Only unread entries."), arg("limit", action.Int, "Default 30, at most 200.")),
+			project, arg("unread", app.ArgBool, "Only unread entries."), arg("limit", app.ArgInt, "Default 30, at most 200.")),
 		read("intake.list", "List intake", "intake list",
 			"Lists the intake items of a project, or of all projects that have an intake. Give id for one item. detail adds the body and the labels.",
-			r.intake, project, arg("status", action.String, "pending (default), snoozed or all. All is pending and snoozed."),
-			arg("id", action.String, "One item: the intake item id, the work item id or the key."),
-			arg("detail", action.Bool, "Add the body and the labels."), arg("limit", action.Int, "The most rows. Default 50, at most 200.")),
+			r.intake, project, arg("status", app.ArgString, "pending (default), snoozed or all. All is pending and snoozed."),
+			arg("id", app.ArgString, "One item: the intake item id, the work item id or the key."),
+			arg("detail", app.ArgBool, "Add the body and the labels."), arg("limit", app.ArgInt, "The most rows. Default 50, at most 200.")),
 		read("item.get", "Item", "item show",
 			"Reads one item: title, status, group, priority, assignees, labels, parent, Markdown body, sub-items, comment count and the last comment.",
-			r.get, one, keys, arg("full", action.Bool,
+			r.get, one, keys, arg("full", app.ArgBool,
 				"Add the comments, links, attachments, relations, areas, pictures, siblings, parent and epic.")),
 		read("item.history", "Item history", "item history",
 			"The timeline of an item: status changes, field changes and comments, oldest first.", r.history,
-			key, arg("limit", action.Int, "At most this many entries, the newest.")),
+			key, arg("limit", app.ArgInt, "At most this many entries, the newest.")),
 		read("item.list", "Items", "item list",
 			"Lists items, active first. Filters: `project`, `group` (a list of todo, progress, review, blocked, done), "+
 				"`assignee` (a name, or me), `label`, `text`, `createdSince` (a day as YYYY-MM-DD), `updatedSince`. It lists the loaded "+
 				"items: each open item and the newest closed ones. With the `project` of an OverSire project, or with `updatedSince`, "+
 				"it also reads all closed items of OverSire projects, the newest first. `offset` gives the next page. Returns {items, total}.",
-			r.list, project, arg("group", action.String, "One or more of todo, progress, review, blocked, done. Separate with commas."),
-			arg("assignee", action.String, "An assignee name or id, or me."), arg("label", action.String, "A label name."),
-			arg("text", action.String, "Words in the key, title or body."),
-			arg("createdSince", action.String, "Only items made on this day or later, as YYYY-MM-DD. An item with no creation time is left out."),
-			arg("updatedSince", action.String, "Only items that changed on this day or later (YYYY-MM-DD), or at this time (RFC 3339) or later."),
-			arg("limit", action.Int, "At most this many items. Default 50, at most 1000."),
-			arg("offset", action.Int, "Leave out this many items from the start, for the next page.")),
+			r.list, project, arg("group", app.ArgString, "One or more of todo, progress, review, blocked, done. Separate with commas."),
+			arg("assignee", app.ArgString, "An assignee name or id, or me."), arg("label", app.ArgString, "A label name."),
+			arg("text", app.ArgString, "Words in the key, title or body."),
+			arg("createdSince", app.ArgString, "Only items made on this day or later, as YYYY-MM-DD. An item with no creation time is left out."),
+			arg("updatedSince", app.ArgString, "Only items that changed on this day or later (YYYY-MM-DD), or at this time (RFC 3339) or later."),
+			arg("limit", app.ArgInt, "At most this many items. Default 50, at most 1000."),
+			arg("offset", app.ArgInt, "Leave out this many items from the start, for the next page.")),
 		read("item.markdown", "Item as Markdown", "item show",
 			"Reads one item as Markdown for an agent: title, facts, link, description and all comments, oldest first.", r.markdown, one, keys),
 		read("project.list", "Projects", "project ls",
@@ -110,31 +112,31 @@ func (r *Reads) Actions() []action.Spec {
 	}
 }
 
-// stamp is a time as the app wrote it: UTC with no fraction. The zero time is empty.
-func stamp(t time.Time) string {
+// Stamp is a time as the app wrote it: UTC with no fraction. The zero time is empty.
+func Stamp(t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
 	return t.UTC().Format(time.RFC3339)
 }
 
-// row gives the facts of an item that each read has.
-func (s Snap) row(i provider.Item) wire.ItemRow {
-	o, _ := s.option(i.StatusOptionID)
+// Row gives the facts of an item that each read has.
+func (s Snap) Row(i source.Item) twork.ItemRow {
+	o, _ := s.Option(i.StatusOptionID)
 	parent, _ := s.item(i.ParentID)
-	return wire.ItemRow{Key: i.Key, Title: i.Title, URL: i.URL, Project: s.Summary.Identifier, Status: o.Name, StatusID: i.StatusOptionID,
-		Group: string(s.group(i.StatusOptionID)), Priority: i.Fields[provider.FieldPriority],
+	return twork.ItemRow{Key: i.Key, Title: i.Title, URL: i.URL, Project: s.Summary.Identifier, Status: o.Name, StatusID: i.StatusOptionID,
+		Group: string(s.Group(i.StatusOptionID)), Priority: i.Fields[source.FieldPriority],
 		Assignees: append([]string{}, i.Assignees...), Labels: append([]string{}, i.Labels...), Parent: parent.Key,
-		UpdatedAt: stamp(i.UpdatedAt), StartDate: i.Fields[provider.FieldStart], DueDate: i.Fields[provider.FieldDue],
-		Estimate: i.Fields[provider.FieldEstimate], CreatedAt: stamp(i.CreatedAt)}
+		UpdatedAt: Stamp(i.UpdatedAt), StartDate: i.Fields[source.FieldStart], DueDate: i.Fields[source.FieldDue],
+		Estimate: i.Fields[source.FieldEstimate], CreatedAt: Stamp(i.CreatedAt)}
 }
 
-// subRows gives items as sub-items or siblings.
-func (s Snap) subRows(items []provider.Item) []wire.SubItemRow {
-	below, out := s.OpenBelow(), []wire.SubItemRow{}
+// SubRows gives items as sub-items or siblings.
+func (s Snap) SubRows(items []source.Item) []twork.SubItemRow {
+	below, out := s.OpenBelow(), []twork.SubItemRow{}
 	for _, k := range items {
-		o, _ := s.option(k.StatusOptionID)
-		out = append(out, wire.SubItemRow{Key: k.Key, Title: k.Title, Status: o.Name, StatusID: k.StatusOptionID, Done: s.finished(k, below)})
+		o, _ := s.Option(k.StatusOptionID)
+		out = append(out, twork.SubItemRow{Key: k.Key, Title: k.Title, Status: o.Name, StatusID: k.StatusOptionID, Done: s.Finished(k, below)})
 	}
 	return out
 }
@@ -158,12 +160,12 @@ type reading struct {
 	key      string // as the call gives it, in upper case
 	it       Item
 	s        Snap
-	tracker  provider.Tracker // nil: there is no tracker to ask
-	read     bool             // false: the read did not start
-	silent   bool             // the comments did not load
-	comments []provider.Comment
+	tracker  source.Tracker // nil: there is no tracker to ask
+	read     bool           // false: the read did not start
+	silent   bool           // the comments did not load
+	comments []source.Comment
 	links    []string
-	files    []wire.ItemAttachment
+	files    []twork.ItemAttachment
 	pictures []string
 	notes    []string // the parts that did not load
 }
@@ -171,7 +173,7 @@ type reading struct {
 func (x *reading) note(part string) { x.notes = append(x.notes, "The "+part+" did not load.") }
 
 // take adds what the tracker listed for many items in one call. err is that of the call.
-func (x *reading) take(ctx context.Context, d provider.ItemDetail, err error, full, links bool) {
+func (x *reading) take(ctx context.Context, d source.ItemDetail, err error, full, links bool) {
 	x.read = true
 	if err != nil {
 		x.silent = true
@@ -190,7 +192,7 @@ func (x *reading) take(ctx context.Context, d provider.ItemDetail, err error, fu
 	if !full {
 		return
 	}
-	if reader, ok := x.tracker.(provider.AttachmentReader); ok {
+	if reader, ok := x.tracker.(source.AttachmentReader); ok {
 		x.files = fileRows(ctx, reader, x.it.Ref(), d.Files, x.note)
 	}
 	x.pictures = pictureIDs(x.tracker, x.it.Item.Body, x.comments)
@@ -204,7 +206,7 @@ func (x *reading) load(ctx context.Context, full, links bool) {
 	if x.comments, err = t.Comments(ctx, ref); err != nil {
 		x.silent, x.comments = true, nil
 	}
-	if lm, ok := t.(provider.LinkManager); ok && links {
+	if lm, ok := t.(source.LinkManager); ok && links {
 		if x.links, err = lm.Links(ctx, ref); err != nil {
 			x.note("links")
 		}
@@ -212,7 +214,7 @@ func (x *reading) load(ctx context.Context, full, links bool) {
 	if !full {
 		return
 	}
-	if reader, ok := t.(provider.AttachmentReader); ok {
+	if reader, ok := t.(source.AttachmentReader); ok {
 		x.files = attachments(ctx, reader, ref, x.note)
 	}
 	x.pictures = pictureIDs(t, x.it.Item.Body, x.comments)
@@ -225,9 +227,9 @@ func (r *Reads) find(ctx context.Context, in itemRead) (list []*reading, missing
 	case len(keys) == 0:
 		keys = []string{in.Key} // Item refuses an empty key
 	case in.Key != "":
-		return nil, nil, action.NotAllowed("Give key or keys, not both.")
+		return nil, nil, app.NotAllowed("Give key or keys, not both.")
 	case len(keys) > keysMost:
-		return nil, nil, action.NotAllowed("Give at most %d keys.", keysMost)
+		return nil, nil, app.NotAllowed("Give at most %d keys.", keysMost)
 	}
 	set := r.b.o.Settings.Now()
 	seen := map[string]bool{}
@@ -240,14 +242,14 @@ func (r *Reads) find(ctx context.Context, in itemRead) (list []*reading, missing
 		seen[k] = true
 		var it Item
 		if len(in.Keys) == 0 {
-			it, err = r.b.ask(ctx, k)
+			it, err = r.b.Ask(ctx, k)
 		} else {
 			it, err = r.b.Item(k)
 		}
 		switch {
 		case err == nil:
-			list = append(list, &reading{key: k, it: it, s: withCategories(it.Project, set)})
-		case len(in.Keys) == 0 || !action.Refused(err):
+			list = append(list, &reading{key: k, it: it, s: WithCategories(it.Project, set)})
+		case len(in.Keys) == 0 || !app.Refused(err):
 			return nil, nil, err
 		default:
 			missing = append(missing, k)
@@ -260,8 +262,8 @@ func (r *Reads) find(ctx context.Context, in itemRead) (list []*reading, missing
 // Each other tracker gets calls for each item: for at most eachMost items, and none that starts after eachStart.
 func (r *Reads) fetch(ctx context.Context, list []*reading, full, links bool) (relations error) {
 	start := r.b.o.Now()
-	user := provider.WithUser(ctx)
-	batches := map[wire.AccountID][]*reading{}
+	user := vendors.WithUser(ctx)
+	batches := map[vendors.AccountID][]*reading{}
 	var each []*reading
 	var keys []string
 	for _, x := range list {
@@ -273,7 +275,7 @@ func (r *Reads) fetch(ctx context.Context, list []*reading, full, links bool) (r
 			continue
 		}
 		x.tracker = t
-		if _, ok := t.(provider.DetailLister); ok {
+		if _, ok := t.(source.DetailLister); ok {
 			batches[account] = append(batches[account], x)
 		} else if len(each) < eachMost {
 			each = append(each, x)
@@ -287,11 +289,11 @@ func (r *Reads) fetch(ctx context.Context, list []*reading, full, links bool) (r
 		wg.Go(func() { relations = r.rel.Load(ctx, keys) })
 	}
 	for _, items := range batches {
-		refs := make([]wire.ItemRef, len(items))
+		refs := make([]session.ItemRef, len(items))
 		for n, x := range items {
 			refs[n] = x.it.Ref()
 		}
-		details, err := items[0].tracker.(provider.DetailLister).Details(user, refs)
+		details, err := items[0].tracker.(source.DetailLister).Details(user, refs)
 		for _, x := range items {
 			x.take(user, details[x.it.Item.Key], err, full, links)
 		}
@@ -313,10 +315,10 @@ func (r *Reads) fetch(ctx context.Context, list []*reading, full, links bool) (r
 
 // answer gives the data of a call. With one key it is the data of the item. With keys, the items that were not
 // read, and those over the byte limit of the answer, are in more.
-func (r *Reads) answer(in itemRead, list []*reading, missing []string, data func(*reading) any) (action.Answer, error) {
+func (r *Reads) answer(in itemRead, list []*reading, missing []string, data func(*reading) any) (app.Answer, error) {
 	if len(in.Keys) == 0 {
 		x := list[0]
-		return action.Answer{Summary: x.it.Item.Key + ": " + x.it.Item.Title, Data: data(x)}, nil
+		return app.Answer{Summary: x.it.Item.Key + ": " + x.it.Item.Title, Data: data(x)}, nil
 	}
 	out := manyItems{Items: []json.RawMessage{}, Missing: missing, More: []string{}}
 	size := 0
@@ -324,7 +326,7 @@ func (r *Reads) answer(in itemRead, list []*reading, missing []string, data func
 		if x.read && size <= answerMost {
 			raw, err := json.Marshal(data(x))
 			if err != nil {
-				return action.Answer{}, err
+				return app.Answer{}, err
 			}
 			if size += len(raw); size <= answerMost {
 				out.Items = append(out.Items, raw)
@@ -333,7 +335,7 @@ func (r *Reads) answer(in itemRead, list []*reading, missing []string, data func
 		}
 		out.More = append(out.More, x.key)
 	}
-	return action.Answer{Summary: count(len(out.Items), "item") + ".", Data: out}, nil
+	return app.Answer{Summary: count(len(out.Items), "item") + ".", Data: out}, nil
 }
 
 // silent is the note of a tracker that did not answer.
@@ -341,27 +343,27 @@ func (r *Reads) silent(it Item) string {
 	return r.b.o.Vendors.Name(it.Project.Summary.Ref.Account.Provider) + " did not answer."
 }
 
-func (r *Reads) get(ctx context.Context, c action.Call) (action.Answer, error) {
+func (r *Reads) get(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in itemRead
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	list, missing, err := r.find(ctx, in)
 	// The page of a deleted item reads it in full, to restore it.
-	if action.Refused(err) && len(in.Keys) == 0 && in.Full {
+	if app.Refused(err) && len(in.Keys) == 0 && in.Full {
 		key := strings.ToUpper(strings.TrimSpace(in.Key))
 		if it, ok := r.b.deleted(ctx, key); ok {
-			list, err = []*reading{{key: key, it: it, s: withCategories(it.Project, r.b.o.Settings.Now())}}, nil
+			list, err = []*reading{{key: key, it: it, s: WithCategories(it.Project, r.b.o.Settings.Now())}}, nil
 		}
 	}
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	relations := r.fetch(ctx, list, in.Full, in.Full)
 	var p *pageData
 	if in.Full {
 		if p, err = r.pageData(list, relations); err != nil {
-			return action.Answer{}, err
+			return app.Answer{}, err
 		}
 	}
 	return r.answer(in, list, missing, func(x *reading) any { return r.view(x, p) })
@@ -370,8 +372,8 @@ func (r *Reads) get(ctx context.Context, c action.Call) (action.Answer, error) {
 // view gives one item of item.get. p is nil with no full.
 func (r *Reads) view(x *reading, p *pageData) any {
 	it, s := x.it, x.s
-	out := wire.ItemView{ItemRow: s.row(it.Item), Body: strings.TrimSpace(it.Item.Body), Revision: it.Item.Revision,
-		CommentCount: it.Item.CommentCount, SubItems: s.subRows(s.Children(it.Item.ID))}
+	out := twork.ItemView{ItemRow: s.Row(it.Item), Body: strings.TrimSpace(it.Item.Body), Revision: it.Item.Revision,
+		CommentCount: it.Item.CommentCount, SubItems: s.SubRows(s.Children(it.Item.ID))}
 	// The list holds no current comment data, so the comments come from this read.
 	last := it.Item.LastComment
 	if x.silent {
@@ -383,42 +385,42 @@ func (r *Reads) view(x *reading, p *pageData) any {
 		}
 	}
 	if last != nil {
-		out.LastComment = &wire.LastComment{ID: last.ID, Author: last.Author, CreatedAt: stamp(last.CreatedAt), URL: last.URL, Body: last.Body}
+		out.LastComment = &twork.LastComment{ID: last.ID, Author: last.Author, CreatedAt: Stamp(last.CreatedAt), URL: last.URL, Body: last.Body}
 	}
 	if p == nil {
-		return action.Clip(out, action.ReadLimit)
+		return app.ClipData(out, app.ReadLimit)
 	}
 	for _, c := range x.comments {
 		out.Comments = append(out.Comments, commentRow(c))
 	}
 	r.full(x, p, &out)
 	if x.tracker != nil {
-		for _, c := range []provider.Capability{provider.CapCommentEdit, provider.CapLinkRemove, provider.CapAttachmentRemove,
-			provider.CapItemRemove} {
-			if provider.Has(x.tracker, c) {
+		for _, c := range []vendors.Capability{source.CapCommentEdit, source.CapLinkRemove, source.CapAttachmentRemove,
+			source.CapItemRemove} {
+			if source.Has(x.tracker, c) {
 				out.Can = append(out.Can, string(c))
 			}
 		}
 	}
 	if !it.Item.DeletedAt.IsZero() {
-		out.Deleted = &wire.ItemDeleted{By: it.Item.UpdatedBy, Agent: it.Item.Agent, At: stamp(it.Item.DeletedAt),
-			Until: stamp(it.Item.RestoreBy)}
+		out.Deleted = &twork.ItemDeleted{By: it.Item.UpdatedBy, Agent: it.Item.Agent, At: Stamp(it.Item.DeletedAt),
+			Until: Stamp(it.Item.RestoreBy)}
 	}
-	return action.Clip(out, cliLimit)
+	return app.ClipData(out, cliLimit)
 }
 
-func commentRow(c provider.Comment) wire.ItemComment {
-	return wire.ItemComment{ID: c.ID, Author: c.Author, Agent: c.Agent, At: stamp(c.CreatedAt), Edited: c.Edited, URL: c.URL, Body: c.Body}
+func commentRow(c source.Comment) twork.ItemComment {
+	return twork.ItemComment{ID: c.ID, Author: c.Author, Agent: c.Agent, At: Stamp(c.CreatedAt), Edited: c.Edited, URL: c.URL, Body: c.Body}
 }
 
-func (r *Reads) markdown(ctx context.Context, c action.Call) (action.Answer, error) {
+func (r *Reads) markdown(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in itemRead
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	list, missing, err := r.find(ctx, in)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	r.fetch(ctx, list, false, true)
 	return r.answer(in, list, missing, func(x *reading) any {
@@ -437,8 +439,8 @@ func (r *Reads) markdown(ctx context.Context, c action.Call) (action.Answer, err
 }
 
 // markdown gives the item for a coding agent: title, facts, link, description and the comments, oldest first.
-func (s Snap) markdown(i provider.Item, comments []provider.Comment) string {
-	o, _ := s.option(i.StatusOptionID)
+func (s Snap) markdown(i source.Item, comments []source.Comment) string {
+	o, _ := s.Option(i.StatusOptionID)
 	lines := []string{"Project: " + s.Summary.Ref.Account.ID + "/" + s.Summary.Title, "Work item: " + i.Key, "Status: " + cmp.Or(o.Name, "None")}
 	if i.Revision > 0 { // for item edit --revision
 		lines = append(lines, "Revision: "+strconv.FormatInt(i.Revision, 10))
@@ -465,7 +467,7 @@ func (s Snap) markdown(i provider.Item, comments []provider.Comment) string {
 		return out + "_None_\n"
 	}
 	comments = slices.Clone(comments)
-	slices.SortStableFunc(comments, func(a, b provider.Comment) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	slices.SortStableFunc(comments, func(a, b source.Comment) int { return a.CreatedAt.Compare(b.CreatedAt) })
 	for _, c := range comments {
 		out += fmt.Sprintf("- @%s (%s): %s\n", cmp.Or(c.Author, "someone"), c.CreatedAt.UTC().Format(time.DateOnly),
 			strings.ReplaceAll(strings.TrimSpace(c.Body), "\n", "\n  "))
@@ -486,53 +488,53 @@ func cutLines(text string, limit int) string {
 	return fmt.Sprintf("%s\n\n_The text is cut at %d bytes._\n", strings.ToValidUTF8(head, "\uFFFD"), limit)
 }
 
-// limitOf gives a limit from 1 to 200.
-func limitOf(given *int, fallback int) int {
+// LimitOf gives a limit from 1 to 200.
+func LimitOf(given *int, fallback int) int {
 	if given != nil {
 		fallback = *given
 	}
 	return min(200, max(1, fallback))
 }
 
-func (r *Reads) history(ctx context.Context, c action.Call) (action.Answer, error) {
+func (r *Reads) history(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in struct {
 		Key   string `json:"key"`
 		Limit *int   `json:"limit"`
 	}
 	it, s, err := r.b.open(ctx, c, &in, &in.Key)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	t, err := r.b.Tracker(ctx, s.Summary.Ref.Account)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
-	timeline, err := Need[provider.TimelineReader](r.b, t, "timeline")
+	timeline, err := Need[source.TimelineReader](r.b, t, "timeline")
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
-	present, _ := s.option(it.Item.StatusOptionID)
-	all, err := timeline.Timeline(provider.WithUser(ctx), it.Ref(), s.StatusOptions, present.Name)
+	present, _ := s.Option(it.Item.StatusOptionID)
+	all, err := timeline.Timeline(vendors.WithUser(ctx), it.Ref(), s.StatusOptions, present.Name)
 	data := map[string]any{"entries": []any{}}
 	if err != nil {
 		data["historyNote"] = r.silent(it)
 	}
 	if err != nil || len(all) == 0 {
-		return action.Answer{Summary: "No history.", Data: data}, nil
+		return app.Answer{Summary: "No history.", Data: data}, nil
 	}
-	slices.SortStableFunc(all, func(a, b provider.ActivityEntry) int { return a.At.Compare(b.At) })
+	slices.SortStableFunc(all, func(a, b source.ActivityEntry) int { return a.At.Compare(b.At) })
 	all = all[max(0, len(all)-historyKept):]
-	all = all[max(0, len(all)-limitOf(in.Limit, 50)):]
+	all = all[max(0, len(all)-LimitOf(in.Limit, 50)):]
 	rows := make([]map[string]any, len(all))
 	for n, e := range all {
 		kind := e.Change.Kind
 		if kind == "comments" {
 			kind = "comment"
 		}
-		rows[n] = map[string]any{"at": stamp(e.At), "actor": orNull(e.Actor), "kind": kind, "text": e.Text, "itemKey": it.Item.Key}
+		rows[n] = map[string]any{"at": Stamp(e.At), "actor": orNull(e.Actor), "kind": kind, "text": e.Text, "itemKey": it.Item.Key}
 	}
 	data["entries"] = rows
-	return action.Answer{Summary: entries(len(rows)) + " for " + it.Item.Key + ".", Data: action.Clip(data, action.ReadLimit)}, nil
+	return app.Answer{Summary: entries(len(rows)) + " for " + it.Item.Key + ".", Data: app.ClipData(data, app.ReadLimit)}, nil
 }
 
 func orNull(s string) any {
@@ -565,7 +567,7 @@ func (w *words) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-func (r *Reads) list(ctx context.Context, c action.Call) (action.Answer, error) {
+func (r *Reads) list(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in struct {
 		Project      string `json:"project"`
 		Group        words  `json:"group"`
@@ -578,22 +580,22 @@ func (r *Reads) list(ctx context.Context, c action.Call) (action.Answer, error) 
 		Offset       int    `json:"offset"`
 	}
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	projects, err := r.projects(in.Project)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	var since time.Time
 	if in.CreatedSince != "" {
 		if since, err = time.ParseInLocation(time.DateOnly, strings.TrimSpace(in.CreatedSince), time.Local); err != nil {
-			return action.Answer{}, action.NotAllowed("createdSince must be a date as YYYY-MM-DD.")
+			return app.Answer{}, app.NotAllowed("createdSince must be a date as YYYY-MM-DD.")
 		}
 	}
 	var updated time.Time
 	if in.UpdatedSince != "" {
 		if updated, err = sinceOf(in.UpdatedSince); err != nil {
-			return action.Answer{}, action.NotAllowed("updatedSince must be a date as YYYY-MM-DD, or a time as RFC 3339.")
+			return app.Answer{}, app.NotAllowed("updatedSince must be a date as YYYY-MM-DD, or a time as RFC 3339.")
 		}
 	}
 	groups := map[string]bool{}
@@ -601,8 +603,8 @@ func (r *Reads) list(ctx context.Context, c action.Call) (action.Answer, error) 
 		groups[strings.ToLower(g)] = true
 	}
 	text := strings.ToLower(strings.TrimSpace(in.Text))
-	matches := func(s Snap, i provider.Item) bool {
-		if len(groups) > 0 && !groups[string(s.group(i.StatusOptionID))] {
+	matches := func(s Snap, i source.Item) bool {
+		if len(groups) > 0 && !groups[string(s.Group(i.StatusOptionID))] {
 			return false
 		}
 		if who := in.Assignee; who != "" && !slices.ContainsFunc(i.Assignees, func(a string) bool {
@@ -630,16 +632,16 @@ func (r *Reads) list(ctx context.Context, c action.Call) (action.Answer, error) 
 	}
 	extra, err := r.extras(projects)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	// The board has a part of the closed items only. A named project, or a time, reads them from the ticket store.
-	fromStore := (len(groups) == 0 || groups[string(provider.StatusDone)]) && (in.Project != "" || !updated.IsZero())
-	rows, total := []wire.ItemRow{}, 0
+	fromStore := (len(groups) == 0 || groups[string(source.StatusDone)]) && (in.Project != "" || !updated.IsZero())
+	rows, total := []twork.ItemRow{}, 0
 	for _, s := range projects {
-		var list []provider.Item
+		var list []source.Item
 		if fromStore && builtin(s.Summary.Ref.Account) {
 			if s, list, err = r.every(ctx, s, updated); err != nil {
-				return action.Answer{}, err
+				return app.Answer{}, err
 			}
 		} else {
 			list = s.Sorted()
@@ -658,12 +660,12 @@ func (r *Reads) list(ctx context.Context, c action.Call) (action.Answer, error) 
 	if total == 1 {
 		summary = "1 item."
 	}
-	return action.Answer{Summary: summary, Data: action.Clip(wire.ItemList{Items: rows, Total: total}, cliLimit)}, nil
+	return app.Answer{Summary: summary, Data: app.ClipData(twork.ItemList{Items: rows, Total: total}, cliLimit)}, nil
 }
 
 // every gives a built-in project with each open item and each closed one with activity from since on, in one read of
 // the ticket store. The list is in page order, but the closed items have the newest activity first.
-func (r *Reads) every(ctx context.Context, s Snap, since time.Time) (Snap, []provider.Item, error) {
+func (r *Reads) every(ctx context.Context, s Snap, since time.Time) (Snap, []source.Item, error) {
 	t, err := r.b.Tracker(ctx, s.Summary.Ref.Account)
 	if err != nil {
 		return s, nil, err
@@ -672,9 +674,9 @@ func (r *Reads) every(ctx context.Context, s Snap, since time.Time) (Snap, []pro
 		return s, nil, err
 	}
 	list := s.Sorted()
-	done := slices.IndexFunc(list, func(i provider.Item) bool { return s.group(i.StatusOptionID) == provider.StatusDone })
+	done := slices.IndexFunc(list, func(i source.Item) bool { return s.Group(i.StatusOptionID) == source.StatusDone })
 	if done >= 0 { // the done items are last
-		slices.SortStableFunc(list[done:], func(a, b provider.Item) int { return b.ActivityAt.Compare(a.ActivityAt) })
+		slices.SortStableFunc(list[done:], func(a, b source.Item) int { return b.ActivityAt.Compare(a.ActivityAt) })
 	}
 	// The parent of a row can be older than since.
 	parents := make([]string, len(list))
@@ -694,18 +696,18 @@ func (r *Reads) projects(name string) ([]Snap, error) {
 	return []Snap{s}, err
 }
 
-func (r *Reads) activity(_ context.Context, c action.Call) (action.Answer, error) {
+func (r *Reads) activity(_ context.Context, c app.Call) (app.Answer, error) {
 	var in struct {
 		Project string `json:"project"`
 		Unread  bool   `json:"unread"`
 		Limit   *int   `json:"limit"`
 	}
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	projects, err := r.projects(in.Project)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	prefix := ""
 	if in.Project != "" {
@@ -713,17 +715,17 @@ func (r *Reads) activity(_ context.Context, c action.Call) (action.Answer, error
 	}
 	all, err := r.b.o.Docs.Activity(prefix, time.Time{})
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
-	marks, err := fleet.NewCollection[wire.ReadMark](r.b.o.Store, wire.CollectionReadMarks, r.b.o.Machine).All()
+	marks, err := fleet.NewCollection[twork.ReadMark](r.b.o.Store, twork.CollectionReadMarks, r.b.o.Machine).All()
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	loaded := map[string]Snap{}
 	for _, s := range projects {
 		loaded[s.Summary.Ref.StoreKey()] = s
 	}
-	rows, limit := []map[string]any{}, limitOf(in.Limit, 30)
+	rows, limit := []map[string]any{}, LimitOf(in.Limit, 30)
 	for _, e := range all[:min(len(all), activityRead)] {
 		s := loaded[e.ProjectKey]
 		item, _ := s.item(e.ItemID)
@@ -732,17 +734,17 @@ func (r *Reads) activity(_ context.Context, c action.Call) (action.Answer, error
 		if in.Unread && !unread {
 			continue
 		}
-		rows = append(rows, map[string]any{"at": stamp(e.At), "key": orNull(item.Key), "text": e.Text, "actor": orNull(e.Actor),
+		rows = append(rows, map[string]any{"at": Stamp(e.At), "key": orNull(item.Key), "text": e.Text, "actor": orNull(e.Actor),
 			"unread": unread, "url": e.URL})
 		if len(rows) == limit {
 			break
 		}
 	}
-	return action.Answer{Summary: entries(len(rows)) + ".", Data: action.Clip(map[string]any{"entries": rows}, action.ReadLimit)}, nil
+	return app.Answer{Summary: entries(len(rows)) + ".", Data: app.ClipData(map[string]any{"entries": rows}, app.ReadLimit)}, nil
 }
 
 // project decodes the args and finds the project.
-func (r *Reads) project(c action.Call) (Snap, error) {
+func (r *Reads) project(c app.Call) (Snap, error) {
 	var in struct {
 		Project string `json:"project"`
 	}
@@ -752,25 +754,25 @@ func (r *Reads) project(c action.Call) (Snap, error) {
 	return r.b.Project(in.Project)
 }
 
-func (r *Reads) northStar(_ context.Context, c action.Call) (action.Answer, error) {
+func (r *Reads) northStar(_ context.Context, c app.Call) (app.Answer, error) {
 	s, err := r.project(c)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	text, err := r.b.Vision(s.Summary.Ref)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	if text == "" {
-		return action.Answer{Summary: s.Summary.Identifier + " has no north star."}, nil
+		return app.Answer{Summary: s.Summary.Identifier + " has no north star."}, nil
 	}
-	return action.Answer{Summary: text, Data: map[string]any{"text": text}}, nil
+	return app.Answer{Summary: text, Data: map[string]any{"text": text}}, nil
 }
 
-func (r *Reads) statuses(_ context.Context, c action.Call) (action.Answer, error) {
+func (r *Reads) statuses(_ context.Context, c app.Call) (app.Answer, error) {
 	s, err := r.project(c)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	rows := []map[string]any{}
 	for _, o := range s.StatusOptions {
@@ -780,72 +782,72 @@ func (r *Reads) statuses(_ context.Context, c action.Call) (action.Answer, error
 		}
 		rows = append(rows, row)
 	}
-	return action.Answer{Summary: fmt.Sprintf("%d statuses in %s.", len(rows), s.Summary.Identifier), Data: rows}, nil
+	return app.Answer{Summary: fmt.Sprintf("%d statuses in %s.", len(rows), s.Summary.Identifier), Data: rows}, nil
 }
 
-func (r *Reads) labels(ctx context.Context, c action.Call) (action.Answer, error) {
+func (r *Reads) labels(ctx context.Context, c app.Call) (app.Answer, error) {
 	s, err := r.project(c)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	t, err := r.b.Tracker(ctx, s.Summary.Ref.Account)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
-	lm, err := Need[provider.LabelManager](r.b, t, "labels")
+	lm, err := Need[source.LabelManager](r.b, t, "labels")
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
-	list, err := lm.Labels(provider.WithUser(ctx), s.Summary.Ref)
+	list, err := lm.Labels(vendors.WithUser(ctx), s.Summary.Ref)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	rows := []map[string]any{}
 	for _, l := range list {
 		rows = append(rows, map[string]any{"id": l.ID, "name": l.Name, "color": l.Color})
 	}
-	return action.Answer{Summary: fmt.Sprintf("%d labels in %s.", len(rows), s.Summary.Identifier), Data: rows}, nil
+	return app.Answer{Summary: fmt.Sprintf("%d labels in %s.", len(rows), s.Summary.Identifier), Data: rows}, nil
 }
 
-func (r *Reads) people(ctx context.Context, c action.Call) (action.Answer, error) {
+func (r *Reads) people(ctx context.Context, c app.Call) (app.Answer, error) {
 	s, err := r.project(c)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	list, err := r.memberList(ctx, s.Summary.Ref.Account)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	rows := []map[string]any{}
 	for _, p := range list {
 		rows = append(rows, map[string]any{"id": p.ID, "name": p.Name, "me": p.ID == s.MeID})
 	}
-	return action.Answer{Summary: fmt.Sprintf("%d people in %s.", len(rows), s.Summary.Identifier), Data: rows}, nil
+	return app.Answer{Summary: fmt.Sprintf("%d people in %s.", len(rows), s.Summary.Identifier), Data: rows}, nil
 }
 
 // memberList keeps the members of an account for 10 minutes.
-func (r *Reads) memberList(ctx context.Context, account wire.AccountID) ([]wire.PersonDetail, error) {
+func (r *Reads) memberList(ctx context.Context, account vendors.AccountID) ([]vendors.PersonDetail, error) {
 	now := r.b.o.Now()
 	r.mu.Lock()
 	kept, ok := r.members[account]
 	r.mu.Unlock()
-	if ok && now.Sub(kept.at) < membersKept {
-		return kept.list, nil
+	if ok && now.Sub(kept.At) < MembersKept {
+		return kept.List, nil
 	}
 	t, err := r.b.Tracker(ctx, account)
 	if err != nil {
 		return nil, err
 	}
-	ml, err := Need[provider.MemberLister](r.b, t, "member list")
+	ml, err := Need[source.MemberLister](r.b, t, "member list")
 	if err != nil {
 		return nil, err
 	}
-	list, err := ml.Members(provider.WithUser(ctx))
+	list, err := ml.Members(vendors.WithUser(ctx))
 	if err != nil {
 		return nil, err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.members[account] = memberList{now, list}
+	r.members[account] = MemberList{now, list}
 	return list, nil
 }

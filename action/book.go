@@ -15,10 +15,8 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/obs"
-	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -52,10 +50,10 @@ const (
 // NotAllowed is app.NotAllowed. It is a function, so go vet checks the format of each caller.
 func NotAllowed(format string, a ...any) error { return app.NotAllowed(format, a...) }
 
-// ReadLimit and Clip are in internal/server, because the action rows of the new tree use them.
-const ReadLimit = webserver.ReadLimit
+// ReadLimit and Clip are in internal/core/app, because the new tree uses them.
+const ReadLimit = app.ReadLimit
 
-var Clip = webserver.Clip
+var Clip = app.ClipData
 
 // Refused tells if err is the error of a call that did not run.
 var Refused = app.Refused
@@ -97,22 +95,6 @@ type Options struct {
 	Log     *slog.Logger
 	// Human names a person on the rows of the ticket store.
 	Human string
-}
-
-// WithCaller puts the caller into ctx: it is the actor of the rows of the ticket store, and an agent is the author
-// of its writes. human names a person.
-func WithCaller(ctx context.Context, who server.Who, human string) context.Context {
-	name, agent := who.Name, ""
-	switch who.Type {
-	case wire.ActorHuman:
-		name = cmp.Or(name, human)
-	case wire.ActorAgent:
-		agent = cmp.Or(name, "agent")
-		name = agent
-	}
-	ctx = provider.WithAgent(ctx, agent)
-	return event.WithActor(ctx, event.Actor{Type: cmp.Or(who.Type, wire.ActorSystem), Name: cmp.Or(name, "oversire"),
-		Via: cmp.Or(who.Via, "daemon"), Machine: who.Machine})
 }
 
 type Book struct {
@@ -179,7 +161,7 @@ func (b *Book) Run(ctx context.Context, id string, c Call) (a Answer, err error)
 		line.Read()
 	}
 	defer func() { line.End(err) }()
-	return s.Run(WithCaller(ctx, c.Who, b.o.Human), c)
+	return s.Run(source.WithCaller(ctx, c.Who, b.o.Human), c)
 }
 
 // Invoke runs the action id for who from Go code, with args as its arguments, and reads its data into out.
@@ -284,7 +266,7 @@ func (b *Book) answer(ctx context.Context, id string, s Spec, c Call, line *obs.
 	case s.HostOnly && c.Who.Machine != b.o.Machine:
 		err = hostOnly(s, b.o.Machine)
 	default:
-		a, err = s.Run(WithCaller(ctx, c.Who, b.o.Human), c)
+		a, err = s.Run(source.WithCaller(ctx, c.Who, b.o.Human), c)
 	}
 	if err != nil && ctx.Err() != nil {
 		line.Level(slog.LevelWarn)

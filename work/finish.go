@@ -5,7 +5,7 @@ import (
 	"maps"
 	"time"
 
-	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/core/app"
 )
 
 // answerKept is how long the answer of a write waits for the repeat of a caller that left.
@@ -15,7 +15,7 @@ type flight struct {
 	done    chan struct{} // closed when a and err are set
 	waiting int           // the callers that wait
 	kept    time.Time     // the end of a write that no caller saw
-	a       action.Answer
+	a       app.Answer
 	err     error
 }
 
@@ -23,7 +23,7 @@ type flight struct {
 // does not stop it. That caller gets the error of ctx. once names a write that must not run again on a repeat: a call with the once of a running
 // write waits for it, and the first repeat after a write that no caller saw gets its answer. A failed write keeps
 // nothing.
-func (b *Board) Finish(ctx context.Context, once string, run func(context.Context) (action.Answer, error)) (action.Answer, error) {
+func (b *Board) Finish(ctx context.Context, once string, run func(context.Context) (app.Answer, error)) (app.Answer, error) {
 	b.mu.Lock()
 	now := b.o.Now()
 	maps.DeleteFunc(b.flights, func(_ string, f *flight) bool { return !f.kept.IsZero() && now.Sub(f.kept) >= answerKept })
@@ -51,13 +51,13 @@ func (b *Board) Finish(ctx context.Context, once string, run func(context.Contex
 		case <-f.done:
 		default:
 			f.waiting--
-			return action.Answer{}, ctx.Err()
+			return app.Answer{}, ctx.Err()
 		}
 	}
 	return f.a, f.err
 }
 
-func (b *Board) fly(ctx context.Context, once string, f *flight, run func(context.Context) (action.Answer, error)) {
+func (b *Board) fly(ctx context.Context, once string, f *flight, run func(context.Context) (app.Answer, error)) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer context.AfterFunc(b.o.Base, cancel)()

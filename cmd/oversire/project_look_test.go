@@ -12,18 +12,19 @@ import (
 	"strings"
 	"testing"
 
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/projecticon"
+	"github.com/oversire/cli/internal/tracker/icon"
 	"github.com/oversire/cli/provider"
 )
 
 func TestProjectLookAndIcon(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	dir := t.TempDir()
-	book := projecticon.NewBook(projecticon.Options{Data: dir, Changed: func() {}, Log: slog.New(slog.DiscardHandler),
+	book := icon.NewBook(icon.Options{Data: dir, Changed: func() {}, Log: slog.New(slog.DiscardHandler),
 		Projects: func() []provider.Project { return []provider.Project{{Identifier: "ACME"}} },
 		Settings: func() settings.Settings { return settings.Settings{} }})
-	appDaemon(t, c, book.Routes(func(h http.HandlerFunc) http.HandlerFunc { return h })...)
+	appDaemon(t, c, webserver.NewIconRoutes(book).Routes(func(h http.HandlerFunc) http.HandlerFunc { return h })...)
 	var img bytes.Buffer
 	_ = png.Encode(&img, image.NewRGBA(image.Rect(0, 0, 4, 4)))
 	in, got := filepath.Join(dir, "in.png"), filepath.Join(dir, "out.png")

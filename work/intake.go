@@ -6,45 +6,46 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // IntakeHit is an intake item with its key, for example OVERSIRE-12. Key is empty when the number is not known.
 type IntakeHit struct {
-	Item provider.IntakeItem
+	Item source.IntakeItem
 	Key  string
 }
 
-func (b *Board) triager(ctx context.Context, s Snap) (provider.IntakeTriager, error) {
+func (b *Board) triager(ctx context.Context, s Snap) (source.IntakeTriager, error) {
 	t, err := b.Tracker(ctx, s.Summary.Ref.Account)
 	if err != nil {
 		return nil, err
 	}
-	return Need[provider.IntakeTriager](b, t, "intake")
+	return Need[source.IntakeTriager](b, t, "intake")
 }
 
 // FindIntake finds an intake item by intake id, work item id or key: in the pending items, then in the snoozed ones.
-// It gives provider.ErrNotFound when no item matches.
+// It gives vendors.ErrNotFound when no item matches.
 func (b *Board) FindIntake(ctx context.Context, p Snap, id string) (IntakeHit, error) {
 	t, err := b.triager(ctx, p)
 	if err != nil {
 		return IntakeHit{}, err
 	}
 	if p.Intake == nil {
-		return IntakeHit{}, provider.Unsupported(provider.CapIntake)
+		return IntakeHit{}, vendors.Unsupported(source.CapIntake)
 	}
 	id = strings.TrimSpace(id)
 	number := 0
 	if prefix, n, ok := strings.Cut(id, "-"); ok && strings.EqualFold(prefix, p.Summary.Identifier) {
 		number, _ = strconv.Atoi(n)
 	}
-	find := func(items []provider.IntakeItem) (IntakeHit, bool) {
-		byID := func(i provider.IntakeItem) bool { return i.ID == id || i.WorkItemID == id }
+	find := func(items []source.IntakeItem) (IntakeHit, bool) {
+		byID := func(i source.IntakeItem) bool { return i.ID == id || i.WorkItemID == id }
 		// A key, and the key of the hit, need the numbers.
 		if number > 0 || slices.ContainsFunc(items, byID) {
 			b.loadNumbers(ctx, t, p, items)
 		}
-		i := slices.IndexFunc(items, func(i provider.IntakeItem) bool { return byID(i) || number > 0 && b.number(p, i.WorkItemID) == number })
+		i := slices.IndexFunc(items, func(i source.IntakeItem) bool { return byID(i) || number > 0 && b.number(p, i.WorkItemID) == number })
 		if i < 0 {
 			return IntakeHit{}, false
 		}
@@ -53,32 +54,32 @@ func (b *Board) FindIntake(ctx context.Context, p Snap, id string) (IntakeHit, e
 	if hit, ok := find(p.Intake); ok {
 		return hit, nil
 	}
-	rest, err := t.Intake(provider.WithUser(ctx), p.Summary.Ref, provider.IntakeSnoozed)
+	rest, err := t.Intake(vendors.WithUser(ctx), p.Summary.Ref, source.IntakeSnoozed)
 	if err != nil {
 		return IntakeHit{}, err
 	}
 	if hit, ok := find(rest); ok {
 		return hit, nil
 	}
-	return IntakeHit{}, provider.ErrNotFound
+	return IntakeHit{}, vendors.ErrNotFound
 }
 
 // IntakeText reads the description of an intake item and the address of the intake of its project.
-func (b *Board) IntakeText(ctx context.Context, p Snap, i provider.IntakeItem) (provider.IntakeDetail, string, error) {
+func (b *Board) IntakeText(ctx context.Context, p Snap, i source.IntakeItem) (source.IntakeDetail, string, error) {
 	t, err := b.triager(ctx, p)
 	if err != nil {
-		return provider.IntakeDetail{}, "", err
+		return source.IntakeDetail{}, "", err
 	}
 	d, err := t.IntakeDetail(ctx, p.Summary.Ref, i)
 	return d, t.IntakeURL(p.Summary.Ref), err
 }
 
 // loadNumbers reads the numbers of the project when one of the items has none. A failed read leaves the keys out.
-func (b *Board) loadNumbers(ctx context.Context, t provider.IntakeTriager, s Snap, items []provider.IntakeItem) {
-	if !slices.ContainsFunc(items, func(i provider.IntakeItem) bool { return b.number(s, i.WorkItemID) == 0 }) {
+func (b *Board) loadNumbers(ctx context.Context, t source.IntakeTriager, s Snap, items []source.IntakeItem) {
+	if !slices.ContainsFunc(items, func(i source.IntakeItem) bool { return b.number(s, i.WorkItemID) == 0 }) {
 		return
 	}
-	found, err := t.IntakeNumbers(provider.WithUser(ctx), s.Summary.Ref)
+	found, err := t.IntakeNumbers(vendors.WithUser(ctx), s.Summary.Ref)
 	if err != nil {
 		b.o.Log.Warn("work: no intake numbers", "project", s.Summary.Identifier, "err", err)
 		return
