@@ -15,6 +15,7 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/settings"
 )
 
 // otherArbor is a hub of another owner.
@@ -74,7 +75,7 @@ func TestArborRoutes(t *testing.T) {
 			t.Fatalf("PUT status %d: %s", rec.Code, rec.Body)
 		}
 	}
-	if len(rows.rows) != 1 || rows.rows[0].ActorType != event.ActorHuman || rows.rows[0].Via != "cli" {
+	if len(rows.rows) != 1 || rows.rows[0].Kind != settings.KindSettingsChanged || rows.rows[0].ActorType != event.ActorHuman || rows.rows[0].Via != "cli" {
 		t.Fatalf("settings rows = %+v", rows.rows)
 	}
 	var p map[string]any
