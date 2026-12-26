@@ -1,10 +1,13 @@
 package source
 
 import (
+	"cmp"
 	"context"
 	"io"
+	"slices"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/vendors"
 )
 
@@ -76,6 +79,12 @@ func Interfaces() map[vendors.Capability]func(vendors.Adapter) bool {
 		CapDetails:             has[DetailLister],
 		CapBytes:               has[BytesKeeper],
 	}
+}
+
+// Has tells if p has a capability of a tracker: by its flags or by its interface.
+func Has(p vendors.Adapter, c vendors.Capability) bool {
+	is := Interfaces()[c]
+	return slices.Contains(p.Flags(), c) || is != nil && is(p)
 }
 
 func has[T any](p vendors.Adapter) bool {
@@ -259,4 +268,20 @@ func WithAgent(ctx context.Context, name string) context.Context {
 func AgentOf(ctx context.Context) string {
 	name, _ := ctx.Value(agentKey{}).(string)
 	return name
+}
+
+// WithCaller puts the caller into ctx: it is the actor of the rows of the ticket store, and an agent is the author
+// of its writes. human names a person.
+func WithCaller(ctx context.Context, who event.Actor, human string) context.Context {
+	name, agent := who.Name, ""
+	switch who.Type {
+	case event.ActorHuman:
+		name = cmp.Or(name, human)
+	case event.ActorAgent:
+		agent = cmp.Or(name, "agent")
+		name = agent
+	}
+	ctx = WithAgent(ctx, agent)
+	return event.WithActor(ctx, event.Actor{Type: cmp.Or(who.Type, event.ActorSystem), Name: cmp.Or(name, "oversire"),
+		Via: cmp.Or(who.Via, "daemon"), Machine: who.Machine})
 }

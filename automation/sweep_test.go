@@ -139,7 +139,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 	index := binding.NewIndex("mbp", nil)
 	desk := launch.NewDesk(launch.Options{Board: r.board, Settings: r.settings, Bindings: index, Group: group,
 		Links: fleet.NewCollection[wire.AgentLink](r.oplog, wire.CollectionAgentLinks, func() string { return "mbp" }), Now: time.Now})
-	r.cleaner = cleanup.NewCleaner(cleanup.Options{Board: r.board, Settings: r.settings, Bindings: index, Desk: desk,
+	r.cleaner = cleanup.NewCleaner(cleanup.Options{Board: r.board, Docs: r.docs, Settings: r.settings, Bindings: index, Desk: desk,
 		Runs:  runbook.NewRuns(group, runbook.NewStarter(runbook.StartOptions{Desk: desk, Board: r.board}), nil),
 		Group: group, Cmds: proc.Local{}, Watch: r.watch,
 		Scanner: binding.NewScanner(r.watch, review.NewGit(proc.Local{}), gitwatch.ReadMark, noSessions{}, time.Now),

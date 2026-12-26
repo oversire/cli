@@ -9,6 +9,8 @@ import (
 	"sync"
 
 	"github.com/oversire/cli/action"
+	twork "github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
 )
@@ -20,16 +22,17 @@ const (
 
 // People joins the members of the trackers, the collaborators of the repos and the owner of the group machines.
 type People struct {
-	b        *Board
+	b        *twork.Board
+	docs     *docs.Book
 	repos    Repos
 	machines func() []wire.GroupMember
 
 	mu   sync.Mutex
-	kept map[string]memberList // by store key of the project, or "*" for all
+	kept map[string]twork.MemberList // by store key of the project, or "*" for all
 }
 
-func NewPeople(b *Board, repos Repos, machines func() []wire.GroupMember) *People {
-	return &People{b: b, repos: repos, machines: machines, kept: map[string]memberList{}}
+func NewPeople(b *twork.Board, d *docs.Book, repos Repos, machines func() []wire.GroupMember) *People {
+	return &People{b: b, docs: d, repos: repos, machines: machines, kept: map[string]twork.MemberList{}}
 }
 
 // Actions gives the entries of the table.
@@ -93,14 +96,14 @@ func (p *People) of(ctx context.Context, project string) ([]wire.PersonDetail, e
 		if err != nil {
 			return nil, err
 		}
-		key, projects = s.Summary.Ref.StoreKey(), []Snap{s}
+		key, projects = s.Summary.Ref.StoreKey(), []twork.Snap{s}
 	}
-	now := p.b.o.Now()
+	now := p.b.Options().Now()
 	p.mu.Lock()
 	kept, ok := p.kept[key]
 	p.mu.Unlock()
-	if ok && now.Sub(kept.at) < membersKept {
-		return kept.list, nil
+	if ok && now.Sub(kept.At) < twork.MembersKept {
+		return kept.List, nil
 	}
 
 	ctx = provider.WithUser(ctx)
@@ -120,7 +123,7 @@ func (p *People) of(ctx context.Context, project string) ([]wire.PersonDetail, e
 		ref := s.Summary.Ref
 		t, err := p.b.Tracker(ctx, ref.Account)
 		if err != nil {
-			p.b.o.Log.Warn("people: no tracker", "project", s.Summary.Identifier, "err", err)
+			p.b.Options().Log.Warn("people: no tracker", "project", s.Summary.Identifier, "err", err)
 			continue
 		}
 		reader, ok := t.(provider.SettingsReader)
@@ -129,13 +132,13 @@ func (p *People) of(ctx context.Context, project string) ([]wire.PersonDetail, e
 		}
 		set, err := reader.Settings(ctx, ref)
 		if err != nil {
-			p.b.o.Log.Warn("people: no members", "project", s.Summary.Identifier, "err", err)
+			p.b.Options().Log.Warn("people: no members", "project", s.Summary.Identifier, "err", err)
 		}
 		for _, m := range set.Members {
 			add(m.Person, ref.Account)
 		}
 	}
-	repos := p.b.repos()
+	repos := TrackedRepos(p.b, p.docs)
 	for _, repo := range repos[:min(len(repos), peopleRepos)] {
 		h, ok := p.repos.Host(repo)
 		if !ok {
@@ -147,7 +150,7 @@ func (p *People) of(ctx context.Context, project string) ([]wire.PersonDetail, e
 		}
 		found, err := lister.Collaborators(ctx, h.RepoRef(repo))
 		if err != nil {
-			p.b.o.Log.Warn("people: no collaborators", "repo", repo, "err", err)
+			p.b.Options().Log.Warn("people: no collaborators", "repo", repo, "err", err)
 		}
 		for _, r := range found {
 			add(r, h.Account())
@@ -171,7 +174,7 @@ func (p *People) of(ctx context.Context, project string) ([]wire.PersonDetail, e
 		}
 	}
 	p.mu.Lock()
-	p.kept[key] = memberList{at: now, list: list}
+	p.kept[key] = twork.MemberList{At: now, List: list}
 	p.mu.Unlock()
 	return list, nil
 }

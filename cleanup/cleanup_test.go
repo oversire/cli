@@ -575,7 +575,7 @@ func newRig(t *testing.T) *rig {
 	reviews := review.NewEngine(review.Deps{Store: review.NewStore(filepath.Join(root, "state", "reviews")), Git: review.NewGit(proc.Local{}),
 		Sessions: noSessions{}, Machine: "mbp"})
 	watch := gitwatch.NewWatcher(nil, nil, nil, nil, nil, filepath.Join(root, "state", "gitwatch.json"), nil)
-	r.cleaner = NewCleaner(Options{Board: board, Settings: r.set, Bindings: r.index, Desk: desk, Runs: runs, Group: machines, Cmds: proc.Local{},
+	r.cleaner = NewCleaner(Options{Board: board, Docs: d, Settings: r.set, Bindings: r.index, Desk: desk, Runs: runs, Group: machines, Cmds: proc.Local{},
 		Reviews: reviews, Watch: watch,
 		Scanner: binding.NewScanner(worktrees{r}, review.NewGit(proc.Local{}), gitwatch.ReadMark, noSessions{}, time.Now),
 		ItemOf:  func(string, provider.ChangeRequest) string { return "" },

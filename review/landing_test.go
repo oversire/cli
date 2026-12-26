@@ -127,7 +127,7 @@ func (r *landRig) start() {
 	done := make(chan struct{})
 	looked, tick := make(chan struct{}, 100), make(chan time.Time)
 	r.looked, r.tick = looked, tick
-	l := review.NewLanding(review.LandingOptions{Board: r.p.board, Settings: r.p.settings, Group: r.g,
+	l := review.NewLanding(review.LandingOptions{Board: r.p.board, Docs: r.p.docs, Settings: r.p.settings, Group: r.g,
 		ItemOf: func(_ string, c provider.ChangeRequest) string { return c.HeadRefName },
 		After: func(time.Duration) <-chan time.Time {
 			looked <- struct{}{}

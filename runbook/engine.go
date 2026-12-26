@@ -12,11 +12,11 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/obs"
+	"github.com/oversire/cli/internal/flow/pace"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/worker"
 )
 
 const (
@@ -675,7 +675,7 @@ func (e *Engine) request(r *wire.RunbookRun, step string, round int) wire.Launch
 	req := wire.LaunchRequest{Repo: r.Repo, Item: &item, Title: title, Key: stepKey(r.ID, step, round), Prompt: render(r, *st, round, group)}
 	if r.Origin == wire.RunOriginAutopilot {
 		// The daemon paces an automatic step: its agent asks the pace at each safe point.
-		req.Prompt += "\n\n" + worker.PaceRule
+		req.Prompt += "\n\n" + pace.PaceRule
 	}
 	if tab {
 		req.Tab, req.WorkDir = r.Tab, r.WorkDir

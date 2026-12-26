@@ -17,7 +17,9 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/session"
+	twork "github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/usage"
+	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
 )
@@ -27,7 +29,8 @@ const mergedKept = 30 * time.Minute
 
 // Insights counts the numbers of Home and Insights.
 type Insights struct {
-	b        *Board
+	b        *twork.Board
+	docs     *docs.Book
 	repos    Repos
 	events   *events.Store
 	sessions *session.Book
@@ -42,8 +45,8 @@ type mergedList struct {
 	list      []provider.ChangeRequest
 }
 
-func NewInsights(b *Board, repos Repos, ev *events.Store, sessions *session.Book) *Insights {
-	return &Insights{b: b, repos: repos, events: ev, sessions: sessions, first: firstWeekday(locale()), merged: map[string]mergedList{}}
+func NewInsights(b *twork.Board, d *docs.Book, repos Repos, ev *events.Store, sessions *session.Book) *Insights {
+	return &Insights{b: b, docs: d, repos: repos, events: ev, sessions: sessions, first: firstWeekday(locale()), merged: map[string]mergedList{}}
 }
 
 // locale gives the locale of the machine, for example en_US. "" means that the machine gives none.
@@ -103,7 +106,7 @@ func midnight(t time.Time) time.Time {
 }
 
 func (in *Insights) summary(ctx context.Context, _ action.Call) (action.Answer, error) {
-	now := in.b.o.Now().Local()
+	now := in.b.Options().Now().Local()
 	var w week
 	start := midnight(now).AddDate(0, 0, -(int(now.Weekday())-int(in.first)+7)%7)
 	for d := range w {
@@ -113,7 +116,7 @@ func (in *Insights) summary(ctx context.Context, _ action.Call) (action.Answer, 
 	if err != nil {
 		return action.Answer{}, err
 	}
-	repos := in.b.repos()
+	repos := TrackedRepos(in.b, in.docs)
 	runs, failing, err := in.runs(repos, now)
 	if err != nil {
 		return action.Answer{}, err
@@ -156,7 +159,7 @@ func sum(days []int) (n int) {
 
 // runs counts the failing and the running runs, and the pass rate of 7 rolling days. It also gives the failing count.
 func (in *Insights) runs(repos []string, now time.Time) (map[string]any, int, error) {
-	ignored, err := in.b.o.Store.Records("ignored-failures")
+	ignored, err := in.b.Options().Store.Records("ignored-failures")
 	if err != nil {
 		return nil, 0, err
 	}
@@ -164,7 +167,7 @@ func (in *Insights) runs(repos []string, now time.Time) (map[string]any, int, er
 	var failing, running, good, done int
 	var days [7]struct{ good, done int }
 	for _, repo := range repos {
-		list, _ := in.b.o.Docs.Runs(repo)
+		list, _ := in.docs.Runs(repo)
 		stuck := provider.StuckRuns(list, now)
 		latest := map[string]bool{}
 		for _, r := range list {
@@ -209,11 +212,11 @@ func (in *Insights) runs(repos []string, now time.Time) (map[string]any, int, er
 
 // pulls counts the open pull requests and the reviews that wait for the user. It also gives the review count.
 func (in *Insights) pulls(repos []string) (map[string]any, int) {
-	c, _ := in.b.o.Docs.Catalog()
+	c, _ := in.docs.Catalog()
 	var open, reviews int
 	var oldest time.Time
 	for _, repo := range repos {
-		list, _ := in.b.o.Docs.Changes(repo)
+		list, _ := in.docs.Changes(repo)
 		open += len(list)
 		for _, p := range list {
 			if p.IsDraft || strings.EqualFold(p.Author.Login, c.Repos.User) {
@@ -227,13 +230,13 @@ func (in *Insights) pulls(repos []string) (map[string]any, int) {
 	}
 	var first any
 	if !oldest.IsZero() {
-		first = stamp(oldest)
+		first = twork.Stamp(oldest)
 	}
 	return map[string]any{"open": open, "reviewsWaiting": reviews, "oldestReview": first}, reviews
 }
 
 // items counts the open items of the user and those that closed on each day of the week. It also gives the count in progress.
-func (in *Insights) items(projects []Snap, w week) (map[string]any, int, error) {
+func (in *Insights) items(projects []twork.Snap, w week) (map[string]any, int, error) {
 	var progress, todo int
 	mine := map[string]bool{} // "store key|item id" of each item of the user
 	for _, p := range projects {
@@ -247,15 +250,15 @@ func (in *Insights) items(projects []Snap, w week) (map[string]any, int, error) 
 			}
 			mine[p.Summary.Ref.StoreKey()+"|"+i.ID] = true
 			switch {
-			case loaded[i.ParentID] || p.finished(i, below):
-			case p.group(i.StatusOptionID) == provider.StatusTodo:
+			case loaded[i.ParentID] || p.Finished(i, below):
+			case p.Group(i.StatusOptionID) == provider.StatusTodo:
 				todo++
 			default:
 				progress++
 			}
 		}
 	}
-	activity, err := in.b.o.Docs.Activity("", w[0])
+	activity, err := in.docs.Activity("", w[0])
 	if err != nil {
 		return nil, 0, err
 	}
@@ -340,7 +343,7 @@ func (in *Insights) mergedPerDay(ctx context.Context, repos []string, w week) ([
 	// The search row has no merge time. The event of the merge gives the day when the daemon saw it.
 	merged, err := in.events.Between(ctx, []string{"pr.merged"}, w[0], w[7], events.MaxLimit)
 	if err != nil {
-		in.b.o.Log.Warn("insights: no merge events", "err", err)
+		in.b.Options().Log.Warn("insights: no merge events", "err", err)
 	}
 	seen := map[string]time.Time{}
 	for _, e := range merged {
@@ -376,7 +379,7 @@ func (in *Insights) mergedPerDay(ctx context.Context, repos []string, w week) ([
 
 // search gives the merged pull requests of one owner since the start of the week. It keeps them for 30 minutes.
 func (in *Insights) search(ctx context.Context, owner, repo string, since time.Time) ([]provider.ChangeRequest, bool) {
-	now := in.b.o.Now()
+	now := in.b.Options().Now()
 	in.mu.Lock()
 	kept, ok := in.merged[owner]
 	in.mu.Unlock()
@@ -391,7 +394,7 @@ func (in *Insights) search(ctx context.Context, owner, repo string, since time.T
 	}
 	list, err := searcher.SearchChanges(provider.WithUser(ctx), "author:@me is:merged merged:>="+since.Format(time.DateOnly), 100)
 	if err != nil {
-		in.b.o.Log.Warn("insights: no merged pull requests", "owner", owner, "err", err)
+		in.b.Options().Log.Warn("insights: no merged pull requests", "owner", owner, "err", err)
 		return kept.list, ok // an old list of this week is better than none
 	}
 	in.mu.Lock()

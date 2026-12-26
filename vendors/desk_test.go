@@ -20,12 +20,12 @@ import (
 	"github.com/oversire/cli/internal/adapter/bigtimer"
 	"github.com/oversire/cli/internal/adapter/github"
 	"github.com/oversire/cli/internal/adapter/github/actions"
+	"github.com/oversire/cli/internal/adapter/plane"
 	"github.com/oversire/cli/internal/core/proc"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/tracker/builtin"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/plane"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -197,7 +197,7 @@ func newDesk(t *testing.T) *deskWorld {
 	env := provider.Env{HTTP: http.DefaultClient, Runner: providertest.GH(w.gh), Gates: provider.NewGates(provider.GatesOptions{}),
 		Now: time.Now, Log: log}
 	gh := githubEnv(env)
-	w.openDesk(provider.NewRegistry(fake(plane.Descriptor(env)), fake(bigtimer.Descriptor(bigtimer.Env{HTTP: env.HTTP, Now: env.Now})), github.Descriptor(gh),
+	w.openDesk(provider.NewRegistry(fake(plane.Descriptor(plane.Env{HTTP: env.HTTP, Gates: env.Gates, Now: env.Now, Log: env.Log})), fake(bigtimer.Descriptor(bigtimer.Env{HTTP: env.HTTP, Now: env.Now})), github.Descriptor(gh),
 		actions.Descriptor(gh), fake(builtin.Descriptor(nil, nil))))
 	return w
 }
@@ -646,7 +646,7 @@ func TestDeskLive(t *testing.T) {
 	env := provider.Env{HTTP: http.DefaultClient, Runner: proc.Local{}, Gates: provider.NewGates(provider.GatesOptions{}),
 		Now: time.Now, Log: slog.New(slog.NewTextHandler(&w.log, nil))}
 	gh := githubEnv(env)
-	w.openDesk(provider.NewRegistry(plane.Descriptor(env), bigtimer.Descriptor(bigtimer.Env{HTTP: env.HTTP, Now: env.Now}), github.Descriptor(gh), actions.Descriptor(gh)))
+	w.openDesk(provider.NewRegistry(plane.Descriptor(plane.Env{HTTP: env.HTTP, Gates: env.Gates, Now: env.Now, Log: env.Log}), bigtimer.Descriptor(bigtimer.Env{HTTP: env.HTTP, Now: env.Now}), github.Descriptor(gh), actions.Descriptor(gh)))
 	for vendor, login := range map[string]struct {
 		token  string
 		values map[string]string

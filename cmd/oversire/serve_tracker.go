@@ -18,6 +18,7 @@ import (
 	"github.com/oversire/cli/enhance"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/groom"
+	"github.com/oversire/cli/internal/adapter/webimage"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/config"
@@ -28,10 +29,10 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/questions"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/icon"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/problems"
-	"github.com/oversire/cli/projecticon"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
 
@@ -75,14 +76,14 @@ func (c *cli) buildWork(ctx context.Context, p *parts) error {
 func (c *cli) buildItemContext(ctx context.Context, p *parts) error {
 	book, places, rows, oplog, store, device := p.book, p.places, p.rows, p.oplog, p.store, p.device
 	bindings, acts, relations, asked, keyOf, starts := p.bindings, p.acts, p.relations, p.asked, p.keyOf, p.starts
-	itemCtx := itemContext(work.ContextOptions{Board: p.board, Relations: relations, Repos: p.poller, Bindings: bindings, Queue: p.works.Place,
+	itemCtx, sessions := itemContext(work.ContextOptions{Board: p.board, Docs: p.feed, Relations: relations, Repos: p.poller, Bindings: bindings, Queue: p.works.Place,
 		Orders: fleet.NewCollection[wire.WorkOrder](oplog, "work-orders", device)}, starts, asked, keyOf, places, store)
-	parts := work.NewItemParts(p.board, itemCtx)
+	parts := work.NewItemParts(p.board, sessions)
 	acts.Add(itemCtx.Actions()...)
 	acts.Add(parts.Actions()...)
-	acts.Add(work.NewPeople(p.board, p.poller, store.Members).Actions()...)
-	acts.Add(work.NewSearch(p.board, p.poller, book, 0).Actions()...)
-	acts.Add(work.NewInsights(p.board, p.poller, rows, book).Actions()...)
+	acts.Add(work.NewPeople(p.board, p.feed, p.poller, store.Members).Actions()...)
+	acts.Add(work.NewSearch(p.board, p.feed, p.poller, book, 0).Actions()...)
+	acts.Add(work.NewInsights(p.board, p.feed, p.poller, rows, book).Actions()...)
 	return nil
 }
 
@@ -150,7 +151,7 @@ func planningRuns(runs *runbook.Runs, books *runbook.Definitions) func(context.C
 
 // itemContext makes work.context. The sessions and the questions of an item come from all machines.
 func itemContext(o work.ContextOptions, starts *launch.Desk, asked *questions.Board, keyOf func(wire.DaemonSession) string,
-	places *events.Resolver, members *fleet.Roster) *work.Context {
+	places *events.Resolver, members *fleet.Roster) (*work.Context, func(string) []work.SessionFact) {
 	o.Sessions = func(key string) (out []work.SessionFact) {
 		ctx, cancel := context.WithTimeout(context.Background(), contextWait)
 		defer cancel()
@@ -185,7 +186,7 @@ func itemContext(o work.ContextOptions, starts *launch.Desk, asked *questions.Bo
 		defer cancel()
 		return asked.Of(ctx, key)
 	}
-	return work.NewContext(o)
+	return work.NewContext(o), o.Sessions
 }
 
 // followBindings puts the store ops on the index of the bindings. A change of a binding calls changed, the sender of
@@ -296,7 +297,7 @@ type forwarder interface {
 }
 
 // serveWebPrefs adds the routes and gives the tasks, the problems and the icons.
-func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]named[func(context.Context) error], *problems.Set, *projecticon.Book) {
+func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]named[func(context.Context) error], *problems.Set, *webserver.IconRoutes) {
 	self := d.cfg.Machine()
 	isHome := func() bool { _, _, home := d.store.MirrorHome(); return home }
 	if c.logBook != nil {
@@ -345,8 +346,8 @@ func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]named[func(conte
 	)
 	d.srv.Handle(set.Routes()...)
 
-	icons := projecticon.NewBook(projecticon.Options{
-		Data: d.data, Projects: d.catalog.Tracked, Settings: d.home.book.Now, GitHub: c.cmds, Log: c.log,
+	icons := icon.NewBook(icon.Options{
+		Data: d.data, Projects: d.catalog.Tracked, Settings: d.home.book.Now, GitHub: c.cmds, Fetcher: webimage.New(), Log: c.log,
 		Hosts: func(ref wire.ProjectRef) (out []string) {
 			for _, r := range d.accounts.List() {
 				if r.Account != ref.Account {
@@ -370,14 +371,15 @@ func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]named[func(conte
 			c.log.Warn("project icons: import the uploads of the app", "err", err)
 		}
 	}
-	d.srv.Handle(icons.Routes(d.forward.Wrap)...)
+	iconRoutes := webserver.NewIconRoutes(icons)
+	d.srv.Handle(iconRoutes.Routes(d.forward.Wrap)...)
 	d.home.book.Watch(func(s []settings.Section) {
 		if slices.Contains(s, settings.Projects) {
 			icons.Kick()
 			d.signals.Changed(webserver.SignalLooks)
 		}
 	})
-	return []named[func(context.Context) error]{{"problems", set.Run}, {"icons", icons.Run}}, set, icons
+	return []named[func(context.Context) error]{{"problems", set.Run}, {"icons", icons.Run}}, set, iconRoutes
 }
 
 // saveLogLevel keeps the log level in the config.

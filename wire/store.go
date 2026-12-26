@@ -10,19 +10,10 @@ import (
 
 const (
 	CollectionIgnored        = "ignored-failures"
-	CollectionReadMarks      = "read-marks"
+	CollectionReadMarks      = work.CollectionReadMarks
 	CollectionQueueLaneState = "queue-lane-state"
 	CollectionAgentLinks     = "agent-links"
 )
-
-// AgentLink is a record of agent-links (store.json $defs.AgentLink): the workspace of the last session of an item. The
-// id is the item key.
-type AgentLink struct {
-	Key       string       `json:"key"`
-	Workspace WorkspaceRef `json:"workspace"`
-	Pane      string       `json:"pane,omitempty"`
-	At        time.Time    `json:"at"`
-}
 
 // ReadMark is what the user saw of one item.
 type ReadMark = work.ReadMark

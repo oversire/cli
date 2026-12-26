@@ -1,5 +1,5 @@
-// Package work holds the answers about items, epics, intake, the plan and the rows that wait for the user
-// (OVERSIRE-1338).
+// Package work answers about the loaded work: projects, items, epics, intake, the plan and the rows that wait for the
+// user (OVERSIRE-1259, OVERSIRE-1338).
 package work
 
 import (
@@ -567,6 +567,9 @@ type ProjectMemory struct {
 	Project string        `json:"project"`
 	Facts   []MemoryEntry `json:"facts"`
 }
+
+// CollectionReadMarks is the collection of the ReadMark records.
+const CollectionReadMarks = "read-marks"
 
 // ReadMark is a record of read-marks (store.json $defs.ReadMark): what the user saw of one item. ID is the item key
 // in upper case. A nil ReadAt is "not read".

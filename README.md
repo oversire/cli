@@ -2105,13 +2105,11 @@ The layout:
 | `wire` | The Go types of the wire contract. |
 | `hub` | The WebSocket client and the journal of finished orders. |
 | `ask` | The summary of a session and the questions about it (`/v1/sessions/{id}/summary` and `/about`). |
-| `orders` | The one run path of each order (`Runner`), and the direct orders from the paired devices of the group (`Direct`). |
 | `digest` | The transcript readers that make a `SessionDigest`. |
 | `store` | The home store: the op log in SQLite and the `/v1/store/ops` routes. |
 | `capture` | Makes the event rows of the daemon: the hook calls, the questions, the reviews and the runbooks. |
 | `events` | The events table: the store on `core.db`, the move of an old `events.db`, the item links, the outbox to the home, the spool, the item resolver and the `/v1/events` routes. |
 | `lease` | The leases of the home member: the book in `leases.json` and the `/v1/leases` routes. |
-| `allow` | The allow list. |
 | `internal/core/obs` | The trace, the line of each unit of work and the log of the daemon. |
 | `internal/core/config` | The config folder, `config.json` and `state.json`. |
 | `internal/core/secret` | The token storage, and the Keychain store of one service. |
@@ -2126,8 +2124,15 @@ The layout:
 | `internal/agent/agentaccount` | The agent accounts and their plan limits: the logins of a machine, the ledger on home and the defined accounts. |
 | `internal/agent/accountimport` | The import of wrapper scripts: the scan, the plan and the writes through the routes of the daemon. |
 | `internal/usage` | The usage, span and price types, the time math, the tie math, and the store of the usage rows and spans on `telemetry.db`, with its retention. |
+| `internal/flow/orders` | The work orders and the messages of the hub, the one run path of each order (`Runner`), the allow list and the event rows of the claims. |
+| `internal/flow/pace` | The types of the pace of the agent accounts and the pace rule of a prompt. |
+| `internal/flow/runbook` | The types of the runbook runs and of the runbooks of a project. |
+| `internal/flow/snap` | The types of the screenshot baskets of the home. |
+| `internal/flow/launch` | The types of a start of a session: a new session, its choices and the agent link of an item. |
+| `internal/tracker/work` | The work on items: projects, items, epics, intake, the plan, the catch-up, their writes and their answer types. |
 | `internal/code/wtgroup` | The folders of a worktree group. |
 | `internal/code/binding` | The bindings of items to worktrees and the worktree scan. |
+| `internal/code/review` | The types of the review gate. |
 | `internal/code/openin` | Shows a folder in the file manager or in a terminal of this machine. |
 | `internal/code/gitwatch` | Makes the git event rows from the reflogs, with kqueue on macOS. |
 | `service` | LaunchAgent, systemd unit and logon task. |
@@ -2141,6 +2146,7 @@ The layout:
 | `internal/adapter/aiapi` | The calls with the API key, in the OpenAI and the Anthropic format. |
 | `internal/adapter/adaptertest` | The replay, the fixed answers and the suites of a code host and a CI. Only tests use it. |
 | `internal/adapter/peer` | The HTTP call to the daemon of a different machine. |
+| `internal/adapter/plane` | The Plane adapter of the tracker layer. Each of its calls goes through the call gate. |
 | `internal/adapter/visor` | The runtime `oversire`: agent sessions with no Orca, on agent-visor. |
 | `internal/adapter/zaiquota` | The plan quota of a z.ai GLM Coding Plan key. |
 | `internal/server` | The HTTP edge: the route, caller and action types, the JSON replies, the live stream, the web reports, the live view of a session (`term*.go`), and the routes and actions of each module (`routes_<area>.go`). |

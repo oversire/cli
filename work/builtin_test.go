@@ -17,9 +17,11 @@ import (
 
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/adapter/signedfile"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	webserver "github.com/oversire/cli/internal/server"
 
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/settings"
@@ -401,7 +403,7 @@ func TestBuiltinPicture(t *testing.T) {
 	}
 	id := upload()
 	mux := http.NewServeMux()
-	for _, route := range work.NewImages(r.board).Routes(func(h http.HandlerFunc) http.HandlerFunc { return h }) {
+	for _, route := range webserver.NewImageRoutes(r.board, signedfile.New()).Routes(func(h http.HandlerFunc) http.HandlerFunc { return h }) {
 		mux.HandleFunc(route.Pattern, route.Handle)
 	}
 	get := func(path string) string {
@@ -601,8 +603,7 @@ func TestBuiltinSubItems(t *testing.T) {
 func oldRig(t *testing.T) *builtinRig {
 	r := newBuiltinRig(t, "ABC")
 	addContext(r.rig, contextFacts{})
-	r.book.Add(work.NewItemParts(r.board, work.NewContext(work.ContextOptions{Board: r.board,
-		Sessions: func(string) []work.SessionFact { return nil }})).Actions()...)
+	r.book.Add(work.NewItemParts(r.board, func(string) []work.SessionFact { return nil }).Actions()...)
 	for _, args := range []string{`"title":"Old parent"`, `"title":"Old child","parent":"ABC-1"`,
 		`"title":"Old sibling","parent":"ABC-1"`, `"title":"Open one"`} {
 		r.do("", "item.create", `{"project":"ABC",`+args+`}`)
@@ -730,8 +731,7 @@ func TestOldBuiltinItem(t *testing.T) {
 func TestOldLinkedItemReads(t *testing.T) {
 	t.Parallel()
 	r := newBuiltinRig(t, "ABC")
-	r.book.Add(work.NewItemParts(r.board, work.NewContext(work.ContextOptions{Board: r.board,
-		Sessions: func(string) []work.SessionFact { return nil }})).Actions()...)
+	r.book.Add(work.NewItemParts(r.board, func(string) []work.SessionFact { return nil }).Actions()...)
 	load := func() { r.loadClosed(time.Now(), 0) } // FAKE-1 is done, so the board does not have it
 	// asked gives the reads of one item since the last call.
 	asked := func() string {

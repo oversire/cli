@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/adapter/signedfile"
 	"github.com/oversire/cli/internal/code/arbor"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/gitwatch"
@@ -17,6 +18,7 @@ import (
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/poll"
+	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/wire"
@@ -89,9 +91,9 @@ func (c *cli) buildReviewRoutes(ctx context.Context, p *parts) error {
 		}
 		return nil
 	}}).Routes()...)
-	srv.Handle(catchUps(p.board, rows, reviews, status, jobOptions).Routes(ciFwd.Wrap)...)
-	srv.Handle(work.NewImages(p.board).Routes(ciFwd.Wrap)...)
-	acts.Add(pullRequests(reviewServe{board: p.board, settings: prefs.book, acts: acts, itemOf: itemOf, landing: landing,
+	srv.Handle(webserver.NewCatchUpRoutes(catchUps(p.board, rows, reviews, status, jobOptions), cfg.Machine).Routes(ciFwd.Wrap)...)
+	srv.Handle(webserver.NewImageRoutes(p.board, signedfile.New()).Routes(ciFwd.Wrap)...)
+	acts.Add(pullRequests(reviewServe{board: p.board, docs: p.feed, settings: prefs.book, acts: acts, itemOf: itemOf, landing: landing,
 		log: c.log}).Actions()...)
 	daemonExe, _ := os.Executable()
 	p.arborKeeper = arbor.NewKeeper(arbor.Options{Paths: c.paths, Override: config.Home() != "", Folders: reviews.Folders, Exe: daemonExe, Rows: capt, Machine: cfg.Machine(), Now: time.Now, Log: c.log})
@@ -104,6 +106,7 @@ func (c *cli) buildReviewRoutes(ctx context.Context, p *parts) error {
 // reviewServe is what the pull request actions need from the daemon (OVERSIRE-1269).
 type reviewServe struct {
 	board    *work.Board
+	docs     *docs.Book
 	settings *settings.Book
 	acts     *action.Book
 	itemOf   func(repo string, r provider.ChangeRequest) string
@@ -112,7 +115,7 @@ type reviewServe struct {
 }
 
 func pullRequests(d reviewServe) *review.Changes {
-	return review.NewChanges(review.ChangeOptions{Board: d.board, Settings: d.settings, Acts: d.acts, Log: d.log,
+	return review.NewChanges(review.ChangeOptions{Board: d.board, Docs: d.docs, Settings: d.settings, Acts: d.acts, Log: d.log,
 		ItemOf: d.itemOf, Listed: d.landing.Listed, Landed: d.landing.Landed})
 }
 

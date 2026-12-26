@@ -3,10 +3,8 @@ package provider_test
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -58,41 +56,6 @@ func TestBigTimerCapabilities(t *testing.T) {
 	}
 	if strings.Join(got, " ") != want {
 		t.Error(got)
-	}
-}
-
-func TestStatusError(t *testing.T) {
-	for _, c := range []struct {
-		status int
-		retry  string
-		kind   error
-		after  time.Duration
-		code   string
-	}{
-		{status: 200},
-		{status: 304},
-		{status: 401, kind: provider.ErrUnauthorized},
-		{status: 403, kind: provider.ErrForbidden},
-		{status: 404, kind: provider.ErrNotFound},
-		{status: 429, kind: provider.ErrRateLimited},
-		{status: 429, retry: "30", kind: provider.ErrRateLimited, after: 30 * time.Second},
-		{status: 500, kind: provider.ErrVendor, code: "500"},
-	} {
-		h := http.Header{}
-		if c.retry != "" {
-			h.Set("Retry-After", c.retry)
-		}
-		err := provider.StatusError(c.status, h, "boom")
-		if c.kind == nil {
-			if err != nil {
-				t.Errorf("%d: %v", c.status, err)
-			}
-			continue
-		}
-		var e *provider.Error
-		if !errors.Is(err, c.kind) || !errors.As(err, &e) || e.RetryAfter != c.after || provider.Code(err) != c.code {
-			t.Errorf("%d %q: %#v", c.status, c.retry, err)
-		}
 	}
 }
 
