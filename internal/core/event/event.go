@@ -79,6 +79,16 @@ type Draft struct {
 	Cause      string          `json:"cause,omitempty"` // the id of the event that caused the row
 }
 
+// EventDraft is Draft, as the name of the field that Record embeds.
+type EventDraft = Draft
+
+// Record is one event of the wire (event.json): a draft plus its place on the daemon that answers.
+type Record struct {
+	Seq    int64     `json:"seq"`
+	SeenAt time.Time `json:"seenAt"`
+	EventDraft
+}
+
 // SubjectRef names any thing on the wire. Ref stays raw, because the runner only makes item subjects.
 type SubjectRef struct {
 	Kind string          `json:"kind"`
