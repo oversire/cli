@@ -404,9 +404,18 @@ func TestAccountHoursFollowsLinks(t *testing.T) {
 	if len(cells) != 1 || cells[0].Tokens.Input != 3 || cells[0].Account != "claude:personal" || cells[0].Item != "" {
 		t.Fatalf("cells = %+v", cells)
 	}
-	items, _ := s.AccountItemHours(context.Background(), "claude:personal", links, storeT0.Add(-time.Hour), storeT0.Add(24*time.Hour))
-	if len(items) != 2 {
+	hours, err := s.ReadHours(context.Background(), storeT0.Add(-time.Hour), storeT0.Add(time.Millisecond), storeT0.Add(72*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if items := hours.Cells("claude:personal", links, storeT0.Add(-time.Hour), storeT0.Add(24*time.Hour), true); len(items) != 2 {
 		t.Errorf("items = %+v", items)
+	}
+	// A bound in a bucket cuts at the millisecond.
+	before := hours.Cells("claude:personal", links, storeT0.Add(-time.Hour), storeT0.Add(time.Millisecond), false)
+	after := hours.Cells("claude:personal", links, storeT0.Add(time.Millisecond), storeT0.Add(72*time.Hour), false)
+	if len(before) != 1 || before[0].Tokens.Input != 3 || len(after) != 1 || after[0].Tokens.Input != 16 {
+		t.Errorf("before = %+v, after = %+v", before, after)
 	}
 }
 
@@ -420,10 +429,11 @@ func TestAccountHoursOfTheLogin(t *testing.T) {
 		qrow("e", storeT0, 16, 0, func(r *TokenUsage) { r.Harness = "codex"; r.Model = "gpt-5.5-codex" }))
 	links := fakeLinks{"claude-x": "claude:personal"}
 	ctx := context.Background()
-	cells, err := s.AccountItemHours(ctx, "claude:login", links, storeT0.Add(-time.Hour), storeT0.Add(time.Hour))
+	hours, err := s.ReadHours(ctx, storeT0.Add(-time.Hour), storeT0.Add(2*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
+	cells := hours.Cells("claude:login", links, storeT0.Add(-time.Hour), storeT0.Add(time.Hour), true)
 	var sum int64
 	for _, c := range cells {
 		if c.Account != "claude:login" {
@@ -437,11 +447,10 @@ func TestAccountHoursOfTheLogin(t *testing.T) {
 	if cx, _ := s.AccountHours(ctx, "codex:login", links, storeT0.Add(-time.Hour), storeT0.Add(time.Hour)); len(cx) != 1 || cx[0].Tokens.Input != 16 {
 		t.Errorf("codex = %+v", cx)
 	}
-	hs, err := s.LoginHarnesses(ctx, links, storeT0.Add(-time.Hour), storeT0.Add(time.Hour))
-	if err != nil || !slices.Equal(hs, []string{"claude", "codex"}) {
-		t.Errorf("harnesses = %v %v", hs, err)
+	if hs := hours.LoginHarnesses(links, storeT0.Add(-time.Hour), storeT0.Add(time.Hour)); !slices.Equal(hs, []string{"claude", "codex"}) {
+		t.Errorf("harnesses = %v", hs)
 	}
-	if hs, _ := s.LoginHarnesses(ctx, links, storeT0.Add(time.Hour), storeT0.Add(2*time.Hour)); len(hs) != 0 {
+	if hs := hours.LoginHarnesses(links, storeT0.Add(time.Hour), storeT0.Add(2*time.Hour)); len(hs) != 0 {
 		t.Errorf("no usage: %v", hs)
 	}
 }

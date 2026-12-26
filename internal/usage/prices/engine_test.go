@@ -10,10 +10,14 @@ import (
 	"github.com/oversire/cli/internal/usage"
 )
 
-// fakeUsage holds cells of all accounts. It gives the cells of one account in a period.
-type fakeUsage struct{ cells []usage.UsageCell }
+// fakeUsage holds cells of all accounts. It counts the reads.
+type fakeUsage struct {
+	cells []usage.UsageCell
+	reads int
+}
 
 func (f *fakeUsage) AccountHours(_ context.Context, account string, _ usage.AccountLinks, since, until time.Time) ([]usage.UsageCell, error) {
+	f.reads++
 	var out []usage.UsageCell
 	for _, c := range f.cells {
 		if c.Account == account && !c.Hour.Before(since) && c.Hour.Before(until) {
@@ -23,18 +27,17 @@ func (f *fakeUsage) AccountHours(_ context.Context, account string, _ usage.Acco
 	return out, nil
 }
 
-func (f *fakeUsage) AccountItemHours(ctx context.Context, account string, l usage.AccountLinks, since, until time.Time) ([]usage.UsageCell, error) {
-	return f.AccountHours(ctx, account, l, since, until)
-}
-
-func (f *fakeUsage) LoginHarnesses(_ context.Context, _ usage.AccountLinks, since, until time.Time) ([]string, error) {
-	var out []string
+// ReadHours gives each cell as the rows of the store: a Mac login cell is a row of its harness with no account.
+func (f *fakeUsage) ReadHours(_ context.Context, _ ...time.Time) (usage.UsageHours, error) {
+	f.reads++
+	var out usage.UsageHours
 	for _, c := range f.cells {
-		if h, ok := agent.LoginHarness(c.Account); ok && !c.Hour.Before(since) && c.Hour.Before(until) && !slices.Contains(out, h) {
-			out = append(out, h)
+		h := usage.UsageHour{Account: c.Account, Model: c.Model, Item: c.Item, At: c.Hour, Tokens: c.Tokens}
+		if harness, ok := agent.LoginHarness(c.Account); ok {
+			h.Account, h.Harness = "", harness
 		}
+		out = append(out, h)
 	}
-	slices.Sort(out)
 	return out, nil
 }
 

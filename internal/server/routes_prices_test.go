@@ -44,11 +44,7 @@ func (noPriceUsage) AccountHours(context.Context, string, usage.AccountLinks, ti
 	return nil, nil
 }
 
-func (noPriceUsage) AccountItemHours(context.Context, string, usage.AccountLinks, time.Time, time.Time) ([]usage.UsageCell, error) {
-	return nil, nil
-}
-
-func (noPriceUsage) LoginHarnesses(context.Context, usage.AccountLinks, time.Time, time.Time) ([]string, error) {
+func (noPriceUsage) ReadHours(context.Context, ...time.Time) (usage.UsageHours, error) {
 	return nil, nil
 }
 
