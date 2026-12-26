@@ -69,50 +69,62 @@ func SignalOf(run *wire.RunbookRun, plan, code *wire.ReviewSummary, limited, don
 		return Signal{Kind: SignalDone}
 	case !known:
 		return Signal{Kind: SignalUnknown}
-	}
-	var step string
-	if run != nil {
-		step = run.Current
-	}
-	if limited {
-		s := Signal{Kind: SignalLimited}
-		if run != nil {
-			if def := run.Runbook.Step(step); def != nil {
-				s.Agent = def.Agent
-			}
-		}
-		return s
+	case limited:
+		return limitedSignal(run)
 	}
 	if run != nil {
-		var last wire.StepRun // the last round of the current step
-		for _, r := range run.Steps {
-			if r.Step == step {
-				last = r
-			}
-		}
-		switch run.State {
-		case wire.RunRunning:
-			if last.State == wire.StepAsks {
-				return Signal{Kind: SignalAsks}
-			}
-			return Signal{Kind: SignalRunning}
-		case wire.RunGate:
-			if step == "" && len(run.Runbook.Steps) > 0 {
-				step = run.Runbook.Steps[0].ID
-			}
-			return Signal{Kind: SignalGate, Step: step}
-		case wire.RunPaused:
-			switch last.State {
-			case wire.StepGaps:
-				return Signal{Kind: SignalGaps, Step: step}
-			case wire.StepBlocked:
-				return Signal{Kind: SignalBlocked, Step: step, Note: cmp.Or(last.Note, run.Reason)}
-			case wire.StepEnded, wire.StepFailed:
-				return Signal{Kind: SignalEnded, Step: step, Note: cmp.Or(last.Note, run.Reason)}
-			}
-			return Signal{Kind: SignalRunning}
+		if s, ok := runSignal(run); ok {
+			return s
 		}
 	}
+	return reviewSignal(plan, code)
+}
+
+func limitedSignal(run *wire.RunbookRun) Signal {
+	s := Signal{Kind: SignalLimited}
+	if run != nil {
+		if def := run.Runbook.Step(run.Current); def != nil {
+			s.Agent = def.Agent
+		}
+	}
+	return s
+}
+
+// runSignal gives the signal of the run. It gives false when the run says nothing.
+func runSignal(run *wire.RunbookRun) (Signal, bool) {
+	step := run.Current
+	var last wire.StepRun // the last round of the current step
+	for _, r := range run.Steps {
+		if r.Step == step {
+			last = r
+		}
+	}
+	switch run.State {
+	case wire.RunRunning:
+		if last.State == wire.StepAsks {
+			return Signal{Kind: SignalAsks}, true
+		}
+		return Signal{Kind: SignalRunning}, true
+	case wire.RunGate:
+		if step == "" && len(run.Runbook.Steps) > 0 {
+			step = run.Runbook.Steps[0].ID
+		}
+		return Signal{Kind: SignalGate, Step: step}, true
+	case wire.RunPaused:
+		switch last.State {
+		case wire.StepGaps:
+			return Signal{Kind: SignalGaps, Step: step}, true
+		case wire.StepBlocked:
+			return Signal{Kind: SignalBlocked, Step: step, Note: cmp.Or(last.Note, run.Reason)}, true
+		case wire.StepEnded, wire.StepFailed:
+			return Signal{Kind: SignalEnded, Step: step, Note: cmp.Or(last.Note, run.Reason)}, true
+		}
+		return Signal{Kind: SignalRunning}, true
+	}
+	return Signal{}, false
+}
+
+func reviewSignal(plan, code *wire.ReviewSummary) Signal {
 	for _, r := range []*wire.ReviewSummary{plan, code} {
 		if r == nil {
 			continue
@@ -186,112 +198,156 @@ func (in Input) live() bool {
 // Decide gives the actions of one look: the items that run or wait, the stopped items, the new starts in the order
 // of the map, the holds, and the end of a scope.
 func Decide(in Input) []Action {
-	var out []Action
-	live := in.live()
-	review := in.Setting != nil && in.Setting.Plans == "review"
-	limited := map[string]bool{}
-	for _, l := range in.Limited {
-		limited[l.Agent] = true
-	}
-	held := map[queue.Step]map[string]bool{}
-	heldKey := map[queue.Step]string{} // the first item that each hold stops
-	hold := func(step queue.Step, key string) bool {
-		var agents []string
-		for _, a := range in.Agents[step] {
-			if limited[a] {
-				agents = append(agents, a)
-			}
-		}
-		if len(agents) == 0 {
-			return false
-		}
-		if held[step] == nil {
-			held[step], heldKey[step] = map[string]bool{}, key
-		}
-		for _, a := range agents {
-			held[step][a] = true
-		}
-		return true
-	}
-	signal := func(key string) Signal { return in.Signals[strings.ToUpper(key)] }
-
+	r := newRuling(in)
 	for _, item := range in.Items {
-		if item.State != itemRunning && item.State != itemWaits {
-			continue
-		}
-		k, s := item.Key, signal(item.Key)
-		stop := func(step queue.Step, reason, note string) {
-			out = append(out, Action{Kind: ActStop, Key: k, Step: step, Reason: reason, Note: note})
-		}
-		step := queue.Step(item.Step)
-		switch s.Kind {
-		case SignalRunning:
-			if item.State == itemWaits {
-				out = append(out, Action{Kind: ActBack, Key: k})
-			}
-		case SignalAsks:
-			if item.State == itemRunning {
-				out = append(out, Action{Kind: ActWaits, Key: k})
-			}
-		case SignalGate:
-			stop(step, stopDecision, s.Step+" waits for your decision")
-		case SignalGaps:
-			stop(step, stopReviewGaps, s.Step+" still finds gaps after its rounds")
-		case SignalEnded:
-			stop(step, stopStepEnded, cmp.Or(s.Note, s.Step+" ended with no verdict"))
-		case SignalBlocked:
-			stop(step, stopBlocked, cmp.Or(s.Note, s.Step+" is blocked"))
-		case SignalLimited:
-			note := "An agent is at its account limit"
-			if s.Agent != "" {
-				note = s.Agent + " is at its account limit"
-			}
-			stop(step, stopAccountLimit, note)
-		case SignalPlanReady:
-			switch {
-			case review:
-				stop(step, stopPlanReview, "The plan waits for your review")
-			case live && !hold(queue.StepShip, k):
-				out = append(out, Action{Kind: ActApprove, Key: k})
-			}
-		case SignalCodeReady:
-			if live {
-				out = append(out, Action{Kind: ActMerge, Key: k})
-			}
-		case SignalConflict:
-			stop(queue.StepMerge, stopMergeConflict, "The code conflicts with the base branch")
-		case SignalMerged, SignalDone:
-			out = append(out, Action{Kind: ActFinish, Key: k})
-		case SignalNone:
-			if item.State == itemRunning {
-				stop(step, stopStepEnded, "The step ended with no verdict")
-			}
+		if item.State == itemRunning || item.State == itemWaits {
+			r.active(item)
 		}
 	}
-
 	// A stopped item waits for you, unless it runs again or is finished.
 	for _, item := range in.Items {
-		if item.State != itemStopped {
-			continue
-		}
-		switch signal(item.Key).Kind {
-		case SignalRunning:
-			out = append(out, Action{Kind: ActBack, Key: item.Key})
-		case SignalMerged, SignalDone:
-			out = append(out, Action{Kind: ActFinish, Key: item.Key})
+		if item.State == itemStopped {
+			r.stopped(item)
 		}
 	}
+	free, open, tracked := r.slots()
+	inScope := r.starts(free, tracked)
+	r.holds()
+	// A scope that is done turns autopilot off. A pause keeps the switch as it is.
+	if r.live && in.Scope != nil && inScope == 0 && !open {
+		r.add(Action{Kind: ActTurnOff, Reason: scopeDone})
+	}
+	return r.out
+}
 
-	// Your own sessions do not count. An item that this look stops, waits or finishes frees its slot at once.
+// ruling is one call of Decide: its input and the actions so far.
+type ruling struct {
+	in      Input
+	live    bool
+	review  bool // a plan waits for the user
+	limited map[string]bool
+	held    map[queue.Step]map[string]bool
+	heldKey map[queue.Step]string // the first item that each hold stops
+	out     []Action
+}
+
+func newRuling(in Input) *ruling {
+	r := &ruling{in: in, live: in.live(), review: in.Setting != nil && in.Setting.Plans == "review", limited: map[string]bool{},
+		held: map[queue.Step]map[string]bool{}, heldKey: map[queue.Step]string{}}
+	for _, l := range in.Limited {
+		r.limited[l.Agent] = true
+	}
+	return r
+}
+
+func (r *ruling) add(a Action) { r.out = append(r.out, a) }
+
+func (r *ruling) signal(key string) Signal { return r.in.Signals[strings.ToUpper(key)] }
+
+// hold tells if an agent of the step is at its limit, and keeps the hold.
+func (r *ruling) hold(step queue.Step, key string) bool {
+	var agents []string
+	for _, a := range r.in.Agents[step] {
+		if r.limited[a] {
+			agents = append(agents, a)
+		}
+	}
+	if len(agents) == 0 {
+		return false
+	}
+	if r.held[step] == nil {
+		r.held[step], r.heldKey[step] = map[string]bool{}, key
+	}
+	for _, a := range agents {
+		r.held[step][a] = true
+	}
+	return true
+}
+
+// active decides for an item that runs or waits.
+func (r *ruling) active(item wire.QueueAutopilotItem) {
+	k, s := item.Key, r.signal(item.Key)
+	switch s.Kind {
+	case SignalRunning:
+		if item.State == itemWaits {
+			r.add(Action{Kind: ActBack, Key: k})
+		}
+	case SignalAsks:
+		if item.State == itemRunning {
+			r.add(Action{Kind: ActWaits, Key: k})
+		}
+	case SignalPlanReady:
+		switch {
+		case r.review:
+			r.add(Action{Kind: ActStop, Key: k, Step: queue.Step(item.Step), Reason: stopPlanReview, Note: "The plan waits for your review"})
+		case r.live && !r.hold(queue.StepShip, k):
+			r.add(Action{Kind: ActApprove, Key: k})
+		}
+	case SignalCodeReady:
+		if r.live {
+			r.add(Action{Kind: ActMerge, Key: k})
+		}
+	case SignalMerged, SignalDone:
+		r.add(Action{Kind: ActFinish, Key: k})
+	default:
+		if a, ok := stopFor(item, s); ok {
+			r.add(a)
+		}
+	}
+}
+
+// stopFor gives the stop that the signal of an item needs.
+func stopFor(item wire.QueueAutopilotItem, s Signal) (Action, bool) {
+	stop := func(step queue.Step, reason, note string) (Action, bool) {
+		return Action{Kind: ActStop, Key: item.Key, Step: step, Reason: reason, Note: note}, true
+	}
+	step := queue.Step(item.Step)
+	switch s.Kind {
+	case SignalGate:
+		return stop(step, stopDecision, s.Step+" waits for your decision")
+	case SignalGaps:
+		return stop(step, stopReviewGaps, s.Step+" still finds gaps after its rounds")
+	case SignalEnded:
+		return stop(step, stopStepEnded, cmp.Or(s.Note, s.Step+" ended with no verdict"))
+	case SignalBlocked:
+		return stop(step, stopBlocked, cmp.Or(s.Note, s.Step+" is blocked"))
+	case SignalLimited:
+		note := "An agent is at its account limit"
+		if s.Agent != "" {
+			note = s.Agent + " is at its account limit"
+		}
+		return stop(step, stopAccountLimit, note)
+	case SignalConflict:
+		return stop(queue.StepMerge, stopMergeConflict, "The code conflicts with the base branch")
+	case SignalNone:
+		if item.State == itemRunning {
+			return stop(step, stopStepEnded, "The step ended with no verdict")
+		}
+	}
+	return Action{}, false
+}
+
+func (r *ruling) stopped(item wire.QueueAutopilotItem) {
+	switch r.signal(item.Key).Kind {
+	case SignalRunning:
+		r.add(Action{Kind: ActBack, Key: item.Key})
+	case SignalMerged, SignalDone:
+		r.add(Action{Kind: ActFinish, Key: item.Key})
+	}
+}
+
+// slots gives the free slots, if an item is still open, and the state of each tracked item. Your own sessions do not
+// count. An item that this look stops, waits or finishes frees its slot at once.
+func (r *ruling) slots() (free int, open bool, tracked map[string]string) {
 	gone := map[string]bool{}
-	for _, a := range out {
+	for _, a := range r.out {
 		if a.Kind == ActStop || a.Kind == ActWaits || a.Kind == ActFinish {
 			gone[strings.ToUpper(a.Key)] = true
 		}
 	}
-	free, open := in.Slots, false
-	tracked := map[string]string{} // key → state
-	for _, item := range in.Items {
+	free = r.in.Slots
+	tracked = map[string]string{} // key → state
+	for _, item := range r.in.Items {
 		key := strings.ToUpper(item.Key)
 		tracked[key] = item.State
 		if item.State == itemRunning && !gone[key] {
@@ -299,46 +355,51 @@ func Decide(in Input) []Action {
 		}
 		open = open || item.State == itemRunning || item.State == itemWaits || item.State == itemStopped
 	}
+	return free, open, tracked
+}
 
-	inScope := 0
-	for _, row := range in.Order {
+// starts adds the new starts in the order of the map. It gives the count of rows in the scope.
+func (r *ruling) starts(free int, tracked map[string]string) (inScope int) {
+	for _, row := range r.in.Order {
 		key := strings.ToUpper(row.Key)
-		if in.Scope != nil && !in.Scope[key] {
+		if r.in.Scope != nil && !r.in.Scope[key] {
 			continue
 		}
 		inScope++
-		if !in.MayStart || row.Hold != "" || tracked[key] != "" || signal(key).Kind == SignalUnknown {
+		step, ok := r.nextStep(row, tracked)
+		if !ok || r.hold(step, row.Key) || !r.live || free <= 0 {
 			continue
 		}
-		if parent := tracked[strings.ToUpper(row.Parent)]; parent != "" && parent != itemMerged {
-			continue
-		}
-		step := queue.StepShip
-		if !row.HasSpec {
-			if in.HoldNoSpec {
-				continue
-			}
-			step = queue.StepPlan
-		}
-		if hold(step, row.Key) || !live || free <= 0 {
-			continue
-		}
-		out = append(out, Action{Kind: ActStart, Key: row.Key, Step: step, Why: row.Why})
+		r.add(Action{Kind: ActStart, Key: row.Key, Step: step, Why: row.Why})
 		free--
 	}
-	for _, step := range slices.Sorted(maps.Keys(held)) {
-		a := Action{Kind: ActHolds, Key: heldKey[step], Step: step, Agents: slices.Sorted(maps.Keys(held[step]))}
-		for _, l := range in.Limited {
-			if held[step][l.Agent] && l.Until != nil && (a.Until == nil || l.Until.After(*a.Until)) {
+	return inScope
+}
+
+// nextStep gives the step that a start of the row runs.
+func (r *ruling) nextStep(row queue.Row, tracked map[string]string) (queue.Step, bool) {
+	key := strings.ToUpper(row.Key)
+	if !r.in.MayStart || row.Hold != "" || tracked[key] != "" || r.signal(key).Kind == SignalUnknown {
+		return "", false
+	}
+	if parent := tracked[strings.ToUpper(row.Parent)]; parent != "" && parent != itemMerged {
+		return "", false
+	}
+	if row.HasSpec {
+		return queue.StepShip, true
+	}
+	return queue.StepPlan, !r.in.HoldNoSpec
+}
+
+// holds adds one action for each step that waits for the agents.
+func (r *ruling) holds() {
+	for _, step := range slices.Sorted(maps.Keys(r.held)) {
+		a := Action{Kind: ActHolds, Key: r.heldKey[step], Step: step, Agents: slices.Sorted(maps.Keys(r.held[step]))}
+		for _, l := range r.in.Limited {
+			if r.held[step][l.Agent] && l.Until != nil && (a.Until == nil || l.Until.After(*a.Until)) {
 				a.Until = l.Until
 			}
 		}
-		out = append(out, a)
+		r.add(a)
 	}
-
-	// A scope that is done turns autopilot off. A pause keeps the switch as it is.
-	if live && in.Scope != nil && inScope == 0 && !open {
-		out = append(out, Action{Kind: ActTurnOff, Reason: scopeDone})
-	}
-	return out
 }
