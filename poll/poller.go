@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/code"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/source"
 	engine "github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
@@ -26,6 +28,13 @@ type (
 	TrackerRead = source.TrackerRead
 	ItemDiff    = source.ItemDiff
 	Categories  = source.Categories
+)
+
+// The link rules are in internal/code.
+type (
+	LinkRules = settings.LinkRules
+	Links     = code.Links
+	Worktree  = code.Worktree
 )
 
 var CategoriesOf = source.CategoriesOf

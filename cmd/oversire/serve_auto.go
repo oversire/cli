@@ -602,7 +602,7 @@ func (d needsServe) repos() (out []needs.Repo) {
 		links := plan.Links
 		links.Changes = map[string][]provider.ChangeRequest{repo.Path: prs}
 		out = append(out, needs.Repo{Path: repo.Path, Runs: runs, PRs: prs,
-			ItemOf: func(r wire.CIRun) string { return links.OfRun(repo.Path, r) }})
+			ItemOf: func(r wire.CIRun) string { return links.OfRun(repo.Path, r.Linked()) }})
 	}
 	return out
 }
@@ -792,7 +792,7 @@ func (d noticesServe) itemOfRun(repo string, r wire.CIRun) string {
 	links := d.plan().Links
 	prs, _ := d.feed.Changes(repo)
 	links.Changes = map[string][]provider.ChangeRequest{repo: prs}
-	return links.OfRun(repo, r)
+	return links.OfRun(repo, r.Linked())
 }
 
 // item gives what a notice tells about an item.

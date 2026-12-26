@@ -306,7 +306,7 @@ func (x *Context) code(f *Facts) (map[string][]wire.CIRun, error) {
 		}
 		runs, _ := x.o.Docs.Runs(repo)
 		for _, run := range runs {
-			if links.OfRun(repo, run) == f.Key {
+			if links.OfRun(repo, run.Linked()) == f.Key {
 				linked[repo] = append(linked[repo], run)
 			}
 		}

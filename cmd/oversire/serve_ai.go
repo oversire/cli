@@ -193,7 +193,7 @@ func (d jobsServe) itemWork() map[string]automation.WorkState {
 		}
 		runs, _ := d.feed.Runs(repo.Path)
 		for _, r := range runs {
-			id := [3]string{links.OfRun(repo.Path, r), repo.Path, cmp.Or(r.WorkflowName, r.Name)}
+			id := [3]string{links.OfRun(repo.Path, r.Linked()), repo.Path, cmp.Or(r.WorkflowName, r.Name)}
 			if r.CreatedAt >= latest[id].CreatedAt {
 				latest[id] = r
 			}
@@ -263,7 +263,7 @@ func (d jobsServe) watched(repo string, run wire.CIRun) bool {
 	if list, ok := d.feed.Changes(repo); ok {
 		links.Changes = map[string][]provider.ChangeRequest{repo: list}
 	}
-	return busy[links.OfRun(repo, run)]
+	return busy[links.OfRun(repo, run.Linked())]
 }
 
 // sessionHost reads the sessions of the machine that runs the sessions (the setting sessions).

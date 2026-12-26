@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/vendors"
 )
@@ -89,6 +90,11 @@ type CIRun struct {
 	HeadTreeID   string `json:"headTreeId,omitempty"`
 	WorkflowPath string `json:"workflowPath,omitempty"`
 	WorkflowID   string `json:"workflowId,omitempty"`
+}
+
+// Linked gives what the link rules read of the run.
+func (r CIRun) Linked() code.LinkedRun {
+	return code.LinkedRun{Branch: r.HeadBranch, HeadSHA: r.HeadSha, Title: r.DisplayTitle}
 }
 
 type CIRunsDoc struct {

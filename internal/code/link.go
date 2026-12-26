@@ -1,4 +1,4 @@
-package poll
+package code
 
 import (
 	"regexp"
@@ -6,21 +6,20 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
 )
-
-type LinkRules = settings.LinkRules
 
 // Worktree is one checkout of an item.
 type Worktree struct{ Repo, Branch, Head, Item string }
 
+// LinkedRun holds what the link rules read of a CI run.
+type LinkedRun struct{ Branch, HeadSHA, Title string }
+
 // Links holds what is necessary to name the item of a run or a pull request.
 type Links struct {
-	Rules     LinkRules
+	Rules     settings.LinkRules
 	Worktrees []Worktree
-	Changes   map[string][]provider.ChangeRequest // by repo
-	Projects  []string                            // the identifiers of the tracked projects
+	Changes   map[string][]ChangeRequest // by repo
+	Projects  []string                   // the identifiers of the tracked projects
 }
 
 var itemKey = regexp.MustCompile(`([A-Za-z0-9]+)-[0-9]+`)
@@ -60,25 +59,25 @@ func (l Links) worktree(repo string, match func(Worktree) bool) (string, bool) {
 }
 
 // OfRun gives the item of a run, or "". The first rule wins.
-func (l Links) OfRun(repo string, r wire.CIRun) string {
+func (l Links) OfRun(repo string, r LinkedRun) string {
 	if l.Rules.Head {
-		if k, ok := l.worktree(repo, func(w Worktree) bool { return w.Head != "" && w.Head == r.HeadSha }); ok {
+		if k, ok := l.worktree(repo, func(w Worktree) bool { return w.Head != "" && w.Head == r.HeadSHA }); ok {
 			return k
 		}
 	}
-	if l.Rules.Branch && r.HeadBranch != "main" && r.HeadBranch != "develop" {
-		if k, ok := l.worktree(repo, func(w Worktree) bool { return w.Branch != "" && w.Branch == r.HeadBranch }); ok {
+	if l.Rules.Branch && r.Branch != "main" && r.Branch != "develop" {
+		if k, ok := l.worktree(repo, func(w Worktree) bool { return w.Branch != "" && w.Branch == r.Branch }); ok {
 			return k
 		}
 	}
 	if l.Rules.Prefix {
-		if k := l.keyOfBranch(r.HeadBranch); k != "" {
+		if k := l.keyOfBranch(r.Branch); k != "" {
 			return k
 		}
 	}
 	if l.Rules.PR {
 		list := l.Changes[repo]
-		if i := slices.IndexFunc(list, func(c provider.ChangeRequest) bool { return c.HeadRefName == r.HeadBranch }); i >= 0 {
+		if i := slices.IndexFunc(list, func(c ChangeRequest) bool { return c.HeadRefName == r.Branch }); i >= 0 {
 			if k := l.key(list[i].Title); k != "" {
 				return k
 			}
@@ -88,13 +87,13 @@ func (l Links) OfRun(repo string, r wire.CIRun) string {
 		}
 	}
 	if l.Rules.Trailer {
-		return l.key(r.DisplayTitle)
+		return l.key(r.Title)
 	}
 	return ""
 }
 
 // OfChange gives the item of a pull request, or "".
-func (l Links) OfChange(repo string, c provider.ChangeRequest) string {
+func (l Links) OfChange(repo string, c ChangeRequest) string {
 	if k, ok := l.worktree(repo, func(w Worktree) bool { return w.Branch != "" && w.Branch == c.HeadRefName }); ok {
 		return k
 	}

@@ -237,7 +237,7 @@ func (r *reading) runs(ctx context.Context) error {
 	links := r.links(repo, prs)
 	marks, _ := r.p.marksOf(repo, start)
 	c := r.rowContext()
-	rows := checks.RunRows(c, ci.ID(), repo, old, runs, marks, func(run wire.CIRun) string { return links.OfRun(repo, run) })
+	rows := checks.RunRows(c, ci.ID(), repo, old, runs, marks, func(run wire.CIRun) string { return links.OfRun(repo, run.Linked()) })
 	for _, run := range runs {
 		at := parseTime(run.UpdatedAt)
 		if run.Conclusion != "failure" || at.IsZero() || c.Now.Sub(at) >= failuresAge {
