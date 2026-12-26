@@ -12,6 +12,7 @@ import (
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/internal/adapter/peer"
+	checksci "github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/checks/testmap"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
@@ -203,7 +204,7 @@ func (c *cli) buildFindings(ctx context.Context, p *parts) error {
 type ciServe struct {
 	index    *ci.Index
 	logs     *ci.Logs
-	read     *poll.Reader
+	read     *checksci.VendorReader
 	poller   *poll.Poller
 	plan     func() poll.Plan
 	changes  func(repo string) ([]provider.ChangeRequest, bool)

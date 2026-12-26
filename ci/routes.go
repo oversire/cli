@@ -97,7 +97,7 @@ func (a actions) send(ctx context.Context, who server.Who, id string, in wire.Ac
 	return res.Data, nil
 }
 
-// Reader reads from the vendor in this daemon. *poll.Reader has it.
+// Reader reads from the vendor in this daemon. The VendorReader of internal/checks/ci has it.
 type Reader interface {
 	Active() bool
 	Refresh(ctx context.Context, repo string) error

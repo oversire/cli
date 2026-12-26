@@ -1,4 +1,4 @@
-package docs
+package ci
 
 import (
 	"cmp"
@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const (
@@ -31,9 +31,9 @@ type repoHistory struct {
 	since    time.Time // the first day
 	cursor   time.Time // the newest read of the runs; zero: none
 	stepped  time.Time
-	days     map[string][]wire.CIHistoryEntry // by yyyy-mm-dd, UTC
-	fetched  map[string]int                   // run id: the attempt whose jobs are read
-	failures map[string]int                   // run id
+	days     map[string][]checks.CIHistoryEntry // by yyyy-mm-dd, UTC
+	fetched  map[string]int                     // run id: the attempt whose jobs are read
+	failures map[string]int                     // run id
 }
 
 func dayStart(t time.Time) time.Time { return t.UTC().Truncate(day) }
@@ -41,11 +41,11 @@ func dayStart(t time.Time) time.Time { return t.UTC().Truncate(day) }
 func dayKey(t time.Time) string { return t.UTC().Format(time.DateOnly) }
 
 // loadHistory continues from the docs in the mirror: a new backfill costs thousands of calls.
-func (c *CI) loadHistory(repo string) (*repoHistory, error) {
-	h := &repoHistory{since: dayStart(c.b.c.Now().Add(-backfillDays * day)), days: map[string][]wire.CIHistoryEntry{},
+func (c *Keepers) loadHistory(repo string) (*repoHistory, error) {
+	h := &repoHistory{since: dayStart(c.c.Now().Add(-backfillDays * day)), days: map[string][]checks.CIHistoryEntry{},
 		fetched: map[string]int{}, failures: map[string]int{}}
 	var first, newest string
-	err := each(c.b, wire.MirrorCIHistory, repo+"/", func(_ string, d wire.CIHistoryDoc) {
+	err := each(c, kindHistory, repo+"/", func(_ string, d checks.CIHistoryDoc) {
 		first, newest = min(cmp.Or(first, d.Day), d.Day), max(newest, d.Day)
 		h.days[d.Day] = append(h.days[d.Day], d.Runs...)
 		for _, e := range d.Runs {
@@ -72,12 +72,12 @@ func (c *CI) loadHistory(repo string) (*repoHistory, error) {
 }
 
 // stepHistory makes one step for each repo whose last step is an hour old.
-func (c *CI) stepHistory(ctx context.Context) {
+func (c *Keepers) stepHistory(ctx context.Context) {
 	c.mu.Lock()
 	repos := slices.Sorted(maps.Keys(c.noted))
 	c.mu.Unlock()
 	for _, repo := range repos {
-		adapter, ok := c.src.CI(repo)
+		adapter, ok := c.c.Source.CI(repo)
 		if !ok || ctx.Err() != nil || c.degraded() {
 			continue
 		}
@@ -85,12 +85,12 @@ func (c *CI) stepHistory(ctx context.Context) {
 		if h == nil {
 			var err error
 			if h, err = c.loadHistory(repo); err != nil {
-				c.b.c.Log.Warn("docs: history", "repo", repo, "err", err)
+				c.c.Log.WarnContext(ctx, "docs: history", "repo", repo, "err", err)
 				continue
 			}
 			c.history[repo] = h
 		}
-		now := c.b.c.Now()
+		now := c.c.Now()
 		if now.Sub(h.stepped) < historyEvery {
 			continue
 		}
@@ -100,7 +100,7 @@ func (c *CI) stepHistory(ctx context.Context) {
 		}
 		runs, err := c.readRuns(ctx, adapter, repo, from, time.Time{})
 		if err != nil {
-			c.b.c.Log.Debug("docs: history", "repo", repo, "err", err)
+			c.c.Log.DebugContext(ctx, "docs: history", "repo", repo, "err", err)
 			continue
 		}
 		h.upsert(runs)
@@ -111,21 +111,21 @@ func (c *CI) stepHistory(ctx context.Context) {
 }
 
 // readRuns reads all pages of one window. GitHub gives at most 1000 runs for one window, so a full one splits in two.
-func (c *CI) readRuns(ctx context.Context, adapter provider.CIProvider, repo string, from, to time.Time) ([]wire.CIRun, error) {
-	var out []wire.CIRun
+func (c *Keepers) readRuns(ctx context.Context, adapter checks.CIProvider, repo string, from, to time.Time) ([]checks.CIRun, error) {
+	var out []checks.CIRun
 	for page := 1; page <= historyPages; page++ {
-		runs, err := adapter.Runs(ctx, provider.RunQuery{Repo: adapter.RepoRef(repo), Since: from, Until: to, Page: page, Limit: provider.RunPageSize})
+		runs, err := adapter.Runs(ctx, checks.RunQuery{Repo: adapter.RepoRef(repo), Since: from, Until: to, Page: page, Limit: checks.RunPageSize})
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, runs...)
-		if len(runs) < provider.RunPageSize {
+		if len(runs) < checks.RunPageSize {
 			return out, nil
 		}
 	}
 	last := to
 	if last.IsZero() {
-		last = dayStart(c.b.c.Now())
+		last = dayStart(c.c.Now())
 	}
 	days := int(last.Sub(from) / day)
 	if days < 1 {
@@ -140,23 +140,23 @@ func (c *CI) readRuns(ctx context.Context, adapter provider.CIProvider, repo str
 	return append(a, b...), err
 }
 
-func (h *repoHistory) upsert(runs []wire.CIRun) {
+func (h *repoHistory) upsert(runs []checks.CIRun) {
 	for _, r := range runs {
 		at, err := time.Parse(time.RFC3339, r.CreatedAt)
 		if err != nil {
 			continue
 		}
 		key := dayKey(at)
-		if i := slices.IndexFunc(h.days[key], func(e wire.CIHistoryEntry) bool { return e.Run.ID == r.ID }); i >= 0 {
+		if i := slices.IndexFunc(h.days[key], func(e checks.CIHistoryEntry) bool { return e.Run.ID == r.ID }); i >= 0 {
 			h.days[key][i].Run = r
 		} else {
-			h.days[key] = append(h.days[key], wire.CIHistoryEntry{Run: r, Jobs: []wire.CIJob{}})
+			h.days[key] = append(h.days[key], checks.CIHistoryEntry{Run: r, Jobs: []checks.CIJob{}})
 		}
 	}
 }
 
 // readHistoryJobs reads the jobs of the completed runs that lack them, the newest days first.
-func (c *CI) readHistoryJobs(ctx context.Context, adapter provider.CIProvider, repo string, h *repoHistory) {
+func (c *Keepers) readHistoryJobs(ctx context.Context, adapter checks.CIProvider, repo string, h *repoHistory) {
 	reads := 0
 	days := slices.Sorted(maps.Keys(h.days))
 	slices.Reverse(days)
@@ -173,7 +173,7 @@ func (c *CI) readHistoryJobs(ctx context.Context, adapter provider.CIProvider, r
 			reads++
 			jobs, err := adapter.AllJobs(ctx, runRef(adapter, repo, e.Run.ID, attempt))
 			switch {
-			case errors.Is(err, provider.ErrRateLimited) || ctx.Err() != nil:
+			case errors.Is(err, vendors.ErrRateLimited) || ctx.Err() != nil:
 				return
 			case err != nil:
 				// A run that never answers stays without jobs.
@@ -188,11 +188,11 @@ func (c *CI) readHistoryJobs(ctx context.Context, adapter provider.CIProvider, r
 }
 
 // writeHistory drops the old days and writes one doc for each day of the window, also for a day with no run.
-func (c *CI) writeHistory(ctx context.Context, repo string, h *repoHistory) {
+func (c *Keepers) writeHistory(ctx context.Context, repo string, h *repoHistory) {
 	if ctx.Err() != nil {
 		return
 	}
-	now := c.b.c.Now()
+	now := c.c.Now()
 	limit := dayStart(now.Add(-historyDays * day))
 	for key, entries := range h.days {
 		if key < dayKey(limit) {
@@ -202,7 +202,7 @@ func (c *CI) writeHistory(ctx context.Context, repo string, h *repoHistory) {
 			delete(h.days, key)
 		}
 	}
-	var w batch
+	var w []Doc
 	made := map[string]bool{}
 	from := h.since
 	if from.Before(limit) {
@@ -215,39 +215,39 @@ func (c *CI) writeHistory(ctx context.Context, repo string, h *repoHistory) {
 				id += "/" + strconv.Itoa(part)
 			}
 			made[id] = true
-			w.add(wire.MirrorCIHistory, id, doc)
+			w = append(w, Doc{kindHistory, id, doc})
 		}
 	}
-	old, err := c.b.c.Store.Docs(wire.MirrorCIHistory, repo+"/")
+	err := c.c.Docs.Each(kindHistory, repo+"/", func(id string, _ []byte) error {
+		if !made[id] {
+			w = append(w, Doc{Kind: kindHistory, ID: id})
+		}
+		return nil
+	})
 	if err != nil {
-		c.b.c.Log.Warn("docs: history", "repo", repo, "err", err)
+		c.c.Log.WarnContext(ctx, "docs: history", "repo", repo, "err", err)
 		return
-	}
-	for _, d := range old {
-		if !made[d.ID] {
-			w.drop(wire.MirrorCIHistory, d.ID)
-		}
 	}
 	c.put(ctx, w)
 }
 
 // parts gives the docs of one day. A large day drops the steps of its passed jobs, then splits.
 // past: the day ended more than 24 hours ago.
-func parts(repo, key string, entries []wire.CIHistoryEntry, past bool) []wire.CIHistoryDoc {
+func parts(repo, key string, entries []checks.CIHistoryEntry, past bool) []checks.CIHistoryDoc {
 	entries = slices.Clone(entries)
-	slices.SortFunc(entries, func(a, b wire.CIHistoryEntry) int {
+	slices.SortFunc(entries, func(a, b checks.CIHistoryEntry) int {
 		return cmp.Or(strings.Compare(a.Run.CreatedAt, b.Run.CreatedAt), strings.Compare(a.Run.ID, b.Run.ID))
 	})
-	final := past && !slices.ContainsFunc(entries, func(e wire.CIHistoryEntry) bool { return e.Run.Status != statusComplete })
-	doc := func(e []wire.CIHistoryEntry) wire.CIHistoryDoc {
-		return wire.CIHistoryDoc{Repo: repo, Day: key, Final: final, Runs: list(e)}
+	final := past && !slices.ContainsFunc(entries, func(e checks.CIHistoryEntry) bool { return e.Run.Status != statusComplete })
+	doc := func(e []checks.CIHistoryEntry) checks.CIHistoryDoc {
+		return checks.CIHistoryDoc{Repo: repo, Day: key, Final: final, Runs: list(e)}
 	}
 	size := func(v any) int {
 		b, _ := json.Marshal(v)
 		return len(b)
 	}
 	if size(doc(entries)) <= historyDocBytes {
-		return []wire.CIHistoryDoc{doc(entries)}
+		return []checks.CIHistoryDoc{doc(entries)}
 	}
 	for i := range entries {
 		jobs := slices.Clone(entries[i].Jobs)
@@ -258,7 +258,7 @@ func parts(repo, key string, entries []wire.CIHistoryEntry, past bool) []wire.CI
 		}
 		entries[i].Jobs = jobs
 	}
-	var out []wire.CIHistoryDoc
+	var out []checks.CIHistoryDoc
 	from, bytes := 0, 0
 	for i, e := range entries {
 		n := size(e)

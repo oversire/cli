@@ -1,4 +1,4 @@
-package docs
+package ci
 
 import (
 	"cmp"
@@ -8,23 +8,25 @@ import (
 	"slices"
 	"time"
 
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
-// stateEvery is the shortest time between two writes that change only the times.
-const stateEvery = time.Minute
+const (
+	// stateEvery is the shortest time between two writes that change only the times.
+	stateEvery = time.Minute
+	stateID    = "home" // the id of the one ciState document
+)
 
 type stateKeeper struct {
 	polledAt map[string]time.Time
-	last     wire.CIStateDoc // the doc that the keeper wrote
+	last     checks.CIStateDoc // the doc that the keeper wrote
 	wrote    time.Time
 }
 
-func (s *stateKeeper) load(b *Book) {
+func (s *stateKeeper) load(docs Docs) {
 	*s = stateKeeper{polledAt: map[string]time.Time{}}
-	var d wire.CIStateDoc
-	if b.read(wire.MirrorCIState, homeID, &d) {
+	var d checks.CIStateDoc
+	if docs.Read(kindState, stateID, &d) {
 		for _, r := range d.Repos {
 			if r.PolledAt != nil {
 				s.polledAt[r.Repo] = *r.PolledAt
@@ -34,66 +36,66 @@ func (s *stateKeeper) load(b *Book) {
 }
 
 // budget gives the lowest quota that the gates and the polls know, or nil.
-func (c *CI) budget() *wire.CIBudget {
-	now := c.b.c.Now()
-	var all []wire.CIBudget
-	if c.gates != nil {
-		for _, s := range c.gates.Status() {
+func (c *Keepers) budget() *checks.CIBudget {
+	now := c.c.Now()
+	var all []checks.CIBudget
+	if c.c.Gates != nil {
+		for _, s := range c.c.Gates.Status() {
 			all = slices.AppendSeq(all, maps.Values(s.Budgets))
 		}
 	}
-	for _, p := range c.b.polls() {
-		if p.budget != nil {
-			all = append(all, *p.budget)
+	for _, p := range c.c.Polls() {
+		if p.Budget != nil {
+			all = append(all, *p.Budget)
 		}
 	}
-	all = slices.DeleteFunc(all, func(b wire.CIBudget) bool { return b.Limit <= 0 || !b.ResetAt.After(now) })
+	all = slices.DeleteFunc(all, func(b checks.CIBudget) bool { return b.Limit <= 0 || !b.ResetAt.After(now) })
 	if len(all) == 0 {
 		return nil
 	}
-	low := slices.MinFunc(all, func(a, b wire.CIBudget) int {
+	low := slices.MinFunc(all, func(a, b checks.CIBudget) int {
 		return cmp.Compare(float64(a.Remaining)/float64(a.Limit), float64(b.Remaining)/float64(b.Limit))
 	})
 	return &low
 }
 
 // degraded: below 10 % of the quota is left.
-func (c *CI) degraded() bool {
+func (c *Keepers) degraded() bool {
 	b := c.budget()
 	return b != nil && b.Remaining < b.Limit/10
 }
 
 // ciName is the display name of a CI vendor.
-func ciName(a provider.CIProvider) string {
+func ciName(a checks.CIProvider) string {
 	if a.ID() == "github-actions" {
 		return "GitHub Actions"
 	}
 	return a.ID()
 }
 
-func (c *CI) writeState(ctx context.Context) {
-	polls := c.b.polls()
+func (c *Keepers) writeState(ctx context.Context) {
+	polls := c.c.Polls()
 	c.mu.Lock()
 	repos := slices.Collect(maps.Keys(c.noted))
 	c.mu.Unlock()
 	for repo, p := range polls {
-		c.state.polledAt[repo] = p.at.UTC()
+		c.state.polledAt[repo] = p.At.UTC()
 		repos = append(repos, repo)
 	}
 	slices.Sort(repos)
-	now := c.b.c.Now()
+	now := c.c.Now()
 	// The daemon has no cloud link, so the source is always a poll.
-	d := wire.CIStateDoc{Source: wire.CISourcePoll, Degraded: c.degraded(), Budget: c.budget(), Repos: []wire.CIRepoState{}}
+	d := checks.CIStateDoc{Source: checks.CISourcePoll, Degraded: c.degraded(), Budget: c.budget(), Repos: []checks.CIRepoState{}}
 	for _, repo := range slices.Compact(repos) {
-		a, ok := c.src.CI(repo)
+		a, ok := c.c.Source.CI(repo)
 		if !ok {
 			continue
 		}
 		caps := []string{}
-		for _, x := range provider.Capabilities(a) {
+		for _, x := range c.c.Capabilities(a) {
 			caps = append(caps, string(x))
 		}
-		d.Repos = append(d.Repos, wire.CIRepoState{Repo: repo, CI: ciName(a), Capabilities: caps})
+		d.Repos = append(d.Repos, checks.CIRepoState{Repo: repo, CI: ciName(a), Capabilities: caps})
 	}
 	if len(d.Repos) == 0 {
 		return
@@ -109,14 +111,12 @@ func (c *CI) writeState(ctx context.Context) {
 			d.Repos[i].PolledAt = &at
 		}
 	}
-	var w batch
-	w.add(wire.MirrorCIState, homeID, d)
-	if c.put(ctx, w) {
+	if c.put(ctx, []Doc{{kindState, stateID, d}}) {
 		c.state.last, c.state.wrote = d, now
 	}
 }
 
-func stripTimes(repos []wire.CIRepoState) []wire.CIRepoState {
+func stripTimes(repos []checks.CIRepoState) []checks.CIRepoState {
 	out := slices.Clone(repos)
 	for i := range out {
 		out[i].PolledAt = nil
