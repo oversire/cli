@@ -1,13 +1,14 @@
-package ciredirect
+package checks
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
 
 func replacement(t *testing.T, cmd string) string {
 	t.Helper()
-	r, ok := Rules{}.Match(cmd)
+	r, ok := matchCIPoll(cmd)
 	if !ok {
 		t.Fatalf("no match: %s", cmd)
 	}
@@ -15,7 +16,7 @@ func replacement(t *testing.T, cmd string) string {
 }
 
 func TestMatchGhRunWatch(t *testing.T) {
-	r, ok := Rules{}.Match("gh run watch 18233412 --exit-status")
+	r, ok := matchCIPoll("gh run watch 18233412 --exit-status")
 	if !ok || r.Replacement != "oversire ci wait 18233412" || r.Command != "gh run watch 18233412 --exit-status" {
 		t.Fatalf("%+v %v", r, ok)
 	}
@@ -41,7 +42,7 @@ func TestMatchGhRunView(t *testing.T) {
 			t.Errorf("%s: got %s, want %s", cmd, got, want)
 		}
 	}
-	if _, ok := (Rules{}).Match("gh run view 1 --web"); ok {
+	if _, ok := matchCIPoll("gh run view 1 --web"); ok {
 		t.Fatal("--web must pass")
 	}
 }
@@ -77,7 +78,7 @@ func TestMatchPrChecks(t *testing.T) {
 			t.Errorf("%s: got %s, want %s", cmd, got, want)
 		}
 	}
-	if _, ok := (Rules{}).Match("gh pr checks 5 --web"); ok {
+	if _, ok := matchCIPoll("gh pr checks 5 --web"); ok {
 		t.Fatal("--web must pass")
 	}
 }
@@ -107,7 +108,7 @@ func TestMatchCompound(t *testing.T) {
 		"if gh run view 1; then echo ok; fi",
 		"gh run watch 1 > out.txt",
 	} {
-		if _, ok := (Rules{}).Match(cmd); !ok {
+		if _, ok := matchCIPoll(cmd); !ok {
 			t.Errorf("no match: %q", cmd)
 		}
 	}
@@ -117,14 +118,14 @@ func TestMatchCompound(t *testing.T) {
 		"git commit -m \"$(cat <<'EOF'\ngh run watch is refused\nEOF\n)\"",
 		"cat <<EOF\ngh run list\nEOF",
 	} {
-		if r, ok := (Rules{}).Match(cmd); ok {
+		if r, ok := matchCIPoll(cmd); ok {
 			t.Errorf("match: %q -> %s", cmd, r.Replacement)
 		}
 	}
 }
 
 func TestMatchMore(t *testing.T) {
-	r, ok := Rules{}.Match("gh run watch 1 && gh run view 2; glab ci status")
+	r, ok := matchCIPoll("gh run watch 1 && gh run view 2; glab ci status")
 	if !ok || r.Replacement != "oversire ci wait 1" || !strings.Contains(r.Reason, "2 more CI polls") {
 		t.Fatalf("%+v", r)
 	}
@@ -137,7 +138,7 @@ func TestMatchMore(t *testing.T) {
 
 func TestMatchEscape(t *testing.T) {
 	for _, cmd := range []string{"OVERSIRE_CI_REDIRECT=0 gh run watch 3", "FOO=1 OVERSIRE_CI_REDIRECT=0 gh run watch 3", "env OVERSIRE_CI_REDIRECT=0 gh run watch 3"} {
-		if _, ok := (Rules{}).Match(cmd); ok {
+		if _, ok := matchCIPoll(cmd); ok {
 			t.Errorf("match: %s", cmd)
 		}
 	}
@@ -145,8 +146,25 @@ func TestMatchEscape(t *testing.T) {
 
 func TestMatchOther(t *testing.T) {
 	for _, cmd := range []string{"gh pr view 3", "gh run rerun 3", "git push", "gh run watch '3", `gh run "watch`, "", "gh", "gh run", "glab mr list", "command -v gh"} {
-		if r, ok := (Rules{}).Match(cmd); ok {
+		if r, ok := matchCIPoll(cmd); ok {
 			t.Errorf("match: %q -> %s", cmd, r.Replacement)
+		}
+	}
+}
+
+func TestCIGateRefuse(t *testing.T) {
+	g := NewCIGate()
+	if reason, ok := g.Refuse("", "Bash", json.RawMessage(`{"command":"gh run watch 9"}`)); !ok || !strings.Contains(reason, "oversire ci wait 9") {
+		t.Fatalf("%v %q", ok, reason)
+	}
+	for _, c := range []struct{ tool, in string }{
+		{"Read", `{"command":"gh run watch 9"}`},
+		{"Bash", `{`},
+		{"Bash", `{"command":"go test ./..."}`},
+		{"Bash", `null`},
+	} {
+		if _, ok := g.Refuse("", c.tool, json.RawMessage(c.in)); ok {
+			t.Errorf("refused %s %s", c.tool, c.in)
 		}
 	}
 }

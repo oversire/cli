@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/approve"
-	"github.com/oversire/cli/ciredirect"
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/verify"
 	"github.com/oversire/cli/internal/cli/hook"
 	"github.com/oversire/cli/internal/core/config"
@@ -243,7 +243,7 @@ func (c *cli) hook(ctx context.Context, args []string) error {
 		h.Gates = append(h.Gates, hook.NamedGate{Name: "pace", Gate: pace.NewGate(pace.GatePath(data), h.Clock)})
 	}
 	if ciOn {
-		h.Gates = append(h.Gates, hook.NamedGate{Name: "ci", Gate: ciredirect.NewGate()})
+		h.Gates = append(h.Gates, hook.NamedGate{Name: "ci", Gate: checks.NewCIGate()})
 	}
 	if verifyOn {
 		g := verify.NewGate(os.Getenv)

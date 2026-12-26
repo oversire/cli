@@ -1,7 +1,7 @@
-// Package ciredirect finds CI polls of gh and glab in a shell command, and names the oversire ci command that replaces them.
-package ciredirect
+package checks
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"path"
@@ -11,64 +11,85 @@ import (
 	"github.com/oversire/cli/internal/core/shellcmd"
 )
 
-// Escape is the env prefix that lets a command pass.
-const Escape = "OVERSIRE_CI_REDIRECT=0"
+// The CI redirect finds CI polls of gh and glab in a shell command, and names the oversire ci command that replaces
+// them.
 
-// Redirect is one refused command.
-type Redirect struct {
+// ciEscape is the env prefix that lets a command pass.
+const ciEscape = "OVERSIRE_CI_REDIRECT=0"
+
+// ciRedirect is one refused command.
+type ciRedirect struct {
 	Command     string // the matched simple command, for example "gh run watch 18233412"
 	Replacement string // the oversire ci command, for example "oversire ci wait 18233412"
 	Reason      string // the full text for the agent
 }
 
-// Rules is the rule set. It has no state.
-type Rules struct{}
+// CIGate refuses the shell calls that poll CI. It implements hook.Gate.
+type CIGate struct{}
+
+// NewCIGate makes the gate.
+func NewCIGate() *CIGate { return &CIGate{} }
+
+// Refuse gives the reason for a Bash call that polls CI. Another tool, or a bad input, is not refused.
+func (*CIGate) Refuse(_, tool string, input json.RawMessage) (reason string, refused bool) {
+	if tool != "Bash" {
+		return "", false
+	}
+	var in struct {
+		Command string `json:"command"`
+	}
+	if json.Unmarshal(input, &in) != nil {
+		return "", false
+	}
+	r, ok := matchCIPoll(in.Command)
+	return r.Reason, ok
+}
 
 var (
 	pullURL    = regexp.MustCompile(`/pull/([0-9]+)`)
 	digitsOnly = regexp.MustCompile(`^[0-9]+$`)
 )
 
-// Match finds the CI polls in a command line. It names the first one. A line that does not parse never matches.
-func (Rules) Match(command string) (Redirect, bool) {
+// matchCIPoll finds the CI polls in a command line. It names the first one. A line that does not parse never matches.
+func matchCIPoll(command string) (ciRedirect, bool) {
 	cmds, ok := shellcmd.Split(command)
 	if !ok {
-		return Redirect{}, false
+		return ciRedirect{}, false
 	}
-	var found []Redirect
+	var found []ciRedirect
 	for _, c := range cmds {
 		if r, ok := matchSimple(shellcmd.WithoutRedirects(c)); ok {
 			found = append(found, r)
 		}
 	}
 	if len(found) == 0 {
-		return Redirect{}, false
+		return ciRedirect{}, false
 	}
 	first := found[0]
-	first.Reason = reason(first.Replacement, len(found)-1)
+	first.Reason = redirectReason(first.Replacement, len(found)-1)
 	return first, true
 }
 
-func reason(replacement string, more int) string {
+func redirectReason(replacement string, more int) string {
 	var b strings.Builder
 	b.WriteString("OverSire refused this command. Use: " + replacement + "\n")
 	if more > 0 {
 		fmt.Fprintf(&b, "The command line has %d more CI polls. Replace them in the same way.\n", more)
 	}
 	b.WriteString("OverSire watches CI for all agents and keeps the GitHub quota.\n")
-	b.WriteString("If oversire ci cannot help (exit 3, or the repo is not tracked), run the command again with " + Escape + " in front.")
+	b.WriteString("If oversire ci cannot help (exit 3, or the repo is not tracked), run the command again with " + ciEscape + " in front.")
 	return b.String()
 }
 
-func matchSimple(w []shellcmd.Word) (Redirect, bool) {
-	prog, escaped := shellcmd.Program(w, Escape)
+func matchSimple(w []shellcmd.Word) (ciRedirect, bool) {
+	prog, escaped := shellcmd.Program(w, ciEscape)
 	if escaped || len(prog) == 0 {
-		return Redirect{}, false
+		return ciRedirect{}, false
 	}
 	return matchProgram(prog)
 }
 
-func matchProgram(w []shellcmd.Word) (Redirect, bool) {
+func matchProgram(w []shellcmd.Word) (ciRedirect, bool) {
 	args := make([]string, len(w)-1)
 	for i, a := range w[1:] {
 		args[i] = a.Text
@@ -81,14 +102,14 @@ func matchProgram(w []shellcmd.Word) (Redirect, bool) {
 		out = glabRule(args)
 	}
 	if out == nil {
-		return Redirect{}, false
+		return ciRedirect{}, false
 	}
 	cmd := make([]string, len(w))
 	for i, x := range w {
 		cmd[i] = shellcmd.Quote(x.Text)
 	}
 	cmd[0] = path.Base(w[0].Text)
-	return Redirect{Command: strings.Join(cmd, " "), Replacement: "oversire ci " + strings.Join(out, " ")}, true
+	return ciRedirect{Command: strings.Join(cmd, " "), Replacement: "oversire ci " + strings.Join(out, " ")}, true
 }
 
 // flagDef names a flag of gh or glab. key is the name that the rule reads. value is true when the flag takes a value.
@@ -211,8 +232,8 @@ var (
 		flagDef{"output", true, []string{"-F", "--output"}})
 )
 
-// states maps the gh --status values to the CIRollupState values. Other values drop.
-var states = map[string]string{"failure": "failure", "in_progress": "running", "queued": "pending", "success": "success", "cancelled": "cancelled"}
+// ghStates maps the gh --status values to the CIRollupState values. Other values drop.
+var ghStates = map[string]string{"failure": "failure", "in_progress": "running", "queued": "pending", "success": "success", "cancelled": "cancelled"}
 
 // ghRule gives the arguments of the oversire ci command for a gh command, or nil.
 func ghRule(args []string) []string {
@@ -286,7 +307,7 @@ func ghRunList(p parsed) []string {
 				out = append(out, "--limit", o.value)
 			}
 		case "state":
-			if s, ok := states[o.value]; ok {
+			if s, ok := ghStates[o.value]; ok {
 				out = append(out, "--state", s)
 			}
 		case "json":
