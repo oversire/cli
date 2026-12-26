@@ -307,7 +307,9 @@ type ResumeRequest struct {
 	At *time.Time `json:"at,omitempty"`
 }
 
-// RunnerSessionState is the state of a session of the oversire runtime.
+// Go-only: RunnerSessionState is the state of a session of the oversire runtime.
+//
+//contract:work-order
 type RunnerSessionState string
 
 const (
@@ -323,29 +325,43 @@ const (
 // Ended is true for done and failed.
 func (s RunnerSessionState) Ended() bool { return s == SessionDone || s == SessionFailed }
 
-// RunnerSession is a session of the oversire runtime on a runner. ID is Session.ID.
+// Collection runner-sessions: a session of the oversire runtime on a runner (id = session.id). Only the hub writes
+// it, from the session messages of the runner. The full transcript stays on the runner.
+//
+//contract:work-order
 type RunnerSession struct {
-	ID         string             `json:"id"`
-	Runner     string             `json:"runner"`
-	Session    SessionRef         `json:"session"`
-	Order      string             `json:"order"`
-	Agent      string             `json:"agent"`
-	Repo       string             `json:"repo"`
-	Branch     string             `json:"branch,omitempty"`
-	Item       *ItemRef           `json:"item,omitempty"`
-	State      RunnerSessionState `json:"state"`
-	Summary    string             `json:"summary,omitempty"`
-	Permission *PermissionPrompt  `json:"permission,omitempty"`
-	Question   *RunnerQuestion    `json:"question,omitempty"`
-	Error      string             `json:"error,omitempty"`
-	View       SessionView        `json:"view,omitempty"` // empty: chat
-	StartedAt  time.Time          `json:"startedAt"`
-	UpdatedAt  time.Time          `json:"updatedAt"`
+	ID string `json:"id" contract:"minLength=1"`
+	// The runner device id.
+	Runner  string     `json:"runner" contract:"minLength=1"`
+	Session SessionRef `json:"session" contract:"ref=refs.SessionRef"`
+	// The sessionStart order.
+	Order string `json:"order" contract:"minLength=1"`
+	// The harness, for example claude.
+	Agent  string             `json:"agent"`
+	Repo   string             `json:"repo"`
+	Branch string             `json:"branch,omitempty"`
+	Item   *ItemRef           `json:"item,omitempty" contract:"ref=refs.ItemRef"`
+	State  RunnerSessionState `json:"state"`
+	// The last short summary of the transcript.
+	Summary    string            `json:"summary,omitempty" contract:"maxLength=500"`
+	Permission *PermissionPrompt `json:"permission,omitempty"`
+	Question   *RunnerQuestion   `json:"question,omitempty"`
+	Error      string            `json:"error,omitempty"`
+	// Absent: chat.
+	View      SessionView `json:"view,omitempty" contract:"ref=daemon.SessionView"`
+	StartedAt time.Time   `json:"startedAt"`
+	UpdatedAt time.Time   `json:"updatedAt"`
 }
 
 // The time spans of the agent sessions. Contract: contract/schema/agent-span.json.
 
-// SpanKind is the kind of a span. Open set: keep a value that you do not know and count it as no kind.
+// The kind of the span. Open set. The five counted kinds: model (the wait on the LLM), machine (a program on this
+// machine), remote (a wait on another host), you (the agent waits on the user), tool (a tool that the harness runs
+// itself). subagent marks the time that a session waits on its subagent (Task or Agent tool, or the task
+// notification of a background subagent). It is not agent time: only the spans of the subagent count. A reader
+// keeps a value that it does not know and counts it as no kind.
+//
+//contract:agent-span AgentSpanKind open minLength=1
 type SpanKind string
 
 // The five counted kinds, and SpanSubagent: the wait on a subagent, which is not agent time.

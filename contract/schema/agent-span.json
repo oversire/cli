@@ -5,313 +5,851 @@
   "description": "The time spans of the agent sessions. Each daemon makes one AgentSpan row for each span of the sessions of its machine. A member daemon sends its new rows to home (POST /v1/spans/rows, AgentSpanAppend). Home keeps all rows and answers GET /v1/items/{key}/time (AgentTimePage) and GET /v1/items/{key}/spans (AgentSpanPage). A row is not an event row: it stays in the group. No row goes to the cloud or to the AI recap. A row holds no arguments and no prompt text. Each time has milliseconds.",
   "x-oversire-schema": 1,
   "$defs": {
-    "Date": { "description": "A time with milliseconds, for example 2026-12-13T19:31:05.874Z.", "type": "string", "format": "date-time" },
+    "AgentAtWork": {
+      "additionalProperties": false,
+      "description": "A stretch of the wall time with the same count of agents at work. blocked: each agent at work waits on you.",
+      "properties": {
+        "agents": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "blocked": {
+          "type": "boolean"
+        },
+        "end": {
+          "$ref": "#/$defs/Date"
+        },
+        "start": {
+          "$ref": "#/$defs/Date"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "agents",
+        "blocked"
+      ],
+      "type": "object"
+    },
+    "AgentSpan": {
+      "additionalProperties": false,
+      "description": "One stretch of time of one agent. A span inside another span of the same agent takes that time from it.",
+      "properties": {
+        "agent": {
+          "description": "The OverSire agent name.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "approx": {
+          "description": "True when the end of a you span is not the time of the decision: the span ends at the tool result or the refusal and includes the run of the tool. Absent: false.",
+          "type": "boolean"
+        },
+        "end": {
+          "$ref": "#/$defs/Date",
+          "description": "Not before start."
+        },
+        "harness": {
+          "description": "An agent-wire harness name, for example claude or codex.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "host": {
+          "description": "The other machine of a remote span, when known.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "description": "<origin>:<native id>. claude: a Claude transcript span, codex, omp, opencode: a span of a vendor session file (both OpenCode harnesses use opencode), hook: a hook span, cmd: a command report, visor: a visor span. A repeat id is not a new row.",
+          "pattern": "^[a-z]+:\\S+$",
+          "type": "string"
+        },
+        "item": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/AgentSpanKind"
+        },
+        "machine": {
+          "$ref": "daemon.json#/$defs/MachineName"
+        },
+        "model": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "name": {
+          "description": "The tool name. For a shell command: the command head, never the arguments. At most 80 code points. The daemon clears it after 90 days.",
+          "maxLength": 80,
+          "minLength": 1,
+          "type": "string"
+        },
+        "outputTokens": {
+          "description": "The output tokens of a model span.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "parent": {
+          "description": "The id of the span that holds this span.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "parentItem": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "token-usage.json#/$defs/UsagePhase"
+        },
+        "project": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "repo": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "runtime": {
+          "description": "cli, orca or oversire. Open set.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "session": {
+          "description": "The harness session id.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/AgentSpanSource"
+        },
+        "start": {
+          "$ref": "#/$defs/Date"
+        },
+        "sub": {
+          "$ref": "#/$defs/AgentSpanSub"
+        },
+        "subagent": {
+          "description": "The agent id of the subagent. Absent: the main session.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "subagentType": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "tie": {
+          "$ref": "#/$defs/AgentSpanTie"
+        },
+        "turn": {
+          "description": "The prompt count of its transcript. 1 for the first prompt.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "waitsOn": {
+          "description": "The subagent id of a subagent span.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "start",
+        "end",
+        "machine",
+        "harness",
+        "session",
+        "kind",
+        "source"
+      ],
+      "type": "object"
+    },
+    "AgentSpanAppend": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/spans/rows.",
+      "properties": {
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/AgentSpan"
+          },
+          "maxItems": 500,
+          "type": "array"
+        }
+      },
+      "required": [
+        "rows"
+      ],
+      "type": "object"
+    },
+    "AgentSpanAppendResult": {
+      "additionalProperties": false,
+      "description": "The answer of POST /v1/spans/rows. accepted counts the new rows; a repeat id is not new.",
+      "properties": {
+        "accepted": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "head": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "accepted",
+        "head"
+      ],
+      "type": "object"
+    },
     "AgentSpanKind": {
       "description": "The kind of the span. Open set. The five counted kinds: model (the wait on the LLM), machine (a program on this machine), remote (a wait on another host), you (the agent waits on the user), tool (a tool that the harness runs itself). subagent marks the time that a session waits on its subagent (Task or Agent tool, or the task notification of a background subagent). It is not agent time: only the spans of the subagent count. A reader keeps a value that it does not know and counts it as no kind.",
-      "type": "string", "minLength": 1
+      "minLength": 1,
+      "type": "string"
     },
-    "AgentSpanSub": {
-      "description": "The sub-kind. Open set. model: response. machine: test, build, git, queue, background, other. remote: ci, verify, git, gh, http, ssh, deps, web, mcp, tracker, review. you: approval, question, plan. tool: read, edit, search, mcp, other. An exec tool is machine/other.",
-      "type": "string", "minLength": 1
+    "AgentSpanPage": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/items/{key}/spans: the spans in start order. The agent filter: absent or empty = all agents, main = the main session, any other value = a subagent id.",
+      "properties": {
+        "more": {
+          "type": "boolean"
+        },
+        "next": {
+          "description": "The after value of the next page.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "spans": {
+          "items": {
+            "$ref": "#/$defs/AgentSpan"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "spans",
+        "next",
+        "more"
+      ],
+      "type": "object"
+    },
+    "AgentSpanReport": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/spans: an OverSire command reports its own wait. The daemon writes a child span inside the shell span of the command. The route refuses an empty name.",
+      "properties": {
+        "end": {
+          "$ref": "#/$defs/Date"
+        },
+        "harness": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "host": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/AgentSpanKind"
+        },
+        "name": {
+          "description": "The command head, for example oversire ci wait.",
+          "maxLength": 80,
+          "minLength": 1,
+          "type": "string"
+        },
+        "session": {
+          "description": "The harness session id.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "start": {
+          "$ref": "#/$defs/Date"
+        },
+        "sub": {
+          "$ref": "#/$defs/AgentSpanSub"
+        },
+        "subagent": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "harness",
+        "session",
+        "start",
+        "end",
+        "kind",
+        "sub",
+        "name"
+      ],
+      "type": "object"
+    },
+    "AgentSpanRowsPage": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/spans/rows: the rows for a new home, in order.",
+      "properties": {
+        "more": {
+          "type": "boolean"
+        },
+        "next": {
+          "description": "The after value of the next page.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/AgentSpan"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "rows",
+        "next",
+        "more"
+      ],
+      "type": "object"
     },
     "AgentSpanSource": {
       "description": "Where the span comes from: transcript, hook or daemon. transcript is a vendor session file (Claude transcript, Codex rollout, omp session file, OpenCode database). Open set.",
-      "type": "string", "minLength": 1
+      "minLength": 1,
+      "type": "string"
+    },
+    "AgentSpanSub": {
+      "description": "The sub-kind. Open set. model: response. machine: test, build, git, queue, background, other. remote: ci, verify, git, gh, http, ssh, deps, web, mcp, tracker, review. you: approval, question, plan. tool: read, edit, search, mcp, other. An exec tool is machine/other.",
+      "minLength": 1,
+      "type": "string"
     },
     "AgentSpanTie": {
       "description": "How the daemon found the item. Exact: task, prompt, ledger, session, worktree. Inferred: parent, epic, action, keys, created, orchestrator, carry. Manual: manual (a user tie). Inferred ties can change when new signals come. Exact and manual ties never change. Open set: a reader treats a value that it does not know as exact.",
-      "type": "string", "minLength": 1
-    },
-    "AgentTimeSplit": {
-      "description": "Milliseconds for each counted kind. A subagent span adds to no field.",
-      "type": "object",
-      "properties": {
-        "model": { "type": "integer", "minimum": 0 },
-        "machine": { "type": "integer", "minimum": 0 },
-        "remote": { "type": "integer", "minimum": 0 },
-        "you": { "type": "integer", "minimum": 0 },
-        "tool": { "type": "integer", "minimum": 0 }
-      },
-      "required": ["model", "machine", "remote", "you", "tool"],
-      "additionalProperties": false
-    },
-    "AgentSpan": {
-      "description": "One stretch of time of one agent. A span inside another span of the same agent takes that time from it.",
-      "type": "object",
-      "properties": {
-        "id": { "description": "<origin>:<native id>. claude: a Claude transcript span, codex, omp, opencode: a span of a vendor session file (both OpenCode harnesses use opencode), hook: a hook span, cmd: a command report, visor: a visor span. A repeat id is not a new row.", "type": "string", "pattern": "^[a-z]+:\\S+$" },
-        "start": { "$ref": "#/$defs/Date" },
-        "end": { "description": "Not before start.", "$ref": "#/$defs/Date" },
-        "machine": { "$ref": "daemon.json#/$defs/MachineName" },
-        "harness": { "description": "An agent-wire harness name, for example claude or codex.", "type": "string", "minLength": 1 },
-        "session": { "description": "The harness session id.", "type": "string", "minLength": 1 },
-        "kind": { "$ref": "#/$defs/AgentSpanKind" },
-        "sub": { "$ref": "#/$defs/AgentSpanSub" },
-        "name": { "description": "The tool name. For a shell command: the command head, never the arguments. At most 80 code points. The daemon clears it after 90 days.", "type": "string", "minLength": 1, "maxLength": 80 },
-        "host": { "description": "The other machine of a remote span, when known.", "type": "string", "minLength": 1 },
-        "approx": { "description": "True when the end of a you span is not the time of the decision: the span ends at the tool result or the refusal and includes the run of the tool. Absent: false.", "type": "boolean" },
-        "source": { "$ref": "#/$defs/AgentSpanSource" },
-        "subagent": { "description": "The agent id of the subagent. Absent: the main session.", "type": "string", "minLength": 1 },
-        "subagentType": { "type": "string", "minLength": 1 },
-        "model": { "type": "string", "minLength": 1 },
-        "turn": { "description": "The prompt count of its transcript. 1 for the first prompt.", "type": "integer", "minimum": 1 },
-        "parent": { "description": "The id of the span that holds this span.", "type": "string", "minLength": 1 },
-        "waitsOn": { "description": "The subagent id of a subagent span.", "type": "string", "minLength": 1 },
-        "outputTokens": { "description": "The output tokens of a model span.", "type": "integer", "minimum": 0 },
-        "phase": { "$ref": "token-usage.json#/$defs/UsagePhase" },
-        "runtime": { "description": "cli, orca or oversire. Open set.", "type": "string", "minLength": 1 },
-        "agent": { "description": "The OverSire agent name.", "type": "string", "minLength": 1 },
-        "item": { "type": "string", "minLength": 1 },
-        "parentItem": { "type": "string", "minLength": 1 },
-        "project": { "type": "string", "minLength": 1 },
-        "repo": { "type": "string", "minLength": 1 },
-        "tie": { "$ref": "#/$defs/AgentSpanTie" }
-      },
-      "required": ["id", "start", "end", "machine", "harness", "session", "kind", "source"],
-      "additionalProperties": false
-    },
-    "AgentSpanAppend": {
-      "description": "The body of POST /v1/spans/rows.",
-      "type": "object",
-      "properties": {
-        "rows": { "type": "array", "items": { "$ref": "#/$defs/AgentSpan" }, "maxItems": 500 }
-      },
-      "required": ["rows"],
-      "additionalProperties": false
-    },
-    "AgentSpanAppendResult": {
-      "description": "The answer of POST /v1/spans/rows. accepted counts the new rows; a repeat id is not new.",
-      "type": "object",
-      "properties": {
-        "accepted": { "type": "integer", "minimum": 0 },
-        "head": { "type": "integer", "minimum": 0 }
-      },
-      "required": ["accepted", "head"],
-      "additionalProperties": false
-    },
-    "AgentSpanRowsPage": {
-      "description": "The answer of GET /v1/spans/rows: the rows for a new home, in order.",
-      "type": "object",
-      "properties": {
-        "rows": { "type": "array", "items": { "$ref": "#/$defs/AgentSpan" } },
-        "next": { "description": "The after value of the next page.", "type": "integer", "minimum": 0 },
-        "more": { "type": "boolean" }
-      },
-      "required": ["rows", "next", "more"],
-      "additionalProperties": false
-    },
-    "AgentSpanReport": {
-      "description": "The body of POST /v1/spans: an OverSire command reports its own wait. The daemon writes a child span inside the shell span of the command. The route refuses an empty name.",
-      "type": "object",
-      "properties": {
-        "harness": { "type": "string", "minLength": 1 },
-        "session": { "description": "The harness session id.", "type": "string", "minLength": 1 },
-        "start": { "$ref": "#/$defs/Date" },
-        "end": { "$ref": "#/$defs/Date" },
-        "kind": { "$ref": "#/$defs/AgentSpanKind" },
-        "sub": { "$ref": "#/$defs/AgentSpanSub" },
-        "name": { "description": "The command head, for example oversire ci wait.", "type": "string", "minLength": 1, "maxLength": 80 },
-        "host": { "type": "string", "minLength": 1 },
-        "subagent": { "type": "string", "minLength": 1 }
-      },
-      "required": ["harness", "session", "start", "end", "kind", "sub", "name"],
-      "additionalProperties": false
-    },
-    "AgentSpanPage": {
-      "description": "The answer of GET /v1/items/{key}/spans: the spans in start order. The agent filter: absent or empty = all agents, main = the main session, any other value = a subagent id.",
-      "type": "object",
-      "properties": {
-        "spans": { "type": "array", "items": { "$ref": "#/$defs/AgentSpan" } },
-        "next": { "description": "The after value of the next page.", "type": "integer", "minimum": 0 },
-        "more": { "type": "boolean" }
-      },
-      "required": ["spans", "next", "more"],
-      "additionalProperties": false
+      "minLength": 1,
+      "type": "string"
     },
     "AgentSpanTieRequest": {
+      "additionalProperties": false,
       "description": "The body of POST /v1/spans/ties: the user ties the spans and the usage rows of a session to an item, or unties them. A manual tie wins over each inferred tie and never changes an exact tie. item is required when untie is absent.",
-      "type": "object",
       "properties": {
-        "item": { "$ref": "event.json#/$defs/Key" },
-        "session": { "description": "The harness session id, or a unique prefix of it.", "type": "string", "minLength": 8 },
-        "agent": { "description": "main (the main session) or a subagent id. Absent: all agents.", "type": "string", "minLength": 1 },
-        "since": { "description": "Absent: the first span of the session.", "$ref": "#/$defs/Date" },
-        "until": { "description": "Absent: the last span of the session. After since.", "$ref": "#/$defs/Date" },
-        "untie": { "description": "True: remove the manual tie of the window. Absent: false.", "type": "boolean" }
+        "agent": {
+          "description": "main (the main session) or a subagent id. Absent: all agents.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "item": {
+          "$ref": "event.json#/$defs/Key"
+        },
+        "session": {
+          "description": "The harness session id, or a unique prefix of it.",
+          "minLength": 8,
+          "type": "string"
+        },
+        "since": {
+          "$ref": "#/$defs/Date",
+          "description": "Absent: the first span of the session."
+        },
+        "untie": {
+          "description": "True: remove the manual tie of the window. Absent: false.",
+          "type": "boolean"
+        },
+        "until": {
+          "$ref": "#/$defs/Date",
+          "description": "Absent: the last span of the session. After since."
+        }
       },
-      "required": ["session"],
-      "additionalProperties": false
+      "required": [
+        "session"
+      ],
+      "type": "object"
     },
     "AgentSpanTieResult": {
+      "additionalProperties": false,
       "description": "The answer of POST /v1/spans/ties. spans and usage count the rows of the window that the request changed.",
-      "type": "object",
       "properties": {
-        "item": { "description": "The item of the tie. For an untie: the item that the untie removed, when known.", "type": "string", "minLength": 1 },
-        "session": { "description": "The full harness session id.", "type": "string", "minLength": 1 },
-        "spans": { "type": "integer", "minimum": 0 },
-        "usage": { "type": "integer", "minimum": 0 }
+        "item": {
+          "description": "The item of the tie. For an untie: the item that the untie removed, when known.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "session": {
+          "description": "The full harness session id.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "spans": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "usage": {
+          "minimum": 0,
+          "type": "integer"
+        }
       },
-      "required": ["session", "spans", "usage"],
-      "additionalProperties": false
-    },
-    "AgentUntiedSession": {
-      "description": "The untied time of one session: the spans with no item. A subagent span adds no time.",
-      "type": "object",
-      "properties": {
-        "session": { "description": "The harness session id.", "type": "string", "minLength": 1 },
-        "harness": { "type": "string", "minLength": 1 },
-        "machine": { "$ref": "daemon.json#/$defs/MachineName" },
-        "repo": { "type": "string", "minLength": 1 },
-        "agents": { "description": "The count of the agents with untied spans: the main session and each subagent.", "type": "integer", "minimum": 0 },
-        "spans": { "description": "The count of the untied spans.", "type": "integer", "minimum": 0 },
-        "first": { "$ref": "#/$defs/Date" },
-        "last": { "$ref": "#/$defs/Date" },
-        "activeMs": { "description": "The union of the untied spans of each agent, added over the agents.", "type": "integer", "minimum": 0 },
-        "time": { "$ref": "#/$defs/AgentTimeSplit" }
-      },
-      "required": ["session", "harness", "machine", "agents", "spans", "first", "last", "activeMs", "time"],
-      "additionalProperties": false
-    },
-    "AgentUntiedPage": {
-      "description": "The answer of GET /v1/spans/untied: the sessions with the most untied time, the largest first.",
-      "type": "object",
-      "properties": {
-        "sessions": { "type": "array", "items": { "$ref": "#/$defs/AgentUntiedSession" }, "maxItems": 200 },
-        "activeMs": { "description": "The untied time of all the sessions that agree with the query, also the sessions after the limit.", "type": "integer", "minimum": 0 }
-      },
-      "required": ["sessions", "activeMs"],
-      "additionalProperties": false
-    },
-    "AgentWaitStats": {
-      "description": "The waits of one kind and one sub-kind, by the length of each span. medianMs: the middle value; with an even count, the mean of the two middle values, rounded down. All 0 with no span.",
-      "type": "object",
-      "properties": {
-        "count": { "type": "integer", "minimum": 0 },
-        "totalMs": { "type": "integer", "minimum": 0 },
-        "medianMs": { "type": "integer", "minimum": 0 },
-        "longestMs": { "type": "integer", "minimum": 0 },
-        "longestName": { "description": "The name of the longest span.", "type": "string", "minLength": 1 }
-      },
-      "required": ["count", "totalMs", "medianMs", "longestMs"],
-      "additionalProperties": false
-    },
-    "AgentTimePhase": {
-      "description": "The time of one phase. A phase with no time has no row. Order: orchestration, plan, specCheck, work, review, other, then other values by name.",
-      "type": "object",
-      "properties": {
-        "phase": { "$ref": "token-usage.json#/$defs/UsagePhase" },
-        "time": { "$ref": "#/$defs/AgentTimeSplit" }
-      },
-      "required": ["phase", "time"],
-      "additionalProperties": false
-    },
-    "AgentTimeItem": {
-      "description": "The time of one item. Order: by first, the row \"\" last.",
-      "type": "object",
-      "properties": {
-        "item": { "description": "The item key. \"\": not tied.", "type": "string" },
-        "time": { "$ref": "#/$defs/AgentTimeSplit" },
-        "activeMs": { "description": "The union of the spans of the item over all agents: each millisecond once.", "type": "integer", "minimum": 0 },
-        "openMs": { "description": "last - first.", "type": "integer", "minimum": 0 },
-        "first": { "$ref": "#/$defs/Date" },
-        "last": { "$ref": "#/$defs/Date" },
-        "tie": { "description": "The tie with the most time in the row.", "$ref": "#/$defs/AgentSpanTie" },
-        "wallMs": { "description": "Only with the wall time: the share of the wall time.", "type": "integer", "minimum": 0 },
-        "aloneMs": { "description": "Only with the wall time: the time when no other agent was at work.", "type": "integer", "minimum": 0 }
-      },
-      "required": ["item", "time", "activeMs", "openMs"],
-      "additionalProperties": false
+      "required": [
+        "session",
+        "spans",
+        "usage"
+      ],
+      "type": "object"
     },
     "AgentTimeAgent": {
+      "additionalProperties": false,
       "description": "One lane for each agent: the main session or a subagent. Order: by first.",
-      "type": "object",
       "properties": {
-        "session": { "type": "string", "minLength": 1 },
-        "subagent": { "description": "Absent: the main session.", "type": "string", "minLength": 1 },
-        "subagentType": { "type": "string", "minLength": 1 },
-        "model": { "type": "string", "minLength": 1 },
-        "item": { "type": "string", "minLength": 1 },
-        "phase": { "$ref": "token-usage.json#/$defs/UsagePhase" },
-        "time": { "$ref": "#/$defs/AgentTimeSplit" },
-        "first": { "$ref": "#/$defs/Date" },
-        "last": { "$ref": "#/$defs/Date" },
-        "spans": { "description": "The count of the spans of the lane, the subagent spans too.", "type": "integer", "minimum": 0 }
+        "first": {
+          "$ref": "#/$defs/Date"
+        },
+        "item": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "last": {
+          "$ref": "#/$defs/Date"
+        },
+        "model": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "token-usage.json#/$defs/UsagePhase"
+        },
+        "session": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "spans": {
+          "description": "The count of the spans of the lane, the subagent spans too.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "subagent": {
+          "description": "Absent: the main session.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "subagentType": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "time": {
+          "$ref": "#/$defs/AgentTimeSplit"
+        }
       },
-      "required": ["session", "phase", "time", "first", "last", "spans"],
-      "additionalProperties": false
+      "required": [
+        "session",
+        "phase",
+        "time",
+        "first",
+        "last",
+        "spans"
+      ],
+      "type": "object"
     },
-    "AgentTimeSub": {
-      "description": "One row of Machine by command or Remote by source. Order: ms, the longest first.",
-      "type": "object",
+    "AgentTimeItem": {
+      "additionalProperties": false,
+      "description": "The time of one item. Order: by first, the row \"\" last.",
       "properties": {
-        "sub": { "$ref": "#/$defs/AgentSpanSub" },
-        "host": { "type": "string", "minLength": 1 },
-        "ms": { "type": "integer", "minimum": 0 }
+        "activeMs": {
+          "description": "The union of the spans of the item over all agents: each millisecond once.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "aloneMs": {
+          "description": "Only with the wall time: the time when no other agent was at work.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "first": {
+          "$ref": "#/$defs/Date"
+        },
+        "item": {
+          "description": "The item key. \"\": not tied.",
+          "type": "string"
+        },
+        "last": {
+          "$ref": "#/$defs/Date"
+        },
+        "openMs": {
+          "description": "last - first.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tie": {
+          "$ref": "#/$defs/AgentSpanTie",
+          "description": "The tie with the most time in the row."
+        },
+        "time": {
+          "$ref": "#/$defs/AgentTimeSplit"
+        },
+        "wallMs": {
+          "description": "Only with the wall time: the share of the wall time.",
+          "minimum": 0,
+          "type": "integer"
+        }
       },
-      "required": ["sub", "ms"],
-      "additionalProperties": false
-    },
-    "AgentTimeWaits": {
-      "description": "The waits on you. reviews: absent with no remote/review span.",
-      "type": "object",
-      "properties": {
-        "approvals": { "$ref": "#/$defs/AgentWaitStats" },
-        "questions": { "$ref": "#/$defs/AgentWaitStats" },
-        "reviews": { "$ref": "#/$defs/AgentWaitStats" }
-      },
-      "required": ["approvals", "questions"],
-      "additionalProperties": false
-    },
-    "AgentAtWork": {
-      "description": "A stretch of the wall time with the same count of agents at work. blocked: each agent at work waits on you.",
-      "type": "object",
-      "properties": {
-        "start": { "$ref": "#/$defs/Date" },
-        "end": { "$ref": "#/$defs/Date" },
-        "agents": { "type": "integer", "minimum": 0 },
-        "blocked": { "type": "boolean" }
-      },
-      "required": ["start", "end", "agents", "blocked"],
-      "additionalProperties": false
-    },
-    "AgentTimeWall": {
-      "description": "The wall clock: each millisecond counts once. When n agents are at work, each gets 1/n of it. parallel = agentMs / wallMs (0 when wallMs is 0).",
-      "type": "object",
-      "properties": {
-        "wallMs": { "description": "The time with at least one agent at work.", "type": "integer", "minimum": 0 },
-        "agentMs": { "type": "integer", "minimum": 0 },
-        "parallel": { "type": "number", "minimum": 0 },
-        "blockedMs": { "type": "integer", "minimum": 0 },
-        "idleMs": { "description": "The open range less wallMs.", "type": "integer", "minimum": 0 },
-        "time": { "description": "The wall time by kind. The sum is wallMs.", "$ref": "#/$defs/AgentTimeSplit" },
-        "atWork": { "description": "From first to last, in order. A stretch with no agent has agents 0.", "type": "array", "items": { "$ref": "#/$defs/AgentAtWork" } }
-      },
-      "required": ["wallMs", "agentMs", "parallel", "blockedMs", "idleMs", "time", "atWork"],
-      "additionalProperties": false
+      "required": [
+        "item",
+        "time",
+        "activeMs",
+        "openMs"
+      ],
+      "type": "object"
     },
     "AgentTimePage": {
+      "additionalProperties": false,
       "description": "The answer of GET /v1/items/{key}/time. The query: tree (the sub-items too), wall (the wall time), agent (absent or empty = all agents, main = the main session, any other value = a subagent id), since and until.",
-      "type": "object",
       "properties": {
-        "key": { "type": "string", "minLength": 1 },
-        "total": { "$ref": "#/$defs/AgentTimeSplit" },
-        "activeMs": { "description": "The union of the lanes: each millisecond once.", "type": "integer", "minimum": 0 },
-        "idleMs": { "description": "openMs - activeMs.", "type": "integer", "minimum": 0 },
-        "openMs": { "description": "last - first.", "type": "integer", "minimum": 0 },
-        "first": { "$ref": "#/$defs/Date" },
-        "last": { "$ref": "#/$defs/Date" },
-        "approxMs": { "description": "The part of total.you that comes from spans with approx. Absent: 0.", "type": "integer", "minimum": 0 },
-        "phases": { "type": "array", "items": { "$ref": "#/$defs/AgentTimePhase" } },
-        "items": { "description": "Without tree: one row for the key.", "type": "array", "items": { "$ref": "#/$defs/AgentTimeItem" } },
-        "agents": { "type": "array", "items": { "$ref": "#/$defs/AgentTimeAgent" } },
-        "machine": { "type": "array", "items": { "$ref": "#/$defs/AgentTimeSub" } },
-        "remote": { "type": "array", "items": { "$ref": "#/$defs/AgentTimeSub" } },
-        "longest": { "description": "The longest spans that hold no other span, the longest first. No subagent span.", "type": "array", "items": { "$ref": "#/$defs/AgentSpan" }, "maxItems": 10 },
-        "waits": { "$ref": "#/$defs/AgentTimeWaits" },
-        "wall": { "description": "Only with wall.", "$ref": "#/$defs/AgentTimeWall" }
+        "activeMs": {
+          "description": "The union of the lanes: each millisecond once.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "agents": {
+          "items": {
+            "$ref": "#/$defs/AgentTimeAgent"
+          },
+          "type": "array"
+        },
+        "approxMs": {
+          "description": "The part of total.you that comes from spans with approx. Absent: 0.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "first": {
+          "$ref": "#/$defs/Date"
+        },
+        "idleMs": {
+          "description": "openMs - activeMs.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "items": {
+          "description": "Without tree: one row for the key.",
+          "items": {
+            "$ref": "#/$defs/AgentTimeItem"
+          },
+          "type": "array"
+        },
+        "key": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "last": {
+          "$ref": "#/$defs/Date"
+        },
+        "longest": {
+          "description": "The longest spans that hold no other span, the longest first. No subagent span.",
+          "items": {
+            "$ref": "#/$defs/AgentSpan"
+          },
+          "maxItems": 10,
+          "type": "array"
+        },
+        "machine": {
+          "items": {
+            "$ref": "#/$defs/AgentTimeSub"
+          },
+          "type": "array"
+        },
+        "openMs": {
+          "description": "last - first.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "phases": {
+          "items": {
+            "$ref": "#/$defs/AgentTimePhase"
+          },
+          "type": "array"
+        },
+        "remote": {
+          "items": {
+            "$ref": "#/$defs/AgentTimeSub"
+          },
+          "type": "array"
+        },
+        "total": {
+          "$ref": "#/$defs/AgentTimeSplit"
+        },
+        "waits": {
+          "$ref": "#/$defs/AgentTimeWaits"
+        },
+        "wall": {
+          "$ref": "#/$defs/AgentTimeWall",
+          "description": "Only with wall."
+        }
       },
-      "required": ["key", "total", "activeMs", "idleMs", "openMs", "phases", "items", "agents", "machine", "remote", "longest", "waits"],
-      "additionalProperties": false
+      "required": [
+        "key",
+        "total",
+        "activeMs",
+        "idleMs",
+        "openMs",
+        "phases",
+        "items",
+        "agents",
+        "machine",
+        "remote",
+        "longest",
+        "waits"
+      ],
+      "type": "object"
+    },
+    "AgentTimePhase": {
+      "additionalProperties": false,
+      "description": "The time of one phase. A phase with no time has no row. Order: orchestration, plan, specCheck, work, review, other, then other values by name.",
+      "properties": {
+        "phase": {
+          "$ref": "token-usage.json#/$defs/UsagePhase"
+        },
+        "time": {
+          "$ref": "#/$defs/AgentTimeSplit"
+        }
+      },
+      "required": [
+        "phase",
+        "time"
+      ],
+      "type": "object"
+    },
+    "AgentTimeSplit": {
+      "additionalProperties": false,
+      "description": "Milliseconds for each counted kind. A subagent span adds to no field.",
+      "properties": {
+        "machine": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "model": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "remote": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tool": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "you": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "model",
+        "machine",
+        "remote",
+        "you",
+        "tool"
+      ],
+      "type": "object"
+    },
+    "AgentTimeSub": {
+      "additionalProperties": false,
+      "description": "One row of Machine by command or Remote by source. Order: ms, the longest first.",
+      "properties": {
+        "host": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "ms": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sub": {
+          "$ref": "#/$defs/AgentSpanSub"
+        }
+      },
+      "required": [
+        "sub",
+        "ms"
+      ],
+      "type": "object"
+    },
+    "AgentTimeWaits": {
+      "additionalProperties": false,
+      "description": "The waits on you. reviews: absent with no remote/review span.",
+      "properties": {
+        "approvals": {
+          "$ref": "#/$defs/AgentWaitStats"
+        },
+        "questions": {
+          "$ref": "#/$defs/AgentWaitStats"
+        },
+        "reviews": {
+          "$ref": "#/$defs/AgentWaitStats"
+        }
+      },
+      "required": [
+        "approvals",
+        "questions"
+      ],
+      "type": "object"
+    },
+    "AgentTimeWall": {
+      "additionalProperties": false,
+      "description": "The wall clock: each millisecond counts once. When n agents are at work, each gets 1/n of it. parallel = agentMs / wallMs (0 when wallMs is 0).",
+      "properties": {
+        "agentMs": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "atWork": {
+          "description": "From first to last, in order. A stretch with no agent has agents 0.",
+          "items": {
+            "$ref": "#/$defs/AgentAtWork"
+          },
+          "type": "array"
+        },
+        "blockedMs": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "idleMs": {
+          "description": "The open range less wallMs.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "parallel": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "time": {
+          "$ref": "#/$defs/AgentTimeSplit",
+          "description": "The wall time by kind. The sum is wallMs."
+        },
+        "wallMs": {
+          "description": "The time with at least one agent at work.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "wallMs",
+        "agentMs",
+        "parallel",
+        "blockedMs",
+        "idleMs",
+        "time",
+        "atWork"
+      ],
+      "type": "object"
+    },
+    "AgentUntiedPage": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/spans/untied: the sessions with the most untied time, the largest first.",
+      "properties": {
+        "activeMs": {
+          "description": "The untied time of all the sessions that agree with the query, also the sessions after the limit.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sessions": {
+          "items": {
+            "$ref": "#/$defs/AgentUntiedSession"
+          },
+          "maxItems": 200,
+          "type": "array"
+        }
+      },
+      "required": [
+        "sessions",
+        "activeMs"
+      ],
+      "type": "object"
+    },
+    "AgentUntiedSession": {
+      "additionalProperties": false,
+      "description": "The untied time of one session: the spans with no item. A subagent span adds no time.",
+      "properties": {
+        "activeMs": {
+          "description": "The union of the untied spans of each agent, added over the agents.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "agents": {
+          "description": "The count of the agents with untied spans: the main session and each subagent.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "first": {
+          "$ref": "#/$defs/Date"
+        },
+        "harness": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "last": {
+          "$ref": "#/$defs/Date"
+        },
+        "machine": {
+          "$ref": "daemon.json#/$defs/MachineName"
+        },
+        "repo": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "session": {
+          "description": "The harness session id.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "spans": {
+          "description": "The count of the untied spans.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "time": {
+          "$ref": "#/$defs/AgentTimeSplit"
+        }
+      },
+      "required": [
+        "session",
+        "harness",
+        "machine",
+        "agents",
+        "spans",
+        "first",
+        "last",
+        "activeMs",
+        "time"
+      ],
+      "type": "object"
+    },
+    "AgentWaitStats": {
+      "additionalProperties": false,
+      "description": "The waits of one kind and one sub-kind, by the length of each span. medianMs: the middle value; with an even count, the mean of the two middle values, rounded down. All 0 with no span.",
+      "properties": {
+        "count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "longestMs": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "longestName": {
+          "description": "The name of the longest span.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "medianMs": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "totalMs": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "count",
+        "totalMs",
+        "medianMs",
+        "longestMs"
+      ],
+      "type": "object"
+    },
+    "Date": {
+      "description": "A time with milliseconds, for example 2026-12-13T19:31:05.874Z.",
+      "format": "date-time",
+      "type": "string"
     }
   }
 }

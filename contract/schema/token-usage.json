@@ -5,154 +5,432 @@
   "description": "The token use of the agent sessions. Each daemon reads the transcripts and the usage of the sessions of its machine, and makes one TokenUsage row for each model message. A member daemon sends its new rows to home (POST /v1/usage/rows, TokenUsageAppend). Home keeps all rows and answers GET /v1/usage (TokenUsagePage). A row is not an event row: it stays in the group. No row and no subagentTask goes to the cloud. Not billing.json: that file holds the cloud AI credits.",
   "x-oversire-schema": 1,
   "$defs": {
-    "Date": { "type": "string", "format": "date-time" },
-    "TokenCounts": {
-      "description": "The six token kinds. reasoning is a part of output: a reader must not add it to a total. The total is input + output + cacheRead + cacheWrite5m + cacheWrite1h.",
-      "type": "object",
+    "CostKinds": {
+      "additionalProperties": false,
+      "description": "The parts of UsageCost.usd, for each token kind. USD.",
       "properties": {
-        "input": { "type": "integer", "minimum": 0 },
-        "output": { "type": "integer", "minimum": 0 },
-        "cacheRead": { "type": "integer", "minimum": 0 },
-        "cacheWrite5m": { "type": "integer", "minimum": 0 },
-        "cacheWrite1h": { "type": "integer", "minimum": 0 },
-        "reasoning": { "description": "A part of output.", "type": "integer", "minimum": 0 }
+        "cacheRead": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "cacheWrite1h": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "cacheWrite5m": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "input": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "output": {
+          "description": "Includes the reasoning tokens.",
+          "minimum": 0,
+          "type": "number"
+        }
       },
-      "required": ["input", "output", "cacheRead", "cacheWrite5m", "cacheWrite1h", "reasoning"],
-      "additionalProperties": false
+      "required": [
+        "input",
+        "output",
+        "cacheRead",
+        "cacheWrite5m",
+        "cacheWrite1h"
+      ],
+      "type": "object"
+    },
+    "Date": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "TokenCounts": {
+      "additionalProperties": false,
+      "description": "The six token kinds. reasoning is a part of output: a reader must not add it to a total. The total is input + output + cacheRead + cacheWrite5m + cacheWrite1h.",
+      "properties": {
+        "cacheRead": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cacheWrite1h": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cacheWrite5m": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "input": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "output": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reasoning": {
+          "description": "A part of output.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "input",
+        "output",
+        "cacheRead",
+        "cacheWrite5m",
+        "cacheWrite1h",
+        "reasoning"
+      ],
+      "type": "object"
+    },
+    "TokenUsage": {
+      "additionalProperties": false,
+      "description": "The usage of one model message. For a harness with no message id: one model of one turn.",
+      "properties": {
+        "account": {
+          "description": "The defined account id: <harness>:<id>, for example claude:btd or codex:personal. Absent: not linked.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "agent": {
+          "description": "The OverSire agent name. Absent: no agent.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "at": {
+          "$ref": "#/$defs/Date",
+          "description": "The time of the message."
+        },
+        "harness": {
+          "description": "An agent-wire harness name, for example claude or codex. api-key is a call of the API key engine of the daemon.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "description": "<harness>:<message id>. A harness with no message id: <harness>:<harness session>:<seq>:<model>. Codex, omp and OpenCode rows use the message id of the session file. Both OpenCode harnesses use the prefix opencode. A repeat id is not a new row.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "item": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machine": {
+          "$ref": "daemon.json#/$defs/MachineName"
+        },
+        "model": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "observedAccount": {
+          "$ref": "agent-account.json#/$defs/AgentAccountID",
+          "description": "The AgentAccount id of the limits ledger (agent-account.json)."
+        },
+        "parentItem": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "#/$defs/UsagePhase"
+        },
+        "project": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "repo": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "role": {
+          "description": "The session role: new, plan, work, review, refine, enhance or fix. Open set.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "runtime": {
+          "description": "cli, orca or oversire. Open set.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "session": {
+          "description": "The harness session id.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "subagent": {
+          "description": "The agent id of the transcript. For a visor row: the ParentToolUseID.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "subagentTask": {
+          "description": "The description of the subagent. At most 200 code points. It stays in the group.",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "subagentType": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "tie": {
+          "$ref": "agent-span.json#/$defs/AgentSpanTie",
+          "description": "How the daemon found the item. The same values as the tie of a span."
+        },
+        "tokens": {
+          "$ref": "#/$defs/TokenCounts"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "machine",
+        "harness",
+        "model",
+        "session",
+        "phase",
+        "tokens"
+      ],
+      "type": "object"
+    },
+    "TokenUsageAppend": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/usage/rows.",
+      "properties": {
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/TokenUsage"
+          },
+          "maxItems": 500,
+          "type": "array"
+        }
+      },
+      "required": [
+        "rows"
+      ],
+      "type": "object"
+    },
+    "TokenUsageAppendResult": {
+      "additionalProperties": false,
+      "description": "The answer of POST /v1/usage/rows. accepted counts the new rows; a repeat id is not new.",
+      "properties": {
+        "accepted": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "head": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "accepted",
+        "head"
+      ],
+      "type": "object"
+    },
+    "TokenUsageGroup": {
+      "additionalProperties": false,
+      "description": "The total of one group of rows. key has one entry for each dimension of the request (by). The optional cost object is on total and on each group, only with cost=1 on a home with the feature prices (prices.json). A new optional field keeps the schema number.",
+      "properties": {
+        "agents": {
+          "description": "The count of distinct sessions and subagents (session + subagent) in the group.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cost": {
+          "$ref": "#/$defs/UsageCost",
+          "description": "Only with cost=1 on a home with the feature prices."
+        },
+        "first": {
+          "$ref": "#/$defs/Date"
+        },
+        "key": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Dimension to value. The dimensions: agent, account, item, epic, project, model, phase, session, subagent, scope (main or subagent), harness, machine, day. A row with no value for a dimension has the empty string. The reader shows it as other, or as no agent or unknown.",
+          "type": "object"
+        },
+        "last": {
+          "$ref": "#/$defs/Date"
+        },
+        "messages": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "models": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "phase": {
+          "$ref": "#/$defs/UsagePhase",
+          "description": "Only with the dimension session."
+        },
+        "subagentTask": {
+          "description": "Only with the dimension session. It never goes to the cloud.",
+          "maxLength": 200,
+          "type": "string"
+        },
+        "subagentType": {
+          "description": "Only with the dimension session.",
+          "type": "string"
+        },
+        "tokens": {
+          "$ref": "#/$defs/TokenCounts"
+        }
+      },
+      "required": [
+        "key",
+        "tokens",
+        "messages",
+        "first",
+        "last",
+        "models"
+      ],
+      "type": "object"
+    },
+    "TokenUsagePage": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/usage. The optional cost object is on total and on each group, only with cost=1 on a home with the feature prices (prices.json). A new optional field keeps the schema number.",
+      "properties": {
+        "by": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "groups": {
+          "items": {
+            "$ref": "#/$defs/TokenUsageGroup"
+          },
+          "type": "array"
+        },
+        "more": {
+          "type": "boolean"
+        },
+        "since": {
+          "$ref": "#/$defs/Date"
+        },
+        "total": {
+          "$ref": "#/$defs/TokenUsageTotal"
+        },
+        "tz": {
+          "description": "The time zone of the day dimension, for example Europe/Paris.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "until": {
+          "$ref": "#/$defs/Date"
+        }
+      },
+      "required": [
+        "since",
+        "until",
+        "tz",
+        "by",
+        "total",
+        "groups",
+        "more"
+      ],
+      "type": "object"
+    },
+    "TokenUsageRowsPage": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/usage/rows: the rows for a new home, in order.",
+      "properties": {
+        "more": {
+          "type": "boolean"
+        },
+        "next": {
+          "description": "The after value of the next page.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/TokenUsage"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "rows",
+        "next",
+        "more"
+      ],
+      "type": "object"
+    },
+    "TokenUsageTotal": {
+      "additionalProperties": false,
+      "properties": {
+        "cost": {
+          "$ref": "#/$defs/UsageCost",
+          "description": "Only with cost=1 on a home with the feature prices."
+        },
+        "messages": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tokens": {
+          "$ref": "#/$defs/TokenCounts"
+        }
+      },
+      "required": [
+        "tokens",
+        "messages"
+      ],
+      "type": "object"
+    },
+    "UsageCost": {
+      "additionalProperties": false,
+      "description": "The estimated cost of a group of rows. USD, at most 6 decimals. Only the home daemon calculates it, when a reader asks with cost=1. A row never holds a cost. usd is an estimate: a subscription spreads its fee over the work of its period, and it is provisional until the period ends.",
+      "properties": {
+        "byKind": {
+          "$ref": "#/$defs/CostKinds"
+        },
+        "listUsd": {
+          "description": "The value at list price of the priced tokens: the tokens that the weigh card or the rate card prices.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "provisional": {
+          "description": "True when the period of a subscription in the group has not ended.",
+          "type": "boolean"
+        },
+        "unpricedModels": {
+          "description": "The models with no row on the card, at most 20. A subscription still gives these models a cost, by fixed kind weights.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
+        "unpricedTokens": {
+          "description": "The tokens with no cost: an account with no pricing, or a model with no row on the rate card of the account.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "usd": {
+          "description": "The estimate.",
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "usd",
+        "listUsd",
+        "provisional",
+        "unpricedTokens"
+      ],
+      "type": "object"
     },
     "UsagePhase": {
       "description": "What the session did. Open set: plan, specCheck, work, review, orchestration (the main session that drives subagents), other. A reader keeps a value that it does not know and shows it as other.",
-      "type": "string", "minLength": 1
-    },
-    "CostKinds": {
-      "description": "The parts of UsageCost.usd, for each token kind. USD.",
-      "type": "object",
-      "properties": {
-        "input": { "type": "number", "minimum": 0 },
-        "output": { "description": "Includes the reasoning tokens.", "type": "number", "minimum": 0 },
-        "cacheRead": { "type": "number", "minimum": 0 },
-        "cacheWrite5m": { "type": "number", "minimum": 0 },
-        "cacheWrite1h": { "type": "number", "minimum": 0 }
-      },
-      "required": ["input", "output", "cacheRead", "cacheWrite5m", "cacheWrite1h"],
-      "additionalProperties": false
-    },
-    "UsageCost": {
-      "description": "The estimated cost of a group of rows. USD, at most 6 decimals. Only the home daemon calculates it, when a reader asks with cost=1. A row never holds a cost. usd is an estimate: a subscription spreads its fee over the work of its period, and it is provisional until the period ends.",
-      "type": "object",
-      "properties": {
-        "usd": { "description": "The estimate.", "type": "number", "minimum": 0 },
-        "listUsd": { "description": "The value at list price of the priced tokens: the tokens that the weigh card or the rate card prices.", "type": "number", "minimum": 0 },
-        "provisional": { "description": "True when the period of a subscription in the group has not ended.", "type": "boolean" },
-        "unpricedTokens": { "description": "The tokens with no cost: an account with no pricing, or a model with no row on the rate card of the account.", "type": "integer", "minimum": 0 },
-        "unpricedModels": { "description": "The models with no row on the card, at most 20. A subscription still gives these models a cost, by fixed kind weights.", "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 20 },
-        "byKind": { "$ref": "#/$defs/CostKinds" }
-      },
-      "required": ["usd", "listUsd", "provisional", "unpricedTokens"],
-      "additionalProperties": false
-    },
-    "TokenUsage": {
-      "description": "The usage of one model message. For a harness with no message id: one model of one turn.",
-      "type": "object",
-      "properties": {
-        "id": { "description": "<harness>:<message id>. A harness with no message id: <harness>:<harness session>:<seq>:<model>. Codex, omp and OpenCode rows use the message id of the session file. Both OpenCode harnesses use the prefix opencode. A repeat id is not a new row.", "type": "string", "minLength": 1 },
-        "at": { "description": "The time of the message.", "$ref": "#/$defs/Date" },
-        "machine": { "$ref": "daemon.json#/$defs/MachineName" },
-        "harness": { "description": "An agent-wire harness name, for example claude or codex. api-key is a call of the API key engine of the daemon.", "type": "string", "minLength": 1 },
-        "model": { "type": "string", "minLength": 1 },
-        "session": { "description": "The harness session id.", "type": "string", "minLength": 1 },
-        "phase": { "$ref": "#/$defs/UsagePhase" },
-        "tokens": { "$ref": "#/$defs/TokenCounts" },
-        "runtime": { "description": "cli, orca or oversire. Open set.", "type": "string", "minLength": 1 },
-        "agent": { "description": "The OverSire agent name. Absent: no agent.", "type": "string", "minLength": 1 },
-        "account": { "description": "The defined account id: <harness>:<id>, for example claude:btd or codex:personal. Absent: not linked.", "type": "string", "minLength": 1 },
-        "observedAccount": { "description": "The AgentAccount id of the limits ledger (agent-account.json).", "$ref": "agent-account.json#/$defs/AgentAccountID" },
-        "subagent": { "description": "The agent id of the transcript. For a visor row: the ParentToolUseID.", "type": "string", "minLength": 1 },
-        "subagentType": { "type": "string", "minLength": 1 },
-        "subagentTask": { "description": "The description of the subagent. At most 200 code points. It stays in the group.", "type": "string", "minLength": 1, "maxLength": 200 },
-        "role": { "description": "The session role: new, plan, work, review, refine, enhance or fix. Open set.", "type": "string", "minLength": 1 },
-        "item": { "type": "string", "minLength": 1 },
-        "parentItem": { "type": "string", "minLength": 1 },
-        "project": { "type": "string", "minLength": 1 },
-        "repo": { "type": "string", "minLength": 1 },
-        "tie": { "description": "How the daemon found the item. The same values as the tie of a span.", "$ref": "agent-span.json#/$defs/AgentSpanTie" }
-      },
-      "required": ["id", "at", "machine", "harness", "model", "session", "phase", "tokens"],
-      "additionalProperties": false
-    },
-    "TokenUsageAppend": {
-      "description": "The body of POST /v1/usage/rows.",
-      "type": "object",
-      "properties": {
-        "rows": { "type": "array", "items": { "$ref": "#/$defs/TokenUsage" }, "maxItems": 500 }
-      },
-      "required": ["rows"],
-      "additionalProperties": false
-    },
-    "TokenUsageAppendResult": {
-      "description": "The answer of POST /v1/usage/rows. accepted counts the new rows; a repeat id is not new.",
-      "type": "object",
-      "properties": {
-        "accepted": { "type": "integer", "minimum": 0 },
-        "head": { "type": "integer", "minimum": 0 }
-      },
-      "required": ["accepted", "head"],
-      "additionalProperties": false
-    },
-    "TokenUsageRowsPage": {
-      "description": "The answer of GET /v1/usage/rows: the rows for a new home, in order.",
-      "type": "object",
-      "properties": {
-        "rows": { "type": "array", "items": { "$ref": "#/$defs/TokenUsage" } },
-        "next": { "description": "The after value of the next page.", "type": "integer", "minimum": 0 },
-        "more": { "type": "boolean" }
-      },
-      "required": ["rows", "next", "more"],
-      "additionalProperties": false
-    },
-    "TokenUsageGroup": {
-      "description": "The total of one group of rows. key has one entry for each dimension of the request (by). The optional cost object is on total and on each group, only with cost=1 on a home with the feature prices (prices.json). A new optional field keeps the schema number.",
-      "type": "object",
-      "properties": {
-        "key": { "description": "Dimension to value. The dimensions: agent, account, item, epic, project, model, phase, session, subagent, scope (main or subagent), harness, machine, day. A row with no value for a dimension has the empty string. The reader shows it as other, or as no agent or unknown.", "type": "object", "additionalProperties": { "type": "string" } },
-        "tokens": { "$ref": "#/$defs/TokenCounts" },
-        "messages": { "type": "integer", "minimum": 0 },
-        "first": { "$ref": "#/$defs/Date" },
-        "last": { "$ref": "#/$defs/Date" },
-        "models": { "type": "array", "items": { "type": "string" } },
-        "agents": { "description": "The count of distinct sessions and subagents (session + subagent) in the group.", "type": "integer", "minimum": 0 },
-        "subagentType": { "description": "Only with the dimension session.", "type": "string" },
-        "subagentTask": { "description": "Only with the dimension session. It never goes to the cloud.", "type": "string", "maxLength": 200 },
-        "phase": { "description": "Only with the dimension session.", "$ref": "#/$defs/UsagePhase" },
-        "cost": { "description": "Only with cost=1 on a home with the feature prices.", "$ref": "#/$defs/UsageCost" }
-      },
-      "required": ["key", "tokens", "messages", "first", "last", "models"],
-      "additionalProperties": false
-    },
-    "TokenUsageTotal": {
-      "type": "object",
-      "properties": {
-        "tokens": { "$ref": "#/$defs/TokenCounts" },
-        "messages": { "type": "integer", "minimum": 0 },
-        "cost": { "description": "Only with cost=1 on a home with the feature prices.", "$ref": "#/$defs/UsageCost" }
-      },
-      "required": ["tokens", "messages"],
-      "additionalProperties": false
-    },
-    "TokenUsagePage": {
-      "description": "The answer of GET /v1/usage. The optional cost object is on total and on each group, only with cost=1 on a home with the feature prices (prices.json). A new optional field keeps the schema number.",
-      "type": "object",
-      "properties": {
-        "since": { "$ref": "#/$defs/Date" },
-        "until": { "$ref": "#/$defs/Date" },
-        "tz": { "description": "The time zone of the day dimension, for example Europe/Paris.", "type": "string", "minLength": 1 },
-        "by": { "type": "array", "items": { "type": "string" } },
-        "total": { "$ref": "#/$defs/TokenUsageTotal" },
-        "groups": { "type": "array", "items": { "$ref": "#/$defs/TokenUsageGroup" } },
-        "more": { "type": "boolean" }
-      },
-      "required": ["since", "until", "tz", "by", "total", "groups", "more"],
-      "additionalProperties": false
+      "minLength": 1,
+      "type": "string"
     }
   }
 }

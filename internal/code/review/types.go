@@ -228,20 +228,24 @@ type BackfillResult struct {
 	Skipped int           `json:"skipped"`
 }
 
-// PullRow is one row of the actions pr.list and pr.get.
+// One row of the actions pr.list and pr.get. pr.get also has `runs`, as run.list gives them.
+//
+//contract:ci open
 type PullRow struct {
-	Repo      string   `json:"repo"`
-	Number    int      `json:"number"`
-	Title     string   `json:"title"`
-	State     string   `json:"state"`
-	URL       string   `json:"url"`
-	Head      string   `json:"head"`
-	Base      string   `json:"base"`
-	Draft     bool     `json:"draft"`
-	Author    string   `json:"author"`
-	Mine      bool     `json:"mine"`
-	UpdatedAt string   `json:"updatedAt"`
-	HeadSHA   string   `json:"headSha,omitempty"`
+	Repo   string `json:"repo"`
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	State  string `json:"state"`
+	URL    string `json:"url"`
+	// The head branch.
+	Head      string `json:"head"`
+	Base      string `json:"base"`
+	Draft     bool   `json:"draft"`
+	Author    string `json:"author"`
+	Mine      bool   `json:"mine"`
+	UpdatedAt string `json:"updatedAt"`
+	HeadSHA   string `json:"headSha,omitempty"`
+	// The review decision of the code host.
 	Review    string   `json:"review,omitempty"`
 	Item      string   `json:"item,omitempty"`
 	Additions int      `json:"additions,omitempty"`

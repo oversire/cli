@@ -13,6 +13,10 @@ import (
 // ContractVersion is the x-oversire-schema number of work-order.json.
 const ContractVersion = 1
 
+// held: the hub keeps a sessionStart order while its item has an open blocker or a busy area. The hub never sends
+// a held order to a runner. A reader that does not know a state keeps it as it is.
+//
+//contract:work-order WorkOrderState
 type State string
 
 // A state that the runner does not know keeps its raw value. The hub never sends a held order.
@@ -32,11 +36,15 @@ type OrderState struct {
 	Result *session.WorkOrderResult `json:"result,omitempty"`
 }
 
-// WorkOrderHold says why the hub holds an order.
+// Why the hub holds the order.
+//
+//contract:work-order
 type WorkOrderHold struct {
-	Blockers []session.ItemRef `json:"blockers"`
-	Areas    []string          `json:"areas"`
-	Since    time.Time         `json:"since"`
+	// The open items that block the item of the order.
+	Blockers []session.ItemRef `json:"blockers" contract:"items.ref=refs.ItemRef"`
+	// The areas of the item that an other session holds.
+	Areas []string  `json:"areas" contract:"items.ref=suggestion.Area"`
+	Since time.Time `json:"since"`
 }
 
 // WorkOrder is a typed order from the hub. The op comes from the payload type.
@@ -53,18 +61,27 @@ type WorkOrder struct {
 	Result     *session.WorkOrderResult
 }
 
+// Collection work-orders.
+// Go-only: the JSON form of WorkOrder. The op comes from the payload type.
+//
+//contract:work-order WorkOrder
+//contract:raw {"allOf": [{"$ref": "#/$defs/SessionOrder"}]}
 type orderJSON struct {
-	ID         string                   `json:"id"`
-	Runner     string                   `json:"runner"`
-	Runtime    string                   `json:"runtime"`
-	Op         session.Op               `json:"op"`
-	Payload    json.RawMessage          `json:"payload"`
-	Suggestion string                   `json:"suggestion"`
-	CreatedAt  time.Time                `json:"createdAt"`
-	ExpiresAt  time.Time                `json:"expiresAt"`
-	State      State                    `json:"state"`
-	Hold       *WorkOrderHold           `json:"hold,omitempty"`
-	Result     *session.WorkOrderResult `json:"result,omitempty"`
+	ID string `json:"id" contract:"minLength=1"`
+	// The runner device id.
+	Runner string `json:"runner" contract:"minLength=1"`
+	// The AgentRuntime provider id, for example orca or oversire.
+	Runtime string          `json:"runtime" contract:"ref=refs.ProviderID"`
+	Op      session.Op      `json:"op"`
+	Payload json.RawMessage `json:"payload" contract:"type=object"`
+	// The accepted Suggestion id.
+	Suggestion string    `json:"suggestion" contract:"minLength=1"`
+	CreatedAt  time.Time `json:"createdAt"`
+	ExpiresAt  time.Time `json:"expiresAt"`
+	State      State     `json:"state"`
+	// Set while the state is held.
+	Hold   *WorkOrderHold           `json:"hold,omitempty"`
+	Result *session.WorkOrderResult `json:"result,omitempty"`
 }
 
 func (o WorkOrder) MarshalJSON() ([]byte, error) {

@@ -24,41 +24,57 @@ const (
 // Payload is the payload of one op: LaunchRequest, StopPayload, ReadPayload, SendPayload or HistoryPayload.
 type Payload interface{ Op() Op }
 
+//contract:work-order SessionPayload
 type StopPayload struct {
-	Session SessionRef `json:"session"`
+	Session SessionRef `json:"session" contract:"ref=refs.SessionRef"`
 }
 
+//contract:work-order
 type ReadPayload struct {
-	Session    SessionRef `json:"session"`
-	Lines      int        `json:"lines"`
-	Scrollback bool       `json:"scrollback,omitempty"` // the scrollback with blank lines, not the visible screen
+	Session SessionRef `json:"session" contract:"ref=refs.SessionRef"`
+	// The number of last lines. The runner caps it.
+	Lines int `json:"lines" contract:"minimum=1"`
+	// True: read the scrollback with blank lines. Default: the visible screen, trimmed.
+	Scrollback bool `json:"scrollback,omitempty"`
 }
 
-// SendPayload carries a user message, a permission answer or a question answer. With an answer, Text is "".
+// Go-only: SendPayload carries a user message, a permission answer or a question answer. With an answer, Text is "".
+//
+//contract:work-order
 type SendPayload struct {
-	Session    SessionRef        `json:"session"`
+	Session SessionRef `json:"session" contract:"ref=refs.SessionRef"`
+	// A user message. Empty with a permission answer or a question answer.
 	Text       string            `json:"text"`
 	Permission *PermissionAnswer `json:"permission,omitempty"`
 	Answer     *QuestionAnswer   `json:"answer,omitempty"`
-	Origin     TurnOrigin        `json:"origin,omitempty"` // user or overseer; empty means user
+	// Who sends the text. No origin means user. A sender cannot send system.
+	Origin TurnOrigin `json:"origin,omitempty" contract:"enum=user|overseer"`
 }
 
-// QuestionAnswer answers the RunnerQuestion with the same id.
+// The answer to the RunnerQuestion of a session.
+//
+//contract:work-order RunnerAnswer
 type QuestionAnswer struct {
-	ID    string               `json:"id"`
+	// The RunnerQuestion id.
+	ID    string               `json:"id" contract:"minLength=1"`
 	Items []QuestionAnswerItem `json:"items"`
 	Note  string               `json:"note,omitempty"`
 }
 
 type QuestionAnswerItem struct {
-	ID      string   `json:"id"`
+	ID string `json:"id" contract:"minLength=1"`
+	// The chosen option labels.
 	Choices []string `json:"choices"`
-	Other   string   `json:"other,omitempty"`
+	// The free text.
+	Other string `json:"other,omitempty"`
 }
 
-// PermissionAnswer answers the PermissionPrompt with the same id.
+// The answer to the PermissionPrompt of a session.
+//
+//contract:work-order
 type PermissionAnswer struct {
-	ID    string `json:"id"`
+	// The PermissionPrompt id.
+	ID    string `json:"id" contract:"minLength=1"`
 	Allow bool   `json:"allow"`
 }
 
@@ -67,15 +83,24 @@ func (StopPayload) Op() Op   { return OpSessionStop }
 func (ReadPayload) Op() Op   { return OpSessionRead }
 func (SendPayload) Op() Op   { return OpSessionSend }
 
+//contract:work-order
 type WorkOrderResult struct {
-	Session     *SessionRef    `json:"session,omitempty"`
-	Lines       []string       `json:"lines,omitempty"`
-	Digest      *SessionDigest `json:"digest,omitempty"`
-	PaneKey     string         `json:"paneKey,omitempty"`     // sessionStart: the DaemonSession id
-	TurnStarted bool           `json:"turnStarted,omitempty"` // sessionStart, sessionSend
-	Reused      bool           `json:"reused,omitempty"`      // sessionStart: the live session of the start key, not a new one
-	Note        string         `json:"note,omitempty"`        // sessionStart: a note for the user, for example why the session opened in its own tab
-	Error       string         `json:"error,omitempty"`
+	// The session that sessionStart made.
+	Session *SessionRef `json:"session,omitempty" contract:"ref=refs.SessionRef"`
+	// The lines that sessionRead read.
+	Lines []string `json:"lines,omitempty"`
+	// The digest that sessionHistory read.
+	Digest *SessionDigest `json:"digest,omitempty"`
+	// With sessionStart: the DaemonSession id of the new session, when the runtime knows it.
+	PaneKey string `json:"paneKey,omitempty"`
+	// With sessionStart and sessionSend: the agent started a turn on the prompt.
+	TurnStarted bool `json:"turnStarted,omitempty"`
+	// With sessionStart: the daemon gave back the live session of the start key, and started no session.
+	Reused bool `json:"reused,omitempty"`
+	// With sessionStart: a note for the user, for example why the session opened in its own tab.
+	Note string `json:"note,omitempty"`
+	// Why the order failed.
+	Error string `json:"error,omitempty"`
 }
 
 // LaunchRequest starts an agent in a runtime workspace.
@@ -112,21 +137,29 @@ type LaunchRequest struct {
 	RuntimeAgent string `json:"runtimeAgent,omitempty"`
 }
 
-// AgentLaunch is one agent, resolved by the app at the start. The fields go into LaunchRequest.
+// One agent, resolved by the app at the start. The fields go into LaunchRequest.
+//
+//contract:runbook
 type AgentLaunch struct {
-	CLI     string `json:"cli"`
+	// LaunchRequest.agent: the base CLI.
+	CLI string `json:"cli" contract:"minLength=1"`
+	// LaunchRequest.command: the resolved start command.
 	Command string `json:"command,omitempty"`
-	Model   string `json:"model,omitempty"`
-	Effort  string `json:"effort,omitempty"`
-	Profile string `json:"profile"`
-	// DefinedAccount and Mode go into LaunchRequest as they are.
-	DefinedAccount string `json:"definedAccount,omitempty"`
-	Mode           string `json:"mode,omitempty"`
-	// Env and EnvSecrets go into LaunchRequest as they are. EnvSecrets holds refs, never values.
-	Env        map[string]string               `json:"env,omitempty"`
-	EnvSecrets map[string]agent.AgentSecretRef `json:"envSecrets,omitempty"`
-	// RuntimeAgent goes into LaunchRequest as it is: the runtime starts that agent kind itself.
-	RuntimeAgent string `json:"runtimeAgent,omitempty"`
+	Model   string `json:"model,omitempty" contract:"minLength=1"`
+	Effort  string `json:"effort,omitempty" contract:"minLength=1"`
+	// LaunchRequest.profile: the agent name.
+	Profile string `json:"profile" contract:"minLength=1"`
+	// LaunchRequest.definedAccount: the defined account of the agent.
+	DefinedAccount string `json:"definedAccount,omitempty" contract:"ref=store.AgentAccountDefID"`
+	// LaunchRequest.mode: the permission mode of the agent.
+	Mode string `json:"mode,omitempty" contract:"ref=store.AgentMode"`
+	// LaunchRequest.env: the plain env, with the placeholders filled.
+	Env map[string]string `json:"env,omitempty" contract:"ref=actions.LaunchEnv"`
+	// LaunchRequest.envSecrets: the secret env, as references to home.
+	EnvSecrets map[string]agent.AgentSecretRef `json:"envSecrets,omitempty" contract:"ref=actions.LaunchEnvSecrets"`
+	// LaunchRequest.runtimeAgent: an agent kind of the runtime (daemon.json RuntimeAgent). The runtime starts the
+	// kind itself. Not with `command`, `env`, `envSecrets` or `definedAccount`.
+	RuntimeAgent string `json:"runtimeAgent,omitempty" contract:"pattern=^[a-z0-9][a-z0-9-]*$"`
 }
 
 // Apply copies the fields of the agent into the launch request.
@@ -150,10 +183,13 @@ const ImpactedTests = "Run only the impacted tests, through `oversire verify -- 
 	"(a contract, a schema, a fixture). The impacted tests must cover each changed behavior. Do not run a full suite. " +
 	"Do not run a test again when its inputs did not change."
 
-// LaunchTab is a tab of the main workspace. Key names it. The runtime makes the tab with Title when no tab with Key is open.
+// A tab of the main workspace. `key` names it (for example `epic:<id>` or `item:CAR-140`). The runtime makes the
+// tab with `title` when no tab with `key` is open.
+//
+//contract:runbook
 type LaunchTab struct {
-	Key   string `json:"key"`
-	Title string `json:"title"`
+	Key   string `json:"key" contract:"minLength=1 maxLength=200"`
+	Title string `json:"title" contract:"minLength=1 maxLength=120"`
 }
 
 // WorkspaceName is the name, else the item key.

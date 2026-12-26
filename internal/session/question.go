@@ -30,26 +30,33 @@ const (
 	QuestionFree   QuestionKind = "free"
 )
 
-// RunnerQuestion is a question of an agent. ID is the pending request id of the runtime.
+// An agent asks the user one or more questions and waits. The id is the pending request id of the runner.
+//
+//contract:work-order
 type RunnerQuestion struct {
-	ID      string               `json:"id"`
-	Round   int                  `json:"round"`
-	Items   []RunnerQuestionItem `json:"items"`
+	ID string `json:"id" contract:"minLength=1"`
+	// 1 for the first round of questions.
+	Round   int                  `json:"round" contract:"minimum=1"`
+	Items   []RunnerQuestionItem `json:"items" contract:"minItems=1"`
 	AskedAt time.Time            `json:"askedAt"`
 }
 
+//contract:work-order
 type RunnerQuestionItem struct {
-	ID          string           `json:"id"`
-	Header      string           `json:"header,omitempty"`
-	Text        string           `json:"text"`
-	Why         string           `json:"why,omitempty"`
-	Kind        QuestionKind     `json:"kind"`
-	Options     []QuestionOption `json:"options"`
-	AllowsOther bool             `json:"allowsOther"`
+	ID string `json:"id" contract:"minLength=1"`
+	// A short label, for example Schema read.
+	Header string `json:"header,omitempty"`
+	Text   string `json:"text" contract:"maxLength=2000"`
+	// Why the agent asks.
+	Why     string           `json:"why,omitempty"`
+	Kind    QuestionKind     `json:"kind" contract:"enum=single|multi|free"`
+	Options []QuestionOption `json:"options"`
+	// A free text next to the options.
+	AllowsOther bool `json:"allowsOther"`
 }
 
 type QuestionOption struct {
-	Label  string `json:"label"`
+	Label  string `json:"label" contract:"minLength=1"`
 	Detail string `json:"detail,omitempty"`
 }
 

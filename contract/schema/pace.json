@@ -5,134 +5,394 @@
   "description": "The pace of the agent accounts of the group. The home daemon compares the use of each plan limit window (agent-account.json) with a pace line: the part of the window that automatic work may use by now, after it keeps a reserve for the user. line = (100 − reserve) × time gone ÷ window length. The worst window sets the state of the account. The settings are on home only, in pace.json of the config folder. Routes: GET /v1/pace[?account=], PUT /v1/pace/settings. The events are pace.changed and pace.held (event-kinds.json). The limit data stays in agent-account.json.",
   "x-oversire-schema": 1,
   "$defs": {
-    "Date": { "type": "string", "format": "date-time" },
-    "PaceLevel": {
-      "description": "The state of a window or an account. on_pace: the use is at or under the line plus the margin; a window that was ahead is on_pace again only when its use is at or under the line. ahead: the use is over the line by more than the margin. at_reserve: the use reached 100% minus the reserve, or the vendor refused a call. off: pacing is off, for all accounts or for this one. unread: the account gives no quota numbers, or the window has no length or no resetsAt. failed: the last read failed or is more than 30 min old. New automatic starts wait on ahead, at_reserve and failed. Work that runs goes on. Open set: a reader keeps a value that it does not know. The order is off, unread, on_pace, failed, ahead, at_reserve.",
-      "enum": ["on_pace", "ahead", "at_reserve", "off", "unread", "failed"]
+    "Date": {
+      "format": "date-time",
+      "type": "string"
     },
-    "PaceReserve": {
-      "description": "The part of a window, in percent, that automatic work keeps for the user.",
-      "type": "object",
+    "PaceAccountSetting": {
+      "additionalProperties": false,
+      "description": "The setting of one account. off: the account is not paced. reserve: the account keeps its own reserve. An account that is not in the list follows the settings.",
       "properties": {
-        "fiveHour": { "description": "Windows of up to 1 day: five_hour, daily and a custom window of at most 1440 min.", "type": "integer", "minimum": 0, "maximum": 90 },
-        "week": { "description": "Windows of more than 1 day and up to 7 days: weekly.", "type": "integer", "minimum": 0, "maximum": 90 },
-        "month": { "description": "Longer windows: monthly.", "type": "integer", "minimum": 0, "maximum": 90 }
+        "account": {
+          "$ref": "agent-account.json#/$defs/AgentAccountID"
+        },
+        "off": {
+          "type": "boolean"
+        },
+        "reserve": {
+          "$ref": "#/$defs/PaceReserve"
+        }
       },
-      "required": ["fiveHour", "week", "month"],
-      "additionalProperties": false
+      "required": [
+        "account"
+      ],
+      "type": "object"
     },
     "PaceApplies": {
+      "additionalProperties": false,
       "description": "The kinds of automatic work that the states ahead, at_reserve and failed hold.",
-      "type": "object",
       "properties": {
-        "runs": { "type": "boolean" },
-        "autopilot": { "type": "boolean" },
-        "delegated": { "type": "boolean" }
+        "autopilot": {
+          "type": "boolean"
+        },
+        "delegated": {
+          "type": "boolean"
+        },
+        "runs": {
+          "type": "boolean"
+        }
       },
-      "required": ["runs", "autopilot", "delegated"],
-      "additionalProperties": false
+      "required": [
+        "runs",
+        "autopilot",
+        "delegated"
+      ],
+      "type": "object"
+    },
+    "PaceHold": {
+      "additionalProperties": false,
+      "description": "Why the new automatic starts of an account wait. The daemon gives it to the start gate. The pace.held rows use its fields.",
+      "properties": {
+        "account": {
+          "$ref": "agent-account.json#/$defs/AgentAccountID"
+        },
+        "harness": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/PaceLevel"
+        },
+        "text": {
+          "description": "One line for the user and the agents. No email, no token, no vendor account id.",
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string"
+        },
+        "until": {
+          "$ref": "#/$defs/Date",
+          "description": "When new automatic starts go again. Absent for failed."
+        },
+        "window": {
+          "$ref": "agent-account.json#/$defs/WindowRef",
+          "description": "The window that sets the state. Absent for failed."
+        }
+      },
+      "required": [
+        "account",
+        "state",
+        "text"
+      ],
+      "type": "object"
+    },
+    "PaceLevel": {
+      "description": "The state of a window or an account. on_pace: the use is at or under the line plus the margin; a window that was ahead is on_pace again only when its use is at or under the line. ahead: the use is over the line by more than the margin. at_reserve: the use reached 100% minus the reserve, or the vendor refused a call. off: pacing is off, for all accounts or for this one. unread: the account gives no quota numbers, or the window has no length or no resetsAt. failed: the last read failed or is more than 30 min old. New automatic starts wait on ahead, at_reserve and failed. Work that runs goes on. Open set: a reader keeps a value that it does not know. The order is off, unread, on_pace, failed, ahead, at_reserve.",
+      "enum": [
+        "on_pace",
+        "ahead",
+        "at_reserve",
+        "off",
+        "unread",
+        "failed"
+      ]
+    },
+    "PacePage": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/pace on home. The accounts are in the order of their state, the worst first.",
+      "properties": {
+        "accounts": {
+          "items": {
+            "$ref": "#/$defs/PaceState"
+          },
+          "type": "array"
+        },
+        "at": {
+          "$ref": "#/$defs/Date",
+          "description": "The time of the evaluation."
+        },
+        "home": {
+          "$ref": "daemon.json#/$defs/MachineName",
+          "description": "The machine that computed the pace."
+        },
+        "settings": {
+          "$ref": "#/$defs/PaceSettings"
+        }
+      },
+      "required": [
+        "settings",
+        "accounts",
+        "at"
+      ],
+      "type": "object"
+    },
+    "PaceReserve": {
+      "additionalProperties": false,
+      "description": "The part of a window, in percent, that automatic work keeps for the user.",
+      "properties": {
+        "fiveHour": {
+          "description": "Windows of up to 1 day: five_hour, daily and a custom window of at most 1440 min.",
+          "maximum": 90,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "month": {
+          "description": "Longer windows: monthly.",
+          "maximum": 90,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "week": {
+          "description": "Windows of more than 1 day and up to 7 days: weekly.",
+          "maximum": 90,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "fiveHour",
+        "week",
+        "month"
+      ],
+      "type": "object"
+    },
+    "PaceSettings": {
+      "additionalProperties": false,
+      "description": "The settings on home, and the body of PUT /v1/pace/settings. The defaults: on; reserve 20, 10, 10; margin 5; atReserve park; wake pace; applies to each kind of work. A PUT must send the revision that it read. An old revision gives 409 with the current settings. via is set only in the PUT body.",
+      "properties": {
+        "accounts": {
+          "description": "The settings of single accounts. At most 200, and an account id is in the list one time.",
+          "items": {
+            "$ref": "#/$defs/PaceAccountSetting"
+          },
+          "maxItems": 200,
+          "type": "array"
+        },
+        "applies": {
+          "$ref": "#/$defs/PaceApplies"
+        },
+        "atReserve": {
+          "description": "park: phase 2 parks the workers of the account at the reserve. hold: the workers go on, and only new starts wait.",
+          "enum": [
+            "park",
+            "hold"
+          ]
+        },
+        "margin": {
+          "description": "The margin in points. A window is ahead only when its use is over the line by more than the margin.",
+          "maximum": 20,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "on": {
+          "description": "The master switch.",
+          "type": "boolean"
+        },
+        "reserve": {
+          "$ref": "#/$defs/PaceReserve"
+        },
+        "revision": {
+          "description": "Grows with each change. A PUT must send the revision that it read.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "updatedBy": {
+          "description": "Who made the last change, for example app@mbp or cli@mini.",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "via": {
+          "description": "The program, for example cli or app@mbp. Only in the PUT body.",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "wake": {
+          "description": "How parked workers wake. pace: when each window of the account is on pace again. reset: at the reset of the window that parked them.",
+          "enum": [
+            "pace",
+            "reset"
+          ]
+        }
+      },
+      "required": [
+        "revision",
+        "on",
+        "reserve",
+        "margin",
+        "atReserve",
+        "wake",
+        "applies"
+      ],
+      "type": "object"
+    },
+    "PaceState": {
+      "additionalProperties": false,
+      "description": "The pace of one account. line, used and headroom are those of the worst window, or 0 when there is none.",
+      "properties": {
+        "account": {
+          "$ref": "agent-account.json#/$defs/AgentAccountID"
+        },
+        "defined": {
+          "$ref": "store.json#/$defs/AgentAccountDefID",
+          "description": "The id of the defined account (store.json AgentAccountDef) that this account matches. Absent: no definition links to it."
+        },
+        "harness": {
+          "description": "An agent-wire harness name, for example claude or codex.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "headroom": {
+          "type": "number"
+        },
+        "line": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "number"
+        },
+        "machines": {
+          "description": "The machines where a daemon saw the account.",
+          "items": {
+            "$ref": "daemon.json#/$defs/MachineName"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "override": {
+          "description": "follow: the account follows the settings. off: pacing is off for the account. custom: the account keeps its own reserve.",
+          "enum": [
+            "follow",
+            "off",
+            "custom"
+          ]
+        },
+        "plan": {
+          "description": "The vendor plan name. Absent: not known.",
+          "maxLength": 80,
+          "minLength": 1,
+          "type": "string"
+        },
+        "reserve": {
+          "$ref": "#/$defs/PaceReserve",
+          "description": "The reserve of the account: that of the settings, or its own."
+        },
+        "since": {
+          "$ref": "#/$defs/Date",
+          "description": "When the state began."
+        },
+        "state": {
+          "$ref": "#/$defs/PaceLevel"
+        },
+        "until": {
+          "$ref": "#/$defs/Date",
+          "description": "The until of the worst window. Absent when new starts go."
+        },
+        "used": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "number"
+        },
+        "wakeAt": {
+          "$ref": "#/$defs/Date",
+          "description": "When parked workers wake. wake pace: when each window is on pace again. wake reset: the reset of the window at the reserve. Absent when no window holds."
+        },
+        "windows": {
+          "description": "The windows with their pace. Empty when the account is off, gives no quota numbers, or the read failed.",
+          "items": {
+            "$ref": "#/$defs/PaceWindow"
+          },
+          "type": "array"
+        },
+        "worst": {
+          "$ref": "agent-account.json#/$defs/WindowRef",
+          "description": "The WindowRef of the window that sets the state. Absent when no window is paced."
+        }
+      },
+      "required": [
+        "account",
+        "harness",
+        "machines",
+        "state",
+        "line",
+        "used",
+        "headroom",
+        "override",
+        "reserve",
+        "windows"
+      ],
+      "type": "object"
+    },
+    "PaceWindow": {
+      "additionalProperties": false,
+      "description": "One plan limit window with its pace.",
+      "properties": {
+        "headroom": {
+          "description": "The room in points before the use reaches the reserve: 100 − reserve − used.",
+          "type": "number"
+        },
+        "line": {
+          "description": "The pace line in percent. 0 when the window is unread.",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "number"
+        },
+        "minutes": {
+          "description": "The window length: minutes of the window, else the length of its key. 0: not known.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ref": {
+          "$ref": "agent-account.json#/$defs/WindowRef"
+        },
+        "reserve": {
+          "description": "The reserve of the window kind.",
+          "maximum": 90,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reserveAt": {
+          "$ref": "#/$defs/Date",
+          "description": "When the use reaches the reserve at the rate of the last hour, from the use history of the window. Only with a rising use."
+        },
+        "resetsAt": {
+          "$ref": "#/$defs/Date",
+          "description": "Absent: not known."
+        },
+        "state": {
+          "$ref": "#/$defs/PaceLevel"
+        },
+        "until": {
+          "$ref": "#/$defs/Date",
+          "description": "When new automatic starts go again. ahead: the time when the line reaches the use. at_reserve: the reset. Absent in the other states."
+        },
+        "used": {
+          "description": "The use in percent.",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "ref",
+        "minutes",
+        "used",
+        "line",
+        "reserve",
+        "headroom",
+        "state"
+      ],
+      "type": "object"
     },
     "PaceWork": {
       "description": "A kind of automatic work. run: a runbook run or a Conductor run. autopilot: the Autopilot of a project. delegated: a delegated ticket.",
-      "enum": ["run", "autopilot", "delegated"]
-    },
-    "PaceAccountSetting": {
-      "description": "The setting of one account. off: the account is not paced. reserve: the account keeps its own reserve. An account that is not in the list follows the settings.",
-      "type": "object",
-      "properties": {
-        "account": { "$ref": "agent-account.json#/$defs/AgentAccountID" },
-        "off": { "type": "boolean" },
-        "reserve": { "$ref": "#/$defs/PaceReserve" }
-      },
-      "required": ["account"],
-      "additionalProperties": false
-    },
-    "PaceSettings": {
-      "description": "The settings on home, and the body of PUT /v1/pace/settings. The defaults: on; reserve 20, 10, 10; margin 5; atReserve park; wake pace; applies to each kind of work. A PUT must send the revision that it read. An old revision gives 409 with the current settings. via is set only in the PUT body.",
-      "type": "object",
-      "properties": {
-        "revision": { "description": "Grows with each change. A PUT must send the revision that it read.", "type": "integer", "minimum": 0 },
-        "updatedAt": { "$ref": "#/$defs/Date" },
-        "updatedBy": { "description": "Who made the last change, for example app@mbp or cli@mini.", "type": "string", "minLength": 1, "maxLength": 200 },
-        "on": { "description": "The master switch.", "type": "boolean" },
-        "reserve": { "$ref": "#/$defs/PaceReserve" },
-        "margin": { "description": "The margin in points. A window is ahead only when its use is over the line by more than the margin.", "type": "integer", "minimum": 0, "maximum": 20 },
-        "atReserve": { "description": "park: phase 2 parks the workers of the account at the reserve. hold: the workers go on, and only new starts wait.", "enum": ["park", "hold"] },
-        "wake": { "description": "How parked workers wake. pace: when each window of the account is on pace again. reset: at the reset of the window that parked them.", "enum": ["pace", "reset"] },
-        "applies": { "$ref": "#/$defs/PaceApplies" },
-        "accounts": { "description": "The settings of single accounts. At most 200, and an account id is in the list one time.", "type": "array", "items": { "$ref": "#/$defs/PaceAccountSetting" }, "maxItems": 200 },
-        "via": { "description": "The program, for example cli or app@mbp. Only in the PUT body.", "type": "string", "minLength": 1, "maxLength": 200 }
-      },
-      "required": ["revision", "on", "reserve", "margin", "atReserve", "wake", "applies"],
-      "additionalProperties": false
-    },
-    "PaceWindow": {
-      "description": "One plan limit window with its pace.",
-      "type": "object",
-      "properties": {
-        "ref": { "$ref": "agent-account.json#/$defs/WindowRef" },
-        "minutes": { "description": "The window length: minutes of the window, else the length of its key. 0: not known.", "type": "integer", "minimum": 0 },
-        "used": { "description": "The use in percent.", "type": "number", "minimum": 0, "maximum": 100 },
-        "line": { "description": "The pace line in percent. 0 when the window is unread.", "type": "number", "minimum": 0, "maximum": 100 },
-        "reserve": { "description": "The reserve of the window kind.", "type": "integer", "minimum": 0, "maximum": 90 },
-        "headroom": { "description": "The room in points before the use reaches the reserve: 100 − reserve − used.", "type": "number" },
-        "state": { "$ref": "#/$defs/PaceLevel" },
-        "resetsAt": { "description": "Absent: not known.", "$ref": "#/$defs/Date" },
-        "until": { "description": "When new automatic starts go again. ahead: the time when the line reaches the use. at_reserve: the reset. Absent in the other states.", "$ref": "#/$defs/Date" },
-        "reserveAt": { "description": "When the use reaches the reserve at the rate of the last hour, from the use history of the window. Only with a rising use.", "$ref": "#/$defs/Date" }
-      },
-      "required": ["ref", "minutes", "used", "line", "reserve", "headroom", "state"],
-      "additionalProperties": false
-    },
-    "PaceState": {
-      "description": "The pace of one account. line, used and headroom are those of the worst window, or 0 when there is none.",
-      "type": "object",
-      "properties": {
-        "account": { "$ref": "agent-account.json#/$defs/AgentAccountID" },
-        "harness": { "description": "An agent-wire harness name, for example claude or codex.", "type": "string", "minLength": 1 },
-        "plan": { "description": "The vendor plan name. Absent: not known.", "type": "string", "minLength": 1, "maxLength": 80 },
-        "defined": { "description": "The id of the defined account (store.json AgentAccountDef) that this account matches. Absent: no definition links to it.", "$ref": "store.json#/$defs/AgentAccountDefID" },
-        "machines": { "description": "The machines where a daemon saw the account.", "type": "array", "items": { "$ref": "daemon.json#/$defs/MachineName" }, "uniqueItems": true },
-        "state": { "$ref": "#/$defs/PaceLevel" },
-        "worst": { "description": "The WindowRef of the window that sets the state. Absent when no window is paced.", "$ref": "agent-account.json#/$defs/WindowRef" },
-        "line": { "type": "number", "minimum": 0, "maximum": 100 },
-        "used": { "type": "number", "minimum": 0, "maximum": 100 },
-        "headroom": { "type": "number" },
-        "until": { "description": "The until of the worst window. Absent when new starts go.", "$ref": "#/$defs/Date" },
-        "wakeAt": { "description": "When parked workers wake. wake pace: when each window is on pace again. wake reset: the reset of the window at the reserve. Absent when no window holds.", "$ref": "#/$defs/Date" },
-        "since": { "description": "When the state began.", "$ref": "#/$defs/Date" },
-        "override": { "description": "follow: the account follows the settings. off: pacing is off for the account. custom: the account keeps its own reserve.", "enum": ["follow", "off", "custom"] },
-        "reserve": { "description": "The reserve of the account: that of the settings, or its own.", "$ref": "#/$defs/PaceReserve" },
-        "windows": { "description": "The windows with their pace. Empty when the account is off, gives no quota numbers, or the read failed.", "type": "array", "items": { "$ref": "#/$defs/PaceWindow" } }
-      },
-      "required": ["account", "harness", "machines", "state", "line", "used", "headroom", "override", "reserve", "windows"],
-      "additionalProperties": false
-    },
-    "PacePage": {
-      "description": "The answer of GET /v1/pace on home. The accounts are in the order of their state, the worst first.",
-      "type": "object",
-      "properties": {
-        "settings": { "$ref": "#/$defs/PaceSettings" },
-        "accounts": { "type": "array", "items": { "$ref": "#/$defs/PaceState" } },
-        "home": { "description": "The machine that computed the pace.", "$ref": "daemon.json#/$defs/MachineName" },
-        "at": { "description": "The time of the evaluation.", "$ref": "#/$defs/Date" }
-      },
-      "required": ["settings", "accounts", "at"],
-      "additionalProperties": false
-    },
-    "PaceHold": {
-      "description": "Why the new automatic starts of an account wait. The daemon gives it to the start gate. The pace.held rows use its fields.",
-      "type": "object",
-      "properties": {
-        "account": { "$ref": "agent-account.json#/$defs/AgentAccountID" },
-        "harness": { "type": "string", "minLength": 1 },
-        "state": { "$ref": "#/$defs/PaceLevel" },
-        "window": { "description": "The window that sets the state. Absent for failed.", "$ref": "agent-account.json#/$defs/WindowRef" },
-        "until": { "description": "When new automatic starts go again. Absent for failed.", "$ref": "#/$defs/Date" },
-        "text": { "description": "One line for the user and the agents. No email, no token, no vendor account id.", "type": "string", "minLength": 1, "maxLength": 500 }
-      },
-      "required": ["account", "state", "text"],
-      "additionalProperties": false
+      "enum": [
+        "run",
+        "autopilot",
+        "delegated"
+      ]
     }
   }
 }

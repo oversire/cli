@@ -31,27 +31,41 @@ const (
 	MethodSquash MergeMethod = "squash"
 )
 
-// ProjectLinks is the data of the actions project.links and project.setLinks: the Links card of a project.
+// The data of the actions project.links and project.setLinks: the Links card of a project. github lists the links,
+// each an org or owner/repo. root is the workspace folder. missing lists the owner/name repos of the workspace
+// folder that no link covers.
+//
+//contract:app-call
 type ProjectLinks struct {
-	Project        string   `json:"project"`
-	Github         []string `json:"github"` // each an org or owner/repo
-	Root           string   `json:"root,omitempty"`
-	BranchTemplate string   `json:"branchTemplate,omitempty"`
-	Missing        []string `json:"missing"` // repos of the workspace folder that no link covers
+	Project        string   `json:"project" contract:"minLength=1"`
+	Github         []string `json:"github" contract:"items.minLength=1"` // each an org or owner/repo
+	Root           string   `json:"root,omitempty" contract:"minLength=1"`
+	BranchTemplate string   `json:"branchTemplate,omitempty" contract:"minLength=1"`
+	Missing        []string `json:"missing" contract:"items.minLength=1"` // repos of the workspace folder that no link covers
 }
 
-// ProjectReview is the data of the action project.review and the args of project.setReview.
+// The data of the action project.review and the args of project.setReview (OVERSIRE-615). mode is the setting:
+// auto, local or pr. effective is what applies to the folder of the call: local, pr, or unknown when the app
+// cannot tell. detected says why auto chose it. repos lists the repos of the workspace folder with the base branch
+// of the setting and the GitHub default. line is the text of "This session" in the ticket skill. The app renders
+// it and the CLI prints it as it is.
+//
+//contract:app-call
+//contract:raw {"properties": {"landMerges": {"description": "Deprecated. The old name of shipMerges, with the same value, for one release. Read shipMerges.", "type": "boolean"}}}
 type ProjectReview struct {
-	Project    string              `json:"project"`
-	Mode       string              `json:"mode"`      // auto, local or pr
-	Effective  string              `json:"effective"` // local, pr or unknown
-	Detected   string              `json:"detected"`
-	Root       string              `json:"root,omitempty"`
-	Repos      []ProjectReviewRepo `json:"repos"`
-	Merge      string              `json:"merge"` // squash, merge or rebase
-	ShipMerges bool                `json:"shipMerges"`
-	Cleanup    bool                `json:"cleanup"`
-	Line       string              `json:"line"`
+	Project   string `json:"project" contract:"minLength=1"`
+	Mode      string `json:"mode" contract:"enum=auto|local|pr"`         // auto, local or pr
+	Effective string `json:"effective" contract:"enum=local|pr|unknown"` // local, pr or unknown
+	Detected  string `json:"detected"`
+	// The workspace folder of the project.
+	Root  string              `json:"root,omitempty"`
+	Repos []ProjectReviewRepo `json:"repos"`
+	Merge string              `json:"merge" contract:"enum=squash|merge|rebase"` // squash, merge or rebase
+	// An agent may merge the pull request when CI passes.
+	ShipMerges bool `json:"shipMerges"`
+	// Remove the worktree group after the merge.
+	Cleanup bool   `json:"cleanup"`
+	Line    string `json:"line"`
 }
 
 // UnmarshalJSON also reads landMerges, the old name of shipMerges, from an app before OVERSIRE-789.
@@ -75,10 +89,12 @@ func (r *ProjectReview) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ProjectReviewRepo is one repo of the workspace folder of a project.
+// Go-only: ProjectReviewRepo is one repo of the workspace folder of a project.
 type ProjectReviewRepo struct {
-	Folder        string `json:"folder"`
-	Repo          string `json:"repo,omitempty"`
+	Folder string `json:"folder" contract:"minLength=1"`
+	// owner/name.
+	Repo string `json:"repo,omitempty"`
+	// The base branch of the setting. Absent: the GitHub default.
 	Base          string `json:"base,omitempty"`
 	GithubDefault string `json:"githubDefault,omitempty"`
 }

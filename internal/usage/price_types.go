@@ -84,93 +84,137 @@ type AccountPricing struct {
 	UpdatedBy   string      `json:"updatedBy,omitempty"`
 }
 
-// CostKinds are the parts of UsageCost.USD for each token kind.
+// The parts of UsageCost.usd, for each token kind. USD.
+//
+//contract:token-usage
 type CostKinds struct {
-	Input        float64 `json:"input"`
-	Output       float64 `json:"output"`
-	CacheRead    float64 `json:"cacheRead"`
-	CacheWrite5m float64 `json:"cacheWrite5m"`
-	CacheWrite1h float64 `json:"cacheWrite1h"`
+	Input float64 `json:"input" contract:"minimum=0"`
+	// Includes the reasoning tokens.
+	Output       float64 `json:"output" contract:"minimum=0"`
+	CacheRead    float64 `json:"cacheRead" contract:"minimum=0"`
+	CacheWrite5m float64 `json:"cacheWrite5m" contract:"minimum=0"`
+	CacheWrite1h float64 `json:"cacheWrite1h" contract:"minimum=0"`
 }
 
-// UsageCost is the estimated cost of a group of rows.
+// The estimated cost of a group of rows. USD, at most 6 decimals. Only the home daemon calculates it, when a
+// reader asks with cost=1. A row never holds a cost. usd is an estimate: a subscription spreads its fee over the
+// work of its period, and it is provisional until the period ends.
+//
+//contract:token-usage
 type UsageCost struct {
-	USD            float64    `json:"usd"`
-	ListUSD        float64    `json:"listUsd"` // the value at list price of the priced tokens
-	Provisional    bool       `json:"provisional"`
-	UnpricedTokens int64      `json:"unpricedTokens"`
-	UnpricedModels []string   `json:"unpricedModels,omitempty"` // at most 20
+	// The estimate.
+	USD float64 `json:"usd" contract:"minimum=0"`
+	// The value at list price of the priced tokens: the tokens that the weigh card or the rate card prices.
+	ListUSD float64 `json:"listUsd" contract:"minimum=0"`
+	// True when the period of a subscription in the group has not ended.
+	Provisional bool `json:"provisional"`
+	// The tokens with no cost: an account with no pricing, or a model with no row on the rate card of the account.
+	UnpricedTokens int64 `json:"unpricedTokens" contract:"minimum=0"`
+	// The models with no row on the card, at most 20. A subscription still gives these models a cost, by fixed
+	// kind weights.
+	UnpricedModels []string   `json:"unpricedModels,omitempty" contract:"maxItems=20 items.minLength=1"`
 	ByKind         *CostKinds `json:"byKind,omitempty"`
 }
 
-// RateCardView is one rate card with what home knows about it.
+// One rate card with what the home daemon knows about it. builtIn: the card is the built-in Anthropic API card
+// (id anthropic-api), edited or not. edited: a store record replaces the built-in card. dates: the distinct
+// validFrom days of the rows, in order. usedBy: the accounts with this card as their rate card. weighFor: the
+// subscriptions that weigh their tokens with this card. inForce: only when the request has at: one row for each
+// model, the row of that day.
+//
+//contract:prices
 type RateCardView struct {
-	Card     RateCard  `json:"card"`
+	Card     RateCard  `json:"card" contract:"ref=store.RateCard"`
 	BuiltIn  bool      `json:"builtIn"`
 	Edited   bool      `json:"edited"`
-	Dates    []string  `json:"dates"`
-	UsedBy   []string  `json:"usedBy"`
-	WeighFor []string  `json:"weighFor"`
-	InForce  []RateRow `json:"inForce,omitempty"` // only with at: the row of that day for each model
+	Dates    []string  `json:"dates" contract:"items.ref=Day"`
+	UsedBy   []string  `json:"usedBy" contract:"items.ref=store.AgentAccountDefID"`
+	WeighFor []string  `json:"weighFor" contract:"items.ref=store.AgentAccountDefID"`
+	InForce  []RateRow `json:"inForce,omitempty" contract:"items.ref=store.RateRow"`
 }
 
-// AccountPeriod is the period of an account now.
+// The period of an account now. A subscription: the period of its fee. A rate card: the calendar month in the
+// time zone of home. ended: the period has ended at the time of the answer.
+//
+//contract:prices
 type AccountPeriod struct {
 	Since time.Time `json:"since"`
 	Until time.Time `json:"until"`
 	Ended bool      `json:"ended"`
 }
 
-// CostExample is the item with the largest list value of the account in the period.
+// The item with the largest list value of the account in the period, with its list value and its cost.
+//
+//contract:prices
 type CostExample struct {
-	Item    string  `json:"item"`
-	ListUSD float64 `json:"listUsd"`
-	USD     float64 `json:"usd"`
+	Item    string  `json:"item" contract:"minLength=1"`
+	ListUSD float64 `json:"listUsd" contract:"minimum=0"`
+	USD     float64 `json:"usd" contract:"minimum=0"`
 }
 
-// AccountPriceView is one defined account, or the Mac login of one harness, with its pricing, its tokens and its cost in the period.
+// One defined account, or the Mac login of one harness, with its pricing, its tokens and its cost in the period.
+// pricing has kind none when no record exists. factor and weighedUsd: only for a subscription. factor is fee
+// divided by weighedUsd. weighedUsd is the sum of the weighed values of all rows of the account in the period.
+// example: absent when the period has no item. macLogin: the row is the usage with no defined account of one
+// harness; the account is <harness>:login. referenceUsd and referenceCard: kind none only, when the tokens have a
+// price on the reference card of the provider (the built-in card for anthropic, else the first card of the
+// provider, else the built-in card).
+//
+//contract:prices
 type AccountPriceView struct {
-	Account    string         `json:"account"`
-	Label      string         `json:"label,omitempty"`
-	Pricing    AccountPricing `json:"pricing"` // kind none when no record exists
-	Period     AccountPeriod  `json:"period"`
-	Tokens     int64          `json:"tokens"`
-	Cost       UsageCost      `json:"cost"`
-	Factor     *float64       `json:"factor,omitempty"`     // subscription: fee divided by WeighedUSD
-	WeighedUSD *float64       `json:"weighedUsd,omitempty"` // subscription
-	Example    *CostExample   `json:"example,omitempty"`
-	// MacLogin: the usage with no defined account of one harness. Account is <harness>:login.
-	MacLogin bool `json:"macLogin,omitempty"`
-	// ReferenceUSD: kind none only, the value of the tokens on ReferenceCard, the reference card of the provider.
-	ReferenceUSD  *float64 `json:"referenceUsd,omitempty"`
-	ReferenceCard string   `json:"referenceCard,omitempty"`
+	Account string         `json:"account" contract:"ref=store.AgentAccountDefID"`
+	Label   string         `json:"label,omitempty" contract:"minLength=1 maxLength=80"`
+	Pricing AccountPricing `json:"pricing" contract:"ref=store.AccountPricing"`
+	Period  AccountPeriod  `json:"period"`
+	// The total tokens of the period: input, output, cache read and cache write. Not reasoning.
+	Tokens     int64        `json:"tokens" contract:"minimum=0"`
+	Cost       UsageCost    `json:"cost" contract:"ref=token-usage.UsageCost"`
+	Factor     *float64     `json:"factor,omitempty" contract:"minimum=0"`
+	WeighedUSD *float64     `json:"weighedUsd,omitempty" contract:"minimum=0"`
+	Example    *CostExample `json:"example,omitempty"`
+	MacLogin   bool         `json:"macLogin,omitempty"`
+	// Go-only: the value of the tokens on ReferenceCard.
+	ReferenceUSD  *float64 `json:"referenceUsd,omitempty" contract:"minimum=0"`
+	ReferenceCard string   `json:"referenceCard,omitempty" contract:"ref=store.RateCardID"`
 }
 
-// AgentPriceView is the price of one agent: the pricing of its account plus the row of its model, today.
+// The price of one agent: the pricing of its account plus the row of its model, today. An agent with no account
+// and a harness has the account <harness>:login, the Mac login row. row: on the rate card of the account (kind
+// card) or on the weigh card (kind subscription). Absent: no model on the agent, or no row. discountPct: the
+// discount of the account (kind card). fee, period and factor: kind subscription.
+//
+//contract:prices
 type AgentPriceView struct {
-	Agent       string      `json:"agent"`
-	Account     string      `json:"account,omitempty"`
+	Agent       string      `json:"agent" contract:"minLength=1 maxLength=200"`
+	Account     string      `json:"account,omitempty" contract:"ref=store.AgentAccountDefID"`
 	Kind        PricingKind `json:"kind"`
-	Card        string      `json:"card,omitempty"`
-	Model       string      `json:"model,omitempty"`
-	Row         *RateRow    `json:"row,omitempty"` // on the rate card (card kind) or the weigh card (subscription)
-	DiscountPct *float64    `json:"discountPct,omitempty"`
-	Fee         *float64    `json:"fee,omitempty"`
+	Card        string      `json:"card,omitempty" contract:"ref=store.RateCardID"`
+	Model       string      `json:"model,omitempty" contract:"minLength=1 maxLength=200"`
+	Row         *RateRow    `json:"row,omitempty" contract:"ref=store.RateRow"`
+	DiscountPct *float64    `json:"discountPct,omitempty" contract:"minimum=0 maximum=100"`
+	Fee         *float64    `json:"fee,omitempty" contract:"exclusiveMinimum=0"`
 	Period      PricePeriod `json:"period,omitempty"`
-	Factor      *float64    `json:"factor,omitempty"`
+	Factor      *float64    `json:"factor,omitempty" contract:"minimum=0"`
 }
 
-// UnpricedModel is a model with tokens in the last 30 days and no row on any card.
+// A model with tokens in the last 30 days and no row on any card.
+//
+//contract:prices
 type UnpricedModel struct {
-	Model    string   `json:"model"`
-	Tokens   int64    `json:"tokens"`
+	Model    string   `json:"model" contract:"minLength=1"`
+	Tokens   int64    `json:"tokens" contract:"minimum=0"`
 	Accounts []string `json:"accounts"`
 }
 
-// PricesPage is the answer of GET /v1/prices. TZ is the time zone of home.
+// The answer of GET /v1/prices. at: the time of the answer. tz: the time zone of home, for the days of the rows
+// and for the period of a rate card account. accounts: the defined accounts, then one macLogin row for each
+// harness with usage and no defined account in the last 31 days, or with a login pricing of kind subscription or
+// card. A login row with no tokens in its period and no price is not in the list.
+//
+//contract:prices
 type PricesPage struct {
 	At       time.Time          `json:"at"`
-	TZ       string             `json:"tz"`
+	TZ       string             `json:"tz" contract:"minLength=1"`
 	Cards    []RateCardView     `json:"cards"`
 	Accounts []AccountPriceView `json:"accounts"`
 	Agents   []AgentPriceView   `json:"agents"`

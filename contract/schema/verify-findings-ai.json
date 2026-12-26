@@ -6,28 +6,15 @@
   "x-oversire-schema": 1,
   "$defs": {
     "Date": {
-      "type": "string",
-      "format": "date-time"
-    },
-    "Week": {
-      "description": "The ISO week of the run, for example 2026-W50.",
-      "type": "string",
-      "pattern": "^[0-9]{4}-W[0-9]{2}$"
+      "format": "date-time",
+      "type": "string"
     },
     "VerifyFindingAI": {
+      "additionalProperties": false,
       "description": "The AI fields of one finding.",
-      "type": "object",
       "properties": {
-        "id": {
-          "type": "string"
-        },
-        "rank": {
-          "description": "1 is first.",
-          "type": "integer",
-          "minimum": 1
-        },
-        "why": {
-          "description": "Two sentences.",
+        "diff": {
+          "description": "A proposed change as unified diff text.",
           "type": "string"
         },
         "fix": {
@@ -36,15 +23,23 @@
         "fixShape": {
           "$ref": "verify-finding.json#/$defs/VerifyFixShape"
         },
-        "diff": {
-          "description": "A proposed change as unified diff text.",
+        "id": {
           "type": "string"
         },
+        "rank": {
+          "description": "1 is first.",
+          "minimum": 1,
+          "type": "integer"
+        },
         "steps": {
-          "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "type": "array"
+        },
+        "why": {
+          "description": "Two sentences.",
+          "type": "string"
         }
       },
       "required": [
@@ -53,10 +48,99 @@
         "why",
         "fix"
       ],
-      "additionalProperties": false
+      "type": "object"
+    },
+    "VerifyFindingsAI": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/verify/findings/ai. The home writes the AI fields of each named finding and keeps the state. It skips an unknown id. A missing note keeps the note of the week.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "findings": {
+          "items": {
+            "$ref": "#/$defs/VerifyFindingAI"
+          },
+          "type": "array"
+        },
+        "model": {
+          "type": "string"
+        },
+        "note": {
+          "additionalProperties": false,
+          "description": "The What changed note.",
+          "properties": {
+            "period": {
+              "$ref": "#/$defs/VerifyNotePeriod"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text",
+            "period"
+          ],
+          "type": "object"
+        },
+        "week": {
+          "$ref": "#/$defs/Week"
+        }
+      },
+      "required": [
+        "week",
+        "at",
+        "findings"
+      ],
+      "type": "object"
+    },
+    "VerifyFindingsAIResult": {
+      "additionalProperties": false,
+      "description": "The answer of POST /v1/verify/findings/ai.",
+      "properties": {
+        "updated": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "updated"
+      ],
+      "type": "object"
+    },
+    "VerifyNote": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/verify/note: the newest What changed note. 404 when there is none.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "model": {
+          "type": "string"
+        },
+        "since": {
+          "$ref": "#/$defs/Date"
+        },
+        "text": {
+          "description": "One fact on each line.",
+          "type": "string"
+        },
+        "until": {
+          "$ref": "#/$defs/Date"
+        },
+        "week": {
+          "$ref": "#/$defs/Week"
+        }
+      },
+      "required": [
+        "week",
+        "text",
+        "at"
+      ],
+      "type": "object"
     },
     "VerifyNotePeriod": {
-      "type": "object",
+      "additionalProperties": false,
       "properties": {
         "since": {
           "$ref": "#/$defs/Date"
@@ -69,96 +153,12 @@
         "since",
         "until"
       ],
-      "additionalProperties": false
+      "type": "object"
     },
-    "VerifyFindingsAI": {
-      "description": "The body of POST /v1/verify/findings/ai. The home writes the AI fields of each named finding and keeps the state. It skips an unknown id. A missing note keeps the note of the week.",
-      "type": "object",
-      "properties": {
-        "week": {
-          "$ref": "#/$defs/Week"
-        },
-        "at": {
-          "$ref": "#/$defs/Date"
-        },
-        "model": {
-          "type": "string"
-        },
-        "findings": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/VerifyFindingAI"
-          }
-        },
-        "note": {
-          "description": "The What changed note.",
-          "type": "object",
-          "properties": {
-            "text": {
-              "type": "string"
-            },
-            "period": {
-              "$ref": "#/$defs/VerifyNotePeriod"
-            }
-          },
-          "required": [
-            "text",
-            "period"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "week",
-        "at",
-        "findings"
-      ],
-      "additionalProperties": false
-    },
-    "VerifyFindingsAIResult": {
-      "description": "The answer of POST /v1/verify/findings/ai.",
-      "type": "object",
-      "properties": {
-        "updated": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "updated"
-      ],
-      "additionalProperties": false
-    },
-    "VerifyNote": {
-      "description": "The answer of GET /v1/verify/note: the newest What changed note. 404 when there is none.",
-      "type": "object",
-      "properties": {
-        "week": {
-          "$ref": "#/$defs/Week"
-        },
-        "text": {
-          "description": "One fact on each line.",
-          "type": "string"
-        },
-        "at": {
-          "$ref": "#/$defs/Date"
-        },
-        "model": {
-          "type": "string"
-        },
-        "since": {
-          "$ref": "#/$defs/Date"
-        },
-        "until": {
-          "$ref": "#/$defs/Date"
-        }
-      },
-      "required": [
-        "week",
-        "text",
-        "at"
-      ],
-      "additionalProperties": false
+    "Week": {
+      "description": "The ISO week of the run, for example 2026-W50.",
+      "pattern": "^[0-9]{4}-W[0-9]{2}$",
+      "type": "string"
     }
   }
 }

@@ -44,7 +44,7 @@ This folder owns the types that the daemon (Go), the cloud (TypeScript) and the 
 
 ## Change the contract
 
-1. Edit `schema/`, `fixtures/` or `prompts/` here. Add a fixture for a new type. Update the Go types in `wire/`.
+1. For a schema file with a `//contract:file` head in `files.go`, change the Go type, then run `go test ./contract -run TestSchemas -update`. Do not edit the file by hand. `gen_test.go` lists the directives and the rules of the `contract` struct tag. For each other schema file, edit `schema/` and the Go types. Then add a fixture for a new type, or edit `prompts/`.
 2. Copy the three folders to `cloud/src/contract/`. Copy only into a worktree of your group, not through a link to a primary checkout. When a fixture of `notice`, `status-light` or `popover` changes, copy it to `oversire/Tests/OverSireShimTests/fixtures/` too, and update the Swift type of the shim when the shim reads the field.
 3. In `cloud`, update `types.ts` and `decode.ts` when the cloud reads the type. A new fixture folder always needs a line in `TYPES` of `test/contract.test.ts`. A new schema file with a version above 1 needs a line in `VERSIONS` there. An extra event fixture `event/<kind>-<case>.json` needs a line in `special` there.
 4. Run `scripts/contract-check.sh` here.
