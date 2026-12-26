@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	checksci "github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/wire"
 )
 
@@ -136,7 +137,7 @@ func (l *Logs) vendorLog(ctx context.Context, repo, jobID string) (v wire.CILogV
 		if err != nil {
 			return v, err
 		}
-		v.Lines = CleanLog(raw, maxLogLines)
+		v.Lines = checksci.CleanLog(raw, maxLogLines)
 		return v, nil
 	}
 	data, err := l.call(ctx, "ci.log", map[string]any{"repo": repo, "jobId": jobID, "lines": maxLogLines})

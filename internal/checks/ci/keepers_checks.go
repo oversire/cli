@@ -1,4 +1,4 @@
-package docs
+package ci
 
 import (
 	"cmp"
@@ -6,8 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 const (
@@ -17,22 +16,18 @@ const (
 )
 
 type heldChecks struct {
-	doc          wire.CIChecksDoc
+	doc          checks.CIChecksDoc
 	runStamp     string // the newest updatedAt of the runs on the commit at the read; "": not known
 	interestedAt time.Time
 }
 
 // readChecks reads the commits of the open pull requests and of the recent runs.
-func (c *CI) readChecks(ctx context.Context, repo string, l noted) {
-	host, ok := c.src.Host(repo)
+func (c *Keepers) readChecks(ctx context.Context, repo string, l noted) {
+	checker, ok := c.c.Source.Checker(repo)
 	if !ok {
 		return
 	}
-	checker, ok := host.(provider.CommitChecker)
-	if !ok {
-		return
-	}
-	now := c.b.c.Now()
+	now := c.c.Now()
 	var shas []string
 	numbers, stamps := map[string][]int{}, map[string]string{}
 	add := func(sha string) {
@@ -41,11 +36,11 @@ func (c *CI) readChecks(ctx context.Context, repo string, l noted) {
 		}
 	}
 	for _, pr := range l.open {
-		add(pr.HeadSHA)
-		numbers[pr.HeadSHA] = append(numbers[pr.HeadSHA], pr.Number)
+		add(pr.SHA)
+		numbers[pr.SHA] = append(numbers[pr.SHA], pr.Number)
 	}
 	runs := slices.Clone(l.runs)
-	slices.SortStableFunc(runs, func(a, b wire.CIRun) int { return cmp.Compare(b.UpdatedAt, a.UpdatedAt) })
+	slices.SortStableFunc(runs, func(a, b checks.CIRun) int { return cmp.Compare(b.UpdatedAt, a.UpdatedAt) })
 	for _, r := range runs {
 		stamps[r.HeadSha] = max(stamps[r.HeadSha], r.UpdatedAt)
 		at, err := time.Parse(time.RFC3339, r.UpdatedAt)
@@ -68,17 +63,15 @@ func (c *CI) readChecks(ctx context.Context, repo string, l noted) {
 		if held && h.doc.Final && h.runStamp == stamp || c.degraded() {
 			continue
 		}
-		checks, err := checker.Checks(ctx, host.RepoRef(repo), sha)
+		found, err := checker.Checks(ctx, checker.RepoRef(repo), sha)
 		if err != nil || ctx.Err() != nil {
 			continue
 		}
-		done := !slices.ContainsFunc(checks, func(x wire.CICheck) bool {
-			return x.State == wire.CICheckPending || x.State == wire.CICheckRunning
+		done := !slices.ContainsFunc(found, func(x checks.CICheck) bool {
+			return x.State == checks.CICheckPending || x.State == checks.CICheckRunning
 		})
-		doc := wire.CIChecksDoc{Repo: repo, Sha: sha, PRs: list(numbers[sha]), Checks: list(checks), Final: done, FetchedAt: now.UTC()}
-		var w batch
-		w.add(wire.MirrorCIChecks, id, doc)
-		if c.put(ctx, w) {
+		doc := checks.CIChecksDoc{Repo: repo, Sha: sha, PRs: list(numbers[sha]), Checks: list(found), Final: done, FetchedAt: now.UTC()}
+		if c.put(ctx, []Doc{{kindChecks, id, doc}}) {
 			c.mu.Lock()
 			c.checks[id] = heldChecks{doc, stamp, now}
 			c.mu.Unlock()
