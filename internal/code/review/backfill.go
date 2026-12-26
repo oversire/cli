@@ -12,9 +12,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/code/gitwatch"
 	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/wire"
 )
 
 // foundMerge is one merge of a review branch into a base, found in a git.merge row or in a reflog.
@@ -34,8 +35,8 @@ var mergeSummary = regexp.MustCompile(`^Merged (\S+) into (\S+)(?: \((\S+)\))?`)
 // review one time (Backfilled). With req.Key it checks that review again. A git.merge row of an item with no review
 // record makes a small merged record. A record with no merge time and no group gets the merge too. A pull request
 // review has no range. Only one backfill runs at a time. With req.DryRun it writes nothing.
-func (e *Engine) Backfill(ctx context.Context, req wire.BackfillRequest) (wire.BackfillResult, error) {
-	res := wire.BackfillResult{Rows: []wire.BackfillRow{}}
+func (e *Engine) Backfill(ctx context.Context, req BackfillRequest) (BackfillResult, error) {
+	res := BackfillResult{Rows: []BackfillRow{}}
 	key := strings.ToUpper(strings.TrimSpace(req.Key))
 	if key != "" && !validKey(key) {
 		return res, app.Refuse(app.Invalid, "The key %q is not valid.", req.Key)
@@ -67,18 +68,18 @@ type backfillTarget struct {
 }
 
 // backfillTargets gives the merged reviews to check, in key order: of key, or of all keys for "".
-func (e *Engine) backfillTargets(key string, res *wire.BackfillResult) []backfillTarget {
+func (e *Engine) backfillTargets(key string, res *BackfillResult) []backfillTarget {
 	var todo []backfillTarget
 	e.mu.Lock()
 	for _, r := range e.recs {
-		if r.Kind != wire.ReviewCode || r.MergedAt == nil || key != "" && r.Key != key {
+		if r.Kind != ReviewCode || r.MergedAt == nil || key != "" && r.Key != key {
 			continue
 		}
 		if key == "" && (r.Backfilled || len(r.Landed) > 0) {
 			res.Skipped++
 			continue
 		}
-		todo = append(todo, backfillTarget{r.Key, r.Root, r.Mode == wire.ReviewModePR})
+		todo = append(todo, backfillTarget{r.Key, r.Root, r.Mode == ReviewModePR})
 	}
 	e.mu.Unlock()
 	slices.SortFunc(todo, func(a, b backfillTarget) int { return cmp.Compare(a.key, b.key) })
@@ -86,7 +87,7 @@ func (e *Engine) backfillTargets(key string, res *wire.BackfillResult) []backfil
 }
 
 // backfillReview finds the landed range of one merged review.
-func (e *Engine) backfillReview(ctx context.Context, t backfillTarget, dry bool, res *wire.BackfillResult) {
+func (e *Engine) backfillReview(ctx context.Context, t backfillTarget, dry bool, res *BackfillResult) {
 	if t.pr {
 		res.Skipped++
 		e.markBackfilled(t.key, nil, dry)
@@ -108,12 +109,12 @@ func (e *Engine) backfillReview(ctx context.Context, t backfillTarget, dry bool,
 
 // backfillItems makes the merged record of each item that has a git.merge row and no merge in a record: of key,
 // or of all keys for "". It tells if an item has a landed range.
-func (e *Engine) backfillItems(ctx context.Context, key string, dry bool, res *wire.BackfillResult) (found bool) {
+func (e *Engine) backfillItems(ctx context.Context, key string, dry bool, res *BackfillResult) (found bool) {
 	rows, err := e.mergeRows(ctx, key)
 	if err != nil {
 		e.Log.WarnContext(ctx, "review backfill rows", "err", err)
 	}
-	byItem := map[string][]wire.Event{}
+	byItem := map[string][]event.Record{}
 	for _, ev := range rows {
 		if validKey(ev.Item) {
 			byItem[ev.Item] = append(byItem[ev.Item], ev)
@@ -126,10 +127,10 @@ func (e *Engine) backfillItems(ctx context.Context, key string, dry bool, res *w
 }
 
 // backfillItem makes the merged record of the item k from its rows. It tells if the item has a landed range.
-func (e *Engine) backfillItem(ctx context.Context, k string, rows []wire.Event, dry bool, res *wire.BackfillResult) bool {
+func (e *Engine) backfillItem(ctx context.Context, k string, rows []event.Record, dry bool, res *BackfillResult) bool {
 	e.mu.Lock()
-	r := e.recs[id(wire.ReviewCode, k)]
-	done := r != nil && (r.MergedAt != nil || r.Mode == wire.ReviewModePR)
+	r := e.recs[id(ReviewCode, k)]
+	done := r != nil && (r.MergedAt != nil || r.Mode == ReviewModePR)
 	e.mu.Unlock()
 	if done {
 		return false
@@ -156,14 +157,14 @@ func (e *Engine) backfillItem(ctx context.Context, k string, rows []wire.Event, 
 }
 
 // mergeRows gives the git.merge rows of item, or of all items for "". A failed read gives the rows that it had.
-func (e *Engine) mergeRows(ctx context.Context, item string) ([]wire.Event, error) {
+func (e *Engine) mergeRows(ctx context.Context, item string) ([]event.Record, error) {
 	if e.d.MergeRows == nil {
 		return nil, nil
 	}
-	var out []wire.Event
-	q := wire.EventQuery{Item: item, Kinds: []string{wire.KindGitMerge}, Limit: pageSize}
+	var out []event.Record
+	q := event.EventQuery{Item: item, Kinds: []string{gitwatch.KindGitMerge}, Limit: pageSize}
 	for {
-		var page wire.EventPage
+		var page event.EventPage
 		var err error
 		if item == "" {
 			page, err = e.d.MergeRows.QueryAll(ctx, q)
@@ -183,7 +184,7 @@ func (e *Engine) mergeRows(ctx context.Context, item string) ([]wire.Event, erro
 
 // facts gives the merges of the branch of key that the rows tell, newest first, one for each repo. It keeps only the
 // rows of this machine. A row that names no folder gets the primary checkout that has the commit.
-func (e *Engine) facts(ctx context.Context, key, root string, rows []wire.Event) []foundMerge {
+func (e *Engine) facts(ctx context.Context, key, root string, rows []event.Record) []foundMerge {
 	var out []foundMerge
 	for i := len(rows) - 1; i >= 0; i-- {
 		ev := rows[i]
@@ -226,8 +227,8 @@ func (e *Engine) facts(ctx context.Context, key, root string, rows []wire.Event)
 }
 
 // entries gives the landed entry of each merge. Nothing is written with dry.
-func (e *Engine) entries(ctx context.Context, key string, facts []foundMerge, dry bool) []wire.LandedRepo {
-	var out []wire.LandedRepo
+func (e *Engine) entries(ctx context.Context, key string, facts []foundMerge, dry bool) []LandedRepo {
+	var out []LandedRepo
 	for _, f := range facts {
 		out = append(out, e.entry(ctx, key, f, dry))
 	}
@@ -235,9 +236,9 @@ func (e *Engine) entries(ctx context.Context, key string, facts []foundMerge, dr
 }
 
 // entry finds the range of one merge: the reflog first (exact), then the commit count (an estimate), else none.
-func (e *Engine) entry(ctx context.Context, key string, f foundMerge, dry bool) wire.LandedRepo {
+func (e *Engine) entry(ctx context.Context, key string, f foundMerge, dry bool) LandedRepo {
 	gt := e.d.Git
-	l := wire.LandedRepo{Name: f.repo, Path: f.path, Base: f.base, Branch: f.branch, To: f.to, Commits: f.commits, Mode: f.mode, Source: wire.LandedNone}
+	l := LandedRepo{Name: f.repo, Path: f.path, Base: f.base, Branch: f.branch, To: f.to, Commits: f.commits, Mode: f.mode, Source: LandedNone}
 	to, err := gt.Run(ctx, f.path, "rev-parse", "--verify", "--quiet", f.to+"^{commit}")
 	if err != nil {
 		l.Reason = fmt.Sprintf("The commit %s is gone from %s.", short7(f.to), f.path)
@@ -245,9 +246,9 @@ func (e *Engine) entry(ctx context.Context, key string, f foundMerge, dry bool) 
 	}
 	l.To = to
 	if from, ok := gt.reflogRange(ctx, f.path, f.base, to); ok {
-		l.From, l.Source = from, wire.LandedReflog
+		l.From, l.Source = from, LandedReflog
 	} else if from, ok := gt.countRange(ctx, f.path, to, f.commits); ok {
-		l.From, l.Source = from, wire.LandedCount
+		l.From, l.Source = from, LandedCount
 	} else if f.commits == 0 {
 		l.Reason = "The reflog has no entry for the merge, and the event has no commit count."
 	} else {
@@ -272,26 +273,26 @@ func (e *Engine) entry(ctx context.Context, key string, f foundMerge, dry bool) 
 }
 
 // backfillRows makes the result rows of the entries of key. No entry gives one row with source none.
-func backfillRows(key string, entries []wire.LandedRepo) []wire.BackfillRow {
+func backfillRows(key string, entries []LandedRepo) []BackfillRow {
 	if len(entries) == 0 {
-		return []wire.BackfillRow{{Key: key, Source: wire.LandedNone, Reason: "No merge of the branch is in the events or in the reflogs."}}
+		return []BackfillRow{{Key: key, Source: LandedNone, Reason: "No merge of the branch is in the events or in the reflogs."}}
 	}
-	var out []wire.BackfillRow
+	var out []BackfillRow
 	for _, l := range entries {
-		out = append(out, wire.BackfillRow{Key: key, Repo: l.Name, Source: l.Source, From: l.From, To: l.To, Commits: l.Commits, Reason: l.Reason})
+		out = append(out, BackfillRow{Key: key, Repo: l.Name, Source: l.Source, From: l.From, To: l.To, Commits: l.Commits, Reason: l.Reason})
 	}
 	return out
 }
 
 // markBackfilled sets Landed and Backfilled of the record of key. A record that got a range from a merge in the
 // meantime stays. entries can be nil: the record only gets the mark.
-func (e *Engine) markBackfilled(key string, entries []wire.LandedRepo, dry bool) {
+func (e *Engine) markBackfilled(key string, entries []LandedRepo, dry bool) {
 	if dry {
 		return
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	r := e.recs[id(wire.ReviewCode, key)]
+	r := e.recs[id(ReviewCode, key)]
 	if r == nil || r.MergedAt == nil {
 		return
 	}
@@ -304,7 +305,7 @@ func (e *Engine) markBackfilled(key string, entries []wire.LandedRepo, dry bool)
 
 // addMerged makes the merged record of an item that had none, or sets the merge of a record that merged outside
 // OverSire. Its time is the time of the newest merge row.
-func (e *Engine) addMerged(key string, entries []wire.LandedRepo, facts []foundMerge) {
+func (e *Engine) addMerged(key string, entries []LandedRepo, facts []foundMerge) {
 	var at time.Time
 	for _, f := range facts {
 		if f.at.After(at) {
@@ -314,9 +315,9 @@ func (e *Engine) addMerged(key string, entries []wire.LandedRepo, facts []foundM
 	at = at.UTC().Truncate(time.Second)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	r := e.recs[id(wire.ReviewCode, key)]
+	r := e.recs[id(ReviewCode, key)]
 	if r == nil {
-		r = e.rec(wire.ReviewCode, key)
+		r = e.rec(ReviewCode, key)
 	} else if r.MergedAt != nil {
 		return
 	}
@@ -338,8 +339,8 @@ func branchIsKey(branch, key string) bool {
 // the repo from the summary "Merged <branch> into <base> (<repo>)", else the branch from the payload and the repo
 // from the folder of the payload worktree. The payload is old after 90 days, so the id and the summary come first.
 // It is ok only when the branch is the branch of the item key. This drops pulls and the other merges of the git watcher.
-func parseMergeRow(ev wire.Event, key string) (sha, base, repo, branch string, ok bool) {
-	if ev.Kind != wire.KindGitMerge {
+func parseMergeRow(ev event.Record, key string) (sha, base, repo, branch string, ok bool) {
+	if ev.Kind != gitwatch.KindGitMerge {
 		return
 	}
 	rest, found := strings.CutPrefix(ev.ID, "git:")

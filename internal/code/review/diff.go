@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/code"
 )
 
 // MaxDiffLines is the number of diff lines in a FileDiff. A longer diff is cut and has truncated set.
@@ -19,9 +19,9 @@ var hunkHead = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?
 
 // parseDiff reads the output of git diff for one file into d: the hunks, binary, and the status from the file header.
 // It cuts the diff at limit lines.
-func parseDiff(out string, d *wire.FileDiff, limit int) {
-	d.Hunks = []wire.DiffHunk{}
-	var h *wire.DiffHunk
+func parseDiff(out string, d *FileDiff, limit int) {
+	d.Hunks = []DiffHunk{}
+	var h *DiffHunk
 	oldLine, newLine, n := 0, 0, 0
 	for _, l := range strings.Split(out, "\n") {
 		if h == nil || strings.HasPrefix(l, "@@") || strings.HasPrefix(l, "diff --git ") {
@@ -34,16 +34,16 @@ func parseDiff(out string, d *wire.FileDiff, limit int) {
 			}
 			continue
 		}
-		var dl wire.DiffLine
+		var dl DiffLine
 		switch {
 		case strings.HasPrefix(l, "+"):
-			dl = wire.DiffLine{Kind: wire.DiffAdd, New: newLine, Text: l[1:]}
+			dl = DiffLine{Kind: DiffAdd, New: newLine, Text: l[1:]}
 			newLine++
 		case strings.HasPrefix(l, "-"):
-			dl = wire.DiffLine{Kind: wire.DiffDel, Old: oldLine, Text: l[1:]}
+			dl = DiffLine{Kind: DiffDel, Old: oldLine, Text: l[1:]}
 			oldLine++
 		case strings.HasPrefix(l, " "):
-			dl = wire.DiffLine{Kind: wire.DiffCtx, Old: oldLine, New: newLine, Text: l[1:]}
+			dl = DiffLine{Kind: DiffCtx, Old: oldLine, New: newLine, Text: l[1:]}
 			oldLine++
 			newLine++
 		default:
@@ -58,37 +58,37 @@ func parseDiff(out string, d *wire.FileDiff, limit int) {
 		n++
 	}
 	if d.Binary {
-		d.Hunks = []wire.DiffHunk{}
+		d.Hunks = []DiffHunk{}
 	}
 }
 
 // hunkOf reads the first line of a hunk. ok is false when it is not one.
-func hunkOf(l string) (h wire.DiffHunk, ok bool) {
+func hunkOf(l string) (h DiffHunk, ok bool) {
 	m := hunkHead.FindStringSubmatch(l)
 	if m == nil {
 		return h, false
 	}
-	return wire.DiffHunk{OldStart: atoi(m[1]), OldLines: count(m[2]), NewStart: atoi(m[3]), NewLines: count(m[4]),
-		Header: m[5], Lines: []wire.DiffLine{}}, true
+	return DiffHunk{OldStart: atoi(m[1]), OldLines: count(m[2]), NewStart: atoi(m[3]), NewLines: count(m[4]),
+		Header: m[5], Lines: []DiffLine{}}, true
 }
 
 // fileHeader reads one line of the file header into d.
-func fileHeader(l string, d *wire.FileDiff) {
+func fileHeader(l string, d *FileDiff) {
 	switch {
 	case strings.HasPrefix(l, "new file mode"):
-		d.Status = wire.FileAdded
+		d.Status = code.FileAdded
 	case strings.HasPrefix(l, "deleted file mode"):
-		d.Status = wire.FileDeleted
+		d.Status = code.FileDeleted
 	case strings.HasPrefix(l, "rename from "):
-		d.Status, d.OldPath = wire.FileRenamed, strings.TrimPrefix(l, "rename from ")
+		d.Status, d.OldPath = code.FileRenamed, strings.TrimPrefix(l, "rename from ")
 	case strings.HasPrefix(l, "Binary files ") || l == "GIT binary patch":
 		d.Binary = true
 	}
 }
 
 // fileDiff is the diff of a new file with the content data: one hunk of added lines, cut at limit.
-func fileDiff(data []byte, d *wire.FileDiff, limit int) {
-	d.Hunks = []wire.DiffHunk{}
+func fileDiff(data []byte, d *FileDiff, limit int) {
+	d.Hunks = []DiffHunk{}
 	if isBinary(data) {
 		d.Binary = true
 		return
@@ -98,13 +98,13 @@ func fileDiff(data []byte, d *wire.FileDiff, limit int) {
 		return
 	}
 	all := strings.Split(text, "\n")
-	h := wire.DiffHunk{OldStart: 0, OldLines: 0, NewStart: 1, NewLines: len(all), Lines: []wire.DiffLine{}}
+	h := DiffHunk{OldStart: 0, OldLines: 0, NewStart: 1, NewLines: len(all), Lines: []DiffLine{}}
 	for i, l := range all {
 		if i == limit {
 			d.Truncated = true
 			break
 		}
-		h.Lines = append(h.Lines, wire.DiffLine{Kind: wire.DiffAdd, New: i + 1, Text: l})
+		h.Lines = append(h.Lines, DiffLine{Kind: DiffAdd, New: i + 1, Text: l})
 	}
 	d.Hunks = append(d.Hunks, h)
 }
@@ -127,7 +127,7 @@ func lineCount(data []byte) int {
 }
 
 // excerpt gives the diff lines of d from..to on side (old or new), one line each.
-func excerpt(d wire.FileDiff, side string, from, to int) string {
+func excerpt(d FileDiff, side string, from, to int) string {
 	var out []string
 	for _, h := range d.Hunks {
 		for _, l := range h.Lines {
@@ -135,7 +135,7 @@ func excerpt(d wire.FileDiff, side string, from, to int) string {
 			if side == "old" {
 				n = l.Old
 			}
-			if n >= from && n <= to && (side == "old" && l.Kind != wire.DiffAdd || side != "old" && l.Kind != wire.DiffDel) {
+			if n >= from && n <= to && (side == "old" && l.Kind != DiffAdd || side != "old" && l.Kind != DiffDel) {
 				out = append(out, l.Text)
 			}
 		}

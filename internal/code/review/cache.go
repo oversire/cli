@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 const (
@@ -47,14 +47,14 @@ type Cache struct {
 
 // groupState is the git part of a code review summary.
 type groupState struct {
-	Repos  []wire.ReviewRepo
+	Repos  []ReviewRepo
 	Newest time.Time
 	Err    error
 }
 
 // baseState is the state of the current branch of a primary checkout against its upstream.
 type baseState struct {
-	NotPushed wire.NotPushed
+	NotPushed work.NotPushed
 	Ahead     bool
 	Base      string
 	Upstream  string // full ref name, for example refs/remotes/origin/main
@@ -162,7 +162,7 @@ func (c *Cache) state(ctx context.Context, g group) groupState {
 }
 
 // NotPushed gives each base of the primary checkouts of the roots that is ahead of its upstream.
-func (c *Cache) NotPushed(ctx context.Context, roots []string) []wire.NotPushed {
+func (c *Cache) NotPushed(ctx context.Context, roots []string) []work.NotPushed {
 	type place struct{ root, name string }
 	var all []place
 	for _, root := range roots {
@@ -196,7 +196,7 @@ func (c *Cache) NotPushed(ctx context.Context, roots []string) []wire.NotPushed 
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	out := []wire.NotPushed{}
+	out := []work.NotPushed{}
 	for _, p := range all {
 		if s := c.bases[filepath.Join(p.root, p.name)]; s != nil && s.state.Ahead {
 			out = append(out, s.state.NotPushed)

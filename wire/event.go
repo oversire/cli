@@ -4,6 +4,7 @@ import (
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/code/arbor"
 	"github.com/oversire/cli/internal/code/gitwatch"
+	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/conduct"
@@ -102,15 +103,15 @@ const (
 	KindWaitEnded              = session.KindWaitEnded
 	KindContextCompacted       = session.KindContextCompacted
 	KindSubagentEnded          = session.KindSubagentEnded
-	KindReviewReady            = "review.ready"
+	KindReviewReady            = review.KindReviewReady
 	KindPromptSubmitted        = session.KindPromptSubmitted
 	KindQuestionAnswered       = session.KindQuestionAnswered
-	KindReviewSubmitted        = "review.submitted"
-	KindReviewApproved         = "review.approved"
-	KindReviewUnapproved       = "review.unapproved"
-	KindReviewViewed           = "review.viewed"
-	KindReviewUnviewed         = "review.unviewed"
-	KindItemShipped            = "item.shipped"
+	KindReviewSubmitted        = review.KindReviewSubmitted
+	KindReviewApproved         = review.KindReviewApproved
+	KindReviewUnapproved       = review.KindReviewUnapproved
+	KindReviewViewed           = review.KindReviewViewed
+	KindReviewUnviewed         = review.KindReviewUnviewed
+	KindItemShipped            = review.KindItemShipped
 	KindPlanStarted            = launch.KindPlanStarted
 	KindWorktreeAdded          = gitwatch.KindWorktreeAdded
 	KindWorktreeRemoved        = gitwatch.KindWorktreeRemoved

@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/code/review/reviewtest"
+
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/wire"
@@ -26,25 +28,25 @@ type PRRig struct {
 
 func NewPRRig(t *testing.T, key string, folders ...string) PRRig {
 	t.Helper()
-	w := newWS(t)
+	w := reviewtest.NewWS(t)
 	for _, f := range folders {
-		w.repo(f)
+		w.Repo(f)
 	}
 	var out PRRig
 	if len(folders) > 0 {
 		branch := strings.ToLower(key)
-		out.Group = w.group(branch, folders...)
+		out.Group = w.Group(branch, folders...)
 		for n, f := range folders {
-			head := w.commit(filepath.Join(out.Group, f), "Work", map[string]string{"n.go": "package lib\n"})
+			head := w.Commit(filepath.Join(out.Group, f), "Work", map[string]string{"n.go": "package lib\n"})
 			pr := prOf(f, branch, head, n+2, wire.PROpen)
 			pr.Repo = "fake/" + f
 			out.PRs = append(out.PRs, pr)
 		}
 	}
-	r := newRig(t, w.root)
+	r := newRig(t, w.Root)
 	out.Engine = r.Engine
 	out.Work = func(id string) {
-		r.book.put(session(id, wire.PhaseWorking, r.clock.now(), filepath.Join(out.Group, folders[0])))
+		r.Book.Put(reviewtest.Session(id, wire.PhaseWorking, r.Clock.Now(), filepath.Join(out.Group, folders[0])))
 	}
 	if len(folders) > 0 {
 		if _, err := r.Ready(context.Background(), key, wire.ReviewReady{Mode: wire.ReviewModePR, PRs: out.PRs}); err != nil {
@@ -64,12 +66,12 @@ func NewFoldRig(t *testing.T, key string, parts ...string) *Engine {
 	for _, p := range parts {
 		groups = append(groups, strings.ToLower(p))
 	}
-	w := foldWS(t, groups...)
-	b := fakeBindings{key: bound(key, w.root, ".wt/"+groups[0])}
+	w := reviewtest.FoldWS(t, groups...)
+	b := reviewtest.Bindings{key: reviewtest.Bound(key, w.Root, ".wt/"+groups[0])}
 	for i, p := range parts {
-		b[p] = child(p, key, w.root, ".wt/"+groups[i+1])
+		b[p] = reviewtest.Child(p, key, w.Root, ".wt/"+groups[i+1])
 	}
-	return boundRig(t, b, w.root).Engine
+	return boundRig(t, b, w.Root).Engine
 }
 
 // myMachines is "My machines" as the machine self sees it, with mbp as the home.

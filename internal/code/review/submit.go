@@ -8,26 +8,27 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
 )
 
 // Submit makes one round of all pending comments of key. Request changes sends one prompt to the session of the key:
 // now when it is idle, at the end of its turn when it works, or in a new session in the same folder when it ended.
 // Approve sends nothing. A failed delivery is in the round, not in the error.
-func (e *Engine) Submit(ctx context.Context, key string, s wire.SubmitReview) (wire.ReviewRound, error) {
+func (e *Engine) Submit(ctx context.Context, key string, s SubmitReview) (ReviewRound, error) {
 	t, err := e.checkSubmit(ctx, key, s)
 	if err != nil {
-		return wire.ReviewRound{}, err
+		return ReviewRound{}, err
 	}
 	e.send.Lock()
 	defer e.send.Unlock()
 	round, err := e.addRound(key, t, s)
 	if err != nil {
-		return wire.ReviewRound{}, err
+		return ReviewRound{}, err
 	}
 	e.submitEvent(ctx, t.kind, key, round)
-	if s.Verdict == wire.VerdictRequestChanges {
+	if s.Verdict == VerdictRequestChanges {
 		e.deliver(ctx, t.kind, key, round.N, s.Launch)
 	}
 	return e.round(t.kind, key, round.N), nil
@@ -35,14 +36,14 @@ func (e *Engine) Submit(ctx context.Context, key string, s wire.SubmitReview) (w
 
 // submitTarget is the review that a submit is for. heads are the repo heads of a code approve.
 type submitTarget struct {
-	kind  wire.ReviewKind
+	kind  ReviewKind
 	dir   string
-	heads []wire.ReviewHead
+	heads []ReviewHead
 }
 
 // checkSubmit checks a submit of key before it changes the record.
-func (e *Engine) checkSubmit(ctx context.Context, key string, s wire.SubmitReview) (t submitTarget, err error) {
-	if s.Verdict != wire.VerdictRequestChanges && s.Verdict != wire.VerdictApprove {
+func (e *Engine) checkSubmit(ctx context.Context, key string, s SubmitReview) (t submitTarget, err error) {
+	if s.Verdict != VerdictRequestChanges && s.Verdict != VerdictApprove {
 		return t, app.Refuse(app.Invalid, "The verdict %q is not requestChanges or approve.", s.Verdict)
 	}
 	if len([]rune(s.Summary)) > MaxText {
@@ -57,31 +58,31 @@ func (e *Engine) checkSubmit(ctx context.Context, key string, s wire.SubmitRevie
 	if t.dir, err = e.folder(ctx, t.kind, key); err != nil {
 		return t, err
 	}
-	if t.kind == wire.ReviewCode && s.Verdict == wire.VerdictApprove {
+	if t.kind == ReviewCode && s.Verdict == VerdictApprove {
 		t.heads, err = e.approvable(ctx, key)
 	}
 	return t, err
 }
 
 // addRound makes one round of the pending comments of key. A round that requests changes gets its prompt.
-func (e *Engine) addRound(key string, t submitTarget, s wire.SubmitReview) (wire.ReviewRound, error) {
+func (e *Engine) addRound(key string, t submitTarget, s SubmitReview) (ReviewRound, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	r := e.rec(t.kind, key)
 	batch, open := e.toAnswer(r)
-	if s.Verdict == wire.VerdictRequestChanges && len(batch) == 0 && strings.TrimSpace(s.Summary) == "" {
-		return wire.ReviewRound{}, app.Refuse(app.Invalid, "The review has no comments and no summary. Add one first.")
+	if s.Verdict == VerdictRequestChanges && len(batch) == 0 && strings.TrimSpace(s.Summary) == "" {
+		return ReviewRound{}, app.Refuse(app.Invalid, "The review has no comments and no summary. Add one first.")
 	}
 	n := len(r.Rounds) + 1
 	for i := range r.Comments {
-		if r.Comments[i].State == wire.CommentPending {
-			r.Comments[i].State, r.Comments[i].Round = wire.CommentSubmitted, n
+		if r.Comments[i].State == CommentPending {
+			r.Comments[i].State, r.Comments[i].Round = CommentSubmitted, n
 		}
 	}
-	round := wire.ReviewRound{N: n, Verdict: s.Verdict, Summary: strings.TrimSpace(s.Summary), Count: len(batch), SubmittedAt: e.now(), Delivery: wire.DeliveryNone}
-	if s.Verdict == wire.VerdictApprove {
-		r.Approved = t.kind == wire.ReviewPlan
-		if t.kind == wire.ReviewCode {
+	round := ReviewRound{N: n, Verdict: s.Verdict, Summary: strings.TrimSpace(s.Summary), Count: len(batch), SubmittedAt: e.now(), Delivery: DeliveryNone}
+	if s.Verdict == VerdictApprove {
+		r.Approved = t.kind == ReviewPlan
+		if t.kind == ReviewCode {
 			r.Approval = &approvalMemo{Round: n, At: round.SubmittedAt, Heads: t.heads}
 		}
 	} else {
@@ -93,18 +94,18 @@ func (e *Engine) addRound(key string, t submitTarget, s wire.SubmitReview) (wire
 		e.setPrompt(r, n, prompt(t.kind, key, t.dir, round, batch, open))
 	}
 	r.Rounds = append(r.Rounds, round)
-	e.changed(r, wire.EventReviewChanged)
+	e.changed(r, EventReviewChanged)
 	return round, nil
 }
 
 // toAnswer gives the pending comments of r, and the submitted comments of earlier rounds that have no answer.
 // Call it with e.mu held.
-func (e *Engine) toAnswer(r *record) (batch, open []wire.ReviewComment) {
+func (e *Engine) toAnswer(r *record) (batch, open []ReviewComment) {
 	for _, c := range r.Comments {
 		switch c.State {
-		case wire.CommentPending:
+		case CommentPending:
 			batch = append(batch, c)
-		case wire.CommentSubmitted:
+		case CommentSubmitted:
 			// A round that waits in the queue still goes. Repeat only a round that went, or that failed.
 			if rd := e.roundOf(r, c.Round); rd != nil && (rd.DeliveredAt != nil || rd.Error != "") {
 				open = append(open, c)
@@ -114,34 +115,34 @@ func (e *Engine) toAnswer(r *record) (batch, open []wire.ReviewComment) {
 	return batch, open
 }
 
-func (e *Engine) submitEvent(ctx context.Context, kind wire.ReviewKind, key string, round wire.ReviewRound) {
-	rowKind, summary := wire.KindReviewSubmitted, fmt.Sprintf("You asked for changes: %d comments", round.Count)
-	if round.Verdict == wire.VerdictApprove {
-		rowKind, summary = wire.KindReviewApproved, "You approved the "+string(kind)
+func (e *Engine) submitEvent(ctx context.Context, kind ReviewKind, key string, round ReviewRound) {
+	rowKind, summary := KindReviewSubmitted, fmt.Sprintf("You asked for changes: %d comments", round.Count)
+	if round.Verdict == VerdictApprove {
+		rowKind, summary = KindReviewApproved, "You approved the "+string(kind)
 	}
 	if round.Summary != "" {
 		summary += ". " + round.Summary
 	}
-	e.event(ctx, key, fmt.Sprintf("review:%s:%s:%d", kind, key, round.N), rowKind, wire.ActorHuman, summary,
+	e.event(ctx, key, fmt.Sprintf("review:%s:%s:%d", kind, key, round.N), rowKind, event.ActorHuman, summary,
 		map[string]any{"kind": kind, "round": round.N, "comments": round.Count})
 }
 
 // Fix sends the fixed prompt of a conflict to the session of the code review of key, with the delivery rules of Submit.
 // It is a round with no comments. The pending comments stay in the batch.
-func (e *Engine) Fix(ctx context.Context, key string, launch *wire.AgentLaunch) (wire.ReviewRound, error) {
+func (e *Engine) Fix(ctx context.Context, key string, launch *session.AgentLaunch) (ReviewRound, error) {
 	if !validKey(key) {
-		return wire.ReviewRound{}, app.Refuse(app.Invalid, "The key %q is not valid.", key)
+		return ReviewRound{}, app.Refuse(app.Invalid, "The key %q is not valid.", key)
 	}
 	g, ok := e.groupOf(ctx, key)
 	if !ok {
-		return wire.ReviewRound{}, noGroup(key)
+		return ReviewRound{}, noGroup(key)
 	}
-	var repos []wire.ReviewRepo
+	var repos []ReviewRepo
 	onto := map[string]string{}
 	for _, name := range e.d.Order.Sort(g.Repos) {
 		r, _, err := e.d.Git.repo(ctx, g, name)
 		if err != nil {
-			return wire.ReviewRound{}, err
+			return ReviewRound{}, err
 		}
 		if r.Ahead > 0 || r.Dirty {
 			repos = append(repos, r)
@@ -153,22 +154,22 @@ func (e *Engine) Fix(ctx context.Context, key string, launch *wire.AgentLaunch) 
 	e.send.Lock()
 	defer e.send.Unlock()
 	e.mu.Lock()
-	r := e.rec(wire.ReviewCode, key)
+	r := e.rec(ReviewCode, key)
 	n := len(r.Rounds) + 1
-	r.Rounds = append(r.Rounds, wire.ReviewRound{N: n, Verdict: wire.VerdictRequestChanges, Summary: "Fix the merge conflicts.", SubmittedAt: e.now()})
+	r.Rounds = append(r.Rounds, ReviewRound{N: n, Verdict: VerdictRequestChanges, Summary: "Fix the merge conflicts.", SubmittedAt: e.now()})
 	r.Approval = nil
 	e.setPrompt(r, n, fixPrompt(key, g.Dir(), repos, onto))
-	e.changed(r, wire.EventReviewChanged)
+	e.changed(r, EventReviewChanged)
 	e.mu.Unlock()
-	e.deliver(ctx, wire.ReviewCode, key, n, launch)
-	return e.round(wire.ReviewCode, key, n), nil
+	e.deliver(ctx, ReviewCode, key, n, launch)
+	return e.round(ReviewCode, key, n), nil
 }
 
 // Run sends the queued rounds: on each change in the book and each 30 s. It also runs the cache loop, which tells
 // review.changed for each group whose git state changed.
 func (e *Engine) Run(ctx context.Context) error {
 	go func() {
-		res, err := e.Backfill(ctx, wire.BackfillRequest{})
+		res, err := e.Backfill(ctx, BackfillRequest{})
 		if err != nil {
 			e.Log.WarnContext(ctx, "review backfill", "err", err)
 			return
@@ -176,7 +177,7 @@ func (e *Engine) Run(ctx context.Context) error {
 		e.Log.InfoContext(ctx, "review backfill", "checked", res.Checked, "skipped", res.Skipped, "rows", len(res.Rows))
 	}()
 	go e.cache.Run(ctx, func(key string) {
-		e.d.Notify(wire.ReviewEvent{Type: "review", Event: wire.EventReviewChanged, Key: key, Kind: wire.ReviewCode, Machine: e.d.Machine})
+		e.d.Notify(ReviewEvent{Type: "review", Event: EventReviewChanged, Key: key, Kind: ReviewCode, Machine: e.d.Machine})
 	})
 	ids, cancel := e.d.Sessions.Watch()
 	defer cancel()
@@ -197,7 +198,7 @@ func (e *Engine) Run(ctx context.Context) error {
 // flush sends the oldest queued round of each review whose session is idle, or starts a new session when it ended.
 func (e *Engine) flush(ctx context.Context) {
 	type due struct {
-		kind wire.ReviewKind
+		kind ReviewKind
 		key  string
 		n    int
 	}
@@ -219,7 +220,7 @@ func (e *Engine) flush(ctx context.Context) {
 // waiting gives the oldest round before n that waits for the end of a turn, else 0.
 func waiting(r *record, n int) int {
 	for _, x := range r.Rounds {
-		if x.N < n && x.Delivery == wire.DeliveryQueued && x.DeliveredAt == nil && x.Error == "" {
+		if x.N < n && x.Delivery == DeliveryQueued && x.DeliveredAt == nil && x.Error == "" {
 			return x.N
 		}
 	}
@@ -227,7 +228,7 @@ func waiting(r *record, n int) int {
 }
 
 // deliver sends the prompt of round n, keeps it queued, or starts a new session with it. Call it with e.send held.
-func (e *Engine) deliver(ctx context.Context, kind wire.ReviewKind, key string, n int, launch *wire.AgentLaunch) {
+func (e *Engine) deliver(ctx context.Context, kind ReviewKind, key string, n int, launch *session.AgentLaunch) {
 	e.mu.Lock()
 	r := e.rec(kind, key)
 	rd := e.roundOf(r, n)
@@ -236,7 +237,7 @@ func (e *Engine) deliver(ctx context.Context, kind wire.ReviewKind, key string, 
 		return
 	}
 	if waiting(r, n) > 0 {
-		e.mark(r, n, func(x *wire.ReviewRound) { x.Delivery = wire.DeliveryQueued })
+		e.mark(r, n, func(x *ReviewRound) { x.Delivery = DeliveryQueued })
 		e.mu.Unlock()
 		return
 	}
@@ -245,7 +246,7 @@ func (e *Engine) deliver(ctx context.Context, kind wire.ReviewKind, key string, 
 
 	dir, err := e.folder(ctx, kind, key)
 	if err != nil {
-		e.fail(kind, key, n, wire.DeliveryNewSession, err)
+		e.fail(kind, key, n, DeliveryNewSession, err)
 		return
 	}
 	ses, rs := e.sessionOf(kind, key, dir)
@@ -257,15 +258,15 @@ func (e *Engine) deliver(ctx context.Context, kind wire.ReviewKind, key string, 
 		e.mu.Unlock()
 	}
 	switch rs.State {
-	case wire.ReviewSessionWorking:
+	case ReviewSessionWorking:
 		e.mu.Lock()
-		e.mark(e.rec(kind, key), n, func(x *wire.ReviewRound) { x.Delivery = wire.DeliveryQueued })
+		e.mark(e.rec(kind, key), n, func(x *ReviewRound) { x.Delivery = DeliveryQueued })
 		e.mu.Unlock()
-	case wire.ReviewSessionIdle:
-		mode := wire.DeliverySent
+	case ReviewSessionIdle:
+		mode := DeliverySent
 		e.mu.Lock()
-		if x := e.roundOf(e.rec(kind, key), n); x != nil && x.Delivery == wire.DeliveryQueued {
-			mode = wire.DeliveryQueued // a queued round keeps its delivery and gets deliveredAt
+		if x := e.roundOf(e.rec(kind, key), n); x != nil && x.Delivery == DeliveryQueued {
+			mode = DeliveryQueued // a queued round keeps its delivery and gets deliveredAt
 		}
 		e.mu.Unlock()
 		if !rs.CanSend {
@@ -280,26 +281,26 @@ func (e *Engine) deliver(ctx context.Context, kind wire.ReviewKind, key string, 
 	default:
 		id, err := e.launch(ctx, kind, key, dir, n, text, launch)
 		if err != nil {
-			e.fail(kind, key, n, wire.DeliveryNewSession, err)
+			e.fail(kind, key, n, DeliveryNewSession, err)
 			return
 		}
-		e.delivered(kind, key, n, wire.DeliveryNewSession, id)
+		e.delivered(kind, key, n, DeliveryNewSession, id)
 	}
 }
 
 // launch starts a new session in dir with the prompt: the agent of launch, else the agent of the last session of the key.
-func (e *Engine) launch(ctx context.Context, kind wire.ReviewKind, key, dir string, n int, text string, launch *wire.AgentLaunch) (string, error) {
+func (e *Engine) launch(ctx context.Context, kind ReviewKind, key, dir string, n int, text string, launch *session.AgentLaunch) (string, error) {
 	e.mu.Lock()
 	r := e.rec(kind, key)
 	rt := ""
-	var a *wire.AgentLaunch
+	var a *session.AgentLaunch
 	if r.Agent != nil {
 		rt, a = r.Agent.Runtime, &r.Agent.Launch
 	}
 	if launch != nil {
 		a = launch
 	}
-	var l wire.AgentLaunch
+	var l session.AgentLaunch
 	if a != nil {
 		l = *a
 	}
@@ -315,12 +316,12 @@ func (e *Engine) launch(ctx context.Context, kind wire.ReviewKind, key, dir stri
 		return "", err
 	}
 	start := "work:" + key
-	if kind == wire.ReviewPlan {
+	if kind == ReviewPlan {
 		start = "plan:" + key
 	}
-	req := wire.LaunchRequest{Repo: dir, InPlace: true, Name: key, Title: fmt.Sprintf("%s · review %d", key, n), Key: start, Prompt: text}
+	req := session.LaunchRequest{Repo: dir, InPlace: true, Name: key, Title: fmt.Sprintf("%s · review %d", key, n), Key: start, Prompt: text}
 	l.Apply(&req)
-	o := runtime.Order{ID: "review-" + strings.ToLower(key) + "-" + wire.RandomHex(4), ExpiresAt: e.d.Clock().Add(launchTTL)}
+	o := runtime.Order{ID: "review-" + strings.ToLower(key) + "-" + app.RandomHex(4), ExpiresAt: e.d.Clock().Add(launchTTL)}
 	st, err := e.d.Launcher.Launch(ctx, rt, o, req)
 	if err != nil {
 		return "", err
@@ -336,30 +337,30 @@ func (e *Engine) launch(ctx context.Context, kind wire.ReviewKind, key, dir stri
 	return sid, nil
 }
 
-func (e *Engine) delivered(kind wire.ReviewKind, key string, n int, mode wire.Delivery, session string) {
+func (e *Engine) delivered(kind ReviewKind, key string, n int, mode Delivery, session string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	now := e.now()
 	e.sent[id(kind, key)] = e.d.Clock()
-	e.mark(e.rec(kind, key), n, func(x *wire.ReviewRound) { x.Delivery, x.Session, x.DeliveredAt = mode, session, &now })
+	e.mark(e.rec(kind, key), n, func(x *ReviewRound) { x.Delivery, x.Session, x.DeliveredAt = mode, session, &now })
 }
 
-func (e *Engine) fail(kind wire.ReviewKind, key string, n int, mode wire.Delivery, err error) {
+func (e *Engine) fail(kind ReviewKind, key string, n int, mode Delivery, err error) {
 	e.Log.Warn("review delivery", "key", key, "kind", kind, "round", n, "err", err)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.mark(e.rec(kind, key), n, func(x *wire.ReviewRound) { x.Delivery, x.Error = mode, err.Error() })
+	e.mark(e.rec(kind, key), n, func(x *ReviewRound) { x.Delivery, x.Error = mode, err.Error() })
 }
 
 // mark changes round n of r and tells the change. Call it with e.mu held.
-func (e *Engine) mark(r *record, n int, f func(*wire.ReviewRound)) {
+func (e *Engine) mark(r *record, n int, f func(*ReviewRound)) {
 	if x := e.roundOf(r, n); x != nil {
 		f(x)
-		e.changed(r, wire.EventReviewChanged)
+		e.changed(r, EventReviewChanged)
 	}
 }
 
-func (e *Engine) roundOf(r *record, n int) *wire.ReviewRound {
+func (e *Engine) roundOf(r *record, n int) *ReviewRound {
 	for i := range r.Rounds {
 		if r.Rounds[i].N == n {
 			return &r.Rounds[i]
@@ -369,13 +370,13 @@ func (e *Engine) roundOf(r *record, n int) *wire.ReviewRound {
 }
 
 // round gives a copy of round n.
-func (e *Engine) round(kind wire.ReviewKind, key string, n int) wire.ReviewRound {
+func (e *Engine) round(kind ReviewKind, key string, n int) ReviewRound {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if x := e.roundOf(e.rec(kind, key), n); x != nil {
 		return *x
 	}
-	return wire.ReviewRound{}
+	return ReviewRound{}
 }
 
 // setPrompt keeps the prompt of round n. Call it with e.mu held.
@@ -387,8 +388,8 @@ func (e *Engine) setPrompt(r *record, n int, text string) {
 }
 
 // folder is the place of the sessions of key: the group folder of a code review, the folder of a plan.
-func (e *Engine) folder(ctx context.Context, kind wire.ReviewKind, key string) (string, error) {
-	if kind == wire.ReviewPlan {
+func (e *Engine) folder(ctx context.Context, kind ReviewKind, key string) (string, error) {
+	if kind == ReviewPlan {
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		if r := e.recs[id(kind, key)]; r != nil && r.Root != "" {

@@ -21,7 +21,7 @@ func (rt *Routes) links(w http.ResponseWriter, r *http.Request) {
 	}
 	out := wire.ReviewLinks{Changes: []wire.ReviewChangesLink{}, Files: []wire.ReviewFileLink{}, Landed: []wire.ReviewLandedLink{}}
 	c, _ := server.CallerFrom(ctx)
-	base, refusal := arborBase(rt.d.Arbor(), c.Loopback && !c.IsDaemon(), rt.engine.d.Machine)
+	base, refusal := arborBase(rt.d.Arbor(), c.Loopback && !c.IsDaemon(), rt.engine.Machine())
 	if refusal != "" {
 		out.Refusal = refusal
 		server.WriteJSON(w, http.StatusOK, out)
