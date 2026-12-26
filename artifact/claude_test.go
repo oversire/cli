@@ -370,7 +370,7 @@ func TestSharedRefusesAgent(t *testing.T) {
 	e := newEnv(t, 0)
 	e.svc.accounts = fakeAccounts{"h1": "btd"}
 	e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude:btd", Session: "h1"})
-	if _, err := e.svc.Shared("ui-preview", "claude s1"); !errors.Is(err, errAgentShare) {
+	if _, err := e.svc.Shared("ui-preview", "claude s1"); !errors.Is(err, ErrAgentShare) {
 		t.Fatalf("an agent shared the page: %v", err)
 	}
 	if _, err := e.svc.Shared("ui-preview", ""); !server.Conflict.Of(err) {
@@ -393,7 +393,7 @@ func TestSharedRefusesAgent(t *testing.T) {
 	}
 	// Through the route: an agent gets 403, before any change.
 	mux := http.NewServeMux()
-	for _, rt := range e.svc.Routes() {
+	for _, rt := range NewRoutes(e.svc).Routes() {
 		mux.Handle(rt.Pattern, rt.Handle)
 	}
 	w := httptest.NewRecorder()

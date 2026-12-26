@@ -1329,3 +1329,12 @@ func (s *Service) CommentStore() *art.CommentStore { return s.comments }
 
 // ByID gives the record of an id.
 func (s *Service) ByID(id string) (Record, bool) { return s.book.Get(id) }
+
+// Home gives the machine that is the home. It is empty when this daemon has no group.
+func (s *Service) Home() string { return s.home() }
+
+// Group gives the members of the group, or nil.
+func (s *Service) Group() Group { return s.group }
+
+// Notify tells that the artifacts changed, for a change that this daemon did not make itself.
+func (s *Service) Notify() { s.onChange() }

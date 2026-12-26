@@ -296,15 +296,15 @@ type agentShareError struct{}
 
 func (agentShareError) Error() string { return "A person confirms the share in claude.ai." }
 
-// errAgentShare is the answer of the daemon when an agent runs the shared command.
-var errAgentShare error = agentShareError{}
+// ErrAgentShare is the answer of the daemon when an agent runs the shared command.
+var ErrAgentShare error = agentShareError{}
 
 // Shared marks the Claude copy of an artifact as shared: private goes off, and the event says
-// so. A person runs it; an agent gets errAgentShare. Errors: NotFound for no artifact; Conflict
+// so. A person runs it; an agent gets ErrAgentShare. Errors: NotFound for no artifact; Conflict
 // when the current copy is not a published Claude page.
 func (s *Service) Shared(ref, agent string) (wire.ArtifactRow, error) {
 	if agent != "" {
-		return wire.ArtifactRow{}, errAgentShare
+		return wire.ArtifactRow{}, ErrAgentShare
 	}
 	rec, ok := s.book.Resolve(ref)
 	if !ok {

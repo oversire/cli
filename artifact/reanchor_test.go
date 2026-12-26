@@ -180,7 +180,7 @@ func TestSnapshotReanchors(t *testing.T) {
 	e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
 	com := openComment(t, e, out.Artifact.ID, 1, "a")
 	draftWrite(t, out.Draft, "index.html", pageV2)
-	ans, err := e.svc.snapshot(context.Background(), out.Artifact.ID, human)
+	ans, err := e.svc.SaveSnapshot(context.Background(), out.Artifact.ID, human)
 	if err != nil || ans.Unchanged || ans.Version != 2 {
 		t.Fatalf("%+v %v", ans, err)
 	}
@@ -189,7 +189,7 @@ func TestSnapshotReanchors(t *testing.T) {
 		t.Fatalf("rows %v", got)
 	}
 	syncs := e.countSyncs()
-	if ans, err = e.svc.snapshot(context.Background(), out.Artifact.ID, human); err != nil || !ans.Unchanged {
+	if ans, err = e.svc.SaveSnapshot(context.Background(), out.Artifact.ID, human); err != nil || !ans.Unchanged {
 		t.Fatalf("%+v %v", ans, err)
 	}
 	<-e.svc.reanchor.Kick(out.Artifact.ID)

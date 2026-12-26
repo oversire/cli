@@ -365,7 +365,7 @@ func TestListByKind(t *testing.T) {
 	draftWrite(t, pg.Draft, "index.html", plainHTML)
 	e.put(wire.ArtifactPut{ID: pg.Artifact.ID, Agent: "claude"})
 	mux := http.NewServeMux()
-	for _, rt := range e.svc.Routes() {
+	for _, rt := range NewRoutes(e.svc).Routes() {
 		mux.Handle(rt.Pattern, rt.Handle)
 	}
 	var page wire.ArtifactsPage

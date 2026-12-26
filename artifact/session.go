@@ -227,15 +227,16 @@ func (l *sessionLinks) resolve(in wire.ArtifactSessionSet) (wire.DaemonSession, 
 
 // SessionPage gives the link of an artifact, the links before it and the sessions that a person
 // can pick. ref is an id or a unique name. Errors: NotFound for an unknown artifact.
-func (s *Service) pageOf(ref string) (wire.ArtifactSessionPage, error) {
+func (s *Service) SessionPage(ref string) (wire.ArtifactSessionPage, error) {
 	rec, ok := s.book.Resolve(ref)
 	if !ok {
 		return wire.ArtifactSessionPage{}, app.Refuse(app.NotFound, "No artifact %s.", ref)
 	}
-	return s.sessionPage(rec), nil
+	return s.pageFor(rec), nil
 }
 
-func (s *Service) sessionPage(rec Record) wire.ArtifactSessionPage {
+// pageFor gives the session page of rec.
+func (s *Service) pageFor(rec Record) wire.ArtifactSessionPage {
 	page := wire.ArtifactSessionPage{Artifact: rec.ID, Link: s.links.view(rec.ID, rec.Session), History: []wire.ArtifactSessionLinkEntry{}, Sessions: s.links.candidates()}
 	for _, l := range rec.Links {
 		page.History = append(page.History, wire.ArtifactSessionLinkEntry{Session: s.links.kept(l), LinkedAt: l.At, Until: l.Until, By: l.By, Cause: l.Cause, Version: l.Version})
@@ -243,11 +244,11 @@ func (s *Service) sessionPage(rec Record) wire.ArtifactSessionPage {
 	return page
 }
 
-// SetSession links the artifact to the session that in names, or clears its link with a clear.
+// SetLink links the artifact to the session that in names, or clears its link with a clear.
 // It closes the entry of the old link, writes the book and artifact.session.linked, and sends the
 // frame. The same session again changes nothing and writes no event. cause says how the link
 // came. Errors: the errors of resolve; NotFound for an unknown artifact; the error of Book.Put.
-func (s *Service) setLink(ctx context.Context, ref string, in wire.ArtifactSessionSet, a Actor, cause string) (wire.ArtifactSessionPage, error) {
+func (s *Service) SetLink(ctx context.Context, ref string, in wire.ArtifactSessionSet, a Actor, cause string) (wire.ArtifactSessionPage, error) {
 	rec, ok := s.book.Resolve(ref)
 	if !ok {
 		return wire.ArtifactSessionPage{}, app.Refuse(app.NotFound, "No artifact %s.", ref)
@@ -264,7 +265,7 @@ func (s *Service) setLink(ctx context.Context, ref string, in wire.ArtifactSessi
 		keep = rec.Session != nil && rec.Session.names(target) && s.links.view(rec.ID, rec.Session).State != wire.ArtifactSessionBroken
 	}
 	if keep {
-		return s.sessionPage(rec), nil
+		return s.pageFor(rec), nil
 	}
 	var v *wire.ArtifactSession
 	if !in.Clear {
@@ -277,7 +278,7 @@ func (s *Service) setLink(ctx context.Context, ref string, in wire.ArtifactSessi
 	}
 	s.linkEvent(ctx, rec, prev, a)
 	s.changed(rec)
-	return s.sessionPage(rec), nil
+	return s.pageFor(rec), nil
 }
 
 // linkWait moves the link of the artifact to the session of a feedback wait, with the cause wait. The old link goes
@@ -375,3 +376,11 @@ func (s *Service) checkLinks() {
 		}
 	}
 }
+
+// LinkView gives the link of the artifact of rec to its session.
+func (s *Service) LinkView(rec Record) wire.ArtifactSessionLink {
+	return s.links.view(rec.ID, rec.Session)
+}
+
+// SessionCandidates gives the sessions that a person can pick for a link.
+func (s *Service) SessionCandidates() []wire.ArtifactSession { return s.links.candidates() }

@@ -1,7 +1,10 @@
 package artifact
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"slices"
 	"strconv"
@@ -25,15 +28,14 @@ func NewRoutes(s *Service) *Routes { return &Routes{s: s} }
 // HostOnly; the other routes are Member, and link takes a paired CLI too (LoopbackOnly). The
 // export route answers the file of an export of a version or of the draft. A route with onMember
 // takes ?machine=<member> for an artifact of that member.
-func (s *Service) Routes() []server.Route {
-	h := NewRoutes(s)
+func (h *Routes) Routes() []server.Route {
 	return []server.Route{
-		{Pattern: "POST /v1/artifacts", Access: server.HostOnly, Handle: s.newRoute},
-		{Pattern: "POST /v1/artifacts/put", Access: server.HostOnly, Handle: s.putRoute},
-		{Pattern: "GET /v1/artifacts", Access: server.Member, Handle: s.listRoute},
-		{Pattern: "GET /v1/artifacts/{id}", Access: server.Member, Handle: s.onMember(s.detailRoute)},
-		{Pattern: "POST /v1/artifacts/{id}/publish", Access: server.Member, Handle: s.onMember(s.publishRoute)},
-		{Pattern: "POST /v1/artifacts/{id}/snapshot", Access: server.Member, Handle: s.snapshotRoute},
+		{Pattern: "POST /v1/artifacts", Access: server.HostOnly, Handle: h.newRoute},
+		{Pattern: "POST /v1/artifacts/put", Access: server.HostOnly, Handle: h.putRoute},
+		{Pattern: "GET /v1/artifacts", Access: server.Member, Handle: h.listRoute},
+		{Pattern: "GET /v1/artifacts/{id}", Access: server.Member, Handle: h.onMember(h.detailRoute)},
+		{Pattern: "POST /v1/artifacts/{id}/publish", Access: server.Member, Handle: h.onMember(h.publishRoute)},
+		{Pattern: "POST /v1/artifacts/{id}/snapshot", Access: server.Member, Handle: h.snapshotRoute},
 		{Pattern: "GET /v1/artifacts/{id}/comments", Access: server.Member, Handle: h.commentsRoute},
 		{Pattern: "POST /v1/artifacts/{id}/comments", Access: server.Member, Handle: h.commentNewRoute},
 		{Pattern: "POST /v1/artifact-comments/{comment}/reply", Access: server.Member, Handle: h.commentReplyRoute},
@@ -41,22 +43,22 @@ func (s *Service) Routes() []server.Route {
 			Handle: server.HumanOnly("only a person resolves a comment", h.commentResolveRoute)},
 		{Pattern: "GET /v1/artifact-comments/{comment}/crop", Access: server.Member, Handle: h.cropRoute},
 		{Pattern: "POST /v1/artifacts/{id}/export", Access: server.Member, Handle: h.exportRoute},
-		{Pattern: "POST /v1/artifacts/{id}/shares", Access: server.Member, Handle: s.onMember(h.shareNewRoute)},
-		{Pattern: "GET /v1/artifacts/{id}/shares", Access: server.Member, Handle: s.onMember(h.sharesRoute)},
-		{Pattern: "POST /v1/artifacts/{id}/shares/{share}/revoke", Access: server.Member, Handle: s.onMember(h.shareRevokeRoute)},
-		{Pattern: "POST /v1/artifacts/move", Access: server.Member, Handle: s.onMember(s.moveRoute)},
-		{Pattern: "POST /v1/artifacts/{id}/link", Access: server.LoopbackOnly, Handle: s.linkRoute},
-		{Pattern: "GET /v1/artifacts/pending", Access: server.HostOnly, Handle: s.pendingRoute},
-		{Pattern: "POST /v1/artifacts/pull", Access: server.HostOnly, Handle: s.pullRoute},
-		{Pattern: "POST /v1/artifacts/{id}/shared", Access: server.Member, Handle: s.onMember(s.sharedRoute)},
-		{Pattern: "POST /v1/artifacts/{id}/tickets", Access: server.Member, Handle: s.ticketsRoute},
-		{Pattern: "GET /v1/artifacts/{id}/session", Access: server.Member, Handle: s.onMember(s.sessionRoute)},
-		{Pattern: "POST /v1/artifacts/{id}/session", Access: server.Member, Handle: s.onMember(s.setSessionRoute)},
-		{Pattern: "POST /v1/artifacts/{id}/systems", Access: server.HostOnly, Handle: s.installRoute},
-		{Pattern: "GET /v1/artifact-settings", Access: server.Member, Handle: s.settingsGet},
-		{Pattern: "PUT /v1/artifact-settings", Access: server.Member, Handle: s.settingsPut},
-		{Pattern: "GET /v1/artifact-targets", Access: server.Member, Handle: s.targetsGet},
-		{Pattern: "PUT /v1/artifact-targets", Access: server.Member, Handle: server.RefuseDaemonUnlessHome(s.home, targetsRefusal, s.targetsPut)},
+		{Pattern: "POST /v1/artifacts/{id}/shares", Access: server.Member, Handle: h.onMember(h.shareNewRoute)},
+		{Pattern: "GET /v1/artifacts/{id}/shares", Access: server.Member, Handle: h.onMember(h.sharesRoute)},
+		{Pattern: "POST /v1/artifacts/{id}/shares/{share}/revoke", Access: server.Member, Handle: h.onMember(h.shareRevokeRoute)},
+		{Pattern: "POST /v1/artifacts/move", Access: server.Member, Handle: h.onMember(h.moveRoute)},
+		{Pattern: "POST /v1/artifacts/{id}/link", Access: server.LoopbackOnly, Handle: h.linkRoute},
+		{Pattern: "GET /v1/artifacts/pending", Access: server.HostOnly, Handle: h.pendingRoute},
+		{Pattern: "POST /v1/artifacts/pull", Access: server.HostOnly, Handle: h.pullRoute},
+		{Pattern: "POST /v1/artifacts/{id}/shared", Access: server.Member, Handle: h.onMember(h.sharedRoute)},
+		{Pattern: "POST /v1/artifacts/{id}/tickets", Access: server.Member, Handle: h.ticketsRoute},
+		{Pattern: "GET /v1/artifacts/{id}/session", Access: server.Member, Handle: h.onMember(h.sessionRoute)},
+		{Pattern: "POST /v1/artifacts/{id}/session", Access: server.Member, Handle: h.onMember(h.setSessionRoute)},
+		{Pattern: "POST /v1/artifacts/{id}/systems", Access: server.HostOnly, Handle: h.installRoute},
+		{Pattern: "GET /v1/artifact-settings", Access: server.Member, Handle: h.settingsGet},
+		{Pattern: "PUT /v1/artifact-settings", Access: server.Member, Handle: h.settingsPut},
+		{Pattern: "GET /v1/artifact-targets", Access: server.Member, Handle: h.targetsGet},
+		{Pattern: "PUT /v1/artifact-targets", Access: server.Member, Handle: server.RefuseDaemonUnlessHome(h.s.Home, targetsRefusal, h.targetsPut)},
 		{Pattern: "POST /v1/artifacts/{id}/feedback/wait", Access: server.LoopbackOnly, Handle: h.feedbackWaitRoute},
 		{Pattern: "GET /v1/artifact-feedback", Access: server.LoopbackOnly, Handle: h.feedbackOpenRoute},
 		{Pattern: "GET /v1/artifact-feedback/{batch}", Access: server.LoopbackOnly, Handle: h.feedbackShowRoute},
@@ -65,13 +67,13 @@ func (s *Service) Routes() []server.Route {
 
 const maxPutBody = 16 << 10
 
-func (s *Service) newRoute(w http.ResponseWriter, r *http.Request) {
+func (h *Routes) newRoute(w http.ResponseWriter, r *http.Request) {
 	var in wire.ArtifactNew
 	if !server.Decode(w, r, maxPutBody, "artifact new", &in) {
 		return
 	}
 	in.Agent = r.Header.Get(server.AgentHeader)
-	out, err := s.New(r.Context(), in)
+	out, err := h.s.New(r.Context(), in)
 	if err != nil {
 		server.Fail(w, err)
 		return
@@ -79,12 +81,12 @@ func (s *Service) newRoute(w http.ResponseWriter, r *http.Request) {
 	server.WriteJSON(w, http.StatusCreated, out)
 }
 
-func (s *Service) putRoute(w http.ResponseWriter, r *http.Request) {
+func (h *Routes) putRoute(w http.ResponseWriter, r *http.Request) {
 	var in wire.ArtifactPut
 	if !server.Decode(w, r, maxPutBody, "artifact put", &in) {
 		return
 	}
-	ans, err := s.Put(r.Context(), in)
+	ans, err := h.s.Put(r.Context(), in)
 	if err != nil {
 		server.Fail(w, err)
 		return
@@ -92,7 +94,7 @@ func (s *Service) putRoute(w http.ResponseWriter, r *http.Request) {
 	server.WriteJSON(w, http.StatusOK, ans)
 }
 
-func (s *Service) listRoute(w http.ResponseWriter, r *http.Request) {
+func (h *Routes) listRoute(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit := 0
 	if raw := q.Get("limit"); raw != "" {
@@ -112,26 +114,25 @@ func (s *Service) listRoute(w http.ResponseWriter, r *http.Request) {
 		server.Fail(w, app.Refuse(app.Invalid, "The kind %q is not one of %s.", kind, strings.Join(wire.ArtifactKinds, ", ")))
 		return
 	}
-	page := s.List(Filter{
+	page := h.s.List(Filter{
 		Ticket:  ticket,
 		Project: q.Get("project"),
 		State:   wire.ArtifactCopyState(q.Get("state")),
 		Kind:    kind,
 		Limit:   limit,
 	})
-	// Only the home lists the members. A member ignores all.
-	if home := s.home(); q.Get("all") == "1" && s.group != nil && (home == "" || home == s.machine) {
-		page = s.listAll(r.Context(), page, q, limit)
+	if q.Get("all") == "1" {
+		page = h.s.ListAll(r.Context(), page, q, limit)
 	}
 	server.WriteJSON(w, http.StatusOK, page)
 }
 
-func (s *Service) installRoute(w http.ResponseWriter, r *http.Request) {
+func (h *Routes) installRoute(w http.ResponseWriter, r *http.Request) {
 	var in wire.ArtifactInstall
 	if !server.Decode(w, r, maxPutBody, "artifact install", &in) {
 		return
 	}
-	row, err := s.Install(r.Context(), r.PathValue("id"), in, r.Header.Get(server.AgentHeader))
+	row, err := h.s.Install(r.Context(), r.PathValue("id"), in, r.Header.Get(server.AgentHeader))
 	if err != nil {
 		server.Fail(w, err)
 		return
@@ -139,16 +140,16 @@ func (s *Service) installRoute(w http.ResponseWriter, r *http.Request) {
 	server.WriteJSON(w, http.StatusOK, row)
 }
 
-func (s *Service) settingsGet(w http.ResponseWriter, _ *http.Request) {
-	server.WriteJSON(w, http.StatusOK, s.Settings())
+func (h *Routes) settingsGet(w http.ResponseWriter, _ *http.Request) {
+	server.WriteJSON(w, http.StatusOK, h.s.Settings())
 }
 
-func (s *Service) settingsPut(w http.ResponseWriter, r *http.Request) {
+func (h *Routes) settingsPut(w http.ResponseWriter, r *http.Request) {
 	var in wire.ArtifactSettings
 	if !server.Decode(w, r, maxPutBody, "artifact settings", &in) {
 		return
 	}
-	out, err := s.SetSettings(r.Context(), in, r.Header.Get(server.AgentHeader))
+	out, err := h.s.SetSettings(r.Context(), in, r.Header.Get(server.AgentHeader))
 	if err != nil {
 		server.Fail(w, err)
 		return
@@ -156,8 +157,8 @@ func (s *Service) settingsPut(w http.ResponseWriter, r *http.Request) {
 	server.WriteJSON(w, http.StatusOK, out)
 }
 
-func (s *Service) detailRoute(w http.ResponseWriter, r *http.Request) {
-	d, err := s.Detail(r.PathValue("id"))
+func (h *Routes) detailRoute(w http.ResponseWriter, r *http.Request) {
+	d, err := h.s.Detail(r.PathValue("id"))
 	if err != nil {
 		server.Fail(w, err)
 		return
@@ -165,8 +166,8 @@ func (s *Service) detailRoute(w http.ResponseWriter, r *http.Request) {
 	server.WriteJSON(w, http.StatusOK, d)
 }
 
-func (s *Service) publishRoute(w http.ResponseWriter, r *http.Request) {
-	ans, err := s.Publish(r.Context(), r.PathValue("id"), r.Header.Get(server.AgentHeader))
+func (h *Routes) publishRoute(w http.ResponseWriter, r *http.Request) {
+	ans, err := h.s.Publish(r.Context(), r.PathValue("id"), r.Header.Get(server.AgentHeader))
 	if err != nil {
 		server.Fail(w, err)
 		return
@@ -177,8 +178,8 @@ func (s *Service) publishRoute(w http.ResponseWriter, r *http.Request) {
 // snapshotRoute answers POST /v1/artifacts/{id}/snapshot: the draft of the artifact as a new
 // version with the label snapshot. The actor is an agent when the request has the agent header,
 // else a person.
-func (s *Service) snapshotRoute(w http.ResponseWriter, r *http.Request) {
-	ans, err := s.snapshot(r.Context(), r.PathValue("id"), exportActor(r, s.machine))
+func (h *Routes) snapshotRoute(w http.ResponseWriter, r *http.Request) {
+	ans, err := h.s.SaveSnapshot(r.Context(), r.PathValue("id"), exportActor(r, h.s.Machine()))
 	if err != nil {
 		server.Fail(w, err)
 		return
@@ -189,9 +190,9 @@ func (s *Service) snapshotRoute(w http.ResponseWriter, r *http.Request) {
 // webSnapshotRoute answers POST /artifacts/{token}/snapshot from the owner page, where comment
 // mode freezes the view on a version. The link token is the right to save, as it is the right
 // to see the page. The person of the browser is the actor. An error is {error: {code, message}}.
-func (s *Service) webSnapshotRoute(w http.ResponseWriter, r *http.Request) {
+func (h *Routes) webSnapshotRoute(w http.ResponseWriter, r *http.Request) {
 	token := r.PathValue("token")
-	rec, ok := s.book.ByToken(token)
+	rec, ok := h.s.ByToken(token)
 	if !ok || token == "" {
 		http.NotFound(w, r)
 		return
@@ -200,7 +201,7 @@ func (s *Service) webSnapshotRoute(w http.ResponseWriter, r *http.Request) {
 	if !server.Decode(w, r, maxPutBody, "artifact snapshot: ", &in) {
 		return
 	}
-	ans, err := s.snapshot(r.Context(), rec.ID, Actor{Type: wire.ActorHuman, Name: "browser", Via: "web"})
+	ans, err := h.s.SaveSnapshot(r.Context(), rec.ID, Actor{Type: wire.ActorHuman, Name: "browser", Via: "web"})
 	if err != nil {
 		writeWebShareError(w, err)
 		return
@@ -208,12 +209,12 @@ func (s *Service) webSnapshotRoute(w http.ResponseWriter, r *http.Request) {
 	server.WriteJSON(w, http.StatusOK, ans)
 }
 
-func (s *Service) moveRoute(w http.ResponseWriter, r *http.Request) {
+func (h *Routes) moveRoute(w http.ResponseWriter, r *http.Request) {
 	var in wire.ArtifactMove
 	if !server.Decode(w, r, maxPutBody, "artifact move", &in) {
 		return
 	}
-	ans, err := s.Move(r.Context(), in, r.Header.Get(server.AgentHeader))
+	ans, err := h.s.Move(r.Context(), in, r.Header.Get(server.AgentHeader))
 	if err != nil {
 		server.Fail(w, err)
 		return
@@ -221,12 +222,12 @@ func (s *Service) moveRoute(w http.ResponseWriter, r *http.Request) {
 	server.WriteJSON(w, http.StatusOK, ans)
 }
 
-func (s *Service) linkRoute(w http.ResponseWriter, r *http.Request) {
+func (h *Routes) linkRoute(w http.ResponseWriter, r *http.Request) {
 	var in wire.ArtifactLink
 	if !server.Decode(w, r, maxPutBody, "artifact link", &in) {
 		return
 	}
-	ans, err := s.Link(r.Context(), r.PathValue("id"), in, r.Header.Get(server.AgentHeader))
+	ans, err := h.s.Link(r.Context(), r.PathValue("id"), in, r.Header.Get(server.AgentHeader))
 	if err != nil {
 		server.Fail(w, err)
 		return
@@ -234,16 +235,16 @@ func (s *Service) linkRoute(w http.ResponseWriter, r *http.Request) {
 	server.WriteJSON(w, http.StatusOK, ans)
 }
 
-func (s *Service) pendingRoute(w http.ResponseWriter, r *http.Request) {
-	server.WriteJSON(w, http.StatusOK, s.Pending(r.URL.Query().Get("session")))
+func (h *Routes) pendingRoute(w http.ResponseWriter, r *http.Request) {
+	server.WriteJSON(w, http.StatusOK, h.s.Pending(r.URL.Query().Get("session")))
 }
 
-func (s *Service) pullRoute(w http.ResponseWriter, r *http.Request) {
+func (h *Routes) pullRoute(w http.ResponseWriter, r *http.Request) {
 	var in wire.ArtifactPull
 	if !server.Decode(w, r, maxPutBody, "artifact pull", &in) {
 		return
 	}
-	ans, err := s.Pull(r.Context(), in)
+	ans, err := h.s.Pull(r.Context(), in)
 	if err != nil {
 		server.Fail(w, err)
 		return
@@ -251,10 +252,10 @@ func (s *Service) pullRoute(w http.ResponseWriter, r *http.Request) {
 	server.WriteJSON(w, http.StatusOK, ans)
 }
 
-func (s *Service) sharedRoute(w http.ResponseWriter, r *http.Request) {
-	row, err := s.Shared(r.PathValue("id"), r.Header.Get(server.AgentHeader))
+func (h *Routes) sharedRoute(w http.ResponseWriter, r *http.Request) {
+	row, err := h.s.Shared(r.PathValue("id"), r.Header.Get(server.AgentHeader))
 	if err != nil {
-		if errors.Is(err, errAgentShare) {
+		if errors.Is(err, ErrAgentShare) {
 			server.WriteError(w, http.StatusForbidden, err.Error())
 			return
 		}
@@ -264,12 +265,12 @@ func (s *Service) sharedRoute(w http.ResponseWriter, r *http.Request) {
 	server.WriteJSON(w, http.StatusOK, row)
 }
 
-func (s *Service) ticketsRoute(w http.ResponseWriter, r *http.Request) {
+func (h *Routes) ticketsRoute(w http.ResponseWriter, r *http.Request) {
 	var in wire.ArtifactTickets
 	if !server.Decode(w, r, maxPutBody, "artifact tickets", &in) {
 		return
 	}
-	row, err := s.SetTickets(r.Context(), r.PathValue("id"), in, r.Header.Get(server.AgentHeader))
+	row, err := h.s.SetTickets(r.Context(), r.PathValue("id"), in, r.Header.Get(server.AgentHeader))
 	if err != nil {
 		server.Fail(w, err)
 		return
@@ -279,8 +280,8 @@ func (s *Service) ticketsRoute(w http.ResponseWriter, r *http.Request) {
 
 // sessionRoute answers GET /v1/artifacts/{id}/session: the link of the artifact, the links
 // before it and the sessions that a person can pick.
-func (s *Service) sessionRoute(w http.ResponseWriter, r *http.Request) {
-	page, err := s.pageOf(r.PathValue("id"))
+func (h *Routes) sessionRoute(w http.ResponseWriter, r *http.Request) {
+	page, err := h.s.SessionPage(r.PathValue("id"))
 	if err != nil {
 		server.Fail(w, err)
 		return
@@ -291,12 +292,12 @@ func (s *Service) sessionRoute(w http.ResponseWriter, r *http.Request) {
 // setSessionRoute answers POST /v1/artifacts/{id}/session. The actor is the agent of the agent
 // header, else a person. The cause is here for the session of the caller, clear for a clear, app
 // for the app, and set for the rest.
-func (s *Service) setSessionRoute(w http.ResponseWriter, r *http.Request) {
+func (h *Routes) setSessionRoute(w http.ResponseWriter, r *http.Request) {
 	var in wire.ArtifactSessionSet
 	if !server.Decode(w, r, maxPutBody, "artifact session: ", &in) {
 		return
 	}
-	a := exportActor(r, s.machine)
+	a := exportActor(r, h.s.Machine())
 	cause := "set"
 	switch {
 	case in.Here != nil:
@@ -304,7 +305,7 @@ func (s *Service) setSessionRoute(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(a.Via, "app@"):
 		cause = "app"
 	}
-	page, err := s.setLink(r.Context(), r.PathValue("id"), in, a, cause)
+	page, err := h.s.SetLink(r.Context(), r.PathValue("id"), in, a, cause)
 	if err != nil {
 		server.Fail(w, err)
 		return
@@ -312,14 +313,14 @@ func (s *Service) setSessionRoute(w http.ResponseWriter, r *http.Request) {
 	server.WriteJSON(w, http.StatusOK, page)
 }
 
-func (s *Service) targetsGet(w http.ResponseWriter, _ *http.Request) {
-	server.WriteJSON(w, http.StatusOK, s.Targets())
+func (h *Routes) targetsGet(w http.ResponseWriter, _ *http.Request) {
+	server.WriteJSON(w, http.StatusOK, h.s.Targets())
 }
 
 // The home daemon sends the targets of its settings. An app before OVERSIRE-1253 sends its own.
 const targetsRefusal = "only an app or the home sets the targets"
 
-func (s *Service) targetsPut(w http.ResponseWriter, r *http.Request) {
+func (h *Routes) targetsPut(w http.ResponseWriter, r *http.Request) {
 	if c, ok := server.CallerFrom(r.Context()); ok && c.IsCLI() {
 		server.WriteError(w, http.StatusForbidden, targetsRefusal)
 		return
@@ -328,11 +329,11 @@ func (s *Service) targetsPut(w http.ResponseWriter, r *http.Request) {
 	if !server.Decode(w, r, maxPutBody, "artifact targets", &t) {
 		return
 	}
-	if err := s.SetTargets(t); err != nil {
+	if err := h.s.SetTargets(t); err != nil {
 		server.Fail(w, err)
 		return
 	}
-	server.WriteJSON(w, http.StatusOK, s.Targets())
+	server.WriteJSON(w, http.StatusOK, h.s.Targets())
 }
 
 // Web gives the public handler of the artifacts: the stable link of each artifact, its export
@@ -340,8 +341,7 @@ func (s *Service) targetsPut(w http.ResponseWriter, r *http.Request) {
 // anchors of its comments, the crops of its comments, the copies of the DOM for the crops, the
 // share links of a share reader, and the page host of the library for /a/, /_t/, /h/ and the
 // bridge routes.
-func (s *Service) Web() http.Handler {
-	h := NewRoutes(s)
+func (h *Routes) Web() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /artifacts/{token}", h.stableRoute)
 	mux.HandleFunc("GET /artifacts/{token}/v/{n}", h.versionRoute)
@@ -352,10 +352,10 @@ func (s *Service) Web() http.Handler {
 	mux.HandleFunc("GET /artifacts/{token}/shares", h.webSharesRoute)
 	mux.HandleFunc("POST /artifacts/{token}/shares", h.webShareNewRoute)
 	mux.HandleFunc("POST /artifacts/{token}/shares/{share}/revoke", h.webShareRevokeRoute)
-	mux.HandleFunc("POST /artifacts/{token}/snapshot", s.webSnapshotRoute)
-	mux.HandleFunc("GET /artifacts/{token}/session", s.webSessionRoute)
-	mux.HandleFunc("GET /artifacts/{token}/session/sessions", s.webSessionsRoute)
-	mux.HandleFunc("POST /artifacts/{token}/session", s.webSetSessionRoute)
+	mux.HandleFunc("POST /artifacts/{token}/snapshot", h.webSnapshotRoute)
+	mux.HandleFunc("GET /artifacts/{token}/session", h.webSessionRoute)
+	mux.HandleFunc("GET /artifacts/{token}/session/sessions", h.webSessionsRoute)
+	mux.HandleFunc("POST /artifacts/{token}/session", h.webSetSessionRoute)
 	mux.HandleFunc("GET /artifacts/{token}/comments", h.webCommentsRoute)
 	mux.HandleFunc("GET /artifacts/{token}/comments/stream", h.webCommentStreamRoute)
 	mux.HandleFunc("POST /artifacts/{token}/comments", h.webCommentNewRoute)
@@ -368,7 +368,7 @@ func (s *Service) Web() http.Handler {
 	mux.HandleFunc("GET /artifact-snapshots/{key}", h.domCopyRoute)
 	mux.HandleFunc("GET /share/{token}", h.shareRoute)
 	mux.HandleFunc("GET /share/{token}/export", h.shareExportRoute)
-	host := s.host.Handler()
+	host := h.s.Host().Handler()
 	// The bridge answers JSON to a page of the daemon. No browser may sniff it or run it.
 	for _, path := range []string{"/bridge", "/bridge/confirm"} {
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
@@ -383,23 +383,23 @@ func (s *Service) Web() http.Handler {
 
 // webSessionRoute answers GET /artifacts/{token}/session for the session chip of the owner
 // page. The link token is the right to read the link, as it is the right to see the page.
-func (s *Service) webSessionRoute(w http.ResponseWriter, r *http.Request) {
-	rec, ok := s.book.ByToken(r.PathValue("token"))
+func (h *Routes) webSessionRoute(w http.ResponseWriter, r *http.Request) {
+	rec, ok := h.s.ByToken(r.PathValue("token"))
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	server.WriteJSON(w, http.StatusOK, hostSessionLink(s.links.view(rec.ID, rec.Session)))
+	server.WriteJSON(w, http.StatusOK, hostSessionLink(h.s.LinkView(rec)))
 }
 
 // webSessionsRoute answers GET /artifacts/{token}/session/sessions: the sessions that a person
 // can pick in the session chip of the owner page.
-func (s *Service) webSessionsRoute(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.book.ByToken(r.PathValue("token")); !ok {
+func (h *Routes) webSessionsRoute(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.s.ByToken(r.PathValue("token")); !ok {
 		http.NotFound(w, r)
 		return
 	}
-	c := s.links.candidates()
+	c := h.s.SessionCandidates()
 	list := make([]artifacts.HostAgentSession, len(c))
 	for i, v := range c {
 		list[i] = hostAgentSession(v)
@@ -410,8 +410,8 @@ func (s *Service) webSessionsRoute(w http.ResponseWriter, r *http.Request) {
 // webSetSessionRoute answers POST /artifacts/{token}/session from the session chip of the owner
 // page: a session id links the artifact to that session, and an empty id clears the link. The
 // person of the browser is the actor. An error is {error: {code, message}}.
-func (s *Service) webSetSessionRoute(w http.ResponseWriter, r *http.Request) {
-	rec, ok := s.book.ByToken(r.PathValue("token"))
+func (h *Routes) webSetSessionRoute(w http.ResponseWriter, r *http.Request) {
+	rec, ok := h.s.ByToken(r.PathValue("token"))
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -421,7 +421,7 @@ func (s *Service) webSetSessionRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in := wire.ArtifactSessionSet{Session: set.Session, Clear: set.Session == ""}
-	page, err := s.setLink(r.Context(), rec.ID, in, Actor{Type: wire.ActorHuman, Name: "browser", Via: "web"}, "web")
+	page, err := h.s.SetLink(r.Context(), rec.ID, in, Actor{Type: wire.ActorHuman, Name: "browser", Via: "web"}, "web")
 	if err != nil {
 		writeWebShareError(w, err)
 		return
@@ -443,3 +443,52 @@ func hostSessionLink(v wire.ArtifactSessionLink) artifacts.HostSessionLink {
 func hostAgentSession(v wire.ArtifactSession) artifacts.HostAgentSession {
 	return artifacts.HostAgentSession{ID: v.ID, Agent: v.Harness, Title: v.Title, Folder: v.Folder, LastTurn: v.LastTurn}
 }
+
+// onMember passes a call with ?machine=<member> to that member (server.OnMember). The frames of a
+// member do not reach a browser of this daemon, so it sends one after a forwarded write.
+func (h *Routes) onMember(next http.HandlerFunc) http.HandlerFunc {
+	group := h.s.Group()
+	if group == nil {
+		return next
+	}
+	forward := server.OnMember(group, forwardLimit, next)
+	return func(w http.ResponseWriter, r *http.Request) {
+		machine := r.URL.Query().Get("machine")
+		if r.Method == http.MethodGet || machine == "" || machine == h.s.Machine() {
+			forward(w, r)
+			return
+		}
+		// A move names its artifact in the body.
+		id := r.PathValue("id")
+		if id == "" {
+			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPutBody))
+			if err != nil {
+				server.Fail(w, app.Refuse(app.Invalid, "The call is too large."))
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			var in wire.ArtifactMove
+			_ = json.Unmarshal(body, &in) // the member checks the body
+			id = in.ID
+		}
+		status := &statusWriter{ResponseWriter: w}
+		forward(status, r)
+		if status.code/100 == 2 && id != "" {
+			h.s.Notify()
+		}
+	}
+}
+
+// statusWriter keeps the status of a reply.
+type statusWriter struct {
+	http.ResponseWriter
+	code int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	w.code = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+// Unwrap gives the proxy the flusher of the writer.
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

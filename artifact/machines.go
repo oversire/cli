@@ -1,21 +1,15 @@
 package artifact
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
-	"net/http"
 	"net/url"
 	"slices"
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -23,7 +17,9 @@ import (
 
 // Group gives the members of the group and calls them (group.Store).
 type Group interface {
-	server.Members
+	Self() wire.GroupMember
+	// MemberEndpoint gives the address of a member from the roster, and the credential of this daemon.
+	MemberEndpoint(machine string) (base, token string, ok bool)
 	Members() []wire.GroupMember
 	Call(ctx context.Context, machine, method, path string, body, out any) error
 }
@@ -33,9 +29,13 @@ const (
 	forwardLimit = 30 * time.Second // one forwarded call
 )
 
-// listAll adds the rows of each member to page, which holds the rows of this machine. query is the
-// query of the list call, so each member applies the same filters.
-func (s *Service) listAll(ctx context.Context, page wire.ArtifactsPage, query url.Values, limit int) wire.ArtifactsPage {
+// ListAll adds the rows of each member to page, which holds the rows of this machine. query is the
+// query of the list call, so each member applies the same filters. Only the home lists the members:
+// a member gives page as it is.
+func (s *Service) ListAll(ctx context.Context, page wire.ArtifactsPage, query url.Values, limit int) wire.ArtifactsPage {
+	if home := s.home(); s.group == nil || (home != "" && home != s.machine) {
+		return page
+	}
 	query.Del("all")
 	path := "/v1/artifacts"
 	if len(query) > 0 {
@@ -50,7 +50,7 @@ func (s *Service) listAll(ctx context.Context, page wire.ArtifactsPage, query ur
 			ctx, cancel := context.WithTimeout(ctx, listLimit)
 			defer cancel()
 			var theirs wire.ArtifactsPage
-			err := s.group.Call(ctx, m.Machine, http.MethodGet, path, nil, &theirs)
+			err := s.group.Call(ctx, m.Machine, "GET", path, nil, &theirs)
 			page.Machines[i] = wire.ArtifactsMachine{Machine: m.Machine}
 			switch {
 			case errors.Is(err, fleet.ErrDown):
@@ -72,51 +72,3 @@ func (s *Service) listAll(ctx context.Context, page wire.ArtifactsPage, query ur
 	}
 	return page
 }
-
-// onMember passes a call with ?machine=<member> to that member (server.OnMember). The frames of a
-// member do not reach a browser of this daemon, so it sends one after a forwarded write.
-func (s *Service) onMember(next http.HandlerFunc) http.HandlerFunc {
-	if s.group == nil {
-		return next
-	}
-	forward := server.OnMember(s.group, forwardLimit, next)
-	return func(w http.ResponseWriter, r *http.Request) {
-		machine := r.URL.Query().Get("machine")
-		if r.Method == http.MethodGet || machine == "" || machine == s.machine {
-			forward(w, r)
-			return
-		}
-		// A move names its artifact in the body.
-		id := r.PathValue("id")
-		if id == "" {
-			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPutBody))
-			if err != nil {
-				server.Fail(w, app.Refuse(app.Invalid, "The call is too large."))
-				return
-			}
-			r.Body = io.NopCloser(bytes.NewReader(body))
-			var in wire.ArtifactMove
-			_ = json.Unmarshal(body, &in) // the member checks the body
-			id = in.ID
-		}
-		status := &statusWriter{ResponseWriter: w}
-		forward(status, r)
-		if status.code/100 == 2 && id != "" {
-			s.onChange()
-		}
-	}
-}
-
-// statusWriter keeps the status of a reply.
-type statusWriter struct {
-	http.ResponseWriter
-	code int
-}
-
-func (w *statusWriter) WriteHeader(code int) {
-	w.code = code
-	w.ResponseWriter.WriteHeader(code)
-}
-
-// Unwrap gives the proxy the flusher of the writer.
-func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

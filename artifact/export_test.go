@@ -346,7 +346,7 @@ func TestWebExportRoute(t *testing.T) {
 	token := r.LinkToken
 	get := func(path string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		NewRoutes(e.svc).Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 		return w
 	}
 	w := get("/artifacts/" + token + "/export?format=md&v=1")

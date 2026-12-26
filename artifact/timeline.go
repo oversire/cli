@@ -196,13 +196,13 @@ func (s *Service) pushTimeline(rec Record) {
 	}
 }
 
-// snapshot saves the draft folder of an artifact as a new version with the label snapshot and
+// SaveSnapshot saves the draft folder of an artifact as a new version with the label snapshot and
 // by the caller, when the draft differs from the newest version. It does not publish: the
 // copies stay on their versions. With no change, it answers the newest version with Unchanged
 // and writes no event. Errors: Refuse NotFound for an unknown artifact; Refuse Invalid for no
 // draft, a draft that waits, or a draft that is not a bundle or is too big; the errors of the
 // store.
-func (s *Service) snapshot(ctx context.Context, ref string, by Actor) (wire.ArtifactAnswer, error) {
+func (s *Service) SaveSnapshot(ctx context.Context, ref string, by Actor) (wire.ArtifactAnswer, error) {
 	rec, ok := s.book.Resolve(ref)
 	if !ok {
 		return wire.ArtifactAnswer{}, app.Refuse(app.NotFound, "No artifact %s.", ref)
