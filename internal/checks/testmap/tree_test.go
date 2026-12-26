@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 func TestTreeOverlay(t *testing.T) {
@@ -19,7 +19,7 @@ func TestTreeOverlay(t *testing.T) {
 		}
 		return tr
 	}
-	reads := []wire.TestRead{{Path: "a"}}
+	reads := []checks.TestRead{{Path: "a"}}
 	base := read().Hash(reads, nil)
 	writeFiles(t, dir, map[string]string{"out/x.txt": "x\n", "b/b.go": "package b // 2\n"})
 	if got := read(); got.Hash(reads, nil) != base || got.Has("out/x.txt") {

@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 // xcode reads the test targets of the Xcode projects in the suite root.
@@ -24,7 +24,7 @@ type xcode struct{ run Runner }
 
 func newXcode(run Runner) xcode { return xcode{run: run} }
 
-func (xcode) Kind() wire.TestMapKind { return wire.TestMapXcode }
+func (xcode) Kind() checks.TestMapKind { return checks.TestMapXcode }
 
 func (xcode) Detect(files []string) []string {
 	var out []string
@@ -76,33 +76,33 @@ type pbxProject struct {
 	RootObject string               `json:"rootObject"`
 }
 
-func (a xcode) Build(ctx context.Context, dir string) (wire.TestGraph, error) {
+func (a xcode) Build(ctx context.Context, dir string) (checks.TestGraph, error) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return wire.TestGraph{}, err
+		return checks.TestGraph{}, err
 	}
-	g := wire.TestGraph{Kind: wire.TestMapXcode}
+	g := checks.TestGraph{Kind: checks.TestMapXcode}
 	for _, e := range entries {
 		if !e.IsDir() || !strings.HasSuffix(e.Name(), ".xcodeproj") {
 			continue
 		}
 		out, errOut, err := a.run.Run(ctx, "plutil", []string{"-convert", "json", "-o", "-", filepath.Join(dir, e.Name(), "project.pbxproj")}, nil)
 		if err != nil {
-			return wire.TestGraph{}, fmt.Errorf("plutil: %s", firstLine(errOut, err))
+			return checks.TestGraph{}, fmt.Errorf("plutil: %s", firstLine(errOut, err))
 		}
 		units, err := xcodeUnits(out, dir, e.Name())
 		if err != nil {
-			return wire.TestGraph{}, err
+			return checks.TestGraph{}, err
 		}
 		for _, u := range units {
-			if !slices.ContainsFunc(g.Units, func(o wire.TestGraphUnit) bool { return o.Name == u.Name }) {
+			if !slices.ContainsFunc(g.Units, func(o checks.TestGraphUnit) bool { return o.Name == u.Name }) {
 				g.Units = append(g.Units, u)
 			}
 		}
 	}
-	slices.SortFunc(g.Units, func(a, b wire.TestGraphUnit) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(g.Units, func(a, b checks.TestGraphUnit) int { return strings.Compare(a.Name, b.Name) })
 	return g, nil
 }
 
@@ -112,7 +112,7 @@ func isTestBundle(productType string) bool {
 }
 
 // xcodeUnits makes the units of one project from its pbxproj JSON. dir is the suite root, proj the .xcodeproj name.
-func xcodeUnits(data []byte, dir, proj string) ([]wire.TestGraphUnit, error) {
+func xcodeUnits(data []byte, dir, proj string) ([]checks.TestGraphUnit, error) {
 	var p pbxProject
 	if err := json.Unmarshal(data, &p); err != nil {
 		return nil, fmt.Errorf("%s: %w", proj, err)
@@ -158,20 +158,20 @@ func xcodeUnits(data []byte, dir, proj string) ([]wire.TestGraphUnit, error) {
 		}
 		return o[d.TargetProxy].RemoteID
 	}
-	var packages []wire.TestRead
+	var packages []checks.TestRead
 	for _, ref := range root.PackageRefs {
 		if r := o[ref]; r.Isa == "XCLocalSwiftPackageReference" {
 			if l := path.Join(".", root.ProjectDirPath, r.RelativePath); !strings.HasPrefix(l, "..") {
-				packages = append(packages, wire.TestRead{Path: l, Deep: true})
+				packages = append(packages, checks.TestRead{Path: l, Deep: true})
 			}
 		}
 	}
-	targetReads := func(id string) []wire.TestRead {
+	targetReads := func(id string) []checks.TestRead {
 		t := o[id]
-		var reads []wire.TestRead
+		var reads []checks.TestRead
 		for _, sg := range t.SyncGroups {
 			if l, ok := loc(sg); ok {
-				reads = append(reads, wire.TestRead{Path: l, Deep: true})
+				reads = append(reads, checks.TestRead{Path: l, Deep: true})
 			}
 		}
 		for _, ph := range t.BuildPhases {
@@ -181,9 +181,9 @@ func xcodeUnits(data []byte, dir, proj string) ([]wire.TestGraphUnit, error) {
 				switch {
 				case !ok:
 				case o[ref].Isa == "PBXFileReference" && o[ref].FileType != "folder":
-					reads = append(reads, wire.TestRead{Path: path.Dir(l)})
+					reads = append(reads, checks.TestRead{Path: path.Dir(l)})
 				default: // a folder or a variant group
-					reads = append(reads, wire.TestRead{Path: l, Deep: true})
+					reads = append(reads, checks.TestRead{Path: l, Deep: true})
 				}
 			}
 		}
@@ -194,7 +194,7 @@ func xcodeUnits(data []byte, dir, proj string) ([]wire.TestGraphUnit, error) {
 	}
 
 	members := xcodeSchemes(dir, proj)
-	var units []wire.TestGraphUnit
+	var units []checks.TestGraphUnit
 	for _, id := range root.Targets {
 		t := o[id]
 		if !isTestBundle(t.ProductType) {
@@ -220,21 +220,21 @@ func xcodeUnits(data []byte, dir, proj string) ([]wire.TestGraphUnit, error) {
 			queue = append(queue, o[d].Dependencies...)
 		}
 		reads = append(reads,
-			wire.TestRead{Path: proj + "/project.pbxproj"},
-			wire.TestRead{Path: proj + "/xcshareddata", Deep: true},
-			wire.TestRead{Path: proj + "/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"})
+			checks.TestRead{Path: proj + "/project.pbxproj"},
+			checks.TestRead{Path: proj + "/xcshareddata", Deep: true},
+			checks.TestRead{Path: proj + "/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"})
 		for _, plan := range schemes.plans {
-			reads = append(reads, wire.TestRead{Path: plan})
+			reads = append(reads, checks.TestRead{Path: plan})
 		}
 		slices.Sort(deps)
-		units = append(units, wire.TestGraphUnit{Name: t.Name, Label: strings.Join(schemes.names, ","), Deps: deps, Reads: compactReads(reads)})
+		units = append(units, checks.TestGraphUnit{Name: t.Name, Label: strings.Join(schemes.names, ","), Deps: deps, Reads: compactReads(reads)})
 	}
 	return units, nil
 }
 
 // compactReads sorts the reads and drops the copies.
-func compactReads(reads []wire.TestRead) []wire.TestRead {
-	slices.SortFunc(reads, func(a, b wire.TestRead) int {
+func compactReads(reads []checks.TestRead) []checks.TestRead {
+	slices.SortFunc(reads, func(a, b checks.TestRead) int {
 		if c := strings.Compare(a.Path, b.Path); c != 0 {
 			return c
 		}
@@ -333,7 +333,7 @@ func xcodeSchemes(dir, proj string) map[string]schemeSet {
 }
 
 // Stale is false: a new target or file changes the pbxproj, and a synchronized folder is a deep read.
-func (xcode) Stale(context.Context, string, wire.TestGraph, []string) (bool, error) {
+func (xcode) Stale(context.Context, string, checks.TestGraph, []string) (bool, error) {
 	return false, nil
 }
 
@@ -360,7 +360,7 @@ func (xcode) Match(argv []string) (Match, bool) {
 }
 
 // Rewrite adds -only-testing for each unit of the scheme in argv. A unit that the scheme does not run is left out.
-func (xcode) Rewrite(argv []string, _ Match, units []wire.TestGraphUnit) []string {
+func (xcode) Rewrite(argv []string, _ Match, units []checks.TestGraphUnit) []string {
 	scheme := ""
 	for i := 1; i < len(argv); i++ {
 		if v, next, ok := flagValue(argv, i, "-scheme"); ok {

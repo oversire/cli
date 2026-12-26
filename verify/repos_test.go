@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks/testmap"
 	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/testmap"
 	"github.com/oversire/cli/wire"
 )
 

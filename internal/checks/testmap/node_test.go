@@ -6,11 +6,11 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 func TestNodeWorkspaces(t *testing.T) {
-	build := func(dir string) []wire.TestGraphUnit {
+	build := func(dir string) []checks.TestGraphUnit {
 		t.Helper()
 		g, err := newNode().Build(context.Background(), "testdata/node/"+dir)
 		if err != nil {
@@ -23,7 +23,7 @@ func TestNodeWorkspaces(t *testing.T) {
 	if len(npm) != 1 || npm[0].Name != "api" || npm[0].Label != "packages/api" || !slices.Equal(npm[0].Deps, []string{"util"}) {
 		t.Fatalf("npm = %+v", npm)
 	}
-	want := []wire.TestRead{{Path: "package-lock.json"}, {Path: "package.json"}, {Path: "packages/api", Deep: true}, {Path: "packages/util", Deep: true}}
+	want := []checks.TestRead{{Path: "package-lock.json"}, {Path: "package.json"}, {Path: "packages/api", Deep: true}, {Path: "packages/util", Deep: true}}
 	if !reflect.DeepEqual(npm[0].Reads, want) {
 		t.Fatalf("npm reads = %+v", npm[0].Reads)
 	}
@@ -36,7 +36,7 @@ func TestNodeWorkspaces(t *testing.T) {
 	if web.Name != "@m/web" || web.Label != "apps/web" || !slices.Equal(web.Deps, []string{"@m/core", "@m/ui"}) {
 		t.Fatalf("pnpm web = %+v", web)
 	}
-	want = []wire.TestRead{{Path: "apps/web", Deep: true}, {Path: "libs/core", Deep: true}, {Path: "libs/ui", Deep: true},
+	want = []checks.TestRead{{Path: "apps/web", Deep: true}, {Path: "libs/core", Deep: true}, {Path: "libs/ui", Deep: true},
 		{Path: "package.json"}, {Path: "pnpm-lock.yaml"}, {Path: "pnpm-workspace.yaml"}}
 	if !reflect.DeepEqual(web.Reads, want) {
 		t.Fatalf("pnpm web reads = %+v", web.Reads)
@@ -44,12 +44,12 @@ func TestNodeWorkspaces(t *testing.T) {
 
 	turbo := build("turbo")
 	if len(turbo) != 1 || turbo[0].Name != "docs" || !slices.Equal(turbo[0].Deps, []string{"config"}) ||
-		!slices.Contains(turbo[0].Reads, wire.TestRead{Path: "turbo.json"}) || !slices.Contains(turbo[0].Reads, wire.TestRead{Path: "yarn.lock"}) {
+		!slices.Contains(turbo[0].Reads, checks.TestRead{Path: "turbo.json"}) || !slices.Contains(turbo[0].Reads, checks.TestRead{Path: "yarn.lock"}) {
 		t.Fatalf("turbo = %+v", turbo)
 	}
 
 	single := build("single")
-	if len(single) != 1 || single[0].Name != "solo" || single[0].Reads[0] != (wire.TestRead{Path: ".", Deep: true}) {
+	if len(single) != 1 || single[0].Name != "solo" || single[0].Reads[0] != (checks.TestRead{Path: ".", Deep: true}) {
 		t.Fatalf("single = %+v", single)
 	}
 }
@@ -100,7 +100,7 @@ func TestNodeMatch(t *testing.T) {
 }
 
 func TestNodeRewrite(t *testing.T) {
-	units := []wire.TestGraphUnit{{Name: "web"}, {Name: "api"}}
+	units := []checks.TestGraphUnit{{Name: "web"}, {Name: "api"}}
 	cases := []struct{ argv, want []string }{
 		{[]string{"turbo", "run", "test", "--force"}, []string{"turbo", "run", "test", "--filter=api", "--filter=web", "--force"}},
 		{[]string{"pnpm", "-r", "--parallel", "test", "--coverage"}, []string{"pnpm", "--filter", "api", "--filter", "web", "--parallel", "run", "test", "--coverage"}},

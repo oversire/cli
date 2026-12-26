@@ -20,11 +20,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/oversire/cli/internal/checks/testmap"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/shellcmd"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/testmap"
 	"github.com/oversire/cli/wire"
 )
 

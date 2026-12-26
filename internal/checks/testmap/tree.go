@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 // Git runs git in a folder. proc.Git is the real one. The output has no last line end.
@@ -107,13 +107,6 @@ func ReadTree(ctx context.Context, git Git, root string) (*Tree, error) {
 	return t, nil
 }
 
-// NewTree makes a tree from known blob hashes. For tests.
-func NewTree(blobs map[string]string) *Tree {
-	t := &Tree{blobs: blobs}
-	t.index()
-	return t
-}
-
 func (t *Tree) index() {
 	t.files = make([]string, 0, len(t.blobs))
 	t.dirs = map[string][]string{}
@@ -134,7 +127,7 @@ func (t *Tree) Files() []string { return t.files }
 func (t *Tree) Has(p string) bool { _, ok := t.blobs[p]; return ok }
 
 // Expand gives the files that the reads name. A read is a file, a folder (its files), or a deep folder (all files below it).
-func (t *Tree) Expand(reads []wire.TestRead) []string {
+func (t *Tree) Expand(reads []checks.TestRead) []string {
 	var out []string
 	for _, r := range reads {
 		p := strings.TrimSuffix(r.Path, "/")
@@ -165,7 +158,7 @@ func (t *Tree) Expand(reads []wire.TestRead) []string {
 }
 
 // Hash is the sha256 over the sorted (path, blob hash) pairs of the reads and the files. A missing file counts with no hash.
-func (t *Tree) Hash(reads []wire.TestRead, files []string) string {
+func (t *Tree) Hash(reads []checks.TestRead, files []string) string {
 	all := append(t.Expand(reads), files...)
 	slices.Sort(all)
 	h := sha256.New()

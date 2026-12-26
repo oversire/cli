@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 const (
@@ -15,8 +15,8 @@ const (
 )
 
 // Check refuses a map that the selector cannot use. graphs gives the units of the adapter suites, when they are known.
-func Check(m wire.TestMap, graphs ...wire.TestGraph) error {
-	if m.State != wire.TestMapActive && m.State != wire.TestMapOff {
+func Check(m checks.TestMap, graphs ...checks.TestGraph) error {
+	if m.State != checks.TestMapActive && m.State != checks.TestMapOff {
 		return fmt.Errorf("The state %q is not known.", m.State)
 	}
 	if len(m.Suites) > maxSuites {
@@ -39,7 +39,7 @@ func Check(m wire.TestMap, graphs ...wire.TestGraph) error {
 		if len(s.Rules) > maxRules {
 			return fmt.Errorf("The suite %s has %d rules. The limit is %d.", s.ID, len(s.Rules), maxRules)
 		}
-		if (s.Kind == wire.TestMapAI || s.Kind == wire.TestMapManual) && len(s.Command) == 0 {
+		if (s.Kind == checks.TestMapAI || s.Kind == checks.TestMapManual) && len(s.Command) == 0 {
 			return fmt.Errorf("The suite %s has no command.", s.ID)
 		}
 		known := map[string]bool{}
@@ -72,8 +72,8 @@ func Check(m wire.TestMap, graphs ...wire.TestGraph) error {
 				return fmt.Errorf("%s: %w", s.ID, err)
 			}
 			switch r.Target {
-			case wire.TargetAll, wire.TargetNone:
-			case wire.TargetUnits:
+			case checks.TargetAll, checks.TargetNone:
+			case checks.TargetUnits:
 				if len(r.Units) == 0 {
 					return fmt.Errorf("The rule %s of %s names no unit.", r.Glob, s.ID)
 				}
@@ -97,10 +97,10 @@ func Check(m wire.TestMap, graphs ...wire.TestGraph) error {
 }
 
 // DefaultRules are the none rules of a new suite: files that no test reads.
-func DefaultRules() []wire.TestMapRule {
-	var out []wire.TestMapRule
+func DefaultRules() []checks.TestMapRule {
+	var out []checks.TestMapRule
 	for _, g := range []string{"**/*.md", "docs/**", "LICENSE*", ".github/**", ".gitignore"} {
-		out = append(out, wire.TestMapRule{Glob: g, Target: wire.TargetNone, Source: wire.SourceDefault})
+		out = append(out, checks.TestMapRule{Glob: g, Target: checks.TargetNone, Source: checks.SourceDefault})
 	}
 	return out
 }
@@ -140,17 +140,17 @@ func (c Change) Summary() string {
 	return strings.Join(parts, ", ")
 }
 
-func ruleText(suite string, r wire.TestMapRule) string {
+func ruleText(suite string, r checks.TestMapRule) string {
 	t := string(r.Target)
-	if r.Target == wire.TargetUnits {
+	if r.Target == checks.TargetUnits {
 		t = strings.Join(r.Units, ",")
 	}
 	return suite + " " + r.Glob + " -> " + t
 }
 
 // Diff gives the rules and the units that b adds to a or removes from a.
-func Diff(a, b wire.TestMap) Change {
-	set := func(m wire.TestMap) (rules, units []string) {
+func Diff(a, b checks.TestMap) Change {
+	set := func(m checks.TestMap) (rules, units []string) {
 		for _, s := range m.Suites {
 			for _, r := range s.Rules {
 				rules = append(rules, ruleText(s.ID, r))
@@ -170,8 +170,8 @@ func Diff(a, b wire.TestMap) Change {
 }
 
 // GraphDiff gives the units that b adds to a or removes from a.
-func GraphDiff(a, b wire.TestGraph) Change {
-	names := func(g wire.TestGraph) []string {
+func GraphDiff(a, b checks.TestGraph) Change {
+	names := func(g checks.TestGraph) []string {
 		var out []string
 		for _, u := range g.Units {
 			out = append(out, g.Suite+" "+u.Name)
@@ -194,7 +194,7 @@ func minus(a, b []string) []string {
 }
 
 // unitCount gives the number of units of a map: the ai and manual units plus the graph units.
-func unitCount(m wire.TestMap, graphs []wire.TestGraph) int {
+func unitCount(m checks.TestMap, graphs []checks.TestGraph) int {
 	n := 0
 	for _, s := range m.Suites {
 		n += len(s.Units)

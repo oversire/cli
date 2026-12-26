@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 const (
@@ -25,15 +25,15 @@ var manifestNames = []string{"Package.swift", "go.mod", "go.work", "package.json
 
 // Outline gives the path list of the checkout in dir, for an AI draft: tracked paths (at most limit), folder counts,
 // the manifests, and the run lines of the CI workflows that hold "test". It gives no other file text.
-func Outline(ctx context.Context, git Git, dir string, limit int) (wire.TestMapOutline, error) {
+func Outline(ctx context.Context, git Git, dir string, limit int) (checks.TestMapOutline, error) {
 	if limit <= 0 || limit > outlineLimit {
 		limit = outlineLimit
 	}
 	out, err := git.Run(ctx, dir, "ls-files", "-z")
 	if err != nil {
-		return wire.TestMapOutline{}, err
+		return checks.TestMapOutline{}, err
 	}
-	o := wire.TestMapOutline{Paths: []string{}, Dirs: []wire.TestDirCount{}, Manifests: []string{}}
+	o := checks.TestMapOutline{Paths: []string{}, Dirs: []checks.TestDirCount{}, Manifests: []string{}}
 	if h, err := git.Run(ctx, dir, "rev-parse", "HEAD"); err == nil {
 		o.Head = h
 	}
@@ -61,13 +61,13 @@ func Outline(ctx context.Context, git Git, dir string, limit int) (wire.TestMapO
 	}
 	o.Paths = picked
 	for d, n := range counts {
-		o.Dirs = append(o.Dirs, wire.TestDirCount{Dir: d, Files: n})
+		o.Dirs = append(o.Dirs, checks.TestDirCount{Dir: d, Files: n})
 	}
-	slices.SortFunc(o.Dirs, func(a, b wire.TestDirCount) int { return strings.Compare(a.Dir, b.Dir) })
+	slices.SortFunc(o.Dirs, func(a, b checks.TestDirCount) int { return strings.Compare(a.Dir, b.Dir) })
 	if len(o.Dirs) > outlineDirs {
-		slices.SortStableFunc(o.Dirs, func(a, b wire.TestDirCount) int { return b.Files - a.Files })
+		slices.SortStableFunc(o.Dirs, func(a, b checks.TestDirCount) int { return b.Files - a.Files })
 		o.Dirs = o.Dirs[:outlineDirs]
-		slices.SortFunc(o.Dirs, func(a, b wire.TestDirCount) int { return strings.Compare(a.Dir, b.Dir) })
+		slices.SortFunc(o.Dirs, func(a, b checks.TestDirCount) int { return strings.Compare(a.Dir, b.Dir) })
 	}
 	for _, f := range files {
 		if strings.HasPrefix(f, ".github/workflows/") && (strings.HasSuffix(f, ".yml") || strings.HasSuffix(f, ".yaml")) {

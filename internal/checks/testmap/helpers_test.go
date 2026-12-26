@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 // execGit runs the real git.
@@ -65,23 +65,23 @@ func writeFiles(t *testing.T, dir string, files map[string]string) {
 // fakeMaps is the map store of the selector tests.
 type fakeMaps struct {
 	mu       sync.Mutex
-	m        *wire.TestMap
+	m        *checks.TestMap
 	creates  int
-	graphs   []wire.TestGraph
-	suspects []wire.TestSuspect
-	unmapped *wire.TestUnmapped
+	graphs   []checks.TestGraph
+	suspects []checks.TestSuspect
+	unmapped *checks.TestUnmapped
 }
 
-func (f *fakeMaps) Map(context.Context, string) (wire.TestMap, bool, error) {
+func (f *fakeMaps) Map(context.Context, string) (checks.TestMap, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.m == nil {
-		return wire.TestMap{}, false, nil
+		return checks.TestMap{}, false, nil
 	}
 	return *f.m, true, nil
 }
 
-func (f *fakeMaps) Create(_ context.Context, m wire.TestMap) (wire.TestMap, error) {
+func (f *fakeMaps) Create(_ context.Context, m checks.TestMap) (checks.TestMap, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.creates++
@@ -90,21 +90,21 @@ func (f *fakeMaps) Create(_ context.Context, m wire.TestMap) (wire.TestMap, erro
 	return m, nil
 }
 
-func (f *fakeMaps) PutGraph(_ context.Context, g wire.TestGraph) error {
+func (f *fakeMaps) PutGraph(_ context.Context, g checks.TestGraph) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.graphs = append(f.graphs, g)
 	return nil
 }
 
-func (f *fakeMaps) AddSuspect(_ context.Context, _ string, s wire.TestSuspect) error {
+func (f *fakeMaps) AddSuspect(_ context.Context, _ string, s checks.TestSuspect) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.suspects = append(f.suspects, s)
 	return nil
 }
 
-func (f *fakeMaps) PutUnmapped(_ context.Context, _ string, u wire.TestUnmapped) error {
+func (f *fakeMaps) PutUnmapped(_ context.Context, _ string, u checks.TestUnmapped) error {
 	f.unmapped = &u
 	return nil
 }
@@ -112,13 +112,13 @@ func (f *fakeMaps) PutUnmapped(_ context.Context, _ string, u wire.TestUnmapped)
 // fakeLedger keeps unit passes in memory.
 type fakeLedger struct {
 	mu     sync.Mutex
-	passes map[string]wire.UnitPass
+	passes map[string]checks.UnitPass
 }
 
-func (f *fakeLedger) UnitPasses(_ context.Context, keys []string) (map[string]wire.UnitPass, error) {
+func (f *fakeLedger) UnitPasses(_ context.Context, keys []string) (map[string]checks.UnitPass, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	out := map[string]wire.UnitPass{}
+	out := map[string]checks.UnitPass{}
 	for _, k := range keys {
 		if p, ok := f.passes[k]; ok {
 			out[k] = p
@@ -127,11 +127,11 @@ func (f *fakeLedger) UnitPasses(_ context.Context, keys []string) (map[string]wi
 	return out, nil
 }
 
-func (f *fakeLedger) AddUnitPasses(_ context.Context, ps []wire.UnitPass) error {
+func (f *fakeLedger) AddUnitPasses(_ context.Context, ps []checks.UnitPass) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.passes == nil {
-		f.passes = map[string]wire.UnitPass{}
+		f.passes = map[string]checks.UnitPass{}
 	}
 	for _, p := range ps {
 		f.passes[p.Key] = p
@@ -142,11 +142,11 @@ func (f *fakeLedger) AddUnitPasses(_ context.Context, ps []wire.UnitPass) error 
 // fakeGo is the Go adapter with a fixed graph. It counts the builds.
 type fakeGo struct {
 	goList
-	graph  wire.TestGraph
+	graph  checks.TestGraph
 	builds *int
 }
 
-func (f fakeGo) Build(context.Context, string) (wire.TestGraph, error) {
+func (f fakeGo) Build(context.Context, string) (checks.TestGraph, error) {
 	*f.builds++
 	return f.graph, nil
 }

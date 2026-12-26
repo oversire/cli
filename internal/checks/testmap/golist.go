@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 // goList reads the test packages of a Go module with go list.
@@ -29,7 +29,7 @@ func newGoList(run Runner) goList { return goList{run: run} }
 
 var goManifests = []string{"go.mod", "go.sum", "go.work"}
 
-func (goList) Kind() wire.TestMapKind { return wire.TestMapGo }
+func (goList) Kind() checks.TestMapKind { return checks.TestMapGo }
 
 func (goList) Detect(files []string) []string {
 	var out []string
@@ -68,18 +68,18 @@ type goPackage struct {
 	TestEmbed    []string `json:"TestEmbedFiles"`
 }
 
-func (a goList) Build(ctx context.Context, dir string) (wire.TestGraph, error) {
+func (a goList) Build(ctx context.Context, dir string) (checks.TestGraph, error) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	out, errOut, err := a.run.Run(ctx, "go", []string{"-C", dir, "list", "-e", "-deps", "-test", "-json", "./..."}, nil)
 	if err != nil {
-		return wire.TestGraph{}, fmt.Errorf("go list: %s", firstLine(errOut, err))
+		return checks.TestGraph{}, fmt.Errorf("go list: %s", firstLine(errOut, err))
 	}
 	return goGraph(out, dir)
 }
 
 // goGraph makes the graph from the go list stream. dir is the module root.
-func goGraph(data []byte, dir string) (wire.TestGraph, error) {
+func goGraph(data []byte, dir string) (checks.TestGraph, error) {
 	var pkgs []goPackage
 	dec := json.NewDecoder(bytes.NewReader(data))
 	for {
@@ -89,7 +89,7 @@ func goGraph(data []byte, dir string) (wire.TestGraph, error) {
 			break
 		}
 		if err != nil {
-			return wire.TestGraph{}, fmt.Errorf("go list: %w", err)
+			return checks.TestGraph{}, fmt.Errorf("go list: %w", err)
 		}
 		pkgs = append(pkgs, p)
 	}
@@ -117,7 +117,7 @@ func goGraph(data []byte, dir string) (wire.TestGraph, error) {
 			plain[p.ImportPath] = p
 		}
 	}
-	g := wire.TestGraph{Kind: wire.TestMapGo, Imports: map[string][]string{}}
+	g := checks.TestGraph{Kind: checks.TestMapGo, Imports: map[string][]string{}}
 	for ip, p := range plain {
 		var dirs []string
 		for _, i := range slices.Concat(p.Imports, p.TestImports, p.XTestImports) {
@@ -138,11 +138,11 @@ func goGraph(data []byte, dir string) (wire.TestGraph, error) {
 			continue
 		}
 		d := dirOf[ip]
-		u := wire.TestGraphUnit{Name: d, Label: ip, Args: []string{"./" + d}}
+		u := checks.TestGraphUnit{Name: d, Label: ip, Args: []string{"./" + d}}
 		if d == "." {
 			u.Args = []string{"."}
 		}
-		u.Reads = append(u.Reads, wire.TestRead{Path: d}, wire.TestRead{Path: inRoot(d, "testdata"), Deep: true})
+		u.Reads = append(u.Reads, checks.TestRead{Path: d}, checks.TestRead{Path: inRoot(d, "testdata"), Deep: true})
 		var deps []string
 		for _, dep := range t.Deps {
 			dep, _, _ = strings.Cut(dep, " ")
@@ -153,7 +153,7 @@ func goGraph(data []byte, dir string) (wire.TestGraph, error) {
 		slices.Sort(deps)
 		u.Deps = slices.Compact(deps)
 		for _, dd := range u.Deps {
-			u.Reads = append(u.Reads, wire.TestRead{Path: dd})
+			u.Reads = append(u.Reads, checks.TestRead{Path: dd})
 		}
 		// Embedded files can be in subfolders.
 		seen := map[string]bool{}
@@ -162,16 +162,16 @@ func goGraph(data []byte, dir string) (wire.TestGraph, error) {
 			for _, f := range slices.Concat(pp.EmbedFiles, pp.TestEmbed) {
 				if fd := path.Dir(inRoot(dirOf[pk], f)); fd != dirOf[pk] && !seen[fd] {
 					seen[fd] = true
-					u.Reads = append(u.Reads, wire.TestRead{Path: fd})
+					u.Reads = append(u.Reads, checks.TestRead{Path: fd})
 				}
 			}
 		}
 		for _, m := range goManifests {
-			u.Reads = append(u.Reads, wire.TestRead{Path: m})
+			u.Reads = append(u.Reads, checks.TestRead{Path: m})
 		}
 		g.Units = append(g.Units, u)
 	}
-	slices.SortFunc(g.Units, func(a, b wire.TestGraphUnit) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(g.Units, func(a, b checks.TestGraphUnit) int { return strings.Compare(a.Name, b.Name) })
 	return g, nil
 }
 
@@ -188,7 +188,7 @@ func depsByPath(deps []string, dirOf map[string]string) []string {
 
 // Stale is true when the folder of a unit has no .go file, when a .go file changed in a folder that the graph does not know,
 // or when a changed .go file imports an in-module package that its package did not import.
-func (goList) Stale(_ context.Context, dir string, g wire.TestGraph, changed []string) (bool, error) {
+func (goList) Stale(_ context.Context, dir string, g checks.TestGraph, changed []string) (bool, error) {
 	// go test fails on a removed package. changed does not show a package that was never committed.
 	for _, u := range g.Units {
 		if files, err := fs.Glob(os.DirFS(filepath.Join(dir, u.Name)), "*.go"); err != nil || len(files) == 0 {
@@ -326,7 +326,7 @@ func (goList) Match(argv []string) (Match, bool) {
 	return m, true
 }
 
-func (goList) Rewrite(argv []string, _ Match, units []wire.TestGraphUnit) []string {
+func (goList) Rewrite(argv []string, _ Match, units []checks.TestGraphUnit) []string {
 	a, _ := parseGoTest(argv)
 	var pkgs []string
 	for _, u := range units {

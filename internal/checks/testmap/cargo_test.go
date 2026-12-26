@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 func TestCargoBuild(t *testing.T) {
@@ -35,7 +35,7 @@ func TestCargoBuild(t *testing.T) {
 	if !slices.Equal(gen.Deps, []string{"app", "my-core"}) {
 		t.Fatalf("gen deps = %v", gen.Deps)
 	}
-	want := []wire.TestRead{
+	want := []checks.TestRead{
 		{Path: ".cargo/config.toml"}, {Path: "Cargo.lock"}, {Path: "Cargo.toml"},
 		{Path: "crates/app", Deep: true}, {Path: "crates/core", Deep: true},
 		{Path: "rust-toolchain"}, {Path: "rust-toolchain.toml"}, {Path: "tools/gen", Deep: true},
@@ -43,7 +43,7 @@ func TestCargoBuild(t *testing.T) {
 	if !reflect.DeepEqual(gen.Reads, want) {
 		t.Fatalf("gen reads = %+v", gen.Reads)
 	}
-	if core := g.Units[2]; len(core.Deps) != 0 || core.Reads[3] != (wire.TestRead{Path: "crates/core", Deep: true}) {
+	if core := g.Units[2]; len(core.Deps) != 0 || core.Reads[3] != (checks.TestRead{Path: "crates/core", Deep: true}) {
 		t.Fatalf("core = %+v", core)
 	}
 }
@@ -82,7 +82,7 @@ func TestCargoMatch(t *testing.T) {
 }
 
 func TestCargoRewrite(t *testing.T) {
-	units := []wire.TestGraphUnit{{Name: "my-core"}, {Name: "app"}}
+	units := []checks.TestGraphUnit{{Name: "my-core"}, {Name: "app"}}
 	argv := []string{"cargo", "test", "--workspace", "--release", "--", "--nocapture"}
 	got := newCargo(nil).Rewrite(argv, Match{Whole: true}, units)
 	want := []string{"cargo", "test", "-p", "app", "-p", "my-core", "--release", "--", "--nocapture"}

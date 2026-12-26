@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 // cargo reads the members of a Cargo workspace with cargo metadata.
@@ -24,7 +24,7 @@ func newCargo(run Runner) cargo { return cargo{run: run} }
 
 var cargoShared = []string{"Cargo.toml", "Cargo.lock", ".cargo/config.toml", "rust-toolchain.toml", "rust-toolchain"}
 
-func (cargo) Kind() wire.TestMapKind { return wire.TestMapCargo }
+func (cargo) Kind() checks.TestMapKind { return checks.TestMapCargo }
 
 // Detect gives the top Cargo.toml folders. A Cargo.toml under another one is a member of its workspace.
 func (cargo) Detect(files []string) []string {
@@ -65,22 +65,22 @@ type cargoMetadata struct {
 	Members []string `json:"workspace_members"`
 }
 
-func (a cargo) Build(ctx context.Context, dir string) (wire.TestGraph, error) {
+func (a cargo) Build(ctx context.Context, dir string) (checks.TestGraph, error) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	out, errOut, err := a.run.Run(ctx, "cargo", []string{"metadata", "--format-version", "1", "--no-deps", "--offline", "--manifest-path", filepath.Join(dir, "Cargo.toml")}, nil)
 	if err != nil {
-		return wire.TestGraph{}, fmt.Errorf("cargo metadata: %s", firstLine(errOut, err))
+		return checks.TestGraph{}, fmt.Errorf("cargo metadata: %s", firstLine(errOut, err))
 	}
 	return cargoGraph(out, dir)
 }
 
 // cargoGraph makes the graph from the metadata JSON. dir is the suite root. Each member reads its folder,
 // the folders of its path deps (transitive) and the shared Cargo files.
-func cargoGraph(data []byte, dir string) (wire.TestGraph, error) {
+func cargoGraph(data []byte, dir string) (checks.TestGraph, error) {
 	var md cargoMetadata
 	if err := json.Unmarshal(data, &md); err != nil {
-		return wire.TestGraph{}, fmt.Errorf("cargo metadata: %w", err)
+		return checks.TestGraph{}, fmt.Errorf("cargo metadata: %w", err)
 	}
 	rel := func(abs string) (string, bool) {
 		r, err := filepath.Rel(dir, abs)
@@ -117,11 +117,11 @@ func cargoGraph(data []byte, dir string) (wire.TestGraph, error) {
 		}
 		members[p.Name], byDir[d] = m, p.Name
 	}
-	g := wire.TestGraph{Kind: wire.TestMapCargo}
+	g := checks.TestGraph{Kind: checks.TestMapCargo}
 	for name, m := range members {
 		seen := map[string]bool{m.dir: true}
 		queue := slices.Clone(m.deps)
-		reads := []wire.TestRead{{Path: m.dir, Deep: true}}
+		reads := []checks.TestRead{{Path: m.dir, Deep: true}}
 		var deps []string
 		for len(queue) > 0 {
 			d := queue[0]
@@ -130,24 +130,24 @@ func cargoGraph(data []byte, dir string) (wire.TestGraph, error) {
 				continue
 			}
 			seen[d] = true
-			reads = append(reads, wire.TestRead{Path: d, Deep: true})
+			reads = append(reads, checks.TestRead{Path: d, Deep: true})
 			if n, ok := byDir[d]; ok {
 				deps = append(deps, n)
 				queue = append(queue, members[n].deps...)
 			}
 		}
 		for _, f := range cargoShared {
-			reads = append(reads, wire.TestRead{Path: f})
+			reads = append(reads, checks.TestRead{Path: f})
 		}
 		slices.Sort(deps)
-		g.Units = append(g.Units, wire.TestGraphUnit{Name: name, Label: m.crate, Deps: deps, Reads: compactReads(reads)})
+		g.Units = append(g.Units, checks.TestGraphUnit{Name: name, Label: m.crate, Deps: deps, Reads: compactReads(reads)})
 	}
-	slices.SortFunc(g.Units, func(a, b wire.TestGraphUnit) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(g.Units, func(a, b checks.TestGraphUnit) int { return strings.Compare(a.Name, b.Name) })
 	return g, nil
 }
 
 // Stale is false: a new member or path dep changes a Cargo.toml, and that is a manifest.
-func (cargo) Stale(context.Context, string, wire.TestGraph, []string) (bool, error) {
+func (cargo) Stale(context.Context, string, checks.TestGraph, []string) (bool, error) {
 	return false, nil
 }
 
@@ -227,7 +227,7 @@ func (cargo) Match(argv []string) (Match, bool) {
 	return Match{Whole: c.whole, Units: c.units, Flags: c.flags}, true
 }
 
-func (cargo) Rewrite(argv []string, _ Match, units []wire.TestGraphUnit) []string {
+func (cargo) Rewrite(argv []string, _ Match, units []checks.TestGraphUnit) []string {
 	c, ok := parseCargoTest(argv)
 	if !ok || len(units) == 0 {
 		return argv

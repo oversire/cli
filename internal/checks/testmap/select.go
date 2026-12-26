@@ -13,22 +13,22 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 // UnitLedger keeps the unit passes: the home ledger, or the local ledger when home is offline.
 type UnitLedger interface {
-	UnitPasses(ctx context.Context, keys []string) (map[string]wire.UnitPass, error)
-	AddUnitPasses(ctx context.Context, passes []wire.UnitPass) error
+	UnitPasses(ctx context.Context, keys []string) (map[string]checks.UnitPass, error)
+	AddUnitPasses(ctx context.Context, passes []checks.UnitPass) error
 }
 
 // Maps is the map store of the selector. Client is the real one.
 type Maps interface {
-	Map(ctx context.Context, repo string) (wire.TestMap, bool, error)
-	Create(ctx context.Context, m wire.TestMap) (wire.TestMap, error)
-	PutGraph(ctx context.Context, g wire.TestGraph) error
-	AddSuspect(ctx context.Context, repo string, s wire.TestSuspect) error
-	PutUnmapped(ctx context.Context, repo string, u wire.TestUnmapped) error
+	Map(ctx context.Context, repo string) (checks.TestMap, bool, error)
+	Create(ctx context.Context, m checks.TestMap) (checks.TestMap, error)
+	PutGraph(ctx context.Context, g checks.TestGraph) error
+	AddSuspect(ctx context.Context, repo string, s checks.TestSuspect) error
+	PutUnmapped(ctx context.Context, repo string, u checks.TestUnmapped) error
 }
 
 // Request is a test command to select for. Dir is the folder of the command and Root the repo root.
@@ -76,9 +76,9 @@ func (s *Selector) log() *slog.Logger {
 	return s.Log
 }
 
-func (s *Selector) adapter(k wire.TestMapKind) Adapter {
-	if k == wire.TestMapManual {
-		k = wire.TestMapAI
+func (s *Selector) adapter(k checks.TestMapKind) Adapter {
+	if k == checks.TestMapManual {
+		k = checks.TestMapAI
 	}
 	for _, a := range s.adapters {
 		if a.Kind() == k {
@@ -88,19 +88,19 @@ func (s *Selector) adapter(k wire.TestMapKind) Adapter {
 	return nil
 }
 
-func off(reason string, a ...any) (wire.VerifySelection, error) {
-	return wire.VerifySelection{Mode: wire.SelectOff, Reason: fmt.Sprintf(reason, a...)}, nil
+func off(reason string, a ...any) (checks.VerifySelection, error) {
+	return checks.VerifySelection{Mode: checks.SelectOff, Reason: fmt.Sprintf(reason, a...)}, nil
 }
 
 // Detect gives a suite for each build system that the files show, with the default rules.
-func Detect(adapters []Adapter, files []string) []wire.TestMapSuite {
-	var out []wire.TestMapSuite
+func Detect(adapters []Adapter, files []string) []checks.TestMapSuite {
+	var out []checks.TestMapSuite
 	for _, a := range adapters {
 		for _, root := range a.Detect(files) {
 			if len(out) == maxSuites {
 				return out
 			}
-			out = append(out, wire.TestMapSuite{ID: string(a.Kind()) + ":" + root, Kind: a.Kind(), Root: root, Rules: DefaultRules()})
+			out = append(out, checks.TestMapSuite{ID: string(a.Kind()) + ":" + root, Kind: a.Kind(), Root: root, Rules: DefaultRules()})
 		}
 	}
 	return out
@@ -108,23 +108,23 @@ func Detect(adapters []Adapter, files []string) []wire.TestMapSuite {
 
 // Select finds the units that req needs. The mode is off when the map cannot select; the reason tells why.
 // Only a failure to read the tree is an error.
-func (s *Selector) Select(ctx context.Context, req Request) (wire.VerifySelection, error) {
+func (s *Selector) Select(ctx context.Context, req Request) (checks.VerifySelection, error) {
 	m, ok, err := s.maps.Map(ctx, req.Repo)
 	if err != nil {
 		return off("Cannot read the test map of %s: %v", req.Repo, err)
 	}
-	if ok && m.State != wire.TestMapActive {
+	if ok && m.State != checks.TestMapActive {
 		return off("The test map of %s is off.", req.Repo)
 	}
 	tree, err := ReadTree(ctx, s.git, req.Root)
 	if err != nil {
-		return wire.VerifySelection{}, err
+		return checks.VerifySelection{}, err
 	}
 	if !ok {
 		if m, err = s.create(ctx, req.Repo, tree); err != nil {
 			return off("%v", err)
 		}
-		if m.State != wire.TestMapActive {
+		if m.State != checks.TestMapActive {
 			return off("The test map of %s is off.", req.Repo)
 		}
 	}
@@ -132,7 +132,7 @@ func (s *Selector) Select(ctx context.Context, req Request) (wire.VerifySelectio
 	if r, err := filepath.Rel(req.Root, req.Dir); err == nil {
 		rel = filepath.ToSlash(r)
 	}
-	var suite *wire.TestMapSuite
+	var suite *checks.TestMapSuite
 	var ad Adapter
 	var match Match
 	atRoot := false
@@ -168,7 +168,7 @@ func (s *Selector) Select(ctx context.Context, req Request) (wire.VerifySelectio
 	}
 	keys, unmapped := unitKeys(tree, req, *suite, units, match.Flags)
 
-	sel := wire.VerifySelection{Suite: suite.ID, Revision: m.Revision, Unmapped: unmapped}
+	sel := checks.VerifySelection{Suite: suite.ID, Revision: m.Revision, Unmapped: unmapped}
 	var ks []string
 	for _, u := range picked {
 		ks = append(ks, keys[u.Name])
@@ -178,79 +178,79 @@ func (s *Selector) Select(ctx context.Context, req Request) (wire.VerifySelectio
 		s.log().Warn("testmap: cannot read the unit passes", "repo", req.Repo, "err", err)
 		passes = nil
 	}
-	var run []wire.TestGraphUnit
+	var run []checks.TestGraphUnit
 	var runKeys []string
-	var newest *wire.UnitPass
+	var newest *checks.UnitPass
 	for _, u := range picked {
-		st := wire.UnitState{Name: u.Name, Key: keys[u.Name], State: wire.UnitRun}
+		st := checks.UnitState{Name: u.Name, Key: keys[u.Name], State: checks.UnitRun}
 		if p, ok := passes[st.Key]; ok {
 			at := p.At
 			st.PassAt, st.PassMachine = &at, p.Machine
 			if !req.Full {
-				st.State = wire.UnitCached
+				st.State = checks.UnitCached
 			}
 			if newest == nil || p.At.After(newest.At) {
 				newest = &p
 			}
 		}
-		if st.State == wire.UnitRun {
+		if st.State == checks.UnitRun {
 			run, runKeys = append(run, u), append(runKeys, st.Key)
 		}
 		sel.Units = append(sel.Units, st)
 	}
 	switch {
 	case req.Full:
-		sel.Mode, sel.Argv = wire.SelectFull, slices.Clone(req.Argv)
+		sel.Mode, sel.Argv = checks.SelectFull, slices.Clone(req.Argv)
 		return sel, nil
 	case len(run) == 0:
-		sel.Mode = wire.SelectCached
+		sel.Mode = checks.SelectCached
 		sel.Reason = fmt.Sprintf("All %d units passed before; the newest pass is from %s.", len(picked), newest.Machine)
 		sel.RunKey = RunKey(req.Argv, ks)
 		return sel, nil
 	case len(run) == len(picked):
-		sel.Mode, sel.Argv = wire.SelectAll, slices.Clone(req.Argv)
+		sel.Mode, sel.Argv = checks.SelectAll, slices.Clone(req.Argv)
 	default:
-		sel.Mode, sel.Argv = wire.SelectSome, ad.Rewrite(req.Argv, match, run)
+		sel.Mode, sel.Argv = checks.SelectSome, ad.Rewrite(req.Argv, match, run)
 	}
 	sel.RunKey = RunKey(sel.Argv, runKeys)
 	return sel, nil
 }
 
 // create makes the map of a repo from the build systems that the tree shows.
-func (s *Selector) create(ctx context.Context, repo string, tree *Tree) (wire.TestMap, error) {
+func (s *Selector) create(ctx context.Context, repo string, tree *Tree) (checks.TestMap, error) {
 	suites := Detect(s.adapters, tree.Files())
 	if len(suites) == 0 {
-		return wire.TestMap{}, fmt.Errorf("%s has no test map, and no known build system.", repo)
+		return checks.TestMap{}, fmt.Errorf("%s has no test map, and no known build system.", repo)
 	}
-	m, err := s.maps.Create(ctx, wire.TestMap{Repo: repo, State: wire.TestMapActive, Suites: suites})
+	m, err := s.maps.Create(ctx, checks.TestMap{Repo: repo, State: checks.TestMapActive, Suites: suites})
 	if err != nil {
-		return wire.TestMap{}, fmt.Errorf("Cannot make the test map of %s: %v", repo, err)
+		return checks.TestMap{}, fmt.Errorf("Cannot make the test map of %s: %v", repo, err)
 	}
 	return m, nil
 }
 
 // Refresh builds the graph of each suite in the checkout at root again, and sends the graphs and the unmapped count to home.
 // With no map, it makes one.
-func (s *Selector) Refresh(ctx context.Context, repo, root string) (wire.TestMapView, error) {
+func (s *Selector) Refresh(ctx context.Context, repo, root string) (checks.TestMapView, error) {
 	tree, err := ReadTree(ctx, s.git, root)
 	if err != nil {
-		return wire.TestMapView{}, err
+		return checks.TestMapView{}, err
 	}
 	m, ok, err := s.maps.Map(ctx, repo)
 	if err != nil {
-		return wire.TestMapView{}, err
+		return checks.TestMapView{}, err
 	}
 	if !ok {
 		if m, err = s.create(ctx, repo, tree); err != nil {
-			return wire.TestMapView{}, err
+			return checks.TestMapView{}, err
 		}
 	}
 	head, _ := s.git.Run(ctx, root, "rev-parse", "--verify", "-q", "HEAD")
 	req := Request{Root: root, Repo: repo, Head: head}
-	v := wire.TestMapView{TestMap: m}
+	v := checks.TestMapView{TestMap: m}
 	for _, st := range m.Suites {
 		a := s.adapter(st.Kind)
-		if a == nil || st.Kind == wire.TestMapAI || st.Kind == wire.TestMapManual {
+		if a == nil || st.Kind == checks.TestMapAI || st.Kind == checks.TestMapManual {
 			continue
 		}
 		g, err := s.build(ctx, req, tree, st, a, true)
@@ -269,7 +269,7 @@ func (s *Selector) Refresh(ctx context.Context, repo, root string) (wire.TestMap
 }
 
 // NewestPass gives the time and the machine of the newest unit pass of a selection.
-func NewestPass(sel wire.VerifySelection) (time.Time, string) {
+func NewestPass(sel checks.VerifySelection) (time.Time, string) {
 	var at time.Time
 	machine := ""
 	for _, u := range sel.Units {
@@ -281,8 +281,8 @@ func NewestPass(sel wire.VerifySelection) (time.Time, string) {
 }
 
 // matchSuite reads argv for one suite. An ai or manual suite matches when argv starts with its command.
-func matchSuite(a Adapter, st wire.TestMapSuite, argv []string) (Match, bool) {
-	if st.Kind != wire.TestMapAI && st.Kind != wire.TestMapManual {
+func matchSuite(a Adapter, st checks.TestMapSuite, argv []string) (Match, bool) {
+	if st.Kind != checks.TestMapAI && st.Kind != checks.TestMapManual {
 		return a.Match(argv)
 	}
 	if len(st.Command) == 0 || len(argv) < len(st.Command) || !slices.Equal(argv[:len(st.Command)], st.Command) {
@@ -292,11 +292,11 @@ func matchSuite(a Adapter, st wire.TestMapSuite, argv []string) (Match, bool) {
 }
 
 // pick gives the units that the command names. "x/..." names x and all units below it.
-func pick(units []wire.TestGraphUnit, m Match) []wire.TestGraphUnit {
+func pick(units []checks.TestGraphUnit, m Match) []checks.TestGraphUnit {
 	if m.Whole {
 		return units
 	}
-	var out []wire.TestGraphUnit
+	var out []checks.TestGraphUnit
 	for _, u := range units {
 		for _, p := range m.Units {
 			prefix, tree := strings.CutSuffix(p, "/...")
@@ -311,9 +311,9 @@ func pick(units []wire.TestGraphUnit, m Match) []wire.TestGraphUnit {
 
 // units gives the units of a suite: the graph units for a build system, the map units for an ai or manual suite.
 // Paths in the graph reads are from the suite root; the units that units gives have reads from the repo root.
-func (s *Selector) units(ctx context.Context, req Request, tree *Tree, st wire.TestMapSuite, a Adapter) ([]wire.TestGraphUnit, error) {
-	var out []wire.TestGraphUnit
-	if st.Kind != wire.TestMapAI && st.Kind != wire.TestMapManual {
+func (s *Selector) units(ctx context.Context, req Request, tree *Tree, st checks.TestMapSuite, a Adapter) ([]checks.TestGraphUnit, error) {
+	var out []checks.TestGraphUnit
+	if st.Kind != checks.TestMapAI && st.Kind != checks.TestMapManual {
 		g, err := s.graph(ctx, req, tree, st, a)
 		if err != nil {
 			return nil, err
@@ -327,16 +327,16 @@ func (s *Selector) units(ctx context.Context, req Request, tree *Tree, st wire.T
 		}
 	}
 	for _, mu := range st.Units {
-		i := slices.IndexFunc(out, func(u wire.TestGraphUnit) bool { return u.Name == mu.Name })
+		i := slices.IndexFunc(out, func(u checks.TestGraphUnit) bool { return u.Name == mu.Name })
 		if i < 0 {
-			out = append(out, wire.TestGraphUnit{Name: mu.Name, Args: mu.Args})
+			out = append(out, checks.TestGraphUnit{Name: mu.Name, Args: mu.Args})
 		}
 	}
 	return out, nil
 }
 
 // graph gives the graph of a suite from the cache, or builds it when the manifests or the imports changed.
-func (s *Selector) graph(ctx context.Context, req Request, tree *Tree, st wire.TestMapSuite, a Adapter) (wire.TestGraph, error) {
+func (s *Selector) graph(ctx context.Context, req Request, tree *Tree, st checks.TestMapSuite, a Adapter) (checks.TestGraph, error) {
 	mh := s.manifestHash(tree, st, a)
 	dir := filepath.Join(req.Root, filepath.FromSlash(st.Root))
 	if g, ok := s.graphs.Get(req.Repo, st.ID, mh); ok {
@@ -352,12 +352,12 @@ func (s *Selector) graph(ctx context.Context, req Request, tree *Tree, st wire.T
 }
 
 // build reads the graph of a suite and caches it. On the default branch, or with send, it sends the graph to home.
-func (s *Selector) build(ctx context.Context, req Request, tree *Tree, st wire.TestMapSuite, a Adapter, send bool) (wire.TestGraph, error) {
+func (s *Selector) build(ctx context.Context, req Request, tree *Tree, st checks.TestMapSuite, a Adapter, send bool) (checks.TestGraph, error) {
 	mh := s.manifestHash(tree, st, a)
 	dir := filepath.Join(req.Root, filepath.FromSlash(st.Root))
 	g, err := a.Build(ctx, dir)
 	if err != nil {
-		return wire.TestGraph{}, fmt.Errorf("Cannot read the %s graph of %s: %v", a.Kind(), st.ID, err)
+		return checks.TestGraph{}, fmt.Errorf("Cannot read the %s graph of %s: %v", a.Kind(), st.ID, err)
 	}
 	if req.Head == "" {
 		if h, err := s.git.Run(ctx, req.Root, "rev-parse", "--verify", "-q", "HEAD"); err == nil {
@@ -384,7 +384,7 @@ func (s *Selector) build(ctx context.Context, req Request, tree *Tree, st wire.T
 	return g, nil
 }
 
-func (s *Selector) manifestHash(tree *Tree, st wire.TestMapSuite, a Adapter) string {
+func (s *Selector) manifestHash(tree *Tree, st checks.TestMapSuite, a Adapter) string {
 	var manifests []string
 	for _, f := range tree.Files() {
 		for _, g := range a.Manifests(st.Root) {
@@ -422,7 +422,7 @@ func fromRoot(root string, paths []string) []string {
 // A unit key covers the global inputs, the suite, the unit, its args, the flags, the files that the unit reads,
 // the files of the rules that name it, the files of the "all" rules, and the unmapped files under the suite root.
 // A file that only a "none" rule matches is in no key.
-func unitKeys(tree *Tree, req Request, st wire.TestMapSuite, units []wire.TestGraphUnit, flags []string) (map[string]string, int) {
+func unitKeys(tree *Tree, req Request, st checks.TestMapSuite, units []checks.TestGraphUnit, flags []string) (map[string]string, int) {
 	own := map[string][]string{}
 	mapped := map[string]bool{}
 	for _, u := range units {
@@ -453,9 +453,9 @@ func unitKeys(tree *Tree, req Request, st wire.TestMapSuite, units []wire.TestGr
 			}
 			mapped[f] = true
 			switch r.Target {
-			case wire.TargetAll:
+			case checks.TargetAll:
 				all = append(all, f)
-			case wire.TargetUnits:
+			case checks.TargetUnits:
 				for _, n := range r.Units {
 					own[n] = append(own[n], f)
 				}
@@ -485,12 +485,12 @@ func unitKeys(tree *Tree, req Request, st wire.TestMapSuite, units []wire.TestGr
 }
 
 // Unmapped counts the files under the suite roots that no unit reads and no rule matches, by folder.
-func Unmapped(tree *Tree, m wire.TestMap, graphs []wire.TestGraph) wire.TestUnmapped {
+func Unmapped(tree *Tree, m checks.TestMap, graphs []checks.TestGraph) checks.TestUnmapped {
 	dirs := map[string]int{}
-	out := wire.TestUnmapped{Dirs: []wire.TestDirCount{}}
+	out := checks.TestUnmapped{Dirs: []checks.TestDirCount{}}
 	seen := map[string]bool{}
 	for _, st := range m.Suites {
-		var units []wire.TestGraphUnit
+		var units []checks.TestGraphUnit
 		for _, g := range graphs {
 			if g.Suite != st.ID {
 				continue
@@ -517,7 +517,7 @@ func Unmapped(tree *Tree, m wire.TestMap, graphs []wire.TestGraph) wire.TestUnma
 			for _, mu := range st.Units {
 				hit = hit || slices.ContainsFunc(mu.Globs, func(g string) bool { return MatchGlob(g, f) })
 			}
-			hit = hit || slices.ContainsFunc(st.Rules, func(r wire.TestMapRule) bool { return MatchGlob(r.Glob, f) })
+			hit = hit || slices.ContainsFunc(st.Rules, func(r checks.TestMapRule) bool { return MatchGlob(r.Glob, f) })
 			if hit {
 				continue
 			}
@@ -533,9 +533,9 @@ func Unmapped(tree *Tree, m wire.TestMap, graphs []wire.TestGraph) wire.TestUnma
 		}
 	}
 	for d, n := range dirs {
-		out.Dirs = append(out.Dirs, wire.TestDirCount{Dir: d, Files: n})
+		out.Dirs = append(out.Dirs, checks.TestDirCount{Dir: d, Files: n})
 	}
-	slices.SortFunc(out.Dirs, func(a, b wire.TestDirCount) int {
+	slices.SortFunc(out.Dirs, func(a, b checks.TestDirCount) int {
 		if a.Files != b.Files {
 			return b.Files - a.Files
 		}
@@ -563,9 +563,9 @@ func RunKey(argv, unitKeys []string) string {
 // Done writes the unit passes of a run and marks the suspects. A pass gives a pass for each unit that ran.
 // A failure gives passes only for the units that the output names as passed.
 // A unit that failed while the ledger had a pass for its key is a suspect: the map missed a file that it reads.
-func (s *Selector) Done(ctx context.Context, sel wire.VerifySelection, out Outcome) (wire.VerifySelection, error) {
+func (s *Selector) Done(ctx context.Context, sel checks.VerifySelection, out Outcome) (checks.VerifySelection, error) {
 	kind, _, _ := strings.Cut(sel.Suite, ":")
-	a := s.adapter(wire.TestMapKind(kind))
+	a := s.adapter(checks.TestMapKind(kind))
 	passed, failed := map[string]bool{}, map[string]bool{}
 	if !out.Passed && a != nil {
 		labels := map[string]string{}
@@ -592,23 +592,23 @@ func (s *Selector) Done(ctx context.Context, sel wire.VerifySelection, out Outco
 		at = s.clock()
 	}
 	sel.Units = slices.Clone(sel.Units)
-	var passes []wire.UnitPass
+	var passes []checks.UnitPass
 	for i := range sel.Units {
 		u := &sel.Units[i]
-		if u.State != wire.UnitRun {
+		if u.State != checks.UnitRun {
 			continue
 		}
 		switch {
 		case out.Passed || passed[u.Name]:
-			u.State = wire.UnitPassed
-			passes = append(passes, wire.UnitPass{Key: u.Key, Repo: out.Repo, Suite: sel.Suite, Unit: u.Name, Run: out.Run, Machine: out.Machine, At: at})
+			u.State = checks.UnitPassed
+			passes = append(passes, checks.UnitPass{Key: u.Key, Repo: out.Repo, Suite: sel.Suite, Unit: u.Name, Run: out.Run, Machine: out.Machine, At: at})
 		case failed[u.Name] && u.PassAt != nil:
-			u.State = wire.UnitSuspect
-			if err := s.maps.AddSuspect(ctx, out.Repo, wire.TestSuspect{Suite: sel.Suite, Unit: u.Name, Run: out.Run, At: at}); err != nil {
+			u.State = checks.UnitSuspect
+			if err := s.maps.AddSuspect(ctx, out.Repo, checks.TestSuspect{Suite: sel.Suite, Unit: u.Name, Run: out.Run, At: at}); err != nil {
 				s.log().Warn("testmap: cannot send the suspect", "unit", u.Name, "err", err)
 			}
 		case failed[u.Name]:
-			u.State = wire.UnitFailed
+			u.State = checks.UnitFailed
 		}
 	}
 	if len(passes) == 0 {
@@ -618,7 +618,7 @@ func (s *Selector) Done(ctx context.Context, sel wire.VerifySelection, out Outco
 }
 
 // resultUnit finds the unit of a result name: the unit name or the unit label (a Go import path, a crate, a folder).
-func resultUnit(units []wire.UnitState, labels map[string]string, r string) string {
+func resultUnit(units []checks.UnitState, labels map[string]string, r string) string {
 	for _, u := range units {
 		if u.Name == r || labels[u.Name] == r {
 			return u.Name

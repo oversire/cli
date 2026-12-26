@@ -1,4 +1,4 @@
-package testmap
+package testmap_test
 
 import (
 	"context"
@@ -7,13 +7,17 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/checks/testmap"
+	"github.com/oversire/cli/internal/core/event"
 )
 
 type fakeHome struct {
@@ -23,18 +27,22 @@ type fakeHome struct {
 
 func (h *fakeHome) MirrorHome() (string, string, bool) { return h.base, "tok", h.self }
 
+func newClient(home testmap.Home, local, cache string) *testmap.Client {
+	hc := &http.Client{}
+	return testmap.NewClient(home, nil, local, cache, peer.New(hc), peer.NewForwarded(hc))
+}
+
 func TestClientOfflineCache(t *testing.T) {
-	m := wire.TestMap{Repo: "o/m", Revision: 2, State: wire.TestMapActive, Suites: goSuite()}
-	var forwarded string
+	m := checks.TestMap{Repo: "o/m", Revision: 2, State: checks.TestMapActive}
+	var auth, forwarded string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		forwarded = r.Header.Get("X-OverSire-Forwarded")
-		_ = json.NewEncoder(w).Encode(wire.TestMapsPage{Maps: []wire.TestMapView{{TestMap: m}}})
+		auth, forwarded = r.Header.Get("Authorization"), r.Header.Get("X-OverSire-Forwarded")
+		_ = json.NewEncoder(w).Encode(checks.TestMapsPage{Maps: []checks.TestMapView{{TestMap: m}}})
 	}))
-	home := &fakeHome{base: srv.URL}
-	c := newTestClient(home, filepath.Join(t.TempDir(), "cache.json"), srv.Client())
+	c := newClient(&fakeHome{base: srv.URL}, "", filepath.Join(t.TempDir(), "cache.json"))
 	got, ok, err := c.Map(context.Background(), "o/m")
-	if err != nil || !ok || got.Revision != 2 || forwarded != "1" {
-		t.Fatalf("%v %v %+v %q", err, ok, got, forwarded)
+	if err != nil || !ok || got.Revision != 2 || auth != "Bearer tok" || forwarded != "1" {
+		t.Fatalf("%v %v %+v %q %q", err, ok, got, auth, forwarded)
 	}
 	srv.Close()
 	got, ok, err = c.Map(context.Background(), "o/m")
@@ -46,10 +54,6 @@ func TestClientOfflineCache(t *testing.T) {
 	}
 }
 
-func newTestClient(home Home, cache string, hc *http.Client) *Client {
-	return NewClient(home, nil, "", cache, hc)
-}
-
 // The daemon of home gets no credential and no forwarded mark.
 func TestClientOnHome(t *testing.T) {
 	var auth, forwarded []string
@@ -57,16 +61,21 @@ func TestClientOnHome(t *testing.T) {
 		auth, forwarded = r.Header.Values("Authorization"), r.Header.Values("X-OverSire-Forwarded")
 	}))
 	defer srv.Close()
-	c := NewClient(&fakeHome{base: "http://127.0.0.1:1", self: true}, nil, srv.URL, "", srv.Client())
-	if err := c.PutGraph(context.Background(), wire.TestGraph{Repo: "o/m"}); err != nil || auth != nil || forwarded != nil {
+	c := newClient(&fakeHome{base: "http://127.0.0.1:1", self: true}, srv.URL, "")
+	if err := c.PutGraph(context.Background(), checks.TestGraph{Repo: "o/m"}); err != nil || auth != nil || forwarded != nil {
 		t.Fatalf("%v %q %q", err, auth, forwarded)
 	}
 }
 
-// homeAnswer serves one answer. cut declares more bytes than it sends, so the read of the body fails.
+// homeAnswer serves one answer to the credential "tok". cut declares more bytes than it sends, so the read of the body
+// fails.
 func homeAnswer(t *testing.T, status int, body string, cut bool) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer tok" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
 		if cut {
 			w.Header().Set("Content-Length", strconv.Itoa(len(body)+10))
 		}
@@ -98,18 +107,17 @@ func TestClientAnswers(t *testing.T) {
 		{name: "cut refusal", status: 500, body: `{"error":"Bad."}`, cut: true, bad: true, mapErr: "Bad."},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			srv := homeAnswer(t, c.status, c.body, c.cut)
-			cl := newTestClient(&fakeHome{base: srv.URL}, "", srv.Client())
+			cl := newClient(&fakeHome{base: homeAnswer(t, c.status, c.body, c.cut).URL}, "", "")
 			_, found, err := cl.Map(context.Background(), "o/m")
 			if found != c.found || (err == nil) != (c.mapErr == "") || err != nil && !strings.Contains(err.Error(), c.mapErr) {
 				t.Fatalf("map: %v %v", found, err)
 			}
-			var he *HomeError
+			var he *testmap.HomeError
 			if errors.As(err, &he) != c.bad || c.bad && he.Status != c.status {
 				t.Fatalf("map error: %#v", err)
 			}
 			// A call with no answer value reads no body.
-			err = cl.PutGraph(context.Background(), wire.TestGraph{Repo: "o/m"})
+			err = cl.PutGraph(context.Background(), checks.TestGraph{Repo: "o/m"})
 			if errors.As(err, &he) != c.bad || !c.bad && err != nil {
 				t.Fatalf("graph: %v", err)
 			}
@@ -118,25 +126,53 @@ func TestClientAnswers(t *testing.T) {
 }
 
 func TestClientNoAnswer(t *testing.T) {
-	cl := newTestClient(&fakeHome{base: "http://127.0.0.1:1"}, "", &http.Client{})
-	err := cl.PutGraph(context.Background(), wire.TestGraph{Repo: "o/m"})
-	var he *HomeError
-	if !errors.As(err, &he) || he.Status != 0 || !Offline(err) || !strings.HasPrefix(he.Text, `home is offline: Put "http://127.0.0.1:1/v1/test-maps/graph?repo=o%2Fm": `) {
+	put := func(base string) error {
+		return newClient(&fakeHome{base: base}, "", "").PutGraph(context.Background(), checks.TestGraph{Repo: "o/m"})
+	}
+	var he *testmap.HomeError
+	err := put("http://127.0.0.1:1")
+	if !errors.As(err, &he) || he.Status != 0 || !testmap.Offline(err) ||
+		!strings.HasPrefix(he.Text, `home is offline: Put "http://127.0.0.1:1/v1/test-maps/graph?repo=o%2Fm": `) {
 		t.Fatalf("no answer: %v", err)
 	}
-	cl = newTestClient(&fakeHome{base: "http://[::1"}, "", &http.Client{})
-	if err := cl.PutGraph(context.Background(), wire.TestGraph{}); err == nil || errors.As(err, &he) {
+	if err := put("http://[::1"); err == nil || errors.As(err, &he) {
 		t.Fatalf("bad URL: %v", err)
 	}
-	cl = newTestClient(&fakeHome{}, "", &http.Client{})
-	if err := cl.PutGraph(context.Background(), wire.TestGraph{}); err == nil || err.Error() != "The group has no home." {
+	if err := put(""); err == nil || err.Error() != "The group has no home." {
 		t.Fatalf("no home: %v", err)
 	}
 }
 
-func TestBookTakeHomeAnswers(t *testing.T) {
-	const export = `{"maps":[{"repo":"o/m","revision":2,"state":"active","suites":[]}],"revisions":[],"settings":[]}`
-	cache := writeCache(t)
+func TestBookTakeHome(t *testing.T) {
+	open := func() *testmap.Book {
+		t.Helper()
+		b, err := testmap.Open(filepath.Join(t.TempDir(), "testmaps.db"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = b.Close() })
+		b.Peers = peer.New(&http.Client{})
+		return b
+	}
+	old := open()
+	for base, state := range []checks.TestMapState{checks.TestMapActive, checks.TestMapOff} {
+		if _, err := old.Put("o/m", base, checks.TestMap{State: state}, testmap.Actor{Type: event.ActorHuman}, checks.MapEdited); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e, err := old.Export()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	export := string(data)
+	cache := filepath.Join(t.TempDir(), "cache.json")
+	if err := os.WriteFile(cache, []byte(`{"maps":{"o/c":{"repo":"o/c","revision":4,"state":"active","suites":[]}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
 	late, stop := context.WithDeadline(context.Background(), time.Now())
@@ -169,31 +205,23 @@ func TestBookTakeHomeAnswers(t *testing.T) {
 			if c.ctx == nil {
 				c.ctx = context.Background()
 			}
-			b := openBook(t)
+			b := open()
 			b.CachePath = cache
 			n, offline, err := b.TakeHome(c.ctx, c.base, "tok")
-			if !errors.Is(err, c.err) || offline != c.offline || (n == 1) != (c.err == nil) {
+			if !errors.Is(err, c.err) || offline != c.offline || (n > 0) != (c.err == nil) {
 				t.Fatalf("%d %v %v", n, offline, err)
 			}
-			if c.err != nil {
-				return
-			}
-			want := "o/m"
-			if c.offline {
-				want = "o/c"
-			}
-			if _, ok, _ := b.Map(want); !ok {
-				t.Fatalf("no map of %s", want)
+			switch {
+			case c.err != nil:
+			case c.offline:
+				if m, ok, _ := b.Map("o/c"); !ok || m.Revision != 4 {
+					t.Fatalf("seeded %+v", m)
+				}
+			default:
+				if h, _ := b.History("o/m", 0); len(h) != 2 {
+					t.Fatalf("history %+v", h)
+				}
 			}
 		})
 	}
-}
-
-// writeCache writes a map cache with the map o/c.
-func writeCache(t *testing.T) string {
-	t.Helper()
-	cache := filepath.Join(t.TempDir(), "cache.json")
-	c := &Client{cache: cache}
-	c.remember(wire.TestMap{Repo: "o/c", Revision: 4, State: wire.TestMapActive, Suites: goSuite()})
-	return cache
 }

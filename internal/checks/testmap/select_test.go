@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 var t0 = time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
@@ -28,14 +28,14 @@ func newRig(t *testing.T, withMap bool) *selectRig {
 		"go.mod": "module example.com/m\n", "a/a.go": "package a\n", "b/b.go": "package b\n", "docs/x.md": "# x\n",
 		"Contract/x.json": "{}\n", "scripts/s.sh": "echo\n",
 	})
-	graph := wire.TestGraph{Kind: wire.TestMapGo, Units: []wire.TestGraphUnit{
-		{Name: "a", Label: "example.com/m/a", Reads: []wire.TestRead{{Path: "a"}, {Path: "go.mod"}}, Args: []string{"./a"}},
-		{Name: "b", Label: "example.com/m/b", Reads: []wire.TestRead{{Path: "b"}, {Path: "a"}, {Path: "go.mod"}}, Args: []string{"./b"}},
+	graph := checks.TestGraph{Kind: checks.TestMapGo, Units: []checks.TestGraphUnit{
+		{Name: "a", Label: "example.com/m/a", Reads: []checks.TestRead{{Path: "a"}, {Path: "go.mod"}}, Args: []string{"./a"}},
+		{Name: "b", Label: "example.com/m/b", Reads: []checks.TestRead{{Path: "b"}, {Path: "a"}, {Path: "go.mod"}}, Args: []string{"./b"}},
 	}, Imports: map[string][]string{"a": nil, "b": {"a"}}}
 	ad := fakeGo{graph: graph, builds: &r.builds}
 	if withMap {
-		r.maps.m = &wire.TestMap{Repo: "o/m", Revision: 3, State: wire.TestMapActive,
-			Suites: []wire.TestMapSuite{{ID: "go:.", Kind: wire.TestMapGo, Root: ".", Rules: DefaultRules()}}}
+		r.maps.m = &checks.TestMap{Repo: "o/m", Revision: 3, State: checks.TestMapActive,
+			Suites: []checks.TestMapSuite{{ID: "go:.", Kind: checks.TestMapGo, Root: ".", Rules: DefaultRules()}}}
 	}
 	r.sel = NewSelector(r.maps, r.ledger, execGit{}, []Adapter{ad, aiSuite{}}, NewGraphCache(t.TempDir(), 10), "mbp", func() time.Time { return t0 })
 	return r
@@ -45,7 +45,7 @@ func (r *selectRig) req(argv ...string) Request {
 	return Request{Dir: r.dir, Root: r.dir, Repo: "o/m", Argv: argv, Inputs: "in"}
 }
 
-func (r *selectRig) run(t *testing.T, req Request) wire.VerifySelection {
+func (r *selectRig) run(t *testing.T, req Request) checks.VerifySelection {
 	t.Helper()
 	sel, err := r.sel.Select(context.Background(), req)
 	if err != nil {
@@ -54,7 +54,7 @@ func (r *selectRig) run(t *testing.T, req Request) wire.VerifySelection {
 	return sel
 }
 
-func keysOf(sel wire.VerifySelection) map[string]string {
+func keysOf(sel checks.VerifySelection) map[string]string {
 	out := map[string]string{}
 	for _, u := range sel.Units {
 		out[u.Name] = u.Key
@@ -62,10 +62,10 @@ func keysOf(sel wire.VerifySelection) map[string]string {
 	return out
 }
 
-func (r *selectRig) pass(sel wire.VerifySelection, unit, machine string, at time.Time) {
+func (r *selectRig) pass(sel checks.VerifySelection, unit, machine string, at time.Time) {
 	for _, u := range sel.Units {
 		if u.Name == unit {
-			_ = r.ledger.AddUnitPasses(context.Background(), []wire.UnitPass{{Key: u.Key, Repo: "o/m", Suite: sel.Suite, Unit: unit, Run: "vr_1", Machine: machine, At: at}})
+			_ = r.ledger.AddUnitPasses(context.Background(), []checks.UnitPass{{Key: u.Key, Repo: "o/m", Suite: sel.Suite, Unit: unit, Run: "vr_1", Machine: machine, At: at}})
 		}
 	}
 }
@@ -73,15 +73,15 @@ func (r *selectRig) pass(sel wire.VerifySelection, unit, machine string, at time
 func TestSelectSkipsPassedUnits(t *testing.T) {
 	r := newRig(t, true)
 	first := r.run(t, r.req("go", "test", "./..."))
-	if first.Mode != wire.SelectAll || first.RunKey == "" || len(first.Units) != 2 {
+	if first.Mode != checks.SelectAll || first.RunKey == "" || len(first.Units) != 2 {
 		t.Fatalf("first %+v", first)
 	}
 	r.pass(first, "a", "mini", t0)
 	sel := r.run(t, r.req("go", "test", "./..."))
-	if sel.Mode != wire.SelectSome || strings.Join(sel.Argv, " ") != "go test ./b" {
+	if sel.Mode != checks.SelectSome || strings.Join(sel.Argv, " ") != "go test ./b" {
 		t.Fatalf("sel %+v", sel)
 	}
-	if sel.Units[0].State != wire.UnitCached || sel.Units[0].PassMachine != "mini" || sel.Units[1].State != wire.UnitRun {
+	if sel.Units[0].State != checks.UnitCached || sel.Units[0].PassMachine != "mini" || sel.Units[1].State != checks.UnitRun {
 		t.Fatalf("units %+v", sel.Units)
 	}
 }
@@ -93,7 +93,7 @@ func TestSelectAllPassedCached(t *testing.T) {
 	r.pass(first, "b", "mba", t0.Add(time.Minute))
 	sel := r.run(t, r.req("go", "test", "./..."))
 	at, machine := NewestPass(sel)
-	if sel.Mode != wire.SelectCached || sel.RunKey == "" || machine != "mba" || !at.Equal(t0.Add(time.Minute)) {
+	if sel.Mode != checks.SelectCached || sel.RunKey == "" || machine != "mba" || !at.Equal(t0.Add(time.Minute)) {
 		t.Fatalf("sel %+v", sel)
 	}
 }
@@ -127,7 +127,7 @@ func TestSelectNoneRule(t *testing.T) {
 
 func TestSelectAllRule(t *testing.T) {
 	r := newRig(t, true)
-	r.maps.m.Suites[0].Rules = append(r.maps.m.Suites[0].Rules, wire.TestMapRule{Glob: "Contract/**", Target: wire.TargetAll})
+	r.maps.m.Suites[0].Rules = append(r.maps.m.Suites[0].Rules, checks.TestMapRule{Glob: "Contract/**", Target: checks.TargetAll})
 	before := keysOf(r.run(t, r.req("go", "test", "./...")))
 	writeFiles(t, r.dir, map[string]string{"Contract/x.json": "{\"a\":1}\n"})
 	after := keysOf(r.run(t, r.req("go", "test", "./...")))
@@ -138,7 +138,7 @@ func TestSelectAllRule(t *testing.T) {
 
 func TestSelectUnitRule(t *testing.T) {
 	r := newRig(t, true)
-	r.maps.m.Suites[0].Rules = append(r.maps.m.Suites[0].Rules, wire.TestMapRule{Glob: "Contract/**", Target: wire.TargetUnits, Units: []string{"b"}})
+	r.maps.m.Suites[0].Rules = append(r.maps.m.Suites[0].Rules, checks.TestMapRule{Glob: "Contract/**", Target: checks.TargetUnits, Units: []string{"b"}})
 	before := keysOf(r.run(t, r.req("go", "test", "./...")))
 	writeFiles(t, r.dir, map[string]string{"Contract/x.json": "{\"a\":1}\n"})
 	after := keysOf(r.run(t, r.req("go", "test", "./...")))
@@ -163,7 +163,7 @@ func TestSelectFull(t *testing.T) {
 	req := r.req("go", "test", "./...")
 	req.Full = true
 	sel := r.run(t, req)
-	if sel.Mode != wire.SelectFull || strings.Join(sel.Argv, " ") != "go test ./..." || sel.Units[0].State != wire.UnitRun || sel.Units[0].PassAt == nil {
+	if sel.Mode != checks.SelectFull || strings.Join(sel.Argv, " ") != "go test ./..." || sel.Units[0].State != checks.UnitRun || sel.Units[0].PassAt == nil {
 		t.Fatalf("sel %+v", sel)
 	}
 }
@@ -171,18 +171,18 @@ func TestSelectFull(t *testing.T) {
 func TestSelectOff(t *testing.T) {
 	r := newRig(t, true)
 	for _, argv := range [][]string{{"make", "test"}, {"go", "test", "example.com/m/a"}} {
-		if sel := r.run(t, r.req(argv...)); sel.Mode != wire.SelectOff || sel.Reason == "" {
+		if sel := r.run(t, r.req(argv...)); sel.Mode != checks.SelectOff || sel.Reason == "" {
 			t.Errorf("%v: %+v", argv, sel)
 		}
 	}
-	r.maps.m.State = wire.TestMapOff
-	if sel := r.run(t, r.req("go", "test", "./...")); sel.Mode != wire.SelectOff || !strings.Contains(sel.Reason, "off") {
+	r.maps.m.State = checks.TestMapOff
+	if sel := r.run(t, r.req("go", "test", "./...")); sel.Mode != checks.SelectOff || !strings.Contains(sel.Reason, "off") {
 		t.Errorf("map off: %+v", sel)
 	}
 	// No map and no build system.
 	empty := newRig(t, false)
 	empty.sel.adapters = []Adapter{aiSuite{}}
-	if sel := empty.run(t, empty.req("go", "test", "./...")); sel.Mode != wire.SelectOff || empty.maps.creates != 0 {
+	if sel := empty.run(t, empty.req("go", "test", "./...")); sel.Mode != checks.SelectOff || empty.maps.creates != 0 {
 		t.Errorf("no adapter: %+v", sel)
 	}
 	// swift test --filter is not a known form.
@@ -195,7 +195,7 @@ func TestSelectCreatesMap(t *testing.T) {
 	r := newRig(t, false)
 	r.run(t, r.req("go", "test", "./..."))
 	sel := r.run(t, r.req("go", "test", "./..."))
-	if r.maps.creates != 1 || sel.Mode != wire.SelectAll || r.maps.m.Suites[0].ID != "go:." {
+	if r.maps.creates != 1 || sel.Mode != checks.SelectAll || r.maps.m.Suites[0].ID != "go:." {
 		t.Fatalf("creates %d sel %+v", r.maps.creates, sel)
 	}
 }
@@ -220,7 +220,7 @@ func TestSelectStaleGraphRebuilds(t *testing.T) {
 	if sel := r.run(t, r.req("go", "test", "./...")); r.builds != 2 || len(sel.Units) != 1 || sel.Units[0].Name != "a" {
 		t.Fatalf("builds %d, units %+v after a removed package", r.builds, sel.Units)
 	}
-	if sel := r.run(t, r.req("go", "test", "./b")); sel.Mode != wire.SelectOff || sel.Reason == "" {
+	if sel := r.run(t, r.req("go", "test", "./b")); sel.Mode != checks.SelectOff || sel.Reason == "" {
 		t.Fatalf("only the removed package: %+v", sel)
 	}
 	writeFiles(t, r.dir, map[string]string{"go.mod": "module example.com/m\n\ngo 1.22\n"})
@@ -247,7 +247,7 @@ func TestDonePass(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(r.ledger.passes) != 2 || done.Units[0].State != wire.UnitPassed || done.Units[1].State != wire.UnitPassed {
+	if len(r.ledger.passes) != 2 || done.Units[0].State != checks.UnitPassed || done.Units[1].State != checks.UnitPassed {
 		t.Fatalf("passes %v units %+v", r.ledger.passes, done.Units)
 	}
 }
@@ -260,7 +260,7 @@ func TestDoneFailParsed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(r.ledger.passes) != 1 || r.ledger.passes[keysOf(sel)["a"]].Unit != "a" || done.Units[1].State != wire.UnitFailed {
+	if len(r.ledger.passes) != 1 || r.ledger.passes[keysOf(sel)["a"]].Unit != "a" || done.Units[1].State != checks.UnitFailed {
 		t.Fatalf("passes %v units %+v", r.ledger.passes, done.Units)
 	}
 }
@@ -277,7 +277,7 @@ func TestDoneSuspect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if done.Units[1].State != wire.UnitSuspect || len(r.maps.suspects) != 1 || r.maps.suspects[0].Unit != "b" || r.maps.suspects[0].Run != "vr_3" {
+	if done.Units[1].State != checks.UnitSuspect || len(r.maps.suspects) != 1 || r.maps.suspects[0].Unit != "b" || r.maps.suspects[0].Run != "vr_3" {
 		t.Fatalf("units %+v suspects %+v", done.Units, r.maps.suspects)
 	}
 }

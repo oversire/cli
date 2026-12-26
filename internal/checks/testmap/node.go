@@ -13,7 +13,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 // node reads the packages of an npm, pnpm, yarn or Turborepo workspace. Build runs no process.
@@ -28,7 +28,7 @@ var (
 	nodeFiles = append([]string{"package.json", "pnpm-workspace.yaml", "turbo.json", ".npmrc"}, nodeLocks...)
 )
 
-func (node) Kind() wire.TestMapKind { return wire.TestMapNode }
+func (node) Kind() checks.TestMapKind { return checks.TestMapNode }
 
 // Detect gives the folders with a lock file, pnpm-workspace.yaml or turbo.json. A package without them is part of a workspace.
 func (node) Detect(files []string) []string {
@@ -103,23 +103,23 @@ func pnpmPackages(data []byte) []string {
 	return out
 }
 
-func (node) Build(_ context.Context, dir string) (wire.TestGraph, error) {
-	g := wire.TestGraph{Kind: wire.TestMapNode}
+func (node) Build(_ context.Context, dir string) (checks.TestGraph, error) {
+	g := checks.TestGraph{Kind: checks.TestMapNode}
 	root, err := readNodePackage(filepath.Join(dir, "package.json"))
 	if err != nil {
 		return g, err
 	}
-	var shared []wire.TestRead
+	var shared []checks.TestRead
 	for _, f := range nodeFiles {
 		if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
-			shared = append(shared, wire.TestRead{Path: f})
+			shared = append(shared, checks.TestRead{Path: f})
 		}
 	}
 	globs := root.workspaces(dir)
 	if len(globs) == 0 {
 		if _, ok := root.Scripts["test"]; ok {
 			name := cmpOr(root.Name, ".")
-			g.Units = []wire.TestGraphUnit{{Name: name, Label: ".", Reads: append([]wire.TestRead{{Path: ".", Deep: true}}, shared...)}}
+			g.Units = []checks.TestGraphUnit{{Name: name, Label: ".", Reads: append([]checks.TestRead{{Path: ".", Deep: true}}, shared...)}}
 		}
 		return g, nil
 	}
@@ -158,7 +158,7 @@ func (node) Build(_ context.Context, dir string) (wire.TestGraph, error) {
 		seen := map[string]bool{name: true}
 		queue := pk.siblings(pkgs)
 		var deps []string
-		reads := []wire.TestRead{{Path: folders[name], Deep: true}}
+		reads := []checks.TestRead{{Path: folders[name], Deep: true}}
 		for len(queue) > 0 {
 			d := queue[0]
 			queue = queue[1:]
@@ -167,13 +167,13 @@ func (node) Build(_ context.Context, dir string) (wire.TestGraph, error) {
 			}
 			seen[d] = true
 			deps = append(deps, d)
-			reads = append(reads, wire.TestRead{Path: folders[d], Deep: true})
+			reads = append(reads, checks.TestRead{Path: folders[d], Deep: true})
 			queue = append(queue, pkgs[d].siblings(pkgs)...)
 		}
 		slices.Sort(deps)
-		g.Units = append(g.Units, wire.TestGraphUnit{Name: name, Label: folders[name], Deps: deps, Reads: compactReads(append(reads, shared...))})
+		g.Units = append(g.Units, checks.TestGraphUnit{Name: name, Label: folders[name], Deps: deps, Reads: compactReads(append(reads, shared...))})
 	}
-	slices.SortFunc(g.Units, func(a, b wire.TestGraphUnit) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(g.Units, func(a, b checks.TestGraphUnit) int { return strings.Compare(a.Name, b.Name) })
 	return g, nil
 }
 
@@ -215,7 +215,7 @@ func cmpOr(a, b string) string {
 }
 
 // Stale is false: a new package or a new dependency changes a package.json, and that is a manifest.
-func (node) Stale(context.Context, string, wire.TestGraph, []string) (bool, error) {
+func (node) Stale(context.Context, string, checks.TestGraph, []string) (bool, error) {
 	return false, nil
 }
 
@@ -390,7 +390,7 @@ func (node) Match(argv []string) (Match, bool) {
 }
 
 // Rewrite names each unit with the filter of the tool. yarn runs one workspace only, so more units keep argv.
-func (node) Rewrite(argv []string, _ Match, units []wire.TestGraphUnit) []string {
+func (node) Rewrite(argv []string, _ Match, units []checks.TestGraphUnit) []string {
 	c, ok := parseNodeTest(argv)
 	if !ok || len(units) == 0 {
 		return argv
