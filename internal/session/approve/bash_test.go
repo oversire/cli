@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 var testEnv = Env{Cwd: "/x/.wt/t1/cli", Root: "/x/.wt/t1", Home: "/Users/u", TmpDir: "/var/folders/ab/T"}
@@ -16,46 +16,46 @@ func TestAnalyze(t *testing.T) {
 		in     string
 		env    Env
 		cmds   int // 0: not checked
-		groups []wire.AskGroup
+		groups []session.AskGroup
 		unsure string // substring
 		tests  bool
 	}{
 		{name: "chain", in: "a && b || c; d | e", cmds: 5},
 		{name: "scratch var", in: "D=/private/tmp/claude-1/x && rm -f $D/*.png", cmds: 1},
-		{name: "unknown var", in: "rm -f $D/*.png", unsure: "variable $D", groups: []wire.AskGroup{wire.GroupDeleteWork}},
-		{name: "outside root", in: "rm -rf ../other", env: Env{Cwd: "/x/.wt/t1", Root: "/x/.wt/t1"}, groups: []wire.AskGroup{wire.GroupDeleteWork}},
+		{name: "unknown var", in: "rm -f $D/*.png", unsure: "variable $D", groups: []session.AskGroup{session.GroupDeleteWork}},
+		{name: "outside root", in: "rm -rf ../other", env: Env{Cwd: "/x/.wt/t1", Root: "/x/.wt/t1"}, groups: []session.AskGroup{session.GroupDeleteWork}},
 		{name: "inside root", in: "rm -rf node_modules"},
-		{name: "bash -c", in: "bash -c 'git push'", groups: []wire.AskGroup{wire.GroupPush}},
-		{name: "wrappers", in: "env FOO=1 timeout 5 git push", groups: []wire.AskGroup{wire.GroupPush}},
+		{name: "bash -c", in: "bash -c 'git push'", groups: []session.AskGroup{session.GroupPush}},
+		{name: "wrappers", in: "env FOO=1 timeout 5 git push", groups: []session.AskGroup{session.GroupPush}},
 		{name: "subst", in: "echo $(git rev-parse HEAD)", cmds: 2},
 		{name: "subst program", in: "$(which rm) x", unsure: "program"},
 		{name: "eval", in: `eval "$X"`, unsure: "eval"},
-		{name: "cd outside", in: "cd /tmp && rm a", groups: []wire.AskGroup{wire.GroupDeleteWork}},
-		{name: "env file", in: "cat .env.local", groups: []wire.AskGroup{wire.GroupSecrets}},
-		{name: "env redirect", in: "echo x > .env", groups: []wire.AskGroup{wire.GroupSecrets}},
-		{name: "keychain", in: "security find-generic-password -s x", groups: []wire.AskGroup{wire.GroupSecrets}},
-		{name: "sudo", in: "sudo ls", groups: []wire.AskGroup{wire.GroupSystem}},
-		{name: "reset hard", in: "git reset --hard", groups: []wire.AskGroup{wire.GroupDeleteWork}},
-		{name: "clean", in: "git clean -fd", groups: []wire.AskGroup{wire.GroupDeleteWork}},
-		{name: "git -C push", in: "git -C /x push origin main", groups: []wire.AskGroup{wire.GroupPush}},
-		{name: "pr merge", in: "gh pr merge 3", groups: []wire.AskGroup{wire.GroupMerge}},
-		{name: "review merge", in: "oversire review merge", groups: []wire.AskGroup{wire.GroupMerge}},
-		{name: "item delete", in: "oversire item delete OVERSIRE-12", groups: []wire.AskGroup{wire.GroupDeleteWork}},
-		{name: "terraform", in: "terraform apply", groups: []wire.AskGroup{wire.GroupDeploy}},
-		{name: "npx wrangler", in: "npx wrangler deploy", groups: []wire.AskGroup{wire.GroupDeploy}},
-		{name: "publish", in: "npm publish", groups: []wire.AskGroup{wire.GroupPush}},
+		{name: "cd outside", in: "cd /tmp && rm a", groups: []session.AskGroup{session.GroupDeleteWork}},
+		{name: "env file", in: "cat .env.local", groups: []session.AskGroup{session.GroupSecrets}},
+		{name: "env redirect", in: "echo x > .env", groups: []session.AskGroup{session.GroupSecrets}},
+		{name: "keychain", in: "security find-generic-password -s x", groups: []session.AskGroup{session.GroupSecrets}},
+		{name: "sudo", in: "sudo ls", groups: []session.AskGroup{session.GroupSystem}},
+		{name: "reset hard", in: "git reset --hard", groups: []session.AskGroup{session.GroupDeleteWork}},
+		{name: "clean", in: "git clean -fd", groups: []session.AskGroup{session.GroupDeleteWork}},
+		{name: "git -C push", in: "git -C /x push origin main", groups: []session.AskGroup{session.GroupPush}},
+		{name: "pr merge", in: "gh pr merge 3", groups: []session.AskGroup{session.GroupMerge}},
+		{name: "review merge", in: "oversire review merge", groups: []session.AskGroup{session.GroupMerge}},
+		{name: "item delete", in: "oversire item delete OVERSIRE-12", groups: []session.AskGroup{session.GroupDeleteWork}},
+		{name: "terraform", in: "terraform apply", groups: []session.AskGroup{session.GroupDeploy}},
+		{name: "npx wrangler", in: "npx wrangler deploy", groups: []session.AskGroup{session.GroupDeploy}},
+		{name: "publish", in: "npm publish", groups: []session.AskGroup{session.GroupPush}},
 		{name: "parse", in: "'unterminated", unsure: "parse"},
 		{name: "verify", in: "oversire verify -- swift test", tests: true},
 		{name: "tests with cd", in: "cd /x && go test ./... 2>&1 | tail -5", tests: true},
 		{name: "function", in: "f() { rm -rf /; }", unsure: "syntax"},
 		{name: "process subst", in: "diff <(ls) b", unsure: "process"},
-		{name: "heredoc subst", in: "cat <<EOF\n$(git push)\nEOF", groups: []wire.AskGroup{wire.GroupPush}},
+		{name: "heredoc subst", in: "cat <<EOF\n$(git push)\nEOF", groups: []session.AskGroup{session.GroupPush}},
 		{name: "quoted heredoc", in: "cat <<'EOF'\n$(git push)\nEOF"},
 		{name: "xargs rm", in: "ls | xargs rm", unsure: "xargs"},
-		{name: "unset in branch", in: "if x; then D=/tmp/claude-1/a; fi; rm -rf $D/y", unsure: "variable $D", groups: []wire.AskGroup{wire.GroupDeleteWork}},
-		{name: "glob under tmp", in: "rm -rf /tmp/claude-501/*", groups: []wire.AskGroup{wire.GroupDeleteWork}},
-		{name: "dotdot after glob", in: "rm -rf /x/.wt/t1/*/../../..", groups: []wire.AskGroup{wire.GroupDeleteWork}},
-		{name: "root itself", in: "rm -rf /x/.wt/t1", groups: []wire.AskGroup{wire.GroupDeleteWork}},
+		{name: "unset in branch", in: "if x; then D=/tmp/claude-1/a; fi; rm -rf $D/y", unsure: "variable $D", groups: []session.AskGroup{session.GroupDeleteWork}},
+		{name: "glob under tmp", in: "rm -rf /tmp/claude-501/*", groups: []session.AskGroup{session.GroupDeleteWork}},
+		{name: "dotdot after glob", in: "rm -rf /x/.wt/t1/*/../../..", groups: []session.AskGroup{session.GroupDeleteWork}},
+		{name: "root itself", in: "rm -rf /x/.wt/t1", groups: []session.AskGroup{session.GroupDeleteWork}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/approve"
 	"github.com/oversire/cli/ask"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/eventlog"
@@ -17,6 +16,7 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/session/approve"
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/keepgoing"
 	"github.com/oversire/cli/questions"

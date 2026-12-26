@@ -5,7 +5,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 // WorktreeRoot gives the worktree group folder (<prefix>/.wt/<key>) that holds cwd.
@@ -31,9 +31,9 @@ type Request struct {
 
 // Decision is the result of Decide. An empty Verdict means no decision: the prompt shows as usual.
 type Decision struct {
-	Verdict wire.ApprovalVerdict
-	Rule    wire.ApprovalRule
-	Group   wire.AskGroup
+	Verdict session.ApprovalVerdict
+	Rule    session.ApprovalRule
+	Group   session.AskGroup
 	Reason  string
 }
 
@@ -41,7 +41,7 @@ type Decision struct {
 var editTools = map[string]string{"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 
 // Decide applies the settings to one tool call. It reads no file, except package.json through env.ReadFile.
-func Decide(s wire.ApprovalSettings, r Request, env Env) Decision {
+func Decide(s session.ApprovalSettings, r Request, env Env) Decision {
 	if !s.AutoApprove {
 		return Decision{Reason: "auto-approve is off"}
 	}
@@ -50,8 +50,8 @@ func Decide(s wire.ApprovalSettings, r Request, env Env) Decision {
 	if !inGroup {
 		env.Root = r.Cwd
 	}
-	var rule wire.ApprovalRule
-	var groups []wire.AskGroup
+	var rule session.ApprovalRule
+	var groups []session.AskGroup
 	if field, isEdit := editTools[r.Tool]; isEdit {
 		if !s.Rules.WorktreeEdits || !inGroup {
 			return Decision{Reason: "the edit is not in a worktree group"}
@@ -60,9 +60,9 @@ func Decide(s wire.ApprovalSettings, r Request, env Env) Decision {
 		if file == "" || !strictlyUnder(file, root) {
 			return Decision{Reason: "the file is outside the worktree group"}
 		}
-		rule = wire.RuleWorktreeEdits
+		rule = session.RuleWorktreeEdits
 		if SecretPath(file) {
-			groups = append(groups, wire.GroupSecrets)
+			groups = append(groups, session.GroupSecrets)
 		}
 	} else if r.Tool == "Bash" {
 		var in struct {
@@ -77,11 +77,11 @@ func Decide(s wire.ApprovalSettings, r Request, env Env) Decision {
 		}
 		switch {
 		case s.Rules.WorktreeBash && inGroup:
-			rule = wire.RuleWorktreeBash
+			rule = session.RuleWorktreeBash
 		case s.Rules.TestsBuilds && a.TestsOnly:
-			rule = wire.RuleTestsBuilds
+			rule = session.RuleTestsBuilds
 		case s.Rules.AllBash:
-			rule = wire.RuleAllBash
+			rule = session.RuleAllBash
 		default:
 			return Decision{Reason: "no rule matches"}
 		}
@@ -89,15 +89,15 @@ func Decide(s wire.ApprovalSettings, r Request, env Env) Decision {
 	} else {
 		return Decision{Reason: "the rules do not cover this tool"}
 	}
-	for _, g := range wire.AskGroupList {
+	for _, g := range session.AskGroupList {
 		if s.AlwaysAsk.On(g) && has(groups, g) {
-			return Decision{Verdict: wire.VerdictHeld, Rule: rule, Group: g, Reason: g.Title()}
+			return Decision{Verdict: session.VerdictHeld, Rule: rule, Group: g, Reason: g.Title()}
 		}
 	}
-	return Decision{Verdict: wire.VerdictAllowed, Rule: rule, Reason: rule.Title()}
+	return Decision{Verdict: session.VerdictAllowed, Rule: rule, Reason: rule.Title()}
 }
 
-func has(groups []wire.AskGroup, g wire.AskGroup) bool {
+func has(groups []session.AskGroup, g session.AskGroup) bool {
 	for _, x := range groups {
 		if x == g {
 			return true

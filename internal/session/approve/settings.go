@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 var (
@@ -22,27 +22,27 @@ var (
 )
 
 // StaleError is ErrStale with the current settings.
-type StaleError struct{ Current wire.ApprovalSettings }
+type StaleError struct{ Current session.ApprovalSettings }
 
 func (e *StaleError) Error() string { return ErrStale.Error() }
 func (e *StaleError) Unwrap() error { return ErrStale }
 
 // Load reads the settings file. A missing file gives the defaults and no error.
 // A bad file gives the defaults and the error. It takes no lock and uses no network, so the hook can call it.
-func Load(path string) (wire.ApprovalSettings, error) {
+func Load(path string) (session.ApprovalSettings, error) {
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return wire.DefaultApprovalSettings(), nil
+		return session.DefaultApprovalSettings(), nil
 	}
 	if err != nil {
-		return wire.DefaultApprovalSettings(), err
+		return session.DefaultApprovalSettings(), err
 	}
-	var s wire.ApprovalSettings
+	var s session.ApprovalSettings
 	if err := json.Unmarshal(b, &s); err != nil {
-		return wire.DefaultApprovalSettings(), fmt.Errorf("%s: %w", path, err)
+		return session.DefaultApprovalSettings(), fmt.Errorf("%s: %w", path, err)
 	}
 	if err := s.Validate(); err != nil {
-		return wire.DefaultApprovalSettings(), fmt.Errorf("%s: %w", path, err)
+		return session.DefaultApprovalSettings(), fmt.Errorf("%s: %w", path, err)
 	}
 	return s, nil
 }
@@ -62,7 +62,7 @@ func NewStore(path string, clock func() time.Time) *Store {
 }
 
 // Get gives the settings. A missing or bad file gives the defaults.
-func (s *Store) Get() wire.ApprovalSettings {
+func (s *Store) Get() session.ApprovalSettings {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cur, _ := Load(s.path)
@@ -70,26 +70,26 @@ func (s *Store) Get() wire.ApprovalSettings {
 }
 
 // Put is for the home daemon. It checks the revision, raises it, and writes the file.
-func (s *Store) Put(next wire.ApprovalSettings, by string) (wire.ApprovalSettings, error) {
+func (s *Store) Put(next session.ApprovalSettings, by string) (session.ApprovalSettings, error) {
 	if err := next.Validate(); err != nil {
-		return wire.ApprovalSettings{}, fmt.Errorf("%w: %s", ErrInvalid, err)
+		return session.ApprovalSettings{}, fmt.Errorf("%w: %s", ErrInvalid, err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cur, _ := Load(s.path)
 	if next.Revision != cur.Revision {
-		return wire.ApprovalSettings{}, &StaleError{Current: cur}
+		return session.ApprovalSettings{}, &StaleError{Current: cur}
 	}
 	now := s.clock().UTC()
 	next.Revision, next.UpdatedAt, next.UpdatedBy = cur.Revision+1, &now, by
 	if err := config.WriteJSON(s.path, next); err != nil {
-		return wire.ApprovalSettings{}, err
+		return session.ApprovalSettings{}, err
 	}
 	return next, nil
 }
 
 // Copy is for a member daemon. It writes the value of home as it is when its revision or updatedAt differs.
-func (s *Store) Copy(home wire.ApprovalSettings) (changed bool, err error) {
+func (s *Store) Copy(home session.ApprovalSettings) (changed bool, err error) {
 	if err := home.Validate(); err != nil {
 		return false, fmt.Errorf("%w: %s", ErrInvalid, err)
 	}

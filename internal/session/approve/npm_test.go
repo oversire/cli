@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 func fakeFiles(files map[string]string) func(string) ([]byte, error) {
@@ -23,7 +23,7 @@ func npmEnv(files map[string]string) Env {
 func TestNpmRunDeployScript(t *testing.T) {
 	env := npmEnv(map[string]string{"/x/.wt/t1/web/package.json": `{"scripts":{"deploy":"wrangler deploy"}}`})
 	a := Analyze("npm run deploy", env)
-	if len(a.Groups) != 1 || a.Groups[0] != wire.GroupDeploy || a.Unsure != "" {
+	if len(a.Groups) != 1 || a.Groups[0] != session.GroupDeploy || a.Unsure != "" {
 		t.Fatalf("got %+v", a)
 	}
 	var from string
@@ -38,7 +38,7 @@ func TestNpmRunDeployScript(t *testing.T) {
 func TestNpmRunReleaseScriptPushes(t *testing.T) {
 	env := npmEnv(map[string]string{"/x/.wt/t1/web/package.json": `{"scripts":{"release":"npm test && git push --tags"}}`})
 	a := Analyze("pnpm run release", env)
-	if len(a.Groups) != 1 || a.Groups[0] != wire.GroupPush {
+	if len(a.Groups) != 1 || a.Groups[0] != session.GroupPush {
 		t.Fatalf("got %+v", a)
 	}
 }

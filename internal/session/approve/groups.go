@@ -5,20 +5,20 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 // groupsOf gives the always-ask groups of one command.
-func groupsOf(c Command, env Env) []wire.AskGroup {
-	var gs []wire.AskGroup
-	add := func(g wire.AskGroup) {
+func groupsOf(c Command, env Env) []session.AskGroup {
+	var gs []session.AskGroup
+	add := func(g session.AskGroup) {
 		if !slices.Contains(gs, g) {
 			gs = append(gs, g)
 		}
 	}
 	for _, x := range append(slices.Clone(c.Redirects), c.Argv...) {
 		if SecretPath(x) {
-			add(wire.GroupSecrets)
+			add(session.GroupSecrets)
 		}
 	}
 	if len(c.Argv) == 0 {
@@ -37,32 +37,32 @@ func groupsOf(c Command, env Env) []wire.AskGroup {
 		sub, rest := gitSub(args)
 		switch {
 		case sub == "push":
-			add(wire.GroupPush)
+			add(session.GroupPush)
 		case sub == "clean", sub == "reset" && slices.Contains(rest, "--hard"):
-			add(wire.GroupDeleteWork)
+			add(session.GroupDeleteWork)
 		}
 	case "gh":
 		switch {
 		case at(0) == "release":
-			add(wire.GroupPush)
+			add(session.GroupPush)
 		case at(0) == "pr" && at(1) == "merge":
-			add(wire.GroupMerge)
+			add(session.GroupMerge)
 		}
 	case "cargo":
 		if at(0) == "publish" {
-			add(wire.GroupPush)
+			add(session.GroupPush)
 		}
 	case "npm", "pnpm", "yarn", "bun":
 		switch {
 		case at(0) == "publish", at(0) == "npm" && at(1) == "publish":
-			add(wire.GroupPush)
+			add(session.GroupPush)
 		case at(0) == "exec" || at(0) == "dlx" || at(0) == "x":
 			for _, g := range groupsOf(Command{Argv: pos[1:], Dir: c.Dir}, env) {
 				add(g)
 			}
 		}
 		if name, _, ok := npmScript(args); ok && strings.HasPrefix(name, "deploy") {
-			add(wire.GroupDeploy)
+			add(session.GroupDeploy)
 		}
 	case "npx", "bunx", "pnpx":
 		for _, g := range groupsOf(Command{Argv: pos, Dir: c.Dir}, env) {
@@ -70,37 +70,37 @@ func groupsOf(c Command, env Env) []wire.AskGroup {
 		}
 	case "wrangler":
 		if slices.Contains(pos[:min(2, len(pos))], "deploy") || slices.Contains(pos[:min(2, len(pos))], "publish") {
-			add(wire.GroupDeploy)
+			add(session.GroupDeploy)
 		}
 	case "terraform", "tofu":
 		if at(0) == "apply" || at(0) == "destroy" {
-			add(wire.GroupDeploy)
+			add(session.GroupDeploy)
 		}
 	case "oversire":
 		switch {
 		case at(0) == "review" && at(1) == "merge":
-			add(wire.GroupMerge)
+			add(session.GroupMerge)
 		case at(0) == "item" && at(1) == "delete":
-			add(wire.GroupDeleteWork)
+			add(session.GroupDeleteWork)
 		}
 	case "rm", "rmdir", "unlink":
 		for _, p := range positionals(args) {
 			if !safeDelete(p, c, env) {
-				add(wire.GroupDeleteWork)
+				add(session.GroupDeleteWork)
 			}
 		}
 	case "sudo", "doas", "launchctl":
-		add(wire.GroupSystem)
+		add(session.GroupSystem)
 	case "brew":
 		if slices.Contains([]string{"install", "uninstall", "upgrade", "reinstall", "tap", "untap"}, at(0)) {
-			add(wire.GroupSystem)
+			add(session.GroupSystem)
 		}
 	case "security":
 		if slices.Contains([]string{"find-generic-password", "find-internet-password", "dump-keychain"}, at(0)) {
-			add(wire.GroupSecrets)
+			add(session.GroupSecrets)
 		}
 	case "bw-inject", "infisical":
-		add(wire.GroupSecrets)
+		add(session.GroupSecrets)
 	}
 	return gs
 }

@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/approve"
+	"github.com/oversire/cli/internal/session/approve"
 	"github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"

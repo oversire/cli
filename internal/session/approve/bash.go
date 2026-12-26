@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/core/shellcmd"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -37,7 +37,7 @@ type Command struct {
 // Analysis is what the check found in a shell line.
 type Analysis struct {
 	Commands  []Command
-	Groups    []wire.AskGroup
+	Groups    []session.AskGroup
 	Unsure    string // not empty: the line cannot be read for sure
 	TestsOnly bool
 }

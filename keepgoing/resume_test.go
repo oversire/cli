@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/approve"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/session/approve"
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/wire"
 )

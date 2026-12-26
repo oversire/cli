@@ -13,7 +13,6 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/alerts"
-	"github.com/oversire/cli/approve"
 	"github.com/oversire/cli/arbor"
 	"github.com/oversire/cli/artifact"
 	"github.com/oversire/cli/automation"
@@ -26,6 +25,7 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/gitwatch"
 	"github.com/oversire/cli/groom"
+	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/adapter/zaiquota"
 	"github.com/oversire/cli/internal/agent/accountimport"
 	"github.com/oversire/cli/internal/agent/agentaccount"
@@ -34,6 +34,7 @@ import (
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/backup"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/session/approve"
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 
 	"github.com/oversire/cli/internal/adapter/orca"
@@ -479,7 +480,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		{"git watch", p.gitRows.Run},
 		{"web base", p.web.Run},
 		{"data files", p.dbs.run},
-		{"approval follow", approve.NewFollower(p.store, p.apStore, nil, c.log).Run},
+		{"approval follow", approve.NewFollower(p.store, p.apStore, peer.NewForwarded(&http.Client{Timeout: 10 * time.Second}), c.log).Run},
 		{"account book", p.accBook.Run},
 		{"account outbox", p.accOutbox.Run},
 		{"account linker", p.linker.Run},
