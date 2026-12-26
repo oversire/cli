@@ -42,8 +42,11 @@ const paceHelp = `  oversire pace [ACCOUNT] [--json]                     show th
 `
 
 // paceWorkNames maps the words of --for to the kinds of work.
+//
+//nolint:gochecknoglobals // a constant table
 var paceWorkNames = map[string]pace.PaceWork{"runs": pace.PaceWorkRun, "autopilot": pace.PaceWorkAutopilot, "delegated": pace.PaceWorkDelegated}
 
+//nolint:gochecknoglobals // a constant table
 var paceMarks = map[pace.PaceLevel]string{
 	pace.PaceOnPace: "● On pace", pace.PaceAhead: "▲ Ahead", pace.PaceAtReserve: "‖ At reserve",
 	pace.PaceOff: "○ Off", pace.PaceUnread: "? Not read", pace.PaceFailed: "? Read failed",
@@ -96,7 +99,7 @@ func (c *cli) paceGate(ctx context.Context, args []string) error {
 	}
 	var a pace.PaceGateAnswer
 	if err := d.call(ctx, http.MethodPost, "/v1/pace/gate", req, &a); err != nil {
-		if de, ok := errors.AsType[*daemonError](err); !errors.Is(err, sessionbook.ErrNoDaemon) && !(ok && de.Status == http.StatusNotFound && de.Plain) {
+		if de, ok := errors.AsType[*daemonError](err); !errors.Is(err, sessionbook.ErrNoDaemon) && (!ok || de.Status != http.StatusNotFound || !de.Plain) {
 			return err
 		}
 		if *asJSON {
@@ -143,12 +146,8 @@ func (c *cli) paceWait(ctx context.Context, args []string) error {
 	for {
 		left := time.Until(deadline).Round(time.Millisecond)
 		if left <= 0 {
-			if *asJSON {
-				if err := json.NewEncoder(c.out).Encode(a); err != nil {
-					return err
-				}
-			} else {
-				c.limitsPrinter().paceWake(a)
+			if err := c.printPaceWake(a, *asJSON); err != nil {
+				return err
 			}
 			return &exitError{exitWaitTimeout, errSilent}
 		}
@@ -158,11 +157,7 @@ func (c *cli) paceWait(ctx context.Context, args []string) error {
 			return paceErr(err)
 		}
 		if a.Verdict == pace.PaceGo {
-			if *asJSON {
-				return json.NewEncoder(c.out).Encode(a)
-			}
-			c.limitsPrinter().paceWake(a)
-			return nil
+			return c.printPaceWake(a, *asJSON)
 		}
 		// A call that answers wait at once must not spin.
 		if gap := waitFloor - time.Since(began); gap > 0 {
@@ -173,6 +168,14 @@ func (c *cli) paceWait(ctx context.Context, args []string) error {
 			}
 		}
 	}
+}
+
+func (c *cli) printPaceWake(a pace.PaceWakeAnswer, asJSON bool) error {
+	if asJSON {
+		return json.NewEncoder(c.out).Encode(a)
+	}
+	c.limitsPrinter().paceWake(a)
+	return nil
 }
 
 func (c *cli) paceStatus(ctx context.Context, args []string) error {
@@ -246,121 +249,164 @@ type reserveFlags []string
 func (r *reserveFlags) String() string     { return strings.Join(*r, ",") }
 func (r *reserveFlags) Set(v string) error { *r = append(*r, v); return nil }
 
-func (c *cli) paceSet(ctx context.Context, args []string) error {
+// paceSetCall is one call of pace set.
+type paceSetCall struct {
+	account, atReserve, wake, works string
+	margin                          int
+	reserve                         pace.PaceReserve
+	kinds                           map[string]bool // the kinds that reserve sets
+	given                           map[string]bool // the flags of the call
+}
+
+func parsePaceSet(args []string) (*paceSetCall, error) {
 	fs := flag.NewFlagSet("pace set", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	a := &paceSetCall{given: map[string]bool{}}
 	var reserves reserveFlags
-	account := fs.String("account", "", "set the reserve of this account only")
+	fs.StringVar(&a.account, "account", "", "set the reserve of this account only")
 	fs.Var(&reserves, "reserve", "KIND=N, for example 5h=20. The pairs can also stand after the flags")
-	margin := fs.Int("margin", 0, "the margin in points, 0 to 20")
-	atReserve := fs.String("at-reserve", "", "park stops the workers at the reserve; hold makes only new starts wait")
-	wake := fs.String("wake", "", "pace wakes the workers when the account is on pace; reset wakes them at the reset")
-	works := fs.String("for", "", "the works that pacing holds, from runs, autopilot and delegated")
+	fs.IntVar(&a.margin, "margin", 0, "the margin in points, 0 to 20")
+	fs.StringVar(&a.atReserve, "at-reserve", "", "park stops the workers at the reserve; hold makes only new starts wait")
+	fs.StringVar(&a.wake, "wake", "", "pace wakes the workers when the account is on pace; reset wakes them at the reset")
+	fs.StringVar(&a.works, "for", "", "the works that pacing holds, from runs, autopilot and delegated")
 	if err := fs.Parse(args); err != nil {
-		return &exitError{2, errors.New(paceUsage)}
+		return nil, &exitError{2, errors.New(paceUsage)}
 	}
-	reserve, kinds, err := parseReserve(append(reserves, fs.Args()...))
+	var err error
+	if a.reserve, a.kinds, err = parseReserve(append(reserves, fs.Args()...)); err != nil {
+		return nil, &exitError{2, fmt.Errorf("%w\n%s", err, paceUsage)}
+	}
+	fs.Visit(func(f *flag.Flag) { a.given[f.Name] = true })
+	if len(a.kinds) == 0 && !a.whole() {
+		return nil, &exitError{2, errors.New(paceUsage)}
+	}
+	return a, nil
+}
+
+// whole tells if the call has a setting that only all accounts have.
+func (a *paceSetCall) whole() bool {
+	return a.given["margin"] || a.given["at-reserve"] || a.given["wake"] || a.given["for"]
+}
+
+// applies reads the words of --for.
+func (a *paceSetCall) applies() (pace.PaceApplies, error) {
+	var applies pace.PaceApplies
+	if !a.given["for"] {
+		return applies, nil
+	}
+	for _, w := range strings.Split(a.works, ",") {
+		work, ok := paceWorkNames[w]
+		if !ok {
+			return applies, &exitError{2, fmt.Errorf("The work %q is not valid. Use runs, autopilot or delegated.\n%s", w, paceUsage)}
+		}
+		switch work {
+		case pace.PaceWorkRun:
+			applies.Runs = true
+		case pace.PaceWorkAutopilot:
+			applies.Autopilot = true
+		case pace.PaceWorkDelegated:
+			applies.Delegated = true
+		}
+	}
+	return applies, nil
+}
+
+// apply changes s for the accounts of ids. The id "" is the settings of all accounts.
+func (a *paceSetCall) apply(s *pace.PaceSettings, ids []string, applies pace.PaceApplies) {
+	if a.given["margin"] {
+		s.Margin = a.margin
+	}
+	if a.given["at-reserve"] {
+		s.AtReserve = pace.PaceAtReserveMode(a.atReserve)
+	}
+	if a.given["wake"] {
+		s.Wake = pace.PaceWake(a.wake)
+	}
+	if a.given["for"] {
+		s.Applies = applies
+	}
+	for _, id := range ids {
+		if len(a.kinds) == 0 {
+			continue
+		}
+		if id == "" {
+			s.Reserve = mergeReserve(s.Reserve, a.reserve, a.kinds)
+			continue
+		}
+		a.applyAccount(s, id)
+	}
+}
+
+func (a *paceSetCall) applyAccount(s *pace.PaceSettings, id string) {
+	i := slices.IndexFunc(s.Accounts, func(st pace.PaceAccountSetting) bool { return st.Account == id })
+	if i < 0 {
+		s.Accounts = append(s.Accounts, pace.PaceAccountSetting{Account: id})
+		i = len(s.Accounts) - 1
+	}
+	r := s.Reserve // an account starts from the settings
+	if own := s.Accounts[i].Reserve; own != nil {
+		r = *own
+	}
+	r = mergeReserve(r, a.reserve, a.kinds)
+	s.Accounts[i].Off, s.Accounts[i].Reserve = false, &r
+}
+
+func (c *cli) paceSet(ctx context.Context, args []string) error {
+	a, err := parsePaceSet(args)
 	if err != nil {
-		return &exitError{2, fmt.Errorf("%w\n%s", err, paceUsage)}
-	}
-	given := map[string]bool{}
-	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
-	whole := given["margin"] || given["at-reserve"] || given["wake"] || given["for"]
-	if len(kinds) == 0 && !whole {
-		return &exitError{2, errors.New(paceUsage)}
+		return err
 	}
 	ids := []string{""} // "": the settings of all accounts
-	if *account != "" {
-		if len(kinds) == 0 || whole {
+	if a.account != "" {
+		if len(a.kinds) == 0 || a.whole() {
 			return &exitError{2, errors.New("With --account, give only --reserve.\n" + paceUsage)}
 		}
 		d, err := c.agentClient()
 		if err != nil {
 			return err
 		}
-		if ids, err = c.paceAccountIDs(ctx, d, *account); err != nil {
+		if ids, err = c.paceAccountIDs(ctx, d, a.account); err != nil {
 			return err
 		}
 	}
-	var applies pace.PaceApplies
-	if given["for"] {
-		for _, w := range strings.Split(*works, ",") {
-			work, ok := paceWorkNames[w]
-			if !ok {
-				return &exitError{2, fmt.Errorf("The work %q is not valid. Use runs, autopilot or delegated.\n%s", w, paceUsage)}
-			}
-			switch work {
-			case pace.PaceWorkRun:
-				applies.Runs = true
-			case pace.PaceWorkAutopilot:
-				applies.Autopilot = true
-			case pace.PaceWorkDelegated:
-				applies.Delegated = true
-			}
-		}
-	}
-	out, err := c.paceChange(ctx, func(s *pace.PaceSettings) {
-		if given["margin"] {
-			s.Margin = *margin
-		}
-		if given["at-reserve"] {
-			s.AtReserve = pace.PaceAtReserveMode(*atReserve)
-		}
-		if given["wake"] {
-			s.Wake = pace.PaceWake(*wake)
-		}
-		if given["for"] {
-			s.Applies = applies
-		}
-		for _, id := range ids {
-			if len(kinds) == 0 {
-				continue
-			}
-			if id == "" {
-				s.Reserve = mergeReserve(s.Reserve, reserve, kinds)
-				continue
-			}
-			i := slices.IndexFunc(s.Accounts, func(a pace.PaceAccountSetting) bool { return a.Account == id })
-			if i < 0 {
-				s.Accounts = append(s.Accounts, pace.PaceAccountSetting{Account: id})
-				i = len(s.Accounts) - 1
-			}
-			r := s.Reserve // an account starts from the settings
-			if a := s.Accounts[i]; a.Reserve != nil {
-				r = *a.Reserve
-			}
-			r = mergeReserve(r, reserve, kinds)
-			s.Accounts[i].Off, s.Accounts[i].Reserve = false, &r
-		}
-	})
+	applies, err := a.applies()
 	if err != nil {
 		return err
 	}
-	if len(kinds) > 0 {
+	out, err := c.paceChange(ctx, func(s *pace.PaceSettings) { a.apply(s, ids, applies) })
+	if err != nil {
+		return err
+	}
+	c.printPaceSet(a, ids, out)
+	return nil
+}
+
+// printPaceSet prints each setting that the call changed, from the answer of the daemon.
+func (c *cli) printPaceSet(a *paceSetCall, ids []string, out pace.PaceSettings) {
+	if len(a.kinds) > 0 {
 		if ids[0] == "" {
 			fmt.Fprintf(c.out, "Reserve: %s.\n", reserveText(out.Reserve))
 		}
 		for _, id := range ids {
-			i := slices.IndexFunc(out.Accounts, func(a pace.PaceAccountSetting) bool { return a.Account == id })
+			i := slices.IndexFunc(out.Accounts, func(st pace.PaceAccountSetting) bool { return st.Account == id })
 			if i < 0 || out.Accounts[i].Reserve == nil {
 				continue
 			}
 			fmt.Fprintf(c.out, "%s keeps %s for you.\n", shortID(agent.AgentAccount{ID: id}), reserveText(*out.Accounts[i].Reserve))
 		}
 	}
-	if given["margin"] {
+	if a.given["margin"] {
 		fmt.Fprintf(c.out, "Margin: %d points.\n", out.Margin)
 	}
-	if given["at-reserve"] {
+	if a.given["at-reserve"] {
 		fmt.Fprintf(c.out, "At the reserve: %s.\n", paceAtReserveText(out.AtReserve))
 	}
-	if given["wake"] {
+	if a.given["wake"] {
 		fmt.Fprintf(c.out, "Wake: %s.\n", paceWakeText(out.Wake))
 	}
-	if given["for"] {
+	if a.given["for"] {
 		fmt.Fprintf(c.out, "Pacing holds %s.\n", paceWorksText(out.Applies))
 	}
-	return nil
 }
 
 // paceSwitch turns pacing on or off, for all accounts or for one. On one account, on removes its setting.
