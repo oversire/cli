@@ -22,9 +22,6 @@ type Git interface {
 // ErrOutside is the error of a folder that is not <root>/.wt/<name>.
 var ErrOutside = errors.New("not a group folder")
 
-// unlinked are the entries of a root that a group folder does not link.
-var unlinked = []string{".wt", ".git", ".DS_Store"}
-
 // Maker makes the worktree groups of the daemon.
 type Maker struct{ git Git }
 
@@ -132,7 +129,7 @@ func (m *Maker) RemoveMixed(ctx context.Context, root, dir string, repos []strin
 		}
 	}
 	if err := os.Remove(dir); err != nil {
-		return stay, fmt.Errorf("The group %s stays: %w", dir, err)
+		return stay, fmt.Errorf("The group %s stays: %w", dir, err) //nolint:staticcheck // a person reads the text
 	}
 	return stay, nil
 }
@@ -154,7 +151,7 @@ func group(root, dir string) (string, error) {
 			return name, nil
 		}
 	}
-	return "", fmt.Errorf("%w: The folder %s is missing, and it is not in %s/.wt.", ErrOutside, dir, root)
+	return "", fmt.Errorf("%w: The folder %s is missing, and it is not in %s/.wt.", ErrOutside, dir, root) //nolint:staticcheck // a person reads the text
 }
 
 // worktree runs git worktree add in root.
@@ -202,7 +199,7 @@ func Links(root, dir string, skip map[string]bool, linkTo string) error {
 		return err
 	}
 	for _, e := range entries {
-		if slices.Contains(unlinked, e.Name()) || skip[e.Name()] {
+		if unlinked(e.Name()) || skip[e.Name()] {
 			continue
 		}
 		target := filepath.Join("..", "..", e.Name())
@@ -218,6 +215,9 @@ func Links(root, dir string, skip map[string]bool, linkTo string) error {
 	}
 	return nil
 }
+
+// unlinked tells if a group folder does not link the entry name of its root.
+func unlinked(name string) bool { return name == ".wt" || name == ".git" || name == ".DS_Store" }
 
 // isRepo tells if dir is a git repo or a worktree of one.
 func isRepo(dir string) bool {

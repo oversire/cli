@@ -130,7 +130,7 @@ func TestEnsureReportsAGitFailure(t *testing.T) {
 
 // gitRepo makes a real git repo on main with one commit. It reads no global git config, so a hook of the user
 // does not refuse its commit.
-func gitRepo(t *testing.T, ctx context.Context, dir string) {
+func gitRepo(ctx context.Context, t *testing.T, dir string) {
 	t.Helper()
 	for _, args := range [][]string{
 		{"init", "-q", "-b", "main", dir},
@@ -143,7 +143,7 @@ func gitRepo(t *testing.T, ctx context.Context, dir string) {
 }
 
 // gitAt runs git in dir and gives its output.
-func gitAt(t *testing.T, ctx context.Context, dir string, args ...string) string {
+func gitAt(ctx context.Context, t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).CombinedOutput()
 	if err != nil {
@@ -169,7 +169,7 @@ func TestEnsureMakesARealWorktree(t *testing.T) {
 	m := New(proc.Local{})
 	ctx := context.Background()
 	r := t.TempDir()
-	gitRepo(t, ctx, r)
+	gitRepo(ctx, t, r)
 	dir := filepath.Join(r, ".wt", "car-146")
 	made, err := m.Ensure(ctx, r, dir, "car-146", "")
 	if err != nil || !made {
@@ -278,7 +278,7 @@ func TestEnsureMixedMakesWorktreesAndLinks(t *testing.T) {
 	ctx := context.Background()
 	r := t.TempDir()
 	for _, repo := range []string{"cli", "oversire"} {
-		gitRepo(t, ctx, filepath.Join(r, repo))
+		gitRepo(ctx, t, filepath.Join(r, repo))
 	}
 	if err := os.MkdirAll(filepath.Join(r, "cloud", "node_modules"), 0o700); err != nil {
 		t.Fatal(err)
@@ -292,7 +292,7 @@ func TestEnsureMixedMakesWorktreesAndLinks(t *testing.T) {
 	if err != nil || !made {
 		t.Fatalf("run worktree: made %v, %v", made, err)
 	}
-	if got := gitAt(t, ctx, filepath.Join(run, "cli"), "branch", "--show-current"); got != "epic-4a44bd" {
+	if got := gitAt(ctx, t, filepath.Join(run, "cli"), "branch", "--show-current"); got != "epic-4a44bd" {
 		t.Fatalf("the worktree of cli is on %s", got)
 	}
 	if got := linkTarget(t, filepath.Join(run, "AGENTS.md")); got != filepath.Join("..", "..", "AGENTS.md") {
@@ -309,10 +309,10 @@ func TestEnsureMixedMakesWorktreesAndLinks(t *testing.T) {
 	if err != nil || !made {
 		t.Fatalf("worker group: made %v, %v", made, err)
 	}
-	if got := gitAt(t, ctx, filepath.Join(work, "cli"), "branch", "--show-current"); got != "oversire-12" {
+	if got := gitAt(ctx, t, filepath.Join(work, "cli"), "branch", "--show-current"); got != "oversire-12" {
 		t.Fatalf("the worktree of cli is on %s", got)
 	}
-	if got := gitAt(t, ctx, filepath.Join(work, "cli"), "merge-base", "oversire-12", "epic-4a44bd"); got != gitAt(t, ctx, filepath.Join(r, "cli"), "rev-parse", "main") {
+	if got := gitAt(ctx, t, filepath.Join(work, "cli"), "merge-base", "oversire-12", "epic-4a44bd"); got != gitAt(ctx, t, filepath.Join(r, "cli"), "rev-parse", "main") {
 		t.Fatalf("the branch of the worker starts at %s, not the run branch", got)
 	}
 	for link, want := range map[string]string{"oversire": filepath.Join("..", "epic-4a44bd", "oversire"), "AGENTS.md": filepath.Join("..", "..", "AGENTS.md")} {
@@ -357,7 +357,7 @@ func TestRemoveMixedKeepsAnUnmergedBranch(t *testing.T) {
 	ctx := context.Background()
 	r := t.TempDir()
 	for _, repo := range []string{"a", "b"} {
-		gitRepo(t, ctx, filepath.Join(r, repo))
+		gitRepo(ctx, t, filepath.Join(r, repo))
 	}
 	if err := os.WriteFile(filepath.Join(r, "AGENTS.md"), []byte("# rules"), 0o600); err != nil {
 		t.Fatal(err)
@@ -366,22 +366,22 @@ func TestRemoveMixedKeepsAnUnmergedBranch(t *testing.T) {
 	if made, err := m.EnsureMixed(ctx, r, dir, map[string]string{"a": "main", "b": "main"}, "car-146", ""); err != nil || !made {
 		t.Fatalf("made %v, %v", made, err)
 	}
-	gitAt(t, ctx, filepath.Join(dir, "a"), "-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "--allow-empty", "-m", "work")
+	gitAt(ctx, t, filepath.Join(dir, "a"), "-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "--allow-empty", "-m", "work")
 	stay, err := m.RemoveMixed(ctx, r, dir, []string{"a", "b"}, "car-146", "main")
 	if err != nil || !slices.Equal(stay, []string{"a"}) {
 		t.Fatalf("stay %q, %v", stay, err)
 	}
-	if got := gitAt(t, ctx, filepath.Join(r, "a"), "branch", "--list", "car-146"); got != "car-146" {
+	if got := gitAt(ctx, t, filepath.Join(r, "a"), "branch", "--list", "car-146"); got != "car-146" {
 		t.Errorf("the branch of a is gone or moved: %q", got)
 	}
-	if got := gitAt(t, ctx, filepath.Join(r, "b"), "branch", "--list", "car-146"); got != "" {
+	if got := gitAt(ctx, t, filepath.Join(r, "b"), "branch", "--list", "car-146"); got != "" {
 		t.Errorf("the branch of b stays: %q", got)
 	}
 	if _, err := os.Lstat(dir); err == nil {
 		t.Error("the group folder is still there")
 	}
 	for _, repo := range []string{"a", "b"} {
-		if got := gitAt(t, ctx, filepath.Join(r, repo), "worktree", "list", "--porcelain"); strings.Contains(got, dir) {
+		if got := gitAt(ctx, t, filepath.Join(r, repo), "worktree", "list", "--porcelain"); strings.Contains(got, dir) {
 			t.Errorf("%s still lists the worktree: %s", repo, got)
 		}
 	}
