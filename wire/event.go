@@ -134,7 +134,7 @@ const (
 	KindRunbookChanged         = runbook.KindRunbookChanged
 	KindAutomationRan          = "automation.ran"
 	KindGroomApplied           = groom.KindGroomApplied
-	KindGroomUndone            = "groom.undone"
+	KindGroomUndone            = groom.KindGroomUndone
 	KindGroupHomeChanged       = fleet.KindGroupHomeChanged
 	KindGroupHomeRecovered     = fleet.KindGroupHomeRecovered
 	KindSweepApplied           = groom.KindSweepApplied

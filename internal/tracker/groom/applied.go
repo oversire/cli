@@ -10,9 +10,10 @@ import (
 	"github.com/oversire/cli/internal/session"
 )
 
-// The event kinds of the skill writes.
+// The event kinds of a Groom and of the skill writes.
 const (
 	KindGroomApplied = "groom.applied"
+	KindGroomUndone  = "groom.undone"
 	KindSweepApplied = "sweep.applied"
 )
 
