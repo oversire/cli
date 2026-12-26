@@ -22,9 +22,9 @@ import (
 	"github.com/oversire/cli/internal/adapter/github/actions"
 	"github.com/oversire/cli/internal/core/proc"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/tracker/builtin"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/oversire"
 	"github.com/oversire/cli/provider/plane"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
@@ -198,7 +198,7 @@ func newDesk(t *testing.T) *deskWorld {
 		Now: time.Now, Log: log}
 	gh := githubEnv(env)
 	w.openDesk(provider.NewRegistry(fake(plane.Descriptor(env)), fake(bigtimer.Descriptor(bigtimer.Env{HTTP: env.HTTP, Now: env.Now})), github.Descriptor(gh),
-		actions.Descriptor(gh), fake(oversire.Descriptor(nil, nil))))
+		actions.Descriptor(gh), fake(builtin.Descriptor(nil, nil))))
 	return w
 }
 

@@ -1,4 +1,4 @@
-package oversire
+package builtin
 
 import (
 	"bytes"
@@ -6,16 +6,16 @@ import (
 	"errors"
 
 	"github.com/oversire/cli/internal/tracker"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/vendors"
 )
 
-func (a *adapter) Apply(ctx context.Context, b provider.Batch) ([]provider.OpResult, bool, error) {
-	in := tracker.Batch{Caller: b.Caller, ID: b.ID, Hash: b.Hash, DryRun: b.DryRun, Agent: provider.AgentOf(ctx)}
+func (a *adapter) Apply(ctx context.Context, b source.Batch) ([]source.OpResult, bool, error) {
+	in := tracker.Batch{Caller: b.Caller, ID: b.ID, Hash: b.Hash, DryRun: b.DryRun, Agent: source.AgentOf(ctx)}
 	for i, op := range b.Ops {
 		change, err := a.change(ctx, op)
 		if err != nil {
-			return nil, false, &provider.OpError{Index: i, Err: failure(err)}
+			return nil, false, &source.OpError{Index: i, Err: failure(err)}
 		}
 		in.Ops, in.Calls = append(in.Ops, change), append(in.Calls, op.Call)
 	}
@@ -23,17 +23,17 @@ func (a *adapter) Apply(ctx context.Context, b provider.Batch) ([]provider.OpRes
 	var stopped *tracker.OpError
 	switch {
 	case errors.As(err, &stopped):
-		return nil, false, &provider.OpError{Index: stopped.Index, Err: failure(stopped.Err)}
+		return nil, false, &source.OpError{Index: stopped.Index, Err: failure(stopped.Err)}
 	case err != nil:
 		return nil, false, failure(err)
 	}
-	out := []provider.OpResult{}
+	out := []source.OpResult{}
 	for _, r := range results {
-		res := provider.OpResult{Call: r.Call, Epic: r.Epic, Revision: r.Revision}
+		res := source.OpResult{Call: r.Call, Epic: r.Epic, Revision: r.Revision}
 		if r.Epic == "" {
 			res.Ref = a.ref(r.Project, r.ID, r.Key)
 		} else {
-			res.Ref = wire.ItemRef{Project: a.projectRef(r.Project, "")}
+			res.Ref = vendors.ItemRef{Project: a.projectRef(r.Project, "")}
 		}
 		out = append(out, res)
 	}
@@ -41,7 +41,7 @@ func (a *adapter) Apply(ctx context.Context, b provider.Batch) ([]provider.OpRes
 }
 
 // change is the store operation of one operation of a batch.
-func (a *adapter) change(ctx context.Context, op provider.Op) (tracker.Op, error) {
+func (a *adapter) change(ctx context.Context, op source.Op) (tracker.Op, error) {
 	item := op.Item.ID
 	switch {
 	case op.Create != nil:

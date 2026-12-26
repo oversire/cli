@@ -27,6 +27,7 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/orders"
@@ -34,7 +35,6 @@ import (
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/oversire/oversiretest"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
@@ -196,7 +196,7 @@ type vendors struct {
 }
 
 func (v vendors) Provider(_ context.Context, id wire.AccountID) (provider.Provider, error) {
-	if id == oversiretest.Account {
+	if id == builtintest.Account {
 		return *v.home, nil
 	}
 	return v.f, nil

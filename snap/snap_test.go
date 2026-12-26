@@ -28,12 +28,12 @@ import (
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/oversire/oversiretest"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/snap"
@@ -75,7 +75,7 @@ func (t *tracker) Comment(_ context.Context, i wire.ItemRef, body string) error 
 type vendors struct{ t *tracker }
 
 func (v vendors) Provider(_ context.Context, id wire.AccountID) (provider.Provider, error) {
-	if id == oversiretest.Account {
+	if id == builtintest.Account {
 		return v.t.home, nil
 	}
 	if v.t.none {
@@ -510,7 +510,7 @@ func TestSnapSend(t *testing.T) {
 
 // The built-in tracker takes a basket as each other tracker does.
 func TestSendToBuiltin(t *testing.T) {
-	home, _, _, _ := oversiretest.Open(t, "APP")
+	home, _, _, _ := builtintest.Open(t, "APP")
 	r := newRig(t)
 	r.tracker.home = home
 	must := func(err error) {

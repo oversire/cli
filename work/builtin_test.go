@@ -24,11 +24,11 @@ import (
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker"
+	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/oversire/oversiretest"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/store"
 
@@ -44,7 +44,7 @@ type linkedDesk struct {
 }
 
 func (d linkedDesk) Provider(ctx context.Context, id wire.AccountID) (provider.Provider, error) {
-	if id == oversiretest.Account {
+	if id == builtintest.Account {
 		return d.Desk.Provider(ctx, id)
 	}
 	return d.linked, nil
@@ -54,7 +54,7 @@ func (d linkedDesk) Provider(ctx context.Context, id wire.AccountID) (provider.P
 // linked tracker: rig.load puts its project on the board.
 type builtinRig struct {
 	*rig
-	tracker oversiretest.Tracker
+	tracker builtintest.Tracker
 	rel     *work.Relations
 	events  *events.Store
 	frames  atomic.Int64
@@ -76,7 +76,7 @@ func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
 		}
 	}
 	dir := t.TempDir()
-	adapter, registry, db, log := oversiretest.Open(t, keys...)
+	adapter, registry, db, log := builtintest.Open(t, keys...)
 	telemetry, err := corestore.Open(ctx, filepath.Join(dir, "telemetry.db"))
 	must(err)
 	t.Cleanup(func() { telemetry.Close() })

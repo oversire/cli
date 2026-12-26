@@ -20,11 +20,11 @@ import (
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/oversire/oversiretest"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
@@ -273,10 +273,10 @@ func (r *rig) poll() {
 
 // builtin moves the rig to the built-in tracker with the project APP. It gives APP-1, which has the open sub-item APP-2,
 // and the status ids by name.
-func (r *rig) builtin() (oversiretest.Tracker, wire.ItemRef, map[string]string) {
+func (r *rig) builtin() (builtintest.Tracker, wire.ItemRef, map[string]string) {
 	r.t.Helper()
 	ctx := r.t.Context()
-	home, _, _, _ := oversiretest.Open(r.t, "APP")
+	home, _, _, _ := builtintest.Open(r.t, "APP")
 	r.src, r.vendor.p = home.(source), home
 	projects, err := home.Projects(ctx)
 	r.must(err)
