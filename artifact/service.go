@@ -185,8 +185,8 @@ func NewService(d Deps) (*Service, error) {
 	if s.batches == nil {
 		s.batches = s.feedback
 	}
-	s.comments.label = s.deliveryLabelOf
-	s.comments.doc = s.isDoc
+	s.comments.Label = s.deliveryLabelOf
+	s.comments.Doc = s.isDoc
 	s.crops = newCrops(filepath.Join(d.Root, "crops"), s)
 	s.snapshots = &snapshots{byKey: map[string]snapshotEntry{}, now: s.now}
 	s.reanchor = newReanchorer(d.Comments, s.Bundle, s.versionNumbers, s.anchorsChanged)
@@ -697,7 +697,7 @@ func (s *Service) Comments(ref string, args artifacts.CommentsListArgs, in int) 
 		}
 	}
 	ctx := context.Background()
-	list, err := s.comments.listIn(ctx, rec.ID, args.Version, args, cmp.Or(in, latestVersion(rec)))
+	list, err := s.comments.ListIn(ctx, rec.ID, args.Version, args, cmp.Or(in, latestVersion(rec)))
 	if err != nil {
 		return artifacts.CommentsListResult{}, err
 	}
@@ -781,20 +781,20 @@ func (s *Service) CommentChanged(ch CommentChange) {
 		return
 	}
 	defer s.commentHub.publish(rec.ID, artifacts.CommentChange{ArtifactID: rec.ID, Comment: ch.Comment.ID, State: ch.Comment.State, Revision: ch.Comment.Revision})
-	if ch.Op == opAdded || ch.Op == opSubmitted {
+	if ch.Op == OpAdded || ch.Op == OpSubmitted {
 		// A new thread, or one that opens again, gets its match in each newer version.
 		s.reanchor.Kick(rec.ID)
 	}
 	switch ch.Op {
-	case opEdited:
+	case OpEdited:
 		return
-	case opDeleted:
+	case OpDeleted:
 		s.crops.drop(ch.ArtifactID, ch.Comment.ID)
 		return
-	case opDelivered:
+	case OpDelivered:
 		s.delivered(context.Background(), rec, ch)
 		return
-	case opAdded:
+	case OpAdded:
 		s.crops.enqueue(ch.Comment, ch.Snapshot)
 	}
 	rec.Comments, rec.UpdatedAt = s.comments.Count(rec.ID), s.now().UTC()
@@ -806,14 +806,14 @@ func (s *Service) CommentChanged(ch CommentChange) {
 		s.event(ctx, rec, wire.ArtifactPut{}, kind, ch.Actor.Type, ch.Actor.Name, ch.Actor.Via, summary, payload)
 	}
 	switch ch.Op {
-	case opAdded:
+	case OpAdded:
 		payload := map[string]any{"id": rec.ID, "name": name, "version": com.Version, "comment": com.ID, "anchor": com.Anchor.Kind(), "state": com.State}
 		what := "comment"
 		if com.ParentID != "" {
 			payload["parent"], what = com.ParentID, "reply"
 		}
 		write(wire.KindArtifactCommentAdded, fmt.Sprintf("Added a %s (%s) on %s v%d of %s", what, com.Anchor.Kind(), name, com.Version, item), payload)
-	case opSubmitted:
+	case OpSubmitted:
 		b := ch.Batch
 		word := "comments"
 		if len(b.Comments) == 1 {
@@ -822,7 +822,7 @@ func (s *Service) CommentChanged(ch CommentChange) {
 		write(wire.KindArtifactFeedbackSubmitted, fmt.Sprintf("Submitted %d %s on %s v%d of %s", len(b.Comments), word, name, b.Version, item),
 			map[string]any{"id": rec.ID, "name": name, "version": b.Version, "batch": b.ID, "count": len(b.Comments), "note": b.Note != ""})
 		s.batches.BatchSubmitted(ctx, *b)
-	case opReplied:
+	case OpReplied:
 		if com.AuthorKind != artifacts.AuthorAgent {
 			return
 		}
@@ -832,7 +832,7 @@ func (s *Service) CommentChanged(ch CommentChange) {
 			payload["addressed"], summary = com.Addressed, fmt.Sprintf("%s (addressed in v%d)", summary, com.Addressed)
 		}
 		write(wire.KindArtifactCommentReplied, summary, payload)
-	case opResolved:
+	case OpResolved:
 		write(wire.KindArtifactCommentResolved, fmt.Sprintf("Resolved %s on %s v%d of %s", com.ID, name, com.Version, item),
 			map[string]any{"id": rec.ID, "name": name, "version": com.Version, "comment": com.ID})
 	}

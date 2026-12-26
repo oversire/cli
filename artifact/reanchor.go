@@ -43,11 +43,11 @@ func newReanchorer(store *CommentStore, bundle func(id string, n int) fs.FS, ver
 // one line in the log names them. versions gives the saved versions, oldest first. It gives the number of new rows
 // and calls notify when the number is not 0. Errors: the store error.
 func (r *reanchorer) Sync(ctx context.Context, id string) (int, error) {
-	open, err := r.store.query(ctx, "artifact = ? AND parent = 0 AND state != ?", id, artifacts.CommentResolved)
+	open, err := r.store.OpenThreads(ctx, id)
 	if err != nil || len(open) == 0 {
 		return 0, err
 	}
-	rows, err := r.store.matches(ctx, id, 0)
+	rows, err := r.store.Matches(ctx, id, 0)
 	if err != nil {
 		return 0, err
 	}

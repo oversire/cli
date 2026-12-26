@@ -107,6 +107,9 @@ type env struct {
 	changes  *fakeChanges
 	comments *CommentStore
 	sender   *fakeSender
+	// now and onChange are the clock and the change function of the comment store.
+	now      func() time.Time
+	onChange func(CommentChange)
 }
 
 const webBase = "http://127.0.0.1:7690"
@@ -179,7 +182,7 @@ func (e *env) clock(t0 time.Time) *fakeClock {
 	c := &fakeClock{}
 	c.at.Store(t0.UnixNano())
 	now := func() time.Time { return time.Unix(0, c.at.Load()).UTC() }
-	e.svc.now, e.comments.now, e.svc.snapshots.now = now, now, now
+	e.svc.now, e.now, e.svc.snapshots.now = now, now, now
 	return c
 }
 
@@ -192,7 +195,8 @@ func (c *fakeClock) advance(d time.Duration) { c.at.Add(int64(d)) }
 func newEnv(t *testing.T, maxBytes int64) *env {
 	t.Helper()
 	root := t.TempDir()
-	e := &env{t: t, root: root, app: &fakeApp{}, events: &fakeEvents{}, changes: &fakeChanges{}, book: session.NewBook("mbp", "", nil, nil), sender: &fakeSender{}}
+	e := &env{t: t, root: root, app: &fakeApp{}, events: &fakeEvents{}, changes: &fakeChanges{}, book: session.NewBook("mbp", "", nil, nil), sender: &fakeSender{}, now: time.Now}
+	e.onChange = func(ch CommentChange) { e.svc.CommentChanged(ch) }
 	// The daemon drops a row that events.Normalize refuses, so each test fails on such a row.
 	t.Cleanup(func() {
 		if bad := e.events.badRows(); len(bad) != 0 {
@@ -200,7 +204,7 @@ func newEnv(t *testing.T, maxBytes int64) *env {
 		}
 	})
 	var err error
-	e.comments, err = OpenCommentStore(root, nil, func(ch CommentChange) { e.svc.CommentChanged(ch) })
+	e.comments, err = OpenCommentStore(root, func() time.Time { return e.now() }, func(ch CommentChange) { e.onChange(ch) })
 	if err != nil {
 		t.Fatal(err)
 	}

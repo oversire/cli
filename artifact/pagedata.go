@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/http"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -84,7 +83,7 @@ func (d *PageData) Close() error { return d.db.Close() }
 // artifactOf gives the id of the artifact of a page id: the draft and the versions of one
 // artifact have one store.
 func artifactOf(id string) string {
-	if base, ok := draftID(id); ok {
+	if base, ok := DraftID(id); ok {
 		return base
 	}
 	return id
@@ -551,15 +550,16 @@ func sniffMIME(raw []byte) string {
 	if svgRoot(raw) {
 		return "image/svg+xml"
 	}
-	head := raw
-	if len(head) > 512 {
-		head = head[:512]
-	}
-	ct := http.DetectContentType(head)
-	for _, mime := range []string{"image/png", "image/jpeg", "image/gif", "image/webp"} {
-		if strings.HasPrefix(ct, mime) {
-			return mime
-		}
+	switch {
+	case bytes.HasPrefix(raw, []byte("\x89PNG\r\n\x1a\n")):
+		return "image/png"
+	case bytes.HasPrefix(raw, []byte("\xff\xd8\xff")):
+		return "image/jpeg"
+	case bytes.HasPrefix(raw, []byte("GIF87a")), bytes.HasPrefix(raw, []byte("GIF89a")):
+		return "image/gif"
+	// A WebP is a RIFF file: the four bytes after RIFF are its size.
+	case len(raw) >= 14 && string(raw[:4]) == "RIFF" && string(raw[8:14]) == "WEBPVP":
+		return "image/webp"
 	}
 	return ""
 }

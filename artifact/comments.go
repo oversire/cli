@@ -38,13 +38,13 @@ const (
 type CommentOp string
 
 const (
-	opAdded     CommentOp = "added"
-	opEdited    CommentOp = "edited"
-	opDeleted   CommentOp = "deleted"
-	opSubmitted CommentOp = "submitted"
-	opReplied   CommentOp = "replied"
-	opResolved  CommentOp = "resolved"
-	opDelivered CommentOp = "delivered"
+	OpAdded     CommentOp = "added"
+	OpEdited    CommentOp = "edited"
+	OpDeleted   CommentOp = "deleted"
+	OpSubmitted CommentOp = "submitted"
+	OpReplied   CommentOp = "replied"
+	OpResolved  CommentOp = "resolved"
+	OpDelivered CommentOp = "delivered"
 )
 
 // CommentChange is one change of the comment store after its commit: the comment that changed
@@ -67,11 +67,11 @@ type CommentStore struct {
 	db       *sql.DB
 	now      func() time.Time
 	onChange func(CommentChange)
-	// label gives the line of the tray for the delivery of a batch of an artifact. NewService sets it: the label
+	// Label gives the line of the tray for the delivery of a batch of an artifact. NewService sets it: the label
 	// reads the link of the artifact.
-	label func(artifact string, d wire.ArtifactDelivery) string
-	// doc tells if an artifact is a doc. NewService sets it: a doc comment gets no crop.
-	doc func(artifact string) bool
+	Label func(artifact string, d wire.ArtifactDelivery) string
+	// Doc tells if an artifact is a doc. NewService sets it: a doc comment gets no crop.
+	Doc func(artifact string) bool
 	// owner names the person of this Mac, who writes from the owner page and from a doc.
 	owner string
 }
@@ -142,18 +142,21 @@ func addColumns(db *sql.DB, table, columns string) error {
 // Close closes the file of the comments.
 func (c *CommentStore) Close() error { return c.db.Close() }
 
+// Owner is the name of the person of this Mac.
+func (c *CommentStore) Owner() string { return c.owner }
+
 // List is the comments capability of the bridge of a doc: n is the version of the page, so each root gets its match
 // in that version.
 func (c *CommentStore) List(ctx context.Context, id string, n int, args artifacts.CommentsListArgs) ([]artifacts.Comment, error) {
-	return c.listIn(ctx, id, n, args, n)
+	return c.ListIn(ctx, id, n, args, n)
 }
 
-// listIn gives the comments of version n of the artifact id, pending ones too, in the order of their ids. n 0 is each
+// ListIn gives the comments of version n of the artifact id, pending ones too, in the order of their ids. n 0 is each
 // version. With AllVersions, it gives the threads of each version, newest first. Each root gets its match in version
 // in (0 is none): the stored row of its anchor, and Orphaned when the anchor is missing there. A thread that starts
 // after in gets no match. A draft has no comments: they go on a saved version only.
-func (c *CommentStore) listIn(ctx context.Context, id string, n int, args artifacts.CommentsListArgs, in int) ([]artifacts.Comment, error) {
-	if _, ok := draftID(id); ok {
+func (c *CommentStore) ListIn(ctx context.Context, id string, n int, args artifacts.CommentsListArgs, in int) ([]artifacts.Comment, error) {
+	if _, ok := DraftID(id); ok {
 		return nil, nil
 	}
 	where, q := "artifact = ?", []any{id}
@@ -193,7 +196,7 @@ func (c *CommentStore) listIn(ctx context.Context, id string, n int, args artifa
 	if in == 0 {
 		return list, nil
 	}
-	rows, err := c.matches(ctx, id, in)
+	rows, err := c.Matches(ctx, id, in)
 	if err != nil {
 		return nil, err
 	}
@@ -205,9 +208,9 @@ func (c *CommentStore) listIn(ctx context.Context, id string, n int, args artifa
 	return list, nil
 }
 
-// matches gives each stored match of the comments of the artifact id: by comment id, then by version. n 0 gives each
+// Matches gives each stored match of the comments of the artifact id: by comment id, then by version. n 0 gives each
 // version.
-func (c *CommentStore) matches(ctx context.Context, artifactID string, n int) (map[string]map[int]artifacts.AnchorMatch, error) {
+func (c *CommentStore) Matches(ctx context.Context, artifactID string, n int) (map[string]map[int]artifacts.AnchorMatch, error) {
 	where, q := "c.artifact = ?", []any{artifactID}
 	if n != 0 {
 		where, q = where+" AND a.version = ?", append(q, n)
@@ -312,7 +315,7 @@ func matchJSON(v any) any {
 // Add keeps a pending comment of a person on version n of the artifact id: the add of a doc
 // through the bridge. A draft refuses it: a comment goes on a saved version only.
 func (c *CommentStore) Add(ctx context.Context, id string, n int, args artifacts.CommentsAddArgs) (artifacts.Comment, error) {
-	if _, ok := draftID(id); ok {
+	if _, ok := DraftID(id); ok {
 		return artifacts.Comment{}, artifacts.ErrForbidden
 	}
 	return c.New(ctx, id, artifacts.CommentNewArgs{Version: n, Anchor: args.Anchor, Text: args.Text, ParentID: args.ParentID},
@@ -366,7 +369,7 @@ func (c *CommentStore) New(ctx context.Context, id string, in artifacts.CommentN
 	if err := c.keep(ctx, &com); err != nil {
 		return artifacts.Comment{}, err
 	}
-	c.changed(CommentChange{Op: opAdded, ArtifactID: id, Comment: com, Snapshot: in.Snapshot, Actor: by})
+	c.changed(CommentChange{Op: OpAdded, ArtifactID: id, Comment: com, Snapshot: in.Snapshot, Actor: by})
 	return com, nil
 }
 
@@ -389,7 +392,7 @@ func (c *CommentStore) cropOf(id string, a artifacts.Anchor) *artifacts.CommentC
 	switch {
 	case a.Kind() == artifacts.AnchorCanvas:
 		return &artifacts.CommentCrop{State: artifacts.CropNone, Reason: "A canvas position has no crop."}
-	case c.doc != nil && c.doc(id):
+	case c.Doc != nil && c.Doc(id):
 		return &artifacts.CommentCrop{State: artifacts.CropNone, Reason: "A doc comment has no crop yet."}
 	}
 	return &artifacts.CommentCrop{State: artifacts.CropQueued}
@@ -409,7 +412,7 @@ func (c *CommentStore) SetCrop(ctx context.Context, id string, crop artifacts.Co
 		return err
 	}
 	com.Crop = &crop
-	c.changed(CommentChange{Op: opEdited, ArtifactID: com.ArtifactID, Comment: com})
+	c.changed(CommentChange{Op: OpEdited, ArtifactID: com.ArtifactID, Comment: com})
 	return nil
 }
 
@@ -437,7 +440,7 @@ func (c *CommentStore) Edit(ctx context.Context, id, text string) (artifacts.Com
 		com.Text, com.Revision, com.UpdatedAt.UnixMilli(), n); err != nil {
 		return artifacts.Comment{}, err
 	}
-	c.changed(CommentChange{Op: opEdited, ArtifactID: com.ArtifactID, Comment: com})
+	c.changed(CommentChange{Op: OpEdited, ArtifactID: com.ArtifactID, Comment: com})
 	return com, nil
 }
 
@@ -458,7 +461,7 @@ func (c *CommentStore) Delete(ctx context.Context, id string) error {
 	if _, err := c.db.ExecContext(ctx, `DELETE FROM comments WHERE id = ?`, n); err != nil {
 		return err
 	}
-	c.changed(CommentChange{Op: opDeleted, ArtifactID: com.ArtifactID, Comment: com})
+	c.changed(CommentChange{Op: OpDeleted, ArtifactID: com.ArtifactID, Comment: com})
 	return nil
 }
 
@@ -528,7 +531,7 @@ func (c *CommentStore) Submit(ctx context.Context, id string, in artifacts.Comme
 	for _, n := range nums {
 		b.Comments = append(b.Comments, "c"+strconv.FormatInt(n, 10))
 	}
-	c.changed(CommentChange{Op: opSubmitted, ArtifactID: id, Batch: &b, Actor: by})
+	c.changed(CommentChange{Op: OpSubmitted, ArtifactID: id, Batch: &b, Actor: by})
 	return b, nil
 }
 
@@ -565,7 +568,7 @@ func (c *CommentStore) Reply(ctx context.Context, id, text string, addressed int
 			return artifacts.Comment{}, err
 		}
 	}
-	c.changed(CommentChange{Op: opReplied, ArtifactID: root.ArtifactID, Comment: reply, Actor: by})
+	c.changed(CommentChange{Op: OpReplied, ArtifactID: root.ArtifactID, Comment: reply, Actor: by})
 	return reply, nil
 }
 
@@ -592,7 +595,7 @@ func (c *CommentStore) Resolve(ctx context.Context, id string, by Actor) (artifa
 		root.State, root.Revision, root.UpdatedAt.UnixMilli(), n); err != nil {
 		return artifacts.Comment{}, err
 	}
-	c.changed(CommentChange{Op: opResolved, ArtifactID: root.ArtifactID, Comment: root, Actor: by})
+	c.changed(CommentChange{Op: OpResolved, ArtifactID: root.ArtifactID, Comment: root, Actor: by})
 	return root, nil
 }
 
@@ -675,7 +678,7 @@ func (c *CommentStore) Claim(ctx context.Context, id string, from []string, d wi
 	if err != nil {
 		return false, err
 	}
-	c.changed(CommentChange{Op: opDelivered, ArtifactID: b.ArtifactID, Batch: &b, Delivery: &d})
+	c.changed(CommentChange{Op: OpDelivered, ArtifactID: b.ArtifactID, Batch: &b, Delivery: &d})
 	return true, nil
 }
 
@@ -745,8 +748,8 @@ func (c *CommentStore) batchOf(sc scanner) (artifacts.Batch, wire.ArtifactDelive
 		shown = artifacts.DeliverySending
 	}
 	b.Delivery = &artifacts.BatchDelivery{State: shown, At: d.At}
-	if c.label != nil {
-		b.Delivery.Label = c.label(b.ArtifactID, d)
+	if c.Label != nil {
+		b.Delivery.Label = c.Label(b.ArtifactID, d)
 	}
 	return b, d, nil
 }
@@ -908,6 +911,11 @@ func (c *CommentStore) room(ctx context.Context, id string) error {
 		return server.Refuse(server.Invalid, "An artifact holds at most %d pending comments. Submit them first.", MaxPending)
 	}
 	return nil
+}
+
+// OpenThreads gives the first comment of each thread of the artifact id that is not resolved.
+func (c *CommentStore) OpenThreads(ctx context.Context, id string) ([]artifacts.Comment, error) {
+	return c.query(ctx, "artifact = ? AND parent = 0 AND state != ?", id, artifacts.CommentResolved)
 }
 
 // query gives the comments that pass where, in the order of their ids.

@@ -171,7 +171,7 @@ func (s *Service) commentResolveRoute(w http.ResponseWriter, r *http.Request) {
 
 // webActor is the person of the owner page: the owner of this Mac, through the web.
 func (s *Service) webActor() Actor {
-	return Actor{Type: wire.ActorHuman, Name: s.comments.owner, Via: "web"}
+	return Actor{Type: wire.ActorHuman, Name: s.comments.Owner(), Via: "web"}
 }
 
 // webCommentsRoute answers GET /artifacts/{token}/comments: each comment of the artifact for the

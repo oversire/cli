@@ -52,9 +52,9 @@ func TestCropSnapshotRendered(t *testing.T) {
 	e.svc.renderer = r
 	putPage(t, e, "one")
 	// The worker starts when the comment is saved and its copy is not on the disk yet.
-	saved := e.comments.onChange
-	e.comments.onChange = func(ch CommentChange) {
-		if ch.Op == opAdded {
+	saved := e.onChange
+	e.onChange = func(ch CommentChange) {
+		if ch.Op == OpAdded {
 			e.runCrops(t)
 			time.Sleep(50 * time.Millisecond)
 		}

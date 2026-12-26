@@ -97,7 +97,7 @@ func TestCommentStorePending(t *testing.T) {
 	}
 	// The bridge add of a doc writes a pending comment of the owner of this Mac.
 	doc, err := again.Add(ctx, "notes-7k2q", 3, artifacts.CommentsAddArgs{Anchor: artifacts.Anchor{Block: "b1"}, Text: "A note."})
-	if err != nil || doc.State != artifacts.CommentPending || doc.AuthorKind != artifacts.AuthorUser || doc.Version != 3 || doc.Author != again.owner {
+	if err != nil || doc.State != artifacts.CommentPending || doc.AuthorKind != artifacts.AuthorUser || doc.Version != 3 || doc.Author != again.Owner() {
 		t.Fatalf("%+v %v", doc, err)
 	}
 }
@@ -220,7 +220,7 @@ func TestClaimCompareAndSet(t *testing.T) {
 		t.Fatalf("batch %+v %v", b, err)
 	}
 	ch := changes[len(changes)-1]
-	if ch.Op != opDelivered || ch.Actor != (Actor{}) || ch.ArtifactID != review || ch.Batch == nil || ch.Batch.ID != "b1" ||
+	if ch.Op != OpDelivered || ch.Actor != (Actor{}) || ch.ArtifactID != review || ch.Batch == nil || ch.Batch.ID != "b1" ||
 		ch.Delivery == nil || ch.Delivery.State != wire.ArtifactDeliveryDone || ch.Delivery.At == nil {
 		t.Fatalf("the change of the delivery: %+v", ch)
 	}
@@ -544,7 +544,7 @@ func TestCommentStoreAnchored(t *testing.T) {
 	}
 	rows := func() map[string]map[int]artifacts.AnchorMatch {
 		t.Helper()
-		got, err := c.matches(ctx, review, 0)
+		got, err := c.Matches(ctx, review, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -608,7 +608,7 @@ func TestCommentsListAllVersions(t *testing.T) {
 		}
 	}
 	// c3 is the thread of v3, c2 is missing in v2, c1 is at the same place, and c4 is the reply of c1.
-	list, err := c.listIn(ctx, review, 0, artifacts.CommentsListArgs{AllVersions: true}, 2)
+	list, err := c.ListIn(ctx, review, 0, artifacts.CommentsListArgs{AllVersions: true}, 2)
 	if err != nil || commentIDs(list) != "c3 c2 c1 c4" {
 		t.Fatalf("%v %s", err, commentIDs(list))
 	}
@@ -625,7 +625,7 @@ func TestCommentsListAllVersions(t *testing.T) {
 		}
 	}
 	// In v3, the thread of v3 is at its own version: no match.
-	if list, err = c.listIn(ctx, review, 0, artifacts.CommentsListArgs{AllVersions: true}, 3); err != nil || commentIDs(list) != "c3 c2 c1 c4" {
+	if list, err = c.ListIn(ctx, review, 0, artifacts.CommentsListArgs{AllVersions: true}, 3); err != nil || commentIDs(list) != "c3 c2 c1 c4" {
 		t.Fatalf("%v %s", err, commentIDs(list))
 	}
 	for _, com := range list {
@@ -634,7 +634,7 @@ func TestCommentsListAllVersions(t *testing.T) {
 		}
 	}
 	// The threads of v1 keep the order of their ids, with their match in v2.
-	if list, err = c.listIn(ctx, review, 1, artifacts.CommentsListArgs{}, 2); err != nil || commentIDs(list) != "c1 c2 c4" {
+	if list, err = c.ListIn(ctx, review, 1, artifacts.CommentsListArgs{}, 2); err != nil || commentIDs(list) != "c1 c2 c4" {
 		t.Fatalf("%v %s", err, commentIDs(list))
 	}
 	// The bridge gives the list of the page: version 2 holds the threads of v2, here none.
