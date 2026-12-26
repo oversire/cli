@@ -107,18 +107,18 @@ func (p *People) of(ctx context.Context, project string) ([]wire.PersonDetail, e
 	}
 
 	ctx = provider.WithUser(ctx)
-	list, logins := []wire.PersonDetail{}, map[string]int{}
-	// One login from many sources is one person. The first entry gives the id and the name.
-	add := func(r wire.PersonRef, account wire.AccountID) {
-		login, source := strings.ToLower(strings.TrimSpace(r.Login)), account.Provider+":"+account.ID
-		n, ok := logins[login]
-		if !ok || login == "" {
-			logins[login] = len(list)
-			list = append(list, wire.PersonDetail{ID: r.ID, Name: r.Name, Login: r.Login, Sources: []string{source}})
-		} else if !slices.Contains(list[n].Sources, source) {
-			list[n].Sources = append(list[n].Sources, source)
-		}
-	}
+	r := &roster{list: []wire.PersonDetail{}, logins: map[string]int{}}
+	p.members(ctx, r, projects)
+	p.collaborators(ctx, r)
+	r.machines(p.machines(), all)
+	p.mu.Lock()
+	p.kept[key] = twork.MemberList{At: now, List: r.list}
+	p.mu.Unlock()
+	return r.list, nil
+}
+
+// members adds the tracker members of the projects.
+func (p *People) members(ctx context.Context, r *roster, projects []twork.Snap) {
 	for _, s := range projects {
 		ref := s.Summary.Ref
 		t, err := p.b.Tracker(ctx, ref.Account)
@@ -135,9 +135,13 @@ func (p *People) of(ctx context.Context, project string) ([]wire.PersonDetail, e
 			p.b.Options().Log.Warn("people: no members", "project", s.Summary.Identifier, "err", err)
 		}
 		for _, m := range set.Members {
-			add(m.Person, ref.Account)
+			r.add(m.Person, ref.Account)
 		}
 	}
+}
+
+// collaborators adds the collaborators of the first tracked repos.
+func (p *People) collaborators(ctx context.Context, r *roster) {
 	repos := p.docs.TrackedRepos(p.b.Options().Settings.Now())
 	for _, repo := range repos[:min(len(repos), peopleRepos)] {
 		h, ok := p.repos.Host(repo)
@@ -152,29 +156,46 @@ func (p *People) of(ctx context.Context, project string) ([]wire.PersonDetail, e
 		if err != nil {
 			p.b.Options().Log.Warn("people: no collaborators", "repo", repo, "err", err)
 		}
-		for _, r := range found {
-			add(r, h.Account())
+		for _, c := range found {
+			r.add(c, h.Account())
 		}
 	}
+}
 
-	// The group machines are the machines of the developer.
+// roster is a list of people. One login from many sources is one person.
+type roster struct {
+	list   []wire.PersonDetail
+	logins map[string]int // the place in list of each login, in lower case
+}
+
+// add joins a person of a source. The first entry gives the id and the name.
+func (r *roster) add(p wire.PersonRef, account wire.AccountID) {
+	login, source := strings.ToLower(strings.TrimSpace(p.Login)), account.Provider+":"+account.ID
+	n, ok := r.logins[login]
+	if !ok || login == "" {
+		r.logins[login] = len(r.list)
+		r.list = append(r.list, wire.PersonDetail{ID: p.ID, Name: p.Name, Login: p.Login, Sources: []string{source}})
+	} else if !slices.Contains(r.list[n].Sources, source) {
+		r.list[n].Sources = append(r.list[n].Sources, source)
+	}
+}
+
+// machines adds the group machines: they are the machines of the developer, whose name the projects give.
+func (r *roster) machines(members []wire.GroupMember, projects []twork.Snap) {
 	var machines []string
-	for _, m := range p.machines() {
+	for _, m := range members {
 		machines = append(machines, m.Machine)
 	}
-	if len(machines) > 0 {
-		me := ""
-		for _, s := range all {
-			me = cmp.Or(me, s.Me)
-		}
-		if n := slices.IndexFunc(list, func(d wire.PersonDetail) bool { return me != "" && strings.EqualFold(d.Name, me) }); n >= 0 {
-			list[n].Machines, list[n].Sources = machines, append(list[n].Sources, "machines")
-		} else {
-			list = append(list, wire.PersonDetail{ID: "me", Name: cmp.Or(me, "You"), Sources: []string{"machines"}, Machines: machines})
-		}
+	if len(machines) == 0 {
+		return
 	}
-	p.mu.Lock()
-	p.kept[key] = twork.MemberList{At: now, List: list}
-	p.mu.Unlock()
-	return list, nil
+	me := ""
+	for _, s := range projects {
+		me = cmp.Or(me, s.Me)
+	}
+	if n := slices.IndexFunc(r.list, func(d wire.PersonDetail) bool { return me != "" && strings.EqualFold(d.Name, me) }); n >= 0 {
+		r.list[n].Machines, r.list[n].Sources = machines, append(r.list[n].Sources, "machines")
+	} else {
+		r.list = append(r.list, wire.PersonDetail{ID: "me", Name: cmp.Or(me, "You"), Sources: []string{"machines"}, Machines: machines})
+	}
 }

@@ -62,7 +62,6 @@ func (s *Search) all(ctx context.Context, c action.Call) (action.Answer, error) 
 	if query == "" {
 		return action.Answer{}, action.NotAllowed("The query is empty.")
 	}
-	limit := min(25, twork.LimitOf(in.Limit, 10))
 	projects, err := s.b.Projects()
 	if in.Project != "" {
 		var p twork.Snap
@@ -73,17 +72,38 @@ func (s *Search) all(ctx context.Context, c action.Call) (action.Answer, error) 
 		return action.Answer{}, err
 	}
 
-	lower := strings.ToLower(query)
-	hit := func(texts ...string) bool {
-		return slices.ContainsFunc(texts, func(t string) bool { return strings.Contains(strings.ToLower(t), lower) })
-	}
-	groups := map[string][]row{"items": {}, "prs": {}, "runs": {}, "sessions": {}}
-	add := func(group string, r row) {
-		if len(groups[group]) < limit {
-			groups[group] = append(groups[group], r)
-		}
-	}
+	h := &hits{query: query, lower: strings.ToLower(query), limit: min(25, twork.LimitOf(in.Limit, 10)),
+		groups: map[string][]row{"items": {}, "prs": {}, "runs": {}, "sessions": {}}}
 	// The loaded hits come first.
+	accounts, refs := h.items(projects)
+	owners, hosts := s.repoHits(h)
+	s.sessionHits(h)
+
+	sources := append(s.itemSources(ctx, h, accounts, refs), changeSources(h, owners, hosts)...)
+	found, slow := s.gather(ctx, sources)
+	h.join(sources, found)
+	return h.answer(s.wait, slow), nil
+}
+
+// hits are the rows of a search for query, at most limit in each group.
+type hits struct {
+	query, lower string
+	limit        int
+	groups       map[string][]row
+}
+
+func (h *hits) match(texts ...string) bool {
+	return slices.ContainsFunc(texts, func(t string) bool { return strings.Contains(strings.ToLower(t), h.lower) })
+}
+
+func (h *hits) add(group string, r row) {
+	if len(h.groups[group]) < h.limit {
+		h.groups[group] = append(h.groups[group], r)
+	}
+}
+
+// items adds the loaded items. It gives the tracker accounts of the projects, and the projects of each account.
+func (h *hits) items(projects []twork.Snap) ([]wire.AccountID, map[wire.AccountID][]wire.ProjectRef) {
 	accounts, refs := []wire.AccountID{}, map[wire.AccountID][]wire.ProjectRef{}
 	for _, p := range projects {
 		ref := p.Summary.Ref
@@ -92,49 +112,62 @@ func (s *Search) all(ctx context.Context, c action.Call) (action.Answer, error) 
 		}
 		refs[ref.Account] = append(refs[ref.Account], ref)
 		for _, i := range p.Items {
-			if hit(i.Key, i.Title) {
+			if h.match(i.Key, i.Title) {
 				o, _ := p.Option(i.StatusOptionID)
-				add("items", row{"key": i.Key, "title": i.Title, "status": o.Name})
+				h.add("items", row{"key": i.Key, "title": i.Title, "status": o.Name})
 			}
 		}
 	}
+	return accounts, refs
+}
+
+// repoHits adds the loaded pull requests and runs. It gives the owners of the repos, and one code host for each owner.
+func (s *Search) repoHits(h *hits) ([]string, map[string]provider.CodeHost) {
 	owners, hosts := []string{}, map[string]provider.CodeHost{}
 	for _, repo := range s.docs.TrackedRepos(s.b.Options().Settings.Now()) {
 		owner, _, _ := strings.Cut(repo, "/")
-		if h, ok := s.repos.Host(repo); ok && hosts[strings.ToLower(owner)] == nil {
-			owners, hosts[strings.ToLower(owner)] = append(owners, owner), h
+		if host, ok := s.repos.Host(repo); ok && hosts[strings.ToLower(owner)] == nil {
+			owners, hosts[strings.ToLower(owner)] = append(owners, owner), host
 		}
 		prs, _ := s.docs.Changes(repo)
 		for _, p := range prs {
-			if hit(p.Title, p.HeadRefName, "#"+strconv.Itoa(p.Number)) {
-				add("prs", row{"repo": repo, "number": p.Number, "title": p.Title, "state": p.State, "url": p.URL})
+			if h.match(p.Title, p.HeadRefName, "#"+strconv.Itoa(p.Number)) {
+				h.add("prs", row{"repo": repo, "number": p.Number, "title": p.Title, "state": p.State, "url": p.URL})
 			}
 		}
 		runs, _ := s.docs.Runs(repo)
 		for _, r := range runs {
-			if hit(r.DisplayTitle, r.HeadBranch, r.WorkflowName, r.Name) {
-				add("runs", row{"repo": repo, "id": r.ID, "title": r.DisplayTitle, "branch": r.HeadBranch, "status": cmp.Or(r.Conclusion, r.Status)})
+			if h.match(r.DisplayTitle, r.HeadBranch, r.WorkflowName, r.Name) {
+				h.add("runs", row{"repo": repo, "id": r.ID, "title": r.DisplayTitle, "branch": r.HeadBranch, "status": cmp.Or(r.Conclusion, r.Status)})
 			}
 		}
 	}
+	return owners, hosts
+}
+
+func (s *Search) sessionHits(h *hits) {
 	open := s.sessions.All()
 	slices.SortStableFunc(open, func(x, y wire.DaemonSession) int { return strings.Compare(x.Key, y.Key) })
 	for _, a := range open {
-		if a.Key != "" && hit(a.Key, a.Prompt, a.LastMessage, a.Repo) {
-			add("sessions", row{"key": a.Key, "agent": a.Harness, "phase": a.State, "repo": a.Repo})
+		if a.Key != "" && h.match(a.Key, a.Prompt, a.LastMessage, a.Repo) {
+			h.add("sessions", row{"key": a.Key, "agent": a.Harness, "phase": a.State, "repo": a.Repo})
 		}
 	}
+}
 
+// itemSources gives one remote search for each tracker account that can search.
+func (s *Search) itemSources(ctx context.Context, h *hits, accounts []wire.AccountID, refs map[wire.AccountID][]wire.ProjectRef) []remote {
 	var sources []remote
 	for _, account := range accounts {
+		name := account.Provider + "/" + account.ID
 		t, err := s.b.Tracker(ctx, account)
 		if err != nil {
-			sources = append(sources, remote{"items", account.Provider + "/" + account.ID, func(context.Context) ([]row, error) { return nil, err }})
+			sources = append(sources, remote{"items", name, func(context.Context) ([]row, error) { return nil, err }})
 			continue
 		}
 		if searcher, ok := t.(provider.ItemSearcher); ok {
-			sources = append(sources, remote{"items", account.Provider + "/" + account.ID, func(ctx context.Context) ([]row, error) {
-				items, err := searcher.SearchItems(ctx, query, refs[account], limit)
+			sources = append(sources, remote{"items", name, func(ctx context.Context) ([]row, error) {
+				items, err := searcher.SearchItems(ctx, h.query, refs[account], h.limit)
 				var out []row
 				for _, i := range items {
 					out = append(out, row{"key": i.Key, "title": i.Title})
@@ -143,11 +176,17 @@ func (s *Search) all(ctx context.Context, c action.Call) (action.Answer, error) 
 			}})
 		}
 	}
+	return sources
+}
+
+// changeSources gives one remote search for each owner whose code host can search.
+func changeSources(h *hits, owners []string, hosts map[string]provider.CodeHost) []remote {
+	var sources []remote
 	for _, owner := range owners {
-		h := hosts[strings.ToLower(owner)]
-		if searcher, ok := h.(provider.ChangeSearcher); ok {
-			sources = append(sources, remote{"prs", h.Account().Provider + "/" + owner, func(ctx context.Context) ([]row, error) {
-				prs, err := searcher.SearchChanges(ctx, query, limit)
+		host := hosts[strings.ToLower(owner)]
+		if searcher, ok := host.(provider.ChangeSearcher); ok {
+			sources = append(sources, remote{"prs", host.Account().Provider + "/" + owner, func(ctx context.Context) ([]row, error) {
+				prs, err := searcher.SearchChanges(ctx, h.query, h.limit)
 				var out []row
 				for _, p := range prs {
 					out = append(out, row{"number": p.Number, "title": p.Title, "state": p.State, "url": p.URL})
@@ -156,25 +195,31 @@ func (s *Search) all(ctx context.Context, c action.Call) (action.Answer, error) 
 			}})
 		}
 	}
-	found, slow := s.gather(ctx, sources)
-	// A loaded item joins by its key, a pull request by its URL.
+	return sources
+}
+
+// join adds the remote rows that are not loaded: an item joins by its key, a pull request by its URL.
+func (h *hits) join(sources []remote, found [][]row) {
 	same := map[string]string{"items": "key", "prs": "url"}
 	for n, src := range sources {
 		field := same[src.group]
 		for _, r := range found[n] {
-			if !slices.ContainsFunc(groups[src.group], func(have row) bool { return have[field] == r[field] }) {
-				add(src.group, r)
+			if !slices.ContainsFunc(h.groups[src.group], func(have row) bool { return have[field] == r[field] }) {
+				h.add(src.group, r)
 			}
 		}
 	}
+}
 
+// answer counts the rows and names the sources that are slow or failed.
+func (h *hits) answer(wait time.Duration, slow []row) action.Answer {
 	n, data := 0, map[string]any{}
-	for name, list := range groups {
+	for name, list := range h.groups {
 		n, data[name] = n+len(list), list
 	}
-	summary := fmt.Sprintf("%d results for %q.", n, query)
+	summary := fmt.Sprintf("%d results for %q.", n, h.query)
 	if n == 1 {
-		summary = fmt.Sprintf("1 result for %q.", query)
+		summary = fmt.Sprintf("1 result for %q.", h.query)
 	}
 	if len(slow) > 0 {
 		data["slow"] = slow
@@ -188,13 +233,13 @@ func (s *Search) all(ctx context.Context, c action.Call) (action.Answer, error) 
 			return strings.Join(out, ", ")
 		}
 		if list := named("timeout"); list != "" {
-			summary += fmt.Sprintf(" No answer in %d s from: %s.", int(s.wait.Seconds()), list)
+			summary += fmt.Sprintf(" No answer in %d s from: %s.", int(wait.Seconds()), list)
 		}
 		if list := named("error"); list != "" {
 			summary += fmt.Sprintf(" Failed: %s.", list)
 		}
 	}
-	return action.Answer{Summary: summary, Data: data}, nil
+	return action.Answer{Summary: summary, Data: data}
 }
 
 // gather runs the sources at the same time. The rows come in source order. A source that fails or is not done

@@ -200,15 +200,7 @@ func (x *Context) read(ctx context.Context, c action.Call) (action.Answer, error
 	if key == "" {
 		return action.Answer{}, action.NotAllowed("Give the key of an item, for example OVERSIRE-12.")
 	}
-	f := Facts{Key: key, SubItems: []wire.SubItemRow{}, Blockers: []string{}, Areas: []string{}, PRs: []prFact{}, Runs: []runFact{},
-		Sessions: append([]twork.SessionFact{}, x.o.Sessions(key)...), Questions: append([]session.QuestionFact{}, x.o.Questions(key)...),
-		Orders: []orderFact{}, Activity: []activityFact{}, Notes: []string{}}
-	for n := range f.Sessions {
-		f.Sessions[n].Message = shorten(f.Sessions[n].Message, factsText)
-	}
-	for n := range f.Questions {
-		f.Questions[n].Text = shorten(f.Questions[n].Text, factsText)
-	}
+	f := x.known(key)
 	b := x.o.Board
 	it, err := b.Ask(ctx, key)
 	found := err == nil
@@ -235,9 +227,31 @@ func (x *Context) read(ctx context.Context, c action.Call) (action.Answer, error
 	if q, ok := x.o.Queue(key); ok {
 		f.Queue = &q
 	}
+	if err := x.orders(&f); err != nil {
+		return action.Answer{}, err
+	}
+	return action.Answer{Summary: f.summary(), Data: action.Clip(f, action.ReadLimit)}, nil
+}
+
+// known starts the facts with the sessions and the questions of the daemon.
+func (x *Context) known(key string) Facts {
+	f := Facts{Key: key, SubItems: []wire.SubItemRow{}, Blockers: []string{}, Areas: []string{}, PRs: []prFact{}, Runs: []runFact{},
+		Sessions: append([]twork.SessionFact{}, x.o.Sessions(key)...), Questions: append([]session.QuestionFact{}, x.o.Questions(key)...),
+		Orders: []orderFact{}, Activity: []activityFact{}, Notes: []string{}}
+	for n := range f.Sessions {
+		f.Sessions[n].Message = shorten(f.Sessions[n].Message, factsText)
+	}
+	for n := range f.Questions {
+		f.Questions[n].Text = shorten(f.Questions[n].Text, factsText)
+	}
+	return f
+}
+
+// orders adds the work orders of the item, newest first.
+func (x *Context) orders(f *Facts) error {
 	orders, err := x.o.Orders.All()
 	if err != nil {
-		return action.Answer{}, err
+		return err
 	}
 	for _, o := range orders {
 		req, ok := o.Payload.(wire.LaunchRequest)
@@ -248,7 +262,7 @@ func (x *Context) read(ctx context.Context, c action.Call) (action.Answer, error
 		if req.Item != nil && req.Item.Key != "" {
 			of = req.Item.Key
 		}
-		if !strings.EqualFold(of, key) {
+		if !strings.EqualFold(of, f.Key) {
 			continue
 		}
 		f.Orders = append(f.Orders, orderFact{ID: o.ID, State: o.State, Runner: o.Runner, CreatedAt: twork.Stamp(o.CreatedAt),
@@ -257,7 +271,7 @@ func (x *Context) read(ctx context.Context, c action.Call) (action.Answer, error
 	slices.SortFunc(f.Orders, func(a, b orderFact) int {
 		return cmp.Or(cmp.Compare(b.CreatedAt, a.CreatedAt), cmp.Compare(a.ID, b.ID))
 	})
-	return action.Answer{Summary: f.summary(), Data: action.Clip(f, action.ReadLimit)}, nil
+	return nil
 }
 
 func holdText(h *wire.WorkOrderHold) string {
@@ -435,66 +449,88 @@ func (x *Context) branch(f *Facts, s twork.Snap, it twork.Item, found bool) {
 	}
 }
 
+// runPick adds runs to the facts: the latest run of each workflow and branch of a list, and each run one time.
+type runPick struct {
+	docs *docs.Book
+	f    *Facts
+	seen map[string]bool
+	all  map[string][]wire.CIRun // the runs of each repo that of read, newest first
+}
+
+func (p *runPick) add(repo string, list []wire.CIRun, onBase bool) {
+	latest := map[string]bool{}
+	for _, r := range list {
+		workflow := cmp.Or(r.WorkflowName, r.Name)
+		if latest[workflow+"|"+r.HeadBranch] {
+			continue
+		}
+		latest[workflow+"|"+r.HeadBranch] = true
+		if p.seen[repo+"|"+r.ID] {
+			continue
+		}
+		p.seen[repo+"|"+r.ID] = true
+		row := runFact{Repo: repo, ID: r.ID, Workflow: workflow, Branch: r.HeadBranch, Sha: r.HeadSha, Status: r.Status,
+			Conclusion: r.Conclusion, URL: r.URL, UpdatedAt: r.UpdatedAt, OnBase: onBase}
+		n := slices.IndexFunc(p.f.PRs, func(c prFact) bool { return c.Repo == repo && c.Head == r.HeadBranch })
+		if n >= 0 && !onBase {
+			row.PR = p.f.PRs[n].Number
+		}
+		p.f.Runs = append(p.f.Runs, row)
+	}
+}
+
+// of gives the runs of repo on the branches that match, newest first.
+func (p *runPick) of(repo string, match func(branch string) bool) []wire.CIRun {
+	if p.all[repo] == nil {
+		p.all[repo], _ = p.docs.Runs(repo)
+		newestFirst(p.all[repo])
+	}
+	var out []wire.CIRun
+	for _, r := range p.all[repo] {
+		if match(r.HeadBranch) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// bases gives the base branches of the pull requests of repo, or the usual base branches.
+func (f Facts) bases(repo string) []string {
+	var bases []string
+	for _, p := range f.PRs {
+		if p.Repo == repo {
+			bases = append(bases, p.Base)
+		}
+	}
+	if len(bases) == 0 {
+		return []string{"main", "develop"}
+	}
+	return bases
+}
+
 // runs adds the latest run of each workflow: on each head of a pull request, on the other linked branches, and on the
 // base branches of the repos. It reads the jobs of the first failed runs.
 func (x *Context) runs(ctx context.Context, f *Facts, linked map[string][]wire.CIRun) {
-	seen := map[string]bool{}
-	add := func(repo string, list []wire.CIRun, onBase bool) {
-		latest := map[string]bool{}
-		for _, r := range list {
-			workflow := cmp.Or(r.WorkflowName, r.Name)
-			if latest[workflow+"|"+r.HeadBranch] {
-				continue
-			}
-			latest[workflow+"|"+r.HeadBranch] = true
-			if seen[repo+"|"+r.ID] {
-				continue
-			}
-			seen[repo+"|"+r.ID] = true
-			row := runFact{Repo: repo, ID: r.ID, Workflow: workflow, Branch: r.HeadBranch, Sha: r.HeadSha, Status: r.Status,
-				Conclusion: r.Conclusion, URL: r.URL, UpdatedAt: r.UpdatedAt, OnBase: onBase}
-			if n := slices.IndexFunc(f.PRs, func(p prFact) bool { return p.Repo == repo && p.Head == r.HeadBranch }); n >= 0 && !onBase {
-				row.PR = f.PRs[n].Number
-			}
-			f.Runs = append(f.Runs, row)
-		}
-	}
-	all := map[string][]wire.CIRun{}
-	of := func(repo string, branch func(string) bool) []wire.CIRun {
-		if all[repo] == nil {
-			all[repo], _ = x.o.Docs.Runs(repo)
-			newestFirst(all[repo])
-		}
-		var out []wire.CIRun
-		for _, r := range all[repo] {
-			if branch(r.HeadBranch) {
-				out = append(out, r)
-			}
-		}
-		return out
-	}
+	pick := runPick{docs: x.o.Docs, f: f, seen: map[string]bool{}, all: map[string][]wire.CIRun{}}
 	repos := slices.Collect(maps.Keys(linked))
 	for _, p := range f.PRs {
-		add(p.Repo, of(p.Repo, func(b string) bool { return b == p.Head }), false)
+		pick.add(p.Repo, pick.of(p.Repo, func(b string) bool { return b == p.Head }), false)
 		repos = append(repos, p.Repo)
 	}
 	for _, repo := range slices.Sorted(maps.Keys(linked)) {
-		add(repo, linked[repo], false)
+		pick.add(repo, linked[repo], false)
 	}
 	slices.Sort(repos)
 	for _, repo := range slices.Compact(repos) {
-		var bases []string
-		for _, p := range f.PRs {
-			if p.Repo == repo {
-				bases = append(bases, p.Base)
-			}
-		}
-		if len(bases) == 0 {
-			bases = []string{"main", "develop"}
-		}
-		add(repo, of(repo, func(b string) bool { return slices.Contains(bases, b) }), true)
+		bases := f.bases(repo)
+		pick.add(repo, pick.of(repo, func(b string) bool { return slices.Contains(bases, b) }), true)
 	}
 	f.CI = ciWord(linked)
+	x.failedJobs(ctx, f)
+}
+
+// failedJobs reads the jobs of the first failed runs.
+func (x *Context) failedJobs(ctx context.Context, f *Facts) {
 	read := 0
 	for n := range f.Runs {
 		r := &f.Runs[n]
