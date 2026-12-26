@@ -28,17 +28,17 @@ func CheckArgs(args []ActionArg, input json.RawMessage) error {
 func checkObject(args []ActionArg, v any, name, prefix string) error {
 	m, ok := v.(map[string]any)
 	if !ok && v != nil {
-		return fmt.Errorf("%s must be an object.", name)
+		return fmt.Errorf("%s must be an object.", name) //nolint:staticcheck // a person reads the text
 	}
 	for _, k := range slices.Sorted(maps.Keys(m)) {
 		if !slices.ContainsFunc(args, func(a ActionArg) bool { return a.Name == k }) {
-			return fmt.Errorf("Unknown arg %s.", prefix+k)
+			return fmt.Errorf("Unknown arg %s.", prefix+k) //nolint:staticcheck // a person reads the text
 		}
 	}
 	for _, a := range args {
 		if m[a.Name] == nil {
 			if a.Required {
-				return fmt.Errorf("The arg %s is missing.", prefix+a.Name)
+				return fmt.Errorf("The arg %s is missing.", prefix+a.Name) //nolint:staticcheck // a person reads the text
 			}
 			continue
 		}
@@ -49,7 +49,7 @@ func checkObject(args []ActionArg, v any, name, prefix string) error {
 	return nil
 }
 
-func checkValue(a ActionArg, v any, name string) error {
+func checkValue(a ActionArg, v any, name string) error { //nolint:gocyclo // one case for each arg type
 	ok := false
 	var list []any
 	switch a.Type {
@@ -94,7 +94,7 @@ func checkValue(a ActionArg, v any, name string) error {
 		}
 	}
 	if !ok {
-		return fmt.Errorf("The arg %s must be of type %s.", name, a.Type)
+		return fmt.Errorf("The arg %s must be of type %s.", name, a.Type) //nolint:staticcheck // a person reads the text
 	}
 	return nil
 }
