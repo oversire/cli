@@ -18,7 +18,6 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/aijobs"
-	"github.com/oversire/cli/alerts"
 	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/cleanup"
 	"github.com/oversire/cli/events"
@@ -29,6 +28,7 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/flow/conduct"
+	"github.com/oversire/cli/internal/notify/alerts"
 
 	"github.com/oversire/cli/internal/code/openin"
 	"github.com/oversire/cli/internal/flow/pace"

@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/alerts"
 	"github.com/oversire/cli/catalog"
 	"github.com/oversire/cli/enhance"
 	"github.com/oversire/cli/events"
@@ -23,6 +22,7 @@ import (
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/notify/alerts"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/hooks"
 

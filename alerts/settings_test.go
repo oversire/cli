@@ -1,4 +1,5 @@
-package alerts
+// Package alerts_test drives the cloud alert actions of internal/notify/alerts through the action table.
+package alerts_test
 
 import (
 	"bytes"
@@ -15,13 +16,15 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/notify/alerts"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -38,7 +41,6 @@ type alertsCloud struct {
 	errText string // the {error} of a refusal
 	test    string // the answer of a test
 	calls   []string
-	codes   int
 }
 
 func fixture(t *testing.T, name string) []byte {
@@ -56,11 +58,6 @@ func (f *alertsCloud) serve(t *testing.T) *httptest.Server {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		body, _ := io.ReadAll(r.Body)
-		if r.URL.Path == "/v1/pairing" {
-			f.codes++
-			fmt.Fprint(w, `{"code":"REPORT99"}`)
-			return
-		}
 		read := r.Method == http.MethodGet && r.URL.Path == "/v1/alerts"
 		status := f.status
 		if read {
@@ -95,13 +92,10 @@ func (f *alertsCloud) serve(t *testing.T) *httptest.Server {
 }
 
 type settingsRig struct {
-	*rig
+	rows  *events.Store
 	cloud *alertsCloud
-	s     *Settings
 	acts  *action.Book
 	log   *bytes.Buffer
-	pairs atomic.Int32
-	now   time.Time
 }
 
 type lockedWriter struct {
@@ -115,11 +109,16 @@ func (w *lockedWriter) Write(p []byte) (int, error) {
 	return w.b.Write(p)
 }
 
+// homeGroup is a group with mbp, this daemon, as home.
+type homeGroup struct{}
+
+func (homeGroup) Info() (id, home string) { return "g1", "mbp" }
+func (homeGroup) Self() wire.GroupMember  { return wire.GroupMember{Machine: "mbp"} }
+
 // newSettingsRig makes the settings of a home daemon that reports, with a sign-in when signedIn is true.
 func newSettingsRig(t *testing.T, signedIn bool) *settingsRig {
 	t.Helper()
-	g := &settingsRig{rig: newRig(t), cloud: &alertsCloud{test: string(fixture(t, "alert-test-result/ok.json"))}, log: &bytes.Buffer{},
-		now: time.Date(2026, 12, 10, 14, 20, 20, 0, time.UTC)}
+	g := &settingsRig{rows: eventstest.Open(t, nil), cloud: &alertsCloud{test: string(fixture(t, "alert-test-result/ok.json"))}, log: &bytes.Buffer{}}
 	if err := json.Unmarshal(fixture(t, "alerts-state/paid.json"), &g.cloud.state); err != nil {
 		t.Fatal(err)
 	}
@@ -141,14 +140,14 @@ func newSettingsRig(t *testing.T, signedIn bool) *settingsRig {
 			t.Fatal(err)
 		}
 	}
-	pair := func(_ context.Context, _, code, _ string) (wire.PairResult, error) {
-		g.pairs.Add(1)
-		return wire.PairResult{Token: "r-token-" + code, DeviceID: "NEW1", Role: "reporter"}, nil
-	}
-	g.s = NewSettings(SettingsOptions{Cloud: account, Link: NewPairing(g.r, &memCreds{}, pair), Reporter: g.r,
-		Now: func() time.Time { return g.now }, Name: "mbp"})
+	reporter := alerts.NewReporter(alerts.ReporterConfig{Machine: "mbp", Book: alerts.NewBook(time.Now), Group: homeGroup{}, Rows: g.rows,
+		Log: slog.New(slog.DiscardHandler)})
+	reporter.SetHub(&alerts.HTTPHub{}, "DEV1")
+	now := time.Date(2026, 12, 10, 14, 20, 20, 0, time.UTC)
+	// A reporter that reports needs no link, so Settings gets no Link.
+	s := alerts.NewSettings(alerts.SettingsOptions{Cloud: account, Reporter: reporter, Now: func() time.Time { return now }, Name: "mbp"})
 	g.acts = action.NewBook(action.Options{Machine: "mbp", Log: log})
-	g.acts.Add(g.s.Actions()...)
+	g.acts.Add(s.Actions()...)
 	return g
 }
 
@@ -292,84 +291,5 @@ func TestSettings(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// With the alerts on, a read links a daemon that does not report.
-func TestSettingsLink(t *testing.T) {
-	refused := func(g *settingsRig) {
-		g.hub.err = ErrUnauthorized
-		g.r.Tick(context.Background())
-	}
-	unpaired := func(g *settingsRig) { g.r.hub = nil }
-	noReporter := func(g *settingsRig) { g.cloud.state.Reporter = nil }
-	for _, tc := range []struct {
-		name string
-		set  []func(*settingsRig)
-		link bool
-	}{
-		{name: "no reporter in the cloud and no credential", set: []func(*settingsRig){noReporter, unpaired}, link: true},
-		{name: "a daemon with no credential", set: []func(*settingsRig){unpaired}, link: true},
-		{name: "a refused reporter gets a new code", set: []func(*settingsRig){refused}, link: true},
-		{name: "a daemon that reports with its runner credential", set: []func(*settingsRig){noReporter}},
-		{name: "a cloud with a reporter and a daemon that starts"},
-		{name: "alerts off", set: []func(*settingsRig){unpaired, func(g *settingsRig) { g.cloud.state.Settings.Enabled = false }}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			g := newSettingsRig(t, true)
-			for _, set := range tc.set {
-				set(g)
-			}
-			g.run(t, "alerts.show", "", "")
-			if !tc.link {
-				if !g.s.linked.IsZero() {
-					t.Fatal("a link try")
-				}
-				return
-			}
-			g.until(t, func() bool { return g.r.Status().State == wire.AlertsReporting && g.pairs.Load() == 1 })
-			// One try in 10 minutes.
-			g.r.hub = nil
-			g.now = g.now.Add(linkEvery - time.Second)
-			g.run(t, "alerts.show", "", "")
-			if n := g.codes(); n != 1 {
-				t.Fatal("codes", n)
-			}
-			g.now = g.now.Add(time.Second)
-			g.run(t, "alerts.show", "", "")
-			g.until(t, func() bool { return g.codes() == 2 })
-		})
-	}
-}
-
-// An error of the link shows in the alert state of the daemon, not as an error of the command.
-func TestSettingsLinkError(t *testing.T) {
-	g := newSettingsRig(t, true)
-	g.r.hub = nil
-	g.s.o.Link = NewPairing(g.r, &memCreds{}, func(context.Context, string, string, string) (wire.PairResult, error) {
-		return wire.PairResult{}, fmt.Errorf("The hub answered 410: expired")
-	})
-	if res := g.run(t, "alerts.show", "", ""); res.Status != wire.AppCallOK {
-		t.Fatal(res)
-	}
-	const want = "The cloud refused the code of mbp: The hub answered 410: expired"
-	g.until(t, func() bool { return g.r.Status().Error == want })
-	if res := g.run(t, "alerts.show", "", ""); !strings.Contains(string(res.Data), `"error":"`+want+`"`) {
-		t.Fatal(string(res.Data))
-	}
-}
-
-func (g *settingsRig) codes() int {
-	g.cloud.mu.Lock()
-	defer g.cloud.mu.Unlock()
-	return g.cloud.codes
-}
-
-func (g *settingsRig) until(t *testing.T, ok func() bool) {
-	t.Helper()
-	for end := time.Now().Add(5 * time.Second); !ok(); time.Sleep(time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatal("no change in 5 s")
-		}
 	}
 }

@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/alerts"
 	"github.com/oversire/cli/events/eventstest"
+	"github.com/oversire/cli/internal/notify/alerts"
 )
 
 const testWebhook = "https://discord.com/api/webhooks/1/x"

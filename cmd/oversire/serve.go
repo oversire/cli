@@ -12,7 +12,6 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/aijobs"
-	"github.com/oversire/cli/alerts"
 	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/catalog"
@@ -35,6 +34,7 @@ import (
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/gitwatch"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/notify/alerts"
 	"github.com/oversire/cli/internal/session/approve"
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 

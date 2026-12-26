@@ -15,8 +15,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/fleet"
 )
 
 const (
@@ -39,7 +42,7 @@ var (
 
 // Hub takes the reports.
 type Hub interface {
-	Report(ctx context.Context, r wire.WaitReport) (wire.WaitReportAnswer, error)
+	Report(ctx context.Context, r WaitReport) (WaitReportAnswer, error)
 }
 
 // HTTPHub posts the reports to <Base>/v1/alerts/report.
@@ -47,8 +50,8 @@ type HTTPHub struct {
 	Base, Token string
 }
 
-func (h *HTTPHub) Report(ctx context.Context, r wire.WaitReport) (wire.WaitReportAnswer, error) {
-	var ans wire.WaitReportAnswer
+func (h *HTTPHub) Report(ctx context.Context, r WaitReport) (WaitReportAnswer, error) {
+	var ans WaitReportAnswer
 	body, err := json.Marshal(r)
 	if err != nil {
 		return ans, err
@@ -82,13 +85,13 @@ func (h *HTTPHub) Report(ctx context.Context, r wire.WaitReport) (wire.WaitRepor
 
 // Appender writes event rows (events.Store).
 type Appender interface {
-	Append(ctx context.Context, drafts []wire.EventDraft) ([]wire.Event, error)
+	Append(ctx context.Context, drafts []event.Draft) ([]event.Record, error)
 }
 
 // Group tells the home of the group (group.Store). No home means no group: this daemon is home.
 type Group interface {
 	Info() (id, home string)
-	Self() wire.GroupMember
+	Self() fleet.GroupMember
 }
 
 type ReporterConfig struct {
@@ -98,7 +101,7 @@ type ReporterConfig struct {
 	Group   Group
 	Rows    Appender
 	// Runs gives the queued and running Verify runs of the group. nil: no queue check.
-	Runs      func(ctx context.Context) ([]wire.VerifyRun, error)
+	Runs      func(ctx context.Context) ([]checks.VerifyRun, error)
 	Web       func() string // the base of the /go/ links; "" gives no link
 	StatePath string        // <data>/alerts.json
 	Log       *slog.Logger
@@ -107,11 +110,11 @@ type ReporterConfig struct {
 
 // saved is the content of <data>/alerts.json: the last settings, the outcome cursor and the open queue waits.
 type saved struct {
-	Settings     wire.ReporterSettings `json:"settings"`
-	EverySec     int                   `json:"everySec,omitempty"`
-	Cursor       int64                 `json:"cursor"`
-	LastReportAt *time.Time            `json:"lastReportAt,omitempty"`
-	Queues       []wire.ReportedWait   `json:"queues,omitempty"`
+	Settings     ReporterSettings `json:"settings"`
+	EverySec     int              `json:"everySec,omitempty"`
+	Cursor       int64            `json:"cursor"`
+	LastReportAt *time.Time       `json:"lastReportAt,omitempty"`
+	Queues       []ReportedWait   `json:"queues,omitempty"`
 }
 
 // Reporter sends the open waits to the hub on each change and at the interval of the hub.
@@ -286,21 +289,21 @@ func (r *Reporter) save(st saved) {
 }
 
 // build makes the report from the book. It checks the Verify queues and the sessions of the machines with open waits first.
-func (r *Reporter) build(ctx context.Context, st saved) wire.WaitReport {
+func (r *Reporter) build(ctx context.Context, st saved) WaitReport {
 	r.checkQueues(ctx)
 	machines := r.cfg.Book.Machines()
 	if !slices.Contains(machines, r.cfg.Machine) {
 		machines = append(machines, r.cfg.Machine)
 	}
 	checks := r.cfg.Checker.Check(ctx, machines)
-	rep := wire.WaitReport{Machine: r.cfg.Machine, At: r.cfg.Now().UTC(), Waits: []wire.ReportedWait{}, Ended: []wire.EndedWait{},
-		Machines: []wire.ReportedMachine{}, Ack: st.Cursor}
+	rep := WaitReport{Machine: r.cfg.Machine, At: r.cfg.Now().UTC(), Waits: []ReportedWait{}, Ended: []EndedWait{},
+		Machines: []ReportedMachine{}, Ack: st.Cursor}
 	for _, m := range machines {
 		c := checks[m]
 		if c.Reachable {
 			r.cfg.Book.Gone(m, func(s string) bool { return c.Alive[s] })
 		}
-		rep.Machines = append(rep.Machines, wire.ReportedMachine{Machine: m, CheckedAt: c.At.UTC(), Reachable: c.Reachable})
+		rep.Machines = append(rep.Machines, ReportedMachine{Machine: m, CheckedAt: c.At.UTC(), Reachable: c.Reachable})
 	}
 	ended := r.cfg.Book.TakeEnded()
 	if !st.Settings.Enabled {
@@ -315,8 +318,8 @@ func (r *Reporter) build(ctx context.Context, st saved) wire.WaitReport {
 		out := w.Report
 		out.StartedAt = out.StartedAt.UTC()
 		// The text of a queue wait holds no user text.
-		if (st.Settings.IncludeText || out.Request == wire.AlertVerifyQueue) && w.Text != "" {
-			out.Text = wire.ClipWithEllipsis(w.Text, maxText)
+		if (st.Settings.IncludeText || out.Request == AlertVerifyQueue) && w.Text != "" {
+			out.Text = app.ClipWithEllipsis(w.Text, maxText)
 		}
 		if web != "" && out.Item != "" {
 			out.Link = strings.TrimRight(web, "/") + "/go/item/" + out.Item
@@ -330,7 +333,7 @@ func (r *Reporter) build(ctx context.Context, st saved) wire.WaitReport {
 }
 
 // answered keeps the settings, writes the outcome rows and moves the cursor.
-func (r *Reporter) answered(ctx context.Context, before saved, ans wire.WaitReportAnswer) time.Duration {
+func (r *Reporter) answered(ctx context.Context, before saved, ans WaitReportAnswer) time.Duration {
 	at := r.cfg.Now().UTC()
 	next := saved{Settings: ans.Settings, EverySec: ans.EverySec, Cursor: before.Cursor, LastReportAt: &at}
 	if len(ans.Outcomes) > 0 {
@@ -358,45 +361,45 @@ func (r *Reporter) answered(ctx context.Context, before saved, ans wire.WaitRepo
 }
 
 // Status is the alert state for DaemonInfo.Alerts.
-func (r *Reporter) Status() wire.DaemonAlerts {
+func (r *Reporter) Status() DaemonAlerts {
 	home, _ := r.Home()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	d := wire.DaemonAlerts{Device: r.device, LastReportAt: r.st.LastReportAt, Error: r.err}
+	d := DaemonAlerts{Device: r.device, LastReportAt: r.st.LastReportAt, Error: r.err}
 	switch {
 	case r.hub == nil:
-		d.State = wire.AlertsUnpaired
+		d.State = AlertsUnpaired
 	case r.refused:
-		d.State = wire.AlertsRefused
+		d.State = AlertsRefused
 	case !home:
-		d.State = wire.AlertsNotHome
+		d.State = AlertsNotHome
 	case r.fails > 0:
-		d.State = wire.AlertsSilent
+		d.State = AlertsSilent
 	case r.st.EverySec > 0 && !r.st.Settings.Enabled:
-		d.State = wire.AlertsOff
+		d.State = AlertsOff
 	default:
-		d.State = wire.AlertsReporting
+		d.State = AlertsReporting
 	}
 	return d
 }
 
 // OutcomeRows makes one event row for each outcome. The ids are fixed, so a repeat outcome adds no row.
 // machine is the machine of a row with no wait. No row holds a URL or the request text.
-func OutcomeRows(machine string, outcomes []wire.AlertOutcome) []wire.EventDraft {
-	var out []wire.EventDraft
+func OutcomeRows(machine string, outcomes []AlertOutcome) []event.Draft {
+	var out []event.Draft
 	for _, o := range outcomes {
-		d := wire.EventDraft{At: o.At, Item: o.Item, Repo: o.Repo, Session: o.Session, Corr: o.Wait, Machine: o.Machine,
-			ActorType: wire.ActorSystem, Actor: "cloud-alerts", Via: "cloud"}
+		d := event.Draft{At: o.At, Item: o.Item, Repo: o.Repo, Session: o.Session, Corr: o.Wait, Machine: o.Machine,
+			ActorType: event.ActorSystem, Actor: "cloud-alerts", Via: "cloud"}
 		if d.At.IsZero() {
 			continue
 		}
-		queue := o.Request == wire.AlertVerifyQueue
+		queue := o.Request == AlertVerifyQueue
 		if queue {
 			d.Session = ""
 		}
 		var payload map[string]any
 		switch o.Kind {
-		case wire.OutcomeSent:
+		case OutcomeSent:
 			if o.Wait == "" {
 				continue
 			}
@@ -404,14 +407,14 @@ func OutcomeRows(machine string, outcomes []wire.AlertOutcome) []wire.EventDraft
 			if delay < 1 {
 				delay = max(1, o.WaitedSec/60)
 			}
-			d.ID, d.Kind = "cloud-alert:"+o.Wait+":sent", wire.KindAlertSent
+			d.ID, d.Kind = "cloud-alert:"+o.Wait+":sent", KindAlertSent
 			d.Summary = fmt.Sprintf("Alert sent: %s, after %d min, to %d %s", o.Request, delay, o.Channels, plural(o.Channels, "channel"))
 			payload = map[string]any{"wait": o.Wait, "request": o.Request, "delayMin": delay, "channels": o.Channels}
-		case wire.OutcomeSkipped:
+		case OutcomeSkipped:
 			if o.Wait == "" {
 				continue
 			}
-			d.ID, d.Kind = "cloud-alert:"+o.Wait+":skipped", wire.KindAlertSkipped
+			d.ID, d.Kind = "cloud-alert:"+o.Wait+":skipped", KindAlertSkipped
 			why := skipText(o.Reason)
 			if queue && o.Reason == "sessionGone" {
 				why = "ended: the queue is clear"
@@ -421,11 +424,11 @@ func OutcomeRows(machine string, outcomes []wire.AlertOutcome) []wire.EventDraft
 			if o.WaitedSec > 0 {
 				payload["waitedSec"] = o.WaitedSec
 			}
-		case wire.OutcomeChannelPaused:
+		case OutcomeChannelPaused:
 			if o.Channel == "" {
 				continue
 			}
-			d.ID, d.Kind = fmt.Sprintf("cloud-alert:channel:%s:paused:%d", o.Channel, o.At.UnixMilli()), wire.KindAlertChannelPaused
+			d.ID, d.Kind = fmt.Sprintf("cloud-alert:channel:%s:paused:%d", o.Channel, o.At.UnixMilli()), KindAlertChannelPaused
 			if d.Machine == "" {
 				d.Machine = machine
 			}

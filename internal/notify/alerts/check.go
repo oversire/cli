@@ -6,21 +6,22 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session"
 )
 
 // ListFunc reads the live sessions of a member of the group (server.MemberSessions).
-type ListFunc func(ctx context.Context, base, token string) ([]wire.DaemonSession, error)
+type ListFunc func(ctx context.Context, base, token string) ([]session.DaemonSession, error)
 
 // Local lists the sessions of this machine (session.Book).
 type Local interface {
-	All() []wire.DaemonSession
+	All() []session.DaemonSession
 }
 
 // Members gives the endpoints of the other machines of the group (group.Store).
 type Members interface {
 	MemberEndpoint(machine string) (base, token string, ok bool)
-	Self() wire.GroupMember
+	Self() fleet.GroupMember
 }
 
 // MachineCheck is the result for one machine. At is the time of the last good check.
@@ -51,7 +52,7 @@ func (c *Checker) Check(ctx context.Context, machines []string) map[string]Machi
 	self := c.members.Self().Machine
 	out := map[string]MachineCheck{}
 	for _, m := range machines {
-		var list []wire.DaemonSession
+		var list []session.DaemonSession
 		var err error
 		if m == self {
 			list = c.local.All()
@@ -79,7 +80,7 @@ func (c *Checker) Check(ctx context.Context, machines []string) map[string]Machi
 	return out
 }
 
-func (c *Checker) remote(ctx context.Context, machine string) ([]wire.DaemonSession, error) {
+func (c *Checker) remote(ctx context.Context, machine string) ([]session.DaemonSession, error) {
 	base, token, ok := c.members.MemberEndpoint(machine)
 	if !ok {
 		return nil, fmt.Errorf("alerts: no endpoint for %s", machine)
