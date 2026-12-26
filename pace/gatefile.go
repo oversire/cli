@@ -7,8 +7,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/core/config"
+	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 )
 
 // EntryKind tells how a gate entry names the calls of a worker.
@@ -60,7 +60,7 @@ func WriteGateFile(path string, f GateFile) error { return config.WriteJSON(path
 // Match finds the entry of a call. A subagent entry matches the agent id, and for OpenCode the session id too: the
 // plugin names each session of a task by its own id. A session entry matches OVERSIRE_SESSION, the Orca pane (not
 // for OpenCode: the pane of the shared service), the harness session id and "cli:" with that id.
-func (f GateFile) Match(c hooks.GateCall) (GateEntry, bool) {
+func (f GateFile) Match(c sessionhooks.GateCall) (GateEntry, bool) {
 	open := isOpenCode(c.Harness)
 	for _, e := range f.Entries {
 		if e.Kind != KindSubagent {

@@ -3,6 +3,7 @@ package hooks
 import (
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -142,16 +143,19 @@ func TestCodexMap(t *testing.T) {
 }
 
 func TestToolInputText(t *testing.T) {
-	long := make([]byte, 0, 400)
-	for range 400 {
-		long = append(long, 'a')
+	input := func(toolInput any) string {
+		payload, _ := json.Marshal(map[string]any{"session_id": "s1", "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": toolInput})
+		patch, ok := Claude{}.Map(Event{Harness: "claude", Name: "PermissionRequest", Payload: payload})
+		if !ok || patch.ToolInput == nil {
+			t.Fatalf("no tool input: %+v", patch)
+		}
+		return *patch.ToolInput
 	}
-	raw, _ := json.Marshal(map[string]string{"command": string(long)})
-	if got := []rune(ToolInputText(raw)); len(got) != maxToolInput || got[len(got)-1] != '…' {
+	if got := []rune(input(map[string]string{"command": strings.Repeat("a", 400)})); len(got) != maxToolInput || got[len(got)-1] != '…' {
 		t.Fatalf("clip: %d", len(got))
 	}
-	if ToolInputText(nil) != "" || ToolInputText(json.RawMessage("null")) != "" {
-		t.Fatal("empty input")
+	if got := input(nil); got != "" {
+		t.Fatalf("empty input: %q", got)
 	}
 }
 

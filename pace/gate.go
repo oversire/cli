@@ -6,13 +6,13 @@ import (
 	"slices"
 	"time"
 
-	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/core/shellcmd"
+	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/internal/session/spankind"
 )
 
 // Gate is the pace gate of the pre-tool hook. It reads the gate file that the daemon writes and makes no network
-// call. A missing, bad or old file refuses nothing. It implements hooks.Gate and hooks.CallGate.
+// call. A missing, bad or old file refuses nothing. It implements hook.Gate and sessionhooks.CallGate.
 type Gate struct {
 	path  string
 	clock func() time.Time
@@ -31,7 +31,7 @@ func (g *Gate) Refuse(_, _ string, _ json.RawMessage) (string, bool) { return ""
 // RefuseCall gives the reason of a refused call. A call with no identity, or of a session that OverSire did not
 // start, is never refused. slow refuses a test or build command and a subagent tool. park refuses each tool but
 // a commit, a folder change and the report commands.
-func (g *Gate) RefuseCall(c hooks.GateCall) (string, bool) {
+func (g *Gate) RefuseCall(c sessionhooks.GateCall) (string, bool) {
 	if c.Session == "" && c.Agent == "" && c.Env.OversireSession == "" && c.Env.PaneKey == "" {
 		return "", false
 	}

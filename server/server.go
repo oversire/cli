@@ -23,6 +23,7 @@ import (
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/proc"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -50,18 +51,6 @@ type Health struct {
 	OK      bool          `json:"ok"`
 	Uptime  int64         `json:"uptime"`
 	Sources HealthSources `json:"sources"`
-}
-
-// HookCall is the body of POST /v1/hooks/{harness}, and one line of the hook spool.
-type HookCall struct {
-	Env     wire.HookEnv    `json:"env"`
-	Payload json.RawMessage `json:"payload"`
-	// Redirected is true when the hook refused the tool call of this PreToolUse payload.
-	Redirected bool `json:"redirected,omitempty"`
-	// Redirect names the gate that refused ("ci", "verify" or "pace"). A line with only Redirected is a CI refusal.
-	Redirect string `json:"redirect,omitempty"`
-	// Approval is what the check of a PermissionRequest decided. nil: no decision.
-	Approval *wire.HookApproval `json:"approval,omitempty"`
 }
 
 type addrSource interface {
@@ -697,7 +686,7 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusServiceUnavailable, "hooks are off")
 		return
 	}
-	var call HookCall
+	var call session.HookCall
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxHookBody)).Decode(&call); err != nil {
 		WriteError(w, http.StatusBadRequest, "bad hook call")
 		return

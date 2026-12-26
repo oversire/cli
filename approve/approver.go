@@ -3,8 +3,8 @@ package approve
 import (
 	"os"
 
-	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -20,7 +20,7 @@ func NewApprover(p config.Paths, getenv func(string) string) *Approver {
 }
 
 // Approve gives the verdict for one call, or nil when no rule decides. A file error gives nil.
-func (a *Approver) Approve(r hooks.ApprovalRequest) *wire.HookApproval {
+func (a *Approver) Approve(r session.ApprovalRequest) *wire.HookApproval {
 	s, err := Load(a.Paths.Approvals())
 	if err != nil || !s.AutoApprove {
 		return nil

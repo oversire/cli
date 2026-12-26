@@ -2,7 +2,7 @@ package ciredirect
 
 import "encoding/json"
 
-// Gate refuses the shell calls that poll CI. It implements hooks.Gate.
+// Gate refuses the shell calls that poll CI. It implements hook.Gate.
 type Gate struct{ rules Rules }
 
 func NewGate() *Gate { return &Gate{} }

@@ -289,6 +289,18 @@ func AgentActor(harness, model string) string {
 	return harness + "/" + model
 }
 
+// AgentMain is the value of the agent filter for the main session.
+// The filter: "" = all agents, AgentMain = the main session, any other value = a subagent id.
+const AgentMain = "main"
+
+// YouSpan is one wait on you that the hook calls show: an approval or a question at the end of a turn.
+// Session is the harness session id. usage stores it as a "you" span of the hooks.
+type YouSpan struct {
+	ID, Harness, Session, Sub, Name, Subagent, SubagentType string
+	Start, End                                              time.Time
+	Approx                                                  bool
+}
+
 // SessionSummary is the AI summary of a session, as the machine of the session keeps it.
 type SessionSummary struct {
 	Done      []string  `json:"done"`

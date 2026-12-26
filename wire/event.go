@@ -1,8 +1,6 @@
 package wire
 
 import (
-	"time"
-
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
@@ -45,11 +43,7 @@ const (
 type EventDraft = event.Draft
 
 // Event is one row of the events table: a draft plus its place on the daemon that answers.
-type Event struct {
-	Seq    int64     `json:"seq"`
-	SeenAt time.Time `json:"seenAt"`
-	EventDraft
-}
+type Event = event.Record
 
 // EventQuery is the URL query of GET /v1/items/{key}/events.
 type EventQuery struct {

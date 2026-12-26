@@ -6,8 +6,8 @@ import (
 
 	agentvisor "github.com/trebi-ai/agent-visor"
 
-	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/agent/agentaccount"
+	"github.com/oversire/cli/internal/cli/hook"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
@@ -45,4 +45,4 @@ func (*localSessions) SessionUsage() usage.VisorUsageReader { return nil }
 func idleRuntime() runtime.Runtime { return nil }
 
 // visorHook: Windows has no visor.
-func visorHook(func(string) string, string) hooks.Forwarder { return nil }
+func visorHook(func(string) string, string) hook.Forwarder { return nil }
