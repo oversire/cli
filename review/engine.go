@@ -164,7 +164,7 @@ func (e *Engine) List(ctx context.Context, kind wire.ReviewKind, f Fold) (wire.R
 				continue // computing; the next read has it
 			}
 			if st.Err != nil {
-				e.Log.Debug("review group", "group", g.Dir(), "err", st.Err)
+				e.Log.DebugContext(ctx, "review group", "group", g.Dir(), "err", st.Err)
 				continue
 			}
 			rows = append(rows, e.summary(g, st))
@@ -303,7 +303,7 @@ func (e *Engine) landedDetail(ctx context.Context, d wire.ReviewDetail, key stri
 		}
 		files, err := e.d.Git.landedFiles(ctx, l)
 		if app.NotFound.Of(err) {
-			e.Log.Debug("review landed files", "key", key, "repo", l.Name, "err", err)
+			e.Log.DebugContext(ctx, "review landed files", "key", key, "repo", l.Name, "err", err)
 			continue
 		}
 		if err != nil {
@@ -390,21 +390,8 @@ func (e *Engine) codeSummary(ctx context.Context, g group) (wire.ReviewSummary, 
 func (e *Engine) summary(g group, st groupState) wire.ReviewSummary {
 	key := g.Key()
 	s := wire.ReviewSummary{Key: key, Kind: wire.ReviewCode, Machine: e.d.Machine, Root: g.Root, Group: g.Rel(),
-		Repos: append([]wire.ReviewRepo{}, st.Repos...), Subitems: []string{}}
-	newest := st.Newest
-	for _, r := range s.Repos {
-		if len(r.Commits) > 0 && s.Title == "" {
-			s.Title = r.Commits[len(r.Commits)-1].Subject
-		}
-		for _, c := range r.Commits {
-			for _, k := range c.Items {
-				if k != key && !slices.Contains(s.Subitems, k) {
-					s.Subitems = append(s.Subitems, k)
-				}
-			}
-		}
-	}
-	slices.Sort(s.Subitems)
+		Repos: append([]wire.ReviewRepo{}, st.Repos...)}
+	s.Title, s.Subitems = fromCommits(key, s.Repos)
 	ses, rs := e.sessionOf(wire.ReviewCode, key, g.Dir())
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -413,17 +400,42 @@ func (e *Engine) summary(g group, st groupState) wire.ReviewSummary {
 		r = e.rec(wire.ReviewCode, key) // keep the agent for a new session after this one ends
 		r.Root = g.Root
 	}
-	e.fill(&s, r, ses, rs, newest)
+	e.fill(&s, r, ses, rs, st.Newest)
+	s.State = codeState(r, rs, s.Repos)
+	return s
+}
+
+// fromCommits gives the title of a review, the oldest subject of the first repo with one, and the other item keys.
+func fromCommits(key string, repos []wire.ReviewRepo) (title string, items []string) {
+	items = []string{}
+	for _, r := range repos {
+		if len(r.Commits) > 0 && title == "" {
+			title = r.Commits[len(r.Commits)-1].Subject
+		}
+		for _, c := range r.Commits {
+			for _, k := range c.Items {
+				if k != key && !slices.Contains(items, k) {
+					items = append(items, k)
+				}
+			}
+		}
+	}
+	slices.Sort(items)
+	return title, items
+}
+
+// codeState is the state of a code review. r can be nil.
+func codeState(r *record, rs wire.ReviewSession, repos []wire.ReviewRepo) wire.ReviewState {
 	switch {
 	case rs.State == wire.ReviewSessionWorking:
-		s.State = wire.ReviewWaiting
+		return wire.ReviewWaiting
 	case r != nil && r.Conflict,
-		r != nil && r.ReadyAt != nil && slices.ContainsFunc(s.Repos, func(x wire.ReviewRepo) bool { return x.Merge == wire.MergeConflict }):
-		s.State = wire.ReviewConflict
-	case r != nil && r.MergedAt != nil && (r.Mode == wire.ReviewModePR || !slices.ContainsFunc(s.Repos, func(x wire.ReviewRepo) bool { return x.Ahead > 0 })):
-		s.State = wire.ReviewMerged
+		r != nil && r.ReadyAt != nil && slices.ContainsFunc(repos, func(x wire.ReviewRepo) bool { return x.Merge == wire.MergeConflict }):
+		return wire.ReviewConflict
+	case r != nil && r.MergedAt != nil && (r.Mode == wire.ReviewModePR || !slices.ContainsFunc(repos, func(x wire.ReviewRepo) bool { return x.Ahead > 0 })):
+		return wire.ReviewMerged
 	}
-	return s
+	return wire.ReviewReadyState
 }
 
 // goneSummary is the summary of a merged code review whose group is gone.
