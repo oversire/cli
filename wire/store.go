@@ -5,6 +5,7 @@ import (
 
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 const (
@@ -23,13 +24,8 @@ type AgentLink struct {
 	At        time.Time    `json:"at"`
 }
 
-// ReadMark is a record of read-marks (store.json $defs.ReadMark): what the user saw of one item. ID is the item key
-// in upper case. A nil ReadAt is "not read".
-type ReadMark struct {
-	ID       string     `json:"id"`
-	ReadAt   *time.Time `json:"readAt,omitempty"`
-	LookedAt *time.Time `json:"lookedAt,omitempty"` // the last look at the item page
-}
+// ReadMark is what the user saw of one item.
+type ReadMark = work.ReadMark
 
 // QueueLaneState is a record of queue-lane-state (store.json $defs.QueueLaneState). The id is the project.
 type QueueLaneState struct {

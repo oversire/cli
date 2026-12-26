@@ -89,6 +89,23 @@ type Record struct {
 	EventDraft
 }
 
+// EventQuery is the URL query of GET /v1/items/{key}/events.
+type EventQuery struct {
+	Item  string
+	Tree  bool
+	After int64
+	Kinds []string
+	Limit int
+}
+
+// EventPage is the answer of GET /v1/items/{key}/events.
+type EventPage struct {
+	Events []Record `json:"events"`
+	Next   int64    `json:"next"`
+	Head   int64    `json:"head"`
+	More   bool     `json:"more"`
+}
+
 // SubjectRef names any thing on the wire. Ref stays raw, because the runner only makes item subjects.
 type SubjectRef struct {
 	Kind string          `json:"kind"`

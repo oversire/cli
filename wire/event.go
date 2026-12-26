@@ -55,21 +55,10 @@ type EventCatalog = event.Catalog
 var LoadEventCatalog = event.LoadCatalog
 
 // EventQuery is the URL query of GET /v1/items/{key}/events.
-type EventQuery struct {
-	Item  string
-	Tree  bool
-	After int64
-	Kinds []string
-	Limit int
-}
+type EventQuery = event.EventQuery
 
 // EventPage is the answer of GET /v1/items/{key}/events.
-type EventPage struct {
-	Events []Event `json:"events"`
-	Next   int64   `json:"next"`
-	Head   int64   `json:"head"`
-	More   bool    `json:"more"`
-}
+type EventPage = event.EventPage
 
 // EventAppend is the body of POST /v1/events.
 type EventAppend struct {

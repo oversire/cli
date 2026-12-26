@@ -1,71 +1,20 @@
 package wire
 
-import "time"
+import (
+	"time"
 
-// ProjectPlan is the data of the action project.plan: the map and the timeline of one project (plan.json). A date is
-// YYYY-MM-DD. Start is today. End is the last day of the open work.
-type ProjectPlan struct {
-	Project   string         `json:"project"`
-	Start     string         `json:"start"`
-	End       string         `json:"end"`
-	Items     []PlanItem     `json:"items"` // each one after its blockers
-	Epics     []PlanEpic     `json:"epics"` // the open epics
-	External  []PlanExternal `json:"external"`
-	Edges     []PlanLink     `json:"edges"`
-	Relations PlanRelations  `json:"relations"`
-}
+	"github.com/oversire/cli/internal/tracker/work"
+)
 
-// PlanItem is one item of the plan. A done item has no dates and no slack.
-type PlanItem struct {
-	Key        string   `json:"key"`
-	Title      string   `json:"title"`
-	URL        string   `json:"url,omitempty"`
-	State      string   `json:"state"` // done, working, input, waits, nospec or ready
-	Epic       string   `json:"epic"`  // the id of the epic, or ""
-	Days       int      `json:"days"`
-	Start      string   `json:"start,omitempty"`
-	End        string   `json:"end,omitempty"` // the last day of the work
-	Slack      *int     `json:"slack,omitempty"`
-	Critical   bool     `json:"critical"`
-	NoSpec     bool     `json:"noSpec"`
-	Started    bool     `json:"started"`
-	Planning   bool     `json:"planning"`
-	Blockers   []string `json:"blockers"`   // open blockers in the plan
-	Dependents []string `json:"dependents"` // open items that wait on the item, also of external
-	External   []string `json:"external"`   // open blockers outside the plan
-}
-
-// PlanEpic is the progress of one open epic.
-type PlanEpic struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Done  int    `json:"done"`
-	Total int    `json:"total"`
-	Due   string `json:"due,omitempty"`
-	Late  int    `json:"late"` // the days that the forecast ends after the due day
-}
-
-// PlanExternal is an item outside the plan that has a link with an item of the plan. An item that no loaded project
-// has gives no title and no state.
-type PlanExternal struct {
-	Key     string `json:"key"`
-	Title   string `json:"title"`
-	Project string `json:"project"`
-	State   string `json:"state"` // the name of the status
-}
-
-// PlanLink is one drawn link: From blocks To.
-type PlanLink struct {
-	From string `json:"from"`
-	To   string `json:"to"`
-}
-
-// PlanRelations counts the relation reads of the plan.
-type PlanRelations struct {
-	Loaded int `json:"loaded"`
-	Total  int `json:"total"`
-	Failed int `json:"failed"`
-}
+// The map and the timeline of a project (plan.json), which internal/tracker/work holds.
+type (
+	ProjectPlan   = work.ProjectPlan
+	PlanItem      = work.PlanItem
+	PlanEpic      = work.PlanEpic
+	PlanExternal  = work.PlanExternal
+	PlanLink      = work.PlanLink
+	PlanRelations = work.PlanRelations
+)
 
 // QueueView is the data of the action queue.view: the queue of each project (plan.json).
 type QueueView struct {

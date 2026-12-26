@@ -20,6 +20,8 @@ type (
 	VendorFailure        = vendors.VendorFailure
 	VendorProjectLink    = vendors.VendorProjectLink
 	VendorMark           = vendors.VendorMark
+	VendorRefresh        = vendors.VendorRefresh
+	VendorRefreshAnswer  = vendors.VendorRefreshAnswer
 )
 
 // VendorDataState tells who reads the vendor data (vendor-data.json VendorDataState).
@@ -30,19 +32,4 @@ type VendorDataState struct {
 	Reader   string               `json:"reader"`
 	Missing  []string             `json:"missing"`
 	Accounts []VendorAccountState `json:"accounts"`
-}
-
-// VendorRefresh asks for a read now (vendor-data.json VendorRefresh). Wait is in seconds.
-type VendorRefresh struct {
-	Projects []ProjectRef `json:"projects,omitempty"`
-	Repos    []string     `json:"repos,omitempty"`
-	Wait     int          `json:"wait,omitempty"`
-	Marks    []VendorMark `json:"marks,omitempty"`
-	Hint     bool         `json:"hint,omitempty"`
-}
-
-// VendorRefreshAnswer is the answer to a VendorRefresh (vendor-data.json VendorRefreshAnswer).
-type VendorRefreshAnswer struct {
-	Done   bool            `json:"done"`
-	Failed []VendorFailure `json:"failed"`
 }
