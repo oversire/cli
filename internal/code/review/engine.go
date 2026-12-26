@@ -1,6 +1,7 @@
 // Package review is the review gate of the daemon (OVERSIRE-365). It finds the worktree groups with work to review
 // and the plans of Plan sessions, computes the diffs, keeps the comments and the rounds, sends a submitted round
-// to the session of the key, and merges a group locally. It never pushes.
+// to the session of the key, and merges a group locally. It never pushes. It also has the actions on the pull
+// requests and the step after the last merge of a review in pull request mode.
 package review
 
 import (

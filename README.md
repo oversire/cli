@@ -2126,12 +2126,13 @@ The layout:
 | `internal/flow/pace` | The types of the pace of the agent accounts and the pace rule of a prompt. |
 | `internal/flow/runbook` | The types of the runbook runs and of the runbooks of a project. |
 | `internal/flow/snap` | The types of the screenshot baskets of the home. |
+| `internal/flow/planner` | The signals of the Planner: the changed paths of each item and the area candidates of each repository. |
 | `internal/flow/launch` | The types of a start of a session: a new session, its choices and the agent link of an item. |
 | `internal/flow/aijobs` | The AI jobs of the daemon: the digest, the cause of a failed run, the findings rank, the status of a session, and its summary and questions. |
 | `internal/tracker/work` | The work on items: projects, items, epics, intake, the plan, the catch-up, their writes and their answer types. |
 | `internal/code/wtgroup` | The folders of a worktree group. |
 | `internal/code/binding` | The bindings of items to worktrees and the worktree scan. |
-| `internal/code/review` | The types of the review gate. |
+| `internal/code/review` | The review gate: its engine and types, the pull request actions and the step after the last merge. |
 | `internal/code/openin` | Shows a folder in the file manager or in a terminal of this machine. |
 | `internal/code/gitwatch` | Makes the git event rows from the reflogs, with kqueue on macOS. |
 | `service` | LaunchAgent, systemd unit and logon task. |

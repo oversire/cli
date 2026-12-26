@@ -17,15 +17,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/ticket"
-	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 const (
@@ -43,7 +41,7 @@ type Options struct {
 	Settings *settings.Book // the local folders of the projects
 	Bindings *binding.Index // the worktree group of an item
 	Git      proc.Git
-	Paths    fleet.Collection[wire.ChangedPaths]
+	Paths    fleet.Collection[session.ChangedPaths]
 	Areas    fleet.Collection[Candidate]
 	CanPlan  func() bool // a cloud account with the Planner (vendors.Cloud.CanPlan)
 	Owns     func() bool // this daemon owns the automatic work
@@ -80,36 +78,36 @@ func (s *Signals) Run(ctx context.Context) error {
 }
 
 // Actions gives the entries of the table.
-func (s *Signals) Actions() []action.Spec {
-	return []action.Spec{{ID: "area.scan", Title: "Scan imports", Kind: action.Change, Command: "area scan",
+func (s *Signals) Actions() []app.Action {
+	return []app.Action{{ID: "area.scan", Title: "Scan imports", Kind: app.ActionChange, Command: "area scan",
 		Help: "Reads the imports of the repository of a project and proposes code areas to the Planner. With no project, " +
 			"it reads each project with a local folder. Only paths leave the machine. It needs a cloud account.",
-		Args: []action.Arg{{Name: "project", Type: action.String, Help: "The project identifier, for example OVERSIRE."}},
+		Args: []app.ActionArg{{Name: "project", Type: app.ArgString, Help: "The project identifier, for example OVERSIRE."}},
 		Run:  s.runScan}}
 }
 
-func (s *Signals) runScan(ctx context.Context, c action.Call) (action.Answer, error) {
+func (s *Signals) runScan(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in struct {
 		Project string `json:"project"`
 	}
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	if !s.o.CanPlan() {
-		return action.Answer{}, action.NotAllowed("The Planner needs a cloud account. Run oversire cloud login on the home machine.")
+		return app.Answer{}, app.NotAllowed("The Planner needs a cloud account. Run oversire cloud login on the home machine.")
 	}
 	names := []string{in.Project}
 	if in.Project == "" {
 		names = slices.Sorted(maps.Keys(s.repos()))
 	}
 	if len(names) == 0 {
-		return action.Answer{}, action.NotAllowed("No loaded project has a local git repository.")
+		return app.Answer{}, app.NotAllowed("No loaded project has a local git repository.")
 	}
 	total := 0
 	for _, name := range names {
 		n, err := s.Scan(ctx, name)
 		if err != nil {
-			return action.Answer{}, err
+			return app.Answer{}, err
 		}
 		total += n
 	}
@@ -117,7 +115,7 @@ func (s *Signals) runScan(ctx context.Context, c action.Call) (action.Answer, er
 	if in.Project == "" {
 		what = fmt.Sprintf(". Projects: %d", len(names))
 	}
-	return action.Answer{Summary: fmt.Sprintf("Read the imports%s. Area candidates: %d.", what, total),
+	return app.Answer{Summary: fmt.Sprintf("Read the imports%s. Area candidates: %d.", what, total),
 		Data: map[string]any{"candidates": total}}, nil
 }
 
@@ -129,7 +127,7 @@ func (s *Signals) Scan(ctx context.Context, project string) (int, error) {
 	}
 	key, dir := p.Summary.Ref.StoreKey(), s.root(p)
 	if !isRepo(dir) {
-		return 0, action.NotAllowed("%s has no local git repository. Set the workspace root of the project.", p.Summary.Identifier)
+		return 0, app.NotAllowed("%s has no local git repository. Set the workspace root of the project.", p.Summary.Identifier)
 	}
 	s.mu.Lock()
 	s.scanned[key] = s.now()
@@ -155,7 +153,7 @@ func (s *Signals) Scan(ctx context.Context, project string) (int, error) {
 	c := Areas(files, module)
 	c.Project, c.At = key, s.now()
 	if !s.o.Owns() {
-		return 0, action.NotAllowed("This daemon does not run the automatic work now.")
+		return 0, app.NotAllowed("This daemon does not run the automatic work now.")
 	}
 	return len(c.Hubs) + len(c.Clusters), s.o.Areas.Put(key, c)
 }
@@ -198,7 +196,7 @@ func (s *Signals) scanDue(ctx context.Context) {
 			continue
 		}
 		if _, err := s.Scan(ctx, key); err != nil && ctx.Err() == nil {
-			s.o.Log.Warn("planner: scan the imports", "project", key, "err", err)
+			s.o.Log.Warn("planner: scan the imports", "project", key, "err", err) //nolint:sloglint // the line stays as it was
 		}
 	}
 }
@@ -212,8 +210,8 @@ func (s *Signals) sendPaths(ctx context.Context) {
 	dirs := map[string][]string{} // by item key
 	for _, x := range s.o.Sessions.All() {
 		switch x.State {
-		case wire.PhaseStarting, wire.PhaseWorking, wire.PhaseWaiting:
-			if key, ok := ticket.ItemOf(x); ok {
+		case session.PhaseStarting, session.PhaseWorking, session.PhaseWaiting:
+			if key, ok := session.ItemOf(x); ok {
 				// An agent in the main workspace works in the group of its item.
 				dirs[key] = append(dirs[key], checkouts(cmp.Or(bound[key], x.Cwd))...)
 			}
@@ -227,15 +225,15 @@ func (s *Signals) sendPaths(ctx context.Context) {
 		slices.Sort(dirs[key])
 		paths, err := s.changed(ctx, slices.Compact(dirs[key]))
 		if err != nil {
-			s.o.Log.Debug("planner: changed paths", "item", key, "err", err)
+			s.o.Log.Debug("planner: changed paths", "item", key, "err", err) //nolint:sloglint // the line stays as it was
 			continue
 		}
-		p := wire.NewItemPaths(item.Ref(), paths, s.now())
+		p := session.NewItemPaths(item.Ref(), paths, s.now())
 		if old, ok, err := s.o.Paths.Get(p.ID); ok && err == nil && slices.Equal(old.Paths, p.Paths) || !s.o.Owns() {
 			continue
 		}
 		if err := s.o.Paths.Put(p.ID, p); err != nil {
-			s.o.Log.Warn("planner: write the changed paths", "item", key, "err", err)
+			s.o.Log.Warn("planner: write the changed paths", "item", key, "err", err) //nolint:sloglint // the line stays as it was
 		}
 	}
 }
@@ -264,7 +262,7 @@ func (s *Signals) changed(ctx context.Context, dirs []string) ([]string, error) 
 // checkouts gives the git checkouts of the folder of a session: the folder, or each repo of its worktree group.
 func checkouts(folder string) []string {
 	dirs := []string{folder}
-	if root, name, ok := ticket.GroupOf(folder); ok {
+	if root, name, ok := session.GroupOf(folder); ok {
 		group := filepath.Join(root, ".wt", name)
 		dirs = []string{group}
 		entries, _ := os.ReadDir(group)

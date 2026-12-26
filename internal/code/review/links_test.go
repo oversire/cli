@@ -1,4 +1,4 @@
-package review
+package review_test
 
 import (
 	"context"
@@ -6,33 +6,36 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/code/arbor"
+	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/code/review/reviewtest"
+	"github.com/oversire/cli/internal/server"
 )
 
 func TestLinks(t *testing.T) {
 	t.Parallel()
-	_, r, _ := codeRig(t)
-	var info *wire.ArborInfo
-	loop, tailnet := serveDeps(t, r.Engine, RouteDeps{Arbor: func() *wire.ArborInfo { return info }})
+	_, r, _ := review.CodeRig(t)
+	var info *arbor.ArborInfo
+	loop, tailnet := serveDeps(t, r.Engine, server.ReviewDeps{Arbor: func() *arbor.ArborInfo { return info }})
 	app := []string{"Authorization", "Bearer good"}
 	const local, remote = "http://127.0.0.1:7691", "http://mbp.ts.net:7691"
-	running := &wire.ArborInfo{State: wire.ArborRunning, Loopback: local + "/", Tailnet: remote}
+	running := &arbor.ArborInfo{State: arbor.ArborRunning, Loopback: local + "/", Tailnet: remote}
 
 	for _, c := range []struct {
 		name          string
-		info          *wire.ArborInfo
+		info          *arbor.ArborInfo
 		tailnet       bool
 		base, refusal string
 	}{
 		{"loopback", running, false, local, ""},
 		{"tailnet", running, true, remote, ""},
 		{"old daemon", nil, false, "", "Update oversire on mbp to use Arbor."},
-		{"off", &wire.ArborInfo{State: wire.ArborOff}, false, "", "Arbor is off on mbp."},
-		{"failed", &wire.ArborInfo{State: wire.ArborFailed}, false, "", "Arbor does not run on mbp."},
-		{"unsupported", &wire.ArborInfo{State: wire.ArborUnsupported}, false, "", "Arbor is not supported on mbp."},
-		{"too old", &wire.ArborInfo{State: wire.ArborOld}, false, "", "Arbor on mbp is too old. Run arbor server restart there."},
-		{"no loopback", &wire.ArborInfo{State: wire.ArborStarting}, false, "", "Arbor does not run on mbp."},
-		{"no tailnet", &wire.ArborInfo{State: wire.ArborRunning, Loopback: local}, true, "", "Arbor on mbp does not serve the tailnet."},
+		{"off", &arbor.ArborInfo{State: arbor.ArborOff}, false, "", "Arbor is off on mbp."},
+		{"failed", &arbor.ArborInfo{State: arbor.ArborFailed}, false, "", "Arbor does not run on mbp."},
+		{"unsupported", &arbor.ArborInfo{State: arbor.ArborUnsupported}, false, "", "Arbor is not supported on mbp."},
+		{"too old", &arbor.ArborInfo{State: arbor.ArborOld}, false, "", "Arbor on mbp is too old. Run arbor server restart there."},
+		{"no loopback", &arbor.ArborInfo{State: arbor.ArborStarting}, false, "", "Arbor does not run on mbp."},
+		{"no tailnet", &arbor.ArborInfo{State: arbor.ArborRunning, Loopback: local}, true, "", "Arbor on mbp does not serve the tailnet."},
 	} {
 		info = c.info
 		url, header := loop, []string(nil)
@@ -40,7 +43,7 @@ func TestLinks(t *testing.T) {
 			url, header = tailnet, app
 		}
 		code, body := send(t, "GET", url+"/v1/reviews/app-1/links", "", header...)
-		got := decodeAs[wire.ReviewLinks](t, body)
+		got := decodeAs[review.ReviewLinks](t, body)
 		if code != 200 || got.Refusal != c.refusal {
 			t.Fatal(c.name, code, body)
 		}
@@ -57,14 +60,15 @@ func TestLinks(t *testing.T) {
 	}
 
 	// A folded review has the links of each part. A merged part has its landed range.
-	fold := NewFoldRig(t, "APP-4", "APP-5")
-	if res, err := fold.Merge(context.Background(), "APP-5", wire.MergeRequest{}); err != nil || !res.Merged {
+	w, bs := reviewtest.PartsWS(t, "APP-4", "APP-5")
+	fold := review.BoundRig(t, bs, w.Root).Engine
+	if res, err := fold.Merge(context.Background(), "APP-5", review.MergeRequest{}); err != nil || !res.Merged {
 		t.Fatal(res, err)
 	}
 	info = running
-	loop, _ = serveDeps(t, fold, RouteDeps{Arbor: func() *wire.ArborInfo { return info }})
+	loop, _ = serveDeps(t, fold, server.ReviewDeps{Arbor: func() *arbor.ArborInfo { return info }})
 	code, body := send(t, "GET", loop+"/v1/reviews/APP-4/links?fold=1", "")
-	got := decodeAs[wire.ReviewLinks](t, body)
+	got := decodeAs[review.ReviewLinks](t, body)
 	var parts, files []string
 	for _, l := range got.Changes {
 		parts = append(parts, l.Part)

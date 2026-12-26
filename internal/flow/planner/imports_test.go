@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/oversire/cli/planner"
+	"github.com/oversire/cli/internal/flow/planner"
 )
 
 type files = map[string]string

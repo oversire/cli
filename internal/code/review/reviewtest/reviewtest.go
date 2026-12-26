@@ -165,6 +165,21 @@ func FoldWS(t *testing.T, keys ...string) *WS {
 	return w
 }
 
+// PartsWS is FoldWS for key and its parts, with the bindings that make each part a child of key.
+func PartsWS(t *testing.T, key string, parts ...string) (*WS, Bindings) {
+	t.Helper()
+	groups := []string{strings.ToLower(key)}
+	for _, p := range parts {
+		groups = append(groups, strings.ToLower(p))
+	}
+	w := FoldWS(t, groups...)
+	b := Bindings{key: Bound(key, w.Root, ".wt/"+groups[0])}
+	for i, p := range parts {
+		b[p] = Child(p, key, w.Root, ".wt/"+groups[i+1])
+	}
+	return w, b
+}
+
 // Bound is the binding of key to group on mbp.
 func Bound(key, root, group string) binding.WorktreeBinding {
 	return binding.WorktreeBinding{Key: key, Machine: "mbp", Root: root, Group: group, Branch: strings.ToLower(key), Mode: binding.WorktreeOwn, Source: "create"}

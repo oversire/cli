@@ -80,7 +80,7 @@ func reviewDaemonWith(t *testing.T, c *cli, x *binding.Index) (*session.Book, <-
 	engine := review.NewEngine(deps)
 	engine.Log = c.log
 	machines := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil)
-	srv.Handle(review.NewRoutes(engine, review.RouteDeps{Machines: machines}).Routes()...)
+	srv.Handle(webserver.NewReviewRoutes(engine, webserver.ReviewDeps{Machines: machines}).Routes()...)
 	srv.Handle(spansFor(c).route())
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
