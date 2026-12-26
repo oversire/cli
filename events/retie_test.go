@@ -173,7 +173,7 @@ func TestRetierRunsAFullPassOnce(t *testing.T) {
 	addSpans(t, s, untiedSpan("claude:m1", 0, time.Minute))
 	s.Append(ctx, []wire.EventDraft{agentRow("t:1", "comment.created", "OVERSIRE-900", "s1", t0.Add(time.Minute))})
 	home := func() bool { return false }
-	runRetier(t, NewRetier(s, home, state, nil), func() bool { _, err := os.Stat(state); return err == nil })
+	runRetier(t, NewRetier(s.UsageStore, home, state, nil), func() bool { _, err := os.Stat(state); return err == nil })
 	if sp := spanByID(t, s, "claude:m1"); sp.Item != "OVERSIRE-900" || sp.Tie != wire.TieAction {
 		t.Fatalf("%+v", sp)
 	}
@@ -185,7 +185,7 @@ func TestRetierRunsAFullPassOnce(t *testing.T) {
 	addSpans(t, s, untiedSpan("claude:m2", 2*time.Hour, 2*time.Hour+time.Minute))
 	s.Append(ctx, []wire.EventDraft{agentRow("t:2", "comment.created", "OVERSIRE-901", "s1", t0.Add(2*time.Hour))})
 	stop := time.Now().Add(100 * time.Millisecond)
-	runRetier(t, NewRetier(s, home, state, nil), func() bool { return time.Now().After(stop) })
+	runRetier(t, NewRetier(s.UsageStore, home, state, nil), func() bool { return time.Now().After(stop) })
 	if sp := spanByID(t, s, "claude:m2"); sp.Item != "" {
 		t.Fatalf("a second full pass: %+v", sp)
 	}
@@ -198,7 +198,7 @@ func TestRetierRunsThePhasePassOnce(t *testing.T) {
 	s.AppendUsage(ctx, []wire.TokenUsage{
 		subUsage("claude:u1", "s1", "a1", "general-purpose", "Plan X-1", "plan", wire.UsageWork),
 	})
-	r := NewRetier(s, func() bool { return false }, state, nil).WithPhases(2, phaseTestFunc)
+	r := NewRetier(s.UsageStore, func() bool { return false }, state, nil).WithPhases(2, phaseTestFunc)
 	r.wait, r.most = time.Millisecond, 10*time.Millisecond
 	runRetier(t, r, func() bool { return usageByID(t, s, "claude:u1").Phase == wire.UsagePlan })
 	b, _ := os.ReadFile(state)
@@ -210,14 +210,14 @@ func TestRetierRunsThePhasePassOnce(t *testing.T) {
 		subUsage("claude:u2", "s1", "a2", "general-purpose", "Plan X-2", "plan", wire.UsageWork),
 	})
 	stop := time.Now().Add(100 * time.Millisecond)
-	runRetier(t, NewRetier(s, func() bool { return false }, state, nil).WithPhases(2, phaseTestFunc),
+	runRetier(t, NewRetier(s.UsageStore, func() bool { return false }, state, nil).WithPhases(2, phaseTestFunc),
 		func() bool { return time.Now().After(stop) })
 	if got := usageByID(t, s, "claude:u2"); got.Phase != wire.UsageWork {
 		t.Fatalf("a second phase pass: %+v", got)
 	}
 	// A member does not run the phase pass.
 	os.WriteFile(state, []byte(`{"rules":2,"phases":1}`), 0o600)
-	member := NewRetier(s, func() bool { return true }, state, nil).WithPhases(2, phaseTestFunc)
+	member := NewRetier(s.UsageStore, func() bool { return true }, state, nil).WithPhases(2, phaseTestFunc)
 	member.wait, member.most = time.Millisecond, 10*time.Millisecond
 	runRetier(t, member, func() bool { return false })
 	if got := usageByID(t, s, "claude:u2"); got.Phase != wire.UsageWork {
@@ -227,7 +227,7 @@ func TestRetierRunsThePhasePassOnce(t *testing.T) {
 
 func TestRetierTouchesSessionsOfNewRows(t *testing.T) {
 	s, ctx := open(t), context.Background()
-	r := NewRetier(s, func() bool { return false }, filepath.Join(t.TempDir(), "retie.json"), nil)
+	r := NewRetier(s.UsageStore, func() bool { return false }, filepath.Join(t.TempDir(), "retie.json"), nil)
 	addSpans(t, s, untiedSpan("claude:m1", 0, time.Minute))
 	u := urow("claude:u1", t0)
 	u.Session = "s2"
@@ -246,7 +246,7 @@ func TestRetierTouchesSessionsOfNewRows(t *testing.T) {
 func TestRetierSkipsOnAMember(t *testing.T) {
 	s, ctx := open(t), context.Background()
 	state := filepath.Join(t.TempDir(), "retie.json")
-	r := NewRetier(s, func() bool { return true }, state, nil)
+	r := NewRetier(s.UsageStore, func() bool { return true }, state, nil)
 	r.wait, r.most = time.Millisecond, 10*time.Millisecond
 	addSpans(t, s, untiedSpan("claude:m1", 0, time.Minute))
 	s.Append(ctx, []wire.EventDraft{agentRow("t:1", "comment.created", "OVERSIRE-900", "s1", t0.Add(time.Minute))})
@@ -267,7 +267,7 @@ func TestRetierTiesTheTouchedSessions(t *testing.T) {
 	s, ctx := open(t), context.Background()
 	state := filepath.Join(t.TempDir(), "retie.json")
 	os.WriteFile(state, []byte(`{"rules":1}`), 0o600)
-	r := NewRetier(s, func() bool { return false }, state, nil)
+	r := NewRetier(s.UsageStore, func() bool { return false }, state, nil)
 	r.wait, r.most = time.Millisecond, 10*time.Millisecond
 	addSpans(t, s, untiedSpan("claude:m1", 0, time.Minute))
 	s.Append(ctx, []wire.EventDraft{agentRow("t:1", "comment.created", "OVERSIRE-900", "s1", t0.Add(time.Minute))})

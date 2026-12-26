@@ -61,11 +61,11 @@ func checkSpan(r wire.AgentSpan) error {
 
 // AppendSpans writes the new span rows in one transaction and gives the rows that were new. A repeat id is a no-op.
 // A row with an item and no parent gets it from item_links. On a member that is not home, the new rows also go to spans_outbox.
-func (s *Store) AppendSpans(ctx context.Context, rows []wire.AgentSpan) ([]wire.AgentSpan, error) {
+func (s *UsageStore) AppendSpans(ctx context.Context, rows []wire.AgentSpan) ([]wire.AgentSpan, error) {
 	return s.addSpans(ctx, rows, s.queued())
 }
 
-func (s *Store) addSpans(ctx context.Context, rows []wire.AgentSpan, queue bool) ([]wire.AgentSpan, error) {
+func (s *UsageStore) addSpans(ctx context.Context, rows []wire.AgentSpan, queue bool) ([]wire.AgentSpan, error) {
 	out, err := s.insertSpans(ctx, rows, queue)
 	if err == nil && len(out) > 0 {
 		s.publishSpans(out)
@@ -73,7 +73,7 @@ func (s *Store) addSpans(ctx context.Context, rows []wire.AgentSpan, queue bool)
 	return out, err
 }
 
-func (s *Store) insertSpans(ctx context.Context, rows []wire.AgentSpan, queue bool) ([]wire.AgentSpan, error) {
+func (s *UsageStore) insertSpans(ctx context.Context, rows []wire.AgentSpan, queue bool) ([]wire.AgentSpan, error) {
 	checked := make([]wire.AgentSpan, len(rows))
 	var orphans []string
 	for i, raw := range rows {
@@ -155,7 +155,7 @@ func scanSpan(r scanner) (seq int64, s wire.AgentSpan, err error) {
 }
 
 // SpansTail gives the span rows after the seq after, in seq order, for a home move.
-func (s *Store) SpansTail(ctx context.Context, after int64, limit int) (wire.AgentSpanRowsPage, error) {
+func (s *UsageStore) SpansTail(ctx context.Context, after int64, limit int) (wire.AgentSpanRowsPage, error) {
 	if limit <= 0 {
 		limit = DefaultLimit
 	}
@@ -182,7 +182,7 @@ func (s *Store) SpansTail(ctx context.Context, after int64, limit int) (wire.Age
 }
 
 // SpansHead is the last seq of the spans table.
-func (s *Store) SpansHead(ctx context.Context) (int64, error) {
+func (s *UsageStore) SpansHead(ctx context.Context) (int64, error) {
 	var h sql.NullInt64
 	err := s.telemetry.Read(ctx).QueryRowContext(ctx, "SELECT MAX(seq) FROM spans").Scan(&h)
 	return h.Int64, err
@@ -248,7 +248,7 @@ func (f SpanFilter) where(children []string) (string, []any, error) {
 }
 
 // Spans gives the spans that match f in start order, the next seq (the highest seq of the answer, or f.After) and more.
-func (s *Store) Spans(ctx context.Context, f SpanFilter) ([]wire.AgentSpan, int64, bool, error) {
+func (s *UsageStore) Spans(ctx context.Context, f SpanFilter) ([]wire.AgentSpan, int64, bool, error) {
 	var children []string
 	if f.Tree {
 		var err error
@@ -307,7 +307,7 @@ func (s *Store) Spans(ctx context.Context, f SpanFilter) ([]wire.AgentSpan, int6
 }
 
 // SubscribeSpans calls fn with the new span rows after each append. fn must not block.
-func (s *Store) SubscribeSpans(fn func([]wire.AgentSpan)) (cancel func()) {
+func (s *UsageStore) SubscribeSpans(fn func([]wire.AgentSpan)) (cancel func()) {
 	s.subMu.Lock()
 	defer s.subMu.Unlock()
 	id := s.nextSub
@@ -320,7 +320,7 @@ func (s *Store) SubscribeSpans(fn func([]wire.AgentSpan)) (cancel func()) {
 	}
 }
 
-func (s *Store) publishSpans(rows []wire.AgentSpan) {
+func (s *UsageStore) publishSpans(rows []wire.AgentSpan) {
 	s.subMu.Lock()
 	fns := make([]func([]wire.AgentSpan), 0, len(s.spanSub))
 	for _, fn := range s.spanSub {
@@ -333,7 +333,7 @@ func (s *Store) publishSpans(rows []wire.AgentSpan) {
 }
 
 // pendingSpans gives the rows in spans_outbox in seq order and the last seq among them.
-func (s *Store) pendingSpans(ctx context.Context, limit int) ([]wire.AgentSpan, int64, error) {
+func (s *UsageStore) pendingSpans(ctx context.Context, limit int) ([]wire.AgentSpan, int64, error) {
 	rows, err := s.telemetry.Read(ctx).QueryContext(ctx, "SELECT "+spanColumns+" FROM spans WHERE seq IN (SELECT seq FROM spans_outbox) ORDER BY seq LIMIT ?", limit)
 	if err != nil {
 		return nil, 0, err
@@ -351,7 +351,7 @@ func (s *Store) pendingSpans(ctx context.Context, limit int) ([]wire.AgentSpan, 
 	return out, last, rows.Err()
 }
 
-func (s *Store) sentSpans(ctx context.Context, lastSeq int64) error {
+func (s *UsageStore) sentSpans(ctx context.Context, lastSeq int64) error {
 	return s.telemetry.Tx(ctx, func(tx *store.Tx) error {
 		_, err := tx.ExecContext(tx.Context(), "DELETE FROM spans_outbox WHERE seq <= ?", lastSeq)
 		return err
@@ -359,7 +359,7 @@ func (s *Store) sentSpans(ctx context.Context, lastSeq int64) error {
 }
 
 // PendingSpans counts the rows in spans_outbox.
-func (s *Store) PendingSpans(ctx context.Context) (int, error) {
+func (s *UsageStore) PendingSpans(ctx context.Context) (int, error) {
 	var n int
 	err := s.telemetry.Read(ctx).QueryRowContext(ctx, "SELECT COUNT(*) FROM spans_outbox").Scan(&n)
 	return n, err

@@ -70,7 +70,7 @@ func ParseTimeQuery(key string, v url.Values) (TimeQuery, error) {
 }
 
 // itemKeys gives the key and, with tree, the items of the epic key (also more than one level down), sorted.
-func (s *Store) itemKeys(ctx context.Context, key string, tree bool) ([]string, error) {
+func (s *UsageStore) itemKeys(ctx context.Context, key string, tree bool) ([]string, error) {
 	if !tree {
 		return []string{key}, nil
 	}
@@ -92,7 +92,7 @@ func (s *Store) itemKeys(ctx context.Context, key string, tree bool) ([]string, 
 
 // Time gives the agent time of an item: the split, the phases, the lanes, the items, the commands, the waits on you
 // and the longest spans. With q.Wall it adds the wall time.
-func (s *Store) Time(ctx context.Context, q TimeQuery) (wire.AgentTimePage, error) {
+func (s *UsageStore) Time(ctx context.Context, q TimeQuery) (wire.AgentTimePage, error) {
 	key := event.UpperKey(q.Item)
 	if key == "" {
 		return wire.AgentTimePage{}, badTime("%q is not an item key", q.Item)
@@ -113,7 +113,7 @@ func (s *Store) Time(ctx context.Context, q TimeQuery) (wire.AgentTimePage, erro
 
 // untied adds the spans with no item and no parent item of the sessions in spans, when they overlap the window of their
 // session (see sessionWindows). They make the row "" (not tied).
-func (s *Store) untied(ctx context.Context, spans []wire.AgentSpan, keys []string, q TimeQuery) ([]wire.AgentSpan, error) {
+func (s *UsageStore) untied(ctx context.Context, spans []wire.AgentSpan, keys []string, q TimeQuery) ([]wire.AgentSpan, error) {
 	windows, err := s.sessionWindows(ctx, spans, keys)
 	if err != nil {
 		return nil, err
@@ -143,7 +143,7 @@ func (s *Store) untied(ctx context.Context, spans []wire.AgentSpan, keys []strin
 
 // sessionWindows gives, for each session of spans, the time from the first start to the last end of its spans.
 // The agent rows of the session (actor "<harness> <session>") with item or parent_item in keys extend it.
-func (s *Store) sessionWindows(ctx context.Context, spans []wire.AgentSpan, keys []string) (map[string][2]time.Time, error) {
+func (s *UsageStore) sessionWindows(ctx context.Context, spans []wire.AgentSpan, keys []string) (map[string][2]time.Time, error) {
 	windows := map[string][2]time.Time{}
 	actors := map[string]string{}
 	for _, sp := range spans {
@@ -165,7 +165,7 @@ func (s *Store) sessionWindows(ctx context.Context, spans []wire.AgentSpan, keys
 
 // widenByActions widens each window with the agent rows of its actor that have an item or a parent item in keys.
 // actors maps an actor to its session.
-func (s *Store) widenByActions(ctx context.Context, windows map[string][2]time.Time, actors map[string]string, keys []string) error {
+func (s *UsageStore) widenByActions(ctx context.Context, windows map[string][2]time.Time, actors map[string]string, keys []string) error {
 	args := make([]any, 0, len(actors)+2*len(keys))
 	for a := range actors {
 		args = append(args, a)
@@ -203,7 +203,7 @@ func (s *Store) widenByActions(ctx context.Context, windows map[string][2]time.T
 
 // ItemSpans gives one page of the spans of the item in start order, with next and more. The default limit is 500.
 // f.Tree adds the sub-items and the items of an epic. A page holds the rows after the seq f.After, so two pages are not one start order.
-func (s *Store) ItemSpans(ctx context.Context, key string, f SpanFilter) (wire.AgentSpanPage, error) {
+func (s *UsageStore) ItemSpans(ctx context.Context, key string, f SpanFilter) (wire.AgentSpanPage, error) {
 	k := event.UpperKey(key)
 	if k == "" {
 		return wire.AgentSpanPage{}, badTime("%q is not an item key", key)

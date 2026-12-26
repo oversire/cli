@@ -220,6 +220,11 @@ func (s *Store) clearOutbox(ctx context.Context) error {
 	if err := s.log.UplinkTo(ctx, 0); err != nil {
 		return err
 	}
+	return s.UsageStore.clearOutbox(ctx)
+}
+
+// clearOutbox drops the usage rows and the spans that wait for another home.
+func (s *UsageStore) clearOutbox(ctx context.Context) error {
 	return s.telemetry.Tx(ctx, func(tx *store.Tx) error {
 		if _, err := tx.ExecContext(tx.Context(), "DELETE FROM usage_outbox"); err != nil {
 			return err

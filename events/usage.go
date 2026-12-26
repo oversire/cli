@@ -61,11 +61,11 @@ func checkUsage(r wire.TokenUsage) error {
 
 // AppendUsage writes the new usage rows in one transaction and gives the rows that were new. A repeat id is a no-op.
 // A row with an item and no parent gets it from item_links. On a member that is not home, the new rows also go to usage_outbox.
-func (s *Store) AppendUsage(ctx context.Context, rows []wire.TokenUsage) ([]wire.TokenUsage, error) {
+func (s *UsageStore) AppendUsage(ctx context.Context, rows []wire.TokenUsage) ([]wire.TokenUsage, error) {
 	return s.addUsage(ctx, rows, s.queued())
 }
 
-func (s *Store) addUsage(ctx context.Context, rows []wire.TokenUsage, queue bool) ([]wire.TokenUsage, error) {
+func (s *UsageStore) addUsage(ctx context.Context, rows []wire.TokenUsage, queue bool) ([]wire.TokenUsage, error) {
 	out, err := s.insertUsage(ctx, rows, queue)
 	if err == nil && len(out) > 0 {
 		s.publishUsage(out)
@@ -73,7 +73,7 @@ func (s *Store) addUsage(ctx context.Context, rows []wire.TokenUsage, queue bool
 	return out, err
 }
 
-func (s *Store) insertUsage(ctx context.Context, rows []wire.TokenUsage, queue bool) ([]wire.TokenUsage, error) {
+func (s *UsageStore) insertUsage(ctx context.Context, rows []wire.TokenUsage, queue bool) ([]wire.TokenUsage, error) {
 	checked := make([]wire.TokenUsage, len(rows))
 	var orphans []string
 	for i, raw := range rows {
@@ -154,7 +154,7 @@ func scanUsage(r scanner) (seq int64, u wire.TokenUsage, err error) {
 }
 
 // UsageTail gives the usage rows after the seq after, in seq order, for a home move.
-func (s *Store) UsageTail(ctx context.Context, after int64, limit int) (wire.TokenUsageRowsPage, error) {
+func (s *UsageStore) UsageTail(ctx context.Context, after int64, limit int) (wire.TokenUsageRowsPage, error) {
 	if limit <= 0 {
 		limit = DefaultLimit
 	}
@@ -181,7 +181,7 @@ func (s *Store) UsageTail(ctx context.Context, after int64, limit int) (wire.Tok
 }
 
 // UsageHead is the last seq of the usage table.
-func (s *Store) UsageHead(ctx context.Context) (int64, error) {
+func (s *UsageStore) UsageHead(ctx context.Context) (int64, error) {
 	var h sql.NullInt64
 	err := s.telemetry.Read(ctx).QueryRowContext(ctx, "SELECT MAX(seq) FROM usage").Scan(&h)
 	return h.Int64, err
@@ -224,7 +224,7 @@ func (f UsageSumFilter) where() (string, []any, error) {
 }
 
 // UsageSum gives the token sum and the message count of the rows that match f.
-func (s *Store) UsageSum(ctx context.Context, f UsageSumFilter) (wire.TokenCounts, int, error) {
+func (s *UsageStore) UsageSum(ctx context.Context, f UsageSumFilter) (wire.TokenCounts, int, error) {
 	var t wire.TokenCounts
 	where, args, err := f.where()
 	if err != nil {
@@ -238,7 +238,7 @@ func (s *Store) UsageSum(ctx context.Context, f UsageSumFilter) (wire.TokenCount
 }
 
 // UsageModel gives the model of the newest row that matches f, or "" when no row matches.
-func (s *Store) UsageModel(ctx context.Context, f UsageSumFilter) (string, error) {
+func (s *UsageStore) UsageModel(ctx context.Context, f UsageSumFilter) (string, error) {
 	where, args, err := f.where()
 	if err != nil {
 		return "", err
@@ -252,7 +252,7 @@ func (s *Store) UsageModel(ctx context.Context, f UsageSumFilter) (string, error
 }
 
 // SubscribeUsage calls fn with the new usage rows after each append. fn must not block.
-func (s *Store) SubscribeUsage(fn func([]wire.TokenUsage)) (cancel func()) {
+func (s *UsageStore) SubscribeUsage(fn func([]wire.TokenUsage)) (cancel func()) {
 	s.subMu.Lock()
 	defer s.subMu.Unlock()
 	id := s.nextSub
@@ -265,7 +265,7 @@ func (s *Store) SubscribeUsage(fn func([]wire.TokenUsage)) (cancel func()) {
 	}
 }
 
-func (s *Store) publishUsage(rows []wire.TokenUsage) {
+func (s *UsageStore) publishUsage(rows []wire.TokenUsage) {
 	s.subMu.Lock()
 	fns := make([]func([]wire.TokenUsage), 0, len(s.usageSub))
 	for _, fn := range s.usageSub {
@@ -278,7 +278,7 @@ func (s *Store) publishUsage(rows []wire.TokenUsage) {
 }
 
 // pendingUsage gives the rows in usage_outbox in seq order and the last seq among them.
-func (s *Store) pendingUsage(ctx context.Context, limit int) ([]wire.TokenUsage, int64, error) {
+func (s *UsageStore) pendingUsage(ctx context.Context, limit int) ([]wire.TokenUsage, int64, error) {
 	rows, err := s.telemetry.Read(ctx).QueryContext(ctx, "SELECT "+usageColumns+" FROM usage WHERE seq IN (SELECT seq FROM usage_outbox) ORDER BY seq LIMIT ?", limit)
 	if err != nil {
 		return nil, 0, err
@@ -296,7 +296,7 @@ func (s *Store) pendingUsage(ctx context.Context, limit int) ([]wire.TokenUsage,
 	return out, last, rows.Err()
 }
 
-func (s *Store) sentUsage(ctx context.Context, lastSeq int64) error {
+func (s *UsageStore) sentUsage(ctx context.Context, lastSeq int64) error {
 	return s.telemetry.Tx(ctx, func(tx *store.Tx) error {
 		_, err := tx.ExecContext(tx.Context(), "DELETE FROM usage_outbox WHERE seq <= ?", lastSeq)
 		return err
@@ -304,7 +304,7 @@ func (s *Store) sentUsage(ctx context.Context, lastSeq int64) error {
 }
 
 // PendingUsage counts the rows in usage_outbox.
-func (s *Store) PendingUsage(ctx context.Context) (int, error) {
+func (s *UsageStore) PendingUsage(ctx context.Context) (int, error) {
 	var n int
 	err := s.telemetry.Read(ctx).QueryRowContext(ctx, "SELECT COUNT(*) FROM usage_outbox").Scan(&n)
 	return n, err

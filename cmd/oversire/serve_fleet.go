@@ -113,7 +113,7 @@ func (c *cli) buildKeeper(ctx context.Context, p *parts) error {
 func (c *cli) buildOutbox(ctx context.Context, p *parts) error {
 	data, rows, store := p.data, p.rows, p.store
 	outbox := events.NewOutbox(rows, store, nil, c.log)
-	retier := events.NewRetier(rows, outbox.Member, filepath.Join(data, "retie.json"), c.log).
+	retier := events.NewRetier(rows.UsageStore, outbox.Member, filepath.Join(data, "retie.json"), c.log).
 		WithPhases(usage.PhaseRulesVersion, usage.SubagentPhase)
 	p.outbox, p.retier = outbox, retier
 	return nil

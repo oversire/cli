@@ -38,10 +38,10 @@ type usageEntry struct {
 
 // usageChanged makes the kept answers of Usage old. Each write that changes the usage rows, the item links or the epic rows
 // calls it after the commit.
-func (s *Store) usageChanged() { s.usageGen.Add(1) }
+func (s *UsageStore) usageChanged() { s.usageGen.Add(1) }
 
 // usageVersion gives the version of the data of q, or false when the answer must not be kept.
-func (s *Store) usageVersion(q wire.UsageQuery, links AccountLinks, cost UsageCoster) (string, bool) {
+func (s *UsageStore) usageVersion(q wire.UsageQuery, links AccountLinks, cost UsageCoster) (string, bool) {
 	v := strconv.FormatUint(s.usageGen.Load(), 10)
 	for _, src := range []any{links, cost} {
 		if src == nil || (src == cost && !q.Cost) {
@@ -58,7 +58,7 @@ func (s *Store) usageVersion(q wire.UsageQuery, links AccountLinks, cost UsageCo
 
 // cachedUsage gives the kept answer of q, or runs usage one time for all equal callers. The query does not stop when
 // a caller goes away: the next read then gets the answer at once.
-func (s *Store) cachedUsage(ctx context.Context, q wire.UsageQuery, links AccountLinks, cost UsageCoster) (wire.TokenUsagePage, error) {
+func (s *UsageStore) cachedUsage(ctx context.Context, q wire.UsageQuery, links AccountLinks, cost UsageCoster) (wire.TokenUsagePage, error) {
 	version, ok := s.usageVersion(q, links, cost)
 	if !ok {
 		return s.usage(ctx, q, links, cost)
@@ -98,7 +98,7 @@ func (s *Store) cachedUsage(ctx context.Context, q wire.UsageQuery, links Accoun
 	}
 }
 
-func (s *Store) fillUsage(ctx context.Context, e *usageEntry, key string, q wire.UsageQuery, links AccountLinks, cost UsageCoster) {
+func (s *UsageStore) fillUsage(ctx context.Context, e *usageEntry, key string, q wire.UsageQuery, links AccountLinks, cost UsageCoster) {
 	e.page, e.err = s.usage(ctx, q, links, cost)
 	c := &s.usageCache
 	c.mu.Lock()

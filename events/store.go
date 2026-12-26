@@ -11,8 +11,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/oversire/cli/internal/core/event"
@@ -61,23 +59,11 @@ var (
 	kindPattern = regexp.MustCompile(`^[a-z]+(\.[a-z_]+)+$`)
 )
 
-// Store reads and writes the events, the usage rows and the spans.
-// A transaction of telemetry can read core. A transaction of core never touches telemetry.
+// Store reads and writes the events. Its UsageStore has the usage rows and the spans.
 type Store struct {
+	*UsageStore
 	core, telemetry *store.DB
 	log             *event.Log
-	clock           func() time.Time
-
-	mu    sync.Mutex  // queue
-	queue func() bool // true: new rows also go to the outbox
-
-	subMu    sync.Mutex
-	usageSub map[int]func([]wire.TokenUsage)
-	spanSub  map[int]func([]wire.AgentSpan)
-	nextSub  int
-
-	usageGen   atomic.Uint64 // see usageChanged
-	usageCache usageCache
 }
 
 // New makes the tables that the files do not have. The caller owns the files and closes them.
@@ -95,15 +81,7 @@ func New(ctx context.Context, core, telemetry *store.DB, clock func() time.Time)
 	if err := telemetry.Migrate(ctx, "telemetry", []store.Step{{Name: "tables", SQL: telemetrySchema}}); err != nil {
 		return nil, fmt.Errorf("events: %w", err)
 	}
-	s := &Store{core: core, telemetry: telemetry, log: log, clock: clock,
-		usageSub: map[int]func([]wire.TokenUsage){}, spanSub: map[int]func([]wire.AgentSpan){}}
-	// A module can write an epic row with no Append.
-	log.OnRows(func(rows []event.Row) {
-		if slices.ContainsFunc(rows, func(r event.Row) bool { return strings.HasPrefix(r.Kind, "epic.") }) {
-			s.usageChanged()
-		}
-	})
-	return s, nil
+	return &Store{UsageStore: newUsageStore(core, telemetry, log, clock), core: core, telemetry: telemetry, log: log}, nil
 }
 
 // Log gives the event log of core.db.
@@ -147,20 +125,6 @@ func Normalize(d wire.EventDraft) (wire.EventDraft, error) {
 // Clip gives s on one line, with at most MaxEventSummary code points.
 func Clip(s string) string {
 	return wire.ClipWithEllipsis(strings.Join(strings.Fields(s), " "), wire.MaxEventSummary)
-}
-
-// QueueWhen sets the rule that sends new rows to the outbox (Outbox.Member).
-func (s *Store) QueueWhen(fn func() bool) {
-	s.mu.Lock()
-	s.queue = fn
-	s.mu.Unlock()
-}
-
-func (s *Store) queued() bool {
-	s.mu.Lock()
-	fn := s.queue
-	s.mu.Unlock()
-	return fn != nil && fn()
 }
 
 // Append writes the new drafts in one transaction and gives the rows that were new. A repeat id is a no-op.

@@ -189,11 +189,11 @@ type UsageCoster interface {
 
 // Usage gives the token totals of the rows that match q, in groups by q.By. With q.Cost and a cost, it also sets the cost.
 // It keeps the last answers (see usageCache). Callers must not change the answer.
-func (s *Store) Usage(ctx context.Context, q wire.UsageQuery, links AccountLinks, cost UsageCoster) (wire.TokenUsagePage, error) {
+func (s *UsageStore) Usage(ctx context.Context, q wire.UsageQuery, links AccountLinks, cost UsageCoster) (wire.TokenUsagePage, error) {
 	return s.cachedUsage(ctx, q, links, cost)
 }
 
-func (s *Store) usage(ctx context.Context, q wire.UsageQuery, links AccountLinks, cost UsageCoster) (wire.TokenUsagePage, error) {
+func (s *UsageStore) usage(ctx context.Context, q wire.UsageQuery, links AccountLinks, cost UsageCoster) (wire.TokenUsagePage, error) {
 	page := wire.TokenUsagePage{By: []string{}, Groups: []wire.TokenUsageGroup{}}
 	q, loc, err := checkUsageQuery(q)
 	if err != nil {
@@ -323,7 +323,7 @@ func scanUsageRow(rows scanner) (usageRow, error) {
 }
 
 // readUsage runs the grouped query and gives each of its rows to f.
-func (s *Store) readUsage(ctx context.Context, f *usageFold) error {
+func (s *UsageStore) readUsage(ctx context.Context, f *usageFold) error {
 	sel, group := f.columns()
 	where, args, err := s.usageWhere(ctx, f.q)
 	if err != nil {
@@ -351,7 +351,7 @@ func (s *Store) readUsage(ctx context.Context, f *usageFold) error {
 }
 
 // usageWhere gives the conditions of q that the database can apply.
-func (s *Store) usageWhere(ctx context.Context, q wire.UsageQuery) (where []string, args []any, err error) {
+func (s *UsageStore) usageWhere(ctx context.Context, q wire.UsageQuery) (where []string, args []any, err error) {
 	where, args = []string{"1 = 1"}, []any{}
 	eq := func(col, val string) {
 		if val != "" {
@@ -630,7 +630,7 @@ type epicIndex struct {
 	epics map[string]bool
 }
 
-func (s *Store) loadEpics(ctx context.Context) (*epicIndex, error) {
+func (s *UsageStore) loadEpics(ctx context.Context) (*epicIndex, error) {
 	ep := &epicIndex{state: map[string]string{}, links: map[string]string{}, epics: map[string]bool{}}
 	rows, err := s.core.Read(ctx).QueryContext(ctx, `SELECT item, COALESCE(parent_item, ''), kind FROM events
 		WHERE kind IN ('epic.item_added', 'epic.item_removed') AND item IS NOT NULL ORDER BY at, seq`)

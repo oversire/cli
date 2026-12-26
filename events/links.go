@@ -36,7 +36,7 @@ func (s *Store) SetLinks(ctx context.Context, links []wire.ItemLink) (int, error
 
 // linkTelemetry gives the usage rows and the spans of the items the parent that core.db has now. It also repairs
 // the rows after a stop between the two files. It gives the number of usage rows that changed.
-func (s *Store) linkTelemetry(ctx context.Context, items []string) (usage int, err error) {
+func (s *UsageStore) linkTelemetry(ctx context.Context, items []string) (usage int, err error) {
 	err = s.telemetry.Tx(ctx, func(tx *store.Tx) error {
 		parents, err := s.log.Parents(tx.Context(), items)
 		if err != nil {

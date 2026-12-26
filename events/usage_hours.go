@@ -13,16 +13,16 @@ import (
 // AccountHours gives the cells of one defined account in [since, until), by model and time bucket. The account has its own
 // rows and the rows of the observed accounts that link to it. The Mac login id <harness>:login has the rows of the harness
 // with no defined account. Group is 0 in each cell.
-func (s *Store) AccountHours(ctx context.Context, account string, links AccountLinks, since, until time.Time) ([]UsageCell, error) {
+func (s *UsageStore) AccountHours(ctx context.Context, account string, links AccountLinks, since, until time.Time) ([]UsageCell, error) {
 	return s.accountCells(ctx, account, links, since, until, false)
 }
 
 // AccountItemHours is AccountHours with the item in each cell.
-func (s *Store) AccountItemHours(ctx context.Context, account string, links AccountLinks, since, until time.Time) ([]UsageCell, error) {
+func (s *UsageStore) AccountItemHours(ctx context.Context, account string, links AccountLinks, since, until time.Time) ([]UsageCell, error) {
 	return s.accountCells(ctx, account, links, since, until, true)
 }
 
-func (s *Store) accountCells(ctx context.Context, account string, links AccountLinks, since, until time.Time, byItem bool) ([]UsageCell, error) {
+func (s *UsageStore) accountCells(ctx context.Context, account string, links AccountLinks, since, until time.Time, byItem bool) ([]UsageCell, error) {
 	item := "''"
 	if byItem {
 		item = "COALESCE(item, '')"
@@ -82,7 +82,7 @@ func (s *Store) accountCells(ctx context.Context, account string, links AccountL
 
 // LoginHarnesses gives the harnesses with rows in [since, until) and no defined account, sorted. It skips
 // api-key: the calls of the daemon with the API key have no login on a Mac.
-func (s *Store) LoginHarnesses(ctx context.Context, links AccountLinks, since, until time.Time) ([]string, error) {
+func (s *UsageStore) LoginHarnesses(ctx context.Context, links AccountLinks, since, until time.Time) ([]string, error) {
 	rows, err := s.telemetry.Read(ctx).QueryContext(ctx, `SELECT DISTINCT harness, COALESCE(observed_account, '') FROM usage
 		WHERE at >= ? AND at < ? AND COALESCE(account, '') = '' AND harness <> 'api-key'`, since.UnixMilli(), until.UnixMilli())
 	if err != nil {

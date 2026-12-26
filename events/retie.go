@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/wire"
@@ -28,7 +29,7 @@ type retieData struct {
 	projects map[string]string
 }
 
-func (s *Store) retieData(ctx context.Context) (*retieData, error) {
+func (s *UsageStore) retieData(ctx context.Context) (*retieData, error) {
 	ep, err := s.loadEpics(ctx)
 	if err != nil {
 		return nil, err
@@ -73,7 +74,7 @@ func (d *retieData) project(item string) string { return cmp.Or(d.projects[item]
 // Retie applies the tie rules (usage.Infer) to the sessions again, and gives their usage rows the item of their spans.
 // It skips a session whose last span ended before Keep: retention removed its clues. It publishes no rows and queues
 // no outbox row. A context error stops the pass and keeps the sessions that are done.
-func (s *Store) Retie(ctx context.Context, sessions []string) (RetieResult, error) {
+func (s *UsageStore) Retie(ctx context.Context, sessions []string) (RetieResult, error) {
 	var res RetieResult
 	if len(sessions) == 0 {
 		return res, nil
@@ -101,7 +102,7 @@ func (s *Store) Retie(ctx context.Context, sessions []string) (RetieResult, erro
 }
 
 // RetieAll runs Retie over each session within Keep with a span that is not exact, or a usage row with no item.
-func (s *Store) RetieAll(ctx context.Context) (RetieResult, error) {
+func (s *UsageStore) RetieAll(ctx context.Context) (RetieResult, error) {
 	cut := s.clock().Add(-Keep).UnixMilli()
 	rows, err := s.telemetry.Read(ctx).QueryContext(ctx, `SELECT session FROM spans GROUP BY session HAVING MAX(end_ms) >= ?
 		AND SUM(item IS NULL OR tie IN ('parent', 'epic', 'action', 'keys', 'created', 'orchestrator', 'carry', 'manual')) > 0
@@ -136,7 +137,7 @@ type tieChange struct {
 	tie      wire.SpanTie
 }
 
-func (s *Store) retieSession(ctx context.Context, d *retieData, session string, cut time.Time) (spanN, usageN int, err error) {
+func (s *UsageStore) retieSession(ctx context.Context, d *retieData, session string, cut time.Time) (spanN, usageN int, err error) {
 	p, err := s.planSession(ctx, d, session, cut, nil)
 	if err != nil || p == nil || len(p.spanChanges)+len(p.usageChanges) == 0 {
 		return 0, 0, err
@@ -157,7 +158,7 @@ type tiePlan struct {
 
 // planSession applies the rules to the session, with the stored manual rows and then extra. It writes nothing.
 // It gives nil when the session has no span, or when its last span ended before cut.
-func (s *Store) planSession(ctx context.Context, d *retieData, session string, cut time.Time, extra []usage.Manual) (*tiePlan, error) {
+func (s *UsageStore) planSession(ctx context.Context, d *retieData, session string, cut time.Time, extra []usage.Manual) (*tiePlan, error) {
 	spans, _, _, err := s.Spans(ctx, SpanFilter{Session: session})
 	if err != nil || len(spans) == 0 {
 		return nil, err
@@ -236,7 +237,7 @@ func holder(spans []wire.AgentSpan, final map[string]tieChange, u usageTie) tieC
 	return tieChange{u.id, t.item, t.tie}
 }
 
-func (s *Store) writeTies(ctx context.Context, d *retieData, spans, usage []tieChange) error {
+func (s *UsageStore) writeTies(ctx context.Context, d *retieData, spans, usage []tieChange) error {
 	err := s.telemetry.Tx(ctx, func(tx *store.Tx) error {
 		for _, table := range []struct {
 			name string
@@ -268,7 +269,7 @@ func (s *Store) writeTies(ctx context.Context, d *retieData, spans, usage []tieC
 }
 
 // sessionActions gives the agent item rows of the actor "<harness> <session>".
-func (s *Store) sessionActions(ctx context.Context, actor string) ([]usage.Action, error) {
+func (s *UsageStore) sessionActions(ctx context.Context, actor string) ([]usage.Action, error) {
 	rows, err := s.core.Read(ctx).QueryContext(ctx, `SELECT at, kind, item, COALESCE(parent_item, '') FROM events
 		WHERE actor = ? AND actor_type = 'agent' AND item IS NOT NULL AND item <> '' ORDER BY at, seq`, actor)
 	if err != nil {
@@ -299,7 +300,7 @@ type manualPayload struct {
 }
 
 // sessionManual gives the manual tie rows of the session in row order.
-func (s *Store) sessionManual(ctx context.Context, session string) ([]usage.Manual, error) {
+func (s *UsageStore) sessionManual(ctx context.Context, session string) ([]usage.Manual, error) {
 	rows, err := s.core.Read(ctx).QueryContext(ctx, `SELECT at, kind, COALESCE(item, ''), payload FROM events
 		WHERE kind IN ('item.time_tied', 'item.time_untied') AND json_valid(payload) AND json_extract(payload, '$.session') = ?
 		ORDER BY seq`, session)
@@ -326,7 +327,7 @@ func (s *Store) sessionManual(ctx context.Context, session string) ([]usage.Manu
 	return out, rows.Err()
 }
 
-func (s *Store) sessionUsage(ctx context.Context, session string) ([]usageTie, error) {
+func (s *UsageStore) sessionUsage(ctx context.Context, session string) ([]usageTie, error) {
 	rows, err := s.telemetry.Read(ctx).QueryContext(ctx, `SELECT id, at, COALESCE(subagent, ''), COALESCE(subagent_task, ''), COALESCE(item, ''),
 		COALESCE(tie, '') FROM usage WHERE session = ?`, session)
 	if err != nil {
@@ -358,7 +359,7 @@ func ActorSession(actor string) (harness, session string, ok bool) {
 // Retier ties the touched sessions again on the home daemon (OVERSIRE-928). New span rows, new usage rows, agent item rows
 // and manual tie rows touch their session.
 type Retier struct {
-	store     *Store
+	store     *UsageStore
 	member    func() bool
 	statePath string
 	log       *slog.Logger
@@ -375,7 +376,7 @@ type Retier struct {
 	phaseFn  PhaseFunc
 }
 
-func NewRetier(store *Store, member func() bool, statePath string, log *slog.Logger) *Retier {
+func NewRetier(store *UsageStore, member func() bool, statePath string, log *slog.Logger) *Retier {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -392,22 +393,25 @@ func NewRetier(store *Store, member func() bool, statePath string, log *slog.Log
 				r.Touch(u.Session)
 			}
 		}),
-		store.Subscribe(func(rows []wire.Event) {
-			for _, e := range rows {
-				switch {
-				case e.Kind == "item.time_tied" || e.Kind == "item.time_untied":
-					var p manualPayload
-					if json.Unmarshal(e.Payload, &p) == nil {
-						r.Touch(p.Session)
-					}
-				case e.ActorType == wire.ActorAgent && e.Item != "":
-					if _, session, ok := ActorSession(e.Actor); ok {
-						r.Touch(session)
-					}
-				}
-			}
-		}))
+		store.log.OnRows(r.touchRows))
 	return r
+}
+
+// touchRows touches the sessions of the manual tie rows and of the agent item rows.
+func (r *Retier) touchRows(rows []event.Row) {
+	for _, e := range rows {
+		switch {
+		case e.Kind == "item.time_tied" || e.Kind == "item.time_untied":
+			var p manualPayload
+			if json.Unmarshal(e.Payload, &p) == nil {
+				r.Touch(p.Session)
+			}
+		case e.Actor.Type == event.ActorAgent && e.Item != "":
+			if _, session, ok := ActorSession(e.Actor.Name); ok {
+				r.Touch(session)
+			}
+		}
+	}
 }
 
 // WithPhases runs the phase pass one time on home when version is newer than the state file.
