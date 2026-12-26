@@ -56,90 +56,121 @@ func (s Step) Holds(f Form) bool {
 // A form with a tab bar ends on a review page. page: q is one page of a form from the screen; its review page is another question.
 func FormKeys(q session.DaemonQuestion, a session.QuestionAnswer, page bool) []Step {
 	if len(q.Items) > 0 && q.Items[0].ID == ReviewID {
-		item := q.Items[0]
-		for _, g := range a.Items {
-			if g.ID != item.ID || len(g.Choices) == 0 {
-				continue
-			}
-			if n := labelIndex(item, g.Choices[0]); n > 0 {
-				return []Step{{Keys: strconv.Itoa(n)}}
-			}
-		}
-		return nil
+		return reviewKeys(q.Items[0], a)
 	}
 	var steps []Step
 	multi := false
 	for i, item := range q.Items {
-		given := session.QuestionAnswerItem{ID: item.ID}
-		for _, g := range a.Items {
-			if g.ID == item.ID {
-				given = g
-				break
-			}
-		}
-		other := oneLine(given.Other)
-		text := item.Text
-		at := func(cursor string, boxes map[int]bool, keys string) Step {
-			return Step{Question: &text, Cursor: cursor, Boxes: boxes, Keys: keys}
-		}
-		n := len(item.Options)
-		typed := n + 1
-		var picked []int
-		for _, c := range given.Choices {
-			if k := labelIndex(item, c); k > 0 {
-				picked = append(picked, k)
-			}
-		}
+		answer := newItemAnswer(item, a)
 		switch item.Kind {
 		case session.QuestionFree:
-			steps = append(steps, at("", nil, other), at("", nil, KeyEnter))
+			steps = append(steps, answer.free()...)
 		case session.QuestionMulti:
 			multi = true
-			on := picked
-			if other != "" {
-				on = append(append([]int{}, picked...), typed)
-			}
-			for _, k := range on {
-				steps = append(steps, at("", map[int]bool{k: false}, strconv.Itoa(k)))
-			}
-			rows := n
-			if item.AllowsOther {
-				rows++
-			}
-			if other == "" {
-				for k := 1; k <= rows; k++ {
-					steps = append(steps, at(strconv.Itoa(k)+".", nil, KeyDown))
-				}
-			} else {
-				for k := 1; k < typed; k++ {
-					steps = append(steps, at(strconv.Itoa(k)+".", nil, KeyDown))
-				}
-				steps = append(steps, at(strconv.Itoa(typed)+".", nil, other), at(strconv.Itoa(typed)+".", nil, KeyDown))
-			}
-			boxes := map[int]bool{}
-			for k := 1; k <= rows; k++ {
-				boxes[k] = slices.Contains(on, k)
-			}
 			last := "Next"
 			if page {
 				last = "Next|Submit"
 			} else if i == len(q.Items)-1 {
 				last = "Submit"
 			}
-			steps = append(steps, at(last, boxes, KeyEnter))
+			steps = append(steps, answer.multi(last)...)
 		default: // single and approve
-			if len(picked) > 0 {
-				steps = append(steps, at("", nil, strconv.Itoa(picked[0])))
-			} else {
-				c := strconv.Itoa(typed) + "."
-				steps = append(steps, at("", nil, strconv.Itoa(typed)), at(c, nil, other), at(c, nil, KeyEnter))
-			}
+			steps = append(steps, answer.single()...)
 		}
 	}
 	if !page && (len(q.Items) > 1 || multi) {
 		steps = append(steps, Step{Cursor: "1. Submit answers", Keys: "1"})
 	}
 	return steps
+}
+
+// reviewKeys picks the choice of the review page of a form.
+func reviewKeys(item session.DaemonQuestionItem, a session.QuestionAnswer) []Step {
+	for _, g := range a.Items {
+		if g.ID != item.ID || len(g.Choices) == 0 {
+			continue
+		}
+		if n := labelIndex(item, g.Choices[0]); n > 0 {
+			return []Step{{Keys: strconv.Itoa(n)}}
+		}
+	}
+	return nil
+}
+
+// itemAnswer is the answer of one item of a form.
+type itemAnswer struct {
+	item   session.DaemonQuestionItem
+	other  string // the text on one line
+	picked []int  // the numbers of the chosen options
+}
+
+func newItemAnswer(item session.DaemonQuestionItem, a session.QuestionAnswer) itemAnswer {
+	given := session.QuestionAnswerItem{ID: item.ID}
+	for _, g := range a.Items {
+		if g.ID == item.ID {
+			given = g
+			break
+		}
+	}
+	out := itemAnswer{item: item, other: oneLine(given.Other)}
+	for _, c := range given.Choices {
+		if k := labelIndex(item, c); k > 0 {
+			out.picked = append(out.picked, k)
+		}
+	}
+	return out
+}
+
+// typed is the number of the "Type something" row.
+func (a itemAnswer) typed() int { return len(a.item.Options) + 1 }
+
+// at is a key on the page of the item.
+func (a itemAnswer) at(cursor string, boxes map[int]bool, keys string) Step {
+	return Step{Question: &a.item.Text, Cursor: cursor, Boxes: boxes, Keys: keys}
+}
+
+func (a itemAnswer) free() []Step {
+	return []Step{a.at("", nil, a.other), a.at("", nil, KeyEnter)}
+}
+
+func (a itemAnswer) single() []Step {
+	if len(a.picked) > 0 {
+		return []Step{a.at("", nil, strconv.Itoa(a.picked[0]))}
+	}
+	c := strconv.Itoa(a.typed()) + "."
+	return []Step{a.at("", nil, strconv.Itoa(a.typed())), a.at(c, nil, a.other), a.at(c, nil, KeyEnter)}
+}
+
+// multi toggles the boxes, moves to the cursor row last and presses Enter.
+func (a itemAnswer) multi(last string) []Step {
+	typed := a.typed()
+	on := a.picked
+	if a.other != "" {
+		on = append(append([]int{}, a.picked...), typed)
+	}
+	var steps []Step
+	for _, k := range on {
+		steps = append(steps, a.at("", map[int]bool{k: false}, strconv.Itoa(k)))
+	}
+	rows := len(a.item.Options)
+	if a.item.AllowsOther {
+		rows++
+	}
+	if a.other == "" {
+		for k := 1; k <= rows; k++ {
+			steps = append(steps, a.at(strconv.Itoa(k)+".", nil, KeyDown))
+		}
+	} else {
+		for k := 1; k < typed; k++ {
+			steps = append(steps, a.at(strconv.Itoa(k)+".", nil, KeyDown))
+		}
+		steps = append(steps, a.at(strconv.Itoa(typed)+".", nil, a.other), a.at(strconv.Itoa(typed)+".", nil, KeyDown))
+	}
+	boxes := map[int]bool{}
+	for k := 1; k <= rows; k++ {
+		boxes[k] = slices.Contains(on, k)
+	}
+	return append(steps, a.at(last, boxes, KeyEnter))
 }
 
 // PromptStep is one key of a prompt answer.

@@ -270,58 +270,100 @@ func (c *Channel) OnHook(ev hooks.Event) {
 	if !ok {
 		return
 	}
-	switch {
-	case ev.Name == "PreToolUse" && p.ToolName == "AskUserQuestion":
-		var in askInput
-		_ = json.Unmarshal(p.ToolInput, &in)
-		if items := in.items(); len(items) > 0 {
-			c.set(s, c.question(s, c.formID(s, p.ToolUseID, items[0].Text), session.ViaForm, session.SourceHook, at, items...), "")
-			return
+	if !c.hookPause(s, ev.Name, p, at) {
+		c.kick(ev.Session)
+	}
+}
+
+// pauseTool tells whether the tool of the call shows a form or a plan approval.
+func (p hookPayload) pauseTool() bool {
+	return p.ToolName == "AskUserQuestion" || p.ToolName == "ExitPlanMode"
+}
+
+// hookPause opens or closes the question that the hook call shows. It gives false when the session needs a check too.
+func (c *Channel) hookPause(s session.DaemonSession, name string, p hookPayload, at time.Time) bool {
+	switch name {
+	case "PreToolUse":
+		switch p.ToolName {
+		case "AskUserQuestion":
+			return c.hookForm(s, p, at)
+		case "ExitPlanMode":
+			c.hookPlan(s, p, at)
 		}
-	case ev.Name == "PreToolUse" && p.ToolName == "ExitPlanMode":
-		var in struct {
-			Plan string `json:"plan"`
+	case "PostToolUse":
+		if p.pauseTool() {
+			c.closeHook(s, p)
+			return true
 		}
-		_ = json.Unmarshal(p.ToolInput, &in)
-		text := strings.TrimSpace(in.Plan)
-		if text == "" {
-			text = "Approve the plan"
+	case "PermissionRequest":
+		// Claude Code also asks permission for the form and the plan. PreToolUse gave the better question.
+		if !p.pauseTool() {
+			c.hookPermission(s, p, at)
 		}
-		item := approve(ItemPlan, "Plan", text)
-		item.AllowsOther = true
-		c.set(s, c.question(s, c.formID(s, p.ToolUseID, text), session.ViaPermission, session.SourceHook, at, item), "")
-	case ev.Name == "PostToolUse" && (p.ToolName == "AskUserQuestion" || p.ToolName == "ExitPlanMode"):
-		c.closeHook(s, p)
-		return
-	case ev.Name == "PermissionRequest" && (p.ToolName == "AskUserQuestion" || p.ToolName == "ExitPlanMode"):
-		// Claude Code also asks permission for these tools. PreToolUse gave the better question.
-	case ev.Name == "PermissionRequest":
-		input := toolInput(p.ToolInput)
-		id := ""
-		if p.ToolUseID != "" {
-			id = "form:" + p.ToolUseID
-		} else if p.TranscriptPath != "" && c.tr != nil {
-			if data, err := c.tr.Tail(p.TranscriptPath, TranscriptTail); err == nil {
-				if t := OpenTool(p.ToolName, input, data); t != "" {
-					id = "form:" + t
-				}
+	case "Stop":
+		return c.hookTurn(s, p)
+	}
+	return false
+}
+
+// hookForm opens the form of an AskUserQuestion call. It gives false when the call has no items.
+func (c *Channel) hookForm(s session.DaemonSession, p hookPayload, at time.Time) bool {
+	var in askInput
+	_ = json.Unmarshal(p.ToolInput, &in)
+	items := in.items()
+	if len(items) == 0 {
+		return false
+	}
+	c.set(s, c.question(s, c.formID(s, p.ToolUseID, items[0].Text), session.ViaForm, session.SourceHook, at, items...), "")
+	return true
+}
+
+func (c *Channel) hookPlan(s session.DaemonSession, p hookPayload, at time.Time) {
+	var in struct {
+		Plan string `json:"plan"`
+	}
+	_ = json.Unmarshal(p.ToolInput, &in)
+	text := strings.TrimSpace(in.Plan)
+	if text == "" {
+		text = "Approve the plan"
+	}
+	item := approve(ItemPlan, "Plan", text)
+	item.AllowsOther = true
+	c.set(s, c.question(s, c.formID(s, p.ToolUseID, text), session.ViaPermission, session.SourceHook, at, item), "")
+}
+
+func (c *Channel) hookPermission(s session.DaemonSession, p hookPayload, at time.Time) {
+	input := toolInput(p.ToolInput)
+	item := approve(ItemPermission, p.ToolName, inputText(p.ToolName, input))
+	c.set(s, c.question(s, c.permissionID(s, p, input), session.ViaPermission, session.SourceHook, at, item), "")
+}
+
+// permissionID is the id of a hook permission: the tool call, from the hook or the transcript, else a hash.
+func (c *Channel) permissionID(s session.DaemonSession, p hookPayload, input string) string {
+	if p.ToolUseID != "" {
+		return "form:" + p.ToolUseID
+	}
+	if p.TranscriptPath != "" && c.tr != nil {
+		if data, err := c.tr.Tail(p.TranscriptPath, TranscriptTail); err == nil {
+			if t := OpenTool(p.ToolName, input, data); t != "" {
+				return "form:" + t
 			}
 		}
-		if id == "" {
-			id = "form:" + s.ID + ":" + fnv(p.ToolName+"\n"+input)
-		}
-		c.set(s, c.question(s, id, session.ViaPermission, session.SourceHook, at, approve(ItemPermission, p.ToolName, inputText(p.ToolName, input))), "")
-	case ev.Name == "Stop":
-		msg := p.LastAssistantMessage
-		if msg == "" {
-			msg = s.LastMessage
-		}
-		if text, ok := TurnQuestion(msg); ok {
-			c.set(s, c.turn(s, text, msg), text)
-			return
-		}
 	}
-	c.kick(ev.Session)
+	return "form:" + s.ID + ":" + fnv(p.ToolName+"\n"+input)
+}
+
+// hookTurn opens the question at the end of a turn. It gives false when the last message asks nothing.
+func (c *Channel) hookTurn(s session.DaemonSession, p hookPayload) bool {
+	msg := p.LastAssistantMessage
+	if msg == "" {
+		msg = s.LastMessage
+	}
+	text, ok := TurnQuestion(msg)
+	if ok {
+		c.set(s, c.turn(s, text, msg), text)
+	}
+	return ok
 }
 
 // closeHook closes a form or a plan approval after its PostToolUse, and keeps the given answer.
@@ -445,19 +487,28 @@ func (c *Channel) find(ctx context.Context, s session.DaemonSession) (*session.D
 	cur := c.current(s.ID)
 	switch s.State {
 	case session.PhaseDone:
-		text, ok := TurnQuestion(s.LastMessage)
-		if !ok {
-			return nil, "", nil
-		}
-		if cur != nil && cur.q.Via == session.ViaTurn && cur.key == text {
-			return &cur.q, cur.key, nil
-		}
-		return c.turn(s, text, s.LastMessage), text, nil
+		q, key := c.findTurn(s, cur)
+		return q, key, nil
 	case session.PhaseWaiting:
-	default:
-		// Never a read for a session that works.
-		return nil, "", nil
+		return c.findWaiting(ctx, s, cur)
 	}
+	// Never a read for a session that works.
+	return nil, "", nil
+}
+
+func (c *Channel) findTurn(s session.DaemonSession, cur *record) (*session.DaemonQuestion, string) {
+	text, ok := TurnQuestion(s.LastMessage)
+	if !ok {
+		return nil, ""
+	}
+	if cur != nil && cur.q.Via == session.ViaTurn && cur.key == text {
+		return &cur.q, cur.key
+	}
+	return c.turn(s, text, s.LastMessage), text
+}
+
+// findWaiting gives the pause of a session that waits. A hook form needs no read of the screen.
+func (c *Channel) findWaiting(ctx context.Context, s session.DaemonSession, cur *record) (*session.DaemonQuestion, string, error) {
 	if cur != nil && cur.q.Source == session.SourceHook && cur.q.Via == session.ViaForm {
 		return &cur.q, "", nil
 	}
@@ -471,69 +522,97 @@ func (c *Channel) find(ctx context.Context, s session.DaemonSession) (*session.D
 	if err != nil {
 		return nil, "", err
 	}
+	q, key := c.findOnScreen(ctx, s, cur, screen)
+	return q, key, nil
+}
+
+func (c *Channel) findOnScreen(ctx context.Context, s session.DaemonSession, cur *record, screen []string) (*session.DaemonQuestion, string) {
 	tool, input := c.book.Tool(s.ID)
 	if cur != nil && cur.q.Source == session.SourceHook && cur.q.Via == session.ViaPermission {
-		if p, ok := ParsePrompt(screen); ok {
-			hook := cur.q.Items[0]
-			item := p.Item(hook.ID, tool, input)
-			item.Header, item.Text = hook.Header, hook.Text
-			q := cur.q
-			q.Items = []session.DaemonQuestionItem{item}
-			return &q, p.Key(), nil
-		}
-		// The prompt did not show yet. A prompt that showed and left was answered in the terminal.
-		if cur.key == "" {
-			return &cur.q, "", nil
+		if q, key, ok := cur.hookPrompt(screen, tool, input); ok {
+			return q, key
 		}
 	}
 	if tool != "AskUserQuestion" {
 		if p, ok := ParsePrompt(screen); ok {
-			if cur != nil && cur.q.Via == session.ViaPermission && cur.q.Source == session.SourceScreen && cur.key == p.Key() {
-				return &cur.q, cur.key, nil
-			}
-			itemID := ItemPermission
-			if p.Kind == PromptPlan {
-				itemID = ItemPlan
-			}
-			id := "form:" + s.ID + ":" + fnv(p.Key())
-			if tool != "" {
-				words := input
-				if words == "" {
-					words = p.Key()
-				}
-				if t := c.openTool(ctx, s, tool, input, words); t != "" {
-					id = "form:" + t
-				}
-			}
-			return c.question(s, id, session.ViaPermission, session.SourceScreen, s.StateSince, p.Item(itemID, tool, input)), p.Key(), nil
+			return c.screenPrompt(ctx, s, cur, p, tool, input)
 		}
 	}
 	if tool == "" || tool == "AskUserQuestion" {
-		if f, ok := ParseForm(screen); ok {
-			words := f.Key()
-			if len(f.Items) > 0 {
-				words = f.Items[0].Text
-			}
-			var ask Ask
-			found := false
-			c.transcript(ctx, s, words, func(d []byte) bool {
-				a, ok := LastAsk(d)
-				ask, found = a, ok && a.Open() && a.Matches(f)
-				return found
-			})
-			if found {
-				return c.question(s, "form:"+ask.ID, session.ViaForm, session.SourceTranscript, s.StateSince, ask.Items...), "", nil
-			}
-			if len(f.Items) > 0 {
-				items := f.Items
-				if f.Review {
-					items = []session.DaemonQuestionItem{f.ReviewItem()}
-				}
-				return c.question(s, "form:"+s.ID+":"+fnv(f.Page()), session.ViaForm, session.SourceScreen, s.StateSince, items...), "", nil
-			}
+		if q, ok := c.screenForm(ctx, s, screen); ok {
+			return q, ""
 		}
 	}
-	return c.waiting(s), "", nil
+	return c.waiting(s), ""
+}
+
+// hookPrompt is the permission of a hook with the choices of the screen. It gives false when the prompt left the screen.
+func (r *record) hookPrompt(screen []string, tool, input string) (*session.DaemonQuestion, string, bool) {
+	if p, ok := ParsePrompt(screen); ok {
+		hook := r.q.Items[0]
+		item := p.Item(hook.ID, tool, input)
+		item.Header, item.Text = hook.Header, hook.Text
+		q := r.q
+		q.Items = []session.DaemonQuestionItem{item}
+		return &q, p.Key(), true
+	}
+	// The prompt did not show yet. A prompt that showed and left was answered in the terminal.
+	if r.key == "" {
+		return &r.q, "", true
+	}
+	return nil, "", false
+}
+
+func (c *Channel) screenPrompt(ctx context.Context, s session.DaemonSession, cur *record, p Prompt,
+	tool, input string) (*session.DaemonQuestion, string) {
+	if cur != nil && cur.q.Via == session.ViaPermission && cur.q.Source == session.SourceScreen && cur.key == p.Key() {
+		return &cur.q, cur.key
+	}
+	itemID := ItemPermission
+	if p.Kind == PromptPlan {
+		itemID = ItemPlan
+	}
+	id := "form:" + s.ID + ":" + fnv(p.Key())
+	if tool != "" {
+		words := input
+		if words == "" {
+			words = p.Key()
+		}
+		if t := c.openTool(ctx, s, tool, input, words); t != "" {
+			id = "form:" + t
+		}
+	}
+	return c.question(s, id, session.ViaPermission, session.SourceScreen, s.StateSince, p.Item(itemID, tool, input)), p.Key()
+}
+
+// screenForm gives the form on the screen: the call of the transcript that matches it, else the page of the screen.
+func (c *Channel) screenForm(ctx context.Context, s session.DaemonSession, screen []string) (*session.DaemonQuestion, bool) {
+	f, ok := ParseForm(screen)
+	if !ok {
+		return nil, false
+	}
+	words := f.Key()
+	if len(f.Items) > 0 {
+		words = f.Items[0].Text
+	}
+	var ask Ask
+	found := false
+	c.transcript(ctx, s, words, func(d []byte) bool {
+		a, ok := LastAsk(d)
+		ask, found = a, ok && a.Open() && a.Matches(f)
+		return found
+	})
+	if found {
+		return c.question(s, "form:"+ask.ID, session.ViaForm, session.SourceTranscript, s.StateSince, ask.Items...), true
+	}
+	if len(f.Items) == 0 {
+		return nil, false
+	}
+	items := f.Items
+	if f.Review {
+		items = []session.DaemonQuestionItem{f.ReviewItem()}
+	}
+	return c.question(s, "form:"+s.ID+":"+fnv(f.Page()), session.ViaForm, session.SourceScreen, s.StateSince, items...), true
 }
 
 func (c *Channel) turn(s session.DaemonSession, text, message string) *session.DaemonQuestion {
@@ -609,58 +688,74 @@ func (c *Channel) set(s session.DaemonSession, q *session.DaemonQuestion, key st
 	live, _ := c.book.Get(s.ID)
 	ended := c.book.Ended(s.ID) || live.State == session.PhaseFailed
 	c.mu.Lock()
-	cur := c.open[s.ID]
+	before := c.open[s.ID]
+	var after *record
 	if q != nil {
-		if _, done := c.sent[q.ID]; done {
-			q = nil
+		if _, done := c.sent[q.ID]; !done {
+			after = &record{q: *q, s: s, key: key}
 		}
 	}
-	if q == nil {
-		if cur == nil {
-			c.mu.Unlock()
-			return
-		}
-		delete(c.open, s.ID)
-		cur.closed = now
-		c.closed[cur.q.ID] = cur
-		c.keep(cur, ended)
-		c.mu.Unlock()
-		c.event(cur.s, "", now)
-		if c.obs != nil {
-			c.obs.Closed(cur.s, cur.q)
-		}
-		return
-	}
-	if cur != nil && reflect.DeepEqual(cur.q, *q) {
-		cur.key = key
+	switch {
+	case after == nil:
+		c.drop(s.ID, ended, now)
+	case before != nil && reflect.DeepEqual(before.q, after.q):
+		before.key = key
 		c.mu.Unlock()
 		return
+	default:
+		c.put(after, ended, now)
 	}
-	if cur != nil && cur.q.ID != q.ID {
+	shown := ""
+	if after != nil && !c.dismissed[after.q.ID] {
+		shown = after.q.ID
+	}
+	c.mu.Unlock()
+	c.tell(before, after, shown, now)
+}
+
+// drop closes the open question of the session. c.mu is held.
+func (c *Channel) drop(id string, ended bool, now time.Time) {
+	cur := c.open[id]
+	if cur == nil {
+		return
+	}
+	delete(c.open, id)
+	cur.closed = now
+	c.closed[cur.q.ID] = cur
+	c.keep(cur, ended)
+}
+
+// put makes r the open question of its session. c.mu is held.
+func (c *Channel) put(r *record, ended bool, now time.Time) {
+	if cur := c.open[r.s.ID]; cur != nil && cur.q.ID != r.q.ID {
 		cur.closed = now
 		c.closed[cur.q.ID] = cur
 		// The same pause can get a new id: a form page, or a transcript that came later.
-		if _, answered := c.given[cur.q.ID]; answered || cur.raced || !cur.q.AskedAt.Equal(q.AskedAt) {
+		if _, answered := c.given[cur.q.ID]; answered || cur.raced || !cur.q.AskedAt.Equal(r.q.AskedAt) {
 			c.keep(cur, ended)
 		}
 	}
-	c.open[s.ID] = &record{q: *q, s: s, key: key}
-	delete(c.closed, q.ID)
-	c.past = slices.DeleteFunc(c.past, func(v session.QuestionView) bool { return v.ID == q.ID })
-	shown := q.ID
-	if c.dismissed[q.ID] {
-		shown = ""
+	c.open[r.s.ID] = r
+	delete(c.closed, r.q.ID)
+	c.past = slices.DeleteFunc(c.past, func(v session.QuestionView) bool { return v.ID == r.q.ID })
+}
+
+// tell appends the event of a change and tells the observer. before was open, after is open now; each can be nil.
+func (c *Channel) tell(before, after *record, shown string, now time.Time) {
+	switch {
+	case after != nil:
+		c.event(after.s, shown, now)
+	case before != nil:
+		c.event(before.s, "", now)
 	}
-	c.mu.Unlock()
-	c.event(s, shown, now)
-	if c.obs == nil {
+	if c.obs == nil || before != nil && after != nil && before.q.ID == after.q.ID {
 		return
 	}
-	if cur != nil && cur.q.ID != q.ID {
-		c.obs.Closed(cur.s, cur.q)
+	if before != nil {
+		c.obs.Closed(before.s, before.q)
 	}
-	if cur == nil || cur.q.ID != q.ID {
-		c.obs.Opened(s, *q)
+	if after != nil {
+		c.obs.Opened(after.s, after.q)
 	}
 }
 
@@ -818,7 +913,7 @@ func (c *Channel) answer(ctx context.Context, id string, a session.QuestionAnswe
 	}
 	q := rec.q
 	if !q.Answerable {
-		return session.DaemonAnswerResult{Result: session.AnswerError, Code: CodeNotAnswerable, Message: "Answer this question in the terminal."}, nil
+		return notAnswerable(), nil
 	}
 	if err := fits(q, a); err != nil {
 		return session.DaemonAnswerResult{}, err
@@ -826,17 +921,7 @@ func (c *Channel) answer(ctx context.Context, id string, a session.QuestionAnswe
 	c.mu.Lock()
 	c.sending[id] = true
 	c.mu.Unlock()
-	var err error
-	switch q.Via {
-	case session.ViaForm:
-		res, err = c.answerForm(ctx, *rec, a)
-	case session.ViaPermission:
-		res, err = c.answerPrompt(ctx, *rec, a)
-	case session.ViaTurn:
-		res, err = c.answerTurn(ctx, *rec, a)
-	default:
-		return session.DaemonAnswerResult{Result: session.AnswerError, Code: CodeNotAnswerable, Message: "Answer this question in the terminal."}, nil
-	}
+	res, err := c.send(ctx, *rec, a)
 	var ke *keyError
 	if errors.As(err, &ke) {
 		return session.DaemonAnswerResult{Result: session.AnswerError, Code: ke.code, Message: ke.message}, nil
@@ -845,31 +930,59 @@ func (c *Channel) answer(ctx context.Context, id string, a session.QuestionAnswe
 		return session.DaemonAnswerResult{}, err
 	}
 	if res.Result == session.AnswerSent {
-		now := c.clock()
-		c.mu.Lock()
-		c.sent[id] = now
-		a.ID = id
-		c.given[id] = a
-		c.mu.Unlock()
-		if human {
-			c.answered(ctx, rec.s, q, now)
-		}
-		if q.Via == session.ViaPermission && c.decide != nil {
-			c.decide.Decided(rec.s.ID, now)
-		}
+		c.keepSent(ctx, rec.s, q, a, human)
 	}
 	if res.Result == session.AnswerSent || res.Result == session.AnswerAlreadyAnswered {
-		c.mu.Lock()
-		cur := c.open[rec.s.ID]
-		if cur != nil && cur.q.ID == id {
-			cur.raced = res.Result == session.AnswerAlreadyAnswered
-		}
-		c.mu.Unlock()
-		if cur != nil && cur.q.ID == id {
-			c.set(rec.s, nil, "")
-		}
+		c.closeAnswered(rec.s, id, res.Result == session.AnswerAlreadyAnswered)
 	}
 	return res, nil
+}
+
+func notAnswerable() session.DaemonAnswerResult {
+	return session.DaemonAnswerResult{Result: session.AnswerError, Code: CodeNotAnswerable, Message: "Answer this question in the terminal."}
+}
+
+// send types the answer in the way of the kind of the question.
+func (c *Channel) send(ctx context.Context, r record, a session.QuestionAnswer) (session.DaemonAnswerResult, error) {
+	switch r.q.Via {
+	case session.ViaForm:
+		return c.answerForm(ctx, r, a)
+	case session.ViaPermission:
+		return c.answerPrompt(ctx, r, a)
+	case session.ViaTurn:
+		return c.answerTurn(ctx, r, a)
+	}
+	return notAnswerable(), nil
+}
+
+// keepSent keeps an answer that went out, and tells the event log and the decider of it.
+func (c *Channel) keepSent(ctx context.Context, s session.DaemonSession, q session.DaemonQuestion, a session.QuestionAnswer, human bool) {
+	now := c.clock()
+	c.mu.Lock()
+	c.sent[q.ID] = now
+	a.ID = q.ID
+	c.given[q.ID] = a
+	c.mu.Unlock()
+	if human {
+		c.answered(ctx, s, q, now)
+	}
+	if q.Via == session.ViaPermission && c.decide != nil {
+		c.decide.Decided(s.ID, now)
+	}
+}
+
+// closeAnswered closes the question id of the session. raced: another answer came first.
+func (c *Channel) closeAnswered(s session.DaemonSession, id string, raced bool) {
+	c.mu.Lock()
+	cur := c.open[s.ID]
+	open := cur != nil && cur.q.ID == id
+	if open {
+		cur.raced = raced
+	}
+	c.mu.Unlock()
+	if open {
+		c.set(s, nil, "")
+	}
 }
 
 // answered writes the question.answered row of an answer from the app.

@@ -105,7 +105,7 @@ func (b *Board) find(ctx context.Context, id string) (*found, error) {
 		}
 	}
 	if named && err != nil {
-		return nil, fmt.Errorf("%s does not answer.", machines[0])
+		return nil, fmt.Errorf("%s does not answer.", machines[0]) //nolint:staticcheck // a person reads the text
 	}
 	return nil, nil
 }
@@ -165,8 +165,8 @@ func (b *Board) Rows(ctx context.Context, all bool) []session.QuestionRow {
 	return rows
 }
 
-// given makes the answer of the item q from a label, a list of labels or a text.
-func given(q session.DaemonQuestionItem, v any) (session.QuestionAnswerItem, error) {
+// answerTexts gives the texts of an answer: one string, or the strings of a list.
+func answerTexts(v any) []string {
 	var texts []string
 	switch v := v.(type) {
 	case string:
@@ -178,6 +178,12 @@ func given(q session.DaemonQuestionItem, v any) (session.QuestionAnswerItem, err
 			}
 		}
 	}
+	return texts
+}
+
+// given makes the answer of the item q from a label, a list of labels or a text.
+func given(q session.DaemonQuestionItem, v any) (session.QuestionAnswerItem, error) {
+	texts := answerTexts(v)
 	item := session.QuestionAnswerItem{ID: q.ID, Choices: []string{}}
 	var other []string
 	for _, t := range texts {
@@ -238,7 +244,7 @@ func (b *Board) Answer(ctx context.Context, id, note string, answers map[string]
 		err = errors.New(res.Message)
 	}
 	if err != nil {
-		return session.DaemonAnswerResult{}, fmt.Errorf("The answer did not reach the session: %s", err)
+		return session.DaemonAnswerResult{}, fmt.Errorf("The answer did not reach the session: %s", err) //nolint:staticcheck // a person reads the text
 	}
 	return res, nil
 }
@@ -258,7 +264,7 @@ func (b *Board) Dismiss(ctx context.Context, id string) error {
 		case remote.Code == statusNotFound && remote.Text != "":
 			err = nil
 		case remote.Code == statusNotFound || remote.Code == statusForbidden:
-			err = fmt.Errorf("The OverSire daemon on %s is too old for this. Run oversire update there.", f.machine)
+			err = fmt.Errorf("The OverSire daemon on %s is too old for this. Run oversire update there.", f.machine) //nolint:staticcheck // a person reads the text
 		}
 	}
 	return err
