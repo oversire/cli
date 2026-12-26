@@ -3,7 +3,6 @@ package prices
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,9 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/usage"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
@@ -99,7 +99,7 @@ type bookFixture struct {
 	agents fakeAgents
 }
 
-var person = server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}
+var person = event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}
 
 func acct(id string) wire.AgentAccountView {
 	h, _, _ := strings.Cut(id, ":")
@@ -153,7 +153,7 @@ func TestBuiltInOverrideAndReset(t *testing.T) {
 	if len(rows) != 1 || !strings.Contains(string(rows[0].Payload), `"reset"`) {
 		t.Errorf("rows = %+v", rows)
 	}
-	if err := f.book.RemoveCard(ctx, wire.BuiltInCard, person); !errors.Is(err, ErrNotFound) {
+	if err := f.book.RemoveCard(ctx, wire.BuiltInCard, person); !app.NotFound.Of(err) {
 		t.Errorf("a second reset: %v", err)
 	}
 }
@@ -225,12 +225,12 @@ func TestPutCardStale(t *testing.T) {
 	}
 	z.UpdatedAt = f.now.Add(-time.Hour)
 	z.Name = "Other"
-	if _, err := f.book.PutCard(ctx, z, "", person); !errors.Is(err, ErrStale) {
+	if _, err := f.book.PutCard(ctx, z, "", person); !app.Conflict.Of(err) {
 		t.Errorf("err = %v", err)
 	}
 	z.UpdatedAt = time.Time{}
 	z.ID = "BAD"
-	if _, err := f.book.PutCard(ctx, z, "", person); !errors.Is(err, ErrInvalid) {
+	if _, err := f.book.PutCard(ctx, z, "", person); !app.Invalid.Of(err) {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -256,7 +256,7 @@ func TestRemoveCardInUse(t *testing.T) {
 	f.events.take(t)
 	for card, account := range map[string]string{"zai": "claude:zai", "weigh": "claude:personal"} {
 		err := f.book.RemoveCard(ctx, card, person)
-		if !errors.Is(err, ErrInUse) || !strings.Contains(err.Error(), account) {
+		if !app.Conflict.Of(err) || !strings.Contains(err.Error(), account) {
 			t.Errorf("%s: %v", card, err)
 		}
 	}
@@ -266,7 +266,7 @@ func TestRemoveCardInUse(t *testing.T) {
 	if err := f.book.RemoveCard(ctx, "zai", person); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.book.RemoveCard(ctx, "zai", person); !errors.Is(err, ErrNotFound) {
+	if err := f.book.RemoveCard(ctx, "zai", person); !app.NotFound.Of(err) {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -274,13 +274,13 @@ func TestRemoveCardInUse(t *testing.T) {
 func TestPutPricingChecks(t *testing.T) {
 	f := newBook(t, "claude:zai")
 	ctx := context.Background()
-	if _, err := f.book.PutPricing(ctx, wire.AccountPricing{Account: "claude:nobody", Kind: wire.PricingNone}, person); !errors.Is(err, ErrNotFound) {
+	if _, err := f.book.PutPricing(ctx, wire.AccountPricing{Account: "claude:nobody", Kind: wire.PricingNone}, person); !app.NotFound.Of(err) {
 		t.Errorf("unknown account: %v", err)
 	}
-	if _, err := f.book.PutPricing(ctx, wire.AccountPricing{Account: "claude:zai", Kind: wire.PricingCard, Card: "nope"}, person); !errors.Is(err, ErrInvalid) {
+	if _, err := f.book.PutPricing(ctx, wire.AccountPricing{Account: "claude:zai", Kind: wire.PricingCard, Card: "nope"}, person); !app.Invalid.Of(err) {
 		t.Errorf("unknown card: %v", err)
 	}
-	if _, err := f.book.PutPricing(ctx, wire.AccountPricing{Account: "claude:zai", Kind: wire.PricingCard}, person); !errors.Is(err, ErrInvalid) {
+	if _, err := f.book.PutPricing(ctx, wire.AccountPricing{Account: "claude:zai", Kind: wire.PricingCard}, person); !app.Invalid.Of(err) {
 		t.Errorf("no card: %v", err)
 	}
 	if rows := f.events.take(t); len(rows) != 0 {
@@ -288,7 +288,7 @@ func TestPutPricingChecks(t *testing.T) {
 	}
 	fee := 200.0
 	p := wire.AccountPricing{Account: "claude:zai", Kind: wire.PricingSubscription, Fee: &fee}
-	if _, err := f.book.PutPricing(ctx, p, server.Who{Type: wire.ActorAgent, Name: "claude-max", Via: "cli@mbp"}); err != nil {
+	if _, err := f.book.PutPricing(ctx, p, event.Actor{Type: wire.ActorAgent, Name: "claude-max", Via: "cli@mbp"}); err != nil {
 		t.Fatal(err)
 	}
 	fee = 250
@@ -424,7 +424,7 @@ func TestPageBoard(t *testing.T) {
 	if v, err := f.book.Card(ctx, "zai", &at); err != nil || len(v.InForce) != 1 {
 		t.Errorf("in force: %+v %v", v, err)
 	}
-	if _, err := f.book.Card(ctx, "nope", nil); !errors.Is(err, ErrNotFound) {
+	if _, err := f.book.Card(ctx, "nope", nil); !app.NotFound.Of(err) {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -480,7 +480,7 @@ func TestPageLoginRows(t *testing.T) {
 	if _, err := f.book.PutPricing(ctx, wire.AccountPricing{Account: "codex:login", Kind: wire.PricingSubscription, Fee: &fee}, person); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.book.Pricing(ctx, "claude:nope"); !errors.Is(err, ErrNotFound) {
+	if _, err := f.book.Pricing(ctx, "claude:nope"); !app.NotFound.Of(err) {
 		t.Errorf("err = %v", err)
 	}
 	page, err = f.book.Page(ctx)

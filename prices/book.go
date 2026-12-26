@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"hash/fnv"
 	"log/slog"
 	"maps"
@@ -16,29 +15,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/usage"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
-
-// The errors of the writes. Each has the HTTP status of its route.
-var (
-	ErrInvalid  = errors.New("invalid")   // 400
-	ErrNotFound = errors.New("not found") // 404
-	ErrStale    = errors.New("stale")     // 409
-	ErrInUse    = errors.New("in use")    // 409
-)
-
-type refusal struct {
-	kind error
-	text string
-}
-
-func (e refusal) Error() string { return e.text }
-func (e refusal) Unwrap() error { return e.kind }
-
-func invalid(format string, a ...any) error { return refusal{ErrInvalid, fmt.Sprintf(format, a...)} }
 
 // AccountSource lists the defined accounts (*agentaccount.Defs).
 type AccountSource interface {
@@ -121,6 +103,9 @@ func b2i(v bool) int {
 	}
 	return 0
 }
+
+// Zone gives the time zone of home.
+func (b *Book) Zone() *time.Location { return b.zone() }
 
 // Engine reads the two collections and makes an engine for now.
 func (b *Book) Engine(_ context.Context) (*Engine, error) {
@@ -412,19 +397,19 @@ func (b *Book) Card(_ context.Context, id string, at *time.Time) (wire.RateCardV
 			return b.cardView(e, c, edited, pricing, at), nil
 		}
 	}
-	return wire.RateCardView{}, refusal{ErrNotFound, fmt.Sprintf("No card %s.", id)}
+	return wire.RateCardView{}, app.Refuse(app.NotFound, "No card %s.", id)
 }
 
 // PutCard checks and saves a card. A body that changes nothing writes nothing. PutCard sets the stamp. via is "import" for
 // a card that the user imports.
-func (b *Book) PutCard(ctx context.Context, c wire.RateCard, via string, by server.Who) (wire.RateCardView, error) {
+func (b *Book) PutCard(ctx context.Context, c wire.RateCard, via string, by event.Actor) (wire.RateCardView, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if c.Rows == nil {
 		c.Rows = []wire.RateRow{}
 	}
 	if err := c.Check(); err != nil {
-		return wire.RateCardView{}, invalid("%s", err)
+		return wire.RateCardView{}, app.Refuse(app.Invalid, "%s", err)
 	}
 	cards, _, err := b.cardRecords(true)
 	if err != nil {
@@ -437,7 +422,7 @@ func (b *Book) PutCard(ctx context.Context, c wire.RateCard, via string, by serv
 		old = cards[i]
 	}
 	if had && !c.UpdatedAt.IsZero() && c.UpdatedAt.Before(old.UpdatedAt) {
-		return wire.RateCardView{}, refusal{ErrStale, fmt.Sprintf("The card %s changed after you read it. Read it again.", c.ID)}
+		return wire.RateCardView{}, app.Refuse(app.Conflict, "The card %s changed after you read it. Read it again.", c.ID)
 	}
 	fields := wire.ChangedFields(old, c)
 	fields = slices.DeleteFunc(fields, func(f string) bool { return f == "rows" })
@@ -513,12 +498,12 @@ func changedModels(a, b []wire.RateRow) []string {
 
 // RemoveCard deletes a card that no account uses. The built-in card has no delete: its record goes and the built-in rows
 // come back (a reset).
-func (b *Book) RemoveCard(ctx context.Context, id string, by server.Who) error {
+func (b *Book) RemoveCard(ctx context.Context, id string, by event.Actor) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if _, ok, err := b.cards.Get(id); !ok {
 		if err == nil {
-			err = refusal{ErrNotFound, fmt.Sprintf("No card %s.", id)}
+			err = app.Refuse(app.NotFound, "No card %s.", id)
 		}
 		return err
 	}
@@ -537,7 +522,7 @@ func (b *Book) RemoveCard(ctx context.Context, id string, by server.Who) error {
 		}
 		if len(users) > 0 {
 			slices.Sort(users)
-			return refusal{ErrInUse, fmt.Sprintf("The card %s is used by the accounts %s. Change them first.", id, strings.Join(users, ", "))}
+			return app.Refuse(app.Conflict, "The card %s is used by the accounts %s. Change them first.", id, strings.Join(users, ", "))
 		}
 	}
 	now := b.clock().UTC()
@@ -563,7 +548,7 @@ func (b *Book) priceAccount(id string) (wire.AgentAccountDef, error) {
 			return d.Def, nil
 		}
 	}
-	return wire.AgentAccountDef{}, refusal{ErrNotFound, fmt.Sprintf("No account %s.", id)}
+	return wire.AgentAccountDef{}, app.Refuse(app.NotFound, "No account %s.", id)
 }
 
 // Pricing gives the pricing of a defined account, or of a Mac login row, with its period, tokens and cost.
@@ -580,7 +565,7 @@ func (b *Book) Pricing(ctx context.Context, account string) (wire.AccountPriceVi
 }
 
 // PutPricing checks and saves the pricing of a defined account, or of a Mac login row. A body that changes nothing writes nothing.
-func (b *Book) PutPricing(ctx context.Context, p wire.AccountPricing, by server.Who) (wire.AccountPriceView, error) {
+func (b *Book) PutPricing(ctx context.Context, p wire.AccountPricing, by event.Actor) (wire.AccountPriceView, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.checkPricing(p); err != nil {
@@ -592,7 +577,7 @@ func (b *Book) PutPricing(ctx context.Context, p wire.AccountPricing, by server.
 	}
 	old, had := pricing[p.Account]
 	if had && !p.UpdatedAt.IsZero() && p.UpdatedAt.Before(old.UpdatedAt) {
-		return wire.AccountPriceView{}, refusal{ErrStale, fmt.Sprintf("The pricing of %s changed after you read it. Read it again.", p.Account)}
+		return wire.AccountPriceView{}, app.Refuse(app.Conflict, "The pricing of %s changed after you read it. Read it again.", p.Account)
 	}
 	fields := wire.ChangedFields(old, p)
 	fields = slices.DeleteFunc(fields, func(f string) bool { return f == "account" || f == "kind" && !had })
@@ -611,7 +596,7 @@ func (b *Book) PutPricing(ctx context.Context, p wire.AccountPricing, by server.
 // checkPricing checks the pricing, its account and its cards.
 func (b *Book) checkPricing(p wire.AccountPricing) error {
 	if err := p.Check(); err != nil {
-		return invalid("%s", err)
+		return app.Refuse(app.Invalid, "%s", err)
 	}
 	if _, err := b.priceAccount(p.Account); err != nil {
 		return err
@@ -622,7 +607,7 @@ func (b *Book) checkPricing(p wire.AccountPricing) error {
 	}
 	for _, id := range []string{p.Card, p.WeighCard} {
 		if id != "" && !slices.ContainsFunc(cards, func(c wire.RateCard) bool { return c.ID == id }) {
-			return invalid("The card %s does not exist.", id)
+			return app.Refuse(app.Invalid, "The card %s does not exist.", id)
 		}
 	}
 	return nil
@@ -661,7 +646,7 @@ func (b *Book) Forget(accepted []wire.StoreOp) {
 			slog.Warn("prices: forget the pricing of a removed account", "account", op.ID, "err", err)
 			continue
 		}
-		b.add(context.Background(), server.Who{Type: wire.ActorSystem, Via: "daemon"}, wire.EventDraft{ID: eventID("account", op.ID, now), At: now,
+		b.add(context.Background(), event.Actor{Type: wire.ActorSystem, Via: "daemon"}, wire.EventDraft{ID: eventID("account", op.ID, now), At: now,
 			Kind: wire.KindPriceChanged, Summary: "Pricing of account " + op.ID + " removed",
 			Payload: mustJSON(map[string]any{"target": "account", "account": op.ID, "action": "removed", "reason": "account-removed"})})
 	}
@@ -672,14 +657,14 @@ func writeError(id string, err error) error {
 	var bad *fleet.InvalidError
 	switch {
 	case errors.As(err, &bad):
-		return invalid("%s", bad.Text)
+		return app.Refuse(app.Invalid, "%s", bad.Text)
 	case errors.Is(err, fleet.ErrStale):
-		return refusal{ErrStale, fmt.Sprintf("%s changed at the same time. Try again.", id)}
+		return app.Refuse(app.Conflict, "%s changed at the same time. Try again.", id)
 	}
 	return err
 }
 
-func (b *Book) add(ctx context.Context, by server.Who, d wire.EventDraft) {
+func (b *Book) add(ctx context.Context, by event.Actor, d wire.EventDraft) {
 	if b.events == nil {
 		return
 	}

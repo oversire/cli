@@ -14,10 +14,10 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func homeMux(t *testing.T, f *bookFixture, fwd Wrapper) *httptest.Server {
+func homeMux(t *testing.T, f *bookFixture, fwd *webserver.Forward) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
-	for _, r := range f.book.Routes(fwd, func() string { return "mbp" }) {
+	for _, r := range webserver.PriceRoutes(f.book, fwd, func() string { return "mbp" }) {
 		mux.HandleFunc(r.Pattern, r.Handle)
 	}
 	srv := httptest.NewServer(mux)
@@ -159,7 +159,7 @@ func TestPricesRouteForwardsOnMember(t *testing.T) {
 	t.Cleanup(spy.Close)
 	mem := &Book{}
 	mux := http.NewServeMux()
-	for _, r := range mem.Routes(webserver.NewForward(homeAt{spy.URL}, &http.Client{Timeout: 5 * time.Second}), func() string { return "mba" }) {
+	for _, r := range webserver.PriceRoutes(mem, webserver.NewForward(homeAt{spy.URL}, &http.Client{Timeout: 5 * time.Second}), func() string { return "mba" }) {
 		mux.HandleFunc(r.Pattern, r.Handle)
 	}
 	m := httptest.NewServer(mux)

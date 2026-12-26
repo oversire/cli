@@ -30,7 +30,7 @@ func addAgentActions(acts *action.Book, self func() string, catalog *agents.Cata
 	acts.Add(webserver.AgentActions(catalog, self)...)
 	acts.Add(webserver.AgentAccountActions(defs, desk, ledger)...)
 	acts.Add(webserver.AgentImportActions(imports)...)
-	acts.Add(book.Actions()...)
+	acts.Add(webserver.PriceActions(book)...)
 	acts.Add(ties.Actions()...)
 }
 
