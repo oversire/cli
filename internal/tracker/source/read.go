@@ -32,6 +32,20 @@ type TrackerRead struct {
 	HasPriority bool              `json:"-"`
 }
 
+// ProjectSnapshot is the body of a project doc. Items is empty there: each item has its own doc.
+type ProjectSnapshot struct {
+	TrackerRead
+	Fields []Field `json:"fields"`
+	Me     string  `json:"me,omitempty"`
+	MeID   string  `json:"meId,omitempty"`
+}
+
+type Field struct {
+	ID      string         `json:"id"`
+	Name    string         `json:"name"`
+	Options []StatusOption `json:"options"`
+}
+
 func (r TrackerRead) option(id string) (StatusOption, bool) {
 	i := slices.IndexFunc(r.StatusOptions, func(o StatusOption) bool { return o.ID == id })
 	if i < 0 {
