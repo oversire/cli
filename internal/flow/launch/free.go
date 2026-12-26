@@ -13,12 +13,13 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 const (
@@ -28,10 +29,10 @@ const (
 	defaultIntakePrompt = "{text}\n\nThe intake item of this session is {key}."
 )
 
-func (d *Desk) newSession(ctx context.Context, c action.Call) (action.Answer, error) {
-	var in wire.NewSession
+func (d *Desk) newSession(ctx context.Context, c app.Call) (app.Answer, error) {
+	var in NewSession
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	return d.finish(ctx, "session.new", c, func(ctx context.Context) (Started, string, error) {
 		s, err := d.New(ctx, c.Who, in)
@@ -46,7 +47,7 @@ type intakeItem struct {
 }
 
 // New starts a session with no item. It makes each check before the first change.
-func (d *Desk) New(ctx context.Context, who server.Who, n wire.NewSession) (Started, error) {
+func (d *Desk) New(ctx context.Context, who event.Actor, n NewSession) (Started, error) {
 	var none Started
 	f, err := d.checkNew(n)
 	if err != nil {
@@ -80,7 +81,7 @@ func (d *Desk) New(ctx context.Context, who server.Who, n wire.NewSession) (Star
 		}
 	}
 
-	req := wire.LaunchRequest{Repo: f.folder, Prompt: prompt, Title: terminal, InPlace: true}
+	req := session.LaunchRequest{Repo: f.folder, Prompt: prompt, Title: terminal, InPlace: true}
 	agent.Apply(&req)
 	s, err := d.open(ctx, f.member.Machine, "", req)
 	if err != nil {
@@ -98,17 +99,17 @@ type freeStart struct {
 	project work.Snap
 	set     settings.Settings
 	folder  string
-	member  wire.GroupMember
+	member  fleet.GroupMember
 	text    string
 }
 
 // checkNew makes each check of New that needs no agent.
-func (d *Desk) checkNew(n wire.NewSession) (freeStart, error) {
+func (d *Desk) checkNew(n NewSession) (freeStart, error) {
 	var none freeStart
 	if list, err := d.o.Board.Projects(); err != nil {
 		return none, err
 	} else if len(list) == 0 || strings.TrimSpace(n.Project) == "" {
-		return none, action.NotAllowed("Track a project first.")
+		return none, app.NotAllowed("Track a project first.")
 	}
 	p, err := d.o.Board.Project(strings.TrimSpace(n.Project))
 	if err != nil {
@@ -117,31 +118,31 @@ func (d *Desk) checkNew(n wire.NewSession) (freeStart, error) {
 	key, set := p.Summary.Identifier, d.o.Settings.Now()
 	folder := SavedRoot(set, p.ProjectSnapshot)
 	if folder == "" {
-		return none, action.NotAllowed("Set the folder of %s in the project settings.", key)
+		return none, app.NotAllowed("Set the folder of %s in the project settings.", key)
 	}
 	member, ok := d.member(cmp.Or(n.Machine, d.Machine()))
 	if !ok {
-		return none, action.NotAllowed("No machine %s in the group.", cmp.Or(n.Machine, d.Machine()))
+		return none, app.NotAllowed("No machine %s in the group.", cmp.Or(n.Machine, d.Machine()))
 	}
 	text := strings.TrimSpace(n.Prompt)
 	if text == "" && len(n.Files) == 0 {
-		return none, action.NotAllowed("Type a prompt or attach a file.")
+		return none, app.NotAllowed("Type a prompt or attach a file.")
 	}
 	if n.Intake && p.Intake == nil {
-		return none, action.NotAllowed("Intake is off for %s.", key)
+		return none, app.NotAllowed("Intake is off for %s.", key)
 	}
 	size, err := d.uploaded(n.Files)
 	if err != nil {
 		return none, err
 	}
 	if limit := set.Projects.Capture.Session.MaxBytes; !n.Intake && size > int64(limit) {
-		return none, action.NotAllowed("Files are over %d MB. Turn on intake to send them.", limit>>20)
+		return none, app.NotAllowed("Files are over %d MB. Turn on intake to send them.", limit>>20)
 	}
 	return freeStart{project: p, set: set, folder: folder, member: member, text: text}, nil
 }
 
 // intake makes the intake item of a new session and adds the files. note names the files that did not upload.
-func (d *Desk) intake(ctx context.Context, who server.Who, f freeStart, title string, files []string) (intakeItem, string, error) {
+func (d *Desk) intake(ctx context.Context, who event.Actor, f freeStart, title string, files []string) (intakeItem, string, error) {
 	key := f.project.Summary.Identifier
 	var item intakeItem
 	if err := d.o.Acts.Invoke(ctx, who, "intake.create", map[string]any{"project": key, "title": title, "body": f.text}, &item); err != nil {
@@ -181,12 +182,12 @@ func (d *Desk) filesPrompt(ctx context.Context, f freeStart, files []string) (st
 
 // InCheckout makes each check of a session in the checkout of p, and gives its start, so that a caller can make the
 // item of the session between the two. The start links the session to the item key.
-func (d *Desk) InCheckout(ctx context.Context, p docs.ProjectSnapshot, title string) (
+func (d *Desk) InCheckout(ctx context.Context, p source.ProjectSnapshot, title string) (
 	func(ctx context.Context, key, prompt string) (Started, error), error) {
 	set, id := d.o.Settings.Now(), p.Summary.Identifier
 	folder := SavedRoot(set, p)
 	if folder == "" {
-		return nil, action.NotAllowed("Set the folder of %s in the project settings.", id)
+		return nil, app.NotAllowed("Set the folder of %s in the project settings.", id)
 	}
 	project := set.Project(id)
 	agent, err := d.Agent(cmp.Or(project.Agent, set.Projects.Runtime.Agent), p,
@@ -196,15 +197,15 @@ func (d *Desk) InCheckout(ctx context.Context, p docs.ProjectSnapshot, title str
 	}
 	agent.Model = cmp.Or(project.AgentModel, agent.Model)
 	machine := d.Machine()
-	var page wire.DaemonRuntimesPage
+	var page session.DaemonRuntimesPage
 	if err := d.Call(ctx, machine, methodGet, "/v1/runtimes", nil, &page); err != nil {
 		return nil, err
 	}
-	if pick(page.Runtimes, wire.LaunchRequest{RuntimeAgent: agent.RuntimeAgent}) == "" {
-		return nil, action.NotAllowed("%s has no agent runtime that runs.", machine)
+	if pick(page.Runtimes, session.LaunchRequest{RuntimeAgent: agent.RuntimeAgent}) == "" {
+		return nil, app.NotAllowed("%s has no agent runtime that runs.", machine)
 	}
 	return func(ctx context.Context, key, prompt string) (Started, error) {
-		req := wire.LaunchRequest{Repo: folder, Prompt: prompt, Title: "snap-" + key, InPlace: true}
+		req := session.LaunchRequest{Repo: folder, Prompt: prompt, Title: "snap-" + key, InPlace: true}
 		agent.Apply(&req)
 		return d.open(ctx, machine, key, req)
 	}, nil
@@ -216,7 +217,7 @@ func (d *Desk) uploaded(paths []string) (int64, error) {
 	for _, p := range paths {
 		info, err := os.Lstat(p)
 		if filepath.Clean(p) != p || filepath.Dir(filepath.Dir(p)) != filepath.Clean(d.o.Files) || err != nil || !info.Mode().IsRegular() {
-			return 0, action.NotAllowed("%s is not an uploaded file.", p)
+			return 0, app.NotAllowed("%s is not an uploaded file.", p)
 		}
 		size += info.Size()
 	}
@@ -224,7 +225,7 @@ func (d *Desk) uploaded(paths []string) (int64, error) {
 }
 
 // attach adds the files to the intake item. A file that does not upload does not stop the start: the note names it.
-func (d *Desk) attach(ctx context.Context, who server.Who, project string, item intakeItem, paths []string) string {
+func (d *Desk) attach(ctx context.Context, who event.Actor, project string, item intakeItem, paths []string) string {
 	var missing []string
 	for _, p := range paths {
 		name := filepath.Base(p)
@@ -251,8 +252,8 @@ func (d *Desk) copyFiles(ctx context.Context, machine string, paths []string) ([
 		if err != nil {
 			return nil, err
 		}
-		var res wire.WorkspaceFilesResult
-		body := wire.WorkspaceFiles{Files: []wire.WorkspaceFile{{Name: filepath.Base(p), Data: data}}}
+		var res session.WorkspaceFilesResult
+		body := session.WorkspaceFiles{Files: []session.WorkspaceFile{{Name: filepath.Base(p), Data: data}}}
 		if err := d.reach(ctx, machine, sendWait, methodPost, "/v1/files", body, &res); err != nil {
 			return nil, fmt.Errorf("%s did not take the files: %w", machine, err)
 		}

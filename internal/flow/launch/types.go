@@ -1,4 +1,3 @@
-// Package launch holds the types of a start of a session: a new session, its choices and the agent link of an item.
 package launch
 
 import (

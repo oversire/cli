@@ -7,10 +7,11 @@ import (
 	"slices"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/orders"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -33,10 +34,10 @@ var errNoDaemon = errors.New("No OverSire daemon runs on the sessions machine. S
 
 // Order gives p to the daemon of machine as a work order, and waits at most wait for its end. The order of a session
 // goes to its runtime, else to the first runtime of the machine that can do it.
-func (d *Desk) Order(ctx context.Context, machine string, p wire.Payload, wait time.Duration) (*wire.WorkOrderResult, error) {
+func (d *Desk) Order(ctx context.Context, machine string, p session.Payload, wait time.Duration) (*session.WorkOrderResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	var page wire.DaemonRuntimesPage
+	var page session.DaemonRuntimesPage
 	if err := d.Call(ctx, machine, methodGet, "/v1/runtimes", nil, &page); err != nil {
 		return nil, err
 	}
@@ -44,14 +45,14 @@ func (d *Desk) Order(ctx context.Context, machine string, p wire.Payload, wait t
 	if rt == "" {
 		return nil, fmt.Errorf("%s has no agent runtime that runs.", machine)
 	}
-	id, now := "wo-"+wire.RandomHex(8), d.o.Now().UTC()
-	o := wire.WorkOrder{ID: id, Runner: machine, Runtime: rt, Suggestion: id, CreatedAt: now, ExpiresAt: now.Add(wait),
-		State: wire.StateQueued, Payload: p}
+	id, now := "wo-"+app.RandomHex(8), d.o.Now().UTC()
+	o := orders.WorkOrder{ID: id, Runner: machine, Runtime: rt, Suggestion: id, CreatedAt: now, ExpiresAt: now.Add(wait),
+		State: orders.StateQueued, Payload: p}
 	var st orders.OrderState
 	if err := d.Call(ctx, machine, methodPost, "/v1/orders", o, &st); err != nil {
 		return nil, err
 	}
-	ended := []wire.State{wire.StateDone, wire.StateFailed, wire.StateExpired}
+	ended := []orders.State{orders.StateDone, orders.StateFailed, orders.StateExpired}
 	for pause := 100 * time.Millisecond; !slices.Contains(ended, st.State); pause = min(2*pause, 2*time.Second) {
 		select {
 		case <-ctx.Done():
@@ -64,9 +65,9 @@ func (d *Desk) Order(ctx context.Context, machine string, p wire.Payload, wait t
 	}
 	res := st.Result
 	if res == nil {
-		res = &wire.WorkOrderResult{}
+		res = &session.WorkOrderResult{}
 	}
-	if st.State != wire.StateDone {
+	if st.State != orders.StateDone {
 		if res.Error != "" {
 			return nil, errors.New(res.Error)
 		}
@@ -99,20 +100,20 @@ func (d *Desk) Call(ctx context.Context, machine, method, path string, body, out
 
 // pick gives the runtime of the session of p. A payload with no session takes a runtime of the list with the rule of
 // runtime.Registry.Pick. A launch of a runtime agent wants the runtime that has agent kinds.
-func pick(list []wire.DaemonRuntime, p wire.Payload) string {
+func pick(list []session.DaemonRuntime, p session.Payload) string {
 	want := runtime.CapWorkspaces
 	switch p := p.(type) {
-	case wire.LaunchRequest:
+	case session.LaunchRequest:
 		if p.RuntimeAgent != "" {
 			want = runtime.CapAgentKinds
 		}
-	case wire.SendPayload:
+	case session.SendPayload:
 		return p.Session.Workspace.Account.Provider
-	case wire.ReadPayload:
+	case session.ReadPayload:
 		return p.Session.Workspace.Account.Provider
-	case wire.HistoryPayload:
+	case session.HistoryPayload:
 		return p.Session.Workspace.Account.Provider
-	case wire.StopPayload:
+	case session.StopPayload:
 		return p.Session.Workspace.Account.Provider
 	}
 	first := ""
