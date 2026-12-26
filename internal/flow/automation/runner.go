@@ -5,11 +5,16 @@ import (
 	"context"
 	"log/slog"
 	"maps"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/obs"
+	"github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/settings"
 )
 
 // Job is one automation. A job never runs two times at the same time.
@@ -46,6 +51,23 @@ func (r *Runner) Wake() {
 		default:
 		}
 	}
+}
+
+// Module wakes the jobs on the event rows. machine is the name of this daemon.
+func (r *Runner) Module(machine string) app.Module {
+	return app.Module{Name: "automation", React: []event.Consumer{{
+		Name:   "flow.automation",
+		Kinds:  []string{settings.KindSettingsChanged, settings.KindProjectSettingsChanged, "review.*", "runbook.*"},
+		MaxAge: 10 * time.Minute,
+		Handle: func(_ context.Context, _ *store.Tx, row event.Row) error {
+			// This daemon calls Wake for its own reviews and runs, because some of their changes write no row.
+			own := row.Machine == machine && (strings.HasPrefix(row.Kind, "review.") || strings.HasPrefix(row.Kind, "runbook."))
+			if !own {
+				r.Wake()
+			}
+			return nil
+		},
+	}}}
 }
 
 // Since is the start of the last Run.

@@ -332,7 +332,6 @@ func (c *cli) watchSettings(ctx context.Context, p *parts) error {
 			p.cat.Publish(ctx)
 		}
 		planMoved()
-		p.auto.Wake()
 	})
 	return nil
 }
