@@ -1,6 +1,7 @@
 package checks
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"time"
@@ -447,4 +448,21 @@ type CIWatchAnswer struct {
 	Rollup *CIRollup `json:"rollup,omitempty"`
 	Done   bool      `json:"done"`
 	Notify string    `json:"notify,omitempty"`
+}
+
+// FeedPage is a page of the CI documents of the mirror, in the order of the cursor Next. Reset: the reader drops its
+// documents and reads from 0.
+type FeedPage struct {
+	Epoch       string
+	Next        int64
+	More, Reset bool
+	Docs        []FeedDoc
+}
+
+// FeedDoc is one document of a FeedPage. Kind is a kind of the mirror feed.
+type FeedDoc struct {
+	Kind, ID string
+	V        int
+	Deleted  bool
+	Body     json.RawMessage
 }

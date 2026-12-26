@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/oversire/cli/ci"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -22,14 +22,14 @@ const (
 type Routes struct {
 	st     *Store
 	run    *Runner
-	fwd    *ci.Forward
+	fwd    *webserver.Forward
 	events Events
 	notify func(wire.VerifyFinding)
 	// prompts gives the "Copy prompt" text of a finding. NewFixer sets it.
 	prompts func(context.Context, server.Who, wire.VerifyFinding) string
 }
 
-func NewRoutes(st *Store, run *Runner, fwd *ci.Forward, events Events, notify func(wire.VerifyFinding)) *Routes {
+func NewRoutes(st *Store, run *Runner, fwd *webserver.Forward, events Events, notify func(wire.VerifyFinding)) *Routes {
 	if notify == nil {
 		notify = func(wire.VerifyFinding) {}
 	}

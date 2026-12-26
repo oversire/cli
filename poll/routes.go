@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/ci"
+	webserver "github.com/oversire/cli/internal/server"
 	engine "github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -16,10 +16,10 @@ import (
 type Routes struct {
 	p   *Poller
 	h   *engine.Handover
-	fwd *ci.Forward
+	fwd *webserver.Forward
 }
 
-func NewRoutes(p *Poller, h *engine.Handover, fwd *ci.Forward) *Routes {
+func NewRoutes(p *Poller, h *engine.Handover, fwd *webserver.Forward) *Routes {
 	return &Routes{p: p, h: h, fwd: fwd}
 }
 

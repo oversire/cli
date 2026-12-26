@@ -1,4 +1,5 @@
-// Package ci reads CI data from the vendors, for the CI documents of the mirror and for the CI routes.
+// Package ci holds the CI data. It reads the vendors for the CI documents of the mirror. It answers the CI reads of the
+// agents (OVERSIRE-544) from the feed of the mirror: a miss goes to the source app as one member call.
 package ci
 
 import (
@@ -19,8 +20,10 @@ import (
 // keeperTick is the longest time between two passes of the keepers.
 const keeperTick = time.Minute
 
-// The kinds of the documents of the keepers. The values are those of wire.MirrorKind.
+// The kinds of the CI documents. The values are those of mirror.Kind.
 const (
+	kindRuns    = "runs"
+	kindPRs     = "prs"
 	kindJobs    = "ciJobs"
 	kindChecks  = "ciChecks"
 	kindState   = "ciState"

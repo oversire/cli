@@ -10,8 +10,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/events"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/server"
@@ -27,10 +27,10 @@ const maxBody = 1 << 20
 const launchTTL = 30 * time.Minute
 
 // Routes serves the conductor runs. Each route is for members and runs on home: a member daemon
-// forwards the call (ci.Forward). A daemon of the group changes a run only for the CLI of its machine.
+// forwards the call (server.Forward). A daemon of the group changes a run only for the CLI of its machine.
 type Routes struct {
 	e      *Engine
-	fwd    *ci.Forward
+	fwd    *webserver.Forward
 	self   string // the machine of this daemon
 	tokens func(ctx context.Context, f events.UsageSumFilter) (wire.TokenCounts, int, error)
 	pick   Picker                                // gives the runtime of a launched conductor
@@ -52,7 +52,7 @@ type Picker interface {
 
 // NewRoutes makes the routes. self is the machine of this daemon. tokens sums the usage rows of the
 // events store (events.Store.UsageSum); the reads fill the tokens of the runs with it. nil fills nothing.
-func NewRoutes(e *Engine, fwd *ci.Forward, self string, tokens func(ctx context.Context, f events.UsageSumFilter) (wire.TokenCounts, int, error)) *Routes {
+func NewRoutes(e *Engine, fwd *webserver.Forward, self string, tokens func(ctx context.Context, f events.UsageSumFilter) (wire.TokenCounts, int, error)) *Routes {
 	return &Routes{e: e, fwd: fwd, self: self, tokens: tokens}
 }
 

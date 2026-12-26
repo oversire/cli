@@ -3,6 +3,7 @@ package wire
 import (
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/fleet"
 )
 
@@ -38,12 +39,8 @@ type QueueLaneState struct {
 	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
-// IgnoredFailure is a record of ignored-failures (store.json $defs.IgnoredFailure): a failed or stuck run that the
-// status light does not count. The id is the run URL, #, and the attempt, with #stuck for a run that is not completed.
-type IgnoredFailure struct {
-	ID string    `json:"id"`
-	At time.Time `json:"at"`
-}
+// IgnoredFailure is in internal/checks.
+type IgnoredFailure = checks.IgnoredFailure
 
 // The types of an op are in internal/fleet.
 type (

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -9,24 +10,65 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/capture"
-	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/internal/adapter/peer"
-	checksci "github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/checks/testmap"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
 
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
+
+// ciCalls gives the CI the app calls of the action table.
+type ciCalls struct{ book *action.Book }
+
+func (c ciCalls) Command(ctx context.Context, who event.Actor, id, agent string, args json.RawMessage) (ci.CallResult, error) {
+	res, err := c.book.Command(ctx, who, id, wire.ActionRequest{Args: args, Agent: agent})
+	var refused *action.CallError
+	if errors.As(err, &refused) {
+		return ci.CallResult{}, &ci.CallError{Status: refused.Status, Text: refused.Text}
+	}
+	if err != nil {
+		return ci.CallResult{}, err
+	}
+	return ci.CallResult{OK: res.Status == wire.AppCallOK, NotAllowed: res.Status == wire.AppCallNotAllowed, Summary: res.Summary, Data: res.Data}, nil
+}
+
+// ciFeed gives the CI index the documents of the mirror.
+type ciFeed struct{ *mirror.Store }
+
+func (f ciFeed) Page(after int64, epoch string, kinds []string) (checks.FeedPage, error) {
+	filter := mirror.Filter{WithCI: true}
+	for _, k := range kinds {
+		filter.Kinds = append(filter.Kinds, wire.MirrorKind(k))
+	}
+	p, err := f.Store.Page(after, 0, epoch, filter)
+	if err != nil {
+		return checks.FeedPage{}, err
+	}
+	docs := make([]checks.FeedDoc, len(p.Docs))
+	for i, d := range p.Docs {
+		docs[i] = checks.FeedDoc{Kind: string(d.Kind), ID: d.ID, V: d.V, Deleted: d.Deleted, Body: d.Body}
+	}
+	return checks.FeedPage{Epoch: p.Epoch, Next: p.Next, More: p.More, Reset: p.Reset, Docs: docs}, nil
+}
+
+func (f ciFeed) SourceMachine() string {
+	src, _ := f.Source()
+	return src.Machine
+}
 
 // buildCI builds the CI book and index, and the Verify ledger.
 func (c *cli) buildCI(ctx context.Context, p *parts) error {
@@ -35,7 +77,7 @@ func (c *cli) buildCI(ctx context.Context, p *parts) error {
 	if err != nil {
 		return err
 	}
-	ciIndex := ci.NewIndex(mirrors, ciBook, func() bool { return p.ciRead != nil && p.ciRead.Active() }, time.Now)
+	ciIndex := ci.NewIndex(ciFeed{mirrors}, ciBook, func() bool { return p.ciRead != nil && p.ciRead.Active() }, time.Now)
 	ciIndex.Log = c.log
 	vledger, err := verify.OpenLedger(filepath.Join(data, "verify.db"), time.Now)
 	if err != nil {
@@ -54,8 +96,9 @@ func (c *cli) buildCIRoutes(ctx context.Context, p *parts) error {
 	if err != nil {
 		return err
 	}
-	ciLogs := ci.NewLogs(ciBook, ciIndex, acts, p.ciRead, ciLimit, store.Self)
-	srv.Handle(ci.NewRoutes(ciIndex, ciLogs, acts, p.ciRead, ciLimit, ciFwd, store.Self, findings.ActiveCount).Routes()...)
+	ciLogs := ci.NewLogs(ciBook, ciIndex, ciCalls{acts}, p.ciRead, ciLimit, store.Self)
+	desk := ci.NewDesk(ciIndex, ciCalls{acts}, p.ciRead, ciLimit, store.Self, findings.ActiveCount)
+	srv.Handle(webserver.NewCI(ciIndex, desk, ciLogs).Routes(ciFwd)...)
 	p.findings, p.ciLogs = findings, ciLogs
 	return nil
 }
@@ -68,10 +111,11 @@ func (c *cli) buildCIOps(ctx context.Context, p *parts) error {
 	ops := ciOps(ciServe{index: ciIndex, logs: ciLogs, read: p.ciRead, poller: p.poller, plan: plan, changes: feed.Changes,
 		settings: prefs.book, oplog: oplog, device: device, rows: capt})
 	ciIndex.Mark = ops.Mark
-	acts.Add(ops.Actions()...)
-	explainer := ci.NewExplainer(ciIndex, oplog, acts, cause, ci.NewLimiter(10*time.Minute, time.Now), store.Self)
-	acts.Add(explainer.Actions()...)
-	srv.Handle(explainer.Routes(ciFwd)...)
+	acts.Add(webserver.NewCIOps(ops).Actions()...)
+	explainer := ci.NewExplainer(ciIndex, oplog, ciCalls{acts}, cause, ci.NewLimiter(10*time.Minute, time.Now), store.Self)
+	explainRoutes := webserver.NewCIExplain(explainer)
+	acts.Add(explainRoutes.Actions()...)
+	srv.Handle(explainRoutes.Routes(ciFwd)...)
 	p.ops, p.explainer = ops, explainer
 	return nil
 }
@@ -81,13 +125,12 @@ func (c *cli) buildCIWatches(ctx context.Context, p *parts) error {
 	data, serveCfg, book, ciClient, ciFwd, store := p.data, p.serveCfg, p.book, p.ciClient, p.ciFwd, p.store
 	ciIndex, srv, asker := p.ciIndex, p.srv, p.asker
 	ciWatches := ci.NewWatches(ciIndex, time.Now)
-	ciWatches.Self = func() string { return store.Self().Machine }
 	ciWatches.Reader = p.ciRead
-	srv.Handle(ciWatches.Routes(ciFwd)...)
-	ciHome := ci.NewHomeClient(store, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), ciClient)
+	srv.Handle(webserver.NewCIWatches(ciWatches, func() string { return store.Self().Machine }).Routes(ciFwd)...)
+	ciHome := ci.NewHomeClient(store, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), peer.New(ciClient), peer.NewForwarded(ciClient))
 	ciNotify := ci.NewNotifier(book, asker, ciHome, ciHome, filepath.Join(data, "ci"), time.Now)
 	ciNotify.Log = c.log
-	srv.Handle(ciNotify.Routes()...)
+	srv.Handle(webserver.NewCINotify(ciNotify).Routes()...)
 	p.ciWatches, p.ciNotify = ciWatches, ciNotify
 	return nil
 }
@@ -204,7 +247,7 @@ func (c *cli) buildFindings(ctx context.Context, p *parts) error {
 type ciServe struct {
 	index    *ci.Index
 	logs     *ci.Logs
-	read     *checksci.VendorReader
+	read     *ci.VendorReader
 	poller   *poll.Poller
 	plan     func() poll.Plan
 	changes  func(repo string) ([]provider.ChangeRequest, bool)
@@ -226,11 +269,9 @@ func ciOps(d ciServe) *ci.Ops {
 			r := d.settings.Now().Agents.CI
 			return r.Cancel, r.Approve
 		},
-		Wrote: func(ctx context.Context, _ server.Who, row *wire.EventDraft, r wire.VendorRefresh) error {
-			if row != nil {
-				d.rows.Add(ctx, *row)
-			}
-			_, err := d.poller.Refresh(ctx, r)
+		Events: d.rows,
+		Refresh: func(ctx context.Context, repo string, marks []wire.VendorMark) error {
+			_, err := d.poller.Refresh(ctx, wire.VendorRefresh{Repos: []string{repo}, Marks: marks})
 			return err
 		},
 		ItemOf: func(repo string, r wire.CIRun) string {

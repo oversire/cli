@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
 )
