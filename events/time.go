@@ -159,6 +159,12 @@ func (s *Store) sessionWindows(ctx context.Context, spans []wire.AgentSpan, keys
 	if len(actors) == 0 || len(keys) == 0 {
 		return windows, nil
 	}
+	return windows, s.widenByActions(ctx, windows, actors, keys)
+}
+
+// widenByActions widens each window with the agent rows of its actor that have an item or a parent item in keys.
+// actors maps an actor to its session.
+func (s *Store) widenByActions(ctx context.Context, windows map[string][2]time.Time, actors map[string]string, keys []string) error {
 	args := make([]any, 0, len(actors)+2*len(keys))
 	for a := range actors {
 		args = append(args, a)
@@ -172,14 +178,14 @@ func (s *Store) sessionWindows(ctx context.Context, spans []wire.AgentSpan, keys
 	rows, err := s.core.Read(ctx).QueryContext(ctx, "SELECT actor, MIN(at), MAX(at) FROM events WHERE actor_type = 'agent' AND actor IN "+
 		in(len(actors))+" AND (item IN "+in(len(keys))+" OR parent_item IN "+in(len(keys))+") GROUP BY actor", args...)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var actor string
 		var first, last int64
 		if err := rows.Scan(&actor, &first, &last); err != nil {
-			return nil, err
+			return err
 		}
 		session := actors[actor]
 		w := windows[session]
@@ -191,7 +197,7 @@ func (s *Store) sessionWindows(ctx context.Context, spans []wire.AgentSpan, keys
 		}
 		windows[session] = w
 	}
-	return windows, rows.Err()
+	return rows.Err()
 }
 
 // ItemSpans gives one page of the spans of the item in start order, with next and more. The default limit is 500.
@@ -525,37 +531,44 @@ func counted(k wire.SpanKind) bool {
 	return false
 }
 
+// leafSpans gives the counted spans of one lane that hold no other span.
+func leafSpans(spans []wire.AgentSpan) []wire.AgentSpan {
+	var in []wire.AgentSpan
+	parents := map[string]bool{}
+	for _, s := range spans {
+		if counted(s.Kind) {
+			in = append(in, s)
+			if s.Parent != "" {
+				parents[s.Parent] = true
+			}
+		}
+	}
+	slices.SortStableFunc(in, func(a, b wire.AgentSpan) int {
+		if c := a.Start.Compare(b.Start); c != 0 {
+			return c
+		}
+		return b.End.Compare(a.End)
+	})
+	var leaves []wire.AgentSpan
+	for i, s := range in {
+		held := parents[s.ID]
+		for j := i + 1; !held && j < len(in) && !in[j].Start.After(s.End); j++ {
+			o := in[j]
+			held = o.End.After(o.Start) && !o.End.After(s.End) && !(o.Start.Equal(s.Start) && o.End.Equal(s.End))
+		}
+		if !held {
+			leaves = append(leaves, s)
+		}
+	}
+	return leaves
+}
+
 // longest gives the longest spans that hold no other span of their agent, the longest first. A span holds another span
 // when it covers it (the same interval does not count) or when the other span names it as its parent.
 func (f *timeFold) longest() []wire.AgentSpan {
 	var leaves []wire.AgentSpan
 	for _, l := range f.lanes {
-		var in []wire.AgentSpan
-		parents := map[string]bool{}
-		for _, s := range l.spans {
-			if counted(s.Kind) {
-				in = append(in, s)
-				if s.Parent != "" {
-					parents[s.Parent] = true
-				}
-			}
-		}
-		slices.SortStableFunc(in, func(a, b wire.AgentSpan) int {
-			if c := a.Start.Compare(b.Start); c != 0 {
-				return c
-			}
-			return b.End.Compare(a.End)
-		})
-		for i, s := range in {
-			held := parents[s.ID]
-			for j := i + 1; !held && j < len(in) && !in[j].Start.After(s.End); j++ {
-				o := in[j]
-				held = o.End.After(o.Start) && !o.End.After(s.End) && !(o.Start.Equal(s.Start) && o.End.Equal(s.End))
-			}
-			if !held {
-				leaves = append(leaves, s)
-			}
-		}
+		leaves = append(leaves, leafSpans(l.spans)...)
 	}
 	slices.SortStableFunc(leaves, func(a, b wire.AgentSpan) int {
 		da, db := a.End.Sub(a.Start), b.End.Sub(b.Start)

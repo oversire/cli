@@ -1,6 +1,7 @@
 package events
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -16,35 +17,45 @@ const maxSubagentTask = 200
 
 // NormalizeUsage checks a usage row and fits it to the limits.
 func NormalizeUsage(r wire.TokenUsage) (wire.TokenUsage, error) {
-	t := r.Tokens
-	switch {
-	case !idPattern.MatchString(r.ID):
-		return r, fmt.Errorf("id %q is not <source>:<native id>", r.ID)
-	case r.At.IsZero():
-		return r, fmt.Errorf("%s: no at", r.ID)
-	case r.Machine == "":
-		return r, fmt.Errorf("%s: no machine", r.ID)
-	case r.Harness == "" || r.Model == "" || r.Session == "":
-		return r, fmt.Errorf("%s: no harness, model or session", r.ID)
-	case t.Input < 0 || t.Output < 0 || t.CacheRead < 0 || t.CacheWrite5m < 0 || t.CacheWrite1h < 0 || t.Reasoning < 0:
-		return r, fmt.Errorf("%s: a negative count", r.ID)
+	if err := checkUsage(r); err != nil {
+		return r, err
 	}
 	r.Item = upperKey(r.Item)
 	r.ParentItem = upperKey(r.ParentItem)
 	if r.Item == r.ParentItem {
 		r.ParentItem = ""
 	}
-	if r.Phase == "" {
-		r.Phase = wire.UsageOther
-	}
-	if r.Project == "" && r.Item != "" {
-		if i := strings.LastIndex(r.Item, "-"); i > 0 {
-			r.Project = strings.ToLower(r.Item[:i])
-		}
-	}
+	r.Phase = cmp.Or(r.Phase, wire.UsageOther)
+	r.Project = cmp.Or(r.Project, keyProject(r.Item))
 	r.SubagentTask = wire.ClipWithEllipsis(r.SubagentTask, maxSubagentTask)
 	r.At = r.At.UTC().Truncate(time.Millisecond)
 	return r, nil
+}
+
+// keyProject gives the project of an item key: the part before the last "-", in lower case.
+func keyProject(item string) string {
+	i := strings.LastIndex(item, "-")
+	if i <= 0 {
+		return ""
+	}
+	return strings.ToLower(item[:i])
+}
+
+func checkUsage(r wire.TokenUsage) error {
+	t := r.Tokens
+	switch {
+	case !idPattern.MatchString(r.ID):
+		return fmt.Errorf("id %q is not <source>:<native id>", r.ID)
+	case r.At.IsZero():
+		return fmt.Errorf("%s: no at", r.ID)
+	case r.Machine == "":
+		return fmt.Errorf("%s: no machine", r.ID)
+	case r.Harness == "" || r.Model == "" || r.Session == "":
+		return fmt.Errorf("%s: no harness, model or session", r.ID)
+	case t.Input < 0 || t.Output < 0 || t.CacheRead < 0 || t.CacheWrite5m < 0 || t.CacheWrite1h < 0 || t.Reasoning < 0:
+		return fmt.Errorf("%s: a negative count", r.ID)
+	}
+	return nil
 }
 
 // AppendUsage writes the new usage rows in one transaction and gives the rows that were new. A repeat id is a no-op.

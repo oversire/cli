@@ -1,6 +1,7 @@
 package events
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -67,15 +68,7 @@ func (s *Store) retieData(ctx context.Context) (*retieData, error) {
 }
 
 // project gives the project of an epic from its rows, else the prefix of the key.
-func (d *retieData) project(item string) string {
-	if p := d.projects[item]; p != "" {
-		return p
-	}
-	if i := strings.LastIndex(item, "-"); i > 0 {
-		return strings.ToLower(item[:i])
-	}
-	return ""
-}
+func (d *retieData) project(item string) string { return cmp.Or(d.projects[item], keyProject(item)) }
 
 // Retie applies the tie rules (usage.Infer) to the sessions again, and gives their usage rows the item of their spans.
 // It skips a session whose last span ended before Keep: retention removed its clues. It publishes no rows and queues
@@ -195,15 +188,20 @@ func (s *Store) planSession(ctx context.Context, d *retieData, session string, c
 			in.Tasks[u.subagent] = u.task
 		}
 	}
-	changes := usage.Infer(in)
+	return newTiePlan(spans, tokens, usage.Infer(in)), nil
+}
+
+// newTiePlan gives the changes of the usage rows that follow from the span changes.
+func newTiePlan(spans []wire.AgentSpan, tokens []usageTie, changes []usage.Change) *tiePlan {
 	final := make(map[string]tieChange, len(spans))
 	for _, sp := range spans {
 		final[sp.ID] = tieChange{sp.ID, sp.Item, sp.Tie}
 	}
-	for _, c := range changes {
-		final[c.ID] = tieChange{c.ID, c.Item, c.Tie}
+	p := &tiePlan{spans: spans, usage: tokens, spanChanges: make([]tieChange, len(changes))}
+	for i, c := range changes {
+		p.spanChanges[i] = tieChange{c.ID, c.Item, c.Tie}
+		final[c.ID] = p.spanChanges[i]
 	}
-	p := &tiePlan{spans: spans, usage: tokens}
 	for _, u := range tokens {
 		if (u.item != "" && u.tie == "") || (u.tie.Fixed() && u.tie != wire.TieManual) {
 			continue
@@ -216,11 +214,7 @@ func (s *Store) planSession(ctx context.Context, d *retieData, session string, c
 			p.usageChanges = append(p.usageChanges, tieChange{u.id, to.item, to.tie})
 		}
 	}
-	p.spanChanges = make([]tieChange, len(changes))
-	for i, c := range changes {
-		p.spanChanges[i] = tieChange{c.ID, c.Item, c.Tie}
-	}
-	return p, nil
+	return p
 }
 
 // holder gives the tie of the shortest counted span of the lane of u that holds its time, or no tie.

@@ -26,8 +26,6 @@ const (
 	usageDays         = 30
 )
 
-var usageDimensions = []string{"agent", "account", "item", "epic", "project", "model", "phase", "day", "session", "subagent", "harness", "machine", "scope"}
-
 // AccountLinks maps an observed account to a defined account (the accounts ticket sets it).
 type AccountLinks interface {
 	Defined(observed string) (string, bool)
@@ -37,12 +35,12 @@ func badUsage(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", ErrBadUsageQuery, fmt.Sprintf(format, a...))
 }
 
-// ParseUsageQuery reads the parameters of GET /v1/usage. A zero since gives 30 days before now, but not with day.
+// ParseUsageQuery reads the parameters of GET /v1/usage (see parseUsageSpan for the default span).
 func ParseUsageQuery(v url.Values, now time.Time, homeZone *time.Location) (wire.UsageQuery, error) {
 	q := wire.UsageQuery{
 		Agent: v.Get("agent"), Account: v.Get("account"), Item: upperKey(v.Get("item")), Epic: upperKey(v.Get("epic")),
 		Project: v.Get("project"), Model: v.Get("model"), Phase: v.Get("phase"), Harness: v.Get("harness"),
-		Machine: v.Get("machine"), Session: v.Get("session"), Scope: v.Get("scope"), Day: v.Get("day"), Limit: defaultUsageLimit,
+		Machine: v.Get("machine"), Session: v.Get("session"), Scope: v.Get("scope"), Day: v.Get("day"),
 	}
 	if v.Get("item") != "" && q.Item == "" {
 		return q, badUsage("item %q is not a key", v.Get("item"))
@@ -55,56 +53,86 @@ func ParseUsageQuery(v url.Values, now time.Time, homeZone *time.Location) (wire
 			q.By = append(q.By, d)
 		}
 	}
-	switch t := v.Get("tree"); t {
-	case "", "0", "false":
-	case "1", "true":
-		q.Tree = true
-	default:
-		return q, badUsage("tree %q is not 1 or 0", t)
+	var err error
+	if q.Tree, err = usageFlag(v, "tree"); err != nil {
+		return q, err
 	}
-	switch c := v.Get("cost"); c {
-	case "", "0", "false":
-	case "1", "true":
-		q.Cost = true
-	default:
-		return q, badUsage("cost %q is not 1 or 0", c)
+	if q.Cost, err = usageFlag(v, "cost"); err != nil {
+		return q, err
 	}
-	loc := homeZone
-	if loc == nil {
-		loc = time.UTC
+	if homeZone == nil {
+		homeZone = time.UTC
 	}
-	if tz := v.Get("tz"); tz != "" {
-		l, err := time.LoadLocation(tz)
-		if err != nil {
-			return q, badUsage("tz %q is not a zone", tz)
-		}
-		loc = l
+	loc, err := usageZone(v.Get("tz"), homeZone)
+	if err != nil {
+		return q, err
 	}
 	q.TZ = loc.String()
-	var err error
-	if q.Since, err = parseUsageTime(v.Get("since"), loc, false); err != nil {
+	if q.Since, q.Until, err = parseUsageSpan(v, loc, now, q.Day); err != nil {
 		return q, err
 	}
-	if q.Until, err = parseUsageTime(v.Get("until"), loc, true); err != nil {
+	if q.Limit, err = usageLimit(v.Get("limit")); err != nil {
 		return q, err
 	}
-	if q.Since.IsZero() && q.Day == "" {
-		q.Since = now.AddDate(0, 0, -usageDays)
+	return q, checkScope(q.Scope)
+}
+
+func usageFlag(v url.Values, name string) (bool, error) {
+	switch s := v.Get(name); s {
+	case "", "0", "false":
+		return false, nil
+	case "1", "true":
+		return true, nil
+	default:
+		return false, badUsage("%s %q is not 1 or 0", name, s)
 	}
-	if q.Until.IsZero() && q.Day == "" {
-		q.Until = now
+}
+
+// usageZone gives the zone of tz, or fallback when tz is empty.
+func usageZone(tz string, fallback *time.Location) (*time.Location, error) {
+	if tz == "" {
+		return fallback, nil
 	}
-	if l := v.Get("limit"); l != "" {
-		n, err := strconv.Atoi(l)
-		if err != nil || n < 1 || n > maxUsageLimit {
-			return q, badUsage("limit %q is not 1 to %d", l, maxUsageLimit)
-		}
-		q.Limit = n
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		return nil, badUsage("tz %q is not a zone", tz)
 	}
-	if q.Scope != "" && q.Scope != "main" && q.Scope != "subagent" {
-		return q, badUsage("scope %q is not main or subagent", q.Scope)
+	return loc, nil
+}
+
+func usageLimit(s string) (int, error) {
+	if s == "" {
+		return defaultUsageLimit, nil
 	}
-	return q, nil
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 1 || n > maxUsageLimit {
+		return 0, badUsage("limit %q is not 1 to %d", s, maxUsageLimit)
+	}
+	return n, nil
+}
+
+func checkScope(scope string) error {
+	if scope != "" && scope != "main" && scope != "subagent" {
+		return badUsage("scope %q is not main or subagent", scope)
+	}
+	return nil
+}
+
+// parseUsageSpan reads since and until. With no day, an empty since gives 30 days before now and an empty until gives now.
+func parseUsageSpan(v url.Values, loc *time.Location, now time.Time, day string) (since, until time.Time, err error) {
+	if since, err = parseUsageTime(v.Get("since"), loc, false); err != nil {
+		return since, until, err
+	}
+	if until, err = parseUsageTime(v.Get("until"), loc, true); err != nil {
+		return since, until, err
+	}
+	if since.IsZero() && day == "" {
+		since = now.AddDate(0, 0, -usageDays)
+	}
+	if until.IsZero() && day == "" {
+		until = now
+	}
+	return since, until, nil
 }
 
 // parseUsageTime reads RFC 3339 or YYYY-MM-DD. A date is the start of the day in loc, and with end the start of the next day.
@@ -125,21 +153,15 @@ func parseUsageTime(s string, loc *time.Location, end bool) (time.Time, error) {
 	return d.UTC(), nil
 }
 
-// usageCol is one column of the grouped query. A column that no dimension or filter needs is a constant.
-type usageCol struct {
-	expr string
-	need bool
-}
-
 type usageAgg struct {
-	tokens         wire.TokenCounts
-	messages       int64
-	first, last    int64
-	models         map[string]bool
-	agents         map[string]bool
-	subType, task  string
-	phase          string
-	order, sortDay string
+	key           map[string]string
+	tokens        wire.TokenCounts
+	messages      int64
+	first, last   int64
+	models        map[string]bool
+	agents        map[string]bool
+	subType, task string
+	phase         string
 }
 
 // UsageCell is the tokens of one account, model, item and time bucket of one group of an answer. Group is the index of the
@@ -172,106 +194,176 @@ func (s *Store) Usage(ctx context.Context, q wire.UsageQuery, links AccountLinks
 
 func (s *Store) usage(ctx context.Context, q wire.UsageQuery, links AccountLinks, cost UsageCoster) (wire.TokenUsagePage, error) {
 	page := wire.TokenUsagePage{By: []string{}, Groups: []wire.TokenUsageGroup{}}
-	if len(q.By) > maxUsageDims {
-		return page, badUsage("at most %d dimensions", maxUsageDims)
+	q, loc, err := checkUsageQuery(q)
+	if err != nil {
+		return page, err
 	}
-	dims := map[string]bool{}
-	for _, d := range q.By {
-		if !slices.Contains(usageDimensions, d) {
-			return page, badUsage("%q is not a dimension", d)
-		}
-		if dims[d] {
-			return page, badUsage("dimension %q twice", d)
-		}
-		dims[d] = true
-	}
-	if q.Tree && q.Item == "" {
-		return page, badUsage("tree needs item")
-	}
-	if q.Scope != "" && q.Scope != "main" && q.Scope != "subagent" {
-		return page, badUsage("scope %q is not main or subagent", q.Scope)
-	}
-	limit := q.Limit
-	switch {
-	case limit == 0:
-		limit = defaultUsageLimit
-	case limit < 0 || limit > maxUsageLimit:
-		return page, badUsage("limit is 1 to %d", maxUsageLimit)
-	}
-	loc := time.UTC
-	if q.TZ != "" {
-		l, err := time.LoadLocation(q.TZ)
-		if err != nil {
-			return page, badUsage("tz %q is not a zone", q.TZ)
-		}
-		loc = l
-	}
-	since, until := q.Since, q.Until
-	if q.Day != "" {
-		d, err := time.ParseInLocation(time.DateOnly, q.Day, loc)
-		if err != nil {
-			return page, badUsage("day %q is not YYYY-MM-DD", q.Day)
-		}
-		start, next := d.UTC(), d.AddDate(0, 0, 1).UTC()
-		if since.IsZero() || start.After(since) {
-			since = start
-		}
-		if until.IsZero() || next.Before(until) {
-			until = next
-		}
-	}
-	page.Since, page.Until, page.TZ, page.By = since, until, loc.String(), append([]string{}, q.By...)
-
-	var ep *epicIndex
-	if q.Epic != "" || dims["epic"] {
-		var err error
-		if ep, err = s.loadEpics(ctx); err != nil {
+	page.Since, page.Until, page.TZ, page.By = q.Since, q.Until, q.TZ, append([]string{}, q.By...)
+	f := &usageFold{q: q, loc: loc, links: links, cost: q.Cost && cost != nil, values: usageDimensions(),
+		groups: map[string]*usageAgg{}, cells: map[cellKey]*UsageCell{}}
+	if f.needsEpic() {
+		if f.epics, err = s.loadEpics(ctx); err != nil {
 			return page, err
 		}
 	}
-	withCost := q.Cost && cost != nil
-	needAccount := dims["account"] || q.Account != "" || withCost
-	needEpic := dims["epic"] || q.Epic != ""
-	cols := []usageCol{
-		{"COALESCE(agent, '')", dims["agent"] || q.Agent != ""},
-		{"COALESCE(account, '')", needAccount},
-		{"COALESCE(observed_account, '')", needAccount},
-		{"COALESCE(item, '')", dims["item"] || needEpic},
-		{"COALESCE(parent_item, '')", needEpic},
-		{"COALESCE(project, '')", dims["project"]},
-		{"phase", dims["phase"]},
-		{"harness", dims["harness"] || withCost},
-		{"machine", dims["machine"]},
-		{"session", true},
-		{"COALESCE(subagent, '')", true},
-		{"model", true},
-		{"at / " + strconv.Itoa(bucketMillis), dims["day"] || withCost},
+	if err := s.readUsage(ctx, f); err != nil {
+		return page, err
 	}
-	var sel, group []string
-	for _, c := range cols {
-		if c.need {
-			sel, group = append(sel, c.expr), append(group, c.expr)
-		} else if c.expr == cols[len(cols)-1].expr {
-			sel = append(sel, "0")
-		} else {
-			sel = append(sel, "''")
+	page.Total = f.total
+	page.Groups = append(page.Groups, f.sorted()...)
+	if len(page.Groups) > q.Limit {
+		page.Groups, page.More = page.Groups[:q.Limit], true
+	}
+	if f.cost {
+		if err := setCost(ctx, &page, q.By, f.cells, cost); err != nil {
+			return page, err
 		}
 	}
-	where, args := []string{"1 = 1"}, []any{}
+	return page, nil
+}
+
+// usageDimensions gives for each dimension the value that a row has.
+func usageDimensions() map[string]func(*usageRow) string {
+	return map[string]func(*usageRow) string{
+		"agent":    func(r *usageRow) string { return r.agent },
+		"account":  func(r *usageRow) string { return r.resolved },
+		"item":     func(r *usageRow) string { return r.item },
+		"epic":     func(r *usageRow) string { return r.epic },
+		"project":  func(r *usageRow) string { return r.project },
+		"model":    func(r *usageRow) string { return r.model },
+		"phase":    func(r *usageRow) string { return r.phase },
+		"day":      func(r *usageRow) string { return r.day },
+		"session":  func(r *usageRow) string { return r.session },
+		"subagent": func(r *usageRow) string { return r.subagent },
+		"harness":  func(r *usageRow) string { return r.harness },
+		"machine":  func(r *usageRow) string { return r.machine },
+		"scope":    (*usageRow).scope,
+	}
+}
+
+// checkUsageQuery refuses a bad query. It gives q with its limit, its zone and its time span set, and the zone.
+func checkUsageQuery(q wire.UsageQuery) (wire.UsageQuery, *time.Location, error) {
+	if err := checkDimensions(q.By); err != nil {
+		return q, nil, err
+	}
+	if q.Tree && q.Item == "" {
+		return q, nil, badUsage("tree needs item")
+	}
+	if err := checkScope(q.Scope); err != nil {
+		return q, nil, err
+	}
+	switch {
+	case q.Limit == 0:
+		q.Limit = defaultUsageLimit
+	case q.Limit < 0 || q.Limit > maxUsageLimit:
+		return q, nil, badUsage("limit is 1 to %d", maxUsageLimit)
+	}
+	loc, err := usageZone(q.TZ, time.UTC)
+	if err != nil {
+		return q, nil, err
+	}
+	q.TZ = loc.String()
+	if q.Day == "" {
+		return q, loc, nil
+	}
+	d, err := time.ParseInLocation(time.DateOnly, q.Day, loc)
+	if err != nil {
+		return q, nil, badUsage("day %q is not YYYY-MM-DD", q.Day)
+	}
+	// The day narrows the span.
+	if start := d.UTC(); q.Since.IsZero() || start.After(q.Since) {
+		q.Since = start
+	}
+	if next := d.AddDate(0, 0, 1).UTC(); q.Until.IsZero() || next.Before(q.Until) {
+		q.Until = next
+	}
+	return q, loc, nil
+}
+
+func checkDimensions(by []string) error {
+	if len(by) > maxUsageDims {
+		return badUsage("at most %d dimensions", maxUsageDims)
+	}
+	known := usageDimensions()
+	for i, d := range by {
+		if known[d] == nil {
+			return badUsage("%q is not a dimension", d)
+		}
+		if slices.Contains(by[:i], d) {
+			return badUsage("dimension %q twice", d)
+		}
+	}
+	return nil
+}
+
+// usageRow is one row of the grouped query.
+type usageRow struct {
+	agent, account, observed, item, parent, project, phase, harness, machine, session, subagent, model string
+	bucket, messages, first, last                                                                      int64
+	tokens                                                                                             wire.TokenCounts
+	subType, task, groupPhase                                                                          string
+	resolved, epic, day                                                                                string // see usageFold.resolve
+}
+
+func (r *usageRow) scope() string {
+	if r.subagent == "" {
+		return "main"
+	}
+	return "subagent"
+}
+
+func scanUsageRow(rows scanner) (usageRow, error) {
+	var r usageRow
+	t := &r.tokens
+	err := rows.Scan(&r.agent, &r.account, &r.observed, &r.item, &r.parent, &r.project, &r.phase, &r.harness, &r.machine,
+		&r.session, &r.subagent, &r.model, &r.bucket, &r.messages, &t.Input, &t.Output, &t.CacheRead, &t.CacheWrite5m,
+		&t.CacheWrite1h, &t.Reasoning, &r.first, &r.last, &r.subType, &r.task, &r.groupPhase)
+	return r, err
+}
+
+// readUsage runs the grouped query and gives each of its rows to f.
+func (s *Store) readUsage(ctx context.Context, f *usageFold) error {
+	sel, group := f.columns()
+	where, args, err := s.usageWhere(ctx, f.q)
+	if err != nil {
+		return err
+	}
+	query := "SELECT " + strings.Join(sel, ", ") + `, COUNT(*), SUM(input), SUM(output), SUM(cache_read), SUM(cache_write_5m),
+		SUM(cache_write_1h), SUM(reasoning), MIN(at), MAX(at), COALESCE(MIN(NULLIF(subagent_type, '')), ''),
+		COALESCE(MIN(NULLIF(subagent_task, '')), ''), MIN(phase) FROM usage WHERE ` + strings.Join(where, " AND ")
+	if len(group) > 0 {
+		query += " GROUP BY " + strings.Join(group, ", ")
+	}
+	rows, err := s.telemetry.Read(ctx).QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		r, err := scanUsageRow(rows)
+		if err != nil {
+			return err
+		}
+		f.add(r)
+	}
+	return rows.Err()
+}
+
+// usageWhere gives the conditions of q that the database can apply.
+func (s *Store) usageWhere(ctx context.Context, q wire.UsageQuery) (where []string, args []any, err error) {
+	where, args = []string{"1 = 1"}, []any{}
 	eq := func(col, val string) {
 		if val != "" {
 			where, args = append(where, col+" = ?"), append(args, val)
 		}
 	}
-	if q.Agent == "-" {
-		where = append(where, "(agent IS NULL OR agent = '')")
-	} else {
-		eq("agent", q.Agent)
-	}
-	if q.Project == "-" {
-		where = append(where, "(project IS NULL OR project = '')")
-	} else {
-		eq("project", q.Project)
+	// "-" selects the rows with no value.
+	for _, c := range [][2]string{{"agent", q.Agent}, {"project", q.Project}} {
+		if col := c[0]; c[1] == "-" {
+			where = append(where, "("+col+" IS NULL OR "+col+" = '')")
+		} else {
+			eq(col, c[1])
+		}
 	}
 	eq("model", q.Model)
 	eq("phase", q.Phase)
@@ -284,176 +376,174 @@ func (s *Store) usage(ctx context.Context, q wire.UsageQuery, links AccountLinks
 	case "subagent":
 		where = append(where, "subagent <> ''")
 	}
-	if q.Item != "" {
-		if q.Tree {
-			children, err := s.log.Children(ctx, []string{q.Item})
-			if err != nil {
-				return page, err
-			}
-			where = append(where, "(item = ? OR parent_item = ? OR item IN (SELECT value FROM json_each(?)))")
-			args = append(args, q.Item, q.Item, jsonList(children))
-		} else {
-			eq("item", q.Item)
+	switch {
+	case q.Tree:
+		children, err := s.log.Children(ctx, []string{q.Item})
+		if err != nil {
+			return nil, nil, err
 		}
+		where = append(where, "(item = ? OR parent_item = ? OR item IN (SELECT value FROM json_each(?)))")
+		args = append(args, q.Item, q.Item, jsonList(children))
+	default:
+		eq("item", q.Item)
 	}
-	if !since.IsZero() {
-		where, args = append(where, "at >= ?"), append(args, since.UnixMilli())
+	if !q.Since.IsZero() {
+		where, args = append(where, "at >= ?"), append(args, q.Since.UnixMilli())
 	}
-	if !until.IsZero() {
-		where, args = append(where, "at < ?"), append(args, until.UnixMilli())
+	if !q.Until.IsZero() {
+		where, args = append(where, "at < ?"), append(args, q.Until.UnixMilli())
 	}
-	query := "SELECT " + strings.Join(sel, ", ") + `, COUNT(*), SUM(input), SUM(output), SUM(cache_read), SUM(cache_write_5m),
-		SUM(cache_write_1h), SUM(reasoning), MIN(at), MAX(at), COALESCE(MIN(NULLIF(subagent_type, '')), ''),
-		COALESCE(MIN(NULLIF(subagent_task, '')), ''), MIN(phase) FROM usage WHERE ` + strings.Join(where, " AND ")
-	if len(group) > 0 {
-		query += " GROUP BY " + strings.Join(group, ", ")
-	}
-	rows, err := s.telemetry.Read(ctx).QueryContext(ctx, query, args...)
-	if err != nil {
-		return page, err
-	}
-	defer rows.Close()
+	return where, args, nil
+}
 
-	groups := map[string]*usageAgg{}
-	keys := map[string]map[string]string{}
-	cells := map[cellKey]*UsageCell{}
-	for rows.Next() {
-		var agent, account, observed, item, parent, project, phase, harness, machine, session, subagent, model string
-		var bucket, n, first, last int64
-		var t wire.TokenCounts
-		var a usageAgg
-		if err := rows.Scan(&agent, &account, &observed, &item, &parent, &project, &phase, &harness, &machine, &session, &subagent,
-			&model, &bucket, &n, &t.Input, &t.Output, &t.CacheRead, &t.CacheWrite5m, &t.CacheWrite1h, &t.Reasoning, &first, &last,
-			&a.subType, &a.task, &a.phase); err != nil {
-			return page, err
+// usageFold puts the rows of the grouped query in the groups, the total and the cost cells of an answer.
+type usageFold struct {
+	q      wire.UsageQuery
+	loc    *time.Location
+	links  AccountLinks
+	cost   bool
+	epics  *epicIndex
+	values map[string]func(*usageRow) string
+
+	total  wire.TokenUsageTotal
+	groups map[string]*usageAgg
+	cells  map[cellKey]*UsageCell
+}
+
+func (f *usageFold) by(d string) bool { return slices.Contains(f.q.By, d) }
+
+func (f *usageFold) needsAccount() bool { return f.by("account") || f.q.Account != "" || f.cost }
+
+func (f *usageFold) needsEpic() bool { return f.by("epic") || f.q.Epic != "" }
+
+// columns gives the select list and the group list. A column that no dimension or filter needs is a constant.
+func (f *usageFold) columns() (sel, group []string) {
+	add := func(expr string, need bool) {
+		if need {
+			sel, group = append(sel, expr), append(group, expr)
+		} else {
+			sel = append(sel, "''")
 		}
-		resolved := ""
-		if needAccount {
-			resolved = resolveAccount(account, observed, links)
-			if q.Account != "" && resolved != q.Account {
-				continue
-			}
-		}
-		epic := ""
-		if needEpic {
-			epic = ep.of(item, parent)
-			if q.Epic != "" && item != q.Epic && epic != q.Epic {
-				continue
-			}
-		}
-		scope := "subagent"
-		if subagent == "" {
-			scope = "main"
-		}
-		day := ""
-		if dims["day"] {
-			day = time.UnixMilli(bucket * bucketMillis).In(loc).Format(time.DateOnly)
-		}
-		key := map[string]string{}
-		id := make([]string, 0, len(q.By))
-		for _, d := range q.By {
-			switch d {
-			case "agent":
-				key[d] = agent
-			case "account":
-				key[d] = resolved
-			case "item":
-				key[d] = item
-			case "epic":
-				key[d] = epic
-			case "project":
-				key[d] = project
-			case "model":
-				key[d] = model
-			case "phase":
-				key[d] = phase
-			case "day":
-				key[d] = day
-			case "session":
-				key["session"], key["subagent"] = session, subagent
-			case "subagent":
-				key[d] = subagent
-			case "harness":
-				key[d] = harness
-			case "machine":
-				key[d] = machine
-			case "scope":
-				key[d] = scope
-			}
-			id = append(id, key[d], key["subagent"])
-		}
-		gid := strings.Join(id, "\x00")
-		if withCost {
-			acct := definedAccount(account, observed, links)
-			if acct == "" {
-				acct = wire.LoginAccountID(harness)
-			}
-			ck := cellKey{gid, acct, model, bucket}
-			c := cells[ck]
-			if c == nil {
-				c = &UsageCell{Account: ck.account, Model: model, Hour: time.UnixMilli(bucket * bucketMillis).UTC()}
-				cells[ck] = c
-			}
-			c.Tokens.Add(t)
-		}
-		g := groups[gid]
-		if g == nil {
-			g = &usageAgg{models: map[string]bool{}, agents: map[string]bool{}, first: first, last: last}
-			g.subType, g.task, g.phase = a.subType, a.task, a.phase
-			groups[gid], keys[gid] = g, key
-		}
-		g.tokens.Add(t)
-		g.messages += n
-		g.first, g.last = min(g.first, first), max(g.last, last)
-		g.models[model] = true
-		g.agents[session+"\x00"+subagent] = true
-		if g.subType == "" {
-			g.subType = a.subType
-		}
-		if g.task == "" {
-			g.task = a.task
-		}
-		page.Total.Tokens.Add(t)
-		page.Total.Messages += n
 	}
-	if err := rows.Err(); err != nil {
-		return page, err
+	add("COALESCE(agent, '')", f.by("agent") || f.q.Agent != "")
+	add("COALESCE(account, '')", f.needsAccount())
+	add("COALESCE(observed_account, '')", f.needsAccount())
+	add("COALESCE(item, '')", f.by("item") || f.needsEpic())
+	add("COALESCE(parent_item, '')", f.needsEpic())
+	add("COALESCE(project, '')", f.by("project"))
+	add("phase", f.by("phase"))
+	add("harness", f.by("harness") || f.cost)
+	add("machine", f.by("machine"))
+	add("session", true)
+	add("COALESCE(subagent, '')", true)
+	add("model", true)
+	if bucket := "at / " + strconv.Itoa(bucketMillis); f.by("day") || f.cost {
+		add(bucket, true)
+	} else {
+		sel = append(sel, "0") // the bucket is a number
 	}
-	for gid, g := range groups {
-		if len(q.By) == 0 {
-			break
+	return sel, group
+}
+
+// resolve sets the account, the epic and the day of r. It is false when a filter on the account or the epic drops r.
+func (f *usageFold) resolve(r *usageRow) bool {
+	if f.needsAccount() {
+		r.resolved = resolveAccount(r.account, r.observed, f.links)
+		if f.q.Account != "" && r.resolved != f.q.Account {
+			return false
 		}
-		out := wire.TokenUsageGroup{Key: keys[gid], Tokens: g.tokens, Messages: g.messages,
+	}
+	if f.needsEpic() {
+		r.epic = f.epics.of(r.item, r.parent)
+		if f.q.Epic != "" && r.item != f.q.Epic && r.epic != f.q.Epic {
+			return false
+		}
+	}
+	if f.by("day") {
+		r.day = time.UnixMilli(r.bucket * bucketMillis).In(f.loc).Format(time.DateOnly)
+	}
+	return true
+}
+
+// key gives the values of the dimensions of r, and the id of its group.
+func (f *usageFold) key(r *usageRow) (map[string]string, string) {
+	key := map[string]string{}
+	id := make([]string, 0, len(f.q.By))
+	for _, d := range f.q.By {
+		key[d] = f.values[d](r)
+		if d == "session" {
+			key["subagent"] = r.subagent
+		}
+		id = append(id, key[d], key["subagent"])
+	}
+	return key, strings.Join(id, "\x00")
+}
+
+func (f *usageFold) add(r usageRow) {
+	if !f.resolve(&r) {
+		return
+	}
+	key, gid := f.key(&r)
+	if f.cost {
+		f.addCell(gid, r)
+	}
+	g := f.groups[gid]
+	if g == nil {
+		g = &usageAgg{key: key, models: map[string]bool{}, agents: map[string]bool{}, first: r.first, last: r.last,
+			subType: r.subType, task: r.task, phase: r.groupPhase}
+		f.groups[gid] = g
+	}
+	g.tokens.Add(r.tokens)
+	g.messages += r.messages
+	g.first, g.last = min(g.first, r.first), max(g.last, r.last)
+	g.models[r.model] = true
+	g.agents[r.session+"\x00"+r.subagent] = true
+	g.subType, g.task = cmp.Or(g.subType, r.subType), cmp.Or(g.task, r.task)
+	f.total.Tokens.Add(r.tokens)
+	f.total.Messages += r.messages
+}
+
+func (f *usageFold) addCell(gid string, r usageRow) {
+	account := definedAccount(r.account, r.observed, f.links)
+	if account == "" {
+		account = wire.LoginAccountID(r.harness)
+	}
+	ck := cellKey{gid, account, r.model, r.bucket}
+	c := f.cells[ck]
+	if c == nil {
+		c = &UsageCell{Account: account, Model: r.model, Hour: time.UnixMilli(r.bucket * bucketMillis).UTC()}
+		f.cells[ck] = c
+	}
+	c.Tokens.Add(r.tokens)
+}
+
+// sorted gives the groups: by day when that is a dimension, then the most tokens first. With no dimension it is empty.
+func (f *usageFold) sorted() []wire.TokenUsageGroup {
+	if len(f.q.By) == 0 {
+		return nil
+	}
+	out := make([]wire.TokenUsageGroup, 0, len(f.groups))
+	for _, g := range f.groups {
+		row := wire.TokenUsageGroup{Key: g.key, Tokens: g.tokens, Messages: g.messages,
 			First: time.UnixMilli(g.first).UTC(), Last: time.UnixMilli(g.last).UTC(), Models: sortedKeys(g.models), Agents: len(g.agents)}
-		if dims["session"] || dims["subagent"] {
-			out.SubagentType, out.SubagentTask = g.subType, g.task
+		if f.by("session") || f.by("subagent") {
+			row.SubagentType, row.SubagentTask = g.subType, g.task
 		}
-		if dims["session"] {
-			out.Phase = wire.UsagePhase(g.phase)
+		if f.by("session") {
+			row.Phase = wire.UsagePhase(g.phase)
 		}
-		page.Groups = append(page.Groups, out)
+		out = append(out, row)
 	}
-	byDay := dims["day"]
-	slices.SortFunc(page.Groups, func(a, b wire.TokenUsageGroup) int {
+	byDay := f.by("day")
+	slices.SortFunc(out, func(a, b wire.TokenUsageGroup) int {
 		if byDay {
 			if c := strings.Compare(a.Key["day"], b.Key["day"]); c != 0 {
 				return c
 			}
 		}
-		if c := cmpInt(b.Tokens.Total(), a.Tokens.Total()); c != 0 {
-			return c
-		}
-		return strings.Compare(groupLabel(q.By, a), groupLabel(q.By, b))
+		return cmp.Or(cmp.Compare(b.Tokens.Total(), a.Tokens.Total()), strings.Compare(groupLabel(f.q.By, a), groupLabel(f.q.By, b)))
 	})
-	if len(page.Groups) > limit {
-		page.Groups, page.More = page.Groups[:limit], true
-	}
-	if withCost {
-		if err := setCost(ctx, &page, q.By, cells, cost); err != nil {
-			return page, err
-		}
-	}
-	return page, nil
+	return out
 }
 
 // setCost prices the cells. A cell of a group that the limit cut goes to the total only.
@@ -484,16 +574,6 @@ func setCost(ctx context.Context, page *wire.TokenUsagePage, by []string, cells 
 		}
 	}
 	return nil
-}
-
-func cmpInt(a, b int64) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	}
-	return 0
 }
 
 func groupLabel(by []string, g wire.TokenUsageGroup) string {

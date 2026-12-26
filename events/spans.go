@@ -1,6 +1,7 @@
 package events
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -22,36 +23,39 @@ var spanIDPattern = regexp.MustCompile(`^[a-z]+:\S+$`)
 func NormalizeSpan(r wire.AgentSpan) (wire.AgentSpan, error) {
 	r.Start = r.Start.UTC().Truncate(time.Millisecond)
 	r.End = r.End.UTC().Truncate(time.Millisecond)
-	switch {
-	case !spanIDPattern.MatchString(r.ID):
-		return r, fmt.Errorf("id %q is not <origin>:<native id>", r.ID)
-	case r.Start.IsZero() || r.End.IsZero():
-		return r, fmt.Errorf("%s: no start or end", r.ID)
-	case r.End.Before(r.Start):
-		return r, fmt.Errorf("%s: the end is before the start", r.ID)
-	case r.Machine == "":
-		return r, fmt.Errorf("%s: no machine", r.ID)
-	case r.Harness == "" || r.Session == "":
-		return r, fmt.Errorf("%s: no harness or session", r.ID)
-	case r.Kind == "":
-		return r, fmt.Errorf("%s: no kind", r.ID)
-	case r.Source == "":
-		return r, fmt.Errorf("%s: no source", r.ID)
-	case r.Turn < 0 || r.OutputTokens < 0:
-		return r, fmt.Errorf("%s: a negative count", r.ID)
+	if err := checkSpan(r); err != nil {
+		return r, err
 	}
 	r.Item = upperKey(r.Item)
 	r.ParentItem = upperKey(r.ParentItem)
 	if r.Item == r.ParentItem {
 		r.ParentItem = ""
 	}
-	if r.Project == "" && r.Item != "" {
-		if i := strings.LastIndex(r.Item, "-"); i > 0 {
-			r.Project = strings.ToLower(r.Item[:i])
-		}
-	}
+	r.Project = cmp.Or(r.Project, keyProject(r.Item))
 	r.Name = wire.ClipWithEllipsis(strings.Join(strings.Fields(r.Name), " "), maxSpanName)
 	return r, nil
+}
+
+func checkSpan(r wire.AgentSpan) error {
+	switch {
+	case !spanIDPattern.MatchString(r.ID):
+		return fmt.Errorf("id %q is not <origin>:<native id>", r.ID)
+	case r.Start.IsZero() || r.End.IsZero():
+		return fmt.Errorf("%s: no start or end", r.ID)
+	case r.End.Before(r.Start):
+		return fmt.Errorf("%s: the end is before the start", r.ID)
+	case r.Machine == "":
+		return fmt.Errorf("%s: no machine", r.ID)
+	case r.Harness == "" || r.Session == "":
+		return fmt.Errorf("%s: no harness or session", r.ID)
+	case r.Kind == "":
+		return fmt.Errorf("%s: no kind", r.ID)
+	case r.Source == "":
+		return fmt.Errorf("%s: no source", r.ID)
+	case r.Turn < 0 || r.OutputTokens < 0:
+		return fmt.Errorf("%s: a negative count", r.ID)
+	}
+	return nil
 }
 
 // AppendSpans writes the new span rows in one transaction and gives the rows that were new. A repeat id is a no-op.
