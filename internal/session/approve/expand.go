@@ -207,8 +207,8 @@ func unescape(s string, quoted bool) string {
 	return b.String()
 }
 
-// numberText matches an empty text and a number of a shell, also with a base such as 10#09.
-var numberText = regexp.MustCompile(`^\s*([+-]?(0[xX][0-9a-fA-F]+|[0-9]+(#\w*)?))?\s*$`)
+// numberText matches an empty text and a number of a shell: also 10#09, and the floats of zsh.
+var numberText = regexp.MustCompile(`^\s*([+-]?(0[xX][0-9a-fA-F]+|[0-9]+#\w*|[0-9]+(\.[0-9]*)?([eE][+-]?[0-9]+)?))?\s*$`)
 
 // operand checks an operand of -eq and the other number tests of [[ ]]. bash runs it as arithmetic, which can
 // set a variable, also through the name of a variable. So the text must be a number or a plain name.

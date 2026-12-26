@@ -586,6 +586,7 @@ func TestAnalyzeVariables(t *testing.T) {
 			{"a=(1 2); echo ${a[@]} ${a[0]} ${a[-1]} ${#a[@]} ${x:0:7}", true},
 			{"[[ -v HOME ]] && [[ -v a[0] ]] && [ -n x ]", true},
 			{`read -p "Overwrite [y/N] " a`, true},
+			{"x=2.5; y=1e3; echo $((x * y))", true},
 		},
 		"a cd with a redirect": {
 			{"cd /etc; cd /x/.wt/t1/cli >/no/file; rm -rf y", false},
