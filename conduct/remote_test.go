@@ -118,7 +118,8 @@ func daemonServer(t *testing.T, routes ...server.Route) *httptest.Server {
 // a daemon with the remote routes (the daemon of mbp also serves the run, as home does). The run branch of mbp is
 // one commit on main in cli. The ticket OVERSIRE-1068 starts, with the worktree of cli.
 type machines struct {
-	run     *wire.ConductRun
+	mu      sync.Mutex
+	run     wire.ConductRun   // the servers read it while a test changes it: use now and set
 	heads   map[string]string // the run branch of each repo on mbp
 	starter *fakeStarter
 	roots   map[string]string // machine → its root
@@ -134,14 +135,14 @@ func newMachines(t *testing.T) *machines {
 	eps := map[string][2]string{}
 	mount := func(self string, routes ...server.Route) *Remote {
 		rm := NewRemote(fakeMembers{self: self, home: "mbp", eps: eps}, NewKit(&recordingGit{}, verify.NewGit()), m.starter,
-			func(context.Context, string) (wire.ConductRun, error) { return *m.run, nil })
+			func(context.Context, string) (wire.ConductRun, error) { return m.now(), nil })
 		rm.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 		s := daemonServer(t, append(rm.Routes(), routes...)...)
 		m.daemons[self], m.roots[self], eps[self] = s.URL, gitRoot(t, ctx, "cli", "oversire"), [2]string{s.URL, "tok-" + self}
 		return rm
 	}
 	m.conductor = mount("mbp", server.Route{Pattern: "GET /v1/runs/{id}", Access: server.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
-		server.WriteJSON(w, http.StatusOK, *m.run)
+		server.WriteJSON(w, http.StatusOK, m.now())
 	}})
 	m.mini = mount("mini")
 	r := run("r-4a44bd", wire.ConductRunning, t0)
@@ -166,8 +167,22 @@ func newMachines(t *testing.T) *machines {
 	m.heads["cli"] = gitAt(t, ctx, cli, "rev-parse", "HEAD")
 	r.Tickets = []wire.ConductWorker{{Key: "OVERSIRE-1068", Title: "Map canvas", Blockers: []string{}, External: []string{}, Repos: []string{"cli"},
 		Kind: wire.ConductSession, State: wire.WorkerStarting, Branch: "oversire-1068", Group: filepath.Join(r.Root, ".wt", "oversire-1068")}}
-	m.run = &r
+	m.set(func(run *wire.ConductRun) { *run = r })
 	return m
+}
+
+// now gives a copy of the run.
+func (m *machines) now() wire.ConductRun {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return clone(m.run)
+}
+
+// set changes the run.
+func (m *machines) set(change func(*wire.ConductRun)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	change(&m.run)
 }
 
 // remoteStart is the body of the start of OVERSIRE-1068 on mini. On the machines of the tests the roots differ,
@@ -337,13 +352,15 @@ func TestFetchBackChecksTheReportCommits(t *testing.T) {
 	gitAt(t, ctx, cli, "add", "map.txt")
 	gitAt(t, ctx, cli, "-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "-m", "the map")
 	head := gitAt(t, ctx, cli, "rev-parse", "HEAD")
-	m.run.Tickets[0].Machine, m.run.Tickets[0].Root = "mini", m.roots["mini"]
+	m.set(func(r *wire.ConductRun) { r.Tickets[0].Machine, r.Tickets[0].Root = "mini", m.roots["mini"] })
 	req := FetchRequest{Run: "r-4a44bd", Key: "OVERSIRE-1068"}
 	// A ticket with no report does not come back.
 	if got, err := m.conductor.FetchBack(ctx, req); got.Heads["cli"] != "" || !server.Conflict.Of(err) || err.Error() != "The ticket OVERSIRE-1068 has no report from another machine yet." {
 		t.Fatalf("%+v %v", got, err)
 	}
-	m.run.Tickets[0].State, m.run.Tickets[0].Report = wire.WorkerReported, &wire.ConductReport{Verdict: "done", Commits: map[string]string{"cli": head[:7]}}
+	m.set(func(r *wire.ConductRun) {
+		r.Tickets[0].State, r.Tickets[0].Report = wire.WorkerReported, &wire.ConductReport{Verdict: "done", Commits: map[string]string{"cli": head[:7]}}
+	})
 	// The branch of the ticket comes from mini into the branch of the ticket on mbp, at the commit of the report.
 	got, err := m.conductor.FetchBack(ctx, req)
 	if err != nil || !reflect.DeepEqual(got, Fetched{Heads: map[string]string{"cli": head}}) {
@@ -353,7 +370,7 @@ func TestFetchBackChecksTheReportCommits(t *testing.T) {
 		t.Fatalf("the branch of the ticket on mbp is at %s, not at %s", sha, head)
 	}
 	// A head that differs from the report is a conflict.
-	m.run.Tickets[0].Report.Commits["cli"] = "0000000"
+	m.set(func(r *wire.ConductRun) { r.Tickets[0].Report.Commits["cli"] = "0000000" })
 	if got, err := m.conductor.FetchBack(ctx, req); got.Heads["cli"] != "" || !server.Conflict.Of(err) ||
 		err.Error() != fmt.Sprintf("mini has %s for cli, the report says 0000000. The worker did not commit all its work.", head[:7]) {
 		t.Fatalf("%+v %v", got, err)
@@ -437,7 +454,7 @@ func TestGitRouteShowsOnlyTheRunBranches(t *testing.T) {
 	if code, _ := send(t, http.MethodGet, url("mini", "cli")+"/info/refs?service=git-upload-pack", "", "Authorization", "Bearer tok-mbp"); code != http.StatusNotFound {
 		t.Fatalf("%d", code)
 	}
-	m.run.Tickets[0].Machine, m.run.Tickets[0].Root = "mini", m.roots["mini"]
+	m.set(func(r *wire.ConductRun) { r.Tickets[0].Machine, r.Tickets[0].Root = "mini", m.roots["mini"] })
 	head := gitAt(t, ctx, filepath.Join(m.roots["mini"], ".wt", "oversire-1068", "cli"), "rev-parse", "HEAD")
 	// HEAD is the main branch of the repo: git always advertises it.
 	mainMini := gitAt(t, ctx, filepath.Join(m.roots["mini"], "cli"), "rev-parse", "HEAD")
@@ -453,13 +470,13 @@ func TestGitRouteShowsOnlyTheRunBranches(t *testing.T) {
 func TestGitRouteRefusesAClosedRun(t *testing.T) {
 	m := newMachines(t)
 	for _, state := range []wire.ConductState{wire.ConductDone, wire.ConductStopped} {
-		m.run.State = state
+		m.set(func(r *wire.ConductRun) { r.State = state })
 		code, body := send(t, http.MethodGet, m.daemons["mbp"]+"/v1/conduct/git/r-4a44bd/cli.git/info/refs?service=git-upload-pack", "", "Authorization", "Bearer tok-mini")
 		if code != http.StatusConflict || body != fmt.Sprintf(`{"error":"The run r-4a44bd is %s."}`, state) {
 			t.Fatalf("%s: %d %s", state, code, body)
 		}
 	}
-	m.run.State = wire.ConductPaused
+	m.set(func(r *wire.ConductRun) { r.State = wire.ConductPaused })
 	if code, _ := send(t, http.MethodGet, m.daemons["mbp"]+"/v1/conduct/git/r-4a44bd/cli.git/info/refs?service=git-upload-pack", "", "Authorization", "Bearer tok-mini"); code != http.StatusOK {
 		t.Fatalf("a paused run is open: %d", code)
 	}
