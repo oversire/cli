@@ -15,11 +15,6 @@ import (
 
 const maxUnpricedModels = 20
 
-// PeriodUsage gives the cells of one defined account in a period (*usage.Store).
-type PeriodUsage interface {
-	AccountHours(ctx context.Context, account string, links usage.AccountLinks, since, until time.Time) ([]usage.UsageCell, error)
-}
-
 type factorKey struct {
 	account string
 	since   int64
@@ -33,7 +28,7 @@ type factorVal struct {
 type Engine struct {
 	cards   map[string]*Card
 	pricing map[string]usage.AccountPricing
-	usage   PeriodUsage
+	usage   ItemUsage
 	links   usage.AccountLinks
 	zone    *time.Location
 	now     time.Time
@@ -44,7 +39,7 @@ type Engine struct {
 
 // NewEngine makes an engine. The built-in card is there unless a record has its id. A card or a pricing that fails its check
 // is skipped and logged: old bad data must not stop a route.
-func NewEngine(cards []usage.RateCard, pricing []usage.AccountPricing, rows PeriodUsage, links usage.AccountLinks, zone *time.Location, now time.Time) (*Engine, error) {
+func NewEngine(cards []usage.RateCard, pricing []usage.AccountPricing, rows ItemUsage, links usage.AccountLinks, zone *time.Location, now time.Time) (*Engine, error) {
 	if zone == nil {
 		zone = time.UTC
 	}
@@ -222,10 +217,11 @@ func (e *Engine) factor(ctx context.Context, account string, p usage.AccountPric
 	}
 	var cells []usage.UsageCell
 	if e.weighCard(p) != nil && e.usage != nil {
-		var err error
-		if cells, err = e.usage.AccountHours(ctx, account, e.links, since, until); err != nil {
+		hours, err := e.usage.ReadHours(ctx, account, since, until)
+		if err != nil {
 			return factorVal{}, err
 		}
+		cells = hours.Cells(account, e.links, since, until, false)
 	}
 	f := e.spread(p, cells)
 	e.factors[key] = f

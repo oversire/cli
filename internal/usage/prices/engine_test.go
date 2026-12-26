@@ -16,19 +16,8 @@ type fakeUsage struct {
 	reads int
 }
 
-func (f *fakeUsage) AccountHours(_ context.Context, account string, _ usage.AccountLinks, since, until time.Time) ([]usage.UsageCell, error) {
-	f.reads++
-	var out []usage.UsageCell
-	for _, c := range f.cells {
-		if c.Account == account && !c.Hour.Before(since) && c.Hour.Before(until) {
-			out = append(out, c)
-		}
-	}
-	return out, nil
-}
-
 // ReadHours gives each cell as the rows of the store: a Mac login cell is a row of its harness with no account.
-func (f *fakeUsage) ReadHours(_ context.Context, _ ...time.Time) (usage.UsageHours, error) {
+func (f *fakeUsage) ReadHours(context.Context, string, ...time.Time) (usage.UsageHours, error) {
 	f.reads++
 	var out usage.UsageHours
 	for _, c := range f.cells {
@@ -45,7 +34,7 @@ func cell(account, model, item, at string, z *time.Location, t usage.TokenCounts
 	return usage.UsageCell{Group: -1, Account: account, Model: model, Item: item, Hour: day(at, z).UTC(), Tokens: t}
 }
 
-func newEngine(t *testing.T, u PeriodUsage, now string, cards []usage.RateCard, pricing ...usage.AccountPricing) *Engine {
+func newEngine(t *testing.T, u ItemUsage, now string, cards []usage.RateCard, pricing ...usage.AccountPricing) *Engine {
 	t.Helper()
 	z := berlin(t)
 	e, err := NewEngine(cards, pricing, u, nil, z, day(now, z))

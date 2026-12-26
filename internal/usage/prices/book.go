@@ -33,10 +33,9 @@ type AgentSource interface {
 	List() ([]agent.AgentView, error)
 }
 
-// ItemUsage is the usage of the home rows (*usage.Store). ReadHours gives the usage of all accounts.
+// ItemUsage is the usage of the home rows (*usage.Store). ReadHours gives the usage of one account, or of all with "".
 type ItemUsage interface {
-	PeriodUsage
-	ReadHours(ctx context.Context, bounds ...time.Time) (usage.UsageHours, error)
+	ReadHours(ctx context.Context, account string, bounds ...time.Time) (usage.UsageHours, error)
 }
 
 // KindPriceChanged is the event kind of a change of a rate card or of the price of an account (event-kinds.json).
@@ -190,7 +189,7 @@ func (b *Book) pageAccounts(ctx context.Context, e *Engine, page *usage.PricesPa
 		since, until := Period(p, now, b.zone())
 		bounds = append(bounds, since, until)
 	}
-	hours, err := b.usage.ReadHours(ctx, bounds...)
+	hours, err := b.usage.ReadHours(ctx, "", bounds...)
 	if err != nil {
 		return err
 	}
@@ -566,7 +565,7 @@ func (b *Book) Pricing(ctx context.Context, account string) (usage.AccountPriceV
 	}
 	now := b.clock()
 	since, until := Period(pricing[def.ID], now, b.zone())
-	hours, err := b.usage.ReadHours(ctx, since, until)
+	hours, err := b.usage.ReadHours(ctx, def.ID, since, until)
 	if err != nil {
 		return usage.AccountPriceView{}, err
 	}

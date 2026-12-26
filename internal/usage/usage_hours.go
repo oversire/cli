@@ -21,27 +21,19 @@ type UsageHour struct {
 // UsageHours is the usage of one read. It gives the cells of each account.
 type UsageHours []UsageHour
 
-// ReadHours reads the usage of all accounts from the first to the last of bounds. A later cut of the answer is exact at
-// each of bounds, and at each start of a bucket.
-func (s *Store) ReadHours(ctx context.Context, bounds ...time.Time) (UsageHours, error) {
-	return s.readHours(ctx, bounds, "COALESCE(item, '')", "1")
-}
-
-// AccountHours gives the cells of one defined account in [since, until), by model and time bucket (UsageHours.Cells).
-func (s *Store) AccountHours(ctx context.Context, account string, links AccountLinks, since, until time.Time) ([]UsageCell, error) {
-	match, arg := `(account = ? OR (COALESCE(account, '') = '' AND COALESCE(observed_account, '') <> ''))`, account
-	if harness, login := agent.LoginHarness(account); login {
-		match, arg = `harness = ? AND COALESCE(account, '') = ''`, harness
+// ReadHours reads the usage from the first to the last of bounds. account limits the read to the rows that Cells can
+// give to that account, and "" reads all accounts. A later cut of the answer is exact at each of bounds, and at each
+// start of a bucket.
+func (s *Store) ReadHours(ctx context.Context, account string, bounds ...time.Time) (UsageHours, error) {
+	args := []any{slices.MinFunc(bounds, time.Time.Compare).UnixMilli(), slices.MaxFunc(bounds, time.Time.Compare).UnixMilli()}
+	match := ""
+	harness, login := agent.LoginHarness(account)
+	switch {
+	case login:
+		match, args = `AND harness = ? AND COALESCE(account, '') = ''`, append(args, harness)
+	case account != "":
+		match, args = `AND (account = ? OR (COALESCE(account, '') = '' AND COALESCE(observed_account, '') <> ''))`, append(args, account)
 	}
-	hours, err := s.readHours(ctx, []time.Time{since, until}, "''", match, arg)
-	if err != nil {
-		return nil, err
-	}
-	return hours.Cells(account, links, since, until, false), nil
-}
-
-// readHours is ReadHours with the SQL of the item column and of a filter.
-func (s *Store) readHours(ctx context.Context, bounds []time.Time, item, match string, args ...any) (UsageHours, error) {
 	size := strconv.Itoa(bucketMillis)
 	at := "at / " + size + " * " + size
 	var cut []string
@@ -53,11 +45,9 @@ func (s *Store) readHours(ctx context.Context, bounds []time.Time, item, match s
 	if len(cut) > 0 {
 		at = "CASE WHEN at / " + size + " IN (" + strings.Join(cut, ",") + ") THEN at ELSE " + at + " END"
 	}
-	span := []any{slices.MinFunc(bounds, time.Time.Compare).UnixMilli(), slices.MaxFunc(bounds, time.Time.Compare).UnixMilli()}
-	rows, err := s.telemetry.Read(ctx).QueryContext(ctx, `SELECT COALESCE(account, ''), COALESCE(observed_account, ''), harness, model, `+item+`, `+at+`,
-		SUM(input), SUM(output), SUM(cache_read), SUM(cache_write_5m), SUM(cache_write_1h), SUM(reasoning) FROM usage
-		WHERE at >= ? AND at < ? AND `+match+`
-		GROUP BY 1, 2, 3, 4, 5, 6`, append(span, args...)...)
+	rows, err := s.telemetry.Read(ctx).QueryContext(ctx, `SELECT COALESCE(account, ''), COALESCE(observed_account, ''), harness, model,
+		COALESCE(item, ''), `+at+`, SUM(input), SUM(output), SUM(cache_read), SUM(cache_write_5m), SUM(cache_write_1h), SUM(reasoning)
+		FROM usage WHERE at >= ? AND at < ? `+match+` GROUP BY 1, 2, 3, 4, 5, 6`, args...)
 	if err != nil {
 		return nil, err
 	}

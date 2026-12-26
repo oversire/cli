@@ -40,11 +40,7 @@ func (noAgents) List() ([]agentdef.AgentView, error) { return nil, nil }
 // noPriceUsage has no usage.
 type noPriceUsage struct{}
 
-func (noPriceUsage) AccountHours(context.Context, string, usage.AccountLinks, time.Time, time.Time) ([]usage.UsageCell, error) {
-	return nil, nil
-}
-
-func (noPriceUsage) ReadHours(context.Context, ...time.Time) (usage.UsageHours, error) {
+func (noPriceUsage) ReadHours(context.Context, string, ...time.Time) (usage.UsageHours, error) {
 	return nil, nil
 }
 
