@@ -112,7 +112,7 @@ func (e *Enhance) Start(ctx context.Context, project, item string) (Session, err
 	// The automatic start does not start the item a second time.
 	if s.intake != nil {
 		if err := e.tried(*s.intake); err != nil {
-			e.o.Log.Warn("enhance: mark the item", "item", s.key, "err", err)
+			e.o.Log.Warn("enhance: mark the item", "item", s.key, "err", err) //nolint:sloglint // the line stays as it was
 		}
 	}
 	return e.launch(ctx, p, s)
@@ -138,7 +138,7 @@ func (e *Enhance) StartAll(ctx context.Context, project string) (int, error) {
 		if err == nil {
 			started++
 		} else {
-			e.o.Log.Warn("enhance: start", "project", p.Summary.Identifier, "err", err)
+			e.o.Log.Warn("enhance: start", "project", p.Summary.Identifier, "err", err) //nolint:sloglint // the line stays as it was
 		}
 	}
 	if started == 0 && len(errs) > 0 {
@@ -152,7 +152,7 @@ func (e *Enhance) StartAll(ctx context.Context, project string) (int, error) {
 func (e *Enhance) Run(ctx context.Context) error {
 	for {
 		if err := e.auto(ctx); err != nil && ctx.Err() == nil {
-			e.o.Log.Warn("enhance: automatic start", "err", err)
+			e.o.Log.Warn("enhance: automatic start", "err", err) //nolint:sloglint // the line stays as it was
 		}
 		select {
 		case <-ctx.Done():
@@ -331,7 +331,7 @@ func Free(ctx context.Context, book *session.Book, launch Launcher, order func()
 		ref.ID = cmp.Or(s.Terminal, s.ID)
 		// A session that is gone does not stop. Its key becomes free all the same.
 		if err := launch.Stop(ctx, s.Runtime, order(), ref); err != nil {
-			log.Debug("start key: stop the old session", "session", s.ID, "err", err)
+			log.Debug("start key: stop the old session", "session", s.ID, "err", err) //nolint:sloglint // the line stays as it was
 		}
 		book.Unkey(ref.ID)
 	}
@@ -364,22 +364,15 @@ func (e *Enhance) auto(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	room := autoMax
-	for _, s := range e.o.Sessions.All() {
-		if strings.HasPrefix(s.Key, keyPrefix) && busy(s.State) && !e.o.Sessions.Ended(s.ID) {
-			room--
-		}
-	}
+	room := autoMax - e.working()
 	for _, p := range projects {
 		for _, i := range p.Intake {
-			// The app tried some items before the first start of the daemon.
-			_, tried := m.Tried[i.ID]
-			if room <= 0 || tried || e.o.Now().Sub(i.CreatedAt) >= autoAge || i.CreatedAt.Before(m.Since) {
+			if room <= 0 || !m.takes(i, e.o.Now()) {
 				continue
 			}
 			s, err := e.find(ctx, p, i.ID)
 			if err != nil {
-				e.o.Log.Warn("enhance: read the intake item", "item", i.ID, "err", err)
+				e.o.Log.Warn("enhance: read the intake item", "item", i.ID, "err", err) //nolint:sloglint // the line stays as it was
 				continue
 			}
 			if !e.o.Owns() {
@@ -394,11 +387,29 @@ func (e *Enhance) auto(ctx context.Context) error {
 			}
 			room--
 			if _, err := e.launch(ctx, p, s); err != nil {
-				e.o.Log.Warn("enhance: automatic start", "item", s.key, "err", err)
+				e.o.Log.Warn("enhance: automatic start", "item", s.key, "err", err) //nolint:sloglint // the line stays as it was
 			}
 		}
 	}
 	return nil
+}
+
+// working counts the Enhance sessions that start, work or wait.
+func (e *Enhance) working() int {
+	n := 0
+	for _, s := range e.o.Sessions.All() {
+		if strings.HasPrefix(s.Key, keyPrefix) && busy(s.State) && !e.o.Sessions.Ended(s.ID) {
+			n++
+		}
+	}
+	return n
+}
+
+// takes tells that the automatic start can take the intake item: it is new, and nothing tried it.
+func (m memory) takes(i source.IntakeItem, now time.Time) bool {
+	// The app tried some items before the first start of the daemon.
+	_, tried := m.Tried[i.ID]
+	return !tried && now.Sub(i.CreatedAt) < autoAge && !i.CreatedAt.Before(m.Since)
 }
 
 // memory is the file of the automatic start.

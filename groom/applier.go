@@ -29,9 +29,20 @@ const grace = 2 * time.Minute
 const reviewKind = "groom-review"
 
 // errNoJournal stops a write: with no old values there is no Undo.
-var errNoJournal = errors.New("OverSire cannot save the old values. Nothing changed.")
+var errNoJournal = errors.New("OverSire cannot save the old values. Nothing changed.") //nolint:staticcheck // a person reads the text
 
-var relationKinds = map[string]source.RelationKind{"blocked_by": source.RelBlockedBy, "blocks": source.RelBlocks, "relates_to": source.RelRelatesTo}
+// relationKind gives the kind of a relate line. "": Groom does not write it.
+func relationKind(name string) source.RelationKind {
+	switch name {
+	case "blocked_by":
+		return source.RelBlockedBy
+	case "blocks":
+		return source.RelBlocks
+	case "relates_to":
+		return source.RelRelatesTo
+	}
+	return ""
+}
 
 // ApplyRequest is the lines of a review that the user wants to write.
 type ApplyRequest struct {
@@ -91,6 +102,20 @@ func (g *Groom) lock(project string) (unlock func()) {
 	return m.Unlock
 }
 
+// locked holds the lock of a project and gives it as the last call left it.
+func (g *Groom) locked(name string) (p work.Snap, unlock func(), err error) {
+	if p, err = g.b.Project(name); err != nil {
+		return p, nil, err
+	}
+	unlock = g.lock(p.Summary.Ref.Key)
+	// Read again: the call that held the lock changed it.
+	if p, err = g.b.Project(name); err != nil {
+		unlock()
+		return p, nil, err
+	}
+	return p, unlock, nil
+}
+
 // pass is one Apply or Undo of one project.
 type pass struct {
 	g   *Groom
@@ -132,15 +157,11 @@ func (x *pass) line(ctx context.Context, write func(*pass) error) error {
 // Apply writes no second comment. A failed line stops only that line.
 func (g *Groom) Apply(ctx context.Context, who event.Actor, r ApplyRequest) (Outcome, error) {
 	out := Outcome{Written: []string{}, Failed: map[string]string{}, Vague: []string{}}
-	p, err := g.b.Project(r.Project)
+	p, unlock, err := g.locked(r.Project)
 	if err != nil {
 		return out, err
 	}
-	defer g.lock(p.Summary.Ref.Key)()
-	// Read again: the call that held the lock changed it.
-	if p, err = g.b.Project(r.Project); err != nil {
-		return out, err
-	}
+	defer unlock()
 	if p.Intake == nil {
 		return out, app.NotAllowed("%s has no intake.", p.Summary.Identifier)
 	}
@@ -152,11 +173,30 @@ func (g *Groom) Apply(ctx context.Context, who event.Actor, r ApplyRequest) (Out
 	if x.in, err = work.Need[source.IntakeTriager](g.b, x.t, "intake"); err != nil {
 		return out, err
 	}
-	var review struct {
-		Intake map[string]source.IntakeItem `json:"intake"`
-		At     time.Time                    `json:"at"`
-	}
+	var review savedReview
 	g.reviews.Body(reviewKind, x.ref.StoreKey(), &review)
+	x.use(review, &r)
+	if err := g.j.begin(x.ref, r.Review, r.Begin); err != nil {
+		return out, errNoJournal
+	}
+	x.loadPending(ctx)
+	x.lines(ctx, r.Lines, &out)
+	// A written review is done. A review with a failed line stays for a try again.
+	if len(out.Failed) == 0 && !review.At.IsZero() && review.At.Equal(r.Review) {
+		_ = g.reviews.Delete(reviewKind, x.ref.StoreKey()) // the lines are written: an error changes nothing
+	}
+	g.b.Wrote(ctx, x.who, "", nil, vendors.VendorRefresh{Projects: []session.ProjectRef{x.ref}})
+	return out, nil
+}
+
+// savedReview is what an Apply reads from the review record.
+type savedReview struct {
+	Intake map[string]source.IntakeItem `json:"intake"`
+	At     time.Time                    `json:"at"`
+}
+
+// use takes from the review what the request does not give.
+func (x *pass) use(review savedReview, r *ApplyRequest) {
 	if r.Intake == nil {
 		r.Intake = review.Intake
 	}
@@ -166,16 +206,21 @@ func (g *Groom) Apply(ctx context.Context, who event.Actor, r ApplyRequest) (Out
 	if r.Review.IsZero() {
 		r.Review = review.At
 	}
-	if err := g.j.begin(x.ref, r.Review, r.Begin); err != nil {
-		return out, errNoJournal
-	}
+}
+
+// loadPending reads which intake items wait. An error stops only a line that needs them.
+func (x *pass) loadPending(ctx context.Context) {
 	var waiting []source.IntakeItem
 	waiting, x.pendingErr = x.in.Intake(ctx, x.ref)
 	x.pending = map[string]bool{}
 	for _, i := range waiting {
 		x.pending[i.ID] = true
 	}
-	for _, l := range r.Lines {
+}
+
+// lines writes the lines in their order. A vague line goes to Enhance.
+func (x *pass) lines(ctx context.Context, lines []wire.GroomProposal, out *Outcome) {
+	for _, l := range lines {
 		if l.Kind == "vague" {
 			for _, k := range l.Keys {
 				out.Vague = append(out.Vague, strings.ToUpper(k))
@@ -187,14 +232,8 @@ func (g *Groom) Apply(ctx context.Context, who event.Actor, r ApplyRequest) (Out
 			continue
 		}
 		out.Written = append(out.Written, l.ID())
-		g.b.Wrote(ctx, x.who, "groom-"+l.Kind, x.row(l), vendors.VendorRefresh{})
+		x.g.b.Wrote(ctx, x.who, "groom-"+l.Kind, x.row(l), vendors.VendorRefresh{})
 	}
-	// A written review is done. A review with a failed line stays for a try again.
-	if len(out.Failed) == 0 && !review.At.IsZero() && review.At.Equal(r.Review) {
-		_ = g.reviews.Delete(reviewKind, x.ref.StoreKey()) // the lines are written: an error changes nothing
-	}
-	g.b.Wrote(ctx, x.who, "", nil, vendors.VendorRefresh{Projects: []session.ProjectRef{x.ref}})
-	return out, nil
 }
 
 // row is the groom.applied row of a written line.
@@ -256,24 +295,24 @@ func (x *pass) write(ctx context.Context, l wire.GroomProposal) error {
 		}
 		parent, ok := x.find(l.Parent)
 		if !ok {
-			return fmt.Errorf("%s is not a loaded item.", l.Parent)
+			return fmt.Errorf("%s is not a loaded item.", l.Parent) //nolint:staticcheck // a person reads the text
 		}
 		return x.fold(ctx, t, parent.ref)
 	case "relate":
-		if len(l.Keys) == 0 || l.Relation == nil || relationKinds[l.Relation.Kind] == "" {
+		if len(l.Keys) == 0 || l.Relation == nil || relationKind(l.Relation.Kind) == "" {
 			return nil
 		}
 		other, ok := x.find(l.Relation.Key)
 		if !ok {
-			return fmt.Errorf("%s is not a loaded item.", l.Relation.Key)
+			return fmt.Errorf("%s is not a loaded item.", l.Relation.Key) //nolint:staticcheck // a person reads the text
 		}
 		t, err := x.target(ctx, l.Keys[0])
 		if err != nil {
 			return err
 		}
-		return x.relate(ctx, t, source.ItemRelation{Kind: relationKinds[l.Relation.Kind], Item: other.ref})
+		return x.relate(ctx, t, source.ItemRelation{Kind: relationKind(l.Relation.Kind), Item: other.ref})
 	}
-	return fmt.Errorf("OverSire cannot apply a %s line.", l.Kind)
+	return fmt.Errorf("OverSire cannot apply a %s line.", l.Kind) //nolint:staticcheck // a person reads the text
 }
 
 // merge writes the description of the item that stays, and closes the others as its duplicates.
@@ -383,7 +422,7 @@ func (x *pass) target(ctx context.Context, key string) (target, error) {
 			return t, nil
 		}
 	}
-	return target{}, fmt.Errorf("%s is not in this Groom run.", key)
+	return target{}, fmt.Errorf("%s is not in this Groom run.", key) //nolint:staticcheck // a person reads the text
 }
 
 func (x *pass) entry(t target) entry {
@@ -455,14 +494,16 @@ func (x *pass) describe(ctx context.Context, t target, text string) error {
 	}, func(i *source.Item) { i.Body = body })
 }
 
-// blocks are the marks of the block that OverSire writes into a description. The second pair is that of the old name.
-var blocks = [][2]string{
-	{"OverSire block ▾ (OverSire updates this part)", "OverSire block ▴"},
-	{"Cat Eye block ▾ (Cat Eye updates this part)", "Cat Eye block ▴"},
+// blocks gives the marks of the block that OverSire writes into a description. The second pair is that of the old name.
+func blocks() [][2]string {
+	return [][2]string{
+		{"OverSire block ▾ (OverSire updates this part)", "OverSire block ▴"},
+		{"Cat Eye block ▾ (Cat Eye updates this part)", "Cat Eye block ▴"},
+	}
 }
 
 func keepingBlock(old, text string) string {
-	for _, m := range blocks {
+	for _, m := range blocks() {
 		start := strings.LastIndex(old, m[0])
 		if start < 0 {
 			continue
@@ -518,7 +559,7 @@ func (x *pass) close(ctx context.Context, t target, state string, a source.Intak
 		return nil
 	}
 	if state == "" {
-		return errors.New("The project has no closed state.")
+		return errors.New("The project has no closed state.") //nolint:staticcheck // a person reads the text
 	}
 	if why := x.p.CloseRefusal(t.ref.ID, state); why != "" {
 		return errors.New(why)
@@ -571,14 +612,11 @@ func (x *pass) fold(ctx context.Context, t target, parent session.ItemRef) error
 // Groom stay.
 func (g *Groom) Undo(ctx context.Context, who event.Actor, project string) (Undone, error) {
 	out := Undone{Undone: []string{}, Left: []string{}, Failed: map[string]string{}}
-	p, err := g.b.Project(project)
+	p, unlock, err := g.locked(project)
 	if err != nil {
 		return out, err
 	}
-	defer g.lock(p.Summary.Ref.Key)()
-	if p, err = g.b.Project(project); err != nil {
-		return out, err
-	}
+	defer unlock()
 	ident := p.Summary.Identifier
 	last, err := g.j.read(p.Summary.Ref.Key)
 	if err != nil {
@@ -618,36 +656,47 @@ func (g *Groom) Undo(ctx context.Context, who event.Actor, project string) (Undo
 }
 
 // hasOld tells that the item has the old values of an entry: its write did not happen. A value that does not read is
-// not old.
+// not old. Each check reads only when the checks before it pass.
 func (x *pass) hasOld(ctx context.Context, e entry, live source.Item, readErr error) bool {
-	if (e.Status != nil || e.Parent != nil && e.Intake == nil) && readErr != nil {
+	return e.oldFields(live, readErr) && x.hasOldBody(ctx, e, live, readErr) && x.waitsAgain(ctx, e) && x.lacksAdded(ctx, e)
+}
+
+// oldFields checks the status, and the parent of an item that is not in the intake.
+func (e entry) oldFields(live source.Item, readErr error) bool {
+	parent := e.Parent != nil && e.Intake == nil
+	if (e.Status != nil || parent) && readErr != nil {
 		return false
 	}
-	if e.Status != nil && live.StatusOptionID != *e.Status || e.Parent != nil && e.Intake == nil && live.ParentID != *e.Parent {
-		return false
-	}
+	return (e.Status == nil || live.StatusOptionID == *e.Status) && (!parent || live.ParentID == *e.Parent)
+}
+
+func (x *pass) hasOldBody(ctx context.Context, e entry, live source.Item, readErr error) bool {
 	switch {
 	case e.Body == nil:
+		return true
 	case e.Intake == nil:
-		if readErr != nil || live.Body != *e.Body {
-			return false
-		}
+		return readErr == nil && live.Body == *e.Body
 	case x.in == nil:
 		return false
-	default:
-		if d, err := x.in.IntakeDetail(ctx, x.ref, *e.Intake); err != nil || d.Body != *e.Body {
-			return false
-		}
 	}
-	if e.Triaged {
-		if x.in == nil {
-			return false
-		}
-		waiting, err := x.in.Intake(ctx, x.ref)
-		if err != nil || !slices.ContainsFunc(waiting, func(i source.IntakeItem) bool { return i.ID == e.Intake.ID }) {
-			return false
-		}
+	d, err := x.in.IntakeDetail(ctx, x.ref, *e.Intake)
+	return err == nil && d.Body == *e.Body
+}
+
+// waitsAgain tells that an item that Groom triaged is pending.
+func (x *pass) waitsAgain(ctx context.Context, e entry) bool {
+	if !e.Triaged {
+		return true
 	}
+	if x.in == nil {
+		return false
+	}
+	waiting, err := x.in.Intake(ctx, x.ref)
+	return err == nil && slices.ContainsFunc(waiting, func(i source.IntakeItem) bool { return i.ID == e.Intake.ID })
+}
+
+// lacksAdded tells that the item has none of the relations that Groom added.
+func (x *pass) lacksAdded(ctx context.Context, e entry) bool {
 	if len(e.Added) == 0 {
 		return true
 	}
@@ -662,24 +711,8 @@ func (x *pass) hasOld(ctx context.Context, e entry, live source.Item, readErr er
 }
 
 func (x *pass) putBack(ctx context.Context, e entry) error {
-	patch := source.ItemPatch{Status: e.Status, Parent: e.Parent, BodyMarkdown: e.Body}
-	changes := e.Status != nil || e.Parent != nil || e.Body != nil
-	switch {
-	case e.Intake != nil:
-		if e.Triaged {
-			if err := x.triage(ctx, *e.Intake, source.IntakeAction{Kind: "pending"}); err != nil {
-				return err
-			}
-		}
-		if changes {
-			if err := x.triage(ctx, *e.Intake, source.IntakeAction{Kind: "update", Patch: patch}); err != nil {
-				return err
-			}
-		}
-	case changes:
-		if err := x.t.Update(ctx, e.Ref, patch); err != nil {
-			return err
-		}
+	if err := x.restore(ctx, e); err != nil {
+		return err
 	}
 	if rel, ok := x.t.(source.RelationManager); ok && len(e.Added) > 0 {
 		if err := rel.Relate(ctx, e.Ref, source.RelationPatch{Remove: e.Added}); err != nil {
@@ -689,20 +722,42 @@ func (x *pass) putBack(ctx context.Context, e entry) error {
 	if err := x.t.Comment(ctx, e.Ref, "Groom undone."); err != nil {
 		return err
 	}
-	x.follow(func() {
-		x.wrote(ctx, e.Ref, func(i *source.Item) {
-			if e.Status != nil {
-				i.StatusOptionID = *e.Status
-			}
-			if e.Parent != nil {
-				i.ParentID = *e.Parent
-			}
-			if e.Body != nil {
-				i.Body = *e.Body
-			}
-		})
-	})
+	x.follow(func() { x.wrote(ctx, e.Ref, e.show) })
 	return nil
+}
+
+// restore writes the old values of the fields. An intake item that Groom triaged is pending first.
+func (x *pass) restore(ctx context.Context, e entry) error {
+	patch := source.ItemPatch{Status: e.Status, Parent: e.Parent, BodyMarkdown: e.Body}
+	changes := e.Status != nil || e.Parent != nil || e.Body != nil
+	if e.Intake == nil {
+		if !changes {
+			return nil
+		}
+		return x.t.Update(ctx, e.Ref, patch)
+	}
+	if e.Triaged {
+		if err := x.triage(ctx, *e.Intake, source.IntakeAction{Kind: "pending"}); err != nil {
+			return err
+		}
+	}
+	if !changes {
+		return nil
+	}
+	return x.triage(ctx, *e.Intake, source.IntakeAction{Kind: "update", Patch: patch})
+}
+
+// show puts the old values on a loaded item.
+func (e entry) show(i *source.Item) {
+	if e.Status != nil {
+		i.StatusOptionID = *e.Status
+	}
+	if e.Parent != nil {
+		i.ParentID = *e.Parent
+	}
+	if e.Body != nil {
+		i.Body = *e.Body
+	}
 }
 
 // Last gives the projects with a Groom to undo. With a project, it gives that one, with the items that changed after

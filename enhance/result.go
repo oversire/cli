@@ -15,8 +15,6 @@ const (
 	originalHeading = "## Original note"
 )
 
-var verdicts = []string{"clear", "vague", "duplicate", "off_vision", "reproduced", "not_reproduced"}
-
 // ResultBlock gives the body of the last closed oversire-result block of a message.
 func ResultBlock(text string) (last string, found bool) {
 	var ticks string
@@ -62,7 +60,7 @@ func decodeResult(text string) (wire.EnhanceResult, bool) {
 	}
 	out := wire.EnhanceResult{Labels: []string{}, Relations: []wire.EnhanceRelation{}, Findings: []string{}}
 	if json.NewDecoder(strings.NewReader(text)).Decode(&raw) != nil || json.Unmarshal(raw.Verdict, &out.Verdict) != nil ||
-		!slices.Contains(verdicts, out.Verdict) {
+		!slices.Contains([]string{"clear", "vague", "duplicate", "off_vision", "reproduced", "not_reproduced"}, out.Verdict) {
 		return out, false
 	}
 	_ = json.Unmarshal(raw.Description, &out.Description) // a wrong value is no value

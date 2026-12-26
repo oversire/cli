@@ -45,7 +45,7 @@ const (
 	keep     = 50
 )
 
-var errTooLong = errors.New("The result is too long. Use a smaller scope.")
+var errTooLong = errors.New("The result is too long. Use a smaller scope.") //nolint:staticcheck // a person reads the text
 
 const noResult = "The agent gave no result."
 
@@ -220,36 +220,12 @@ func (r *Runs) Start(ctx context.Context, project string, s Scope) (Started, err
 	if err != nil {
 		return none, err
 	}
-	rec := wire.GroomReview{Keys: []string{}, Intake: in.intake, Open: len(in.lines), Scope: "all", Skipped: in.skipped,
-		Rounds: 1, At: r.now(), State: wire.GroomRunning}
-	words := "the intake and the backlog"
-	if s.IntakeOnly {
-		rec.Scope, words = "intake", "the intake"
-	}
-	for _, l := range in.lines {
-		rec.Keys = append(rec.Keys, strings.ToUpper(l.Key))
-	}
-	note := []string{fmt.Sprintf("The file has %d items.", len(in.lines))}
-	if len(in.skipped) > 0 {
-		note = append(note, "These items are not in the file: they have a live session, wait in the queue, or are in a started state: "+
-			strings.Join(in.skipped, ", ")+".")
-	}
-	if s.StaleDays == 0 {
-		note = append(note, "Do not do step 2: the user turned off the stale check.")
-	}
-	if s.Note != "" {
-		note = append(note, s.Note)
-	}
-	values := map[string]string{"project": ident, "file": path, "scope": words, "staleDays": strconv.Itoa(cmp.Or(s.StaleDays, staleDays))}
-	vision, err := r.o.Board.Vision(p.Summary.Ref)
+	rec := r.running(s, in)
+	prompt, err := r.prompt(p, s, set.Agents.GroomPrompt, path, in)
 	if err != nil {
 		return none, err
 	}
-	if vision != "" {
-		values["vision"] = vision
-	}
-	prompt := ai.Fill("groom", strings.TrimSpace(set.Agents.GroomPrompt), ai.AIInput{Text: strings.Join(note, " "), Context: values})
-	req := session.LaunchRequest{Repo: root, Agent: agent, InPlace: true, Title: "Groom " + ident, Key: key, Prompt: strings.TrimSpace(prompt)}
+	req := session.LaunchRequest{Repo: root, Agent: agent, InPlace: true, Title: "Groom " + ident, Key: key, Prompt: prompt}
 	vals, err := r.o.Agents.Prepare(agent, ident, req.Title)
 	if err != nil {
 		return none, err
@@ -271,25 +247,54 @@ func (r *Runs) Start(ctx context.Context, project string, s Scope) (Started, err
 	return Started{Session: st.Session, Items: len(in.lines), Skipped: in.skipped}, nil
 }
 
+// running is the record of a run that starts now.
+func (r *Runs) running(s Scope, in input) wire.GroomReview {
+	rec := wire.GroomReview{Keys: []string{}, Intake: in.intake, Open: len(in.lines), Scope: "all", Skipped: in.skipped,
+		Rounds: 1, At: r.now(), State: wire.GroomRunning}
+	if s.IntakeOnly {
+		rec.Scope = "intake"
+	}
+	for _, l := range in.lines {
+		rec.Keys = append(rec.Keys, strings.ToUpper(l.Key))
+	}
+	return rec
+}
+
+// prompt fills the Groom template for the input file.
+func (r *Runs) prompt(p work.Snap, s Scope, template, path string, in input) (string, error) {
+	ident := p.Summary.Identifier
+	words := "the intake and the backlog"
+	if s.IntakeOnly {
+		words = "the intake"
+	}
+	note := []string{fmt.Sprintf("The file has %d items.", len(in.lines))}
+	if len(in.skipped) > 0 {
+		note = append(note, "These items are not in the file: they have a live session, wait in the queue, or are in a started state: "+
+			strings.Join(in.skipped, ", ")+".")
+	}
+	if s.StaleDays == 0 {
+		note = append(note, "Do not do step 2: the user turned off the stale check.")
+	}
+	if s.Note != "" {
+		note = append(note, s.Note)
+	}
+	values := map[string]string{"project": ident, "file": path, "scope": words, "staleDays": strconv.Itoa(cmp.Or(s.StaleDays, staleDays))}
+	vision, err := r.o.Board.Vision(p.Summary.Ref)
+	if err != nil {
+		return "", err
+	}
+	if vision != "" {
+		values["vision"] = vision
+	}
+	return strings.TrimSpace(ai.Fill("groom", strings.TrimSpace(template), ai.AIInput{Text: strings.Join(note, " "), Context: values})), nil
+}
+
 // pick selects the pending intake items and the items of the category todo that are not busy.
 func (r *Runs) pick(ctx context.Context, p work.Snap, s Scope) (picked, error) {
 	ident := p.Summary.Identifier
 	out := picked{skipped: []string{}, numbers: map[string]int{}}
 	if !s.IntakeOnly {
-		for _, i := range p.Items {
-			if slices.ContainsFunc(p.Intake, func(n source.IntakeItem) bool { return n.WorkItemID == i.ID }) {
-				continue
-			}
-			c := r.o.Board.Category(work.Item{Project: p.ProjectSnapshot, Item: i})
-			if c == source.StatusDone || s.Label != "" && !slices.ContainsFunc(i.Labels, func(l string) bool { return strings.EqualFold(l, s.Label) }) {
-				continue
-			}
-			if c != source.StatusTodo || r.o.Busy(ctx, i.Key) {
-				out.skipped = append(out.skipped, i.Key)
-				continue
-			}
-			out.backlog = append(out.backlog, i)
-		}
+		r.pickBacklog(ctx, p, s.Label, &out)
 	}
 	out.pending = slices.DeleteFunc(slices.Clone(p.Intake), func(i source.IntakeItem) bool {
 		return i.Status != "" && i.Status != source.IntakePending
@@ -318,6 +323,24 @@ func (r *Runs) pick(ctx context.Context, p work.Snap, s Scope) (picked, error) {
 	return out, nil
 }
 
+// pickBacklog selects the items of the category todo that have the label and are not busy.
+func (r *Runs) pickBacklog(ctx context.Context, p work.Snap, label string, out *picked) {
+	for _, i := range p.Items {
+		if slices.ContainsFunc(p.Intake, func(n source.IntakeItem) bool { return n.WorkItemID == i.ID }) {
+			continue
+		}
+		c := r.o.Board.Category(work.Item{Project: p.ProjectSnapshot, Item: i})
+		if c == source.StatusDone || label != "" && !slices.ContainsFunc(i.Labels, func(l string) bool { return strings.EqualFold(l, label) }) {
+			continue
+		}
+		if c != source.StatusTodo || r.o.Busy(ctx, i.Key) {
+			out.skipped = append(out.skipped, i.Key)
+			continue
+		}
+		out.backlog = append(out.backlog, i)
+	}
+}
+
 // read gives the input of a run.
 func (r *Runs) read(ctx context.Context, p work.Snap, s Scope) (input, error) {
 	ident := p.Summary.Identifier
@@ -344,13 +367,13 @@ func (r *Runs) read(ctx context.Context, p work.Snap, s Scope) (input, error) {
 		// One listing, else one call for each item.
 		details, err := triager.IntakeDetails(ctx, p.Summary.Ref)
 		if err != nil {
-			r.o.Log.Debug("groom: no intake listing", "project", ident, "err", err)
+			r.o.Log.Debug("groom: no intake listing", "project", ident, "err", err) //nolint:sloglint // the line stays as it was
 		}
 		for _, i := range pending {
 			d, ok := details[i.WorkItemID]
 			if !ok {
 				if d, err = triager.IntakeDetail(ctx, p.Summary.Ref, i); err != nil {
-					r.o.Log.Warn("groom: no intake detail", "item", i.ID, "err", err)
+					r.o.Log.Warn("groom: no intake detail", "item", i.ID, "err", err) //nolint:sloglint // the line stays as it was
 				}
 			}
 			n := cmp.Or(numbers[i.WorkItemID], d.Sequence)
@@ -400,7 +423,7 @@ func (r *Runs) comments(ctx context.Context, p work.Snap, t source.Tracker, item
 
 // clip removes the OverSire block and cuts the text.
 func clip(body string) string {
-	for _, m := range blocks {
+	for _, m := range blocks() {
 		start := strings.Index(body, m[0])
 		if start < 0 {
 			continue
@@ -496,7 +519,7 @@ func (r *Runs) Check(ctx context.Context) {
 	defer r.mu.Unlock()
 	projects, err := r.o.Board.Projects()
 	if err != nil {
-		r.o.Log.Debug("groom: no projects", "err", err)
+		r.o.Log.Debug("groom: no projects", "err", err) //nolint:sloglint // the line stays as it was
 		return
 	}
 	for _, p := range projects {
@@ -506,7 +529,7 @@ func (r *Runs) Check(ctx context.Context) {
 			continue
 		}
 		if err := r.follow(ctx, p.Summary.Identifier, key, rec); err != nil {
-			r.o.Log.Warn("groom: save the review", "project", p.Summary.Identifier, "err", err)
+			r.o.Log.Warn("groom: save the review", "project", p.Summary.Identifier, "err", err) //nolint:sloglint // the line stays as it was
 		}
 	}
 }

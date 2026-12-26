@@ -1,6 +1,7 @@
 package enhance
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/wire"
 )
@@ -67,13 +69,8 @@ func (e *Enhance) Apply(ctx context.Context, who event.Actor, a ApplyEnhance) (s
 		return "", err
 	}
 	a.Accept = a.Accept || a.Queue
-	switch {
-	case rec.State == stateApplied:
-		return "", app.NotAllowed("The result of %s is written already.", rec.Subject)
-	case rec.State == stateRunning:
-		return "", app.NotAllowed("Enhance works on %s. Wait for its result.", rec.Subject)
-	case rec.State == stateFailed && a.Accept:
-		return "", app.NotAllowed("Enhance has no result for %s.", rec.Subject)
+	if err := rec.refusal(a.Accept); err != nil {
+		return "", err
 	}
 	t, err := e.target(ctx, rec, a.Skip)
 	if err != nil {
@@ -109,11 +106,73 @@ func (e *Enhance) Apply(ctx context.Context, who event.Actor, a ApplyEnhance) (s
 	return "OverSire wrote the changes of " + rec.Subject + ".", nil
 }
 
+// refusal tells why Apply does not take the record. Nil: it takes it.
+func (r review) refusal(accept bool) error {
+	switch {
+	case r.State == stateApplied:
+		return app.NotAllowed("The result of %s is written already.", r.Subject)
+	case r.State == stateRunning:
+		return app.NotAllowed("Enhance works on %s. Wait for its result.", r.Subject)
+	case r.State == stateFailed && accept:
+		return app.NotAllowed("Enhance has no result for %s.", r.Subject)
+	}
+	return nil
+}
+
+// writeCall is one write of an intake item: an entry of item.batch.
+type writeCall struct {
+	Action string         `json:"action"`
+	Args   map[string]any `json:"args"`
+}
+
 // write runs the writes of the action table. They give the rows of the events.
 func (e *Enhance) write(ctx context.Context, who event.Actor, rec review, t target, a ApplyEnhance) error {
-	var patch source.ItemPatch
-	var relations []source.ItemRelation
-	added, duplicate := []string{}, ""
+	patch, relations, duplicate := t.edits()
+	edit := patch.BodyMarkdown != nil || patch.Priority != nil || patch.Labels != nil || len(relations) > 0
+	run := func(id string, args any) error {
+		raw, err := json.Marshal(args)
+		if err != nil {
+			return err
+		}
+		_, err = e.o.Actions.Run(ctx, id, app.Call{Who: who, Args: raw})
+		return err
+	}
+	if t.view.Intake == "" {
+		if !edit {
+			return nil
+		}
+		return run("item.update", map[string]any{"key": rec.Subject, "patch": patch, "relations": relations})
+	}
+	of := func(more map[string]any) map[string]any {
+		more["project"], more["id"] = rec.Project, t.view.Intake
+		return more
+	}
+	var calls []writeCall
+	if edit {
+		calls = append(calls, writeCall{"intake.edit", of(map[string]any{"patch": patch, "relations": relations})})
+	}
+	switch {
+	case !a.Accept:
+	case duplicate != "":
+		calls = append(calls, writeCall{"intake.merge", of(map[string]any{"of": duplicate})})
+	default:
+		calls = append(calls, writeCall{"intake.accept", of(map[string]any{"queue": a.Queue})})
+	}
+	// The edit and the step after it are made together when the tracker can do that.
+	if t.atomic && len(calls) > 1 {
+		return run("item.batch", map[string]any{"id": rand.Text(), "calls": calls})
+	}
+	for _, c := range calls {
+		if err := run(c.Action, c.Args); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// edits gives the changes as one patch and the new relations. duplicate is the item that an intake item copies.
+func (t target) edits() (patch source.ItemPatch, relations []source.ItemRelation, duplicate string) {
+	added := []string{}
 	for _, c := range t.changes {
 		switch c.Kind {
 		case "description":
@@ -134,50 +193,7 @@ func (e *Enhance) write(ctx context.Context, who event.Actor, rec review, t targ
 	if len(added) > 0 {
 		patch.Labels = append(slices.Clone(t.labelIDs), added...)
 	}
-	edit := patch.BodyMarkdown != nil || patch.Priority != nil || patch.Labels != nil || len(relations) > 0
-	run := func(id string, args any) error {
-		raw, err := json.Marshal(args)
-		if err != nil {
-			return err
-		}
-		_, err = e.o.Actions.Run(ctx, id, app.Call{Who: who, Args: raw})
-		return err
-	}
-	if t.view.Intake == "" {
-		if !edit {
-			return nil
-		}
-		return run("item.update", map[string]any{"key": rec.Subject, "patch": patch, "relations": relations})
-	}
-	of := func(more map[string]any) map[string]any {
-		more["project"], more["id"] = rec.Project, t.view.Intake
-		return more
-	}
-	type one struct {
-		Action string         `json:"action"`
-		Args   map[string]any `json:"args"`
-	}
-	var calls []one
-	if edit {
-		calls = append(calls, one{"intake.edit", of(map[string]any{"patch": patch, "relations": relations})})
-	}
-	switch {
-	case !a.Accept:
-	case duplicate != "":
-		calls = append(calls, one{"intake.merge", of(map[string]any{"of": duplicate})})
-	default:
-		calls = append(calls, one{"intake.accept", of(map[string]any{"queue": a.Queue})})
-	}
-	// The edit and the step after it are made together when the tracker can do that.
-	if t.atomic && len(calls) > 1 {
-		return run("item.batch", map[string]any{"id": rand.Text(), "calls": calls})
-	}
-	for _, c := range calls {
-		if err := run(c.Action, c.Args); err != nil {
-			return err
-		}
-	}
-	return nil
+	return patch, relations, duplicate
 }
 
 // lookup finds the record of an item key or an intake item id.
@@ -194,6 +210,12 @@ func (e *Enhance) lookup(subject string) (review, error) {
 	return records[n], nil
 }
 
+// text is what the item or the intake item holds now.
+type text struct {
+	body, priority string
+	labels         []string
+}
+
 // target reads what the record goes to, and gives the changes of its result that skip does not name.
 func (e *Enhance) target(ctx context.Context, rec review, skip []string) (target, error) {
 	t := target{view: wire.EnhanceView{Target: rec.Subject, Project: rec.Project, Title: rec.Title, State: rec.State,
@@ -203,27 +225,9 @@ func (e *Enhance) target(ctx context.Context, rec review, skip []string) (target
 	if err != nil {
 		return t, err
 	}
-	var body, priority string
-	var labels []string
-	if rec.Intake != "" && p.Intake != nil {
-		hit, err := e.o.Board.FindIntake(ctx, p, rec.Intake)
-		if err != nil && !errors.Is(err, vendors.ErrNotFound) {
-			return t, err
-		}
-		if err == nil {
-			d, _, err := e.o.Board.IntakeText(vendors.WithUser(ctx), p, hit.Item)
-			if err != nil {
-				return t, err
-			}
-			t.view.Intake, body, priority, labels, t.revision = hit.Item.ID, d.Body, hit.Item.Priority, d.Labels, d.Revision
-		}
-	}
-	if t.view.Intake == "" {
-		it, err := e.o.Board.Item(rec.Subject)
-		if err != nil {
-			return t, nil // declined or deleted: the result has nothing to write to
-		}
-		body, priority, labels, t.revision = it.Item.Body, it.Item.Fields[source.FieldPriority], it.Item.Labels, it.Item.Revision
+	now, found, err := e.read(ctx, p, rec, &t)
+	if err != nil || !found {
+		return t, err
 	}
 	t.view.Queue = t.view.Intake != "" && e.o.Settings.Now().Agents.StartLabel != ""
 	if rec.State != stateReady || rec.Result == nil {
@@ -235,58 +239,97 @@ func (e *Enhance) target(ctx context.Context, rec review, skip []string) (target
 	}
 	_, t.atomic = tracker.(source.BatchWriter)
 	result := rec.Result
-	add := func(c change) {
-		if !slices.Contains(skip, c.ID) && !slices.ContainsFunc(t.changes, func(o change) bool { return o.ID == c.ID }) {
-			t.changes = append(t.changes, c)
-			t.view.Changes = append(t.view.Changes, c.EnhanceChange)
-		}
-	}
-	original := rec.Original
-	if original == "" {
-		original = body
-	}
-	if text := keeping(result.Description, original); strings.TrimSpace(text) != strings.TrimSpace(body) {
-		add(change{EnhanceChange: wire.EnhanceChange{ID: "description", Kind: "description", Value: text, Old: body}})
+	original := cmp.Or(rec.Original, now.body)
+	if body := keeping(result.Description, original); strings.TrimSpace(body) != strings.TrimSpace(now.body) {
+		t.add(skip, change{EnhanceChange: wire.EnhanceChange{ID: "description", Kind: "description", Value: body, Old: now.body}})
 	}
 	if source.Has(tracker, source.CapPriority) {
-		for _, o := range source.Priorities {
-			if o.ID != "none" && strings.EqualFold(o.ID, result.Priority) && !strings.EqualFold(o.ID, priority) {
-				add(change{EnhanceChange: wire.EnhanceChange{ID: "priority", Kind: "priority", Value: o.ID, Old: priority}})
-			}
-		}
+		t.addPriority(now.priority, result.Priority, skip)
 	}
 	if manager, ok := tracker.(source.LabelManager); ok && len(result.Labels) > 0 {
 		all, err := manager.Labels(vendors.WithUser(ctx), p.Summary.Ref)
 		if err != nil {
 			return t, err
 		}
-		id := func(name string) string {
-			n := slices.IndexFunc(all, func(o source.StatusOption) bool { return strings.EqualFold(o.Name, name) })
-			if n < 0 {
-				return ""
-			}
-			return all[n].ID
-		}
-		for _, name := range labels {
-			if has := id(name); has != "" {
-				t.labelIDs = append(t.labelIDs, has)
-			}
-		}
-		for _, name := range result.Labels {
-			if found := id(name); found != "" && !slices.Contains(t.labelIDs, found) {
-				add(change{EnhanceChange: wire.EnhanceChange{ID: "label:" + name, Kind: "label", Value: name}, labelID: found})
-			}
-		}
+		t.addLabels(all, now.labels, result.Labels, skip)
 	}
 	if len(result.Relations) == 0 {
 		return t, nil
 	}
 	_, relates := tracker.(source.RelationManager)
+	return t, e.addRelations(&t, p, rec, relates, skip)
+}
+
+// read gives the text of the intake item while it is in the intake, else that of the loaded item. It also sets the
+// intake id and the revision of t. found is false for an item that is declined or deleted: there is nothing to write to.
+func (e *Enhance) read(ctx context.Context, p work.Snap, rec review, t *target) (now text, found bool, err error) {
+	if rec.Intake != "" && p.Intake != nil {
+		hit, err := e.o.Board.FindIntake(ctx, p, rec.Intake)
+		if err != nil && !errors.Is(err, vendors.ErrNotFound) {
+			return text{}, false, err
+		}
+		if err == nil {
+			d, _, err := e.o.Board.IntakeText(vendors.WithUser(ctx), p, hit.Item)
+			if err != nil {
+				return text{}, false, err
+			}
+			t.view.Intake, t.revision = hit.Item.ID, d.Revision
+			return text{d.Body, hit.Item.Priority, d.Labels}, true, nil
+		}
+	}
+	it, err := e.o.Board.Item(rec.Subject)
+	if err != nil {
+		return text{}, false, nil
+	}
+	t.revision = it.Item.Revision
+	return text{it.Item.Body, it.Item.Fields[source.FieldPriority], it.Item.Labels}, true, nil
+}
+
+// add takes a change one time, when skip does not name it.
+func (t *target) add(skip []string, c change) {
+	if !slices.Contains(skip, c.ID) && !slices.ContainsFunc(t.changes, func(o change) bool { return o.ID == c.ID }) {
+		t.changes = append(t.changes, c)
+		t.view.Changes = append(t.view.Changes, c.EnhanceChange)
+	}
+}
+
+// addPriority adds the wanted priority when the item has another one.
+func (t *target) addPriority(has, wanted string, skip []string) {
+	for _, o := range source.Priorities {
+		if o.ID != "none" && strings.EqualFold(o.ID, wanted) && !strings.EqualFold(o.ID, has) {
+			t.add(skip, change{EnhanceChange: wire.EnhanceChange{ID: "priority", Kind: "priority", Value: o.ID, Old: has}})
+		}
+	}
+}
+
+// addLabels adds the wanted labels of the tracker that the item does not have. all are the labels of the tracker.
+func (t *target) addLabels(all []source.StatusOption, has, wanted, skip []string) {
+	id := func(name string) string {
+		n := slices.IndexFunc(all, func(o source.StatusOption) bool { return strings.EqualFold(o.Name, name) })
+		if n < 0 {
+			return ""
+		}
+		return all[n].ID
+	}
+	for _, name := range has {
+		if found := id(name); found != "" {
+			t.labelIDs = append(t.labelIDs, found)
+		}
+	}
+	for _, name := range wanted {
+		if found := id(name); found != "" && !slices.Contains(t.labelIDs, found) {
+			t.add(skip, change{EnhanceChange: wire.EnhanceChange{ID: "label:" + name, Kind: "label", Value: name}, labelID: found})
+		}
+	}
+}
+
+// addRelations adds the relations of the result to loaded items. A relation that makes a cycle stays out.
+func (e *Enhance) addRelations(t *target, p work.Snap, rec review, relates bool, skip []string) error {
 	waits, err := e.waits()
 	if err != nil {
-		return t, err
+		return err
 	}
-	for _, r := range result.Relations {
+	for _, r := range rec.Result.Relations {
 		n := slices.IndexFunc(p.Items, func(i source.Item) bool { return strings.EqualFold(i.Key, r.Key) })
 		if n < 0 || strings.EqualFold(r.Key, rec.Subject) {
 			continue
@@ -310,9 +353,9 @@ func (e *Enhance) target(ctx context.Context, rec review, skip []string) (target
 				continue
 			}
 		}
-		add(c)
+		t.add(skip, c)
 	}
-	return t, nil
+	return nil
 }
 
 // blockers holds which item waits for which, by upper-case key.

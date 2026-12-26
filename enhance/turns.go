@@ -64,6 +64,20 @@ func (c *clock) worked(now time.Time) time.Duration {
 	return d
 }
 
+// wait starts the time of a question, one time.
+func (c *clock) wait(now time.Time) {
+	if c.asked.IsZero() {
+		c.asked = now
+	}
+}
+
+// resume takes the time of an answered question out of the work time.
+func (c *clock) resume(now time.Time) {
+	if !c.asked.IsZero() {
+		c.waited, c.asked = c.waited+now.Sub(c.asked), time.Time{}
+	}
+}
+
 // Turn is the end of a turn. A turn whose session is gone has no text and no failure.
 type Turn struct {
 	Text    string // of the last turn in the history
@@ -120,6 +134,16 @@ func (t *Turns) Ended(ctx context.Context, key string, at time.Time, worked, lim
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.now()
+	c := t.clock(key, at, now)
+	turn, done := t.look(ctx, c, key, now, worked, limit)
+	if done {
+		turn.Worked = c.worked(now)
+	}
+	return turn, done
+}
+
+// clock gives the clock of the turn of a key that started at at. The caller holds mu.
+func (t *Turns) clock(key string, at, now time.Time) *clock {
 	c := t.clocks[key]
 	if c == nil || !c.at.Equal(at) {
 		c = &clock{at: at, since: at}
@@ -128,49 +152,47 @@ func (t *Turns) Ended(ctx context.Context, key string, at time.Time, worked, lim
 		}
 		t.clocks[key] = c
 	}
-	end := func(turn Turn) (Turn, bool) {
-		turn.Worked = c.worked(now)
-		return turn, true
-	}
-	s, ok := t.Session(key, at)
+	return c
+}
+
+// look reads the session of the turn of c. False: the turn goes on. It counts the time that a question waits.
+func (t *Turns) look(ctx context.Context, c *clock, key string, now time.Time, worked, limit time.Duration) (Turn, bool) {
+	s, ok := t.Session(key, c.at)
 	if !ok {
 		// The sources report a session some time after the daemon start and after the launch.
-		if now.Sub(at) <= showTime || now.Sub(t.born) <= showTime {
-			return Turn{}, false
-		}
-		return end(Turn{})
+		return Turn{}, now.Sub(c.at) > showTime && now.Sub(t.born) > showTime
 	}
 	_, asking := t.question(s)
 	switch {
 	case t.sessions.Ended(s.ID):
-		return end(t.read(ctx, s))
+		return t.read(ctx, s), true
 	case s.State == session.PhaseFailed:
-		return end(Turn{Failure: cmp.Or(s.LastMessage, "The session did not start.")})
+		return Turn{Failure: cmp.Or(s.LastMessage, "The session did not start.")}, true
 	case s.State == session.PhaseLimited:
 		text := "Usage limit"
 		if s.Limit != nil && s.Limit.ResetsAt != nil {
 			text += " until " + s.Limit.ResetsAt.Local().Format("15:04")
 		}
-		return end(Turn{Failure: text})
+		return Turn{Failure: text}, true
 	case asking || s.State == session.PhaseWaiting || s.Reason == session.ReasonQuestion:
-		if c.asked.IsZero() {
-			c.asked = now
-		}
+		c.wait(now)
 		return Turn{}, false
 	}
-	if !c.asked.IsZero() {
-		c.waited, c.asked = c.waited+now.Sub(c.asked), time.Time{}
-	}
-	// A done state from before the turn is the old answer. An Orca session is done before its first prompt, and
-	// between two tool calls for a short time.
-	if s.State == session.PhaseDone && !s.StateSince.Before(at) &&
-		(s.Runtime == agent.RuntimeOversire || s.Prompt != "" && now.Sub(s.StateSince) >= session.EndWait) {
-		return end(t.read(ctx, s))
-	}
-	if worked+c.worked(now) > limit {
-		return end(Turn{Failure: fmt.Sprintf("No result after %d minutes of work. Open the session to look.", int(limit.Minutes()))})
+	c.resume(now)
+	switch {
+	case answered(s, c.at, now):
+		return t.read(ctx, s), true
+	case worked+c.worked(now) > limit:
+		return Turn{Failure: fmt.Sprintf("No result after %d minutes of work. Open the session to look.", int(limit.Minutes()))}, true
 	}
 	return Turn{}, false
+}
+
+// answered tells that the agent is done with the turn that started at at. A done state from before the turn is the old
+// answer. An Orca session is done before its first prompt, and between two tool calls for a short time.
+func answered(s session.DaemonSession, at, now time.Time) bool {
+	return s.State == session.PhaseDone && !s.StateSince.Before(at) &&
+		(s.Runtime == agent.RuntimeOversire || s.Prompt != "" && now.Sub(s.StateSince) >= session.EndWait)
 }
 
 // read gets the last message of a session.
@@ -184,7 +206,7 @@ func (t *Turns) read(ctx context.Context, s session.DaemonSession) Turn {
 	ref.ID = cmp.Or(s.Terminal, s.ID)
 	d, err := rt.History(ctx, ref, session.NewHistoryBudget(0, 1, historyChars))
 	if err != nil {
-		t.log.Warn("read the session", "session", s.ID, "err", err)
+		t.log.Warn("read the session", "session", s.ID, "err", err) //nolint:sloglint // the line stays as it was
 	} else if len(d.Last) > 0 {
 		out.Text = d.Last[len(d.Last)-1].Text
 	}

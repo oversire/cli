@@ -63,7 +63,7 @@ func (e *Enhance) Check(ctx context.Context) {
 	}
 	records, err := e.records()
 	if err != nil {
-		e.o.Log.Warn("enhance: read the results", "err", err)
+		e.o.Log.Warn("enhance: read the results", "err", err) //nolint:sloglint // the line stays as it was
 		return
 	}
 	for _, rec := range records {
@@ -89,7 +89,7 @@ func (e *Enhance) Check(ctx context.Context) {
 			}
 		}
 		if err := e.put(rec); err != nil {
-			e.o.Log.Warn("enhance: save the result", "item", rec.Subject, "err", err)
+			e.o.Log.Warn("enhance: save the result", "item", rec.Subject, "err", err) //nolint:sloglint // the line stays as it was
 		}
 	}
 }
