@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/work"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 // The limits of one scan. The contract has the limits of the hubs, the clusters and the globs.
