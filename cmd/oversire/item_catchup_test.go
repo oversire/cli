@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/server"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -24,7 +24,7 @@ func TestItemCatchUp(t *testing.T) {
 	var calls []string
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls = append(calls, r.Method+" "+r.URL.Path)
-		server.WriteJSON(w, http.StatusOK, wire.CatchUp{
+		webserver.WriteJSON(w, http.StatusOK, wire.CatchUp{
 			Now:    &wire.CatchNow{Mark: wire.CatchYours, Key: "A-2", Text: "Your turn: 2: code review · not merged", Since: at},
 			Board:  []wire.CatchRow{{Key: "A-2", Title: "Docs", Mark: wire.CatchYours, Note: "code review · not merged"}},
 			Since:  &at,

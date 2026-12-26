@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/server"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -25,7 +25,7 @@ func squeeze(s string) []string {
 }
 
 // agentAccountsRoute answers GET /v1/agent-accounts with one defined account.
-func agentAccountsRoute() server.Route {
+func agentAccountsRoute() webserver.Route {
 	page := wire.AgentAccountsPage{
 		Accounts: []wire.AgentAccount{{ID: "claude:obs", Level: wire.AgentLevelWarn}},
 		Defined: []wire.AgentAccountView{{
@@ -34,7 +34,7 @@ func agentAccountsRoute() server.Route {
 			Observed: []string{"claude:obs"},
 		}},
 	}
-	return server.Route{Pattern: "GET /v1/agent-accounts", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
+	return webserver.Route{Pattern: "GET /v1/agent-accounts", Access: webserver.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
 		jsonReply(w, 200, page)
 	}}
 }

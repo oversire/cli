@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/snap"
 	webserver "github.com/oversire/cli/internal/server"
@@ -36,7 +37,6 @@ import (
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -171,7 +171,7 @@ func newRig(t *testing.T) *rig {
 		}})
 	binder := binding.NewBinder(binding.Options{Index: binding.NewIndex("mbp", nil), Settings: r.set, Now: clock,
 		Records: fleet.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, func() string { return "mbp" }),
-		Rows:    func(context.Context, server.Who, wire.EventDraft) error { return nil }})
+		Rows:    func(context.Context, event.Actor, wire.EventDraft) error { return nil }})
 	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	acts.Add(work.NewIntakeWrites(board, binder).Actions()...)
 	acts.Add(work.NewItemWrites(board, work.NewRelations(board, filepath.Join(dir, "relations.json"))).Actions()...)
@@ -183,15 +183,15 @@ func newRig(t *testing.T) *rig {
 		Rows: func(_ context.Context, _ string, d wire.EventDraft) { r.rows = append(r.rows, d) }, Vendor: vendors{}.Name, Now: clock})
 	mux := http.NewServeMux()
 	for _, route := range webserver.SnapRoutes(r.book, "mbp", func(h http.HandlerFunc) http.HandlerFunc { return h }) {
-		if route.Access != server.Member {
+		if route.Access != webserver.Member {
 			t.Errorf("%s: access %v", route.Pattern, route.Access)
 		}
 		// A browser that can only read and answer does not read the screenshots.
-		if strings.HasPrefix(route.Pattern, "GET ") && !slices.Contains(server.WebRightsRoutes(), route.Pattern) {
+		if strings.HasPrefix(route.Pattern, "GET ") && !slices.Contains(webserver.WebRightsRoutes(), route.Pattern) {
 			t.Errorf("%s needs full access", route.Pattern)
 		}
 		mux.HandleFunc(route.Pattern, func(w http.ResponseWriter, req *http.Request) {
-			route.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true})))
+			route.Handle(w, req.WithContext(webserver.WithCaller(req.Context(), webserver.Caller{Loopback: true})))
 		})
 	}
 	srv := httptest.NewServer(mux)
@@ -215,7 +215,7 @@ func (r *rig) call(method, path string, body, out any, agent ...string) (int, st
 		r.t.Fatal(err)
 	}
 	if len(agent) > 0 {
-		req.Header.Set(server.AgentHeader, agent[0])
+		req.Header.Set(webserver.AgentHeader, agent[0])
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {

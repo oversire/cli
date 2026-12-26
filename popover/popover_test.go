@@ -17,7 +17,6 @@ import (
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -117,14 +116,14 @@ func TestPopover(t *testing.T) {
 		}},
 	} {
 		var calls []string
-		srv := server.NewServer(config.ServeConfig{}, nil, nil, nil, nil, nil)
+		srv := webserver.NewServer(config.ServeConfig{}, nil, nil, nil, nil, nil)
 		record := func(w http.ResponseWriter, r *http.Request) {
 			body, _ := io.ReadAll(r.Body)
 			calls = append(calls, r.Method+" "+r.URL.Path+" "+string(body))
 		}
 		for _, p := range []string{"POST /v1/actions/{id}", "POST /v1/sessions/{id}/resume", "PUT /v1/sessions/{id}/keep-going",
 			"POST /v1/agent-accounts/ack"} {
-			srv.Handle(server.Route{Pattern: p, Access: server.Member, Handle: record})
+			srv.Handle(webserver.Route{Pattern: p, Access: webserver.Member, Handle: record})
 		}
 		desk := notices.NewDesk(notices.Sources{}, webserver.NewNotifyClients(srv), func() time.Time { return now })
 		pop := popover.NewBuilder(popover.Sources{
@@ -147,7 +146,7 @@ func TestPopover(t *testing.T) {
 			Pace:     func() wire.PacePage { return tc.in.pace },
 			Keep:     desk.Keep,
 		}, func() time.Time { return now })
-		page := pop.Read(context.Background(), server.Caller{Loopback: true}.Viewer())
+		page := pop.Read(context.Background(), webserver.Caller{Loopback: true}.Viewer())
 		for i, want := range tc.want {
 			if got := text(page.Tabs[i]); !slices.Equal(got, want) {
 				t.Errorf("%s: tab %d:\n got %q\nwant %q", tc.name, i, got, want)
@@ -160,7 +159,7 @@ func TestPopover(t *testing.T) {
 			t.Errorf("running row: %+v", r)
 		}
 		// Each button of a row runs through the press of its notice id.
-		by := server.Caller{Loopback: true}
+		by := webserver.Caller{Loopback: true}
 		run := func(ctx context.Context, method, path string, body []byte) error {
 			if status, out := srv.Do(ctx, by, method, path, body); status >= http.StatusMultipleChoices {
 				return fmt.Errorf("%d %s", status, out)

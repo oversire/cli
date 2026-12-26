@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/server"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -301,7 +301,7 @@ func reviewWire(t *testing.T, c *cli, home string) *[]string {
 		call := r.Method + " " + r.URL.RequestURI()
 		if r.Method != http.MethodGet {
 			body, _ := io.ReadAll(r.Body)
-			call += " [" + r.Header.Get(server.AgentHeader) + "] " + strings.TrimSpace(string(body))
+			call += " [" + r.Header.Get(webserver.AgentHeader) + "] " + strings.TrimSpace(string(body))
 		}
 		*calls = append(*calls, call)
 		var out any = wire.ReviewDetail{

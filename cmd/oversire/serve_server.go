@@ -21,7 +21,6 @@ import (
 	"github.com/oversire/cli/internal/session/approve"
 
 	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -51,10 +50,10 @@ func (c *cli) buildServer(ctx context.Context, p *parts) error {
 		}
 		return d
 	}
-	srv := server.NewServer(serveCfg, info, webserver.Devices{DeviceRoster: store}, hints, book, ingest)
+	srv := webserver.NewServer(serveCfg, info, webserver.Devices{DeviceRoster: store}, hints, book, ingest)
 	srv.Log, srv.Names = c.log, web.Hosts
 	srv.Stream = webserver.NewStream(rows.Log(), pageSignals, version)
-	srv.Handle(server.WebReportRoute(webserver.NewReportBook(c.log, srv.RoutePattern, time.Now)))
+	srv.Handle(webserver.WebReportRoute(webserver.NewReportBook(c.log, srv.RoutePattern, time.Now)))
 	if c.logBook != nil {
 		srv.Handle(webserver.TraceRoute(c.logBook, rows.Log()))
 	}
@@ -65,11 +64,11 @@ func (c *cli) buildServer(ctx context.Context, p *parts) error {
 	} else if n > 0 {
 		c.log.Info("events: read the spool", "rows", n)
 	}
-	srv.Health = func() server.HealthSources {
-		return server.HealthSources{Hooks: hookHealth(installer.Status()), Orca: watcher.Health(), Hub: hubHealth()}
+	srv.Health = func() webserver.HealthSources {
+		return webserver.HealthSources{Hooks: hookHealth(installer.Status()), Orca: watcher.Health(), Hub: hubHealth()}
 	}
 	srv.Handle(webserver.JoinRoutes(joins, store.Self)...)
-	srv.Handle(webserver.GroupRoutes(store, syncer, func(ctx context.Context, peers []server.Peer) any {
+	srv.Handle(webserver.GroupRoutes(store, syncer, func(ctx context.Context, peers []webserver.Peer) any {
 		return fleet.Discover(ctx, syncer, peers, func(i wire.DaemonInfo) string { return i.Machine })
 	})...)
 	browsers := webserver.NewWebSessions(filepath.Join(c.paths.Dir, "web-sessions.json"), struct {

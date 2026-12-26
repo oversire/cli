@@ -20,6 +20,7 @@ import (
 
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/event"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
@@ -27,7 +28,6 @@ import (
 	"github.com/oversire/cli/internal/tracker"
 	oversire "github.com/oversire/cli/internal/tracker/builtin"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -707,7 +707,7 @@ func writeReferences(t *testing.T, home string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := book.Edit(context.Background(), server.Who{Type: wire.ActorHuman, Name: "Ada", Via: "cli"}, settings.Projects,
+	if _, err := book.Edit(context.Background(), event.Actor{Type: wire.ActorHuman, Name: "Ada", Via: "cli"}, settings.Projects,
 		func(v map[string]any) error {
 			v["picked"], v["allOf"] = []any{key, "acme/" + pidX}, []any{"acme"}
 			v["orca"] = map[string]any{"roots": map[string]any{key: "/work/fritz"}}

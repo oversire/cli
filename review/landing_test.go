@@ -17,12 +17,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/review"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -57,10 +56,10 @@ type landRig struct {
 
 // serveReviews serves the review routes of e to the caller, with no fault or with those of wrap. mbp is the home of
 // a group of one.
-func serveReviews(t *testing.T, e *review.Engine, d webserver.ReviewDeps, caller server.Caller, wrap func(http.Handler) http.Handler) (host string) {
+func serveReviews(t *testing.T, e *review.Engine, d webserver.ReviewDeps, caller webserver.Caller, wrap func(http.Handler) http.Handler) (host string) {
 	t.Helper()
 	mux := http.NewServeMux()
-	views := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &secrets{}, peertest.Remote{}, time.Now)
+	views := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &secrets{}, peer.New(http.DefaultClient), time.Now)
 	views.Log = slog.New(slog.DiscardHandler)
 	if err := views.EnsureCreated(wire.GroupMember{Machine: "mbp"}); err != nil {
 		t.Fatal(err)
@@ -68,7 +67,7 @@ func serveReviews(t *testing.T, e *review.Engine, d webserver.ReviewDeps, caller
 	d.Machines = views
 	for _, route := range webserver.NewReviewRoutes(e, d).Routes() {
 		mux.HandleFunc(route.Pattern, func(w http.ResponseWriter, req *http.Request) {
-			route.Handle(w, req.WithContext(server.WithCaller(req.Context(), caller)))
+			route.Handle(w, req.WithContext(webserver.WithCaller(req.Context(), caller)))
 		})
 	}
 	var h http.Handler = mux
@@ -85,16 +84,16 @@ func newLandRig(t *testing.T, key, cfg string, folders ...string) *landRig {
 	t.Helper()
 	r := &landRig{t: t, p: newPulls(t, setup{fake: cfg}), key: key, rv: review.NewPRRig(t, key, folders...),
 		looked: make(chan struct{}, 100), tick: make(chan time.Time)}
-	mbp := serveReviews(t, review.NewPRRig(t, key).Engine, webserver.ReviewDeps{}, server.Caller{Loopback: true}, nil)
-	mini := serveReviews(t, r.rv.Engine, webserver.ReviewDeps{}, server.Caller{Kind: string(wire.DeviceDaemon), Machine: "mbp"}, func(next http.Handler) http.Handler {
+	mbp := serveReviews(t, review.NewPRRig(t, key).Engine, webserver.ReviewDeps{}, webserver.Caller{Loopback: true}, nil)
+	mini := serveReviews(t, r.rv.Engine, webserver.ReviewDeps{}, webserver.Caller{Kind: string(wire.DeviceDaemon), Machine: "mbp"}, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			switch {
 			case r.offline.Load():
 				panic(http.ErrAbortHandler)
 			case r.broken.Load() || req.Method == http.MethodPut && r.failPut.CompareAndSwap(true, false):
-				server.WriteError(w, http.StatusInternalServerError, "No.")
+				webserver.WriteError(w, http.StatusInternalServerError, "No.")
 			case r.unlisted.Load() && req.URL.Path == "/v1/reviews":
-				server.WriteJSON(w, http.StatusOK, wire.ReviewsPage{Reviews: []wire.ReviewSummary{}, NotPushed: []wire.NotPushed{}})
+				webserver.WriteJSON(w, http.StatusOK, wire.ReviewsPage{Reviews: []wire.ReviewSummary{}, NotPushed: []wire.NotPushed{}})
 			default:
 				next.ServeHTTP(w, req)
 			}
@@ -106,7 +105,7 @@ func newLandRig(t *testing.T, key, cfg string, folders ...string) *landRig {
 	}
 	self := wire.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
 	self.Port, _ = strconv.Atoi(port)
-	r.g = fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &secrets{}, peertest.Remote{}, nil)
+	r.g = fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &secrets{}, peer.New(http.DefaultClient), nil)
 	if err := r.g.EnsureCreated(self); err != nil {
 		t.Fatal(err)
 	}

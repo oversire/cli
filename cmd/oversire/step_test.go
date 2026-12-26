@@ -14,11 +14,11 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/config"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/runbook"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -66,7 +66,7 @@ func stepDaemon(t *testing.T, c *cli) (base string, runs <-chan wire.RunbookRun)
 	info := func() wire.DaemonInfo {
 		return wire.DaemonInfo{Machine: "mbp", Version: "test", Contract: wire.DaemonContract}
 	}
-	srv := server.NewServer(cfg, info, nil, events, book, nil)
+	srv := webserver.NewServer(cfg, info, nil, events, book, nil)
 	srv.Log = c.log
 	out := make(chan wire.RunbookRun, 64)
 	engine := runbook.NewEngine(runbook.NewStore(filepath.Join(t.TempDir(), "runbooks")), &bookLauncher{book: book}, onePicker{}, book, "mbp",

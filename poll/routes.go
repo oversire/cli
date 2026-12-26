@@ -8,7 +8,6 @@ import (
 
 	webserver "github.com/oversire/cli/internal/server"
 	engine "github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -25,40 +24,40 @@ func NewRoutes(p *Poller, h *engine.Handover, fwd *webserver.Forward) *Routes {
 
 // Routes gives the routes. A machine that is not home forwards the read. The refresh is for this machine only:
 // a mark names the actor of a row.
-func (r *Routes) Routes() []server.Route {
-	return []server.Route{
-		{Pattern: "GET /v1/vendor-data", Access: server.Member, Handle: r.fwd.Wrap(r.get)},
-		{Pattern: "POST /v1/vendor-data/refresh", Access: server.HostOnly, Handle: r.refresh},
+func (r *Routes) Routes() []webserver.Route {
+	return []webserver.Route{
+		{Pattern: "GET /v1/vendor-data", Access: webserver.Member, Handle: r.fwd.Wrap(r.get)},
+		{Pattern: "POST /v1/vendor-data/refresh", Access: webserver.HostOnly, Handle: r.refresh},
 	}
 }
 
 func (r *Routes) get(w http.ResponseWriter, _ *http.Request) {
 	d := r.h.State()
-	server.WriteJSON(w, http.StatusOK, wire.VendorDataState{Ready: d.Ready, Polling: d.Poll, Reader: d.Reader,
+	webserver.WriteJSON(w, http.StatusOK, wire.VendorDataState{Ready: d.Ready, Polling: d.Poll, Reader: d.Reader,
 		Missing: d.Missing, Accounts: r.p.Accounts()})
 }
 
 func (r *Routes) refresh(w http.ResponseWriter, req *http.Request) {
 	var in wire.VendorRefresh
-	if !server.Decode(w, req, 1<<20, "bad json: ", &in) {
+	if !webserver.Decode(w, req, 1<<20, "bad json: ", &in) {
 		return
 	}
 	if !r.h.State().Poll {
-		server.WriteError(w, http.StatusConflict, errNotRunning.Error())
+		webserver.WriteError(w, http.StatusConflict, errNotRunning.Error())
 		return
 	}
 	if err := r.resolve(&in); err != nil {
-		server.WriteError(w, http.StatusBadRequest, err.Error())
+		webserver.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	answer, err := r.p.Refresh(req.Context(), in)
 	switch {
 	case errors.Is(err, errNotRunning):
-		server.WriteError(w, http.StatusConflict, err.Error())
+		webserver.WriteError(w, http.StatusConflict, err.Error())
 	case err != nil:
-		server.WriteError(w, http.StatusInternalServerError, err.Error())
+		webserver.WriteError(w, http.StatusInternalServerError, err.Error())
 	default:
-		server.WriteJSON(w, http.StatusOK, answer)
+		webserver.WriteJSON(w, http.StatusOK, answer)
 	}
 }
 

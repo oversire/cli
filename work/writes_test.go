@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -99,7 +99,7 @@ func (r *rig) written() []string {
 
 // run is call for an agent, or for a person at a CLI.
 func (r *rig) run(ctx context.Context, id, args, agent string) (wire.AppCallResult, error) {
-	return r.book.Command(ctx, server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args), Agent: agent})
+	return r.book.Command(ctx, event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args), Agent: agent})
 }
 
 // flaky is a tracker whose writes of one item fail.

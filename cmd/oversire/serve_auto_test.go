@@ -25,6 +25,7 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/cleanup"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/flow/automation"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
@@ -38,7 +39,6 @@ import (
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -59,7 +59,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	}
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	must(err)
-	quiet, person := slog.New(slog.DiscardHandler), server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}
+	quiet, person := slog.New(slog.DiscardHandler), event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}
 	device := func() string { return "mbp" }
 
 	// The workspace has a clean worktree of FAKE-1, which is done.
@@ -102,14 +102,14 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	mux := http.NewServeMux()
 	for _, route := range runbook.NewRoutes(engine, device).Routes() {
 		mux.HandleFunc(route.Pattern, func(w http.ResponseWriter, req *http.Request) {
-			route.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true})))
+			route.Handle(w, req.WithContext(webserver.WithCaller(req.Context(), webserver.Caller{Loopback: true})))
 		})
 	}
 	mux.HandleFunc("GET /v1/sessions", func(w http.ResponseWriter, _ *http.Request) {
-		server.WriteJSON(w, http.StatusOK, wire.DaemonSessionsPage{Sessions: []wire.DaemonSession{}})
+		webserver.WriteJSON(w, http.StatusOK, wire.DaemonSessionsPage{Sessions: []wire.DaemonSession{}})
 	})
 	mux.HandleFunc("GET /v1/runtimes", func(w http.ResponseWriter, _ *http.Request) {
-		server.WriteJSON(w, http.StatusOK, wire.DaemonRuntimesPage{Runtimes: []wire.DaemonRuntime{{ID: "orca", Reachable: true}}})
+		webserver.WriteJSON(w, http.StatusOK, wire.DaemonRuntimesPage{Runtimes: []wire.DaemonRuntime{{ID: "orca", Reachable: true}}})
 	})
 	mux.HandleFunc("GET /v1/workspaces", func(w http.ResponseWriter, _ *http.Request) {
 		page := wire.DaemonWorkspacesPage{}
@@ -117,11 +117,11 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 			page.Workspaces = []wire.DaemonWorkspace{{ID: "w1", Runtime: "orca", Repo: "fake", Path: worktree, Name: "fake-1",
 				Kind: wire.KindWorktree, Branch: "fake-1"}}
 		}
-		server.WriteJSON(w, http.StatusOK, page)
+		webserver.WriteJSON(w, http.StatusOK, page)
 	})
 	mux.HandleFunc("DELETE /v1/workspaces/{id}", func(w http.ResponseWriter, _ *http.Request) {
 		git("worktree", "remove", worktree)
-		server.WriteJSON(w, http.StatusOK, wire.WorkspaceRemoval{})
+		webserver.WriteJSON(w, http.StatusOK, wire.WorkspaceRemoval{})
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
@@ -160,7 +160,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	index := binding.NewIndex("mbp", nil)
 	binder := binding.NewBinder(binding.Options{Index: index, Settings: set, Now: time.Now,
 		Records: fleet.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, device),
-		Rows:    func(context.Context, server.Who, wire.EventDraft) error { return nil }})
+		Rows:    func(context.Context, event.Actor, wire.EventDraft) error { return nil }})
 	desk := launch.NewDesk(launch.Options{Board: board, Settings: set, Agents: agents.NewCatalog(oplog, nil, writer, device, time.Now),
 		Binder: binder, Bindings: index, Group: machines, Links: fleet.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device),
 		Now: time.Now})

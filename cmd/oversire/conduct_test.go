@@ -27,7 +27,6 @@ import (
 	"github.com/oversire/cli/internal/flow/conduct"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -76,7 +75,7 @@ func conductRunOf(id string, state wire.ConductState, session string, n int) wir
 
 // conductRoutes makes the conduct routes on a store with the runs, with an events store for the tokens. The
 // daemon knows one agent, codex-general.
-func conductRoutes(t *testing.T, runs ...wire.ConductRun) (*events.Store, []server.Route) {
+func conductRoutes(t *testing.T, runs ...wire.ConductRun) (*events.Store, []webserver.Route) {
 	t.Helper()
 	rows := eventstest.Open(t, time.Now)
 	s := conduct.NewStore(filepath.Join(t.TempDir(), "conduct"))
@@ -88,8 +87,8 @@ func conductRoutes(t *testing.T, runs ...wire.ConductRun) (*events.Store, []serv
 	e := conduct.NewEngine(s, nil, nil, nil)
 	routes := webserver.NewConductRoutes(e, conduct.NewStarter(e, "mbp"), webserver.NewForward(homeIs{}, http.DefaultClient), "mbp", rows.Usage().UsageSum).Routes()
 	return rows, append(routes,
-		server.Route{Pattern: "GET /v1/agents/{name}", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
-			server.WriteJSON(w, http.StatusOK, wire.AgentView{Def: wire.AgentDef{Name: r.PathValue("name"), CLI: "codex", Effort: "high", Account: "codex:glm"}})
+		webserver.Route{Pattern: "GET /v1/agents/{name}", Access: webserver.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
+			webserver.WriteJSON(w, http.StatusOK, wire.AgentView{Def: wire.AgentDef{Name: r.PathValue("name"), CLI: "codex", Effort: "high", Account: "codex:glm"}})
 		}},
 	)
 }
@@ -1008,23 +1007,23 @@ func newGateFake() *gateFake {
 	}, runs: map[string]wire.VerifyRun{}}
 }
 
-func (g *gateFake) routes() []server.Route {
-	return []server.Route{
-		{Pattern: "GET /v1/test-maps", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
+func (g *gateFake) routes() []webserver.Route {
+	return []webserver.Route{
+		{Pattern: "GET /v1/test-maps", Access: webserver.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 			g.mu.Lock()
 			defer g.mu.Unlock()
 			var page wire.TestMapsPage
 			if m, ok := g.maps[r.URL.Query().Get("repo")]; ok {
 				page.Maps = []wire.TestMapView{{TestMap: m}}
 			}
-			server.WriteJSON(w, http.StatusOK, page)
+			webserver.WriteJSON(w, http.StatusOK, page)
 		}},
-		{Pattern: "GET /v1/verify/settings", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
+		{Pattern: "GET /v1/verify/settings", Access: webserver.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 			g.mu.Lock()
 			defer g.mu.Unlock()
-			server.WriteJSON(w, http.StatusOK, g.repos[r.URL.Query().Get("repo")])
+			webserver.WriteJSON(w, http.StatusOK, g.repos[r.URL.Query().Get("repo")])
 		}},
-		{Pattern: "POST /v1/verify/runs", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
+		{Pattern: "POST /v1/verify/runs", Access: webserver.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 			var req wire.VerifyRequest
 			json.NewDecoder(r.Body).Decode(&req)
 			g.mu.Lock()
@@ -1041,12 +1040,12 @@ func (g *gateFake) routes() []server.Route {
 				run.State, run.FailedTests, run.Selection.Units[1].State = wire.VerifyFailed, []string{"TestB"}, wire.UnitFailed
 			}
 			g.runs[run.ID] = run
-			server.WriteJSON(w, http.StatusOK, wire.VerifyRunAnswer{Run: run, Answer: answer, Waiter: "w1"})
+			webserver.WriteJSON(w, http.StatusOK, wire.VerifyRunAnswer{Run: run, Answer: answer, Waiter: "w1"})
 		}},
-		{Pattern: "GET /v1/verify/runs/{id}", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
+		{Pattern: "GET /v1/verify/runs/{id}", Access: webserver.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 			g.mu.Lock()
 			defer g.mu.Unlock()
-			server.WriteJSON(w, http.StatusOK, g.runs[r.PathValue("id")])
+			webserver.WriteJSON(w, http.StatusOK, g.runs[r.PathValue("id")])
 		}},
 	}
 }
@@ -1746,13 +1745,13 @@ func TestConductLoopOnTwoTickets(t *testing.T) {
 }
 
 // groupRoute answers GET /v1/group with the machines of the group of a test. The first one is home.
-func groupRoute(machines ...string) server.Route {
-	return server.Route{Pattern: "GET /v1/group", Access: server.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
+func groupRoute(machines ...string) webserver.Route {
+	return webserver.Route{Pattern: "GET /v1/group", Access: webserver.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
 		var members []wire.GroupMember
 		for _, m := range machines {
 			members = append(members, wire.GroupMember{Machine: m})
 		}
-		server.WriteJSON(w, http.StatusOK, wire.Group{ID: "g", Home: machines[0], Members: members})
+		webserver.WriteJSON(w, http.StatusOK, wire.Group{ID: "g", Home: machines[0], Members: members})
 	}}
 }
 

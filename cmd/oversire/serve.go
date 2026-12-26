@@ -38,6 +38,7 @@ import (
 	"github.com/oversire/cli/internal/adapter/orca"
 	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/checks/verify"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/flow/pace"
 	"github.com/oversire/cli/internal/flow/snap"
@@ -61,7 +62,6 @@ import (
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 	"github.com/oversire/cli/worker"
@@ -135,7 +135,7 @@ type parts struct {
 	spool     string
 
 	// buildFleet
-	tailnet  *server.Tailnet
+	tailnet  *webserver.Tailnet
 	goos     string
 	store    *fleet.Roster
 	noHome   string
@@ -201,7 +201,7 @@ type parts struct {
 	alertReporter *alerts.Reporter
 
 	// buildServer
-	srv        *server.Server
+	srv        *webserver.Server
 	eventSpool *events.Spool
 	browsers   *webserver.WebSessions
 	https      *webserver.HTTPS
@@ -415,7 +415,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			if err := p.runbookBooks.Seed(ctx); err != nil {
 				c.log.Warn("runbooks: seed the defaults", "err", err)
 			}
-			if err := p.prefs.book.RenewPrompts(ctx, server.Who{Type: wire.ActorSystem, Machine: cfg.Machine()}); err != nil {
+			if err := p.prefs.book.RenewPrompts(ctx, event.Actor{Type: wire.ActorSystem, Machine: cfg.Machine()}); err != nil {
 				c.log.Warn("settings: renew the default prompts", "err", err)
 			}
 		}}}

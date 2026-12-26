@@ -17,6 +17,7 @@ import (
 
 	"github.com/oversire/cli/groom"
 	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
@@ -27,7 +28,6 @@ import (
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -150,7 +150,7 @@ func (r *rows) Append(_ context.Context, ds []wire.EventDraft) ([]wire.Event, er
 
 func device() string { return "mbp" }
 
-var person = server.Who{Type: wire.ActorHuman}
+var person = event.Actor{Type: wire.ActorHuman}
 
 const block = "OverSire block ▾ (OverSire updates this part)\nAgent: claude\nOverSire block ▴"
 
@@ -302,7 +302,7 @@ func (r *rig) relations(key string) string {
 
 func (r *rig) run(id, args string, into any) error {
 	r.t.Helper()
-	a, err := r.acts.Run(r.t.Context(), id, webserver.Call{Who: server.Who{Type: wire.ActorHuman, Via: "web"}, Args: []byte(args)})
+	a, err := r.acts.Run(r.t.Context(), id, webserver.Call{Who: event.Actor{Type: wire.ActorHuman, Via: "web"}, Args: []byte(args)})
 	if err != nil {
 		return err
 	}

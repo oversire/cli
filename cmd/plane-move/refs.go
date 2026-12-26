@@ -18,9 +18,9 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -377,7 +377,7 @@ func (f references) planSettings(r *rewriter, others []string, p *plan) error {
 	}
 	p.places = append(p.places, "settings projects")
 	p.writes = append(p.writes, func(ctx context.Context) error {
-		who := server.Who{Type: wire.ActorHuman, Name: "plane-move", Via: "cli", Machine: f.home.cfg.Machine()}
+		who := event.Actor{Type: wire.ActorHuman, Name: "plane-move", Via: "cli", Machine: f.home.cfg.Machine()}
 		_, err := book.Edit(ctx, who, settings.Projects, func(value map[string]any) error {
 			next := r.projectSettings(value, others)
 			clear(value)

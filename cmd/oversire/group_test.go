@@ -19,7 +19,6 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 
 	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -52,7 +51,7 @@ func (s *memSecrets) Delete(_ context.Context, a string) {
 
 // groupDaemon serves the group routes and the lease routes as the loopback listener of a daemon, and points the
 // config of c at it. The daemon is mbp, the home of a group of one.
-func groupDaemon(t *testing.T, c *cli, extra ...server.Route) (*fleet.Roster, *fleet.Joins, *fleet.LeaseBook) {
+func groupDaemon(t *testing.T, c *cli, extra ...webserver.Route) (*fleet.Roster, *fleet.Joins, *fleet.LeaseBook) {
 	t.Helper()
 	mux := http.NewServeMux()
 	srv := httptest.NewServer(mux)
@@ -78,11 +77,11 @@ func groupDaemon(t *testing.T, c *cli, extra ...server.Route) (*fleet.Roster, *f
 				http.Error(w, "content type", http.StatusForbidden)
 				return
 			}
-			r.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true})))
+			r.Handle(w, req.WithContext(webserver.WithCaller(req.Context(), webserver.Caller{Loopback: true})))
 		})
 	}
 	mux.HandleFunc("POST /v1/actions/vendorAccount.list", func(w http.ResponseWriter, _ *http.Request) {
-		server.WriteJSON(w, http.StatusOK, wire.AppCallResult{Status: wire.AppCallOK, Data: json.RawMessage(`[
+		webserver.WriteJSON(w, http.StatusOK, wire.AppCallResult{Status: wire.AppCallOK, Data: json.RawMessage(`[
 			{"id":"plane:acme","provider":"plane","values":{"workspace":"acme"},"secret":"missing"},
 			{"id":"github:flarco","provider":"github","secret":"gh"}]`)})
 	})
@@ -120,13 +119,13 @@ func TestGroupCommands(t *testing.T) {
 		caller, ok := webserver.Devices{DeviceRoster: store}.Verify(token)
 		switch {
 		case r.URL.Path == "/v1/whoami":
-			server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mba", Group: id, Features: []string{wire.FeatureActions}})
+			webserver.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mba", Group: id, Features: []string{wire.FeatureActions}})
 		case r.URL.Path != "/v1/group/take-home" || !ok || !caller.IsDaemon():
 			http.NotFound(w, r)
 		case mbaWindows:
-			server.WriteError(w, http.StatusConflict, wire.NoWindowsHome)
+			webserver.WriteError(w, http.StatusConflict, wire.NoWindowsHome)
 		default:
-			server.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "records": 3, "offline": true})
+			webserver.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "records": 3, "offline": true})
 		}
 	}))
 	t.Cleanup(member.Close)
@@ -203,8 +202,8 @@ func init() {
 func TestGroupShowPrintsRolesAndAutomations(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	daemonOS := "windows"
-	store, joins, book := groupDaemon(t, c, server.Route{Pattern: "GET /v1/whoami", Handle: func(w http.ResponseWriter, _ *http.Request) {
-		server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mbp", OS: daemonOS})
+	store, joins, book := groupDaemon(t, c, webserver.Route{Pattern: "GET /v1/whoami", Handle: func(w http.ResponseWriter, _ *http.Request) {
+		webserver.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mbp", OS: daemonOS})
 	}})
 	ctx := context.Background()
 	show := func(args ...string) string {
@@ -319,16 +318,16 @@ func TestGroupUpdateCommand(t *testing.T) {
 	var asked []string
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/group", func(w http.ResponseWriter, _ *http.Request) {
-		server.WriteJSON(w, http.StatusOK, wire.Group{Home: "mbp", Members: []wire.GroupMember{{Machine: "mbp"}, {Machine: "mba"}, {Machine: "mini"}}})
+		webserver.WriteJSON(w, http.StatusOK, wire.Group{Home: "mbp", Members: []wire.GroupMember{{Machine: "mbp"}, {Machine: "mba"}, {Machine: "mini"}}})
 	})
 	mux.HandleFunc("POST /v1/update", func(w http.ResponseWriter, r *http.Request) {
 		m := r.URL.Query().Get("machine")
 		asked = append(asked, m)
 		if m == "mini" {
-			server.WriteError(w, http.StatusBadGateway, "mini does not answer.")
+			webserver.WriteError(w, http.StatusBadGateway, "mini does not answer.")
 			return
 		}
-		server.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
+		webserver.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
 	})
 	fakeDaemon(t, c, mux)
 	err := c.group(context.Background(), []string{"update", "--all"})
@@ -350,22 +349,22 @@ func TestGroupRecoverHomeCommand(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/group":
-			server.WriteJSON(w, http.StatusOK, wire.Group{ID: "g1", Name: "My machines", Home: home, Version: 3, HomeEpoch: epoch,
+			webserver.WriteJSON(w, http.StatusOK, wire.Group{ID: "g1", Name: "My machines", Home: home, Version: 3, HomeEpoch: epoch,
 				Members: []wire.GroupMember{
 					{Machine: "mbp", Host: "mbp", Addrs: []string{"100.64.0.1"}, Port: 7690, Roles: []string{"serve"}, JoinedAt: seen, LastSeen: &seen},
 					{Machine: "mini", Host: "mini", Addrs: []string{"100.64.0.2"}, Port: 7690, Roles: []string{"serve"}, JoinedAt: seen}},
 				Devices: []wire.GroupDevice{}})
 		case "/v1/whoami":
-			server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mini", Group: "g1", Home: home, OS: daemonOS})
+			webserver.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mini", Group: "g1", Home: home, OS: daemonOS})
 		case "/v1/group/recover-home":
 			calls++
 			_ = json.NewDecoder(r.Body).Decode(&sent)
 			if refuse != "" {
-				server.WriteJSON(w, http.StatusConflict, map[string]string{"error": refuse, "home": home})
+				webserver.WriteJSON(w, http.StatusConflict, map[string]string{"error": refuse, "home": home})
 				return
 			}
 			home, epoch = "mini", epoch+1
-			server.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "records": 0, "silentSeconds": 11040})
+			webserver.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "records": 0, "silentSeconds": 11040})
 		default:
 			http.NotFound(w, r)
 		}

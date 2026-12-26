@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -118,7 +118,7 @@ func TestIntakeWrites(t *testing.T) {
 	withRoot := func(r *rig) { ready(r, "/w") }
 	startLabel := func(name string) func(*rig) {
 		return func(r *rig) {
-			_, err := r.settings.Edit(r.t.Context(), server.Who{Type: wire.ActorHuman}, settings.Agents, func(v map[string]any) error {
+			_, err := r.settings.Edit(r.t.Context(), event.Actor{Type: wire.ActorHuman}, settings.Agents, func(v map[string]any) error {
 				v["startLabel"] = name
 				return nil
 			})

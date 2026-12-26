@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/server"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -56,16 +56,16 @@ func TestItemImageAndDigest(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	var got []string
 	appDaemon(t, c,
-		server.Route{Pattern: "GET /v1/item-images/{id}", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
+		webserver.Route{Pattern: "GET /v1/item-images/{id}", Access: webserver.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 			got = append(got, r.URL.Path+"?"+r.URL.RawQuery)
 			if r.PathValue("id") == "none" {
-				server.WriteError(w, http.StatusNotFound, "This item has no picture with that id.")
+				webserver.WriteError(w, http.StatusNotFound, "This item has no picture with that id.")
 				return
 			}
 			w.Header().Set("Content-Type", "image/png")
 			io.WriteString(w, "PNG")
 		}},
-		server.Route{Pattern: "GET /v1/ci/digest", Access: server.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
+		webserver.Route{Pattern: "GET /v1/ci/digest", Access: webserver.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
 			json.NewEncoder(w).Encode(wire.CIDigest{Day: "2026-12-24", Facts: []string{"2 runs."}, Summary: "All passed."})
 		}})
 	file := filepath.Join(t.TempDir(), "a.png")

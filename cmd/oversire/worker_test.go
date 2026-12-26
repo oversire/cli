@@ -17,8 +17,8 @@ import (
 	"github.com/oversire/cli/internal/checks/verify"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/flow/conduct"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
 )
@@ -356,7 +356,7 @@ type recorder struct {
 func (r *recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	var body map[string]any
 	json.NewDecoder(req.Body).Decode(&body)
-	c := call{req.Method, req.URL.Path, req.URL.RawQuery, body, req.Header.Get(server.AgentHeader)}
+	c := call{req.Method, req.URL.Path, req.URL.RawQuery, body, req.Header.Get(webserver.AgentHeader)}
 	r.mu.Lock()
 	r.calls = append(r.calls, c)
 	runs, answer := r.runs, r.answer
@@ -827,16 +827,16 @@ func TestWorkerStartRefusesHarnessAndAgent(t *testing.T) {
 
 // remoteRoute answers POST /v1/conduct/remote-workers as the daemon of the conductor machine does, and keeps the
 // body: the daemon sends it to the daemon of the other machine.
-func remoteRoute(got *conduct.RemoteWorker) server.Route {
-	return server.Route{Pattern: "POST /v1/conduct/remote-workers", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
+func remoteRoute(got *conduct.RemoteWorker) webserver.Route {
+	return webserver.Route{Pattern: "POST /v1/conduct/remote-workers", Access: webserver.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 		json.NewDecoder(r.Body).Decode(got)
-		server.WriteJSON(w, http.StatusCreated, conduct.RemoteStarted{Session: "s-mini"})
+		webserver.WriteJSON(w, http.StatusCreated, conduct.RemoteStarted{Session: "s-mini"})
 	}}
 }
 
 // remoteRun makes the run of nextRun with session workers: OVERSIRE-1070 starts and has its group on this machine,
 // and the run lets workers start on the other machine.
-func remoteRun(t *testing.T, c *cli, machine string) (wire.ConductRun, []server.Route, *conduct.RemoteWorker) {
+func remoteRun(t *testing.T, c *cli, machine string) (wire.ConductRun, []webserver.Route, *conduct.RemoteWorker) {
 	t.Helper()
 	r, _ := nextRun(t, c)
 	r.Workers, r.Agent, r.WorkerMachines = wire.ConductSession, "codex-general", []string{machine}

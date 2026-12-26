@@ -30,7 +30,6 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
 )
@@ -790,7 +789,7 @@ func claimDaemon(t *testing.T, c *cli) *session.Book {
 	info := func() wire.DaemonInfo {
 		return wire.DaemonInfo{Machine: "mbp", Version: "test", Contract: wire.DaemonContract}
 	}
-	srv := server.NewServer(cfg, info, nil, vendors.NewHints(10), book, nil)
+	srv := webserver.NewServer(cfg, info, nil, vendors.NewHints(10), book, nil)
 	srv.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	runner := orders.NewRunner(nil, nil, nil, time.Now).WithKeys(book)
 	srv.Handle(webserver.NewClaimRoutes(runner, nil).Routes()...)
@@ -956,7 +955,7 @@ func TestTicketBindClaimFailsSoft(t *testing.T) {
 		}, "A-1: the daemon is too old to link this session. Run: oversire update\n"},
 		{"conflict", func(t *testing.T, c *cli) {
 			fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				server.WriteError(w, http.StatusConflict, "OverSire cannot type into this terminal.")
+				webserver.WriteError(w, http.StatusConflict, "OverSire cannot type into this terminal.")
 			}))
 		}, "A-1: OverSire does not link this session: OverSire cannot type into this terminal.\n"},
 	} {

@@ -17,7 +17,6 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -51,7 +50,7 @@ func linkDaemon(t *testing.T, c *cli, links bool) <-chan wire.OpenRoute {
 	info := func() wire.DaemonInfo {
 		return wire.DaemonInfo{Machine: "mbp", Version: "test", Contract: wire.DaemonContract, Features: []string{wire.FeatureLinks}}
 	}
-	srv := server.NewServer(cfg, info, nil, events, session.NewBook("mbp", "", events, nil), nil)
+	srv := webserver.NewServer(cfg, info, nil, events, session.NewBook("mbp", "", events, nil), nil)
 	srv.Log = c.log
 	srv.Web = func() string { return "http://mbp.tail8ed2.ts.net:7690" }
 	o := webserver.NewOpener(srv, oneGroup{}, noEvents{}, time.Now)
@@ -76,7 +75,7 @@ func linkDaemon(t *testing.T, c *cli, links bool) <-chan wire.OpenRoute {
 		time.Sleep(20 * time.Millisecond)
 	}
 	// Wait until the server registers the WebSocket: the client can read the 101 response before connect adds it.
-	for deadline := time.Now().Add(30 * time.Second); !srv.HasCaller(func(server.Caller) bool { return true }); {
+	for deadline := time.Now().Add(30 * time.Second); !srv.HasCaller(func(webserver.Caller) bool { return true }); {
 		if time.Now().After(deadline) {
 			t.Fatal("the daemon did not register the websocket client")
 		}

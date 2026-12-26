@@ -25,7 +25,6 @@ import (
 	"github.com/oversire/cli/internal/adapter/orca"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/server"
 
 	"github.com/oversire/cli/internal/usage/transcript"
 	"github.com/oversire/cli/wire"
@@ -35,7 +34,7 @@ import (
 func (c *cli) buildFleet(ctx context.Context, p *parts) error {
 	cfg, data, pageSignals, serveCfg, updates, capt := p.cfg, p.data, p.pageSignals, p.serveCfg, p.updates, p.capt
 	orcaCLI := p.orcaCLI
-	tailnet := server.NewTailnet(c.cmds)
+	tailnet := webserver.NewTailnet(c.cmds)
 	// A home override can run more daemons on one machine. Each keeps its group secret in its own folder.
 	goos := goruntime.GOOS
 	if config.Home() != "" {
@@ -159,7 +158,7 @@ type cloudServe struct {
 	accounts                   func() []wire.VendorAccountState // of the poll
 	hints                      *homeHints
 	acts                       *webserver.ActionBook
-	srv                        *server.Server
+	srv                        *webserver.Server
 	store                      *fleet.Records
 }
 

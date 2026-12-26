@@ -26,25 +26,25 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/automation"
 
+	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/core/event"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
-	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
 
 var (
-	pilotWho = server.Who{Type: wire.ActorSystem, Name: "autopilot", Via: "daemon"}
-	person   = server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}
+	pilotWho = event.Actor{Type: wire.ActorSystem, Name: "autopilot", Via: "daemon"}
+	person   = event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}
 )
 
 type folderRepos string
@@ -183,7 +183,7 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 	index := binding.NewIndex("mbp", nil)
 	clock := func() time.Time { return r.now }
 	home := func() string { return "mbp" }
-	views := fleet.NewRoster(filepath.Join(r.data, "views.json"), secrets{}, peertest.Remote{}, nil)
+	views := fleet.NewRoster(filepath.Join(r.data, "views.json"), secrets{}, peer.New(http.DefaultClient), nil)
 	r.must(views.EnsureCreated(members[0]))
 	for i, member := range members {
 		dir := filepath.Join(r.data, member.Machine)
@@ -194,14 +194,14 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 			Repos: folderRepos(root), Sessions: noSessions{}, Machine: member.Machine, Clock: clock, Bindings: index})
 		mux := http.NewServeMux()
 		mux.HandleFunc("GET /v1/sessions", func(w http.ResponseWriter, _ *http.Request) {
-			server.WriteJSON(w, http.StatusOK, wire.DaemonSessionsPage{Sessions: []wire.DaemonSession{}})
+			webserver.WriteJSON(w, http.StatusOK, wire.DaemonSessionsPage{Sessions: []wire.DaemonSession{}})
 		})
 		mux.HandleFunc("GET /v1/runtimes", func(w http.ResponseWriter, _ *http.Request) {
-			server.WriteJSON(w, http.StatusOK, wire.DaemonRuntimesPage{Runtimes: []wire.DaemonRuntime{{ID: "orca", Reachable: true}}})
+			webserver.WriteJSON(w, http.StatusOK, wire.DaemonRuntimesPage{Runtimes: []wire.DaemonRuntime{{ID: "orca", Reachable: true}}})
 		})
 		for _, route := range append(runbook.NewRoutes(m.engine, home).Routes(), webserver.NewReviewRoutes(m.reviews, webserver.ReviewDeps{Machines: views}).Routes()...) {
 			mux.HandleFunc(route.Pattern, func(w http.ResponseWriter, req *http.Request) {
-				req = req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true}))
+				req = req.WithContext(webserver.WithCaller(req.Context(), webserver.Caller{Loopback: true}))
 				merge := strings.HasSuffix(req.URL.Path, "/merge")
 				m.mu.Lock()
 				drop, deaf := m.dropped && merge, m.deaf && merge
@@ -214,7 +214,7 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 					if drop {
 						route.Handle(httptest.NewRecorder(), req)
 					}
-					server.WriteError(w, http.StatusServiceUnavailable, "The answer is lost.")
+					webserver.WriteError(w, http.StatusServiceUnavailable, "The answer is lost.")
 					return
 				}
 				route.Handle(w, req)
@@ -242,7 +242,7 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 	}
 	r.on = r.both[len(r.both)-1]
 
-	group := fleet.NewRoster(filepath.Join(r.data, "group.json"), secrets{}, peertest.Remote{}, nil)
+	group := fleet.NewRoster(filepath.Join(r.data, "group.json"), secrets{}, peer.New(http.DefaultClient), nil)
 	r.must(group.EnsureCreated(members[0]))
 	if other {
 		r.must(group.Adopt(wire.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: wire.Group{ID: "g1", Home: "mbp",
@@ -254,7 +254,7 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 	catalog := agents.NewCatalog(r.oplog, noAccounts{}, r.writer, device, clock)
 	binder := binding.NewBinder(binding.Options{Index: index, Settings: r.settings, Now: clock,
 		Records: fleet.NewCollection[wire.WorktreeBinding](r.oplog, wire.CollectionWorktreeBindings, device),
-		Rows:    func(context.Context, server.Who, wire.EventDraft) error { return nil }})
+		Rows:    func(context.Context, event.Actor, wire.EventDraft) error { return nil }})
 	desk := launch.NewDesk(launch.Options{Board: r.board, Settings: r.settings, Agents: catalog, Binder: binder, Bindings: index, Group: group,
 		Links: fleet.NewCollection[wire.AgentLink](r.oplog, wire.CollectionAgentLinks, device), Now: clock})
 	sources := webserver.ProjectSources{Projects: func() []settings.Project { return nil }}

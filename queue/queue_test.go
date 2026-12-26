@@ -24,6 +24,8 @@ import (
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
 
+	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/flow/orders"
 	webserver "github.com/oversire/cli/internal/server"
 	sessionbook "github.com/oversire/cli/internal/session"
@@ -31,14 +33,12 @@ import (
 	engine "github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
-	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/runbook"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -93,27 +93,27 @@ func serve(t *testing.T) *daemon {
 	mux := http.NewServeMux()
 	for _, r := range direct.Routes() {
 		mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
-			r.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true})))
+			r.Handle(w, req.WithContext(webserver.WithCaller(req.Context(), webserver.Caller{Loopback: true})))
 		})
 	}
 	mux.HandleFunc("GET /v1/runtimes", func(w http.ResponseWriter, _ *http.Request) {
-		server.WriteJSON(w, http.StatusOK, wire.DaemonRuntimesPage{Runtimes: []wire.DaemonRuntime{
+		webserver.WriteJSON(w, http.StatusOK, wire.DaemonRuntimesPage{Runtimes: []wire.DaemonRuntime{
 			{ID: "oversire", Reachable: true, Capabilities: []string{"workspaces", "agentKinds"}}}})
 	})
 	mux.HandleFunc("GET /v1/sessions", func(w http.ResponseWriter, _ *http.Request) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		server.WriteJSON(w, http.StatusOK, wire.DaemonSessionsPage{Sessions: d.live})
+		webserver.WriteJSON(w, http.StatusOK, wire.DaemonSessionsPage{Sessions: d.live})
 	})
 	mux.HandleFunc("GET /v1/runbook-runs", func(w http.ResponseWriter, _ *http.Request) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		server.WriteJSON(w, http.StatusOK, d.runs)
+		webserver.WriteJSON(w, http.StatusOK, d.runs)
 	})
 	mux.HandleFunc("POST /v1/runbook-runs", func(w http.ResponseWriter, req *http.Request) {
 		var ask wire.RunbookStart
 		if err := json.NewDecoder(req.Body).Decode(&ask); err != nil {
-			server.WriteError(w, http.StatusBadRequest, err.Error())
+			webserver.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		d.mu.Lock()
@@ -121,7 +121,7 @@ func serve(t *testing.T) *daemon {
 		run := wire.RunbookRun{ID: "r" + strconv.Itoa(len(d.runs)+1), Item: ask.Item, Runbook: ask.Runbook,
 			State: wire.RunRunning, Started: now}
 		d.runs = append(d.runs, run)
-		server.WriteJSON(w, http.StatusOK, run)
+		webserver.WriteJSON(w, http.StatusOK, run)
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -273,7 +273,7 @@ func newRig(t *testing.T) *rig {
 	r.edit(settings.Agents, func(v map[string]any) { v["startLabel"] = "" })
 
 	catalog := agents.NewCatalog(oplog, accounts{}, r.rows, device, clock)
-	_, err = catalog.Put(context.Background(), wire.AgentDef{Name: "bad", CLI: "claude", Command: "claude | tee log"}, server.Who{Type: wire.ActorHuman})
+	_, err = catalog.Put(context.Background(), wire.AgentDef{Name: "bad", CLI: "claude", Command: "claude | tee log"}, event.Actor{Type: wire.ActorHuman})
 	must(err)
 
 	self := wire.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
@@ -281,7 +281,7 @@ func newRig(t *testing.T) *rig {
 	must(err)
 	self.Port, err = strconv.Atoi(port)
 	must(err)
-	machines := fleet.NewRoster(filepath.Join(r.dir, "group.json"), &secrets{}, peertest.Remote{}, nil)
+	machines := fleet.NewRoster(filepath.Join(r.dir, "group.json"), &secrets{}, peer.New(http.DefaultClient), nil)
 	must(machines.EnsureCreated(self))
 	must(machines.Adopt(wire.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: wire.Group{ID: "g1", Home: "mbp",
 		Members: []wire.GroupMember{self, {Machine: "gone", Host: "127.0.0.1:1", Roles: []string{"serve"}}},
@@ -303,7 +303,7 @@ func newRig(t *testing.T) *rig {
 	index := binding.NewIndex("mbp", nil)
 	binder := binding.NewBinder(binding.Options{Index: index, Settings: r.set, Now: clock,
 		Records: fleet.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, device),
-		Rows:    func(context.Context, server.Who, wire.EventDraft) error { return nil }})
+		Rows:    func(context.Context, event.Actor, wire.EventDraft) error { return nil }})
 	r.desk = launch.NewDesk(launch.Options{Board: r.board, Settings: r.set, Agents: catalog, Binder: binder, Group: machines,
 		Links: fleet.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device), Now: clock})
 	sources := webserver.ProjectSources{Projects: func() []settings.Project {
@@ -337,7 +337,7 @@ func (r *rig) open() {
 
 func (r *rig) edit(s settings.Section, change func(map[string]any)) {
 	r.t.Helper()
-	_, err := r.set.Edit(r.t.Context(), server.Who{Type: wire.ActorHuman}, s, func(v map[string]any) error {
+	_, err := r.set.Edit(r.t.Context(), event.Actor{Type: wire.ActorHuman}, s, func(v map[string]any) error {
 		change(v)
 		return nil
 	})
@@ -365,7 +365,7 @@ func (r *rig) read() {
 // call runs the action as a CLI does.
 func (r *rig) call(id, args, agent string) wire.AppCallResult {
 	r.t.Helper()
-	res, err := r.acts.Command(r.t.Context(), server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args), Agent: agent})
+	res, err := r.acts.Command(r.t.Context(), event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args), Agent: agent})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -714,7 +714,7 @@ func TestStart(t *testing.T) {
 		errs := make([]error, 2)
 		for i := range errs {
 			wg.Go(func() {
-				_, errs[i] = r.q.Start(t.Context(), server.Who{Type: wire.ActorHuman}, "FAKE-1", queue.StartOptions{})
+				_, errs[i] = r.q.Start(t.Context(), event.Actor{Type: wire.ActorHuman}, "FAKE-1", queue.StartOptions{})
 			})
 		}
 		wg.Wait()

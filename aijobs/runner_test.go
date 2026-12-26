@@ -20,12 +20,12 @@ import (
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/checks/finding"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/aijobs"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -94,7 +94,7 @@ func newJobsHome(t *testing.T, at time.Time, used int) *jobsHome {
 
 func (h *jobsHome) edit(section settings.Section, values map[string]any) {
 	h.t.Helper()
-	if _, err := h.Settings.Edit(context.Background(), server.Who{Type: wire.ActorHuman}, section, func(m map[string]any) error {
+	if _, err := h.Settings.Edit(context.Background(), event.Actor{Type: wire.ActorHuman}, section, func(m map[string]any) error {
 		for k, v := range values {
 			m[k] = v
 		}

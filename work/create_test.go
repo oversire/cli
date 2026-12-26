@@ -6,9 +6,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -35,7 +35,7 @@ func ready(r *rig, root string) {
 	if _, err := r.f.CreateEpic(r.t.Context(), r.project().Ref, provider.EpicDraft{Title: "Big work"}); err != nil {
 		r.t.Fatal(err)
 	}
-	err := r.settings.EditProject(r.t.Context(), server.Who{Type: wire.ActorHuman}, "FAKE", func(project, _ map[string]any) ([]string, error) {
+	err := r.settings.EditProject(r.t.Context(), event.Actor{Type: wire.ActorHuman}, "FAKE", func(project, _ map[string]any) ([]string, error) {
 		project["orcaRoot"] = root
 		return []string{"orcaRoot"}, nil
 	})

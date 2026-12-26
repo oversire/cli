@@ -29,7 +29,6 @@ import (
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/review"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -67,7 +66,7 @@ func reviewDaemonWith(t *testing.T, c *cli, x *binding.Index) (*session.Book, <-
 	info := func() wire.DaemonInfo {
 		return wire.DaemonInfo{Machine: "mbp", Version: "test", Contract: wire.DaemonContract, Features: []string{wire.FeatureLinks}}
 	}
-	srv := server.NewServer(cfg, info, nil, events, book, nil)
+	srv := webserver.NewServer(cfg, info, nil, events, book, nil)
 	srv.Log = c.log
 	srv.Web = func() string { return "http://mbp:7690" }
 	deps := review.Deps{Store: review.NewStore(filepath.Join(t.TempDir(), "reviews")), Git: review.NewGit(proc.Local{}),

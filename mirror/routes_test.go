@@ -9,7 +9,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/oversire/cli/server"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -27,14 +27,14 @@ type fixture struct {
 	srv    *httptest.Server
 	online func(Source) bool
 	owns   bool // the daemon owns the actions
-	caller server.Caller
+	caller webserver.Caller
 }
 
 var (
-	mbaApp  = server.Caller{DeviceID: "D-mba", Name: "OverSire on mba", Kind: string(wire.DeviceApp), Machine: "mba"}
-	miniApp = server.Caller{DeviceID: "D-mini", Name: "OverSire on mini", Kind: string(wire.DeviceApp), Machine: "mini"}
-	daemon  = server.Caller{DeviceID: "D-d", Name: "mba daemon", Kind: string(wire.DeviceDaemon), Machine: "mba"}
-	local   = server.Caller{Loopback: true}
+	mbaApp  = webserver.Caller{DeviceID: "D-mba", Name: "OverSire on mba", Kind: string(wire.DeviceApp), Machine: "mba"}
+	miniApp = webserver.Caller{DeviceID: "D-mini", Name: "OverSire on mini", Kind: string(wire.DeviceApp), Machine: "mini"}
+	daemon  = webserver.Caller{DeviceID: "D-d", Name: "mba daemon", Kind: string(wire.DeviceDaemon), Machine: "mba"}
+	local   = webserver.Caller{Loopback: true}
 )
 
 // newFixture serves the routes of a home daemon "mbp". The test sets f.caller before each call.
@@ -48,13 +48,13 @@ func newFixture(t *testing.T, g *fakeGroup) *fixture {
 	routes := NewRoutes(s, g, g.Self, func(src Source) bool { return f.online != nil && f.online(src) }, func() bool { return f.owns })
 	mux := http.NewServeMux()
 	for _, r := range routes.Routes() {
-		if r.Access != server.Member {
+		if r.Access != webserver.Member {
 			t.Fatalf("%s: access %v", r.Pattern, r.Access)
 		}
 		mux.HandleFunc(r.Pattern, r.Handle)
 	}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		mux.ServeHTTP(w, req.WithContext(server.WithCaller(req.Context(), f.caller)))
+		mux.ServeHTTP(w, req.WithContext(webserver.WithCaller(req.Context(), f.caller)))
 	}))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -316,7 +316,7 @@ func TestRoutesWithCI(t *testing.T) {
 
 func TestABrowserReadRecordsNoReader(t *testing.T) {
 	f := newFixture(t, nil)
-	for _, caller := range []server.Caller{
+	for _, caller := range []webserver.Caller{
 		{Loopback: true, Kind: string(wire.DeviceWeb), Access: wire.WebFull},
 		{DeviceID: "W1", Name: "Safari on iPhone", Kind: string(wire.DeviceWeb), Machine: "browser", Access: wire.WebAnswer},
 	} {

@@ -13,6 +13,7 @@ import (
 	"github.com/oversire/cli/groom"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
@@ -23,7 +24,6 @@ import (
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -68,7 +68,7 @@ func TestGroomCommands(t *testing.T) {
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
 	must(err)
 	book := docs.New(docs.Config{Store: m})
-	must(set.EditProject(ctx, server.Who{Type: wire.ActorHuman}, "FAKE", func(project, _ map[string]any) ([]string, error) {
+	must(set.EditProject(ctx, event.Actor{Type: wire.ActorHuman}, "FAKE", func(project, _ map[string]any) ([]string, error) {
 		project["orcaRoot"] = dir
 		return []string{"orcaRoot"}, nil
 	}))
@@ -98,7 +98,7 @@ func TestGroomCommands(t *testing.T) {
 	app := appDaemon(t, c, acts.Routes()...)
 
 	// The Groom page applies one line. Later the user changes the item.
-	_, err = acts.Run(ctx, "groom.apply", webserver.Call{Who: server.Who{Type: wire.ActorHuman},
+	_, err = acts.Run(ctx, "groom.apply", webserver.Call{Who: event.Actor{Type: wire.ActorHuman},
 		Args: json.RawMessage(`{"project":"FAKE","lines":[{"kind":"done","keys":["FAKE-2"],"reason":"r"}]}`)})
 	must(err)
 	ref, err := f.ItemByKey(ctx, "FAKE-2")
@@ -148,7 +148,7 @@ func TestGroomCommands(t *testing.T) {
 			t.Errorf("groom %s: %q", tc.args, got)
 		}
 	}
-	res, err := acts.Command(ctx, server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, "groom.apply", wire.ActionRequest{Args: json.RawMessage(`{"project":"FAKE","lines":[]}`), Agent: "claude"})
+	res, err := acts.Command(ctx, event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, "groom.apply", wire.ActionRequest{Args: json.RawMessage(`{"project":"FAKE","lines":[]}`), Agent: "claude"})
 	must(err)
 	if res.Summary != "An agent cannot run groom.apply. Ask the user to run it." {
 		t.Errorf("an agent: %q", res.Summary)

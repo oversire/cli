@@ -21,8 +21,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/gitwatch"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/cleanup"
@@ -30,14 +33,12 @@ import (
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
-	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -274,7 +275,7 @@ func TestWorktreeList(t *testing.T) {
 			tc.mini(r.mini)
 			book := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 			book.Add(webserver.NewCleanupActions(r.cleaner).Actions()...)
-			res, err := book.Command(t.Context(), server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, "worktree.list", wire.ActionRequest{Args: json.RawMessage(`{}`)})
+			res, err := book.Command(t.Context(), event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, "worktree.list", wire.ActionRequest{Args: json.RawMessage(`{}`)})
 			r.must(err)
 			var got wire.GroupWorktrees
 			r.must(json.Unmarshal(res.Data, &got))
@@ -296,7 +297,7 @@ func TestRemove(t *testing.T) {
 	book.Add(webserver.NewCleanupActions(r.cleaner).Actions()...)
 	call := func(id, args, agent string) wire.AppCallResult {
 		t.Helper()
-		res, err := book.Command(t.Context(), server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args), Agent: agent})
+		res, err := book.Command(t.Context(), event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args), Agent: agent})
 		r.must(err)
 		return res
 	}
@@ -323,7 +324,7 @@ func TestRemove(t *testing.T) {
 	r.mbp.hold = make(chan struct{})
 	first := make(chan wire.AppCallResult)
 	go func() {
-		res, _ := book.Command(context.Background(), server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, "worktree.remove", wire.ActionRequest{Args: json.RawMessage(`{"key":"FAKE-1"}`)})
+		res, _ := book.Command(context.Background(), event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, "worktree.remove", wire.ActionRequest{Args: json.RawMessage(`{"key":"FAKE-1"}`)})
 		first <- res
 	}()
 	<-r.mbp.hold
@@ -365,7 +366,7 @@ func TestRemoveBranchWithBar(t *testing.T) {
 	}
 }
 
-var person = server.Who{Type: wire.ActorHuman, Via: "cli"}
+var person = event.Actor{Type: wire.ActorHuman, Via: "cli"}
 
 // daemon is the /v1 API of one machine of the group.
 type daemon struct {
@@ -389,15 +390,15 @@ func (d *daemon) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	switch path := req.URL.Path; {
 	case path == "/v1/worktrees" && !d.old:
-		server.WriteJSON(w, http.StatusOK, wire.WorktreesPage{Worktrees: d.trees})
+		webserver.WriteJSON(w, http.StatusOK, wire.WorktreesPage{Worktrees: d.trees})
 	case path == "/v1/worktree-bindings" && !d.old:
-		server.WriteJSON(w, http.StatusOK, wire.WorktreeBindingsPage{Bindings: d.bound})
+		webserver.WriteJSON(w, http.StatusOK, wire.WorktreeBindingsPage{Bindings: d.bound})
 	case path == "/v1/sessions":
-		server.WriteJSON(w, http.StatusOK, wire.DaemonSessionsPage{Sessions: slices.Clone(d.sessions)})
+		webserver.WriteJSON(w, http.StatusOK, wire.DaemonSessionsPage{Sessions: slices.Clone(d.sessions)})
 	case path == "/v1/workspaces":
-		server.WriteJSON(w, http.StatusOK, wire.DaemonWorkspacesPage{Workspaces: d.spaces})
+		webserver.WriteJSON(w, http.StatusOK, wire.DaemonWorkspacesPage{Workspaces: d.spaces})
 	case path == "/v1/runbook-runs":
-		server.WriteJSON(w, http.StatusOK, append([]wire.RunbookRun{}, d.runs...))
+		webserver.WriteJSON(w, http.StatusOK, append([]wire.RunbookRun{}, d.runs...))
 	case req.Method == http.MethodDelete:
 		d.remove(w, req, strings.TrimPrefix(path, "/v1/workspaces/"))
 	default:
@@ -409,11 +410,11 @@ func (d *daemon) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 func (d *daemon) remove(w http.ResponseWriter, req *http.Request, id string) {
 	var body wire.WorkspaceRemove
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-		server.Fail(w, err)
+		webserver.Fail(w, err)
 		return
 	}
 	if d.refuse != "" {
-		server.Fail(w, server.Refuse(server.Invalid, "%s", d.refuse))
+		webserver.Fail(w, app.Refuse(app.Invalid, "%s", d.refuse))
 		return
 	}
 	if d.hold != nil && len(d.removed) == 0 {
@@ -432,7 +433,7 @@ func (d *daemon) remove(w http.ResponseWriter, req *http.Request, id string) {
 	d.r.git(d.r.main, args...)
 	d.spaces = slices.Delete(d.spaces, i, i+1)
 	d.removed = append(d.removed, fmt.Sprintf("%s force=%v hooks=%v", id, body.Force, body.RunHooks))
-	server.WriteJSON(w, http.StatusOK, wire.WorkspaceRemoval{})
+	webserver.WriteJSON(w, http.StatusOK, wire.WorkspaceRemoval{})
 }
 
 // codeHost is the fake with the pull requests of the test, and a delete of the branch in origin.
@@ -576,7 +577,7 @@ func newRig(t *testing.T) *rig {
 	self := wire.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
 	self.Port, err = strconv.Atoi(port)
 	r.must(err)
-	machines := fleet.NewRoster(filepath.Join(root, "state", "group.json"), &secrets{}, peertest.Remote{}, nil)
+	machines := fleet.NewRoster(filepath.Join(root, "state", "group.json"), &secrets{}, peer.New(http.DefaultClient), nil)
 	r.must(machines.EnsureCreated(self))
 	r.must(machines.Adopt(wire.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: wire.Group{ID: "g1", Home: "mbp",
 		Members: []wire.GroupMember{self, {Machine: "mini", Host: mini.url, Roles: []string{"serve"}}},

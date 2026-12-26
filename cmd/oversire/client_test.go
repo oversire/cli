@@ -23,7 +23,6 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 
 	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -43,7 +42,7 @@ type fakeTarget struct {
 	auth     []string // the Authorization header of each call
 }
 
-func newFakeTarget(t *testing.T, extra ...server.Route) *fakeTarget {
+func newFakeTarget(t *testing.T, extra ...webserver.Route) *fakeTarget {
 	t.Helper()
 	ft := &fakeTarget{requests: make(chan string, 4), features: []string{wire.FeatureCLIClients}}
 	mux := http.NewServeMux()
@@ -62,15 +61,15 @@ func newFakeTarget(t *testing.T, extra ...server.Route) *fakeTarget {
 	routes := append(webserver.JoinRoutes(ft.joins, ft.store.Self),
 		webserver.GroupRoutes(ft.store, fleet.NewSyncer(ft.store, peer.New(http.DefaultClient), nil, nil), nil)...)
 	routes = append(routes,
-		server.Route{Pattern: "GET /v1/whoami", Access: server.Public, Handle: func(w http.ResponseWriter, r *http.Request) {
+		webserver.Route{Pattern: "GET /v1/whoami", Access: webserver.Public, Handle: func(w http.ResponseWriter, r *http.Request) {
 			id, _ := ft.store.Info()
-			c, _ := server.CallerFrom(r.Context())
+			c, _ := webserver.CallerFrom(r.Context())
 			ft.mu.Lock()
 			defer ft.mu.Unlock()
-			server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mbp", Version: "9.9.9", Group: id, Device: c.DeviceID, Features: ft.features})
+			webserver.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mbp", Version: "9.9.9", Group: id, Device: c.DeviceID, Features: ft.features})
 		}},
-		server.Route{Pattern: "GET /v1/health", Access: server.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
-			server.WriteJSON(w, http.StatusOK, server.Health{OK: true})
+		webserver.Route{Pattern: "GET /v1/health", Access: webserver.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
+			webserver.WriteJSON(w, http.StatusOK, webserver.Health{OK: true})
 		}})
 	for _, r := range append(routes, extra...) {
 		mux.HandleFunc(r.Pattern, ft.gate(r))
@@ -79,38 +78,38 @@ func newFakeTarget(t *testing.T, extra ...server.Route) *fakeTarget {
 }
 
 // gate applies the access rules of the tailnet listener.
-func (ft *fakeTarget) gate(r server.Route) http.HandlerFunc {
+func (ft *fakeTarget) gate(r webserver.Route) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		ft.mu.Lock()
 		ft.seen = append(ft.seen, req.Method+" "+req.URL.RequestURI())
 		ft.auth = append(ft.auth, req.Header.Get("Authorization"))
 		ft.mu.Unlock()
-		var caller server.Caller
+		var caller webserver.Caller
 		has := false
 		if tok, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer "); ok {
-			if caller, has = (webserver.Devices{DeviceRoster: ft.store}).Verify(tok); !has && r.Access != server.Public {
-				server.WriteError(w, http.StatusUnauthorized, "the credential is not valid")
+			if caller, has = (webserver.Devices{DeviceRoster: ft.store}).Verify(tok); !has && r.Access != webserver.Public {
+				webserver.WriteError(w, http.StatusUnauthorized, "the credential is not valid")
 				return
 			}
 		}
 		switch r.Access {
-		case server.HostOnly:
+		case webserver.HostOnly:
 			http.NotFound(w, req)
 			return
-		case server.LoopbackOnly:
+		case webserver.LoopbackOnly:
 			if !caller.IsCLI() {
 				http.NotFound(w, req)
 				return
 			}
-		case server.Member:
+		case webserver.Member:
 			if !has {
-				server.WriteError(w, http.StatusUnauthorized, "no credential")
+				webserver.WriteError(w, http.StatusUnauthorized, "no credential")
 				return
 			}
 		}
 		ctx := req.Context()
 		if has {
-			ctx = server.WithCaller(ctx, caller)
+			ctx = webserver.WithCaller(ctx, caller)
 		}
 		r.Handle(w, req.WithContext(ctx))
 	}
@@ -256,7 +255,7 @@ func TestClientPairRefusesWithALocalDaemon(t *testing.T) {
 	ft := newFakeTarget(t)
 	c, _ := clientCLI(t, "")
 	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mba"})
+		webserver.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mba"})
 	}))
 	t.Cleanup(local.Close)
 	port := local.Listener.Addr().(*net.TCPAddr).Port
@@ -421,7 +420,7 @@ func TestClientModeRefusesLocalFolderCommands(t *testing.T) {
 // appCallTarget is a target that answers each action with the output of a vendor CLI.
 func appCallTarget(t *testing.T, got *[]appCall) *fakeTarget {
 	var mu sync.Mutex
-	return newFakeTarget(t, server.Route{Pattern: "POST /v1/actions/{id}", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
+	return newFakeTarget(t, webserver.Route{Pattern: "POST /v1/actions/{id}", Access: webserver.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
 		var in wire.ActionRequest
 		_ = json.NewDecoder(r.Body).Decode(&in)
 		call := appCall{ID: "a-1", Action: r.PathValue("id"), Args: in.Args, Agent: in.Agent, Command: in.Command}
@@ -429,7 +428,7 @@ func appCallTarget(t *testing.T, got *[]appCall) *fakeTarget {
 		*got = append(*got, call)
 		mu.Unlock()
 		data, _ := json.Marshal(wire.VendorRunOutput{Vendor: "plane", Stdout: "hi\n"})
-		server.WriteJSON(w, http.StatusOK, wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "ok.", Data: data})
+		webserver.WriteJSON(w, http.StatusOK, wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "ok.", Data: data})
 	}})
 }
 
@@ -477,8 +476,8 @@ func TestClientVendorRunSendsNoCwd(t *testing.T) {
 }
 
 func TestClientModeSkipsTheSpanReport(t *testing.T) {
-	ft := newFakeTarget(t, server.Route{Pattern: "POST /v1/spans", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, _ *http.Request) {
-		server.WriteJSON(w, http.StatusOK, struct{}{})
+	ft := newFakeTarget(t, webserver.Route{Pattern: "POST /v1/spans", Access: webserver.LoopbackOnly, Handle: func(w http.ResponseWriter, _ *http.Request) {
+		webserver.WriteJSON(w, http.StatusOK, struct{}{})
 	}})
 	c, _ := clientCLI(t, "")
 	pairByCode(t, c, ft)

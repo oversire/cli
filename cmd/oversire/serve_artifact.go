@@ -78,7 +78,7 @@ func (c *cli) buildArtifacts(ctx context.Context, p *parts) error {
 	srv.Handle(artifactRoutes.Routes()...)
 	srv.Handle(webserver.SessionAccountRoutes(accounts)...)
 	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/artifact-snapshots/", "/share/", "/bridge", "/bridge/confirm"}, artifactRoutes.Web())
-	srv.HandleWeb([]string{"/ui/", "/{$}"}, webui.NewHandler(webui.Dist(), srv.PageOrigin))
+	srv.HandleWeb([]string{"/ui/", "/{$}"}, webserver.NewWebApp(webui.Dist(), srv.PageOrigin))
 	opener := webserver.NewOpener(srv, store, capt, time.Now)
 	opener.Log = c.log
 	opener.Home = func() (string, bool) { base, _, self := store.MirrorHome(); return base, self }

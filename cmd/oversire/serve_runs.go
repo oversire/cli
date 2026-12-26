@@ -14,6 +14,8 @@ import (
 	"github.com/oversire/cli/internal/flow/conduct"
 	"github.com/oversire/cli/internal/flow/orders"
 
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/flow/pace"
 	"github.com/oversire/cli/internal/flow/snap"
 	webserver "github.com/oversire/cli/internal/server"
@@ -23,7 +25,6 @@ import (
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 	"github.com/oversire/cli/worker"
@@ -140,7 +141,7 @@ func openRunbooks(ctx context.Context, book *settings.Book, src webserver.Projec
 	var books *runbook.Definitions
 	books = runbook.NewDefinitions(runbook.DefOptions{Settings: book, Projects: projects, Tracked: src.Projects, Machine: machine, Rows: rows,
 		Agents: func() []string { return src.Agents(ctx) },
-		MakeAgent: func(ctx context.Context, who server.Who, d wire.AgentDef) error {
+		MakeAgent: func(ctx context.Context, who event.Actor, d wire.AgentDef) error {
 			_, err := shared.Put(ctx, d, who)
 			return err
 		},
@@ -189,7 +190,7 @@ func (p paceBind) bound(b pace.Bound) {
 		patch.State, patch.Until = wire.WorkerParked, b.Until
 	}
 	// A refusal of the engine (a park on a ticket that did not start, a run that closed) changes nothing.
-	_, _, _ = p.e.BindByKey(b.Key, patch, server.Who{Type: wire.ActorSystem})
+	_, _, _ = p.e.BindByKey(b.Key, patch, event.Actor{Type: wire.ActorSystem})
 }
 
 // workerFolder reads the records of the worker folder at each call. The worker engine keeps its own store of the
@@ -243,7 +244,7 @@ func (p paceStop) Interrupt(ctx context.Context, s wire.DaemonSession) error {
 	defer cancel()
 	src, err := p.reg.Chat(ctx, s)
 	if errors.Is(err, runtime.ErrNoView) {
-		return server.Refuse(server.Conflict, "The session %s has no turns.", s.ID)
+		return app.Refuse(app.Conflict, "The session %s has no turns.", s.ID)
 	}
 	if err != nil {
 		return err

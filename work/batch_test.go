@@ -17,7 +17,6 @@ import (
 	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -330,7 +329,7 @@ func TestBatchSeesEarlierCalls(t *testing.T) {
 
 func startLabel(r *rig, name string) {
 	r.t.Helper()
-	_, err := r.settings.Edit(r.t.Context(), server.Who{Type: wire.ActorHuman}, settings.Agents, func(v map[string]any) error {
+	_, err := r.settings.Edit(r.t.Context(), event.Actor{Type: wire.ActorHuman}, settings.Agents, func(v map[string]any) error {
 		v["startLabel"] = name
 		return nil
 	})
@@ -410,7 +409,7 @@ func TestBatchBinds(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newBuiltinRig(t, "ABC")
-			err := r.settings.EditProject(t.Context(), server.Who{Type: wire.ActorHuman}, "ABC", func(project, _ map[string]any) ([]string, error) {
+			err := r.settings.EditProject(t.Context(), event.Actor{Type: wire.ActorHuman}, "ABC", func(project, _ map[string]any) ([]string, error) {
 				project["orcaRoot"] = c.root
 				return []string{"orcaRoot"}, nil
 			})

@@ -16,19 +16,21 @@ import (
 	"time"
 
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/gitwatch"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/automation"
 	"github.com/oversire/cli/internal/flow/cleanup"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
-	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -43,24 +45,24 @@ type runtimeFake struct {
 func (d *runtimeFake) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	switch {
 	case req.URL.Path == "/v1/sessions":
-		server.WriteJSON(w, http.StatusOK, wire.DaemonSessionsPage{Sessions: []wire.DaemonSession{}})
+		webserver.WriteJSON(w, http.StatusOK, wire.DaemonSessionsPage{Sessions: []wire.DaemonSession{}})
 	case req.URL.Path == "/v1/workspaces":
 		page := wire.DaemonWorkspacesPage{}
 		if _, err := os.Stat(d.worktree); err == nil {
 			page.Workspaces = []wire.DaemonWorkspace{{ID: "w-fake-2", Runtime: "orca", Repo: "fake", Path: d.worktree,
 				Name: "fake-2", Kind: wire.KindWorktree, Branch: "fake-2/door"}}
 		}
-		server.WriteJSON(w, http.StatusOK, page)
+		webserver.WriteJSON(w, http.StatusOK, page)
 	case req.URL.Path == "/v1/runbook-runs":
-		server.WriteJSON(w, http.StatusOK, []wire.RunbookRun{})
+		webserver.WriteJSON(w, http.StatusOK, []wire.RunbookRun{})
 	case req.Method == http.MethodDelete:
 		d.removes++
 		if d.refuse {
-			server.Fail(w, server.Refuse(server.Invalid, "The runtime refused."))
+			webserver.Fail(w, app.Refuse(app.Invalid, "The runtime refused."))
 			return
 		}
 		d.git("worktree", "remove", d.worktree)
-		server.WriteJSON(w, http.StatusOK, wire.WorkspaceRemoval{})
+		webserver.WriteJSON(w, http.StatusOK, wire.WorkspaceRemoval{})
 	default:
 		http.NotFound(w, req)
 	}
@@ -130,7 +132,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 	self := wire.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
 	self.Port, err = strconv.Atoi(port)
 	r.must(err)
-	group := fleet.NewRoster(filepath.Join(root, "group.json"), secrets{}, peertest.Remote{}, nil)
+	group := fleet.NewRoster(filepath.Join(root, "group.json"), secrets{}, peer.New(http.DefaultClient), nil)
 	r.must(group.EnsureCreated(self))
 
 	r.set(settings.Projects, func(v map[string]any) {
@@ -152,7 +154,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 
 func (r *rig) set(section settings.Section, change func(map[string]any)) {
 	r.t.Helper()
-	_, err := r.settings.Edit(r.t.Context(), server.Who{Type: wire.ActorHuman}, section, func(v map[string]any) error {
+	_, err := r.settings.Edit(r.t.Context(), event.Actor{Type: wire.ActorHuman}, section, func(v map[string]any) error {
 		change(v)
 		return nil
 	})

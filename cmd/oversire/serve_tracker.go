@@ -34,9 +34,9 @@ import (
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/runbook"
-	"github.com/oversire/cli/server"
 
 	"github.com/oversire/cli/internal/checks/finding"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -122,7 +122,7 @@ func openWork(o work.Options, data string, signals func() work.Signals, bindings
 			return it.Subject(), err == nil
 		},
 		Records: fleet.NewCollection[wire.WorktreeBinding](o.Store, wire.CollectionWorktreeBindings, o.Machine),
-		Rows: func(ctx context.Context, who server.Who, row wire.EventDraft) error {
+		Rows: func(ctx context.Context, who event.Actor, row wire.EventDraft) error {
 			b.Wrote(ctx, who, "worktree", &row, wire.VendorRefresh{})
 			return nil
 		}})
@@ -205,7 +205,7 @@ func ticketLink(acts *webserver.ActionBook, machine string) func(ctx context.Con
 		if err != nil {
 			return err
 		}
-		res, err := acts.Command(ctx, server.Who{Type: wire.ActorHuman, Via: "cli", Machine: machine}, "item.link", wire.ActionRequest{Args: args, Agent: agent})
+		res, err := acts.Command(ctx, event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: machine}, "item.link", wire.ActionRequest{Args: args, Agent: agent})
 		switch {
 		case err != nil:
 			return err
@@ -222,7 +222,7 @@ func findingFixer(o finding.FixOptions, acts *webserver.ActionBook, creates *wor
 		_, err := books.Find(id)
 		return err
 	}
-	o.Review = func(ctx context.Context, who server.Who, project string) string {
+	o.Review = func(ctx context.Context, who event.Actor, project string) string {
 		args, err := json.Marshal(map[string]string{"project": project})
 		if err != nil {
 			return ""
@@ -233,11 +233,11 @@ func findingFixer(o finding.FixOptions, acts *webserver.ActionBook, creates *wor
 		}
 		return a.Summary
 	}
-	o.Create = func(ctx context.Context, who server.Who, project, title, body string, labels []string) (string, error) {
+	o.Create = func(ctx context.Context, who event.Actor, project, title, body string, labels []string) (string, error) {
 		made, err := creates.Create(ctx, who, work.NewItem{Project: project, Title: title, Body: body, Labels: creates.Known(ctx, project, labels)})
 		return made.Ref.Key, err
 	}
-	o.Start = func(ctx context.Context, who server.Who, key, book string) (string, error) {
+	o.Start = func(ctx context.Context, who event.Actor, key, book string) (string, error) {
 		run, err := starter.Start(ctx, who, key, runbook.RunAsk{Runbook: book})
 		return string(run.ID), err
 	}
@@ -270,7 +270,7 @@ func (c *cli) openGroom(o groom.RunOptions, oplog *fleet.Records, device func() 
 type webPrefs struct {
 	data     string
 	cfg      config.Config
-	srv      *server.Server
+	srv      *webserver.Server
 	signals  *webserver.Signals
 	store    *fleet.Roster
 	home     *homeSettings

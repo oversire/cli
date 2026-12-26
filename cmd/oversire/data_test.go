@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/server"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -43,12 +43,12 @@ func TestData(t *testing.T) {
 			c, out, _ := testCLI(t, "")
 			var sent wire.VendorRefresh
 			appDaemon(t, c,
-				server.Route{Pattern: "GET /v1/vendor-data", Access: server.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
-					server.WriteJSON(w, 200, tc.state)
+				webserver.Route{Pattern: "GET /v1/vendor-data", Access: webserver.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
+					webserver.WriteJSON(w, 200, tc.state)
 				}},
-				server.Route{Pattern: "POST /v1/vendor-data/refresh", Access: server.HostOnly, Handle: func(w http.ResponseWriter, req *http.Request) {
-					if server.Decode(w, req, 1<<20, "bad json: ", &sent) {
-						server.WriteJSON(w, 200, wire.VendorRefreshAnswer{Done: true, Failed: tc.fail})
+				webserver.Route{Pattern: "POST /v1/vendor-data/refresh", Access: webserver.HostOnly, Handle: func(w http.ResponseWriter, req *http.Request) {
+					if webserver.Decode(w, req, 1<<20, "bad json: ", &sent) {
+						webserver.WriteJSON(w, 200, wire.VendorRefreshAnswer{Done: true, Failed: tc.fail})
 					}
 				}})
 			err := c.data(context.Background(), tc.args)

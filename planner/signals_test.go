@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
@@ -25,7 +26,6 @@ import (
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -94,7 +94,7 @@ func newRig(t *testing.T, app, cwd, key string, canPlan, owns bool, bound *wire.
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
 	must(err)
 	p := wire.ProjectRef{Account: wire.AccountID{Provider: "plane", ID: "ws"}, ID: "p1", Key: "FAKE"}
-	_, err = set.Edit(t.Context(), server.Who{Type: wire.ActorHuman}, settings.Projects, func(v map[string]any) error {
+	_, err = set.Edit(t.Context(), event.Actor{Type: wire.ActorHuman}, settings.Projects, func(v map[string]any) error {
 		v["orca"] = map[string]any{"roots": map[string]any{p.StoreKey(): app}}
 		return nil
 	})

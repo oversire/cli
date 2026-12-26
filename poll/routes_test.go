@@ -12,7 +12,6 @@ import (
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -39,7 +38,7 @@ func TestVendorDataRoutes(t *testing.T) {
 			Desk:   h, Run: w.poller.Run, Now: time.Now, Sleep: sleep,
 		})
 		list := poll.NewRoutes(w.poller, handover, webserver.NewForward(homeAt(""), http.DefaultClient)).Routes()
-		if list[1].Access != server.HostOnly {
+		if list[1].Access != webserver.HostOnly {
 			t.Fatal("a paired client can refresh")
 		}
 		mux := http.NewServeMux()

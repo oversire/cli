@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
 	sessionbook "github.com/oversire/cli/internal/session"
@@ -21,7 +22,6 @@ import (
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -180,7 +180,7 @@ func (r *rig) actions(dir string, clock func() time.Time) {
 	oplog.OnApply(func(ops []wire.StoreOp, _ int) { bindings.Apply(ops) })
 	binder := binding.NewBinder(binding.Options{Index: bindings, Settings: set, Now: clock,
 		Records: fleet.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, device),
-		Rows: func(ctx context.Context, who server.Who, row wire.EventDraft) error {
+		Rows: func(ctx context.Context, who event.Actor, row wire.EventDraft) error {
 			r.board.Wrote(ctx, who, "worktree", &row, wire.VendorRefresh{})
 			return nil
 		}})
@@ -201,7 +201,7 @@ func (r *rig) actions(dir string, clock func() time.Time) {
 // track adds a repo to the tracked repos.
 func (r *rig) track(repo string) {
 	r.t.Helper()
-	_, err := r.settings.Edit(r.t.Context(), server.Who{Type: wire.ActorHuman}, settings.Repos, func(v map[string]any) error {
+	_, err := r.settings.Edit(r.t.Context(), event.Actor{Type: wire.ActorHuman}, settings.Repos, func(v map[string]any) error {
 		v["repos"] = []any{repo}
 		return nil
 	})
@@ -213,7 +213,7 @@ func (r *rig) track(repo string) {
 // call runs the action as a CLI does.
 func (r *rig) call(id, args string) (wire.AppCallResult, any) {
 	r.t.Helper()
-	res, err := r.book.Command(r.t.Context(), server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args)})
+	res, err := r.book.Command(r.t.Context(), event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args)})
 	if err != nil {
 		r.t.Fatalf("%s: %v", id, err)
 	}
@@ -259,7 +259,7 @@ func TestReads(t *testing.T) {
 		}
 	}
 	review := func(r *rig) {
-		err := r.settings.EditProject(r.t.Context(), server.Who{Type: wire.ActorHuman}, "FAKE", func(project, _ map[string]any) ([]string, error) {
+		err := r.settings.EditProject(r.t.Context(), event.Actor{Type: wire.ActorHuman}, "FAKE", func(project, _ map[string]any) ([]string, error) {
 			project["categories"] = map[string]any{"doing": "review"}
 			return []string{"categories"}, nil
 		})
@@ -430,12 +430,12 @@ func (r *rows) Append(_ context.Context, ds []wire.EventDraft) ([]wire.Event, er
 
 func TestBoardWrote(t *testing.T) {
 	read := wire.VendorRefresh{Projects: []wire.ProjectRef{{Account: wire.AccountID{Provider: "plane", ID: "a"}, ID: "p1"}}}
-	person := server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}
+	person := event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}
 	row := &wire.EventDraft{Kind: "comment.created", Item: "FAKE-2", Summary: "Look."}
 	const id = "app:mbp:FAKE-2:comment:1790856000000"
 	for _, tc := range []struct {
 		name  string
-		who   server.Who
+		who   event.Actor
 		row   *wire.EventDraft
 		r     wire.VendorRefresh
 		fails bool
@@ -444,9 +444,9 @@ func TestBoardWrote(t *testing.T) {
 		reads int
 	}{
 		{name: "human", who: person, row: row, r: read, actor: "fritz@example.com", via: "cli", reads: 1},
-		{name: "agent", who: server.Who{Type: wire.ActorAgent, Name: "claude s1", Via: "cli", Machine: "mbp"}, row: row, r: read,
+		{name: "agent", who: event.Actor{Type: wire.ActorAgent, Name: "claude s1", Via: "cli", Machine: "mbp"}, row: row, r: read,
 			actor: "claude s1", via: "cli", reads: 1},
-		{name: "paired CLI", who: server.Who{Type: wire.ActorHuman, Via: "cli@mba", Machine: "mba"}, row: row, r: read,
+		{name: "paired CLI", who: event.Actor{Type: wire.ActorHuman, Via: "cli@mba", Machine: "mba"}, row: row, r: read,
 			actor: "fritz@example.com", via: "cli@mba", reads: 1},
 		{name: "no row", who: person, r: read, reads: 1},
 		{name: "no place to read", who: person, row: row, r: wire.VendorRefresh{Wait: 5}, actor: "fritz@example.com", via: "cli"},

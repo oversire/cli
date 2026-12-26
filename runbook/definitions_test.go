@@ -25,22 +25,22 @@ import (
 	"github.com/oversire/cli/internal/flow/runbook/runbooktest"
 	"github.com/oversire/cli/internal/session"
 
+	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/core/event"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
-	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
 
 var (
-	byPerson = server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}
-	byAgent  = server.Who{Type: wire.ActorAgent, Name: "claude s1", Via: "cli", Machine: "mbp"}
+	byPerson = event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}
+	byAgent  = event.Actor{Type: wire.ActorAgent, Name: "claude s1", Via: "cli", Machine: "mbp"}
 )
 
 type eventRows struct {
@@ -106,7 +106,7 @@ func (r *defRig) reopen() {
 	projects := webserver.NewProjectActions(set, src)
 	r.books = NewDefinitions(DefOptions{Settings: set, Projects: projects, Tracked: src.Projects, Machine: "mbp", Rows: r.rows,
 		Agents: func() []string { return r.agents },
-		MakeAgent: func(_ context.Context, _ server.Who, d wire.AgentDef) error {
+		MakeAgent: func(_ context.Context, _ event.Actor, d wire.AgentDef) error {
 			r.agents = append(r.agents, d.Name)
 			return nil
 		},
@@ -133,13 +133,13 @@ func (r *defRig) edit(change func(runtime map[string]any)) {
 }
 
 // take gives the summary of the action, or the text of its refusal.
-func (r *defRig) take(who server.Who, id, args string) string {
+func (r *defRig) take(who event.Actor, id, args string) string {
 	r.t.Helper()
 	in := wire.ActionRequest{Args: json.RawMessage(args)}
 	if who.Type == wire.ActorAgent {
 		in.Agent = who.Name
 	}
-	res, err := r.acts.Command(r.t.Context(), server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, in)
+	res, err := r.acts.Command(r.t.Context(), event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, in)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestDefinitions(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name  string
-		who   server.Who
+		who   event.Actor
 		id    string
 		args  string
 		open  string
@@ -556,7 +556,7 @@ func (n *node) done(t *testing.T, id, step string) {
 }
 
 // serveRuns gives the address of a server with the run routes of e, for the calls of caller. down makes it not answer.
-func serveRuns(t *testing.T, e *Engine, caller server.Caller, down *atomic.Bool) string {
+func serveRuns(t *testing.T, e *Engine, caller webserver.Caller, down *atomic.Bool) string {
 	t.Helper()
 	mux := http.NewServeMux()
 	for _, r := range NewRoutes(e, func() string { return "mbp" }).Routes() {
@@ -564,7 +564,7 @@ func serveRuns(t *testing.T, e *Engine, caller server.Caller, down *atomic.Bool)
 			if down.Load() {
 				panic(http.ErrAbortHandler)
 			}
-			r.Handle(w, req.WithContext(server.WithCaller(req.Context(), caller)))
+			r.Handle(w, req.WithContext(webserver.WithCaller(req.Context(), caller)))
 		})
 	}
 	s := httptest.NewServer(mux)
@@ -613,10 +613,10 @@ func newGroupRig(t *testing.T) *groupRig {
 	dir := t.TempDir()
 	device := func() string { return "mbp" }
 	home, mini := newNode(t), newNode(t)
-	homeURL := serveRuns(t, home.e, server.Caller{Loopback: true}, &atomic.Bool{})
+	homeURL := serveRuns(t, home.e, webserver.Caller{Loopback: true}, &atomic.Bool{})
 	// mini takes the calls of the home daemon. down makes it not answer.
 	down := &atomic.Bool{}
-	miniURL := serveRuns(t, mini.e, server.Caller{DeviceID: "d-mbp", Kind: string(wire.DeviceDaemon), Machine: "mbp"}, down)
+	miniURL := serveRuns(t, mini.e, webserver.Caller{DeviceID: "d-mbp", Kind: string(wire.DeviceDaemon), Machine: "mbp"}, down)
 
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), home.c.Now)
 	must(err)
@@ -656,7 +656,7 @@ func newGroupRig(t *testing.T) *groupRig {
 	must(err)
 	self.Port, err = strconv.Atoi(port)
 	must(err)
-	machines := fleet.NewRoster(filepath.Join(dir, "group.json"), &memSecrets{}, peertest.Remote{}, nil)
+	machines := fleet.NewRoster(filepath.Join(dir, "group.json"), &memSecrets{}, peer.New(http.DefaultClient), nil)
 	must(machines.EnsureCreated(self))
 	must(machines.Adopt(wire.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: wire.Group{ID: "g1", Home: "mbp",
 		Members: []wire.GroupMember{self, {Machine: "mini", Host: miniURL, Roles: []string{"serve"}},
@@ -669,7 +669,7 @@ func newGroupRig(t *testing.T) *groupRig {
 	board := work.NewBoard(work.Options{Docs: d, Settings: set, Rows: writer, Machine: device, Now: home.c.Now})
 	binder := binding.NewBinder(binding.Options{Index: index, Settings: set, Now: home.c.Now,
 		Records: fleet.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, device),
-		Rows:    func(context.Context, server.Who, wire.EventDraft) error { return nil }})
+		Rows:    func(context.Context, event.Actor, wire.EventDraft) error { return nil }})
 	desk := launch.NewDesk(launch.Options{Board: board, Settings: set, Agents: catalog, Binder: binder, Group: machines,
 		Links: fleet.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device), Now: home.c.Now,
 		PlanBook: func(string) (wire.Runbook, error) { return wire.Runbook{}, errors.New("no book") }})

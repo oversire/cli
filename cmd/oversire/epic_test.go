@@ -20,7 +20,6 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -40,8 +39,8 @@ type fakeApp struct {
 
 func (a *fakeApp) serve(w http.ResponseWriter, r *http.Request) {
 	var in wire.ActionRequest
-	if err := server.ReadJSON(r, webserver.MaxCallBody, &in); err != nil {
-		server.WriteError(w, http.StatusBadRequest, err.Error())
+	if err := webserver.ReadJSON(r, webserver.MaxCallBody, &in); err != nil {
+		webserver.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	call := appCall{ID: "a-1", Action: r.PathValue("id"), Args: in.Args, Agent: in.Agent, Command: in.Command}
@@ -49,7 +48,7 @@ func (a *fakeApp) serve(w http.ResponseWriter, r *http.Request) {
 	a.calls = append(a.calls, call)
 	res := a.answer(call)
 	a.mu.Unlock()
-	server.WriteJSON(w, http.StatusOK, res)
+	webserver.WriteJSON(w, http.StatusOK, res)
 }
 
 func (a *fakeApp) last(t *testing.T) appCall {
@@ -82,7 +81,7 @@ var appBook *session.Book
 
 // appDaemon runs a real server on a free loopback port and points the config of c at it. The fake app answers
 // the actions, unless extra has the routes of a table of actions.
-func appDaemon(t *testing.T, c *cli, extra ...server.Route) *fakeApp {
+func appDaemon(t *testing.T, c *cli, extra ...webserver.Route) *fakeApp {
 	t.Helper()
 	port := freePort(t)
 	off := false
@@ -95,14 +94,14 @@ func appDaemon(t *testing.T, c *cli, extra ...server.Route) *fakeApp {
 		return wire.DaemonInfo{Machine: "mbp", Version: "test", Contract: wire.DaemonContract}
 	}
 	appBook = session.NewBook("mbp", "", events, nil)
-	srv := server.NewServer(cfg, info, nil, events, appBook, nil)
+	srv := webserver.NewServer(cfg, info, nil, events, appBook, nil)
 	srv.Log = c.log
 	app := &fakeApp{answer: func(c appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: c.ID, Status: wire.AppCallOK, Summary: "ok."}
 	}}
 	const run = "POST /v1/actions/{id}"
-	if !slices.ContainsFunc(extra, func(r server.Route) bool { return r.Pattern == run }) {
-		extra = append(extra, server.Route{Pattern: run, Access: server.LoopbackOnly, Handle: app.serve})
+	if !slices.ContainsFunc(extra, func(r webserver.Route) bool { return r.Pattern == run }) {
+		extra = append(extra, webserver.Route{Pattern: run, Access: webserver.LoopbackOnly, Handle: app.serve})
 	}
 	srv.Handle(extra...)
 	ctx, cancel := context.WithCancel(context.Background())

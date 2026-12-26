@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
 	webserver "github.com/oversire/cli/internal/server"
@@ -21,7 +22,6 @@ import (
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -284,7 +284,7 @@ func TestVendorAccountDaemonAnswers(t *testing.T) {
 	book.Add(webserver.VendorAccountActions(vendors.NewDesk(vendors.DeskOptions{Accounts: accounts, Providers: providers(env, nil, nil),
 		Rows: session.NewWriter(nil, nil, nil, "mbp", "", c.log), Machine: "mbp", Now: time.Now, Log: c.log,
 		Forget:  func(context.Context, string) error { return nil },
-		Dropped: func(context.Context, server.Who, wire.AccountID) error { return nil }}))...)
+		Dropped: func(context.Context, event.Actor, wire.AccountID) error { return nil }}))...)
 	app := appDaemon(t, c, book.Routes()...)
 	for _, tc := range []struct {
 		args []string
