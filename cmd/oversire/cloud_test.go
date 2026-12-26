@@ -24,7 +24,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/events/eventstest"
-	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/fleet"

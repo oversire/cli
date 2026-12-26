@@ -7,7 +7,9 @@ import (
 	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/conduct"
 	"github.com/oversire/cli/internal/flow/launch"
+	"github.com/oversire/cli/internal/flow/pace"
 	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/flow/worker"
 	"github.com/oversire/cli/internal/session"
@@ -22,16 +24,8 @@ import (
 type (
 	ProviderEvent = vendors.ProviderEvent
 	EventSummary  = vendors.EventSummary
+	EventsPage    = vendors.EventsPage
 )
-
-// EventsPage is the answer of GET /v1/events?after=<seq>.
-type EventsPage struct {
-	Events    []ProviderEvent `json:"events"`
-	Head      int64           `json:"head"`
-	Next      int64           `json:"next"`
-	More      bool            `json:"more"`
-	Truncated bool            `json:"truncated"`
-}
 
 // ActorType says who did it (event.json).
 type ActorType = event.ActorType
@@ -148,13 +142,13 @@ const (
 	KindWorkerNudged           = worker.KindWorkerNudged
 	KindWorkerEscalated        = worker.KindWorkerEscalated
 	KindWorkerDone             = worker.KindWorkerDone
-	KindConductStarted         = "conduct.started"
-	KindConductWorkerStarted   = "conduct.worker_started"
-	KindConductWorkerReported  = "conduct.worker_reported"
-	KindConductMerged          = "conduct.merged"
-	KindConductPaused          = "conduct.paused"
-	KindConductResumed         = "conduct.resumed"
-	KindConductFinished        = "conduct.finished"
+	KindConductStarted         = conduct.KindConductStarted
+	KindConductWorkerStarted   = conduct.KindConductWorkerStarted
+	KindConductWorkerReported  = conduct.KindConductWorkerReported
+	KindConductMerged          = conduct.KindConductMerged
+	KindConductPaused          = conduct.KindConductPaused
+	KindConductResumed         = conduct.KindConductResumed
+	KindConductFinished        = conduct.KindConductFinished
 	KindLinkOpened             = fleet.KindLinkOpened
 	KindAppOpened              = "app.opened"
 	KindDevicePaired           = fleet.KindDevicePaired
@@ -198,13 +192,8 @@ const (
 	KindAlertChannelPaused  = "alert.channel_paused"
 )
 
-// The pace kinds. Contract: pace.json.
-const (
-	KindPaceChanged = "pace.changed"
-	KindPaceHeld    = "pace.held"
-	KindPaceParked  = "pace.parked"
-	KindPaceWoke    = "pace.woke"
-)
+// The pace kind that automation writes. Contract: pace.json.
+const KindPaceHeld = pace.KindPaceHeld
 
 // The Verify kinds. Contract: verify-run.json.
 const (

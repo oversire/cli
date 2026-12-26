@@ -125,6 +125,7 @@ type Book struct {
 	bad   error
 	mu    sync.Mutex
 	file  file
+	now   map[Section][]byte // the JSON that Now decodes; nil after a change of file
 	watch []func([]Section)
 }
 
@@ -204,14 +205,19 @@ func (b *Book) Show(names []Section) (map[Section]Shown, error) {
 	return out, nil
 }
 
-// Now gives the typed settings.
+// Now gives the typed settings. Each caller gets its own copy.
 func (b *Book) Now() Settings {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.now == nil {
+		b.now = map[Section][]byte{}
+		for _, name := range Sections() {
+			b.now[name] = canon(b.value(name))
+		}
+	}
 	var s Settings
-	for _, name := range Sections() {
-		// A value in the file passed this decode before.
-		_ = json.Unmarshal(canon(b.value(name)), s.field(name))
+	for name, raw := range b.now {
+		_ = json.Unmarshal(raw, s.field(name)) // a value in the file passed this decode before
 	}
 	return s
 }
@@ -557,7 +563,7 @@ func (b *Book) save(entries map[Section]entry) error {
 	if err := config.WriteJSON(b.o.Path, f); err != nil {
 		return err
 	}
-	b.file = f
+	b.file, b.now = f, nil
 	return nil
 }
 

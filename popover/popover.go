@@ -55,8 +55,9 @@ func New(s Sources, now func() time.Time) *Popover { return &Popover{s, now} }
 // build is one answer: its rows and their buttons.
 type build struct {
 	*Popover
-	by      server.Caller
-	buttons map[string][]notices.Button
+	by       server.Caller
+	projects []work.Snap
+	buttons  map[string][]notices.Button
 }
 
 // row gives a row the buttons that the caller can press.
@@ -75,7 +76,7 @@ func section(title, empty string, rows []wire.PopoverRow, limit int, more *wire.
 
 // Read gives the popover for the caller.
 func (p *Popover) Read(ctx context.Context, by server.Caller) wire.Popover {
-	b := build{Popover: p, by: by, buttons: map[string][]notices.Button{}}
+	b := build{Popover: p, by: by, projects: p.s.Projects(), buttons: map[string][]notices.Button{}}
 	runs := b.s.Runs()
 	out := wire.Popover{At: p.now().UTC(), Tabs: []wire.PopoverTab{b.nowTab(ctx, runs), b.runsTab(runs), b.workTab(), b.limitsTab()}}
 	b.s.Keep(b.buttons)
@@ -110,15 +111,22 @@ func (b build) nowTab(ctx context.Context, runs map[string][]wire.CIRun) wire.Po
 		}
 	}
 
-	all := b.s.Sessions(ctx)
-	slices.SortStableFunc(all, func(x, y wire.DaemonSession) int {
-		return cmp.Or(cmp.Compare(rank(x.State), rank(y.State)), strings.Compare(b.s.KeyOf(x), b.s.KeyOf(y)))
+	type keyed struct {
+		wire.DaemonSession
+		key string
+	}
+	var all []keyed
+	for _, s := range b.s.Sessions(ctx) {
+		if s.State != wire.PhaseFailed {
+			all = append(all, keyed{s, b.s.KeyOf(s)})
+		}
+	}
+	slices.SortStableFunc(all, func(x, y keyed) int {
+		return cmp.Or(cmp.Compare(rank(x.State), rank(y.State)), strings.Compare(x.key, y.key))
 	})
 	var sessions []wire.PopoverRow
 	for _, s := range all {
-		if s.State != wire.PhaseFailed {
-			sessions = append(sessions, b.session(s))
-		}
+		sessions = append(sessions, b.session(s.DaemonSession, s.key))
 	}
 	title := "Now"
 	if len(needs) > 0 {
@@ -263,11 +271,11 @@ var phases = map[wire.SessionPhase]struct {
 	wire.PhaseDone:     {"Done", wire.ToneOK},
 }
 
-func (b build) session(s wire.DaemonSession) wire.PopoverRow {
-	key, phase := b.s.KeyOf(s), phases[s.State]
+func (b build) session(s wire.DaemonSession, key string) wire.PopoverRow {
+	phase := phases[s.State]
 	row := wire.PopoverRow{ID: notices.ID("session:" + s.ID), Tone: phase.tone, Title: cmp.Or(path.Base(cmp.Or(s.Repo, s.Cwd)), s.Harness),
 		Route: "session/" + s.ID}
-	for _, p := range b.s.Projects() {
+	for _, p := range b.projects {
 		if i := slices.IndexFunc(p.Items, func(i provider.Item) bool { return key != "" && strings.EqualFold(i.Key, key) }); i >= 0 {
 			row.Title, row.Route = p.Items[i].Title, "item/"+p.Items[i].Key+"/session"
 		}
@@ -308,14 +316,13 @@ func (b build) session(s wire.DaemonSession) wire.PopoverRow {
 }
 
 func (b build) workTab() wire.PopoverTab {
-	projects := b.s.Projects()
 	type own struct {
 		provider.Item
 		status string
 	}
 	var mine []own
 	intake := 0
-	for _, p := range projects {
+	for _, p := range b.projects {
 		intake += len(p.Intake)
 		for _, i := range p.Items {
 			if i.ParentID == "" && i.Mine(p.Me) && !p.Closed(i.StatusOptionID) {
@@ -342,7 +349,7 @@ func (b build) workTab() wire.PopoverTab {
 		}
 	}
 	empty := "No open items are yours."
-	if len(projects) == 0 {
+	if len(b.projects) == 0 {
 		empty = "Loading projects…"
 	}
 	sections := []wire.PopoverSection{

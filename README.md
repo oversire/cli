@@ -2103,7 +2103,6 @@ The layout:
 |---|---|
 | `cmd/oversire` | The commands. |
 | `wire` | The Go types of the wire contract. |
-| `hub` | The WebSocket client and the journal of finished orders. |
 | `ask` | The summary of a session and the questions about it (`/v1/sessions/{id}/summary` and `/about`). |
 | `digest` | The transcript readers that make a `SessionDigest`. |
 | `store` | The home store: the op log in SQLite and the `/v1/store/ops` routes. |
@@ -2146,6 +2145,7 @@ The layout:
 | `internal/adapter/aiapi` | The calls with the API key, in the OpenAI and the Anthropic format. |
 | `internal/adapter/adaptertest` | The replay, the fixed answers and the suites of a code host and a CI. Only tests use it. |
 | `internal/adapter/peer` | The HTTP call to the daemon of a different machine. |
+| `internal/adapter/hub` | The calls to the cloud hub: the WebSocket client of a runner, the journal of finished orders, the hints of the home and the pairing. |
 | `internal/adapter/plane` | The Plane adapter of the tracker layer. Each of its calls goes through the call gate. |
 | `internal/adapter/visor` | The runtime `oversire`: agent sessions with no Orca, on agent-visor. |
 | `internal/adapter/zaiquota` | The plan quota of a z.ai GLM Coding Plan key. |
@@ -2180,7 +2180,7 @@ The `oversire` agent skill (OVERSIRE-434) makes, plans, works and closes tracker
 - `sweep` reads the facts from the daemon, the ledger and git. Each session row has `self: true` when it is the session of the caller (the `SELF` column in the table). The agent adds the Plane state, sorts the items into buckets and asks one time for each bucket. It does not merge. `stop` ends only the sessions of the `orca` and `oversire` runtimes. It refuses the session of the caller (`--force` overrides only that check).
 - `ship` plans (when the spec is thin), works, hands off, merges with `oversire review merge --sub-items --remove-group`, and runs `done`. It never pushes. It stops only for open design decisions, a failed test, a merge conflict, or a merge refusal outside its group.
 - `autopilot` runs `oversire autopilot on --dry-run`, shows the plan, and runs `oversire autopilot on`. OverSire asks for a yes. After the yes the session can end. Pause and off run at once.
-- `run` makes this session the conductor of a run (an epic or the sub-items of a parent, see "Conductor runs"): `oversire conduct start <scope> --dry-run`, then the start, then it follows `oversire conduct playbook`. The prompt of each worker is `conduct/text/worker.md`: the rules of a worker, the spec files in `$RUN/specs/`, the report in `$RUN/reports/` and the UI shots in `$RUN/shots/`.
+- `run` makes this session the conductor of a run (an epic or the sub-items of a parent, see "Conductor runs"): `oversire conduct start <scope> --dry-run`, then the start, then it follows `oversire conduct playbook`. The prompt of each worker is `internal/flow/conduct/text/worker.md`: the rules of a worker, the spec files in `$RUN/specs/`, the report in `$RUN/reports/` and the UI shots in `$RUN/shots/`.
 - `delegate` starts a background Overseer (model sonnet) with a fixed prompt. The Overseer drives a worker through `oversire worker` (see "Workers"): `worker start`, then `worker wait --timeout 8m` in a loop, then one action for each wake. It gives back `READY: ...` or `BLOCKED: ...`. `done` runs `oversire worker stop`, and `oversire ticket done` packs the turns of the worker as `<KEY>-worker-turns` beside the transcript.
 - The skill uses `oversire item`, `oversire project` and `oversire intake` for each tracker (OverSire, Plane and Big Timer). It uses `oversire vendor run` only for the delete of an attachment on Plane. The CLI makes no tracker calls.
 - `TestSkillCommandsExist` fails when the body names an `oversire` command that is not in the usage.

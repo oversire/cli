@@ -21,7 +21,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/core/secret"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/vendors"
@@ -210,7 +210,7 @@ func newHooksRig(t *testing.T, file string) *hooksRig {
 			return rec.Result(), nil
 		})}},
 		Home:   func() (bool, string) { return true, "mbp" },
-		Tracks: func() ([]string, []string) { return r.plan.Repos, r.plan.Workspaces },
+		Tracks: func() ([]string, []string) { r.mu.Lock(); defer r.mu.Unlock(); return r.plan.Repos, r.plan.Workspaces },
 		Status: func() vendors.CloudLive {
 			health, _ := json.Marshal(r.health())
 			return vendors.CloudLive{State: "live", Health: health}
@@ -220,9 +220,9 @@ func newHooksRig(t *testing.T, file string) *hooksRig {
 		t.Fatal(err)
 	}
 	r.hooks = vendors.NewHooks(vendors.HooksOptions{Cloud: r.account, Vendors: r, Now: time.Now, Log: quiet,
-		Owns:  func() bool { return r.owns },
-		Unset: func() bool { return r.unset },
-		Plan:  func() (vendors.HookPlan, bool) { return r.plan, !r.unknown },
+		Owns:  func() bool { r.mu.Lock(); defer r.mu.Unlock(); return r.owns },
+		Unset: func() bool { r.mu.Lock(); defer r.mu.Unlock(); return r.unset },
+		Plan:  func() (vendors.HookPlan, bool) { r.mu.Lock(); defer r.mu.Unlock(); return r.plan, !r.unknown },
 	})
 	r.acts = action.NewBook(action.Options{Machine: "mbp", Log: quiet})
 	r.acts.Add(webserver.CloudActions(r.account)...)
@@ -238,9 +238,16 @@ func signed(on bool, hooked string) string {
 	return fmt.Sprintf(`{"v":1,"hub":%q,"device":"A","hookRoute":"r1","on":%v%s}`, hookHub, on, hooked)
 }
 
+// set changes what the hooks read: the plan, unknown, unset and owns.
+func (r *hooksRig) set(change func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	change()
+}
+
 // follow changes the plan and waits for the run.
 func (r *hooksRig) follow(repos []string, workspaces ...string) {
-	r.plan = vendors.HookPlan{Repos: repos, Workspaces: workspaces}
+	r.set(func() { r.plan = vendors.HookPlan{Repos: repos, Workspaces: workspaces} })
 	r.hooks.Changed()
 	time.Sleep(6 * time.Second)
 	synctest.Wait()
@@ -331,7 +338,7 @@ func TestHooks(t *testing.T) {
 		}},
 		{"many changes in 5 s make one run", signed(true, none), func(r *hooksRig) {
 			for _, repos := range [][]string{app, both, app} {
-				r.plan = vendors.HookPlan{Repos: repos}
+				r.set(func() { r.plan = vendors.HookPlan{Repos: repos} })
 				r.hooks.Changed()
 				time.Sleep(time.Second)
 			}
@@ -383,7 +390,7 @@ func TestHooks(t *testing.T) {
 			r.want([]string{registered}, "")
 		}},
 		{"a wrong secret, then a repair", signed(true, hasApp), func(r *hooksRig) {
-			r.plan = vendors.HookPlan{Repos: app}
+			r.set(func() { r.plan = vendors.HookPlan{Repos: app} })
 			r.code.Hooks["acme/app"], r.cloudHooks["acme/app"] = []provider.RepoWebhook{hookAt("1", newURL, 401)}, 1
 			if got := r.list(r.call("cloud.hooks", `{}`, "")); got[0] != "acme/app error Secret mismatch (401)" {
 				r.t.Error(got)
@@ -402,7 +409,7 @@ func TestHooks(t *testing.T) {
 			r.want([]string{putApp}, "acme/app=1:new")
 		}},
 		{"Plane with no secret in the cloud, and Big Timer", signed(true, hasPlane), func(r *hooksRig) {
-			r.plan = vendors.HookPlan{Workspaces: []string{"acme"}}
+			r.set(func() { r.plan = vendors.HookPlan{Workspaces: []string{"acme"}} })
 			r.plane.hooks = []provider.Webhook{{ID: "p1", URL: planeURL, Active: true}}
 			if got := r.list(r.call("cloud.hooks", `{}`, "")); !slices.Equal(got,
 				[]string{"acme error The relay has no secret. Repair it.", "big pollingOnly polls only"}) {
@@ -418,14 +425,14 @@ func TestHooks(t *testing.T) {
 		}},
 		{"the cloud does not save the Plane secret", signed(true, none), func(r *hooksRig) {
 			r.refuseStore = true
-			r.plan = vendors.HookPlan{Workspaces: []string{"acme"}}
+			r.set(func() { r.plan = vendors.HookPlan{Workspaces: []string{"acme"}} })
 			if got := r.list(r.call("cloud.repairHooks", `{}`, "")); got[0] != "acme error The relay did not save the secret" {
 				r.t.Error(got)
 			}
 			r.want(nil, "")
 		}},
 		{"not the owner", signed(true, none), func(r *hooksRig) {
-			r.owns = false
+			r.set(func() { r.owns = false })
 			r.follow(app)
 			r.want(nil, "")
 		}},
@@ -436,12 +443,12 @@ func TestHooks(t *testing.T) {
 		// A bad settings file, a lost catalog and an owner with no list all give an unknown plan.
 		{"an unknown plan removes no hook", signed(true, hasBoth), func(r *hooksRig) {
 			left(r)
-			r.unknown = true
+			r.set(func() { r.unknown = true })
 			r.follow(nil)
 			if res := r.call("cloud.repairHooks", `{}`, ""); res.Status != wire.AppCallNotAllowed {
 				r.t.Error(res.Summary)
 			}
-			r.unknown = false
+			r.set(func() { r.unknown = false })
 			r.follow(both)
 			r.want(nil, "acme/web=7:new")
 		}},
@@ -452,7 +459,7 @@ func TestHooks(t *testing.T) {
 			r.want([]string{"register [acme/app acme/web] []", `PUT /v1/hooks/acme/web {"hookId":1}`}, "acme/web=1:new")
 		}},
 		{"a login to another account makes no hook and gives the number", "", func(r *hooksRig) {
-			r.plan = vendors.HookPlan{Repos: both}
+			r.set(func() { r.plan = vendors.HookPlan{Repos: both} })
 			const text = "2 of your repos and workspaces have no webhook for this account. Run oversire cloud hooks repair."
 			if res := r.call("cloud.login", `{"url":"`+hookHub+`","credential":"ABCD-EFGH"}`, ""); !strings.HasSuffix(res.Summary, " "+text) {
 				r.t.Error(res.Summary)
@@ -469,11 +476,11 @@ func TestHooks(t *testing.T) {
 			}
 		}},
 		{"a login with no settings, then the first repo gets a hook", "", func(r *hooksRig) {
-			r.unknown, r.unset = true, true
+			r.set(func() { r.unknown, r.unset = true, true })
 			if res := r.call("cloud.login", `{"url":"`+hookHub+`","credential":"ABCD-EFGH"}`, ""); strings.Contains(res.Summary, "webhook") {
 				r.t.Error(res.Summary)
 			}
-			r.unknown = false
+			r.set(func() { r.unknown = false })
 			r.follow(app)
 			r.want([]string{"register [] []", registered, putApp}, "acme/app=1:new")
 		}},
@@ -501,9 +508,9 @@ func TestHooks(t *testing.T) {
 				go func() { r.hooks.Run(ctx); close(done) }()
 				defer func() { cancel(); <-done }()
 				// The run of the start sees an empty plan.
-				r.unknown = true
+				r.set(func() { r.unknown = true })
 				time.Sleep(6 * time.Second)
-				r.unknown = false
+				r.set(func() { r.unknown = false })
 				tc.run(r)
 			})
 		})

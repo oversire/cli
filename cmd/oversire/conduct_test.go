@@ -19,12 +19,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/checks/verify"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/flow/conduct"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
@@ -86,7 +86,7 @@ func conductRoutes(t *testing.T, runs ...wire.ConductRun) (*events.Store, []serv
 		}
 	}
 	e := conduct.NewEngine(s, nil, nil, nil)
-	routes := conduct.NewRoutes(e, webserver.NewForward(homeIs{}, http.DefaultClient), "mbp", rows.Usage().UsageSum).Routes()
+	routes := webserver.NewConductRoutes(e, conduct.NewStarter(e, "mbp"), webserver.NewForward(homeIs{}, http.DefaultClient), "mbp", rows.Usage().UsageSum).Routes()
 	return rows, append(routes,
 		server.Route{Pattern: "GET /v1/agents/{name}", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 			server.WriteJSON(w, http.StatusOK, wire.AgentView{Def: wire.AgentDef{Name: r.PathValue("name"), CLI: "codex", Effort: "high", Account: "codex:glm"}})
