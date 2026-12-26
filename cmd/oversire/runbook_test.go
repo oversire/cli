@@ -225,7 +225,7 @@ func TestRunbookRunsOfTheDaemon(t *testing.T) {
 	starter := runbook.NewStarter(runbook.StartOptions{Desk: launch.NewDesk(launch.Options{Board: board, Settings: set, Group: machines}), Board: board})
 	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
 	acts.Add(runbook.NewRuns(machines, starter, nil).Actions()...)
-	acts.Add(cleanup.NewCleaner(cleanup.Options{Board: board, Docs: book, Log: c.log}).Actions()...)
+	acts.Add(cleanup.NewActions(cleanup.NewCleaner(cleanup.Options{Board: board, Docs: book, Log: c.log})).Actions()...)
 	findings, err := finding.OpenStore(filepath.Join(t.TempDir(), "findings.db"), time.Now)
 	if err != nil {
 		t.Fatal(err)
