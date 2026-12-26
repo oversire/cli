@@ -60,57 +60,71 @@ func (c *cli) snap(ctx context.Context, args []string) error {
 	if len(rest) > 0 {
 		id = "/v1/snaps/" + url.PathEscape(rest[0])
 	}
-	switch {
-	case sub == "add" && len(rest) == 1:
+	want, known := map[string]int{"add": 1, "ls": 0, "show": 1, "export": 2, "set": 1, "rm": 1, "send": 1}[sub]
+	if !known || len(rest) != want || sub == "set" && *file == "" {
+		return usage
+	}
+	switch sub {
+	case "add":
 		return c.snapAdd(ctx, rest[0], url.Values{"basket": {*basket}, "project": {*project}}, *asJSON)
-	case sub == "ls" && len(rest) == 0:
-		var list snap.SnapList
-		if err := c.daemonCall(ctx, http.MethodGet, "/v1/snaps", nil, &list); err != nil {
-			return err
-		}
-		if *asJSON {
-			return c.printJSON(list)
-		}
-		c.printSnaps(list)
-		return nil
-	case sub == "show" && len(rest) == 1:
-		var k snap.SnapBasket
-		if err := c.daemonCall(ctx, http.MethodGet, id, nil, &k); err != nil {
-			return err
-		}
-		if *asJSON {
-			return c.printJSON(k)
-		}
-		fmt.Fprintf(c.out, "%s\t%s\t%s\n%s", k.ID, k.Project, k.State, k.Text)
-		return nil
-	case sub == "export" && len(rest) == 2:
+	case "ls":
+		return c.snapList(ctx, *asJSON)
+	case "show":
+		return c.snapShow(ctx, id, *asJSON)
+	case "export":
 		return c.snapExport(ctx, id, rest[1])
-	case sub == "set" && len(rest) == 1 && *file != "":
+	case "set":
 		return c.snapSet(ctx, id, *file)
-	case sub == "rm" && len(rest) == 1:
+	case "rm":
 		if err := c.daemonCall(ctx, http.MethodDelete, id, nil, nil); err != nil {
 			return err
 		}
 		fmt.Fprintf(c.out, "Removed %s.\n", rest[0])
 		return nil
-	case sub == "send" && len(rest) == 1:
-		var res snap.SnapSendResult
-		req := snap.SnapSend{To: settings.SnapTarget(*to), Key: *key, Session: *session}
-		d, err := c.daemonClient()
-		if err != nil {
-			return err
-		}
-		d.http.Timeout = 0 // the uploads and the start of a session can take minutes
-		if err := d.call(ctx, http.MethodPost, id+"/send", req, &res); err != nil {
-			return err
-		}
-		if *asJSON {
-			return c.printJSON(res)
-		}
-		fmt.Fprintln(c.out, res.Summary)
-		return nil
+	default:
+		return c.snapSend(ctx, id, snap.SnapSend{To: settings.SnapTarget(*to), Key: *key, Session: *session}, *asJSON)
 	}
-	return usage
+}
+
+func (c *cli) snapList(ctx context.Context, asJSON bool) error {
+	var list snap.SnapList
+	if err := c.daemonCall(ctx, http.MethodGet, "/v1/snaps", nil, &list); err != nil {
+		return err
+	}
+	if asJSON {
+		return c.printJSON(list)
+	}
+	c.printSnaps(list)
+	return nil
+}
+
+func (c *cli) snapShow(ctx context.Context, path string, asJSON bool) error {
+	var k snap.SnapBasket
+	if err := c.daemonCall(ctx, http.MethodGet, path, nil, &k); err != nil {
+		return err
+	}
+	if asJSON {
+		return c.printJSON(k)
+	}
+	fmt.Fprintf(c.out, "%s\t%s\t%s\n%s", k.ID, k.Project, k.State, k.Text)
+	return nil
+}
+
+func (c *cli) snapSend(ctx context.Context, path string, req snap.SnapSend, asJSON bool) error {
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	d.http.Timeout = 0 // the uploads and the start of a session can take minutes
+	var res snap.SnapSendResult
+	if err := d.call(ctx, http.MethodPost, path+"/send", req, &res); err != nil {
+		return err
+	}
+	if asJSON {
+		return c.printJSON(res)
+	}
+	fmt.Fprintln(c.out, res.Summary)
+	return nil
 }
 
 func (c *cli) snapAdd(ctx context.Context, path string, q url.Values, asJSON bool) error {
