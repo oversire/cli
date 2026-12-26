@@ -1,4 +1,5 @@
-// Package artifact holds the artifacts: their types, their comments and their page data.
+// Package artifact keeps the artifacts of the daemon: the bundles, the target router, the This Mac
+// host page, the comments and the page data.
 package artifact
 
 import (
