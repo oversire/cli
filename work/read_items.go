@@ -422,7 +422,7 @@ func (r *Reads) markdown(ctx context.Context, c app.Call) (app.Answer, error) {
 	if err != nil {
 		return app.Answer{}, err
 	}
-	r.fetch(ctx, list, false, true)
+	_ = r.fetch(ctx, list, false, true) // this answer has no relations
 	return r.answer(in, list, missing, func(x *reading) any {
 		data := map[string]any{"key": x.it.Item.Key}
 		if x.silent {
@@ -567,18 +567,74 @@ func (w *words) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-func (r *Reads) list(ctx context.Context, c app.Call) (app.Answer, error) {
-	var in struct {
-		Project      string `json:"project"`
-		Group        words  `json:"group"`
-		Assignee     string `json:"assignee"`
-		Label        string `json:"label"`
-		Text         string `json:"text"`
-		CreatedSince string `json:"createdSince"`
-		UpdatedSince string `json:"updatedSince"`
-		Limit        *int   `json:"limit"`
-		Offset       int    `json:"offset"`
+// itemQuery is the args of item.list.
+type itemQuery struct {
+	Project      string `json:"project"`
+	Group        words  `json:"group"`
+	Assignee     string `json:"assignee"`
+	Label        string `json:"label"`
+	Text         string `json:"text"`
+	CreatedSince string `json:"createdSince"`
+	UpdatedSince string `json:"updatedSince"`
+	Limit        *int   `json:"limit"`
+	Offset       int    `json:"offset"`
+}
+
+// itemFilter tells which items item.list gives.
+type itemFilter struct {
+	groups                map[string]bool
+	assignee, label, text string // text is in lower case
+	since, updated        time.Time
+}
+
+func (q itemQuery) filter() (f itemFilter, err error) {
+	f = itemFilter{groups: map[string]bool{}, assignee: q.Assignee, label: q.Label, text: strings.ToLower(strings.TrimSpace(q.Text))}
+	if q.CreatedSince != "" {
+		if f.since, err = time.ParseInLocation(time.DateOnly, strings.TrimSpace(q.CreatedSince), time.Local); err != nil {
+			return f, app.NotAllowed("createdSince must be a date as YYYY-MM-DD.")
+		}
 	}
+	if q.UpdatedSince != "" {
+		if f.updated, err = sinceOf(q.UpdatedSince); err != nil {
+			return f, app.NotAllowed("updatedSince must be a date as YYYY-MM-DD, or a time as RFC 3339.")
+		}
+	}
+	for _, g := range q.Group {
+		f.groups[strings.ToLower(g)] = true
+	}
+	return f, nil
+}
+
+func (f itemFilter) matches(s Snap, i source.Item) bool {
+	if len(f.groups) > 0 && !f.groups[string(s.Group(i.StatusOptionID))] {
+		return false
+	}
+	if f.assignee != "" && !f.assigned(s, i) {
+		return false
+	}
+	if f.label != "" && !slices.ContainsFunc(i.Labels, func(l string) bool { return strings.EqualFold(l, f.label) }) {
+		return false
+	}
+	if !f.since.IsZero() && (i.CreatedAt.IsZero() || i.CreatedAt.Before(f.since)) {
+		return false
+	}
+	if i.UpdatedAt.Before(f.updated) {
+		return false
+	}
+	return slices.ContainsFunc([]string{i.Key, i.Title, i.Body}, func(field string) bool { return strings.Contains(strings.ToLower(field), f.text) })
+}
+
+func (f itemFilter) assigned(s Snap, i source.Item) bool {
+	return slices.ContainsFunc(i.Assignees, func(a string) bool {
+		if strings.EqualFold(f.assignee, "me") {
+			return a != "" && (strings.EqualFold(a, s.Me) || strings.EqualFold(a, s.MeID))
+		}
+		return strings.EqualFold(a, f.assignee)
+	})
+}
+
+func (r *Reads) list(ctx context.Context, c app.Call) (app.Answer, error) {
+	var in itemQuery
 	if err := c.Decode(&in); err != nil {
 		return app.Answer{}, err
 	}
@@ -586,81 +642,54 @@ func (r *Reads) list(ctx context.Context, c app.Call) (app.Answer, error) {
 	if err != nil {
 		return app.Answer{}, err
 	}
-	var since time.Time
-	if in.CreatedSince != "" {
-		if since, err = time.ParseInLocation(time.DateOnly, strings.TrimSpace(in.CreatedSince), time.Local); err != nil {
-			return app.Answer{}, app.NotAllowed("createdSince must be a date as YYYY-MM-DD.")
-		}
+	f, err := in.filter()
+	if err != nil {
+		return app.Answer{}, err
 	}
-	var updated time.Time
-	if in.UpdatedSince != "" {
-		if updated, err = sinceOf(in.UpdatedSince); err != nil {
-			return app.Answer{}, app.NotAllowed("updatedSince must be a date as YYYY-MM-DD, or a time as RFC 3339.")
-		}
+	page, err := r.page(ctx, projects, in, f)
+	if err != nil {
+		return app.Answer{}, err
 	}
-	groups := map[string]bool{}
-	for _, g := range in.Group {
-		groups[strings.ToLower(g)] = true
+	summary := fmt.Sprintf("%d items.", page.Total)
+	if page.Total == 1 {
+		summary = "1 item."
 	}
-	text := strings.ToLower(strings.TrimSpace(in.Text))
-	matches := func(s Snap, i source.Item) bool {
-		if len(groups) > 0 && !groups[string(s.Group(i.StatusOptionID))] {
-			return false
-		}
-		if who := in.Assignee; who != "" && !slices.ContainsFunc(i.Assignees, func(a string) bool {
-			if strings.EqualFold(who, "me") {
-				return a != "" && (strings.EqualFold(a, s.Me) || strings.EqualFold(a, s.MeID))
-			}
-			return strings.EqualFold(a, who)
-		}) {
-			return false
-		}
-		if in.Label != "" && !slices.ContainsFunc(i.Labels, func(l string) bool { return strings.EqualFold(l, in.Label) }) {
-			return false
-		}
-		if !since.IsZero() && (i.CreatedAt.IsZero() || i.CreatedAt.Before(since)) {
-			return false
-		}
-		if i.UpdatedAt.Before(updated) {
-			return false
-		}
-		return slices.ContainsFunc([]string{i.Key, i.Title, i.Body}, func(field string) bool { return strings.Contains(strings.ToLower(field), text) })
-	}
+	return app.Answer{Summary: summary, Data: app.ClipData(page, cliLimit)}, nil
+}
+
+// page gives the rows of one page of the items that f matches, and their total.
+func (r *Reads) page(ctx context.Context, projects []Snap, in itemQuery, f itemFilter) (twork.ItemList, error) {
 	limit := 50
 	if in.Limit != nil {
 		limit = min(listMost, max(1, *in.Limit))
 	}
 	extra, err := r.extras(projects)
 	if err != nil {
-		return app.Answer{}, err
+		return twork.ItemList{}, err
 	}
 	// The board has a part of the closed items only. A named project, or a time, reads them from the ticket store.
-	fromStore := (len(groups) == 0 || groups[string(source.StatusDone)]) && (in.Project != "" || !updated.IsZero())
-	rows, total := []twork.ItemRow{}, 0
+	fromStore := (len(f.groups) == 0 || f.groups[string(source.StatusDone)]) && (in.Project != "" || !f.updated.IsZero())
+	out := twork.ItemList{Items: []twork.ItemRow{}}
 	for _, s := range projects {
 		var list []source.Item
 		if fromStore && builtin(s.Summary.Ref.Account) {
-			if s, list, err = r.every(ctx, s, updated); err != nil {
-				return app.Answer{}, err
+			if s, list, err = r.every(ctx, s, f.updated); err != nil {
+				return twork.ItemList{}, err
 			}
 		} else {
 			list = s.Sorted()
 		}
 		below := s.OpenBelow()
 		for _, i := range list {
-			if !matches(s, i) {
+			if !f.matches(s, i) {
 				continue
 			}
-			if total++; total > in.Offset && len(rows) < limit {
-				rows = append(rows, extra.row(s, i, below))
+			if out.Total++; out.Total > in.Offset && len(out.Items) < limit {
+				out.Items = append(out.Items, extra.row(s, i, below))
 			}
 		}
 	}
-	summary := fmt.Sprintf("%d items.", total)
-	if total == 1 {
-		summary = "1 item."
-	}
-	return app.Answer{Summary: summary, Data: app.ClipData(twork.ItemList{Items: rows, Total: total}, cliLimit)}, nil
+	return out, nil
 }
 
 // every gives a built-in project with each open item and each closed one with activity from since on, in one read of
