@@ -13,7 +13,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/notify/alerts"
@@ -73,7 +72,7 @@ func (c *cli) pair(ctx context.Context, args []string) error {
 	if a.name == "" {
 		a.name, _ = os.Hostname()
 	}
-	res, err := a.redeem(ctx, code)
+	res, err := a.redeem(ctx, c.hubPair, code)
 	if err != nil {
 		return err
 	}
@@ -123,8 +122,9 @@ func (c *cli) pairCode(ctx context.Context, a *pairCall) (string, error) {
 }
 
 // redeem gives the code to the hub. It refuses a code of a client.
-func (a *pairCall) redeem(ctx context.Context, code string) (vendors.PairResult, error) {
-	res, err := hub.Pair(ctx, a.hubURL, code, a.name)
+func (a *pairCall) redeem(ctx context.Context, pair func(ctx context.Context, hubURL, code, name string) (vendors.PairResult, error),
+	code string) (vendors.PairResult, error) {
+	res, err := pair(ctx, a.hubURL, code, a.name)
 	if err != nil {
 		return res, err
 	}

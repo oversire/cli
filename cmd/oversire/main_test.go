@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/hub"
+	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/cli/service"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/secret"
@@ -73,6 +75,8 @@ func testCLI(t *testing.T, stdin string) (*cli, *bytes.Buffer, *noRun) {
 		getenv:      func(string) string { return "" },
 		// No test reaches the Orca of the user.
 		findOrca: func() (string, bool) { return filepath.Join(dir, "no-orca"), false },
+		newPeer:  func(hc *http.Client) fleet.Remote { return peer.New(hc) },
+		hubPair:  hub.Pair,
 	}, out, run
 }
 

@@ -21,7 +21,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/adapter/orca"
+	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/cli/selfupdate"
 	"github.com/oversire/cli/internal/cli/service"
 	"github.com/oversire/cli/internal/core/config"
@@ -30,6 +32,7 @@ import (
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session/hooks"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/migrate"
 )
 
@@ -213,6 +216,9 @@ type cli struct {
 	bundle  bundleRunner                                                          // runs the binary of the app; nil is proc.Local
 
 	findOrca func() (string, bool) // finds the Orca CLI of this machine; newCLI sets it from orca.FindCLI
+	// The calls of the pair commands. newCLI sets them from the adapters.
+	newPeer func(*http.Client) fleet.Remote // calls a daemon of a group
+	hubPair func(ctx context.Context, hubURL, code, name string) (vendors.PairResult, error)
 }
 
 // newUpdater makes the updater of this binary. On a Mac, it moves to ~/.local/bin when the folder is not writable.
@@ -408,6 +414,8 @@ func newCLI() (*cli, error) {
 		home:    home,
 
 		findOrca: func() (string, bool) { return orca.FindCLI(exec.LookPath) },
+		newPeer:  func(hc *http.Client) fleet.Remote { return peer.New(hc) },
+		hubPair:  hub.Pair,
 	}
 	if config.Home() != "" {
 		// A home override runs beside the real install. It must not change the machine service.

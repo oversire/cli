@@ -23,7 +23,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
@@ -251,9 +250,9 @@ func (c *cli) clientPair(ctx context.Context, args []string) error {
 	req := fleet.JoinRequest{Code: code, Machine: machine, Host: config.ShortHost(), Kind: fleet.DeviceCLI, Nonce: app.RandomHex(8)}
 	var res fleet.JoinResult
 	if withCode {
-		res, err = joinByCode(ctx, hc, base, info.Machine, req)
+		res, err = joinByCode(ctx, c.newPeer(hc), base, info.Machine, req)
 	} else {
-		res, err = c.pairByRequest(ctx, hc, host, base, info.Machine, req)
+		res, err = c.pairByRequest(ctx, c.newPeer(hc), host, base, info.Machine, req)
 	}
 	if err != nil {
 		return err
@@ -295,8 +294,8 @@ func (c *cli) inviteCode() (string, error) {
 }
 
 // joinByCode joins the group of the daemon at base with an invite code.
-func joinByCode(ctx context.Context, hc *http.Client, base, target string, req fleet.JoinRequest) (fleet.JoinResult, error) {
-	res, err := fleet.JoinWithCode(ctx, peer.New(hc), base, req)
+func joinByCode(ctx context.Context, remote fleet.Remote, base, target string, req fleet.JoinRequest) (fleet.JoinResult, error) {
+	res, err := fleet.JoinWithCode(ctx, remote, base, req)
 	if err != nil {
 		if re, ok := errors.AsType[*fleet.RemoteError](err); ok && re.Code == http.StatusForbidden {
 			return res, errors.New("The invite code is not valid or was used.")
@@ -367,8 +366,8 @@ func (c *cli) pairTarget(ctx context.Context, hc *http.Client, host, base string
 }
 
 // pairByRequest sends a join request and waits for the approval on the target.
-func (c *cli) pairByRequest(ctx context.Context, hc *http.Client, host, base, target string, req fleet.JoinRequest) (fleet.JoinResult, error) {
-	p, err := fleet.RequestJoin(ctx, peer.New(hc), base, req)
+func (c *cli) pairByRequest(ctx context.Context, remote fleet.Remote, host, base, target string, req fleet.JoinRequest) (fleet.JoinResult, error) {
+	p, err := fleet.RequestJoin(ctx, remote, base, req)
 	if err != nil {
 		return fleet.JoinResult{}, fmt.Errorf("%s did not take the request: %w", target, err)
 	}
@@ -376,7 +375,7 @@ func (c *cli) pairByRequest(ctx context.Context, hc *http.Client, host, base, ta
 		p.Request, target, p.Confirm, host, p.Request)
 	deadline := time.Now().Add(clientPollMax)
 	for {
-		res, status, err := fleet.PollJoin(ctx, peer.New(hc), base, p.Request, req.Nonce)
+		res, status, err := fleet.PollJoin(ctx, remote, base, p.Request, req.Nonce)
 		switch {
 		case err == nil && status == fleet.StatusApproved:
 			return res, nil
