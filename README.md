@@ -1207,7 +1207,7 @@ The spans come from three sources (OVERSIRE-917, OVERSIRE-918):
 
 ### Prices
 
-Home keeps the rate cards (store collection `rate-cards`) and the pricing of each account (`agent-prices`), and it calculates the cost when a reader asks. It never stores a cost. The package is `prices`, the types are in `internal/usage/price_types.go`, the feature is `prices`. A member forwards each route to home, with the query. The built-in card `anthropic-api` is in the code; a record with the same id replaces it, and a delete of that record resets it. Each write sends a `price.changed` row (`target`: `card` or `account`). Money is USD, at most 6 decimals.
+Home keeps the rate cards (store collection `rate-cards`) and the pricing of each account (`agent-prices`), and it calculates the cost when a reader asks. It never stores a cost. The package is `internal/usage/prices`, the types are in `internal/usage/price_types.go`, the routes are in `internal/server/routes_prices.go`, the feature is `prices`. A member forwards each route to home, with the query. The built-in card `anthropic-api` is in the code; a record with the same id replaces it, and a delete of that record resets it. Each write sends a `price.changed` row (`target`: `card` or `account`). Money is USD, at most 6 decimals.
 
 | Route | Access | Meaning |
 | --- | --- | --- |

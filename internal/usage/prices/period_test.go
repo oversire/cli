@@ -3,17 +3,17 @@ package prices
 import (
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/usage"
 )
 
-func sub(day int) wire.AccountPricing {
+func sub(day int) usage.AccountPricing {
 	fee := 200.0
-	return wire.AccountPricing{Account: "claude:personal", Kind: wire.PricingSubscription, Fee: &fee, RenewDay: &day}
+	return usage.AccountPricing{Account: "claude:personal", Kind: usage.PricingSubscription, Fee: &fee, RenewDay: &day}
 }
 
 func TestPeriodRenewDay(t *testing.T) {
 	z := berlin(t)
-	check := func(p wire.AccountPricing, at, since, until string) {
+	check := func(p usage.AccountPricing, at, since, until string) {
 		t.Helper()
 		s, u := Period(p, day(at, z), z)
 		if !s.Equal(day(since, z)) || !u.Equal(day(until, z)) {
@@ -28,10 +28,10 @@ func TestPeriodRenewDay(t *testing.T) {
 	check(sub(31), "2028-02-29 12:00", "2028-02-29 00:00", "2028-03-31 00:00")
 	check(sub(31), "2028-03-10 12:00", "2028-02-29 00:00", "2028-03-31 00:00")
 	month, d := 3, 15
-	yearly := wire.AccountPricing{Kind: wire.PricingSubscription, Period: wire.PeriodYearly, RenewMonth: &month, RenewDay: &d}
+	yearly := usage.AccountPricing{Kind: usage.PricingSubscription, Period: usage.PeriodYearly, RenewMonth: &month, RenewDay: &d}
 	check(yearly, "2026-12-14 12:00", "2026-03-15 00:00", "2027-03-15 00:00")
 	check(yearly, "2027-02-01 12:00", "2026-03-15 00:00", "2027-03-15 00:00")
-	check(wire.AccountPricing{Kind: wire.PricingCard}, "2026-12-14 12:00", "2026-12-01 00:00", "2027-01-01 00:00")
-	check(wire.AccountPricing{Kind: wire.PricingNone}, "2026-02-14 12:00", "2026-02-01 00:00", "2026-03-01 00:00")
-	check(wire.AccountPricing{Kind: wire.PricingSubscription}, "2026-12-14 12:00", "2026-12-01 00:00", "2027-01-01 00:00")
+	check(usage.AccountPricing{Kind: usage.PricingCard}, "2026-12-14 12:00", "2026-12-01 00:00", "2027-01-01 00:00")
+	check(usage.AccountPricing{Kind: usage.PricingNone}, "2026-02-14 12:00", "2026-02-01 00:00", "2026-03-01 00:00")
+	check(usage.AccountPricing{Kind: usage.PricingSubscription}, "2026-12-14 12:00", "2026-12-01 00:00", "2027-01-01 00:00")
 }

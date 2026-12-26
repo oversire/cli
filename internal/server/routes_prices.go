@@ -13,31 +13,20 @@ import (
 
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/usage"
+	"github.com/oversire/cli/internal/usage/prices"
 )
 
 const maxPriceBody = 1 << 20
 
-// priceBook is the price book (prices.Book).
-type priceBook interface {
-	Zone() *time.Location
-	Page(ctx context.Context) (usage.PricesPage, error)
-	Card(ctx context.Context, id string, at *time.Time) (usage.RateCardView, error)
-	PutCard(ctx context.Context, c usage.RateCard, via string, by event.Actor) (usage.RateCardView, error)
-	RemoveCard(ctx context.Context, id string, by event.Actor) error
-	Pricing(ctx context.Context, account string) (usage.AccountPriceView, error)
-	PutPricing(ctx context.Context, p usage.AccountPricing, by event.Actor) (usage.AccountPriceView, error)
-}
-
 type priceRoutes struct {
-	book priceBook
+	book *prices.Book
 	self func() string
 }
 
 // PriceRoutes gives the /v1/prices routes and the price routes of the accounts. They run on home; a member forwards them.
 // With no fwd, each daemon answers. Only a person removes a card. self gives the machine of this daemon.
-func PriceRoutes(book priceBook, fwd *Forward, self func() string) []Route {
+func PriceRoutes(book *prices.Book, fwd *Forward, self func() string) []Route {
 	rt := priceRoutes{book, self}
 	home := func(h http.HandlerFunc) http.HandlerFunc {
 		if fwd == nil {
@@ -184,10 +173,10 @@ func (rt priceRoutes) putPricing(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, v)
 }
 
-type priceActions struct{ book priceBook }
+type priceActions struct{ book *prices.Book }
 
 // PriceActions gives the actions of the prices.
-func PriceActions(book priceBook) []Action {
+func PriceActions(book *prices.Book) []Action {
 	a := priceActions{book}
 	cardArg := ActionArg{Name: "card", Type: ArgString, Help: "The id of the rate card, for example anthropic-api."}
 	return []Action{

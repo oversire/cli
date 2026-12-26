@@ -6,10 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
 	_ "time/tzdata"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/usage"
 )
 
 func berlin(t *testing.T) *time.Location {
@@ -29,13 +28,13 @@ func day(s string, z *time.Location) time.Time {
 	return t
 }
 
-func row(model, from string, in float64) wire.RateRow {
-	return wire.RateRow{Model: model, ValidFrom: from, Input: in, Output: in * 5, Write5m: in * 1.25, Write1h: in * 2, CacheRead: in / 10}
+func row(model, from string, in float64) usage.RateRow {
+	return usage.RateRow{Model: model, ValidFrom: from, Input: in, Output: in * 5, Write5m: in * 1.25, Write1h: in * 2, CacheRead: in / 10}
 }
 
-func card(t *testing.T, rows ...wire.RateRow) *Card {
+func card(t *testing.T, rows ...usage.RateRow) *Card {
 	t.Helper()
-	c, err := NewCard(wire.RateCard{ID: "test", Name: "Test", Rows: rows})
+	c, err := NewCard(usage.RateCard{ID: "test", Name: "Test", Rows: rows})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,23 +83,23 @@ func TestCardRowValidFrom(t *testing.T) {
 }
 
 func TestListValueKinds(t *testing.T) {
-	c := card(t, wire.RateRow{Model: "claude-opus-5-5", ValidFrom: "2026-11-01", Input: 4, Output: 20, Write5m: 5, Write1h: 8, CacheRead: 0.2})
+	c := card(t, usage.RateRow{Model: "claude-opus-5-5", ValidFrom: "2026-11-01", Input: 4, Output: 20, Write5m: 5, Write1h: 8, CacheRead: 0.2})
 	m := int64(1_000_000)
-	p, ok := c.List("claude-opus-5-5", time.Now(), wire.TokenCounts{Input: m, Output: m, CacheRead: m, CacheWrite5m: m, CacheWrite1h: m, Reasoning: m})
+	p, ok := c.List("claude-opus-5-5", time.Now(), usage.TokenCounts{Input: m, Output: m, CacheRead: m, CacheWrite5m: m, CacheWrite1h: m, Reasoning: m})
 	if !ok {
 		t.Fatal("no row")
 	}
 	near(t, "sum", p.Sum(), 37.2, 1e-9)
-	if _, ok := c.List("gpt-5.5", time.Now(), wire.TokenCounts{}); ok {
+	if _, ok := c.List("gpt-5.5", time.Now(), usage.TokenCounts{}); ok {
 		t.Error("gpt-5.5 has a row")
 	}
 }
 
 func TestKindWeightsCacheWrites(t *testing.T) {
-	c := card(t, wire.RateRow{Model: "claude-sonnet-5-5", ValidFrom: "2026-11-01", Input: 2})
+	c := card(t, usage.RateRow{Model: "claude-sonnet-5-5", ValidFrom: "2026-11-01", Input: 2})
 	c.card.BaseModel = "claude-sonnet-5-5"
 	m := int64(1_000_000)
-	w, listed := c.Weighed("gpt-5.5", time.Now(), wire.TokenCounts{CacheWrite5m: m, CacheWrite1h: m})
+	w, listed := c.Weighed("gpt-5.5", time.Now(), usage.TokenCounts{CacheWrite5m: m, CacheWrite1h: m})
 	if listed {
 		t.Error("listed")
 	}
@@ -108,21 +107,21 @@ func TestKindWeightsCacheWrites(t *testing.T) {
 }
 
 func TestBuiltInCardMatchesFixture(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "contract", "fixtures", "rate-card", "anthropic-api.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "contract", "fixtures", "rate-card", "anthropic-api.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var want wire.RateCard
+	var want usage.RateCard
 	if err := json.Unmarshal(data, &want); err != nil {
 		t.Fatal(err)
 	}
 	want.UpdatedAt = time.Time{}
-	got, _ := json.Marshal(AnthropicAPI)
+	got, _ := json.Marshal(AnthropicAPI())
 	exp, _ := json.Marshal(want)
 	if string(got) != string(exp) {
 		t.Errorf("built-in card differs from the fixture:\n%s\n%s", got, exp)
 	}
-	if err := AnthropicAPI.Check(); err != nil {
+	if err := AnthropicAPI().Check(); err != nil {
 		t.Error(err)
 	}
 }

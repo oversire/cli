@@ -19,8 +19,8 @@ import (
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/usage/prices"
 	"github.com/oversire/cli/pace"
-	"github.com/oversire/cli/prices"
 	"github.com/oversire/cli/wire"
 )
 

@@ -9,7 +9,7 @@ import (
 
 	"github.com/oversire/cli/events"
 	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/prices"
+	"github.com/oversire/cli/internal/usage/prices"
 	"github.com/oversire/cli/usage"
 )
 

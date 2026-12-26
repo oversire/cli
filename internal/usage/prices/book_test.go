@@ -11,40 +11,40 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/usage"
-	"github.com/oversire/cli/store"
-	"github.com/oversire/cli/wire"
 )
 
 type fakeEvents struct {
 	mu   sync.Mutex
-	rows []wire.EventDraft
+	rows []event.Draft
 }
 
-func (f *fakeEvents) AddFor(_ context.Context, _ wire.DaemonSession, d wire.EventDraft) {
+func (f *fakeEvents) AddFor(_ context.Context, _ session.DaemonSession, d event.Draft) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.rows = append(f.rows, d)
 }
 
 // take gives the rows and checks each one against the event catalog.
-func (f *fakeEvents) take(t *testing.T) []wire.EventDraft {
+func (f *fakeEvents) take(t *testing.T) []event.Draft {
 	t.Helper()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	rows := f.rows
 	f.rows = nil
-	data, err := os.ReadFile(filepath.Join("..", "contract", "schema", "event-kinds.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "contract", "schema", "event-kinds.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var cat struct {
 		Kinds []struct {
-			Kind       string           `json:"kind"`
-			ActorTypes []wire.ActorType `json:"actorTypes"`
+			Kind       string            `json:"kind"`
+			ActorTypes []event.ActorType `json:"actorTypes"`
 			Payload    struct {
 				Properties map[string]json.RawMessage `json:"properties"`
 				Required   []string                   `json:"required"`
@@ -81,13 +81,13 @@ func (f *fakeEvents) take(t *testing.T) []wire.EventDraft {
 	return rows
 }
 
-type fakeAccounts []wire.AgentAccountView
+type fakeAccounts []agent.AgentAccountView
 
-func (f fakeAccounts) List() ([]wire.AgentAccountView, error) { return f, nil }
+func (f fakeAccounts) List() ([]agent.AgentAccountView, error) { return f, nil }
 
-type fakeAgents []wire.AgentView
+type fakeAgents []agent.AgentView
 
-func (f fakeAgents) List() ([]wire.AgentView, error) { return f, nil }
+func (f fakeAgents) List() ([]agent.AgentView, error) { return f, nil }
 
 type bookFixture struct {
 	book   *Book
@@ -99,18 +99,18 @@ type bookFixture struct {
 	agents fakeAgents
 }
 
-var person = event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}
+var person = event.Actor{Type: event.ActorHuman, Via: "cli", Machine: "mbp"}
 
-func acct(id string) wire.AgentAccountView {
+func acct(id string) agent.AgentAccountView {
 	h, _, _ := strings.Cut(id, ":")
-	return wire.AgentAccountView{Def: wire.AgentAccountDef{ID: id, Harness: h, Env: []wire.AgentEnvVar{}}}
+	return agent.AgentAccountView{Def: agent.AgentAccountDef{ID: id, Harness: h, Env: []agent.AgentEnvVar{}}}
 }
 
 func newBook(t *testing.T, accounts ...string) *bookFixture {
 	t.Helper()
 	f := &bookFixture{events: &fakeEvents{}, usage: &fakeUsage{}, zone: berlin(t)}
 	f.now = day("2026-12-14 12:00", f.zone)
-	log, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), func() time.Time { return f.now })
+	log, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), fleet.Shapes{}, func() time.Time { return f.now })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,32 +128,32 @@ func newBook(t *testing.T, accounts ...string) *bookFixture {
 // agentList makes the agent source read f.agents at each call.
 type agentList struct{ f *bookFixture }
 
-func (a agentList) List() ([]wire.AgentView, error) { return a.f.agents, nil }
+func (a agentList) List() ([]agent.AgentView, error) { return a.f.agents, nil }
 
 func TestBuiltInOverrideAndReset(t *testing.T) {
 	f := newBook(t)
 	ctx := context.Background()
-	v, err := f.book.Card(ctx, wire.BuiltInCard, nil)
+	v, err := f.book.Card(ctx, usage.BuiltInCard, nil)
 	if err != nil || !v.BuiltIn || v.Edited {
 		t.Fatalf("%+v %v", v, err)
 	}
-	edited := AnthropicAPI
-	edited.Rows = []wire.RateRow{row("claude-opus-5-5", "2026-11-01", 9), row("claude-sonnet-5-5", "2026-11-01", 2)}
+	edited := AnthropicAPI()
+	edited.Rows = []usage.RateRow{row("claude-opus-5-5", "2026-11-01", 9), row("claude-sonnet-5-5", "2026-11-01", 2)}
 	if v, err = f.book.PutCard(ctx, edited, "", person); err != nil || !v.Edited || v.Card.Rows[0].Input != 9 || len(v.Card.Rows) != 2 {
 		t.Fatalf("%+v %v", v, err)
 	}
 	f.events.take(t)
-	if err := f.book.RemoveCard(ctx, wire.BuiltInCard, person); err != nil {
+	if err := f.book.RemoveCard(ctx, usage.BuiltInCard, person); err != nil {
 		t.Fatal(err)
 	}
-	if v, _ = f.book.Card(ctx, wire.BuiltInCard, nil); v.Edited || len(v.Card.Rows) != 4 {
+	if v, _ = f.book.Card(ctx, usage.BuiltInCard, nil); v.Edited || len(v.Card.Rows) != 4 {
 		t.Errorf("not reset: %+v", v)
 	}
 	rows := f.events.take(t)
 	if len(rows) != 1 || !strings.Contains(string(rows[0].Payload), `"reset"`) {
 		t.Errorf("rows = %+v", rows)
 	}
-	if err := f.book.RemoveCard(ctx, wire.BuiltInCard, person); !app.NotFound.Of(err) {
+	if err := f.book.RemoveCard(ctx, usage.BuiltInCard, person); !app.NotFound.Of(err) {
 		t.Errorf("a second reset: %v", err)
 	}
 }
@@ -168,12 +168,12 @@ func TestPutCardEvent(t *testing.T) {
 	if rows := f.events.take(t); len(rows) != 1 || !strings.Contains(string(rows[0].Payload), `"created"`) {
 		t.Fatalf("created: %+v", rows)
 	}
-	z.Rows = []wire.RateRow{{Model: "glm-5.3", ValidFrom: "2026-11-01", Input: 111, Output: 222}, row("glm-5.3-air", "2026-11-01", 321), row("keep", "2026-11-01", 5)}
+	z.Rows = []usage.RateRow{{Model: "glm-5.3", ValidFrom: "2026-11-01", Input: 111, Output: 222}, row("glm-5.3-air", "2026-11-01", 321), row("keep", "2026-11-01", 5)}
 	if _, err := f.book.PutCard(ctx, z, "", person); err != nil {
 		t.Fatal(err)
 	}
 	f.now = f.now.Add(time.Minute)
-	z.Rows = []wire.RateRow{{Model: "glm-5.3", ValidFrom: "2026-11-01", Input: 112, Output: 223}, row("glm-5.3-air", "2026-11-01", 322), row("keep", "2026-11-01", 5)}
+	z.Rows = []usage.RateRow{{Model: "glm-5.3", ValidFrom: "2026-11-01", Input: 112, Output: 223}, row("glm-5.3-air", "2026-11-01", 322), row("keep", "2026-11-01", 5)}
 	f.events.take(t)
 	if _, err := f.book.PutCard(ctx, z, "", person); err != nil {
 		t.Fatal(err)
@@ -186,7 +186,9 @@ func TestPutCardEvent(t *testing.T) {
 		Models []string `json:"models"`
 		Action string   `json:"action"`
 	}
-	json.Unmarshal(rows[0].Payload, &pl)
+	if err := json.Unmarshal(rows[0].Payload, &pl); err != nil {
+		t.Fatal(err)
+	}
 	if !slices.Equal(pl.Models, []string{"glm-5.3", "glm-5.3-air"}) || pl.Action != "saved" {
 		t.Errorf("payload = %s", rows[0].Payload)
 	}
@@ -246,11 +248,11 @@ func TestRemoveCardInUse(t *testing.T) {
 	if _, err := f.book.PutCard(ctx, other, "", person); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.book.PutPricing(ctx, wire.AccountPricing{Account: "claude:zai", Kind: wire.PricingCard, Card: "zai"}, person); err != nil {
+	if _, err := f.book.PutPricing(ctx, usage.AccountPricing{Account: "claude:zai", Kind: usage.PricingCard, Card: "zai"}, person); err != nil {
 		t.Fatal(err)
 	}
 	fee := 200.0
-	if _, err := f.book.PutPricing(ctx, wire.AccountPricing{Account: "claude:personal", Kind: wire.PricingSubscription, Fee: &fee, WeighCard: "weigh"}, person); err != nil {
+	if _, err := f.book.PutPricing(ctx, usage.AccountPricing{Account: "claude:personal", Kind: usage.PricingSubscription, Fee: &fee, WeighCard: "weigh"}, person); err != nil {
 		t.Fatal(err)
 	}
 	f.events.take(t)
@@ -260,7 +262,7 @@ func TestRemoveCardInUse(t *testing.T) {
 			t.Errorf("%s: %v", card, err)
 		}
 	}
-	if _, err := f.book.PutPricing(ctx, wire.AccountPricing{Account: "claude:zai", Kind: wire.PricingNone}, person); err != nil {
+	if _, err := f.book.PutPricing(ctx, usage.AccountPricing{Account: "claude:zai", Kind: usage.PricingNone}, person); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.book.RemoveCard(ctx, "zai", person); err != nil {
@@ -274,21 +276,21 @@ func TestRemoveCardInUse(t *testing.T) {
 func TestPutPricingChecks(t *testing.T) {
 	f := newBook(t, "claude:zai")
 	ctx := context.Background()
-	if _, err := f.book.PutPricing(ctx, wire.AccountPricing{Account: "claude:nobody", Kind: wire.PricingNone}, person); !app.NotFound.Of(err) {
+	if _, err := f.book.PutPricing(ctx, usage.AccountPricing{Account: "claude:nobody", Kind: usage.PricingNone}, person); !app.NotFound.Of(err) {
 		t.Errorf("unknown account: %v", err)
 	}
-	if _, err := f.book.PutPricing(ctx, wire.AccountPricing{Account: "claude:zai", Kind: wire.PricingCard, Card: "nope"}, person); !app.Invalid.Of(err) {
+	if _, err := f.book.PutPricing(ctx, usage.AccountPricing{Account: "claude:zai", Kind: usage.PricingCard, Card: "nope"}, person); !app.Invalid.Of(err) {
 		t.Errorf("unknown card: %v", err)
 	}
-	if _, err := f.book.PutPricing(ctx, wire.AccountPricing{Account: "claude:zai", Kind: wire.PricingCard}, person); !app.Invalid.Of(err) {
+	if _, err := f.book.PutPricing(ctx, usage.AccountPricing{Account: "claude:zai", Kind: usage.PricingCard}, person); !app.Invalid.Of(err) {
 		t.Errorf("no card: %v", err)
 	}
 	if rows := f.events.take(t); len(rows) != 0 {
 		t.Errorf("rows = %+v", rows)
 	}
 	fee := 200.0
-	p := wire.AccountPricing{Account: "claude:zai", Kind: wire.PricingSubscription, Fee: &fee}
-	if _, err := f.book.PutPricing(ctx, p, event.Actor{Type: wire.ActorAgent, Name: "claude-max", Via: "cli@mbp"}); err != nil {
+	p := usage.AccountPricing{Account: "claude:zai", Kind: usage.PricingSubscription, Fee: &fee}
+	if _, err := f.book.PutPricing(ctx, p, event.Actor{Type: event.ActorAgent, Name: "claude-max", Via: "cli@mbp"}); err != nil {
 		t.Fatal(err)
 	}
 	fee = 250
@@ -311,25 +313,25 @@ func TestPutPricingChecks(t *testing.T) {
 func TestForgetAccountRemovesPricing(t *testing.T) {
 	f := newBook(t, "claude:btd")
 	ctx := context.Background()
-	if _, err := f.book.PutPricing(ctx, wire.AccountPricing{Account: "claude:btd", Kind: wire.PricingNone}, person); err != nil {
+	if _, err := f.book.PutPricing(ctx, usage.AccountPricing{Account: "claude:btd", Kind: usage.PricingNone}, person); err != nil {
 		t.Fatal(err)
 	}
 	f.events.take(t)
-	f.book.Forget([]wire.StoreOp{{Collection: "agents", ID: "claude:btd", Op: wire.StoreDelete}})
-	f.book.Forget([]wire.StoreOp{{Collection: wire.CollectionAgentAccounts, ID: "claude:btd", Op: wire.StorePut}})
-	if _, ok, _ := f.log.Record(wire.CollectionAgentPrices, "claude:btd"); !ok || len(f.events.take(t)) != 0 {
+	f.book.Forget([]fleet.StoreOp{{Collection: "agents", ID: "claude:btd", Op: fleet.StoreDelete}})
+	f.book.Forget([]fleet.StoreOp{{Collection: agent.CollectionAgentAccounts, ID: "claude:btd", Op: fleet.StorePut}})
+	if _, ok, _ := f.log.Record(usage.CollectionAgentPrices, "claude:btd"); !ok || len(f.events.take(t)) != 0 {
 		t.Fatal("Forget acted on another collection")
 	}
-	f.book.Forget([]wire.StoreOp{{Collection: wire.CollectionAgentAccounts, ID: "claude:btd", Op: wire.StoreDelete}})
-	if _, ok, _ := f.log.Record(wire.CollectionAgentPrices, "claude:btd"); ok {
+	f.book.Forget([]fleet.StoreOp{{Collection: agent.CollectionAgentAccounts, ID: "claude:btd", Op: fleet.StoreDelete}})
+	if _, ok, _ := f.log.Record(usage.CollectionAgentPrices, "claude:btd"); ok {
 		t.Error("the pricing stays")
 	}
 	rows := f.events.take(t)
-	if len(rows) != 1 || rows[0].ActorType != wire.ActorSystem || !strings.Contains(string(rows[0].Payload), "account-removed") ||
+	if len(rows) != 1 || rows[0].ActorType != event.ActorSystem || !strings.Contains(string(rows[0].Payload), "account-removed") ||
 		rows[0].ID != "price:account:claude:btd:"+itoa(f.now.UnixMilli()) {
 		t.Errorf("rows = %+v", rows)
 	}
-	f.book.Forget([]wire.StoreOp{{Collection: wire.CollectionAgentAccounts, ID: "claude:btd", Op: wire.StoreDelete}})
+	f.book.Forget([]fleet.StoreOp{{Collection: agent.CollectionAgentAccounts, ID: "claude:btd", Op: fleet.StoreDelete}})
 	if rows := f.events.take(t); len(rows) != 0 {
 		t.Errorf("an account with no pricing wrote %+v", rows)
 	}
@@ -345,27 +347,27 @@ func TestPageBoard(t *testing.T) {
 		cell("claude:personal", "claude-opus-5-5", "", "2026-12-11 11:00", z, out(230_170_500)),
 		cell("claude:btd", "claude-opus-5-5", "BTD-212", "2026-12-10 10:00", z, out(205_000)),
 		cell("claude:btd", "claude-opus-5-5", "BTD-300", "2026-12-10 10:00", z, out(164_795_000)),
-		cell("codex:personal", "gpt-5.5-codex", "OVERSIRE-871", "2026-12-10 10:00", z, wire.TokenCounts{Input: 1_000_000}),
-		cell("codex:personal", "gpt-5.5-codex", "OVERSIRE-872", "2026-12-10 10:00", z, wire.TokenCounts{Input: 5_000_000}),
-		cell("claude:zai", "glm-5.3", "OVERSIRE-1", "2026-12-10 10:00", z, wire.TokenCounts{Input: 1_000_000}),
+		cell("codex:personal", "gpt-5.5-codex", "OVERSIRE-871", "2026-12-10 10:00", z, usage.TokenCounts{Input: 1_000_000}),
+		cell("codex:personal", "gpt-5.5-codex", "OVERSIRE-872", "2026-12-10 10:00", z, usage.TokenCounts{Input: 5_000_000}),
+		cell("claude:zai", "glm-5.3", "OVERSIRE-1", "2026-12-10 10:00", z, usage.TokenCounts{Input: 1_000_000}),
 		cell("claude:ocral", "mystery-model-1", "X-1", "2026-12-10 10:00", z, out(1000)),
 	}
 	f.agents = fakeAgents{
-		{Def: wire.AgentDef{Name: "claude-max", Model: "opus", Account: "claude:personal"}},
-		{Def: wire.AgentDef{Name: "glm", Model: "glm-5.3", Account: "claude:zai"}},
-		{Def: wire.AgentDef{Name: "intake"}},
+		{Def: agent.AgentDef{Name: "claude-max", Model: "opus", Account: "claude:personal"}},
+		{Def: agent.AgentDef{Name: "glm", Model: "glm-5.3", Account: "claude:zai"}},
+		{Def: agent.AgentDef{Name: "intake"}},
 	}
 	if _, err := f.book.PutCard(ctx, zaiCard(t), "", person); err != nil {
 		t.Fatal(err)
 	}
 	fee1, fee2, fee3, disc := 200.0, 150.0, 20.0, 20.0
 	three := 3
-	for _, p := range []wire.AccountPricing{
-		{Account: "claude:personal", Kind: wire.PricingSubscription, Fee: &fee1, RenewDay: &three},
-		{Account: "claude:btd", Kind: wire.PricingSubscription, Fee: &fee2, RenewDay: &three},
-		{Account: "codex:personal", Kind: wire.PricingSubscription, Fee: &fee3, RenewDay: &three},
-		{Account: "claude:zai", Kind: wire.PricingCard, Card: "zai", DiscountPct: &disc},
-		{Account: "claude:zai-2", Kind: wire.PricingCard, Card: "zai"},
+	for _, p := range []usage.AccountPricing{
+		{Account: "claude:personal", Kind: usage.PricingSubscription, Fee: &fee1, RenewDay: &three},
+		{Account: "claude:btd", Kind: usage.PricingSubscription, Fee: &fee2, RenewDay: &three},
+		{Account: "codex:personal", Kind: usage.PricingSubscription, Fee: &fee3, RenewDay: &three},
+		{Account: "claude:zai", Kind: usage.PricingCard, Card: "zai", DiscountPct: &disc},
+		{Account: "claude:zai-2", Kind: usage.PricingCard, Card: "zai"},
 	} {
 		if _, err := f.book.PutPricing(ctx, p, person); err != nil {
 			t.Fatal(err)
@@ -375,7 +377,7 @@ func TestPageBoard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(page.Accounts) != 6 || page.TZ != "Europe/Berlin" || len(page.Cards) != 2 || page.Cards[0].Card.ID != wire.BuiltInCard {
+	if len(page.Accounts) != 6 || page.TZ != "Europe/Berlin" || len(page.Cards) != 2 || page.Cards[0].Card.ID != usage.BuiltInCard {
 		t.Fatalf("page = %+v", page)
 	}
 	pers, btd := page.Accounts[0], page.Accounts[1]
@@ -396,20 +398,20 @@ func TestPageBoard(t *testing.T) {
 	if zai.Cost.Provisional || zai.Factor != nil {
 		t.Errorf("zai = %+v", zai)
 	}
-	if ocral := page.Accounts[5]; ocral.Pricing.Kind != wire.PricingNone || ocral.Cost.UnpricedTokens != 1000 || ocral.Example != nil {
+	if ocral := page.Accounts[5]; ocral.Pricing.Kind != usage.PricingNone || ocral.Cost.UnpricedTokens != 1000 || ocral.Example != nil {
 		t.Errorf("ocral = %+v", ocral)
 	}
 	if len(page.Unpriced) != 2 || page.Unpriced[0].Model != "gpt-5.5-codex" || page.Unpriced[0].Tokens != 6_000_000 ||
 		!slices.Equal(page.Unpriced[1].Accounts, []string{"claude:ocral"}) {
 		t.Errorf("unpriced = %+v", page.Unpriced)
 	}
-	if a := page.Agents[0]; a.Kind != wire.PricingSubscription || a.Row == nil || a.Factor == nil || *a.Factor != *pers.Factor {
+	if a := page.Agents[0]; a.Kind != usage.PricingSubscription || a.Row == nil || a.Factor == nil || *a.Factor != *pers.Factor {
 		t.Errorf("agent 0 = %+v", a)
 	}
-	if a := page.Agents[1]; a.Kind != wire.PricingCard || a.Row == nil || a.Row.Input != 100 || *a.DiscountPct != 20 {
+	if a := page.Agents[1]; a.Kind != usage.PricingCard || a.Row == nil || a.Row.Input != 100 || *a.DiscountPct != 20 {
 		t.Errorf("agent 1 = %+v", a)
 	}
-	if a := page.Agents[2]; a.Kind != wire.PricingNone {
+	if a := page.Agents[2]; a.Kind != usage.PricingNone {
 		t.Errorf("agent 2 = %+v", a)
 	}
 	if v := page.Cards[0]; len(v.WeighFor) != 3 || len(v.UsedBy) != 0 {
@@ -440,8 +442,8 @@ func TestPageLoginRows(t *testing.T) {
 		cell("codex:login", "gpt-5.5-codex", "", "2026-11-20 10:00", z, out(100)),
 	}
 	f.agents = fakeAgents{
-		{Def: wire.AgentDef{Name: "claude", CLI: "claude"}},
-		{Def: wire.AgentDef{Name: "max", CLI: "claude", Account: "claude:personal"}},
+		{Def: agent.AgentDef{Name: "claude", CLI: "claude"}},
+		{Def: agent.AgentDef{Name: "max", CLI: "claude", Account: "claude:personal"}},
 	}
 	page, err := f.book.Page(ctx)
 	if err != nil {
@@ -455,7 +457,7 @@ func TestPageLoginRows(t *testing.T) {
 	if login.Account != "claude:login" || !login.MacLogin || login.Label != "Claude · Mac login" || login.Tokens != 2_000_500 {
 		t.Fatalf("login = %+v", login)
 	}
-	if login.ReferenceUSD == nil || login.ReferenceCard != wire.BuiltInCard || login.Cost.UnpricedTokens != 2_000_500 {
+	if login.ReferenceUSD == nil || login.ReferenceCard != usage.BuiltInCard || login.Cost.UnpricedTokens != 2_000_500 {
 		t.Errorf("reference = %v %q %+v", login.ReferenceUSD, login.ReferenceCard, login.Cost)
 	}
 	near(t, "reference", *login.ReferenceUSD, 2*20, 1e-6)
@@ -465,19 +467,19 @@ func TestPageLoginRows(t *testing.T) {
 	if len(page.Unpriced) != 1 || !slices.Equal(page.Unpriced[0].Accounts, []string{"claude:login"}) {
 		t.Errorf("unpriced = %+v", page.Unpriced)
 	}
-	if a := page.Agents[0]; a.Account != "claude:login" || a.Kind != wire.PricingNone {
+	if a := page.Agents[0]; a.Account != "claude:login" || a.Kind != usage.PricingNone {
 		t.Errorf("agent with no account = %+v", a)
 	}
 
 	fee, one := 100.0, 1
-	v, err := f.book.PutPricing(ctx, wire.AccountPricing{Account: "claude:login", Kind: wire.PricingSubscription, Fee: &fee, RenewDay: &one}, person)
+	v, err := f.book.PutPricing(ctx, usage.AccountPricing{Account: "claude:login", Kind: usage.PricingSubscription, Fee: &fee, RenewDay: &one}, person)
 	if err != nil || !v.MacLogin || v.Factor == nil || v.Cost.USD != 100 || v.ReferenceUSD != nil {
 		t.Fatalf("put = %+v %v", v, err)
 	}
 	if ev := f.events.take(t); len(ev) != 1 || !strings.Contains(ev[0].Summary, "claude:login") {
 		t.Errorf("events = %+v", ev)
 	}
-	if _, err := f.book.PutPricing(ctx, wire.AccountPricing{Account: "codex:login", Kind: wire.PricingSubscription, Fee: &fee}, person); err != nil {
+	if _, err := f.book.PutPricing(ctx, usage.AccountPricing{Account: "codex:login", Kind: usage.PricingSubscription, Fee: &fee}, person); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.book.Pricing(ctx, "claude:nope"); !app.NotFound.Of(err) {
@@ -490,7 +492,7 @@ func TestPageLoginRows(t *testing.T) {
 	if len(page.Accounts) != 3 || page.Accounts[2].Account != "codex:login" || page.Accounts[2].Tokens != 0 {
 		t.Fatalf("a priced login with no tokens shows: %+v", page.Accounts)
 	}
-	if a := page.Agents[0]; a.Kind != wire.PricingSubscription || a.Factor == nil || *a.Factor != *page.Accounts[1].Factor {
+	if a := page.Agents[0]; a.Kind != usage.PricingSubscription || a.Factor == nil || *a.Factor != *page.Accounts[1].Factor {
 		t.Errorf("agent with no account = %+v", a)
 	}
 	// The engine prices the login usage of Insights too.
