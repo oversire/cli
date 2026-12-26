@@ -19,6 +19,7 @@ import (
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/core/config"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -55,7 +56,8 @@ func newFakeTarget(t *testing.T, extra ...server.Route) *fakeTarget {
 			ft.requests <- p[len(p)-1].Request
 		}
 	}, nil)
-	routes := append(ft.joins.Routes(), group.NewSyncer(ft.store, peer.New(http.DefaultClient), nil, nil).Routes()...)
+	routes := append(webserver.JoinRoutes(ft.joins, ft.store.Self),
+		webserver.GroupRoutes(ft.store, group.NewSyncer(ft.store, peer.New(http.DefaultClient), nil, nil), nil)...)
 	routes = append(routes,
 		server.Route{Pattern: "GET /v1/whoami", Access: server.Public, Handle: func(w http.ResponseWriter, r *http.Request) {
 			id, _ := ft.store.Info()
@@ -83,7 +85,7 @@ func (ft *fakeTarget) gate(r server.Route) http.HandlerFunc {
 		var caller server.Caller
 		has := false
 		if tok, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer "); ok {
-			if caller, has = ft.store.Verify(tok); !has && r.Access != server.Public {
+			if caller, has = (webserver.Devices{DeviceRoster: ft.store}).Verify(tok); !has && r.Access != server.Public {
 				server.WriteError(w, http.StatusUnauthorized, "the credential is not valid")
 				return
 			}

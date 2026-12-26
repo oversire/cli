@@ -39,7 +39,7 @@ func (p *Pilot) heldRows(ctx context.Context) error {
 			case reason != "" && reason != last[e.Key]:
 				raw, _ := json.Marshal(map[string]string{"lane": lane.Project, "reason": reason}) // a map of strings
 				key := strings.ToUpper(e.Key)
-				p.d.Rows.Add(ctx, "", wire.EventDraft{ID: "queue:held:" + key + ":" + strconv.FormatInt(p.d.Now().UnixNano(), 10),
+				p.d.Rows.Add(ctx, wire.EventDraft{ID: "queue:held:" + key + ":" + strconv.FormatInt(p.d.Now().UnixNano(), 10),
 					Kind: wire.KindQueueHeld, At: p.d.Now(), ActorType: wire.ActorSystem, Actor: "queue", Via: "daemon",
 					Item: key, Project: lane.Identifier, Summary: reason, Payload: raw})
 			}

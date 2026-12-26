@@ -262,7 +262,7 @@ func newRig(t *testing.T) *rig {
 	must(d.PutProject(t.Context(), read, nil))
 	r.docs, r.read = d, read
 
-	oplog, err := store.Open(filepath.Join(dir, "store.db"), clock)
+	oplog, err := store.Open(filepath.Join(dir, "store.db"), store.Shapes(), clock)
 	must(err)
 	t.Cleanup(func() { oplog.Close() })
 	r.set, err = settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: r.rows})

@@ -77,7 +77,7 @@ func (noChat) Chat(context.Context, wire.DaemonSession) (term.TurnSource, error)
 
 // OVERSIRE-1312: the summary of a session and a question about it, through the actions and the routes.
 func TestSessionSummary(t *testing.T) {
-	ops, err := store.Open(filepath.Join(t.TempDir(), "store.db"), time.Now)
+	ops, err := store.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}

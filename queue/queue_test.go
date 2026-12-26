@@ -262,7 +262,7 @@ func newRig(t *testing.T) *rig {
 	must(d.PutProject(t.Context(), poll.TrackerRead{Summary: app, FetchedAt: now, StatusOptions: options,
 		Items: []provider.Item{item("APP-1", "todo", "e2", "2", ""), child}, Epics: []provider.Epic{{ID: "e2", Key: "APP-E1", Title: "App"}}}, nil))
 
-	oplog, err := store.Open(filepath.Join(r.dir, "store.db"), clock)
+	oplog, err := store.Open(filepath.Join(r.dir, "store.db"), store.Shapes(), clock)
 	must(err)
 	t.Cleanup(func() { oplog.Close() })
 	r.set, err = settings.Open(settings.Options{Path: filepath.Join(r.dir, "settings.json"), Machine: "mbp", Rows: r.rows})
@@ -321,7 +321,7 @@ func newRig(t *testing.T) *rig {
 // open makes a queue on a new open of the store, as a daemon start does.
 func (r *rig) open() {
 	r.t.Helper()
-	oplog, err := store.Open(filepath.Join(r.dir, "store.db"), clock)
+	oplog, err := store.Open(filepath.Join(r.dir, "store.db"), store.Shapes(), clock)
 	if err != nil {
 		r.t.Fatal(err)
 	}

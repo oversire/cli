@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -23,7 +24,7 @@ type fakeRows struct {
 	rows []wire.EventDraft
 }
 
-func (f *fakeRows) AddFor(_ context.Context, _ wire.DaemonSession, d wire.EventDraft) {
+func (f *fakeRows) Add(_ context.Context, d wire.EventDraft) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.rows = append(f.rows, d)
@@ -57,7 +58,7 @@ func TestAdmitCLIDevice(t *testing.T) {
 	if i < 0 || g.Devices[i].Kind != wire.DeviceCLI || g.Devices[i].Name != "oversire CLI on mba" || g.Devices[i].Machine != "mba" {
 		t.Fatalf("%+v", g.Devices)
 	}
-	c, ok := s.Verify(res.Credential.Token)
+	c, ok := webserver.Devices{DeviceRoster: s}.Verify(res.Credential.Token)
 	if !ok || !c.IsCLI() || c.Machine != "mba" || c.Name != "oversire CLI on mba" || !c.Local() || c.Loopback {
 		t.Fatalf("%+v %v", c, ok)
 	}

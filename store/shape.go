@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/wire"
 )
 
@@ -401,8 +402,11 @@ var (
 	})
 )
 
-// recordShapes are the record rules of the synced collections that have one. The other synced collections take any object.
-var recordShapes = map[string]shape{
+// Shapes gives the record rules of the synced collections that have one. The other synced collections take any object.
+func Shapes() fleet.Shapes { return recordShapes }
+
+// recordShapes is the table of Shapes.
+var recordShapes = fleet.Shapes{
 	"memory": object(fields{"id": nonEmpty, "scope": memoryScope, "scopeRef?": subjectRef, "text": text(1, 500), "kind?": memoryKind,
 		"source": oneOf("user", "suggestion"), "suggestion?": str, "updatedAt": date}),
 	"jobs": object(fields{"id": nonEmpty, "kind": str, "trigger": jobTrigger, "scope": arrayOf(subjectRef), "enabled": boolean,

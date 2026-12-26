@@ -4,7 +4,6 @@ package lease
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -12,13 +11,14 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/wire"
 )
 
 var (
-	ErrHeld      = errors.New("another holder has the lease")
-	ErrNotHolder = errors.New("the caller does not hold the lease")
-	ErrBadInput  = errors.New("the lease request is not valid")
+	ErrHeld      = fleet.ErrLeaseHeld
+	ErrNotHolder = fleet.ErrNotHolder
+	ErrBadInput  = fleet.ErrBadLease
 )
 
 var namePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)

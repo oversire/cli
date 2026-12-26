@@ -554,7 +554,7 @@ func newGroupRig(t *testing.T) *groupRig {
 	must(d.PutProject(t.Context(), read, nil))
 
 	rows := &eventRows{}
-	oplog, err := store.Open(filepath.Join(dir, "store.db"), home.c.now)
+	oplog, err := store.Open(filepath.Join(dir, "store.db"), store.Shapes(), home.c.now)
 	must(err)
 	t.Cleanup(func() { oplog.Close() })
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: rows})

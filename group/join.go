@@ -6,7 +6,6 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -37,21 +36,14 @@ const (
 
 // Status values of a join request.
 const (
-	StatusPending  = "pending"
-	StatusApproved = "approved"
-	StatusDenied   = "denied"
-	StatusExpired  = "expired"
+	StatusPending  = fleet.StatusPending
+	StatusApproved = fleet.StatusApproved
+	StatusDenied   = fleet.StatusDenied
+	StatusExpired  = fleet.StatusExpired
 )
 
-// Pending is an open join request, for `oversire group requests` and the app.
-type Pending struct {
-	Request   string          `json:"request"`
-	Machine   string          `json:"machine"`
-	Host      string          `json:"host"`
-	Kind      wire.DeviceKind `json:"kind"`
-	Confirm   string          `json:"confirm"`
-	ExpiresAt time.Time       `json:"expiresAt"`
-}
+// Pending is an open join request.
+type Pending = fleet.Pending
 
 type request struct {
 	wire.JoinRequest
@@ -62,9 +54,7 @@ type request struct {
 }
 
 // Rows writes the rows of the daemon (capture.Writer).
-type Rows interface {
-	AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventDraft)
-}
+type Rows = fleet.Rows
 
 // Joins runs the join flows: codes (invite, offer) and requests that wait for approval.
 type Joins struct {
@@ -143,7 +133,7 @@ func (j *Joins) paired(ctx context.Context, res wire.JoinResult, by string, who 
 	if i < 0 {
 		return
 	}
-	j.Rows.AddFor(ctx, wire.DaemonSession{}, deviceRow(res.Group.Devices[i], wire.KindDevicePaired, "paired",
+	j.Rows.Add(ctx, deviceRow(res.Group.Devices[i], wire.KindDevicePaired, "paired",
 		"Paired "+res.Group.Devices[i].Name, map[string]string{"by": by}, who, j.clock()))
 }
 
@@ -160,7 +150,7 @@ func deviceRow(d wire.GroupDevice, kind, suffix, summary string, more map[string
 func (j *Joins) AddBrowser(ctx context.Context, name string, a wire.WebAccess, who server.Who) (wire.GroupDevice, error) {
 	d, err := j.store.AddWeb(name)
 	if err == nil && j.Rows != nil {
-		j.Rows.AddFor(ctx, wire.DaemonSession{}, deviceRow(d, wire.KindDevicePaired, "paired", "Paired "+d.Name,
+		j.Rows.Add(ctx, deviceRow(d, wire.KindDevicePaired, "paired", "Paired "+d.Name,
 			map[string]string{"by": "code", "access": string(a)}, who, j.clock()))
 	}
 	return d, err
@@ -176,7 +166,7 @@ func (j *Joins) AccessChanged(ctx context.Context, d wire.GroupDevice, a wire.We
 		level = "read and answer"
 	}
 	at := j.clock()
-	j.Rows.AddFor(ctx, wire.DaemonSession{}, deviceRow(d, wire.KindDeviceAccessChanged, "access:"+strconv.FormatInt(at.UnixMilli(), 10),
+	j.Rows.Add(ctx, deviceRow(d, wire.KindDeviceAccessChanged, "access:"+strconv.FormatInt(at.UnixMilli(), 10),
 		"Changed "+d.Name+" to "+level, map[string]string{"access": string(a)}, who, at))
 }
 
@@ -243,11 +233,11 @@ func (j *Joins) Pending() []Pending {
 
 // Decide approves or denies a join request.
 func (j *Joins) Decide(id string, approve bool) error {
-	return j.decide(context.Background(), id, approve, server.Who{Type: wire.ActorHuman, Via: "daemon"})
+	return j.DecideAs(context.Background(), id, approve, server.Who{Type: wire.ActorHuman, Via: "daemon"})
 }
 
-// decide is Decide. who is the caller for the device.paired row.
-func (j *Joins) decide(ctx context.Context, id string, approve bool, who server.Who) error {
+// DecideAs is Decide. who is the caller for the device.paired row.
+func (j *Joins) DecideAs(ctx context.Context, id string, approve bool, who server.Who) error {
 	j.mu.Lock()
 	q, ok := j.requests[id]
 	switch {
@@ -313,8 +303,8 @@ func (j *Joins) pruneLocked() {
 	}
 }
 
-// allow counts a call of a public join route from addr.
-func (j *Joins) allow(addr string) bool {
+// Allow counts a call of a public join route from addr.
+func (j *Joins) Allow(addr string) bool {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		host = addr
@@ -437,132 +427,6 @@ func (j *Joins) Admit(ctx context.Context, host, code string) error {
 		return fmt.Errorf("admit %s: %w", host, err)
 	}
 	return nil
-}
-
-// Routes gives the join routes.
-func (j *Joins) Routes() []server.Route {
-	return []server.Route{
-		{Pattern: "POST /v1/group/invites", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
-			inv, err := j.Invite()
-			reply(w, inv, err)
-		}},
-		{Pattern: "POST /v1/group/offers", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
-			inv, err := j.Offer()
-			reply(w, inv, err)
-		}},
-		{Pattern: "POST /v1/group/requests", Access: server.Public, Handle: j.Limited(func(w http.ResponseWriter, r *http.Request) {
-			var req wire.JoinRequest
-			if err := readJSON(r, &req); err != nil {
-				writeErr(w, err)
-				return
-			}
-			if req.Code != "" {
-				writeErr(w, ErrBadInput)
-				return
-			}
-			p, err := j.Request(req)
-			reply(w, p, err)
-		})},
-		{Pattern: "GET /v1/group/requests", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
-			server.WriteJSON(w, http.StatusOK, j.Pending())
-		}},
-		{Pattern: "GET /v1/group/requests/{id}", Access: server.Public, Handle: func(w http.ResponseWriter, r *http.Request) {
-			res, status, err := j.Poll(r.PathValue("id"), r.URL.Query().Get("nonce"))
-			switch {
-			case err != nil:
-				writeErr(w, err)
-			case status == StatusApproved:
-				server.WriteJSON(w, http.StatusOK, res)
-			case status == StatusDenied:
-				server.WriteJSON(w, http.StatusForbidden, errorBody{Status: status, Error: ErrDenied.Error()})
-			case status == StatusExpired:
-				server.WriteJSON(w, http.StatusGone, errorBody{Status: status, Error: ErrExpired.Error()})
-			default:
-				server.WriteJSON(w, http.StatusAccepted, errorBody{Status: status})
-			}
-		}},
-		{Pattern: "POST /v1/group/requests/{id}/approve", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
-			reply(w, map[string]bool{"ok": true}, j.decide(r.Context(), r.PathValue("id"), true, approver(r, j.store.Self().Machine)))
-		}},
-		{Pattern: "POST /v1/group/requests/{id}/deny", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
-			reply(w, map[string]bool{"ok": true}, j.decide(r.Context(), r.PathValue("id"), false, approver(r, j.store.Self().Machine)))
-		}},
-		{Pattern: "POST /v1/group/join", Access: server.Public, Handle: j.Limited(func(w http.ResponseWriter, r *http.Request) {
-			var req wire.JoinRequest
-			if err := readJSON(r, &req); err != nil {
-				writeErr(w, err)
-				return
-			}
-			res, err := j.Join(r.Context(), req)
-			reply(w, res, err)
-		})},
-		{Pattern: "POST /v1/group/offer", Access: server.Public, Handle: j.Limited(func(w http.ResponseWriter, r *http.Request) {
-			var inv wire.GroupInvite
-			if err := readJSON(r, &inv); err != nil {
-				writeErr(w, err)
-				return
-			}
-			g, err := j.TakeOffer(r.Context(), inv)
-			reply(w, g, err)
-		})},
-		{Pattern: "POST /v1/group/enter", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
-			var in struct{ Host, Code string }
-			if err := readJSON(r, &in); err != nil {
-				writeErr(w, err)
-				return
-			}
-			g, err := j.Enter(r.Context(), in.Host, in.Code)
-			reply(w, g, err)
-		}},
-		{Pattern: "POST /v1/group/ask", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
-			var in struct{ Host string }
-			if err := readJSON(r, &in); err != nil {
-				writeErr(w, err)
-				return
-			}
-			p, err := j.Ask(r.Context(), in.Host)
-			reply(w, p, err)
-		}},
-		{Pattern: "POST /v1/group/admit", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
-			var in struct{ Host, Code string }
-			if err := readJSON(r, &in); err != nil {
-				writeErr(w, err)
-				return
-			}
-			reply(w, map[string]bool{"ok": true}, j.Admit(r.Context(), in.Host, in.Code))
-		}},
-	}
-}
-
-// approver is the caller of an approve. A person approves a device, also through the CLI of an agent.
-func approver(r *http.Request, self string) server.Who {
-	return server.Who{Type: wire.ActorHuman, Via: server.WhoCalls(r, self).Via}
-}
-
-// Limited applies the rate limit of the public join routes, for each peer address.
-func (j *Joins) Limited(h http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if !j.allow(r.RemoteAddr) {
-			writeErr(w, ErrRate)
-			return
-		}
-		h(w, r)
-	}
-}
-
-func reply(w http.ResponseWriter, v any, err error) {
-	if err != nil {
-		var re *RemoteError
-		if errors.As(err, &re) {
-			var b errorBody
-			_ = json.Unmarshal(re.Body, &b) // an answer with no JSON has no status
-			server.WriteJSON(w, http.StatusBadGateway, errorBody{Error: err.Error(), Status: b.Status})
-			return
-		}
-		writeErr(w, err)
-		return
-	}
-	server.WriteJSON(w, http.StatusOK, v)
 }
 
 func newCode() string {

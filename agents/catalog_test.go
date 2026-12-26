@@ -114,7 +114,7 @@ func newFixture(t *testing.T) *fixture {
 			BaseURL: "https://api.z.ai/api/anthropic", Env: []wire.AgentEnvVar{}},
 		"codex:key": {ID: "codex:key", Harness: "codex", Provider: wire.ProviderOpenAI, Login: wire.AccountLoginAPIKey, SecretKey: "OPENAI_API_KEY", Env: []wire.AgentEnvVar{}},
 	}}
-	l, err := store.Open(filepath.Join(t.TempDir(), "store.db"), func() time.Time { return f.now })
+	l, err := store.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), func() time.Time { return f.now })
 	if err != nil {
 		t.Fatal(err)
 	}

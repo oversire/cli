@@ -86,7 +86,7 @@ func (r *Runner) Run(ctx context.Context) error {
 
 func (r *Runner) emit(ctx context.Context, d wire.EventDraft) {
 	if r.events != nil {
-		r.events.Add(ctx, "", d)
+		r.events.AddSession(ctx, "", d)
 	}
 }
 

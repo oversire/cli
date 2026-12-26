@@ -19,6 +19,7 @@ import (
 
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/provider/oversire"
 	"github.com/oversire/cli/server"
@@ -33,6 +34,14 @@ type fakeTaker struct {
 	err         error
 	calls       int
 }
+
+// The bodies of the routes, as a client reads them.
+type (
+	errorBody    struct{ Error, Status string }
+	homeRefusal  struct{ Error, Home string }
+	homeMove     = fleet.HomeMove
+	homeRecovery = fleet.HomeRecovery
+)
 
 func (f *fakeTaker) TakeHome(_ context.Context, base, token string) (int, bool, error) {
 	f.calls++

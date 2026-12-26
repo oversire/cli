@@ -23,7 +23,6 @@ import (
 
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -40,16 +39,17 @@ const (
 	keySize       = 32
 )
 
+// Errors of the group (internal/fleet).
 var (
-	ErrNoGroup     = errors.New("group: this machine has no group")
-	ErrOtherGroup  = errors.New("group: the roster is of another group")
-	ErrRemoved     = errors.New("group: this machine was removed from the group")
-	ErrNotFound    = errors.New("group: no such machine or device")
-	ErrSelf        = errors.New("group: this machine cannot remove itself")
-	ErrConflict    = errors.New("group: a rotate on a machine with a lower name wins")
-	ErrDaemonLeave = errors.New("group: a daemon leaves through group remove on a member")
+	ErrNoGroup     = fleet.ErrNoGroup
+	ErrOtherGroup  = fleet.ErrOtherGroup
+	ErrRemoved     = fleet.ErrRemoved
+	ErrNotFound    = fleet.ErrNotFound
+	ErrSelf        = fleet.ErrSelf
+	ErrConflict    = fleet.ErrConflict
+	ErrDaemonLeave = fleet.ErrDaemonLeave
 	// ErrNotHome: the machine is not the home of the group (RecoverHome).
-	ErrNotHome = errors.New("group: that machine is not the home")
+	ErrNotHome = fleet.ErrNotHome
 )
 
 // Times of DeviceSeen.
@@ -73,7 +73,7 @@ type stored struct {
 	Rekeying  bool       `json:"rekeying,omitempty"`
 }
 
-// Store holds the group of this machine. It implements server.Verifier.
+// Store holds the group of this machine.
 type Store struct {
 	Log *slog.Logger
 
@@ -764,54 +764,55 @@ func (s *Store) TakeRekey(from, secret string) error {
 	return s.saveLocked()
 }
 
-// Verify checks a credential: the HMAC, the group id, a revoked device and a removed machine.
-func (s *Store) Verify(token string) (server.Caller, bool) {
+// Verify checks a credential: the HMAC, the group id, a revoked device and a removed machine. It gives the device
+// of the credential, with the name of the roster.
+func (s *Store) Verify(token string) (wire.GroupDevice, bool) {
 	rest, ok := strings.CutPrefix(token, tokenPrefix)
 	if !ok {
-		return server.Caller{}, false
+		return wire.GroupDevice{}, false
 	}
 	body, mac, ok := strings.Cut(rest, ".")
 	if !ok {
-		return server.Caller{}, false
+		return wire.GroupDevice{}, false
 	}
 	sum, err := base64.RawURLEncoding.DecodeString(mac)
 	if err != nil {
-		return server.Caller{}, false
+		return wire.GroupDevice{}, false
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(body)
 	if err != nil {
-		return server.Caller{}, false
+		return wire.GroupDevice{}, false
 	}
 	var p payload
 	if json.Unmarshal(raw, &p) != nil {
-		return server.Caller{}, false
+		return wire.GroupDevice{}, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.g == nil || s.key == nil {
-		return server.Caller{}, false
+		return wire.GroupDevice{}, false
 	}
 	good := hmac.Equal(sum, sign(s.key, body))
 	if s.prev != nil && s.clock().Before(s.prevUntil) {
 		good = hmac.Equal(sum, sign(s.prev, body)) || good
 	}
 	if !good || p.G != s.g.ID || slices.Contains(s.g.Revoked, p.D) {
-		return server.Caller{}, false
+		return wire.GroupDevice{}, false
 	}
 	for _, r := range s.g.Removed {
 		if r.Machine == p.M && r.At.Unix() >= p.Iat {
-			return server.Caller{}, false
+			return wire.GroupDevice{}, false
 		}
 	}
 	// A paired browser has a session on the home, never a group credential.
 	if p.K == string(wire.DeviceWeb) {
-		return server.Caller{}, false
+		return wire.GroupDevice{}, false
 	}
-	c := server.Caller{DeviceID: p.D, Kind: p.K, Machine: p.M}
+	c := wire.GroupDevice{DeviceID: p.D, Kind: wire.DeviceKind(p.K), Machine: p.M}
 	for _, d := range s.g.Devices {
 		if d.DeviceID == p.D {
 			if d.Kind == wire.DeviceWeb {
-				return server.Caller{}, false
+				return wire.GroupDevice{}, false
 			}
 			c.Name = d.Name
 		}

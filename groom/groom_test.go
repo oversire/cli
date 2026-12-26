@@ -208,7 +208,7 @@ func newRig(t *testing.T) *rig {
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), nil)
 	r.must(err)
 	t.Cleanup(func() { m.Close() })
-	oplog, err := store.Open(filepath.Join(dir, "store.db"), time.Now)
+	oplog, err := store.Open(filepath.Join(dir, "store.db"), store.Shapes(), time.Now)
 	r.must(err)
 	t.Cleanup(func() { oplog.Close() })
 	r.oplog = oplog
@@ -686,7 +686,7 @@ func TestGroomLineIsAtomic(t *testing.T) {
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), nil)
 	r.must(err)
 	t.Cleanup(func() { m.Close() })
-	oplog, err := store.Open(filepath.Join(dir, "store.db"), time.Now)
+	oplog, err := store.Open(filepath.Join(dir, "store.db"), store.Shapes(), time.Now)
 	r.must(err)
 	t.Cleanup(func() { oplog.Close() })
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})

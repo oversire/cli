@@ -106,7 +106,7 @@ func newOpsRig(t *testing.T) *opsRig {
 	}
 	r.put(mdoc(wire.MirrorCIState, "home", wire.CIStateDoc{AsOf: t0, Source: wire.CISourcePoll,
 		Repos: []wire.CIRepoState{repo("fake/app"), repo("other/app")}}), runsDoc("fake/app", runs...))
-	oplog, err := store.Open(filepath.Join(t.TempDir(), "store.db"), r.clk.now)
+	oplog, err := store.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), r.clk.now)
 	if err != nil {
 		t.Fatal(err)
 	}

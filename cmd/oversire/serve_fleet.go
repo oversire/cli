@@ -82,7 +82,7 @@ func (c *cli) buildFleet(ctx context.Context, p *parts) error {
 	if serveCfg.UseTailscale() {
 		syncer.WithSelfAddrs(tailnet.Addrs)
 	}
-	oplog, err := homestore.Open(filepath.Join(data, "store.db"), time.Now)
+	oplog, err := homestore.Open(filepath.Join(data, "store.db"), homestore.Shapes(), time.Now)
 	if err != nil {
 		return err
 	}
@@ -103,8 +103,8 @@ func (c *cli) buildKeeper(ctx context.Context, p *parts) error {
 		Home: func() string { _, home := store.Info(); return home },
 		Self: cfg.Machine(), Path: filepath.Join(data, "owner.json"), Remote: peer.New(http.DefaultClient),
 		Fresh: func() bool { _, ok := mirrors.Source(); return !ok }, Log: c.log})
-	storeRoutes := homestore.NewRoutes(oplog, store, peer.New(http.DefaultClient), c.log)
-	p.leases, p.keeper, p.storeRoutes = leases, keeper, storeRoutes
+	storeTaker := homestore.NewTaker(oplog, peer.New(http.DefaultClient), c.log)
+	p.leases, p.keeper, p.storeTaker = leases, keeper, storeTaker
 	return nil
 }
 

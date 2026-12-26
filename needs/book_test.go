@@ -36,7 +36,7 @@ type world struct {
 
 func book(t *testing.T, w *world, clock *time.Time) *needs.Book {
 	t.Helper()
-	log, err := store.Open(filepath.Join(t.TempDir(), "store.db"), nil)
+	log, err := store.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

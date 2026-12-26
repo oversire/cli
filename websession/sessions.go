@@ -15,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -51,7 +50,7 @@ type Roster interface {
 	AddBrowser(ctx context.Context, name string, a wire.WebAccess, who server.Who) (wire.GroupDevice, error)
 	LeaveDevice(ctx context.Context, id string, who server.Who) error
 	AccessChanged(ctx context.Context, d wire.GroupDevice, a wire.WebAccess, who server.Who)
-	Limited(http.HandlerFunc) http.HandlerFunc
+	Allow(addr string) bool
 }
 
 type session struct {

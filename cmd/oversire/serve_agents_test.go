@@ -55,7 +55,7 @@ func agentActions(t *testing.T) *action.Book {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
-	oplog, err := store.Open(filepath.Join(dir, "store.db"), nil)
+	oplog, err := store.Open(filepath.Join(dir, "store.db"), store.Shapes(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -163,7 +163,7 @@ func TestFlaky(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := &flakyRig{rig: newRig(t)}
-			oplog, err := store.Open(filepath.Join(t.TempDir(), "store.db"), func() time.Time { return r.now })
+			oplog, err := store.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), func() time.Time { return r.now })
 			r.must(err)
 			t.Cleanup(func() { oplog.Close() })
 			r.marks = store.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" })

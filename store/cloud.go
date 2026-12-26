@@ -330,7 +330,7 @@ func (s *CloudSync) rebuild(ctx context.Context, a cloudAccount, f *cloudFile) e
 func (s *CloudSync) take(ops []wire.StoreOp) error {
 	var good []wire.StoreOp
 	for _, op := range ops {
-		err := check(op, "op")
+		err := s.o.Log.check(op, "op")
 		if err == nil && !slices.Contains(cloudBoth, op.Collection) && !slices.Contains(HubOnly, op.Collection) {
 			err = errors.New("the collection does not come from the cloud")
 		}

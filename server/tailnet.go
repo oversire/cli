@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/oversire/cli/internal/fleet"
 )
 
 // Runner runs a child process (proc.Local).
@@ -29,8 +31,8 @@ var tailnetRanges = []netip.Prefix{
 	netip.MustParsePrefix("fd7a:115c:a1e0::/48"),
 }
 
-// ErrTailscaleDown is a Tailscale CLI that gives text in place of JSON, for example "The Tailscale GUI failed to start".
-var ErrTailscaleDown = errors.New("Tailscale does not answer")
+// ErrTailscaleDown is a Tailscale CLI that gives text in place of JSON.
+var ErrTailscaleDown = fleet.ErrTailscaleDown
 
 // Tailnet finds the tailnet addresses and peers of this machine.
 type Tailnet struct {

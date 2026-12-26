@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/lease"
 	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/server"
@@ -62,14 +63,14 @@ func newNodeV(t *testing.T, name, version string, clock *fakeClock) *node {
 	// Each OS of the CI runs the moves of the home.
 	n.syncer = NewSyncer(n.store, peertest.Remote{}, nil, slog.New(slog.DiscardHandler)).WithOS("linux")
 
-	routes := append(n.joins.Routes(), n.syncer.Routes()...)
+	routes := n.routes()
 	routes = append(routes, server.Route{Pattern: "GET /v1/whoami", Access: server.Public, Handle: func(w http.ResponseWriter, r *http.Request) {
 		id, home := n.store.Info()
 		server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: name, Group: id, Home: home, Features: []string{wire.FeatureActions, wire.FeatureTickets}})
 	}})
 	// The lease routes answer 409 on a daemon that is not the home.
 	leases := lease.NewBook(filepath.Join(t.TempDir(), "leases.json"), clock.Now)
-	routes = append(routes, lease.NewRoutes(leases, n.store).Routes()...)
+	routes = append(routes, webserver.LeaseRoutes(leases, n.store)...)
 	for _, r := range routes {
 		loopMux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
 			r.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true})))
@@ -79,7 +80,7 @@ func newNodeV(t *testing.T, name, version string, clock *fakeClock) *node {
 		}
 		netMux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
 			token, _ := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
-			c, ok := n.store.Verify(token)
+			c, ok := webserver.Devices{DeviceRoster: n.store}.Verify(token)
 			if !ok && r.Access == server.Member {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
@@ -98,6 +99,12 @@ func newNodeV(t *testing.T, name, version string, clock *fakeClock) *node {
 		})
 	}
 	return n
+}
+
+// routes gives the join and roster routes, as the daemon wires them.
+func (n *node) routes() []server.Route {
+	discover := func(ctx context.Context, peers []server.Peer) any { return n.syncer.Discover(ctx, peers) }
+	return append(webserver.JoinRoutes(n.joins, n.store.Self), webserver.GroupRoutes(n.store, n.syncer, discover)...)
 }
 
 // addr is the host:port of the Tailscale listener.
@@ -337,7 +344,7 @@ func TestRouteTable(t *testing.T) {
 		"POST /v1/group/rotate":                server.HostOnly,
 		"GET /v1/group/peers":                  server.HostOnly,
 	}
-	routes := append(n.joins.Routes(), n.syncer.Routes()...)
+	routes := n.routes()
 	if len(routes) != len(want) {
 		t.Fatalf("%d routes, want %d", len(routes), len(want))
 	}
@@ -735,7 +742,7 @@ func loopOrder(t *testing.T, n *node) int {
 // bareOrder calls the handler of POST /v1/group/take-home on n with no caller in the request.
 func bareOrder(t *testing.T, n *node) int {
 	t.Helper()
-	for _, r := range n.syncer.Routes() {
+	for _, r := range n.routes() {
 		if r.Pattern == "POST /v1/group/take-home" {
 			rec := httptest.NewRecorder()
 			r.Handle(rec, httptest.NewRequest(http.MethodPost, "/v1/group/take-home", nil))

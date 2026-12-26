@@ -104,7 +104,7 @@ func TestExplainRun(t *testing.T) {
 			if err := client.SetKey(context.Background(), wire.AIKeySet{Key: "test-key-0001"}); err != nil {
 				t.Fatal(err)
 			}
-			oplog, err := store.Open(filepath.Join(dir, "store.db"), time.Now)
+			oplog, err := store.Open(filepath.Join(dir, "store.db"), store.Shapes(), time.Now)
 			if err != nil {
 				t.Fatal(err)
 			}

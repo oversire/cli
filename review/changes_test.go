@@ -151,7 +151,7 @@ func newPulls(t *testing.T, s setup) *pulls {
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), time.Now)
 	must(err)
 	t.Cleanup(func() { m.Close() })
-	oplog, err := store.Open(filepath.Join(dir, "store.db"), time.Now)
+	oplog, err := store.Open(filepath.Join(dir, "store.db"), store.Shapes(), time.Now)
 	must(err)
 	t.Cleanup(func() { oplog.Close() })
 

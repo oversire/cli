@@ -21,7 +21,7 @@ func init() {
 
 func TestNeeds(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	log, err := store.Open(filepath.Join(t.TempDir(), "store.db"), nil)
+	log, err := store.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

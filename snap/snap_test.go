@@ -157,7 +157,7 @@ func newRig(t *testing.T) *rig {
 	must(d.PutProject(t.Context(), poll.TrackerRead{Summary: fake, FetchedAt: r.now, Intake: []provider.IntakeItem{},
 		Items: []provider.Item{{ID: "i1", Key: "FAKE-1", Title: "Fix the door", URL: "https://x/FAKE-1"}}}, nil))
 	must(d.PutProject(t.Context(), poll.TrackerRead{Summary: other, FetchedAt: r.now}, nil))
-	oplog, err := store.Open(filepath.Join(dir, "store.db"), clock)
+	oplog, err := store.Open(filepath.Join(dir, "store.db"), store.Shapes(), clock)
 	must(err)
 	t.Cleanup(func() { oplog.Close() })
 	r.set, err = settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: rows{r}})

@@ -51,7 +51,7 @@ func TestQuestionLs(t *testing.T) {
 // With no app, the daemon lists and hides the questions, and takes the action of a session result.
 func TestQuestionsAndResultsOfTheDaemon(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	ops, err := store.Open(filepath.Join(t.TempDir(), "store.db"), time.Now)
+	ops, err := store.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}

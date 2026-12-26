@@ -143,18 +143,18 @@ func TestRateLimit(t *testing.T) {
 	s, _ := newTestStore(t, clock, "mbp")
 	j := NewJoins(s, peertest.Remote{}, nil, clock.Now)
 	for range RateLimit {
-		if !j.allow("100.64.0.2:5555") {
+		if !j.Allow("100.64.0.2:5555") {
 			t.Fatal("refused too early")
 		}
 	}
-	if j.allow("100.64.0.2:6666") {
+	if j.Allow("100.64.0.2:6666") {
 		t.Fatal("not limited")
 	}
-	if !j.allow("100.64.0.3:5555") {
+	if !j.Allow("100.64.0.3:5555") {
 		t.Fatal("other peer limited")
 	}
 	clock.Add(RateWindow)
-	if !j.allow("100.64.0.2:5555") {
+	if !j.Allow("100.64.0.2:5555") {
 		t.Fatal("still limited after the window")
 	}
 }

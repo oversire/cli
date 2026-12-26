@@ -142,7 +142,7 @@ func newRig(t *testing.T) *rig {
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), clock)
 	r.must(err)
 	t.Cleanup(func() { m.Close() })
-	r.store, err = store.Open(filepath.Join(dir, "store.db"), clock)
+	r.store, err = store.Open(filepath.Join(dir, "store.db"), store.Shapes(), clock)
 	r.must(err)
 	t.Cleanup(func() { r.store.Close() })
 	r.settings, err = settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})

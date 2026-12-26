@@ -109,7 +109,7 @@ func newBook(t *testing.T, accounts ...string) *bookFixture {
 	t.Helper()
 	f := &bookFixture{events: &fakeEvents{}, usage: &fakeUsage{}, zone: berlin(t)}
 	f.now = day("2026-12-14 12:00", f.zone)
-	log, err := store.Open(filepath.Join(t.TempDir(), "store.db"), func() time.Time { return f.now })
+	log, err := store.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), func() time.Time { return f.now })
 	if err != nil {
 		t.Fatal(err)
 	}

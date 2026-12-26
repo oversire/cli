@@ -95,7 +95,7 @@ func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider
 	must(err)
 	t.Cleanup(func() { m.Close() })
 	r := &rig{t: t, rows: &rows{}, at: now}
-	oplog, err := store.Open(filepath.Join(dir, "store.db"), func() time.Time {
+	oplog, err := store.Open(filepath.Join(dir, "store.db"), store.Shapes(), func() time.Time {
 		if f := r.onHLC; f != nil {
 			r.onHLC = nil
 			f()

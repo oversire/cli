@@ -98,7 +98,7 @@ type Bindings interface {
 
 // EventAdder takes the event rows (capture.Writer).
 type EventAdder interface {
-	Add(ctx context.Context, session string, d wire.EventDraft)
+	AddSession(ctx context.Context, session string, d wire.EventDraft)
 }
 
 // Engine keeps the reviews of this machine. mu guards the records and the roots.
@@ -850,7 +850,7 @@ func (e *Engine) eventBy(ctx context.Context, session, key, id, kind string, act
 		d.Via = "cli"
 	}
 	d.Payload, _ = json.Marshal(payload)
-	e.d.Events.Add(ctx, session, d)
+	e.d.Events.AddSession(ctx, session, d)
 }
 
 func (e *Engine) now() time.Time { return e.d.Clock().UTC().Truncate(time.Second) }

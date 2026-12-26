@@ -474,7 +474,7 @@ func TestPaceBindMapsEachKind(t *testing.T) {
 
 // A bind on the home is in the index, and calls the sender of the bindings page.
 func TestFollowBindings(t *testing.T) {
-	log, err := store.Open(filepath.Join(t.TempDir(), "store.db"), time.Now)
+	log, err := store.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}

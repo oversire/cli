@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -65,7 +66,7 @@ func (s *Sessions) Routes(srv *server.Server, https *HTTPS) []server.Route {
 			srv.ClearWebCookie(w, r)
 			server.WriteJSON(w, http.StatusOK, ok)
 		}},
-		{Pattern: "POST /v1/web/pair", Access: server.Public, Handle: s.roster.Limited(func(w http.ResponseWriter, r *http.Request) {
+		{Pattern: "POST /v1/web/pair", Access: server.Public, Handle: webserver.Limited(s.roster.Allow, func(w http.ResponseWriter, r *http.Request) {
 			c, _ := server.CallerFrom(r.Context())
 			switch {
 			case c.Loopback:

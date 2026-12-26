@@ -17,6 +17,7 @@ import (
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/core/config"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/lease"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -66,11 +67,12 @@ func groupDaemon(t *testing.T, c *cli, extra ...server.Route) (*group.Store, *gr
 	}
 	joins := group.NewJoins(store, peer.New(http.DefaultClient), nil, nil)
 	leases := lease.NewBook(filepath.Join(t.TempDir(), "leases.json"), time.Now)
-	routes := append(joins.Routes(), group.NewSyncer(store, peer.New(http.DefaultClient), nil, nil).Routes()...)
+	routes := append(webserver.JoinRoutes(joins, store.Self),
+		webserver.GroupRoutes(store, group.NewSyncer(store, peer.New(http.DefaultClient), nil, nil), nil)...)
 	keeper := lease.NewKeeper(lease.KeeperOptions{Book: leases, IsHome: func() bool { return true }, Home: func() string { return "mbp" },
 		Self: "mbp", Path: filepath.Join(t.TempDir(), "owner.json"), Fresh: func() bool { return false }})
-	routes = append(append(routes, keeper.Routes(store)...), extra...)
-	for _, r := range append(routes, lease.NewRoutes(leases, store).Routes()...) {
+	routes = append(append(routes, webserver.StateOwnerRoutes(keeper, "mbp", store)...), extra...)
+	for _, r := range append(routes, webserver.LeaseRoutes(leases, store)...) {
 		mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
 			if req.Method != http.MethodGet && req.Header.Get("Content-Type") != "application/json" {
 				http.Error(w, "content type", http.StatusForbidden)
@@ -115,7 +117,7 @@ func TestGroupCommands(t *testing.T) {
 	mbaWindows := true
 	member := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		caller, ok := store.Verify(token)
+		caller, ok := webserver.Devices{DeviceRoster: store}.Verify(token)
 		switch {
 		case r.URL.Path == "/v1/whoami":
 			server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mba", Group: id, Features: []string{wire.FeatureActions}})

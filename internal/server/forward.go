@@ -1,4 +1,4 @@
-package ci
+package server
 
 import (
 	"errors"
@@ -9,27 +9,25 @@ import (
 	"syscall"
 
 	"github.com/oversire/cli/internal/core/obs"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/fleet"
 )
 
-// ForwardedHeader marks a request that a member daemon sent to home.
-const ForwardedHeader = server.ForwardedHeader
-
-// HomeFinder is the group (group.Store). The mirror home is the home of the group also when the group has a cloud.
-type HomeFinder interface {
+// Homes is the group as Forward uses it (group.Store). The mirror home is the home of the group also when the group
+// has a cloud.
+type Homes interface {
 	MirrorHome() (base, token string, self bool)
 	Info() (id, home string)
-	Self() wire.GroupMember
+	Self() fleet.GroupMember
 }
 
-// Forward sends a /v1/ci request of a member daemon to home. Only home has the mirror.
+// Forward sends a request of a member daemon to home. Only home has the data.
 type Forward struct {
-	g      HomeFinder
+	g      Homes
 	client *http.Client
 }
 
-func NewForward(g HomeFinder, client *http.Client) *Forward {
+// NewForward makes the forward of the group g.
+func NewForward(g Homes, client *http.Client) *Forward {
 	return &Forward{g: g, client: client}
 }
 
@@ -43,7 +41,7 @@ func (f *Forward) Wrap(next http.HandlerFunc) http.HandlerFunc {
 		}
 		_, home := f.g.Info()
 		if req.Header.Get(ForwardedHeader) != "" {
-			server.WriteJSON(w, http.StatusConflict, map[string]string{"error": home + " is home", "home": home})
+			WriteJSON(w, http.StatusConflict, map[string]string{"error": home + " is home", "home": home})
 			return
 		}
 		f.send(w, req, base, token, home)
@@ -53,7 +51,7 @@ func (f *Forward) Wrap(next http.HandlerFunc) http.HandlerFunc {
 func (f *Forward) send(w http.ResponseWriter, req *http.Request, base, token, home string) {
 	out, err := http.NewRequestWithContext(req.Context(), req.Method, base+req.URL.Path, req.Body)
 	if err != nil {
-		server.WriteError(w, http.StatusBadGateway, f.noRoute(home))
+		WriteError(w, http.StatusBadGateway, f.noRoute(home))
 		return
 	}
 	out.ContentLength = req.ContentLength
@@ -64,11 +62,11 @@ func (f *Forward) send(w http.ResponseWriter, req *http.Request, base, token, ho
 	out.Header.Set("Authorization", "Bearer "+token)
 	out.Header.Set(ForwardedHeader, "1")
 	obs.Inject(req.Context(), out.Header)
-	if agent := req.Header.Get(server.AgentHeader); agent != "" {
-		out.Header.Set(server.AgentHeader, agent)
+	if agent := req.Header.Get(AgentHeader); agent != "" {
+		out.Header.Set(AgentHeader, agent)
 	}
-	if c, _ := server.CallerFrom(req.Context()); c.Loopback {
-		out.Header.Set(server.ViaHeader, "cli@"+f.g.Self().Machine)
+	if c, _ := CallerFrom(req.Context()); c.Loopback {
+		out.Header.Set(ViaHeader, "cli@"+f.g.Self().Machine)
 	}
 	resp, err := f.client.Do(out)
 	if err != nil {
@@ -76,15 +74,15 @@ func (f *Forward) send(w http.ResponseWriter, req *http.Request, base, token, ho
 		switch {
 		case req.Context().Err() != nil:
 		case errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EHOSTUNREACH) || errors.As(err, &dns):
-			server.WriteError(w, http.StatusBadGateway, f.noRoute(home))
+			WriteError(w, http.StatusBadGateway, f.noRoute(home))
 		default:
-			server.WriteError(w, http.StatusServiceUnavailable, home+" (home) is offline.")
+			WriteError(w, http.StatusServiceUnavailable, home+" (home) is offline.")
 		}
 		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {
-		server.WriteError(w, http.StatusBadGateway, f.noRoute(home))
+		WriteError(w, http.StatusBadGateway, f.noRoute(home))
 		return
 	}
 	for _, h := range []string{"Content-Type", "Content-Disposition", "Retry-After"} {

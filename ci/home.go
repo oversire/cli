@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"time"
 
+	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -24,6 +26,18 @@ type HomeError struct {
 }
 
 func (e *HomeError) Error() string { return e.Text }
+
+// ForwardedHeader marks a request that a member daemon sent to home.
+const ForwardedHeader = server.ForwardedHeader
+
+// HomeFinder is the group (group.Store).
+type HomeFinder = webserver.Homes
+
+// Forward sends a route of a member daemon to home.
+type Forward = webserver.Forward
+
+// NewForward makes the forward of the group.
+var NewForward = webserver.NewForward
 
 // HomeClient calls the CI routes on the home daemon from the daemon of an agent machine.
 type HomeClient struct {

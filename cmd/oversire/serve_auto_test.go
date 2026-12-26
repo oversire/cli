@@ -81,7 +81,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), nil)
 	must(err)
 	defer m.Close()
-	oplog, err := store.Open(filepath.Join(dir, "store.db"), time.Now)
+	oplog, err := store.Open(filepath.Join(dir, "store.db"), store.Shapes(), time.Now)
 	must(err)
 	defer oplog.Close()
 	table := eventstest.Open(t, time.Now)

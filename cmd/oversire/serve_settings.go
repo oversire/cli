@@ -17,12 +17,10 @@ import (
 	"github.com/oversire/cli/agentaccount"
 	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/artifact"
-	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/catalog"
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/internal/core/event"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/lease"
@@ -303,17 +301,10 @@ func (h *homeSettings) shareTargets(svc *artifact.Service, syncer *group.Syncer)
 	})
 }
 
-// settingsRows writes the row of a change of the settings. No session made it.
-type settingsRows struct{ capt *capture.Writer }
-
-func (r settingsRows) Add(ctx context.Context, d event.Draft) {
-	r.capt.AddFor(ctx, wire.DaemonSession{}, d)
-}
-
 // buildSettings builds the settings of the home.
 func (c *cli) buildSettings(ctx context.Context, p *parts) error {
 	cfg, capt, mirrors, keeper := p.cfg, p.capt, p.mirrors, p.keeper
-	prefs := c.openSettings(cfg.Machine(), settingsRows{capt}, mirrors, keeper)
+	prefs := c.openSettings(cfg.Machine(), capt, mirrors, keeper)
 	p.prefs = prefs
 	return nil
 }

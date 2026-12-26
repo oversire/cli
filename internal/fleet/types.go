@@ -1,9 +1,31 @@
 package fleet
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"net/netip"
 	"time"
+
+	"github.com/oversire/cli/internal/core/event"
 )
+
+// Rows writes the rows of the daemon (capture.Writer).
+type Rows interface {
+	Add(ctx context.Context, d event.Draft)
+}
+
+// Peer is one node of `tailscale status --json`.
+type Peer struct {
+	Name   string // HostName
+	DNS    string // DNSName without the last dot
+	Addrs  []netip.Addr
+	Online bool
+	OS     string
+}
+
+// ErrTailscaleDown is a Tailscale CLI that gives text in place of JSON, for example "The Tailscale GUI failed to start".
+var ErrTailscaleDown = errors.New("Tailscale does not answer") //nolint:staticcheck // ST1005: Tailscale is a name.
 
 // NoWindowsHome is why a Windows machine does not become the home and runs nothing as home.
 const NoWindowsHome = "A Windows machine cannot be the home. The home is a macOS or a Linux machine."
@@ -125,6 +147,44 @@ type JoinResult struct {
 	Credential DeviceCredential `json:"credential"`
 }
 
+// Status values of a join request.
+const (
+	StatusPending  = "pending"
+	StatusApproved = "approved"
+	StatusDenied   = "denied"
+	StatusExpired  = "expired"
+)
+
+// Pending is an open join request, for `oversire group requests` and the app.
+type Pending struct {
+	Request   string     `json:"request"`
+	Machine   string     `json:"machine"`
+	Host      string     `json:"host"`
+	Kind      DeviceKind `json:"kind"`
+	Confirm   string     `json:"confirm"`
+	ExpiresAt time.Time  `json:"expiresAt"`
+}
+
+// HomeMove is the answer of POST /v1/group/home and POST /v1/group/take-home.
+type HomeMove struct {
+	OK      bool `json:"ok"`
+	Records int  `json:"records,omitempty"`
+	Offline bool `json:"offline,omitempty"`
+}
+
+// HomeRecovery is the answer of POST /v1/group/recover-home. Records is 0 in a recovery: the old home does not
+// answer, and the apps push their stores.
+type HomeRecovery struct {
+	OK            bool `json:"ok"`
+	Records       int  `json:"records"`
+	SilentSeconds int  `json:"silentSeconds"`
+}
+
+// RekeyBody carries a new secret from member to member after a rotate. Only daemons send and get it.
+type RekeyBody struct {
+	Secret string `json:"secret"`
+}
+
 // LeaseRequest is the body of POST /v1/leases/{name} on the home daemon.
 type LeaseRequest struct {
 	Holder     string `json:"holder"` // the store device id of the app
@@ -159,6 +219,12 @@ type Lease struct {
 
 // StoreSchema is the x-oversire-schema number of store.json.
 const StoreSchema = 2
+
+// Shapes checks a record of one collection of the home store. path names the record in the error text.
+type Shapes map[string]func(record any, path string) error
+
+// StorePageLimit is the largest count of ops in a page of GET /v1/store/ops.
+const StorePageLimit = 500
 
 // StoreOpKind is put or delete.
 type StoreOpKind string

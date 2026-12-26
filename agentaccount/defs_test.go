@@ -36,7 +36,7 @@ var person = server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mini"}
 func newDefs(t *testing.T) *defsFixture {
 	t.Helper()
 	f := &defsFixture{t: t, now: t0, ledger: newTestLedger(t)}
-	l, err := store.Open(filepath.Join(t.TempDir(), "store.db"), func() time.Time { return f.now })
+	l, err := store.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), func() time.Time { return f.now })
 	if err != nil {
 		t.Fatal(err)
 	}

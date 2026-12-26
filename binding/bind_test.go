@@ -77,7 +77,7 @@ func TestBind(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, person := context.Background(), server.Who{Type: wire.ActorHuman, Name: "ann"}
 			dir := t.TempDir()
-			log, err := store.Open(filepath.Join(dir, "store.db"), func() time.Time { return now })
+			log, err := store.Open(filepath.Join(dir, "store.db"), store.Shapes(), func() time.Time { return now })
 			if err != nil {
 				t.Fatal(err)
 			}

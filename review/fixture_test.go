@@ -270,7 +270,7 @@ func (f fakeBindings) Children(parent string) []wire.WorktreeBinding {
 }
 
 // Add takes the event rows of the engine.
-func (r *rig) Add(_ context.Context, session string, d wire.EventDraft) {
+func (r *rig) AddSession(_ context.Context, session string, d wire.EventDraft) {
 	r.mu.Lock()
 	if r.from == nil {
 		r.from = map[string]string{}

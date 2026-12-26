@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/wire"
 	_ "modernc.org/sqlite"
 )
@@ -27,7 +28,7 @@ const (
 	// MaxOps is the most ops in one POST.
 	MaxOps = 100
 	// PageLimit is the most ops in one pull page.
-	PageLimit = 500
+	PageLimit = fleet.StorePageLimit
 
 	maxRecordBytes = 32 * 1024
 )
@@ -45,7 +46,7 @@ var Synced = []string{
 var HubOnly = []string{"billing", "work-orders", "runners", "runner-sessions", "area-claims"}
 
 // DecodeOps reads the body of POST /v1/store/ops. A bad op rejects the whole batch.
-func DecodeOps(body []byte) ([]wire.StoreOp, error) {
+func (l *OpLog) DecodeOps(body []byte) ([]wire.StoreOp, error) {
 	var in struct {
 		Ops []json.RawMessage `json:"ops"`
 	}
@@ -59,7 +60,7 @@ func DecodeOps(body []byte) ([]wire.StoreOp, error) {
 			return nil, fmt.Errorf("ops[%d]: %v", i, err)
 		}
 		path := fmt.Sprintf("ops[%d]", i)
-		if err := check(op, path); err != nil {
+		if err := l.check(op, path); err != nil {
 			return nil, err
 		}
 		if err := hubWrites(op, path); err != nil {
@@ -71,7 +72,7 @@ func DecodeOps(body []byte) ([]wire.StoreOp, error) {
 }
 
 // check applies the rules of the contract and of the store to one op.
-func check(op wire.StoreOp, path string) error {
+func (l *OpLog) check(op wire.StoreOp, path string) error {
 	switch {
 	case op.Schema < 1:
 		return fail(path+".schema", "not an integer >= 1")
@@ -111,7 +112,7 @@ func check(op wire.StoreOp, path string) error {
 	if utf16Len(rec) > maxRecordBytes {
 		return fmt.Errorf("%s: record too large", path)
 	}
-	if s, ok := recordShapes[op.Collection]; ok {
+	if s, ok := l.shapes[op.Collection]; ok {
 		return s(rec, path+".record")
 	}
 	return nil
@@ -144,13 +145,14 @@ func utf16Len(record any) int {
 // OpLog is the op log of the store in SQLite. It has the tables of the cloud hub: ops, records and store_meta.
 type OpLog struct {
 	db      *sql.DB
+	shapes  fleet.Shapes
 	clock   func() time.Time
 	mu      sync.Mutex // one write at a time, so that a batch is atomic and seq grows
 	onApply []func(accepted []wire.StoreOp, head int)
 }
 
-// Open opens or makes the op log at path (<data>/store.db).
-func Open(path string, clock func() time.Time) (*OpLog, error) {
+// Open opens or makes the op log at path (<data>/store.db). shapes checks the records of an op.
+func Open(path string, shapes fleet.Shapes, clock func() time.Time) (*OpLog, error) {
 	if clock == nil {
 		clock = time.Now
 	}
@@ -174,7 +176,7 @@ func Open(path string, clock func() time.Time) (*OpLog, error) {
 		db.Close()
 		return nil, fmt.Errorf("store: open %s: %w", path, err)
 	}
-	return &OpLog{db: db, clock: clock}, nil
+	return &OpLog{db: db, shapes: shapes, clock: clock}, nil
 }
 
 // Close closes the database.

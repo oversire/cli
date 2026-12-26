@@ -685,6 +685,6 @@ func (p *Pilot) pauseRows(ctx context.Context, records map[string]wire.QueueAuto
 // row writes a row of autopilot with a fixed id: the events table keeps one.
 func (p *Pilot) row(ctx context.Context, kind, id, key, project, summary string, payload map[string]any) {
 	raw, _ := json.Marshal(payload) // maps of plain values
-	p.d.Rows.Add(ctx, "", wire.EventDraft{ID: id, Kind: kind, At: p.d.Now(), ActorType: autopilotActor.Type, Actor: autopilotActor.Name,
+	p.d.Rows.Add(ctx, wire.EventDraft{ID: id, Kind: kind, At: p.d.Now(), ActorType: autopilotActor.Type, Actor: autopilotActor.Name,
 		Via: autopilotActor.Via, Item: key, Project: project, Summary: summary, Payload: raw})
 }

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -30,12 +31,15 @@ var (
 	cliMBP    = server.Caller{DeviceID: "cli-mbp", Name: "oversire CLI on mbp", Kind: string(wire.DeviceCLI), Machine: "mbp"}
 )
 
+// refused is the 403 body of a caller that cannot hold the automations.
+type refused struct{ Error, Home string }
+
 // serveAs serves the routes with c as the caller of each request. ok false sends no caller. It gives the book.
 func serveAs(t *testing.T, g *fakeGroup, c server.Caller, ok bool) (*httptest.Server, *Book) {
 	t.Helper()
 	b, _, _ := newBook(t)
 	mux := http.NewServeMux()
-	for _, r := range NewRoutes(b, g).Routes() {
+	for _, r := range webserver.LeaseRoutes(b, g) {
 		if r.Access != server.Member {
 			t.Fatalf("%s: access %v", r.Pattern, r.Access)
 		}
@@ -113,7 +117,7 @@ func TestRoutesOnHome(t *testing.T) {
 func TestRoutesNotHome(t *testing.T) {
 	srv := serve(t, &fakeGroup{g: wire.Group{ID: "g", Home: "mbp"}, ok: true, self: "mba"})
 	code, data := call(t, srv, "POST", automations, req("a", false))
-	var e notHome
+	var e struct{ Home string }
 	if code != 409 || json.Unmarshal(data, &e) != nil || e.Home != "mbp" {
 		t.Fatalf("not home: %d %s", code, data)
 	}

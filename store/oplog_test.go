@@ -38,9 +38,14 @@ func hlc(ms int64, counter int, device string) string {
 	return fmt.Sprintf("%015d-%06d-%s", ms, counter, device)
 }
 
+// shaped is a log with no database, for the rules of one op.
+func shaped() *OpLog { return &OpLog{shapes: Shapes()} }
+
+func decodeOps(body []byte) ([]wire.StoreOp, error) { return shaped().DecodeOps(body) }
+
 func openLog(t *testing.T) *OpLog {
 	t.Helper()
-	l, err := Open(filepath.Join(t.TempDir(), "store.db"), func() time.Time { return start })
+	l, err := Open(filepath.Join(t.TempDir(), "store.db"), Shapes(), func() time.Time { return start })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,12 +174,12 @@ func TestRejectsBadBatches(t *testing.T) {
 		{"no ops", []byte(`{}`), "ops must be an array of at most 100"},
 	}
 	for _, c := range cases {
-		_, err := DecodeOps(c.body)
+		_, err := decodeOps(c.body)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got %v, want %q", c.name, err, c.want)
 		}
 	}
-	if _, err := DecodeOps(body(with(func(o *wire.StoreOp) { o.Schema = 1 }), del)); err != nil {
+	if _, err := decodeOps(body(with(func(o *wire.StoreOp) { o.Schema = 1 }), del)); err != nil {
 		t.Fatal("the schema before is still good:", err)
 	}
 }
@@ -257,13 +262,13 @@ func TestHLCOrder(t *testing.T) {
 
 func TestReopenKeepsTheLog(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "store.db")
-	l, err := Open(path, nil)
+	l, err := Open(path, Shapes(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	mustApply(t, l, storeOp(t, "put.json"))
 	l.Close()
-	l, err = Open(path, nil)
+	l, err = Open(path, Shapes(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +300,7 @@ func TestRecordFixturesPass(t *testing.T) {
 			}
 			rec, _ := os.ReadFile(p)
 			op := wire.StoreOp{Schema: 2, Collection: collection, ID: "x", Op: wire.StorePut, Record: rec, HLC: hlc(1, 0, "mac"), Device: "mac"}
-			if err := check(op, "op"); err != nil {
+			if err := shaped().check(op, "op"); err != nil {
 				t.Errorf("%s/%s: %v", kind, filepath.Base(p), err)
 			}
 		}
@@ -304,7 +309,7 @@ func TestRecordFixturesPass(t *testing.T) {
 
 func TestOpenMakesTheFolder(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "share", "oversire")
-	l, err := Open(filepath.Join(dir, "store.db"), nil)
+	l, err := Open(filepath.Join(dir, "store.db"), Shapes(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,7 +377,7 @@ func TestApplyHeadIsTheLastSeq(t *testing.T) {
 func agentPut(t *testing.T, collection string, record string) error {
 	t.Helper()
 	op := wire.StoreOp{Schema: 2, Collection: collection, ID: "x", Op: wire.StorePut, Record: json.RawMessage(record), HLC: hlc(1, 0, "mac"), Device: "mac"}
-	return check(op, "op")
+	return shaped().check(op, "op")
 }
 
 func TestShapeAgentsNewFields(t *testing.T) {
@@ -506,7 +511,7 @@ func TestShapeQueueAndReadMarks(t *testing.T) {
 		{"queue-autopilot-global", "all", "queue-autopilot-global", "paused"},
 		{"read-marks", "OVERSIRE-1256", "read-mark", "read"},
 	} {
-		ops, err := DecodeOps(put(c.collection, c.id, fixture(t, c.kind, c.name+".json")))
+		ops, err := decodeOps(put(c.collection, c.id, fixture(t, c.kind, c.name+".json")))
 		if err != nil || len(ops) != 1 || ops[0].Collection != c.collection {
 			t.Errorf("%s: %v (%d ops)", c.collection, err, len(ops))
 		}
@@ -527,7 +532,7 @@ func TestShapeQueueAndReadMarks(t *testing.T) {
 		"mark bad time": {"read-marks", "OVERSIRE-1256", `{"id":"OVERSIRE-1256","readAt":"today"}`, "readAt: not an ISO 8601 date-time"},
 		"not a sync":    {"queue-autopilot-item", "OVERSIRE-1099", `{` + item + `,"state":"running"}`, "does not sync"},
 	} {
-		if _, err := DecodeOps(put(c.collection, c.id, []byte(c.record))); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := decodeOps(put(c.collection, c.id, []byte(c.record))); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got %v, want %q", name, err, c.want)
 		}
 	}

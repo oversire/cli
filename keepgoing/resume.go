@@ -593,7 +593,7 @@ func (r *Resumer) limitedRow(ctx context.Context, session string, l *wire.Sessio
 	}
 	payload, _ := json.Marshal(pl)
 	id := fmt.Sprintf("limit:%s:%s:limited:%d", session, resetsKey(l.ResetsAt), l.InRow)
-	r.events.Add(ctx, session, wire.EventDraft{ID: id, At: now, Kind: wire.KindSessionLimited, ActorType: wire.ActorSystem,
+	r.events.AddSession(ctx, session, wire.EventDraft{ID: id, At: now, Kind: wire.KindSessionLimited, ActorType: wire.ActorSystem,
 		Actor: "auto-resume", Via: "hook", Summary: wire.Clip(summary, wire.MaxEventSummary), Payload: payload})
 }
 
@@ -626,7 +626,7 @@ func (r *Resumer) resumedRow(ctx context.Context, session string, l *wire.Sessio
 	}
 	payload, _ := json.Marshal(pl)
 	id := fmt.Sprintf("limit:%s:%s:resumed:%d", session, resetsKey(resetsAt), inRow)
-	r.events.Add(ctx, session, wire.EventDraft{ID: id, At: now, Kind: wire.KindSessionResumed, ActorType: wire.ActorSystem,
+	r.events.AddSession(ctx, session, wire.EventDraft{ID: id, At: now, Kind: wire.KindSessionResumed, ActorType: wire.ActorSystem,
 		Actor: "auto-resume", Via: "hook", Summary: summary, Payload: payload})
 }
 
@@ -641,7 +641,7 @@ func (r *Resumer) plannedRow(ctx context.Context, session string, l *wire.Sessio
 	payload, _ := json.Marshal(pl)
 	id := fmt.Sprintf("limit:%s:%s:planned:%d", session, resetsKey(l.ResetsAt), at.Unix())
 	summary := "Resume planned at " + at.UTC().Format(time.RFC3339)
-	r.events.Add(ctx, session, wire.EventDraft{ID: id, At: now, Kind: wire.KindSessionResumePlanned, ActorType: wire.ActorHuman,
+	r.events.AddSession(ctx, session, wire.EventDraft{ID: id, At: now, Kind: wire.KindSessionResumePlanned, ActorType: wire.ActorHuman,
 		Via: "app", Summary: summary, Payload: payload})
 }
 
@@ -666,7 +666,7 @@ func (r *Resumer) canceledRow(ctx context.Context, session, reason string, reset
 	case "failed":
 		summary = "Resume canceled: the resume did not go through"
 	}
-	r.events.Add(ctx, session, wire.EventDraft{ID: id, At: now, Kind: wire.KindSessionResumeCanceled, ActorType: wire.ActorSystem,
+	r.events.AddSession(ctx, session, wire.EventDraft{ID: id, At: now, Kind: wire.KindSessionResumeCanceled, ActorType: wire.ActorSystem,
 		Actor: "auto-resume", Via: "daemon", Summary: summary, Payload: payload})
 }
 

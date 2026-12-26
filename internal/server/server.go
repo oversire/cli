@@ -28,12 +28,25 @@ type Route struct {
 }
 
 // Peer is one node of `tailscale status --json`.
-type Peer struct {
-	Name   string // HostName
-	DNS    string // DNSName without the last dot
-	Addrs  []netip.Addr
-	Online bool
-	OS     string
+type Peer = fleet.Peer
+
+// DeviceRoster is the group as the check of a credential uses it (group.Store).
+type DeviceRoster interface {
+	Verify(token string) (fleet.GroupDevice, bool)
+	Revoked() <-chan string
+	DeviceSeen(deviceID string)
+}
+
+// Devices checks the group credentials. It is the verifier of the server.
+type Devices struct{ DeviceRoster }
+
+// Verify gives the caller of a credential.
+func (d Devices) Verify(token string) (Caller, bool) {
+	dev, ok := d.DeviceRoster.Verify(token)
+	if !ok {
+		return Caller{}, false
+	}
+	return Caller{DeviceID: dev.DeviceID, Name: dev.Name, Kind: string(dev.Kind), Machine: dev.Machine}, true
 }
 
 // The kinds of a device credential.

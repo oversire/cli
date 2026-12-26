@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -38,28 +39,28 @@ func (f *fakeGroup) set(fn func(*wire.Group)) {
 
 // home is one daemon with the store routes on a loopback test server.
 type home struct {
-	log    *OpLog
-	group  *fakeGroup
-	routes *Routes
-	heads  []int // the head of each OnApply call
-	srv    *httptest.Server
+	log   *OpLog
+	group *fakeGroup
+	taker *Taker
+	heads []int // the head of each OnApply call
+	srv   *httptest.Server
 }
 
 func newHome(t *testing.T, machine, homeMachine string) *home {
 	t.Helper()
 	h := &home{log: openLog(t), group: &fakeGroup{g: wire.Group{ID: "g", Home: homeMachine}, self: machine}}
-	h.routes = NewRoutes(h.log, h.group, peertest.Remote{}, nil)
+	h.taker = NewTaker(h.log, peertest.Remote{}, nil)
 	h.log.OnApply(func(_ []wire.StoreOp, head int) { h.heads = append(h.heads, head) })
-	h.srv = httptest.NewServer(storeHandler(t, h.routes))
+	h.srv = httptest.NewServer(storeHandler(t, h.log, h.group))
 	t.Cleanup(h.srv.Close)
 	return h
 }
 
 // storeHandler serves the store routes to a loopback caller.
-func storeHandler(t *testing.T, routes *Routes) http.Handler {
+func storeHandler(t *testing.T, log *OpLog, group *fakeGroup) http.Handler {
 	t.Helper()
 	mux := http.NewServeMux()
-	for _, r := range routes.Routes() {
+	for _, r := range webserver.StoreRoutes(log, group) {
 		if r.Access != server.Member {
 			t.Fatalf("%s: access %v", r.Pattern, r.Access)
 		}
@@ -164,7 +165,7 @@ func TestTakeHome(t *testing.T) {
 	newer.ID, newer.HLC = "p2", hlc(9_000_000_000_000, 0, "mac")
 	mustApply(t, next.log, older, newer)
 
-	n, offline, err := next.routes.TakeHome(t.Context(), old.srv.URL, "token")
+	n, offline, err := next.taker.TakeHome(t.Context(), old.srv.URL, "token")
 	if err != nil || offline || n != PageLimit+3 {
 		t.Fatalf("%d %v %v", n, offline, err)
 	}
@@ -197,12 +198,12 @@ func TestTakeHome(t *testing.T) {
 
 	// An old home that does not answer.
 	old.srv.Close()
-	if n, offline, err := next.routes.TakeHome(t.Context(), old.srv.URL, "token"); err != nil || !offline || n != 0 {
+	if n, offline, err := next.taker.TakeHome(t.Context(), old.srv.URL, "token"); err != nil || !offline || n != 0 {
 		t.Fatalf("%d %v %v", n, offline, err)
 	}
 	// An old home that is not home: the move stops.
 	other := newHome(t, "mba", "mbx")
-	if _, _, err := next.routes.TakeHome(t.Context(), other.srv.URL, "token"); err == nil {
+	if _, _, err := next.taker.TakeHome(t.Context(), other.srv.URL, "token"); err == nil {
 		t.Fatal("a 409 must stop the move")
 	}
 }

@@ -272,7 +272,7 @@ func TestRunsOfAllRepos(t *testing.T) {
 	old, late := run("1", "test", "completed", "failure", sha1, "main"), run("2", "lint", "completed", "success", sha1, "main")
 	late.UpdatedAt, late.DisplayTitle, late.Number = ts(time.Minute), "Fix the lint", 7
 	a.put(state("o/r", "o/s"), runsDoc("o/r", old), runsDoc("o/s", late), jobsDoc("o/r", "1", 1, true))
-	oplog, err := store.Open(filepath.Join(t.TempDir(), "store.db"), a.clk.now)
+	oplog, err := store.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), a.clk.now)
 	if err != nil {
 		t.Fatal(err)
 	}

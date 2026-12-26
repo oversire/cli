@@ -44,7 +44,7 @@ func newCloudRig(t *testing.T) *cloudRig {
 	t.Helper()
 	r := &cloudRig{t: t, home: openLog(t), cloud: openLog(t), path: filepath.Join(t.TempDir(), "cloud-sync.json"),
 		device: "d1", token: "secret-token"}
-	r.handler = storeHandler(t, NewRoutes(r.cloud, &fakeGroup{g: wire.Group{ID: "g", Home: "cloud"}, self: "cloud"}, nil, nil))
+	r.handler = storeHandler(t, r.cloud, &fakeGroup{g: wire.Group{ID: "g", Home: "cloud"}, self: "cloud"})
 	r.home.OnApply(func([]wire.StoreOp, int) { r.applied++ })
 	r.start()
 	return r

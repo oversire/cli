@@ -2,10 +2,8 @@ package group
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -21,53 +19,17 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// Errors of the join flows. statusOf maps them to HTTP status codes.
+// Errors of the join flows (internal/fleet).
 var (
-	ErrBadCode  = errors.New("group: the code is not valid or was used")
-	ErrExpired  = errors.New("group: the request expired")
-	ErrDenied   = errors.New("group: the request was denied")
-	ErrRate     = errors.New("group: too many requests, try again in one minute")
-	ErrBusy     = errors.New("group: too many open join requests")
-	ErrInGroup  = errors.New("group: this machine is in a group with other machines; remove it there first")
-	ErrDecided  = errors.New("group: the request has a decision")
-	ErrBadInput = errors.New("group: the request body is not valid")
+	ErrBadCode  = fleet.ErrBadCode
+	ErrExpired  = fleet.ErrExpired
+	ErrDenied   = fleet.ErrDenied
+	ErrRate     = fleet.ErrRate
+	ErrBusy     = fleet.ErrBusy
+	ErrInGroup  = fleet.ErrInGroup
+	ErrDecided  = fleet.ErrDecided
+	ErrBadInput = fleet.ErrBadInput
 )
-
-func statusOf(err error) int {
-	switch {
-	case errors.Is(err, ErrNotFound):
-		return http.StatusNotFound
-	case errors.Is(err, ErrBadCode), errors.Is(err, ErrDenied), errors.Is(err, ErrDaemonLeave):
-		return http.StatusForbidden
-	case errors.Is(err, ErrExpired):
-		return http.StatusGone
-	case errors.Is(err, ErrRate), errors.Is(err, ErrBusy):
-		return http.StatusTooManyRequests
-	case errors.Is(err, ErrInGroup), errors.Is(err, ErrDecided), errors.Is(err, ErrConflict), errors.Is(err, ErrNoGroup),
-		errors.Is(err, ErrOtherGroup):
-		return http.StatusConflict
-	case errors.Is(err, ErrBadInput), errors.Is(err, ErrSelf):
-		return http.StatusBadRequest
-	}
-	return http.StatusInternalServerError
-}
-
-// errorBody is the body of an answer that is not 2xx.
-type errorBody struct {
-	Error  string `json:"error,omitempty"`
-	Status string `json:"status,omitempty"`
-}
-
-func writeErr(w http.ResponseWriter, err error) {
-	server.WriteJSON(w, statusOf(err), errorBody{Error: err.Error()})
-}
-
-func readJSON(r *http.Request, v any) error {
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(v); err != nil {
-		return fmt.Errorf("%w: %v", ErrBadInput, err)
-	}
-	return nil
-}
 
 // RemoteError is a 4xx or 5xx answer of another daemon.
 type RemoteError = fleet.RemoteError

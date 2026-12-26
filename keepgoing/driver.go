@@ -43,7 +43,7 @@ type Sessions interface {
 
 // EventAdder writes event rows (capture.Writer).
 type EventAdder interface {
-	Add(ctx context.Context, session string, d wire.EventDraft)
+	AddSession(ctx context.Context, session string, d wire.EventDraft)
 }
 
 type plan struct {
@@ -415,7 +415,7 @@ func (d *Driver) skipped(ctx context.Context, session, id string, p plan) {
 		return
 	}
 	payload, _ := json.Marshal(map[string]any{"reason": p.Reason, "question": clip(p.question), "inRow": p.InRow})
-	d.events.Add(ctx, session, wire.EventDraft{ID: "keepgoing:" + id + ":skipped", At: d.clock(), Kind: wire.KindKeepGoingSkipped,
+	d.events.AddSession(ctx, session, wire.EventDraft{ID: "keepgoing:" + id + ":skipped", At: d.clock(), Kind: wire.KindKeepGoingSkipped,
 		ActorType: wire.ActorSystem, Actor: "oversire", Via: "daemon", Summary: "Keep going did not answer: " + skipWords[p.Reason], Payload: payload})
 }
 
@@ -431,7 +431,7 @@ func (d *Driver) answered(ctx context.Context, p plan, id string, inRow int) {
 	if p.Limit > 0 {
 		summary = fmt.Sprintf("Keep going answered, %d of %d in a row", inRow, p.Limit)
 	}
-	d.events.Add(ctx, p.session, wire.EventDraft{ID: "keepgoing:" + id + ":answered", At: now, Kind: wire.KindKeepGoingAnswered,
+	d.events.AddSession(ctx, p.session, wire.EventDraft{ID: "keepgoing:" + id + ":answered", At: now, Kind: wire.KindKeepGoingAnswered,
 		ActorType: wire.ActorSystem, Actor: "oversire", Via: "daemon", Summary: summary, Payload: payload})
 }
 

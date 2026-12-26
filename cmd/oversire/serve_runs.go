@@ -43,7 +43,7 @@ func (c *cli) buildStarts(ctx context.Context, p *parts) error {
 		}}, oplog, device)
 	acts.Add(starts.Actions()...)
 	snaps := snap.NewBook(snap.Options{Dir: filepath.Join(data, "snaps"), Machine: cfg.Machine(), Board: p.board, Settings: prefs.book,
-		Acts: acts, Desk: starts, Session: book.Get, Rows: capt.Add, Vendor: desk.Name, Now: time.Now})
+		Acts: acts, Desk: starts, Session: book.Get, Rows: capt.AddSession, Vendor: desk.Name, Now: time.Now})
 	srv.Handle(snaps.Routes(ciFwd.Wrap)...)
 	// A runbook session key names its run, not its item.
 	keyOf := func(s wire.DaemonSession) string {
@@ -67,7 +67,7 @@ func (c *cli) buildRunbooks(ctx context.Context, p *parts) error {
 	var projectActions []action.Spec
 	p.runbookBooks, projectActions = openRunbooks(ctx, prefs.book, prefs.projectSources(p.cat, agentCatalog, accDefs, reg), agentCatalog,
 		func(ctx context.Context, id string) error { return p.runs.InUse(ctx, id) },
-		func() ([]wire.QueueLane, error) { return p.works.Lanes() }, cfg.Machine(), settingsRows{capt})
+		func() ([]wire.QueueLane, error) { return p.works.Lanes() }, cfg.Machine(), capt)
 	acts.Add(projectActions...)
 	return nil
 }

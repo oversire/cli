@@ -179,9 +179,9 @@ type parts struct {
 	mirrors *mirror.Store
 
 	// buildKeeper
-	leases      *lease.Book
-	keeper      *lease.Keeper
-	storeRoutes *homestore.Routes
+	leases     *lease.Book
+	keeper     *lease.Keeper
+	storeTaker *homestore.Taker
 
 	// buildSettings
 	prefs *homeSettings
@@ -412,7 +412,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 
 	// The keeper is first: an old home without the state stops a move.
-	takers := []named[group.HomeTaker]{{"keeper", p.keeper}, {"store records", p.storeRoutes}, {"events", p.eventRoutes},
+	takers := []named[group.HomeTaker]{{"keeper", p.keeper}, {"store records", p.storeTaker}, {"events", p.eventRoutes},
 		{"account ledger", p.accLedger}, {"mirrors", p.mirrors}, {"settings", p.prefs.book}, {"vendor accounts", p.vendorAccounts},
 		{"automation memory", p.memory}, {"verify ledger", p.vledger}, {"test maps", p.testMaps}, {"icons", p.icons}}
 	required := named[group.RequiredTaker]{"tickets", p.tickets}

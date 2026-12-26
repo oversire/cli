@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -76,7 +77,7 @@ func (r *keeperRig) appQuits(t *testing.T) {
 // post sends POST /v1/state-owner as c.
 func (r *keeperRig) post(c server.Caller, agent string) (int, string) {
 	mux := http.NewServeMux()
-	for _, rt := range r.k.Routes(&fakeGroup{g: wire.Group{ID: "g", Home: "mbp"}, ok: true, self: "mbp"}) {
+	for _, rt := range webserver.StateOwnerRoutes(r.k, "mbp", &fakeGroup{g: wire.Group{ID: "g", Home: "mbp"}, ok: true, self: "mbp"}) {
 		mux.HandleFunc(rt.Pattern, rt.Handle)
 	}
 	req := httptest.NewRequest(http.MethodPost, "/v1/state-owner", nil)
@@ -239,7 +240,7 @@ func TestKeeperTakeHome(t *testing.T) {
 		r.used = used
 		r.boot()
 		mux := http.NewServeMux()
-		for _, rt := range r.k.Routes(&fakeGroup{g: wire.Group{ID: "g", Home: "mbp"}, ok: true, self: "mbp"}) {
+		for _, rt := range webserver.StateOwnerRoutes(r.k, "mbp", &fakeGroup{g: wire.Group{ID: "g", Home: "mbp"}, ok: true, self: "mbp"}) {
 			mux.HandleFunc(rt.Pattern, rt.Handle)
 		}
 		srv := httptest.NewServer(mux)

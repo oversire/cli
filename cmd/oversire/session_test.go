@@ -675,7 +675,7 @@ func TestSessionStartOfTheDaemon(t *testing.T) {
 // With no app, the daemon lists the sessions of a machine.
 func TestSessionsOfAMachineOfTheDaemon(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	ops, err := store.Open(filepath.Join(t.TempDir(), "store.db"), time.Now)
+	ops, err := store.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}

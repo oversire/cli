@@ -561,7 +561,7 @@ func (b *Board) Wrote(ctx context.Context, who server.Who, verb string, row *wir
 		if run != nil { // two calls of one batch can come in the same millisecond
 			d.Corr, d.ID = run.id, d.ID+":"+strconv.Itoa(run.call)
 		}
-		b.o.Rows.Add(ctx, "", d)
+		b.o.Rows.Add(ctx, d)
 	}
 	if run != nil {
 		run.later(r.Projects)

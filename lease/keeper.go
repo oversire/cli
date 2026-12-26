@@ -321,32 +321,3 @@ func (k *Keeper) TakeHome(ctx context.Context, base, token string) (int, bool, e
 	k.Wake()
 	return 0, offline, nil
 }
-
-// Routes gives the state-owner routes on the home.
-func (k *Keeper) Routes(g Group) []server.Route {
-	r := NewRoutes(k.o.Book, g)
-	return []server.Route{
-		{Pattern: "GET /v1/state-owner", Access: server.Member, Handle: r.home(func(w http.ResponseWriter, _ *http.Request) {
-			server.WriteJSON(w, http.StatusOK, k.State())
-		})},
-		{Pattern: "POST /v1/state-owner", Access: server.Member, Handle: r.home(k.serveHandOver)},
-	}
-}
-
-// serveHandOver lets in the caller that can hold the lease now, but no agent.
-func (k *Keeper) serveHandOver(w http.ResponseWriter, req *http.Request) {
-	c, ok := server.CallerFrom(req.Context())
-	who := server.WhoCalls(req, k.o.Self)
-	switch {
-	case !mayHold(c, ok, k.o.Self):
-		server.WriteError(w, http.StatusForbidden, "Only the CLI on "+k.o.Self+" gives the state to the daemon.")
-	case who.Type == wire.ActorAgent:
-		server.WriteError(w, http.StatusForbidden, "An agent cannot run group take-state. Ask the user to run it.")
-	default:
-		if err := k.HandOver(who); err != nil {
-			server.Fail(w, err)
-			return
-		}
-		server.WriteJSON(w, http.StatusOK, k.State())
-	}
-}

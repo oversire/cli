@@ -49,7 +49,7 @@ func (m memSecrets) Delete(_ context.Context, a string) { delete(m, a) }
 
 type rows []wire.EventDraft
 
-func (r *rows) AddFor(_ context.Context, _ wire.DaemonSession, d wire.EventDraft) { *r = append(*r, d) }
+func (r *rows) Add(_ context.Context, d wire.EventDraft) { *r = append(*r, d) }
 
 func (r rows) kinds() []string {
 	var out []string
@@ -95,7 +95,7 @@ func newHome(t *testing.T) *home {
 	syncer := group.NewSyncer(h.store, nil, nil, nil)
 	syncer.Rows = &h.rows
 	info := func() wire.DaemonInfo { return wire.DaemonInfo{Machine: "mbp"} }
-	srv := server.NewServer(config.ServeConfig{Port: 7690}, info, h.store, nil, nil, nil)
+	srv := server.NewServer(config.ServeConfig{Port: 7690}, info, webserver.Devices{DeviceRoster: h.store}, nil, nil, nil)
 	srv.Log = slog.New(slog.NewTextHandler(&h.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	srv.Names = func() []string { return []string{"mbp.tail1.ts.net", "mbp"} }
 	sessions = websession.New(filepath.Join(h.dir, "web-sessions.json"), struct {
@@ -112,8 +112,8 @@ func newHome(t *testing.T) *home {
 	ok := func(w http.ResponseWriter, _ *http.Request) {
 		server.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	}
-	srv.Handle(joins.Routes()...)
-	srv.Handle(syncer.Routes()...)
+	srv.Handle(webserver.JoinRoutes(joins, h.store.Self)...)
+	srv.Handle(webserver.GroupRoutes(h.store, syncer, nil)...)
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

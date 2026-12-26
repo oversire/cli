@@ -28,6 +28,7 @@ import (
 	"github.com/oversire/cli/hub"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/secret"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
@@ -446,7 +447,7 @@ func TestCloudStateSync(t *testing.T) {
 	data := filepath.Join(dir, "data")
 
 	// The fake cloud: a real store, and the socket of the hints.
-	log, err := store.Open(filepath.Join(dir, "cloud.db"), time.Now)
+	log, err := store.Open(filepath.Join(dir, "cloud.db"), store.Shapes(), time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -456,7 +457,7 @@ func TestCloudStateSync(t *testing.T) {
 	var sock *websocket.Conn
 	held := make(chan struct{}) // the first read waits for it
 	mux := http.NewServeMux()
-	for _, r := range store.NewRoutes(log, cloudHome{}, nil, nil).Routes() {
+	for _, r := range webserver.StoreRoutes(log, cloudHome{}) {
 		mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
 			mu.Lock()
 			calls = append(calls, req.Method)

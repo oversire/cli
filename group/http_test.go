@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -141,7 +142,7 @@ func TestRequestJoinAndPollOverHTTP(t *testing.T) {
 	if err != nil || status != StatusApproved || res.Secret != "" || res.Credential.Token == "" || res.Group.ID == "" {
 		t.Fatal(status, err, res.Secret)
 	}
-	if c, ok := n.store.Verify(res.Credential.Token); !ok || !c.IsCLI() {
+	if c, ok := (webserver.Devices{DeviceRoster: n.store}).Verify(res.Credential.Token); !ok || !c.IsCLI() {
 		t.Fatalf("%+v", c)
 	}
 

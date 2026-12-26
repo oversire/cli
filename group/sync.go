@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -332,8 +334,8 @@ func (s *Syncer) WithOS(goos string) *Syncer {
 	return s
 }
 
-// windows tells if this machine cannot be the home (OVERSIRE-1191).
-func (s *Syncer) windows() bool { return cmp.Or(s.goos, runtime.GOOS) == "windows" }
+// Windows tells if this machine cannot be the home (OVERSIRE-1191).
+func (s *Syncer) Windows() bool { return cmp.Or(s.goos, runtime.GOOS) == "windows" }
 
 // WithFollower sets the taker of the home version. A member calls it after each pull.
 func (s *Syncer) WithFollower(f Follower) *Syncer {
@@ -375,18 +377,13 @@ func (s *Syncer) pokeAll(ctx context.Context) {
 	s.send(ctx, http.MethodPost, "/v1/group/poke", map[string]string{}, s.others())
 }
 
-// rekeyBody carries a new secret from member to member after a rotate. Only daemons send and get it.
-type rekeyBody struct {
-	Secret string `json:"secret"`
-}
-
 func (s *Syncer) pushRekey(ctx context.Context) {
 	if secret, ok := s.store.Rekey(); ok {
-		s.send(ctx, http.MethodPost, "/v1/group/rekey", rekeyBody{Secret: secret}, s.others())
+		s.send(ctx, http.MethodPost, "/v1/group/rekey", fleet.RekeyBody{Secret: secret}, s.others())
 	}
 }
 
-// HomeTaker copies the state of the old home to this machine before this machine becomes home (store.Routes, events.Routes).
+// HomeTaker copies the state of the old home to this machine before this machine becomes home (store.Taker, events.Routes).
 // offline is true when the old home does not answer; the move then goes on.
 type HomeTaker interface {
 	TakeHome(ctx context.Context, base, token string) (records int, offline bool, err error)
@@ -415,21 +412,14 @@ func (s *Syncer) WithRequiredTaker(t RequiredTaker) *Syncer {
 	return s
 }
 
-// homeMove is the answer of POST /v1/group/home and POST /v1/group/take-home.
-type homeMove struct {
-	OK      bool `json:"ok"`
-	Records int  `json:"records,omitempty"`
-	Offline bool `json:"offline,omitempty"`
-}
-
 // takeHome runs the takers when machine is this machine and the old home is another member. With a cloud only the
 // required taker runs. When the old home does not answer the required taker, the move stops, unless force is true.
 // A Windows machine refuses before the copy.
-func (s *Syncer) takeHome(ctx context.Context, machine string, force bool) (homeMove, error) {
-	if s.windows() {
-		return homeMove{}, server.Refuse(server.Conflict, "%s", wire.NoWindowsHome)
+func (s *Syncer) takeHome(ctx context.Context, machine string, force bool) (fleet.HomeMove, error) {
+	if s.Windows() {
+		return fleet.HomeMove{}, server.Refuse(server.Conflict, "%s", wire.NoWindowsHome)
 	}
-	out := homeMove{OK: true}
+	out := fleet.HomeMove{OK: true}
 	g, found := s.store.Snapshot()
 	if !found || machine != s.store.Self().Machine || g.Home == machine {
 		return out, nil
@@ -471,12 +461,12 @@ func (s *Syncer) takeHome(ctx context.Context, machine string, force bool) (home
 // count of that copy. Only an address that answers whoami as the member gets the order. The call has the limit
 // copyTimeout. Errors: the member is not in the roster, no address of the member answers, or the member answers
 // another code than 200.
-func (s *Syncer) orderTakeHome(ctx context.Context, machine string) (homeMove, error) {
+func (s *Syncer) orderTakeHome(ctx context.Context, machine string) (fleet.HomeMove, error) {
 	m, ok := s.member(machine)
 	if !ok {
-		return homeMove{}, fmt.Errorf("%w: %s", ErrNotFound, machine)
+		return fleet.HomeMove{}, fmt.Errorf("%w: %s", ErrNotFound, machine)
 	}
-	var out homeMove
+	var out fleet.HomeMove
 	copier := peerClient{s.peers.remote, copyTimeout}
 	cands := memberURLs(m, netip.Addr{}, s.livePeers(ctx))
 	for i := range cands {
@@ -487,7 +477,7 @@ func (s *Syncer) orderTakeHome(ctx context.Context, machine string) (homeMove, e
 	if s.required != nil {
 		feature, err := s.required.Feature(ctx)
 		if err != nil {
-			return homeMove{}, err
+			return fleet.HomeMove{}, err
 		}
 		if feature != "" {
 			need = append(need, feature)
@@ -516,56 +506,42 @@ func (s *Syncer) orderTakeHome(ctx context.Context, machine string) (homeMove, e
 	var re *RemoteError
 	switch {
 	case base == "":
-		return homeMove{}, fmt.Errorf("%s does not answer. The home does not change.", machine)
+		return fleet.HomeMove{}, fmt.Errorf("%s does not answer. The home does not change.", machine)
 	case errors.As(err, &re) && re.Code == http.StatusNotFound:
-		return homeMove{}, old
+		return fleet.HomeMove{}, old
 	case err != nil:
-		return homeMove{}, err
+		return fleet.HomeMove{}, err
 	case code != http.StatusOK:
-		return homeMove{}, fmt.Errorf("%s answered %d %s. The home does not change.", machine, code, http.StatusText(code))
+		return fleet.HomeMove{}, fmt.Errorf("%s answered %d %s. The home does not change.", machine, code, http.StatusText(code))
 	}
 	return out, nil
 }
 
-// homeRefusal is the 409 body of POST /v1/group/home on a daemon that is not the home.
-type homeRefusal struct {
-	Error string `json:"error"`
-	Home  string `json:"home"`
-}
-
-// moveHome is POST /v1/group/home. Only the home sets the home. Before the home moves to another member, that member
-// copies the stores of the old home (orderTakeHome). A member that does not answer stops the move. The move writes
-// the group.home_changed row. A POST for the current home copies nothing and writes no row.
-func (s *Syncer) moveHome(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Machine string `json:"machine"`
-	}
-	if err := readJSON(r, &in); err != nil {
-		writeErr(w, err)
-		return
-	}
+// MoveHome sets the home. Only the home sets the home: another machine gets a *fleet.HomeRefusal. Before the home
+// moves to another member, that member copies the stores of the old home (orderTakeHome). A member that does not
+// answer stops the move with a *fleet.CopyError. The move writes the group.home_changed row. A move to the current
+// home copies nothing and writes no row.
+func (s *Syncer) MoveHome(ctx context.Context, machine string, who event.Actor) (fleet.HomeMove, error) {
 	if !s.Home() {
 		_, home := s.store.Info()
-		server.WriteJSON(w, http.StatusConflict, homeRefusal{Error: "Only " + home + " can change the home.", Home: home})
-		return
+		return fleet.HomeMove{}, &fleet.HomeRefusal{Text: "Only " + home + " can change the home.", Home: home}
 	}
-	var out homeMove
-	if _, other := s.member(in.Machine); other {
+	var out fleet.HomeMove
+	if _, other := s.member(machine); other {
 		var err error
-		if out, err = s.orderTakeHome(r.Context(), in.Machine); err != nil {
+		if out, err = s.orderTakeHome(ctx, machine); err != nil {
 			if s.required != nil {
 				s.required.Release()
 			}
-			server.WriteError(w, http.StatusBadGateway, err.Error())
-			return
+			return fleet.HomeMove{}, &fleet.CopyError{Err: err}
 		}
 	}
 	_, before := s.store.Info()
-	err := s.store.SetHome(in.Machine)
-	if err == nil && before != in.Machine {
-		s.homeMoved(r, before, in.Machine, out.Records)
+	err := s.store.SetHome(machine)
+	if err == nil && before != machine {
+		s.homeMoved(ctx, who, before, machine, out.Records)
 	}
-	reply(w, out, err)
+	return out, err
 }
 
 // homeMovedPayload is the payload of the group.home_changed row.
@@ -577,28 +553,19 @@ type homeMovedPayload struct {
 
 // homeMoved writes the group.home_changed row of a move of the home. from is the old home and to the new home.
 // records is the count of the copy that the new home made.
-func (s *Syncer) homeMoved(r *http.Request, from, to string, records int) {
+func (s *Syncer) homeMoved(ctx context.Context, who event.Actor, from, to string, records int) {
 	if s.Rows == nil {
 		return
 	}
 	g, _ := s.store.Snapshot()
-	who := server.WhoCalls(r, s.store.Self().Machine)
 	at := s.store.clock()
 	summary := fmt.Sprintf("Home moved from %s to %s", from, to)
 	if records > 0 {
 		summary += fmt.Sprintf(": %d records moved", records)
 	}
 	payload, _ := json.Marshal(homeMovedPayload{From: from, To: to, Records: records})
-	s.Rows.AddFor(r.Context(), wire.DaemonSession{}, wire.EventDraft{ID: fmt.Sprintf("group:%s:home:%d", g.ID, at.UnixMilli()), At: at,
+	s.Rows.Add(ctx, wire.EventDraft{ID: fmt.Sprintf("group:%s:home:%d", g.ID, at.UnixMilli()), At: at,
 		Kind: wire.KindGroupHomeChanged, ActorType: who.Type, Actor: who.Name, Via: who.Via, Summary: summary, Payload: payload})
-}
-
-// homeRecovery is the answer of POST /v1/group/recover-home. records is 0 in a recovery: the old home does not
-// answer, and the apps push their stores.
-type homeRecovery struct {
-	OK            bool `json:"ok"`
-	Records       int  `json:"records"`
-	SilentSeconds int  `json:"silentSeconds"`
 }
 
 // homeRecoveredPayload is the payload of the group.home_recovered row.
@@ -623,69 +590,54 @@ func OfflineFor(d time.Duration) string {
 	}
 }
 
-// recoverHome is POST /v1/group/recover-home. A WORKER runs it when the home machine is lost. The old home must not
+// RecoverHome makes this machine the home. A WORKER runs it when the home machine is lost. The old home from must not
 // answer, and must be silent for recoverSilence, else force must be true. The takers run: the old home does not
 // answer, so each gives offline. Then this machine is the home with the next homeEpoch, and the move writes the
-// group.home_recovered row. A guard that refuses answers 409 and changes nothing.
-func (s *Syncer) recoverHome(w http.ResponseWriter, r *http.Request) {
-	if s.windows() {
-		server.WriteError(w, http.StatusConflict, wire.NoWindowsHome)
-		return
-	}
-	var in struct {
-		From  string `json:"from"`
-		Force bool   `json:"force"`
-	}
-	if err := readJSON(r, &in); err != nil {
-		writeErr(w, err)
-		return
-	}
+// group.home_recovered row. A guard that refuses changes nothing. The caller checks Windows first.
+func (s *Syncer) RecoverHome(ctx context.Context, from string, force bool, who event.Actor) (fleet.HomeRecovery, error) {
+	var none fleet.HomeRecovery
 	g, found := s.store.Snapshot()
 	if !found {
-		writeErr(w, ErrNoGroup)
-		return
+		return none, ErrNoGroup
 	}
 	self, home := s.store.Self().Machine, g.Home
-	refuse := func(msg string) { server.WriteJSON(w, http.StatusConflict, homeRefusal{Error: msg, Home: home}) }
+	refuse := func(msg string) (fleet.HomeRecovery, error) { return none, &fleet.HomeRefusal{Text: msg, Home: home} }
 	isMember := slices.ContainsFunc(g.Members, func(m wire.GroupMember) bool { return m.Machine == self })
 	switch {
 	case home == self || !isMember:
-		refuse(home + " is the home. Run the command on a member that is not the home.")
-		return
+		return refuse(home + " is the home. Run the command on a member that is not the home.")
 	case g.Cloud != nil:
-		server.WriteError(w, http.StatusConflict, "A group with a cloud recovers through the hub.")
-		return
-	case in.From != home:
-		refuse(home + " is the home, not " + in.From + ".")
-		return
+		return none, app.Refuse(app.Conflict, "A group with a cloud recovers through the hub.")
+	case from != home:
+		return refuse(home + " is the home, not " + from + ".")
 	}
 	old, _ := s.member(home)
-	if s.homeAnswers(r.Context(), old, probeHomeTimeout) {
-		refuse(home + " answers. Use Make home on " + home + ".")
-		return
+	if s.homeAnswers(ctx, old, probeHomeTimeout) {
+		return refuse(home + " answers. Use Make home on " + home + ".")
 	}
-	silent, msg := s.sinceSeen(old, in.Force)
+	silent, msg := s.sinceSeen(old, force)
 	if msg != "" {
-		refuse(msg)
-		return
+		return refuse(msg)
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), recoverTimeout)
+	limited, cancel := context.WithTimeout(ctx, recoverTimeout)
 	defer cancel()
-	move, err := s.takeHome(ctx, self, in.Force)
+	move, err := s.takeHome(limited, self, force)
 	switch {
-	case server.Conflict.Of(err):
-		refuse(err.Error())
-		return
+	case app.Conflict.Of(err):
+		return refuse(err.Error())
 	case err != nil:
-		server.WriteError(w, http.StatusBadGateway, err.Error())
-		return
+		return none, &fleet.CopyError{Err: err}
 	}
 	if err := s.store.RecoverHome(home, self); err != nil {
-		writeErr(w, err)
-		return
+		return none, err
 	}
-	s.homeRecovered(r, home, self, silent, in.Force, move.Records)
-	server.WriteJSON(w, http.StatusOK, homeRecovery{OK: true, Records: move.Records, SilentSeconds: int(silent.Seconds())})
+	s.homeRecovered(ctx, who, home, self, silent, force, move.Records)
+	return fleet.HomeRecovery{OK: true, Records: move.Records, SilentSeconds: int(silent.Seconds())}, nil
+}
+
+// CopyStores copies the stores of the old home to this machine, on the order of the home.
+func (s *Syncer) CopyStores(ctx context.Context) (fleet.HomeMove, error) {
+	return s.takeHome(ctx, s.store.Self().Machine, false)
 }
 
 // homeAnswers tells if m answers GET /v1/whoami at one of its addresses. All the probes share limit.
@@ -728,15 +680,14 @@ func (s *Syncer) sinceSeen(m wire.GroupMember, force bool) (silent time.Duration
 
 // homeRecovered writes the group.home_recovered row of a recovery. from is the old home and to is this machine.
 // silent is the time since this machine saw from last. forced is true with force.
-func (s *Syncer) homeRecovered(r *http.Request, from, to string, silent time.Duration, forced bool, records int) {
+func (s *Syncer) homeRecovered(ctx context.Context, who event.Actor, from, to string, silent time.Duration, forced bool, records int) {
 	if s.Rows == nil {
 		return
 	}
 	g, _ := s.store.Snapshot()
-	who := server.WhoCalls(r, s.store.Self().Machine)
 	at := s.store.clock()
 	payload, _ := json.Marshal(homeRecoveredPayload{From: from, To: to, SilentSeconds: int(silent.Seconds()), Forced: forced, Records: records})
-	s.Rows.AddFor(r.Context(), wire.DaemonSession{}, wire.EventDraft{ID: fmt.Sprintf("group:%s:recovered:%d", g.ID, at.UnixMilli()), At: at,
+	s.Rows.Add(ctx, wire.EventDraft{ID: fmt.Sprintf("group:%s:recovered:%d", g.ID, at.UnixMilli()), At: at,
 		Kind: wire.KindGroupHomeRecovered, ActorType: who.Type, Actor: who.Name, Via: who.Via,
 		Summary: fmt.Sprintf("%s is the home; %s was offline for %s", to, from, OfflineFor(silent)), Payload: payload})
 }
@@ -778,7 +729,7 @@ func (s *Syncer) Discover(ctx context.Context, peers []server.Peer) []wire.Daemo
 // revoked writes the device.revoked row of d. by is remove or leave.
 func (s *Syncer) revoked(ctx context.Context, d wire.GroupDevice, by string, who server.Who) {
 	if s.Rows != nil {
-		s.Rows.AddFor(ctx, wire.DaemonSession{}, deviceRow(d, wire.KindDeviceRevoked, "revoked", "Revoked "+d.Name,
+		s.Rows.Add(ctx, deviceRow(d, wire.KindDeviceRevoked, "revoked", "Revoked "+d.Name,
 			map[string]string{"by": by}, who, s.store.clock()))
 	}
 }
@@ -792,146 +743,23 @@ func (s *Syncer) LeaveDevice(ctx context.Context, id string, who server.Who) err
 	return err
 }
 
-// daemonCaller gives the caller when it is a daemon of the group on Tailscale.
-func daemonCaller(r *http.Request) (server.Caller, bool) {
-	c, ok := server.CallerFrom(r.Context())
-	return c, ok && !c.Loopback && c.IsDaemon() && c.Machine != ""
+// RemovedDevice writes the device.revoked row of d, which who removed.
+func (s *Syncer) RemovedDevice(ctx context.Context, d wire.GroupDevice, who server.Who) {
+	s.revoked(ctx, d, "remove", who)
 }
 
-var errDaemonOnly = errors.New("group: only a daemon of the group can call this route")
-
-// errHomeDaemon is the 403 of POST /v1/group/take-home: only the home daemon orders the copy of its stores.
-var errHomeDaemon = errors.New("group: only the home daemon can order a copy of its stores")
-
-// Routes gives the roster routes.
-func (s *Syncer) Routes() []server.Route {
-	ok := map[string]bool{"ok": true}
-	return []server.Route{
-		{Pattern: "GET /v1/group", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
-			g, found := s.store.Snapshot()
-			if !found {
-				writeErr(w, ErrNoGroup)
-				return
-			}
-			// An old app cannot decode a later kind: it gets the cli and web devices only when it asks.
-			if c, _ := server.CallerFrom(r.Context()); !c.IsDaemon() && r.URL.Query().Get("devices") != "all" {
-				g.Devices = slices.DeleteFunc(g.Devices, func(d wire.GroupDevice) bool { return d.Kind == wire.DeviceCLI || d.Kind == wire.DeviceWeb })
-			}
-			server.WriteJSON(w, http.StatusOK, g)
-		}},
-		{Pattern: "POST /v1/group/leave", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
-			c, found := server.CallerFrom(r.Context())
-			if !found || c.Loopback {
-				writeErr(w, ErrNotFound)
-				return
-			}
-			reply(w, ok, s.LeaveDevice(r.Context(), c.DeviceID, server.WhoCalls(r, s.store.Self().Machine)))
-		}},
-		{Pattern: "POST /v1/group/poke", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
-			c, isDaemon := daemonCaller(r)
-			if !isDaemon {
-				server.WriteError(w, http.StatusForbidden, errDaemonOnly.Error())
-				return
-			}
-			select {
-			case s.pokes <- poke{c.Machine, c.Addr}:
-			default:
-			}
-			server.WriteJSON(w, http.StatusOK, ok)
-		}},
-		{Pattern: "POST /v1/group/rekey", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
-			c, isDaemon := daemonCaller(r)
-			if !isDaemon {
-				server.WriteError(w, http.StatusForbidden, errDaemonOnly.Error())
-				return
-			}
-			var in rekeyBody
-			if err := readJSON(r, &in); err != nil {
-				writeErr(w, err)
-				return
-			}
-			reply(w, ok, s.store.TakeRekey(c.Machine, in.Secret))
-		}},
-		{Pattern: "POST /v1/group/renew", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
-			c, found := server.CallerFrom(r.Context())
-			if !found || c.Loopback {
-				writeErr(w, ErrNotFound)
-				return
-			}
-			cred, err := s.store.Credential(c.DeviceID)
-			reply(w, cred, err)
-		}},
-		{Pattern: "POST /v1/group/devices", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
-			var in struct {
-				Name string          `json:"name"`
-				Kind wire.DeviceKind `json:"kind"`
-			}
-			if err := readJSON(r, &in); err != nil {
-				writeErr(w, err)
-				return
-			}
-			if in.Kind != "" && in.Kind != wire.DeviceApp {
-				writeErr(w, ErrBadInput)
-				return
-			}
-			cred, err := s.store.Issue(wire.GroupDevice{Name: in.Name, Kind: wire.DeviceApp})
-			reply(w, cred, err)
-		}},
-		{Pattern: "DELETE /v1/group/members/{machine}", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
-			reply(w, ok, s.store.Remove(r.PathValue("machine")))
-		}},
-		{Pattern: "DELETE /v1/group/devices/{id}", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
-			id := r.PathValue("id")
-			d, known := s.store.Device(id)
-			// Remove takes a machine name too, so a paired browser names a browser.
-			if c, _ := server.CallerFrom(r.Context()); c.IsWeb() && !c.Loopback && (!known || d.Kind != wire.DeviceWeb) {
-				server.WriteError(w, http.StatusForbidden, "A paired browser removes only a browser.")
-				return
-			}
-			err := s.store.Remove(id)
-			if err == nil && known {
-				s.revoked(r.Context(), d, "remove", server.WhoCalls(r, s.store.Self().Machine))
-			}
-			reply(w, ok, err)
-		}},
-		{Pattern: "POST /v1/group/home", Access: server.HostOnly, Handle: s.moveHome},
-		{Pattern: "POST /v1/group/take-home", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
-			c, isDaemon := daemonCaller(r)
-			g, _ := s.store.Snapshot()
-			if !isDaemon || c.Machine != g.Home {
-				server.WriteError(w, http.StatusForbidden, errHomeDaemon.Error())
-				return
-			}
-			out, err := s.takeHome(r.Context(), s.store.Self().Machine, false)
-			switch {
-			case server.Conflict.Of(err):
-				server.Fail(w, err)
-				return
-			case err != nil:
-				server.WriteError(w, http.StatusBadGateway, err.Error())
-				return
-			}
-			server.WriteJSON(w, http.StatusOK, out)
-		}},
-		{Pattern: "POST /v1/group/recover-home", Access: server.HostOnly, Handle: s.recoverHome},
-		{Pattern: "POST /v1/group/rotate", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
-			reply(w, ok, s.store.Rotate())
-		}},
-		{Pattern: "GET /v1/group/peers", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
-			if s.tailnet == nil {
-				server.WriteJSON(w, http.StatusOK, []wire.DaemonInfo{})
-				return
-			}
-			peers, err := s.tailnet(r.Context())
-			if errors.Is(err, server.ErrTailscaleDown) {
-				server.WriteError(w, http.StatusServiceUnavailable, err.Error())
-				return
-			}
-			if err != nil {
-				server.WriteError(w, http.StatusServiceUnavailable, "tailscale: "+err.Error())
-				return
-			}
-			server.WriteJSON(w, http.StatusOK, s.Discover(r.Context(), peers))
-		}},
+// Poke asks Run to pull from the member machine, which called from addr. A poke is lost when the queue is full.
+func (s *Syncer) Poke(machine string, addr netip.Addr) {
+	select {
+	case s.pokes <- poke{machine, addr}:
+	default:
 	}
+}
+
+// Peers gives the peers of the tailnet, or nil with no discovery.
+func (s *Syncer) Peers(ctx context.Context) ([]server.Peer, error) {
+	if s.tailnet == nil {
+		return nil, nil
+	}
+	return s.tailnet(ctx)
 }

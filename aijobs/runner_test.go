@@ -80,7 +80,7 @@ func newJobsHome(t *testing.T, at time.Time, used int) *jobsHome {
 	if err := client.SetKey(context.Background(), wire.AIKeySet{Key: "test-key-0001"}); err != nil {
 		t.Fatal(err)
 	}
-	oplog, err := store.Open(filepath.Join(dir, "store.db"), now)
+	oplog, err := store.Open(filepath.Join(dir, "store.db"), store.Shapes(), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +316,7 @@ func TestFailedRun(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				oplog, err := store.Open(filepath.Join(t.TempDir(), "ci.db"), h.Now)
+				oplog, err := store.Open(filepath.Join(t.TempDir(), "ci.db"), store.Shapes(), h.Now)
 				if err != nil {
 					t.Fatal(err)
 				}

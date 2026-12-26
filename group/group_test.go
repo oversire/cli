@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/wire"
 )
@@ -157,7 +158,7 @@ func TestCredential(t *testing.T) {
 	if !strings.HasPrefix(cred.Token, "osd1.") || strings.Count(cred.Token, ".") != 2 {
 		t.Fatal(cred.Token)
 	}
-	c, ok := s.Verify(cred.Token)
+	c, ok := webserver.Devices{DeviceRoster: s}.Verify(cred.Token)
 	if !ok || c.DeviceID != cred.DeviceID || c.Kind != "app" || c.Machine != "mbp" || c.Name != "OverSire on mbp" || c.Loopback {
 		t.Fatalf("%+v %v", c, ok)
 	}

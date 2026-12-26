@@ -77,7 +77,7 @@ func (c Collection[T]) write(id string, kind wire.StoreOpKind, rec json.RawMessa
 		return err
 	}
 	op := wire.StoreOp{Schema: wire.StoreSchema, Collection: c.name, ID: id, Op: kind, Record: rec, HLC: hlc, Device: device}
-	if err := cmp.Or(check(op, "op"), hubWrites(op, "op")); err != nil {
+	if err := cmp.Or(c.log.check(op, "op"), hubWrites(op, "op")); err != nil {
 		return &InvalidError{strings.TrimPrefix(err.Error(), "op.record")}
 	}
 	res, err := c.log.Apply([]wire.StoreOp{op})

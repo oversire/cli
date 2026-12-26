@@ -17,7 +17,7 @@ import (
 
 // EventAdder takes the event rows of the hook calls (capture.Writer).
 type EventAdder interface {
-	Add(ctx context.Context, session string, d wire.EventDraft)
+	AddSession(ctx context.Context, session string, d wire.EventDraft)
 }
 
 // SpanAdder takes the "you" spans of the hook calls (usage.Capture). AddSpans must not block.
@@ -92,7 +92,7 @@ func (r *recorder) record(ctx context.Context, ev Event, p payload, session stri
 		r.spans.AddSpans(spans)
 	}
 	for _, d := range rows {
-		r.add.Add(ctx, session, d)
+		r.add.AddSession(ctx, session, d)
 	}
 }
 
