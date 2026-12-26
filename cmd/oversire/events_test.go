@@ -129,7 +129,7 @@ func TestEventsLsUsage(t *testing.T) {
 func TestEventsLsNoDaemon(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	fakeDaemon(t, c, http.NotFoundHandler())
-	c.paths.SaveConfig(config.Config{Serve: &config.ServeConfig{Port: 1, Tailscale: new(bool)}})
+	_ = c.paths.SaveConfig(config.Config{Serve: &config.ServeConfig{Port: 1, Tailscale: new(bool)}})
 	var e *exitError
 	if err := c.events(context.Background(), []string{"ls"}); !errors.As(err, &e) || e.code != 3 {
 		t.Fatalf("%v", err)
