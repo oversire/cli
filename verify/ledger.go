@@ -275,6 +275,18 @@ func (l *Ledger) decode(ctx context.Context, q querier, body string) (wire.Verif
 	return r, rows.Err()
 }
 
+// filter gives the WHERE clause of q and its values, without the page mark.
+func (q ListQuery) filter() (where string, args []any) {
+	where = "1 = 1"
+	for _, f := range [][2]string{{"repo", q.Repo}, {"state", q.State}, {"key", q.Key}, {"json_extract(body, '$.tree')", q.Tree}} {
+		if f[1] != "" {
+			where += " AND " + f[0] + " = ?"
+			args = append(args, f[1])
+		}
+	}
+	return where, args
+}
+
 // List gives runs, newest first.
 func (l *Ledger) List(ctx context.Context, q ListQuery) (wire.VerifyRunsPage, error) {
 	limit := q.Limit
@@ -282,23 +294,7 @@ func (l *Ledger) List(ctx context.Context, q ListQuery) (wire.VerifyRunsPage, er
 		limit = defaultLimit
 	}
 	limit = min(limit, maxLimit)
-	where, args := "1 = 1", []any{}
-	if q.Repo != "" {
-		where += " AND repo = ?"
-		args = append(args, q.Repo)
-	}
-	if q.State != "" {
-		where += " AND state = ?"
-		args = append(args, q.State)
-	}
-	if q.Key != "" {
-		where += " AND key = ?"
-		args = append(args, q.Key)
-	}
-	if q.Tree != "" {
-		where += " AND json_extract(body, '$.tree') = ?"
-		args = append(args, q.Tree)
-	}
+	where, args := q.filter()
 	if q.After != "" {
 		var queued int64
 		if err := l.db.QueryRowContext(ctx, `SELECT queued FROM runs WHERE id = ?`, q.After).Scan(&queued); err != nil {

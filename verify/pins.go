@@ -71,6 +71,15 @@ func (t *Toolchains) misePins(ctx context.Context, root, dir string) []wire.Veri
 		t.warn(root, "mise failed", "Cannot read the mise pins.", "root", root, "err", err)
 		return nil
 	}
+	pins := t.usablePins(root, tools)
+	t.mu.Lock()
+	t.pins[key] = cachedTools{at: t.now(), tools: pins}
+	t.mu.Unlock()
+	return pins
+}
+
+// usablePins gives the pins of the tools that a config file inside root asks for and that a run can have.
+func (t *Toolchains) usablePins(root string, tools []MiseTool) []wire.VerifyToolchain {
 	var pins []wire.VerifyToolchain
 	for _, x := range tools {
 		switch {
@@ -84,9 +93,6 @@ func (t *Toolchains) misePins(ctx context.Context, root, dir string) []wire.Veri
 			pins = append(pins, wire.VerifyToolchain{Name: x.Name, Version: x.Version, Source: miseSource})
 		}
 	}
-	t.mu.Lock()
-	t.pins[key] = cachedTools{at: t.now(), tools: pins}
-	t.mu.Unlock()
 	return pins
 }
 
@@ -275,25 +281,30 @@ func (t *Toolchains) Env(ctx context.Context, pins []wire.VerifyToolchain, env [
 			out = append(out, "DEVELOPER_DIR="+apps[i].DeveloperDir())
 		}
 	}
+	return prependPath(out, bins), nil
+}
+
+// prependPath puts bins first in the PATH of env. It changes env.
+func prependPath(env, bins []string) []string {
 	if len(bins) == 0 {
-		return out, nil
+		return env
 	}
 	path := strings.Join(bins, string(os.PathListSeparator))
 	last := -1 // the last PATH entry wins in exec
-	for i, e := range out {
+	for i, e := range env {
 		if strings.HasPrefix(e, "PATH=") {
 			last = i
 		}
 	}
 	switch {
 	case last < 0:
-		out = append(out, "PATH="+path)
-	case out[last] == "PATH=":
-		out[last] = "PATH=" + path
+		env = append(env, "PATH="+path)
+	case env[last] == "PATH=":
+		env[last] = "PATH=" + path
 	default:
-		out[last] = "PATH=" + path + string(os.PathListSeparator) + strings.TrimPrefix(out[last], "PATH=")
+		env[last] = "PATH=" + path + string(os.PathListSeparator) + strings.TrimPrefix(env[last], "PATH=")
 	}
-	return out, nil
+	return env
 }
 
 // warn writes a warning one time for each key and cause.

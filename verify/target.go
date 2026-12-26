@@ -874,6 +874,29 @@ func plainFolder(root, rel string) bool {
 	return true
 }
 
+// writeEntry writes the folder, the link or the file of a tar entry at dst. It skips each other type.
+func writeEntry(dst string, h *tar.Header, content io.Reader) error {
+	switch h.Typeflag {
+	case tar.TypeDir:
+		return os.MkdirAll(dst, 0o755)
+	case tar.TypeSymlink:
+		_ = os.Remove(dst)
+		return os.Symlink(h.Linkname, dst)
+	case tar.TypeReg:
+		_ = os.Remove(dst)
+		out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_EXCL, os.FileMode(h.Mode&0o777)|0o600)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(out, content)
+		if cerr := out.Close(); err == nil {
+			err = cerr
+		}
+		return err
+	}
+	return nil
+}
+
 // applyTar writes the files of the tar into root and removes the deleted paths. It does not follow a link in a folder path.
 // It gives the paths of the files that the asker marked as ignored.
 func applyTar(tarFile, root string) (ignored []string, err error) {
@@ -907,23 +930,7 @@ func applyTar(tarFile, root string) (ignored []string, err error) {
 		if h.PAXRecords[ignoredMark] != "" {
 			ignored = append(ignored, h.Name)
 		}
-		switch h.Typeflag {
-		case tar.TypeDir:
-			err = os.MkdirAll(dst, 0o755)
-		case tar.TypeSymlink:
-			_ = os.Remove(dst)
-			err = os.Symlink(h.Linkname, dst)
-		case tar.TypeReg:
-			_ = os.Remove(dst)
-			var out *os.File
-			if out, err = os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_EXCL, os.FileMode(h.Mode&0o777)|0o600); err == nil {
-				_, err = io.Copy(out, tr)
-				if cerr := out.Close(); err == nil {
-					err = cerr
-				}
-			}
-		}
-		if err != nil {
+		if err := writeEntry(dst, h, tr); err != nil {
 			return ignored, err
 		}
 	}

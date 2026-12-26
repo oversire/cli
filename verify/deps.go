@@ -76,31 +76,31 @@ func fileExists(p string) bool {
 // path is the PATH of the command. pnpm and yarn that are not in it run through corepack.
 func detectDeps(dir, rel, repo string, path string) []DepsStep {
 	var steps []DepsStep
+	if s, ok := jsStep(dir, rel, repo, path); ok {
+		steps = append(steps, s)
+	}
+	if fileExists(filepath.Join(dir, "uv.lock")) {
+		steps = append(steps, DepsStep{Dir: dir, Rel: rel, Repo: repo, Lockfile: "uv.lock", Manager: "uv", Argv: []string{"uv", "sync", "--locked"}, Output: ".venv"})
+	}
+	if fileExists(filepath.Join(dir, "Gemfile.lock")) {
+		steps = append(steps, DepsStep{Dir: dir, Rel: rel, Repo: repo, Lockfile: "Gemfile.lock", Manager: "bundler", Argv: []string{"bundle", "install"}, Env: []string{"BUNDLE_FROZEN=true"}})
+	}
+	return steps
+}
+
+// jsStep gives the JS install of a folder. The manager that package.json names goes before the order of jsManagers.
+func jsStep(dir, rel, repo, path string) (DepsStep, bool) {
 	managers := slices.Clone(jsManagers)
-	if b, err := os.ReadFile(filepath.Join(dir, "package.json")); err == nil {
-		var pkg struct {
-			PackageManager string `json:"packageManager"`
-		}
-		name := ""
-		if json.Unmarshal(b, &pkg) == nil {
-			name, _, _ = strings.Cut(pkg.PackageManager, "@")
-		}
-		if i := slices.IndexFunc(managers, func(m jsManager) bool { return m.name == name }); i > 0 {
-			managers = slices.Concat(managers[i:i+1], managers[:i], managers[i+1:])
-		}
+	name, _, _ := strings.Cut(packageManager(filepath.Join(dir, "package.json")), "@")
+	if i := slices.IndexFunc(managers, func(m jsManager) bool { return m.name == name }); i > 0 {
+		managers = slices.Concat(managers[i:i+1], managers[:i], managers[i+1:])
 	}
 	for _, m := range managers {
-		lock := ""
-		for _, l := range m.locks {
-			if fileExists(filepath.Join(dir, l)) {
-				lock = l
-				break
-			}
-		}
-		if lock == "" {
+		i := slices.IndexFunc(m.locks, func(l string) bool { return fileExists(filepath.Join(dir, l)) })
+		if i < 0 {
 			continue
 		}
-		s := DepsStep{Dir: dir, Rel: rel, Repo: repo, Lockfile: lock, Manager: m.name, Output: "node_modules"}
+		s := DepsStep{Dir: dir, Rel: rel, Repo: repo, Lockfile: m.locks[i], Manager: m.name, Output: "node_modules"}
 		switch m.name {
 		case "npm":
 			s.Argv = []string{"npm", "ci"}
@@ -118,16 +118,9 @@ func detectDeps(dir, rel, repo string, path string) []DepsStep {
 		if _, err := proc.LookPathIn(m.name, path); err != nil && (m.name == "pnpm" || m.name == "yarn") {
 			s.Argv = slices.Insert(s.Argv, 0, "corepack")
 		}
-		steps = append(steps, s)
-		break
+		return s, true
 	}
-	if fileExists(filepath.Join(dir, "uv.lock")) {
-		steps = append(steps, DepsStep{Dir: dir, Rel: rel, Repo: repo, Lockfile: "uv.lock", Manager: "uv", Argv: []string{"uv", "sync", "--locked"}, Output: ".venv"})
-	}
-	if fileExists(filepath.Join(dir, "Gemfile.lock")) {
-		steps = append(steps, DepsStep{Dir: dir, Rel: rel, Repo: repo, Lockfile: "Gemfile.lock", Manager: "bundler", Argv: []string{"bundle", "install"}, Env: []string{"BUNDLE_FROZEN=true"}})
-	}
-	return steps
+	return DepsStep{}, false
 }
 
 // depsHash is the key of an install: the lockfile, the command, the pins and the platform. An install that has the same key is not done again.

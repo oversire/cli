@@ -156,17 +156,23 @@ func (k *Keyer) Input(ctx context.Context, req wire.VerifyRequest, envNames []st
 	if in.Links, in.Linked, err = k.links(ctx, root, dir, settings.Links); err != nil {
 		return Input{}, err
 	}
-	in.Env = map[string]string{}
-	for _, n := range envNames {
-		v, ok := req.Env[n]
+	in.Env = envHashes(req.Env, envNames)
+	return in, nil
+}
+
+// envHashes gives the hash of each named env var, "" for one that is not set.
+func envHashes(env map[string]string, names []string) map[string]string {
+	out := map[string]string{}
+	for _, n := range names {
+		v, ok := env[n]
 		if !ok {
-			in.Env[n] = ""
+			out[n] = ""
 			continue
 		}
 		sum := sha256.Sum256([]byte(v))
-		in.Env[n] = hex.EncodeToString(sum[:])
+		out[n] = hex.EncodeToString(sum[:])
 	}
-	return in, nil
+	return out
 }
 
 // acrossOS makes the toolchains the same on all systems of the list, when this machine is in it.
@@ -349,24 +355,9 @@ func (k *Keyer) links(ctx context.Context, root, dir string, extra []string) (ma
 			linked = append(linked, l)
 		}
 	}
-	var paths []string
-	for _, d := range uniq(dir, root) {
-		l, err := Links(d)
-		if err != nil {
-			return nil, nil, err
-		}
-		paths = append(paths, l...)
-	}
-	unresolved := map[string]bool{}
-	for _, e := range extra {
-		p, found := k.resolveExtra(ctx, root, strings.TrimSpace(e))
-		if p == "" || slices.Contains(paths, p) {
-			continue
-		}
-		paths = append(paths, p)
-		if !found {
-			unresolved[p] = true
-		}
+	paths, unresolved, err := k.linkPaths(ctx, root, dir, extra)
+	if err != nil {
+		return nil, nil, err
 	}
 	for _, p := range paths {
 		if r, err := filepath.Rel(root, p); err == nil && !strings.HasPrefix(r, "..") {
@@ -383,23 +374,11 @@ func (k *Keyer) links(ctx context.Context, root, dir string, extra []string) (ma
 			add("path:"+p, LinkedRepo{Path: p, State: LinkNotRepo})
 			continue
 		}
-		id, err := k.treeID(ctx, top)
+		l, err := k.linkedRepo(ctx, p, top)
 		if err != nil {
 			return nil, nil, err
 		}
-		l := LinkedRepo{Path: p, Root: filepath.Clean(filepath.FromSlash(top)), Tree: id, State: LinkRepo}
-		if l.Repo, l.Named = k.origin(ctx, top); !l.Named {
-			l.Repo = filepath.Base(top)
-		}
-		out[l.Repo] = id
-		if l.Top, err = linkTop(p, l.Root); err != nil {
-			l.Top = ""
-		}
-		var headTree string
-		if res, err := k.git.Run(ctx, top, nil, "rev-parse", "HEAD", "HEAD^{tree}"); err == nil {
-			l.Head, headTree, _ = strings.Cut(res, "\n")
-		}
-		l.Clean = headTree != "" && id == headTree
+		out[l.Repo] = l.Tree
 		if l.Top != "" {
 			add("top:"+l.Top, l)
 		} else {
@@ -407,6 +386,50 @@ func (k *Keyer) links(ctx context.Context, root, dir string, extra []string) (ma
 		}
 	}
 	return out, linked, nil
+}
+
+// linkPaths gives the link paths of dir, of root and of extra. unresolved marks an extra entry with no folder.
+func (k *Keyer) linkPaths(ctx context.Context, root, dir string, extra []string) (paths []string, unresolved map[string]bool, err error) {
+	for _, d := range uniq(dir, root) {
+		l, err := Links(d)
+		if err != nil {
+			return nil, nil, err
+		}
+		paths = append(paths, l...)
+	}
+	unresolved = map[string]bool{}
+	for _, e := range extra {
+		p, found := k.resolveExtra(ctx, root, strings.TrimSpace(e))
+		if p == "" || slices.Contains(paths, p) {
+			continue
+		}
+		paths = append(paths, p)
+		if !found {
+			unresolved[p] = true
+		}
+	}
+	return paths, unresolved, nil
+}
+
+// linkedRepo gives the state of the repo at top, which the link p reaches.
+func (k *Keyer) linkedRepo(ctx context.Context, p, top string) (LinkedRepo, error) {
+	id, err := k.treeID(ctx, top)
+	if err != nil {
+		return LinkedRepo{}, err
+	}
+	l := LinkedRepo{Path: p, Root: filepath.Clean(filepath.FromSlash(top)), Tree: id, State: LinkRepo}
+	if l.Repo, l.Named = k.origin(ctx, top); !l.Named {
+		l.Repo = filepath.Base(top)
+	}
+	if l.Top, err = linkTop(p, l.Root); err != nil {
+		l.Top = ""
+	}
+	var headTree string
+	if res, err := k.git.Run(ctx, top, nil, "rev-parse", "HEAD", "HEAD^{tree}"); err == nil {
+		l.Head, headTree, _ = strings.Cut(res, "\n")
+	}
+	l.Clean = headTree != "" && id == headTree
+	return l, nil
 }
 
 // resolveExtra gives the path of a link of the repo settings. An owner/name entry is a folder one or two levels above root
