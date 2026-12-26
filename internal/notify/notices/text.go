@@ -11,7 +11,7 @@ var (
 	// The parts of Markdown and HTML that a notice does not show: code blocks, images, tags and line marks.
 	hidden = regexp.MustCompile("(?s)```.*?```|!\\[[^\\]]*\\]\\([^)]*\\)|<[^>]*>|(?m:^\\s*(?:#{1,6}|>|[-*+]|\\d+\\.)\\s+)")
 	linked = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
-	marks  = strings.NewReplacer("**", "", "__", "", "~~", "", "`", "")
+	marks  = strings.NewReplacer("**", "", "__", "", "~~", "", "`", "") //nolint:gochecknoglobals // a constant table
 )
 
 // excerpt gives the plain text of a Markdown text on one line, clipped to limit bytes.

@@ -69,7 +69,6 @@ type notice struct {
 	Notice
 	buttons []Button
 	source  string // the state that keeps it open: need, problem, join, stall, queue or state. Empty: an event.
-	row     string // the needs row
 	sent    uint64 // the screen that got it, or 0
 	hold    bool   // a state that only keeps an open notice, and opens none
 }

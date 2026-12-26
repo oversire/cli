@@ -24,7 +24,7 @@ func (s sound) on(set settings.NoticeSounds) bool {
 }
 
 // needKinds are the kinds of Needs you that make a notice. CI notices come from the events.
-var needKinds = map[work.NeedsKind]struct {
+var needKinds = map[work.NeedsKind]struct { //nolint:gochecknoglobals // a constant table
 	head  string
 	level NoticeLevel
 	sound sound

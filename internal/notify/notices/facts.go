@@ -34,35 +34,43 @@ func (d *Desk) facts(events []event.Record, list work.NeedsList) {
 		if d.now().Sub(e.At) > fresh || muted(set, e.Item, "") {
 			continue
 		}
-		row := func(kinds ...work.NeedsKind) bool {
-			return slices.ContainsFunc(list.Rows, func(r work.NeedsRow) bool {
-				return e.Item != "" && strings.EqualFold(r.Key, e.Item) && (len(kinds) == 0 || slices.Contains(kinds, r.Kind))
-			})
-		}
-		switch e.Kind {
-		case "ci.started", "ci.completed", "ci.stuck":
-			d.ci(set, e)
-		case "comment.created", "item.created", "item.state_changed", "item.updated":
-			// The row of a mention has the notice of the comment.
-			if e.Kind == "comment.created" && row(work.NeedsMention) {
-				continue
-			}
-			if d.change(set, e) && !slices.Contains(changed, e.Item) {
-				changed = append(changed, e.Item)
-			}
-		case "intake.created":
-			d.intake(set, e)
-		case "session.ended":
-			if !row() && !muted(set, "", e.Machine) && e.ActorType != event.ActorHuman {
-				d.done(set, e)
-			}
-		case "limits.warned", "limits.reached":
-			d.limit(e)
+		if d.fact(set, e, list) && !slices.Contains(changed, e.Item) {
+			changed = append(changed, e.Item)
 		}
 	}
 	for _, key := range changed {
 		d.item(key)
 	}
+}
+
+// fact takes one row. It tells if the row changed its item: facts puts one notice for each such item.
+func (d *Desk) fact(set settings.Settings, e event.Record, list work.NeedsList) bool {
+	switch e.Kind {
+	case "ci.started", "ci.completed", "ci.stuck":
+		d.ci(set, e)
+	case "comment.created", "item.created", "item.state_changed", "item.updated":
+		// The row of a mention has the notice of the comment.
+		if e.Kind == "comment.created" && waits(list, e.Item, work.NeedsMention) {
+			return false
+		}
+		return d.change(set, e)
+	case "intake.created":
+		d.intake(set, e)
+	case "session.ended":
+		if !waits(list, e.Item) && !muted(set, "", e.Machine) && e.ActorType != event.ActorHuman {
+			d.done(set, e)
+		}
+	case "limits.warned", "limits.reached":
+		d.limit(e)
+	}
+	return false
+}
+
+// waits tells that a row of list is of the item. With kinds, the row has one of them.
+func waits(list work.NeedsList, item string, kinds ...work.NeedsKind) bool {
+	return slices.ContainsFunc(list.Rows, func(r work.NeedsRow) bool {
+		return item != "" && strings.EqualFold(r.Key, item) && (len(kinds) == 0 || slices.Contains(kinds, r.Kind))
+	})
 }
 
 // ownWrite tells that the row is of the user or of an agent of the user: it gives no notice.
@@ -77,11 +85,19 @@ func (d *Desk) change(set settings.Settings, e event.Record) bool {
 	if !ok || ownWrite(e, it.Me) {
 		return false
 	}
-	rules := set.ItemNotices(project(e.Item))
 	c := d.changes[e.Item]
 	if c == nil {
 		c = &itemDiff{start: d.now()}
 	}
+	if !c.take(set.ItemNotices(project(e.Item)), it, e) {
+		return false
+	}
+	d.changes[e.Item] = c
+	return true
+}
+
+// take adds the row to the net change. It tells if the rules take the row. A row that they do not take changes nothing.
+func (c *itemDiff) take(rules settings.ItemNotices, it Item, e event.Record) bool {
 	var p struct {
 		From, To string
 		Fields   []string
@@ -94,86 +110,121 @@ func (d *Desk) change(set settings.Settings, e event.Record) bool {
 		}
 		c.comments, c.author, c.quote = c.comments+1, e.Actor, excerpt(e.Summary, 180)
 	case "item.created":
-		switch {
-		case it.Assigned && rules.Assigned:
-			c.assigned = true
-		case rules.Added.Takes(it.Mine):
-			c.added = true
-		default:
-			return false
-		}
+		return c.create(rules, it)
 	case "item.state_changed":
-		scope := rules.Status
-		if it.Done != nil && it.Done(p.From) != it.Done(p.To) {
-			scope = rules.Closed
-		}
-		if !scope.Takes(it.Mine) {
-			return false
-		}
-		if !c.status {
-			c.status, c.from = true, p.From
-		}
-		c.to = p.To
+		return c.move(rules, it, p.From, p.To)
 	case "item.updated":
-		switch {
-		case slices.Contains(p.Fields, "Assignees") && it.Assigned && rules.Assigned:
-			c.assigned = true
-		case rules.OtherFields.Takes(it.Mine):
-			c.fields = append(c.fields, p.Fields...)
-		default:
-			return false
-		}
+		return c.update(rules, it, p.Fields)
 	}
-	d.changes[e.Item] = c
 	return true
 }
 
-// item puts the notice of the net change of an item.
-func (d *Desk) item(key string) {
-	c := d.changes[key]
-	it, _ := d.s.Item(key)
-	var heads, lines []string
-	add := func(head, line string) { heads, lines = append(heads, head), append(lines, line) }
-	level := NoticeActive
+func (c *itemDiff) create(rules settings.ItemNotices, it Item) bool {
+	switch {
+	case it.Assigned && rules.Assigned:
+		c.assigned = true
+	case rules.Added.Takes(it.Mine):
+		c.added = true
+	default:
+		return false
+	}
+	return true
+}
+
+func (c *itemDiff) move(rules settings.ItemNotices, it Item, from, to string) bool {
+	scope := rules.Status
+	if it.Done != nil && it.Done(from) != it.Done(to) {
+		scope = rules.Closed
+	}
+	if !scope.Takes(it.Mine) {
+		return false
+	}
+	if !c.status {
+		c.status, c.from = true, from
+	}
+	c.to = to
+	return true
+}
+
+func (c *itemDiff) update(rules settings.ItemNotices, it Item, fields []string) bool {
+	switch {
+	case slices.Contains(fields, "Assignees") && it.Assigned && rules.Assigned:
+		c.assigned = true
+	case rules.OtherFields.Takes(it.Mine):
+		c.fields = append(c.fields, fields...)
+	default:
+		return false
+	}
+	return true
+}
+
+// itemText is the text of a net change: one head and one line for each part.
+type itemText struct {
+	heads, lines []string
+	level        NoticeLevel
+}
+
+func (t *itemText) add(head, line string) {
+	t.heads, t.lines = append(t.heads, head), append(t.lines, line)
+}
+
+// addMinor adds a part that alone gives a passive notice.
+func (t *itemText) addMinor(head, line string) {
+	if len(t.heads) == 0 {
+		t.level = NoticePassive
+	}
+	t.add(head, line)
+}
+
+// text gives the text of the net change. done tells that a status closes the item.
+func (c *itemDiff) text(done func(status string) bool) itemText {
+	t := itemText{level: NoticeActive}
 	if c.assigned {
-		add("→ Assigned to you", "Assigned to you.")
+		t.add("→ Assigned to you", "Assigned to you.")
 	}
 	switch {
 	case c.comments == 1:
-		add("💬 "+c.author, c.quote)
+		t.add("💬 "+c.author, c.quote)
 	case c.comments > 1:
-		add(fmt.Sprintf("💬 %d comments", c.comments), fmt.Sprintf("%d new comments.", c.comments))
+		t.add(fmt.Sprintf("💬 %d comments", c.comments), fmt.Sprintf("%d new comments.", c.comments))
 	}
 	if c.added {
-		add("＋ New item", "New item.")
+		t.add("＋ New item", "New item.")
 	}
-	done := func(s string) bool { return it.Done != nil && it.Done(s) }
-	switch {
-	case !c.status:
-	case c.from == c.to:
-		if len(heads) == 0 {
-			level = NoticePassive
-		}
-		add("→ "+c.to, "Changed and set back. No net change.")
-	case done(c.to) && !done(c.from):
-		add("✓ "+c.to, "Was "+c.from+".")
-	case done(c.from) && !done(c.to):
-		add("↺ Reopened", "Was "+c.from+".")
-	default:
-		add("→ "+c.to, "Was "+c.from+".")
+	if c.status {
+		c.statusText(&t, done)
 	}
 	if fields := slices.Compact(slices.Sorted(slices.Values(c.fields))); len(fields) > 0 {
 		head := "✎ " + fields[0]
 		if len(fields) > 1 {
 			head = fmt.Sprintf("✎ %d fields", len(fields))
 		}
-		if len(heads) == 0 {
-			level = NoticePassive
-		}
-		add(head, strings.Join(fields, ", ")+" changed.")
+		t.addMinor(head, strings.Join(fields, ", ")+" changed.")
 	}
-	n := &notice{Notice: Notice{ID: ID("project:" + key), Title: heads[0] + " · " + key, Subtitle: it.Title,
-		Body: strings.Join(lines, "\n"), Thread: thread(key), Level: level, Route: "item/" + key}}
+	return t
+}
+
+func (c *itemDiff) statusText(t *itemText, done func(status string) bool) {
+	closes := func(s string) bool { return done != nil && done(s) }
+	switch {
+	case c.from == c.to:
+		t.addMinor("→ "+c.to, "Changed and set back. No net change.")
+	case closes(c.to) && !closes(c.from):
+		t.add("✓ "+c.to, "Was "+c.from+".")
+	case closes(c.from) && !closes(c.to):
+		t.add("↺ Reopened", "Was "+c.from+".")
+	default:
+		t.add("→ "+c.to, "Was "+c.from+".")
+	}
+}
+
+// item puts the notice of the net change of an item.
+func (d *Desk) item(key string) {
+	c := d.changes[key]
+	it, _ := d.s.Item(key)
+	t := c.text(it.Done)
+	n := &notice{Notice: Notice{ID: ID("project:" + key), Title: t.heads[0] + " · " + key, Subtitle: it.Title,
+		Body: strings.Join(t.lines, "\n"), Thread: thread(key), Level: t.level, Route: "item/" + key}}
 	n.buttons = []Button{route("Open", n.Route)}
 	args := map[string]any{"key": key}
 	switch {
@@ -229,6 +280,13 @@ func (d *Desk) limit(e event.Record) {
 		Level: NoticeActive, Route: "settings/accounts"}})
 }
 
+// ciEnd is the payload of a row of a CI run.
+type ciEnd struct {
+	Workflow, Branch, Conclusion string
+	DurationSec                  int
+	Failed                       []struct{ Job, Step string }
+}
+
 // ci makes the notice of a change of a CI run. The id of the row has the run id.
 func (d *Desk) ci(set settings.Settings, e event.Record) {
 	parts := strings.Split(e.ID, ":")
@@ -236,16 +294,11 @@ func (d *Desk) ci(set settings.Settings, e event.Record) {
 		return
 	}
 	run, name := parts[1], path.Base(e.Repo)
-	var p struct {
-		Workflow, Branch, Conclusion string
-		DurationSec                  int
-		Failed                       []struct{ Job, Step string }
-	}
+	var p ciEnd
 	_ = json.Unmarshal(e.Payload, &p) // a row with another payload has no fields
 	on := set.Notices.CI
 	n := &notice{Notice: Notice{Subtitle: p.Workflow + " · " + p.Branch, Thread: name, Level: NoticePassive,
 		Route: "run/" + e.Repo + "/" + run}}
-	logs := route("Open logs", n.Route)
 	switch e.Kind {
 	case "ci.started":
 		if !on.Started {
@@ -257,47 +310,50 @@ func (d *Desk) ci(set settings.Settings, e event.Record) {
 			return
 		}
 		n.ID, n.Title, n.Body, n.Level = ID("stuck-"+run), "⚠ CI stuck · "+name, excerpt(e.Summary, 200), NoticeActive
-		n.buttons = []Button{logs}
+		n.buttons = []Button{route("Open logs", n.Route)}
 	default:
 		d.drop(ID("start-" + run))
 		n.ID = ID("end-" + run)
 		if p.DurationSec > 0 {
 			n.Subtitle += " · " + (time.Duration(p.DurationSec) * time.Second).String()
 		}
-		switch p.Conclusion {
-		case "success":
-			if !on.Succeeded {
-				return
-			}
-			n.Title = "✓ CI passed · " + name
-		case "failure", "timed_out":
-			if !on.Failed || d.s.Flaky(e.Repo, run) {
-				return
-			}
-			n.Title, n.Level, n.Sound = "✕ CI failed · "+name, NoticeActive, fails.on(set.Notices.Sound)
-			if len(p.Failed) > 0 {
-				f := p.Failed[0]
-				n.Body = "Failed at " + f.Job
-				if f.Step != "" {
-					n.Body += " › " + f.Step
-				}
-				n.Body += "."
-			}
-			n.buttons = []Button{logs, call("Re-run failed", action("ci.rerun", map[string]any{"repo": e.Repo, "run": run, "failedOnly": true}))}
-		case "cancelled":
-			if !on.Cancelled {
-				return
-			}
-			n.Title = "⊘ CI cancelled · " + name
-		default:
-			if !on.Other {
-				return
-			}
-			n.Title = "⊘ CI ended · " + name
+		if !d.ended(set, n, p, e.Repo, run) {
+			return
 		}
 		if e.Item != "" {
 			n.Body = strings.TrimSpace(n.Body + " Linked to " + e.Item + ".")
 		}
 	}
 	d.put(n)
+}
+
+// ended fills the notice of a run that ended. It tells if the settings take the conclusion.
+func (d *Desk) ended(set settings.Settings, n *notice, p ciEnd, repo, run string) bool {
+	on, name := set.Notices.CI, path.Base(repo)
+	switch p.Conclusion {
+	case "success":
+		n.Title = "✓ CI passed · " + name
+		return on.Succeeded
+	case "failure", "timed_out":
+		if !on.Failed || d.s.Flaky(repo, run) {
+			return false
+		}
+		n.Title, n.Level, n.Sound = "✕ CI failed · "+name, NoticeActive, fails.on(set.Notices.Sound)
+		if len(p.Failed) > 0 {
+			f := p.Failed[0]
+			n.Body = "Failed at " + f.Job
+			if f.Step != "" {
+				n.Body += " › " + f.Step
+			}
+			n.Body += "."
+		}
+		n.buttons = []Button{route("Open logs", n.Route),
+			call("Re-run failed", action("ci.rerun", map[string]any{"repo": repo, "run": run, "failedOnly": true}))}
+		return true
+	case "cancelled":
+		n.Title = "⊘ CI cancelled · " + name
+		return on.Cancelled
+	}
+	n.Title = "⊘ CI ended · " + name
+	return on.Other
 }

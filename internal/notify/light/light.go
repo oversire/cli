@@ -55,36 +55,9 @@ func NewLight(s Sources, srv Server, now func() time.Time) *Light {
 func (l *Light) Current(ctx context.Context) StatusLight { return l.read(ctx, l.s.Needs(ctx)) }
 
 func (l *Light) read(ctx context.Context, list work.NeedsList) StatusLight {
-	var active, any, failed bool
-	var stuck int
-	ignored := l.s.Ignored()
-	for _, runs := range l.s.Runs() {
-		any = any || len(runs) > 0
-		waits := checks.StuckRuns(runs, l.now())
-		stuck += len(waits)
-		active = active || slices.ContainsFunc(runs, func(r checks.CIRun) bool {
-			return r.Status != "completed" && !slices.ContainsFunc(waits, func(s checks.StuckRun) bool { return s.Run.ID == r.ID })
-		})
-		failed = failed || len(ci.Failing(runs, ignored)) > 0
-	}
 	out := StatusLight{State: "none", Badge: "none"}
-	words := []string{"No runs"}
-	switch {
-	case active:
-		out.State, out.Badge, out.Pulse, words[0] = "running", "hourglass", true, "Run in progress"
-	case failed:
-		out.State, out.Badge, words[0] = "failed", "cross", "Run failed"
-	case any:
-		out.State, out.Badge, words[0] = "passing", "check", "All runs passing"
-	}
-	say := func(n int, one, many string) {
-		switch {
-		case n == 1:
-			words = append(words, "1 "+one)
-		case n > 1:
-			words = append(words, fmt.Sprintf("%d %s", n, many))
-		}
-	}
+	first, stuck := l.runState(&out)
+	words := label{first}
 	count := map[work.NeedsKind]int{}
 	for _, r := range list.Rows {
 		count[r.Kind]++
@@ -96,7 +69,68 @@ func (l *Light) read(ctx context.Context, list work.NeedsList) StatusLight {
 	if count[work.NeedsRunsStuck] == 0 {
 		stuck = 0 // no stuck run, or the user snoozed the row
 	}
-	var waiting, stalled int
+	waiting, stalled := l.tests(ctx)
+	problems := l.s.Problem()
+	words.say(stuck, "run stuck", "runs stuck")
+	words.say(sessions, "session waits", "sessions wait")
+	words.say(questions, "question", "questions")
+	words.say(runbooks, "runbook waits", "runbooks wait")
+	words.say(reviews, "review to do", "reviews to do")
+	words.say(problems, "problem", "problems")
+	words.say(waiting, "test waits > 2 min", "tests wait > 2 min")
+	words.say(stalled, "test stalled", "tests stalled")
+	words.say(limited, "session limited", "sessions limited")
+	out.Dot = sessions+questions+runbooks+reviews+stuck+stalled+limited > 0 || l.s.Unread() > 0
+	out.Problem, out.VerifyWait = problems > 0, waiting > 0
+	if harness, level := l.limit(); level != "" {
+		out.Limit = string(level)
+		words = append(words, harness+" "+string(level))
+	}
+	out.Label = strings.Join(words, " · ")
+	out.Shots = l.s.Shots()
+	return out
+}
+
+// label is the parts of the text of the light.
+type label []string
+
+// say adds a count. A zero adds nothing.
+func (w *label) say(n int, one, many string) {
+	switch {
+	case n == 1:
+		*w = append(*w, "1 "+one)
+	case n > 1:
+		*w = append(*w, fmt.Sprintf("%d %s", n, many))
+	}
+}
+
+// runState sets the state of the CI runs in out. It gives the first part of the label and the number of stuck runs.
+func (l *Light) runState(out *StatusLight) (first string, stuck int) {
+	var active, any, failed bool
+	ignored := l.s.Ignored()
+	for _, runs := range l.s.Runs() {
+		any = any || len(runs) > 0
+		waits := checks.StuckRuns(runs, l.now())
+		stuck += len(waits)
+		active = active || slices.ContainsFunc(runs, func(r checks.CIRun) bool {
+			return r.Status != "completed" && !slices.ContainsFunc(waits, func(s checks.StuckRun) bool { return s.Run.ID == r.ID })
+		})
+		failed = failed || len(ci.Failing(runs, ignored)) > 0
+	}
+	first = "No runs"
+	switch {
+	case active:
+		out.State, out.Badge, out.Pulse, first = "running", "hourglass", true, "Run in progress"
+	case failed:
+		out.State, out.Badge, first = "failed", "cross", "Run failed"
+	case any:
+		out.State, out.Badge, first = "passing", "check", "All runs passing"
+	}
+	return first, stuck
+}
+
+// tests counts the tests that wait long and the tests that stalled.
+func (l *Light) tests(ctx context.Context) (waiting, stalled int) {
 	for _, r := range l.s.Tests(ctx) {
 		switch {
 		case r.Stalled():
@@ -105,35 +139,18 @@ func (l *Light) read(ctx context.Context, list work.NeedsList) StatusLight {
 			waiting++
 		}
 	}
-	problems := l.s.Problem()
-	say(stuck, "run stuck", "runs stuck")
-	say(sessions, "session waits", "sessions wait")
-	say(questions, "question", "questions")
-	say(runbooks, "runbook waits", "runbooks wait")
-	say(reviews, "review to do", "reviews to do")
-	say(problems, "problem", "problems")
-	say(waiting, "test waits > 2 min", "tests wait > 2 min")
-	say(stalled, "test stalled", "tests stalled")
-	say(limited, "session limited", "sessions limited")
-	out.Dot = sessions+questions+runbooks+reviews+stuck+stalled+limited > 0 || l.s.Unread() > 0
-	out.Problem, out.VerifyWait = problems > 0, waiting > 0
+	return waiting, stalled
+}
 
-	// The worst window that no acknowledge holds shows from High.
-	var worst agent.AgentAccount
-	var level agent.AgentLimitLevel
+// limit gives the worst window that no acknowledge holds, from High. level is "" for none.
+func (l *Light) limit() (harness string, level agent.AgentLimitLevel) {
 	page := l.s.Limits()
 	for _, a := range page.Accounts {
 		if open := agentaccount.OpenLevel(a, page.Acks); open.Rank() >= agent.AgentLevelHigh.Rank() && open.Rank() > level.Rank() {
-			worst, level = a, open
+			harness, level = a.Harness, open
 		}
 	}
-	if level != "" {
-		out.Limit = string(level)
-		words = append(words, string(worst.Harness)+" "+string(level))
-	}
-	out.Label = strings.Join(words, " · ")
-	out.Shots = l.s.Shots()
-	return out
+	return harness, level
 }
 
 // Update sends the light to each screen when it changed (notices.Desk.After).
