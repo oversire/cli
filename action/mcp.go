@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/core/obs"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -262,7 +263,7 @@ func (m *mcp) run(r *http.Request, s Spec, input json.RawMessage) mcpResult {
 	}
 	text := res.Summary
 	if len(res.Data) > 0 && string(res.Data) != "null" {
-		text += "\n" + string(jsonText(Clip(res.Data, ReadLimit)))
+		text += "\n" + string(webserver.JSONText(Clip(res.Data, ReadLimit)))
 	}
 	return toolResult(text, res.Status != wire.AppCallOK)
 }
