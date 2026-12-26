@@ -377,6 +377,8 @@ func (b *Broker) changedFiles(ctx context.Context, root string) (present, delete
 			present = append(present, p)
 		}
 	}
+	// A new file at the path of a file that left the index is in both lists.
+	deleted = slices.DeleteFunc(deleted, func(p string) bool { return slices.Contains(present, p) })
 	return present, deleted, nil
 }
 

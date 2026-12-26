@@ -194,6 +194,24 @@ func TestPackFilesAddsIgnoredFiles(t *testing.T) {
 	}
 }
 
+// git lists the old path of a move as deleted and the new file there as untracked.
+func TestPackFilesKeepsANewFileAtAnOldPath(t *testing.T) {
+	src := repo(t)
+	git(t, src, "mv", "a.txt", "moved.txt")
+	write(t, src, "a.txt", "new\n")
+	b := newNode(t, "mba", newLateServer(t), &fakeGroup{self: "mba", home: "mba"}, newFakeRunner(), NewGit(), nil).b
+	p, err := b.packFiles(context.Background(), src, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(p)
+	names, _, deleted := tarNames(t, p)
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"a.txt", "moved.txt"}) || deleted != "" {
+		t.Fatalf("%v %q", names, deleted)
+	}
+}
+
 func TestPackFilesSkipsOutsideNodeModules(t *testing.T) {
 	src := repo(t)
 	for name, target := range map[string]string{"node_modules": "../deps", "other": "../deps", "web/node_modules": "../a.txt"} {
