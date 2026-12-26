@@ -614,7 +614,7 @@ func TestAutopilotNoApp(t *testing.T) {
 			return
 		}
 		w.WriteHeader(http.StatusServiceUnavailable)
-		w.Write([]byte(`{"error":"Open the OverSire app."}`))
+		_, _ = w.Write([]byte(`{"error":"Open the OverSire app."}`))
 	}))
 	for _, args := range [][]string{{"autopilot", "--project", "CAR"}, {"autopilot", "on", "--project", "CAR"}, {"autopilot", "pause", "--all", "1h"}, {"autopilot", "skip", "CAR-1"}} {
 		if err := c.dispatch(context.Background(), args); exitCode(err) != 3 || err.Error() != "Open the OverSire app." {
@@ -628,7 +628,7 @@ func TestAutopilotElsewhere(t *testing.T) {
 	if c.autopilotElsewhere("") != "" || c.autopilotElsewhere("far-host") != "far-host" || c.autopilotElsewhere(config.ShortHost()) != "" {
 		t.Fatal("the home is elsewhere")
 	}
-	c.paths.SaveConfig(config.Config{Name: "mba"})
+	_ = c.paths.SaveConfig(config.Config{Name: "mba"})
 	if c.autopilotElsewhere("MBA") != "" || c.autopilotElsewhere("far-host") != "far-host" {
 		t.Fatal("the home of the config is this machine")
 	}
