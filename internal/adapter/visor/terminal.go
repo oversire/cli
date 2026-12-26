@@ -83,7 +83,7 @@ func (rt *Runtime) Handover(ctx context.Context, id string, view session.Session
 		s.moving = false
 		s.mu.Unlock()
 		if err != nil {
-			rt.log.Warn("move the session", "session", id, "view", view, "err", err)
+			rt.log.WarnContext(ctx, "move the session", "session", id, "view", view, "err", err)
 		}
 		done <- err
 	}()

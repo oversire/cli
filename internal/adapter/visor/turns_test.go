@@ -146,12 +146,12 @@ func TestChatTurns(t *testing.T) {
 func TestChatOfOldSession(t *testing.T) {
 	t.Parallel()
 	data := t.TempDir()
-	os.MkdirAll(filepath.Join(data, "sessions"), 0o700)
+	_ = os.MkdirAll(filepath.Join(data, "sessions"), 0o700)
 	lines := `{"seq":1,"role":"user","at":"2026-01-01T00:00:00Z","text":"go"}
 {"seq":2,"role":"tool","at":"2026-01-01T00:00:00Z","tool":{"name":"Bash","status":"running"}}
 {"seq":2,"role":"tool","at":"2026-01-01T00:00:00Z","tool":{"name":"Bash","status":"done"}}
 `
-	os.WriteFile(filepath.Join(data, "sessions", "s-0c.turns.jsonl"), []byte(lines), 0o600)
+	_ = os.WriteFile(filepath.Join(data, "sessions", "s-0c.turns.jsonl"), []byte(lines), 0o600)
 	rt := New(Options{DataDir: data}, nil, nil, nil)
 	src, _ := rt.Chat(context.Background(), session.DaemonSession{ID: "s-0c"})
 	history, live, err := src.Turns(context.Background(), 0)
@@ -310,8 +310,8 @@ func TestChatFromTranscript(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A session from before agent-visor has no turn log: the transcript of the harness gives the turns.
-	os.MkdirAll(filepath.Join(f.data, "sessions"), 0o700)
-	os.WriteFile(filepath.Join(f.data, "sessions", "s-0d.json"), []byte(`{"agent":"fake","harnessSession":"sess-1"}`), 0o600)
+	_ = os.MkdirAll(filepath.Join(f.data, "sessions"), 0o700)
+	_ = os.WriteFile(filepath.Join(f.data, "sessions", "s-0d.json"), []byte(`{"agent":"fake","harnessSession":"sess-1"}`), 0o600)
 	again := New(Options{DataDir: f.data, Fake: true}, nil, nil, nil)
 	again.digests = readers(root)
 	src, _ := again.Chat(ctx, session.DaemonSession{ID: "s-0d"})

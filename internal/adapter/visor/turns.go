@@ -258,7 +258,7 @@ func (f *feed) run(ctx context.Context, leave func()) {
 // Chat opens the chat view of a session. A session from before agent-visor gives its history only.
 func (rt *Runtime) Chat(_ context.Context, s session.DaemonSession) (runtime.TurnSource, error) {
 	if !sessionID.MatchString(s.ID) {
-		return nil, fmt.Errorf("The oversire runtime has no session %s.", s.ID)
+		return nil, fmt.Errorf("The oversire runtime has no session %s.", s.ID) //nolint:staticcheck // a person reads the text
 	}
 	return chatView{rt: rt, ref: session.SessionRef{ID: s.ID}}, nil
 }

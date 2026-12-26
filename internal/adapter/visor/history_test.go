@@ -93,8 +93,8 @@ func TestHistory(t *testing.T) {
 func TestHistoryOfOldSession(t *testing.T) {
 	t.Parallel()
 	data := t.TempDir()
-	os.MkdirAll(filepath.Join(data, "sessions"), 0o700)
-	os.WriteFile(filepath.Join(data, "sessions", "s-0b.json"), []byte(`{"agent":"fake","harnessSession":"sess-1"}`), 0o600)
+	_ = os.MkdirAll(filepath.Join(data, "sessions"), 0o700)
+	_ = os.WriteFile(filepath.Join(data, "sessions", "s-0b.json"), []byte(`{"agent":"fake","harnessSession":"sess-1"}`), 0o600)
 	rt := New(Options{DataDir: data}, nil, nil, nil)
 	rt.digests = readers(projects(t))
 	if d, err := rt.History(context.Background(), session.SessionRef{ID: "s-0b"}, session.HistoryBudget{}); err != nil || d.Turns == 0 {

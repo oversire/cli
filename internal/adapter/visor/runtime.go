@@ -199,7 +199,7 @@ func (rt *Runtime) Boot(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			rt.log.Warn("read the events of a session", "session", adopted[i].id, "err", err)
+			rt.log.Warn("read the events of a session", "session", adopted[i].id, "err", err) //nolint:sloglint // Boot does not change in a move
 		}
 	}
 	follow, cancel := context.WithCancel(context.WithoutCancel(ctx))
@@ -254,7 +254,7 @@ func (rt *Runtime) follow(ctx context.Context, stream *agentvisor.EventStream) {
 		e, err := stream.Next(ctx)
 		if err != nil {
 			if ctx.Err() == nil {
-				rt.log.Warn("the event stream of the session host ended", "err", err)
+				rt.log.WarnContext(ctx, "the event stream of the session host ended", "err", err)
 			}
 			return
 		}
@@ -358,23 +358,23 @@ func (rt *Runtime) all() []*visorSession {
 func (rt *Runtime) Launch(ctx context.Context, o runtime.Order, r session.LaunchRequest) (runtime.Started, error) {
 	var none runtime.Started
 	if r.RuntimeAgent != "" {
-		return none, fmt.Errorf("%w: the oversire runtime cannot start the agent kind %s.", runtime.ErrUnsupported, r.RuntimeAgent)
+		return none, fmt.Errorf("%w: the oversire runtime cannot start the agent kind %s.", runtime.ErrUnsupported, r.RuntimeAgent) //nolint:staticcheck // a person reads the text
 	}
 	key := r.Name
 	if r.Item != nil && r.Item.Key != "" {
 		key = r.Item.Key
 	}
 	if !workspaceKey.MatchString(key) {
-		return none, fmt.Errorf("The workspace name %q is not valid. Give an item or a name.", key)
+		return none, fmt.Errorf("The workspace name %q is not valid. Give an item or a name.", key) //nolint:staticcheck // a person reads the text
 	}
 	if !filepath.IsAbs(r.Repo) {
-		return none, fmt.Errorf("The repo %q is not a local path.", r.Repo)
+		return none, fmt.Errorf("The repo %q is not a local path.", r.Repo) //nolint:staticcheck // a person reads the text
 	}
 	if !rt.knows(agentwire.Harness(r.Agent)) {
-		return none, fmt.Errorf("The oversire runtime does not know the agent %q.", r.Agent)
+		return none, fmt.Errorf("The oversire runtime does not know the agent %q.", r.Agent) //nolint:staticcheck // a person reads the text
 	}
 	if _, ok := agent.ModeFlags(r.Agent, agent.ModePlan); agent.AgentMode(r.Mode) == agent.ModePlan && !ok {
-		return none, fmt.Errorf("The oversire runtime has no plan mode for the agent %s.", r.Agent)
+		return none, fmt.Errorf("The oversire runtime has no plan mode for the agent %s.", r.Agent) //nolint:staticcheck // a person reads the text
 	}
 	repo := filepath.Clean(r.Repo)
 	branch := r.Branch
@@ -438,11 +438,11 @@ func (rt *Runtime) Read(_ context.Context, ref session.SessionRef, lines int) ([
 		return s.log.tail(lines), nil
 	}
 	if !sessionID.MatchString(ref.ID) {
-		return nil, fmt.Errorf("The oversire runtime has no session %s.", ref.ID)
+		return nil, fmt.Errorf("The oversire runtime has no session %s.", ref.ID) //nolint:staticcheck // a person reads the text
 	}
 	f, err := os.Open(rt.logPath(ref.ID))
 	if err != nil {
-		return nil, fmt.Errorf("The oversire runtime has no session %s.", ref.ID)
+		return nil, fmt.Errorf("The oversire runtime has no session %s.", ref.ID) //nolint:staticcheck // a person reads the text
 	}
 	defer f.Close()
 	t := &transcript{}
@@ -483,7 +483,7 @@ func (rt *Runtime) History(_ context.Context, ref session.SessionRef, b session.
 		return session.SessionDigest{}, err
 	}
 	if m.HarnessSession == "" {
-		return session.SessionDigest{}, fmt.Errorf("The session %s has no %s session id yet.", ref.ID, m.Agent)
+		return session.SessionDigest{}, fmt.Errorf("The session %s has no %s session id yet.", ref.ID, m.Agent) //nolint:staticcheck // a person reads the text
 	}
 	r, err := rt.digests(m.Agent)
 	if err != nil {
@@ -491,7 +491,7 @@ func (rt *Runtime) History(_ context.Context, ref session.SessionRef, b session.
 	}
 	d, err := r.Digest(m.HarnessSession, &b, session.DigestFromRunner)
 	if errors.Is(err, digest.ErrNoSession) {
-		return d, fmt.Errorf("The runner found no %s transcript for the session %s (%s).", m.Agent, ref.ID, m.HarnessSession)
+		return d, fmt.Errorf("The runner found no %s transcript for the session %s (%s).", m.Agent, ref.ID, m.HarnessSession) //nolint:staticcheck // a person reads the text
 	}
 	return d, err
 }
@@ -543,7 +543,7 @@ func (rt *Runtime) session(ref session.SessionRef) (*visorSession, error) {
 	defer rt.mu.Unlock()
 	s, ok := rt.sessions[ref.ID]
 	if !ok {
-		return nil, fmt.Errorf("The oversire runtime has no session %s: %w.", ref.ID, runtime.ErrNotFound)
+		return nil, fmt.Errorf("The oversire runtime has no session %s: %w.", ref.ID, runtime.ErrNotFound) //nolint:staticcheck // a person reads the text
 	}
 	return s, nil
 }
@@ -638,14 +638,14 @@ func (rt *Runtime) Escalate(_ context.Context, ref session.SessionRef, q *sessio
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.info.State.Ended() {
-		return fmt.Errorf("The session %s has ended: %w.", s.id, runtime.ErrConflict)
+		return fmt.Errorf("The session %s has ended: %w.", s.id, runtime.ErrConflict) //nolint:staticcheck // a person reads the text
 	}
 	if q != nil {
 		switch {
 		case !strings.HasPrefix(q.ID, escPrefix):
-			return fmt.Errorf("The id %q of an escalation must start with %s.", q.ID, escPrefix)
+			return fmt.Errorf("The id %q of an escalation must start with %s.", q.ID, escPrefix) //nolint:staticcheck // a person reads the text
 		case s.question != nil:
-			return fmt.Errorf("The session %s has an open question: %w.", s.id, runtime.ErrConflict)
+			return fmt.Errorf("The session %s has an open question: %w.", s.id, runtime.ErrConflict) //nolint:staticcheck // a person reads the text
 		}
 		s.question = &openQuestion{question: *q}
 		s.info.Question = &s.question.question

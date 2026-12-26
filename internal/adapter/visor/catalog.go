@@ -104,14 +104,28 @@ func (rt *Runtime) RemoveWorkspace(ctx context.Context, id string, force, _ bool
 		}
 	}
 	if found == nil {
-		return none, fmt.Errorf("The oversire runtime has no workspace %s.", id)
+		return none, fmt.Errorf("The oversire runtime has no workspace %s.", id) //nolint:staticcheck // a person reads the text
 	}
 	if found.Kind != agentvisor.WorkdirWorktree {
-		return none, fmt.Errorf("The workspace %s is not a worktree. Remove only a worktree.", id)
+		return none, fmt.Errorf("The workspace %s is not a worktree. Remove only a worktree.", id) //nolint:staticcheck // a person reads the text
 	}
-	vss, err := rt.host.Sessions(ctx, agentvisor.Filter{Workdir: found.ID})
-	if err != nil {
+	if err := rt.stopSessions(ctx, found.ID); err != nil {
 		return none, err
+	}
+	if err := rt.host.RemoveWorkdir(ctx, found.ID, force); err != nil {
+		if errors.Is(err, workdir.ErrDirty) {
+			return none, fmt.Errorf("The worktree %s has changes. Remove it with force to delete them.", found.Path) //nolint:staticcheck // a person reads the text
+		}
+		return none, err
+	}
+	return none, nil
+}
+
+// stopSessions stops each live session of a workdir.
+func (rt *Runtime) stopSessions(ctx context.Context, workdirID string) error {
+	vss, err := rt.host.Sessions(ctx, agentvisor.Filter{Workdir: workdirID})
+	if err != nil {
+		return err
 	}
 	for _, vs := range vss {
 		if vs.State == agentvisor.StateExited {
@@ -124,14 +138,8 @@ func (rt *Runtime) RemoveWorkspace(ctx context.Context, id string, force, _ bool
 			stopErr = rt.host.Stop(ctx, vs.ID)
 		}
 		if stopErr != nil {
-			return none, stopErr
+			return stopErr
 		}
 	}
-	if err := rt.host.RemoveWorkdir(ctx, found.ID, force); err != nil {
-		if errors.Is(err, workdir.ErrDirty) {
-			return none, fmt.Errorf("The worktree %s has changes. Remove it with force to delete them.", found.Path)
-		}
-		return none, err
-	}
-	return none, nil
+	return nil
 }

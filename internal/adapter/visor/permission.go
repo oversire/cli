@@ -68,9 +68,9 @@ func (s *visorSession) answer(ctx context.Context, id string, allow bool, reason
 		open := len(s.permissions)
 		s.mu.Unlock()
 		if open == 0 {
-			return fmt.Errorf("The session %s has no open permission prompt.", s.id)
+			return fmt.Errorf("The session %s has no open permission prompt.", s.id) //nolint:staticcheck // a person reads the text
 		}
-		return fmt.Errorf("The session %s has no open permission prompt %s.", s.id, id)
+		return fmt.Errorf("The session %s has no open permission prompt %s.", s.id, id) //nolint:staticcheck // a person reads the text
 	}
 	s.removePermission(i)
 	word := "deny"

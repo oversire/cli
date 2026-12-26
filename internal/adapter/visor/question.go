@@ -104,7 +104,7 @@ func (s *visorSession) answerQuestion(ctx context.Context, a session.QuestionAns
 	oq := s.question
 	if oq == nil || oq.question.ID != a.ID {
 		s.mu.Unlock()
-		return fmt.Errorf("The session %s has no open question %s: %w.", s.id, a.ID, ErrAnswered)
+		return fmt.Errorf("The session %s has no open question %s: %w.", s.id, a.ID, ErrAnswered) //nolint:staticcheck // a person reads the text
 	}
 	if strings.HasPrefix(oq.question.ID, escPrefix) {
 		return s.answerEscalation(ctx, a)
@@ -154,7 +154,7 @@ func (s *visorSession) answerEscalation(ctx context.Context, a session.QuestionA
 	text := strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), "\n\n")
 	if text == "" {
 		s.mu.Unlock()
-		return errors.New("The answer to the escalation has no text.")
+		return errors.New("The answer to the escalation has no text.") //nolint:staticcheck // a person reads the text
 	}
 	s.question = nil
 	s.info.Question = nil

@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -206,9 +205,6 @@ func setupWith(t *testing.T, script string, opts Options, wrap func(*agentvisor.
 // setupDriver lets a test give the driver of the fake harness.
 func setupDriver(t *testing.T, driver agentwire.Driver, opts Options, wrap func(*agentvisor.Visor) Host, term ...agentvisor.TerminalCommand) fixture {
 	t.Helper()
-	if goruntime.GOOS == "windows" {
-		t.Skip("the fake harness needs a POSIX sh")
-	}
 	f := fixture{rec: &recorder{}, repo: gitRepo(t)}
 	f.visor = newVisor(t, shortHome(t), driver, term...)
 	opts.Runner, opts.Fake = "r1", true
@@ -337,8 +333,8 @@ func TestStartReadSendStop(t *testing.T) {
 func TestReadsOldTranscriptFile(t *testing.T) {
 	t.Parallel()
 	data := t.TempDir()
-	os.MkdirAll(filepath.Join(data, "sessions"), 0o700)
-	os.WriteFile(filepath.Join(data, "sessions", "s-0a.log"), []byte("> go\nturn 1\n"), 0o600)
+	_ = os.MkdirAll(filepath.Join(data, "sessions"), 0o700)
+	_ = os.WriteFile(filepath.Join(data, "sessions", "s-0a.log"), []byte("> go\nturn 1\n"), 0o600)
 	rt := New(Options{DataDir: data}, nil, nil, nil)
 	if lines, err := rt.Read(context.Background(), session.SessionRef{ID: "s-0a"}, 1); err != nil || !slices.Equal(lines, []string{"turn 1"}) {
 		t.Fatalf("lines %q %v", lines, err)
@@ -488,7 +484,7 @@ func TestWorkdirKeyAndAdopt(t *testing.T) {
 	if err != nil || w.Kind != agentvisor.WorkdirWorktree || gitOut(t, w.Path, "branch", "--show-current") != "app-2" {
 		t.Fatal(w, err)
 	}
-	os.WriteFile(filepath.Join(w.Path, "work.txt"), []byte("x"), 0o600)
+	_ = os.WriteFile(filepath.Join(w.Path, "work.txt"), []byte("x"), 0o600)
 	again, err := f.rt.ensureWorkdir(ctx, f.repo, "APP-2", "app-2", "")
 	if err != nil || again.ID != w.ID || again.Path != w.Path {
 		t.Fatal(again, err)

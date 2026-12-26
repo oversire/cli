@@ -299,15 +299,8 @@ func (s *visorSession) lose() {
 
 // handle changes the session for one agent event. Call it with s.mu held.
 func (s *visorSession) handle(ev agentwire.Event, at time.Time) {
-	if ev.Type == agentwire.EventAssistant && ev.Delta {
-		s.partial += ev.Text
+	if s.keepPartial(ev) {
 		return
-	}
-	// The full block repeats its deltas (claude, codex). Keep only the deltas after it.
-	if rest, ok := strings.CutPrefix(s.partial, ev.Text); ok && ev.Type == agentwire.EventAssistant && ev.Text != "" {
-		s.partial = rest
-	} else if flushes(ev.Type) {
-		s.flushPartial()
 	}
 	switch ev.Type {
 	case agentwire.EventAssistant:
@@ -315,51 +308,15 @@ func (s *visorSession) handle(ev agentwire.Event, at time.Time) {
 		// The agent went on, for example after an answer in a terminal.
 		s.clearQuestion()
 	case agentwire.EventTool:
-		if ev.Tool == nil {
-			break
-		}
-		if ev.Tool.Status == "started" {
-			s.log.add("· " + ev.Tool.Name + " " + app.ClipWithEllipsis(ev.Tool.Input, 200))
-		}
-		s.turns.tool(ev.Tool, at.UTC())
+		s.handleTool(ev.Tool, at)
 	case agentwire.EventPermission:
-		if ev.Permission == nil {
-			break
-		}
-		if ev.Permission.Tool == askTool && s.askQuestion(ev.Permission, at) {
-			break
-		}
-		s.ask(ev.Permission, at)
+		s.handlePermission(ev.Permission, at)
 	case agentwire.EventUsage:
 		if ev.Usage != nil && ev.Usage.MessageID != "" {
 			s.keepMessage(*ev.Usage)
 		}
 	case agentwire.EventResult:
-		text := s.last
-		if text == "" && ev.Result != nil {
-			text = ev.Result.Text
-		}
-		s.info.Summary = tail(strings.TrimSpace(text), maxText)
-		s.info.Error = ""
-		if ev.Result != nil {
-			// EventUsage of Codex has the total of the thread, so only the usage of the turn counts.
-			u := ev.Result.Usage
-			s.tokens += u.Input + u.Output + u.CacheRead + u.CacheCreation
-			if ev.Result.IsError {
-				s.info.Error = ev.Result.Text
-			}
-			if sink := s.rt.usage.Load(); sink != nil {
-				(*sink).VisorUsage(session.VisorTurn{Session: s.id, Harness: s.info.Agent, HarnessSession: s.vendorID, Model: s.req.Model,
-					Seq: s.seq, At: at.UTC(), Usage: u, Models: ev.Result.Models, Messages: slices.Clone(s.msgs)})
-			}
-		}
-		s.msgs, s.msgIdx = nil, nil
-		// The visor closes the open requests at the end of a turn.
-		s.dropRequests()
-		s.last = ""
-		s.show()
-		s.publish()
-		s.scanPaths()
+		s.endTurn(ev.Result, at)
 	case agentwire.EventError:
 		s.lastErr = cmp.Or(ev.Error, ev.Code)
 		s.log.add("! " + s.lastErr)
@@ -370,6 +327,72 @@ func (s *visorSession) handle(ev agentwire.Event, at time.Time) {
 			s.exitErr = cmp.Or(s.lastErr, ev.Error)
 		}
 	}
+}
+
+// keepPartial keeps the streamed text of a turn. true: ev is a delta and has no other work. Call it with s.mu held.
+func (s *visorSession) keepPartial(ev agentwire.Event) bool {
+	if ev.Type == agentwire.EventAssistant && ev.Delta {
+		s.partial += ev.Text
+		return true
+	}
+	// The full block repeats its deltas (claude, codex). Keep only the deltas after it.
+	if rest, ok := strings.CutPrefix(s.partial, ev.Text); ok && ev.Type == agentwire.EventAssistant && ev.Text != "" {
+		s.partial = rest
+	} else if flushes(ev.Type) {
+		s.flushPartial()
+	}
+	return false
+}
+
+// handleTool adds a tool call to the log and the turns. Call it with s.mu held.
+func (s *visorSession) handleTool(t *agentwire.ToolEvent, at time.Time) {
+	if t == nil {
+		return
+	}
+	if t.Status == "started" {
+		s.log.add("· " + t.Name + " " + app.ClipWithEllipsis(t.Input, 200))
+	}
+	s.turns.tool(t, at.UTC())
+}
+
+// handlePermission keeps a question or a permission prompt. Call it with s.mu held.
+func (s *visorSession) handlePermission(p *agentwire.Permission, at time.Time) {
+	if p == nil {
+		return
+	}
+	if p.Tool == askTool && s.askQuestion(p, at) {
+		return
+	}
+	s.ask(p, at)
+}
+
+// endTurn reports the result of a turn. r can be nil. Call it with s.mu held.
+func (s *visorSession) endTurn(r *agentwire.Result, at time.Time) {
+	text := s.last
+	if text == "" && r != nil {
+		text = r.Text
+	}
+	s.info.Summary = tail(strings.TrimSpace(text), maxText)
+	s.info.Error = ""
+	if r != nil {
+		// EventUsage of Codex has the total of the thread, so only the usage of the turn counts.
+		u := r.Usage
+		s.tokens += u.Input + u.Output + u.CacheRead + u.CacheCreation
+		if r.IsError {
+			s.info.Error = r.Text
+		}
+		if sink := s.rt.usage.Load(); sink != nil {
+			(*sink).VisorUsage(session.VisorTurn{Session: s.id, Harness: s.info.Agent, HarnessSession: s.vendorID, Model: s.req.Model,
+				Seq: s.seq, At: at.UTC(), Usage: u, Models: r.Models, Messages: slices.Clone(s.msgs)})
+		}
+	}
+	s.msgs, s.msgIdx = nil, nil
+	// The visor closes the open requests at the end of a turn.
+	s.dropRequests()
+	s.last = ""
+	s.show()
+	s.publish()
+	s.scanPaths()
 }
 
 // keepMessage keeps the newest count of a model call. Call it with s.mu held.
@@ -487,10 +510,10 @@ func (s *visorSession) started() (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.info.State.Ended() {
-		return "", fmt.Errorf("The session %s has ended.", s.id)
+		return "", fmt.Errorf("The session %s has ended.", s.id) //nolint:staticcheck // a person reads the text
 	}
 	if s.vid == "" {
-		return "", fmt.Errorf("The session %s has not started yet.", s.id)
+		return "", fmt.Errorf("The session %s has not started yet.", s.id) //nolint:staticcheck // a person reads the text
 	}
 	return s.vid, nil
 }
