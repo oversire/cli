@@ -3,14 +3,12 @@ package poll
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"log/slog"
 	"math"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/internal/core/obs"
+	engine "github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
 )
@@ -23,12 +21,10 @@ const (
 	runLimit     = 20
 )
 
-var retryAfter = []time.Duration{5 * time.Second, 15 * time.Second, 45 * time.Second}
-
-// reading is one read of a job, with the data of the job at its start.
+// reading is one read of a feed, with the data of the feed at its start.
 type reading struct {
 	p       *Poller
-	j       *job
+	f       *feed
 	account wire.AccountID
 	plan    Plan
 	adapter provider.Provider
@@ -42,183 +38,96 @@ type reading struct {
 	resync  bool
 	stagger float64
 
-	page    provider.EventPage
-	waiters []chan<- []wire.VendorFailure
+	page provider.EventPage
 }
 
-// start runs the next read of a job. The caller holds mu.
-func (p *Poller) start(j *job) {
-	r := &reading{p: p, j: j, account: j.account, plan: p.plan, adapter: j.adapter, me: j.me, project: j.project, watch: j.watch,
-		direct: j.direct, extra: j.extra, cursor: j.cursor, changed: j.changedAt, resync: j.resync, stagger: j.stagger, waiters: j.waiters}
-	ctx := p.ctx
-	if j.user {
-		ctx = provider.WithUser(ctx)
+// Read does one read of a feed.
+func (p *Poller) Read(ctx context.Context, key string, c engine.Call) (engine.Result, error) {
+	r := p.take(key, c)
+	if r == nil {
+		return engine.Result{}, nil // the plan dropped the feed after the engine started the read
 	}
-	j.running, j.due, j.direct, j.user, j.extra, j.resync, j.waiters = true, time.Time{}, false, false, nil, false, nil
-	p.wg.Add(1)
-	ctx, line := obs.Unit(obs.WithLogger(ctx, p.c.Env.Log), "job", "poll."+j.kind.String())
-	line.Read()
-	line.Add(slog.String("account", j.account.Provider+":"+j.account.ID), slog.String("place", j.place()))
-	go func() {
-		defer p.wg.Done()
-		var err error
-		switch j.kind {
-		case ciJob:
-			err = r.runs(ctx)
-		case hostJob:
-			err = r.changes(ctx)
-		case projectJob:
-			err = r.readProject(ctx)
-		case pollJob:
-			err = r.poll(ctx)
-		case watchJob:
-			err = r.watchCommit(ctx)
-		}
-		p.end(r, err, provider.IsUser(ctx))
-		if p.ctx.Err() != nil {
-			err = nil // the poller stops
-		}
-		line.End(err)
-	}()
+	err := r.run(ctx)
+	return p.result(r, err), err
 }
 
-// end keeps the result of a read and sets the next one.
-func (p *Poller) end(r *reading, err error, user bool) {
-	if p.ctx.Err() != nil {
-		return
-	}
-	online := p.c.Online()
-	budget := p.budget(r.account)
+func (p *Poller) take(key string, c engine.Call) *reading {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	j := r.j
-	j.running, j.cursor, j.changedAt = false, r.cursor, r.changed
-	if j.kind != ciJob && j.kind != hostJob {
-		j.adapter, j.me = r.adapter, r.me // a repo keeps the adapter of its feed
+	f := p.feeds[key]
+	if f == nil {
+		return nil
 	}
-	j.resync = j.resync || r.resync && err != nil
-	j.tried, p.reads = true, p.reads+1
-	a := p.account(j.account)
-	if j.pace.policy == (provider.PollPolicy{}) && r.adapter != nil {
-		j.pace.policy = r.adapter.PollPolicy()
-	}
-	var failures []wire.VendorFailure
-	if err == nil {
-		j.pace.succeeded(r.page)
-		j.busy, j.budget, j.retries = r.page.Busy, r.page.Budget, 0
-		a.err, a.stopped, a.polledAt = "", false, p.now()
-	} else {
-		j.pace.failed(err, online)
-		a.err = err.Error()
-		failures = []wire.VendorFailure{{Place: j.place(), Error: err.Error()}}
-		var e *provider.Error
-		if errors.Is(err, provider.ErrRateLimited) && errors.As(err, &e) {
-			a.blocked = p.now().Add(e.RetryAfter)
-		}
-		if errors.Is(err, provider.ErrUnauthorized) {
-			a.stopped = true
-		}
-	}
-	for _, w := range r.waiters {
-		w <- failures // buffered
-	}
-
-	now := p.now()
-	wait := j.pace.next(p.modeOf(j), lowest(budget, j.budget, now))
-	switch {
-	case j.kind == projectJob && err == nil:
-		every := p.plan.TrackerEvery
-		if p.liveState(j.account) == liveUp {
-			every = 30 * time.Minute
-		}
-		wait = max(wait, every)
-	case j.kind == pollJob && p.liveState(j.account) != liveUp:
-		wait = max(wait, time.Minute)
-	case j.kind == pollJob && err == nil:
-		wait = 0 // the next signal asks
-	case j.kind == watchJob && p.hooked(j.repo):
-		wait = max(wait, time.Minute)
-	}
-	if err == nil && j.stagger > 0 {
-		wait, j.stagger = max(time.Duration(float64(wait)*(1-j.stagger)), j.pace.policy.MinInterval), 0
-	}
-	if wait > 0 {
-		j.due = now.Add(wait)
-	}
-	// A failed read of a person goes again soon.
-	if err != nil && (user || j.retries > 0) && j.retries < len(retryAfter) && !a.stopped {
-		j.due = now.Add(retryAfter[j.retries])
-		j.retries++
-		j.user, j.direct = true, true
-	}
-	if !j.again.IsZero() {
-		j.request(j.again)
-		j.again = time.Time{}
-	}
-	p.wake()
+	r := &reading{p: p, f: f, account: f.account, plan: p.plan, adapter: f.adapter, me: f.me, project: f.project, watch: f.watch,
+		direct: c.User || f.direct, extra: f.extra, cursor: f.cursor, changed: f.changedAt, resync: c.Resync, stagger: c.Stagger}
+	f.direct, f.extra = false, nil
+	return r
 }
 
-// modeOf tells how busy the repo of a job is. A tracker is always at the active base: TrackerEvery is longer.
-func (p *Poller) modeOf(j *job) mode {
-	if j.kind == projectJob || j.kind == pollJob {
-		return active
+func (r *reading) run(ctx context.Context) error {
+	switch r.f.kind {
+	case ciFeed:
+		return r.runs(ctx)
+	case hostFeed:
+		return r.changes(ctx)
+	case projectFeed:
+		return r.readProject(ctx)
+	case changeFeed:
+		return r.poll(ctx)
+	default:
+		return r.watchCommit(ctx)
+	}
+}
+
+// result keeps the data of a read in its feed, and tells the engine how busy the feed is.
+func (p *Poller) result(r *reading, err error) engine.Result {
+	f := r.f
+	p.mu.Lock()
+	f.cursor, f.changedAt = r.cursor, r.changed
+	if f.kind != ciFeed && f.kind != hostFeed {
+		f.adapter, f.me = r.adapter, r.me // a repo keeps the adapter of its feed
+	}
+	if err == nil {
+		f.busy = r.page.Busy
+	}
+	busy, hooked, plan, watches := f.busy, p.hooked(f.repo), p.plan, p.watches
+	p.mu.Unlock()
+	res := engine.Result{Page: r.page, Mode: p.modeOf(f.kind, f.repo, busy, hooked, plan, watches)}
+	if r.adapter != nil {
+		res.Policy = r.adapter.PollPolicy()
+	}
+	if f.kind == watchFeed && hooked {
+		res.Floor = time.Minute
+	}
+	return res
+}
+
+// modeOf tells how busy the repo of a feed is. A tracker is always at the active base: TrackerEvery is longer.
+func (p *Poller) modeOf(kind feedKind, repo string, busy, hooked bool, plan Plan, watches []wire.CIWatch) engine.Mode {
+	if kind != ciFeed && kind != hostFeed {
+		return engine.ModeActive
 	}
 	switch {
-	case j.kind == watchJob:
-		return active
-	case p.hooked(j.repo):
-		return safety
-	case j.busy || slices.ContainsFunc(p.watches, func(w wire.CIWatch) bool { return strings.EqualFold(w.Repo, j.repo) }):
-		return active
-	case slices.ContainsFunc(p.plan.Links.Worktrees, func(w Worktree) bool { return strings.EqualFold(w.Repo, j.repo) }):
-		return normal
+	case hooked:
+		return engine.ModeSafety
+	case busy || slices.ContainsFunc(watches, func(w wire.CIWatch) bool { return strings.EqualFold(w.Repo, repo) }):
+		return engine.ModeActive
+	case slices.ContainsFunc(plan.Links.Worktrees, func(w Worktree) bool { return strings.EqualFold(w.Repo, repo) }):
+		return engine.ModeNormal
 	}
 	now := p.now()
 	is := func(at string) bool { t := parseTime(at); return !t.IsZero() && now.Sub(t) < recent }
-	runs, _ := p.c.Docs.Runs(j.repo)
-	prs, _ := p.c.Docs.Changes(j.repo)
+	runs, _ := p.c.Docs.Runs(repo)
+	prs, _ := p.c.Docs.Changes(repo)
 	if slices.ContainsFunc(runs, func(r wire.CIRun) bool { return is(r.UpdatedAt) }) ||
 		slices.ContainsFunc(prs, func(c provider.ChangeRequest) bool { return is(c.UpdatedAt) }) {
-		return normal
+		return engine.ModeNormal
 	}
-	return quiet
+	return engine.ModeQuiet
 }
 
 func (p *Poller) hooked(repo string) bool {
 	return slices.ContainsFunc(p.plan.Repos, func(r Repo) bool { return r.Path == repo && r.Hooked })
-}
-
-// budget gives the lowest budget of the gate of an account.
-func (p *Poller) budget(id wire.AccountID) *wire.CIBudget {
-	if p.c.Env.Gates == nil {
-		return nil
-	}
-	key := id.Provider + ":" + id.ID
-	if repoFeed(id.Provider) {
-		key = "github.com"
-	}
-	var out *wire.CIBudget
-	for _, s := range p.c.Env.Gates.Status() {
-		if s.Key != key {
-			continue
-		}
-		for _, b := range s.Budgets {
-			out = lowest(out, &b, p.now())
-		}
-	}
-	return out
-}
-
-// lowest gives the budget with the lowest share. A budget with a reset time in the past does not count.
-func lowest(a, b *wire.CIBudget, now time.Time) *wire.CIBudget {
-	valid := func(x *wire.CIBudget) bool { return x != nil && x.Limit > 0 && x.ResetAt.After(now) }
-	switch {
-	case !valid(b):
-		return a
-	case !valid(a) || float64(b.Remaining)/float64(b.Limit) < float64(a.Remaining)/float64(a.Limit):
-		return b
-	}
-	return a
 }
 
 func (r *reading) rowContext() RowContext {
@@ -250,7 +159,7 @@ func (r *reading) write(ctx context.Context, rows []wire.EventDraft) error {
 // news polls a repo feed. have tells that the doc is there: without it the cursor does not count.
 // It gives false when there is nothing to read.
 func (r *reading) news(ctx context.Context, have bool) (key string, since provider.Cursor, read bool, err error) {
-	key = r.account.Provider + "/" + r.j.repo
+	key = r.account.Provider + "/" + r.f.repo
 	if have {
 		since = r.p.c.Cursors.Get(key)
 	}
@@ -263,7 +172,7 @@ func (r *reading) news(ctx context.Context, have bool) (key string, since provid
 	if err := ctx.Err(); err != nil {
 		return key, since, false, err
 	}
-	r.p.c.Docs.Polled(r.j.repo, r.p.now(), r.page.Budget)
+	r.p.c.Docs.Polled(r.f.repo, r.p.now(), r.page.Budget)
 	return key, since, since == "" || r.page.Baseline || len(r.page.Events) > 0, nil
 }
 
@@ -279,13 +188,13 @@ func (r *reading) observe() {
 	if r.p.c.Observe == nil {
 		return
 	}
-	runs, _ := r.p.c.Docs.Runs(r.j.repo)
-	prs, _ := r.p.c.Docs.Changes(r.j.repo)
-	r.p.c.Observe(r.j.repo, runs, prs)
+	runs, _ := r.p.c.Docs.Runs(r.f.repo)
+	prs, _ := r.p.c.Docs.Changes(r.f.repo)
+	r.p.c.Observe(r.f.repo, runs, prs)
 }
 
 func (r *reading) runs(ctx context.Context) error {
-	ci, repo := r.adapter.(provider.CIProvider), r.j.repo // Registry.Make checked it
+	ci, repo := r.adapter.(provider.CIProvider), r.f.repo // Registry.Make checked it
 	old, have := r.p.c.Docs.Runs(repo)
 	key, since, read, err := r.news(ctx, have)
 	if err != nil {
@@ -353,7 +262,7 @@ func (r *reading) runs(ctx context.Context) error {
 var openFilter = provider.ChangeFilter{Mine: true, ReviewRequested: true, IncludeDrafts: true, Limit: 20}
 
 func (r *reading) changes(ctx context.Context) error {
-	host, repo := r.adapter.(provider.CodeHost), r.j.repo // Registry.Make checked it
+	host, repo := r.adapter.(provider.CodeHost), r.f.repo // Registry.Make checked it
 	old, have := r.p.c.Docs.Changes(repo)
 	key, _, read, err := r.news(ctx, have)
 	if err != nil {
@@ -503,38 +412,35 @@ func (r *reading) poll(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	all := r.resync || since != "" && r.page.Baseline
-	r.p.mu.Lock()
-	if all {
-		r.p.readAll(r.account)
-	}
-	for _, e := range r.page.Events {
-		for _, j := range r.p.named(e) {
-			j.request(r.p.now())
-		}
-	}
-	r.p.mu.Unlock()
+	r.p.engine.Request(0, r.p.reported(r.account, r.resync || since != "" && r.page.Baseline, r.page.Events)...)
 	return r.p.c.Cursors.Set(key, r.page.Cursor)
 }
 
-// readAll requests each project of an account. The caller holds mu.
-func (p *Poller) readAll(id wire.AccountID) {
-	for _, j := range p.jobs {
-		if j.kind == projectJob && j.account == id {
-			j.request(p.now())
+// reported gives the feeds that a change feed names. all: each project of the account too.
+func (p *Poller) reported(id wire.AccountID, all bool, events []wire.ProviderEvent) []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var keys []string
+	for key, f := range p.feeds {
+		if all && f.kind == projectFeed && f.account == id {
+			keys = append(keys, key)
 		}
 	}
+	for _, e := range events {
+		keys = append(keys, p.named(e)...)
+	}
+	return keys
 }
 
 // watchCommit asks if the runs of a watched commit changed, and requests the read of the runs of its repo.
 func (r *reading) watchCommit(ctx context.Context) error {
-	ci, ok := r.p.CI(r.j.repo)
+	ci, ok := r.p.CI(r.f.repo)
 	poller, can := ci.(provider.CommitPoller)
 	if !ok || !can {
 		return nil
 	}
 	r.adapter = ci
-	page, err := poller.PollCommit(ctx, provider.CommitInterest{Repo: r.j.repo, SHA: r.watch.SHA, Branch: r.watch.Branch}, r.cursor)
+	page, err := poller.PollCommit(ctx, provider.CommitInterest{Repo: r.f.repo, SHA: r.watch.SHA, Branch: r.watch.Branch}, r.cursor)
 	if err != nil {
 		return err
 	}
@@ -549,13 +455,20 @@ func (r *reading) watchCommit(ctx context.Context) error {
 	if len(page.Events) == 0 {
 		return nil
 	}
-	r.p.mu.Lock()
-	defer r.p.mu.Unlock()
-	for _, j := range r.p.jobs {
-		if j.kind == ciJob && j.repo == r.j.repo {
-			j.direct, j.extra = true, append(j.extra, ids...)
-			j.request(r.p.now())
+	r.p.engine.Request(0, r.p.listNext(r.f.repo, ids)...)
+	return nil
+}
+
+// listNext makes the next read of the runs of a repo read the list, with these runs. It gives the feeds of the runs.
+func (p *Poller) listNext(repo string, ids []string) []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var keys []string
+	for key, f := range p.feeds {
+		if f.kind == ciFeed && f.repo == repo {
+			f.direct, f.extra = true, append(f.extra, ids...)
+			keys = append(keys, key)
 		}
 	}
-	return nil
+	return keys
 }

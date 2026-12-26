@@ -1,14 +1,41 @@
-package wire
+package session
 
 import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/oversire/cli/internal/core/app"
 )
 
 // The live session stream: GET /v1/sessions/{id}/stream. Contract: session-stream.json.
 // The JSON frames are Messages: Encode writes them with their type field.
+
+// Message is one RunnerMessage on the hub channel, or one JSON frame of the session stream.
+type Message interface{ Type() string }
+
+// Unknown is a message type that this runner does not know. The runner ignores it.
+type Unknown struct{ Kind string }
+
+func (u Unknown) Type() string { return u.Kind }
+
+// Encode writes m with its type field.
+func Encode(m Message) ([]byte, error) {
+	if _, ok := m.(Unknown); ok {
+		return nil, fmt.Errorf("wire: cannot encode an unknown message")
+	}
+	body, err := json.Marshal(m)
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		return nil, err
+	}
+	fields["type"], _ = json.Marshal(m.Type())
+	return json.Marshal(fields)
+}
 
 type StreamView string
 
@@ -161,51 +188,52 @@ func (StreamError) Type() string     { return "error" }
 
 // DecodeClientFrame reads one JSON frame from a client. An unknown type is an error.
 func DecodeClientFrame(data []byte) (Message, error) {
-	kind, body, err := splitType(data)
+	kind, body, err := SplitType(data)
 	if err != nil {
 		return nil, err
 	}
 	switch kind {
 	case "attach":
-		return decodeAs[StreamAttach](body)
+		return DecodeAs[StreamAttach](body)
 	case "ack":
-		return decodeAs[StreamAck](body)
+		return DecodeAs[StreamAck](body)
 	case "control":
-		return decodeAs[StreamControl](body)
+		return DecodeAs[StreamControl](body)
 	case "release":
-		return decodeAs[StreamRelease](body)
+		return DecodeAs[StreamRelease](body)
 	case "send":
-		return decodeAs[StreamSend](body)
+		return DecodeAs[StreamSend](body)
 	case "interrupt":
-		return decodeAs[StreamInterrupt](body)
+		return DecodeAs[StreamInterrupt](body)
 	}
 	return nil, fmt.Errorf("wire: unknown frame type %q", kind)
 }
 
 // DecodeDaemonFrame reads one JSON frame from a daemon. An unknown type gives Unknown.
 func DecodeDaemonFrame(data []byte) (Message, error) {
-	kind, body, err := splitType(data)
+	kind, body, err := SplitType(data)
 	if err != nil {
 		return nil, err
 	}
 	switch kind {
 	case "attached":
-		return decodeAs[StreamAttached](body)
+		return DecodeAs[StreamAttached](body)
 	case "resized":
-		return decodeAs[StreamResized](body)
+		return DecodeAs[StreamResized](body)
 	case "lease":
-		return decodeAs[StreamLease](body)
+		return DecodeAs[StreamLease](body)
 	case "turns":
-		return decodeAs[StreamTurns](body)
+		return DecodeAs[StreamTurns](body)
 	case "ended":
-		return decodeAs[StreamEnded](body)
+		return DecodeAs[StreamEnded](body)
 	case "error":
-		return decodeAs[StreamError](body)
+		return DecodeAs[StreamError](body)
 	}
 	return Unknown{Kind: kind}, nil
 }
 
-func splitType(data []byte) (string, []byte, error) {
+// SplitType gives the type field of a JSON message and the message without it.
+func SplitType(data []byte) (string, []byte, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return "", nil, err
@@ -250,4 +278,13 @@ func DecodeBinary(b []byte) (op StreamOp, seq uint64, data []byte, err error) {
 		return 0, 0, nil, fmt.Errorf("wire: unknown binary op %d", op)
 	}
 	return op, binary.BigEndian.Uint64(b[1:binaryHeader]), b[binaryHeader:], nil
+}
+
+// DecodeAs reads the body of one message of the type T.
+func DecodeAs[T Message](body []byte) (Message, error) {
+	var v T
+	if err := app.Decode(body, &v); err != nil {
+		return nil, fmt.Errorf("wire: %s: %w", v.Type(), err)
+	}
+	return v, nil
 }

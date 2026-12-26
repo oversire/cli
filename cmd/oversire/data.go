@@ -18,7 +18,7 @@ import (
 const dataUsage = `usage:
   oversire data status [--json]
   oversire data refresh [--project KEY] [--repo org/name] [--wait SECONDS] [--json]
-The home daemon reads the services when it is ready and no app reads for itself. status shows the reader, the
+The home daemon reads the services when it is ready. status shows the reader, the
 missing parts and each account. refresh reads again now: each project and repo, or only the named ones. Run refresh
 on the home machine. --wait is 0 to 60 seconds (default 30).
 Exit codes: 0 ok, 1 nobody reads or a read failed, 2 usage, 3 no daemon.`

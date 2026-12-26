@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"os"
 	"os/exec"
@@ -60,8 +59,7 @@ func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 		default:
 		}
 	}
-	feed := docs.New(docs.Config{Store: mirrors, Changed: feedChanged,
-		May: func() bool { return !p.handover.AppReads() }, Log: c.log})
+	feed := docs.New(docs.Config{Store: mirrors, Changed: feedChanged, Log: c.log})
 	// Not proc.Logged: the args of a vendor command do not go to the log.
 	// One Env for all adapters: all calls of one login share one gate. A redirect can take the token of a header
 	// to another host.
@@ -168,14 +166,13 @@ func (c *cli) buildHandover(ctx context.Context, p *parts) error {
 	noHome, store, leases, prefs, desk, feed := p.noHome, p.store, p.leases, p.prefs, p.desk, p.feed
 	registry, vendorAccounts, hasDocs, keepers, plan := p.registry, p.vendorAccounts, p.hasDocs, p.keepers, p.plan
 	planChanged := make(chan struct{}, 1)
-	p.handover = poll.NewHandover(poll.HandoverConfig{
-		Lease:    func() (wire.Lease, bool) { return leases.Last(mirror.LeaseAutomations) },
-		IsHome:   func() bool { _, _, self := store.MirrorHome(); return self && noHome == "" },
-		HasDocs:  hasDocs,
-		Current:  vendorAccounts.Current,
-		Accounts: vendorAccounts.List,
-		Plan:     plan,
-		Desk:     desk,
+	p.handover = vendors.NewHandover(vendors.HandoverConfig{
+		Lease:   func() (wire.Lease, bool) { return leases.Last(mirror.LeaseAutomations) },
+		IsHome:  func() bool { _, _, self := store.MirrorHome(); return self && noHome == "" },
+		HasDocs: hasDocs,
+		Current: vendorAccounts.Current,
+		Logins:  func() []wire.AccountID { return plan().Logins(vendorAccounts.List()) },
+		Desk:    desk,
 		Run: func(ctx context.Context) error {
 			var wg sync.WaitGroup
 			wg.Go(func() {
@@ -187,7 +184,7 @@ func (c *cli) buildHandover(ctx context.Context, p *parts) error {
 			wg.Go(func() {
 				for ctx.Err() == nil {
 					if hasDocs() {
-						if err := feed.Keep(ctx, plan()); err != nil && ctx.Err() == nil && !errors.Is(err, mirror.ErrAppReads) {
+						if err := feed.Keep(ctx, plan()); err != nil && ctx.Err() == nil {
 							c.log.Warn("poll: drop old docs", "err", err)
 						}
 					}

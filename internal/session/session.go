@@ -1,0 +1,326 @@
+// Package session holds the types of the agent sessions on a machine.
+package session
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"time"
+
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/vendors"
+)
+
+type ProjectRef struct {
+	Account vendors.AccountID `json:"account"`
+	ID      string            `json:"id"`
+	Key     string            `json:"key,omitempty"`
+}
+
+type ItemRef struct {
+	Project ProjectRef `json:"project"`
+	ID      string     `json:"id"`
+	Key     string     `json:"key"`
+	URL     string     `json:"url"`
+}
+
+type WorkspaceRef struct {
+	Account vendors.AccountID `json:"account"`
+	ID      string            `json:"id"`
+}
+
+type SessionRef struct {
+	Workspace WorkspaceRef `json:"workspace"`
+	ID        string       `json:"id"`
+}
+
+// StoreKey is "<account id>/<id>", the same as ProjectRef.storeKey in the app.
+func (p ProjectRef) StoreKey() string { return p.Account.ID + "/" + p.ID }
+
+// SettingsProject gives the project as the settings functions read it.
+func (p ProjectRef) SettingsProject(identifier string) settings.Project {
+	return settings.Project{Account: p.Account.ID, ID: p.ID, Identifier: identifier}
+}
+
+// ItemAreasID is the store id of the item records (ItemAreas.id(of:) in the app).
+func (r ItemRef) ItemAreasID() string { return r.Project.StoreKey() + "/" + r.ID }
+
+func SessionSubject(r SessionRef) event.SubjectRef {
+	b, _ := json.Marshal(r)
+	return event.SubjectRef{Kind: "session", Ref: b}
+}
+
+// The session event kinds. Contract: event-kinds.json.
+const (
+	KindSessionStarted        = "session.started"
+	KindSessionEnded          = "session.ended"
+	KindSessionClaimed        = "session.claimed"
+	KindSessionAccountSet     = "session.account_set"
+	KindTurnStarted           = "turn.started"
+	KindTurnEnded             = "turn.ended"
+	KindTurnInterrupted       = "turn.interrupted"
+	KindWaitStarted           = "wait.started"
+	KindWaitEnded             = "wait.ended"
+	KindContextCompacted      = "context.compacted"
+	KindSubagentEnded         = "subagent.ended"
+	KindHooksRepaired         = "hooks.repaired"
+	KindPromptSubmitted       = "prompt.submitted"
+	KindQuestionAnswered      = "question.answered"
+	KindSessionLimited        = "session.limited"
+	KindSessionResumed        = "session.resumed"
+	KindSessionResumePlanned  = "session.resume_planned"
+	KindSessionResumeCanceled = "session.resume_canceled"
+)
+
+// The approval and Keep going kinds. Contract: approvals.json.
+const (
+	KindApprovalAllowed   = "approval.allowed"
+	KindApprovalHeld      = "approval.held"
+	KindKeepGoingAnswered = "keepgoing.answered"
+	KindKeepGoingSkipped  = "keepgoing.skipped"
+)
+
+// SessionPhase is the state of a DaemonSession. The same values as AgentSession.Phase in the app.
+type SessionPhase string
+
+const (
+	PhaseStarting SessionPhase = "starting"
+	PhaseWorking  SessionPhase = "working"
+	PhaseWaiting  SessionPhase = "waiting"
+	PhaseDone     SessionPhase = "done"
+	PhaseFailed   SessionPhase = "failed"
+	// PhaseLimited: the session stopped at a usage limit of its provider. Limit tells the reset.
+	PhaseLimited SessionPhase = "limited"
+)
+
+// SessionReason tells why a session waits or stopped. ReasonMonitoring: the session works, but only a background shell runs.
+type SessionReason string
+
+const (
+	ReasonQuestion    SessionReason = "question"
+	ReasonPermission  SessionReason = "permission"
+	ReasonTurnEnd     SessionReason = "turnEnd"
+	ReasonInterrupted SessionReason = "interrupted"
+	ReasonError       SessionReason = "error"
+	ReasonMonitoring  SessionReason = "monitoring"
+)
+
+// SessionView tells how a client shows a session. Open set.
+type SessionView string
+
+const (
+	SessionViewChat     SessionView = "chat"     // the turns from agent-wire
+	SessionViewTerminal SessionView = "terminal" // the agent CLI in a terminal
+)
+
+// LimitResume is the state of the resume plan of a usage limit. Contract: daemon.json SessionLimit.resume.
+type LimitResume string
+
+const (
+	LimitPlanned      LimitResume = "planned"      // the daemon resumes at resumeAt
+	LimitUnknownReset LimitResume = "unknownReset" // the error has no reset time
+	LimitOutOfRange   LimitResume = "outOfRange"   // the reset time is past or too far ahead
+	LimitOff          LimitResume = "off"          // auto-resume is off or the session switch is off
+	LimitStopped      LimitResume = "stopped"      // the cap of resumes in a row is reached
+	LimitSent         LimitResume = "sent"         // the plugin sent the text
+	LimitFailed       LimitResume = "failed"       // the resume did not go through
+)
+
+// LimitProviderPace is the SessionLimit.Provider of a session that OverSire parked at the reserve of the pace.
+const LimitProviderPace = "pace"
+
+// SessionLimit is the usage limit of a session and the plan to resume it. Contract: daemon.json.
+type SessionLimit struct {
+	Provider string      `json:"provider,omitempty"`
+	Code     string      `json:"code,omitempty"`
+	Message  string      `json:"message,omitempty"`
+	ResetsAt *time.Time  `json:"resetsAt,omitempty"` // absent: the reset time is not known
+	Resume   LimitResume `json:"resume"`
+	ResumeAt *time.Time  `json:"resumeAt,omitempty"` // only with planned
+	InRow    int         `json:"inRow"`
+	Cap      int         `json:"cap"`
+}
+
+// Values of DaemonSession.Sources.
+const (
+	SessionSourceHook = "hook"
+	SessionSourceOrca = "orca"
+	SessionSourceWire = "wire"
+)
+
+// DaemonSession is one agent session on the machine, merged from all sources.
+type DaemonSession struct {
+	ID             string        `json:"id"`
+	Machine        string        `json:"machine"`
+	Runtime        string        `json:"runtime"`
+	Harness        string        `json:"harness"`
+	Workspace      string        `json:"workspace,omitempty"`
+	Terminal       string        `json:"terminal,omitempty"`
+	HarnessSession string        `json:"harnessSession,omitempty"`
+	Cwd            string        `json:"cwd"`
+	Repo           string        `json:"repo,omitempty"`
+	Branch         string        `json:"branch,omitempty"`
+	State          SessionPhase  `json:"state"`
+	Reason         SessionReason `json:"reason,omitempty"`
+	Question       string        `json:"question,omitempty"`
+	Prompt         string        `json:"prompt,omitempty"`
+	LastMessage    string        `json:"lastMessage,omitempty"`
+	StateSince     time.Time     `json:"stateSince"`
+	StartedAt      *time.Time    `json:"startedAt,omitempty"` // when the daemon first saw the session; a restart keeps it
+	UpdatedAt      time.Time     `json:"updatedAt"`
+	Sources        []string      `json:"sources"`
+	Key            string        `json:"key,omitempty"`            // the start key of the order that made the session
+	Model          string        `json:"model,omitempty"`          // LaunchRequest.Model of the start
+	Effort         string        `json:"effort,omitempty"`         // LaunchRequest.Effort of the start
+	Profile        string        `json:"profile,omitempty"`        // LaunchRequest.Profile: the OverSire agent name
+	View           SessionView   `json:"view,omitempty"`           // empty: chat for the oversire runtime, terminal for the others
+	Overseer       string        `json:"overseer,omitempty"`       // LaunchRequest.Overseer of the start
+	Account        string        `json:"account,omitempty"`        // the AgentAccount id; empty: not known
+	DefinedAccount string        `json:"definedAccount,omitempty"` // LaunchRequest.DefinedAccount of the start
+	Auto           *SessionAuto  `json:"auto,omitempty"`           // the auto-approve and Keep going counts; nil: no data
+	Limit          *SessionLimit `json:"limit,omitempty"`          // the usage limit and the resume plan; nil: no limit
+	// EnvKeys are the env keys of the start, for the session.started row. Not in the contract: the book keeps it in memory.
+	EnvKeys []string `json:"-"`
+}
+
+// ForSchema gives the session as a client of schema version n reads it.
+// For n < 3, a limited session is done with the error reason. The limit stays: an old reader ignores the key.
+func (s DaemonSession) ForSchema(n int) DaemonSession {
+	if n < 3 && s.State == PhaseLimited {
+		s.State, s.Reason = PhaseDone, ReasonError
+	}
+	return s
+}
+
+// Limits of DaemonSession text fields, in characters.
+const (
+	MaxSessionPrompt      = 2000
+	MaxSessionLastMessage = 4000
+)
+
+// Ref is the runtime reference of the session. The account is the local machine.
+func (s DaemonSession) Ref() SessionRef {
+	return SessionRef{Workspace: WorkspaceRef{Account: vendors.AccountID{Provider: s.Runtime, ID: "local"}, ID: s.Workspace}, ID: s.ID}
+}
+
+// Event is the hint row of a change of the session on a machine.
+func (s DaemonSession) Event(id, machine, action string, at time.Time) vendors.ProviderEvent {
+	acct := vendors.AccountID{Provider: s.Runtime, ID: machine}
+	ws := s.Workspace
+	if ws == "" {
+		ws = s.Cwd
+	}
+	title := s.Repo
+	if title == "" && s.Cwd != "" {
+		title = filepath.Base(s.Cwd)
+	}
+	return vendors.ProviderEvent{
+		ID: id, Schema: 1, Provider: s.Runtime, Account: acct, Kind: "session", Action: action,
+		Subject: SessionSubject(SessionRef{Workspace: WorkspaceRef{Account: acct, ID: ws}, ID: s.ID}),
+		At:      at,
+		Summary: &vendors.EventSummary{Title: title, Status: string(s.State), Actor: s.Harness},
+	}
+}
+
+// DaemonSessionsPage is the answer of GET /v1/sessions.
+type DaemonSessionsPage struct {
+	Sessions []DaemonSession `json:"sessions"`
+}
+
+// SessionRow is one row of session.list.
+type SessionRow struct {
+	Machine   string        `json:"machine"`
+	ID        string        `json:"id"`
+	Key       string        `json:"key,omitempty"`   // the item
+	Kind      string        `json:"kind,omitempty"`  // the start of the session key, for example enhance
+	Title     string        `json:"title,omitempty"` // the item title, else the first line of the prompt
+	Local     bool          `json:"local"`           // on the machine of the caller
+	Agent     string        `json:"agent"`
+	Runtime   string        `json:"runtime"`
+	Account   string        `json:"account,omitempty"`
+	View      SessionView   `json:"view,omitempty"`
+	State     string        `json:"state"` // a SessionPhase, or needsInput
+	Since     time.Time     `json:"since"`
+	Repo      string        `json:"repo,omitempty"`
+	Branch    string        `json:"branch,omitempty"`
+	Workspace string        `json:"workspace,omitempty"`
+	Message   string        `json:"message,omitempty"`
+	Auto      *SessionAuto  `json:"auto,omitempty"`
+	Limit     *SessionLimit `json:"limit,omitempty"`
+}
+
+// SessionSummary is the AI summary of a session, as the machine of the session keeps it.
+type SessionSummary struct {
+	Done      []string  `json:"done"`
+	Files     []string  `json:"files"`
+	Decisions []string  `json:"decisions"`
+	Questions []string  `json:"questions"`
+	At        time.Time `json:"at"`
+}
+
+// OfflineMachine is a machine of the group that did not answer.
+type OfflineMachine struct {
+	Machine  string     `json:"machine"`
+	LastSeen *time.Time `json:"lastSeen,omitempty"`
+}
+
+// MachineSessions is the data of session.list.
+type MachineSessions struct {
+	Sessions []SessionRow     `json:"sessions"`
+	Offline  []OfflineMachine `json:"offline,omitempty"`
+}
+
+type ResumeRequest struct {
+	At *time.Time `json:"at,omitempty"`
+}
+
+// RunnerSessionState is the state of a session of the oversire runtime.
+type RunnerSessionState string
+
+const (
+	SessionQueued            RunnerSessionState = "queued"
+	SessionStarting          RunnerSessionState = "starting"
+	SessionWorking           RunnerSessionState = "working"
+	SessionWaitingInput      RunnerSessionState = "waitingInput"
+	SessionWaitingPermission RunnerSessionState = "waitingPermission"
+	SessionDone              RunnerSessionState = "done"
+	SessionFailed            RunnerSessionState = "failed"
+)
+
+// Ended is true for done and failed.
+func (s RunnerSessionState) Ended() bool { return s == SessionDone || s == SessionFailed }
+
+// RunnerSession is a session of the oversire runtime on a runner. ID is Session.ID.
+type RunnerSession struct {
+	ID         string             `json:"id"`
+	Runner     string             `json:"runner"`
+	Session    SessionRef         `json:"session"`
+	Order      string             `json:"order"`
+	Agent      string             `json:"agent"`
+	Repo       string             `json:"repo"`
+	Branch     string             `json:"branch,omitempty"`
+	Item       *ItemRef           `json:"item,omitempty"`
+	State      RunnerSessionState `json:"state"`
+	Summary    string             `json:"summary,omitempty"`
+	Permission *PermissionPrompt  `json:"permission,omitempty"`
+	Question   *RunnerQuestion    `json:"question,omitempty"`
+	Error      string             `json:"error,omitempty"`
+	View       SessionView        `json:"view,omitempty"` // empty: chat
+	StartedAt  time.Time          `json:"startedAt"`
+	UpdatedAt  time.Time          `json:"updatedAt"`
+}
+
+// The time spans of the agent sessions. Contract: contract/schema/agent-span.json.
+
+// SpanKind is the kind of a span. Open set: keep a value that you do not know and count it as no kind.
+type SpanKind string
+
+// The five counted kinds, and SpanSubagent: the wait on a subagent, which is not agent time.
+const (
+	SpanModel    SpanKind = "model"
+	SpanMachine  SpanKind = "machine"
+	SpanRemote   SpanKind = "remote"
+	SpanYou      SpanKind = "you"
+	SpanTool     SpanKind = "tool"
+	SpanSubagent SpanKind = "subagent"
+)

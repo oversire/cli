@@ -27,12 +27,11 @@ const (
 	awayAfter = 24 * time.Hour
 )
 
-// Config is what a Book needs. A nil Changed, May, Now or Log does nothing, is true, or is the default.
+// Config is what a Book needs. A nil Changed, Now or Log does nothing or is the default.
 // Changed must be safe for concurrent calls.
 type Config struct {
 	Store   *mirror.Store
-	Changed func()      // the feed has new docs, or it is complete now
-	May     func() bool // false: an app reads for itself, and nothing is written
+	Changed func() // the feed has new docs, or it is complete now
 	Now     func() time.Time
 	Log     *slog.Logger
 }
@@ -55,9 +54,6 @@ var _ poll.Docs = (*Book)(nil)
 func New(c Config) *Book {
 	if c.Changed == nil {
 		c.Changed = func() {}
-	}
-	if c.May == nil {
-		c.May = func() bool { return true }
 	}
 	if c.Now == nil {
 		c.Now = time.Now
@@ -203,7 +199,7 @@ func (b *Book) put(ctx context.Context, docs []wire.MirrorDoc) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		res, err := b.c.Store.PutDaemon(docs[from:to], false, b.c.May)
+		res, err := b.c.Store.PutDaemon(docs[from:to], false)
 		if err != nil {
 			return err
 		}
@@ -225,7 +221,7 @@ func (b *Book) write(ctx context.Context, w batch) error {
 // MarkReady says that the feed is complete. Clients keep a new feed aside until then.
 func (b *Book) MarkReady() error {
 	was := b.c.Store.Head().Ready
-	_, err := b.c.Store.PutDaemon(nil, true, b.c.May)
+	_, err := b.c.Store.PutDaemon(nil, true)
 	if err == nil && !was {
 		b.c.Changed()
 	}

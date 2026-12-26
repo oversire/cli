@@ -1,5 +1,4 @@
-// Package poll reads the vendors for the home daemon and writes one event row for each difference (OVERSIRE-1175).
-package poll
+package vendors
 
 import (
 	"encoding/json"
@@ -9,14 +8,13 @@ import (
 	"sync"
 
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/provider"
 )
 
 // Cursors keeps the cursor of each feed. The key is <provider>/<repo>, or <provider>/<account> for a tracker.
 type Cursors struct {
 	path string
 	mu   sync.Mutex
-	m    map[string]provider.Cursor
+	m    map[string]Cursor
 }
 
 // OpenCursors reads the book at path. A missing or bad file gives an empty book.
@@ -24,18 +22,18 @@ func OpenCursors(path string) *Cursors {
 	c := &Cursors{path: path}
 	data, err := os.ReadFile(path)
 	if err != nil || json.Unmarshal(data, &c.m) != nil || c.m == nil {
-		c.m = map[string]provider.Cursor{}
+		c.m = map[string]Cursor{}
 	}
 	return c
 }
 
-func (c *Cursors) Get(key string) provider.Cursor {
+func (c *Cursors) Get(key string) Cursor {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.m[key]
 }
 
-func (c *Cursors) Set(key string, cur provider.Cursor) error {
+func (c *Cursors) Set(key string, cur Cursor) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if old, ok := c.m[key]; ok && old == cur {
@@ -51,14 +49,14 @@ func (c *Cursors) Keep(keys []string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	next := maps.Clone(c.m)
-	maps.DeleteFunc(next, func(k string, _ provider.Cursor) bool { return !slices.Contains(keys, k) })
+	maps.DeleteFunc(next, func(k string, _ Cursor) bool { return !slices.Contains(keys, k) })
 	if len(next) == len(c.m) {
 		return nil
 	}
 	return c.save(next)
 }
 
-func (c *Cursors) save(next map[string]provider.Cursor) error {
+func (c *Cursors) save(next map[string]Cursor) error {
 	if err := config.WriteJSON(c.path, next); err != nil {
 		return err
 	}

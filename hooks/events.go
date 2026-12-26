@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/shellcmd"
-	"github.com/oversire/cli/spankind"
+	"github.com/oversire/cli/internal/session/spankind"
 	"github.com/oversire/cli/wire"
 )
 

@@ -109,7 +109,7 @@ const ticketCodexID = "01a12345-6789-7abc-8def-0123456789ab"
 // putCodexTranscript puts a Codex rollout of session id under the fake home.
 func putCodexTranscript(t *testing.T, home, id string) string {
 	t.Helper()
-	b, err := os.ReadFile("../../digest/testdata/codex/basic.jsonl")
+	b, err := os.ReadFile("../../internal/session/digest/testdata/codex/basic.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}

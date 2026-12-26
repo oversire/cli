@@ -260,7 +260,7 @@ type parts struct {
 
 	// buildHandover
 	planMoved func()
-	handover  *poll.Handover
+	handover  *vendors.Handover
 
 	// buildCatalog
 	cat *catalog.Book

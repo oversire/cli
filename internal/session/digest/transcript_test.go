@@ -11,8 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
-	"github.com/trebi-ai/agent-wire"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/session"
+	agentwire "github.com/trebi-ai/agent-wire"
 )
 
 func sameJSON(t *testing.T, name string, want []byte, got any) {
@@ -45,7 +46,7 @@ func TestCodexDigestFixtures(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := r.Digest(in, nil, wire.DigestFromFile)
+		got, err := r.Digest(in, nil, session.DigestFromFile)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -87,7 +88,7 @@ func TestCodexDigestSkipsInjectedContext(t *testing.T) {
 			t.Fatalf("prompt %d = %q, want %q", i, prompts[i], want[i])
 		}
 	}
-	d := DigestEvents(Codex, read.Info.ID, read.Events, nil, wire.DigestFromFile)
+	d := DigestEvents(Codex, read.Info.ID, read.Events, nil, session.DigestFromFile)
 	if d.Turns != 3 || len(d.Last) != 3 || d.Last[0].Prompt != want[0] {
 		t.Fatalf("digest: %+v", d)
 	}
@@ -96,7 +97,7 @@ func TestCodexDigestSkipsInjectedContext(t *testing.T) {
 		{Event: agentwire.Event{Type: agentwire.EventUser, Text: "<environment_context>x</environment_context>"}},
 		{Event: agentwire.Event{Type: agentwire.EventUser, Text: "real prompt"}},
 		{Event: agentwire.Event{Type: agentwire.EventAssistant, Text: "real answer"}},
-	}, nil, wire.DigestFromFile)
+	}, nil, session.DigestFromFile)
 	if d.Turns != 1 || d.Last[0].Prompt != "real prompt" || d.Last[0].Text != "real answer" {
 		t.Fatalf("notice digest: %+v", d)
 	}
@@ -105,12 +106,12 @@ func TestCodexDigestSkipsInjectedContext(t *testing.T) {
 func TestCodexDigestBudget(t *testing.T) {
 	path := filepath.Join("testdata", "codex", "basic.jsonl")
 	r := NewTranscriptReader(agentwire.Codex, t.TempDir())
-	b := wire.NewHistoryBudget(1, 1, 5)
-	d, err := r.Digest(path, &b, wire.DigestFromRunner)
+	b := session.NewHistoryBudget(1, 1, 5)
+	d, err := r.Digest(path, &b, session.DigestFromRunner)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Turns != 3 || len(d.Earlier) != 1 || len(d.Last) != 1 || !d.Truncated || d.Source != wire.DigestFromRunner {
+	if d.Turns != 3 || len(d.Earlier) != 1 || len(d.Last) != 1 || !d.Truncated || d.Source != session.DigestFromRunner {
 		t.Fatalf("budget digest: %+v", d)
 	}
 	if d.Earlier[0].Prompt != "also log each retry" || d.Earlier[0].Closing != "Each retry now writes one log line." {
@@ -119,8 +120,8 @@ func TestCodexDigestBudget(t *testing.T) {
 	if d.Last[0].Prompt != "commit it" || d.Last[0].Tools != 1 || len([]rune(d.Last[0].Text)) != 5 {
 		t.Fatalf("last: %+v", d.Last)
 	}
-	b = wire.NewHistoryBudget(0, 0, 5)
-	d, err = r.Digest(path, &b, wire.DigestFromFile)
+	b = session.NewHistoryBudget(0, 0, 5)
+	d, err = r.Digest(path, &b, session.DigestFromFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,24 +164,24 @@ func TestCodexFind(t *testing.T) {
 }
 
 func TestClaudeFixtures(t *testing.T) {
-	inputs, err := filepath.Glob(filepath.Join("..", "contract", "fixtures", "session-digest", "claude", "*.jsonl"))
+	inputs, err := filepath.Glob(filepath.Join("..", "..", "..", "contract", "fixtures", "session-digest", "claude", "*.jsonl"))
 	if err != nil || len(inputs) == 0 {
 		t.Fatalf("no fixtures: %v", err)
 	}
 	r := NewTranscriptReader(agentwire.Claude, t.TempDir())
 	for _, in := range inputs {
 		name := strings.TrimSuffix(filepath.Base(in), ".jsonl")
-		want, err := os.ReadFile(filepath.Join("..", "contract", "fixtures", "session-digest", name+".json"))
+		want, err := os.ReadFile(filepath.Join("..", "..", "..", "contract", "fixtures", "session-digest", name+".json"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := r.Digest(in, nil, wire.DigestFromFile)
+		got, err := r.Digest(in, nil, session.DigestFromFile)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		sameJSON(t, name, want, got)
-		var decoded wire.SessionDigest
-		if err := wire.Decode(want, &decoded); err != nil {
+		var decoded session.SessionDigest
+		if err := app.Decode(want, &decoded); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		sameJSON(t, name+" round trip", want, decoded)
@@ -188,17 +189,17 @@ func TestClaudeFixtures(t *testing.T) {
 }
 
 func TestClaudeBudget(t *testing.T) {
-	in := filepath.Join("..", "contract", "fixtures", "session-digest", "claude", "long.jsonl")
+	in := filepath.Join("..", "..", "..", "contract", "fixtures", "session-digest", "claude", "long.jsonl")
 	r := NewTranscriptReader(agentwire.Claude, t.TempDir())
-	b := wire.NewHistoryBudget(0, 1, 5)
-	d, err := r.Digest(in, &b, wire.DigestFromRunner)
+	b := session.NewHistoryBudget(0, 1, 5)
+	d, err := r.Digest(in, &b, session.DigestFromRunner)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(d.Earlier) != 0 || len(d.Last) != 1 || !d.Truncated || len([]rune(d.Last[0].Text)) > 5 || d.Source != "runner" {
 		t.Fatalf("%+v", d)
 	}
-	b = wire.NewHistoryBudget(0, 0, 5)
+	b = session.NewHistoryBudget(0, 0, 5)
 	if d, _ = r.Digest(in, &b, "file"); len(d.Last) != 0 || d.Earlier == nil || d.Last == nil {
 		t.Fatalf("%+v", d)
 	}
@@ -227,7 +228,7 @@ func TestClaudeLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	if d.SessionID != "stem" || d.Turns != 2 || d.Last[0].Prompt != "hello" || d.Last[0].Tools != 1 ||
-		!d.Truncated || len([]rune(d.Last[0].Text)) != wire.DefaultMaxChars || d.Last[1].Text != "done" {
+		!d.Truncated || len([]rune(d.Last[0].Text)) != session.DefaultMaxChars || d.Last[1].Text != "done" {
 		t.Fatalf("%d %q %+v", d.Turns, d.SessionID, d.Last[1])
 	}
 }

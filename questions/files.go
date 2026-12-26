@@ -10,7 +10,7 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/digest"
+	"github.com/oversire/cli/internal/session/digest"
 )
 
 // Searcher finds the transcript files of Claude sessions in a folder by words (orca search).

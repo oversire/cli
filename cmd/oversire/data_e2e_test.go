@@ -77,8 +77,7 @@ func TestVendorDataEndToEnd(t *testing.T) {
 	doc := func(kind wire.MirrorKind, body string) wire.MirrorDoc {
 		return wire.MirrorDoc{Kind: kind, ID: "home", V: 1, At: time.Now().UTC(), Body: json.RawMessage(body)}
 	}
-	if _, err := seed.PutDaemon([]wire.MirrorDoc{doc(wire.MirrorSettings, `{"repos":["o/r"]}`), doc(wire.MirrorCatalog, `{}`)},
-		false, func() bool { return true }); err != nil {
+	if _, err := seed.PutDaemon([]wire.MirrorDoc{doc(wire.MirrorSettings, `{"repos":["o/r"]}`), doc(wire.MirrorCatalog, `{}`)}, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := seed.Close(); err != nil {
@@ -141,10 +140,7 @@ func TestVendorDataEndToEnd(t *testing.T) {
 	}
 	until("daemon", func() bool { code, _ := call("GET", "/v1/whoami", nil, nil); return code == 200 })
 
-	lease := func(query string) {
-		must("POST", "/v1/leases/automations"+query, wire.LeaseRequest{Holder: "app-1", HolderName: "mbp", TTLSeconds: 600}, nil)
-	}
-	lease("?reads=daemon")
+	must("POST", "/v1/leases/automations?reads=daemon", wire.LeaseRequest{Holder: "app-1", HolderName: "mbp", TTLSeconds: 600}, nil)
 	var head wire.MirrorHead
 
 	var state wire.VendorDataState
@@ -184,19 +180,7 @@ func TestVendorDataEndToEnd(t *testing.T) {
 	}
 	until("event row", func() bool { return strings.Contains(must("GET", "/v1/events/rows", nil, nil), "gha:1:1:completed") })
 
-	// An old app comes back: no doc of the daemon comes while it holds the lease.
-	lease("")
-	until("app reader", func() bool {
-		must("GET", "/v1/vendor-data", nil, &state)
-		return state.Reader == "app" && !state.Polling
-	})
-	must("GET", "/v1/mirror", nil, &head)
-	was := head.Head
-	time.Sleep(time.Second)
-	if must("GET", "/v1/mirror", nil, &head); head.Head != was {
-		t.Fatal("a doc came while the app reads", was, head.Head)
-	}
-	// The old app quits and gives its state: the daemon writes the settings doc.
+	// The app quits and gives its state: the daemon writes the settings doc.
 	if code, text := call("DELETE", "/v1/leases/automations?holder=app-1", nil, nil); code != http.StatusNoContent {
 		t.Fatal(code, text)
 	}
