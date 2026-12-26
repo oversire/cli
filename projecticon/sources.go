@@ -72,19 +72,10 @@ func (b *Book) path(s source) string {
 	return b.cachePath(s.name())
 }
 
-// sources gives the sources of the choice of a project, best first. The letter is last.
-func (b *Book) sources(key string, p provider.Project, local settings.ProjectSettings) []source {
-	var tracker, repos, orgs []source
-	if l := p.Logo; l != nil && l.Value != "" {
-		switch l.Kind {
-		case "emoji":
-			tracker = []source{{emojiSource, l.Value}}
-		case "image":
-			tracker = []source{{imageSource, l.Value}}
-		}
-	}
+// linked gives the sources of the GitHub links of a project. The orgs end with the owners of the repos.
+func linked(links []string) (repos, orgs []source) {
 	var owners []source
-	for _, link := range local.GitHub {
+	for _, link := range links {
 		if g, ok := settings.NormalLink(link); !ok {
 			continue
 		} else if owner, _, found := strings.Cut(g, "/"); found {
@@ -94,7 +85,21 @@ func (b *Book) sources(key string, p provider.Project, local settings.ProjectSet
 			orgs = append(orgs, source{orgSource, g})
 		}
 	}
-	orgs = append(orgs, owners...)
+	return repos, append(orgs, owners...)
+}
+
+// sources gives the sources of the choice of a project, best first. The letter is last.
+func (b *Book) sources(key string, p provider.Project, local settings.ProjectSettings) []source {
+	var tracker []source
+	if l := p.Logo; l != nil && l.Value != "" {
+		switch l.Kind {
+		case "emoji":
+			tracker = []source{{emojiSource, l.Value}}
+		case "image":
+			tracker = []source{{imageSource, l.Value}}
+		}
+	}
+	repos, orgs := linked(local.GitHub)
 	upload := source{uploadSource, key}
 	var out []source
 	choice, value, _ := strings.Cut(local.Icon, ":")
@@ -175,41 +180,8 @@ func (b *Book) Sync(ctx context.Context) {
 			continue
 		}
 		b.allow(b.o.Hosts(p.Ref))
-		for _, src := range b.sources(key, p, s.Project(key)) {
-			if src.kind == uploadSource {
-				if _, err := os.Stat(b.uploadPath(key)); err == nil {
-					break
-				}
-				continue
-			}
-			if src.kind == emojiSource || src.kind == letterSource {
-				break
-			}
-			name := src.name()
-			_, missing := os.Stat(b.cachePath(name))
-			b.mu.Lock()
-			due := time.Since(b.tried[name]) >= maxAge
-			if due {
-				b.tried[name] = time.Now()
-			}
-			b.mu.Unlock()
-			if !due {
-				if missing == nil {
-					break
-				}
-				continue
-			}
-			fetched = true
-			if err := b.fetch(ctx, src); err != nil {
-				b.o.Log.Debug("project icon", "project", key, "kind", string(src.kind), "err", err)
-				if missing == nil {
-					break // the old image stays
-				}
-				continue
-			}
-			changed = true
-			break
-		}
+		got, tried := b.syncProject(ctx, key, b.sources(key, p, s.Project(key)))
+		changed, fetched = changed || got, fetched || tried
 	}
 	if fetched {
 		b.mu.Lock()
@@ -222,6 +194,46 @@ func (b *Book) Sync(ctx context.Context) {
 	if changed {
 		b.o.Changed()
 	}
+}
+
+// syncProject gets the remote sources of one project until one has an image. changed tells that it got an image,
+// fetched that it tried to get one.
+func (b *Book) syncProject(ctx context.Context, key string, sources []source) (changed, fetched bool) {
+	for _, src := range sources {
+		if src.kind == uploadSource {
+			if _, err := os.Stat(b.uploadPath(key)); err == nil {
+				break
+			}
+			continue
+		}
+		if src.kind == emojiSource || src.kind == letterSource {
+			break
+		}
+		name := src.name()
+		_, missing := os.Stat(b.cachePath(name))
+		b.mu.Lock()
+		due := time.Since(b.tried[name]) >= maxAge
+		if due {
+			b.tried[name] = time.Now()
+		}
+		b.mu.Unlock()
+		if !due {
+			if missing == nil {
+				break
+			}
+			continue
+		}
+		fetched = true
+		if err := b.fetch(ctx, src); err != nil {
+			b.o.Log.Debug("project icon", "project", key, "kind", string(src.kind), "err", err)
+			if missing == nil {
+				break // the old image stays
+			}
+			continue
+		}
+		return true, true
+	}
+	return false, fetched
 }
 
 // fetch gets one remote image and keeps it when it changed.
