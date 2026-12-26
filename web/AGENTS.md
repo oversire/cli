@@ -282,7 +282,7 @@ Not shared: time bar chart and horizontal bars (1200), map, project timeline (11
 - On plain HTTP (a remote browser with no HTTPS) these do not work: notices, `getDisplayMedia`, `navigator.clipboard`, `crypto.subtle`, service workers. A copy button needs the fallback of the kit: select the text and `document.execCommand('copy')`.
 - A page never starts a write from its URL. A dialog URL opens the dialog with values. The user starts the write.
 - Page tickets are blocked by 1192, 1193 and 1194.
-- `OnMember` (`cli/server/member.go`, 1193) is the only way from the home to a member for a page. A route takes `?machine=<name>`.
+- `OnMember` (`cli/internal/server/member.go`, 1193) is the only way from the home to a member for a page. A route takes `?machine=<name>`.
 - The heads `pr`, `session`, `needs`, `groom`, `snap` are in `link.json` from 1192. No page ticket changes that file.
 - Permitted changes outside the own folder: 1201 adds `src/api/looks.ts`; 1203 adds `src/shell/notices.ts`, `src/ui/OpenIn.tsx` and `send` of `src/api/live.ts`; 1203 handles the message `openRoute`.
 - Reads of the action catalog use `GET /v1/actions/{id}?args=<JSON>` (OVERSIRE-1193). Writes use `POST /v1/actions/{id}`.
