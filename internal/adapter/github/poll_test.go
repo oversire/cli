@@ -8,8 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // entry is one row of the test list.
@@ -35,7 +34,7 @@ func readEntries(body []byte, after time.Time) (Listing, error) {
 			l.Busy, l.BusyUntil = true, &until
 		}
 		if at.After(after) {
-			l.Events = append(l.Events, wire.ProviderEvent{ID: strconv.Itoa(row.ID), At: at})
+			l.Events = append(l.Events, vendors.ProviderEvent{ID: strconv.Itoa(row.ID), At: at})
 		}
 	}
 	return l, nil
@@ -50,7 +49,7 @@ func TestPollList(t *testing.T) {
 		busy     bool
 	}
 	for name, tt := range map[string]struct {
-		cursor provider.Cursor
+		cursor vendors.Cursor
 		steps  []step
 	}{
 		"baseline, 304, change, no repeat": {steps: []step{
@@ -115,7 +114,7 @@ func TestPollList(t *testing.T) {
 	for name, tt := range map[string]struct {
 		status int
 		kind   error
-	}{"a 404": {404, provider.ErrNotFound}, "a block": {429, provider.ErrRateLimited}, "a bad list": {200, nil}} {
+	}{"a 404": {404, vendors.ErrNotFound}, "a block": {429, vendors.ErrRateLimited}, "a bad list": {200, nil}} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
 			r.answers.On("GET", "list", reply(tt.status, `{"not":"a list"}`, ""))
@@ -136,8 +135,8 @@ func TestAccountRepo(t *testing.T) {
 		"a/b/c":         "",
 		"a b/c":         "",
 	} {
-		got, err := AccountRepo(provider.Account{Values: map[string]string{"repos": value}})
-		if got != want || (want == "") != (provider.Code(err) == "repos" && errors.Is(err, provider.ErrVendor)) {
+		got, err := AccountRepo(vendors.Account{Values: map[string]string{"repos": value}})
+		if got != want || (want == "") != (vendors.Code(err) == "repos" && errors.Is(err, vendors.ErrVendor)) {
 			t.Error(value, got, err)
 		}
 	}

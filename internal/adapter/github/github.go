@@ -14,8 +14,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/code"
+	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const vendorID = "github"
@@ -23,34 +25,34 @@ const vendorID = "github"
 // CodeHost is one GitHub owner: a user or an org.
 type CodeHost struct {
 	client  *Client
-	account provider.Account // its id is the owner
+	account vendors.Account // its id is the owner
 
 	mu   sync.Mutex
 	last map[string]lastChanges // by repo path
 }
 
 // New does no I/O.
-func New(a provider.Account, env provider.Env) *CodeHost {
-	a.ID = wire.AccountID{Provider: vendorID, ID: cmp.Or(a.Values["owner"], a.ID.ID)}
+func New(a vendors.Account, env Env) *CodeHost {
+	a.ID = vendors.AccountID{Provider: vendorID, ID: cmp.Or(a.Values["owner"], a.ID.ID)}
 	return &CodeHost{client: NewClient(env), account: a, last: map[string]lastChanges{}}
 }
 
-func (h *CodeHost) ID() string              { return vendorID }
-func (h *CodeHost) Account() wire.AccountID { return h.account.ID }
-func (h *CodeHost) Flags() []provider.Capability {
-	return []provider.Capability{provider.CapChangeActions}
+func (h *CodeHost) ID() string                 { return vendorID }
+func (h *CodeHost) Account() vendors.AccountID { return h.account.ID }
+func (h *CodeHost) Flags() []vendors.Capability {
+	return []vendors.Capability{code.CapChangeActions}
 }
 
-func (h *CodeHost) PollPolicy() provider.PollPolicy {
-	return provider.PollPolicy{MinInterval: 15 * time.Second, RequestsPerHour: 5000}
+func (h *CodeHost) PollPolicy() vendors.PollPolicy {
+	return vendors.PollPolicy{MinInterval: 15 * time.Second, RequestsPerHour: 5000}
 }
 
-func (h *CodeHost) Probe(ctx context.Context) (provider.Identity, error) {
+func (h *CodeHost) Probe(ctx context.Context) (vendors.Identity, error) {
 	return h.client.Identity(ctx)
 }
 
-func (h *CodeHost) RepoRef(path string) wire.RepoRef {
-	return wire.RepoRef{Account: h.account.ID, Path: path, URL: "https://github.com/" + path}
+func (h *CodeHost) RepoRef(path string) vendors.RepoRef {
+	return vendors.RepoRef{Account: h.account.ID, Path: path, URL: "https://github.com/" + path}
 }
 
 const reposQuery = `query($login: String!, $after: String) { repositoryOwner(login: $login) {
@@ -58,8 +60,8 @@ const reposQuery = `query($login: String!, $after: String) { repositoryOwner(log
     nodes { nameWithOwner isPrivate } pageInfo { hasNextPage endCursor } } } }`
 
 // Repos gives at most 2,000 repositories.
-func (h *CodeHost) Repos(ctx context.Context) ([]provider.Repo, error) {
-	out := []provider.Repo{}
+func (h *CodeHost) Repos(ctx context.Context) ([]code.Repo, error) {
+	out := []code.Repo{}
 	vars := map[string]any{"login": h.account.ID.ID}
 	for range 20 {
 		var data struct {
@@ -80,18 +82,18 @@ func (h *CodeHost) Repos(ctx context.Context) ([]provider.Repo, error) {
 			return nil, err
 		}
 		if data.RepositoryOwner == nil {
-			return nil, &provider.Error{Kind: provider.ErrNotFound}
+			return nil, &vendors.Error{Kind: vendors.ErrNotFound}
 		}
 		page := data.RepositoryOwner.Repositories
 		for _, n := range page.Nodes {
-			out = append(out, provider.Repo{Ref: h.RepoRef(n.NameWithOwner), Private: n.IsPrivate})
+			out = append(out, code.Repo{Ref: h.RepoRef(n.NameWithOwner), Private: n.IsPrivate})
 		}
 		if !page.PageInfo.HasNextPage {
 			break
 		}
 		vars["after"] = page.PageInfo.EndCursor
 	}
-	slices.SortFunc(out, func(x, y provider.Repo) int {
+	slices.SortFunc(out, func(x, y code.Repo) int {
 		return strings.Compare(strings.ToLower(x.Ref.Path), strings.ToLower(y.Ref.Path))
 	})
 	return out, nil
@@ -121,7 +123,7 @@ func (h *CodeHost) Owners(ctx context.Context) (string, []string, error) {
 	return me.Person.Login, orgs, nil
 }
 
-func (h *CodeHost) CommitMessage(ctx context.Context, r wire.RepoRef, sha string) (string, error) {
+func (h *CodeHost) CommitMessage(ctx context.Context, r vendors.RepoRef, sha string) (string, error) {
 	var c struct {
 		Commit struct {
 			Message *string `json:"message"`
@@ -131,13 +133,13 @@ func (h *CodeHost) CommitMessage(ctx context.Context, r wire.RepoRef, sha string
 		return "", err
 	}
 	if c.Commit.Message == nil {
-		return "", provider.Decoding("no commit message")
+		return "", vendors.Decoding("no commit message")
 	}
 	return strings.TrimSpace(*c.Commit.Message), nil
 }
 
 // CommitFiles gives the first 300 files of the commit, the first page of the API.
-func (h *CodeHost) CommitFiles(ctx context.Context, r wire.RepoRef, sha string) ([]string, error) {
+func (h *CodeHost) CommitFiles(ctx context.Context, r vendors.RepoRef, sha string) ([]string, error) {
 	var c struct {
 		Files []struct {
 			Filename string `json:"filename"`
@@ -154,46 +156,46 @@ func (h *CodeHost) CommitFiles(ctx context.Context, r wire.RepoRef, sha string) 
 }
 
 // Perform makes one REST call. It does not send the call again after an error.
-func (h *CodeHost) Perform(ctx context.Context, c wire.ChangeRef, a wire.ChangeAction) error {
+func (h *CodeHost) Perform(ctx context.Context, c code.ChangeRef, a code.ChangeAction) error {
 	pull := fmt.Sprintf("repos/%s/pulls/%d", c.Repo.Path, c.Number)
 	method, path := http.MethodPost, pull+"/reviews"
 	body := map[string]string{"body": a.Body}
 	switch a.Type {
-	case wire.ChangeApprove:
+	case code.ChangeApprove:
 		body["event"] = "APPROVE"
 		if a.Body == "" {
 			delete(body, "body")
 		}
-	case wire.ChangeRequestChanges:
+	case code.ChangeRequestChanges:
 		body["event"] = "REQUEST_CHANGES"
-	case wire.ChangeComment:
+	case code.ChangeComment:
 		path = fmt.Sprintf("repos/%s/issues/%d/comments", c.Repo.Path, c.Number)
-	case wire.ChangeMerge:
+	case code.ChangeMerge:
 		// GitHub uses its default method for an empty one.
-		if !slices.Contains([]wire.MergeMethod{wire.MethodMerge, wire.MethodSquash, wire.MethodRebase}, a.Method) {
-			return provider.Vendor("method", fmt.Sprintf("Unknown merge method %q", a.Method))
+		if !slices.Contains([]settings.MergeMethod{settings.MethodMerge, settings.MethodSquash, settings.MethodRebase}, a.Method) {
+			return vendors.Vendor("method", fmt.Sprintf("Unknown merge method %q", a.Method))
 		}
 		method, path, body = http.MethodPut, pull+"/merge", map[string]string{"merge_method": string(a.Method)}
 		if a.HeadSHA != "" {
 			body["sha"] = a.HeadSHA // GitHub answers 409 when the head moved
 		}
-	case wire.ChangeClose:
+	case code.ChangeClose:
 		method, path, body = http.MethodPatch, pull, map[string]string{"state": "closed"}
 	default:
-		return provider.Vendor("action", fmt.Sprintf("Unknown action %q", a.Type))
+		return vendors.Vendor("action", fmt.Sprintf("Unknown action %q", a.Type))
 	}
 	return h.client.Send(ctx, method, path, body, nil)
 }
 
 // ChangesOfBranch gives the 20 newest pull requests of a branch, in all states.
-func (h *CodeHost) ChangesOfBranch(ctx context.Context, r wire.RepoRef, branch string) ([]provider.ChangeRequest, error) {
+func (h *CodeHost) ChangesOfBranch(ctx context.Context, r vendors.RepoRef, branch string) ([]code.ChangeRequest, error) {
 	owner, _, _ := strings.Cut(r.Path, "/")
 	var rows []restPull
 	path := "repos/" + r.Path + "/pulls?state=all&per_page=20&head=" + url.QueryEscape(owner+":"+branch)
 	if err := h.client.Get(ctx, path, &rows); err != nil {
 		return nil, err
 	}
-	out := []provider.ChangeRequest{}
+	out := []code.ChangeRequest{}
 	for _, p := range rows {
 		if p.Number != 0 {
 			out = append(out, p.change())
@@ -203,14 +205,14 @@ func (h *CodeHost) ChangesOfBranch(ctx context.Context, r wire.RepoRef, branch s
 }
 
 // DeleteBranch gives no error when the branch is gone.
-func (h *CodeHost) DeleteBranch(ctx context.Context, r wire.RepoRef, name string) error {
+func (h *CodeHost) DeleteBranch(ctx context.Context, r vendors.RepoRef, name string) error {
 	// A "#" or a "?" in a name must not end the path.
 	parts := strings.Split(name, "/")
 	for i, p := range parts {
 		parts[i] = url.PathEscape(p)
 	}
 	err := h.client.Send(ctx, "DELETE", "repos/"+r.Path+"/git/refs/heads/"+strings.Join(parts, "/"), nil, nil)
-	if errors.Is(err, provider.ErrNotFound) || provider.Code(err) == "422" ||
+	if errors.Is(err, vendors.ErrNotFound) || vendors.Code(err) == "422" ||
 		err != nil && strings.Contains(err.Error(), "Reference does not exist") {
 		return nil
 	}
@@ -218,7 +220,7 @@ func (h *CodeHost) DeleteBranch(ctx context.Context, r wire.RepoRef, name string
 }
 
 // Checks gives the check runs of other apps and the commit statuses. The runs of GitHub Actions are CI runs.
-func (h *CodeHost) Checks(ctx context.Context, r wire.RepoRef, sha string) ([]wire.CICheck, error) {
+func (h *CodeHost) Checks(ctx context.Context, r vendors.RepoRef, sha string) ([]checks.CICheck, error) {
 	var runs struct {
 		CheckRuns []struct {
 			Name string `json:"name"`
@@ -248,23 +250,23 @@ func (h *CodeHost) Checks(ctx context.Context, r wire.RepoRef, sha string) ([]wi
 	if err := h.client.Get(ctx, commit+"/status", &statuses); err != nil {
 		return nil, err
 	}
-	out := []wire.CICheck{}
+	out := []checks.CICheck{}
 	for _, c := range runs.CheckRuns {
 		if c.App.Slug == "github-actions" {
 			continue
 		}
-		out = append(out, wire.CICheck{Name: c.Name, App: c.App.Slug, Kind: wire.CICheckRun, State: checkState(c.Status, c.Conclusion),
+		out = append(out, checks.CICheck{Name: c.Name, App: c.App.Slug, Kind: checks.CICheckRun, State: checkState(c.Status, c.Conclusion),
 			Conclusion: c.Conclusion, URL: c.URL, StartedAt: c.StartedAt, CompletedAt: c.CompletedAt})
 	}
 	for _, s := range statuses.Statuses {
-		c := wire.CICheck{Name: s.Context, Kind: wire.CICheckStatus, State: wire.CICheckPending, URL: s.URL, StartedAt: s.CreatedAt}
+		c := checks.CICheck{Name: s.Context, Kind: checks.CICheckStatus, State: checks.CICheckPending, URL: s.URL, StartedAt: s.CreatedAt}
 		switch s.State {
 		case "success":
-			c.State = wire.CICheckSuccess
+			c.State = checks.CICheckSuccess
 		case "failure", "error":
-			c.State = wire.CICheckFailure
+			c.State = checks.CICheckFailure
 		}
-		if c.State != wire.CICheckPending {
+		if c.State != checks.CICheckPending {
 			c.Conclusion, c.CompletedAt = s.State, s.UpdatedAt
 		}
 		out = append(out, c)
@@ -272,29 +274,29 @@ func (h *CodeHost) Checks(ctx context.Context, r wire.RepoRef, sha string) ([]wi
 	return out, nil
 }
 
-func checkState(status, conclusion string) wire.CICheckState {
+func checkState(status, conclusion string) checks.CICheckState {
 	switch status {
 	case "completed":
 		switch conclusion {
 		case "success":
-			return wire.CICheckSuccess
+			return checks.CICheckSuccess
 		case "failure", "timed_out", "action_required", "startup_failure":
-			return wire.CICheckFailure
+			return checks.CICheckFailure
 		case "cancelled":
-			return wire.CICheckCancelled
+			return checks.CICheckCancelled
 		case "skipped":
-			return wire.CICheckSkipped
+			return checks.CICheckSkipped
 		}
-		return wire.CICheckNeutral
+		return checks.CICheckNeutral
 	case "in_progress":
-		return wire.CICheckRunning
+		return checks.CICheckRunning
 	}
-	return wire.CICheckPending
+	return checks.CICheckPending
 }
 
 // ChangeFiles gives at most 3,000 files, the limit of GitHub.
-func (h *CodeHost) ChangeFiles(ctx context.Context, c wire.ChangeRef) ([]provider.ChangeFile, error) {
-	out := []provider.ChangeFile{}
+func (h *CodeHost) ChangeFiles(ctx context.Context, c code.ChangeRef) ([]code.ChangeFile, error) {
+	out := []code.ChangeFile{}
 	for page := 1; page <= 30; page++ {
 		var rows []struct {
 			Filename  string  `json:"filename"`
@@ -312,15 +314,15 @@ func (h *CodeHost) ChangeFiles(ctx context.Context, c wire.ChangeRef) ([]provide
 			if row.Filename == "" {
 				continue
 			}
-			f := provider.ChangeFile{Path: row.Filename, Status: wire.FileModified, Added: row.Additions, Removed: row.Deletions,
+			f := code.ChangeFile{Path: row.Filename, Status: code.FileModified, Added: row.Additions, Removed: row.Deletions,
 				Binary: row.Patch == nil && row.Additions+row.Deletions == 0, Patch: row.Patch}
 			switch row.Status {
 			case "added", "copied":
-				f.Status = wire.FileAdded
+				f.Status = code.FileAdded
 			case "removed":
-				f.Status = wire.FileDeleted
+				f.Status = code.FileDeleted
 			case "renamed":
-				f.Status, f.OldPath = wire.FileRenamed, row.Previous
+				f.Status, f.OldPath = code.FileRenamed, row.Previous
 			}
 			out = append(out, f)
 		}
@@ -332,7 +334,7 @@ func (h *CodeHost) ChangeFiles(ctx context.Context, c wire.ChangeRef) ([]provide
 }
 
 // Collaborators gives the first 100 users with access, with no bots. GitHub gives no name here.
-func (h *CodeHost) Collaborators(ctx context.Context, r wire.RepoRef) ([]wire.PersonRef, error) {
+func (h *CodeHost) Collaborators(ctx context.Context, r vendors.RepoRef) ([]vendors.PersonRef, error) {
 	var rows []struct {
 		ID    int64  `json:"id"`
 		Login string `json:"login"`
@@ -341,18 +343,18 @@ func (h *CodeHost) Collaborators(ctx context.Context, r wire.RepoRef) ([]wire.Pe
 	if err := h.client.Get(ctx, "repos/"+r.Path+"/collaborators?per_page=100", &rows); err != nil {
 		return nil, err
 	}
-	out := []wire.PersonRef{}
+	out := []vendors.PersonRef{}
 	for _, u := range rows {
 		if u.Login != "" && u.Type != "Bot" {
-			out = append(out, wire.PersonRef{ID: strconv.FormatInt(u.ID, 10), Name: u.Login, Login: u.Login})
+			out = append(out, vendors.PersonRef{ID: strconv.FormatInt(u.ID, 10), Name: u.Login, Login: u.Login})
 		}
 	}
 	return out, nil
 }
 
 // SearchChanges finds the pull requests of the owner that match each word. A row has no branches.
-func (h *CodeHost) SearchChanges(ctx context.Context, query string, limit int) ([]provider.ChangeRequest, error) {
-	out := []provider.ChangeRequest{}
+func (h *CodeHost) SearchChanges(ctx context.Context, query string, limit int) ([]code.ChangeRequest, error) {
+	out := []code.ChangeRequest{}
 	words := strings.Fields(query)
 	if len(words) == 0 || limit <= 0 {
 		return out, nil
@@ -376,10 +378,10 @@ func (h *CodeHost) SearchChanges(ctx context.Context, query string, limit int) (
 }
 
 // Poll reads the changed pull requests of the one repository of the account.
-func (h *CodeHost) Poll(ctx context.Context, since provider.Cursor) (provider.EventPage, error) {
+func (h *CodeHost) Poll(ctx context.Context, since vendors.Cursor) (vendors.EventPage, error) {
 	repo, err := AccountRepo(h.account)
 	if err != nil {
-		return provider.EventPage{}, err
+		return vendors.EventPage{}, err
 	}
 	// More than 30 changes between two polls lose the oldest ones.
 	path := "repos/" + repo + "/pulls?state=all&sort=updated&direction=desc&per_page=30"
@@ -392,7 +394,7 @@ func (h *CodeHost) Poll(ctx context.Context, since provider.Cursor) (provider.Ev
 	})
 }
 
-func (h *CodeHost) listing(repo wire.RepoRef, rows []restPull, after time.Time) Listing {
+func (h *CodeHost) listing(repo vendors.RepoRef, rows []restPull, after time.Time) Listing {
 	var l Listing
 	for _, p := range rows {
 		at, err := time.Parse(time.RFC3339, p.UpdatedAt)
@@ -406,11 +408,11 @@ func (h *CodeHost) listing(repo wire.RepoRef, rows []restPull, after time.Time) 
 			continue
 		}
 		action := p.action(at)
-		l.Events = append(l.Events, wire.ProviderEvent{
+		l.Events = append(l.Events, vendors.ProviderEvent{
 			ID:     fmt.Sprintf("github-%s#%d-%s-%d", repo.Path, p.Number, action, at.Unix()),
 			Schema: 1, Provider: vendorID, Account: h.account.ID, Kind: "change", Action: action,
-			Subject: wire.ChangeSubject(wire.ChangeRef{Repo: repo, Number: p.Number, URL: p.URL}), At: at,
-			Summary: &wire.EventSummary{Title: p.Title, Status: p.State, Actor: p.User.Login},
+			Subject: code.ChangeSubject(code.ChangeRef{Repo: repo, Number: p.Number, URL: p.URL}), At: at,
+			Summary: &vendors.EventSummary{Title: p.Title, Status: p.State, Actor: p.User.Login},
 		})
 	}
 	return l

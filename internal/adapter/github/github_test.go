@@ -15,10 +15,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/adaptertest"
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const (
@@ -27,38 +29,38 @@ const (
 	pollPath = "repos/acme/app/pulls?state=all&sort=updated&direction=desc&per_page=30"
 )
 
-func acme(repos string) provider.Account {
-	return provider.Account{ID: wire.AccountID{Provider: "github", ID: "trial"}, Values: map[string]string{"owner": "acme", "repos": repos}}
+func acme(repos string) vendors.Account {
+	return vendors.Account{ID: vendors.AccountID{Provider: "github", ID: "trial"}, Values: map[string]string{"owner": "acme", "repos": repos}}
 }
 
 // replayHost plays the files of dir, with no kept answers.
-func replayHost(t *testing.T, dir string) (*CodeHost, *providertest.Replay) {
+func replayHost(t *testing.T, dir string) (*CodeHost, *adaptertest.Replay) {
 	r := newRig(t)
-	replay := providertest.NewReplay(dir, nil, nil)
+	replay := adaptertest.NewReplay(dir, nil, nil)
 	r.env.CacheDir, r.env.Runner = "", replay
 	return New(acme("acme/app"), r.env), replay
 }
 
 func TestConformance(t *testing.T) {
-	var replays []*providertest.Replay
-	mk := func(s providertest.Scenario) (provider.Provider, error) {
+	var replays []*adaptertest.Replay
+	mk := func(s adaptertest.Scenario) (vendors.Adapter, error) {
 		dir := "testdata"
-		if s == providertest.Unauthorized {
+		if s == adaptertest.Unauthorized {
 			dir = "testdata/unauthorized"
 		}
 		h, replay := replayHost(t, dir)
 		replays = append(replays, replay)
 		return h, nil
 	}
-	if err := providertest.Provider(t.Context(), mk); err != nil {
+	if err := adaptertest.Provider(t.Context(), mk); err != nil {
 		t.Error(err)
 	}
-	h, _ := mk(providertest.Normal)
-	if got := h.Flags(); !slices.Equal(got, []provider.Capability{provider.CapChangeActions}) {
+	h, _ := mk(adaptertest.Normal)
+	if got := h.Flags(); !slices.Equal(got, []vendors.Capability{code.CapChangeActions}) {
 		t.Error("flags", got) // a flag has no interface
 	}
-	o := providertest.CodeHostOptions{SHA: sha}
-	if err := providertest.CodeHost(t.Context(), h.(provider.CodeHost), o); err != nil {
+	o := adaptertest.CodeHostOptions{SHA: sha}
+	if err := adaptertest.CodeHost(t.Context(), h.(code.CodeHost), o); err != nil {
 		t.Error(err)
 	}
 	for _, r := range replays {
@@ -80,7 +82,7 @@ func TestReplayFiles(t *testing.T) {
 			first, second := list[0], list[1]
 			if first.Number != 12 || first.State != "OPEN" || first.Author.Login != "ada" ||
 				first.URL != "https://github.com/acme/app/pull/12" ||
-				!slices.Equal(first.Labels, []provider.ChangeLabel{{Name: "bug", Color: "d73a4a"}}) {
+				!slices.Equal(first.Labels, []code.ChangeLabel{{Name: "bug", Color: "d73a4a"}}) {
 				t.Fatal(first)
 			}
 			if second.Number != 9 || second.State != "MERGED" || second.IsDraft || second.HeadRefName != "" {
@@ -89,13 +91,13 @@ func TestReplayFiles(t *testing.T) {
 		},
 		"collaborators with no bot": func(t *testing.T) {
 			people, err := h.Collaborators(t.Context(), h.RepoRef("acme/app"))
-			want := []wire.PersonRef{{ID: "7671010", Name: "ada", Login: "ada"}, {ID: "1001", Name: "bo", Login: "bo"}}
+			want := []vendors.PersonRef{{ID: "7671010", Name: "ada", Login: "ada"}, {ID: "1001", Name: "bo", Login: "bo"}}
 			if err != nil || !slices.Equal(people, want) {
 				t.Fatal(people, err)
 			}
 		},
 		"files": func(t *testing.T) {
-			files, err := h.ChangeFiles(t.Context(), wire.ChangeRef{Repo: h.RepoRef("oversire/oversire"), Number: 13})
+			files, err := h.ChangeFiles(t.Context(), code.ChangeRef{Repo: h.RepoRef("oversire/oversire"), Number: 13})
 			if err != nil || len(files) != 3 {
 				t.Fatal(files, err)
 			}
@@ -125,7 +127,7 @@ func openRow(n int, author string, age time.Duration, more ...string) string {
 }
 
 // found is the answer of the search: the numbers of the review requests and of the own ones.
-func found(login string, review, mine []int) providertest.Answer {
+func found(login string, review, mine []int) adaptertest.Answer {
 	nodes := func(numbers []int) string {
 		out := []string{}
 		for _, n := range numbers {
@@ -138,7 +140,7 @@ func found(login string, review, mine []int) providertest.Answer {
 }
 
 // numbers gives "5 9*": the star marks an own one.
-func numbers(list []provider.ChangeRequest) string {
+func numbers(list []code.ChangeRequest) string {
 	var out []string
 	for _, c := range list {
 		s := strconv.Itoa(c.Number)
@@ -181,14 +183,14 @@ func searches(t *testing.T, r *rig) []searchVars {
 }
 
 func TestChanges(t *testing.T) {
-	both := provider.ChangeFilter{Mine: true, ReviewRequested: true}
-	drafts := provider.ChangeFilter{Mine: true, ReviewRequested: true, IncludeDrafts: true}
+	both := code.ChangeFilter{Mine: true, ReviewRequested: true}
+	drafts := code.ChangeFilter{Mine: true, ReviewRequested: true, IncludeDrafts: true}
 	old, young := time.Hour, time.Minute
 	type step struct {
 		list     string // the body of the open list; "": a 304
 		status   int    // of the open list, when it is not 200 or 304
-		filter   provider.ChangeFilter
-		search   providertest.Answer // zero: found("ada", 5, 9)
+		filter   code.ChangeFilter
+		search   adaptertest.Answer // zero: found("ada", 5, 9)
 		later    time.Duration
 		user     bool
 		fresh    bool // a new instance on the same folder
@@ -218,9 +220,9 @@ func TestChanges(t *testing.T) {
 		"a call of a person": {first, {user: true, filter: both, want: "5 9*", searched: true}},
 		"a young own one, then the search has it": {{list: row("ada", young), filter: both, want: "5 9* 3*", searched: true},
 			{search: later, filter: both, want: "5 9* 3*", searched: true}, again("5 9* 3*", false)},
-		"only own ones": {{list: unfound, search: found("ada", nil, []int{9}), filter: provider.ChangeFilter{Mine: true},
+		"only own ones": {{list: unfound, search: found("ada", nil, []int{9}), filter: code.ChangeFilter{Mine: true},
 			want: "9* 4*", searched: true}},
-		"only review requests": {{list: unfound, search: found("ada", []int{5}, nil), filter: provider.ChangeFilter{ReviewRequested: true},
+		"only review requests": {{list: unfound, search: found("ada", []int{5}, nil), filter: code.ChangeFilter{ReviewRequested: true},
 			want: "5 3", searched: true}},
 		"a young one of bob": {{list: row("bob", young), filter: both, want: "5 9*", searched: true}, again("5 9*", false)},
 		"an old missing one": {{list: row("ada", old), filter: both, want: "5 9* 3*", searched: true}, again("5 9* 3*", false)},
@@ -232,14 +234,14 @@ func TestChanges(t *testing.T) {
 			{list: row("ada", old, `"draft":true`), filter: both, want: "5 9*", searched: true},
 			{filter: drafts, want: "5 9* 3*", searched: true},
 		},
-		"the limit": {{list: row("ada", old), filter: provider.ChangeFilter{Mine: true, ReviewRequested: true, Limit: 2},
+		"the limit": {{list: row("ada", old), filter: code.ChangeFilter{Mine: true, ReviewRequested: true, Limit: 2},
 			want: "5 9*", searched: true}},
 		"no kind": {{list: row("ada", old), want: ""}},
 		"an error of the list": {
 			{status: 500, filter: both, want: "5 9*", searched: true},
 			{list: "[]", filter: both, want: "5 9*", searched: true},
 		},
-		"a block": {{status: 429, filter: both, fails: provider.ErrRateLimited}},
+		"a block": {{status: 429, filter: both, fails: vendors.ErrRateLimited}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
@@ -263,7 +265,7 @@ func TestChanges(t *testing.T) {
 				r.answers.On("POST", "graphql", s.search)
 				ctx := t.Context()
 				if s.user {
-					ctx = provider.WithUser(ctx)
+					ctx = vendors.WithUser(ctx)
 				}
 				before := len(searches(t, r))
 				list, err := h.Changes(ctx, h.RepoRef("acme/app"), s.filter)
@@ -283,7 +285,7 @@ func TestChanges(t *testing.T) {
 		h := New(acme("acme/app"), r.env)
 		r.answers.On("GET", openPath, reply(200, "[]", `"1"`))
 		r.answers.On("POST", "graphql", ab)
-		for _, f := range []provider.ChangeFilter{{Mine: true}, {ReviewRequested: true, IncludeDrafts: true, Limit: 500}} {
+		for _, f := range []code.ChangeFilter{{Mine: true}, {ReviewRequested: true, IncludeDrafts: true, Limit: 500}} {
 			if _, err := h.Changes(t.Context(), h.RepoRef("acme/app"), f); err != nil {
 				t.Fatal(err)
 			}
@@ -318,7 +320,7 @@ func TestChangeMapping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	searched, err := h.Changes(t.Context(), h.RepoRef("acme/app"), provider.ChangeFilter{Mine: true})
+	searched, err := h.Changes(t.Context(), h.RepoRef("acme/app"), code.ChangeFilter{Mine: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,35 +355,35 @@ func TestChangeMapping(t *testing.T) {
 func TestChecks(t *testing.T) {
 	runs := []string{`{"name":"actions","status":"completed","app":{"slug":"github-actions"}}`}
 	var statuses []string
-	var want []wire.CICheck
+	var want []checks.CICheck
 	for i, row := range []struct {
 		status, conclusion string
-		state              wire.CICheckState
+		state              checks.CICheckState
 	}{
-		{"completed", "success", wire.CICheckSuccess},
-		{"completed", "failure", wire.CICheckFailure},
-		{"completed", "timed_out", wire.CICheckFailure},
-		{"completed", "action_required", wire.CICheckFailure},
-		{"completed", "startup_failure", wire.CICheckFailure},
-		{"completed", "cancelled", wire.CICheckCancelled},
-		{"completed", "skipped", wire.CICheckSkipped},
-		{"completed", "stale", wire.CICheckNeutral},
-		{"in_progress", "", wire.CICheckRunning},
-		{"queued", "", wire.CICheckPending},
+		{"completed", "success", checks.CICheckSuccess},
+		{"completed", "failure", checks.CICheckFailure},
+		{"completed", "timed_out", checks.CICheckFailure},
+		{"completed", "action_required", checks.CICheckFailure},
+		{"completed", "startup_failure", checks.CICheckFailure},
+		{"completed", "cancelled", checks.CICheckCancelled},
+		{"completed", "skipped", checks.CICheckSkipped},
+		{"completed", "stale", checks.CICheckNeutral},
+		{"in_progress", "", checks.CICheckRunning},
+		{"queued", "", checks.CICheckPending},
 	} {
 		name := strconv.Itoa(i)
 		runs = append(runs, fmt.Sprintf(`{"name":%q,"status":%q,"conclusion":%q,"app":{"slug":"x"},`+
 			`"html_url":"h","started_at":"s","completed_at":"d"}`, name, row.status, row.conclusion))
-		want = append(want, wire.CICheck{Name: name, App: "x", Kind: wire.CICheckRun, State: row.state, Conclusion: row.conclusion,
+		want = append(want, checks.CICheck{Name: name, App: "x", Kind: checks.CICheckRun, State: row.state, Conclusion: row.conclusion,
 			URL: "h", StartedAt: "s", CompletedAt: "d"})
 	}
 	for _, row := range []struct {
 		state string
-		want  wire.CICheckState
-	}{{"success", wire.CICheckSuccess}, {"failure", wire.CICheckFailure}, {"error", wire.CICheckFailure}, {"pending", wire.CICheckPending}} {
+		want  checks.CICheckState
+	}{{"success", checks.CICheckSuccess}, {"failure", checks.CICheckFailure}, {"error", checks.CICheckFailure}, {"pending", checks.CICheckPending}} {
 		statuses = append(statuses, fmt.Sprintf(`{"context":%q,"state":%q,"target_url":"","created_at":"c","updated_at":"u"}`, row.state, row.state))
-		c := wire.CICheck{Name: row.state, Kind: wire.CICheckStatus, State: row.want, StartedAt: "c"}
-		if row.want != wire.CICheckPending {
+		c := checks.CICheck{Name: row.state, Kind: checks.CICheckStatus, State: row.want, StartedAt: "c"}
+		if row.want != checks.CICheckPending {
 			c.Conclusion, c.CompletedAt = row.state, "u"
 		}
 		want = append(want, c)
@@ -419,7 +421,7 @@ func TestSearchArgs(t *testing.T) {
 }
 
 func TestReads(t *testing.T) {
-	repoPage := func(next bool, path string) providertest.Answer {
+	repoPage := func(next bool, path string) adaptertest.Answer {
 		return reply(200, fmt.Sprintf(`{"data":{"repositoryOwner":{"repositories":{"nodes":[{"nameWithOwner":%q,"isPrivate":true}],`+
 			`"pageInfo":{"hasNextPage":%t,"endCursor":"c"}}}}}`, path, next), "")
 	}
@@ -436,7 +438,7 @@ func TestReads(t *testing.T) {
 		},
 		"no owner": func(t *testing.T, r *rig, h *CodeHost) {
 			r.answers.On("POST", "graphql", reply(200, `{"data":{"repositoryOwner":null}}`, ""))
-			if _, err := h.Repos(t.Context()); !errors.Is(err, provider.ErrNotFound) {
+			if _, err := h.Repos(t.Context()); !errors.Is(err, vendors.ErrNotFound) {
 				t.Fatal(err)
 			}
 		},
@@ -448,7 +450,7 @@ func TestReads(t *testing.T) {
 				`{"filename":"new","previous_filename":"old","status":"renamed","patch":""},`+
 				`{"filename":"copy","previous_filename":"orig","status":"copied","additions":1},`+
 				`{"filename":"logo","status":"added"},{"filename":"mode","status":"changed","patch":""}]`, ""))
-			files, err := h.ChangeFiles(t.Context(), wire.ChangeRef{Repo: h.RepoRef("acme/app"), Number: 7})
+			files, err := h.ChangeFiles(t.Context(), code.ChangeRef{Repo: h.RepoRef("acme/app"), Number: 7})
 			if err != nil || len(files) != 105 {
 				t.Fatal(len(files), err)
 			}
@@ -481,7 +483,7 @@ func TestReads(t *testing.T) {
 			if err != nil || message != "Fix \n\nWhy." {
 				t.Fatalf("%q %v", message, err)
 			}
-			if _, err := h.CommitMessage(t.Context(), h.RepoRef("acme/app"), "b"); !errors.Is(err, provider.ErrDecoding) {
+			if _, err := h.CommitMessage(t.Context(), h.RepoRef("acme/app"), "b"); !errors.Is(err, vendors.ErrDecoding) {
 				t.Fatal(err)
 			}
 		},
@@ -503,7 +505,7 @@ func TestDeleteBranch(t *testing.T) {
 		{name: "x", path: "x", status: 204},
 		{name: "x", path: "x", status: 404, body: `{"message":"Not Found"}`},
 		{name: "x", path: "x", status: 422, body: `{"message":"Reference does not exist"}`},
-		{name: "x", path: "x", status: 403, body: `{"message":"Resource not accessible"}`, fails: provider.ErrForbidden},
+		{name: "x", path: "x", status: 403, body: `{"message":"Resource not accessible"}`, fails: vendors.ErrForbidden},
 		{name: "a/b#1?", path: "a/b%231%3F", status: 204},
 	} {
 		r := newRig(t)
@@ -523,8 +525,8 @@ func TestPoll(t *testing.T) {
 	}
 	r := newRig(t)
 	h := New(acme("acme/app"), r.env)
-	cursor := provider.Cursor("")
-	poll := func(answer providertest.Answer) []string {
+	cursor := vendors.Cursor("")
+	poll := func(answer adaptertest.Answer) []string {
 		r.answers.On("GET", pollPath, answer)
 		page, err := h.Poll(t.Context(), cursor)
 		if err != nil || page.Budget == nil || page.Busy {
@@ -536,7 +538,7 @@ func TestPoll(t *testing.T) {
 			if e.Schema != 1 || e.Provider != "github" || e.Account != h.Account() || e.Kind != "change" {
 				t.Fatal(e)
 			}
-			var ref wire.ChangeRef
+			var ref code.ChangeRef
 			err := json.Unmarshal(e.Subject.Ref, &ref)
 			if err != nil || e.Subject.Kind != "change" || ref.Repo != h.RepoRef("acme/app") || ref.URL != "u" ||
 				!strings.Contains(e.ID, fmt.Sprintf("#%d-", ref.Number)) {
@@ -571,7 +573,7 @@ func TestPoll(t *testing.T) {
 		}
 	}
 	for _, repos := range []string{"", "acme/app,acme/web"} {
-		if _, err := New(acme(repos), r.env).Poll(t.Context(), ""); provider.Code(err) != "repos" {
+		if _, err := New(acme(repos), r.env).Poll(t.Context(), ""); vendors.Code(err) != "repos" {
 			t.Error(repos, err)
 		}
 	}
@@ -597,24 +599,24 @@ func sentBodies(t *testing.T, r *rig) []string {
 func TestPerform(t *testing.T) {
 	const pull = "repos/acme/app/pulls/7"
 	for name, tt := range map[string]struct {
-		action wire.ChangeAction
+		action code.ChangeAction
 		want   string // "": no call
 	}{
-		"approve": {wire.ChangeAction{Type: wire.ChangeApprove}, `POST ` + pull + `/reviews {"event":"APPROVE"}`},
-		"approve with a body": {wire.ChangeAction{Type: wire.ChangeApprove, Body: "ok"},
+		"approve": {code.ChangeAction{Type: code.ChangeApprove}, `POST ` + pull + `/reviews {"event":"APPROVE"}`},
+		"approve with a body": {code.ChangeAction{Type: code.ChangeApprove, Body: "ok"},
 			`POST ` + pull + `/reviews {"body":"ok","event":"APPROVE"}`},
-		"request changes": {wire.ChangeAction{Type: wire.ChangeRequestChanges, Body: "no"},
+		"request changes": {code.ChangeAction{Type: code.ChangeRequestChanges, Body: "no"},
 			`POST ` + pull + `/reviews {"body":"no","event":"REQUEST_CHANGES"}`},
-		"comment": {wire.ChangeAction{Type: wire.ChangeComment, Body: "hi"},
+		"comment": {code.ChangeAction{Type: code.ChangeComment, Body: "hi"},
 			`POST repos/acme/app/issues/7/comments {"body":"hi"}`},
-		"merge": {wire.ChangeAction{Type: wire.ChangeMerge, Method: wire.MethodSquash},
+		"merge": {code.ChangeAction{Type: code.ChangeMerge, Method: settings.MethodSquash},
 			`PUT ` + pull + `/merge {"merge_method":"squash"}`},
-		"merge of one head": {wire.ChangeAction{Type: wire.ChangeMerge, Method: wire.MethodSquash, HeadSHA: "9fceb02"},
+		"merge of one head": {code.ChangeAction{Type: code.ChangeMerge, Method: settings.MethodSquash, HeadSHA: "9fceb02"},
 			`PUT ` + pull + `/merge {"merge_method":"squash","sha":"9fceb02"}`},
-		"close":                   {wire.ChangeAction{Type: wire.ChangeClose}, `PATCH ` + pull + ` {"state":"closed"}`},
-		"an unknown action":       {wire.ChangeAction{Type: "reopen"}, ""},
-		"a merge with no method":  {wire.ChangeAction{Type: wire.ChangeMerge}, ""},
-		"a merge with an unknown": {wire.ChangeAction{Type: wire.ChangeMerge, Method: "fast"}, ""},
+		"close":                   {code.ChangeAction{Type: code.ChangeClose}, `PATCH ` + pull + ` {"state":"closed"}`},
+		"an unknown action":       {code.ChangeAction{Type: "reopen"}, ""},
+		"a merge with no method":  {code.ChangeAction{Type: code.ChangeMerge}, ""},
+		"a merge with an unknown": {code.ChangeAction{Type: code.ChangeMerge, Method: "fast"}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
@@ -622,9 +624,9 @@ func TestPerform(t *testing.T) {
 			path, _, _ := strings.Cut(rest, " ")
 			r.answers.On(method, path, reply(200, "{}", ""))
 			h := New(acme(""), r.env)
-			err := h.Perform(t.Context(), wire.ChangeRef{Repo: h.RepoRef("acme/app"), Number: 7}, tt.action)
+			err := h.Perform(t.Context(), code.ChangeRef{Repo: h.RepoRef("acme/app"), Number: 7}, tt.action)
 			if tt.want == "" {
-				if !errors.Is(err, provider.ErrVendor) || len(r.sent()) != 0 {
+				if !errors.Is(err, vendors.ErrVendor) || len(r.sent()) != 0 {
 					t.Fatal(err, sentBodies(t, r))
 				}
 				return
@@ -664,9 +666,9 @@ func TestOpenChange(t *testing.T) {
 			list: `[{"number":3,"state":"closed"},{"number":7,"state":"open"}]`,
 			want: []string{sent("dev"), heads, `PATCH repos/acme/app/pulls/7 {"base":"dev","body":"` + text + `","title":"T"}`}},
 		"no open one": {base: "dev", status: 422, open: exist, list: `[{"number":3,"state":"closed"}]`,
-			want: []string{sent("dev"), heads}, fails: provider.ErrVendor},
+			want: []string{sent("dev"), heads}, fails: vendors.ErrVendor},
 		"a different 422": {base: "dev", status: 422, open: `{"message":"Validation Failed"}`,
-			want: []string{sent("dev")}, fails: provider.ErrVendor},
+			want: []string{sent("dev")}, fails: vendors.ErrVendor},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
@@ -683,7 +685,7 @@ func TestOpenChange(t *testing.T) {
 			r.answers.On("PATCH", "repos/acme/app/pulls/7", reply(200, pullAnswer(false), ""))
 			h := New(acme(""), r.env)
 			c, err := h.OpenChange(t.Context(), h.RepoRef("acme/app"),
-				provider.ChangeDraft{Head: "oversire-1/x", Base: tt.base, Title: "T", Body: text})
+				code.ChangeDraft{Head: "oversire-1/x", Base: tt.base, Title: "T", Body: text})
 			if !errors.Is(err, tt.fails) || err == nil && c.Number != 7 {
 				t.Fatal(c, err)
 			}
@@ -712,7 +714,7 @@ func TestUpdateChange(t *testing.T) {
 			r.answers.On("POST", "graphql", reply(200, `{"data":{"markPullRequestReadyForReview":{}}}`, ""))
 			h := New(acme(""), r.env)
 			c, err := h.UpdateChange(t.Context(), h.RepoRef("acme/app"), 7,
-				provider.ChangeDraft{Base: tt.base, Title: "T", Body: "B"})
+				code.ChangeDraft{Base: tt.base, Title: "T", Body: "B"})
 			if err != nil || c.Number != 7 || c.IsDraft {
 				t.Fatal(c, err)
 			}
@@ -725,18 +727,18 @@ func TestUpdateChange(t *testing.T) {
 
 func TestDescriptor(t *testing.T) {
 	d := Descriptor(newRig(t).env)
-	if slices.ContainsFunc(d.Fields, func(f provider.Field) bool { return f.Kind == provider.FieldSecret }) {
+	if slices.ContainsFunc(d.Fields, func(f vendors.Field) bool { return f.Kind == vendors.FieldSecret }) {
 		t.Fatal("a secret field")
 	}
 	for owner, want := range map[string]string{"acme": "acme", "": "home"} {
-		a := provider.Account{ID: wire.AccountID{Provider: "github", ID: "home"},
+		a := vendors.Account{ID: vendors.AccountID{Provider: "github", ID: "home"},
 			Values: map[string]string{"owner": owner, "repos": "acme/app, acme/web"}}
 		p, err := d.Make(a)
-		if err != nil || p.Account() != (wire.AccountID{Provider: "github", ID: want}) {
+		if err != nil || p.Account() != (vendors.AccountID{Provider: "github", ID: want}) {
 			t.Fatal(p, err)
 		}
 		a.ID.ID = want
-		if _, err := provider.NewRegistry(d).Make(a); err != nil {
+		if _, err := vendors.NewRegistry(d).Make(a); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -747,8 +749,8 @@ func TestLiveCodeHost(t *testing.T) {
 	if os.Getenv("OVERSIRE_LIVE") != "1" {
 		t.Skip("set OVERSIRE_LIVE=1")
 	}
-	h := New(provider.Account{Values: map[string]string{"owner": "oversire", "repos": "oversire/cli"}}, provider.Env{
-		Runner: proc.Local{}, Gates: provider.NewGates(provider.GatesOptions{}), CacheDir: t.TempDir(), Now: time.Now,
+	h := New(vendors.Account{Values: map[string]string{"owner": "oversire", "repos": "oversire/cli"}}, Env{
+		Runner: proc.Local{}, Gates: vendors.NewGates(vendors.GatesOptions{}), CacheDir: t.TempDir(), Now: time.Now,
 		Log: slog.New(slog.DiscardHandler),
 	})
 	ctx := t.Context()
@@ -760,7 +762,7 @@ func TestLiveCodeHost(t *testing.T) {
 	if err != nil || len(repos) == 0 {
 		t.Fatal(len(repos), err)
 	}
-	changes, err := h.Changes(ctx, h.RepoRef("oversire/cli"), provider.ChangeFilter{Mine: true, ReviewRequested: true, IncludeDrafts: true})
+	changes, err := h.Changes(ctx, h.RepoRef("oversire/cli"), code.ChangeFilter{Mine: true, ReviewRequested: true, IncludeDrafts: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -777,7 +779,7 @@ func TestLiveCodeHost(t *testing.T) {
 
 // argvRunner keeps the args of each gh run.
 type argvRunner struct {
-	provider.Runner
+	Runner
 	args *[]string
 }
 
@@ -789,50 +791,50 @@ func (a argvRunner) Run(ctx context.Context, exe string, args []string, stdin []
 func TestRepoWebhooks(t *testing.T) {
 	const hooks = "repos/acme/app/hooks"
 	saved := `{"id":7,"active":true,"config":{"url":"https://hub.example/hook"},"last_response":{"code":null}}`
-	spec := provider.RepoWebhookSpec{URL: "https://hub.example/hook", Secret: "s3cret-of-the-hook", Events: []string{"pull_request"}}
+	spec := vendors.RepoWebhookSpec{URL: "https://hub.example/hook", Secret: "s3cret-of-the-hook", Events: []string{"pull_request"}}
 	body := `{"active":true,"config":{"content_type":"json","insecure_ssl":"0","secret":"s3cret-of-the-hook","url":"https://hub.example/hook"},"events":["pull_request"],"name":"web"}`
-	hook := provider.RepoWebhook{ID: "7", URL: spec.URL, Active: true}
+	hook := vendors.RepoWebhook{ID: "7", URL: spec.URL, Active: true}
 	for _, tc := range []struct {
 		name    string
-		answers map[string]providertest.Answer
+		answers map[string]adaptertest.Answer
 		run     func(context.Context, *CodeHost) (any, error)
 		want    any
 		err     error
 		sent    []string // method, path and body
 	}{
-		{name: "list", answers: map[string]providertest.Answer{
+		{name: "list", answers: map[string]adaptertest.Answer{
 			"GET " + hooks + "?per_page=100": reply(200, `[{"id":7,"active":false,"config":{"url":"https://hub.example/webhook"},"last_response":{"code":401}}]`, "")},
 			run:  func(ctx context.Context, h *CodeHost) (any, error) { return h.RepoWebhooks(ctx, "acme/app") },
-			want: []provider.RepoWebhook{{ID: "7", URL: "https://hub.example/webhook", LastStatus: 401}},
+			want: []vendors.RepoWebhook{{ID: "7", URL: "https://hub.example/webhook", LastStatus: 401}},
 			sent: []string{"GET " + hooks + "?per_page=100 "}},
-		{name: "make", answers: map[string]providertest.Answer{"POST " + hooks: reply(201, saved, ""), "POST " + hooks + "/7/pings": reply(204, "", "")},
+		{name: "make", answers: map[string]adaptertest.Answer{"POST " + hooks: reply(201, saved, ""), "POST " + hooks + "/7/pings": reply(204, "", "")},
 			run: func(ctx context.Context, h *CodeHost) (any, error) {
 				return h.SaveRepoWebhook(ctx, "acme/app", "", spec)
 			},
 			want: hook, sent: []string{"POST " + hooks + " " + body, "POST " + hooks + "/7/pings "}},
-		{name: "change, the ping fails", answers: map[string]providertest.Answer{"PATCH " + hooks + "/7": reply(200, saved, "")},
+		{name: "change, the ping fails", answers: map[string]adaptertest.Answer{"PATCH " + hooks + "/7": reply(200, saved, "")},
 			run: func(ctx context.Context, h *CodeHost) (any, error) {
 				return h.SaveRepoWebhook(ctx, "acme/app", "7", spec)
 			},
 			want: hook, sent: []string{"PATCH " + hooks + "/7 " + body, "POST " + hooks + "/7/pings "}},
-		{name: "delete", answers: map[string]providertest.Answer{"DELETE " + hooks + "/7": reply(204, "", "")},
+		{name: "delete", answers: map[string]adaptertest.Answer{"DELETE " + hooks + "/7": reply(204, "", "")},
 			run: func(ctx context.Context, h *CodeHost) (any, error) {
 				return nil, h.DeleteRepoWebhook(ctx, "acme/app", "7")
 			},
 			sent: []string{"DELETE " + hooks + "/7 "}},
-		{name: "delete a hook that is gone", answers: map[string]providertest.Answer{"DELETE " + hooks + "/7": reply(404, `{}`, "")},
+		{name: "delete a hook that is gone", answers: map[string]adaptertest.Answer{"DELETE " + hooks + "/7": reply(404, `{}`, "")},
 			run: func(ctx context.Context, h *CodeHost) (any, error) {
 				return nil, h.DeleteRepoWebhook(ctx, "acme/app", "7")
 			},
 			sent: []string{"DELETE " + hooks + "/7 "}},
-		{name: "no admin", answers: map[string]providertest.Answer{"POST " + hooks: reply(403, `{"message":"Must have admin rights."}`, "")},
+		{name: "no admin", answers: map[string]adaptertest.Answer{"POST " + hooks: reply(403, `{"message":"Must have admin rights."}`, "")},
 			run: func(ctx context.Context, h *CodeHost) (any, error) {
 				return h.SaveRepoWebhook(ctx, "acme/app", "", spec)
 			},
-			want: provider.RepoWebhook{}, err: provider.ErrForbidden, sent: []string{"POST " + hooks + " " + body}},
-		{name: "no repo", answers: map[string]providertest.Answer{"GET " + hooks + "?per_page=100": reply(404, `{}`, "")},
+			want: vendors.RepoWebhook{}, err: vendors.ErrForbidden, sent: []string{"POST " + hooks + " " + body}},
+		{name: "no repo", answers: map[string]adaptertest.Answer{"GET " + hooks + "?per_page=100": reply(404, `{}`, "")},
 			run:  func(ctx context.Context, h *CodeHost) (any, error) { return h.RepoWebhooks(ctx, "acme/app") },
-			want: []provider.RepoWebhook(nil), err: provider.ErrNotFound, sent: []string{"GET " + hooks + "?per_page=100 "}},
+			want: []vendors.RepoWebhook(nil), err: vendors.ErrNotFound, sent: []string{"GET " + hooks + "?per_page=100 "}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t)

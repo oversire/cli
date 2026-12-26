@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/code"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // searchLag is how late the search index of GitHub can be.
@@ -20,32 +20,32 @@ const searchLag = 10 * time.Minute
 type lastChanges struct {
 	etag   string
 	open   []restPull // the REST list of etag
-	filter provider.ChangeFilter
-	out    []provider.ChangeRequest
+	filter code.ChangeFilter
+	out    []code.ChangeRequest
 	at     time.Time
 }
 
 // Changes gives the review requests first, then the own pull requests.
 // A 304 on the open list keeps the last result for searchLag. Reviews and checks do not change that list.
-func (h *CodeHost) Changes(ctx context.Context, r wire.RepoRef, f provider.ChangeFilter) ([]provider.ChangeRequest, error) {
+func (h *CodeHost) Changes(ctx context.Context, r vendors.RepoRef, f code.ChangeFilter) ([]code.ChangeRequest, error) {
 	h.mu.Lock()
 	last := h.last[r.Path]
 	h.mu.Unlock()
 
 	var open []restPull
 	answer, listErr := h.client.GetIf(ctx, "repos/"+r.Path+"/pulls?state=open&per_page=100", last.etag, &open)
-	if ctx.Err() != nil || errors.Is(listErr, provider.ErrRateLimited) {
+	if ctx.Err() != nil || errors.Is(listErr, vendors.ErrRateLimited) {
 		return nil, cmp.Or(ctx.Err(), listErr)
 	}
 	if answer.Status == http.StatusNotModified {
-		if !provider.IsUser(ctx) && last.filter == f && h.client.env.Now().Sub(last.at) < searchLag {
+		if !vendors.IsUser(ctx) && last.filter == f && h.client.env.Now().Sub(last.at) < searchLag {
 			return slices.Clone(last.out), nil
 		}
 		open = last.open
 	}
 
 	limit := min(100, max(1, cmp.Or(f.Limit, 50)))
-	out := []provider.ChangeRequest{}
+	out := []code.ChangeRequest{}
 	young := false // the search can lack a pull request of this age, so keep no result
 	if f.Mine || f.ReviewRequested {
 		login, err := h.search(ctx, r.Path, f, limit, &out)
@@ -68,7 +68,7 @@ func (h *CodeHost) Changes(ctx context.Context, r wire.RepoRef, f provider.Chang
 
 // addListed adds to out what the late search lacks, from the REST list. With no login, it cannot tell whose a row is.
 // It tells if the list has a pull request that the search can lack.
-func (h *CodeHost) addListed(open []restPull, login string, f provider.ChangeFilter, out *[]provider.ChangeRequest) (young bool) {
+func (h *CodeHost) addListed(open []restPull, login string, f code.ChangeFilter, out *[]code.ChangeRequest) (young bool) {
 	for _, p := range open {
 		if p.Number == 0 || p.Draft && !f.IncludeDrafts || listed(*out, p.Number) {
 			continue
@@ -89,14 +89,14 @@ func (h *CodeHost) addListed(open []restPull, login string, f provider.ChangeFil
 }
 
 // whose tells if the pull request is of login, and if f asks for it. Both are false with no login.
-func (p restPull) whose(login string, f provider.ChangeFilter) (own, wanted bool) {
+func (p restPull) whose(login string, f code.ChangeFilter) (own, wanted bool) {
 	own = login != "" && p.User.Login == login
 	requested := login != "" && slices.ContainsFunc(p.Reviewers, func(u restUser) bool { return u.Login == login })
 	return own, f.Mine && own || f.ReviewRequested && requested
 }
 
-func listed(list []provider.ChangeRequest, number int) bool {
-	return slices.ContainsFunc(list, func(c provider.ChangeRequest) bool { return c.Number == number })
+func listed(list []code.ChangeRequest, number int) bool {
+	return slices.ContainsFunc(list, func(c code.ChangeRequest) bool { return c.Number == number })
 }
 
 const changesQuery = `query($review: String!, $mine: String!, $n: Int!, $withReview: Boolean!, $withMine: Boolean!) {
@@ -108,7 +108,7 @@ fragment pull on PullRequest {
   additions deletions isDraft labels(first: 20) { nodes { name color } } body }`
 
 // search adds the results of the two searches to out, and gives the login of the user.
-func (h *CodeHost) search(ctx context.Context, repo string, f provider.ChangeFilter, n int, out *[]provider.ChangeRequest) (string, error) {
+func (h *CodeHost) search(ctx context.Context, repo string, f code.ChangeFilter, n int, out *[]code.ChangeRequest) (string, error) {
 	query := func(who string) string {
 		q := []string{"repo:" + repo, "is:pr", "is:open", who}
 		if !f.IncludeDrafts {
@@ -171,11 +171,11 @@ type restPull struct {
 	Body      string `json:"body"`
 }
 
-func (p restPull) change() provider.ChangeRequest {
-	c := provider.ChangeRequest{
+func (p restPull) change() code.ChangeRequest {
+	c := code.ChangeRequest{
 		Number: p.Number, Title: p.Title, State: "CLOSED", Author: author(p.User.Login),
 		HeadRefName: p.Head.Ref, BaseRefName: p.Base.Ref, URL: p.URL, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
-		IsDraft: p.Draft, Labels: []provider.ChangeLabel{}, Body: p.Body, HeadSHA: p.Head.SHA,
+		IsDraft: p.Draft, Labels: []code.ChangeLabel{}, Body: p.Body, HeadSHA: p.Head.SHA,
 	}
 	switch {
 	case p.MergedAt != "":
@@ -204,43 +204,43 @@ type graphPull struct {
 	Deletions      int      `json:"deletions"`
 	IsDraft        bool     `json:"isDraft"`
 	Labels         struct {
-		Nodes []provider.ChangeLabel `json:"nodes"`
+		Nodes []code.ChangeLabel `json:"nodes"`
 	} `json:"labels"`
 	Body string `json:"body"`
 }
 
-func (p graphPull) change() provider.ChangeRequest {
-	return provider.ChangeRequest{
+func (p graphPull) change() code.ChangeRequest {
+	return code.ChangeRequest{
 		Number: p.Number, Title: p.Title, State: p.State, Author: author(p.Author.Login),
 		HeadRefName: p.HeadRefName, BaseRefName: p.BaseRefName, URL: p.URL, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 		ReviewDecision: p.ReviewDecision, Additions: p.Additions, Deletions: p.Deletions, IsDraft: p.IsDraft,
-		Labels: append([]provider.ChangeLabel{}, p.Labels.Nodes...), Body: p.Body, HeadSHA: p.HeadRefOid,
+		Labels: append([]code.ChangeLabel{}, p.Labels.Nodes...), Body: p.Body, HeadSHA: p.HeadRefOid,
 	}
 }
 
 // searchPull is a row of "gh search prs".
 type searchPull struct {
-	Number    int                    `json:"number"`
-	Title     string                 `json:"title"`
-	State     string                 `json:"state"`
-	Author    restUser               `json:"author"`
-	URL       string                 `json:"url"`
-	CreatedAt string                 `json:"createdAt"`
-	UpdatedAt string                 `json:"updatedAt"`
-	IsDraft   bool                   `json:"isDraft"`
-	Labels    []provider.ChangeLabel `json:"labels"`
-	Body      string                 `json:"body"`
+	Number    int                `json:"number"`
+	Title     string             `json:"title"`
+	State     string             `json:"state"`
+	Author    restUser           `json:"author"`
+	URL       string             `json:"url"`
+	CreatedAt string             `json:"createdAt"`
+	UpdatedAt string             `json:"updatedAt"`
+	IsDraft   bool               `json:"isDraft"`
+	Labels    []code.ChangeLabel `json:"labels"`
+	Body      string             `json:"body"`
 }
 
-func (p searchPull) change() provider.ChangeRequest {
-	return provider.ChangeRequest{
+func (p searchPull) change() code.ChangeRequest {
+	return code.ChangeRequest{
 		Number: p.Number, Title: p.Title, State: strings.ToUpper(p.State), Author: author(p.Author.Login), URL: p.URL,
 		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, IsDraft: p.IsDraft,
-		Labels: append([]provider.ChangeLabel{}, p.Labels...), Body: p.Body,
+		Labels: append([]code.ChangeLabel{}, p.Labels...), Body: p.Body,
 	}
 }
 
 // author gives "ghost" for an author that is gone, as GitHub does.
-func author(login string) provider.ChangeAuthor {
-	return provider.ChangeAuthor{Login: cmp.Or(login, "ghost")}
+func author(login string) code.ChangeAuthor {
+	return code.ChangeAuthor{Login: cmp.Or(login, "ghost")}
 }

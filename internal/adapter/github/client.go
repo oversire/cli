@@ -18,8 +18,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const (
@@ -28,32 +28,50 @@ const (
 	loginHint = "Not authenticated. Run: gh auth login"
 )
 
-var limits = provider.Limits{
-	PerMinute: 150, Burst: 10, Concurrent: 3, Reserved: 1,
-	FirstBlock: time.Minute, MaxBlock: 30 * time.Minute, Quiet: 10 * time.Minute,
+// Runner runs gh. It must not log: gh exits with 1 for a 304, and a logged runner writes a warning for it.
+// An exit that is not 0 gives an error with ExitCode() int.
+type Runner interface {
+	Run(ctx context.Context, exe string, args []string, stdin []byte) (stdout, stderr []byte, err error)
+}
+
+// Env is the I/O of the GitHub adapters.
+type Env struct {
+	Runner   Runner
+	Gates    *vendors.Gates
+	CacheDir string // folder for the kept answers; "": keep none
+	Now      func() time.Time
+	Log      *slog.Logger
+}
+
+// limits are the rules of the gate of github.com.
+func limits() vendors.Limits {
+	return vendors.Limits{
+		PerMinute: 150, Burst: 10, Concurrent: 3, Reserved: 1,
+		FirstBlock: time.Minute, MaxBlock: 30 * time.Minute, Quiet: 10 * time.Minute,
+	}
 }
 
 // Client is the one door to GitHub. Its state is in files, so many clients can share one login.
 type Client struct {
-	env     provider.Env
-	gate    *provider.Gate
+	env     Env
+	gate    *vendors.Gate
 	answers answers
 }
 
 // NewClient does no I/O.
-func NewClient(env provider.Env) *Client {
+func NewClient(env Env) *Client {
 	dir := ""
 	if env.CacheDir != "" {
 		dir = filepath.Join(env.CacheDir, "github-etags")
 	}
-	return &Client{env: env, gate: env.Gates.Get(gateKey, limits), answers: answers{dir: dir, now: env.Now}}
+	return &Client{env: env, gate: env.Gates.Get(gateKey, limits()), answers: answers{dir: dir, now: env.Now}}
 }
 
 // Answer describes one conditional GET.
 type Answer struct {
 	Status int
 	ETag   string
-	Budget *wire.CIBudget // nil: GitHub sent no quota
+	Budget *checks.CIBudget // nil: GitHub sent no quota
 }
 
 // Get is a GET with the ETag of the kept answer. A 304 costs no quota and gives the kept body.
@@ -104,7 +122,7 @@ func (c *Client) Send(ctx context.Context, method, path string, body, out any) e
 			return err
 		}
 	}
-	resp, err := c.call(provider.WithUser(ctx), method, path, payload)
+	resp, err := c.call(vendors.WithUser(ctx), method, path, payload)
 	if err != nil || out == nil || len(resp.body) == 0 {
 		return err
 	}
@@ -117,7 +135,7 @@ func (c *Client) Tail(ctx context.Context, path string, n int) (string, error) {
 	// The storage takes no range from the end, so the size comes first.
 	size := 0
 	head, err := c.call(ctx, http.MethodHead, path, nil)
-	if errors.Is(err, provider.ErrRateLimited) {
+	if errors.Is(err, vendors.ErrRateLimited) {
 		return "", err
 	}
 	if err == nil {
@@ -132,8 +150,8 @@ func (c *Client) Tail(ctx context.Context, path string, n int) (string, error) {
 	if err != nil && strings.Contains(err.Error(), "unknown flag") {
 		resp, err = c.call(ctx, http.MethodGet, path, nil, args...)
 	}
-	if provider.Code(err) == "410" {
-		return "", &provider.Error{Kind: provider.ErrNotFound}
+	if vendors.Code(err) == "410" {
+		return "", &vendors.Error{Kind: vendors.ErrNotFound}
 	}
 	if err != nil {
 		return "", err
@@ -152,10 +170,10 @@ func (c *Client) Tail(ctx context.Context, path string, n int) (string, error) {
 }
 
 // Identity gives the user of the gh login. It keeps no answer, so a probe saves nothing.
-func (c *Client) Identity(ctx context.Context) (provider.Identity, error) {
+func (c *Client) Identity(ctx context.Context) (vendors.Identity, error) {
 	resp, err := c.call(ctx, http.MethodGet, "user", nil)
 	if err != nil {
-		return provider.Identity{}, err
+		return vendors.Identity{}, err
 	}
 	var u struct {
 		ID    int64  `json:"id"`
@@ -163,9 +181,9 @@ func (c *Client) Identity(ctx context.Context) (provider.Identity, error) {
 		Name  string `json:"name"`
 	}
 	if json.Unmarshal(resp.body, &u) != nil || u.Login == "" {
-		return provider.Identity{}, provider.Decoding("no user in the answer")
+		return vendors.Identity{}, vendors.Decoding("no user in the answer")
 	}
-	return provider.Identity{Person: wire.PersonRef{ID: strconv.FormatInt(u.ID, 10), Name: cmp.Or(u.Name, u.Login), Login: u.Login}}, nil
+	return vendors.Identity{Person: vendors.PersonRef{ID: strconv.FormatInt(u.ID, 10), Name: cmp.Or(u.Name, u.Login), Login: u.Login}}, nil
 }
 
 type graphAnswer struct {
@@ -192,12 +210,12 @@ func (c *Client) graphQL(ctx context.Context, query string, vars map[string]any,
 	}
 	if len(a.Errors) > 0 {
 		if a.Errors[0].Type == "NOT_FOUND" {
-			return &provider.Error{Kind: provider.ErrNotFound}
+			return &vendors.Error{Kind: vendors.ErrNotFound}
 		}
-		return provider.Vendor("graphql", clip(a.Errors[0].Message, 200))
+		return vendors.Vendor("graphql", clip(a.Errors[0].Message, 200))
 	}
 	if len(a.Data) == 0 || string(a.Data) == "null" {
-		return provider.Decoding("no data in the GraphQL answer")
+		return vendors.Decoding("no data in the GraphQL answer")
 	}
 	return decode("graphql", a.Data, out)
 }
@@ -278,9 +296,9 @@ func (c *Client) exec(ctx context.Context, stdin []byte, args []string) (output,
 		case ctx.Err() != nil:
 			return output{}, ctx.Err()
 		case limited.Err() != nil:
-			return output{}, &provider.Error{Kind: provider.ErrTransport, Message: "GitHub did not answer in 60 s."}
+			return output{}, &vendors.Error{Kind: vendors.ErrTransport, Message: "GitHub did not answer in 60 s."}
 		case errors.As(err, &exit) && exit.ExitCode() == -1:
-			return output{}, &provider.Error{Kind: provider.ErrTransport, Message: "gh was stopped."}
+			return output{}, &vendors.Error{Kind: vendors.ErrTransport, Message: "gh was stopped."}
 		}
 	}
 	return output{stdout, stderr, err}, nil
@@ -298,9 +316,9 @@ func (c *Client) refusal(path string, r response) error {
 	if paused != nil {
 		return paused
 	}
-	err := provider.StatusError(r.status, r.header, errorText(r.status, r.body))
-	if errors.Is(err, provider.ErrUnauthorized) {
-		return &provider.Error{Kind: provider.ErrUnauthorized, Message: loginHint}
+	err := vendors.StatusError(r.status, 0, errorText(r.status, r.body)) // no wait time: pause takes each 429
+	if errors.Is(err, vendors.ErrUnauthorized) {
+		return &vendors.Error{Kind: vendors.ErrUnauthorized, Message: loginHint}
 	}
 	return err
 }
@@ -310,11 +328,11 @@ func (c *Client) pause(r response) error {
 	seconds, _ := strconv.Atoi(r.header.Get("Retry-After"))
 	switch {
 	case seconds > 0:
-		return c.block(provider.BlockSecondary, time.Duration(seconds)*time.Second, time.Time{})
+		return c.block(vendors.BlockSecondary, time.Duration(seconds)*time.Second, time.Time{})
 	case r.budget != nil && r.budget.Remaining == 0:
-		return c.block(provider.BlockPrimary, 0, r.budget.ResetAt)
+		return c.block(vendors.BlockPrimary, 0, r.budget.ResetAt)
 	case r.status == http.StatusTooManyRequests || containsAny(string(r.body), "secondary rate limit", "abuse", "scraping"):
-		return c.block(provider.BlockSecondary, 0, time.Time{})
+		return c.block(vendors.BlockSecondary, 0, time.Time{})
 	}
 	return nil
 }
@@ -327,17 +345,17 @@ func (c *Client) graphPause(r response) error {
 		limited := e.Type == "RATE_LIMITED"
 		switch {
 		case limited && r.budget != nil && r.budget.Remaining == 0:
-			return c.block(provider.BlockPrimary, 0, r.budget.ResetAt)
+			return c.block(vendors.BlockPrimary, 0, r.budget.ResetAt)
 		case limited || containsAny(e.Message, "secondary rate limit"):
-			return c.block(provider.BlockSecondary, 0, time.Time{})
+			return c.block(vendors.BlockSecondary, 0, time.Time{})
 		}
 	}
 	return nil
 }
 
-func (c *Client) block(kind provider.BlockKind, retryAfter time.Duration, resetAt time.Time) error {
+func (c *Client) block(kind vendors.BlockKind, retryAfter time.Duration, resetAt time.Time) error {
 	b := c.gate.Block(kind, retryAfter, resetAt)
-	return provider.RateLimited(b.Until.Sub(c.env.Now()))
+	return vendors.RateLimited(b.Until.Sub(c.env.Now()))
 }
 
 // noAnswer reads the error of a gh run that gave no HTTP answer. The first match wins.
@@ -348,19 +366,19 @@ func (c *Client) noAnswer(o output) error {
 	case strings.HasPrefix(text, "unknown flag"):
 		// The usage text of gh follows, and it has words of the cases below.
 		line, _, _ := strings.Cut(text, "\n")
-		return provider.Vendor("gh", line)
+		return vendors.Vendor("gh", line)
 	case containsAny(text, "rate limit", "abuse detection", "scraping"):
-		return c.block(provider.BlockSecondary, 0, time.Time{})
+		return c.block(vendors.BlockSecondary, 0, time.Time{})
 	case containsAny(text, "error connecting", "dial tcp", "no such host", "x509", "tls", "timeout"):
-		return &provider.Error{Kind: provider.ErrTransport, Message: clip(text, 120)}
+		return &vendors.Error{Kind: vendors.ErrTransport, Message: clip(text, 120)}
 	case containsAny(text, "auth", "login", "bad credentials"):
-		return &provider.Error{Kind: provider.ErrUnauthorized, Message: loginHint}
+		return &vendors.Error{Kind: vendors.ErrUnauthorized, Message: loginHint}
 	case containsAny(text, "404", "could not resolve to a repository"):
-		return &provider.Error{Kind: provider.ErrNotFound}
+		return &vendors.Error{Kind: vendors.ErrNotFound}
 	case o.failed != nil && !errors.As(o.failed, &exit):
-		return &provider.Error{Kind: provider.ErrTransport, Message: "GitHub CLI not found. Install gh."}
+		return &vendors.Error{Kind: vendors.ErrTransport, Message: "GitHub CLI not found. Install gh."}
 	}
-	return provider.Vendor("gh", clip(cmp.Or(text, "gh failed"), 120))
+	return vendors.Vendor("gh", clip(cmp.Or(text, "gh failed"), 120))
 }
 
 // response is the HTTP answer that "gh api -i" prints.
@@ -368,7 +386,7 @@ type response struct {
 	status int
 	header http.Header
 	body   []byte
-	budget *wire.CIBudget
+	budget *checks.CIBudget
 }
 
 func parseResponse(stdout []byte) (response, bool) {
@@ -395,7 +413,7 @@ func parseResponse(stdout []byte) (response, bool) {
 	left, errLeft := strconv.Atoi(resp.header.Get("X-Ratelimit-Remaining"))
 	reset, errReset := strconv.ParseInt(resp.header.Get("X-Ratelimit-Reset"), 10, 64)
 	if errLimit == nil && errLeft == nil && errReset == nil {
-		resp.budget = &wire.CIBudget{Limit: limit, Remaining: left, ResetAt: time.Unix(reset, 0).UTC()}
+		resp.budget = &checks.CIBudget{Limit: limit, Remaining: left, ResetAt: time.Unix(reset, 0).UTC()}
 	}
 	return resp, true
 }
@@ -428,7 +446,7 @@ func errorText(status int, body []byte) string {
 
 func decode(what string, body []byte, out any) error {
 	if json.Unmarshal(body, out) != nil {
-		return provider.Decoding(what)
+		return vendors.Decoding(what)
 	}
 	return nil
 }

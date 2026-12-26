@@ -2,8 +2,6 @@
 package wire
 
 import (
-	"encoding/json"
-
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/vendors"
@@ -32,7 +30,4 @@ type ChangeRef = code.ChangeRef
 
 var ChangeSubject = code.ChangeSubject
 
-func RunSubject(r RunRef) SubjectRef {
-	b, _ := json.Marshal(r)
-	return SubjectRef{Kind: "run", Ref: b}
-}
+var RunSubject = checks.RunSubject

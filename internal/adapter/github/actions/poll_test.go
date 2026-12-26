@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const pollList = "actions/runs?per_page=20"
@@ -20,7 +20,7 @@ func runs(status string, updated time.Duration) string {
 		`"created_at":"` + t0.Format(time.RFC3339) + `","updated_at":"` + t0.Add(updated).Format(time.RFC3339) + `"}]}`
 }
 
-func ids(events []wire.ProviderEvent) []string {
+func ids(events []vendors.ProviderEvent) []string {
 	var out []string
 	for _, e := range events {
 		out = append(out, e.ID)
@@ -59,7 +59,7 @@ func TestPoll(t *testing.T) {
 			a := account()
 			a.Values["owner"] = "" // the id of the account
 			c := New(a, r.env)
-			var cursor provider.Cursor
+			var cursor vendors.Cursor
 			for i, s := range steps {
 				r.advance(s.later)
 				answer := reply(200, s.list, `"e`+string(rune('a'+i))+`"`)
@@ -105,13 +105,13 @@ func TestPollEvent(t *testing.T) {
 
 func TestPollCommit(t *testing.T) {
 	for name, tt := range map[string]struct {
-		interest provider.CommitInterest
+		interest checks.CommitInterest
 		path     string // "": no call
 		err      error
 	}{
-		"a SHA":    {interest: provider.CommitInterest{Repo: "acme/app", SHA: "abc", Branch: "main"}, path: "actions/runs?head_sha=abc&per_page=20"},
-		"a branch": {interest: provider.CommitInterest{Repo: "acme/app", Branch: "feat/x"}, path: "actions/runs?branch=feat%2Fx&per_page=5"},
-		"neither":  {interest: provider.CommitInterest{Repo: "acme/app"}, err: provider.ErrNotFound},
+		"a SHA":    {interest: checks.CommitInterest{Repo: "acme/app", SHA: "abc", Branch: "main"}, path: "actions/runs?head_sha=abc&per_page=20"},
+		"a branch": {interest: checks.CommitInterest{Repo: "acme/app", Branch: "feat/x"}, path: "actions/runs?branch=feat%2Fx&per_page=5"},
+		"neither":  {interest: checks.CommitInterest{Repo: "acme/app"}, err: vendors.ErrNotFound},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()

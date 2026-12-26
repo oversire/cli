@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/vendors"
 )
 
@@ -16,6 +17,11 @@ type RunRef struct {
 	Repo    *vendors.RepoRef  `json:"repo,omitempty"`
 	ID      string            `json:"id"`
 	Attempt int               `json:"attempt"`
+}
+
+func RunSubject(r RunRef) event.SubjectRef {
+	b, _ := json.Marshal(r)
+	return event.SubjectRef{Kind: "run", Ref: b}
 }
 
 type JobRef struct {

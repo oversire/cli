@@ -19,10 +19,10 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/adaptertest"
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 var t0 = time.Date(2026, 10, 1, 10, 0, 0, 0, time.UTC)
@@ -38,18 +38,18 @@ func (r run) Run(ctx context.Context, _ string, args []string, stdin []byte) ([]
 type rig struct {
 	mu      sync.Mutex
 	now     time.Time
-	answers *providertest.Answers
-	env     provider.Env
+	answers *adaptertest.Answers
+	env     Env
 }
 
 func newRig(t *testing.T) *rig {
-	r := &rig{now: t0, answers: providertest.NewAnswers()}
-	gates := provider.NewGates(provider.GatesOptions{Now: r.clock, Sleep: func(_ context.Context, d time.Duration) error {
+	r := &rig{now: t0, answers: adaptertest.NewAnswers()}
+	gates := vendors.NewGates(vendors.GatesOptions{Now: r.clock, Sleep: func(_ context.Context, d time.Duration) error {
 		r.advance(d)
 		return nil
 	}})
-	r.env = provider.Env{
-		Runner: providertest.GH(r.answers), Gates: gates, CacheDir: t.TempDir(), Now: r.clock,
+	r.env = Env{
+		Runner: adaptertest.GH(r.answers), Gates: gates, CacheDir: t.TempDir(), Now: r.clock,
 		Log: slog.New(slog.DiscardHandler),
 	}
 	return r
@@ -72,7 +72,7 @@ func (r *rig) client() *Client { return NewClient(r.env) }
 func (r *rig) sent() []*http.Request { return r.answers.Requests() }
 
 // reply is an answer with a quota. etag "" sends no ETag.
-func reply(status int, body, etag string, more ...string) providertest.Answer {
+func reply(status int, body, etag string, more ...string) adaptertest.Answer {
 	h := http.Header{}
 	h.Set("X-Ratelimit-Limit", "5000")
 	h.Set("X-Ratelimit-Remaining", "4900")
@@ -83,7 +83,7 @@ func reply(status int, body, etag string, more ...string) providertest.Answer {
 	for i := 0; i+1 < len(more); i += 2 {
 		h.Set(more[i], more[i+1])
 	}
-	return providertest.Answer{Status: status, Header: h, Body: body}
+	return adaptertest.Answer{Status: status, Header: h, Body: body}
 }
 
 type doc struct {
@@ -113,7 +113,7 @@ func TestAnswerParts(t *testing.T) {
 			r.env.Runner = run(func(context.Context, []string, []byte) ([]byte, []byte, error) {
 				var err error
 				if tt.exit != 0 {
-					err = providertest.ExitError(tt.exit)
+					err = adaptertest.ExitError(tt.exit)
 				}
 				return []byte(tt.stdout), nil, err
 			})
@@ -135,17 +135,17 @@ func TestErrors(t *testing.T) {
 		code    string
 		message string
 	}{
-		"401":                {status: 401, body: `{"message":"Bad credentials"}`, kind: provider.ErrUnauthorized, message: loginHint},
-		"404":                {status: 404, body: `{"message":"Not Found"}`, kind: provider.ErrNotFound, message: "Not found"},
-		"422 with messages":  {status: 422, body: `{"message":"Validation Failed","errors":[{"message":"A pull request already exists for o:b."},{"code":"x"}]}`, kind: provider.ErrVendor, code: "422", message: "Validation Failed: A pull request already exists for o:b."},
-		"422 with texts":     {status: 422, body: `{"message":"Validation Failed","errors":["one","two"]}`, kind: provider.ErrVendor, code: "422", message: "Validation Failed: one: two"},
-		"500 with JSON":      {status: 500, body: `{"message":"Server Error"}`, kind: provider.ErrVendor, code: "500", message: "Server Error"},
-		"500 with no JSON":   {status: 500, body: `<html>secret</html>`, kind: provider.ErrVendor, code: "500", message: "GitHub gave HTTP 500"},
-		"cut at 200":         {status: 500, body: `{"message":"` + long + `"}`, kind: provider.ErrVendor, code: "500", message: strings.Repeat("é", 200)},
-		"graphql not found":  {graphQL: true, body: `{"errors":[{"type":"NOT_FOUND","message":"gone"}]}`, kind: provider.ErrNotFound, message: "Not found"},
-		"graphql other":      {graphQL: true, body: `{"data":{},"errors":[{"message":"bad query"}]}`, kind: provider.ErrVendor, code: "graphql", message: "bad query"},
-		"graphql no data":    {graphQL: true, body: `{"data":null}`, kind: provider.ErrDecoding, message: "Bad answer: no data in the GraphQL answer"},
-		"a body of bad JSON": {status: 200, body: `{`, kind: provider.ErrDecoding, message: "Bad answer: x"},
+		"401":                {status: 401, body: `{"message":"Bad credentials"}`, kind: vendors.ErrUnauthorized, message: loginHint},
+		"404":                {status: 404, body: `{"message":"Not Found"}`, kind: vendors.ErrNotFound, message: "Not found"},
+		"422 with messages":  {status: 422, body: `{"message":"Validation Failed","errors":[{"message":"A pull request already exists for o:b."},{"code":"x"}]}`, kind: vendors.ErrVendor, code: "422", message: "Validation Failed: A pull request already exists for o:b."},
+		"422 with texts":     {status: 422, body: `{"message":"Validation Failed","errors":["one","two"]}`, kind: vendors.ErrVendor, code: "422", message: "Validation Failed: one: two"},
+		"500 with JSON":      {status: 500, body: `{"message":"Server Error"}`, kind: vendors.ErrVendor, code: "500", message: "Server Error"},
+		"500 with no JSON":   {status: 500, body: `<html>secret</html>`, kind: vendors.ErrVendor, code: "500", message: "GitHub gave HTTP 500"},
+		"cut at 200":         {status: 500, body: `{"message":"` + long + `"}`, kind: vendors.ErrVendor, code: "500", message: strings.Repeat("é", 200)},
+		"graphql not found":  {graphQL: true, body: `{"errors":[{"type":"NOT_FOUND","message":"gone"}]}`, kind: vendors.ErrNotFound, message: "Not found"},
+		"graphql other":      {graphQL: true, body: `{"data":{},"errors":[{"message":"bad query"}]}`, kind: vendors.ErrVendor, code: "graphql", message: "bad query"},
+		"graphql no data":    {graphQL: true, body: `{"data":null}`, kind: vendors.ErrDecoding, message: "Bad answer: no data in the GraphQL answer"},
+		"a body of bad JSON": {status: 200, body: `{`, kind: vendors.ErrDecoding, message: "Bad answer: x"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
@@ -159,8 +159,8 @@ func TestErrors(t *testing.T) {
 				r.answers.On("GET", "x", reply(tt.status, tt.body, ""))
 				err = c.Get(t.Context(), "x", &out)
 			}
-			if !errors.Is(err, tt.kind) || provider.Code(err) != tt.code || err.Error() != tt.message {
-				t.Fatalf("%v %q %q", err, provider.Code(err), err)
+			if !errors.Is(err, tt.kind) || vendors.Code(err) != tt.code || err.Error() != tt.message {
+				t.Fatalf("%v %q %q", err, vendors.Code(err), err)
 			}
 		})
 	}
@@ -178,21 +178,21 @@ func TestErrors(t *testing.T) {
 }
 
 func TestNoAnswer(t *testing.T) {
-	exit := providertest.ExitError(1)
+	exit := adaptertest.ExitError(1)
 	for name, tt := range map[string]struct {
 		stderr  string
 		start   error
 		kind    error
 		message string
 	}{
-		"rate limit":      {stderr: "gh: API rate limit exceeded", start: exit, kind: provider.ErrRateLimited},
-		"connection":      {stderr: "error connecting to api.github.com", start: exit, kind: provider.ErrTransport},
-		"unknown CA":      {stderr: "x509: certificate signed by unknown authority", start: exit, kind: provider.ErrTransport},
-		"login":           {stderr: "To get started, please run: gh auth login", start: exit, kind: provider.ErrUnauthorized, message: loginHint},
-		"404":             {stderr: "gh: Not Found (HTTP 404)", start: exit, kind: provider.ErrNotFound},
-		"no repository":   {stderr: "Could not resolve to a Repository", start: exit, kind: provider.ErrNotFound},
-		"gh is not there": {start: errors.New("executable file not found"), kind: provider.ErrTransport, message: "GitHub CLI not found. Install gh."},
-		"other":           {stderr: strings.Repeat("z", 300), start: exit, kind: provider.ErrVendor, message: strings.Repeat("z", 120)},
+		"rate limit":      {stderr: "gh: API rate limit exceeded", start: exit, kind: vendors.ErrRateLimited},
+		"connection":      {stderr: "error connecting to api.github.com", start: exit, kind: vendors.ErrTransport},
+		"unknown CA":      {stderr: "x509: certificate signed by unknown authority", start: exit, kind: vendors.ErrTransport},
+		"login":           {stderr: "To get started, please run: gh auth login", start: exit, kind: vendors.ErrUnauthorized, message: loginHint},
+		"404":             {stderr: "gh: Not Found (HTTP 404)", start: exit, kind: vendors.ErrNotFound},
+		"no repository":   {stderr: "Could not resolve to a Repository", start: exit, kind: vendors.ErrNotFound},
+		"gh is not there": {start: errors.New("executable file not found"), kind: vendors.ErrTransport, message: "GitHub CLI not found. Install gh."},
+		"other":           {stderr: strings.Repeat("z", 300), start: exit, kind: vendors.ErrVendor, message: strings.Repeat("z", 120)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
@@ -205,8 +205,8 @@ func TestNoAnswer(t *testing.T) {
 				if !errors.Is(err, tt.kind) || tt.message != "" && err.Error() != tt.message {
 					t.Fatal(call, err)
 				}
-				if tt.kind == provider.ErrVendor && provider.Code(err) != "gh" {
-					t.Fatal(call, provider.Code(err))
+				if tt.kind == vendors.ErrVendor && vendors.Code(err) != "gh" {
+					t.Fatal(call, vendors.Code(err))
 				}
 			}
 		})
@@ -223,7 +223,7 @@ func TestStoppedCall(t *testing.T) {
 		message string
 		after   time.Duration
 	}{
-		"the limit": {kind: provider.ErrTransport, message: "GitHub did not answer in 60 s.", after: time.Minute},
+		"the limit": {kind: vendors.ErrTransport, message: "GitHub did not answer in 60 s.", after: time.Minute},
 		"a cancel of the caller": {kind: context.Canceled, after: time.Second, parent: func(ctx context.Context) (context.Context, context.CancelFunc) {
 			ctx, cancel := context.WithCancel(ctx)
 			time.AfterFunc(time.Second, cancel)
@@ -232,20 +232,20 @@ func TestStoppedCall(t *testing.T) {
 		"a deadline of the caller": {kind: context.DeadlineExceeded, after: time.Second, parent: func(ctx context.Context) (context.Context, context.CancelFunc) {
 			return context.WithTimeout(ctx, time.Second)
 		}},
-		"-1 with a live context": {live: true, kind: provider.ErrTransport, message: "gh was stopped."},
+		"-1 with a live context": {live: true, kind: vendors.ErrTransport, message: "gh was stopped."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			synctest.Test(t, func(t *testing.T) {
-				gates := provider.NewGates(provider.GatesOptions{})
-				c := NewClient(provider.Env{
+				gates := vendors.NewGates(vendors.GatesOptions{})
+				c := NewClient(Env{
 					Gates: gates, CacheDir: dir, Now: time.Now, Log: slog.New(slog.DiscardHandler),
 					Runner: run(func(ctx context.Context, _ []string, _ []byte) ([]byte, []byte, error) {
 						if !tt.live {
 							<-ctx.Done()
 						}
 						// A part of an answer, with a text that would start a block.
-						return []byte("HTTP/2.0 403 Forbidden\n\r\nsecondary rate limit"), []byte("rate limit"), providertest.ExitError(-1)
+						return []byte("HTTP/2.0 403 Forbidden\n\r\nsecondary rate limit"), []byte("rate limit"), adaptertest.ExitError(-1)
 					}),
 				})
 				ctx := t.Context()
@@ -272,23 +272,23 @@ func TestBlocks(t *testing.T) {
 	empty := []string{"X-Ratelimit-Remaining", "0"}
 	limited := `{"errors":[{"type":"RATE_LIMITED","message":"limit"}]}`
 	for name, tt := range map[string]struct {
-		answer providertest.Answer
+		answer adaptertest.Answer
 		stderr string
-		kind   provider.BlockKind // "": no block
+		kind   vendors.BlockKind // "": no block
 		until  time.Time
 		err    error
 	}{
-		"retry after":           {answer: reply(403, `{}`, "", "Retry-After", "90"), kind: provider.BlockSecondary, until: t0.Add(91 * time.Second)},
-		"403 with no calls":     {answer: reply(403, `{}`, "", empty...), kind: provider.BlockPrimary, until: reset.Add(time.Second)},
-		"429 with calls":        {answer: reply(429, `{}`, ""), kind: provider.BlockSecondary, until: t0.Add(time.Minute)},
-		"403 secondary":         {answer: reply(403, `{"message":"You have exceeded a Secondary Rate Limit"}`, ""), kind: provider.BlockSecondary, until: t0.Add(time.Minute)},
-		"403 abuse":             {answer: reply(403, `{"message":"abuse detection"}`, ""), kind: provider.BlockSecondary, until: t0.Add(time.Minute)},
-		"403 scraping":          {answer: reply(403, `scraping`, ""), kind: provider.BlockSecondary, until: t0.Add(time.Minute)},
-		"403 other":             {answer: reply(403, `{"message":"Must have admin rights"}`, ""), err: provider.ErrForbidden},
-		"graphql no calls":      {answer: reply(200, limited, "", empty...), kind: provider.BlockPrimary, until: reset.Add(time.Second)},
-		"graphql with calls":    {answer: reply(200, limited, ""), kind: provider.BlockSecondary, until: t0.Add(time.Minute)},
-		"graphql secondary":     {answer: reply(200, `{"errors":[{"message":"secondary rate limit"}]}`, ""), kind: provider.BlockSecondary, until: t0.Add(time.Minute)},
-		"stderr with no answer": {stderr: "You have triggered an abuse detection mechanism", kind: provider.BlockSecondary, until: t0.Add(time.Minute)},
+		"retry after":           {answer: reply(403, `{}`, "", "Retry-After", "90"), kind: vendors.BlockSecondary, until: t0.Add(91 * time.Second)},
+		"403 with no calls":     {answer: reply(403, `{}`, "", empty...), kind: vendors.BlockPrimary, until: reset.Add(time.Second)},
+		"429 with calls":        {answer: reply(429, `{}`, ""), kind: vendors.BlockSecondary, until: t0.Add(time.Minute)},
+		"403 secondary":         {answer: reply(403, `{"message":"You have exceeded a Secondary Rate Limit"}`, ""), kind: vendors.BlockSecondary, until: t0.Add(time.Minute)},
+		"403 abuse":             {answer: reply(403, `{"message":"abuse detection"}`, ""), kind: vendors.BlockSecondary, until: t0.Add(time.Minute)},
+		"403 scraping":          {answer: reply(403, `scraping`, ""), kind: vendors.BlockSecondary, until: t0.Add(time.Minute)},
+		"403 other":             {answer: reply(403, `{"message":"Must have admin rights"}`, ""), err: vendors.ErrForbidden},
+		"graphql no calls":      {answer: reply(200, limited, "", empty...), kind: vendors.BlockPrimary, until: reset.Add(time.Second)},
+		"graphql with calls":    {answer: reply(200, limited, ""), kind: vendors.BlockSecondary, until: t0.Add(time.Minute)},
+		"graphql secondary":     {answer: reply(200, `{"errors":[{"message":"secondary rate limit"}]}`, ""), kind: vendors.BlockSecondary, until: t0.Add(time.Minute)},
+		"stderr with no answer": {stderr: "You have triggered an abuse detection mechanism", kind: vendors.BlockSecondary, until: t0.Add(time.Minute)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
@@ -304,7 +304,7 @@ func TestBlocks(t *testing.T) {
 			if tt.stderr != "" {
 				r.env.Runner = run(func(context.Context, []string, []byte) ([]byte, []byte, error) {
 					calls++
-					return nil, []byte(tt.stderr), providertest.ExitError(1)
+					return nil, []byte(tt.stderr), adaptertest.ExitError(1)
 				})
 			}
 			call := func(c *Client) error {
@@ -322,8 +322,8 @@ func TestBlocks(t *testing.T) {
 				}
 				return
 			}
-			var e *provider.Error
-			if !errors.As(err, &e) || e.Kind != provider.ErrRateLimited || e.RetryAfter != tt.until.Sub(t0) {
+			var e *vendors.Error
+			if !errors.As(err, &e) || e.Kind != vendors.ErrRateLimited || e.RetryAfter != tt.until.Sub(t0) {
 				t.Fatal(err, e.RetryAfter)
 			}
 			if block == nil || block.Kind != tt.kind || !block.Until.Equal(tt.until) {
@@ -331,7 +331,7 @@ func TestBlocks(t *testing.T) {
 			}
 			// The same client, and a client of the other adapter on the same Gates.
 			for _, other := range []*Client{c, r.client()} {
-				if err := call(other); !errors.Is(err, provider.ErrRateLimited) {
+				if err := call(other); !errors.Is(err, vendors.ErrRateLimited) {
 					t.Fatal(err)
 				}
 			}
@@ -367,7 +367,7 @@ func TestGetKeepsAnswers(t *testing.T) {
 
 	var out doc
 	a, err := c.GetIf(t.Context(), "b", `"old"`, &out)
-	want := &wire.CIBudget{Limit: 5000, Remaining: 4900, ResetAt: t0.Add(time.Hour)}
+	want := &checks.CIBudget{Limit: 5000, Remaining: 4900, ResetAt: t0.Add(time.Hour)}
 	if err != nil || out.N != 2 || a.Status != 200 || a.ETag != `"v2"` || *a.Budget != *want || tag() != `"old"` {
 		t.Fatal(out, a, err)
 	}
@@ -503,8 +503,8 @@ func TestSendGoesFirst(t *testing.T) {
 		var mu sync.Mutex
 		var order []string
 		var stdin string
-		gates := provider.NewGates(provider.GatesOptions{})
-		c := NewClient(provider.Env{
+		gates := vendors.NewGates(vendors.GatesOptions{})
+		c := NewClient(Env{
 			Gates: gates, CacheDir: dir, Now: time.Now, Log: slog.New(slog.DiscardHandler),
 			Runner: run(func(_ context.Context, args []string, in []byte) ([]byte, []byte, error) {
 				mu.Lock()
@@ -520,8 +520,8 @@ func TestSendGoesFirst(t *testing.T) {
 			}),
 		})
 		var leave []func()
-		for range limits.Concurrent {
-			done, err := c.gate.Enter(provider.WithUser(t.Context()))
+		for range limits().Concurrent {
+			done, err := c.gate.Enter(vendors.WithUser(t.Context()))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -559,7 +559,7 @@ func TestTail(t *testing.T) {
 	const path = "repos/o/r/actions/jobs/1/logs"
 	// logs plays the API and the storage. It records the range and the flags of each GET.
 	type logs struct {
-		head, get  providertest.Answer
+		head, get  adaptertest.Answer
 		oldGH      bool
 		want       string
 		wantRange  string
@@ -567,7 +567,7 @@ func TestTail(t *testing.T) {
 		wantCalls  int
 		wantNoFlag bool
 	}
-	size := func(n int) providertest.Answer { return reply(200, "", "", "Content-Length", strconv.Itoa(n)) }
+	size := func(n int) adaptertest.Answer { return reply(200, "", "", "Content-Length", strconv.Itoa(n)) }
 	for name, tt := range map[string]logs{
 		"a large log":         {head: size(20), get: reply(206, "part\nlast 1\n", ""), want: "last 1\n", wantRange: "bytes=10-", wantCalls: 2},
 		"a small log":         {head: size(8), get: reply(200, "one\ntwo\n", ""), want: "one\ntwo\n", wantCalls: 2},
@@ -575,9 +575,9 @@ func TestTail(t *testing.T) {
 		"a HEAD that fails":   {head: reply(500, "", ""), get: reply(200, "ok", ""), want: "ok", wantCalls: 2},
 		"a 200 for a range":   {head: size(14), get: reply(200, "one\ntwo\nthree\n", ""), want: "three\n", wantRange: "bytes=4-", wantCalls: 2},
 		"a cut in a rune":     {head: size(12), get: reply(206, "\xa9 rest\n\xff!\n", ""), want: "\uFFFD!\n", wantRange: "bytes=2-", wantCalls: 2},
-		"404":                 {head: reply(404, "", ""), get: reply(404, "{}", ""), kind: provider.ErrNotFound, wantCalls: 2},
-		"410":                 {head: reply(410, "", ""), get: reply(410, "{}", ""), kind: provider.ErrNotFound, wantCalls: 2},
-		"a block at the HEAD": {head: reply(429, "", ""), kind: provider.ErrRateLimited, wantCalls: 1},
+		"404":                 {head: reply(404, "", ""), get: reply(404, "{}", ""), kind: vendors.ErrNotFound, wantCalls: 2},
+		"410":                 {head: reply(410, "", ""), get: reply(410, "{}", ""), kind: vendors.ErrNotFound, wantCalls: 2},
+		"a block at the HEAD": {head: reply(429, "", ""), kind: vendors.ErrRateLimited, wantCalls: 1},
 		"an old gh":           {head: size(2), get: reply(200, "ok", ""), oldGH: true, want: "ok", wantCalls: 3, wantNoFlag: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -590,7 +590,7 @@ func TestTail(t *testing.T) {
 				calls++
 				flag = slices.Contains(args, "--allow-escape-sequences")
 				if tt.oldGH && flag {
-					return nil, []byte("unknown flag: --allow-escape-sequences\n\nMakes an authenticated HTTP request"), providertest.ExitError(1)
+					return nil, []byte("unknown flag: --allow-escape-sequences\n\nMakes an authenticated HTTP request"), adaptertest.ExitError(1)
 				}
 				return gh.Run(ctx, "gh", args, stdin)
 			})
@@ -612,9 +612,9 @@ func TestTail(t *testing.T) {
 	// gh prints the headers and no body, then it exits with 1.
 	r := newRig(t)
 	r.env.Runner = run(func(context.Context, []string, []byte) ([]byte, []byte, error) {
-		return []byte("HTTP/1.1 200 OK\n\r\n"), []byte("the response contains terminal escape sequences"), providertest.ExitError(1)
+		return []byte("HTTP/1.1 200 OK\n\r\n"), []byte("the response contains terminal escape sequences"), adaptertest.ExitError(1)
 	})
-	if _, err := r.client().Tail(t.Context(), path, 10); !errors.Is(err, provider.ErrVendor) {
+	if _, err := r.client().Tail(t.Context(), path, 10); !errors.Is(err, vendors.ErrVendor) {
 		t.Fatal("a cut answer:", err)
 	}
 }
@@ -625,7 +625,7 @@ func TestIdentity(t *testing.T) {
 	c := r.client()
 	for range 2 {
 		got, err := c.Identity(t.Context())
-		if err != nil || got.Person != (wire.PersonRef{ID: "42", Name: "ada", Login: "ada"}) {
+		if err != nil || got.Person != (vendors.PersonRef{ID: "42", Name: "ada", Login: "ada"}) {
 			t.Fatal(got, err)
 		}
 	}
@@ -658,8 +658,8 @@ func TestLive(t *testing.T) {
 	if os.Getenv("OVERSIRE_LIVE") != "1" {
 		t.Skip("set OVERSIRE_LIVE=1")
 	}
-	c := NewClient(provider.Env{
-		Runner: proc.Local{}, Gates: provider.NewGates(provider.GatesOptions{}), CacheDir: t.TempDir(), Now: time.Now,
+	c := NewClient(Env{
+		Runner: proc.Local{}, Gates: vendors.NewGates(vendors.GatesOptions{}), CacheDir: t.TempDir(), Now: time.Now,
 		Log: slog.New(slog.DiscardHandler),
 	})
 	var runs struct {

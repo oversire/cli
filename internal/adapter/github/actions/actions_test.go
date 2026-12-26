@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/github"
-	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/adapter/adaptertest"
+	"github.com/oversire/cli/internal/adapter/github"
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 func asJSON(t *testing.T, v any) string {
@@ -33,18 +33,18 @@ func TestRuns(t *testing.T) {
 		`"workflow_id":387232206,"head_commit":{"tree_id":"562f"},"actor":{"login":"ada"}}`
 	const bare = `{"id":2,"name":"CI","status":"queued","conclusion":null,"head_commit":null},{"id":3},{"status":"queued"}`
 	for name, tt := range map[string]struct {
-		q    provider.RunQuery
+		q    checks.RunQuery
 		path string
 		body string
 		want string
 	}{
 		"no limit":         {path: "actions/runs?per_page=30"},
-		"a limit over 100": {q: provider.RunQuery{Limit: 500}, path: "actions/runs?per_page=100"},
-		"a branch and a workflow": {q: provider.RunQuery{Limit: 5, Branch: "feat/x y", Workflow: "ci.yml"},
+		"a limit over 100": {q: checks.RunQuery{Limit: 500}, path: "actions/runs?per_page=100"},
+		"a branch and a workflow": {q: checks.RunQuery{Limit: 5, Branch: "feat/x y", Workflow: "ci.yml"},
 			path: "actions/workflows/ci.yml/runs?per_page=5&branch=feat%2Fx+y"},
-		"since and page": {q: provider.RunQuery{Limit: 100, Since: since, Page: 2},
+		"since and page": {q: checks.RunQuery{Limit: 100, Since: since, Page: 2},
 			path: "actions/runs?per_page=100&created=%3E%3D2026-11-04&page=2"},
-		"since and until": {q: provider.RunQuery{Limit: 100, Since: since, Until: until},
+		"since and until": {q: checks.RunQuery{Limit: 100, Since: since, Until: until},
 			path: "actions/runs?per_page=100&created=2026-11-04..2026-11-05&page=1"},
 		"all the fields": {path: "actions/runs?per_page=30", body: full,
 			want: `[{"id":"47168900263","name":"Release","displayTitle":"Merge","status":"completed","conclusion":"success",` +
@@ -124,36 +124,36 @@ func TestJobs(t *testing.T) {
 }
 
 func TestFailures(t *testing.T) {
-	failed := func(id string) wire.CIJob {
-		return wire.CIJob{ID: id, Name: "test " + id, Conclusion: "failure", URL: "u" + id, Steps: []wire.CIStep{
+	failed := func(id string) checks.CIJob {
+		return checks.CIJob{ID: id, Name: "test " + id, Conclusion: "failure", URL: "u" + id, Steps: []checks.CIStep{
 			{Name: "Checkout", Conclusion: "success"}, {Name: "Run tests", Conclusion: "failure"}, {Name: "Post", Conclusion: "failure"}}}
 	}
 	note := func(level, message, path string, line int) string {
 		return asJSON(t, annotation{Level: level, Message: message, Path: path, Line: line})
 	}
-	view := func(id string, messages ...string) wire.CIFailureView {
-		return wire.CIFailureView{Job: "test " + id, JobID: id, Step: "Run tests", URL: "u" + id, Messages: append([]string{}, messages...)}
+	view := func(id string, messages ...string) checks.CIFailureView {
+		return checks.CIFailureView{Job: "test " + id, JobID: id, Step: "Run tests", URL: "u" + id, Messages: append([]string{}, messages...)}
 	}
 	long := strings.Repeat("é", 401)
 	for name, tt := range map[string]struct {
-		jobs  []wire.CIJob
+		jobs  []checks.CIJob
 		notes []string
 		reply int // 0: 200
-		want  []wire.CIFailureView
+		want  []checks.CIFailureView
 		err   error
 	}{
-		"step and messages": {jobs: []wire.CIJob{{ID: "1", Conclusion: "success"}, failed("9")},
+		"step and messages": {jobs: []checks.CIJob{{ID: "1", Conclusion: "success"}, failed("9")},
 			notes: []string{note("failure", " expected 1\n", "a_test.go", 14), note("warning", "old", "", 0),
 				note("failure", "  ", "", 0), note("failure", "exit 1", ".github", 1)},
-			want: []wire.CIFailureView{view("9", "a_test.go:14\nexpected 1", "exit 1")}},
-		"cut at 400 and 3 messages": {jobs: []wire.CIJob{failed("9")},
+			want: []checks.CIFailureView{view("9", "a_test.go:14\nexpected 1", "exit 1")}},
+		"cut at 400 and 3 messages": {jobs: []checks.CIJob{failed("9")},
 			notes: []string{note("failure", long, "", 0), note("failure", "b", "p", 0), note("failure", "c", "", 2), note("failure", "d", "", 0)},
-			want:  []wire.CIFailureView{view("9", strings.Repeat("é", 400)+"…", "b", "c")}},
-		"3 of 4 failed jobs": {jobs: []wire.CIJob{failed("1"), failed("2"), failed("3"), failed("4")},
-			want: []wire.CIFailureView{view("1"), view("2"), view("3")}},
-		"an error of one call": {jobs: []wire.CIJob{failed("9")}, reply: 404, want: []wire.CIFailureView{view("9")}},
-		"a block":              {jobs: []wire.CIJob{failed("9")}, reply: 429, err: provider.ErrRateLimited},
-		"no failed job":        {jobs: []wire.CIJob{}, want: []wire.CIFailureView{}},
+			want:  []checks.CIFailureView{view("9", strings.Repeat("é", 400)+"…", "b", "c")}},
+		"3 of 4 failed jobs": {jobs: []checks.CIJob{failed("1"), failed("2"), failed("3"), failed("4")},
+			want: []checks.CIFailureView{view("1"), view("2"), view("3")}},
+		"an error of one call": {jobs: []checks.CIJob{failed("9")}, reply: 404, want: []checks.CIFailureView{view("9")}},
+		"a block":              {jobs: []checks.CIJob{failed("9")}, reply: 429, err: vendors.ErrRateLimited},
+		"no failed job":        {jobs: []checks.CIJob{}, want: []checks.CIFailureView{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
@@ -173,9 +173,9 @@ func TestLog(t *testing.T) {
 	r := newRig(t)
 	c := r.ci()
 	const path = "actions/jobs/9/logs"
-	r.on("HEAD", path, providertest.Answer{Header: map[string][]string{"Content-Length": {"40000"}}})
+	r.on("HEAD", path, adaptertest.Answer{Header: map[string][]string{"Content-Length": {"40000"}}})
 	r.on("GET", path, reply(206, "art of a line\nFAIL pkg\n", ""))
-	text, err := c.Log(context.Background(), wire.JobRef{Run: runRef(c, "77"), ID: "9"})
+	text, err := c.Log(context.Background(), checks.JobRef{Run: runRef(c, "77"), ID: "9"})
 	if err != nil || text != "FAIL pkg\n" {
 		t.Fatal(text, err)
 	}
@@ -186,9 +186,9 @@ func TestLog(t *testing.T) {
 
 func TestWrites(t *testing.T) {
 	ctx := context.Background()
-	run := func(c *CI) wire.RunRef { return runRef(c, "77") }
-	noRepo := func(c *CI) wire.RunRef { return wire.RunRef{Account: c.Account(), ID: "77"} }
-	perform := func(a wire.RunAction, ref func(*CI) wire.RunRef) func(*CI) error {
+	run := func(c *CI) checks.RunRef { return runRef(c, "77") }
+	noRepo := func(c *CI) checks.RunRef { return checks.RunRef{Account: c.Account(), ID: "77"} }
+	perform := func(a checks.RunAction, ref func(*CI) checks.RunRef) func(*CI) error {
 		return func(c *CI) error { return c.Perform(ctx, ref(c), a) }
 	}
 	dispatch := func(workflow string, inputs map[string]string, want string) func(*CI) error {
@@ -209,7 +209,7 @@ func TestWrites(t *testing.T) {
 	}
 	gateList := func(c *CI) error {
 		got, err := c.DeployGates(ctx, run(c))
-		want := []provider.DeployGate{{ID: "161", Name: "production", CanApprove: true, URL: "u"}, {ID: "162", Name: "staging"}}
+		want := []checks.DeployGate{{ID: "161", Name: "production", CanApprove: true, URL: "u"}, {ID: "162", Name: "staging"}}
 		if err == nil && !slices.Equal(got, want) {
 			return errors.New(asJSON(t, got))
 		}
@@ -227,31 +227,31 @@ func TestWrites(t *testing.T) {
 		sent   string // "": no call
 		err    error
 	}{
-		"rerun":        {call: perform(wire.RunRerun, run), sent: post + "runs/77/rerun"},
-		"rerun failed": {call: perform(wire.RunRerunFailed, run), sent: post + "runs/77/rerun-failed-jobs"},
-		"cancel":       {call: perform(wire.RunCancel, run), sent: post + "runs/77/cancel"},
-		"rerun job": {call: func(c *CI) error { return c.RerunJob(ctx, wire.JobRef{Run: run(c), ID: "9"}) },
+		"rerun":        {call: perform(checks.RunRerun, run), sent: post + "runs/77/rerun"},
+		"rerun failed": {call: perform(checks.RunRerunFailed, run), sent: post + "runs/77/rerun-failed-jobs"},
+		"cancel":       {call: perform(checks.RunCancel, run), sent: post + "runs/77/cancel"},
+		"rerun job": {call: func(c *CI) error { return c.RerunJob(ctx, checks.JobRef{Run: run(c), ID: "9"}) },
 			sent: post + "jobs/9/rerun"},
 		"dispatch": {call: dispatch("ci.yml", map[string]string{"env": "prod"}, "42 acme/app 1"), body: `{"workflow_run_id":42}`,
 			sent: started + `{"inputs":{"env":"prod"},"ref":"main","return_run_details":true}`},
 		"dispatch with no run": {call: dispatch("ci.yml", nil, ""), status: 204,
 			sent: started + `{"inputs":{},"ref":"main","return_run_details":true}`},
-		"an unknown workflow": {call: dispatch("no.yml", nil, ""), status: 404, err: provider.ErrNotFound,
+		"an unknown workflow": {call: dispatch("no.yml", nil, ""), status: 404, err: vendors.ErrNotFound,
 			sent: post + `workflows/no.yml/dispatches {"inputs":{},"ref":"main","return_run_details":true}`},
 		"deploy gates": {call: gateList, sent: "GET " + base + "actions/runs/77/pending_deployments",
 			body: `[{"environment":{"id":161,"name":"production","html_url":"u"},"current_user_can_approve":true},` +
 				`{"environment":{"id":162,"name":"staging"},"current_user_can_approve":false}]`},
 		"approve": {call: approve("161", "162"), sent: gates + `{"comment":"c","environment_ids":[161,162],"state":"approved"}`},
-		"approve with no right": {call: approve("1"), status: 403, err: provider.ErrForbidden,
+		"approve with no right": {call: approve("1"), status: 403, err: vendors.ErrForbidden,
 			sent: gates + `{"comment":"c","environment_ids":[1],"state":"approved"}`},
-		"a gate id that is no number": {call: approve("1", "x"), err: provider.ErrVendor},
-		"an empty run action":         {call: perform("", run), err: provider.ErrVendor},
-		"an unknown run action":       {call: perform("delete", run), err: provider.ErrVendor},
-		"no repository":               {call: perform(wire.RunRerun, noRepo), err: provider.ErrNotFound},
-		"a job with no repository": {call: func(c *CI) error { return c.RerunJob(ctx, wire.JobRef{Run: noRepo(c), ID: "9"}) },
-			err: provider.ErrNotFound},
+		"a gate id that is no number": {call: approve("1", "x"), err: vendors.ErrVendor},
+		"an empty run action":         {call: perform("", run), err: vendors.ErrVendor},
+		"an unknown run action":       {call: perform("delete", run), err: vendors.ErrVendor},
+		"no repository":               {call: perform(checks.RunRerun, noRepo), err: vendors.ErrNotFound},
+		"a job with no repository": {call: func(c *CI) error { return c.RerunJob(ctx, checks.JobRef{Run: noRepo(c), ID: "9"}) },
+			err: vendors.ErrNotFound},
 		"a read with no repository": {call: func(c *CI) error { _, err := c.Run(ctx, noRepo(c)); return err },
-			err: provider.ErrNotFound},
+			err: vendors.ErrNotFound},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
@@ -276,12 +276,12 @@ func TestSharedBlock(t *testing.T) {
 	blocked := reply(403, `{"message":"You have exceeded a secondary rate limit"}`, "")
 	r.answers.On("GET", "repos/acme/other", blocked)
 	var out any
-	if err := github.NewClient(r.env).Get(context.Background(), "repos/acme/other", &out); !errors.Is(err, provider.ErrRateLimited) {
+	if err := github.NewClient(r.env).Get(context.Background(), "repos/acme/other", &out); !errors.Is(err, vendors.ErrRateLimited) {
 		t.Fatal(err)
 	}
 	c := r.ci()
-	_, err := c.Runs(context.Background(), provider.RunQuery{Repo: c.RepoRef("acme/app")})
-	if !errors.Is(err, provider.ErrRateLimited) || len(r.answers.Requests()) != 1 {
+	_, err := c.Runs(context.Background(), checks.RunQuery{Repo: c.RepoRef("acme/app")})
+	if !errors.Is(err, vendors.ErrRateLimited) || len(r.answers.Requests()) != 1 {
 		t.Fatal(err, r.calls())
 	}
 }

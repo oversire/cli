@@ -49,7 +49,6 @@ func TestImports(t *testing.T) {
 			local, ok := strings.CutPrefix(i.path, module)
 			a := adapterOf(i.dir)
 			return a != "" && !i.test && ok && local != "provider" && local != "wire" && i.path != obsPkg &&
-				!(a == "provider/actions" && local == "provider/github") &&
 				// The adapter of the ticket store of the daemon, and its test helper.
 				!(a == "provider/oversire" && (local == a || local == "internal/tracker" || strings.HasPrefix(local, "internal/core/")))
 		},
@@ -59,8 +58,7 @@ func TestImports(t *testing.T) {
 		"only cmd/oversire imports an adapter": func(i goImport) bool {
 			local, _ := strings.CutPrefix(i.path, module)
 			a := adapterOf(local)
-			return a != "" && !i.test && i.dir != "cmd/oversire" && adapterOf(i.dir) != a &&
-				!(adapterOf(i.dir) == "provider/actions" && a == "provider/github")
+			return a != "" && !i.test && i.dir != "cmd/oversire" && adapterOf(i.dir) != a
 		},
 		"no production file imports providertest": func(i goImport) bool {
 			return !i.test && i.path == module+"provider/providertest"

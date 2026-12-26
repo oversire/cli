@@ -10,11 +10,12 @@ import (
 
 // The capabilities of a CI provider.
 const (
-	CapRerun    vendors.Capability = "rerun" // no interface
-	CapCancel   vendors.Capability = "cancel"
-	CapRerunJob vendors.Capability = "rerunJob" // JobRerunner
-	CapDispatch vendors.Capability = "dispatch" // Dispatcher
-	CapGates    vendors.Capability = "gates"    // GateApprover
+	CapRerun       vendors.Capability = "rerun"       // no interface
+	CapCancel      vendors.Capability = "cancel"      // no interface
+	CapAnnotations vendors.Capability = "annotations" // no interface
+	CapRerunJob    vendors.Capability = "rerunJob"    // JobRerunner
+	CapDispatch    vendors.Capability = "dispatch"    // Dispatcher
+	CapGates       vendors.Capability = "gates"       // GateApprover
 )
 
 type RunAction string

@@ -21,7 +21,6 @@ const (
 	CapChangeActions            = code.CapChangeActions
 	CapRerun                    = checks.CapRerun
 	CapCancel                   = checks.CapCancel
-	CapAnnotations   Capability = "annotations"
 )
 
 // Each of these has one interface.
