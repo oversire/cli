@@ -28,7 +28,7 @@ import (
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const (
@@ -111,18 +111,18 @@ type scene struct {
 }
 
 // Lines gives what the item key left behind. It is empty when the item is not finished.
-func (c *Cleaner) Lines(ctx context.Context, key string) ([]wire.CleanupLine, error) {
+func (c *Cleaner) Lines(ctx context.Context, key string) ([]CleanupLine, error) {
 	it, err := c.o.Board.Item(key)
 	if err != nil || !c.o.Board.Finished(it) {
-		return []wire.CleanupLine{}, err
+		return []CleanupLine{}, err
 	}
 	return c.lines(ctx, c.look(ctx), strings.ToUpper(it.Item.Key)), nil
 }
 
 // Pending gives the lines of each finished item that left something behind.
-func (c *Cleaner) Pending(ctx context.Context) (map[string][]wire.CleanupLine, error) {
+func (c *Cleaner) Pending(ctx context.Context) (map[string][]CleanupLine, error) {
 	s := c.look(ctx)
-	out := map[string][]wire.CleanupLine{}
+	out := map[string][]CleanupLine{}
 	for _, key := range c.candidates(s) {
 		if !c.finished(key) {
 			continue
@@ -190,7 +190,7 @@ func (c *Cleaner) seen(ctx context.Context, folders []binding.WorktreeInfo) []st
 	set := c.o.Settings.Now()
 	projects, err := c.o.Board.Projects()
 	if err != nil {
-		c.o.Log.Warn("cleanup: no projects", "err", err)
+		c.o.Log.Warn("cleanup: no projects", "err", err) //nolint:sloglint // the line stays as it was
 	}
 	for _, p := range projects {
 		if root := settings.Expand(set.Root(p.Summary.Ref.SettingsProject(p.Summary.Identifier))); root != "" {
@@ -440,8 +440,8 @@ func (c *Cleaner) itemLive(machines []machine, key string) bool {
 	})
 }
 
-func (c *Cleaner) lines(ctx context.Context, s scene, key string) []wire.CleanupLine {
-	out := []wire.CleanupLine{}
+func (c *Cleaner) lines(ctx context.Context, s scene, key string) []CleanupLine {
+	out := []CleanupLine{}
 	run := c.openRun(ctx, key)
 	for _, m := range s.machines {
 		out = append(out, c.paneLines(m, key)...)
@@ -461,8 +461,8 @@ func (c *Cleaner) lines(ctx context.Context, s scene, key string) []wire.Cleanup
 	return append(out, c.branchLines(ctx, s, key, run)...)
 }
 
-func (c *Cleaner) paneLines(m machine, key string) []wire.CleanupLine {
-	var out []wire.CleanupLine
+func (c *Cleaner) paneLines(m machine, key string) []CleanupLine {
+	var out []CleanupLine
 	for _, w := range m.spaces {
 		if w.Kind != session.KindMain {
 			continue
@@ -476,26 +476,26 @@ func (c *Cleaner) paneLines(m machine, key string) []wire.CleanupLine {
 			if live {
 				detail = "An agent of the item is live in this pane."
 			}
-			out = append(out, wire.CleanupLine{ID: "pane|" + t.ID, Kind: wire.CleanupPane, Title: fmt.Sprintf("Orca pane %q", t.Title),
+			out = append(out, CleanupLine{ID: "pane|" + t.ID, Kind: CleanupPane, Title: fmt.Sprintf("Orca pane %q", t.Title),
 				Detail: detail, Safe: !live, Removable: !live, Machine: m.name, Workspace: w.ID, Folder: w.Path})
 		}
 	}
 	return out
 }
 
-func (c *Cleaner) cardLine(ctx context.Context, self string, m machine, w session.DaemonWorkspace, key, run string) wire.CleanupLine {
-	line := wire.CleanupLine{Machine: m.name, Workspace: w.ID, Folder: w.Path}
+func (c *Cleaner) cardLine(ctx context.Context, self string, m machine, w session.DaemonWorkspace, key, run string) CleanupLine {
+	line := CleanupLine{Machine: m.name, Workspace: w.ID, Folder: w.Path}
 	switch {
 	case m.liveOn(w):
-		line.ID, line.Kind = "session|"+w.ID, wire.CleanupSession
+		line.ID, line.Kind = "session|"+w.ID, CleanupSession
 		line.Title, line.Detail = "Agent session in "+w.Name+" is live", "OverSire does not remove a worktree with a live agent."
 	case w.Kind == session.KindFolder:
-		line.ID, line.Kind = "card|"+w.ID, wire.CleanupCard
+		line.ID, line.Kind = "card|"+w.ID, CleanupCard
 		line.Title = fmt.Sprintf("Orca card %q", w.Name)
 		line.Detail = "Folder workspace on " + w.Repo + ". OverSire closes the card and keeps the folder."
 		line.Safe, line.Removable = true, true
 	default:
-		line.ID, line.Kind, line.Title = "worktree|"+w.ID, wire.CleanupWorktree, "Orca worktree "+w.Name
+		line.ID, line.Kind, line.Title = "worktree|"+w.ID, CleanupWorktree, "Orca worktree "+w.Name
 		if w.Runtime != agent.RuntimeOrca {
 			line.Title = "Worktree " + w.Name
 		}
@@ -517,7 +517,7 @@ func (c *Cleaner) cardLine(ctx context.Context, self string, m machine, w sessio
 }
 
 // groupLines gives one line for each worktree group .wt/<task>/ of this machine with worktrees that no card owns.
-func (c *Cleaner) groupLines(ctx context.Context, s scene, cards map[string]bool, key, run string) []wire.CleanupLine {
+func (c *Cleaner) groupLines(ctx context.Context, s scene, cards map[string]bool, key, run string) []CleanupLine {
 	groups := map[string][]string{}
 	for _, f := range s.folders {
 		parent := filepath.Dir(f.Path)
@@ -525,7 +525,7 @@ func (c *Cleaner) groupLines(ctx context.Context, s scene, cards map[string]bool
 			groups[parent] = append(groups[parent], f.Path)
 		}
 	}
-	var out []wire.CleanupLine
+	var out []CleanupLine
 	for _, dir := range slices.Sorted(maps.Keys(groups)) {
 		paths := slices.Sorted(slices.Values(groups[dir]))
 		var names, risks []string
@@ -550,7 +550,7 @@ func (c *Cleaner) groupLines(ctx context.Context, s scene, cards map[string]bool
 		default:
 			detail += "Merged, no changes."
 		}
-		out = append(out, wire.CleanupLine{ID: "group|" + dir, Kind: wire.CleanupGroup, Title: "Worktree group .wt/" + filepath.Base(dir) + "/",
+		out = append(out, CleanupLine{ID: "group|" + dir, Kind: CleanupGroup, Title: "Worktree group .wt/" + filepath.Base(dir) + "/",
 			Detail: detail, Safe: !live && len(risks) == 0, Removable: true, Machine: s.self, Folder: dir})
 	}
 	return out
@@ -566,8 +566,8 @@ func (c *Cleaner) ours(key, name, base string) bool {
 }
 
 // branchLines gives the local branches, the branches on GitHub and the open pull requests of the item.
-func (c *Cleaner) branchLines(ctx context.Context, s scene, key, run string) []wire.CleanupLine {
-	var out []wire.CleanupLine
+func (c *Cleaner) branchLines(ctx context.Context, s scene, key, run string) []CleanupLine {
+	var out []CleanupLine
 	blocked := run
 	if c.itemLive(s.machines, key) {
 		blocked = "An agent of the item is live."
@@ -577,7 +577,7 @@ func (c *Cleaner) branchLines(ctx context.Context, s scene, key, run string) []w
 		id := fmt.Sprintf("pr|%s#%d", repo, p.Number)
 		if !flagged[id] {
 			flagged[id] = true
-			out = append(out, wire.CleanupLine{ID: id, Kind: wire.CleanupPR, Title: fmt.Sprintf("PR #%d is still open", p.Number),
+			out = append(out, CleanupLine{ID: id, Kind: CleanupPR, Title: fmt.Sprintf("PR #%d is still open", p.Number),
 				Detail: repo + " · OverSire does not close a PR.", URL: p.URL})
 		}
 	}
@@ -590,7 +590,7 @@ func (c *Cleaner) branchLines(ctx context.Context, s scene, key, run string) []w
 			if blocked != "" {
 				detail += " " + blocked
 			}
-			out = append(out, wire.CleanupLine{ID: "branch|" + m.dir + "|" + b.name, Kind: wire.CleanupLocalBranch,
+			out = append(out, CleanupLine{ID: "branch|" + m.dir + "|" + b.name, Kind: CleanupLocalBranch,
 				Title: "Local branch " + b.name, Detail: detail, Safe: blocked == "", Removable: true, Machine: s.self, Folder: m.dir})
 		}
 		if m.repo == "" {
@@ -603,11 +603,11 @@ func (c *Cleaner) branchLines(ctx context.Context, s scene, key, run string) []w
 			read := c.remoteBranch(ctx, m.dir, m.repo, name, false)
 			switch {
 			case read.err != nil:
-				c.o.Log.Debug("cleanup: no read of a branch", "repo", m.repo, "branch", name, "err", read.err)
+				c.o.Log.Debug("cleanup: no read of a branch", "repo", m.repo, "branch", name, "err", read.err) //nolint:sloglint // the line stays as it was
 			case read.open != nil:
 				open(m.repo, *read.open)
 			case read.merged != nil && read.tip != "":
-				line := wire.CleanupLine{ID: "remote|" + m.repo + "|" + name, Kind: wire.CleanupRemoteBranch, Title: "Remote branch " + name,
+				line := CleanupLine{ID: "remote|" + m.repo + "|" + name, Kind: CleanupRemoteBranch, Title: "Remote branch " + name,
 					Detail: fmt.Sprintf("%s · PR #%d is merged.", m.repo, read.merged.Number), Machine: s.self, Folder: m.dir}
 				if read.tip != read.merged.HeadSHA {
 					line.Detail = fmt.Sprintf("%s · it has a commit after the merge of PR #%d.", m.repo, read.merged.Number)
@@ -681,13 +681,13 @@ func (c *Cleaner) remoteBranch(ctx context.Context, main, repo, name string, fre
 
 func (c *Cleaner) host(ctx context.Context, repo string) (code.CodeHost, code.BranchDeleter, error) {
 	owner, _, _ := strings.Cut(repo, "/")
-	host, err := work.Adapter[code.CodeHost](ctx, c.o.Board, wire.AccountID{Provider: "github", ID: owner})
+	host, err := work.Adapter[code.CodeHost](ctx, c.o.Board, vendors.AccountID{Provider: "github", ID: owner})
 	if err != nil {
 		return nil, nil, err
 	}
 	branches, ok := host.(code.BranchDeleter)
 	if !ok {
-		return nil, nil, fmt.Errorf("The code host of %s cannot delete branches.", repo)
+		return nil, nil, fmt.Errorf("The code host of %s cannot delete branches.", repo) //nolint:staticcheck // a person reads the text
 	}
 	return host, branches, nil
 }

@@ -3,21 +3,19 @@ package cleanup
 import (
 	"context"
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
 )
 
 const worktreesWait = 5 * time.Second // the worktrees of one machine
 
-// list reads the worktrees and the worktree bindings of each machine of the group, in parallel.
-func (c *Cleaner) list(ctx context.Context, _ action.Call) (action.Answer, error) {
+// Worktrees reads the worktrees and the worktree bindings of each machine of the group, in parallel.
+func (c *Cleaner) Worktrees(ctx context.Context) binding.GroupWorktrees {
 	members := c.o.Group.Members()
 	if len(members) == 0 {
 		members = []fleet.GroupMember{c.o.Group.Self()}
@@ -61,9 +59,5 @@ func (c *Cleaner) list(ctx context.Context, _ action.Call) (action.Answer, error
 	for _, key := range slices.Sorted(maps.Keys(byKey)) {
 		out.Bindings = append(out.Bindings, byKey[key])
 	}
-	total := 0
-	for _, m := range out.Machines {
-		total += len(m.Worktrees)
-	}
-	return action.Answer{Summary: fmt.Sprintf("Worktrees: %d. Machines: %d.", total, len(members)), Data: out}, nil
+	return out
 }

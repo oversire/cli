@@ -20,7 +20,6 @@ import (
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/alerts"
 	"github.com/oversire/cli/automation"
-	"github.com/oversire/cli/cleanup"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/ai"
@@ -28,6 +27,7 @@ import (
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/flow/cleanup"
 	"github.com/oversire/cli/internal/flow/conduct"
 
 	"github.com/oversire/cli/internal/code/openin"
@@ -207,7 +207,7 @@ func (c *cli) buildAutomations(ctx context.Context, p *parts) error {
 	srv.Handle(memory.Routes()...)
 	// A failure that gets a re-run has no AI reason yet.
 	p.watched = func(repo string, run wire.CIRun) bool { return flaky.Takes(repo, run) || jobsRead.watched(repo, run) }
-	acts.Add(cleaner.Actions()...)
+	acts.Add(webserver.NewCleanupActions(cleaner).Actions()...)
 	p.repoRuns, p.memory, p.flaky = repoRuns, memory, flaky
 	return nil
 }

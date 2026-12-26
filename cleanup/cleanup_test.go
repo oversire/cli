@@ -272,7 +272,7 @@ func TestWorktreeList(t *testing.T) {
 			r.mbp.trees, r.mbp.bound = []wire.WorktreeInfo{tree}, bound(".wt/fake-1", at)
 			tc.mini(r.mini)
 			book := action.NewBook(action.Options{Machine: "mbp"})
-			book.Add(r.cleaner.Actions()...)
+			book.Add(NewActions(r.cleaner).Actions()...)
 			res, err := book.Command(t.Context(), server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, "worktree.list", wire.ActionRequest{Args: json.RawMessage(`{}`)})
 			r.must(err)
 			var got wire.GroupWorktrees
@@ -292,7 +292,7 @@ func TestRemove(t *testing.T) {
 	dirty := r.worktree(r.mbp, "dirty", "fake-1/dirty")
 	r.write(dirty, "new.txt")
 	book := action.NewBook(action.Options{Machine: "mbp"})
-	book.Add(r.cleaner.Actions()...)
+	book.Add(NewActions(r.cleaner).Actions()...)
 	call := func(id, args, agent string) wire.AppCallResult {
 		t.Helper()
 		res, err := book.Command(t.Context(), server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args), Agent: agent})

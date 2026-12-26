@@ -11,11 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const (
@@ -26,14 +25,14 @@ const (
 // Run removes the lines of one item. done has one text for each removal, errs one "TITLE: why" for each line that
 // stays. Each safety rule is read again directly before each removal. force removes work that is not safe; a live
 // agent and a main checkout stop a removal also then.
-func (c *Cleaner) Run(ctx context.Context, who event.Actor, key string, lines []wire.CleanupLine, force bool) (done []string, errs []error) {
+func (c *Cleaner) Run(ctx context.Context, who event.Actor, key string, lines []CleanupLine, force bool) (done []string, errs []error) {
 	key = strings.ToUpper(strings.TrimSpace(key))
 	c.mu.Lock()
 	busy := c.busy[key]
 	c.busy[key] = true
 	c.mu.Unlock()
 	if busy {
-		return nil, []error{fmt.Errorf("A cleanup of %s is running.", key)}
+		return nil, []error{fmt.Errorf("A cleanup of %s is running.", key)} //nolint:staticcheck // a person reads the text
 	}
 	defer func() {
 		c.mu.Lock()
@@ -53,33 +52,33 @@ func (c *Cleaner) Run(ctx context.Context, who event.Actor, key string, lines []
 		}
 	}
 	if len(repos) > 0 {
-		c.o.Board.Wrote(ctx, who, "worktree.remove", nil, wire.VendorRefresh{Repos: repos})
+		c.o.Board.Wrote(ctx, who, "worktree.remove", nil, vendors.VendorRefresh{Repos: repos})
 	}
-	c.o.Log.Info("cleanup", "item", key, "actor", who.Type, "name", who.Name, "via", who.Via, "done", len(done), "stayed", len(errs))
+	c.o.Log.Info("cleanup", "item", key, "actor", who.Type, "name", who.Name, "via", who.Via, "done", len(done), "stayed", len(errs)) //nolint:sloglint // the line stays as it was
 	return done, errs
 }
 
 // remove removes one line. repo is the GitHub repo of a removed remote branch.
-func (c *Cleaner) remove(ctx context.Context, who event.Actor, key string, l wire.CleanupLine, force bool) (text, repo string, err error) {
+func (c *Cleaner) remove(ctx context.Context, who event.Actor, key string, l CleanupLine, force bool) (text, repo string, err error) {
 	if !l.Removable {
 		return "", "", errors.New(l.Detail)
 	}
 	switch l.Kind {
-	case wire.CleanupGroup:
+	case CleanupGroup:
 		text, err = c.removeGroup(ctx, who, key, l)
-	case wire.CleanupPane:
+	case CleanupPane:
 		text, err = c.closePane(ctx, key, l, force)
-	case wire.CleanupCard, wire.CleanupWorktree:
-		if l.Kind == wire.CleanupWorktree && l.Machine == c.Machine() {
+	case CleanupCard, CleanupWorktree:
+		if l.Kind == CleanupWorktree && l.Machine == c.Machine() {
 			defer c.expect(who, l.Folder)()
 		}
 		text, err = c.removeSpace(ctx, key, l, force)
-	case wire.CleanupLocalBranch:
+	case CleanupLocalBranch:
 		text, err = c.deleteLocal(ctx, key, l, force)
-	case wire.CleanupRemoteBranch:
+	case CleanupRemoteBranch:
 		return c.deleteRemote(ctx, key, l, force)
 	default:
-		err = errors.New("It cannot go.")
+		err = errors.New("It cannot go.") //nolint:staticcheck // a person reads the text
 	}
 	return text, "", err
 }
@@ -96,13 +95,13 @@ func (c *Cleaner) expect(who event.Actor, dir string) (done func()) {
 }
 
 // removeGroup removes a worktree group, after the safety rules for each of its worktrees. force does not apply.
-func (c *Cleaner) removeGroup(ctx context.Context, who event.Actor, key string, l wire.CleanupLine) (string, error) {
+func (c *Cleaner) removeGroup(ctx context.Context, who event.Actor, key string, l CleanupLine) (string, error) {
 	machines := c.machines(ctx)
 	self := c.Machine()
 	if slices.ContainsFunc(machines, func(m machine) bool {
 		return m.name == self && m.liveOn(session.DaemonWorkspace{ID: l.Folder, Path: l.Folder})
 	}) || c.itemLive(machines, key) {
-		return "", errors.New("An agent is live in it.")
+		return "", errors.New("An agent is live in it.") //nolint:staticcheck // a person reads the text
 	}
 	if err := c.runStops(ctx, key, false); err != nil {
 		return "", err
@@ -127,7 +126,7 @@ func (c *Cleaner) removeGroup(ctx context.Context, who event.Actor, key string, 
 	case err != nil:
 		return "", err
 	case kept != "":
-		return "", fmt.Errorf("The group stays: %s.", kept)
+		return "", fmt.Errorf("The group stays: %s.", kept) //nolint:staticcheck // a person reads the text
 	}
 	return "Removed worktree group .wt/" + filepath.Base(l.Folder) + "/", nil
 }
@@ -144,7 +143,7 @@ func (c *Cleaner) runStops(ctx context.Context, key string, force bool) error {
 }
 
 // space reads the machine of a line and its workspace now. It is the last read before a removal.
-func (c *Cleaner) space(ctx context.Context, l wire.CleanupLine) (machine, session.DaemonWorkspace, error) {
+func (c *Cleaner) space(ctx context.Context, l CleanupLine) (machine, session.DaemonWorkspace, error) {
 	var none session.DaemonWorkspace
 	for _, m := range c.machines(ctx) {
 		if m.name != l.Machine {
@@ -155,14 +154,14 @@ func (c *Cleaner) space(ctx context.Context, l wire.CleanupLine) (machine, sessi
 		}
 		i := slices.IndexFunc(m.spaces, func(w session.DaemonWorkspace) bool { return w.ID == l.Workspace })
 		if i < 0 {
-			return m, none, errors.New("It is gone.")
+			return m, none, errors.New("It is gone.") //nolint:staticcheck // a person reads the text
 		}
 		return m, m.spaces[i], nil
 	}
-	return machine{}, none, fmt.Errorf("%s is offline.", l.Machine)
+	return machine{}, none, fmt.Errorf("%s is offline.", l.Machine) //nolint:staticcheck // a person reads the text
 }
 
-func (c *Cleaner) closePane(ctx context.Context, key string, l wire.CleanupLine, force bool) (string, error) {
+func (c *Cleaner) closePane(ctx context.Context, key string, l CleanupLine, force bool) (string, error) {
 	if err := c.runStops(ctx, key, force); err != nil {
 		return "", err
 	}
@@ -173,12 +172,12 @@ func (c *Cleaner) closePane(ctx context.Context, key string, l wire.CleanupLine,
 	id := strings.TrimPrefix(l.ID, "pane|")
 	i := slices.IndexFunc(w.Terminals, func(t session.DaemonTerminal) bool { return t.ID == id })
 	if i < 0 {
-		return "", errors.New("It is gone.")
+		return "", errors.New("It is gone.") //nolint:staticcheck // a person reads the text
 	}
 	if _, live := m.pane(w.Terminals[i]); live {
-		return "", errors.New("An agent is live in this pane.")
+		return "", errors.New("An agent is live in this pane.") //nolint:staticcheck // a person reads the text
 	}
-	ref := session.SessionRef{Workspace: session.WorkspaceRef{Account: wire.AccountID{Provider: w.Runtime, ID: "local"}, ID: w.ID}, ID: id}
+	ref := session.SessionRef{Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: w.Runtime, ID: "local"}, ID: w.ID}, ID: id}
 	// Orca closes the tab when its last pane closes.
 	if _, err := c.o.Desk.Order(ctx, m.name, session.StopPayload{Session: ref}, closeWait); err != nil {
 		return "", err
@@ -187,18 +186,18 @@ func (c *Cleaner) closePane(ctx context.Context, key string, l wire.CleanupLine,
 }
 
 // removeSpace removes a worktree or closes a card through the runtime of its machine.
-func (c *Cleaner) removeSpace(ctx context.Context, key string, l wire.CleanupLine, force bool) (string, error) {
+func (c *Cleaner) removeSpace(ctx context.Context, key string, l CleanupLine, force bool) (string, error) {
 	self := c.o.Group.Self().Machine
 	unsafe := !l.Safe
-	if l.Kind == wire.CleanupWorktree {
+	if l.Kind == CleanupWorktree {
 		if l.Machine != self {
 			if !force {
-				return "", fmt.Errorf("On %s. OverSire cannot read its changes from here.", l.Machine)
+				return "", fmt.Errorf("On %s. OverSire cannot read its changes from here.", l.Machine) //nolint:staticcheck // a person reads the text
 			}
 		} else {
 			git := c.checkout(ctx, l.Folder)
 			if git.main {
-				return "", errors.New("It is a main checkout, or OverSire cannot read its git state.")
+				return "", errors.New("It is a main checkout, or OverSire cannot read its git state.") //nolint:staticcheck // a person reads the text
 			}
 			why := c.keep(key, l.Folder, git, "") // runStops reads the runs
 			if why != "" && !force {
@@ -215,18 +214,18 @@ func (c *Cleaner) removeSpace(ctx context.Context, key string, l wire.CleanupLin
 	case err != nil:
 		return "", err
 	case w.Kind == session.KindMain:
-		return "", errors.New("It is a main checkout.")
+		return "", errors.New("It is a main checkout.") //nolint:staticcheck // a person reads the text
 	case w.Path != l.Folder:
-		return "", errors.New("Its folder changed.")
+		return "", errors.New("Its folder changed.") //nolint:staticcheck // a person reads the text
 	case m.liveOn(w):
-		return "", errors.New("An agent is live in it.")
+		return "", errors.New("An agent is live in it.") //nolint:staticcheck // a person reads the text
 	}
 	body := session.WorkspaceRemove{Runtime: w.Runtime, Force: force && unsafe, RunHooks: c.o.Settings.Now().Agents.Cleanup.RunHooks}
 	ctx, cancel := context.WithTimeout(ctx, removeWait)
 	defer cancel()
 	err = c.o.Group.Call(ctx, m.name, methodDelete, "/v1/workspaces/"+url.PathEscape(w.ID), body, nil)
 	if errors.Is(err, fleet.ErrDown) {
-		return "", fmt.Errorf("%s is offline.", m.name)
+		return "", fmt.Errorf("%s is offline.", m.name) //nolint:staticcheck // a person reads the text
 	}
 	if err != nil {
 		return "", err
@@ -240,26 +239,26 @@ func (c *Cleaner) removeSpace(ctx context.Context, key string, l wire.CleanupLin
 // branchStops holds the checks of a branch: a live agent of the item, an open run and an item that is not finished.
 func (c *Cleaner) branchStops(ctx context.Context, key string, force bool) error {
 	if !force && !c.finished(key) {
-		return fmt.Errorf("%s is not finished.", key)
+		return fmt.Errorf("%s is not finished.", key) //nolint:staticcheck // a person reads the text
 	}
 	if err := c.runStops(ctx, key, force); err != nil {
 		return err
 	}
 	if c.itemLive(c.machines(ctx), key) {
-		return errors.New("An agent of the item is live.")
+		return errors.New("An agent of the item is live.") //nolint:staticcheck // a person reads the text
 	}
 	return nil
 }
 
-func (c *Cleaner) deleteLocal(ctx context.Context, key string, l wire.CleanupLine, force bool) (string, error) {
+func (c *Cleaner) deleteLocal(ctx context.Context, key string, l CleanupLine, force bool) (string, error) {
 	name := l.ID[strings.LastIndex(l.ID, "|")+1:]
 	if !force {
 		base := c.git.Base(ctx, l.Folder)
 		if base == "" {
-			return "", errors.New("OverSire finds no base branch.")
+			return "", errors.New("OverSire finds no base branch.") //nolint:staticcheck // a person reads the text
 		}
 		if _, err := c.git.Run(ctx, l.Folder, "merge-base", "--is-ancestor", "refs/heads/"+name, "refs/heads/"+base); err != nil {
-			return "", fmt.Errorf("The branch is not merged into %s.", base)
+			return "", fmt.Errorf("The branch is not merged into %s.", base) //nolint:staticcheck // a person reads the text
 		}
 	}
 	if err := c.branchStops(ctx, key, force); err != nil {
@@ -272,7 +271,7 @@ func (c *Cleaner) deleteLocal(ctx context.Context, key string, l wire.CleanupLin
 	return "Deleted local branch " + name, nil
 }
 
-func (c *Cleaner) deleteRemote(ctx context.Context, key string, l wire.CleanupLine, force bool) (string, string, error) {
+func (c *Cleaner) deleteRemote(ctx context.Context, key string, l CleanupLine, force bool) (string, string, error) {
 	repo, name, _ := strings.Cut(strings.TrimPrefix(l.ID, "remote|"), "|")
 	if err := c.branchStops(ctx, key, force); err != nil {
 		return "", "", err
@@ -282,13 +281,13 @@ func (c *Cleaner) deleteRemote(ctx context.Context, key string, l wire.CleanupLi
 	case read.err != nil:
 		return "", "", read.err
 	case read.open != nil:
-		return "", "", fmt.Errorf("PR #%d is still open.", read.open.Number)
+		return "", "", fmt.Errorf("PR #%d is still open.", read.open.Number) //nolint:staticcheck // a person reads the text
 	case read.merged == nil:
-		return "", "", errors.New("No merged pull request has this branch.")
+		return "", "", errors.New("No merged pull request has this branch.") //nolint:staticcheck // a person reads the text
 	case read.tip == "":
-		return "", "", errors.New("It is gone.")
+		return "", "", errors.New("It is gone.") //nolint:staticcheck // a person reads the text
 	case read.tip != read.merged.HeadSHA:
-		return "", "", fmt.Errorf("It has a commit after the merge of PR #%d.", read.merged.Number)
+		return "", "", fmt.Errorf("It has a commit after the merge of PR #%d.", read.merged.Number) //nolint:staticcheck // a person reads the text
 	}
 	host, branches, err := c.host(ctx, repo)
 	if err != nil {
@@ -299,107 +298,10 @@ func (c *Cleaner) deleteRemote(ctx context.Context, key string, l wire.CleanupLi
 	}
 	// The main checkout forgets origin/<name>.
 	if _, err := c.git.Run(ctx, l.Folder, "branch", "-dr", "origin/"+name); err != nil {
-		c.o.Log.Debug("cleanup: origin branch stays", "repo", filepath.Base(l.Folder), "branch", name, "err", err)
+		c.o.Log.Debug("cleanup: origin branch stays", "repo", filepath.Base(l.Folder), "branch", name, "err", err) //nolint:sloglint // the line stays as it was
 	}
 	c.mu.Lock()
 	delete(c.reads, l.Folder+"|"+name)
 	c.mu.Unlock()
 	return "Deleted remote branch " + name + " of " + repo, repo, nil
-}
-
-// Actions gives the entries of the table that list and remove.
-func (c *Cleaner) Actions() []action.Spec {
-	key := action.Arg{Name: "key", Type: action.String, Help: "The item key, for example OVERSIRE-12."}
-	need := key
-	need.Required = true
-	return []action.Spec{
-		{ID: "worktree.lines", Title: "Cleanup lines", Kind: action.Read, Command: "worktree rm --dry-run", Args: []action.Arg{key}, Run: c.read,
-			Help: "Lists what a finished item left behind: terminals, Orca cards, worktrees, worktree groups, branches and pull requests, " +
-				"and for each line if it is safe to remove. With no `key`: each finished item that left something behind."},
-		{ID: "worktree.remove", Title: "Remove worktree", Kind: action.Outward, Command: "worktree rm", HumanOnly: true, Run: c.removeAction,
-			Help: "Removes the finished worktrees of the item, its Orca cards and panes, and its merged branches. `force` also removes " +
-				"worktrees with changes that are not in the base branch. `lines` limits the cleanup lines. A worktree group goes " +
-				"only when `lines` names it, and `force` does not apply to it.",
-			Args: []action.Arg{need, {Name: "force", Type: action.Bool, Help: "Remove also the lines that are not safe."},
-				{Name: "lines", Type: action.Strings, Help: "Cleanup line ids. Empty: all lines."}}},
-		{ID: "worktree.list", Title: "Worktrees", Kind: action.Read, Command: "worktree ls --all", Run: c.list,
-			Help: "Gives the git worktrees of each machine of the group, and the worktree group of each item. " +
-				"An offline machine and one with an old daemon give no worktrees."},
-	}
-}
-
-func (c *Cleaner) read(ctx context.Context, call action.Call) (action.Answer, error) {
-	var in struct{ Key string }
-	if err := call.Decode(&in); err != nil {
-		return action.Answer{}, err
-	}
-	items := map[string][]wire.CleanupLine{}
-	var err error
-	summary := ""
-	if in.Key == "" {
-		items, err = c.Pending(ctx)
-		summary = fmt.Sprintf("%d finished items have something to clean up.", len(items))
-		if len(items) == 1 {
-			summary = "1 finished item has something to clean up."
-		}
-	} else {
-		key, bad := session.NormalKey(in.Key)
-		if bad != nil {
-			return action.Answer{}, action.NotAllowed("%s", bad)
-		}
-		var lines []wire.CleanupLine
-		lines, err = c.Lines(ctx, key)
-		items[key] = lines
-		switch len(lines) {
-		case 0:
-			summary = key + " has nothing to clean up."
-		case 1:
-			summary = "1 cleanup line of " + key + "."
-		default:
-			summary = fmt.Sprintf("%d cleanup lines of %s.", len(lines), key)
-		}
-	}
-	if err != nil {
-		return action.Answer{}, err
-	}
-	return action.Answer{Summary: summary, Data: map[string]any{"items": items}}, nil
-}
-
-func (c *Cleaner) removeAction(ctx context.Context, call action.Call) (action.Answer, error) {
-	var in struct {
-		Key   string
-		Force bool
-		Lines []string
-	}
-	if err := call.Decode(&in); err != nil {
-		return action.Answer{}, err
-	}
-	key := strings.ToUpper(strings.TrimSpace(in.Key))
-	if key == "" {
-		return action.Answer{}, action.NotAllowed("Give the item key.")
-	}
-	all, err := c.Lines(ctx, key)
-	if err != nil {
-		return action.Answer{}, err
-	}
-	lines := slices.DeleteFunc(all, func(l wire.CleanupLine) bool {
-		named := slices.Contains(in.Lines, l.ID)
-		return !l.Removable || !l.Safe && !in.Force || len(in.Lines) > 0 && !named || l.Kind == wire.CleanupGroup && !named
-	})
-	if len(lines) == 0 {
-		safe := " that is safe"
-		if in.Force {
-			safe = ""
-		}
-		return action.Answer{}, action.NotAllowed("%s has nothing to remove%s.", key, safe)
-	}
-	done, errs := c.Run(ctx, call.Who, key, lines, in.Force)
-	if len(errs) > 0 {
-		return action.Answer{}, errors.Join(errs...)
-	}
-	things := "things"
-	if len(done) == 1 {
-		things = "thing"
-	}
-	return action.Answer{Summary: fmt.Sprintf("Removed %d %s of %s.", len(done), things, key), Data: map[string]any{"done": done}}, nil
 }
