@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -655,7 +654,7 @@ var appTab = session.LaunchTab{Key: "epic:e1", Title: "DIS · Discovery v0"}
 func tabSetup(t *testing.T) (*Orca, *replay) {
 	t.Helper()
 	o, r := setup()
-	o.log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	o.log = slog.New(slog.DiscardHandler)
 	o.WithTabs(NewTabBook(filepath.Join(t.TempDir(), "orca-tabs.json")))
 	return o, r
 }
@@ -1334,7 +1333,7 @@ func TestLaunchAgentFindsTheItemWorkspace(t *testing.T) {
 	// With no tab, the agent starts in the card of the item, found or made as a normal start does.
 	const card = "88171858-3683-42ea-90f2-bb9e46c8a73e::/Users/ada/Projects/app::workspace:0717323b"
 	o, r := setup()
-	o.log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	o.log = slog.New(slog.DiscardHandler)
 	launchReplies(t, r, recorded(t, "agent-launch.json"))
 	r.on("worktree ps", `{"ok":true,"result":{"worktrees":[{"worktreeId":"`+card+`","path":"`+appRepo+`","displayName":"CAR-153"}]}}`)
 	req := agentRequest()

@@ -168,7 +168,7 @@ func (o *Orca) RemoveWorkspace(ctx context.Context, id string, force, runHooks b
 		return none, fmt.Errorf("%w: Orca has no workspace %s", runtime.ErrNotFound, id)
 	}
 	if found.IsMain {
-		return none, errors.New("OverSire does not remove the main checkout of a repo.")
+		return none, errors.New("OverSire does not remove the main checkout of a repo.") //nolint:staticcheck // a person reads the text
 	}
 	args := []string{"worktree", "rm", "--worktree", "id:" + id}
 	if force {

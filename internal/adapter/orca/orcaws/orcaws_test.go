@@ -59,7 +59,7 @@ func TestCallAndStream(t *testing.T) {
 		switch r.Method {
 		case "echo":
 			p.Keepalive()
-			p.Reply(r.ID, json.RawMessage(r.Params), false)
+			p.Reply(r.ID, r.Params, false)
 		case "count":
 			for i := range 3 {
 				p.Reply(r.ID, map[string]int{"n": i}, true)

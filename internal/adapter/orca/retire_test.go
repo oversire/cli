@@ -2,7 +2,6 @@ package orca
 
 import (
 	"context"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -27,7 +26,7 @@ const (
 	closeRefused = `{"ok":false,"error":{"code":"runtime_unavailable","message":"Orca is not running"}}`
 )
 
-var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+var quiet = slog.New(slog.DiscardHandler)
 
 func closedTerminals(r *replay) []string {
 	var out []string

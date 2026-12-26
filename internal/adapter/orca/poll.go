@@ -23,7 +23,7 @@ const PollEvery = time.Second
 const pollFailures = 5
 
 // The Orca error codes of a terminal that is gone.
-var goneTerminal = []string{"terminal_not_found", "terminal_handle_stale"}
+var goneTerminal = []string{"terminal_not_found", "terminal_handle_stale"} //nolint:gochecknoglobals // a list that no one writes
 
 // PollReason tells the user why the view is text only.
 const PollReason = "Orca does not let the daemon pair by itself. The view is text only."
@@ -88,7 +88,7 @@ func (o *Orca) RetryStream(ctx context.Context) {
 // PairStream keeps a runtime pairing link from Orca › Settings.
 func (o *Orca) PairStream(ctx context.Context, link string) error {
 	if o.pairing == nil {
-		return errors.New("This daemon cannot keep an Orca pairing.")
+		return errors.New("This daemon cannot keep an Orca pairing.") //nolint:staticcheck // a person reads the text
 	}
 	return o.pairing.Pair(ctx, link)
 }

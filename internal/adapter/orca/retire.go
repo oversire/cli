@@ -17,6 +17,12 @@ const coordinatorTitle = "oversire-coordinator"
 // worker in the journal that did not settle, then deletes the journal. It also closes each live coordinator
 // terminal. A failed close keeps the journal, so the next start tries again.
 func (o *Orca) RetireWorkers(ctx context.Context, journal string, log *slog.Logger) {
+	o.closeWorkers(ctx, journal, log)
+	o.closeCoordinators(ctx, log)
+}
+
+// closeWorkers closes the terminals of the open workers of the journal, then deletes it.
+func (o *Orca) closeWorkers(ctx context.Context, journal string, log *slog.Logger) {
 	if data, err := os.ReadFile(journal); err == nil {
 		var book map[string]struct {
 			Handle struct {
@@ -35,26 +41,29 @@ func (o *Orca) RetireWorkers(ctx context.Context, journal string, log *slog.Logg
 				err = nil
 			}
 			keep = keep || err != nil
-			log.Info("retire worker: close terminal", "worker", id, "terminal", e.Handle.Terminal, "err", err)
+			log.InfoContext(ctx, "retire worker: close terminal", "worker", id, "terminal", e.Handle.Terminal, "err", err)
 		}
 		if !keep {
 			err := os.Remove(journal)
-			log.Info("retire worker: delete journal", "path", journal, "err", err)
+			log.InfoContext(ctx, "retire worker: delete journal", "path", journal, "err", err)
 		}
 	}
+}
+
+func (o *Orca) closeCoordinators(ctx context.Context, log *slog.Logger) {
 	var list struct{ Terminals []terminal }
 	if s, ok := o.firstRead(ctx); ok && len(s.Terminals) < gateLimit {
 		for _, t := range s.Terminals {
 			list.Terminals = append(list.Terminals, terminal{Handle: t.Handle, Title: t.Title, Orphaned: t.Orphaned})
 		}
 	} else if err := o.callInto(ctx, 20*time.Second, &list, "terminal", "list", "--limit", "1000"); err != nil {
-		log.Warn("retire worker: list terminals", "err", err)
+		log.WarnContext(ctx, "retire worker: list terminals", "err", err)
 		return
 	}
 	for _, t := range list.Terminals {
 		if t.Title == coordinatorTitle && !t.Orphaned {
 			err := o.Stop(ctx, session.SessionRef{ID: t.Handle})
-			log.Info("retire worker: close coordinator", "terminal", t.Handle, "err", err)
+			log.InfoContext(ctx, "retire worker: close coordinator", "terminal", t.Handle, "err", err)
 		}
 	}
 }

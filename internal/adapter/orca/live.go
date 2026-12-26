@@ -92,11 +92,11 @@ func next(replies <-chan orcaws.Reply, c *orcaws.Conn) (liveEvent, error) {
 		if err := c.Err(); err != nil {
 			return e, err
 		}
-		return e, errors.New("The Orca stream ended.")
+		return e, errors.New("The Orca stream ended.") //nolint:staticcheck // a person reads the text
 	case !r.OK && r.Error != nil:
 		return e, r.Error
 	case !r.OK:
-		return e, errors.New("Orca refused the stream.")
+		return e, errors.New("Orca refused the stream.") //nolint:staticcheck // a person reads the text
 	}
 	return e, json.Unmarshal(r.Result, &e)
 }
@@ -198,7 +198,7 @@ func (l *Live) Write(ctx context.Context, in []byte) error {
 			return err
 		}
 		if r.Send.Accepted != nil && !*r.Send.Accepted {
-			return errors.New("Orca did not take the input. The terminal is locked to another client.")
+			return errors.New("Orca did not take the input. The terminal is locked to another client.") //nolint:staticcheck // a person reads the text
 		}
 	}
 	return nil

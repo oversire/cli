@@ -3,7 +3,6 @@ package orca
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"slices"
 	"testing"
@@ -18,7 +17,7 @@ import (
 func agentSetup(t *testing.T) (*Orca, *replay) {
 	t.Helper()
 	o, r := setup()
-	o.log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	o.log = slog.New(slog.DiscardHandler)
 	r.on("agent installed", recorded(t, "agent-installed.json"))
 	return o, r
 }

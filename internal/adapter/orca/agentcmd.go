@@ -62,7 +62,7 @@ func opencodeConfig(base, model string) (string, error) {
 	cfg := map[string]json.RawMessage{}
 	if strings.TrimSpace(base) != "" {
 		if err := json.Unmarshal([]byte(base), &cfg); err != nil || cfg == nil {
-			return "", errors.New("The OPENCODE_CONFIG_CONTENT of the daemon is not a JSON object.")
+			return "", errors.New("The OPENCODE_CONFIG_CONTENT of the daemon is not a JSON object.") //nolint:staticcheck // a person reads the text
 		}
 	}
 	cfg["model"], _ = json.Marshal(model)
@@ -71,7 +71,7 @@ func opencodeConfig(base, model string) (string, error) {
 		return "", err
 	}
 	if len(out) > opencodeConfigMax {
-		return "", fmt.Errorf("The opencode config is over %d bytes.", opencodeConfigMax)
+		return "", fmt.Errorf("The opencode config is over %d bytes.", opencodeConfigMax) //nolint:staticcheck // a person reads the text
 	}
 	return string(out), nil
 }
@@ -81,22 +81,22 @@ func opencodeConfig(base, model string) (string, error) {
 func checkRuntimeAgent(r session.LaunchRequest) error {
 	id := r.RuntimeAgent
 	if !agentName.MatchString(id) {
-		return fmt.Errorf("The agent kind %q is not valid.", id)
+		return fmt.Errorf("The agent kind %q is not valid.", id) //nolint:staticcheck // a person reads the text
 	}
 	switch {
 	case r.Command != "":
-		return fmt.Errorf("The agent kind %s starts itself, so it takes no command.", id)
+		return fmt.Errorf("The agent kind %s starts itself, so it takes no command.", id) //nolint:staticcheck // a person reads the text
 	case len(r.Env) > 0 || len(r.EnvSecrets) > 0:
-		return fmt.Errorf("The agent kind %s starts itself, so it takes no env.", id)
+		return fmt.Errorf("The agent kind %s starts itself, so it takes no env.", id) //nolint:staticcheck // a person reads the text
 	case r.DefinedAccount != "":
-		return fmt.Errorf("The agent kind %s starts itself, so it takes no account.", id)
+		return fmt.Errorf("The agent kind %s starts itself, so it takes no account.", id) //nolint:staticcheck // a person reads the text
 	case r.Effort != "" && r.Model == "":
-		return fmt.Errorf("The effort of %s needs a model.", id)
+		return fmt.Errorf("The effort of %s needs a model.", id) //nolint:staticcheck // a person reads the text
 	}
 	// The values go into the command of a pane.
 	for _, v := range []struct{ value, label string }{{r.Model, "model"}, {r.Effort, "effort"}} {
 		if v.value != "" && !modelValue.MatchString(v.value) {
-			return fmt.Errorf("The %s %q is not valid.", v.label, v.value)
+			return fmt.Errorf("The %s %q is not valid.", v.label, v.value) //nolint:staticcheck // a person reads the text
 		}
 	}
 	return nil
@@ -115,7 +115,7 @@ func (o *Orca) WithStartScripts(dir string) *Orca {
 // is not a user command, so checkCommand does not apply to it.
 func (o *Orca) startScript(dir string, env map[string]string, argv []string) (string, error) {
 	if o.scripts == "" {
-		return "", errors.New("This Orca driver has no folder for a start script, so it cannot set the env of an agent.")
+		return "", errors.New("This Orca driver has no folder for a start script, so it cannot set the env of an agent.") //nolint:staticcheck // a person reads the text
 	}
 	var s strings.Builder
 	s.WriteString("#!/bin/sh\nrm -f -- \"$0\"\n")

@@ -186,29 +186,11 @@ func (o *Orca) ID() string { return ID }
 // it its model, else in its own tab through launchAgent, and the note says why.
 func (o *Orca) Launch(ctx context.Context, _ runtime.Order, r session.LaunchRequest) (runtime.Started, error) {
 	var none runtime.Started
-	name := r.WorkspaceName()
-	if r.InPlace {
-		name = r.Title
-	}
-	if name == "" {
-		return none, errors.New("A launch needs a name or an item.")
-	}
-	if !agentName.MatchString(r.Agent) {
-		return none, fmt.Errorf("The agent name %q is not valid.", r.Agent)
-	}
-	title := r.Title
-	if title == "" {
-		title = name
-	}
-	command := AgentCommand(r.Agent, name)
-	if r.Command != "" {
-		if err := checkCommand(r.Agent, r.Command); err != nil {
-			return none, err
-		}
-		command = r.Command
+	name, title, command, err := launchNames(r)
+	if err != nil {
+		return none, err
 	}
 	var env map[string]string
-	var err error
 	if r.RuntimeAgent != "" {
 		if err := checkRuntimeAgent(r); err != nil {
 			return none, err
@@ -232,37 +214,47 @@ func (o *Orca) Launch(ctx context.Context, _ runtime.Order, r session.LaunchRequ
 	if o.host != nil {
 		return o.launchInVisor(ctx, r, name, title, command, env)
 	}
+	return o.launchInTerminal(ctx, r, name, title, command, env)
+}
+
+// launchNames checks the request. It gives the workspace name, the tab title and the start command.
+func launchNames(r session.LaunchRequest) (name, title, command string, err error) {
+	name = r.WorkspaceName()
+	if r.InPlace {
+		name = r.Title
+	}
+	if name == "" {
+		return "", "", "", errors.New("A launch needs a name or an item.") //nolint:staticcheck // a person reads the text
+	}
+	if !agentName.MatchString(r.Agent) {
+		return "", "", "", fmt.Errorf("The agent name %q is not valid.", r.Agent) //nolint:staticcheck // a person reads the text
+	}
+	title = r.Title
+	if title == "" {
+		title = name
+	}
+	command = AgentCommand(r.Agent, name)
+	if r.Command != "" {
+		if err := checkCommand(r.Agent, r.Command); err != nil {
+			return "", "", "", err
+		}
+		command = r.Command
+	}
+	return name, title, command, nil
+}
+
+// launchInTerminal starts the session with no visor: the driver makes the terminal and sends the prompt.
+func (o *Orca) launchInTerminal(ctx context.Context, r session.LaunchRequest, name, title, command string, env map[string]string) (runtime.Started, error) {
+	var none runtime.Started
 	if r.DefinedAccount != "" {
-		return none, fmt.Errorf("This Orca driver has no visor, so it cannot start an agent with the account %s.", r.DefinedAccount)
+		return none, fmt.Errorf("This Orca driver has no visor, so it cannot start an agent with the account %s.", r.DefinedAccount) //nolint:staticcheck // a person reads the text
 	}
 	if len(r.Env) > 0 {
-		return none, errors.New("This Orca driver has no visor, so it cannot set the env of an agent.")
+		return none, errors.New("This Orca driver has no visor, so it cannot set the env of an agent.") //nolint:staticcheck // a person reads the text
 	}
-
-	var t terminal
-	switch {
-	case r.Tab != nil:
-		if command, err = o.paneCommand(cmp.Or(r.WorkDir, r.Repo), env, command); err != nil {
-			return none, err
-		}
-		if t, err = o.tabTerminal(ctx, r, command); err != nil {
-			return none, err
-		}
-	case r.InPlace:
-		// The terminal opens in the folder Repo, so the start script needs no cd.
-		if command, err = o.paneCommand("", env, command); err != nil {
-			return none, err
-		}
-		if t, err = o.createTerminal(ctx, "path:"+r.Repo, title, command); err != nil {
-			return none, err
-		}
-	default:
-		if command, err = o.paneCommand("", env, command); err != nil {
-			return none, err
-		}
-		if t, err = o.workspaceTerminal(ctx, r, name, title, command); err != nil {
-			return none, err
-		}
+	t, err := o.openTerminal(ctx, r, name, title, command, env)
+	if err != nil {
+		return none, err
 	}
 	ref := session.SessionRef{Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: ID, ID: account}, ID: t.Worktree}, ID: t.Handle}
 	if err := o.waitIdle(ctx, t.Handle, name); err != nil {
@@ -270,9 +262,31 @@ func (o *Orca) Launch(ctx context.Context, _ runtime.Order, r session.LaunchRequ
 	}
 	started, err := o.sendPrompt(ctx, ref, r.Prompt)
 	if err != nil {
-		return none, o.abandon(ctx, t.Handle, fmt.Errorf("The agent started in %s, but Orca did not send the prompt: %w", name, err))
+		return none, o.abandon(ctx, t.Handle, fmt.Errorf("The agent started in %s, but Orca did not send the prompt: %w", name, err)) //nolint:staticcheck // a person reads the text
 	}
 	return runtime.Started{Session: ref, PaneKey: t.paneKey(), TurnStarted: started}, nil
+}
+
+// openTerminal runs the command in a pane of a tab, in a terminal of the folder, or in the workspace.
+func (o *Orca) openTerminal(ctx context.Context, r session.LaunchRequest, name, title, command string, env map[string]string) (terminal, error) {
+	var err error
+	switch {
+	case r.Tab != nil:
+		if command, err = o.paneCommand(cmp.Or(r.WorkDir, r.Repo), env, command); err != nil {
+			return terminal{}, err
+		}
+		return o.tabTerminal(ctx, r, command)
+	case r.InPlace:
+		// The terminal opens in the folder Repo, so the start script needs no cd.
+		if command, err = o.paneCommand("", env, command); err != nil {
+			return terminal{}, err
+		}
+		return o.createTerminal(ctx, "path:"+r.Repo, title, command)
+	}
+	if command, err = o.paneCommand("", env, command); err != nil {
+		return terminal{}, err
+	}
+	return o.workspaceTerminal(ctx, r, name, title, command)
 }
 
 // inDir makes the command start in dir. The driver uses it after checkCommand, which refuses the operator.
@@ -309,13 +323,7 @@ func (o *Orca) launchAgent(ctx context.Context, r session.LaunchRequest, title s
 	if r.Effort != "" {
 		args = append(args, "--effort", r.Effort)
 	}
-	raw, err := o.call(ctx, launchWait, args...)
-	var e *Error
-	if errors.As(err, &e) && e.Code == "agent_session_operation_unknown" && e.OperationID != "" {
-		// A lost reply does not mean that the launch failed: Orca runs the same launch again.
-		o.log.Info("orca: the reply of the launch was lost; wait for the launch", "operation", e.OperationID)
-		raw, err = o.call(ctx, launchWait, append(args, "--retry-launch", e.OperationID)...)
-	}
+	raw, err := o.runLaunch(ctx, args)
 	if err != nil {
 		return none, err
 	}
@@ -337,12 +345,23 @@ func (o *Orca) launchAgent(ctx context.Context, r session.LaunchRequest, title s
 		return none, errors.New("Orca did not give the terminal of " + id + ".")
 	}
 	if _, err := o.call(ctx, 20*time.Second, "terminal", "rename", "--terminal", made.Outcome.Handle, "--title", title); err != nil {
-		o.log.Warn("orca: tab title", "terminal", made.Outcome.Handle, "err", err)
+		o.log.WarnContext(ctx, "orca: tab title", "terminal", made.Outcome.Handle, "err", err)
 	}
 	ref := session.SessionRef{Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: ID, ID: account}, ID: cmp.Or(made.WorktreeID, strings.TrimPrefix(sel, "id:"))}, ID: made.Outcome.Handle}
 	// handed-to-terminal: the prompt rode the launch command of the agent, so a turn starts.
 	turn := r.Prompt != "" && made.Prompt.Outcome == "handed-to-terminal"
 	return runtime.Started{Session: ref, PaneKey: made.Outcome.PaneKey, TurnStarted: turn}, nil
+}
+
+// runLaunch runs `agent launch`. A lost reply does not mean that the launch failed: Orca runs the same launch again.
+func (o *Orca) runLaunch(ctx context.Context, args []string) (json.RawMessage, error) {
+	raw, err := o.call(ctx, launchWait, args...)
+	var e *Error
+	if errors.As(err, &e) && e.Code == "agent_session_operation_unknown" && e.OperationID != "" {
+		o.log.InfoContext(ctx, "orca: the reply of the launch was lost; wait for the launch", "operation", e.OperationID)
+		return o.call(ctx, launchWait, append(args, "--retry-launch", e.OperationID)...)
+	}
+	return raw, err
 }
 
 // agentWorkspace gives the Orca workspace of an own-tab start: the main workspace of the repo for a tab
@@ -404,7 +423,7 @@ func (o *Orca) launchInVisor(ctx context.Context, r session.LaunchRequest, name,
 	}
 	s, err := o.host.Start(ctx, spec)
 	if err != nil {
-		return none, fmt.Errorf("The agent did not start in %s: %w", name, err)
+		return none, fmt.Errorf("The agent did not start in %s: %w", name, err) //nolint:staticcheck // a person reads the text
 	}
 	pane, handle, worktree, _ := o.backend.Binding(s.ID)
 	ref := session.SessionRef{Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: ID, ID: account}, ID: worktree}, ID: handle}
@@ -448,9 +467,9 @@ func (o *Orca) sendPrompt(ctx context.Context, s session.SessionRef, text string
 // abandon closes the terminal of a failed launch, so that a retry does not add a second agent.
 func (o *Orca) abandon(ctx context.Context, handle string, err error) error {
 	if _, cerr := o.call(context.WithoutCancel(ctx), 20*time.Second, "terminal", "close", "--terminal", handle); cerr != nil {
-		return fmt.Errorf("%w The new terminal is still open in Orca.", err)
+		return fmt.Errorf("%w The new terminal is still open in Orca.", err) //nolint:staticcheck // a person reads the text
 	}
-	return fmt.Errorf("%w OverSire closed the new terminal.", err)
+	return fmt.Errorf("%w OverSire closed the new terminal.", err) //nolint:staticcheck // a person reads the text
 }
 
 // terminal is one row of `terminal list`, or the terminal of `terminal create`.
@@ -516,7 +535,7 @@ func (o *Orca) createTerminal(ctx context.Context, worktree, title, command stri
 		return terminal{}, err
 	}
 	if made.Terminal.Handle == "" {
-		return terminal{}, errors.New("Orca made no terminal.")
+		return terminal{}, errors.New("Orca made no terminal.") //nolint:staticcheck // a person reads the text
 	}
 	if made.Terminal.Worktree == "" {
 		made.Terminal.Worktree = strings.TrimPrefix(worktree, "id:")
@@ -585,7 +604,7 @@ func (o *Orca) createWorkspace(ctx context.Context, r session.LaunchRequest) (st
 		return "", err
 	}
 	if made.Worktree.ID == "" {
-		return "", errors.New("Orca made no workspace.")
+		return "", errors.New("Orca made no workspace.") //nolint:staticcheck // a person reads the text
 	}
 	return made.Worktree.ID, nil
 }
@@ -653,7 +672,7 @@ func AgentCommand(agent, name string) string {
 }
 
 // shellOperators may not show in a start command, also not in quotes.
-var shellOperators = []string{";", "|", "&", "`", "$(", ">", "<", "\n"}
+var shellOperators = []string{";", "|", "&", "`", "$(", ">", "<", "\n"} //nolint:gochecknoglobals // a list that no one writes
 
 // checkCommand accepts a start command only if its first word is the agent (or a path to it) and it has no shell operator.
 func checkCommand(agent, cmd string) error {
@@ -662,12 +681,12 @@ func checkCommand(agent, cmd string) error {
 			if op == "\n" {
 				op = "newline"
 			}
-			return fmt.Errorf("The command has the shell operator %s. The runner does not run it.", op)
+			return fmt.Errorf("The command has the shell operator %s. The runner does not run it.", op) //nolint:staticcheck // a person reads the text
 		}
 	}
 	words := strings.Fields(cmd)
 	if len(words) == 0 || (words[0] != agent && !strings.HasSuffix(words[0], "/"+agent)) {
-		return fmt.Errorf("The command must start with %s.", agent)
+		return fmt.Errorf("The command must start with %s.", agent) //nolint:staticcheck // a person reads the text
 	}
 	return nil
 }
@@ -680,8 +699,8 @@ var (
 
 // Flags that set the model or the effort on some CLI. A command with one of them keeps its own value.
 var (
-	modelFlags  = []string{"--model", "-m"}
-	effortFlags = []string{"--effort", "--thinking", "--reasoning-effort", "model_reasoning_effort"}
+	modelFlags  = []string{"--model", "-m"}                                                          //nolint:gochecknoglobals // a list that no one writes
+	effortFlags = []string{"--effort", "--thinking", "--reasoning-effort", "model_reasoning_effort"} //nolint:gochecknoglobals // a list that no one writes
 )
 
 // withModel adds the agent-wire model and effort flags of the base CLI to the command.
@@ -690,7 +709,7 @@ var (
 func withModel(agent, command, model, effort string) (string, error) {
 	h := agentwire.Harness(agent)
 	if model != "" && slices.Contains(agentwire.Harnesses(), h) && len(agentwire.ModelArgs(h, model, "")) == 0 {
-		return "", fmt.Errorf("OverSire cannot give a model to %s. Pick %s (Orca) to use a model.", agent, agent)
+		return "", fmt.Errorf("OverSire cannot give a model to %s. Pick %s (Orca) to use a model.", agent, agent) //nolint:staticcheck // a person reads the text
 	}
 	words := strings.Fields(command)
 	var add []string
@@ -706,7 +725,7 @@ func withModel(agent, command, model, effort string) (string, error) {
 			continue
 		}
 		if !modelValue.MatchString(v.value) {
-			return "", fmt.Errorf("The %s %q is not valid.", v.label, v.value)
+			return "", fmt.Errorf("The %s %q is not valid.", v.label, v.value) //nolint:staticcheck // a person reads the text
 		}
 		for _, a := range v.args {
 			add = append(add, shellValue(a))
@@ -755,10 +774,10 @@ func (o *Orca) Send(ctx context.Context, p session.SendPayload) error {
 // Submit types the text into the terminal. Orca has no permission prompts, so a permission answer fails.
 func (o *Orca) Submit(ctx context.Context, p session.SendPayload) (bool, error) {
 	if p.Permission != nil {
-		return false, errors.New("The orca runtime has no permission prompts. Answer the agent in its terminal.")
+		return false, errors.New("The orca runtime has no permission prompts. Answer the agent in its terminal.") //nolint:staticcheck // a person reads the text
 	}
 	if p.Answer != nil {
-		return false, errors.New("The orca runtime has no runner questions. Answer the agent in Orca.")
+		return false, errors.New("The orca runtime has no runner questions. Answer the agent in Orca.") //nolint:staticcheck // a person reads the text
 	}
 	defer o.reads.Clear(p.Session.ID)
 	if id, ok := o.visorSession(ctx, p.Session.ID); ok {
@@ -851,7 +870,7 @@ func (o *Orca) History(ctx context.Context, s session.SessionRef, b session.Hist
 	}
 	t := shown.Terminal
 	if t.AgentIdentity == "" {
-		return none, fmt.Errorf("Orca knows no agent in the terminal %s.", s.ID)
+		return none, fmt.Errorf("Orca knows no agent in the terminal %s.", s.ID) //nolint:staticcheck // a person reads the text
 	}
 	reader, err := o.digests(t.AgentIdentity)
 	if err != nil {
@@ -860,7 +879,7 @@ func (o *Orca) History(ctx context.Context, s session.SessionRef, b session.Hist
 	// The agent puts a status glyph in front of the session name.
 	name := strings.TrimLeftFunc(t.Title, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 	if name == "" || t.WorktreePath == "" {
-		return none, fmt.Errorf("Orca gives no session name or path for the terminal %s.", s.ID)
+		return none, fmt.Errorf("Orca gives no session name or path for the terminal %s.", s.ID) //nolint:staticcheck // a person reads the text
 	}
 	for _, path := range []string{t.WorktreePath, ""} {
 		hits, err := o.search(ctx, name, t.AgentIdentity, path)
@@ -872,12 +891,12 @@ func (o *Orca) History(ctx context.Context, s session.SessionRef, b session.Hist
 				continue
 			}
 			if h.Source.FilePath == "" {
-				return none, fmt.Errorf("Orca gives no transcript path for the session %q.", name)
+				return none, fmt.Errorf("Orca gives no transcript path for the session %q.", name) //nolint:staticcheck // a person reads the text
 			}
 			return reader.Digest(h.Source.FilePath, &b, session.DigestFromRunner)
 		}
 	}
-	return none, fmt.Errorf("Orca found no %s session %q at %s.", t.AgentIdentity, name, t.WorktreePath)
+	return none, fmt.Errorf("Orca found no %s session %q at %s.", t.AgentIdentity, name, t.WorktreePath) //nolint:staticcheck // a person reads the text
 }
 
 // searchHit is one session that orca search gives.

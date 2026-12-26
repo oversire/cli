@@ -30,13 +30,13 @@ type Offer struct {
 func ParseLink(link string) (Offer, error) {
 	link = strings.TrimSpace(link)
 	if link == "" || len(link) > maxLink {
-		return Offer{}, errors.New("The pairing link is empty or too long.")
+		return Offer{}, errors.New("The pairing link is empty or too long.") //nolint:staticcheck // a person reads the text
 	}
 	code := link
 	if strings.HasPrefix(strings.ToLower(link), "orca://") {
 		u, err := url.Parse(link)
 		if err != nil || u.Host != "pair" || (u.Path != "" && u.Path != "/") {
-			return Offer{}, errors.New("The pairing link must start with orca://pair.")
+			return Offer{}, errors.New("The pairing link must start with orca://pair.") //nolint:staticcheck // a person reads the text
 		}
 		if code = u.Query().Get("code"); code == "" {
 			code = u.Fragment
@@ -50,24 +50,24 @@ func ParseCode(code string) (Offer, error) {
 	code = strings.TrimRight(strings.NewReplacer("+", "-", "/", "_").Replace(code), "=")
 	b, err := base64.RawURLEncoding.DecodeString(code)
 	if err != nil {
-		return Offer{}, errors.New("The pairing code is not valid.")
+		return Offer{}, errors.New("The pairing code is not valid.") //nolint:staticcheck // a person reads the text
 	}
 	var o struct {
 		Offer
 		Relay json.RawMessage `json:"relay"`
 	}
 	if err := json.Unmarshal(b, &o); err != nil {
-		return Offer{}, errors.New("The pairing code is not valid.")
+		return Offer{}, errors.New("The pairing code is not valid.") //nolint:staticcheck // a person reads the text
 	}
 	switch {
 	case o.V != OfferVersion:
-		return Offer{}, fmt.Errorf("The pairing link has version %d. The daemon reads version %d.", o.V, OfferVersion)
+		return Offer{}, fmt.Errorf("The pairing link has version %d. The daemon reads version %d.", o.V, OfferVersion) //nolint:staticcheck // a person reads the text
 	case o.Scope == "mobile":
-		return Offer{}, errors.New("This is a mobile pairing link. In Orca, open Settings and make a runtime pairing link.")
+		return Offer{}, errors.New("This is a mobile pairing link. In Orca, open Settings and make a runtime pairing link.") //nolint:staticcheck // a person reads the text
 	case len(o.Relay) > 0 && string(o.Relay) != "null":
-		return Offer{}, errors.New("The daemon cannot pair through the Orca relay. Make a link for this computer only.")
+		return Offer{}, errors.New("The daemon cannot pair through the Orca relay. Make a link for this computer only.") //nolint:staticcheck // a person reads the text
 	case o.Endpoint == "" || o.DeviceToken == "" || o.PublicKey == "":
-		return Offer{}, errors.New("The pairing link has no endpoint, token or key.")
+		return Offer{}, errors.New("The pairing link has no endpoint, token or key.") //nolint:staticcheck // a person reads the text
 	}
 	if _, err := o.hostKey(); err != nil {
 		return Offer{}, err
@@ -87,7 +87,7 @@ func (o Offer) Code() string {
 func (o Offer) hostKey() (*[32]byte, error) {
 	b, err := base64.StdEncoding.DecodeString(o.PublicKey)
 	if err != nil || len(b) != 32 {
-		return nil, errors.New("The pairing link has a bad Orca key.")
+		return nil, errors.New("The pairing link has a bad Orca key.") //nolint:staticcheck // a person reads the text
 	}
 	var k [32]byte
 	copy(k[:], b)
@@ -98,7 +98,7 @@ func (o Offer) hostKey() (*[32]byte, error) {
 func (o Offer) endpoint() (string, error) {
 	u, err := url.Parse(o.Endpoint)
 	if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Host == "" {
-		return "", fmt.Errorf("The pairing link has a bad endpoint %q.", o.Endpoint)
+		return "", fmt.Errorf("The pairing link has a bad endpoint %q.", o.Endpoint) //nolint:staticcheck // a person reads the text
 	}
 	switch u.Hostname() {
 	case "0.0.0.0", "::":

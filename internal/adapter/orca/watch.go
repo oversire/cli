@@ -100,14 +100,8 @@ func (w *Watcher) Run(ctx context.Context) error {
 	due := true
 	for {
 		if due {
-			if !last.IsZero() {
-				if gap := watchMinGap - w.clock.Now().Sub(last); gap > 0 {
-					select {
-					case <-ctx.Done():
-						return nil
-					case <-w.clock.After(gap):
-					}
-				}
+			if !w.pause(ctx, last) {
+				return nil
 			}
 			// This poll also serves the hints that came before it.
 			select {
@@ -135,6 +129,23 @@ func (w *Watcher) Run(ctx context.Context) error {
 			}
 			beat = now
 		}
+	}
+}
+
+// pause waits until watchMinGap is over after the poll at last. It is false when ctx ends first.
+func (w *Watcher) pause(ctx context.Context, last time.Time) bool {
+	if last.IsZero() {
+		return true
+	}
+	gap := watchMinGap - w.clock.Now().Sub(last)
+	if gap <= 0 {
+		return true
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-w.clock.After(gap):
+		return true
 	}
 }
 
@@ -214,10 +225,8 @@ func (w *Watcher) apply(cards []vorca.Worktree, terms []vorca.Terminal) (busy bo
 	return busy
 }
 
-func (w *Watcher) patch(c vorca.Worktree, a vorca.Agent, terminal string, at time.Time) (session.Patch, bool) {
-	if a.PaneKey == "" {
-		return session.Patch{}, false
-	}
+// agentPhase gives the session state and the reason of an Orca agent. ok is false for an unknown state.
+func agentPhase(a vorca.Agent) (session.SessionPhase, *session.SessionReason, bool) {
 	var state session.SessionPhase
 	var reason *session.SessionReason
 	switch a.State {
@@ -241,6 +250,17 @@ func (w *Watcher) patch(c vorca.Worktree, a vorca.Agent, terminal string, at tim
 			reason = &r
 		}
 	default:
+		return "", nil, false
+	}
+	return state, reason, true
+}
+
+func (w *Watcher) patch(c vorca.Worktree, a vorca.Agent, terminal string, at time.Time) (session.Patch, bool) {
+	if a.PaneKey == "" {
+		return session.Patch{}, false
+	}
+	state, reason, ok := agentPhase(a)
+	if !ok {
 		return session.Patch{}, false
 	}
 	str := func(s string) *string { return &s }

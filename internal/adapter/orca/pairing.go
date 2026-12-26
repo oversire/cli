@@ -104,7 +104,7 @@ func (p *Pairing) connect(ctx context.Context, o orcaws.Offer) (*orcaws.Conn, er
 func (p *Pairing) Dial(ctx context.Context) (*orcaws.Conn, error) {
 	o := p.load(ctx)
 	if o == nil {
-		return nil, errors.New("Orca is not paired.")
+		return nil, errors.New("Orca is not paired.") //nolint:staticcheck // a person reads the text
 	}
 	c, err := p.connect(ctx, *o)
 	p.note(err)

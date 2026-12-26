@@ -52,7 +52,7 @@ func New() *Server {
 func (s *Server) Close() {
 	s.mu.Lock()
 	for _, p := range s.peers {
-		p.ws.CloseNow()
+		_ = p.ws.CloseNow() // an error tells that the socket is closed
 	}
 	s.mu.Unlock()
 	s.srv.Close()
@@ -87,15 +87,22 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := context.Background()
+	if p, ok := s.handshake(ctx, ws); ok {
+		s.answer(ctx, p)
+	}
+}
+
+// handshake is the server side of the handshake. A client that passes it is a peer of the server.
+func (s *Server) handshake(ctx context.Context, ws *websocket.Conn) (*Peer, bool) {
 	_, data, err := ws.Read(ctx)
 	if err != nil {
-		return
+		return nil, false
 	}
 	var hello struct{ Type, PublicKeyB64 string }
 	b, _ := base64.StdEncoding.DecodeString(func() string { _ = json.Unmarshal(data, &hello); return hello.PublicKeyB64 }())
 	if hello.Type != "e2ee_hello" || len(b) != 32 {
 		ws.Close(4001, "Invalid e2ee_hello")
-		return
+		return nil, false
 	}
 	var client [32]byte
 	copy(client[:], b)
@@ -104,27 +111,32 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	_ = ws.Write(ctx, websocket.MessageText, []byte(`{"type":"e2ee_ready"}`))
 	_, data, err = ws.Read(ctx)
 	if err != nil {
-		return
+		return nil, false
 	}
 	var auth struct{ Type, DeviceToken string }
 	if plain, ok := p.open(data); !ok || json.Unmarshal(plain, &auth) != nil || auth.DeviceToken != s.Token {
 		p.send(map[string]any{"type": "e2ee_error", "error": map[string]string{"code": "unauthorized"}})
 		ws.Close(4001, "Unauthorized")
-		return
+		return nil, false
 	}
 	p.send(map[string]string{"type": "e2ee_authenticated"})
 	s.mu.Lock()
 	s.peers = append(s.peers, p)
 	s.mu.Unlock()
+	return p, true
+}
+
+// answer answers the requests of the peer until the socket ends.
+func (s *Server) answer(ctx context.Context, p *Peer) {
 	for {
-		_, data, err := ws.Read(ctx)
+		_, data, err := p.ws.Read(ctx)
 		if err != nil {
 			return
 		}
 		plain, ok := p.open(data)
 		var req Request
 		if !ok || json.Unmarshal(plain, &req) != nil || req.DeviceToken != s.Token {
-			ws.Close(4003, "bad request")
+			p.ws.Close(4003, "bad request")
 			return
 		}
 		switch {
@@ -171,4 +183,4 @@ func (p *Peer) Fail(id, code, msg string) {
 func (p *Peer) Keepalive() { p.send(map[string]bool{"_keepalive": true}) }
 
 // Drop closes the socket.
-func (p *Peer) Drop() { p.ws.CloseNow() }
+func (p *Peer) Drop() { _ = p.ws.CloseNow() } // an error tells that the socket is closed

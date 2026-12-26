@@ -65,7 +65,7 @@ func (o *Orca) orcaModels(ctx context.Context, agent, repo string) (agentdef.Age
 		if main, err := o.mainWorkspace(ctx, repo); err == nil {
 			args = append(args, "--worktree", "id:"+main)
 		} else {
-			o.log.Info("orca: the models of the host, not of the workspace", "repo", repo, "err", err)
+			o.log.InfoContext(ctx, "orca: the models of the host, not of the workspace", "repo", repo, "err", err)
 		}
 	}
 	var r struct {

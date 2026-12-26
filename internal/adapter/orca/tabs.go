@@ -231,7 +231,7 @@ func (o *Orca) findTab(ctx context.Context, main string, t session.LaunchTab) (s
 		}
 		if h := pane(tab.TabID); h != "" {
 			if err := o.tabs.put(t.Key, tabEntry{Worktree: main, TabID: tab.TabID, Title: t.Title}); err != nil {
-				o.log.Warn("orca: tab book", "err", err)
+				o.log.WarnContext(ctx, "orca: tab book", "err", err)
 			}
 			return h, nil
 		}
@@ -250,7 +250,7 @@ func (o *Orca) splitPane(ctx context.Context, handle, command string) (terminal,
 	raw, err := o.call(ctx, 30*time.Second, args...)
 	var e *Error
 	if errors.As(err, &e) && e.LeafID != "" {
-		o.log.Info("orca: the split timed out; wait for the pane", "leaf", e.LeafID)
+		o.log.InfoContext(ctx, "orca: the split timed out; wait for the pane", "leaf", e.LeafID)
 		raw, err = o.call(ctx, 30*time.Second, append(args, "--retry-split", e.LeafID)...)
 	}
 	if err != nil {
@@ -268,7 +268,7 @@ func (o *Orca) splitPane(ctx context.Context, handle, command string) (terminal,
 		t = made.Terminal
 	}
 	if t.Handle == "" {
-		return terminal{}, errors.New("Orca made no pane.")
+		return terminal{}, errors.New("Orca made no pane.") //nolint:staticcheck // a person reads the text
 	}
 	return t, nil
 }
@@ -284,7 +284,7 @@ func (o *Orca) paneTitle(ctx context.Context, handle, title string) error {
 // the title r.Title. An empty command gives a shell pane. The session belongs to the main workspace.
 func (o *Orca) tabTerminal(ctx context.Context, r session.LaunchRequest, command string) (terminal, error) {
 	if o.tabs == nil {
-		return terminal{}, errors.New("This Orca driver has no book of tabs, so it cannot open a tab.")
+		return terminal{}, errors.New("This Orca driver has no book of tabs, so it cannot open a tab.") //nolint:staticcheck // a person reads the text
 	}
 	main, err := o.mainWorkspace(ctx, r.Repo)
 	if err != nil {
@@ -306,12 +306,12 @@ func (o *Orca) tabTerminal(ctx context.Context, r session.LaunchRequest, command
 			return terminal{}, err
 		}
 		if err := o.tabs.put(r.Tab.Key, tabEntry{Worktree: main, TabID: t.TabID, Title: r.Tab.Title}); err != nil {
-			o.log.Warn("orca: tab book", "err", err)
+			o.log.WarnContext(ctx, "orca: tab book", "err", err)
 		}
 	}
 	t.Worktree = main
 	if err := o.paneTitle(ctx, t.Handle, r.Title); err != nil {
-		o.log.Warn("orca: pane title", "terminal", t.Handle, "err", err)
+		o.log.WarnContext(ctx, "orca: pane title", "terminal", t.Handle, "err", err)
 	}
 	return t, nil
 }
@@ -336,7 +336,7 @@ func (o *Orca) forgetEmptyTab(ctx context.Context, s session.SessionRef) {
 			continue
 		}
 		if err := o.tabs.forget(id); err != nil {
-			o.log.Warn("orca: tab book", "err", err)
+			o.log.WarnContext(ctx, "orca: tab book", "err", err)
 		}
 	}
 }

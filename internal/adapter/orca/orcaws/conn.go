@@ -57,10 +57,10 @@ type Status struct {
 // Check tells if this client and the server agree on the protocol. An absent field counts as 0.
 func (s Status) Check() error {
 	if s.MinClientVersion > ProtocolVersion {
-		return fmt.Errorf("This Orca needs a newer client (protocol %d, the daemon speaks %d).", s.MinClientVersion, ProtocolVersion)
+		return fmt.Errorf("This Orca needs a newer client (protocol %d, the daemon speaks %d).", s.MinClientVersion, ProtocolVersion) //nolint:staticcheck // a person reads the text
 	}
 	if s.ProtocolVersion < MinServerVersion {
-		return fmt.Errorf("This Orca is too old (protocol %d, the daemon needs %d).", s.ProtocolVersion, MinServerVersion)
+		return fmt.Errorf("This Orca is too old (protocol %d, the daemon needs %d).", s.ProtocolVersion, MinServerVersion) //nolint:staticcheck // a person reads the text
 	}
 	return nil
 }
@@ -96,12 +96,12 @@ func Dial(ctx context.Context, o Offer) (*Conn, error) {
 	defer cancel()
 	ws, _, err := websocket.Dial(hctx, endpoint, nil)
 	if err != nil {
-		return nil, fmt.Errorf("Orca does not answer on %s: %w", endpoint, err)
+		return nil, fmt.Errorf("Orca does not answer on %s: %w", endpoint, err) //nolint:staticcheck // a person reads the text
 	}
 	ws.SetReadLimit(readLimit)
 	c := &Conn{ws: ws, token: o.DeviceToken, pending: map[string]chan Reply{}, done: make(chan struct{}), quit: make(chan struct{})}
 	if err := c.handshake(hctx, host); err != nil {
-		ws.CloseNow()
+		_ = ws.CloseNow() // the dial fails with the handshake error
 		return nil, err
 	}
 	go c.readLoop()
@@ -121,7 +121,7 @@ func (c *Conn) handshake(ctx context.Context, host *[32]byte) error {
 	if _, data, err := c.ws.Read(ctx); err != nil {
 		return closeError(err)
 	} else if json.Unmarshal(data, &ready) != nil || ready.Type != "e2ee_ready" {
-		return errors.New("Orca gave a bad handshake reply.")
+		return errors.New("Orca gave a bad handshake reply.") //nolint:staticcheck // a person reads the text
 	}
 	c.key = new([32]byte)
 	box.Precompute(c.key, host, priv)
@@ -135,7 +135,7 @@ func (c *Conn) handshake(ctx context.Context, host *[32]byte) error {
 	}
 	plain, ok := c.open(data)
 	if !ok {
-		return errors.New("Orca refused the key of the pairing link. Pair again.")
+		return errors.New("Orca refused the key of the pairing link. Pair again.") //nolint:staticcheck // a person reads the text
 	}
 	var r struct {
 		Type  string
@@ -143,9 +143,9 @@ func (c *Conn) handshake(ctx context.Context, host *[32]byte) error {
 	}
 	if json.Unmarshal(plain, &r) != nil || r.Type != "e2ee_authenticated" {
 		if r.Error != nil {
-			return fmt.Errorf("Orca refused the pairing: %s. Pair again.", r.Error.Code)
+			return fmt.Errorf("Orca refused the pairing: %s. Pair again.", r.Error.Code) //nolint:staticcheck // a person reads the text
 		}
-		return errors.New("Orca refused the pairing. Pair again.")
+		return errors.New("Orca refused the pairing. Pair again.") //nolint:staticcheck // a person reads the text
 	}
 	return nil
 }
@@ -154,7 +154,7 @@ func (c *Conn) handshake(ctx context.Context, host *[32]byte) error {
 func closeError(err error) error {
 	var ce websocket.CloseError
 	if errors.As(err, &ce) && ce.Reason != "" {
-		return fmt.Errorf("Orca closed the connection: %s", ce.Reason)
+		return fmt.Errorf("Orca closed the connection: %s", ce.Reason) //nolint:staticcheck // a person reads the text
 	}
 	return err
 }
@@ -199,11 +199,11 @@ func (c *Conn) read() error {
 		}
 		plain, ok := c.open(data)
 		if !ok {
-			return errors.New("Orca sent a frame that does not open.")
+			return errors.New("Orca sent a frame that does not open.") //nolint:staticcheck // a person reads the text
 		}
 		var r Reply
 		if err := json.Unmarshal(plain, &r); err != nil {
-			return errors.New("Orca sent a bad reply.")
+			return errors.New("Orca sent a bad reply.") //nolint:staticcheck // a person reads the text
 		}
 		if r.Keepalive {
 			continue
@@ -220,7 +220,7 @@ func (c *Conn) read() error {
 		select {
 		case ch <- r: // a slow stream holds the socket, not the memory
 		case <-c.quit:
-			return errors.New("The Orca connection is closed.")
+			return errors.New("The Orca connection is closed.") //nolint:staticcheck // a person reads the text
 		}
 		if !r.Streaming {
 			close(ch)
@@ -240,7 +240,7 @@ func (c *Conn) Err() error {
 func (c *Conn) Close() {
 	c.once.Do(func() {
 		close(c.quit)
-		c.ws.CloseNow()
+		_ = c.ws.CloseNow() // an error tells that the socket is closed
 	})
 }
 
@@ -254,7 +254,7 @@ func (c *Conn) send(ctx context.Context, method string, params any, buf int) (st
 	c.mu.Lock()
 	if c.err != nil || isDone(c.done) {
 		c.mu.Unlock()
-		return "", nil, errors.New("The Orca connection is closed.")
+		return "", nil, errors.New("The Orca connection is closed.") //nolint:staticcheck // a person reads the text
 	}
 	c.pending[id] = ch
 	c.mu.Unlock()
@@ -298,13 +298,13 @@ func (c *Conn) Call(ctx context.Context, method string, params, out any) error {
 			if err := c.Err(); err != nil {
 				return err
 			}
-			return errors.New("The Orca connection is closed.")
+			return errors.New("The Orca connection is closed.") //nolint:staticcheck // a person reads the text
 		}
 		if !r.OK {
 			if r.Error != nil {
 				return r.Error
 			}
-			return errors.New("Orca gave an error with no text.")
+			return errors.New("Orca gave an error with no text.") //nolint:staticcheck // a person reads the text
 		}
 		if out != nil {
 			return json.Unmarshal(r.Result, out)
