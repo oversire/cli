@@ -16,7 +16,7 @@ jobs:
         include:
           - { os: macos, hosted: macos-latest, runner: '["self-hosted","macOS","ARM64"]', shard: 0, shards: 1 }
           - { os: linux, hosted: ubuntu-latest, runner: '"ubuntu-latest"', shard: 0, shards: 1 }
-          # Windows is slow: three jobs share the packages.
+          # Windows is slow: job 0 has only cmd/oversire, and two jobs share the other packages.
           - { os: windows, hosted: windows-latest, runner: '"windows-latest"', shard: 0, shards: 3 }
           - { os: windows, hosted: windows-latest, runner: '"windows-latest"', shard: 1, shards: 3 }
           - { os: windows, hosted: windows-latest, runner: '"windows-latest"', shard: 2, shards: 3 }
@@ -32,7 +32,9 @@ jobs:
       - run: go version
       - name: list the packages
         shell: bash
-        run: echo "PACKAGES=$(go list ./... | awk 'NR % ${{ matrix.shards }} == ${{ matrix.shard }}' | tr -d '\r' | tr '\n' ' ')" >> "$GITHUB_ENV"
+        run: |
+          echo "PACKAGES=$(go list ./... | tr -d '\r' | awk -v n=${{ matrix.shards }} -v i=${{ matrix.shard }} \
+            '{ s = (n == 1 || /\/cmd\/oversire$/) ? 0 : 1 + NR % (n - 1) } s == i' | tr '\n' ' ')" >> "$GITHUB_ENV"
       - shell: bash
         run: go vet $PACKAGES
       - shell: bash
