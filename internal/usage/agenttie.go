@@ -272,6 +272,17 @@ func (e *engine) common(items []string) string {
 	return c
 }
 
+// tiedSlots gives the tied slots of l, in the order of l.
+func tiedSlots(l []*slot) []*slot {
+	var out []*slot
+	for _, sl := range l {
+		if sl.tied() {
+			out = append(out, sl)
+		}
+	}
+	return out
+}
+
 // created ties an open span to the next creation of the session, when no span of the lane tied to another item comes
 // between. A span tied to the created item, or to an item of its batch, does not stop the rule: the action rule ties the
 // time just before a creation to the created item. A subagent lane ends early, so for a subagent the tied spans of the
@@ -280,64 +291,61 @@ func (e *engine) created(agent string, l []*slot) {
 	if len(e.creates) == 0 {
 		return
 	}
-	type mark struct {
-		start time.Time
-		item  string
-	}
-	var tied []mark
-	for _, sl := range l {
-		if sl.tied() {
-			tied = append(tied, mark{sl.sp.Start, sl.item})
-		}
-	}
+	tied := tiedSlots(l)
 	if agent != "" {
-		for _, sl := range e.mainLane {
-			if sl.tied() {
-				tied = append(tied, mark{sl.sp.Start, sl.item})
-			}
-		}
-		slices.SortStableFunc(tied, func(a, b mark) int { return a.start.Compare(b.start) })
+		tied = append(tied, tiedSlots(e.mainLane)...)
+		slices.SortStableFunc(tied, func(a, b *slot) int { return a.sp.Start.Compare(b.sp.Start) })
 	}
 	for _, sl := range l {
 		if sl.tied() {
 			continue
 		}
-		i, found := slices.BinarySearchFunc(e.creates, sl.sp.Start, func(a Action, t time.Time) int { return a.At.Compare(t) })
-		for found && i < len(e.creates) && e.creates[i].At.Equal(sl.sp.Start) {
-			i++
-		}
-		if i == len(e.creates) {
+		c, batch, ok := e.nextCreation(sl.sp.Start)
+		if !ok {
 			continue
-		}
-		c := e.creates[i]
-		var batch []string
-		for _, b := range e.creates[i:] {
-			if b.At.Sub(c.At) > Batch {
-				break
-			}
-			if b.Item != "" && !slices.Contains(batch, b.Item) {
-				batch = append(batch, b.Item)
-			}
 		}
 		item := c.Item
 		if len(batch) > 1 {
 			item = cmp.Or(e.common(batch), c.Item)
 		}
-		if item == "" {
-			continue
-		}
-		j, _ := slices.BinarySearchFunc(tied, sl.sp.End, func(t mark, at time.Time) int { return t.start.Compare(at) })
-		blocked := false
-		for ; j < len(tied) && tied[j].start.Before(c.At); j++ {
-			if tied[j].item != item && !slices.Contains(batch, tied[j].item) {
-				blocked = true
-				break
-			}
-		}
-		if !blocked {
+		if item != "" && !otherBetween(tied, sl.sp.End, c.At, item, batch) {
 			sl.item, sl.tie = item, TieCreated
 		}
 	}
+}
+
+// nextCreation gives the first creation after at, and the items of its batch.
+func (e *engine) nextCreation(at time.Time) (Action, []string, bool) {
+	i, found := slices.BinarySearchFunc(e.creates, at, func(a Action, t time.Time) int { return a.At.Compare(t) })
+	for found && i < len(e.creates) && e.creates[i].At.Equal(at) {
+		i++
+	}
+	if i == len(e.creates) {
+		return Action{}, nil, false
+	}
+	c := e.creates[i]
+	var batch []string
+	for _, b := range e.creates[i:] {
+		if b.At.Sub(c.At) > Batch {
+			break
+		}
+		if b.Item != "" && !slices.Contains(batch, b.Item) {
+			batch = append(batch, b.Item)
+		}
+	}
+	return c, batch, true
+}
+
+// otherBetween tells if a tied span that starts from from to before to has an item other than item and the batch.
+// tied is in start order.
+func otherBetween(tied []*slot, from, to time.Time, item string, batch []string) bool {
+	j, _ := slices.BinarySearchFunc(tied, from, func(t *slot, at time.Time) int { return t.sp.Start.Compare(at) })
+	for ; j < len(tied) && tied[j].sp.Start.Before(to); j++ {
+		if tied[j].item != item && !slices.Contains(batch, tied[j].item) {
+			return true
+		}
+	}
+	return false
 }
 
 // orchestrator ties an open span inside the epic work of the session to the epic of the nearest epic row.
@@ -345,35 +353,46 @@ func (e *engine) orchestrator(l []*slot) {
 	if len(e.orch) == 0 {
 		return
 	}
+	start, end := e.orch[0].At, e.epicWorkEnd()
+	for _, sl := range l {
+		if sl.tied() || sl.sp.Start.Before(start) || sl.sp.Start.After(end) {
+			continue
+		}
+		if ep := e.nearestEpic(sl.sp); ep != "" {
+			sl.item, sl.tie = ep, TieOrchestrator
+		}
+	}
+}
+
+// epicWorkEnd gives the time of the last epic row, or the later end of a span tied to such an epic or to its items.
+func (e *engine) epicWorkEnd() time.Time {
 	epics := map[string]bool{}
 	for _, a := range e.orch {
 		if ep := orchEpic(a); ep != "" {
 			epics[ep] = true
 		}
 	}
-	start, end := e.orch[0].At, e.orch[len(e.orch)-1].At
+	end := e.orch[len(e.orch)-1].At
 	// The items of the other lanes are the items that the rules gave them so far: the main lane goes first.
 	for _, sl := range e.all {
 		if sl.sp.End.After(end) && sl.tied() && (epics[sl.item] || (e.Homes != nil && epics[e.Homes.EpicOf(sl.item)])) {
 			end = sl.sp.End
 		}
 	}
-	for _, sl := range l {
-		if sl.tied() || sl.sp.Start.Before(start) || sl.sp.Start.After(end) {
-			continue
-		}
-		var best string
-		var bestD time.Duration
-		for _, a := range e.orch {
-			ep := orchEpic(a)
-			if d := distance(sl.sp, a.At); ep != "" && (best == "" || d < bestD) {
-				best, bestD = ep, d
-			}
-		}
-		if best != "" {
-			sl.item, sl.tie = best, TieOrchestrator
+	return end
+}
+
+// nearestEpic gives the epic of the epic row nearest to the span, or "".
+func (e *engine) nearestEpic(sp *AgentSpan) string {
+	var best string
+	var bestD time.Duration
+	for _, a := range e.orch {
+		ep := orchEpic(a)
+		if d := distance(sp, a.At); ep != "" && (best == "" || d < bestD) {
+			best, bestD = ep, d
 		}
 	}
+	return best
 }
 
 // orchEpic gives the epic of an epic.created or epic.item_added row.
@@ -387,18 +406,9 @@ func orchEpic(a Action) string {
 // carry ties an open span to the nearest tied span of the lane, when the gap is under Gap. On the same gap the span
 // before wins. A subagent with no tied span carries from the main lane.
 func (e *engine) carry(agent string, l []*slot) {
-	var tied []*slot
-	for _, sl := range l {
-		if sl.tied() {
-			tied = append(tied, sl)
-		}
-	}
+	tied := tiedSlots(l)
 	if len(tied) == 0 && agent != "" {
-		for _, sl := range e.mainLane {
-			if sl.tied() {
-				tied = append(tied, sl)
-			}
-		}
+		tied = tiedSlots(e.mainLane)
 	}
 	if len(tied) == 0 {
 		return
@@ -411,38 +421,34 @@ func (e *engine) carry(agent string, l []*slot) {
 			lastEnd[i] = lastEnd[i-1]
 		}
 	}
-	var out []struct {
-		sl   *slot
-		item string
-	}
 	for _, sl := range l {
 		if sl.tied() {
 			continue
 		}
-		j, _ := slices.BinarySearchFunc(tied, sl.sp.Start, func(t *slot, at time.Time) int { return t.sp.Start.Compare(at) })
-		var best string
-		bestGap := Gap
-		if j > 0 {
-			before := lastEnd[j-1]
-			if g := max(0, sl.sp.Start.Sub(before.sp.End)); g < bestGap {
-				best, bestGap = before.item, g
-			}
-		}
-		if j < len(tied) {
-			if g := max(0, tied[j].sp.Start.Sub(sl.sp.End)); g < bestGap {
-				best = tied[j].item
-			}
-		}
-		if best != "" {
-			out = append(out, struct {
-				sl   *slot
-				item string
-			}{sl, best})
+		// A slot that gets an item here is not in tied, so it gives no item to the next slot.
+		if item := carried(sl.sp, tied, lastEnd); item != "" {
+			sl.item, sl.tie = item, TieCarry
 		}
 	}
-	for _, o := range out {
-		o.sl.item, o.sl.tie = o.item, TieCarry
+}
+
+// carried gives the item of the tied span nearest to sp with a gap under Gap, or "".
+func carried(sp *AgentSpan, tied, lastEnd []*slot) string {
+	j, _ := slices.BinarySearchFunc(tied, sp.Start, func(t *slot, at time.Time) int { return t.sp.Start.Compare(at) })
+	var best string
+	bestGap := Gap
+	if j > 0 {
+		before := lastEnd[j-1]
+		if g := max(0, sp.Start.Sub(before.sp.End)); g < bestGap {
+			best, bestGap = before.item, g
+		}
 	}
+	if j < len(tied) {
+		if g := max(0, tied[j].sp.Start.Sub(sp.End)); g < bestGap {
+			best = tied[j].item
+		}
+	}
+	return best
 }
 
 // Common gives the one epic of all items, else their one parent, else "". An item that is the parent of another item

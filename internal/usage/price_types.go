@@ -225,6 +225,18 @@ func hasControl(s string) bool {
 
 // Problems gives the problems of the card, one line each, in a fixed order. The Swift RateCard.problems gives the same lines.
 func (c RateCard) Problems() []string {
+	out := c.headProblems()
+	out = append(out, c.baseModelProblems()...)
+	if len(c.Rows) > MaxCardRows {
+		out = append(out, fmt.Sprintf("A card has at most %d rows.", MaxCardRows))
+	}
+	for i, r := range c.Rows {
+		out = append(out, r.problems(i+1)...)
+	}
+	return append(out, c.repeatProblems()...)
+}
+
+func (c RateCard) headProblems() []string {
 	var out []string
 	if !ValidCardID(c.ID) {
 		out = append(out, "The card id has 1 to 48 characters: a-z, 0-9 and -.")
@@ -238,46 +250,55 @@ func (c RateCard) Problems() []string {
 	if c.DiscountPct != nil && !inRange(*c.DiscountPct, 0, 100) {
 		out = append(out, "The discount is a number from 0 to 100.")
 	}
-	if b := c.BaseModel; b != "" {
-		if utf8.RuneCountInString(b) > 200 {
-			out = append(out, "The base model has 1 to 200 characters.")
-		} else {
-			found := false
-			for _, r := range c.Rows {
-				found = found || r.Model == b || NormalModel(r.Model) == NormalModel(b)
-			}
-			if !found {
-				out = append(out, fmt.Sprintf("The base model %s has no row.", b))
-			}
+	return out
+}
+
+func (c RateCard) baseModelProblems() []string {
+	b := c.BaseModel
+	if b == "" {
+		return nil
+	}
+	if utf8.RuneCountInString(b) > 200 {
+		return []string{"The base model has 1 to 200 characters."}
+	}
+	for _, r := range c.Rows {
+		if r.Model == b || NormalModel(r.Model) == NormalModel(b) {
+			return nil
 		}
 	}
-	if len(c.Rows) > MaxCardRows {
-		out = append(out, fmt.Sprintf("A card has at most %d rows.", MaxCardRows))
+	return []string{fmt.Sprintf("The base model %s has no row.", b)}
+}
+
+// problems gives the problems of row n of a card.
+func (r RateRow) problems(n int) []string {
+	var out []string
+	if m := utf8.RuneCountInString(r.Model); m < 1 || m > 200 || hasControl(r.Model) {
+		out = append(out, fmt.Sprintf("Row %d: the model has 1 to 200 characters, with no control character.", n))
 	}
-	for i, r := range c.Rows {
-		n := i + 1
-		if m := utf8.RuneCountInString(r.Model); m < 1 || m > 200 || hasControl(r.Model) {
-			out = append(out, fmt.Sprintf("Row %d: the model has 1 to 200 characters, with no control character.", n))
-		}
-		if !validDay(r.ValidFrom) {
-			out = append(out, fmt.Sprintf("Row %d: validFrom is a day, YYYY-MM-DD.", n))
-		}
-		for _, p := range []struct {
-			key string
-			v   float64
-		}{{"input", r.Input}, {"output", r.Output}, {"write5m", r.Write5m}, {"write1h", r.Write1h}, {"cacheRead", r.CacheRead}} {
-			if !money(p.v, 0, 10000) {
-				out = append(out, fmt.Sprintf("Row %d: %s is a number from 0 to 10000 with at most 6 decimals.", n, p.key))
-			}
-		}
-		if r.Note != "" && utf8.RuneCountInString(r.Note) > 120 {
-			out = append(out, fmt.Sprintf("Row %d: the note has 1 to 120 characters.", n))
+	if !validDay(r.ValidFrom) {
+		out = append(out, fmt.Sprintf("Row %d: validFrom is a day, YYYY-MM-DD.", n))
+	}
+	for _, p := range []struct {
+		key string
+		v   float64
+	}{{"input", r.Input}, {"output", r.Output}, {"write5m", r.Write5m}, {"write1h", r.Write1h}, {"cacheRead", r.CacheRead}} {
+		if !money(p.v, 0, 10000) {
+			out = append(out, fmt.Sprintf("Row %d: %s is a number from 0 to 10000 with at most 6 decimals.", n, p.key))
 		}
 	}
+	if r.Note != "" && utf8.RuneCountInString(r.Note) > 120 {
+		out = append(out, fmt.Sprintf("Row %d: the note has 1 to 120 characters.", n))
+	}
+	return out
+}
+
+// repeatProblems gives one line for each row with the model and the day of an earlier row.
+func (c RateCard) repeatProblems() []string {
 	type seenRow struct {
 		row   int
 		model string
 	}
+	var out []string
 	seen := map[string]seenRow{}
 	for i, r := range c.Rows {
 		key := NormalModel(r.Model) + "|" + r.ValidFrom
@@ -305,57 +326,78 @@ func (p AccountPricing) Problems() []string {
 	if p.WeighCard != "" && !ValidCardID(p.WeighCard) {
 		out = append(out, "The weigh card id has 1 to 48 characters: a-z, 0-9 and -.")
 	}
-	only := func(field string, present bool, kind PricingKind) {
-		if present {
-			out = append(out, fmt.Sprintf("%s is only for the kind %s.", field, kind))
-		}
-	}
 	switch p.Kind {
 	case PricingSubscription:
-		if p.Fee == nil {
-			out = append(out, "A subscription needs a fee.")
-		} else if !money(*p.Fee, 0.000001, MaxFee) {
-			out = append(out, "The fee is a number above 0 and at most 100000, with at most 6 decimals.")
-		}
-		if p.Period != "" && p.Period != PeriodMonthly && p.Period != PeriodYearly {
-			out = append(out, "The period is monthly or yearly.")
-		}
-		if p.RenewDay != nil && (*p.RenewDay < 1 || *p.RenewDay > 31) {
-			out = append(out, "The renew day is a number from 1 to 31.")
-		}
-		if p.RenewMonth != nil {
-			if p.Period != PeriodYearly {
-				out = append(out, "renewMonth is only for the period yearly.")
-			} else if *p.RenewMonth < 1 || *p.RenewMonth > 12 {
-				out = append(out, "The renew month is a number from 1 to 12.")
-			}
-		}
-		only("card", p.Card != "", PricingCard)
-		only("discountPct", p.DiscountPct != nil, PricingCard)
+		return append(out, p.subscriptionProblems()...)
 	case PricingCard:
-		if p.Card == "" {
-			out = append(out, "A rate card account needs a card.")
-		}
-		if p.DiscountPct != nil && !inRange(*p.DiscountPct, 0, 100) {
-			out = append(out, "The discount is a number from 0 to 100.")
-		}
-		only("fee", p.Fee != nil, PricingSubscription)
-		only("period", p.Period != "", PricingSubscription)
-		only("renewDay", p.RenewDay != nil, PricingSubscription)
-		only("renewMonth", p.RenewMonth != nil, PricingSubscription)
-		only("weighCard", p.WeighCard != "", PricingSubscription)
+		return append(out, p.cardProblems()...)
 	case PricingNone:
-		for _, f := range []struct {
-			field   string
-			present bool
-		}{{"fee", p.Fee != nil}, {"period", p.Period != ""}, {"renewDay", p.RenewDay != nil}, {"renewMonth", p.RenewMonth != nil},
-			{"weighCard", p.WeighCard != ""}, {"card", p.Card != ""}, {"discountPct", p.DiscountPct != nil}} {
-			if f.present {
-				out = append(out, f.field+" is not for the kind none.")
-			}
+		return append(out, p.noneProblems()...)
+	}
+	return append(out, "The kind is subscription, card or none.")
+}
+
+// pricingField is one optional field of AccountPricing and whether it is set.
+type pricingField struct {
+	name    string
+	present bool
+}
+
+// onlyFor gives one line for each set field that belongs only to kind.
+func onlyFor(kind PricingKind, fields ...pricingField) []string {
+	var out []string
+	for _, f := range fields {
+		if f.present {
+			out = append(out, fmt.Sprintf("%s is only for the kind %s.", f.name, kind))
 		}
-	default:
-		out = append(out, "The kind is subscription, card or none.")
+	}
+	return out
+}
+
+func (p AccountPricing) subscriptionProblems() []string {
+	var out []string
+	if p.Fee == nil {
+		out = append(out, "A subscription needs a fee.")
+	} else if !money(*p.Fee, 0.000001, MaxFee) {
+		out = append(out, "The fee is a number above 0 and at most 100000, with at most 6 decimals.")
+	}
+	if p.Period != "" && p.Period != PeriodMonthly && p.Period != PeriodYearly {
+		out = append(out, "The period is monthly or yearly.")
+	}
+	if p.RenewDay != nil && (*p.RenewDay < 1 || *p.RenewDay > 31) {
+		out = append(out, "The renew day is a number from 1 to 31.")
+	}
+	if p.RenewMonth != nil {
+		if p.Period != PeriodYearly {
+			out = append(out, "renewMonth is only for the period yearly.")
+		} else if *p.RenewMonth < 1 || *p.RenewMonth > 12 {
+			out = append(out, "The renew month is a number from 1 to 12.")
+		}
+	}
+	return append(out, onlyFor(PricingCard, pricingField{"card", p.Card != ""}, pricingField{"discountPct", p.DiscountPct != nil})...)
+}
+
+func (p AccountPricing) cardProblems() []string {
+	var out []string
+	if p.Card == "" {
+		out = append(out, "A rate card account needs a card.")
+	}
+	if p.DiscountPct != nil && !inRange(*p.DiscountPct, 0, 100) {
+		out = append(out, "The discount is a number from 0 to 100.")
+	}
+	return append(out, onlyFor(PricingSubscription, pricingField{"fee", p.Fee != nil}, pricingField{"period", p.Period != ""},
+		pricingField{"renewDay", p.RenewDay != nil}, pricingField{"renewMonth", p.RenewMonth != nil},
+		pricingField{"weighCard", p.WeighCard != ""})...)
+}
+
+func (p AccountPricing) noneProblems() []string {
+	var out []string
+	for _, f := range []pricingField{{"fee", p.Fee != nil}, {"period", p.Period != ""}, {"renewDay", p.RenewDay != nil},
+		{"renewMonth", p.RenewMonth != nil}, {"weighCard", p.WeighCard != ""}, {"card", p.Card != ""},
+		{"discountPct", p.DiscountPct != nil}} {
+		if f.present {
+			out = append(out, f.name+" is not for the kind none.")
+		}
 	}
 	return out
 }

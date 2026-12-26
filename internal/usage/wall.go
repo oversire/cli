@@ -21,13 +21,12 @@ type ItemWall struct {
 // of its segment. A remainder of a piece goes to the first lanes, one ms each, so the shares add up to the wall time.
 // open and close are the bounds of the open range; a zero bound adds nothing.
 func Wall(lanes []AgentLane, open, close time.Time) (AgentTimeWall, map[string]ItemWall) {
-	w := AgentTimeWall{AtWork: []AgentAtWork{}}
-	items := map[string]ItemWall{}
+	c := wallClock{wall: AgentTimeWall{AtWork: []AgentAtWork{}}, items: map[string]ItemWall{}}
 	var bounds []time.Time
 	for _, l := range lanes {
 		for _, g := range l.Segs {
 			bounds = append(bounds, g.Start, g.End)
-			w.AgentMs += g.End.Sub(g.Start).Milliseconds()
+			c.wall.AgentMs += g.End.Sub(g.Start).Milliseconds()
 		}
 	}
 	for _, b := range []time.Time{open, close} {
@@ -42,7 +41,6 @@ func Wall(lanes []AgentLane, open, close time.Time) (AgentTimeWall, map[string]I
 	var at []Segment
 	for k := 0; k+1 < len(bounds); k++ {
 		a, b := bounds[k], bounds[k+1]
-		ms := b.Sub(a).Milliseconds()
 		at = at[:0]
 		for i, l := range lanes {
 			for next[i] < len(l.Segs) && !l.Segs[next[i]].End.After(a) {
@@ -52,41 +50,61 @@ func Wall(lanes []AgentLane, open, close time.Time) (AgentTimeWall, map[string]I
 				at = append(at, l.Segs[next[i]])
 			}
 		}
-		n := len(at)
-		blocked := n > 0 && !slices.ContainsFunc(at, func(g Segment) bool { return g.Kind != SpanYou })
-		if n > 0 {
-			w.WallMs += ms
-			share, rest := ms/int64(n), ms%int64(n)
-			for j, g := range at {
-				s := share
-				if int64(j) < rest {
-					s++
-				}
-				w.Time.Add(g.Kind, s)
-				iw := items[g.Item]
-				iw.WallMs += s
-				if n == 1 {
-					iw.AloneMs += ms
-				}
-				items[g.Item] = iw
-			}
-			if blocked {
-				w.BlockedMs += ms
-			}
-		}
-		if last := len(w.AtWork) - 1; last >= 0 && w.AtWork[last].Agents == n && w.AtWork[last].Blocked == blocked && w.AtWork[last].End.Equal(a) {
-			w.AtWork[last].End = b
-		} else {
-			w.AtWork = append(w.AtWork, AgentAtWork{Start: a, End: b, Agents: n, Blocked: blocked})
-		}
+		c.add(a, b, at)
 	}
+	w := c.wall
 	if !open.IsZero() && !close.IsZero() {
 		w.IdleMs = max(close.Sub(open).Milliseconds()-w.WallMs, 0)
 	}
 	if w.WallMs > 0 {
 		w.Parallel = float64(w.AgentMs) / float64(w.WallMs)
 	}
-	return w, items
+	return w, c.items
+}
+
+// wallClock adds up the pieces of the wall time, in time order.
+type wallClock struct {
+	wall  AgentTimeWall
+	items map[string]ItemWall
+}
+
+// add counts the piece from a to b. at holds the segment of each agent that is at work in the piece.
+func (c *wallClock) add(a, b time.Time, at []Segment) {
+	n := len(at)
+	blocked := n > 0 && !slices.ContainsFunc(at, func(g Segment) bool { return g.Kind != SpanYou })
+	if n > 0 {
+		ms := b.Sub(a).Milliseconds()
+		c.wall.WallMs += ms
+		c.share(ms, at)
+		if blocked {
+			c.wall.BlockedMs += ms
+		}
+	}
+	w := &c.wall
+	if last := len(w.AtWork) - 1; last >= 0 && w.AtWork[last].Agents == n && w.AtWork[last].Blocked == blocked && w.AtWork[last].End.Equal(a) {
+		w.AtWork[last].End = b
+	} else {
+		w.AtWork = append(w.AtWork, AgentAtWork{Start: a, End: b, Agents: n, Blocked: blocked})
+	}
+}
+
+// share gives each segment of at its part of the ms of one piece.
+func (c *wallClock) share(ms int64, at []Segment) {
+	n := int64(len(at))
+	part, rest := ms/n, ms%n
+	for j, g := range at {
+		s := part
+		if int64(j) < rest {
+			s++
+		}
+		c.wall.Time.Add(g.Kind, s)
+		iw := c.items[g.Item]
+		iw.WallMs += s
+		if n == 1 {
+			iw.AloneMs += ms
+		}
+		c.items[g.Item] = iw
+	}
 }
 
 // Union is the time that at least one segment covers: each millisecond once.

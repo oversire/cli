@@ -22,22 +22,35 @@ type Segment struct {
 	Break      bool
 }
 
-// rank orders the counted kinds for the spans of the same depth: the higher rank wins.
-var rank = map[SpanKind]int{SpanModel: 1, SpanTool: 2, SpanMachine: 3, SpanRemote: 4, SpanYou: 5}
+// rank orders the counted kinds for the spans of the same depth: the higher rank wins. 0 is a kind that does not count.
+func rank(k SpanKind) int {
+	switch k {
+	case SpanModel:
+		return 1
+	case SpanTool:
+		return 2
+	case SpanMachine:
+		return 3
+	case SpanRemote:
+		return 4
+	case SpanYou:
+		return 5
+	}
+	return 0
+}
 
-// Flatten cuts the spans of one agent (one session and one subagent) into segments, in time order.
-// Each piece takes the kind of the deepest span that covers it. A span with a parent in the set, or inside another span,
-// is deeper than the outer span. Between spans of the same depth: you > remote > machine > tool > model.
-// A subagent span, a span of an unknown kind and a span with no length give no segment.
-func Flatten(spans []AgentSpan) []Segment {
+// nest holds the counted spans of one agent, sorted by start with the longest first, each with its depth.
+type nest struct {
+	spans []AgentSpan
+	depth []int
+}
+
+func newNest(spans []AgentSpan) nest {
 	in := make([]AgentSpan, 0, len(spans))
 	for _, s := range spans {
-		if rank[s.Kind] > 0 && s.End.After(s.Start) {
+		if rank(s.Kind) > 0 && s.End.After(s.Start) {
 			in = append(in, s)
 		}
-	}
-	if len(in) == 0 {
-		return nil
 	}
 	slices.SortStableFunc(in, func(a, b AgentSpan) int {
 		if c := a.Start.Compare(b.Start); c != 0 {
@@ -48,24 +61,44 @@ func Flatten(spans []AgentSpan) []Segment {
 		}
 		return strings.Compare(a.ID, b.ID)
 	})
-	depth := depths(in)
-	better := func(i, j int) bool {
-		a, b := in[i], in[j]
-		switch {
-		case depth[i] != depth[j]:
-			return depth[i] > depth[j]
-		case rank[a.Kind] != rank[b.Kind]:
-			return rank[a.Kind] > rank[b.Kind]
-		case !a.Start.Equal(b.Start):
-			return a.Start.After(b.Start)
-		case !a.End.Equal(b.End):
-			return a.End.Before(b.End)
-		}
-		return a.ID < b.ID
-	}
+	return nest{in, depths(in)}
+}
 
-	bounds := make([]time.Time, 0, 2*len(in))
-	for _, s := range in {
+// better tells if span i gives the kind of a piece that spans i and j cover.
+func (n nest) better(i, j int) bool {
+	a, b := n.spans[i], n.spans[j]
+	switch {
+	case n.depth[i] != n.depth[j]:
+		return n.depth[i] > n.depth[j]
+	case rank(a.Kind) != rank(b.Kind):
+		return rank(a.Kind) > rank(b.Kind)
+	case !a.Start.Equal(b.Start):
+		return a.Start.After(b.Start)
+	case !a.End.Equal(b.End):
+		return a.End.Before(b.End)
+	}
+	return a.ID < b.ID
+}
+
+// best gives the best of the spans, or -1 when there is none.
+func (n nest) best(active []int) int {
+	best := -1
+	for _, i := range active {
+		if best < 0 || n.better(i, best) {
+			best = i
+		}
+	}
+	return best
+}
+
+// Flatten cuts the spans of one agent (one session and one subagent) into segments, in time order.
+// Each piece takes the kind of the deepest span that covers it. A span with a parent in the set, or inside another span,
+// is deeper than the outer span. Between spans of the same depth: you > remote > machine > tool > model.
+// A subagent span, a span of an unknown kind and a span with no length give no segment.
+func Flatten(spans []AgentSpan) []Segment {
+	n := newNest(spans)
+	bounds := make([]time.Time, 0, 2*len(n.spans))
+	for _, s := range n.spans {
 		bounds = append(bounds, s.Start, s.End)
 	}
 	slices.SortFunc(bounds, time.Time.Compare)
@@ -76,23 +109,18 @@ func Flatten(spans []AgentSpan) []Segment {
 	next := 0
 	for k := 0; k+1 < len(bounds); k++ {
 		a, b := bounds[k], bounds[k+1]
-		for next < len(in) && !in[next].Start.After(a) {
+		for next < len(n.spans) && !n.spans[next].Start.After(a) {
 			active = append(active, next)
 			next++
 		}
-		active = slices.DeleteFunc(active, func(i int) bool { return !in[i].End.After(a) })
-		best := -1
-		for _, i := range active {
-			if best < 0 || better(i, best) {
-				best = i
-			}
-		}
+		active = slices.DeleteFunc(active, func(i int) bool { return !n.spans[i].End.After(a) })
+		best := n.best(active)
 		if best < 0 {
 			continue
 		}
-		s := in[best]
-		if n := len(out); n > 0 && out[n-1].Span == s.ID && out[n-1].End.Equal(a) {
-			out[n-1].End = b
+		s := n.spans[best]
+		if last := len(out) - 1; last >= 0 && out[last].Span == s.ID && out[last].End.Equal(a) {
+			out[last].End = b
 			continue
 		}
 		out = append(out, Segment{Start: a, End: b, Kind: s.Kind, Sub: s.Sub, Span: s.ID, Item: s.Item, Tie: s.Tie, Approx: s.Approx})
@@ -109,7 +137,7 @@ func depths(in []AgentSpan) []int {
 		open = slices.DeleteFunc(open, func(j int) bool { return !in[j].End.After(s.Start) })
 		for _, j := range open {
 			o := in[j]
-			if !o.End.Before(s.End) && !(o.Start.Equal(s.Start) && o.End.Equal(s.End)) {
+			if !o.End.Before(s.End) && (!o.Start.Equal(s.Start) || !o.End.Equal(s.End)) {
 				d[i]++
 			}
 		}
