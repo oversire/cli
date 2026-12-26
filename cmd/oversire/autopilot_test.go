@@ -257,6 +257,12 @@ func TestAutopilotOnSendsTheOptions(t *testing.T) {
 		t.Fatal(string(app.last(t).Args))
 	}
 	n := app.count()
+	for range 20 { // a random flag can be right by chance
+		err := c.dispatch(context.Background(), []string{"autopilot", "off", "--since", "2h", "--slots", "2", "--plans", "auto", "--epic", "E", "--keys", "CAR-1"})
+		if codeOf(err) != 2 || !strings.Contains(err.Error(), "--epic does not go with autopilot off") {
+			t.Fatal(err)
+		}
+	}
 	for _, bad := range [][]string{{"on", "--epic", "E", "--keys", "CAR-1"}, {"on", "--epic", ""}, {"on", "--slots", "5"}, {"on", "--slots", "0"}, {"on", "--plans", "x"},
 		{"on", "--keys", "nope"}, {"on", "--keys", ""}, {"on", "extra"}, {"on", "--project", "s-l-i-n-g"}, {"on", "--since", "2h"}} {
 		if err := c.dispatch(context.Background(), append([]string{"autopilot"}, bad...)); exitCode(err) != 2 {

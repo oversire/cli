@@ -6,8 +6,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -223,9 +225,9 @@ func (c *cli) printCleanupLines(data json.RawMessage) error {
 		return err
 	}
 	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
-	for _, lines := range page.Items {
+	for _, key := range slices.Sorted(maps.Keys(page.Items)) {
 		fmt.Fprintln(tw, "ID\tSAFE\tLINE\tWHY")
-		for _, l := range lines {
+		for _, l := range page.Items[key] {
 			safe := "no"
 			switch {
 			case l.Safe:
