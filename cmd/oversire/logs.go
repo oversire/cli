@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/core/obs"
 )
 
 const logsUsage = `usage:
@@ -61,7 +61,7 @@ func (c *cli) logs(ctx context.Context, args []string) error {
 
 // logsShow prints the lines of the log that q asks for.
 func (c *cli) logsShow(ctx context.Context, d daemonClient, q url.Values, asJSON bool) error {
-	var page server.LogsPage
+	var page obs.LogsPage
 	if err := d.call(ctx, http.MethodGet, "/v1/logs?"+q.Encode(), nil, &page); err != nil {
 		return err
 	}
@@ -80,12 +80,12 @@ func (c *cli) logsShow(ctx context.Context, d daemonClient, q url.Values, asJSON
 
 // logsLevel shows the log level. With one value in set, it sets the level first.
 func (c *cli) logsLevel(ctx context.Context, d daemonClient, set []string) error {
-	var page server.LogsPage
+	var page obs.LogsPage
 	var err error
 	if len(set) == 0 {
 		err = d.call(ctx, http.MethodGet, "/v1/logs?limit=1", nil, &page)
 	} else {
-		err = d.call(ctx, http.MethodPut, "/v1/logs/settings", server.LogsSettings{Level: set[0]}, &page)
+		err = d.call(ctx, http.MethodPut, "/v1/logs/settings", obs.LogsSettings{Level: set[0]}, &page)
 	}
 	if err != nil {
 		return err

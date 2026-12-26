@@ -23,54 +23,6 @@ const (
 
 var traceStart = regexp.MustCompile(`^[0-9a-f]{6,32}$`)
 
-// The answer of GET /v1/logs. lines has the oldest first.
-//
-//contract:logs
-type LogsPage struct {
-	Lines []obs.LogLine `json:"lines"`
-	// The level that the daemon writes.
-	Level string `json:"level" contract:"enum=debug|info|warn|error type=string"`
-	// OVERSIRE_LOG_LEVEL is set, so it wins over the setting.
-	Fixed bool `json:"fixed,omitempty"`
-	// There are older lines.
-	More bool `json:"more,omitempty"`
-}
-
-// The body of PUT /v1/logs/settings.
-//
-//contract:logs
-type LogsSettings struct {
-	Level string `json:"level" contract:"enum=debug|info type=string"` // debug or info
-}
-
-// One event or one log line of a trace.
-//
-//contract:logs
-type TraceRow struct {
-	At time.Time `json:"at" contract:"format=date-time"`
-	// web is a report of a page of the browser.
-	Signal string `json:"signal" contract:"enum=event|log|web type=string"` // event, log or web
-	Source string `json:"source"`
-	// A private event gives only its kind.
-	Text string `json:"text"`
-	Item string `json:"item,omitempty"`
-	// The id of the event that started the work.
-	Cause string `json:"cause,omitempty"`
-}
-
-// The answer of GET /v1/traces/{trace}. rows has the oldest first.
-//
-//contract:logs
-type TracePage struct {
-	// The newest trace that fits the characters, or empty when no trace fits.
-	Trace string     `json:"trace"` // the newest trace that fits, or "" when no trace fits
-	Rows  []TraceRow `json:"rows"`
-	// The other traces that fit the characters.
-	Others []string `json:"others,omitempty"`
-	// The trace has more rows.
-	More bool `json:"more,omitempty"`
-}
-
 // LogRoutes gives the log routes. The log holds titles and texts of the user, so only full access reads it.
 // fixed tells that the env sets the level. save keeps the level of the setting.
 func LogRoutes(b *obs.Book, fixed bool, save func(level string) error) []Route {
@@ -134,7 +86,7 @@ func (h logRoutes) read(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	WriteJSON(w, http.StatusOK, LogsPage{Lines: lines, Level: h.level(), Fixed: h.fixed, More: more})
+	WriteJSON(w, http.StatusOK, obs.LogsPage{Lines: lines, Level: h.level(), Fixed: h.fixed, More: more})
 }
 
 func (h logRoutes) wipe(w http.ResponseWriter, _ *http.Request) {
@@ -146,7 +98,7 @@ func (h logRoutes) wipe(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (h logRoutes) set(w http.ResponseWriter, r *http.Request) {
-	var in LogsSettings
+	var in obs.LogsSettings
 	if !Decode(w, r, 1<<10, "", &in) {
 		return
 	}
@@ -162,7 +114,7 @@ func (h logRoutes) set(w http.ResponseWriter, r *http.Request) {
 	if !h.fixed {
 		h.book.SetLevel(l)
 	}
-	WriteJSON(w, http.StatusOK, LogsPage{Lines: []obs.LogLine{}, Level: h.level(), Fixed: h.fixed})
+	WriteJSON(w, http.StatusOK, obs.LogsPage{Lines: []obs.LogLine{}, Level: h.level(), Fixed: h.fixed})
 }
 
 type traceEvents interface {
@@ -190,7 +142,7 @@ func TraceRoute(b *obs.Book, events traceEvents) Route {
 // traceHit is one row and its trace.
 type traceHit struct {
 	trace string
-	row   TraceRow
+	row   obs.TraceRow
 }
 
 func eventHit(e event.Row) traceHit {
@@ -199,11 +151,11 @@ func eventHit(e event.Row) traceHit {
 	if !e.Private && e.Summary != "" {
 		text += ": " + e.Summary
 	}
-	return traceHit{e.Trace, TraceRow{At: e.At, Signal: "event", Source: source, Text: text, Item: e.Item, Cause: e.Cause}}
+	return traceHit{e.Trace, obs.TraceRow{At: e.At, Signal: "event", Source: source, Text: text, Item: e.Item, Cause: e.Cause}}
 }
 
 func lineHit(l obs.LogLine) traceHit {
-	row := TraceRow{At: l.At, Signal: "log", Source: l.Attrs["source"], Item: l.Attrs["item"]}
+	row := obs.TraceRow{At: l.At, Signal: "log", Source: l.Attrs["source"], Item: l.Attrs["item"]}
 	if row.Source == "" {
 		row.Source = "daemon"
 	}
@@ -224,14 +176,14 @@ func lineHit(l obs.LogLine) traceHit {
 	return traceHit{l.Attrs["trace"], row}
 }
 
-func tracePage(ctx context.Context, b *obs.Book, events traceEvents, prefix string) (TracePage, error) {
+func tracePage(ctx context.Context, b *obs.Book, events traceEvents, prefix string) (obs.TracePage, error) {
 	rows, err := events.ByTrace(ctx, prefix, maxTraceRows)
 	if err != nil {
-		return TracePage{}, err
+		return obs.TracePage{}, err
 	}
 	lines, more, err := b.Read(obs.Filter{Level: slog.LevelDebug, Trace: prefix, Limit: maxTraceRows})
 	if err != nil {
-		return TracePage{}, err
+		return obs.TracePage{}, err
 	}
 	hits := make([]traceHit, 0, len(rows)+len(lines))
 	for _, e := range rows {
@@ -242,7 +194,7 @@ func tracePage(ctx context.Context, b *obs.Book, events traceEvents, prefix stri
 	}
 	slices.SortStableFunc(hits, func(x, y traceHit) int { return x.row.At.Compare(y.row.At) })
 
-	page := TracePage{Rows: []TraceRow{}, More: more || len(rows) == maxTraceRows}
+	page := obs.TracePage{Rows: []obs.TraceRow{}, More: more || len(rows) == maxTraceRows}
 	if len(hits) > 0 {
 		page.Trace = hits[len(hits)-1].trace
 	}

@@ -36,6 +36,54 @@ type LogLine struct {
 	Attrs   map[string]string `json:"attrs,omitempty"`
 }
 
+// The answer of GET /v1/logs. lines has the oldest first.
+//
+//contract:logs
+type LogsPage struct {
+	Lines []LogLine `json:"lines"`
+	// The level that the daemon writes.
+	Level string `json:"level" contract:"enum=debug|info|warn|error type=string"`
+	// OVERSIRE_LOG_LEVEL is set, so it wins over the setting.
+	Fixed bool `json:"fixed,omitempty"`
+	// There are older lines.
+	More bool `json:"more,omitempty"`
+}
+
+// The body of PUT /v1/logs/settings.
+//
+//contract:logs
+type LogsSettings struct {
+	Level string `json:"level" contract:"enum=debug|info type=string"` // debug or info
+}
+
+// One event or one log line of a trace.
+//
+//contract:logs
+type TraceRow struct {
+	At time.Time `json:"at" contract:"format=date-time"`
+	// web is a report of a page of the browser.
+	Signal string `json:"signal" contract:"enum=event|log|web type=string"` // event, log or web
+	Source string `json:"source"`
+	// A private event gives only its kind.
+	Text string `json:"text"`
+	Item string `json:"item,omitempty"`
+	// The id of the event that started the work.
+	Cause string `json:"cause,omitempty"`
+}
+
+// The answer of GET /v1/traces/{trace}. rows has the oldest first.
+//
+//contract:logs
+type TracePage struct {
+	// The newest trace that fits the characters, or empty when no trace fits.
+	Trace string     `json:"trace"` // the newest trace that fits, or "" when no trace fits
+	Rows  []TraceRow `json:"rows"`
+	// The other traces that fit the characters.
+	Others []string `json:"others,omitempty"`
+	// The trace has more rows.
+	More bool `json:"more,omitempty"`
+}
+
 // Book is the slog handler of the daemon: each record goes to a writer and, redacted, to a file that the Logs page
 // reads (OVERSIRE-1318).
 type Book struct {

@@ -55,10 +55,10 @@ func TestLogRoutes(t *testing.T) {
 		mux.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
 		return w.Code, w.Body.String()
 	}
-	page := func(query string) server.LogsPage {
+	page := func(query string) obs.LogsPage {
 		t.Helper()
 		code, body := call(http.MethodGet, "/v1/logs"+query, "")
-		var p server.LogsPage
+		var p obs.LogsPage
 		if code != http.StatusOK || json.Unmarshal([]byte(body), &p) != nil {
 			t.Fatal(code, body)
 		}
@@ -125,10 +125,10 @@ func TestLogRoutes(t *testing.T) {
 	*rows = traceRows{first, private, older}
 	slog.New(book).Info("web", "source", "web", "kind", "render", "err", "rows is undefined", "trace", trace,
 		"at", start.Add(time.Minute).Format(time.RFC3339Nano))
-	trail := func(prefix string) server.TracePage {
+	trail := func(prefix string) obs.TracePage {
 		t.Helper()
 		code, body := call(http.MethodGet, "/v1/traces/"+prefix, "")
-		var p server.TracePage
+		var p obs.TracePage
 		if code != http.StatusOK || json.Unmarshal([]byte(body), &p) != nil {
 			t.Fatal(code, body)
 		}
