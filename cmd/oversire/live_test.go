@@ -45,6 +45,7 @@ const holdPrompt = "hold the turn"
 type liveMachine struct {
 	root, conf, home, repo, ws, url string
 	log                             *liveLog
+	orca                            string // the orca program that findOrca gives; empty: the machine has no Orca
 }
 
 type liveLog struct {
@@ -133,6 +134,9 @@ func (m *liveMachine) cli(t *testing.T, stdin string) (*cli, *bytes.Buffer) {
 	c.paths = config.Paths{Dir: m.conf}
 	c.home = m.home
 	c.exe = os.Args[0]
+	if m.orca != "" {
+		c.findOrca = func() (string, bool) { return m.orca, true }
+	}
 	return c, out
 }
 
@@ -443,10 +447,10 @@ done
 }
 
 // order sends one work order to /v1 and waits for its end.
-func (m *liveMachine) order(t *testing.T, id string, payload wire.Payload) wire.WorkOrderResult {
+func (m *liveMachine) order(t *testing.T, runtime, id string, payload wire.Payload) wire.WorkOrderResult {
 	t.Helper()
 	now := time.Now()
-	o := wire.WorkOrder{ID: id, Runner: "test", Runtime: "oversire", Payload: payload, Suggestion: id,
+	o := wire.WorkOrder{ID: id, Runner: "test", Runtime: runtime, Payload: payload, Suggestion: id,
 		CreatedAt: now, ExpiresAt: now.Add(time.Minute), State: wire.StateSent}
 	if err := m.call(http.MethodPost, "/v1/orders", o, nil); err != nil {
 		t.Fatal(err)
@@ -535,7 +539,7 @@ func (m *liveMachine) chat(t *testing.T, session string, texts ...string) {
 func (m *liveMachine) builtinSessions(t *testing.T) (after func()) {
 	t.Helper()
 	launch := func(name, prompt string) (string, wire.SessionRef) {
-		res := m.order(t, "o-"+name, wire.LaunchRequest{Repo: m.repo, Name: name, Agent: "claude", Prompt: prompt, Key: "work:" + name})
+		res := m.order(t, "oversire", "o-"+name, wire.LaunchRequest{Repo: m.repo, Name: name, Agent: "claude", Prompt: prompt, Key: "work:" + name})
 		if res.Session == nil || res.PaneKey == "" {
 			t.Fatalf("result %+v", res)
 		}
@@ -565,10 +569,10 @@ func (m *liveMachine) builtinSessions(t *testing.T) (after func()) {
 		m.chat(t, busy, "Held turn is done.")
 
 		// The next prompt of the waiting session starts its agent again.
-		m.order(t, "o-send", wire.SendPayload{Session: idleRef, Text: "go on"})
+		m.order(t, "oversire", "o-send", wire.SendPayload{Session: idleRef, Text: "go on"})
 		m.waitTurns(t, idle, "go on")
 		m.waitState(t, idle, waiting, nil)
-		m.order(t, "o-stop", wire.StopPayload{Session: idleRef})
+		m.order(t, "oversire", "o-stop", wire.StopPayload{Session: idleRef})
 		m.waitState(t, idle, liveState{state: wire.PhaseDone}, nil)
 		// The rows of this runtime have no turn kinds now.
 		m.waitKinds(t, []string{idle, "work:t-2"}, "session.started")
