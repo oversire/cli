@@ -274,6 +274,10 @@ func (a *analyzer) writes(prog string, args []string) {
 
 // written gives the words of a builtin that can name a variable that it writes.
 func written(prog string, args []string) []string {
+	// A word that bash splits can be the flag and the name.
+	if (prog == "printf" || prog == "print" || prog == "wait") && len(args) > 0 && isSplit(args[0]) {
+		return args[:1]
+	}
 	switch prog {
 	case "printf", "print": // only -v writes; print is zsh
 		if len(args) == 0 || !strings.HasPrefix(args[0], "-v") {

@@ -298,6 +298,8 @@ func TestAnalyzeVariables(t *testing.T) {
 			{`F="-c reboot"; bash $F`, false},
 			{`V="TMPDIR=/ x"; export $V`, false},
 			{`V="a TMPDIR"; read $V; ls`, false},
+			{`F="-v TMPDIR /"; printf $F; rm -rf $TMPDIR/y`, false},
+			{`F="-n -p TMPDIR"; wait $F; rm -rf $TMPDIR/y`, false},
 			{"IFS=,; D=" + s + "; rm -rf $D", false},
 			{`IFS=,; D=` + s + `; rm -rf "$D"`, true},
 			{"export IFS=/; D=" + s + "; rm -rf $D", false},
