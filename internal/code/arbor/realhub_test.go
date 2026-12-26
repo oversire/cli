@@ -20,7 +20,6 @@ import (
 	"github.com/oversire/arbor/hub"
 
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/wire"
 )
 
 func TestMain(m *testing.M) {
@@ -70,20 +69,20 @@ func TestKeeperRealHub(t *testing.T) {
 	rows := &fakeRows{}
 	k := NewKeeper(Options{
 		Paths: paths, Folders: func(context.Context) []string { return []string{ws} },
-		Exe: os.Args[0], Rows: rows, Machine: "mbp", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Exe: os.Args[0], Rows: rows, Machine: "mbp", Log: slog.New(slog.DiscardHandler),
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- k.Run(ctx) }()
 
-	var st wire.ArborState
+	var st ArborState
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		st = k.State()
-		if st.State == wire.ArborRunning && st.Loopback != "" {
+		if st.State == ArborRunning && st.Loopback != "" {
 			break
 		}
-		if st.State == wire.ArborFailed {
+		if st.State == ArborFailed {
 			t.Fatalf("keeper failed: %+v", st)
 		}
 		if time.Now().After(deadline) {
@@ -96,7 +95,7 @@ func TestKeeperRealHub(t *testing.T) {
 		t.Fatalf("state = %+v", st)
 	}
 
-	client, err := NewHubClient(arborHome)
+	client, err := newHubClient(arborHome)
 	if err != nil {
 		t.Fatal(err)
 	}

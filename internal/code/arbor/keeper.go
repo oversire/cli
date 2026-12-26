@@ -21,12 +21,14 @@ import (
 	"github.com/oversire/arbor/hub"
 
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/settings"
 )
 
 const (
-	// MinVersion is the first Arbor release with the hub. A hub of another owner below it gets the state old.
-	MinVersion = "0.3.0"
+	// minVersion is the first Arbor release with the hub. A hub of another owner below it gets the state old.
+	minVersion = "0.3.0"
 
 	hubOwner      = "oversire"
 	tick          = time.Minute
@@ -44,14 +46,14 @@ type Client interface {
 	AddWorkspace(ctx context.Context, i hub.Info, path string) (hub.Added, error)
 }
 
-// NewHubClient makes the client of the hub of an Arbor folder. Empty arborHome uses ARBOR_HOME of the env.
-func NewHubClient(arborHome string) (Client, error) {
+// newHubClient makes the client of the hub of an Arbor folder. Empty arborHome uses ARBOR_HOME of the env.
+func newHubClient(arborHome string) (Client, error) {
 	return hub.NewClient(arborHome, os.Getenv)
 }
 
 // Rows writes the event rows of the daemon (capture.Writer).
 type Rows interface {
-	AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventDraft)
+	AddFor(ctx context.Context, s session.DaemonSession, d event.Draft)
 }
 
 // Options is the config of a keeper.
@@ -82,7 +84,7 @@ type Keeper struct {
 	cfgMu  sync.Mutex // one writer of config.json
 
 	mu      sync.Mutex
-	state   wire.ArborState
+	state   ArborState
 	added   map[string]bool
 	hubPid  int
 	own     *ownHub
@@ -97,7 +99,7 @@ func NewKeeper(o Options) *Keeper {
 		o.Run = hub.Run
 	}
 	if o.NewClient == nil {
-		o.NewClient = NewHubClient
+		o.NewClient = newHubClient
 	}
 	if o.Now == nil {
 		o.Now = time.Now
@@ -107,16 +109,16 @@ func NewKeeper(o Options) *Keeper {
 	}
 	return &Keeper{
 		o: o,
-		state: wire.ArborState{
-			State: wire.ArborOff, MinVersion: MinVersion, Workspaces: []string{}, Folders: []string{},
+		state: ArborState{
+			State: ArborOff, MinVersion: minVersion, Workspaces: []string{}, Folders: []string{},
 		},
 		added: map[string]bool{},
 		kick:  make(chan struct{}, 1),
 	}
 }
 
-// AtLeast tells if a version is min or later. It compares dotted numbers with no v. dev is always enough.
-func AtLeast(version, min string) bool {
+// atLeast tells if a version is min or later. It compares dotted numbers with no v. dev is always enough.
+func atLeast(version, min string) bool {
 	if version == "dev" || min == "dev" || min == "" {
 		return true
 	}
@@ -163,8 +165,8 @@ func versionParts(s string) ([]int, bool) {
 	return out, true
 }
 
-// Covered tells if a workspace is root or holds it. It compares whole path parts: /a holds /a/b, not /ab.
-func Covered(root string, workspaces []string) bool {
+// covered tells if a workspace is root or holds it. It compares whole path parts: /a holds /a/b, not /ab.
+func covered(root string, workspaces []string) bool {
 	root = filepath.Clean(root)
 	for _, w := range workspaces {
 		w = filepath.Clean(w)
@@ -182,13 +184,13 @@ func Covered(root string, workspaces []string) bool {
 func (k *Keeper) now() time.Time { return k.o.Now() }
 
 // State gives the last state of the keeper.
-func (k *Keeper) State() wire.ArborState {
+func (k *Keeper) State() ArborState {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	return cloneState(k.state)
 }
 
-func cloneState(s wire.ArborState) wire.ArborState {
+func cloneState(s ArborState) ArborState {
 	s.Workspaces = append([]string{}, s.Workspaces...)
 	s.Folders = append([]string{}, s.Folders...)
 	if s.CheckedAt != nil {
@@ -199,9 +201,9 @@ func cloneState(s wire.ArborState) wire.ArborState {
 }
 
 // Info gives the four public fields of the state for DaemonInfo.Arbor. It is never nil.
-func (k *Keeper) Info() *wire.ArborInfo {
+func (k *Keeper) Info() *ArborInfo {
 	s := k.State()
-	return &wire.ArborInfo{State: s.State, Version: s.Version, Loopback: s.Loopback, Tailnet: s.Tailnet}
+	return &ArborInfo{State: s.State, Version: s.Version, Loopback: s.Loopback, Tailnet: s.Tailnet}
 }
 
 // Kick asks the keeper to run a pass now. It never waits.
@@ -243,7 +245,7 @@ func (k *Keeper) Run(ctx context.Context) error {
 }
 
 // Sync runs one pass now, with no wait for nextTry. The error of the pass is also in the state.
-func (k *Keeper) Sync(ctx context.Context) (wire.ArborState, error) {
+func (k *Keeper) Sync(ctx context.Context) (ArborState, error) {
 	err := k.pass(ctx, "sync")
 	return k.State(), err
 }
@@ -260,13 +262,13 @@ func (k *Keeper) pass(ctx context.Context, trigger string) error {
 		return k.passFailed(err, now)
 	}
 	if !cfg.ArborOn(k.o.Override) {
-		k.noHub(wire.ArborOff, false, now)
+		k.noHub(ArborOff, false, now)
 		return nil
 	}
 	client, err := k.o.NewClient(cfg.ArborHome())
 	switch {
 	case errors.Is(err, hub.ErrUnsupported):
-		k.noHub(wire.ArborUnsupported, true, now)
+		k.noHub(ArborUnsupported, true, now)
 		return nil
 	case err != nil && ctx.Err() != nil:
 		return ctx.Err()
@@ -290,16 +292,16 @@ func (k *Keeper) pass(ctx context.Context, trigger string) error {
 }
 
 // noHub stops the own hub and keeps a state with no hub.
-func (k *Keeper) noHub(name wire.ArborStateName, enabled bool, now time.Time) {
+func (k *Keeper) noHub(name ArborStateName, enabled bool, now time.Time) {
 	k.stopOwn()
-	k.setState(wire.ArborState{
-		State: name, Enabled: enabled, MinVersion: MinVersion,
+	k.setState(ArborState{
+		State: name, Enabled: enabled, MinVersion: minVersion,
 		Workspaces: []string{}, Folders: []string{}, CheckedAt: &now,
 	}, 0, true)
 }
 
 // findHub gives the hub that runs, and starts the own hub when no hub runs. With no ok, the pass ends with err.
-func (k *Keeper) findHub(ctx context.Context, client Client, cfg config.Config, prev wire.ArborState, trigger string, now time.Time) (info hub.Info, ok bool, err error) {
+func (k *Keeper) findHub(ctx context.Context, client Client, cfg config.Config, prev ArborState, trigger string, now time.Time) (info hub.Info, ok bool, err error) {
 	info, err = client.Find(ctx)
 	switch {
 	case err == nil:
@@ -333,7 +335,7 @@ func (k *Keeper) findHub(ctx context.Context, client Client, cfg config.Config, 
 }
 
 // startTrigger tells why the keeper starts a hub with no caller.
-func (k *Keeper) startTrigger(prev wire.ArborState) string {
+func (k *Keeper) startTrigger(prev ArborState) string {
 	switch {
 	case k.failureCount() > 0:
 		return "retry"
@@ -350,17 +352,17 @@ func (k *Keeper) useOther(ctx context.Context, client Client, info hub.Info, now
 	cancel()
 	if herr != nil {
 		msg := fmt.Sprintf("The Arbor hub (pid %d) does not answer.", info.PID)
-		k.setState(wire.ArborState{
-			State: wire.ArborFailed, Enabled: true, MinVersion: MinVersion,
+		k.setState(ArborState{
+			State: ArborFailed, Enabled: true, MinVersion: minVersion,
 			Owner: info.Owner, Pid: info.PID, Version: info.Version,
 			Workspaces: []string{}, Folders: []string{}, Error: msg, CheckedAt: &now,
 		}, 0, true)
 		return false, errors.New(msg)
 	}
-	if !AtLeast(info.Version, MinVersion) {
+	if !atLeast(info.Version, minVersion) {
 		folders := k.folders(ctx)
-		k.setState(wire.ArborState{
-			State: wire.ArborOld, Enabled: true, MinVersion: MinVersion,
+		k.setState(ArborState{
+			State: ArborOld, Enabled: true, MinVersion: minVersion,
 			Owner: info.Owner, Pid: info.PID, Version: info.Version,
 			Loopback: info.Loopback(), Tailnet: info.Tailnet(),
 			Workspaces: []string{}, Folders: folders, CheckedAt: &now,
@@ -382,7 +384,7 @@ func (k *Keeper) workspaces(ctx context.Context, client Client, info hub.Info) (
 	}
 	list, err := client.Workspaces(ctx, info)
 	if err != nil {
-		k.o.Log.Warn("arbor: read the workspaces", "err", err)
+		k.o.Log.Warn("arbor: read the workspaces", "err", err) //nolint:sloglint // the line stays as it was
 		readErr = err.Error()
 	}
 	for _, w := range list {
@@ -408,12 +410,12 @@ func (k *Keeper) addFolders(ctx context.Context, client Client, info hub.Info, f
 		k.mu.Lock()
 		done := k.added[folder]
 		k.mu.Unlock()
-		if done || Covered(folder, roots) {
+		if done || covered(folder, roots) {
 			continue
 		}
 		added, err := client.AddWorkspace(ctx, info, folder)
 		if err != nil {
-			k.o.Log.Warn("arbor: add a folder", "err", err)
+			k.o.Log.Warn("arbor: add a folder", "err", err) //nolint:sloglint // the line stays as it was
 			addErr = err.Error()
 			continue
 		}
@@ -438,8 +440,8 @@ func (k *Keeper) addFolders(ctx context.Context, client Client, info hub.Info, f
 
 // running keeps the state of a pass that ends with a hub, and clears the failures.
 func (k *Keeper) running(cfg config.Config, info hub.Info, roots, folders []string, errText string, now time.Time) {
-	st := wire.ArborState{
-		State: wire.ArborRunning, Enabled: true, MinVersion: MinVersion,
+	st := ArborState{
+		State: ArborRunning, Enabled: true, MinVersion: minVersion,
 		Version: info.Version, Loopback: info.Loopback(), Tailnet: info.Tailnet(),
 		Owner: info.Owner, Pid: info.PID, Home: cfg.ArborHome(),
 		Workspaces: roots, Folders: folders, Error: errText, CheckedAt: &now,
@@ -457,7 +459,7 @@ func (k *Keeper) running(cfg config.Config, info hub.Info, roots, folders []stri
 // startOwn starts hub.Run in a goroutine with a child context of the keeper.
 func (k *Keeper) startOwn(cfg config.Config, now time.Time) error {
 	if k.o.Exe == "" {
-		return errors.New("The daemon cannot find the path of its own executable.")
+		return errors.New("The daemon cannot find the path of its own executable.") //nolint:staticcheck // a person reads the text
 	}
 	hctx, cancel := context.WithCancel(context.Background())
 	own := &ownHub{cancel: cancel, done: make(chan error, 1), started: now}
@@ -468,8 +470,8 @@ func (k *Keeper) startOwn(cfg config.Config, now time.Time) error {
 	}
 	k.mu.Lock()
 	k.own = own
-	k.state = wire.ArborState{
-		State: wire.ArborStarting, Enabled: true, MinVersion: MinVersion,
+	k.state = ArborState{
+		State: ArborStarting, Enabled: true, MinVersion: minVersion,
 		Workspaces: []string{}, Folders: []string{}, CheckedAt: &now,
 	}
 	k.mu.Unlock()
@@ -494,7 +496,7 @@ func (k *Keeper) waitOwn(ctx context.Context, client Client) (hub.Info, bool, er
 	own := k.own
 	k.mu.Unlock()
 	if own == nil {
-		return hub.Info{}, false, errors.New("The Arbor hub did not start.")
+		return hub.Info{}, false, errors.New("The Arbor hub did not start.") //nolint:staticcheck // a person reads the text
 	}
 	deadline := time.Now().Add(startWait)
 	for {
@@ -506,7 +508,7 @@ func (k *Keeper) waitOwn(ctx context.Context, client Client) (hub.Info, bool, er
 				return hub.Info{}, false, nil
 			}
 			if err == nil {
-				return hub.Info{}, false, errors.New("The Arbor hub stopped.")
+				return hub.Info{}, false, errors.New("The Arbor hub stopped.") //nolint:staticcheck // a person reads the text
 			}
 			return hub.Info{}, false, err
 		default:
@@ -518,7 +520,7 @@ func (k *Keeper) waitOwn(ctx context.Context, client Client) (hub.Info, bool, er
 		wait := time.Until(deadline)
 		if wait <= 0 {
 			k.stopOwn()
-			return hub.Info{}, false, errors.New("The Arbor hub did not answer in 5 s.")
+			return hub.Info{}, false, errors.New("The Arbor hub did not answer in 5 s.") //nolint:staticcheck // a person reads the text
 		}
 		callWait := min(wait, findPoll)
 		fctx, cancel := context.WithTimeout(ctx, callWait)
@@ -568,9 +570,9 @@ func (k *Keeper) ownEnded(err error) {
 	now := k.now()
 	prev := k.State()
 	if err == nil {
-		err = errors.New("The Arbor hub stopped.")
+		err = errors.New("The Arbor hub stopped.") //nolint:staticcheck // a person reads the text
 	}
-	prev.State = wire.ArborFailed
+	prev.State = ArborFailed
 	prev.Error = err.Error()
 	prev.CheckedAt = &now
 	prev.Version, prev.Loopback, prev.Tailnet, prev.Owner, prev.Pid, prev.Home = "", "", "", "", 0, ""
@@ -614,10 +616,10 @@ func (k *Keeper) stopOwn() {
 // passFailed sets the failed state, increases the failure count and sets the next try.
 func (k *Keeper) passFailed(err error, now time.Time) error {
 	prev := k.State()
-	prev.State = wire.ArborFailed
+	prev.State = ArborFailed
 	prev.Enabled = true
 	if prev.MinVersion == "" {
-		prev.MinVersion = MinVersion
+		prev.MinVersion = minVersion
 	}
 	prev.Error = err.Error()
 	prev.CheckedAt = &now
@@ -649,7 +651,7 @@ func backoff(fails int) time.Duration {
 }
 
 // setState writes s, and resets the hub pid and added map when reset is true.
-func (k *Keeper) setState(s wire.ArborState, pid int, reset bool) {
+func (k *Keeper) setState(s ArborState, pid int, reset bool) {
 	k.mu.Lock()
 	k.state = s
 	if reset {
@@ -683,12 +685,12 @@ func (k *Keeper) rowStarted(ctx context.Context, now time.Time, info hub.Info, t
 		p["pid"] = info.PID
 	}
 	payload, _ := json.Marshal(p)
-	d := wire.EventDraft{
+	d := event.Draft{
 		ID: fmt.Sprintf("arbor:started:%s:%d", k.o.Machine, now.UnixMilli()), At: now,
-		Kind: wire.KindArborStarted, Machine: k.o.Machine, ActorType: wire.ActorSystem, Actor: "arbor-keeper", Via: "daemon",
+		Kind: KindArborStarted, Machine: k.o.Machine, ActorType: event.ActorSystem, Actor: "arbor-keeper", Via: "daemon",
 		Summary: fmt.Sprintf("Arbor %s hub started on %s", info.Version, k.o.Machine), Payload: payload,
 	}
-	k.o.Rows.AddFor(ctx, wire.DaemonSession{}, d)
+	k.o.Rows.AddFor(ctx, session.DaemonSession{}, d)
 }
 
 func (k *Keeper) rowWorkspaceAdded(ctx context.Context, now time.Time, index int, root string, took int) {
@@ -696,16 +698,16 @@ func (k *Keeper) rowWorkspaceAdded(ctx context.Context, now time.Time, index int
 		return
 	}
 	payload, _ := json.Marshal(map[string]any{"root": root, "took": took})
-	d := wire.EventDraft{
+	d := event.Draft{
 		ID: fmt.Sprintf("arbor:workspace:%s:%d:%d", k.o.Machine, now.UnixMilli(), index), At: now,
-		Kind: wire.KindArborWorkspaceAdded, Machine: k.o.Machine, ActorType: wire.ActorSystem, Actor: "arbor-keeper", Via: "daemon",
+		Kind: KindArborWorkspaceAdded, Machine: k.o.Machine, ActorType: event.ActorSystem, Actor: "arbor-keeper", Via: "daemon",
 		Summary: fmt.Sprintf("Arbor added 1 workspace (%d taken in)", took), Payload: payload,
 	}
-	k.o.Rows.AddFor(ctx, wire.DaemonSession{}, d)
+	k.o.Rows.AddFor(ctx, session.DaemonSession{}, d)
 }
 
 // SetEnabled saves arbor.enabled and writes a settings.changed row on a change. Then it kicks the keeper.
-func (k *Keeper) SetEnabled(ctx context.Context, v wire.ArborSettings) (wire.ArborState, error) {
+func (k *Keeper) SetEnabled(ctx context.Context, v ArborSettings) (ArborState, error) {
 	k.cfgMu.Lock()
 	cfg, _, err := k.o.Paths.LoadConfig()
 	if err != nil {
@@ -729,9 +731,9 @@ func (k *Keeper) SetEnabled(ctx context.Context, v wire.ArborSettings) (wire.Arb
 			via = "cli"
 		}
 		payload, _ := json.Marshal(map[string]any{"section": "arbor", "keys": []string{"enabled"}, "from": k.o.Machine})
-		k.o.Rows.AddFor(ctx, wire.DaemonSession{}, wire.EventDraft{
+		k.o.Rows.AddFor(ctx, session.DaemonSession{}, event.Draft{
 			ID: fmt.Sprintf("arbor-setting:%s:%d", k.o.Machine, now.UnixMilli()), At: now,
-			Kind: wire.KindSettingsChanged, Machine: k.o.Machine, ActorType: wire.ActorHuman, Via: via,
+			Kind: settings.KindSettingsChanged, Machine: k.o.Machine, ActorType: event.ActorHuman, Via: via,
 			Summary: "Arbor settings changed from " + k.o.Machine, Payload: payload,
 		})
 	}

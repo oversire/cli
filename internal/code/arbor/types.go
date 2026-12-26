@@ -2,6 +2,12 @@ package arbor
 
 import "time"
 
+// The event kinds of the keeper (contract/schema/event-kinds.json).
+const (
+	KindArborStarted        = "arbor.started"
+	KindArborWorkspaceAdded = "arbor.workspace_added"
+)
+
 // ArborStateName is the state of the Arbor hub on a machine. Open set.
 type ArborStateName string
 

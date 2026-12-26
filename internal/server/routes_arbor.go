@@ -1,23 +1,15 @@
 package server
 
 import (
-	"context"
 	"net/http"
 
 	"github.com/oversire/cli/internal/code/arbor"
 )
 
-// ArborKeeper keeps the Arbor hub of the daemon (arbor.Keeper).
-type ArborKeeper interface {
-	State() arbor.ArborState
-	SetEnabled(ctx context.Context, v arbor.ArborSettings) (arbor.ArborState, error)
-	Sync(ctx context.Context) (arbor.ArborState, error)
-}
-
 const maxArborSettingsBody = 4 << 10
 
 // ArborRoutes gives the state of the Arbor hub to the group. The switch and the sync are loopback only.
-func ArborRoutes(k ArborKeeper) []Route {
+func ArborRoutes(k *arbor.Keeper) []Route {
 	h := arborRoutes{k}
 	return []Route{
 		{Pattern: "GET /v1/arbor", Access: Member, Handle: h.state},
@@ -26,7 +18,7 @@ func ArborRoutes(k ArborKeeper) []Route {
 	}
 }
 
-type arborRoutes struct{ keeper ArborKeeper }
+type arborRoutes struct{ keeper *arbor.Keeper }
 
 func (h arborRoutes) state(w http.ResponseWriter, _ *http.Request) {
 	WriteJSON(w, http.StatusOK, h.keeper.State())
