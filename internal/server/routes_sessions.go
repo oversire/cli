@@ -13,25 +13,25 @@ type SessionAccounts interface {
 	Get(harnessSession string) (session.SessionAccount, error)
 }
 
-const maxAccountBody = 4 << 10
+const maxSessionAccountBody = 4 << 10
 
 // SessionAccountRoutes gives the routes of the session accounts. Both read and write the records of this Mac, so
 // they are loopback only.
 func SessionAccountRoutes(accounts SessionAccounts) []Route {
-	a := accountRoutes{accounts}
+	a := sessionAccountRoutes{accounts}
 	return []Route{
 		{Pattern: "PUT /v1/session-accounts/{session}", Access: LoopbackOnly, Handle: a.put},
 		{Pattern: "GET /v1/session-accounts/{session}", Access: LoopbackOnly, Handle: a.get},
 	}
 }
 
-type accountRoutes struct{ accounts SessionAccounts }
+type sessionAccountRoutes struct{ accounts SessionAccounts }
 
-func (a accountRoutes) put(w http.ResponseWriter, r *http.Request) {
+func (a sessionAccountRoutes) put(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Account string `json:"account"`
 	}
-	if !Decode(w, r, maxAccountBody, "session account", &in) {
+	if !Decode(w, r, maxSessionAccountBody, "session account", &in) {
 		return
 	}
 	rec, err := a.accounts.Record(r.Context(), r.PathValue("session"), in.Account)
@@ -42,7 +42,7 @@ func (a accountRoutes) put(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, rec)
 }
 
-func (a accountRoutes) get(w http.ResponseWriter, r *http.Request) {
+func (a sessionAccountRoutes) get(w http.ResponseWriter, r *http.Request) {
 	rec, err := a.accounts.Get(r.PathValue("session"))
 	if err != nil {
 		Fail(w, err)

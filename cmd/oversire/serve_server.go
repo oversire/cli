@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 
 	"github.com/oversire/cli/internal/fleet"
@@ -13,12 +14,12 @@ import (
 	"slices"
 	"time"
 
-	"github.com/oversire/cli/accountimport"
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/alerts"
 	"github.com/oversire/cli/approve"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/internal/agent/accountimport"
 
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/pace"
@@ -88,7 +89,7 @@ func (c *cli) buildServer(ctx context.Context, p *parts) error {
 // buildRoutes builds the routes of the parts that come before the server.
 func (c *cli) buildRoutes(ctx context.Context, p *parts) error {
 	pageSignals, capt, rows, usageCapture, apStore, asks := p.pageSignals, p.capt, p.rows, p.usageCapture, p.apStore, p.asks
-	kg, res, ciFwd, store, accDefs, accRoutes := p.kg, p.res, p.ciFwd, p.store, p.accDefs, p.accRoutes
+	kg, res, ciFwd, store, accDefs, accDesk := p.kg, p.res, p.ciFwd, p.store, p.accDefs, p.accDesk
 	agentCatalog, paceBook, paceSettings, secretHome, selfMachine, eventRoutes := p.agentCatalog, p.paceBook, p.paceSettings, p.secretHome, p.selfMachine, p.eventRoutes
 	pricesBook, bindings, keeper, leases, oplog, tickets := p.pricesBook, p.bindings, p.keeper, p.leases, p.oplog, p.tickets
 	alertReporter, srv := p.alertReporter, p.srv
@@ -98,13 +99,12 @@ func (c *cli) buildRoutes(ctx context.Context, p *parts) error {
 	}
 	srv.Handle(bindings.Routes()...)
 	srv.Handle(webserver.AgentSecretRoutes(secretHome, store, ciFwd)...)
-	srv.Handle(accRoutes.Routes()...)
+	srv.Handle(webserver.AgentAccountRoutes(accDesk, p.accLedger, accDefs, store, ciFwd)...)
 	srv.Handle(pace.NewRoutes(paceBook, paceSettings, store, capt, time.Now).WithForward(ciFwd).Routes()...)
-	srv.Handle(accDefs.Routes(ciFwd, selfMachine)...)
 	srv.Handle(agentCatalog.Routes(ciFwd, selfMachine)...)
 	srv.Handle(pricesBook.Routes(ciFwd, selfMachine)...)
-	importRoutes := accountimport.NewRoutes(accountimport.NewLoopHome(func() string { return srv.Listen().Loopback }))
-	srv.Handle(importRoutes.Routes()...)
+	importer := accountimport.NewImporter(webserver.NewLoopHome(func() string { return srv.Listen().Loopback }), os.UserHomeDir, exec.LookPath)
+	srv.Handle(webserver.AgentImportRoutes(importer)...)
 	srv.Handle(eventRoutes.Routes()...)
 	srv.Handle(usageCapture.Routes()...)
 	alertPairing := alerts.NewPairing(alertReporter, hubCredentials{c}, hub.Pair)
@@ -120,15 +120,15 @@ func (c *cli) buildRoutes(ctx context.Context, p *parts) error {
 	srv.Handle(onMember(store, kg.Routes(), "POST /v1/questions/{id}/hold", "PUT /v1/sessions/{id}/keep-going")...)
 	srv.Handle(onMember(store, res.Routes(), "POST /v1/sessions/{id}/resume")...)
 	srv.Handle(approve.NewRoutes(apStore, rows, capt, ciFwd, func() string { return store.Self().Machine }, time.Now).Routes()...)
-	p.importRoutes, p.alertPairing = importRoutes, alertPairing
+	p.importer, p.alertPairing = importer, alertPairing
 	return nil
 }
 
 // buildActions builds the table of actions.
 func (c *cli) buildActions(ctx context.Context, p *parts) error {
-	cfg, capt, noHome, store, accDefs, accRoutes := p.cfg, p.capt, p.noHome, p.store, p.accDefs, p.accRoutes
+	cfg, capt, noHome, store, accDefs, accDesk := p.cfg, p.capt, p.noHome, p.store, p.accDefs, p.accDesk
 	agentCatalog, selfMachine, eventRoutes, pricesBook, keeper, prefs := p.agentCatalog, p.selfMachine, p.eventRoutes, p.pricesBook, p.keeper, p.prefs
-	backups, srv, importRoutes := p.backups, p.srv, p.importRoutes
+	backups, srv, importer := p.backups, p.srv, p.importer
 	// The actions of a member go to home. Home must answer "offline" in about 5 s, so the dial is short. The client
 	// has no Timeout: the forward sets the end of each call.
 	homeTransport := http.DefaultTransport.(*http.Transport).Clone()
@@ -136,7 +136,7 @@ func (c *cli) buildActions(ctx context.Context, p *parts) error {
 	// The table of actions. Each family adds its actions here: acts.Add(x.Actions()...), sorted.
 	acts := action.NewBook(action.Options{Keeper: keeper, Home: action.NewForward(store, &http.Client{Transport: homeTransport}),
 		NoHome: noHome, Machine: cfg.Machine(), Version: version, Log: c.log, Human: capt.Human()})
-	addAgentActions(acts, selfMachine, agentCatalog, accDefs, accRoutes, importRoutes, pricesBook, eventRoutes)
+	addAgentActions(acts, selfMachine, agentCatalog, accDefs, accDesk, p.accLedger, importer, pricesBook, eventRoutes)
 	acts.Add(webserver.SettingsActions(prefs.book)...)
 	acts.Add(backupActions(backups)...)
 	srv.Handle(acts.Routes()...)

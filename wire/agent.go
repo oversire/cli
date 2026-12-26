@@ -25,9 +25,7 @@ type (
 	AgentAccountImportPlan    = agent.AgentAccountImportPlan
 	ImportFailure             = agent.ImportFailure
 	AgentAccountImportResult  = agent.AgentAccountImportResult
-	AgentLogin                = agent.AgentLogin
 	AgentLimitLevel           = agent.AgentLimitLevel
-	AgentAccountSource        = agent.AgentAccountSource
 	AgentAccountOrigin        = agent.AgentAccountOrigin
 	AgentLimitWindow          = agent.AgentLimitWindow
 	AgentLimits               = agent.AgentLimits
@@ -71,22 +69,14 @@ const (
 	RuntimeOversire = agent.RuntimeOversire
 	RuntimeCLI      = agent.RuntimeCLI
 
-	ProviderAnthropic  = agent.ProviderAnthropic
-	ProviderBedrock    = agent.ProviderBedrock
-	ProviderVertex     = agent.ProviderVertex
-	ProviderOpenRouter = agent.ProviderOpenRouter
-	ProviderZAI        = agent.ProviderZAI
-	ProviderOpenAI     = agent.ProviderOpenAI
-	ProviderCustom     = agent.ProviderCustom
+	ProviderAnthropic = agent.ProviderAnthropic
+	ProviderBedrock   = agent.ProviderBedrock
+	ProviderZAI       = agent.ProviderZAI
+	ProviderOpenAI    = agent.ProviderOpenAI
 
 	AccountLoginSubscription = agent.AccountLoginSubscription
 	AccountLoginOAuth        = agent.AccountLoginOAuth
 	AccountLoginAPIKey       = agent.AccountLoginAPIKey
-
-	AgentLoginSubscription = agent.AgentLoginSubscription
-	AgentLoginAPIKey       = agent.AgentLoginAPIKey
-	AgentLoginToken        = agent.AgentLoginToken
-	AgentLoginUnknown      = agent.AgentLoginUnknown
 
 	AgentLevelOK      = agent.AgentLevelOK
 	AgentLevelWarn    = agent.AgentLevelWarn
@@ -94,21 +84,17 @@ const (
 	AgentLevelReached = agent.AgentLevelReached
 	AgentLevelUnknown = agent.AgentLevelUnknown
 
-	AgentSourceSession = agent.AgentSourceSession
-	AgentSourceProbe   = agent.AgentSourceProbe
-	AgentSourceEvent   = agent.AgentSourceEvent
+	AgentSourceProbe = agent.AgentSourceProbe
 
 	OriginLogin    = agent.OriginLogin
 	OriginSecret   = agent.OriginSecret
 	OriginHomeUser = agent.OriginHomeUser
 
 	AccountErrUnsupported = agent.AccountErrUnsupported
-	AccountErrUnavailable = agent.AccountErrUnavailable
 	AccountErrFailed      = agent.AccountErrFailed
 
 	KindAgentChanged       = agent.KindAgentChanged
 	KindAgentRemoved       = agent.KindAgentRemoved
-	KindAccountSecretSet   = agent.KindAccountSecretSet
 	KindLimitsWarned       = agent.KindLimitsWarned
 	KindLimitsReached      = agent.KindLimitsReached
 	KindLimitsReset        = agent.KindLimitsReset

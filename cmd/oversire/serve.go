@@ -8,9 +8,9 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session/ask"
 
-	"github.com/oversire/cli/accountimport"
+	agentwire "github.com/trebi-ai/agent-wire"
+
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/agentaccount"
 	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/aijobs"
@@ -29,10 +29,12 @@ import (
 	"github.com/oversire/cli/gitwatch"
 	"github.com/oversire/cli/groom"
 	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/internal/adapter/zaiquota"
+	"github.com/oversire/cli/internal/agent/accountimport"
+	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/agent/agentsecret"
 	"github.com/oversire/cli/internal/backup"
 	"github.com/oversire/cli/internal/core/config"
-	agentwire "github.com/trebi-ai/agent-wire"
 
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
@@ -68,7 +70,6 @@ import (
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 	"github.com/oversire/cli/worker"
-	"github.com/oversire/cli/zaiquota"
 )
 
 // named is a part of the serve role with its name in the order lists.
@@ -158,7 +159,7 @@ type parts struct {
 	paceBook     *pace.Book
 	accSecrets   *agentaccount.SecretReader
 	accOutbox    *agentaccount.Outbox
-	accRoutes    *agentaccount.Routes
+	accDesk      *agentaccount.Desk
 	device       func() string
 	selfMachine  func() string
 	accDefs      *agentaccount.Defs
@@ -210,7 +211,7 @@ type parts struct {
 	https      *webserver.HTTPS
 
 	// buildRoutes
-	importRoutes *accountimport.Routes
+	importer     *accountimport.Importer
 	alertPairing *alerts.Pairing
 
 	// buildActions

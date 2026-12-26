@@ -17,12 +17,12 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/agentaccount"
 	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
 	agentwire "github.com/trebi-ai/agent-wire"
