@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"maps"
 	"slices"
@@ -32,8 +33,49 @@ last shows the projects with a Groom to undo or with a review that waits. With a
 that changed after its Groom.
 The daemon runs the commands. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or the daemon is not ready.`
 
+//nolint:gochecknoglobals // a constant table
 var groomActions = map[string]string{"show": "groom.show", "start": "groom.start", "apply": "groom.apply",
 	"ask-again": "groom.askAgain", "undo": "groom.undo", "last": "groom.last"}
+
+// groomFlags are the flags of one `groom` command. stale is -1 with no --stale-days.
+type groomFlags struct {
+	intakeOnly, noStale, dry bool
+	label, lines             string
+	stale                    int
+}
+
+func (v *groomFlags) register(fs *flag.FlagSet, sub string) {
+	switch sub {
+	case "start":
+		fs.BoolVar(&v.intakeOnly, "intake-only", false, "")
+		fs.BoolVar(&v.noStale, "no-stale", false, "")
+		fs.StringVar(&v.label, "label", "", "")
+		fs.IntVar(&v.stale, "stale-days", -1, "")
+		fs.BoolVar(&v.dry, "dry-run", false, "")
+	case "apply":
+		fs.StringVar(&v.lines, "lines", "", "")
+	}
+}
+
+// scope puts the flags of `groom start` in the action arguments. A dry run has no --stale-days.
+func (v *groomFlags) scope(in map[string]any) error {
+	if v.noStale {
+		if v.stale > 0 {
+			return errors.New("--no-stale and --stale-days do not go together")
+		}
+		v.stale = 0
+	}
+	if !v.dry && v.stale >= 0 {
+		in["staleDays"] = v.stale
+	}
+	if v.intakeOnly {
+		in["intakeOnly"] = true
+	}
+	if v.label != "" {
+		in["label"] = v.label
+	}
+	return nil
+}
 
 // groom runs `oversire groom <show|start|apply|ask-again|undo|last>`.
 func (c *cli) groom(ctx context.Context, args []string) error {
@@ -46,31 +88,14 @@ func (c *cli) groom(ctx context.Context, args []string) error {
 		return &exitError{2, fmt.Errorf("unknown groom command %q\n%s", sub, groomUsage)}
 	}
 	f := c.newAppFlags("groom " + sub)
-	var intakeOnly, noStale, dry bool
-	var label, lines string
-	stale := -1
-	switch sub {
-	case "start":
-		f.fs.BoolVar(&intakeOnly, "intake-only", false, "")
-		f.fs.BoolVar(&noStale, "no-stale", false, "")
-		f.fs.StringVar(&label, "label", "", "")
-		f.fs.IntVar(&stale, "stale-days", -1, "")
-		f.fs.BoolVar(&dry, "dry-run", false, "")
-	case "apply":
-		f.fs.StringVar(&lines, "lines", "", "")
-	}
+	v := groomFlags{stale: -1}
+	v.register(f.fs, sub)
 	pos, err := f.parse(args[1:])
 	if err != nil {
 		return f.usage(groomUsage, err)
 	}
-	if len(pos) > 1 {
-		return f.usage(groomUsage, nil)
-	}
-	if len(pos) == 1 {
-		if *f.project != "" && !strings.EqualFold(*f.project, pos[0]) {
-			return f.usage(groomUsage, errors.New("the project argument and --project differ"))
-		}
-		*f.project = pos[0]
+	if err := f.projectWord(groomUsage, pos); err != nil {
+		return err
 	}
 	in := map[string]any{}
 	var show func(json.RawMessage) error
@@ -82,18 +107,10 @@ func (c *cli) groom(ctx context.Context, args []string) error {
 	case "show":
 		show = c.printGroomView
 	case "apply":
-		if lines == "" {
-			return f.usage(groomUsage, errors.New("give --lines with a file, or - for stdin"))
-		}
-		text, err := c.readBody(lines)
-		if err != nil {
+		if err := c.groomLines(f, v.lines, in); err != nil {
 			return err
 		}
-		var list []groom.Proposal
-		if err := json.Unmarshal([]byte(text), &list); err != nil || len(list) == 0 {
-			return f.usage(groomUsage, errors.New("--lines is not a JSON array of lines"))
-		}
-		in["lines"], show = list, c.printGroomApply
+		show = c.printGroomApply
 	}
 	if sub != "last" && sub != "show" || *f.project != "" {
 		p, err := f.projectArg()
@@ -102,24 +119,30 @@ func (c *cli) groom(ctx context.Context, args []string) error {
 		}
 		in["project"] = p
 	}
-	if noStale {
-		if stale > 0 {
-			return f.usage(groomUsage, errors.New("--no-stale and --stale-days do not go together"))
-		}
-		stale = 0
+	if err := v.scope(in); err != nil {
+		return f.usage(groomUsage, err)
 	}
-	if dry {
+	if v.dry {
 		id, show = "groom.show", c.printGroomView
-	} else if stale >= 0 {
-		in["staleDays"] = stale
-	}
-	if intakeOnly {
-		in["intakeOnly"] = true
-	}
-	if label != "" {
-		in["label"] = label
 	}
 	return c.runAction(ctx, f, id, in, show)
+}
+
+// groomLines reads the lines of `groom apply` into the action arguments.
+func (c *cli) groomLines(f *appFlags, file string, in map[string]any) error {
+	if file == "" {
+		return f.usage(groomUsage, errors.New("give --lines with a file, or - for stdin"))
+	}
+	text, err := c.readBody(file)
+	if err != nil {
+		return err
+	}
+	var list []groom.Proposal
+	if err := json.Unmarshal([]byte(text), &list); err != nil || len(list) == 0 {
+		return f.usage(groomUsage, errors.New("--lines is not a JSON array of lines"))
+	}
+	in["lines"] = list
+	return nil
 }
 
 // printGroomView prints the projects, or the scope and the lines of one project.

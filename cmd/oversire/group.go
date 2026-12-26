@@ -40,6 +40,9 @@ const groupUsage = `Usage:
   oversire group update [machine|--all]      tell the members to check for an update now
 `
 
+// groupRun runs one command of `oversire group` with the words after its name.
+type groupRun func(c *cli, ctx context.Context, d daemonClient, args []string) error
+
 func (c *cli) group(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(groupUsage)}
@@ -49,128 +52,136 @@ func (c *cli) group(ctx context.Context, args []string) error {
 		return err
 	}
 	sub, rest := args[0], args[1:]
-	need := func(n int, form string) error {
-		if len(rest) != n {
-			return &exitError{2, errors.New("usage: oversire group " + form)}
-		}
+	// These commands take their own flags.
+	own := map[string]groupRun{
+		"show": (*cli).groupShow, "recover-home": (*cli).groupRecoverHome, "peers": (*cli).groupPeers,
+		"take-state": (*cli).groupTakeState, "update": (*cli).groupUpdate,
+	}
+	if run, ok := own[sub]; ok {
+		return run(c, ctx, d, rest)
+	}
+	// These commands take a fixed number of words.
+	fixed := map[string]struct {
+		words int
+		form  string
+		run   groupRun
+	}{
+		"invite":       {0, "invite", (*cli).groupInvite},
+		"requests":     {0, "requests", (*cli).groupRequests},
+		"approve":      {1, "approve <id>", (*cli).groupApprove},
+		"deny":         {1, "deny <id>", (*cli).groupDeny},
+		"request-code": {0, "request-code", (*cli).groupRequestCode},
+		"admit":        {2, "admit <machine> <code>", (*cli).groupAdmit},
+		"remove":       {1, "remove <machine|deviceId>", (*cli).groupRemove},
+		"home":         {1, "home <machine>", (*cli).groupHome},
+		"ask":          {1, "ask <host>", (*cli).groupAsk},
+		"rotate":       {0, "rotate", (*cli).groupRotate},
+	}
+	cmd, ok := fixed[sub]
+	if !ok {
+		return &exitError{2, fmt.Errorf("unknown group command %q\n\n%s", sub, groupUsage)}
+	}
+	if len(rest) != cmd.words {
+		return &exitError{2, errors.New("usage: oversire group " + cmd.form)}
+	}
+	return cmd.run(c, ctx, d, rest)
+}
+
+func (c *cli) groupInvite(ctx context.Context, d daemonClient, _ []string) error {
+	return c.groupCode(ctx, d, "/v1/group/invites", "On the new machine, run: oversire join")
+}
+
+func (c *cli) groupRequestCode(ctx context.Context, d daemonClient, _ []string) error {
+	return c.groupCode(ctx, d, "/v1/group/offers", "On a member, run: oversire group admit")
+}
+
+// groupCode makes a code of one use and prints the command for the other machine.
+func (c *cli) groupCode(ctx context.Context, d daemonClient, path, command string) error {
+	var inv fleet.GroupInvite
+	if err := d.call(ctx, http.MethodPost, path, struct{}{}, &inv); err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "%s · %s\n%s %s %s\nThe code is good for one use until %s.\n",
+		inv.Via, inv.Code, command, inv.Via, inv.Code, inv.ExpiresAt.Local().Format(time.TimeOnly))
+	return nil
+}
+
+func (c *cli) groupRequests(ctx context.Context, d daemonClient, _ []string) error {
+	var list []fleet.Pending
+	if err := d.call(ctx, http.MethodGet, "/v1/group/requests", nil, &list); err != nil {
+		return err
+	}
+	if len(list) == 0 {
+		fmt.Fprintln(c.out, "No open join requests.")
 		return nil
 	}
-	switch sub {
-	case "show":
-		return c.groupShow(ctx, d, rest)
-	case "invite":
-		if err := need(0, "invite"); err != nil {
-			return err
-		}
-		var inv fleet.GroupInvite
-		if err := d.call(ctx, http.MethodPost, "/v1/group/invites", struct{}{}, &inv); err != nil {
-			return err
-		}
-		fmt.Fprintf(c.out, "%s · %s\nOn the new machine, run: oversire join %s %s\nThe code is good for one use until %s.\n",
-			inv.Via, inv.Code, inv.Via, inv.Code, inv.ExpiresAt.Local().Format(time.TimeOnly))
-		return nil
-	case "requests":
-		if err := need(0, "requests"); err != nil {
-			return err
-		}
-		var list []fleet.Pending
-		if err := d.call(ctx, http.MethodGet, "/v1/group/requests", nil, &list); err != nil {
-			return err
-		}
-		if len(list) == 0 {
-			fmt.Fprintln(c.out, "No open join requests.")
-			return nil
-		}
-		for _, p := range list {
-			fmt.Fprintf(c.out, "%s  %s (%s, %s)  code %s  until %s\n", p.Request, p.Machine, p.Host, p.Kind, p.Confirm,
-				p.ExpiresAt.Local().Format(time.TimeOnly))
-		}
-		return nil
-	case "approve", "deny":
-		if err := need(1, sub+" <id>"); err != nil {
-			return err
-		}
-		if err := d.call(ctx, http.MethodPost, "/v1/group/requests/"+url.PathEscape(rest[0])+"/"+sub, struct{}{}, nil); err != nil {
-			return err
-		}
-		fmt.Fprintf(c.out, "The request %s is %s.\n", rest[0], map[string]string{"approve": "approved", "deny": "denied"}[sub])
-		return nil
-	case "request-code":
-		if err := need(0, "request-code"); err != nil {
-			return err
-		}
-		var inv fleet.GroupInvite
-		if err := d.call(ctx, http.MethodPost, "/v1/group/offers", struct{}{}, &inv); err != nil {
-			return err
-		}
-		fmt.Fprintf(c.out, "%s · %s\nOn a member, run: oversire group admit %s %s\nThe code is good for one use until %s.\n",
-			inv.Via, inv.Code, inv.Via, inv.Code, inv.ExpiresAt.Local().Format(time.TimeOnly))
-		return nil
-	case "admit":
-		if err := need(2, "admit <machine> <code>"); err != nil {
-			return err
-		}
-		if err := d.call(ctx, http.MethodPost, "/v1/group/admit", map[string]string{"host": rest[0], "code": rest[1]}, nil); err != nil {
-			return err
-		}
-		fmt.Fprintf(c.out, "%s joined the group.\n", rest[0])
-		return nil
-	case "remove":
-		if err := need(1, "remove <machine|deviceId>"); err != nil {
-			return err
-		}
-		return c.groupRemove(ctx, d, rest[0])
-	case "home":
-		if err := need(1, "home <machine>"); err != nil {
-			return err
-		}
-		var move struct {
-			Records int  `json:"records"`
-			Offline bool `json:"offline"`
-		}
-		if err := d.slow().call(ctx, http.MethodPost, "/v1/group/home", map[string]string{"machine": rest[0]}, &move); err != nil {
-			return err
-		}
-		fmt.Fprintf(c.out, "Home is now %s.", rest[0])
-		if move.Records > 0 {
-			fmt.Fprintf(c.out, " %d records moved.", move.Records)
-		}
-		fmt.Fprintln(c.out)
-		if move.Offline {
-			fmt.Fprintln(c.out, "The old home was offline. The new home starts from the stores of the apps.")
-		}
-		c.printNoTokens(ctx, rest[0])
-		return nil
-	case "recover-home":
-		return c.groupRecoverHome(ctx, d, rest)
-	case "peers":
-		return c.groupPeers(ctx, d, rest)
-	case "ask":
-		if err := need(1, "ask <host>"); err != nil {
-			return err
-		}
-		var p fleet.JoinPending
-		if err := d.call(ctx, http.MethodPost, "/v1/group/ask", map[string]string{"host": rest[0]}, &p); err != nil {
-			return err
-		}
-		fmt.Fprintf(c.out, "Request %s sent to %s. Confirm code: %s. The request is open until %s.\nA member runs: oversire group approve %s\nThis machine joins the group at the approval. Run oversire group show to see it.\n",
-			p.Request, rest[0], p.Confirm, p.ExpiresAt.Local().Format(time.TimeOnly), p.Request)
-		return nil
-	case "take-state":
-		return c.groupTakeState(ctx, d, rest)
-	case "update":
-		return c.groupUpdate(ctx, d, rest)
-	case "rotate":
-		if err := need(0, "rotate"); err != nil {
-			return err
-		}
-		if err := d.call(ctx, http.MethodPost, "/v1/group/rotate", struct{}{}, nil); err != nil {
-			return err
-		}
-		fmt.Fprintf(c.out, "The group has a new secret. The members get it with the next sync. The old secret stays valid for %s.\n", fleet.RotateGrace)
-		return nil
+	for _, p := range list {
+		fmt.Fprintf(c.out, "%s  %s (%s, %s)  code %s  until %s\n", p.Request, p.Machine, p.Host, p.Kind, p.Confirm,
+			p.ExpiresAt.Local().Format(time.TimeOnly))
 	}
-	return &exitError{2, fmt.Errorf("unknown group command %q\n\n%s", sub, groupUsage)}
+	return nil
+}
+
+func (c *cli) groupApprove(ctx context.Context, d daemonClient, args []string) error {
+	return c.groupDecide(ctx, d, args[0], "approve", "approved")
+}
+
+func (c *cli) groupDeny(ctx context.Context, d daemonClient, args []string) error {
+	return c.groupDecide(ctx, d, args[0], "deny", "denied")
+}
+
+func (c *cli) groupDecide(ctx context.Context, d daemonClient, id, verb, done string) error {
+	if err := d.call(ctx, http.MethodPost, "/v1/group/requests/"+url.PathEscape(id)+"/"+verb, struct{}{}, nil); err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "The request %s is %s.\n", id, done)
+	return nil
+}
+
+func (c *cli) groupAdmit(ctx context.Context, d daemonClient, args []string) error {
+	if err := d.call(ctx, http.MethodPost, "/v1/group/admit", map[string]string{"host": args[0], "code": args[1]}, nil); err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "%s joined the group.\n", args[0])
+	return nil
+}
+
+func (c *cli) groupHome(ctx context.Context, d daemonClient, args []string) error {
+	var move struct {
+		Records int  `json:"records"`
+		Offline bool `json:"offline"`
+	}
+	if err := d.slow().call(ctx, http.MethodPost, "/v1/group/home", map[string]string{"machine": args[0]}, &move); err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "Home is now %s.", args[0])
+	if move.Records > 0 {
+		fmt.Fprintf(c.out, " %d records moved.", move.Records)
+	}
+	fmt.Fprintln(c.out)
+	if move.Offline {
+		fmt.Fprintln(c.out, "The old home was offline. The new home starts from the stores of the apps.")
+	}
+	c.printNoTokens(ctx, args[0])
+	return nil
+}
+
+func (c *cli) groupAsk(ctx context.Context, d daemonClient, args []string) error {
+	var p fleet.JoinPending
+	if err := d.call(ctx, http.MethodPost, "/v1/group/ask", map[string]string{"host": args[0]}, &p); err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "Request %s sent to %s. Confirm code: %s. The request is open until %s.\nA member runs: oversire group approve %s\nThis machine joins the group at the approval. Run oversire group show to see it.\n",
+		p.Request, args[0], p.Confirm, p.ExpiresAt.Local().Format(time.TimeOnly), p.Request)
+	return nil
+}
+
+func (c *cli) groupRotate(ctx context.Context, d daemonClient, _ []string) error {
+	if err := d.call(ctx, http.MethodPost, "/v1/group/rotate", struct{}{}, nil); err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "The group has a new secret. The members get it with the next sync. The old secret stays valid for %s.\n", fleet.RotateGrace)
+	return nil
 }
 
 // groupUpdate asks one member, or each member that is not the home, to check for an update.
@@ -323,31 +334,15 @@ func (c *cli) groupRecoverHome(ctx context.Context, d daemonClient, args []strin
 	if err := d.call(ctx, http.MethodGet, "/v1/group?devices=all", nil, &g); err != nil {
 		return err
 	}
-	old := fleet.GroupMember{Machine: g.Home}
-	if i := slices.IndexFunc(g.Members, func(m fleet.GroupMember) bool { return m.Machine == g.Home }); i >= 0 {
-		old = g.Members[i]
-	}
-	fmt.Fprintf(c.out, "%s is the home.", g.Home)
-	if old.LastSeen != nil {
-		fmt.Fprintf(c.out, " It has not answered since %s (%s).", old.LastSeen.Local().Format("2006-01-02 15:04"),
-			fleet.OfflineFor(time.Since(*old.LastSeen)))
-	} else {
-		fmt.Fprint(c.out, " This Mac has no last seen time of it.")
-	}
-	fmt.Fprintln(c.out)
+	c.printOldHome(g)
 	fmt.Fprintf(c.out, "This Mac (%s) becomes the home. The apps send their stores to %s.\n", me.Machine, me.Machine)
 	fmt.Fprintf(c.out, "%s becomes a WORKER when it comes back.\n", g.Home)
 	if *from != "" && *from != g.Home {
 		return fmt.Errorf("%s is the home, not %s.", g.Home, *from)
 	}
 	if !*yes {
-		fmt.Fprint(c.out, "Type the name of the old home to continue: ")
-		line, err := bufio.NewReader(c.in).ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
+		if err := c.typeOldHome(g.Home); err != nil {
 			return err
-		}
-		if typed := strings.TrimSpace(line); typed != g.Home {
-			return &exitError{1, fmt.Errorf("Stopped: %q is not %s. The home does not change.", typed, g.Home)}
 		}
 	}
 	var res struct {
@@ -365,6 +360,35 @@ func (c *cli) groupRecoverHome(ctx context.Context, d daemonClient, args []strin
 	}
 	fmt.Fprintf(c.out, "%s is the home (home epoch %d). %s was offline for %s.\n", me.Machine, epoch, g.Home,
 		fleet.OfflineFor(time.Duration(res.SilentSeconds)*time.Second))
+	return nil
+}
+
+// printOldHome names the home and how long it did not answer.
+func (c *cli) printOldHome(g fleet.Group) {
+	old := fleet.GroupMember{Machine: g.Home}
+	if i := slices.IndexFunc(g.Members, func(m fleet.GroupMember) bool { return m.Machine == g.Home }); i >= 0 {
+		old = g.Members[i]
+	}
+	fmt.Fprintf(c.out, "%s is the home.", g.Home)
+	if old.LastSeen != nil {
+		fmt.Fprintf(c.out, " It has not answered since %s (%s).", old.LastSeen.Local().Format("2006-01-02 15:04"),
+			fleet.OfflineFor(time.Since(*old.LastSeen)))
+	} else {
+		fmt.Fprint(c.out, " This Mac has no last seen time of it.")
+	}
+	fmt.Fprintln(c.out)
+}
+
+// typeOldHome asks the user to type the name of the old home.
+func (c *cli) typeOldHome(home string) error {
+	fmt.Fprint(c.out, "Type the name of the old home to continue: ")
+	line, err := bufio.NewReader(c.in).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	if typed := strings.TrimSpace(line); typed != home {
+		return &exitError{1, fmt.Errorf("Stopped: %q is not %s. The home does not change.", typed, home)}
+	}
 	return nil
 }
 
@@ -393,25 +417,8 @@ func (c *cli) groupShow(ctx context.Context, d daemonClient, args []string) erro
 		}
 		fmt.Fprintf(c.out, "  %s  %s%s%s\n", m.Machine, fleet.Endpoint(m.Host, m.Port), mark, seen)
 	}
-	if len(g.Devices) > 0 {
-		fmt.Fprintln(c.out, "devices:")
-		tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
-		for _, dev := range g.Devices {
-			seen := "never"
-			if dev.LastSeen != nil {
-				seen = "seen " + dev.LastSeen.Local().Format(time.DateTime)
-			}
-			// A client is a machine with an app or a CLI and no daemon: it has no line above.
-			client := ""
-			if fleet.Role(g, dev.Machine) == "client" {
-				client = "\tclient"
-			}
-			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\tissued %s\t%s%s\n", dev.DeviceID, dev.Kind, dev.Name, dev.Machine,
-				dev.IssuedAt.Local().Format(time.DateTime), seen, client)
-		}
-		if err := tw.Flush(); err != nil {
-			return err
-		}
+	if err := c.printGroupDevices(g); err != nil {
+		return err
 	}
 	if g.Cloud != nil {
 		fmt.Fprintf(c.out, "cloud: %s\n", g.Cloud.Hub)
@@ -423,6 +430,29 @@ func (c *cli) groupShow(ctx context.Context, d daemonClient, args []string) erro
 		fmt.Fprintln(c.out, "This machine is alone. The automations do not run on Windows. Join a macOS or a Linux home: oversire join <host> <code>.")
 	}
 	return nil
+}
+
+// printGroupDevices prints the table of the apps and CLIs of the group.
+func (c *cli) printGroupDevices(g fleet.Group) error {
+	if len(g.Devices) == 0 {
+		return nil
+	}
+	fmt.Fprintln(c.out, "devices:")
+	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
+	for _, dev := range g.Devices {
+		seen := "never"
+		if dev.LastSeen != nil {
+			seen = "seen " + dev.LastSeen.Local().Format(time.DateTime)
+		}
+		// A client is a machine with an app or a CLI and no daemon: it has no line above.
+		client := ""
+		if fleet.Role(g, dev.Machine) == "client" {
+			client = "\tclient"
+		}
+		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\tissued %s\t%s%s\n", dev.DeviceID, dev.Kind, dev.Name, dev.Machine,
+			dev.IssuedAt.Local().Format(time.DateTime), seen, client)
+	}
+	return tw.Flush()
 }
 
 // automationsLine gives the last line of `group show`: who runs the automations. home is the home of the group.
@@ -453,7 +483,8 @@ func (c *cli) automationsLine(ctx context.Context, d daemonClient, home string) 
 }
 
 // groupRemove removes a member by machine name, else a device by id.
-func (c *cli) groupRemove(ctx context.Context, d daemonClient, target string) error {
+func (c *cli) groupRemove(ctx context.Context, d daemonClient, args []string) error {
+	target := args[0]
 	var g fleet.Group
 	if err := d.call(ctx, http.MethodGet, "/v1/group?devices=all", nil, &g); err != nil {
 		return err
