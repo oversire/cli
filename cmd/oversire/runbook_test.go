@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/fleet"
@@ -222,7 +221,7 @@ func TestRunbookRunsOfTheDaemon(t *testing.T) {
 	fixer := finding.NewFixer(finding.FixOptions{Findings: finding.NewRunner(findings, nil, nil, nil, nil, nil)})
 	acts.Add(webserver.NewFindingRoutes(findings, nil, fixer).Actions()...)
 
-	events := session.NewBook("mbp", "", eventlog.New(10), nil)
+	events := session.NewBook("mbp", "", vendors.NewHints(10), nil)
 	engine := runbook.NewEngine(runbook.NewStore(t.TempDir()), &bookLauncher{book: events}, onePicker{}, events, "mbp", func(context.Context, runbook.RunbookRun) {}, nil)
 	engine.Log = c.log
 	app := appDaemon(t, c, append(acts.Routes(), webserver.NewRunbookRuns(engine, func() string { return "" }).Routes()...)...)

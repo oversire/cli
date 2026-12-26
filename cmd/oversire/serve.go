@@ -24,7 +24,6 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/adapter/zaiquota"
@@ -108,7 +107,7 @@ type parts struct {
 
 	// buildSessionBook
 	rows        *events.Store
-	hints       *eventlog.Log
+	hints       *vendors.Hints
 	book        *session.Book
 	places      *events.Resolver
 	capt        *session.Writer

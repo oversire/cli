@@ -4,15 +4,15 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/wire"
 )
 
 // keepHints is the number of ProviderEvent hints that the table keeps.
-const keepHints = eventlog.DefaultCapacity
+const keepHints = vendors.DefaultHintCapacity
 
-// SaveHint keeps a ProviderEvent hint of GET /v1/events. It implements eventlog.Keeper.
+// SaveHint keeps a ProviderEvent hint of GET /v1/events. It implements vendors.HintKeeper.
 func (s *Store) SaveHint(ctx context.Context, seq int64, e wire.ProviderEvent) error {
 	body, err := json.Marshal(e)
 	if err != nil {
@@ -31,15 +31,15 @@ func (s *Store) SaveHint(ctx context.Context, seq int64, e wire.ProviderEvent) e
 }
 
 // Hints gives the last limit hints in seq order.
-func (s *Store) Hints(ctx context.Context, limit int) ([]eventlog.Hint, error) {
+func (s *Store) Hints(ctx context.Context, limit int) ([]vendors.Hint, error) {
 	rows, err := s.core.Read(ctx).QueryContext(ctx, `SELECT seq, body FROM (SELECT seq, body FROM hints ORDER BY seq DESC LIMIT ?) ORDER BY seq`, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []eventlog.Hint
+	var out []vendors.Hint
 	for rows.Next() {
-		var h eventlog.Hint
+		var h vendors.Hint
 		var body string
 		if err := rows.Scan(&h.Seq, &body); err != nil {
 			return nil, err

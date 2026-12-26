@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/orca"
 	"github.com/oversire/cli/internal/core/config"
@@ -26,7 +25,7 @@ import (
 func (c *cli) buildSessionBook(ctx context.Context, p *parts) error {
 	cfg, data, dbs, pageSignals, runner, updates := p.cfg, p.data, p.dbs, p.pageSignals, p.runner, p.updates
 	rows := dbs.rows
-	hints := eventlog.New(eventlog.DefaultCapacity)
+	hints := vendors.NewHints(vendors.DefaultHintCapacity)
 	if err := hints.Keep(ctx, rows); err != nil {
 		c.log.Warn("events: read the kept hints", "err", err)
 	}
@@ -202,11 +201,11 @@ func (h orcaHints) HintPane(pane string) {
 
 // sessionHints signals the pages at each hint of a session: the summary and the progress have no event row.
 type sessionHints struct {
-	*eventlog.Log
+	*vendors.Hints
 	signals *webserver.Signals
 }
 
 func (h sessionHints) Append(e vendors.ProviderEvent) {
-	h.Log.Append(e)
+	h.Hints.Append(e)
 	h.signals.Changed(webserver.SignalSessions)
 }

@@ -16,9 +16,9 @@ import (
 
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/fleet"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/server"
-	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -277,7 +277,7 @@ func (c *Copy) records(path, machine string) (err error) {
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	log, err := fleet.Open(path, homestore.Shapes(), time.Now)
+	log, err := fleet.Open(path, webserver.RecordShapes(), time.Now)
 	if err != nil {
 		return err
 	}

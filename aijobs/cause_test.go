@@ -14,9 +14,9 @@ import (
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/aijobs"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -104,7 +104,7 @@ func TestExplainRun(t *testing.T) {
 			if err := client.SetKey(context.Background(), wire.AIKeySet{Key: "test-key-0001"}); err != nil {
 				t.Fatal(err)
 			}
-			oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), time.Now)
+			oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), time.Now)
 			if err != nil {
 				t.Fatal(err)
 			}

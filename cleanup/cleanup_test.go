@@ -40,7 +40,6 @@ import (
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -564,7 +563,7 @@ func newRig(t *testing.T) *rig {
 	read.Items[3].ParentID = "i3"
 	r.must(d.PutProject(t.Context(), read, nil))
 
-	oplog, err := fleet.Open(filepath.Join(root, "state", "store.db"), store.Shapes(), time.Now)
+	oplog, err := fleet.Open(filepath.Join(root, "state", "store.db"), webserver.RecordShapes(), time.Now)
 	r.must(err)
 	t.Cleanup(func() { oplog.Close() })
 	r.set, err = settings.Open(settings.Options{Path: filepath.Join(root, "state", "settings.json"), Machine: "mbp", Rows: noRows{}})

@@ -12,7 +12,7 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// Events is the event log (eventlog.Log).
+// Events is the event log (vendors.Hints).
 type Events interface {
 	Page(after, limit int) wire.EventsPage
 }

@@ -19,7 +19,6 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/questions"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -53,7 +52,7 @@ func TestQuestionLs(t *testing.T) {
 // With no app, the daemon lists and hides the questions, and takes the action of a session result.
 func TestQuestionsAndResultsOfTheDaemon(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	ops, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), time.Now)
+	ops, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), webserver.RecordShapes(), time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}

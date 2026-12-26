@@ -18,7 +18,6 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -79,7 +78,7 @@ func (noChat) Chat(context.Context, wire.DaemonSession) (runtime.TurnSource, err
 
 // OVERSIRE-1312: the summary of a session and a question about it, through the actions and the routes.
 func TestSessionSummary(t *testing.T) {
-	ops, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), time.Now)
+	ops, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), webserver.RecordShapes(), time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}

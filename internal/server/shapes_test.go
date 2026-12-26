@@ -1,4 +1,4 @@
-package store
+package server_test
 
 import (
 	"encoding/json"
@@ -6,28 +6,26 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/server"
 )
-
-var start = time.Date(2026, 10, 22, 10, 0, 0, 0, time.UTC)
 
 const clock1 = "000000000000001-000000-mac"
 
 func fixture(t *testing.T, kind, name string) []byte {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "contract", "fixtures", kind, name))
+	b, err := os.ReadFile(filepath.Join("..", "..", "contract", "fixtures", kind, name))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return b
 }
 
-// decode reads the body of POST /v1/store/ops with the record rules of Shapes.
+// decode reads the body of POST /v1/store/ops with the record rules of RecordShapes.
 func decode(t *testing.T, body []byte) ([]fleet.StoreOp, error) {
 	t.Helper()
-	l, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), Shapes(), nil)
+	l, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), server.RecordShapes(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +87,7 @@ func TestRecordFixturesPass(t *testing.T) {
 		"queue-lane-state": "queue-lane-state", "read-mark": "read-marks",
 	}
 	for kind, collection := range kinds {
-		paths, _ := filepath.Glob(filepath.Join("..", "contract", "fixtures", kind, "*.json"))
+		paths, _ := filepath.Glob(filepath.Join("..", "..", "contract", "fixtures", kind, "*.json"))
 		if len(paths) == 0 {
 			t.Fatal("no fixtures for", kind)
 		}

@@ -29,7 +29,6 @@ import (
 	"github.com/oversire/cli/server"
 
 	"github.com/oversire/cli/internal/usage/transcript"
-	homestore "github.com/oversire/cli/store"
 )
 
 // buildFleet builds the group store, its joins and syncer, the home store and the CI forward.
@@ -83,7 +82,7 @@ func (c *cli) buildFleet(ctx context.Context, p *parts) error {
 	if serveCfg.UseTailscale() {
 		syncer.WithSelfAddrs(tailnet.Addrs)
 	}
-	oplog, err := fleet.Open(filepath.Join(data, "store.db"), homestore.Shapes(), time.Now)
+	oplog, err := fleet.Open(filepath.Join(data, "store.db"), webserver.RecordShapes(), time.Now)
 	if err != nil {
 		return err
 	}

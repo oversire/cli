@@ -23,9 +23,9 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/provider"
-	homestore "github.com/oversire/cli/store"
 )
 
 const (
@@ -140,7 +140,7 @@ func openData(ctx context.Context, data string) (_ *ticketData, err error) {
 	case errors.Is(err, fs.ErrNotExist):
 		return d, nil
 	case err == nil:
-		d.records, err = fleet.Open(path, homestore.Shapes(), time.Now)
+		d.records, err = fleet.Open(path, webserver.RecordShapes(), time.Now)
 	}
 	return d, err
 }
@@ -426,7 +426,7 @@ func (l *Load) Check(ctx context.Context) (err error) {
 		return err
 	}
 	if _, err := os.Stat(snapshot); err == nil {
-		if records, err = fleet.Open(snapshot, homestore.Shapes(), time.Now); err != nil {
+		if records, err = fleet.Open(snapshot, webserver.RecordShapes(), time.Now); err != nil {
 			return err
 		}
 		defer func() { err = errors.Join(err, records.Close()) }()

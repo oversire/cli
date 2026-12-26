@@ -22,7 +22,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/agent"
@@ -36,6 +35,7 @@ import (
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/groom"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -795,7 +795,7 @@ func claimDaemon(t *testing.T, c *cli) *session.Book {
 	info := func() wire.DaemonInfo {
 		return wire.DaemonInfo{Machine: "mbp", Version: "test", Contract: wire.DaemonContract}
 	}
-	srv := server.NewServer(cfg, info, nil, eventlog.New(10), book, nil)
+	srv := server.NewServer(cfg, info, nil, vendors.NewHints(10), book, nil)
 	srv.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	runner := orders.NewRunner(nil, nil, nil, time.Now).WithKeys(book)
 	srv.Handle(webserver.NewClaimRoutes(runner, nil).Routes()...)

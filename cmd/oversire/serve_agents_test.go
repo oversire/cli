@@ -24,7 +24,6 @@ import (
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/internal/usage/prices"
-	"github.com/oversire/cli/store"
 )
 
 // noRuntime is the runtime seam of the agent test: no session starts.
@@ -61,7 +60,7 @@ func agentActions(t *testing.T) *action.Book {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
-	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), nil)
+	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

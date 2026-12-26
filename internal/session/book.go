@@ -76,7 +76,7 @@ type Patch struct {
 	Limit *SessionLimit
 }
 
-// Appender takes the hint rows of the book (eventlog.Log).
+// Appender takes the hint rows of the book (vendors.Hints).
 type Appender interface{ Append(e vendors.ProviderEvent) }
 
 type entry struct {

@@ -16,12 +16,11 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/store"
 )
 
 func TestNeeds(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	log, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), nil)
+	log, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), webserver.RecordShapes(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

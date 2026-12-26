@@ -15,6 +15,7 @@ import (
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/views"
+	webserver "github.com/oversire/cli/internal/server"
 	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/work"
@@ -24,7 +25,6 @@ import (
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -97,7 +97,7 @@ func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider
 	must(err)
 	t.Cleanup(func() { m.Close() })
 	r := &rig{t: t, rows: &rows{}, at: now}
-	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), func() time.Time {
+	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), func() time.Time {
 		if f := r.onHLC; f != nil {
 			r.onHLC = nil
 			f()
