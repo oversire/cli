@@ -2116,6 +2116,7 @@ The layout:
 | `internal/session/ask` | Sends a question to a session and waits for the turn end (`POST /v1/sessions/{id}/ask`). |
 | `internal/session/hooks` | The harnesses of the hooks, their plugins, the installer, the hook settings, the watch of the harness settings files and the ingest of the hook calls. |
 | `internal/cli/hook` | The hook command `oversire hook <harness>`. |
+| `internal/cli/ticket` | The `oversire` agent skill (its body and its install), the sweep of the started tickets and the transcript pack. |
 | `internal/agent` | The types of the agent definitions, the agent accounts and the secret names. |
 | `internal/agent/agents` | The catalog of the shared agents: their checks, the env of a start and the test of an agent. |
 | `internal/agent/agentsecret` | The secret env of the agents on home: the index of the keys, the values and the resolve at a launch. |
@@ -2172,7 +2173,7 @@ The layout:
 The `oversire` agent skill (OVERSIRE-434) makes, plans, works and closes tracker tickets in the agent session: `/oversire new|epic|plan|work|delegate|ship|run|done|autopilot`. Plain words ("create a ticket") also start it.
 
 - `oversire ticket skill --install` writes `~/.claude/skills/oversire/SKILL.md` (`--harness codex` writes `~/.codex/skills/oversire/SKILL.md`). The file is thin: it loads the body with `` !`oversire ticket skill` ``.
-- The body is in `ticket/skill/*.md`, embedded in the binary. Thus `oversire update` makes the skill fresh. Each run of `oversire ticket skill` also rewrites an old installed file that has the OverSire mark.
+- The body is in `internal/cli/ticket/skill/*.md`, embedded in the binary. Thus `oversire update` makes the skill fresh. Each run of `oversire ticket skill` also rewrites an old installed file that has the OverSire mark.
 - `new` writes a brief, then a planner subagent writes the spec at the interface level (`oversire ticket skill spec`), and a checker subagent compares it with the code.
 - `oversire ticket` takes the session and the harness from `--session` and `--harness`, else from the env: `$CLAUDE_CODE_SESSION_ID` (harness `claude`), else `$CODEX_THREAD_ID` (harness `codex`), else `$OPENCODE_SESSION_ID` (harness `opencode`). With none, the harness is `claude` and the session is unknown.
 - The ledger `<config>/tickets/<KEY>.json` keeps the sessions of each ticket on this machine. `work` uses it to print the digest of the last session. When the transcript is on a different machine, it prints the `ssh` command that gets the digest.

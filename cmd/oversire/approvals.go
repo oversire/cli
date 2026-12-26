@@ -15,8 +15,8 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/approve"
-	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
 
@@ -437,7 +437,7 @@ func (c *cli) approvalsCheck(args []string) error {
 
 // approvalsErr gives exit 3 when no daemon answers, and a clear text for a daemon with no approvals.
 func approvalsErr(err error) error {
-	if errors.Is(err, ticket.ErrNoDaemon) {
+	if errors.Is(err, session.ErrNoDaemon) {
 		return &exitError{3, err}
 	}
 	if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusNotFound && de.Plain {

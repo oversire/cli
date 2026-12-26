@@ -38,7 +38,6 @@ import (
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -255,7 +254,7 @@ func (d jobsServe) watched(repo string, run wire.CIRun) bool {
 		if s.Branch == run.HeadBranch && s.Branch != "" && s.Branch != "main" && s.Branch != "develop" {
 			return true
 		}
-		if item, ok := ticket.ItemOf(s); ok {
+		if item, ok := session.ItemOf(s); ok {
 			busy[item] = true
 			links.Worktrees = append(links.Worktrees, poll.Worktree{Branch: s.Branch, Item: item})
 		}

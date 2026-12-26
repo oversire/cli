@@ -17,8 +17,8 @@ import (
 	"github.com/oversire/cli/internal/checks/verify"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/flow/conduct"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
 )
@@ -671,7 +671,7 @@ func TestWorkerStartNoDaemonExits3(t *testing.T) {
 	closedPort(t, c)
 	var e *exitError
 	err := c.worker(context.Background(), []string{"start", "OVERSIRE-12", "--harness", "codex", "--session", "ov1"})
-	if !errors.As(err, &e) || e.code != exitNoDaemon || !errors.Is(err, ticket.ErrNoDaemon) {
+	if !errors.As(err, &e) || e.code != exitNoDaemon || !errors.Is(err, session.ErrNoDaemon) {
 		t.Fatalf("err %v", err)
 	}
 }

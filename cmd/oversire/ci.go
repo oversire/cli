@@ -20,8 +20,8 @@ import (
 
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/core/gitremote"
+	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/hooks"
-	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
 
@@ -149,7 +149,7 @@ func (cl ciClient) call(ctx context.Context, method, path string, body, out any)
 	err := cl.d.call(ctx, method, path, body, out)
 	var de *daemonError
 	switch {
-	case errors.Is(err, ticket.ErrNoDaemon):
+	case errors.Is(err, sessionbook.ErrNoDaemon):
 		return &exitError{exitCINoSource, err}
 	case errors.As(err, &de) && de.Status == http.StatusServiceUnavailable:
 		return &exitError{exitCINoSource, err}

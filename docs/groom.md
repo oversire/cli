@@ -68,7 +68,7 @@ oversire groom last [<PROJECT>]
 
 ## In the agent skill
 
-- `/oversire groom` runs Groom in the agent session. The body is `cli/ticket/skill/groom.md`.
+- `/oversire groom` runs Groom in the agent session. The body is `cli/internal/cli/ticket/skill/groom.md`.
 - The skill uses the kinds table above and the rules of `contract/prompts/groom.md`.
 - It reads and triages the intake with `oversire intake`.
 - It writes to the tracker only after a yes in the chat.

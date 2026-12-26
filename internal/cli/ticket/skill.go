@@ -1,5 +1,5 @@
-// Package ticket holds the oversire agent skill (OVERSIRE-434): its body, its install, the session ledger
-// of each ticket, and the transcript pack. The body ships in the binary, so the skill and the CLI agree.
+// Package ticket holds the oversire agent skill (OVERSIRE-434): its body and its install, the sweep of the
+// started tickets and the transcript pack. The body ships in the binary, so the skill and the CLI agree.
 package ticket
 
 import (
@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"text/template"
+
+	"github.com/oversire/cli/internal/session"
 )
 
 //go:embed skill/*.md
@@ -43,7 +45,7 @@ type Skill struct {
 
 func NewSkill() *Skill {
 	sub, _ := fs.Sub(files, "skill")
-	t := template.Must(template.New("").Funcs(template.FuncMap{"join": strings.Join, "impactedTests": func() string { return ImpactedTests }}).ParseFS(sub, "*.md"))
+	t := template.Must(template.New("").Funcs(template.FuncMap{"join": strings.Join, "impactedTests": func() string { return session.ImpactedTests }}).ParseFS(sub, "*.md"))
 	return &Skill{fs: sub, tmpl: t}
 }
 

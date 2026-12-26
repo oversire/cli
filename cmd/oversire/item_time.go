@@ -16,7 +16,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -63,7 +63,7 @@ func (c *cli) itemTime(ctx context.Context, args []string) error {
 	if len(pos) != 1 {
 		return bad(errors.New("Give one item key."))
 	}
-	key, err := ticket.NormalKey(pos[0])
+	key, err := session.NormalKey(pos[0])
 	if err != nil {
 		if key, err = usageEpicKey(pos[0]); err != nil {
 			return bad(err)

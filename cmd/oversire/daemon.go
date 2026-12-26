@@ -16,11 +16,11 @@ import (
 	"time"
 
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/cli/ticket"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
 )
@@ -54,7 +54,7 @@ func (e *daemonError) Error() string { return e.Msg }
 
 func (e *daemonError) Unwrap() error {
 	if e.Status == 0 {
-		return ticket.ErrNoDaemon
+		return session.ErrNoDaemon
 	}
 	return nil
 }
