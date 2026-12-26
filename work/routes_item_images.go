@@ -19,7 +19,9 @@ type ImageRoutes struct {
 	images *Images
 }
 
-func NewImageRoutes(b *Board) *ImageRoutes { return &ImageRoutes{b, NewImages(b)} }
+func NewImageRoutes(b *Board, files SignedFiles) *ImageRoutes {
+	return &ImageRoutes{b, NewImages(b, files)}
+}
 
 // Routes gives the picture route and the file routes. home sends a call to the machine that reads the trackers.
 func (m *ImageRoutes) Routes(home func(http.HandlerFunc) http.HandlerFunc) []webserver.Route {
@@ -117,5 +119,5 @@ func (m *ImageRoutes) get(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", kind)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, max-age=600")
-	w.Write(data)
+	_, _ = w.Write(data) // a caller that left needs no error
 }

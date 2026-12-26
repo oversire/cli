@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/eventlog"
+	"github.com/oversire/cli/internal/adapter/signedfile"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/core/config"
 	sessionbook "github.com/oversire/cli/internal/session"
@@ -211,7 +212,7 @@ func TestItemImages(t *testing.T) {
 		}
 	}
 	mux := http.NewServeMux()
-	for _, route := range work.NewImageRoutes(r.board).Routes(func(h http.HandlerFunc) http.HandlerFunc { return h }) {
+	for _, route := range work.NewImageRoutes(r.board, signedfile.New()).Routes(func(h http.HandlerFunc) http.HandlerFunc { return h }) {
 		mux.HandleFunc(route.Pattern, route.Handle)
 	}
 	for _, tc := range []struct {
@@ -451,7 +452,7 @@ func TestPutFile(t *testing.T) {
 	log := eventlog.New(1)
 	srv := server.NewServer(config.ServeConfig{Port: port, Tailscale: &off}, info, nil, log, sessionbook.NewBook("mbp", "", log, nil), nil)
 	srv.Log = slog.New(slog.DiscardHandler)
-	srv.Handle(work.NewImageRoutes(r.board).Routes(func(h http.HandlerFunc) http.HandlerFunc { return h })...)
+	srv.Handle(work.NewImageRoutes(r.board, signedfile.New()).Routes(func(h http.HandlerFunc) http.HandlerFunc { return h })...)
 	done := make(chan struct{})
 	go func() { _ = srv.Run(t.Context()); close(done) }() // it gives the error of the context
 	t.Cleanup(func() { <-done })

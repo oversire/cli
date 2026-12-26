@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -22,13 +22,19 @@ const imageMost = 20 << 20
 // FileHash is the SHA-256 hash that names the bytes of a file.
 var FileHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// Images reads the bytes of the pictures and the files of the items.
-type Images struct {
-	b      *Board
-	client *http.Client // its limit is that of a file; a picture has a shorter one
+// SignedFiles reads a file at an address that holds its own signature. Its time limit is that of a file.
+type SignedFiles interface {
+	// Open gives the body of a 200 answer. A different answer gives no body and its status line.
+	Open(ctx context.Context, address string) (body io.ReadCloser, status string, err error)
 }
 
-func NewImages(b *Board) *Images { return &Images{b, &http.Client{Timeout: 10 * time.Minute}} }
+// Images reads the bytes of the pictures and the files of the items.
+type Images struct {
+	b     *Board
+	files SignedFiles
+}
+
+func NewImages(b *Board, files SignedFiles) *Images { return &Images{b, files} }
 
 // Keeper gives the store of the file bytes of the home. A draft has that of its board.
 func (b *Board) Keeper(ctx context.Context) (source.BytesKeeper, error) {
@@ -178,21 +184,19 @@ func (m *Images) fetch(ctx context.Context, address string) ([]byte, error) {
 	return limited(body)
 }
 
-// signed reads a signed address. It sends no token, and the address is not in an error.
+// signed reads a signed address. The address is not in an error.
 func (m *Images) signed(ctx context.Context, what, address string) (io.ReadCloser, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if _, err := url.Parse(address); err != nil {
+		return nil, fmt.Errorf("The address of the %s is not correct.", what) //nolint:staticcheck // a person reads the text
+	}
+	body, status, err := m.files.Open(ctx, address)
 	if err != nil {
-		return nil, fmt.Errorf("The address of the %s is not correct.", what)
+		return nil, fmt.Errorf("The %s did not load.", what) //nolint:staticcheck // a person reads the text
 	}
-	res, err := m.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("The %s did not load.", what)
+	if body == nil {
+		return nil, fmt.Errorf("The %s did not load: %s", what, status) //nolint:staticcheck // a person reads the text
 	}
-	if res.StatusCode != http.StatusOK {
-		res.Body.Close()
-		return nil, fmt.Errorf("The %s did not load: %s", what, res.Status)
-	}
-	return res.Body, nil
+	return body, nil
 }
 
 // picture reads a file that the tracker opened.
@@ -207,7 +211,7 @@ func picture(r io.ReadCloser, _ source.Attachment, err error) ([]byte, error) {
 func limited(r io.Reader) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(r, imageMost+1))
 	if err != nil || len(data) > imageMost {
-		return nil, errors.New("The picture is larger than 20 MB, or did not load.")
+		return nil, errors.New("The picture is larger than 20 MB, or did not load.") //nolint:staticcheck // a person reads the text
 	}
 	return data, nil
 }
