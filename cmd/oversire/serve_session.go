@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/approve"
 	"github.com/oversire/cli/ask"
 	"github.com/oversire/cli/capture"
@@ -140,9 +139,7 @@ func (c *cli) buildSessionAPI(ctx context.Context, p *parts) error {
 	runtimeAPI.Log = c.log
 	srv.Handle(onMember(store, runtimeAPI.Routes(), "POST /v1/sessions/{id}/handover", "GET /v1/runtimes",
 		"POST /v1/runtimes/{id}/retry", "POST /v1/runtimes/{id}/pair", "DELETE /v1/runtimes/{id}/pair")...)
-	agentAPI := agents.NewAPI(models)
-	agentAPI.Log = c.log
-	srv.Handle(agentAPI.Routes()...)
+	srv.Handle(webserver.AgentModelRoutes(models, c.log)...)
 	streams := term.NewAPI(book, reg, srv.Hold, time.Now)
 	streams.Log = c.log
 	streams.Relay = term.NewRelay(store, srv.Hold)
