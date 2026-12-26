@@ -12,7 +12,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/obs"
-	"github.com/oversire/cli/runtime"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
@@ -32,9 +33,6 @@ const (
 	launchTTL = 30 * time.Minute
 	// doneGrace is the time between a verdict and the stop of an oversire session, so that the agent can end its turn.
 	doneGrace = 10 * time.Second
-	// EndWait is how long a step session with a prompt stays done before its step ends. A background sub-agent
-	// works on after the Stop hook. Orca reports it after session.OrcaLag plus one busy poll (20 s).
-	EndWait = 45 * time.Second
 )
 
 // The reasons of a paused run.
@@ -622,7 +620,7 @@ func (e *Engine) follow(r *wire.RunbookRun, now time.Time) bool {
 		case s.Runtime == wire.RuntimeOversire:
 			e.end(r, sr, now)
 			return true
-		case s.Prompt != "" && now.Sub(s.StateSince) >= EndWait:
+		case s.Prompt != "" && now.Sub(s.StateSince) >= session.EndWait:
 			e.end(r, sr, now)
 			return true
 		}

@@ -904,7 +904,7 @@ With a sign-in (`cloud login`), the home daemon syncs this store with the cloud 
 - `<data>/cloud-sync.json` keeps the hub, the device, the two positions and the records that the cloud refuses. It never keeps the token. Another hub or device starts at 0. The refused records go again at the next start of the daemon.
 - `cloud status` shows the state (`sync`): `off`, `ok`, `offline`, `signedOut` or `plan`, the number of changes that wait, and the refused records.
 
-The daemon keeps the `worktree-bindings` records of the store in memory (package `binding`). Each one binds an item key to a folder on one machine. `GET /v1/worktree-bindings` gives them all, or `?key=K`, `?parent=P` (the sub-items) or `?dir=/abs/path` (the binding of this machine whose folder holds the path). A member has no home store. The home daemon sends all bindings to each member with `PUT /v1/worktree-bindings`, at each change. A member keeps them in `<data>/worktree-bindings.json`. A binding of the home store wins. The review engine finds the group of a key through its binding first, then through `<root>/.wt/<key>`. A bound folder that is one git worktree is a group with one repo. A sub-item in `parent` mode uses the group of its parent. `oversire review ready` in a bound folder finds the key through the binding. The runbook placeholder `{group}` gives the bound group.
+The daemon keeps the `worktree-bindings` records of the store in memory (package `internal/code/binding`). Each one binds an item key to a folder on one machine. `GET /v1/worktree-bindings` gives them all, or `?key=K`, `?parent=P` (the sub-items) or `?dir=/abs/path` (the binding of this machine whose folder holds the path). A member has no home store. The home daemon sends all bindings to each member with `PUT /v1/worktree-bindings`, at each change. A member keeps them in `<data>/worktree-bindings.json`. A binding of the home store wins. The review engine finds the group of a key through its binding first, then through `<root>/.wt/<key>`. A bound folder that is one git worktree is a group with one repo. A sub-item in `parent` mode uses the group of its parent. `oversire review ready` in a bound folder finds the key through the binding. The runbook placeholder `{group}` gives the bound group.
 
 `GET /v1/worktrees` gives the linked git worktrees that the git watcher found (`?changed=1`: only the worktrees with files not committed or commits not on the base branch; `?dir=/abs/path`: only the worktrees in that folder). Each row has the counts, the session in the folder, and a guess of the item: the session key or a prompt that names one key (`prompt`), then the path (`cwd`), then the branch (`branch`). The answer has no prompt text. The daemon keeps a read for 30 s. A new read runs git only on a worktree that is new, whose HEAD, index, reflog or base ref changed, or whose session changed. It also reads again up to 16 worktrees with no read in 10 min. A worktree whose folder is gone is not in the answer. The web UI shows the rows with no binding.
 
@@ -1135,7 +1135,7 @@ A row gets its item from the session key, then the `.wt/<key>/` path, then the b
 
 ### Usage capture
 
-The daemon reads the Claude Code transcripts in `~/.claude/projects` (package `usage`, OVERSIRE-877) and writes one usage row for each model message to the `usage` table of `telemetry.db`. It also reads the Codex rollout files in `~/.codex/sessions`, the omp session files in `~/.omp/agent/sessions` and the OpenCode database (read-only) through agent-wire. It reads main sessions and subagents, for Orca, `oversire` and hand-started sessions alike. A message id gives one row: the last line of the id holds the final counts. Codex, omp and OpenCode rows use the message id of the session file, with the id prefix `codex:`, `omp:` or `opencode:` (both OpenCode harnesses use `opencode:`). A sub-agent row has the root session as `session` and the sub-agent session as `subagent`. The reader holds back the last message of a file until the file is quiet for 10 min, or until `Capture.Sync` or `Capture.SyncTranscript` reads it. An `oversire` runtime session keeps its visor rows. Each row gets its item from the task of the subagent, the ticket ledger (`<config>/tickets`), the session key and the cwd, in that order. It gets the phase (`plan`, `specCheck`, `work`, `review`, `orchestration`, `other`) from the table in `usage/phase.go`. A plan word at the start of a subagent task (`plan`, `planning`, `plans`, `design`, `spec`, `specs`, `research`, `settle`) gives `plan`, except for a subagent of type `Explore`. The first start reads the files of the last 30 days. The offsets are in `<data>/usage-state.json` (`transcripts` for Codex, omp and OpenCode). To read again, stop the daemon, delete that file and start it: the store drops the repeats. A daemon with `OVERSIRE_DAEMON_HOME` does not read the transcripts.
+The daemon reads the Claude Code transcripts in `~/.claude/projects` (package `internal/usage/transcript`, OVERSIRE-877) and writes one usage row for each model message to the `usage` table of `telemetry.db`. It also reads the Codex rollout files in `~/.codex/sessions`, the omp session files in `~/.omp/agent/sessions` and the OpenCode database (read-only) through agent-wire. It reads main sessions and subagents, for Orca, `oversire` and hand-started sessions alike. A message id gives one row: the last line of the id holds the final counts. Codex, omp and OpenCode rows use the message id of the session file, with the id prefix `codex:`, `omp:` or `opencode:` (both OpenCode harnesses use `opencode:`). A sub-agent row has the root session as `session` and the sub-agent session as `subagent`. The reader holds back the last message of a file until the file is quiet for 10 min, or until `Capture.Sync` or `Capture.SyncTranscript` reads it. An `oversire` runtime session keeps its visor rows. Each row gets its item from the task of the subagent, the ticket ledger (`<config>/tickets`), the session key and the cwd, in that order. It gets the phase (`plan`, `specCheck`, `work`, `review`, `orchestration`, `other`) from the table in `internal/usage/transcript/phase.go`. A plan word at the start of a subagent task (`plan`, `planning`, `plans`, `design`, `spec`, `specs`, `research`, `settle`) gives `plan`, except for a subagent of type `Explore`. The first start reads the files of the last 30 days. The offsets are in `<data>/usage-state.json` (`transcripts` for Codex, omp and OpenCode). To read again, stop the daemon, delete that file and start it: the store drops the repeats. A daemon with `OVERSIRE_DAEMON_HOME` does not read the transcripts.
 
 ### Usage totals
 
@@ -1207,7 +1207,7 @@ The spans come from three sources (OVERSIRE-917, OVERSIRE-918):
 
 ### Prices
 
-Home keeps the rate cards (store collection `rate-cards`) and the pricing of each account (`agent-prices`), and it calculates the cost when a reader asks. It never stores a cost. The package is `prices`, the types are in `wire/prices.go`, the feature is `prices`. A member forwards each route to home, with the query. The built-in card `anthropic-api` is in the code; a record with the same id replaces it, and a delete of that record resets it. Each write sends a `price.changed` row (`target`: `card` or `account`). Money is USD, at most 6 decimals.
+Home keeps the rate cards (store collection `rate-cards`) and the pricing of each account (`agent-prices`), and it calculates the cost when a reader asks. It never stores a cost. The package is `prices`, the types are in `internal/usage/price_types.go`, the feature is `prices`. A member forwards each route to home, with the query. The built-in card `anthropic-api` is in the code; a record with the same id replaces it, and a delete of that record resets it. Each write sends a `price.changed` row (`target`: `card` or `account`). Money is USD, at most 6 decimals.
 
 | Route | Access | Meaning |
 | --- | --- | --- |
@@ -1353,7 +1353,7 @@ The daemon has the feature `keep-going`. The reply that the daemon types writes 
 
 **After a usage limit.** A session that stops at a provider usage limit gets the state `limited` and `DaemonSession.limit`. The Z.AI rule reads code `1308` and the time in UTC+8. The daemon plans a resume at `resetsAt + waitSec`. The plan is `unknownReset`, `outOfRange`, `off` or `stopped` when it cannot resume. The OpenCode plugin asks each 30 s and sends the text once when `go` is true. A prompt from the user cancels the plan. A turn end after a resume clears the limit and the count. The settings are `afterLimit` in `approvals.json`: default on, 60 s, "continue", cap 3. `GET /v1/sessions` and `GET /v1/sessions/{id}` take `?schema=3`: an old reader gets a limited session as `done` with `error` and keeps `limit`. Each call has the feature `usage-limit`. The rows are `session.limited`, `session.resume_planned`, `session.resumed` and `session.resume_canceled`.
 
-The hook command checks each Claude `PermissionRequest` before it answers. With auto-approve on, it reads the command with a shell parser. When an on rule matches and no on always-ask group matches, it prints the allow reply, and the daemon writes `approval.allowed`. A group that matches keeps the prompt, and the daemon writes `approval.held`. A line that the parser cannot read for sure (a parse error, `eval`, `source`, an unknown variable in `rm` or `git`) keeps the prompt. Codex keeps its reply. Use `oversire approvals check` to see a decision.
+The hook command checks each Claude `PermissionRequest` before it answers. With auto-approve on, it reads the command with a shell parser. When an on rule matches and no on always-ask group matches, it prints the allow reply, and the daemon writes `approval.allowed`. A group that matches keeps the prompt, and the daemon writes `approval.held`. A line that the parser cannot read for sure keeps the prompt: a parse error, `eval`, `source`, `local`, `readonly`, `alias`, `fish -c`, an unknown variable or input in `rm` or `git` (also from `find -exec`), a shell that reads a script that is not in the line (`… | sh`, an unquoted here-document, `xargs -I{} sh -c '{}'`), `env -S`, arithmetic on a value or a subscript that is not a number or a name (`((x))`, `[[ -v 'a[$(…)]' ]]`), braces that `sh` or `dash` can keep as text in a program or group, or braces that make more than 256 words. A variable that the line sets, and that the check cannot read, is unknown. An unquoted value with a space or a glob character is unknown too, because bash splits it and zsh does not. After a `cd` with a redirect that can fail, the folder is unknown. The check expands braces as bash and zsh do, and it reads the commands of `find -exec`. `find -delete` follows the rule of `rm -rf` for its start folders. Codex keeps its reply. Use `oversire approvals check` to see a decision.
 
 ### Mirror feed
 
@@ -1437,7 +1437,7 @@ The agent rights are the `ci` keys of the `agents` settings (`/ui/settings/agent
 
 ### Verify
 
-The Verify broker runs the test and build commands of all agents on this machine through one queue (OVERSIRE-634). It lives in `verify/`. `oversire verify -- CMD` is the client. The PreToolUse hook sends the agents there (see "Hooks and questions").
+The Verify broker runs the test and build commands of all agents on this machine through one queue (OVERSIRE-634). It lives in `internal/checks/verify/`. `oversire verify -- CMD` is the client. The PreToolUse hook sends the agents there (see "Hooks and questions").
 
 **Queue.** A FIFO queue with `verify.slots` slots (default 2). Each run takes one slot, also a build. A run in the queue shows `queued` and its place in the load (`GET /v1/verify/load`). A run that can go to another machine gets a new choice of machine each 10 s while it waits, the oldest run first (OVERSIRE-1214). One pass asks each member one time for its load. A run can move when its request went through the placement: a heavy run, or each run with `place all`. A build never moves, because its product stays in the folder. `go build` with a pattern that ends in `...` and no `-o` is a compile check: it moves, and it is cached, as `go vet` (OVERSIRE-1218). When the pattern matches one single main package, Go writes a binary: use `go build .` or `-o` to get it. Before a move, the broker reads the repo again. A changed head, tree, link or ignored file keeps the run here. A run that moves keeps its place in the queue: when the member says `No free slot.`, the run waits at its old place and can move again. After another refusal or a loss, it stays here. Each change of machine writes the record at once. A new request can go to a free machine before older waiting runs. A run uses a low priority: `taskpolicy -c utility` on macOS (it can use the performance cores), `nice -n 10` on Linux, and none on Windows. A run has its own process group. A stop sends SIGTERM, then SIGKILL after 10 s, to the group and to each process that descends from the command, also a child in its own process group (OVERSIRE-741). The daemon reads the tree with `ps` before the first signal. Windows stops only the command. The limit of a run is `verify.timeoutMin` (default 60). Its state is then `timedOut`. A run in a slot of a target that ends with a link error (`Undefined symbols`, `symbol(s) not found`, `undefined reference to`) with a Swift command starts again one time, after the daemon removes the `.build` folder of the command folder in the slot (OVERSIRE-742). The log has the line `Verify: link error in the slot. ...`. A run in the folder of the user never does this. A checkout of a slot writes each changed file with a new modification time, so SwiftPM and Go see the change. Each run gets `OVERSIRE_VERIFY_RUN=<id>` and `NO_RESTART=1` in its env. Thus a build script does not restart an app.
 
@@ -1567,6 +1567,8 @@ The settings take at most 50 jobs. A job needs a name, a `*` job needs a workflo
 
 ### Verify findings
 
+The code is in `internal/checks/finding/`.
+
 The home daemon keeps 35 days of CI history in `<data>/ci.db` (runs and jobs). The daemon writes it with the mirror kind `ciHistory` (one doc for each repo and UTC day, id `<owner>/<repo>/<yyyy-mm-dd>`; the features are `ci-history` and `verify-findings`). Each hour (the first run is 2 min after the start) the home daemon runs 12 detectors over the last 30 days and keeps the findings in `<data>/findings.db`. A member daemon does not run them: its routes forward to home.
 
 The detectors are `passedInputs`, `doubleTrigger`, `staleRuns`, `noTimeout`, `coldBuild`, `releaseTestsAgain`, `fanOut`, `flaky`, `reruns`, `pushBeforePass`, `machineSetup` and `mapError`. A repo with less than 7 days of history gets only `noTimeout`, `doubleTrigger`, `machineSetup` and `mapError`. `pushBeforePass` and `passedInputs` use the Verify ledger when the daemon has one, else they use the CI history alone. The finding id is `vf_` and 16 hex characters of the hash of `detector|repo|subject`. The states are `new`, `open`, `inProgress`, `fixed` and `ignored`. Only the detector sets `fixed`: a rate detector waits 3 days with runs and no evidence. A `fixed` finding opens again when the waste returns. An `ignored` finding opens again at its `until` time. `inProgress` needs an `item` or a `session`. An `inProgress` finding with a runbook `run` opens again when the evidence has a run that started more than 24 h after the end of that runbook run. When the end is not known (no `run`, the run did not end, or the run is on the daemon of another machine), the finding opens again 14 days after the change to `inProgress`. Both changes write `verify.finding.changed` with the detector as actor.
@@ -1588,7 +1590,7 @@ A new finding writes the event `verify.finding.opened`. A change of state writes
 
 ### Test maps
 
-A test map tells Verify which tests a change needs (OVERSIRE-636). It lives in `testmap/`. One map belongs to one repo (`owner/name` of origin). The bodies are in `contract/schema/test-map.json`.
+A test map tells Verify which tests a change needs (OVERSIRE-636). It lives in `internal/checks/testmap/`. One map belongs to one repo (`owner/name` of origin). The bodies are in `contract/schema/test-map.json`.
 
 **Map.** A map has suites. A suite has an ID (`<kind>:<root>`), a kind (`swiftpm`, `go`, `xcode`, `node`, `cargo` or `ai`), a root folder and rules. A rule is a glob from the repo root and a target: `none` (the change needs no test), `all` (each unit of the suite runs) or `units` (the named units run). The first Verify run of a known test command in a checkout makes the map, with the default rules (Markdown, `docs/**`, `LICENSE*`, `.github/**` and `.gitignore` give `none`). The state of a map is `active` or `off`. A map that is off selects nothing.
 
@@ -2081,7 +2083,7 @@ The daemon writes its log to stderr. The service puts it in the log of the table
 ```bash
 go vet ./...
 go test ./...
-OVERSIRE_LIVE=1 go test -run TestLive ./runtime/oversire   # a real harness (OVERSIRE_LIVE_AGENT, default claude)
+OVERSIRE_LIVE=1 go test -run TestLive ./internal/adapter/visor   # a real harness (OVERSIRE_LIVE_AGENT, default claude)
 scripts/contract-check.sh   # compare ../cloud/src/contract and the fixtures of the shim with contract/
 (cd web && npm ci && npm run lint && npm test && npm run build)   # the web UI
 ```
@@ -2103,26 +2105,31 @@ The layout:
 | `wire` | The Go types of the wire contract. |
 | `hub` | The WebSocket client and the journal of finished orders. |
 | `ask` | The summary of a session and the questions about it (`/v1/sessions/{id}/summary` and `/about`). |
-| `term` | The route `GET /v1/sessions/{id}/stream`: the viewers, the acks, the size lease and the `Source` and `TurnSource` interfaces of the runtimes. |
 | `orders` | The one run path of each order (`Runner`), and the direct orders from the paired devices of the group (`Direct`). |
-| `runtime` | The `Runtime` interface, the registry and the runtime routes (`API`). `runtime/orca` is the Orca driver for the local Orca. It starts, sends to and stops sessions through the `orca` backend of the visor. `runtime/oversire` is the agent-visor client. |
 | `digest` | The transcript readers that make a `SessionDigest`. |
 | `store` | The home store: the op log in SQLite and the `/v1/store/ops` routes. |
-| `gitwatch` | Makes the git event rows from the reflogs, with kqueue on macOS. |
 | `capture` | Makes the event rows of the daemon: the hook calls, the questions, the reviews and the runbooks. |
-| `events` | The events table: the store on `core.db` and `telemetry.db`, the move of an old `events.db`, the item links, the outbox to the home, the spool, the retention, the item resolver and the `/v1/events` routes. |
+| `events` | The events table: the store on `core.db`, the move of an old `events.db`, the item links, the outbox to the home, the spool, the item resolver and the `/v1/events` routes. |
 | `lease` | The leases of the home member: the book in `leases.json` and the `/v1/leases` routes. |
 | `allow` | The allow list. |
 | `internal/core/obs` | The trace, the line of each unit of work and the log of the daemon. |
 | `internal/core/config` | The config folder, `config.json` and `state.json`. |
 | `internal/core/secret` | The token storage, and the Keychain store of one service. |
 | `internal/session` | The session types, the session book, the account of each session and the event rows of the book. |
+| `internal/session/runtime` | The `Runtime` interface, the registry and the `Source` and `TurnSource` interfaces of the live views. |
 | `internal/session/ask` | Sends a question to a session and waits for the turn end (`POST /v1/sessions/{id}/ask`). |
+| `internal/session/hooks` | The harnesses of the hooks, their plugins, the installer, the hook settings, the watch of the harness settings files and the ingest of the hook calls. |
+| `internal/cli/hook` | The hook command `oversire hook <harness>`. |
 | `internal/agent` | The types of the agent definitions, the agent accounts and the secret names. |
 | `internal/agent/agents` | The catalog of the shared agents: their checks, the env of a start and the test of an agent. |
 | `internal/agent/agentsecret` | The secret env of the agents on home: the index of the keys, the values and the resolve at a launch. |
 | `internal/agent/agentaccount` | The agent accounts and their plan limits: the logins of a machine, the ledger on home and the defined accounts. |
 | `internal/agent/accountimport` | The import of wrapper scripts: the scan, the plan and the writes through the routes of the daemon. |
+| `internal/usage` | The usage, span and price types, the time math, the tie math, and the store of the usage rows and spans on `telemetry.db`, with its retention. |
+| `internal/code/wtgroup` | The folders of a worktree group. |
+| `internal/code/binding` | The bindings of items to worktrees and the worktree scan. |
+| `internal/code/openin` | Shows a folder in the file manager or in a terminal of this machine. |
+| `internal/code/gitwatch` | Makes the git event rows from the reflogs, with kqueue on macOS. |
 | `service` | LaunchAgent, systemd unit and logon task. |
 | `update` | The self-update. |
 | `migrate` | The move from an `oversire-runner` install. |
@@ -2130,17 +2137,21 @@ The layout:
 | `internal/core/app` | The run of the modules, the refusals and the strict JSON decode. |
 | `internal/settings` | The settings book of the home, its typed view and the types of its sections. |
 | `internal/ai` | The AI engine: the short AI tasks on the agent CLI of the user or on an API key, the prompts and the results. |
+| `internal/adapter/orca` | The runtime `orca`: the driver of the local Orca. It starts, sends to and stops sessions through the `orca` backend of the visor. It also has the live terminal view and the watcher that keeps the session book in line with Orca. |
 | `internal/adapter/aiapi` | The calls with the API key, in the OpenAI and the Anthropic format. |
+| `internal/adapter/adaptertest` | The replay, the fixed answers and the suites of a code host and a CI. Only tests use it. |
 | `internal/adapter/peer` | The HTTP call to the daemon of a different machine. |
+| `internal/adapter/visor` | The runtime `oversire`: agent sessions with no Orca, on agent-visor. |
 | `internal/adapter/zaiquota` | The plan quota of a z.ai GLM Coding Plan key. |
-| `internal/server` | The route, caller and action types, the JSON replies, the live stream, the web reports, the log routes, the `/v1/agents`, `/v1/agent-secrets`, `/v1/agent-accounts` and `/v1/ai/key` routes, the account and ask routes of the sessions, and the settings, project, account, import and AI actions. |
+| `internal/server` | The HTTP edge: the route, caller and action types, the JSON replies, the live stream, the web reports, the live view of a session (`term*.go`), and the routes and actions of each module (`routes_<area>.go`). |
 | `internal/fleet` | The access level of a browser. |
-| `provider` | The seams of a tracker, a code host and a CI, the registry and the call gate. |
-| `provider/github` | The one door to GitHub: `gh` calls, kept answers and block rules. |
+| `provider` | The seam of a tracker, the registry and the call gate. It has aliases for the seams of a code host and a CI. |
+| `internal/code` | The types of a code host, the seam `CodeHost` and the event rows of the pull requests. |
+| `internal/adapter/github` | The one door to GitHub: `gh` calls, kept answers and block rules. |
 
 ### The GitHub login
 
-`provider/github` runs `gh` and holds no GitHub token. `gh` reads its login as the daemon user.
+`internal/adapter/github` runs `gh` and holds no GitHub token. `gh` reads its login as the daemon user.
 
 - launchd (macOS): `gh auth login` keeps the token in the Keychain. The service PATH has the Homebrew folders.
 - systemd (Linux): run `gh auth login` as the user of the unit. A user unit cannot always reach the keyring. Then use `gh auth login --insecure-storage`, which keeps the token in `~/.config/gh/hosts.yml`.

@@ -18,6 +18,9 @@ const (
 	obsPkg = module + "internal/core/obs"
 	// vendorsPkg holds the adapter types, the registry and the call budget.
 	vendorsPkg = module + "internal/vendors"
+	// checksPkg holds the seam of a CI, codePkg that of a code host.
+	checksPkg = module + "internal/checks"
+	codePkg   = module + "internal/code"
 )
 
 type goImport struct {
@@ -38,15 +41,14 @@ func adapterOf(dir string) string {
 
 func TestImports(t *testing.T) {
 	rules := map[string]func(i goImport) bool{ // true: the import breaks the rule
-		"provider imports only the standard library, wire and internal/vendors": func(i goImport) bool {
+		"provider imports only the standard library, wire, internal/vendors, internal/code and internal/checks": func(i goImport) bool {
 			first, _, _ := strings.Cut(i.path, "/")
-			return i.dir == "provider" && !i.test && strings.Contains(first, ".") && i.path != module+"wire" && i.path != vendorsPkg
+			return i.dir == "provider" && !i.test && strings.Contains(first, ".") && i.path != module+"wire" && i.path != vendorsPkg && i.path != codePkg && i.path != checksPkg
 		},
 		"an adapter imports only provider, wire and core/obs of this module": func(i goImport) bool {
 			local, ok := strings.CutPrefix(i.path, module)
 			a := adapterOf(i.dir)
 			return a != "" && !i.test && ok && local != "provider" && local != "wire" && i.path != obsPkg &&
-				!(a == "provider/actions" && local == "provider/github") &&
 				// The adapter of the ticket store of the daemon, and its test helper.
 				!(a == "provider/oversire" && (local == a || local == "internal/tracker" || strings.HasPrefix(local, "internal/core/")))
 		},
@@ -57,7 +59,6 @@ func TestImports(t *testing.T) {
 			local, _ := strings.CutPrefix(i.path, module)
 			a := adapterOf(local)
 			return a != "" && !i.test && i.dir != "cmd/oversire" && adapterOf(i.dir) != a &&
-				!(adapterOf(i.dir) == "provider/actions" && a == "provider/github") &&
 				// The one-time move tool reads the text of Plane. It goes away with the move.
 				!(i.dir == "cmd/plane-move" && a == "provider/plane")
 		},

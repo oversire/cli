@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strings"
 
-	arborlinks "github.com/oversire/cli/arbor"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -28,18 +27,18 @@ func (rt *Routes) links(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	changes := func(part string) {
-		for _, l := range arborlinks.Changes(base, d.Summary, part) {
+		for _, l := range arborChanges(base, d.Summary, part) {
 			out.Changes = append(out.Changes, wire.ReviewChangesLink{Title: l.Title, URL: l.URL, Part: part})
 		}
 	}
 	files := func(d wire.ReviewDetail, item string) {
 		for _, f := range d.Files {
-			if url, ok := arborlinks.File(base, d.Summary, f, 0, false); ok {
+			if url, ok := arborFile(base, d.Summary, f, 0, false); ok {
 				out.Files = append(out.Files, wire.ReviewFileLink{Repo: f.Repo, Path: f.Path, URL: url, Item: item})
 			}
 		}
 		for _, l := range d.Summary.Landed {
-			if url, ok := arborlinks.Landed(base, l); ok {
+			if url, ok := arborLanded(base, l); ok {
 				out.Landed = append(out.Landed, wire.ReviewLandedLink{Repo: l.Name, URL: url, Item: item})
 			}
 		}

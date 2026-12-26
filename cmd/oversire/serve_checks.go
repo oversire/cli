@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -9,22 +10,65 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/capture"
-	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/checks/finding"
+	"github.com/oversire/cli/internal/checks/testmap"
+	"github.com/oversire/cli/internal/checks/verify"
+	"github.com/oversire/cli/internal/code/gitwatch"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
-
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/testmap"
-	"github.com/oversire/cli/verify"
-	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
+
+// ciCalls gives the CI the app calls of the action table.
+type ciCalls struct{ book *action.Book }
+
+func (c ciCalls) Command(ctx context.Context, who event.Actor, id, agent string, args json.RawMessage) (ci.CallResult, error) {
+	res, err := c.book.Command(ctx, who, id, wire.ActionRequest{Args: args, Agent: agent})
+	var refused *action.CallError
+	if errors.As(err, &refused) {
+		return ci.CallResult{}, &ci.CallError{Status: refused.Status, Text: refused.Text}
+	}
+	if err != nil {
+		return ci.CallResult{}, err
+	}
+	return ci.CallResult{OK: res.Status == wire.AppCallOK, NotAllowed: res.Status == wire.AppCallNotAllowed, Summary: res.Summary, Data: res.Data}, nil
+}
+
+// ciFeed gives the CI index the documents of the mirror.
+type ciFeed struct{ *mirror.Store }
+
+func (f ciFeed) Page(after int64, epoch string, kinds []string) (checks.FeedPage, error) {
+	filter := mirror.Filter{WithCI: true}
+	for _, k := range kinds {
+		filter.Kinds = append(filter.Kinds, wire.MirrorKind(k))
+	}
+	p, err := f.Store.Page(after, 0, epoch, filter)
+	if err != nil {
+		return checks.FeedPage{}, err
+	}
+	docs := make([]checks.FeedDoc, len(p.Docs))
+	for i, d := range p.Docs {
+		docs[i] = checks.FeedDoc{Kind: string(d.Kind), ID: d.ID, V: d.V, Deleted: d.Deleted, Body: d.Body}
+	}
+	return checks.FeedPage{Epoch: p.Epoch, Next: p.Next, More: p.More, Reset: p.Reset, Docs: docs}, nil
+}
+
+func (f ciFeed) SourceMachine() string {
+	src, _ := f.Source()
+	return src.Machine
+}
 
 // buildCI builds the CI book and index, and the Verify ledger.
 func (c *cli) buildCI(ctx context.Context, p *parts) error {
@@ -33,7 +77,7 @@ func (c *cli) buildCI(ctx context.Context, p *parts) error {
 	if err != nil {
 		return err
 	}
-	ciIndex := ci.NewIndex(mirrors, ciBook, func() bool { return p.ciRead != nil && p.ciRead.Active() }, time.Now)
+	ciIndex := ci.NewIndex(ciFeed{mirrors}, ciBook, func() bool { return p.ciRead != nil && p.ciRead.Active() }, time.Now)
 	ciIndex.Log = c.log
 	vledger, err := verify.OpenLedger(filepath.Join(data, "verify.db"), time.Now)
 	if err != nil {
@@ -52,8 +96,9 @@ func (c *cli) buildCIRoutes(ctx context.Context, p *parts) error {
 	if err != nil {
 		return err
 	}
-	ciLogs := ci.NewLogs(ciBook, ciIndex, acts, p.ciRead, ciLimit, store.Self)
-	srv.Handle(ci.NewRoutes(ciIndex, ciLogs, acts, p.ciRead, ciLimit, ciFwd, store.Self, findings.ActiveCount).Routes()...)
+	ciLogs := ci.NewLogs(ciBook, ciIndex, ciCalls{acts}, p.ciRead, ciLimit, store.Self)
+	desk := ci.NewDesk(ciIndex, ciCalls{acts}, p.ciRead, ciLimit, store.Self, findings.ActiveCount)
+	srv.Handle(webserver.NewCI(ciIndex, desk, ciLogs).Routes(ciFwd)...)
 	p.findings, p.ciLogs = findings, ciLogs
 	return nil
 }
@@ -66,10 +111,11 @@ func (c *cli) buildCIOps(ctx context.Context, p *parts) error {
 	ops := ciOps(ciServe{index: ciIndex, logs: ciLogs, read: p.ciRead, poller: p.poller, plan: plan, changes: feed.Changes,
 		settings: prefs.book, oplog: oplog, device: device, rows: capt})
 	ciIndex.Mark = ops.Mark
-	acts.Add(ops.Actions()...)
-	explainer := ci.NewExplainer(ciIndex, oplog, acts, cause, ci.NewLimiter(10*time.Minute, time.Now), store.Self)
-	acts.Add(explainer.Actions()...)
-	srv.Handle(explainer.Routes(ciFwd)...)
+	acts.Add(webserver.NewCIOps(ops).Actions()...)
+	explainer := ci.NewExplainer(ciIndex, oplog, ciCalls{acts}, cause, ci.NewLimiter(10*time.Minute, time.Now), store.Self)
+	explainRoutes := webserver.NewCIExplain(explainer)
+	acts.Add(explainRoutes.Actions()...)
+	srv.Handle(explainRoutes.Routes(ciFwd)...)
 	p.ops, p.explainer = ops, explainer
 	return nil
 }
@@ -79,13 +125,12 @@ func (c *cli) buildCIWatches(ctx context.Context, p *parts) error {
 	data, serveCfg, book, ciClient, ciFwd, store := p.data, p.serveCfg, p.book, p.ciClient, p.ciFwd, p.store
 	ciIndex, srv, asker := p.ciIndex, p.srv, p.asker
 	ciWatches := ci.NewWatches(ciIndex, time.Now)
-	ciWatches.Self = func() string { return store.Self().Machine }
 	ciWatches.Reader = p.ciRead
-	srv.Handle(ciWatches.Routes(ciFwd)...)
-	ciHome := ci.NewHomeClient(store, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), ciClient)
+	srv.Handle(webserver.NewCIWatches(ciWatches, func() string { return store.Self().Machine }).Routes(ciFwd)...)
+	ciHome := ci.NewHomeClient(store, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), peer.New(ciClient), peer.NewForwarded(ciClient))
 	ciNotify := ci.NewNotifier(book, asker, ciHome, ciHome, filepath.Join(data, "ci"), time.Now)
 	ciNotify.Log = c.log
-	srv.Handle(ciNotify.Routes()...)
+	srv.Handle(webserver.NewCINotify(ciNotify).Routes()...)
 	p.ciWatches, p.ciNotify = ciWatches, ciNotify
 	return nil
 }
@@ -100,13 +145,15 @@ func (c *cli) buildVerify(ctx context.Context, p *parts) error {
 	verifyKeys := verify.NewKeyer(verify.NewGit(), verifyTools, filepath.Join(data, "verify", "tmp"))
 	// Runs and files go between machines without an overall timeout. Each call sets its own.
 	verifyClient := &http.Client{}
-	verifyHome := verify.NewHomeClient(store, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), verifyClient)
+	verifyPeers := peer.New(verifyClient)
+	vledger.Peers = verifyPeers
+	verifyHome := verify.NewHomeClient(store, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), verifyPeers, peer.NewForwarded(verifyClient))
 	verifySettings := verify.NewSettingsCache(verifyHome, time.Now)
 	verifySettings.Log = c.log
 	verifyKeys.Settings = verifySettings.Get
 	verifyQueue := verify.NewQueue(cfg.VerifySlots())
 	verifyMachine := verify.NewMachineSettings(c.paths, verifyQueue)
-	verifyPlacer := verify.NewPlacer(store, vledger, verifyClient, time.Now)
+	verifyPlacer := verify.NewPlacer(store, vledger, verifyPeers, time.Now)
 	verifyOutbox := verify.NewOutbox(vledger, verifyHome, c.log)
 	var verifyTarget *verify.Target
 	broker := verify.NewBroker(verify.Options{Machine: cfg.Machine(), Slots: cfg.VerifySlots(), Timeout: cfg.VerifyTimeout(), Background: cfg.VerifyBackground(),
@@ -115,9 +162,9 @@ func (c *cli) buildVerify(ctx context.Context, p *parts) error {
 			return verifySettings.Get(ctx, repo).Prepare, nil
 		},
 		Warm: func() []string { return verifyTarget.Warm() }, TmpDir: filepath.Join(data, "verify", "tmp")},
-		verifyKeys, vledger, verify.NewLogs(filepath.Join(data, "verify", "logs"), verify.MaxLog), verifyQueue, verify.Exec{},
-		capture.NewVerifyRows(capt), book, time.Now, c.log, verifyHome, verifyPlacer, verifyOutbox)
-	broker.Turns = rows
+		verifyKeys, vledger, verify.NewLogs(filepath.Join(data, "verify", "logs"), verify.MaxLog), verifyQueue, proc.Tree{},
+		verify.NewRows(capt), book, time.Now, c.log, verifyHome, verifyPlacer, verifyOutbox)
+	broker.Turns = rows.Log()
 	vledger.OnChange = func(r wire.VerifyRun) {
 		pageSignals.Changed(webserver.SignalVerify)
 	}
@@ -127,28 +174,29 @@ func (c *cli) buildVerify(ctx context.Context, p *parts) error {
 			c.log.Warn("verify: cannot prune the target", "err", err)
 		}
 	}
-	srv.Handle(broker.Routes()...)
-	srv.Handle(verifyTarget.Routes()...)
-	srv.Handle(verifyMachine.Routes()...)
-	srv.Handle(verify.NewLedgerRoutes(vledger, ciFwd, cfg.Machine, time.Now).Routes()...)
+	srv.Handle(webserver.NewVerifyRoutes(broker).Routes()...)
+	srv.Handle(webserver.NewVerifyTargetRoutes(verifyTarget, broker).Routes()...)
+	srv.Handle(webserver.NewVerifyMachineRoutes(verifyMachine).Routes()...)
+	srv.Handle(webserver.NewVerifyLedgerRoutes(vledger, ciFwd, cfg.Machine, time.Now).Routes()...)
 	placed := func() { pageSignals.Changed(webserver.SignalVerify) }
-	srv.Handle(verify.NewPlacementRoutes(vledger, ciFwd, store, capt, placed, time.Now).Routes()...)
+	srv.Handle(webserver.NewVerifyPlacementRoutes(vledger, ciFwd, store, capt, placed, time.Now).Routes()...)
 	testMaps, err := testmap.Open(filepath.Join(data, "testmaps.db"), time.Now)
 	if err != nil {
 		return err
 	}
 	testMaps.CachePath = filepath.Join(data, "testmaps-cache.json")
+	testMaps.Peers = peer.New(&http.Client{Timeout: 30 * time.Second}) // TakeHome reads the old home
 	mapGit := proc.NewGit(c.cmds)
-	mapClient := testmap.NewClient(store, testMaps, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), testMaps.CachePath, &http.Client{})
+	mapClient := testmap.NewClient(store, testMaps, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), testMaps.CachePath, verifyPeers, peer.NewForwarded(verifyClient))
 	selector := testmap.NewSelector(mapClient, verify.NewUnitStore(vledger, verifyHome), mapGit, testmap.Adapters(proc.Local{}),
 		testmap.NewGraphCache(filepath.Join(data, "testmaps", "graphs"), 10), cfg.Machine(), time.Now)
 	selector.Log = c.log
 	broker.Selector = selector
-	mapRoutes := testmap.NewRoutes(testMaps, selector, testmap.NewCheckouts(reg.Repos, mapGit), mapGit, ciFwd, capt,
+	mapRoutes := webserver.NewTestMapRoutes(testMaps, selector, testmap.NewCheckouts(reg.Repos, mapGit), mapGit, ciFwd, capt,
 		func() { pageSignals.Changed(webserver.SignalTestMap) }, store.Self, time.Now)
 	mapRoutes.Explain, mapRoutes.AI = broker.Explain, aiClient.Run
 	srv.Handle(mapRoutes.Routes()...)
-	srv.Handle(verify.NewUnitPassRoutes(vledger, ciFwd).Routes()...)
+	srv.Handle(webserver.NewVerifyUnitPassRoutes(vledger, ciFwd).Routes()...)
 	p.verifyHome, p.verifyOutbox, p.broker, p.testMaps, p.mapRoutes = verifyHome, verifyOutbox, broker, testMaps, mapRoutes
 	return nil
 }
@@ -158,9 +206,9 @@ func (c *cli) buildAttest(ctx context.Context, p *parts) error {
 	cfg, data, capt, ciFwd, vledger, srv := p.cfg, p.data, p.capt, p.ciFwd, p.vledger, p.srv
 	gitRows, broker, mapRoutes, testMaps, verifyHome := p.gitRows, p.broker, p.mapRoutes, p.testMaps, p.verifyHome
 	// CI attestation: the daemon that sees the push posts oversire/verify/<job> through gh, and keeps the pre-push hooks.
-	attestor := verify.NewAttestor(verify.NewGit(), verifyHome, verify.NewGH(c.cmds.Run), capture.NewVerifyRows(capt), cfg.Machine(), time.Now, c.log)
+	attestor := verify.NewAttestor(verify.NewGit(), verifyHome, verify.NewGH(c.cmds.Run), verify.NewRows(capt), cfg.Machine(), time.Now, c.log)
 	broker.OnRunEnd = attestor.OnRunEnd
-	gitRows.OnPush(attestor.OnPush)
+	gitRows.OnPush(func(ctx context.Context, p gitwatch.Push) { attestor.OnPush(ctx, verify.Push(p)) })
 	hookInstaller := verify.NewHookInstaller(verify.NewGit(), c.log)
 	wrapperSync := verify.NewWrapperSync(verify.NewGit(), verify.WrappersPath(data), c.log)
 	mapRoutes.SettingsSet = func() { hookInstaller.Poke(); wrapperSync.Poke() }
@@ -168,8 +216,8 @@ func (c *cli) buildAttest(ctx context.Context, p *parts) error {
 		s, err := verifyHome.RepoSettings(ctx, repo)
 		return s.PushCheck, err
 	}
-	srv.Handle(verify.NewRepoRoutes(vledger, testMaps, ciFwd, cfg.Machine).Routes()...)
-	srv.Handle(hookInstaller.Routes()...)
+	srv.Handle(webserver.NewVerifyRepoRoutes(vledger, testMaps, ciFwd, cfg.Machine).Routes()...)
+	srv.Handle(webserver.VerifyHookRoute(hookInstaller))
 	p.attestor, p.hookInstaller, p.wrapperSync, p.pushModes = attestor, hookInstaller, wrapperSync, pushModes
 	return nil
 }
@@ -187,10 +235,11 @@ func (c *cli) buildFindings(ctx context.Context, p *parts) error {
 	findingRunner.Log = c.log
 	// Only the runs of this daemon are known. A fix run on another machine gets the 14-day rule.
 	findings.RunEnds = p.runbooks
-	findingRoutes := finding.NewRoutes(findings, findingRunner, ciFwd, capt, findingNotify)
-	srv.Handle(findingRoutes.Routes()...)
-	acts.Add(findingFixer(finding.FixOptions{Findings: findingRoutes, Settings: prefs.book}, acts,
-		work.NewCreates(p.board, binder), starter, p.runbookBooks).Actions()...)
+	fixer := findingFixer(finding.FixOptions{Findings: findingRunner, Settings: prefs.book}, acts,
+		work.NewCreates(p.board, binder), starter, p.runbookBooks)
+	findingRoutes := webserver.NewFindingRoutes(findings, findingRunner, fixer)
+	srv.Handle(findingRoutes.Routes(ciFwd)...)
+	acts.Add(findingRoutes.Actions()...)
 	p.findingRunner = findingRunner
 	return nil
 }
@@ -199,7 +248,7 @@ func (c *cli) buildFindings(ctx context.Context, p *parts) error {
 type ciServe struct {
 	index    *ci.Index
 	logs     *ci.Logs
-	read     *poll.Reader
+	read     *ci.VendorReader
 	poller   *poll.Poller
 	plan     func() poll.Plan
 	changes  func(repo string) ([]provider.ChangeRequest, bool)
@@ -221,11 +270,9 @@ func ciOps(d ciServe) *ci.Ops {
 			r := d.settings.Now().Agents.CI
 			return r.Cancel, r.Approve
 		},
-		Wrote: func(ctx context.Context, _ server.Who, row *wire.EventDraft, r wire.VendorRefresh) error {
-			if row != nil {
-				d.rows.Add(ctx, *row)
-			}
-			_, err := d.poller.Refresh(ctx, r)
+		Events: d.rows,
+		Refresh: func(ctx context.Context, repo string, marks []wire.VendorMark) error {
+			_, err := d.poller.Refresh(ctx, wire.VendorRefresh{Repos: []string{repo}, Marks: marks})
 			return err
 		},
 		ItemOf: func(repo string, r wire.CIRun) string {

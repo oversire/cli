@@ -61,12 +61,14 @@ const (
 	FitRefused
 )
 
-// macServed are the capabilities of trebi.use that This Mac serves (OVERSIRE-1007). Ask and
+// macServes tells if This Mac serves a capability of trebi.use (OVERSIRE-1007). Ask and
 // connectors stay off.
-//
-//nolint:gochecknoglobals // static table, never mutated
-var macServed = map[artifacts.Capability]bool{
-	artifacts.CapDB: true, artifacts.CapAssets: true, artifacts.CapDownloads: true, artifacts.CapComments: true, artifacts.CapUser: true,
+func macServes(c artifacts.Capability) bool {
+	switch c {
+	case artifacts.CapDB, artifacts.CapAssets, artifacts.CapDownloads, artifacts.CapComments, artifacts.CapUser:
+		return true
+	}
+	return false
 }
 
 // FitOf gives the fit of a bundle on a target, with the reason of a refusal or the note of a
@@ -119,7 +121,7 @@ func FitOf(r artifacts.Report, target string) (Fit, string) {
 func fitMac(caps []artifacts.Capability) (Fit, string) {
 	var off []string
 	for _, c := range caps {
-		if !macServed[c] {
+		if !macServes(c) {
 			off = append(off, string(c))
 		}
 	}

@@ -1,4 +1,4 @@
-package artifact
+package artifact_test
 
 import (
 	"context"
@@ -13,7 +13,8 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/artifact"
+	art "github.com/oversire/cli/internal/artifact"
 )
 
 // The pages of the re-anchor tests. v2 moves the first button and changes the text of the second. v3 drops the third.
@@ -37,18 +38,18 @@ func openComment(t *testing.T, e *env, id string, n int, oid string) artifacts.C
 // countSyncs makes the re-anchor of e count its runs, for a test that tells a kick from no kick.
 func (e *env) countSyncs() *atomic.Int32 {
 	n := &atomic.Int32{}
-	versions := e.svc.reanchor.versions
-	e.svc.reanchor.versions = func(id string) []int {
+	versions := e.svc.Reanchor().Versions()
+	e.svc.Reanchor().SetVersions(func(id string) []int {
 		n.Add(1)
 		return versions(id)
-	}
+	})
 	return n
 }
 
 // statuses gives the status of each stored row of the comments of the artifact id, as c12@v3.
-func statuses(t *testing.T, c *CommentStore, id string) map[string]artifacts.AnchorStatus {
+func statuses(t *testing.T, c *art.CommentStore, id string) map[string]artifacts.AnchorStatus {
 	t.Helper()
-	rows, err := c.matches(context.Background(), id, 0)
+	rows, err := c.Matches(context.Background(), id, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +70,7 @@ func TestReanchorSync(t *testing.T) {
 	ctx := context.Background()
 	files := map[int]string{1: pageV1, 2: pageV2, 3: pageV3}
 	var notified []string
-	r := newReanchorer(c, func(_ string, n int) fs.FS {
+	r := artifact.NewReanchorer(c, func(_ string, n int) fs.FS {
 		if html, ok := files[n]; ok {
 			return os.DirFS(bundle(t, map[string]string{"index.html": html}))
 		}
@@ -92,7 +93,7 @@ func TestReanchorSync(t *testing.T) {
 		gone.ID + "@v2": artifacts.AnchorSame, gone.ID + "@v3": artifacts.AnchorMissing,
 	}
 	// The row of a keeps the new path, b differs from the text of its origin, and c has no anchor in v3.
-	rows, err := c.matches(ctx, review, 0)
+	rows, err := c.Matches(ctx, review, 0)
 	if err != nil || !maps.Equal(statuses(t, c, review), want) || rows[a.ID][2].Anchor == nil || rows[a.ID][2].Anchor.Element.Path != "section > button" ||
 		rows[b.ID][2].Changes[0] != "text" || rows[gone.ID][3].Anchor != nil || rows[a.ID][2].Check != artifacts.CheckSource {
 		t.Fatalf("rows %+v, %v", rows, err)
@@ -122,7 +123,7 @@ func TestReanchorKickSerial(t *testing.T) {
 	// The first read of a version holds the first run until the kicks came in.
 	gate, reads, runs := make(chan struct{}), &atomic.Int32{}, &atomic.Int32{}
 	page := os.DirFS(bundle(t, map[string]string{"index.html": pageV2}))
-	r := newReanchorer(c, func(string, int) fs.FS {
+	r := artifact.NewReanchorer(c, func(string, int) fs.FS {
 		if reads.Add(1) == 1 {
 			<-gate
 		}
@@ -154,17 +155,17 @@ func TestReanchorKickSerial(t *testing.T) {
 func TestPutReanchorsComments(t *testing.T) {
 	e := newEnv(t, 0)
 	dir := bundle(t, map[string]string{"index.html": pageV1})
-	e.put(wire.ArtifactPut{Dir: dir, Name: "ui-preview", Tickets: []string{"ACME-142"}})
-	rec, _ := e.svc.book.ByName("ui-preview")
+	e.put(art.ArtifactPut{Dir: dir, Name: "ui-preview", Tickets: []string{"ACME-142"}})
+	rec, _ := e.svc.Book().ByName("ui-preview")
 	com := openComment(t, e, rec.ID, 1, "a")
-	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": pageV2}), Name: "ui-preview", Tickets: []string{"ACME-142"}})
-	<-e.svc.reanchor.Kick(rec.ID)
+	e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": pageV2}), Name: "ui-preview", Tickets: []string{"ACME-142"}})
+	<-e.svc.Reanchor().Kick(rec.ID)
 	if got := statuses(t, e.comments, rec.ID); !maps.Equal(got, map[string]artifacts.AnchorStatus{com.ID + "@v2": artifacts.AnchorSame}) {
 		t.Fatalf("rows %v", got)
 	}
 	syncs := e.countSyncs()
-	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": pageV2}), Name: "ui-preview", Tickets: []string{"ACME-142"}})
-	<-e.svc.reanchor.Kick(rec.ID)
+	e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": pageV2}), Name: "ui-preview", Tickets: []string{"ACME-142"}})
+	<-e.svc.Reanchor().Kick(rec.ID)
 	if got := syncs.Load(); got != 1 {
 		t.Fatalf("%d runs after a put with no change, want 1", got)
 	}
@@ -176,22 +177,22 @@ func TestSnapshotReanchors(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newArtifact(t, e, "snap")
 	draftWrite(t, out.Draft, "index.html", pageV1)
-	e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
+	e.put(art.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
 	com := openComment(t, e, out.Artifact.ID, 1, "a")
 	draftWrite(t, out.Draft, "index.html", pageV2)
-	ans, err := e.svc.snapshot(context.Background(), out.Artifact.ID, human)
+	ans, err := e.svc.SaveSnapshot(context.Background(), out.Artifact.ID, human)
 	if err != nil || ans.Unchanged || ans.Version != 2 {
 		t.Fatalf("%+v %v", ans, err)
 	}
-	<-e.svc.reanchor.Kick(out.Artifact.ID)
+	<-e.svc.Reanchor().Kick(out.Artifact.ID)
 	if got := statuses(t, e.comments, out.Artifact.ID); !maps.Equal(got, map[string]artifacts.AnchorStatus{com.ID + "@v2": artifacts.AnchorSame}) {
 		t.Fatalf("rows %v", got)
 	}
 	syncs := e.countSyncs()
-	if ans, err = e.svc.snapshot(context.Background(), out.Artifact.ID, human); err != nil || !ans.Unchanged {
+	if ans, err = e.svc.SaveSnapshot(context.Background(), out.Artifact.ID, human); err != nil || !ans.Unchanged {
 		t.Fatalf("%+v %v", ans, err)
 	}
-	<-e.svc.reanchor.Kick(out.Artifact.ID)
+	<-e.svc.Reanchor().Kick(out.Artifact.ID)
 	if got := syncs.Load(); got != 1 {
 		t.Fatalf("%d runs after a snapshot with no change, want 1", got)
 	}

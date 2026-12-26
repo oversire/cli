@@ -3,6 +3,7 @@ package vendors
 import (
 	"context"
 	"errors"
+	"strconv"
 	"time"
 )
 
@@ -62,6 +63,24 @@ func Transport(err error) error {
 		return err
 	}
 	return &Error{Kind: ErrTransport, Message: err.Error()}
+}
+
+// StatusError maps an HTTP status. It gives nil for 2xx and 304. retryAfter is for a 429. Only an ErrVendor keeps
+// message.
+func StatusError(status int, retryAfter time.Duration, message string) error {
+	switch {
+	case status >= 200 && status < 300, status == 304:
+		return nil
+	case status == 401:
+		return &Error{Kind: ErrUnauthorized}
+	case status == 403:
+		return &Error{Kind: ErrForbidden}
+	case status == 404:
+		return &Error{Kind: ErrNotFound}
+	case status == 429:
+		return RateLimited(retryAfter)
+	}
+	return Vendor(strconv.Itoa(status), message)
 }
 
 func Decoding(what string) error {

@@ -17,6 +17,7 @@ import (
 	"github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/ask"
+	"github.com/oversire/cli/internal/session/runtime"
 )
 
 func str(s string) *string { return &s }
@@ -64,9 +65,9 @@ type fakeRuntimes struct {
 	onSend func()
 }
 
-func (f *fakeRuntimes) Do(_ context.Context, runtime, id string, p session.Payload) (*session.WorkOrderResult, error) {
+func (f *fakeRuntimes) Do(_ context.Context, name string, o runtime.Order, p session.Payload) (*session.WorkOrderResult, error) {
 	f.mu.Lock()
-	f.orders = append(f.orders, order{runtime, id, p})
+	f.orders = append(f.orders, order{name, o.ID, p})
 	on := f.onSend
 	f.mu.Unlock()
 	switch p.(type) {

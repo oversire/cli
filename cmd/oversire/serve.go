@@ -13,20 +13,15 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/alerts"
-	"github.com/oversire/cli/approve"
-	"github.com/oversire/cli/arbor"
 	"github.com/oversire/cli/artifact"
 	"github.com/oversire/cli/automation"
-	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/catalog"
-	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/enhance"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/events"
-	"github.com/oversire/cli/gitwatch"
 	"github.com/oversire/cli/groom"
-	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/adapter/zaiquota"
 	"github.com/oversire/cli/internal/agent/accountimport"
 	"github.com/oversire/cli/internal/agent/agentaccount"
@@ -34,16 +29,29 @@ import (
 	"github.com/oversire/cli/internal/agent/agentsecret"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/backup"
+	"github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/checks/testmap"
+	"github.com/oversire/cli/internal/code/arbor"
+	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/code/gitwatch"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/session/approve"
+	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 
+	"github.com/oversire/cli/internal/adapter/orca"
+	"github.com/oversire/cli/internal/checks/finding"
+	"github.com/oversire/cli/internal/checks/verify"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/session/keepgoing"
+	"github.com/oversire/cli/internal/session/questions"
+	"github.com/oversire/cli/internal/session/runtime"
+	usagestore "github.com/oversire/cli/internal/usage"
+	"github.com/oversire/cli/internal/usage/transcript"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/keepgoing"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/needs"
-	"github.com/oversire/cli/orcawatch"
 	"github.com/oversire/cli/orders"
 	"github.com/oversire/cli/pace"
 	"github.com/oversire/cli/planner"
@@ -54,19 +62,12 @@ import (
 	"github.com/oversire/cli/projecticon"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/oversire"
-	"github.com/oversire/cli/questions"
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
-	"github.com/oversire/cli/runtime"
-	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/snap"
-	"github.com/oversire/cli/testmap"
 	"github.com/oversire/cli/update"
-	"github.com/oversire/cli/usage"
-	"github.com/oversire/cli/verify"
-	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 	"github.com/oversire/cli/worker"
@@ -114,7 +115,7 @@ type parts struct {
 	places      *events.Resolver
 	capt        *capture.Writer
 	accounts    *session.Accounts
-	watch       *hooks.Watch
+	watch       *sessionhooks.Watch
 	sessionRows *session.SessionRows
 	userHome    string
 
@@ -125,18 +126,18 @@ type parts struct {
 	linker  *agentaccount.Linker
 
 	// buildUsageCapture
-	usageCapture *usage.Capture
+	usageCapture *transcript.Capture
 
 	// buildSession
 	orcaCLI   *orca.Orca
-	watcher   *orcawatch.Watcher
+	watcher   *orca.Watcher
 	screen    *orca.Screen
 	apStore   *approve.Store
 	asks      *questions.Channel
 	kg        *keepgoing.Driver
 	res       *keepgoing.Resumer
-	ingest    *hooks.Ingest
-	installer *hooks.Installer
+	ingest    *sessionhooks.Ingest
+	installer *sessionhooks.Installer
 	spool     string
 
 	// buildFleet
@@ -150,7 +151,7 @@ type parts struct {
 	syncer   *fleet.Syncer
 	oplog    *fleet.Records
 	ciClient *http.Client
-	ciFwd    *ci.Forward
+	ciFwd    *webserver.Forward
 
 	// buildAgents
 	secretHome   *agentsecret.Home
@@ -168,6 +169,7 @@ type parts struct {
 	// buildPrices
 	pricesBook  *prices.Book
 	eventRoutes *events.Routes
+	usageRoutes *webserver.UsageRoutes
 
 	// buildBindings
 	bindings *binding.Index
@@ -196,7 +198,7 @@ type parts struct {
 
 	// buildOutbox
 	outbox *events.Outbox
-	retier *events.Retier
+	retier *usagestore.Retier
 
 	// buildWebBase
 	web *fleet.WebBase
@@ -246,7 +248,7 @@ type parts struct {
 	plan       func() poll.Plan
 	itemOf     func(string, provider.ChangeRequest) string
 	landing    *review.Landing
-	keepers    *docs.CI
+	keepers    *ci.Keepers
 	hookPlan   func() (poll.Plan, bool)
 	poller     *poll.Poller
 
@@ -277,7 +279,7 @@ type parts struct {
 	runs    *runbook.Runs
 
 	// buildReader
-	ciRead *poll.Reader
+	ciRead *ci.VendorReader
 
 	// buildArtifacts
 	artifactsDir string
@@ -326,7 +328,7 @@ type parts struct {
 	ciNotify  *ci.Notifier
 
 	// buildSessionAPI
-	runtimeAPI *runtime.API
+	runtimeAPI *webserver.Runtimes
 
 	// buildRunners
 	workers  *worker.Engine
@@ -340,7 +342,7 @@ type parts struct {
 	verifyOutbox *verify.Outbox
 	broker       *verify.Broker
 	testMaps     *testmap.Book
-	mapRoutes    *testmap.Routes
+	mapRoutes    *webserver.TestMapRoutes
 
 	// buildReviewRoutes
 	arborKeeper *arbor.Keeper
@@ -480,7 +482,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		{"git watch", p.gitRows.Run},
 		{"web base", p.web.Run},
 		{"data files", p.dbs.run},
-		{"approval follow", approve.NewFollower(p.store, p.apStore, nil, c.log).Run},
+		{"approval follow", approve.NewFollower(p.store, p.apStore, peer.NewForwarded(&http.Client{Timeout: 10 * time.Second}), c.log).Run},
 		{"account book", p.accBook.Run},
 		{"account outbox", p.accOutbox.Run},
 		{"account linker", p.linker.Run},

@@ -13,6 +13,7 @@ import (
 
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/usage"
 )
 
 // The one-time move of events.db to core.db and telemetry.db. The state of the disk decides the next step:
@@ -29,7 +30,7 @@ const KeepOld = 14 * 24 * time.Hour
 const (
 	movesSchema = `CREATE TABLE IF NOT EXISTS moves (name TEXT PRIMARY KEY, at INTEGER NOT NULL, seq INTEGER NOT NULL);`
 
-	// oldSchema has the event tables of events.db. With hintsSchema and telemetrySchema it is the whole file.
+	// oldSchema has the event tables of events.db. With hintsSchema and usage.Schema it is the whole file.
 	oldSchema = `
 	CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
 		at INTEGER NOT NULL, seen_at INTEGER NOT NULL, kind TEXT NOT NULL, item TEXT, parent_item TEXT, project TEXT,
@@ -175,7 +176,7 @@ func (m *mover) prepare(ctx context.Context) (err error) {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, oldSchema+hintsSchema+telemetrySchema); err != nil {
+	if _, err := tx.ExecContext(ctx, oldSchema+hintsSchema+usage.Schema); err != nil {
 		return err
 	}
 	var tie bool
@@ -447,7 +448,7 @@ func (m *mover) openTelemetry(ctx context.Context) (*store.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	for owner, schema := range map[string]string{"telemetry": telemetrySchema, "moves": movesSchema} {
+	for owner, schema := range map[string]string{"telemetry": usage.Schema, "moves": movesSchema} {
 		if err := db.Migrate(ctx, owner, []store.Step{{Name: "tables", SQL: schema}}); err != nil {
 			return nil, errors.Join(err, db.Close())
 		}

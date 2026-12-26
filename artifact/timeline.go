@@ -17,7 +17,7 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
-	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/wire"
 )
 
@@ -101,24 +101,9 @@ func (t *treeSums) read(dir string, cache map[string]fileSum) (map[string]string
 		if artifacts.Skip(rel) {
 			return nil
 		}
-		info, err := d.Info()
+		sum, err := sumOf(p, d, cache)
 		if err != nil {
 			return err
-		}
-		sum, hit := "", false
-		if old, ok := cache[p]; ok && old.size == info.Size() && old.mtime.Equal(info.ModTime()) {
-			sum, hit = old.sum, true
-		}
-		if !hit {
-			raw, err := os.ReadFile(p)
-			if err != nil {
-				return err
-			}
-			h := sha256.Sum256(raw)
-			sum = hex.EncodeToString(h[:])
-			if cache != nil {
-				cache[p] = fileSum{size: info.Size(), mtime: info.ModTime(), sum: sum}
-			}
 		}
 		seen[p] = true
 		sums[rel] = sum
@@ -128,6 +113,27 @@ func (t *treeSums) read(dir string, cache map[string]fileSum) (map[string]string
 		return nil, nil, err
 	}
 	return sums, seen, nil
+}
+
+// sumOf gives the SHA-256 of the file at p. A file with the size and the mtime of its entry in cache keeps that sum.
+func sumOf(p string, d fs.DirEntry, cache map[string]fileSum) (string, error) {
+	info, err := d.Info()
+	if err != nil {
+		return "", err
+	}
+	if old, ok := cache[p]; ok && old.size == info.Size() && old.mtime.Equal(info.ModTime()) {
+		return old.sum, nil
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.Sum256(raw)
+	sum := hex.EncodeToString(h[:])
+	if cache != nil {
+		cache[p] = fileSum{size: info.Size(), mtime: info.ModTime(), sum: sum}
+	}
+	return sum, nil
 }
 
 // diffSums gives the sorted paths that a and b do not share with the same sum: added, removed
@@ -156,7 +162,7 @@ func (s *Service) changedSince(rec Record, dir string) ([]string, error) {
 		return nil, err
 	}
 	then := map[string]string{}
-	if n := latestVersion(rec); n > 0 {
+	if n := rec.LatestVersion(); n > 0 {
 		if then, err = s.sums.saved(s.versionPath(rec, n)); err != nil {
 			return nil, err
 		}
@@ -172,8 +178,8 @@ func (s *Service) timeline(rec Record) artifacts.HostTimeline {
 		t.Versions = append(t.Versions, artifacts.HostVersion{N: v.N, At: v.At, By: v.By, Label: v.Label})
 	}
 	slices.SortFunc(t.Versions, func(a, b artifacts.HostVersion) int { return cmp.Compare(b.N, a.N) })
-	if s.hasDraft(rec.ID) {
-		if changed, err := s.changedSince(rec, s.draftDir(rec.ID)); err == nil {
+	if s.HasDraft(rec.ID) {
+		if changed, err := s.changedSince(rec, s.DraftDir(rec.ID)); err == nil {
 			t.Changed = len(changed)
 		}
 	}
@@ -190,39 +196,39 @@ func (s *Service) pushTimeline(rec Record) {
 	}
 }
 
-// snapshot saves the draft folder of an artifact as a new version with the label snapshot and
+// SaveSnapshot saves the draft folder of an artifact as a new version with the label snapshot and
 // by the caller, when the draft differs from the newest version. It does not publish: the
 // copies stay on their versions. With no change, it answers the newest version with Unchanged
 // and writes no event. Errors: Refuse NotFound for an unknown artifact; Refuse Invalid for no
 // draft, a draft that waits, or a draft that is not a bundle or is too big; the errors of the
 // store.
-func (s *Service) snapshot(ctx context.Context, ref string, by Actor) (wire.ArtifactAnswer, error) {
+func (s *Service) SaveSnapshot(ctx context.Context, ref string, by Actor) (wire.ArtifactAnswer, error) {
 	rec, ok := s.book.Resolve(ref)
 	if !ok {
-		return wire.ArtifactAnswer{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
+		return wire.ArtifactAnswer{}, app.Refuse(app.NotFound, "No artifact %s.", ref)
 	}
-	if !s.hasDraft(rec.ID) {
-		return wire.ArtifactAnswer{}, server.Refuse(server.Invalid, "The artifact has no draft.")
+	if !s.HasDraft(rec.ID) {
+		return wire.ArtifactAnswer{}, app.Refuse(app.Invalid, "The artifact has no draft.")
 	}
-	if s.waiting(rec) {
-		return wire.ArtifactAnswer{}, server.Refuse(server.Invalid, "The draft has no content yet.")
+	if s.Waiting(rec) {
+		return wire.ArtifactAnswer{}, app.Refuse(app.Invalid, "The draft has no content yet.")
 	}
-	dir := s.draftDir(rec.ID)
+	dir := s.DraftDir(rec.ID)
 	rep, err := artifacts.Check(ctx, os.DirFS(dir), artifacts.CheckOptions{MaxBytes: s.max})
 	if err != nil {
 		var limit *artifacts.LimitError
 		var invalid *artifacts.InvalidError
 		if errors.As(err, &limit) || errors.As(err, &invalid) {
-			return wire.ArtifactAnswer{}, server.Refuse(server.Invalid, "%s", err)
+			return wire.ArtifactAnswer{}, app.Refuse(app.Invalid, "%s", err)
 		}
 		return wire.ArtifactAnswer{}, err
 	}
 	if rec.Kind == KindDesignSystem {
 		if errs := CheckSystem(os.DirFS(dir)); len(errs) > 0 {
-			return wire.ArtifactAnswer{}, server.Refuse(server.Invalid, "%s", &artifacts.InvalidError{Fields: errs})
+			return wire.ArtifactAnswer{}, app.Refuse(app.Invalid, "%s", &artifacts.InvalidError{Fields: errs})
 		}
 	}
-	n := latestVersion(rec)
+	n := rec.LatestVersion()
 	if changed, err := s.changedSince(rec, dir); err == nil && len(changed) == 0 {
 		return wire.ArtifactAnswer{
 			Artifact: s.row(rec), Version: n, Next: wire.ArtifactNext{Next: "done", Link: s.versionLink(rec.LinkToken, n)}, Unchanged: true,
@@ -235,8 +241,7 @@ func (s *Service) snapshot(ctx context.Context, ref string, by Actor) (wire.Arti
 	now := s.now().UTC()
 	ver := wire.ArtifactVersion{N: v.N, At: now, By: by.Name, Files: rep.Files, Bytes: rep.Bytes, Tier: string(rep.Tier), Label: snapshotLabel}
 	ver.Local = s.versionLink(rec.LinkToken, v.N)
-	rec.Versions = append(rec.Versions, ver)
-	slices.SortFunc(rec.Versions, func(a, b wire.ArtifactVersion) int { return cmp.Compare(b.N, a.N) })
+	rec.addVersion(ver)
 	rec.takeReport(v, rep)
 	rec.UpdatedAt = now
 	if err := s.book.Put(rec); err != nil {

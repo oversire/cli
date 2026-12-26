@@ -11,8 +11,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/binding"
+	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
@@ -46,15 +47,6 @@ type SessionFact struct {
 	Branch    string `json:"branch,omitempty"`
 	Workspace string `json:"workspace,omitempty"`
 	Message   string `json:"message,omitempty"`
-}
-
-// QuestionFact is one open question of an item.
-type QuestionFact struct {
-	ID      string           `json:"id"`
-	Text    string           `json:"text"`
-	Items   int              `json:"items"`
-	Via     wire.QuestionVia `json:"via"`
-	AskedAt string           `json:"askedAt"`
 }
 
 type progressFact struct {
@@ -130,24 +122,24 @@ type itemFact struct {
 
 // Facts is all that the daemon knows about one work item. The JSON names are those of WorkFacts in the app.
 type Facts struct {
-	Key        string            `json:"key"`
-	Item       *itemFact         `json:"item,omitempty"`
-	SubItems   []wire.SubItemRow `json:"subItems"`
-	Progress   *progressFact     `json:"progress,omitempty"`
-	Relations  []relationFact    `json:"relations,omitzero"` // nil: the tracker has none, or they are not read
-	Blockers   []string          `json:"blockers"`
-	Areas      []string          `json:"areas"`
-	Branch     string            `json:"branch,omitempty"`
-	BranchFrom string            `json:"branchFrom,omitempty"` // checkout, pr or template
-	PRs        []prFact          `json:"prs"`
-	Runs       []runFact         `json:"runs"`
-	CI         string            `json:"ci,omitempty"` // ok, running or failed
-	Sessions   []SessionFact     `json:"sessions"`
-	Questions  []QuestionFact    `json:"questions"`
-	Queue      *QueueFact        `json:"queue,omitempty"`
-	Orders     []orderFact       `json:"orders"`
-	Activity   []activityFact    `json:"activity"` // the newest first
-	Notes      []string          `json:"notes"`    // the facts that are not known, and why
+	Key        string                 `json:"key"`
+	Item       *itemFact              `json:"item,omitempty"`
+	SubItems   []wire.SubItemRow      `json:"subItems"`
+	Progress   *progressFact          `json:"progress,omitempty"`
+	Relations  []relationFact         `json:"relations,omitzero"` // nil: the tracker has none, or they are not read
+	Blockers   []string               `json:"blockers"`
+	Areas      []string               `json:"areas"`
+	Branch     string                 `json:"branch,omitempty"`
+	BranchFrom string                 `json:"branchFrom,omitempty"` // checkout, pr or template
+	PRs        []prFact               `json:"prs"`
+	Runs       []runFact              `json:"runs"`
+	CI         string                 `json:"ci,omitempty"` // ok, running or failed
+	Sessions   []SessionFact          `json:"sessions"`
+	Questions  []session.QuestionFact `json:"questions"`
+	Queue      *QueueFact             `json:"queue,omitempty"`
+	Orders     []orderFact            `json:"orders"`
+	Activity   []activityFact         `json:"activity"` // the newest first
+	Notes      []string               `json:"notes"`    // the facts that are not known, and why
 }
 
 // summary is one line, as the app wrote it.
@@ -199,7 +191,7 @@ type ContextOptions struct {
 	Bindings  *binding.Index // the branch of a checkout
 	Queue     func(key string) (QueueFact, bool)
 	Sessions  func(key string) []SessionFact
-	Questions func(key string) []QuestionFact
+	Questions func(key string) []session.QuestionFact
 	Orders    fleet.Collection[wire.WorkOrder] // `work-orders`; the cloud writes it
 }
 
@@ -227,7 +219,7 @@ func (x *Context) read(ctx context.Context, c action.Call) (action.Answer, error
 		return action.Answer{}, action.NotAllowed("Give the key of an item, for example OVERSIRE-12.")
 	}
 	f := Facts{Key: key, SubItems: []wire.SubItemRow{}, Blockers: []string{}, Areas: []string{}, PRs: []prFact{}, Runs: []runFact{},
-		Sessions: append([]SessionFact{}, x.o.Sessions(key)...), Questions: append([]QuestionFact{}, x.o.Questions(key)...),
+		Sessions: append([]SessionFact{}, x.o.Sessions(key)...), Questions: append([]session.QuestionFact{}, x.o.Questions(key)...),
 		Orders: []orderFact{}, Activity: []activityFact{}, Notes: []string{}}
 	for n := range f.Sessions {
 		f.Sessions[n].Message = shorten(f.Sessions[n].Message, factsText)

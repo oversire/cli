@@ -18,7 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/oversire/cli/runtime"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"

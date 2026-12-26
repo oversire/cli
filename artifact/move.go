@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/wire"
 )
 
@@ -19,14 +19,14 @@ import (
 func (s *Service) Move(ctx context.Context, in wire.ArtifactMove, agent string) (wire.ArtifactMoveResult, error) {
 	switch {
 	case (in.Project == "") == (in.ID == ""):
-		return wire.ArtifactMoveResult{}, server.Refuse(server.Invalid, "Give --project <P> or <id>.")
+		return wire.ArtifactMoveResult{}, app.Refuse(app.Invalid, "Give --project <P> or <id>.")
 	}
 	kind, account, err := wire.ParseArtifactTarget(in.To)
 	if err != nil {
-		return wire.ArtifactMoveResult{}, server.Refuse(server.Invalid, "%s", err)
+		return wire.ArtifactMoveResult{}, app.Refuse(app.Invalid, "%s", err)
 	}
 	if kind == "claude" && account == "" {
-		return wire.ArtifactMoveResult{}, server.Refuse(server.Invalid, "Give --to claude:<name>.")
+		return wire.ArtifactMoveResult{}, app.Refuse(app.Invalid, "Give --to claude:<name>.")
 	}
 	var recs []Record
 	if in.Project != "" {
@@ -34,7 +34,7 @@ func (s *Service) Move(ctx context.Context, in wire.ArtifactMove, agent string) 
 	} else {
 		rec, ok := s.book.Resolve(in.ID)
 		if !ok {
-			return wire.ArtifactMoveResult{}, server.Refuse(server.NotFound, "No artifact %s.", in.ID)
+			return wire.ArtifactMoveResult{}, app.Refuse(app.NotFound, "No artifact %s.", in.ID)
 		}
 		recs = []Record{rec}
 	}

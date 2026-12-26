@@ -6,13 +6,13 @@ import (
 
 	agentvisor "github.com/trebi-ai/agent-visor"
 
-	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/internal/adapter/orca"
 	"github.com/oversire/cli/internal/agent/agentaccount"
+	"github.com/oversire/cli/internal/cli/hook"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/runtime"
-	"github.com/oversire/cli/runtime/orca"
-	"github.com/oversire/cli/runtime/oversire"
-	"github.com/oversire/cli/usage"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/session/runtime"
+	"github.com/oversire/cli/internal/usage/transcript"
 )
 
 // agent-visor does not run on Windows. The daemon there has no oversire runtime.
@@ -39,10 +39,10 @@ func (*localSessions) AccountLogins(agentaccount.Prober) agentaccount.MachineLog
 func (*localSessions) OnVisorEvent(func(agentvisor.Event))                          {}
 func (*localSessions) SessionAccounts() agentaccount.VisorSessions                  { return nil }
 
-func (*localSessions) OnUsage(oversire.UsageSink)           {}
-func (*localSessions) SessionUsage() usage.VisorUsageReader { return nil }
+func (*localSessions) OnUsage(session.UsageSink)                 {}
+func (*localSessions) SessionUsage() transcript.VisorUsageReader { return nil }
 
 func idleRuntime() runtime.Runtime { return nil }
 
 // visorHook: Windows has no visor.
-func visorHook(func(string) string, string) hooks.Forwarder { return nil }
+func visorHook(func(string) string, string) hook.Forwarder { return nil }

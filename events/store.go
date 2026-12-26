@@ -11,13 +11,12 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/wire"
 )
 
@@ -32,60 +31,22 @@ const (
 // A schema step also runs on a file that the move made. Such a file has the tables, so each statement says IF NOT EXISTS.
 const (
 	hintsSchema = `CREATE TABLE IF NOT EXISTS hints (seq INTEGER PRIMARY KEY, body TEXT NOT NULL);`
-
-	telemetrySchema = `
-	CREATE TABLE IF NOT EXISTS usage (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, at INTEGER NOT NULL,
-		seen_at INTEGER NOT NULL, machine TEXT NOT NULL, harness TEXT NOT NULL, runtime TEXT, model TEXT NOT NULL, account TEXT,
-		observed_account TEXT, agent TEXT, session TEXT NOT NULL, subagent TEXT, subagent_type TEXT, subagent_task TEXT, role TEXT,
-		phase TEXT NOT NULL, item TEXT, parent_item TEXT, project TEXT, repo TEXT, input INTEGER NOT NULL, output INTEGER NOT NULL,
-		cache_read INTEGER NOT NULL, cache_write_5m INTEGER NOT NULL, cache_write_1h INTEGER NOT NULL, reasoning INTEGER NOT NULL,
-		tie TEXT);
-	CREATE INDEX IF NOT EXISTS usage_at ON usage(at);
-	CREATE INDEX IF NOT EXISTS usage_item ON usage(item, at);
-	CREATE INDEX IF NOT EXISTS usage_parent ON usage(parent_item, at);
-	CREATE INDEX IF NOT EXISTS usage_session ON usage(session, at);
-	CREATE TABLE IF NOT EXISTS usage_outbox (seq INTEGER PRIMARY KEY);
-	CREATE TABLE IF NOT EXISTS spans (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, start_ms INTEGER NOT NULL,
-		end_ms INTEGER NOT NULL, seen_at INTEGER NOT NULL, machine TEXT NOT NULL, harness TEXT NOT NULL, session TEXT NOT NULL,
-		subagent TEXT, subagent_type TEXT, model TEXT, kind TEXT NOT NULL, sub TEXT, name TEXT, host TEXT,
-		approx INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL, turn INTEGER, parent TEXT, waits_on TEXT, output_tokens INTEGER,
-		phase TEXT, runtime TEXT, agent TEXT, item TEXT, parent_item TEXT, project TEXT, repo TEXT, tie TEXT);
-	CREATE INDEX IF NOT EXISTS spans_item ON spans(item, start_ms);
-	CREATE INDEX IF NOT EXISTS spans_parent ON spans(parent_item, start_ms);
-	CREATE INDEX IF NOT EXISTS spans_session ON spans(session, subagent, start_ms);
-	CREATE TABLE IF NOT EXISTS spans_outbox (seq INTEGER PRIMARY KEY);`
 )
 
-var (
-	idPattern   = regexp.MustCompile(`^[a-z][a-z0-9-]*:.+$`)
-	kindPattern = regexp.MustCompile(`^[a-z]+(\.[a-z_]+)+$`)
-	keyPattern  = regexp.MustCompile(`^[A-Z0-9][A-Z0-9_-]*$`)
-)
+var kindPattern = regexp.MustCompile(`^[a-z]+(\.[a-z_]+)+$`)
 
-// Store reads and writes the events, the usage rows and the spans.
-// A transaction of telemetry can read core. A transaction of core never touches telemetry.
+// Store reads and writes the events.
 type Store struct {
-	core, telemetry *store.DB
-	log             *event.Log
-	clock           func() time.Time
-
-	mu    sync.Mutex  // queue
-	queue func() bool // true: new rows also go to the outbox
-
-	subMu    sync.Mutex
-	usageSub map[int]func([]wire.TokenUsage)
-	spanSub  map[int]func([]wire.AgentSpan)
-	nextSub  int
-
-	usageGen   atomic.Uint64 // see usageChanged
-	usageCache usageCache
+	core *store.DB
+	log  *event.Log
+	rows *usage.Store
 }
+
+// Usage gives the store of the usage rows and the spans.
+func (s *Store) Usage() *usage.Store { return s.rows }
 
 // New makes the tables that the files do not have. The caller owns the files and closes them.
 func New(ctx context.Context, core, telemetry *store.DB, clock func() time.Time) (*Store, error) {
-	if clock == nil {
-		clock = time.Now
-	}
 	log, err := event.New(ctx, core)
 	if err != nil {
 		return nil, fmt.Errorf("events: %w", err)
@@ -93,18 +54,11 @@ func New(ctx context.Context, core, telemetry *store.DB, clock func() time.Time)
 	if err := core.Migrate(ctx, "hints", []store.Step{{Name: "tables", SQL: hintsSchema}}); err != nil {
 		return nil, fmt.Errorf("events: %w", err)
 	}
-	if err := telemetry.Migrate(ctx, "telemetry", []store.Step{{Name: "tables", SQL: telemetrySchema}}); err != nil {
+	rows, err := usage.NewStore(ctx, core, telemetry, log, clock)
+	if err != nil {
 		return nil, fmt.Errorf("events: %w", err)
 	}
-	s := &Store{core: core, telemetry: telemetry, log: log, clock: clock,
-		usageSub: map[int]func([]wire.TokenUsage){}, spanSub: map[int]func([]wire.AgentSpan){}}
-	// A module can write an epic row with no Append.
-	log.OnRows(func(rows []event.Row) {
-		if slices.ContainsFunc(rows, func(r event.Row) bool { return strings.HasPrefix(r.Kind, "epic.") }) {
-			s.usageChanged()
-		}
-	})
-	return s, nil
+	return &Store{core: core, log: log, rows: rows}, nil
 }
 
 // Log gives the event log of core.db.
@@ -114,7 +68,7 @@ func (s *Store) Log() *event.Log { return s.log }
 // and no payload over 4 KB. It does not check the kind against the catalog: the set is open.
 func Normalize(d wire.EventDraft) (wire.EventDraft, error) {
 	switch {
-	case !idPattern.MatchString(d.ID):
+	case !event.ValidID(d.ID):
 		return d, fmt.Errorf("id %q is not <source>:<native id>", d.ID)
 	case !kindPattern.MatchString(d.Kind):
 		return d, fmt.Errorf("kind %q is not domain.verb", d.Kind)
@@ -125,8 +79,8 @@ func Normalize(d wire.EventDraft) (wire.EventDraft, error) {
 	case d.Actor == "" || d.Via == "":
 		return d, fmt.Errorf("%s: no actor or via", d.ID)
 	}
-	d.Item = upperKey(d.Item)
-	d.ParentItem = upperKey(d.ParentItem)
+	d.Item = event.UpperKey(d.Item)
+	d.ParentItem = event.UpperKey(d.ParentItem)
 	if d.Item == d.ParentItem {
 		d.ParentItem = ""
 	}
@@ -145,31 +99,9 @@ func Normalize(d wire.EventDraft) (wire.EventDraft, error) {
 	return d, nil
 }
 
-func upperKey(k string) string {
-	k = strings.ToUpper(strings.TrimSpace(k))
-	if !keyPattern.MatchString(k) {
-		return ""
-	}
-	return k
-}
-
 // Clip gives s on one line, with at most MaxEventSummary code points.
 func Clip(s string) string {
 	return wire.ClipWithEllipsis(strings.Join(strings.Fields(s), " "), wire.MaxEventSummary)
-}
-
-// QueueWhen sets the rule that sends new rows to the outbox (Outbox.Member).
-func (s *Store) QueueWhen(fn func() bool) {
-	s.mu.Lock()
-	s.queue = fn
-	s.mu.Unlock()
-}
-
-func (s *Store) queued() bool {
-	s.mu.Lock()
-	fn := s.queue
-	s.mu.Unlock()
-	return fn != nil && fn()
 }
 
 // Append writes the new drafts in one transaction and gives the rows that were new. A repeat id is a no-op.
@@ -237,7 +169,7 @@ func (s *Store) add(ctx context.Context, drafts []wire.EventDraft, copied bool) 
 		return nil, fmt.Errorf("events: append: %w", err)
 	}
 	if slices.ContainsFunc(out, func(e wire.Event) bool { return strings.HasPrefix(e.Kind, "epic.") }) {
-		s.usageChanged()
+		s.rows.Invalidate()
 	}
 	return out, nil
 }
@@ -269,7 +201,7 @@ func (s *Store) Head(ctx context.Context) (int64, error) { return s.log.Head(ctx
 // Query gives the rows of an item after q.After, in seq order. Tree adds the rows of its sub-items:
 // parent_item is the item, or item_links names the item as the parent.
 func (s *Store) Query(ctx context.Context, q wire.EventQuery) (wire.EventPage, error) {
-	if upperKey(q.Item) == "" {
+	if event.UpperKey(q.Item) == "" {
 		return wire.EventPage{}, fmt.Errorf("item %q is not a key", q.Item)
 	}
 	return s.page(ctx, event.Query{Item: q.Item, Tree: q.Tree, Kinds: q.Kinds, After: q.After, Limit: q.Limit})
@@ -320,11 +252,4 @@ func toWireRows(rows []event.Row) []wire.Event {
 // Subscribe calls fn with the new rows after each commit, also the rows that a module writes. fn must not block.
 func (s *Store) Subscribe(fn func([]wire.Event)) (cancel func()) {
 	return s.log.OnRows(func(rows []event.Row) { fn(toWireRows(rows)) })
-}
-
-func null(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
 }

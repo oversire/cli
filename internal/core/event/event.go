@@ -20,7 +20,7 @@ import (
 
 const (
 	// The limits of a row are those of the wire contract (event.json).
-	maxSummary = 200
+	MaxSummary = 200
 	maxPayload = 4096
 	// maxCauses stops consumers that cause each other without an end.
 	maxCauses = 16
@@ -77,6 +77,16 @@ type Draft struct {
 	Private    bool            `json:"private,omitempty"`
 	Trace      string          `json:"trace,omitempty"` // the work that made the row
 	Cause      string          `json:"cause,omitempty"` // the id of the event that caused the row
+}
+
+// EventDraft is Draft, as the name of the field that Record embeds.
+type EventDraft = Draft
+
+// Record is one event of the wire (event.json): a draft plus its place on the daemon that answers.
+type Record struct {
+	Seq    int64     `json:"seq"`
+	SeenAt time.Time `json:"seenAt"`
+	EventDraft
 }
 
 // SubjectRef names any thing on the wire. Ref stays raw, because the runner only makes item subjects.
@@ -178,7 +188,7 @@ func EmitNew(tx *store.Tx, k Kind, s Subject) (seq int64, err error) {
 // newRow checks the subject and the context, and fits them to the limits.
 func newRow(ctx context.Context, k Kind, s Subject) (Row, error) {
 	now := time.Now()
-	r := Row{ID: s.ID, At: s.At, SeenAt: now, Kind: k.Kind(), Item: upperKey(s.Item), Parent: upperKey(s.Parent),
+	r := Row{ID: s.ID, At: s.At, SeenAt: now, Kind: k.Kind(), Item: UpperKey(s.Item), Parent: UpperKey(s.Parent),
 		Project: s.Project, Repo: s.Repo, Machine: s.Machine, Provider: s.Provider, Session: s.Session, Corr: s.Corr,
 		Summary: clip(s.Summary), Private: s.Private, Trace: obs.Trace(ctx)}
 	if r.ID == "" {
@@ -255,17 +265,20 @@ func payload(k Kind) (json.RawMessage, error) {
 	return p, nil
 }
 
-// clip gives s on one line, with at most maxSummary code points.
+// clip gives s on one line, with at most MaxSummary code points.
 func clip(s string) string {
 	s = strings.Join(strings.Fields(s), " ")
-	if r := []rune(s); len(r) > maxSummary {
-		return string(r[:maxSummary-1]) + "…"
+	if r := []rune(s); len(r) > MaxSummary {
+		return string(r[:MaxSummary-1]) + "…"
 	}
 	return s
 }
 
-// upperKey gives the item key in upper case, or "" when k is not a key.
-func upperKey(k string) string {
+// ValidID tells if id has the form <source>:<native id>.
+func ValidID(id string) bool { return idPattern.MatchString(id) }
+
+// UpperKey gives the item key in upper case, or "" when k is not a key.
+func UpperKey(k string) string {
 	k = strings.ToUpper(strings.TrimSpace(k))
 	if !keyPattern.MatchString(k) {
 		return ""

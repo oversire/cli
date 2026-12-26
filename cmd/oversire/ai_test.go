@@ -95,7 +95,7 @@ func TestAISpendRow(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	page, err := rows.UsageTail(context.Background(), 0, 10)
+	page, err := rows.Usage().UsageTail(context.Background(), 0, 10)
 	if err != nil || len(page.Rows) != 1 {
 		t.Fatalf("%+v %v", page, err)
 	}

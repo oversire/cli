@@ -18,14 +18,14 @@ import (
 	"time"
 
 	"github.com/oversire/cli/aijobs"
-	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
-	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
 )
 

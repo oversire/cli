@@ -8,21 +8,18 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/approve"
 	"github.com/oversire/cli/ask"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/events"
-	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/internal/adapter/orca"
 	"github.com/oversire/cli/internal/core/config"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/keepgoing"
-	"github.com/oversire/cli/orcawatch"
-	"github.com/oversire/cli/questions"
-	"github.com/oversire/cli/runtime"
-	"github.com/oversire/cli/runtime/orca"
-	"github.com/oversire/cli/term"
+	"github.com/oversire/cli/internal/session/approve"
+	sessionhooks "github.com/oversire/cli/internal/session/hooks"
+	"github.com/oversire/cli/internal/session/keepgoing"
+	"github.com/oversire/cli/internal/session/questions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -51,7 +48,7 @@ func (c *cli) buildSessionBook(ctx context.Context, p *parts) error {
 	updates.WithEvents(capt)
 	// The explicit Claude accounts of the sessions. The artifact router asks them.
 	accounts := session.NewAccounts(filepath.Join(data, "session-accounts.json"), book, time.Now).WithEvents(capt)
-	watch := hooks.NewWatch(time.Now)
+	watch := sessionhooks.NewWatch(time.Now)
 	sessionRows := session.NewSessionRows(capt)
 	userHome, _ := os.UserHomeDir()
 	p.rows, p.hints, p.book, p.places, p.capt, p.accounts = rows, hints, book, places, capt, accounts
@@ -73,7 +70,7 @@ func (c *cli) buildSession(ctx context.Context, p *parts) error {
 	if o, ok := rt.(*orca.Orca); ok {
 		orcaCLI = o
 	}
-	watcher := orcawatch.NewWatcher(orcaCLI, book, nil)
+	watcher := orca.NewWatcher(orcaCLI, book, nil)
 	// The watcher reads the last poll of the visor backend, so each poll gives a hint.
 	local.OnOrcaPoll(watcher.Hint)
 	screen := orca.NewScreen(orcaCLI)
@@ -88,12 +85,12 @@ func (c *cli) buildSession(ctx context.Context, p *parts) error {
 	if hasOrca {
 		go orcaCLI.RetireWorkers(ctx, filepath.Join(data, "workers.json"), c.log)
 	}
-	ingest := hooks.NewIngest(book, asks).WithHinter(orcaHints{watcher, local.Gate()}).WithEvents(capt).WithWatch(watch).
+	ingest := sessionhooks.NewIngest(book, asks).WithHinter(orcaHints{watcher, local.Gate()}).WithEvents(capt).WithWatch(watch).
 		AlsoTo(kg).AlsoTo(res).WithAnswerer(res).
 		WithPromptSource(func(s, p string) bool { return kg.FromKeepGoing(s, p) || res.FromResume(s, p) }).WithSpans(usageCapture)
 	asks.WithDecisions(ingest)
 	installer := c.installer().WithWatch(watch).WithEvents(capt)
-	spool := hooks.SpoolPath(data)
+	spool := sessionhooks.SpoolPath(data)
 	if err := ingest.DrainSpool(spool); err != nil {
 		c.log.Warn("hook spool", "err", err)
 	}
@@ -122,35 +119,25 @@ func (c *cli) buildSummaries(ctx context.Context, p *parts) error {
 	return nil
 }
 
-// askRuntimes gives the read and send orders of the asker to the runtimes.
-type askRuntimes struct{ reg *runtime.Registry }
-
-func (a askRuntimes) Do(ctx context.Context, name, id string, p session.Payload) (*session.WorkOrderResult, error) {
-	return a.reg.Do(ctx, wire.WorkOrder{ID: id, Runtime: name, CreatedAt: time.Now(), State: wire.StateQueued, Payload: p})
-}
-
 // buildSessionAPI builds the routes of the hooks, the updates, the runtimes, the agents and the terminals.
 func (c *cli) buildSessionAPI(ctx context.Context, p *parts) error {
 	data, models, reg, updates, book, installer := p.data, p.models, p.reg, p.updates, p.book, p.installer
 	ciFwd, store, srv := p.ciFwd, p.store, p.srv
-	srv.Handle(installer.Routes(hooks.NewSettings(c.paths))...)
+	srv.Handle(webserver.HookRoutes(installer, sessionhooks.NewSettings(c.paths))...)
 	srv.Handle(updates.Routes(ciFwd.Wrap)...)
-	runtimeAPI := runtime.NewAPI(reg, filepath.Join(data, "files"), time.Now)
-	runtimeAPI.Log = c.log
+	runtimeAPI := webserver.NewRuntimes(reg, filepath.Join(data, "files"), c.log, time.Now)
 	srv.Handle(onMember(store, runtimeAPI.Routes(), "POST /v1/sessions/{id}/handover", "GET /v1/runtimes",
 		"POST /v1/runtimes/{id}/retry", "POST /v1/runtimes/{id}/pair", "DELETE /v1/runtimes/{id}/pair")...)
 	srv.Handle(webserver.AgentModelRoutes(models, c.log)...)
-	streams := term.NewAPI(book, reg, srv.Hold, time.Now)
-	streams.Log = c.log
-	streams.Relay = term.NewRelay(store, srv.Hold)
-	srv.Handle(onMember(store, streams.Routes(), "GET /v1/sessions/{id}/turns")...)
+	streams := webserver.TermRoutes(webserver.TermOptions{Sessions: book, Open: reg, Hold: srv.Hold, Members: store, Log: c.log, Now: time.Now})
+	srv.Handle(onMember(store, streams, "GET /v1/sessions/{id}/turns")...)
 	p.runtimeAPI = runtimeAPI
 	return nil
 }
 
 // keepHooks installs the hooks again at the start and then each hour, when a hook table is old or a hook binary is missing.
 // A daemon with a home override (a test or a second daemon) does not edit the hooks of the user, so it gets no task.
-func (c *cli) keepHooks(i *hooks.Installer) func(context.Context) error {
+func (c *cli) keepHooks(i *sessionhooks.Installer) func(context.Context) error {
 	if c.home == "" || config.Home() != "" {
 		return nil
 	}

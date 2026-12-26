@@ -11,6 +11,9 @@ import (
 
 const pathMark = "__OVERSIRE_PATH__"
 
+// LookPath finds name in the PATH of the daemon.
+func LookPath(name string) (string, error) { return exec.LookPath(name) }
+
 // LoginPath gives the PATH of an interactive login shell, or "" on a failure.
 // launchd and systemd start the daemon with a short PATH. Agent CLIs such as claude are often under nvm or Homebrew.
 // rc files can print text, so the value sits between two marks.

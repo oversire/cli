@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/events/eventstest"
-	"github.com/oversire/cli/runtime"
+	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -114,7 +114,7 @@ func launchBody(machine string) string {
 func TestRoutesLaunchStartsTheConductorSession(t *testing.T) {
 	e := homeEngine(t)
 	s := &fakeSessions{rt: "orca"}
-	loop, tailnet := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).WithLaunch(s, s, homeIs{}).Routes())
+	loop, tailnet := serve(t, NewRoutes(e, webserver.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).WithLaunch(s, s, homeIs{}).Routes())
 	code, body := send(t, "POST", loop+"/v1/runs", launchBody("mbp"))
 	var got wire.ConductLaunched
 	if code != 202 || json.Unmarshal([]byte(body), &got) != nil || got.Machine != "mbp" || got.Session != "pane-1" || got.Key != "conduct:r-4a44bd" || got.Scope.ShortID != "4a44bd" {
@@ -138,7 +138,7 @@ func TestRoutesLaunchStartsTheConductorSession(t *testing.T) {
 		t.Fatal("a daemon", code, body)
 	}
 	// Home (here mini) sends the launch of a run whose conductor is on this machine, and no other write.
-	_, fromHome := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).WithLaunch(s, s, homeIs{home: "mini"}).Routes())
+	_, fromHome := serve(t, NewRoutes(e, webserver.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).WithLaunch(s, s, homeIs{home: "mini"}).Routes())
 	if code, body := send(t, "POST", fromHome+"/v1/runs", launchBody("mbp"), "Authorization", "Bearer peer"); code != 202 {
 		t.Fatal("home", code, body)
 	}
@@ -154,7 +154,7 @@ func TestRoutesLaunchStartsTheConductorSession(t *testing.T) {
 	if code, _ := send(t, "POST", loop+"/v1/runs", launchBody("mbp")); code != 503 {
 		t.Fatal("no runtime", code)
 	}
-	plain, _ := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).Routes())
+	plain, _ := serve(t, NewRoutes(e, webserver.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).Routes())
 	if code, body := send(t, "POST", plain+"/v1/runs", launchBody("mbp")); code != 503 || !strings.Contains(body, "cannot start a session") {
 		t.Fatalf("%d %s", code, body)
 	}
@@ -164,7 +164,7 @@ func TestRoutesLaunchStartsTheConductorSession(t *testing.T) {
 	if code, body := send(t, "POST", loop+"/v1/runs", noRoot); code != 409 || !strings.Contains(body, "OVERSIRE has no workspace root") {
 		t.Fatalf("%d %s", code, body)
 	}
-	rooted, _ := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).WithLaunch(s, s, homeIs{}).
+	rooted, _ := serve(t, NewRoutes(e, webserver.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).WithLaunch(s, s, homeIs{}).
 		WithRoots(func(p string) string { return "/ws/" + p }).Routes())
 	if code, _ := send(t, "POST", rooted+"/v1/runs", noRoot); code != 202 || s.launch.Repo != "/ws/OVERSIRE" {
 		t.Fatalf("%d %+v", code, s.launch)
@@ -178,15 +178,15 @@ func TestRoutesLaunchStartsTheConductorSession(t *testing.T) {
 func TestRoutesLaunchRefusesAnotherMachine(t *testing.T) {
 	e := homeEngine(t)
 	s := &fakeSessions{rt: "orca"}
-	loop, _ := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).WithLaunch(s, s, homeIs{}).Routes())
+	loop, _ := serve(t, NewRoutes(e, webserver.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).WithLaunch(s, s, homeIs{}).Routes())
 	// The app sends the launch to the daemon of the conductor machine. Another daemon refuses it.
 	if code, body := send(t, "POST", loop+"/v1/runs", launchBody("mini")); code != 409 || body != `{"error":"Send the launch to the daemon of mini."}` || s.launch != nil {
 		t.Fatalf("%d %s %+v", code, body, s.launch)
 	}
 	// A launch does not go to home: the member daemon mbp launches on its own machine for its CLI.
-	home, _ := serve(t, NewRoutes(homeEngine(t), ci.NewForward(homeIs{}, http.DefaultClient), "home-mac", nil).Routes())
+	home, _ := serve(t, NewRoutes(homeEngine(t), webserver.NewForward(homeIs{}, http.DefaultClient), "home-mac", nil).Routes())
 	member := homeEngine(t)
-	memberLoop, _ := serve(t, NewRoutes(member, ci.NewForward(homeIs{base: home}, http.DefaultClient), "mbp", nil).WithLaunch(s, s, homeIs{}).Routes())
+	memberLoop, _ := serve(t, NewRoutes(member, webserver.NewForward(homeIs{base: home}, http.DefaultClient), "mbp", nil).WithLaunch(s, s, homeIs{}).Routes())
 	if code, body := send(t, "POST", memberLoop+"/v1/runs", launchBody("mbp")); code != 202 || !strings.Contains(body, `"machine":"mbp"`) || s.launch == nil {
 		t.Fatalf("%d %s", code, body)
 	}
@@ -202,7 +202,7 @@ func TestRoutesDryRunGivesThePreview(t *testing.T) {
 	names := func() ([]wire.AgentView, error) {
 		return []wire.AgentView{{Def: wire.AgentDef{Name: "codex-general"}}, {Def: wire.AgentDef{Name: "opencode review"}}}, nil
 	}
-	loop, _ := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).WithAgents(names).Routes())
+	loop, _ := serve(t, NewRoutes(e, webserver.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).WithAgents(names).Routes())
 	body := strings.TrimSuffix(launchBody("mbp"), `"launch":true}`) + `"dryRun":true,"tickets":[{"key":"OVERSIRE-1072","title":"Queue map order","blockers":[],"external":[],"repos":[],"kind":"subagent","state":"open"}]}`
 	code, out := send(t, "POST", loop+"/v1/runs", body)
 	var p wire.ConductPreview
@@ -251,7 +251,7 @@ func TestRoutesDryRunGivesThePreview(t *testing.T) {
 
 func TestRoutesGetAndList(t *testing.T) {
 	e := homeEngine(t, run("r-a", wire.ConductRunning, t0), run("r-b", wire.ConductDone, t2))
-	loop, _ := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).Routes())
+	loop, _ := serve(t, NewRoutes(e, webserver.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).Routes())
 	var list []wire.ConductRun
 	for _, c := range []struct{ query, ids string }{
 		{"", "r-b r-a"}, {"?open=1", "r-a"}, {"?worker=OVERSIRE-1068", "r-b r-a"}, {"?open=1&worker=OVERSIRE-1068", "r-a"}, {"?worker=OVERSIRE-9", ""},
@@ -271,7 +271,7 @@ func TestRoutesGetAndList(t *testing.T) {
 
 func TestRoutesRefuseADaemonWrite(t *testing.T) {
 	e := homeEngine(t, run("r-a", wire.ConductRunning, t0))
-	loop, tailnet := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).Routes())
+	loop, tailnet := serve(t, NewRoutes(e, webserver.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).Routes())
 	const no = `{"error":"Only an app or the CLI changes a run."}`
 	for _, verb := range []string{"pause", "resume", "stop"} {
 		if code, body := send(t, "POST", tailnet+"/v1/runs/r-a/"+verb, "", "Authorization", "Bearer peer"); code != 403 || body != no {
@@ -305,7 +305,7 @@ func TestRoutesRefuseADaemonWrite(t *testing.T) {
 
 	// The CLI on a member goes through the daemon of the member to home.
 	member := homeEngine(t)
-	memberLoop, _ := serve(t, NewRoutes(member, ci.NewForward(homeIs{base: loop}, http.DefaultClient), "mini", nil).Routes())
+	memberLoop, _ := serve(t, NewRoutes(member, webserver.NewForward(homeIs{base: loop}, http.DefaultClient), "mini", nil).Routes())
 	if code, body := send(t, "GET", memberLoop+"/v1/runs", ""); code != 200 || !strings.Contains(body, `"id":"r-a"`) {
 		t.Fatal("a member forwards a read", code, body)
 	}
@@ -317,8 +317,8 @@ func TestRoutesRefuseADaemonWrite(t *testing.T) {
 	}
 }
 
-// usage is a usage row of a harness session, with input tokens only.
-func usage(id, session, sub string, at time.Time, input int64) wire.TokenUsage {
+// tokenRow is a usage row of a harness session, with input tokens only.
+func tokenRow(id, session, sub string, at time.Time, input int64) wire.TokenUsage {
 	return wire.TokenUsage{ID: "claude:" + id, At: at, Machine: "mbp", Harness: "claude", Model: "m", Session: session, Subagent: sub,
 		Tokens: wire.TokenCounts{Input: input}}
 }
@@ -335,12 +335,12 @@ func TestGetFillsTheTokens(t *testing.T) {
 	}
 	// The conductor session is ses_1. The rows of a child carry the root session in session and the child id in subagent.
 	// The rows before a start, and the rows of another session, are out of scope.
-	if _, err := st.AppendUsage(context.Background(), []wire.TokenUsage{
-		usage("main", "ses_1", "", t0.Add(10*time.Minute), 1000), usage("main-before", "ses_1", "", t0.Add(-time.Hour), 7),
-		usage("child-a1b2", "ses_1", "a1b2", t1.Add(time.Minute), 100), usage("child-a1b2-before", "ses_1", "a1b2", t1.Add(-time.Minute), 5),
-		usage("child-ses", "ses_1", "ses_child", t2.Add(time.Minute), 200),
-		usage("root-main", "w-root", "", t1.Add(time.Minute), 300), usage("root-sub", "w-root", "sub1", t1.Add(time.Minute), 30),
-		usage("other", "ses_9", "", t0.Add(time.Hour), 9999),
+	if _, err := st.Usage().AppendUsage(context.Background(), []wire.TokenUsage{
+		tokenRow("main", "ses_1", "", t0.Add(10*time.Minute), 1000), tokenRow("main-before", "ses_1", "", t0.Add(-time.Hour), 7),
+		tokenRow("child-a1b2", "ses_1", "a1b2", t1.Add(time.Minute), 100), tokenRow("child-a1b2-before", "ses_1", "a1b2", t1.Add(-time.Minute), 5),
+		tokenRow("child-ses", "ses_1", "ses_child", t2.Add(time.Minute), 200),
+		tokenRow("root-main", "w-root", "", t1.Add(time.Minute), 300), tokenRow("root-sub", "w-root", "sub1", t1.Add(time.Minute), 30),
+		tokenRow("other", "ses_9", "", t0.Add(time.Hour), 9999),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +348,7 @@ func TestGetFillsTheTokens(t *testing.T) {
 	quiet := run("r-b", wire.ConductRunning, t1)
 	quiet.Tickets[0].State, quiet.Tickets[0].Subagent = wire.WorkerWorking, "a9"
 	e := homeEngine(t, r, quiet)
-	loop, _ := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", st.UsageSum).Routes())
+	loop, _ := serve(t, NewRoutes(e, webserver.NewForward(homeIs{}, http.DefaultClient), "mbp", st.Usage().UsageSum).Routes())
 	var one wire.ConductRun
 	var list []wire.ConductRun
 	if code, body := send(t, "GET", loop+"/v1/runs/r-a", ""); code != 200 || json.Unmarshal([]byte(body), &one) != nil {
@@ -384,7 +384,7 @@ func TestGetFillsTheTokens(t *testing.T) {
 
 func TestGetWithNoTokenReaderFillsNothing(t *testing.T) {
 	e := homeEngine(t, run("r-a", wire.ConductRunning, t0))
-	loop, _ := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).Routes())
+	loop, _ := serve(t, NewRoutes(e, webserver.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).Routes())
 	for _, path := range []string{"/v1/runs/r-a", "/v1/runs"} {
 		if code, body := send(t, "GET", loop+path, ""); code != 200 || strings.Contains(body, `"tokens"`) {
 			t.Errorf("%s: %d %s", path, code, body)

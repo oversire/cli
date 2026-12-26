@@ -20,6 +20,7 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -217,6 +218,10 @@ type home struct {
 
 func (h *home) HomeEndpoint() (string, string, bool) { return h.base, "tok", h.self }
 
+func (h *home) Info() (string, string) { return "g1", "mba" }
+
+func (h *home) Self() fleet.GroupMember { return fleet.GroupMember{} }
+
 // flaky fails the first n requests.
 type flaky struct {
 	mu   sync.Mutex
@@ -278,7 +283,7 @@ func TestOutboxSendsOnceAfterAFailure(t *testing.T) {
 	}
 	// The home itself does not queue.
 	h.self = true
-	homeStore.QueueWhen(o.Member)
+	homeStore.Usage().QueueWhen(o.Member)
 	member.Append(ctx, []wire.EventDraft{draft("hook:3", "turn.ended", "X-1")})
 	if p, _ := member.Pending(ctx); p != 0 {
 		t.Fatalf("home pending %d", p)
@@ -390,7 +395,7 @@ func TestTakeHomeCopiesTheRows(t *testing.T) {
 	}
 	old.Append(ctx, drafts)
 	srv := serve(t, old)
-	next.QueueWhen(func() bool { return true })
+	next.Usage().QueueWhen(func() bool { return true })
 	next.Append(ctx, []wire.EventDraft{drafts[0]})
 	n, offline, err := NewRoutes(next, nil).TakeHome(ctx, srv.URL, "")
 	if err != nil || offline || n != 1499 {
@@ -513,16 +518,16 @@ func TestSetLinksRepairsTelemetry(t *testing.T) {
 	usage.Item = "X-2"
 	span := srow("claude:s1", 0, time.Minute)
 	span.Item = "X-2"
-	s.AppendUsage(ctx, []wire.TokenUsage{usage})
-	s.AppendSpans(ctx, []wire.AgentSpan{span})
+	s.Usage().AppendUsage(ctx, []wire.TokenUsage{usage})
+	s.Usage().AppendSpans(ctx, []wire.AgentSpan{span})
 	if _, _, err := s.Log().SetLinks(ctx, []event.Link{{Item: "X-2", Parent: "X-1"}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.SetLinks(ctx, []wire.ItemLink{{Item: "X-2", Parent: "X-1"}}); err != nil {
 		t.Fatal(err)
 	}
-	u, _ := s.UsageTail(ctx, 0, 0)
-	sp, _ := s.SpansTail(ctx, 0, 0)
+	u, _ := s.Usage().UsageTail(ctx, 0, 0)
+	sp, _ := s.Usage().SpansTail(ctx, 0, 0)
 	if len(u.Rows) != 1 || len(sp.Rows) != 1 || u.Rows[0].ParentItem != "X-1" || sp.Rows[0].ParentItem != "X-1" {
 		t.Fatalf("%+v %+v", u.Rows, sp.Rows)
 	}

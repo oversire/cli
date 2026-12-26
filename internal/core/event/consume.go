@@ -328,7 +328,7 @@ func topicCond(topic string) (cond, arg string, ok bool) {
 	name, value, _ := strings.Cut(topic, "/")
 	switch name {
 	case "item":
-		return "+item = ? OR +parent_item = ?", upperKey(value), upperKey(value) != ""
+		return "+item = ? OR +parent_item = ?", UpperKey(value), UpperKey(value) != ""
 	case "session":
 		return "+session = ?", value, value != ""
 	case "project":

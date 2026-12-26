@@ -22,6 +22,7 @@ import (
 
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/session"
 	webui "github.com/oversire/cli/web"
 	"github.com/oversire/cli/wire"
 )
@@ -62,7 +63,7 @@ type fakeHooks struct {
 	answer wire.HookAnswer
 }
 
-func (f *fakeHooks) Ingest(_ context.Context, harness string, call HookCall) (wire.HookAnswer, error) {
+func (f *fakeHooks) Ingest(_ context.Context, harness string, call session.HookCall) (wire.HookAnswer, error) {
 	if harness == "bad" {
 		return wire.HookAnswer{}, errors.New("unknown harness")
 	}
@@ -702,7 +703,7 @@ func TestRun(t *testing.T) {
 	if s.Listen().Tailscale != "" {
 		t.Fatal("tailnet listener with Tailscale off")
 	}
-	body, _ := json.Marshal(HookCall{Payload: json.RawMessage(`{}`)})
+	body, _ := json.Marshal(session.HookCall{Payload: json.RawMessage(`{}`)})
 	resp, err := http.Post(base+"/v1/hooks/claude", jsonCT, bytes.NewReader(body))
 	if err != nil || resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatal("hooks off:", err, resp)
@@ -748,7 +749,7 @@ func TestCallerTrusted(t *testing.T) {
 func TestHookRouteWritesTheAnswer(t *testing.T) {
 	f := newFixture(t, true)
 	f.hooks.answer = wire.HookAnswer{Limited: true, Resume: &wire.ResumeOrder{ID: "p1", SessionID: "ses_1", Text: "continue", Go: true}}
-	body, _ := json.Marshal(HookCall{Payload: json.RawMessage(`{}`)})
+	body, _ := json.Marshal(session.HookCall{Payload: json.RawMessage(`{}`)})
 	code, b := call(t, "POST", f.loop.URL+"/v1/hooks/opencode", string(body), "Content-Type", jsonCT)
 	if code != http.StatusOK {
 		t.Fatalf("%d %s", code, b)

@@ -18,8 +18,8 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )

@@ -12,9 +12,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/keepgoing"
+	sessionhooks "github.com/oversire/cli/internal/session/hooks"
+	"github.com/oversire/cli/internal/session/keepgoing"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
@@ -345,7 +345,7 @@ type limitCall struct {
 }
 
 // OnHook parks a session at once at its Stop, and writes pace.woke when the plugin resumed a parked session.
-func (w *Waker) OnHook(ev hooks.Event) {
+func (w *Waker) OnHook(ev sessionhooks.Event) {
 	ctx := w.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -354,7 +354,7 @@ func (w *Waker) OnHook(ev hooks.Event) {
 	_ = json.Unmarshal(ev.Payload, &p)
 	switch ev.Name {
 	case "Stop":
-		if a, _, ok := w.reg.Lookup(hooks.PaceCall{Harness: ev.Harness, Session: p.SessionID, Book: ev.Session}); !ok || a.Kind != KindSession || a.Stage != StagePark {
+		if a, _, ok := w.reg.Lookup(sessionhooks.PaceCall{Harness: ev.Harness, Session: p.SessionID, Book: ev.Session}); !ok || a.Kind != KindSession || a.Stage != StagePark {
 			return
 		}
 		// Entries knows the worker record and the park answer of the gate.

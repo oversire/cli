@@ -17,13 +17,14 @@ import (
 	vorca "github.com/trebi-ai/agent-visor/backend/orca"
 	visorcli "github.com/trebi-ai/agent-visor/cli"
 
-	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/internal/adapter/orca"
+	"github.com/oversire/cli/internal/adapter/visor"
 	"github.com/oversire/cli/internal/agent/agentaccount"
+	"github.com/oversire/cli/internal/cli/hook"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/runtime"
-	"github.com/oversire/cli/runtime/orca"
-	"github.com/oversire/cli/runtime/oversire"
-	"github.com/oversire/cli/usage"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/session/runtime"
+	"github.com/oversire/cli/internal/usage/transcript"
 )
 
 // orcaPoll is the tick of the orca backend of the visor. The gate starts a read only when one is due.
@@ -68,7 +69,7 @@ type visorForward struct {
 
 // visorHook gives the forward of the session in the env. Outside a visor session, an Orca pane
 // goes to the visor in home with its labels. Else it gives nil.
-func visorHook(getenv func(string) string, home string) hooks.Forwarder {
+func visorHook(getenv func(string) string, home string) hook.Forwarder {
 	f := visorForward{session: getenv(agentvisor.EnvSession), socket: getenv(agentvisor.EnvSocket)}
 	if f.session == "" {
 		f.socket = ""
@@ -84,7 +85,7 @@ func visorHook(getenv func(string) string, home string) hooks.Forwarder {
 
 func (f visorForward) Forward(ctx context.Context, harness string, payload []byte) {
 	call := agentvisor.HookCall{Harness: harness, Session: f.session, Labels: f.labels, Payload: payload, At: time.Now().UTC()}
-	ctx, cancel := context.WithTimeout(ctx, hooks.TotalTimeout)
+	ctx, cancel := context.WithTimeout(ctx, hook.TotalTimeout)
 	defer cancel()
 	c, err := agentvisor.Dial(ctx, f.socket)
 	if err == nil {
@@ -102,7 +103,7 @@ func (f visorForward) Forward(ctx context.Context, harness string, payload []byt
 // The sessions run in holders, so they live through a restart of the daemon.
 type localSessions struct {
 	visor  *agentvisor.Visor
-	rt     *oversire.Runtime
+	rt     *visor.Runtime
 	orca   *vorca.Backend // nil when this machine has no Orca CLI
 	gate   *orca.PollGate // the shared Orca read; nil with no Orca
 	polled atomic.Pointer[func()]
@@ -138,7 +139,7 @@ func (c *cli) openSessions(ctx context.Context, cfg config.Config, data string, 
 		HolderCommand: []string{c.exe, "visor", "hold"},
 		HookCommand:   []string{c.exe, "visor", "--home", home, "hook"},
 		// A handover runs the agent CLI in a terminal: claude and codex resume there.
-		TerminalCommand: oversire.TerminalCommand,
+		TerminalCommand: visor.TerminalCommand,
 		Logger:          c.log.With("source", "visor"),
 		// The daemon updates itself. A visor upgrade must not replace it.
 		Exec: func(string, []string, []string) error {
@@ -149,7 +150,7 @@ func (c *cli) openSessions(ctx context.Context, cfg config.Config, data string, 
 		return nil, err
 	}
 	l.visor = v
-	l.rt = oversire.New(oversire.Options{Runner: cfg.Device, DataDir: data, Slots: cfg.Sessions()}, v, c.cmds, reps)
+	l.rt = visor.New(visor.Options{Runner: cfg.Device, DataDir: data, Slots: cfg.Sessions()}, v, c.cmds, reps)
 	return l, nil
 }
 
@@ -180,10 +181,10 @@ func (l *localSessions) OnVisorEvent(fn func(agentvisor.Event)) { l.rt.OnEvent(f
 func (l *localSessions) SessionAccounts() agentaccount.VisorSessions { return l.rt }
 
 // OnUsage sets the sink for the usage of each finished turn. Set it before Boot.
-func (l *localSessions) OnUsage(s oversire.UsageSink) { l.rt.WithUsage(s) }
+func (l *localSessions) OnUsage(s session.UsageSink) { l.rt.WithUsage(s) }
 
 // SessionUsage gives the token totals of an oversire session.
-func (l *localSessions) SessionUsage() usage.VisorUsageReader { return l.rt }
+func (l *localSessions) SessionUsage() transcript.VisorUsageReader { return l.rt }
 
 // Boot reads the sessions of the visor. Then the sinks end the sessions that the runtime does not know.
 func (l *localSessions) Boot(ctx context.Context, reps *reports) error {
@@ -213,4 +214,4 @@ func (l *localSessions) Close(ctx context.Context) {
 }
 
 // idleRuntime is the oversire runtime with no visor, for its id in the status.
-func idleRuntime() runtime.Runtime { return oversire.New(oversire.Options{}, nil, nil, nil) }
+func idleRuntime() runtime.Runtime { return visor.New(visor.Options{}, nil, nil, nil) }

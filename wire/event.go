@@ -1,8 +1,9 @@
 package wire
 
 import (
-	"time"
-
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/code/arbor"
+	"github.com/oversire/cli/internal/code/gitwatch"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
@@ -36,7 +37,7 @@ const (
 )
 
 const (
-	MaxEventSummary = 200
+	MaxEventSummary = event.MaxSummary
 	MaxEventPayload = 4096
 )
 
@@ -44,11 +45,7 @@ const (
 type EventDraft = event.Draft
 
 // Event is one row of the events table: a draft plus its place on the daemon that answers.
-type Event struct {
-	Seq    int64     `json:"seq"`
-	SeenAt time.Time `json:"seenAt"`
-	EventDraft
-}
+type Event = event.Record
 
 // EventQuery is the URL query of GET /v1/items/{key}/events.
 type EventQuery struct {
@@ -97,8 +94,8 @@ const (
 	KindTurnStarted               = session.KindTurnStarted
 	KindTurnEnded                 = session.KindTurnEnded
 	KindHooksRepaired             = session.KindHooksRepaired
-	KindArborStarted              = "arbor.started"
-	KindArborWorkspaceAdded       = "arbor.workspace_added"
+	KindArborStarted              = arbor.KindArborStarted
+	KindArborWorkspaceAdded       = arbor.KindArborWorkspaceAdded
 	KindDaemonMoved               = "daemon.moved"
 	KindDaemonUpdated             = "daemon.updated"
 	KindDaemonUpdateFailed        = "daemon.update_failed"
@@ -131,13 +128,13 @@ const (
 	KindReviewUnviewed            = "review.unviewed"
 	KindItemShipped               = "item.shipped"
 	KindPlanStarted               = "plan.started"
-	KindWorktreeAdded             = "worktree.added"
-	KindWorktreeRemoved           = "worktree.removed"
-	KindGitCommit                 = "git.commit"
-	KindGitRebase                 = "git.rebase"
-	KindGitReset                  = "git.reset"
-	KindGitMerge                  = "git.merge"
-	KindGitPush                   = "git.push"
+	KindWorktreeAdded             = gitwatch.KindWorktreeAdded
+	KindWorktreeRemoved           = gitwatch.KindWorktreeRemoved
+	KindGitCommit                 = gitwatch.KindGitCommit
+	KindGitRebase                 = gitwatch.KindGitRebase
+	KindGitReset                  = gitwatch.KindGitReset
+	KindGitMerge                  = gitwatch.KindGitMerge
+	KindGitPush                   = gitwatch.KindGitPush
 	KindQueuePicked               = "queue.picked"
 	KindQueueHeld                 = "queue.held"
 	KindQueueAdded                = "queue.added"
@@ -227,12 +224,12 @@ const (
 
 // The Verify kinds. Contract: verify-run.json.
 const (
-	KindVerifyRunEnded           = "verify.run.ended"
-	KindVerifyRunStalled         = "verify.run.stalled"
-	KindVerifyStatusPosted       = "verify.status.posted"
-	KindVerifyToolchainInstalled = "verify.toolchain.installed"
-	KindVerifyDepsInstalled      = "verify.deps.installed"
-	KindVerifyFindingOpened      = "verify.finding.opened"
-	KindVerifyFindingChanged     = "verify.finding.changed"
-	KindVerifyMapChanged         = "verify.map.changed"
+	KindVerifyRunEnded           = checks.KindVerifyRunEnded
+	KindVerifyRunStalled         = checks.KindVerifyRunStalled
+	KindVerifyStatusPosted       = checks.KindVerifyStatusPosted
+	KindVerifyToolchainInstalled = checks.KindVerifyToolchainInstalled
+	KindVerifyDepsInstalled      = checks.KindVerifyDepsInstalled
+	KindVerifyFindingOpened      = checks.KindVerifyFindingOpened
+	KindVerifyFindingChanged     = checks.KindVerifyFindingChanged
+	KindVerifyMapChanged         = checks.KindVerifyMapChanged
 )

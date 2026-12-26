@@ -20,12 +20,13 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/server"
@@ -74,7 +75,7 @@ func reviewDaemonWith(t *testing.T, c *cli, x *binding.Index) (*session.Book, <-
 		Notify: func(ev wire.ReviewEvent) { srv.NotifyShim(ev) }}
 	if x != nil {
 		deps.Bindings = x
-		srv.Handle(x.Routes()...)
+		srv.Handle(webserver.NewBindingRoutes(x).Routes()...)
 	}
 	engine := review.NewEngine(deps)
 	engine.Log = c.log

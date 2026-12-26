@@ -19,13 +19,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/conduct"
-	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/internal/adapter/orca"
+	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/pace"
-	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )

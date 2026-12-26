@@ -53,7 +53,8 @@ func CheckGroom(ctx context.Context, d SessionLister, project, session string) (
 			continue
 		}
 		item, ok := ItemOf(s)
-		if ok && (strings.HasPrefix(item, project+"-") || strings.HasPrefix(s.Key, "enhance:") && !keyPattern.MatchString(item)) {
+		_, notKey := NormalKey(item)
+		if ok && (strings.HasPrefix(item, project+"-") || strings.HasPrefix(s.Key, "enhance:") && notKey != nil) {
 			g.Busy[item] = append(g.Busy[item], s)
 		}
 	}

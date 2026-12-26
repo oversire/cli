@@ -8,17 +8,17 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/arbor"
-	"github.com/oversire/cli/binding"
-	"github.com/oversire/cli/gitwatch"
+	"github.com/oversire/cli/internal/code/arbor"
+	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/code/gitwatch"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/review"
-	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -95,9 +95,9 @@ func (c *cli) buildReviewRoutes(ctx context.Context, p *parts) error {
 		log: c.log}).Actions()...)
 	daemonExe, _ := os.Executable()
 	p.arborKeeper = arbor.NewKeeper(arbor.Options{Paths: c.paths, Override: config.Home() != "", Folders: reviews.Folders, Exe: daemonExe, Rows: capt, Machine: cfg.Machine(), Now: time.Now, Log: c.log})
-	srv.Handle(p.arborKeeper.Routes()...)
+	srv.Handle(webserver.ArborRoutes(p.arborKeeper)...)
 	runtimeAPI.AddCapabilities(runtime.CapRunbooks, runtime.CapReviews)
-	srv.Handle(scanner.Routes()...)
+	srv.Handle(webserver.NewWorktreeRoutes(scanner).Routes()...)
 	return nil
 }
 

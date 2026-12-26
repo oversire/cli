@@ -33,7 +33,10 @@ const (
 	// Coalesce is the window in which more changes of one session give only one event.
 	Coalesce = 300 * time.Millisecond
 	// OrcaLag is how much newer an Orca patch must be than the last hook patch to set the state.
-	OrcaLag   = 5 * time.Second
+	OrcaLag = 5 * time.Second
+	// EndWait is how long a session with a prompt stays done before its turn ends. A background sub-agent works
+	// on after the Stop hook. Orca reports it after OrcaLag plus one busy poll (20 s).
+	EndWait   = 45 * time.Second
 	DoneTTL   = 24 * time.Hour
 	CLIEndTTL = 10 * time.Minute
 	// UnseenTTL is how long a keyed session that no source reported stays.

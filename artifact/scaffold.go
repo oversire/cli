@@ -21,12 +21,7 @@ var scaffoldFS embed.FS
 
 // ScaffoldKinds are the kinds that have starter files: page, canvas, doc and design-system. A page and a canvas also
 // get house.css.
-func ScaffoldKinds() []string { return slices.Clone(scaffoldKinds) }
-
-// scaffoldKinds are the kinds that have starter files.
-//
-//nolint:gochecknoglobals // static table, never mutated
-var scaffoldKinds = []string{"page", "canvas", "doc", "design-system"}
+func ScaffoldKinds() []string { return []string{"page", "canvas", "doc", "design-system"} }
 
 // starterEntry gives the entry file of a starter kind: the page, the canvas and the doc. A
 // design system has no entry that a reader opens.
@@ -61,8 +56,8 @@ func StarterSum(dir, kind string) (string, error) {
 // house.css at the root of the draft. The title goes in place of [TITLE]: JSON-encoded in canvas.json, HTML-escaped
 // in index.html and doc.md, so a quote or a < keeps each file valid. Errors: an unknown kind; a folder that is not empty.
 func Scaffold(kind, dir, title string) error {
-	if !slices.Contains(scaffoldKinds, kind) {
-		return fmt.Errorf("unknown artifact kind %q: use %s", kind, strings.Join(scaffoldKinds, ", "))
+	if !slices.Contains(ScaffoldKinds(), kind) {
+		return fmt.Errorf("unknown artifact kind %q: use %s", kind, strings.Join(ScaffoldKinds(), ", "))
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -86,18 +81,9 @@ func Scaffold(kind, dir, title string) error {
 		if err != nil {
 			return err
 		}
-		body := src
-		switch f.Name() {
-		case "canvas.json":
-			encoded, err := json.Marshal(title)
-			if err != nil {
-				return err
-			}
-			body = []byte(strings.ReplaceAll(string(src), `"[TITLE]"`, string(encoded)))
-		case "index.html", "doc.md":
-			body = []byte(strings.ReplaceAll(string(src), "[TITLE]", html.EscapeString(title)))
-		case "README.md":
-			body = []byte(strings.ReplaceAll(string(src), "[TITLE]", title))
+		body, err := withTitle(f.Name(), src, title)
+		if err != nil {
+			return err
 		}
 		if err := os.WriteFile(filepath.Join(dir, f.Name()), body, 0o600); err != nil {
 			return err
@@ -107,4 +93,21 @@ func Scaffold(kind, dir, title string) error {
 		return os.WriteFile(filepath.Join(dir, "house.css"), houseCSS, 0o600)
 	}
 	return nil
+}
+
+// withTitle gives the starter file name with the title in place of [TITLE], in the form that the file needs.
+func withTitle(name string, src []byte, title string) ([]byte, error) {
+	switch name {
+	case "canvas.json":
+		encoded, err := json.Marshal(title)
+		if err != nil {
+			return nil, err
+		}
+		return []byte(strings.ReplaceAll(string(src), `"[TITLE]"`, string(encoded))), nil
+	case "index.html", "doc.md":
+		return []byte(strings.ReplaceAll(string(src), "[TITLE]", html.EscapeString(title))), nil
+	case "README.md":
+		return []byte(strings.ReplaceAll(string(src), "[TITLE]", title)), nil
+	}
+	return src, nil
 }

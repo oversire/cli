@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
@@ -41,15 +42,13 @@ type Book struct {
 	c Config
 
 	mu     sync.Mutex
-	polled map[string]repoPoll
+	polled map[string]ci.Poll
 }
 
-type repoPoll struct {
-	at     time.Time
-	budget *wire.CIBudget
-}
-
-var _ poll.Docs = (*Book)(nil)
+var (
+	_ poll.Docs = (*Book)(nil)
+	_ ci.Docs   = (*Book)(nil)
+)
 
 func New(c Config) *Book {
 	if c.Changed == nil {
@@ -61,12 +60,12 @@ func New(c Config) *Book {
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
 	}
-	return &Book{c: c, polled: map[string]repoPoll{}}
+	return &Book{c: c, polled: map[string]ci.Poll{}}
 }
 
-// read decodes the live doc kind/id into out.
-func (b *Book) read(kind wire.MirrorKind, id string, out any) bool {
-	d, ok := b.c.Store.Doc(kind, id)
+// Read decodes the live doc kind/id into out.
+func (b *Book) Read(kind, id string, out any) bool {
+	d, ok := b.c.Store.Doc(wire.MirrorKind(kind), id)
 	if !ok || d.Deleted {
 		return false
 	}
@@ -77,21 +76,30 @@ func (b *Book) read(kind wire.MirrorKind, id string, out any) bool {
 	return true
 }
 
-// each decodes the live docs of a kind whose id starts with prefix.
-func each[T any](b *Book, kind wire.MirrorKind, prefix string, f func(id string, body T)) error {
-	docs, err := b.c.Store.Docs(kind, prefix)
+// Each calls f with the raw body of each live doc of a kind whose id starts with prefix. An error of f goes to the log.
+func (b *Book) Each(kind, prefix string, f func(id string, body []byte) error) error {
+	docs, err := b.c.Store.Docs(wire.MirrorKind(kind), prefix)
 	if err != nil {
 		return err
 	}
 	for _, d := range docs {
-		var body T
-		if err := json.Unmarshal(d.Body, &body); err != nil {
+		if err := f(d.ID, d.Body); err != nil {
 			b.c.Log.Warn("docs: bad body", "kind", kind, "id", d.ID, "err", err)
-			continue
 		}
-		f(d.ID, body)
 	}
 	return nil
+}
+
+// each decodes the live docs of a kind whose id starts with prefix.
+func each[T any](b *Book, kind wire.MirrorKind, prefix string, f func(id string, body T)) error {
+	return b.Each(string(kind), prefix, func(id string, raw []byte) error {
+		var body T
+		err := json.Unmarshal(raw, &body)
+		if err == nil {
+			f(id, body)
+		}
+		return err
+	})
 }
 
 // Project joins the project doc with its item docs.
@@ -103,7 +111,7 @@ func (b *Book) Project(p wire.ProjectRef) (poll.TrackerRead, bool) {
 // Snapshot gives the loaded project of a store key, with its items.
 func (b *Book) Snapshot(key string) (ProjectSnapshot, bool) {
 	var s ProjectSnapshot
-	if !b.read(wire.MirrorProject, key, &s) {
+	if !b.Read(string(wire.MirrorProject), key, &s) {
 		return s, false
 	}
 	s.Items = []provider.Item{}
@@ -142,13 +150,13 @@ func (b *Book) Activity(prefix string, since time.Time) ([]provider.ActivityEntr
 
 func (b *Book) Runs(repo string) ([]wire.CIRun, bool) {
 	var d wire.CIRunsDoc
-	ok := b.read(wire.MirrorRuns, repo, &d)
+	ok := b.Read(string(wire.MirrorRuns), repo, &d)
 	return d.Runs, ok
 }
 
 func (b *Book) Changes(repo string) ([]provider.ChangeRequest, bool) {
 	var d PRs
-	ok := b.read(wire.MirrorPRs, repo, &d)
+	ok := b.Read(string(wire.MirrorPRs), repo, &d)
 	return d.PRs, ok
 }
 
@@ -216,6 +224,19 @@ func (b *Book) write(ctx context.Context, w batch) error {
 		return w.err
 	}
 	return b.put(ctx, w.docs)
+}
+
+// Write writes the docs of the CI keepers.
+func (b *Book) Write(ctx context.Context, docs []ci.Doc) error {
+	var w batch
+	for _, d := range docs {
+		if d.Body == nil {
+			w.drop(wire.MirrorKind(d.Kind), d.ID)
+		} else {
+			w.add(wire.MirrorKind(d.Kind), d.ID, d.Body)
+		}
+	}
+	return b.write(ctx, w)
 }
 
 // MarkReady says that the feed is complete. Clients keep a new feed aside until then.
@@ -308,7 +329,7 @@ func (b *Book) PutCatalog(ctx context.Context, body json.RawMessage) error {
 // PutChanges adds ended to the list of the doc and drops the entries older than 24 hours.
 func (b *Book) PutChanges(ctx context.Context, repo string, open, ended []provider.ChangeRequest) error {
 	var old PRs
-	b.read(wire.MirrorPRs, repo, &old)
+	b.Read(string(wire.MirrorPRs), repo, &old)
 	now := b.c.Now()
 	seen := map[int]bool{}
 	for _, c := range open {
@@ -330,14 +351,15 @@ func (b *Book) PutChanges(ctx context.Context, repo string, open, ended []provid
 	return b.write(ctx, w)
 }
 
-// Polled keeps the time and the budget of a repo. CI.Run makes the ciState doc from them.
+// Polled keeps the time and the budget of a repo. The CI keepers make the ciState doc from them.
 func (b *Book) Polled(repo string, at time.Time, budget *wire.CIBudget) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.polled[repo] = repoPoll{at, budget}
+	b.polled[repo] = ci.Poll{At: at, Budget: budget}
 }
 
-func (b *Book) polls() map[string]repoPoll {
+// Polls gives the last poll of each repo.
+func (b *Book) Polls() map[string]ci.Poll {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return maps.Clone(b.polled)

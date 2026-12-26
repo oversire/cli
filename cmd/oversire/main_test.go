@@ -17,9 +17,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/service"
 	"github.com/oversire/cli/update"
 )

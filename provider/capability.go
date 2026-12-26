@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/vendors"
 )
 
@@ -16,10 +18,9 @@ const (
 	CapSubItems      Capability = "subItems"
 	CapDates         Capability = "dates"
 	CapEstimate      Capability = "estimate"
-	CapChangeActions Capability = "changeActions"
-	CapRerun         Capability = "rerun"
-	CapCancel        Capability = "cancel"
-	CapAnnotations   Capability = "annotations"
+	CapChangeActions            = code.CapChangeActions
+	CapRerun                    = checks.CapRerun
+	CapCancel                   = checks.CapCancel
 )
 
 // Each of these has one interface.
@@ -48,9 +49,9 @@ const (
 	CapCollaborators       Capability = "collaborators"
 	CapCommitChecks        Capability = "commitChecks"
 	CapChangeFiles         Capability = "changeFiles"
-	CapRerunJob            Capability = "rerunJob"
-	CapDispatch            Capability = "dispatch"
-	CapGates               Capability = "gates"
+	CapRerunJob                       = checks.CapRerunJob
+	CapDispatch                       = checks.CapDispatch
+	CapGates                          = checks.CapGates
 	CapCommitPolling       Capability = "commitPolling"
 	CapLogs                Capability = "logs"
 	CapOwners              Capability = "owners"

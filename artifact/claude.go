@@ -14,7 +14,7 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
-	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/wire"
 )
 
@@ -55,13 +55,13 @@ func Check(want, session string, a AccountLookup) (Verdict, string) {
 func (s *Service) claudeAccount(target, project, session string) (string, error) {
 	kind, account, err := wire.ParseArtifactTarget(target)
 	if err != nil {
-		return "", server.Refuse(server.Invalid, "%s", err)
+		return "", app.Refuse(app.Invalid, "%s", err)
 	}
 	if account != "" {
 		return account, nil
 	}
 	if kind != "claude" {
-		return "", server.Refuse(server.Invalid, "The target %q is not a Claude target.", target)
+		return "", app.Refuse(app.Invalid, "The target %q is not a Claude target.", target)
 	}
 	if pk, pa, err := wire.ParseArtifactTarget(project); err == nil && pk == "claude" && pa != "" {
 		return pa, nil
@@ -71,7 +71,7 @@ func (s *Service) claudeAccount(target, project, session string) (string, error)
 			return name, nil
 		}
 	}
-	return "", server.Refuse(server.Invalid, "Give --to claude:<name>. The project has no Claude account and OverSire does not know the account of this session.")
+	return "", app.Refuse(app.Invalid, "Give --to claude:<name>. The project has no Claude account and OverSire does not know the account of this session.")
 }
 
 // claudeNext makes the next step of a waiting Claude offer for a session: the MCP call for a
@@ -210,25 +210,25 @@ func bundleFiles(dir, entry string) []wire.ArtifactFile {
 func (s *Service) Link(ctx context.Context, ref string, in wire.ArtifactLink, agent string) (wire.ArtifactAnswer, error) {
 	rec, ok := s.book.Resolve(ref)
 	if !ok {
-		return wire.ArtifactAnswer{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
+		return wire.ArtifactAnswer{}, app.Refuse(app.NotFound, "No artifact %s.", ref)
 	}
 	if rec.Offer == nil {
-		return wire.ArtifactAnswer{}, server.Refuse(server.Conflict, "No offer waits for %s. Run oversire artifact put first.", rec.Name)
+		return wire.ArtifactAnswer{}, app.Refuse(app.Conflict, "No offer waits for %s. Run oversire artifact put first.", rec.Name)
 	}
 	target := "claude:" + rec.Offer.Account
 	copy, ok := rec.Copies[target]
 	if !ok || copy.State != wire.ArtifactWaiting {
-		return wire.ArtifactAnswer{}, server.Refuse(server.Conflict, "No offer waits for %s. Run oversire artifact put first.", rec.Name)
+		return wire.ArtifactAnswer{}, app.Refuse(app.Conflict, "No offer waits for %s. Run oversire artifact put first.", rec.Name)
 	}
 	if in.Version < 1 {
-		return wire.ArtifactAnswer{}, server.Refuse(server.Invalid, "The version %d is not a version of the bundle.", in.Version)
+		return wire.ArtifactAnswer{}, app.Refuse(app.Invalid, "The version %d is not a version of the bundle.", in.Version)
 	}
 	if in.Version != copy.Version {
-		return wire.ArtifactAnswer{}, server.Refuse(server.Invalid, "The offer waits for v%d; the publish says v%d. Run oversire artifact pending.", copy.Version, in.Version)
+		return wire.ArtifactAnswer{}, app.Refuse(app.Invalid, "The offer waits for v%d; the publish says v%d. Run oversire artifact pending.", copy.Version, in.Version)
 	}
 	in.Claude = strings.TrimSpace(in.Claude)
 	if in.Claude == "" {
-		return wire.ArtifactAnswer{}, server.Refuse(server.Invalid, "Give the slug of the claude.ai artifact with --claude.")
+		return wire.ArtifactAnswer{}, app.Refuse(app.Invalid, "Give the slug of the claude.ai artifact with --claude.")
 	}
 	verdict, _ := Check(rec.Offer.Account, in.Session, s.accounts)
 	if verdict == VerdictMismatch {
@@ -296,22 +296,22 @@ type agentShareError struct{}
 
 func (agentShareError) Error() string { return "A person confirms the share in claude.ai." }
 
-// errAgentShare is the answer of the daemon when an agent runs the shared command.
-var errAgentShare error = agentShareError{}
+// ErrAgentShare is the answer of the daemon when an agent runs the shared command.
+var ErrAgentShare error = agentShareError{}
 
 // Shared marks the Claude copy of an artifact as shared: private goes off, and the event says
-// so. A person runs it; an agent gets errAgentShare. Errors: NotFound for no artifact; Conflict
+// so. A person runs it; an agent gets ErrAgentShare. Errors: NotFound for no artifact; Conflict
 // when the current copy is not a published Claude page.
 func (s *Service) Shared(ref, agent string) (wire.ArtifactRow, error) {
 	if agent != "" {
-		return wire.ArtifactRow{}, errAgentShare
+		return wire.ArtifactRow{}, ErrAgentShare
 	}
 	rec, ok := s.book.Resolve(ref)
 	if !ok {
-		return wire.ArtifactRow{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
+		return wire.ArtifactRow{}, app.Refuse(app.NotFound, "No artifact %s.", ref)
 	}
 	if kind, _, _ := wire.ParseArtifactTarget(rec.Target); kind != "claude" || rec.Copies[rec.Target].State != wire.ArtifactPublished {
-		return wire.ArtifactRow{}, server.Refuse(server.Conflict, "The copy of %s on %s is not a published Claude page.", rec.Name, rec.Target)
+		return wire.ArtifactRow{}, app.Refuse(app.Conflict, "The copy of %s on %s is not a published Claude page.", rec.Name, rec.Target)
 	}
 	copy := rec.Copies[rec.Target]
 	copy.Private = false

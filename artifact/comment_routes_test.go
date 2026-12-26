@@ -1,4 +1,4 @@
-package artifact
+package artifact_test
 
 import (
 	"context"
@@ -11,8 +11,11 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/artifact"
+	art "github.com/oversire/cli/internal/artifact"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
+	webserver "github.com/oversire/cli/internal/server"
 )
 
 // api sends a request of a loopback caller to the /v1 routes of the service of e. agent is the
@@ -21,8 +24,8 @@ func api(t *testing.T, e *env, method, path, body, agent string) *httptest.Respo
 	t.Helper()
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set(server.AgentHeader, agent)
-	r = r.WithContext(server.WithCaller(r.Context(), server.Caller{Loopback: true}))
+	r.Header.Set(webserver.AgentHeader, agent)
+	r = r.WithContext(webserver.WithCaller(r.Context(), webserver.Caller{Loopback: true}))
 	w := httptest.NewRecorder()
 	v1Mux(e).ServeHTTP(w, r)
 	return w
@@ -63,7 +66,7 @@ func commentIDs(list []artifacts.Comment) string {
 func TestCommentRoutesV1(t *testing.T) {
 	e := newEnv(t, 0)
 	rec := putPage(t, e, "ui-preview")
-	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>v2</p>"}), Name: "ui-preview", Tickets: []string{"ACME-142"}})
+	e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>v2</p>"}), Name: "ui-preview", Tickets: []string{"ACME-142"}})
 	path := "/v1/artifacts/" + rec.ID + "/comments"
 	// With no version, the comment goes on the latest saved version.
 	w := api(t, e, http.MethodPost, path, `{"oid":"cta-start","text":"What is this?"}`, "claude s1")
@@ -148,7 +151,7 @@ func TestWebCommentRoutes(t *testing.T) {
 	// The person of the browser writes a pending comment on the open version.
 	w := post(t, e, base, `{"version":1,"anchor":{"element":{"oid":"cta-start","tag":"button","text":"Get started"}},"text":"Move this."}`)
 	if com := commentOf(t, w); w.Code != http.StatusCreated || com.ID != "c1" || com.State != artifacts.CommentPending || com.AuthorKind != artifacts.AuthorUser ||
-		com.Author != e.comments.owner || com.Anchor.Element == nil || com.Anchor.Element.Text != "Get started" {
+		com.Author != e.comments.Owner() || com.Anchor.Element == nil || com.Anchor.Element.Text != "Get started" {
 		t.Fatalf("%d %+v", w.Code, com)
 	}
 	// A page in progress has version 0 and takes no comment.
@@ -172,7 +175,7 @@ func TestWebCommentRoutes(t *testing.T) {
 	w = post(t, e, base+"/submit", `{"version":1,"note":"Please look."}`)
 	var b artifacts.Batch
 	if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil || w.Code != http.StatusCreated || b.ID != "b1" || !reflect.DeepEqual(b.Comments, []string{"c1"}) ||
-		b.Author != e.comments.owner {
+		b.Author != e.comments.Owner() {
 		t.Fatalf("the submit: %d %v %+v", w.Code, err, b)
 	}
 	if w := post(t, e, base+"/submit", `{"version":1}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"code":"invalid"`) {
@@ -198,7 +201,7 @@ func TestWebCommentRoutes(t *testing.T) {
 	if w := post(t, e, base+"/c3/delete", ""); w.Code != http.StatusNoContent {
 		t.Errorf("the delete: %d %s", w.Code, w.Body)
 	}
-	if _, err := e.comments.Get(context.Background(), "c3"); !server.NotFound.Of(err) {
+	if _, err := e.comments.Get(context.Background(), "c3"); !app.NotFound.Of(err) {
 		t.Errorf("the deleted comment is still there: %v", err)
 	}
 	// An unknown token is 404 on each route.
@@ -219,13 +222,13 @@ func TestWebCommentRoutes(t *testing.T) {
 func TestWebCommentAnchoredRoute(t *testing.T) {
 	e := newEnv(t, 0)
 	dir := bundle(t, map[string]string{"index.html": pageV1})
-	e.put(wire.ArtifactPut{Dir: dir, Name: "one", Tickets: []string{"ACME-142"}})
-	one, _ := e.svc.book.ByName("one")
+	e.put(art.ArtifactPut{Dir: dir, Name: "one", Tickets: []string{"ACME-142"}})
+	one, _ := e.svc.Book().ByName("one")
 	com := openComment(t, e, one.ID, 1, "a")
-	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": pageV2}), Name: "one", Tickets: []string{"ACME-142"}})
-	<-e.svc.reanchor.Kick(one.ID)
-	e.put(wire.ArtifactPut{Dir: dir, Name: "two", Tickets: []string{"ACME-142"}})
-	two, _ := e.svc.book.ByName("two")
+	e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": pageV2}), Name: "one", Tickets: []string{"ACME-142"}})
+	<-e.svc.Reanchor().Kick(one.ID)
+	e.put(art.ArtifactPut{Dir: dir, Name: "two", Tickets: []string{"ACME-142"}})
+	two, _ := e.svc.Book().ByName("two")
 	other := openComment(t, e, two.ID, 1, "a")
 	base := "/artifacts/" + one.LinkToken + "/comments"
 	stream := openStream(t, e, base+"/stream")
@@ -270,13 +273,13 @@ func TestWebCommentAnchoredRoute(t *testing.T) {
 // all_versions keeps the order of the ids. The /v1 list takes in too.
 func TestWebCommentsAllVersions(t *testing.T) {
 	e := newEnv(t, 0)
-	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": pageV1}), Name: "one", Tickets: []string{"ACME-142"}})
-	one, _ := e.svc.book.ByName("one")
+	e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": pageV1}), Name: "one", Tickets: []string{"ACME-142"}})
+	one, _ := e.svc.Book().ByName("one")
 	first := openComment(t, e, one.ID, 1, "a")
-	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": pageV2}), Name: "one", Tickets: []string{"ACME-142"}})
+	e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": pageV2}), Name: "one", Tickets: []string{"ACME-142"}})
 	second := openComment(t, e, one.ID, 2, "c")
-	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": pageV3}), Name: "one", Tickets: []string{"ACME-142"}})
-	<-e.svc.reanchor.Kick(one.ID)
+	e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": pageV3}), Name: "one", Tickets: []string{"ACME-142"}})
+	<-e.svc.Reanchor().Kick(one.ID)
 	base := "/artifacts/" + one.LinkToken + "/comments"
 	// In v3, the thread of v1 is at its new place, and the thread of v2 is gone.
 	list := commentsOf(t, get(t, e, base+"?all_versions=1&in=3"))
@@ -331,13 +334,13 @@ func TestServePageComments(t *testing.T) {
 	if cfg := pageConfig(t, e, base); cfg.Comments == nil || cfg.Comments.Version != 0 {
 		t.Fatalf("the page of the draft: %+v", cfg.Comments)
 	}
-	e.put(wire.ArtifactPut{Dir: bundle(t, canvasFiles), Name: "flow"})
-	if flow, _ := e.svc.book.ByName("flow"); pageConfig(t, e, "/artifacts/"+flow.LinkToken+"/v/1").Comments == nil {
+	e.put(art.ArtifactPut{Dir: bundle(t, canvasFiles), Name: "flow"})
+	if flow, _ := e.svc.Book().ByName("flow"); pageConfig(t, e, "/artifacts/"+flow.LinkToken+"/v/1").Comments == nil {
 		t.Fatal("a canvas has no comment layer")
 	}
-	for _, kind := range []string{"react", KindDesignSystem} {
+	for _, kind := range []string{"react", artifact.KindDesignSystem} {
 		rec.Kind = kind
-		if err := e.svc.book.Put(rec); err != nil {
+		if err := e.svc.Book().Put(rec); err != nil {
 			t.Fatal(err)
 		}
 		if pageConfig(t, e, base+"/v/1").Comments != nil {
@@ -347,7 +350,7 @@ func TestServePageComments(t *testing.T) {
 	// A share page has no comment layer.
 	se := tailnetEnv(t)
 	putPage(t, se, "shared")
-	share, _, err := se.svc.MakeShareLink(context.Background(), "shared", wire.ArtifactShareNew{}, human)
+	share, _, err := se.svc.MakeShareLink(context.Background(), "shared", art.ArtifactShareNew{}, human)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,17 +363,13 @@ func TestServePageComments(t *testing.T) {
 // holds the text of a comment, and each row follows the catalog. An edit writes no event. The
 // count of the row is the count of the threads that are not pending.
 func TestCommentEvents(t *testing.T) {
-	cat, err := wire.LoadEventCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
 	e := newEnv(t, 0)
 	rec := putPage(t, e, "ui-preview")
 	path, web := "/v1/artifacts/"+rec.ID+"/comments", "/artifacts/"+rec.LinkToken+"/comments"
 	before, frames := len(e.events.rows), e.changes.count()
 	api(t, e, http.MethodPost, path, `{"oid":"cta-start","text":"secret one"}`, "claude s1")
 	api(t, e, http.MethodPost, path, `{"oid":"cta-start","text":"secret two"}`, "")
-	if row := e.svc.List(Filter{}).Artifacts[0]; row.Comments != 1 {
+	if row := e.svc.List(artifact.Filter{}).Artifacts[0]; row.Comments != 1 {
 		t.Fatalf("the row counts a pending comment: %+v", row)
 	}
 	post(t, e, web+"/c2/edit", `{"text":"secret three"}`)
@@ -378,30 +377,30 @@ func TestCommentEvents(t *testing.T) {
 	api(t, e, http.MethodPost, "/v1/artifact-comments/c1/resolve", "", "")
 	post(t, e, web+"/submit", `{"version":1,"note":"secret note"}`)
 
-	added := e.events.of(wire.KindArtifactCommentAdded)
-	if len(added) != 2 || added[0].ActorType != wire.ActorAgent || added[0].Actor != "claude s1" || added[0].Via != "cli" || added[0].Item != "ACME-142" ||
+	added := e.events.of("artifact.comment.added")
+	if len(added) != 2 || added[0].ActorType != event.ActorAgent || added[0].Actor != "claude s1" || added[0].Via != "cli" || added[0].Item != "ACME-142" ||
 		added[0].Summary != "Added a comment (element) on ui-preview v1 of ACME-142" ||
 		!strings.Contains(string(added[0].Payload), `"state":"open"`) || !strings.Contains(string(added[0].Payload), `"anchor":"element"`) ||
-		added[1].ActorType != wire.ActorHuman || !strings.Contains(string(added[1].Payload), `"state":"pending"`) {
+		added[1].ActorType != event.ActorHuman || !strings.Contains(string(added[1].Payload), `"state":"pending"`) {
 		t.Fatalf("added %+v", added)
 	}
-	replied := e.events.of(wire.KindArtifactCommentReplied)
-	if len(replied) != 1 || replied[0].ActorType != wire.ActorAgent || replied[0].Summary != "Answered c1 on ui-preview of ACME-142 (addressed in v1)" ||
+	replied := e.events.of("artifact.comment.replied")
+	if len(replied) != 1 || replied[0].ActorType != event.ActorAgent || replied[0].Summary != "Answered c1 on ui-preview of ACME-142 (addressed in v1)" ||
 		string(replied[0].Payload) != `{"addressed":1,"comment":"c1","id":"`+rec.ID+`","name":"ui-preview","reply":"c3"}` {
 		t.Fatalf("replied %+v", replied)
 	}
-	submitted := e.events.of(wire.KindArtifactFeedbackSubmitted)
-	if len(submitted) != 1 || submitted[0].ActorType != wire.ActorHuman || submitted[0].Summary != "Submitted 1 comment on ui-preview v1 of ACME-142" ||
+	submitted := e.events.of("artifact.feedback.submitted")
+	if len(submitted) != 1 || submitted[0].ActorType != event.ActorHuman || submitted[0].Summary != "Submitted 1 comment on ui-preview v1 of ACME-142" ||
 		string(submitted[0].Payload) != `{"batch":"b1","count":1,"id":"`+rec.ID+`","name":"ui-preview","note":true,"version":1}` {
 		t.Fatalf("submitted %+v", submitted)
 	}
-	if resolved := e.events.of(wire.KindArtifactCommentResolved); len(resolved) != 1 || resolved[0].Summary != "Resolved c1 on ui-preview v1 of ACME-142" ||
+	if resolved := e.events.of("artifact.comment.resolved"); len(resolved) != 1 || resolved[0].Summary != "Resolved c1 on ui-preview v1 of ACME-142" ||
 		string(resolved[0].Payload) != `{"comment":"c1","id":"`+rec.ID+`","name":"ui-preview","version":1}` {
 		t.Fatalf("resolved %+v", resolved)
 	}
 	// The edit wrote no event, the old kind is gone, each row follows the catalog, and each
 	// event sent a frame to the app. The reply is not a thread, so the row counts two.
-	kinds := []string{wire.KindArtifactCommentAdded, wire.KindArtifactFeedbackSubmitted, wire.KindArtifactCommentReplied, wire.KindArtifactCommentResolved}
+	kinds := []string{"artifact.comment.added", "artifact.feedback.submitted", "artifact.comment.replied", "artifact.comment.resolved"}
 	rows := 0
 	for _, kind := range kinds {
 		for _, row := range e.events.of(kind) {
@@ -409,7 +408,7 @@ func TestCommentEvents(t *testing.T) {
 			if strings.Contains(row.Summary, "secret") || strings.Contains(string(row.Payload), "secret") {
 				t.Errorf("%s holds the text of a comment: %s %s", kind, row.Summary, row.Payload)
 			}
-			if p := cat.Problems(row); len(p) > 0 {
+			if p := catalogProblems(t, row); len(p) > 0 {
 				t.Errorf("%s: %v", kind, p)
 			}
 		}
@@ -417,7 +416,7 @@ func TestCommentEvents(t *testing.T) {
 	if rows != 5 || len(e.events.rows) != before+rows || e.changes.count() != frames+rows || len(e.events.of("artifact.commented")) != 0 {
 		t.Fatalf("rows %d of %d, frames %d of %d", rows, len(e.events.rows)-before, e.changes.count()-frames, rows)
 	}
-	if row := e.svc.List(Filter{}).Artifacts[0]; row.Comments != 2 {
+	if row := e.svc.List(artifact.Filter{}).Artifacts[0]; row.Comments != 2 {
 		t.Fatalf("the row does not count the submitted threads: %+v", row)
 	}
 }

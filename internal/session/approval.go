@@ -1,11 +1,14 @@
 package session
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/oversire/cli/internal/core/event"
 )
 
 // Auto-approve and Keep going. Contract: contract/schema/approvals.json.
@@ -275,3 +278,18 @@ type HookApproval struct {
 
 // Allowed tells if a rule allowed the call.
 func (a *HookApproval) Allowed() bool { return a != nil && a.Verdict == VerdictAllowed }
+
+// ApprovalActivity is the body of GET /v1/approvals/activity.
+type ApprovalActivity struct {
+	Since    time.Time            `json:"since"`
+	Counts   map[ApprovalRule]int `json:"counts"`
+	Answered int                  `json:"answered"`
+	Recent   []event.Record       `json:"recent"` // newest first
+}
+
+// ApprovalRequest is one tool call that waits for the approval check in the hook.
+type ApprovalRequest struct {
+	Session, Cwd, ToolName, AgentType string
+	ToolInput                         json.RawMessage
+	Getenv                            func(string) string
+}

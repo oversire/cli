@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/checks/ci"
 	engine "github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
@@ -351,6 +352,13 @@ func (p *Poller) CI(repo string) (provider.CIProvider, bool) {
 func (p *Poller) Host(repo string) (provider.CodeHost, bool) {
 	h, ok := p.repoAdapter(hostFeed, repo).(provider.CodeHost)
 	return h, ok
+}
+
+// Checker gives the code host of a repo of the plan when it reads the checks of a commit.
+func (p *Poller) Checker(repo string) (ci.Checker, bool) {
+	h, _ := p.Host(repo)
+	c, ok := h.(ci.Checker)
+	return c, ok
 }
 
 // PlanChanged adds and drops feeds.

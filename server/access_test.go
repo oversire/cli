@@ -30,13 +30,13 @@ func TestAccessLogAFailureHasTheErrorAndTheRequestID(t *testing.T) {
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "wire: order needs id, runner and suggestion")
 	})
-	line := logged(t, h, "POST", "/v1/orders?token=abc", map[string]string{RequestID: "0a1b2c3d", "Authorization": "Bearer sekret"})
+	line := logged(t, h, "POST", "/v1/orders?token=querysecret", map[string]string{RequestID: "0a1b2c3d", "Authorization": "Bearer sekret"})
 	for _, want := range []string{"level=WARN", "method=POST", "path=/v1/orders", "status=400", "id=0a1b2c3d", `err="wire: order needs id, runner and suggestion"`, "via=loopback"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("no %q in %q", want, line)
 		}
 	}
-	if strings.Contains(line, "abc") || strings.Contains(line, "sekret") {
+	if strings.Contains(line, "querysecret") || strings.Contains(line, "sekret") {
 		t.Errorf("a query or a header in %q", line)
 	}
 }

@@ -1,9 +1,11 @@
-package artifact
+package artifact_test
 
 import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,14 +19,16 @@ import (
 	"github.com/trebi-ai/trebi-artifacts/dirstore"
 	"github.com/trebi-ai/trebi-artifacts/elements"
 
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/artifact"
+	art "github.com/oversire/cli/internal/artifact"
+	"github.com/oversire/cli/internal/core/event"
+	webserver "github.com/oversire/cli/internal/server"
 )
 
 // newArtifact makes an artifact with a name and gives its record.
-func newArtifact(t *testing.T, e *env, name string) wire.ArtifactCreated {
+func newArtifact(t *testing.T, e *env, name string) art.ArtifactCreated {
 	t.Helper()
-	out, err := e.svc.New(context.Background(), wire.ArtifactNew{Name: name, Title: "Title " + name, Agent: "claude"})
+	out, err := e.svc.New(context.Background(), art.ArtifactNew{Name: name, Title: "Title " + name, Agent: "claude"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +74,7 @@ func TestNewMakesDraftAndRecord(t *testing.T) {
 // names the kind. An unknown kind makes no artifact.
 func TestNewWithKindWritesStarter(t *testing.T) {
 	e := newEnv(t, 0)
-	out, err := e.svc.New(context.Background(), wire.ArtifactNew{Name: "flow", Title: "Flow", Kind: "canvas", Agent: "claude"})
+	out, err := e.svc.New(context.Background(), art.ArtifactNew{Name: "flow", Title: "Flow", Kind: "canvas", Agent: "claude"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +91,7 @@ func TestNewWithKindWritesStarter(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(plain.Draft, "index.html")); err == nil {
 		t.Error("an artifact with no kind got a starter")
 	}
-	if _, err := e.svc.New(context.Background(), wire.ArtifactNew{Name: "poster", Kind: "poster"}); err == nil || !strings.Contains(err.Error(), "unknown artifact kind") {
+	if _, err := e.svc.New(context.Background(), art.ArtifactNew{Name: "poster", Kind: "poster"}); err == nil || !strings.Contains(err.Error(), "unknown artifact kind") {
 		t.Fatalf("an unknown kind gave %v", err)
 	}
 	if len(e.events.of("artifact.created")) != 2 {
@@ -98,11 +102,11 @@ func TestNewWithKindWritesStarter(t *testing.T) {
 func TestNewRefusesTakenName(t *testing.T) {
 	e := newEnv(t, 0)
 	first := newArtifact(t, e, "plan")
-	_, err := e.svc.New(context.Background(), wire.ArtifactNew{Name: "plan"})
+	_, err := e.svc.New(context.Background(), art.ArtifactNew{Name: "plan"})
 	if err == nil || !strings.Contains(err.Error(), first.Artifact.ID) {
 		t.Fatalf("a taken name gave %v", err)
 	}
-	if _, err := e.svc.New(context.Background(), wire.ArtifactNew{Name: "pending"}); err == nil {
+	if _, err := e.svc.New(context.Background(), art.ArtifactNew{Name: "pending"}); err == nil {
 		t.Fatal("a reserved name gave no error")
 	}
 }
@@ -111,7 +115,7 @@ func TestPutWithoutDirSavesDraft(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newArtifact(t, e, "draft-page")
 	draftWrite(t, out.Draft, "index.html", plainHTML)
-	ans := e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
+	ans := e.put(art.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
 	if ans.Version != 1 || ans.Artifact.Latest != 1 {
 		t.Fatalf("answer %+v", ans)
 	}
@@ -120,7 +124,7 @@ func TestPutWithoutDirSavesDraft(t *testing.T) {
 		t.Fatalf("events %+v", events)
 	}
 	draftWrite(t, out.Draft, "index.html", strings.Replace(plainHTML, "Preview", "Second", 1))
-	ans = e.put(wire.ArtifactPut{Name: "draft-page", Agent: "claude"})
+	ans = e.put(art.ArtifactPut{Name: "draft-page", Agent: "claude"})
 	if ans.Version != 2 || ans.Artifact.ID != out.Artifact.ID {
 		t.Fatalf("answer %+v", ans)
 	}
@@ -130,7 +134,7 @@ func TestPutDirReplacesDraft(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newArtifact(t, e, "from-folder")
 	dir := bundle(t, map[string]string{"index.html": plainHTML})
-	ans := e.put(wire.ArtifactPut{ID: out.Artifact.ID, Dir: dir, Agent: "claude"})
+	ans := e.put(art.ArtifactPut{ID: out.Artifact.ID, Dir: dir, Agent: "claude"})
 	if ans.Version != 1 {
 		t.Fatalf("answer %+v", ans)
 	}
@@ -154,21 +158,21 @@ func TestPutDraftCanvasNotReady(t *testing.T) {
 	out := newArtifact(t, e, "canvas")
 	draftWrite(t, out.Draft, "trebi.json", `{"type":"canvas"}`)
 	draftWrite(t, out.Draft, "canvas.json", `{"boards":{"b.html":{"x":0,"y":0,"w":400,"h":300}}}`)
-	_, err := e.svc.Put(context.Background(), wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
+	_, err := e.svc.Put(context.Background(), art.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
 	if err == nil {
 		t.Fatal("a canvas with no board file was stored")
 	}
-	rec, _ := e.svc.book.Get(out.Artifact.ID)
+	rec, _ := e.svc.Book().Get(out.Artifact.ID)
 	if len(rec.Versions) != 0 {
 		t.Fatalf("versions %+v", rec.Versions)
 	}
 	// The draft still serves: the viewer page and canvas.json answer 200, b.html answers 404.
-	l, err := e.svc.host.Link(context.Background(), out.Artifact.ID+DraftSuffix, 1, "owner", artifacts.DefaultLinkTTL)
+	l, err := e.svc.Host().Link(context.Background(), out.Artifact.ID+art.DraftSuffix, 1, "owner", artifacts.DefaultLinkTTL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cap := strings.TrimSuffix(strings.TrimPrefix(l.HostURL, "/h/"), "/")
-	web := e.svc.Web()
+	web := artifact.NewRoutes(e.svc).Web()
 	for path, want := range map[string]int{"/a/" + cap + "/canvas.json": 200, "/a/" + cap + "/b.html": 404} {
 		w := httptest.NewRecorder()
 		web.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
@@ -183,13 +187,13 @@ func TestDraftStoreServesFolder(t *testing.T) {
 	out := newArtifact(t, e, "store")
 	draftWrite(t, out.Draft, "index.html", plainHTML)
 	ctx := context.Background()
-	v, err := e.svc.store.Version(ctx, out.Artifact.ID+DraftSuffix, 1)
+	v, err := e.svc.Store().Version(ctx, out.Artifact.ID+art.DraftSuffix, 1)
 	if err != nil || v.Title != "Title store" || v.Entry != "index.html" {
 		t.Fatalf("version %+v %v", v, err)
 	}
 	// A write shows on the next read.
 	draftWrite(t, out.Draft, "index.html", strings.Replace(plainHTML, "Preview", "Next", 1))
-	rc, f, err := e.svc.store.OpenFile(ctx, out.Artifact.ID+DraftSuffix, 1, "index.html")
+	rc, f, err := e.svc.Store().OpenFile(ctx, out.Artifact.ID+art.DraftSuffix, 1, "index.html")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,10 +201,10 @@ func TestDraftStoreServesFolder(t *testing.T) {
 	if f.SizeBytes == 0 {
 		t.Fatal("an empty file")
 	}
-	if _, ok, err := e.svc.store.LoadBuild(ctx, out.Artifact.ID+DraftSuffix, 1); err != nil || ok {
+	if _, ok, err := e.svc.Store().LoadBuild(ctx, out.Artifact.ID+art.DraftSuffix, 1); err != nil || ok {
 		t.Fatalf("a draft has a build: %v %v", ok, err)
 	}
-	if err := e.svc.store.SaveBuild(ctx, out.Artifact.ID+DraftSuffix, 1, artifacts.Build{}); err == nil {
+	if err := e.svc.Store().SaveBuild(ctx, out.Artifact.ID+art.DraftSuffix, 1, artifacts.Build{}); err == nil {
 		t.Fatal("a draft took a build")
 	}
 }
@@ -241,7 +245,7 @@ func TestStableLinkFollowsDraft(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newArtifact(t, e, "follow")
 	draftWrite(t, out.Draft, "index.html", plainHTML)
-	e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
+	e.put(art.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
 	edited := plainHTML + "<p>An edit after v1.</p>"
 	draftWrite(t, out.Draft, "index.html", edited)
 	token := rec(t, e, out).LinkToken
@@ -266,9 +270,9 @@ func TestStableLinkFollowsDraft(t *testing.T) {
 	}
 }
 
-func rec(t *testing.T, e *env, out wire.ArtifactCreated) Record {
+func rec(t *testing.T, e *env, out art.ArtifactCreated) artifact.Record {
 	t.Helper()
-	r, ok := e.svc.book.Get(out.Artifact.ID)
+	r, ok := e.svc.Book().Get(out.Artifact.ID)
 	if !ok {
 		t.Fatal("no record")
 	}
@@ -285,7 +289,7 @@ func TestLiveCapLastsTwelveHours(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ds := NewDraftStore(store, filepath.Join(e.root, "drafts"), nil)
+	ds := artifact.NewDraftStore(store, filepath.Join(e.root, "drafts"), nil)
 	ds.SetStoreDir(filepath.Join(e.root, "store"))
 	key, err := artifacts.LoadLinkKey(filepath.Join(e.root, "link.key"))
 	if err != nil {
@@ -300,7 +304,7 @@ func TestLiveCapLastsTwelveHours(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	l, err := host.Link(ctx, out.Artifact.ID+DraftSuffix, 1, "owner", artifacts.DefaultLinkTTL)
+	l, err := host.Link(ctx, out.Artifact.ID+art.DraftSuffix, 1, "owner", artifacts.DefaultLinkTTL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +343,7 @@ func (s *sseReader) next(t *testing.T) (string, string) {
 // server close at the end of the test.
 func openStream(t *testing.T, e *env, path string) *sseReader {
 	t.Helper()
-	srv := httptest.NewServer(e.svc.Web())
+	srv := httptest.NewServer(artifact.NewRoutes(e.svc).Web())
 	t.Cleanup(srv.Close)
 	res, err := http.Get(srv.URL + path)
 	if err != nil {
@@ -377,7 +381,7 @@ func TestEventsStreamSendsTimeline(t *testing.T) {
 	if event, data := events.next(t); event != "timeline" || data != `{"versions":[],"changed":2}` {
 		t.Fatalf("event %q data %q", event, data)
 	}
-	e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
+	e.put(art.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
 	if event, data := events.next(t); event != "timeline" || !strings.Contains(data, `"n":1`) || !strings.Contains(data, `"changed":0`) {
 		t.Fatalf("event %q data %q", event, data)
 	}
@@ -387,7 +391,7 @@ func TestWatcherStopsWithoutClients(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newArtifact(t, e, "stop")
 	token := rec(t, e, out).LinkToken
-	srv := httptest.NewServer(e.svc.Web())
+	srv := httptest.NewServer(artifact.NewRoutes(e.svc).Web())
 	defer srv.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/artifacts/"+token+"/events", nil)
@@ -399,18 +403,12 @@ func TestWatcherStopsWithoutClients(t *testing.T) {
 	cancel()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		e.svc.hubs.mu.Lock()
-		n := len(e.svc.hubs.entries)
-		e.svc.hubs.mu.Unlock()
-		if n == 0 {
+		if e.svc.HubCount() == 0 {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	e.svc.hubs.mu.Lock()
-	n := len(e.svc.hubs.entries)
-	e.svc.hubs.mu.Unlock()
-	if n != 0 {
+	if n := e.svc.HubCount(); n != 0 {
 		t.Fatalf("the watcher stays: %d entries", n)
 	}
 	before := e.changes.count()
@@ -425,7 +423,7 @@ func TestDraftFrameThrottle(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newArtifact(t, e, "throttle")
 	token := rec(t, e, out).LinkToken
-	srv := httptest.NewServer(e.svc.Web())
+	srv := httptest.NewServer(artifact.NewRoutes(e.svc).Web())
 	defer srv.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -453,11 +451,11 @@ func TestDraftCommentsOff(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newArtifact(t, e, "comments")
 	ctx := context.Background()
-	list, err := e.comments.List(ctx, out.Artifact.ID+DraftSuffix, 0, artifacts.CommentsListArgs{})
+	list, err := e.comments.List(ctx, out.Artifact.ID+art.DraftSuffix, 0, artifacts.CommentsListArgs{})
 	if err != nil || len(list) != 0 {
 		t.Fatalf("list %+v %v", list, err)
 	}
-	if _, err := e.comments.Add(ctx, out.Artifact.ID+DraftSuffix, 1, artifacts.CommentsAddArgs{Text: "hi"}); err != artifacts.ErrForbidden {
+	if _, err := e.comments.Add(ctx, out.Artifact.ID+art.DraftSuffix, 1, artifacts.CommentsAddArgs{Text: "hi"}); err != artifacts.ErrForbidden {
 		t.Fatalf("add gave %v", err)
 	}
 }
@@ -465,7 +463,7 @@ func TestDraftCommentsOff(t *testing.T) {
 func TestRowLiveIsStableLink(t *testing.T) {
 	e := newEnv(t, 0)
 	// A record with no draft folder has no live link.
-	if err := e.svc.book.Put(Record{ID: "orphan-7k2q", Name: "orphan", Target: "mac", UpdatedAt: time.Now().UTC(), LinkToken: "t"}); err != nil {
+	if err := e.svc.Book().Put(artifact.Record{ID: "orphan-7k2q", Name: "orphan", Target: "mac", UpdatedAt: time.Now().UTC(), LinkToken: "t"}); err != nil {
 		t.Fatal(err)
 	}
 	orphan, err := e.svc.Detail("orphan")
@@ -479,8 +477,8 @@ func TestRowLiveIsStableLink(t *testing.T) {
 		t.Fatalf("live %q", out.Live)
 	}
 	draftWrite(t, out.Draft, "index.html", plainHTML)
-	e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
-	if got := e.svc.List(Filter{}).Artifacts; len(got) != 2 || got[0].ID != out.Artifact.ID || got[0].Live != stable || got[0].Local != stable {
+	e.put(art.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
+	if got := e.svc.List(artifact.Filter{}).Artifacts; len(got) != 2 || got[0].ID != out.Artifact.ID || got[0].Live != stable || got[0].Local != stable {
 		t.Fatalf("rows %+v", got)
 	}
 }
@@ -507,7 +505,7 @@ func TestStableLinkBadDraftShowsNewestVersion(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newArtifact(t, e, "broken")
 	draftWrite(t, out.Draft, "index.html", plainHTML)
-	e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
+	e.put(art.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
 	if err := os.Remove(filepath.Join(out.Draft, "index.html")); err != nil {
 		t.Fatal(err)
 	}
@@ -543,7 +541,7 @@ func TestVersionPageIsFixed(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newArtifact(t, e, "fixed")
 	draftWrite(t, out.Draft, "index.html", plainHTML)
-	e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
+	e.put(art.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
 	token := rec(t, e, out).LinkToken
 	cfg := pageConfig(t, e, "/artifacts/"+token+"/v/1")
 	if cfg.N != 1 || cfg.Follow || cfg.Reload != "/artifacts/"+token+"/events" || cfg.VersionURL != "/artifacts/"+token+"/v/{n}" || cfg.LatestURL != "/artifacts/"+token ||
@@ -567,7 +565,7 @@ func TestWebSnapshotRoute(t *testing.T) {
 	draftWrite(t, out.Draft, "index.html", plainHTML)
 	token := rec(t, e, out).LinkToken
 	w := post(t, e, "/artifacts/"+token+"/snapshot", `{}`)
-	var ans wire.ArtifactAnswer
+	var ans art.ArtifactAnswer
 	if err := json.Unmarshal(w.Body.Bytes(), &ans); err != nil || w.Code != http.StatusOK || ans.Version != 1 || ans.Unchanged ||
 		ans.Next.Next != "done" || ans.Next.Link != webBase+"/artifacts/"+token+"/v/1" {
 		t.Fatalf("%d %v %s", w.Code, err, w.Body)
@@ -595,7 +593,7 @@ func TestSnapshotSavesDraft(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newArtifact(t, e, "freeze")
 	draftWrite(t, out.Draft, "index.html", plainHTML)
-	e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude", Tickets: []string{"ACME-142"}})
+	e.put(art.ArtifactPut{ID: out.Artifact.ID, Agent: "claude", Tickets: []string{"ACME-142"}})
 	before := rec(t, e, out)
 	draftWrite(t, out.Draft, "index.html", plainHTML+"<p>A change after v1.</p>")
 	events := openStream(t, e, "/artifacts/"+before.LinkToken+"/events")
@@ -610,14 +608,14 @@ func TestSnapshotSavesDraft(t *testing.T) {
 	}
 	got := rec(t, e, out)
 	if len(got.Versions) != 2 || got.Versions[0].N != 2 || got.Versions[0].Label != "snapshot" || got.Versions[0].By != "browser" ||
-		got.Versions[0].Local != webBase+"/artifacts/"+before.LinkToken+"/v/2" || got.Target != before.Target || got.Copies["mac"].Version != 1 || got.Copies["mac"].State != wire.ArtifactPublished {
+		got.Versions[0].Local != webBase+"/artifacts/"+before.LinkToken+"/v/2" || got.Target != before.Target || got.Copies["mac"].Version != 1 || got.Copies["mac"].State != art.ArtifactPublished {
 		t.Fatalf("record %+v", got)
 	}
 	rows := e.events.of("artifact.saved")
 	if len(rows) != 2 {
 		t.Fatalf("saved rows %+v", rows)
 	}
-	if row := rows[1]; row.ActorType != wire.ActorHuman || row.Actor != "browser" || row.Via != "web" || row.Summary != "Saved freeze v2 of ACME-142 (snapshot)" ||
+	if row := rows[1]; row.ActorType != event.ActorHuman || row.Actor != "browser" || row.Via != "web" || row.Summary != "Saved freeze v2 of ACME-142 (snapshot)" ||
 		string(row.Payload) != `{"from":"draft","id":"`+out.Artifact.ID+`","label":"snapshot","name":"freeze","target":"mac","tier":"A","version":2}` {
 		t.Fatalf("row %+v payload %s", row, row.Payload)
 	}
@@ -632,11 +630,11 @@ func TestSnapshotWithNoChangeGivesNewest(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newArtifact(t, e, "same")
 	draftWrite(t, out.Draft, "index.html", plainHTML)
-	e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
+	e.put(art.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
 	before := len(e.events.rows)
 	token := rec(t, e, out).LinkToken
 	w := post(t, e, "/artifacts/"+token+"/snapshot", `{}`)
-	var ans wire.ArtifactAnswer
+	var ans art.ArtifactAnswer
 	if err := json.Unmarshal(w.Body.Bytes(), &ans); err != nil || w.Code != http.StatusOK || !ans.Unchanged || ans.Version != 1 ||
 		ans.Next.Link != webBase+"/artifacts/"+token+"/v/1" || len(e.events.rows) != before {
 		t.Fatalf("%d %v %+v rows %d", w.Code, err, ans, len(e.events.rows)-before)
@@ -650,7 +648,7 @@ func TestSnapshotRefuses(t *testing.T) {
 	plain := newArtifact(t, e, "snap-plain")
 	draftWrite(t, plain.Draft, "a.txt", "not a bundle")
 	draftWrite(t, plain.Draft, "b.txt", "two files and no entry")
-	if err := e.svc.book.Put(Record{ID: "nodraft-7k2q", Name: "nodraft", Target: "mac", UpdatedAt: time.Now().UTC(), LinkToken: "nodraft-token"}); err != nil {
+	if err := e.svc.Book().Put(artifact.Record{ID: "nodraft-7k2q", Name: "nodraft", Target: "mac", UpdatedAt: time.Now().UTC(), LinkToken: "nodraft-token"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct{ name, ref, message string }{
@@ -679,7 +677,7 @@ func TestSnapshotRouteUsesCaller(t *testing.T) {
 	draftWrite(t, out.Draft, "index.html", plainHTML)
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/v1/artifacts/"+out.Artifact.ID+"/snapshot", nil)
-	r.Header.Set(server.AgentHeader, "claude s1")
+	r.Header.Set(webserver.AgentHeader, "claude s1")
 	v1Mux(e).ServeHTTP(w, r)
 	if w.Code != http.StatusOK {
 		t.Fatalf("%d %s", w.Code, w.Body)
@@ -688,15 +686,15 @@ func TestSnapshotRouteUsesCaller(t *testing.T) {
 	if err != nil || len(det.Versions) != 1 || det.Versions[0].By != "claude s1" || det.Versions[0].Label != "snapshot" {
 		t.Fatalf("%v %+v", err, det.Versions)
 	}
-	if rows := e.events.of("artifact.saved"); len(rows) != 1 || rows[0].ActorType != wire.ActorAgent || rows[0].Actor != "claude s1" || rows[0].Via == "" {
+	if rows := e.events.of("artifact.saved"); len(rows) != 1 || rows[0].ActorType != event.ActorAgent || rows[0].Actor != "claude s1" || rows[0].Via == "" {
 		t.Fatalf("rows %+v", rows)
 	}
 }
 
 // newKindArtifact makes an artifact of a starter kind and gives its record.
-func newKindArtifact(t *testing.T, e *env, name, kind string) wire.ArtifactCreated {
+func newKindArtifact(t *testing.T, e *env, name, kind string) art.ArtifactCreated {
 	t.Helper()
-	out, err := e.svc.New(context.Background(), wire.ArtifactNew{Name: name, Title: "Title " + name, Kind: kind, Agent: "claude"})
+	out, err := e.svc.New(context.Background(), art.ArtifactNew{Name: name, Title: "Title " + name, Kind: kind, Agent: "claude"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -713,7 +711,7 @@ func TestNewRecordsStarterSum(t *testing.T) {
 		}
 	}
 	for _, c := range []struct{ name, kind string }{{"starter-none", ""}, {"starter-ds", "design-system"}} {
-		out, err := e.svc.New(context.Background(), wire.ArtifactNew{Name: c.name, Title: "Title " + c.name, Kind: c.kind, Agent: "claude"})
+		out, err := e.svc.New(context.Background(), art.ArtifactNew{Name: c.name, Title: "Title " + c.name, Kind: c.kind, Agent: "claude"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -750,7 +748,7 @@ func TestStableLinkDesignSystemInstallStaysWaiting(t *testing.T) {
 	e := newEnv(t, 0)
 	sys := designSystem(t, e, "acme-ds")
 	out := newKindArtifact(t, e, "ds-wait", "page")
-	if _, err := e.svc.Install(context.Background(), out.Artifact.ID, wire.ArtifactInstall{System: sys.ID}, "claude"); err != nil {
+	if _, err := e.svc.Install(context.Background(), out.Artifact.ID, art.ArtifactInstall{System: sys.ID}, "claude"); err != nil {
 		t.Fatal(err)
 	}
 	w := get(t, e, "/artifacts/"+rec(t, e, out).LinkToken)
@@ -779,7 +777,7 @@ func TestStateRoute(t *testing.T) {
 	token := rec(t, e, out).LinkToken
 	get := func(tok string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+tok+"/state", nil))
+		artifact.NewRoutes(e.svc).Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+tok+"/state", nil))
 		return w
 	}
 	if w := get(token); w.Code != 200 || w.Body.String() != `{"waiting":true}` || w.Header().Get("Cache-Control") != "no-store" {
@@ -846,7 +844,7 @@ func TestWaitingPageMarkAndTitle(t *testing.T) {
 
 func TestWaitingHTMLEscapesTitle(t *testing.T) {
 	e := newEnv(t, 0)
-	out, err := e.svc.New(context.Background(), wire.ArtifactNew{Name: "escape", Title: `Title <x> "y"`, Kind: "page", Agent: "claude"})
+	out, err := e.svc.New(context.Background(), art.ArtifactNew{Name: "escape", Title: `Title <x> "y"`, Kind: "page", Agent: "claude"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -868,5 +866,62 @@ func TestRecordWithoutStarterNeverWaits(t *testing.T) {
 	}
 	if w := get(t, e, "/artifacts/"+rec(t, e, out).LinkToken); w.Code != 200 || !strings.Contains(w.Body.String(), "trebi-host") {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestDraftStoreAssetFallback(t *testing.T) {
+	root := t.TempDir()
+	d, err := art.OpenPageData(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	got := upload(t, d, "logo.png", "image/png", pngBytes)
+	if err := os.MkdirAll(filepath.Join(root, "store"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := dirstore.New(filepath.Join(root, "store"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Version 1 holds a file of the same name: it wins.
+	vdir := bundle(t, map[string]string{"index.html": plainHTML, got.Path: "the file of the version"})
+	if _, err := store.Put(context.Background(), "checklist", os.DirFS(vdir)); err != nil {
+		t.Fatal(err)
+	}
+	ds := artifact.NewDraftStore(store, filepath.Join(root, "drafts"), nil)
+	ds.SetAssets(filepath.Join(root, "pagedata"))
+	ctx := context.Background()
+	for _, c := range []struct{ id, want string }{{"checklist", "the file of the version"}, {"checklist@draft", string(pngBytes)}} {
+		rc, f, err := ds.OpenFile(ctx, c.id, 1, got.Path)
+		if err != nil {
+			t.Fatalf("%s: %v", c.id, err)
+		}
+		raw, err := io.ReadAll(rc)
+		_ = rc.Close()
+		// The store of the library gives the path with the separator of the platform (a backslash on Windows).
+		if err != nil || string(raw) != c.want || f.MIME != "image/png" || f.SizeBytes != int64(len(c.want)) || filepath.ToSlash(f.Path) != got.Path {
+			t.Fatalf("%s: %q, %+v, %v", c.id, raw, f, err)
+		}
+	}
+	// Another upload shows through the version and the draft.
+	svg := "<svg/>"
+	got = upload(t, d, "mark.svg", "image/svg+xml", []byte(svg))
+	for _, id := range []string{"checklist", "checklist@draft"} {
+		rc, f, err := ds.OpenFile(ctx, id, 1, got.Path)
+		if err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		raw, _ := io.ReadAll(rc)
+		_ = rc.Close()
+		if string(raw) != svg || f.MIME != "image/svg+xml" || f.SHA256 == "" {
+			t.Fatalf("%s: the upload through the page is %q, %+v", id, raw, f)
+		}
+	}
+	// A missing file stays missing, and a path out of assets does not reach the folder.
+	for _, p := range []string{"assets/nope.png", "assets/../nope.png", "assets/./nope.png", "nope.png", "assets/nested/nope.png"} {
+		if _, _, err := ds.OpenFile(ctx, "checklist", 1, p); !errors.Is(err, artifacts.ErrNotFound) {
+			t.Fatalf("%s gave %v; want not found", p, err)
+		}
 	}
 }

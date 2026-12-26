@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/automation"
-	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/provider"

@@ -30,7 +30,7 @@ type Catalog struct {
 
 func (b *Book) Catalog() (Catalog, bool) {
 	var c Catalog
-	ok := b.read(wire.MirrorCatalog, homeID, &c)
+	ok := b.Read(string(wire.MirrorCatalog), homeID, &c)
 	return c, ok
 }
 

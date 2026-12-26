@@ -15,10 +15,10 @@ import (
 	"time"
 
 	"github.com/oversire/cli/conduct"
+	"github.com/oversire/cli/internal/checks/verify"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/ticket"
-	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
 )

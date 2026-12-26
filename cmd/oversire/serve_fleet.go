@@ -14,22 +14,22 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/hub"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
+	usagestore "github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/internal/vendors"
 
+	"github.com/oversire/cli/internal/adapter/orca"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/server"
 
+	"github.com/oversire/cli/internal/usage/transcript"
 	homestore "github.com/oversire/cli/store"
-	"github.com/oversire/cli/usage"
 	"github.com/oversire/cli/wire"
 )
 
@@ -89,7 +89,7 @@ func (c *cli) buildFleet(ctx context.Context, p *parts) error {
 		return err
 	}
 	ciClient := &http.Client{Timeout: 330 * time.Second}
-	ciFwd := ci.NewForward(store, ciClient)
+	ciFwd := webserver.NewForward(store, ciClient)
 	p.tailnet, p.goos, p.store, p.noHome, p.inHome, p.isHome = tailnet, goos, store, noHome, inHome, isHome
 	p.joins, p.syncer, p.oplog, p.ciClient, p.ciFwd = joins, syncer, oplog, ciClient, ciFwd
 	return nil
@@ -114,8 +114,8 @@ func (c *cli) buildKeeper(ctx context.Context, p *parts) error {
 func (c *cli) buildOutbox(ctx context.Context, p *parts) error {
 	data, rows, store := p.data, p.rows, p.store
 	outbox := events.NewOutbox(rows, store, nil, c.log)
-	retier := events.NewRetier(rows, outbox.Member, filepath.Join(data, "retie.json"), c.log).
-		WithPhases(usage.PhaseRulesVersion, usage.SubagentPhase)
+	retier := usagestore.NewRetier(rows.Usage(), outbox.Member, filepath.Join(data, "retie.json"), c.log).
+		WithPhases(transcript.PhaseRulesVersion, transcript.SubagentPhase)
 	p.outbox, p.retier = outbox, retier
 	return nil
 }

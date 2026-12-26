@@ -1,4 +1,4 @@
-package artifact
+package artifact_test
 
 import (
 	"os"
@@ -7,7 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/artifact"
+	art "github.com/oversire/cli/internal/artifact"
 )
 
 // TestTimelineCountsChangedFiles: the timeline counts the files of the draft that differ from
@@ -17,11 +18,11 @@ func TestTimelineCountsChangedFiles(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newArtifact(t, e, "counter")
 	draftWrite(t, out.Draft, "index.html", plainHTML)
-	if tl := e.svc.timeline(rec(t, e, out)); tl.Changed != 1 || len(tl.Versions) != 0 {
+	if tl := e.svc.Timeline(rec(t, e, out)); tl.Changed != 1 || len(tl.Versions) != 0 {
 		t.Fatalf("a draft with no version counts each file: %+v", tl)
 	}
-	e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
-	tl := e.svc.timeline(rec(t, e, out))
+	e.put(art.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
+	tl := e.svc.Timeline(rec(t, e, out))
 	if tl.Changed != 0 || len(tl.Versions) != 1 || tl.Versions[0].N != 1 || tl.Versions[0].By != "claude" || tl.Newest() != 1 || tl.Progress() {
 		t.Fatalf("a draft equal to v1 gives 0: %+v", tl)
 	}
@@ -30,21 +31,21 @@ func TestTimelineCountsChangedFiles(t *testing.T) {
 	draftWrite(t, out.Draft, ".build/app.js", "x")
 	draftWrite(t, out.Draft, "node_modules/pkg/index.js", "x")
 	draftWrite(t, out.Draft, "notes.pyc", "x")
-	if tl = e.svc.timeline(rec(t, e, out)); tl.Changed != 2 || !tl.Progress() {
+	if tl = e.svc.Timeline(rec(t, e, out)); tl.Changed != 2 || !tl.Progress() {
 		t.Fatalf("an edit and a new file give 2, and Skip paths do not count: %+v", tl)
 	}
 	// The store copies a .build folder of a draft, so it goes before the put.
 	if err := os.RemoveAll(filepath.Join(out.Draft, ".build")); err != nil {
 		t.Fatal(err)
 	}
-	e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "codex"})
-	if tl = e.svc.timeline(rec(t, e, out)); tl.Changed != 0 || len(tl.Versions) != 2 || tl.Versions[0].N != 2 || tl.Versions[0].By != "codex" {
+	e.put(art.ArtifactPut{ID: out.Artifact.ID, Agent: "codex"})
+	if tl = e.svc.Timeline(rec(t, e, out)); tl.Changed != 0 || len(tl.Versions) != 2 || tl.Versions[0].N != 2 || tl.Versions[0].By != "codex" {
 		t.Fatalf("v2 is the newest, and the draft gives 0: %+v", tl)
 	}
 	if err := os.Remove(filepath.Join(out.Draft, "about.html")); err != nil {
 		t.Fatal(err)
 	}
-	if tl = e.svc.timeline(rec(t, e, out)); tl.Changed != 1 {
+	if tl = e.svc.Timeline(rec(t, e, out)); tl.Changed != 1 {
 		t.Fatalf("a removed file counts: %+v", tl)
 	}
 }
@@ -53,10 +54,10 @@ func TestTimelineCountsChangedFiles(t *testing.T) {
 // are newest first with their label.
 func TestTimelineWithoutDraft(t *testing.T) {
 	e := newEnv(t, 0)
-	tl := e.svc.timeline(Record{ID: "pulled-7k2q", Name: "pulled", Versions: []wire.ArtifactVersion{
-		{N: 1, By: "claude"}, {N: 2, By: "you", Label: snapshotLabel},
+	tl := e.svc.Timeline(artifact.Record{ID: "pulled-7k2q", Name: "pulled", Versions: []art.ArtifactVersion{
+		{N: 1, By: "claude"}, {N: 2, By: "you", Label: artifact.SnapshotLabel},
 	}})
-	if tl.Changed != 0 || tl.Progress() || len(tl.Versions) != 2 || tl.Versions[0].N != 2 || tl.Versions[0].Label != snapshotLabel || tl.Versions[1].N != 1 {
+	if tl.Changed != 0 || tl.Progress() || len(tl.Versions) != 2 || tl.Versions[0].N != 2 || tl.Versions[0].Label != artifact.SnapshotLabel || tl.Versions[1].N != 1 {
 		t.Fatalf("timeline %+v", tl)
 	}
 }
@@ -67,8 +68,8 @@ func TestTreeSumsKeepSavedSums(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newArtifact(t, e, "sums")
 	draftWrite(t, out.Draft, "index.html", plainHTML)
-	e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
-	if tl := e.svc.timeline(rec(t, e, out)); tl.Changed != 0 {
+	e.put(art.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
+	if tl := e.svc.Timeline(rec(t, e, out)); tl.Changed != 0 {
 		t.Fatalf("a draft equal to v1 gives 0: %+v", tl)
 	}
 	// A file of the saved version is gone: the timeline still reads the sums of the first read.
@@ -76,7 +77,7 @@ func TestTreeSumsKeepSavedSums(t *testing.T) {
 	if err := os.Remove(stored); err != nil {
 		t.Fatal(err)
 	}
-	if tl := e.svc.timeline(rec(t, e, out)); tl.Changed != 0 {
+	if tl := e.svc.Timeline(rec(t, e, out)); tl.Changed != 0 {
 		t.Fatalf("the saved version was read again: %+v", tl)
 	}
 	// A draft file with the same size and the same mtime keeps its sum. A new mtime reads it again.
@@ -91,14 +92,14 @@ func TestTreeSumsKeepSavedSums(t *testing.T) {
 	if err := os.Chtimes(p, info.ModTime(), info.ModTime()); err != nil {
 		t.Fatal(err)
 	}
-	if tl := e.svc.timeline(rec(t, e, out)); tl.Changed != 0 {
+	if tl := e.svc.Timeline(rec(t, e, out)); tl.Changed != 0 {
 		t.Fatalf("the sum changed with the same size and mtime: %+v", tl)
 	}
 	later := info.ModTime().Add(time.Second)
 	if err := os.Chtimes(p, later, later); err != nil {
 		t.Fatal(err)
 	}
-	if tl := e.svc.timeline(rec(t, e, out)); tl.Changed != 1 {
+	if tl := e.svc.Timeline(rec(t, e, out)); tl.Changed != 1 {
 		t.Fatalf("the sum stayed after a new mtime: %+v", tl)
 	}
 }
@@ -107,10 +108,10 @@ func TestTreeSumsKeepSavedSums(t *testing.T) {
 func TestDiffSums(t *testing.T) {
 	a := map[string]string{"a": "1", "b": "2", "c": "3"}
 	b := map[string]string{"a": "1", "b": "9", "d": "4"}
-	if got := diffSums(a, b); strings.Join(got, ",") != "b,c,d" {
+	if got := artifact.DiffSums(a, b); strings.Join(got, ",") != "b,c,d" {
 		t.Fatalf("diff %q", got)
 	}
-	if got := diffSums(a, a); len(got) != 0 {
+	if got := artifact.DiffSums(a, a); len(got) != 0 {
 		t.Fatalf("equal trees give %q", got)
 	}
 }

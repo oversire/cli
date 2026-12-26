@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/adapter/zaiquota"
 	"github.com/oversire/cli/internal/agent/accountimport"
@@ -27,7 +26,7 @@ import (
 
 // addAgentActions adds the actions of the agents, the accounts, the limits, the prices and the time ties.
 func addAgentActions(acts *action.Book, self func() string, catalog *agents.Catalog, defs *agentaccount.Defs, desk *agentaccount.Desk,
-	ledger *agentaccount.Ledger, imports *accountimport.Importer, book *prices.Book, ties *events.Routes) {
+	ledger *agentaccount.Ledger, imports *accountimport.Importer, book *prices.Book, ties *webserver.UsageRoutes) {
 	acts.Add(webserver.AgentActions(catalog, self)...)
 	acts.Add(webserver.AgentAccountActions(defs, desk, ledger)...)
 	acts.Add(webserver.AgentImportActions(imports)...)

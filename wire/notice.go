@@ -3,6 +3,7 @@ package wire
 import (
 	"time"
 
+	"github.com/oversire/cli/internal/code/openin"
 	"github.com/oversire/cli/internal/settings"
 )
 
@@ -181,12 +182,5 @@ type Popover struct {
 	Tabs []PopoverTab `json:"tabs"`
 }
 
-// OpenInRequest is the body of POST /v1/open-in. One of Key, Session, Artifact and Logs names the folder.
-type OpenInRequest struct {
-	In       string `json:"in"` // finder or terminal
-	Key      string `json:"key,omitempty"`
-	Session  string `json:"session,omitempty"`
-	Artifact string `json:"artifact,omitempty"`
-	Logs     bool   `json:"logs,omitempty"`
-	File     string `json:"file,omitempty"`
-}
+// OpenInRequest is the body of POST /v1/open-in.
+type OpenInRequest = openin.OpenInRequest

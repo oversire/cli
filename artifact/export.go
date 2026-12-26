@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/http"
 	"net/url"
 	"os"
 	"slices"
@@ -17,28 +16,25 @@ import (
 	"github.com/trebi-ai/trebi-artifacts"
 	"github.com/trebi-ai/trebi-artifacts/chrome"
 
-	"github.com/oversire/cli/server"
+	art "github.com/oversire/cli/internal/artifact"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/wire"
 )
-
-// maxExportBody is the most bytes of the body of POST /v1/artifacts/{id}/export.
-const maxExportBody = 4 << 10
 
 // defaultRenderWait is how long an export waits for the renderer that another export holds.
 const defaultRenderWait = 60 * time.Second
 
-// exportFormats are the formats of the contract, in the order of the menu.
-var exportFormats = []wire.ArtifactExportFormat{
-	wire.ArtifactExportPDF, wire.ArtifactExportPNG, wire.ArtifactExportHTML, wire.ArtifactExportMD, wire.ArtifactExportDOCX,
+// allFormats gives the formats of the contract, in the order of the menu.
+func allFormats() []wire.ArtifactExportFormat {
+	return []wire.ArtifactExportFormat{
+		wire.ArtifactExportPDF, wire.ArtifactExportPNG, wire.ArtifactExportHTML, wire.ArtifactExportMD, wire.ArtifactExportDOCX,
+	}
 }
 
 // Actor is who exports an artifact: the type, the name ("you" or "browser" for a person) and
 // the path of the call (cli, app, web).
-type Actor struct {
-	Type wire.ActorType
-	Name string
-	Via  string
-}
+type Actor = event.Actor
 
 // exportSource is the bundle of an export: its id in the store (<id> or <id>@draft), its
 // number, the end of the file name and its files.
@@ -60,16 +56,10 @@ type exportSource struct {
 func (s *Service) Export(ctx context.Context, ref string, in wire.ArtifactExport, actor Actor) (artifacts.ExportFile, error) {
 	rec, ok := s.book.Resolve(ref)
 	if !ok {
-		return artifacts.ExportFile{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
+		return artifacts.ExportFile{}, app.Refuse(app.NotFound, "No artifact %s.", ref)
 	}
-	if in.Version != 0 && in.Draft {
-		return artifacts.ExportFile{}, server.Refuse(server.Invalid, "Give version or draft, not both.")
-	}
-	if !slices.Contains(exportFormats, in.Format) {
-		return artifacts.ExportFile{}, server.Refuse(server.Invalid, "The format %q is not one of pdf, png, html, md or docx.", in.Format)
-	}
-	if in.Paper != "" && in.Paper != "letter" && in.Paper != "a4" {
-		return artifacts.ExportFile{}, server.Refuse(server.Invalid, "The paper %q is not letter or a4.", in.Paper)
+	if err := checkExport(in); err != nil {
+		return artifacts.ExportFile{}, err
 	}
 	src, err := s.exportSource(rec, in)
 	if err != nil {
@@ -83,7 +73,7 @@ func (s *Service) Export(ctx context.Context, ref string, in wire.ArtifactExport
 	}
 	format := artifacts.ExportFormat(in.Format)
 	if !slices.Contains(formats, format) {
-		return artifacts.ExportFile{}, server.Refuse(server.Invalid, "%s has no format %s. Its formats are %s.", rec.Name, in.Format, joinFormats(formats))
+		return artifacts.ExportFile{}, app.Refuse(app.Invalid, "%s has no format %s. Its formats are %s.", rec.Name, in.Format, joinFormats(formats))
 	}
 	paper := in.Paper
 	if paper == "" {
@@ -91,17 +81,14 @@ func (s *Service) Export(ctx context.Context, ref string, in wire.ArtifactExport
 	}
 	var renderer artifacts.Renderer
 	if format == artifacts.ExportPDF || format == artifacts.ExportPNG {
-		if renderer, err = s.Renderer(); err != nil {
-			return artifacts.ExportFile{}, exportErr(err, s.machine)
-		}
-		if err := s.takeRenderer(ctx); err != nil {
+		if renderer, err = s.holdRenderer(ctx); err != nil {
 			return artifacts.ExportFile{}, err
 		}
 		defer s.Release()
 	}
 	pageURL, err := s.host.ExportURL(ctx, src.id, src.n, s.loopback)
 	if err != nil {
-		return artifacts.ExportFile{}, server.Refuse(server.NotFound, "No version %d of %s.", src.n, rec.Name)
+		return artifacts.ExportFile{}, app.Refuse(app.NotFound, "No version %d of %s.", src.n, rec.Name)
 	}
 	file, err := artifacts.ExportBundle(ctx, src.fsys, artifacts.BundleExport{
 		Format: format, Board: in.Board, Paper: paper, Name: rec.Name + src.suffix, Title: rec.Title,
@@ -114,27 +101,50 @@ func (s *Service) Export(ctx context.Context, ref string, in wire.ArtifactExport
 	return file, nil
 }
 
+// checkExport checks the arguments of an export that do not need the artifact.
+func checkExport(in wire.ArtifactExport) error {
+	if in.Version != 0 && in.Draft {
+		return app.Refuse(app.Invalid, "Give version or draft, not both.")
+	}
+	if !slices.Contains(allFormats(), in.Format) {
+		return app.Refuse(app.Invalid, "The format %q is not one of pdf, png, html, md or docx.", in.Format)
+	}
+	if in.Paper != "" && in.Paper != "letter" && in.Paper != "a4" {
+		return app.Refuse(app.Invalid, "The paper %q is not letter or a4.", in.Paper)
+	}
+	return nil
+}
+
+// holdRenderer gives the renderer and takes it for one render. The caller calls Release.
+func (s *Service) holdRenderer(ctx context.Context) (artifacts.Renderer, error) {
+	renderer, err := s.Renderer()
+	if err != nil {
+		return nil, exportErr(err, s.machine)
+	}
+	return renderer, s.takeRenderer(ctx)
+}
+
 // exportSource picks the bundle of an export: the draft folder, or a saved version of the
 // store. The draft is version 1 of the id <id>@draft, as the host serves it.
 func (s *Service) exportSource(rec Record, in wire.ArtifactExport) (exportSource, error) {
 	n := in.Version
 	if n == 0 {
-		n = latestVersion(rec)
+		n = rec.LatestVersion()
 	}
-	if !in.Draft && (n == 0 || !hasVersion(rec, n)) {
-		return exportSource{}, server.Refuse(server.NotFound, "No version %d of %s.", n, rec.Name)
+	if !in.Draft && (n == 0 || !rec.HasVersion(n)) {
+		return exportSource{}, app.Refuse(app.NotFound, "No version %d of %s.", n, rec.Name)
 	}
 	src := exportSource{n: n, draft: in.Draft}
 	if in.Draft {
-		src.id, src.n, src.suffix = rec.ID+DraftSuffix, 1, "-draft"
+		src.id, src.n, src.suffix = rec.ID+art.DraftSuffix, 1, "-draft"
 	} else {
 		src.id, src.suffix = rec.ID, "-v"+strconv.Itoa(n)
 	}
 	if src.fsys = s.bundleFS(rec, n, in.Draft); src.fsys == nil {
 		if in.Draft {
-			return exportSource{}, server.Refuse(server.NotFound, "%s has no draft.", rec.Name)
+			return exportSource{}, app.Refuse(app.NotFound, "%s has no draft.", rec.Name)
 		}
-		return exportSource{}, server.Refuse(server.NotFound, "No version %d of %s.", n, rec.Name)
+		return exportSource{}, app.Refuse(app.NotFound, "No version %d of %s.", n, rec.Name)
 	}
 	return src, nil
 }
@@ -143,10 +153,10 @@ func (s *Service) exportSource(rec Record, in wire.ArtifactExport) (exportSource
 // It gives nil when they are not on this machine.
 func (s *Service) bundleFS(rec Record, n int, draft bool) fs.FS {
 	if draft {
-		if !s.hasDraft(rec.ID) {
+		if !s.HasDraft(rec.ID) {
 			return nil
 		}
-		return os.DirFS(s.draftDir(rec.ID))
+		return os.DirFS(s.DraftDir(rec.ID))
 	}
 	fsys, err := s.store.FS(rec.ID, n)
 	if err != nil {
@@ -167,7 +177,7 @@ func (s *Service) formatsOf(ctx context.Context, fsys fs.FS) ([]artifacts.Export
 // exportFormats gives the formats of the export of an artifact as the app sees them: the ones
 // of its latest version, else of its draft. A bundle that does not check gives no format.
 func (s *Service) exportFormats(rec Record) []wire.ArtifactExportFormat {
-	n := latestVersion(rec)
+	n := rec.LatestVersion()
 	fsys := s.bundleFS(rec, n, n == 0)
 	if fsys == nil {
 		return nil
@@ -183,8 +193,8 @@ func (s *Service) exportFormats(rec Record) []wire.ArtifactExportFormat {
 	return out
 }
 
-// latestVersion gives the number of the newest saved version of a record, or 0.
-func latestVersion(rec Record) int {
+// LatestVersion gives the number of the newest saved version of a record, or 0.
+func (rec Record) LatestVersion() int {
 	n := 0
 	for _, v := range rec.Versions {
 		if v.N > n {
@@ -192,6 +202,11 @@ func latestVersion(rec Record) int {
 		}
 	}
 	return n
+}
+
+// HasVersion tells if the record has the saved version n.
+func (rec Record) HasVersion(n int) bool {
+	return slices.ContainsFunc(rec.Versions, func(v wire.ArtifactVersion) bool { return v.N == n })
 }
 
 // joinFormats lists formats for a message: pdf, png and html.
@@ -219,11 +234,11 @@ func exportErr(err error, machine string) error {
 	var invalid *artifacts.InvalidError
 	switch {
 	case errors.As(err, &limit):
-		return server.Refuse(server.Invalid, "%s", err)
+		return app.Refuse(app.Invalid, "%s", err)
 	case errors.As(err, &invalid):
-		return server.Refuse(server.Invalid, "%s", strings.TrimPrefix(err.Error(), "invalid artifact: "))
+		return app.Refuse(app.Invalid, "%s", strings.TrimPrefix(err.Error(), "invalid artifact: "))
 	case errors.Is(err, artifacts.ErrNoRenderer):
-		return server.Refuse(server.Unavailable, "No Chrome or Chromium on %s. Install one to export PDF and PNG.", machine)
+		return app.Refuse(app.Unavailable, "No Chrome or Chromium on %s. Install one to export PDF and PNG.", machine)
 	}
 	return err
 }
@@ -254,7 +269,7 @@ func (s *Service) takeRenderer(ctx context.Context) error {
 	case s.renderSlot <- struct{}{}:
 		return nil
 	case <-t.C:
-		return server.Refuse(server.Unavailable, "An export is running. Try again in a minute.")
+		return app.Refuse(app.Unavailable, "An export is running. Try again in a minute.")
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -318,116 +333,4 @@ func (s *Service) exported(ctx context.Context, rec Record, src exportSource, fo
 		what = rec.Name + " draft"
 	}
 	s.event(ctx, rec, wire.ArtifactPut{}, wire.KindArtifactExported, actor.Type, actor.Name, actor.Via, fmt.Sprintf("Exported %s as %s", what, format), payload)
-}
-
-// exportRoute answers POST /v1/artifacts/{id}/export with the file, as an attachment. The
-// actor is an agent when the request has the agent header, else a person.
-func (s *Service) exportRoute(w http.ResponseWriter, r *http.Request) {
-	var in wire.ArtifactExport
-	if !server.Decode(w, r, maxExportBody, "artifact export: ", &in) {
-		return
-	}
-	file, err := s.Export(r.Context(), r.PathValue("id"), in, exportActor(r, s.machine))
-	if err != nil {
-		server.Fail(w, err)
-		return
-	}
-	writeExport(w, file)
-}
-
-// exportActor gives who exports through the API: an agent when the request has the agent
-// header, else a person; through the CLI or the app, as the server saw the call.
-func exportActor(r *http.Request, machine string) Actor {
-	who := server.WhoCalls(r, machine)
-	if who.Type != wire.ActorAgent || who.Name == "" {
-		return Actor{Type: wire.ActorHuman, Name: "you", Via: who.Via}
-	}
-	return Actor{Type: wire.ActorAgent, Name: who.Name, Via: who.Via}
-}
-
-// webExportRoute answers GET /artifacts/{token}/export?format=F[&v=N|&draft=1][&board=P][&paper=X]:
-// the file of an export from the stable link of an artifact. A person who has the link can
-// export, as the person can see the page. An error is JSON {error, message} with the status
-// of the export.
-func (s *Service) webExportRoute(w http.ResponseWriter, r *http.Request) {
-	token := r.PathValue("token")
-	rec, ok := s.book.ByToken(token)
-	if !ok || token == "" {
-		http.NotFound(w, r)
-		return
-	}
-	in, err := exportVersion(r.URL.Query())
-	if err != nil {
-		writeWebExportError(w, server.Refuse(server.Invalid, "%s", err))
-		return
-	}
-	file, err := s.Export(r.Context(), rec.ID, in, Actor{Type: wire.ActorHuman, Name: "browser", Via: "web"})
-	if err != nil {
-		writeWebExportError(w, err)
-		return
-	}
-	writeExport(w, file)
-}
-
-// exportVersion reads the query of the web export. format is required; v names a version;
-// draft is 1 to take the draft folder; board and paper go to the export. Errors: a missing or
-// unknown format, draft with v, or a v that is not a number from 1.
-func exportVersion(q url.Values) (wire.ArtifactExport, error) {
-	in := wire.ArtifactExport{Format: wire.ArtifactExportFormat(q.Get("format")), Board: strings.TrimSpace(q.Get("board")), Paper: q.Get("paper")}
-	switch {
-	case in.Format == "":
-		return in, errors.New("Give format: pdf, png, html, md or docx.")
-	case !slices.Contains(exportFormats, in.Format):
-		return in, fmt.Errorf("The format %q is not one of pdf, png, html, md or docx.", in.Format)
-	}
-	if draft := q.Get("draft"); draft != "" {
-		if draft != "1" && draft != "true" {
-			return in, fmt.Errorf("draft is 1, not %q.", draft)
-		}
-		in.Draft = true
-	}
-	if raw := q.Get("v"); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 {
-			return in, fmt.Errorf("v %q is not a number from 1.", raw)
-		}
-		in.Version = n
-	}
-	if in.Version != 0 && in.Draft {
-		return in, errors.New("Give v or draft, not both.")
-	}
-	return in, nil
-}
-
-// writeExport answers the file of an export as an attachment that no cache keeps.
-func writeExport(w http.ResponseWriter, file artifacts.ExportFile) {
-	h := w.Header()
-	h.Set("Content-Type", file.MIME)
-	h.Set("Content-Disposition", `attachment; filename="`+headerName(file.Name)+`"`)
-	h.Set("Cache-Control", "no-store")
-	h.Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(file.Body)
-}
-
-// headerName keeps a file name safe inside the quotes of a header.
-func headerName(name string) string {
-	return strings.Map(func(r rune) rune {
-		if r == '"' || r == '\\' || r < 0x20 || r == 0x7f {
-			return -1
-		}
-		return r
-	}, name)
-}
-
-// writeWebExportError writes an error of the web export as {error, message}: the kind of a
-// refusal and its text, else internal and the text of the error.
-func writeWebExportError(w http.ResponseWriter, err error) {
-	kind, status := "internal", http.StatusInternalServerError
-	var refusal *server.Refusal
-	if errors.As(err, &refusal) {
-		kind, status = refusal.Kind.String(), server.Status(refusal.Kind)
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	server.WriteJSON(w, status, map[string]string{"error": kind, "message": err.Error()})
 }

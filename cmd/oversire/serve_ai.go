@@ -19,26 +19,26 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/automation"
-	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/aiapi"
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
 	agentwire "github.com/trebi-ai/agent-wire"
 
+	"github.com/oversire/cli/internal/checks/finding"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/ticket"
-	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -60,7 +60,7 @@ type aiServe struct {
 	accounts   *agentaccount.Ledger
 	tokens     *vendors.Accounts
 	poller     *poll.Poller
-	jobs       *poll.Reader
+	jobs       *ci.VendorReader
 	logs       *ci.Logs
 	keeper     *fleet.Keeper
 	acts       *action.Book
@@ -108,7 +108,7 @@ type aiSpend struct {
 }
 
 func (a aiSpend) AddSpend(ctx context.Context, s ai.Spend) error {
-	_, err := a.rows.AppendUsage(ctx, []wire.TokenUsage{{ID: s.ID, At: s.At, Machine: a.machine(), Harness: s.Harness, Model: s.Model,
+	_, err := a.rows.Usage().AppendUsage(ctx, []wire.TokenUsage{{ID: s.ID, At: s.At, Machine: a.machine(), Harness: s.Harness, Model: s.Model,
 		Session: s.Session, Phase: wire.UsageOther, Item: s.Item,
 		Tokens: wire.TokenCounts{Input: s.Input, Output: s.Output, CacheRead: s.CacheRead}}})
 	return err
@@ -309,7 +309,7 @@ func (h sessionHost) read(ctx context.Context, s wire.DaemonSession, p wire.Payl
 		if !h.reg.Has(s.Runtime) {
 			return none, runtime.ErrUnsupported
 		}
-		res, err := h.reg.Do(ctx, wire.WorkOrder{Runtime: s.Runtime, Payload: p})
+		res, err := h.reg.Do(ctx, s.Runtime, runtime.Order{}, p)
 		if res == nil {
 			return none, err
 		}

@@ -1,11 +1,14 @@
 package proc
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
+	"syscall"
+	"time"
 )
 
 // Runner runs one child process. Local is the real one.
@@ -77,6 +80,31 @@ func (g Git) Changed(ctx context.Context, repo, dir string) ([]string, error) {
 		return nil, err
 	}
 	return Lines(diff + "\n" + untracked), nil
+}
+
+// TermGit runs git with a stop by SIGTERM. Git removes its lock files on SIGTERM.
+type TermGit struct{}
+
+// Run gives stdout without the final newline. env entries (KEY=value) go on top of the env of the daemon.
+// An error carries the first line of stderr.
+func (TermGit) Run(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	if len(env) > 0 {
+		cmd.Env = append(cmd.Environ(), env...)
+	}
+	// Windows has no SIGTERM, so the kill after WaitDelay stops git there.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = 2 * time.Second
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		msg, _, _ := strings.Cut(strings.TrimSpace(errb.String()), "\n")
+		if msg == "" {
+			return "", err
+		}
+		return "", errors.New(msg)
+	}
+	return strings.TrimSuffix(out.String(), "\n"), nil
 }
 
 // Lines gives the lines of s that are not blank, trimmed.

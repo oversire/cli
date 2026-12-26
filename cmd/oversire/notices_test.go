@@ -10,10 +10,10 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/fleet"
 
+	"github.com/oversire/cli/internal/code/openin"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/notices"
-	"github.com/oversire/cli/openin"
 	"github.com/oversire/cli/popover"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/statuslight"
@@ -67,7 +67,7 @@ func TestNoticeCommands(t *testing.T) {
 	same := func(h http.HandlerFunc) http.HandlerFunc { return h }
 	mux := http.NewServeMux()
 	for _, routes := range [][]server.Route{desk.Routes(same), light.Routes(same), pop.Routes(same), webserver.NewHandoffs(now).Routes(),
-		openin.Folders{Machine: "mbp", GOOS: "plan9", Logs: t.TempDir()}.Routes()} {
+		webserver.NewOpenRoutes(openin.Folders{Machine: "mbp", GOOS: "plan9", Logs: t.TempDir()}).Routes()} {
 		for _, r := range routes {
 			mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
 				r.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true})))

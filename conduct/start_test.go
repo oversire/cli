@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/ci"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -143,7 +143,7 @@ func TestStartActions(t *testing.T) {
 					}
 					return action.Answer{Data: json.RawMessage(fakeScopes[in.Epic+in.Key])}, nil
 				}})
-			routes := NewRoutes(homeEngine(t, tc.runs...), ci.NewForward(homeIs{}, nil), "mbp", nil).WithLaunch(r.sessions, r.sessions, homeIs{}).
+			routes := NewRoutes(homeEngine(t, tc.runs...), webserver.NewForward(homeIs{}, nil), "mbp", nil).WithLaunch(r.sessions, r.sessions, homeIs{}).
 				WithAgents(func() ([]wire.AgentView, error) {
 					return []wire.AgentView{{Def: wire.AgentDef{Name: "codex-general", Account: "codex:glm"}}}, nil
 				})

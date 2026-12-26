@@ -8,6 +8,7 @@ import (
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -22,9 +23,9 @@ type Sessions interface {
 	Get(id string) (wire.DaemonSession, bool)
 }
 
-// HookSink takes the payload of `oversire hook <harness>` (hooks.Ingest) and gives the answer.
+// HookSink takes the payload of `oversire hook <harness>` (sessionhooks.Ingest) and gives the answer.
 type HookSink interface {
-	Ingest(ctx context.Context, harness string, call HookCall) (wire.HookAnswer, error)
+	Ingest(ctx context.Context, harness string, call session.HookCall) (wire.HookAnswer, error)
 }
 
 // Verifier checks group credentials (group.Store).
@@ -44,6 +45,7 @@ type (
 	Who         = event.Actor
 	Refusal     = app.Refusal
 	RefusalKind = app.Kind
+	Members     = webserver.Members
 )
 
 const (
@@ -64,6 +66,8 @@ const (
 )
 
 var (
+	OnMember   = webserver.OnMember
+	writes     = webserver.Writes
 	WithCaller = webserver.WithCaller
 	CallerFrom = webserver.CallerFrom
 	WhoCalls   = webserver.WhoCalls

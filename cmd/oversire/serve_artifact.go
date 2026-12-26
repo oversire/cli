@@ -10,6 +10,7 @@ import (
 	artifacts "github.com/trebi-ai/trebi-artifacts"
 
 	"github.com/oversire/cli/artifact"
+	art "github.com/oversire/cli/internal/artifact"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/ask"
 	webui "github.com/oversire/cli/web"
@@ -23,7 +24,7 @@ func (c *cli) buildArtifacts(ctx context.Context, p *parts) error {
 	// The artifacts of the daemon: the store, the This Mac host page, the comments and the routes.
 	artifactsDir := filepath.Join(data, "artifacts")
 	var artifactSvc *artifact.Service
-	artComments, err := artifact.OpenCommentStore(artifactsDir, time.Now, func(ch artifact.CommentChange) {
+	artComments, err := art.OpenCommentStore(artifactsDir, time.Now, func(ch art.CommentChange) {
 		if artifactSvc != nil {
 			artifactSvc.CommentChanged(ch)
 		}
@@ -36,7 +37,7 @@ func (c *cli) buildArtifacts(ctx context.Context, p *parts) error {
 		return err
 	}
 	// The page features of This Mac (OVERSIRE-1007): the documents, the uploads and the reader.
-	pageData, err := artifact.OpenPageData(artifactsDir, time.Now)
+	pageData, err := art.OpenPageData(artifactsDir, time.Now)
 	if err != nil {
 		return err
 	}
@@ -52,14 +53,14 @@ func (c *cli) buildArtifacts(ctx context.Context, p *parts) error {
 		Handlers: map[artifacts.Capability]artifacts.Handler{
 			artifacts.CapDB:     pageData,
 			artifacts.CapAssets: pageData.Assets(),
-			artifacts.CapUser:   artifact.User{Name: artifact.OwnerName()},
+			artifacts.CapUser:   art.User{Name: art.OwnerName()},
 		},
 	})
 	if err != nil {
 		return err
 	}
 	// The asker comes before the artifact service: the link of an artifact asks it who can get a message.
-	asker := ask.NewAsker(book, screen, askRuntimes{reg}, time.Now)
+	asker := ask.NewAsker(book, screen, reg, time.Now)
 	// The renderer of an export loads the page from the loopback port of this daemon.
 	artifactSvc, err = artifact.NewService(artifact.Deps{Root: artifactsDir, Store: artStore, Host: artHost, Machine: cfg.Machine(),
 		Home:     func() string { _, home := store.Info(); return home },
@@ -74,9 +75,10 @@ func (c *cli) buildArtifacts(ctx context.Context, p *parts) error {
 	// The hooks of Claude Code and the OpenCode plugin take a batch of comments from the artifact service.
 	ingest.WithInbox(artifactSvc.Feedback())
 	prefs.shareTargets(artifactSvc, syncer)
-	srv.Handle(artifactSvc.Routes()...)
+	artifactRoutes := artifact.NewRoutes(artifactSvc)
+	srv.Handle(artifactRoutes.Routes()...)
 	srv.Handle(webserver.SessionAccountRoutes(accounts)...)
-	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/artifact-snapshots/", "/share/", "/bridge", "/bridge/confirm"}, artifactSvc.Web())
+	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/artifact-snapshots/", "/share/", "/bridge", "/bridge/confirm"}, artifactRoutes.Web())
 	srv.HandleWeb([]string{"/ui/", "/{$}"}, webui.NewHandler(webui.Dist(), srv.PageOrigin))
 	opener := webserver.NewOpener(srv, store, capt, time.Now)
 	opener.Log = c.log

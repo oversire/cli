@@ -14,30 +14,31 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/alerts"
-	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/catalog"
 	"github.com/oversire/cli/enhance"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/groom"
-	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/session/hooks"
 
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session/questions"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/problems"
 	"github.com/oversire/cli/projecticon"
-	"github.com/oversire/cli/questions"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
 
+	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/vendors"
 	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/update"
-	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -179,7 +180,7 @@ func itemContext(o work.ContextOptions, starts *launch.Desk, asked *questions.Bo
 		})
 		return out
 	}
-	o.Questions = func(key string) []work.QuestionFact {
+	o.Questions = func(key string) []session.QuestionFact {
 		ctx, cancel := context.WithTimeout(context.Background(), contextWait)
 		defer cancel()
 		return asked.Of(ctx, key)
@@ -289,7 +290,7 @@ type webPrefs struct {
 	backup   func() string // the fault of the backup, or ""
 }
 
-// forwarder sends a route of a member to the home (ci.Forward).
+// forwarder sends a route of a member to the home (server.Forward).
 type forwarder interface {
 	Wrap(http.HandlerFunc) http.HandlerFunc
 }

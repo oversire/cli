@@ -14,7 +14,6 @@ import (
 	"io/fs"
 	"log"
 	"math"
-	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -28,7 +27,7 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
-	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/internal/core/app"
 )
 
 // The sizes of the crops and the limits of their queue and route: the side of the square around
@@ -42,7 +41,7 @@ const (
 	cropBigSide   = 1000
 	cropBoardWide = 480
 	cropQueueMost = 1024
-	maxCropWait   = 60 * time.Second
+	MaxCropWait   = 60 * time.Second
 )
 
 // The end of the file name of a crop picture and of the copy of the DOM.
@@ -169,7 +168,7 @@ func (c *crops) work(ctx context.Context, com artifacts.Comment) {
 	if ctx.Err() != nil {
 		return
 	}
-	if server.NotFound.Of(err) {
+	if app.NotFound.Of(err) {
 		// The person deleted the pending comment during the render.
 		c.drop(com.ArtifactID, com.ID)
 		return
@@ -467,12 +466,13 @@ func (c *crops) save(com artifacts.Comment, img image.Image) (artifacts.CommentC
 // changes nothing. The square moves inside the picture at an edge. A small picture is whole.
 // Errors: errTurned; the errors of the decode.
 func cutPicture(raw []byte, pt artifacts.ImagePoint) (image.Image, error) {
-	switch http.DetectContentType(raw) {
-	case "image/png", "image/gif":
-	case "image/jpeg":
-		if exifOrientation(raw) != 1 {
-			return nil, errTurned
-		}
+	// A bad file of a known format gets its format too: Decode then gives the error.
+	_, format, _ := image.DecodeConfig(bytes.NewReader(raw))
+	// The magics that image has for GIF and JPEG also match bytes that are not such a file.
+	switch {
+	case format == "png":
+	case format == "gif" && (bytes.HasPrefix(raw, []byte("GIF87a")) || bytes.HasPrefix(raw, []byte("GIF89a"))):
+	case format == "jpeg" && bytes.HasPrefix(raw, []byte("\xff\xd8\xff")) && exifOrientation(raw) == 1:
 	default:
 		return nil, errTurned
 	}
@@ -541,11 +541,11 @@ func tiffOrientation(t []byte) int {
 
 // The colors of the mark: the orange of Okabe-Ito, the same at 12% for the fill of a region,
 // and a white edge. The mark shows on dark and on light, and its shape tells the kind.
-var (
-	markColor = color.NRGBA{R: 0xe6, G: 0x9f, B: 0x00, A: 0xff}
-	markFill  = color.NRGBA{R: 0xe6, G: 0x9f, B: 0x00, A: 0x1f}
-	markEdge  = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
-)
+func markColor() color.NRGBA { return color.NRGBA{R: 0xe6, G: 0x9f, B: 0x00, A: 0xff} }
+
+func markFill() color.NRGBA { return color.NRGBA{R: 0xe6, G: 0x9f, B: 0x00, A: 0x1f} }
+
+func markEdge() color.NRGBA { return color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff} }
 
 // markArm is the half length of the cross of a pixel, in pixels of the crop.
 const markArm = 12
@@ -568,7 +568,7 @@ func (m mark) draw(dst draw.Image) {
 	}
 	px := func(v float64) int { return int(math.Round((v - m.clip.X) * m.scale)) }
 	py := func(v float64) int { return int(math.Round((v - m.clip.Y) * m.scale)) }
-	orange, white := image.NewUniform(markColor), image.NewUniform(markEdge)
+	orange, white := image.NewUniform(markColor()), image.NewUniform(markEdge())
 	if m.kind == artifacts.AnchorPoint {
 		x, y, r := px(m.at.X), py(m.at.Y), int(markArm*m.scale)
 		draw.Draw(dst, image.Rect(x-r, y-1, x+r+1, y+2), white, image.Point{}, draw.Src)
@@ -579,7 +579,7 @@ func (m mark) draw(dst draw.Image) {
 	}
 	box := image.Rect(px(m.box.X), py(m.box.Y), px(m.box.X+m.box.W), py(m.box.Y+m.box.H))
 	if m.kind == artifacts.AnchorRegion {
-		draw.Draw(dst, box, image.NewUniform(markFill), image.Point{}, draw.Over)
+		draw.Draw(dst, box, image.NewUniform(markFill()), image.Point{}, draw.Over)
 	}
 	// The outline is the box filled, with its inside put back.
 	inside := image.NewNRGBA(image.Rect(0, 0, box.Dx()-2, box.Dy()-2))
@@ -587,4 +587,29 @@ func (m mark) draw(dst draw.Image) {
 	draw.Draw(dst, box.Inset(-1), white, image.Point{}, draw.Src)
 	draw.Draw(dst, box, orange, image.Point{}, draw.Src)
 	draw.Draw(dst, box.Inset(1), inside, image.Point{}, draw.Src)
+}
+
+// CropPNG reads the picture of a crop that is ready. Errors: Refuse NotFound when the comment
+// has no crop, with the reason, or when its picture is not on this machine; Refuse Unavailable
+// when the crop is still in the queue.
+func (s *Service) CropPNG(com artifacts.Comment) ([]byte, error) {
+	crop := noCrop("The daemon made no crop for it.")
+	if com.ParentID != "" {
+		crop = noCrop("A reply has no crop.")
+	}
+	if com.Crop != nil {
+		crop = *com.Crop
+	}
+	switch crop.State {
+	case artifacts.CropQueued:
+		return nil, app.Refuse(app.Unavailable, "The crop of %s is still in the queue.", com.ID)
+	case artifacts.CropReady:
+	default:
+		return nil, app.Refuse(app.NotFound, "%s has no crop: %s", com.ID, crop.Reason)
+	}
+	raw, err := os.ReadFile(s.crops.file(com.ArtifactID, com.ID, cropExt))
+	if err != nil {
+		return nil, app.Refuse(app.NotFound, "The crop of %s is not on this machine.", com.ID)
+	}
+	return raw, nil
 }

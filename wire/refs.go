@@ -2,14 +2,17 @@
 package wire
 
 import (
-	"encoding/json"
-
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/vendors"
 )
 
 type (
 	AccountID = vendors.AccountID
 	PersonRef = vendors.PersonRef
+	RepoRef   = vendors.RepoRef
+	RunRef    = checks.RunRef
+	JobRef    = checks.JobRef
 )
 
 // PersonDetail is one person, joined from trackers, code hosts and machines.
@@ -22,37 +25,9 @@ type PersonDetail struct {
 	Machines []string `json:"machines,omitempty"`
 }
 
-type RepoRef struct {
-	Account AccountID `json:"account"`
-	Path    string    `json:"path"` // "org/repo"
-	URL     string    `json:"url"`
-}
-
 // ChangeRef is a pull request or a merge request.
-type ChangeRef struct {
-	Repo   RepoRef `json:"repo"`
-	Number int     `json:"number"`
-	URL    string  `json:"url"`
-}
+type ChangeRef = code.ChangeRef
 
-type RunRef struct {
-	Account AccountID `json:"account"`
-	Repo    *RepoRef  `json:"repo,omitempty"`
-	ID      string    `json:"id"`
-	Attempt int       `json:"attempt"`
-}
+var ChangeSubject = code.ChangeSubject
 
-type JobRef struct {
-	Run RunRef `json:"run"`
-	ID  string `json:"id"`
-}
-
-func ChangeSubject(r ChangeRef) SubjectRef {
-	b, _ := json.Marshal(r)
-	return SubjectRef{Kind: "change", Ref: b}
-}
-
-func RunSubject(r RunRef) SubjectRef {
-	b, _ := json.Marshal(r)
-	return SubjectRef{Kind: "run", Ref: b}
-}
+var RunSubject = checks.RunSubject

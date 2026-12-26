@@ -17,16 +17,16 @@ import (
 
 	"github.com/oversire/cli/allow"
 	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/internal/adapter/orca"
+	"github.com/oversire/cli/internal/code/wtgroup"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/orders"
-	"github.com/oversire/cli/runtime"
-	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/service"
 	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/wtgroup"
 )
 
 const (
@@ -138,7 +138,7 @@ func (c *cli) run(ctx context.Context) error {
 	// One allow list, journal and order runner for the hub path and the direct path.
 	allowList := allow.File{Path: c.paths.Allow()}
 	journal := hub.OpenJournal(c.paths.Journal())
-	runner := orders.NewRunner(reg, allowList, journal, time.Now)
+	runner := orders.NewRunner(orderRuntimes{reg}, allowList, journal, time.Now)
 	// The hub token serves the runner and the cloud alert reports.
 	var token string
 	if cfg.Paired() {
@@ -151,7 +151,7 @@ func (c *cli) run(ctx context.Context) error {
 	}
 	if cfg.Has(config.RoleRunner) && cfg.Paired() {
 		state := config.NewStateFile(c.paths.State(), config.State{Device: cfg.Device, Hub: cfg.Hub, Version: version})
-		client = hub.NewClient(cfg.Hub, token, version, reg, allowList, journal, state)
+		client = hub.NewClient(cfg.Hub, token, version, orderRuntimes{reg}, allowList, journal, state)
 		client.Log = c.log
 		runner = client.Runner()
 		reps.add(client)
@@ -272,6 +272,13 @@ func (c *cli) hubTask(client *hub.Client) func(context.Context) error {
 		}
 		return err
 	}
+}
+
+// orderRuntimes gives the work orders of the hub and of the apps to the runtimes.
+type orderRuntimes struct{ *runtime.Registry }
+
+func (o orderRuntimes) Do(ctx context.Context, w wire.WorkOrder) (*wire.WorkOrderResult, error) {
+	return o.Registry.Do(ctx, w.Runtime, runtime.Order{ID: w.ID, ExpiresAt: w.ExpiresAt}, w.Payload)
 }
 
 // reports passes the session reports of the oversire runtime to the sinks that the daemon makes after the runtime:
