@@ -387,7 +387,7 @@ func TestSessionStartedNamesTheAgentAndTheEnvKeys(t *testing.T) {
 
 func TestWorkerRowsWriteEachChangeOnce(t *testing.T) {
 	st, w := open(t)
-	r := NewWorkerRows(w)
+	r := worker.NewRows(w)
 	at := time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC)
 	rec := worker.Record{Session: "w1", Key: "work:OVERSIRE-12", Harness: "codex", Model: "gpt-5", Overseer: "ov1"}
 	started := worker.Change{Kind: wire.KindWorkerStarted, Record: rec, Actor: worker.ActorOverseer, Session: "ov1", At: at,

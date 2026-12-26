@@ -107,7 +107,7 @@ func (c *cli) buildRunners(ctx context.Context, p *parts) error {
 	p.runbooks.Groups = bindings.GroupPath
 	stepRoutes := runbook.NewRoutes(p.runbooks, func() string { _, home := store.Info(); return home }).Routes()
 	srv.Handle(onMember(store, stepRoutes, "POST /v1/runbook-runs/{id}/steps/{step}/done")...)
-	workers := worker.NewEngine(worker.NewStore(filepath.Join(data, "worker-sessions")), book, reg, review.NewGit(c.cmds), runner, reg, capture.NewWorkerRows(capt).OnChange, time.Now).
+	workers := worker.NewEngine(worker.NewStore(filepath.Join(data, "worker-sessions")), book, reg, review.NewGit(c.cmds), runner, reg, worker.NewRows(capt).OnChange, time.Now).
 		WithPace(pace.NewStarts(accBook, paceBook, store, nil, capt))
 	workers.Log = c.log
 	srv.Handle(webserver.NewWorkerRoutes(workers).Routes()...)

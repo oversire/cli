@@ -46,5 +46,6 @@ const (
 
 var (
 	NewEngine = worker.NewEngine
+	NewRows   = worker.NewRows
 	NewStore  = worker.NewStore
 )
