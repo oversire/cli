@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/aijobs"
+	"github.com/oversire/cli/internal/flow/aijobs"
 	"github.com/oversire/cli/provider"
 )
 

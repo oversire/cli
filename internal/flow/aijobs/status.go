@@ -15,13 +15,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 const (
@@ -40,12 +41,12 @@ const (
 type World struct {
 	Sessions *session.Book
 	// Others gives the sessions of the machine that runs the sessions, when that is another machine.
-	Others  func() []wire.DaemonSession
-	History func(ctx context.Context, s wire.DaemonSession, b wire.HistoryBudget) (wire.SessionDigest, error)
-	Screen  func(ctx context.Context, s wire.DaemonSession) ([]string, error) // the visible lines
+	Others  func() []session.DaemonSession
+	History func(ctx context.Context, s session.DaemonSession, b session.HistoryBudget) (session.SessionDigest, error)
+	Screen  func(ctx context.Context, s session.DaemonSession) ([]string, error) // the visible lines
 	Board   *work.Board
 	Links   func(key string) (pr, ci string) // the words of the item
-	Rows    func(ctx context.Context, q wire.EventQuery) (wire.EventPage, error)
+	Rows    func(ctx context.Context, q event.EventQuery) (event.EventPage, error)
 }
 
 // Record is the status of the session of one item: the JSON of SessionStatus of the app.
@@ -67,7 +68,7 @@ type Record struct {
 }
 
 // Reads tells that the record is of the last message of the session.
-func (r Record) Reads(s wire.DaemonSession) bool { return r.Message == messageHash(s.LastMessage) }
+func (r Record) Reads(s session.DaemonSession) bool { return r.Message == messageHash(s.LastMessage) }
 
 // Reply is the status that the AI gave.
 type Reply struct {
@@ -129,24 +130,24 @@ func (j *Status) Run(ctx context.Context) error {
 }
 
 // Actions gives status.refresh and the actions of a result.
-func (j *Status) Actions() []action.Spec {
-	return append([]action.Spec{{ID: "status.refresh", Title: "Read the status of a session again", Kind: action.Change, Command: "session refresh",
+func (j *Status) Actions() []app.Action {
+	return append([]app.Action{{ID: "status.refresh", Title: "Read the status of a session again", Kind: app.ActionChange, Command: "session refresh",
 		Help: "Reads the session of each item with AI and writes its status, also while the session works. Give keys or all.",
-		Args: []action.Arg{{Name: "keys", Type: action.Strings, Help: "The keys of the items."},
-			{Name: "all", Type: action.Bool, Help: "Read the open session of each item that is not done."}},
+		Args: []app.ActionArg{{Name: "keys", Type: app.ArgStrings, Help: "The keys of the items."},
+			{Name: "all", Type: app.ArgBool, Help: "Read the open session of each item that is not done."}},
 		Run: j.refresh}}, j.resultActions()...)
 }
 
-func (j *Status) refresh(ctx context.Context, c action.Call) (action.Answer, error) {
+func (j *Status) refresh(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in struct {
 		Keys []string
 		All  bool
 	}
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	if in.All == (len(in.Keys) > 0) {
-		return action.Answer{}, action.NotAllowed("Give the keys of items, or all.")
+		return app.Answer{}, app.NotAllowed("Give the keys of items, or all.")
 	}
 	all := j.sessions()
 	if in.All {
@@ -170,7 +171,7 @@ func (j *Status) refresh(ctx context.Context, c action.Call) (action.Answer, err
 	}
 	reads.Wait()
 	records = slices.DeleteFunc(records, func(r Record) bool { return r.ID == "" })
-	return action.Answer{Summary: fmt.Sprintf("Read the status of %d sessions.", len(records)), Data: records}, errors.Join(failed...)
+	return app.Answer{Summary: fmt.Sprintf("Read the status of %d sessions.", len(records)), Data: records}, errors.Join(failed...)
 }
 
 // Read reads the session of one item for a person, also while it works.
@@ -178,19 +179,19 @@ func (j *Status) Read(ctx context.Context, key string) (Record, error) {
 	return j.now(ctx, strings.ToUpper(key), j.sessions())
 }
 
-func (j *Status) now(ctx context.Context, key string, all map[string]wire.DaemonSession) (Record, error) {
+func (j *Status) now(ctx context.Context, key string, all map[string]session.DaemonSession) (Record, error) {
 	s, ok := all[key]
 	switch {
 	case !j.on():
-		return Record{}, action.NotAllowed("The status needs AI. Set the AI mode and the agent checks in Settings.")
+		return Record{}, app.NotAllowed("The status needs AI. Set the AI mode and the agent checks in Settings.")
 	case !ok:
-		return Record{}, action.NotAllowed("%s has no session.", key)
+		return Record{}, app.NotAllowed("%s has no session.", key)
 	}
 	if err := j.closed(key, s); err != nil {
 		return Record{}, err
 	}
 	if !j.claim(key, "") {
-		return Record{}, action.NotAllowed("A read of %s runs now.", key)
+		return Record{}, app.NotAllowed("A read of %s runs now.", key)
 	}
 	defer j.release(key)
 	r, err := j.read(ctx, key, s, manual, nil)
@@ -206,7 +207,7 @@ func (j *Status) on() bool {
 }
 
 // sessions gives the most urgent session of each item.
-func (j *Status) sessions() map[string]wire.DaemonSession {
+func (j *Status) sessions() map[string]session.DaemonSession {
 	all := j.w.Sessions.All()
 	if j.w.Others != nil {
 		all = append(all, j.w.Others()...)
@@ -215,13 +216,13 @@ func (j *Status) sessions() map[string]wire.DaemonSession {
 }
 
 // closed tells why no read of the session can run.
-func (j *Status) closed(key string, s wire.DaemonSession) error {
+func (j *Status) closed(key string, s session.DaemonSession) error {
 	switch s.State {
-	case wire.PhaseStarting, wire.PhaseFailed, wire.PhaseLimited:
-		return action.NotAllowed("The session of %s is %s.", key, s.State)
+	case session.PhaseStarting, session.PhaseFailed, session.PhaseLimited:
+		return app.NotAllowed("The session of %s is %s.", key, s.State)
 	}
-	if item, err := j.w.Board.Item(key); err == nil && j.w.Board.Category(item) == provider.StatusDone {
-		return action.NotAllowed("%s is done.", key)
+	if item, err := j.w.Board.Item(key); err == nil && j.w.Board.Category(item) == source.StatusDone {
+		return app.NotAllowed("%s is done.", key)
 	}
 	return nil
 }
@@ -241,14 +242,14 @@ func (j *Status) look(ctx context.Context, reads *sync.WaitGroup) {
 		reads.Go(func() {
 			defer j.release(key)
 			if _, err := j.read(ctx, key, s, trigger, lines); err != nil && ctx.Err() == nil {
-				j.o.Log.Warn("ai: status", "key", key, "err", err)
+				j.o.Log.WarnContext(ctx, "ai: status", "key", key, "err", err)
 			}
 		})
 	}
 }
 
 // due gives the trigger that holds, or "", with the mark of the try and the screen when due read it.
-func (j *Status) due(ctx context.Context, key string, s wire.DaemonSession) (trigger, mark string, lines []string) {
+func (j *Status) due(ctx context.Context, key string, s session.DaemonSession) (trigger, mark string, lines []string) {
 	r, raw := j.stored(key)
 	have, msg := raw != nil, messageHash(s.LastMessage)
 	decisions := j.decisions(ctx, key)
@@ -256,13 +257,13 @@ func (j *Status) due(ctx context.Context, key string, s wire.DaemonSession) (tri
 	if len(decisions) > 0 {
 		last = decisions[len(decisions)-1].ID
 	}
-	ended := s.State == wire.PhaseDone || s.State == wire.PhaseWaiting
+	ended := s.State == session.PhaseDone || s.State == session.PhaseWaiting
 	switch {
 	case ended && (!have || r.Message != msg):
 		return turnEnd, "|" + msg + "|" + last, nil
 	case have && last != "" && decisions[len(decisions)-1].At.After(r.At):
 		return decision, "|" + msg + "|" + last, nil
-	case s.State != wire.PhaseWorking:
+	case s.State != session.PhaseWorking:
 		return "", "", nil
 	}
 	seen, lines, ok := j.quiet(ctx, s)
@@ -281,7 +282,7 @@ func (j *Status) due(ctx context.Context, key string, s wire.DaemonSession) (tri
 
 // quiet tells if the screen of a working session did not change for the quiet time. It reads the screen each
 // minute, only of a session that sent no hook for that time.
-func (j *Status) quiet(ctx context.Context, s wire.DaemonSession) (string, []string, bool) {
+func (j *Status) quiet(ctx context.Context, s session.DaemonSession) (string, []string, bool) {
 	wait := time.Duration(j.o.Settings.Now().Agents.QuietMinutes * float64(time.Minute))
 	now := j.o.Now()
 	j.mu.Lock()
@@ -292,7 +293,7 @@ func (j *Status) quiet(ctx context.Context, s wire.DaemonSession) (string, []str
 	}
 	lines, err := j.w.Screen(ctx, s)
 	if err != nil {
-		j.o.Log.Debug("ai: status: screen", "session", s.ID, "err", err)
+		j.o.Log.DebugContext(ctx, "ai: status: screen", "session", s.ID, "err", err)
 		return "", nil, false
 	}
 	seen := screen{text: screenText(lines), since: s.UpdatedAt, updated: s.UpdatedAt, read: now}
@@ -365,14 +366,14 @@ func (j *Status) Records() []Record {
 }
 
 // decisions gives the answers and reviews of a person after the last turn of the item, oldest first.
-func (j *Status) decisions(ctx context.Context, key string) []wire.Event {
-	q := wire.EventQuery{Item: key, Kinds: []string{wire.KindTurnEnded, wire.KindTurnInterrupted,
-		wire.KindQuestionAnswered, wire.KindReviewApproved, wire.KindReviewUnapproved}}
-	var rows []wire.Event
+func (j *Status) decisions(ctx context.Context, key string) []event.Record {
+	q := event.EventQuery{Item: key, Kinds: []string{session.KindTurnEnded, session.KindTurnInterrupted,
+		session.KindQuestionAnswered, review.KindReviewApproved, review.KindReviewUnapproved}}
+	var rows []event.Record
 	for {
 		page, err := j.w.Rows(ctx, q)
 		if err != nil {
-			j.o.Log.Warn("ai: status: events", "key", key, "err", err)
+			j.o.Log.WarnContext(ctx, "ai: status: events", "key", key, "err", err)
 			return nil
 		}
 		rows = append(rows, page.Events...)
@@ -381,13 +382,13 @@ func (j *Status) decisions(ctx context.Context, key string) []wire.Event {
 		}
 		q.After = page.Next
 	}
-	slices.SortStableFunc(rows, func(a, b wire.Event) int { return a.At.Compare(b.At) })
-	var out []wire.Event
+	slices.SortStableFunc(rows, func(a, b event.Record) int { return a.At.Compare(b.At) })
+	var out []event.Record
 	for _, e := range rows {
 		switch {
-		case e.Kind == wire.KindTurnEnded || e.Kind == wire.KindTurnInterrupted:
+		case e.Kind == session.KindTurnEnded || e.Kind == session.KindTurnInterrupted:
 			out = nil
-		case e.ActorType == wire.ActorHuman:
+		case e.ActorType == event.ActorHuman:
 			out = append(out, e)
 		}
 	}
@@ -395,50 +396,92 @@ func (j *Status) decisions(ctx context.Context, key string) []wire.Event {
 }
 
 // read makes the AI call of one session and writes the record. lines is the screen when the caller read it.
-func (j *Status) read(ctx context.Context, key string, s wire.DaemonSession, trigger string, lines []string) (Record, error) {
+func (j *Status) read(ctx context.Context, key string, s session.DaemonSession, trigger string, lines []string) (Record, error) {
 	old, before := j.stored(key)
 	msg, now := messageHash(s.LastMessage), j.o.Now()
-	title, body, status := "", "", "unknown"
-	var subject *wire.SubjectRef
-	if item, err := j.w.Board.Item(key); err == nil {
-		title, body, status = item.Item.Title, item.Item.Body, categoryWords[j.w.Board.Category(item)]
-		ref := wire.ItemSubject(item.Ref())
-		subject = &ref
-	}
-
-	var digest *wire.SessionDigest
-	partial := ""
-	chars := historyChars
-	switch d, err := j.w.History(ctx, s, wire.HistoryBudget{MaxChars: &chars}); {
-	case err == nil:
-		digest = &d
-	case !errors.Is(err, runtime.ErrUnsupported):
-		partial = "The history read failed: " + err.Error()
-	}
-	live := s.State == wire.PhaseWorking || digest == nil
-	text := ""
-	if live {
-		if lines == nil {
-			var err error
-			if lines, err = j.w.Screen(ctx, s); err != nil {
-				j.o.Log.Debug("ai: status: screen", "session", s.ID, "err", err)
-			}
-		}
-		text = screenText(lines)
-	}
-
+	seen := j.see(ctx, key, s, lines)
 	decisions := j.decisions(ctx, key)
-	since := s.UpdatedAt
-	j.mu.Lock()
-	if seen, ok := j.screens[s.ID]; ok && seen.updated.Equal(s.UpdatedAt) {
-		since = seen.since
+	since := j.quietSince(s)
+	phase, state := phaseWords(s.State, trigger, old, msg, decisions)
+	pr, ci := j.w.Links(key)
+	earlier, last, turns := history(seen.digest)
+	input := ai.AIInput{Context: map[string]string{
+		"key": key, "title": seen.title, "status": seen.status, "description": clip(seen.body, 8000, ""), "turns": turns,
+		"earlier": earlier, "last": last, "screen": tail(seen.screen, 2000), "state": state,
+		"idle": strconv.Itoa(int(now.Sub(since) / time.Minute)), "ci": ci, "pr": pr, "previous": old.Reply.Headline,
+		"decisions": decisionLines(decisions, now),
+	}}
+	reply, err := j.askStatus(ctx, key, trigger, ai.AITask{Schema: 1, ID: "status:" + key, Kind: "status", Subject: seen.subject, Input: input})
+	if err != nil {
+		return Record{}, err
 	}
-	j.mu.Unlock()
-	phase, state := "working", "Working"
+	r := Record{ID: app.RandomHex(8), Key: key, Reply: reply, At: j.o.Now().UTC().Truncate(time.Millisecond), Trigger: trigger,
+		ByAI: true, Phase: phase, Message: msg, Since: since.UTC().Truncate(time.Millisecond),
+		Read: readText(seen.digest, seen.body != "", seen.live), Handled: "open", Partial: seen.partial}
+	// With the AI mode auto, a quiet session with a done result frees its queue slot with no question (OVERSIRE-1296).
+	if phase == "quiet" && reply.State == "done" && j.hooks.Release != nil && j.o.Settings.Now().Agents.AIMode == "auto" {
+		approved(&r)
+		j.hooks.Release(key)
+	}
+	return j.put(r, before)
+}
+
+// sight is what one read sees of a session and of its item.
+type sight struct {
+	title, body, status string
+	subject             *event.SubjectRef
+	digest              *session.SessionDigest
+	partial             string
+	live                bool // the screen is a part of the input
+	screen              string
+}
+
+// see reads the item, the history and, for a session that works or has no history, the screen.
+func (j *Status) see(ctx context.Context, key string, s session.DaemonSession, lines []string) sight {
+	v := sight{status: "unknown"}
+	if item, err := j.w.Board.Item(key); err == nil {
+		v.title, v.body, v.status = item.Item.Title, item.Item.Body, categoryWords[j.w.Board.Category(item)]
+		ref := session.ItemSubject(item.Ref())
+		v.subject = &ref
+	}
+	chars := historyChars
+	switch d, err := j.w.History(ctx, s, session.HistoryBudget{MaxChars: &chars}); {
+	case err == nil:
+		v.digest = &d
+	case !errors.Is(err, runtime.ErrUnsupported):
+		v.partial = "The history read failed: " + err.Error()
+	}
+	v.live = s.State == session.PhaseWorking || v.digest == nil
+	if !v.live {
+		return v
+	}
+	if lines == nil {
+		var err error
+		if lines, err = j.w.Screen(ctx, s); err != nil {
+			j.o.Log.DebugContext(ctx, "ai: status: screen", "session", s.ID, "err", err)
+		}
+	}
+	v.screen = screenText(lines)
+	return v
+}
+
+// quietSince gives the time of the last change of the session: of its screen when that is newer.
+func (j *Status) quietSince(s session.DaemonSession) time.Time {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if seen, ok := j.screens[s.ID]; ok && seen.updated.Equal(s.UpdatedAt) {
+		return seen.since
+	}
+	return s.UpdatedAt
+}
+
+// phaseWords gives the phase of the record and the words of the state for the prompt.
+func phaseWords(at session.SessionPhase, trigger string, old Record, msg string, decisions []event.Record) (phase, state string) {
+	phase, state = "working", "Working"
 	switch {
-	case s.State == wire.PhaseWaiting:
+	case at == session.PhaseWaiting:
 		phase, state = "needsInput", "Needs input"
-	case s.State == wire.PhaseDone:
+	case at == session.PhaseDone:
 		phase, state = "done", "Session done"
 	case trigger == idle:
 		phase, state = "quiet", "Quiet"
@@ -447,39 +490,27 @@ func (j *Status) read(ctx context.Context, key string, s wire.DaemonSession, tri
 		(len(decisions) == 0 || !decisions[len(decisions)-1].At.After(old.At)) {
 		state = "Blocked on you"
 	}
-	pr, ci := j.w.Links(key)
-	earlier, last, turns := history(digest)
-	input := wire.AIInput{Context: map[string]string{
-		"key": key, "title": title, "status": status, "description": clip(body, 8000, ""), "turns": turns,
-		"earlier": earlier, "last": last, "screen": tail(text, 2000), "state": state,
-		"idle": strconv.Itoa(int(now.Sub(since) / time.Minute)), "ci": ci, "pr": pr, "previous": old.Reply.Headline,
-		"decisions": decisionLines(decisions, now),
-	}}
+	return phase, state
+}
 
+// askStatus runs the status task of key, and only on the daemon that has the automatic work.
+func (j *Status) askStatus(ctx context.Context, key, trigger string, task ai.AITask) (Reply, error) {
 	if !j.o.Owns() {
-		return Record{}, errors.New("This daemon does not run the automatic work now.")
+		return Reply{}, errors.New("This daemon does not run the automatic work now.") //nolint:staticcheck // a person reads the text
 	}
 	call := j.o.AI.RunAuto
 	if trigger == manual {
 		call = j.o.AI.Run
 	}
-	res, err := call(ctx, wire.AITask{Schema: 1, ID: "status:" + key, Kind: "status", Subject: subject, Input: input})
+	res, err := call(ctx, task)
 	if err != nil {
-		return Record{}, err
+		return Reply{}, err
 	}
 	reply, ok := parseReply(res.Text, key)
 	if !ok {
-		return Record{}, errors.New("The AI reply had no status.")
+		return Reply{}, errors.New("The AI reply had no status.") //nolint:staticcheck // a person reads the text
 	}
-	r := Record{ID: wire.RandomHex(8), Key: key, Reply: reply, At: j.o.Now().UTC().Truncate(time.Millisecond), Trigger: trigger,
-		ByAI: true, Phase: phase, Message: msg, Since: since.UTC().Truncate(time.Millisecond),
-		Read: readText(digest, body != "", live), Handled: "open", Partial: partial}
-	// With the AI mode auto, a quiet session with a done result frees its queue slot with no question (OVERSIRE-1296).
-	if phase == "quiet" && reply.State == "done" && j.hooks.Release != nil && j.o.Settings.Now().Agents.AIMode == "auto" {
-		approved(&r)
-		j.hooks.Release(key)
-	}
-	return j.put(r, before)
+	return reply, nil
 }
 
 // put writes r. The record of the store is the source: when a person changed it during the read of the same
@@ -511,8 +542,9 @@ func messageHash(s string) string {
 	return strconv.FormatUint(h.Sum64(), 16)
 }
 
-var categoryWords = map[provider.StatusCategory]string{provider.StatusTodo: "Todo", provider.StatusProgress: "In progress",
-	provider.StatusReview: "In review", provider.StatusBlocked: "Blocked", provider.StatusDone: "Done"}
+var categoryWords = map[source.StatusCategory]string{ //nolint:gochecknoglobals // a fixed table
+	source.StatusTodo: "Todo", source.StatusProgress: "In progress",
+	source.StatusReview: "In review", source.StatusBlocked: "Blocked", source.StatusDone: "Done"}
 
 func flat(s string) string { return strings.ReplaceAll(s, "\n", " ") }
 
@@ -522,7 +554,7 @@ func tail(s string, n int) string {
 }
 
 // history gives the earlier turns, the last turns and the count of the prompt status.
-func history(d *wire.SessionDigest) (earlier, last, turns string) {
+func history(d *session.SessionDigest) (earlier, last, turns string) {
 	earlier, last, turns = "(none)", "(no history: the screen only)", "0"
 	if d == nil {
 		return
@@ -552,7 +584,7 @@ func history(d *wire.SessionDigest) (earlier, last, turns string) {
 	return earlier, last, strconv.Itoa(d.Turns)
 }
 
-func decisionLines(decisions []wire.Event, now time.Time) string {
+func decisionLines(decisions []event.Record, now time.Time) string {
 	var out []string
 	for _, e := range decisions[max(0, len(decisions)-6):] {
 		at, layout := e.At.Local(), "Mon 15:04"
@@ -565,7 +597,7 @@ func decisionLines(decisions []wire.Event, now time.Time) string {
 }
 
 // readText says what the job read, for example "Read 3 turns and the description".
-func readText(d *wire.SessionDigest, description, screen bool) string {
+func readText(d *session.SessionDigest, description, screen bool) string {
 	var parts []string
 	count := func(n int, word string) {
 		if n == 1 {

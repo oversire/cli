@@ -17,7 +17,6 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/aiapi"
@@ -26,6 +25,7 @@ import (
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/flow/aijobs"
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/internal/checks/finding"
@@ -380,7 +380,7 @@ func (c *cli) buildJobs(ctx context.Context, p *parts) error {
 	jobsRead := jobsServe{sessions: sessionHost{machine: cfg.Machine(), reg: reg, book: book, group: store, settings: prefs.book, log: c.log},
 		feed: feed, plan: plan, ci: ciBook, oplog: oplog, device: device, explain: explainer.Auto, findings: findings, changed: findingNotify,
 		acts: acts, board: p.board, rows: rows}
-	srv.Handle(jobOptions.DigestRoutes(ciFwd.Wrap)...)
+	srv.Handle(webserver.DigestRoutes(jobOptions, ciFwd.Wrap)...)
 	var status *aijobs.Status
 	p.jobs, status = c.serveJobs(jobOptions, jobsRead)
 	status.WithHooks(aijobs.Hooks{Send: starts.Send, Release: p.works.Release})

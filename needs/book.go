@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/aijobs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"

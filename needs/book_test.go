@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/aijobs"
 	"github.com/oversire/cli/needs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/store"
