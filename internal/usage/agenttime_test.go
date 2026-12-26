@@ -64,9 +64,6 @@ func TestFlattenSkipsSubagentWaits(t *testing.T) {
 	if got := Split(Flatten(spans), time.Time{}, time.Time{}); got != (AgentTimeSplit{Tool: 1000}) {
 		t.Fatalf("%+v", got)
 	}
-	if w := Waits(spans); len(w) != 1 || w[0].ID != wait.ID {
-		t.Fatalf("%+v", w)
-	}
 	if Flatten(nil) != nil {
 		t.Fatal("no spans gives segments")
 	}

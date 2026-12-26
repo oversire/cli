@@ -77,21 +77,6 @@ func TestUnionCountsOnce(t *testing.T) {
 	}
 }
 
-func TestBreaksCutLongSegments(t *testing.T) {
-	long := seg("", SpanYou, 0, 50*time.Minute)
-	short := seg("", SpanYou, time.Hour, time.Hour+29*time.Minute)
-	got := Breaks([]Segment{long, short}, 30*time.Minute)
-	if !got[0].Break || got[0].End.Sub(got[0].Start) != 30*time.Minute {
-		t.Fatalf("long %+v", got[0])
-	}
-	if got[1].Break || got[1] != short {
-		t.Fatalf("short %+v", got[1])
-	}
-	if long.Break {
-		t.Fatal("Breaks changed its input")
-	}
-}
-
 func TestStatsMedian(t *testing.T) {
 	ask := func(id string, secs int, name string) AgentSpan {
 		s := span(id, SpanYou, 0, time.Duration(secs)*time.Second)

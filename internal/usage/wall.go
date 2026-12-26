@@ -131,19 +131,6 @@ func Union(segs []Segment) int64 {
 	return total
 }
 
-// Breaks cuts each segment longer than limit to limit and marks it Break. The lanes show a break mark in its place;
-// the math uses the real length.
-func Breaks(segs []Segment, limit time.Duration) []Segment {
-	out := make([]Segment, len(segs))
-	for i, g := range segs {
-		if g.End.Sub(g.Start) > limit {
-			g.End, g.Break = g.Start.Add(limit), true
-		}
-		out[i] = g
-	}
-	return out
-}
-
 // Stats counts the spans of one kind and one sub-kind by their own length: count, sum, median and the longest.
 // With an even count, the median is the mean of the two middle values, rounded down.
 func Stats(spans []AgentSpan, kind SpanKind, sub string) AgentWaitStats {
