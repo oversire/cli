@@ -43,25 +43,7 @@ func (n *SessionNote) Look(ctx context.Context) error {
 	list := n.sessions()
 	var ended []session.DaemonSession
 	// The memory keeps the sessions at work, so a session that ends while the daemon is stopped gets its comment.
-	mem, err := n.d.Memory.writeBack(n.d.Now(), func(m *writeBackMemory) {
-		for _, s := range list {
-			key, ok := session.ItemOf(s)
-			switch {
-			case !ok || isAside(s) || s.State == session.PhaseFailed || s.State == session.PhaseDone && !on:
-				delete(m.Active, s.ID)
-			case s.State == session.PhaseWorking || s.State == session.PhaseWaiting:
-				m.Active[s.ID] = key
-			case s.State == session.PhaseDone && m.Active[s.ID] != "":
-				ended = append(ended, s)
-			}
-		}
-		// An empty list can be a machine that does not answer.
-		if len(list) > 0 {
-			maps.DeleteFunc(m.Active, func(id, _ string) bool {
-				return !slices.ContainsFunc(list, func(s session.DaemonSession) bool { return s.ID == id })
-			})
-		}
-	})
+	mem, err := n.d.Memory.writeBack(n.d.Now(), func(m *writeBackMemory) { ended = m.follow(list, on) })
 	if err != nil || len(ended) == 0 {
 		return err
 	}
@@ -77,10 +59,32 @@ func (n *SessionNote) Look(ctx context.Context) error {
 			continue // a later look tries again
 		}
 		if err := n.note(ctx, s, it, mem); err != nil {
-			errs = append(errs, fmt.Errorf("Session summary of %s: %w", key, err))
+			errs = append(errs, fmt.Errorf("Session summary of %s: %w", key, err)) //nolint:staticcheck // a person reads the text
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// follow keeps the sessions at work, and gives each one that ended its work. on tells that the job writes comments.
+func (m *writeBackMemory) follow(list []session.DaemonSession, on bool) (ended []session.DaemonSession) {
+	for _, s := range list {
+		key, ok := session.ItemOf(s)
+		switch {
+		case !ok || isAside(s) || s.State == session.PhaseFailed || s.State == session.PhaseDone && !on:
+			delete(m.Active, s.ID)
+		case s.State == session.PhaseWorking || s.State == session.PhaseWaiting:
+			m.Active[s.ID] = key
+		case s.State == session.PhaseDone && m.Active[s.ID] != "":
+			ended = append(ended, s)
+		}
+	}
+	// An empty list can be a machine that does not answer.
+	if len(list) > 0 {
+		maps.DeleteFunc(m.Active, func(id, _ string) bool {
+			return !slices.ContainsFunc(list, func(s session.DaemonSession) bool { return s.ID == id })
+		})
+	}
+	return ended
 }
 
 func find(snaps []work.Snap, key string) (work.Item, bool) {
@@ -109,15 +113,11 @@ func (n *SessionNote) note(ctx context.Context, s session.DaemonSession, it work
 	if err != nil {
 		return err
 	}
-	comments, err := t.Comments(ctx, ref)
+	there, err := hasNote(ctx, t, ref)
 	if err != nil {
 		return err
 	}
-	// Plane gives the Markdown without the bold marks in some comments.
-	plain := strings.ReplaceAll(noteTitle, "**", "")
-	if slices.ContainsFunc(comments, func(c source.Comment) bool {
-		return strings.Contains(strings.ReplaceAll(c.Body, "**", ""), plain)
-	}) {
+	if there {
 		return errors.Join(change(func(m *writeBackMemory) { m.item(key, n.d.Now()).Commented = true }), finish())
 	}
 	text, err := aijobs.SessionText(ctx, n.history, s)
@@ -152,9 +152,26 @@ func (n *SessionNote) note(ctx context.Context, s session.DaemonSession, it work
 	if !ok || !n.d.Owns() {
 		return nil
 	}
-	mark := func(on bool) error {
+	return post(ctx, t, ref, comment, func(on bool) error {
 		return change(func(m *writeBackMemory) { m.item(key, n.d.Now()).Commented = on })
+	})
+}
+
+// hasNote tells if the item has a session summary.
+func hasNote(ctx context.Context, t source.Tracker, ref session.ItemRef) (bool, error) {
+	comments, err := t.Comments(ctx, ref)
+	if err != nil {
+		return false, err
 	}
+	// Plane gives the Markdown without the bold marks in some comments.
+	plain := strings.ReplaceAll(noteTitle, "**", "")
+	return slices.ContainsFunc(comments, func(c source.Comment) bool {
+		return strings.Contains(strings.ReplaceAll(c.Body, "**", ""), plain)
+	}), nil
+}
+
+// post saves the mark, then writes the comment. A clear refusal removes the mark.
+func post(ctx context.Context, t source.Tracker, ref session.ItemRef, comment string, mark func(bool) error) error {
 	if err := mark(true); err != nil {
 		return err
 	}
