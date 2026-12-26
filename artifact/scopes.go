@@ -6,7 +6,7 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
-	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/wire"
 )
 
@@ -35,7 +35,7 @@ func (s tailnetScope) Info() wire.ArtifactShareScopeInfo {
 
 func (s tailnetScope) URL(token string) (string, error) {
 	if loopbackBase(s.web()) {
-		return "", server.Refuse(server.Unavailable, "Tailscale is off on this Mac.")
+		return "", app.Refuse(app.Unavailable, "Tailscale is off on this Mac.")
 	}
 	return s.web() + "/share/" + token, nil
 }
@@ -46,7 +46,7 @@ type offScope struct{ info wire.ArtifactShareScopeInfo }
 func (s offScope) Info() wire.ArtifactShareScopeInfo { return s.info }
 
 func (s offScope) URL(string) (string, error) {
-	return "", server.Refuse(server.Unavailable, "%s", s.info.Reason)
+	return "", app.Refuse(app.Unavailable, "%s", s.info.Reason)
 }
 
 // scopes gives the scopes of a share, in the order of the Share popover: the tailnet, then the

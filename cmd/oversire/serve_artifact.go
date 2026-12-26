@@ -75,9 +75,10 @@ func (c *cli) buildArtifacts(ctx context.Context, p *parts) error {
 	// The hooks of Claude Code and the OpenCode plugin take a batch of comments from the artifact service.
 	ingest.WithInbox(artifactSvc.Feedback())
 	prefs.shareTargets(artifactSvc, syncer)
-	srv.Handle(artifactSvc.Routes()...)
+	artifactRoutes := artifact.NewRoutes(artifactSvc)
+	srv.Handle(artifactRoutes.Routes()...)
 	srv.Handle(webserver.SessionAccountRoutes(accounts)...)
-	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/artifact-snapshots/", "/share/", "/bridge", "/bridge/confirm"}, artifactSvc.Web())
+	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/artifact-snapshots/", "/share/", "/bridge", "/bridge/confirm"}, artifactRoutes.Web())
 	srv.HandleWeb([]string{"/ui/", "/{$}"}, webui.NewHandler(webui.Dist(), srv.PageOrigin))
 	opener := webserver.NewOpener(srv, store, capt, time.Now)
 	opener.Log = c.log

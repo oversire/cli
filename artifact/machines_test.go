@@ -48,7 +48,7 @@ func (g fakeGroup) Call(ctx context.Context, machine, method, path string, _, ou
 func serveRoutes(t *testing.T, s *Service) string {
 	t.Helper()
 	mux := http.NewServeMux()
-	for _, r := range s.Routes() {
+	for _, r := range NewRoutes(s).Routes() {
 		mux.HandleFunc(r.Pattern, r.Handle)
 	}
 	srv := httptest.NewServer(mux)

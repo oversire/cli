@@ -118,7 +118,7 @@ func px(img image.Image, x, y int) color.NRGBA {
 func pic(t *testing.T, w, h int, dots map[image.Point]color.Color) []byte {
 	t.Helper()
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
-	draw.Draw(img, img.Bounds(), image.NewUniform(markEdge), image.Point{}, draw.Src)
+	draw.Draw(img, img.Bounds(), image.NewUniform(markEdge()), image.Point{}, draw.Src)
 	for p, c := range dots {
 		img.Set(p.X, p.Y, c)
 	}
@@ -133,7 +133,7 @@ func pic(t *testing.T, w, h int, dots map[image.Point]color.Color) []byte {
 func turnedJPEG(t *testing.T, w, h, orientation int) []byte {
 	t.Helper()
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
-	draw.Draw(img, img.Bounds(), image.NewUniform(markEdge), image.Point{}, draw.Src)
+	draw.Draw(img, img.Bounds(), image.NewUniform(markEdge()), image.Point{}, draw.Src)
 	var buf bytes.Buffer
 	if err := jpeg.Encode(&buf, img, nil); err != nil {
 		t.Fatal(err)
@@ -159,8 +159,8 @@ func TestCropQueuedAtAdd(t *testing.T) {
 		t.Fatalf("crop %+v, want ready 196 by 136", got)
 	}
 	img := cropPNG(t, e, com)
-	if img.Bounds() != image.Rect(0, 0, 196, 136) || px(img, 48, 48) != markColor || px(img, 147, 87) != markColor ||
-		px(img, 47, 47) != markEdge || px(img, 96, 60) != (color.NRGBA{}) {
+	if img.Bounds() != image.Rect(0, 0, 196, 136) || px(img, 48, 48) != markColor() || px(img, 147, 87) != markColor() ||
+		px(img, 47, 47) != markEdge() || px(img, 96, 60) != (color.NRGBA{}) {
 		t.Fatalf("picture %v: the outline is not at the box", img.Bounds())
 	}
 	if info, err := os.Stat(e.svc.crops.file(com.ArtifactID, com.ID, cropExt)); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
@@ -226,7 +226,7 @@ func TestCropPoint(t *testing.T) {
 				t.Fatalf("crop %+v, want ready %v", got, tc.size)
 			}
 			img := cropPNG(t, e, com)
-			if px(img, tc.at.X, tc.at.Y) != markColor || (tc.dot != image.Point{} && px(img, tc.dot.X, tc.dot.Y) != red) {
+			if px(img, tc.at.X, tc.at.Y) != markColor() || (tc.dot != image.Point{} && px(img, tc.dot.X, tc.dot.Y) != red) {
 				t.Fatalf("the cross is not at %v with the pixel at %v", tc.at, tc.dot)
 			}
 			if urls := r.loaded(); (tc.clip == nil) != (len(urls) == 0) {
@@ -291,7 +291,7 @@ func TestCropClip(t *testing.T) {
 	com := addComment(t, e, "a", artifacts.CommentNewArgs{Version: 1, Text: "Here.", Anchor: artifacts.Anchor{Region: &region}})
 	e.runCrops(t)
 	crop(t, e, com.ID)
-	if img := cropPNG(t, e, com); px(img, 48, 48) != markColor || px(img, 100, 60) == (color.NRGBA{}) || px(img, 20, 20) != (color.NRGBA{}) {
+	if img := cropPNG(t, e, com); px(img, 48, 48) != markColor() || px(img, 100, 60) == (color.NRGBA{}) || px(img, 20, 20) != (color.NRGBA{}) {
 		t.Fatalf("the outline is not at the box with its fill inside")
 	}
 }
@@ -441,7 +441,7 @@ func TestCropDroppedWithComment(t *testing.T) {
 func TestMarkDraw(t *testing.T) {
 	fresh := func() *image.NRGBA {
 		img := image.NewNRGBA(image.Rect(0, 0, 40, 40))
-		draw.Draw(img, img.Bounds(), image.NewUniform(markEdge), image.Point{}, draw.Src)
+		draw.Draw(img, img.Bounds(), image.NewUniform(markEdge()), image.Point{}, draw.Src)
 		return img
 	}
 	base := mark{clip: artifacts.Box{W: 40, H: 40}, scale: 1}
@@ -450,27 +450,27 @@ func TestMarkDraw(t *testing.T) {
 	element := base
 	element.kind, element.box = artifacts.AnchorElement, box
 	element.draw(img)
-	if px(img, 10, 10) != markColor || px(img, 29, 29) != markColor || px(img, 9, 9) != markEdge || px(img, 20, 20) != markEdge || px(img, 35, 35) != markEdge {
+	if px(img, 10, 10) != markColor() || px(img, 29, 29) != markColor() || px(img, 9, 9) != markEdge() || px(img, 20, 20) != markEdge() || px(img, 35, 35) != markEdge() {
 		t.Fatal("the outline of an element")
 	}
 	img = fresh()
 	region := base
 	region.kind, region.box = artifacts.AnchorRegion, box
 	region.draw(img)
-	if inside := px(img, 20, 20); inside.B == 0xff || inside.R < 0xf0 || inside == markColor {
+	if inside := px(img, 20, 20); inside.B == 0xff || inside.R < 0xf0 || inside == markColor() {
 		t.Fatalf("the fill of a region: %+v", inside)
 	}
 	img = fresh()
 	cross := base
 	cross.kind, cross.at = artifacts.AnchorPoint, artifacts.Point{X: 20, Y: 20}
 	cross.draw(img)
-	if px(img, 20, 20) != markColor || px(img, 31, 20) != markColor || px(img, 20, 31) != markColor || px(img, 21, 21) != markEdge || px(img, 23, 23) != markEdge {
+	if px(img, 20, 20) != markColor() || px(img, 31, 20) != markColor() || px(img, 20, 31) != markColor() || px(img, 21, 21) != markEdge() || px(img, 23, 23) != markEdge() {
 		t.Fatal("the cross of a pixel")
 	}
 	board := base
 	board.kind = artifacts.AnchorBoard
 	board.draw(img)
-	if px(img, 20, 20) != markColor {
+	if px(img, 20, 20) != markColor() {
 		t.Fatal("a board changed the picture")
 	}
 }

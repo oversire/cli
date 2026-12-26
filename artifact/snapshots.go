@@ -1,15 +1,8 @@
 package artifact
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
-	"fmt"
-	"net/http"
-	"net/netip"
-	"net/url"
-	"os"
 	"sync"
 	"time"
 
@@ -50,58 +43,18 @@ func (s *snapshots) mint(path, base string) string {
 	return key
 }
 
-// route answers GET /artifact-snapshots/{key}: the copy of the DOM with no script, so the page
-// shows the state of the screen and runs nothing. It answers 404 for a request that is not from
-// loopback, an unknown key, a used key or an old key.
-func (s *snapshots) route(w http.ResponseWriter, r *http.Request) {
-	if ap, err := netip.ParseAddrPort(r.RemoteAddr); err != nil || !ap.Addr().Unmap().IsLoopback() {
-		http.NotFound(w, r)
-		return
-	}
+// take gives the copy of a key one time.
+func (s *snapshots) take(key string) (path, base string, ok bool) {
 	s.mu.Lock()
-	e, ok := s.byKey[r.PathValue("key")]
-	delete(s.byKey, r.PathValue("key"))
-	if ok && !s.now().Before(e.expires) {
-		ok = false
+	defer s.mu.Unlock()
+	e, ok := s.byKey[key]
+	delete(s.byKey, key)
+	if !ok || !s.now().Before(e.expires) {
+		return "", "", false
 	}
-	s.mu.Unlock()
-	if !ok {
-		http.NotFound(w, r)
-		return
-	}
-	var snap artifacts.DOMSnapshot
-	if raw, err := os.ReadFile(e.path); err != nil || json.Unmarshal(raw, &snap) != nil {
-		http.NotFound(w, r)
-		return
-	}
-	u, _ := url.Parse(e.base)
-	origin := u.Scheme + "://" + u.Host
-	h := w.Header()
-	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Cache-Control", "no-store")
-	h.Set("Content-Security-Policy", fmt.Sprintf("sandbox; default-src 'none'; script-src 'none'; style-src %s %s/_t/ 'unsafe-inline'; img-src %s data:; font-src %s %s/_t/ data:",
-		e.base, origin, e.base, e.base, origin))
-	_, _ = w.Write(withBase([]byte(snap.HTML), []byte(e.base)))
+	return e.path, e.base, true
 }
 
-// withBase puts <base href> first in the head of an HTML document.
-func withBase(doc, base []byte) []byte {
-	lower := bytes.ToLower(doc)
-	for _, tag := range []string{"<head>", "<head ", "<html>", "<html "} {
-		i := bytes.Index(lower, []byte(tag))
-		if i < 0 {
-			continue
-		}
-		j := bytes.IndexByte(lower[i:], '>')
-		if j < 0 {
-			continue
-		}
-		out := make([]byte, 0, len(doc)+len(base)+16)
-		out = append(out, doc[:i+j+1]...)
-		out = append(out, `<base href="`...)
-		out = append(out, base...)
-		out = append(out, `">`...)
-		return append(out, doc[i+j+1:]...)
-	}
-	return doc
-}
+// TakeDOMCopy gives the file and the folder URL of the copy of the DOM of a key, and ends the key. ok is false for
+// an unknown key, a used key and an old key.
+func (s *Service) TakeDOMCopy(key string) (path, base string, ok bool) { return s.snapshots.take(key) }
