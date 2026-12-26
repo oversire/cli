@@ -38,7 +38,6 @@ import (
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/snap"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -159,7 +158,7 @@ func newRig(t *testing.T) *rig {
 	must(d.PutProject(t.Context(), poll.TrackerRead{Summary: fake, FetchedAt: r.now, Intake: []provider.IntakeItem{},
 		Items: []provider.Item{{ID: "i1", Key: "FAKE-1", Title: "Fix the door", URL: "https://x/FAKE-1"}}}, nil))
 	must(d.PutProject(t.Context(), poll.TrackerRead{Summary: other, FetchedAt: r.now}, nil))
-	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), clock)
+	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), clock)
 	must(err)
 	t.Cleanup(func() { oplog.Close() })
 	r.set, err = settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: rows{r}})

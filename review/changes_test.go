@@ -17,6 +17,7 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/internal/fleet"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
@@ -25,7 +26,6 @@ import (
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -152,7 +152,7 @@ func newPulls(t *testing.T, s setup) *pulls {
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), time.Now)
 	must(err)
 	t.Cleanup(func() { m.Close() })
-	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), time.Now)
+	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), time.Now)
 	must(err)
 	t.Cleanup(func() { oplog.Close() })
 

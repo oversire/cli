@@ -20,6 +20,7 @@ import (
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
@@ -29,7 +30,6 @@ import (
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -143,7 +143,7 @@ func newRig(t *testing.T) *rig {
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), clock)
 	r.must(err)
 	t.Cleanup(func() { m.Close() })
-	r.store, err = fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), clock)
+	r.store, err = fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), clock)
 	r.must(err)
 	t.Cleanup(func() { r.store.Close() })
 	r.settings, err = settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})

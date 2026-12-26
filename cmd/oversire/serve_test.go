@@ -24,9 +24,9 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/conduct"
 	"github.com/oversire/cli/internal/flow/pace"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/hooks"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
 )
@@ -516,7 +516,7 @@ func (f fakeRunbookRuns) Get(id string) (wire.RunbookRun, bool) { run, ok := f[i
 
 // A bind on the home is in the index, and calls the sender of the bindings page.
 func TestFollowBindings(t *testing.T) {
-	log, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), time.Now)
+	log, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), webserver.RecordShapes(), time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}

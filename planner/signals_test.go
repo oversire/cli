@@ -16,6 +16,7 @@ import (
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/vendors"
@@ -25,7 +26,6 @@ import (
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -88,7 +88,7 @@ func newRig(t *testing.T, app, cwd, key string, canPlan, owns bool, bound *wire.
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), time.Now)
 	must(err)
 	t.Cleanup(func() { m.Close() })
-	log, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), time.Now)
+	log, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), time.Now)
 	must(err)
 	t.Cleanup(func() { log.Close() })
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})

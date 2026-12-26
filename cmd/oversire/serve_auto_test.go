@@ -40,7 +40,6 @@ import (
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -82,7 +81,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), nil)
 	must(err)
 	defer m.Close()
-	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), time.Now)
+	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), time.Now)
 	must(err)
 	defer oplog.Close()
 	table := eventstest.Open(t, time.Now)

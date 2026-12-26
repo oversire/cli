@@ -22,12 +22,12 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker"
 	oversire "github.com/oversire/cli/internal/tracker/builtin"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
-	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -629,7 +629,7 @@ func put(t *testing.T, home, collection, id string, record any) {
 
 func withRecords(t *testing.T, home string, fn func(*fleet.Records)) {
 	t.Helper()
-	log, err := fleet.Open(filepath.Join(home, "data", "store.db"), homestore.Shapes(), time.Now)
+	log, err := fleet.Open(filepath.Join(home, "data", "store.db"), webserver.RecordShapes(), time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1027,7 +1027,7 @@ func TestCopyIsQuiet(t *testing.T) {
 	}
 	addEvents(t, data, wire.EventDraft{ID: "t:0", Kind: "comment.created", Item: "A-1", Project: "a"})
 	withLog := func(path string, fn func(*fleet.Records)) {
-		log, err := fleet.Open(path, homestore.Shapes(), time.Now)
+		log, err := fleet.Open(path, webserver.RecordShapes(), time.Now)
 		if err != nil {
 			t.Fatal(err)
 		}

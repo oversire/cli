@@ -10,9 +10,9 @@ import (
 
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/aijobs"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/needs"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -37,7 +37,7 @@ type world struct {
 
 func book(t *testing.T, w *world, clock *time.Time) *needs.Book {
 	t.Helper()
-	log, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), nil)
+	log, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), webserver.RecordShapes(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

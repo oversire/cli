@@ -11,10 +11,10 @@ import (
 	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/fleet"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -164,7 +164,7 @@ func TestFlaky(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := &flakyRig{rig: newRig(t)}
-			oplog, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), func() time.Time { return r.now })
+			oplog, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), webserver.RecordShapes(), func() time.Time { return r.now })
 			r.must(err)
 			t.Cleanup(func() { oplog.Close() })
 			r.marks = fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" })

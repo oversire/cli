@@ -17,6 +17,8 @@ import (
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
+	flow "github.com/oversire/cli/internal/flow/automation"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
 	"github.com/oversire/cli/mirror"
@@ -25,7 +27,6 @@ import (
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -209,7 +210,7 @@ func newRig(t *testing.T) *rig {
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), clock)
 	r.must(err)
 	t.Cleanup(func() { m.Close() })
-	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), clock)
+	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), webserver.RecordShapes(), clock)
 	r.must(err)
 	t.Cleanup(func() { oplog.Close() })
 	r.oplog = oplog
@@ -296,7 +297,7 @@ func (r *rig) builtin() (builtintest.Tracker, wire.ItemRef, map[string]string) {
 // deps are new for each call, as after a restart: the memory is in its files.
 func (r *rig) deps() automation.Deps {
 	return automation.Deps{Board: r.board, Since: func() time.Time { return r.since }, Settings: r.settings,
-		Memory: automation.NewMemory(filepath.Join(r.data, "automation"), store.NewAdopter(r.app, filepath.Join(r.data, "adopted.json"))),
+		Memory: automation.NewMemory(filepath.Join(r.data, "automation"), flow.NewAdopter(r.app, filepath.Join(r.data, "adopted.json"))),
 		Owns:   func() bool { return r.owns }, Now: func() time.Time { return r.now }, Log: slog.Default()}
 }
 

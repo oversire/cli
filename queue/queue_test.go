@@ -41,7 +41,6 @@ import (
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -263,7 +262,7 @@ func newRig(t *testing.T) *rig {
 	must(d.PutProject(t.Context(), poll.TrackerRead{Summary: app, FetchedAt: now, StatusOptions: options,
 		Items: []provider.Item{item("APP-1", "todo", "e2", "2", ""), child}, Epics: []provider.Epic{{ID: "e2", Key: "APP-E1", Title: "App"}}}, nil))
 
-	oplog, err := fleet.Open(filepath.Join(r.dir, "store.db"), store.Shapes(), clock)
+	oplog, err := fleet.Open(filepath.Join(r.dir, "store.db"), webserver.RecordShapes(), clock)
 	must(err)
 	t.Cleanup(func() { oplog.Close() })
 	r.set, err = settings.Open(settings.Options{Path: filepath.Join(r.dir, "settings.json"), Machine: "mbp", Rows: r.rows})
@@ -322,7 +321,7 @@ func newRig(t *testing.T) *rig {
 // open makes a queue on a new open of the store, as a daemon start does.
 func (r *rig) open() {
 	r.t.Helper()
-	oplog, err := fleet.Open(filepath.Join(r.dir, "store.db"), store.Shapes(), clock)
+	oplog, err := fleet.Open(filepath.Join(r.dir, "store.db"), webserver.RecordShapes(), clock)
 	if err != nil {
 		r.t.Fatal(err)
 	}

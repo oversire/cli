@@ -1,4 +1,4 @@
-package store
+package server
 
 import (
 	"encoding/json"
@@ -12,8 +12,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/usage"
 )
 
 // shape checks one JSON value (decoded with UseNumber) against a contract rule.
@@ -151,7 +152,7 @@ func agentFlag(v any, path string) error {
 	if err := text(1, 200)(v, path); err != nil {
 		return err
 	}
-	if p := wire.FlagProblems([]string{v.(string)}); len(p) > 0 {
+	if p := agent.FlagProblems([]string{v.(string)}); len(p) > 0 {
 		return fail(path, "has a control character or a shell operator")
 	}
 	return nil
@@ -162,7 +163,7 @@ func baseURL(v any, path string) error {
 	if err := text(1, 500)(v, path); err != nil {
 		return err
 	}
-	if !wire.ValidBaseURL(v.(string)) {
+	if !agent.ValidBaseURL(v.(string)) {
 		return fail(path, "not an https URL, or an http URL to localhost or a .lan host")
 	}
 	return nil
@@ -175,7 +176,7 @@ func modelMap(v any, path string) error {
 		return fail(path, "not an object")
 	}
 	for k, x := range o {
-		if !slices.Contains(wire.ModelAliases, k) {
+		if !slices.Contains(agent.ModelAliases, k) {
 			return fail(path+"."+k, "unknown model alias")
 		}
 		if err := text(1, 200)(x, path+"."+k); err != nil {
@@ -317,14 +318,14 @@ func tagged(tag string, cases map[string]shape) shape {
 }
 
 var (
-	accountID    = object(fields{"provider": providerID, "id": nonEmpty})
-	projectRef   = object(fields{"account": accountID, "id": str, "key?": str})
+	accountRef   = object(fields{"provider": providerID, "id": nonEmpty})
+	projectRef   = object(fields{"account": accountRef, "id": str, "key?": str})
 	itemRef      = object(fields{"project": projectRef, "id": str, "key": str, "url": uri})
-	repoRef      = object(fields{"account": accountID, "path": str, "url": uri})
+	repoRef      = object(fields{"account": accountRef, "path": str, "url": uri})
 	changeRef    = object(fields{"repo": repoRef, "number": integer(math.Inf(-1), math.Inf(1)), "url": uri})
-	runRef       = object(fields{"account": accountID, "repo?": repoRef, "id": str, "attempt": integer(1, math.Inf(1))})
+	runRef       = object(fields{"account": accountRef, "repo?": repoRef, "id": str, "attempt": integer(1, math.Inf(1))})
 	jobRef       = object(fields{"run": runRef, "id": str})
-	workspaceRef = object(fields{"account": accountID, "id": str})
+	workspaceRef = object(fields{"account": accountRef, "id": str})
 	sessionRef   = object(fields{"workspace": workspaceRef, "id": str})
 
 	subjectRef = tagged("kind", map[string]shape{
@@ -396,10 +397,11 @@ var (
 	})
 )
 
-// Shapes gives the record rules of the synced collections that have one. The other synced collections take any object.
-func Shapes() fleet.Shapes { return recordShapes }
+// RecordShapes gives the record rules of the synced collections that have one. The other synced collections take any
+// object.
+func RecordShapes() fleet.Shapes { return recordShapes }
 
-// recordShapes is the table of Shapes.
+// recordShapes is the table of RecordShapes.
 var recordShapes = fleet.Shapes{
 	"memory": object(fields{"id": nonEmpty, "scope": memoryScope, "scopeRef?": subjectRef, "text": text(1, 500), "kind?": memoryKind,
 		"source": oneOf("user", "suggestion"), "suggestion?": str, "updatedAt": date}),
@@ -433,8 +435,8 @@ var recordShapes = fleet.Shapes{
 		"models?": modelMap, "env": maxItems(32, envRow), "machines?": maxItems(50, nonEmpty), "importedFrom?": text(1, 200),
 		"updatedAt": date, "updatedBy?": text(1, 200)}),
 	"rate-cards": object(fields{"id": cardID, "name": text(1, 80), "provider?": text(1, 40), "discountPct?": number(0, 100),
-		"baseModel?": text(1, 200), "rows": maxItems(wire.MaxCardRows, rateRow), "updatedAt": date, "updatedBy?": text(1, 200)}),
-	"agent-prices": object(fields{"account": agentAccountID, "kind": oneOf("subscription", "card", "none"), "fee?": number(0.000001, wire.MaxFee),
+		"baseModel?": text(1, 200), "rows": maxItems(usage.MaxCardRows, rateRow), "updatedAt": date, "updatedBy?": text(1, 200)}),
+	"agent-prices": object(fields{"account": agentAccountID, "kind": oneOf("subscription", "card", "none"), "fee?": number(0.000001, usage.MaxFee),
 		"period?": oneOf("monthly", "yearly"), "renewDay?": integer(1, 31), "renewMonth?": integer(1, 12), "weighCard?": cardID,
 		"card?": cardID, "discountPct?": number(0, 100), "updatedAt": date, "updatedBy?": text(1, 200)}),
 	"read-marks": object(fields{"id": itemKey, "readAt?": date, "lookedAt?": date}),
