@@ -19,7 +19,7 @@ const (
 	// unknownPart marks the part of a word that the check cannot read.
 	unknownPart = "\x00"
 	// splitPart marks a known value that bash makes into other words. zsh keeps it as one word.
-	splitPart = unknownPart + "s"
+	splitPart = unknownPart + "\x01"
 )
 
 // Env is what the check knows about the session.
@@ -792,14 +792,19 @@ func shellFlags(args []string) (on, off string, rest []string) {
 				args = args[min(1, len(args)):]
 			}
 		case len(x) > 1 && (x[0] == '-' || x[0] == '+'):
+			name := strings.IndexAny(x, "oO") // the flag that takes the name of an option
+			if name >= 0 && name < len(x)-1 {
+				return "c", "", nil // in -oNAME, zsh reads a name and bash reads more flags
+			}
 			if x[0] == '-' {
 				on += x[1:]
 			} else {
 				off += x[1:]
 			}
-			names := strings.Count(x, "o") + strings.Count(x, "O") // each one takes a name
 			args = args[1:]
-			args = args[min(names, len(args)):]
+			if name >= 0 {
+				args = args[min(1, len(args)):]
+			}
 		default:
 			return on, off, args
 		}

@@ -321,6 +321,9 @@ func TestAnalyzeVariables(t *testing.T) {
 			{"bash -c -x 'rm -rf /etc'", false},
 			{"bash -c -- 'rm -rf /etc'", false},
 			{"zsh -f -o errexit -c 'git push'", false},
+			{"zsh -oerrexit -c 'git push'", false},
+			{"cat f | zsh -onotify", false},
+			{"bash -oo pipefail errexit -c 'git push'", false},
 			{"bash -c", false},
 			{"bash --version", true},
 			{"bash build.sh", true},
@@ -355,6 +358,7 @@ func TestAnalyzeVariables(t *testing.T) {
 			{"python3 - <<'EOF'\nprint(1)\nEOF", true},
 		},
 		"env, wrappers and trap": {
+			{"timeout ${T}s go test ./...", true},
 			{"env -P /usr/bin ls", true},
 			{"env -P /usr/bin rm -rf /etc", false},
 			{"env -iP /usr/bin git push", false},
