@@ -36,6 +36,7 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/keepgoing"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
@@ -63,7 +64,6 @@ import (
 	"github.com/oversire/cli/testmap"
 	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/usage"
-	"github.com/oversire/cli/vendors"
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"

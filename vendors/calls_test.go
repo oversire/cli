@@ -1,4 +1,4 @@
-package vendors
+package vendors_test
 
 import (
 	"cmp"
@@ -16,6 +16,8 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/core/proc"
+	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/actions"
 	"github.com/oversire/cli/provider/bigtimer"
@@ -63,7 +65,7 @@ type fakeRows struct {
 	rows []wire.EventDraft
 }
 
-func (f *fakeRows) AddFor(_ context.Context, _ wire.DaemonSession, d wire.EventDraft) {
+func (f *fakeRows) Add(_ context.Context, d wire.EventDraft) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.rows = append(f.rows, d)
@@ -136,11 +138,11 @@ func newWorld(t *testing.T, accounts []tokenRow, links *[]wire.VendorProjectLink
 	return w
 }
 
-func (w *world) newCalls(install *Installer) {
+func (w *world) newCalls(install *vendors.Installer) {
 	if install == nil {
-		install = NewInstaller(InstallerOptions{Run: w.run, Root: w.root, GOOS: "linux", GOARCH: "amd64"})
+		install = vendors.NewInstaller(vendors.InstallerOptions{Run: w.run, Root: w.root, GOOS: "linux", GOARCH: "amd64"})
 	}
-	calls := NewCalls(CallsOptions{
+	calls := vendors.NewCalls(vendors.CallsOptions{
 		Accounts: w.a,
 		Providers: provider.NewRegistry(plane.Descriptor(provider.Env{}), bigtimer.Descriptor(provider.Env{}), github.Descriptor(provider.Env{}),
 			actions.Descriptor(provider.Env{}), oversire.Descriptor(nil, nil)),
@@ -149,7 +151,7 @@ func (w *world) newCalls(install *Installer) {
 		Paths:   []string{w.paths}, Now: time.Now,
 	})
 	w.book = action.NewBook(action.Options{Machine: "mba", Log: slog.New(slog.NewTextHandler(&w.log, nil))})
-	w.book.Add(calls.Actions()...)
+	w.book.Add(webserver.VendorCLIActions(calls)...)
 }
 
 func vendorCall(action string, args any) vcall {

@@ -3,15 +3,12 @@ package vendors
 import (
 	"fmt"
 	"strings"
-
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
 )
 
 // skillPage is the text of `oversire vendor skill <vendor>`: a header from the descriptor, then the skill text of
 // the CLI or a pointer to its help.
 type skillPage struct {
-	d                  provider.Descriptor
+	d                  Descriptor
 	accounts, projects []string
 	bin                binary
 	text               string // the output of the skill command; "": none
@@ -115,7 +112,7 @@ func (p skillPage) installLine() string {
 	return name + ": " + place
 }
 
-func (p skillPage) output() wire.VendorSkillOutput {
+func (p skillPage) output() VendorSkillOutput {
 	cli := p.d.CLI
 	var body string
 	switch p.reference() {
@@ -129,7 +126,7 @@ func (p skillPage) output() wire.VendorSkillOutput {
 	default:
 		body = p.bin.row().Problem()
 	}
-	return wire.VendorSkillOutput{Vendor: p.d.ID, Binary: cli.Binary, Path: p.bin.path, Reference: p.reference(),
+	return VendorSkillOutput{Vendor: p.d.ID, Binary: cli.Binary, Path: p.bin.path, Reference: p.reference(),
 		Markdown: p.header() + "\n## " + cli.Binary + " reference\n\n" + body + "\n"}
 }
 

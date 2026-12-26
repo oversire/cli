@@ -1,4 +1,4 @@
-package vendors
+package vendors_test
 
 import (
 	"bytes"
@@ -18,6 +18,8 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/core/proc"
+	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/actions"
 	"github.com/oversire/cli/provider/bigtimer"
@@ -62,7 +64,7 @@ func (v *fakeVault) Get(_ context.Context, account string) (string, error) {
 func (v *fakeVault) Delete(_ context.Context, account string) { delete(v.values, account) }
 
 // oldHome answers TakeHome with its records, so the store gets accounts with no token.
-type oldHome struct{ records []Record }
+type oldHome struct{ records []vendors.Record }
 
 func (h *oldHome) Do(_ context.Context, _, _, _ string, _, out any) error {
 	b, err := json.Marshal(h.records)
@@ -77,9 +79,9 @@ type env struct {
 	t        *testing.T
 	path     string
 	vault    *fakeVault
-	plan     Plan
+	plan     vendors.Plan
 	log      bytes.Buffer
-	a        *Accounts
+	a        *vendors.Accounts
 	old      oldHome
 	builtin  []wire.AccountID
 	onChange func([]wire.AccountID)
@@ -95,9 +97,9 @@ func newEnv(t *testing.T) *env {
 // open makes the store again from its index file, as a daemon start does.
 func (e *env) open() {
 	e.t.Helper()
-	a, err := NewAccounts(Options{
+	a, err := vendors.NewAccounts(vendors.Options{
 		Vault: e.vault, Path: e.path, Log: slog.New(slog.NewTextHandler(&e.log, nil)), Peers: &e.old, Builtin: e.builtin,
-		Home: func() bool { return true }, Plan: func() Plan { return e.plan },
+		Home: func() bool { return true }, Plan: func() vendors.Plan { return e.plan },
 		OnChange: func(ids []wire.AccountID) {
 			if e.onChange != nil {
 				e.onChange(ids)
@@ -137,7 +139,7 @@ func (e *env) seed(rows ...tokenRow) {
 				e.t.Fatal(err)
 			}
 		default:
-			e.old.records = []Record{{Account: s.account, Values: s.values, Origin: FromDaemon}}
+			e.old.records = []vendors.Record{{Account: s.account, Values: s.values, Origin: vendors.FromDaemon}}
 			if _, _, err := e.a.TakeHome(context.Background(), "", ""); err != nil {
 				e.t.Fatal(err)
 			}
@@ -149,7 +151,7 @@ func (e *env) token(name string) string {
 	e.t.Helper()
 	provider, id, _ := strings.Cut(name, ":")
 	v, err := e.a.Token(context.Background(), wire.AccountID{Provider: provider, ID: id})
-	if err != nil && !errors.Is(err, ErrNoToken) {
+	if err != nil && !errors.Is(err, vendors.ErrNoToken) {
 		e.t.Fatal(err)
 	}
 	return v
@@ -161,7 +163,7 @@ type deskWorld struct {
 	providers *provider.Registry
 	onCheck   func(wire.AccountID)
 	live      func(wire.AccountID) string
-	desk      *Desk
+	desk      *vendors.Desk
 	book      *action.Book
 	rows      *fakeRows
 	probe     error    // the answer of each tracker probe
@@ -207,7 +209,7 @@ func (w *deskWorld) openDesk(providers *provider.Registry) {
 		_, token := w.vault.values[account]
 		w.steps = append(w.steps, fmt.Sprintf("%s %s %v", name, account, token))
 	}
-	w.desk = NewDesk(DeskOptions{
+	w.desk = vendors.NewDesk(vendors.DeskOptions{
 		Accounts: w.a, Providers: providers, Rows: w.rows, Machine: "mba", Now: func() time.Time { return deskTime }, Log: log,
 		Forget: func(_ context.Context, workspace string) error {
 			step("forget", "plane:"+workspace)
@@ -230,7 +232,7 @@ func (w *deskWorld) openDesk(providers *provider.Registry) {
 		},
 	})
 	w.book = action.NewBook(action.Options{Machine: "mba", Log: log})
-	w.book.Add(w.desk.Actions()...)
+	w.book.Add(webserver.VendorAccountActions(w.desk)...)
 }
 
 // vcall is one action call of a CLI on the machine from.
@@ -433,7 +435,7 @@ func TestAddRowAndSavedValues(t *testing.T) {
 		t.Error(row.Via, string(row.Payload))
 	}
 	w.open() // the record is in the index file, as one of the daemon
-	saved := []Record{{Account: wire.AccountID{Provider: "plane", ID: "acme"}, Origin: FromDaemon, HasToken: true,
+	saved := []vendors.Record{{Account: wire.AccountID{Provider: "plane", ID: "acme"}, Origin: vendors.FromDaemon, HasToken: true,
 		Values: map[string]string{"workspace": "acme", "host": "https://plane.example.com"}}}
 	if got := w.a.List(); !reflect.DeepEqual(got, saved) {
 		t.Errorf("%+v", got)
@@ -529,7 +531,7 @@ func TestDeskList(t *testing.T) {
 	w := newDesk(t)
 	w.seed(secretRow("plane:acme", "tok", map[string]string{"workspace": "acme"}),
 		secretRow("bigtimer:bt.example.com", "", map[string]string{"server": "https://bt.example.com"}))
-	w.plan = Plan{Owners: map[string][]string{"flarco": {"flarco/a"}},
+	w.plan = vendors.Plan{Owners: map[string][]string{"flarco": {"flarco/a"}},
 		Links: []wire.VendorProjectLink{link("SLING", "plane:acme"), link("OVERSIRE", "plane:acme")}}
 	res := w.ok(deskCall("list", nil))
 	row := func(id, name, layer, auth, secret string, values map[string]string, projects ...string) wire.VendorAccountRow {

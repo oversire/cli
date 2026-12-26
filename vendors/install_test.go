@@ -1,4 +1,4 @@
-package vendors
+package vendors_test
 
 import (
 	"archive/tar"
@@ -9,32 +9,28 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/vendors"
+	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/wire"
 )
 
-type answer struct {
-	status int
-	body   []byte
-}
+// fakeGet is the download seam: it answers by the URL.
+type fakeGet map[string][]byte
 
-// fakeHTTP answers by the URL.
-type fakeHTTP map[string]answer
-
-func (f fakeHTTP) Do(r *http.Request) (*http.Response, error) {
-	a, ok := f[r.URL.String()]
+func (f fakeGet) get(_ context.Context, url, _ string, _ int) ([]byte, error) {
+	body, ok := f[url]
 	if !ok {
-		a = answer{status: 404}
+		return nil, errors.New("no answer for " + url)
 	}
-	return &http.Response{StatusCode: a.status, Body: io.NopCloser(bytes.NewReader(a.body))}, nil
+	return body, nil
 }
 
 func tarGz(t *testing.T, name, content string) []byte {
@@ -57,28 +53,29 @@ func digest(b []byte) string {
 }
 
 const (
-	planeURL   = "https://dl.test/plane.tar.gz"
-	releases   = "https://api.github.com/repos/Big-Time-Data/big-timer-releases/releases?per_page=30"
-	btName     = "big-timer-cli_1.0.13_linux_amd64.tar.gz"
-	btURL      = "https://github.com/x/" + btName
-	btSumsURL  = "https://github.com/x/checksums.txt"
-	catalogSig = catalogIndex + ".sig"
+	planeURL     = "https://dl.test/plane.tar.gz"
+	releases     = "https://api.github.com/repos/Big-Time-Data/big-timer-releases/releases?per_page=30"
+	btName       = "big-timer-cli_1.0.13_linux_amd64.tar.gz"
+	btURL        = "https://github.com/x/" + btName
+	btSumsURL    = "https://github.com/x/checksums.txt"
+	catalogIndex = "https://catalog.trebi.ai/v1/index.json"
+	catalogSig   = catalogIndex + ".sig"
 )
 
 // catalog is a signed Trebi catalog with plane-cli <version>, and a newer version that is yanked.
-func catalog(key ed25519.PrivateKey, version, platform, sum string) fakeHTTP {
+func catalog(key ed25519.PrivateKey, version, platform, sum string) fakeGet {
 	index := fmt.Appendf(nil, `{"entries":[{"name":"plane","versions":[
 		{"version":"9.0.0","yanked":true,"binaries":[{"platform":%[2]q,"url":%[4]q,"digest":"sha256:%[3]s"}]},
 		{"version":%[1]q,"binaries":[{"platform":%[2]q,"url":%[4]q,"digest":"sha256:%[3]s"}]}]}]}`, version, platform, sum, planeURL)
 	sig := base64.StdEncoding.EncodeToString(ed25519.Sign(key, index))
-	return fakeHTTP{catalogIndex: {200, index}, catalogSig: {200, []byte(sig + "\n")}}
+	return fakeGet{catalogIndex: index, catalogSig: []byte(sig + "\n")}
 }
 
-func btRelease(tag string, archive []byte, sums string) fakeHTTP {
+func btRelease(tag string, archive []byte, sums string) fakeGet {
 	list := fmt.Sprintf(`[{"tag_name":"other-v9.0.0"},{"tag_name":"cli-v3.0.0","draft":true},{"tag_name":"cli-v2.0.0-rc1"},
 		{"tag_name":%q,"assets":[{"name":%q,"browser_download_url":%q},{"name":"checksums.txt","browser_download_url":%q}]}]`,
 		tag, btName, btURL, btSumsURL)
-	return fakeHTTP{releases: {200, []byte(list)}, btSumsURL: {200, []byte(sums)}, btURL: {200, archive}}
+	return fakeGet{releases: []byte(list), btSumsURL: []byte(sums), btURL: archive}
 }
 
 func TestInstall(t *testing.T) {
@@ -89,14 +86,14 @@ func TestInstall(t *testing.T) {
 	_, otherKey, _ := ed25519.GenerateKey(nil)
 	good := tarGz(t, "plane-cli", "0.2.3")
 	bt := tarGz(t, "big-timer-cli", "1.0.13")
-	goodCatalog := func() fakeHTTP {
+	goodCatalog := func() fakeGet {
 		h := catalog(private, "0.2.3", "linux/amd64", digest(good))
-		h[planeURL] = answer{200, good}
+		h[planeURL] = good
 		return h
 	}
-	withArchive := func(body []byte) fakeHTTP {
+	withArchive := func(body []byte) fakeGet {
 		h := catalog(private, "0.2.3", "linux/amd64", digest(body))
-		h[planeURL] = answer{200, body}
+		h[planeURL] = body
 		return h
 	}
 	goodBT := btRelease("cli-v1.0.13", bt, digest(bt)+"  "+btName+"\n")
@@ -104,7 +101,7 @@ func TestInstall(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		vendor  string
-		http    fakeHTTP
+		http    fakeGet
 		own     string // the version of the OverSire copy before the call
 		remove  bool
 		status  wire.AppCallStatus
@@ -125,7 +122,7 @@ func TestInstall(t *testing.T) {
 		{name: "unknown vendor", vendor: "linear", status: wire.AppCallNotAllowed, summary: "OverSire has no vendor linear. Give bigtimer, github or plane."},
 		{name: "signature", http: catalog(otherKey, "0.2.3", "linux/amd64", digest(good)), status: wire.AppCallFailed,
 			summary: "The signature of the Trebi catalog is not valid. OverSire installs nothing."},
-		{name: "digest", http: func() fakeHTTP { h := goodCatalog(); h[planeURL] = answer{200, bt}; return h }(), status: wire.AppCallFailed,
+		{name: "digest", http: func() fakeGet { h := goodCatalog(); h[planeURL] = bt; return h }(), status: wire.AppCallFailed,
 			summary: "The SHA-256 of plane.tar.gz does not match. OverSire installs nothing."},
 		{name: "too old", http: catalog(private, "0.2.1", "linux/amd64", digest(good)), status: wire.AppCallFailed,
 			summary: "The newest plane-cli is 0.2.1. OverSire needs 0.2.2 or newer."},
@@ -135,11 +132,6 @@ func TestInstall(t *testing.T) {
 			summary: "Big-Time-Data/big-timer-releases has no big-timer-cli for linux/amd64."},
 		{name: "no checksum line", vendor: "bigtimer", http: btRelease("cli-v1.0.13", bt, "x  y\n"), status: wire.AppCallFailed,
 			summary: "checksums.txt has no line for " + btName},
-		{name: "rate limit", vendor: "bigtimer", http: fakeHTTP{releases: {403, nil}}, status: wire.AppCallFailed,
-			summary: "GitHub allows 60 calls in one hour without a login. Try again later."},
-		{name: "http status", http: fakeHTTP{}, status: wire.AppCallFailed, summary: "catalog.trebi.ai returned 404."},
-		{name: "too large", http: fakeHTTP{catalogIndex: {200, make([]byte, maxIndex+1)}}, status: wire.AppCallFailed,
-			summary: "The answer of catalog.trebi.ai is larger than 4096 KiB. OverSire installs nothing."},
 		{name: "unpack", http: withArchive(tarGz(t, "other", "0.2.3")), status: wire.AppCallFailed,
 			summary: "OverSire cannot unpack the archive: the archive has no plane-cli"},
 		{name: "wrong version", http: withArchive(tarGz(t, "plane-cli", "0.2.4")), own: "0.2.2", status: wire.AppCallFailed,
@@ -154,8 +146,8 @@ func TestInstall(t *testing.T) {
 			}
 			binaryName := map[string]string{"plane": "plane-cli", "bigtimer": "big-timer-cli"}[vendor]
 			w := newWorld(t, defaultRows(), defaultLinks())
-			w.newCalls(NewInstaller(InstallerOptions{HTTP: tc.http, Run: w.run, Root: w.root, GOOS: "linux", GOARCH: "amd64",
-				UserAgent: "OverSire/test", CatalogKey: public}))
+			w.newCalls(vendors.NewInstaller(vendors.InstallerOptions{Get: tc.http.get, Extract: update.Extract, Run: w.run, Root: w.root, GOOS: "linux", GOARCH: "amd64",
+				CatalogKey: public}))
 			dir := filepath.Join(w.root, vendor)
 			if tc.own != "" {
 				writeBinary(t, filepath.Join(dir, tc.own, binaryName), tc.own)
@@ -235,10 +227,10 @@ func TestInstallOneAtATime(t *testing.T) {
 	}
 	archive := tarGz(t, "plane-cli", "0.2.3")
 	h := catalog(private, "0.2.3", "linux/amd64", digest(archive))
-	h[planeURL] = answer{200, archive}
-	held := &heldHTTP{h: h, started: make(chan struct{}, 8), hold: make(chan struct{})}
+	h[planeURL] = archive
+	held := &heldGet{h: h, started: make(chan struct{}, 8), hold: make(chan struct{})}
 	w := newWorld(t, defaultRows(), defaultLinks())
-	w.newCalls(NewInstaller(InstallerOptions{HTTP: held, Run: w.run, Root: w.root, GOOS: "linux", GOARCH: "amd64", CatalogKey: public}))
+	w.newCalls(vendors.NewInstaller(vendors.InstallerOptions{Get: held.get, Extract: update.Extract, Run: w.run, Root: w.root, GOOS: "linux", GOARCH: "amd64", CatalogKey: public}))
 	install := vendorCall("vendor.install", wire.VendorActionArgs{Vendor: "plane"})
 
 	ctx, leave := context.WithCancel(context.Background())
@@ -275,13 +267,13 @@ func TestInstallOneAtATime(t *testing.T) {
 	}
 }
 
-type heldHTTP struct {
-	h             fakeHTTP
+type heldGet struct {
+	h             fakeGet
 	started, hold chan struct{}
 }
 
-func (h *heldHTTP) Do(r *http.Request) (*http.Response, error) {
+func (h *heldGet) get(ctx context.Context, url, accept string, limit int) ([]byte, error) {
 	h.started <- struct{}{}
 	<-h.hold
-	return h.h.Do(r)
+	return h.h.get(ctx, url, accept, limit)
 }

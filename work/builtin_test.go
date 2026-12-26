@@ -32,7 +32,7 @@ import (
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/store"
 
-	vendorbook "github.com/oversire/cli/vendors"
+	vendorbook "github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )

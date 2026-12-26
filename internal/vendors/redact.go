@@ -9,7 +9,7 @@ import (
 const mask = "[secret]"
 
 // The token shapes of GitHub, OpenAI and Anthropic, Plane, Slack, and a bearer header.
-var shapes = []*regexp.Regexp{
+var shapes = []*regexp.Regexp{ //nolint:gochecknoglobals // fixed patterns that no code changes
 	regexp.MustCompile(`\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}`),
 	regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{20,}`),
 	regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}`),

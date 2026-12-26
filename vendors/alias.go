@@ -1,18 +1,11 @@
-// Package vendors has the vendor desk and the vendor CLIs. The accounts are in internal/vendors.
+// Package vendors has the names of internal/vendors that poll reads, until OVERSIRE-1352 is in main.
 package vendors
 
 import "github.com/oversire/cli/internal/vendors"
 
 type (
-	Accounts = vendors.Accounts
-	Record   = vendors.Record
-	Options  = vendors.Options
-	Plan     = vendors.Plan
-)
-
-const (
-	Service    = vendors.Service
-	FromDaemon = vendors.FromDaemon
+	Options = vendors.Options
+	Record  = vendors.Record
 )
 
 var (

@@ -13,8 +13,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -86,7 +84,7 @@ func (v version) String() string {
 // binary is one copy of a vendor CLI.
 type binary struct {
 	vendor  string
-	cli     *provider.VendorCLI
+	cli     *VendorCLI
 	path    string // "": no copy
 	version version
 	source  string  // oversire or path
@@ -103,8 +101,8 @@ func (b binary) state() string {
 	return "ok"
 }
 
-func (b binary) row() wire.VendorCLIRow {
-	return wire.VendorCLIRow{Provider: b.vendor, Binary: b.cli.Binary, Path: b.path, Version: b.version.String(),
+func (b binary) row() VendorCLIRow {
+	return VendorCLIRow{Provider: b.vendor, Binary: b.cli.Binary, Path: b.path, Version: b.version.String(),
 		MinVersion: b.cli.MinVersion, Source: b.source, State: b.state(), OwnVersion: b.own.String()}
 }
 
@@ -134,7 +132,7 @@ type prober struct {
 	files map[string]*probe // by real path
 }
 
-func (p *prober) version(ctx context.Context, path string, cli *provider.VendorCLI) version {
+func (p *prober) version(ctx context.Context, path string, cli *VendorCLI) version {
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return nil
