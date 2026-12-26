@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	agentwire "github.com/trebi-ai/agent-wire"
+	"github.com/oversire/cli/internal/agent"
 
-	"github.com/oversire/cli/wire"
+	agentwire "github.com/trebi-ai/agent-wire"
 )
 
 const (
@@ -30,9 +30,9 @@ const (
 	readsAtOnce = 2
 )
 
-// Sessions gives the sessions of this machine (*sessions.Book).
+// Sessions gives the sessions of this machine (the session book through cmd).
 type Sessions interface {
-	All() []wire.DaemonSession
+	All() []agent.Session
 }
 
 type BookOptions struct {
@@ -49,12 +49,12 @@ type BookOptions struct {
 // loginState is the state of one login.
 type loginState struct {
 	login  Login
-	row    *wire.AgentAccount
+	row    *agent.AgentAccount
 	readAt time.Time // the last read or the read time of the cached account
 }
 
 type sessionRow struct {
-	row wire.AgentAccount
+	row agent.AgentAccount
 	at  time.Time
 }
 
@@ -75,10 +75,10 @@ type Book struct {
 	stale    bool
 	rows     map[string]*loginState // by Login.key
 	tokens   map[string]*sessionRow
-	levels   wire.AgentLimitLevels
-	home     map[string]wire.AgentLimitLevel      // the level of each id on the last home page
-	secrets  map[string][]wire.AgentAccountOrigin // the secret origins of each id on the last home page
-	watchers []chan struct{}                      // more change signals (Watch)
+	levels   agent.AgentLimitLevels
+	home     map[string]agent.AgentLimitLevel      // the level of each id on the last home page
+	secrets  map[string][]agent.AgentAccountOrigin // the secret origins of each id on the last home page
+	watchers []chan struct{}                       // more change signals (Watch)
 }
 
 func NewBook(o BookOptions) *Book {
@@ -87,9 +87,9 @@ func NewBook(o BookOptions) *Book {
 		changed: make(chan struct{}, 1),
 		rows:    map[string]*loginState{},
 		tokens:  map[string]*sessionRow{},
-		levels:  wire.DefaultAgentLimitLevels,
-		home:    map[string]wire.AgentLimitLevel{},
-		secrets: map[string][]wire.AgentAccountOrigin{},
+		levels:  agent.DefaultAgentLimitLevels,
+		home:    map[string]agent.AgentLimitLevel{},
+		secrets: map[string][]agent.AgentAccountOrigin{},
 	}
 	if b.clock == nil {
 		b.clock = time.Now
@@ -116,7 +116,7 @@ func (b *Book) Start(ctx context.Context) {
 	b.mu.Unlock()
 	for _, l := range ready {
 		if a, ok := b.logins.Cached(ctx, l); ok {
-			b.set(l, a, nil, wire.AgentSourceEvent, true)
+			b.set(l, a, nil, agent.AgentSourceEvent, true)
 		}
 	}
 }
@@ -163,7 +163,7 @@ func (b *Book) Tick(ctx context.Context) int {
 }
 
 // ReadNow reads each ready login now and gives the snapshot.
-func (b *Book) ReadNow(ctx context.Context) wire.AgentAccountReport {
+func (b *Book) ReadNow(ctx context.Context) agent.AgentAccountReport {
 	if b.logins != nil {
 		b.relist(ctx)
 		b.prune()
@@ -197,7 +197,7 @@ func (b *Book) HarnessChanged(ctx context.Context, harness string) {
 		return
 	}
 	if a, ok := b.logins.Cached(ctx, *found); ok {
-		b.set(*found, a, nil, wire.AgentSourceEvent, true)
+		b.set(*found, a, nil, agent.AgentSourceEvent, true)
 	}
 }
 
@@ -212,11 +212,11 @@ func (b *Book) SessionRead(a agentwire.Account, err error) {
 	}
 	now := b.clock()
 	b.mu.Lock()
-	var last *wire.AgentAccount
+	var last *agent.AgentAccount
 	if s := b.tokens[a.ID]; s != nil {
 		last = &s.row
 	}
-	row, ok := toRow(a, err, last, nil, b.machine, wire.AgentSourceSession, b.levels, now, b.scrub)
+	row, ok := toRow(a, err, last, nil, b.machine, agent.AgentSourceSession, b.levels, now, b.scrub)
 	if !ok {
 		b.mu.Unlock()
 		return
@@ -228,19 +228,19 @@ func (b *Book) SessionRead(a agentwire.Account, err error) {
 }
 
 // UsePage keeps the levels, the level of each id and the secret origins of each id from home.
-func (b *Book) UsePage(p wire.AgentAccountsPage) {
+func (b *Book) UsePage(p agent.AgentAccountsPage) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	before := b.reportLocked()
 	if CheckLevels(p.Levels) == nil {
-		b.levels = wire.AgentLimitLevels{WarnAt: p.Levels.WarnAt, HighAt: p.Levels.HighAt}
+		b.levels = agent.AgentLimitLevels{WarnAt: p.Levels.WarnAt, HighAt: p.Levels.HighAt}
 	}
-	b.home = map[string]wire.AgentLimitLevel{}
-	b.secrets = map[string][]wire.AgentAccountOrigin{}
+	b.home = map[string]agent.AgentLimitLevel{}
+	b.secrets = map[string][]agent.AgentAccountOrigin{}
 	for _, a := range p.Accounts {
 		b.home[a.ID] = a.Level
 		for _, o := range a.Origins {
-			if o.Kind == wire.OriginSecret {
+			if o.Kind == agent.OriginSecret {
 				b.secrets[a.ID] = append(b.secrets[a.ID], o)
 			}
 		}
@@ -249,10 +249,10 @@ func (b *Book) UsePage(p wire.AgentAccountsPage) {
 }
 
 // Report gives the snapshot of this machine: at most 100 rows, the newest first.
-func (b *Book) Report() wire.AgentAccountReport {
+func (b *Book) Report() agent.AgentAccountReport {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return wire.AgentAccountReport{Machine: b.machine, Accounts: b.reportLocked(), At: b.clock().UTC()}
+	return agent.AgentAccountReport{Machine: b.machine, Accounts: b.reportLocked(), At: b.clock().UTC()}
 }
 
 // Changed gives one signal after each change of the snapshot.
@@ -276,7 +276,7 @@ func (b *Book) relist(ctx context.Context) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err != nil && len(list) == 0 {
-		b.log.Warn("list the harness logins", "err", b.scrub.line(err.Error()))
+		b.log.WarnContext(ctx, "list the harness logins", "err", b.scrub.line(err.Error()))
 		b.stale = true
 		return
 	}
@@ -304,13 +304,13 @@ func (b *Book) wantedLocked() []Login {
 	}
 	live := map[string]bool{}
 	for _, s := range b.sessions.All() {
-		if (s.Runtime == wire.RuntimeOrca || s.Runtime == wire.RuntimeCLI) && s.State != wire.PhaseDone && s.State != wire.PhaseFailed {
+		if (s.Runtime == agent.RuntimeOrca || s.Runtime == agent.RuntimeCLI) && !s.Closed {
 			live[s.Harness] = true
 		}
 	}
 	for _, l := range b.listed {
-		if l.Ready && l.Home != wire.OriginHomeUser && live[l.Harness] {
-			add(Login{Harness: l.Harness, Base: l.Base, Home: wire.OriginHomeUser, Ready: true})
+		if l.Ready && l.Home != agent.OriginHomeUser && live[l.Harness] {
+			add(Login{Harness: l.Harness, Base: l.Base, Home: agent.OriginHomeUser, Ready: true})
 		}
 	}
 	return out
@@ -344,7 +344,7 @@ func (b *Book) dueLocked(r *loginState, now time.Time) bool {
 	if r == nil {
 		return true
 	}
-	var home wire.AgentLimitLevel
+	var home agent.AgentLimitLevel
 	if r.row != nil {
 		home = b.home[r.row.ID]
 	}
@@ -353,7 +353,7 @@ func (b *Book) dueLocked(r *loginState, now time.Time) bool {
 
 // due tells whether an account needs a read now: each PollEvery, each WarnEvery at Warn or higher (home is the
 // level on the last home page), and once after the reset of a window at Warn or higher.
-func due(row *wire.AgentAccount, readAt time.Time, home wire.AgentLimitLevel, now time.Time) bool {
+func due(row *agent.AgentAccount, readAt time.Time, home agent.AgentLimitLevel, now time.Time) bool {
 	if readAt.IsZero() {
 		return true
 	}
@@ -389,9 +389,9 @@ func (b *Book) read(ctx context.Context, logins []Login) {
 			defer func() { <-sem }()
 			a, err := b.logins.Read(ctx, l)
 			if err != nil {
-				b.log.Debug("read an agent account", "harness", l.Harness, "home", l.Home, "err", b.scrub.line(err.Error()))
+				b.log.DebugContext(ctx, "read an agent account", "harness", l.Harness, "home", l.Home, "err", b.scrub.line(err.Error()))
 			}
-			b.set(l, a, err, wire.AgentSourceProbe, false)
+			b.set(l, a, err, agent.AgentSourceProbe, false)
 		})
 	}
 	wg.Wait()
@@ -399,7 +399,7 @@ func (b *Book) read(ctx context.Context, logins []Login) {
 
 // set keeps the row of one read of the login l. cached: the account is the visor cache, and its
 // read time is the read time of the login.
-func (b *Book) set(l Login, a agentwire.Account, err error, src wire.AgentAccountSource, cached bool) {
+func (b *Book) set(l Login, a agentwire.Account, err error, src agent.AgentAccountSource, cached bool) {
 	now := b.clock()
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -417,7 +417,7 @@ func (b *Book) set(l Login, a agentwire.Account, err error, src wire.AgentAccoun
 	if a.Harness == "" {
 		a.Harness = agentwire.Harness(l.base())
 	}
-	origin := []wire.AgentAccountOrigin{{Kind: wire.OriginLogin, Machine: b.machine, Home: l.Home}}
+	origin := []agent.AgentAccountOrigin{{Kind: agent.OriginLogin, Machine: b.machine, Home: l.Home}}
 	row, ok := toRow(a, err, r.row, origin, b.machine, src, b.levels, now, b.scrub)
 	if !ok {
 		return
@@ -433,9 +433,9 @@ func (b *Book) set(l Login, a agentwire.Account, err error, src wire.AgentAccoun
 }
 
 // reportLocked gives the rows of the snapshot. A token row needs a secret origin from home.
-func (b *Book) reportLocked() []wire.AgentAccount {
-	byID := map[string]wire.AgentAccount{}
-	add := func(row wire.AgentAccount) {
+func (b *Book) reportLocked() []agent.AgentAccount {
+	byID := map[string]agent.AgentAccount{}
+	add := func(row agent.AgentAccount) {
 		row = withLevels(row, b.levels)
 		old, ok := byID[row.ID]
 		if !ok {
@@ -461,11 +461,11 @@ func (b *Book) reportLocked() []wire.AgentAccount {
 			add(row)
 		}
 	}
-	out := make([]wire.AgentAccount, 0, len(byID))
+	out := make([]agent.AgentAccount, 0, len(byID))
 	for _, row := range byID {
 		out = append(out, row)
 	}
-	slices.SortFunc(out, func(x, y wire.AgentAccount) int {
+	slices.SortFunc(out, func(x, y agent.AgentAccount) int {
 		return cmp.Or(y.ReadAt.Compare(x.ReadAt), cmp.Compare(x.ID, y.ID))
 	})
 	if len(out) > maxReport {
@@ -474,8 +474,8 @@ func (b *Book) reportLocked() []wire.AgentAccount {
 	return out
 }
 
-func uniqueOrigins(in []wire.AgentAccountOrigin) []wire.AgentAccountOrigin {
-	out := make([]wire.AgentAccountOrigin, 0, len(in))
+func uniqueOrigins(in []agent.AgentAccountOrigin) []agent.AgentAccountOrigin {
+	out := make([]agent.AgentAccountOrigin, 0, len(in))
 	for _, o := range in {
 		if !slices.Contains(out, o) {
 			out = append(out, o)
@@ -485,7 +485,7 @@ func uniqueOrigins(in []wire.AgentAccountOrigin) []wire.AgentAccountOrigin {
 }
 
 // signalLocked sends one signal on Changed when the snapshot is not before.
-func (b *Book) signalLocked(before []wire.AgentAccount) {
+func (b *Book) signalLocked(before []agent.AgentAccount) {
 	if reflect.DeepEqual(before, b.reportLocked()) {
 		return
 	}

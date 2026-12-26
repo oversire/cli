@@ -5,53 +5,53 @@ package agentaccount
 import (
 	"errors"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
 )
 
 // ErrBadLevels is the 400 text of PUT /v1/agent-accounts/levels.
-var ErrBadLevels = errors.New("Warn at must be 1 to 98, High at 2 to 99, and Warn at below High at.")
+var ErrBadLevels = errors.New("Warn at must be 1 to 98, High at 2 to 99, and Warn at below High at.") //nolint:staticcheck // a person reads the text
 
 // Level gives the level of one window with the settings lv.
-func Level(w wire.AgentLimitWindow, lv wire.AgentLimitLevels) wire.AgentLimitLevel {
+func Level(w agent.AgentLimitWindow, lv agent.AgentLimitLevels) agent.AgentLimitLevel {
 	switch {
 	case w.UsedPercent >= 100:
-		return wire.AgentLevelReached
+		return agent.AgentLevelReached
 	case w.UsedPercent >= float64(lv.HighAt):
-		return wire.AgentLevelHigh
+		return agent.AgentLevelHigh
 	case w.UsedPercent >= float64(lv.WarnAt):
-		return wire.AgentLevelWarn
+		return agent.AgentLevelWarn
 	case w.Below > 0 && w.Below > float64(lv.WarnAt):
-		return wire.AgentLevelUnknown
+		return agent.AgentLevelUnknown
 	}
-	return wire.AgentLevelOK
+	return agent.AgentLevelOK
 }
 
 // AccountLevel gives a copy of the windows with their levels, and the worst level.
 // A refused call with no window at 100% makes the window with the most use reached.
-func AccountLevel(l *wire.AgentLimits, lv wire.AgentLimitLevels) (windows []wire.AgentLimitWindow, level wire.AgentLimitLevel) {
+func AccountLevel(l *agent.AgentLimits, lv agent.AgentLimitLevels) (windows []agent.AgentLimitWindow, level agent.AgentLimitLevel) {
 	if l == nil {
-		return nil, wire.AgentLevelUnknown
+		return nil, agent.AgentLevelUnknown
 	}
-	windows = make([]wire.AgentLimitWindow, len(l.Windows))
+	windows = make([]agent.AgentLimitWindow, len(l.Windows))
 	most := -1
 	reached := false
 	for i, w := range l.Windows {
 		w.Level = Level(w, lv)
 		windows[i] = w
-		reached = reached || w.Level == wire.AgentLevelReached
+		reached = reached || w.Level == agent.AgentLevelReached
 		if most < 0 || w.UsedPercent > windows[most].UsedPercent {
 			most = i
 		}
 	}
 	if l.Rejected {
 		if len(windows) == 0 {
-			return windows, wire.AgentLevelReached
+			return windows, agent.AgentLevelReached
 		}
 		if !reached {
-			windows[most].Level = wire.AgentLevelReached
+			windows[most].Level = agent.AgentLevelReached
 		}
 	}
-	level = wire.AgentLevelUnknown
+	level = agent.AgentLevelUnknown
 	for _, w := range windows {
 		if w.Level.Rank() > level.Rank() {
 			level = w.Level
@@ -61,7 +61,7 @@ func AccountLevel(l *wire.AgentLimits, lv wire.AgentLimitLevels) (windows []wire
 }
 
 // CheckLevels gives ErrBadLevels when the settings are out of range.
-func CheckLevels(in wire.AgentLimitLevels) error {
+func CheckLevels(in agent.AgentLimitLevels) error {
 	if in.WarnAt < 1 || in.WarnAt > 98 || in.HighAt < 2 || in.HighAt > 99 || in.WarnAt >= in.HighAt {
 		return ErrBadLevels
 	}
@@ -69,4 +69,4 @@ func CheckLevels(in wire.AgentLimitLevels) error {
 }
 
 // atWarn is true for warn, high and reached.
-func atWarn(l wire.AgentLimitLevel) bool { return l.Rank() >= wire.AgentLevelWarn.Rank() }
+func atWarn(l agent.AgentLimitLevel) bool { return l.Rank() >= agent.AgentLevelWarn.Rank() }

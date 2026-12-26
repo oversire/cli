@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"regexp"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/event"
+
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -49,7 +51,7 @@ func (r *Routes) list(w http.ResponseWriter, req *http.Request) {
 }
 
 func (r *Routes) ack(w http.ResponseWriter, req *http.Request) {
-	var in wire.AgentAccountAckRequest
+	var in agent.AgentAccountAckRequest
 	if !server.Decode(w, req, maxUserBody, "bad json: ", &in) {
 		return
 	}
@@ -69,13 +71,13 @@ func (r *Routes) ack(w http.ResponseWriter, req *http.Request) {
 }
 
 // checkAck gives the 400 text of a bad ack body, or "".
-func checkAck(in wire.AgentAccountAckRequest) string {
+func checkAck(in agent.AgentAccountAckRequest) string {
 	switch {
 	case in.Account != "" && !AccountIDRE.MatchString(in.Account):
 		return "The account id " + in.Account + " is not valid."
 	case in.Window != "" && !windowRefRE.MatchString(in.Window):
 		return "The window " + in.Window + " is not valid. Use a key such as five_hour, or key/scope."
-	case in.Level != "" && in.Level != wire.AgentLevelWarn && in.Level != wire.AgentLevelHigh && in.Level != wire.AgentLevelReached:
+	case in.Level != "" && in.Level != agent.AgentLevelWarn && in.Level != agent.AgentLevelHigh && in.Level != agent.AgentLevelReached:
 		return "The level must be warn, high or reached."
 	case len(in.Agent) > maxActorLen || len(in.Via) > maxActorLen:
 		return "The agent and the via text have at most 200 characters."
@@ -84,7 +86,7 @@ func checkAck(in wire.AgentAccountAckRequest) string {
 }
 
 func (r *Routes) levels(w http.ResponseWriter, req *http.Request) {
-	var in wire.AgentLimitLevels
+	var in agent.AgentLimitLevels
 	if !server.Decode(w, req, maxUserBody, "bad json: ", &in) {
 		return
 	}
@@ -122,9 +124,9 @@ func (r *Routes) actor(req *http.Request, via, agent string) Actor {
 			via = cmp.Or(c.Via(), "cli")
 		}
 	}
-	a := Actor{Type: wire.ActorHuman, Via: via, Machine: machine}
+	a := Actor{Type: event.ActorHuman, Via: via, Machine: machine}
 	if agent != "" {
-		a.Type, a.Name = wire.ActorAgent, agent
+		a.Type, a.Name = event.ActorAgent, agent
 	}
 	return r.named(a)
 }

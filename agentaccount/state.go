@@ -8,8 +8,9 @@ import (
 	"os"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
+
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/wire"
 )
 
 const stateVersion = 1
@@ -17,37 +18,37 @@ const stateVersion = 1
 // state is the file <data>/agent-accounts.json on home. It is not in the home store: the store syncs each
 // record to all apps, and the daemon keeps its own ledger also with a cloud home (as <data>/leases.json).
 type state struct {
-	Version   int                    `json:"version"`
-	Levels    wire.AgentLimitLevels  `json:"levels"`
-	Acks      []wire.AgentAccountAck `json:"acks"`
-	Crossings map[string]crossing    `json:"crossings"`
-	History   map[string]window      `json:"history"`
-	Machines  map[string]snapshot    `json:"machines"`
-	Secrets   []wire.AgentAccount    `json:"secrets"`
+	Version   int                     `json:"version"`
+	Levels    agent.AgentLimitLevels  `json:"levels"`
+	Acks      []agent.AgentAccountAck `json:"acks"`
+	Crossings map[string]crossing     `json:"crossings"`
+	History   map[string]window       `json:"history"`
+	Machines  map[string]snapshot     `json:"machines"`
+	Secrets   []agent.AgentAccount    `json:"secrets"`
 }
 
 // crossing is the highest level that a window crossed since its resetsAt.
 type crossing struct {
-	ResetsAt      *time.Time           `json:"resetsAt,omitempty"`
-	Level         wire.AgentLimitLevel `json:"level"`
-	FirstRejected *time.Time           `json:"firstRejected,omitempty"`
+	ResetsAt      *time.Time            `json:"resetsAt,omitempty"`
+	Level         agent.AgentLimitLevel `json:"level"`
+	FirstRejected *time.Time            `json:"firstRejected,omitempty"`
 }
 
 // snapshot is the last report of one machine.
 type snapshot struct {
-	Report wire.AgentAccountReport `json:"report"`
-	SeenAt time.Time               `json:"seenAt"`
+	Report agent.AgentAccountReport `json:"report"`
+	SeenAt time.Time                `json:"seenAt"`
 }
 
 func newState() state {
 	return state{
 		Version:   stateVersion,
-		Levels:    wire.DefaultAgentLimitLevels,
-		Acks:      []wire.AgentAccountAck{},
+		Levels:    agent.DefaultAgentLimitLevels,
+		Acks:      []agent.AgentAccountAck{},
 		Crossings: map[string]crossing{},
 		History:   map[string]window{},
 		Machines:  map[string]snapshot{},
-		Secrets:   []wire.AgentAccount{},
+		Secrets:   []agent.AgentAccount{},
 	}
 }
 
@@ -68,12 +69,12 @@ func loadState(path string, log *slog.Logger) (st state, found bool) {
 	}
 	if err := CheckLevels(st.Levels); err != nil {
 		log.Warn("agentaccount: the levels of the ledger are not valid; the defaults apply", "path", path)
-		st.Levels = wire.DefaultAgentLimitLevels
+		st.Levels = agent.DefaultAgentLimitLevels
 	}
 	st.Levels.Via = ""
 	st.Version = stateVersion
 	if st.Acks == nil {
-		st.Acks = []wire.AgentAccountAck{}
+		st.Acks = []agent.AgentAccountAck{}
 	}
 	if st.Crossings == nil {
 		st.Crossings = map[string]crossing{}
@@ -85,7 +86,7 @@ func loadState(path string, log *slog.Logger) (st state, found bool) {
 		st.Machines = map[string]snapshot{}
 	}
 	if st.Secrets == nil {
-		st.Secrets = []wire.AgentAccount{}
+		st.Secrets = []agent.AgentAccount{}
 	}
 	return st, true
 }

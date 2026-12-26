@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,7 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/event"
 )
 
 const (
@@ -25,16 +27,16 @@ var t0 = time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
 
 type fakeEvents struct {
 	mu   sync.Mutex
-	rows []wire.EventDraft
+	rows []event.Draft
 }
 
-func (f *fakeEvents) AddFor(_ context.Context, _ wire.DaemonSession, d wire.EventDraft) {
+func (f *fakeEvents) Add(_ context.Context, d event.Draft) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.rows = append(f.rows, d)
 }
 
-func (f *fakeEvents) take() []wire.EventDraft {
+func (f *fakeEvents) take() []event.Draft {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	rows := f.rows
@@ -66,6 +68,7 @@ func (tl *testLedger) open() {
 		Machine: func() string { return self },
 		Members: func() []string { return tl.members },
 		Events:  tl.ev,
+		Remote:  httpRemote{http.DefaultClient},
 		Clock:   func() time.Time { return tl.now },
 		Log:     slog.New(slog.NewTextHandler(tl.logs, nil)),
 	})
@@ -76,9 +79,9 @@ func (tl *testLedger) open() {
 }
 
 // merge sends one account of machine with the windows, read now.
-func (tl *testLedger) merge(machine string, rows ...wire.AgentAccount) wire.AgentAccountsPage {
+func (tl *testLedger) merge(machine string, rows ...agent.AgentAccount) agent.AgentAccountsPage {
 	tl.t.Helper()
-	page, err := tl.Merge(context.Background(), wire.AgentAccountReport{Machine: machine, Accounts: rows, At: tl.now})
+	page, err := tl.Merge(context.Background(), agent.AgentAccountReport{Machine: machine, Accounts: rows, At: tl.now})
 	if err != nil {
 		tl.t.Fatal(err)
 	}
@@ -86,7 +89,7 @@ func (tl *testLedger) merge(machine string, rows ...wire.AgentAccount) wire.Agen
 }
 
 // rows gives the rows that the ledger wrote since the last call. Each payload must match its schema.
-func (tl *testLedger) rows() []wire.EventDraft {
+func (tl *testLedger) rows() []event.Draft {
 	tl.t.Helper()
 	rows := tl.ev.take()
 	for _, d := range rows {
@@ -95,23 +98,23 @@ func (tl *testLedger) rows() []wire.EventDraft {
 	return rows
 }
 
-func loginRow(machine string, at time.Time, windows ...wire.AgentLimitWindow) wire.AgentAccount {
-	return wire.AgentAccount{
-		ID: acctID, Harness: "claude", Login: wire.AgentLoginSubscription, Plan: "max",
-		Origins:  []wire.AgentAccountOrigin{{Kind: wire.OriginLogin, Machine: machine, Home: wire.OriginHomeUser}},
+func loginRow(machine string, at time.Time, windows ...agent.AgentLimitWindow) agent.AgentAccount {
+	return agent.AgentAccount{
+		ID: acctID, Harness: "claude", Login: agent.AgentLoginSubscription, Plan: "max",
+		Origins:  []agent.AgentAccountOrigin{{Kind: agent.OriginLogin, Machine: machine, Home: agent.OriginHomeUser}},
 		Machines: []string{machine},
-		Limits:   &wire.AgentLimits{Windows: windows},
-		ReadAt:   at, Source: wire.AgentSourceProbe,
+		Limits:   &agent.AgentLimits{Windows: windows},
+		ReadAt:   at, Source: agent.AgentSourceProbe,
 	}
 }
 
-func fiveHour(used float64, resetsAt *time.Time) wire.AgentLimitWindow {
-	return wire.AgentLimitWindow{Key: "five_hour", Minutes: 300, UsedPercent: used, ResetsAt: resetsAt}
+func fiveHour(used float64, resetsAt *time.Time) agent.AgentLimitWindow {
+	return agent.AgentLimitWindow{Key: "five_hour", Minutes: 300, UsedPercent: used, ResetsAt: resetsAt}
 }
 
 func ptr(t time.Time) *time.Time { return &t }
 
-func kinds(rows []wire.EventDraft) []string {
+func kinds(rows []event.Draft) []string {
 	var out []string
 	for _, d := range rows {
 		out = append(out, d.Kind)
@@ -120,7 +123,7 @@ func kinds(rows []wire.EventDraft) []string {
 }
 
 // checkPayload checks the payload of d with the properties and the required fields of its kind in the catalog.
-func checkPayload(t *testing.T, d wire.EventDraft) {
+func checkPayload(t *testing.T, d event.Draft) {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "contract", "schema", "event-kinds.json"))
 	if err != nil {
@@ -128,8 +131,8 @@ func checkPayload(t *testing.T, d wire.EventDraft) {
 	}
 	var cat struct {
 		Kinds []struct {
-			Kind       string           `json:"kind"`
-			ActorTypes []wire.ActorType `json:"actorTypes"`
+			Kind       string            `json:"kind"`
+			ActorTypes []event.ActorType `json:"actorTypes"`
 			Payload    struct {
 				Properties map[string]json.RawMessage `json:"properties"`
 				Required   []string                   `json:"required"`
@@ -181,10 +184,10 @@ func TestMergeUnionsOrigins(t *testing.T) {
 	if !slices.Equal(a.Machines, []string{"mbp", "mini"}) {
 		t.Fatalf("machines %v", a.Machines)
 	}
-	if a.Limits.Windows[0].UsedPercent != 45 || a.Plan != "max" || a.Level != wire.AgentLevelOK {
+	if a.Limits.Windows[0].UsedPercent != 45 || a.Plan != "max" || a.Level != agent.AgentLevelOK {
 		t.Fatalf("account %+v", a)
 	}
-	if page.Home != self || page.Levels != wire.DefaultAgentLimitLevels {
+	if page.Home != self || page.Levels != agent.DefaultAgentLimitLevels {
 		t.Fatalf("page %+v", page)
 	}
 }
@@ -193,11 +196,11 @@ func TestMergeNewestFields(t *testing.T) {
 	tl := newTestLedger(t)
 	old := loginRow("mbp", t0, fiveHour(40, nil))
 	fresh := loginRow("mini", t0.Add(time.Minute))
-	fresh.Plan, fresh.Login, fresh.Limits = "", wire.AgentLoginUnknown, nil
-	fresh.Error = &wire.AgentAccountError{Code: wire.AccountErrFailed, Message: "the read failed"}
+	fresh.Plan, fresh.Login, fresh.Limits = "", agent.AgentLoginUnknown, nil
+	fresh.Error = &agent.AgentAccountError{Code: agent.AccountErrFailed, Message: "the read failed"}
 	tl.merge("mbp", old)
 	a := tl.merge("mini", fresh).Accounts[0]
-	if a.Plan != "max" || a.Login != wire.AgentLoginSubscription || a.Limits == nil || a.Error == nil || !a.ReadAt.Equal(fresh.ReadAt) {
+	if a.Plan != "max" || a.Login != agent.AgentLoginSubscription || a.Limits == nil || a.Error == nil || !a.ReadAt.Equal(fresh.ReadAt) {
 		t.Fatalf("account %+v", a)
 	}
 }
@@ -243,14 +246,14 @@ func TestCrossingWritesOnce(t *testing.T) {
 	tl.now = t0.Add(5 * time.Minute)
 	tl.merge("mbp", loginRow("mbp", tl.now, fiveHour(82, reset)))
 	rows := tl.rows()
-	if len(rows) != 1 || rows[0].Kind != wire.KindLimitsWarned {
+	if len(rows) != 1 || rows[0].Kind != agent.KindLimitsWarned {
 		t.Fatalf("rows %v", kinds(rows))
 	}
 	d := rows[0]
 	if want := "limits:" + acctID + ":five_hour:" + itoa(reset.Unix()) + ":warn"; d.ID != want {
 		t.Fatalf("id %s, want %s", d.ID, want)
 	}
-	if d.ActorType != wire.ActorSystem || d.Actor != "agent-limits" || d.Via != "daemon" || d.Session != "" || d.Item != "" {
+	if d.ActorType != event.ActorSystem || d.Actor != "agent-limits" || d.Via != "daemon" || d.Session != "" || d.Item != "" {
 		t.Fatalf("row %+v", d)
 	}
 	if d.Summary != "Claude Max …3f2a: 5 h window at 82% (Warn)" {
@@ -262,13 +265,13 @@ func TestCrossingHigherLevel(t *testing.T) {
 	tl := newTestLedger(t)
 	reset := ptr(t0.Add(2 * time.Hour))
 	tl.merge("mbp", loginRow("mbp", t0, fiveHour(82, reset)))
-	if _, err := tl.Ack(context.Background(), wire.AgentAccountAckRequest{Account: acctID}, Actor{Type: wire.ActorHuman, Name: "Sam Lee", Via: "cli"}); err != nil {
+	if _, err := tl.Ack(context.Background(), agent.AgentAccountAckRequest{Account: acctID}, Actor{Type: event.ActorHuman, Name: "Sam Lee", Via: "cli"}); err != nil {
 		t.Fatal(err)
 	}
 	tl.now = t0.Add(10 * time.Minute)
 	page := tl.merge("mbp", loginRow("mbp", tl.now, fiveHour(93, reset)))
 	rows := tl.rows()
-	if got := kinds(rows); !slices.Equal(got, []string{wire.KindLimitsWarned, wire.KindLimitsAcknowledged, wire.KindLimitsWarned}) {
+	if got := kinds(rows); !slices.Equal(got, []string{agent.KindLimitsWarned, agent.KindLimitsAcknowledged, agent.KindLimitsWarned}) {
 		t.Fatalf("rows %v", got)
 	}
 	if !strings.HasSuffix(rows[2].ID, ":high") {
@@ -283,7 +286,7 @@ func TestCrossingJumpWritesOnlyTheNewLevel(t *testing.T) {
 	tl := newTestLedger(t)
 	tl.merge("mbp", loginRow("mbp", t0, fiveHour(100, nil)))
 	rows := tl.rows()
-	if len(rows) != 1 || rows[0].Kind != wire.KindLimitsReached {
+	if len(rows) != 1 || rows[0].Kind != agent.KindLimitsReached {
 		t.Fatalf("rows %v", kinds(rows))
 	}
 }
@@ -292,21 +295,21 @@ func TestCrossingReset(t *testing.T) {
 	tl := newTestLedger(t)
 	old := ptr(t0.Add(2 * time.Hour))
 	tl.merge("mbp", loginRow("mbp", t0, fiveHour(93, old)))
-	if _, err := tl.Ack(context.Background(), wire.AgentAccountAckRequest{}, Actor{Name: "Sam Lee", Via: "cli"}); err != nil {
+	if _, err := tl.Ack(context.Background(), agent.AgentAccountAckRequest{}, Actor{Name: "Sam Lee", Via: "cli"}); err != nil {
 		t.Fatal(err)
 	}
 	tl.rows()
 	tl.now = t0.Add(2*time.Hour + time.Minute)
 	page := tl.merge("mbp", loginRow("mbp", tl.now, fiveHour(3, ptr(t0.Add(7*time.Hour)))))
 	rows := tl.rows()
-	if len(rows) != 1 || rows[0].Kind != wire.KindLimitsReset {
+	if len(rows) != 1 || rows[0].Kind != agent.KindLimitsReset {
 		t.Fatalf("rows %v", kinds(rows))
 	}
 	if want := "limits:" + acctID + ":five_hour:" + itoa(old.Unix()) + ":reset"; rows[0].ID != want {
 		t.Fatalf("id %s", rows[0].ID)
 	}
 	var p resetPayload
-	if err := json.Unmarshal(rows[0].Payload, &p); err != nil || p.From != wire.AgentLevelHigh || !p.ResetsAt.Equal(*old) {
+	if err := json.Unmarshal(rows[0].Payload, &p); err != nil || p.From != agent.AgentLevelHigh || !p.ResetsAt.Equal(*old) {
 		t.Fatalf("payload %s", rows[0].Payload)
 	}
 	if rows[0].Summary != "Claude Max …3f2a: 5 h window reset (was High)" {
@@ -319,7 +322,7 @@ func TestCrossingReset(t *testing.T) {
 	// The next crossing after the reset writes again.
 	tl.now = tl.now.Add(time.Hour)
 	tl.merge("mbp", loginRow("mbp", tl.now, fiveHour(75, ptr(t0.Add(7*time.Hour)))))
-	if rows := tl.rows(); len(rows) != 1 || rows[0].Kind != wire.KindLimitsWarned {
+	if rows := tl.rows(); len(rows) != 1 || rows[0].Kind != agent.KindLimitsWarned {
 		t.Fatalf("rows after the reset %v", kinds(rows))
 	}
 }
@@ -345,11 +348,11 @@ func TestCrossingNoResetsAt(t *testing.T) {
 
 func TestCrossingRejected(t *testing.T) {
 	tl := newTestLedger(t)
-	row := loginRow("mbp", t0, fiveHour(40, nil), wire.AgentLimitWindow{Key: "weekly", Minutes: 10080, UsedPercent: 64})
+	row := loginRow("mbp", t0, fiveHour(40, nil), agent.AgentLimitWindow{Key: "weekly", Minutes: 10080, UsedPercent: 64})
 	row.Limits.Rejected = true
 	tl.merge("mbp", row)
 	rows := tl.rows()
-	if len(rows) != 1 || rows[0].Kind != wire.KindLimitsReached || !strings.Contains(rows[0].ID, ":weekly:-:reached") {
+	if len(rows) != 1 || rows[0].Kind != agent.KindLimitsReached || !strings.Contains(rows[0].ID, ":weekly:-:reached") {
 		t.Fatalf("rows %+v", rows)
 	}
 	if !strings.HasSuffix(rows[0].Summary, "weekly window at 64% (Reached), the vendor refused a call") {
@@ -371,7 +374,7 @@ func TestCrossingRejected(t *testing.T) {
 	if rows[0].Summary != "Claude Max …3f2a: the vendor refused a call (Reached)" {
 		t.Fatalf("summary %q", rows[0].Summary)
 	}
-	res, err := tl2.Ack(context.Background(), wire.AgentAccountAckRequest{Account: acctID}, Actor{Name: "Sam Lee", Via: "cli"})
+	res, err := tl2.Ack(context.Background(), agent.AgentAccountAckRequest{Account: acctID}, Actor{Name: "Sam Lee", Via: "cli"})
 	if err != nil || len(res.Acks) != 1 || res.Acks[0].Window != "rejected" {
 		t.Fatalf("ack %+v %v", res, err)
 	}
@@ -416,35 +419,35 @@ func TestLedgerReachAt(t *testing.T) {
 }
 
 func TestSummaryHasNoEmailOrToken(t *testing.T) {
-	a := wire.AgentAccount{
-		ID: "claude-e2d4f6a8c0b1d3e5f7a9", Harness: "claude", Login: wire.AgentLoginToken, Plan: "pro",
-		Origins: []wire.AgentAccountOrigin{{Kind: wire.OriginSecret, Scope: "shared", Agent: "reviewer", Key: "CLAUDE_CODE_OAUTH_TOKEN"}},
+	a := agent.AgentAccount{
+		ID: "claude-e2d4f6a8c0b1d3e5f7a9", Harness: "claude", Login: agent.AgentLoginToken, Plan: "pro",
+		Origins: []agent.AgentAccountOrigin{{Kind: agent.OriginSecret, Scope: "shared", Agent: "reviewer", Key: "CLAUDE_CODE_OAUTH_TOKEN"}},
 	}
-	got := summary(wire.KindLimitsWarned, a, fiveHour(82, nil), wire.AgentLevelWarn)
+	got := summary(agent.KindLimitsWarned, a, fiveHour(82, nil), agent.AgentLevelWarn)
 	if got != "Claude Pro shared/reviewer/CLAUDE_CODE_OAUTH_TOKEN: 5 h window at 82% (Warn)" {
 		t.Fatalf("summary %q", got)
 	}
 	if strings.Contains(got, a.ID) || strings.Contains(got, "@") {
 		t.Fatalf("summary %q has the id or an email", got)
 	}
-	a.Origins = append(a.Origins, wire.AgentAccountOrigin{Kind: wire.OriginLogin, Machine: "mbp", Home: "user"})
+	a.Origins = append(a.Origins, agent.AgentAccountOrigin{Kind: agent.OriginLogin, Machine: "mbp", Home: "user"})
 	if got := ShortAccount(a); got != "…f7a9" {
 		t.Fatalf("short %q", got)
 	}
-	w := wire.AgentLimitWindow{Key: "weekly", Scope: "opus", UsedPercent: 91}
-	if got := summary(wire.KindLimitsWarned, a, w, wire.AgentLevelHigh); !strings.Contains(got, "weekly (opus) window at 91% (High)") {
+	w := agent.AgentLimitWindow{Key: "weekly", Scope: "opus", UsedPercent: 91}
+	if got := summary(agent.KindLimitsWarned, a, w, agent.AgentLevelHigh); !strings.Contains(got, "weekly (opus) window at 91% (High)") {
 		t.Fatalf("summary %q", got)
 	}
 }
 
 func TestSecretsJoinTheMerge(t *testing.T) {
 	tl := newTestLedger(t)
-	secret := wire.AgentAccount{
-		ID: acctID, Harness: "claude", Login: wire.AgentLoginToken,
-		Origins:  []wire.AgentAccountOrigin{{Kind: wire.OriginSecret, Scope: "shared", Agent: "reviewer", Key: "CLAUDE_CODE_OAUTH_TOKEN"}},
-		Machines: []string{}, ReadAt: t0, Source: wire.AgentSourceProbe,
+	secret := agent.AgentAccount{
+		ID: acctID, Harness: "claude", Login: agent.AgentLoginToken,
+		Origins:  []agent.AgentAccountOrigin{{Kind: agent.OriginSecret, Scope: "shared", Agent: "reviewer", Key: "CLAUDE_CODE_OAUTH_TOKEN"}},
+		Machines: []string{}, ReadAt: t0, Source: agent.AgentSourceProbe,
 	}
-	tl.SetSecrets(context.Background(), []wire.AgentAccount{secret})
+	tl.SetSecrets(context.Background(), []agent.AgentAccount{secret})
 	a := tl.merge("mbp", loginRow("mbp", t0.Add(time.Minute), fiveHour(10, nil))).Accounts[0]
 	if len(a.Origins) != 2 || !slices.Equal(a.Machines, []string{"mbp"}) {
 		t.Fatalf("account %+v", a)
@@ -456,11 +459,11 @@ func itoa(v int64) string { return strconv.FormatInt(v, 10) }
 func TestPageHasDefined(t *testing.T) {
 	f := newDefs(t)
 	v0 := f.ledger.UsageVersion()
-	f.defs.Put(context.Background(), oauthDef("claude:btd", "CLAUDE_CODE_OAUTH_TOKEN"), person)
+	_, _ = f.defs.Put(context.Background(), oauthDef("claude:btd", "CLAUDE_CODE_OAUTH_TOKEN"), person)
 	f.keys.set("account", "claude:btd", "CLAUDE_CODE_OAUTH_TOKEN")
-	tok := wire.AgentAccount{ID: "claude-tok", Harness: "claude", Login: wire.AgentLoginToken, Machines: []string{}, ReadAt: t0, Source: wire.AgentSourceProbe,
-		Origins: []wire.AgentAccountOrigin{{Kind: wire.OriginSecret, Scope: wire.AgentSecretAccount, Agent: "claude:btd", Key: "CLAUDE_CODE_OAUTH_TOKEN"}}}
-	f.ledger.SetSecrets(context.Background(), []wire.AgentAccount{tok})
+	tok := agent.AgentAccount{ID: "claude-tok", Harness: "claude", Login: agent.AgentLoginToken, Machines: []string{}, ReadAt: t0, Source: agent.AgentSourceProbe,
+		Origins: []agent.AgentAccountOrigin{{Kind: agent.OriginSecret, Scope: agent.AgentSecretAccount, Agent: "claude:btd", Key: "CLAUDE_CODE_OAUTH_TOKEN"}}}
+	f.ledger.SetSecrets(context.Background(), []agent.AgentAccount{tok})
 	f.ledger.merge("mini", loginRow("mini", t0, fiveHour(10, nil)))
 	p := f.ledger.Page()
 	if len(p.Defined) != 1 || p.Defined[0].Def.ID != "claude:btd" || len(p.Defined[0].Observed) != 1 || p.Defined[0].Observed[0] != "claude-tok" || len(p.Defined[0].Secrets) != 1 {

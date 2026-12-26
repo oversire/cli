@@ -6,31 +6,31 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
 )
 
 // Check reads one defined account now. A secret login is read on home with the env of the account.
 // A subscription login is read on machine, which defaults to home. The error text holds no secret.
-func (d *Defs) Check(ctx context.Context, id, machine string) (wire.AgentAccountCheck, error) {
+func (d *Defs) Check(ctx context.Context, id, machine string) (agent.AgentAccountCheck, error) {
 	def, ok, err := d.Account(id)
 	if err != nil {
-		return wire.AgentAccountCheck{}, err
+		return agent.AgentAccountCheck{}, err
 	}
 	if !ok {
-		return wire.AgentAccountCheck{}, refusal{ErrNotFound, fmt.Sprintf("No account %s.", id)}
+		return agent.AgentAccountCheck{}, refusal{ErrNotFound, fmt.Sprintf("No account %s.", id)}
 	}
 	home := d.self()
-	res := wire.AgentAccountCheck{Account: id, Machine: home, At: d.clock().UTC()}
-	fail := func(code, msg string) (wire.AgentAccountCheck, error) {
-		res.Error = &wire.AgentAccountError{Code: code, Message: msg}
+	res := agent.AgentAccountCheck{Account: id, Machine: home, At: d.clock().UTC()}
+	fail := func(code, msg string) (agent.AgentAccountCheck, error) {
+		res.Error = &agent.AgentAccountError{Code: code, Message: msg}
 		return res, nil
 	}
-	if def.Login != wire.AccountLoginSubscription {
+	if def.Login != agent.AccountLoginSubscription {
 		if d.prober == nil {
-			return fail(wire.AccountErrFailed, home+" (home) cannot read this account.")
+			return fail(agent.AccountErrFailed, home+" (home) cannot read this account.")
 		}
 		row, e := d.prober.Probe(ctx, def)
-		res.OK = e == nil || e.Code != wire.AccountErrFailed
+		res.OK = e == nil || e.Code != agent.AccountErrFailed
 		if res.OK {
 			res.Observed = row
 		} else {
@@ -41,23 +41,23 @@ func (d *Defs) Check(ctx context.Context, id, machine string) (wire.AgentAccount
 	machine = cmp.Or(machine, home)
 	res.Machine = machine
 	if !def.UsableOn(machine) {
-		return wire.AgentAccountCheck{}, invalid("The account %s does not run on %s.", id, machine)
+		return agent.AgentAccountCheck{}, invalid("The account %s does not run on %s.", id, machine)
 	}
 	if d.machines == nil {
-		return fail(wire.AccountErrFailed, home+" (home) cannot read "+machine+".")
+		return fail(agent.AccountErrFailed, home+" (home) cannot read "+machine+".")
 	}
 	rep, err := d.machines.ReadMachine(ctx, machine)
 	if err != nil {
-		return fail(wire.AccountErrFailed, machine+" did not answer.")
+		return fail(agent.AccountErrFailed, machine+" did not answer.")
 	}
-	i := slices.IndexFunc(rep.Accounts, func(a wire.AgentAccount) bool {
-		return a.Harness == def.Harness && slices.ContainsFunc(a.Origins, func(o wire.AgentAccountOrigin) bool { return o.Kind == wire.OriginLogin })
+	i := slices.IndexFunc(rep.Accounts, func(a agent.AgentAccount) bool {
+		return a.Harness == def.Harness && slices.ContainsFunc(a.Origins, func(o agent.AgentAccountOrigin) bool { return o.Kind == agent.OriginLogin })
 	})
 	if i < 0 {
-		return fail(wire.AccountErrFailed, "No "+def.Harness+" login on "+machine+".")
+		return fail(agent.AccountErrFailed, "No "+def.Harness+" login on "+machine+".")
 	}
 	row := rep.Accounts[i]
-	if row.Error != nil && row.Error.Code == wire.AccountErrFailed {
+	if row.Error != nil && row.Error.Code == agent.AccountErrFailed {
 		return fail(row.Error.Code, row.Error.Message)
 	}
 	res.OK, res.Observed = true, &row

@@ -48,8 +48,8 @@ func (c *cli) buildLogins(ctx context.Context, p *parts) error {
 	if logins != nil {
 		bookLogins = agentaccount.NewZAILogins(logins, zai, agentaccount.OpenCodeAuthFile())
 	}
-	accBook := agentaccount.NewBook(agentaccount.BookOptions{Machine: cfg.Machine(), Logins: bookLogins, Sessions: book, Log: c.log})
-	linker := agentaccount.NewLinker(book, accBook, local.SessionAccounts(), c.log)
+	accBook := agentaccount.NewBook(agentaccount.BookOptions{Machine: cfg.Machine(), Logins: bookLogins, Sessions: agentSessions{book}, Log: c.log})
+	linker := agentaccount.NewLinker(agentSessions{book}, accBook, local.SessionAccounts(), c.log)
 	book.OnSend(func(s wire.DaemonSession, action string, at time.Time) {
 		sessionRows.OnSend(s, action, at)
 		watch.OnSession(s, action, at)
@@ -72,6 +72,8 @@ func (c *cli) buildAgents(ctx context.Context, p *parts) error {
 	}
 	secretHome := agentsecret.NewHome(secretValues, store, oplog, capt, time.Now)
 	secretHome.Log = c.log
+	// A call of the accounts to a different daemon waits for this long.
+	accPeer := peer.New(&http.Client{Timeout: 20 * time.Second})
 	accLedger, err := agentaccount.OpenLedger(agentaccount.LedgerOptions{Path: filepath.Join(data, "agent-accounts.json"), Machine: cfg.Machine,
 		Members: func() []string {
 			ms := store.Members()
@@ -83,7 +85,7 @@ func (c *cli) buildAgents(ctx context.Context, p *parts) error {
 				names = append(names, m.Machine)
 			}
 			return names
-		}, Events: capt, Log: c.log})
+		}, Events: capt, Remote: accPeer, Log: c.log})
 	if err != nil {
 		return err
 	}
@@ -104,11 +106,11 @@ func (c *cli) buildAgents(ctx context.Context, p *parts) error {
 			}
 		}()
 	}
-	accOutbox := agentaccount.NewOutbox(accBook, accLedger, store, nil, c.log)
+	accOutbox := agentaccount.NewOutbox(accBook, accLedger, store, accPeer, c.log)
 	// The user name of an ack or a levels change. It has no email.
 	userName, _, _ := c.cmds.Run(ctx, "git", []string{"config", "--global", "user.name"}, nil)
 	human := strings.TrimSpace(string(userName))
-	accRoutes := agentaccount.NewRoutes(accBook, accLedger, accSecrets, store, capt, nil, time.Now, func() string { return human })
+	accRoutes := agentaccount.NewRoutes(accBook, accLedger, accSecrets, store, accPeer, time.Now, func() string { return human })
 	accRoutes.Log = c.log
 	accRoutes.WithForward(ciFwd)
 	// The writer of the store ops of this daemon is its own device.

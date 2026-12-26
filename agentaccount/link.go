@@ -7,12 +7,12 @@ import (
 	"slices"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
 )
 
-// SessionBook is the session list of this machine (*sessions.Book).
+// SessionBook is the session list of this machine (the session book through cmd).
 type SessionBook interface {
-	All() []wire.DaemonSession
+	Sessions
 	SetAccount(id, account string) bool
 }
 
@@ -52,7 +52,7 @@ func (l *Linker) Link(ctx context.Context) int {
 		}
 	}
 	if n > 0 {
-		l.log.Debug("agentaccount: linked sessions", "count", n)
+		l.log.DebugContext(ctx, "agentaccount: linked sessions", "count", n)
 	}
 	return n
 }
@@ -60,13 +60,13 @@ func (l *Linker) Link(ctx context.Context) int {
 // account finds the account of one session.
 // A session with a defined account that has a secret gets the account of that secret first.
 // oversire: its own token, else the visor login of the harness. orca and cli: the user's login.
-func (l *Linker) account(ctx context.Context, s wire.DaemonSession) (string, bool) {
+func (l *Linker) account(ctx context.Context, s agent.Session) (string, bool) {
 	if s.DefinedAccount != "" {
 		if id, ok := l.accounts.secretAccount(s.DefinedAccount); ok {
 			return id, true
 		}
 	}
-	if s.Runtime == wire.RuntimeOversire && l.visor != nil {
+	if s.Runtime == agent.RuntimeOversire && l.visor != nil {
 		if id, ok := l.visor.SessionAccount(ctx, s.ID); ok {
 			return id, true
 		}
@@ -115,7 +115,7 @@ func (b *Book) secretAccount(defined string) (string, bool) {
 	defer b.mu.Unlock()
 	for _, id := range slices.Sorted(maps.Keys(b.secrets)) {
 		for _, o := range b.secrets[id] {
-			if o.Scope == wire.AgentSecretAccount && o.Agent == defined {
+			if o.Scope == agent.AgentSecretAccount && o.Agent == defined {
 				return id, true
 			}
 		}
@@ -142,7 +142,7 @@ func (b *Book) visorLoginAccount(harness string) (string, bool) {
 }
 
 // StartAccount gives the account that a new start on a runtime uses. defined is the defined account of the start, as
-// DaemonSession.DefinedAccount. It follows the rules of Linker.account for a session that has no token of its own:
+// agent.Session.DefinedAccount. It follows the rules of Linker.account for a session that has no token of its own:
 // the secret of the defined account, else the visor login of the harness (oversire), or the user's login (orca and cli).
 func (b *Book) StartAccount(runtime, harness, defined string) (string, bool) {
 	if defined != "" {
@@ -151,10 +151,10 @@ func (b *Book) StartAccount(runtime, harness, defined string) (string, bool) {
 		}
 	}
 	switch runtime {
-	case wire.RuntimeOversire:
+	case agent.RuntimeOversire:
 		return b.visorLoginAccount(harness)
-	case wire.RuntimeOrca, wire.RuntimeCLI:
-		return b.LoginAccount(harness, wire.OriginHomeUser)
+	case agent.RuntimeOrca, agent.RuntimeCLI:
+		return b.LoginAccount(harness, agent.OriginHomeUser)
 	}
 	return "", false
 }

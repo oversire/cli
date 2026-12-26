@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
+
 	agentvisor "github.com/trebi-ai/agent-visor"
 	agentwire "github.com/trebi-ai/agent-wire"
-
-	"github.com/oversire/cli/wire"
 )
 
 type fakeVisor struct {
@@ -100,10 +100,10 @@ func TestVisorLoginsAuthModes(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Login{
-		{Harness: "claude", Home: wire.OriginHomeUser, Ready: true},
+		{Harness: "claude", Home: agent.OriginHomeUser, Ready: true},
 		{Harness: "codex", Home: "codex", Ready: true},
 		{Harness: "claude-work", Base: "claude", Home: "claude-work"},
-		{Harness: "gemini", Home: wire.OriginHomeUser},
+		{Harness: "gemini", Home: agent.OriginHomeUser},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("logins\n%+v\nwant\n%+v", got, want)
@@ -124,7 +124,7 @@ func TestVisorLoginsReadAndCache(t *testing.T) {
 	if !ok || a.ID != claudeID || a.Harness != agentwire.Claude || a.Limits.Windows[0].UsedPercent != 42 || !a.Limits.Windows[0].ResetsAt.Equal(reset) {
 		t.Fatalf("cached %+v %v", a, ok)
 	}
-	user := Login{Harness: "claude-work", Base: "claude", Home: wire.OriginHomeUser, Ready: true}
+	user := Login{Harness: "claude-work", Base: "claude", Home: agent.OriginHomeUser, Ready: true}
 	if _, ok := l.Cached(context.Background(), user); ok {
 		t.Fatal("the user login of a separate harness has no cache")
 	}
@@ -166,9 +166,9 @@ func TestVisorLoginsTapRoutesEvents(t *testing.T) {
 	for _, id := range []string{"v-token", "v-shared", "v-none"} {
 		l.apply(ctx, tb.Book, agentvisor.Event{Type: agentvisor.EventLimits, Session: id})
 	}
-	tb.UsePage(wire.AgentAccountsPage{Accounts: []wire.AgentAccount{{ID: tokenID, Origins: []wire.AgentAccountOrigin{{Kind: wire.OriginSecret, Scope: "global", Agent: "claude", Key: "CLAUDE_CODE_OAUTH_TOKEN"}}}}, Levels: wire.DefaultAgentLimitLevels})
+	tb.UsePage(agent.AgentAccountsPage{Accounts: []agent.AgentAccount{{ID: tokenID, Origins: []agent.AgentAccountOrigin{{Kind: agent.OriginSecret, Scope: "global", Agent: "claude", Key: "CLAUDE_CODE_OAUTH_TOKEN"}}}}, Levels: agent.DefaultAgentLimitLevels})
 	r := tb.row(t, tokenID)
-	if r.Source != wire.AgentSourceSession || r.Limits.Windows[0].UsedPercent != 12 || r.Login != wire.AgentLoginToken {
+	if r.Source != agent.AgentSourceSession || r.Limits.Windows[0].UsedPercent != 12 || r.Login != agent.AgentLoginToken {
 		t.Fatalf("token row %+v", r)
 	}
 	if n := len(tb.Report().Accounts); n != 2 {

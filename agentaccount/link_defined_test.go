@@ -3,32 +3,32 @@ package agentaccount
 import (
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
 )
 
 func TestLinkDefined(t *testing.T) {
-	defs := []wire.AgentAccountDef{
-		{ID: "claude:btd", Harness: "claude", Login: wire.AccountLoginOAuth},
-		{ID: "claude:zai", Harness: "claude", Login: wire.AccountLoginAPIKey},
-		{ID: "claude:personal", Harness: "claude", Login: wire.AccountLoginSubscription, Machines: []string{"mbp", "mini"}},
-		{ID: "codex:personal", Harness: "codex", Login: wire.AccountLoginSubscription},
+	defs := []agent.AgentAccountDef{
+		{ID: "claude:btd", Harness: "claude", Login: agent.AccountLoginOAuth},
+		{ID: "claude:zai", Harness: "claude", Login: agent.AccountLoginAPIKey},
+		{ID: "claude:personal", Harness: "claude", Login: agent.AccountLoginSubscription, Machines: []string{"mbp", "mini"}},
+		{ID: "codex:personal", Harness: "codex", Login: agent.AccountLoginSubscription},
 	}
-	agents := []wire.AgentDef{
+	agents := []agent.AgentDef{
 		{Name: "reviewer", CLI: "claude", Account: "claude:zai"},
 		{Name: "plain", CLI: "claude"},
 		{Name: "lost", CLI: "claude", Account: "claude:gone"},
 	}
-	secret := func(id, scope, agent string) wire.AgentAccount {
-		return wire.AgentAccount{ID: id, Harness: "claude", Origins: []wire.AgentAccountOrigin{{Kind: wire.OriginSecret, Scope: scope, Agent: agent, Key: "K"}}}
+	secret := func(id, scope, name string) agent.AgentAccount {
+		return agent.AgentAccount{ID: id, Harness: "claude", Origins: []agent.AgentAccountOrigin{{Kind: agent.OriginSecret, Scope: scope, Agent: name, Key: "K"}}}
 	}
-	login := func(id, harness string, machines ...string) wire.AgentAccount {
-		a := wire.AgentAccount{ID: id, Harness: harness}
+	login := func(id, harness string, machines ...string) agent.AgentAccount {
+		a := agent.AgentAccount{ID: id, Harness: harness}
 		for _, m := range machines {
-			a.Origins = append(a.Origins, wire.AgentAccountOrigin{Kind: wire.OriginLogin, Machine: m, Home: wire.OriginHomeUser})
+			a.Origins = append(a.Origins, agent.AgentAccountOrigin{Kind: agent.OriginLogin, Machine: m, Home: agent.OriginHomeUser})
 		}
 		return a
 	}
-	observed := []wire.AgentAccount{
+	observed := []agent.AgentAccount{
 		secret("o-account", "account", "claude:btd"),
 		secret("o-account-gone", "account", "claude:gone"),
 		secret("o-shared", "shared", "reviewer"),
@@ -58,7 +58,7 @@ func TestLinkDefined(t *testing.T) {
 	}
 
 	// Two subscription accounts on one machine give no link.
-	defs = append(defs, wire.AgentAccountDef{ID: "claude:work", Harness: "claude", Login: wire.AccountLoginSubscription, Machines: []string{"mini"}})
+	defs = append(defs, agent.AgentAccountDef{ID: "claude:work", Harness: "claude", Login: agent.AccountLoginSubscription, Machines: []string{"mini"}})
 	got = LinkDefined(defs, agents, observed)
 	if _, ok := got["o-login"]; ok {
 		t.Errorf("two matches linked: %v", got)

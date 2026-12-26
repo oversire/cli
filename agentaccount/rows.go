@@ -7,7 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/event"
 )
 
 const (
@@ -21,14 +22,14 @@ const (
 // The payloads of the limits.* kinds. Each holds only the fields of its own schema.
 type (
 	warnedPayload struct {
-		Account     string               `json:"account"`
-		Harness     string               `json:"harness"`
-		Plan        string               `json:"plan,omitempty"`
-		Window      string               `json:"window"`
-		Level       wire.AgentLimitLevel `json:"level"`
-		UsedPercent float64              `json:"usedPercent"`
-		ResetsAt    *time.Time           `json:"resetsAt,omitempty"`
-		FullAt      *time.Time           `json:"fullAt,omitempty"`
+		Account     string                `json:"account"`
+		Harness     string                `json:"harness"`
+		Plan        string                `json:"plan,omitempty"`
+		Window      string                `json:"window"`
+		Level       agent.AgentLimitLevel `json:"level"`
+		UsedPercent float64               `json:"usedPercent"`
+		ResetsAt    *time.Time            `json:"resetsAt,omitempty"`
+		FullAt      *time.Time            `json:"fullAt,omitempty"`
 	}
 	reachedPayload struct {
 		Account     string     `json:"account"`
@@ -40,20 +41,20 @@ type (
 		Rejected    bool       `json:"rejected,omitempty"`
 	}
 	resetPayload struct {
-		Account  string               `json:"account"`
-		Harness  string               `json:"harness"`
-		Plan     string               `json:"plan,omitempty"`
-		Window   string               `json:"window"`
-		From     wire.AgentLimitLevel `json:"from"`
-		ResetsAt *time.Time           `json:"resetsAt,omitempty"`
+		Account  string                `json:"account"`
+		Harness  string                `json:"harness"`
+		Plan     string                `json:"plan,omitempty"`
+		Window   string                `json:"window"`
+		From     agent.AgentLimitLevel `json:"from"`
+		ResetsAt *time.Time            `json:"resetsAt,omitempty"`
 	}
 	ackPayload struct {
-		Account  string               `json:"account"`
-		Harness  string               `json:"harness,omitempty"`
-		Window   string               `json:"window"`
-		Level    wire.AgentLimitLevel `json:"level"`
-		ResetsAt *time.Time           `json:"resetsAt,omitempty"`
-		Action   string               `json:"action"`
+		Account  string                `json:"account"`
+		Harness  string                `json:"harness,omitempty"`
+		Window   string                `json:"window"`
+		Level    agent.AgentLimitLevel `json:"level"`
+		ResetsAt *time.Time            `json:"resetsAt,omitempty"`
+		Action   string                `json:"action"`
 	}
 )
 
@@ -72,10 +73,10 @@ func eventID(account, window string, resetsAt *time.Time, tail string) string {
 }
 
 // ShortAccount gives … and the last 4 characters of the id, or scope/agent/KEY for an account with only secret origins.
-func ShortAccount(a wire.AgentAccount) string {
-	var secret *wire.AgentAccountOrigin
+func ShortAccount(a agent.AgentAccount) string {
+	var secret *agent.AgentAccountOrigin
 	for i, o := range a.Origins {
-		if o.Kind != wire.OriginSecret {
+		if o.Kind != agent.OriginSecret {
 			secret = nil
 			break
 		}
@@ -95,37 +96,37 @@ func ShortAccount(a wire.AgentAccount) string {
 
 // summary gives the text of a limits.* row. It holds no email, no token and no vendor account id.
 // level is the new level, or the level before the reset for limits.reset.
-func summary(kind string, a wire.AgentAccount, w wire.AgentLimitWindow, level wire.AgentLimitLevel) string {
+func summary(kind string, a agent.AgentAccount, w agent.AgentLimitWindow, level agent.AgentLimitLevel) string {
 	name := Title(a.Harness)
-	if kind != wire.KindLimitsAcknowledged && a.Plan != "" {
+	if kind != agent.KindLimitsAcknowledged && a.Plan != "" {
 		name += " " + Title(a.Plan)
 	}
 	name += " " + ShortAccount(a)
 	refused := a.Limits != nil && a.Limits.Rejected
 	switch kind {
-	case wire.KindLimitsReset:
+	case agent.KindLimitsReset:
 		return fmt.Sprintf("%s: %s window reset (was %s)", name, WindowName(w), Title(string(level)))
-	case wire.KindLimitsAcknowledged:
+	case agent.KindLimitsAcknowledged:
 		return fmt.Sprintf("%s acknowledged: %s, %s window", Title(string(level)), name, WindowName(w))
 	}
 	if w.Key == rejectedRef {
 		return fmt.Sprintf("%s: the vendor refused a call (%s)", name, Title(string(level)))
 	}
 	s := fmt.Sprintf("%s: %s window at %d%% (%s)", name, WindowName(w), int(w.UsedPercent), Title(string(level)))
-	if kind == wire.KindLimitsReached && refused {
+	if kind == agent.KindLimitsReached && refused {
 		s += ", the vendor refused a call"
 	}
 	return s
 }
 
 // undoSummary gives the text of a limits.acknowledged row for an undo.
-func undoSummary(a wire.AgentAccount, k wire.AgentAccountAck) string {
+func undoSummary(a agent.AgentAccount, k agent.AgentAccountAck) string {
 	return fmt.Sprintf("%s acknowledge removed: %s, %s window", Title(string(k.Level)),
 		strings.TrimSpace(Title(a.Harness)+" "+ShortAccount(a)), WindowName(RefWindow(k.Window)))
 }
 
 // WindowName gives "5 h" for five_hour, else the key with spaces, and " (scope)" for a scoped window.
-func WindowName(w wire.AgentLimitWindow) string {
+func WindowName(w agent.AgentLimitWindow) string {
 	name := map[string]string{"five_hour": "5 h"}[w.Key]
 	if name == "" {
 		name = strings.ReplaceAll(w.Key, "_", " ")
@@ -137,9 +138,9 @@ func WindowName(w wire.AgentLimitWindow) string {
 }
 
 // refWindow gives the key and the scope of a window ref (key or key/scope).
-func RefWindow(ref string) wire.AgentLimitWindow {
+func RefWindow(ref string) agent.AgentLimitWindow {
 	key, scope, _ := strings.Cut(ref, "/")
-	return wire.AgentLimitWindow{Key: key, Scope: scope}
+	return agent.AgentLimitWindow{Key: key, Scope: scope}
 }
 
 // Title gives s with a capital first letter.
@@ -151,9 +152,9 @@ func Title(s string) string {
 }
 
 // systemRow gives a row of the actor agent-limits. AddFor sets the home machine.
-func systemRow(id, kind, text string, p any, now time.Time) wire.EventDraft {
-	return wire.EventDraft{
-		ID: id, At: now.UTC(), Kind: kind, ActorType: wire.ActorSystem, Actor: rowActor, Via: rowVia,
+func systemRow(id, kind, text string, p any, now time.Time) event.Draft {
+	return event.Draft{
+		ID: id, At: now.UTC(), Kind: kind, ActorType: event.ActorSystem, Actor: rowActor, Via: rowVia,
 		Summary: text, Payload: payload(p),
 	}
 }

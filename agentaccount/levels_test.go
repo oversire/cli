@@ -4,21 +4,21 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
 )
 
 func TestLevel(t *testing.T) {
-	lv := wire.DefaultAgentLimitLevels
+	lv := agent.DefaultAgentLimitLevels
 	for _, c := range []struct {
-		w    wire.AgentLimitWindow
-		want wire.AgentLimitLevel
+		w    agent.AgentLimitWindow
+		want agent.AgentLimitLevel
 	}{
-		{wire.AgentLimitWindow{UsedPercent: 69.9}, wire.AgentLevelOK},
-		{wire.AgentLimitWindow{UsedPercent: 70}, wire.AgentLevelWarn},
-		{wire.AgentLimitWindow{UsedPercent: 90}, wire.AgentLevelHigh},
-		{wire.AgentLimitWindow{UsedPercent: 100}, wire.AgentLevelReached},
-		{wire.AgentLimitWindow{Below: 25}, wire.AgentLevelOK},
-		{wire.AgentLimitWindow{Below: 90}, wire.AgentLevelUnknown},
+		{agent.AgentLimitWindow{UsedPercent: 69.9}, agent.AgentLevelOK},
+		{agent.AgentLimitWindow{UsedPercent: 70}, agent.AgentLevelWarn},
+		{agent.AgentLimitWindow{UsedPercent: 90}, agent.AgentLevelHigh},
+		{agent.AgentLimitWindow{UsedPercent: 100}, agent.AgentLevelReached},
+		{agent.AgentLimitWindow{Below: 25}, agent.AgentLevelOK},
+		{agent.AgentLimitWindow{Below: 90}, agent.AgentLevelUnknown},
 	} {
 		if got := Level(c.w, lv); got != c.want {
 			t.Errorf("Level(%+v) = %s, want %s", c.w, got, c.want)
@@ -27,29 +27,29 @@ func TestLevel(t *testing.T) {
 }
 
 func TestAccountLevelRejected(t *testing.T) {
-	l := &wire.AgentLimits{Rejected: true, Windows: []wire.AgentLimitWindow{
+	l := &agent.AgentLimits{Rejected: true, Windows: []agent.AgentLimitWindow{
 		{Key: "five_hour", UsedPercent: 40}, {Key: "weekly", UsedPercent: 64},
 	}}
-	windows, level := AccountLevel(l, wire.DefaultAgentLimitLevels)
-	if level != wire.AgentLevelReached || windows[1].Level != wire.AgentLevelReached || windows[0].Level != wire.AgentLevelOK {
+	windows, level := AccountLevel(l, agent.DefaultAgentLimitLevels)
+	if level != agent.AgentLevelReached || windows[1].Level != agent.AgentLevelReached || windows[0].Level != agent.AgentLevelOK {
 		t.Fatalf("level %s, windows %+v", level, windows)
 	}
 	if l.Windows[1].Level != "" {
 		t.Fatal("AccountLevel changed the input")
 	}
-	if _, level := AccountLevel(&wire.AgentLimits{Rejected: true}, wire.DefaultAgentLimitLevels); level != wire.AgentLevelReached {
+	if _, level := AccountLevel(&agent.AgentLimits{Rejected: true}, agent.DefaultAgentLimitLevels); level != agent.AgentLevelReached {
 		t.Fatalf("rejected with no windows: %s", level)
 	}
-	if _, level := AccountLevel(nil, wire.DefaultAgentLimitLevels); level != wire.AgentLevelUnknown {
+	if _, level := AccountLevel(nil, agent.DefaultAgentLimitLevels); level != agent.AgentLevelUnknown {
 		t.Fatalf("no limits: %s", level)
 	}
 }
 
 func TestCheckLevels(t *testing.T) {
-	if err := CheckLevels(wire.AgentLimitLevels{WarnAt: 70, HighAt: 90}); err != nil {
+	if err := CheckLevels(agent.AgentLimitLevels{WarnAt: 70, HighAt: 90}); err != nil {
 		t.Fatal(err)
 	}
-	for _, lv := range []wire.AgentLimitLevels{{WarnAt: 90, HighAt: 70}, {WarnAt: 0, HighAt: 50}, {WarnAt: 50, HighAt: 100}} {
+	for _, lv := range []agent.AgentLimitLevels{{WarnAt: 90, HighAt: 70}, {WarnAt: 0, HighAt: 50}, {WarnAt: 50, HighAt: 100}} {
 		if err := CheckLevels(lv); !errors.Is(err, ErrBadLevels) {
 			t.Errorf("CheckLevels(%+v) = %v", lv, err)
 		}

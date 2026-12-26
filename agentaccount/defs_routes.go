@@ -5,8 +5,10 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/app"
+
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 const maxDefBody = 64 << 10
@@ -53,7 +55,7 @@ func failDef(w http.ResponseWriter, err error) {
 // pathID gives {id}, or writes 400 for a text that is not an account id.
 func pathID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	id := r.PathValue("id")
-	if !wire.ValidAccountID(id) {
+	if !agent.ValidAccountID(id) {
 		server.WriteError(w, http.StatusBadRequest, "The account id is <harness>:<name>, for example claude:btd.")
 		return "", false
 	}
@@ -79,7 +81,7 @@ func (d *Defs) put(self func() string) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		var def wire.AgentAccountDef
+		var def agent.AgentAccountDef
 		if !server.Decode(w, r, maxDefBody, "bad json: ", &def) {
 			return
 		}
@@ -118,8 +120,8 @@ func (d *Defs) checkRoute(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var in wire.AgentAccountCheckRequest
-	if body, err := io.ReadAll(io.LimitReader(r.Body, maxUserBody)); err != nil || (len(body) > 0 && wire.Decode(body, &in) != nil) {
+	var in agent.AgentAccountCheckRequest
+	if body, err := io.ReadAll(io.LimitReader(r.Body, maxUserBody)); err != nil || (len(body) > 0 && app.Decode(body, &in) != nil) {
 		server.WriteError(w, http.StatusBadRequest, "The body must be {machine} or empty.")
 		return
 	}

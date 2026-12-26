@@ -9,9 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/fleet"
+
 	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 // serveDefs runs the user routes and the defined account routes for the caller, like the server does.
@@ -45,7 +48,7 @@ func doReq(t *testing.T, base, method, path, body string, header ...string) (int
 }
 
 func newRoutes(f *defsFixture) *Routes {
-	return NewRoutes(nil, f.ledger.Ledger, nil, routesGroup{me: self}, f.ledger.ev, nil, nil, samLee)
+	return NewRoutes(nil, f.ledger.Ledger, nil, routesGroup{me: self}, nil, nil, samLee)
 }
 
 func TestDefsRoutes(t *testing.T) {
@@ -80,7 +83,7 @@ func TestDefsRoutes(t *testing.T) {
 		t.Errorf("the levels route did not run: %+v", p.Levels)
 	}
 	code, out := doReq(t, srv.URL, "GET", "/v1/agent-accounts", "")
-	var page wire.AgentAccountsPage
+	var page agent.AgentAccountsPage
 	if err := json.Unmarshal([]byte(out), &page); code != 200 || err != nil || len(page.Defined) != 1 {
 		t.Fatalf("page = %d %s", code, out)
 	}
@@ -97,7 +100,7 @@ func TestDefsRoutesHumanOnly(t *testing.T) {
 	if code, out := doReq(t, srv.URL, "DELETE", "/v1/agent-accounts/claude:btd", ""); code != 409 || !strings.Contains(out, "a") {
 		t.Fatalf("delete in use = %d %s", code, out)
 	}
-	f.oplog.Apply([]wire.StoreOp{{Schema: wire.StoreSchema, Collection: "agents", ID: "a", Op: wire.StoreDelete, HLC: "000001896040000000-000000-app", Device: "app"}})
+	_, _ = f.oplog.Apply([]fleet.StoreOp{{Schema: fleet.StoreSchema, Collection: "agents", ID: "a", Op: fleet.StoreDelete, HLC: "000001896040000000-000000-app", Device: "app"}})
 	if code, out := doReq(t, srv.URL, "DELETE", "/v1/agent-accounts/claude:btd", ""); code != 204 {
 		t.Fatalf("delete = %d %s", code, out)
 	}
@@ -117,7 +120,7 @@ func TestAccountPutAllFieldsByAgent(t *testing.T) {
 		t.Fatalf("put = %d %s", code, out)
 	}
 	rows := f.ledger.rows()
-	if len(rows) != 1 || rows[0].ActorType != wire.ActorAgent || rows[0].Actor != "claude/s1" {
+	if len(rows) != 1 || rows[0].ActorType != event.ActorAgent || rows[0].Actor != "claude/s1" {
 		t.Fatalf("rows = %+v", rows)
 	}
 	var pl map[string]any
@@ -137,7 +140,7 @@ func TestDefsRoutesForwardOnMember(t *testing.T) {
 		t.Fatalf("put = %d %s", code, out)
 	}
 	rows := f.ledger.rows()
-	if len(rows) != 1 || rows[0].ActorType != wire.ActorAgent || rows[0].Via != "cli@mba" {
+	if len(rows) != 1 || rows[0].ActorType != event.ActorAgent || rows[0].Via != "cli@mba" {
 		t.Fatalf("rows = %+v", rows)
 	}
 	if code, _ := doReq(t, member.URL, "DELETE", "/v1/agent-accounts/claude:btd", "", h...); code != 403 {
@@ -161,4 +164,4 @@ type forwardHome struct{ base string }
 
 func (h forwardHome) MirrorHome() (string, string, bool) { return h.base, "tok", false }
 func (h forwardHome) Info() (string, string)             { return "g", "mini" }
-func (h forwardHome) Self() wire.GroupMember             { return wire.GroupMember{Machine: "mba"} }
+func (h forwardHome) Self() fleet.GroupMember            { return fleet.GroupMember{Machine: "mba"} }

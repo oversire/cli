@@ -9,7 +9,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/settings"
 )
 
 var (
@@ -29,7 +31,7 @@ func (e notFound) Unwrap() error { return e.kind }
 // Actor is who acknowledges or changes the levels. Name has no email: git user.name, else the machine name,
 // or harness/session for an agent.
 type Actor struct {
-	Type    wire.ActorType
+	Type    event.ActorType
 	Name    string
 	Via     string
 	Machine string // the machine of the caller
@@ -37,50 +39,21 @@ type Actor struct {
 
 // Ack adds an acknowledge for each matching window at Warn or higher, or removes the matching acks with Undo.
 // No account: all accounts. No window: each window. It gives the records that it added or removed.
-func (l *Ledger) Ack(ctx context.Context, req wire.AgentAccountAckRequest, by Actor) (wire.AgentAccountAckResult, error) {
+func (l *Ledger) Ack(ctx context.Context, req agent.AgentAccountAckRequest, by Actor) (agent.AgentAccountAckResult, error) {
 	l.mu.Lock()
 	now := l.clock().UTC()
-	res := wire.AgentAccountAckResult{Acks: []wire.AgentAccountAck{}}
-	targets := l.accounts
-	if req.Account != "" {
-		i := slices.IndexFunc(l.accounts, func(a wire.AgentAccount) bool { return a.ID == req.Account })
-		if i < 0 {
-			l.mu.Unlock()
-			return res, notFound{ErrNoAccount, fmt.Sprintf("No agent account %s.", req.Account)}
-		}
-		targets = l.accounts[i : i+1]
-		if req.Window != "" && !slices.ContainsFunc(l.windows(targets[0]), func(w wire.AgentLimitWindow) bool { return w.Ref() == req.Window }) {
-			l.mu.Unlock()
-			return res, notFound{ErrNoWindow, fmt.Sprintf("%s has no window %s.", req.Account, req.Window)}
-		}
+	res := agent.AgentAccountAckResult{Acks: []agent.AgentAccountAck{}}
+	targets, err := l.targets(req)
+	if err != nil {
+		l.mu.Unlock()
+		return res, err
 	}
-	var rows []wire.EventDraft
+	var rows []event.Draft
 	if req.Undo {
-		l.st.Acks = slices.DeleteFunc(l.st.Acks, func(k wire.AgentAccountAck) bool {
-			if (req.Account != "" && k.Account != req.Account) || (req.Window != "" && k.Window != req.Window) || (req.Level != "" && k.Level != req.Level) {
-				return false
-			}
-			res.Acks = append(res.Acks, k)
-			rows = append(rows, ackRow(l.account(k.Account), k, ackActionUndo, by, now))
-			return true
-		})
+		res.Acks, rows = l.removeAcks(req, by, now)
 	} else {
-		for _, a := range targets {
-			for _, w := range l.windows(a) {
-				if (req.Window != "" && w.Ref() != req.Window) || !atWarn(w.Level) || (req.Level != "" && w.Level.Rank() > req.Level.Rank()) {
-					continue
-				}
-				k := wire.AgentAccountAck{Account: a.ID, Window: w.Ref(), Level: w.Level, ResetsAt: w.ResetsAt, By: by.Name, At: now}
-				if slices.ContainsFunc(l.st.Acks, func(o wire.AgentAccountAck) bool { return sameAck(o, k) }) {
-					continue
-				}
-				l.st.Acks = append(l.st.Acks, k)
-				res.Acks = append(res.Acks, k)
-				rows = append(rows, ackRow(a, k, ackActionAdd, by, now))
-			}
-		}
+		res.Acks, rows = l.addAcks(targets, req, by, now)
 	}
-	var err error
 	if len(rows) > 0 {
 		err = l.saveLocked()
 	}
@@ -89,11 +62,60 @@ func (l *Ledger) Ack(ctx context.Context, req wire.AgentAccountAckRequest, by Ac
 	return res, err
 }
 
+// targets gives the accounts of the request. An account or a window that is not there is an error.
+func (l *Ledger) targets(req agent.AgentAccountAckRequest) ([]agent.AgentAccount, error) {
+	if req.Account == "" {
+		return l.accounts, nil
+	}
+	i := slices.IndexFunc(l.accounts, func(a agent.AgentAccount) bool { return a.ID == req.Account })
+	if i < 0 {
+		return nil, notFound{ErrNoAccount, fmt.Sprintf("No agent account %s.", req.Account)}
+	}
+	if req.Window != "" && !slices.ContainsFunc(l.windows(l.accounts[i]), func(w agent.AgentLimitWindow) bool { return w.Ref() == req.Window }) {
+		return nil, notFound{ErrNoWindow, fmt.Sprintf("%s has no window %s.", req.Account, req.Window)}
+	}
+	return l.accounts[i : i+1], nil
+}
+
+// removeAcks removes the acks that match req. It gives them and their rows.
+func (l *Ledger) removeAcks(req agent.AgentAccountAckRequest, by Actor, now time.Time) (acks []agent.AgentAccountAck, rows []event.Draft) {
+	acks = []agent.AgentAccountAck{}
+	l.st.Acks = slices.DeleteFunc(l.st.Acks, func(k agent.AgentAccountAck) bool {
+		if (req.Account != "" && k.Account != req.Account) || (req.Window != "" && k.Window != req.Window) || (req.Level != "" && k.Level != req.Level) {
+			return false
+		}
+		acks = append(acks, k)
+		rows = append(rows, ackRow(l.account(k.Account), k, ackActionUndo, by, now))
+		return true
+	})
+	return acks, rows
+}
+
+// addAcks adds the acks of the targets that are not there. It gives them and their rows.
+func (l *Ledger) addAcks(targets []agent.AgentAccount, req agent.AgentAccountAckRequest, by Actor, now time.Time) (acks []agent.AgentAccountAck, rows []event.Draft) {
+	acks = []agent.AgentAccountAck{}
+	for _, a := range targets {
+		for _, w := range l.windows(a) {
+			if (req.Window != "" && w.Ref() != req.Window) || !atWarn(w.Level) || (req.Level != "" && w.Level.Rank() > req.Level.Rank()) {
+				continue
+			}
+			k := agent.AgentAccountAck{Account: a.ID, Window: w.Ref(), Level: w.Level, ResetsAt: w.ResetsAt, By: by.Name, At: now}
+			if slices.ContainsFunc(l.st.Acks, func(o agent.AgentAccountAck) bool { return sameAck(o, k) }) {
+				continue
+			}
+			l.st.Acks = append(l.st.Acks, k)
+			acks = append(acks, k)
+			rows = append(rows, ackRow(a, k, ackActionAdd, by, now))
+		}
+	}
+	return acks, rows
+}
+
 // SetLevels checks and saves the levels, writes settings.changed, and runs the crossings with the new levels.
 // The same levels again write nothing. The answer has no via.
-func (l *Ledger) SetLevels(ctx context.Context, in wire.AgentLimitLevels, by Actor) (wire.AgentLimitLevels, error) {
+func (l *Ledger) SetLevels(ctx context.Context, in agent.AgentLimitLevels, by Actor) (agent.AgentLimitLevels, error) {
 	if err := CheckLevels(in); err != nil {
-		return wire.AgentLimitLevels{}, err
+		return agent.AgentLimitLevels{}, err
 	}
 	in.Via = ""
 	l.mu.Lock()
@@ -111,11 +133,11 @@ func (l *Ledger) SetLevels(ctx context.Context, in wire.AgentLimitLevels, by Act
 	}
 	now := l.clock()
 	from := cmp.Or(by.Machine, l.machine())
-	changed := wire.EventDraft{
+	changed := event.Draft{
 		ID:        "limits:" + l.machine() + ":-:settings:" + strconv.FormatInt(now.UnixMilli(), 10),
 		At:        now.UTC(),
-		Kind:      wire.KindSettingsChanged,
-		ActorType: cmp.Or(by.Type, wire.ActorHuman),
+		Kind:      settings.KindSettingsChanged,
+		ActorType: cmp.Or(by.Type, event.ActorHuman),
 		Actor:     by.Name,
 		Via:       cmp.Or(by.Via, rowVia),
 		Summary:   "Limits settings changed from " + from,
@@ -124,44 +146,44 @@ func (l *Ledger) SetLevels(ctx context.Context, in wire.AgentLimitLevels, by Act
 	l.st.Levels = in
 	rows, err := l.apply(now)
 	l.mu.Unlock()
-	l.emit(ctx, append([]wire.EventDraft{changed}, rows...))
+	l.emit(ctx, append([]event.Draft{changed}, rows...))
 	return in, err
 }
 
 // account gives the merged account with the id, or an account with only the id when it is gone.
-func (l *Ledger) account(id string) wire.AgentAccount {
-	if i := slices.IndexFunc(l.accounts, func(a wire.AgentAccount) bool { return a.ID == id }); i >= 0 {
+func (l *Ledger) account(id string) agent.AgentAccount {
+	if i := slices.IndexFunc(l.accounts, func(a agent.AgentAccount) bool { return a.ID == id }); i >= 0 {
 		return l.accounts[i]
 	}
-	return wire.AgentAccount{ID: id}
+	return agent.AgentAccount{ID: id}
 }
 
 // ackRow gives the limits.acknowledged row of one added or removed record. A human row keeps the actor of the writer.
-func ackRow(a wire.AgentAccount, k wire.AgentAccountAck, action string, by Actor, now time.Time) wire.EventDraft {
+func ackRow(a agent.AgentAccount, k agent.AgentAccountAck, action string, by Actor, now time.Time) event.Draft {
 	tail := string(k.Level) + ":ack:"
-	text := summary(wire.KindLimitsAcknowledged, a, RefWindow(k.Window), k.Level)
+	text := summary(agent.KindLimitsAcknowledged, a, RefWindow(k.Window), k.Level)
 	if action == ackActionUndo {
 		tail = string(k.Level) + ":unack:"
 		text = undoSummary(a, k)
 	}
-	d := wire.EventDraft{
+	d := event.Draft{
 		ID:        eventID(k.Account, k.Window, k.ResetsAt, tail+strconv.FormatInt(now.UnixMilli(), 10)),
 		At:        now,
-		Kind:      wire.KindLimitsAcknowledged,
-		ActorType: cmp.Or(by.Type, wire.ActorHuman),
+		Kind:      agent.KindLimitsAcknowledged,
+		ActorType: cmp.Or(by.Type, event.ActorHuman),
 		Via:       cmp.Or(by.Via, rowVia),
 		Summary:   text,
 		Payload: payload(ackPayload{
 			Account: k.Account, Harness: a.Harness, Window: k.Window, Level: k.Level, ResetsAt: k.ResetsAt, Action: action,
 		}),
 	}
-	if d.ActorType != wire.ActorHuman {
+	if d.ActorType != event.ActorHuman {
 		d.Actor = by.Name
 	}
 	return d
 }
 
 // sameAck compares the acknowledge key: account, window, level and resetsAt.
-func sameAck(a, b wire.AgentAccountAck) bool {
+func sameAck(a, b agent.AgentAccountAck) bool {
 	return a.Account == b.Account && a.Window == b.Window && a.Level == b.Level && sameReset(a.ResetsAt, b.ResetsAt)
 }

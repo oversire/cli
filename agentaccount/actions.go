@@ -7,8 +7,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/oversire/cli/internal/agent"
+
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/wire"
 )
 
 const accountHelp = "The account id, for example claude:btd."
@@ -16,10 +17,10 @@ const accountHelp = "The account id, for example claude:btd."
 var accountArg = action.Arg{Name: "id", Type: action.String, Help: accountHelp}
 
 // NewDef gives a new account of the id, with the provider of its harness and a subscription login.
-func NewDef(id string) wire.AgentAccountDef {
+func NewDef(id string) agent.AgentAccountDef {
 	harness, _, _ := strings.Cut(id, ":")
-	provider := map[string]wire.AgentProvider{"claude": wire.ProviderAnthropic, "codex": wire.ProviderOpenAI}[harness]
-	return wire.AgentAccountDef{ID: id, Harness: harness, Provider: cmp.Or(provider, wire.ProviderCustom), Login: wire.AccountLoginSubscription}
+	provider := map[string]agent.AgentProvider{"claude": agent.ProviderAnthropic, "codex": agent.ProviderOpenAI}[harness]
+	return agent.AgentAccountDef{ID: id, Harness: harness, Provider: cmp.Or(provider, agent.ProviderCustom), Login: agent.AccountLoginSubscription}
 }
 
 // refused makes a check of an account a refusal of the action. Each other error stays a failure.
@@ -115,8 +116,8 @@ func (d *Defs) saveAction(ctx context.Context, call action.Call) (action.Answer,
 	var in struct {
 		ID        string
 		Label     *string
-		Provider  wire.AgentProvider
-		Login     wire.AgentAccountLogin
+		Provider  agent.AgentProvider
+		Login     agent.AgentAccountLogin
 		SecretKey *string
 		BaseURL   *string
 		Region    *string
@@ -127,7 +128,7 @@ func (d *Defs) saveAction(ctx context.Context, call action.Call) (action.Answer,
 	if err := call.Decode(&in); err != nil {
 		return action.Answer{}, err
 	}
-	if !wire.ValidAccountID(in.ID) {
+	if !agent.ValidAccountID(in.ID) {
 		return action.Answer{}, action.NotAllowed("The id is <harness>:<name>, for example claude:btd. The name has a–z, 0–9 and -.")
 	}
 	def, had, err := d.Account(in.ID)
@@ -147,7 +148,7 @@ func (d *Defs) saveAction(ctx context.Context, call action.Call) (action.Answer,
 	case in.Login != "":
 		def.Login = in.Login
 	case !had && def.SecretKey != "":
-		def.Login = wire.AccountLoginAPIKey
+		def.Login = agent.AccountLoginAPIKey
 	}
 	if in.Models != nil {
 		def.Models = map[string]string{}
@@ -158,7 +159,7 @@ func (d *Defs) saveAction(ctx context.Context, call action.Call) (action.Answer,
 		}
 	}
 	if in.Env != nil {
-		def.Env = wire.WithPlainRows(def.Env, in.Env)
+		def.Env = agent.WithPlainRows(def.Env, in.Env)
 	}
 	v, err := d.Put(ctx, def, call.Who)
 	if err != nil {
@@ -192,7 +193,7 @@ func (d *Defs) checkAction(ctx context.Context, call action.Call) (action.Answer
 		return action.Answer{}, refused(err)
 	}
 	if !res.OK {
-		var why wire.AgentAccountError
+		var why agent.AgentAccountError
 		if res.Error != nil {
 			why = *res.Error
 		}
@@ -222,8 +223,8 @@ func (r *Routes) Actions() []action.Spec {
 
 // limitsData is the page of limits.show.
 type limitsData struct {
-	wire.AgentAccountsPage
-	WorstOpen wire.AgentLimitLevel `json:"worstOpen,omitempty"`
+	agent.AgentAccountsPage
+	WorstOpen agent.AgentLimitLevel `json:"worstOpen,omitempty"`
 }
 
 func (r *Routes) showAction(ctx context.Context, call action.Call) (action.Answer, error) {
@@ -239,7 +240,7 @@ func (r *Routes) showAction(ctx context.Context, call action.Call) (action.Answe
 	data := limitsData{AgentAccountsPage: r.ledger.Page()}
 	var alerting, open int
 	for _, a := range data.Accounts {
-		if a.Error != nil && a.Error.Code == wire.AccountErrUnsupported {
+		if a.Error != nil && a.Error.Code == agent.AccountErrUnsupported {
 			continue
 		}
 		if atWarn(a.Level) {
@@ -264,18 +265,18 @@ func (r *Routes) showAction(ctx context.Context, call action.Call) (action.Answe
 }
 
 // OpenLevel gives the worst level of a window at Warn or higher that no acknowledge holds, or "".
-func OpenLevel(a wire.AgentAccount, acks []wire.AgentAccountAck) wire.AgentLimitLevel {
-	var windows []wire.AgentLimitWindow
+func OpenLevel(a agent.AgentAccount, acks []agent.AgentAccountAck) agent.AgentLimitLevel {
+	var windows []agent.AgentLimitWindow
 	if a.Limits != nil {
 		windows = a.Limits.Windows
-		if a.Limits.Rejected && atWarn(a.Level) && !slices.ContainsFunc(windows, func(w wire.AgentLimitWindow) bool { return atWarn(w.Level) }) {
-			windows = append(slices.Clone(windows), wire.AgentLimitWindow{Key: rejectedRef, Level: a.Level})
+		if a.Limits.Rejected && atWarn(a.Level) && !slices.ContainsFunc(windows, func(w agent.AgentLimitWindow) bool { return atWarn(w.Level) }) {
+			windows = append(slices.Clone(windows), agent.AgentLimitWindow{Key: rejectedRef, Level: a.Level})
 		}
 	}
-	var worst wire.AgentLimitLevel
+	var worst agent.AgentLimitLevel
 	for _, w := range windows {
 		ref := w.Ref()
-		acked := slices.ContainsFunc(acks, func(k wire.AgentAccountAck) bool {
+		acked := slices.ContainsFunc(acks, func(k agent.AgentAccountAck) bool {
 			return k.Account == a.ID && k.Window == ref && k.Level.Rank() >= w.Level.Rank() && (ref == rejectedRef || sameReset(k.ResetsAt, w.ResetsAt))
 		})
 		if atWarn(w.Level) && !acked && (worst == "" || w.Level.Rank() > worst.Rank()) {
@@ -286,11 +287,11 @@ func OpenLevel(a wire.AgentAccount, acks []wire.AgentAccountAck) wire.AgentLimit
 }
 
 func (r *Routes) ackAction(ctx context.Context, call action.Call) (action.Answer, error) {
-	var in wire.AgentAccountAckRequest
+	var in agent.AgentAccountAckRequest
 	if err := call.Decode(&in); err != nil {
 		return action.Answer{}, err
 	}
-	req := wire.AgentAccountAckRequest{Account: in.Account, Undo: in.Undo}
+	req := agent.AgentAccountAckRequest{Account: in.Account, Undo: in.Undo}
 	if req.Undo && req.Account == "" {
 		return action.Answer{}, action.NotAllowed("Give the account to undo.")
 	}
@@ -323,7 +324,7 @@ func (r *Routes) levelsAction(ctx context.Context, call action.Call) (action.Ans
 	}
 	who := call.Who
 	by := r.named(Actor{Type: who.Type, Name: who.Name, Via: who.Via, Machine: who.Machine})
-	if _, err := r.ledger.SetLevels(ctx, wire.AgentLimitLevels{WarnAt: *in.WarnAt, HighAt: *in.HighAt}, by); err != nil {
+	if _, err := r.ledger.SetLevels(ctx, agent.AgentLimitLevels{WarnAt: *in.WarnAt, HighAt: *in.HighAt}, by); err != nil {
 		return action.Answer{}, refused(err)
 	}
 	return action.Answer{Summary: fmt.Sprintf("Warn at %d%%, High at %d%%.", *in.WarnAt, *in.HighAt)}, nil

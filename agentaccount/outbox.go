@@ -4,21 +4,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net/http"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/fleet"
 )
 
 const (
 	outboxMin  = 2 * time.Second
 	outboxMax  = 5 * time.Minute
 	afterEdit  = 2 * time.Second // the wait after a change of the snapshot
-	maxPage    = 4 << 20
-	httpLimit  = 20 * time.Second
 	reportPath = "/v1/agent-accounts/report"
 )
 
@@ -33,19 +31,17 @@ type Outbox struct {
 	book   *Book
 	ledger *Ledger
 	home   Home
-	http   Doer
+	remote fleet.Remote
 	log    *slog.Logger
 	after  func(time.Duration) <-chan time.Time
 }
 
-func NewOutbox(book *Book, ledger *Ledger, home Home, client Doer, log *slog.Logger) *Outbox {
-	if client == nil {
-		client = &http.Client{Timeout: httpLimit}
-	}
+// NewOutbox makes the sender. The calls of remote need a time limit.
+func NewOutbox(book *Book, ledger *Ledger, home Home, remote fleet.Remote, log *slog.Logger) *Outbox {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Outbox{book: book, ledger: ledger, home: home, http: client, log: log, after: time.After}
+	return &Outbox{book: book, ledger: ledger, home: home, remote: remote, log: log, after: time.After}
 }
 
 // Flush sends the snapshot once. On home it merges in process.
@@ -72,7 +68,7 @@ func (o *Outbox) Run(ctx context.Context) error {
 	for {
 		wait, idle := PollEvery, true
 		if err := o.Flush(ctx); err != nil {
-			o.log.Debug("agentaccount: outbox", "err", err, "retry", retry)
+			o.log.DebugContext(ctx, "agentaccount: outbox", "err", err, "retry", retry)
 			wait, idle, retry = retry, false, min(retry*2, outboxMax)
 		} else {
 			retry = outboxMin
@@ -94,34 +90,25 @@ func (o *Outbox) Run(ctx context.Context) error {
 	}
 }
 
-func (o *Outbox) post(ctx context.Context, base, token string, r wire.AgentAccountReport) (wire.AgentAccountsPage, error) {
-	var page wire.AgentAccountsPage
-	data, err := json.Marshal(r)
-	if err != nil {
-		return page, err
+func (o *Outbox) post(ctx context.Context, base, token string, r agent.AgentAccountReport) (agent.AgentAccountsPage, error) {
+	var page agent.AgentAccountsPage
+	// The raw answer: a 2xx answer with no body leaves it empty, and that is not a page.
+	var raw json.RawMessage
+	err := o.remote.Do(ctx, "POST", base+reportPath, token, r, &raw)
+	if answer, ok := errors.AsType[*fleet.RemoteError](err); ok {
+		return page, fmt.Errorf("agentaccount: the home answered %d %s", answer.Code, clipBody(answer.Body))
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+reportPath, bytes.NewReader(data))
-	if err != nil {
-		return page, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	resp, err := o.http.Do(req)
-	if err != nil {
-		return page, err
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxPage))
-	if resp.StatusCode/100 != 2 {
-		return page, fmt.Errorf("agentaccount: the home answered %d %s", resp.StatusCode, bytes.TrimSpace(body[:min(len(body), 4096)]))
+	if errors.Is(err, fleet.ErrBadAnswer) {
+		return page, fmt.Errorf("agentaccount: the page of the home: %w", err)
 	}
 	if err != nil {
 		return page, err
 	}
-	if err := json.Unmarshal(body, &page); err != nil {
+	if err := json.Unmarshal(raw, &page); err != nil {
 		return page, fmt.Errorf("agentaccount: the page of the home: %w", err)
 	}
 	return page, nil
 }
+
+// clipBody gives the body of an answer that is not 2xx, for an error text.
+func clipBody(body []byte) []byte { return bytes.TrimSpace(body[:min(len(body), 4096)]) }

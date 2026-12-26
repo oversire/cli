@@ -7,13 +7,13 @@ import (
 	"path/filepath"
 	"sync"
 
-	agentwire "github.com/trebi-ai/agent-wire"
+	"github.com/oversire/cli/internal/agent"
 
-	"github.com/oversire/cli/wire"
+	agentwire "github.com/trebi-ai/agent-wire"
 )
 
 // openCodeZAIProviders are the OpenCode provider ids of the z.ai Coding Plan, in the order of the read.
-var openCodeZAIProviders = []string{"zai-coding-plan", "zhipuai-coding-plan"}
+var openCodeZAIProviders = []string{"zai-coding-plan", "zhipuai-coding-plan"} //nolint:gochecknoglobals // a fixed list
 
 // OpenCodeAuthFile gives the auth.json of OpenCode for the user: $XDG_DATA_HOME/opencode, else ~/.local/share/opencode.
 func OpenCodeAuthFile() string {
@@ -90,7 +90,7 @@ func (z *ZAILogins) Cached(ctx context.Context, lg Login) (agentwire.Account, bo
 }
 
 func (z *ZAILogins) reads(lg Login) bool {
-	return z.quotas != nil && z.authFile != "" && lg.base() == string(agentwire.OpenCode) && lg.Home == wire.OriginHomeUser
+	return z.quotas != nil && z.authFile != "" && lg.base() == string(agentwire.OpenCode) && lg.Home == agent.OriginHomeUser
 }
 
 // authKey gives the first z.ai Coding Plan key of auth.json.

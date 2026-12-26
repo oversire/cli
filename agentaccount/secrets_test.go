@@ -13,10 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
+
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/internal/agent/agentsecret"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -79,12 +80,12 @@ func (h srHome) HomeEndpoint() (string, string, bool) { return "http://mini:7690
 
 // srLedger records SetSecrets.
 type srLedger struct {
-	set chan []wire.AgentAccount
+	set chan []agent.AgentAccount
 }
 
-func (l *srLedger) SetSecrets(_ context.Context, rows []wire.AgentAccount) { l.set <- rows }
-func (l *srLedger) Page() wire.AgentAccountsPage {
-	return wire.AgentAccountsPage{Levels: wire.DefaultAgentLimitLevels, Home: self}
+func (l *srLedger) SetSecrets(_ context.Context, rows []agent.AgentAccount) { l.set <- rows }
+func (l *srLedger) Page() agent.AgentAccountsPage {
+	return agent.AgentAccountsPage{Levels: agent.DefaultAgentLimitLevels, Home: self}
 }
 
 type srFixture struct {
@@ -96,10 +97,10 @@ type srFixture struct {
 	now     time.Time
 }
 
-func oauthSecret(agent string) agentsecret.SecretAccount {
+func oauthSecret(name string) agentsecret.SecretAccount {
 	return agentsecret.SecretAccount{
-		Key: wire.AgentSecretKey{Scope: wire.AgentSecretShared, Agent: agent, Key: "CLAUDE_CODE_OAUTH_TOKEN", SetAt: t0},
-		ID:  srID, Harness: "claude", Login: wire.AgentLoginToken,
+		Key: agent.AgentSecretKey{Scope: agent.AgentSecretShared, Agent: name, Key: "CLAUDE_CODE_OAUTH_TOKEN", SetAt: t0},
+		ID:  srID, Harness: "claude", Login: agent.AgentLoginToken,
 	}
 }
 
@@ -158,12 +159,12 @@ func TestSecretReaderProbesWithTheToken(t *testing.T) {
 		t.Fatalf("rows = %+v", rows)
 	}
 	r := rows[0]
-	want := []wire.AgentAccountOrigin{
-		{Kind: wire.OriginSecret, Scope: wire.AgentSecretShared, Agent: "reviewer", Key: "CLAUDE_CODE_OAUTH_TOKEN"},
-		{Kind: wire.OriginSecret, Scope: wire.AgentSecretShared, Agent: "writer", Key: "CLAUDE_CODE_OAUTH_TOKEN"},
+	want := []agent.AgentAccountOrigin{
+		{Kind: agent.OriginSecret, Scope: agent.AgentSecretShared, Agent: "reviewer", Key: "CLAUDE_CODE_OAUTH_TOKEN"},
+		{Kind: agent.OriginSecret, Scope: agent.AgentSecretShared, Agent: "writer", Key: "CLAUDE_CODE_OAUTH_TOKEN"},
 	}
-	if r.ID != srID || r.Login != wire.AgentLoginToken || r.Plan != "max" || r.Level != wire.AgentLevelOK ||
-		r.Machines == nil || len(r.Machines) != 0 || r.Source != wire.AgentSourceProbe || r.Error != nil {
+	if r.ID != srID || r.Login != agent.AgentLoginToken || r.Plan != "max" || r.Level != agent.AgentLevelOK ||
+		r.Machines == nil || len(r.Machines) != 0 || r.Source != agent.AgentSourceProbe || r.Error != nil {
 		t.Fatalf("row = %+v", r)
 	}
 	if got, _ := json.Marshal(r.Origins); string(got) != string(mustJSONOf(want)) {
@@ -182,7 +183,7 @@ func TestSecretReaderScrubsTheValueFromAnError(t *testing.T) {
 	f.prober.err = errors.New("claude: the token " + srValue + " is not valid")
 	f.Tick(context.Background())
 	r := f.Rows()[0]
-	if r.Error == nil || r.Error.Code != wire.AccountErrFailed || !strings.Contains(r.Error.Message, "$CLAUDE_CODE_OAUTH_TOKEN") {
+	if r.Error == nil || r.Error.Code != agent.AccountErrFailed || !strings.Contains(r.Error.Message, "$CLAUDE_CODE_OAUTH_TOKEN") {
 		t.Fatalf("error = %+v", r.Error)
 	}
 	f.noSecretValue(t)
@@ -190,8 +191,8 @@ func TestSecretReaderScrubsTheValueFromAnError(t *testing.T) {
 
 func TestSecretReaderSkipsAPIKeys(t *testing.T) {
 	key := agentsecret.SecretAccount{
-		Key: wire.AgentSecretKey{Scope: wire.AgentSecretShared, Agent: wire.AllAgents, Key: "ANTHROPIC_API_KEY", SetAt: t0},
-		ID:  srID, Harness: "claude", Login: wire.AgentLoginAPIKey,
+		Key: agent.AgentSecretKey{Scope: agent.AgentSecretShared, Agent: agent.AllAgents, Key: "ANTHROPIC_API_KEY", SetAt: t0},
+		ID:  srID, Harness: "claude", Login: agent.AgentLoginAPIKey,
 	}
 	f := newSecretReader(t, visorClaude(), key)
 	f.Tick(context.Background())
@@ -199,7 +200,7 @@ func TestSecretReaderSkipsAPIKeys(t *testing.T) {
 		t.Fatal("an API key was probed")
 	}
 	r := f.Rows()[0]
-	if r.Level != wire.AgentLevelUnknown || r.Login != wire.AgentLoginAPIKey || r.Error == nil || r.Error.Code != wire.AccountErrUnavailable {
+	if r.Level != agent.AgentLevelUnknown || r.Login != agent.AgentLoginAPIKey || r.Error == nil || r.Error.Code != agent.AccountErrUnavailable {
 		t.Fatalf("row = %+v", r)
 	}
 }
@@ -211,7 +212,7 @@ func TestSecretReaderNeedsTheHarnessOnHome(t *testing.T) {
 		t.Fatal("a probe ran with no harness")
 	}
 	r := f.Rows()[0]
-	if r.Error == nil || r.Error.Code != wire.AccountErrFailed || r.Error.Message != "Install claude on mini (home) to read this account." {
+	if r.Error == nil || r.Error.Code != agent.AccountErrFailed || r.Error.Message != "Install claude on mini (home) to read this account." {
 		t.Fatalf("error = %+v", r.Error)
 	}
 }
@@ -243,7 +244,7 @@ func TestSecretReaderCadenceAndRemove(t *testing.T) {
 func TestSecretReaderOnlyOnHome(t *testing.T) {
 	for _, home := range []bool{false, true} {
 		f := newSecretReader(t, visorClaude(), oauthSecret("reviewer"))
-		led := &srLedger{set: make(chan []wire.AgentAccount, 4)}
+		led := &srLedger{set: make(chan []agent.AgentAccount, 4)}
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error)
 		go func() { done <- f.Run(ctx, srHome{self: home}, led) }()
@@ -270,19 +271,19 @@ func TestSecretAndSessionJoin(t *testing.T) {
 	tl := newTestLedger(t)
 	tl.SetSecrets(context.Background(), f.Rows())
 	// The book of mbp reports the session row of the same token, with the secret origin of the last page.
-	session := wire.AgentAccount{
-		ID: srID, Harness: "claude", Login: wire.AgentLoginToken,
-		Origins:  []wire.AgentAccountOrigin{{Kind: wire.OriginSecret, Scope: wire.AgentSecretShared, Agent: "reviewer", Key: "CLAUDE_CODE_OAUTH_TOKEN"}},
+	session := agent.AgentAccount{
+		ID: srID, Harness: "claude", Login: agent.AgentLoginToken,
+		Origins:  []agent.AgentAccountOrigin{{Kind: agent.OriginSecret, Scope: agent.AgentSecretShared, Agent: "reviewer", Key: "CLAUDE_CODE_OAUTH_TOKEN"}},
 		Machines: []string{"mbp"},
-		Limits:   &wire.AgentLimits{Windows: []wire.AgentLimitWindow{fiveHour(55, nil)}},
-		ReadAt:   t0.Add(time.Minute), Source: wire.AgentSourceSession,
+		Limits:   &agent.AgentLimits{Windows: []agent.AgentLimitWindow{fiveHour(55, nil)}},
+		ReadAt:   t0.Add(time.Minute), Source: agent.AgentSourceSession,
 	}
 	page := tl.merge("mbp", session)
 	if len(page.Accounts) != 1 {
 		t.Fatalf("accounts = %+v", page.Accounts)
 	}
 	a := page.Accounts[0]
-	if a.ID != srID || len(a.Origins) != 1 || a.Origins[0].Kind != wire.OriginSecret || len(a.Machines) != 1 || a.Machines[0] != "mbp" ||
+	if a.ID != srID || len(a.Origins) != 1 || a.Origins[0].Kind != agent.OriginSecret || len(a.Machines) != 1 || a.Machines[0] != "mbp" ||
 		a.Limits == nil || a.Limits.Windows[0].UsedPercent != 55 {
 		t.Fatalf("account = %+v", a)
 	}
@@ -292,16 +293,16 @@ func TestSecretAndSessionJoin(t *testing.T) {
 	}
 }
 
-type srDefs map[string]wire.AgentAccountDef
+type srDefs map[string]agent.AgentAccountDef
 
-func (d srDefs) Account(id string) (wire.AgentAccountDef, bool, error) {
+func (d srDefs) Account(id string) (agent.AgentAccountDef, bool, error) {
 	a, ok := d[id]
 	return a, ok, nil
 }
 
 func TestSecretReaderAccountScope(t *testing.T) {
 	sec := oauthSecret("claude:btd")
-	sec.Key.Scope = wire.AgentSecretAccount
+	sec.Key.Scope = agent.AgentSecretAccount
 	f := newSecretReader(t, visorClaude(), sec)
 	f.WithDefs(srDefs{"claude:btd": zaiDef()})
 	f.Tick(context.Background())

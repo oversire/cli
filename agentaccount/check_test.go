@@ -7,19 +7,19 @@ import (
 	"strings"
 	"testing"
 
-	agentwire "github.com/trebi-ai/agent-wire"
+	"github.com/oversire/cli/internal/agent"
 
-	"github.com/oversire/cli/wire"
+	agentwire "github.com/trebi-ai/agent-wire"
 )
 
 const checkToken = "sk-ant-oat01-CHECK-SECRET-TOKEN-VALUE"
 
-func zaiDef() wire.AgentAccountDef {
-	return wire.AgentAccountDef{ID: "claude:btd", Harness: "claude", Provider: wire.ProviderCustom, Login: wire.AccountLoginOAuth, SecretKey: "CLAUDE_CODE_OAUTH_TOKEN",
+func zaiDef() agent.AgentAccountDef {
+	return agent.AgentAccountDef{ID: "claude:btd", Harness: "claude", Provider: agent.ProviderCustom, Login: agent.AccountLoginOAuth, SecretKey: "CLAUDE_CODE_OAUTH_TOKEN",
 		BaseURL: "https://proxy.example.com/api", Models: map[string]string{"opus": "m-1"}}
 }
 
-func checkFixture(t *testing.T, def wire.AgentAccountDef) (*defsFixture, *srFixture) {
+func checkFixture(t *testing.T, def agent.AgentAccountDef) (*defsFixture, *srFixture) {
 	t.Helper()
 	f := newDefs(t)
 	if _, err := f.defs.Put(context.Background(), def, person); err != nil {
@@ -68,7 +68,7 @@ func TestCheckErrorHoldsNoValue(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := json.Marshal(res)
-	if res.OK || res.Error == nil || res.Error.Code != wire.AccountErrFailed || res.Observed != nil || strings.Contains(string(b), checkToken) ||
+	if res.OK || res.Error == nil || res.Error.Code != agent.AccountErrFailed || res.Observed != nil || strings.Contains(string(b), checkToken) ||
 		strings.Contains(string(b), "second line") {
 		t.Fatalf("res = %s", b)
 	}
@@ -76,7 +76,7 @@ func TestCheckErrorHoldsNoValue(t *testing.T) {
 	// An answer with no limit numbers still tells that the login works.
 	sr.prober.err = agentwire.ErrLimitsUnavailable
 	res, _ = f.defs.Check(context.Background(), "claude:btd", "")
-	if !res.OK || res.Observed == nil || res.Observed.Error == nil || res.Observed.Error.Code != wire.AccountErrUnavailable {
+	if !res.OK || res.Observed == nil || res.Observed.Error == nil || res.Observed.Error.Code != agent.AccountErrUnavailable {
 		t.Fatalf("res = %+v", res)
 	}
 }
@@ -100,22 +100,22 @@ func TestCheckNeedsTheValueAndTheHarness(t *testing.T) {
 }
 
 func TestCheckAPIKeyStartsNoChild(t *testing.T) {
-	def := wire.AgentAccountDef{ID: "claude:btd", Harness: "claude", Provider: wire.ProviderZAI, Login: wire.AccountLoginAPIKey, SecretKey: "ANTHROPIC_AUTH_TOKEN"}
+	def := agent.AgentAccountDef{ID: "claude:btd", Harness: "claude", Provider: agent.ProviderZAI, Login: agent.AccountLoginAPIKey, SecretKey: "ANTHROPIC_AUTH_TOKEN"}
 	f, sr := checkFixture(t, def)
 	sr.secrets.values = map[string]string{"account/claude:btd/ANTHROPIC_AUTH_TOKEN": checkToken}
 	res, _ := f.defs.Check(context.Background(), "claude:btd", "")
-	if !res.OK || sr.prober.count() != 0 || res.Observed == nil || res.Observed.Login != wire.AgentLoginAPIKey ||
+	if !res.OK || sr.prober.count() != 0 || res.Observed == nil || res.Observed.Login != agent.AgentLoginAPIKey ||
 		res.Observed.Error == nil || res.Observed.Error.Message != "An API key login gets no limit numbers." {
 		t.Fatalf("res = %+v", res)
 	}
 }
 
 type fakeMachines struct {
-	reps  map[string]wire.AgentAccountReport
+	reps  map[string]agent.AgentAccountReport
 	asked []string
 }
 
-func (f *fakeMachines) ReadMachine(_ context.Context, machine string) (wire.AgentAccountReport, error) {
+func (f *fakeMachines) ReadMachine(_ context.Context, machine string) (agent.AgentAccountReport, error) {
 	f.asked = append(f.asked, machine)
 	r, ok := f.reps[machine]
 	if !ok {
@@ -126,10 +126,10 @@ func (f *fakeMachines) ReadMachine(_ context.Context, machine string) (wire.Agen
 
 func TestCheckSubscriptionAsksMachine(t *testing.T) {
 	f := newDefs(t)
-	f.defs.Put(context.Background(), wire.AgentAccountDef{ID: "claude:personal", Harness: "claude", Provider: wire.ProviderAnthropic, Login: wire.AccountLoginSubscription,
+	_, _ = f.defs.Put(context.Background(), agent.AgentAccountDef{ID: "claude:personal", Harness: "claude", Provider: agent.ProviderAnthropic, Login: agent.AccountLoginSubscription,
 		Machines: []string{"mini", "mbp"}}, person)
-	fm := &fakeMachines{reps: map[string]wire.AgentAccountReport{
-		"mbp":  {Machine: "mbp", Accounts: []wire.AgentAccount{loginRow("mbp", t0, fiveHour(20, nil))}},
+	fm := &fakeMachines{reps: map[string]agent.AgentAccountReport{
+		"mbp":  {Machine: "mbp", Accounts: []agent.AgentAccount{loginRow("mbp", t0, fiveHour(20, nil))}},
 		"mini": {Machine: "mini"},
 	}}
 	f.defs.WithChecks(nil, fm, func() string { return self })
@@ -143,7 +143,7 @@ func TestCheckSubscriptionAsksMachine(t *testing.T) {
 		t.Fatalf("res = %+v", res)
 	}
 	// A machine that does not answer.
-	f.defs.Put(context.Background(), wire.AgentAccountDef{ID: "claude:any", Harness: "claude", Provider: wire.ProviderAnthropic, Login: wire.AccountLoginSubscription}, person)
+	_, _ = f.defs.Put(context.Background(), agent.AgentAccountDef{ID: "claude:any", Harness: "claude", Provider: agent.ProviderAnthropic, Login: agent.AccountLoginSubscription}, person)
 	res, _ = f.defs.Check(context.Background(), "claude:any", "mba")
 	if res.OK || res.Error == nil || res.Error.Message != "mba did not answer." {
 		t.Fatalf("res = %+v", res)
@@ -153,8 +153,8 @@ func TestCheckSubscriptionAsksMachine(t *testing.T) {
 		t.Fatalf("unusable machine: %v", err)
 	}
 	// The read of the machine failed.
-	fm.reps["mbp"] = wire.AgentAccountReport{Machine: "mbp", Accounts: []wire.AgentAccount{{ID: acctID, Harness: "claude",
-		Origins: []wire.AgentAccountOrigin{{Kind: wire.OriginLogin, Machine: "mbp"}}, Error: &wire.AgentAccountError{Code: wire.AccountErrFailed, Message: "not logged in"}}}}
+	fm.reps["mbp"] = agent.AgentAccountReport{Machine: "mbp", Accounts: []agent.AgentAccount{{ID: acctID, Harness: "claude",
+		Origins: []agent.AgentAccountOrigin{{Kind: agent.OriginLogin, Machine: "mbp"}}, Error: &agent.AgentAccountError{Code: agent.AccountErrFailed, Message: "not logged in"}}}}
 	res, _ = f.defs.Check(context.Background(), "claude:personal", "mbp")
 	if res.OK || res.Error == nil || res.Error.Message != "not logged in" {
 		t.Fatalf("res = %+v", res)

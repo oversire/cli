@@ -8,15 +8,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
 )
 
 func TestLedgerKeepsAcksOverRestart(t *testing.T) {
 	tl, _ := twoWindows(t)
-	if _, err := tl.SetLevels(context.Background(), wire.AgentLimitLevels{WarnAt: 75, HighAt: 95}, human); err != nil {
+	if _, err := tl.SetLevels(context.Background(), agent.AgentLimitLevels{WarnAt: 75, HighAt: 95}, human); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tl.Ack(context.Background(), wire.AgentAccountAckRequest{}, human); err != nil {
+	if _, err := tl.Ack(context.Background(), agent.AgentAccountAckRequest{}, human); err != nil {
 		t.Fatal(err)
 	}
 	before := tl.Page()
@@ -49,7 +49,7 @@ func TestLedgerNewAndBadFile(t *testing.T) {
 	}
 	tl.open()
 	page := tl.Page()
-	if page.Levels != wire.DefaultAgentLimitLevels || len(page.Acks) != 0 || page.Accounts == nil || page.Acks == nil {
+	if page.Levels != agent.DefaultAgentLimitLevels || len(page.Acks) != 0 || page.Accounts == nil || page.Acks == nil {
 		t.Fatalf("page %+v", page)
 	}
 	if !strings.Contains(tl.logs.String(), "not valid") {

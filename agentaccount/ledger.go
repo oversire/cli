@@ -7,41 +7,37 @@ import (
 	"hash/fnv"
 	"log/slog"
 	"maps"
-	"net/http"
 	"slices"
 	"strconv"
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/fleet"
 )
 
 // snapshotKeep is how long home keeps the rows of a machine that sends nothing, and an ack of an account that is gone.
 const snapshotKeep = 7 * 24 * time.Hour
 
-// Events takes the limits.* rows (*capture.Writer).
-type Events interface {
-	AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventDraft)
-}
-
-// Doer sends an HTTP request (*http.Client).
-type Doer interface {
-	Do(*http.Request) (*http.Response, error)
+// Rows takes the limits.* and account.* rows (*capture.Writer).
+type Rows interface {
+	Add(ctx context.Context, d event.Draft)
 }
 
 type LedgerOptions struct {
 	Path    string          // <data>/agent-accounts.json
 	Machine func() string   // this machine
 	Members func() []string // the machines of the group; nil without a group
-	Events  Events
-	HTTP    Doer
+	Events  Rows
+	Remote  fleet.Remote // the calls of TakeHome; the calls need a time limit
 	Clock   func() time.Time
 	Log     *slog.Logger
 }
 
 // DefinedSource gives the defined accounts and the links to them (*Defs).
 type DefinedSource interface {
-	List() ([]wire.AgentAccountView, error)
+	List() ([]agent.AgentAccountView, error)
 	Links() map[string]string
 }
 
@@ -50,8 +46,8 @@ type Ledger struct {
 	path    string
 	machine func() string
 	members func() []string
-	events  Events
-	http    Doer
+	events  Rows
+	remote  fleet.Remote
 	clock   func() time.Time
 	log     *slog.Logger
 
@@ -59,7 +55,7 @@ type Ledger struct {
 
 	mu       sync.Mutex
 	st       state
-	accounts []wire.AgentAccount // merged, sorted by level rank, harness and id
+	accounts []agent.AgentAccount // merged, sorted by level rank, harness and id
 }
 
 // OpenLedger reads the file at o.Path. Only a write error of a new file is an error.
@@ -69,7 +65,7 @@ func OpenLedger(o LedgerOptions) (*Ledger, error) {
 		machine: o.Machine,
 		members: o.Members,
 		events:  o.Events,
-		http:    o.HTTP,
+		remote:  o.Remote,
 		clock:   o.Clock,
 		log:     o.Log,
 	}
@@ -81,9 +77,6 @@ func OpenLedger(o LedgerOptions) (*Ledger, error) {
 	}
 	if l.members == nil {
 		l.members = func() []string { return nil }
-	}
-	if l.http == nil {
-		l.http = &http.Client{Timeout: 20 * time.Second}
 	}
 	if l.log == nil {
 		l.log = slog.Default()
@@ -100,7 +93,7 @@ func OpenLedger(o LedgerOptions) (*Ledger, error) {
 }
 
 // Merge replaces the snapshot of r.Machine, merges all rows and writes the rows of the crossed levels.
-func (l *Ledger) Merge(ctx context.Context, r wire.AgentAccountReport) (wire.AgentAccountsPage, error) {
+func (l *Ledger) Merge(ctx context.Context, r agent.AgentAccountReport) (agent.AgentAccountsPage, error) {
 	r.Accounts = slices.Clone(r.Accounts)
 	l.mu.Lock()
 	now := l.clock()
@@ -114,14 +107,14 @@ func (l *Ledger) Merge(ctx context.Context, r wire.AgentAccountReport) (wire.Age
 }
 
 // SetSecrets replaces the rows of the token secrets on home, then merges as Merge does.
-func (l *Ledger) SetSecrets(ctx context.Context, rows []wire.AgentAccount) {
+func (l *Ledger) SetSecrets(ctx context.Context, rows []agent.AgentAccount) {
 	l.mu.Lock()
-	l.st.Secrets = append([]wire.AgentAccount{}, rows...)
+	l.st.Secrets = append([]agent.AgentAccount{}, rows...)
 	events, err := l.apply(l.clock())
 	l.mu.Unlock()
 	l.emit(ctx, events)
 	if err != nil {
-		l.log.Warn("agentaccount: cannot save the secret accounts", "err", err)
+		l.log.WarnContext(ctx, "agentaccount: cannot save the secret accounts", "err", err)
 	}
 }
 
@@ -129,7 +122,7 @@ func (l *Ledger) SetSecrets(ctx context.Context, rows []wire.AgentAccount) {
 func (l *Ledger) SetDefined(d DefinedSource) { l.defined = d }
 
 // Page gives the accounts, the acks that still hold, the levels, the home and the defined accounts.
-func (l *Ledger) Page() wire.AgentAccountsPage {
+func (l *Ledger) Page() agent.AgentAccountsPage {
 	l.mu.Lock()
 	page := l.pageLocked()
 	l.mu.Unlock()
@@ -153,7 +146,7 @@ func (l *Ledger) Page() wire.AgentAccountsPage {
 }
 
 // Observed gives the merged accounts, with no link to a defined account.
-func (l *Ledger) Observed() []wire.AgentAccount {
+func (l *Ledger) Observed() []agent.AgentAccount {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return slices.Clone(l.accounts)
@@ -190,10 +183,10 @@ func (l *Ledger) UsageVersion() string {
 	return strconv.FormatUint(h.Sum64(), 16)
 }
 
-func (l *Ledger) pageLocked() wire.AgentAccountsPage {
-	return wire.AgentAccountsPage{
-		Accounts: append([]wire.AgentAccount{}, l.accounts...),
-		Acks:     append([]wire.AgentAccountAck{}, l.st.Acks...),
+func (l *Ledger) pageLocked() agent.AgentAccountsPage {
+	return agent.AgentAccountsPage{
+		Accounts: append([]agent.AgentAccount{}, l.accounts...),
+		Acks:     append([]agent.AgentAccountAck{}, l.st.Acks...),
 		Levels:   l.st.Levels,
 		Home:     l.machine(),
 	}
@@ -208,7 +201,7 @@ func (l *Ledger) dropMachines(now time.Time) {
 }
 
 // apply merges the rows again, finds the crossings and saves. It gives the rows to emit after the unlock.
-func (l *Ledger) apply(now time.Time) ([]wire.EventDraft, error) {
+func (l *Ledger) apply(now time.Time) ([]event.Draft, error) {
 	l.rebuild(now)
 	rows := l.crossings(now)
 	return rows, l.saveLocked()
@@ -221,19 +214,19 @@ func (l *Ledger) saveLocked() error {
 	return nil
 }
 
-func (l *Ledger) emit(ctx context.Context, rows []wire.EventDraft) {
+func (l *Ledger) emit(ctx context.Context, rows []event.Draft) {
 	if l.events == nil {
 		return
 	}
 	for _, d := range rows {
-		l.events.AddFor(ctx, wire.DaemonSession{}, d)
+		l.events.Add(ctx, d)
 	}
 }
 
 // rebuild groups the rows of the snapshots and the secrets by id, sets the levels, adds the history samples
 // and sets fullAt.
 func (l *Ledger) rebuild(now time.Time) {
-	byID := map[string][]wire.AgentAccount{}
+	byID := map[string][]agent.AgentAccount{}
 	for _, name := range slices.Sorted(maps.Keys(l.st.Machines)) {
 		for _, a := range l.st.Machines[name].Report.Accounts {
 			if a.ID != "" {
@@ -247,39 +240,39 @@ func (l *Ledger) rebuild(now time.Time) {
 		}
 	}
 	used := map[string]bool{}
-	accounts := make([]wire.AgentAccount, 0, len(byID))
+	accounts := make([]agent.AgentAccount, 0, len(byID))
 	for _, rows := range byID {
 		accounts = append(accounts, l.mergeRows(rows, now, used))
 	}
 	maps.DeleteFunc(l.st.History, func(k string, _ window) bool { return !used[k] })
 	accounts = foldZAI(accounts)
-	slices.SortFunc(accounts, func(a, b wire.AgentAccount) int {
+	slices.SortFunc(accounts, func(a, b agent.AgentAccount) int {
 		return cmp.Or(cmp.Compare(b.Level.Rank(), a.Level.Rank()), cmp.Compare(a.Harness, b.Harness), cmp.Compare(a.ID, b.ID))
 	})
 	l.accounts = accounts
 }
 
 // mergeRows merges the rows of one id. used gets the history keys of the windows.
-func (l *Ledger) mergeRows(rows []wire.AgentAccount, now time.Time, used map[string]bool) wire.AgentAccount {
-	slices.SortStableFunc(rows, func(a, b wire.AgentAccount) int { return a.ReadAt.Compare(b.ReadAt) })
+func (l *Ledger) mergeRows(rows []agent.AgentAccount, now time.Time, used map[string]bool) agent.AgentAccount {
+	slices.SortStableFunc(rows, func(a, b agent.AgentAccount) int { return a.ReadAt.Compare(b.ReadAt) })
 	newest := rows[len(rows)-1]
-	acc := wire.AgentAccount{
+	acc := agent.AgentAccount{
 		ID:       newest.ID,
 		Harness:  newest.Harness,
-		Login:    wire.AgentLoginUnknown,
-		Origins:  []wire.AgentAccountOrigin{},
+		Login:    agent.AgentLoginUnknown,
+		Origins:  []agent.AgentAccountOrigin{},
 		Machines: []string{},
-		Level:    wire.AgentLevelUnknown,
+		Level:    agent.AgentLevelUnknown,
 		ReadAt:   newest.ReadAt,
 		Source:   newest.Source,
 		Error:    newest.Error,
 	}
-	var limits *wire.AgentAccount
+	var limits *agent.AgentAccount
 	for i, r := range rows {
 		if r.Plan != "" {
 			acc.Plan = r.Plan
 		}
-		if r.Login != "" && r.Login != wire.AgentLoginUnknown {
+		if r.Login != "" && r.Login != agent.AgentLoginUnknown {
 			acc.Login = r.Login
 		}
 		if r.Limits != nil {
@@ -313,25 +306,25 @@ func (l *Ledger) mergeRows(rows []wire.AgentAccount, now time.Time, used map[str
 		h := l.st.History[key]
 		h.add(sample{At: limits.ReadAt, Used: w.UsedPercent}, w.ResetsAt)
 		l.st.History[key] = h
-		if atWarn(w.Level) && w.Level != wire.AgentLevelReached {
+		if atWarn(w.Level) && w.Level != agent.AgentLevelReached {
 			w.FullAt = FullAt(h.Samples, w.ResetsAt, now)
 		}
 	}
-	acc.Limits = &wire.AgentLimits{Rejected: limits.Limits.Rejected, Windows: windows}
+	acc.Limits = &agent.AgentLimits{Rejected: limits.Limits.Rejected, Windows: windows}
 	acc.Level = level
 	return acc
 }
 
-func compareOrigins(a, b wire.AgentAccountOrigin) int {
+func compareOrigins(a, b agent.AgentAccountOrigin) int {
 	return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Machine, b.Machine), cmp.Compare(a.Home, b.Home),
 		cmp.Compare(a.Scope, b.Scope), cmp.Compare(a.Agent, b.Agent), cmp.Compare(a.Key, b.Key))
 }
 
 // windows gives the windows of a, or one window "rejected" for a refused call with no window.
-func (l *Ledger) windows(a wire.AgentAccount) []wire.AgentLimitWindow {
+func (l *Ledger) windows(a agent.AgentAccount) []agent.AgentLimitWindow {
 	if rejectedOnly(a) {
 		c := l.st.Crossings[historyKey(a.ID, rejectedRef)]
-		return []wire.AgentLimitWindow{{Key: rejectedRef, Level: wire.AgentLevelReached, ResetsAt: c.FirstRejected}}
+		return []agent.AgentLimitWindow{{Key: rejectedRef, Level: agent.AgentLevelReached, ResetsAt: c.FirstRejected}}
 	}
 	if a.Limits == nil {
 		return nil
@@ -339,58 +332,27 @@ func (l *Ledger) windows(a wire.AgentAccount) []wire.AgentLimitWindow {
 	return a.Limits.Windows
 }
 
-func rejectedOnly(a wire.AgentAccount) bool {
+func rejectedOnly(a agent.AgentAccount) bool {
 	return a.Limits != nil && a.Limits.Rejected && len(a.Limits.Windows) == 0
 }
 
 // crossings compares each window with its kept crossing. It gives the limits.warned, limits.reached and
 // limits.reset rows, and drops the acks that no longer hold.
-func (l *Ledger) crossings(now time.Time) []wire.EventDraft {
-	var rows []wire.EventDraft
+func (l *Ledger) crossings(now time.Time) []event.Draft {
+	var rows []event.Draft
 	live := map[string]bool{}
 	present := map[string]bool{}
 	for _, a := range l.accounts {
 		present[a.ID] = true
-		if rejectedOnly(a) {
-			key := historyKey(a.ID, rejectedRef)
-			if c := l.st.Crossings[key]; c.FirstRejected == nil {
-				at := cmp.Or(a.ReadAt, now).UTC()
-				l.st.Crossings[key] = crossing{ResetsAt: &at, Level: wire.AgentLevelOK, FirstRejected: &at}
-			}
-		}
+		l.keepRejected(a, now)
 		for _, w := range l.windows(a) {
-			ref := w.Ref()
-			key := historyKey(a.ID, ref)
+			key := historyKey(a.ID, w.Ref())
 			live[key] = true
-			c, had := l.st.Crossings[key]
-			switch {
-			case !had:
-				c = crossing{ResetsAt: w.ResetsAt, Level: wire.AgentLevelOK, FirstRejected: c.FirstRejected}
-			case c.ResetsAt != nil && w.ResetsAt != nil && w.ResetsAt.Sub(*c.ResetsAt) > resetSlack:
-				if atWarn(c.Level) {
-					rows = append(rows, systemRow(eventID(a.ID, ref, c.ResetsAt, "reset"), wire.KindLimitsReset,
-						summary(wire.KindLimitsReset, a, w, c.Level),
-						resetPayload{Account: a.ID, Harness: a.Harness, Plan: a.Plan, Window: ref, From: c.Level, ResetsAt: c.ResetsAt}, now))
-				}
-				c = crossing{ResetsAt: w.ResetsAt, Level: wire.AgentLevelOK}
-			case c.ResetsAt == nil && w.ResetsAt != nil:
-				c.ResetsAt = w.ResetsAt
-			}
-			l.st.Acks = slices.DeleteFunc(l.st.Acks, func(k wire.AgentAccountAck) bool {
-				return k.Account == a.ID && k.Window == ref && k.ResetsAt != nil && w.ResetsAt != nil && w.ResetsAt.Sub(*k.ResetsAt) > resetSlack
-			})
-			if atWarn(w.Level) && w.Level.Rank() > c.Level.Rank() {
-				rows = append(rows, levelRow(a, w, c.ResetsAt, now))
-				l.st.Acks = slices.DeleteFunc(l.st.Acks, func(k wire.AgentAccountAck) bool {
-					return k.Account == a.ID && k.Window == ref && k.Level.Rank() < w.Level.Rank()
-				})
-				c.Level = w.Level
-			}
-			l.st.Crossings[key] = c
+			rows = append(rows, l.cross(key, a, w, now)...)
 		}
 	}
 	maps.DeleteFunc(l.st.Crossings, func(k string, _ crossing) bool { return !live[k] })
-	l.st.Acks = slices.DeleteFunc(l.st.Acks, func(k wire.AgentAccountAck) bool {
+	l.st.Acks = slices.DeleteFunc(l.st.Acks, func(k agent.AgentAccountAck) bool {
 		if present[k.Account] {
 			return !live[historyKey(k.Account, k.Window)]
 		}
@@ -399,12 +361,62 @@ func (l *Ledger) crossings(now time.Time) []wire.EventDraft {
 	return rows
 }
 
+// keepRejected keeps the time of the first refused call of an account with no window.
+func (l *Ledger) keepRejected(a agent.AgentAccount, now time.Time) {
+	if !rejectedOnly(a) {
+		return
+	}
+	key := historyKey(a.ID, rejectedRef)
+	if c := l.st.Crossings[key]; c.FirstRejected == nil {
+		at := cmp.Or(a.ReadAt, now).UTC()
+		l.st.Crossings[key] = crossing{ResetsAt: &at, Level: agent.AgentLevelOK, FirstRejected: &at}
+	}
+}
+
+// cross compares one window with its kept crossing at key, and drops the acks of the window that no longer hold.
+func (l *Ledger) cross(key string, a agent.AgentAccount, w agent.AgentLimitWindow, now time.Time) []event.Draft {
+	ref := w.Ref()
+	c, rows := l.kept(key, a, w, now)
+	l.st.Acks = slices.DeleteFunc(l.st.Acks, func(k agent.AgentAccountAck) bool {
+		return k.Account == a.ID && k.Window == ref && k.ResetsAt != nil && w.ResetsAt != nil && w.ResetsAt.Sub(*k.ResetsAt) > resetSlack
+	})
+	if atWarn(w.Level) && w.Level.Rank() > c.Level.Rank() {
+		rows = append(rows, levelRow(a, w, c.ResetsAt, now))
+		l.st.Acks = slices.DeleteFunc(l.st.Acks, func(k agent.AgentAccountAck) bool {
+			return k.Account == a.ID && k.Window == ref && k.Level.Rank() < w.Level.Rank()
+		})
+		c.Level = w.Level
+	}
+	l.st.Crossings[key] = c
+	return rows
+}
+
+// kept gives the kept crossing of a window, with a limits.reset row when the window started again.
+func (l *Ledger) kept(key string, a agent.AgentAccount, w agent.AgentLimitWindow, now time.Time) (c crossing, rows []event.Draft) {
+	ref := w.Ref()
+	c, had := l.st.Crossings[key]
+	switch {
+	case !had:
+		c = crossing{ResetsAt: w.ResetsAt, Level: agent.AgentLevelOK, FirstRejected: c.FirstRejected}
+	case c.ResetsAt != nil && w.ResetsAt != nil && w.ResetsAt.Sub(*c.ResetsAt) > resetSlack:
+		if atWarn(c.Level) {
+			rows = append(rows, systemRow(eventID(a.ID, ref, c.ResetsAt, "reset"), agent.KindLimitsReset,
+				summary(agent.KindLimitsReset, a, w, c.Level),
+				resetPayload{Account: a.ID, Harness: a.Harness, Plan: a.Plan, Window: ref, From: c.Level, ResetsAt: c.ResetsAt}, now))
+		}
+		c = crossing{ResetsAt: w.ResetsAt, Level: agent.AgentLevelOK}
+	case c.ResetsAt == nil && w.ResetsAt != nil:
+		c.ResetsAt = w.ResetsAt
+	}
+	return c, rows
+}
+
 // levelRow gives the limits.warned or limits.reached row of a window that crossed a level.
-func levelRow(a wire.AgentAccount, w wire.AgentLimitWindow, keptReset *time.Time, now time.Time) wire.EventDraft {
+func levelRow(a agent.AgentAccount, w agent.AgentLimitWindow, keptReset *time.Time, now time.Time) event.Draft {
 	ref := w.Ref()
 	id := eventID(a.ID, ref, keptReset, string(w.Level))
-	if w.Level != wire.AgentLevelReached {
-		return systemRow(id, wire.KindLimitsWarned, summary(wire.KindLimitsWarned, a, w, w.Level), warnedPayload{
+	if w.Level != agent.AgentLevelReached {
+		return systemRow(id, agent.KindLimitsWarned, summary(agent.KindLimitsWarned, a, w, w.Level), warnedPayload{
 			Account: a.ID, Harness: a.Harness, Plan: a.Plan, Window: ref, Level: w.Level,
 			UsedPercent: w.UsedPercent, ResetsAt: w.ResetsAt, FullAt: w.FullAt,
 		}, now)
@@ -413,5 +425,5 @@ func levelRow(a wire.AgentAccount, w wire.AgentLimitWindow, keptReset *time.Time
 	if ref != rejectedRef {
 		p.UsedPercent = &w.UsedPercent
 	}
-	return systemRow(id, wire.KindLimitsReached, summary(wire.KindLimitsReached, a, w, w.Level), p, now)
+	return systemRow(id, agent.KindLimitsReached, summary(agent.KindLimitsReached, a, w, w.Level), p, now)
 }

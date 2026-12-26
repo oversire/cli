@@ -1,20 +1,20 @@
 package agentaccount
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"regexp"
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/fleet"
+
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -29,15 +29,15 @@ var AccountIDRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
 // Group gives the roster of this machine (*group.Store).
 type Group interface {
-	Snapshot() (wire.Group, bool)
-	Self() wire.GroupMember
+	Snapshot() (fleet.Group, bool)
+	Self() fleet.GroupMember
 	MemberEndpoint(machine string) (base, token string, ok bool)
 }
 
 // secretReads reads the token secrets on home (*SecretReader).
 type secretReads interface {
 	ReadNow(ctx context.Context)
-	Rows() []wire.AgentAccount
+	Rows() []agent.AgentAccount
 }
 
 // Routes serves the agent account routes. Each daemon keeps a ledger: home merges the group, and without a group
@@ -49,8 +49,7 @@ type Routes struct {
 	ledger  *Ledger
 	secrets secretReads
 	group   Group
-	events  Events
-	http    Doer
+	remote  fleet.Remote
 	clock   func() time.Time
 	human   func() string
 	fwd     Wrapper
@@ -58,14 +57,11 @@ type Routes struct {
 
 // NewRoutes takes a nil secrets until home reads the token secrets. human gives the user name of an ack or a
 // levels change, with no email (capture.Writer.Human); nil or "" is the machine name of the caller.
-func NewRoutes(book *Book, ledger *Ledger, secrets secretReads, group Group, events Events, client Doer, clock func() time.Time, human func() string) *Routes {
-	if client == nil {
-		client = &http.Client{Timeout: httpLimit}
-	}
+func NewRoutes(book *Book, ledger *Ledger, secrets secretReads, group Group, remote fleet.Remote, clock func() time.Time, human func() string) *Routes {
 	if clock == nil {
 		clock = time.Now
 	}
-	return &Routes{Log: slog.Default(), book: book, ledger: ledger, secrets: secrets, group: group, events: events, http: client, clock: clock, human: human}
+	return &Routes{Log: slog.Default(), book: book, ledger: ledger, secrets: secrets, group: group, remote: remote, clock: clock, human: human}
 }
 
 func (r *Routes) Routes() []server.Route {
@@ -99,7 +95,7 @@ func (r *Routes) report(w http.ResponseWriter, req *http.Request) {
 		server.WriteError(w, http.StatusForbidden, "only a daemon of the group reports agent accounts")
 		return
 	}
-	var rep wire.AgentAccountReport
+	var rep agent.AgentAccountReport
 	if err := server.ReadJSON(req, maxReportBody, &rep); err != nil {
 		code := http.StatusBadRequest
 		if errors.Is(err, server.ErrTooLarge) {
@@ -125,7 +121,7 @@ func (r *Routes) report(w http.ResponseWriter, req *http.Request) {
 }
 
 // checkReport checks the count of rows, each id and each origin list.
-func checkReport(rep wire.AgentAccountReport) error {
+func checkReport(rep agent.AgentAccountReport) error {
 	if len(rep.Accounts) > maxReport {
 		return fmt.Errorf("a report has at most %d accounts, not %d", maxReport, len(rep.Accounts))
 	}
@@ -154,7 +150,7 @@ func (r *Routes) read(w http.ResponseWriter, req *http.Request) {
 }
 
 // ReadMachine reads the accounts of one machine now: this machine in process, another one through its read route.
-func (r *Routes) ReadMachine(ctx context.Context, machine string) (wire.AgentAccountReport, error) {
+func (r *Routes) ReadMachine(ctx context.Context, machine string) (agent.AgentAccountReport, error) {
 	if machine == r.group.Self().Machine {
 		ctx, cancel := context.WithTimeout(ctx, readLimit)
 		defer cancel()
@@ -162,7 +158,7 @@ func (r *Routes) ReadMachine(ctx context.Context, machine string) (wire.AgentAcc
 	}
 	base, token, ok := r.group.MemberEndpoint(machine)
 	if !ok {
-		return wire.AgentAccountReport{}, fmt.Errorf("agentaccount: no route to %s", machine)
+		return agent.AgentAccountReport{}, fmt.Errorf("agentaccount: no route to %s", machine)
 	}
 	return r.ask(ctx, machine, base, token)
 }
@@ -177,7 +173,7 @@ func (r *Routes) Refresh(ctx context.Context) error {
 		errs []error
 		wg   sync.WaitGroup
 	)
-	merge := func(rep wire.AgentAccountReport) {
+	merge := func(rep agent.AgentAccountReport) {
 		if _, err := r.ledger.Merge(ctx, rep); err != nil {
 			mu.Lock()
 			errs = append(errs, err)
@@ -197,7 +193,7 @@ func (r *Routes) Refresh(ctx context.Context) error {
 			wg.Go(func() {
 				rep, err := r.ask(ctx, m.Machine, base, token)
 				if err != nil {
-					r.Log.Debug("agentaccount: refresh of a member", "machine", m.Machine, "err", err)
+					r.Log.DebugContext(ctx, "agentaccount: refresh of a member", "machine", m.Machine, "err", err)
 					return
 				}
 				merge(rep)
@@ -214,30 +210,23 @@ func (r *Routes) Refresh(ctx context.Context) error {
 }
 
 // ask gets the read of one member. The report must be of that member.
-func (r *Routes) ask(ctx context.Context, machine, base, token string) (wire.AgentAccountReport, error) {
-	var rep wire.AgentAccountReport
+func (r *Routes) ask(ctx context.Context, machine, base, token string) (agent.AgentAccountReport, error) {
+	var rep agent.AgentAccountReport
 	ctx, cancel := context.WithTimeout(ctx, readLimit)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+readPath, http.NoBody)
-	if err != nil {
-		return rep, err
+	// The raw answer: a 2xx answer with no body leaves it empty, and that is not a report.
+	var raw json.RawMessage
+	err := r.remote.Do(ctx, "POST", base+readPath, token, nil, &raw)
+	if answer, ok := errors.AsType[*fleet.RemoteError](err); ok {
+		return rep, fmt.Errorf("agentaccount: %s answered %d %s", machine, answer.Code, clipBody(answer.Body))
 	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	resp, err := r.http.Do(req)
-	if err != nil {
-		return rep, err
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxReportBody))
-	if resp.StatusCode/100 != 2 {
-		return rep, fmt.Errorf("agentaccount: %s answered %d %s", machine, resp.StatusCode, bytes.TrimSpace(body[:min(len(body), 4096)]))
+	if errors.Is(err, fleet.ErrBadAnswer) {
+		return rep, fmt.Errorf("agentaccount: the read of %s: %w", machine, err)
 	}
 	if err != nil {
 		return rep, err
 	}
-	if err := json.Unmarshal(body, &rep); err != nil {
+	if err := json.Unmarshal(raw, &rep); err != nil {
 		return rep, fmt.Errorf("agentaccount: the read of %s: %w", machine, err)
 	}
 	if rep.Machine != machine {

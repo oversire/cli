@@ -11,10 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
+
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/internal/agent/agentsecret"
-	"github.com/oversire/cli/wire"
 )
 
 // fakeQuotas answers for the provider zai only.
@@ -39,8 +40,8 @@ func zaiQuota() *fakeQuotas {
 		Limits: &agentwire.Limits{Plan: "GLM Coding Max", Windows: []agentwire.LimitWindow{{Key: "five_hour", Minutes: 300, UsedPercent: 30, ResetsAt: zaiReset}}}}}
 }
 
-func zaiKeyDef() wire.AgentAccountDef {
-	return wire.AgentAccountDef{ID: "claude:btd", Harness: "claude", Provider: wire.ProviderZAI, Login: wire.AccountLoginAPIKey,
+func zaiKeyDef() agent.AgentAccountDef {
+	return agent.AgentAccountDef{ID: "claude:btd", Harness: "claude", Provider: agent.ProviderZAI, Login: agent.AccountLoginAPIKey,
 		SecretKey: "ANTHROPIC_AUTH_TOKEN", BaseURL: "https://api.z.ai/api/anthropic"}
 }
 
@@ -57,7 +58,7 @@ func TestCheckZAIReadsTheQuota(t *testing.T) {
 		t.Fatalf("probes = %d, keys = %d", sr.prober.count(), len(q.keys))
 	}
 	o := res.Observed
-	if !res.OK || o == nil || o.Error != nil || o.Plan != "GLM Coding Max" || o.Login != wire.AgentLoginAPIKey || o.ID == "" ||
+	if !res.OK || o == nil || o.Error != nil || o.Plan != "GLM Coding Max" || o.Login != agent.AgentLoginAPIKey || o.ID == "" ||
 		o.Limits == nil || len(o.Limits.Windows) != 1 || o.Limits.Windows[0].UsedPercent != 30 {
 		t.Fatalf("res = %+v", res)
 	}
@@ -67,15 +68,15 @@ func TestCheckZAIReadsTheQuota(t *testing.T) {
 
 	q.err = errors.New("z.ai refused the key (HTTP 401).")
 	res, _ = f.defs.Check(context.Background(), "claude:btd", "")
-	if res.OK || res.Error == nil || res.Error.Code != wire.AccountErrFailed || !strings.Contains(res.Error.Message, "HTTP 401") {
+	if res.OK || res.Error == nil || res.Error.Code != agent.AccountErrFailed || !strings.Contains(res.Error.Message, "HTTP 401") {
 		t.Fatalf("res = %+v", res)
 	}
 }
 
 func TestSecretReaderReadsTheZAIQuota(t *testing.T) {
 	sec := agentsecret.SecretAccount{
-		Key: wire.AgentSecretKey{Scope: wire.AgentSecretAccount, Agent: "claude:btd", Key: "ANTHROPIC_AUTH_TOKEN", SetAt: t0},
-		ID:  srID, Harness: "claude", Login: wire.AgentLoginAPIKey,
+		Key: agent.AgentSecretKey{Scope: agent.AgentSecretAccount, Agent: "claude:btd", Key: "ANTHROPIC_AUTH_TOKEN", SetAt: t0},
+		ID:  srID, Harness: "claude", Login: agent.AgentLoginAPIKey,
 	}
 	f := newSecretReader(t, visorClaude(), sec)
 	q := zaiQuota()
@@ -86,7 +87,7 @@ func TestSecretReaderReadsTheZAIQuota(t *testing.T) {
 		t.Fatalf("probes = %d, keys = %d, rows = %d", f.prober.count(), len(q.keys), len(rows))
 	}
 	r := rows[0]
-	if r.ID != srID || r.Error != nil || r.Plan != "GLM Coding Max" || r.Login != wire.AgentLoginAPIKey || r.Limits == nil || r.Level != wire.AgentLevelOK {
+	if r.ID != srID || r.Error != nil || r.Plan != "GLM Coding Max" || r.Login != agent.AgentLoginAPIKey || r.Limits == nil || r.Level != agent.AgentLevelOK {
 		t.Fatalf("row = %+v", r)
 	}
 
@@ -94,7 +95,7 @@ func TestSecretReaderReadsTheZAIQuota(t *testing.T) {
 	q.err = errors.New("bad " + srValue)
 	f.ReadNow(context.Background())
 	r = f.Rows()[0]
-	if r.Error == nil || r.Error.Code != wire.AccountErrFailed || r.Limits == nil {
+	if r.Error == nil || r.Error.Code != agent.AccountErrFailed || r.Limits == nil {
 		t.Fatalf("row = %+v", r)
 	}
 	f.noSecretValue(t)
@@ -102,36 +103,36 @@ func TestSecretReaderReadsTheZAIQuota(t *testing.T) {
 	// Another provider gets no numbers.
 	g := newSecretReader(t, visorClaude(), sec)
 	def := zaiKeyDef()
-	def.Provider, def.BaseURL = wire.ProviderAnthropic, ""
+	def.Provider, def.BaseURL = agent.ProviderAnthropic, ""
 	g.WithDefs(srDefs{"claude:btd": def}).WithQuotas(zaiQuota())
 	g.Tick(context.Background())
-	if r := g.Rows()[0]; r.Error == nil || r.Error.Code != wire.AccountErrUnavailable || g.prober.count() != 0 {
+	if r := g.Rows()[0]; r.Error == nil || r.Error.Code != agent.AccountErrUnavailable || g.prober.count() != 0 {
 		t.Fatalf("row = %+v", r)
 	}
 }
 
-func zaiRow(id string, at time.Time, used float64, reset time.Time, origin wire.AgentAccountOrigin) wire.AgentAccount {
+func zaiRow(id string, at time.Time, used float64, reset time.Time, origin agent.AgentAccountOrigin) agent.AgentAccount {
 	r := reset
-	return wire.AgentAccount{ID: id, Harness: "claude", Login: wire.AgentLoginAPIKey, Plan: "GLM Coding Max", Origins: []wire.AgentAccountOrigin{origin},
-		Machines: []string{}, ReadAt: at, Source: wire.AgentSourceProbe,
-		Limits: &wire.AgentLimits{Windows: []wire.AgentLimitWindow{{Key: "five_hour", Minutes: 300, UsedPercent: used, ResetsAt: &r}}}}
+	return agent.AgentAccount{ID: id, Harness: "claude", Login: agent.AgentLoginAPIKey, Plan: "GLM Coding Max", Origins: []agent.AgentAccountOrigin{origin},
+		Machines: []string{}, ReadAt: at, Source: agent.AgentSourceProbe,
+		Limits: &agent.AgentLimits{Windows: []agent.AgentLimitWindow{{Key: "five_hour", Minutes: 300, UsedPercent: used, ResetsAt: &r}}}}
 }
 
 func TestLedgerFoldsOneZAIAccount(t *testing.T) {
 	tl := newTestLedger(t)
-	secret := wire.AgentAccountOrigin{Kind: wire.OriginSecret, Scope: wire.AgentSecretAccount, Agent: "claude:zai", Key: "ANTHROPIC_AUTH_TOKEN"}
-	login := wire.AgentAccountOrigin{Kind: wire.OriginLogin, Machine: "mbp", Home: wire.OriginHomeUser}
-	tl.SetSecrets(context.Background(), []wire.AgentAccount{zaiRow("claude-zzz", t0, 30, zaiReset, secret)})
+	secret := agent.AgentAccountOrigin{Kind: agent.OriginSecret, Scope: agent.AgentSecretAccount, Agent: "claude:zai", Key: "ANTHROPIC_AUTH_TOKEN"}
+	login := agent.AgentAccountOrigin{Kind: agent.OriginLogin, Machine: "mbp", Home: agent.OriginHomeUser}
+	tl.SetSecrets(context.Background(), []agent.AgentAccount{zaiRow("claude-zzz", t0, 30, zaiReset, secret)})
 	open := zaiRow("opencode-aaa", t0.Add(time.Minute), 31, zaiReset, login)
 	open.Harness, open.Machines = "opencode", []string{"mbp"}
 	other := zaiRow("opencode-bbb", t0, 5, zaiReset.Add(time.Millisecond), login)
 	other.Origins[0].Machine, other.Machines = "mini", []string{"mini"}
-	p := tl.merge("mbp", open)
-	p = tl.merge("mini", other)
+	tl.merge("mbp", open)
+	p := tl.merge("mini", other)
 	if len(p.Accounts) != 2 {
 		t.Fatalf("accounts = %+v", p.Accounts)
 	}
-	i := slices.IndexFunc(p.Accounts, func(a wire.AgentAccount) bool { return a.ID == "claude-zzz" })
+	i := slices.IndexFunc(p.Accounts, func(a agent.AgentAccount) bool { return a.ID == "claude-zzz" })
 	if i < 0 {
 		t.Fatalf("the secret row lost its id: %+v", p.Accounts)
 	}
@@ -161,7 +162,7 @@ func TestZAILoginsAddTheOpenCodeQuota(t *testing.T) {
 	q := zaiQuota()
 	inner := zaiInner{acc: agentwire.Account{ID: "opencode-aaa", Harness: agentwire.OpenCode}, err: agentwire.ErrUnsupported}
 	z := NewZAILogins(inner, q, auth)
-	lg := Login{Harness: "opencode", Home: wire.OriginHomeUser, Ready: true}
+	lg := Login{Harness: "opencode", Home: agent.OriginHomeUser, Ready: true}
 	ctx := context.Background()
 
 	if c, _ := z.Cached(ctx, lg); c.Limits != nil {
@@ -183,12 +184,12 @@ func TestZAILoginsAddTheOpenCodeQuota(t *testing.T) {
 
 	// Other logins and a file with no z.ai key keep the read.
 	q.err = nil
-	for _, other := range []Login{{Harness: "claude", Home: wire.OriginHomeUser}, {Harness: "opencode", Home: "opencode"}} {
+	for _, other := range []Login{{Harness: "claude", Home: agent.OriginHomeUser}, {Harness: "opencode", Home: "opencode"}} {
 		if _, err := z.Read(ctx, other); !errors.Is(err, agentwire.ErrUnsupported) {
 			t.Fatalf("%+v: err = %v", other, err)
 		}
 	}
-	os.WriteFile(auth, []byte(`{"zai":{"type":"api","key":"pay-as-you-go"}}`), 0o600)
+	_ = os.WriteFile(auth, []byte(`{"zai":{"type":"api","key":"pay-as-you-go"}}`), 0o600)
 	if _, err := z.Read(ctx, lg); !errors.Is(err, agentwire.ErrUnsupported) || len(q.keys) != 2 {
 		t.Fatalf("err = %v, keys = %d", err, len(q.keys))
 	}

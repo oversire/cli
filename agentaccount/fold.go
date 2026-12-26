@@ -6,13 +6,12 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/agent"
-	"github.com/oversire/cli/wire"
 )
 
 // foldZAI merges the rows of one z.ai account. z.ai gives no account id, so two keys of one account give two rows.
 // Two GLM Coding rows that share a window with the same reset time, to the millisecond, are one account.
 // The row with a secret origin keeps its id, else the lowest id. The numbers come from the newest read.
-func foldZAI(accounts []wire.AgentAccount) []wire.AgentAccount {
+func foldZAI(accounts []agent.AgentAccount) []agent.AgentAccount {
 	var zai []int
 	for i, a := range accounts {
 		if a.Limits != nil && strings.HasPrefix(a.Plan, agent.ZAIPlanPrefix) {
@@ -32,11 +31,11 @@ func foldZAI(accounts []wire.AgentAccount) []wire.AgentAccount {
 			}
 		}
 	}
-	members := map[int][]wire.AgentAccount{}
+	members := map[int][]agent.AgentAccount{}
 	for _, i := range zai {
 		members[group[i]] = append(members[group[i]], accounts[i])
 	}
-	out := make([]wire.AgentAccount, 0, len(accounts))
+	out := make([]agent.AgentAccount, 0, len(accounts))
 	for i, a := range accounts {
 		g, ok := group[i]
 		switch {
@@ -49,7 +48,7 @@ func foldZAI(accounts []wire.AgentAccount) []wire.AgentAccount {
 	return out
 }
 
-func oneZAIAccount(a, b wire.AgentAccount) bool {
+func oneZAIAccount(a, b agent.AgentAccount) bool {
 	for _, w := range a.Limits.Windows {
 		for _, v := range b.Limits.Windows {
 			if w.Ref() == v.Ref() && w.ResetsAt != nil && v.ResetsAt != nil && w.ResetsAt.Equal(*v.ResetsAt) {
@@ -60,14 +59,14 @@ func oneZAIAccount(a, b wire.AgentAccount) bool {
 	return false
 }
 
-func mergeZAI(rows []wire.AgentAccount) wire.AgentAccount {
+func mergeZAI(rows []agent.AgentAccount) agent.AgentAccount {
 	if len(rows) == 1 {
 		return rows[0]
 	}
-	hasSecret := func(a wire.AgentAccount) bool {
-		return slices.ContainsFunc(a.Origins, func(o wire.AgentAccountOrigin) bool { return o.Kind == wire.OriginSecret })
+	hasSecret := func(a agent.AgentAccount) bool {
+		return slices.ContainsFunc(a.Origins, func(o agent.AgentAccountOrigin) bool { return o.Kind == agent.OriginSecret })
 	}
-	keep := slices.MinFunc(rows, func(a, b wire.AgentAccount) int {
+	keep := slices.MinFunc(rows, func(a, b agent.AgentAccount) int {
 		if sa, sb := hasSecret(a), hasSecret(b); sa != sb {
 			if sa {
 				return -1
@@ -76,7 +75,7 @@ func mergeZAI(rows []wire.AgentAccount) wire.AgentAccount {
 		}
 		return cmp.Compare(a.ID, b.ID)
 	})
-	newest := slices.MaxFunc(rows, func(a, b wire.AgentAccount) int { return a.ReadAt.Compare(b.ReadAt) })
+	newest := slices.MaxFunc(rows, func(a, b agent.AgentAccount) int { return a.ReadAt.Compare(b.ReadAt) })
 	acc := keep
 	acc.Limits, acc.Level, acc.ReadAt, acc.Source, acc.Error = newest.Limits, newest.Level, newest.ReadAt, newest.Source, newest.Error
 	acc.Origins = slices.Clone(keep.Origins)

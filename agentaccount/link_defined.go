@@ -3,7 +3,7 @@ package agentaccount
 import (
 	"slices"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
 )
 
 // LinkDefined gives the defined account of each observed account, by the id of the observed account.
@@ -12,7 +12,7 @@ import (
 //  2. A secret origin of scope shared links to the account of that agent.
 //  3. A login origin links to the one subscription account of the same harness that runs on the machine of the origin.
 //     Two accounts that match give no link, and so do logins that match different accounts.
-func LinkDefined(defs []wire.AgentAccountDef, agents []wire.AgentDef, observed []wire.AgentAccount) map[string]string {
+func LinkDefined(defs []agent.AgentAccountDef, agents []agent.AgentDef, observed []agent.AgentAccount) map[string]string {
 	ids := map[string]bool{}
 	for _, d := range defs {
 		ids[d.ID] = true
@@ -32,25 +32,30 @@ func LinkDefined(defs []wire.AgentAccountDef, agents []wire.AgentDef, observed [
 	return out
 }
 
-func linkOne(defs []wire.AgentAccountDef, ids map[string]bool, accountOf map[string]string, o wire.AgentAccount) string {
+func linkOne(defs []agent.AgentAccountDef, ids map[string]bool, accountOf map[string]string, o agent.AgentAccount) string {
 	for _, org := range o.Origins {
-		if org.Kind == wire.OriginSecret && org.Scope == wire.AgentSecretAccount && ids[org.Agent] {
+		if org.Kind == agent.OriginSecret && org.Scope == agent.AgentSecretAccount && ids[org.Agent] {
 			return org.Agent
 		}
 	}
 	for _, org := range o.Origins {
-		if org.Kind == wire.OriginSecret && org.Scope == wire.AgentSecretShared && accountOf[org.Agent] != "" {
+		if org.Kind == agent.OriginSecret && org.Scope == agent.AgentSecretShared && accountOf[org.Agent] != "" {
 			return accountOf[org.Agent]
 		}
 	}
+	return loginLink(defs, o)
+}
+
+// loginLink gives the one subscription account of the logins of o, or "".
+func loginLink(defs []agent.AgentAccountDef, o agent.AgentAccount) string {
 	var found []string
 	for _, org := range o.Origins {
-		if org.Kind != wire.OriginLogin {
+		if org.Kind != agent.OriginLogin {
 			continue
 		}
 		var match []string
 		for _, d := range defs {
-			if d.Login == wire.AccountLoginSubscription && d.Harness == o.Harness && d.UsableOn(org.Machine) {
+			if d.Login == agent.AccountLoginSubscription && d.Harness == o.Harness && d.UsableOn(org.Machine) {
 				match = append(match, d.ID)
 			}
 		}

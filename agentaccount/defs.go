@@ -13,10 +13,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/vendors"
+
 	"github.com/oversire/cli/internal/fleet"
 
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 	agentwire "github.com/trebi-ai/agent-wire"
 )
 
@@ -39,9 +42,9 @@ func (e refusal) Unwrap() error { return e.kind }
 func invalid(format string, a ...any) error { return refusal{ErrInvalid, fmt.Sprintf(format, a...)} }
 
 // providerURLs are the base URLs that a provider gets when the account has none.
-var providerURLs = map[wire.AgentProvider]string{
-	wire.ProviderOpenRouter: "https://openrouter.ai/api",
-	wire.ProviderZAI:        "https://api.z.ai/api/anthropic",
+var providerURLs = map[agent.AgentProvider]string{ //nolint:gochecknoglobals // a fixed table
+	agent.ProviderOpenRouter: "https://openrouter.ai/api",
+	agent.ProviderZAI:        "https://api.z.ai/api/anthropic",
 }
 
 // linksTTL is how long Defs keeps the links of the observed accounts.
@@ -49,26 +52,26 @@ const linksTTL = 2 * time.Second
 
 // SecretKeys lists the keys of the secrets on home (*agentsecret.Store).
 type SecretKeys interface {
-	List() []wire.AgentSecretKey
+	List() []agent.AgentSecretKey
 }
 
 // AccountProber reads a defined account with its secrets (*SecretReader).
 type AccountProber interface {
-	Probe(ctx context.Context, def wire.AgentAccountDef) (*wire.AgentAccount, *wire.AgentAccountError)
+	Probe(ctx context.Context, def agent.AgentAccountDef) (*agent.AgentAccount, *agent.AgentAccountError)
 }
 
 // MachineReader reads the accounts of one machine now (*Routes).
 type MachineReader interface {
-	ReadMachine(ctx context.Context, machine string) (wire.AgentAccountReport, error)
+	ReadMachine(ctx context.Context, machine string) (agent.AgentAccountReport, error)
 }
 
 // Defs reads and writes the defined accounts of the home store.
 type Defs struct {
-	defs    fleet.Collection[wire.AgentAccountDef]
-	shared  fleet.Collection[wire.AgentDef] // the shared agents, to read
+	defs    fleet.Collection[agent.AgentAccountDef]
+	shared  fleet.Collection[agent.AgentDef] // the shared agents, to read
 	secrets SecretKeys
 	ledger  *Ledger
-	events  Events
+	events  Rows
 	clock   func() time.Time
 
 	prober   AccountProber
@@ -82,12 +85,12 @@ type Defs struct {
 }
 
 // NewDefs makes the reader. device gives the device id of this daemon, the writer of the store ops.
-func NewDefs(l *fleet.Records, secrets SecretKeys, ledger *Ledger, events Events, device func() string, clock func() time.Time) *Defs {
+func NewDefs(l *fleet.Records, secrets SecretKeys, ledger *Ledger, events Rows, device func() string, clock func() time.Time) *Defs {
 	if clock == nil {
 		clock = time.Now
 	}
-	return &Defs{defs: fleet.NewCollection[wire.AgentAccountDef](l, wire.CollectionAgentAccounts, device),
-		shared: fleet.NewCollection[wire.AgentDef](l, wire.CollectionAgents, device), secrets: secrets, ledger: ledger, events: events,
+	return &Defs{defs: fleet.NewCollection[agent.AgentAccountDef](l, agent.CollectionAgentAccounts, device),
+		shared: fleet.NewCollection[agent.AgentDef](l, agent.CollectionAgents, device), secrets: secrets, ledger: ledger, events: events,
 		clock: clock, self: func() string { return "" }}
 }
 
@@ -98,37 +101,37 @@ func (d *Defs) WithChecks(p AccountProber, m MachineReader, self func() string) 
 }
 
 // Account gives one defined account. ok is false when there is none.
-func (d *Defs) Account(id string) (wire.AgentAccountDef, bool, error) {
+func (d *Defs) Account(id string) (agent.AgentAccountDef, bool, error) {
 	def, ok, err := d.defs.Get(id)
 	switch {
 	case err != nil && ok:
-		return wire.AgentAccountDef{}, false, fmt.Errorf("The record of the account %s is not valid.", id)
+		return agent.AgentAccountDef{}, false, fmt.Errorf("The record of the account %s is not valid.", id) //nolint:staticcheck // a person reads the text
 	case err != nil || !ok:
-		return wire.AgentAccountDef{}, false, err
+		return agent.AgentAccountDef{}, false, err
 	}
 	return def, true, nil
 }
 
-func (d *Defs) accounts() ([]wire.AgentAccountDef, error) {
+func (d *Defs) accounts() ([]agent.AgentAccountDef, error) {
 	recs, err := d.defs.All()
 	if err != nil {
 		return nil, err
 	}
-	out := []wire.AgentAccountDef{}
+	out := []agent.AgentAccountDef{}
 	for _, id := range slices.Sorted(maps.Keys(recs)) {
 		out = append(out, recs[id])
 	}
 	return out, nil
 }
 
-func (d *Defs) agents() ([]wire.AgentDef, error) {
+func (d *Defs) agents() ([]agent.AgentDef, error) {
 	recs, err := d.shared.All()
 	if err != nil {
 		return nil, err
 	}
-	out := []wire.AgentDef{}
+	out := []agent.AgentDef{}
 	for _, id := range slices.Sorted(maps.Keys(recs)) {
-		if id != wire.AllAgents {
+		if id != agent.AllAgents {
 			out = append(out, recs[id])
 		}
 	}
@@ -136,7 +139,7 @@ func (d *Defs) agents() ([]wire.AgentDef, error) {
 }
 
 // List gives each defined account by id, with its agents, secret keys and observed accounts.
-func (d *Defs) List() ([]wire.AgentAccountView, error) {
+func (d *Defs) List() ([]agent.AgentAccountView, error) {
 	defs, err := d.accounts()
 	if err != nil {
 		return nil, err
@@ -149,38 +152,38 @@ func (d *Defs) List() ([]wire.AgentAccountView, error) {
 }
 
 // Get gives one defined account.
-func (d *Defs) Get(id string) (wire.AgentAccountView, error) {
+func (d *Defs) Get(id string) (agent.AgentAccountView, error) {
 	def, ok, err := d.Account(id)
 	if err != nil {
-		return wire.AgentAccountView{}, err
+		return agent.AgentAccountView{}, err
 	}
 	if !ok {
-		return wire.AgentAccountView{}, refusal{ErrNotFound, fmt.Sprintf("No account %s.", id)}
+		return agent.AgentAccountView{}, refusal{ErrNotFound, fmt.Sprintf("No account %s.", id)}
 	}
 	defs, err := d.accounts()
 	if err != nil {
-		return wire.AgentAccountView{}, err
+		return agent.AgentAccountView{}, err
 	}
 	agents, err := d.agents()
 	if err != nil {
-		return wire.AgentAccountView{}, err
+		return agent.AgentAccountView{}, err
 	}
 	for _, v := range d.views(defs, agents) {
 		if v.Def.ID == def.ID {
 			return v, nil
 		}
 	}
-	return wire.AgentAccountView{}, refusal{ErrNotFound, fmt.Sprintf("No account %s.", id)}
+	return agent.AgentAccountView{}, refusal{ErrNotFound, fmt.Sprintf("No account %s.", id)}
 }
 
-func (d *Defs) views(defs []wire.AgentAccountDef, agents []wire.AgentDef) []wire.AgentAccountView {
+func (d *Defs) views(defs []agent.AgentAccountDef, agents []agent.AgentDef) []agent.AgentAccountView {
 	links := LinkDefined(defs, agents, d.ledger.Observed())
 	keys := d.secrets.List()
-	out := make([]wire.AgentAccountView, 0, len(defs))
+	out := make([]agent.AgentAccountView, 0, len(defs))
 	for _, def := range defs {
-		v := wire.AgentAccountView{Def: def, Agents: []string{}, Secrets: []wire.AgentSecretKey{}, Observed: []string{}, Env: def.Preview()}
+		v := agent.AgentAccountView{Def: def, Agents: []string{}, Secrets: []agent.AgentSecretKey{}, Observed: []string{}, Env: def.Preview()}
 		if v.Def.Env == nil {
-			v.Def.Env = []wire.AgentEnvVar{}
+			v.Def.Env = []agent.AgentEnvVar{}
 		}
 		for _, a := range agents {
 			if a.Account == def.ID {
@@ -188,7 +191,7 @@ func (d *Defs) views(defs []wire.AgentAccountDef, agents []wire.AgentDef) []wire
 			}
 		}
 		for _, k := range keys {
-			if k.Scope == wire.AgentSecretAccount && k.Agent == def.ID {
+			if k.Scope == agent.AgentSecretAccount && k.Agent == def.ID {
 				v.Secrets = append(v.Secrets, k)
 			}
 		}
@@ -225,31 +228,31 @@ func (d *Defs) forgetLinks() {
 }
 
 // Put checks and saves an account. A body that changes nothing writes nothing. Put sets the stamp.
-func (d *Defs) Put(ctx context.Context, def wire.AgentAccountDef, by server.Who) (wire.AgentAccountView, error) {
+func (d *Defs) Put(ctx context.Context, def agent.AgentAccountDef, by event.Actor) (agent.AgentAccountView, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if def.Env == nil {
-		def.Env = []wire.AgentEnvVar{}
+		def.Env = []agent.AgentEnvVar{}
 	}
 	if def.BaseURL == "" {
 		def.BaseURL = providerURLs[def.Provider]
 	}
 	if err := d.check(def); err != nil {
-		return wire.AgentAccountView{}, err
+		return agent.AgentAccountView{}, err
 	}
 	old, had, err := d.Account(def.ID)
 	if err != nil {
-		return wire.AgentAccountView{}, err
+		return agent.AgentAccountView{}, err
 	}
 	if had && !def.UpdatedAt.IsZero() && def.UpdatedAt.Before(old.UpdatedAt) {
-		return wire.AgentAccountView{}, refusal{ErrStale, fmt.Sprintf("The account %s changed after you read it. Read it again.", def.ID)}
+		return agent.AgentAccountView{}, refusal{ErrStale, fmt.Sprintf("The account %s changed after you read it. Read it again.", def.ID)}
 	}
-	fields := wire.ChangedFields(old, def)
+	fields := app.ChangedFields(old, def)
 	if !had || len(fields) > 0 {
 		now := d.clock().UTC()
 		def.UpdatedAt, def.UpdatedBy = now, cmp.Or(by.Name, by.Machine)
 		if err := d.write(def.ID, &def); err != nil {
-			return wire.AgentAccountView{}, err
+			return agent.AgentAccountView{}, err
 		}
 		action, summary := "saved", "Account "+def.ID+" saved"
 		pl := map[string]any{"account": def.ID, "harness": def.Harness, "provider": def.Provider}
@@ -263,14 +266,14 @@ func (d *Defs) Put(ctx context.Context, def wire.AgentAccountDef, by server.Who)
 			action, summary = "created", "Account "+def.ID+" created"
 		}
 		pl["action"] = action
-		d.add(ctx, by, wire.EventDraft{ID: "account:" + def.ID + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
-			Kind: wire.KindAccountChanged, Summary: summary, Payload: mustJSON(pl)})
+		d.add(ctx, by, event.Draft{ID: "account:" + def.ID + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
+			Kind: vendors.KindAccountChanged, Summary: summary, Payload: mustJSON(pl)})
 	}
 	return d.Get(def.ID)
 }
 
 // Remove deletes an account that no agent uses. The home store then drops its secrets (agentsecret.Home.Forget).
-func (d *Defs) Remove(ctx context.Context, id string, by server.Who) error {
+func (d *Defs) Remove(ctx context.Context, id string, by event.Actor) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if _, ok, err := d.Account(id); err != nil || !ok {
@@ -296,12 +299,12 @@ func (d *Defs) Remove(ctx context.Context, id string, by server.Who) error {
 		return err
 	}
 	now := d.clock().UTC()
-	d.add(ctx, by, wire.EventDraft{ID: "account:" + id + ":rm:" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
-		Kind: wire.KindAccountRemoved, Summary: "Account " + id + " removed", Payload: mustJSON(map[string]string{"account": id})})
+	d.add(ctx, by, event.Draft{ID: "account:" + id + ":rm:" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
+		Kind: vendors.KindAccountRemoved, Summary: "Account " + id + " removed", Payload: mustJSON(map[string]string{"account": id})})
 	return nil
 }
 
-func (d *Defs) check(def wire.AgentAccountDef) error {
+func (d *Defs) check(def agent.AgentAccountDef) error {
 	if p := def.Problems(); len(p) > 0 {
 		return invalid("%s", p[0])
 	}
@@ -315,7 +318,7 @@ func (d *Defs) check(def wire.AgentAccountDef) error {
 }
 
 // write puts the record def, or deletes the record when def is nil.
-func (d *Defs) write(id string, def *wire.AgentAccountDef) error {
+func (d *Defs) write(id string, def *agent.AgentAccountDef) error {
 	var err error
 	if def == nil {
 		err = d.defs.Delete(id)
@@ -335,12 +338,12 @@ func (d *Defs) write(id string, def *wire.AgentAccountDef) error {
 	return nil
 }
 
-func (d *Defs) add(ctx context.Context, by server.Who, e wire.EventDraft) {
+func (d *Defs) add(ctx context.Context, by event.Actor, e event.Draft) {
 	if d.events == nil {
 		return
 	}
 	e.ActorType, e.Actor, e.Via = by.Type, by.Name, by.Via
-	d.events.AddFor(ctx, wire.DaemonSession{}, e)
+	d.events.Add(ctx, e)
 }
 
 func mustJSON(v any) json.RawMessage {

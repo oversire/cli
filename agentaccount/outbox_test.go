@@ -3,15 +3,13 @@ package agentaccount
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"log/slog"
-	"net/http"
-	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/fleet"
 )
 
 // outboxHome is a Home with a fixed answer.
@@ -22,43 +20,43 @@ type outboxHome struct {
 
 func (h outboxHome) HomeEndpoint() (string, string, bool) { return h.base, h.token, h.self }
 
-// failDoer fails each call: the outbox on home must not call it.
-type failDoer struct{ t *testing.T }
+// failRemote fails each call: the outbox on home must not call it.
+type failRemote struct{ t *testing.T }
 
-func (d failDoer) Do(*http.Request) (*http.Response, error) {
-	d.t.Error("an HTTP call on home")
-	return nil, io.EOF
+func (f failRemote) Do(context.Context, string, string, string, any, any) error {
+	f.t.Error("an HTTP call on home")
+	return fleet.ErrDown
 }
 
-// homeServer answers the report route with codes, then 200 with page. It keeps each report body.
+const homeBase = "http://home"
+
+// homeServer answers the report route with codes, then with page. It keeps each report.
 type homeServer struct {
 	mu      sync.Mutex
 	codes   []int
-	page    wire.AgentAccountsPage
-	reports []wire.AgentAccountReport
-	auth    []string
+	page    agent.AgentAccountsPage
+	reports []agent.AgentAccountReport
+	tokens  []string
 }
 
-func (h *homeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	var rep wire.AgentAccountReport
-	_ = json.NewDecoder(r.Body).Decode(&rep)
+func (h *homeServer) Do(_ context.Context, method, url, token string, in, out any) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.reports = append(h.reports, rep)
-	h.auth = append(h.auth, r.Header.Get("Authorization"))
-	if r.Method != http.MethodPost || r.URL.Path != "/v1/agent-accounts/report" {
-		http.NotFound(w, r)
-		return
+	h.reports = append(h.reports, in.(agent.AgentAccountReport))
+	h.tokens = append(h.tokens, token)
+	if method != "POST" || url != homeBase+"/v1/agent-accounts/report" {
+		return &fleet.RemoteError{Code: 404}
 	}
 	if len(h.codes) > 0 {
 		code := h.codes[0]
 		h.codes = h.codes[1:]
-		if code != http.StatusOK {
-			http.Error(w, "down", code)
-			return
+		if code != 200 {
+			return &fleet.RemoteError{Code: code, Body: []byte("down\n")}
 		}
 	}
-	_ = json.NewEncoder(w).Encode(h.page)
+	raw, err := json.Marshal(h.page)
+	*out.(*json.RawMessage) = raw
+	return err
 }
 
 func (h *homeServer) setCodes(codes ...int) {
@@ -67,13 +65,13 @@ func (h *homeServer) setCodes(codes ...int) {
 	h.codes = codes
 }
 
-func (h *homeServer) sent() []wire.AgentAccountReport {
+func (h *homeServer) sent() []agent.AgentAccountReport {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return append([]wire.AgentAccountReport(nil), h.reports...)
+	return append([]agent.AgentAccountReport(nil), h.reports...)
 }
 
-func quietLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+func quietLog() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
 // fakeTimers records each wait of the outbox. The test fires the timer of each wait.
 type fakeTimers struct {
@@ -120,7 +118,7 @@ func TestOutboxOnHomeMergesInProcess(t *testing.T) {
 	tb := newTestBook(t, oneClaude(account(claudeID, 80, time.Time{})), nil)
 	tb.Tick(context.Background())
 	tl := newTestLedger(t)
-	o := NewOutbox(tb.Book, tl.Ledger, outboxHome{self: true}, failDoer{t}, quietLog())
+	o := NewOutbox(tb.Book, tl.Ledger, outboxHome{self: true}, failRemote{t}, quietLog())
 	if err := o.Flush(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -133,19 +131,17 @@ func TestOutboxOnHomeMergesInProcess(t *testing.T) {
 func TestOutboxPostsToHome(t *testing.T) {
 	tb := newTestBook(t, oneClaude(account(claudeID, 10, time.Time{})), nil)
 	tb.Tick(context.Background())
-	h := &homeServer{page: wire.AgentAccountsPage{Accounts: []wire.AgentAccount{{ID: claudeID, Level: wire.AgentLevelWarn}}, Levels: wire.DefaultAgentLimitLevels}}
-	srv := httptest.NewServer(h)
-	defer srv.Close()
-	o := NewOutbox(tb.Book, nil, outboxHome{base: srv.URL, token: "tok"}, srv.Client(), quietLog())
+	h := &homeServer{page: agent.AgentAccountsPage{Accounts: []agent.AgentAccount{{ID: claudeID, Level: agent.AgentLevelWarn}}, Levels: agent.DefaultAgentLimitLevels}}
+	o := NewOutbox(tb.Book, nil, outboxHome{base: homeBase, token: "tok"}, h, quietLog())
 	if err := o.Flush(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	got := h.sent()
 	h.mu.Lock()
-	auth := h.auth
+	tokens := h.tokens
 	h.mu.Unlock()
-	if len(got) != 1 || auth[0] != "Bearer tok" || got[0].Machine != "mbp" || len(got[0].Accounts) != 1 || got[0].Accounts[0].ID != claudeID {
-		t.Fatalf("reports %+v auth %v", got, auth)
+	if len(got) != 1 || tokens[0] != "tok" || got[0].Machine != "mbp" || len(got[0].Accounts) != 1 || got[0].Accounts[0].ID != claudeID {
+		t.Fatalf("reports %+v tokens %v", got, tokens)
 	}
 	// The page sets the level of home: the cadence is now 2 min.
 	tb.now = t0.Add(WarnEvery)
@@ -156,10 +152,8 @@ func TestOutboxPostsToHome(t *testing.T) {
 
 func TestOutboxErrorNamesTheAnswer(t *testing.T) {
 	tb := newTestBook(t, &fakeLogins{}, nil)
-	h := &homeServer{codes: []int{http.StatusConflict}}
-	srv := httptest.NewServer(h)
-	defer srv.Close()
-	o := NewOutbox(tb.Book, nil, outboxHome{base: srv.URL}, srv.Client(), quietLog())
+	h := &homeServer{codes: []int{409}}
+	o := NewOutbox(tb.Book, nil, outboxHome{base: homeBase}, h, quietLog())
 	err := o.Flush(context.Background())
 	if err == nil || err.Error() != "agentaccount: the home answered 409 down" {
 		t.Fatalf("err %v", err)
@@ -168,12 +162,10 @@ func TestOutboxErrorNamesTheAnswer(t *testing.T) {
 
 func TestOutboxBackoff(t *testing.T) {
 	tb := newTestBook(t, &fakeLogins{}, nil)
-	h := &homeServer{page: wire.AgentAccountsPage{Levels: wire.DefaultAgentLimitLevels}}
+	h := &homeServer{page: agent.AgentAccountsPage{Levels: agent.DefaultAgentLimitLevels}}
 	h.setCodes(503, 503, 503, 200, 503)
-	srv := httptest.NewServer(h)
-	defer srv.Close()
 	ft := newFakeTimers()
-	o := NewOutbox(tb.Book, nil, outboxHome{base: srv.URL, token: "tok"}, srv.Client(), quietLog())
+	o := NewOutbox(tb.Book, nil, outboxHome{base: homeBase, token: "tok"}, h, quietLog())
 	o.after = ft.after
 	drain(tb.Book)
 	stop := runOutbox(t, o)
@@ -197,12 +189,10 @@ func TestOutboxSendsOnlyTheNewest(t *testing.T) {
 	tb := newTestBook(t, f, nil)
 	tb.Tick(context.Background())
 	drain(tb.Book)
-	h := &homeServer{page: wire.AgentAccountsPage{Levels: wire.DefaultAgentLimitLevels}}
+	h := &homeServer{page: agent.AgentAccountsPage{Levels: agent.DefaultAgentLimitLevels}}
 	h.setCodes(503)
-	srv := httptest.NewServer(h)
-	defer srv.Close()
 	ft := newFakeTimers()
-	o := NewOutbox(tb.Book, nil, outboxHome{base: srv.URL}, srv.Client(), quietLog())
+	o := NewOutbox(tb.Book, nil, outboxHome{base: homeBase}, h, quietLog())
 	o.after = ft.after
 	stop := runOutbox(t, o)
 	if d := ft.next(t); d != 2*time.Second {
@@ -237,11 +227,9 @@ func TestOutboxSendsAfterAChange(t *testing.T) {
 	f := oneClaude(account(claudeID, 10, time.Time{}))
 	tb := newTestBook(t, f, nil)
 	drain(tb.Book)
-	h := &homeServer{page: wire.AgentAccountsPage{Levels: wire.DefaultAgentLimitLevels}}
-	srv := httptest.NewServer(h)
-	defer srv.Close()
+	h := &homeServer{page: agent.AgentAccountsPage{Levels: agent.DefaultAgentLimitLevels}}
 	ft := newFakeTimers()
-	o := NewOutbox(tb.Book, nil, outboxHome{base: srv.URL}, srv.Client(), quietLog())
+	o := NewOutbox(tb.Book, nil, outboxHome{base: homeBase}, h, quietLog())
 	o.after = ft.after
 	stop := runOutbox(t, o)
 	defer stop()

@@ -13,10 +13,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
+
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/internal/agent/agentsecret"
-	"github.com/oversire/cli/wire"
 )
 
 // Secrets gives the token secrets on home (*agentsecret.Store).
@@ -27,7 +28,7 @@ type Secrets interface {
 
 // AccountDefs reads the defined accounts (*Defs).
 type AccountDefs interface {
-	Account(id string) (wire.AgentAccountDef, bool, error)
+	Account(id string) (agent.AgentAccountDef, bool, error)
 }
 
 // Prober reads an account with the env of a launch (*agentwire.Runtime).
@@ -54,14 +55,14 @@ type homeCheck interface {
 
 // secretLedger takes the rows of the token secrets (*Ledger).
 type secretLedger interface {
-	SetSecrets(ctx context.Context, rows []wire.AgentAccount)
-	Page() wire.AgentAccountsPage
+	SetSecrets(ctx context.Context, rows []agent.AgentAccount)
+	Page() agent.AgentAccountsPage
 }
 
 // secretState is the state of one token account: the secrets that hold the token and the last read.
 type secretState struct {
 	refs   []agentsecret.SecretAccount
-	row    *wire.AgentAccount
+	row    *agent.AgentAccount
 	readAt time.Time
 }
 
@@ -84,8 +85,8 @@ type SecretReader struct {
 
 	mu     sync.Mutex
 	byID   map[string]*secretState
-	levels wire.AgentLimitLevels
-	home   map[string]wire.AgentLimitLevel
+	levels agent.AgentLimitLevels
+	home   map[string]agent.AgentLimitLevel
 }
 
 // NewSecretReader makes the reader. probeHome (<data>/agent-accounts/probe) is an empty config folder for the
@@ -98,7 +99,7 @@ func NewSecretReader(s Secrets, p Prober, logins binaries, machine func() string
 	return &SecretReader{
 		Log: slog.Default(), secrets: s, prober: p, bins: logins, machine: machine, probeHome: probeHome, clock: clock,
 		environ: environ, scrub: newScrubber(environ), kick: make(chan struct{}, 1),
-		byID: map[string]*secretState{}, levels: wire.DefaultAgentLimitLevels, home: map[string]wire.AgentLimitLevel{},
+		byID: map[string]*secretState{}, levels: agent.DefaultAgentLimitLevels, home: map[string]agent.AgentLimitLevel{},
 	}
 }
 
@@ -115,27 +116,27 @@ func (r *SecretReader) WithQuotas(q KeyQuotas) *SecretReader {
 }
 
 // keyQuota reads the vendor quota of an API key account. ok is false when the vendor has no quota read.
-func (r *SecretReader) keyQuota(ctx context.Context, def wire.AgentAccountDef, key string) (agentwire.Account, bool, error) {
-	if r.quotas == nil || def.Login != wire.AccountLoginAPIKey {
+func (r *SecretReader) keyQuota(ctx context.Context, def agent.AgentAccountDef, key string) (agentwire.Account, bool, error) {
+	if r.quotas == nil || def.Login != agent.AccountLoginAPIKey {
 		return agentwire.Account{}, false, nil
 	}
 	return r.quotas.Quota(ctx, string(def.Provider), def.BaseURL, key)
 }
 
 // Rows gives one row for each token account that has a read: the secret origins and no machines.
-func (r *SecretReader) Rows() []wire.AgentAccount {
+func (r *SecretReader) Rows() []agent.AgentAccount {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := []wire.AgentAccount{}
+	out := []agent.AgentAccount{}
 	for _, id := range slices.Sorted(maps.Keys(r.byID)) {
 		st := r.byID[id]
 		if st.row == nil {
 			continue
 		}
 		row := *st.row
-		row.Origins = make([]wire.AgentAccountOrigin, 0, len(st.refs))
+		row.Origins = make([]agent.AgentAccountOrigin, 0, len(st.refs))
 		for _, ref := range st.refs {
-			row.Origins = append(row.Origins, wire.AgentAccountOrigin{Kind: wire.OriginSecret, Scope: ref.Key.Scope, Agent: ref.Key.Agent, Key: ref.Key.Key})
+			row.Origins = append(row.Origins, agent.AgentAccountOrigin{Kind: agent.OriginSecret, Scope: ref.Key.Scope, Agent: ref.Key.Agent, Key: ref.Key.Key})
 		}
 		out = append(out, withLevels(row, r.levels))
 	}
@@ -167,7 +168,7 @@ func (r *SecretReader) Kick() {
 func (r *SecretReader) Run(ctx context.Context, home homeCheck, ledger secretLedger) error {
 	t := time.NewTicker(tickEvery)
 	defer t.Stop()
-	var sent []wire.AgentAccount
+	var sent []agent.AgentAccount
 	for {
 		if _, _, self := home.HomeEndpoint(); self {
 			r.usePage(ledger.Page())
@@ -187,13 +188,13 @@ func (r *SecretReader) Run(ctx context.Context, home homeCheck, ledger secretLed
 }
 
 // usePage keeps the levels and the level of each id on home.
-func (r *SecretReader) usePage(p wire.AgentAccountsPage) {
+func (r *SecretReader) usePage(p agent.AgentAccountsPage) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if CheckLevels(p.Levels) == nil {
-		r.levels = wire.AgentLimitLevels{WarnAt: p.Levels.WarnAt, HighAt: p.Levels.HighAt}
+		r.levels = agent.AgentLimitLevels{WarnAt: p.Levels.WarnAt, HighAt: p.Levels.HighAt}
 	}
-	r.home = map[string]wire.AgentLimitLevel{}
+	r.home = map[string]agent.AgentLimitLevel{}
 	for _, a := range p.Accounts {
 		r.home[a.ID] = a.Level
 	}
@@ -235,7 +236,7 @@ func (r *SecretReader) read(ctx context.Context, refs []agentsecret.SecretAccoun
 			defer func() { <-sem }()
 			a, err := r.probe(ctx, ref)
 			if err != nil {
-				r.Log.Debug("read a secret account", "secret", ref.Key.Scope+"/"+ref.Key.Agent+"/"+ref.Key.Key, "harness", ref.Harness, "err", err)
+				r.Log.DebugContext(ctx, "read a secret account", "secret", ref.Key.Scope+"/"+ref.Key.Agent+"/"+ref.Key.Key, "harness", ref.Harness, "err", err)
 			}
 			r.set(ref.ID, a, err)
 		})
@@ -246,26 +247,20 @@ func (r *SecretReader) read(ctx context.Context, refs []agentsecret.SecretAccoun
 // probe reads one account with the token in the env of the child. The error holds no value.
 func (r *SecretReader) probe(ctx context.Context, ref agentsecret.SecretAccount) (agentwire.Account, error) {
 	a := agentwire.Account{ID: ref.ID, Harness: agentwire.Harness(ref.Harness), Login: agentwire.LoginKind(ref.Login)}
-	if ref.Login == wire.AgentLoginAPIKey {
+	if ref.Login == agent.AgentLoginAPIKey {
 		return r.probeKey(ctx, ref, a)
 	}
-	var path string
-	ok := false
-	if r.bins != nil {
-		path, ok = r.bins.Binary(ctx, ref.Harness)
-	}
-	if !ok {
-		return a, fmt.Errorf("Install %s on %s (home) to read this account.", ref.Harness, r.machine())
+	path, err := r.binary(ctx, ref.Harness)
+	if err != nil {
+		return a, err
 	}
 	k := ref.Key
 	value, ok := r.secrets.Value(ctx, k.Scope, k.Agent, k.Key)
 	if !ok {
-		return a, fmt.Errorf("%s has no value for %s of %s.", r.machine(), k.Key, k.Agent)
+		return a, fmt.Errorf("%s has no value for %s of %s.", r.machine(), k.Key, k.Agent) //nolint:staticcheck // a person reads the text
 	}
-	if r.probeHome != "" {
-		if err := os.MkdirAll(r.probeHome, 0o700); err != nil {
-			return a, errors.New("cannot make the probe folder")
-		}
+	if err := r.makeProbeHome(); err != nil {
+		return a, err
 	}
 	env, values := map[string]string{k.Key: value}, []string{k.Key + "=" + value}
 	if def, ok := r.defined(k); ok {
@@ -275,17 +270,11 @@ func (r *SecretReader) probe(ctx context.Context, ref agentsecret.SecretAccount)
 		}
 	}
 	got, err := r.prober.Account(ctx, a.Harness, agentwire.ModelQuery{Binary: path, Home: r.probeHome, Env: env})
-	switch {
-	case err == nil:
-	case errors.Is(err, agentwire.ErrUnsupported):
-		err = agentwire.ErrUnsupported
-	case errors.Is(err, agentwire.ErrLimitsUnavailable):
-		err = agentwire.ErrLimitsUnavailable
-	default:
-		err = errors.New(newScrubber(append(slices.Clone(r.environ), values...)).line(err.Error()))
-	}
 	if err != nil {
-		return a, err
+		if s := sentinel(err); s != nil {
+			return a, s
+		}
+		return a, errors.New(newScrubber(append(slices.Clone(r.environ), values...)).line(err.Error()))
 	}
 	// The id of the token joins the sessions that use it, even when the vendor gives its own account id.
 	got.ID = ref.ID
@@ -298,6 +287,36 @@ func (r *SecretReader) probe(ctx context.Context, ref agentsecret.SecretAccount)
 	return got, nil
 }
 
+// binary gives the program of a harness on home, for a read in a child.
+func (r *SecretReader) binary(ctx context.Context, harness string) (string, error) {
+	if r.bins != nil {
+		if path, ok := r.bins.Binary(ctx, harness); ok {
+			return path, nil
+		}
+	}
+	return "", fmt.Errorf("Install %s on %s (home) to read this account.", harness, r.machine()) //nolint:staticcheck // a person reads the text
+}
+
+func (r *SecretReader) makeProbeHome() error {
+	if r.probeHome == "" {
+		return nil
+	}
+	if err := os.MkdirAll(r.probeHome, 0o700); err != nil {
+		return errors.New("cannot make the probe folder")
+	}
+	return nil
+}
+
+// sentinel gives the agent-wire error that err is, or nil. The sentinel holds no text of the child.
+func sentinel(err error) error {
+	for _, s := range []error{agentwire.ErrUnsupported, agentwire.ErrLimitsUnavailable} {
+		if errors.Is(err, s) {
+			return s
+		}
+	}
+	return nil
+}
+
 // probeKey reads an API key secret: the vendor quota of a defined account, else no numbers.
 func (r *SecretReader) probeKey(ctx context.Context, ref agentsecret.SecretAccount, a agentwire.Account) (agentwire.Account, error) {
 	def, ok := r.defined(ref.Key)
@@ -307,7 +326,7 @@ func (r *SecretReader) probeKey(ctx context.Context, ref agentsecret.SecretAccou
 	k := ref.Key
 	value, ok := r.secrets.Value(ctx, k.Scope, k.Agent, k.Key)
 	if !ok {
-		return a, fmt.Errorf("%s has no value for %s of %s.", r.machine(), k.Key, k.Agent)
+		return a, fmt.Errorf("%s has no value for %s of %s.", r.machine(), k.Key, k.Agent) //nolint:staticcheck // a person reads the text
 	}
 	got, ok, err := r.keyQuota(ctx, def, value)
 	switch {
@@ -329,7 +348,7 @@ func (r *SecretReader) set(id string, a agentwire.Account, err error) {
 	if st == nil {
 		return
 	}
-	row, ok := toRow(a, err, st.row, nil, "", wire.AgentSourceProbe, r.levels, now, r.scrub)
+	row, ok := toRow(a, err, st.row, nil, "", agent.AgentSourceProbe, r.levels, now, r.scrub)
 	if !ok {
 		return
 	}
@@ -338,83 +357,81 @@ func (r *SecretReader) set(id string, a agentwire.Account, err error) {
 
 // Probe reads a defined account with its env in the env of the child: the plain rows and the secret values of home.
 // An API key login starts no child: it gets the vendor quota, or no numbers. The error holds no value. A nil row means that the account has no id.
-func (r *SecretReader) Probe(ctx context.Context, def wire.AgentAccountDef) (*wire.AgentAccount, *wire.AgentAccountError) {
+func (r *SecretReader) Probe(ctx context.Context, def agent.AgentAccountDef) (*agent.AgentAccount, *agent.AgentAccountError) {
 	now := r.clock()
 	env, values, err := r.accountEnv(ctx, def)
 	if err != nil {
-		return nil, &wire.AgentAccountError{Code: wire.AccountErrFailed, Message: err.Error()}
+		return nil, failedRead(err.Error())
 	}
 	scrub := newScrubber(append(slices.Clone(r.environ), values...))
 	a := agentwire.Account{Harness: agentwire.Harness(def.Harness), Login: agentwire.LoginToken}
-	if def.Login == wire.AccountLoginAPIKey {
+	if def.Login == agent.AccountLoginAPIKey {
 		a.Login = agentwire.LoginAPIKey
 	}
 	if t, ok := agentwire.TokenAccount(a.Harness, map[string]string{def.SecretKey: env[def.SecretKey]}); ok {
 		a.ID, a.Login = t.ID, t.Login
 	}
-	origin := []wire.AgentAccountOrigin{{Kind: wire.OriginSecret, Scope: wire.AgentSecretAccount, Agent: def.ID, Key: def.SecretKey}}
-	row := func(got agentwire.Account, err error) (*wire.AgentAccount, *wire.AgentAccountError) {
-		out, ok := toRow(got, err, nil, origin, r.machine(), wire.AgentSourceProbe, r.levelsNow(), now, scrub)
+	origin := []agent.AgentAccountOrigin{{Kind: agent.OriginSecret, Scope: agent.AgentSecretAccount, Agent: def.ID, Key: def.SecretKey}}
+	row := func(got agentwire.Account, err error) (*agent.AgentAccount, *agent.AgentAccountError) {
+		out, ok := toRow(got, err, nil, origin, r.machine(), agent.AgentSourceProbe, r.levelsNow(), now, scrub)
 		switch {
 		case ok:
 			return &out, out.Error
 		case err == nil:
 			return nil, nil
 		}
-		return nil, &wire.AgentAccountError{Code: wire.AccountErrFailed, Message: scrub.line(err.Error())}
+		return nil, failedRead(scrub.line(err.Error()))
 	}
-	if def.Login == wire.AccountLoginAPIKey {
-		got, ok, err := r.keyQuota(ctx, def, env[def.SecretKey])
-		switch {
-		case ok && err == nil:
-			got.ID, got.Harness, got.Login = a.ID, a.Harness, a.Login
-			return row(got, nil)
-		case ok:
-			return row(a, err)
-		}
-		out, e := row(a, agentwire.ErrLimitsUnavailable)
-		if out != nil {
-			out.Error.Message = "An API key login gets no limit numbers."
-		}
-		return out, e
+	if def.Login == agent.AccountLoginAPIKey {
+		return r.probeQuota(ctx, def, env[def.SecretKey], a, row)
 	}
-	var path string
-	ok := false
-	if r.bins != nil {
-		path, ok = r.bins.Binary(ctx, def.Harness)
+	path, err := r.binary(ctx, def.Harness)
+	if err == nil {
+		err = r.makeProbeHome()
 	}
-	if !ok {
-		return nil, &wire.AgentAccountError{Code: wire.AccountErrFailed, Message: fmt.Sprintf("Install %s on %s (home) to read this account.", def.Harness, r.machine())}
-	}
-	if r.probeHome != "" {
-		if err := os.MkdirAll(r.probeHome, 0o700); err != nil {
-			return nil, &wire.AgentAccountError{Code: wire.AccountErrFailed, Message: "cannot make the probe folder"}
-		}
+	if err != nil {
+		return nil, failedRead(err.Error())
 	}
 	got, err := r.prober.Account(ctx, a.Harness, agentwire.ModelQuery{Binary: path, Home: r.probeHome, Env: env})
-	if err == nil {
-		got.ID = cmp.Or(a.ID, got.ID)
-		if got.Harness == "" {
-			got.Harness = a.Harness
-		}
-		if got.Login == "" || got.Login == agentwire.LoginUnknown {
-			got.Login = a.Login
-		}
-		return row(got, nil)
+	if err != nil {
+		return row(a, cmp.Or(sentinel(err), err))
 	}
+	got.ID = cmp.Or(a.ID, got.ID)
+	if got.Harness == "" {
+		got.Harness = a.Harness
+	}
+	if got.Login == "" || got.Login == agentwire.LoginUnknown {
+		got.Login = a.Login
+	}
+	return row(got, nil)
+}
+
+// probeQuota reads an API key account: the quota of its vendor, or no numbers. row makes the row of one read.
+func (r *SecretReader) probeQuota(ctx context.Context, def agent.AgentAccountDef, key string, a agentwire.Account,
+	row func(agentwire.Account, error) (*agent.AgentAccount, *agent.AgentAccountError)) (*agent.AgentAccount, *agent.AgentAccountError) {
+	got, ok, err := r.keyQuota(ctx, def, key)
 	switch {
-	case errors.Is(err, agentwire.ErrUnsupported):
-		err = agentwire.ErrUnsupported
-	case errors.Is(err, agentwire.ErrLimitsUnavailable):
-		err = agentwire.ErrLimitsUnavailable
+	case ok && err == nil:
+		got.ID, got.Harness, got.Login = a.ID, a.Harness, a.Login
+		return row(got, nil)
+	case ok:
+		return row(a, err)
 	}
-	return row(a, err)
+	out, e := row(a, agentwire.ErrLimitsUnavailable)
+	if out != nil {
+		out.Error.Message = "An API key login gets no limit numbers."
+	}
+	return out, e
+}
+
+func failedRead(message string) *agent.AgentAccountError {
+	return &agent.AgentAccountError{Code: agent.AccountErrFailed, Message: message}
 }
 
 // defined gives the defined account of an account secret. ok is false for another scope or with no source.
-func (r *SecretReader) defined(k wire.AgentSecretKey) (wire.AgentAccountDef, bool) {
-	if k.Scope != wire.AgentSecretAccount || r.defs == nil {
-		return wire.AgentAccountDef{}, false
+func (r *SecretReader) defined(k agent.AgentSecretKey) (agent.AgentAccountDef, bool) {
+	if k.Scope != agent.AgentSecretAccount || r.defs == nil {
+		return agent.AgentAccountDef{}, false
 	}
 	def, ok, err := r.defs.Account(k.Agent)
 	return def, ok && err == nil
@@ -422,12 +439,12 @@ func (r *SecretReader) defined(k wire.AgentSecretKey) (wire.AgentAccountDef, boo
 
 // accountEnv gives the env of a defined account for a child: the plain rows and the values of its secrets.
 // values has the key=value text of each secret, for the scrubber. The error holds no value.
-func (r *SecretReader) accountEnv(ctx context.Context, def wire.AgentAccountDef) (env map[string]string, values []string, err error) {
+func (r *SecretReader) accountEnv(ctx context.Context, def agent.AgentAccountDef) (env map[string]string, values []string, err error) {
 	env, keys := def.StartEnv()
 	for _, k := range keys {
-		v, ok := r.secrets.Value(ctx, wire.AgentSecretAccount, def.ID, k)
+		v, ok := r.secrets.Value(ctx, agent.AgentSecretAccount, def.ID, k)
 		if !ok {
-			return nil, nil, fmt.Errorf("%s has no value for %s of %s.", r.machine(), k, def.ID)
+			return nil, nil, fmt.Errorf("%s has no value for %s of %s.", r.machine(), k, def.ID) //nolint:staticcheck // a person reads the text
 		}
 		env[k] = v
 		values = append(values, k+"="+v)
@@ -435,7 +452,7 @@ func (r *SecretReader) accountEnv(ctx context.Context, def wire.AgentAccountDef)
 	return env, values, nil
 }
 
-func (r *SecretReader) levelsNow() wire.AgentLimitLevels {
+func (r *SecretReader) levelsNow() agent.AgentLimitLevels {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.levels

@@ -9,10 +9,10 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/oversire/cli/internal/agent"
+
 	agentvisor "github.com/trebi-ai/agent-visor"
 	agentwire "github.com/trebi-ai/agent-wire"
-
-	"github.com/oversire/cli/wire"
 )
 
 // tapQueue is the length of the queue of Tap. A full queue drops the event.
@@ -63,7 +63,7 @@ func (l *VisorLogins) Logins(ctx context.Context) ([]Login, error) {
 }
 
 func harnessLogin(h agentvisor.Harness) Login {
-	home := wire.OriginHomeUser
+	home := agent.OriginHomeUser
 	if h.AuthMode == agentvisor.AuthSeparate {
 		home = h.Name
 	}
@@ -72,7 +72,7 @@ func harnessLogin(h agentvisor.Harness) Login {
 
 // userOfSeparate tells whether lg is the user's login of a separate harness h. The visor keeps no account of it.
 func userOfSeparate(lg Login, h agentvisor.Harness) bool {
-	return lg.Home == wire.OriginHomeUser && h.AuthMode == agentvisor.AuthSeparate
+	return lg.Home == agent.OriginHomeUser && h.AuthMode == agentvisor.AuthSeparate
 }
 
 // Cached gives the account that the visor keeps for the login. It starts no process.

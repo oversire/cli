@@ -13,25 +13,27 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/fleet"
+
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 // routesGroup is a Group with a fixed roster. bases gives the URL of each member.
 type routesGroup struct {
-	g     *wire.Group
+	g     *fleet.Group
 	me    string
 	bases map[string]string
 }
 
-func (f routesGroup) Snapshot() (wire.Group, bool) {
+func (f routesGroup) Snapshot() (fleet.Group, bool) {
 	if f.g == nil {
-		return wire.Group{}, false
+		return fleet.Group{}, false
 	}
 	return *f.g, true
 }
 
-func (f routesGroup) Self() wire.GroupMember { return wire.GroupMember{Machine: f.me} }
+func (f routesGroup) Self() fleet.GroupMember { return fleet.GroupMember{Machine: f.me} }
 
 func (f routesGroup) MemberEndpoint(machine string) (string, string, bool) {
 	b, ok := f.bases[machine]
@@ -39,9 +41,9 @@ func (f routesGroup) MemberEndpoint(machine string) (string, string, bool) {
 }
 
 func roster(home, me string, machines ...string) routesGroup {
-	g := &wire.Group{Home: home}
+	g := &fleet.Group{Home: home}
 	for _, m := range machines {
-		g.Members = append(g.Members, wire.GroupMember{Machine: m})
+		g.Members = append(g.Members, fleet.GroupMember{Machine: m})
 	}
 	return routesGroup{g: g, me: me, bases: map[string]string{}}
 }
@@ -49,17 +51,17 @@ func roster(home, me string, machines ...string) routesGroup {
 // fakeSecretReads counts the reads and gives fixed rows.
 type fakeSecretReads struct {
 	reads atomic.Int32
-	rows  []wire.AgentAccount
+	rows  []agent.AgentAccount
 }
 
-func (f *fakeSecretReads) ReadNow(context.Context)   { f.reads.Add(1) }
-func (f *fakeSecretReads) Rows() []wire.AgentAccount { return f.rows }
+func (f *fakeSecretReads) ReadNow(context.Context)    { f.reads.Add(1) }
+func (f *fakeSecretReads) Rows() []agent.AgentAccount { return f.rows }
 
 var (
 	loopback = server.Caller{Loopback: true}
-	appMBP   = server.Caller{DeviceID: "d-app", Kind: string(wire.DeviceApp), Machine: "mbp"}
+	appMBP   = server.Caller{DeviceID: "d-app", Kind: string(fleet.DeviceApp), Machine: "mbp"}
 	daemonOf = func(m string) server.Caller {
-		return server.Caller{DeviceID: "d-" + m, Kind: string(wire.DeviceDaemon), Machine: m}
+		return server.Caller{DeviceID: "d-" + m, Kind: string(fleet.DeviceDaemon), Machine: m}
 	}
 )
 
@@ -76,16 +78,16 @@ func call(rt *Routes, c server.Caller, method, path string, body []byte) *httpte
 	return w
 }
 
-func reportBody(t *testing.T, machine string, rows ...wire.AgentAccount) []byte {
+func reportBody(t *testing.T, machine string, rows ...agent.AgentAccount) []byte {
 	t.Helper()
-	b, err := json.Marshal(wire.AgentAccountReport{Machine: machine, Accounts: rows, At: t0})
+	b, err := json.Marshal(agent.AgentAccountReport{Machine: machine, Accounts: rows, At: t0})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return b
 }
 
-func idRow(id, machine string, used float64) wire.AgentAccount {
+func idRow(id, machine string, used float64) agent.AgentAccount {
 	r := loginRow(machine, t0, fiveHour(used, nil))
 	r.ID = id
 	return r
@@ -93,7 +95,7 @@ func idRow(id, machine string, used float64) wire.AgentAccount {
 
 func TestReportNeedsADaemonCredential(t *testing.T) {
 	tl := newTestLedger(t)
-	rt := NewRoutes(nil, tl.Ledger, nil, roster("mini", "mini", "mini", "mbp"), nil, nil, nil, nil)
+	rt := NewRoutes(nil, tl.Ledger, nil, roster("mini", "mini", "mini", "mbp"), nil, nil, nil)
 	cases := []struct {
 		name   string
 		caller server.Caller
@@ -112,7 +114,7 @@ func TestReportNeedsADaemonCredential(t *testing.T) {
 			t.Fatalf("%s: %d %s", c.name, w.Code, w.Body)
 		}
 	}
-	var page wire.AgentAccountsPage
+	var page agent.AgentAccountsPage
 	w := call(rt, daemonOf("mbp"), "POST", "/v1/agent-accounts/report", reportBody(t, "mbp", loginRow("mbp", t0, fiveHour(20, nil))))
 	if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || len(page.Accounts) != 1 || page.Accounts[0].Machines[0] != "mbp" {
 		t.Fatalf("page %s %v", w.Body, err)
@@ -121,7 +123,7 @@ func TestReportNeedsADaemonCredential(t *testing.T) {
 
 func TestReportOnAMember(t *testing.T) {
 	tl := newTestLedger(t)
-	rt := NewRoutes(nil, tl.Ledger, nil, roster("mini", "mbp", "mini", "mbp"), nil, nil, nil, nil)
+	rt := NewRoutes(nil, tl.Ledger, nil, roster("mini", "mbp", "mini", "mbp"), nil, nil, nil)
 	w := call(rt, daemonOf("mba"), "POST", "/v1/agent-accounts/report", reportBody(t, "mba"))
 	if w.Code != http.StatusConflict || strings.TrimSpace(w.Body.String()) != `{"error":"mini is home","home":"mini"}` {
 		t.Fatalf("%d %s", w.Code, w.Body)
@@ -130,10 +132,10 @@ func TestReportOnAMember(t *testing.T) {
 
 func TestReportWithoutAGroupOrWithACloud(t *testing.T) {
 	cloud := roster("mini", "mbp", "mini", "mbp")
-	cloud.g.Cloud = &wire.GroupCloud{}
+	cloud.g.Cloud = &fleet.GroupCloud{}
 	for name, g := range map[string]routesGroup{"no group": {me: "mbp"}, "cloud": cloud} {
 		tl := newTestLedger(t)
-		rt := NewRoutes(nil, tl.Ledger, nil, g, nil, nil, nil, nil)
+		rt := NewRoutes(nil, tl.Ledger, nil, g, nil, nil, nil)
 		w := call(rt, daemonOf("mbp"), "POST", "/v1/agent-accounts/report", reportBody(t, "mbp", loginRow("mbp", t0)))
 		if w.Code != http.StatusOK {
 			t.Fatalf("%s: %d %s", name, w.Code, w.Body)
@@ -143,8 +145,8 @@ func TestReportWithoutAGroupOrWithACloud(t *testing.T) {
 
 func TestReportLimits(t *testing.T) {
 	tl := newTestLedger(t)
-	rt := NewRoutes(nil, tl.Ledger, nil, roster("mini", "mini", "mini", "mbp"), nil, nil, nil, nil)
-	many := make([]wire.AgentAccount, maxReport+1)
+	rt := NewRoutes(nil, tl.Ledger, nil, roster("mini", "mini", "mini", "mbp"), nil, nil, nil)
+	many := make([]agent.AgentAccount, maxReport+1)
 	for i := range many {
 		many[i] = idRow(fmt.Sprintf("claude-%03d", i), "mbp", 1)
 	}
@@ -172,7 +174,7 @@ func TestReportLimits(t *testing.T) {
 
 func TestReadOnlyForHome(t *testing.T) {
 	tb := newTestBook(t, oneClaude(account(claudeID, 10, time.Time{})), nil)
-	rt := NewRoutes(tb.Book, nil, nil, roster("mini", "mbp", "mini", "mbp", "mba"), nil, nil, nil, nil)
+	rt := NewRoutes(tb.Book, nil, nil, roster("mini", "mbp", "mini", "mbp", "mba"), nil, nil, nil)
 	for name, c := range map[string]server.Caller{"mba": daemonOf("mba"), "loopback": loopback, "app": appMBP} {
 		if w := call(rt, c, "POST", "/v1/agent-accounts/read", nil); w.Code != http.StatusForbidden {
 			t.Fatalf("%s: %d %s", name, w.Code, w.Body)
@@ -182,7 +184,7 @@ func TestReadOnlyForHome(t *testing.T) {
 		t.Fatalf("reads before home asks: %v", c)
 	}
 	w := call(rt, daemonOf("mini"), "POST", "/v1/agent-accounts/read", nil)
-	var rep wire.AgentAccountReport
+	var rep agent.AgentAccountReport
 	if err := json.Unmarshal(w.Body.Bytes(), &rep); w.Code != 200 || err != nil || rep.Machine != "mbp" || len(rep.Accounts) != 1 {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
@@ -192,7 +194,7 @@ func TestReadOnlyForHome(t *testing.T) {
 }
 
 // memberServer answers the read route with the report of machine.
-func memberServer(t *testing.T, rep wire.AgentAccountReport) *httptest.Server {
+func memberServer(t *testing.T, rep agent.AgentAccountReport) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/agent-accounts/read" || r.Header.Get("Authorization") != "Bearer tok" {
@@ -206,7 +208,7 @@ func memberServer(t *testing.T, rep wire.AgentAccountReport) *httptest.Server {
 }
 
 // machinesOf gives the machines of the account id on the page.
-func machinesOf(p wire.AgentAccountsPage, id string) ([]string, float64) {
+func machinesOf(p agent.AgentAccountsPage, id string) ([]string, float64) {
 	for _, a := range p.Accounts {
 		if a.ID == id {
 			return a.Machines, a.Limits.Windows[0].UsedPercent
@@ -221,16 +223,16 @@ func TestRefreshAsksEachMember(t *testing.T) {
 	tl.merge("mini", idRow("claude-mini", "mini", 10))
 	tl.merge("mba", idRow("claude-mba", "mba", 10))
 	tb := newTestBook(t, oneClaude(account(claudeID, 40, time.Time{})), nil)
-	open := memberServer(t, wire.AgentAccountReport{Machine: "mini", Accounts: []wire.AgentAccount{idRow("claude-mini", "mini", 55)}, At: t0})
+	open := memberServer(t, agent.AgentAccountReport{Machine: "mini", Accounts: []agent.AgentAccount{idRow("claude-mini", "mini", 55)}, At: t0})
 	closed := httptest.NewServer(http.NotFoundHandler())
 	closed.Close()
 	g := roster("mbp", "mbp", "mbp", "mini", "mba")
 	g.bases["mini"], g.bases["mba"] = open.URL, closed.URL
-	secrets := &fakeSecretReads{rows: []wire.AgentAccount{{
-		ID: tokenID, Harness: "claude", Login: wire.AgentLoginToken, Machines: []string{}, ReadAt: t0, Source: wire.AgentSourceProbe,
-		Origins: []wire.AgentAccountOrigin{{Kind: wire.OriginSecret, Scope: "global", Agent: "claude", Key: "CLAUDE_CODE_OAUTH_TOKEN"}},
+	secrets := &fakeSecretReads{rows: []agent.AgentAccount{{
+		ID: tokenID, Harness: "claude", Login: agent.AgentLoginToken, Machines: []string{}, ReadAt: t0, Source: agent.AgentSourceProbe,
+		Origins: []agent.AgentAccountOrigin{{Kind: agent.OriginSecret, Scope: "global", Agent: "claude", Key: "CLAUDE_CODE_OAUTH_TOKEN"}},
 	}}}
-	rt := NewRoutes(tb.Book, tl.Ledger, secrets, g, nil, nil, nil, nil)
+	rt := NewRoutes(tb.Book, tl.Ledger, secrets, g, httpRemote{http.DefaultClient}, nil, nil)
 	rt.Log = quietLog()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -247,7 +249,7 @@ func TestRefreshAsksEachMember(t *testing.T) {
 	if m, used := machinesOf(page, claudeID); !slices.Equal(m, []string{"mbp"}) || used != 40 {
 		t.Fatalf("home %v %v", m, used)
 	}
-	if secrets.reads.Load() != 1 || !slices.ContainsFunc(page.Accounts, func(a wire.AgentAccount) bool { return a.ID == tokenID }) {
+	if secrets.reads.Load() != 1 || !slices.ContainsFunc(page.Accounts, func(a agent.AgentAccount) bool { return a.ID == tokenID }) {
 		t.Fatalf("secrets reads %d page %+v", secrets.reads.Load(), page.Accounts)
 	}
 }
@@ -265,7 +267,7 @@ func TestRefreshEndsInTheTimeLimit(t *testing.T) {
 	defer hang.Close()
 	g := roster("mbp", "mbp", "mbp", "mini")
 	g.bases["mini"] = hang.URL
-	rt := NewRoutes(tb.Book, tl.Ledger, nil, g, nil, nil, nil, nil)
+	rt := NewRoutes(tb.Book, tl.Ledger, nil, g, httpRemote{http.DefaultClient}, nil, nil)
 	rt.Log = quietLog()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error)
@@ -289,9 +291,9 @@ func TestRefreshWithACloudAsksNoMember(t *testing.T) {
 	tl := newTestLedger(t)
 	tb := newTestBook(t, &fakeLogins{}, nil)
 	g := roster("mini", "mbp", "mbp", "mini")
-	g.g.Cloud = &wire.GroupCloud{}
+	g.g.Cloud = &fleet.GroupCloud{}
 	g.bases["mini"] = "http://127.0.0.1:1"
-	rt := NewRoutes(tb.Book, tl.Ledger, nil, g, nil, failDoer{t}, nil, nil)
+	rt := NewRoutes(tb.Book, tl.Ledger, nil, g, failRemote{t}, nil, nil)
 	if err := rt.Refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}

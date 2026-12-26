@@ -11,10 +11,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/app"
+
 	agentvisor "github.com/trebi-ai/agent-visor"
 	agentwire "github.com/trebi-ai/agent-wire"
-
-	"github.com/oversire/cli/wire"
 )
 
 // Login is one harness login on this machine.
@@ -23,7 +24,7 @@ type Login struct {
 	Harness string
 	// Base is the agent-wire harness of a variant. Empty: the same as Harness.
 	Base string
-	// Home is wire.OriginHomeUser, or the visor harness name of a separate login.
+	// Home is agent.OriginHomeUser, or the visor harness name of a separate login.
 	Home string
 	// Ready: installed and logged in.
 	Ready bool
@@ -65,14 +66,14 @@ const maxMessage = 300
 
 // toRow makes the row of one read. With an error, the row keeps the limits of last.
 // ok is false when the account has no id.
-func toRow(a agentwire.Account, err error, last *wire.AgentAccount, origins []wire.AgentAccountOrigin, machine string, src wire.AgentAccountSource, lv wire.AgentLimitLevels, now time.Time, scrub *scrubber) (wire.AgentAccount, bool) {
+func toRow(a agentwire.Account, err error, last *agent.AgentAccount, origins []agent.AgentAccountOrigin, machine string, src agent.AgentAccountSource, lv agent.AgentLimitLevels, now time.Time, scrub *scrubber) (agent.AgentAccount, bool) {
 	if a.ID == "" && last != nil {
 		a.ID = last.ID
 	}
 	if a.ID == "" {
-		return wire.AgentAccount{}, false
+		return agent.AgentAccount{}, false
 	}
-	row := wire.AgentAccount{
+	row := agent.AgentAccount{
 		ID:       a.ID,
 		Harness:  string(a.Harness),
 		Login:    loginOf(a.Login),
@@ -86,7 +87,7 @@ func toRow(a agentwire.Account, err error, last *wire.AgentAccount, origins []wi
 		row.Machines = []string{machine}
 	}
 	if row.Origins == nil {
-		row.Origins = []wire.AgentAccountOrigin{}
+		row.Origins = []agent.AgentAccountOrigin{}
 	}
 	if row.ReadAt.IsZero() || err != nil {
 		row.ReadAt = now
@@ -96,19 +97,19 @@ func toRow(a agentwire.Account, err error, last *wire.AgentAccount, origins []wi
 	case err == nil:
 		row.Limits = limitsOf(a.Limits)
 	case errors.Is(err, agentwire.ErrUnsupported):
-		row.Error = &wire.AgentAccountError{Code: wire.AccountErrUnsupported}
+		row.Error = &agent.AgentAccountError{Code: agent.AccountErrUnsupported}
 	case errors.Is(err, agentwire.ErrLimitsUnavailable):
-		row.Error = &wire.AgentAccountError{Code: wire.AccountErrUnavailable}
+		row.Error = &agent.AgentAccountError{Code: agent.AccountErrUnavailable}
 	default:
-		row.Error = &wire.AgentAccountError{Code: wire.AccountErrFailed, Message: scrub.line(err.Error())}
+		row.Error = &agent.AgentAccountError{Code: agent.AccountErrFailed, Message: scrub.line(err.Error())}
 	}
 	if err != nil && last != nil {
 		row.Harness = cmp.Or(row.Harness, last.Harness)
 		row.Plan = cmp.Or(row.Plan, last.Plan)
-		if row.Login == wire.AgentLoginUnknown {
+		if row.Login == agent.AgentLoginUnknown {
 			row.Login = last.Login
 		}
-		if row.Error.Code == wire.AccountErrFailed {
+		if row.Error.Code == agent.AccountErrFailed {
 			row.Limits = last.Limits
 		}
 	}
@@ -116,30 +117,30 @@ func toRow(a agentwire.Account, err error, last *wire.AgentAccount, origins []wi
 }
 
 // withLevels sets the window levels and the level of the row.
-func withLevels(row wire.AgentAccount, lv wire.AgentLimitLevels) wire.AgentAccount {
+func withLevels(row agent.AgentAccount, lv agent.AgentLimitLevels) agent.AgentAccount {
 	windows, level := AccountLevel(row.Limits, lv)
 	if row.Limits != nil {
-		row.Limits = &wire.AgentLimits{Rejected: row.Limits.Rejected, Windows: windows}
+		row.Limits = &agent.AgentLimits{Rejected: row.Limits.Rejected, Windows: windows}
 	}
 	row.Level = level
 	return row
 }
 
-func loginOf(k agentwire.LoginKind) wire.AgentLogin {
+func loginOf(k agentwire.LoginKind) agent.AgentLogin {
 	switch k {
 	case agentwire.LoginSubscription, agentwire.LoginAPIKey, agentwire.LoginToken:
-		return wire.AgentLogin(k)
+		return agent.AgentLogin(k)
 	}
-	return wire.AgentLoginUnknown
+	return agent.AgentLoginUnknown
 }
 
-func limitsOf(l *agentwire.Limits) *wire.AgentLimits {
+func limitsOf(l *agentwire.Limits) *agent.AgentLimits {
 	if l == nil {
 		return nil
 	}
-	out := &wire.AgentLimits{Rejected: l.Rejected, Windows: make([]wire.AgentLimitWindow, 0, len(l.Windows))}
+	out := &agent.AgentLimits{Rejected: l.Rejected, Windows: make([]agent.AgentLimitWindow, 0, len(l.Windows))}
 	for _, w := range l.Windows {
-		ww := wire.AgentLimitWindow{Key: w.Key, Scope: w.Scope, Minutes: w.Minutes, UsedPercent: w.UsedPercent, Below: w.Below}
+		ww := agent.AgentLimitWindow{Key: w.Key, Scope: w.Scope, Minutes: w.Minutes, UsedPercent: w.UsedPercent, Below: w.Below}
 		if !w.ResetsAt.IsZero() {
 			t := w.ResetsAt.UTC()
 			ww.ResetsAt = &t
@@ -197,5 +198,5 @@ func (s *scrubber) line(text string) string {
 	text = emailRE.ReplaceAllString(text, "<email>")
 	text = assignRE.ReplaceAllString(text, "$1=<hidden>")
 	text = tokenRE.ReplaceAllString(text, "<hidden>")
-	return wire.ClipWithEllipsis(strings.TrimSpace(text), maxMessage)
+	return app.ClipWithEllipsis(strings.TrimSpace(text), maxMessage)
 }

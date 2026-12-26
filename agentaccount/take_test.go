@@ -6,17 +6,18 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/oversire/cli/internal/agent"
+
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 func TestTakeHomeCopiesAcksAndLevels(t *testing.T) {
-	old := wire.AgentAccountsPage{
-		Accounts: []wire.AgentAccount{},
-		Acks: []wire.AgentAccountAck{{
-			Account: "codex-4b8d0e6f1a2c9e7d5b31", Window: "weekly", Level: wire.AgentLevelHigh, By: "Sam Lee", At: t0,
+	old := agent.AgentAccountsPage{
+		Accounts: []agent.AgentAccount{},
+		Acks: []agent.AgentAccountAck{{
+			Account: "codex-4b8d0e6f1a2c9e7d5b31", Window: "weekly", Level: agent.AgentLevelHigh, By: "Sam Lee", At: t0,
 		}},
-		Levels: wire.AgentLimitLevels{WarnAt: 60, HighAt: 85},
+		Levels: agent.AgentLimitLevels{WarnAt: 60, HighAt: 85},
 		Home:   "mbp",
 	}
 	var auth string
