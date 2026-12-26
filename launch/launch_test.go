@@ -24,10 +24,12 @@ import (
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/eventlog"
-	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/orders"
+	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
@@ -35,7 +37,6 @@ import (
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -179,6 +180,8 @@ func (accounts) Account(string) (wire.AgentAccountDef, bool, error) {
 // rows takes the event rows.
 type rows struct{ drafts []wire.EventDraft }
 
+func (r *rows) Add(context.Context, wire.EventDraft) {}
+
 func (r *rows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
 
 func (r *rows) Append(_ context.Context, d []wire.EventDraft) ([]wire.Event, error) {
@@ -205,8 +208,8 @@ type rig struct {
 	t                *testing.T
 	self, mini, gone *daemon
 	set              *settings.Book
-	links            store.Collection[wire.AgentLink]
-	bindings         store.Collection[wire.WorktreeBinding]
+	links            fleet.Collection[wire.AgentLink]
+	bindings         fleet.Collection[wire.WorktreeBinding]
 	acts             *action.Book
 	rows             *rows
 	writer           *capture.Writer
@@ -259,7 +262,7 @@ func newRig(t *testing.T) *rig {
 	must(d.PutProject(t.Context(), read, nil))
 	r.docs, r.read = d, read
 
-	oplog, err := store.Open(filepath.Join(dir, "store.db"), clock)
+	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), clock)
 	must(err)
 	t.Cleanup(func() { oplog.Close() })
 	r.set, err = settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: r.rows})
@@ -284,7 +287,7 @@ func newRig(t *testing.T) *rig {
 	must(err)
 	self.Port, err = strconv.Atoi(port)
 	must(err)
-	machines := group.NewStore(filepath.Join(dir, "group.json"), &secrets{}, nil, nil)
+	machines := fleet.NewRoster(filepath.Join(dir, "group.json"), &secrets{}, peertest.Remote{}, nil)
 	must(machines.EnsureCreated(self))
 	must(machines.Adopt(wire.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: wire.Group{ID: "g1", Home: "mbp",
 		Members: []wire.GroupMember{self, {Machine: "mini", Host: r.mini.url, Roles: []string{"serve"}},
@@ -294,8 +297,8 @@ func newRig(t *testing.T) *rig {
 	index := binding.NewIndex("mbp", nil)
 	oplog.OnApply(func(ops []wire.StoreOp, _ int) { index.Apply(ops) })
 	device := func() string { return "mbp" }
-	r.bindings = store.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, device)
-	r.links = store.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device)
+	r.bindings = fleet.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, device)
+	r.links = fleet.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device)
 	r.writer = capture.NewWriter(r.rows, nil, nil, "mbp", "fritz", nil)
 	board := work.NewBoard(work.Options{Docs: d, Vendors: vendors{r.tracker, &r.home}, Settings: r.set, Rows: r.writer, Machine: device, Now: clock,
 		Refresh: func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {

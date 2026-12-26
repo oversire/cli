@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/oversire/cli/gitrepo"
+	"github.com/oversire/cli/internal/core/gitremote"
 	"github.com/oversire/cli/wire"
 )
 
@@ -32,7 +32,7 @@ func (c registryCheckouts) Find(ctx context.Context, repo string) (string, bool)
 		if err != nil {
 			continue
 		}
-		if got, ok := gitrepo.ParseRemote(out); ok && strings.EqualFold(got, repo) {
+		if got, ok := gitremote.ParseRemote(out); ok && strings.EqualFold(got, repo) {
 			return r.Path, true
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/wire"
 )
 
@@ -120,30 +121,18 @@ type SettingsEditor interface {
 	UpdateSettings(ctx context.Context, p wire.ProjectRef, patch SettingsPatch) error // release 2
 }
 
-type WebhookManager interface {
-	Webhooks(ctx context.Context) ([]Webhook, error)
-	RegisterWebhook(ctx context.Context, url string) (Webhook, error)
-	UnregisterWebhook(ctx context.Context, id string) error
-}
-
-type LiveKind string
-
-const (
-	LiveAlive   LiveKind = "alive"
-	LiveChanged LiveKind = "changed" // poll from the cursor
-	LiveResync  LiveKind = "resync"  // drop the cursor and read all
+type (
+	WebhookManager = vendors.WebhookManager
+	LiveKind       = vendors.LiveKind
+	LiveSignal     = vendors.LiveSignal
+	LiveFeeder     = vendors.LiveFeeder
 )
 
-type LiveSignal struct {
-	Kind LiveKind
-	ID   string // for Last-Event-ID
-}
-
-type LiveFeeder interface {
-	LiveFeedTimeout() time.Duration // the longest silence of a stream that is up
-	// LiveFeed blocks until the stream ends. A stream that ends gives an error.
-	LiveFeed(ctx context.Context, lastID string, got func(LiveSignal)) error
-}
+const (
+	LiveAlive   = vendors.LiveAlive
+	LiveChanged = vendors.LiveChanged
+	LiveResync  = vendors.LiveResync
+)
 
 // AttachmentRemover takes a file off an item.
 type AttachmentRemover interface {

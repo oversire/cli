@@ -1,0 +1,94 @@
+//go:build !windows
+
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"log/slog"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	agentwire "github.com/trebi-ai/agent-wire"
+
+	"github.com/oversire/cli/allow"
+	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/orders"
+	"github.com/oversire/cli/runtime"
+	"github.com/oversire/cli/runtime/oversire"
+	"github.com/oversire/cli/update"
+)
+
+// TestServeOrder builds the serve role and starts no task. The home takers and the start steps of the keeper run in
+// the order of their lists.
+func TestServeOrder(t *testing.T) {
+	var logs bytes.Buffer
+	c, _, _ := testCLI(t, "")
+	c.log = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	c.cmds = proc.NewLogged(c.log)
+	// The home override keeps each secret in a file, not in the Keychain.
+	t.Setenv("OVERSIRE_DAEMON_HOME", c.paths.Dir)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(c.paths.Dir, "gitconfig"))
+	data := filepath.Join(c.paths.Dir, "data")
+	off := false
+	cfg := config.Config{Name: "test", Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: 1, Tailscale: &off}}
+	// No Orca and no visor: the build starts no program of them.
+	reg := runtime.NewRegistry()
+	reps := &reports{}
+	local := &localSessions{rt: oversire.New(oversire.Options{}, nil, nil, nil), log: c.log}
+	probe := agentwire.New(agentwire.Options{ClientName: "oversire", LedgerPath: filepath.Join(data, "agents.json"), Logger: c.log})
+	runner := orders.NewRunner(reg, allow.File{Path: c.paths.Allow()}, hub.OpenJournal(c.paths.Journal()), time.Now)
+	_, err := c.serveTasks(t.Context(), cfg, "", reg, data, func() string { return "off" }, runner, reps,
+		update.NewLoop(c.newUpdater(), version, time.Now), probe, probe, local)
+	if c.atExit != nil {
+		defer c.atExit()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var got struct {
+		Required string
+		Takers   []string
+		Starts   []string
+		Tasks    []string
+	}
+	for line := range strings.Lines(logs.String()) {
+		if strings.Contains(line, `"serve: order"`) {
+			if err := json.Unmarshal([]byte(line), &got); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	slices.Sort(got.Tasks)
+	if got.Required != "tickets" {
+		t.Errorf("required taker %q", got.Required)
+	}
+	for _, list := range []struct {
+		name      string
+		got, want []string
+	}{
+		{"takers", got.Takers, []string{"keeper", "store records", "events", "account ledger", "mirrors", "settings",
+			"vendor accounts", "automation memory", "verify ledger", "test maps", "icons"}},
+		{"start steps", got.Starts, []string{"settings doc", "cloud catch up", "runbook seed"}},
+		// A test daemon gets no https, usage capture and hook upkeep.
+		{"tasks", got.Tasks, []string{
+			"account book", "account linker", "account logins", "account outbox", "account secrets", "alerts", "approval follow",
+			"arbor", "artifact crops", "artifact feedback", "backup", "capture", "ci index", "ci notify", "ci prune",
+			"ci watches", "cloud hints", "data files", "event hints", "event outbox", "event retie", "findings", "git watch",
+			"group sync", "hook ingest", "icons", "keep going", "keeper", "mirror prune", "notices", "orca watcher",
+			"pace book", "pace gate", "pace wake", "poll handover", "problems", "push hooks", "questions", "queue",
+			"relations", "reviews", "runbooks", "server", "session book", "spool drain", "store prune", "verify attest",
+			"verify broker", "verify outbox", "verify wrappers", "web base", "webhooks", "workers"}},
+	} {
+		if !slices.Equal(list.got, list.want) {
+			t.Errorf("%s:\n got %q\nwant %q", list.name, list.got, list.want)
+		}
+	}
+}

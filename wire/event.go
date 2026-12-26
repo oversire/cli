@@ -3,27 +3,18 @@ package wire
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // ProviderEvent is a hint that a subject changed (provider-event.json).
-type ProviderEvent struct {
-	ID       string        `json:"id"`
-	Schema   int           `json:"schema"`
-	Provider string        `json:"provider"`
-	Account  AccountID     `json:"account"`
-	Kind     string        `json:"kind"`
-	Action   string        `json:"action"`
-	Subject  SubjectRef    `json:"subject"`
-	At       time.Time     `json:"at"`
-	Summary  *EventSummary `json:"summary,omitempty"`
-}
-
-type EventSummary struct {
-	Title      string `json:"title,omitempty"`
-	Status     string `json:"status,omitempty"`
-	Conclusion string `json:"conclusion,omitempty"`
-	Actor      string `json:"actor,omitempty"`
-}
+type (
+	ProviderEvent = vendors.ProviderEvent
+	EventSummary  = vendors.EventSummary
+)
 
 // EventsPage is the answer of GET /v1/events?after=<seq>.
 type EventsPage struct {
@@ -40,13 +31,13 @@ func SessionSubject(r SessionRef) SubjectRef {
 }
 
 // ActorType says who did it (event.json).
-type ActorType string
+type ActorType = event.ActorType
 
 const (
-	ActorHuman    ActorType = "human"
-	ActorAgent    ActorType = "agent"
-	ActorSystem   ActorType = "system"
-	ActorProvider ActorType = "provider"
+	ActorHuman    = event.ActorHuman
+	ActorAgent    = event.ActorAgent
+	ActorSystem   = event.ActorSystem
+	ActorProvider = event.ActorProvider
 )
 
 const (
@@ -55,28 +46,7 @@ const (
 )
 
 // EventDraft is one row of the events table before the home daemon gets it (event.json).
-type EventDraft struct {
-	ID         string          `json:"id"`
-	At         time.Time       `json:"at"`
-	Kind       string          `json:"kind"`
-	Item       string          `json:"item,omitempty"`
-	ParentItem string          `json:"parentItem,omitempty"`
-	Project    string          `json:"project,omitempty"`
-	Repo       string          `json:"repo,omitempty"`
-	Machine    string          `json:"machine,omitempty"`
-	Provider   string          `json:"provider,omitempty"`
-	Session    string          `json:"session,omitempty"`
-	Corr       string          `json:"corr,omitempty"`
-	ActorType  ActorType       `json:"actorType"`
-	Actor      string          `json:"actor"`
-	OnBehalf   string          `json:"onBehalf,omitempty"`
-	Via        string          `json:"via"`
-	Summary    string          `json:"summary"`
-	Payload    json.RawMessage `json:"payload,omitempty"`
-	Private    bool            `json:"private,omitempty"`
-	Trace      string          `json:"trace,omitempty"` // the work that made the row
-	Cause      string          `json:"cause,omitempty"` // the id of the event that caused the row
-}
+type EventDraft = event.Draft
 
 // Event is one row of the events table: a draft plus its place on the daemon that answers.
 type Event struct {
@@ -194,8 +164,8 @@ const (
 	KindAutomationRan             = "automation.ran"
 	KindGroomApplied              = "groom.applied"
 	KindGroomUndone               = "groom.undone"
-	KindGroupHomeChanged          = "group.home_changed"
-	KindGroupHomeRecovered        = "group.home_recovered"
+	KindGroupHomeChanged          = fleet.KindGroupHomeChanged
+	KindGroupHomeRecovered        = fleet.KindGroupHomeRecovered
 	KindSweepApplied              = "sweep.applied"
 	KindWorkerStarted             = "worker.started"
 	KindWorkerAnswered            = "worker.answered"
@@ -209,20 +179,20 @@ const (
 	KindConductPaused             = "conduct.paused"
 	KindConductResumed            = "conduct.resumed"
 	KindConductFinished           = "conduct.finished"
-	KindLinkOpened                = "link.opened"
+	KindLinkOpened                = fleet.KindLinkOpened
 	KindAppOpened                 = "app.opened"
-	KindDevicePaired              = "device.paired"
-	KindDeviceRevoked             = "device.revoked"
-	KindDeviceAccessChanged       = "device.access_changed"
-	KindSettingsChanged           = "settings.changed"
-	KindProjectSettingsChanged    = "project.settings_changed"
+	KindDevicePaired              = fleet.KindDevicePaired
+	KindDeviceRevoked             = fleet.KindDeviceRevoked
+	KindDeviceAccessChanged       = fleet.KindDeviceAccessChanged
+	KindSettingsChanged           = settings.KindSettingsChanged
+	KindProjectSettingsChanged    = settings.KindProjectSettingsChanged
 	KindSessionLimited            = "session.limited"
 	KindSessionResumed            = "session.resumed"
 	KindSessionResumePlanned      = "session.resume_planned"
 	KindSessionResumeCanceled     = "session.resume_canceled"
-	KindVendorCall                = "vendor.call"
-	KindVendorInstalled           = "vendor.installed"
-	KindVendorRemoved             = "vendor.removed"
+	KindVendorCall                = vendors.KindVendorCall
+	KindVendorInstalled           = vendors.KindVendorInstalled
+	KindVendorRemoved             = vendors.KindVendorRemoved
 	KindSnapAdded                 = "snap.added"
 	KindSnapSent                  = "snap.sent"
 )
@@ -231,8 +201,8 @@ const (
 const (
 	KindAgentChanged     = "agent.changed"
 	KindAgentRemoved     = "agent.removed"
-	KindAccountChanged   = "account.changed"
-	KindAccountRemoved   = "account.removed"
+	KindAccountChanged   = vendors.KindAccountChanged
+	KindAccountRemoved   = vendors.KindAccountRemoved
 	KindAccountSecretSet = "account.secret_set"
 	KindPriceChanged     = "price.changed"
 )

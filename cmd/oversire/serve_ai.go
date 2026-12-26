@@ -14,27 +14,27 @@ import (
 	"strings"
 	"time"
 
-	agentwire "github.com/trebi-ai/agent-wire"
+	"github.com/oversire/cli/internal/fleet"
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/agentaccount"
-	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/events"
-	"github.com/oversire/cli/group"
-	"github.com/oversire/cli/lease"
+	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/core/secret"
+	agentwire "github.com/trebi-ai/agent-wire"
+
+	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
-	"github.com/oversire/cli/settings"
-	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/vendors"
 	"github.com/oversire/cli/verify/finding"
@@ -53,7 +53,7 @@ type aiServe struct {
 	machine    func() string
 	device     func() string // the writer of the store ops
 	settings   *settings.Book
-	oplog      *homestore.OpLog
+	oplog      *fleet.Records
 	rows       *events.Store
 	probe      *agentwire.Runtime
 	accounts   *agentaccount.Ledger
@@ -61,7 +61,7 @@ type aiServe struct {
 	poller     *poll.Poller
 	jobs       *poll.Reader
 	logs       *ci.Logs
-	keeper     *lease.Keeper
+	keeper     *fleet.Keeper
 	acts       *action.Book
 	srv        *server.Server
 }
@@ -71,7 +71,7 @@ type aiServe struct {
 func (c *cli) serveAI(d aiServe) (*ai.Client, ci.Causer, aijobs.Options) {
 	client := ai.New(ai.Options{
 		Path: filepath.Join(d.data, "ai.json"), Settings: d.settings,
-		Vault: agentsecret.NewKeychain(proc.Local{}, d.goos, aiService, filepath.Join(d.data, "ai-secrets"), exec.LookPath),
+		Vault: secret.NewKeychain(proc.Local{}, d.goos, aiService, filepath.Join(d.data, "ai-secrets"), exec.LookPath),
 		// A redirect can take the key to another host.
 		HTTP:  &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		Start: d.probe, Limits: d.accounts, Usage: d.rows, Machine: d.machine, Now: time.Now, Log: c.log,
@@ -95,7 +95,7 @@ func (c *cli) serveAI(d aiServe) (*ai.Client, ci.Causer, aijobs.Options) {
 	})
 	d.acts.Add(client.Actions()...)
 	d.srv.Handle(client.Routes()...)
-	out := ai.NewOutputs(homestore.NewCollection[wire.AIOutput](d.oplog, "ai-outputs", d.device), time.Now)
+	out := ai.NewOutputs(fleet.NewCollection[wire.AIOutput](d.oplog, "ai-outputs", d.device), time.Now)
 	return client, ownedCause{aijobs.NewCause(client, out, d.jobs, d.logs, commitFiles{d.poller}), d.keeper},
 		aijobs.Options{AI: client, Out: out, Settings: d.settings, Owns: d.keeper.Owns, Now: time.Now, Log: c.log}
 }
@@ -106,7 +106,7 @@ type jobsServe struct {
 	feed     *docs.Book
 	plan     func() poll.Plan
 	ci       *ci.Book
-	oplog    *homestore.OpLog
+	oplog    *fleet.Records
 	device   func() string
 	explain  func(ctx context.Context, repo string, run wire.CIRun) error
 	findings *finding.Store
@@ -118,7 +118,7 @@ type jobsServe struct {
 
 // serveJobs adds the jobs of the daemon and their actions. The keeper runs both.
 func (c *cli) serveJobs(o aijobs.Options, d jobsServe) (*aijobs.Runner, *aijobs.Status) {
-	lanes := homestore.NewCollection[struct{ Entries []json.RawMessage }](d.oplog, "queue-lanes", d.device)
+	lanes := fleet.NewCollection[struct{ Entries []json.RawMessage }](d.oplog, "queue-lanes", d.device)
 	facts := aijobs.Facts{
 		Runs: func(since time.Time) []ci.HistoryRun {
 			runs, err := d.ci.History(ci.HistoryQuery{Since: since})
@@ -257,7 +257,7 @@ type sessionHost struct {
 	machine  string
 	reg      *runtime.Registry
 	book     *sessions.Book
-	group    *group.Store
+	group    *fleet.Roster
 	settings *settings.Book
 	log      *slog.Logger
 }
@@ -328,7 +328,7 @@ func (h sessionHost) screen(ctx context.Context, s wire.DaemonSession) ([]string
 // ownedCause is the cause job with the owner of the automatic work.
 type ownedCause struct {
 	*aijobs.Cause
-	*lease.Keeper
+	*fleet.Keeper
 }
 
 // commitFiles reads the files of a commit with the code host adapter of the poll.
@@ -341,4 +341,35 @@ func (f commitFiles) CommitFiles(ctx context.Context, repo, sha string) ([]strin
 		return nil, errors.New("No code host reads the files of " + repo + ".")
 	}
 	return r.CommitFiles(provider.WithUser(ctx), host.RepoRef(repo), sha)
+}
+
+// buildAI builds the AI engine.
+func (c *cli) buildAI(ctx context.Context, p *parts) error {
+	cfg, data, probe, rows, goos, oplog := p.cfg, p.data, p.probe, p.rows, p.goos, p.oplog
+	accLedger, device, keeper, prefs, srv, acts := p.accLedger, p.device, p.keeper, p.prefs, p.srv, p.acts
+	vendorAccounts, ciLogs := p.vendorAccounts, p.ciLogs
+	aiClient, cause, jobOptions := c.serveAI(aiServe{data: data, goos: goos, machine: cfg.Machine, device: device, settings: prefs.book, oplog: oplog,
+		rows: rows, probe: probe, accounts: accLedger, tokens: vendorAccounts, poller: p.poller, jobs: p.ciRead, logs: ciLogs,
+		keeper: keeper, acts: acts, srv: srv})
+	acts.Add(work.NewDrafts(p.board, jobOptions.AI).Actions()...)
+	p.aiClient, p.cause, p.jobOptions = aiClient, cause, jobOptions
+	return nil
+}
+
+// buildJobs builds the AI jobs.
+func (c *cli) buildJobs(ctx context.Context, p *parts) error {
+	cfg, pageSignals, reg, book, rows, ciFwd := p.cfg, p.pageSignals, p.reg, p.book, p.rows, p.ciFwd
+	oplog, store, device, prefs, ciBook, srv := p.oplog, p.store, p.device, p.prefs, p.ciBook, p.srv
+	acts, feed, starts, plan, findings, jobOptions := p.acts, p.feed, p.starts, p.plan, p.findings, p.jobOptions
+	explainer := p.explainer
+	findingNotify := func(wire.VerifyFinding) { pageSignals.Changed(webserver.SignalFindings) }
+	jobsRead := jobsServe{sessions: sessionHost{machine: cfg.Machine(), reg: reg, book: book, group: store, settings: prefs.book, log: c.log},
+		feed: feed, plan: plan, ci: ciBook, oplog: oplog, device: device, explain: explainer.Auto, findings: findings, changed: findingNotify,
+		acts: acts, board: p.board, rows: rows}
+	srv.Handle(jobOptions.DigestRoutes(ciFwd.Wrap)...)
+	var status *aijobs.Status
+	p.jobs, status = c.serveJobs(jobOptions, jobsRead)
+	status.WithHooks(aijobs.Hooks{Send: starts.Send, Release: p.works.Release})
+	p.findingNotify, p.jobsRead, p.status = findingNotify, jobsRead, status
+	return nil
 }

@@ -18,9 +18,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -1189,7 +1189,7 @@ func (w *ItemWrites) setAreas(ctx context.Context, c action.Call) (action.Answer
 	}
 	ref, areas := it.Ref(), CleanAreas(in.Areas)
 	// No tags keeps a record: the user chose none.
-	records := store.NewCollection[record](w.b.o.Store, "item-areas", w.b.o.Machine)
+	records := fleet.NewCollection[record](w.b.o.Store, "item-areas", w.b.o.Machine)
 	if err := records.Put(ref.ItemAreasID(), record{ref.ItemAreasID(), ref, areas, "user", w.b.now()}); err != nil {
 		return action.Answer{}, err
 	}
@@ -1248,7 +1248,7 @@ func (w *ItemWrites) markRead(ctx context.Context, c action.Call) (action.Answer
 	if err != nil {
 		return action.Answer{}, err
 	}
-	marks := store.NewCollection[wire.ReadMark](w.b.o.Store, wire.CollectionReadMarks, w.b.o.Machine)
+	marks := fleet.NewCollection[wire.ReadMark](w.b.o.Store, wire.CollectionReadMarks, w.b.o.Machine)
 	id := strings.ToUpper(it.Item.Key)
 	m, _, err := marks.Get(id)
 	if err != nil {

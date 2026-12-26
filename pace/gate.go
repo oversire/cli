@@ -7,9 +7,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/hooks"
-	"github.com/oversire/cli/shellcmd"
+	"github.com/oversire/cli/internal/core/shellcmd"
 	"github.com/oversire/cli/spankind"
-	"github.com/oversire/cli/verify"
 )
 
 // Gate is the pace gate of the pre-tool hook. It reads the gate file that the daemon writes and makes no network
@@ -94,7 +93,7 @@ func slowRefuses(tool string, input json.RawMessage) bool {
 		return false
 	}
 	for _, c := range cmds {
-		if a := argv(c); verify.IsTestOrBuild(a) {
+		if a := argv(c); shellcmd.IsTestOrBuild(a) {
 			return true
 		}
 	}

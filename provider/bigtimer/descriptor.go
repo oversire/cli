@@ -13,7 +13,7 @@ import (
 const vendorID = "bigtimer" // never changes: it is in the config and the event ids
 
 // Descriptor tells what Big Timer is and how to make its adapter.
-func Descriptor() provider.Descriptor {
+func Descriptor(env provider.Env) provider.Descriptor {
 	return provider.Descriptor{
 		ID:    vendorID,
 		Layer: provider.LayerTracker,
@@ -42,7 +42,7 @@ func Descriptor() provider.Descriptor {
 				Asset:      "big-timer-cli_{version}_{os}_{arch}.tar.gz",
 			},
 		},
-		Make: newTracker,
+		Make: func(a provider.Account) (provider.Provider, error) { return newTracker(a, env) },
 	}
 }
 

@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/gitrepo"
+	"github.com/oversire/cli/internal/core/gitremote"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -155,7 +155,7 @@ func (h *HookInstaller) check(ctx context.Context, dirs []string, mode func(ctx 
 		if err != nil {
 			continue
 		}
-		repo, ok := gitrepo.ParseRemote(remote)
+		repo, ok := gitremote.ParseRemote(remote)
 		if !ok {
 			continue
 		}

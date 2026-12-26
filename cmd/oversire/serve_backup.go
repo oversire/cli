@@ -6,15 +6,16 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/backup"
 	"github.com/oversire/cli/internal/core/app"
 	corestore "github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 )
 
 // openBackup makes the backup of the data folder. db and hasItems are nil for a restore.
@@ -138,4 +139,21 @@ func fromDaemon(h http.HandlerFunc) http.HandlerFunc {
 		}
 		h(w, r)
 	}
+}
+
+// buildBackup builds the backups.
+func (c *cli) buildBackup(ctx context.Context, p *parts) error {
+	cfg, data, dbs, isHome, prefs := p.cfg, p.data, p.dbs, p.isHome, p.prefs
+	backups := c.openBackup(data, cfg.Machine(), dbs.core, dbs.tickets.HasItems, prefs.book.Now)
+	prefs.book.Watch(func(changed []settings.Section) {
+		if slices.Contains(changed, settings.Backup) && isHome() {
+			go func() {
+				if err := backups.Daily(ctx); err != nil {
+					c.log.Warn("backup", "err", err)
+				}
+			}()
+		}
+	})
+	p.backups = backups
+	return nil
 }

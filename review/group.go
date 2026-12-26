@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/wire"
 )
 
@@ -198,6 +199,11 @@ func findGroup(roots []string, key string) (group, bool) {
 	return group{}, false
 }
 
+// Git is proc.Git with the reads of a review.
+type Git struct{ proc.Git }
+
+func NewGit(r proc.Runner) Git { return Git{proc.NewGit(r)} }
+
 // baseOf gives the ref that r compares with. In local mode it is the base branch. In PR mode it is the first that
 // resolves: origin/<base>, the upstream of <base>, then the local base.
 func (gt Git) baseOf(ctx context.Context, g group, r wire.ReviewRepo) string {
@@ -250,7 +256,7 @@ func (gt Git) repo(ctx context.Context, g group, name string) (wire.ReviewRepo, 
 	if err != nil {
 		return r, at, err
 	}
-	for _, l := range lines(stat) {
+	for _, l := range proc.Lines(stat) {
 		f := strings.SplitN(l, "\t", 3)
 		if len(f) == 3 {
 			r.Added += atoi(f[0])
@@ -269,7 +275,7 @@ func (gt Git) repo(ctx context.Context, g group, name string) (wire.ReviewRepo, 
 		switch {
 		case code == 1:
 			r.Merge = wire.MergeConflict
-			if l := lines(out); len(l) > 1 {
+			if l := proc.Lines(out); len(l) > 1 {
 				r.ConflictFiles = l[1:]
 			}
 		case err != nil:

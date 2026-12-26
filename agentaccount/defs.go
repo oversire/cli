@@ -13,11 +13,11 @@ import (
 	"sync"
 	"time"
 
-	agentwire "github.com/trebi-ai/agent-wire"
+	"github.com/oversire/cli/internal/fleet"
 
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
+	agentwire "github.com/trebi-ai/agent-wire"
 )
 
 // The errors of the defined accounts. Each has the HTTP status of its route.
@@ -64,8 +64,8 @@ type MachineReader interface {
 
 // Defs reads and writes the defined accounts of the home store.
 type Defs struct {
-	defs    store.Collection[wire.AgentAccountDef]
-	shared  store.Collection[wire.AgentDef] // the shared agents, to read
+	defs    fleet.Collection[wire.AgentAccountDef]
+	shared  fleet.Collection[wire.AgentDef] // the shared agents, to read
 	secrets SecretKeys
 	ledger  *Ledger
 	events  Events
@@ -82,12 +82,12 @@ type Defs struct {
 }
 
 // NewDefs makes the reader. device gives the device id of this daemon, the writer of the store ops.
-func NewDefs(l *store.OpLog, secrets SecretKeys, ledger *Ledger, events Events, device func() string, clock func() time.Time) *Defs {
+func NewDefs(l *fleet.Records, secrets SecretKeys, ledger *Ledger, events Events, device func() string, clock func() time.Time) *Defs {
 	if clock == nil {
 		clock = time.Now
 	}
-	return &Defs{defs: store.NewCollection[wire.AgentAccountDef](l, wire.CollectionAgentAccounts, device),
-		shared: store.NewCollection[wire.AgentDef](l, wire.CollectionAgents, device), secrets: secrets, ledger: ledger, events: events,
+	return &Defs{defs: fleet.NewCollection[wire.AgentAccountDef](l, wire.CollectionAgentAccounts, device),
+		shared: fleet.NewCollection[wire.AgentDef](l, wire.CollectionAgents, device), secrets: secrets, ledger: ledger, events: events,
 		clock: clock, self: func() string { return "" }}
 }
 
@@ -322,11 +322,11 @@ func (d *Defs) write(id string, def *wire.AgentAccountDef) error {
 	} else {
 		err = d.defs.Put(id, *def)
 	}
-	var bad *store.InvalidError
+	var bad *fleet.InvalidError
 	switch {
 	case errors.As(err, &bad):
 		return invalid("%s", bad.Text)
-	case errors.Is(err, store.ErrStale):
+	case errors.Is(err, fleet.ErrStale):
 		return refusal{ErrStale, fmt.Sprintf("The account %s changed at the same time. Try again.", id)}
 	case err != nil:
 		return err

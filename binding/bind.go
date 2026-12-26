@@ -12,9 +12,9 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -36,7 +36,7 @@ type Subject struct {
 // Options holds what a Binder reads and writes.
 type Options struct {
 	Index    *Index
-	Records  store.Collection[wire.WorktreeBinding]
+	Records  fleet.Collection[wire.WorktreeBinding]
 	Settings *settings.Book
 	Rows     func(context.Context, server.Who, wire.EventDraft) error
 	Now      func() time.Time

@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/oversire/cli/binding"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -59,7 +59,7 @@ func addContext(r *rig, in contextFacts) (jobCalls *int) {
 		Queue:     func(key string) (work.QueueFact, bool) { q, ok := in.queue[key]; return q, ok },
 		Sessions:  func(key string) []work.SessionFact { return in.sessions[key] },
 		Questions: func(key string) []work.QuestionFact { return in.questions[key] },
-		Orders:    store.NewCollection[wire.WorkOrder](r.store, "work-orders", device),
+		Orders:    fleet.NewCollection[wire.WorkOrder](r.store, "work-orders", device),
 	}).Actions()...)
 	return jobCalls
 }
@@ -95,7 +95,7 @@ func TestContext(t *testing.T) {
 		order := wire.WorkOrder{ID: "wo-1", Runner: "box", Suggestion: "s-1", State: wire.StateHeld, CreatedAt: now,
 			Payload: wire.LaunchRequest{Repo: "/src/app", Item: &wire.ItemRef{Key: "FAKE-3"}},
 			Hold:    &wire.WorkOrderHold{Blockers: []wire.ItemRef{ref("i2", "FAKE-2")}, Since: now}}
-		put := store.NewCollection[map[string]any](r.store, "item-areas", device).Put("a", map[string]any{"id": "a", "item": ref("i3", "FAKE-3"), "areas": []string{"cli"}, "source": "user", "updatedAt": now})
+		put := fleet.NewCollection[map[string]any](r.store, "item-areas", device).Put("a", map[string]any{"id": "a", "item": ref("i3", "FAKE-3"), "areas": []string{"cli"}, "source": "user", "updatedAt": now})
 		rec, encoded := json.Marshal(order)
 		// Only the hub writes work orders, thus the test applies the op of the hub.
 		_, ordered := r.store.Apply([]wire.StoreOp{{Schema: wire.StoreSchema, Collection: "work-orders", ID: order.ID, Op: wire.StorePut, Record: rec,

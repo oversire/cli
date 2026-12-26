@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -17,80 +16,43 @@ import (
 
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/obs"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
-type Kind = wire.ActionKind
-
-const (
-	Read     = wire.ActionRead
-	Change   = wire.ActionChange
-	Outward  = wire.ActionOutward // other people see the change
-	Settings = wire.ActionSettings
-)
-
+// The types of the table are in internal/server, because the action rows of the new tree use them.
 type (
-	Arg     = wire.ActionArg
-	ArgType = wire.ActionArgType
+	Kind    = webserver.ActionKind
+	Arg     = webserver.ActionArg
+	ArgType = webserver.ActionArgType
+	Spec    = webserver.Action
+	Call    = webserver.Call
+	Answer  = webserver.Answer
 )
 
 const (
-	String  = wire.ArgString
-	Int     = wire.ArgInt
-	Bool    = wire.ArgBool
-	Strings = wire.ArgStrings
-	Object  = wire.ArgObject
-	Objects = wire.ArgObjects
+	Read     = webserver.ActionRead
+	Change   = webserver.ActionChange
+	Outward  = webserver.ActionOutward // other people see the change
+	Settings = webserver.ActionSettings
 )
 
-// Spec is one action of the table.
-type Spec struct {
-	ID    string // item.setStatus
-	Title string
-	Help  string // for an agent and a person: what it does and its limits
-	Kind  Kind
-	// Command is the command words, for example "item status". Empty only with AppOnly.
-	Command   string
-	Args      []Arg
-	HumanOnly bool   // refuses each agent, at each door
-	HostOnly  bool   // only from the home machine
-	AppOnly   string // the reason why it has no command: only Go code runs it
-	Run       func(ctx context.Context, c Call) (Answer, error)
-}
+const (
+	String  = webserver.ArgString
+	Int     = webserver.ArgInt
+	Bool    = webserver.ArgBool
+	Strings = webserver.ArgStrings
+	Object  = webserver.ArgObject
+	Objects = webserver.ArgObjects
+)
 
-type Call struct {
-	Who  server.Who
-	Args json.RawMessage
-}
-
-// Decode reads the args into v. Args that do not decode give notAllowed.
-func (c Call) Decode(v any) error {
-	if len(c.Args) > 0 && json.Unmarshal(c.Args, v) != nil {
-		return NotAllowed("The args of the call are not valid.")
-	}
-	return nil
-}
-
-// Answer is the result of an action. Data also goes out with a failed call, for example a partial output.
-type Answer struct {
-	Summary string
-	Data    any
-}
-
-type notAllowed string
-
-func (e notAllowed) Error() string { return string(e) }
-
-// NotAllowed gives the error of a call that did not run. Each other error of an action gives the status failed.
-func NotAllowed(format string, a ...any) error { return notAllowed(fmt.Sprintf(format, a...)) }
+// NotAllowed is webserver.NotAllowed. It is a function, so go vet checks the format of each caller.
+func NotAllowed(format string, a ...any) error { return webserver.NotAllowed(format, a...) }
 
 // Refused tells if err is the error of a call that did not run.
-func Refused(err error) bool {
-	_, ok := errors.AsType[notAllowed](err)
-	return ok
-}
+var Refused = webserver.Refused
 
 // Set changes a field of a record when a call gives a value.
 func Set[T any](field, given *T) {
@@ -102,7 +64,7 @@ func Set[T any](field, given *T) {
 // Refuse makes an error of one of the kinds a call that did not run. Each other error stays.
 func Refuse(err error, kinds ...error) error {
 	if slices.ContainsFunc(kinds, func(k error) bool { return errors.Is(err, k) }) {
-		return notAllowed(err.Error())
+		return NotAllowed("%s", err)
 	}
 	return err
 }
@@ -143,7 +105,7 @@ func WithCaller(ctx context.Context, who server.Who, human string) context.Conte
 		name = agent
 	}
 	ctx = provider.WithAgent(ctx, agent)
-	return event.WithActor(ctx, event.Actor{Type: string(cmp.Or(who.Type, wire.ActorSystem)), Name: cmp.Or(name, "oversire"),
+	return event.WithActor(ctx, event.Actor{Type: cmp.Or(who.Type, wire.ActorSystem), Name: cmp.Or(name, "oversire"),
 		Via: cmp.Or(who.Via, "daemon"), Machine: who.Machine})
 }
 
@@ -258,7 +220,7 @@ func (b *Book) command(ctx context.Context, s Spec, who server.Who, hop bool, in
 	default:
 		res, err := b.o.Home.Do(ctx, s.ID, in)
 		if errors.Is(err, errNoAnswer) {
-			err = &CallError{http.StatusGatewayTimeout, s.timeoutText(away+" (home)", in.Args)}
+			err = &CallError{http.StatusGatewayTimeout, timeoutText(s, away+" (home)", in.Args)}
 		}
 		return res, err
 	}
@@ -354,7 +316,7 @@ func result(id string, a Answer, err error) wire.AppCallResult {
 }
 
 // info is the entry as the list, the help and MCP show it.
-func (s Spec) info() wire.ActionInfo {
+func info(s Spec) wire.ActionInfo {
 	return wire.ActionInfo{ID: s.ID, Title: s.Title, Help: s.Help, Kind: s.Kind, Command: s.Command,
 		Args: append([]Arg{}, s.Args...), HumanOnly: s.HumanOnly, HomeOnly: s.HostOnly, AppOnly: s.AppOnly}
 }
@@ -421,7 +383,7 @@ func (b *Book) serveRun(w http.ResponseWriter, r *http.Request) {
 	case errors.As(err, &refused):
 		server.WriteError(w, refused.Status, refused.Text)
 	case errors.Is(err, context.DeadlineExceeded):
-		server.WriteError(w, http.StatusGatewayTimeout, s.timeoutText("The daemon", in.Args))
+		server.WriteError(w, http.StatusGatewayTimeout, timeoutText(s, "The daemon", in.Args))
 	case err != nil:
 		server.WriteError(w, http.StatusServiceUnavailable, err.Error())
 	default:
@@ -441,7 +403,7 @@ var shellQuoter = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", `\$`, "`", "\\`
 
 // timeoutText is the text of a call with no answer in time. who is the subject of the sentence. A change can be made
 // after the timeout, so the text tells the caller to check first.
-func (s Spec) timeoutText(who string, args json.RawMessage) string {
+func timeoutText(s Spec, who string, args json.RawMessage) string {
 	if s.Kind == Read {
 		return who + " did not answer in time. Try again."
 	}
@@ -449,11 +411,11 @@ func (s Spec) timeoutText(who string, args json.RawMessage) string {
 		return who + " did not answer in time. Send the same batch again: it makes no change two times."
 	}
 	return who + " did not answer in time. The change can be made already. " +
-		"Check it before you try again, for example with: " + s.checkHint(args) + "."
+		"Check it before you try again, for example with: " + checkHint(s, args) + "."
 }
 
 // checkHint is a command that shows if the change of the call is there.
-func (s Spec) checkHint(raw json.RawMessage) string {
+func checkHint(s Spec, raw json.RawMessage) string {
 	var args struct {
 		Project string `json:"project"`
 		Title   string `json:"title"`
@@ -489,7 +451,7 @@ func (s Spec) checkHint(raw json.RawMessage) string {
 func (b *Book) serveList(w http.ResponseWriter, _ *http.Request) {
 	page := wire.ActionsPage{Actions: []wire.ActionInfo{}}
 	for _, s := range b.Specs() {
-		page.Actions = append(page.Actions, s.info())
+		page.Actions = append(page.Actions, info(s))
 	}
 	server.WriteJSON(w, http.StatusOK, page)
 }

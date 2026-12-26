@@ -19,10 +19,10 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/binding"
-	"github.com/oversire/cli/review"
+	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/sessions"
-	"github.com/oversire/cli/settings"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -42,9 +42,9 @@ type Options struct {
 	Board    *work.Board
 	Settings *settings.Book // the local folders of the projects
 	Bindings *binding.Index // the worktree group of an item
-	Git      review.Git
-	Paths    store.Collection[wire.ChangedPaths]
-	Areas    store.Collection[Candidate]
+	Git      proc.Git
+	Paths    fleet.Collection[wire.ChangedPaths]
+	Areas    fleet.Collection[Candidate]
 	CanPlan  func() bool // a cloud account with the Planner (hub.Account.CanPlan)
 	Owns     func() bool // this daemon owns the automatic work
 	Now      func() time.Time

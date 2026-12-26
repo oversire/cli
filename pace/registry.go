@@ -15,10 +15,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/shellcmd"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/shellcmd"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
 )

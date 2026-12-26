@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -314,7 +314,7 @@ func TestItemWrites(t *testing.T) {
 			{id: "item.markRead", args: `{"key":"FAKE-3"}`, agent: agent, status: no, summary: "An agent cannot run item.markRead. Ask the user to run it."},
 			{id: "item.markRead", args: `{"key":"FAKE-3"}`, summary: "FAKE-3 is read."},
 		}, rows: []string{}, check: func(t *testing.T, r *rig) {
-			m, ok, err := store.NewCollection[wire.ReadMark](r.store, wire.CollectionReadMarks, device).Get("FAKE-3")
+			m, ok, err := fleet.NewCollection[wire.ReadMark](r.store, wire.CollectionReadMarks, device).Get("FAKE-3")
 			if !ok || err != nil || m.ReadAt == nil {
 				t.Errorf("mark: %+v %v", m, err)
 			}

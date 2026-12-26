@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/eventlog"
+	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"

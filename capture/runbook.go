@@ -35,7 +35,7 @@ func (r *RunbookRows) OnChange(ctx context.Context, run wire.RunbookRun) {
 		d.ID, d.Kind, d.At = ID("runbook", run.ID, "started"), wire.KindPlanStarted, run.Started
 		d.Summary = "Runbook " + book
 		d.Payload = payload(map[string]any{"runbook": book, "run": run.ID})
-		r.w.Add(ctx, "", d)
+		r.w.Add(ctx, d)
 	}
 	for _, s := range run.Steps {
 		name := s.Step
@@ -50,7 +50,7 @@ func (r *RunbookRows) OnChange(ctx context.Context, run wire.RunbookRun) {
 			d.ID, d.Kind, d.At = ID("runbook", run.ID, s.Step, round, "started"), wire.KindRunbookStepStarted, timeOr(s.Started, run.Updated)
 			d.Summary = "Step " + name
 			d.Payload = payload(p)
-			r.w.Add(ctx, s.DaemonSession, d)
+			r.w.AddSession(ctx, s.DaemonSession, d)
 		}
 		if (s.Ended != nil || (!s.State.Live() && s.State != wire.StepWaits)) && r.once(ID(run.ID, s.Step, round, "ended")) {
 			d.ID, d.Kind, d.At = ID("runbook", run.ID, s.Step, round, "ended"), wire.KindRunbookStepEnded, timeOr(s.Ended, run.Updated)
@@ -63,7 +63,7 @@ func (r *RunbookRows) OnChange(ctx context.Context, run wire.RunbookRun) {
 				p["durationSec"] = int(s.Ended.Sub(*s.Started).Seconds())
 			}
 			d.Payload = payload(p)
-			r.w.Add(ctx, s.DaemonSession, d)
+			r.w.AddSession(ctx, s.DaemonSession, d)
 		}
 	}
 }

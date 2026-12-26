@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/eventlog"
+	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
@@ -84,12 +84,7 @@ var appBook *sessions.Book
 // the actions, unless extra has the routes of a table of actions.
 func appDaemon(t *testing.T, c *cli, extra ...server.Route) *fakeApp {
 	t.Helper()
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
+	port := freePort(t)
 	off := false
 	cfg := config.ServeConfig{Port: port, Tailscale: &off}
 	if err := c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &cfg}); err != nil {

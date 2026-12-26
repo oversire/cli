@@ -13,7 +13,7 @@ import (
 
 // Events takes the rows of the events table (capture.Writer).
 type Events interface {
-	Add(ctx context.Context, session string, d wire.EventDraft)
+	AddSession(ctx context.Context, session string, d wire.EventDraft)
 }
 
 // eventRepo is the repo of a row. The findings of a machine have no repo.

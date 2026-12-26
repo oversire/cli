@@ -21,7 +21,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oversire/cli/link"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
@@ -961,7 +961,7 @@ func (c *cli) printMade(ctx context.Context, data json.RawMessage) error {
 		}
 	}
 	if dc, err := c.daemonClient(); err == nil && d.Key != "" {
-		c.printLinks(ctx, dc, link.Path{Route: "item/" + d.Key})
+		c.printLinks(ctx, dc, fleet.LinkPath{Route: "item/" + d.Key})
 	}
 	return nil
 }

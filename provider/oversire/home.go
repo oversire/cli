@@ -21,7 +21,7 @@ const (
 	dialLimit = 5 * time.Second
 )
 
-// Home moves the tickets to a new home. It is a required taker (group.RequiredTaker): the tickets have no other copy.
+// Home moves the tickets to a new home. It is a required taker (fleet.RequiredTaker): the tickets have no other copy.
 type Home struct {
 	s      *tracker.Store
 	client *http.Client

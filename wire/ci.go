@@ -4,6 +4,8 @@ import (
 	"errors"
 	"slices"
 	"time"
+
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // The CI data of the mirror feed and the answers of GET /v1/ci. Contract: ci.json.
@@ -175,11 +177,7 @@ type CIChecksDoc struct {
 	FetchedAt time.Time `json:"fetchedAt"`
 }
 
-type CIBudget struct {
-	Limit     int       `json:"limit"`
-	Remaining int       `json:"remaining"`
-	ResetAt   time.Time `json:"resetAt"`
-}
+type CIBudget = vendors.Budget
 
 // CIRepoState is the CI state of one tracked repo.
 type CIRepoState struct {

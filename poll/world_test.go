@@ -352,8 +352,8 @@ func (f fakeHost) ChangesOfBranch(ctx context.Context, _ wire.RepoRef, _ string)
 }
 
 func (w *world) registry() *provider.Registry {
-	make := func(build func(repoFake) provider.Provider) func(provider.Account, provider.Env) (provider.Provider, error) {
-		return func(a provider.Account, _ provider.Env) (provider.Provider, error) {
+	make := func(build func(repoFake) provider.Provider) func(provider.Account) (provider.Provider, error) {
+		return func(a provider.Account) (provider.Provider, error) {
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			a.Values = maps.Clone(a.Values)

@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/oversire/cli/shellcmd"
+	"github.com/oversire/cli/internal/core/shellcmd"
 )
 
 // Escape is the env prefix that lets a command pass.

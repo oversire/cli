@@ -19,12 +19,12 @@ import (
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/sessions"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )

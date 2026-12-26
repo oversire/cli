@@ -9,11 +9,11 @@ import (
 
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/store"
-	webstream "github.com/oversire/cli/internal/server"
+	webserver "github.com/oversire/cli/internal/server"
 )
 
 // NewTestStream gives a stream on an empty event log.
-func NewTestStream(t *testing.T) *webstream.Stream {
+func NewTestStream(t *testing.T) *webserver.Stream {
 	t.Helper()
 	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "core.db"))
 	if err != nil {
@@ -24,7 +24,7 @@ func NewTestStream(t *testing.T) *webstream.Stream {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return webstream.NewStream(log, webstream.NewSignals(), "test")
+	return webserver.NewStream(log, webserver.NewSignals(), "test")
 }
 
 // FakeTailnet is a Tailnet with the runner of a test as its `tailscale` CLI.

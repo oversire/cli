@@ -9,7 +9,7 @@ const (
 )
 
 // Descriptor tells what Plane is and how to make its adapter.
-func Descriptor() provider.Descriptor {
+func Descriptor(env provider.Env) provider.Descriptor {
 	return provider.Descriptor{
 		ID: id, Layer: provider.LayerTracker, Name: "Plane",
 		Fields: []provider.Field{
@@ -27,7 +27,7 @@ func Descriptor() provider.Descriptor {
 			MinVersion: "0.2.2", ProjectFlags: []string{"--project", "-p"}, SkillCommand: []string{"skill"},
 			Release: &provider.VendorRelease{TrebiEntry: id},
 		},
-		Make: func(a provider.Account, env provider.Env) (provider.Provider, error) {
+		Make: func(a provider.Account) (provider.Provider, error) {
 			t, err := newTracker(a, env)
 			if err != nil {
 				return nil, err

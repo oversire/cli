@@ -23,7 +23,6 @@ import (
 type DeskOptions struct {
 	Accounts  *Accounts
 	Providers *provider.Registry
-	Env       provider.Env
 	Rows      Rows
 	Machine   string
 	Now       func() time.Time
@@ -128,7 +127,7 @@ func (d *Desk) Provider(ctx context.Context, id wire.AccountID) (provider.Provid
 	if m, ok := d.made[id]; ok && m.token == token && maps.Equal(m.values, values) {
 		return m.p, nil
 	}
-	p, err := d.o.Providers.Make(provider.Account{ID: id, Values: maps.Clone(values), Token: token}, d.o.Env)
+	p, err := d.o.Providers.Make(provider.Account{ID: id, Values: maps.Clone(values), Token: token})
 	if err != nil {
 		return nil, err
 	}
@@ -285,7 +284,7 @@ func (d *Desk) check(ctx context.Context, c action.Call) (action.Answer, error) 
 	var err error
 	if r.Account.Provider == "github-actions" {
 		// Both use the one login of gh.
-		p, err = d.o.Providers.Make(provider.Account{ID: wire.AccountID{Provider: "github", ID: r.Account.ID}, Values: r.Values}, d.o.Env)
+		p, err = d.o.Providers.Make(provider.Account{ID: wire.AccountID{Provider: "github", ID: r.Account.ID}, Values: r.Values})
 	} else {
 		p, err = d.Provider(ctx, r.Account)
 	}
@@ -401,7 +400,7 @@ func (d *Desk) add(ctx context.Context, c action.Call) (action.Answer, error) {
 	unsaved := func(err error) error { return errors.New(reason(err) + ". Nothing was saved.") }
 	// Not Registry.Make: it refuses an adapter whose id is not the id of the account, and the adapter gives the id.
 	adapter := func(token string) (provider.Provider, error) {
-		return desc.Make(provider.Account{ID: wire.AccountID{Provider: desc.ID, ID: "new"}, Values: maps.Clone(values), Token: token}, d.o.Env)
+		return desc.Make(provider.Account{ID: wire.AccountID{Provider: desc.ID, ID: "new"}, Values: maps.Clone(values), Token: token})
 	}
 	// The id does not come from the token, and an adapter needs one.
 	trial, err := adapter(cmp.Or(token, "-"))

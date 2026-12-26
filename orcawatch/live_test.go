@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/oversire/cli/proc"
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/sessions"
 )

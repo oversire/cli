@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -27,13 +27,13 @@ const (
 
 // Board gives the questions of all machines of the group, and answers and hides them.
 type Board struct {
-	group    *group.Store
+	group    *fleet.Roster
 	keyOf    func(wire.DaemonSession) string
 	sessions func(context.Context) []wire.DaemonSession
 }
 
 // NewBoard needs the sessions of the group, each with its machine, and the item of a session.
-func NewBoard(g *group.Store, keyOf func(wire.DaemonSession) string, sessions func(context.Context) []wire.DaemonSession) *Board {
+func NewBoard(g *fleet.Roster, keyOf func(wire.DaemonSession) string, sessions func(context.Context) []wire.DaemonSession) *Board {
 	return &Board{group: g, keyOf: keyOf, sessions: sessions}
 }
 
@@ -262,7 +262,7 @@ func (b *Board) answer(ctx context.Context, c action.Call) (action.Answer, error
 	defer cancel()
 	var res wire.DaemonAnswerResult
 	err = b.group.Call(ctx, f.machine, http.MethodPost, "/v1/questions/"+url.PathEscape(f.q.ID)+"/answer", a, &res)
-	if remote, ok := errors.AsType[*group.RemoteError](err); ok && json.Unmarshal(remote.Body, &res) == nil && res.Message != "" {
+	if remote, ok := errors.AsType[*fleet.RemoteError](err); ok && json.Unmarshal(remote.Body, &res) == nil && res.Message != "" {
 		err = errors.New(res.Message)
 	}
 	if err == nil && res.Result == wire.AnswerError {
@@ -297,10 +297,10 @@ func (b *Board) dismiss(ctx context.Context, c action.Call) (action.Answer, erro
 	ctx, cancel := context.WithTimeout(ctx, listWait)
 	defer cancel()
 	err = b.group.Call(ctx, f.machine, http.MethodPost, "/v1/questions/"+url.PathEscape(f.q.ID)+"/dismiss", struct{}{}, nil)
-	if remote, ok := errors.AsType[*group.RemoteError](err); ok {
+	if remote, ok := errors.AsType[*fleet.RemoteError](err); ok {
 		switch {
 		// The question closed. A daemon that knows the route gives a text.
-		case remote.Code == http.StatusNotFound && remote.Message != "":
+		case remote.Code == http.StatusNotFound && remote.Text != "":
 			err = nil
 		case remote.Code == http.StatusNotFound || remote.Code == http.StatusForbidden:
 			err = fmt.Errorf("The OverSire daemon on %s is too old for this. Run oversire update there.", f.machine)

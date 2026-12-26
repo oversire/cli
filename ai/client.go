@@ -17,10 +17,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/oversire/cli/agentsecret"
-	"github.com/oversire/cli/config"
-	"github.com/oversire/cli/logbook"
-	"github.com/oversire/cli/settings"
+	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/obs"
+	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/wire"
 )
 
@@ -67,7 +67,7 @@ type Usage interface {
 type Options struct {
 	Path     string // <data>/ai.json: the passed Tests, the tested address, the count of the day
 	Settings *settings.Book
-	Vault    agentsecret.Vault // the key, in a service of its own
+	Vault    secret.Vault // the key, in a service of its own
 	HTTP     *http.Client
 	Start    Starter
 	Limits   Limits
@@ -535,5 +535,5 @@ func (c *Client) redact(ctx context.Context, text string) string {
 			text = strings.ReplaceAll(text, s, mask)
 		}
 	}
-	return logbook.Mask(text)
+	return obs.Mask(text)
 }

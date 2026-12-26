@@ -25,10 +25,14 @@ import (
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/eventlog"
-	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/fleet"
+
+	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/orders"
+	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
@@ -37,7 +41,6 @@ import (
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -156,7 +159,9 @@ type rows struct {
 	drafts []wire.EventDraft
 }
 
-func (r *rows) AddFor(_ context.Context, _ wire.DaemonSession, d wire.EventDraft) {
+func (r *rows) AddFor(ctx context.Context, _ wire.DaemonSession, d wire.EventDraft) { r.Add(ctx, d) }
+
+func (r *rows) Add(_ context.Context, d wire.EventDraft) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.drafts = append(r.drafts, d)
@@ -208,7 +213,7 @@ type rig struct {
 	books     *runbook.Definitions
 	writer    *capture.Writer
 	rows      *rows
-	oplog     *store.OpLog
+	oplog     *fleet.Records
 	q         *queue.Queue
 	acts      *action.Book
 	at        time.Time // the clock of the queue
@@ -258,7 +263,7 @@ func newRig(t *testing.T) *rig {
 	must(d.PutProject(t.Context(), poll.TrackerRead{Summary: app, FetchedAt: now, StatusOptions: options,
 		Items: []provider.Item{item("APP-1", "todo", "e2", "2", ""), child}, Epics: []provider.Epic{{ID: "e2", Key: "APP-E1", Title: "App"}}}, nil))
 
-	oplog, err := store.Open(filepath.Join(r.dir, "store.db"), clock)
+	oplog, err := fleet.Open(filepath.Join(r.dir, "store.db"), store.Shapes(), clock)
 	must(err)
 	t.Cleanup(func() { oplog.Close() })
 	r.set, err = settings.Open(settings.Options{Path: filepath.Join(r.dir, "settings.json"), Machine: "mbp", Rows: r.rows})
@@ -279,7 +284,7 @@ func newRig(t *testing.T) *rig {
 	must(err)
 	self.Port, err = strconv.Atoi(port)
 	must(err)
-	machines := group.NewStore(filepath.Join(r.dir, "group.json"), &secrets{}, nil, nil)
+	machines := fleet.NewRoster(filepath.Join(r.dir, "group.json"), &secrets{}, peertest.Remote{}, nil)
 	must(machines.EnsureCreated(self))
 	must(machines.Adopt(wire.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: wire.Group{ID: "g1", Home: "mbp",
 		Members: []wire.GroupMember{self, {Machine: "gone", Host: "127.0.0.1:1", Roles: []string{"serve"}}},
@@ -300,12 +305,14 @@ func newRig(t *testing.T) *rig {
 	r.rel = work.NewRelations(r.board, filepath.Join(r.dir, "relations.json"))
 	index := binding.NewIndex("mbp", nil)
 	binder := binding.NewBinder(binding.Options{Index: index, Settings: r.set, Now: clock,
-		Records: store.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, device),
+		Records: fleet.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, device),
 		Rows:    func(context.Context, server.Who, wire.EventDraft) error { return nil }})
 	r.desk = launch.NewDesk(launch.Options{Board: r.board, Settings: r.set, Agents: catalog, Binder: binder, Group: machines,
-		Links: store.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device), Now: clock})
-	sources := settings.ProjectSources{Projects: func() []provider.Project { return []provider.Project{fake, app} }}
-	r.books = runbook.NewDefinitions(runbook.DefOptions{Settings: r.set, Projects: settings.NewProjectActions(r.set, sources),
+		Links: fleet.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device), Now: clock})
+	sources := webserver.ProjectSources{Projects: func() []settings.Project {
+		return []settings.Project{fake.Ref.SettingsProject(fake.Identifier), app.Ref.SettingsProject(app.Identifier)}
+	}}
+	r.books = runbook.NewDefinitions(runbook.DefOptions{Settings: r.set, Projects: webserver.NewProjectActions(r.set, sources),
 		Tracked: sources.Projects, Machine: "mbp", Rows: r.rows, Agents: func() []string { return []string{"claude"} }})
 	must(r.books.Seed(t.Context()))
 	r.open()
@@ -315,7 +322,7 @@ func newRig(t *testing.T) *rig {
 // open makes a queue on a new open of the store, as a daemon start does.
 func (r *rig) open() {
 	r.t.Helper()
-	oplog, err := store.Open(filepath.Join(r.dir, "store.db"), clock)
+	oplog, err := fleet.Open(filepath.Join(r.dir, "store.db"), store.Shapes(), clock)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -370,7 +377,7 @@ func (r *rig) call(id, args, agent string) wire.AppCallResult {
 
 func put[T any](r *rig, collection, id string, v T) {
 	r.t.Helper()
-	if err := store.NewCollection[T](r.oplog, collection, device).Put(id, v); err != nil {
+	if err := fleet.NewCollection[T](r.oplog, collection, device).Put(id, v); err != nil {
 		r.t.Fatal(err)
 	}
 }
@@ -436,7 +443,7 @@ func (r *rig) lanes() string {
 // state gives the lane states that have a last start or an error, as one.
 func (r *rig) state() wire.QueueLaneState {
 	r.t.Helper()
-	all, err := store.NewCollection[wire.QueueLaneState](r.oplog, wire.CollectionQueueLaneState, device).All()
+	all, err := fleet.NewCollection[wire.QueueLaneState](r.oplog, wire.CollectionQueueLaneState, device).All()
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -981,7 +988,7 @@ func TestPlanChanges(t *testing.T) {
 	put(r, "suggestions", old.ID, old)
 	decided := func() (string, string, []int) {
 		t.Helper()
-		got, _, err := store.NewCollection[wire.Suggestion](r.oplog, "suggestions", device).Get("s1")
+		got, _, err := fleet.NewCollection[wire.Suggestion](r.oplog, "suggestions", device).Get("s1")
 		if err != nil {
 			t.Fatal(err)
 		}

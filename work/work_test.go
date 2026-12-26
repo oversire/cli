@@ -14,13 +14,14 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -51,7 +52,7 @@ func (silent) Timeline(context.Context, wire.ItemRef, []provider.StatusOption, s
 
 type noRows struct{}
 
-func (noRows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
+func (noRows) Add(context.Context, wire.EventDraft) {}
 
 // bare is a tracker with no capability.
 type bare struct{ provider.Tracker }
@@ -59,7 +60,7 @@ type bare struct{ provider.Tracker }
 type rig struct {
 	t        *testing.T
 	book     *action.Book
-	store    *store.OpLog
+	store    *fleet.Records
 	settings *settings.Book
 
 	f        *providertest.FakeTracker
@@ -95,7 +96,7 @@ func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider
 	must(err)
 	t.Cleanup(func() { m.Close() })
 	r := &rig{t: t, rows: &rows{}, at: now}
-	oplog, err := store.Open(filepath.Join(dir, "store.db"), func() time.Time {
+	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), func() time.Time {
 		if f := r.onHLC; f != nil {
 			r.onHLC = nil
 			f()
@@ -154,7 +155,7 @@ func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider
 			[]poll.ItemDiff{diff}))
 	}
 	read := now
-	must(store.NewCollection[wire.ReadMark](oplog, wire.CollectionReadMarks, device).Put("FAKE-1", wire.ReadMark{ID: "FAKE-1", ReadAt: &read}))
+	must(fleet.NewCollection[wire.ReadMark](oplog, wire.CollectionReadMarks, device).Put("FAKE-1", wire.ReadMark{ID: "FAKE-1", ReadAt: &read}))
 
 	var adapter provider.Provider = f
 	if wrap != nil {
@@ -179,7 +180,7 @@ func (r *rig) actions(dir string, clock func() time.Time) {
 	bindings := binding.NewIndex("mbp", nil)
 	oplog.OnApply(func(ops []wire.StoreOp, _ int) { bindings.Apply(ops) })
 	binder := binding.NewBinder(binding.Options{Index: bindings, Settings: set, Now: clock,
-		Records: store.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, device),
+		Records: fleet.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, device),
 		Rows: func(ctx context.Context, who server.Who, row wire.EventDraft) error {
 			r.board.Wrote(ctx, who, "worktree", &row, wire.VendorRefresh{})
 			return nil
@@ -250,7 +251,7 @@ func TestReads(t *testing.T) {
 	asSilent := func(f *providertest.FakeTracker) provider.Provider { return silent{f} }
 	asBare := func(f *providertest.FakeTracker) provider.Provider { return bare{f} }
 	northStar := func(r *rig) {
-		err := store.NewCollection[map[string]any](r.store, "memory", device).Put("vision-fake/p1", map[string]any{
+		err := fleet.NewCollection[map[string]any](r.store, "memory", device).Put("vision-fake/p1", map[string]any{
 			"id": "vision-fake/p1", "scope": "project", "text": "One small door.", "kind": "vision", "source": "user",
 			"updatedAt": "2026-10-01T08:00:00Z", "scopeRef": map[string]any{"kind": "project", "ref": map[string]any{
 				"account": map[string]any{"provider": "fake-tracker", "id": "fake"}, "id": "p1", "key": "FAKE"}}})
@@ -273,7 +274,7 @@ func TestReads(t *testing.T) {
 		if _, err := r.f.Attach(r.t.Context(), wire.ItemRef{ID: "w5"}, provider.Upload{Name: "log.txt", Data: []byte("x")}); err != nil {
 			r.t.Fatal(err)
 		}
-		err := store.NewCollection[wire.AIOutput](r.store, "ai-outputs", device).Put("enhance-review:FAKE-5",
+		err := fleet.NewCollection[wire.AIOutput](r.store, "ai-outputs", device).Put("enhance-review:FAKE-5",
 			wire.AIOutput{ID: "enhance-review:FAKE-5", Kind: "enhance-review", Subject: "FAKE-5", Body: json.RawMessage(`{"state":"ready"}`), At: now})
 		if err != nil {
 			r.t.Fatal(err)

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/internal/core/config"
 )
 
 type switchFile struct {

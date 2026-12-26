@@ -17,7 +17,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
@@ -68,7 +68,7 @@ func (g fakeMembers) Call(ctx context.Context, machine, method, path string, bod
 	if resp.StatusCode/100 != 2 {
 		var e struct{ Error string }
 		_ = json.NewDecoder(resp.Body).Decode(&e)
-		return &group.RemoteError{Code: resp.StatusCode, Message: e.Error}
+		return &fleet.RemoteError{Code: resp.StatusCode, Text: e.Error}
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
 }

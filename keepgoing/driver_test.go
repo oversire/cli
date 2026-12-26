@@ -86,7 +86,9 @@ func (f *fakeSessions) UpdateAuto(id string, fn func(*wire.SessionAuto)) bool {
 
 type fakeRows struct{ got []wire.EventDraft }
 
-func (f *fakeRows) Add(_ context.Context, _ string, d wire.EventDraft) { f.got = append(f.got, d) }
+func (f *fakeRows) AddSession(_ context.Context, _ string, d wire.EventDraft) {
+	f.got = append(f.got, d)
+}
 
 func (f *fakeRows) kinds() string {
 	var out []string

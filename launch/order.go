@@ -8,7 +8,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/orders"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/wire"
@@ -77,7 +77,7 @@ func (d *Desk) reach(ctx context.Context, machine string, limit time.Duration, m
 // Call calls the /v1 API of machine, and gives the error as a text for the user.
 func (d *Desk) Call(ctx context.Context, machine, method, path string, body, out any) error {
 	err := d.reach(ctx, machine, callWait, method, path, body, out)
-	remote, answered := errors.AsType[*group.RemoteError](err)
+	remote, answered := errors.AsType[*fleet.RemoteError](err)
 	switch {
 	case err == nil:
 		return nil

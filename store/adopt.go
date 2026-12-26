@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/internal/core/config"
 )
 
 // Adopter gives the memory files of the app to the jobs of the daemon (OVERSIRE-1256).

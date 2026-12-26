@@ -17,7 +17,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oversire/cli/link"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
@@ -192,11 +192,11 @@ func (c *cli) reviewReady(ctx context.Context, args []string) error {
 	if k == wire.ReviewPlan {
 		tab = "plan"
 	}
-	lp := link.Path{Route: "item/" + K + "/" + tab}
+	lp := fleet.LinkPath{Route: "item/" + K + "/" + tab}
 	if k == wire.ReviewCode {
 		if pb, ok := c.binding(ctx, d, K); ok && pb.Parent != "" {
 			// The code of a sub-item folds into the review of its parent.
-			lp = link.Path{Route: "item/" + strings.ToUpper(pb.Parent) + "/changes", Focus: K}
+			lp = fleet.LinkPath{Route: "item/" + strings.ToUpper(pb.Parent) + "/changes", Focus: K}
 		}
 	}
 	c.printLinks(ctx, d, lp)

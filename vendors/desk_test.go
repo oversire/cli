@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/proc"
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/actions"
 	"github.com/oversire/cli/provider/bigtimer"
@@ -57,8 +57,8 @@ func newDesk(t *testing.T) *deskWorld {
 	w.gh.On("GET", "user", providertest.Answer{Body: `{"id":1,"login":"ada","name":"Ada"}`})
 	fake := func(d provider.Descriptor) provider.Descriptor {
 		real := d.Make
-		d.Make = func(a provider.Account, env provider.Env) (provider.Provider, error) {
-			p, err := real(a, env)
+		d.Make = func(a provider.Account) (provider.Provider, error) {
+			p, err := real(a)
 			if err != nil {
 				return nil, err
 			}
@@ -74,12 +74,12 @@ func newDesk(t *testing.T) *deskWorld {
 		_, token := w.vault.values[account]
 		w.steps = append(w.steps, fmt.Sprintf("%s %s %v", name, account, token))
 	}
+	env := provider.Env{HTTP: http.DefaultClient, Runner: providertest.GH(w.gh), Gates: provider.NewGates(provider.GatesOptions{}),
+		Now: time.Now, Log: log}
 	w.desk = NewDesk(DeskOptions{
 		Accounts: w.a,
-		Providers: provider.NewRegistry(fake(plane.Descriptor()), fake(bigtimer.Descriptor()), github.Descriptor(), actions.Descriptor(),
-			fake(oversire.Descriptor(nil, nil))),
-		Env: provider.Env{HTTP: http.DefaultClient, Runner: providertest.GH(w.gh), Gates: provider.NewGates(provider.GatesOptions{}),
-			Now: time.Now, Log: log},
+		Providers: provider.NewRegistry(fake(plane.Descriptor(env)), fake(bigtimer.Descriptor(env)), github.Descriptor(env),
+			actions.Descriptor(env), fake(oversire.Descriptor(nil, nil))),
 		Rows: w.rows, Machine: "mba", Now: func() time.Time { return deskTime }, Log: log,
 		Forget: func(_ context.Context, workspace string) error {
 			step("forget", "plane:"+workspace)
@@ -498,8 +498,9 @@ func TestDeskLive(t *testing.T) {
 		t.Skip("set OVERSIRE_LIVE=1")
 	}
 	w := newDesk(t)
-	w.desk.o.Providers = provider.NewRegistry(plane.Descriptor(), bigtimer.Descriptor(), github.Descriptor(), actions.Descriptor())
-	w.desk.o.Env.Runner = proc.Local{}
+	env := provider.Env{HTTP: http.DefaultClient, Runner: proc.Local{}, Gates: provider.NewGates(provider.GatesOptions{}),
+		Now: time.Now, Log: slog.New(slog.NewTextHandler(&w.log, nil))}
+	w.desk.o.Providers = provider.NewRegistry(plane.Descriptor(env), bigtimer.Descriptor(env), github.Descriptor(env), actions.Descriptor(env))
 	for vendor, login := range map[string]struct {
 		token  string
 		values map[string]string

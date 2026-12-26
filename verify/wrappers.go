@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/config"
-	"github.com/oversire/cli/gitrepo"
+	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/gitremote"
 	"github.com/oversire/cli/wire"
 )
 
@@ -139,7 +139,7 @@ func (s *WrapperSync) check(ctx context.Context, dirs []string, settings func(ct
 		if err != nil {
 			continue
 		}
-		repo, ok := gitrepo.ParseRemote(remote)
+		repo, ok := gitremote.ParseRemote(remote)
 		if !ok {
 			continue
 		}

@@ -11,12 +11,12 @@ import (
 )
 
 // providers is the registry of the vendors: one line for each adapter.
-func providers(tickets *tracker.Store, web func() string) *provider.Registry {
+func providers(env provider.Env, tickets *tracker.Store, web func() string) *provider.Registry {
 	return provider.NewRegistry(
 		oversire.Descriptor(tickets, web),
-		plane.Descriptor(),
-		bigtimer.Descriptor(),
-		github.Descriptor(),
-		actions.Descriptor(),
+		plane.Descriptor(env),
+		bigtimer.Descriptor(env),
+		github.Descriptor(env),
+		actions.Descriptor(env),
 	)
 }

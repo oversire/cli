@@ -22,8 +22,8 @@ import (
 
 	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/internal/core/obs"
+	"github.com/oversire/cli/internal/core/shellcmd"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/shellcmd"
 	"github.com/oversire/cli/testmap"
 	"github.com/oversire/cli/wire"
 )
@@ -214,7 +214,7 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 		return wire.VerifyRunAnswer{}, server.Refuse(server.Invalid, "The folder %s does not exist.", req.Dir)
 	}
 	req.Dir = dir
-	tool, compiles := Describe(req.Argv)
+	tool, compiles := shellcmd.Describe(req.Argv)
 	build := leavesProduct(req.Argv)
 	run := wire.VerifyRun{
 		ID: newID("vr_"), Dir: dir, Command: joinArgv(req.Argv), Tool: tool, Full: true, Machine: b.o.Machine, Requester: b.o.Machine,

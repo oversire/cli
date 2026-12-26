@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
@@ -226,7 +226,7 @@ func (c *Cleaner) removeSpace(ctx context.Context, key string, l wire.CleanupLin
 	ctx, cancel := context.WithTimeout(ctx, removeWait)
 	defer cancel()
 	err = c.o.Group.Call(ctx, m.name, http.MethodDelete, "/v1/workspaces/"+url.PathEscape(w.ID), body, nil)
-	if errors.Is(err, group.ErrOffline) {
+	if errors.Is(err, fleet.ErrDown) {
 		return "", fmt.Errorf("%s is offline.", m.name)
 	}
 	if err != nil {

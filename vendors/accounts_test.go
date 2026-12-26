@@ -112,7 +112,7 @@ func (e *env) rows() (rows []string) {
 }
 
 // seed puts tracker accounts in the store. A row with no token is an account of an older index with no token.
-func (e *env) seed(rows ...secret) {
+func (e *env) seed(rows ...tokenRow) {
 	e.t.Helper()
 	for _, s := range rows {
 		switch {
@@ -145,17 +145,17 @@ func (e *env) token(name string) string {
 	return v
 }
 
-// secret is one account with its token.
-type secret struct {
+// tokenRow is one account with its token.
+type tokenRow struct {
 	account wire.AccountID
 	values  map[string]string
 	token   string
 }
 
 // acct makes a secret. name is <provider>:<id>.
-func acct(name, value, token string) secret {
+func acct(name, value, token string) tokenRow {
 	provider, id, _ := strings.Cut(name, ":")
-	return secret{wire.AccountID{Provider: provider, ID: id}, map[string]string{"v": value}, token}
+	return tokenRow{wire.AccountID{Provider: provider, ID: id}, map[string]string{"v": value}, token}
 }
 
 func TestCurrent(t *testing.T) {

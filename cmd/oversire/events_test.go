@@ -15,10 +15,10 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/store"
-	webstream "github.com/oversire/cli/internal/server"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -177,7 +177,7 @@ func newTailHome(t *testing.T, c *cli) *tailHome {
 		t.Fatal(err)
 	}
 	h := &tailHome{t: t, db: db, log: tailLog{log, make(chan int64, 8)}, conns: make(chan *websocket.Conn, 8)}
-	stream := webstream.NewStream(h.log, webstream.NewSignals(), "test")
+	stream := webserver.NewStream(h.log, webserver.NewSignals(), "test")
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/stream", func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)
@@ -185,7 +185,7 @@ func newTailHome(t *testing.T, c *cli) *tailHome {
 			return
 		}
 		h.conns <- conn
-		_ = stream.Serve(context.Background(), conn, webstream.NewClient(), func([]byte) {})
+		_ = stream.Serve(context.Background(), conn, webserver.NewClient(), func([]byte) {})
 	})
 	mux.HandleFunc("GET /v1/events/rows", func(w http.ResponseWriter, r *http.Request) {
 		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)

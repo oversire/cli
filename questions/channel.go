@@ -145,7 +145,7 @@ func (c *Channel) WithPlans(p Plans) *Channel {
 
 // EventAdder takes the event rows (capture.Writer).
 type EventAdder interface {
-	Add(ctx context.Context, session string, d wire.EventDraft)
+	AddSession(ctx context.Context, session string, d wire.EventDraft)
 }
 
 // WithEvents writes a question.answered row for each answer that the daemon types.
@@ -882,7 +882,7 @@ func (c *Channel) answered(ctx context.Context, s wire.DaemonSession, q wire.Dae
 		text = q.Items[0].Text
 	}
 	payload, _ := json.Marshal(map[string]any{"question": text, "waitedSec": int(now.Sub(q.AskedAt).Round(time.Second) / time.Second), "channel": "app"})
-	c.events.Add(ctx, s.ID, wire.EventDraft{ID: "question:" + q.ID + ":answered", At: now, Kind: wire.KindQuestionAnswered,
+	c.events.AddSession(ctx, s.ID, wire.EventDraft{ID: "question:" + q.ID + ":answered", At: now, Kind: wire.KindQuestionAnswered,
 		ActorType: wire.ActorHuman, Via: "app", Summary: "You answered: " + text, Payload: payload})
 }
 

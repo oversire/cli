@@ -378,7 +378,7 @@ func (p *Poller) repoJob(kind jobKind, d provider.Descriptor, repo string, recor
 	}
 	values["repos"] = repo
 	id := wire.AccountID{Provider: d.ID, ID: cmp.Or(values["owner"], name)}
-	adapter, err := p.c.Registry.Make(provider.Account{ID: id, Values: values}, p.c.Env)
+	adapter, err := p.c.Registry.Make(provider.Account{ID: id, Values: values})
 	if err != nil {
 		p.account(id).err = err.Error()
 		p.c.Env.Log.Warn("poll: no adapter", "repo", repo, "err", err)

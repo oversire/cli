@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/proc"
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/actions"
 	"github.com/oversire/cli/provider/bigtimer"
@@ -86,7 +86,7 @@ type world struct {
 	environ map[string]string
 }
 
-func secretRow(name, token string, values map[string]string) secret {
+func secretRow(name, token string, values map[string]string) tokenRow {
 	a := acct(name, "", token)
 	a.values = values
 	return a
@@ -97,8 +97,8 @@ func link(identifier, name string) wire.VendorProjectLink {
 	return wire.VendorProjectLink{Identifier: identifier, Account: wire.AccountID{Provider: p, ID: id}}
 }
 
-func defaultRows() []secret {
-	return []secret{
+func defaultRows() []tokenRow {
+	return []tokenRow{
 		secretRow("plane:ocral", planeToken, map[string]string{"workspace": "ocral"}),
 		secretRow("github:oversire", "", nil),
 		secretRow("github-actions:oversire", "", nil),
@@ -121,7 +121,7 @@ func writeBinary(t *testing.T, path, version string) {
 
 // newWorld has plane-cli and gh in the PATH folder. It saves the tracker accounts. The plan has the links and the
 // owners of the GitHub rows.
-func newWorld(t *testing.T, accounts []secret, links *[]wire.VendorProjectLink) *world {
+func newWorld(t *testing.T, accounts []tokenRow, links *[]wire.VendorProjectLink) *world {
 	t.Helper()
 	w := &world{env: newEnv(t), run: &fakeRunner{exit: proc.Exit{Stdout: []byte("[]\n"), Took: 840 * time.Millisecond}},
 		rows: &fakeRows{}, paths: t.TempDir(), root: t.TempDir(),
@@ -148,8 +148,8 @@ func (w *world) newCalls(install *Installer) {
 	}
 	calls := NewCalls(CallsOptions{
 		Accounts: w.a,
-		Providers: provider.NewRegistry(plane.Descriptor(), bigtimer.Descriptor(), github.Descriptor(), actions.Descriptor(),
-			oversire.Descriptor(nil, nil)),
+		Providers: provider.NewRegistry(plane.Descriptor(provider.Env{}), bigtimer.Descriptor(provider.Env{}), github.Descriptor(provider.Env{}),
+			actions.Descriptor(provider.Env{}), oversire.Descriptor(nil, nil)),
 		Run: w.run, Install: install, Rows: w.rows, Machine: "mba",
 		Environ: func(k string) string { return w.environ[k] },
 		Paths:   []string{w.paths}, Now: time.Now,
@@ -197,7 +197,7 @@ func TestTakeDecides(t *testing.T) {
 		c.from = "mbp"
 		return c
 	}
-	noToken := []secret{secretRow("plane:ocral", "", map[string]string{"workspace": "ocral"}), secretRow("github:oversire", "", nil)}
+	noToken := []tokenRow{secretRow("plane:ocral", "", map[string]string{"workspace": "ocral"}), secretRow("github:oversire", "", nil)}
 	ownCopy := func(version string) func(*world) {
 		return func(w *world) { writeBinary(w.t, filepath.Join(w.root, "plane", version, "plane-cli"), version) }
 	}
@@ -206,7 +206,7 @@ func TestTakeDecides(t *testing.T) {
 		call    vcall
 		setup   func(*world)
 		noLinks bool
-		rows    []secret
+		rows    []tokenRow
 		status  wire.AppCallStatus // "": ok
 		summary string
 		data    string // a part of the data of the answer

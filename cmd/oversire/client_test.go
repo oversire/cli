@@ -8,6 +8,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+
+	"github.com/oversire/cli/internal/fleet"
+
 	goruntime "runtime"
 	"slices"
 	"strconv"
@@ -16,8 +19,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/config"
-	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/core/config"
+
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -29,8 +34,8 @@ func init() {
 // fakeTarget is a daemon of the group on the tailnet, as a paired CLI sees it.
 type fakeTarget struct {
 	srv      *httptest.Server
-	store    *group.Store
-	joins    *group.Joins
+	store    *fleet.Roster
+	joins    *fleet.Joins
 	requests chan string
 	mu       sync.Mutex
 	features []string
@@ -45,16 +50,17 @@ func newFakeTarget(t *testing.T, extra ...server.Route) *fakeTarget {
 	ft.srv = httptest.NewServer(mux)
 	t.Cleanup(ft.srv.Close)
 	port := ft.srv.Listener.Addr().(*net.TCPAddr).Port
-	ft.store = group.NewStore(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, nil, nil)
+	ft.store = fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil)
 	if err := ft.store.EnsureCreated(wire.GroupMember{Machine: "mbp", Host: "127.0.0.1", Port: port}); err != nil {
 		t.Fatal(err)
 	}
-	ft.joins = group.NewJoins(ft.store, func() {
+	ft.joins = fleet.NewJoins(ft.store, peer.New(http.DefaultClient), nil, func() {
 		if p := ft.joins.Pending(); len(p) > 0 {
 			ft.requests <- p[len(p)-1].Request
 		}
 	}, nil)
-	routes := append(ft.joins.Routes(), group.NewSyncer(ft.store, nil, nil).Routes()...)
+	routes := append(webserver.JoinRoutes(ft.joins, ft.store.Self),
+		webserver.GroupRoutes(ft.store, fleet.NewSyncer(ft.store, peer.New(http.DefaultClient), nil, nil), nil)...)
 	routes = append(routes,
 		server.Route{Pattern: "GET /v1/whoami", Access: server.Public, Handle: func(w http.ResponseWriter, r *http.Request) {
 			id, _ := ft.store.Info()
@@ -82,7 +88,7 @@ func (ft *fakeTarget) gate(r server.Route) http.HandlerFunc {
 		var caller server.Caller
 		has := false
 		if tok, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer "); ok {
-			if caller, has = ft.store.Verify(tok); !has && r.Access != server.Public {
+			if caller, has = (webserver.Devices{DeviceRoster: ft.store}).Verify(tok); !has && r.Access != server.Public {
 				server.WriteError(w, http.StatusUnauthorized, "the credential is not valid")
 				return
 			}

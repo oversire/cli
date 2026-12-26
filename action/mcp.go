@@ -226,7 +226,7 @@ func (m *mcp) call(r *http.Request, params json.RawMessage) (any, *rpcError) {
 	if in.Arguments.Action == "docs" {
 		var texts []string
 		for _, s := range specs {
-			texts = append(texts, s.info().Text())
+			texts = append(texts, info(s).Text())
 		}
 		return toolResult(strings.Join(texts, "\n\n"), false), nil
 	}
@@ -247,7 +247,7 @@ func (m *mcp) run(r *http.Request, s Spec, input json.RawMessage) mcpResult {
 	// The table refuses a human-only action. Its args do not matter.
 	if !s.HumanOnly {
 		if err := Check(s.Args, input); err != nil {
-			return toolResult(err.Error()+"\n\n"+s.info().Text(), true)
+			return toolResult(err.Error()+"\n\n"+info(s).Text(), true)
 		}
 	}
 	session, _, _ := strings.Cut(r.Header.Get(mcpSession), ".")
@@ -256,7 +256,7 @@ func (m *mcp) run(r *http.Request, s Spec, input json.RawMessage) mcpResult {
 	res, err := m.book.command(r.Context(), s, who, mayHop(r), in, obs.Current(r.Context()))
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
-		return toolResult(s.timeoutText("The daemon", input), true)
+		return toolResult(timeoutText(s, "The daemon", input), true)
 	case err != nil:
 		return toolResult(err.Error(), true)
 	}

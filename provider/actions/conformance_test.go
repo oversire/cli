@@ -16,7 +16,7 @@ func TestConformance(t *testing.T) {
 		replays = append(replays, replay)
 		r := newRig(t)
 		r.env.Runner, r.env.CacheDir = replay, ""
-		p, err := provider.NewRegistry(Descriptor()).Make(account(), r.env)
+		p, err := provider.NewRegistry(Descriptor(r.env)).Make(account())
 		if err != nil {
 			t.Fatal(err)
 		}

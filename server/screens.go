@@ -10,17 +10,12 @@ import (
 	"slices"
 	"time"
 
+	webserver "github.com/oversire/cli/internal/server"
+
 	"github.com/oversire/cli/wire"
 )
 
-// Screen is a client of /v1/connect or /v1/stream that told what it can show (notice.json ClientState).
-type Screen struct {
-	ID             uint64
-	Caller         Caller
-	Notices, Links bool
-	InputAt        time.Time // the last input of the user
-	Stream         bool      // a page on /v1/stream: it takes no status light
-}
+type Screen = webserver.Screen
 
 // Screens gives the clients that sent their state, the best first: a shim or an app before a page, then the
 // latest input.

@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/proc"
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -233,7 +233,7 @@ type rig struct {
 	launch *fakeLauncher
 	clock  *clock
 	store  string
-	run    Runner // proc.Local when nil
+	run    proc.Runner // proc.Local when nil
 	// bindings are the worktree bindings. Set them before r.engine.
 	bindings fakeBindings
 	events   []wire.ReviewEvent
@@ -270,7 +270,7 @@ func (f fakeBindings) Children(parent string) []wire.WorktreeBinding {
 }
 
 // Add takes the event rows of the engine.
-func (r *rig) Add(_ context.Context, session string, d wire.EventDraft) {
+func (r *rig) AddSession(_ context.Context, session string, d wire.EventDraft) {
 	r.mu.Lock()
 	if r.from == nil {
 		r.from = map[string]string{}
@@ -302,7 +302,7 @@ func newRig(t *testing.T, roots ...string) *rig {
 
 // engine makes an engine on the store and the fakes of r, as a daemon restart does.
 func (r *rig) engine(roots ...string) *Engine {
-	var run Runner = proc.Local{}
+	var run proc.Runner = proc.Local{}
 	if r.run != nil {
 		run = r.run
 	}

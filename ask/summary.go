@@ -14,7 +14,7 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/automation"
-	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/term"
 	"github.com/oversire/cli/wire"
@@ -232,10 +232,10 @@ func (s *Summaries) call(ctx context.Context, in sessionArgs, method, rest strin
 	ctx, cancel := context.WithTimeout(ctx, aiWait)
 	defer cancel()
 	err := s.o.Group.Call(ctx, in.Machine, method, "/v1/sessions/"+url.PathEscape(in.ID)+rest, body, out)
-	remote, ok := errors.AsType[*group.RemoteError](err)
+	remote, ok := errors.AsType[*fleet.RemoteError](err)
 	switch {
-	case ok && remote.Message != "":
-		return action.NotAllowed("%s", remote.Message)
+	case ok && remote.Text != "":
+		return action.NotAllowed("%s", remote.Text)
 	case ok && (remote.Code == http.StatusNotFound || remote.Code == http.StatusMethodNotAllowed):
 		return fmt.Errorf("Update oversire on %s.", in.Machine)
 	}

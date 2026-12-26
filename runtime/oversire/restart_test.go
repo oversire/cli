@@ -7,13 +7,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	agentvisor "github.com/trebi-ai/agent-visor"
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/proc"
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/wire"
 )
@@ -122,14 +123,52 @@ func TestRestartDuringTurn(t *testing.T) {
 	rec.wait(t, ref.ID, wire.SessionDone)
 }
 
-// TestBootAfterOtherSessions boots when the last events of the visor belong to a session of
-// another backend. The filtered replay never gets to the visor head.
+// spyHost records each Events call. A hook runs one time in the replay of a session.
+type spyHost struct {
+	Host
+	mu            sync.Mutex
+	calls         []eventsCall
+	atUsage, atEv func()
+}
+
+type eventsCall struct {
+	session string
+	after   uint64
+}
+
+func (h *spyHost) SessionUsage(ctx context.Context, id string) (agentvisor.SessionUsage, error) {
+	if f := h.atUsage; f != nil {
+		h.atUsage = nil
+		f()
+	}
+	return h.Host.SessionUsage(ctx, id)
+}
+
+func (h *spyHost) Events(ctx context.Context, f agentvisor.Filter, after uint64) (*agentvisor.EventStream, error) {
+	h.mu.Lock()
+	h.calls = append(h.calls, eventsCall{f.Session, after})
+	h.mu.Unlock()
+	if run := h.atEv; run != nil && f.Session != "" {
+		h.atEv = nil
+		run()
+	}
+	return h.Host.Events(ctx, f, after)
+}
+
+// TestBootAfterOtherSessions boots when the last events of the visor belong to a session of another
+// backend. Boot reads only the events of its own sessions, and none of a session that ended long ago.
 func TestBootAfterOtherSessions(t *testing.T) {
 	t.Parallel()
 	f := setup(t, chat, Options{})
 	ctx := context.Background()
 	ref := f.launch(t, "A-1", runtime.Order{ID: "o1"})
 	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	ended := f.launch(t, "A-2", runtime.Order{ID: "o2"})
+	f.rec.wait(t, ended.ID, wire.SessionWaitingInput)
+	if err := f.rt.Stop(ctx, ended); err != nil {
+		t.Fatal(err)
+	}
+	f.rec.wait(t, ended.ID, wire.SessionDone)
 	other, err := f.visor.Start(ctx, agentvisor.StartSpec{Harness: "fake", WorkingDir: t.TempDir(), Prompt: "hi"})
 	if err != nil {
 		t.Fatal(err)
@@ -139,18 +178,80 @@ func TestBootAfterOtherSessions(t *testing.T) {
 		return err == nil && s.State == agentvisor.StateIdle
 	})
 	f.rt.Close(ctx)
+	info, err := f.visor.Info(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vid, _ := f.rt.visorID(ref.ID)
 
-	rec := &recorder{}
-	rt := New(Options{Runner: "r1", DataDir: f.data, Fake: true}, f.visor, proc.Local{}, rec)
+	rec, host := &recorder{}, &spyHost{Host: f.visor}
+	rt := New(Options{Runner: "r1", DataDir: f.data, Fake: true}, host, proc.Local{}, rec)
+	rt.now = func() time.Time { return time.Now().Add(forget + time.Hour) }
 	t.Cleanup(func() { rt.Close(context.Background()) })
-	began := time.Now()
 	if err := rt.Boot(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if took := time.Since(began); took >= replayQuiet {
-		t.Fatalf("boot took %s", took)
-	}
 	if s, ok := rec.latest(ref.ID); !ok || s.State != wire.SessionWaitingInput {
 		t.Fatalf("after boot %#v", s)
+	}
+	if rt.Known(ended.ID) {
+		t.Fatal("a session that ended long ago is back")
+	}
+	want := []eventsCall{{vid, 0}, {"", info.Seq}}
+	if !slices.Equal(host.calls, want) {
+		t.Fatalf("events calls %v, want %v", host.calls, want)
+	}
+}
+
+// TestBootAppliesEachEventOnce runs a turn while Boot reads the events of the session.
+func TestBootAppliesEachEventOnce(t *testing.T) {
+	t.Parallel()
+	for name, hook := range map[string]func(h *spyHost, turn func()){
+		"before the last seq is read": func(h *spyHost, turn func()) { h.atUsage = turn },
+		"after the last seq is read":  func(h *spyHost, turn func()) { h.atEv = turn },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t, chat, Options{})
+			ctx := context.Background()
+			ref := f.launch(t, "A-1", runtime.Order{ID: "o1"})
+			f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+			f.rt.Close(ctx)
+			vid, _ := f.rt.visorID(ref.ID)
+
+			host := &spyHost{Host: f.visor}
+			hook(host, func() {
+				if _, err := f.visor.Send(ctx, vid, agentvisor.Input{Text: "more"}); err != nil {
+					t.Error(err)
+				}
+				waitFor(t, func() bool {
+					s, err := f.visor.Session(ctx, vid)
+					return err == nil && s.Turns == 2 && s.State == agentvisor.StateIdle
+				})
+			})
+			rt := New(Options{Runner: "r1", DataDir: f.data, Fake: true}, host, proc.Local{}, &recorder{})
+			t.Cleanup(func() { rt.Close(context.Background()) })
+			if err := rt.Boot(ctx); err != nil {
+				t.Fatal(err)
+			}
+			want := []string{"> go", "turn 1", "> more", "turn 2"}
+			var lines []string
+			waitFor(t, func() bool {
+				lines, _ = rt.Read(ctx, ref, 10)
+				return len(lines) >= len(want)
+			})
+			// A later turn shows that no event of the second turn comes again.
+			if err := rt.Send(ctx, wire.SendPayload{Session: ref, Text: "last"}); err != nil {
+				t.Fatal(err)
+			}
+			want = append(want, "> last", "turn 3")
+			waitFor(t, func() bool {
+				lines, _ = rt.Read(ctx, ref, 10)
+				return slices.Contains(lines, "turn 3")
+			})
+			if !slices.Equal(lines, want) {
+				t.Fatalf("lines %q, want %q", lines, want)
+			}
+		})
 	}
 }

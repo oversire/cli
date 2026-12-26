@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/projecticon"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/settings"
 )
 
 func TestProjectLookAndIcon(t *testing.T) {

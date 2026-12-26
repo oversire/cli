@@ -46,7 +46,7 @@ func (b BookInput) Input(ctx context.Context, now time.Time) (Input, error) {
 	return in, nil
 }
 
-// Git is the git runner (review.Git).
+// Git is the git runner (proc.Git).
 type Git interface {
 	Run(ctx context.Context, dir string, args ...string) (string, error)
 }

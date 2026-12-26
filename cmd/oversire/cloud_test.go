@@ -22,12 +22,14 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/agentsecret"
-	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/fleet"
+
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
@@ -274,7 +276,7 @@ func testAccount(t *testing.T, hubURL string, client *http.Client) *hub.Account 
 	rows := eventstest.Open(t, time.Now)
 	account, err := hub.NewAccount(hub.AccountOptions{
 		Path:  filepath.Join(dir, "cloud.json"),
-		Vault: agentsecret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(dir, "v"), func(string) (string, error) { return "", exec.ErrNotFound }),
+		Vault: secret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(dir, "v"), func(string) (string, error) { return "", exec.ErrNotFound }),
 		HTTP:  client, Name: "mbp", Human: "me@example.com", Home: func() (bool, string) { return true, "mbp" },
 		Tracks: func() ([]string, []string) { return nil, nil }, Status: func() hub.Live { return hub.Live{State: "live"} },
 		Rows: rows, Now: time.Now, Log: slog.New(slog.DiscardHandler),
@@ -446,7 +448,7 @@ func TestCloudStateSync(t *testing.T) {
 	data := filepath.Join(dir, "data")
 
 	// The fake cloud: a real store, and the socket of the hints.
-	log, err := store.Open(filepath.Join(dir, "cloud.db"), time.Now)
+	log, err := fleet.Open(filepath.Join(dir, "cloud.db"), store.Shapes(), time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -456,7 +458,7 @@ func TestCloudStateSync(t *testing.T) {
 	var sock *websocket.Conn
 	held := make(chan struct{}) // the first read waits for it
 	mux := http.NewServeMux()
-	for _, r := range store.NewRoutes(log, cloudHome{}, nil).Routes() {
+	for _, r := range webserver.StoreRoutes(log, cloudHome{}) {
 		mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
 			mu.Lock()
 			calls = append(calls, req.Method)
@@ -515,7 +517,7 @@ func TestCloudStateSync(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	vault := agentsecret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(data, "cloud-secrets"), func(string) (string, error) { return "", exec.ErrNotFound })
+	vault := secret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(data, "cloud-secrets"), func(string) (string, error) { return "", exec.ErrNotFound })
 	if err := vault.Set(context.Background(), "A", "account-token"); err != nil {
 		t.Fatal(err)
 	}

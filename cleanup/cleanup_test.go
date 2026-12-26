@@ -23,18 +23,19 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/gitwatch"
-	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
+	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -541,7 +542,7 @@ func newRig(t *testing.T) *rig {
 	read.Items[3].ParentID = "i3"
 	r.must(d.PutProject(t.Context(), read, nil))
 
-	oplog, err := store.Open(filepath.Join(root, "state", "store.db"), time.Now)
+	oplog, err := fleet.Open(filepath.Join(root, "state", "store.db"), store.Shapes(), time.Now)
 	r.must(err)
 	t.Cleanup(func() { oplog.Close() })
 	r.set, err = settings.Open(settings.Options{Path: filepath.Join(root, "state", "settings.json"), Machine: "mbp", Rows: noRows{}})
@@ -555,7 +556,7 @@ func newRig(t *testing.T) *rig {
 	self := wire.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
 	self.Port, err = strconv.Atoi(port)
 	r.must(err)
-	machines := group.NewStore(filepath.Join(root, "state", "group.json"), &secrets{}, nil, nil)
+	machines := fleet.NewRoster(filepath.Join(root, "state", "group.json"), &secrets{}, peertest.Remote{}, nil)
 	r.must(machines.EnsureCreated(self))
 	r.must(machines.Adopt(wire.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: wire.Group{ID: "g1", Home: "mbp",
 		Members: []wire.GroupMember{self, {Machine: "mini", Host: mini.url, Roles: []string{"serve"}}},
@@ -569,7 +570,7 @@ func newRig(t *testing.T) *rig {
 			return wire.VendorRefreshAnswer{}, nil
 		}})
 	desk := launch.NewDesk(launch.Options{Board: board, Settings: r.set, Bindings: r.index, Group: machines,
-		Links: store.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, func() string { return "mbp" }), Now: time.Now})
+		Links: fleet.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, func() string { return "mbp" }), Now: time.Now})
 	runs := runbook.NewRuns(machines, runbook.NewStarter(runbook.StartOptions{Desk: desk, Board: board}), nil)
 	reviews := review.NewEngine(review.Deps{Store: review.NewStore(filepath.Join(root, "state", "reviews")), Git: review.NewGit(proc.Local{}),
 		Sessions: noSessions{}, Machine: "mbp"})
@@ -662,4 +663,4 @@ func (r *rig) edit(s settings.Section, change func(map[string]any)) {
 
 type noRows struct{}
 
-func (noRows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
+func (noRows) Add(context.Context, wire.EventDraft) {}

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/core/shellcmd"
 	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/wire"
 )
@@ -89,7 +90,7 @@ func (p *Placer) Heavy(ctx context.Context, in Input, full bool) bool {
 	if d, err := p.l.PassDurationsFor(ctx, in.Repo, joinArgv(in.Argv), heavySample); err == nil && len(d) >= commandPasses {
 		return time.Duration(median(d))*time.Millisecond >= heavyMedian
 	}
-	tool, _ := Describe(in.Argv)
+	tool, _ := shellcmd.Describe(in.Argv)
 	d, err := p.l.PassDurations(ctx, in.Repo, tool, heavySample)
 	if err != nil {
 		return false
@@ -101,7 +102,7 @@ func (p *Placer) Heavy(ctx context.Context, in Input, full bool) bool {
 // fullSuite tells if a command runs all tests. Go has a `...` package. Swift has no --filter or --skip.
 // Other known test commands have no argument after the tool words. A flag value counts as an argument, so the answer is false then.
 func fullSuite(argv []string) bool {
-	tool, _ := Describe(argv)
+	tool, _ := shellcmd.Describe(argv)
 	if len(argv) == 0 || leavesProduct(argv) {
 		return false
 	}
@@ -114,7 +115,7 @@ func fullSuite(argv []string) bool {
 			return a == "--filter" || a == "--skip" || strings.HasPrefix(a, "--filter=") || strings.HasPrefix(a, "--skip=")
 		})
 	}
-	if _, ok := classify(path.Base(argv[0]), args); !ok {
+	if _, ok := shellcmd.Action(path.Base(argv[0]), args); !ok {
 		return false
 	}
 	// Describe gives "<program> <action>" or the program alone.

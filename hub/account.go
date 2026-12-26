@@ -18,8 +18,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/agentsecret"
-	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -53,7 +53,7 @@ type Live struct {
 // AccountOptions configures the Account. All fields are necessary.
 type AccountOptions struct {
 	Path   string // <data>/cloud.json
-	Vault  agentsecret.Vault
+	Vault  secret.Vault
 	HTTP   *http.Client
 	Home   func() (self bool, name string) // name is the home machine
 	Name   string                          // the name of this machine

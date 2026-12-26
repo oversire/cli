@@ -18,8 +18,8 @@ import (
 	visorcli "github.com/trebi-ai/agent-visor/cli"
 
 	"github.com/oversire/cli/agentaccount"
-	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/runtime/oversire"
@@ -115,7 +115,7 @@ func (c *cli) openSessions(ctx context.Context, cfg config.Config, data string, 
 	sock := filepath.Join(home, "visor.sock")
 	l := &localSessions{sock: sock, log: c.log}
 	var backends []agentvisor.Backend
-	if exe, ok := orca.FindCLI(); ok {
+	if exe, ok := c.findOrca(); ok {
 		// The backend follows the Orca sessions of the visor and adopts the agents that the user starts in Orca.
 		l.gate = orca.NewPollGate(vorca.ExecRunner{}, time.Now)
 		b, err := vorca.New(vorca.Options{

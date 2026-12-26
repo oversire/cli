@@ -7,7 +7,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/oversire/cli/store"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/wire"
 )
 
@@ -120,7 +120,7 @@ func (e *Enhance) put(r review) error {
 	}
 	for {
 		err := e.o.Reviews.Put(reviewKind, r.Subject, "", r, keep)
-		var invalid *store.InvalidError
+		var invalid *fleet.InvalidError
 		if !errors.As(err, &invalid) || len(cuts) == 0 {
 			return err
 		}

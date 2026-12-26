@@ -14,6 +14,7 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
+	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/wire"
 )
 
@@ -60,7 +61,7 @@ func TestStoreRoundTripsQuotesAndNewLines(t *testing.T) {
 		t.Run("goos="+goos, func(t *testing.T) {
 			dir := t.TempDir()
 			sec := &fakeSecurity{}
-			s, err := NewStore(NewKeychain(sec, goos, Service, filepath.Join(dir, "agent-secrets"), noLook), filepath.Join(dir, "agent-secrets.json"), nil)
+			s, err := NewStore(secret.NewKeychain(sec, goos, Service, filepath.Join(dir, "agent-secrets"), noLook), filepath.Join(dir, "agent-secrets.json"), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -84,7 +85,7 @@ func TestStoreRoundTripsQuotesAndNewLines(t *testing.T) {
 				t.Fatalf("index mode = %v, %v", fi.Mode(), err)
 			}
 			// A new Store reads the index again.
-			s2, err := NewStore(NewKeychain(sec, goos, Service, filepath.Join(dir, "agent-secrets"), noLook), filepath.Join(dir, "agent-secrets.json"), nil)
+			s2, err := NewStore(secret.NewKeychain(sec, goos, Service, filepath.Join(dir, "agent-secrets"), noLook), filepath.Join(dir, "agent-secrets.json"), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -98,8 +99,8 @@ func TestStoreRoundTripsQuotesAndNewLines(t *testing.T) {
 func TestKeychainServicesKeepTheirOwnValues(t *testing.T) {
 	sec, dir, ctx := &fakeSecurity{}, t.TempDir(), context.Background()
 	services := []string{Service, "oversire.other"}
-	vault := func(service string) *Keychain {
-		return NewKeychain(sec, "darwin", service, filepath.Join(dir, service), noLook)
+	vault := func(service string) *secret.Keychain {
+		return secret.NewKeychain(sec, "darwin", service, filepath.Join(dir, service), noLook)
 	}
 	for _, s := range services {
 		if err := vault(s).Set(ctx, "one", "value of "+s); err != nil {
@@ -116,7 +117,7 @@ func TestKeychainServicesKeepTheirOwnValues(t *testing.T) {
 func TestStoreDeleteAndDropAgent(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
-	s, err := NewStore(NewKeychain(nil, "", Service, dir, noLook), filepath.Join(dir, "index.json"), func() time.Time { return now })
+	s, err := NewStore(secret.NewKeychain(nil, "", Service, dir, noLook), filepath.Join(dir, "index.json"), func() time.Time { return now })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +150,7 @@ func TestStoreDeleteAndDropAgent(t *testing.T) {
 
 // countVault counts the reads of each account.
 type countVault struct {
-	Vault
+	secret.Vault
 	gets map[string]int
 }
 
@@ -169,7 +170,7 @@ func oldIndex(t *testing.T) (dir string, v *countVault) {
 	if err := os.WriteFile(filepath.Join(dir, "index.json"), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	v = &countVault{Vault: NewKeychain(nil, "", Service, filepath.Join(dir, "v"), noLook), gets: map[string]int{}}
+	v = &countVault{Vault: secret.NewKeychain(nil, "", Service, filepath.Join(dir, "v"), noLook), gets: map[string]int{}}
 	ctx := context.Background()
 	for acct, value := range map[string]string{
 		"shared/claude/ANTHROPIC_AUTH_TOKEN":        "sk-ant-api-OLD-VALUE",

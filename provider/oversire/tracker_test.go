@@ -6,9 +6,13 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -181,7 +185,9 @@ func TestWrites(t *testing.T) {
 }
 
 // A write while the home moves is a conflict with its own text.
-func TestFrozenWrite(t *testing.T) {
+// tickets gives an empty ticket store.
+func tickets(t *testing.T) *tracker.Store {
+	t.Helper()
 	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "core.db"))
 	must(t, err)
 	t.Cleanup(func() { _ = db.Close() })
@@ -189,7 +195,81 @@ func TestFrozenWrite(t *testing.T) {
 	must(t, err)
 	s := tracker.New(db, log, t.TempDir(), time.Now)
 	must(t, db.Migrate(t.Context(), "tracker", s.Module().Schema))
-	p, err := oversire.Descriptor(s, func() string { return "" }).Make(provider.Account{ID: oversiretest.Account}, provider.Env{})
+	return s
+}
+
+// A new home copies the rows and the files of the old home. The old home refuses writes until it releases them.
+func TestHomeTakesTickets(t *testing.T) {
+	old, taken := tickets(t), tickets(t)
+	from, to := oversire.NewHome(old), oversire.NewHome(taken)
+	var broken atomic.Bool
+	mux := http.NewServeMux()
+	for pattern, handle := range from.Routes() {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			if r.PathValue("sha") != "" && broken.Load() {
+				http.Error(w, "no", http.StatusInternalServerError)
+				return
+			}
+			handle(w, r)
+		})
+	}
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	if records, offline, err := to.TakeHome(t.Context(), srv.URL, ""); err != nil || offline || records != 0 {
+		t.Fatalf("a home with no tickets: %d %v %v", records, offline, err)
+	}
+	from.Release()
+	sha, _, err := old.PutBytes(t.Context(), strings.NewReader("a screenshot"))
+	must(t, err)
+	projects, err := old.Apply(t.Context(), tracker.Batch{Ops: []tracker.Op{
+		tracker.CreateProject{ProjectDraft: tracker.ProjectDraft{Key: "ABC", Name: "ABC"}},
+	}})
+	must(t, err)
+	_, err = old.Apply(t.Context(), tracker.Batch{Ops: []tracker.Op{
+		tracker.CreateItem{Project: projects[0].ID, As: "i", ItemDraft: tracker.ItemDraft{Title: "one"}},
+		tracker.AddComment{Item: "@i", Body: "note"},
+		tracker.AddFile{Item: "@i", Name: "a.png", SHA256: sha},
+	}})
+	must(t, err)
+
+	// A copy that fails leaves the old home frozen until the release.
+	broken.Store(true)
+	if _, _, err := to.TakeHome(t.Context(), srv.URL, ""); err == nil {
+		t.Fatal("a copy with no file passed")
+	}
+	from.Release()
+	_, err = old.EnsureUser(t.Context(), "flarco")
+	must(t, err)
+
+	broken.Store(false)
+	records, offline, err := to.TakeHome(t.Context(), srv.URL, "")
+	if err != nil || offline || records == 0 {
+		t.Fatal(records, offline, err)
+	}
+	want, err := old.Export(t.Context(), io.Discard)
+	must(t, err)
+	got, err := taken.Export(t.Context(), io.Discard)
+	must(t, err)
+	if !maps.Equal(got, want) || got["items"] != 1 || got["comments"] != 1 || got["files"] != 1 {
+		t.Errorf("counts %v, want %v", got, want)
+	}
+	hashes, err := taken.Hashes(t.Context())
+	if err != nil || len(hashes) != 1 {
+		t.Fatalf("%q %v", hashes, err)
+	}
+	if data, err := os.ReadFile(taken.Path(hashes[0])); err != nil || string(data) != "a screenshot" {
+		t.Errorf("file %q %v", data, err)
+	}
+	_, err = old.EnsureUser(t.Context(), "flarco")
+	if !errors.Is(err, tracker.ErrFrozen) || err.Error() != "The home moves now. Try again in a minute." {
+		t.Errorf("a write of the old home: %v", err)
+	}
+}
+
+func TestFrozenWrite(t *testing.T) {
+	s := tickets(t)
+	p, err := oversire.Descriptor(s, func() string { return "" }).Make(provider.Account{ID: oversiretest.Account})
 	must(t, err)
 	must(t, s.Freeze(t.Context(), time.Minute))
 	_, err = p.(provider.ProjectMaker).CreateProject(t.Context(), provider.ProjectDraft{Key: "ABC", Name: "a"})

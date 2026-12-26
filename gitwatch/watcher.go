@@ -18,8 +18,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/wire"
 )
 
@@ -30,7 +30,7 @@ const (
 	expectLife = 10 * time.Minute // how long an expected removal waits for its row
 )
 
-// Git runs git in a folder (review.Git).
+// Git runs git in a folder (proc.Git).
 type Git interface {
 	Run(ctx context.Context, dir string, args ...string) (string, error)
 }
@@ -42,7 +42,7 @@ type Sessions interface {
 
 // Adder takes the rows (capture.Writer).
 type Adder interface {
-	Add(ctx context.Context, session string, d wire.EventDraft)
+	AddSession(ctx context.Context, session string, d wire.EventDraft)
 }
 
 // Items gives the item key of a place (events.Resolver).
@@ -438,7 +438,7 @@ func (w *Watcher) row(ctx context.Context, r repo, ref string, e entry) bool {
 		}
 		d.Item = w.items.Item(h)
 	}
-	w.out.Add(ctx, sess.ID, d)
+	w.out.AddSession(ctx, sess.ID, d)
 	if kind == wire.KindGitPush {
 		p := Push{Dir: dir, Remote: remote, Branch: branch, Ref: ref, SHA: e.new, Old: e.old, Worktree: wt, Email: e.email, At: d.At, Agent: sess.ID != ""}
 		for _, f := range w.onPush {
@@ -566,7 +566,7 @@ func (w *Watcher) worktreeRow(ctx context.Context, t worktree, kind string, at t
 	if w.items != nil {
 		d.Item = w.items.Item(events.Hint{Path: t.Path, Branch: t.Branch})
 	}
-	w.out.Add(ctx, "", d)
+	w.out.AddSession(ctx, "", d)
 }
 
 func (w *Watcher) save() {

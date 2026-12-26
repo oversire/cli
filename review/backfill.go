@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -370,7 +371,7 @@ func (gt Git) reflogRange(ctx context.Context, path, base, to string) (from stri
 	}
 	type entry struct{ sha, msg string }
 	var all []entry
-	for _, l := range lines(out) {
+	for _, l := range proc.Lines(out) {
 		sha, msg, _ := strings.Cut(l, "\x1f")
 		all = append(all, entry{sha, msg})
 	}
@@ -426,7 +427,7 @@ func (gt Git) findMerge(ctx context.Context, root, key string) []foundMerge {
 		if err != nil {
 			continue
 		}
-		for _, l := range lines(log) {
+		for _, l := range proc.Lines(log) {
 			f := strings.SplitN(l, "\x1f", 3)
 			if len(f) != 3 {
 				continue

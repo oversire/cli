@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -206,7 +207,7 @@ parts:
 				if _, err := git.Run(ctx, wt, "rebase", r.Base); err != nil {
 					files, _ := git.Run(ctx, wt, "diff", "--name-only", "--diff-filter=U")
 					_, _ = git.Run(ctx, wt, "rebase", "--abort")
-					rm.Result, rm.ConflictFiles = wire.MergeStopped, lines(files)
+					rm.Result, rm.ConflictFiles = wire.MergeStopped, proc.Lines(files)
 					fail(pi, ri, rm, fmt.Sprintf("the rebase on %s has a conflict. Nothing merged.", r.Base))
 					e.conflict(p.key, true)
 					break parts
@@ -610,8 +611,8 @@ func (e *Engine) checkMerge(ctx context.Context, g group, self func(wire.DaemonS
 					return nil, server.Refuse(server.Conflict, "%s: %v", name, err)
 				}
 				var shared []string
-				branch := lines(incoming)
-				for _, f := range lines(dirty) {
+				branch := proc.Lines(incoming)
+				for _, f := range proc.Lines(dirty) {
 					if slices.Contains(branch, f) {
 						shared = append(shared, f)
 					}

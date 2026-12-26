@@ -13,8 +13,12 @@ import (
 
 const module = "github.com/oversire/cli/"
 
-// obs writes the line of a vendor call, so provider and each adapter can import it.
-const obsPkg = module + "internal/core/obs"
+const (
+	// obs writes the line of a vendor call, so provider and each adapter can import it.
+	obsPkg = module + "internal/core/obs"
+	// vendorsPkg holds the adapter types, the registry and the call budget.
+	vendorsPkg = module + "internal/vendors"
+)
 
 type goImport struct {
 	dir  string // the folder of the file, from the module root
@@ -34,9 +38,9 @@ func adapterOf(dir string) string {
 
 func TestImports(t *testing.T) {
 	rules := map[string]func(i goImport) bool{ // true: the import breaks the rule
-		"provider imports only the standard library, wire and core/obs": func(i goImport) bool {
+		"provider imports only the standard library, wire and internal/vendors": func(i goImport) bool {
 			first, _, _ := strings.Cut(i.path, "/")
-			return i.dir == "provider" && !i.test && strings.Contains(first, ".") && i.path != module+"wire" && i.path != obsPkg
+			return i.dir == "provider" && !i.test && strings.Contains(first, ".") && i.path != module+"wire" && i.path != vendorsPkg
 		},
 		"an adapter imports only provider, wire and core/obs of this module": func(i goImport) bool {
 			local, ok := strings.CutPrefix(i.path, module)

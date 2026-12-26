@@ -4,7 +4,7 @@ package github
 import "github.com/oversire/cli/provider"
 
 // Descriptor tells what GitHub is.
-func Descriptor() provider.Descriptor {
+func Descriptor(env provider.Env) provider.Descriptor {
 	return provider.Descriptor{
 		ID: "github", Layer: provider.LayerCodeHost, Name: "GitHub",
 		Fields: []provider.Field{
@@ -21,6 +21,6 @@ func Descriptor() provider.Descriptor {
 				{"codespace", "ssh"}, {"skill"}},
 			Release: &provider.VendorRelease{Homebrew: "gh"},
 		},
-		Make: func(a provider.Account, env provider.Env) (provider.Provider, error) { return New(a, env), nil },
+		Make: func(a provider.Account) (provider.Provider, error) { return New(a, env), nil },
 	}
 }

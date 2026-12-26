@@ -11,7 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/oversire/cli/lease"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/vendors"
@@ -42,7 +42,7 @@ var errHangs = errors.New("hangs")
 // hand is the fake of all that a Handover reads, with a real lease book.
 type hand struct {
 	t    *testing.T
-	book *lease.Book
+	book *fleet.LeaseBook
 	h    *poll.Handover
 
 	mu      sync.Mutex
@@ -57,7 +57,7 @@ type hand struct {
 }
 
 func newHand(t *testing.T) *hand {
-	return &hand{t: t, book: lease.NewBook(filepath.Join(t.TempDir(), "leases.json"), time.Now),
+	return &hand{t: t, book: fleet.NewLeaseBook(filepath.Join(t.TempDir(), "leases.json"), time.Now),
 		bad: map[string]error{}, logins: map[string]*login{}}
 }
 

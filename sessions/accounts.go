@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -22,7 +22,7 @@ const AccountTTL = 30 * 24 * time.Hour
 
 // EventAdder takes the event rows (capture.Writer).
 type EventAdder interface {
-	Add(ctx context.Context, session string, d wire.EventDraft)
+	AddSession(ctx context.Context, session string, d wire.EventDraft)
 }
 
 // Accounts keeps the Claude account of each harness session. An explicit record of the CLI
@@ -105,7 +105,7 @@ func (a *Accounts) Record(ctx context.Context, harnessSession, account string) (
 	a.records = next
 	if a.events != nil {
 		payload, _ := json.Marshal(map[string]string{"account": account, "source": "cli"})
-		a.events.Add(ctx, harnessSession, wire.EventDraft{ID: "session:" + harnessSession + ":account", At: rec.At,
+		a.events.AddSession(ctx, harnessSession, wire.EventDraft{ID: "session:" + harnessSession + ":account", At: rec.At,
 			Kind: wire.KindSessionAccountSet, ActorType: wire.ActorHuman, Via: "cli",
 			Summary: fmt.Sprintf("Session %s now holds the Claude account %s (recorded).", shortSession(harnessSession), account),
 			Payload: payload})

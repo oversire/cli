@@ -15,7 +15,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/gitrepo"
+	"github.com/oversire/cli/internal/core/gitremote"
 	"github.com/oversire/cli/wire"
 )
 
@@ -211,7 +211,7 @@ func (k *Keyer) origin(ctx context.Context, root string) (repo string, ok bool) 
 	if err != nil {
 		return "", false
 	}
-	return gitrepo.ParseRemote(out)
+	return gitremote.ParseRemote(out)
 }
 
 // treeID gives the tree ID of the working tree of root. It adds all files to a copy of the index, so the real index stays as it is.

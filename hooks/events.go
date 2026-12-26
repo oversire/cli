@@ -10,14 +10,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/core/shellcmd"
 	"github.com/oversire/cli/spankind"
-	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
 )
 
 // EventAdder takes the event rows of the hook calls (capture.Writer).
 type EventAdder interface {
-	Add(ctx context.Context, session string, d wire.EventDraft)
+	AddSession(ctx context.Context, session string, d wire.EventDraft)
 }
 
 // SpanAdder takes the "you" spans of the hook calls (usage.Capture). AddSpans must not block.
@@ -92,7 +92,7 @@ func (r *recorder) record(ctx context.Context, ev Event, p payload, session stri
 		r.spans.AddSpans(spans)
 	}
 	for _, d := range rows {
-		r.add.Add(ctx, session, d)
+		r.add.AddSession(ctx, session, d)
 	}
 }
 
@@ -455,7 +455,7 @@ func (t *turnTrack) count(p payload, redirect string) {
 	var in map[string]any
 	_ = json.Unmarshal(p.ToolInput, &in)
 	cmd, _ := in["command"].(string)
-	hookBypass := cmd != "" && verify.Classify(cmd) == verify.UseHookBypass
+	hookBypass := cmd != "" && shellcmd.Classify(cmd) == shellcmd.UseHookBypass
 	switch {
 	case redirect == "":
 	case redirect == "verify" && hookBypass:
@@ -486,12 +486,12 @@ func (t *turnTrack) count(p payload, redirect string) {
 		t.hookBypasses++
 	}
 	if cmd != "" && redirect == "" {
-		switch verify.Classify(cmd) {
-		case verify.UseVerify:
+		switch shellcmd.Classify(cmd) {
+		case shellcmd.UseVerify:
 			t.testsVerified++
-		case verify.UseLocal:
+		case shellcmd.UseLocal:
 			t.testsLocal++
-		case verify.UseEscape:
+		case shellcmd.UseEscape:
 			t.testsLocal++
 			t.verifyBypasses++
 		}

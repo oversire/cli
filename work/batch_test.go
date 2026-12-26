@@ -12,12 +12,12 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -418,7 +418,7 @@ func TestBatchBinds(t *testing.T) {
 				t.Fatal(err)
 			}
 			out := r.batch("with-folders", c.calls, c.more)
-			bindings, err := store.NewCollection[wire.WorktreeBinding](r.store, wire.CollectionWorktreeBindings, device).All()
+			bindings, err := fleet.NewCollection[wire.WorktreeBinding](r.store, wire.CollectionWorktreeBindings, device).All()
 			if err != nil {
 				t.Fatal(err)
 			}

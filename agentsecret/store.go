@@ -5,14 +5,10 @@ package agentsecret
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -20,61 +16,13 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/config"
-	"github.com/oversire/cli/secret"
+	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/wire"
 )
 
 // Service is the Keychain service of the values. The account is <scope>/<agent>/<KEY>.
 const Service = "oversire.agent-env"
-
-// Keychain keeps one value for each account in the Keychain (secret.Store), with a 0600 file for each account as the fallback.
-// The value is base64 in the item, because secret.Store refuses quotes, backslashes and new lines.
-type Keychain struct {
-	run     secret.Runner
-	goos    string
-	service string
-	dir     string
-	look    func(string) (string, error)
-}
-
-// NewKeychain makes the Keychain of one service. dir holds the fallback files. goos "" uses the files only.
-func NewKeychain(run secret.Runner, goos, service, dir string, look func(string) (string, error)) *Keychain {
-	return &Keychain{run: run, goos: goos, service: service, dir: dir, look: look}
-}
-
-func (k *Keychain) item(account string) *secret.Store {
-	sum := sha256.Sum256([]byte(account))
-	return secret.New(k.run, k.goos, k.service, filepath.Join(k.dir, hex.EncodeToString(sum[:16])), k.look)
-}
-
-func (k *Keychain) Set(ctx context.Context, account, value string) error {
-	if err := os.MkdirAll(k.dir, 0o700); err != nil {
-		return err
-	}
-	return k.item(account).Set(ctx, account, base64.StdEncoding.EncodeToString([]byte(value)))
-}
-
-func (k *Keychain) Get(ctx context.Context, account string) (string, error) {
-	v, err := k.item(account).Get(ctx, account)
-	if err != nil {
-		return "", err
-	}
-	b, err := base64.StdEncoding.DecodeString(v)
-	if err != nil {
-		return "", errors.New("agentsecret: the stored value is not valid")
-	}
-	return string(b), nil
-}
-
-func (k *Keychain) Delete(ctx context.Context, account string) { k.item(account).Delete(ctx, account) }
-
-// Vault keeps one value for each account (*Keychain).
-type Vault interface {
-	Set(ctx context.Context, account, value string) error
-	Get(ctx context.Context, account string) (string, error)
-	Delete(ctx context.Context, account string)
-}
 
 // tokenAccount is the agent account of a login token (OVERSIRE-851). It holds the id, never the value.
 type tokenAccount struct {
@@ -114,7 +62,7 @@ func accountOf(key, value string, harnesses []string) *tokenAccount {
 
 // Store is the values in the vault plus an index of the keys, their set times and their token accounts. GET reads the index only.
 type Store struct {
-	vault Vault
+	vault secret.Vault
 	path  string
 	clock func() time.Time
 
@@ -123,7 +71,7 @@ type Store struct {
 }
 
 // NewStore reads the index at path (<data>/agent-secrets.json) when it exists.
-func NewStore(vault Vault, path string, clock func() time.Time) (*Store, error) {
+func NewStore(vault secret.Vault, path string, clock func() time.Time) (*Store, error) {
 	if clock == nil {
 		clock = time.Now
 	}

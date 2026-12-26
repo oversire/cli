@@ -14,19 +14,18 @@ import (
 	"strings"
 	"time"
 
-	agentwire "github.com/trebi-ai/agent-wire"
+	"github.com/oversire/cli/internal/fleet"
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/binding"
-	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
+	agentwire "github.com/trebi-ai/agent-wire"
 )
 
 // Options holds what a Desk reads and writes.
@@ -36,8 +35,8 @@ type Options struct {
 	Agents   *agents.Catalog
 	Binder   *binding.Binder
 	Bindings *binding.Index
-	Group    *group.Store
-	Links    store.Collection[wire.AgentLink]
+	Group    *fleet.Roster
+	Links    fleet.Collection[wire.AgentLink]
 	PlanBook func(project string) (wire.Runbook, error) // the Plan runbook of a project; nil: none
 	Now      func() time.Time
 	Acts     *action.Book // the writes of the intake item of a new session

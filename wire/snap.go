@@ -2,7 +2,11 @@ package wire
 
 // The screenshot baskets of the home (contract/schema/snap.json).
 
-import "time"
+import (
+	"time"
+
+	"github.com/oversire/cli/internal/settings"
+)
 
 // SnapKind tells how a screenshot came in.
 type SnapKind string
@@ -22,14 +26,13 @@ const (
 	SnapSent    SnapState = "sent"
 )
 
-// SnapTarget is where a basket goes.
-type SnapTarget string
+type SnapTarget = settings.SnapTarget
 
 const (
-	SnapToIntake  SnapTarget = "intake"
-	SnapToAgent   SnapTarget = "agent"
-	SnapToItem    SnapTarget = "item"
-	SnapToSession SnapTarget = "session"
+	SnapToIntake  = settings.SnapToIntake
+	SnapToAgent   = settings.SnapToAgent
+	SnapToItem    = settings.SnapToItem
+	SnapToSession = settings.SnapToSession
 )
 
 // SnapReason tells why a basket has its project.

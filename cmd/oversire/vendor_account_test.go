@@ -14,10 +14,10 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/capture"
-	"github.com/oversire/cli/config"
-	"github.com/oversire/cli/proc"
+	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
@@ -274,14 +274,14 @@ func TestVendorAccountDaemonAnswers(t *testing.T) {
 		providertest.Answer{Status: http.StatusUnauthorized})
 	yes := func() bool { return true }
 	accounts, err := vendors.NewAccounts(vendors.Options{
-		Vault: agentsecret.NewKeychain(proc.Local{}, "linux", vendors.Service, t.TempDir(), func(string) (string, error) { return "", exec.ErrNotFound }),
+		Vault: secret.NewKeychain(proc.Local{}, "linux", vendors.Service, t.TempDir(), func(string) (string, error) { return "", exec.ErrNotFound }),
 		Path:  filepath.Join(t.TempDir(), "vendor-accounts.json"), Home: yes, Plan: func() vendors.Plan { return vendors.Plan{} }, Log: c.log})
 	if err != nil {
 		t.Fatal(err)
 	}
 	book := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
-	book.Add(vendors.NewDesk(vendors.DeskOptions{Accounts: accounts, Providers: providers(nil, nil),
-		Env:  provider.Env{HTTP: answers, Gates: provider.NewGates(provider.GatesOptions{}), Now: time.Now, Log: c.log},
+	env := provider.Env{HTTP: answers, Gates: provider.NewGates(provider.GatesOptions{}), Now: time.Now, Log: c.log}
+	book.Add(vendors.NewDesk(vendors.DeskOptions{Accounts: accounts, Providers: providers(env, nil, nil),
 		Rows: capture.NewWriter(nil, nil, nil, "mbp", "", c.log), Machine: "mbp", Now: time.Now, Log: c.log,
 		Forget:  func(context.Context, string) error { return nil },
 		Dropped: func(context.Context, server.Who, wire.AccountID) error { return nil }}).Actions()...)

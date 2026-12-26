@@ -124,7 +124,7 @@ func reply(w http.ResponseWriter, code int, run wire.RunbookRun, err error) {
 	case err == nil:
 		server.WriteJSON(w, code, run)
 	case errors.As(err, &e):
-		server.WriteJSON(w, e.Status(), errorBody{e.Text, e.Problems})
+		server.WriteJSON(w, server.Status(e.Kind), errorBody{e.Text, e.Problems})
 	default:
 		server.Fail(w, err)
 	}

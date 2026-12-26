@@ -17,12 +17,12 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -40,7 +40,7 @@ type Options struct {
 	Board     *work.Board
 	Relations *work.Relations
 	Settings  *settings.Book
-	Store     *store.OpLog
+	Store     *fleet.Records
 	Device    func() string // the writer of the records
 	Desk      *launch.Desk
 	Books     *runbook.Definitions
@@ -56,13 +56,13 @@ type Options struct {
 // Queue is the work queue. It starts an entry only on Start: the autopilot calls it.
 type Queue struct {
 	o           Options
-	lanes       store.Collection[wire.QueueLane]
-	states      store.Collection[wire.QueueLaneState]
-	triggers    store.Collection[wire.QueueTrigger]
-	planner     store.Collection[wire.PlannerSettings]
-	suggestions store.Collection[wire.Suggestion]
-	areas       store.Collection[itemAreas]
-	catalogs    store.Collection[areaCatalog]
+	lanes       fleet.Collection[wire.QueueLane]
+	states      fleet.Collection[wire.QueueLaneState]
+	triggers    fleet.Collection[wire.QueueTrigger]
+	planner     fleet.Collection[wire.PlannerSettings]
+	suggestions fleet.Collection[wire.Suggestion]
+	areas       fleet.Collection[itemAreas]
+	catalogs    fleet.Collection[areaCatalog]
 
 	mu       sync.Mutex // one change of the records at a time
 	released map[string]bool
@@ -85,13 +85,13 @@ type (
 
 func New(o Options) *Queue {
 	return &Queue{o: o, released: map[string]bool{},
-		lanes:       store.NewCollection[wire.QueueLane](o.Store, "queue-lanes", o.Device),
-		states:      store.NewCollection[wire.QueueLaneState](o.Store, wire.CollectionQueueLaneState, o.Device),
-		triggers:    store.NewCollection[wire.QueueTrigger](o.Store, "queue-triggers", o.Device),
-		planner:     store.NewCollection[wire.PlannerSettings](o.Store, "planner-settings", o.Device),
-		suggestions: store.NewCollection[wire.Suggestion](o.Store, "suggestions", o.Device),
-		areas:       store.NewCollection[itemAreas](o.Store, "item-areas", o.Device),
-		catalogs:    store.NewCollection[areaCatalog](o.Store, "area-catalog", o.Device),
+		lanes:       fleet.NewCollection[wire.QueueLane](o.Store, "queue-lanes", o.Device),
+		states:      fleet.NewCollection[wire.QueueLaneState](o.Store, wire.CollectionQueueLaneState, o.Device),
+		triggers:    fleet.NewCollection[wire.QueueTrigger](o.Store, "queue-triggers", o.Device),
+		planner:     fleet.NewCollection[wire.PlannerSettings](o.Store, "planner-settings", o.Device),
+		suggestions: fleet.NewCollection[wire.Suggestion](o.Store, "suggestions", o.Device),
+		areas:       fleet.NewCollection[itemAreas](o.Store, "item-areas", o.Device),
+		catalogs:    fleet.NewCollection[areaCatalog](o.Store, "area-catalog", o.Device),
 	}
 }
 

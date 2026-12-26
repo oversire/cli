@@ -11,8 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/proc"
-	"github.com/oversire/cli/review"
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/wire"
 )
@@ -52,7 +51,7 @@ func TestChangedPaths(t *testing.T) {
 	gitOut(t, repo, "add", ".")
 	gitOut(t, repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "main")
 
-	got, err := review.NewGit(proc.Local{}).Changed(ctx, repo, dir)
+	got, err := proc.NewGit(proc.Local{}).Changed(ctx, repo, dir)
 	if err != nil {
 		t.Fatal(err)
 	}

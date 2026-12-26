@@ -11,7 +11,7 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/settings"
+	"github.com/oversire/cli/internal/settings"
 )
 
 // TestLiveNoTools runs each CLI of noTools for real. Set OVERSIRE_LIVE=1 on a machine with a login of each one.

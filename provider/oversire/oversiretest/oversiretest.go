@@ -40,7 +40,7 @@ func Open(t testing.TB, keys ...string) (Tracker, *provider.Registry, *store.DB,
 	s := tracker.New(db, log, t.TempDir(), time.Now)
 	must(db.Migrate(t.Context(), "tracker", s.Module().Schema))
 	registry := provider.NewRegistry(oversire.Descriptor(s, func() string { return "https://mac.test" }))
-	p, err := registry.Make(provider.Account{ID: Account}, provider.Env{})
+	p, err := registry.Make(provider.Account{ID: Account})
 	must(err)
 	b := p.(Tracker)
 	for _, key := range keys {

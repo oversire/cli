@@ -14,20 +14,22 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+
+	"github.com/oversire/cli/internal/fleet"
+
 	goruntime "runtime"
 	"slices"
 	"strings"
 	"syscall"
 	"time"
 
-	"github.com/oversire/cli/config"
-	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/obs"
-	"github.com/oversire/cli/logbook"
+	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/migrate"
-	"github.com/oversire/cli/proc"
-	"github.com/oversire/cli/secret"
+	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/service"
 	"github.com/oversire/cli/update"
 )
@@ -132,7 +134,7 @@ type cli struct {
 	out     io.Writer
 	errOut  io.Writer // nil is os.Stderr
 	log     *slog.Logger
-	logBook *logbook.Book // the handler of log; nil in a test
+	logBook *obs.Book // the handler of log; nil in a test
 	level   *slog.LevelVar
 	cmds    *proc.Logged // the runner of the daemon commands; it writes a line for each one
 	secrets *secret.Store
@@ -158,6 +160,8 @@ type cli struct {
 	browse  func(url string) error                                                // opens a web page; nil runs open (macOS) or xdg-open (Linux)
 	apps    []string                                                              // the places of OverSire.app; nil is the Applications folders
 	bundle  bundleRunner                                                          // runs the binary of the app; nil is proc.Local
+
+	findOrca func() (string, bool) // finds the Orca CLI of this machine; newCLI sets orca.FindCLI
 }
 
 // newUpdater makes the updater of this binary. On a Mac, it moves to ~/.local/bin when the folder is not writable.
@@ -336,7 +340,7 @@ func newCLI() (*cli, error) {
 	paths := config.Paths{Dir: dir}
 	run := proc.Local{}
 	level := new(slog.LevelVar)
-	logs := logbook.New(os.Stderr, level)
+	logs := obs.NewBook(os.Stderr, level)
 	log := slog.New(logs)
 	slog.SetDefault(log) // the lines of packages with no logger are redacted too
 	c := &cli{
@@ -351,6 +355,8 @@ func newCLI() (*cli, error) {
 		service: service.NewManager(goruntime.GOOS, home, os.Getuid(), exe, run),
 		exe:     exe,
 		home:    home,
+
+		findOrca: orca.FindCLI,
 	}
 	if config.Home() != "" {
 		// A home override runs beside the real install. It must not change the machine service.
@@ -396,7 +402,7 @@ func (c *cli) setup(ctx context.Context) (config.Config, error) {
 	}
 	// A fixed name: the host name of a Mac changes with the network, and a new name starts a new group (OVERSIRE-413).
 	if cfg.Name == "" {
-		cfg.Name = group.SelfName(filepath.Join(c.paths.Dir, "group.json"))
+		cfg.Name = fleet.SelfName(filepath.Join(c.paths.Dir, "group.json"))
 		if cfg.Name == "" {
 			cfg.Name = config.ShortHost()
 		}

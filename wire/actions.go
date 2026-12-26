@@ -1,6 +1,10 @@
 package wire
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/oversire/cli/internal/settings"
+)
 
 // The writes to a tracker, a code host and a CI. Contract: actions.json.
 
@@ -65,12 +69,12 @@ func (p RelationPatch) MarshalJSON() ([]byte, error) {
 	return json.Marshal(plain(p))
 }
 
-type MergeMethod string
+type MergeMethod = settings.MergeMethod
 
 const (
-	MethodMerge  MergeMethod = "merge"
-	MethodRebase MergeMethod = "rebase"
-	MethodSquash MergeMethod = "squash"
+	MethodMerge  = settings.MethodMerge
+	MethodRebase = settings.MethodRebase
+	MethodSquash = settings.MethodSquash
 )
 
 type ChangeActionType string

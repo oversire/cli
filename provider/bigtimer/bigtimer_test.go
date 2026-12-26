@@ -20,8 +20,8 @@ const host = "https://bt.example"
 // fixed makes an adapter over recorded answers.
 func fixed(t *testing.T, a *providertest.Answers, c *clock) *adapterType {
 	t.Helper()
-	p, err := bigtimer.Descriptor().Make(provider.Account{Values: map[string]string{"server": host}, Token: token},
-		provider.Env{HTTP: a, Now: c.now})
+	p, err := bigtimer.Descriptor(provider.Env{HTTP: a, Now: c.now}).Make(
+		provider.Account{Values: map[string]string{"server": host}, Token: token})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,9 +51,8 @@ func TestMake(t *testing.T) {
 		if c.token == "none" {
 			key = ""
 		}
-		p, err := bigtimer.Descriptor().Make(
-			provider.Account{ID: wire.AccountID{Provider: "bigtimer", ID: "trial-7"}, Values: map[string]string{"server": c.server}, Token: key},
-			provider.Env{HTTP: answers, Now: time.Now})
+		p, err := bigtimer.Descriptor(provider.Env{HTTP: answers, Now: time.Now}).Make(
+			provider.Account{ID: wire.AccountID{Provider: "bigtimer", ID: "trial-7"}, Values: map[string]string{"server": c.server}, Token: key})
 		if len(answers.Requests()) != 0 {
 			t.Errorf("%q: Make sent a request", c.server)
 		}
@@ -78,7 +77,7 @@ func TestMake(t *testing.T) {
 }
 
 func TestDescriptor(t *testing.T) {
-	d := bigtimer.Descriptor()
+	d := bigtimer.Descriptor(provider.Env{})
 	for _, c := range []struct{ os, arch, want string }{
 		{"linux", "arm64", "big-timer-cli_1.2.3_linux_arm64.tar.gz"},
 		{"darwin", "amd64", "big-timer-cli_1.2.3_darwin_amd64.tar.gz"},

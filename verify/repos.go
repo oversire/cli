@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/shellcmd"
+	"github.com/oversire/cli/internal/core/shellcmd"
 	"github.com/oversire/cli/wire"
 )
 

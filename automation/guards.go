@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )

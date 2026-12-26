@@ -33,7 +33,7 @@ type Checker interface {
 
 // EventAdder takes the event rows of the loop (capture.Writer).
 type EventAdder interface {
-	Add(ctx context.Context, session string, d wire.EventDraft)
+	AddSession(ctx context.Context, session string, d wire.EventDraft)
 }
 
 // Group tells the loop its place in the group (group.Syncer).
@@ -126,7 +126,7 @@ func (l *Loop) Arrived(ctx context.Context, prev string) {
 			exe = real
 		}
 		pl, _ := json.Marshal(map[string]string{"from": prev, "to": l.current, "exe": exe})
-		l.events.Add(ctx, "", wire.EventDraft{ID: "daemon:updated:" + l.current + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
+		l.events.AddSession(ctx, "", wire.EventDraft{ID: "daemon:updated:" + l.current + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
 			Kind: wire.KindDaemonUpdated, Via: "daemon", ActorType: wire.ActorSystem,
 			Summary: "oversire " + prev + " → " + l.current, Payload: pl})
 	}
@@ -222,7 +222,7 @@ func (l *Loop) failed(ctx context.Context, s wire.UpdateStatus) {
 		pl["fix"] = s.Fix
 	}
 	raw, _ := json.Marshal(pl)
-	l.events.Add(ctx, "", wire.EventDraft{ID: "daemon:update_failed:" + s.Latest + ":" + strconv.FormatInt(s.CheckedAt.UnixMilli(), 10), At: s.CheckedAt,
+	l.events.AddSession(ctx, "", wire.EventDraft{ID: "daemon:update_failed:" + s.Latest + ":" + strconv.FormatInt(s.CheckedAt.UnixMilli(), 10), At: s.CheckedAt,
 		Kind: wire.KindDaemonUpdateFailed, Via: "daemon", ActorType: wire.ActorSystem,
 		Summary: cut(summary, 200), Payload: raw})
 }
@@ -246,7 +246,7 @@ func (l *Loop) done(ctx context.Context, r Result) {
 	if r.Exe != "" && l.events != nil {
 		now := l.clock()
 		pl, _ := json.Marshal(map[string]string{"from": r.From, "to": r.Exe, "version": r.Installed, "reason": "no-write-access"})
-		l.events.Add(ctx, "", wire.EventDraft{ID: "daemon:moved:" + r.Installed + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
+		l.events.AddSession(ctx, "", wire.EventDraft{ID: "daemon:moved:" + r.Installed + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
 			Kind: wire.KindDaemonMoved, Via: "daemon", ActorType: wire.ActorSystem,
 			Summary: "Moved oversire from " + filepath.Dir(r.From) + " to " + filepath.Dir(r.Exe) + ": no write access", Payload: pl})
 	}

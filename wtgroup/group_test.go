@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/oversire/cli/proc"
+	"github.com/oversire/cli/internal/core/proc"
 )
 
 // fakeGit keeps the calls. branches are the branches that the root has. fail makes worktree add fail with stderr.

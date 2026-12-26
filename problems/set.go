@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/logbook"
+	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -54,7 +54,7 @@ func (s *Set) Open() []wire.Problem {
 	since := map[string]time.Time{}
 	open := []wire.Problem{}
 	for _, p := range found {
-		p.Message = logbook.Mask(p.Message)
+		p.Message = obs.Mask(p.Message)
 		if since[p.ID] = s.since[p.ID]; since[p.ID].IsZero() {
 			since[p.ID] = now
 		}

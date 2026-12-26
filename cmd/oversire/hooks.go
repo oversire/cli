@@ -14,8 +14,8 @@ import (
 
 	"github.com/oversire/cli/approve"
 	"github.com/oversire/cli/ciredirect"
-	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/pace"
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"

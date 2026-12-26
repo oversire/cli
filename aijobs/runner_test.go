@@ -17,12 +17,13 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
@@ -75,12 +76,12 @@ func newJobsHome(t *testing.T, at time.Time, used int) *jobsHome {
 		}
 	}
 	client := ai.New(ai.Options{Path: state, Settings: book,
-		Vault: agentsecret.NewKeychain(nil, "", "oversire.ai", filepath.Join(dir, "secrets"), nil), HTTP: &http.Client{Transport: service(h.serve)},
+		Vault: secret.NewKeychain(nil, "", "oversire.ai", filepath.Join(dir, "secrets"), nil), HTTP: &http.Client{Transport: service(h.serve)},
 		Usage: noUsage{}, Machine: func() string { return "mbp" }, Now: now, Log: slog.New(slog.DiscardHandler)})
 	if err := client.SetKey(context.Background(), wire.AIKeySet{Key: "test-key-0001"}); err != nil {
 		t.Fatal(err)
 	}
-	oplog, err := store.Open(filepath.Join(dir, "store.db"), now)
+	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +92,7 @@ func newJobsHome(t *testing.T, at time.Time, used int) *jobsHome {
 	t.Cleanup(func() { oplog.Close(); h.found.Close() })
 	h.AI, h.Now, h.Log = client, now, slog.New(slog.DiscardHandler)
 	h.Owns = func() bool { return h.owns }
-	h.Out = ai.NewOutputs(store.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), now)
+	h.Out = ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), now)
 	return h
 }
 
@@ -316,7 +317,7 @@ func TestFailedRun(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				oplog, err := store.Open(filepath.Join(t.TempDir(), "ci.db"), h.Now)
+				oplog, err := fleet.Open(filepath.Join(t.TempDir(), "ci.db"), store.Shapes(), h.Now)
 				if err != nil {
 					t.Fatal(err)
 				}

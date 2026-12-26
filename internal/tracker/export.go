@@ -61,7 +61,7 @@ type exportLine struct {
 	Schema int            `json:"schema,omitempty"`
 	Table  string         `json:"table,omitempty"`
 	Row    map[string]any `json:"row,omitempty"`
-	Counts Counts         `json:"counts,omitempty"`
+	Counts Counts         `json:"counts,omitzero"`
 }
 
 // Freeze stops each write of the store for at most d, or until Thaw. It returns after the writes that run now.
@@ -191,9 +191,7 @@ func (s *Store) readExport(r io.Reader) (rows map[string][]map[string]any, count
 			return nil, nil, fmt.Errorf("the export has no end: %w", err)
 		}
 		if line.Table == "" {
-			if line.Counts == nil {
-				return nil, nil, fmt.Errorf("%w: the export has no counts", ErrInvalid)
-			}
+			// A home before 0.3.124 with no rows sends no counts. Import compares them with the rows.
 			return rows, line.Counts, nil
 		}
 		if !slices.ContainsFunc(exportTables(), func(t table) bool { return t.name == line.Table }) {

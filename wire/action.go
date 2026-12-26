@@ -4,39 +4,31 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/oversire/cli/internal/server"
 )
 
-// ActionKind tells what an action does (app-call.json).
-type ActionKind string
+type (
+	ActionKind    = server.ActionKind
+	ActionArgType = server.ActionArgType
+	ActionArg     = server.ActionArg
+)
 
 const (
-	ActionRead     ActionKind = "read"
-	ActionChange   ActionKind = "change"
-	ActionOutward  ActionKind = "outward" // other people see the change
-	ActionSettings ActionKind = "settings"
+	ActionRead     = server.ActionRead
+	ActionChange   = server.ActionChange
+	ActionOutward  = server.ActionOutward
+	ActionSettings = server.ActionSettings
 )
-
-type ActionArgType string
 
 const (
-	ArgString  ActionArgType = "string"
-	ArgInt     ActionArgType = "int"
-	ArgBool    ActionArgType = "bool"
-	ArgStrings ActionArgType = "strings"
-	ArgObject  ActionArgType = "object"
-	ArgObjects ActionArgType = "objects"
+	ArgString  = server.ArgString
+	ArgInt     = server.ArgInt
+	ArgBool    = server.ArgBool
+	ArgStrings = server.ArgStrings
+	ArgObject  = server.ArgObject
+	ArgObjects = server.ArgObjects
 )
-
-// ActionArg is one argument of an action. Fields lists the fields of an object or of each entry of objects.
-type ActionArg struct {
-	Name     string        `json:"name"`
-	Type     ActionArgType `json:"type"`
-	Help     string        `json:"help"`
-	Required bool          `json:"required,omitempty"`
-	Enum     []string      `json:"enum,omitempty"`
-	Fields   []ActionArg   `json:"fields,omitempty"`
-	Secret   bool          `json:"secret,omitempty"`
-}
 
 // ActionInfo is one entry of GET /v1/actions.
 type ActionInfo struct {

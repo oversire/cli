@@ -7,8 +7,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/internal/core/config"
 )
 
 // EntryKind tells how a gate entry names the calls of a worker.

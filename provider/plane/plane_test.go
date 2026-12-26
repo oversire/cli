@@ -86,7 +86,7 @@ type tracker interface {
 
 func build(t *testing.T, a provider.Account, e provider.Env) tracker {
 	t.Helper()
-	p, err := plane.Descriptor().Make(a, e)
+	p, err := plane.Descriptor(e).Make(a)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestMake(t *testing.T) {
 	} {
 		a := provider.Account{ID: wire.AccountID{Provider: "plane", ID: c.id}, Values: c.values}
 		answers := providertest.NewAnswers()
-		p, err := plane.Descriptor().Make(a, env(answers, newClock()))
+		p, err := plane.Descriptor(env(answers, newClock())).Make(a)
 		if c.workspace == "" {
 			if err == nil {
 				t.Errorf("%s: no error", c.name)
@@ -174,7 +174,7 @@ func TestConformance(t *testing.T) {
 		if sc == providertest.Unauthorized {
 			a.Token = "wrong"
 		}
-		return plane.Descriptor().Make(a, env(client, newClock()))
+		return plane.Descriptor(env(client, newClock())).Make(a)
 	}
 	check(t, providertest.Provider(ctx, mk))
 	p, err := mk(providertest.Normal)

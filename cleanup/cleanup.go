@@ -17,14 +17,15 @@ import (
 	"time"
 
 	"github.com/oversire/cli/binding"
-	"github.com/oversire/cli/gitrepo"
 	"github.com/oversire/cli/gitwatch"
-	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/core/gitremote"
+	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
-	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -43,10 +44,10 @@ type Options struct {
 	Bindings *binding.Index
 	Desk     *launch.Desk
 	Runs     *runbook.Runs
-	Group    *group.Store
+	Group    *fleet.Roster
 	Reviews  *review.Engine    // removes a worktree group
 	Watch    *gitwatch.Watcher // gets the actor of each removal of a worktree
-	Cmds     review.Runner
+	Cmds     proc.Runner
 	ItemOf   func(repo string, r provider.ChangeRequest) string
 	Log      *slog.Logger
 }
@@ -54,7 +55,7 @@ type Options struct {
 // Cleaner makes the cleanup lines of an item and runs them.
 type Cleaner struct {
 	o   Options
-	git review.Git
+	git proc.Git
 
 	mu    sync.Mutex
 	busy  map[string]bool       // the items with a cleanup that runs
@@ -63,7 +64,7 @@ type Cleaner struct {
 }
 
 func NewCleaner(o Options) *Cleaner {
-	return &Cleaner{o: o, git: review.NewGit(o.Cmds), busy: map[string]bool{}, mains: map[string]bool{}, reads: map[string]remoteRead{}}
+	return &Cleaner{o: o, git: proc.NewGit(o.Cmds), busy: map[string]bool{}, mains: map[string]bool{}, reads: map[string]remoteRead{}}
 }
 
 // machine is one machine of the group. An offline machine has no sessions and no workspaces.
@@ -177,7 +178,7 @@ func (c *Cleaner) seen(ctx context.Context, folders []wire.WorktreeInfo) []strin
 		c.o.Log.Warn("cleanup: no projects", "err", err)
 	}
 	for _, p := range projects {
-		if root := settings.Expand(set.Root(p.Summary.Ref, p.Summary.Identifier)); root != "" {
+		if root := settings.Expand(set.Root(p.Summary.Ref.SettingsProject(p.Summary.Identifier))); root != "" {
 			if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
 				dirs = append(dirs, root)
 			}
@@ -205,7 +206,7 @@ func (c *Cleaner) seen(ctx context.Context, folders []wire.WorktreeInfo) []strin
 func (c *Cleaner) readMain(ctx context.Context, dir string) mainCheckout {
 	m := mainCheckout{dir: dir, base: c.git.Base(ctx, dir)}
 	if url, err := c.git.Run(ctx, dir, "config", "--get", "remote.origin.url"); err == nil {
-		m.repo, _ = gitrepo.ParseRemote(url)
+		m.repo, _ = gitremote.ParseRemote(url)
 	}
 	if m.base == "" {
 		return m // no base: no branch is merged
