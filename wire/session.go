@@ -151,7 +151,6 @@ const (
 	SessionSourceHook        = session.SessionSourceHook
 	SessionSourceOrca        = session.SessionSourceOrca
 	SessionSourceWire        = session.SessionSourceWire
-	MaxSessionPrompt         = session.MaxSessionPrompt
 	MaxSessionLastMessage    = session.MaxSessionLastMessage
 	SessionQueued            = session.SessionQueued
 	SessionStarting          = session.SessionStarting
