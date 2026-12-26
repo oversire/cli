@@ -2,18 +2,21 @@ package automation_test
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
-	"sync/atomic"
+	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/flow/automation"
 )
+
+// testRow is a row of one kind with an empty payload.
+type testRow struct{ kind string }
+
+func (r testRow) Kind() string { return r.kind }
 
 // wakeRig runs a Runner with one job and its Module on a real event log.
 type wakeRig struct {
@@ -28,14 +31,22 @@ type wakeRig struct {
 }
 
 func newWakeRig(t *testing.T) *wakeRig {
-	events, core := eventstest.OpenCore(t, time.Now)
+	core, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "core.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { core.Close() })
+	log, err := event.New(t.Context(), core)
+	if err != nil {
+		t.Fatal(err)
+	}
 	rig := &wakeRig{t: t, core: core, looks: make(chan struct{}, 1000), seen: make(chan event.Row, 1000), gate: make(chan struct{}),
 		onLook: func() {}}
 	close(rig.gate)
-	var n atomic.Int64
 	rig.add = func(kind, machine string, age time.Duration) {
-		_, err := events.Append(t.Context(), []event.Draft{{ID: fmt.Sprintf("test:%d", n.Add(1)), Kind: kind, Machine: machine,
-			At: time.Now().Add(-age), ActorType: event.ActorSystem, Actor: "oversire", Via: "daemon", Summary: "x"}})
+		err := core.Tx(t.Context(), func(tx *store.Tx) error {
+			return event.Emit(tx, testRow{kind}, event.Subject{Machine: machine, At: time.Now().Add(-age)})
+		})
 		if err != nil {
 			t.Error(err)
 		}
@@ -61,7 +72,7 @@ func newWakeRig(t *testing.T) *wakeRig {
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 2)
-		go func() { done <- app.Run(ctx, core, events.Log(), module) }()
+		go func() { done <- app.Run(ctx, core, log, module) }()
 		waitCursor(t, core, 0) // a new consumer starts at the head
 		go func() { done <- r.Run(ctx) }()
 		return func() {
