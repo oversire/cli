@@ -115,7 +115,7 @@ func (c *cli) buildVerify(ctx context.Context, p *parts) error {
 			return verifySettings.Get(ctx, repo).Prepare, nil
 		},
 		Warm: func() []string { return verifyTarget.Warm() }, TmpDir: filepath.Join(data, "verify", "tmp")},
-		verifyKeys, vledger, verify.NewLogs(filepath.Join(data, "verify", "logs"), verify.MaxLog), verifyQueue, verify.Exec{},
+		verifyKeys, vledger, verify.NewLogs(filepath.Join(data, "verify", "logs"), verify.MaxLog), verifyQueue, proc.Tree{},
 		capture.NewVerifyRows(capt), book, time.Now, c.log, verifyHome, verifyPlacer, verifyOutbox)
 	broker.Turns = rows
 	vledger.OnChange = func(r wire.VerifyRun) {

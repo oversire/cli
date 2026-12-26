@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/http/cgi"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -24,6 +23,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/obs"
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -160,7 +160,7 @@ func (t *Target) gitHTTP(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, http.StatusBadRequest, "The repo path is not valid.")
 		return
 	}
-	bin, err := exec.LookPath("git")
+	bin, err := proc.LookPath("git")
 	if err != nil {
 		server.WriteError(w, http.StatusServiceUnavailable, "git is not installed.")
 		return
@@ -356,22 +356,22 @@ func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
 
 // resolveTool checks that the command can start with the PATH of env. A bare name must be in the PATH.
 // An absolute path that cannot run maps to the file of the same name in the PATH, and note tells it.
-// A relative path with a slash stays: Exec.Run checks it in the folder of the run.
+// A relative path with a slash stays: proc.Tree checks it in the folder of the run.
 func resolveTool(argv, env []string, machine string) (out []string, note string, err error) {
 	name := argv[0]
-	pathEnv := envValue(env, "PATH")
+	pathEnv := proc.EnvValue(env, "PATH")
 	missing := func(n string) error { return fmt.Errorf("The command %s is not on %s.", n, machine) }
 	switch {
 	case !strings.ContainsAny(name, "/"+string(filepath.Separator)):
-		if _, err := lookPath(name, pathEnv); err != nil {
+		if _, err := proc.LookPathIn(name, pathEnv); err != nil {
 			return nil, "", missing(name)
 		}
 	case filepath.IsAbs(name):
-		if exit, _ := (Spec{Argv: argv}).check(); exit == 0 {
+		if exit, _ := (proc.Spec{Argv: argv}).Check(); exit == 0 {
 			break
 		}
 		base := filepath.Base(name)
-		found, err := lookPath(base, pathEnv)
+		found, err := proc.LookPathIn(base, pathEnv)
 		if err != nil {
 			return nil, "", missing(base)
 		}
@@ -687,7 +687,7 @@ func (t *Target) prepare(run wire.VerifyRun, rel string, parts []checkoutPart, p
 		plan := func(path string) []DepsStep { return t.depsPlan(parts, dirs, rel, path) }
 		if len(plan("")) > 0 || prepareCmd != "" {
 			p.Setup = func(ctx context.Context, env []string, out io.Writer) error {
-				steps := plan(envValue(env, "PATH"))
+				steps := plan(proc.EnvValue(env, "PATH"))
 				if err := t.installDeps(ctx, run, steps, env, out); err != nil {
 					return err
 				}

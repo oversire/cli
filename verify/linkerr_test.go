@@ -9,17 +9,18 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/wire"
 )
 
 // scriptRunner gives one step for each call.
 type scriptRunner struct {
 	mu    sync.Mutex
-	steps []func(s Spec) Result
+	steps []func(s proc.Spec) proc.Result
 	calls int
 }
 
-func (r *scriptRunner) Run(_ context.Context, s Spec) Result {
+func (r *scriptRunner) Run(_ context.Context, s proc.Spec) proc.Result {
 	r.mu.Lock()
 	step := r.steps[min(r.calls, len(r.steps)-1)]
 	r.calls++
@@ -27,7 +28,7 @@ func (r *scriptRunner) Run(_ context.Context, s Spec) Result {
 	return step(s)
 }
 
-func linkRig(t *testing.T, steps ...func(s Spec) Result) (*rig, *scriptRunner, string) {
+func linkRig(t *testing.T, steps ...func(s proc.Spec) proc.Result) (*rig, *scriptRunner, string) {
 	t.Helper()
 	r := newRig(t, nil)
 	sr := &scriptRunner{steps: steps}
@@ -55,16 +56,16 @@ func (r *rig) accept(t *testing.T, argv []string, slot string, withSlot bool) wi
 
 func TestLinkErrorRetriesClean(t *testing.T) {
 	var gone []bool
-	linkFail := func(s Spec) Result {
+	linkFail := func(s proc.Spec) proc.Result {
 		_, err := os.Stat(filepath.Join(s.Dir, ".build"))
 		gone = append(gone, err != nil)
 		io.WriteString(s.Out, "ld: Undefined symbols for architecture arm64\n")
-		return Result{Exit: 1}
+		return proc.Result{Exit: 1}
 	}
-	pass := func(s Spec) Result {
+	pass := func(s proc.Spec) proc.Result {
 		_, err := os.Stat(filepath.Join(s.Dir, ".build"))
 		gone = append(gone, err != nil)
-		return Result{}
+		return proc.Result{}
 	}
 	r, sr, slot := linkRig(t, linkFail, pass)
 	done := r.accept(t, []string{"swift", "test", "--filter", "A"}, slot, true)
@@ -78,10 +79,10 @@ func TestLinkErrorRetriesClean(t *testing.T) {
 }
 
 func TestLinkErrorRetriesOnlyOnce(t *testing.T) {
-	r, sr, slot := linkRig(t, func(s Spec) Result {
+	r, sr, slot := linkRig(t, func(s proc.Spec) proc.Result {
 		io.WriteString(s.Out, "ld: symbol(s) not found for architecture arm64\n")
 		os.MkdirAll(filepath.Join(s.Dir, ".build"), 0o755)
-		return Result{Exit: 1}
+		return proc.Result{Exit: 1}
 	})
 	if done := r.accept(t, []string{"swift", "test"}, slot, true); done.State != wire.VerifyFailed || sr.calls != 2 {
 		t.Fatalf("state %v calls %d", done.State, sr.calls)
@@ -89,9 +90,9 @@ func TestLinkErrorRetriesOnlyOnce(t *testing.T) {
 }
 
 func TestLinkErrorNoRetryOutsideASlot(t *testing.T) {
-	r, sr, slot := linkRig(t, func(s Spec) Result {
+	r, sr, slot := linkRig(t, func(s proc.Spec) proc.Result {
 		io.WriteString(s.Out, "Undefined symbols\n")
-		return Result{Exit: 1}
+		return proc.Result{Exit: 1}
 	})
 	if done := r.accept(t, []string{"swift", "test"}, slot, false); done.State != wire.VerifyFailed || sr.calls != 1 {
 		t.Fatalf("state %v calls %d", done.State, sr.calls)

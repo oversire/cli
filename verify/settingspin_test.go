@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/wire"
 )
 
@@ -235,7 +236,7 @@ func TestLocalRunInstallsSettingsPin(t *testing.T) {
 	r.runner.mu.Lock()
 	env := r.runner.specs[0].Env
 	r.runner.mu.Unlock()
-	if p := envValue(env, "PATH"); !strings.HasPrefix(p, "/mise/golangci-lint/2.14.0/bin"+string(os.PathListSeparator)) {
+	if p := proc.EnvValue(env, "PATH"); !strings.HasPrefix(p, "/mise/golangci-lint/2.14.0/bin"+string(os.PathListSeparator)) {
 		t.Fatalf("PATH %q", p)
 	}
 }

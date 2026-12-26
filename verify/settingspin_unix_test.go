@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/wire"
 )
 
@@ -29,7 +30,7 @@ func TestRemoteInstallsSettingsPin(t *testing.T) {
 	runner.mu.Lock()
 	env := runner.specs[0].Env
 	runner.mu.Unlock()
-	if p := envValue(env, "PATH"); !strings.HasPrefix(p, "/mise/golangci-lint/2.14.0/bin"+string(os.PathListSeparator)) {
+	if p := proc.EnvValue(env, "PATH"); !strings.HasPrefix(p, "/mise/golangci-lint/2.14.0/bin"+string(os.PathListSeparator)) {
 		t.Fatalf("PATH %q", p)
 	}
 	r.n.rows.mu.Lock()
@@ -75,7 +76,7 @@ func TestRemoteFindsAToolOfASettingsPin(t *testing.T) {
 }
 
 func TestRemoteSettingsPinPlacesAndInstalls(t *testing.T) {
-	home, member := pair(t, Exec{})
+	home, member := pair(t, proc.Tree{})
 	home.take.Store(true)
 	src := repo(t)
 	git(t, src, "remote", "add", "origin", "https://github.com/o/r.git")

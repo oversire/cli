@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/wire"
 )
 
@@ -114,7 +115,7 @@ func detectDeps(dir, rel, repo string, path string) []DepsStep {
 		case "bun":
 			s.Argv = []string{"bun", "install", "--frozen-lockfile"}
 		}
-		if _, err := lookPath(m.name, path); err != nil && (m.name == "pnpm" || m.name == "yarn") {
+		if _, err := proc.LookPathIn(m.name, path); err != nil && (m.name == "pnpm" || m.name == "yarn") {
 			s.Argv = slices.Insert(s.Argv, 0, "corepack")
 		}
 		steps = append(steps, s)
@@ -229,7 +230,7 @@ func (t *Target) runDeps(ctx context.Context, run wire.VerifyRun, s DepsStep, ha
 	tail := &tailWriter{w: out}
 	start := t.clock()
 	env = append(slices.Clone(env), "CI=1")
-	res := t.b.runner.Run(ctx, Spec{Dir: s.Dir, Argv: s.Argv, Env: append(env, s.Env...), Out: tail, Timeout: limit, Background: t.b.o.Background})
+	res := t.b.runner.Run(ctx, proc.Spec{Dir: s.Dir, Argv: s.Argv, Env: append(env, s.Env...), Out: tail, Timeout: limit, Background: t.b.o.Background})
 	switch {
 	case res.Cancelled || ctx.Err() != nil:
 		return ctx.Err()

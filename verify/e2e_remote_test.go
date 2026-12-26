@@ -10,13 +10,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/wire"
 )
 
 // Two daemons in one process, with real git and a real command.
 // A run of the member goes to the home ledger. A heavy run goes to the other machine and the result comes back.
 func TestEndToEndTwoDaemons(t *testing.T) {
-	home, member := pair(t, Exec{})
+	home, member := pair(t, proc.Tree{})
 	home.take.Store(true)
 	src := repo(t)
 	git(t, src, "remote", "add", "origin", "https://github.com/o/r.git")
@@ -94,7 +95,7 @@ func TestEndToEndTwoDaemons(t *testing.T) {
 
 // The place all sends a light run to the first machine of the order. The order with this machine first keeps it.
 func TestPlaceAllSendsALightRun(t *testing.T) {
-	home, member := pair(t, Exec{})
+	home, member := pair(t, proc.Tree{})
 	home.take.Store(true)
 	src := repo(t)
 	git(t, src, "remote", "add", "origin", "https://github.com/o/r.git")
@@ -129,7 +130,7 @@ func TestPlaceAllSendsALightRun(t *testing.T) {
 // A run whose repo links to sibling repos goes to the other machine with each link. A link that is not a repo keeps the run here.
 func TestEndToEndLinkedRepos(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	home, member := pair(t, Exec{})
+	home, member := pair(t, proc.Tree{})
 	home.take.Store(true)
 	ws, other := realTemp(t), realTemp(t)
 	commit := func(dir, origin string) {
@@ -205,7 +206,7 @@ func TestEndToEndLinkedRepos(t *testing.T) {
 // A link of the repo settings goes to the other machine like a declared link.
 func TestEndToEndExtraLink(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	home, member := pair(t, Exec{})
+	home, member := pair(t, proc.Tree{})
 	home.take.Store(true)
 	ws := realTemp(t)
 	app := repoAt(t, filepath.Join(ws, "app"))

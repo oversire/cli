@@ -4,11 +4,11 @@ package verify
 
 import (
 	"context"
-	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/oversire/cli/internal/core/proc"
 )
 
 // psSampler reads the CPU time of all processes with one `ps` call.
@@ -21,9 +21,7 @@ func newCPUSampler() CPUSampler { return psSampler{out: runPS} }
 func runPS(ctx context.Context) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ps", "-Ao", "pid=,ppid=,pgid=,time=")
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	return cmd.Output()
+	return proc.PS(ctx, "pid=,ppid=,pgid=,time=")
 }
 
 func (p psSampler) Sample(ctx context.Context, roots []int) (map[int]TreeCPU, error) {

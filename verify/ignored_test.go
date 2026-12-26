@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/wire"
 )
 
@@ -340,7 +341,7 @@ func TestIgnoredFilesLogLine(t *testing.T) {
 
 func TestEndToEndIgnoredGoWork(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	home, member := pair(t, Exec{})
+	home, member := pair(t, proc.Tree{})
 	home.take.Store(true)
 	ws := realTemp(t)
 	app := repoAt(t, filepath.Join(ws, "app"))

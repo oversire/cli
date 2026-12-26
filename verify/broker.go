@@ -22,6 +22,7 @@ import (
 
 	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/internal/core/obs"
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/shellcmd"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/testmap"
@@ -77,6 +78,11 @@ const installTimeout = 5 * time.Minute
 type Selector interface {
 	Select(ctx context.Context, req testmap.Request) (wire.VerifySelection, error)
 	Done(ctx context.Context, sel wire.VerifySelection, out testmap.Outcome) (wire.VerifySelection, error)
+}
+
+// Runner runs a command and waits for it. It stops the command when ctx ends (proc.Tree).
+type Runner interface {
+	Run(ctx context.Context, s proc.Spec) proc.Result
 }
 
 // Sessions gives the sessions of the book (session.Book).
@@ -684,7 +690,7 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 	b.publish(ctx, running)
 	b.poke(l)
 	rdir := runDir(dir, l.relDir)
-	spec := Spec{Dir: rdir, Argv: l.argv, Env: env, Timeout: b.o.Timeout, Background: b.o.Background,
+	spec := proc.Spec{Dir: rdir, Argv: l.argv, Env: env, Timeout: b.o.Timeout, Background: b.o.Background,
 		Started: func(pid int) { b.watchPID(l, pid) }}
 	watch := &linkWatch{w: out}
 	spec.Out = watch

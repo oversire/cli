@@ -1,8 +1,9 @@
 //go:build !windows
 
-package verify
+package proc
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -46,9 +47,7 @@ type procTree map[int]string
 // descendants lists the processes whose parent chain goes to root.
 // It reads `ps` once. An orphan has parent 1 later, so take the list before a stop.
 func descendants(root int) procTree {
-	cmd := exec.Command("ps", "-Ao", "pid=,ppid=,lstart=")
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	out, err := cmd.Output()
+	out, err := PS(context.Background(), "pid=,ppid=,lstart=")
 	if err != nil {
 		return nil
 	}
@@ -111,9 +110,7 @@ func (t procTree) signal(sig syscall.Signal) {
 
 // listStarts gives the start time of each running process.
 func listStarts() map[int]string {
-	cmd := exec.Command("ps", "-Ao", "pid=,lstart=")
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	out, err := cmd.Output()
+	out, err := PS(context.Background(), "pid=,lstart=")
 	if err != nil {
 		return nil
 	}
@@ -130,6 +127,13 @@ func listStarts() map[int]string {
 	return m
 }
 
+// PS gives these columns of `ps -Ao` for all processes, in the C locale.
+func PS(ctx context.Context, columns string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "ps", "-Ao", columns)
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	return cmd.Output()
+}
+
 func exitCode(ee *exec.ExitError) int {
 	if st, ok := ee.Sys().(syscall.WaitStatus); ok && st.Signaled() {
 		return 128 + int(st.Signal())
@@ -137,8 +141,8 @@ func exitCode(ee *exec.ExitError) int {
 	return ee.ExitCode()
 }
 
-// lookPath finds name in the PATH value pathEnv. A name with a separator stays as it is.
-func lookPath(name, pathEnv string) (string, error) {
+// LookPathIn finds name in the PATH value pathEnv. A name with a separator stays as it is.
+func LookPathIn(name, pathEnv string) (string, error) {
 	if strings.ContainsRune(name, filepath.Separator) {
 		return name, nil
 	}
@@ -151,5 +155,5 @@ func lookPath(name, pathEnv string) (string, error) {
 			return p, nil
 		}
 	}
-	return "", &exec.Error{Name: name, Err: errors.New("The command is not in the PATH.")}
+	return "", &exec.Error{Name: name, Err: errors.New("The command is not in the PATH.")} //nolint:staticcheck // a person reads the text
 }

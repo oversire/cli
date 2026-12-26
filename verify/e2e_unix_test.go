@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/wire"
 )
 
@@ -24,7 +25,7 @@ func TestEndToEndRealCommand(t *testing.T) {
 	defer ledger.Close()
 	k := NewKeyer(NewGit(), noMiseTools(), t.TempDir())
 	b := NewBroker(Options{Machine: "m", Slots: 1, Timeout: time.Minute, EnvNames: func() []string { return nil }},
-		k, ledger, NewLogs(t.TempDir(), MaxLog), NewQueue(1), Exec{}, &endRows{}, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, nil)
+		k, ledger, NewLogs(t.TempDir(), MaxLog), NewQueue(1), proc.Tree{}, &endRows{}, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, nil)
 	defer b.Close()
 	ctx := context.Background()
 	req := func(argv ...string) wire.VerifyRequest {
