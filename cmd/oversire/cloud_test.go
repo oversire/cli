@@ -30,6 +30,7 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
@@ -270,15 +271,15 @@ func TestCloudStatus(t *testing.T) {
 }
 
 // testAccount is a sign-in that the app gave: the hub, the device A and its token.
-func testAccount(t *testing.T, hubURL string, client *http.Client) *hub.Account {
+func testAccount(t *testing.T, hubURL string, client *http.Client) *vendors.Cloud {
 	t.Helper()
 	dir := t.TempDir()
 	rows := eventstest.Open(t, time.Now)
-	account, err := hub.NewAccount(hub.AccountOptions{
+	account, err := vendors.NewCloud(vendors.CloudOptions{
 		Path:  filepath.Join(dir, "cloud.json"),
 		Vault: secret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(dir, "v"), func(string) (string, error) { return "", exec.ErrNotFound }),
-		HTTP:  client, Name: "mbp", Human: "me@example.com", Home: func() (bool, string) { return true, "mbp" },
-		Tracks: func() ([]string, []string) { return nil, nil }, Status: func() hub.Live { return hub.Live{State: "live"} },
+		Hub:   hub.Caller{HTTP: client}, Name: "mbp", Human: "me@example.com", Home: func() (bool, string) { return true, "mbp" },
+		Tracks: func() ([]string, []string) { return nil, nil }, Status: func() vendors.CloudLive { return vendors.CloudLive{State: "live"} },
 		Rows: rows, Now: time.Now, Log: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
@@ -310,10 +311,10 @@ func TestCloudCommandsOfTheDaemon(t *testing.T) {
 	c, out, _ := testCLI(t, "ABCD-EFGH\n")
 	acts := action.NewBook(action.Options{Machine: "mbp", Log: slog.New(slog.DiscardHandler)})
 	account := testAccount(t, cloud.URL, cloud.Client())
-	acts.Add(account.Actions()...)
-	acts.Add(hub.NewHooks(hub.HooksOptions{Account: account, Vendors: oneHost{providertest.NewFakeCodeHost()}, Now: time.Now,
+	acts.Add(webserver.CloudActions(account)...)
+	acts.Add(webserver.HookActions(account, vendors.NewHooks(vendors.HooksOptions{Cloud: account, Vendors: oneHost{providertest.NewFakeCodeHost()}, Now: time.Now,
 		Owns: func() bool { return true }, Unset: func() bool { return false }, Log: slog.New(slog.DiscardHandler),
-		Plan: func() (hub.HookPlan, bool) { return hub.HookPlan{Repos: []string{"acme/app"}}, true }}).Actions()...)
+		Plan: func() (vendors.HookPlan, bool) { return vendors.HookPlan{Repos: []string{"acme/app"}}, true }}))...)
 	app := appDaemon(t, c, acts.Routes()...)
 	agent := map[string]string{"CLAUDE_CODE_SESSION_ID": "s1"}
 	for _, tc := range []struct {

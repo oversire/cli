@@ -25,7 +25,7 @@ type DeskOptions struct {
 	Machine   string
 	Now       func() time.Time
 	Log       *slog.Logger
-	// Forget deletes the Plane webhook of a workspace before its token goes (hub.Hooks.Forget).
+	// Forget deletes the Plane webhook of a workspace before its token goes (Hooks.Forget).
 	Forget func(ctx context.Context, workspace string) error
 	// Dropped takes a removed account out of the settings.
 	Dropped func(ctx context.Context, who event.Actor, id AccountID) error

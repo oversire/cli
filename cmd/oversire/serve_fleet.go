@@ -21,6 +21,7 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/vendors"
 
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/poll"
@@ -151,12 +152,12 @@ const cloudService = "oversire.cloud"
 type cloudServe struct {
 	data, goos, machine, human string
 	home                       func() (self bool, name string)
-	rows                       hub.Appender
+	rows                       vendors.CloudRows
 	plan                       func() poll.Plan
 	hookPlan                   func() (poll.Plan, bool) // false: it is not complete, so no webhook changes
 	unset                      func() bool              // there are no settings yet
 	owns                       func() bool              // this daemon owns the automatic work (lease.Keeper.Owns)
-	vendors                    hub.HookVendors
+	vendors                    vendors.HookVendors
 	accounts                   func() []wire.VendorAccountState // of the poll
 	hints                      *homeHints
 	acts                       *action.Book
@@ -166,7 +167,7 @@ type cloudServe struct {
 
 // serveCloud adds the sign-in, its actions and its routes, and gives it to the hints and to the state sync.
 // It also makes the keeper of the webhooks.
-func (c *cli) serveCloud(d cloudServe) (*fleet.CloudSync, *hub.Hooks, error) {
+func (c *cli) serveCloud(d cloudServe) (*fleet.CloudSync, *vendors.Hooks, error) {
 	// A redirect can take a pairing code or a token to another host.
 	client := &http.Client{Timeout: 30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -182,13 +183,13 @@ func (c *cli) serveCloud(d cloudServe) (*fleet.CloudSync, *hub.Hooks, error) {
 		return repos, workspaces
 	}
 	var stateSync *fleet.CloudSync
-	account, err := hub.NewAccount(hub.AccountOptions{
+	account, err := vendors.NewCloud(vendors.CloudOptions{
 		Path:  filepath.Join(d.data, "cloud.json"),
 		Vault: secret.NewKeychain(proc.Local{}, d.goos, cloudService, filepath.Join(d.data, "cloud-secrets"), exec.LookPath),
-		HTTP:  client,
+		Hub:   hub.Caller{HTTP: client},
 		Home:  d.home, Name: d.machine, Human: d.human, Rows: d.rows, Now: time.Now, Log: c.log,
 		Tracks: func() (repos, workspaces []string) { return follows(d.plan()) },
-		Status: func() hub.Live {
+		Status: func() vendors.CloudLive {
 			live := d.hints.live()
 			for _, s := range d.accounts() {
 				if s.PolledAt != nil && s.PolledAt.After(live.LastPoll) {
@@ -207,20 +208,20 @@ func (c *cli) serveCloud(d cloudServe) (*fleet.CloudSync, *hub.Hooks, error) {
 	}
 	stateSync = fleet.NewCloudSync(fleet.CloudOptions{Log: d.store, Path: filepath.Join(d.data, "cloud-sync.json"),
 		Account: account.Client, Remote: peer.New(client), Now: time.Now, Logger: c.log})
-	d.acts.Add(account.Actions()...)
-	d.srv.Handle(account.Routes()...)
+	d.acts.Add(webserver.CloudActions(account)...)
+	d.srv.Handle(webserver.CloudRoutes(account)...)
 	d.hints.account = account
 	d.hints.stored = stateSync.Kick
 	account.Watch(d.hints.restart)
 	account.Watch(stateSync.Kick)
-	hooks := hub.NewHooks(hub.HooksOptions{Account: account, Owns: d.owns, Unset: d.unset, Vendors: d.vendors,
-		Plan: func() (hub.HookPlan, bool) {
+	hooks := vendors.NewHooks(vendors.HooksOptions{Cloud: account, Owns: d.owns, Unset: d.unset, Vendors: d.vendors,
+		Plan: func() (vendors.HookPlan, bool) {
 			p, ok := d.hookPlan()
 			repos, workspaces := follows(p)
-			return hub.HookPlan{Repos: repos, Workspaces: workspaces}, ok
+			return vendors.HookPlan{Repos: repos, Workspaces: workspaces}, ok
 		},
 		Now: time.Now, Log: c.log})
-	d.acts.Add(hooks.Actions()...)
+	d.acts.Add(webserver.HookActions(account, hooks)...)
 	return stateSync, hooks, nil
 }
 
