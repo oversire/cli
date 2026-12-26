@@ -126,7 +126,7 @@ func newOpsRig(t *testing.T) *opsRig {
 		ItemOf: func(_ string, run checks.CIRun) string { return "APP-" + run.ID },
 		Index:  r.x, Read: r.read, Ignored: r.ignored, Outputs: oplog, Now: r.clk.now,
 	})
-	r.acts = server.NewCIOps(ops, func(data any) any { return data }).Actions()
+	r.acts = server.NewCIOps(ops).Actions()
 	return r
 }
 

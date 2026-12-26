@@ -1588,7 +1588,7 @@ A new finding writes the event `verify.finding.opened`. A change of state writes
 
 ### Test maps
 
-A test map tells Verify which tests a change needs (OVERSIRE-636). It lives in `testmap/`. One map belongs to one repo (`owner/name` of origin). The bodies are in `contract/schema/test-map.json`.
+A test map tells Verify which tests a change needs (OVERSIRE-636). It lives in `internal/checks/testmap/`. One map belongs to one repo (`owner/name` of origin). The bodies are in `contract/schema/test-map.json`.
 
 **Map.** A map has suites. A suite has an ID (`<kind>:<root>`), a kind (`swiftpm`, `go`, `xcode`, `node`, `cargo` or `ai`), a root folder and rules. A rule is a glob from the repo root and a target: `none` (the change needs no test), `all` (each unit of the suite runs) or `units` (the named units run). The first Verify run of a known test command in a checkout makes the map, with the default rules (Markdown, `docs/**`, `LICENSE*`, `.github/**` and `.gitignore` give `none`). The state of a map is `active` or `off`. A map that is off selects nothing.
 

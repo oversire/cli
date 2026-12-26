@@ -16,12 +16,12 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session/questions"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/orders"
 	"github.com/oversire/cli/pace"
-	"github.com/oversire/cli/questions"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
@@ -55,7 +55,7 @@ func (c *cli) buildStarts(ctx context.Context, p *parts) error {
 		}
 		return out
 	})
-	acts.Add(asked.Actions()...)
+	acts.Add(webserver.QuestionActions(asked)...)
 	p.starts, p.snaps, p.keyOf, p.asked = starts, snaps, keyOf, asked
 	return nil
 }

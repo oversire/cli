@@ -15,6 +15,7 @@ import (
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/checks/testmap"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
@@ -24,7 +25,6 @@ import (
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/testmap"
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
@@ -111,7 +111,7 @@ func (c *cli) buildCIOps(ctx context.Context, p *parts) error {
 	ops := ciOps(ciServe{index: ciIndex, logs: ciLogs, read: p.ciRead, poller: p.poller, plan: plan, changes: feed.Changes,
 		settings: prefs.book, oplog: oplog, device: device, rows: capt})
 	ciIndex.Mark = ops.Mark
-	acts.Add(webserver.NewCIOps(ops, func(data any) any { return action.Clip(data, action.ReadLimit) }).Actions()...)
+	acts.Add(webserver.NewCIOps(ops).Actions()...)
 	explainer := ci.NewExplainer(ciIndex, oplog, ciCalls{acts}, cause, ci.NewLimiter(10*time.Minute, time.Now), store.Self)
 	explainRoutes := webserver.NewCIExplain(explainer)
 	acts.Add(explainRoutes.Actions()...)
@@ -185,13 +185,14 @@ func (c *cli) buildVerify(ctx context.Context, p *parts) error {
 		return err
 	}
 	testMaps.CachePath = filepath.Join(data, "testmaps-cache.json")
+	testMaps.Peers = peer.New(&http.Client{Timeout: 30 * time.Second}) // TakeHome reads the old home
 	mapGit := proc.NewGit(c.cmds)
-	mapClient := testmap.NewClient(store, testMaps, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), testMaps.CachePath, &http.Client{})
+	mapClient := testmap.NewClient(store, testMaps, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), testMaps.CachePath, verifyPeers, peer.NewForwarded(verifyClient))
 	selector := testmap.NewSelector(mapClient, verify.NewUnitStore(vledger, verifyHome), mapGit, testmap.Adapters(proc.Local{}),
 		testmap.NewGraphCache(filepath.Join(data, "testmaps", "graphs"), 10), cfg.Machine(), time.Now)
 	selector.Log = c.log
 	broker.Selector = selector
-	mapRoutes := testmap.NewRoutes(testMaps, selector, testmap.NewCheckouts(reg.Repos, mapGit), mapGit, ciFwd, capt,
+	mapRoutes := webserver.NewTestMapRoutes(testMaps, selector, testmap.NewCheckouts(reg.Repos, mapGit), mapGit, ciFwd, capt,
 		func() { pageSignals.Changed(webserver.SignalTestMap) }, store.Self, time.Now)
 	mapRoutes.Explain, mapRoutes.AI = broker.Explain, aiClient.Run
 	srv.Handle(mapRoutes.Routes()...)

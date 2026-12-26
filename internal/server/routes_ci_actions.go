@@ -12,14 +12,10 @@ import (
 )
 
 // CIOps serves the CI operations of the daemon as actions.
-type CIOps struct {
-	o *ci.Ops
-	// clip cuts the data of a read to the size that an agent can read (action.Clip).
-	clip func(data any) any
-}
+type CIOps struct{ o *ci.Ops }
 
 // NewCIOps gives the actions of o.
-func NewCIOps(o *ci.Ops, clip func(data any) any) *CIOps { return &CIOps{o: o, clip: clip} }
+func NewCIOps(o *ci.Ops) *CIOps { return &CIOps{o: o} }
 
 const (
 	ciGiveRun      = "Give the repo and the run id."
@@ -207,5 +203,5 @@ func (c *CIOps) listAction(_ context.Context, _ Call, a ciArgs) (Answer, error) 
 	if a.Failed {
 		text += " failing"
 	}
-	return Answer{Summary: text + ".", Data: c.clip(map[string]any{"runs": rows, "total": total})}, nil
+	return Answer{Summary: text + ".", Data: Clip(map[string]any{"runs": rows, "total": total}, ReadLimit)}, nil
 }

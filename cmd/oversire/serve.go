@@ -13,7 +13,6 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/alerts"
-	"github.com/oversire/cli/approve"
 	"github.com/oversire/cli/arbor"
 	"github.com/oversire/cli/artifact"
 	"github.com/oversire/cli/automation"
@@ -25,6 +24,7 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/gitwatch"
 	"github.com/oversire/cli/groom"
+	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/adapter/zaiquota"
 	"github.com/oversire/cli/internal/agent/accountimport"
 	"github.com/oversire/cli/internal/agent/agentaccount"
@@ -33,15 +33,18 @@ import (
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/backup"
 	"github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/checks/testmap"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/session/approve"
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 
 	"github.com/oversire/cli/internal/adapter/orca"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/session/keepgoing"
+	"github.com/oversire/cli/internal/session/questions"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/keepgoing"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/needs"
@@ -55,13 +58,11 @@ import (
 	"github.com/oversire/cli/projecticon"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/oversire"
-	"github.com/oversire/cli/questions"
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/snap"
-	"github.com/oversire/cli/testmap"
 	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/usage"
 	"github.com/oversire/cli/verify"
@@ -339,7 +340,7 @@ type parts struct {
 	verifyOutbox *verify.Outbox
 	broker       *verify.Broker
 	testMaps     *testmap.Book
-	mapRoutes    *testmap.Routes
+	mapRoutes    *webserver.TestMapRoutes
 
 	// buildReviewRoutes
 	arborKeeper *arbor.Keeper
@@ -479,7 +480,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		{"git watch", p.gitRows.Run},
 		{"web base", p.web.Run},
 		{"data files", p.dbs.run},
-		{"approval follow", approve.NewFollower(p.store, p.apStore, nil, c.log).Run},
+		{"approval follow", approve.NewFollower(p.store, p.apStore, peer.NewForwarded(&http.Client{Timeout: 10 * time.Second}), c.log).Run},
 		{"account book", p.accBook.Run},
 		{"account outbox", p.accOutbox.Run},
 		{"account linker", p.linker.Run},
