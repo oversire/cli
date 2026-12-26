@@ -180,6 +180,11 @@ func (c *cli) accountShow(ctx context.Context, args []string) error {
 	if err := json.Unmarshal(raw, &v); err != nil {
 		return fmt.Errorf("The daemon answer is not valid: %w", err)
 	}
+	return c.printAccount(v)
+}
+
+// printAccount prints an account and the env that a session gets.
+func (c *cli) printAccount(v agent.AgentAccountView) error {
 	a := v.Def
 	fmt.Fprintf(c.out, "Account %s (%s)\n", a.ID, a.DisplayLabel())
 	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
@@ -229,43 +234,10 @@ func (c *cli) accountShow(ctx context.Context, args []string) error {
 }
 
 func (c *cli) accountSet(ctx context.Context, args []string) error {
-	usage := accountSetLine + accountNote
-	fs := flag.NewFlagSet("agent account set", flag.ContinueOnError)
-	provider := fs.String("provider", "", "where the calls go")
-	login := fs.String("login", "", "subscription, oauth or api_key")
-	secretKey := fs.String("secret-key", "", "the env key of the secret")
-	baseURL := fs.String("base-url", "", "the base URL")
-	region := fs.String("region", "", "the region")
-	machines := fs.String("machines", "", "the machines, as a comma list")
-	allMachines := fs.Bool("all-machines", false, "use all machines")
-	label := fs.String("label", "", "the label")
-	var models, env, envSecret, unsetEnv listFlag
-	fs.Var(&models, "model", "ALIAS=MODEL")
-	fs.Var(&env, "env", "set a plain env row, KEY=VALUE")
-	fs.Var(&envSecret, "env-secret", "set a secret env row, KEY")
-	fs.Var(&unsetEnv, "unset-env", "remove an env row")
-	words, err := parseMixed(fs, args, usage)
+	var edit accountEdit
+	q, err := edit.parse(args)
 	if err != nil {
 		return err
-	}
-	q, err := oneName(words, usage)
-	if err != nil {
-		return err
-	}
-	set := changedFlags(fs)
-	if len(set) == 0 {
-		return agentUsageError(usage)
-	}
-	if set["machines"] && set["all-machines"] {
-		return &exitError{2, errors.New("Give only one of --machines and --all-machines.")}
-	}
-	aliases := map[string]string{}
-	for _, m := range models {
-		alias, model, ok := strings.Cut(m, "=")
-		if !ok || alias == "" {
-			return &exitError{2, fmt.Errorf("Give --model as ALIAS=MODEL, not %q.", m)}
-		}
-		aliases[alias] = model
 	}
 	d, err := c.agentClient()
 	if err != nil {
@@ -275,91 +247,159 @@ func (c *cli) accountSet(ctx context.Context, args []string) error {
 	if err != nil {
 		return agentErr(err)
 	}
-	apply := func(a *agent.AgentAccountDef, created bool) error {
-		if created {
-			*a = agentaccount.NewDef(id)
-		}
-		if set["provider"] {
-			a.Provider = agent.AgentProvider(*provider)
-		}
-		if set["login"] {
-			a.Login = agent.AgentAccountLogin(*login)
-		}
-		if set["secret-key"] {
-			a.SecretKey = *secretKey
-		}
-		if set["base-url"] {
-			a.BaseURL = *baseURL
-		}
-		if set["region"] {
-			a.Region = *region
-		}
-		if set["label"] {
-			a.Label = *label
-		}
-		switch {
-		case *allMachines:
-			a.Machines = nil
-		case set["machines"]:
-			a.Machines = splitList(*machines)
-		}
-		if len(aliases) > 0 {
-			next := map[string]string{}
-			for k, v := range a.Models {
-				next[k] = v
-			}
-			for k, v := range aliases {
-				if v == "" {
-					delete(next, k)
-				} else {
-					next[k] = v
-				}
-			}
-			a.Models = next
-			if len(next) == 0 {
-				a.Models = nil
-			}
-		}
-		var err error
-		a.Env, err = setEnvRows(a.Env, env, envSecret, unsetEnv)
+	saved, created, err := c.saveAccount(ctx, d, id, edit)
+	if err != nil {
 		return err
 	}
+	c.printSavedAccount(id, created, edit.envSecret, saved)
+	return nil
+}
+
+// accountEdit is the change that `agent account set` makes to an account.
+type accountEdit struct {
+	set                                                          map[string]bool
+	provider, login, secretKey, baseURL, region, machines, label string
+	allMachines                                                  bool
+	aliases                                                      map[string]string
+	env, envSecret, unsetEnv                                     listFlag
+}
+
+// parse reads the words of `agent account set` and gives the name of the account.
+func (e *accountEdit) parse(args []string) (string, error) {
+	usage := accountSetLine + accountNote
+	fs := flag.NewFlagSet("agent account set", flag.ContinueOnError)
+	fs.StringVar(&e.provider, "provider", "", "where the calls go")
+	fs.StringVar(&e.login, "login", "", "subscription, oauth or api_key")
+	fs.StringVar(&e.secretKey, "secret-key", "", "the env key of the secret")
+	fs.StringVar(&e.baseURL, "base-url", "", "the base URL")
+	fs.StringVar(&e.region, "region", "", "the region")
+	fs.StringVar(&e.machines, "machines", "", "the machines, as a comma list")
+	fs.BoolVar(&e.allMachines, "all-machines", false, "use all machines")
+	fs.StringVar(&e.label, "label", "", "the label")
+	var models listFlag
+	fs.Var(&models, "model", "ALIAS=MODEL")
+	fs.Var(&e.env, "env", "set a plain env row, KEY=VALUE")
+	fs.Var(&e.envSecret, "env-secret", "set a secret env row, KEY")
+	fs.Var(&e.unsetEnv, "unset-env", "remove an env row")
+	words, err := parseMixed(fs, args, usage)
+	if err != nil {
+		return "", err
+	}
+	q, err := oneName(words, usage)
+	if err != nil {
+		return "", err
+	}
+	e.set = changedFlags(fs)
+	if len(e.set) == 0 {
+		return "", agentUsageError(usage)
+	}
+	if e.set["machines"] && e.set["all-machines"] {
+		return "", &exitError{2, errors.New("Give only one of --machines and --all-machines.")}
+	}
+	e.aliases = map[string]string{}
+	for _, m := range models {
+		alias, model, ok := strings.Cut(m, "=")
+		if !ok || alias == "" {
+			return "", &exitError{2, fmt.Errorf("Give --model as ALIAS=MODEL, not %q.", m)}
+		}
+		e.aliases[alias] = model
+	}
+	return q, nil
+}
+
+// apply puts the given flags on an account.
+func (e accountEdit) apply(a *agent.AgentAccountDef) error {
+	if e.set["provider"] {
+		a.Provider = agent.AgentProvider(e.provider)
+	}
+	if e.set["login"] {
+		a.Login = agent.AgentAccountLogin(e.login)
+	}
+	if e.set["secret-key"] {
+		a.SecretKey = e.secretKey
+	}
+	if e.set["base-url"] {
+		a.BaseURL = e.baseURL
+	}
+	if e.set["region"] {
+		a.Region = e.region
+	}
+	if e.set["label"] {
+		a.Label = e.label
+	}
+	switch {
+	case e.allMachines:
+		a.Machines = nil
+	case e.set["machines"]:
+		a.Machines = splitList(e.machines)
+	}
+	if len(e.aliases) > 0 {
+		next := map[string]string{}
+		for k, v := range a.Models {
+			next[k] = v
+		}
+		for k, v := range e.aliases {
+			if v == "" {
+				delete(next, k)
+			} else {
+				next[k] = v
+			}
+		}
+		a.Models = next
+		if len(next) == 0 {
+			a.Models = nil
+		}
+	}
+	var err error
+	a.Env, err = setEnvRows(a.Env, e.env, e.envSecret, e.unsetEnv)
+	return err
+}
+
+// saveAccount reads the account, applies the edit and writes it. A conflict gives one more try.
+func (c *cli) saveAccount(ctx context.Context, d daemonClient, id string, edit accountEdit) (saved agent.AgentAccountView, created bool, err error) {
 	for try := 0; ; try++ {
 		var cur agent.AgentAccountView
-		created := false
+		created = false
 		switch err := d.call(ctx, http.MethodGet, accountPath(id), nil, &cur); {
 		case isNotFound(err):
 			created = true
 		case err != nil:
-			return agentErr(err)
+			return saved, false, agentErr(err)
 		}
 		def := cur.Def
-		if err := apply(&def, created); err != nil {
-			return err
+		if created {
+			def = agentaccount.NewDef(id)
 		}
-		var saved agent.AgentAccountView
+		if err := edit.apply(&def); err != nil {
+			return saved, false, err
+		}
+		saved = agent.AgentAccountView{}
 		err := d.call(ctx, http.MethodPut, accountPath(id), def, &saved)
 		if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusConflict && try == 0 {
 			continue
 		}
 		if err != nil {
-			return agentErr(err)
+			return saved, false, agentErr(err)
 		}
-		verb := "saved"
-		if created {
-			verb = "created"
+		return saved, created, nil
+	}
+}
+
+// printSavedAccount prints the result of a write, and each secret that has no value.
+func (c *cli) printSavedAccount(id string, created bool, envSecret []string, saved agent.AgentAccountView) {
+	verb := "saved"
+	if created {
+		verb = "created"
+	}
+	fmt.Fprintf(c.out, "Account %s %s.\n", id, verb)
+	keys := slices.Clone(envSecret)
+	if saved.Def.SecretKey != "" {
+		keys = append(keys, saved.Def.SecretKey)
+	}
+	for _, k := range slices.Compact(slices.Sorted(slices.Values(keys))) {
+		if c.secretState(saved, k) == "missing" {
+			fmt.Fprintf(c.out, "Set the value of %s: oversire agent secret set %s --account %s\n", k, k, id)
 		}
-		fmt.Fprintf(c.out, "Account %s %s.\n", id, verb)
-		keys := slices.Clone(envSecret)
-		if saved.Def.SecretKey != "" {
-			keys = append(keys, saved.Def.SecretKey)
-		}
-		for _, k := range slices.Compact(slices.Sorted(slices.Values(keys))) {
-			if c.secretState(saved, k) == "missing" {
-				fmt.Fprintf(c.out, "Set the value of %s: oversire agent secret set %s --account %s\n", k, k, id)
-			}
-		}
-		return nil
 	}
 }
 
