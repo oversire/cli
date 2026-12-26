@@ -1,25 +1,25 @@
-package provider
+// Package code holds the types of a code host and its seam.
+package code
 
 import (
 	"context"
 
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/wire"
 )
 
 // CodeHost is the layer of the pull requests.
 type CodeHost interface {
-	Provider
-	RepoRef(path string) wire.RepoRef          // no I/O
+	vendors.Adapter
+	RepoRef(path string) vendors.RepoRef       // no I/O
 	Repos(ctx context.Context) ([]Repo, error) // no archived repos
-	Changes(ctx context.Context, r wire.RepoRef, f ChangeFilter) ([]ChangeRequest, error)
-	CommitMessage(ctx context.Context, r wire.RepoRef, sha string) (string, error)
-	Perform(ctx context.Context, c wire.ChangeRef, a wire.ChangeAction) error // release 2
+	Changes(ctx context.Context, r vendors.RepoRef, f ChangeFilter) ([]ChangeRequest, error)
+	CommitMessage(ctx context.Context, r vendors.RepoRef, sha string) (string, error)
+	Perform(ctx context.Context, c ChangeRef, a ChangeAction) error // release 2
 }
 
 type Repo struct {
-	Ref     wire.RepoRef `json:"ref"`
-	Private bool         `json:"isPrivate"`
+	Ref     vendors.RepoRef `json:"ref"`
+	Private bool            `json:"isPrivate"`
 }
 
 type ChangeFilter struct {
@@ -60,14 +60,8 @@ type ChangeRequest struct {
 
 // CommitFileReader gives the files that a commit changed.
 type CommitFileReader interface {
-	CommitFiles(ctx context.Context, r wire.RepoRef, sha string) ([]string, error)
+	CommitFiles(ctx context.Context, r vendors.RepoRef, sha string) ([]string, error)
 }
-
-type (
-	RepoWebhook        = vendors.RepoWebhook
-	RepoWebhookSpec    = vendors.RepoWebhookSpec
-	RepoWebhookManager = vendors.RepoWebhookManager
-)
 
 // OwnerLister gives the owners whose repos the login can pick.
 type OwnerLister interface {
@@ -75,8 +69,8 @@ type OwnerLister interface {
 }
 
 type BranchDeleter interface {
-	ChangesOfBranch(ctx context.Context, r wire.RepoRef, branch string) ([]ChangeRequest, error) // all states, newest first
-	DeleteBranch(ctx context.Context, r wire.RepoRef, name string) error                         // no error when it is gone; release 2
+	ChangesOfBranch(ctx context.Context, r vendors.RepoRef, branch string) ([]ChangeRequest, error) // all states, newest first
+	DeleteBranch(ctx context.Context, r vendors.RepoRef, name string) error                         // no error when it is gone; release 2
 }
 
 type ChangeDraft struct {
@@ -84,9 +78,9 @@ type ChangeDraft struct {
 }
 
 type ChangeOpener interface {
-	DefaultBranch(ctx context.Context, r wire.RepoRef) (string, error)
-	OpenChange(ctx context.Context, r wire.RepoRef, d ChangeDraft) (ChangeRequest, error)               // release 2
-	UpdateChange(ctx context.Context, r wire.RepoRef, number int, d ChangeDraft) (ChangeRequest, error) // release 2
+	DefaultBranch(ctx context.Context, r vendors.RepoRef) (string, error)
+	OpenChange(ctx context.Context, r vendors.RepoRef, d ChangeDraft) (ChangeRequest, error)               // release 2
+	UpdateChange(ctx context.Context, r vendors.RepoRef, number int, d ChangeDraft) (ChangeRequest, error) // release 2
 }
 
 type ChangeSearcher interface {
@@ -94,23 +88,19 @@ type ChangeSearcher interface {
 }
 
 type CollaboratorLister interface {
-	Collaborators(ctx context.Context, r wire.RepoRef) ([]wire.PersonRef, error)
-}
-
-type CommitChecker interface {
-	Checks(ctx context.Context, r wire.RepoRef, sha string) ([]wire.CICheck, error) // no runs of the CI of this host
+	Collaborators(ctx context.Context, r vendors.RepoRef) ([]vendors.PersonRef, error)
 }
 
 type ChangeFile struct {
-	Path    string          `json:"path"`
-	OldPath string          `json:"oldPath,omitempty"`
-	Status  wire.FileStatus `json:"status"`
-	Added   int             `json:"added"`
-	Removed int             `json:"removed"`
-	Binary  bool            `json:"binary"`
-	Patch   *string         `json:"patch,omitempty"` // nil: the host left it out
+	Path    string     `json:"path"`
+	OldPath string     `json:"oldPath,omitempty"`
+	Status  FileStatus `json:"status"`
+	Added   int        `json:"added"`
+	Removed int        `json:"removed"`
+	Binary  bool       `json:"binary"`
+	Patch   *string    `json:"patch,omitempty"` // nil: the host left it out
 }
 
 type ChangeFilesReader interface {
-	ChangeFiles(ctx context.Context, c wire.ChangeRef) ([]ChangeFile, error)
+	ChangeFiles(ctx context.Context, c ChangeRef) ([]ChangeFile, error)
 }

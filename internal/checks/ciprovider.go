@@ -70,6 +70,11 @@ type Dispatcher interface {
 	Dispatch(ctx context.Context, r vendors.RepoRef, workflow, ref string, inputs map[string]string) (*RunRef, error) // release 2
 }
 
+// CommitChecker is a part of a code host: the checks of a commit that are not runs of its CI.
+type CommitChecker interface {
+	Checks(ctx context.Context, r vendors.RepoRef, sha string) ([]CICheck, error)
+}
+
 type DeployGate struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
