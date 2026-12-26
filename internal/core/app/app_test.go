@@ -134,3 +134,26 @@ func TestRefusal(t *testing.T) {
 		t.Errorf("text %q", err)
 	}
 }
+
+func TestNewer(t *testing.T) {
+	cases := []struct {
+		latest, current string
+		want            bool
+	}{
+		{"v0.2.0", "0.1.0", true},
+		{"v0.1.10", "0.1.9", true},
+		{"v1.0.0", "0.9.9", true},
+		{"v0.1.0", "0.1.0", false},
+		{"v0.1.0", "0.2.0", false},
+		{"v0.1.0", "0.1.0-rc1", true},
+		{"v0.1.0-rc2", "0.1.0-rc1", true},
+		{"v0.1.0-rc1", "0.1.0", false},
+		{"v0.2.0", "dev", false},
+		{"nonsense", "0.1.0", false},
+	}
+	for _, c := range cases {
+		if got := app.Newer(c.latest, c.current); got != c.want {
+			t.Errorf("Newer(%q, %q) = %v", c.latest, c.current, got)
+		}
+	}
+}

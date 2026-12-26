@@ -25,6 +25,25 @@ type SlotLink struct {
 	Path string // the slash path in the slot root
 }
 
+// slotFault tells why a slot cannot hold the link, which name names. nil: it can.
+func (l LinkedRepo) slotFault(name string) error {
+	switch {
+	case l.State == LinkMissing:
+		return fmt.Errorf("The link %s does not exist.", name)
+	case l.State != LinkRepo:
+		return fmt.Errorf("The link %s is not in a git repo.", name)
+	case l.Top == "":
+		return fmt.Errorf("The link %s goes through a symlink in its repo.", name)
+	case !l.Named:
+		return fmt.Errorf("The link %s has no origin remote.", name)
+	case !validRepoPath(l.Repo):
+		return fmt.Errorf("The repo name %s of the link %s is not valid on another machine.", l.Repo, name)
+	case l.Head == "":
+		return fmt.Errorf("The repo of the link %s has no commit.", name)
+	}
+	return nil
+}
+
 // slotLayout puts each link at the same relative path to the main repo as on this machine.
 // The error text tells why the run stays here.
 func slotLayout(root string, links []LinkedRepo) (SlotLayout, error) {
@@ -48,19 +67,8 @@ func slotLayout(root string, links []LinkedRepo) (SlotLayout, error) {
 	seen := map[string]bool{}
 	for _, l := range sorted {
 		name := rel(l.Path)
-		switch {
-		case l.State == LinkMissing:
-			return SlotLayout{}, fmt.Errorf("The link %s does not exist.", name)
-		case l.State != LinkRepo:
-			return SlotLayout{}, fmt.Errorf("The link %s is not in a git repo.", name)
-		case l.Top == "":
-			return SlotLayout{}, fmt.Errorf("The link %s goes through a symlink in its repo.", name)
-		case !l.Named:
-			return SlotLayout{}, fmt.Errorf("The link %s has no origin remote.", name)
-		case !validRepoPath(l.Repo):
-			return SlotLayout{}, fmt.Errorf("The repo name %s of the link %s is not valid on another machine.", l.Repo, name)
-		case l.Head == "":
-			return SlotLayout{}, fmt.Errorf("The repo of the link %s has no commit.", name)
+		if err := l.slotFault(name); err != nil {
+			return SlotLayout{}, err
 		}
 		if seen[l.Top] {
 			continue

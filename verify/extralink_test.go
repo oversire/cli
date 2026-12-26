@@ -124,7 +124,7 @@ func TestSettingsCacheAndHomeError(t *testing.T) {
 	t.Cleanup(srv.Close)
 	now := time.Now()
 	clock := func() time.Time { return now }
-	c := NewSettingsCache(NewHomeClient(&fakeGroup{self: "a", home: "a"}, srv.URL, http.DefaultClient), clock)
+	c := NewSettingsCache(testHome(&fakeGroup{self: "a", home: "a"}, srv.URL), clock)
 	ctx := context.Background()
 
 	if got := c.Get(ctx, "o/r").Links; len(got) != 1 || got[0] != "o/a" {

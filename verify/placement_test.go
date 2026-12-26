@@ -11,7 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/internal/core/app"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -173,7 +174,7 @@ func placementHome(t *testing.T) *placementRig {
 	g := &fakeGroup{self: "mbp", home: "mbp"}
 	g.addMember("mini", "http://127.0.0.1:1")
 	rig := &placementRig{l: l, rows: &placementRows{}}
-	pr := NewPlacementRoutes(l, ci.NewForward(g, http.DefaultClient), g, rig.rows, func() {
+	pr := NewPlacementRoutes(l, webserver.NewForward(g, http.DefaultClient), g, rig.rows, func() {
 		rig.mu.Lock()
 		rig.frames++
 		rig.mu.Unlock()
@@ -261,9 +262,9 @@ func TestPlacementPutRefusesBadBody(t *testing.T) {
 func TestPlacementForwardedOnMemberGives409(t *testing.T) {
 	l, _ := testLedger(t)
 	g := &fakeGroup{self: "mba", home: "mbp", homeBase: "http://127.0.0.1:1", homeToken: "t"}
-	srv := serve(t, NewPlacementRoutes(l, ci.NewForward(g, http.DefaultClient), g, nil, nil, nil).Routes())
+	srv := serve(t, NewPlacementRoutes(l, webserver.NewForward(g, http.DefaultClient), g, nil, nil, nil).Routes())
 	for _, m := range []string{"GET", "PUT"} {
-		if code := call(t, m, srv.URL+"/v1/verify/placement", "tok-mbc", wire.VerifyPlacement{}, nil, ci.ForwardedHeader, "1"); code != 409 {
+		if code := call(t, m, srv.URL+"/v1/verify/placement", "tok-mbc", wire.VerifyPlacement{}, nil, app.ForwardedHeader, "1"); code != 409 {
 			t.Fatalf("%s %d", m, code)
 		}
 	}

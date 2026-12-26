@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/ci"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -18,7 +18,7 @@ var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 func TestOutboxSendsPendingWhenHomeIsBack(t *testing.T) {
 	ctx := context.Background()
 	home, _ := testLedger(t)
-	srv := serve(t, NewLedgerRoutes(home, ci.NewForward(&fakeGroup{self: "mbp", home: "mbp"}, http.DefaultClient), func() string { return "mbp" }, nil).Routes())
+	srv := serve(t, NewLedgerRoutes(home, webserver.NewForward(&fakeGroup{self: "mbp", home: "mbp"}, http.DefaultClient), func() string { return "mbp" }, nil).Routes())
 	member, _ := testLedger(t)
 	g := &fakeGroup{self: "mba", home: "mbp", homeBase: srv.URL, homeToken: "tok-mba"}
 	for _, id := range []string{"a", "b"} {
@@ -28,7 +28,7 @@ func TestOutboxSendsPendingWhenHomeIsBack(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	o := NewOutbox(member, NewHomeClient(g, "", http.DefaultClient), quiet)
+	o := NewOutbox(member, testHome(g, ""), quiet)
 	n, err := o.Flush(ctx)
 	if err != nil || n != 2 {
 		t.Fatalf("%d %v", n, err)
@@ -50,7 +50,7 @@ func TestOutboxKeepsRecordsWhileHomeIsDown(t *testing.T) {
 	dead.Close()
 	member, _ := testLedger(t)
 	member.Add(ctx, run("a", "k", wire.VerifyPassed, t0))
-	o := NewOutbox(member, NewHomeClient(&fakeGroup{self: "mba", home: "mbp", homeBase: base}, "", http.DefaultClient), quiet)
+	o := NewOutbox(member, testHome(&fakeGroup{self: "mba", home: "mbp", homeBase: base}, ""), quiet)
 	if n, err := o.Flush(ctx); err == nil || n != 0 {
 		t.Fatalf("%d %v", n, err)
 	}
@@ -62,7 +62,7 @@ func TestOutboxKeepsRecordsWhileHomeIsDown(t *testing.T) {
 func TestOutboxDoesNothingOnHome(t *testing.T) {
 	l, _ := testLedger(t)
 	l.Add(context.Background(), run("a", "k", wire.VerifyPassed, t0))
-	o := NewOutbox(l, NewHomeClient(&fakeGroup{self: "mbp", home: "mbp"}, "http://127.0.0.1:1", http.DefaultClient), quiet)
+	o := NewOutbox(l, testHome(&fakeGroup{self: "mbp", home: "mbp"}, "http://127.0.0.1:1"), quiet)
 	if n, err := o.Flush(context.Background()); err != nil || n != 0 {
 		t.Fatalf("%d %v", n, err)
 	}

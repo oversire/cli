@@ -1,18 +1,25 @@
 package verify
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"slices"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/wire"
+)
+
+// The largest page and placement that TakeHome reads.
+const (
+	maxPage      = 32 << 20
+	maxPlacement = 1 << 20
 )
 
 // beatTimeout is how long a queued or running run can stay without a heartbeat.
@@ -28,6 +35,33 @@ func rank(s wire.VerifyRunState) int {
 	return 2
 }
 
+// queueRun adds the queued run of a claim.
+func queueRun(ctx context.Context, tx *sql.Tx, c wire.VerifyClaim, now time.Time) (wire.VerifyRun, error) {
+	run := wire.VerifyRun{ID: newID("vr_"), Key: c.Key, Repo: c.Repo, Tree: c.Tree, Full: c.Full, Machine: c.Machine, Requester: c.Machine,
+		State: wire.VerifyQueued, QueuedAt: now}
+	body, err := json.Marshal(run)
+	if err != nil {
+		return run, err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO runs (id, key, repo, state, queued, ended, body, synced, heartbeat, claimed) VALUES (?, ?, ?, ?, ?, NULL, ?, 1, ?, ?)`,
+		run.ID, run.Key, run.Repo, string(run.State), now.UnixMilli(), string(body), now.UnixMilli(), c.Machine)
+	return run, err
+}
+
+// first gives the run of the first row of query. nil: there is no row.
+func (l *Ledger) first(ctx context.Context, tx *sql.Tx, query string, args ...any) (*wire.VerifyRun, error) {
+	var body string
+	err := tx.QueryRowContext(ctx, query, args...).Scan(&body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	r, err := l.decode(ctx, tx, body)
+	return &r, err
+}
+
 // Claim answers a request for a key. It runs in one transaction on the home ledger.
 // A passed run gives cached, a live run gives running, else it adds a queued run for c.Machine.
 func (l *Ledger) Claim(ctx context.Context, c wire.VerifyClaim, now time.Time) (wire.VerifyClaimAnswer, error) {
@@ -40,55 +74,36 @@ func (l *Ledger) Claim(ctx context.Context, c wire.VerifyClaim, now time.Time) (
 		_, err := tx.ExecContext(ctx, `INSERT INTO answers (run, answer, at, machine) VALUES (?, ?, ?, ?)`, run, kind, now.UnixMilli(), c.Machine)
 		return err
 	}
-	find := func(query string, args ...any) (*wire.VerifyRun, error) {
-		var body string
-		err := tx.QueryRowContext(ctx, query, args...).Scan(&body)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
-		}
-		if err != nil {
+	// reuse records kind for the run that query finds, and gives that run. nil: there is none.
+	reuse := func(kind wire.VerifyAnswer, query string, args ...any) (*wire.VerifyRun, error) {
+		r, err := l.first(ctx, tx, query, args...)
+		if err != nil || r == nil {
 			return nil, err
 		}
-		r, err := l.decode(ctx, tx, body)
-		return &r, err
+		if err := answer(r.ID, string(kind)); err != nil {
+			return nil, err
+		}
+		return l.first(ctx, tx, `SELECT body FROM runs WHERE id = ?`, r.ID)
 	}
 	if !c.Fresh {
-		r, err := find(`SELECT body FROM runs WHERE key = ? AND state = ? ORDER BY ended DESC, id DESC LIMIT 1`, c.Key, string(wire.VerifyPassed))
+		r, err := reuse(wire.VerifyCached, `SELECT body FROM runs WHERE key = ? AND state = ? ORDER BY ended DESC, id DESC LIMIT 1`, c.Key, string(wire.VerifyPassed))
 		if err != nil {
 			return wire.VerifyClaimAnswer{}, err
 		}
 		if r != nil {
-			if err := answer(r.ID, string(wire.VerifyCached)); err != nil {
-				return wire.VerifyClaimAnswer{}, err
-			}
-			if r, err = find(`SELECT body FROM runs WHERE id = ?`, r.ID); err != nil {
-				return wire.VerifyClaimAnswer{}, err
-			}
 			return wire.VerifyClaimAnswer{State: wire.VerifyClaimCached, Run: r}, tx.Commit()
 		}
 	}
-	r, err := find(`SELECT body FROM runs WHERE key = ? AND state IN (?, ?) AND heartbeat >= ? ORDER BY queued DESC, id DESC LIMIT 1`,
+	r, err := reuse(wire.VerifyShared, `SELECT body FROM runs WHERE key = ? AND state IN (?, ?) AND heartbeat >= ? ORDER BY queued DESC, id DESC LIMIT 1`,
 		c.Key, string(wire.VerifyQueued), string(wire.VerifyRunning), now.Add(-beatTimeout).UnixMilli())
 	if err != nil {
 		return wire.VerifyClaimAnswer{}, err
 	}
 	if r != nil {
-		if err := answer(r.ID, string(wire.VerifyShared)); err != nil {
-			return wire.VerifyClaimAnswer{}, err
-		}
-		if r, err = find(`SELECT body FROM runs WHERE id = ?`, r.ID); err != nil {
-			return wire.VerifyClaimAnswer{}, err
-		}
 		return wire.VerifyClaimAnswer{State: wire.VerifyClaimRunning, Run: r}, tx.Commit()
 	}
-	run := wire.VerifyRun{ID: newID("vr_"), Key: c.Key, Repo: c.Repo, Tree: c.Tree, Full: c.Full, Machine: c.Machine, Requester: c.Machine,
-		State: wire.VerifyQueued, QueuedAt: now}
-	body, err := json.Marshal(run)
+	run, err := queueRun(ctx, tx, c, now)
 	if err != nil {
-		return wire.VerifyClaimAnswer{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO runs (id, key, repo, state, queued, ended, body, synced, heartbeat, claimed) VALUES (?, ?, ?, ?, ?, NULL, ?, 1, ?, ?)`,
-		run.ID, run.Key, run.Repo, string(run.State), now.UnixMilli(), string(body), now.UnixMilli(), c.Machine); err != nil {
 		return wire.VerifyClaimAnswer{}, err
 	}
 	if err := answer(run.ID, string(wire.VerifyRan)); err != nil {
@@ -297,36 +312,26 @@ func median(d []int64) int64 {
 	return s[len(s)/2]
 }
 
+// takeTimeout is the limit of one read of the old home.
+const takeTimeout = 30 * time.Second
+
 // TakeHome copies the runs and the placement of the old home to this ledger (group.HomeTaker).
 // It reads the pages of the old home and merges them. offline is true when the old home gives no usable answer; the move then goes on.
 func (l *Ledger) TakeHome(ctx context.Context, base, token string) (records int, offline bool, err error) {
-	client := l.Client
-	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
-	}
 	after := ""
 	for {
 		q := url.Values{"limit": {fmt.Sprint(maxLimit)}}
 		if after != "" {
 			q.Set("after", after)
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/verify/ledger/runs?"+q.Encode(), nil)
-		if err != nil {
-			return records, true, nil
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-		resp, err := client.Do(req)
-		if err != nil {
-			if errors.Is(ctx.Err(), context.Canceled) {
-				return records, false, ctx.Err()
-			}
-			return records, true, nil // also at the time limit of a recovery
+		data, err := l.read(ctx, base+"/v1/verify/ledger/runs?"+q.Encode(), token)
+		if errors.Is(err, app.ErrDown) && errors.Is(ctx.Err(), context.Canceled) {
+			return records, false, ctx.Err()
 		}
 		var page wire.VerifyRunsPage
-		err = json.NewDecoder(http.MaxBytesReader(nil, resp.Body, 32<<20)).Decode(&page)
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK || err != nil {
-			return records, true, nil
+		usable := err == nil || errors.Is(err, app.ErrBadAnswer) // a cut page can hold the whole value
+		if !usable || json.NewDecoder(bytes.NewReader(data[:min(len(data), maxPage)])).Decode(&page) != nil {
+			return records, true, nil // also at the time limit of a recovery
 		}
 		for _, r := range page.Runs {
 			if err := l.Merge(ctx, r); err != nil {
@@ -335,7 +340,7 @@ func (l *Ledger) TakeHome(ctx context.Context, base, token string) (records int,
 			records++
 		}
 		if page.Next == "" {
-			if l.takePlacement(ctx, client, base, token) {
+			if l.takePlacement(ctx, base, token) {
 				records++
 			}
 			return records, false, nil
@@ -344,21 +349,20 @@ func (l *Ledger) TakeHome(ctx context.Context, base, token string) (records int,
 	}
 }
 
+// read gets one answer of the old home, as it came (see Peers).
+func (l *Ledger) read(ctx context.Context, rawURL, token string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, takeTimeout)
+	defer cancel()
+	var data []byte
+	err := l.Peers.Do(ctx, http.MethodGet, rawURL, token, nil, &data)
+	return data, err
+}
+
 // takePlacement copies the placement of the old home. An old home with no such route, or no answer, keeps the local value.
-func (l *Ledger) takePlacement(ctx context.Context, client *http.Client, base, token string) bool {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/verify/placement", nil)
-	if err != nil {
-		return false
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := client.Do(req)
-	if err != nil {
-		return false
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+func (l *Ledger) takePlacement(ctx context.Context, base, token string) bool {
+	data, err := l.read(ctx, base+"/v1/verify/placement", token)
 	var p wire.VerifyPlacement
-	if err != nil || resp.StatusCode != http.StatusOK || wire.Decode(body, &p) != nil || p.Place == "" {
+	if err != nil || wire.Decode(data[:min(len(data), maxPlacement)], &p) != nil || p.Place == "" {
 		return false
 	}
 	at := l.now()

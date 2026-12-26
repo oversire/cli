@@ -5,6 +5,9 @@ import (
 	"time"
 )
 
+// ForwardedHeader marks a request that a member daemon sent to home.
+const ForwardedHeader = "X-OverSire-Forwarded"
+
 // ErrDown is the error of a call to a different machine that got no answer. It wraps the cause.
 var ErrDown = errors.New("does not answer")
 

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/wire"
 )
 
@@ -116,7 +117,7 @@ func mustHash(t *testing.T, s DepsStep, pins []wire.VerifyToolchain) string {
 // depsRunner runs no process. npm makes node_modules; the prepare command and the test command only record the call.
 type depsRunner struct {
 	mu       sync.Mutex
-	specs    []Spec
+	specs    []proc.Spec
 	npmExit  int
 	npmOut   string
 	hang     bool // npm runs until its limit
@@ -124,7 +125,7 @@ type depsRunner struct {
 	prepOut  string
 }
 
-func (r *depsRunner) Run(ctx context.Context, s Spec) Result {
+func (r *depsRunner) Run(ctx context.Context, s proc.Spec) proc.Result {
 	r.mu.Lock()
 	r.specs = append(r.specs, s)
 	npmExit, npmOut, hang, prepExit, prepOut := r.npmExit, r.npmOut, r.hang, r.prepExit, r.prepOut
@@ -134,9 +135,9 @@ func (r *depsRunner) Run(ctx context.Context, s Spec) Result {
 		if hang {
 			select {
 			case <-time.After(s.Timeout):
-				return Result{Exit: 137, TimedOut: true}
+				return proc.Result{Exit: 137, TimedOut: true}
 			case <-ctx.Done():
-				return Result{Exit: 143, Cancelled: true}
+				return proc.Result{Exit: 143, Cancelled: true}
 			}
 		}
 		fmt.Fprintln(s.Out, "fake npm", strings.Join(s.Argv[1:], " "))
@@ -144,20 +145,20 @@ func (r *depsRunner) Run(ctx context.Context, s Spec) Result {
 		if npmExit == 0 {
 			_ = os.MkdirAll(filepath.Join(s.Dir, "node_modules"), 0o755)
 		}
-		return Result{Exit: npmExit}
+		return proc.Result{Exit: npmExit}
 	case s.Argv[0] == "sh" && len(s.Argv) == 3 && s.Argv[2] != "true":
 		fmt.Fprintln(s.Out, "fake prepare", s.Argv[2])
 		fmt.Fprint(s.Out, prepOut)
-		return Result{Exit: prepExit}
+		return proc.Result{Exit: prepExit}
 	}
-	return Result{}
+	return proc.Result{}
 }
 
 // calls gives the specs whose first word is name, or the prepare commands for name "prepare".
-func (r *depsRunner) calls(name string) []Spec {
+func (r *depsRunner) calls(name string) []proc.Spec {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var out []Spec
+	var out []proc.Spec
 	for _, s := range r.specs {
 		if name == "prepare" && s.Argv[0] == "sh" && len(s.Argv) == 3 && s.Argv[2] != "true" || s.Argv[0] == name {
 			out = append(out, s)
@@ -294,10 +295,10 @@ func TestRemoteDepsUseThePinnedEnv(t *testing.T) {
 	if len(npm) != 1 {
 		t.Fatalf("%d installs", len(npm))
 	}
-	if p := envValue(npm[0].Env, "PATH"); !strings.HasPrefix(p, "/mise/node/22.19.0/bin"+string(os.PathListSeparator)) {
+	if p := proc.EnvValue(npm[0].Env, "PATH"); !strings.HasPrefix(p, "/mise/node/22.19.0/bin"+string(os.PathListSeparator)) {
 		t.Fatalf("PATH %q", p)
 	}
-	if envValue(npm[0].Env, "CI") != "1" || !npm[0].Background || npm[0].Timeout != depsTimeout {
+	if proc.EnvValue(npm[0].Env, "CI") != "1" || !npm[0].Background || npm[0].Timeout != depsTimeout {
 		t.Fatalf("%+v", npm[0])
 	}
 }
@@ -370,7 +371,7 @@ func TestRemoteRunsThePrepareCommandOnce(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("%d prepare runs", len(got))
 	}
-	if !strings.HasSuffix(filepath.ToSlash(got[0].Dir), "/slots/o/r/1") || envValue(got[0].Env, "CI") != "1" || got[0].Argv[2] != "make generate" {
+	if !strings.HasSuffix(filepath.ToSlash(got[0].Dir), "/slots/o/r/1") || proc.EnvValue(got[0].Env, "CI") != "1" || got[0].Argv[2] != "make generate" {
 		t.Fatalf("%+v", got[0])
 	}
 	if l := r.logOf(t, "vr_r1"); !strings.Contains(l, "oversire: make generate in o/r\nfake prepare make generate\n") {

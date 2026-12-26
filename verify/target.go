@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/http/cgi"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -24,6 +23,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/obs"
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -160,7 +160,7 @@ func (t *Target) gitHTTP(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, http.StatusBadRequest, "The repo path is not valid.")
 		return
 	}
-	bin, err := exec.LookPath("git")
+	bin, err := proc.LookPath("git")
 	if err != nil {
 		server.WriteError(w, http.StatusServiceUnavailable, "git is not installed.")
 		return
@@ -251,8 +251,7 @@ func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
 	if !server.Decode(w, r, maxRemoteIn, "", &rem) {
 		return
 	}
-	caller, run := callerOf(r), rem.Run
-	owner, name := repoPath(run.Repo)
+	run := rem.Run
 	if !hexRe.MatchString(rem.Head) || !hexRe.MatchString(run.Key) || !idRe.MatchString(run.ID) || len(rem.Argv) == 0 || rem.Argv[0] == "" || run.Repo == "" {
 		server.WriteError(w, http.StatusBadRequest, "The run is not valid.")
 		return
@@ -261,57 +260,9 @@ func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, http.StatusBadRequest, "The links are not valid.")
 		return
 	}
-	if !t.takes() {
-		server.WriteError(w, http.StatusConflict, errNoFreeSlot.Error())
-		return
-	}
-	if missing, _ := missingToolchains(t.b.Toolchains(r.Context()), run.Toolchains, t.b.Installs(r.Context())); len(missing) > 0 {
-		server.WriteError(w, http.StatusConflict, "The toolchain differs: "+toolchainList(missing)+".")
-		return
-	}
-	names := t.b.envNames()
-	env := os.Environ()
-	for _, k := range slices.Sorted(mapKeys(rem.Env)) {
-		if !slices.Contains(names, k) && !slices.Contains(crossEnv, k) {
-			server.WriteError(w, http.StatusConflict, "The env differs.")
-			return
-		}
-		env = append(env, k+"="+rem.Env[k])
-	}
-	repo := t.repoDir(owner, name)
-	if id, err := t.git.Run(r.Context(), repo, nil, "rev-parse", "--verify", "--quiet", hiddenPrefix+run.Key+"^{commit}"); err != nil || id != rem.Head {
-		server.WriteError(w, http.StatusConflict, "The commit is not on this machine.")
-		return
-	}
-	if !t.hasBase(r.Context(), repo, hiddenPrefix+run.Key, rem.Base, rem.BaseHead) {
-		server.WriteError(w, http.StatusConflict, "The base commit is not on this machine.")
-		return
-	}
-	for i, ln := range rem.Links {
-		lo, lname := repoPath(ln.Repo)
-		if id, err := t.git.Run(r.Context(), t.repoDir(lo, lname), nil, "rev-parse", "--verify", "--quiet", linkRef(run.Key, i+1)+"^{commit}"); err != nil || id != ln.Head {
-			server.WriteError(w, http.StatusConflict, "The commit of the link "+ln.Path+" is not on this machine.")
-			return
-		}
-		if !t.hasBase(r.Context(), t.repoDir(lo, lname), linkRef(run.Key, i+1), ln.Base, ln.BaseHead) {
-			server.WriteError(w, http.StatusConflict, "The base commit of the link "+ln.Path+" is not on this machine.")
-			return
-		}
-	}
-	run.Requester = caller.Machine
-	// The install comes before Accept: a failure leaves no record here, and the requester runs the command.
-	if err := t.b.ensurePins(r.Context(), run, cmp.Or(t.InstallTimeout, installTimeout)); err != nil {
-		server.WriteError(w, http.StatusConflict, err.Error())
-		return
-	}
-	// The broker puts the pins in the env of the run. This call refuses a pin that is gone now, while the requester can still run the command.
-	pinned, err := t.b.pinnedEnv(r.Context(), run.Toolchains, env)
-	if err != nil {
-		server.WriteError(w, http.StatusConflict, "The toolchain differs: "+err.Error())
-		return
-	}
-	// The check needs the PATH of the pins. The run puts the pins in its own env again.
-	argv, note, err := resolveTool(rem.Argv, pinned, t.b.o.Machine)
+	run.Requester = callerOf(r).Machine
+	parts := t.checkoutParts(rem)
+	argv, env, note, err := t.admit(r.Context(), rem, run, parts)
 	if err != nil {
 		server.WriteError(w, http.StatusConflict, err.Error())
 		return
@@ -321,29 +272,13 @@ func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, http.StatusConflict, errNoFreeSlot.Error())
 		return
 	}
-	parts := []checkoutPart{{repo: owner + "/" + name, mirror: repo, path: cmp.Or(rem.Path, "."), head: rem.Head, base: rem.Base, baseHead: rem.BaseHead}}
-	for _, ln := range rem.Links {
-		lo, lname := repoPath(ln.Repo)
-		parts = append(parts, checkoutPart{repo: lo + "/" + lname, mirror: t.repoDir(lo, lname), path: ln.Path, head: ln.Head, base: ln.Base, baseHead: ln.BaseHead})
+	t.expectFiles(rem, run, parts)
+	for i, p := range parts {
+		ref := partRef(run.Key, i)
+		t.touchRef(p.repo, ref)
+		t.touchRef(p.repo, baseRef(ref))
 	}
-	t.mu.Lock()
-	for i := range parts {
-		if i == 0 && rem.Files || i > 0 && rem.Links[i-1].Files {
-			parts[i].up = &upload{requester: caller.Machine, ready: make(chan struct{})}
-			t.uploads[uploadKey(run.ID, i)] = parts[i].up
-		}
-	}
-	t.mu.Unlock()
-	rel := path.Clean(filepath.ToSlash(run.Dir))
-	if rel == "." || path.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, "../") {
-		rel = ""
-	}
-	t.touchRef(owner+"/"+name, hiddenPrefix+run.Key)
-	t.touchRef(owner+"/"+name, baseRef(hiddenPrefix+run.Key))
-	for i, p := range parts[1:] {
-		t.touchRef(p.repo, linkRef(run.Key, i+1))
-		t.touchRef(p.repo, baseRef(linkRef(run.Key, i+1)))
-	}
+	rel := subFolder(run.Dir)
 	prep := t.prepare(run, rel, parts, strings.TrimSpace(rem.Prepare), rem.Fresh)
 	if err := t.b.Accept(r.Context(), run, argv, env, rel, note, release, prep); err != nil {
 		release()
@@ -354,24 +289,114 @@ func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
 	server.WriteJSON(w, http.StatusAccepted, got.Summary())
 }
 
+// checkoutParts gives the checkouts of a run: the main repo, then each link.
+func (t *Target) checkoutParts(rem wire.VerifyRemote) []checkoutPart {
+	owner, name := repoPath(rem.Run.Repo)
+	parts := []checkoutPart{{repo: owner + "/" + name, mirror: t.repoDir(owner, name), path: cmp.Or(rem.Path, "."), head: rem.Head, base: rem.Base, baseHead: rem.BaseHead}}
+	for _, ln := range rem.Links {
+		lo, lname := repoPath(ln.Repo)
+		parts = append(parts, checkoutPart{repo: lo + "/" + lname, mirror: t.repoDir(lo, lname), path: ln.Path, head: ln.Head, base: ln.Base, baseHead: ln.BaseHead})
+	}
+	return parts
+}
+
+// partRef is the hidden ref of checkout i of a run: 0 is the main repo.
+func partRef(key string, i int) string {
+	if i == 0 {
+		return hiddenPrefix + key
+	}
+	return linkRef(key, i)
+}
+
+// admit checks that this machine can take the run, and installs its pins. argv, env and note are those of Accept.
+// The text of an error goes to the asker.
+func (t *Target) admit(ctx context.Context, rem wire.VerifyRemote, run wire.VerifyRun, parts []checkoutPart) (argv, env []string, note string, err error) {
+	if !t.takes() {
+		return nil, nil, "", errNoFreeSlot
+	}
+	if missing, _ := missingToolchains(t.b.Toolchains(ctx), run.Toolchains, t.b.Installs(ctx)); len(missing) > 0 {
+		return nil, nil, "", errors.New("The toolchain differs: " + toolchainList(missing) + ".")
+	}
+	if env, err = t.remoteRunEnv(rem.Env); err != nil {
+		return nil, nil, "", err
+	}
+	if err := t.hasCommits(ctx, run.Key, parts); err != nil {
+		return nil, nil, "", err
+	}
+	// The install comes before Accept: a failure leaves no record here, and the requester runs the command.
+	if err := t.b.ensurePins(ctx, run, cmp.Or(t.InstallTimeout, installTimeout)); err != nil {
+		return nil, nil, "", err
+	}
+	// The broker puts the pins in the env of the run. This call refuses a pin that is gone now, while the requester can still run the command.
+	pinned, err := t.b.pinnedEnv(ctx, run.Toolchains, env)
+	if err != nil {
+		return nil, nil, "", errors.New("The toolchain differs: " + err.Error())
+	}
+	// The check needs the PATH of the pins. The run puts the pins in its own env again.
+	argv, note, err = resolveTool(rem.Argv, pinned, t.b.o.Machine)
+	return argv, env, note, err
+}
+
+// remoteRunEnv is the env of the daemon with the vars of the asker. They can only be vars that the key covers.
+func (t *Target) remoteRunEnv(vars map[string]string) ([]string, error) {
+	names := t.b.envNames()
+	env := os.Environ()
+	for _, k := range slices.Sorted(mapKeys(vars)) {
+		if !slices.Contains(names, k) && !slices.Contains(crossEnv, k) {
+			return nil, errors.New("The env differs.")
+		}
+		env = append(env, k+"="+vars[k])
+	}
+	return env, nil
+}
+
+// hasCommits checks that the mirrors have the commit and the base of each checkout of the run.
+func (t *Target) hasCommits(ctx context.Context, key string, parts []checkoutPart) error {
+	for i, p := range parts {
+		ref, of := partRef(key, i), ""
+		if i > 0 {
+			of = " of the link " + p.path
+		}
+		if id, err := t.git.Run(ctx, p.mirror, nil, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil || id != p.head {
+			return errors.New("The commit" + of + " is not on this machine.")
+		}
+		if !t.hasBase(ctx, p.mirror, ref, p.base, p.baseHead) {
+			return errors.New("The base commit" + of + " is not on this machine.")
+		}
+	}
+	return nil
+}
+
+// expectFiles registers an upload for each checkout that gets files.
+func (t *Target) expectFiles(rem wire.VerifyRemote, run wire.VerifyRun, parts []checkoutPart) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for i := range parts {
+		if i == 0 && rem.Files || i > 0 && rem.Links[i-1].Files {
+			parts[i].up = &upload{requester: run.Requester, ready: make(chan struct{})}
+			t.uploads[uploadKey(run.ID, i)] = parts[i].up
+		}
+	}
+}
+
 // resolveTool checks that the command can start with the PATH of env. A bare name must be in the PATH.
 // An absolute path that cannot run maps to the file of the same name in the PATH, and note tells it.
-// A relative path with a slash stays: Exec.Run checks it in the folder of the run.
+// A relative path with a slash stays: proc.Tree checks it in the folder of the run.
 func resolveTool(argv, env []string, machine string) (out []string, note string, err error) {
 	name := argv[0]
-	pathEnv := envValue(env, "PATH")
+	pathEnv := proc.EnvValue(env, "PATH")
 	missing := func(n string) error { return fmt.Errorf("The command %s is not on %s.", n, machine) }
 	switch {
 	case !strings.ContainsAny(name, "/"+string(filepath.Separator)):
-		if _, err := lookPath(name, pathEnv); err != nil {
+		if _, err := proc.LookPathIn(name, pathEnv); err != nil {
 			return nil, "", missing(name)
 		}
 	case filepath.IsAbs(name):
-		if exit, _ := (Spec{Argv: argv}).check(); exit == 0 {
+		if exit, _ := (proc.Spec{Argv: argv}).Check(); exit == 0 {
 			break
 		}
 		base := filepath.Base(name)
-		found, err := lookPath(base, pathEnv)
+		found, err := proc.LookPathIn(base, pathEnv)
 		if err != nil {
 			return nil, "", missing(base)
 		}
@@ -598,113 +623,138 @@ func checkTar(r io.Reader) error {
 // The Setup of the result installs the packages of each checkout, then runs the prepare command in the main checkout.
 func (t *Target) prepare(run wire.VerifyRun, rel string, parts []checkoutPart, prepareCmd string, fresh bool) func(context.Context) (Prepared, error) {
 	owner, name := repoPath(run.Repo)
-	id := run.ID
 	return func(ctx context.Context) (Prepared, error) {
 		slot, free := t.takeSlot(owner, name, len(parts) > 1)
-		cleanup := func() {
-			// The slot stays taken until its app bundles are gone. Thus no next run builds in the slot during the removal.
-			paths, err := dropAppBundles(slot)
-			switch {
-			case err != nil:
-				t.log.Warn("verify: cannot remove the app bundles from the slot", "slot", slot, "paths", paths, "err", err)
-			case len(paths) > 0:
-				t.log.Info("verify: removed app bundles from the slot", "slot", slot, "paths", paths)
-			}
-			free()
-			t.mu.Lock()
-			for i, p := range parts {
-				if p.up != nil {
-					delete(t.uploads, uploadKey(id, i))
-				}
-			}
-			t.mu.Unlock()
-			for _, p := range parts {
-				if p.up != nil && p.up.path != "" {
-					os.Remove(p.up.path)
-				}
-			}
+		cleanup := func() { t.leaveSlot(slot, free, run.ID, parts) }
+		dirs, err := t.checkoutAll(ctx, run.Key, slot, rel, parts)
+		if err != nil {
+			cleanup()
+			return Prepared{}, fmt.Errorf("Cannot set up the folder: %v", err)
 		}
-		fail := func(err error) (Prepared, error) {
+		came, err := t.takeFiles(ctx, parts, dirs)
+		if err != nil {
 			cleanup()
 			return Prepared{}, err
 		}
-		if len(parts) > 1 {
-			if err := t.fitSlot(slot, parts); err != nil {
-				return fail(fmt.Errorf("Cannot set up the folder: %v", err))
-			}
-		}
-		dirs := make([]string, len(parts))
-		for i, p := range parts {
-			ref := hiddenPrefix + run.Key
-			if i > 0 {
-				ref = linkRef(run.Key, i)
-			}
-			dir, err := safeJoin(slot, p.path)
-			if err == nil {
-				err = t.setRefs(ctx, p, ref)
-			}
-			if err == nil {
-				err = t.checkout(ctx, p.mirror, dir, p.head)
-			}
-			if err != nil {
-				return fail(fmt.Errorf("Cannot set up the folder: %v", err))
-			}
-			dirs[i] = dir
-		}
-		// An ignored manifest of an old run must not stay in a warm slot.
-		if _, err := t.dropUntracked(ctx, dirs[0], rel); err != nil {
-			return fail(fmt.Errorf("Cannot set up the folder: %v", err))
-		}
-		deadline := t.b.after(cmpDuration(t.FilesWait, filesWait))
-		var came []string
-		for i, p := range parts {
-			if p.up == nil {
-				continue
-			}
-			select {
-			case <-p.up.ready:
-			case <-deadline:
-				return fail(errors.New("The files did not arrive."))
-			case <-ctx.Done():
-				return fail(ctx.Err())
-			}
-			if p.up.err != nil {
-				return fail(p.up.err)
-			}
-			names, err := applyTar(p.up.path, dirs[i])
-			if err != nil {
-				return fail(fmt.Errorf("Cannot write the files: %v", err))
-			}
-			if i == 0 {
-				came = names
-			}
-		}
 		t.markRun(owner + "/" + name)
-		p := Prepared{Dir: dirs[0], Cleanup: cleanup}
+		p := Prepared{Dir: dirs[0], Cleanup: cleanup, Setup: t.setup(run, parts, dirs, rel, prepareCmd, fresh)}
 		if len(came) > 0 {
 			p.Note = "oversire: the ignored files " + strings.Join(came, ", ") + " came with the run."
 		}
-		plan := func(path string) []DepsStep { return t.depsPlan(parts, dirs, rel, path) }
-		if len(plan("")) > 0 || prepareCmd != "" {
-			p.Setup = func(ctx context.Context, env []string, out io.Writer) error {
-				steps := plan(envValue(env, "PATH"))
-				if err := t.installDeps(ctx, run, steps, env, out); err != nil {
-					return err
-				}
-				if prepareCmd == "" {
-					return nil
-				}
-				var locks []string
-				for _, s := range steps {
-					h, _ := depsHash(s, run.Toolchains)
-					locks = append(locks, h)
-				}
-				main := DepsStep{Dir: dirs[0], Repo: parts[0].repo, Manager: managerPrepare, Argv: []string{"sh", "-c", prepareCmd}}
-				return t.runPrepare(ctx, run, main, locks, fresh, env, out)
-			}
-		}
 		return p, nil
 	}
+}
+
+// leaveSlot ends the use of the slot of run id, and removes its uploads.
+func (t *Target) leaveSlot(slot string, free func(), id string, parts []checkoutPart) {
+	// The slot stays taken until its app bundles are gone. Thus no next run builds in the slot during the removal.
+	paths, err := dropAppBundles(slot)
+	switch {
+	case err != nil:
+		t.log.Warn("verify: cannot remove the app bundles from the slot", "slot", slot, "paths", paths, "err", err)
+	case len(paths) > 0:
+		t.log.Info("verify: removed app bundles from the slot", "slot", slot, "paths", paths)
+	}
+	free()
+	t.mu.Lock()
+	for i, p := range parts {
+		if p.up != nil {
+			delete(t.uploads, uploadKey(id, i))
+		}
+	}
+	t.mu.Unlock()
+	for _, p := range parts {
+		if p.up != nil && p.up.path != "" {
+			os.Remove(p.up.path)
+		}
+	}
+}
+
+// checkoutAll puts the commit of each part in its folder of the slot, and gives the folders.
+func (t *Target) checkoutAll(ctx context.Context, key, slot, rel string, parts []checkoutPart) ([]string, error) {
+	if len(parts) > 1 {
+		if err := t.fitSlot(slot, parts); err != nil {
+			return nil, err
+		}
+	}
+	dirs := make([]string, len(parts))
+	for i, p := range parts {
+		dir, err := safeJoin(slot, p.path)
+		if err == nil {
+			err = t.setRefs(ctx, p, partRef(key, i))
+		}
+		if err == nil {
+			err = t.checkout(ctx, p.mirror, dir, p.head)
+		}
+		if err != nil {
+			return nil, err
+		}
+		dirs[i] = dir
+	}
+	// An ignored manifest of an old run must not stay in a warm slot.
+	_, err := t.dropUntracked(ctx, dirs[0], rel)
+	return dirs, err
+}
+
+// takeFiles waits for the files of the asker and writes them. came gives the ignored files of the main repo.
+func (t *Target) takeFiles(ctx context.Context, parts []checkoutPart, dirs []string) (came []string, err error) {
+	deadline := t.b.after(cmpDuration(t.FilesWait, filesWait))
+	for i, p := range parts {
+		if p.up == nil {
+			continue
+		}
+		select {
+		case <-p.up.ready:
+		case <-deadline:
+			return nil, errors.New("The files did not arrive.")
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		if p.up.err != nil {
+			return nil, p.up.err
+		}
+		names, err := applyTar(p.up.path, dirs[i])
+		if err != nil {
+			return nil, fmt.Errorf("Cannot write the files: %v", err)
+		}
+		if i == 0 {
+			came = names
+		}
+	}
+	return came, nil
+}
+
+// setup gives the Setup of a run, or nil when it has nothing to install and no prepare command.
+func (t *Target) setup(run wire.VerifyRun, parts []checkoutPart, dirs []string, rel, prepareCmd string, fresh bool) func(context.Context, []string, io.Writer) error {
+	plan := func(path string) []DepsStep { return t.depsPlan(parts, dirs, rel, path) }
+	if len(plan("")) == 0 && prepareCmd == "" {
+		return nil
+	}
+	return func(ctx context.Context, env []string, out io.Writer) error {
+		steps := plan(proc.EnvValue(env, "PATH"))
+		if err := t.installDeps(ctx, run, steps, env, out); err != nil {
+			return err
+		}
+		if prepareCmd == "" {
+			return nil
+		}
+		var locks []string
+		for _, s := range steps {
+			h, _ := depsHash(s, run.Toolchains)
+			locks = append(locks, h)
+		}
+		main := DepsStep{Dir: dirs[0], Repo: parts[0].repo, Manager: managerPrepare, Argv: []string{"sh", "-c", prepareCmd}}
+		return t.runPrepare(ctx, run, main, locks, fresh, env, out)
+	}
+}
+
+// subFolder cleans the folder of a command in its repo. "" is the root, also for a path that goes out of the repo.
+func subFolder(dir string) string {
+	rel := path.Clean(filepath.ToSlash(dir))
+	if rel == "." || path.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, "../") {
+		return ""
+	}
+	return rel
 }
 
 // dropAppBundles removes each folder below root whose name ends in ".app". It gives the removed paths, relative to root.
@@ -874,6 +924,29 @@ func plainFolder(root, rel string) bool {
 	return true
 }
 
+// writeEntry writes the folder, the link or the file of a tar entry at dst. It skips each other type.
+func writeEntry(dst string, h *tar.Header, content io.Reader) error {
+	switch h.Typeflag {
+	case tar.TypeDir:
+		return os.MkdirAll(dst, 0o755)
+	case tar.TypeSymlink:
+		_ = os.Remove(dst)
+		return os.Symlink(h.Linkname, dst)
+	case tar.TypeReg:
+		_ = os.Remove(dst)
+		out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_EXCL, os.FileMode(h.Mode&0o777)|0o600)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(out, content)
+		if cerr := out.Close(); err == nil {
+			err = cerr
+		}
+		return err
+	}
+	return nil
+}
+
 // applyTar writes the files of the tar into root and removes the deleted paths. It does not follow a link in a folder path.
 // It gives the paths of the files that the asker marked as ignored.
 func applyTar(tarFile, root string) (ignored []string, err error) {
@@ -907,23 +980,7 @@ func applyTar(tarFile, root string) (ignored []string, err error) {
 		if h.PAXRecords[ignoredMark] != "" {
 			ignored = append(ignored, h.Name)
 		}
-		switch h.Typeflag {
-		case tar.TypeDir:
-			err = os.MkdirAll(dst, 0o755)
-		case tar.TypeSymlink:
-			_ = os.Remove(dst)
-			err = os.Symlink(h.Linkname, dst)
-		case tar.TypeReg:
-			_ = os.Remove(dst)
-			var out *os.File
-			if out, err = os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_EXCL, os.FileMode(h.Mode&0o777)|0o600); err == nil {
-				_, err = io.Copy(out, tr)
-				if cerr := out.Close(); err == nil {
-					err = cerr
-				}
-			}
-		}
-		if err != nil {
+		if err := writeEntry(dst, h, tr); err != nil {
 			return ignored, err
 		}
 	}

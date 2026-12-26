@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/wire"
 )
 
@@ -46,7 +47,7 @@ func waitPassed(t *testing.T, n *node, id string) (wire.VerifyRun, string) {
 // The member has main at the commit of the requester, and origin/main too. The tip of main is not in the history of HEAD.
 func TestRemoteSendsTheBaseBranch(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	home, member := pair(t, Exec{})
+	home, member := pair(t, proc.Tree{})
 	home.take.Store(true)
 	app := realTemp(t)
 	mainTip := branchApp(t, app, "o/app")
@@ -81,7 +82,7 @@ func TestRemoteSendsTheBaseBranch(t *testing.T) {
 // Each link has its own default branch. A link on master with no main gets master.
 func TestRemoteBaseOfALink(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	home, member := pair(t, Exec{})
+	home, member := pair(t, proc.Tree{})
 	home.take.Store(true)
 	ws := realTemp(t)
 	app := repoAt(t, filepath.Join(ws, "app"))
@@ -113,7 +114,7 @@ func TestRemoteBaseOfALink(t *testing.T) {
 // git describe gives the version tag of the requester, in the repo and in a link.
 func TestRemoteSendsTheVersionTag(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	home, member := pair(t, Exec{})
+	home, member := pair(t, proc.Tree{})
 	home.take.Store(true)
 	ws := realTemp(t)
 	app, sib := filepath.Join(ws, "app"), filepath.Join(ws, "sib")
@@ -141,7 +142,7 @@ func TestRemoteSendsTheVersionTag(t *testing.T) {
 // A repo with no main and no master sends no base. The run still goes.
 func TestRemoteWithoutDefaultBranch(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	home, member := pair(t, Exec{})
+	home, member := pair(t, proc.Tree{})
 	home.take.Store(true)
 	app := repo(t)
 	git(t, app, "remote", "add", "origin", "https://github.com/o/app.git")
@@ -162,7 +163,7 @@ func TestRemoteWithoutDefaultBranch(t *testing.T) {
 
 // The branch of origin/HEAD wins over main. Then main, then master. A local branch wins over the branch of origin.
 func TestBaseBranchOrder(t *testing.T) {
-	_, member := pair(t, Exec{})
+	_, member := pair(t, proc.Tree{})
 	app := repo(t)
 	git(t, app, "remote", "add", "origin", "https://github.com/o/app.git")
 	ctx := context.Background()

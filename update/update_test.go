@@ -18,29 +18,6 @@ import (
 	"testing"
 )
 
-func TestNewer(t *testing.T) {
-	cases := []struct {
-		latest, current string
-		want            bool
-	}{
-		{"v0.2.0", "0.1.0", true},
-		{"v0.1.10", "0.1.9", true},
-		{"v1.0.0", "0.9.9", true},
-		{"v0.1.0", "0.1.0", false},
-		{"v0.1.0", "0.2.0", false},
-		{"v0.1.0", "0.1.0-rc1", true},
-		{"v0.1.0-rc2", "0.1.0-rc1", true},
-		{"v0.1.0-rc1", "0.1.0", false},
-		{"v0.2.0", "dev", false},
-		{"nonsense", "0.1.0", false},
-	}
-	for _, c := range cases {
-		if got := Newer(c.latest, c.current); got != c.want {
-			t.Errorf("Newer(%q, %q) = %v", c.latest, c.current, got)
-		}
-	}
-}
-
 func TestArchiveName(t *testing.T) {
 	if got := ArchiveName("0.2.0", "darwin", "arm64"); got != "oversire_0.2.0_darwin_arm64.tar.gz" {
 		t.Fatal(got)

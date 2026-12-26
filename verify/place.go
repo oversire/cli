@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/shellcmd"
-	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/wire"
 )
 
@@ -39,7 +39,7 @@ const handBackWait = 10 * time.Minute
 type Placer struct {
 	g       Members
 	l       *Ledger
-	client  *http.Client
+	peers   Peers
 	clock   func() time.Time
 	Timeout time.Duration // for each load call; 0 is one second
 
@@ -74,11 +74,11 @@ func (p *Placer) gaveBack(machine, repo string, now time.Time) (note string, ok 
 	return fmt.Sprintf("gave back a run of %s %d min ago (%s)", repo, int(now.Sub(h.at).Minutes()), h.fault), true
 }
 
-func NewPlacer(g Members, l *Ledger, client *http.Client, clock func() time.Time) *Placer {
+func NewPlacer(g Members, l *Ledger, peers Peers, clock func() time.Time) *Placer {
 	if clock == nil {
 		clock = time.Now
 	}
-	return &Placer{g: g, l: l, client: client, clock: clock}
+	return &Placer{g: g, l: l, peers: peers, clock: clock}
 }
 
 // Heavy is true for a run that was asked with --full. Else it is true when the median of the last 10 passes of the same command is 60 s or more.
@@ -178,7 +178,7 @@ func (p *Placer) ShouldPlace(ctx context.Context, place wire.VerifyPlace, in Inp
 // seen gives the answers of earlier calls and gets each new one. nil: no memory.
 func (p *Placer) Pick(ctx context.Context, in Input, order []string, self wire.VerifyLoad, seen loads) Choice {
 	id := p.g.Self()
-	me, mine, now := id.Machine, id.Version, p.clock()
+	me := id.Machine
 	var others []wire.GroupMember
 	for _, m := range p.g.Members() {
 		if m.Machine != me {
@@ -193,19 +193,44 @@ func (p *Placer) Pick(ctx context.Context, in Input, order []string, self wire.V
 			return Choice{Why: err.Error()}
 		}
 	}
-	var listed []string // the machines of the order that are in the group
-	for _, n := range order {
-		inGroup := n == me || slices.ContainsFunc(others, func(m wire.GroupMember) bool { return m.Machine == n })
-		if inGroup && !slices.Contains(listed, n) {
-			listed = append(listed, n)
-		}
-	}
+	listed := listedMachines(order, me, others)
 	meAt := slices.Index(listed, me)
 	meFree := self.Slots-self.Running-self.Queued > 0
 	// A member that ranks after a free machine never gets the run, so it gets no load call.
 	ask := func(m string) bool {
 		return meAt < 0 || !meFree || slices.Index(listed, m) >= 0 && slices.Index(listed, m) < meAt
 	}
+	got, notes := p.askLoads(ctx, others, ask, id.Version, in.Repo, seen)
+	cands := map[string]candidate{}
+	note := map[string]string{}
+	for i, l := range got {
+		name := others[i].Machine
+		if l != nil {
+			why, install := misfit(*l, in.Toolchains)
+			if notes[i] = why; why == "" {
+				cands[name] = candidate{name, *l, install}
+			}
+		}
+		note[name] = notes[i]
+	}
+	return choose(me, meFree, in.Repo, listed, others, cands, note)
+}
+
+// listedMachines gives the machines of the order that are in the group, each one time.
+func listedMachines(order []string, me string, others []wire.GroupMember) []string {
+	var listed []string
+	for _, n := range order {
+		inGroup := n == me || slices.ContainsFunc(others, func(m wire.GroupMember) bool { return m.Machine == n })
+		if inGroup && !slices.Contains(listed, n) {
+			listed = append(listed, n)
+		}
+	}
+	return listed
+}
+
+// askLoads asks each member that ask names for its load, at the same time. For a member with no load, the note tells why.
+func (p *Placer) askLoads(ctx context.Context, others []wire.GroupMember, ask func(string) bool, mine, repo string, seen loads) ([]*wire.VerifyLoad, []string) {
+	now := p.clock()
 	got := make([]*wire.VerifyLoad, len(others))
 	notes := make([]string, len(others))
 	var asked []int
@@ -221,7 +246,7 @@ func (p *Placer) Pick(ctx context.Context, in Input, order []string, self wire.V
 			notes[i] = "not seen for 5 min"
 			continue
 		}
-		if note, back := p.gaveBack(m.Machine, in.Repo, now); back {
+		if note, back := p.gaveBack(m.Machine, repo, now); back {
 			notes[i] = note
 			continue
 		}
@@ -242,25 +267,26 @@ func (p *Placer) Pick(ctx context.Context, in Input, order []string, self wire.V
 			seen[others[i].Machine] = loadAnswer{got[i], notes[i]}
 		}
 	}
-	cands := map[string]candidate{}
-	note := map[string]string{}
-	for i, l := range got {
-		name := others[i].Machine
-		if l != nil {
-			missing, install := missingToolchains(l.Toolchains, in.Toolchains, l.Installs)
-			switch {
-			case !l.TakeRemote:
-				notes[i] = "does not take runs"
-			case l.Slots-l.Running-l.Queued <= 0:
-				notes[i] = "no free slot"
-			case len(missing) > 0:
-				notes[i] = "the toolchain differs: " + toolchainList(missing)
-			default:
-				cands[name] = candidate{name, *l, install}
-			}
-		}
-		note[name] = notes[i]
+	return got, notes
+}
+
+// misfit tells why a member with the load l cannot take a run with the toolchains want. "" means that it can; then
+// install gives the pins that it installs first.
+func misfit(l wire.VerifyLoad, want []wire.VerifyToolchain) (why string, install []wire.VerifyToolchain) {
+	missing, install := missingToolchains(l.Toolchains, want, l.Installs)
+	switch {
+	case !l.TakeRemote:
+		return "does not take runs", nil
+	case l.Slots-l.Running-l.Queued <= 0:
+		return "no free slot", nil
+	case len(missing) > 0:
+		return "the toolchain differs: " + toolchainList(missing), nil
 	}
+	return "", install
+}
+
+// choose gives the machine by the order of the group, then the best member that is not in it.
+func choose(me string, meFree bool, repo string, listed []string, others []wire.GroupMember, cands map[string]candidate, note map[string]string) Choice {
 	var why []string
 	addNote := func(m string) {
 		if note[m] != "" {
@@ -292,7 +318,7 @@ func (p *Placer) Pick(ctx context.Context, in Input, order []string, self wire.V
 	if len(rest) == 0 {
 		return Choice{Why: clip(why)}
 	}
-	warm := func(c candidate) bool { return slices.Contains(c.load.Warm, in.Repo) }
+	warm := func(c candidate) bool { return slices.Contains(c.load.Warm, repo) }
 	free := func(c candidate) int { return c.load.Slots - c.load.Running - c.load.Queued }
 	slices.SortFunc(rest, func(a, b candidate) int {
 		switch {
@@ -314,9 +340,9 @@ func versionNote(theirs, mine string) string {
 	switch {
 	case theirs == "":
 		return "runs an oversire before 0.2.2"
-	case update.Newer(mine, theirs):
+	case app.Newer(mine, theirs):
 		return "is updating (runs " + theirs + ", needs " + mine + ")"
-	case update.Newer(theirs, mine):
+	case app.Newer(theirs, mine):
 		return "runs a newer oversire (" + theirs + ", this machine " + mine + ")"
 	}
 	return "runs oversire " + theirs + ", this machine " + mine
@@ -340,7 +366,7 @@ func (p *Placer) load(ctx context.Context, machine string) (*wire.VerifyLoad, st
 	ctx, cancel := context.WithTimeout(ctx, cmpDuration(p.Timeout, loadTimeout))
 	defer cancel()
 	var l wire.VerifyLoad
-	if _, err := doJSON(ctx, p.client, http.MethodGet, base+"/v1/verify/load", nil, token, false, nil, &l); err != nil {
+	if _, err := doJSON(ctx, p.peers, http.MethodGet, base+"/v1/verify/load", nil, token, nil, &l); err != nil {
 		return nil, "no answer to the load call"
 	}
 	return &l, ""
