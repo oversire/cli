@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/oversire/cli/ask"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/ticket"
@@ -17,10 +18,7 @@ import (
 	"github.com/oversire/cli/work"
 )
 
-const (
-	noteTitle = "**Session summary** (OverSire)"
-	noteInput = 24_000 // the most bytes of the transcript that the AI reads
-)
+const noteTitle = "**Session summary** (OverSire)"
 
 // engine runs an AI task of a job (*ai.Client).
 type engine interface {
@@ -123,7 +121,7 @@ func (n *SessionNote) note(ctx context.Context, s wire.DaemonSession, it work.It
 	}) {
 		return errors.Join(change(func(m *writeBackMemory) { m.item(key, n.d.Now()).Commented = true }), finish())
 	}
-	text, err := SessionText(ctx, n.history, s)
+	text, err := ask.SessionText(ctx, n.history, s)
 	if err != nil {
 		return errors.Join(err, finish())
 	}
@@ -168,42 +166,6 @@ func (n *SessionNote) note(ctx context.Context, s wire.DaemonSession, it work.It
 		return err
 	}
 	return nil
-}
-
-// SessionText gives the history of a session as the text of an AI task, or "" for a session with no turn.
-func SessionText(ctx context.Context, history func(context.Context, wire.DaemonSession, wire.HistoryBudget) (wire.SessionDigest, error),
-	s wire.DaemonSession) (string, error) {
-	earlier, full, chars := 100, wire.DefaultFull, noteInput
-	digest, err := history(ctx, s, wire.HistoryBudget{Earlier: &earlier, Full: &full, MaxChars: &chars})
-	if err != nil {
-		return "", err
-	}
-	return transcript(digest), nil
-}
-
-// transcript gives the first lines of a history and as many of the last lines as fit.
-func transcript(d wire.SessionDigest) string {
-	var parts []string
-	for _, t := range d.Earlier {
-		parts = append(parts, "user: "+t.Prompt, "assistant: "+t.Closing)
-	}
-	for _, t := range d.Last {
-		parts = append(parts, "user: "+t.Prompt, "assistant: "+t.Text)
-	}
-	all := strings.Join(parts, "\n")
-	if len(all) <= noteInput {
-		return all
-	}
-	lines := strings.Split(all, "\n")
-	head := strings.Join(lines[:min(3, len(lines))], "\n")
-	head = head[:min(len(head), noteInput/4)]
-	size, from := len(head)+40, len(lines)
-	for from > 3 && size+len(lines[from-1])+1 <= noteInput {
-		from--
-		size += len(lines[from]) + 1
-	}
-	text := head + "\n[… earlier lines left out …]\n" + strings.Join(lines[from:], "\n")
-	return strings.ToValidUTF8(text, "")
 }
 
 // noteText makes the comment from the JSON reply of the prompt sessionSummary.

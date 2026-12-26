@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session/runtime"
@@ -25,7 +24,7 @@ const (
 	summaryKind = "session-summary" // of ai-outputs
 	summaryKept = 200
 	aiWait      = 60 * time.Second // the limit of an action, which an AI task needs
-	textLimit   = 24_000           // the most bytes of a session that the AI reads with no history
+	textLimit   = 24_000           // the most bytes of a session that the AI reads
 	maxBody     = 64 << 10
 )
 
@@ -115,7 +114,7 @@ func (s *Summaries) read(ctx context.Context, id string) (wire.DaemonSession, st
 	if !ok {
 		return ses, "", errNoSession
 	}
-	text, err := automation.SessionText(ctx, s.o.History, ses)
+	text, err := SessionText(ctx, s.o.History, ses)
 	if err != nil || text == "" {
 		text = s.turns(ctx, ses)
 	}
@@ -129,6 +128,42 @@ func (s *Summaries) read(ctx context.Context, id string) (wire.DaemonSession, st
 	}
 	// The end of a long session tells the most.
 	return ses, strings.ToValidUTF8(text[max(0, len(text)-textLimit):], ""), nil
+}
+
+// SessionText gives the history of a session as the text of an AI task, or "" for a session with no turn.
+func SessionText(ctx context.Context, history func(context.Context, wire.DaemonSession, wire.HistoryBudget) (wire.SessionDigest, error),
+	s wire.DaemonSession) (string, error) {
+	earlier, full, chars := 100, wire.DefaultFull, textLimit
+	digest, err := history(ctx, s, wire.HistoryBudget{Earlier: &earlier, Full: &full, MaxChars: &chars})
+	if err != nil {
+		return "", err
+	}
+	return transcript(digest), nil
+}
+
+// transcript gives the first lines of a history and as many of the last lines as fit.
+func transcript(d wire.SessionDigest) string {
+	var parts []string
+	for _, t := range d.Earlier {
+		parts = append(parts, "user: "+t.Prompt, "assistant: "+t.Closing)
+	}
+	for _, t := range d.Last {
+		parts = append(parts, "user: "+t.Prompt, "assistant: "+t.Text)
+	}
+	all := strings.Join(parts, "\n")
+	if len(all) <= textLimit {
+		return all
+	}
+	lines := strings.Split(all, "\n")
+	head := strings.Join(lines[:min(3, len(lines))], "\n")
+	head = head[:min(len(head), textLimit/4)]
+	size, from := len(head)+40, len(lines)
+	for from > 3 && size+len(lines[from-1])+1 <= textLimit {
+		from--
+		size += len(lines[from]) + 1
+	}
+	text := head + "\n[… earlier lines left out …]\n" + strings.Join(lines[from:], "\n")
+	return strings.ToValidUTF8(text, "")
 }
 
 func (s *Summaries) turns(ctx context.Context, ses wire.DaemonSession) string {
