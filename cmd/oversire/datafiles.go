@@ -53,11 +53,11 @@ func openDataFiles(ctx context.Context, data string, log *slog.Logger) (_ *dataF
 }
 
 // run does the jobs of the modules until ctx ends. Each day they clear the old private text of both files.
-func (f *dataFiles) run(ctx context.Context) error {
+func (f *dataFiles) run(ctx context.Context, modules ...app.Module) error {
 	daily := func(run func(context.Context) error) []app.Job {
 		return []app.Job{{Name: "prune", Every: 24 * time.Hour, Run: run}}
 	}
-	return app.Run(ctx, f.core, f.rows.Log(), f.tickets.Module(),
+	return app.Run(ctx, f.core, f.rows.Log(), append(modules, f.tickets.Module(),
 		app.Module{Name: "event", Jobs: daily(func(ctx context.Context) error {
 			_, err := f.rows.Log().Prune(ctx, time.Now().Add(-usage.Keep))
 			return err
@@ -65,7 +65,7 @@ func (f *dataFiles) run(ctx context.Context) error {
 		app.Module{Name: "telemetry", Jobs: daily(func(ctx context.Context) error {
 			_, err := f.rows.Usage().Prune(ctx, time.Now())
 			return err
-		})})
+		})})...)
 }
 
 func (f *dataFiles) close() error {

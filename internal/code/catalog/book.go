@@ -15,37 +15,40 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const maxAge = 24 * time.Hour
 
-var errNoLogin = errors.New("The home has no GitHub login.")
+var errNoLogin = errors.New("The home has no GitHub login.") //nolint:staticcheck // a person reads the text
 
 // Vendors gives the connected accounts (vendors.Desk).
 type Vendors interface {
-	Accounts() []wire.AccountID
-	Layer(id wire.AccountID) provider.Layer
-	Provider(ctx context.Context, id wire.AccountID) (provider.Provider, error)
+	Accounts() []vendors.AccountID
+	Layer(id vendors.AccountID) vendors.Layer
+	Provider(ctx context.Context, id vendors.AccountID) (vendors.Adapter, error)
 }
 
 type Options struct {
 	Path     string
 	Vendors  Vendors
 	Settings *settings.Book
-	Put      func(ctx context.Context, body json.RawMessage) error
-	Now      func() time.Time
-	Log      *slog.Logger
+	// Capabilities gives the capabilities of an adapter. Those of a CI are in a module that code cannot import.
+	Capabilities func(vendors.Adapter) []vendors.Capability
+	Put          func(ctx context.Context, body json.RawMessage) error
+	Now          func() time.Time
+	Log          *slog.Logger
 }
 
 // A failed read keeps the list of the last good one.
 type workspace struct {
-	Projects  []provider.Project `json:"projects"`
-	FetchedAt time.Time          `json:"fetchedAt,omitzero"`
-	Error     string             `json:"error,omitempty"`
+	Projects  []source.Project `json:"projects"`
+	FetchedAt time.Time        `json:"fetchedAt,omitzero"`
+	Error     string           `json:"error,omitempty"`
 }
 
 type owner struct {
@@ -64,10 +67,10 @@ type cache struct {
 
 // doc is the body of the catalog doc: ClientCatalog of the app.
 type doc struct {
-	Projects     []docProject                             `json:"projects"`
-	Capabilities map[provider.Layer][]provider.Capability `json:"capabilities"`
-	Trackers     []string                                 `json:"trackers"`
-	Workspaces   []docWorkspace                           `json:"workspaces"`
+	Projects     []docProject                           `json:"projects"`
+	Capabilities map[vendors.Layer][]vendors.Capability `json:"capabilities"`
+	Trackers     []string                               `json:"trackers"`
+	Workspaces   []docWorkspace                         `json:"workspaces"`
 	Repos        struct {
 		User   string  `json:"user,omitempty"`
 		Owners []owner `json:"owners"`
@@ -75,9 +78,9 @@ type doc struct {
 }
 
 type docProject struct {
-	Summary      provider.Project      `json:"summary"`
-	Capabilities []provider.Capability `json:"capabilities"`
-	IntakeURL    string                `json:"intakeURL,omitempty"`
+	Summary      source.Project       `json:"summary"`
+	Capabilities []vendors.Capability `json:"capabilities"`
+	IntakeURL    string               `json:"intakeURL,omitempty"`
 }
 
 type docWorkspace struct {
@@ -146,7 +149,7 @@ func (b *Book) Import(body json.RawMessage) {
 	}
 }
 
-func key(id wire.AccountID) string { return id.Provider + ":" + id.ID }
+func key(id vendors.AccountID) string { return id.Provider + ":" + id.ID }
 
 // Run reads each list that is older than one day, and again after a change of the accounts. At the start it also reads
 // the list of the built-in account. It writes the doc at the start and after each pass.
@@ -154,7 +157,7 @@ func (b *Book) Run(ctx context.Context) error {
 	tick := time.NewTicker(time.Hour)
 	defer tick.Stop()
 	// The tickets of OverSire are local, and a restore changes them while the daemon is off.
-	builtin := b.trackers(provider.BuiltinAccount)
+	builtin := b.trackers(vendors.BuiltinAccount)
 	b.mu.Lock()
 	for _, id := range builtin {
 		b.stale[key(id)] = true
@@ -174,10 +177,10 @@ func (b *Book) Run(ctx context.Context) error {
 }
 
 // AccountsChanged reads the lists of these accounts again in Run.
-func (b *Book) AccountsChanged(ids []wire.AccountID) {
+func (b *Book) AccountsChanged(ids []vendors.AccountID) {
 	b.mu.Lock()
 	for _, id := range ids {
-		if b.o.Vendors.Layer(id) == provider.LayerCodeHost {
+		if b.o.Vendors.Layer(id) == vendors.LayerCodeHost {
 			b.stale[""] = true
 		}
 		b.stale[key(id)] = true
@@ -192,7 +195,7 @@ func (b *Book) AccountsChanged(ids []wire.AccountID) {
 // Publish writes the doc.
 func (b *Book) Publish(ctx context.Context) {
 	if err := b.o.Put(ctx, b.Doc()); err != nil && ctx.Err() == nil {
-		b.o.Log.Warn("catalog: write the doc", "err", err)
+		b.o.Log.Warn("catalog: write the doc", "err", err) //nolint:sloglint // the line stays as it was
 	}
 }
 
@@ -219,7 +222,7 @@ func (b *Book) LookUp(ctx context.Context, project string) bool {
 		return false
 	}
 	if err := b.readProjects(ctx, b.trackers("")); err != nil {
-		b.o.Log.Warn("catalog: look up a project", "key", project, "err", err)
+		b.o.Log.Warn("catalog: look up a project", "key", project, "err", err) //nolint:sloglint // the line stays as it was
 	}
 	b.Publish(ctx)
 	return true
@@ -245,9 +248,9 @@ func (b *Book) Complete() bool {
 }
 
 // trackers gives the tracker accounts, or those with the id account.
-func (b *Book) trackers(account string) []wire.AccountID {
-	return slices.DeleteFunc(b.o.Vendors.Accounts(), func(id wire.AccountID) bool {
-		return b.o.Vendors.Layer(id) != provider.LayerTracker || account != "" && id.ID != account
+func (b *Book) trackers(account string) []vendors.AccountID {
+	return slices.DeleteFunc(b.o.Vendors.Accounts(), func(id vendors.AccountID) bool {
+		return b.o.Vendors.Layer(id) != vendors.LayerTracker || account != "" && id.ID != account
 	})
 }
 
@@ -263,32 +266,32 @@ func (b *Book) readStale(ctx context.Context) {
 	b.mu.Lock()
 	// The lists of a removed account go.
 	maps.DeleteFunc(b.cache.Workspaces, func(k string, _ workspace) bool {
-		return !slices.ContainsFunc(all, func(id wire.AccountID) bool { return key(id) == k })
+		return !slices.ContainsFunc(all, func(id vendors.AccountID) bool { return key(id) == k })
 	})
 	owners := b.stale[""] || b.cache.OwnersAt.Before(old)
-	trackers = slices.DeleteFunc(trackers, func(id wire.AccountID) bool {
+	trackers = slices.DeleteFunc(trackers, func(id vendors.AccountID) bool {
 		return !b.stale[key(id)] && !b.cache.Workspaces[key(id)].FetchedAt.Before(old)
 	})
 	clear(b.stale)
 	b.mu.Unlock()
 	if err := b.readProjects(ctx, trackers); err != nil && ctx.Err() == nil {
-		b.o.Log.Warn("catalog: read the projects", "err", err)
+		b.o.Log.Warn("catalog: read the projects", "err", err) //nolint:sloglint // the line stays as it was
 	}
 	if owners {
 		if err := b.readRepos(ctx, ""); err != nil && ctx.Err() == nil {
-			b.o.Log.Warn("catalog: read the repos", "err", err)
+			b.o.Log.Warn("catalog: read the repos", "err", err) //nolint:sloglint // the line stays as it was
 		}
 	}
 }
 
 // readProjects reads each account and gives the first error.
-func (b *Book) readProjects(ctx context.Context, ids []wire.AccountID) error {
+func (b *Book) readProjects(ctx context.Context, ids []vendors.AccountID) error {
 	var first error
 	for _, id := range ids {
-		var list []provider.Project
+		var list []source.Project
 		p, err := b.o.Vendors.Provider(ctx, id)
 		if err == nil {
-			list, err = p.(provider.Tracker).Projects(ctx)
+			list, err = p.(source.Tracker).Projects(ctx)
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -312,9 +315,9 @@ func (b *Book) readProjects(ctx context.Context, ids []wire.AccountID) error {
 
 // readRepos reads the repos of one owner. With "", it reads the owners of the login and then the repos of each.
 func (b *Book) readRepos(ctx context.Context, login string) error {
-	var host wire.AccountID
+	var host vendors.AccountID
 	for _, id := range b.o.Vendors.Accounts() {
-		if b.o.Vendors.Layer(id) == provider.LayerCodeHost {
+		if b.o.Vendors.Layer(id) == vendors.LayerCodeHost {
 			host = id
 			break
 		}
@@ -324,39 +327,17 @@ func (b *Book) readRepos(ctx context.Context, login string) error {
 	}
 	logins := []string{login}
 	if login == "" {
-		var user string
-		var orgs []string
-		p, err := b.o.Vendors.Provider(ctx, host)
-		if err == nil {
-			l, ok := p.(provider.OwnerLister)
-			if !ok {
-				return errNoLogin
-			}
-			user, orgs, err = l.Owners(ctx)
-		}
-		if err != nil {
+		var err error
+		if logins, err = b.readOwners(ctx, host); err != nil {
 			return err
 		}
-		slices.SortFunc(orgs, fold)
-		logins = append([]string{user}, orgs...)
-		b.mu.Lock()
-		owners := make([]owner, len(logins))
-		for i, l := range logins {
-			owners[i] = owner{Login: l, Repos: []string{}}
-			if j := b.owner(l); j >= 0 {
-				owners[i] = b.cache.Owners[j]
-			}
-		}
-		b.cache.User, b.cache.Owners, b.cache.OwnersAt = user, owners, b.o.Now().UTC()
-		b.save()
-		b.mu.Unlock()
 	}
 	var first error
 	for _, l := range logins {
-		var repos []provider.Repo
-		p, err := b.o.Vendors.Provider(ctx, wire.AccountID{Provider: host.Provider, ID: l})
+		var repos []code.Repo
+		p, err := b.o.Vendors.Provider(ctx, vendors.AccountID{Provider: host.Provider, ID: l})
 		if err == nil {
-			repos, err = p.(provider.CodeHost).Repos(ctx)
+			repos, err = p.(code.CodeHost).Repos(ctx)
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -383,6 +364,37 @@ func (b *Book) readRepos(ctx context.Context, login string) error {
 	return first
 }
 
+// readOwners reads the owners of the login into the cache and gives their logins.
+func (b *Book) readOwners(ctx context.Context, host vendors.AccountID) ([]string, error) {
+	var user string
+	var orgs []string
+	p, err := b.o.Vendors.Provider(ctx, host)
+	if err == nil {
+		l, ok := p.(code.OwnerLister)
+		if !ok {
+			return nil, errNoLogin
+		}
+		user, orgs, err = l.Owners(ctx)
+	}
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(orgs, fold)
+	logins := append([]string{user}, orgs...)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	owners := make([]owner, len(logins))
+	for i, l := range logins {
+		owners[i] = owner{Login: l, Repos: []string{}}
+		if j := b.owner(l); j >= 0 {
+			owners[i] = b.cache.Owners[j]
+		}
+	}
+	b.cache.User, b.cache.Owners, b.cache.OwnersAt = user, owners, b.o.Now().UTC()
+	b.save()
+	return logins, nil
+}
+
 func fold(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) }
 
 // save writes the cache file. The caller holds mu.
@@ -394,8 +406,8 @@ func (b *Book) save() {
 
 // tracked gives the tracked projects with the rules of ProjectCatalog.resolve of the app: the picks first, one project
 // for each key, no closed project. The caller holds mu.
-func (b *Book) tracked(s settings.ProjectsSettings, trackers []wire.AccountID) []provider.Project {
-	var out []provider.Project
+func (b *Book) tracked(s settings.ProjectsSettings, trackers []vendors.AccountID) []source.Project {
+	var out []source.Project
 	for _, w := range b.workspaces(trackers) {
 		all := slices.Contains(s.AllOf, w.ID)
 		for _, p := range w.Projects {
@@ -404,15 +416,15 @@ func (b *Book) tracked(s settings.ProjectsSettings, trackers []wire.AccountID) [
 			}
 		}
 	}
-	rank := func(p provider.Project) int {
+	rank := func(p source.Project) int {
 		if i := slices.Index(s.Picked, p.Ref.StoreKey()); i >= 0 {
 			return i
 		}
 		return math.MaxInt
 	}
-	slices.SortStableFunc(out, func(x, y provider.Project) int { return rank(x) - rank(y) })
+	slices.SortStableFunc(out, func(x, y source.Project) int { return rank(x) - rank(y) })
 	seen := map[string]bool{}
-	return slices.DeleteFunc(out, func(p provider.Project) bool {
+	return slices.DeleteFunc(out, func(p source.Project) bool {
 		k := strings.ToUpper(p.Identifier)
 		dup := seen[k]
 		seen[k] = true
@@ -421,7 +433,7 @@ func (b *Book) tracked(s settings.ProjectsSettings, trackers []wire.AccountID) [
 }
 
 // Tracked gives the tracked projects.
-func (b *Book) Tracked() []provider.Project {
+func (b *Book) Tracked() []source.Project {
 	s, trackers := b.o.Settings.Now().Projects, b.trackers("")
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -429,12 +441,12 @@ func (b *Book) Tracked() []provider.Project {
 }
 
 // workspaces gives one entry for each tracker account id, with the open projects. The caller holds mu.
-func (b *Book) workspaces(trackers []wire.AccountID) []docWorkspace {
+func (b *Book) workspaces(trackers []vendors.AccountID) []docWorkspace {
 	out := []docWorkspace{}
 	for _, id := range trackers {
 		i := slices.IndexFunc(out, func(w docWorkspace) bool { return w.ID == id.ID })
 		if i < 0 {
-			i, out = len(out), append(out, docWorkspace{ID: id.ID, workspace: workspace{Projects: []provider.Project{}}})
+			i, out = len(out), append(out, docWorkspace{ID: id.ID, workspace: workspace{Projects: []source.Project{}}})
 		}
 		w, list := &out[i], b.cache.Workspaces[key(id)]
 		for _, p := range list.Projects {
@@ -455,16 +467,16 @@ func (b *Book) workspaces(trackers []wire.AccountID) []docWorkspace {
 // Doc gives the body of the catalog doc.
 func (b *Book) Doc() json.RawMessage {
 	s := b.o.Settings.Now().Projects
-	d := doc{Projects: []docProject{}, Trackers: []string{}, Capabilities: map[provider.Layer][]provider.Capability{
-		provider.LayerTracker: {}, provider.LayerCodeHost: {}, provider.LayerCI: {}}}
+	d := doc{Projects: []docProject{}, Trackers: []string{}, Capabilities: map[vendors.Layer][]vendors.Capability{
+		vendors.LayerTracker: {}, vendors.LayerCodeHost: {}, vendors.LayerCI: {}}}
 	trackers := b.trackers("")
-	providers := map[wire.AccountID]provider.Provider{}
+	providers := map[vendors.AccountID]vendors.Adapter{}
 	for _, id := range b.o.Vendors.Accounts() {
 		// An account with no token has no capability.
 		if p, err := b.o.Vendors.Provider(context.Background(), id); err == nil {
 			providers[id] = p
 			layer := b.o.Vendors.Layer(id)
-			d.Capabilities[layer] = append(d.Capabilities[layer], provider.Capabilities(p)...)
+			d.Capabilities[layer] = append(d.Capabilities[layer], b.o.Capabilities(p)...)
 		}
 	}
 	for layer, caps := range d.Capabilities {
@@ -478,10 +490,10 @@ func (b *Book) Doc() json.RawMessage {
 		d.Trackers = append(d.Trackers, w.ID)
 	}
 	for _, p := range b.tracked(s, trackers) {
-		entry := docProject{Summary: p, Capabilities: []provider.Capability{}}
+		entry := docProject{Summary: p, Capabilities: []vendors.Capability{}}
 		if t, ok := providers[p.Ref.Account]; ok {
-			entry.Capabilities = append(entry.Capabilities, provider.Capabilities(t)...)
-			if i, ok := t.(provider.IntakeTriager); ok {
+			entry.Capabilities = append(entry.Capabilities, b.o.Capabilities(t)...)
+			if i, ok := t.(source.IntakeTriager); ok {
 				entry.IntakeURL = i.IntakeURL(p.Ref)
 			}
 		}

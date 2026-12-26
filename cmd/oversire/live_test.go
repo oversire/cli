@@ -28,11 +28,14 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/flow/orders"
+	"github.com/oversire/cli/internal/notify/notices"
 	sessionbook "github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/wire"
 )
 
 // liveEnv are the prefixes of the env variables that could lead a test to the agents, the daemon or
@@ -581,5 +584,56 @@ func (m *liveMachine) builtinSessions(t *testing.T) (after func()) {
 		// The rows of this runtime have no turn kinds now.
 		m.waitKinds(t, []string{idle, "work:t-2"}, "session.started")
 		m.waitKinds(t, []string{busy, "work:t-3"}, "session.started", "wait.started")
+	}
+}
+
+// TestLiveNoticeAfterRestart writes rows while no daemon runs. The next daemon gives a notice for the row that is
+// not older than 10 minutes. The daemon after it does not give that notice again.
+func TestLiveNoticeAfterRestart(t *testing.T) {
+	m := newLiveMachine(t)
+	limit := func(account string, age time.Duration) event.Draft {
+		return event.Draft{ID: "daemon:limit:" + account, At: time.Now().Add(-age), Kind: "limits.reached",
+			ActorType: event.ActorSystem, Actor: "daemon", Via: "poll", Payload: json.RawMessage(`{"account":"` + account + `"}`)}
+	}
+	// after writes a row to the daemon that runs, waits for its notice, and gives all limit notices.
+	after := func(account string) (ids []string) {
+		t.Helper()
+		if err := m.call(http.MethodPost, "/v1/events", wire.EventAppend{Events: []event.Draft{limit(account, 0)}}, nil); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "the notice of "+account, func() error {
+			var page notices.NoticesPage
+			m.get(t, "/v1/notices", &page)
+			ids = nil
+			for _, n := range page.Notices {
+				if strings.HasPrefix(n.ID, "limit:") {
+					ids = append(ids, n.ID)
+				}
+			}
+			if !slices.Contains(ids, "limit:"+account) {
+				return fmt.Errorf("got %v", ids)
+			}
+			return nil
+		})
+		slices.Sort(ids)
+		return ids
+	}
+	stop := m.start(t)
+	after("first")
+	stop()
+
+	spool := events.NewSpool(events.SpoolPath(filepath.Join(m.root, "d")))
+	if err := spool.Write([]event.Draft{limit("away", time.Minute), limit("old", 11*time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	stop = m.start(t)
+	if got := after("second"); !slices.Equal(got, []string{"limit:away", "limit:second"}) {
+		t.Errorf("after the first restart: %v", got)
+	}
+	stop()
+
+	m.start(t)
+	if got := after("third"); !slices.Equal(got, []string{"limit:third"}) {
+		t.Errorf("after the second restart: %v", got)
 	}
 }

@@ -13,11 +13,11 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/catalog"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/webimage"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/code/catalog"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"

@@ -262,12 +262,12 @@ func (c *cli) buildNotices(ctx context.Context, p *parts) error {
 	paceBook, bindings, keeper, prefs, vledger, srv := p.paceBook, p.bindings, p.keeper, p.prefs, p.vledger, p.srv
 	snaps, artifactsDir, needsBook, needsReads, flaky, repoRuns := p.snaps, p.artifactsDir, p.needsBook, p.needsReads, p.flaky, p.repoRuns
 	problemSet := p.problemSet
-	noticeTask := noticesServe{needsServe: needsReads, rows: needsBook, srv: srv, store: store, events: rows,
+	noticeTask, err := noticesServe{needsServe: needsReads, rows: needsBook, srv: srv, store: store, events: rows,
 		settings: prefs.book.Now, problems: problemSet, state: keeper.State, joins: joins, verify: vledger, repoRuns: repoRuns, flaky: flaky, queue: p.works,
 		accounts: accLedger, pace: paceBook, bindings: bindings, snaps: snaps, artifacts: artifactsDir, data: data, run: c.cmds,
-		wrap: ciFwd.Wrap}.serveNotices()
+		wrap: ciFwd.Wrap}.serveNotices(ctx)
 	p.noticeTask = noticeTask
-	return nil
+	return err
 }
 
 // automationParts are what the jobs need besides automation.Deps.
@@ -693,7 +693,7 @@ type noticesServe struct {
 }
 
 // serveNotices adds the routes and gives the task of the notice desk.
-func (d noticesServe) serveNotices() func(context.Context) error {
+func (d noticesServe) serveNotices(ctx context.Context) (func(context.Context) error, error) {
 	needsNow := d.rows.List
 	clients := webserver.NewNotifyClients(d.srv)
 	desk := notices.NewDesk(notices.Sources{
@@ -707,6 +707,7 @@ func (d noticesServe) serveNotices() func(context.Context) error {
 		Runs:      d.openVerifyRuns,
 		State:     d.state,
 		Flaky:     d.takesAgain,
+		Log:       d.events.Log(),
 	}, clients, time.Now)
 	statusLight := light.NewLight(light.Sources{
 		Needs: needsNow, Runs: d.repoRuns, Ignored: d.ignored, Tests: d.openVerifyRuns, Limits: d.accounts.Page,
@@ -733,7 +734,6 @@ func (d noticesServe) serveNotices() func(context.Context) error {
 	desk.After(statusLight.Update)
 	clients.OnScreen(desk.Screen)
 	clients.OnScreen(statusLight.Screen)
-	d.events.Subscribe(desk.Events)
 
 	pop := popover.NewBuilder(popover.Sources{
 		Needs: needsNow, Runs: d.repoRuns, ItemOf: d.itemOfRun, Sessions: d.sessions, KeyOf: d.sessionKey,
@@ -773,7 +773,7 @@ func (d noticesServe) serveNotices() func(context.Context) error {
 	d.srv.Handle(webserver.PopoverRoutes(pop, d.wrap)...)
 	d.srv.Handle(webserver.NewHandoffs(time.Now).Routes()...)
 	d.srv.Handle(webserver.NewOpenRoutes(folders).Routes()...)
-	return desk.Run
+	return desk.Run, desk.Open(ctx)
 }
 
 // openVerifyRuns gives the tests that wait or run.
