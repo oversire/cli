@@ -58,12 +58,12 @@ func serveRoutes(t *testing.T, s *Service) string {
 
 func TestOtherMachines(t *testing.T) {
 	mini := tailnetEnv(t)
-	mini.svc.machine = "mini"
+	mini.svc.SetMachine("mini")
 	theirs := mini.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "on-mini"}).Artifact.ID
 
 	home := newEnv(t, 0)
-	home.svc.group = fakeGroup{mini: serveRoutes(t, mini.svc)}
-	home.svc.home = func() string { return "mbp" }
+	home.svc.SetGroup(fakeGroup{mini: serveRoutes(t, mini.svc)})
+	home.svc.SetHome(func() string { return "mbp" })
 	home.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "on-mbp"})
 	base := serveRoutes(t, home.svc)
 

@@ -94,7 +94,7 @@ func (f *fakeRenderer) shot(n int) artifacts.ShotOptions {
 func (e *env) renderer() *fakeRenderer {
 	e.t.Helper()
 	f := &fakeRenderer{}
-	e.svc.renderer = f
+	e.svc.SetRenderer(f)
 	return f
 }
 
@@ -112,7 +112,7 @@ var (
 func putPage(t *testing.T, e *env, name string) Record {
 	t.Helper()
 	e.put(wire.ArtifactPut{Dir: bundle(t, pageFiles), Name: name, Tickets: []string{"ACME-142"}})
-	rec, _ := e.svc.book.ByName(name)
+	rec, _ := e.svc.Book().ByName(name)
 	return rec
 }
 
@@ -156,7 +156,7 @@ func TestExportVersionAndRef(t *testing.T) {
 	e := newEnv(t, 0)
 	e.renderer()
 	e.put(wire.ArtifactPut{Dir: bundle(t, pageFiles), Name: "two"})
-	r, _ := e.svc.book.ByName("two")
+	r, _ := e.svc.Book().ByName("two")
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>two</p>"}), ID: r.ID})
 	file, err := e.svc.Export(context.Background(), "two", wire.ArtifactExport{Format: wire.ArtifactExportPNG, Version: 1}, Actor{Type: wire.ActorHuman, Name: "you", Via: "cli"})
 	if err != nil || file.Name != "two-v1.png" || file.MIME != "image/png" {
@@ -246,7 +246,7 @@ func TestExportRefusesFormat(t *testing.T) {
 func TestExportNoBrowser(t *testing.T) {
 	e := newEnv(t, 0)
 	putPage(t, e, "page")
-	e.svc.findBrowser = func() (string, error) { return "", artifacts.ErrNoRenderer }
+	e.svc.SetFindBrowser(func() (string, error) { return "", artifacts.ErrNoRenderer })
 	_, err := e.svc.Export(context.Background(), "page", wire.ArtifactExport{Format: wire.ArtifactExportPDF}, human)
 	if !server.Unavailable.Of(err) || !strings.Contains(err.Error(), "mbp") || !strings.Contains(err.Error(), "Chrome") {
 		t.Fatalf("%v", err)
@@ -264,7 +264,7 @@ func TestExportOneAtATime(t *testing.T) {
 	r := e.renderer()
 	started, block := make(chan struct{}), make(chan struct{})
 	r.started, r.block = started, block
-	e.svc.renderWait = 20 * time.Millisecond
+	e.svc.SetRenderWait(20 * time.Millisecond)
 	putPage(t, e, "one")
 	first := make(chan error, 1)
 	go func() {
@@ -298,12 +298,11 @@ func TestExportRoute(t *testing.T) {
 	post := func(body string, agent string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/v1/artifacts/ui-preview/export", strings.NewReader(body))
-		req.SetPathValue("id", "ui-preview")
 		req.Header.Set("Content-Type", "application/json")
 		if agent != "" {
 			req.Header.Set(server.AgentHeader, agent)
 		}
-		NewRoutes(e.svc).exportRoute(w, req)
+		v1Mux(e).ServeHTTP(w, req)
 		return w
 	}
 	w := post(`{"format":"pdf"}`, "claude/s1")
@@ -325,9 +324,8 @@ func TestExportRoute(t *testing.T) {
 		t.Fatalf("%d %q", w.Code, w.Body.String())
 	}
 	req := httptest.NewRequest(http.MethodPost, "/v1/artifacts/nope/export", strings.NewReader(`{"format":"pdf"}`))
-	req.SetPathValue("id", "nope")
 	w = httptest.NewRecorder()
-	NewRoutes(e.svc).exportRoute(w, req)
+	v1Mux(e).ServeHTTP(w, req)
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("%d %q", w.Code, w.Body.String())
 	}
@@ -341,7 +339,7 @@ func TestExportRoute(t *testing.T) {
 func TestWebExportRoute(t *testing.T) {
 	e := newEnv(t, 0)
 	e.put(wire.ArtifactPut{Dir: bundle(t, docFiles), Name: "notes", Tickets: []string{"ACME-142"}})
-	r, _ := e.svc.book.ByName("notes")
+	r, _ := e.svc.Book().ByName("notes")
 	e.put(wire.ArtifactPut{Dir: bundle(t, docFiles), ID: r.ID})
 	token := r.LinkToken
 	get := func(path string) *httptest.ResponseRecorder {
@@ -435,7 +433,7 @@ func pageConfig(t *testing.T, e *env, path string) hostCfg {
 func TestServePageHeaderConfig(t *testing.T) {
 	e := newEnv(t, 0)
 	putPage(t, e, "two")
-	r, _ := e.svc.book.ByName("two")
+	r, _ := e.svc.Book().ByName("two")
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>two</p>"}), ID: r.ID})
 	token := r.LinkToken
 	// A put from a folder copies the new version into the draft, so the stable link follows it.
@@ -477,29 +475,6 @@ func TestDetailExportFormats(t *testing.T) {
 	if d, _ = e.svc.Detail("draft-only"); strings.Join(formatsOf(d), ",") != "pdf,docx,md,html" {
 		t.Fatalf("the draft of a doc: %+v", d.ExportFormats)
 	}
-}
-
-// TestExportVersionQuery: exportVersion reads each field of the query.
-func TestExportVersionQuery(t *testing.T) {
-	in, err := exportVersion(urlValues("format=png", "v=3", "board=a/b.html", "paper=a4"))
-	if err != nil || in.Format != wire.ArtifactExportPNG || in.Version != 3 || in.Board != "a/b.html" || in.Paper != "a4" || in.Draft {
-		t.Fatalf("%+v %v", in, err)
-	}
-	if in, err = exportVersion(urlValues("format=pdf", "draft=true")); err != nil || !in.Draft || in.Version != 0 {
-		t.Fatalf("%+v %v", in, err)
-	}
-	if _, err = exportVersion(urlValues("format=pdf", "draft=maybe")); err == nil {
-		t.Fatal("a bad draft value passed")
-	}
-}
-
-// urlValues builds a query from its parts: urlValues("format=png", "v=3").
-func urlValues(kv ...string) url.Values {
-	q, err := url.ParseQuery(strings.Join(kv, "&"))
-	if err != nil {
-		panic(err)
-	}
-	return q
 }
 
 func formatsOf(d wire.ArtifactDetail) []string {

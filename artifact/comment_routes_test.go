@@ -220,12 +220,12 @@ func TestWebCommentAnchoredRoute(t *testing.T) {
 	e := newEnv(t, 0)
 	dir := bundle(t, map[string]string{"index.html": pageV1})
 	e.put(wire.ArtifactPut{Dir: dir, Name: "one", Tickets: []string{"ACME-142"}})
-	one, _ := e.svc.book.ByName("one")
+	one, _ := e.svc.Book().ByName("one")
 	com := openComment(t, e, one.ID, 1, "a")
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": pageV2}), Name: "one", Tickets: []string{"ACME-142"}})
-	<-e.svc.reanchor.Kick(one.ID)
+	<-e.svc.Reanchor().Kick(one.ID)
 	e.put(wire.ArtifactPut{Dir: dir, Name: "two", Tickets: []string{"ACME-142"}})
-	two, _ := e.svc.book.ByName("two")
+	two, _ := e.svc.Book().ByName("two")
 	other := openComment(t, e, two.ID, 1, "a")
 	base := "/artifacts/" + one.LinkToken + "/comments"
 	stream := openStream(t, e, base+"/stream")
@@ -271,12 +271,12 @@ func TestWebCommentAnchoredRoute(t *testing.T) {
 func TestWebCommentsAllVersions(t *testing.T) {
 	e := newEnv(t, 0)
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": pageV1}), Name: "one", Tickets: []string{"ACME-142"}})
-	one, _ := e.svc.book.ByName("one")
+	one, _ := e.svc.Book().ByName("one")
 	first := openComment(t, e, one.ID, 1, "a")
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": pageV2}), Name: "one", Tickets: []string{"ACME-142"}})
 	second := openComment(t, e, one.ID, 2, "c")
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": pageV3}), Name: "one", Tickets: []string{"ACME-142"}})
-	<-e.svc.reanchor.Kick(one.ID)
+	<-e.svc.Reanchor().Kick(one.ID)
 	base := "/artifacts/" + one.LinkToken + "/comments"
 	// In v3, the thread of v1 is at its new place, and the thread of v2 is gone.
 	list := commentsOf(t, get(t, e, base+"?all_versions=1&in=3"))
@@ -332,12 +332,12 @@ func TestServePageComments(t *testing.T) {
 		t.Fatalf("the page of the draft: %+v", cfg.Comments)
 	}
 	e.put(wire.ArtifactPut{Dir: bundle(t, canvasFiles), Name: "flow"})
-	if flow, _ := e.svc.book.ByName("flow"); pageConfig(t, e, "/artifacts/"+flow.LinkToken+"/v/1").Comments == nil {
+	if flow, _ := e.svc.Book().ByName("flow"); pageConfig(t, e, "/artifacts/"+flow.LinkToken+"/v/1").Comments == nil {
 		t.Fatal("a canvas has no comment layer")
 	}
 	for _, kind := range []string{"react", KindDesignSystem} {
 		rec.Kind = kind
-		if err := e.svc.book.Put(rec); err != nil {
+		if err := e.svc.Book().Put(rec); err != nil {
 			t.Fatal(err)
 		}
 		if pageConfig(t, e, base+"/v/1").Comments != nil {

@@ -28,7 +28,7 @@ func designSystem(t *testing.T, e *env, name string) Record {
 	if ans.Artifact.Kind != "design-system" {
 		t.Fatalf("kind %q", ans.Artifact.Kind)
 	}
-	rec, _ := e.svc.book.Get(out.Artifact.ID)
+	rec, _ := e.svc.Book().Get(out.Artifact.ID)
 	return rec
 }
 
@@ -49,7 +49,7 @@ func systemFiles(t *testing.T, dir string) []string {
 // sortedSystemFiles gives the files of a system in the order of a folder listing.
 func sortedSystemFiles() []string { return slices.Sorted(slices.Values(SystemFiles())) }
 
-func canvasSystems(t *testing.T, draft string) (map[string]json.RawMessage, []canvasSystem) {
+func canvasSystems(t *testing.T, draft string) (map[string]json.RawMessage, []CanvasSystem) {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(draft, "canvas.json"))
 	if err != nil {
@@ -59,7 +59,7 @@ func canvasSystems(t *testing.T, draft string) (map[string]json.RawMessage, []ca
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatal(err)
 	}
-	var systems []canvasSystem
+	var systems []CanvasSystem
 	if d, ok := doc["designSystems"]; ok {
 		if err := json.Unmarshal(d, &systems); err != nil {
 			t.Fatal(err)
@@ -116,7 +116,7 @@ func TestPutSystemRefusesMissingTokens(t *testing.T) {
 	if !server.Invalid.Of(err) || !strings.Contains(err.Error(), "tokens.json") {
 		t.Fatalf("a design system with no tokens.json gave %v", err)
 	}
-	rec, _ := e.svc.book.Get(out.Artifact.ID)
+	rec, _ := e.svc.Book().Get(out.Artifact.ID)
 	if len(rec.Versions) != 0 {
 		t.Fatalf("the refused put stored a version: %+v", rec.Versions)
 	}
@@ -134,7 +134,7 @@ func TestPutKeepsSystemKind(t *testing.T) {
 	if ans.Version != 2 || ans.Artifact.Kind != "design-system" {
 		t.Fatalf("second put: %+v", ans.Artifact)
 	}
-	got, _ := e.svc.book.Get(rec.ID)
+	got, _ := e.svc.Book().Get(rec.ID)
 	if got.Kind != "design-system" || len(got.Versions) != 2 {
 		t.Fatalf("record %+v", got)
 	}
@@ -161,7 +161,7 @@ func TestInstallCopiesAndMergesCanvas(t *testing.T) {
 	if err := json.Unmarshal(doc["pages"], &pages); err != nil || len(pages) != 1 || pages["a.html"] == nil {
 		t.Fatalf("canvas.json lost pages: %s %v", doc["pages"], err)
 	}
-	if len(systems) != 1 || systems[0] != (canvasSystem{ID: sys.ID, Name: "acme-ds", Version: 1, Folder: "ds/acme-ds"}) {
+	if len(systems) != 1 || systems[0] != (CanvasSystem{ID: sys.ID, Name: "acme-ds", Version: 1, Folder: "ds/acme-ds"}) {
 		t.Fatalf("designSystems %+v", systems)
 	}
 	if !slices.Equal(row.Systems, []string{sys.ID}) {
@@ -307,7 +307,7 @@ func TestSetSettingsNone(t *testing.T) {
 		t.Fatal("the setting did not persist")
 	}
 	// The setting survives a new service over the same root: it is in <root>/settings.json.
-	if b, err := os.ReadFile(filepath.Join(e.svc.root, "settings.json")); err != nil || !strings.Contains(string(b), sys.ID) {
+	if b, err := os.ReadFile(filepath.Join(e.svc.Root(), "settings.json")); err != nil || !strings.Contains(string(b), sys.ID) {
 		t.Fatalf("settings.json: %v %s", err, b)
 	}
 	out, err := e.svc.SetSettings(context.Background(), wire.ArtifactSettings{}, "")
@@ -390,7 +390,7 @@ func TestListByKind(t *testing.T) {
 	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != "{}" {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	sys, _ := e.svc.book.ByName("acme-ds")
+	sys, _ := e.svc.Book().ByName("acme-ds")
 	w = httptest.NewRecorder()
 	mux.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/v1/artifact-settings", strings.NewReader(`{"designSystem":"`+sys.ID+`"}`)))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), sys.ID) {

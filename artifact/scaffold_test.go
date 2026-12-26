@@ -90,7 +90,7 @@ func cssBlocks(src string) []cssBlock {
 }
 
 func TestHouseCSSBlocksMatch(t *testing.T) {
-	blocks := cssBlocks(string(houseCSS))
+	blocks := cssBlocks(string(HouseCSS()))
 	byName := map[string]cssBlock{}
 	for _, b := range blocks {
 		byName[b.selector] = b

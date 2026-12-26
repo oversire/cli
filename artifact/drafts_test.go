@@ -161,12 +161,12 @@ func TestPutDraftCanvasNotReady(t *testing.T) {
 	if err == nil {
 		t.Fatal("a canvas with no board file was stored")
 	}
-	rec, _ := e.svc.book.Get(out.Artifact.ID)
+	rec, _ := e.svc.Book().Get(out.Artifact.ID)
 	if len(rec.Versions) != 0 {
 		t.Fatalf("versions %+v", rec.Versions)
 	}
 	// The draft still serves: the viewer page and canvas.json answer 200, b.html answers 404.
-	l, err := e.svc.host.Link(context.Background(), out.Artifact.ID+art.DraftSuffix, 1, "owner", artifacts.DefaultLinkTTL)
+	l, err := e.svc.Host().Link(context.Background(), out.Artifact.ID+art.DraftSuffix, 1, "owner", artifacts.DefaultLinkTTL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,13 +186,13 @@ func TestDraftStoreServesFolder(t *testing.T) {
 	out := newArtifact(t, e, "store")
 	draftWrite(t, out.Draft, "index.html", plainHTML)
 	ctx := context.Background()
-	v, err := e.svc.store.Version(ctx, out.Artifact.ID+art.DraftSuffix, 1)
+	v, err := e.svc.Store().Version(ctx, out.Artifact.ID+art.DraftSuffix, 1)
 	if err != nil || v.Title != "Title store" || v.Entry != "index.html" {
 		t.Fatalf("version %+v %v", v, err)
 	}
 	// A write shows on the next read.
 	draftWrite(t, out.Draft, "index.html", strings.Replace(plainHTML, "Preview", "Next", 1))
-	rc, f, err := e.svc.store.OpenFile(ctx, out.Artifact.ID+art.DraftSuffix, 1, "index.html")
+	rc, f, err := e.svc.Store().OpenFile(ctx, out.Artifact.ID+art.DraftSuffix, 1, "index.html")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,10 +200,10 @@ func TestDraftStoreServesFolder(t *testing.T) {
 	if f.SizeBytes == 0 {
 		t.Fatal("an empty file")
 	}
-	if _, ok, err := e.svc.store.LoadBuild(ctx, out.Artifact.ID+art.DraftSuffix, 1); err != nil || ok {
+	if _, ok, err := e.svc.Store().LoadBuild(ctx, out.Artifact.ID+art.DraftSuffix, 1); err != nil || ok {
 		t.Fatalf("a draft has a build: %v %v", ok, err)
 	}
-	if err := e.svc.store.SaveBuild(ctx, out.Artifact.ID+art.DraftSuffix, 1, artifacts.Build{}); err == nil {
+	if err := e.svc.Store().SaveBuild(ctx, out.Artifact.ID+art.DraftSuffix, 1, artifacts.Build{}); err == nil {
 		t.Fatal("a draft took a build")
 	}
 }
@@ -271,7 +271,7 @@ func TestStableLinkFollowsDraft(t *testing.T) {
 
 func rec(t *testing.T, e *env, out wire.ArtifactCreated) Record {
 	t.Helper()
-	r, ok := e.svc.book.Get(out.Artifact.ID)
+	r, ok := e.svc.Book().Get(out.Artifact.ID)
 	if !ok {
 		t.Fatal("no record")
 	}
@@ -402,18 +402,12 @@ func TestWatcherStopsWithoutClients(t *testing.T) {
 	cancel()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		e.svc.hubs.mu.Lock()
-		n := len(e.svc.hubs.entries)
-		e.svc.hubs.mu.Unlock()
-		if n == 0 {
+		if e.svc.HubCount() == 0 {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	e.svc.hubs.mu.Lock()
-	n := len(e.svc.hubs.entries)
-	e.svc.hubs.mu.Unlock()
-	if n != 0 {
+	if n := e.svc.HubCount(); n != 0 {
 		t.Fatalf("the watcher stays: %d entries", n)
 	}
 	before := e.changes.count()
@@ -468,7 +462,7 @@ func TestDraftCommentsOff(t *testing.T) {
 func TestRowLiveIsStableLink(t *testing.T) {
 	e := newEnv(t, 0)
 	// A record with no draft folder has no live link.
-	if err := e.svc.book.Put(Record{ID: "orphan-7k2q", Name: "orphan", Target: "mac", UpdatedAt: time.Now().UTC(), LinkToken: "t"}); err != nil {
+	if err := e.svc.Book().Put(Record{ID: "orphan-7k2q", Name: "orphan", Target: "mac", UpdatedAt: time.Now().UTC(), LinkToken: "t"}); err != nil {
 		t.Fatal(err)
 	}
 	orphan, err := e.svc.Detail("orphan")
@@ -653,7 +647,7 @@ func TestSnapshotRefuses(t *testing.T) {
 	plain := newArtifact(t, e, "snap-plain")
 	draftWrite(t, plain.Draft, "a.txt", "not a bundle")
 	draftWrite(t, plain.Draft, "b.txt", "two files and no entry")
-	if err := e.svc.book.Put(Record{ID: "nodraft-7k2q", Name: "nodraft", Target: "mac", UpdatedAt: time.Now().UTC(), LinkToken: "nodraft-token"}); err != nil {
+	if err := e.svc.Book().Put(Record{ID: "nodraft-7k2q", Name: "nodraft", Target: "mac", UpdatedAt: time.Now().UTC(), LinkToken: "nodraft-token"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct{ name, ref, message string }{

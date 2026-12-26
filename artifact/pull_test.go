@@ -61,7 +61,7 @@ func TestPullAnswersReadWithMCP(t *testing.T) {
 	if ans.Version != 0 || ans.Artifact.ID != "" {
 		t.Fatalf("answer %+v", ans)
 	}
-	if _, ok := e.svc.book.ByName("flow"); ok {
+	if _, ok := e.svc.Book().ByName("flow"); ok {
 		t.Fatal("the read stored a record")
 	}
 	if len(e.events.rows) != 0 || len(e.app.links()) != 0 {
@@ -76,7 +76,7 @@ func TestPullAnswersReadWithMCP(t *testing.T) {
 
 func TestPullStoresTierA(t *testing.T) {
 	e := newEnv(t, 0)
-	e.svc.accounts = fakeAccounts{"h1": "btd"}
+	e.svc.SetAccounts(fakeAccounts{"h1": "btd"})
 	dir := filepath.Join(e.root, "inbox", "acme-142.flow")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -102,7 +102,7 @@ func TestPullStoresTierA(t *testing.T) {
 		ans.Artifact.Copy.URL != "https://claude.ai/artifact/S3tD" {
 		t.Fatalf("row %+v", ans.Artifact)
 	}
-	rec, _ := e.svc.book.ByName("flow")
+	rec, _ := e.svc.Book().ByName("flow")
 	if rec.Target != "claude:btd" || rec.Tier != "A" || rec.Kind != "html" || len(rec.Versions) != 1 || rec.Versions[0].By != "claude" ||
 		rec.Versions[0].N != 1 || rec.LinkToken == "" || rec.Session == nil || rec.Session.Cause != "pull" || rec.Session.Session != "cli:h1" {
 		t.Fatalf("record %+v", rec)
@@ -123,7 +123,7 @@ func TestPullStoresTierA(t *testing.T) {
 
 	// A page that names the runtime and the Claude bridge only in prose stays on This Mac.
 	e3 := newEnv(t, 0)
-	e3.svc.accounts = fakeAccounts{"h1": "btd"}
+	e3.svc.SetAccounts(fakeAccounts{"h1": "btd"})
 	dir3 := filepath.Join(e3.root, "inbox", "acme-142.flow")
 	if err := os.MkdirAll(dir3, 0o700); err != nil {
 		t.Fatal(err)
@@ -141,7 +141,7 @@ func TestPullStoresTierA(t *testing.T) {
 	if ans3.Version != 1 || ans3.Next.Next != "done" {
 		t.Fatalf("answer %+v", ans3)
 	}
-	rec3, _ := e3.svc.book.ByName("flow")
+	rec3, _ := e3.svc.Book().ByName("flow")
 	if rec3.Tier != "A" || len(rec3.Uses) != 0 {
 		t.Fatalf("record %+v", rec3)
 	}
@@ -169,7 +169,7 @@ func TestPullStoresTierA(t *testing.T) {
 
 func TestPullRefusesTierB(t *testing.T) {
 	e := newEnv(t, 0)
-	e.svc.accounts = fakeAccounts{"h1": "btd"}
+	e.svc.SetAccounts(fakeAccounts{"h1": "btd"})
 	dir := filepath.Join(e.root, "inbox", "acme-142.flow")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -183,7 +183,7 @@ func TestPullRefusesTierB(t *testing.T) {
 	if err != nil || ans.Next.Next != "refused" || ans.Next.Reason == "" || ans.Version != 0 {
 		t.Fatalf("%v %+v", err, ans)
 	}
-	if _, ok := e.svc.book.ByName("flow"); ok {
+	if _, ok := e.svc.Book().ByName("flow"); ok {
 		t.Fatal("a refused pull stored a version")
 	}
 	if len(e.app.links()) != 0 || len(e.events.rows) != 0 {
@@ -197,7 +197,7 @@ func TestPullRefusesTierB(t *testing.T) {
 
 func TestPullRefusesDirOutsideInbox(t *testing.T) {
 	e := newEnv(t, 0)
-	e.svc.accounts = fakeAccounts{"h1": "btd"}
+	e.svc.SetAccounts(fakeAccounts{"h1": "btd"})
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(plainHTML), 0o600); err != nil {
 		t.Fatal(err)
@@ -210,14 +210,14 @@ func TestPullRefusesDirOutsideInbox(t *testing.T) {
 	if !server.Invalid.Of(err) || !strings.Contains(err.Error(), "absolute") {
 		t.Fatalf("relative: %v", err)
 	}
-	if _, ok := e.svc.book.ByName("flow"); ok {
+	if _, ok := e.svc.Book().ByName("flow"); ok {
 		t.Fatal("a refused folder stored a version")
 	}
 }
 
 func TestPullArgs(t *testing.T) {
 	e := newEnv(t, 0)
-	e.svc.accounts = fakeAccounts{"h1": "btd"}
+	e.svc.SetAccounts(fakeAccounts{"h1": "btd"})
 	dir := filepath.Join(e.root, "inbox", "acme-142.flow")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -307,7 +307,7 @@ func TestNormalizeDesign(t *testing.T) {
 		t.Fatal(err)
 	}
 	designInbox(t, dir)
-	design, warnings, err := normalizeDesign(dir)
+	design, warnings, err := NormalizeDesign(dir)
 	if err != nil || !design {
 		t.Fatalf("%v design=%v warnings=%v", err, design, warnings)
 	}
@@ -349,7 +349,7 @@ func TestNormalizeDesign(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(other, "index.html"), []byte(plainHTML), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if design, _, err := normalizeDesign(other); err != nil || design {
+	if design, _, err := NormalizeDesign(other); err != nil || design {
 		t.Fatalf("a plain page: %v %v", design, err)
 	}
 	if entries, _ := os.ReadDir(other); len(entries) != 1 {
@@ -370,7 +370,7 @@ func TestNormalizeDesignRefusesEscape(t *testing.T) {
 	if err := os.Symlink(filepath.Join(dir, "..", ".."), link); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := normalizeDesign(dir)
+	_, _, err := NormalizeDesign(dir)
 	if !server.Invalid.Of(err) || !strings.Contains(err.Error(), "link") {
 		t.Fatalf("a link: %v", err)
 	}
@@ -381,7 +381,7 @@ func TestNormalizeDesignRefusesEscape(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "canvas.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = normalizeDesign(dir)
+	_, _, err = NormalizeDesign(dir)
 	if !server.Invalid.Of(err) || !strings.Contains(err.Error(), "exists already") {
 		t.Fatalf("a name that exists: %v", err)
 	}
@@ -413,7 +413,7 @@ func TestPullStoresDesignCanvas(t *testing.T) {
 		ans.Artifact.Copy.State != wire.ArtifactPublished || ans.Artifact.Kind != "canvas" || ans.Artifact.Tier != "B" {
 		t.Fatalf("answer %+v", ans)
 	}
-	rec, _ := e.svc.book.ByName("flow")
+	rec, _ := e.svc.Book().ByName("flow")
 	if !rec.Design || rec.Source != "https://claude.ai/artifact/S3tD" || rec.Target != "mac" || rec.Kind != "canvas" || rec.Tier != "B" ||
 		len(rec.Versions) != 1 || rec.Copies["mac"].State != wire.ArtifactPublished || len(rec.Copies) != 1 {
 		t.Fatalf("record %+v", rec)
@@ -437,7 +437,7 @@ func TestPullStoresDesignCanvas(t *testing.T) {
 		"Main.dc.html":      `src="assets/blob-a1.png"`,
 		"ds/menu/style.css": "../../assets/blob-a1.png",
 	} {
-		rc, _, err := e.svc.store.OpenFile(ctx, rec.ID, 1, path)
+		rc, _, err := e.svc.Store().OpenFile(ctx, rec.ID, 1, path)
 		if err != nil {
 			t.Fatalf("%s: %v", path, err)
 		}
@@ -447,10 +447,10 @@ func TestPullStoresDesignCanvas(t *testing.T) {
 			t.Errorf("%s = %s", path, raw)
 		}
 	}
-	if _, _, err := e.svc.store.OpenFile(ctx, rec.ID, 1, "support.js"); !errors.Is(err, artifacts.ErrNotFound) {
+	if _, _, err := e.svc.Store().OpenFile(ctx, rec.ID, 1, "support.js"); !errors.Is(err, artifacts.ErrNotFound) {
 		t.Errorf("the runtime is in the version: %v", err)
 	}
-	rc, f, err := e.svc.store.OpenFile(ctx, rec.ID, 1, "assets/blob-a1.png")
+	rc, f, err := e.svc.Store().OpenFile(ctx, rec.ID, 1, "assets/blob-a1.png")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -462,7 +462,7 @@ func TestPullStoresDesignCanvas(t *testing.T) {
 
 func TestPullRefusesOtherTierB(t *testing.T) {
 	e := newEnv(t, 0)
-	e.svc.accounts = fakeAccounts{"h1": "btd"}
+	e.svc.SetAccounts(fakeAccounts{"h1": "btd"})
 	dir := filepath.Join(e.root, "inbox", "acme-142.flow")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -482,7 +482,7 @@ func TestPullRefusesOtherTierB(t *testing.T) {
 	if err != nil || ans.Next.Next != "refused" || ans.Next.Reason != "Pull imports plain HTML pages and Claude Design canvases only." || ans.Version != 0 {
 		t.Fatalf("%v %+v", err, ans)
 	}
-	if _, ok := e.svc.book.ByName("flow"); ok {
+	if _, ok := e.svc.Book().ByName("flow"); ok {
 		t.Fatal("a refused pull stored a version")
 	}
 }

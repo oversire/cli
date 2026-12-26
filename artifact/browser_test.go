@@ -27,8 +27,8 @@ import (
 func TestNoAgentPageReachesV1(t *testing.T) {
 	e := newEnv(t, 0)
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview"})
-	rec, _ := e.svc.book.ByName("ui-preview")
-	share, _, err := e.svc.shares.Make(rec.ID, wire.ArtifactShareNew{}, "Ann")
+	rec, _ := e.svc.Book().ByName("ui-preview")
+	share, _, err := e.svc.Shares().Make(rec.ID, wire.ArtifactShareNew{}, "Ann")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestNoAgentPageReachesV1(t *testing.T) {
 		}
 	}
 
-	page, err := e.svc.host.Link(context.Background(), rec.ID, 1, "", time.Hour)
+	page, err := e.svc.Host().Link(context.Background(), rec.ID, 1, "", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestNoAgentPageReachesV1(t *testing.T) {
 	if raw, err := json.Marshal(artifacts.DOMSnapshot{HTML: plainHTML}); err != nil || os.WriteFile(snap, raw, 0o600) != nil {
 		t.Fatal(err)
 	}
-	sandboxed("/artifact-snapshots/" + e.svc.snapshots.mint(snap, base+content))
+	sandboxed("/artifact-snapshots/" + e.svc.MintSnapshot(snap, base+content))
 
 	if resp, _ := send("HEAD", "/go/work"); directive(resp.Header.Get("Content-Security-Policy"), "default-src") != "'none'" {
 		t.Errorf("/go/: %v", resp.Header)

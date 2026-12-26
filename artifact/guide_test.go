@@ -32,7 +32,7 @@ func TestGuideTopics(t *testing.T) {
 		}
 		at += i + len(text)
 	}
-	if _, err := Guide("nope"); !errors.Is(err, errUnknownTopic) || !strings.Contains(err.Error(), "design, canvas, page, doc") {
+	if _, err := Guide("nope"); !errors.Is(err, ErrUnknownTopic) || !strings.Contains(err.Error(), "design, canvas, page, doc") {
 		t.Fatalf("an unknown topic gave %v", err)
 	}
 }
@@ -70,7 +70,7 @@ func TestGuideNamesDataOID(t *testing.T) {
 var borrowed = []string{"anthropic", "claude design", "ivory", "slate", "clay"}
 
 func TestGuideHasNoBorrowedNames(t *testing.T) {
-	files := map[string]string{"house.css": string(houseCSS)}
+	files := map[string]string{"house.css": string(HouseCSS())}
 	for _, topic := range Topics() {
 		text, err := Guide(topic)
 		if err != nil {

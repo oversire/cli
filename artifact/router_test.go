@@ -86,11 +86,11 @@ func TestFitOfMacCapabilities(t *testing.T) {
 		}
 	}
 	// The record keeps the names of the capabilities, and the report of the record gives them back.
-	rec := Record{Tier: "C", Uses: []string{"trebi.use"}, Capabilities: capabilityNames(served.Capabilities)}
-	if fit, reason := FitOf(reportOf(rec), "mac"); fit != FitOK || reason != "" {
+	rec := Record{Tier: "C", Uses: []string{"trebi.use"}, Capabilities: CapabilityNames(served.Capabilities)}
+	if fit, reason := FitOf(ReportOf(rec), "mac"); fit != FitOK || reason != "" {
 		t.Errorf("the record of a served page gives %v, %q", fit, reason)
 	}
-	if names := capabilityNames(nil); names != nil {
+	if names := CapabilityNames(nil); names != nil {
 		t.Errorf("no capability gave %v", names)
 	}
 }
@@ -125,10 +125,10 @@ func TestFitOfDesignCanvas(t *testing.T) {
 	}
 	// The record keeps Design, and the report of the record gives it back.
 	rec := Record{Tier: "B", Design: true}
-	if fit, reason := FitOf(reportOf(rec), "claude"); fit != FitRefused || reason != want {
+	if fit, reason := FitOf(ReportOf(rec), "claude"); fit != FitRefused || reason != want {
 		t.Errorf("the record of a Design canvas on claude: %v %q", fit, reason)
 	}
-	if fit, reason := FitOf(reportOf(Record{Tier: "B"}), "claude"); fit != FitStatic || reason != "" {
+	if fit, reason := FitOf(ReportOf(Record{Tier: "B"}), "claude"); fit != FitStatic || reason != "" {
 		t.Errorf("a plain Tier B page on claude: %v %q", fit, reason)
 	}
 }

@@ -23,7 +23,7 @@ const tailnetBase = "http://mbp.tail8ed2.ts.net:7690"
 func tailnetEnv(t *testing.T) *env {
 	t.Helper()
 	e := newEnv(t, 0)
-	e.svc.web = func() string { return tailnetBase }
+	e.svc.SetWeb(func() string { return tailnetBase })
 	return e
 }
 
@@ -192,7 +192,7 @@ func TestTailnetScopeOff(t *testing.T) {
 	if !server.Unavailable.Of(err) || !strings.Contains(err.Error(), "Tailscale is off on this Mac") {
 		t.Fatalf("%v", err)
 	}
-	info := e.svc.scopes()[0].Info()
+	info := e.svc.Scopes()[0].Info()
 	if info.Scope != wire.ArtifactShareScopeTailnet || info.Available || info.Reason != "Tailscale is off on this Mac" {
 		t.Fatalf("info %+v", info)
 	}
@@ -285,7 +285,7 @@ func TestShareRevokedStops(t *testing.T) {
 func TestShareLatestFollowsVersions(t *testing.T) {
 	e := tailnetEnv(t)
 	putPage(t, e, "ui-preview")
-	rec, _ := e.svc.book.ByName("ui-preview")
+	rec, _ := e.svc.Book().ByName("ui-preview")
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>two</p>"}), ID: rec.ID})
 	ctx := context.Background()
 	latest, _, err := e.svc.MakeShareLink(ctx, "ui-preview", wire.ArtifactShareNew{}, human)
@@ -313,7 +313,7 @@ func TestShareLatestFollowsVersions(t *testing.T) {
 func TestOwnerShareCalls(t *testing.T) {
 	e := tailnetEnv(t)
 	putPage(t, e, "ui-preview")
-	rec, _ := e.svc.book.ByName("ui-preview")
+	rec, _ := e.svc.Book().ByName("ui-preview")
 	base := "/artifacts/" + rec.LinkToken
 	w := get(t, e, base+"/shares")
 	var page wire.ArtifactSharesPage
@@ -390,7 +390,7 @@ func TestShareEvents(t *testing.T) {
 func TestServePageShareConfig(t *testing.T) {
 	e := tailnetEnv(t)
 	putPage(t, e, "ui-preview")
-	rec, _ := e.svc.book.ByName("ui-preview")
+	rec, _ := e.svc.Book().ByName("ui-preview")
 	cfg := configOf(t, get(t, e, "/artifacts/"+rec.LinkToken).Body.String())
 	if cfg.Share == nil || cfg.Share.URL != "/artifacts/"+rec.LinkToken+"/shares" || cfg.Share.Version != 1 || len(cfg.Share.Scopes) != 2 {
 		t.Fatalf("share %+v", cfg.Share)

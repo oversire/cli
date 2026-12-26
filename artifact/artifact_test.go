@@ -183,7 +183,9 @@ func (e *env) clock(t0 time.Time) *fakeClock {
 	c := &fakeClock{}
 	c.at.Store(t0.UnixNano())
 	now := func() time.Time { return time.Unix(0, c.at.Load()).UTC() }
-	e.svc.now, e.now, e.svc.snapshots.now = now, now, now
+	e.svc.SetNow(now)
+	e.svc.SetSnapshotNow(now)
+	e.now = now
 	return c
 }
 
@@ -236,7 +238,7 @@ func newEnv(t *testing.T, maxBytes int64) *env {
 		t.Fatal(err)
 	}
 	// A test that needs a renderer gives a fake one. No test starts Chrome.
-	e.svc.findBrowser = func() (string, error) { return "", artifacts.ErrNoRenderer }
+	e.svc.SetFindBrowser(func() (string, error) { return "", artifacts.ErrNoRenderer })
 	return e
 }
 
@@ -272,7 +274,7 @@ func (e *env) put(in wire.ArtifactPut) wire.ArtifactAnswer {
 func TestPutAnswersStableLink(t *testing.T) {
 	e := newEnv(t, 0)
 	ans := e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Tickets: []string{"ACME-142"}})
-	rec, _ := e.svc.book.ByName("ui-preview")
+	rec, _ := e.svc.Book().ByName("ui-preview")
 	stable := webBase + "/artifacts/" + rec.LinkToken
 	if ans.Artifact.Copy == nil {
 		t.Fatalf("the answer has no copy: %+v", ans.Artifact)
@@ -294,7 +296,7 @@ func TestPutAnswersStableLink(t *testing.T) {
 
 func TestPublishMacWithNoTokenFails(t *testing.T) {
 	rec := Record{ID: "no-token-7k2q", Name: "no-token", Target: "mac", UpdatedAt: time.Now().UTC()}
-	copy := newEnv(t, 0).svc.publishMac(&rec, 1)
+	copy := newEnv(t, 0).svc.PublishMac(&rec, 1)
 	if copy.State != wire.ArtifactFailed || copy.URL != "" || !strings.Contains(copy.Reason, "link token") {
 		t.Fatalf("copy %+v", copy)
 	}
@@ -303,13 +305,13 @@ func TestPublishMacWithNoTokenFails(t *testing.T) {
 func TestRowGivesStableMacLinkForStoredCap(t *testing.T) {
 	e := newEnv(t, 0)
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Tickets: []string{"ACME-142"}})
-	rec, _ := e.svc.book.ByName("ui-preview")
+	rec, _ := e.svc.Book().ByName("ui-preview")
 	// A record of an old daemon: a stored cap in the copy of This Mac and in the version.
 	capURL := webBase + "/h/eyJhbGciOi.x.y/"
 	rec.Copies["mac"] = wire.ArtifactCopy{Target: "mac", State: wire.ArtifactPublished, Version: 1, URL: capURL, At: rec.UpdatedAt}
 	rec.Copies["claude:btd"] = wire.ArtifactCopy{Target: "claude:btd", State: wire.ArtifactPublished, Version: 1, URL: "https://claude.ai/public/artifacts/9f2c", At: rec.UpdatedAt}
 	rec.Versions[0].Local = capURL
-	if err := e.svc.book.Put(rec); err != nil {
+	if err := e.svc.Book().Put(rec); err != nil {
 		t.Fatal(err)
 	}
 	stable := webBase + "/artifacts/" + rec.LinkToken
@@ -332,7 +334,7 @@ func TestRowGivesStableMacLinkForStoredCap(t *testing.T) {
 		t.Fatalf("copies %+v", det.Copies)
 	}
 	// The record keeps its stored cap: the daemon makes the stable link at read time.
-	got, _ := e.svc.book.ByName("ui-preview")
+	got, _ := e.svc.Book().ByName("ui-preview")
 	if got.Copies["mac"].URL != capURL || got.Versions[0].Local != capURL {
 		t.Fatalf("the record changed: %+v", got)
 	}
@@ -341,9 +343,9 @@ func TestRowGivesStableMacLinkForStoredCap(t *testing.T) {
 func TestExpiredContentLinkStaysStrict(t *testing.T) {
 	e := newEnv(t, 0)
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview"})
-	rec, _ := e.svc.book.ByName("ui-preview")
+	rec, _ := e.svc.Book().ByName("ui-preview")
 	// A cap of one nanosecond is past its expiry when the page reads it.
-	l, err := e.svc.host.Link(context.Background(), rec.ID, 1, "owner", time.Nanosecond)
+	l, err := e.svc.Host().Link(context.Background(), rec.ID, 1, "owner", time.Nanosecond)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -480,7 +482,7 @@ func TestPutRefusedKeepsTheVersion(t *testing.T) {
 	if ans.Artifact.Copy.State != wire.ArtifactRefused || ans.Artifact.Copy.Version != 2 || ans.Artifact.Target != "mac" || ans.Artifact.Latest != 2 {
 		t.Fatalf("row %+v", ans.Artifact)
 	}
-	rec, _ := e.svc.book.ByName("ui-preview")
+	rec, _ := e.svc.Book().ByName("ui-preview")
 	if rec.Target != "mac" || len(rec.Versions) != 2 || rec.Copies["mac"].State != wire.ArtifactRefused {
 		t.Fatalf("record %+v", rec)
 	}
@@ -581,7 +583,7 @@ func TestPutMacWritesTheTrackerLinkOnce(t *testing.T) {
 	if err := json.Unmarshal(links[0].Args, &args); err != nil || args.Key != "ACME-142" || args.Title != "Artifact ui-preview · This Mac" {
 		t.Fatalf("%v %s", err, links[0].Args)
 	}
-	rec, _ := e.svc.book.ByName("ui-preview")
+	rec, _ := e.svc.Book().ByName("ui-preview")
 	if args.URL != webBase+"/artifacts/"+rec.LinkToken || rec.Tracker["ACME-142"]["mac"] != args.URL {
 		t.Fatalf("url %q record %+v", args.URL, rec.Tracker)
 	}
@@ -591,12 +593,12 @@ func TestPutWithoutAppRetriesTheLink(t *testing.T) {
 	e := newEnv(t, 0)
 	e.app.fail = 1
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Tickets: []string{"ACME-142"}})
-	rec, _ := e.svc.book.ByName("ui-preview")
+	rec, _ := e.svc.Book().ByName("ui-preview")
 	if len(rec.Tracker["ACME-142"]) != 0 {
 		t.Fatalf("a failed call kept the link %+v", rec.Tracker)
 	}
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Tickets: []string{"ACME-142"}})
-	rec, _ = e.svc.book.ByName("ui-preview")
+	rec, _ = e.svc.Book().ByName("ui-preview")
 	if len(rec.Tracker["ACME-142"]) != 1 || len(e.app.links()) != 2 {
 		t.Fatalf("tracker %+v calls %d", rec.Tracker, len(e.app.links()))
 	}
@@ -628,7 +630,7 @@ func TestPutRefusesBigFolder(t *testing.T) {
 	if !errors.As(err, &r) || r.Kind != server.Invalid || !strings.Contains(err.Error(), "bytes") {
 		t.Fatalf("err %v", err)
 	}
-	if _, ok := e.svc.book.ByName("index-html"); ok {
+	if _, ok := e.svc.Book().ByName("index-html"); ok {
 		t.Fatal("the big folder was stored")
 	}
 }
@@ -654,7 +656,7 @@ func TestPutRefusesBadInput(t *testing.T) {
 // An app and the daemon of the home set the targets.
 func TestTargetsPush(t *testing.T) {
 	e := newEnv(t, 0)
-	e.svc.home = func() string { return "nas" }
+	e.svc.SetHome(func() string { return "nas" })
 	mux := v1Mux(e)
 	cases := []struct {
 		name   string
@@ -691,7 +693,7 @@ func TestTargetsPush(t *testing.T) {
 		t.Fatalf("targets.json %v %s", err, raw)
 	}
 	got := httptest.NewRecorder()
-	NewRoutes(e.svc).targetsGet(got, httptest.NewRequest(http.MethodGet, "/v1/artifact-targets", nil))
+	v1Mux(e).ServeHTTP(got, httptest.NewRequest(http.MethodGet, "/v1/artifact-targets", nil))
 	if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `"claude:btd"`) {
 		t.Fatalf("get %d %s", got.Code, got.Body)
 	}
@@ -759,7 +761,7 @@ func TestRoutes(t *testing.T) {
 		t.Fatalf("%d %v %s", w.Code, err, w.Body)
 	}
 	// The stable link serves the host page in place; an unknown token is a 404.
-	rec, _ := e.svc.book.ByName("ui-preview")
+	rec, _ := e.svc.Book().ByName("ui-preview")
 	web := NewRoutes(e.svc).Web()
 	w = httptest.NewRecorder()
 	web.ServeHTTP(w, httptest.NewRequest(http.MethodGet, webBase+"/artifacts/"+rec.LinkToken, nil))
@@ -831,14 +833,14 @@ func TestPageDataThroughTheBridge(t *testing.T) {
 	if out.Artifact.Tier != "C" || out.Next.Next != "done" {
 		t.Fatalf("the put gave tier %q and %+v", out.Artifact.Tier, out.Next)
 	}
-	rec, ok := e.svc.book.Get(out.Artifact.ID)
+	rec, ok := e.svc.Book().Get(out.Artifact.ID)
 	if !ok || !slices.Contains(rec.Capabilities, "db") || !slices.Contains(rec.Capabilities, "user") {
 		t.Fatalf("the record keeps the capabilities %v", rec.Capabilities)
 	}
 	ctx := context.Background()
-	bridge := e.svc.host.Bridge()
+	bridge := e.svc.Host().Bridge()
 	token := func(id string) string {
-		link, err := e.svc.host.Link(ctx, id, out.Version, "owner", time.Hour)
+		link, err := e.svc.Host().Link(ctx, id, out.Version, "owner", time.Hour)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -14,12 +14,12 @@ import (
 
 func TestPublishAndMoveAnswerStableLink(t *testing.T) {
 	e := newEnv(t, 0)
-	e.svc.accounts = fakeAccounts{"h1": "btd"}
+	e.svc.SetAccounts(fakeAccounts{"h1": "btd"})
 	e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude:btd", Session: "h1", Harness: "claude"})
-	rec, _ := e.svc.book.ByName("ui-preview")
+	rec, _ := e.svc.Book().ByName("ui-preview")
 	// The artifact is on This Mac with an old copy: the next publish gives the stable link.
 	rec.Target = "mac"
-	if err := e.svc.book.Put(rec); err != nil {
+	if err := e.svc.Book().Put(rec); err != nil {
 		t.Fatal(err)
 	}
 	ans, err := e.svc.Publish(context.Background(), "ui-preview", "agent x")
@@ -36,7 +36,7 @@ func TestPublishAndMoveAnswerStableLink(t *testing.T) {
 
 func TestMoveProjectToMac(t *testing.T) {
 	e := newEnv(t, 0)
-	e.svc.accounts = fakeAccounts{"h1": "btd"}
+	e.svc.SetAccounts(fakeAccounts{"h1": "btd"})
 	for _, name := range []string{"flow", "report", "ui-preview"} {
 		e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: name, To: "claude:btd", Session: "h1", Harness: "claude"})
 	}
@@ -51,7 +51,7 @@ func TestMoveProjectToMac(t *testing.T) {
 			ans.Next.Next != "done" || ans.Next.Link != ans.Artifact.Local || ans.Version != 1 {
 			t.Fatalf("answer %+v", ans)
 		}
-		rec, _ := e.svc.book.ByName(ans.Artifact.Name)
+		rec, _ := e.svc.Book().ByName(ans.Artifact.Name)
 		if rec.Target != "mac" || rec.Copies["mac"].State != wire.ArtifactPublished {
 			t.Fatalf("record %s: %+v", ans.Artifact.Name, rec)
 		}
@@ -60,7 +60,7 @@ func TestMoveProjectToMac(t *testing.T) {
 			t.Fatalf("record %s lost its Claude copy: %+v", ans.Artifact.Name, rec.Copies)
 		}
 	}
-	other, _ := e.svc.book.ByName("other-preview")
+	other, _ := e.svc.Book().ByName("other-preview")
 	if other.Target != "claude:btd" {
 		t.Fatalf("the other project moved: %+v", other)
 	}
@@ -102,7 +102,7 @@ func TestMoveProjectToMac(t *testing.T) {
 
 func TestMoveToClaudeWaits(t *testing.T) {
 	e := newEnv(t, 0)
-	e.svc.accounts = fakeAccounts{"h1": "btd"}
+	e.svc.SetAccounts(fakeAccounts{"h1": "btd"})
 	for _, name := range []string{"flow", "ui-preview"} {
 		e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: name, To: "mac"})
 	}
@@ -114,7 +114,7 @@ func TestMoveToClaudeWaits(t *testing.T) {
 		if ans.Artifact.Target != "claude:btd" || ans.Artifact.Copy.State != wire.ArtifactWaiting || ans.Next.Next != "waiting" {
 			t.Fatalf("answer %+v", ans)
 		}
-		rec, _ := e.svc.book.ByName(ans.Artifact.Name)
+		rec, _ := e.svc.Book().ByName(ans.Artifact.Name)
 		if rec.Target != "claude:btd" || rec.Copies["claude:btd"].State != wire.ArtifactWaiting || rec.Offer == nil || rec.Offer.Account != "btd" {
 			t.Fatalf("record %s: %+v", ans.Artifact.Name, rec)
 		}
@@ -137,7 +137,7 @@ func TestMoveToClaudeWaits(t *testing.T) {
 
 func TestMoveKeepsRefused(t *testing.T) {
 	e := newEnv(t, 0)
-	e.svc.accounts = fakeAccounts{"h1": "btd"}
+	e.svc.SetAccounts(fakeAccounts{"h1": "btd"})
 	e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": claudeHTML}), Name: "flow", To: "claude:btd", Session: "h1", Harness: "claude"})
 	res, err := e.svc.Move(context.Background(), wire.ArtifactMove{Project: "ACME", To: "mac"}, "")
 	if err != nil || len(res.Moved) != 0 || len(res.Kept) != 1 {
@@ -147,7 +147,7 @@ func TestMoveKeepsRefused(t *testing.T) {
 	if kept.Next.Next != "refused" || kept.Next.Reason != "This Mac cannot serve a page that uses claude.use." || kept.Artifact.Target != "claude:btd" {
 		t.Fatalf("kept %+v", kept)
 	}
-	rec, _ := e.svc.book.ByName("flow")
+	rec, _ := e.svc.Book().ByName("flow")
 	if rec.Target != "claude:btd" || len(e.events.of("artifact.moved")) != 0 || len(e.app.links()) != 0 {
 		t.Fatalf("record %+v moved %d links %d", rec, len(e.events.of("artifact.moved")), len(e.app.links()))
 	}
@@ -162,10 +162,10 @@ func TestMoveOneArtifact(t *testing.T) {
 	if err != nil || len(res.Moved) != 1 || res.Moved[0].Artifact.Name != "ui-preview" {
 		t.Fatalf("%v %+v", err, res)
 	}
-	if rec, _ := e.svc.book.ByName("flow"); rec.Target != "mac" || len(rec.Copies) != 1 {
+	if rec, _ := e.svc.Book().ByName("flow"); rec.Target != "mac" || len(rec.Copies) != 1 {
 		t.Fatalf("flow moved too: %+v", rec)
 	}
-	if rec, _ := e.svc.book.ByName("ui-preview"); rec.Target != "claude:btd" || rec.Copies["mac"].State != wire.ArtifactPublished {
+	if rec, _ := e.svc.Book().ByName("ui-preview"); rec.Target != "claude:btd" || rec.Copies["mac"].State != wire.ArtifactPublished {
 		t.Fatalf("ui-preview: %+v", rec)
 	}
 }
@@ -217,7 +217,7 @@ func TestPutAfterMoveFollowsNewTarget(t *testing.T) {
 
 func TestMoveDesignCanvasToClaudeRefused(t *testing.T) {
 	e := newEnv(t, 0)
-	e.svc.accounts = fakeAccounts{"h1": "btd"}
+	e.svc.SetAccounts(fakeAccounts{"h1": "btd"})
 	dir := filepath.Join(e.root, "inbox", "acme-142.flow")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -234,7 +234,7 @@ func TestMoveDesignCanvasToClaudeRefused(t *testing.T) {
 	if kept.Next.Next != "refused" || kept.Next.Reason != "Claude has the Design canvas in its own format; this copy runs on This Mac." || kept.Artifact.Target != "mac" {
 		t.Fatalf("kept %+v", kept)
 	}
-	rec, _ := e.svc.book.ByName("flow")
+	rec, _ := e.svc.Book().ByName("flow")
 	if rec.Target != "mac" || rec.Source != "https://claude.ai/artifact/S3tD" || len(rec.Copies) != 1 || len(e.events.of("artifact.moved")) != 0 {
 		t.Fatalf("record %+v moved %d", rec, len(e.events.of("artifact.moved")))
 	}

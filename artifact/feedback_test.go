@@ -37,10 +37,10 @@ func TestFeedbackMessageFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, ids := feedbackMessage(rec, b, list); got != string(want) || strings.Join(ids, " ") != "c1 c2 c3" {
+	if got, ids := FeedbackMessage(rec, b, list); got != string(want) || strings.Join(ids, " ") != "c1 c2 c3" {
 		t.Fatalf("got %q:\n%s\nwant:\n%s", ids, got, want)
 	}
-	if got, _ := feedbackMessage(rec, artifacts.Batch{ID: "b8", Version: 4, Author: "fritz"}, list[:1]); !strings.HasPrefix(got,
+	if got, _ := FeedbackMessage(rec, artifacts.Batch{ID: "b8", Version: 4, Author: "fritz"}, list[:1]); !strings.HasPrefix(got,
 		"Feedback b8 on artifact onboarding-flow-7k2q, v4 (1 comment, from fritz).\nc1 element board phone button \"Get started\" [data-oid=cta]\n") {
 		t.Fatalf("one comment and no note:\n%s", got)
 	}
@@ -63,7 +63,7 @@ func TestFeedbackMessageFormat(t *testing.T) {
 		"canvas at (1840, 220) near board welcome":                 {Canvas: &artifacts.Point{X: 1840, Y: 220}, Near: "welcome"},
 		"board welcome": {Board: "welcome"},
 	} {
-		if got := anchorLine(a); got != line {
+		if got := AnchorLine(a); got != line {
 			t.Errorf("anchor %+v gave %q, want %q", a, got, line)
 		}
 	}
@@ -81,7 +81,7 @@ func TestFeedbackComments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fb, err := e.svc.feedback.Show(context.Background(), b.ID)
+	fb, err := e.svc.Feedback().Show(context.Background(), b.ID)
 	if err != nil || fb.Count != 3 || strings.Join(fb.Comments, " ") != "c1 c2 c3" {
 		t.Fatalf("%+v %v", fb, err)
 	}
@@ -89,7 +89,7 @@ func TestFeedbackComments(t *testing.T) {
 	for i := range list {
 		list[i] = artifacts.Comment{ID: fmt.Sprintf("c%d", i+1), Anchor: cta, Text: "Short."}
 	}
-	if _, ids := feedbackMessage(rec, b, list); len(ids) != maxFeedbackComments || ids[0] != "c1" {
+	if _, ids := FeedbackMessage(rec, b, list); len(ids) != MaxFeedbackComments || ids[0] != "c1" {
 		t.Fatalf("ids %q", ids)
 	}
 }
@@ -103,7 +103,7 @@ func TestFeedbackMessageCaps(t *testing.T) {
 	for i := range list {
 		list[i] = artifacts.Comment{ID: fmt.Sprintf("c%d", i+1), Anchor: cta, Text: "Short."}
 	}
-	got, _ := feedbackMessage(rec, b, list)
+	got, _ := FeedbackMessage(rec, b, list)
 	if n := strings.Count(got, "\nc"); n != 20 || strings.Contains(got, strings.Repeat("n", 401)) || !strings.HasSuffix(got,
 		"… and 10 more: oversire artifact feedback show b7\nCrops: oversire artifact feedback show b7 --crops\nAnswer: oversire artifact comment reply <c> \"<text>\" [--addressed v1]") {
 		t.Fatalf("%d comments:\n%s", n, got)
@@ -114,8 +114,8 @@ func TestFeedbackMessageCaps(t *testing.T) {
 		list[i].Text = strings.Repeat("y", 400)
 		list[i].Anchor = artifacts.Anchor{Board: strings.Repeat("b", 200), Block: strings.Repeat("k", 200)}
 	}
-	if got, _ = feedbackMessage(rec, b, list); strings.Contains(got, long) || !strings.Contains(got, strings.Repeat("é", 399)+"…") ||
-		len(got) > maxFeedbackMessage || !strings.Contains(got, "… and ") {
+	if got, _ = FeedbackMessage(rec, b, list); strings.Contains(got, long) || !strings.Contains(got, strings.Repeat("é", 399)+"…") ||
+		len(got) > MaxFeedbackMessage || !strings.Contains(got, "… and ") {
 		t.Fatalf("len %d:\n%s", len(got), got)
 	}
 }
@@ -283,12 +283,12 @@ func TestRuntimeFailRetries(t *testing.T) {
 	if d := delivery(t, e, "b1"); d.State != wire.ArtifactDeliveryQueued || d.Path != "" {
 		t.Fatalf("after the failure %+v", d)
 	}
-	e.svc.feedback.kick(context.Background())
+	e.svc.Feedback().Kick(context.Background())
 	if len(e.texts(0)) != 1 {
 		t.Fatal("a tick before 30 s sent the batch again")
 	}
-	clock.advance(retryFor)
-	e.svc.feedback.kick(context.Background())
+	clock.advance(RetryFor)
+	e.svc.Feedback().Kick(context.Background())
 	e.texts(2)
 	await(t, delivered(e, "b1"))
 }
@@ -307,7 +307,7 @@ func TestQueuedSendsWhenLinkTurnsLive(t *testing.T) {
 		t.Fatal("the terminal session got the text")
 	}
 	linkTo(t, e, "pane-1")
-	e.svc.feedback.kick(context.Background())
+	e.svc.Feedback().Kick(context.Background())
 	e.texts(1)
 	await(t, delivered(e, "b1"))
 }
@@ -329,9 +329,9 @@ func TestTake(t *testing.T) {
 		{"prompt", func(t *testing.T, e *env, _ string) { linkTo(t, e, "cli:h1") },
 			sessionhooks.FeedCall{Harness: "claude", Event: "UserPromptSubmit", Session: "cli:h1", HarnessSession: "h1"}, true, wire.ArtifactPathPrompt},
 		{"harness session id only", func(t *testing.T, e *env, id string) {
-			rec, _ := e.svc.book.Get(id)
+			rec, _ := e.svc.Book().Get(id)
 			rec.Session = &SessionLink{HarnessSession: "h1", Harness: "claude", By: "claude", Cause: "put"}
-			if err := e.svc.book.Put(rec); err != nil {
+			if err := e.svc.Book().Put(rec); err != nil {
 				t.Fatal(err)
 			}
 		}, sessionhooks.FeedCall{Harness: "claude", Event: "Stop", Session: "cli:h1", HarnessSession: "h1"}, true, wire.ArtifactPathStop},
@@ -346,7 +346,7 @@ func TestTake(t *testing.T) {
 			tc.link(t, e, rec.ID)
 			b := submit(t, e, rec.ID)
 			time.Sleep(50 * time.Millisecond)
-			it, ok := e.svc.feedback.Take(context.Background(), tc.call)
+			it, ok := e.svc.Feedback().Take(context.Background(), tc.call)
 			d := delivery(t, e, b.ID)
 			if ok != tc.taken || ok && (!strings.HasPrefix(it.Text, "Feedback b1 on artifact "+rec.ID+",") || it.Batch != "b1" || d.Path != tc.path) {
 				t.Fatalf("taken %v item %+v delivery %+v", ok, it, d)
@@ -376,10 +376,10 @@ func TestTakeConfirmSettles(t *testing.T) {
 	call := sessionhooks.FeedCall{Harness: "opencode", Event: sessionhooks.FeedbackPending, Session: "cli:oc", HarnessSession: "oc", Confirm: true}
 	ctx := context.Background()
 	submit(t, e, rec.ID)
-	if _, ok := e.svc.feedback.Take(ctx, call); !ok {
+	if _, ok := e.svc.Feedback().Take(ctx, call); !ok {
 		t.Fatal("the plugin took nothing")
 	}
-	e.svc.feedback.Settle(ctx, "oc", "b1", true, "")
+	e.svc.Feedback().Settle(ctx, "oc", "b1", true, "")
 	if d := delivery(t, e, "b1"); d.State != wire.ArtifactDeliveryDone || d.Path != wire.ArtifactPathPlugin || d.Session != "cli:oc" {
 		t.Fatalf("after the prompt %+v", d)
 	}
@@ -387,15 +387,15 @@ func TestTakeConfirmSettles(t *testing.T) {
 		t.Fatalf("rows %+v", rows)
 	}
 	submit(t, e, rec.ID)
-	if _, ok := e.svc.feedback.Take(ctx, call); !ok {
+	if _, ok := e.svc.Feedback().Take(ctx, call); !ok {
 		t.Fatal("the plugin took nothing")
 	}
-	e.svc.feedback.Settle(ctx, "oc", "b2", false, "no prompt")
+	e.svc.Feedback().Settle(ctx, "oc", "b2", false, "no prompt")
 	if d := delivery(t, e, "b2"); d.State != wire.ArtifactDeliveryQueued || d.Error != "no prompt" || d.Path != "" {
 		t.Fatalf("after the failed prompt %+v", d)
 	}
 	// A confirm that comes late for a queued batch changes nothing.
-	e.svc.feedback.Settle(ctx, "oc", "b2", false, "late")
+	e.svc.Feedback().Settle(ctx, "oc", "b2", false, "late")
 	if d := delivery(t, e, "b2"); d.Error != "no prompt" {
 		t.Fatalf("a late confirm changed the batch: %+v", d)
 	}
@@ -429,7 +429,7 @@ func wait(e *env, w wire.ArtifactFeedbackWait) (context.CancelFunc, <-chan wire.
 	ctx, cancel := context.WithCancel(context.Background())
 	out := make(chan wire.ArtifactFeedbackPage, 1)
 	go func() {
-		page, _ := e.svc.feedback.Wait(ctx, "ui-preview", w)
+		page, _ := e.svc.Feedback().Wait(ctx, "ui-preview", w)
 		out <- page
 	}()
 	return cancel, out
@@ -437,7 +437,7 @@ func wait(e *env, w wire.ArtifactFeedbackWait) (context.CancelFunc, <-chan wire.
 
 // waiterIsPresent tells if a feedback wait of the artifact of the record is present.
 func waiterIsPresent(e *env, rec Record) func() bool {
-	return func() bool { return e.svc.feedback.present(rec.ID) }
+	return func() bool { return e.svc.Feedback().Present(rec.ID) }
 }
 
 // endedWait runs one wait of the session h1 and ends it at once, so the artifact keeps a present waiter for the grace.
@@ -478,7 +478,7 @@ func TestSubmittedWaiterWins(t *testing.T) {
 	}
 	await(t, delivered(e, "b1"))
 	time.Sleep(100 * time.Millisecond)
-	if rec, _ = e.svc.book.Get(rec.ID); rec.Session == nil || rec.Session.Session != "cli:h2" || rec.Session.Cause != "wait" || len(e.texts(0)) != 0 {
+	if rec, _ = e.svc.Book().Get(rec.ID); rec.Session == nil || rec.Session.Session != "cli:h2" || rec.Session.Cause != "wait" || len(e.texts(0)) != 0 {
 		t.Fatalf("link %+v texts %q", rec.Session, e.texts(0))
 	}
 }
@@ -511,11 +511,11 @@ func TestWaitMovesTheLink(t *testing.T) {
 				linkTo(t, e, tc.link)
 			}
 			submit(t, e, rec.ID)
-			page, err := e.svc.feedback.Wait(context.Background(), "ui-preview", tc.w)
+			page, err := e.svc.Feedback().Wait(context.Background(), "ui-preview", tc.w)
 			if err != nil || len(page.Batches) != 1 || page.Batches[0].Batch != "b1" || delivery(t, e, "b1").Path != wire.ArtifactPathWait {
 				t.Fatalf("%v %+v", err, page)
 			}
-			rec, _ = e.svc.book.Get(rec.ID)
+			rec, _ = e.svc.Book().Get(rec.ID)
 			if rec.Session == nil || rec.Session.Session != tc.session || rec.Session.HarnessSession != tc.hs || rec.Session.Cause != tc.cause || len(rec.Links) != tc.history {
 				t.Fatalf("link %+v history %+v", rec.Session, rec.Links)
 			}
@@ -547,8 +547,8 @@ func TestWaitMakesTheChipLive(t *testing.T) {
 	linkTo(t, e, "cli:h1")
 	frames := e.changes.count
 	view := func() wire.ArtifactSessionLink {
-		rec, _ := e.svc.book.Get(rec.ID)
-		return e.svc.links.view(rec.ID, rec.Session)
+		rec, _ := e.svc.Book().Get(rec.ID)
+		return e.svc.Links().View(rec.ID, rec.Session)
 	}
 	before := frames()
 	cancel, page := wait(e, wire.ArtifactFeedbackWait{Session: "h1", Harness: "claude"})
@@ -561,8 +561,8 @@ func TestWaitMakesTheChipLive(t *testing.T) {
 	if got := view(); got.State != wire.ArtifactSessionLive {
 		t.Fatalf("in the grace: %+v", got)
 	}
-	clock.advance(waitGrace)
-	e.svc.feedback.kick(context.Background())
+	clock.advance(WaitGrace)
+	e.svc.Feedback().Kick(context.Background())
 	if got := view(); got.State != wire.ArtifactSessionQueued || got.Reason == "" || frames() != before+2 {
 		t.Fatalf("after the grace: %+v frames %d", got, frames()-before)
 	}
@@ -583,7 +583,7 @@ func TestWaitGraceKeepsWaiter(t *testing.T) {
 		t.Fatalf("the reservation: %+v", d)
 	}
 	clock.advance(time.Second)
-	page, err := e.svc.feedback.Wait(context.Background(), "ui-preview", wire.ArtifactFeedbackWait{Session: "h1", Harness: "claude"})
+	page, err := e.svc.Feedback().Wait(context.Background(), "ui-preview", wire.ArtifactFeedbackWait{Session: "h1", Harness: "claude"})
 	if err != nil || len(page.Batches) != 1 || delivery(t, e, "b1").Path != wire.ArtifactPathWait || delivery(t, e, "b1").Session != "cli:h1" {
 		t.Fatalf("%v %+v", err, page)
 	}
@@ -601,12 +601,12 @@ func TestReservationExpires(t *testing.T) {
 	endedWait(t, e, rec)
 	submit(t, e, rec.ID)
 	await(t, func() bool { return delivery(t, e, "b1").State == wire.ArtifactDeliveryReserved })
-	e.svc.feedback.kick(context.Background())
+	e.svc.Feedback().Kick(context.Background())
 	if len(e.texts(0)) != 0 {
 		t.Fatal("a tick before the end of the reservation sent the batch")
 	}
-	clock.advance(reserveFor)
-	e.svc.feedback.kick(context.Background())
+	clock.advance(ReserveFor)
+	e.svc.Feedback().Kick(context.Background())
 	e.texts(1)
 	await(t, delivered(e, "b1"))
 	if d := delivery(t, e, "b1"); d.Path != wire.ArtifactPathRuntime || d.Session != "pane-1" {
@@ -621,18 +621,18 @@ func TestWaitTakesQueuedAtOnce(t *testing.T) {
 	rec := putPage(t, e, "ui-preview")
 	e.bookSession("cli:h1", wire.RuntimeCLI, "claude", "h1", wire.PhaseDone, wire.ReasonTurnEnd, 0)
 	start := time.Now()
-	page, err := e.svc.feedback.Wait(context.Background(), "ui-preview", wire.ArtifactFeedbackWait{Max: "20ms"})
+	page, err := e.svc.Feedback().Wait(context.Background(), "ui-preview", wire.ArtifactFeedbackWait{Max: "20ms"})
 	if err != nil || page.Batches == nil || len(page.Batches) != 0 || time.Since(start) < 20*time.Millisecond {
 		t.Fatalf("no batch: %v %+v", err, page)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if page, err = e.svc.feedback.Wait(ctx, "ui-preview", wire.ArtifactFeedbackWait{}); err != nil || len(page.Batches) != 0 {
+	if page, err = e.svc.Feedback().Wait(ctx, "ui-preview", wire.ArtifactFeedbackWait{}); err != nil || len(page.Batches) != 0 {
 		t.Fatalf("a canceled wait: %v %+v", err, page)
 	}
 	submit(t, e, rec.ID)
-	page, err = e.svc.feedback.Wait(context.Background(), "ui-preview", wire.ArtifactFeedbackWait{Session: "h1", Harness: "claude"})
-	if r, _ := e.svc.book.Get(rec.ID); err != nil || len(page.Batches) != 1 || r.Session == nil || r.Session.Session != "cli:h1" || r.Session.Cause != "wait" {
+	page, err = e.svc.Feedback().Wait(context.Background(), "ui-preview", wire.ArtifactFeedbackWait{Session: "h1", Harness: "claude"})
+	if r, _ := e.svc.Book().Get(rec.ID); err != nil || len(page.Batches) != 1 || r.Session == nil || r.Session.Session != "cli:h1" || r.Session.Cause != "wait" {
 		t.Fatalf("%v %+v link %+v", err, page, r.Session)
 	}
 }
@@ -643,11 +643,11 @@ func TestWaitRefusals(t *testing.T) {
 	putPage(t, e, "ui-preview")
 	ctx := context.Background()
 	for _, max := range []string{"26s", "1m", "0", "-1s", "abc", "25"} {
-		if _, err := e.svc.feedback.Wait(ctx, "ui-preview", wire.ArtifactFeedbackWait{Max: max}); !server.Invalid.Of(err) || err.Error() != "The max is above 0 and at most 25s." {
+		if _, err := e.svc.Feedback().Wait(ctx, "ui-preview", wire.ArtifactFeedbackWait{Max: max}); !server.Invalid.Of(err) || err.Error() != "The max is above 0 and at most 25s." {
 			t.Errorf("max %q gave %v", max, err)
 		}
 	}
-	if _, err := e.svc.feedback.Wait(ctx, "nope", wire.ArtifactFeedbackWait{}); !server.NotFound.Of(err) || err.Error() != "No artifact nope." {
+	if _, err := e.svc.Feedback().Wait(ctx, "nope", wire.ArtifactFeedbackWait{}); !server.NotFound.Of(err) || err.Error() != "No artifact nope." {
 		t.Errorf("an unknown artifact gave %v", err)
 	}
 }
@@ -660,7 +660,7 @@ func TestDeliverOnce(t *testing.T) {
 	e.bookSession("pane-1", wire.RuntimeOrca, "claude", "h1", wire.PhaseDone, wire.ReasonTurnEnd, 0)
 	e.bookSession("cli:h2", wire.RuntimeCLI, "claude", "h2", wire.PhaseDone, wire.ReasonTurnEnd, 0)
 	linkTo(t, e, "pane-1")
-	e.svc.batches = noBatches{}
+	e.svc.SetBatches(noBatches{})
 	submit(t, e, rec.ID)
 	ctx := context.Background()
 	var wg sync.WaitGroup
@@ -668,14 +668,14 @@ func TestDeliverOnce(t *testing.T) {
 		wg.Add(3)
 		go func() {
 			defer wg.Done()
-			e.svc.feedback.Take(ctx, sessionhooks.FeedCall{Harness: "claude", Event: "Stop", Session: "pane-1", HarnessSession: "h1"})
+			e.svc.Feedback().Take(ctx, sessionhooks.FeedCall{Harness: "claude", Event: "Stop", Session: "pane-1", HarnessSession: "h1"})
 		}()
 		go func() {
 			defer wg.Done()
 			// A wait that loses the race ends by its max, so the test does not wait 25 s.
-			e.svc.feedback.Wait(ctx, "ui-preview", wire.ArtifactFeedbackWait{Session: "h2", Harness: "claude", Max: "200ms"})
+			e.svc.Feedback().Wait(ctx, "ui-preview", wire.ArtifactFeedbackWait{Session: "h2", Harness: "claude", Max: "200ms"})
 		}()
-		go func() { defer wg.Done(); e.svc.feedback.sendRuntime(ctx, rec.ID, "b1") }()
+		go func() { defer wg.Done(); e.svc.Feedback().SendRuntime(ctx, rec.ID, "b1") }()
 	}
 	wg.Wait()
 	if d := delivery(t, e, "b1"); d.State != wire.ArtifactDeliveryDone || len(e.events.of(wire.KindArtifactFeedbackDelivered)) != 1 || len(e.texts(0)) > 1 {

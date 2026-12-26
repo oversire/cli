@@ -100,7 +100,7 @@ func TestLinkStateRules(t *testing.T) {
 			case tc.want == wire.ArtifactSessionBroken:
 				link = &SessionLink{HarnessSession: hs, Harness: "claude", Title: "Gone", By: "claude", Cause: "put"}
 			}
-			got := e.svc.links.view("a", link)
+			got := e.svc.Links().View("a", link)
 			if got.State != tc.want || got.Reason != tc.wantText {
 				t.Fatalf("got %s %q, want %s %q", got.State, got.Reason, tc.want, tc.wantText)
 			}
@@ -134,13 +134,13 @@ func TestSessionTitle(t *testing.T) {
 		{"profile", wire.DaemonSession{Profile: "worker"}, "worker"},
 		{"nothing", wire.DaemonSession{}, ""},
 	} {
-		got := e.svc.links.info(tc.s)
+		got := e.svc.Links().Info(tc.s)
 		if got.Title != tc.want || got.ID != tc.s.ID || got.Machine != "mbp" || got.Harness != tc.s.Harness ||
 			got.Folder != tc.s.Cwd || got.LastTurn == nil || !got.LastTurn.Equal(tc.s.UpdatedAt) {
 			t.Errorf("%s: %+v", tc.name, got)
 		}
 	}
-	if got := e.svc.links.info(wire.DaemonSession{ID: "s1", Harness: "claude", Cwd: "/src", UpdatedAt: at}); !got.LastTurn.Equal(at) || got.Folder != "/src" {
+	if got := e.svc.Links().Info(wire.DaemonSession{ID: "s1", Harness: "claude", Cwd: "/src", UpdatedAt: at}); !got.LastTurn.Equal(at) || got.Folder != "/src" {
 		t.Errorf("info %+v", got)
 	}
 }
@@ -155,7 +155,7 @@ func TestCandidatesAreRunning(t *testing.T) {
 	e.endSession("pane-3")
 	e.bookSession("pane-4", wire.RuntimeOrca, "claude", "h4", wire.PhaseFailed, wire.ReasonError, 40)
 	e.bookSession("cli:cx", wire.RuntimeCLI, "codex", "cx", wire.PhaseDone, wire.ReasonTurnEnd, 50)
-	got := e.svc.links.candidates()
+	got := e.svc.SessionCandidates()
 	if len(got) != 2 || got[0].ID != "cli:h2" || got[0].Harness != "opencode2" || got[1].ID != "pane-1" || got[1].Harness != "claude" {
 		t.Fatalf("candidates %+v", got)
 	}
@@ -229,7 +229,7 @@ func TestAutoLink(t *testing.T) {
 				e.endSession(tc.ends)
 			}
 			note := put("two", tc.next)
-			rec, _ := e.svc.book.ByName("ui-preview")
+			rec, _ := e.svc.Book().ByName("ui-preview")
 			result, session := "", ""
 			if note != nil {
 				result = note.Result
@@ -257,7 +257,7 @@ func TestNewLinksTheSession(t *testing.T) {
 	if err != nil || !out.SessionLink.Linked() || out.SessionLink.Link.State != wire.ArtifactSessionQueued || out.Artifact.Session.State != wire.ArtifactSessionQueued {
 		t.Fatalf("%v %+v", err, out.SessionLink)
 	}
-	rec, _ := e.svc.book.ByName("flow")
+	rec, _ := e.svc.Book().ByName("flow")
 	if rec.Session == nil || rec.Session.Cause != "new" || rec.Session.Version != 0 || rec.Session.By != "claude" {
 		t.Fatalf("link %+v", rec.Session)
 	}
@@ -310,7 +310,7 @@ func TestSetSession(t *testing.T) {
 				len(e.events.of(wire.KindArtifactSessionLinked)) != tc.events || e.changes.count() != before+frames {
 				t.Fatalf("%v page %+v events %d frames %d", err, page, len(e.events.of(wire.KindArtifactSessionLinked)), e.changes.count()-before)
 			}
-			rec, _ := e.svc.book.ByName("ui-preview")
+			rec, _ := e.svc.Book().ByName("ui-preview")
 			if tc.want == "" && rec.Session != nil || tc.want != "" && (rec.Session == nil || rec.Session.Session != tc.want || rec.Session.By != "you" || rec.Session.Cause != tc.cause) {
 				t.Fatalf("link %+v, want %q", rec.Session, tc.want)
 			}
@@ -345,7 +345,7 @@ func TestSetSessionRefusals(t *testing.T) {
 			t.Errorf("%s: %v", tc.name, err)
 		}
 	}
-	if rec, _ := e.svc.book.ByName("ui-preview"); rec.Session != nil || len(e.events.rows) != before {
+	if rec, _ := e.svc.Book().ByName("ui-preview"); rec.Session != nil || len(e.events.rows) != before {
 		t.Fatalf("a refusal changed the record: %+v", rec.Session)
 	}
 	if _, err := e.svc.SetLink(context.Background(), "nope", wire.ArtifactSessionSet{Session: "cli:cx"}, you, "set"); !server.NotFound.Of(err) || err.Error() != "No artifact nope." {
@@ -365,7 +365,7 @@ func TestSetSessionClear(t *testing.T) {
 		page.History[0].Cause != "put" || page.History[0].Session.HarnessSession != "h1" || len(page.Sessions) != 2 {
 		t.Fatalf("%v page %+v", err, page)
 	}
-	rec, _ := e.svc.book.ByName("ui-preview")
+	rec, _ := e.svc.Book().ByName("ui-preview")
 	if rec.Session != nil || len(rec.Links) != 1 || rec.Links[0].Until == nil {
 		t.Fatalf("record %+v", rec)
 	}
@@ -413,7 +413,7 @@ func TestLinkEventRow(t *testing.T) {
 		r.Item != "ACME-142" || r.Project != "ACME" || r.Summary != "Linked ui-preview to the claude session 5b1e2c4d" {
 		t.Fatalf("row %+v", r)
 	}
-	rec, _ := e.svc.book.ByName("ui-preview")
+	rec, _ := e.svc.Book().ByName("ui-preview")
 	if want := `{"cause":"put","harness":"claude","id":"` + rec.ID + `","name":"ui-preview","session":"pane-1","version":1}`; string(r.Payload) != want {
 		t.Fatalf("payload %s, want %s", r.Payload, want)
 	}
@@ -451,7 +451,7 @@ func TestRowCarriesTheLink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.svc.book = b
+	e.svc.SetBook(b)
 	det, err = e.svc.Detail("old")
 	if err != nil || det.Artifact.Session == nil || det.Artifact.Session.State != wire.ArtifactSessionNone {
 		t.Fatalf("%v %+v", err, det.Artifact.Session)
@@ -465,7 +465,7 @@ func TestSessionRoutes(t *testing.T) {
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview"})
 	e.bookSession("cli:h1", wire.RuntimeCLI, "claude", "h1", wire.PhaseWorking, "", 10)
 	e.bookSession("cli:h2", wire.RuntimeCLI, "claude", "h2", wire.PhaseWorking, "", 10)
-	rec, _ := e.svc.book.ByName("ui-preview")
+	rec, _ := e.svc.Book().ByName("ui-preview")
 	mux := v1Mux(e)
 	call := func(method, path, body string, loopback bool) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -512,7 +512,7 @@ func TestWebSessionRoutes(t *testing.T) {
 	e.bookSession("pane-1", wire.RuntimeOrca, "claude", "h1", wire.PhaseDone, wire.ReasonTurnEnd, 0)
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Caller: claudeCaller("h1")})
 	e.bookSession("cli:h2", wire.RuntimeCLI, "opencode", "h2", wire.PhaseWorking, "", 10)
-	rec, _ := e.svc.book.ByName("ui-preview")
+	rec, _ := e.svc.Book().ByName("ui-preview")
 	base := "/artifacts/" + rec.LinkToken + "/session"
 	if w := get(t, e, base); w.Code != http.StatusOK || !strings.HasPrefix(w.Body.String(), `{"state":"live","session":{"id":"pane-1","agent":"claude"`) {
 		t.Fatalf("link %d %s", w.Code, w.Body)
@@ -523,7 +523,7 @@ func TestWebSessionRoutes(t *testing.T) {
 	if w := post(t, e, base, `{"session":"cli:h2"}`); w.Code != http.StatusOK || !strings.HasPrefix(w.Body.String(), `{"state":"queued","session":{"id":"cli:h2"`) {
 		t.Fatalf("set %d %s", w.Code, w.Body)
 	}
-	if rec, _ = e.svc.book.ByName("ui-preview"); rec.Session.Cause != "web" || rec.Session.By != "browser" {
+	if rec, _ = e.svc.Book().ByName("ui-preview"); rec.Session.Cause != "web" || rec.Session.By != "browser" {
 		t.Fatalf("link %+v", rec.Session)
 	}
 	if w := post(t, e, base, `{"session":""}`); w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"state":"none"}` {
@@ -547,7 +547,7 @@ func TestWatchLinksSendsAFrame(t *testing.T) {
 	e.bookSession("pane-1", wire.RuntimeOrca, "claude", "h1", wire.PhaseWorking, "", 0)
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Caller: claudeCaller("h1")})
 	sent := make(chan struct{}, 4)
-	e.svc.onChange = func() { sent <- struct{}{} }
+	e.svc.SetOnChange(func() { sent <- struct{}{} })
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { _ = e.svc.Feedback().Run(ctx) }()
