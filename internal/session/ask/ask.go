@@ -1,26 +1,23 @@
-// Package ask sends a question to an agent session and waits for the reply of its turn (POST /v1/sessions/{id}/ask).
+// Package ask sends a question to an agent session and waits for the reply of its turn.
 package ask
 
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/session"
 )
 
-const (
-	// ScreenLines is the number of screen lines in a screenTail.
-	ScreenLines = 40
-	maxBody     = 64 << 10
-)
+// screenLines is the number of screen lines in a screenTail.
+const screenLines = 40
 
 // Book is the session book (session.Book).
 type Book interface {
-	Get(id string) (wire.DaemonSession, bool)
+	Get(id string) (session.DaemonSession, bool)
 	Watch() (<-chan string, func())
 }
 
@@ -32,7 +29,7 @@ type Screen interface {
 
 // Runtimes runs a sessionSend or sessionRead order in its runtime (runtime.Registry).
 type Runtimes interface {
-	Do(ctx context.Context, o wire.WorkOrder) (*wire.WorkOrderResult, error)
+	Do(ctx context.Context, runtime, id string, p session.Payload) (*session.WorkOrderResult, error)
 }
 
 // Asker sends the text of an ask to a session and waits for the end of the turn.
@@ -60,45 +57,27 @@ func NewAsker(book Book, screen Screen, runtimes Runtimes, clock func() time.Tim
 		Poll: time.Second, Settle: 2 * time.Second, unit: time.Second}
 }
 
-func (k *Asker) Routes() []server.Route {
-	return []server.Route{{Pattern: "POST /v1/sessions/{id}/ask", Access: server.Member, Handle: k.serve}}
-}
-
-func (k *Asker) serve(w http.ResponseWriter, r *http.Request) {
-	var a wire.SessionAsk
-	err := server.ReadJSON(r, maxBody, &a)
-	if err == nil {
-		err = a.Check()
-	}
-	if err != nil {
-		server.WriteJSON(w, http.StatusBadRequest, wire.SessionAskReply{Error: wire.AskBadRequest, Message: err.Error()})
-		return
-	}
-	code, reply := k.Ask(r.Context(), r.PathValue("id"), a)
-	server.WriteJSON(w, code, reply)
-}
-
-// Ask sends a.Prompt() to the session id and waits for the turn end. code is the HTTP status of the reply.
-func (k *Asker) Ask(ctx context.Context, id string, a wire.SessionAsk) (code int, reply wire.SessionAskReply) {
+// Ask sends a.Prompt() to the session id and waits for the turn end. A reply with no turn end has an Error.
+func (k *Asker) Ask(ctx context.Context, id string, a session.SessionAsk) session.SessionAskReply {
 	deadline := k.clock().Add(a.Timeout() / time.Second * k.unit)
 	before, ok := k.book.Get(id)
 	if !ok {
-		return http.StatusNotFound, wire.SessionAskReply{Error: wire.AskNoSession, Message: "The daemon has no session " + id + "."}
+		return session.SessionAskReply{Error: session.AskNoSession, Message: "The daemon has no session " + id + "."}
 	}
 	if !k.CanSend(before) {
-		return http.StatusConflict, wire.SessionAskReply{Error: wire.AskUnsupported,
+		return session.SessionAskReply{Error: session.AskUnsupported,
 			Message: fmt.Sprintf("OverSire cannot type into the %s session %s.", before.Runtime, id)}
 	}
-	if before.State == wire.PhaseLimited {
+	if before.State == session.PhaseLimited {
 		until := "an unknown time"
 		if before.Limit != nil && before.Limit.ResetsAt != nil {
 			until = before.Limit.ResetsAt.Local().Format("15:04")
 		}
-		return http.StatusConflict, wire.SessionAskReply{Error: wire.AskBusy,
+		return session.SessionAskReply{Error: session.AskBusy,
 			Message: "The session is limited until " + until + ". Use oversire session resume."}
 	}
-	if before.State == wire.PhaseWorking && !steers(before) {
-		return http.StatusConflict, wire.SessionAskReply{Error: wire.AskBusy, ScreenTail: k.screenTail(ctx, before),
+	if before.State == session.PhaseWorking && !steers(before) {
+		return session.SessionAskReply{Error: session.AskBusy, ScreenTail: k.screenTail(ctx, before),
 			Message: "The agent is in a turn. Ask again when the turn ends."}
 	}
 
@@ -106,7 +85,7 @@ func (k *Asker) Ask(ctx context.Context, id string, a wire.SessionAsk) (code int
 	defer stop()
 	sentAt := k.clock()
 	if err := k.Deliver(ctx, before, a.Prompt()); err != nil {
-		return http.StatusBadGateway, wire.SessionAskReply{Error: wire.AskSendFailed, Message: err.Error()}
+		return session.SessionAskReply{Error: session.AskSendFailed, Message: err.Error()}
 	}
 
 	t := turn{before: before, sentAt: sentAt}
@@ -117,7 +96,7 @@ func (k *Asker) Ask(ctx context.Context, id string, a wire.SessionAsk) (code int
 	for {
 		s, ok := k.book.Get(id)
 		if !ok {
-			return http.StatusGone, wire.SessionAskReply{Error: wire.AskGone, Message: "The session " + id + " went away."}
+			return session.SessionAskReply{Error: session.AskGone, Message: "The session " + id + " went away."}
 		}
 		if t.ended(s) {
 			if s.LastMessage == before.LastMessage {
@@ -127,14 +106,14 @@ func (k *Asker) Ask(ctx context.Context, id string, a wire.SessionAsk) (code int
 			if at.Before(sentAt) {
 				at = k.clock()
 			}
-			return http.StatusOK, wire.SessionAskReply{Reply: wire.Clip(s.LastMessage, wire.MaxAskReply), TurnEndedAt: &at,
+			return session.SessionAskReply{Reply: app.Clip(s.LastMessage, session.MaxAskReply), TurnEndedAt: &at,
 				ScreenTail: k.screenTail(ctx, s)}
 		}
 		select {
 		case <-ctx.Done():
-			return http.StatusGatewayTimeout, wire.SessionAskReply{Error: wire.AskTimeout, Message: "The caller went away."}
+			return session.SessionAskReply{Error: session.AskTimeout, Message: "The caller went away."}
 		case <-timer.C:
-			return http.StatusGatewayTimeout, wire.SessionAskReply{Error: wire.AskTimeout, ScreenTail: k.screenTail(ctx, s),
+			return session.SessionAskReply{Error: session.AskTimeout, ScreenTail: k.screenTail(ctx, s),
 				Message: fmt.Sprintf("The agent did not end its turn in %d s.", a.Timeout()/time.Second)}
 		case <-changes:
 		case <-poll.C:
@@ -144,15 +123,15 @@ func (k *Asker) Ask(ctx context.Context, id string, a wire.SessionAsk) (code int
 
 // turn tells the end of the turn that the ask started.
 type turn struct {
-	before  wire.DaemonSession
+	before  session.DaemonSession
 	sentAt  time.Time
 	working bool
 }
 
 // ended is true when the session left the working state after the send. A state that changed after the send
 // with a new last message also counts: a short turn can start and end between two checks.
-func (t *turn) ended(s wire.DaemonSession) bool {
-	if s.State == wire.PhaseWorking || s.State == wire.PhaseStarting {
+func (t *turn) ended(s session.DaemonSession) bool {
+	if s.State == session.PhaseWorking || s.State == session.PhaseStarting {
 		t.working = true
 		return false
 	}
@@ -160,7 +139,7 @@ func (t *turn) ended(s wire.DaemonSession) bool {
 }
 
 // settle waits up to Settle, and not past the deadline, for a new last message: the turn end can come before it.
-func (k *Asker) settle(ctx context.Context, s wire.DaemonSession, deadline time.Time) wire.DaemonSession {
+func (k *Asker) settle(ctx context.Context, s session.DaemonSession, deadline time.Time) session.DaemonSession {
 	end := k.clock().Add(k.Settle)
 	if deadline.Before(end) {
 		end = deadline
@@ -180,45 +159,45 @@ func (k *Asker) settle(ctx context.Context, s wire.DaemonSession, deadline time.
 }
 
 // steers is true when the runtime takes a message during a turn. The oversire runtime adds it to the turn.
-func steers(s wire.DaemonSession) bool { return s.Runtime == wire.RuntimeOversire }
+func steers(s session.DaemonSession) bool { return s.Runtime == agent.RuntimeOversire }
 
 // CanSend tells if OverSire can type into the session s.
-func (k *Asker) CanSend(s wire.DaemonSession) bool {
+func (k *Asker) CanSend(s session.DaemonSession) bool {
 	switch s.Runtime {
-	case wire.RuntimeOversire:
+	case agent.RuntimeOversire:
 		return k.runtimes != nil
-	case wire.RuntimeOrca:
+	case agent.RuntimeOrca:
 		return k.screen != nil && s.Terminal != ""
 	}
 	return false
 }
 
 // Deliver types the text into the Orca terminal, or gives it to the oversire runtime as a sessionSend order.
-func (k *Asker) Deliver(ctx context.Context, s wire.DaemonSession, text string) error {
-	if s.Runtime == wire.RuntimeOrca {
+func (k *Asker) Deliver(ctx context.Context, s session.DaemonSession, text string) error {
+	if s.Runtime == agent.RuntimeOrca {
 		return k.screen.Send(ctx, s.Terminal, text, true)
 	}
-	_, err := k.runtimes.Do(ctx, k.order(s, wire.SendPayload{Session: s.Ref(), Text: text}))
+	_, err := k.do(ctx, s, session.SendPayload{Session: s.Ref(), Text: text})
 	return err
 }
 
 // screenTail gives the last screen lines of an Orca terminal, or the transcript tail of an oversire session. A failed read gives "".
-func (k *Asker) screenTail(ctx context.Context, s wire.DaemonSession) string {
+func (k *Asker) screenTail(ctx context.Context, s session.DaemonSession) string {
 	var lines []string
 	switch {
-	case s.Runtime == wire.RuntimeOrca && k.screen != nil && s.Terminal != "":
-		lines, _ = k.screen.Read(ctx, s.Terminal, ScreenLines)
-	case s.Runtime == wire.RuntimeOversire && k.runtimes != nil:
-		if res, err := k.runtimes.Do(ctx, k.order(s, wire.ReadPayload{Session: s.Ref(), Lines: ScreenLines})); err == nil && res != nil {
+	case s.Runtime == agent.RuntimeOrca && k.screen != nil && s.Terminal != "":
+		lines, _ = k.screen.Read(ctx, s.Terminal, screenLines)
+	case s.Runtime == agent.RuntimeOversire && k.runtimes != nil:
+		if res, err := k.do(ctx, s, session.ReadPayload{Session: s.Ref(), Lines: screenLines}); err == nil && res != nil {
 			lines = res.Lines
 		}
 	}
-	return tail(strings.TrimRight(strings.Join(lines, "\n"), "\n \t"), wire.MaxAskScreenTail)
+	return tail(strings.TrimRight(strings.Join(lines, "\n"), "\n \t"), session.MaxAskScreenTail)
 }
 
-func (k *Asker) order(s wire.DaemonSession, p wire.Payload) wire.WorkOrder {
-	now := k.clock()
-	return wire.WorkOrder{ID: "ask-" + s.ID, Runtime: s.Runtime, CreatedAt: now, State: wire.StateQueued, Payload: p}
+// do runs one order of the ask in the runtime of the session.
+func (k *Asker) do(ctx context.Context, s session.DaemonSession, p session.Payload) (*session.WorkOrderResult, error) {
+	return k.runtimes.Do(ctx, s.Runtime, "ask-"+s.ID, p)
 }
 
 func tail(s string, n int) string {

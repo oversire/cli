@@ -67,7 +67,6 @@ type oneSession struct{}
 func (oneSession) Get(id string) (wire.DaemonSession, bool) {
 	return wire.DaemonSession{ID: "s1"}, id == "s1"
 }
-func (oneSession) Watch() (<-chan string, func()) { return nil, func() {} }
 
 type noChat struct{}
 

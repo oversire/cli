@@ -107,7 +107,7 @@ func (c *cli) buildSession(ctx context.Context, p *parts) error {
 func (c *cli) buildSummaries(ctx context.Context, p *parts) error {
 	reg, book, store, srv, acts, keyOf := p.reg, p.book, p.store, p.srv, p.acts, p.keyOf
 	asker, jobOptions, jobsRead := p.asker, p.jobOptions, p.jobsRead
-	srv.Handle(asker.Routes()...)
+	srv.Handle(webserver.SessionAskRoutes(asker)...)
 	summaries := ask.NewSummaries(ask.SummaryOptions{Book: book, History: jobsRead.sessions.history, Chats: reg,
 		Screen: jobsRead.sessions.screen, AI: jobOptions.AI, Out: jobOptions.Out, Group: store, Now: time.Now,
 		Item: func(s wire.DaemonSession) (string, string) {
@@ -121,6 +121,13 @@ func (c *cli) buildSummaries(ctx context.Context, p *parts) error {
 	acts.Add(summaries.Actions()...)
 	srv.Handle(summaries.Routes()...)
 	return nil
+}
+
+// askRuntimes gives the read and send orders of the asker to the runtimes.
+type askRuntimes struct{ reg *runtime.Registry }
+
+func (a askRuntimes) Do(ctx context.Context, name, id string, p session.Payload) (*session.WorkOrderResult, error) {
+	return a.reg.Do(ctx, wire.WorkOrder{ID: id, Runtime: name, CreatedAt: time.Now(), State: wire.StateQueued, Payload: p})
 }
 
 // buildSessionAPI builds the routes of the hooks, the updates, the runtimes, the agents and the terminals.

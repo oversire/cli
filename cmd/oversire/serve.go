@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session/ask"
 
 	"github.com/oversire/cli/accountimport"
 	"github.com/oversire/cli/action"
@@ -17,7 +18,6 @@ import (
 	"github.com/oversire/cli/approve"
 	"github.com/oversire/cli/arbor"
 	"github.com/oversire/cli/artifact"
-	"github.com/oversire/cli/ask"
 	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
