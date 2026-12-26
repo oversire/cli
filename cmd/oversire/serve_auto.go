@@ -31,12 +31,12 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 
+	"github.com/oversire/cli/internal/code/openin"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/needs"
 	"github.com/oversire/cli/notices"
-	"github.com/oversire/cli/openin"
 	"github.com/oversire/cli/pace"
 	"github.com/oversire/cli/planner"
 	"github.com/oversire/cli/poll"
@@ -766,7 +766,7 @@ func (d noticesServe) serveNotices() func(context.Context) error {
 	d.srv.Handle(light.Routes(d.wrap)...)
 	d.srv.Handle(pop.Routes(d.wrap)...)
 	d.srv.Handle(webserver.NewHandoffs(time.Now).Routes()...)
-	d.srv.Handle(folders.Routes()...)
+	d.srv.Handle(webserver.NewOpenRoutes(folders).Routes()...)
 	return desk.Run
 }
 

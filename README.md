@@ -2128,6 +2128,7 @@ The layout:
 | `internal/usage` | The usage, span and price types, the time math and the tie math of the agent spans. |
 | `internal/code/wtgroup` | The folders of a worktree group. |
 | `internal/code/binding` | The bindings of items to worktrees and the worktree scan. |
+| `internal/code/openin` | Shows a folder in the file manager or in a terminal of this machine. |
 | `internal/code/gitwatch` | Makes the git event rows from the reflogs, with kqueue on macOS. |
 | `service` | LaunchAgent, systemd unit and logon task. |
 | `update` | The self-update. |
