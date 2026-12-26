@@ -13,7 +13,6 @@ type (
 	Definitions  = flow.Definitions
 	DefOptions   = flow.DefOptions
 	Engine       = flow.Engine
-	GroupRuns    = flow.GroupRuns
 	RunAsk       = flow.RunAsk
 	Runs         = flow.Runs
 	StartOptions = flow.StartOptions

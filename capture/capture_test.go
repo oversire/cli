@@ -28,12 +28,12 @@ type book map[string]wire.DaemonSession
 
 func (b book) Get(id string) (wire.DaemonSession, bool) { s, ok := b[id]; return s, ok }
 
-func open(t *testing.T) (*events.Store, *Writer) {
+func open(t *testing.T) (*events.Store, *session.Writer) {
 	t.Helper()
 	return openWith(t, nil, "me@example.com")
 }
 
-func openWith(t *testing.T, sessions session.RowSessions, human string) (*events.Store, *Writer) {
+func openWith(t *testing.T, sessions session.RowSessions, human string) (*events.Store, *session.Writer) {
 	t.Helper()
 	st := eventstest.Open(t, time.Now)
 	runs := func(run string) string {
@@ -42,7 +42,7 @@ func openWith(t *testing.T, sessions session.RowSessions, human string) (*events
 		}
 		return ""
 	}
-	return st, NewWriter(st, events.NewResolver(st, runs), sessions, "mini", human, nil)
+	return st, session.NewWriter(st, events.NewResolver(st, runs), sessions, "mini", human, nil)
 }
 
 func item(t *testing.T, st *events.Store, key string) []wire.Event {
@@ -577,7 +577,7 @@ func (s *sink) Append(_ context.Context, drafts []wire.EventDraft) ([]wire.Event
 func TestARowWithNoNameIsKept(t *testing.T) {
 	t.Setenv("USER", "")
 	var got sink
-	w := NewWriter(&got, nil, book{}, "mini", "", nil)
+	w := session.NewWriter(&got, nil, book{}, "mini", "", nil)
 	row := wire.EventDraft{ID: "t:1", Kind: wire.KindSettingsChanged, ActorType: wire.ActorHuman, Via: "cli", Summary: "Changed"}
 	w.AddSession(context.Background(), "", row)
 	row.ID, row.ActorType, row.Via = "t:2", wire.ActorSystem, ""
@@ -590,7 +590,7 @@ func TestARowWithNoNameIsKept(t *testing.T) {
 
 func TestARowHasTheTraceOfTheContext(t *testing.T) {
 	var got sink
-	w := NewWriter(&got, nil, book{}, "mini", "me@example.com", nil)
+	w := session.NewWriter(&got, nil, book{}, "mini", "me@example.com", nil)
 	ctx := obs.WithTrace(context.Background(), "0123456789abcdef0123456789abcdef")
 	row := wire.EventDraft{ID: "t:1", Kind: wire.KindSessionEnded, ActorType: wire.ActorSystem, Via: "hook", Summary: "Session ended"}
 	w.AddSession(ctx, "", row)

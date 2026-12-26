@@ -52,7 +52,7 @@ type Agents interface {
 	Record(collection, id string) (json.RawMessage, bool, error)
 }
 
-// Rows takes the event rows (capture.Writer).
+// Rows takes the event rows (session.Writer).
 type Rows interface {
 	Add(ctx context.Context, d event.Draft)
 }

@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/code/binding"
@@ -211,7 +210,7 @@ type rig struct {
 	rel       *work.Relations
 	desk      *launch.Desk
 	books     *runbook.Definitions
-	writer    *capture.Writer
+	writer    *sessionbook.Writer
 	rows      *rows
 	oplog     *fleet.Records
 	q         *queue.Queue
@@ -290,7 +289,7 @@ func newRig(t *testing.T) *rig {
 		Members: []wire.GroupMember{self, {Machine: "gone", Host: "127.0.0.1:1", Roles: []string{"serve"}}},
 		Devices: []wire.GroupDevice{{DeviceID: "d-mbp", Name: "oversire on mbp", Kind: wire.DeviceDaemon, Machine: "mbp"}}}}))
 
-	r.writer = capture.NewWriter(r.rows, nil, nil, "mbp", "fritz", nil)
+	r.writer = sessionbook.NewWriter(r.rows, nil, nil, "mbp", "fritz", nil)
 	adapter := tracker{providertest.NewFakeTracker(), map[string][]wire.ItemRelation{}}
 	r.relations = adapter.relations
 	blockedBy := func(key, by string) {

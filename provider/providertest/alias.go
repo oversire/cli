@@ -17,7 +17,6 @@ type (
 )
 
 const (
-	Normal       = adaptertest.Normal
 	Unauthorized = adaptertest.Unauthorized
 )
 
@@ -33,5 +32,4 @@ var (
 	NewFakeTracker  = adaptertest.NewFakeTracker
 	NewFakeCodeHost = adaptertest.NewFakeCodeHost
 	Tracker         = adaptertest.Tracker
-	TrackerReads    = adaptertest.TrackerReads
 )

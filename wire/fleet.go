@@ -5,10 +5,8 @@ import "github.com/oversire/cli/internal/fleet"
 // The types of the machine group and of the leases are in internal/fleet.
 type (
 	StateOwner       = fleet.StateOwner
-	DeviceKind       = fleet.DeviceKind
 	GroupMember      = fleet.GroupMember
 	GroupDevice      = fleet.GroupDevice
-	RemovedMember    = fleet.RemovedMember
 	GroupCloud       = fleet.GroupCloud
 	Group            = fleet.Group
 	GroupInvite      = fleet.GroupInvite
@@ -23,12 +21,9 @@ type (
 const (
 	NoWindowsHome = fleet.NoWindowsHome
 	OwnerDaemon   = fleet.OwnerDaemon
-	OwnerApp      = fleet.OwnerApp
 	OwnerNone     = fleet.OwnerNone
 	DeviceDaemon  = fleet.DeviceDaemon
 	DeviceApp     = fleet.DeviceApp
 	DeviceCLI     = fleet.DeviceCLI
 	DeviceWeb     = fleet.DeviceWeb
-	LeaseMinTTL   = fleet.LeaseMinTTL
-	LeaseMaxTTL   = fleet.LeaseMaxTTL
 )

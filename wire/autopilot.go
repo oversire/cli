@@ -6,7 +6,6 @@ import "github.com/oversire/cli/internal/flow/queue"
 type (
 	AutopilotStatus   = queue.AutopilotStatus
 	AutopilotHold     = queue.AutopilotHold
-	AutopilotScope    = queue.AutopilotScope
 	AutopilotRunning  = queue.AutopilotRunning
 	AutopilotLimited  = queue.AutopilotLimited
 	AutopilotNext     = queue.AutopilotNext

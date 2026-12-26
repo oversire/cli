@@ -12,10 +12,8 @@ type (
 	TokenUsageGroup        = usage.TokenUsageGroup
 	TokenUsageTotal        = usage.TokenUsageTotal
 	TokenUsagePage         = usage.TokenUsagePage
-	UsageQuery             = usage.UsageQuery
 
 	SpanKind              = usage.SpanKind
-	SpanSource            = usage.SpanSource
 	SpanTie               = usage.SpanTie
 	AgentTimeSplit        = usage.AgentTimeSplit
 	AgentSpan             = usage.AgentSpan
@@ -33,7 +31,6 @@ type (
 	AgentTimeItem         = usage.AgentTimeItem
 	AgentTimeAgent        = usage.AgentTimeAgent
 	AgentTimeSub          = usage.AgentTimeSub
-	AgentTimeWaits        = usage.AgentTimeWaits
 	AgentTimePage         = usage.AgentTimePage
 
 	PricePeriod      = usage.PricePeriod
@@ -55,29 +52,28 @@ const (
 	UsageWork      = usage.UsageWork
 	UsageOther     = usage.UsageOther
 
-	MaxSpanAppend     = usage.MaxSpanAppend
-	SpanModel         = usage.SpanModel
-	SpanMachine       = usage.SpanMachine
-	SpanRemote        = usage.SpanRemote
-	SpanYou           = usage.SpanYou
-	SpanTool          = usage.SpanTool
-	SpanSubagent      = usage.SpanSubagent
-	SpanTranscript    = usage.SpanTranscript
-	SpanHook          = usage.SpanHook
-	TieTask           = usage.TieTask
-	TiePrompt         = usage.TiePrompt
-	TieLedger         = usage.TieLedger
-	TieSession        = usage.TieSession
-	TieWorktree       = usage.TieWorktree
-	TieParent         = usage.TieParent
-	TieEpic           = usage.TieEpic
-	TieAction         = usage.TieAction
-	TieKeys           = usage.TieKeys
-	TieCreated        = usage.TieCreated
-	TieOrchestrator   = usage.TieOrchestrator
-	TieCarry          = usage.TieCarry
-	TieManual         = usage.TieManual
-	MaxUntiedSessions = usage.MaxUntiedSessions
+	MaxSpanAppend   = usage.MaxSpanAppend
+	SpanModel       = usage.SpanModel
+	SpanMachine     = usage.SpanMachine
+	SpanRemote      = usage.SpanRemote
+	SpanYou         = usage.SpanYou
+	SpanTool        = usage.SpanTool
+	SpanSubagent    = usage.SpanSubagent
+	SpanTranscript  = usage.SpanTranscript
+	SpanHook        = usage.SpanHook
+	TieTask         = usage.TieTask
+	TiePrompt       = usage.TiePrompt
+	TieLedger       = usage.TieLedger
+	TieSession      = usage.TieSession
+	TieWorktree     = usage.TieWorktree
+	TieParent       = usage.TieParent
+	TieEpic         = usage.TieEpic
+	TieAction       = usage.TieAction
+	TieKeys         = usage.TieKeys
+	TieCreated      = usage.TieCreated
+	TieOrchestrator = usage.TieOrchestrator
+	TieCarry        = usage.TieCarry
+	TieManual       = usage.TieManual
 
 	BuiltInCard         = usage.BuiltInCard
 	MaxCardRows         = usage.MaxCardRows

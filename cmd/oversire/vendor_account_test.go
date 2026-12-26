@@ -14,11 +14,11 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
@@ -283,7 +283,7 @@ func TestVendorAccountDaemonAnswers(t *testing.T) {
 	book := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
 	env := provider.Env{HTTP: answers, Gates: provider.NewGates(provider.GatesOptions{}), Now: time.Now, Log: c.log}
 	book.Add(webserver.VendorAccountActions(vendors.NewDesk(vendors.DeskOptions{Accounts: accounts, Providers: providers(env, nil, nil),
-		Rows: capture.NewWriter(nil, nil, nil, "mbp", "", c.log), Machine: "mbp", Now: time.Now, Log: c.log,
+		Rows: session.NewWriter(nil, nil, nil, "mbp", "", c.log), Machine: "mbp", Now: time.Now, Log: c.log,
 		Forget:  func(context.Context, string) error { return nil },
 		Dropped: func(context.Context, server.Who, wire.AccountID) error { return nil }}))...)
 	app := appDaemon(t, c, book.Routes()...)

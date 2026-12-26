@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/flow/aijobs"
+
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/fleet"
@@ -84,7 +86,7 @@ func TestSessionSummary(t *testing.T) {
 	t.Cleanup(func() { ops.Close() })
 	r := &summaryRig{mux: http.NewServeMux(), history: []wire.LastTurn{{Prompt: "fix it", Text: "I fixed it."}}}
 	at := time.Date(2026, 10, 22, 9, 0, 0, 0, time.UTC)
-	s := NewSummaries(SummaryOptions{Book: oneSession{}, Chats: noChat{}, AI: r, Group: r, Now: func() time.Time { return at },
+	s := aijobs.NewSummaries(aijobs.SummaryOptions{Book: oneSession{}, Chats: noChat{}, AI: r, Group: r, Now: func() time.Time { return at },
 		Out: ai.NewOutputs(fleet.NewCollection[wire.AIOutput](ops, "ai-outputs", func() string { return "mbp" }), time.Now),
 		History: func(context.Context, wire.DaemonSession, wire.HistoryBudget) (wire.SessionDigest, error) {
 			if r.history == nil {

@@ -1,6 +1,7 @@
 package planner_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -215,16 +216,24 @@ func TestSignals(t *testing.T) {
 
 func TestAreaScanAction(t *testing.T) {
 	_, app, tree := workspace(t)
+	_, other, otherTree := workspace(t)
+	// Git quotes such names without -z.
+	write(t, filepath.Join(other, "é.ts"), "import './ü'")
+	write(t, filepath.Join(other, "ü.ts"), "")
+	git(t, other, "add", ".")
 	for _, tc := range []struct {
 		name, args, summary string
 		canPlan             bool
+		app, tree           string // "" is the workspace of the other rows
 	}{
 		{name: "one project", args: `{"project":"fake"}`, canPlan: true, summary: "Read the imports of fake. Area candidates: 1."},
 		{name: "each project", args: `{}`, canPlan: true, summary: "Read the imports. Projects: 1. Area candidates: 1."},
 		{name: "no cloud account", args: `{}`, summary: "The Planner needs a cloud account. Run oversire cloud login on the home machine."},
+		{name: "names with letters outside ASCII", args: `{}`, canPlan: true, app: other, tree: otherTree,
+			summary: "Read the imports. Projects: 1. Area candidates: 2."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newRig(t, app, tree, "work:FAKE-2", tc.canPlan, true, nil)
+			r := newRig(t, cmp.Or(tc.app, app), cmp.Or(tc.tree, tree), "work:FAKE-2", tc.canPlan, true, nil)
 			a, err := r.signals.Actions()[0].Run(t.Context(), action.Call{Args: json.RawMessage(tc.args)})
 			got := a.Summary
 			if err != nil {

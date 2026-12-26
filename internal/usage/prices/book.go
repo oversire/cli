@@ -48,7 +48,7 @@ const (
 	unpricedDays = 30
 )
 
-// Events takes the event rows (*capture.Writer).
+// Events takes the event rows (*session.Writer).
 type Events interface {
 	AddFor(ctx context.Context, s session.DaemonSession, d event.Draft)
 }

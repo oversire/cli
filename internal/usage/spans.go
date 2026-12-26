@@ -128,7 +128,7 @@ func (s *Store) insertSpans(ctx context.Context, rows []AgentSpan, queue bool) (
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("events: append spans: %w", err)
+		return nil, fmt.Errorf("usage: append spans: %w", err)
 	}
 	return out, nil
 }
