@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/agentaccount"
 	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"

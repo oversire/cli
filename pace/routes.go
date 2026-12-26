@@ -11,12 +11,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/agentaccount"
+	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
 const maxBody = 16 << 10
+
+// wrapper runs a handler on home (ci.Forward).
+type wrapper interface {
+	Wrap(http.HandlerFunc) http.HandlerFunc
+}
 
 // Routes are the /v1/pace routes. They run on home; a member forwards them, or answers 409 with the home name.
 type Routes struct {
@@ -24,7 +29,7 @@ type Routes struct {
 	store  *Store
 	group  agentaccount.Group
 	events Events
-	fwd    agentaccount.Wrapper
+	fwd    wrapper
 	self   func() string
 	clock  func() time.Time
 }
@@ -39,7 +44,7 @@ func NewRoutes(b *Book, store *Store, group agentaccount.Group, events Events, c
 }
 
 // WithForward makes a member forward the routes to home. Without it, a member answers 409 with the home name.
-func (r *Routes) WithForward(f agentaccount.Wrapper) *Routes {
+func (r *Routes) WithForward(f wrapper) *Routes {
 	r.fwd = f
 	return r
 }

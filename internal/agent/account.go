@@ -12,6 +12,9 @@ const (
 	KindLimitsAcknowledged = "limits.acknowledged"
 )
 
+// ZAIPlanPrefix starts the plan name of each z.ai quota read, for example "GLM Coding Max".
+const ZAIPlanPrefix = "GLM Coding"
+
 // AgentLogin tells how the harness logs in. Open set.
 type AgentLogin string
 
