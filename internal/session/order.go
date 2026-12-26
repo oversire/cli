@@ -112,6 +112,44 @@ type LaunchRequest struct {
 	RuntimeAgent string `json:"runtimeAgent,omitempty"`
 }
 
+// AgentLaunch is one agent, resolved by the app at the start. The fields go into LaunchRequest.
+type AgentLaunch struct {
+	CLI     string `json:"cli"`
+	Command string `json:"command,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Effort  string `json:"effort,omitempty"`
+	Profile string `json:"profile"`
+	// DefinedAccount and Mode go into LaunchRequest as they are.
+	DefinedAccount string `json:"definedAccount,omitempty"`
+	Mode           string `json:"mode,omitempty"`
+	// Env and EnvSecrets go into LaunchRequest as they are. EnvSecrets holds refs, never values.
+	Env        map[string]string               `json:"env,omitempty"`
+	EnvSecrets map[string]agent.AgentSecretRef `json:"envSecrets,omitempty"`
+	// RuntimeAgent goes into LaunchRequest as it is: the runtime starts that agent kind itself.
+	RuntimeAgent string `json:"runtimeAgent,omitempty"`
+}
+
+// Apply copies the fields of the agent into the launch request.
+func (a AgentLaunch) Apply(r *LaunchRequest) {
+	r.Agent = a.CLI
+	r.Command = a.Command
+	r.Model = a.Model
+	r.Effort = a.Effort
+	r.Profile = a.Profile
+	r.DefinedAccount = a.DefinedAccount
+	r.Mode = a.Mode
+	r.Env = a.Env
+	r.EnvSecrets = a.EnvSecrets
+	r.RuntimeAgent = a.RuntimeAgent
+}
+
+// ImpactedTests is the test scope of each agent in each project. The skill, the prompt of a worker, the worker text
+// of a conductor run and the fix prompt of a review hold it.
+const ImpactedTests = "Run only the impacted tests, through `oversire verify -- <command>`. A test is impacted when it covers code of your diff: " +
+	"the tests of the changed packages, modules or files, of the direct callers of a changed exported name, and of the readers of a changed shared file " +
+	"(a contract, a schema, a fixture). The impacted tests must cover each changed behavior. Do not run a full suite. " +
+	"Do not run a test again when its inputs did not change."
+
 // LaunchTab is a tab of the main workspace. Key names it. The runtime makes the tab with Title when no tab with Key is open.
 type LaunchTab struct {
 	Key   string `json:"key"`

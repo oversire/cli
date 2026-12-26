@@ -93,6 +93,7 @@ type (
 	WorkOrderResult    = session.WorkOrderResult
 	LaunchRequest      = session.LaunchRequest
 	LaunchTab          = session.LaunchTab
+	AgentLaunch        = session.AgentLaunch
 
 	HistoryBudget  = session.HistoryBudget
 	LastTurn       = session.LastTurn
