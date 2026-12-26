@@ -300,7 +300,7 @@ func (b *Board) dismiss(ctx context.Context, c action.Call) (action.Answer, erro
 	if remote, ok := errors.AsType[*group.RemoteError](err); ok {
 		switch {
 		// The question closed. A daemon that knows the route gives a text.
-		case remote.Code == http.StatusNotFound && remote.Message != "":
+		case remote.Code == http.StatusNotFound && remote.Text != "":
 			err = nil
 		case remote.Code == http.StatusNotFound || remote.Code == http.StatusForbidden:
 			err = fmt.Errorf("The OverSire daemon on %s is too old for this. Run oversire update there.", f.machine)

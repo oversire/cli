@@ -2,10 +2,8 @@ package lease
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -13,6 +11,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -33,6 +32,7 @@ type KeeperOptions struct {
 	IsHome func() bool
 	Home   func() string // the home machine of the group
 	Self   string        // this machine
+	Remote fleet.Remote  // of TakeHome
 	Path   string        // the file of the mark
 	// NoHome is why this machine runs nothing as home, also when the group names it (Windows). Empty: it can.
 	NoHome string
@@ -297,29 +297,21 @@ func (k *Keeper) TakeHome(ctx context.Context, base, token string) (int, bool, e
 	old := k.o.Home()
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/state-owner", nil)
-	if err != nil {
-		return 0, false, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
 	offline := false
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
+	var s wire.StateOwner
+	err := k.o.Remote.Do(ctx, http.MethodGet, base+"/v1/state-owner", token, nil, &s)
+	re, answered := errors.AsType[*fleet.RemoteError](err)
+	switch {
+	case errors.Is(err, fleet.ErrDown):
 		offline = true
-	} else {
-		defer resp.Body.Close()
-		var s wire.StateOwner
-		data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
-		switch {
-		case resp.StatusCode == http.StatusNotFound:
-			return 0, false, fmt.Errorf("Update OverSire on %s first.", old)
-		case resp.StatusCode != http.StatusOK:
-			return 0, false, fmt.Errorf("%s answered %s", old, resp.Status)
-		case err != nil || json.Unmarshal(data, &s) != nil:
-			return 0, false, fmt.Errorf("the answer of %s is not valid", old)
-		case s.Owner != wire.OwnerDaemon:
-			return 0, false, fmt.Errorf("%s does not have the state yet. Run oversire group take-state there, then move the home.", old)
-		}
+	case answered && re.Code == http.StatusNotFound:
+		return 0, false, fmt.Errorf("Update OverSire on %s first.", old)
+	case answered:
+		return 0, false, fmt.Errorf("%s answered %s", old, re.Status)
+	case err != nil:
+		return 0, false, fmt.Errorf("the answer of %s is not valid", old)
+	case s.Owner != wire.OwnerDaemon:
+		return 0, false, fmt.Errorf("%s does not have the state yet. Run oversire group take-state there, then move the home.", old)
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()

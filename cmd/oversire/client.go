@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
@@ -256,7 +257,7 @@ func (c *cli) clientPair(ctx context.Context, args []string) error {
 	req := wire.JoinRequest{Code: code, Machine: machine, Host: config.ShortHost(), Kind: wire.DeviceCLI, Nonce: wire.RandomHex(8)}
 	var res wire.JoinResult
 	if withCode {
-		if res, err = group.JoinWithCode(ctx, hc, base, req); err != nil {
+		if res, err = group.JoinWithCode(ctx, peer.New(hc), base, req); err != nil {
 			if re, ok := errors.AsType[*group.RemoteError](err); ok && re.Code == http.StatusForbidden {
 				return errors.New("The invite code is not valid or was used.")
 			}
@@ -328,7 +329,7 @@ func (c *cli) pairTarget(ctx context.Context, hc *http.Client, host, base string
 
 // pairByRequest sends a join request and waits for the approval on the target.
 func (c *cli) pairByRequest(ctx context.Context, hc *http.Client, host, base, target string, req wire.JoinRequest) (wire.JoinResult, error) {
-	p, err := group.RequestJoin(ctx, hc, base, req)
+	p, err := group.RequestJoin(ctx, peer.New(hc), base, req)
 	if err != nil {
 		return wire.JoinResult{}, fmt.Errorf("%s did not take the request: %w", target, err)
 	}
@@ -336,7 +337,7 @@ func (c *cli) pairByRequest(ctx context.Context, hc *http.Client, host, base, ta
 		p.Request, target, p.Confirm, host, p.Request)
 	deadline := time.Now().Add(clientPollMax)
 	for {
-		res, status, err := group.PollJoin(ctx, hc, base, p.Request, req.Nonce)
+		res, status, err := group.PollJoin(ctx, peer.New(hc), base, p.Request, req.Nonce)
 		switch {
 		case err == nil && status == group.StatusApproved:
 			return res, nil

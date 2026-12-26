@@ -57,7 +57,7 @@ func (r *summaryRig) Call(_ context.Context, machine, method, path string, body,
 	if w.Code != http.StatusOK {
 		var e struct{ Error string }
 		_ = json.Unmarshal(w.Body.Bytes(), &e)
-		return &group.RemoteError{Code: w.Code, Message: e.Error}
+		return &group.RemoteError{Code: w.Code, Text: e.Error}
 	}
 	return json.Unmarshal(w.Body.Bytes(), out)
 }

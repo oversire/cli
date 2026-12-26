@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/wire"
 )
 
@@ -45,7 +46,7 @@ type CloudOptions struct {
 	Path string // <data>/cloud-sync.json
 	// Account gives the sign-in of this machine (hub.Account.Client).
 	Account func(ctx context.Context) (hub, device, token string, ok bool)
-	HTTP    *http.Client
+	Remote  fleet.Remote
 	Now     func() time.Time
 	Logger  *slog.Logger
 }
@@ -215,19 +216,19 @@ func (s *CloudSync) sync(ctx context.Context) time.Duration {
 		return cloudEvery
 	}
 	s.failed, s.status.Error = a, err.Error()
-	var answer answerError // zero: no answer of the cloud
-	if e, ok := errors.AsType[*answerError](err); ok {
+	var answer fleet.RemoteError // zero: no answer of the cloud
+	if e, ok := errors.AsType[*fleet.RemoteError](err); ok {
 		answer = *e
 	}
 	var wait time.Duration
-	switch answer.code {
+	switch answer.Code {
 	case http.StatusUnauthorized, http.StatusForbidden:
 		s.status.State, wait = "signedOut", cloudRefused
 	case http.StatusPaymentRequired:
 		s.status.State, wait = "plan", cloudRefused
 	default:
 		s.backoff = min(max(2*s.backoff, time.Second), cloudEvery)
-		s.status.State, wait = "offline", cmp.Or(answer.after, s.backoff)
+		s.status.State, wait = "offline", cmp.Or(answer.RetryAfter, s.backoff)
 	}
 	if s.status.State != was {
 		s.o.Logger.Warn("cloud sync: failed", "state", s.status.State, "err", err, "retry", wait)
@@ -259,12 +260,11 @@ func (s *CloudSync) keep(f cloudFile) error {
 }
 
 // call sends one request to the cloud. It sends none when the account is not a any more.
-func (s *CloudSync) call(ctx context.Context, a cloudAccount, method, path string, body []byte, out any) error {
+func (s *CloudSync) call(ctx context.Context, a cloudAccount, method, path string, body, out any) error {
 	if s.account(ctx) != a {
 		return errMoved
 	}
-	_, err := exchange(ctx, s.o.HTTP, method, a.hub+path, a.token, body, out)
-	return err
+	return exchange(ctx, s.o.Remote, method, a.hub+path, a.token, body, out)
 }
 
 func (s *CloudSync) page(ctx context.Context, a cloudAccount, after int) (p wire.StorePull, err error) {
@@ -384,13 +384,9 @@ func (s *CloudSync) send(ctx context.Context, a cloudAccount, f *cloudFile) erro
 
 // post sends one batch. When the cloud refuses it, each op goes alone, and f notes the bad ones.
 func (s *CloudSync) post(ctx context.Context, a cloudAccount, f *cloudFile, ops []wire.StoreOp) error {
-	body, err := json.Marshal(wire.StoreOps{Ops: ops})
-	if err != nil {
-		return err
-	}
-	err = s.call(ctx, a, http.MethodPost, "/v1/store/ops", body, nil)
+	err := s.call(ctx, a, http.MethodPost, "/v1/store/ops", wire.StoreOps{Ops: ops}, nil)
 	refused := false
-	if e, ok := errors.AsType[*answerError](err); ok && e.code == http.StatusBadRequest {
+	if e, ok := errors.AsType[*fleet.RemoteError](err); ok && e.Code == http.StatusBadRequest {
 		if len(ops) > 1 {
 			for i := range ops {
 				if err := s.post(ctx, a, f, ops[i:i+1]); err != nil {

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -124,7 +125,7 @@ func TestOrderAddrs(t *testing.T) {
 func TestRequestJoinAndPollOverHTTP(t *testing.T) {
 	clock := newClock()
 	n := newNode(t, "mbp", clock)
-	ctx, hc, nonce := t.Context(), http.DefaultClient, "0123456789abcdef"
+	ctx, hc, nonce := t.Context(), peertest.Remote{}, "0123456789abcdef"
 	p, err := RequestJoin(ctx, hc, n.net.URL+"/", cliReq("mba"))
 	if err != nil || p.Request == "" || len(p.Confirm) != 4 {
 		t.Fatal(p, err)
@@ -206,7 +207,7 @@ func TestCall(t *testing.T) {
 	port, _ := strconv.Atoi(u.Port())
 	self := member("mbp")
 	self.Port = port
-	s := NewStore(filepath.Join(t.TempDir(), "group.json"), newSecrets(), newClock().Now, nil)
+	s := NewStore(filepath.Join(t.TempDir(), "group.json"), newSecrets(), peertest.Remote{}, newClock().Now, nil)
 	if err := s.EnsureCreated(self); err != nil {
 		t.Fatal(err)
 	}

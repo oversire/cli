@@ -24,6 +24,7 @@ import (
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
+	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
@@ -128,7 +129,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 	self := wire.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
 	self.Port, err = strconv.Atoi(port)
 	r.must(err)
-	group := machines.NewStore(filepath.Join(root, "group.json"), secrets{}, nil, nil)
+	group := machines.NewStore(filepath.Join(root, "group.json"), secrets{}, peertest.Remote{}, nil, nil)
 	r.must(group.EnsureCreated(self))
 
 	r.set(settings.Projects, func(v map[string]any) {

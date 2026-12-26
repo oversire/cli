@@ -1,9 +1,8 @@
 package store
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -26,16 +26,16 @@ type Group interface {
 type Routes struct {
 	log    *OpLog
 	group  Group
-	client *http.Client
+	remote fleet.Remote
 	logger *slog.Logger
 }
 
 // NewRoutes makes the store routes.
-func NewRoutes(log *OpLog, group Group, logger *slog.Logger) *Routes {
+func NewRoutes(log *OpLog, group Group, remote fleet.Remote, logger *slog.Logger) *Routes {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Routes{log: log, group: group, client: &http.Client{Timeout: 30 * time.Second}, logger: logger}
+	return &Routes{log: log, group: group, remote: remote, logger: logger}
 }
 
 // notHome is the 409 body when this daemon does not serve the store. Home is the machine that does; Cloud is set when the cloud hub does.
@@ -112,8 +112,10 @@ func (r *Routes) TakeHome(ctx context.Context, base, token string) (records int,
 	after := 0
 	for {
 		var page wire.StorePull
-		down, err := exchange(ctx, r.client, http.MethodGet, fmt.Sprintf("%s/v1/store/ops?after=%d&limit=%d", base, after, PageLimit), token, nil, &page)
-		if down && after == 0 {
+		limited, cancel := context.WithTimeout(ctx, 30*time.Second)
+		err := exchange(limited, r.remote, http.MethodGet, fmt.Sprintf("%s/v1/store/ops?after=%d&limit=%d", base, after, PageLimit), token, nil, &page)
+		cancel()
+		if errors.Is(err, fleet.ErrDown) && after == 0 {
 			r.logger.Warn("store: the old home does not answer; the apps push their stores", "home", base, "err", err)
 			return 0, true, nil
 		}
@@ -136,50 +138,21 @@ func (r *Routes) TakeHome(ctx context.Context, base, token string) (records int,
 	}
 }
 
-// answerError is an answer of a store API that is not 200.
-type answerError struct {
-	code  int
-	text  string
-	after time.Duration // of Retry-After; 0: none
-}
+// answerError is an answer of a store API that is not 2xx. Its text has the status line.
+type answerError struct{ *fleet.RemoteError }
 
-func (e *answerError) Error() string {
-	return fmt.Sprintf("answered %d %s: %s", e.code, http.StatusText(e.code), e.text)
-}
+func (e answerError) Error() string { return "answered " + e.Status + ": " + e.Text }
 
-// exchange sends one request to a store API, of an old home or of the cloud hub. down is true when no answer comes.
-// A nil body sends none. A nil out reads no answer.
-func exchange(ctx context.Context, client *http.Client, method, url, token string, body []byte, out any) (down bool, err error) {
-	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
-	if err != nil {
-		return false, err
-	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := client.Do(req)
-	if err != nil {
-		return true, err
-	}
-	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
-	if resp.StatusCode != http.StatusOK {
-		var e struct {
-			Error string `json:"error"`
-		}
-		_ = json.Unmarshal(data, &e)
+func (e answerError) Unwrap() error { return e.RemoteError }
+
+// exchange sends one request to a store API, of an old home or of the cloud hub.
+func exchange(ctx context.Context, remote fleet.Remote, method, url, token string, in, out any) error {
+	err := remote.Do(ctx, method, url, token, in, out)
+	if re, ok := errors.AsType[*fleet.RemoteError](err); ok {
 		if token != "" {
-			e.Error = strings.ReplaceAll(e.Error, token, "[token]")
+			re.Text = strings.ReplaceAll(re.Text, token, "[token]")
 		}
-		seconds, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
-		return false, &answerError{code: resp.StatusCode, text: e.Error, after: time.Duration(seconds) * time.Second}
+		return answerError{re}
 	}
-	if out == nil {
-		return false, nil
-	}
-	if err := json.Unmarshal(data, out); err != nil {
-		return false, fmt.Errorf("the answer is not valid: %w", err)
-	}
-	return false, nil
+	return err
 }

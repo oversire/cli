@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -47,7 +48,7 @@ type home struct {
 func newHome(t *testing.T, machine, homeMachine string) *home {
 	t.Helper()
 	h := &home{log: openLog(t), group: &fakeGroup{g: wire.Group{ID: "g", Home: homeMachine}, self: machine}}
-	h.routes = NewRoutes(h.log, h.group, nil)
+	h.routes = NewRoutes(h.log, h.group, peertest.Remote{}, nil)
 	h.log.OnApply(func(_ []wire.StoreOp, head int) { h.heads = append(h.heads, head) })
 	h.srv = httptest.NewServer(storeHandler(t, h.routes))
 	t.Cleanup(h.srv.Close)

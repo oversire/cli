@@ -10,6 +10,7 @@ import (
 	"time"
 
 	peers "github.com/oversire/cli/group"
+	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/wire"
 )
 
@@ -74,7 +75,7 @@ func NewFoldRig(t *testing.T, key string, parts ...string) *Engine {
 // myMachines is "My machines" as the machine self sees it, with mbp as the home.
 func myMachines(t *testing.T, self string, others ...wire.GroupMember) *peers.Store {
 	t.Helper()
-	s := peers.NewStore(filepath.Join(t.TempDir(), "group.json"), memSecrets{}, time.Now, nil)
+	s := peers.NewStore(filepath.Join(t.TempDir(), "group.json"), memSecrets{}, peertest.Remote{}, time.Now, nil)
 	s.Log = slog.New(slog.DiscardHandler)
 	me := wire.GroupMember{Machine: self}
 	if err := s.EnsureCreated(me); err != nil {

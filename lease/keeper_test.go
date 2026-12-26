@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -33,7 +34,7 @@ func newKeeperRig(t *testing.T) *keeperRig { return &keeperRig{dir: t.TempDir()}
 // boot makes the book and the keeper, as a start of the daemon.
 func (r *keeperRig) boot() *Keeper {
 	r.book = NewBook(filepath.Join(r.dir, "leases.json"), time.Now)
-	r.k = NewKeeper(KeeperOptions{Book: r.book, Self: "mbp", Path: filepath.Join(r.dir, "owner.json"), NoHome: r.noHome,
+	r.k = NewKeeper(KeeperOptions{Book: r.book, Self: "mbp", Remote: peertest.Remote{}, Path: filepath.Join(r.dir, "owner.json"), NoHome: r.noHome,
 		IsHome: func() bool { return !r.away }, Home: func() string { return "mbp" }, Fresh: func() bool { return !r.used },
 		Log: slog.New(slog.DiscardHandler),
 	}).WithStart(func(context.Context) { r.started.Add(1) }).WithRun(func(ctx context.Context) error {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/artifact"
 	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/adapter/peer"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/wire"
@@ -108,8 +110,8 @@ func TestProjectSettingsOfTheDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := group.NewStore(filepath.Join(dir, "group.json"), &memSecrets{m: map[string]string{}}, nil, nil)
-	(&homeSettings{c: c, book: book}).shareTargets(svc, group.NewSyncer(store, nil, nil))
+	store := group.NewStore(filepath.Join(dir, "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil, nil)
+	(&homeSettings{c: c, book: book}).shareTargets(svc, group.NewSyncer(store, peer.New(http.DefaultClient), nil, nil))
 
 	if err := c.dispatch(context.Background(), []string{"project", "links", "--project", "ACME", "--add", "acme/app"}); err != nil {
 		t.Fatal(err)

@@ -1,7 +1,6 @@
 package group
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -70,28 +70,16 @@ func readJSON(r *http.Request, v any) error {
 }
 
 // RemoteError is a 4xx or 5xx answer of another daemon.
-type RemoteError struct {
-	Code    int
-	Message string
-	Status  string
-	Body    []byte // the whole answer, for a route that gives more than a text
+type RemoteError = fleet.RemoteError
+
+// peerClient calls the /v1 API of other daemons. limit is the time limit of each call; 0 sets none.
+type peerClient struct {
+	remote fleet.Remote
+	limit  time.Duration
 }
-
-func (e *RemoteError) Error() string {
-	if e.Message != "" {
-		return e.Message
-	}
-	return fmt.Sprintf("the daemon answered %d %s", e.Code, http.StatusText(e.Code))
-}
-
-// peerClient calls the /v1 API of other daemons.
-type peerClient struct{ http *http.Client }
-
-// callDial is the limit of the dial of Call: a machine that sleeps gives ErrOffline soon.
-const callDial = 5 * time.Second
 
 // ErrOffline is in the error of a Call to a daemon that does not answer.
-var ErrOffline = errors.New("does not answer")
+var ErrOffline = fleet.ErrDown
 
 // Call calls the /v1 API of the daemon of machine: this machine on loopback with no token, another member with the
 // group token. The caller always gives the time limit in ctx. An answer that is not 2xx gives a *RemoteError.
@@ -105,65 +93,45 @@ func (s *Store) Call(ctx context.Context, machine, method, path string, body, ou
 			return fmt.Errorf("%s is not in the group.", machine)
 		}
 	}
-	code, err := s.calls.do(ctx, method, base+path, token, body, out)
-	if err != nil && code == 0 {
-		return fmt.Errorf("%s %w: %w", machine, ErrOffline, err)
+	_, err := s.calls.do(ctx, method, base+path, token, body, out)
+	if errors.Is(err, ErrOffline) {
+		return fmt.Errorf("%s %w", machine, err)
 	}
 	return err
 }
 
-// do sends body as JSON and decodes a 2xx answer into out. A non-2xx answer gives a *RemoteError.
-func (c peerClient) do(ctx context.Context, method, url, token string, body, out any) (int, error) {
-	var rd io.Reader
-	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			return 0, err
-		}
-		rd = bytes.NewReader(b)
+// do is one call. code is the status of the answer: 200 for each answer in 2xx, and 0 with no answer.
+func (c peerClient) do(ctx context.Context, method, url, token string, in, out any) (code int, err error) {
+	if c.limit > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.limit)
+		defer cancel()
 	}
-	req, err := http.NewRequestWithContext(ctx, method, url, rd)
-	if err != nil {
+	err = c.remote.Do(ctx, method, url, token, in, out)
+	if re, ok := errors.AsType[*RemoteError](err); ok {
+		return re.Code, err
+	}
+	if errors.Is(err, fleet.ErrDown) {
 		return 0, err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if resp.StatusCode/100 != 2 {
-		var e errorBody
-		_ = json.Unmarshal(data, &e)
-		return resp.StatusCode, &RemoteError{Code: resp.StatusCode, Message: e.Error, Status: e.Status, Body: data}
-	}
-	if out != nil && len(data) > 0 {
-		if err := json.Unmarshal(data, out); err != nil {
-			return resp.StatusCode, fmt.Errorf("the answer of %s is not valid: %w", url, err)
-		}
-	}
-	return resp.StatusCode, nil
+	return http.StatusOK, err
 }
 
 // RequestJoin sends a join request to the daemon at base, which waits for approval there.
 // r.Nonce must have 8 or more characters: PollJoin needs it. A non-2xx answer gives a *RemoteError.
-func RequestJoin(ctx context.Context, hc *http.Client, base string, r wire.JoinRequest) (wire.JoinPending, error) {
+func RequestJoin(ctx context.Context, remote fleet.Remote, base string, r wire.JoinRequest) (wire.JoinPending, error) {
 	var p wire.JoinPending
-	_, err := peerClient{hc}.do(ctx, http.MethodPost, strings.TrimRight(base, "/")+"/v1/group/requests", "", r, &p)
+	_, err := peerClient{remote: remote}.do(ctx, http.MethodPost, strings.TrimRight(base, "/")+"/v1/group/requests", "", r, &p)
 	return p, err
 }
 
 // PollJoin asks the daemon at base one time for the decision of the join request id.
 // status is pending, approved, denied or expired. Only approved gives a result.
 // An unknown request or a wrong nonce is expired, as the request is gone some time after it expires.
-func PollJoin(ctx context.Context, hc *http.Client, base, id, nonce string) (wire.JoinResult, string, error) {
+func PollJoin(ctx context.Context, remote fleet.Remote, base, id, nonce string) (wire.JoinResult, string, error) {
 	var res wire.JoinResult
 	u := strings.TrimRight(base, "/") + "/v1/group/requests/" + url.PathEscape(id) + "?nonce=" + url.QueryEscape(nonce)
-	code, err := peerClient{hc}.do(ctx, http.MethodGet, u, "", nil, &res)
+	code, err := peerClient{remote: remote}.do(ctx, http.MethodGet, u, "", nil, &res)
 	var re *RemoteError
 	switch {
 	case err == nil && code == http.StatusOK && res.Group.ID != "":
@@ -180,9 +148,9 @@ func PollJoin(ctx context.Context, hc *http.Client, base, id, nonce string) (wir
 
 // JoinWithCode joins the group of the daemon at base with the invite code in r.Code.
 // A bad or used code gives a *RemoteError with code 403.
-func JoinWithCode(ctx context.Context, hc *http.Client, base string, r wire.JoinRequest) (wire.JoinResult, error) {
+func JoinWithCode(ctx context.Context, remote fleet.Remote, base string, r wire.JoinRequest) (wire.JoinResult, error) {
 	var res wire.JoinResult
-	_, err := peerClient{hc}.do(ctx, http.MethodPost, strings.TrimRight(base, "/")+"/v1/group/join", "", r, &res)
+	_, err := peerClient{remote: remote}.do(ctx, http.MethodPost, strings.TrimRight(base, "/")+"/v1/group/join", "", r, &res)
 	return res, err
 }
 

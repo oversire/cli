@@ -23,6 +23,7 @@ import (
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/review"
@@ -77,7 +78,7 @@ func reviewDaemonWith(t *testing.T, c *cli, x *binding.Index) (*sessions.Book, <
 	}
 	engine := review.NewEngine(deps)
 	engine.Log = c.log
-	machines := group.NewStore(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, nil, nil)
+	machines := group.NewStore(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil, nil)
 	srv.Handle(review.NewRoutes(engine, review.RouteDeps{Machines: machines}).Routes()...)
 	srv.Handle(spansFor(c).route())
 	ctx, cancel := context.WithCancel(context.Background())

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/wire"
 )
 
@@ -75,7 +76,7 @@ func member(name string) wire.GroupMember {
 func newTestStore(t *testing.T, clock *fakeClock, self string) (*Store, *fakeSecrets) {
 	t.Helper()
 	sec := newSecrets()
-	s := NewStore(filepath.Join(t.TempDir(), "group.json"), sec, clock.Now, nil)
+	s := NewStore(filepath.Join(t.TempDir(), "group.json"), sec, peertest.Remote{}, clock.Now, nil)
 	if err := s.EnsureCreated(member(self)); err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +108,7 @@ func TestCreate(t *testing.T) {
 	}
 
 	// A second store loads the same group. EnsureCreated keeps it.
-	s2 := NewStore(s.path, sec, clock.Now, nil)
+	s2 := NewStore(s.path, sec, peertest.Remote{}, clock.Now, nil)
 	if err := s2.Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +138,7 @@ func TestCreate(t *testing.T) {
 
 	// Without the secret, the group is not loaded and a new one is made.
 	sec.Delete(context.Background(), secretAccount)
-	s3 := NewStore(s.path, sec, clock.Now, nil)
+	s3 := NewStore(s.path, sec, peertest.Remote{}, clock.Now, nil)
 	_ = s3.Load()
 	if _, ok := s3.Snapshot(); ok {
 		t.Fatal("loaded without the secret")
@@ -406,7 +407,7 @@ func TestSetSelfAddrs(t *testing.T) {
 		t.Fatal("the version rose")
 	}
 
-	empty := NewStore(filepath.Join(t.TempDir(), "group.json"), newSecrets(), clock.Now, nil)
+	empty := NewStore(filepath.Join(t.TempDir(), "group.json"), newSecrets(), peertest.Remote{}, clock.Now, nil)
 	if changed, err := empty.SetSelfAddrs([]string{"100.1.1.1"}); changed || err != nil {
 		t.Fatal("no group:", changed, err)
 	}
@@ -478,7 +479,7 @@ func TestSetHomeRaisesTheEpoch(t *testing.T) {
 		t.Fatalf("the same home changed the roster: %+v", again)
 	}
 	// The epoch is in group.json.
-	s2 := NewStore(s.path, sec, clock.Now, nil)
+	s2 := NewStore(s.path, sec, peertest.Remote{}, clock.Now, nil)
 	if err := s2.Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -509,7 +510,7 @@ func TestStoreRecoverHome(t *testing.T) {
 	if g, _ := s.Snapshot(); g.Home != "mini" || g.HomeEpoch != 1 {
 		t.Fatalf("%+v", g)
 	}
-	empty := NewStore(filepath.Join(t.TempDir(), "group.json"), newSecrets(), clock.Now, nil)
+	empty := NewStore(filepath.Join(t.TempDir(), "group.json"), newSecrets(), peertest.Remote{}, clock.Now, nil)
 	if err := empty.RecoverHome("mbp", "mini"); !errors.Is(err, ErrNoGroup) {
 		t.Fatal(err)
 	}

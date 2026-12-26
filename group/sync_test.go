@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/lease"
+	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -51,15 +52,15 @@ func newNodeV(t *testing.T, name, version string, clock *fakeClock) *node {
 	t.Cleanup(func() { n.loop.Close(); n.net.Close() })
 	port := n.net.Listener.Addr().(*net.TCPAddr).Port
 
-	n.store = NewStore(filepath.Join(t.TempDir(), "group.json"), newSecrets(), clock.Now, nil)
+	n.store = NewStore(filepath.Join(t.TempDir(), "group.json"), newSecrets(), peertest.Remote{}, clock.Now, nil)
 	self := wire.GroupMember{Machine: name, Host: "127.0.0.1", Addrs: []string{"127.0.0.1"}, Port: port, Roles: []string{"serve"}, Version: version}
 	if err := n.store.EnsureCreated(self); err != nil {
 		t.Fatal(err)
 	}
-	n.joins = NewJoins(n.store, func() { n.joined.Add(1) }, clock.Now)
+	n.joins = NewJoins(n.store, peertest.Remote{}, func() { n.joined.Add(1) }, clock.Now)
 	n.joins.pollEvery = 10 * time.Millisecond
 	// Each OS of the CI runs the moves of the home.
-	n.syncer = NewSyncer(n.store, nil, slog.New(slog.DiscardHandler)).WithOS("linux")
+	n.syncer = NewSyncer(n.store, peertest.Remote{}, nil, slog.New(slog.DiscardHandler)).WithOS("linux")
 
 	routes := append(n.joins.Routes(), n.syncer.Routes()...)
 	routes = append(routes, server.Route{Pattern: "GET /v1/whoami", Access: server.Public, Handle: func(w http.ResponseWriter, r *http.Request) {
@@ -105,7 +106,7 @@ func (n *node) addr() string { return strings.TrimPrefix(n.net.URL, "http://") }
 // local calls a loopback route, like the CLI does.
 func (n *node) local(t *testing.T, method, path string, body, out any) {
 	t.Helper()
-	if _, err := (peerClient{http.DefaultClient}).do(t.Context(), method, n.loop.URL+path, "", body, out); err != nil {
+	if _, err := (peerClient{remote: peertest.Remote{}}).do(t.Context(), method, n.loop.URL+path, "", body, out); err != nil {
 		t.Fatalf("%s %s %s: %v", n.name, method, path, err)
 	}
 }
@@ -194,15 +195,15 @@ func TestThreeDaemons(t *testing.T) {
 	var cred wire.DeviceCredential
 	a.local(t, http.MethodPost, "/v1/group/devices", map[string]string{"name": "OverSire on a", "kind": "app"}, &cred)
 	rounds(ctx, 1, b)
-	if _, err := (peerClient{http.DefaultClient}).do(ctx, http.MethodGet, b.net.URL+"/v1/group", cred.Token, nil, &g); err != nil {
+	if _, err := (peerClient{remote: peertest.Remote{}}).do(ctx, http.MethodGet, b.net.URL+"/v1/group", cred.Token, nil, &g); err != nil {
 		t.Fatal("app credential on b:", err)
 	}
 	// A loopback-only route is not on the Tailscale listener.
-	if code, _ := (peerClient{http.DefaultClient}).do(ctx, http.MethodPost, b.net.URL+"/v1/group/invites", cred.Token, map[string]any{}, nil); code != http.StatusNotFound {
+	if code, _ := (peerClient{remote: peertest.Remote{}}).do(ctx, http.MethodPost, b.net.URL+"/v1/group/invites", cred.Token, map[string]any{}, nil); code != http.StatusNotFound {
 		t.Fatal(code)
 	}
 	// An app cannot poke.
-	if code, _ := (peerClient{http.DefaultClient}).do(ctx, http.MethodPost, b.net.URL+"/v1/group/poke", cred.Token, map[string]any{}, nil); code != http.StatusForbidden {
+	if code, _ := (peerClient{remote: peertest.Remote{}}).do(ctx, http.MethodPost, b.net.URL+"/v1/group/poke", cred.Token, map[string]any{}, nil); code != http.StatusForbidden {
 		t.Fatal(code)
 	}
 
@@ -269,7 +270,7 @@ func TestRequestCodeAndAdmit(t *testing.T) {
 	rounds(t.Context(), 1, m, n)
 	converged(t, m, n)
 	// The code is used.
-	if _, err := (peerClient{http.DefaultClient}).do(t.Context(), http.MethodPost, n.net.URL+"/v1/group/offer", "",
+	if _, err := (peerClient{remote: peertest.Remote{}}).do(t.Context(), http.MethodPost, n.net.URL+"/v1/group/offer", "",
 		wire.GroupInvite{Code: code.Code, Via: m.addr()}, nil); err == nil {
 		t.Fatal("code used twice")
 	}
@@ -694,7 +695,7 @@ func TestTakeHomeOnlyForTheHomeDaemon(t *testing.T) {
 	taker := &fakeTaker{records: 3}
 	b.syncer.WithHomeTaker(taker)
 	order := func(token string) int {
-		code, _ := (peerClient{http.DefaultClient}).do(t.Context(), http.MethodPost, b.net.URL+"/v1/group/take-home", token, map[string]any{}, nil)
+		code, _ := (peerClient{remote: peertest.Remote{}}).do(t.Context(), http.MethodPost, b.net.URL+"/v1/group/take-home", token, map[string]any{}, nil)
 		return code
 	}
 
@@ -715,7 +716,7 @@ func TestTakeHomeOnlyForTheHomeDaemon(t *testing.T) {
 
 	// The home daemon orders the copy. b copies from a, and stays a member until the home sets it.
 	var out homeMove
-	code, err := (peerClient{http.DefaultClient}).do(t.Context(), http.MethodPost, b.net.URL+"/v1/group/take-home", a.store.Tokens()[0], map[string]any{}, &out)
+	code, err := (peerClient{remote: peertest.Remote{}}).do(t.Context(), http.MethodPost, b.net.URL+"/v1/group/take-home", a.store.Tokens()[0], map[string]any{}, &out)
 	if code != http.StatusOK || err != nil || out != (homeMove{OK: true, Records: 3}) {
 		t.Fatalf("%d %v %+v", code, err, out)
 	}
@@ -727,7 +728,7 @@ func TestTakeHomeOnlyForTheHomeDaemon(t *testing.T) {
 // loopOrder calls POST /v1/group/take-home on n as the loopback listener does.
 func loopOrder(t *testing.T, n *node) int {
 	t.Helper()
-	code, _ := (peerClient{http.DefaultClient}).do(t.Context(), http.MethodPost, n.loop.URL+"/v1/group/take-home", "", map[string]any{}, nil)
+	code, _ := (peerClient{remote: peertest.Remote{}}).do(t.Context(), http.MethodPost, n.loop.URL+"/v1/group/take-home", "", map[string]any{}, nil)
 	return code
 }
 

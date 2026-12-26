@@ -19,6 +19,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/wire"
 )
 
@@ -43,7 +44,7 @@ func newCloudRig(t *testing.T) *cloudRig {
 	t.Helper()
 	r := &cloudRig{t: t, home: openLog(t), cloud: openLog(t), path: filepath.Join(t.TempDir(), "cloud-sync.json"),
 		device: "d1", token: "secret-token"}
-	r.handler = storeHandler(t, NewRoutes(r.cloud, &fakeGroup{g: wire.Group{ID: "g", Home: "cloud"}, self: "cloud"}, nil))
+	r.handler = storeHandler(t, NewRoutes(r.cloud, &fakeGroup{g: wire.Group{ID: "g", Home: "cloud"}, self: "cloud"}, nil, nil))
 	r.home.OnApply(func([]wire.StoreOp, int) { r.applied++ })
 	r.start()
 	return r
@@ -51,7 +52,7 @@ func newCloudRig(t *testing.T) *cloudRig {
 
 // start makes the sync, as a start of the daemon.
 func (r *cloudRig) start() {
-	r.sync = NewCloudSync(CloudOptions{Log: r.home, Path: r.path, HTTP: &http.Client{Transport: r}, Now: time.Now,
+	r.sync = NewCloudSync(CloudOptions{Log: r.home, Path: r.path, Remote: peertest.Remote{HTTP: &http.Client{Transport: r}}, Now: time.Now,
 		Logger: slog.New(slog.DiscardHandler),
 		Account: func(context.Context) (string, string, string, bool) {
 			return "https://cloud.test", r.device, r.token, r.device != ""
@@ -364,7 +365,7 @@ func TestCloudSyncWaits(t *testing.T) {
 		cancel()
 		<-done
 		silent := NewCloudSync(r.sync.o)
-		silent.o.HTTP = &http.Client{Transport: hang{}}
+		silent.o.Remote = peertest.Remote{HTTP: &http.Client{Transport: hang{}}}
 		began := time.Now()
 		silent.CatchUp(t.Context())
 		if time.Since(began) != cloudStart || silent.Status().State != "offline" {

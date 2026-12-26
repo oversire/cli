@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
@@ -39,7 +41,10 @@ func (c *cli) buildFleet(ctx context.Context, p *parts) error {
 	}
 	groupSecrets := secret.New(proc.Local{}, goos, secret.Group, filepath.Join(c.paths.Dir, "group.secret"), exec.LookPath)
 	orcaCLI.WithPairing(orca.NewPairing(secret.New(proc.Local{}, goos, secret.Orca, filepath.Join(c.paths.Dir, "orca.pairing"), exec.LookPath)))
-	store := group.NewStore(filepath.Join(c.paths.Dir, "group.json"), groupSecrets, time.Now,
+	// A machine that sleeps gives ErrOffline soon.
+	dial := http.DefaultTransport.(*http.Transport).Clone()
+	dial.DialContext = (&net.Dialer{Timeout: 5 * time.Second}).DialContext
+	store := group.NewStore(filepath.Join(c.paths.Dir, "group.json"), groupSecrets, peer.New(&http.Client{Transport: dial}), time.Now,
 		func() { pageSignals.Changed(webserver.SignalGroup) })
 	store.Log = c.log
 	// A Windows machine cannot be the home (OVERSIRE-1191). Alone, it is the home of its own group and runs nothing.
@@ -67,9 +72,9 @@ func (c *cli) buildFleet(ctx context.Context, p *parts) error {
 	if err := store.EnsureCreated(self); err != nil {
 		return err
 	}
-	joins := group.NewJoins(store, func() { pageSignals.Changed(webserver.SignalGroup) }, time.Now)
+	joins := group.NewJoins(store, peer.New(http.DefaultClient), func() { pageSignals.Changed(webserver.SignalGroup) }, time.Now)
 	joins.Rows = capt
-	syncer := group.NewSyncer(store, tailnet.Peers, c.log)
+	syncer := group.NewSyncer(store, peer.New(http.DefaultClient), tailnet.Peers, c.log)
 	syncer.Rows = capt
 	syncer.WithOS(goruntime.GOOS)
 	syncer.WithFollower(updates)
@@ -96,9 +101,9 @@ func (c *cli) buildKeeper(ctx context.Context, p *parts) error {
 	// The keeper holds the automations lease while the daemon owns the actions (OVERSIRE-1252).
 	keeper := lease.NewKeeper(lease.KeeperOptions{Book: leases, IsHome: inHome, NoHome: noHome,
 		Home: func() string { _, home := store.Info(); return home },
-		Self: cfg.Machine(), Path: filepath.Join(data, "owner.json"),
+		Self: cfg.Machine(), Path: filepath.Join(data, "owner.json"), Remote: peer.New(http.DefaultClient),
 		Fresh: func() bool { _, ok := mirrors.Source(); return !ok }, Log: c.log})
-	storeRoutes := homestore.NewRoutes(oplog, store, c.log)
+	storeRoutes := homestore.NewRoutes(oplog, store, peer.New(http.DefaultClient), c.log)
 	p.leases, p.keeper, p.storeRoutes = leases, keeper, storeRoutes
 	return nil
 }
@@ -200,7 +205,7 @@ func (c *cli) serveCloud(d cloudServe) (*homestore.CloudSync, *hub.Hooks, error)
 		return nil, nil, err
 	}
 	stateSync = homestore.NewCloudSync(homestore.CloudOptions{Log: d.store, Path: filepath.Join(d.data, "cloud-sync.json"),
-		Account: account.Client, HTTP: client, Now: time.Now, Logger: c.log})
+		Account: account.Client, Remote: peer.New(client), Now: time.Now, Logger: c.log})
 	d.acts.Add(account.Actions()...)
 	d.srv.Handle(account.Routes()...)
 	d.hints.account = account

@@ -234,8 +234,8 @@ func (s *Summaries) call(ctx context.Context, in sessionArgs, method, rest strin
 	err := s.o.Group.Call(ctx, in.Machine, method, "/v1/sessions/"+url.PathEscape(in.ID)+rest, body, out)
 	remote, ok := errors.AsType[*group.RemoteError](err)
 	switch {
-	case ok && remote.Message != "":
-		return action.NotAllowed("%s", remote.Message)
+	case ok && remote.Text != "":
+		return action.NotAllowed("%s", remote.Text)
 	case ok && (remote.Code == http.StatusNotFound || remote.Code == http.StatusMethodNotAllowed):
 		return fmt.Errorf("Update oversire on %s.", in.Machine)
 	}

@@ -456,7 +456,7 @@ func TestCloudStateSync(t *testing.T) {
 	var sock *websocket.Conn
 	held := make(chan struct{}) // the first read waits for it
 	mux := http.NewServeMux()
-	for _, r := range store.NewRoutes(log, cloudHome{}, nil).Routes() {
+	for _, r := range store.NewRoutes(log, cloudHome{}, nil, nil).Routes() {
 		mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
 			mu.Lock()
 			calls = append(calls, req.Method)

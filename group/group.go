@@ -14,8 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
-	"net/http"
 	"net/netip"
 	"os"
 	"slices"
@@ -24,6 +22,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -98,18 +97,16 @@ type Store struct {
 	changed chan struct{}
 }
 
-// NewStore makes a store for path (group.json). notify runs after each change of the group, also after a merge.
+// NewStore makes a store for path (group.json). remote sends the calls of Call. notify runs after each change of the group, also after a merge.
 // It runs after the functions of OnChange, with the store lock held, so it must not call the store.
-func NewStore(path string, secrets Secrets, clock func() time.Time, notify func()) *Store {
+func NewStore(path string, secrets Secrets, remote fleet.Remote, clock func() time.Time, notify func()) *Store {
 	if clock == nil {
 		clock = time.Now
 	}
 	if notify == nil {
 		notify = func() {}
 	}
-	dial := http.DefaultTransport.(*http.Transport).Clone()
-	dial.DialContext = (&net.Dialer{Timeout: callDial}).DialContext
-	return &Store{Log: slog.Default(), calls: peerClient{&http.Client{Transport: dial}}, path: path, secrets: secrets, clock: clock, notify: notify,
+	return &Store{Log: slog.Default(), calls: peerClient{remote: remote}, path: path, secrets: secrets, clock: clock, notify: notify,
 		revoked: make(chan string, 64), changed: make(chan struct{}, 1)}
 }
 

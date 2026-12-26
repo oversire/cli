@@ -24,6 +24,7 @@ import (
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/gitwatch"
 	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/core/proc"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
@@ -130,7 +131,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	self := wire.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
 	self.Port, err = strconv.Atoi(port)
 	must(err)
-	machines := group.NewStore(filepath.Join(dir, "group.json"), &memSecrets{m: map[string]string{}}, nil, nil)
+	machines := group.NewStore(filepath.Join(dir, "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil, nil)
 	must(machines.EnsureCreated(self))
 
 	f := providertest.NewFakeTracker() // FAKE-1 is done, FAKE-2 is to do

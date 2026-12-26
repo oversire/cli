@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/lease"
 	"github.com/oversire/cli/server"
@@ -59,13 +60,13 @@ func groupDaemon(t *testing.T, c *cli, extra ...server.Route) (*group.Store, *gr
 	if err := c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}}); err != nil {
 		t.Fatal(err)
 	}
-	store := group.NewStore(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, nil, nil)
+	store := group.NewStore(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil, nil)
 	if err := store.EnsureCreated(wire.GroupMember{Machine: "mbp", Host: "mbp", Port: 7690}); err != nil {
 		t.Fatal(err)
 	}
-	joins := group.NewJoins(store, nil, nil)
+	joins := group.NewJoins(store, peer.New(http.DefaultClient), nil, nil)
 	leases := lease.NewBook(filepath.Join(t.TempDir(), "leases.json"), time.Now)
-	routes := append(joins.Routes(), group.NewSyncer(store, nil, nil).Routes()...)
+	routes := append(joins.Routes(), group.NewSyncer(store, peer.New(http.DefaultClient), nil, nil).Routes()...)
 	keeper := lease.NewKeeper(lease.KeeperOptions{Book: leases, IsHome: func() bool { return true }, Home: func() string { return "mbp" },
 		Self: "mbp", Path: filepath.Join(t.TempDir(), "owner.json"), Fresh: func() bool { return false }})
 	routes = append(append(routes, keeper.Routes(store)...), extra...)

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -65,7 +66,7 @@ func TestAdmitCLIDevice(t *testing.T) {
 func TestRequestRefusesAnUnknownKind(t *testing.T) {
 	clock := newClock()
 	s, _ := newTestStore(t, clock, "mbp")
-	j := NewJoins(s, nil, clock.Now)
+	j := NewJoins(s, peertest.Remote{}, nil, clock.Now)
 	r := cliReq("mba")
 	r.Kind = "watch"
 	if _, err := j.Request(r); !errors.Is(err, ErrBadInput) {
@@ -106,7 +107,7 @@ func TestDeviceSeenThrottlesTheWrite(t *testing.T) {
 	clock := newClock()
 	notified := 0
 	path := filepath.Join(t.TempDir(), "group.json")
-	s := NewStore(path, newSecrets(), clock.Now, func() { notified++ })
+	s := NewStore(path, newSecrets(), peertest.Remote{}, clock.Now, func() { notified++ })
 	if err := s.EnsureCreated(member("mbp")); err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +192,7 @@ func TestGroupRouteHidesCLIDevicesFromOldClients(t *testing.T) {
 		{"daemon", n.store.Tokens()[0], "", true},
 	} {
 		g = wire.Group{}
-		if _, err := (peerClient{http.DefaultClient}).do(t.Context(), http.MethodGet, n.net.URL+"/v1/group"+c.query, c.token, nil, &g); err != nil {
+		if _, err := (peerClient{remote: peertest.Remote{}}).do(t.Context(), http.MethodGet, n.net.URL+"/v1/group"+c.query, c.token, nil, &g); err != nil {
 			t.Fatal(c.name, err)
 		}
 		if hasCLI(g) != c.want {
@@ -207,7 +208,7 @@ func TestLeaveRevokesTheOwnDevice(t *testing.T) {
 	n.syncer.Rows = rows
 	cliRes, _ := n.store.Admit(cliReq("mba"))
 	app, _ := n.store.Issue(wire.GroupDevice{Machine: "mini"})
-	pc := peerClient{http.DefaultClient}
+	pc := peerClient{remote: peertest.Remote{}}
 	leave := func(base, token string) int {
 		code, _ := pc.do(t.Context(), http.MethodPost, base+"/v1/group/leave", token, map[string]any{}, nil)
 		return code
@@ -251,17 +252,17 @@ func TestPairAndRevokeWriteRows(t *testing.T) {
 	n.local(t, http.MethodPost, "/v1/group/invites", map[string]any{}, &inv)
 	r := cliReq("mba")
 	r.Code = inv.Code
-	byCode, err := JoinWithCode(ctx, http.DefaultClient, n.net.URL, r)
+	byCode, err := JoinWithCode(ctx, peertest.Remote{}, n.net.URL, r)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// By approval: a person pairs.
-	p, err := RequestJoin(ctx, http.DefaultClient, n.net.URL, cliReq("mini"))
+	p, err := RequestJoin(ctx, peertest.Remote{}, n.net.URL, cliReq("mini"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	n.local(t, http.MethodPost, "/v1/group/requests/"+p.Request+"/approve", map[string]any{}, nil)
-	byApproval, status, err := PollJoin(ctx, http.DefaultClient, n.net.URL, p.Request, "0123456789abcdef")
+	byApproval, status, err := PollJoin(ctx, peertest.Remote{}, n.net.URL, p.Request, "0123456789abcdef")
 	if err != nil || status != StatusApproved {
 		t.Fatal(status, err)
 	}

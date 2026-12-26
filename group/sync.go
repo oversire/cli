@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -70,11 +71,11 @@ type poke struct {
 }
 
 // NewSyncer makes a syncer. tailnet gives the peers for discovery (server.Tailnet.Peers); nil means no discovery.
-func NewSyncer(store *Store, tailnet func(context.Context) ([]server.Peer, error), log *slog.Logger) *Syncer {
+func NewSyncer(store *Store, remote fleet.Remote, tailnet func(context.Context) ([]server.Peer, error), log *slog.Logger) *Syncer {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Syncer{store: store, peers: peerClient{&http.Client{Timeout: 10 * time.Second}}, tailnet: tailnet, log: log,
+	return &Syncer{store: store, peers: peerClient{remote, 10 * time.Second}, tailnet: tailnet, log: log,
 		every: SyncEvery, pokes: make(chan poke, 16), logged: map[string]bool{},
 		shareAfter: shareAfter, changedShares: make(chan struct{}, 1), have: map[string]bool{}}
 }
@@ -476,7 +477,7 @@ func (s *Syncer) orderTakeHome(ctx context.Context, machine string) (homeMove, e
 		return homeMove{}, fmt.Errorf("%w: %s", ErrNotFound, machine)
 	}
 	var out homeMove
-	copier := peerClient{&http.Client{Timeout: copyTimeout}}
+	copier := peerClient{s.peers.remote, copyTimeout}
 	cands := memberURLs(m, netip.Addr{}, s.livePeers(ctx))
 	for i := range cands {
 		cands[i].verify = true
@@ -696,15 +697,10 @@ func (s *Syncer) homeAnswers(ctx context.Context, m wire.GroupMember, limit time
 	answered := false
 	for _, c := range memberURLs(m, netip.Addr{}, s.livePeers(ctx)) {
 		wg.Go(func() {
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/v1/whoami", nil)
-			if err != nil {
+			// Each HTTP answer counts.
+			if code, _ := s.peers.do(ctx, http.MethodGet, c.base+"/v1/whoami", "", nil, nil); code == 0 {
 				return
 			}
-			resp, err := s.peers.http.Do(req)
-			if err != nil {
-				return
-			}
-			resp.Body.Close()
 			mu.Lock()
 			answered = true
 			mu.Unlock()

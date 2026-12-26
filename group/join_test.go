@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/wire"
 )
 
@@ -31,7 +32,7 @@ func TestCodes(t *testing.T) {
 func TestInvite(t *testing.T) {
 	clock := newClock()
 	s, _ := newTestStore(t, clock, "mbp")
-	j := NewJoins(s, nil, clock.Now)
+	j := NewJoins(s, peertest.Remote{}, nil, clock.Now)
 
 	inv, err := j.Invite()
 	if err != nil || len(inv.Code) != 9 || inv.Via != "mbp" || !inv.ExpiresAt.Equal(clock.Now().Add(InviteTTL)) {
@@ -70,7 +71,7 @@ func TestRequests(t *testing.T) {
 	clock := newClock()
 	s, _ := newTestStore(t, clock, "mbp")
 	changes := 0
-	j := NewJoins(s, func() { changes++ }, clock.Now)
+	j := NewJoins(s, peertest.Remote{}, func() { changes++ }, clock.Now)
 
 	p, err := j.Request(joinReq("mba", ""))
 	if err != nil || len(p.Confirm) != 4 || !p.ExpiresAt.Equal(clock.Now().Add(RequestTTL)) {
@@ -140,7 +141,7 @@ func TestRequests(t *testing.T) {
 func TestRateLimit(t *testing.T) {
 	clock := newClock()
 	s, _ := newTestStore(t, clock, "mbp")
-	j := NewJoins(s, nil, clock.Now)
+	j := NewJoins(s, peertest.Remote{}, nil, clock.Now)
 	for range RateLimit {
 		if !j.allow("100.64.0.2:5555") {
 			t.Fatal("refused too early")
@@ -161,7 +162,7 @@ func TestRateLimit(t *testing.T) {
 func TestOfferNeedsAlone(t *testing.T) {
 	clock := newClock()
 	s, _ := newTestStore(t, clock, "mbp")
-	j := NewJoins(s, nil, clock.Now)
+	j := NewJoins(s, peertest.Remote{}, nil, clock.Now)
 	if _, err := j.Offer(); err != nil {
 		t.Fatal(err)
 	}

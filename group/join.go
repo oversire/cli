@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -82,14 +83,14 @@ type Joins struct {
 	hits     map[string][]time.Time
 }
 
-func NewJoins(store *Store, changed func(), clock func() time.Time) *Joins {
+func NewJoins(store *Store, remote fleet.Remote, changed func(), clock func() time.Time) *Joins {
 	if clock == nil {
 		clock = time.Now
 	}
 	if changed == nil {
 		changed = func() {}
 	}
-	return &Joins{store: store, changed: changed, clock: clock, peers: peerClient{&http.Client{Timeout: 15 * time.Second}},
+	return &Joins{store: store, changed: changed, clock: clock, peers: peerClient{remote, 15 * time.Second},
 		pollEvery: time.Second, invites: map[string]time.Time{}, offers: map[string]time.Time{},
 		requests: map[string]*request{}, hits: map[string][]time.Time{}}
 }
@@ -386,7 +387,7 @@ func (j *Joins) poll(ctx context.Context, base, id, nonce string) (string, error
 	t := time.NewTicker(j.pollEvery)
 	defer t.Stop()
 	for {
-		res, status, err := PollJoin(ctx, j.peers.http, base, id, nonce)
+		res, status, err := PollJoin(ctx, j.peers.remote, base, id, nonce)
 		switch {
 		case err == nil && status == StatusApproved:
 			return status, j.store.Adopt(res)
@@ -553,7 +554,9 @@ func reply(w http.ResponseWriter, v any, err error) {
 	if err != nil {
 		var re *RemoteError
 		if errors.As(err, &re) {
-			server.WriteJSON(w, http.StatusBadGateway, errorBody{Error: err.Error(), Status: re.Status})
+			var b errorBody
+			_ = json.Unmarshal(re.Body, &b) // an answer with no JSON has no status
+			server.WriteJSON(w, http.StatusBadGateway, errorBody{Error: err.Error(), Status: b.Status})
 			return
 		}
 		writeErr(w, err)

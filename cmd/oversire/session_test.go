@@ -16,6 +16,7 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll/docs"
@@ -679,7 +680,7 @@ func TestSessionsOfAMachineOfTheDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ops.Close() })
-	machines := group.NewStore(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, nil, nil)
+	machines := group.NewStore(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil, nil)
 	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
 	acts.Add(launch.NewDesk(launch.Options{Group: machines, Bindings: binding.NewIndex("mbp", nil),
 		Links: store.NewCollection[wire.AgentLink](ops, wire.CollectionAgentLinks, func() string { return "mbp" })}).Actions()...)

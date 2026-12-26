@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -45,16 +46,16 @@ func newFakeTarget(t *testing.T, extra ...server.Route) *fakeTarget {
 	ft.srv = httptest.NewServer(mux)
 	t.Cleanup(ft.srv.Close)
 	port := ft.srv.Listener.Addr().(*net.TCPAddr).Port
-	ft.store = group.NewStore(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, nil, nil)
+	ft.store = group.NewStore(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil, nil)
 	if err := ft.store.EnsureCreated(wire.GroupMember{Machine: "mbp", Host: "127.0.0.1", Port: port}); err != nil {
 		t.Fatal(err)
 	}
-	ft.joins = group.NewJoins(ft.store, func() {
+	ft.joins = group.NewJoins(ft.store, peer.New(http.DefaultClient), func() {
 		if p := ft.joins.Pending(); len(p) > 0 {
 			ft.requests <- p[len(p)-1].Request
 		}
 	}, nil)
-	routes := append(ft.joins.Routes(), group.NewSyncer(ft.store, nil, nil).Routes()...)
+	routes := append(ft.joins.Routes(), group.NewSyncer(ft.store, peer.New(http.DefaultClient), nil, nil).Routes()...)
 	routes = append(routes,
 		server.Route{Pattern: "GET /v1/whoami", Access: server.Public, Handle: func(w http.ResponseWriter, r *http.Request) {
 			id, _ := ft.store.Info()

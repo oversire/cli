@@ -16,6 +16,7 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
@@ -60,7 +61,7 @@ func TestBoard(t *testing.T) {
 		t.Fatal(err)
 	}
 	self.Port, _ = strconv.Atoi(port)
-	g := group.NewStore(filepath.Join(t.TempDir(), "group.json"), groupSecrets{}, nil, nil)
+	g := group.NewStore(filepath.Join(t.TempDir(), "group.json"), groupSecrets{}, peertest.Remote{}, nil, nil)
 	if err := g.EnsureCreated(self); err != nil {
 		t.Fatal(err)
 	}

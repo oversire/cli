@@ -28,6 +28,7 @@ import (
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
+	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
@@ -555,7 +556,7 @@ func newRig(t *testing.T) *rig {
 	self := wire.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
 	self.Port, err = strconv.Atoi(port)
 	r.must(err)
-	machines := group.NewStore(filepath.Join(root, "state", "group.json"), &secrets{}, nil, nil)
+	machines := group.NewStore(filepath.Join(root, "state", "group.json"), &secrets{}, peertest.Remote{}, nil, nil)
 	r.must(machines.EnsureCreated(self))
 	r.must(machines.Adopt(wire.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: wire.Group{ID: "g1", Home: "mbp",
 		Members: []wire.GroupMember{self, {Machine: "mini", Host: mini.url, Roles: []string{"serve"}}},

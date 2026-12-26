@@ -29,6 +29,7 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
+	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
@@ -181,7 +182,7 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 	index := binding.NewIndex("mbp", nil)
 	clock := func() time.Time { return r.now }
 	home := func() string { return "mbp" }
-	views := machines.NewStore(filepath.Join(r.data, "views.json"), secrets{}, nil, nil)
+	views := machines.NewStore(filepath.Join(r.data, "views.json"), secrets{}, peertest.Remote{}, nil, nil)
 	r.must(views.EnsureCreated(members[0]))
 	for i, member := range members {
 		dir := filepath.Join(r.data, member.Machine)
@@ -234,7 +235,7 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 	}
 	r.on = r.both[len(r.both)-1]
 
-	group := machines.NewStore(filepath.Join(r.data, "group.json"), secrets{}, nil, nil)
+	group := machines.NewStore(filepath.Join(r.data, "group.json"), secrets{}, peertest.Remote{}, nil, nil)
 	r.must(group.EnsureCreated(members[0]))
 	if other {
 		r.must(group.Adopt(wire.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: wire.Group{ID: "g1", Home: "mbp",

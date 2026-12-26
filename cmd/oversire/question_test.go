@@ -14,6 +14,7 @@ import (
 	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/questions"
 	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/store"
@@ -60,7 +61,7 @@ func TestQuestionsAndResultsOfTheDaemon(t *testing.T) {
 	book.Apply(sessions.Patch{ID: "s1", Source: sessions.SourceHook, Runtime: &runtime, State: &state, LastMessage: &message})
 	asks := questions.NewChannel(book, nil, nil, nil, nil)
 	asks.Check(context.Background(), "s1")
-	machines := group.NewStore(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, nil, nil)
+	machines := group.NewStore(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil, nil)
 
 	results := ai.NewOutputs(store.NewCollection[wire.AIOutput](ops, "ai-outputs", func() string { return "mbp" }), time.Now)
 	if err := results.Put("session-status", "OVERSIRE-12", "", aijobs.Record{ID: "r1", Key: "OVERSIRE-12", Reply: aijobs.Reply{State: "done"}}, 10); err != nil {

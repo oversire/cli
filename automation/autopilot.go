@@ -500,7 +500,7 @@ func (p *Pilot) merge(ctx context.Context, l *look, pr *project, key string) err
 			}
 		}
 		err = &group.RemoteError{Code: http.StatusConflict,
-			Message: cmp.Or(strings.Join(files, ", "), res.Error, "The merge did not apply.")}
+			Text: cmp.Or(strings.Join(files, ", "), res.Error, "The merge did not apply.")}
 	}
 	// The review tells what the call did.
 	now, known := p.review(ctx, s.machine, key, wire.ReviewCode)
@@ -515,7 +515,7 @@ func (p *Pilot) merge(ctx context.Context, l *look, pr *project, key string) err
 	note := "The code conflicts with the base branch"
 	var remote *group.RemoteError
 	if errors.As(err, &remote) {
-		note = remote.Message
+		note = remote.Text
 	}
 	return p.stop(ctx, pr, key, queue.StepMerge, stopMergeConflict, note)
 }

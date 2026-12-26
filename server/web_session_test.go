@@ -26,6 +26,7 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/obs"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/websession"
 	"github.com/oversire/cli/wire"
@@ -81,7 +82,7 @@ func newHome(t *testing.T) *home {
 	clock := func() time.Time { return h.now }
 	// The store calls back while it holds its lock, as in the daemon.
 	var sessions *websession.Sessions
-	h.store = group.NewStore(filepath.Join(h.dir, "group.json"), memSecrets{}, clock, func() {
+	h.store = group.NewStore(filepath.Join(h.dir, "group.json"), memSecrets{}, peertest.Remote{}, clock, func() {
 		if sessions != nil {
 			sessions.GroupChanged()
 		}
@@ -89,9 +90,9 @@ func newHome(t *testing.T) *home {
 	if err := h.store.EnsureCreated(wire.GroupMember{Machine: "mbp", Host: "mbp", Addrs: []string{"100.64.0.1"}, Port: 7690}); err != nil {
 		t.Fatal(err)
 	}
-	joins := group.NewJoins(h.store, nil, clock)
+	joins := group.NewJoins(h.store, nil, nil, clock)
 	joins.Rows = &h.rows
-	syncer := group.NewSyncer(h.store, nil, nil)
+	syncer := group.NewSyncer(h.store, nil, nil, nil)
 	syncer.Rows = &h.rows
 	info := func() wire.DaemonInfo { return wire.DaemonInfo{Machine: "mbp"} }
 	srv := server.NewServer(config.ServeConfig{Port: 7690}, info, h.store, nil, nil, nil)
