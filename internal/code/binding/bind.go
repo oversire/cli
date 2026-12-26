@@ -10,28 +10,11 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 )
-
-// Request is what a caller asks for. An empty field takes the default.
-type Request struct {
-	Group       string // a folder or a template with {key}
-	Machine     string
-	Branch      string
-	ShareParent bool
-	Root        string // the workspace root, when there is one already
-}
-
-// Subject is the item that gets a folder. The key of Project is its identifier.
-type Subject struct {
-	Key, Title, Parent string
-	Project            session.ProjectRef
-}
 
 // Options holds what a Binder reads and writes.
 type Options struct {
@@ -173,12 +156,4 @@ func (b *Binder) ReconcileParents(_ context.Context, parent func(key string) (st
 		errs = append(errs, b.o.Records.Put(have.Key, have))
 	}
 	return errors.Join(errs...)
-}
-
-// BranchName fills the branch template of a project. The default is "{key}/{slug}".
-func BranchName(template, key, title string) string {
-	words := strings.FieldsFunc(strings.ToLower(title), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
-	slug := strings.Join(words[:min(len(words), 6)], "-")
-	return strings.NewReplacer("{KEY}", key, "{key}", strings.ToLower(key), "{slug}", slug, "{title}", title).
-		Replace(cmp.Or(template, "{key}/{slug}"))
 }

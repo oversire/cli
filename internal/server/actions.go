@@ -29,4 +29,4 @@ const (
 // NotAllowed is app.NotAllowed. It is a function, so go vet checks the format of each caller.
 func NotAllowed(format string, a ...any) error { return app.NotAllowed(format, a...) }
 
-var Refused = app.Refused
+var Refused = app.Refused //nolint:gochecknoglobals // an alias of a function
