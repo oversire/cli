@@ -245,24 +245,8 @@ func (gt Git) repo(ctx context.Context, g group, name string) (wire.ReviewRepo, 
 		r.Base = "HEAD" // a detached primary checkout; the merge refuses it
 	}
 	cmpRef := gt.baseOf(ctx, g, r)
-	counts, err := gt.Run(ctx, primary, "rev-list", "--left-right", "--count", cmpRef+"..."+r.Branch)
-	if err != nil {
+	if err := gt.countChanges(ctx, &r, primary, cmpRef); err != nil {
 		return r, at, err
-	}
-	if f := strings.Fields(counts); len(f) == 2 {
-		r.Behind, r.Ahead = atoi(f[0]), atoi(f[1])
-	}
-	stat, err := gt.Run(ctx, primary, "diff", "--numstat", cmpRef+"..."+r.Branch)
-	if err != nil {
-		return r, at, err
-	}
-	for _, l := range proc.Lines(stat) {
-		f := strings.SplitN(l, "\t", 3)
-		if len(f) == 3 {
-			r.Added += atoi(f[0])
-			r.Removed += atoi(f[1])
-			r.Files++
-		}
 	}
 	status, err := gt.Run(ctx, wt, "status", "--porcelain")
 	if err != nil {
@@ -292,6 +276,30 @@ func (gt Git) repo(ctx context.Context, g group, name string) (wire.ReviewRepo, 
 		r.Commits, at = parseLog(log)
 	}
 	return r, at, nil
+}
+
+// countChanges sets how far the branch of r is from cmpRef, and the size of its diff.
+func (gt Git) countChanges(ctx context.Context, r *wire.ReviewRepo, primary, cmpRef string) error {
+	counts, err := gt.Run(ctx, primary, "rev-list", "--left-right", "--count", cmpRef+"..."+r.Branch)
+	if err != nil {
+		return err
+	}
+	if f := strings.Fields(counts); len(f) == 2 {
+		r.Behind, r.Ahead = atoi(f[0]), atoi(f[1])
+	}
+	stat, err := gt.Run(ctx, primary, "diff", "--numstat", cmpRef+"..."+r.Branch)
+	if err != nil {
+		return err
+	}
+	for _, l := range proc.Lines(stat) {
+		f := strings.SplitN(l, "\t", 3)
+		if len(f) == 3 {
+			r.Added += atoi(f[0])
+			r.Removed += atoi(f[1])
+			r.Files++
+		}
+	}
+	return nil
 }
 
 // parseLog reads the log records of repo, newest first. It gives the commits and the time of the newest.
