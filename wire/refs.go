@@ -13,17 +13,9 @@ type (
 	RepoRef   = vendors.RepoRef
 	RunRef    = checks.RunRef
 	JobRef    = checks.JobRef
+	// PersonDetail is one person, joined from trackers, code hosts and machines.
+	PersonDetail = vendors.PersonDetail
 )
-
-// PersonDetail is one person, joined from trackers, code hosts and machines.
-type PersonDetail struct {
-	ID       string   `json:"id"`
-	Name     string   `json:"name"`
-	Login    string   `json:"login,omitempty"`
-	Email    string   `json:"email,omitempty"`
-	Sources  []string `json:"sources,omitempty"`
-	Machines []string `json:"machines,omitempty"`
-}
 
 // ChangeRef is a pull request or a merge request.
 type ChangeRef = code.ChangeRef

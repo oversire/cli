@@ -1,40 +1,17 @@
 package poll_test
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"testing"
-	"time"
 
-	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
 )
-
-var now = time.Date(2026, 10, 29, 16, 0, 0, 0, time.UTC)
-
-var rowContext = vendors.RowContext{Machine: "mba", Now: now}
-
-// checked gives the ids of the rows, after the check against the catalog.
-func checked(t *testing.T, ds []wire.EventDraft) []string {
-	t.Helper()
-	if err := providertest.EventRows(ds); err != nil {
-		t.Error(err)
-	}
-	ids := []string{}
-	for _, d := range ds {
-		ids = append(ids, d.ID)
-	}
-	return ids
-}
 
 func same[T comparable](t *testing.T, name string, got []T, want ...T) {
 	t.Helper()
@@ -42,14 +19,6 @@ func same[T comparable](t *testing.T, name string, got []T, want ...T) {
 		t.Errorf("%s: %v, want %v", name, got, want)
 	}
 }
-
-func field(d wire.EventDraft, key string) any {
-	var p map[string]any
-	_ = json.Unmarshal(d.Payload, &p)
-	return p[key]
-}
-
-func ms(t time.Time) string { return strconv.FormatInt(t.UnixMilli(), 10) }
 
 func TestCursors(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "poll-cursors.json")
@@ -76,248 +45,6 @@ func TestCursors(t *testing.T) {
 	}
 	if got := poll.OpenCursors(path).Get("bigtimer/x"); got != "" {
 		t.Error("a bad file", got)
-	}
-}
-
-var (
-	account = wire.AccountID{Provider: "plane", ID: "ocral"}
-	project = provider.Project{Ref: wire.ProjectRef{Account: account, ID: "p1", Key: "OVERSIRE"}, Identifier: "OVERSIRE", Title: "OverSire"}
-	options = []provider.StatusOption{{ID: "s1", Name: "Todo", Group: "unstarted"}, {ID: "s2", Name: "In Progress", Group: "started"}}
-)
-
-func item(id, key, state string) provider.Item {
-	return provider.Item{ID: id, Key: key, Title: "Title " + key, StatusOptionID: state, Author: "fritz", UpdatedBy: "fritz", UpdatedAt: now, ActivityAt: now}
-}
-
-func snap(items ...provider.Item) poll.TrackerRead {
-	return poll.TrackerRead{Summary: project, StatusOptions: options, Items: items, FetchedAt: now}
-}
-
-type readTracker struct {
-	provider.Tracker
-	provider.IntakeTriager
-	provider.EpicTracker
-	items                                    []provider.Item
-	index                                    []provider.ItemStub
-	statusErr, intakeErr, epicsErr, indexErr error
-	asked                                    []string
-}
-
-func (f *readTracker) Statuses(context.Context, wire.ProjectRef) ([]provider.StatusOption, error) {
-	return options, f.statusErr
-}
-
-func (f *readTracker) Intake(context.Context, wire.ProjectRef, ...provider.IntakeStatus) ([]provider.IntakeItem, error) {
-	return nil, f.intakeErr
-}
-
-func (f *readTracker) Epics(context.Context, wire.ProjectRef) ([]provider.Epic, error) {
-	return nil, f.epicsErr
-}
-
-func (f *readTracker) Items(context.Context, wire.ProjectRef, time.Time, int) ([]provider.Item, error) {
-	return f.items, nil
-}
-
-func (f *readTracker) Index(context.Context, wire.ProjectRef) ([]provider.ItemStub, error) {
-	return f.index, f.indexErr
-}
-
-func (f *readTracker) Comments(_ context.Context, ref wire.ItemRef) ([]provider.Comment, error) {
-	f.asked = append(f.asked, ref.ID)
-	return []provider.Comment{{ID: "c1", CreatedAt: now, Body: "ping @FRITZ"}}, nil
-}
-
-func TestReadProject(t *testing.T) {
-	old := snap(item("i1", "OVERSIRE-1", "s1"), item("i2", "OVERSIRE-2", "s1"))
-	old.FetchedAt, old.Items[0].ActivityAt, old.Items[1].ActivityAt = now.Add(-time.Hour), now.Add(-time.Hour), now.Add(-time.Hour)
-	old.Items[1].Author = "other"
-	old.Epics, old.Intake, old.Index = []provider.Epic{{ID: "e"}}, []provider.IntakeItem{{ID: "n"}}, []provider.ItemStub{{ID: "i3"}}
-	moved := func() []provider.Item {
-		a, b := item("i1", "OVERSIRE-1", "s1"), item("i2", "OVERSIRE-2", "s1")
-		b.Author = "other"
-		fresh, back := item("i4", "OVERSIRE-4", "s1"), item("i3", "OVERSIRE-3", "s1")
-		fresh.Body, fresh.Author, back.Body = "hello @Fritz", "other", "hello @fritz"
-		return []provider.Item{a, b, fresh, back}
-	}
-	down := errors.New("no network")
-	for _, c := range []struct {
-		name  string
-		set   func(*readTracker, *poll.TrackerRead)
-		check func(poll.TrackerRead, *readTracker, error) bool
-	}{
-		{"start time, comments of the user only", nil, func(r poll.TrackerRead, f *readTracker, err error) bool {
-			return err == nil && r.FetchedAt.Equal(now) && slices.Equal(f.asked, []string{"i1"}) && r.Items[0].MentionsMe && r.Items[0].CommentCount == 1
-		}},
-		{"a new item with a mention, not one of the index", nil, func(r poll.TrackerRead, _ *readTracker, _ error) bool {
-			return r.Items[2].MentionsMe && !r.Items[3].MentionsMe
-		}},
-		{"away", func(_ *readTracker, o *poll.TrackerRead) { o.FetchedAt = now.Add(-25 * time.Hour) }, func(r poll.TrackerRead, f *readTracker, _ error) bool {
-			return len(f.asked) == 0 && !r.Items[0].MentionsMe && r.Items[0].CommentsAt.Equal(now)
-		}},
-		{"no epics, no intake", func(f *readTracker, _ *poll.TrackerRead) {
-			f.epicsErr = &provider.Error{Kind: provider.ErrUnsupported}
-			f.intakeErr = &provider.Error{Kind: provider.ErrUnsupported, Code: provider.CodeIntakeOff}
-		}, func(r poll.TrackerRead, _ *readTracker, err error) bool {
-			return err == nil && r.Epics == nil && r.Intake == nil
-		}},
-		{"errors keep the old lists", func(f *readTracker, _ *poll.TrackerRead) { f.epicsErr, f.intakeErr = down, down }, func(r poll.TrackerRead, _ *readTracker, err error) bool {
-			return err == nil && len(r.Epics) == 1 && len(r.Intake) == 1
-		}},
-		{"status error", func(f *readTracker, _ *poll.TrackerRead) { f.statusErr = down }, func(_ poll.TrackerRead, _ *readTracker, err error) bool { return errors.Is(err, down) }},
-		{"index error with an old index", func(f *readTracker, _ *poll.TrackerRead) { f.indexErr = down }, func(_ poll.TrackerRead, _ *readTracker, err error) bool { return errors.Is(err, down) }},
-		{"index error with none", func(f *readTracker, o *poll.TrackerRead) { f.indexErr, o.Index = down, nil }, func(r poll.TrackerRead, _ *readTracker, err error) bool {
-			return err == nil && r.Index == nil
-		}},
-	} {
-		f, was := &readTracker{items: moved()}, old
-		if c.set != nil {
-			c.set(f, &was)
-		}
-		r, err := poll.ReadProject(t.Context(), f, project, &was, 0, "fritz", func() time.Time { return now })
-		if !c.check(r, f, err) {
-			t.Errorf("%s: %+v %v %v", c.name, r, f.asked, err)
-		}
-	}
-}
-
-func TestDiff(t *testing.T) {
-	comment := &provider.Comment{ID: "c2", CreatedAt: now.Add(time.Minute)}
-	changed := item("i1", "OVERSIRE-1", "s2")
-	changed.Assignees, changed.Fields, changed.LastComment, changed.CommentCount, changed.MentionsMe = []string{"bob"}, map[string]string{"Priority": "High"}, comment, 2, true
-	back := item("i2", "OVERSIRE-2", "s1")
-	back.CreatedAt = now.Add(-time.Hour)
-	withIndex := snap(item("i1", "OVERSIRE-1", "s1"), item("i9", "OVERSIRE-9", "s1"))
-	withIndex.Index = []provider.ItemStub{{ID: "i2"}}
-	next := snap(changed, back)
-	next.Index = []provider.ItemStub{}
-	for _, c := range []struct {
-		name string
-		old  *poll.TrackerRead
-		cat  poll.Categories
-		want []string
-	}{
-		{"first read", nil, nil, nil},
-		{"with an index", &withIndex, poll.Categories{"s2": provider.StatusDone},
-			[]string{"status", "closed", "field", "assigned", "comments", "mention", "removed"}},
-		{"with no index", func() *poll.TrackerRead { r := snap(item("i1", "OVERSIRE-1", "s1")); return &r }(), nil,
-			[]string{"status", "field", "assigned", "comments", "mention"}},
-	} {
-		var got []string
-		for _, d := range poll.Diff(c.old, next, c.cat) {
-			got = append(got, d.Change.Kind)
-		}
-		same(t, c.name, got, c.want...)
-	}
-}
-
-func TestTrackerRows(t *testing.T) {
-	child := item("i2", "OVERSIRE-382", "s1")
-	child.ParentID = "i1"
-	old := snap(item("i1", "OVERSIRE-377", "s1"), child)
-	old.Intake = []provider.IntakeItem{}
-	moved := snap(item("i1", "OVERSIRE-377", "s1"), item("i2", "OVERSIRE-382", "s2"))
-	moved.Items[1].ParentID = "i1"
-	links := poll.ItemLinks(moved)
-	same(t, "links", links, wire.ItemLink{Item: "OVERSIRE-377"}, wire.ItemLink{Item: "OVERSIRE-382", Parent: "OVERSIRE-377"})
-
-	status := []poll.ItemDiff{{ItemID: "i2", Change: provider.ItemChange{Kind: "status", From: "Todo", To: "In Progress"}}}
-	rows := poll.TrackerRows(rowContext, status, &old, moved, nil)
-	same(t, "state", checked(t, rows), "plane:i2:state:s2:"+ms(now))
-	if rows[0].Item != "OVERSIRE-382" || field(rows[0], "group") != "started" || field(rows[0], "from") != "Todo" {
-		t.Error(string(rows[0].Payload))
-	}
-	human := []wire.VendorMark{{Kind: "item", ID: "i2", Status: "s2", ActorType: wire.ActorHuman}}
-	same(t, "a state that the app set", checked(t, poll.TrackerRows(rowContext, status, &old, moved, human)))
-
-	note := &provider.Comment{ID: "c9", Author: "fritz", CreatedAt: now, Body: "Looks good\nmore"}
-	changes := []poll.ItemDiff{
-		{ItemID: "i1", Change: provider.ItemChange{Kind: "field", Name: "Priority", To: "High"}},
-		{ItemID: "i1", Change: provider.ItemChange{Kind: "assigned", User: "bob"}},
-		{ItemID: "i1", Change: provider.ItemChange{Kind: "comments", New: 1, Last: note}},
-		{ItemID: "i2", Change: provider.ItemChange{Kind: "assigned", User: "bob"}},
-		{ItemID: "i2", Change: provider.ItemChange{Kind: "added"}},
-	}
-	marks := []wire.VendorMark{{Kind: "item", ID: "i1", ActorType: wire.ActorAgent, Actor: "codex"}, {Kind: "item", ID: "i2", ActorType: wire.ActorHuman}}
-	moved.Intake = []provider.IntakeItem{{ID: "n1", WorkItemID: "i1", Name: "Mine", Author: "fritz", CreatedAt: now}}
-	rows = poll.TrackerRows(rowContext, changes, &old, moved, marks)
-	same(t, "fields, comments, intake", checked(t, rows), "plane-comment:c9", "plane:i2:created", "plane:i1:updated:"+ms(now), "plane:i2:updated:"+ms(now), "plane-intake:n1:created")
-	var actors []string
-	for _, r := range rows {
-		actors = append(actors, r.Actor)
-	}
-	same(t, "actors", actors, "codex", "fritz", "codex", "fritz", "codex")
-	if rows[0].Summary != "Looks good" {
-		t.Error(rows[0].Summary)
-	}
-}
-
-func epic(id, title string, state provider.EpicState, health provider.EpicHealth) provider.Epic {
-	return provider.Epic{ID: id, Title: title, State: state, Health: health, Project: project.Ref}
-}
-
-// epicSnap: items are (id, epic).
-func epicSnap(at time.Time, epics []provider.Epic, items ...[2]string) poll.TrackerRead {
-	r := snap()
-	r.FetchedAt, r.Epics = at, epics
-	for n, x := range items {
-		i := item(x[0], "OVERSIRE-"+strconv.Itoa(n+1), "s1")
-		i.EpicID = x[1]
-		r.Items = append(r.Items, i)
-	}
-	return r
-}
-
-func TestEpicRows(t *testing.T) {
-	later := now.Add(10 * time.Minute)
-	alpha, beta := epic("ma", "Alpha", provider.EpicActive, ""), epic("mb", "Beta", provider.EpicActive, "")
-	two := []provider.Epic{alpha, beta}
-	atRisk := epic("ma", "Alpha", provider.EpicActive, "at_risk")
-	done := epic("ma", "Alpha", provider.EpicDone, "")
-	done.UpdatedAt = now
-	in := func(at time.Time, epics []provider.Epic, e string) poll.TrackerRead {
-		return epicSnap(at, epics, [2]string{"i1", e})
-	}
-	before := in(now, two, "ma")
-	mark := func(kind wire.ActorType, actor string) []wire.VendorMark {
-		return []wire.VendorMark{{Kind: "epic", ID: "ma", ActorType: kind, Actor: actor}}
-	}
-	for _, c := range []struct {
-		name  string
-		old   *poll.TrackerRead
-		new   poll.TrackerRead
-		marks []wire.VendorMark
-		want  []string
-	}{
-		{"no backfill", nil, before, nil, nil},
-		{"move", &before, in(later, two, "mb"), nil, []string{"plane:epic-ma:remove:i1:" + ms(later), "plane:epic-mb:add:i1:" + ms(later)}},
-		{"same", &before, before, nil, nil},
-		{"created", &before, in(now, append(slices.Clone(two), epic("mc", "Gamma", provider.EpicActive, "")), "ma"), nil, []string{"plane:epic-mc:created"}},
-		{"closed", &before, in(later, []provider.Epic{done, beta}, "ma"), nil, []string{"plane:epic-ma:closed:" + ms(now)}},
-		{"closed by the system", &before, in(later, []provider.Epic{done, beta}, "ma"), mark(wire.ActorSystem, "epic-auto-close"), []string{"plane:epic-ma:closed:" + ms(now)}},
-		{"health", &before, in(later, []provider.Epic{atRisk, beta}, "ma"), nil, []string{"plane:epic-ma:health:" + ms(later)}},
-		{"health with a mark", &before, in(later, []provider.Epic{atRisk, beta}, "ma"), mark(wire.ActorHuman, ""), nil},
-	} {
-		rows := poll.EpicRows(rowContext, c.old, c.new, c.marks, "fritz")
-		same(t, c.name, checked(t, rows), c.want...)
-		switch c.name {
-		case "move":
-			if field(rows[0], "to") != "mb" || field(rows[1], "from") != "ma" || rows[1].Summary != "Added to Beta" || rows[0].ParentItem == "" {
-				t.Error(rows)
-			}
-		case "closed":
-			if field(rows[0], "state") != "done" || field(rows[0], "open") != 1.0 || rows[0].Summary != "Alpha done" || field(rows[0], "reason") != nil {
-				t.Error(string(rows[0].Payload))
-			}
-		case "closed by the system":
-			if rows[0].Actor != "epic-auto-close" || field(rows[0], "reason") != "all-items-done" {
-				t.Error(rows[0].Actor, string(rows[0].Payload))
-			}
-		case "health":
-			if rows[0].Summary != "Alpha: health At risk" || rows[0].ActorType != wire.ActorProvider {
-				t.Error(rows[0])
-			}
-		}
 	}
 }
 

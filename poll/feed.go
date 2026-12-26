@@ -10,6 +10,7 @@ import (
 
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/code"
+	"github.com/oversire/cli/internal/tracker/source"
 	engine "github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
@@ -355,14 +356,14 @@ func (r *reading) readProject(ctx context.Context) error {
 	if doc, ok := r.p.c.Docs.Project(r.project.Ref); ok {
 		old = &doc
 	}
-	read, err := ReadProject(ctx, t, r.project.Project, old, r.plan.ItemLimit, r.me.Name, r.p.now)
+	read, err := source.ReadProject(ctx, t, r.project.Project, old, r.plan.ItemLimit, r.me.Name, r.p.now)
 	if err != nil {
 		return err
 	}
 	read.Me, read.HasPriority = r.me, provider.Has(t, provider.CapPriority)
 	place := r.project.Ref.StoreKey()
 	marks, commentMarks := r.p.marksOf(place, read.FetchedAt)
-	diffs := Diff(old, read, r.project.Categories)
+	diffs := source.Diff(old, read, r.project.Categories)
 	var comments, others []ItemDiff
 	for _, d := range diffs {
 		if d.Change.Kind == "comments" {
@@ -372,17 +373,17 @@ func (r *reading) readProject(ctx context.Context) error {
 		}
 	}
 	c := r.rowContext()
-	rows := TrackerRows(c, others, old, read, marks)
+	rows := source.TrackerRows(c, others, old, read, marks)
 	// old nil: the intake rows are in the list above.
-	rows = append(rows, TrackerRows(c, comments, nil, read, commentMarks)...)
-	rows = append(rows, EpicRows(c, old, read, marks, r.me.Name)...)
+	rows = append(rows, source.TrackerRows(c, comments, nil, read, commentMarks)...)
+	rows = append(rows, source.EpicRows(c, old, read, marks, r.me.Name)...)
 	// Some vendors write their rows themselves, in the transaction of the change.
 	vendor, _ := r.p.c.Registry.Descriptor(r.account.Provider)
 	rows = slices.DeleteFunc(rows, func(d wire.EventDraft) bool { return vendor.Emitted(d.Kind) })
 	if err := r.write(ctx, rows); err != nil {
 		return err
 	}
-	if links := ItemLinks(read); len(links) > 0 {
+	if links := source.ItemLinks(read); len(links) > 0 {
 		if _, err := r.p.c.Rows.SetLinks(ctx, links); err != nil {
 			return err
 		}
@@ -473,4 +474,9 @@ func (p *Poller) listNext(repo string, ids []string) []string {
 		}
 	}
 	return keys
+}
+
+func parseTime(s string) time.Time {
+	t, _ := time.Parse(time.RFC3339, s)
+	return t
 }

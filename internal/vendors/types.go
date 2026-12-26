@@ -9,6 +9,7 @@ import (
 
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/settings"
 )
 
 type AccountID struct {
@@ -27,6 +28,40 @@ type RepoRef struct {
 	Path    string    `json:"path"` // "org/repo"
 	URL     string    `json:"url"`
 }
+
+// PersonDetail is one person, joined from trackers, code hosts and machines.
+type PersonDetail struct {
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Login    string   `json:"login,omitempty"`
+	Email    string   `json:"email,omitempty"`
+	Sources  []string `json:"sources,omitempty"`
+	Machines []string `json:"machines,omitempty"`
+}
+
+type ProjectRef struct {
+	Account AccountID `json:"account"`
+	ID      string    `json:"id"`
+	Key     string    `json:"key,omitempty"`
+}
+
+type ItemRef struct {
+	Project ProjectRef `json:"project"`
+	ID      string     `json:"id"`
+	Key     string     `json:"key"`
+	URL     string     `json:"url"`
+}
+
+// StoreKey is "<account id>/<id>", the same as ProjectRef.storeKey in the app.
+func (p ProjectRef) StoreKey() string { return p.Account.ID + "/" + p.ID }
+
+// SettingsProject gives the project as the settings functions read it.
+func (p ProjectRef) SettingsProject(identifier string) settings.Project {
+	return settings.Project{Account: p.Account.ID, ID: p.ID, Identifier: identifier}
+}
+
+// ItemAreasID is the store id of the item records (ItemAreas.id(of:) in the app).
+func (r ItemRef) ItemAreasID() string { return r.Project.StoreKey() + "/" + r.ID }
 
 // ProviderEvent is a hint that a subject changed (provider-event.json).
 type ProviderEvent struct {

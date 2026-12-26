@@ -1,4 +1,4 @@
-package provider
+package source
 
 import (
 	"cmp"
@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/wire"
 )
 
 // The JSON keys are those of the mirror bodies.
@@ -23,12 +22,12 @@ type ProjectLogo struct {
 }
 
 type Project struct {
-	Ref        wire.ProjectRef `json:"ref"`
-	Identifier string          `json:"identifier"`
-	Title      string          `json:"title"`
-	URL        string          `json:"url"`
-	Closed     bool            `json:"closed"`
-	Logo       *ProjectLogo    `json:"logo,omitempty"`
+	Ref        vendors.ProjectRef `json:"ref"`
+	Identifier string             `json:"identifier"`
+	Title      string             `json:"title"`
+	URL        string             `json:"url"`
+	Closed     bool               `json:"closed"`
+	Logo       *ProjectLogo       `json:"logo,omitempty"`
 }
 
 type StatusCategory string
@@ -89,7 +88,7 @@ func (o StatusOption) Category() StatusCategory {
 }
 
 // Priorities is urgent first, none last.
-var Priorities = []StatusOption{
+var Priorities = []StatusOption{ //nolint:gochecknoglobals // a fixed table that no code changes
 	{ID: "urgent", Name: "Urgent", Color: "#EF4444"},
 	{ID: "high", Name: "High", Color: "#F97316"},
 	{ID: "medium", Name: "Medium", Color: "#EAB308"},
@@ -152,8 +151,8 @@ func (i Item) Mine(me string) bool {
 }
 
 // Ref is the ref of the item in the project p.
-func (i Item) Ref(p wire.ProjectRef) wire.ItemRef {
-	return wire.ItemRef{Project: p, ID: i.ID, Key: i.Key, URL: i.URL}
+func (i Item) Ref(p vendors.ProjectRef) vendors.ItemRef {
+	return vendors.ItemRef{Project: p, ID: i.ID, Key: i.Key, URL: i.URL}
 }
 
 type ItemStub struct {
@@ -213,20 +212,28 @@ func (c ItemChange) Text() string {
 	case "unassigned":
 		return "Unassigned " + c.User
 	case "comments":
-		if c.New != 1 {
-			return fmt.Sprintf("%d new comments", c.New)
-		}
-		if c.Last == nil || c.Last.Author == "" {
-			return "New comment by someone"
-		}
-		return "New comment by " + c.Last.Author
+		return c.commentsText()
 	case "away":
-		if c.Items == 1 {
-			return "1 item changed while you were away"
-		}
-		return fmt.Sprintf("%d items changed while you were away", c.Items)
+		return c.awayText()
 	}
 	return ""
+}
+
+func (c ItemChange) commentsText() string {
+	if c.New != 1 {
+		return fmt.Sprintf("%d new comments", c.New)
+	}
+	if c.Last == nil || c.Last.Author == "" {
+		return "New comment by someone"
+	}
+	return "New comment by " + c.Last.Author
+}
+
+func (c ItemChange) awayText() string {
+	if c.Items == 1 {
+		return "1 item changed while you were away"
+	}
+	return fmt.Sprintf("%d items changed while you were away", c.Items)
 }
 
 func (c ItemChange) MarshalJSON() ([]byte, error) {
@@ -241,7 +248,7 @@ func (c *ItemChange) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	if len(m) != 1 {
-		return Decoding("an item change has one kind")
+		return vendors.Decoding("an item change has one kind")
 	}
 	for kind, v := range m {
 		*c = ItemChange(v)
@@ -306,10 +313,10 @@ type IntakeActionKind string // accept decline snooze duplicate delete pending u
 
 type IntakeAction struct {
 	Kind        IntakeActionKind
-	Until       time.Time           // snooze
-	DuplicateOf string              // duplicate: work item id
-	Patch       wire.ItemPatch      // update
-	Relations   []wire.ItemRelation // update
+	Until       time.Time      // snooze
+	DuplicateOf string         // duplicate: work item id
+	Patch       ItemPatch      // update
+	Relations   []ItemRelation // update
 }
 
 type Attachment struct {
@@ -359,7 +366,7 @@ type Epic struct {
 	StartDate   time.Time            `json:"startDate,omitzero"`
 	TargetDate  time.Time            `json:"targetDate,omitzero"`
 	URL         string               `json:"url"`
-	Project     wire.ProjectRef      `json:"project"`
+	Project     vendors.ProjectRef   `json:"project"`
 	CreatedAt   time.Time            `json:"createdAt,omitzero"`
 	UpdatedAt   time.Time            `json:"updatedAt,omitzero"`
 	LinkedAt    map[string]time.Time `json:"linkedAt,omitempty"`
@@ -395,25 +402,25 @@ type EpicPatch struct {
 }
 
 type ProjectMember struct {
-	Person wire.PersonRef `json:"person"`
-	Role   string         `json:"role,omitempty"`
+	Person vendors.PersonRef `json:"person"`
+	Role   string            `json:"role,omitempty"`
 }
 
 // ProjectSettings: the lists and Features are never nil.
 type ProjectSettings struct {
-	Name             string          `json:"name"`
-	Key              string          `json:"key,omitempty"`
-	Description      string          `json:"description,omitempty"`
-	Logo             *ProjectLogo    `json:"logo,omitempty"`
-	Lead             *wire.PersonRef `json:"lead,omitempty"`
-	DefaultAssignee  *wire.PersonRef `json:"defaultAssignee,omitempty"`
-	Visibility       string          `json:"visibility,omitempty"` // public, private
-	Statuses         []StatusOption  `json:"statuses"`
-	Labels           []StatusOption  `json:"labels"`
-	Priorities       []string        `json:"priorities"`
-	Members          []ProjectMember `json:"members"`
-	Features         map[string]bool `json:"features"` // iterations modules intake pages estimates timeTracking
-	ReadOnlyFeatures []string        `json:"readOnlyFeatures"`
+	Name             string             `json:"name"`
+	Key              string             `json:"key,omitempty"`
+	Description      string             `json:"description,omitempty"`
+	Logo             *ProjectLogo       `json:"logo,omitempty"`
+	Lead             *vendors.PersonRef `json:"lead,omitempty"`
+	DefaultAssignee  *vendors.PersonRef `json:"defaultAssignee,omitempty"`
+	Visibility       string             `json:"visibility,omitempty"` // public, private
+	Statuses         []StatusOption     `json:"statuses"`
+	Labels           []StatusOption     `json:"labels"`
+	Priorities       []string           `json:"priorities"`
+	Members          []ProjectMember    `json:"members"`
+	Features         map[string]bool    `json:"features"` // iterations modules intake pages estimates timeTracking
+	ReadOnlyFeatures []string           `json:"readOnlyFeatures"`
 }
 
 type SettingsField string // name description logo lead defaultAssignee visibility features labels statuses
@@ -427,5 +434,3 @@ type SettingsPatch struct {
 	Features                                             map[string]bool
 	NewLabels                                            []LabelDraft
 }
-
-type Webhook = vendors.Webhook
