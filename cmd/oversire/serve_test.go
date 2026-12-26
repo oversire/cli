@@ -23,11 +23,12 @@ import (
 	"github.com/oversire/cli/internal/adapter/orca"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/pace"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/hooks"
-	"github.com/oversire/cli/pace"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/worker"
 )
 
 // TestServeFeatures starts a test daemon with its own folder and port. whoami lists the CI features,
@@ -472,6 +473,46 @@ func TestPaceBindMapsEachKind(t *testing.T) {
 		t.Fatalf("after the go: %+v", w)
 	}
 }
+
+// The pace gets the facts of the worker records and of the runs, and its escalation has the reason pace.
+func TestPaceReadsWorkersAndRuns(t *testing.T) {
+	dir, at := t.TempDir(), time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	if err := worker.NewStore(dir).Save(worker.Record{Session: "w1", Key: "work:OVERSIRE-1", Harness: "claude", State: worker.StateWorking, UpdatedAt: at}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := workerFolder(dir).List()
+	want := []pace.WorkerRecord{{Session: "w1", Harness: "claude", Item: "OVERSIRE-1", State: pace.WorkerWorking, UpdatedAt: at}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("records %+v, %v", got, err)
+	}
+	asks := &spyAsks{}
+	if err := (paceWorkers{asks}).Escalate(context.Background(), "w1", "No work."); err != nil || asks.reason != worker.ReasonPace {
+		t.Fatalf("escalation %q, %v", asks.reason, err)
+	}
+	runs := paceRuns{fakeRunbookRuns{
+		"rb_1": {Item: wire.ItemRef{Key: "OVERSIRE-5"}, Origin: wire.RunOriginAutopilot},
+		"rb_2": {Item: wire.ItemRef{Key: "OVERSIRE-6"}},
+	}}
+	for id, want := range map[string]bool{"rb_1": true, "rb_2": false, "rb_3": false} {
+		if key, ok := runs.AutopilotItem(id); ok != want || ok && key != "OVERSIRE-5" {
+			t.Errorf("%s: %q %v", id, key, ok)
+		}
+	}
+}
+
+type spyAsks struct {
+	workerAsks
+	reason worker.EscalationReason
+}
+
+func (s *spyAsks) Escalate(_ context.Context, _, _ string, reason worker.EscalationReason) error {
+	s.reason = reason
+	return nil
+}
+
+type fakeRunbookRuns map[string]wire.RunbookRun
+
+func (f fakeRunbookRuns) Get(id string) (wire.RunbookRun, bool) { run, ok := f[id]; return run, ok }
 
 // A bind on the home is in the index, and calls the sender of the bindings page.
 func TestFollowBindings(t *testing.T) {

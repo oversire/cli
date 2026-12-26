@@ -8,6 +8,7 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/launch"
+	"github.com/oversire/cli/internal/flow/pace"
 	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/flow/worker"
 	"github.com/oversire/cli/internal/session"
@@ -198,13 +199,8 @@ const (
 	KindAlertChannelPaused  = "alert.channel_paused"
 )
 
-// The pace kinds. Contract: pace.json.
-const (
-	KindPaceChanged = "pace.changed"
-	KindPaceHeld    = "pace.held"
-	KindPaceParked  = "pace.parked"
-	KindPaceWoke    = "pace.woke"
-)
+// The pace kind that automation writes. Contract: pace.json.
+const KindPaceHeld = pace.KindPaceHeld
 
 // The Verify kinds. Contract: verify-run.json.
 const (

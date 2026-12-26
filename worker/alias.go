@@ -17,7 +17,6 @@ type (
 	Record           = worker.Record
 	StartRequest     = worker.StartRequest
 	Started          = worker.Started
-	State            = worker.State
 	Wake             = worker.Wake
 	WakeReason       = worker.WakeReason
 )
@@ -33,8 +32,7 @@ const (
 
 	ReasonPace = worker.ReasonPace
 
-	StateAwaitingCheck = worker.StateAwaitingCheck
-	StateWorking       = worker.StateWorking
+	StateWorking = worker.StateWorking
 
 	WakeDone  = worker.WakeDone
 	WakeInput = worker.WakeInput
