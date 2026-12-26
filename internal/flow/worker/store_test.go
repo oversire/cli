@@ -66,7 +66,7 @@ func TestStoreSaveErrorKeepsTheOldRecord(t *testing.T) {
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Chmod(dir, 0o700)
+	defer func() { _ = os.Chmod(dir, 0o700) }()
 	if err := s.Save(Record{Session: "s1", Note: "b"}); err == nil {
 		t.Fatal("Save in a read-only folder must fail")
 	}
@@ -168,14 +168,14 @@ func TestEngineRunWithRoutesHasNoRace(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { r.e.Run(ctx); close(done) }()
+	go func() { _ = r.e.Run(ctx); close(done) }()
 	var wg sync.WaitGroup
 	deadline := time.Now().Add(100 * time.Millisecond)
 	for _, fn := range []func(){
-		func() { r.e.Commit("s1", "overseer", 2) },
-		func() { r.e.Wait(ctx, "s1", 5*time.Millisecond) },
-		func() { r.e.Get("s1") },
-		func() { r.e.Stop(ctx, "s1") },
+		func() { _ = r.e.Commit("s1", "overseer", 2) },
+		func() { _, _ = r.e.Wait(ctx, "s1", 5*time.Millisecond) },
+		func() { _, _ = r.e.Get("s1") },
+		func() { _ = r.e.Stop(ctx, "s1") },
 	} {
 		wg.Add(1)
 		go func() {

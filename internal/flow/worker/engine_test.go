@@ -309,7 +309,7 @@ func TestReadGivesTheTurnsAfterTheCursorOfTheReader(t *testing.T) {
 	if empty, _ := r.e.Read(ctx, "s1", "fresh", 0); len(empty.Turns) != 6 {
 		t.Fatalf("a new reader starts at 0: %+v", empty)
 	}
-	r.e.Commit("s1", "overseer", 6)
+	_ = r.e.Commit("s1", "overseer", 6)
 	if none, err := r.e.Read(ctx, "s1", "overseer", 0); err != nil || none.Turns == nil || len(none.Turns) != 0 || none.Next != 6 {
 		t.Fatalf("no new turns %+v %v", none, err)
 	}
@@ -447,7 +447,7 @@ func TestHeaderTakesTheGroupFromTheRepo(t *testing.T) {
 	}
 	// A session outside a group asks for no diff.
 	r2 := newRig(t, nil, live("s2", "work:X-1"))
-	r2.e.Read(context.Background(), "s2", "overseer", 0)
+	_, _ = r2.e.Read(context.Background(), "s2", "overseer", 0)
 	if len(r2.diff.calls) != 0 {
 		t.Fatalf("calls %v", r2.diff.calls)
 	}

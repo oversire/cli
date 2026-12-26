@@ -56,7 +56,7 @@ func TestRoutesReadAndCommit(t *testing.T) {
 		t.Fatalf("commit %d", code)
 	}
 	code, body = send(t, "GET", base+"/v1/workers/s1/read?reader=overseer", "")
-	if json.Unmarshal([]byte(body), &got); code != 200 || !worker.EqualInts(worker.Seqs(got.Turns), []int{4, 5}) {
+	if _ = json.Unmarshal([]byte(body), &got); code != 200 || !worker.EqualInts(worker.Seqs(got.Turns), []int{4, 5}) {
 		t.Fatalf("%d %s", code, body)
 	}
 
