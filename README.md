@@ -2125,6 +2125,10 @@ The layout:
 | `internal/agent/accountimport` | The import of wrapper scripts: the scan, the plan and the writes through the routes of the daemon. |
 | `internal/usage` | The usage, span and price types, the time math, the tie math, and the store of the usage rows and spans on `telemetry.db`, with its retention. |
 | `internal/flow/orders` | The work orders and the messages of the hub, the one run path of each order (`Runner`), the allow list and the event rows of the claims. |
+| `internal/flow/pace` | The types of the pace of the agent accounts and the pace rule of a prompt. |
+| `internal/flow/runbook` | The types of the runbook runs and of the runbooks of a project. |
+| `internal/flow/snap` | The types of the screenshot baskets of the home. |
+| `internal/flow/launch` | The types of a start of a session: a new session, its choices and the agent link of an item. |
 | `internal/code/wtgroup` | The folders of a worktree group. |
 | `internal/code/binding` | The bindings of items to worktrees and the worktree scan. |
 | `internal/code/review` | The types of the review gate. |
