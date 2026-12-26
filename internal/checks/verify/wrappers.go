@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/gitremote"
-	"github.com/oversire/cli/wire"
 )
 
 const wrapperEvery = 10 * time.Minute
@@ -113,7 +113,7 @@ func (s *WrapperSync) Poke() {
 
 // Run reads the settings of each repo at the start, each 10 min and after Poke.
 // gitDirs gives the common git folders. An error of home keeps the old entry of that folder.
-func (s *WrapperSync) Run(ctx context.Context, gitDirs func() []string, settings func(ctx context.Context, repo string) (wire.VerifyRepoSettings, error)) error {
+func (s *WrapperSync) Run(ctx context.Context, gitDirs func() []string, settings func(ctx context.Context, repo string) (checks.VerifyRepoSettings, error)) error {
 	t := time.NewTimer(time.Minute) // the git watcher scans first
 	defer t.Stop()
 	for {
@@ -128,7 +128,7 @@ func (s *WrapperSync) Run(ctx context.Context, gitDirs func() []string, settings
 	}
 }
 
-func (s *WrapperSync) check(ctx context.Context, dirs []string, settings func(ctx context.Context, repo string) (wire.VerifyRepoSettings, error)) {
+func (s *WrapperSync) check(ctx context.Context, dirs []string, settings func(ctx context.Context, repo string) (checks.VerifyRepoSettings, error)) {
 	next := Wrappers{Dirs: map[string]WrapperRepo{}}
 	for _, d := range dirs {
 		key, ok := realDir(d)

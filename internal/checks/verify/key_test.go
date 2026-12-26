@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 // repo makes a git repo with one commit.
@@ -60,7 +60,7 @@ func keyer(t *testing.T) *Keyer { return NewKeyer(NewGit(), nil, t.TempDir()) }
 
 func input(t *testing.T, k *Keyer, dir string, env map[string]string, names ...string) Input {
 	t.Helper()
-	in, err := k.Input(context.Background(), wire.VerifyRequest{Argv: []string{"go", "test"}, Dir: dir, Env: env}, names)
+	in, err := k.Input(context.Background(), checks.VerifyRequest{Argv: []string{"go", "test"}, Dir: dir, Env: env}, names)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,14 +91,14 @@ func TestKeyChangesWithAnEdit(t *testing.T) {
 		t.Fatal("an untracked file gave the same key")
 	}
 	// The command is part of the key.
-	other, err := k.Input(context.Background(), wire.VerifyRequest{Argv: []string{"go", "vet"}, Dir: dir}, nil)
+	other, err := k.Input(context.Background(), checks.VerifyRequest{Argv: []string{"go", "vet"}, Dir: dir}, nil)
 	if err != nil || other.Key() == edited.Key() {
 		t.Fatal("another command gave the same key")
 	}
 }
 
 func TestKeyNotARepo(t *testing.T) {
-	_, err := keyer(t).Input(context.Background(), wire.VerifyRequest{Argv: []string{"x"}, Dir: t.TempDir()}, nil)
+	_, err := keyer(t).Input(context.Background(), checks.VerifyRequest{Argv: []string{"x"}, Dir: t.TempDir()}, nil)
 	var nr *NotRepoError
 	if !errorsAs(err, &nr) || !strings.HasSuffix(err.Error(), " is not in a git repository.") {
 		t.Fatalf("err %v", err)
@@ -154,9 +154,9 @@ func TestKeyEnvValueIsHashed(t *testing.T) {
 }
 
 func TestKeyToolchainChange(t *testing.T) {
-	a := Input{Argv: []string{"go", "test"}, Toolchains: []wire.VerifyToolchain{{Name: "go", Version: "go1.26.0"}}}
+	a := Input{Argv: []string{"go", "test"}, Toolchains: []checks.VerifyToolchain{{Name: "go", Version: "go1.26.0"}}}
 	b := a
-	b.Toolchains = []wire.VerifyToolchain{{Name: "go", Version: "go1.26.1"}}
+	b.Toolchains = []checks.VerifyToolchain{{Name: "go", Version: "go1.26.1"}}
 	if a.Key() == b.Key() {
 		t.Fatal("a new toolchain gave the same key")
 	}
@@ -222,14 +222,14 @@ func samePath(a, b string) bool {
 
 func TestKeyUnchangedWithoutPins(t *testing.T) {
 	in := Input{Dir: "sub", Argv: []string{"npm", "test"}, Repo: "oversire/cloud", Tree: "abc123",
-		Toolchains: []wire.VerifyToolchain{{Name: "daemon", Version: "darwin/arm64"}, {Name: "node", Version: "v22.19.0"}},
+		Toolchains: []checks.VerifyToolchain{{Name: "daemon", Version: "darwin/arm64"}, {Name: "node", Version: "v22.19.0"}},
 		Locks:      map[string]string{"package-lock.json": "b1"}, Env: map[string]string{"MODE": ""}, Full: true}
 	// The value comes from the code before the Source field.
 	const want = "8e48a5fe5ce17b07e72b52046e81149a99999a539a0d3a7a2e51e9cddbf06806"
 	if got := in.Key(); got != want {
 		t.Fatalf("key %s", got)
 	}
-	in.Toolchains[1] = wire.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}
+	in.Toolchains[1] = checks.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}
 	if in.Key() == want {
 		t.Fatal("a pin does not change the key")
 	}

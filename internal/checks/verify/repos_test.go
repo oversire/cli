@@ -6,19 +6,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/testmap"
 	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/wire"
 )
 
 // pass is a passed full run of o/r on tree t1.
-func pass(id, path, command string) wire.VerifyRun {
-	r := run(id, "k"+id, wire.VerifyPassed, t0)
+func pass(id, path, command string) checks.VerifyRun {
+	r := run(id, "k"+id, checks.VerifyPassed, t0)
 	r.Tree, r.Full, r.Path, r.Command, r.DurationMs = "t1", true, path, command, 90000
 	return r
 }
 
-func addRuns(t *testing.T, l *Ledger, runs ...wire.VerifyRun) {
+func addRuns(t *testing.T, l *Ledger, runs ...checks.VerifyRun) {
 	t.Helper()
 	for _, r := range runs {
 		if err := l.Merge(context.Background(), r); err != nil {
@@ -27,8 +27,8 @@ func addRuns(t *testing.T, l *Ledger, runs ...wire.VerifyRun) {
 	}
 }
 
-func settings(jobs ...wire.VerifyJobCover) wire.VerifyRepoSettings {
-	return wire.VerifyRepoSettings{Repo: "o/r", PushCheck: wire.PushCheckWarn, Jobs: jobs}
+func settings(jobs ...checks.VerifyJobCover) checks.VerifyRepoSettings {
+	return checks.VerifyRepoSettings{Repo: "o/r", PushCheck: checks.PushCheckWarn, Jobs: jobs}
 }
 
 func TestRepoSettingsDefaultWarn(t *testing.T) {
@@ -38,7 +38,7 @@ func TestRepoSettingsDefaultWarn(t *testing.T) {
 	}
 	defer b.Close()
 	s, err := b.Settings("o/r")
-	if err != nil || s.PushCheck != wire.PushCheckWarn || len(s.Jobs) != 0 {
+	if err != nil || s.PushCheck != checks.PushCheckWarn || len(s.Jobs) != 0 {
 		t.Fatalf("%+v %v", s, err)
 	}
 }
@@ -46,7 +46,7 @@ func TestRepoSettingsDefaultWarn(t *testing.T) {
 func TestCoveredAllCommands(t *testing.T) {
 	ctx := context.Background()
 	l, _ := testLedger(t)
-	s := settings(wire.VerifyJobCover{Job: "test", Commands: []string{"go test ./...", "go vet ./..."}})
+	s := settings(checks.VerifyJobCover{Job: "test", Commands: []string{"go test ./...", "go vet ./..."}})
 	addRuns(t, l, pass("vr_1", "", "go test ./..."))
 	if c, m, err := l.Covered(ctx, "o/r", "t1", s); err != nil || len(c) != 0 || len(m) != 1 || m[0] != "test" {
 		t.Fatalf("one command: %v %v %v", c, m, err)
@@ -65,11 +65,11 @@ func TestCoveredNotByFailedOrPartial(t *testing.T) {
 	ctx := context.Background()
 	l, _ := testLedger(t)
 	failed := pass("vr_1", "", "go test ./...")
-	failed.State = wire.VerifyFailed
+	failed.State = checks.VerifyFailed
 	partial := pass("vr_2", "", "go test ./...")
 	partial.Full = false
 	addRuns(t, l, failed, partial)
-	s := settings(wire.VerifyJobCover{Job: "test", Commands: []string{"go test ./..."}}, wire.VerifyJobCover{Workflow: "CI", Job: "*"})
+	s := settings(checks.VerifyJobCover{Job: "test", Commands: []string{"go test ./..."}}, checks.VerifyJobCover{Workflow: "CI", Job: "*"})
 	if c, m, _ := l.Covered(ctx, "o/r", "t1", s); len(c) != 0 || len(m) != 2 || m[1] != "CI" {
 		t.Fatalf("%v %v", c, m)
 	}
@@ -79,7 +79,7 @@ func TestCoveredDirMatters(t *testing.T) {
 	ctx := context.Background()
 	l, _ := testLedger(t)
 	addRuns(t, l, pass("vr_1", "", "go test ./..."))
-	s := settings(wire.VerifyJobCover{Job: "test", Commands: []string{"cli:go test ./..."}})
+	s := settings(checks.VerifyJobCover{Job: "test", Commands: []string{"cli:go test ./..."}})
 	if c, _, _ := l.Covered(ctx, "o/r", "t1", s); len(c) != 0 {
 		t.Fatalf("root run covers cli: %v", c)
 	}
@@ -92,7 +92,7 @@ func TestCoveredDirMatters(t *testing.T) {
 func TestPushCheckWithNoJobsNeedsOnePass(t *testing.T) {
 	ctx := context.Background()
 	l, _ := testLedger(t)
-	if a, _ := l.PushCheck(ctx, "t1", settings()); a.Covered || a.Mode != wire.PushCheckWarn {
+	if a, _ := l.PushCheck(ctx, "t1", settings()); a.Covered || a.Mode != checks.PushCheckWarn {
 		t.Fatalf("%+v", a)
 	}
 	addRuns(t, l, pass("vr_1", "", "make check"))
@@ -104,7 +104,7 @@ func TestPushCheckWithNoJobsNeedsOnePass(t *testing.T) {
 func TestAddStatusOnce(t *testing.T) {
 	ctx := context.Background()
 	l, _ := testLedger(t)
-	s := wire.VerifyStatus{Repo: "o/r", SHA: "abc", Job: "test", State: "success", Run: "vr_1", At: t0}
+	s := checks.VerifyStatus{Repo: "o/r", SHA: "abc", Job: "test", State: "success", Run: "vr_1", At: t0}
 	if added, err := l.AddStatus(ctx, s); !added || err != nil {
 		t.Fatalf("%v %v", added, err)
 	}
@@ -122,9 +122,9 @@ func TestAddStatusOnce(t *testing.T) {
 	}
 }
 
-type fixedSettings map[string]wire.VerifyRepoSettings
+type fixedSettings map[string]checks.VerifyRepoSettings
 
-func (f fixedSettings) Settings(repo string) (wire.VerifyRepoSettings, error) {
+func (f fixedSettings) Settings(repo string) (checks.VerifyRepoSettings, error) {
 	if s, ok := f[repo]; ok {
 		return s, nil
 	}
@@ -135,7 +135,7 @@ func TestPostStatusConflict(t *testing.T) {
 	l, _ := testLedger(t)
 	g := &fakeGroup{self: "mbp", home: "mbp"}
 	srv := serve(t, NewRepoRoutes(l, fixedSettings{}, webserver.NewForward(g, http.DefaultClient), func() string { return "mbp" }).Routes())
-	s := wire.VerifyStatus{Repo: "o/r", SHA: "abc", Job: "test", State: "success", Run: "vr_1", At: t0}
+	s := checks.VerifyStatus{Repo: "o/r", SHA: "abc", Job: "test", State: "success", Run: "vr_1", At: t0}
 	if code := call(t, "POST", srv.URL+"/v1/verify/statuses", "tok-mba", s, nil); code != http.StatusCreated {
 		t.Fatalf("first %d", code)
 	}
@@ -145,7 +145,7 @@ func TestPostStatusConflict(t *testing.T) {
 	if code := call(t, "POST", srv.URL+"/v1/verify/statuses", "app", s, nil); code != http.StatusForbidden {
 		t.Fatalf("app %d", code)
 	}
-	var page wire.VerifyStatusesPage
+	var page checks.VerifyStatusesPage
 	if code := call(t, "GET", srv.URL+"/v1/verify/statuses?repo=o/r&sha=abc", "app", nil, &page); code != 200 || len(page.Statuses) != 1 || page.Statuses[0].Machine != "mba" {
 		t.Fatalf("%d %+v", code, page)
 	}

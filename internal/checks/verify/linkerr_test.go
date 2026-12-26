@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/wire"
 )
 
 // scriptRunner gives one step for each call.
@@ -40,13 +40,13 @@ func linkRig(t *testing.T, steps ...func(s proc.Spec) proc.Result) (*rig, *scrip
 	return r, sr, slot
 }
 
-func (r *rig) accept(t *testing.T, argv []string, slot string, withSlot bool) wire.VerifyRun {
+func (r *rig) accept(t *testing.T, argv []string, slot string, withSlot bool) checks.VerifyRun {
 	t.Helper()
 	var prepare func(context.Context) (Prepared, error)
 	if withSlot {
 		prepare = func(context.Context) (Prepared, error) { return Prepared{Dir: slot, Cleanup: func() {}}, nil }
 	}
-	rn := run("vr_link", "klink", wire.VerifyQueued, t0)
+	rn := run("vr_link", "klink", checks.VerifyQueued, t0)
 	rn.Tool = "swift test"
 	if err := r.b.Accept(context.Background(), rn, argv, nil, "", "", func() {}, prepare); err != nil {
 		t.Fatal(err)
@@ -69,7 +69,7 @@ func TestLinkErrorRetriesClean(t *testing.T) {
 	}
 	r, sr, slot := linkRig(t, linkFail, pass)
 	done := r.accept(t, []string{"swift", "test", "--filter", "A"}, slot, true)
-	if done.State != wire.VerifyPassed || sr.calls != 2 || len(gone) != 2 || gone[0] || !gone[1] {
+	if done.State != checks.VerifyPassed || sr.calls != 2 || len(gone) != 2 || gone[0] || !gone[1] {
 		t.Fatalf("state %v calls %d build folder gone %v", done.State, sr.calls, gone)
 	}
 	log, err := r.logs.Tail("vr_link", 20)
@@ -84,7 +84,7 @@ func TestLinkErrorRetriesOnlyOnce(t *testing.T) {
 		os.MkdirAll(filepath.Join(s.Dir, ".build"), 0o755)
 		return proc.Result{Exit: 1}
 	})
-	if done := r.accept(t, []string{"swift", "test"}, slot, true); done.State != wire.VerifyFailed || sr.calls != 2 {
+	if done := r.accept(t, []string{"swift", "test"}, slot, true); done.State != checks.VerifyFailed || sr.calls != 2 {
 		t.Fatalf("state %v calls %d", done.State, sr.calls)
 	}
 }
@@ -94,7 +94,7 @@ func TestLinkErrorNoRetryOutsideASlot(t *testing.T) {
 		io.WriteString(s.Out, "Undefined symbols\n")
 		return proc.Result{Exit: 1}
 	})
-	if done := r.accept(t, []string{"swift", "test"}, slot, false); done.State != wire.VerifyFailed || sr.calls != 1 {
+	if done := r.accept(t, []string{"swift", "test"}, slot, false); done.State != checks.VerifyFailed || sr.calls != 1 {
 		t.Fatalf("state %v calls %d", done.State, sr.calls)
 	}
 	if _, err := os.Stat(filepath.Join(slot, ".build")); err != nil {

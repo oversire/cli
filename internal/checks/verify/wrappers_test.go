@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 // wrapRepo makes a repo with a .git folder and a linked worktree. It gives the real paths.
@@ -95,10 +95,10 @@ type fakeSettings struct {
 	err   error
 }
 
-func (f *fakeSettings) get(_ context.Context, repo string) (wire.VerifyRepoSettings, error) {
+func (f *fakeSettings) get(_ context.Context, repo string) (checks.VerifyRepoSettings, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return wire.VerifyRepoSettings{Repo: repo, Wrappers: f.paths[repo]}, f.err
+	return checks.VerifyRepoSettings{Repo: repo, Wrappers: f.paths[repo]}, f.err
 }
 
 func TestWrapperSyncWrites(t *testing.T) {

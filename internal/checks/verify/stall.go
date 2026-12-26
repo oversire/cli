@@ -7,8 +7,9 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/obs"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 const (
@@ -104,7 +105,7 @@ func (w *stallWatch) idle(now time.Time) time.Duration { return now.Sub(w.movedA
 
 // StallRows writes the verify.run.stalled row. The broker finds it with a type check on rows, as it does for ToolRows.
 type StallRows interface {
-	OnStalled(ctx context.Context, run wire.VerifyRun, s wire.DaemonSession, episode int, idle time.Duration)
+	OnStalled(ctx context.Context, run checks.VerifyRun, s session.DaemonSession, episode int, idle time.Duration)
 }
 
 // watched gives the running runs that have a command, and the process of each command.
@@ -112,7 +113,7 @@ func (b *Broker) watched() (runs []*liveRun, pids []int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, l := range b.live {
-		if l.run.State == wire.VerifyRunning && l.watch.pid > 0 {
+		if l.run.State == checks.VerifyRunning && l.watch.pid > 0 {
 			runs, pids = append(runs, l), append(pids, l.watch.pid)
 		}
 	}
@@ -139,7 +140,7 @@ func (b *Broker) watchStalls(ctx context.Context) {
 	b.mu.Lock()
 	for i, l := range runs {
 		tree, ok := trees[pids[i]]
-		if !ok || l.watch.pid != pids[i] || l.run.State != wire.VerifyRunning {
+		if !ok || l.watch.pid != pids[i] || l.run.State != checks.VerifyRunning {
 			continue
 		}
 		l.watch.sampled(tree, now)
@@ -160,16 +161,16 @@ func (b *Broker) watchStalls(ctx context.Context) {
 	}
 	lock := b.screen(ctx)
 	for _, l := range stalled {
-		b.setStall(ctx, l, &wire.VerifyStall{Since: since[l].UTC(), Hint: lock.hint(b.o.StallAfter, b.o.Machine), ScreenLocked: lock == lockOn})
+		b.setStall(ctx, l, &checks.VerifyStall{Since: since[l].UTC(), Hint: lock.hint(b.o.StallAfter, b.o.Machine), ScreenLocked: lock == lockOn})
 	}
 }
 
 // setStall sets the stall mark of a running run, or clears it with nil. A new mark starts an episode and writes a row.
 // A mark that does not change does nothing.
-func (b *Broker) setStall(ctx context.Context, l *liveRun, s *wire.VerifyStall) {
+func (b *Broker) setStall(ctx context.Context, l *liveRun, s *checks.VerifyStall) {
 	ctx = obs.WithTrace(context.WithoutCancel(ctx), l.trace)
 	b.mu.Lock()
-	if l.ending || b.live[l.run.ID] != l || l.run.State != wire.VerifyRunning || l.run.Stall.Equal(s) {
+	if l.ending || b.live[l.run.ID] != l || l.run.State != checks.VerifyRunning || l.run.Stall.Equal(s) {
 		b.mu.Unlock()
 		return
 	}

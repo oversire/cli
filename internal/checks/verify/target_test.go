@@ -22,8 +22,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/wire"
 )
 
 const testKey = "abababababababababababababababababababababababababababababababab"
@@ -114,7 +114,7 @@ func (r *targetRig) send(t *testing.T, id string, files bool, argv ...string) in
 	if len(argv) == 0 {
 		argv = []string{"sh", "-c", "true"}
 	}
-	rem := wire.VerifyRemote{Run: wire.VerifyRun{ID: id, Key: testKey, Repo: "o/r", Dir: ".", Tool: "sh", QueuedAt: time.Now()}, Argv: argv, Head: r.head, Files: files}
+	rem := checks.VerifyRemote{Run: checks.VerifyRun{ID: id, Key: testKey, Repo: "o/r", Dir: ".", Tool: "sh", QueuedAt: time.Now()}, Argv: argv, Head: r.head, Files: files}
 	return call(t, "POST", r.n.srv.URL+"/v1/verify/remote", "tok-mba", rem, nil)
 }
 
@@ -132,7 +132,7 @@ func (r *targetRig) sendFiles(t *testing.T, id string, body []byte) int {
 }
 
 // finish waits for the run and for its slot.
-func (r *targetRig) finish(t *testing.T, id string) wire.VerifyRun {
+func (r *targetRig) finish(t *testing.T, id string) checks.VerifyRun {
 	t.Helper()
 	run, err := waitEnd(context.Background(), r.n.b, id, 30*time.Second)
 	if err != nil || !run.State.Done() {
@@ -158,10 +158,10 @@ func (r *targetRig) idle(t *testing.T) {
 }
 
 // handedBack waits for a run that the target gave back for a failed prepare.
-func (r *targetRig) handedBack(t *testing.T, id string) wire.VerifyRun {
+func (r *targetRig) handedBack(t *testing.T, id string) checks.VerifyRun {
 	t.Helper()
 	run, err := waitEnd(context.Background(), r.n.b, id, 30*time.Second)
-	if err != nil || run.State != wire.VerifyQueued || run.EnvFault != wire.EnvFaultPrepare || run.Reason == "" {
+	if err != nil || run.State != checks.VerifyQueued || run.EnvFault != checks.EnvFaultPrepare || run.Reason == "" {
 		t.Fatalf("%v %+v", err, run)
 	}
 	r.idle(t)
@@ -242,7 +242,7 @@ func TestFilesTarAppliesChangesAndDeletes(t *testing.T) {
 		t.Fatalf("%d", code)
 	}
 	run := r.finish(t, "vr_files")
-	if run.State != wire.VerifyPassed || run.Machine != "mbt" || run.Requester != "mba" || run.Dir == "" {
+	if run.State != checks.VerifyPassed || run.Machine != "mbt" || run.Requester != "mba" || run.Dir == "" {
 		t.Fatalf("%+v", run)
 	}
 	for name, want := range map[string]string{"a.txt": "edited\n", "c.txt": "new\n"} {
@@ -357,7 +357,7 @@ func TestRunEndDropsAppBundlesInSlot(t *testing.T) {
 	}
 	// finish waits until the slot is free, and the cleanup runs before that.
 	run := r.finish(t, "vr_app")
-	if run.State != wire.VerifyPassed {
+	if run.State != checks.VerifyPassed {
 		t.Fatalf("%+v", run)
 	}
 	for _, p := range []string{"OverSire.app", "sub/Tool.app"} {
@@ -376,7 +376,7 @@ func TestRunEndDropsAppBundlesInSlot(t *testing.T) {
 func TestRemoteRefusesWhenTakeRemoteOff(t *testing.T) {
 	r := newTargetRig(t)
 	r.n.take.Store(false)
-	rem := wire.VerifyRemote{Run: wire.VerifyRun{ID: "vr_off", Key: testKey, Repo: "o/r"}, Argv: []string{"true"}, Head: r.head}
+	rem := checks.VerifyRemote{Run: checks.VerifyRun{ID: "vr_off", Key: testKey, Repo: "o/r"}, Argv: []string{"true"}, Head: r.head}
 	var e struct{ Error string }
 	_ = e
 	if code := call(t, "POST", r.n.srv.URL+"/v1/verify/remote", "tok-mba", rem, nil); code != http.StatusConflict {
@@ -389,10 +389,10 @@ func TestRemoteRefusesWhenTakeRemoteOff(t *testing.T) {
 
 func TestRemoteRefusals(t *testing.T) {
 	r := newTargetRig(t)
-	post := func(rem wire.VerifyRemote) int {
+	post := func(rem checks.VerifyRemote) int {
 		return call(t, "POST", r.n.srv.URL+"/v1/verify/remote", "tok-mba", rem, nil)
 	}
-	base := wire.VerifyRemote{Run: wire.VerifyRun{ID: "vr_x", Key: testKey, Repo: "o/r"}, Argv: []string{"true"}, Head: r.head}
+	base := checks.VerifyRemote{Run: checks.VerifyRun{ID: "vr_x", Key: testKey, Repo: "o/r"}, Argv: []string{"true"}, Head: r.head}
 	if code := post(base); code != http.StatusConflict {
 		t.Fatalf("no ref: %d", code)
 	}
@@ -402,7 +402,7 @@ func TestRemoteRefusals(t *testing.T) {
 		t.Fatalf("bad id: %d", code)
 	}
 	tc := base
-	tc.Run.Toolchains = []wire.VerifyToolchain{{Name: "go", Version: "9.9"}}
+	tc.Run.Toolchains = []checks.VerifyToolchain{{Name: "go", Version: "9.9"}}
 	if code := post(tc); code != http.StatusConflict {
 		t.Fatalf("toolchain: %d", code)
 	}
@@ -603,9 +603,9 @@ func TestRemoteSetsPinnedEnv(t *testing.T) {
 	if err := rawPush(t, r.src, r.url(), "tok-mba", r.head+":"+hiddenPrefix+testKey); err != nil {
 		t.Fatal(err)
 	}
-	pins := []wire.VerifyToolchain{{Name: "go", Version: "go1.26.5 darwin arm64", Source: "go.mod"}, {Name: "node", Version: "22.19.0", Source: "mise"}}
-	post := func(id string, pins []wire.VerifyToolchain) (int, string) {
-		rem := wire.VerifyRemote{Run: wire.VerifyRun{ID: id, Key: testKey, Repo: "o/r", Dir: ".", Tool: "sh", QueuedAt: time.Now(), Toolchains: pins},
+	pins := []checks.VerifyToolchain{{Name: "go", Version: "go1.26.5 darwin arm64", Source: "go.mod"}, {Name: "node", Version: "22.19.0", Source: "mise"}}
+	post := func(id string, pins []checks.VerifyToolchain) (int, string) {
+		rem := checks.VerifyRemote{Run: checks.VerifyRun{ID: id, Key: testKey, Repo: "o/r", Dir: ".", Tool: "sh", QueuedAt: time.Now(), Toolchains: pins},
 			Argv: []string{"sh", "-c", "true"}, Head: r.head}
 		body, _ := json.Marshal(rem)
 		req, _ := http.NewRequest("POST", r.n.srv.URL+"/v1/verify/remote", bytes.NewReader(body))
@@ -640,18 +640,18 @@ func TestRemoteSetsPinnedEnv(t *testing.T) {
 	}
 }
 
-var nodePin = wire.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}
+var nodePin = checks.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}
 
 // postPins pushes the commit and asks the target for a run with the pins. It gives the status and the body.
-func (r *targetRig) postPins(t *testing.T, id string, pins ...wire.VerifyToolchain) (int, string) {
+func (r *targetRig) postPins(t *testing.T, id string, pins ...checks.VerifyToolchain) (int, string) {
 	t.Helper()
 	return r.postArgv(t, id, []string{"sh", "-c", "true"}, pins...)
 }
 
 // postArgv is postPins with a command.
-func (r *targetRig) postArgv(t *testing.T, id string, argv []string, pins ...wire.VerifyToolchain) (int, string) {
+func (r *targetRig) postArgv(t *testing.T, id string, argv []string, pins ...checks.VerifyToolchain) (int, string) {
 	t.Helper()
-	rem := wire.VerifyRemote{Run: wire.VerifyRun{ID: id, Key: testKey, Repo: "o/r", Dir: ".", Tool: "sh", QueuedAt: time.Now(), Toolchains: pins},
+	rem := checks.VerifyRemote{Run: checks.VerifyRun{ID: id, Key: testKey, Repo: "o/r", Dir: ".", Tool: "sh", QueuedAt: time.Now(), Toolchains: pins},
 		Argv: argv, Head: r.head}
 	body, _ := json.Marshal(rem)
 	req, _ := http.NewRequest("POST", r.n.srv.URL+"/v1/verify/remote", bytes.NewReader(body))
@@ -778,7 +778,7 @@ func TestRemoteInstallFailureStaysOnRequester(t *testing.T) {
 		t.Fatalf("placed on %q: %s", a.Run.Machine, a.Run.Reason)
 	}
 	run, err := waitEnd(context.Background(), member.b, a.Run.ID, 30*time.Second)
-	if err != nil || run.State != wire.VerifyPassed || run.Machine != "mba" || !strings.HasPrefix(run.Reason, "Ran here. mbp said: Cannot install node 22.19.0 with mise:") {
+	if err != nil || run.State != checks.VerifyPassed || run.Machine != "mba" || !strings.HasPrefix(run.Reason, "Ran here. mbp said: Cannot install node 22.19.0 with mise:") {
 		t.Fatalf("%v %+v", err, run)
 	}
 	if n := hf.mise.count("install node@22.19.0"); n != 1 {
@@ -795,7 +795,7 @@ func TestRemoteInstallFailureStaysOnRequester(t *testing.T) {
 }
 
 // pushLink makes a repo with <name>.txt and pushes its head to link ref n of the mirror o/<name>.
-func (r *targetRig) pushLink(t *testing.T, name string, n int) wire.VerifyRemoteLink {
+func (r *targetRig) pushLink(t *testing.T, name string, n int) checks.VerifyRemoteLink {
 	t.Helper()
 	src := repo(t)
 	write(t, src, name+".txt", name+"\n")
@@ -806,24 +806,24 @@ func (r *targetRig) pushLink(t *testing.T, name string, n int) wire.VerifyRemote
 	if err := rawPush(t, src, r.n.srv.URL+"/v1/verify/git/o/"+name+".git", "tok-mba", head+":"+linkRef(testKey, n)); err != nil {
 		t.Fatal(err)
 	}
-	return wire.VerifyRemoteLink{Repo: "o/" + name, Path: name, Head: head}
+	return checks.VerifyRemoteLink{Repo: "o/" + name, Path: name, Head: head}
 }
 
 // postLinked pushes the main commit and asks for a run in the slot folder r with the links. It gives the status and the body.
-func (r *targetRig) postLinked(t *testing.T, id string, links []wire.VerifyRemoteLink, argv ...string) (int, string) {
+func (r *targetRig) postLinked(t *testing.T, id string, links []checks.VerifyRemoteLink, argv ...string) (int, string) {
 	t.Helper()
 	r.pushHead(t)
 	if len(argv) == 0 {
 		argv = []string{"sh", "-c", "true"}
 	}
-	rem := wire.VerifyRemote{Run: wire.VerifyRun{ID: id, Key: testKey, Repo: "o/r", Dir: ".", Tool: "sh", QueuedAt: time.Now()}, Argv: argv, Head: r.head, Links: links}
+	rem := checks.VerifyRemote{Run: checks.VerifyRun{ID: id, Key: testKey, Repo: "o/r", Dir: ".", Tool: "sh", QueuedAt: time.Now()}, Argv: argv, Head: r.head, Links: links}
 	if len(links) > 0 {
 		rem.Path = "r"
 	}
 	return r.postRemote(t, rem)
 }
 
-func (r *targetRig) postRemote(t *testing.T, rem wire.VerifyRemote) (int, string) {
+func (r *targetRig) postRemote(t *testing.T, rem checks.VerifyRemote) (int, string) {
 	t.Helper()
 	body, _ := json.Marshal(rem)
 	req, _ := http.NewRequest("POST", r.n.srv.URL+"/v1/verify/remote", bytes.NewReader(body))
@@ -871,7 +871,7 @@ func TestSlotDropsStaleLocks(t *testing.T) {
 			}
 			run := func(id string) {
 				t.Helper()
-				rem := wire.VerifyRemote{Run: wire.VerifyRun{ID: id, Key: testKey, Repo: "o/r", Dir: ".", Tool: "sh", QueuedAt: time.Now()},
+				rem := checks.VerifyRemote{Run: checks.VerifyRun{ID: id, Key: testKey, Repo: "o/r", Dir: ".", Tool: "sh", QueuedAt: time.Now()},
 					Argv: []string{"sh", "-c", "true"}, Head: r.head, Base: "main", BaseHead: r.head}
 				if code, text := r.postRemote(t, rem); code != http.StatusAccepted {
 					t.Fatalf("%d %s", code, text)
@@ -888,7 +888,7 @@ func TestSlotDropsStaleLocks(t *testing.T) {
 			run("vr_next")
 			if c.back {
 				r.handedBack(t, "vr_next")
-			} else if got := r.finish(t, "vr_next"); got.State != wire.VerifyPassed {
+			} else if got := r.finish(t, "vr_next"); got.State != checks.VerifyPassed {
 				t.Fatalf("%+v", got)
 			}
 			if _, err := os.Stat(lock); os.IsNotExist(err) == c.back {
@@ -923,7 +923,7 @@ func TestGitCancelLeavesNoLock(t *testing.T) {
 	if err := r.n.b.Cancel("vr_cancel"); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.finish(t, "vr_cancel"); got.State != wire.VerifyCancelled {
+	if got := r.finish(t, "vr_cancel"); got.State != checks.VerifyCancelled {
 		t.Fatalf("%+v", got)
 	}
 	if _, err := os.Stat(filepath.Join(gitDir, "index.lock")); !os.IsNotExist(err) {
@@ -932,7 +932,7 @@ func TestGitCancelLeavesNoLock(t *testing.T) {
 	if code := r.send(t, "vr_next", false); code != http.StatusAccepted {
 		t.Fatal(code)
 	}
-	if got := r.finish(t, "vr_next"); got.State != wire.VerifyPassed {
+	if got := r.finish(t, "vr_next"); got.State != checks.VerifyPassed {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -963,7 +963,7 @@ func TestSlotLaysOutLinks(t *testing.T) {
 	r := newTargetRig(t)
 	a, b := r.pushLink(t, "a", 1), r.pushLink(t, "b", 2)
 	b.Files = true
-	code, text := r.postLinked(t, "vr_lay", []wire.VerifyRemoteLink{a, b}, "sh", "-c", `test -f ../a/a.txt && test "$(cat ../b/b.txt)" = edited`)
+	code, text := r.postLinked(t, "vr_lay", []checks.VerifyRemoteLink{a, b}, "sh", "-c", `test -f ../a/a.txt && test "$(cat ../b/b.txt)" = edited`)
 	if code != http.StatusAccepted {
 		t.Fatalf("%d %s", code, text)
 	}
@@ -971,7 +971,7 @@ func TestSlotLaysOutLinks(t *testing.T) {
 		t.Fatalf("files %d", code)
 	}
 	run := r.finish(t, "vr_lay")
-	if run.State != wire.VerifyPassed || !strings.HasSuffix(filepath.ToSlash(run.Dir), "slots/o/r/w1/r") {
+	if run.State != checks.VerifyPassed || !strings.HasSuffix(filepath.ToSlash(run.Dir), "slots/o/r/w1/r") {
 		t.Fatalf("%+v", run)
 	}
 	marker, err := os.ReadFile(filepath.Join(r.slots(), "w1", slotMarker))
@@ -983,13 +983,13 @@ func TestSlotLaysOutLinks(t *testing.T) {
 func TestLinkedSlotStaysWarmAndResets(t *testing.T) {
 	r := newTargetRig(t)
 	a, b := r.pushLink(t, "a", 1), r.pushLink(t, "b", 2)
-	run := func(id string, links ...wire.VerifyRemoteLink) wire.VerifyRun {
+	run := func(id string, links ...checks.VerifyRemoteLink) checks.VerifyRun {
 		t.Helper()
 		if code, text := r.postLinked(t, id, links); code != http.StatusAccepted {
 			t.Fatalf("%s: %d %s", id, code, text)
 		}
 		got := r.finish(t, id)
-		if got.State != wire.VerifyPassed {
+		if got.State != checks.VerifyPassed {
 			t.Fatalf("%s: %+v", id, got)
 		}
 		return got
@@ -1015,30 +1015,30 @@ func TestLinkedSlotStaysWarmAndResets(t *testing.T) {
 func TestRemoteRefusesBadLinks(t *testing.T) {
 	r := newTargetRig(t)
 	r.pushHead(t)
-	base := wire.VerifyRemote{Run: wire.VerifyRun{ID: "vr_l", Key: testKey, Repo: "o/r", Dir: ".", Tool: "sh", QueuedAt: time.Now()},
-		Argv: []string{"true"}, Head: r.head, Path: "r", Links: []wire.VerifyRemoteLink{{Repo: "o/a", Path: "a", Head: r.head}}}
+	base := checks.VerifyRemote{Run: checks.VerifyRun{ID: "vr_l", Key: testKey, Repo: "o/r", Dir: ".", Tool: "sh", QueuedAt: time.Now()},
+		Argv: []string{"true"}, Head: r.head, Path: "r", Links: []checks.VerifyRemoteLink{{Repo: "o/a", Path: "a", Head: r.head}}}
 	if code, text := r.postRemote(t, base); code != http.StatusConflict || !strings.Contains(text, "The commit of the link a is not on this machine.") {
 		t.Fatalf("no ref: %d %s", code, text)
 	}
 	r.pushLink(t, "a", 1)
-	link := func(f func(*wire.VerifyRemote)) wire.VerifyRemote {
+	link := func(f func(*checks.VerifyRemote)) checks.VerifyRemote {
 		rem := base
 		rem.Links = slices.Clone(base.Links)
 		f(&rem)
 		return rem
 	}
-	cases := map[string]wire.VerifyRemote{
-		"up":        link(func(rem *wire.VerifyRemote) { rem.Links[0].Path = "../x" }),
-		"absolute":  link(func(rem *wire.VerifyRemote) { rem.Links[0].Path = "/x" }),
-		"git":       link(func(rem *wire.VerifyRemote) { rem.Links[0].Path = ".git/x" }),
-		"inside":    link(func(rem *wire.VerifyRemote) { rem.Links[0].Path = "r/sub" }),
-		"bad head":  link(func(rem *wire.VerifyRemote) { rem.Links[0].Head = "zz" }),
-		"no links":  link(func(rem *wire.VerifyRemote) { rem.Links = nil }),
-		"main is .": link(func(rem *wire.VerifyRemote) { rem.Path = "." }),
-		"bad repo":  link(func(rem *wire.VerifyRemote) { rem.Links[0].Repo = "o/.github" }),
-		"many links": link(func(rem *wire.VerifyRemote) {
+	cases := map[string]checks.VerifyRemote{
+		"up":        link(func(rem *checks.VerifyRemote) { rem.Links[0].Path = "../x" }),
+		"absolute":  link(func(rem *checks.VerifyRemote) { rem.Links[0].Path = "/x" }),
+		"git":       link(func(rem *checks.VerifyRemote) { rem.Links[0].Path = ".git/x" }),
+		"inside":    link(func(rem *checks.VerifyRemote) { rem.Links[0].Path = "r/sub" }),
+		"bad head":  link(func(rem *checks.VerifyRemote) { rem.Links[0].Head = "zz" }),
+		"no links":  link(func(rem *checks.VerifyRemote) { rem.Links = nil }),
+		"main is .": link(func(rem *checks.VerifyRemote) { rem.Path = "." }),
+		"bad repo":  link(func(rem *checks.VerifyRemote) { rem.Links[0].Repo = "o/.github" }),
+		"many links": link(func(rem *checks.VerifyRemote) {
 			for i := range maxLinks {
-				rem.Links = append(rem.Links, wire.VerifyRemoteLink{Repo: "o/a", Path: fmt.Sprintf("l%d", i), Head: r.head})
+				rem.Links = append(rem.Links, checks.VerifyRemoteLink{Repo: "o/a", Path: fmt.Sprintf("l%d", i), Head: r.head})
 			}
 		}),
 	}
@@ -1053,7 +1053,7 @@ func TestFilesForALink(t *testing.T) {
 	r := newTargetRig(t)
 	a, b := r.pushLink(t, "a", 1), r.pushLink(t, "b", 2)
 	b.Files = true
-	if code, text := r.postLinked(t, "vr_lf", []wire.VerifyRemoteLink{a, b}); code != http.StatusAccepted {
+	if code, text := r.postLinked(t, "vr_lf", []checks.VerifyRemoteLink{a, b}); code != http.StatusAccepted {
 		t.Fatalf("%d %s", code, text)
 	}
 	body := mkTar(t, map[string]string{"../x": "x"})
@@ -1072,7 +1072,7 @@ func TestFilesForALink(t *testing.T) {
 func TestTargetPruneClearsLinkWorktrees(t *testing.T) {
 	r := newTargetRig(t)
 	a := r.pushLink(t, "a", 1)
-	if code, text := r.postLinked(t, "vr_pl", []wire.VerifyRemoteLink{a}); code != http.StatusAccepted {
+	if code, text := r.postLinked(t, "vr_pl", []checks.VerifyRemoteLink{a}); code != http.StatusAccepted {
 		t.Fatalf("%d %s", code, text)
 	}
 	r.finish(t, "vr_pl")
@@ -1154,10 +1154,10 @@ func TestRemoteEnvExitsHandBack(t *testing.T) {
 	for _, c := range []struct {
 		exit  int
 		back  bool
-		state wire.VerifyRunState
+		state checks.VerifyRunState
 	}{
-		{126, true, wire.VerifyPassed}, {127, true, wire.VerifyPassed}, {128, true, wire.VerifyPassed},
-		{1, false, wire.VerifyFailed}, {2, false, wire.VerifyFailed},
+		{126, true, checks.VerifyPassed}, {127, true, checks.VerifyPassed}, {128, true, checks.VerifyPassed},
+		{1, false, checks.VerifyFailed}, {2, false, checks.VerifyFailed},
 	} {
 		t.Run(fmt.Sprint(c.exit), func(t *testing.T) {
 			runner := &slotRunner{exit: c.exit, out: "start\nvitest: command not found"}
@@ -1189,7 +1189,7 @@ func TestRemoteEnvExitsHandBack(t *testing.T) {
 				t.Fatalf("%v %q", err, lg.Data)
 			}
 			// The home record ends as passed on the asker.
-			if h := homeRun(t, home, a.Run.ID, wire.VerifyPassed); h.State != wire.VerifyPassed || h.Machine != "mba" || h.EnvFault != "" {
+			if h := homeRun(t, home, a.Run.ID, checks.VerifyPassed); h.State != checks.VerifyPassed || h.Machine != "mba" || h.EnvFault != "" {
 				t.Fatalf("home: %+v", h)
 			}
 		})
@@ -1204,10 +1204,10 @@ func TestRemotePrepareFailureHandsBack(t *testing.T) {
 	write(t, src, "a.txt", "dirty\n")
 	a := member.request(t, src, true, "sh", "-c", "true")
 	r := waitRun(t, member, a.Run.ID)
-	if r.State != wire.VerifyPassed || r.Machine != "mba" || r.Reason != "Ran here. mbp could not run it: The files did not arrive." || runner.locals() != 1 {
+	if r.State != checks.VerifyPassed || r.Machine != "mba" || r.Reason != "Ran here. mbp could not run it: The files did not arrive." || runner.locals() != 1 {
 		t.Fatalf("%+v", r)
 	}
-	if got := homeRun(t, home, a.Run.ID, wire.VerifyPassed); got.State != wire.VerifyPassed || got.Machine != "mba" {
+	if got := homeRun(t, home, a.Run.ID, checks.VerifyPassed); got.State != checks.VerifyPassed || got.Machine != "mba" {
 		t.Fatalf("home: %+v", got)
 	}
 }
@@ -1229,7 +1229,7 @@ func TestRemoteStartErrorHandsBack(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(src, "only-here"), []byte("#!/bin/sh\necho from here\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	a, err := member.b.Request(t.Context(), wire.VerifyRequest{Argv: []string{"./only-here"}, Dir: src, Full: true})
+	a, err := member.b.Request(t.Context(), checks.VerifyRequest{Argv: []string{"./only-here"}, Dir: src, Full: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1237,10 +1237,10 @@ func TestRemoteStartErrorHandsBack(t *testing.T) {
 		t.Fatalf("placed on %q: %s", a.Run.Machine, a.Run.Reason)
 	}
 	r := waitRun(t, member, a.Run.ID)
-	if r.State != wire.VerifyPassed || r.Machine != "mba" || !strings.HasPrefix(r.Reason, "Ran here. mbp could not run it: The command ./only-here did not start: ") {
+	if r.State != checks.VerifyPassed || r.Machine != "mba" || !strings.HasPrefix(r.Reason, "Ran here. mbp could not run it: The command ./only-here did not start: ") {
 		t.Fatalf("%+v", r)
 	}
-	if n := backFault(t, member, "mbp", "o/r"); n != wire.EnvFaultTool {
+	if n := backFault(t, member, "mbp", "o/r"); n != checks.EnvFaultTool {
 		t.Fatalf("fault %q", n)
 	}
 	home.rows.mu.Lock()
@@ -1257,7 +1257,7 @@ func TestRemoteRefusesAMissingTool(t *testing.T) {
 	if err := os.WriteFile(bin+"/lint-only-here", []byte("#!/bin/sh\necho from here\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	a, err := member.b.Request(t.Context(), wire.VerifyRequest{Argv: []string{"lint-only-here"}, Dir: src, Env: map[string]string{"PATH": bin + ":/usr/bin:/bin"}, Full: true})
+	a, err := member.b.Request(t.Context(), checks.VerifyRequest{Argv: []string{"lint-only-here"}, Dir: src, Env: map[string]string{"PATH": bin + ":/usr/bin:/bin"}, Full: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1265,7 +1265,7 @@ func TestRemoteRefusesAMissingTool(t *testing.T) {
 		t.Fatalf("placed on %q: %s", a.Run.Machine, a.Run.Reason)
 	}
 	r := waitRun(t, member, a.Run.ID)
-	if r.State != wire.VerifyPassed || r.Machine != "mba" || r.Reason != "Ran here. mbp said: The command lint-only-here is not on mbp." {
+	if r.State != checks.VerifyPassed || r.Machine != "mba" || r.Reason != "Ran here. mbp said: The command lint-only-here is not on mbp." {
 		t.Fatalf("%+v", r)
 	}
 	home.rows.mu.Lock()
@@ -1384,7 +1384,7 @@ func TestResolveTool(t *testing.T) {
 
 func TestAcceptedRunGetsNoRestart(t *testing.T) {
 	r := newRig(t, nil)
-	rn := run("vr_restart", "krestart", wire.VerifyQueued, t0)
+	rn := run("vr_restart", "krestart", checks.VerifyQueued, t0)
 	env := []string{"PATH=/usr/bin", "NO_RESTART=0"}
 	if err := r.b.Accept(context.Background(), rn, []string{"go", "test"}, env, "", "", func() {}, nil); err != nil {
 		t.Fatal(err)
@@ -1457,17 +1457,17 @@ func TestHandBackIsNotPending(t *testing.T) {
 		t.Fatalf("placed on %q: %s", a.Run.Machine, a.Run.Reason)
 	}
 	r := waitRun(t, asker, a.Run.ID)
-	if r.State != wire.VerifyPassed || r.Machine != "mbp" || !strings.HasPrefix(r.Reason, "Ran here. mba could not run it: The command exited with 127") {
+	if r.State != checks.VerifyPassed || r.Machine != "mbp" || !strings.HasPrefix(r.Reason, "Ran here. mba could not run it: The command exited with 127") {
 		t.Fatalf("%+v", r)
 	}
 	got, err := target.ledger.Get(context.Background(), a.Run.ID)
-	if err != nil || got.State != wire.VerifyQueued || got.EnvFault != wire.EnvFaultExit || got.Machine != "mba" {
+	if err != nil || got.State != checks.VerifyQueued || got.EnvFault != checks.EnvFaultExit || got.Machine != "mba" {
 		t.Fatalf("%v %+v", err, got)
 	}
 	if p, _ := target.ledger.Pending(context.Background(), 10); len(p) != 0 {
 		t.Fatalf("pending %+v", p)
 	}
-	if h := homeRun(t, asker, a.Run.ID, wire.VerifyPassed); h.State != wire.VerifyPassed || h.Machine != "mbp" {
+	if h := homeRun(t, asker, a.Run.ID, checks.VerifyPassed); h.State != checks.VerifyPassed || h.Machine != "mbp" {
 		t.Fatalf("home: %+v", h)
 	}
 }
@@ -1478,8 +1478,8 @@ func TestHandBackWhenTheTargetIsHome(t *testing.T) {
 	write(t, src, "a.txt", "dirty\n")
 	a := member.request(t, src, true, "sh", "-c", "true")
 	waitRun(t, member, a.Run.ID)
-	h := homeRun(t, home, a.Run.ID, wire.VerifyPassed)
-	if h.State != wire.VerifyPassed || h.Machine != "mba" || h.EnvFault != "" {
+	h := homeRun(t, home, a.Run.ID, checks.VerifyPassed)
+	if h.State != checks.VerifyPassed || h.Machine != "mba" || h.EnvFault != "" {
 		t.Fatalf("home: %+v", h)
 	}
 }

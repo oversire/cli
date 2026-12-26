@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/wire"
 )
 
 // node is one test daemon: a broker with its ledger, target and routes behind an httptest server.
@@ -68,9 +68,9 @@ func pair(t *testing.T, runner Runner) (home, member *node) {
 	return home, member
 }
 
-func (n *node) request(t *testing.T, dir string, full bool, argv ...string) wire.VerifyRunAnswer {
+func (n *node) request(t *testing.T, dir string, full bool, argv ...string) checks.VerifyRunAnswer {
 	t.Helper()
-	a, err := n.b.Request(t.Context(), wire.VerifyRequest{Argv: argv, Dir: dir, Env: map[string]string{"PATH": "/usr/bin:/bin"}, Full: full})
+	a, err := n.b.Request(t.Context(), checks.VerifyRequest{Argv: argv, Dir: dir, Env: map[string]string{"PATH": "/usr/bin:/bin"}, Full: full})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,8 +12,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/wire"
 )
 
 // The largest page and placement that TakeHome reads.
@@ -25,20 +25,20 @@ const (
 // beatTimeout is how long a queued or running run can stay without a heartbeat.
 const beatTimeout = 2 * time.Minute
 
-func rank(s wire.VerifyRunState) int {
+func rank(s checks.VerifyRunState) int {
 	switch {
-	case s == wire.VerifyQueued:
+	case s == checks.VerifyQueued:
 		return 0
-	case s == wire.VerifyRunning:
+	case s == checks.VerifyRunning:
 		return 1
 	}
 	return 2
 }
 
 // queueRun adds the queued run of a claim.
-func queueRun(ctx context.Context, tx *sql.Tx, c wire.VerifyClaim, now time.Time) (wire.VerifyRun, error) {
-	run := wire.VerifyRun{ID: newID("vr_"), Key: c.Key, Repo: c.Repo, Tree: c.Tree, Full: c.Full, Machine: c.Machine, Requester: c.Machine,
-		State: wire.VerifyQueued, QueuedAt: now}
+func queueRun(ctx context.Context, tx *sql.Tx, c checks.VerifyClaim, now time.Time) (checks.VerifyRun, error) {
+	run := checks.VerifyRun{ID: newID("vr_"), Key: c.Key, Repo: c.Repo, Tree: c.Tree, Full: c.Full, Machine: c.Machine, Requester: c.Machine,
+		State: checks.VerifyQueued, QueuedAt: now}
 	body, err := json.Marshal(run)
 	if err != nil {
 		return run, err
@@ -49,7 +49,7 @@ func queueRun(ctx context.Context, tx *sql.Tx, c wire.VerifyClaim, now time.Time
 }
 
 // first gives the run of the first row of query. nil: there is no row.
-func (l *Ledger) first(ctx context.Context, tx *sql.Tx, query string, args ...any) (*wire.VerifyRun, error) {
+func (l *Ledger) first(ctx context.Context, tx *sql.Tx, query string, args ...any) (*checks.VerifyRun, error) {
 	var body string
 	err := tx.QueryRowContext(ctx, query, args...).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -64,10 +64,10 @@ func (l *Ledger) first(ctx context.Context, tx *sql.Tx, query string, args ...an
 
 // Claim answers a request for a key. It runs in one transaction on the home ledger.
 // A passed run gives cached, a live run gives running, else it adds a queued run for c.Machine.
-func (l *Ledger) Claim(ctx context.Context, c wire.VerifyClaim, now time.Time) (wire.VerifyClaimAnswer, error) {
+func (l *Ledger) Claim(ctx context.Context, c checks.VerifyClaim, now time.Time) (checks.VerifyClaimAnswer, error) {
 	tx, err := l.db.BeginTx(ctx, nil)
 	if err != nil {
-		return wire.VerifyClaimAnswer{}, err
+		return checks.VerifyClaimAnswer{}, err
 	}
 	defer tx.Rollback()
 	answer := func(run, kind string) error {
@@ -75,7 +75,7 @@ func (l *Ledger) Claim(ctx context.Context, c wire.VerifyClaim, now time.Time) (
 		return err
 	}
 	// reuse records kind for the run that query finds, and gives that run. nil: there is none.
-	reuse := func(kind wire.VerifyAnswer, query string, args ...any) (*wire.VerifyRun, error) {
+	reuse := func(kind checks.VerifyAnswer, query string, args ...any) (*checks.VerifyRun, error) {
 		r, err := l.first(ctx, tx, query, args...)
 		if err != nil || r == nil {
 			return nil, err
@@ -86,32 +86,32 @@ func (l *Ledger) Claim(ctx context.Context, c wire.VerifyClaim, now time.Time) (
 		return l.first(ctx, tx, `SELECT body FROM runs WHERE id = ?`, r.ID)
 	}
 	if !c.Fresh {
-		r, err := reuse(wire.VerifyCached, `SELECT body FROM runs WHERE key = ? AND state = ? ORDER BY ended DESC, id DESC LIMIT 1`, c.Key, string(wire.VerifyPassed))
+		r, err := reuse(checks.VerifyCached, `SELECT body FROM runs WHERE key = ? AND state = ? ORDER BY ended DESC, id DESC LIMIT 1`, c.Key, string(checks.VerifyPassed))
 		if err != nil {
-			return wire.VerifyClaimAnswer{}, err
+			return checks.VerifyClaimAnswer{}, err
 		}
 		if r != nil {
-			return wire.VerifyClaimAnswer{State: wire.VerifyClaimCached, Run: r}, tx.Commit()
+			return checks.VerifyClaimAnswer{State: checks.VerifyClaimCached, Run: r}, tx.Commit()
 		}
 	}
-	r, err := reuse(wire.VerifyShared, `SELECT body FROM runs WHERE key = ? AND state IN (?, ?) AND heartbeat >= ? ORDER BY queued DESC, id DESC LIMIT 1`,
-		c.Key, string(wire.VerifyQueued), string(wire.VerifyRunning), now.Add(-beatTimeout).UnixMilli())
+	r, err := reuse(checks.VerifyShared, `SELECT body FROM runs WHERE key = ? AND state IN (?, ?) AND heartbeat >= ? ORDER BY queued DESC, id DESC LIMIT 1`,
+		c.Key, string(checks.VerifyQueued), string(checks.VerifyRunning), now.Add(-beatTimeout).UnixMilli())
 	if err != nil {
-		return wire.VerifyClaimAnswer{}, err
+		return checks.VerifyClaimAnswer{}, err
 	}
 	if r != nil {
-		return wire.VerifyClaimAnswer{State: wire.VerifyClaimRunning, Run: r}, tx.Commit()
+		return checks.VerifyClaimAnswer{State: checks.VerifyClaimRunning, Run: r}, tx.Commit()
 	}
 	run, err := queueRun(ctx, tx, c, now)
 	if err != nil {
-		return wire.VerifyClaimAnswer{}, err
+		return checks.VerifyClaimAnswer{}, err
 	}
-	if err := answer(run.ID, string(wire.VerifyRan)); err != nil {
-		return wire.VerifyClaimAnswer{}, err
+	if err := answer(run.ID, string(checks.VerifyRan)); err != nil {
+		return checks.VerifyClaimAnswer{}, err
 	}
-	run.Answers = &wire.VerifyAnswers{Ran: 1}
+	run.Answers = &checks.VerifyAnswers{Ran: 1}
 	if err := tx.Commit(); err != nil {
-		return wire.VerifyClaimAnswer{}, err
+		return checks.VerifyClaimAnswer{}, err
 	}
 	l.poke()
 	l.report(ctx, "", run)
@@ -120,12 +120,12 @@ func (l *Ledger) Claim(ctx context.Context, c wire.VerifyClaim, now time.Time) (
 	if err != nil {
 		pl = DefaultPlacement()
 	}
-	return wire.VerifyClaimAnswer{State: wire.VerifyClaimClaimed, Run: &run, Placement: &pl}, nil
+	return checks.VerifyClaimAnswer{State: checks.VerifyClaimClaimed, Run: &run, Placement: &pl}, nil
 }
 
 // Merge adds a run or updates it by id. A later state wins: queued, running, then a done state. A done run never changes.
 // A record of a run that is not over also gives a heartbeat.
-func (l *Ledger) Merge(ctx context.Context, r wire.VerifyRun) error {
+func (l *Ledger) Merge(ctx context.Context, r checks.VerifyRun) error {
 	body, err := json.Marshal(r)
 	if err != nil {
 		return err
@@ -146,11 +146,11 @@ func (l *Ledger) Merge(ctx context.Context, r wire.VerifyRun) error {
 			r.ID, r.Key, r.Repo, string(r.State), r.QueuedAt.UnixMilli(), ms(r.EndedAt), string(body), l.beat(r), r.Requester)
 	case err != nil:
 		return err
-	case wire.VerifyRunState(old).Done():
+	case checks.VerifyRunState(old).Done():
 		return nil
-	case rank(r.State) < rank(wire.VerifyRunState(old)),
+	case rank(r.State) < rank(checks.VerifyRunState(old)),
 		// The requester can send the start of a run after the target gave it back.
-		r.State == wire.VerifyRunning && had.EnvFault != "" && r.Machine == had.Machine:
+		r.State == checks.VerifyRunning && had.EnvFault != "" && r.Machine == had.Machine:
 		changes = false
 		_, err = tx.ExecContext(ctx, `UPDATE runs SET heartbeat = ? WHERE id = ?`, l.beat(r), r.ID)
 	default:
@@ -192,14 +192,14 @@ func (l *Ledger) Owners(ctx context.Context, id string) (machine, claimed string
 // Beat refreshes the heartbeat of a run that is not over.
 func (l *Ledger) Beat(ctx context.Context, id string) error {
 	_, err := l.db.ExecContext(ctx, `UPDATE runs SET heartbeat = ? WHERE id = ? AND state IN (?, ?)`,
-		l.now().UnixMilli(), id, string(wire.VerifyQueued), string(wire.VerifyRunning))
+		l.now().UnixMilli(), id, string(checks.VerifyQueued), string(checks.VerifyRunning))
 	return err
 }
 
 // Expire sets each queued or running run with no heartbeat for two minutes to error. It gives the number of runs.
 func (l *Ledger) Expire(ctx context.Context, now time.Time) (int, error) {
 	rows, err := l.db.QueryContext(ctx, `SELECT body FROM runs WHERE state IN (?, ?) AND heartbeat < ?`,
-		string(wire.VerifyQueued), string(wire.VerifyRunning), now.Add(-beatTimeout).UnixMilli())
+		string(checks.VerifyQueued), string(checks.VerifyRunning), now.Add(-beatTimeout).UnixMilli())
 	if err != nil {
 		return 0, err
 	}
@@ -214,11 +214,11 @@ func (l *Ledger) Expire(ctx context.Context, now time.Time) (int, error) {
 	}
 	rows.Close()
 	for _, b := range bodies {
-		var r wire.VerifyRun
+		var r checks.VerifyRun
 		if err := json.Unmarshal([]byte(b), &r); err != nil {
 			return 0, err
 		}
-		r.State, r.Reason, r.EndedAt, r.Waiters = wire.VerifyError, fmt.Sprintf("No answer from %s.", r.Machine), &now, 0
+		r.State, r.Reason, r.EndedAt, r.Waiters = checks.VerifyError, fmt.Sprintf("No answer from %s.", r.Machine), &now, 0
 		body, err := json.Marshal(r)
 		if err != nil {
 			return 0, err
@@ -236,7 +236,7 @@ func (l *Ledger) Expire(ctx context.Context, now time.Time) (int, error) {
 }
 
 // Pending gives the runs that the home does not have yet, oldest first.
-func (l *Ledger) Pending(ctx context.Context, limit int) ([]wire.VerifyRun, error) {
+func (l *Ledger) Pending(ctx context.Context, limit int) ([]checks.VerifyRun, error) {
 	rows, err := l.db.QueryContext(ctx, `SELECT body FROM runs WHERE synced = 0 ORDER BY queued, id LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
@@ -251,7 +251,7 @@ func (l *Ledger) Pending(ctx context.Context, limit int) ([]wire.VerifyRun, erro
 		bodies = append(bodies, b)
 	}
 	rows.Close()
-	out := make([]wire.VerifyRun, 0, len(bodies))
+	out := make([]checks.VerifyRun, 0, len(bodies))
 	for _, b := range bodies {
 		r, err := l.decode(ctx, l.db, b)
 		if err != nil {
@@ -263,7 +263,7 @@ func (l *Ledger) Pending(ctx context.Context, limit int) ([]wire.VerifyRun, erro
 }
 
 // MarkSynced marks runs as known to the home. A run that changed its state since the send stays pending.
-func (l *Ledger) MarkSynced(ctx context.Context, runs ...wire.VerifyRun) error {
+func (l *Ledger) MarkSynced(ctx context.Context, runs ...checks.VerifyRun) error {
 	for _, r := range runs {
 		if _, err := l.db.ExecContext(ctx, `UPDATE runs SET synced = 1 WHERE id = ? AND state = ?`, r.ID, string(r.State)); err != nil {
 			return err
@@ -281,7 +281,7 @@ func (l *Ledger) PassDurations(ctx context.Context, repo, tool string, limit int
 func (l *Ledger) passDurations(ctx context.Context, field, repo, value string, limit int) ([]int64, error) {
 	rows, err := l.db.QueryContext(ctx, `SELECT json_extract(body, '$.durationMs') FROM runs
 		WHERE repo = ? AND state = ? AND `+field+` ORDER BY ended DESC, id DESC LIMIT ?`,
-		repo, string(wire.VerifyPassed), value, limit)
+		repo, string(checks.VerifyPassed), value, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -328,7 +328,7 @@ func (l *Ledger) TakeHome(ctx context.Context, base, token string) (records int,
 		if errors.Is(err, app.ErrDown) && errors.Is(ctx.Err(), context.Canceled) {
 			return records, false, ctx.Err()
 		}
-		var page wire.VerifyRunsPage
+		var page checks.VerifyRunsPage
 		usable := err == nil || errors.Is(err, app.ErrBadAnswer) // a cut page can hold the whole value
 		if !usable || json.NewDecoder(bytes.NewReader(data[:min(len(data), maxPage)])).Decode(&page) != nil {
 			return records, true, nil // also at the time limit of a recovery
@@ -361,8 +361,8 @@ func (l *Ledger) read(ctx context.Context, rawURL, token string) ([]byte, error)
 // takePlacement copies the placement of the old home. An old home with no such route, or no answer, keeps the local value.
 func (l *Ledger) takePlacement(ctx context.Context, base, token string) bool {
 	data, err := l.read(ctx, base+"/v1/verify/placement", token)
-	var p wire.VerifyPlacement
-	if err != nil || wire.Decode(data[:min(len(data), maxPlacement)], &p) != nil || p.Place == "" {
+	var p checks.VerifyPlacement
+	if err != nil || app.Decode(data[:min(len(data), maxPlacement)], &p) != nil || p.Place == "" {
 		return false
 	}
 	at := l.now()

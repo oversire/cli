@@ -8,8 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/event"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 // TurnRows reads the events table (event.Log).
@@ -25,20 +27,20 @@ const maxBypassList = 20
 
 // Bypass sums the turn.ended rows: the counts of the hooks, and the Orca turns that no hook saw.
 // With org set, only the rows of a repo in that org count.
-func Bypass(rows []event.Row, org string) wire.VerifyBypass {
+func Bypass(rows []event.Row, org string) checks.VerifyBypass {
 	q := StatsQuery{Org: org}
-	var total wire.VerifyBypassCounts
-	agents, repos := map[string]*wire.VerifyBypassCounts{}, map[string]*wire.VerifyBypassCounts{}
-	add := func(m map[string]*wire.VerifyBypassCounts, name string, c wire.VerifyBypassCounts) {
+	var total checks.VerifyBypassCounts
+	agents, repos := map[string]*checks.VerifyBypassCounts{}, map[string]*checks.VerifyBypassCounts{}
+	add := func(m map[string]*checks.VerifyBypassCounts, name string, c checks.VerifyBypassCounts) {
 		t := m[name]
 		if t == nil {
-			t = &wire.VerifyBypassCounts{}
+			t = &checks.VerifyBypassCounts{}
 			m[name] = t
 		}
 		t.Add(c)
 	}
 	for _, e := range rows {
-		if e.Kind != wire.KindTurnEnded || !q.org(e.Repo) {
+		if e.Kind != session.KindTurnEnded || !q.org(e.Repo) {
 			continue
 		}
 		var p struct {
@@ -50,12 +52,12 @@ func Bypass(rows []event.Row, org string) wire.VerifyBypass {
 			Runtime  string `json:"runtime"`
 		}
 		_ = json.Unmarshal(e.Payload, &p)
-		var c wire.VerifyBypassCounts
+		var c checks.VerifyBypassCounts
 		switch {
 		case e.Actor.Via == "hook":
-			c = wire.VerifyBypassCounts{Turns: 1, Verified: p.Verified, Local: p.Local, Escapes: p.Escapes, Refused: p.Refused, HookBypasses: p.Hooks}
-		case e.Actor.Via == "daemon" && p.Runtime == wire.RuntimeOrca:
-			c = wire.VerifyBypassCounts{UnseenTurns: 1}
+			c = checks.VerifyBypassCounts{Turns: 1, Verified: p.Verified, Local: p.Local, Escapes: p.Escapes, Refused: p.Refused, HookBypasses: p.Hooks}
+		case e.Actor.Via == "daemon" && p.Runtime == agent.RuntimeOrca:
+			c = checks.VerifyBypassCounts{UnseenTurns: 1}
 		default:
 			continue
 		}
@@ -63,16 +65,16 @@ func Bypass(rows []event.Row, org string) wire.VerifyBypass {
 		add(agents, e.Actor.Name, c)
 		add(repos, e.Repo, c)
 	}
-	return wire.VerifyBypass{VerifyBypassCounts: total, Agents: bypassList(agents), Repos: bypassList(repos)}
+	return checks.VerifyBypass{VerifyBypassCounts: total, Agents: bypassList(agents), Repos: bypassList(repos)}
 }
 
 // bypassList sorts by local (descending), then not seen turns (descending), then name, and keeps the first rows.
-func bypassList(m map[string]*wire.VerifyBypassCounts) []wire.VerifyBypassRow {
-	out := make([]wire.VerifyBypassRow, 0, len(m))
+func bypassList(m map[string]*checks.VerifyBypassCounts) []checks.VerifyBypassRow {
+	out := make([]checks.VerifyBypassRow, 0, len(m))
 	for name, c := range m {
-		out = append(out, wire.VerifyBypassRow{Name: name, VerifyBypassCounts: *c})
+		out = append(out, checks.VerifyBypassRow{Name: name, VerifyBypassCounts: *c})
 	}
-	slices.SortFunc(out, func(a, b wire.VerifyBypassRow) int {
+	slices.SortFunc(out, func(a, b checks.VerifyBypassRow) int {
 		return cmp.Or(cmp.Compare(b.Local, a.Local), cmp.Compare(b.UnseenTurns, a.UnseenTurns), strings.Compare(a.Name, b.Name))
 	})
 	return out[:min(len(out), maxBypassList)]

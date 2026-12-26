@@ -10,14 +10,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 // RepoSettings gives the Verify settings of a repo (testmap.Book).
 type RepoSettings interface {
-	Settings(repo string) (wire.VerifyRepoSettings, error)
+	Settings(repo string) (checks.VerifyRepoSettings, error)
 }
 
 // RepoRoutes are the CI attestation routes of home: GET /v1/verify/covered and GET|POST /v1/verify/statuses.
@@ -79,7 +79,7 @@ func (rr *RepoRoutes) statuses(w http.ResponseWriter, r *http.Request) {
 		server.Fail(w, err)
 		return
 	}
-	server.WriteJSON(w, http.StatusOK, wire.VerifyStatusesPage{Statuses: list})
+	server.WriteJSON(w, http.StatusOK, checks.VerifyStatusesPage{Statuses: list})
 }
 
 func (rr *RepoRoutes) addStatus(w http.ResponseWriter, r *http.Request) {
@@ -88,7 +88,7 @@ func (rr *RepoRoutes) addStatus(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, http.StatusForbidden, "Only a daemon can write a status record.")
 		return
 	}
-	var s wire.VerifyStatus
+	var s checks.VerifyStatus
 	if !server.Decode(w, r, maxRequest, "", &s) {
 		return
 	}
@@ -116,26 +116,26 @@ func (rr *RepoRoutes) addStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 // RepoSettings calls GET /v1/verify/settings.
-func (h *HomeClient) RepoSettings(ctx context.Context, repo string) (s wire.VerifyRepoSettings, err error) {
+func (h *HomeClient) RepoSettings(ctx context.Context, repo string) (s checks.VerifyRepoSettings, err error) {
 	err = h.do(ctx, http.MethodGet, "/v1/verify/settings", url.Values{"repo": {repo}}, 0, nil, &s)
 	return s, err
 }
 
 // Covered calls GET /v1/verify/covered.
-func (h *HomeClient) Covered(ctx context.Context, repo, tree string) (a wire.VerifyPushCheckAnswer, err error) {
+func (h *HomeClient) Covered(ctx context.Context, repo, tree string) (a checks.VerifyPushCheckAnswer, err error) {
 	err = h.do(ctx, http.MethodGet, "/v1/verify/covered", url.Values{"repo": {repo}, "tree": {tree}}, 0, nil, &a)
 	return a, err
 }
 
 // Statuses calls GET /v1/verify/statuses.
-func (h *HomeClient) Statuses(ctx context.Context, repo, sha string) ([]wire.VerifyStatus, error) {
-	var p wire.VerifyStatusesPage
+func (h *HomeClient) Statuses(ctx context.Context, repo, sha string) ([]checks.VerifyStatus, error) {
+	var p checks.VerifyStatusesPage
 	err := h.do(ctx, http.MethodGet, "/v1/verify/statuses", url.Values{"repo": {repo}, "sha": {sha}}, 0, nil, &p)
 	return p.Statuses, err
 }
 
 // AddStatus calls POST /v1/verify/statuses. added is false when home has the record (409).
-func (h *HomeClient) AddStatus(ctx context.Context, s wire.VerifyStatus) (added bool, err error) {
+func (h *HomeClient) AddStatus(ctx context.Context, s checks.VerifyStatus) (added bool, err error) {
 	err = h.do(ctx, http.MethodPost, "/v1/verify/statuses", nil, 0, s, nil)
 	var he *HomeError
 	if errors.As(err, &he) && he.Status == http.StatusConflict {
@@ -148,7 +148,7 @@ const settingsTTL = 30 * time.Second
 
 type cachedSettings struct {
 	at   time.Time
-	s    wire.VerifyRepoSettings
+	s    checks.VerifyRepoSettings
 	good bool // s is an answer of home
 }
 
@@ -168,9 +168,9 @@ func NewSettingsCache(h *HomeClient, clock func() time.Time) *SettingsCache {
 
 // Get gives the settings of repo. A home error gives the last good answer, else the zero value.
 // A repo with no "/" has no settings. The error time counts as an answer time: no new call goes out for 30 s.
-func (s *SettingsCache) Get(ctx context.Context, repo string) wire.VerifyRepoSettings {
+func (s *SettingsCache) Get(ctx context.Context, repo string) checks.VerifyRepoSettings {
 	if !strings.Contains(repo, "/") {
-		return wire.VerifyRepoSettings{}
+		return checks.VerifyRepoSettings{}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -191,7 +191,7 @@ func (s *SettingsCache) Get(ctx context.Context, repo string) wire.VerifyRepoSet
 		c.at = now
 		s.cache[repo] = c
 		if !c.good {
-			return wire.VerifyRepoSettings{}
+			return checks.VerifyRepoSettings{}
 		}
 		return c.s
 	}

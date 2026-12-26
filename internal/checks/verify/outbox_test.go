@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/wire"
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -22,7 +22,7 @@ func TestOutboxSendsPendingWhenHomeIsBack(t *testing.T) {
 	member, _ := testLedger(t)
 	g := &fakeGroup{self: "mba", home: "mbp", homeBase: srv.URL, homeToken: "tok-mba"}
 	for _, id := range []string{"a", "b"} {
-		r := run(id, "k"+id, wire.VerifyPassed, t0)
+		r := run(id, "k"+id, checks.VerifyPassed, t0)
 		r.Machine, r.Requester = "mba", "mba"
 		if err := member.Add(ctx, r); err != nil {
 			t.Fatal(err)
@@ -49,7 +49,7 @@ func TestOutboxKeepsRecordsWhileHomeIsDown(t *testing.T) {
 	base := dead.URL
 	dead.Close()
 	member, _ := testLedger(t)
-	member.Add(ctx, run("a", "k", wire.VerifyPassed, t0))
+	member.Add(ctx, run("a", "k", checks.VerifyPassed, t0))
 	o := NewOutbox(member, testHome(&fakeGroup{self: "mba", home: "mbp", homeBase: base}, ""), quiet)
 	if n, err := o.Flush(ctx); err == nil || n != 0 {
 		t.Fatalf("%d %v", n, err)
@@ -61,7 +61,7 @@ func TestOutboxKeepsRecordsWhileHomeIsDown(t *testing.T) {
 
 func TestOutboxDoesNothingOnHome(t *testing.T) {
 	l, _ := testLedger(t)
-	l.Add(context.Background(), run("a", "k", wire.VerifyPassed, t0))
+	l.Add(context.Background(), run("a", "k", checks.VerifyPassed, t0))
 	o := NewOutbox(l, testHome(&fakeGroup{self: "mbp", home: "mbp"}, "http://127.0.0.1:1"), quiet)
 	if n, err := o.Flush(context.Background()); err != nil || n != 0 {
 		t.Fatalf("%d %v", n, err)

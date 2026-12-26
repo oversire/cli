@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/shellcmd"
-	"github.com/oversire/cli/wire"
 )
 
 // The repo settings live in the test map book (testmap.Book.Settings). The ledger answers which CI jobs a tree covers
@@ -52,25 +52,25 @@ func normCommand(s string) string {
 	return strings.Join(q, " ")
 }
 
-func (c coverEntry) matches(r wire.VerifyRun) bool {
+func (c coverEntry) matches(r checks.VerifyRun) bool {
 	return cleanPath(r.Path) == c.path && normCommand(r.Command) == c.command
 }
 
 // fullPasses gives the passed full runs of repo on tree, newest first.
-func (l *Ledger) fullPasses(ctx context.Context, repo, tree string) ([]wire.VerifyRun, error) {
+func (l *Ledger) fullPasses(ctx context.Context, repo, tree string) ([]checks.VerifyRun, error) {
 	rows, err := l.db.QueryContext(ctx, `SELECT body FROM runs WHERE repo = ? AND state = ? AND json_extract(body, '$.tree') = ?
-		ORDER BY ended DESC, id DESC`, repo, string(wire.VerifyPassed), tree)
+		ORDER BY ended DESC, id DESC`, repo, string(checks.VerifyPassed), tree)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []wire.VerifyRun
+	var out []checks.VerifyRun
 	for rows.Next() {
 		var body string
 		if err := rows.Scan(&body); err != nil {
 			return nil, err
 		}
-		var r wire.VerifyRun
+		var r checks.VerifyRun
 		if err := json.Unmarshal([]byte(body), &r); err != nil {
 			return nil, err
 		}
@@ -81,15 +81,15 @@ func (l *Ledger) fullPasses(ctx context.Context, repo, tree string) ([]wire.Veri
 	return out, rows.Err()
 }
 
-// Covered gives the jobs of s that passed full runs of repo on tree cover, by job name (wire.VerifyJobCover.Name),
+// Covered gives the jobs of s that passed full runs of repo on tree cover, by job name (checks.VerifyJobCover.Name),
 // and the names of the other jobs. A job is covered when each of its commands has a pass with the same path and command line.
 // A job with no command needs one full pass.
-func (l *Ledger) Covered(ctx context.Context, repo, tree string, s wire.VerifyRepoSettings) (covered map[string][]wire.VerifyRun, missing []string, err error) {
+func (l *Ledger) Covered(ctx context.Context, repo, tree string, s checks.VerifyRepoSettings) (covered map[string][]checks.VerifyRun, missing []string, err error) {
 	passes, err := l.fullPasses(ctx, repo, tree)
 	if err != nil {
 		return nil, nil, err
 	}
-	covered = map[string][]wire.VerifyRun{}
+	covered = map[string][]checks.VerifyRun{}
 	for _, j := range s.Jobs {
 		runs, ok := cover(j, passes)
 		if ok {
@@ -102,7 +102,7 @@ func (l *Ledger) Covered(ctx context.Context, repo, tree string, s wire.VerifyRe
 }
 
 // cover gives the newest pass for each command of j. ok is false when a command has no pass.
-func cover(j wire.VerifyJobCover, passes []wire.VerifyRun) (runs []wire.VerifyRun, ok bool) {
+func cover(j checks.VerifyJobCover, passes []checks.VerifyRun) (runs []checks.VerifyRun, ok bool) {
 	if len(j.Commands) == 0 {
 		if len(passes) == 0 {
 			return nil, false
@@ -126,11 +126,11 @@ func cover(j wire.VerifyJobCover, passes []wire.VerifyRun) (runs []wire.VerifyRu
 }
 
 // PushCheck is the answer to the pre-push hook. With no job, the tree needs one full pass.
-func (l *Ledger) PushCheck(ctx context.Context, tree string, s wire.VerifyRepoSettings) (wire.VerifyPushCheckAnswer, error) {
-	a := wire.VerifyPushCheckAnswer{Mode: s.PushCheck}
+func (l *Ledger) PushCheck(ctx context.Context, tree string, s checks.VerifyRepoSettings) (checks.VerifyPushCheckAnswer, error) {
+	a := checks.VerifyPushCheckAnswer{Mode: s.PushCheck}
 	jobs := s
 	if len(s.Jobs) == 0 {
-		jobs.Jobs = []wire.VerifyJobCover{{}}
+		jobs.Jobs = []checks.VerifyJobCover{{}}
 	}
 	covered, missing, err := l.Covered(ctx, s.Repo, tree, jobs)
 	if err != nil {
@@ -153,7 +153,7 @@ func (l *Ledger) PushCheck(ctx context.Context, tree string, s wire.VerifyRepoSe
 }
 
 // AddStatus keeps one record for each repo, commit and job. added is false when the record is there.
-func (l *Ledger) AddStatus(ctx context.Context, s wire.VerifyStatus) (added bool, err error) {
+func (l *Ledger) AddStatus(ctx context.Context, s checks.VerifyStatus) (added bool, err error) {
 	body, err := json.Marshal(s)
 	if err != nil {
 		return false, err
@@ -168,19 +168,19 @@ func (l *Ledger) AddStatus(ctx context.Context, s wire.VerifyStatus) (added bool
 }
 
 // Statuses gives the records of a commit, by job.
-func (l *Ledger) Statuses(ctx context.Context, repo, sha string) ([]wire.VerifyStatus, error) {
+func (l *Ledger) Statuses(ctx context.Context, repo, sha string) ([]checks.VerifyStatus, error) {
 	rows, err := l.db.QueryContext(ctx, `SELECT body FROM statuses WHERE repo = ? AND sha = ? ORDER BY job`, repo, sha)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []wire.VerifyStatus{}
+	out := []checks.VerifyStatus{}
 	for rows.Next() {
 		var body string
 		if err := rows.Scan(&body); err != nil {
 			return nil, err
 		}
-		var s wire.VerifyStatus
+		var s checks.VerifyStatus
 		if err := json.Unmarshal([]byte(body), &s); err != nil {
 			return nil, err
 		}

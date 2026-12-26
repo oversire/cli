@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 type attestGit struct{ remote string }
@@ -45,9 +45,9 @@ func (f *fakeGH) PostStatus(_ context.Context, repo, sha string, p StatusPost) e
 	return nil
 }
 
-type statusRows struct{ got []wire.VerifyStatus }
+type statusRows struct{ got []checks.VerifyStatus }
 
-func (s *statusRows) OnStatus(_ context.Context, st wire.VerifyStatus) { s.got = append(s.got, st) }
+func (s *statusRows) OnStatus(_ context.Context, st checks.VerifyStatus) { s.got = append(s.got, st) }
 
 type attestRig struct {
 	l    *Ledger
@@ -65,8 +65,8 @@ func newAttestRig(t *testing.T, remote string) *attestRig {
 	g := &fakeGroup{self: "mbp", home: "mbp"}
 	fwd := webserver.NewForward(g, http.DefaultClient)
 	r := &attestRig{l: l, gh: &fakeGH{}, rows: &statusRows{}, push: Push{Dir: "/w", Remote: "origin", Branch: "main", SHA: "c1"}}
-	r.sets = fixedSettings{"o/r": settings(wire.VerifyJobCover{Job: "test", Commands: []string{"go test ./..."}},
-		wire.VerifyJobCover{Job: "lint", Commands: []string{"cli:make lint"}})}
+	r.sets = fixedSettings{"o/r": settings(checks.VerifyJobCover{Job: "test", Commands: []string{"go test ./..."}},
+		checks.VerifyJobCover{Job: "lint", Commands: []string{"cli:make lint"}})}
 	srv := newLateServer(t)
 	settingsRoute := server.Route{Pattern: "GET /v1/verify/settings", Access: server.Member, Handle: func(w http.ResponseWriter, req *http.Request) {
 		s, _ := r.sets.Settings(req.URL.Query().Get("repo"))
@@ -125,7 +125,7 @@ func TestAttestSkipsNonGitHub(t *testing.T) {
 func TestAttestOtherMachinePosted(t *testing.T) {
 	r := newAttestRig(t, "https://github.com/o/r")
 	addRuns(t, r.l, pass("vr_1", "", "go test ./..."))
-	if _, err := r.l.AddStatus(context.Background(), wire.VerifyStatus{Repo: "o/r", SHA: "c1", Job: "test", Run: "vr_1", Machine: "mba", At: t0}); err != nil {
+	if _, err := r.l.AddStatus(context.Background(), checks.VerifyStatus{Repo: "o/r", SHA: "c1", Job: "test", Run: "vr_1", Machine: "mba", At: t0}); err != nil {
 		t.Fatal(err)
 	}
 	r.a.OnPush(context.Background(), r.push)

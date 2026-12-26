@@ -10,16 +10,17 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/shellcmd"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/fleet"
 )
 
 // Members is the group (group.Store).
 type Members interface {
-	Members() []wire.GroupMember
+	Members() []fleet.GroupMember
 	MemberEndpoint(machine string) (base, token string, ok bool)
-	Self() wire.GroupMember
+	Self() fleet.GroupMember
 }
 
 const (
@@ -134,8 +135,8 @@ func fullSuite(argv []string) bool {
 
 type candidate struct {
 	machine string
-	load    wire.VerifyLoad
-	install []wire.VerifyToolchain
+	load    checks.VerifyLoad
+	install []checks.VerifyToolchain
 }
 
 // Choice is the result of Pick. An empty Machine means the run stays here.
@@ -144,7 +145,7 @@ type Choice struct {
 	Machine string
 	Here    bool
 	Why     string
-	Install []wire.VerifyToolchain // the pins that the machine installs before the run
+	Install []checks.VerifyToolchain // the pins that the machine installs before the run
 }
 
 const maxWhy = 400
@@ -153,17 +154,17 @@ const maxWhy = 400
 type loads map[string]loadAnswer
 
 type loadAnswer struct {
-	load *wire.VerifyLoad // nil: the call failed
+	load *checks.VerifyLoad // nil: the call failed
 	note string
 }
 
 // ShouldPlace tells if a run goes through Pick. The place none keeps all runs here. The place all sends each run through Pick.
 // The place heavy (the default) sends only a heavy run.
-func (p *Placer) ShouldPlace(ctx context.Context, place wire.VerifyPlace, in Input, full bool) bool {
+func (p *Placer) ShouldPlace(ctx context.Context, place checks.VerifyPlace, in Input, full bool) bool {
 	switch place {
-	case wire.VerifyPlaceNone:
+	case checks.VerifyPlaceNone:
 		return false
-	case wire.VerifyPlaceAll:
+	case checks.VerifyPlaceAll:
 		return true
 	}
 	return p.Heavy(ctx, in, full)
@@ -176,10 +177,10 @@ func (p *Placer) ShouldPlace(ctx context.Context, place wire.VerifyPlace, in Inp
 // A run with linked repos stays here when slotLayout refuses the links. Then Why is its text.
 // When no member fits, Machine is empty and the run stays here.
 // seen gives the answers of earlier calls and gets each new one. nil: no memory.
-func (p *Placer) Pick(ctx context.Context, in Input, order []string, self wire.VerifyLoad, seen loads) Choice {
+func (p *Placer) Pick(ctx context.Context, in Input, order []string, self checks.VerifyLoad, seen loads) Choice {
 	id := p.g.Self()
 	me := id.Machine
-	var others []wire.GroupMember
+	var others []fleet.GroupMember
 	for _, m := range p.g.Members() {
 		if m.Machine != me {
 			others = append(others, m)
@@ -217,10 +218,10 @@ func (p *Placer) Pick(ctx context.Context, in Input, order []string, self wire.V
 }
 
 // listedMachines gives the machines of the order that are in the group, each one time.
-func listedMachines(order []string, me string, others []wire.GroupMember) []string {
+func listedMachines(order []string, me string, others []fleet.GroupMember) []string {
 	var listed []string
 	for _, n := range order {
-		inGroup := n == me || slices.ContainsFunc(others, func(m wire.GroupMember) bool { return m.Machine == n })
+		inGroup := n == me || slices.ContainsFunc(others, func(m fleet.GroupMember) bool { return m.Machine == n })
 		if inGroup && !slices.Contains(listed, n) {
 			listed = append(listed, n)
 		}
@@ -229,9 +230,9 @@ func listedMachines(order []string, me string, others []wire.GroupMember) []stri
 }
 
 // askLoads asks each member that ask names for its load, at the same time. For a member with no load, the note tells why.
-func (p *Placer) askLoads(ctx context.Context, others []wire.GroupMember, ask func(string) bool, mine, repo string, seen loads) ([]*wire.VerifyLoad, []string) {
+func (p *Placer) askLoads(ctx context.Context, others []fleet.GroupMember, ask func(string) bool, mine, repo string, seen loads) ([]*checks.VerifyLoad, []string) {
 	now := p.clock()
-	got := make([]*wire.VerifyLoad, len(others))
+	got := make([]*checks.VerifyLoad, len(others))
 	notes := make([]string, len(others))
 	var asked []int
 	var wg sync.WaitGroup
@@ -272,7 +273,7 @@ func (p *Placer) askLoads(ctx context.Context, others []wire.GroupMember, ask fu
 
 // misfit tells why a member with the load l cannot take a run with the toolchains want. "" means that it can; then
 // install gives the pins that it installs first.
-func misfit(l wire.VerifyLoad, want []wire.VerifyToolchain) (why string, install []wire.VerifyToolchain) {
+func misfit(l checks.VerifyLoad, want []checks.VerifyToolchain) (why string, install []checks.VerifyToolchain) {
 	missing, install := missingToolchains(l.Toolchains, want, l.Installs)
 	switch {
 	case !l.TakeRemote:
@@ -286,7 +287,7 @@ func misfit(l wire.VerifyLoad, want []wire.VerifyToolchain) (why string, install
 }
 
 // choose gives the machine by the order of the group, then the best member that is not in it.
-func choose(me string, meFree bool, repo string, listed []string, others []wire.GroupMember, cands map[string]candidate, note map[string]string) Choice {
+func choose(me string, meFree bool, repo string, listed []string, others []fleet.GroupMember, cands map[string]candidate, note map[string]string) Choice {
 	var why []string
 	addNote := func(m string) {
 		if note[m] != "" {
@@ -358,14 +359,14 @@ func clip(notes []string) string {
 }
 
 // load asks one member for its load. A member that has no route or does not answer in time gives nil and a note.
-func (p *Placer) load(ctx context.Context, machine string) (*wire.VerifyLoad, string) {
+func (p *Placer) load(ctx context.Context, machine string) (*checks.VerifyLoad, string) {
 	base, token, ok := p.g.MemberEndpoint(machine)
 	if !ok {
 		return nil, "no address"
 	}
 	ctx, cancel := context.WithTimeout(ctx, cmpDuration(p.Timeout, loadTimeout))
 	defer cancel()
-	var l wire.VerifyLoad
+	var l checks.VerifyLoad
 	if _, err := doJSON(ctx, p.peers, http.MethodGet, base+"/v1/verify/load", nil, token, nil, &l); err != nil {
 		return nil, "no answer to the load call"
 	}
@@ -377,7 +378,7 @@ func (p *Placer) load(ctx context.Context, machine string) (*wire.VerifyLoad, st
 // Other toolchains need an equal name and version.
 // A pin that is not there, and that a manager in installs can install, is in install and not in missing: mise installs a mise pin and a settings pin, go a Go pin.
 // An Xcode pin is never installable.
-func missingToolchains(have, want []wire.VerifyToolchain, installs []string) (missing, install []wire.VerifyToolchain) {
+func missingToolchains(have, want []checks.VerifyToolchain, installs []string) (missing, install []checks.VerifyToolchain) {
 	for _, w := range want {
 		switch {
 		case w.Name == "packageManager" || covers(have, w):
@@ -391,12 +392,12 @@ func missingToolchains(have, want []wire.VerifyToolchain, installs []string) (mi
 	return missing, install
 }
 
-func covers(have []wire.VerifyToolchain, w wire.VerifyToolchain) bool {
-	return slices.ContainsFunc(have, func(h wire.VerifyToolchain) bool {
+func covers(have []checks.VerifyToolchain, w checks.VerifyToolchain) bool {
+	return slices.ContainsFunc(have, func(h checks.VerifyToolchain) bool {
 		switch {
 		case w.Name == "daemon" && !strings.Contains(w.Version, "/"): // a system list
 			goos, _, _ := strings.Cut(h.Version, "/")
-			return h.Name == w.Name && slices.Contains(strings.Split(w.Version, ","), wire.VerifyOSName(goos))
+			return h.Name == w.Name && slices.Contains(strings.Split(w.Version, ","), checks.VerifyOSName(goos))
 		case isMisePin(w):
 			return h.Source == miseSource && h.Name == w.Name && h.Version == w.Version
 		case w.Name == "go" && (w.Source == "go.mod" || w.Source == "go.work"):
@@ -407,7 +408,7 @@ func covers(have []wire.VerifyToolchain, w wire.VerifyToolchain) bool {
 }
 
 // toolchainList names each toolchain as "<name> <version> (<source>)". A toolchain with no source has no suffix.
-func toolchainList(ts []wire.VerifyToolchain) string {
+func toolchainList(ts []checks.VerifyToolchain) string {
 	parts := make([]string, len(ts))
 	for i, t := range ts {
 		parts[i] = t.Name + " " + t.Version

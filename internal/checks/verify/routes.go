@@ -6,8 +6,9 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -83,12 +84,12 @@ func (b *Broker) toRequester(next http.HandlerFunc) http.HandlerFunc {
 }
 
 // view hides the command line from a caller that is not trusted and does not run the command.
-func view(r *http.Request, run wire.VerifyRun) wire.VerifyRun {
+func view(r *http.Request, run checks.VerifyRun) checks.VerifyRun {
 	return visible(callerOf(r), run)
 }
 
 func (b *Broker) post(w http.ResponseWriter, r *http.Request) {
-	var req wire.VerifyRequest
+	var req checks.VerifyRequest
 	if !server.Decode(w, r, maxRequest, "", &req) {
 		return
 	}
@@ -126,7 +127,7 @@ func (b *Broker) list(w http.ResponseWriter, r *http.Request) {
 // notFound maps ErrNotFound to a 404 Refusal.
 func notFound(err error) error {
 	if err == ErrNotFound {
-		return server.Refuse(server.NotFound, "%s", err.Error())
+		return app.Refuse(app.NotFound, "%s", err.Error())
 	}
 	return err
 }
@@ -187,7 +188,7 @@ func (b *Broker) leave(w http.ResponseWriter, r *http.Request) {
 }
 
 func (b *Broker) again(w http.ResponseWriter, r *http.Request) {
-	var in wire.VerifyAgain
+	var in checks.VerifyAgain
 	if !server.Decode(w, r, 1<<10, "", &in) {
 		return
 	}

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 var t0 = time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
@@ -26,8 +26,8 @@ func testLedger(t *testing.T) (*Ledger, *time.Time) {
 	return l, &now
 }
 
-func run(id, key string, state wire.VerifyRunState, queued time.Time) wire.VerifyRun {
-	r := wire.VerifyRun{ID: id, Key: key, Repo: "o/r", Tool: "go test", State: state, QueuedAt: queued, Machine: "mbp", Requester: "mbp"}
+func run(id, key string, state checks.VerifyRunState, queued time.Time) checks.VerifyRun {
+	r := checks.VerifyRun{ID: id, Key: key, Repo: "o/r", Tool: "go test", State: state, QueuedAt: queued, Machine: "mbp", Requester: "mbp"}
 	if state.Done() {
 		end := queued.Add(time.Minute)
 		r.EndedAt = &end
@@ -38,10 +38,10 @@ func run(id, key string, state wire.VerifyRunState, queued time.Time) wire.Verif
 func TestPassOnlyPassed(t *testing.T) {
 	ctx := context.Background()
 	l, _ := testLedger(t)
-	for _, r := range []wire.VerifyRun{
-		run("a", "k", wire.VerifyFailed, t0),
-		run("b", "k", wire.VerifyRunning, t0.Add(time.Minute)),
-		run("c", "k", wire.VerifyTimedOut, t0.Add(2*time.Minute)),
+	for _, r := range []checks.VerifyRun{
+		run("a", "k", checks.VerifyFailed, t0),
+		run("b", "k", checks.VerifyRunning, t0.Add(time.Minute)),
+		run("c", "k", checks.VerifyTimedOut, t0.Add(2*time.Minute)),
 	} {
 		if err := l.Add(ctx, r); err != nil {
 			t.Fatal(err)
@@ -50,7 +50,7 @@ func TestPassOnlyPassed(t *testing.T) {
 	if _, ok, err := l.Pass(ctx, "k"); ok || err != nil {
 		t.Fatalf("pass %v %v", ok, err)
 	}
-	if err := l.Add(ctx, run("d", "k", wire.VerifyPassed, t0.Add(3*time.Minute))); err != nil {
+	if err := l.Add(ctx, run("d", "k", checks.VerifyPassed, t0.Add(3*time.Minute))); err != nil {
 		t.Fatal(err)
 	}
 	if r, ok, _ := l.Pass(ctx, "k"); !ok || r.ID != "d" {
@@ -67,24 +67,24 @@ func TestPassOnlyPassed(t *testing.T) {
 func TestFailedRunKeepsTheTests(t *testing.T) {
 	ctx := context.Background()
 	l, _ := testLedger(t)
-	r := run("a", "k", wire.VerifyRunning, t0)
+	r := run("a", "k", checks.VerifyRunning, t0)
 	if err := l.Add(ctx, r); err != nil {
 		t.Fatal(err)
 	}
-	r = run("a", "k", wire.VerifyFailed, t0)
+	r = run("a", "k", checks.VerifyFailed, t0)
 	exit := 1
 	r.Exit, r.FailedTests = &exit, []string{"TestA", "TestB/sub"}
 	if err := l.Update(ctx, r); err != nil {
 		t.Fatal(err)
 	}
 	got, err := l.Get(ctx, "a")
-	if err != nil || got.State != wire.VerifyFailed || len(got.FailedTests) != 2 || got.Exit == nil || *got.Exit != 1 {
+	if err != nil || got.State != checks.VerifyFailed || len(got.FailedTests) != 2 || got.Exit == nil || *got.Exit != 1 {
 		t.Fatalf("got %+v %v", got, err)
 	}
 	if _, err := l.Get(ctx, "none"); err != ErrNotFound {
 		t.Fatalf("err %v", err)
 	}
-	if err := l.Update(ctx, run("none", "k", wire.VerifyFailed, t0)); err != ErrNotFound {
+	if err := l.Update(ctx, run("none", "k", checks.VerifyFailed, t0)); err != ErrNotFound {
 		t.Fatalf("err %v", err)
 	}
 }
@@ -92,14 +92,14 @@ func TestFailedRunKeepsTheTests(t *testing.T) {
 func TestAnswersCount(t *testing.T) {
 	ctx := context.Background()
 	l, _ := testLedger(t)
-	_ = l.Add(ctx, run("a", "k", wire.VerifyPassed, t0))
-	for _, a := range []wire.VerifyAnswer{wire.VerifyRan, wire.VerifyShared, wire.VerifyCached, wire.VerifyCached} {
+	_ = l.Add(ctx, run("a", "k", checks.VerifyPassed, t0))
+	for _, a := range []checks.VerifyAnswer{checks.VerifyRan, checks.VerifyShared, checks.VerifyCached, checks.VerifyCached} {
 		if err := l.Answer(ctx, "a", a, "mbp"); err != nil {
 			t.Fatal(err)
 		}
 	}
 	got, _ := l.Get(ctx, "a")
-	if got.Answers == nil || *got.Answers != (wire.VerifyAnswers{Ran: 1, Shared: 1, Cached: 2}) {
+	if got.Answers == nil || *got.Answers != (checks.VerifyAnswers{Ran: 1, Shared: 1, Cached: 2}) {
 		t.Fatalf("answers %+v", got.Answers)
 	}
 }
@@ -108,9 +108,9 @@ func TestListPages(t *testing.T) {
 	ctx := context.Background()
 	l, _ := testLedger(t)
 	for i, id := range []string{"a", "b", "c", "d"} {
-		r := run(id, "k", wire.VerifyPassed, t0.Add(time.Duration(i)*time.Minute))
+		r := run(id, "k", checks.VerifyPassed, t0.Add(time.Duration(i)*time.Minute))
 		if i%2 == 1 {
-			r.Repo, r.State = "o/other", wire.VerifyFailed
+			r.Repo, r.State = "o/other", checks.VerifyFailed
 		}
 		_ = l.Add(ctx, r)
 	}
@@ -136,10 +136,10 @@ func TestListPages(t *testing.T) {
 func TestPrune(t *testing.T) {
 	ctx := context.Background()
 	l, _ := testLedger(t)
-	_ = l.Add(ctx, run("old", "k", wire.VerifyPassed, t0))
-	_ = l.Add(ctx, run("open", "k", wire.VerifyRunning, t0))
-	_ = l.Add(ctx, run("new", "k", wire.VerifyPassed, t0.Add(48*time.Hour)))
-	_ = l.Answer(ctx, "old", wire.VerifyRan, "mbp")
+	_ = l.Add(ctx, run("old", "k", checks.VerifyPassed, t0))
+	_ = l.Add(ctx, run("open", "k", checks.VerifyRunning, t0))
+	_ = l.Add(ctx, run("new", "k", checks.VerifyPassed, t0.Add(48*time.Hour)))
+	_ = l.Answer(ctx, "old", checks.VerifyRan, "mbp")
 	n, err := l.Prune(ctx, t0.Add(24*time.Hour))
 	if err != nil || n != 1 {
 		t.Fatalf("pruned %d %v", n, err)
@@ -157,35 +157,35 @@ func TestPrune(t *testing.T) {
 func TestFailOpen(t *testing.T) {
 	ctx := context.Background()
 	l, now := testLedger(t)
-	_ = l.Add(ctx, run("q", "k", wire.VerifyQueued, t0))
-	_ = l.Add(ctx, run("r", "k", wire.VerifyRunning, t0))
-	_ = l.Add(ctx, run("later", "k", wire.VerifyRunning, t0.Add(time.Hour)))
+	_ = l.Add(ctx, run("q", "k", checks.VerifyQueued, t0))
+	_ = l.Add(ctx, run("r", "k", checks.VerifyRunning, t0))
+	_ = l.Add(ctx, run("later", "k", checks.VerifyRunning, t0.Add(time.Hour)))
 	*now = t0.Add(30 * time.Minute)
 	got, err := l.FailOpen(ctx, t0.Add(30*time.Minute), "The daemon stopped.")
 	if err != nil || len(got) != 2 {
 		t.Fatalf("got %+v %v", got, err)
 	}
 	r, _ := l.Get(ctx, "r")
-	if r.State != wire.VerifyError || r.Reason != "The daemon stopped." || r.EndedAt == nil {
+	if r.State != checks.VerifyError || r.Reason != "The daemon stopped." || r.EndedAt == nil {
 		t.Fatalf("run %+v", r)
 	}
-	if later, _ := l.Get(ctx, "later"); later.State != wire.VerifyRunning {
+	if later, _ := l.Get(ctx, "later"); later.State != checks.VerifyRunning {
 		t.Fatalf("a new run changed: %+v", later)
 	}
 }
 
-func claim(key, machine string) wire.VerifyClaim {
-	return wire.VerifyClaim{Key: key, Repo: "o/r", Machine: machine}
+func claim(key, machine string) checks.VerifyClaim {
+	return checks.VerifyClaim{Key: key, Repo: "o/r", Machine: machine}
 }
 
 func TestClaimCached(t *testing.T) {
 	ctx := context.Background()
 	l, now := testLedger(t)
-	if err := l.Merge(ctx, run("a", "k", wire.VerifyPassed, t0)); err != nil {
+	if err := l.Merge(ctx, run("a", "k", checks.VerifyPassed, t0)); err != nil {
 		t.Fatal(err)
 	}
 	a, err := l.Claim(ctx, claim("k", "mba"), *now)
-	if err != nil || a.State != wire.VerifyClaimCached || a.Run == nil || a.Run.ID != "a" || a.Run.Machine != "mbp" {
+	if err != nil || a.State != checks.VerifyClaimCached || a.Run == nil || a.Run.ID != "a" || a.Run.Machine != "mbp" {
 		t.Fatalf("%v %+v", err, a)
 	}
 	if a.Run.Answers == nil || a.Run.Answers.Cached != 1 {
@@ -197,11 +197,11 @@ func TestClaimRunning(t *testing.T) {
 	ctx := context.Background()
 	l, now := testLedger(t)
 	first, err := l.Claim(ctx, claim("k", "mba"), *now)
-	if err != nil || first.State != wire.VerifyClaimClaimed {
+	if err != nil || first.State != checks.VerifyClaimClaimed {
 		t.Fatalf("%v %+v", err, first)
 	}
 	second, err := l.Claim(ctx, claim("k", "mbp"), *now)
-	if err != nil || second.State != wire.VerifyClaimRunning || second.Run.ID != first.Run.ID {
+	if err != nil || second.State != checks.VerifyClaimRunning || second.Run.ID != first.Run.ID {
 		t.Fatalf("%v %+v", err, second)
 	}
 	if second.Run.Answers == nil || second.Run.Answers.Shared != 1 {
@@ -212,11 +212,11 @@ func TestClaimRunning(t *testing.T) {
 func TestClaimFreshSkipsTheCache(t *testing.T) {
 	ctx := context.Background()
 	l, now := testLedger(t)
-	l.Merge(ctx, run("a", "k", wire.VerifyPassed, t0))
+	l.Merge(ctx, run("a", "k", checks.VerifyPassed, t0))
 	c := claim("k", "mba")
 	c.Fresh = true
 	a, err := l.Claim(ctx, c, *now)
-	if err != nil || a.State != wire.VerifyClaimClaimed || a.Run.ID == "a" {
+	if err != nil || a.State != checks.VerifyClaimClaimed || a.Run.ID == "a" {
 		t.Fatalf("%v %+v", err, a)
 	}
 }
@@ -231,11 +231,11 @@ func TestClaimAfterExpiry(t *testing.T) {
 		t.Fatalf("%v %d", err, n)
 	}
 	got, _ := l.Get(ctx, first.Run.ID)
-	if got.State != wire.VerifyError || got.Reason != "No answer from mba." {
+	if got.State != checks.VerifyError || got.Reason != "No answer from mba." {
 		t.Fatalf("%+v", got)
 	}
 	a, err := l.Claim(ctx, claim("k", "mbp"), *now)
-	if err != nil || a.State != wire.VerifyClaimClaimed || a.Run.ID == first.Run.ID {
+	if err != nil || a.State != checks.VerifyClaimClaimed || a.Run.ID == first.Run.ID {
 		t.Fatalf("%v %+v", err, a)
 	}
 }
@@ -255,15 +255,15 @@ func TestBeatKeepsARunAlive(t *testing.T) {
 func TestMergeNeverGoesBack(t *testing.T) {
 	ctx := context.Background()
 	l, _ := testLedger(t)
-	l.Merge(ctx, run("a", "k", wire.VerifyPassed, t0))
-	l.Merge(ctx, run("a", "k", wire.VerifyRunning, t0))
+	l.Merge(ctx, run("a", "k", checks.VerifyPassed, t0))
+	l.Merge(ctx, run("a", "k", checks.VerifyRunning, t0))
 	got, _ := l.Get(ctx, "a")
-	if got.State != wire.VerifyPassed {
+	if got.State != checks.VerifyPassed {
 		t.Fatalf("%s", got.State)
 	}
-	l.Merge(ctx, run("b", "k2", wire.VerifyRunning, t0))
-	l.Merge(ctx, run("b", "k2", wire.VerifyQueued, t0))
-	if got, _ := l.Get(ctx, "b"); got.State != wire.VerifyRunning {
+	l.Merge(ctx, run("b", "k2", checks.VerifyRunning, t0))
+	l.Merge(ctx, run("b", "k2", checks.VerifyQueued, t0))
+	if got, _ := l.Get(ctx, "b"); got.State != checks.VerifyRunning {
 		t.Fatalf("%s", got.State)
 	}
 }
@@ -271,14 +271,14 @@ func TestMergeNeverGoesBack(t *testing.T) {
 func TestPendingAndMarkSynced(t *testing.T) {
 	ctx := context.Background()
 	l, _ := testLedger(t)
-	r := run("a", "k", wire.VerifyRunning, t0)
+	r := run("a", "k", checks.VerifyRunning, t0)
 	l.Add(ctx, r)
 	p, _ := l.Pending(ctx, 10)
 	if len(p) != 1 {
 		t.Fatalf("%d", len(p))
 	}
 	// A newer state is not marked by the old record.
-	r.State = wire.VerifyPassed
+	r.State = checks.VerifyPassed
 	l.Update(ctx, r)
 	l.MarkSynced(ctx, p[0])
 	if p, _ = l.Pending(ctx, 10); len(p) != 1 {
@@ -294,7 +294,7 @@ func TestPassDurationsAndMedian(t *testing.T) {
 	ctx := context.Background()
 	l, _ := testLedger(t)
 	for i, d := range []int64{10000, 70000, 90000} {
-		r := run(string(rune('a'+i)), string(rune('k'+i)), wire.VerifyPassed, t0.Add(time.Duration(i)*time.Hour))
+		r := run(string(rune('a'+i)), string(rune('k'+i)), checks.VerifyPassed, t0.Add(time.Duration(i)*time.Hour))
 		r.DurationMs = d
 		l.Merge(ctx, r)
 	}
@@ -312,10 +312,10 @@ func TestTakeHome(t *testing.T) {
 			return
 		}
 		if r.URL.Query().Get("after") == "" {
-			json.NewEncoder(w).Encode(wire.VerifyRunsPage{Runs: []wire.VerifyRun{run("a", "k1", wire.VerifyPassed, t0)}, Next: "p2"})
+			json.NewEncoder(w).Encode(checks.VerifyRunsPage{Runs: []checks.VerifyRun{run("a", "k1", checks.VerifyPassed, t0)}, Next: "p2"})
 			return
 		}
-		json.NewEncoder(w).Encode(wire.VerifyRunsPage{Runs: []wire.VerifyRun{run("b", "k2", wire.VerifyFailed, t0)}})
+		json.NewEncoder(w).Encode(checks.VerifyRunsPage{Runs: []checks.VerifyRun{run("b", "k2", checks.VerifyFailed, t0)}})
 	}))
 	l, _ := testLedger(t)
 	n, offline, err := l.TakeHome(ctx, old.URL, "tok")
@@ -341,16 +341,16 @@ func TestTakeHome(t *testing.T) {
 func TestFailOpenSkipsAHandedBackRun(t *testing.T) {
 	ctx := context.Background()
 	l, now := testLedger(t)
-	back := run("back", "k", wire.VerifyQueued, t0)
-	back.EnvFault = wire.EnvFaultDeps
+	back := run("back", "k", checks.VerifyQueued, t0)
+	back.EnvFault = checks.EnvFaultDeps
 	_ = l.Add(ctx, back)
-	_ = l.Add(ctx, run("open", "k", wire.VerifyRunning, t0))
+	_ = l.Add(ctx, run("open", "k", checks.VerifyRunning, t0))
 	*now = t0.Add(30 * time.Minute)
 	got, err := l.FailOpen(ctx, t0.Add(30*time.Minute), "The daemon stopped.")
 	if err != nil || len(got) != 1 || got[0].ID != "open" {
 		t.Fatalf("got %+v %v", got, err)
 	}
-	if r, _ := l.Get(ctx, "back"); r.State != wire.VerifyQueued || r.EnvFault != wire.EnvFaultDeps {
+	if r, _ := l.Get(ctx, "back"); r.State != checks.VerifyQueued || r.EnvFault != checks.EnvFaultDeps {
 		t.Fatalf("%+v", r)
 	}
 	// Prune drops the given-back run when it is old.

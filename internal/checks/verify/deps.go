@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/wire"
 )
 
 // depsTimeout is the limit for one install or prepare command.
@@ -124,7 +124,7 @@ func jsStep(dir, rel, repo, path string) (DepsStep, bool) {
 }
 
 // depsHash is the key of an install: the lockfile, the command, the pins and the platform. An install that has the same key is not done again.
-func depsHash(s DepsStep, pins []wire.VerifyToolchain) (string, error) {
+func depsHash(s DepsStep, pins []checks.VerifyToolchain) (string, error) {
 	lock, err := os.ReadFile(filepath.Join(s.Dir, s.Lockfile))
 	if err != nil {
 		return "", err
@@ -187,7 +187,7 @@ func (t *Target) depsDone(s DepsStep, hash string) bool {
 
 // installDeps runs the install of each step, in order, unless its lockfile has not changed since the last install.
 // The command writes into out. An error stops the run of the steps.
-func (t *Target) installDeps(ctx context.Context, run wire.VerifyRun, steps []DepsStep, env []string, out io.Writer) error {
+func (t *Target) installDeps(ctx context.Context, run checks.VerifyRun, steps []DepsStep, env []string, out io.Writer) error {
 	for _, s := range steps {
 		hash, err := depsHash(s, run.Toolchains)
 		if err != nil {
@@ -205,7 +205,7 @@ func (t *Target) installDeps(ctx context.Context, run wire.VerifyRun, steps []De
 }
 
 // runPrepare runs the prepare command of the repo in the main checkout. It runs again only when the command or a lockfile changed, or when fresh is set.
-func (t *Target) runPrepare(ctx context.Context, run wire.VerifyRun, s DepsStep, locks []string, fresh bool, env []string, out io.Writer) error {
+func (t *Target) runPrepare(ctx context.Context, run checks.VerifyRun, s DepsStep, locks []string, fresh bool, env []string, out io.Writer) error {
 	h := sha256.New()
 	_ = json.NewEncoder(h).Encode([]any{s.text(), locks})
 	hash := hex.EncodeToString(h.Sum(nil))
@@ -217,7 +217,7 @@ func (t *Target) runPrepare(ctx context.Context, run wire.VerifyRun, s DepsStep,
 }
 
 // runDeps runs the command of a step, writes the marker and the row.
-func (t *Target) runDeps(ctx context.Context, run wire.VerifyRun, s DepsStep, hash string, env []string, out io.Writer) error {
+func (t *Target) runDeps(ctx context.Context, run checks.VerifyRun, s DepsStep, hash string, env []string, out io.Writer) error {
 	limit := cmp.Or(t.DepsTimeout, depsTimeout)
 	fmt.Fprintf(out, "oversire: %s in %s\n", s.text(), s.where())
 	tail := &tailWriter{w: out}

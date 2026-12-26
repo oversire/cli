@@ -6,14 +6,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 // statsRun adds a run that started after wait and ran for dur, with one answer for each kind in kinds.
-func statsRun(t *testing.T, l *Ledger, now *time.Time, id, repo string, queued time.Time, wait, dur time.Duration, kinds ...wire.VerifyAnswer) {
+func statsRun(t *testing.T, l *Ledger, now *time.Time, id, repo string, queued time.Time, wait, dur time.Duration, kinds ...checks.VerifyAnswer) {
 	t.Helper()
 	ctx := context.Background()
-	r := run(id, "k"+id, wire.VerifyPassed, queued)
+	r := run(id, "k"+id, checks.VerifyPassed, queued)
 	r.Repo = repo
 	start, end := queued.Add(wait), queued.Add(wait+dur)
 	r.StartedAt, r.EndedAt, r.DurationMs = &start, &end, dur.Milliseconds()
@@ -31,10 +31,10 @@ func statsRun(t *testing.T, l *Ledger, now *time.Time, id, repo string, queued t
 func TestLedgerStatsCountsAndPrevious(t *testing.T) {
 	l, now := testLedger(t)
 	at := t0.Add(-time.Hour) // Dec 3, 09:00 UTC
-	statsRun(t, l, now, "a", "o/r", at, 10*time.Second, 40*time.Second, wire.VerifyRan, wire.VerifyShared, wire.VerifyCached)
-	statsRun(t, l, now, "b", "o/r", at.Add(5*time.Second), 6*time.Minute, 20*time.Second, wire.VerifyRan)
-	statsRun(t, l, now, "c", "x/y", at, 0, time.Minute, wire.VerifyRan)
-	statsRun(t, l, now, "d", "o/r", at.Add(-8*statsDay), 0, time.Minute, wire.VerifyRan, wire.VerifyCached)
+	statsRun(t, l, now, "a", "o/r", at, 10*time.Second, 40*time.Second, checks.VerifyRan, checks.VerifyShared, checks.VerifyCached)
+	statsRun(t, l, now, "b", "o/r", at.Add(5*time.Second), 6*time.Minute, 20*time.Second, checks.VerifyRan)
+	statsRun(t, l, now, "c", "x/y", at, 0, time.Minute, checks.VerifyRan)
+	statsRun(t, l, now, "d", "o/r", at.Add(-8*statsDay), 0, time.Minute, checks.VerifyRan, checks.VerifyCached)
 	s, err := l.Stats(context.Background(), StatsQuery{Days: 7, Org: "o", Now: t0, Loc: time.UTC})
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +62,7 @@ func TestStatsRouteDaysAndSlots(t *testing.T) {
 		t.Fatalf("days=14 %d", w.Code)
 	}
 	w := r.serve(t, member, "GET", "/v1/verify/stats?days=30", "")
-	var s wire.VerifyStats
+	var s checks.VerifyStats
 	if err := json.Unmarshal(w.Body.Bytes(), &s); err != nil || w.Code != 200 {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}

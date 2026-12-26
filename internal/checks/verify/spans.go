@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 // The most parts that one run keeps, and the longest line that can name one.
@@ -42,7 +42,7 @@ type spanReader struct {
 	mu    sync.Mutex
 	off   int64  // the bytes of the log that it read
 	line  []byte // the line that has no end yet
-	list  []wire.VerifySpan
+	list  []checks.VerifySpan
 	at    []int64 // for each part, the log offset of its last change
 	index map[string]int
 	cargo string // the cargo target that runs
@@ -79,23 +79,23 @@ func (s *spanReader) write(p []byte) {
 // read tells if a line names a part.
 func (s *spanReader) read(line string) bool {
 	if m := goSpan.FindStringSubmatch(line); m != nil {
-		sp := wire.VerifySpan{Name: m[2], State: wire.SpanPassed, DurationMs: millis(m[3])}
+		sp := checks.VerifySpan{Name: m[2], State: checks.SpanPassed, DurationMs: millis(m[3])}
 		if m[4] != "" {
-			sp.State = wire.SpanCached
+			sp.State = checks.SpanCached
 		}
 		if m[1] == "FAIL" {
-			sp.State = wire.SpanFailed
+			sp.State = checks.SpanFailed
 		}
 		s.put(sp)
 		return true
 	}
 	if m := vitestSpan.FindStringSubmatch(line); m != nil {
-		sp := wire.VerifySpan{Name: m[2], State: wire.SpanFailed}
+		sp := checks.VerifySpan{Name: m[2], State: checks.SpanFailed}
 		switch m[1] {
 		case "✓":
-			sp.State = wire.SpanPassed
+			sp.State = checks.SpanPassed
 		case "↓":
-			sp.State = wire.SpanSkipped
+			sp.State = checks.SpanSkipped
 		}
 		if ms, err := strconv.ParseInt(m[3], 10, 64); err == nil {
 			start := s.now().Add(-time.Duration(ms) * time.Millisecond)
@@ -134,9 +134,9 @@ func (s *spanReader) endCargo(result string, ms int64) {
 		return
 	}
 	sp := s.list[i]
-	sp.State, sp.DurationMs = wire.SpanFailed, ms
+	sp.State, sp.DurationMs = checks.SpanFailed, ms
 	if result == "ok" {
-		sp.State = wire.SpanPassed
+		sp.State = checks.SpanPassed
 	}
 	s.put(sp)
 	s.cargo = ""
@@ -152,10 +152,10 @@ func millis(text string) int64 {
 func (s *spanReader) suite(name, what string) {
 	now := s.now()
 	if what == "started" {
-		s.put(wire.VerifySpan{Name: name, State: wire.SpanRunning, StartedAt: &now})
+		s.put(checks.VerifySpan{Name: name, State: checks.SpanRunning, StartedAt: &now})
 		return
 	}
-	sp := wire.VerifySpan{Name: name, State: what} // passed and failed are states too
+	sp := checks.VerifySpan{Name: name, State: what} // passed and failed are states too
 	if i, ok := s.index[name]; ok && s.list[i].StartedAt != nil {
 		sp.StartedAt = s.list[i].StartedAt
 		sp.DurationMs = now.Sub(*sp.StartedAt).Milliseconds()
@@ -164,7 +164,7 @@ func (s *spanReader) suite(name, what string) {
 }
 
 // put adds a part, or replaces the part with its name.
-func (s *spanReader) put(sp wire.VerifySpan) {
+func (s *spanReader) put(sp checks.VerifySpan) {
 	i, ok := s.index[sp.Name]
 	if !ok {
 		if len(s.list) == maxSpans {
@@ -178,10 +178,10 @@ func (s *spanReader) put(sp wire.VerifySpan) {
 }
 
 // since gives the parts that changed after the log offset after. 0 gives all.
-func (s *spanReader) since(after int64) []wire.VerifySpan {
+func (s *spanReader) since(after int64) []checks.VerifySpan {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []wire.VerifySpan
+	var out []checks.VerifySpan
 	for i, sp := range s.list {
 		if s.at[i] > after {
 			out = append(out, sp)

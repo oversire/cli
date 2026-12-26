@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/wire"
 )
 
 // RunIn starts a tool in a folder with an env and gives its stdout. A nil env is the env of the daemon.
@@ -47,7 +47,7 @@ type Toolchains struct {
 // cachedTools is the answer of mise, with the time that the daemon got it.
 type cachedTools struct {
 	at    time.Time
-	tools []wire.VerifyToolchain
+	tools []checks.VerifyToolchain
 }
 
 // cachedNames is the list of installer names, with the time that the daemon got it.
@@ -105,23 +105,23 @@ var (
 
 // All gives the versions of each tool that a key can cover, on this machine, sorted. A machine with no marker folder gives the same list as For,
 // so a peer can tell if it has the toolchains of a key. It also lists each installed mise version, with the source "mise".
-func (t *Toolchains) All(ctx context.Context) []wire.VerifyToolchain {
-	out := []wire.VerifyToolchain{{Name: "daemon", Version: runtime.GOOS + "/" + runtime.GOARCH}}
+func (t *Toolchains) All(ctx context.Context) []checks.VerifyToolchain {
+	out := []checks.VerifyToolchain{{Name: "daemon", Version: runtime.GOOS + "/" + runtime.GOARCH}}
 	for _, a := range []tool{toolSwift, toolXcodebuild, toolGo, toolNode, toolRust} {
-		out = append(out, wire.VerifyToolchain{Name: a.name, Version: t.version(ctx, a)})
+		out = append(out, checks.VerifyToolchain{Name: a.name, Version: t.version(ctx, a)})
 	}
 	return sorted(append(out, t.miseInstalled(ctx)...))
 }
 
-func sorted(ts []wire.VerifyToolchain) []wire.VerifyToolchain {
-	slices.SortFunc(ts, func(a, b wire.VerifyToolchain) int {
+func sorted(ts []checks.VerifyToolchain) []checks.VerifyToolchain {
+	slices.SortFunc(ts, func(a, b checks.VerifyToolchain) int {
 		return strings.Compare(a.Name+"\x00"+a.Version, b.Name+"\x00"+b.Version)
 	})
 	return slices.Compact(ts)
 }
 
 // markers gives the tools that the files in dir and root ask for, each one time, and the pins of package.json.
-func markers(root, dir string) (asks []tool, extra []wire.VerifyToolchain) {
+func markers(root, dir string) (asks []tool, extra []checks.VerifyToolchain) {
 	want := func(x tool) {
 		if !slices.ContainsFunc(asks, func(a tool) bool { return a.name == x.name }) {
 			asks = append(asks, x)
@@ -141,7 +141,7 @@ func markers(root, dir string) (asks []tool, extra []wire.VerifyToolchain) {
 		if exists("package.json") {
 			want(toolNode)
 			if pm := packageManager(filepath.Join(d, "package.json")); pm != "" {
-				extra = append(extra, wire.VerifyToolchain{Name: "packageManager", Version: pm})
+				extra = append(extra, checks.VerifyToolchain{Name: "packageManager", Version: pm})
 			}
 		}
 		if exists("Cargo.toml") {
@@ -155,10 +155,10 @@ func markers(root, dir string) (asks []tool, extra []wire.VerifyToolchain) {
 // The daemon GOOS and GOARCH are always in the list. env is the env of the request; nil is the env of the daemon.
 // A pinned version (see Toolchains) takes the place of the version that the PATH gives. settings are the pins of the repo settings.
 // A mise pin of the same tool wins over a settings pin.
-func (t *Toolchains) For(ctx context.Context, root, dir string, env map[string]string, settings ...wire.VerifyToolchain) []wire.VerifyToolchain {
+func (t *Toolchains) For(ctx context.Context, root, dir string, env map[string]string, settings ...checks.VerifyToolchain) []checks.VerifyToolchain {
 	asks, extra := markers(root, dir)
 	asked := func(name string) bool { return slices.ContainsFunc(asks, func(a tool) bool { return a.name == name }) }
-	out := append([]wire.VerifyToolchain{{Name: "daemon", Version: runtime.GOOS + "/" + runtime.GOARCH}}, extra...)
+	out := append([]checks.VerifyToolchain{{Name: "daemon", Version: runtime.GOOS + "/" + runtime.GOARCH}}, extra...)
 	pinned := t.withSettings(root, t.misePins(ctx, root, dir), settings)
 	out = append(out, pinned...)
 	var xcode *XcodeApp
@@ -167,16 +167,16 @@ func (t *Toolchains) For(ctx context.Context, root, dir string, env map[string]s
 	}
 	for _, a := range asks {
 		switch {
-		case slices.ContainsFunc(pinned, func(p wire.VerifyToolchain) bool { return p.Name == a.name }):
+		case slices.ContainsFunc(pinned, func(p checks.VerifyToolchain) bool { return p.Name == a.name }):
 		case a.name == "go":
 			out = append(out, t.goToolchain(ctx, root, dir, env))
 		case a.name == "xcodebuild" && xcode != nil:
-			out = append(out, wire.VerifyToolchain{Name: a.name, Version: xcode.Probe(), Source: xcodeSource})
+			out = append(out, checks.VerifyToolchain{Name: a.name, Version: xcode.Probe(), Source: xcodeSource})
 		case a.name == "swift" && xcode != nil:
 			dev := "DEVELOPER_DIR=" + xcode.DeveloperDir()
-			out = append(out, wire.VerifyToolchain{Name: a.name, Version: t.probe(ctx, a, "", append(os.Environ(), dev), dev)})
+			out = append(out, checks.VerifyToolchain{Name: a.name, Version: t.probe(ctx, a, "", append(os.Environ(), dev), dev)})
 		default:
-			out = append(out, wire.VerifyToolchain{Name: a.name, Version: t.version(ctx, a)})
+			out = append(out, checks.VerifyToolchain{Name: a.name, Version: t.version(ctx, a)})
 		}
 	}
 	return sorted(out)

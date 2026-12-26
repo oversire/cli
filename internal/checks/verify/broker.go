@@ -20,12 +20,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/testmap"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/shellcmd"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 // Options sets the broker of one machine.
@@ -47,18 +48,18 @@ type Options struct {
 
 // RunRows writes the event row of a run that ended (capture.VerifyRows).
 type RunRows interface {
-	OnEnd(ctx context.Context, r wire.VerifyRun, s wire.DaemonSession)
+	OnEnd(ctx context.Context, r checks.VerifyRun, s session.DaemonSession)
 }
 
 // ToolRows writes the verify.toolchain.installed row. It is not part of RunRows: the broker checks b.rows with a type check,
 // so RunRows and the test fakes stay as they are (capture.VerifyRows has both).
 type ToolRows interface {
-	OnToolInstalled(ctx context.Context, run wire.VerifyRun, machine string, tool wire.VerifyToolchain, took time.Duration)
+	OnToolInstalled(ctx context.Context, run checks.VerifyRun, machine string, tool checks.VerifyToolchain, took time.Duration)
 }
 
 // DepsRows writes the verify.deps.installed row. The broker finds it with a type check on rows, as it does for ToolRows.
 type DepsRows interface {
-	OnDepsInstalled(ctx context.Context, run wire.VerifyRun, machine, repo, path, manager, lockfile string, took time.Duration)
+	OnDepsInstalled(ctx context.Context, run checks.VerifyRun, machine, repo, path, manager, lockfile string, took time.Duration)
 }
 
 // Prepared is the folder of a placed run. Setup installs the project dependencies; nil means that there is nothing to install.
@@ -75,8 +76,8 @@ const installTimeout = 5 * time.Minute
 
 // Selector is the test selection of the test maps (testmap.Selector).
 type Selector interface {
-	Select(ctx context.Context, req testmap.Request) (wire.VerifySelection, error)
-	Done(ctx context.Context, sel wire.VerifySelection, out testmap.Outcome) (wire.VerifySelection, error)
+	Select(ctx context.Context, req testmap.Request) (checks.VerifySelection, error)
+	Done(ctx context.Context, sel checks.VerifySelection, out testmap.Outcome) (checks.VerifySelection, error)
 }
 
 // Runner runs a command and waits for it. It stops the command when ctx ends (proc.Tree).
@@ -85,7 +86,9 @@ type Runner interface {
 }
 
 // Sessions gives the sessions of the book (session.Book).
-type Sessions interface{ All() []wire.DaemonSession }
+type Sessions interface {
+	All() []session.DaemonSession
+}
 
 const (
 	defaultGrace  = 5 * time.Minute
@@ -106,7 +109,7 @@ type Broker struct {
 	// Turns reads the turn.ended rows for the bypass block of the stats. nil: the stats have no bypass block.
 	Turns TurnRows
 	// OnRunEnd gets each run of this broker after its end record (verify.Attestor.OnRunEnd).
-	OnRunEnd func(ctx context.Context, r wire.VerifyRun)
+	OnRunEnd func(ctx context.Context, r checks.VerifyRun)
 
 	o        Options
 	keyer    *Keyer
@@ -142,7 +145,7 @@ type Broker struct {
 
 // liveRun is a run that is queued or running. The broker mutex guards its fields.
 type liveRun struct {
-	run        wire.VerifyRun
+	run        checks.VerifyRun
 	trace      string // of the request; the rows of the run have it
 	flight     string
 	argv       []string
@@ -158,7 +161,7 @@ type liveRun struct {
 	preface    string // the text at the top of the local log, after a hand back
 	in         Input  // for a run that goes to another machine
 	remoteEnv  map[string]string
-	install    []wire.VerifyToolchain                      // the pins that the target installs first
+	install    []checks.VerifyToolchain                    // the pins that the target installs first
 	relDir     string                                      // the sub folder of the command in the repo; for a run that another machine placed here
 	slot       func()                                      // a slot that the target took already
 	prepare    func(ctx context.Context) (Prepared, error) // sets up the folder of a run that another machine placed here
@@ -208,8 +211,8 @@ func (b *Broker) envNames() []string {
 
 // runRequest is a request on its way to a run.
 type runRequest struct {
-	req       wire.VerifyRequest // Dir is absolute
-	run       wire.VerifyRun     // the record of a new run
+	req       checks.VerifyRequest // Dir is absolute
+	run       checks.VerifyRun     // the record of a new run
 	in        Input
 	haveInput bool
 	root      string   // of the repo; the folder of the command when there is no key
@@ -218,25 +221,25 @@ type runRequest struct {
 	hidden    bool     // the command can hide its exit code
 	flight    string   // a new request with the same flight key joins this run
 	viaHome   bool     // the ledger of home answers for the key
-	placement wire.VerifyPlacement
+	placement checks.VerifyPlacement
 	picked    bool // the run can go to another machine
 	machine   string
-	install   []wire.VerifyToolchain
+	install   []checks.VerifyToolchain
 }
 
 // noCache is true when no earlier result counts. An exit code that can be hidden proves nothing.
 func (r *runRequest) noCache() bool { return r.req.Fresh || r.hidden }
 
 // Request starts a run, or answers from the ledger or from a run of the same key.
-func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.VerifyRunAnswer, error) {
+func (b *Broker) Request(ctx context.Context, req checks.VerifyRequest) (checks.VerifyRunAnswer, error) {
 	dir, err := checkRequest(req)
 	if err != nil {
-		return wire.VerifyRunAnswer{}, err
+		return checks.VerifyRunAnswer{}, err
 	}
 	req.Dir = dir
 	r, err := b.newRequest(ctx, req)
 	if err != nil {
-		return wire.VerifyRunAnswer{}, err
+		return checks.VerifyRunAnswer{}, err
 	}
 	if a, done, err := b.selectUnits(ctx, r); done || err != nil {
 		return a, err
@@ -258,27 +261,27 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 }
 
 // checkRequest checks the command and the folder of a request, and gives the absolute folder.
-func checkRequest(req wire.VerifyRequest) (string, error) {
+func checkRequest(req checks.VerifyRequest) (string, error) {
 	if len(req.Argv) == 0 || req.Argv[0] == "" {
-		return "", server.Refuse(server.Invalid, "Give the test command after --.")
+		return "", app.Refuse(app.Invalid, "Give the test command after --.")
 	}
 	dir, err := filepath.Abs(req.Dir)
 	if req.Dir == "" || err != nil {
-		return "", server.Refuse(server.Invalid, "Give the folder of the command.")
+		return "", app.Refuse(app.Invalid, "Give the folder of the command.")
 	}
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
-		return "", server.Refuse(server.Invalid, "The folder %s does not exist.", req.Dir)
+		return "", app.Refuse(app.Invalid, "The folder %s does not exist.", req.Dir)
 	}
 	return dir, nil
 }
 
 // newRequest reads the input of the command and makes the record of a new run.
-func (b *Broker) newRequest(ctx context.Context, req wire.VerifyRequest) (*runRequest, error) {
+func (b *Broker) newRequest(ctx context.Context, req checks.VerifyRequest) (*runRequest, error) {
 	dir := req.Dir
 	tool, compiles := shellcmd.Describe(req.Argv)
-	run := wire.VerifyRun{
+	run := checks.VerifyRun{
 		ID: newID("vr_"), Dir: dir, Command: joinArgv(req.Argv), Tool: tool, Full: true, Machine: b.o.Machine, Requester: b.o.Machine,
-		Session: req.Session, State: wire.VerifyQueued, QueuedAt: b.clock(),
+		Session: req.Session, State: checks.VerifyQueued, QueuedAt: b.clock(),
 	}
 	root := dir
 	in, err := b.keyer.Input(ctx, req, b.envNames())
@@ -298,8 +301,8 @@ func (b *Broker) newRequest(ctx context.Context, req wire.VerifyRequest) (*runRe
 		}
 		run.Repo = filepath.Base(dir)
 	}
-	if here := wire.VerifyOSName(runtime.GOOS); !compiles && len(in.OS) > 0 && !slices.Contains(in.OS, here) {
-		return nil, server.Refuse(server.Conflict, "Verify runs the tests of %s only on %s. This machine is %s.", in.Repo, strings.Join(in.OS, ", "), here)
+	if here := checks.VerifyOSName(runtime.GOOS); !compiles && len(in.OS) > 0 && !slices.Contains(in.OS, here) {
+		return nil, app.Refuse(app.Conflict, "Verify runs the tests of %s only on %s. This machine is %s.", in.Repo, strings.Join(in.OS, ", "), here)
 	}
 	run.Item = runItem(dir, in.Branch, req.Item)
 	_, hidden := HidesExit(req.Argv)
@@ -307,7 +310,7 @@ func (b *Broker) newRequest(ctx context.Context, req wire.VerifyRequest) (*runRe
 }
 
 // selectUnits lets the test map narrow the command. done is true when the units of the command all passed before.
-func (b *Broker) selectUnits(ctx context.Context, r *runRequest) (a wire.VerifyRunAnswer, done bool, err error) {
+func (b *Broker) selectUnits(ctx context.Context, r *runRequest) (a checks.VerifyRunAnswer, done bool, err error) {
 	if !r.haveInput || r.build || b.Selector == nil {
 		return a, false, nil
 	}
@@ -319,12 +322,12 @@ func (b *Broker) selectUnits(ctx context.Context, r *runRequest) (a wire.VerifyR
 			return a, false, ctx.Err()
 		}
 		b.log.Warn("verify: the test map cannot select; the command runs as it is", "dir", r.req.Dir, "err", err)
-	case sel.Mode == wire.SelectCached:
+	case sel.Mode == checks.SelectCached:
 		a, err = b.cachedUnits(ctx, r.run, sel)
 		return a, true, err
-	case sel.Mode == wire.SelectSome || sel.Mode == wire.SelectAll:
+	case sel.Mode == checks.SelectSome || sel.Mode == checks.SelectAll:
 		r.argv = sel.Argv
-		r.run.Key, r.run.Command, r.run.Full, r.run.Selection = sel.RunKey, joinArgv(sel.Argv), sel.Mode == wire.SelectAll, &sel
+		r.run.Key, r.run.Command, r.run.Full, r.run.Selection = sel.RunKey, joinArgv(sel.Argv), sel.Mode == checks.SelectAll, &sel
 		r.in.Argv = sel.Argv
 	default:
 		r.run.Selection = &sel
@@ -334,13 +337,13 @@ func (b *Broker) selectUnits(ctx context.Context, r *runRequest) (a wire.VerifyR
 
 // claimHome asks the ledger of home for the key. done is true when a pass or a run of another request answers.
 // A build command stays with the local ledger: its product is in one folder.
-func (b *Broker) claimHome(ctx context.Context, r *runRequest) (a wire.VerifyRunAnswer, done bool, err error) {
+func (b *Broker) claimHome(ctx context.Context, r *runRequest) (a checks.VerifyRunAnswer, done bool, err error) {
 	r.viaHome = b.home != nil && r.run.Key != "" && !r.build
 	r.placement = DefaultPlacement() // an old home sends none
 	if !r.viaHome {
 		return a, false, nil
 	}
-	ans, err := b.claim(ctx, wire.VerifyClaim{Key: r.run.Key, Repo: r.run.Repo, Machine: b.o.Machine, Tree: r.run.Tree, Full: r.req.Full, Fresh: r.noCache()})
+	ans, err := b.claim(ctx, checks.VerifyClaim{Key: r.run.Key, Repo: r.run.Repo, Machine: b.o.Machine, Tree: r.run.Tree, Full: r.req.Full, Fresh: r.noCache()})
 	switch {
 	case err == nil:
 		if a, done = b.answerClaim(ans); done {
@@ -378,13 +381,13 @@ func (b *Broker) pickMachine(ctx context.Context, r *runRequest) {
 }
 
 // joinOrStart answers with a pass or a run of this machine that fits, else it starts a new run.
-func (b *Broker) joinOrStart(ctx context.Context, r *runRequest) (wire.VerifyRunAnswer, error) {
+func (b *Broker) joinOrStart(ctx context.Context, r *runRequest) (checks.VerifyRunAnswer, error) {
 	b.mu.Lock()
 	answer, err := b.reuseLocked(ctx, r)
 	if err != nil || answer != nil {
 		b.mu.Unlock()
 		if err != nil {
-			return wire.VerifyRunAnswer{}, err
+			return checks.VerifyRunAnswer{}, err
 		}
 		return answer()
 	}
@@ -393,7 +396,7 @@ func (b *Broker) joinOrStart(ctx context.Context, r *runRequest) (wire.VerifyRun
 	l, rctx, err := b.addLocked(ctx, r, waiter)
 	b.mu.Unlock()
 	if err != nil {
-		return wire.VerifyRunAnswer{}, err
+		return checks.VerifyRunAnswer{}, err
 	}
 	go b.execute(rctx, l)
 	if b.home != nil {
@@ -401,16 +404,16 @@ func (b *Broker) joinOrStart(ctx context.Context, r *runRequest) (wire.VerifyRun
 		go b.heartbeat(rctx, l)
 	}
 	if !r.viaHome {
-		if err := b.ledger.Answer(ctx, r.run.ID, wire.VerifyRan, b.o.Machine); err != nil {
+		if err := b.ledger.Answer(ctx, r.run.ID, checks.VerifyRan, b.o.Machine); err != nil {
 			b.log.Warn("verify: cannot record the answer", "err", err)
 		}
 	}
-	return wire.VerifyRunAnswer{Run: r.run, Answer: wire.VerifyRan, Waiter: waiter}, nil
+	return checks.VerifyRunAnswer{Run: r.run, Answer: checks.VerifyRan, Waiter: waiter}, nil
 }
 
 // reuseLocked finds the pass or the live run of this machine that answers r. The caller holds b.mu, and calls
 // answer with no lock. A nil answer: there is none. With a home, home finds them.
-func (b *Broker) reuseLocked(ctx context.Context, r *runRequest) (answer func() (wire.VerifyRunAnswer, error), err error) {
+func (b *Broker) reuseLocked(ctx context.Context, r *runRequest) (answer func() (checks.VerifyRunAnswer, error), err error) {
 	if r.flight == "" || r.viaHome {
 		return nil, nil
 	}
@@ -420,12 +423,12 @@ func (b *Broker) reuseLocked(ctx context.Context, r *runRequest) (answer func() 
 			return nil, err
 		}
 		if ok && (!r.build || pass.Dir == r.req.Dir) {
-			return func() (wire.VerifyRunAnswer, error) {
-				if err := b.ledger.Answer(ctx, pass.ID, wire.VerifyCached, b.o.Machine); err != nil {
-					return wire.VerifyRunAnswer{}, err
+			return func() (checks.VerifyRunAnswer, error) {
+				if err := b.ledger.Answer(ctx, pass.ID, checks.VerifyCached, b.o.Machine); err != nil {
+					return checks.VerifyRunAnswer{}, err
 				}
 				pass, _ = b.ledger.Get(ctx, pass.ID)
-				return wire.VerifyRunAnswer{Run: pass, Answer: wire.VerifyCached}, nil
+				return checks.VerifyRunAnswer{Run: pass, Answer: checks.VerifyCached}, nil
 			}, nil
 		}
 	}
@@ -436,13 +439,13 @@ func (b *Broker) reuseLocked(ctx context.Context, r *runRequest) (answer func() 
 	w := newID("w_")
 	l.waiters[w] = true
 	l.graceUntil = time.Time{}
-	return func() (wire.VerifyRunAnswer, error) {
-		if err := b.ledger.Answer(ctx, l.run.ID, wire.VerifyShared, b.o.Machine); err != nil {
+	return func() (checks.VerifyRunAnswer, error) {
+		if err := b.ledger.Answer(ctx, l.run.ID, checks.VerifyShared, b.o.Machine); err != nil {
 			b.Leave(l.run.ID, w)
-			return wire.VerifyRunAnswer{}, err
+			return checks.VerifyRunAnswer{}, err
 		}
 		got, err := b.Get(ctx, l.run.ID)
-		return wire.VerifyRunAnswer{Run: got, Answer: wire.VerifyShared, Waiter: w}, err
+		return checks.VerifyRunAnswer{Run: got, Answer: checks.VerifyShared, Waiter: w}, err
 	}, nil
 }
 
@@ -474,20 +477,20 @@ func (b *Broker) addLocked(ctx context.Context, r *runRequest, waiter string) (*
 
 // cachedUnits answers a request whose units all passed before. The answer is a new passed record with the time
 // and the machine of the newest unit pass. The same request again gets that record.
-func (b *Broker) cachedUnits(ctx context.Context, run wire.VerifyRun, sel wire.VerifySelection) (wire.VerifyRunAnswer, error) {
+func (b *Broker) cachedUnits(ctx context.Context, run checks.VerifyRun, sel checks.VerifySelection) (checks.VerifyRunAnswer, error) {
 	run.Key, run.Selection = sel.RunKey, &sel
 	if pass, ok, err := b.ledger.Pass(ctx, run.Key); err != nil {
-		return wire.VerifyRunAnswer{}, err
+		return checks.VerifyRunAnswer{}, err
 	} else if ok {
-		if err := b.ledger.Answer(ctx, pass.ID, wire.VerifyCached, b.o.Machine); err != nil {
-			return wire.VerifyRunAnswer{}, err
+		if err := b.ledger.Answer(ctx, pass.ID, checks.VerifyCached, b.o.Machine); err != nil {
+			return checks.VerifyRunAnswer{}, err
 		}
 		pass, _ = b.ledger.Get(ctx, pass.ID)
-		return wire.VerifyRunAnswer{Run: pass, Answer: wire.VerifyCached}, nil
+		return checks.VerifyRunAnswer{Run: pass, Answer: checks.VerifyCached}, nil
 	}
 	at, machine := testmap.NewestPass(sel)
 	exit := 0
-	run.State, run.Exit, run.Full, run.Reason = wire.VerifyPassed, &exit, false, sel.Reason
+	run.State, run.Exit, run.Full, run.Reason = checks.VerifyPassed, &exit, false, sel.Reason
 	run.StartedAt, run.EndedAt, run.Machine = &at, &at, cmp.Or(machine, run.Machine)
 	if w, err := b.logs.Create(run.ID); err == nil {
 		fmt.Fprintf(w, "%s\n", sel.Reason)
@@ -497,34 +500,34 @@ func (b *Broker) cachedUnits(ctx context.Context, run wire.VerifyRun, sel wire.V
 		_ = w.Close()
 	}
 	if err := b.ledger.Add(ctx, run); err != nil {
-		return wire.VerifyRunAnswer{}, err
+		return checks.VerifyRunAnswer{}, err
 	}
-	if err := b.ledger.Answer(ctx, run.ID, wire.VerifyCached, b.o.Machine); err != nil {
-		return wire.VerifyRunAnswer{}, err
+	if err := b.ledger.Answer(ctx, run.ID, checks.VerifyCached, b.o.Machine); err != nil {
+		return checks.VerifyRunAnswer{}, err
 	}
 	b.publish(ctx, run)
 	got, err := b.ledger.Get(ctx, run.ID)
 	if err != nil {
 		got = run
 	}
-	return wire.VerifyRunAnswer{Run: got, Answer: wire.VerifyCached}, nil
+	return checks.VerifyRunAnswer{Run: got, Answer: checks.VerifyCached}, nil
 }
 
 // Again starts the command of a run that is over one more time, in the folder of its request. The command and the
 // folder come from the record of the run, so the caller gives none.
-func (b *Broker) Again(ctx context.Context, id string, in wire.VerifyAgain) (wire.VerifyRunAnswer, error) {
+func (b *Broker) Again(ctx context.Context, id string, in checks.VerifyAgain) (checks.VerifyRunAnswer, error) {
 	run, err := b.Get(ctx, id)
 	if err != nil {
-		return wire.VerifyRunAnswer{}, err
+		return checks.VerifyRunAnswer{}, err
 	}
 	if !run.State.Done() {
-		return wire.VerifyRunAnswer{}, server.Refuse(server.Conflict, "The run is not over.")
+		return checks.VerifyRunAnswer{}, app.Refuse(app.Conflict, "The run is not over.")
 	}
 	cmds, ok := shellcmd.Split(run.Command)
 	if !ok || len(cmds) != 1 {
-		return wire.VerifyRunAnswer{}, server.Refuse(server.Conflict, "The record of the run has no command.")
+		return checks.VerifyRunAnswer{}, app.Refuse(app.Conflict, "The record of the run has no command.")
 	}
-	req := wire.VerifyRequest{Dir: cmp.Or(run.FromDir, run.Dir), Fresh: in.Fresh, Full: in.Full, Item: run.Item}
+	req := checks.VerifyRequest{Dir: cmp.Or(run.FromDir, run.Dir), Fresh: in.Fresh, Full: in.Full, Item: run.Item}
 	for _, w := range cmds[0] {
 		req.Argv = append(req.Argv, w.Text)
 	}
@@ -532,24 +535,24 @@ func (b *Broker) Again(ctx context.Context, id string, in wire.VerifyAgain) (wir
 }
 
 // Explain gives the selection of a command with no run.
-func (b *Broker) Explain(ctx context.Context, dir string, argv []string) (wire.VerifySelection, error) {
+func (b *Broker) Explain(ctx context.Context, dir string, argv []string) (checks.VerifySelection, error) {
 	if b.Selector == nil {
-		return wire.VerifySelection{Mode: wire.SelectOff, Reason: "This daemon has no test maps."}, nil
+		return checks.VerifySelection{Mode: checks.SelectOff, Reason: "This daemon has no test maps."}, nil
 	}
-	in, err := b.keyer.Input(ctx, wire.VerifyRequest{Argv: argv, Dir: dir}, b.envNames())
+	in, err := b.keyer.Input(ctx, checks.VerifyRequest{Argv: argv, Dir: dir}, b.envNames())
 	if err != nil {
 		var nr *NotRepoError
 		if errors.As(err, &nr) {
-			return wire.VerifySelection{Mode: wire.SelectOff, Reason: nr.Error()}, nil
+			return checks.VerifySelection{Mode: checks.SelectOff, Reason: nr.Error()}, nil
 		}
-		return wire.VerifySelection{}, err
+		return checks.VerifySelection{}, err
 	}
 	return b.Selector.Select(ctx, testmap.Request{Dir: runDir(in.Root, in.Dir), Root: in.Root, Repo: in.Repo, Head: in.Head,
 		Argv: argv, Inputs: in.Globals()})
 }
 
 // claim asks the home ledger for a key. On home it asks the ledger of this machine.
-func (b *Broker) claim(ctx context.Context, c wire.VerifyClaim) (wire.VerifyClaimAnswer, error) {
+func (b *Broker) claim(ctx context.Context, c checks.VerifyClaim) (checks.VerifyClaimAnswer, error) {
 	if b.home.IsHome() {
 		return b.ledger.Claim(ctx, c, b.clock())
 	}
@@ -558,14 +561,14 @@ func (b *Broker) claim(ctx context.Context, c wire.VerifyClaim) (wire.VerifyClai
 
 // answerClaim makes the answer of a claim that no run of this machine needs: a pass, or a run that is on its way.
 // done is false for a claim that gives this machine the run.
-func (b *Broker) answerClaim(ans wire.VerifyClaimAnswer) (a wire.VerifyRunAnswer, done bool) {
+func (b *Broker) answerClaim(ans checks.VerifyClaimAnswer) (a checks.VerifyRunAnswer, done bool) {
 	if ans.Run == nil {
 		return a, false
 	}
 	switch ans.State {
-	case wire.VerifyClaimCached:
-		return wire.VerifyRunAnswer{Run: *ans.Run, Answer: wire.VerifyCached}, true
-	case wire.VerifyClaimRunning:
+	case checks.VerifyClaimCached:
+		return checks.VerifyRunAnswer{Run: *ans.Run, Answer: checks.VerifyCached}, true
+	case checks.VerifyClaimRunning:
 		w := newID("w_")
 		b.mu.Lock()
 		if l := b.live[ans.Run.ID]; l != nil {
@@ -574,7 +577,7 @@ func (b *Broker) answerClaim(ans wire.VerifyClaimAnswer) (a wire.VerifyRunAnswer
 			ans.Run.Waiters = len(l.waiters)
 		}
 		b.mu.Unlock()
-		return wire.VerifyRunAnswer{Run: *ans.Run, Answer: wire.VerifyShared, Waiter: w}, true
+		return checks.VerifyRunAnswer{Run: *ans.Run, Answer: checks.VerifyShared, Waiter: w}, true
 	}
 	return a, false
 }
@@ -614,7 +617,7 @@ func (b *Broker) heartbeat(ctx context.Context, l *liveRun) {
 
 // publish sends the record of a run to home. On home it refreshes the heartbeat of the row.
 // A record that cannot go stays in the local ledger, and the outbox sends it later.
-func (b *Broker) publish(ctx context.Context, run wire.VerifyRun) {
+func (b *Broker) publish(ctx context.Context, run checks.VerifyRun) {
 	if b.home == nil {
 		return
 	}
@@ -694,7 +697,7 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 	if l.prepare != nil {
 		p, err := l.prepare(ctx)
 		if err != nil {
-			b.failSetup(ctx, l, wire.EnvFaultPrepare, err)
+			b.failSetup(ctx, l, checks.EnvFaultPrepare, err)
 			return
 		}
 		defer p.Cleanup()
@@ -718,7 +721,7 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 	if prepared.Setup != nil {
 		if err := prepared.Setup(ctx, env, out); err != nil {
 			_ = w.Close()
-			b.failSetup(ctx, l, wire.EnvFaultDeps, err)
+			b.failSetup(ctx, l, checks.EnvFaultDeps, err)
 			return
 		}
 	}
@@ -735,30 +738,30 @@ func (b *Broker) fail(l *liveRun, fault, why string) {
 		b.handBack(l, fault, why)
 		return
 	}
-	b.end(l, wire.VerifyError, nil, why)
+	b.end(l, checks.VerifyError, nil, why)
 }
 
 // failSetup is fail for a step before the command. A step that the end of the run stopped gives a cancelled run.
 func (b *Broker) failSetup(ctx context.Context, l *liveRun, fault string, err error) {
 	if ctx.Err() != nil {
-		b.end(l, wire.VerifyCancelled, nil, "")
+		b.end(l, checks.VerifyCancelled, nil, "")
 		return
 	}
 	b.fail(l, fault, err.Error())
 }
 
 // toolchainEnv installs the pins of the run and puts them in its env. ok is false when the run has ended.
-func (b *Broker) toolchainEnv(ctx context.Context, l *liveRun) (run wire.VerifyRun, env []string, ok bool) {
+func (b *Broker) toolchainEnv(ctx context.Context, l *liveRun) (run checks.VerifyRun, env []string, ok bool) {
 	b.mu.Lock()
 	run, env = l.run, l.env
 	b.mu.Unlock()
 	if err := b.ensurePins(ctx, run, installTimeout); err != nil {
-		b.failSetup(ctx, l, wire.EnvFaultToolchain, err)
+		b.failSetup(ctx, l, checks.EnvFaultToolchain, err)
 		return run, nil, false
 	}
 	env, err := b.pinnedEnv(ctx, run.Toolchains, env)
 	if err != nil {
-		b.fail(l, wire.EnvFaultToolchain, "Cannot put the pinned tools on the PATH: "+err.Error())
+		b.fail(l, checks.EnvFaultToolchain, "Cannot put the pinned tools on the PATH: "+err.Error())
 		return run, nil, false
 	}
 	return run, env, true
@@ -768,7 +771,7 @@ func (b *Broker) toolchainEnv(ctx context.Context, l *liveRun) (run wire.VerifyR
 func (b *Broker) openLog(l *liveRun, id, preface, note string) (w io.Closer, out io.Writer, ok bool) {
 	file, err := b.logs.Create(id)
 	if err != nil {
-		b.end(l, wire.VerifyError, nil, "Cannot write the log: "+err.Error())
+		b.end(l, checks.VerifyError, nil, "Cannot write the log: "+err.Error())
 		return nil, nil, false
 	}
 	spans := newSpanReader(b.clock)
@@ -785,10 +788,10 @@ func (b *Broker) openLog(l *liveRun, id, preface, note string) (w io.Closer, out
 }
 
 // setRunning records the start of the command. It drops the env of the run.
-func (b *Broker) setRunning(ctx context.Context, l *liveRun, run wire.VerifyRun) wire.VerifyRun {
+func (b *Broker) setRunning(ctx context.Context, l *liveRun, run checks.VerifyRun) checks.VerifyRun {
 	now, usual := b.clock(), b.usual(ctx, run)
 	b.mu.Lock()
-	l.run.State, l.run.StartedAt, l.run.UsualMs = wire.VerifyRunning, &now, usual
+	l.run.State, l.run.StartedAt, l.run.UsualMs = checks.VerifyRunning, &now, usual
 	running := l.run
 	l.env = nil
 	b.mu.Unlock()
@@ -822,23 +825,23 @@ func (b *Broker) endCommand(l *liveRun, id string, res proc.Result) {
 	exit := res.Exit
 	switch {
 	case res.Cancelled:
-		b.end(l, wire.VerifyCancelled, &exit, "")
+		b.end(l, checks.VerifyCancelled, &exit, "")
 	case res.TimedOut:
-		b.end(l, wire.VerifyTimedOut, &exit, fmt.Sprintf("The run passed the limit of %d min.", int(b.o.Timeout.Minutes())))
+		b.end(l, checks.VerifyTimedOut, &exit, fmt.Sprintf("The run passed the limit of %d min.", int(b.o.Timeout.Minutes())))
 	case res.Err != nil && l.placed:
-		b.handBack(l, wire.EnvFaultTool, fmt.Sprintf("The command %s did not start: %v", l.argv[0], res.Err))
+		b.handBack(l, checks.EnvFaultTool, fmt.Sprintf("The command %s did not start: %v", l.argv[0], res.Err))
 	case res.Err != nil:
-		b.end(l, wire.VerifyError, nil, "Cannot run the command: "+res.Err.Error())
+		b.end(l, checks.VerifyError, nil, "Cannot run the command: "+res.Err.Error())
 	case l.placed && (exit == 126 || exit == 127 || exit == 128):
 		why := fmt.Sprintf("The command exited with %d.", exit)
 		if last, _ := b.logs.Tail(id, 1); last != "" {
 			why = fmt.Sprintf("The command exited with %d: %s", exit, last)
 		}
-		b.handBack(l, wire.EnvFaultExit, why)
+		b.handBack(l, checks.EnvFaultExit, why)
 	case res.Exit == 0:
-		b.end(l, wire.VerifyPassed, &exit, "")
+		b.end(l, checks.VerifyPassed, &exit, "")
 	default:
-		b.end(l, wire.VerifyFailed, &exit, "")
+		b.end(l, checks.VerifyFailed, &exit, "")
 	}
 }
 
@@ -861,7 +864,7 @@ func (b *Broker) waitSlot(ctx context.Context, l *liveRun, t *Ticket) bool {
 		}
 		if ctx.Err() != nil {
 			t.Release() // leave the queue before the run shows as ended
-			b.end(l, wire.VerifyCancelled, nil, "")
+			b.end(l, checks.VerifyCancelled, nil, "")
 			return false
 		}
 		select {
@@ -905,7 +908,7 @@ func (b *Broker) setPlace(ctx context.Context, l *liveRun, machine, reason strin
 	b.mu.Lock()
 	l.remote = machine
 	l.run.Machine, l.run.Reason = cmp.Or(machine, b.o.Machine), reason
-	l.run.State, l.run.StartedAt, l.run.Stall = wire.VerifyQueued, nil, nil
+	l.run.State, l.run.StartedAt, l.run.Stall = checks.VerifyQueued, nil, nil
 	run := l.run
 	b.mu.Unlock()
 	if err := b.ledger.Update(ctx, run); err != nil {
@@ -918,7 +921,7 @@ func (b *Broker) setPlace(ctx context.Context, l *liveRun, machine, reason strin
 // unchanged tells if the files of dir are still the input of the run.
 // An old commit with new files is a wrong input for another machine.
 func (b *Broker) unchanged(ctx context.Context, in Input, dir string) bool {
-	now, err := b.keyer.Input(ctx, wire.VerifyRequest{Argv: in.Argv, Dir: dir}, b.envNames())
+	now, err := b.keyer.Input(ctx, checks.VerifyRequest{Argv: in.Argv, Dir: dir}, b.envNames())
 	return err == nil && now.Head == in.Head && now.Tree == in.Tree && maps.Equal(now.Links, in.Links) && maps.Equal(now.Ignored, in.Ignored)
 }
 
@@ -963,7 +966,7 @@ func (b *Broker) handBack(l *liveRun, fault, why string) {
 	b.mu.Lock()
 	l.ending = true
 	run := l.run
-	run.State, run.EnvFault, run.Reason = wire.VerifyQueued, fault, why
+	run.State, run.EnvFault, run.Reason = checks.VerifyQueued, fault, why
 	run.StartedAt, run.EndedAt, run.Exit, run.Stall = nil, nil, nil, nil
 	b.mu.Unlock()
 	if err := b.ledger.Update(ctx, run); err != nil {
@@ -986,7 +989,7 @@ func (b *Broker) handBack(l *liveRun, fault, why string) {
 
 // ensurePins installs each pinned mise or settings tool and Go toolchain of the run that is not here, one at a time, within the limit.
 // A second run with the same pin waits for the install of the first. Call it with no lock held.
-func (b *Broker) ensurePins(ctx context.Context, run wire.VerifyRun, limit time.Duration) error {
+func (b *Broker) ensurePins(ctx context.Context, run checks.VerifyRun, limit time.Duration) error {
 	tools := b.keyer.tools
 	if tools == nil {
 		return nil
@@ -1013,7 +1016,7 @@ func (b *Broker) ensurePins(ctx context.Context, run wire.VerifyRun, limit time.
 	return nil
 }
 
-func (b *Broker) installPin(ctx context.Context, pin wire.VerifyToolchain) (bool, error) {
+func (b *Broker) installPin(ctx context.Context, pin checks.VerifyToolchain) (bool, error) {
 	key := pin.Name + "@" + pin.Version
 	b.pinMu.Lock()
 	lock, ok := b.pinLocks[key]
@@ -1040,7 +1043,7 @@ func limitText(d time.Duration) string {
 
 // pinnedEnv puts the pinned tools of a key in the env of a run. A broker with no toolchain reader gives env as it is.
 // Call it with no lock held: it starts mise.
-func (b *Broker) pinnedEnv(ctx context.Context, pins []wire.VerifyToolchain, env []string) ([]string, error) {
+func (b *Broker) pinnedEnv(ctx context.Context, pins []checks.VerifyToolchain, env []string) ([]string, error) {
 	if b.keyer.tools == nil {
 		return env, nil
 	}
@@ -1077,14 +1080,14 @@ func (b *Broker) poke(l *liveRun) {
 }
 
 // end writes the record of a run, then the row, then the frame.
-func (b *Broker) end(l *liveRun, state wire.VerifyRunState, exit *int, reason string) {
+func (b *Broker) end(l *liveRun, state checks.VerifyRunState, exit *int, reason string) {
 	ctx := obs.WithTrace(context.WithoutCancel(b.base), l.trace)
 	now := b.clock()
 	b.mu.Lock()
 	run := l.run
 	run.State, run.EndedAt, run.Exit, run.Waiters = state, &now, exit, 0
 	run.Reason = cmp.Or(reason, l.reason, run.Reason)
-	if run.Reason == "" && state == wire.VerifyCancelled {
+	if run.Reason == "" && state == checks.VerifyCancelled {
 		run.Reason = "The run was cancelled."
 		if b.base.Err() != nil {
 			run.Reason = "The daemon stopped."
@@ -1097,15 +1100,15 @@ func (b *Broker) end(l *liveRun, state wire.VerifyRunState, exit *int, reason st
 		run.Spans = l.spans.since(0)
 	}
 	b.mu.Unlock()
-	if tool, hidden := HidesExit(l.argv); hidden && state == wire.VerifyPassed {
+	if tool, hidden := HidesExit(l.argv); hidden && state == checks.VerifyPassed {
 		if lg, err := b.logs.Read(run.ID, 0, int(b.logs.max)); err == nil {
 			if names := hiddenFailures(tool, []byte(lg.Data)); len(names) > 0 {
-				run.State, run.FailedTests = wire.VerifyFailed, names
+				run.State, run.FailedTests = checks.VerifyFailed, names
 				run.Reason = "The script exited with 0, but its output shows failures: " + strings.Join(names[:min(3, len(names))], ", ") + "."
 			}
 		}
 	}
-	if state == wire.VerifyFailed {
+	if state == checks.VerifyFailed {
 		if lg, err := b.logs.Read(run.ID, 0, int(b.logs.max)); err == nil {
 			run.FailedTests = FailedTests(run.Tool, []byte(lg.Data))
 		}
@@ -1114,13 +1117,13 @@ func (b *Broker) end(l *liveRun, state wire.VerifyRunState, exit *int, reason st
 }
 
 // finish writes the record of a run that is over, then the row, then the frame.
-func (b *Broker) finish(ctx context.Context, l *liveRun, run wire.VerifyRun) {
+func (b *Broker) finish(ctx context.Context, l *liveRun, run checks.VerifyRun) {
 	b.mu.Lock()
 	l.ending = true
 	b.mu.Unlock()
 	run.Stall = nil
-	if sel := run.Selection; sel != nil && sel.Mode != wire.SelectOff && b.Selector != nil &&
-		(run.State == wire.VerifyPassed || run.State == wire.VerifyFailed) {
+	if sel := run.Selection; sel != nil && sel.Mode != checks.SelectOff && b.Selector != nil &&
+		(run.State == checks.VerifyPassed || run.State == checks.VerifyFailed) {
 		var out []byte
 		if lg, err := b.logs.Read(run.ID, 0, int(b.logs.max)); err == nil {
 			out = []byte(lg.Data)
@@ -1129,7 +1132,7 @@ func (b *Broker) finish(ctx context.Context, l *liveRun, run wire.VerifyRun) {
 		if run.EndedAt != nil {
 			at = *run.EndedAt
 		}
-		done, err := b.Selector.Done(ctx, *sel, testmap.Outcome{Repo: run.Repo, Passed: run.State == wire.VerifyPassed, Output: out,
+		done, err := b.Selector.Done(ctx, *sel, testmap.Outcome{Repo: run.Repo, Passed: run.State == checks.VerifyPassed, Output: out,
 			Run: run.ID, Machine: run.Machine, At: at})
 		if err != nil {
 			b.log.Warn("verify: cannot write the unit passes", "run", run.ID, "err", err)
@@ -1161,13 +1164,13 @@ func (b *Broker) finish(ctx context.Context, l *liveRun, run wire.VerifyRun) {
 }
 
 // session gives the session of the book that asked: the one that works in the same repo, else the one that the request names.
-func (b *Broker) session(l *liveRun) wire.DaemonSession {
+func (b *Broker) session(l *liveRun) session.DaemonSession {
 	if b.sessions == nil || l.root == "" {
-		return wire.DaemonSession{}
+		return session.DaemonSession{}
 	}
 	all := b.sessions.All()
 	for _, s := range all {
-		if s.State == wire.PhaseWorking && (s.Cwd == l.root || strings.HasPrefix(s.Cwd, l.root+string(filepath.Separator))) {
+		if s.State == session.PhaseWorking && (s.Cwd == l.root || strings.HasPrefix(s.Cwd, l.root+string(filepath.Separator))) {
 			return s
 		}
 	}
@@ -1178,12 +1181,12 @@ func (b *Broker) session(l *liveRun) wire.DaemonSession {
 			}
 		}
 	}
-	return wire.DaemonSession{}
+	return session.DaemonSession{}
 }
 
 // Get gives a run of the ledger. For a run that is not over, it adds the number of waiters.
 // A run that this machine does not know comes from home.
-func (b *Broker) Get(ctx context.Context, id string) (wire.VerifyRun, error) {
+func (b *Broker) Get(ctx context.Context, id string) (checks.VerifyRun, error) {
 	r, err := b.ledger.Get(ctx, id)
 	if errors.Is(err, ErrNotFound) && b.home != nil && !b.home.IsHome() {
 		var he *HomeError
@@ -1209,7 +1212,7 @@ func (b *Broker) Get(ctx context.Context, id string) (wire.VerifyRun, error) {
 
 // Wait gives the run when it ends, when it starts, when its stall changes, or after max. A run that is over comes at once.
 // For a run on another machine, home holds the call.
-func (b *Broker) Wait(ctx context.Context, id string, max time.Duration) (wire.VerifyRun, error) {
+func (b *Broker) Wait(ctx context.Context, id string, max time.Duration) (checks.VerifyRun, error) {
 	b.mu.Lock()
 	l := b.live[id]
 	if l != nil && max > 0 {
@@ -1254,7 +1257,7 @@ func (b *Broker) waitLiveLocked(ctx context.Context, l *liveRun, max time.Durati
 }
 
 // waitLedger waits on home for the change of the run r of another machine.
-func (b *Broker) waitLedger(ctx context.Context, id string, r wire.VerifyRun, max time.Duration) (wire.VerifyRun, error) {
+func (b *Broker) waitLedger(ctx context.Context, id string, r checks.VerifyRun, max time.Duration) (checks.VerifyRun, error) {
 	t := time.NewTimer(max)
 	defer t.Stop()
 	state, stall := r.State, r.Stall
@@ -1276,7 +1279,7 @@ func (b *Broker) waitLedger(ctx context.Context, id string, r wire.VerifyRun, ma
 }
 
 // List gives runs, newest first. A member asks home, so that it sees the runs of all machines.
-func (b *Broker) List(ctx context.Context, q ListQuery) (wire.VerifyRunsPage, error) {
+func (b *Broker) List(ctx context.Context, q ListQuery) (checks.VerifyRunsPage, error) {
 	if b.home != nil && !b.home.IsHome() {
 		p, err := b.home.List(ctx, q)
 		if err == nil || !homeGone(err) {
@@ -1289,7 +1292,7 @@ func (b *Broker) List(ctx context.Context, q ListQuery) (wire.VerifyRunsPage, er
 // ReadLog gives the log of a run from a byte offset, with the parts that changed after it. tail above 0 starts at the
 // first line in the last tail bytes, and gives all parts. With no new data, it waits up to wait for more, or for the
 // end of the run. For a run on another machine, it reads the log from that machine.
-func (b *Broker) ReadLog(ctx context.Context, id string, after, tail int64, wait time.Duration) (wire.VerifyLog, error) {
+func (b *Broker) ReadLog(ctx context.Context, id string, after, tail int64, wait time.Duration) (checks.VerifyLog, error) {
 	if run, err := b.Get(ctx, id); err == nil && run.Machine != b.o.Machine && b.place != nil {
 		return b.remoteLog(ctx, run, after, tail, wait)
 	}
@@ -1297,7 +1300,7 @@ func (b *Broker) ReadLog(ctx context.Context, id string, after, tail int64, wait
 	if tail > 0 {
 		var err error
 		if after, err = b.logs.TailStart(id, tail); err != nil {
-			return wire.VerifyLog{}, err
+			return checks.VerifyLog{}, err
 		}
 		since = 0
 	}
@@ -1327,7 +1330,7 @@ func (b *Broker) ReadLog(ctx context.Context, id string, after, tail int64, wait
 // logNow reads the log of a run after an offset, with the parts that changed after since. over is true for a run that
 // has ended, and lg.Done when there is also no new data. changed closes at the next write of the log; it is nil for a
 // run that is not live.
-func (b *Broker) logNow(ctx context.Context, id string, after, since int64) (lg wire.VerifyLog, changed <-chan struct{}, over bool, err error) {
+func (b *Broker) logNow(ctx context.Context, id string, after, since int64) (lg checks.VerifyLog, changed <-chan struct{}, over bool, err error) {
 	b.mu.Lock()
 	var spans *spanReader
 	if l := b.live[id]; l != nil {
@@ -1336,7 +1339,7 @@ func (b *Broker) logNow(ctx context.Context, id string, after, since int64) (lg 
 	b.mu.Unlock()
 	run, err := b.ledger.Get(ctx, id)
 	if err != nil {
-		return wire.VerifyLog{}, nil, false, err
+		return checks.VerifyLog{}, nil, false, err
 	}
 	if lg, err = b.logs.Read(id, after, logChunk); err != nil {
 		return lg, nil, false, err
@@ -1381,7 +1384,7 @@ func (b *Broker) Cancel(id string) error {
 }
 
 // usual gives the median time of the last passes of the same command, or 0 with too few passes.
-func (b *Broker) usual(ctx context.Context, run wire.VerifyRun) int64 {
+func (b *Broker) usual(ctx context.Context, run checks.VerifyRun) int64 {
 	d, err := b.ledger.PassDurationsFor(ctx, run.Repo, run.Command, heavySample)
 	if err != nil || len(d) < commandPasses {
 		return 0
@@ -1393,7 +1396,7 @@ func (b *Broker) usual(ctx context.Context, run wire.VerifyRun) int64 {
 type machineList struct {
 	sync.Mutex
 	at   time.Time
-	list []wire.VerifyMachine
+	list []checks.VerifyMachine
 }
 
 // machinesFor is the time that an answer of Machines stays.
@@ -1401,19 +1404,19 @@ const machinesFor = 5 * time.Second
 
 // Machines gives the load of this machine and of each member of the group. A member that does not answer in the
 // time of a placement is offline.
-func (b *Broker) Machines(ctx context.Context) wire.VerifyMachines {
+func (b *Broker) Machines(ctx context.Context) checks.VerifyMachines {
 	c := &b.machines
 	c.Lock()
 	defer c.Unlock()
 	if c.list != nil && b.clock().Sub(c.at) < machinesFor {
-		return wire.VerifyMachines{Machines: c.list}
+		return checks.VerifyMachines{Machines: c.list}
 	}
 	own := b.Load()
-	list := []wire.VerifyMachine{{Machine: b.o.Machine, Online: true, Load: &own}}
+	list := []checks.VerifyMachine{{Machine: b.o.Machine, Online: true, Load: &own}}
 	if b.place != nil {
 		for _, m := range b.place.g.Members() {
 			if m.Machine != b.o.Machine {
-				list = append(list, wire.VerifyMachine{Machine: m.Machine})
+				list = append(list, checks.VerifyMachine{Machine: m.Machine})
 			}
 		}
 	}
@@ -1429,7 +1432,7 @@ func (b *Broker) Machines(ctx context.Context) wire.VerifyMachines {
 	}
 	wg.Wait()
 	c.at, c.list = b.clock(), list
-	return wire.VerifyMachines{Machines: list}
+	return checks.VerifyMachines{Machines: list}
 }
 
 // sweep cancels the runs whose grace time is over.
@@ -1446,9 +1449,9 @@ func (b *Broker) sweep() {
 }
 
 // Load gives the slots and the queue of this machine, and what a peer needs to place a run here.
-func (b *Broker) Load() wire.VerifyLoad {
+func (b *Broker) Load() checks.VerifyLoad {
 	slots, running, queued := b.queue.Load()
-	l := wire.VerifyLoad{Machine: b.o.Machine, Slots: slots, Running: running, Queued: queued}
+	l := checks.VerifyLoad{Machine: b.o.Machine, Slots: slots, Running: running, Queued: queued}
 	if b.o.TakeRemote != nil {
 		l.TakeRemote = b.o.TakeRemote()
 	}
@@ -1459,7 +1462,7 @@ func (b *Broker) Load() wire.VerifyLoad {
 }
 
 // Toolchains gives the tool versions of this machine. A target compares them with the toolchains of a key.
-func (b *Broker) Toolchains(ctx context.Context) []wire.VerifyToolchain {
+func (b *Broker) Toolchains(ctx context.Context) []checks.VerifyToolchain {
 	if b.keyer.tools == nil {
 		return nil
 	}

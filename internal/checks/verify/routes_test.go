@@ -15,8 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 func (r *rig) serve(t *testing.T, caller server.Caller, method, path, body string) *httptest.ResponseRecorder {
@@ -45,15 +46,15 @@ func TestRoutesPostAndGet(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("post %d %s", w.Code, w.Body)
 	}
-	var a wire.VerifyRunAnswer
+	var a checks.VerifyRunAnswer
 	if err := json.Unmarshal(w.Body.Bytes(), &a); err != nil || a.Run.ID == "" {
 		t.Fatalf("answer %s %v", w.Body, err)
 	}
 	r.finish(t, a.Run.ID)
 	w = r.serve(t, loopback, "GET", "/v1/verify/runs/"+a.Run.ID+"?wait=1s", "")
-	var run wire.VerifyRun
+	var run checks.VerifyRun
 	_ = json.Unmarshal(w.Body.Bytes(), &run)
-	if w.Code != 200 || run.State != wire.VerifyPassed || run.Command == "" {
+	if w.Code != 200 || run.State != checks.VerifyPassed || run.Command == "" {
 		t.Fatalf("get %d %s", w.Code, w.Body)
 	}
 	if w = r.serve(t, loopback, "GET", "/v1/verify/runs/none", ""); w.Code != 404 {
@@ -77,8 +78,8 @@ func TestPostRefusesBadInput(t *testing.T) {
 func TestRequestOSNotListed(t *testing.T) {
 	r := newRig(t, nil)
 	here, other := osPair()
-	r.b.keyer.Settings = func(context.Context, string) wire.VerifyRepoSettings {
-		return wire.VerifyRepoSettings{OS: []string{other}}
+	r.b.keyer.Settings = func(context.Context, string) checks.VerifyRepoSettings {
+		return checks.VerifyRepoSettings{OS: []string{other}}
 	}
 	body, _ := json.Marshal(r.req("go", "test"))
 	w := r.serve(t, loopback, "POST", "/v1/verify/runs", string(body))
@@ -89,7 +90,7 @@ func TestRequestOSNotListed(t *testing.T) {
 		t.Fatalf("runs %+v %v, commands %d", page.Runs, err, len(r.runner.specs))
 	}
 	a := r.request(t, r.req("go", "build"))
-	if run := r.finish(t, a.Run.ID); run.State != wire.VerifyPassed {
+	if run := r.finish(t, a.Run.ID); run.State != checks.VerifyPassed {
 		t.Fatalf("build %+v", run)
 	}
 }
@@ -104,7 +105,7 @@ func TestListNoCommandForMembers(t *testing.T) {
 			c = member
 		}
 		w := r.serve(t, c, "GET", "/v1/verify/runs?limit=5", "")
-		var page wire.VerifyRunsPage
+		var page checks.VerifyRunsPage
 		if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || len(page.Runs) != 1 {
 			t.Fatalf("%s: %s %v", caller, w.Body, err)
 		}
@@ -126,7 +127,7 @@ func TestLogRoute(t *testing.T) {
 	a := r.request(t, r.req("go", "test"))
 	r.finish(t, a.Run.ID)
 	w := r.serve(t, loopback, "GET", "/v1/verify/runs/"+a.Run.ID+"/log?after=0", "")
-	var lg wire.VerifyLog
+	var lg checks.VerifyLog
 	_ = json.Unmarshal(w.Body.Bytes(), &lg)
 	if w.Code != 200 || lg.Data != "hello\n" {
 		t.Fatalf("log %d %s", w.Code, w.Body)
@@ -145,9 +146,9 @@ func TestCancelAndLeaveRoutes(t *testing.T) {
 		t.Fatalf("leave %d", w.Code)
 	}
 	w := r.serve(t, loopback, "POST", "/v1/verify/runs/"+a.Run.ID+"/cancel", `{}`)
-	var run wire.VerifyRun
+	var run checks.VerifyRun
 	_ = json.Unmarshal(w.Body.Bytes(), &run)
-	if w.Code != 200 || run.State != wire.VerifyCancelled {
+	if w.Code != 200 || run.State != checks.VerifyCancelled {
 		t.Fatalf("cancel %d %s", w.Code, w.Body)
 	}
 	if w = r.serve(t, loopback, "POST", "/v1/verify/runs/none/cancel", `{}`); w.Code != 404 {
@@ -158,7 +159,7 @@ func TestCancelAndLeaveRoutes(t *testing.T) {
 func TestLoadRoute(t *testing.T) {
 	r := newRig(t, nil)
 	w := r.serve(t, member, "GET", "/v1/verify/load", "")
-	var l wire.VerifyLoad
+	var l checks.VerifyLoad
 	if err := json.Unmarshal(w.Body.Bytes(), &l); err != nil || l.Machine != "mbp" || l.Slots != 2 {
 		t.Fatalf("load %s %v", w.Body, err)
 	}
@@ -175,19 +176,19 @@ func TestRoutesAccess(t *testing.T) {
 		}
 	}
 	for _, path := range []string{"/v1/verify/runs/none/cancel", "/v1/verify/runs/none/again"} {
-		if w := r.serve(t, server.Caller{Kind: string(wire.DeviceDaemon), DeviceID: "d1", Machine: "mba"}, "POST", path, `{}`); w.Code != 403 {
+		if w := r.serve(t, server.Caller{Kind: string(fleet.DeviceDaemon), DeviceID: "d1", Machine: "mba"}, "POST", path, `{}`); w.Code != 403 {
 			t.Errorf("%s by a member that is not the home: %d %s", path, w.Code, w.Body)
 		}
 	}
 }
 
 func TestLoadRouteListsInstalls(t *testing.T) {
-	load := func(take bool) wire.VerifyLoad {
+	load := func(take bool) checks.VerifyLoad {
 		r := newRig(t, func(o *Options) { o.TakeRemote = func() bool { return take } })
 		tc := (&fakeTools{mise: &fakeMise{}}).toolchains()
 		tc.run = func(context.Context, string, ...string) (string, error) { return "go1.26.5 darwin arm64", nil }
 		r.b.keyer.tools = tc
-		var l wire.VerifyLoad
+		var l checks.VerifyLoad
 		if err := json.Unmarshal(r.serve(t, member, "GET", "/v1/verify/load", "").Body.Bytes(), &l); err != nil {
 			t.Fatal(err)
 		}
@@ -210,7 +211,7 @@ func TestRoutesLogTailAndSpans(t *testing.T) {
 	read := func(query, data string, spans int) {
 		t.Helper()
 		w := r.serve(t, member, "GET", "/v1/verify/runs/"+id+"/log"+query, "")
-		var lg wire.VerifyLog
+		var lg checks.VerifyLog
 		if err := json.Unmarshal(w.Body.Bytes(), &lg); err != nil || lg.Data != data || len(lg.Spans) != spans {
 			t.Errorf("%q: %d %s", query, w.Code, w.Body)
 		}
@@ -228,9 +229,9 @@ func TestRoutesLogTailAndSpans(t *testing.T) {
 		t.Errorf("tail %d", w.Code)
 	}
 	// One run has the parts. The list has none.
-	var run wire.VerifyRun
+	var run checks.VerifyRun
 	_ = json.Unmarshal(r.serve(t, member, "GET", "/v1/verify/runs/"+id, "").Body.Bytes(), &run)
-	var page wire.VerifyRunsPage
+	var page checks.VerifyRunsPage
 	_ = json.Unmarshal(r.serve(t, member, "GET", "/v1/verify/runs", "").Body.Bytes(), &page)
 	if len(run.Spans) != 3 || len(page.Runs) != 1 || page.Runs[0].Spans != nil {
 		t.Fatalf("run %+v page %+v", run.Spans, page.Runs)
@@ -242,7 +243,7 @@ func TestUsualTime(t *testing.T) {
 	repoName := r.finish(t, r.request(t, r.req("true")).Run.ID).Repo
 	pass := func(id string, ms int64) {
 		end := r.clock.Now()
-		if err := r.ledger.Add(t.Context(), wire.VerifyRun{ID: id, Key: id, Repo: repoName, Command: "go test", State: wire.VerifyPassed,
+		if err := r.ledger.Add(t.Context(), checks.VerifyRun{ID: id, Key: id, Repo: repoName, Command: "go test", State: checks.VerifyPassed,
 			QueuedAt: end, EndedAt: &end, DurationMs: ms}); err != nil {
 			t.Fatal(err)
 		}
@@ -271,24 +272,24 @@ func TestRoutesAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := r.finish(t, r.request(t, req).Run.ID).ID
-	again := func(id, body string) (wire.VerifyRunAnswer, *httptest.ResponseRecorder) {
+	again := func(id, body string) (checks.VerifyRunAnswer, *httptest.ResponseRecorder) {
 		w := r.serve(t, member, "POST", "/v1/verify/runs/"+id+"/again", body)
-		var a wire.VerifyRunAnswer
+		var a checks.VerifyRunAnswer
 		_ = json.Unmarshal(w.Body.Bytes(), &a)
 		return a, w
 	}
-	if a, w := again(id, `{}`); a.Answer != wire.VerifyCached || a.Run.ID != id {
+	if a, w := again(id, `{}`); a.Answer != checks.VerifyCached || a.Run.ID != id {
 		t.Fatalf("same tree: %s", w.Body)
 	}
 	a, w := again(id, `{"fresh":true}`)
-	if a.Answer != wire.VerifyRan || a.Run.Command != "go test" || a.Run.Dir != req.Dir {
+	if a.Answer != checks.VerifyRan || a.Run.Command != "go test" || a.Run.Dir != req.Dir {
 		t.Fatalf("fresh: %s", w.Body)
 	}
 	r.finish(t, a.Run.ID)
 	now := r.clock.Now()
-	for _, run := range []wire.VerifyRun{
-		{ID: "vr_nocmd", Key: "k1", State: wire.VerifyFailed, Dir: r.dir, QueuedAt: now, EndedAt: &now},
-		{ID: "vr_open", Key: "k2", State: wire.VerifyQueued, Dir: r.dir, Command: "go test", QueuedAt: now},
+	for _, run := range []checks.VerifyRun{
+		{ID: "vr_nocmd", Key: "k1", State: checks.VerifyFailed, Dir: r.dir, QueuedAt: now, EndedAt: &now},
+		{ID: "vr_open", Key: "k2", State: checks.VerifyQueued, Dir: r.dir, Command: "go test", QueuedAt: now},
 	} {
 		if err := r.ledger.Add(t.Context(), run); err != nil {
 			t.Fatal(err)
@@ -317,8 +318,8 @@ func TestRoutesOfAnotherRequester(t *testing.T) {
 	runner.block = make(chan struct{})
 	home, member := pair(t, runner)
 	var mu sync.Mutex
-	var states []wire.VerifyRunState
-	home.ledger.OnChange = func(run wire.VerifyRun) {
+	var states []checks.VerifyRunState
+	home.ledger.OnChange = func(run checks.VerifyRun) {
 		mu.Lock()
 		defer mu.Unlock()
 		states = append(states, run.State)
@@ -326,23 +327,23 @@ func TestRoutesOfAnotherRequester(t *testing.T) {
 	src := repo(t)
 	id := member.request(t, src, true, "go", "test").Run.ID
 	<-runner.started
-	if h := homeRun(t, home, id, wire.VerifyRunning); h.Requester != "mba" || h.Machine != "mba" {
+	if h := homeRun(t, home, id, checks.VerifyRunning); h.Requester != "mba" || h.Machine != "mba" {
 		t.Fatalf("home %+v", h)
 	}
-	var run wire.VerifyRun
-	if code := call(t, "POST", home.srv.URL+"/v1/verify/runs/"+id+"/cancel", "app", struct{}{}, &run); code != 200 || run.State != wire.VerifyCancelled {
+	var run checks.VerifyRun
+	if code := call(t, "POST", home.srv.URL+"/v1/verify/runs/"+id+"/cancel", "app", struct{}{}, &run); code != 200 || run.State != checks.VerifyCancelled {
 		t.Fatalf("cancel %d %+v", code, run)
 	}
-	homeRun(t, home, id, wire.VerifyCancelled)
+	homeRun(t, home, id, checks.VerifyCancelled)
 	mu.Lock()
 	got := slices.Compact(slices.Clone(states))
 	mu.Unlock()
-	if want := []wire.VerifyRunState{wire.VerifyQueued, wire.VerifyRunning, wire.VerifyCancelled}; !slices.Equal(got, want) {
+	if want := []checks.VerifyRunState{checks.VerifyQueued, checks.VerifyRunning, checks.VerifyCancelled}; !slices.Equal(got, want) {
 		t.Errorf("frames %v", got)
 	}
 	close(runner.block)
-	var a wire.VerifyRunAnswer
-	if code := call(t, "POST", home.srv.URL+"/v1/verify/runs/"+id+"/again", "app", wire.VerifyAgain{}, &a); code != 200 ||
+	var a checks.VerifyRunAnswer
+	if code := call(t, "POST", home.srv.URL+"/v1/verify/runs/"+id+"/again", "app", checks.VerifyAgain{}, &a); code != 200 ||
 		a.Run.Requester != "mba" || a.Run.Dir != src || a.Run.ID == id {
 		t.Fatalf("again %d %+v", code, a)
 	}
@@ -366,7 +367,7 @@ func TestRemoteRunHasPartsAndItsFolder(t *testing.T) {
 	if err != nil || len(lg.Spans) != 1 {
 		t.Fatalf("log %+v %v", lg, err)
 	}
-	a, err := member.b.Again(t.Context(), run.ID, wire.VerifyAgain{Fresh: true, Full: true})
+	a, err := member.b.Again(t.Context(), run.ID, checks.VerifyAgain{Fresh: true, Full: true})
 	if err != nil || a.Run.ID == run.ID || a.Run.Dir != src {
 		t.Fatalf("again %+v %v", a, err)
 	}
@@ -376,7 +377,7 @@ func TestRemoteRunHasPartsAndItsFolder(t *testing.T) {
 func TestRoutesMachines(t *testing.T) {
 	home, _ := pair(t, newFakeRunner())
 	home.group.addMember("gone", "http://127.0.0.1:1")
-	var out wire.VerifyMachines
+	var out checks.VerifyMachines
 	if code := call(t, "GET", home.srv.URL+"/v1/verify/machines", "app", nil, &out); code != 200 || len(out.Machines) != 3 {
 		t.Fatalf("%d %+v", code, out)
 	}

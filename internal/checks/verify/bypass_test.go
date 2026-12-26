@@ -7,12 +7,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/event"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 func turnRow(via, actor, repo, payload string) event.Row {
-	return event.Row{Kind: wire.KindTurnEnded, Actor: event.Actor{Via: via, Name: actor}, Repo: repo, Payload: json.RawMessage(payload)}
+	return event.Row{Kind: session.KindTurnEnded, Actor: event.Actor{Via: via, Name: actor}, Repo: repo, Payload: json.RawMessage(payload)}
 }
 
 func TestBypassCounts(t *testing.T) {
@@ -24,7 +25,7 @@ func TestBypassCounts(t *testing.T) {
 		turnRow("daemon", "claude/opus", "o/app", `{"runtime":"oversire","tools":0}`),
 	}
 	b := Bypass(rows, "")
-	want := wire.VerifyBypassCounts{Turns: 3, UnseenTurns: 1, Verified: 4, Local: 5, Escapes: 2, Refused: 1, HookBypasses: 3}
+	want := checks.VerifyBypassCounts{Turns: 3, UnseenTurns: 1, Verified: 4, Local: 5, Escapes: 2, Refused: 1, HookBypasses: 3}
 	if b.VerifyBypassCounts != want {
 		t.Fatalf("totals %+v", b.VerifyBypassCounts)
 	}
@@ -66,7 +67,7 @@ func TestStatsRouteHasBypass(t *testing.T) {
 		return m
 	}
 	m := get(fakeTurns{rows: []event.Row{turnRow("hook", "claude/opus", "o/r", `{"testsLocal":2}`)}})
-	var b wire.VerifyBypass
+	var b checks.VerifyBypass
 	if err := json.Unmarshal(m["bypass"], &b); err != nil || b.Local != 2 || len(b.Agents) != 1 {
 		t.Fatalf("bypass %s", m["bypass"])
 	}

@@ -22,10 +22,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -247,7 +247,7 @@ func (t *Target) ensureRepo(ctx context.Context, owner, name string) error {
 
 // remote takes a run that another machine placed here.
 func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
-	var rem wire.VerifyRemote
+	var rem checks.VerifyRemote
 	if !server.Decode(w, r, maxRemoteIn, "", &rem) {
 		return
 	}
@@ -290,7 +290,7 @@ func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
 }
 
 // checkoutParts gives the checkouts of a run: the main repo, then each link.
-func (t *Target) checkoutParts(rem wire.VerifyRemote) []checkoutPart {
+func (t *Target) checkoutParts(rem checks.VerifyRemote) []checkoutPart {
 	owner, name := repoPath(rem.Run.Repo)
 	parts := []checkoutPart{{repo: owner + "/" + name, mirror: t.repoDir(owner, name), path: cmp.Or(rem.Path, "."), head: rem.Head, base: rem.Base, baseHead: rem.BaseHead}}
 	for _, ln := range rem.Links {
@@ -310,7 +310,7 @@ func partRef(key string, i int) string {
 
 // admit checks that this machine can take the run, and installs its pins. argv, env and note are those of Accept.
 // The text of an error goes to the asker.
-func (t *Target) admit(ctx context.Context, rem wire.VerifyRemote, run wire.VerifyRun, parts []checkoutPart) (argv, env []string, note string, err error) {
+func (t *Target) admit(ctx context.Context, rem checks.VerifyRemote, run checks.VerifyRun, parts []checkoutPart) (argv, env []string, note string, err error) {
 	if !t.takes() {
 		return nil, nil, "", errNoFreeSlot
 	}
@@ -368,7 +368,7 @@ func (t *Target) hasCommits(ctx context.Context, key string, parts []checkoutPar
 }
 
 // expectFiles registers an upload for each checkout that gets files.
-func (t *Target) expectFiles(rem wire.VerifyRemote, run wire.VerifyRun, parts []checkoutPart) {
+func (t *Target) expectFiles(rem checks.VerifyRemote, run checks.VerifyRun, parts []checkoutPart) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for i := range parts {
@@ -477,7 +477,7 @@ func (t *Target) dropSlotLocks(ctx context.Context, slot string) error {
 }
 
 // validLinks checks the slot paths and the repos of a run with links. A run with no links must have no Path.
-func validLinks(rem wire.VerifyRemote) bool {
+func validLinks(rem checks.VerifyRemote) bool {
 	if len(rem.Links) == 0 {
 		return rem.Path == ""
 	}
@@ -621,7 +621,7 @@ func checkTar(r io.Reader) error {
 
 // prepare gives the setup of the folder of a run: a slot, the commits, then the files. parts[0] is the main repo; the command runs in its folder.
 // The Setup of the result installs the packages of each checkout, then runs the prepare command in the main checkout.
-func (t *Target) prepare(run wire.VerifyRun, rel string, parts []checkoutPart, prepareCmd string, fresh bool) func(context.Context) (Prepared, error) {
+func (t *Target) prepare(run checks.VerifyRun, rel string, parts []checkoutPart, prepareCmd string, fresh bool) func(context.Context) (Prepared, error) {
 	owner, name := repoPath(run.Repo)
 	return func(ctx context.Context) (Prepared, error) {
 		slot, free := t.takeSlot(owner, name, len(parts) > 1)
@@ -725,7 +725,7 @@ func (t *Target) takeFiles(ctx context.Context, parts []checkoutPart, dirs []str
 }
 
 // setup gives the Setup of a run, or nil when it has nothing to install and no prepare command.
-func (t *Target) setup(run wire.VerifyRun, parts []checkoutPart, dirs []string, rel, prepareCmd string, fresh bool) func(context.Context, []string, io.Writer) error {
+func (t *Target) setup(run checks.VerifyRun, parts []checkoutPart, dirs []string, rel, prepareCmd string, fresh bool) func(context.Context, []string, io.Writer) error {
 	plan := func(path string) []DepsStep { return t.depsPlan(parts, dirs, rel, path) }
 	if len(plan("")) == 0 && prepareCmd == "" {
 		return nil
@@ -1236,8 +1236,8 @@ func (t *Target) pruneWorktrees(ctx context.Context, mirror string) {
 // Accept starts a run that another machine placed here. The caller holds the slot already (Queue.TryAcquire).
 // prepare sets up the folder of the run when the run starts; relDir is the folder of the command inside it.
 // preface is the first line of the log.
-func (b *Broker) Accept(ctx context.Context, run wire.VerifyRun, argv, env []string, relDir, preface string, slot func(), prepare func(context.Context) (Prepared, error)) error {
-	run.Machine, run.State, run.QueuedAt = b.o.Machine, wire.VerifyQueued, b.clock()
+func (b *Broker) Accept(ctx context.Context, run checks.VerifyRun, argv, env []string, relDir, preface string, slot func(), prepare func(context.Context) (Prepared, error)) error {
+	run.Machine, run.State, run.QueuedAt = b.o.Machine, checks.VerifyQueued, b.clock()
 	run.StartedAt, run.EndedAt, run.Exit, run.Answers, run.DurationMs, run.Waiters, run.Dir, run.Stall = nil, nil, nil, nil, 0, 0, "", nil
 	env = runEnv(env, run.ID)
 	if err := b.ledger.Merge(ctx, run); err != nil {

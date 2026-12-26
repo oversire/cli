@@ -18,8 +18,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 // fakeGit answers the git calls of a Keyer. The folder of a call is its own root.
@@ -122,28 +123,28 @@ func envCount(env []string, name string) int {
 }
 
 type toolRow struct {
-	run     wire.VerifyRun
+	run     checks.VerifyRun
 	machine string
-	tool    wire.VerifyToolchain
+	tool    checks.VerifyToolchain
 }
 
 // endRows also has OnToolInstalled: the broker finds it with a type check (ToolRows).
 type endRows struct {
 	mu    sync.Mutex
-	runs  []wire.VerifyRun
-	sess  []wire.DaemonSession
+	runs  []checks.VerifyRun
+	sess  []session.DaemonSession
 	tools []toolRow
 	deps  []string // manager and folder of each install: "npm web"
 	stall []stallRow
 }
 
 type stallRow struct {
-	run     wire.VerifyRun
+	run     checks.VerifyRun
 	episode int
 	idle    time.Duration
 }
 
-func (e *endRows) OnStalled(_ context.Context, r wire.VerifyRun, _ wire.DaemonSession, episode int, idle time.Duration) {
+func (e *endRows) OnStalled(_ context.Context, r checks.VerifyRun, _ session.DaemonSession, episode int, idle time.Duration) {
 	e.mu.Lock()
 	e.stall = append(e.stall, stallRow{r, episode, idle})
 	e.mu.Unlock()
@@ -151,27 +152,27 @@ func (e *endRows) OnStalled(_ context.Context, r wire.VerifyRun, _ wire.DaemonSe
 
 func (e *endRows) stalls() []stallRow { e.mu.Lock(); defer e.mu.Unlock(); return slices.Clone(e.stall) }
 
-func (e *endRows) OnDepsInstalled(_ context.Context, _ wire.VerifyRun, _, repo, path, manager, _ string, _ time.Duration) {
+func (e *endRows) OnDepsInstalled(_ context.Context, _ checks.VerifyRun, _, repo, path, manager, _ string, _ time.Duration) {
 	e.mu.Lock()
 	e.deps = append(e.deps, manager+" "+repo+"/"+path)
 	e.mu.Unlock()
 }
 
-func (e *endRows) OnToolInstalled(_ context.Context, r wire.VerifyRun, machine string, tool wire.VerifyToolchain, _ time.Duration) {
+func (e *endRows) OnToolInstalled(_ context.Context, r checks.VerifyRun, machine string, tool checks.VerifyToolchain, _ time.Duration) {
 	e.mu.Lock()
 	e.tools = append(e.tools, toolRow{r, machine, tool})
 	e.mu.Unlock()
 }
 
-func (e *endRows) OnEnd(_ context.Context, r wire.VerifyRun, s wire.DaemonSession) {
+func (e *endRows) OnEnd(_ context.Context, r checks.VerifyRun, s session.DaemonSession) {
 	e.mu.Lock()
 	e.runs, e.sess = append(e.runs, r), append(e.sess, s)
 	e.mu.Unlock()
 }
 
-type fakeSessions []wire.DaemonSession
+type fakeSessions []session.DaemonSession
 
-func (f fakeSessions) All() []wire.DaemonSession { return f }
+func (f fakeSessions) All() []session.DaemonSession { return f }
 
 type rig struct {
 	b      *Broker
@@ -204,23 +205,23 @@ func newRig(t *testing.T, mod func(*Options)) *rig {
 		mod(&o)
 	}
 	k := NewKeyer(r.git, nil, t.TempDir())
-	r.ledger.OnChange = func(run wire.VerifyRun) {
+	r.ledger.OnChange = func(run checks.VerifyRun) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.frames = append(r.frames, run.Summary())
 	}
-	r.b = NewBroker(o, k, r.ledger, r.logs, NewQueue(o.Slots), r.runner, r.rows, fakeSessions{{ID: "s1", Key: "work:X-1", State: wire.PhaseWorking, Cwd: filepath.Join(dir, "sub")}},
+	r.b = NewBroker(o, k, r.ledger, r.logs, NewQueue(o.Slots), r.runner, r.rows, fakeSessions{{ID: "s1", Key: "work:X-1", State: session.PhaseWorking, Cwd: filepath.Join(dir, "sub")}},
 		r.clock.Now, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, nil)
 	// Registered last, so it runs first: no run writes a file after the folders go.
 	t.Cleanup(r.b.Close)
 	return r
 }
 
-func (r *rig) req(argv ...string) wire.VerifyRequest {
-	return wire.VerifyRequest{Argv: argv, Dir: r.dir, Env: map[string]string{"PATH": "/usr/bin"}}
+func (r *rig) req(argv ...string) checks.VerifyRequest {
+	return checks.VerifyRequest{Argv: argv, Dir: r.dir, Env: map[string]string{"PATH": "/usr/bin"}}
 }
 
-func (r *rig) request(t *testing.T, req wire.VerifyRequest) wire.VerifyRunAnswer {
+func (r *rig) request(t *testing.T, req checks.VerifyRequest) checks.VerifyRunAnswer {
 	t.Helper()
 	a, err := r.b.Request(context.Background(), req)
 	if err != nil {
@@ -230,7 +231,7 @@ func (r *rig) request(t *testing.T, req wire.VerifyRequest) wire.VerifyRunAnswer
 }
 
 // finish waits for the end of a run.
-func (r *rig) finish(t *testing.T, id string) wire.VerifyRun {
+func (r *rig) finish(t *testing.T, id string) checks.VerifyRun {
 	t.Helper()
 	run, err := waitEnd(context.Background(), r.b, id, time.Minute)
 	if err != nil || !run.State.Done() {
@@ -240,9 +241,9 @@ func (r *rig) finish(t *testing.T, id string) wire.VerifyRun {
 }
 
 // homeRun waits until the ledger of n has the run in a state.
-func homeRun(t *testing.T, n *node, id string, state wire.VerifyRunState) wire.VerifyRun {
+func homeRun(t *testing.T, n *node, id string, state checks.VerifyRunState) checks.VerifyRun {
 	t.Helper()
-	var r wire.VerifyRun
+	var r checks.VerifyRun
 	for range 500 {
 		if r, _ = n.ledger.Get(context.Background(), id); r.State == state {
 			break
@@ -252,7 +253,7 @@ func homeRun(t *testing.T, n *node, id string, state wire.VerifyRunState) wire.V
 	return r
 }
 
-func waitRun(t *testing.T, n *node, id string) wire.VerifyRun {
+func waitRun(t *testing.T, n *node, id string) checks.VerifyRun {
 	t.Helper()
 	r, err := waitEnd(context.Background(), n.b, id, 30*time.Second)
 	if err != nil || !r.State.Done() {
@@ -263,7 +264,7 @@ func waitRun(t *testing.T, n *node, id string) wire.VerifyRun {
 
 // waitEnd waits for the end of a run that is live here: an end or a hand back, with its rows. Wait gives a run also
 // when it starts or stalls. For another run it is one Wait.
-func waitEnd(ctx context.Context, b *Broker, id string, max time.Duration) (wire.VerifyRun, error) {
+func waitEnd(ctx context.Context, b *Broker, id string, max time.Duration) (checks.VerifyRun, error) {
 	b.mu.Lock()
 	l := b.live[id]
 	b.mu.Unlock()
@@ -281,15 +282,15 @@ func waitEnd(ctx context.Context, b *Broker, id string, max time.Duration) (wire
 func TestCachedPass(t *testing.T) {
 	r := newRig(t, nil)
 	a := r.request(t, r.req("go", "test", "./..."))
-	if a.Answer != wire.VerifyRan || a.Waiter == "" || a.Run.Tool != "go test" || !a.Run.Full || a.Run.Machine != "mbp" {
+	if a.Answer != checks.VerifyRan || a.Waiter == "" || a.Run.Tool != "go test" || !a.Run.Full || a.Run.Machine != "mbp" {
 		t.Fatalf("first %+v", a)
 	}
 	done := r.finish(t, a.Run.ID)
-	if done.State != wire.VerifyPassed || done.Exit == nil || *done.Exit != 0 || done.EndedAt == nil || done.Command != "go test ./..." {
+	if done.State != checks.VerifyPassed || done.Exit == nil || *done.Exit != 0 || done.EndedAt == nil || done.Command != "go test ./..." {
 		t.Fatalf("done %+v", done)
 	}
 	b := r.request(t, r.req("go", "test", "./..."))
-	if b.Answer != wire.VerifyCached || b.Run.ID != a.Run.ID || b.Waiter != "" || b.Run.Answers == nil || b.Run.Answers.Cached != 1 {
+	if b.Answer != checks.VerifyCached || b.Run.ID != a.Run.ID || b.Waiter != "" || b.Run.Answers == nil || b.Run.Answers.Cached != 1 {
 		t.Fatalf("second %+v", b)
 	}
 	if r.runner.calls() != 1 {
@@ -297,7 +298,7 @@ func TestCachedPass(t *testing.T) {
 	}
 	// An edit changes the key: a new run.
 	r.git.setTree("tree2")
-	if c := r.request(t, r.req("go", "test", "./...")); c.Answer != wire.VerifyRan {
+	if c := r.request(t, r.req("go", "test", "./...")); c.Answer != checks.VerifyRan {
 		t.Fatalf("after an edit %+v", c)
 	}
 }
@@ -308,12 +309,12 @@ func TestSharedRun(t *testing.T) {
 	a := r.request(t, r.req("go", "test"))
 	<-r.runner.started
 	b := r.request(t, r.req("go", "test"))
-	if b.Answer != wire.VerifyShared || b.Run.ID != a.Run.ID || b.Waiter == a.Waiter || b.Waiter == "" || b.Run.Waiters != 2 {
+	if b.Answer != checks.VerifyShared || b.Run.ID != a.Run.ID || b.Waiter == a.Waiter || b.Waiter == "" || b.Run.Waiters != 2 {
 		t.Fatalf("shared %+v", b)
 	}
 	close(r.runner.block)
 	run := r.finish(t, a.Run.ID)
-	if r.runner.calls() != 1 || run.State != wire.VerifyPassed || run.Answers == nil || run.Answers.Ran != 1 || run.Answers.Shared != 1 {
+	if r.runner.calls() != 1 || run.State != checks.VerifyPassed || run.Answers == nil || run.Answers.Ran != 1 || run.Answers.Shared != 1 {
 		t.Fatalf("calls %d run %+v", r.runner.calls(), run)
 	}
 }
@@ -324,7 +325,7 @@ func TestFreshRunsAgain(t *testing.T) {
 	req := r.req("go", "test")
 	req.Fresh = true
 	a := r.request(t, req)
-	if a.Answer != wire.VerifyRan {
+	if a.Answer != checks.VerifyRan {
 		t.Fatalf("fresh %+v", a)
 	}
 	r.finish(t, a.Run.ID)
@@ -339,11 +340,11 @@ func TestFailedIsNotCached(t *testing.T) {
 	r.runner.output = "--- FAIL: TestA (0.00s)\nFAIL\n"
 	a := r.request(t, r.req("go", "test"))
 	run := r.finish(t, a.Run.ID)
-	if run.State != wire.VerifyFailed || run.Exit == nil || *run.Exit != 1 || len(run.FailedTests) != 1 || run.FailedTests[0] != "TestA" {
+	if run.State != checks.VerifyFailed || run.Exit == nil || *run.Exit != 1 || len(run.FailedTests) != 1 || run.FailedTests[0] != "TestA" {
 		t.Fatalf("run %+v", run)
 	}
 	b := r.request(t, r.req("go", "test"))
-	if b.Answer != wire.VerifyRan || b.Run.ID == a.Run.ID {
+	if b.Answer != checks.VerifyRan || b.Run.ID == a.Run.ID {
 		t.Fatalf("second %+v", b)
 	}
 	r.finish(t, b.Run.ID)
@@ -357,16 +358,16 @@ func TestHiddenExitIsNotTrusted(t *testing.T) {
 	r := newRig(t, nil)
 	req := r.req("sh", "-c", "go test ./... | grep -v ok; echo EXIT=$?")
 	first := r.finish(t, r.request(t, req).Run.ID)
-	if first.State != wire.VerifyPassed || first.Full {
+	if first.State != checks.VerifyPassed || first.Full {
 		t.Fatalf("clean output %+v", first)
 	}
 	r.runner.output = "--- FAIL: TestA (0.01s)\nFAIL\tdemo/a\t0.1s\nEXIT=0\n"
 	again := r.request(t, req)
-	if again.Answer != wire.VerifyRan {
+	if again.Answer != checks.VerifyRan {
 		t.Fatalf("second answer %+v", again)
 	}
 	got := r.finish(t, again.Run.ID)
-	if got.State != wire.VerifyFailed || !slices.Equal(got.FailedTests, []string{"TestA"}) || !strings.Contains(got.Reason, "TestA") {
+	if got.State != checks.VerifyFailed || !slices.Equal(got.FailedTests, []string{"TestA"}) || !strings.Contains(got.Reason, "TestA") {
 		t.Fatalf("hidden failure %+v", got)
 	}
 }
@@ -374,16 +375,16 @@ func TestHiddenExitIsNotTrusted(t *testing.T) {
 func TestBuildCachedOnlyInTheSameFolder(t *testing.T) {
 	for _, c := range []struct {
 		target string
-		other  wire.VerifyAnswer
+		other  checks.VerifyAnswer
 	}{
-		{".", wire.VerifyRan},
-		{"./...", wire.VerifyCached}, // a compile check leaves no product
+		{".", checks.VerifyRan},
+		{"./...", checks.VerifyCached}, // a compile check leaves no product
 	} {
 		t.Run(c.target, func(t *testing.T) {
 			r := newRig(t, nil)
 			a := r.request(t, r.req("go", "build", c.target))
 			r.finish(t, a.Run.ID)
-			if b := r.request(t, r.req("go", "build", c.target)); b.Answer != wire.VerifyCached {
+			if b := r.request(t, r.req("go", "build", c.target)); b.Answer != checks.VerifyCached {
 				t.Fatalf("same folder %+v", b)
 			}
 			other := r.req("go", "build", c.target)
@@ -425,21 +426,21 @@ func TestNotARepoRunsWithNoCache(t *testing.T) {
 	r := newRig(t, nil)
 	r.git.notRepo = true
 	a := r.request(t, r.req("make", "test"))
-	if a.Answer != wire.VerifyRan || a.Run.Key != "" || a.Run.Repo != filepath.Base(r.dir) {
+	if a.Answer != checks.VerifyRan || a.Run.Key != "" || a.Run.Repo != filepath.Base(r.dir) {
 		t.Fatalf("first %+v", a)
 	}
 	r.finish(t, a.Run.ID)
-	if b := r.request(t, r.req("make", "test")); b.Answer != wire.VerifyRan || b.Run.ID == a.Run.ID {
+	if b := r.request(t, r.req("make", "test")); b.Answer != checks.VerifyRan || b.Run.ID == a.Run.ID {
 		t.Fatalf("second %+v", b)
 	}
 }
 
 func TestRequestErrors(t *testing.T) {
 	r := newRig(t, nil)
-	if _, err := r.b.Request(context.Background(), wire.VerifyRequest{Dir: r.dir}); err == nil || err.Error() != "Give the test command after --." {
+	if _, err := r.b.Request(context.Background(), checks.VerifyRequest{Dir: r.dir}); err == nil || err.Error() != "Give the test command after --." {
 		t.Fatalf("err %v", err)
 	}
-	if _, err := r.b.Request(context.Background(), wire.VerifyRequest{Argv: []string{"x"}, Dir: filepath.Join(r.dir, "none")}); err == nil || !strings.Contains(err.Error(), "does not exist") {
+	if _, err := r.b.Request(context.Background(), checks.VerifyRequest{Argv: []string{"x"}, Dir: filepath.Join(r.dir, "none")}); err == nil || !strings.Contains(err.Error(), "does not exist") {
 		t.Fatalf("err %v", err)
 	}
 	if r.runner.calls() != 0 {
@@ -463,7 +464,7 @@ func TestLastWaiterLeavesThenGrace(t *testing.T) {
 	}
 	// A request in the grace time joins the run.
 	b := r.request(t, r.req("go", "test"))
-	if b.Answer != wire.VerifyShared || b.Run.ID != a.Run.ID {
+	if b.Answer != checks.VerifyShared || b.Run.ID != a.Run.ID {
 		t.Fatalf("join %+v", b)
 	}
 	r.clock.Advance(10 * time.Minute)
@@ -479,10 +480,10 @@ func TestLastWaiterLeavesThenGrace(t *testing.T) {
 	r.clock.Advance(6 * time.Minute)
 	r.b.sweep()
 	run := r.finish(t, a.Run.ID)
-	if run.State != wire.VerifyCancelled || run.Reason == "" {
+	if run.State != checks.VerifyCancelled || run.Reason == "" {
 		t.Fatalf("run %+v", run)
 	}
-	if c := r.request(t, r.req("go", "test")); c.Answer != wire.VerifyRan {
+	if c := r.request(t, r.req("go", "test")); c.Answer != checks.VerifyRan {
 		t.Fatalf("a cancelled run must not answer: %+v", c)
 	}
 }
@@ -495,7 +496,7 @@ func TestCancel(t *testing.T) {
 	if err := r.b.Cancel(a.Run.ID); err != nil {
 		t.Fatal(err)
 	}
-	if run := r.finish(t, a.Run.ID); run.State != wire.VerifyCancelled || run.Reason != "A user cancelled the run." {
+	if run := r.finish(t, a.Run.ID); run.State != checks.VerifyCancelled || run.Reason != "A user cancelled the run." {
 		t.Fatalf("run %+v", run)
 	}
 	if err := r.b.Cancel(a.Run.ID); err != nil {
@@ -513,7 +514,7 @@ func TestQueuedRunWaitsForASlot(t *testing.T) {
 	<-r.runner.started
 	r.git.setTree("tree2")
 	b := r.request(t, r.req("go", "test"))
-	if b.Answer != wire.VerifyRan || b.Run.State != wire.VerifyQueued {
+	if b.Answer != checks.VerifyRan || b.Run.State != checks.VerifyQueued {
 		t.Fatalf("second %+v", b)
 	}
 	if l := r.b.Load(); l.Slots != 1 || l.Running != 1 || l.Machine != "mbp" {
@@ -543,10 +544,10 @@ func TestTimeout(t *testing.T) {
 	r := newRig(t, nil)
 	r.runner.result = proc.Result{Exit: 143, TimedOut: true}
 	run := r.finish(t, r.request(t, r.req("go", "test")).Run.ID)
-	if run.State != wire.VerifyTimedOut || !strings.Contains(run.Reason, "60 min") {
+	if run.State != checks.VerifyTimedOut || !strings.Contains(run.Reason, "60 min") {
 		t.Fatalf("run %+v", run)
 	}
-	if b := r.request(t, r.req("go", "test")); b.Answer != wire.VerifyRan {
+	if b := r.request(t, r.req("go", "test")); b.Answer != checks.VerifyRan {
 		t.Fatalf("a timeout must not answer: %+v", b)
 	}
 }
@@ -555,14 +556,14 @@ func TestStartErrorIsAnError(t *testing.T) {
 	r := newRig(t, nil)
 	r.runner.result = proc.Result{Exit: 127, Err: errors.New("not found")}
 	run := r.finish(t, r.request(t, r.req("nope")).Run.ID)
-	if run.State != wire.VerifyError || run.Exit != nil || !strings.Contains(run.Reason, "not found") {
+	if run.State != checks.VerifyError || run.Exit != nil || !strings.Contains(run.Reason, "not found") {
 		t.Fatalf("run %+v", run)
 	}
 }
 
 func TestRestartMarksError(t *testing.T) {
 	r := newRig(t, nil)
-	old := wire.VerifyRun{ID: "vr_old", Key: "k", Repo: "o/r", State: wire.VerifyRunning, QueuedAt: t0.Add(-time.Hour)}
+	old := checks.VerifyRun{ID: "vr_old", Key: "k", Repo: "o/r", State: checks.VerifyRunning, QueuedAt: t0.Add(-time.Hour)}
 	if err := r.ledger.Add(context.Background(), old); err != nil {
 		t.Fatal(err)
 	}
@@ -572,7 +573,7 @@ func TestRestartMarksError(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := r.ledger.Get(context.Background(), "vr_old")
-	if err != nil || got.State != wire.VerifyError || got.Reason != "The daemon stopped." {
+	if err != nil || got.State != checks.VerifyError || got.Reason != "The daemon stopped." {
 		t.Fatalf("got %+v %v", got, err)
 	}
 }
@@ -588,7 +589,7 @@ func TestRunStopsLiveRuns(t *testing.T) {
 	cancel()
 	<-done
 	got, _ := r.ledger.Get(context.Background(), a.Run.ID)
-	if got.State != wire.VerifyCancelled || got.Reason != "The daemon stopped." {
+	if got.State != checks.VerifyCancelled || got.Reason != "The daemon stopped." {
 		t.Fatalf("got %+v", got)
 	}
 }
@@ -605,8 +606,8 @@ func TestEndWritesTheRow(t *testing.T) {
 	if len(r.rows.runs) != 1 || r.rows.runs[0].ID != a.Run.ID || r.rows.runs[0].Command == "" {
 		t.Fatalf("rows %+v", r.rows.runs)
 	}
-	f, ok := r.frames[2].(wire.VerifyRun)
-	if !ok || f.ID != a.Run.ID || f.Command != "" || f.State != wire.VerifyPassed {
+	f, ok := r.frames[2].(checks.VerifyRun)
+	if !ok || f.ID != a.Run.ID || f.Command != "" || f.State != checks.VerifyPassed {
 		t.Fatalf("frame %+v", r.frames[2])
 	}
 	// The working session of the repo folder wins over the named one.
@@ -677,7 +678,7 @@ func TestEnvNotStored(t *testing.T) {
 	}
 	// A listed var changes the key; an unlisted one does not.
 	req.Env["MODE"] = "other"
-	if c := r.request(t, req); c.Answer != wire.VerifyRan {
+	if c := r.request(t, req); c.Answer != checks.VerifyRan {
 		t.Fatalf("a new MODE value must run again: %+v", c)
 	}
 }
@@ -725,7 +726,7 @@ func TestReadLogFollowsTheRun(t *testing.T) {
 	if err != nil || lg.Data != "" || lg.Done {
 		t.Fatalf("log %+v %v", lg, err)
 	}
-	got := make(chan wire.VerifyLog, 1)
+	got := make(chan checks.VerifyLog, 1)
 	go func() {
 		l, _ := r.b.ReadLog(context.Background(), a.Run.ID, 0, 0, time.Minute)
 		got <- l
@@ -749,13 +750,13 @@ func TestReadLogFollowsTheRun(t *testing.T) {
 type homeStub struct {
 	*httptest.Server
 	mu   sync.Mutex
-	puts []wire.VerifyRun
+	puts []checks.VerifyRun
 	post int
 
-	placement *wire.VerifyPlacement // the placement in a claimed answer; nil is an old home
-	loads     atomic.Int32          // the load calls that the stub got
-	full      atomic.Bool           // the load has no free slot
-	hang      atomic.Bool           // the stub gives no answer to a follow call
+	placement *checks.VerifyPlacement // the placement in a claimed answer; nil is an old home
+	loads     atomic.Int32            // the load calls that the stub got
+	full      atomic.Bool             // the load has no free slot
+	hang      atomic.Bool             // the stub gives no answer to a follow call
 	claims    atomic.Int32
 	cancels   atomic.Int32
 }
@@ -766,10 +767,10 @@ func newHomeStub(t *testing.T, remote http.HandlerFunc) *homeStub {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/verify/ledger/claim", func(w http.ResponseWriter, r *http.Request) {
 		id := fmt.Sprintf("vr_stub%d", h.claims.Add(1))
-		json.NewEncoder(w).Encode(wire.VerifyClaimAnswer{State: wire.VerifyClaimClaimed, Run: &wire.VerifyRun{ID: id}, Placement: h.placement})
+		json.NewEncoder(w).Encode(checks.VerifyClaimAnswer{State: checks.VerifyClaimClaimed, Run: &checks.VerifyRun{ID: id}, Placement: h.placement})
 	})
 	mux.HandleFunc("PUT /v1/verify/ledger/runs/{id}", func(w http.ResponseWriter, r *http.Request) {
-		var run wire.VerifyRun
+		var run checks.VerifyRun
 		json.NewDecoder(r.Body).Decode(&run)
 		h.mu.Lock()
 		h.puts = append(h.puts, run)
@@ -778,7 +779,7 @@ func newHomeStub(t *testing.T, remote http.HandlerFunc) *homeStub {
 	})
 	mux.HandleFunc("GET /v1/verify/load", func(w http.ResponseWriter, r *http.Request) {
 		h.loads.Add(1)
-		l := wire.VerifyLoad{Machine: "mbt", Slots: 2, TakeRemote: true}
+		l := checks.VerifyLoad{Machine: "mbt", Slots: 2, TakeRemote: true}
 		if h.full.Load() {
 			l.Running = l.Slots
 		}
@@ -796,7 +797,7 @@ func newHomeStub(t *testing.T, remote http.HandlerFunc) *homeStub {
 				<-r.Context().Done()
 				return
 			}
-			json.NewEncoder(w).Encode(wire.VerifyRun{ID: r.PathValue("id"), State: wire.VerifyPassed, Machine: "mbt"})
+			json.NewEncoder(w).Encode(checks.VerifyRun{ID: r.PathValue("id"), State: checks.VerifyPassed, Machine: "mbt"})
 		})
 		mux.HandleFunc("POST /v1/verify/remote/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
 			h.cancels.Add(1)
@@ -836,11 +837,11 @@ func TestHomeCachedAnswersOnAMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := member.request(t, dir, false, "go", "test", "./...")
-	if b.Answer != wire.VerifyCached || b.Run.ID != a.Run.ID || b.Run.Machine != "A" || runner.calls() != 1 {
+	if b.Answer != checks.VerifyCached || b.Run.ID != a.Run.ID || b.Run.Machine != "A" || runner.calls() != 1 {
 		t.Fatalf("%+v calls=%d", b, runner.calls())
 	}
 	// The member has no copy of the run: it reads it from home.
-	if got, err := member.b.Get(context.Background(), a.Run.ID); err != nil || got.State != wire.VerifyPassed {
+	if got, err := member.b.Get(context.Background(), a.Run.ID); err != nil || got.State != checks.VerifyPassed {
 		t.Fatalf("%v %+v", err, got)
 	}
 }
@@ -855,7 +856,7 @@ func TestHomeOfflineRunsLocally(t *testing.T) {
 	n := newNode(t, "B", ms, g, runner, &fakeGit{tree: "tree1"}, nil)
 	a := n.request(t, t.TempDir(), false, "go", "test", "./...")
 	r, err := waitEnd(context.Background(), n.b, a.Run.ID, 10*time.Second)
-	if err != nil || r.State != wire.VerifyPassed || r.Machine != "B" {
+	if err != nil || r.State != checks.VerifyPassed || r.Machine != "B" {
 		t.Fatalf("%v %+v", err, r)
 	}
 	pending, _ := n.ledger.Pending(context.Background(), 10)
@@ -905,7 +906,7 @@ func TestRemoteFallsBackOnce(t *testing.T) {
 	n := newNode(t, "B", ms, g, runner, gitOK{&fakeGit{tree: "tree1"}}, fixed)
 	a := n.request(t, t.TempDir(), true, "go", "test", "./...")
 	r, err := waitEnd(context.Background(), n.b, a.Run.ID, 10*time.Second)
-	if err != nil || r.State != wire.VerifyPassed || r.Machine != "B" || !strings.Contains(r.Reason, "The toolchain differs.") {
+	if err != nil || r.State != checks.VerifyPassed || r.Machine != "B" || !strings.Contains(r.Reason, "The toolchain differs.") {
 		t.Fatalf("%v %+v", err, r)
 	}
 	stub.mu.Lock()
@@ -928,7 +929,7 @@ func TestHeavyRunRecordsWhyItStaysHere(t *testing.T) {
 	write(t, dir, "go.mod", "module x\n")
 	a := n.request(t, dir, true, "go", "test", "./...")
 	r, err := waitEnd(context.Background(), n.b, a.Run.ID, 10*time.Second)
-	if err != nil || r.State != wire.VerifyPassed || r.Machine != "B" {
+	if err != nil || r.State != checks.VerifyPassed || r.Machine != "B" {
 		t.Fatalf("%v %+v", err, r)
 	}
 	if !strings.HasPrefix(r.Reason, "Ran here. No machine can take it. mbt: the toolchain differs: ") {
@@ -949,7 +950,7 @@ type moveRig struct {
 func newMoveRig(t *testing.T, post http.HandlerFunc) *moveRig {
 	t.Helper()
 	stub := newHomeStub(t, post)
-	stub.placement = &wire.VerifyPlacement{Place: wire.VerifyPlaceAll}
+	stub.placement = &checks.VerifyPlacement{Place: checks.VerifyPlaceAll}
 	g := &fakeGroup{self: "B", home: "A", homeBase: stub.URL, homeToken: "tok-B"}
 	g.addMember("mbt", stub.URL)
 	r := &moveRig{stub: stub, runner: newFakeRunner(), git: &fakeGit{tree: "headtree"}, dir: t.TempDir()}
@@ -982,7 +983,7 @@ func (r *moveRig) queued(t *testing.T, n int) {
 	waitFor(t, func() bool { return r.b.Load().Queued == n })
 }
 
-func (r *moveRig) ended(t *testing.T, id string) wire.VerifyRun {
+func (r *moveRig) ended(t *testing.T, id string) checks.VerifyRun {
 	t.Helper()
 	run, err := waitEnd(context.Background(), r.b, id, 10*time.Second)
 	if err != nil || !run.State.Done() {
@@ -1012,7 +1013,7 @@ func TestWaitingRunMovesToAFreeMember(t *testing.T) {
 			waitFor(t, func() bool { return r.movable(id) })
 			r.stub.full.Store(false)
 			r.b.offer(context.Background())
-			if run := r.ended(t, id); run.State != wire.VerifyPassed || run.Machine != "mbt" {
+			if run := r.ended(t, id); run.State != checks.VerifyPassed || run.Machine != "mbt" {
 				t.Fatalf("%+v", run)
 			}
 			if r.stub.postCount() != 1 || r.runner.calls() != 0 {
@@ -1092,7 +1093,7 @@ func TestWaitingRunStaysHere(t *testing.T) {
 			c.then(t, r)
 			r.b.offer(context.Background())
 			r.free()
-			if run := r.ended(t, id); run.State != wire.VerifyPassed || run.Machine != "B" {
+			if run := r.ended(t, id); run.State != checks.VerifyPassed || run.Machine != "B" {
 				t.Fatalf("%+v", run)
 			}
 			if r.stub.postCount() != c.posts || r.runner.calls() != 1 {
@@ -1135,7 +1136,7 @@ func TestCancelDuringAMove(t *testing.T) {
 	if err := r.b.Cancel(id); err != nil {
 		t.Fatal(err)
 	}
-	if run := r.ended(t, id); run.State != wire.VerifyCancelled {
+	if run := r.ended(t, id); run.State != checks.VerifyCancelled {
 		t.Fatalf("%+v", run)
 	}
 	r.free()
@@ -1150,13 +1151,13 @@ func TestFallbackWritesTheRecord(t *testing.T) {
 	id := r.waiting(t)
 	const reason = "Ran here. mbt said: No free slot."
 	got, err := r.b.Get(context.Background(), id)
-	if err != nil || got.State != wire.VerifyQueued || got.Machine != "B" || got.Reason != reason {
+	if err != nil || got.State != checks.VerifyQueued || got.Machine != "B" || got.Reason != reason {
 		t.Fatalf("%v %+v", err, got)
 	}
 	waitFor(t, func() bool {
 		r.stub.mu.Lock()
 		defer r.stub.mu.Unlock()
-		return slices.ContainsFunc(r.stub.puts, func(p wire.VerifyRun) bool { return p.ID == id && p.Machine == "B" && p.Reason == reason })
+		return slices.ContainsFunc(r.stub.puts, func(p checks.VerifyRun) bool { return p.ID == id && p.Machine == "B" && p.Reason == reason })
 	})
 }
 
@@ -1166,7 +1167,7 @@ func TestLostPostCancelsTheTarget(t *testing.T) {
 	// The slot of B is free, so the order puts mbt first.
 	r.stub.placement.Order = []string{"mbt", "B"}
 	id := r.request(t, r.dir, false, "go", "test", "./...").Run.ID
-	if run := r.ended(t, id); run.State != wire.VerifyPassed || run.Machine != "B" {
+	if run := r.ended(t, id); run.State != checks.VerifyPassed || run.Machine != "B" {
 		t.Fatalf("%+v", run)
 	}
 	if r.stub.cancels.Load() != 1 || r.runner.calls() != 1 {
@@ -1175,7 +1176,7 @@ func TestLostPostCancelsTheTarget(t *testing.T) {
 }
 
 // stayRig is a node B with a member mbt (the stub) and the given placement on the home stub.
-func stayRig(t *testing.T, pl *wire.VerifyPlacement) (*node, *homeStub, string) {
+func stayRig(t *testing.T, pl *checks.VerifyPlacement) (*node, *homeStub, string) {
 	t.Helper()
 	stub := newHomeStub(t, nil)
 	stub.placement = pl
@@ -1189,32 +1190,32 @@ func stayRig(t *testing.T, pl *wire.VerifyPlacement) (*node, *homeStub, string) 
 	return n, stub, dir
 }
 
-func (n *node) stays(t *testing.T, dir string, full bool) wire.VerifyRun {
+func (n *node) stays(t *testing.T, dir string, full bool) checks.VerifyRun {
 	t.Helper()
 	a := n.request(t, dir, full, "go", "test", "./...")
 	r, err := waitEnd(context.Background(), n.b, a.Run.ID, 10*time.Second)
-	if err != nil || r.State != wire.VerifyPassed || r.Machine != "B" {
+	if err != nil || r.State != checks.VerifyPassed || r.Machine != "B" {
 		t.Fatalf("%v %+v", err, r)
 	}
 	return r
 }
 
 func TestPlaceNoneKeepsAHeavyRun(t *testing.T) {
-	n, stub, dir := stayRig(t, &wire.VerifyPlacement{Order: []string{"mbt", "B"}, Place: wire.VerifyPlaceNone})
+	n, stub, dir := stayRig(t, &checks.VerifyPlacement{Order: []string{"mbt", "B"}, Place: checks.VerifyPlaceNone})
 	if r := n.stays(t, dir, true); r.Reason != "" || stub.loads.Load() != 0 {
 		t.Fatalf("%q, %d load calls", r.Reason, stub.loads.Load())
 	}
 }
 
 func TestOrderSelfFirstKeepsTheHeavyRun(t *testing.T) {
-	n, stub, dir := stayRig(t, &wire.VerifyPlacement{Order: []string{"B", "mbt"}, Place: wire.VerifyPlaceHeavy})
+	n, stub, dir := stayRig(t, &checks.VerifyPlacement{Order: []string{"B", "mbt"}, Place: checks.VerifyPlaceHeavy})
 	if r := n.stays(t, dir, true); r.Reason != "" || stub.loads.Load() != 0 {
 		t.Fatalf("%q, %d load calls", r.Reason, stub.loads.Load())
 	}
 }
 
 func TestOrderPickHereRecordsWhyTheMembersBeforeSkipped(t *testing.T) {
-	n, _, dir := stayRig(t, &wire.VerifyPlacement{Order: []string{"mbt", "B"}, Place: wire.VerifyPlaceHeavy})
+	n, _, dir := stayRig(t, &checks.VerifyPlacement{Order: []string{"mbt", "B"}, Place: checks.VerifyPlaceHeavy})
 	r := n.stays(t, dir, true)
 	if !strings.HasPrefix(r.Reason, "Ran here. mbt: the toolchain differs: ") || strings.Contains(r.Reason, "No machine can take it") {
 		t.Fatalf("reason: %q", r.Reason)
@@ -1242,10 +1243,10 @@ func TestLocalRunUsesPinnedEnv(t *testing.T) {
 	r := pinnedRig(t, map[string][]string{"node@22.19.0": {"/mise/node/22.19.0/bin"}})
 	a := r.request(t, r.req("npm", "test"))
 	run := r.finish(t, a.Run.ID)
-	if run.State != wire.VerifyPassed {
+	if run.State != checks.VerifyPassed {
 		t.Fatalf("%+v", run)
 	}
-	if !slices.Contains(run.Toolchains, wire.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}) {
+	if !slices.Contains(run.Toolchains, checks.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}) {
 		t.Fatalf("toolchains %+v", run.Toolchains)
 	}
 	r.runner.mu.Lock()
@@ -1263,7 +1264,7 @@ func TestLocalRunInstallsPin(t *testing.T) {
 	r := pinnedRig(t, nil)
 	a := r.request(t, r.req("npm", "test"))
 	run := r.finish(t, a.Run.ID)
-	if run.State != wire.VerifyPassed {
+	if run.State != checks.VerifyPassed {
 		t.Fatalf("%+v", run)
 	}
 	mise := r.b.keyer.tools.mise
@@ -1290,7 +1291,7 @@ func TestLocalRunEndsWhenTheInstallFails(t *testing.T) {
 	m.(*fakeMise).installErr = errors.New("exit status 1: mise install node\nmise ERROR no network")
 	a := r.request(t, r.req("npm", "test"))
 	run := r.finish(t, a.Run.ID)
-	if run.State != wire.VerifyError || run.Reason != "Cannot install node 22.19.0 with mise: mise ERROR no network" || r.runner.calls() != 0 {
+	if run.State != checks.VerifyError || run.Reason != "Cannot install node 22.19.0 with mise: mise ERROR no network" || r.runner.calls() != 0 {
 		t.Fatalf("%+v", run)
 	}
 	r.rows.mu.Lock()
@@ -1306,7 +1307,7 @@ func TestLocalExit127StaysAFailure(t *testing.T) {
 		r.runner.result = proc.Result{Exit: code}
 		a := r.request(t, r.req("go", "test", "./..."))
 		done := r.finish(t, a.Run.ID)
-		if done.State != wire.VerifyFailed || done.Exit == nil || *done.Exit != code || done.EnvFault != "" {
+		if done.State != checks.VerifyFailed || done.Exit == nil || *done.Exit != code || done.EnvFault != "" {
 			t.Fatalf("%d: %+v", code, done)
 		}
 	}

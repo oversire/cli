@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/wire"
 )
 
 func TestRemoteInstallsSettingsPin(t *testing.T) {
@@ -84,8 +84,8 @@ func TestRemoteSettingsPinPlacesAndInstalls(t *testing.T) {
 	home.b.keyer.tools = hf.toolchains()
 	mf := &fakeTools{mise: &fakeMise{}}
 	member.b.keyer.tools = mf.toolchains()
-	member.b.keyer.Settings = func(context.Context, string) wire.VerifyRepoSettings {
-		return wire.VerifyRepoSettings{Pins: []string{"golangci-lint@2.14.0"}}
+	member.b.keyer.Settings = func(context.Context, string) checks.VerifyRepoSettings {
+		return checks.VerifyRepoSettings{Pins: []string{"golangci-lint@2.14.0"}}
 	}
 
 	a := member.request(t, src, true, "sh", "-c", "true")
@@ -93,7 +93,7 @@ func TestRemoteSettingsPinPlacesAndInstalls(t *testing.T) {
 		t.Fatalf("placed on %q: %s", a.Run.Machine, a.Run.Reason)
 	}
 	run, err := waitEnd(context.Background(), member.b, a.Run.ID, 30*time.Second)
-	if err != nil || run.State != wire.VerifyPassed || run.Machine != "mbp" {
+	if err != nil || run.State != checks.VerifyPassed || run.Machine != "mbp" {
 		t.Fatalf("%v %+v", err, run)
 	}
 	if n := hf.mise.count("install golangci-lint@2.14.0"); n != 1 {

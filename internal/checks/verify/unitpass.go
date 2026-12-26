@@ -6,16 +6,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 const maxUnitKeys = 2000
 
 // UnitPasses gives the unit passes of the keys. An unknown key is not in the answer.
-func (l *Ledger) UnitPasses(ctx context.Context, keys []string) (map[string]wire.UnitPass, error) {
-	out := map[string]wire.UnitPass{}
+func (l *Ledger) UnitPasses(ctx context.Context, keys []string) (map[string]checks.UnitPass, error) {
+	out := map[string]checks.UnitPass{}
 	for i := 0; i < len(keys); i += 500 {
 		part := keys[i:min(i+500, len(keys))]
 		args := make([]any, len(part))
@@ -28,7 +28,7 @@ func (l *Ledger) UnitPasses(ctx context.Context, keys []string) (map[string]wire
 			return nil, err
 		}
 		for rows.Next() {
-			var p wire.UnitPass
+			var p checks.UnitPass
 			var at int64
 			if err := rows.Scan(&p.Key, &p.Repo, &p.Suite, &p.Unit, &p.Run, &p.Machine, &at); err != nil {
 				rows.Close()
@@ -46,7 +46,7 @@ func (l *Ledger) UnitPasses(ctx context.Context, keys []string) (map[string]wire
 }
 
 // AddUnitPasses keeps the newest pass of each key.
-func (l *Ledger) AddUnitPasses(ctx context.Context, passes []wire.UnitPass) error {
+func (l *Ledger) AddUnitPasses(ctx context.Context, passes []checks.UnitPass) error {
 	tx, err := l.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -73,12 +73,12 @@ func (l *Ledger) PruneUnitPasses(ctx context.Context, before time.Time) (int64, 
 }
 
 // UnitPasses calls POST /v1/verify/unit-passes/query.
-func (h *HomeClient) UnitPasses(ctx context.Context, keys []string) (map[string]wire.UnitPass, error) {
-	var page wire.UnitPassesPage
-	if err := h.do(ctx, http.MethodPost, "/v1/verify/unit-passes/query", nil, 0, wire.UnitPassQuery{Keys: keys}, &page); err != nil {
+func (h *HomeClient) UnitPasses(ctx context.Context, keys []string) (map[string]checks.UnitPass, error) {
+	var page checks.UnitPassesPage
+	if err := h.do(ctx, http.MethodPost, "/v1/verify/unit-passes/query", nil, 0, checks.UnitPassQuery{Keys: keys}, &page); err != nil {
 		return nil, err
 	}
-	out := map[string]wire.UnitPass{}
+	out := map[string]checks.UnitPass{}
 	for _, p := range page.Passes {
 		out[p.Key] = p
 	}
@@ -86,8 +86,8 @@ func (h *HomeClient) UnitPasses(ctx context.Context, keys []string) (map[string]
 }
 
 // AddUnitPasses calls POST /v1/verify/unit-passes.
-func (h *HomeClient) AddUnitPasses(ctx context.Context, passes []wire.UnitPass) error {
-	return h.do(ctx, http.MethodPost, "/v1/verify/unit-passes", nil, 0, wire.UnitPassesPage{Passes: passes}, nil)
+func (h *HomeClient) AddUnitPasses(ctx context.Context, passes []checks.UnitPass) error {
+	return h.do(ctx, http.MethodPost, "/v1/verify/unit-passes", nil, 0, checks.UnitPassesPage{Passes: passes}, nil)
 }
 
 // UnitStore is the unit ledger of the selector (testmap.UnitLedger): the home ledger, else the local ledger.
@@ -100,9 +100,9 @@ func NewUnitStore(local *Ledger, home *HomeClient) *UnitStore {
 	return &UnitStore{local: local, home: home}
 }
 
-func (u *UnitStore) UnitPasses(ctx context.Context, keys []string) (map[string]wire.UnitPass, error) {
+func (u *UnitStore) UnitPasses(ctx context.Context, keys []string) (map[string]checks.UnitPass, error) {
 	if len(keys) == 0 {
-		return map[string]wire.UnitPass{}, nil
+		return map[string]checks.UnitPass{}, nil
 	}
 	if u.home != nil && !u.home.IsHome() {
 		got, err := u.home.UnitPasses(ctx, keys)
@@ -113,7 +113,7 @@ func (u *UnitStore) UnitPasses(ctx context.Context, keys []string) (map[string]w
 	return u.local.UnitPasses(ctx, keys)
 }
 
-func (u *UnitStore) AddUnitPasses(ctx context.Context, passes []wire.UnitPass) error {
+func (u *UnitStore) AddUnitPasses(ctx context.Context, passes []checks.UnitPass) error {
 	if len(passes) == 0 {
 		return nil
 	}
@@ -144,7 +144,7 @@ func (ur *UnitPassRoutes) Routes() []server.Route {
 }
 
 func (ur *UnitPassRoutes) query(w http.ResponseWriter, r *http.Request) {
-	var q wire.UnitPassQuery
+	var q checks.UnitPassQuery
 	if !server.Decode(w, r, maxRequest, "", &q) {
 		return
 	}
@@ -157,7 +157,7 @@ func (ur *UnitPassRoutes) query(w http.ResponseWriter, r *http.Request) {
 		server.Fail(w, err)
 		return
 	}
-	page := wire.UnitPassesPage{Passes: []wire.UnitPass{}}
+	page := checks.UnitPassesPage{Passes: []checks.UnitPass{}}
 	for _, k := range q.Keys {
 		if p, ok := got[k]; ok {
 			page.Passes = append(page.Passes, p)
@@ -173,7 +173,7 @@ func (ur *UnitPassRoutes) add(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, http.StatusForbidden, "Only a daemon can write unit passes.")
 		return
 	}
-	var page wire.UnitPassesPage
+	var page checks.UnitPassesPage
 	if !server.Decode(w, r, 4<<20, "", &page) {
 		return
 	}

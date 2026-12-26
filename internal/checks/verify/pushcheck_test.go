@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 // tempRepo makes a git repo in a temp folder and gives its .git folder. The global and system git config are off.
@@ -34,7 +34,7 @@ func hookFile(gitdir string) string { return filepath.Join(gitdir, "hooks", "pre
 func TestEnsureInstallsWhenFree(t *testing.T) {
 	gitdir := tempRepo(t)
 	h := NewHookInstaller(NewGit(), nil)
-	state, err := h.Ensure(context.Background(), gitdir, wire.PushCheckWarn)
+	state, err := h.Ensure(context.Background(), gitdir, checks.PushCheckWarn)
 	if err != nil || state != HookInstalled {
 		t.Fatalf("%v %v", state, err)
 	}
@@ -45,7 +45,7 @@ func TestEnsureInstallsWhenFree(t *testing.T) {
 	if b, _ := os.ReadFile(hookFile(gitdir)); !strings.Contains(string(b), PrePushMarker) {
 		t.Fatalf("%s", b)
 	}
-	if state, _ := h.Ensure(context.Background(), gitdir, wire.PushCheckBlock); state != HookInstalled {
+	if state, _ := h.Ensure(context.Background(), gitdir, checks.PushCheckBlock); state != HookInstalled {
 		t.Fatalf("again %v", state)
 	}
 }
@@ -57,7 +57,7 @@ func TestEnsureKeepsAForeignHook(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := NewHookInstaller(NewGit(), nil)
-	for _, m := range []wire.VerifyPushCheck{wire.PushCheckWarn, wire.PushCheckOff} {
+	for _, m := range []checks.VerifyPushCheck{checks.PushCheckWarn, checks.PushCheckOff} {
 		if state, err := h.Ensure(context.Background(), gitdir, m); err != nil || state != HookForeign {
 			t.Fatalf("%s: %v %v", m, state, err)
 		}
@@ -65,7 +65,7 @@ func TestEnsureKeepsAForeignHook(t *testing.T) {
 	if b, _ := os.ReadFile(hookFile(gitdir)); string(b) != own {
 		t.Fatalf("changed: %s", b)
 	}
-	h.check(context.Background(), []string{gitdir}, func(context.Context, string) (wire.VerifyPushCheck, error) { return wire.PushCheckWarn, nil })
+	h.check(context.Background(), []string{gitdir}, func(context.Context, string) (checks.VerifyPushCheck, error) { return checks.PushCheckWarn, nil })
 	st := h.Status()
 	if len(st) != 1 || st[0].Repo != "o/r" || !strings.Contains(st[0].Hint, PushCheckLine) {
 		t.Fatalf("%+v", st)
@@ -78,7 +78,7 @@ func TestEnsureSkipsHooksPath(t *testing.T) {
 		t.Fatalf("%v %s", err, out)
 	}
 	h := NewHookInstaller(NewGit(), nil)
-	if state, err := h.Ensure(context.Background(), gitdir, wire.PushCheckWarn); err != nil || state != HookForeign {
+	if state, err := h.Ensure(context.Background(), gitdir, checks.PushCheckWarn); err != nil || state != HookForeign {
 		t.Fatalf("%v %v", state, err)
 	}
 	if _, err := os.Stat(hookFile(gitdir)); !os.IsNotExist(err) {
@@ -92,23 +92,23 @@ func TestEnsureSkipsHooksPath(t *testing.T) {
 func TestEnsureOffRemovesOnlyOurs(t *testing.T) {
 	gitdir := tempRepo(t)
 	h := NewHookInstaller(NewGit(), nil)
-	if _, err := h.Ensure(context.Background(), gitdir, wire.PushCheckWarn); err != nil {
+	if _, err := h.Ensure(context.Background(), gitdir, checks.PushCheckWarn); err != nil {
 		t.Fatal(err)
 	}
-	if state, err := h.Ensure(context.Background(), gitdir, wire.PushCheckOff); err != nil || state != HookRemoved {
+	if state, err := h.Ensure(context.Background(), gitdir, checks.PushCheckOff); err != nil || state != HookRemoved {
 		t.Fatalf("%v %v", state, err)
 	}
 	if _, err := os.Stat(hookFile(gitdir)); !os.IsNotExist(err) {
 		t.Fatalf("still there: %v", err)
 	}
-	if state, _ := h.Ensure(context.Background(), gitdir, wire.PushCheckOff); state != HookNone {
+	if state, _ := h.Ensure(context.Background(), gitdir, checks.PushCheckOff); state != HookNone {
 		t.Fatalf("%v", state)
 	}
 }
 
 func TestHookScriptRunsWithoutOversire(t *testing.T) {
 	gitdir := tempRepo(t)
-	if _, err := NewHookInstaller(NewGit(), nil).Ensure(context.Background(), gitdir, wire.PushCheckBlock); err != nil {
+	if _, err := NewHookInstaller(NewGit(), nil).Ensure(context.Background(), gitdir, checks.PushCheckBlock); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(hookFile(gitdir), "origin", "git@github.com:o/r.git")

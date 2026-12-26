@@ -11,7 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/fleet"
 )
 
 func TestHeavyByFullAndMedian(t *testing.T) {
@@ -24,7 +25,7 @@ func TestHeavyByFullAndMedian(t *testing.T) {
 	}
 	add := func(d int64) {
 		for i := range 3 {
-			r := run("x"+string(rune('a'+i))+time.Duration(d).String(), "k"+string(rune('a'+i))+time.Duration(d).String(), wire.VerifyPassed, t0.Add(time.Duration(d)*time.Millisecond+time.Duration(i)*time.Second))
+			r := run("x"+string(rune('a'+i))+time.Duration(d).String(), "k"+string(rune('a'+i))+time.Duration(d).String(), checks.VerifyPassed, t0.Add(time.Duration(d)*time.Millisecond+time.Duration(i)*time.Second))
 			r.DurationMs = d
 			l.Merge(ctx, r)
 		}
@@ -43,7 +44,7 @@ func TestHeavyByFullAndMedian(t *testing.T) {
 }
 
 // loadServer answers GET /v1/verify/load with l. A nil l gives 404.
-func loadServer(t *testing.T, l *wire.VerifyLoad, delay time.Duration) *httptest.Server {
+func loadServer(t *testing.T, l *checks.VerifyLoad, delay time.Duration) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(delay)
@@ -65,11 +66,11 @@ func pick(t *testing.T, in Input, members map[string]*httptest.Server) (string, 
 
 func pickChoice(t *testing.T, in Input, members map[string]*httptest.Server) Choice {
 	t.Helper()
-	return pickOrdered(t, in, members, nil, wire.VerifyLoad{})
+	return pickOrdered(t, in, members, nil, checks.VerifyLoad{})
 }
 
 // pickOrdered is pickChoice with an order and the load of this machine (mbp).
-func pickOrdered(t *testing.T, in Input, members map[string]*httptest.Server, order []string, self wire.VerifyLoad) Choice {
+func pickOrdered(t *testing.T, in Input, members map[string]*httptest.Server, order []string, self checks.VerifyLoad) Choice {
 	t.Helper()
 	l, _ := testLedger(t)
 	g := &fakeGroup{self: "mbp"}
@@ -83,43 +84,43 @@ func pickOrdered(t *testing.T, in Input, members map[string]*httptest.Server, or
 	return p.Pick(context.Background(), in, order, self, nil)
 }
 
-var goTool = []wire.VerifyToolchain{{Name: "go", Version: "1.24"}}
+var goTool = []checks.VerifyToolchain{{Name: "go", Version: "1.24"}}
 
 func TestPickPrefersWarmThenFree(t *testing.T) {
 	in := Input{Repo: "o/r", Toolchains: goTool}
-	a := loadServer(t, &wire.VerifyLoad{Slots: 4, Running: 0, TakeRemote: true, Toolchains: goTool}, 0)
-	c := loadServer(t, &wire.VerifyLoad{Slots: 2, Running: 0, TakeRemote: true, Toolchains: goTool, Warm: []string{"o/r"}}, 0)
+	a := loadServer(t, &checks.VerifyLoad{Slots: 4, Running: 0, TakeRemote: true, Toolchains: goTool}, 0)
+	c := loadServer(t, &checks.VerifyLoad{Slots: 2, Running: 0, TakeRemote: true, Toolchains: goTool, Warm: []string{"o/r"}}, 0)
 	if m, ok := pick(t, in, map[string]*httptest.Server{"mba": a, "mbc": c}); !ok || m != "mbc" {
 		t.Fatalf("warm: %q %v", m, ok)
 	}
-	c2 := loadServer(t, &wire.VerifyLoad{Slots: 2, Running: 0, TakeRemote: true, Toolchains: goTool}, 0)
+	c2 := loadServer(t, &checks.VerifyLoad{Slots: 2, Running: 0, TakeRemote: true, Toolchains: goTool}, 0)
 	if m, ok := pick(t, in, map[string]*httptest.Server{"mba": a, "mbc": c2}); !ok || m != "mba" {
 		t.Fatalf("free: %q %v", m, ok)
 	}
-	d := loadServer(t, &wire.VerifyLoad{Slots: 4, Running: 0, TakeRemote: true, Toolchains: goTool}, 0)
+	d := loadServer(t, &checks.VerifyLoad{Slots: 4, Running: 0, TakeRemote: true, Toolchains: goTool}, 0)
 	if m, _ := pick(t, in, map[string]*httptest.Server{"mbc": d, "mba": a}); m != "mba" {
 		t.Fatalf("name: %q", m)
 	}
 }
 
 func TestPickNeedsTakeRemote(t *testing.T) {
-	off := loadServer(t, &wire.VerifyLoad{Slots: 4, TakeRemote: false, Toolchains: goTool}, 0)
+	off := loadServer(t, &checks.VerifyLoad{Slots: 4, TakeRemote: false, Toolchains: goTool}, 0)
 	if m, ok := pick(t, Input{Repo: "o/r", Toolchains: goTool}, map[string]*httptest.Server{"mba": off}); ok {
 		t.Fatalf("%q", m)
 	}
-	full := loadServer(t, &wire.VerifyLoad{Slots: 2, Running: 1, Queued: 1, TakeRemote: true, Toolchains: goTool}, 0)
+	full := loadServer(t, &checks.VerifyLoad{Slots: 2, Running: 1, Queued: 1, TakeRemote: true, Toolchains: goTool}, 0)
 	if m, ok := pick(t, Input{Repo: "o/r", Toolchains: goTool}, map[string]*httptest.Server{"mba": full}); ok {
 		t.Fatalf("no free slot: %q", m)
 	}
 }
 
 func TestPickNeedsSameToolchains(t *testing.T) {
-	old := loadServer(t, &wire.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: []wire.VerifyToolchain{{Name: "go", Version: "1.22"}}}, 0)
+	old := loadServer(t, &checks.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: []checks.VerifyToolchain{{Name: "go", Version: "1.22"}}}, 0)
 	if m, ok := pick(t, Input{Repo: "o/r", Toolchains: goTool}, map[string]*httptest.Server{"mba": old}); ok {
 		t.Fatalf("%q", m)
 	}
-	pm := Input{Repo: "o/r", Toolchains: append([]wire.VerifyToolchain{{Name: "packageManager", Version: "pnpm"}}, goTool...)}
-	ok := loadServer(t, &wire.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: goTool}, 0)
+	pm := Input{Repo: "o/r", Toolchains: append([]checks.VerifyToolchain{{Name: "packageManager", Version: "pnpm"}}, goTool...)}
+	ok := loadServer(t, &checks.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: goTool}, 0)
 	if m, found := pick(t, pm, map[string]*httptest.Server{"mba": ok}); !found || m != "mba" {
 		t.Fatalf("%q %v", m, found)
 	}
@@ -133,8 +134,8 @@ func TestPickDropsOldDaemon(t *testing.T) {
 }
 
 func TestPickTimeout(t *testing.T) {
-	slow := loadServer(t, &wire.VerifyLoad{Slots: 4, TakeRemote: true}, 400*time.Millisecond)
-	fast := loadServer(t, &wire.VerifyLoad{Slots: 1, TakeRemote: true}, 0)
+	slow := loadServer(t, &checks.VerifyLoad{Slots: 4, TakeRemote: true}, 400*time.Millisecond)
+	fast := loadServer(t, &checks.VerifyLoad{Slots: 1, TakeRemote: true}, 0)
 	// With an answer of mba, mba wins: it has more free slots.
 	if m, ok := pick(t, Input{Repo: "o/r"}, map[string]*httptest.Server{"mba": slow, "mbc": fast}); !ok || m != "mbc" {
 		t.Fatalf("%q %v", m, ok)
@@ -165,45 +166,45 @@ func TestPickKeepsABadLink(t *testing.T) {
 }
 
 func TestPickSkipsStaleMembers(t *testing.T) {
-	a := loadServer(t, &wire.VerifyLoad{Slots: 4, TakeRemote: true}, 0)
+	a := loadServer(t, &checks.VerifyLoad{Slots: 4, TakeRemote: true}, 0)
 	l, _ := testLedger(t)
 	g := &fakeGroup{self: "mbp"}
 	g.addMember("mba", a.URL)
 	g.members[0].LastSeen = &time.Time{}
 	p := NewPlacer(g, l, testPeer{}, func() time.Time { return t0 })
-	if c := p.Pick(context.Background(), Input{Repo: "o/r"}, nil, wire.VerifyLoad{}, nil); c.Machine != "" {
+	if c := p.Pick(context.Background(), Input{Repo: "o/r"}, nil, checks.VerifyLoad{}, nil); c.Machine != "" {
 		t.Fatal("a member that was not seen is skipped")
 	}
 }
 
 func daemonIn(version string) Input {
-	return Input{Repo: "o/r", Toolchains: []wire.VerifyToolchain{{Name: "daemon", Version: version}}}
+	return Input{Repo: "o/r", Toolchains: []checks.VerifyToolchain{{Name: "daemon", Version: version}}}
 }
 
-func daemonLoad(version string) map[string]*wire.VerifyLoad {
-	return map[string]*wire.VerifyLoad{"mba": {Slots: 4, TakeRemote: true, Toolchains: daemonIn(version).Toolchains}}
+func daemonLoad(version string) map[string]*checks.VerifyLoad {
+	return map[string]*checks.VerifyLoad{"mba": {Slots: 4, TakeRemote: true, Toolchains: daemonIn(version).Toolchains}}
 }
 
 func TestPickWhyNoMachine(t *testing.T) {
-	node22 := []wire.VerifyToolchain{{Name: "node", Version: "v22.19.0"}}
-	node25 := []wire.VerifyToolchain{{Name: "node", Version: "v25.4.0"}}
+	node22 := []checks.VerifyToolchain{{Name: "node", Version: "v22.19.0"}}
+	node25 := []checks.VerifyToolchain{{Name: "node", Version: "v25.4.0"}}
 	in := Input{Repo: "o/r", Toolchains: node22}
-	ok := &wire.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: node22}
+	ok := &checks.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: node22}
 	cases := []struct {
 		name    string
 		in      Input
-		members map[string]*wire.VerifyLoad
+		members map[string]*checks.VerifyLoad
 		want    string
 		fits    bool // mba gets the run
 	}{
 		{"no other member", in, nil, "", false},
-		{"takeRemote off", in, map[string]*wire.VerifyLoad{"mba": {Slots: 4, Toolchains: node22}}, "mba: does not take runs", false},
-		{"no free slot", in, map[string]*wire.VerifyLoad{"mba": {Slots: 2, Running: 1, Queued: 1, TakeRemote: true, Toolchains: node22}}, "mba: no free slot", false},
-		{"other toolchain", in, map[string]*wire.VerifyLoad{"mba": {Slots: 4, TakeRemote: true, Toolchains: node25}}, "mba: the toolchain differs: node v22.19.0", false},
-		{"no answer", in, map[string]*wire.VerifyLoad{"mba": nil}, "mba: no answer to the load call", false},
-		{"linked repos", missingLink(), map[string]*wire.VerifyLoad{"mba": ok}, "The link ../x does not exist.", false},
-		{"two notes", in, map[string]*wire.VerifyLoad{"mba": {Slots: 4, Toolchains: node22}, "mbc": {Slots: 4, TakeRemote: true, Toolchains: node25}}, "mba: does not take runs; mbc: the toolchain differs: node v22.19.0", false},
-		{"a member fits", in, map[string]*wire.VerifyLoad{"mba": ok}, "", true},
+		{"takeRemote off", in, map[string]*checks.VerifyLoad{"mba": {Slots: 4, Toolchains: node22}}, "mba: does not take runs", false},
+		{"no free slot", in, map[string]*checks.VerifyLoad{"mba": {Slots: 2, Running: 1, Queued: 1, TakeRemote: true, Toolchains: node22}}, "mba: no free slot", false},
+		{"other toolchain", in, map[string]*checks.VerifyLoad{"mba": {Slots: 4, TakeRemote: true, Toolchains: node25}}, "mba: the toolchain differs: node v22.19.0", false},
+		{"no answer", in, map[string]*checks.VerifyLoad{"mba": nil}, "mba: no answer to the load call", false},
+		{"linked repos", missingLink(), map[string]*checks.VerifyLoad{"mba": ok}, "The link ../x does not exist.", false},
+		{"two notes", in, map[string]*checks.VerifyLoad{"mba": {Slots: 4, Toolchains: node22}, "mbc": {Slots: 4, TakeRemote: true, Toolchains: node25}}, "mba: does not take runs; mbc: the toolchain differs: node v22.19.0", false},
+		{"a member fits", in, map[string]*checks.VerifyLoad{"mba": ok}, "", true},
 		{"a listed system", daemonIn("linux,mac"), daemonLoad("linux/amd64"), "", true},
 		{"a system that is not listed", daemonIn("linux,mac"), daemonLoad("windows/amd64"), "mba: the toolchain differs: daemon linux,mac", false},
 		{"other platform, no list", daemonIn("darwin/arm64"), daemonLoad("linux/amd64"), "mba: the toolchain differs: daemon darwin/arm64", false},
@@ -222,49 +223,49 @@ func TestPickWhyNoMachine(t *testing.T) {
 	}
 
 	l, _ := testLedger(t)
-	g := &fakeGroup{self: "mbp", members: []wire.GroupMember{{Machine: "mba", Version: defaultVersion}, {Machine: "mbc", LastSeen: &t0, Version: defaultVersion}}}
+	g := &fakeGroup{self: "mbp", members: []fleet.GroupMember{{Machine: "mba", Version: defaultVersion}, {Machine: "mbc", LastSeen: &t0, Version: defaultVersion}}}
 	p := NewPlacer(g, l, testPeer{}, func() time.Time { return t0 })
-	if got := p.Pick(context.Background(), in, nil, wire.VerifyLoad{}, nil); got.Machine != "" || got.Why != "mba: not seen for 5 min; mbc: no address" {
+	if got := p.Pick(context.Background(), in, nil, checks.VerifyLoad{}, nil); got.Machine != "" || got.Why != "mba: not seen for 5 min; mbc: no address" {
 		t.Fatalf("%+v", got)
 	}
 }
 
 func TestPickPinnedToolchains(t *testing.T) {
-	pin := []wire.VerifyToolchain{{Name: "node", Version: "22.19.0", Source: "mise"}}
+	pin := []checks.VerifyToolchain{{Name: "node", Version: "22.19.0", Source: "mise"}}
 	in := Input{Repo: "o/r", Toolchains: pin}
-	srv := func(tc ...wire.VerifyToolchain) *httptest.Server {
-		return loadServer(t, &wire.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: tc}, 0)
+	srv := func(tc ...checks.VerifyToolchain) *httptest.Server {
+		return loadServer(t, &checks.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: tc}, 0)
 	}
-	has := srv(wire.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}, wire.VerifyToolchain{Name: "node", Version: "v25.4.0"})
+	has := srv(checks.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}, checks.VerifyToolchain{Name: "node", Version: "v25.4.0"})
 	if m, ok := pick(t, in, map[string]*httptest.Server{"mba": has}); !ok || m != "mba" {
 		t.Fatalf("installed pin: %q %v", m, ok)
 	}
-	pathOnly := srv(wire.VerifyToolchain{Name: "node", Version: "v22.19.0"})
+	pathOnly := srv(checks.VerifyToolchain{Name: "node", Version: "v22.19.0"})
 	c := pickChoice(t, in, map[string]*httptest.Server{"mba": pathOnly})
 	if c.Machine != "" || c.Why != "mba: the toolchain differs: node 22.19.0 (mise)" {
 		t.Fatalf("PATH node: %+v", c)
 	}
-	goPin := Input{Repo: "o/r", Toolchains: []wire.VerifyToolchain{{Name: "go", Version: "go1.26.5 darwin arm64", Source: "go.mod"}}}
-	if m, ok := pick(t, goPin, map[string]*httptest.Server{"mba": srv(wire.VerifyToolchain{Name: "go", Version: "go1.26.0 darwin arm64"})}); !ok || m != "mba" {
+	goPin := Input{Repo: "o/r", Toolchains: []checks.VerifyToolchain{{Name: "go", Version: "go1.26.5 darwin arm64", Source: "go.mod"}}}
+	if m, ok := pick(t, goPin, map[string]*httptest.Server{"mba": srv(checks.VerifyToolchain{Name: "go", Version: "go1.26.0 darwin arm64"})}); !ok || m != "mba" {
 		t.Fatalf("any go covers a Go pin: %q %v", m, ok)
 	}
-	if _, ok := pick(t, goPin, map[string]*httptest.Server{"mba": srv(wire.VerifyToolchain{Name: "go", Version: "missing"})}); ok {
+	if _, ok := pick(t, goPin, map[string]*httptest.Server{"mba": srv(checks.VerifyToolchain{Name: "go", Version: "missing"})}); ok {
 		t.Fatal("a missing go does not cover a Go pin")
 	}
-	xcode := Input{Repo: "o/r", Toolchains: []wire.VerifyToolchain{{Name: "xcodebuild", Version: "Xcode 26.0.1 Build version 17A400", Source: ".xcode-version"}}}
-	if m, ok := pick(t, xcode, map[string]*httptest.Server{"mba": srv(wire.VerifyToolchain{Name: "xcodebuild", Version: "Xcode 26.0.1 Build version 17A400"})}); !ok || m != "mba" {
+	xcode := Input{Repo: "o/r", Toolchains: []checks.VerifyToolchain{{Name: "xcodebuild", Version: "Xcode 26.0.1 Build version 17A400", Source: ".xcode-version"}}}
+	if m, ok := pick(t, xcode, map[string]*httptest.Server{"mba": srv(checks.VerifyToolchain{Name: "xcodebuild", Version: "Xcode 26.0.1 Build version 17A400"})}); !ok || m != "mba" {
 		t.Fatalf("Xcode: %q %v", m, ok)
 	}
 }
 
 func TestPickInstallablePin(t *testing.T) {
-	node := wire.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}
-	goPin := wire.VerifyToolchain{Name: "go", Version: "go1.26.5 darwin arm64", Source: "go.mod"}
-	srv := func(installs []string, tc ...wire.VerifyToolchain) *httptest.Server {
-		return loadServer(t, &wire.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: tc, Installs: installs}, 0)
+	node := checks.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}
+	goPin := checks.VerifyToolchain{Name: "go", Version: "go1.26.5 darwin arm64", Source: "go.mod"}
+	srv := func(installs []string, tc ...checks.VerifyToolchain) *httptest.Server {
+		return loadServer(t, &checks.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: tc, Installs: installs}, 0)
 	}
-	pathNode := wire.VerifyToolchain{Name: "node", Version: "v25.4.0"}
-	in := Input{Repo: "o/r", Toolchains: []wire.VerifyToolchain{node}}
+	pathNode := checks.VerifyToolchain{Name: "node", Version: "v25.4.0"}
+	in := Input{Repo: "o/r", Toolchains: []checks.VerifyToolchain{node}}
 	c := pickChoice(t, in, map[string]*httptest.Server{"mba": srv([]string{"mise"}, pathNode)})
 	if c.Machine != "mba" || len(c.Install) != 1 || c.Install[0] != node {
 		t.Fatalf("a mise machine installs the pin: %+v", c)
@@ -277,7 +278,7 @@ func TestPickInstallablePin(t *testing.T) {
 	if c.Machine != "" {
 		t.Fatalf("go does not install a mise pin: %+v", c)
 	}
-	c = pickChoice(t, Input{Repo: "o/r", Toolchains: []wire.VerifyToolchain{goPin}}, map[string]*httptest.Server{"mba": srv([]string{"go"}, wire.VerifyToolchain{Name: "go", Version: "missing"})})
+	c = pickChoice(t, Input{Repo: "o/r", Toolchains: []checks.VerifyToolchain{goPin}}, map[string]*httptest.Server{"mba": srv([]string{"go"}, checks.VerifyToolchain{Name: "go", Version: "missing"})})
 	if c.Machine != "mba" || len(c.Install) != 1 || c.Install[0] != goPin {
 		t.Fatalf("a Go pin is installable: %+v", c)
 	}
@@ -289,22 +290,22 @@ func TestPickInstallablePin(t *testing.T) {
 }
 
 func TestPickXcodePinIsNotInstallable(t *testing.T) {
-	xcode := wire.VerifyToolchain{Name: "xcodebuild", Version: "Xcode 26.0.1 Build version 17A400", Source: ".xcode-version"}
-	srv := loadServer(t, &wire.VerifyLoad{Slots: 4, TakeRemote: true, Installs: []string{"mise", "go"},
-		Toolchains: []wire.VerifyToolchain{{Name: "xcodebuild", Version: "Xcode 25.4 Build version 16E1"}}}, 0)
-	c := pickChoice(t, Input{Repo: "o/r", Toolchains: []wire.VerifyToolchain{xcode}}, map[string]*httptest.Server{"mba": srv})
+	xcode := checks.VerifyToolchain{Name: "xcodebuild", Version: "Xcode 26.0.1 Build version 17A400", Source: ".xcode-version"}
+	srv := loadServer(t, &checks.VerifyLoad{Slots: 4, TakeRemote: true, Installs: []string{"mise", "go"},
+		Toolchains: []checks.VerifyToolchain{{Name: "xcodebuild", Version: "Xcode 25.4 Build version 16E1"}}}, 0)
+	c := pickChoice(t, Input{Repo: "o/r", Toolchains: []checks.VerifyToolchain{xcode}}, map[string]*httptest.Server{"mba": srv})
 	if c.Machine != "" || c.Why != "mba: the toolchain differs: xcodebuild Xcode 26.0.1 Build version 17A400 (.xcode-version)" {
 		t.Fatalf("%+v", c)
 	}
 }
 
 var (
-	freeSelf = wire.VerifyLoad{Slots: 2}
-	fullSelf = wire.VerifyLoad{Slots: 2, Running: 1, Queued: 1}
+	freeSelf = checks.VerifyLoad{Slots: 2}
+	fullSelf = checks.VerifyLoad{Slots: 2, Running: 1, Queued: 1}
 )
 
 // counting wraps a load server and counts its requests.
-func counting(t *testing.T, l *wire.VerifyLoad) (*httptest.Server, *atomic.Int32) {
+func counting(t *testing.T, l *checks.VerifyLoad) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 	var n atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -315,8 +316,8 @@ func counting(t *testing.T, l *wire.VerifyLoad) (*httptest.Server, *atomic.Int32
 	return srv, &n
 }
 
-func okLoad() *wire.VerifyLoad {
-	return &wire.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: goTool}
+func okLoad() *checks.VerifyLoad {
+	return &checks.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: goTool}
 }
 
 func TestPickFollowsTheOrder(t *testing.T) {
@@ -339,7 +340,7 @@ func TestPickSelfFirstMakesNoLoadCall(t *testing.T) {
 
 func TestPickSkipsAFullMachine(t *testing.T) {
 	in := Input{Repo: "o/r", Toolchains: goTool}
-	full := loadServer(t, &wire.VerifyLoad{Slots: 2, Running: 2, TakeRemote: true, Toolchains: goTool}, 0)
+	full := loadServer(t, &checks.VerifyLoad{Slots: 2, Running: 2, TakeRemote: true, Toolchains: goTool}, 0)
 	c := pickOrdered(t, in, map[string]*httptest.Server{"mini": full}, []string{"mini", "mbp"}, freeSelf)
 	if !c.Here || c.Why != "mini: no free slot" {
 		t.Fatalf("%+v", c)
@@ -348,7 +349,7 @@ func TestPickSkipsAFullMachine(t *testing.T) {
 
 func TestPickTakeRemoteOffGetsOnlyItsOwnRuns(t *testing.T) {
 	in := Input{Repo: "o/r", Toolchains: goTool}
-	off := loadServer(t, &wire.VerifyLoad{Slots: 4, Toolchains: goTool}, 0)
+	off := loadServer(t, &checks.VerifyLoad{Slots: 4, Toolchains: goTool}, 0)
 	c := pickOrdered(t, in, map[string]*httptest.Server{"mba": off}, []string{"mba", "mbp"}, freeSelf)
 	if !c.Here || c.Why != "mba: does not take runs" {
 		t.Fatalf("%+v", c)
@@ -357,8 +358,8 @@ func TestPickTakeRemoteOffGetsOnlyItsOwnRuns(t *testing.T) {
 
 func TestPickUnlistedAfterListed(t *testing.T) {
 	in := Input{Repo: "o/r", Toolchains: goTool}
-	full := loadServer(t, &wire.VerifyLoad{Slots: 1, Running: 1, TakeRemote: true, Toolchains: goTool}, 0)
-	warm := loadServer(t, &wire.VerifyLoad{Slots: 2, TakeRemote: true, Toolchains: goTool, Warm: []string{"o/r"}}, 0)
+	full := loadServer(t, &checks.VerifyLoad{Slots: 1, Running: 1, TakeRemote: true, Toolchains: goTool}, 0)
+	warm := loadServer(t, &checks.VerifyLoad{Slots: 2, TakeRemote: true, Toolchains: goTool, Warm: []string{"o/r"}}, 0)
 	free := loadServer(t, okLoad(), 0)
 	c := pickOrdered(t, in, map[string]*httptest.Server{"mini": full, "mba": warm, "mbc": free}, []string{"mini"}, freeSelf)
 	if c.Machine != "mba" || c.Here {
@@ -368,7 +369,7 @@ func TestPickUnlistedAfterListed(t *testing.T) {
 
 func TestPickAllFullWaitsHere(t *testing.T) {
 	in := Input{Repo: "o/r", Toolchains: goTool}
-	full := loadServer(t, &wire.VerifyLoad{Slots: 1, Running: 1, TakeRemote: true, Toolchains: goTool}, 0)
+	full := loadServer(t, &checks.VerifyLoad{Slots: 1, Running: 1, TakeRemote: true, Toolchains: goTool}, 0)
 	c := pickOrdered(t, in, map[string]*httptest.Server{"mini": full}, []string{"mini", "mbp"}, fullSelf)
 	if c.Machine != "" || c.Here || c.Why != "mini: no free slot; mbp: no free slot" {
 		t.Fatalf("%+v", c)
@@ -387,7 +388,7 @@ func TestPickIgnoresNamesNotInTheGroup(t *testing.T) {
 	if c.Machine != "mini" || strings.Contains(c.Why, "gone") {
 		t.Fatalf("%+v", c)
 	}
-	full := loadServer(t, &wire.VerifyLoad{Slots: 1, Running: 1, TakeRemote: true, Toolchains: goTool}, 0)
+	full := loadServer(t, &checks.VerifyLoad{Slots: 1, Running: 1, TakeRemote: true, Toolchains: goTool}, 0)
 	c = pickOrdered(t, in, map[string]*httptest.Server{"mini": full}, []string{"gone", "mini", "mbp"}, freeSelf)
 	if !c.Here || c.Why != "mini: no free slot" {
 		t.Fatalf("%+v", c)
@@ -396,7 +397,7 @@ func TestPickIgnoresNamesNotInTheGroup(t *testing.T) {
 
 func TestPickEmptyOrderKeepsTheOldRule(t *testing.T) {
 	in := Input{Repo: "o/r", Toolchains: goTool}
-	full := loadServer(t, &wire.VerifyLoad{Slots: 1, Running: 1, TakeRemote: true, Toolchains: goTool}, 0)
+	full := loadServer(t, &checks.VerifyLoad{Slots: 1, Running: 1, TakeRemote: true, Toolchains: goTool}, 0)
 	c := pickOrdered(t, in, map[string]*httptest.Server{"mba": full}, nil, freeSelf)
 	if c.Here || c.Machine != "" || c.Why != "mba: no free slot" {
 		t.Fatalf("%+v", c)
@@ -418,7 +419,7 @@ func TestPickAsksOnlyTheMachinesBeforeThisOne(t *testing.T) {
 	}
 	// A full machine asks all.
 	mini, miniCalls = counting(t, okLoad())
-	full := loadServer(t, &wire.VerifyLoad{Slots: 1, Running: 1, TakeRemote: true, Toolchains: goTool}, 0)
+	full := loadServer(t, &checks.VerifyLoad{Slots: 1, Running: 1, TakeRemote: true, Toolchains: goTool}, 0)
 	c = pickOrdered(t, in, map[string]*httptest.Server{"mini": mini, "mba": full}, []string{"mba", "mbp", "mini"}, fullSelf)
 	if c.Machine != "mini" || miniCalls.Load() != 1 {
 		t.Fatalf("%+v mini %d", c, miniCalls.Load())
@@ -431,15 +432,15 @@ func TestShouldPlace(t *testing.T) {
 	p := NewPlacer(&fakeGroup{self: "mbp"}, l, testPeer{}, nil)
 	in := Input{Repo: "o/r", Argv: []string{"go", "test", "./..."}}
 	for _, c := range []struct {
-		place wire.VerifyPlace
+		place checks.VerifyPlace
 		full  bool
 		want  bool
 	}{
-		{wire.VerifyPlaceNone, true, false},
-		{wire.VerifyPlaceNone, false, false},
-		{wire.VerifyPlaceAll, false, true},
-		{wire.VerifyPlaceHeavy, true, true},
-		{wire.VerifyPlaceHeavy, false, false},
+		{checks.VerifyPlaceNone, true, false},
+		{checks.VerifyPlaceNone, false, false},
+		{checks.VerifyPlaceAll, false, true},
+		{checks.VerifyPlaceHeavy, true, true},
+		{checks.VerifyPlaceHeavy, false, false},
 		{"", true, true},
 		{"", false, false},
 	} {
@@ -461,12 +462,12 @@ func versionPick(t *testing.T, miniVer string, order []string, servers map[strin
 	}
 	g.setVersion("mini", miniVer)
 	p := NewPlacer(g, l, testPeer{}, func() time.Time { return t0 })
-	return p.Pick(context.Background(), Input{Repo: "o/r", Toolchains: goTool}, order, wire.VerifyLoad{}, nil)
+	return p.Pick(context.Background(), Input{Repo: "o/r", Toolchains: goTool}, order, checks.VerifyLoad{}, nil)
 }
 
 func TestPickSkipsADifferentVersion(t *testing.T) {
 	var calls atomic.Int32
-	load := &wire.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: goTool}
+	load := &checks.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: goTool}
 	mini := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		json.NewEncoder(w).Encode(load)
@@ -483,7 +484,7 @@ func TestPickSkipsADifferentVersion(t *testing.T) {
 }
 
 func TestPickVersionMatchesAgain(t *testing.T) {
-	load := &wire.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: goTool}
+	load := &checks.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: goTool}
 	servers := map[string]*httptest.Server{"mini": loadServer(t, load, 0), "mba": loadServer(t, load, 0)}
 	l, _ := testLedger(t)
 	g := &fakeGroup{self: "mbp"}
@@ -493,17 +494,17 @@ func TestPickVersionMatchesAgain(t *testing.T) {
 	p := NewPlacer(g, l, testPeer{}, func() time.Time { return t0 })
 	in := Input{Repo: "o/r", Toolchains: goTool}
 	order := []string{"mini", "mba"}
-	if c := p.Pick(context.Background(), in, order, wire.VerifyLoad{}, nil); c.Machine != "mba" {
+	if c := p.Pick(context.Background(), in, order, checks.VerifyLoad{}, nil); c.Machine != "mba" {
 		t.Fatalf("old version: %+v", c)
 	}
 	g.setVersion("mini", "0.3.53")
-	if c := p.Pick(context.Background(), in, order, wire.VerifyLoad{}, nil); c.Machine != "mini" {
+	if c := p.Pick(context.Background(), in, order, checks.VerifyLoad{}, nil); c.Machine != "mini" {
 		t.Fatalf("same version: %+v", c)
 	}
 }
 
 func TestPickVersionWording(t *testing.T) {
-	load := &wire.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: goTool}
+	load := &checks.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: goTool}
 	cases := []struct{ name, ver, want string }{
 		{"newer", "0.3.54", "mini: runs a newer oversire (0.3.54, this machine 0.3.53)"},
 		{"none", "", "mini: runs an oversire before 0.2.2"},
@@ -520,7 +521,7 @@ func TestPickVersionWording(t *testing.T) {
 }
 
 func TestPickVersionKeepsTheRunHere(t *testing.T) {
-	load := &wire.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: goTool}
+	load := &checks.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: goTool}
 	got := versionPick(t, "0.3.52", []string{"mini"}, map[string]*httptest.Server{"mini": loadServer(t, load, 0)})
 	if got.Machine != "" || got.Here || got.Why != "mini: is updating (runs 0.3.52, needs 0.3.53)" {
 		t.Fatalf("%+v", got)
@@ -538,12 +539,12 @@ func TestPickWaitsAfterAHandBack(t *testing.T) {
 	pick := func(repo string) Choice {
 		in := in
 		in.Repo = repo
-		return p.Pick(context.Background(), in, nil, wire.VerifyLoad{}, nil)
+		return p.Pick(context.Background(), in, nil, checks.VerifyLoad{}, nil)
 	}
 	if c := pick("o/r"); c.Machine != "mini" {
 		t.Fatalf("%+v", c)
 	}
-	p.NoteHandBack("mini", "o/r", wire.EnvFaultDeps)
+	p.NoteHandBack("mini", "o/r", checks.EnvFaultDeps)
 	advance(3 * time.Minute)
 	before := calls.Load()
 	if c := pick("o/r"); c.Machine != "" || c.Why != "mini: gave back a run of o/r 3 min ago (deps)" || calls.Load() != before {

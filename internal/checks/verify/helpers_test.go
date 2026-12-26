@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 // fakeGroup is the group of one machine: HomeFinder and Members.
@@ -25,7 +25,7 @@ type fakeGroup struct {
 	home      string
 	homeBase  string
 	homeToken string
-	members   []wire.GroupMember
+	members   []fleet.GroupMember
 	version   string // the version of every member that addMember adds; empty gives defaultVersion
 	eps       map[string][2]string
 }
@@ -36,8 +36,8 @@ func (g *fakeGroup) MirrorHome() (string, string, bool) {
 	return g.homeBase, g.homeToken, g.home == g.self
 }
 func (g *fakeGroup) Info() (string, string) { g.mu.Lock(); defer g.mu.Unlock(); return "g1", g.home }
-func (g *fakeGroup) Self() wire.GroupMember {
-	return wire.GroupMember{Machine: g.self, Version: g.ver()}
+func (g *fakeGroup) Self() fleet.GroupMember {
+	return fleet.GroupMember{Machine: g.self, Version: g.ver()}
 }
 
 const defaultVersion = "0.3.53"
@@ -59,10 +59,10 @@ func (g *fakeGroup) setVersion(machine, v string) {
 		}
 	}
 }
-func (g *fakeGroup) Members() []wire.GroupMember {
+func (g *fakeGroup) Members() []fleet.GroupMember {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return append([]wire.GroupMember(nil), g.members...)
+	return append([]fleet.GroupMember(nil), g.members...)
 }
 func (g *fakeGroup) MemberEndpoint(m string) (string, string, bool) {
 	g.mu.Lock()
@@ -76,7 +76,7 @@ func (g *fakeGroup) addMember(name, base string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	seen := t0
-	g.members = append(g.members, wire.GroupMember{Machine: name, LastSeen: &seen, Version: g.ver()})
+	g.members = append(g.members, fleet.GroupMember{Machine: name, LastSeen: &seen, Version: g.ver()})
 	if g.eps == nil {
 		g.eps = map[string][2]string{}
 	}
@@ -97,9 +97,9 @@ func newLateServer(t *testing.T) *lateServer {
 		c := server.Caller{Loopback: true}
 		a := r.Header.Get("Authorization")
 		if a == "Bearer app" {
-			c = server.Caller{Kind: string(wire.DeviceApp), DeviceID: "app1"}
+			c = server.Caller{Kind: string(fleet.DeviceApp), DeviceID: "app1"}
 		} else if len(a) > len("Bearer tok-") {
-			c = server.Caller{Kind: string(wire.DeviceDaemon), Machine: a[len("Bearer tok-"):], DeviceID: "d-" + a}
+			c = server.Caller{Kind: string(fleet.DeviceDaemon), Machine: a[len("Bearer tok-"):], DeviceID: "d-" + a}
 		}
 		s.mux.Load().ServeHTTP(w, r.WithContext(server.WithCaller(r.Context(), c)))
 	}))

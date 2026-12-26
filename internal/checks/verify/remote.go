@@ -19,9 +19,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -147,12 +146,12 @@ func (b *Broker) packRun(ctx context.Context, in Input, lay SlotLayout) (tars []
 }
 
 // remoteRequest makes the body of the call that gives the run to the target.
-func (b *Broker) remoteRequest(ctx context.Context, l *liveRun, sent sentCommits, tars []string) wire.VerifyRemote {
+func (b *Broker) remoteRequest(ctx context.Context, l *liveRun, sent sentCommits, tars []string) checks.VerifyRemote {
 	in, lay := l.in, sent.lay
 	b.mu.Lock()
 	run := l.run
 	b.mu.Unlock()
-	rem := wire.VerifyRemote{Run: run, Argv: remoteArgv(in, l.argv), Env: l.remoteEnv, Head: in.Head, Files: tars[0] != "", Fresh: l.fresh}
+	rem := checks.VerifyRemote{Run: run, Argv: remoteArgv(in, l.argv), Env: l.remoteEnv, Head: in.Head, Files: tars[0] != "", Fresh: l.fresh}
 	if sent.tip != "" {
 		rem.Base, rem.BaseHead = sent.base, sent.tip
 	}
@@ -161,23 +160,23 @@ func (b *Broker) remoteRequest(ctx context.Context, l *liveRun, sent sentCommits
 	if len(lay.Links) > 0 {
 		rem.Path = lay.Main
 		for n, ln := range lay.Links {
-			rem.Links = append(rem.Links, wire.VerifyRemoteLink{Repo: ln.Repo, Path: ln.Path, Head: ln.Head, Files: tars[n+1] != "", Base: sent.links[n][0], BaseHead: sent.links[n][1]})
+			rem.Links = append(rem.Links, checks.VerifyRemoteLink{Repo: ln.Repo, Path: ln.Path, Head: ln.Head, Files: tars[n+1] != "", Base: sent.links[n][0], BaseHead: sent.links[n][1]})
 		}
 	}
 	return rem
 }
 
 // postRun asks the target to take the run.
-func (b *Broker) postRun(ctx context.Context, l *liveRun, rem wire.VerifyRemote, to endpoint) error {
+func (b *Broker) postRun(ctx context.Context, l *liveRun, rem checks.VerifyRemote, to endpoint) error {
 	// The target can install the pins before it answers.
 	post := callTimeout
-	if len(l.install) > 0 || slices.ContainsFunc(rem.Run.Toolchains, func(p wire.VerifyToolchain) bool {
+	if len(l.install) > 0 || slices.ContainsFunc(rem.Run.Toolchains, func(p checks.VerifyToolchain) bool {
 		return p.Name == "go" && (p.Source == "go.mod" || p.Source == "go.work")
 	}) {
 		post += installTimeout
 	}
 	cctx, cancel := context.WithTimeout(ctx, post)
-	var accepted wire.VerifyRun
+	var accepted checks.VerifyRun
 	_, err := doJSON(cctx, b.place.peers, http.MethodPost, to.base+"/v1/verify/remote", nil, to.token, rem, &accepted)
 	cancel()
 	if err == nil {
@@ -500,7 +499,7 @@ func (b *Broker) followRemote(ctx context.Context, l *liveRun, base, token strin
 	// The first read does not wait: a run that started before it shows at once.
 	query := url.Values{}
 	for {
-		var r wire.VerifyRun
+		var r checks.VerifyRun
 		cctx, cancel := context.WithTimeout(ctx, followWait+callTimeout)
 		_, err := doJSON(cctx, b.place.peers, http.MethodGet, base+"/v1/verify/runs/"+url.PathEscape(id), query, token, nil, &r)
 		cancel()
@@ -545,7 +544,7 @@ func (b *Broker) remoteTail(ctx context.Context, base, token, id string, lines i
 	var after int64
 	for range handBackPages {
 		cctx, cancel := context.WithTimeout(ctx, callTimeout)
-		var lg wire.VerifyLog
+		var lg checks.VerifyLog
 		_, err := doJSON(cctx, b.place.peers, http.MethodGet, base+"/v1/verify/runs/"+url.PathEscape(id)+"/log", url.Values{"after": {fmt.Sprint(after)}}, token, nil, &lg)
 		cancel()
 		if err != nil {
@@ -579,14 +578,14 @@ func (b *Broker) cancelRemote(base, token, id string) {
 
 // mirror copies the start and the stall mark of a run on the target to the local record and to home. The target
 // writes the stall row.
-func (b *Broker) mirror(ctx context.Context, l *liveRun, r wire.VerifyRun) {
-	if r.State != wire.VerifyRunning {
+func (b *Broker) mirror(ctx context.Context, l *liveRun, r checks.VerifyRun) {
+	if r.State != checks.VerifyRunning {
 		return
 	}
 	b.mu.Lock()
-	started := l.run.State == wire.VerifyQueued
+	started := l.run.State == checks.VerifyQueued
 	stall := !l.run.Stall.Equal(r.Stall)
-	if !started && (l.run.State != wire.VerifyRunning || !stall) {
+	if !started && (l.run.State != checks.VerifyRunning || !stall) {
 		b.mu.Unlock()
 		return
 	}
@@ -594,7 +593,7 @@ func (b *Broker) mirror(ctx context.Context, l *liveRun, r wire.VerifyRun) {
 	b.mu.Unlock()
 	ctx = context.WithoutCancel(ctx)
 	if started {
-		run.State, run.StartedAt = wire.VerifyRunning, r.StartedAt
+		run.State, run.StartedAt = checks.VerifyRunning, r.StartedAt
 		run.UsualMs = cmp.Or(b.usual(ctx, run), r.UsualMs) // this machine has more runs of the command
 	}
 	run.Stall = r.Stall
@@ -609,7 +608,7 @@ func (b *Broker) mirror(ctx context.Context, l *liveRun, r wire.VerifyRun) {
 }
 
 // endRemote writes the end of a run that the target has run.
-func (b *Broker) endRemote(ctx context.Context, l *liveRun, r wire.VerifyRun) {
+func (b *Broker) endRemote(ctx context.Context, l *liveRun, r checks.VerifyRun) {
 	b.mu.Lock()
 	run := l.run
 	run.State, run.StartedAt, run.EndedAt, run.DurationMs, run.Exit = r.State, r.StartedAt, r.EndedAt, r.DurationMs, r.Exit
@@ -621,7 +620,7 @@ func (b *Broker) endRemote(ctx context.Context, l *liveRun, r wire.VerifyRun) {
 }
 
 // remoteLog reads the log of a run from the machine that runs it.
-func (b *Broker) remoteLog(ctx context.Context, run wire.VerifyRun, after, tail int64, wait time.Duration) (wire.VerifyLog, error) {
+func (b *Broker) remoteLog(ctx context.Context, run checks.VerifyRun, after, tail int64, wait time.Duration) (checks.VerifyLog, error) {
 	b.mu.Lock()
 	live := b.live[run.ID] != nil
 	b.mu.Unlock()
@@ -631,18 +630,18 @@ func (b *Broker) remoteLog(ctx context.Context, run wire.VerifyRun, after, tail 
 			q.Set("tail", fmt.Sprint(tail))
 		}
 		cctx, cancel := context.WithTimeout(ctx, wait+callTimeout)
-		var lg wire.VerifyLog
+		var lg checks.VerifyLog
 		_, err := doJSON(cctx, b.place.peers, http.MethodGet, base+"/v1/verify/runs/"+url.PathEscape(run.ID)+"/log", q, token, nil, &lg)
 		cancel()
 		if err == nil {
 			return lg, nil
 		}
 		if ctx.Err() != nil {
-			return wire.VerifyLog{}, ctx.Err()
+			return checks.VerifyLog{}, ctx.Err()
 		}
 	}
 	if !live {
-		return wire.VerifyLog{}, server.Refuse(server.NotFound, "The log is on %s. It does not answer.", run.Machine)
+		return checks.VerifyLog{}, app.Refuse(app.NotFound, "The log is on %s. It does not answer.", run.Machine)
 	}
 	// The target has no log yet, or does not answer. Wait a short time, then the reader asks again.
 	if wait > 0 {
@@ -651,5 +650,5 @@ func (b *Broker) remoteLog(ctx context.Context, run wire.VerifyRun, after, tail 
 		case <-ctx.Done():
 		}
 	}
-	return wire.VerifyLog{Run: run.ID, Next: after}, nil
+	return checks.VerifyLog{Run: run.ID, Next: after}, nil
 }

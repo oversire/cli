@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 // fakeCPU gives the CPU trees that a test sets, by root pid.
@@ -86,7 +86,7 @@ func (s *stallRig) steps(n int) {
 	}
 }
 
-func (s *stallRig) record(t *testing.T, id string) wire.VerifyRun {
+func (s *stallRig) record(t *testing.T, id string) checks.VerifyRun {
 	t.Helper()
 	r, err := s.ledger.Get(context.Background(), id)
 	if err != nil {
@@ -100,7 +100,7 @@ func (s *stallRig) frameCount() int {
 	defer s.mu.Unlock()
 	n := 0
 	for _, f := range s.frames {
-		if _, ok := f.(wire.VerifyRun); ok {
+		if _, ok := f.(checks.VerifyRun); ok {
 			n++
 		}
 	}
@@ -112,7 +112,7 @@ func TestStallMarksAnIdleRun(t *testing.T) {
 	id := s.start(t, "go", "test")
 	s.steps(5)
 	r := s.record(t, id)
-	if r.State != wire.VerifyRunning || r.Stall == nil || !r.Stall.Since.Equal(t0) || r.Stall.Hint != "No output and no CPU for 5 min." || r.Stall.ScreenLocked {
+	if r.State != checks.VerifyRunning || r.Stall == nil || !r.Stall.Since.Equal(t0) || r.Stall.Hint != "No output and no CPU for 5 min." || r.Stall.ScreenLocked {
 		t.Fatalf("%+v %+v", r, r.Stall)
 	}
 	s.b.mu.Lock()
@@ -266,7 +266,7 @@ func TestStallEndsWithTheRun(t *testing.T) {
 	s.steps(5)
 	close(s.runner.block)
 	r := s.finish(t, id)
-	if r.State != wire.VerifyPassed || r.Stall != nil {
+	if r.State != checks.VerifyPassed || r.Stall != nil {
 		t.Fatalf("%+v", r)
 	}
 	s.steps(5)
@@ -278,19 +278,19 @@ func TestStallEndsWithTheRun(t *testing.T) {
 func TestMirrorCopiesTheStall(t *testing.T) {
 	r := newRig(t, nil)
 	ctx := context.Background()
-	run := wire.VerifyRun{ID: "vr_0000000000000001", Repo: "o/r", Tool: "go test", Machine: "mbt", Requester: "mbp", State: wire.VerifyQueued, QueuedAt: t0}
+	run := checks.VerifyRun{ID: "vr_0000000000000001", Repo: "o/r", Tool: "go test", Machine: "mbt", Requester: "mbp", State: checks.VerifyQueued, QueuedAt: t0}
 	if err := r.ledger.Add(ctx, run); err != nil {
 		t.Fatal(err)
 	}
 	l := &liveRun{run: run, remote: "mbt", waiters: map[string]bool{}, done: make(chan struct{}), changed: make(chan struct{})}
 	start := t0.Add(time.Second)
 	there := run
-	there.State, there.StartedAt = wire.VerifyRunning, &start
+	there.State, there.StartedAt = checks.VerifyRunning, &start
 	r.b.mirror(ctx, l, there)
-	if got, _ := r.ledger.Get(ctx, run.ID); got.State != wire.VerifyRunning || got.Stall != nil || len(r.frames) != 2 {
+	if got, _ := r.ledger.Get(ctx, run.ID); got.State != checks.VerifyRunning || got.Stall != nil || len(r.frames) != 2 {
 		t.Fatalf("start %+v, %d frames", got, len(r.frames))
 	}
-	there.Stall = &wire.VerifyStall{Since: start, Hint: "No output and no CPU for 5 min."}
+	there.Stall = &checks.VerifyStall{Since: start, Hint: "No output and no CPU for 5 min."}
 	r.b.mirror(ctx, l, there)
 	r.b.mirror(ctx, l, there)
 	if got, _ := r.ledger.Get(ctx, run.ID); got.Stall == nil || !got.Stall.Equal(there.Stall) || len(r.frames) != 3 {
@@ -321,7 +321,7 @@ func TestHomePutDropsTheStallForAnOldHome(t *testing.T) {
 	t.Cleanup(srv.Close)
 	h := testHome(&fakeGroup{self: "B", home: "A", homeBase: srv.URL, homeToken: "tok"}, "")
 	ctx := context.Background()
-	run := wire.VerifyRun{ID: "vr_1", State: wire.VerifyRunning, Stall: &wire.VerifyStall{Since: t0, Hint: "h"}}
+	run := checks.VerifyRun{ID: "vr_1", State: checks.VerifyRunning, Stall: &checks.VerifyStall{Since: t0, Hint: "h"}}
 	if err := h.Put(ctx, run); err != nil {
 		t.Fatal(err)
 	}
@@ -331,7 +331,7 @@ func TestHomePutDropsTheStallForAnOldHome(t *testing.T) {
 	// A 400 for a run with no mark stays an error, with no second put.
 	bodies = nil
 	var he *HomeError
-	if err := h.Put(ctx, wire.VerifyRun{ID: "vr_bad"}); !errors.As(err, &he) || he.Status != http.StatusBadRequest || len(bodies) != 1 {
+	if err := h.Put(ctx, checks.VerifyRun{ID: "vr_bad"}); !errors.As(err, &he) || he.Status != http.StatusBadRequest || len(bodies) != 1 {
 		t.Fatalf("%v, %d puts", err, len(bodies))
 	}
 }

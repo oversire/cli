@@ -11,11 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 func withLinks(k *Keyer, links ...string) *Keyer {
-	k.Settings = func(context.Context, string) wire.VerifyRepoSettings { return wire.VerifyRepoSettings{Links: links} }
+	k.Settings = func(context.Context, string) checks.VerifyRepoSettings {
+		return checks.VerifyRepoSettings{Links: links}
+	}
 	return k
 }
 
@@ -119,7 +121,7 @@ func TestSettingsCacheAndHomeError(t *testing.T) {
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		_ = json.NewEncoder(w).Encode(wire.VerifyRepoSettings{Repo: r.URL.Query().Get("repo"), Links: links})
+		_ = json.NewEncoder(w).Encode(checks.VerifyRepoSettings{Repo: r.URL.Query().Get("repo"), Links: links})
 	}))
 	t.Cleanup(srv.Close)
 	now := time.Now()

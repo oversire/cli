@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/wire"
 )
 
 // A real command through the real broker, key, ledger and runner.
@@ -28,10 +28,10 @@ func TestEndToEndRealCommand(t *testing.T) {
 		k, ledger, NewLogs(t.TempDir(), MaxLog), NewQueue(1), proc.Tree{}, &endRows{}, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, nil)
 	defer b.Close()
 	ctx := context.Background()
-	req := func(argv ...string) wire.VerifyRequest {
-		return wire.VerifyRequest{Argv: argv, Dir: dir, Env: map[string]string{"PATH": "/usr/bin:/bin"}}
+	req := func(argv ...string) checks.VerifyRequest {
+		return checks.VerifyRequest{Argv: argv, Dir: dir, Env: map[string]string{"PATH": "/usr/bin:/bin"}}
 	}
-	run := func(argv ...string) (wire.VerifyRunAnswer, wire.VerifyRun) {
+	run := func(argv ...string) (checks.VerifyRunAnswer, checks.VerifyRun) {
 		a, err := b.Request(ctx, req(argv...))
 		if err != nil {
 			t.Fatal(err)
@@ -43,19 +43,19 @@ func TestEndToEndRealCommand(t *testing.T) {
 		return a, r
 	}
 	a, r := run("true")
-	if a.Answer != wire.VerifyRan || r.State != wire.VerifyPassed || r.Key == "" {
+	if a.Answer != checks.VerifyRan || r.State != checks.VerifyPassed || r.Key == "" {
 		t.Fatalf("true: %+v %+v", a, r)
 	}
-	if a2, _ := run("true"); a2.Answer != wire.VerifyCached || a2.Run.ID != a.Run.ID {
+	if a2, _ := run("true"); a2.Answer != checks.VerifyCached || a2.Run.ID != a.Run.ID {
 		t.Fatalf("second true: %+v", a2)
 	}
 	_, r = run("false")
-	if r.State != wire.VerifyFailed || r.Exit == nil || *r.Exit != 1 {
+	if r.State != checks.VerifyFailed || r.Exit == nil || *r.Exit != 1 {
 		t.Fatalf("false: %+v", r)
 	}
 	// An edit gives a new key.
 	write(t, dir, "a.txt", "two\n")
-	if a3, _ := run("true"); a3.Answer != wire.VerifyRan {
+	if a3, _ := run("true"); a3.Answer != checks.VerifyRan {
 		t.Fatalf("after an edit: %+v", a3)
 	}
 }

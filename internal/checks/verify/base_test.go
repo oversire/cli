@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/wire"
 )
 
 // branchApp makes a repo on a feature branch. main has a commit that the feature branch does not have.
@@ -31,10 +31,10 @@ func branchApp(t *testing.T, dir, origin string) (mainTip string) {
 	return mainTip
 }
 
-func waitPassed(t *testing.T, n *node, id string) (wire.VerifyRun, string) {
+func waitPassed(t *testing.T, n *node, id string) (checks.VerifyRun, string) {
 	t.Helper()
 	r, err := waitEnd(context.Background(), n.b, id, 30*time.Second)
-	if err != nil || r.State != wire.VerifyPassed || r.Reason != "" {
+	if err != nil || r.State != checks.VerifyPassed || r.Reason != "" {
 		t.Fatalf("%v %+v", err, r)
 	}
 	log, err := n.b.ReadLog(context.Background(), id, 0, 0, 5*time.Second)
@@ -91,11 +91,11 @@ func TestRemoteBaseOfALink(t *testing.T) {
 	branchApp(t, sib, "o/sib")
 	git(t, sib, "branch", "-m", "main", "master")
 	sibTip := git(t, sib, "rev-parse", "master")
-	member.b.keyer.Settings = func(_ context.Context, repo string) wire.VerifyRepoSettings {
+	member.b.keyer.Settings = func(_ context.Context, repo string) checks.VerifyRepoSettings {
 		if repo != "o/app" {
-			return wire.VerifyRepoSettings{}
+			return checks.VerifyRepoSettings{}
 		}
-		return wire.VerifyRepoSettings{Links: []string{"o/sib"}}
+		return checks.VerifyRepoSettings{Links: []string{"o/sib"}}
 	}
 
 	h := member.request(t, app, true, "sh", "-c", `cd ../sib && test "$(git rev-parse master)" = `+sibTip+` && test -n "$(git merge-base HEAD master)" && cd ../app && git merge-base HEAD main && echo link-ok`)
@@ -123,11 +123,11 @@ func TestRemoteSendsTheVersionTag(t *testing.T) {
 	git(t, app, "tag", "v1.0.0", "HEAD~1")
 	git(t, app, "tag", "other")
 	git(t, sib, "tag", "-a", "-m", "release", "v2.3.4")
-	member.b.keyer.Settings = func(_ context.Context, repo string) wire.VerifyRepoSettings {
+	member.b.keyer.Settings = func(_ context.Context, repo string) checks.VerifyRepoSettings {
 		if repo != "o/app" {
-			return wire.VerifyRepoSettings{}
+			return checks.VerifyRepoSettings{}
 		}
-		return wire.VerifyRepoSettings{Links: []string{"o/sib"}}
+		return checks.VerifyRepoSettings{Links: []string{"o/sib"}}
 	}
 
 	h := member.request(t, app, true, "sh", "-c", `echo "app $(git describe --tags --abbrev=0) sib $(git -C ../sib describe)"`)
@@ -236,7 +236,7 @@ func TestTargetPrunesTheBaseRefs(t *testing.T) {
 	if err := rawPush(t, r.src, r.url(), "tok-mba", r.head+":"+ref+"-base"); err != nil {
 		t.Fatal(err)
 	}
-	rem := wire.VerifyRemote{Run: wire.VerifyRun{ID: "vr_b1", Key: testKey, Repo: "o/r", Dir: ".", Tool: "sh", QueuedAt: time.Now()}, Argv: []string{"sh", "-c", "true"},
+	rem := checks.VerifyRemote{Run: checks.VerifyRun{ID: "vr_b1", Key: testKey, Repo: "o/r", Dir: ".", Tool: "sh", QueuedAt: time.Now()}, Argv: []string{"sh", "-c", "true"},
 		Head: r.head, Base: "main", BaseHead: r.head}
 	if err := rawPush(t, r.src, r.url(), "tok-mba", r.head+":"+ref); err != nil {
 		t.Fatal(err)

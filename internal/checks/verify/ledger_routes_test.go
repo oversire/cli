@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/app"
 	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/wire"
 )
 
 // homeRig is a home ledger behind the ledger routes.
@@ -57,7 +57,7 @@ func TestPutOnlyByTheRunner(t *testing.T) {
 	ctx := context.Background()
 	a, _ := l.Claim(ctx, claim("k", "mba"), t0)
 	r := *a.Run
-	r.Machine, r.State = "mba", wire.VerifyRunning
+	r.Machine, r.State = "mba", checks.VerifyRunning
 	url := base + "/v1/verify/ledger/runs/" + r.ID
 	if code := call(t, "PUT", url, "tok-mbc", r, nil); code != 403 {
 		t.Fatalf("third machine: %d", code)
@@ -80,19 +80,19 @@ func TestPutOnlyByTheRunner(t *testing.T) {
 
 func TestListHidesTheCommandFromDaemons(t *testing.T) {
 	l, base := homeRig(t)
-	r := run("a", "k", wire.VerifyPassed, t0)
+	r := run("a", "k", checks.VerifyPassed, t0)
 	r.Command = "go test ./..."
 	l.Merge(context.Background(), r)
-	var page wire.VerifyRunsPage
+	var page checks.VerifyRunsPage
 	if code := call(t, "GET", base+"/v1/verify/ledger/runs", "tok-mba", nil, &page); code != 200 || len(page.Runs) != 1 || page.Runs[0].Command != "" {
 		t.Fatalf("%d %+v", code, page)
 	}
-	page = wire.VerifyRunsPage{}
+	page = checks.VerifyRunsPage{}
 	if code := call(t, "GET", base+"/v1/verify/ledger/runs", "", nil, &page); code != 200 || page.Runs[0].Command != "go test ./..." {
 		t.Fatalf("%d %+v", code, page)
 	}
 	// The daemon of the run itself sees its command.
-	page = wire.VerifyRunsPage{}
+	page = checks.VerifyRunsPage{}
 	call(t, "GET", base+"/v1/verify/ledger/runs", "tok-mbp", nil, &page)
 	if page.Runs[0].Command == "" {
 		t.Fatal("the runner lost its command")
@@ -101,11 +101,11 @@ func TestListHidesTheCommandFromDaemons(t *testing.T) {
 
 func TestClaimRouteChecksTheMachine(t *testing.T) {
 	_, base := homeRig(t)
-	var a wire.VerifyClaimAnswer
+	var a checks.VerifyClaimAnswer
 	if code := call(t, "POST", base+"/v1/verify/ledger/claim", "tok-mba", claim("k", "mbc"), &a); code != 403 {
 		t.Fatalf("%d", code)
 	}
-	if code := call(t, "POST", base+"/v1/verify/ledger/claim", "tok-mba", claim("k", "mba"), &a); code != 200 || a.State != wire.VerifyClaimClaimed {
+	if code := call(t, "POST", base+"/v1/verify/ledger/claim", "tok-mba", claim("k", "mba"), &a); code != 200 || a.State != checks.VerifyClaimClaimed {
 		t.Fatalf("%d %+v", code, a)
 	}
 }
@@ -122,22 +122,22 @@ func TestForwardedOnMemberGives409(t *testing.T) {
 func TestGetWaitsForTheEnd(t *testing.T) {
 	l, base := homeRig(t)
 	ctx := context.Background()
-	l.Merge(ctx, run("a", "k", wire.VerifyRunning, t0))
-	done := make(chan wire.VerifyRun)
+	l.Merge(ctx, run("a", "k", checks.VerifyRunning, t0))
+	done := make(chan checks.VerifyRun)
 	go func() {
-		var r wire.VerifyRun
+		var r checks.VerifyRun
 		call(t, "GET", base+"/v1/verify/ledger/runs/a?wait=20s", "tok-mba", nil, &r)
 		done <- r
 	}()
 	for {
 		select {
 		case r := <-done:
-			if r.State != wire.VerifyPassed {
+			if r.State != checks.VerifyPassed {
 				t.Fatalf("%s", r.State)
 			}
 			return
 		default:
-			l.Merge(ctx, run("a", "k", wire.VerifyPassed, t0))
+			l.Merge(ctx, run("a", "k", checks.VerifyPassed, t0))
 		}
 	}
 }

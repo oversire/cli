@@ -9,13 +9,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/gitremote"
-	"github.com/oversire/cli/wire"
 )
 
 // StatusRows writes the verify.status.posted row (capture.VerifyRows).
 type StatusRows interface {
-	OnStatus(ctx context.Context, s wire.VerifyStatus)
+	OnStatus(ctx context.Context, s checks.VerifyStatus)
 }
 
 const (
@@ -77,8 +77,8 @@ func (a *Attestor) OnPush(_ context.Context, p Push) {
 }
 
 // OnRunEnd queues again each push of the last hour on the tree of a passed full run. The agent can push while the run goes on.
-func (a *Attestor) OnRunEnd(ctx context.Context, r wire.VerifyRun) {
-	if r.State != wire.VerifyPassed || !r.Full || r.Tree == "" {
+func (a *Attestor) OnRunEnd(ctx context.Context, r checks.VerifyRun) {
+	if r.State != checks.VerifyPassed || !r.Full || r.Tree == "" {
 		return
 	}
 	a.mu.Lock()
@@ -126,7 +126,7 @@ func (a *Attestor) attest(ctx context.Context, p Push) {
 			a.warnOnce(repo, err)
 			return
 		}
-		st := wire.VerifyStatus{Repo: repo, SHA: p.SHA, Tree: tree, Job: name, State: "success", Run: run, Machine: a.machine, At: a.clock().UTC()}
+		st := checks.VerifyStatus{Repo: repo, SHA: p.SHA, Tree: tree, Job: name, State: "success", Run: run, Machine: a.machine, At: a.clock().UTC()}
 		added, err := a.home.AddStatus(ctx, st)
 		if err != nil {
 			a.log.Warn("verify: home did not keep the status record", "repo", repo, "job", name, "err", err)
@@ -197,7 +197,7 @@ func (a *Attestor) remember(p Push, repo, tree string) {
 
 // describe gives "Local pass on <machine>, <duration>, <time UTC>" from the newest pass, and its run id.
 func (a *Attestor) describe(ctx context.Context, ids []string) (string, string) {
-	var newest wire.VerifyRun
+	var newest checks.VerifyRun
 	var total int64
 	for _, id := range ids {
 		r, err := a.home.Get(ctx, id, 0)

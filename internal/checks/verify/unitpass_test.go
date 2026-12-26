@@ -6,34 +6,34 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/wire"
 )
 
-func unitPass(key, machine string, at time.Time) wire.UnitPass {
-	return wire.UnitPass{Key: key, Repo: "o/m", Suite: "go:.", Unit: "a", Run: "vr_1", Machine: machine, At: at}
+func unitPass(key, machine string, at time.Time) checks.UnitPass {
+	return checks.UnitPass{Key: key, Repo: "o/m", Suite: "go:.", Unit: "a", Run: "vr_1", Machine: machine, At: at}
 }
 
 func TestUnitPassesQuery(t *testing.T) {
 	l, _ := testLedger(t)
 	ctx := context.Background()
-	if err := l.AddUnitPasses(ctx, []wire.UnitPass{unitPass("k1", "mba", t0.Add(time.Minute)), unitPass("k2", "mba", t0)}); err != nil {
+	if err := l.AddUnitPasses(ctx, []checks.UnitPass{unitPass("k1", "mba", t0.Add(time.Minute)), unitPass("k2", "mba", t0)}); err != nil {
 		t.Fatal(err)
 	}
 	// An older pass does not replace a newer one.
-	_ = l.AddUnitPasses(ctx, []wire.UnitPass{unitPass("k1", "mbc", t0)})
+	_ = l.AddUnitPasses(ctx, []checks.UnitPass{unitPass("k1", "mbc", t0)})
 	srv := serve(t, NewUnitPassRoutes(l, webserver.NewForward(&fakeGroup{self: "mbp", home: "mbp"}, http.DefaultClient)).Routes())
-	var page wire.UnitPassesPage
-	if code := call(t, "POST", srv.URL+"/v1/verify/unit-passes/query", "tok-mba", wire.UnitPassQuery{Keys: []string{"k1", "k3"}}, &page); code != 200 {
+	var page checks.UnitPassesPage
+	if code := call(t, "POST", srv.URL+"/v1/verify/unit-passes/query", "tok-mba", checks.UnitPassQuery{Keys: []string{"k1", "k3"}}, &page); code != 200 {
 		t.Fatalf("query %d", code)
 	}
 	if len(page.Passes) != 1 || page.Passes[0].Machine != "mba" {
 		t.Fatalf("page %+v", page)
 	}
-	if code := call(t, "POST", srv.URL+"/v1/verify/unit-passes/query", "", wire.UnitPassQuery{Keys: make([]string, maxUnitKeys+1)}, nil); code != 400 {
+	if code := call(t, "POST", srv.URL+"/v1/verify/unit-passes/query", "", checks.UnitPassQuery{Keys: make([]string, maxUnitKeys+1)}, nil); code != 400 {
 		t.Fatalf("too many keys %d", code)
 	}
-	if code := call(t, "POST", srv.URL+"/v1/verify/unit-passes", "app", wire.UnitPassesPage{Passes: []wire.UnitPass{unitPass("k4", "mbp", t0)}}, nil); code != 403 {
+	if code := call(t, "POST", srv.URL+"/v1/verify/unit-passes", "app", checks.UnitPassesPage{Passes: []checks.UnitPass{unitPass("k4", "mbp", t0)}}, nil); code != 403 {
 		t.Fatalf("app write %d", code)
 	}
 	if n, _ := l.PruneUnitPasses(ctx, t0.Add(time.Second)); n != 1 {
@@ -48,7 +48,7 @@ func TestUnitPassesForward(t *testing.T) {
 	local, _ := testLedger(t)
 	store := NewUnitStore(local, testHome(g, ""))
 	ctx := context.Background()
-	if err := store.AddUnitPasses(ctx, []wire.UnitPass{unitPass("k1", "mba", t0)}); err != nil {
+	if err := store.AddUnitPasses(ctx, []checks.UnitPass{unitPass("k1", "mba", t0)}); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := homeLedger.UnitPasses(ctx, []string{"k1"}); len(got) != 1 {
@@ -59,7 +59,7 @@ func TestUnitPassesForward(t *testing.T) {
 	}
 	// Home is offline: the local ledger takes the passes.
 	home.Close()
-	if err := store.AddUnitPasses(ctx, []wire.UnitPass{unitPass("k2", "mba", t0)}); err != nil {
+	if err := store.AddUnitPasses(ctx, []checks.UnitPass{unitPass("k2", "mba", t0)}); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := store.UnitPasses(ctx, []string{"k2"}); err != nil || len(got) != 1 {

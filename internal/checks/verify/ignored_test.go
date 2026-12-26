@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/wire"
 )
 
 // ignoreHere makes git ignore the pattern with .git/info/exclude.
@@ -119,7 +119,7 @@ func TestKeyIgnoredLockFile(t *testing.T) {
 
 func TestKeyNoCandidateNoGitCall(t *testing.T) {
 	dir, rec := repo(t), &recGit{}
-	in, err := NewKeyer(rec, nil, t.TempDir()).Input(context.Background(), wire.VerifyRequest{Argv: []string{"go", "test"}, Dir: dir}, nil)
+	in, err := NewKeyer(rec, nil, t.TempDir()).Input(context.Background(), checks.VerifyRequest{Argv: []string{"go", "test"}, Dir: dir}, nil)
 	if err != nil || in.Ignored != nil {
 		t.Fatalf("%v %v", err, in.Ignored)
 	}
@@ -132,7 +132,7 @@ func TestKeyNoCandidateNoGitCall(t *testing.T) {
 
 func TestKeyIgnoredFieldChangesTheKey(t *testing.T) {
 	in := Input{Dir: "sub", Argv: []string{"npm", "test"}, Repo: "oversire/cloud", Tree: "abc123",
-		Toolchains: []wire.VerifyToolchain{{Name: "daemon", Version: "darwin/arm64"}, {Name: "node", Version: "v22.19.0"}},
+		Toolchains: []checks.VerifyToolchain{{Name: "daemon", Version: "darwin/arm64"}, {Name: "node", Version: "v22.19.0"}},
 		Locks:      map[string]string{"package-lock.json": "b1"}, Env: map[string]string{"MODE": ""}, Full: true}
 	const want = "8e48a5fe5ce17b07e72b52046e81149a99999a539a0d3a7a2e51e9cddbf06806"
 	in.Ignored = map[string]string{}
@@ -256,13 +256,13 @@ func TestSlotDropsAStaleIgnoredManifest(t *testing.T) {
 
 	r.sendWith(t, "vr_i1", ignoredTar(t, map[string]string{"go.work": "use .\n"}), "test -f go.work")
 	first := r.finish(t, "vr_i1")
-	if first.State != wire.VerifyPassed {
+	if first.State != checks.VerifyPassed {
 		t.Fatalf("%+v", first)
 	}
 	write(t, first.Dir, ".build/cache", "warm")
 
 	r.sendWith(t, "vr_i2", nil, "test ! -e go.work")
-	if second := r.finish(t, "vr_i2"); second.State != wire.VerifyPassed || second.Dir != first.Dir {
+	if second := r.finish(t, "vr_i2"); second.State != checks.VerifyPassed || second.Dir != first.Dir {
 		t.Fatalf("%+v", second)
 	}
 	if _, err := os.Stat(filepath.Join(first.Dir, ".build", "cache")); err != nil {
@@ -274,7 +274,7 @@ func TestSlotDropsAStaleIgnoredManifest(t *testing.T) {
 	git(t, r.src, "commit", "-q", "-m", "track go.work")
 	r.head = git(t, r.src, "rev-parse", "HEAD")
 	r.sendWith(t, "vr_i3", nil, "test -f go.work")
-	if third := r.finish(t, "vr_i3"); third.State != wire.VerifyPassed {
+	if third := r.finish(t, "vr_i3"); third.State != checks.VerifyPassed {
 		t.Fatalf("%+v", third)
 	}
 }
@@ -363,7 +363,7 @@ func TestEndToEndIgnoredGoWork(t *testing.T) {
 		t.Fatalf("placed on %q: %s", h.Run.Machine, h.Run.Reason)
 	}
 	r, err := waitEnd(ctx, member.b, h.Run.ID, 30*time.Second)
-	if err != nil || r.State != wire.VerifyPassed || r.Machine != "mbp" {
+	if err != nil || r.State != checks.VerifyPassed || r.Machine != "mbp" {
 		t.Fatalf("%v %+v", err, r)
 	}
 	if !strings.HasSuffix(filepath.ToSlash(r.Dir), "slots/o/app/w1/app") {
@@ -380,7 +380,7 @@ func TestEndToEndIgnoredGoWork(t *testing.T) {
 		t.Fatalf("%+v", h2.Run)
 	}
 	r2, err := waitEnd(ctx, member.b, h2.Run.ID, 30*time.Second)
-	if err != nil || r2.State != wire.VerifyPassed || !strings.HasSuffix(filepath.ToSlash(r2.Dir), "slots/o/app/1") {
+	if err != nil || r2.State != checks.VerifyPassed || !strings.HasSuffix(filepath.ToSlash(r2.Dir), "slots/o/app/1") {
 		t.Fatalf("%v %+v", err, r2)
 	}
 }

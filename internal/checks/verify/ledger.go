@@ -11,8 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/wire"
 	_ "modernc.org/sqlite"
+
+	"github.com/oversire/cli/internal/checks"
 )
 
 // ErrNotFound is the Get error for an unknown run.
@@ -29,7 +30,7 @@ type Ledger struct {
 	Peers Peers
 	// OnChange runs after a write that changes the state, the stall mark or the machine of a run. Set it before the
 	// first write. It can run with a lock of the broker, so it must not call the broker.
-	OnChange func(wire.VerifyRun)
+	OnChange func(checks.VerifyRun)
 }
 
 // ListQuery picks runs. Empty fields match all. After is the id of the last run of the page before.
@@ -136,7 +137,7 @@ func ms(t *time.Time) any {
 }
 
 // beat is the heartbeat column of a run: the time of the last sign of life, 0 for a run that is over.
-func (l *Ledger) beat(r wire.VerifyRun) int64 {
+func (l *Ledger) beat(r checks.VerifyRun) int64 {
 	if r.State.Done() {
 		return 0
 	}
@@ -144,7 +145,7 @@ func (l *Ledger) beat(r wire.VerifyRun) int64 {
 }
 
 // Add stores a new run of this machine. It waits to go to the home (see Pending).
-func (l *Ledger) Add(ctx context.Context, r wire.VerifyRun) error {
+func (l *Ledger) Add(ctx context.Context, r checks.VerifyRun) error {
 	body, err := json.Marshal(r)
 	if err != nil {
 		return err
@@ -159,7 +160,7 @@ func (l *Ledger) Add(ctx context.Context, r wire.VerifyRun) error {
 }
 
 // Update stores the new state of a run of this machine. It waits to go to the home.
-func (l *Ledger) Update(ctx context.Context, r wire.VerifyRun) error {
+func (l *Ledger) Update(ctx context.Context, r checks.VerifyRun) error {
 	body, err := json.Marshal(r)
 	if err != nil {
 		return err
@@ -196,11 +197,11 @@ func (l *Ledger) body(ctx context.Context, id string) (string, error) {
 
 // report calls OnChange when the new record of a run differs from the old one in the state, the stall mark or the
 // machine. old "" is a new run.
-func (l *Ledger) report(ctx context.Context, old string, r wire.VerifyRun) {
+func (l *Ledger) report(ctx context.Context, old string, r checks.VerifyRun) {
 	if l.OnChange == nil {
 		return
 	}
-	var was wire.VerifyRun
+	var was checks.VerifyRun
 	if old != "" && json.Unmarshal([]byte(old), &was) == nil && was.State == r.State && was.Machine == r.Machine && was.Stall.Equal(r.Stall) {
 		return
 	}
@@ -212,39 +213,39 @@ func (l *Ledger) report(ctx context.Context, old string, r wire.VerifyRun) {
 }
 
 // Pass gives the newest passed run of key. A run in another state is never a pass.
-func (l *Ledger) Pass(ctx context.Context, key string) (wire.VerifyRun, bool, error) {
+func (l *Ledger) Pass(ctx context.Context, key string) (checks.VerifyRun, bool, error) {
 	if key == "" {
-		return wire.VerifyRun{}, false, nil
+		return checks.VerifyRun{}, false, nil
 	}
 	var body string
 	err := l.db.QueryRowContext(ctx, `SELECT body FROM runs WHERE key = ? AND state = ? ORDER BY ended DESC, id DESC LIMIT 1`,
-		key, string(wire.VerifyPassed)).Scan(&body)
+		key, string(checks.VerifyPassed)).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
-		return wire.VerifyRun{}, false, nil
+		return checks.VerifyRun{}, false, nil
 	}
 	if err != nil {
-		return wire.VerifyRun{}, false, err
+		return checks.VerifyRun{}, false, err
 	}
 	r, err := l.decode(ctx, l.db, body)
 	return r, err == nil, err
 }
 
 // Get gives one run.
-func (l *Ledger) Get(ctx context.Context, id string) (wire.VerifyRun, error) {
+func (l *Ledger) Get(ctx context.Context, id string) (checks.VerifyRun, error) {
 	var body string
 	err := l.db.QueryRowContext(ctx, `SELECT body FROM runs WHERE id = ?`, id).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
-		return wire.VerifyRun{}, ErrNotFound
+		return checks.VerifyRun{}, ErrNotFound
 	}
 	if err != nil {
-		return wire.VerifyRun{}, err
+		return checks.VerifyRun{}, err
 	}
 	return l.decode(ctx, l.db, body)
 }
 
 // decode reads a stored run and adds its answer counts.
-func (l *Ledger) decode(ctx context.Context, q querier, body string) (wire.VerifyRun, error) {
-	var r wire.VerifyRun
+func (l *Ledger) decode(ctx context.Context, q querier, body string) (checks.VerifyRun, error) {
+	var r checks.VerifyRun
 	if err := json.Unmarshal([]byte(body), &r); err != nil {
 		return r, err
 	}
@@ -253,23 +254,23 @@ func (l *Ledger) decode(ctx context.Context, q querier, body string) (wire.Verif
 		return r, err
 	}
 	defer rows.Close()
-	var a wire.VerifyAnswers
+	var a checks.VerifyAnswers
 	for rows.Next() {
 		var kind string
 		var n int
 		if err := rows.Scan(&kind, &n); err != nil {
 			return r, err
 		}
-		switch wire.VerifyAnswer(kind) {
-		case wire.VerifyRan:
+		switch checks.VerifyAnswer(kind) {
+		case checks.VerifyRan:
 			a.Ran = n
-		case wire.VerifyShared:
+		case checks.VerifyShared:
 			a.Shared = n
-		case wire.VerifyCached:
+		case checks.VerifyCached:
 			a.Cached = n
 		}
 	}
-	if a != (wire.VerifyAnswers{}) {
+	if a != (checks.VerifyAnswers{}) {
 		r.Answers = &a
 	}
 	return r, rows.Err()
@@ -288,7 +289,7 @@ func (q ListQuery) filter() (where string, args []any) {
 }
 
 // List gives runs, newest first.
-func (l *Ledger) List(ctx context.Context, q ListQuery) (wire.VerifyRunsPage, error) {
+func (l *Ledger) List(ctx context.Context, q ListQuery) (checks.VerifyRunsPage, error) {
 	limit := q.Limit
 	if limit <= 0 {
 		limit = defaultLimit
@@ -299,31 +300,31 @@ func (l *Ledger) List(ctx context.Context, q ListQuery) (wire.VerifyRunsPage, er
 		var queued int64
 		if err := l.db.QueryRowContext(ctx, `SELECT queued FROM runs WHERE id = ?`, q.After).Scan(&queued); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
-				return wire.VerifyRunsPage{}, ErrNotFound
+				return checks.VerifyRunsPage{}, ErrNotFound
 			}
-			return wire.VerifyRunsPage{}, err
+			return checks.VerifyRunsPage{}, err
 		}
 		where += " AND (queued < ? OR queued = ? AND id < ?)"
 		args = append(args, queued, queued, q.After)
 	}
 	rows, err := l.db.QueryContext(ctx, `SELECT body FROM runs WHERE `+where+` ORDER BY queued DESC, id DESC LIMIT ?`, append(args, limit+1)...)
 	if err != nil {
-		return wire.VerifyRunsPage{}, err
+		return checks.VerifyRunsPage{}, err
 	}
 	var bodies []string
 	for rows.Next() {
 		var b string
 		if err := rows.Scan(&b); err != nil {
 			rows.Close()
-			return wire.VerifyRunsPage{}, err
+			return checks.VerifyRunsPage{}, err
 		}
 		bodies = append(bodies, b)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return wire.VerifyRunsPage{}, err
+		return checks.VerifyRunsPage{}, err
 	}
-	page := wire.VerifyRunsPage{Runs: []wire.VerifyRun{}}
+	page := checks.VerifyRunsPage{Runs: []checks.VerifyRun{}}
 	for i, b := range bodies {
 		if i == limit {
 			page.Next = page.Runs[limit-1].ID
@@ -331,7 +332,7 @@ func (l *Ledger) List(ctx context.Context, q ListQuery) (wire.VerifyRunsPage, er
 		}
 		r, err := l.decode(ctx, l.db, b)
 		if err != nil {
-			return wire.VerifyRunsPage{}, err
+			return checks.VerifyRunsPage{}, err
 		}
 		page.Runs = append(page.Runs, r)
 	}
@@ -339,7 +340,7 @@ func (l *Ledger) List(ctx context.Context, q ListQuery) (wire.VerifyRunsPage, er
 }
 
 // Answer records how one request got its result.
-func (l *Ledger) Answer(ctx context.Context, run string, a wire.VerifyAnswer, machine string) error {
+func (l *Ledger) Answer(ctx context.Context, run string, a checks.VerifyAnswer, machine string) error {
 	_, err := l.db.ExecContext(ctx, `INSERT INTO answers (run, answer, at, machine) VALUES (?, ?, ?, ?)`,
 		run, string(a), l.now().UnixMilli(), machine)
 	return err
@@ -347,9 +348,9 @@ func (l *Ledger) Answer(ctx context.Context, run string, a wire.VerifyAnswer, ma
 
 // FailOpen sets each queued or running run that was queued before cutoff to error with reason. It gives the runs.
 // A run that this machine gave back stays as it is.
-func (l *Ledger) FailOpen(ctx context.Context, cutoff time.Time, reason string) ([]wire.VerifyRun, error) {
+func (l *Ledger) FailOpen(ctx context.Context, cutoff time.Time, reason string) ([]checks.VerifyRun, error) {
 	rows, err := l.db.QueryContext(ctx, `SELECT body FROM runs WHERE state IN (?, ?) AND queued < ? AND json_extract(body, '$.envFault') IS NULL`,
-		string(wire.VerifyQueued), string(wire.VerifyRunning), cutoff.UnixMilli())
+		string(checks.VerifyQueued), string(checks.VerifyRunning), cutoff.UnixMilli())
 	if err != nil {
 		return nil, err
 	}
@@ -363,14 +364,14 @@ func (l *Ledger) FailOpen(ctx context.Context, cutoff time.Time, reason string) 
 		bodies = append(bodies, b)
 	}
 	rows.Close()
-	var out []wire.VerifyRun
+	var out []checks.VerifyRun
 	now := l.now()
 	for _, b := range bodies {
-		var r wire.VerifyRun
+		var r checks.VerifyRun
 		if err := json.Unmarshal([]byte(b), &r); err != nil {
 			return out, err
 		}
-		r.State, r.Reason, r.EndedAt, r.Waiters = wire.VerifyError, reason, &now, 0
+		r.State, r.Reason, r.EndedAt, r.Waiters = checks.VerifyError, reason, &now, 0
 		if err := l.Update(ctx, r); err != nil {
 			return out, err
 		}

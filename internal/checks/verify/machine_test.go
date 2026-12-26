@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/wire"
 )
 
 func machineRig(t *testing.T) (*MachineSettings, *Queue, config.Paths, string) {
@@ -20,8 +20,8 @@ func machineRig(t *testing.T) (*MachineSettings, *Queue, config.Paths, string) {
 
 func TestSettingsSetWritesConfigAndSlots(t *testing.T) {
 	m, q, p, url := machineRig(t)
-	var out wire.VerifyMachineSettings
-	if code := call(t, "PUT", url, "app", wire.VerifyMachineSettings{Slots: 4, TakeRemote: true}, &out); code != 200 || out.Slots != 4 || !out.TakeRemote {
+	var out checks.VerifyMachineSettings
+	if code := call(t, "PUT", url, "app", checks.VerifyMachineSettings{Slots: 4, TakeRemote: true}, &out); code != 200 || out.Slots != 4 || !out.TakeRemote {
 		t.Fatalf("%d %+v", code, out)
 	}
 	if s, _, _ := q.Load(); s != 4 {
@@ -35,7 +35,7 @@ func TestSettingsSetWritesConfigAndSlots(t *testing.T) {
 	if !NewMachineSettings(p, NewQueue(1)).TakeRemote() {
 		t.Fatal("take remote did not persist")
 	}
-	var got wire.VerifyMachineSettings
+	var got checks.VerifyMachineSettings
 	if code := call(t, "GET", url, "", nil, &got); code != 200 || got != out {
 		t.Fatalf("%d %+v", code, got)
 	}
@@ -43,7 +43,7 @@ func TestSettingsSetWritesConfigAndSlots(t *testing.T) {
 
 func TestSettingsPutRefusesDaemons(t *testing.T) {
 	_, q, _, url := machineRig(t)
-	body := wire.VerifyMachineSettings{Slots: 4}
+	body := checks.VerifyMachineSettings{Slots: 4}
 	if code := call(t, "PUT", url, "tok-mba", body, nil); code != http.StatusForbidden {
 		t.Fatalf("%d", code)
 	}
@@ -61,14 +61,14 @@ func TestSettingsPutRefusesDaemons(t *testing.T) {
 func TestSettingsRange(t *testing.T) {
 	m, _, _, url := machineRig(t)
 	for _, n := range []int{0, 33, -1} {
-		if _, err := m.Set(wire.VerifyMachineSettings{Slots: n}); err == nil {
+		if _, err := m.Set(checks.VerifyMachineSettings{Slots: n}); err == nil {
 			t.Fatalf("%d slots", n)
 		}
-		if code := call(t, "PUT", url, "app", wire.VerifyMachineSettings{Slots: n}, nil); code != 400 {
+		if code := call(t, "PUT", url, "app", checks.VerifyMachineSettings{Slots: n}, nil); code != 400 {
 			t.Fatalf("%d slots: %d", n, code)
 		}
 	}
-	if _, err := m.Set(wire.VerifyMachineSettings{Slots: 32}); err != nil {
+	if _, err := m.Set(checks.VerifyMachineSettings{Slots: 32}); err != nil {
 		t.Fatal(err)
 	}
 }

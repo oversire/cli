@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/wire"
 )
 
 func TestDetectDeps(t *testing.T) {
@@ -82,7 +82,7 @@ func TestDepsHashChangesWithTheLockAndThePins(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "package-lock.json", "one")
 	s := DepsStep{Dir: dir, Lockfile: "package-lock.json", Manager: "npm", Argv: []string{"npm", "ci"}}
-	pins := []wire.VerifyToolchain{{Name: "node", Version: "22.19.0", Source: "mise"}}
+	pins := []checks.VerifyToolchain{{Name: "node", Version: "22.19.0", Source: "mise"}}
 	base, err := depsHash(s, pins)
 	if err != nil || base == "" {
 		t.Fatalf("%q %v", base, err)
@@ -92,7 +92,7 @@ func TestDepsHashChangesWithTheLockAndThePins(t *testing.T) {
 	}
 	other := s
 	other.Argv = []string{"npm", "install"}
-	otherPins := []wire.VerifyToolchain{{Name: "node", Version: "20.1.0", Source: "mise"}}
+	otherPins := []checks.VerifyToolchain{{Name: "node", Version: "20.1.0", Source: "mise"}}
 	write(t, dir, "package-lock.json", "two")
 	changed, _ := depsHash(s, pins)
 	for name, h := range map[string]string{"lock": changed, "argv": mustHash(t, other, pins), "pins": mustHash(t, s, otherPins)} {
@@ -105,7 +105,7 @@ func TestDepsHashChangesWithTheLockAndThePins(t *testing.T) {
 	}
 }
 
-func mustHash(t *testing.T, s DepsStep, pins []wire.VerifyToolchain) string {
+func mustHash(t *testing.T, s DepsStep, pins []checks.VerifyToolchain) string {
 	t.Helper()
 	h, err := depsHash(s, pins)
 	if err != nil {
@@ -186,10 +186,10 @@ func (r *targetRig) commitFile(t *testing.T, name, body string) {
 }
 
 // runWith asks the target for a run and waits for its end. mod changes the request.
-func (r *targetRig) runWith(t *testing.T, id string, mod func(*wire.VerifyRemote)) wire.VerifyRun {
+func (r *targetRig) runWith(t *testing.T, id string, mod func(*checks.VerifyRemote)) checks.VerifyRun {
 	t.Helper()
 	r.pushHead(t)
-	rem := wire.VerifyRemote{Run: wire.VerifyRun{ID: id, Key: testKey, Repo: "o/r", Dir: ".", Tool: "sh", QueuedAt: time.Now()}, Argv: []string{"sh", "-c", "true"}, Head: r.head}
+	rem := checks.VerifyRemote{Run: checks.VerifyRun{ID: id, Key: testKey, Repo: "o/r", Dir: ".", Tool: "sh", QueuedAt: time.Now()}, Argv: []string{"sh", "-c", "true"}, Head: r.head}
 	if mod != nil {
 		mod(&rem)
 	}
@@ -210,10 +210,10 @@ func (r *targetRig) logOf(t *testing.T, id string) string {
 
 func TestRemoteInstallsDepsOnce(t *testing.T) {
 	r, runner := depsRig(t)
-	if run := r.runWith(t, "vr_d1", nil); run.State != wire.VerifyPassed {
+	if run := r.runWith(t, "vr_d1", nil); run.State != checks.VerifyPassed {
 		t.Fatalf("%+v", run)
 	}
-	if run := r.runWith(t, "vr_d2", nil); run.State != wire.VerifyPassed {
+	if run := r.runWith(t, "vr_d2", nil); run.State != checks.VerifyPassed {
 		t.Fatalf("%+v", run)
 	}
 	if n := len(runner.calls("npm")); n != 1 {
@@ -259,7 +259,7 @@ func TestRemoteInstallsAgainWhenTheOutputIsGone(t *testing.T) {
 
 func TestRemoteDepsOfALinkComeFirst(t *testing.T) {
 	r, runner := depsRig(t)
-	link := func(name string, n int) wire.VerifyRemoteLink {
+	link := func(name string, n int) checks.VerifyRemoteLink {
 		src := repo(t)
 		write(t, src, "package-lock.json", name)
 		git(t, src, "add", "-A")
@@ -268,11 +268,11 @@ func TestRemoteDepsOfALinkComeFirst(t *testing.T) {
 		if err := rawPush(t, src, r.n.srv.URL+"/v1/verify/git/o/"+name+".git", "tok-mba", head+":"+linkRef(testKey, n)); err != nil {
 			t.Fatal(err)
 		}
-		return wire.VerifyRemoteLink{Repo: "o/" + name, Path: name, Head: head}
+		return checks.VerifyRemoteLink{Repo: "o/" + name, Path: name, Head: head}
 	}
 	// The request lists b first, so the installs sort the links by path.
-	links := []wire.VerifyRemoteLink{link("b", 1), link("a", 2)}
-	r.runWith(t, "vr_l1", func(rem *wire.VerifyRemote) { rem.Path, rem.Links = "r", links })
+	links := []checks.VerifyRemoteLink{link("b", 1), link("a", 2)}
+	r.runWith(t, "vr_l1", func(rem *checks.VerifyRemote) { rem.Path, rem.Links = "r", links })
 	got := runner.calls("npm")
 	if len(got) != 3 {
 		t.Fatalf("%d installs", len(got))
@@ -290,7 +290,7 @@ func TestRemoteDepsUseThePinnedEnv(t *testing.T) {
 		installed: []MiseTool{{Name: "node", Version: "22.19.0"}},
 		bins:      map[string][]string{"node@22.19.0": {"/mise/node/22.19.0/bin"}},
 	}}).toolchains()
-	r.runWith(t, "vr_p1", func(rem *wire.VerifyRemote) { rem.Run.Toolchains = []wire.VerifyToolchain{nodePin} })
+	r.runWith(t, "vr_p1", func(rem *checks.VerifyRemote) { rem.Run.Toolchains = []checks.VerifyToolchain{nodePin} })
 	npm := runner.calls("npm")
 	if len(npm) != 1 {
 		t.Fatalf("%d installs", len(npm))
@@ -306,7 +306,7 @@ func TestRemoteDepsUseThePinnedEnv(t *testing.T) {
 func TestRemoteDepsOutputIsInTheRunLog(t *testing.T) {
 	r, runner := depsRig(t)
 	runner.npmOut = "added 120 packages\n"
-	r.runWith(t, "vr_ol", func(rem *wire.VerifyRemote) { rem.Argv = []string{"sh", "-c", "true"} })
+	r.runWith(t, "vr_ol", func(rem *checks.VerifyRemote) { rem.Argv = []string{"sh", "-c", "true"} })
 	if got := r.logOf(t, "vr_ol"); !strings.Contains(got, "fake npm ci\nadded 120 packages\n") {
 		t.Fatalf("log %q", got)
 	}
@@ -315,7 +315,7 @@ func TestRemoteDepsOutputIsInTheRunLog(t *testing.T) {
 func TestLocalRunInstallsNoDeps(t *testing.T) {
 	r, runner := depsRig(t)
 	a := r.n.request(t, r.src, true, "sh", "-c", "true")
-	if got, err := waitEnd(context.Background(), r.n.b, a.Run.ID, 30*time.Second); err != nil || got.State != wire.VerifyPassed {
+	if got, err := waitEnd(context.Background(), r.n.b, a.Run.ID, 30*time.Second); err != nil || got.State != checks.VerifyPassed {
 		t.Fatalf("%v %+v", err, got)
 	}
 	if len(runner.calls("npm")) != 0 || len(runner.specs) != 1 {
@@ -335,10 +335,10 @@ func TestRemoteDepsFailureHandsBack(t *testing.T) {
 	}
 	r := waitRun(t, member, a.Run.ID)
 	want := "Ran here. mbp could not run it: npm ci in o/r exited with 1: npm ERR! lock file out of date"
-	if r.State != wire.VerifyPassed || r.Machine != "mba" || r.Reason != want {
+	if r.State != checks.VerifyPassed || r.Machine != "mba" || r.Reason != want {
 		t.Fatalf("%+v", r)
 	}
-	if f := backFault(t, member, "mbp", "o/r"); f != wire.EnvFaultDeps {
+	if f := backFault(t, member, "mbp", "o/r"); f != checks.EnvFaultDeps {
 		t.Fatalf("fault %q", f)
 	}
 	home.rows.mu.Lock()
@@ -357,14 +357,14 @@ func TestRemoteDepsTimeout(t *testing.T) {
 	git(t, src, "commit", "-q", "-m", "lock")
 	a := member.request(t, src, true, "sh", "-c", "true")
 	r := waitRun(t, member, a.Run.ID)
-	if r.State != wire.VerifyPassed || r.Machine != "mba" || !strings.Contains(r.Reason, "npm ci in o/r passed the limit of 50ms.") {
+	if r.State != checks.VerifyPassed || r.Machine != "mba" || !strings.Contains(r.Reason, "npm ci in o/r passed the limit of 50ms.") {
 		t.Fatalf("%+v", r)
 	}
 }
 
 func TestRemoteRunsThePrepareCommandOnce(t *testing.T) {
 	r, runner := depsRig(t)
-	prep := func(rem *wire.VerifyRemote) { rem.Prepare = "make generate" }
+	prep := func(rem *checks.VerifyRemote) { rem.Prepare = "make generate" }
 	r.runWith(t, "vr_r1", prep)
 	r.runWith(t, "vr_r2", prep)
 	got := runner.calls("prepare")
@@ -381,10 +381,10 @@ func TestRemoteRunsThePrepareCommandOnce(t *testing.T) {
 		t.Fatalf("log %q", l)
 	}
 	// A fresh request, a new command and a new lockfile run it again.
-	r.runWith(t, "vr_r3", func(rem *wire.VerifyRemote) { prep(rem); rem.Fresh = true })
-	r.runWith(t, "vr_r4", func(rem *wire.VerifyRemote) { rem.Prepare = "make generate all" })
+	r.runWith(t, "vr_r3", func(rem *checks.VerifyRemote) { prep(rem); rem.Fresh = true })
+	r.runWith(t, "vr_r4", func(rem *checks.VerifyRemote) { rem.Prepare = "make generate all" })
 	r.commitFile(t, "package-lock.json", "lock two")
-	r.runWith(t, "vr_r5", func(rem *wire.VerifyRemote) { rem.Prepare = "make generate all" })
+	r.runWith(t, "vr_r5", func(rem *checks.VerifyRemote) { rem.Prepare = "make generate all" })
 	if n := len(runner.calls("prepare")); n != 4 {
 		t.Fatalf("%d prepare runs", n)
 	}
@@ -411,10 +411,10 @@ func TestRemotePrepareCommandFailureHandsBack(t *testing.T) {
 	}
 	r := waitRun(t, member, a.Run.ID)
 	want := "Ran here. mbp could not run it: make generate in o/r exited with 2: make: *** no rule"
-	if r.State != wire.VerifyPassed || r.Machine != "mba" || r.Reason != want {
+	if r.State != checks.VerifyPassed || r.Machine != "mba" || r.Reason != want {
 		t.Fatalf("%+v", r)
 	}
-	if f := backFault(t, member, "mbp", "o/r"); f != wire.EnvFaultDeps {
+	if f := backFault(t, member, "mbp", "o/r"); f != checks.EnvFaultDeps {
 		t.Fatalf("fault %q", f)
 	}
 	home.rows.mu.Lock()

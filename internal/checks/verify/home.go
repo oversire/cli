@@ -12,15 +12,16 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/fleet"
 )
 
 // HomeFinder is the group (group.Store).
 type HomeFinder interface {
 	MirrorHome() (base, token string, self bool)
 	Info() (id, home string)
-	Self() wire.GroupMember
+	Self() fleet.GroupMember
 }
 
 // HomeError is a refusal or a failure of the home daemon. Status is 0 when home gave no answer.
@@ -65,13 +66,13 @@ func (h *HomeClient) IsHome() bool {
 }
 
 // Claim calls POST /v1/verify/ledger/claim.
-func (h *HomeClient) Claim(ctx context.Context, c wire.VerifyClaim) (a wire.VerifyClaimAnswer, err error) {
+func (h *HomeClient) Claim(ctx context.Context, c checks.VerifyClaim) (a checks.VerifyClaimAnswer, err error) {
 	err = h.do(ctx, http.MethodPost, "/v1/verify/ledger/claim", nil, 0, c, &a)
 	return a, err
 }
 
 // Put calls PUT /v1/verify/ledger/runs/{id}. An older home refuses the stall field with 400; then Put sends the run again without it.
-func (h *HomeClient) Put(ctx context.Context, r wire.VerifyRun) error {
+func (h *HomeClient) Put(ctx context.Context, r checks.VerifyRun) error {
 	path := "/v1/verify/ledger/runs/" + url.PathEscape(r.ID)
 	err := h.do(ctx, http.MethodPut, path, nil, 0, r, nil)
 	var he *HomeError
@@ -83,7 +84,7 @@ func (h *HomeClient) Put(ctx context.Context, r wire.VerifyRun) error {
 }
 
 // Get calls GET /v1/verify/ledger/runs/{id}. With wait, home holds the call until the run ends or the time is over.
-func (h *HomeClient) Get(ctx context.Context, id string, wait time.Duration) (r wire.VerifyRun, err error) {
+func (h *HomeClient) Get(ctx context.Context, id string, wait time.Duration) (r checks.VerifyRun, err error) {
 	var q url.Values
 	if wait > 0 {
 		q = url.Values{"wait": {wait.String()}}
@@ -93,7 +94,7 @@ func (h *HomeClient) Get(ctx context.Context, id string, wait time.Duration) (r 
 }
 
 // List calls GET /v1/verify/ledger/runs.
-func (h *HomeClient) List(ctx context.Context, q ListQuery) (p wire.VerifyRunsPage, err error) {
+func (h *HomeClient) List(ctx context.Context, q ListQuery) (p checks.VerifyRunsPage, err error) {
 	v := url.Values{}
 	for k, s := range map[string]string{"repo": q.Repo, "tree": q.Tree, "key": q.Key, "state": q.State, "after": q.After} {
 		if s != "" {

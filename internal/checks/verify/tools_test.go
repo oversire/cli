@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/wire"
 )
 
 // fakeMise gives the answers of mise from memory. It runs no process.
@@ -155,8 +155,8 @@ func writeFiles(t *testing.T, dir string, files map[string]string) {
 	}
 }
 
-func byName(ts []wire.VerifyToolchain) map[string]wire.VerifyToolchain {
-	m := map[string]wire.VerifyToolchain{}
+func byName(ts []checks.VerifyToolchain) map[string]checks.VerifyToolchain {
+	m := map[string]checks.VerifyToolchain{}
 	for _, x := range ts {
 		m[x.Name] = x
 	}
@@ -231,7 +231,7 @@ func TestToolchainsMisePin(t *testing.T) {
 	writeFiles(t, root, map[string]string{"mise.toml": "[tools]\nnode = \"22.19.0\"\n", "package.json": "{}"})
 	f := &fakeTools{mise: &fakeMise{current: []MiseTool{nodeTool(root)}}}
 	got := f.toolchains().For(context.Background(), root, root, nil)
-	if n := byName(got)["node"]; n != (wire.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}) {
+	if n := byName(got)["node"]; n != (checks.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}) {
 		t.Fatalf("got %+v", got)
 	}
 	if slices.Contains(f.calls, "node") {
@@ -248,7 +248,7 @@ func TestToolchainsMisePinWithNoProbe(t *testing.T) {
 	pnpm := MiseTool{Name: "pnpm", Version: "10.1.0", Source: filepath.Join(root, ".tool-versions"), Installed: true}
 	f := &fakeTools{mise: &fakeMise{current: []MiseTool{pnpm}}}
 	got := f.toolchains().For(context.Background(), root, root, nil)
-	if p := byName(got)["pnpm"]; p != (wire.VerifyToolchain{Name: "pnpm", Version: "10.1.0", Source: "mise"}) {
+	if p := byName(got)["pnpm"]; p != (checks.VerifyToolchain{Name: "pnpm", Version: "10.1.0", Source: "mise"}) {
 		t.Fatalf("got %+v", got)
 	}
 }
@@ -310,7 +310,7 @@ func TestToolchainsUninstalledExactMisePin(t *testing.T) {
 	x.Installed = false
 	f := &fakeTools{mise: &fakeMise{current: []MiseTool{x}}}
 	got := f.toolchains().For(context.Background(), root, root, nil)
-	if n := byName(got)["node"]; n != (wire.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}) {
+	if n := byName(got)["node"]; n != (checks.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}) {
 		t.Fatalf("an exact request is a pin: %+v", got)
 	}
 	if f.warnings() != 0 {
@@ -330,7 +330,7 @@ func TestToolchainsUninstalledExactMisePin(t *testing.T) {
 
 func TestToolchainsInstall(t *testing.T) {
 	ctx := context.Background()
-	pin := wire.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}
+	pin := checks.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}
 	t.Run("installs", func(t *testing.T) {
 		f := &fakeTools{mise: &fakeMise{}}
 		tc := f.toolchains()
@@ -363,7 +363,7 @@ func TestToolchainsInstall(t *testing.T) {
 	})
 	t.Run("xcode", func(t *testing.T) {
 		f := &fakeTools{}
-		_, err := f.toolchains().Install(ctx, wire.VerifyToolchain{Name: "xcodebuild", Version: "Xcode 26", Source: ".xcode-version"})
+		_, err := f.toolchains().Install(ctx, checks.VerifyToolchain{Name: "xcodebuild", Version: "Xcode 26", Source: ".xcode-version"})
 		if err == nil || err.Error() != "Verify does not install Xcode." {
 			t.Fatalf("%v", err)
 		}
@@ -392,7 +392,7 @@ func TestToolchainsInstalls(t *testing.T) {
 
 func TestGoPinDownload(t *testing.T) {
 	ctx := context.Background()
-	pin := wire.VerifyToolchain{Name: "go", Version: "go1.26.5 darwin arm64", Source: "go.mod"}
+	pin := checks.VerifyToolchain{Name: "go", Version: "go1.26.5 darwin arm64", Source: "go.mod"}
 	modCache := t.TempDir()
 	setup := func(local, download string, downloadErr error) (*Toolchains, *[]runInCall) {
 		f := &fakeTools{}
@@ -466,7 +466,7 @@ func TestToolchainsGoToolchainLine(t *testing.T) {
 		writeFiles(t, root, map[string]string{"go.mod": "module x\n\ngo 1.26.0\n\ntoolchain go1.26.5\n"})
 		f := &fakeTools{}
 		got := f.toolchains().For(context.Background(), root, root, map[string]string{})
-		if g := byName(got)["go"]; g != (wire.VerifyToolchain{Name: "go", Version: goVer, Source: "go.mod"}) {
+		if g := byName(got)["go"]; g != (checks.VerifyToolchain{Name: "go", Version: goVer, Source: "go.mod"}) {
 			t.Fatalf("got %+v", got)
 		}
 		if len(f.calls) != 0 {
@@ -552,7 +552,7 @@ func TestToolchainsXcodeVersionFile(t *testing.T) {
 	writeFiles(t, root, map[string]string{"Package.swift": "", ".xcode-version": "26.0.1\n"})
 	f := &fakeTools{apps: apps}
 	got := f.toolchains().For(context.Background(), root, root, nil)
-	if x := byName(got)["xcodebuild"]; x != (wire.VerifyToolchain{Name: "xcodebuild", Version: "Xcode 26.0.1 Build version 17A400", Source: ".xcode-version"}) {
+	if x := byName(got)["xcodebuild"]; x != (checks.VerifyToolchain{Name: "xcodebuild", Version: "Xcode 26.0.1 Build version 17A400", Source: ".xcode-version"}) {
 		t.Fatalf("got %+v", got)
 	}
 	if slices.Contains(f.calls, "xcodebuild") {
@@ -575,7 +575,7 @@ func TestToolchainsXcodeVersionFile(t *testing.T) {
 
 func TestToolchainsEnv(t *testing.T) {
 	apps := []XcodeApp{{Path: "/Applications/Xcode.app", Version: "26.0.1", Build: "17A400"}}
-	pins := []wire.VerifyToolchain{
+	pins := []checks.VerifyToolchain{
 		{Name: "node", Version: "22.19.0", Source: "mise"},
 		{Name: "go", Version: "go1.26.5 darwin arm64", Source: "go.mod"},
 		{Name: "xcodebuild", Version: "Xcode 26.0.1 Build version 17A400", Source: ".xcode-version"},
@@ -604,7 +604,7 @@ func TestToolchainsEnv(t *testing.T) {
 		t.Fatalf("an empty GOTOOLCHAIN: got %v", got)
 	}
 	// A pin that is not installed fails.
-	_, err = tc.Env(context.Background(), []wire.VerifyToolchain{{Name: "node", Version: "20.1.0", Source: "mise"}}, nil)
+	_, err = tc.Env(context.Background(), []checks.VerifyToolchain{{Name: "node", Version: "20.1.0", Source: "mise"}}, nil)
 	if err == nil || err.Error() != "node 20.1.0 (mise) is not installed." {
 		t.Fatalf("err %v", err)
 	}
@@ -613,7 +613,7 @@ func TestToolchainsEnv(t *testing.T) {
 		t.Fatal("no error without mise")
 	}
 	// An env with no pins is not changed.
-	got, err = tc.Env(context.Background(), []wire.VerifyToolchain{{Name: "node", Version: "v22.19.0"}}, []string{"PATH=/x"})
+	got, err = tc.Env(context.Background(), []checks.VerifyToolchain{{Name: "node", Version: "v22.19.0"}}, []string{"PATH=/x"})
 	if err != nil || !slices.Equal(got, []string{"PATH=/x"}) {
 		t.Fatalf("got %v, %v", got, err)
 	}
@@ -624,11 +624,11 @@ func TestToolchainsAllListsMiseInstalls(t *testing.T) {
 	tc := f.toolchains()
 	got := tc.All(context.Background())
 	for _, v := range []string{"22.19.0", "24.1.0"} {
-		if !slices.Contains(got, wire.VerifyToolchain{Name: "node", Version: v, Source: "mise"}) {
+		if !slices.Contains(got, checks.VerifyToolchain{Name: "node", Version: v, Source: "mise"}) {
 			t.Fatalf("got %+v", got)
 		}
 	}
-	if !slices.Contains(got, wire.VerifyToolchain{Name: "node", Version: "node 1.0 line2"}) {
+	if !slices.Contains(got, checks.VerifyToolchain{Name: "node", Version: "node 1.0 line2"}) {
 		t.Fatalf("the PATH node is gone: %+v", got)
 	}
 	tc.All(context.Background())

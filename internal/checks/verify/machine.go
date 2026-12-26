@@ -7,9 +7,10 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 const maxSlots = 32
@@ -34,24 +35,24 @@ func NewMachineSettings(p config.Paths, q *Queue) *MachineSettings {
 // TakeRemote tells if this machine takes runs from other machines.
 func (m *MachineSettings) TakeRemote() bool { return m.take.Load() }
 
-func (m *MachineSettings) Get() (wire.VerifyMachineSettings, error) {
+func (m *MachineSettings) Get() (checks.VerifyMachineSettings, error) {
 	cfg, _, err := m.paths.LoadConfig()
 	if err != nil {
-		return wire.VerifyMachineSettings{}, err
+		return checks.VerifyMachineSettings{}, err
 	}
-	return wire.VerifyMachineSettings{Slots: cfg.VerifySlots(), TakeRemote: cfg.VerifyTakeRemote()}, nil
+	return checks.VerifyMachineSettings{Slots: cfg.VerifySlots(), TakeRemote: cfg.VerifyTakeRemote()}, nil
 }
 
 // Set writes the settings and applies them. Slots go from 1 to 32.
-func (m *MachineSettings) Set(v wire.VerifyMachineSettings) (wire.VerifyMachineSettings, error) {
+func (m *MachineSettings) Set(v checks.VerifyMachineSettings) (checks.VerifyMachineSettings, error) {
 	if v.Slots < 1 || v.Slots > maxSlots {
-		return wire.VerifyMachineSettings{}, server.Refuse(server.Invalid, "slots must be from 1 to %d.", maxSlots)
+		return checks.VerifyMachineSettings{}, app.Refuse(app.Invalid, "slots must be from 1 to %d.", maxSlots)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	cfg, _, err := m.paths.LoadConfig()
 	if err != nil {
-		return wire.VerifyMachineSettings{}, err
+		return checks.VerifyMachineSettings{}, err
 	}
 	if cfg.Verify == nil {
 		cfg.Verify = &config.VerifyConfig{}
@@ -59,11 +60,11 @@ func (m *MachineSettings) Set(v wire.VerifyMachineSettings) (wire.VerifyMachineS
 	cfg.Verify.Slots = v.Slots
 	cfg.Verify.TakeRemote = &v.TakeRemote
 	if err := m.paths.SaveConfig(cfg); err != nil {
-		return wire.VerifyMachineSettings{}, err
+		return checks.VerifyMachineSettings{}, err
 	}
 	m.queue.SetSlots(v.Slots)
 	m.take.Store(v.TakeRemote)
-	return wire.VerifyMachineSettings{Slots: v.Slots, TakeRemote: v.TakeRemote}, nil
+	return checks.VerifyMachineSettings{Slots: v.Slots, TakeRemote: v.TakeRemote}, nil
 }
 
 // Routes: an app reads and writes the settings of a machine. A daemon can do neither.
@@ -91,7 +92,7 @@ func (m *MachineSettings) Routes() []server.Route {
 			if deny(w, r) {
 				return
 			}
-			var in wire.VerifyMachineSettings
+			var in checks.VerifyMachineSettings
 			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
 			dec.DisallowUnknownFields()
 			if err := dec.Decode(&in); err != nil {

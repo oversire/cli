@@ -11,8 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 const statsDay = 24 * time.Hour
@@ -31,14 +33,14 @@ func (q StatsQuery) org(repo string) bool {
 
 // statsAnswer is one request: the answer and the run that gave it.
 type statsAnswer struct {
-	answer wire.VerifyAnswer
+	answer checks.VerifyAnswer
 	at     time.Time
-	run    wire.VerifyRun
+	run    checks.VerifyRun
 }
 
 // Stats computes the request counts of the last q.Days days and of the days before, the hours, the waits and the repos.
 // The org filter applies to the counts and the repos. The hours and the waits are the machine totals.
-func (l *Ledger) Stats(ctx context.Context, q StatsQuery) (wire.VerifyStats, error) {
+func (l *Ledger) Stats(ctx context.Context, q StatsQuery) (checks.VerifyStats, error) {
 	now := cmp.Or(q.Now, l.now())
 	loc := q.Loc
 	if loc == nil {
@@ -49,10 +51,10 @@ func (l *Ledger) Stats(ctx context.Context, q StatsQuery) (wire.VerifyStats, err
 	since := until.Add(-span)
 	answers, err := l.answers(ctx, since.Add(-span), until)
 	if err != nil {
-		return wire.VerifyStats{}, err
+		return checks.VerifyStats{}, err
 	}
-	s := wire.VerifyStats{Days: q.Days, Org: q.Org, Since: since, Until: until, Slots: []wire.VerifySlots{}, ByHour: make([]int, 24),
-		Repos: []wire.VerifyRepoStats{}}
+	s := checks.VerifyStats{Days: q.Days, Org: q.Org, Since: since, Until: until, Slots: []checks.VerifySlots{}, ByHour: make([]int, 24),
+		Repos: []checks.VerifyRepoStats{}}
 	var cur []statsAnswer
 	for _, a := range answers {
 		if !a.at.Before(since) {
@@ -71,21 +73,21 @@ func (l *Ledger) Stats(ctx context.Context, q StatsQuery) (wire.VerifyStats, err
 	s.Repos = repoStats(cur)
 	runs, err := l.queued(ctx, since, until)
 	if err != nil {
-		return wire.VerifyStats{}, err
+		return checks.VerifyStats{}, err
 	}
 	s.Waits = waits(runs, now)
 	return s, nil
 }
 
-func add(c *wire.VerifyCounts, a statsAnswer) {
+func add(c *checks.VerifyCounts, a statsAnswer) {
 	c.Requests++
 	switch a.answer {
-	case wire.VerifyRan:
+	case checks.VerifyRan:
 		c.Ran++
-	case wire.VerifyShared:
+	case checks.VerifyShared:
 		c.Shared++
 		c.SavedSeconds += float64(a.run.DurationMs) / 1000
-	case wire.VerifyCached:
+	case checks.VerifyCached:
 		c.Cached++
 		c.SavedSeconds += float64(a.run.DurationMs) / 1000
 	}
@@ -106,7 +108,7 @@ func (l *Ledger) answers(ctx context.Context, since, until time.Time) ([]statsAn
 		if err := rows.Scan(&kind, &at, &body); err != nil {
 			return nil, err
 		}
-		a := statsAnswer{answer: wire.VerifyAnswer(kind), at: time.UnixMilli(at)}
+		a := statsAnswer{answer: checks.VerifyAnswer(kind), at: time.UnixMilli(at)}
 		if err := json.Unmarshal([]byte(body), &a.run); err != nil {
 			return nil, err
 		}
@@ -116,19 +118,19 @@ func (l *Ledger) answers(ctx context.Context, since, until time.Time) ([]statsAn
 }
 
 // queued gives the runs that entered the queue from since to until.
-func (l *Ledger) queued(ctx context.Context, since, until time.Time) ([]wire.VerifyRun, error) {
+func (l *Ledger) queued(ctx context.Context, since, until time.Time) ([]checks.VerifyRun, error) {
 	rows, err := l.db.QueryContext(ctx, `SELECT body FROM runs WHERE queued >= ? AND queued < ? ORDER BY queued`, since.UnixMilli(), until.UnixMilli())
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []wire.VerifyRun
+	var out []checks.VerifyRun
 	for rows.Next() {
 		var body string
 		if err := rows.Scan(&body); err != nil {
 			return nil, err
 		}
-		var r wire.VerifyRun
+		var r checks.VerifyRun
 		if err := json.Unmarshal([]byte(body), &r); err != nil {
 			return nil, err
 		}
@@ -149,7 +151,7 @@ func percentile(xs []float64, p float64) float64 {
 	return s[min(len(s)-1, int(math.Ceil(p*float64(len(s))))-1)]
 }
 
-func repoStats(cur []statsAnswer) []wire.VerifyRepoStats {
+func repoStats(cur []statsAnswer) []checks.VerifyRepoStats {
 	type acc struct {
 		requests, cached int
 		secs             []float64
@@ -163,32 +165,32 @@ func repoStats(cur []statsAnswer) []wire.VerifyRepoStats {
 			by[a.run.Repo] = r
 		}
 		r.requests++
-		if a.answer == wire.VerifyCached {
+		if a.answer == checks.VerifyCached {
 			r.cached++
 		}
-		if a.answer == wire.VerifyRan && a.run.DurationMs > 0 && !r.seen[a.run.ID] {
+		if a.answer == checks.VerifyRan && a.run.DurationMs > 0 && !r.seen[a.run.ID] {
 			r.seen[a.run.ID] = true
 			r.secs = append(r.secs, float64(a.run.DurationMs)/1000)
 		}
 	}
-	out := []wire.VerifyRepoStats{}
+	out := []checks.VerifyRepoStats{}
 	for repo, r := range by {
-		out = append(out, wire.VerifyRepoStats{Repo: repo, Requests: r.requests, CachedRate: float64(r.cached) / float64(r.requests),
+		out = append(out, checks.VerifyRepoStats{Repo: repo, Requests: r.requests, CachedRate: float64(r.cached) / float64(r.requests),
 			MedianSeconds: percentile(r.secs, 0.5)})
 	}
-	slices.SortFunc(out, func(a, b wire.VerifyRepoStats) int {
+	slices.SortFunc(out, func(a, b checks.VerifyRepoStats) int {
 		return cmp.Or(b.Requests-a.Requests, strings.Compare(a.Repo, b.Repo))
 	})
 	return out
 }
 
 // waits reads the time from the queue to the start of each run, and the most runs in the queue at the same time.
-func waits(runs []wire.VerifyRun, now time.Time) wire.VerifyWaits {
+func waits(runs []checks.VerifyRun, now time.Time) checks.VerifyWaits {
 	type edge struct {
 		at time.Time
 		d  int
 	}
-	var w wire.VerifyWaits
+	var w checks.VerifyWaits
 	var secs []float64
 	var edges []edge
 	for _, r := range runs {
@@ -227,15 +229,15 @@ func waits(runs []wire.VerifyRun, now time.Time) wire.VerifyWaits {
 }
 
 // Stats gives the ledger stats and the slots of this machine.
-func (b *Broker) Stats(ctx context.Context, days int, org string) (wire.VerifyStats, error) {
+func (b *Broker) Stats(ctx context.Context, days int, org string) (checks.VerifyStats, error) {
 	s, err := b.ledger.Stats(ctx, StatsQuery{Days: days, Org: org, Now: b.clock()})
 	if err != nil {
 		return s, err
 	}
 	ld := b.Load()
-	s.Slots = append(s.Slots, wire.VerifySlots{Machine: ld.Machine, Used: float64(ld.Running), Total: ld.Slots})
+	s.Slots = append(s.Slots, checks.VerifySlots{Machine: ld.Machine, Used: float64(ld.Running), Total: ld.Slots})
 	if b.Turns != nil {
-		rows, err := b.Turns.Between(ctx, []string{wire.KindTurnEnded}, s.Since, s.Until, maxBypassRows)
+		rows, err := b.Turns.Between(ctx, []string{session.KindTurnEnded}, s.Since, s.Until, maxBypassRows)
 		if err != nil {
 			b.log.Warn("verify: cannot read the turns for the bypass stats", "err", err)
 		} else {
@@ -253,7 +255,7 @@ func (b *Broker) stats(w http.ResponseWriter, r *http.Request) {
 	if v := q.Get("days"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n != 7 && n != 30 {
-			server.Fail(w, server.Refuse(server.Invalid, "Give days as 7 or 30."))
+			server.Fail(w, app.Refuse(app.Invalid, "Give days as 7 or 30."))
 			return
 		}
 		days = n

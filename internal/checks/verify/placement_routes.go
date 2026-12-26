@@ -9,16 +9,19 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 const maxPlacementBody = 16 << 10
 
 // PlacementEvents writes the event row of a change (capture.Writer).
 type PlacementEvents interface {
-	AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventDraft)
+	AddFor(ctx context.Context, s session.DaemonSession, d event.Draft)
 }
 
 // PlacementRoutes are the routes of the Verify placement. Home keeps it. A member daemon forwards the call to home.
@@ -70,14 +73,14 @@ func (pr *PlacementRoutes) via(r *http.Request) string {
 }
 
 func (pr *PlacementRoutes) put(w http.ResponseWriter, r *http.Request) {
-	var in wire.VerifyPlacement
+	var in checks.VerifyPlacement
 	if !server.Decode(w, r, maxPlacementBody, "", &in) {
 		return
 	}
 	self := pr.g.Self().Machine
 	known := pr.g.Members()
 	for _, name := range in.Order {
-		if name != self && !slices.ContainsFunc(known, func(m wire.GroupMember) bool { return m.Machine == name }) {
+		if name != self && !slices.ContainsFunc(known, func(m fleet.GroupMember) bool { return m.Machine == name }) {
 			server.WriteError(w, http.StatusBadRequest, name+" is not a machine of the group.")
 			return
 		}
@@ -129,8 +132,8 @@ func (pr *PlacementRoutes) record(ctx context.Context, by, via string, keys []st
 		what = "Send runs to other machines"
 	}
 	payload, _ := json.Marshal(map[string]any{"section": "verify", "keys": keys, "from": by})
-	pr.events.AddFor(ctx, wire.DaemonSession{}, wire.EventDraft{
+	pr.events.AddFor(ctx, session.DaemonSession{}, event.Draft{
 		ID: fmt.Sprintf("verifyplacement:%d", now.UnixMilli()), At: now, Kind: "settings.changed",
-		ActorType: wire.ActorHuman, Via: via, Summary: what + " changed from " + by, Payload: payload,
+		ActorType: event.ActorHuman, Via: via, Summary: what + " changed from " + by, Payload: payload,
 	})
 }

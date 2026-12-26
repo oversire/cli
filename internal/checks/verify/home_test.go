@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/wire"
 )
 
 type seenReq struct {
@@ -31,7 +31,7 @@ func (s *seenReq) handler(h http.Handler) http.Handler {
 func claimServer(t *testing.T, s *seenReq) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(s.handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(wire.VerifyClaimAnswer{State: wire.VerifyClaimClaimed, Run: &wire.VerifyRun{ID: "vr_1"}})
+		json.NewEncoder(w).Encode(checks.VerifyClaimAnswer{State: checks.VerifyClaimClaimed, Run: &checks.VerifyRun{ID: "vr_1"}})
 	})))
 	t.Cleanup(srv.Close)
 	return srv
@@ -41,7 +41,7 @@ func TestHomeClientSelfUsesLocal(t *testing.T) {
 	var s seenReq
 	local := claimServer(t, &s)
 	h := testHome(&fakeGroup{self: "mbp", home: "mbp", homeBase: "http://127.0.0.1:1"}, local.URL)
-	a, err := h.Claim(context.Background(), wire.VerifyClaim{Key: "k", Machine: "mbp"})
+	a, err := h.Claim(context.Background(), checks.VerifyClaim{Key: "k", Machine: "mbp"})
 	if err != nil || a.Run == nil || a.Run.ID != "vr_1" {
 		t.Fatalf("%v %+v", err, a)
 	}
@@ -55,7 +55,7 @@ func TestHomeClientMemberSendsTokenAndForwarded(t *testing.T) {
 	var s seenReq
 	home := claimServer(t, &s)
 	h := testHome(&fakeGroup{self: "mba", home: "mbp", homeBase: home.URL, homeToken: "tok"}, "http://127.0.0.1:1")
-	if _, err := h.Claim(context.Background(), wire.VerifyClaim{Key: "k", Machine: "mba"}); err != nil {
+	if _, err := h.Claim(context.Background(), checks.VerifyClaim{Key: "k", Machine: "mba"}); err != nil {
 		t.Fatal(err)
 	}
 	r := s.reqs[0]
@@ -69,7 +69,7 @@ func TestHomeClientOffline(t *testing.T) {
 	base := dead.URL
 	dead.Close()
 	h := testHome(&fakeGroup{self: "mba", home: "mbp", homeBase: base, homeToken: "tok"}, "")
-	_, err := h.Claim(context.Background(), wire.VerifyClaim{Key: "k", Machine: "mba"})
+	_, err := h.Claim(context.Background(), checks.VerifyClaim{Key: "k", Machine: "mba"})
 	if err == nil || !Offline(err) || !strings.Contains(err.Error(), "mbp (home)") {
 		t.Fatalf("%v", err)
 	}
@@ -86,7 +86,7 @@ func TestHomeClientStatusErrors(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	h := testHome(&fakeGroup{self: "mba", home: "mbp", homeBase: srv.URL, homeToken: "tok"}, "")
-	err := h.Put(context.Background(), wire.VerifyRun{ID: "a"})
+	err := h.Put(context.Background(), checks.VerifyRun{ID: "a"})
 	if err == nil || Offline(err) || homeGone(err) || !strings.Contains(err.Error(), "Only the machine") {
 		t.Fatalf("%v", err)
 	}

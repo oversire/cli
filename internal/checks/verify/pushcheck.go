@@ -13,9 +13,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/gitremote"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 // PrePushMarker marks the pre-push hook of OverSire. The daemon changes or removes only a hook with this line.
@@ -41,11 +41,11 @@ const (
 
 // HookStatus is the pre-push hook state of one repo, for oversire verify push-check status.
 type HookStatus struct {
-	GitDir string               `json:"gitDir"`
-	Repo   string               `json:"repo"`
-	Mode   wire.VerifyPushCheck `json:"mode"`
-	State  HookState            `json:"state"`
-	Hint   string               `json:"hint,omitempty"`
+	GitDir string                 `json:"gitDir"`
+	Repo   string                 `json:"repo"`
+	Mode   checks.VerifyPushCheck `json:"mode"`
+	State  HookState              `json:"state"`
+	Hint   string                 `json:"hint,omitempty"`
 }
 
 // HookStatusPage is the answer of GET /v1/verify/push-check.
@@ -89,7 +89,7 @@ func (h *HookInstaller) hooksPath(ctx context.Context, gitdir string) string {
 
 // Ensure makes the hook of gitdir (the common git folder) agree with mode. warn and block write the hook when the slot is free.
 // off removes it when it is ours. A hook without the marker, or core.hooksPath, gives HookForeign and no write.
-func (h *HookInstaller) Ensure(ctx context.Context, gitdir string, mode wire.VerifyPushCheck) (HookState, error) {
+func (h *HookInstaller) Ensure(ctx context.Context, gitdir string, mode checks.VerifyPushCheck) (HookState, error) {
 	file := filepath.Join(gitdir, "hooks", "pre-push")
 	body, err := os.ReadFile(file)
 	exists := err == nil
@@ -97,7 +97,7 @@ func (h *HookInstaller) Ensure(ctx context.Context, gitdir string, mode wire.Ver
 		return HookNone, err
 	}
 	ours := exists && strings.Contains(string(body), PrePushMarker)
-	if mode == wire.PushCheckOff {
+	if mode == checks.PushCheckOff {
 		switch {
 		case ours:
 			if err := os.Remove(file); err != nil {
@@ -134,7 +134,7 @@ func (h *HookInstaller) hint(ctx context.Context, gitdir string) string {
 
 // Run checks the hook of each repo at the start, each 10 min and after Poke. gitDirs gives the common git folders
 // (gitwatch.Watcher.GitDirs). mode gives the push check of a repo; an error keeps the hook as it is.
-func (h *HookInstaller) Run(ctx context.Context, gitDirs func() []string, mode func(ctx context.Context, repo string) (wire.VerifyPushCheck, error)) error {
+func (h *HookInstaller) Run(ctx context.Context, gitDirs func() []string, mode func(ctx context.Context, repo string) (checks.VerifyPushCheck, error)) error {
 	t := time.NewTimer(time.Minute) // the git watcher scans first
 	defer t.Stop()
 	for {
@@ -149,7 +149,7 @@ func (h *HookInstaller) Run(ctx context.Context, gitDirs func() []string, mode f
 	}
 }
 
-func (h *HookInstaller) check(ctx context.Context, dirs []string, mode func(ctx context.Context, repo string) (wire.VerifyPushCheck, error)) {
+func (h *HookInstaller) check(ctx context.Context, dirs []string, mode func(ctx context.Context, repo string) (checks.VerifyPushCheck, error)) {
 	for _, gitdir := range dirs {
 		remote, err := h.git.Run(ctx, gitdir, nil, "remote", "get-url", "origin")
 		if err != nil {
@@ -170,7 +170,7 @@ func (h *HookInstaller) check(ctx context.Context, dirs []string, mode func(ctx 
 			continue
 		}
 		st := HookStatus{GitDir: gitdir, Repo: repo, Mode: m, State: state}
-		if state == HookForeign && m != wire.PushCheckOff {
+		if state == HookForeign && m != checks.PushCheckOff {
 			st.Hint = h.hint(ctx, gitdir)
 		}
 		h.mu.Lock()
@@ -183,9 +183,9 @@ func (h *HookInstaller) check(ctx context.Context, dirs []string, mode func(ctx 
 	}
 }
 
-func cmpMode(m wire.VerifyPushCheck) wire.VerifyPushCheck {
+func cmpMode(m checks.VerifyPushCheck) checks.VerifyPushCheck {
 	if m == "" {
-		return wire.PushCheckWarn
+		return checks.PushCheckWarn
 	}
 	return m
 }

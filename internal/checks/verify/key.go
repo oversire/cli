@@ -15,8 +15,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/gitremote"
-	"github.com/oversire/cli/wire"
 )
 
 // NotRepoError means that the folder of a request is not in a git repository.
@@ -32,7 +32,7 @@ type Input struct {
 	Head, Tree string // HEAD commit, tree ID of the working tree
 	Branch     string // the current branch; "" on a detached HEAD. Not in the key.
 	Clean      bool
-	Toolchains []wire.VerifyToolchain
+	Toolchains []checks.VerifyToolchain
 	Locks      map[string]string // path -> blob ID
 	Links      map[string]string // owner/name or path -> tree ID of that repo
 	Ignored    map[string]string // slash path in the repo -> blob ID of each ignored, untracked manifest in Dir and Root; sent to a member
@@ -68,17 +68,17 @@ type LinkedRepo struct {
 // the key must not change with the folder, or after a commit of the same tree.
 func (i Input) Key() string {
 	b, _ := json.Marshal(struct {
-		V          int                    `json:"v"`
-		Dir        string                 `json:"dir"`
-		Argv       []string               `json:"argv"`
-		Repo       string                 `json:"repo"`
-		Tree       string                 `json:"tree"`
-		Toolchains []wire.VerifyToolchain `json:"toolchains"`
-		Locks      map[string]string      `json:"locks"`
-		Links      map[string]string      `json:"links"`
-		Ignored    map[string]string      `json:"ignored,omitempty"`
-		Env        map[string]string      `json:"env"`
-		Full       bool                   `json:"full"`
+		V          int                      `json:"v"`
+		Dir        string                   `json:"dir"`
+		Argv       []string                 `json:"argv"`
+		Repo       string                   `json:"repo"`
+		Tree       string                   `json:"tree"`
+		Toolchains []checks.VerifyToolchain `json:"toolchains"`
+		Locks      map[string]string        `json:"locks"`
+		Links      map[string]string        `json:"links"`
+		Ignored    map[string]string        `json:"ignored,omitempty"`
+		Env        map[string]string        `json:"env"`
+		Full       bool                     `json:"full"`
 	}{1, i.Dir, i.Argv, i.Repo, i.Tree, i.Toolchains, i.Locks, i.Links, i.Ignored, i.Env, i.Full})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
@@ -103,7 +103,7 @@ type Keyer struct {
 	tools *Toolchains
 	tmp   string
 	// Settings gives the Verify settings of a repo. nil: no settings.
-	Settings func(ctx context.Context, repo string) wire.VerifyRepoSettings
+	Settings func(ctx context.Context, repo string) checks.VerifyRepoSettings
 }
 
 // NewKeyer makes a keyer. tmp holds the temp index files. tools can be nil.
@@ -112,7 +112,7 @@ func NewKeyer(git Git, tools *Toolchains, tmp string) *Keyer {
 }
 
 // Input reads the repo state of req.Dir. envNames are the env vars that the key covers.
-func (k *Keyer) Input(ctx context.Context, req wire.VerifyRequest, envNames []string) (Input, error) {
+func (k *Keyer) Input(ctx context.Context, req checks.VerifyRequest, envNames []string) (Input, error) {
 	dir, err := filepath.Abs(req.Dir)
 	if err != nil {
 		return Input{}, err
@@ -130,7 +130,7 @@ func (k *Keyer) Input(ctx context.Context, req wire.VerifyRequest, envNames []st
 	}
 	in := Input{Root: filepath.Clean(filepath.FromSlash(root)), Dir: filepath.ToSlash(rel), Argv: slices.Clone(req.Argv), Full: true}
 	in.Repo = k.repoName(ctx, root)
-	var settings wire.VerifyRepoSettings
+	var settings checks.VerifyRepoSettings
 	if k.Settings != nil {
 		settings = k.Settings(ctx, in.Repo)
 	}
@@ -177,8 +177,8 @@ func envHashes(env map[string]string, names []string) map[string]string {
 
 // acrossOS makes the toolchains the same on all systems of the list, when this machine is in it.
 // A Go build for a set GOOS or GOARCH keeps its target.
-func acrossOS(ts []wire.VerifyToolchain, oses []string, env map[string]string) []wire.VerifyToolchain {
-	if !slices.Contains(oses, wire.VerifyOSName(runtime.GOOS)) {
+func acrossOS(ts []checks.VerifyToolchain, oses []string, env map[string]string) []checks.VerifyToolchain {
+	if !slices.Contains(oses, checks.VerifyOSName(runtime.GOOS)) {
 		return ts
 	}
 	cross := slices.ContainsFunc(crossEnv, func(n string) bool { return goEnv(env, n, "") != "" })
@@ -194,10 +194,10 @@ func acrossOS(ts []wire.VerifyToolchain, oses []string, env map[string]string) [
 }
 
 // settingsPins reads the pins of the repo settings. It skips a pin that does not parse.
-func settingsPins(s wire.VerifyRepoSettings) []wire.VerifyToolchain {
-	var out []wire.VerifyToolchain
+func settingsPins(s checks.VerifyRepoSettings) []checks.VerifyToolchain {
+	var out []checks.VerifyToolchain
 	for _, p := range s.Pins {
-		if t, err := wire.ParseVerifyPin(p); err == nil {
+		if t, err := checks.ParseVerifyPin(p); err == nil {
 			out = append(out, t)
 		}
 	}

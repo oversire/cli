@@ -5,9 +5,9 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 // LedgerRoutes are the routes of the home ledger. A member daemon forwards a call from its own loopback to home.
@@ -36,7 +36,7 @@ func (lr *LedgerRoutes) Routes() []server.Route {
 }
 
 // visible hides the command line from a caller that is not trusted and does not run the command.
-func visible(c server.Caller, run wire.VerifyRun) wire.VerifyRun {
+func visible(c server.Caller, run checks.VerifyRun) checks.VerifyRun {
 	if c.Trusted() || c.Machine != "" && c.Machine == run.Machine {
 		return run
 	}
@@ -60,7 +60,7 @@ func (lr *LedgerRoutes) machine(c server.Caller) string {
 }
 
 func (lr *LedgerRoutes) claim(w http.ResponseWriter, r *http.Request) {
-	var c wire.VerifyClaim
+	var c checks.VerifyClaim
 	if !server.Decode(w, r, maxRequest, "", &c) {
 		return
 	}
@@ -86,7 +86,7 @@ func (lr *LedgerRoutes) claim(w http.ResponseWriter, r *http.Request) {
 }
 
 func (lr *LedgerRoutes) put(w http.ResponseWriter, r *http.Request) {
-	var run wire.VerifyRun
+	var run checks.VerifyRun
 	if !server.Decode(w, r, maxRequest, "", &run) {
 		return
 	}

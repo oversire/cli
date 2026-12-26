@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/wire"
 )
 
 // Two daemons in one process, with real git and a real command.
@@ -22,7 +22,7 @@ func TestEndToEndTwoDaemons(t *testing.T) {
 	src := repo(t)
 	git(t, src, "remote", "add", "origin", "https://github.com/o/r.git")
 	ctx := context.Background()
-	wait := func(n *node, id string) wire.VerifyRun {
+	wait := func(n *node, id string) checks.VerifyRun {
 		t.Helper()
 		r, err := waitEnd(ctx, n.b, id, 30*time.Second)
 		if err != nil || !r.State.Done() {
@@ -34,21 +34,21 @@ func TestEndToEndTwoDaemons(t *testing.T) {
 	// A normal run goes to the home ledger.
 	a := member.request(t, src, false, "sh", "-c", "echo local")
 	r := wait(member, a.Run.ID)
-	if r.State != wire.VerifyPassed || r.Machine != "mba" {
+	if r.State != checks.VerifyPassed || r.Machine != "mba" {
 		t.Fatalf("%+v", r)
 	}
-	var onHome wire.VerifyRun
+	var onHome checks.VerifyRun
 	for range 500 {
-		if onHome, _ = home.ledger.Get(ctx, a.Run.ID); onHome.State == wire.VerifyPassed {
+		if onHome, _ = home.ledger.Get(ctx, a.Run.ID); onHome.State == checks.VerifyPassed {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if onHome.State != wire.VerifyPassed || onHome.Machine != "mba" || onHome.Repo != "o/r" {
+	if onHome.State != checks.VerifyPassed || onHome.Machine != "mba" || onHome.Repo != "o/r" {
 		t.Fatalf("home: %+v", onHome)
 	}
 	// The same input on home gives the cached run.
-	if c := home.request(t, src, false, "sh", "-c", "echo local"); c.Answer != wire.VerifyCached || c.Run.ID != a.Run.ID {
+	if c := home.request(t, src, false, "sh", "-c", "echo local"); c.Answer != checks.VerifyCached || c.Run.ID != a.Run.ID {
 		t.Fatalf("%+v", c)
 	}
 
@@ -61,7 +61,7 @@ func TestEndToEndTwoDaemons(t *testing.T) {
 		t.Fatalf("placed on %q for %q", h.Run.Machine, h.Run.Requester)
 	}
 	r = wait(member, h.Run.ID)
-	if r.State != wire.VerifyPassed || r.Machine != "mbp" || r.Requester != "mba" || r.Reason != "" {
+	if r.State != checks.VerifyPassed || r.Machine != "mbp" || r.Requester != "mba" || r.Reason != "" {
 		t.Fatalf("%+v", r)
 	}
 	log, err := member.b.ReadLog(ctx, h.Run.ID, 0, 0, 5*time.Second)
@@ -70,12 +70,12 @@ func TestEndToEndTwoDaemons(t *testing.T) {
 	}
 	// The ledger of home has the run once, as passed, on mbp.
 	for range 500 {
-		if onHome, _ = home.ledger.Get(ctx, h.Run.ID); onHome.State == wire.VerifyPassed {
+		if onHome, _ = home.ledger.Get(ctx, h.Run.ID); onHome.State == checks.VerifyPassed {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if onHome.State != wire.VerifyPassed || onHome.Machine != "mbp" || onHome.Requester != "mba" || onHome.Item != "DEMO-5" {
+	if onHome.State != checks.VerifyPassed || onHome.Machine != "mbp" || onHome.Requester != "mba" || onHome.Item != "DEMO-5" {
 		t.Fatalf("home: %+v", onHome)
 	}
 	// The row of the end comes from the machine that ran the test.
@@ -102,7 +102,7 @@ func TestPlaceAllSendsALightRun(t *testing.T) {
 	ctx := context.Background()
 	set := func(order ...string) {
 		t.Helper()
-		if _, err := home.ledger.SetPlacement(ctx, wire.VerifyPlacement{Order: order, Place: wire.VerifyPlaceAll}, "mbp", time.Now()); err != nil {
+		if _, err := home.ledger.SetPlacement(ctx, checks.VerifyPlacement{Order: order, Place: checks.VerifyPlaceAll}, "mbp", time.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -112,7 +112,7 @@ func TestPlaceAllSendsALightRun(t *testing.T) {
 		t.Fatalf("placed on %q for %q", a.Run.Machine, a.Run.Requester)
 	}
 	r, err := waitEnd(ctx, member.b, a.Run.ID, 30*time.Second)
-	if err != nil || r.State != wire.VerifyPassed || r.Machine != "mbp" || r.Reason != "" {
+	if err != nil || r.State != checks.VerifyPassed || r.Machine != "mbp" || r.Reason != "" {
 		t.Fatalf("%v %+v", err, r)
 	}
 
@@ -122,7 +122,7 @@ func TestPlaceAllSendsALightRun(t *testing.T) {
 	if a.Run.Machine != "mba" || a.Run.Reason != "" {
 		t.Fatalf("stays on mba: %q %q", a.Run.Machine, a.Run.Reason)
 	}
-	if r, err = waitEnd(ctx, member.b, a.Run.ID, 30*time.Second); err != nil || r.State != wire.VerifyPassed || r.Machine != "mba" {
+	if r, err = waitEnd(ctx, member.b, a.Run.ID, 30*time.Second); err != nil || r.State != checks.VerifyPassed || r.Machine != "mba" {
 		t.Fatalf("%v %+v", err, r)
 	}
 }
@@ -164,7 +164,7 @@ func TestEndToEndLinkedRepos(t *testing.T) {
 		t.Fatalf("placed on %q: %s", h.Run.Machine, h.Run.Reason)
 	}
 	r, err := waitEnd(ctx, member.b, h.Run.ID, 30*time.Second)
-	if err != nil || r.State != wire.VerifyPassed || r.Machine != "mbp" || r.Reason != "" {
+	if err != nil || r.State != checks.VerifyPassed || r.Machine != "mbp" || r.Reason != "" {
 		t.Fatalf("%v %+v", err, r)
 	}
 	log, err := member.b.ReadLog(ctx, h.Run.ID, 0, 0, 5*time.Second)
@@ -179,14 +179,14 @@ func TestEndToEndLinkedRepos(t *testing.T) {
 			t.Fatalf("mirror %s: %v", m, err)
 		}
 	}
-	var onHome wire.VerifyRun
+	var onHome checks.VerifyRun
 	for range 500 {
-		if onHome, _ = home.ledger.Get(ctx, h.Run.ID); onHome.State == wire.VerifyPassed {
+		if onHome, _ = home.ledger.Get(ctx, h.Run.ID); onHome.State == checks.VerifyPassed {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if onHome.State != wire.VerifyPassed || onHome.Machine != "mbp" {
+	if onHome.State != checks.VerifyPassed || onHome.Machine != "mbp" {
 		t.Fatalf("home: %+v", onHome)
 	}
 
@@ -216,11 +216,11 @@ func TestEndToEndExtraLink(t *testing.T) {
 	git(t, sib, "remote", "add", "origin", "https://github.com/o/sib.git")
 	git(t, sib, "add", "-A")
 	git(t, sib, "commit", "-q", "-m", "f")
-	member.b.keyer.Settings = func(_ context.Context, repo string) wire.VerifyRepoSettings {
+	member.b.keyer.Settings = func(_ context.Context, repo string) checks.VerifyRepoSettings {
 		if repo != "o/app" {
-			return wire.VerifyRepoSettings{}
+			return checks.VerifyRepoSettings{}
 		}
-		return wire.VerifyRepoSettings{Links: []string{"o/sib"}}
+		return checks.VerifyRepoSettings{Links: []string{"o/sib"}}
 	}
 
 	h := member.request(t, app, true, "sh", "-c", `test "$(cat ../sib/f)" = sibling && echo extra-ok`)
@@ -228,7 +228,7 @@ func TestEndToEndExtraLink(t *testing.T) {
 		t.Fatalf("placed on %q: %s", h.Run.Machine, h.Run.Reason)
 	}
 	r, err := waitEnd(context.Background(), member.b, h.Run.ID, 30*time.Second)
-	if err != nil || r.State != wire.VerifyPassed || r.Machine != "mbp" {
+	if err != nil || r.State != checks.VerifyPassed || r.Machine != "mbp" {
 		t.Fatalf("%v %+v", err, r)
 	}
 	log, err := member.b.ReadLog(context.Background(), h.Run.ID, 0, 0, 5*time.Second)

@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 const (
@@ -33,7 +33,7 @@ var (
 // misePins gives the tools that a mise config file inside the repo pins. A version that is not installed is a pin when the request is exact:
 // the machine that runs the command installs it (see Install).
 // It ignores the global config and the configs above the root. When mise cannot give the pins, the PATH probe works as before.
-func (t *Toolchains) misePins(ctx context.Context, root, dir string) []wire.VerifyToolchain {
+func (t *Toolchains) misePins(ctx context.Context, root, dir string) []checks.VerifyToolchain {
 	var files []string
 	for _, d := range uniq(dir, root) {
 		for _, n := range miseFiles {
@@ -79,18 +79,18 @@ func (t *Toolchains) misePins(ctx context.Context, root, dir string) []wire.Veri
 }
 
 // usablePins gives the pins of the tools that a config file inside root asks for and that a run can have.
-func (t *Toolchains) usablePins(root string, tools []MiseTool) []wire.VerifyToolchain {
-	var pins []wire.VerifyToolchain
+func (t *Toolchains) usablePins(root string, tools []MiseTool) []checks.VerifyToolchain {
+	var pins []checks.VerifyToolchain
 	for _, x := range tools {
 		switch {
 		case !inside(root, x.Source):
-		case !x.Installed && wire.IsExactVersion(x.Requested):
-			pins = append(pins, wire.VerifyToolchain{Name: x.Name, Version: x.Requested, Source: miseSource})
+		case !x.Installed && checks.IsExactVersion(x.Requested):
+			pins = append(pins, checks.VerifyToolchain{Name: x.Name, Version: x.Requested, Source: miseSource})
 		case !x.Installed:
 			t.warn(root+"\x00"+x.Name+"\x00"+x.Version, "not installed", "A pinned tool is not installed. Run `mise install` in the repo.",
 				"root", root, "tool", x.Name, "version", x.Version)
 		default:
-			pins = append(pins, wire.VerifyToolchain{Name: x.Name, Version: x.Version, Source: miseSource})
+			pins = append(pins, checks.VerifyToolchain{Name: x.Name, Version: x.Version, Source: miseSource})
 		}
 	}
 	return pins
@@ -98,10 +98,10 @@ func (t *Toolchains) usablePins(root string, tools []MiseTool) []wire.VerifyTool
 
 // withSettings adds the pins of the repo settings to the pins of the mise config. A mise pin of the same tool wins.
 // It never calls mise.
-func (t *Toolchains) withSettings(root string, mise, settings []wire.VerifyToolchain) []wire.VerifyToolchain {
+func (t *Toolchains) withSettings(root string, mise, settings []checks.VerifyToolchain) []checks.VerifyToolchain {
 	out := slices.Clone(mise)
 	for _, s := range settings {
-		if slices.ContainsFunc(mise, func(p wire.VerifyToolchain) bool { return p.Name == s.Name }) {
+		if slices.ContainsFunc(mise, func(p checks.VerifyToolchain) bool { return p.Name == s.Name }) {
 			t.warn(root+"\x00"+s.Name, "settings pin",
 				"The mise config of the repo pins "+s.Name+". Verify ignores the pin of the repo settings.", "root", root, "tool", s.Name)
 			continue
@@ -112,12 +112,12 @@ func (t *Toolchains) withSettings(root string, mise, settings []wire.VerifyToolc
 }
 
 // isMisePin is true for a pin that mise installs: from the mise config of the repo, or from the repo settings.
-func isMisePin(p wire.VerifyToolchain) bool {
-	return p.Source == miseSource || p.Source == wire.PinSourceSettings
+func isMisePin(p checks.VerifyToolchain) bool {
+	return p.Source == miseSource || p.Source == checks.PinSourceSettings
 }
 
 // miseInstalled lists each installed mise version. The answer stays for 30 s: a load call has a limit of 1 s.
-func (t *Toolchains) miseInstalled(ctx context.Context) []wire.VerifyToolchain {
+func (t *Toolchains) miseInstalled(ctx context.Context) []checks.VerifyToolchain {
 	t.mu.Lock()
 	c := t.inst
 	t.mu.Unlock()
@@ -133,9 +133,9 @@ func (t *Toolchains) miseInstalled(ctx context.Context) []wire.VerifyToolchain {
 		t.warn("", "installed", "Cannot list the installed mise versions.", "err", err)
 		return nil
 	}
-	var list []wire.VerifyToolchain
+	var list []checks.VerifyToolchain
 	for _, x := range tools {
-		list = append(list, wire.VerifyToolchain{Name: x.Name, Version: x.Version, Source: miseSource})
+		list = append(list, checks.VerifyToolchain{Name: x.Name, Version: x.Version, Source: miseSource})
 	}
 	t.mu.Lock()
 	t.inst = cachedTools{at: t.now(), tools: list}
@@ -173,7 +173,7 @@ func (t *Toolchains) xcodePin(root string) *XcodeApp {
 
 // goToolchain gives the Go of a folder. The toolchain line of go.work or go.mod pins it, when the env does not ask for another Go.
 // With no pin it asks the go command in dir: GOTOOLCHAIN=auto can select a newer Go than the one on the PATH.
-func (t *Toolchains) goToolchain(ctx context.Context, root, dir string, env map[string]string) wire.VerifyToolchain {
+func (t *Toolchains) goToolchain(ctx context.Context, root, dir string, env map[string]string) checks.VerifyToolchain {
 	cur := os.Getenv("GOTOOLCHAIN")
 	if env != nil {
 		cur = env["GOTOOLCHAIN"]
@@ -185,14 +185,14 @@ func (t *Toolchains) goToolchain(ctx context.Context, root, dir string, env map[
 		goLine, tc := goDirectives(f)
 		fmt.Fprintf(&salt, "\x00%s go=%s toolchain=%s", f, goLine, tc)
 		if goPinPattern.MatchString(tc) && (cur == "" || cur == tc) {
-			return wire.VerifyToolchain{Name: "go", Version: tc + " " + goEnv(env, "GOOS", runtime.GOOS) + " " + goEnv(env, "GOARCH", runtime.GOARCH), Source: filepath.Base(f)}
+			return checks.VerifyToolchain{Name: "go", Version: tc + " " + goEnv(env, "GOOS", runtime.GOOS) + " " + goEnv(env, "GOARCH", runtime.GOARCH), Source: filepath.Base(f)}
 		}
 	}
 	var pairs []string
 	if env != nil {
 		pairs = envPairs(env)
 	}
-	return wire.VerifyToolchain{Name: "go", Version: t.probe(ctx, toolGo, dir, pairs, salt.String())}
+	return checks.VerifyToolchain{Name: "go", Version: t.probe(ctx, toolGo, dir, pairs, salt.String())}
 }
 
 // crossEnv are the env vars that pick the target of a Go build. A run on another machine gets them too.
@@ -249,7 +249,7 @@ func envPairs(env map[string]string) []string {
 // Env puts the pins of a key in env: the bin folders of the mise and settings pins come first in PATH, a Go pin sets GOTOOLCHAIN
 // (an env that sets it to a value keeps that value), and an Xcode pin sets DEVELOPER_DIR.
 // It fails when a pinned version is not installed.
-func (t *Toolchains) Env(ctx context.Context, pins []wire.VerifyToolchain, env []string) ([]string, error) {
+func (t *Toolchains) Env(ctx context.Context, pins []checks.VerifyToolchain, env []string) ([]string, error) {
 	out := slices.Clone(env)
 	var bins []string
 	for _, p := range pins {
@@ -353,7 +353,7 @@ func (t *Toolchains) Installs(ctx context.Context) []string {
 // Install makes one pinned toolchain available here. installed is false when it was there already.
 // A mise pin or a settings pin runs `mise install`. A Go pin runs the go command with GOTOOLCHAIN=<pin>, which downloads the toolchain.
 // The limit comes from ctx.
-func (t *Toolchains) Install(ctx context.Context, pin wire.VerifyToolchain) (installed bool, err error) {
+func (t *Toolchains) Install(ctx context.Context, pin checks.VerifyToolchain) (installed bool, err error) {
 	switch {
 	case isMisePin(pin):
 		return t.miseInstall(ctx, pin)
@@ -366,7 +366,7 @@ func (t *Toolchains) Install(ctx context.Context, pin wire.VerifyToolchain) (ins
 	return false, nil
 }
 
-func (t *Toolchains) miseInstall(ctx context.Context, pin wire.VerifyToolchain) (bool, error) {
+func (t *Toolchains) miseInstall(ctx context.Context, pin checks.VerifyToolchain) (bool, error) {
 	fail := func(why string) (bool, error) {
 		return false, fmt.Errorf("Cannot install %s %s with mise: %s", pin.Name, pin.Version, why)
 	}

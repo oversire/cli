@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 )
 
 // MaxLog is the default size of one log.
@@ -70,8 +70,8 @@ func (w *limited) Close() error {
 
 // Read gives at most max bytes of the log from the byte offset after. Done is false: the caller knows the state of the run.
 // The data ends at a whole character, so Next can be less than after+max.
-func (l *Logs) Read(id string, after int64, max int) (wire.VerifyLog, error) {
-	out := wire.VerifyLog{Run: id, Next: after}
+func (l *Logs) Read(id string, after int64, max int) (checks.VerifyLog, error) {
+	out := checks.VerifyLog{Run: id, Next: after}
 	f, err := os.Open(l.path(id))
 	if err != nil {
 		if os.IsNotExist(err) {
