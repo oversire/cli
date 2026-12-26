@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
-
 	"github.com/oversire/cli/internal/core/app"
 )
 

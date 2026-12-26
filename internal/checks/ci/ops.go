@@ -15,11 +15,10 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
-	"github.com/oversire/cli/internal/core/event"
-	"github.com/oversire/cli/internal/vendors"
-
 	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const (

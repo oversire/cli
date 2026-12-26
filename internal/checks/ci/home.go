@@ -12,9 +12,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
-	"github.com/oversire/cli/internal/fleet"
-
 	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/fleet"
 )
 
 // HomeError is a refusal or a failure of the home daemon. Status is 0 when home gave no answer.

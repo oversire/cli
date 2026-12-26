@@ -12,9 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/internal/core/app"
-
 	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/core/app"
 )
 
 const (
