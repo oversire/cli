@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,7 +36,7 @@ func (d *Desk) Plan(ctx context.Context, who server.Who, keys []string, why stri
 	snap := first.Project
 	id := snap.Summary.Identifier
 	var live wire.DaemonSessionsPage
-	if err := d.Call(ctx, d.Machine(), http.MethodGet, "/v1/sessions?schema=3", nil, &live); err != nil {
+	if err := d.Call(ctx, d.Machine(), methodGet, "/v1/sessions?schema=3", nil, &live); err != nil {
 		return Started{}, action.NotAllowed("%s", err)
 	}
 	var items []work.Item

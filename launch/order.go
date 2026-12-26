@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 	"time"
 
@@ -21,6 +20,15 @@ const (
 	startWait = 330 * time.Second // the whole wait of a start
 )
 
+// The methods and the status codes of HTTP that the calls use. Only the edges import net/http.
+const (
+	methodGet  = "GET"
+	methodPost = "POST"
+
+	statusForbidden      = 403
+	statusNotImplemented = 501
+)
+
 var errNoDaemon = errors.New("No OverSire daemon runs on the sessions machine. See Settings › Machines.")
 
 // Order gives p to the daemon of machine as a work order, and waits at most wait for its end. The order of a session
@@ -29,7 +37,7 @@ func (d *Desk) Order(ctx context.Context, machine string, p wire.Payload, wait t
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	var page wire.DaemonRuntimesPage
-	if err := d.Call(ctx, machine, http.MethodGet, "/v1/runtimes", nil, &page); err != nil {
+	if err := d.Call(ctx, machine, methodGet, "/v1/runtimes", nil, &page); err != nil {
 		return nil, err
 	}
 	rt := pick(page.Runtimes, p)
@@ -40,7 +48,7 @@ func (d *Desk) Order(ctx context.Context, machine string, p wire.Payload, wait t
 	o := wire.WorkOrder{ID: id, Runner: machine, Runtime: rt, Suggestion: id, CreatedAt: now, ExpiresAt: now.Add(wait),
 		State: wire.StateQueued, Payload: p}
 	var st orders.OrderState
-	if err := d.Call(ctx, machine, http.MethodPost, "/v1/orders", o, &st); err != nil {
+	if err := d.Call(ctx, machine, methodPost, "/v1/orders", o, &st); err != nil {
 		return nil, err
 	}
 	ended := []wire.State{wire.StateDone, wire.StateFailed, wire.StateExpired}
@@ -50,7 +58,7 @@ func (d *Desk) Order(ctx context.Context, machine string, p wire.Payload, wait t
 			return nil, fmt.Errorf("%s did not end the order in time.", machine)
 		case <-time.After(pause):
 		}
-		if err := d.Call(ctx, machine, http.MethodGet, "/v1/orders/"+id, nil, &st); err != nil {
+		if err := d.Call(ctx, machine, methodGet, "/v1/orders/"+id, nil, &st); err != nil {
 			return nil, err
 		}
 	}
@@ -83,7 +91,7 @@ func (d *Desk) Call(ctx context.Context, machine, method, path string, body, out
 		return nil
 	case !answered:
 		return errNoDaemon
-	case remote.Code == http.StatusForbidden:
+	case remote.Code == statusForbidden:
 		return fmt.Errorf("The OverSire daemon on %s is too old for this. Run oversire update there.", machine)
 	}
 	return remote

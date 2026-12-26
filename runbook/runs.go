@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -20,6 +19,14 @@ import (
 const (
 	readWait = 5 * time.Second
 	actWait  = 30 * time.Second
+)
+
+// The methods and the status code of HTTP that the calls use. Only the edges import net/http.
+const (
+	methodGet  = "GET"
+	methodPost = "POST"
+
+	statusForbidden = 403
 )
 
 // Runs reads the runbook runs of all machines of the group and controls them (OVERSIRE-1272). A run lives on the
@@ -78,7 +85,7 @@ func (r *Runs) All(ctx context.Context) GroupRuns {
 		wg.Go(func() {
 			ctx, cancel := context.WithTimeout(ctx, readWait)
 			defer cancel()
-			errs[i] = r.g.Call(ctx, m.Machine, http.MethodGet, "/v1/runbook-runs", nil, &lists[i])
+			errs[i] = r.g.Call(ctx, m.Machine, methodGet, "/v1/runbook-runs", nil, &lists[i])
 		})
 	}
 	wg.Wait()
@@ -268,12 +275,12 @@ func (r *Runs) control(verb string) func(context.Context, action.Call) (action.A
 		ctx, cancel := context.WithTimeout(ctx, actWait)
 		defer cancel()
 		var next wire.RunbookRun
-		err = r.g.Call(ctx, run.Machine, http.MethodPost, path, nil, &next)
+		err = r.g.Call(ctx, run.Machine, methodPost, path, nil, &next)
 		remote, answered := errors.AsType[*fleet.RemoteError](err)
 		switch {
 		case errors.Is(err, fleet.ErrDown):
 			return none, offlineRun(run.Machine, in.Key)
-		case answered && remote.Code == http.StatusForbidden:
+		case answered && remote.Code == statusForbidden:
 			return none, fmt.Errorf("The OverSire daemon on %s is too old for this. Run oversire update there.", run.Machine)
 		case err != nil:
 			return none, err

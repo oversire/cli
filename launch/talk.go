@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"path/filepath"
 	"slices"
@@ -62,7 +61,7 @@ func (d *Desk) member(name string) (wire.GroupMember, bool) {
 
 func (d *Desk) sessionsOf(ctx context.Context, machine string) ([]wire.DaemonSession, error) {
 	var page wire.DaemonSessionsPage
-	if err := d.reach(ctx, machine, listWait, http.MethodGet, "/v1/sessions?schema=3", nil, &page); err != nil {
+	if err := d.reach(ctx, machine, listWait, methodGet, "/v1/sessions?schema=3", nil, &page); err != nil {
 		return nil, err
 	}
 	for i := range page.Sessions {
@@ -171,7 +170,7 @@ func (d *Desk) stepSessions(ctx context.Context, key string, all []MachineSessio
 			continue
 		}
 		var runs []wire.RunbookRun
-		if err := d.Call(ctx, m.Machine, http.MethodGet, "/v1/runbook-runs?item="+url.QueryEscape(key), nil, &runs); err != nil {
+		if err := d.Call(ctx, m.Machine, methodGet, "/v1/runbook-runs?item="+url.QueryEscape(key), nil, &runs); err != nil {
 			continue
 		}
 		for _, run := range runs {
@@ -449,7 +448,7 @@ func (d *Desk) reveal(ctx context.Context, c action.Call) (action.Answer, error)
 	if in.Card != "" {
 		what, done, at = "worktree", "Orca shows the worktree.", self
 		var page wire.DaemonWorkspacesPage
-		if err := d.Call(ctx, self, http.MethodGet, "/v1/workspaces", nil, &page); err != nil {
+		if err := d.Call(ctx, self, methodGet, "/v1/workspaces", nil, &page); err != nil {
 			return action.Answer{}, err
 		}
 		for _, w := range page.Workspaces {
@@ -481,8 +480,8 @@ func (d *Desk) reveal(ctx context.Context, c action.Call) (action.Answer, error)
 	if ref.ID == "" {
 		return action.Answer{}, errors.New("Orca cannot show the worktree: The worktree has no live terminal.")
 	}
-	err := d.reach(ctx, self, sendWait, http.MethodPost, "/v1/reveal", ref, nil)
-	if remote, ok := errors.AsType[*fleet.RemoteError](err); ok && remote.Code == http.StatusNotImplemented {
+	err := d.reach(ctx, self, sendWait, methodPost, "/v1/reveal", ref, nil)
+	if remote, ok := errors.AsType[*fleet.RemoteError](err); ok && remote.Code == statusNotImplemented {
 		return action.Answer{}, elsewhere // this machine has no screen for the runtime
 	}
 	if err != nil {
@@ -534,7 +533,7 @@ func (d *Desk) read(ctx context.Context, c action.Call) (action.Answer, error) {
 	}
 	return d.onMachine("Read session", in.Machine, func(m string) (action.Answer, error) {
 		var s wire.DaemonSession
-		if err := d.reach(ctx, m, callWait, http.MethodGet, "/v1/sessions/"+url.PathEscape(in.Session)+"?schema=3", nil, &s); err != nil {
+		if err := d.reach(ctx, m, callWait, methodGet, "/v1/sessions/"+url.PathEscape(in.Session)+"?schema=3", nil, &s); err != nil {
 			return action.Answer{}, err
 		}
 		s.Machine = m
@@ -564,7 +563,7 @@ func (d *Desk) ask(ctx context.Context, c action.Call) (action.Answer, error) {
 	a := wire.SessionAsk{Text: in.Text, ReadOnly: in.ReadOnly, TimeoutSec: min(max(cmp.Or(in.TimeoutSec, wire.DefaultAskTimeout), 10), wire.MaxAskTimeout)}
 	return d.onMachine("Ask session", in.Machine, func(m string) (action.Answer, error) {
 		var r wire.SessionAskReply
-		err := d.reach(ctx, m, a.Timeout()+30*time.Second, http.MethodPost, "/v1/sessions/"+url.PathEscape(in.Session)+"/ask", a, &r)
+		err := d.reach(ctx, m, a.Timeout()+30*time.Second, methodPost, "/v1/sessions/"+url.PathEscape(in.Session)+"/ask", a, &r)
 		if remote, ok := errors.AsType[*fleet.RemoteError](err); ok && json.Unmarshal(remote.Body, &r) == nil && r.Message != "" {
 			why := r.Message
 			if r.ScreenTail != "" {
@@ -612,7 +611,7 @@ func (d *Desk) startOn(ctx context.Context, c action.Call) (action.Answer, error
 		id, now := "wo-"+wire.RandomHex(8), d.o.Now().UTC()
 		o := wire.WorkOrder{ID: id, Runner: m, Runtime: wire.RuntimeOversire, Suggestion: id, CreatedAt: now, ExpiresAt: now.Add(startWait),
 			State: wire.StateQueued, Payload: req}
-		if err := d.reach(ctx, m, callWait, http.MethodPost, "/v1/orders", o, nil); err != nil {
+		if err := d.reach(ctx, m, callWait, methodPost, "/v1/orders", o, nil); err != nil {
 			return action.Answer{}, err
 		}
 		return action.Answer{Summary: fmt.Sprintf("Order %s starts %s on %s. Read it with order.get.", id, key, m),
@@ -627,7 +626,7 @@ func (d *Desk) order(ctx context.Context, c action.Call) (action.Answer, error) 
 	}
 	return d.onMachine("Order state", in.Machine, func(m string) (action.Answer, error) {
 		var st orders.OrderState
-		if err := d.reach(ctx, m, callWait, http.MethodGet, "/v1/orders/"+url.PathEscape(in.ID), nil, &st); err != nil {
+		if err := d.reach(ctx, m, callWait, methodGet, "/v1/orders/"+url.PathEscape(in.ID), nil, &st); err != nil {
 			return action.Answer{}, err
 		}
 		summary := fmt.Sprintf("The order is %s.", st.State)
@@ -667,7 +666,7 @@ func (d *Desk) answerOn(ctx context.Context, c action.Call) (action.Answer, erro
 	slices.SortFunc(a.Items, func(x, y wire.QuestionAnswerItem) int { return strings.Compare(x.ID, y.ID) })
 	return d.onMachine("Answer on machine", in.Machine, func(m string) (action.Answer, error) {
 		var res wire.DaemonAnswerResult
-		err := d.reach(ctx, m, sendWait, http.MethodPost, "/v1/questions/"+url.PathEscape(in.ID)+"/answer", a, &res)
+		err := d.reach(ctx, m, sendWait, methodPost, "/v1/questions/"+url.PathEscape(in.ID)+"/answer", a, &res)
 		if remote, ok := errors.AsType[*fleet.RemoteError](err); ok && json.Unmarshal(remote.Body, &res) == nil && res.Message != "" {
 			err = errors.New(res.Message)
 		}

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"mime"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -156,7 +155,7 @@ func (d *Desk) InCheckout(ctx context.Context, p docs.ProjectSnapshot, title str
 	agent.Model = cmp.Or(project.AgentModel, agent.Model)
 	machine := d.Machine()
 	var page wire.DaemonRuntimesPage
-	if err := d.Call(ctx, machine, http.MethodGet, "/v1/runtimes", nil, &page); err != nil {
+	if err := d.Call(ctx, machine, methodGet, "/v1/runtimes", nil, &page); err != nil {
 		return nil, err
 	}
 	if pick(page.Runtimes, wire.LaunchRequest{RuntimeAgent: agent.RuntimeAgent}) == "" {
@@ -212,7 +211,7 @@ func (d *Desk) copyFiles(ctx context.Context, machine string, paths []string) ([
 		}
 		var res wire.WorkspaceFilesResult
 		body := wire.WorkspaceFiles{Files: []wire.WorkspaceFile{{Name: filepath.Base(p), Data: data}}}
-		if err := d.reach(ctx, machine, sendWait, http.MethodPost, "/v1/files", body, &res); err != nil {
+		if err := d.reach(ctx, machine, sendWait, methodPost, "/v1/files", body, &res); err != nil {
 			return nil, fmt.Errorf("%s did not take the files: %w", machine, err)
 		}
 		if len(res.Paths) != 1 {

@@ -3,7 +3,6 @@ package runbook
 import (
 	"context"
 	"errors"
-	"net/http"
 	"strings"
 
 	"github.com/oversire/cli/action"
@@ -79,6 +78,6 @@ func (s *Starter) Start(ctx context.Context, who server.Who, key string, a RunAs
 			req.WorkDir = place.WorkDir
 		}
 	}
-	err = s.o.Desk.Call(ctx, s.o.Desk.Machine(), http.MethodPost, "/v1/runbook-runs", req, &run)
+	err = s.o.Desk.Call(ctx, s.o.Desk.Machine(), methodPost, "/v1/runbook-runs", req, &run)
 	return run, err
 }
