@@ -18,8 +18,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
@@ -131,7 +131,7 @@ func NewEngine(d Deps) *Engine {
 		d.Notify = func(wire.ReviewEvent) {}
 	}
 	e := &Engine{Log: slog.Default(), d: d, cache: NewCache(d.Git, d.Order, d.Clock), recs: map[string]*record{}, sent: map[string]time.Time{}, working: map[string]bool{}}
-	recs, err := d.Store.Load()
+	recs, err := d.Store.load()
 	if err != nil {
 		e.Log.Warn("review load", "err", err)
 	}
@@ -151,12 +151,12 @@ func id(kind wire.ReviewKind, key string) string { return string(kind) + ":" + k
 func (e *Engine) List(ctx context.Context, kind wire.ReviewKind, f Fold) (wire.ReviewsPage, error) {
 	page := wire.ReviewsPage{Reviews: []wire.ReviewSummary{}, NotPushed: []wire.NotPushed{}}
 	if kind != "" && kind != wire.ReviewCode && kind != wire.ReviewPlan {
-		return page, server.Refuse(server.Invalid, "The kind %q is not code or plan.", kind)
+		return page, app.Refuse(app.Invalid, "The kind %q is not code or plan.", kind)
 	}
 	roots := e.allRoots(ctx)
 	if kind != wire.ReviewPlan {
 		gs := e.groups(roots)
-		states := e.cache.Groups(ctx, gs)
+		states := e.cache.states(ctx, gs)
 		var rows []wire.ReviewSummary
 		for _, g := range gs {
 			st, ok := states[g.Dir()]
@@ -164,7 +164,7 @@ func (e *Engine) List(ctx context.Context, kind wire.ReviewKind, f Fold) (wire.R
 				continue // computing; the next read has it
 			}
 			if st.Err != nil {
-				e.Log.Debug("review group", "group", g.Dir(), "err", st.Err)
+				e.Log.DebugContext(ctx, "review group", "group", g.Dir(), "err", st.Err)
 				continue
 			}
 			rows = append(rows, e.summary(g, st))
@@ -232,7 +232,7 @@ func (e *Engine) Get(ctx context.Context, key string, kind wire.ReviewKind, f Fo
 	}
 	e.mu.Unlock()
 	if plan == nil {
-		return d, server.Refuse(server.NotFound, "%s has no plan.", key)
+		return d, app.Refuse(app.NotFound, "%s has no plan.", key)
 	}
 	d.Summary, d.Plan = e.planSummary(key), plan
 	e.addThread(&d, kind, key)
@@ -302,8 +302,8 @@ func (e *Engine) landedDetail(ctx context.Context, d wire.ReviewDetail, key stri
 			continue
 		}
 		files, err := e.d.Git.landedFiles(ctx, l)
-		if server.NotFound.Of(err) {
-			e.Log.Debug("review landed files", "key", key, "repo", l.Name, "err", err)
+		if app.NotFound.Of(err) {
+			e.Log.DebugContext(ctx, "review landed files", "key", key, "repo", l.Name, "err", err)
 			continue
 		}
 		if err != nil {
@@ -345,7 +345,7 @@ func (e *Engine) Diff(ctx context.Context, key, repo, path string, full bool) (w
 				return e.d.Git.landedDiff(ctx, l, f, full)
 			}
 		}
-		return wire.FileDiff{}, server.Refuse(server.NotFound, "The review %s has no changed file %s/%s.", key, repo, path)
+		return wire.FileDiff{}, app.Refuse(app.NotFound, "The review %s has no changed file %s/%s.", key, repo, path)
 	}
 	g, r, err := e.repoOf(ctx, key, repo)
 	if err != nil {
@@ -360,7 +360,7 @@ func (e *Engine) Diff(ctx context.Context, key, repo, path string, full bool) (w
 			return e.d.Git.diff(ctx, g, r, f, full)
 		}
 	}
-	return wire.FileDiff{}, server.Refuse(server.NotFound, "The review %s has no changed file %s/%s.", key, repo, path)
+	return wire.FileDiff{}, app.Refuse(app.NotFound, "The review %s has no changed file %s/%s.", key, repo, path)
 }
 
 // repoOf gives the group of key and the state of its repo.
@@ -370,7 +370,7 @@ func (e *Engine) repoOf(ctx context.Context, key, repo string) (group, wire.Revi
 		return g, wire.ReviewRepo{}, noGroup(key)
 	}
 	if !slices.Contains(g.Repos, repo) {
-		return g, wire.ReviewRepo{}, server.Refuse(server.NotFound, "The group %s has no repo %s.", g.Rel(), repo)
+		return g, wire.ReviewRepo{}, app.Refuse(app.NotFound, "The group %s has no repo %s.", g.Rel(), repo)
 	}
 	r, _, err := e.d.Git.repo(ctx, g, repo)
 	return g, r, err
@@ -378,7 +378,7 @@ func (e *Engine) repoOf(ctx context.Context, key, repo string) (group, wire.Revi
 
 // codeSummary gives the summary of the group g and its repos in merge order, computed live.
 func (e *Engine) codeSummary(ctx context.Context, g group) (wire.ReviewSummary, []wire.ReviewRepo, error) {
-	st := e.cache.Group(ctx, g)
+	st := e.cache.state(ctx, g)
 	if st.Err != nil {
 		return wire.ReviewSummary{}, nil, st.Err
 	}
@@ -390,21 +390,8 @@ func (e *Engine) codeSummary(ctx context.Context, g group) (wire.ReviewSummary, 
 func (e *Engine) summary(g group, st groupState) wire.ReviewSummary {
 	key := g.Key()
 	s := wire.ReviewSummary{Key: key, Kind: wire.ReviewCode, Machine: e.d.Machine, Root: g.Root, Group: g.Rel(),
-		Repos: append([]wire.ReviewRepo{}, st.Repos...), Subitems: []string{}}
-	newest := st.Newest
-	for _, r := range s.Repos {
-		if len(r.Commits) > 0 && s.Title == "" {
-			s.Title = r.Commits[len(r.Commits)-1].Subject
-		}
-		for _, c := range r.Commits {
-			for _, k := range c.Items {
-				if k != key && !slices.Contains(s.Subitems, k) {
-					s.Subitems = append(s.Subitems, k)
-				}
-			}
-		}
-	}
-	slices.Sort(s.Subitems)
+		Repos: append([]wire.ReviewRepo{}, st.Repos...)}
+	s.Title, s.Subitems = fromCommits(key, s.Repos)
 	ses, rs := e.sessionOf(wire.ReviewCode, key, g.Dir())
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -413,17 +400,42 @@ func (e *Engine) summary(g group, st groupState) wire.ReviewSummary {
 		r = e.rec(wire.ReviewCode, key) // keep the agent for a new session after this one ends
 		r.Root = g.Root
 	}
-	e.fill(&s, r, ses, rs, newest)
+	e.fill(&s, r, ses, rs, st.Newest)
+	s.State = codeState(r, rs, s.Repos)
+	return s
+}
+
+// fromCommits gives the title of a review, the oldest subject of the first repo with one, and the other item keys.
+func fromCommits(key string, repos []wire.ReviewRepo) (title string, items []string) {
+	items = []string{}
+	for _, r := range repos {
+		if len(r.Commits) > 0 && title == "" {
+			title = r.Commits[len(r.Commits)-1].Subject
+		}
+		for _, c := range r.Commits {
+			for _, k := range c.Items {
+				if k != key && !slices.Contains(items, k) {
+					items = append(items, k)
+				}
+			}
+		}
+	}
+	slices.Sort(items)
+	return title, items
+}
+
+// codeState is the state of a code review. r can be nil.
+func codeState(r *record, rs wire.ReviewSession, repos []wire.ReviewRepo) wire.ReviewState {
 	switch {
 	case rs.State == wire.ReviewSessionWorking:
-		s.State = wire.ReviewWaiting
+		return wire.ReviewWaiting
 	case r != nil && r.Conflict,
-		r != nil && r.ReadyAt != nil && slices.ContainsFunc(s.Repos, func(x wire.ReviewRepo) bool { return x.Merge == wire.MergeConflict }):
-		s.State = wire.ReviewConflict
-	case r != nil && r.MergedAt != nil && (r.Mode == wire.ReviewModePR || !slices.ContainsFunc(s.Repos, func(x wire.ReviewRepo) bool { return x.Ahead > 0 })):
-		s.State = wire.ReviewMerged
+		r != nil && r.ReadyAt != nil && slices.ContainsFunc(repos, func(x wire.ReviewRepo) bool { return x.Merge == wire.MergeConflict }):
+		return wire.ReviewConflict
+	case r != nil && r.MergedAt != nil && (r.Mode == wire.ReviewModePR || !slices.ContainsFunc(repos, func(x wire.ReviewRepo) bool { return x.Ahead > 0 })):
+		return wire.ReviewMerged
 	}
-	return s
+	return wire.ReviewReadyState
 }
 
 // goneSummary is the summary of a merged code review whose group is gone.
@@ -599,14 +611,14 @@ func inside(path, dir string) bool {
 // kindOf checks the key and gives the kind: kind when it is set, else code, or plan for a key that only has a plan.
 func (e *Engine) kindOf(ctx context.Context, key string, kind wire.ReviewKind) (wire.ReviewKind, error) {
 	if !validKey(key) {
-		return "", server.Refuse(server.Invalid, "The key %q is not valid. Use the item key in upper case, for example SLING-170.", key)
+		return "", app.Refuse(app.Invalid, "The key %q is not valid. Use the item key in upper case, for example SLING-170.", key)
 	}
 	switch kind {
 	case wire.ReviewCode, wire.ReviewPlan:
 		return kind, nil
 	case "":
 	default:
-		return "", server.Refuse(server.Invalid, "The kind %q is not code or plan.", kind)
+		return "", app.Refuse(app.Invalid, "The kind %q is not code or plan.", kind)
 	}
 	e.mu.Lock()
 	code, plan := e.recs[id(wire.ReviewCode, key)], e.recs[id(wire.ReviewPlan, key)]
@@ -621,7 +633,7 @@ func (e *Engine) kindOf(ctx context.Context, key string, kind wire.ReviewKind) (
 
 // noGroup is the refusal for a key with no worktree group on this daemon.
 func noGroup(key string) error {
-	return server.Refuse(server.NotFound, "There is no worktree group for %s. Bind one with oversire item bind %s --worktree here, or make .wt/%s.",
+	return app.Refuse(app.NotFound, "There is no worktree group for %s. Bind one with oversire item bind %s --worktree here, or make .wt/%s.",
 		key, key, strings.ToLower(key))
 }
 

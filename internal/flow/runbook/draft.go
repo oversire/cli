@@ -7,29 +7,29 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/settings"
 )
 
 // draft reads a runbook of a caller: an object, or its JSON text. A missing id comes from the name.
-func draft(raw json.RawMessage) (wire.Runbook, error) {
+func draft(raw json.RawMessage) (settings.Runbook, error) {
 	var in struct {
 		ID    *string           `json:"id"`
 		Name  *string           `json:"name"`
 		Steps []json.RawMessage `json:"steps"`
 	}
-	var b wire.Runbook
+	var b settings.Runbook
 	raw = unquote(raw)
 	if !strings.HasPrefix(strings.TrimSpace(string(raw)), "{") {
-		return b, action.NotAllowed("The runbook must be a JSON object.")
+		return b, app.NotAllowed("The runbook must be a JSON object.")
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return b, decodeError(err, "")
 	}
 	if in.Name == nil {
-		return b, action.NotAllowed("The runbook has no name.")
+		return b, app.NotAllowed("The runbook has no name.")
 	}
-	b.Name, b.Steps = *in.Name, []wire.RunbookStep{}
+	b.Name, b.Steps = *in.Name, []settings.RunbookStep{}
 	if in.ID != nil {
 		b.ID = *in.ID
 	}
@@ -47,7 +47,7 @@ func draft(raw json.RawMessage) (wire.Runbook, error) {
 }
 
 // draftStep reads one step. A missing id comes from the name. path is the place of the step for an error.
-func draftStep(raw json.RawMessage, path string) (wire.RunbookStep, error) {
+func draftStep(raw json.RawMessage, path string) (settings.RunbookStep, error) {
 	var in struct {
 		ID          string          `json:"id"`
 		Name        *string         `json:"name"`
@@ -56,7 +56,7 @@ func draftStep(raw json.RawMessage, path string) (wire.RunbookStep, error) {
 		PauseBefore bool            `json:"pauseBefore"`
 		Review      json.RawMessage `json:"review"`
 	}
-	var s wire.RunbookStep
+	var s settings.RunbookStep
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return s, decodeError(err, path)
 	}
@@ -66,7 +66,7 @@ func draftStep(raw json.RawMessage, path string) (wire.RunbookStep, error) {
 		to  *string
 	}{{"name", in.Name, &s.Name}, {"agent", in.Agent, &s.Agent}, {"prompt", in.Prompt, &s.Prompt}} {
 		if f.v == nil {
-			return s, action.NotAllowed("The runbook has no %s.", path+f.key)
+			return s, app.NotAllowed("The runbook has no %s.", path+f.key)
 		}
 		*f.to = *f.v
 	}
@@ -80,7 +80,7 @@ func draftStep(raw json.RawMessage, path string) (wire.RunbookStep, error) {
 }
 
 // draftReview reads a review. No value and null give no review.
-func draftReview(raw json.RawMessage, path string) (*wire.Review, error) {
+func draftReview(raw json.RawMessage, path string) (*settings.Review, error) {
 	var in *struct {
 		Fix    *string `json:"fix"`
 		Rounds *int    `json:"rounds"`
@@ -95,19 +95,19 @@ func draftReview(raw json.RawMessage, path string) (*wire.Review, error) {
 	case in == nil:
 		return nil, nil
 	case in.Fix == nil:
-		return nil, action.NotAllowed("The runbook has no %sfix.", path)
+		return nil, app.NotAllowed("The runbook has no %sfix.", path)
 	case in.Rounds == nil:
-		return nil, action.NotAllowed("The runbook has no %srounds.", path)
+		return nil, app.NotAllowed("The runbook has no %srounds.", path)
 	}
-	return &wire.Review{Fix: *in.Fix, Rounds: *in.Rounds}, nil
+	return &settings.Review{Fix: *in.Fix, Rounds: *in.Rounds}, nil
 }
 
 func decodeError(err error, path string) error {
 	var t *json.UnmarshalTypeError
 	if errors.As(err, &t) {
-		return action.NotAllowed("The runbook JSON is not valid at %s.", strings.TrimSuffix(path+t.Field, "."))
+		return app.NotAllowed("The runbook JSON is not valid at %s.", strings.TrimSuffix(path+t.Field, "."))
 	}
-	return action.NotAllowed("The runbook JSON is not valid.")
+	return app.NotAllowed("The runbook JSON is not valid.")
 }
 
 // unquote gives the JSON inside a JSON string, else raw.
@@ -143,86 +143,104 @@ func (o patchOp) text(key string) (string, bool) {
 }
 
 // apply changes b by the op. b owns its steps.
-func (o patchOp) apply(b *wire.Runbook) error {
-	at := func(id string) (int, error) {
-		if i := b.Index(id); i >= 0 {
-			return i, nil
-		}
-		return 0, action.NotAllowed("%s has no step %s.", b.Name, id)
-	}
-	after := func() (int, error) {
-		id, ok := o.text("after")
-		switch {
-		case !ok:
-			return len(b.Steps), nil
-		case id == "":
-			return 0, nil
-		}
-		i, err := at(id)
-		return i + 1, err
-	}
+func (o patchOp) apply(b *settings.Runbook) error {
 	op, _ := o.text("op")
 	step, _ := o.text("step")
 	switch op {
 	case "add":
-		if o["step"] == nil {
-			return action.NotAllowed("An add needs `step`.")
-		}
-		s, err := draftStep(o["step"], "")
-		if err != nil {
-			return err
-		}
-		i, err := after()
-		if err != nil {
-			return err
-		}
-		b.Steps = slices.Insert(b.Steps, i, s)
+		return o.add(b)
 	case "remove":
-		i, err := at(step)
+		i, err := stepAt(b, step)
 		if err != nil {
 			return err
 		}
 		b.Steps = slices.Delete(b.Steps, i, i+1)
 	case "move":
-		i, err := at(step)
-		if err != nil {
-			return err
-		}
-		s := b.Steps[i]
-		b.Steps = slices.Delete(b.Steps, i, i+1)
-		j, err := after()
-		if err != nil {
-			return err
-		}
-		b.Steps = slices.Insert(b.Steps, min(j, len(b.Steps)), s)
+		return o.move(b, step)
 	case "set":
-		i, err := at(step)
-		if err != nil {
-			return err
-		}
-		s := &b.Steps[i]
-		for key, to := range map[string]*string{"name": &s.Name, "agent": &s.Agent, "prompt": &s.Prompt} {
-			if v, ok := o.text(key); ok {
-				*to = v
-			}
-		}
-		var pause *bool
-		if json.Unmarshal(o["pauseBefore"], &pause) == nil && pause != nil {
-			s.PauseBefore = *pause
-		}
-		if o["review"] != nil {
-			if s.Review, err = draftReview(o["review"], "review."); err != nil {
-				return err
-			}
-		}
+		return o.set(b, step)
 	case "rename":
 		name, ok := o.text("name")
 		if !ok {
-			return action.NotAllowed("A rename needs `name`.")
+			return app.NotAllowed("A rename needs `name`.")
 		}
 		b.Name = name
 	default:
-		return action.NotAllowed("The op must be add, remove, move, set or rename.")
+		return app.NotAllowed("The op must be add, remove, move, set or rename.")
+	}
+	return nil
+}
+
+func stepAt(b *settings.Runbook, id string) (int, error) {
+	if i := b.Index(id); i >= 0 {
+		return i, nil
+	}
+	return 0, app.NotAllowed("%s has no step %s.", b.Name, id)
+}
+
+// after gives the place that the key `after` names: the end with no key, the start for "".
+func (o patchOp) after(b *settings.Runbook) (int, error) {
+	id, ok := o.text("after")
+	switch {
+	case !ok:
+		return len(b.Steps), nil
+	case id == "":
+		return 0, nil
+	}
+	i, err := stepAt(b, id)
+	return i + 1, err
+}
+
+func (o patchOp) add(b *settings.Runbook) error {
+	if o["step"] == nil {
+		return app.NotAllowed("An add needs `step`.")
+	}
+	s, err := draftStep(o["step"], "")
+	if err != nil {
+		return err
+	}
+	i, err := o.after(b)
+	if err != nil {
+		return err
+	}
+	b.Steps = slices.Insert(b.Steps, i, s)
+	return nil
+}
+
+func (o patchOp) move(b *settings.Runbook, step string) error {
+	i, err := stepAt(b, step)
+	if err != nil {
+		return err
+	}
+	s := b.Steps[i]
+	b.Steps = slices.Delete(b.Steps, i, i+1)
+	j, err := o.after(b)
+	if err != nil {
+		return err
+	}
+	b.Steps = slices.Insert(b.Steps, min(j, len(b.Steps)), s)
+	return nil
+}
+
+func (o patchOp) set(b *settings.Runbook, step string) error {
+	i, err := stepAt(b, step)
+	if err != nil {
+		return err
+	}
+	s := &b.Steps[i]
+	for key, to := range map[string]*string{"name": &s.Name, "agent": &s.Agent, "prompt": &s.Prompt} {
+		if v, ok := o.text(key); ok {
+			*to = v
+		}
+	}
+	var pause *bool
+	if json.Unmarshal(o["pauseBefore"], &pause) == nil && pause != nil {
+		s.PauseBefore = *pause
+	}
+	if o["review"] != nil {
+		if s.Review, err = draftReview(o["review"], "review."); err != nil {
+			return err
+		}
 	}
 	return nil
 }

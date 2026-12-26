@@ -209,7 +209,7 @@ func TestBackfillRecordForRowWithNoReview(t *testing.T) {
 		t.Fatalf("%+v", m)
 	}
 	// The record is on disk.
-	if recs, err := NewStore(c.r.store).Load(); err != nil || len(recs) != 1 || recs[0].Key != "APP-1" {
+	if recs, err := NewStore(c.r.store).load(); err != nil || len(recs) != 1 || recs[0].Key != "APP-1" {
 		t.Fatal(err, recs)
 	}
 }

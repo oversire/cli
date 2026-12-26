@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/action"
+	flow "github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -51,9 +52,8 @@ func (s *Starter) Start(ctx context.Context, who server.Who, key string, a RunAs
 	if in != "" && in != string(wire.PlaceTab) && in != string(wire.PlaceWorkspace) {
 		return run, errors.New("in is tab or workspace.")
 	}
-	check, _ := books.checker()
-	if errs := lines(check(b), levelError); errs != "" {
-		return run, action.NotAllowed("%s has problems.\n%s", b.Name, errs)
+	if err := books.Runnable(b); err != nil {
+		return run, err
 	}
 	if err := s.o.Desk.KeepRoot(ctx, who, it.Project, a.Root); err != nil {
 		return run, err
@@ -75,7 +75,7 @@ func (s *Starter) Start(ctx context.Context, who server.Who, key string, a RunAs
 	if place.Tab != nil {
 		req.Place, req.Tab = wire.PlaceTab, place.Tab
 		// The steps of Plan read the repo in place: they get no work folder.
-		if b.ID != planBook {
+		if b.ID != flow.PlanBook {
 			req.WorkDir = place.WorkDir
 		}
 	}

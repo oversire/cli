@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/wire"
 )
 
@@ -227,7 +227,7 @@ func (e *Engine) foldedDetail(ctx context.Context, parent string, kids []string)
 	d := wire.ReviewDetail{Files: []wire.ReviewFile{}, Comments: []wire.ReviewComment{}, Rounds: []wire.ReviewRound{}}
 	for _, k := range append(kids, parent) {
 		one, err := e.codeDetail(ctx, k)
-		if server.NotFound.Of(err) {
+		if app.NotFound.Of(err) {
 			continue
 		}
 		if err != nil {

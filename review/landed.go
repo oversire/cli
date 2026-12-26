@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/wire"
 )
 
@@ -53,10 +53,10 @@ func (gt Git) keep(ctx context.Context, path, ref, sha string) error {
 // rangeOf gives the commits of the range of l. to comes from l.To, else from the hidden ref.
 func (gt Git) rangeOf(ctx context.Context, l wire.LandedRepo) (from, to string, err error) {
 	if !dirExists(l.Path) {
-		return "", "", server.Refuse(server.NotFound, "The repo %s is not on this machine.", l.Path)
+		return "", "", app.Refuse(app.NotFound, "The repo %s is not on this machine.", l.Path)
 	}
 	if l.From == "" {
-		return "", "", server.Refuse(server.NotFound, "The range of the merge in %s is not known.", l.Path)
+		return "", "", app.Refuse(app.NotFound, "The range of the merge in %s is not known.", l.Path)
 	}
 	commit := func(rev string) string {
 		out, err := gt.Run(ctx, l.Path, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
@@ -71,7 +71,7 @@ func (gt Git) rangeOf(ctx context.Context, l wire.LandedRepo) (from, to string, 
 	}
 	from = commit(l.From)
 	if to == "" || from == "" {
-		return "", "", server.Refuse(server.NotFound, "The commits %s..%s are gone from %s.", short7(l.From), short7(l.To), l.Path)
+		return "", "", app.Refuse(app.NotFound, "The commits %s..%s are gone from %s.", short7(l.From), short7(l.To), l.Path)
 	}
 	return from, to, nil
 }

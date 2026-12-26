@@ -45,7 +45,7 @@ func TestRuns(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			g.home.e.wg.Wait()
+			g.home.settle(t)
 		}
 	}
 
@@ -102,8 +102,8 @@ func TestRuns(t *testing.T) {
 			data, _ := json.Marshal(a.Data)
 			got = a.Summary + " " + string(data)
 		}
-		g.home.e.wg.Wait()
-		g.mini.e.wg.Wait()
+		g.home.settle(t)
+		g.mini.settle(t)
 		if !strings.Contains(got, tc.want) || tc.want == "" && got != "" {
 			t.Errorf("%s %s %s: %q", tc.verb, tc.ask, tc.id, got)
 		}
