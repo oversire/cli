@@ -8,7 +8,6 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/session/digest"
 	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/wire"
@@ -36,8 +35,8 @@ func (c *Capture) Fill(ctx context.Context, d *wire.EventDraft, s wire.DaemonSes
 	if len(d.Payload) > 0 && json.Unmarshal(d.Payload, &pl) != nil {
 		return
 	}
-	f, final := events.UsageSumFilter{Session: s.HarnessSession}, ""
-	sf := events.SpanFilter{Session: s.HarnessSession}
+	f, final := usage.UsageSumFilter{Session: s.HarnessSession}, ""
+	sf := usage.SpanFilter{Session: s.HarnessSession}
 	var since, until time.Time
 	switch d.Kind {
 	case wire.KindTurnEnded:
@@ -98,7 +97,7 @@ func (c *Capture) Fill(ctx context.Context, d *wire.EventDraft, s wire.DaemonSes
 }
 
 // fillTokens sets tokens (and the model of a subagent) in pl. It tells if it set them.
-func (c *Capture) fillTokens(ctx context.Context, pl map[string]json.RawMessage, kind string, f events.UsageSumFilter, s wire.DaemonSession, fromVisor bool) bool {
+func (c *Capture) fillTokens(ctx context.Context, pl map[string]json.RawMessage, kind string, f usage.UsageSumFilter, s wire.DaemonSession, fromVisor bool) bool {
 	var sum wire.TokenCounts
 	var have bool
 	if fromVisor {
@@ -129,7 +128,7 @@ func (c *Capture) fillTokens(ctx context.Context, pl map[string]json.RawMessage,
 
 // timeOf adds the time of the spans of f: one lane for each agent, each clipped to [since, until).
 // A turn does not count the wait for the prompt that started it: that question belongs to the turn before.
-func (c *Capture) timeOf(ctx context.Context, f events.SpanFilter, since, until time.Time) wire.AgentTimeSplit {
+func (c *Capture) timeOf(ctx context.Context, f usage.SpanFilter, since, until time.Time) wire.AgentTimeSplit {
 	var t wire.AgentTimeSplit
 	spans, _, _, err := c.o.Store.Spans(ctx, f)
 	if err != nil {

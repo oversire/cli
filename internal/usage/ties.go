@@ -1,4 +1,4 @@
-package events
+package usage
 
 import (
 	"cmp"
@@ -15,9 +15,6 @@ import (
 
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/store"
-	"github.com/oversire/cli/internal/usage"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 var (
@@ -40,13 +37,14 @@ func badTie(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", ErrBadTie, fmt.Sprintf(format, a...))
 }
 
-func shortSession(id string) string { return id[:min(len(id), minSessionPrefix)] }
+// ShortSession names a session in a summary and in an error.
+func ShortSession(id string) string { return id[:min(len(id), minSessionPrefix)] }
 
 // TieManual writes an item.time_tied row (or item.time_untied with req.Untie) for the session window, and ties the
 // session again. The manual tie wins over each inferred tie. It never changes an exact tie. The result counts the
 // spans and the usage rows that changed and are now manual (for an untie: that were manual).
-func (s *UsageStore) TieManual(ctx context.Context, req wire.AgentSpanTieRequest, by server.Who) (wire.AgentSpanTieResult, error) {
-	var res wire.AgentSpanTieResult
+func (s *Store) TieManual(ctx context.Context, req AgentSpanTieRequest, by event.Actor) (AgentSpanTieResult, error) {
+	var res AgentSpanTieResult
 	item, agent := event.UpperKey(req.Item), strings.TrimSpace(req.Agent)
 	if err := checkTie(req, item); err != nil {
 		return res, err
@@ -60,7 +58,7 @@ func (s *UsageStore) TieManual(ctx context.Context, req wire.AgentSpanTieRequest
 		return res, err
 	}
 	now := s.clock().UTC().Truncate(time.Millisecond)
-	m := usage.Manual{At: now, Item: item, Agent: agent, Since: req.Since.UTC(), Until: req.Until.UTC(), Untie: req.Untie}
+	m := Manual{At: now, Item: item, Agent: agent, Since: req.Since.UTC(), Until: req.Until.UTC(), Untie: req.Untie}
 	plan, err := s.planManual(ctx, d, session, m)
 	if err != nil {
 		return res, err
@@ -81,11 +79,11 @@ func (s *UsageStore) TieManual(ctx context.Context, req wire.AgentSpanTieRequest
 	if _, err := s.Retie(ctx, []string{session}); err != nil {
 		return res, err
 	}
-	return wire.AgentSpanTieResult{Item: item, Session: session, Spans: spanN, Usage: usageN}, nil
+	return AgentSpanTieResult{Item: item, Session: session, Spans: spanN, Usage: usageN}, nil
 }
 
 // checkTie refuses a tie request that is not valid. item is the key of req.Item.
-func checkTie(req wire.AgentSpanTieRequest, item string) error {
+func checkTie(req AgentSpanTieRequest, item string) error {
 	switch {
 	case strings.TrimSpace(req.Session) == "":
 		return badTie("give a session")
@@ -100,18 +98,18 @@ func checkTie(req wire.AgentSpanTieRequest, item string) error {
 }
 
 // planManual plans the ties of the session with the manual tie m. It refuses an old session and an agent with no span.
-func (s *UsageStore) planManual(ctx context.Context, d *retieData, session string, m usage.Manual) (*tiePlan, error) {
-	plan, err := s.planSession(ctx, d, session, m.At.Add(-Keep), []usage.Manual{m})
+func (s *Store) planManual(ctx context.Context, d *retieData, session string, m Manual) (*tiePlan, error) {
+	plan, err := s.planSession(ctx, d, session, m.At.Add(-Keep), []Manual{m})
 	if err != nil {
 		return nil, err
 	}
 	if plan == nil {
-		return nil, badTie("session %s ended more than %d days ago; its ties do not change", shortSession(session), int(Keep.Hours()/24))
+		return nil, badTie("session %s ended more than %d days ago; its ties do not change", ShortSession(session), int(Keep.Hours()/24))
 	}
-	if m.Agent != "" && !slices.ContainsFunc(plan.spans, func(sp wire.AgentSpan) bool {
-		return sp.Subagent == m.Agent || (m.Agent == wire.AgentMain && sp.Subagent == "")
+	if m.Agent != "" && !slices.ContainsFunc(plan.spans, func(sp AgentSpan) bool {
+		return sp.Subagent == m.Agent || (m.Agent == AgentMain && sp.Subagent == "")
 	}) {
-		return nil, fmt.Errorf("%w: session %s has no span of the agent %s", ErrNoSession, shortSession(session), m.Agent)
+		return nil, fmt.Errorf("%w: session %s has no span of the agent %s", ErrNoSession, ShortSession(session), m.Agent)
 	}
 	return plan, nil
 }
@@ -126,7 +124,7 @@ func (e tieEvent) Kind() string                 { return e.kind }
 func (e tieEvent) MarshalJSON() ([]byte, error) { return json.Marshal(e.payload) }
 
 // tieRow makes the row of the manual tie m. item is the item of the tie, or with an untie the item that was cleared.
-func tieRow(session string, m usage.Manual, item string, spans, usageRows int) (tieEvent, event.Subject) {
+func tieRow(session string, m Manual, item string, spans, usageRows int) (tieEvent, event.Subject) {
 	p := manualPayload{Session: session, Agent: m.Agent, Spans: spans, Usage: usageRows}
 	if !m.Since.IsZero() {
 		p.Since = m.Since.Format(time.RFC3339Nano)
@@ -134,11 +132,11 @@ func tieRow(session string, m usage.Manual, item string, spans, usageRows int) (
 	if !m.Until.IsZero() {
 		p.Until = m.Until.Format(time.RFC3339Nano)
 	}
-	kind, summary := "item.time_tied", "session "+shortSession(session)+" to "+item
+	kind, summary := "item.time_tied", "session "+ShortSession(session)+" to "+item
 	if m.Untie {
-		kind, summary = "item.time_untied", "session "+shortSession(session)+" from "+item
+		kind, summary = "item.time_untied", "session "+ShortSession(session)+" from "+item
 		if item == "" {
-			summary = "session " + shortSession(session) + " untied"
+			summary = "session " + ShortSession(session) + " untied"
 		}
 	}
 	return tieEvent{kind, p}, event.Subject{ID: "tie:" + session + ":" + strconv.FormatInt(m.At.UnixMilli(), 10), At: m.At,
@@ -146,7 +144,7 @@ func tieRow(session string, m usage.Manual, item string, spans, usageRows int) (
 }
 
 // writeTie writes the row of a manual tie in core.db. A row with no cause, so that it starts its own chain.
-func (s *UsageStore) writeTie(ctx context.Context, actor event.Actor, kind tieEvent, row event.Subject) error {
+func (s *Store) writeTie(ctx context.Context, actor event.Actor, kind tieEvent, row event.Subject) error {
 	var seq int64
 	err := s.core.Tx(ctx, func(tx *store.Tx) (err error) {
 		seq, err = event.EmitNew(tx.With(event.WithCause(event.WithActor(tx.Context(), actor), "", 0)), kind, row)
@@ -162,7 +160,7 @@ func (s *UsageStore) writeTie(ctx context.Context, actor event.Actor, kind tieEv
 }
 
 // resolveSession gives the session id of a full id, or of a unique prefix of at least minSessionPrefix characters.
-func (s *UsageStore) resolveSession(ctx context.Context, id string) (string, error) {
+func (s *Store) resolveSession(ctx context.Context, id string) (string, error) {
 	next := func(op, from string) (string, error) {
 		var out string
 		err := s.telemetry.Read(ctx).QueryRowContext(ctx, "SELECT session FROM spans WHERE session "+op+" ? ORDER BY session LIMIT 1", from).Scan(&out)
@@ -195,17 +193,17 @@ func (s *UsageStore) resolveSession(ctx context.Context, id string) (string, err
 // manualCounts counts the changes that make a row manual, or with untie the changes of a manual row.
 // cleared is the item that the most of those spans had.
 func (p *tiePlan) manualCounts(untie bool) (spans, usage int, cleared string) {
-	old := make(map[string]wire.AgentSpan, len(p.spans))
+	old := make(map[string]AgentSpan, len(p.spans))
 	for _, sp := range p.spans {
 		old[sp.ID] = sp
 	}
 	var items weights
 	for _, c := range p.spanChanges {
 		was := old[c.id]
-		if !untie && c.tie == wire.TieManual {
+		if !untie && c.tie == TieManual {
 			spans++
 		}
-		if untie && was.Tie == wire.TieManual {
+		if untie && was.Tie == TieManual {
 			spans++
 			items.add(was.Item, was.End.Sub(was.Start).Milliseconds())
 		}
@@ -216,7 +214,7 @@ func (p *tiePlan) manualCounts(untie bool) (spans, usage int, cleared string) {
 	}
 	for _, c := range p.usageChanges {
 		was := oldUsage[c.id]
-		if (!untie && c.tie == wire.TieManual) || (untie && was.tie == wire.TieManual) {
+		if (!untie && c.tie == TieManual) || (untie && was.tie == TieManual) {
 			usage++
 			if untie {
 				items.add(was.item, 0)
@@ -247,8 +245,8 @@ func ParseUntiedQuery(v url.Values, now time.Time) (UntiedFilter, error) {
 	}
 	if s := v.Get("limit"); s != "" {
 		n, err := strconv.Atoi(s)
-		if err != nil || n < 1 || n > wire.MaxUntiedSessions {
-			return f, badTie("limit must be 1 to %d", wire.MaxUntiedSessions)
+		if err != nil || n < 1 || n > MaxUntiedSessions {
+			return f, badTie("limit must be 1 to %d", MaxUntiedSessions)
 		}
 		f.Limit = n
 	}
@@ -259,16 +257,16 @@ func ParseUntiedQuery(v url.Values, now time.Time) (UntiedFilter, error) {
 // Untied gives the sessions with the most untied time since f.Since, the largest first. A span with no item and no
 // parent item is untied. Each lane is flat with all its spans, so a tied span inside an untied span takes its time.
 // With f.Project, a session must have tied spans of the project, or its repo must have them.
-func (s *UsageStore) Untied(ctx context.Context, f UntiedFilter) (wire.AgentUntiedPage, error) {
+func (s *Store) Untied(ctx context.Context, f UntiedFilter) (AgentUntiedPage, error) {
 	spans, err := s.untiedSpans(ctx, f)
 	if err != nil {
-		return wire.AgentUntiedPage{}, err
+		return AgentUntiedPage{}, err
 	}
-	page := wire.AgentUntiedPage{Sessions: []wire.AgentUntiedSession{}}
-	var out []wire.AgentUntiedSession
+	page := AgentUntiedPage{Sessions: []AgentUntiedSession{}}
+	var out []AgentUntiedSession
 	for _, a := range untiedSessions(newTimeFold(spans, f.Since, time.Time{}).lanes) {
-		a.row.Time = usage.Split(a.segs, time.Time{}, time.Time{})
-		a.row.ActiveMs = usage.Union(a.segs)
+		a.row.Time = Split(a.segs, time.Time{}, time.Time{})
+		a.row.ActiveMs = Union(a.segs)
 		a.row.First, a.row.Last = bounds(a.segs)
 		a.row.Machine, a.row.Repo = a.machines.top(), a.repos.top()
 		if a.row.ActiveMs <= 0 {
@@ -277,7 +275,7 @@ func (s *UsageStore) Untied(ctx context.Context, f UntiedFilter) (wire.AgentUnti
 		page.ActiveMs += a.row.ActiveMs
 		out = append(out, a.row)
 	}
-	slices.SortStableFunc(out, func(a, b wire.AgentUntiedSession) int {
+	slices.SortStableFunc(out, func(a, b AgentUntiedSession) int {
 		if a.ActiveMs != b.ActiveMs {
 			return cmp.Compare(b.ActiveMs, a.ActiveMs)
 		}
@@ -292,7 +290,7 @@ func (s *UsageStore) Untied(ctx context.Context, f UntiedFilter) (wire.AgentUnti
 }
 
 // untiedSpans gives all spans since f.Since of the sessions that have an untied span and match f, in start order.
-func (s *UsageStore) untiedSpans(ctx context.Context, f UntiedFilter) ([]wire.AgentSpan, error) {
+func (s *Store) untiedSpans(ctx context.Context, f UntiedFilter) ([]AgentSpan, error) {
 	since := f.Since.UnixMilli()
 	inner := "SELECT session FROM spans WHERE item IS NULL AND parent_item IS NULL AND kind <> 'subagent' AND end_ms > ?"
 	args := []any{since}
@@ -311,7 +309,7 @@ func (s *UsageStore) untiedSpans(ctx context.Context, f UntiedFilter) ([]wire.Ag
 		return nil, err
 	}
 	defer rows.Close()
-	var spans []wire.AgentSpan
+	var spans []AgentSpan
 	for rows.Next() {
 		_, sp, err := scanSpan(rows)
 		if err != nil {
@@ -322,14 +320,14 @@ func (s *UsageStore) untiedSpans(ctx context.Context, f UntiedFilter) ([]wire.Ag
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	slices.SortStableFunc(spans, func(a, b wire.AgentSpan) int { return a.Start.Compare(b.Start) })
+	slices.SortStableFunc(spans, func(a, b AgentSpan) int { return a.Start.Compare(b.Start) })
 	return spans, nil
 }
 
 // untiedSession collects the untied time of one session.
 type untiedSession struct {
-	row             wire.AgentUntiedSession
-	segs            []usage.Segment
+	row             AgentUntiedSession
+	segs            []Segment
 	machines, repos weights
 }
 
@@ -338,7 +336,7 @@ func untiedSessions(lanes []*timeLane) []*untiedSession {
 	bySession := map[string]*untiedSession{}
 	var out []*untiedSession
 	for _, l := range lanes {
-		var segs []usage.Segment
+		var segs []Segment
 		for _, g := range l.segs {
 			if g.Item == "" {
 				segs = append(segs, g)
@@ -349,7 +347,7 @@ func untiedSessions(lanes []*timeLane) []*untiedSession {
 		}
 		a := bySession[l.session]
 		if a == nil {
-			a = &untiedSession{row: wire.AgentUntiedSession{Session: l.session}}
+			a = &untiedSession{row: AgentUntiedSession{Session: l.session}}
 			bySession[l.session] = a
 			out = append(out, a)
 		}
@@ -360,9 +358,9 @@ func untiedSessions(lanes []*timeLane) []*untiedSession {
 	return out
 }
 
-func (a *untiedSession) addSpans(spans []wire.AgentSpan) {
+func (a *untiedSession) addSpans(spans []AgentSpan) {
 	for _, sp := range spans {
-		if rowKey(sp) != "" || sp.Kind == wire.SpanSubagent {
+		if rowKey(sp) != "" || sp.Kind == SpanSubagent {
 			continue
 		}
 		a.row.Spans++

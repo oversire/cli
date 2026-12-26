@@ -20,6 +20,7 @@ import (
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/digest"
 	"github.com/oversire/cli/internal/session/spankind"
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/wire"
 )
 
@@ -39,10 +40,10 @@ var (
 
 type RowStore interface {
 	AppendUsage(ctx context.Context, rows []wire.TokenUsage) ([]wire.TokenUsage, error)
-	UsageSum(ctx context.Context, f events.UsageSumFilter) (wire.TokenCounts, int, error)
-	UsageModel(ctx context.Context, f events.UsageSumFilter) (string, error)
+	UsageSum(ctx context.Context, f usage.UsageSumFilter) (wire.TokenCounts, int, error)
+	UsageModel(ctx context.Context, f usage.UsageSumFilter) (string, error)
 	AppendSpans(ctx context.Context, rows []wire.AgentSpan) ([]wire.AgentSpan, error)
-	Spans(ctx context.Context, f events.SpanFilter) ([]wire.AgentSpan, int64, bool, error)
+	Spans(ctx context.Context, f usage.SpanFilter) ([]wire.AgentSpan, int64, bool, error)
 }
 
 type SessionLookup interface {

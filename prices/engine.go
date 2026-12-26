@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/wire"
 )
 
@@ -17,7 +17,7 @@ const maxUnpricedModels = 20
 
 // PeriodUsage gives the cells of one defined account in a period (*events.Store).
 type PeriodUsage interface {
-	AccountHours(ctx context.Context, account string, links events.AccountLinks, since, until time.Time) ([]events.UsageCell, error)
+	AccountHours(ctx context.Context, account string, links usage.AccountLinks, since, until time.Time) ([]usage.UsageCell, error)
 }
 
 type factorKey struct {
@@ -34,7 +34,7 @@ type Engine struct {
 	cards   map[string]*Card
 	pricing map[string]wire.AccountPricing
 	usage   PeriodUsage
-	links   events.AccountLinks
+	links   usage.AccountLinks
 	zone    *time.Location
 	now     time.Time
 
@@ -44,7 +44,7 @@ type Engine struct {
 
 // NewEngine makes an engine. The built-in card is there unless a record has its id. A card or a pricing that fails its check
 // is skipped and logged: old bad data must not stop a route.
-func NewEngine(cards []wire.RateCard, pricing []wire.AccountPricing, usage PeriodUsage, links events.AccountLinks, zone *time.Location, now time.Time) (*Engine, error) {
+func NewEngine(cards []wire.RateCard, pricing []wire.AccountPricing, usage PeriodUsage, links usage.AccountLinks, zone *time.Location, now time.Time) (*Engine, error) {
 	if zone == nil {
 		zone = time.UTC
 	}
@@ -132,7 +132,7 @@ func unpriced(t wire.TokenCounts, model string) tally {
 
 // Cost prices the cells. It gives the cost of all cells and of each group (a cell with Group -1 is in the total only).
 // Each money value has 6 decimals: round half away from zero, once for each sum.
-func (e *Engine) Cost(ctx context.Context, cells []events.UsageCell, groups int) (total wire.UsageCost, byGroup []wire.UsageCost, err error) {
+func (e *Engine) Cost(ctx context.Context, cells []usage.UsageCell, groups int) (total wire.UsageCost, byGroup []wire.UsageCost, err error) {
 	var all tally
 	parts := make([]tally, groups)
 	for _, c := range cells {
@@ -152,7 +152,7 @@ func (e *Engine) Cost(ctx context.Context, cells []events.UsageCell, groups int)
 	return all.cost(), byGroup, nil
 }
 
-func (e *Engine) cell(ctx context.Context, c events.UsageCell) (tally, error) {
+func (e *Engine) cell(ctx context.Context, c usage.UsageCell) (tally, error) {
 	p, ok := e.pricing[c.Account]
 	if c.Account == "" || !ok {
 		return unpriced(c.Tokens, ""), nil
@@ -294,7 +294,7 @@ func (e *Engine) AgentPrice(a wire.AgentDef, def *wire.AgentAccountDef, day time
 
 // Reference gives the value of the cells on the reference card of the provider, and the id of that card: the built-in card
 // for anthropic, else the first card of the provider by id, else the built-in card. nil: no cell has a row on it.
-func (e *Engine) Reference(provider wire.AgentProvider, cells []events.UsageCell) (*float64, string) {
+func (e *Engine) Reference(provider wire.AgentProvider, cells []usage.UsageCell) (*float64, string) {
 	card := e.cards[wire.BuiltInCard]
 	if provider != "" && provider != wire.ProviderAnthropic {
 		for _, id := range slices.Sorted(maps.Keys(e.cards)) {

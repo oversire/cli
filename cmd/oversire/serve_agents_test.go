@@ -65,7 +65,7 @@ func agentActions(t *testing.T) *action.Book {
 	t.Cleanup(func() { oplog.Close() })
 	rows := eventstest.Open(t, nil)
 	now := time.Now().UTC()
-	if _, err := rows.AppendSpans(context.Background(), []wire.AgentSpan{{ID: "claude:a", Start: now.Add(-time.Minute), End: now,
+	if _, err := rows.Usage().AppendSpans(context.Background(), []wire.AgentSpan{{ID: "claude:a", Start: now.Add(-time.Minute), End: now,
 		Machine: "mbp", Harness: "claude", Session: "sess-12345678", Kind: wire.SpanMachine, Sub: "test", Name: "go test", Source: wire.SpanTranscript}}); err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func agentActions(t *testing.T) *action.Book {
 	book := action.NewBook(action.Options{Machine: "mbp", Log: log})
 	imports := accountimport.NewImporter(noImport{}, os.UserHomeDir, exec.LookPath)
 	addAgentActions(book, self, catalog, defs, agentaccount.NewDesk(nil, ledger, nil, nil, nil, nil), ledger, imports,
-		prices.NewBook(oplog, defs, catalog, rows, ledger, noRows{}, nil, nil, self), events.NewRoutes(rows, log).WithMachine("mbp", "Sam"))
+		prices.NewBook(oplog, defs, catalog, rows.Usage(), ledger, noRows{}, nil, nil, self), events.NewRoutes(rows, log).WithMachine("mbp", "Sam"))
 	return book
 }
 

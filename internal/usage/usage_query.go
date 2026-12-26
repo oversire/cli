@@ -1,4 +1,4 @@
-package events
+package usage
 
 import (
 	"cmp"
@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/event"
-	"github.com/oversire/cli/wire"
 )
 
 // ErrBadUsageQuery wraps each error that a bad query value causes.
@@ -37,8 +37,8 @@ func badUsage(format string, a ...any) error {
 }
 
 // ParseUsageQuery reads the parameters of GET /v1/usage (see parseUsageSpan for the default span).
-func ParseUsageQuery(v url.Values, now time.Time, homeZone *time.Location) (wire.UsageQuery, error) {
-	q := wire.UsageQuery{
+func ParseUsageQuery(v url.Values, now time.Time, homeZone *time.Location) (UsageQuery, error) {
+	q := UsageQuery{
 		Agent: v.Get("agent"), Account: v.Get("account"), Item: event.UpperKey(v.Get("item")), Epic: event.UpperKey(v.Get("epic")),
 		Project: v.Get("project"), Model: v.Get("model"), Phase: v.Get("phase"), Harness: v.Get("harness"),
 		Machine: v.Get("machine"), Session: v.Get("session"), Scope: v.Get("scope"), Day: v.Get("day"),
@@ -156,7 +156,7 @@ func parseUsageTime(s string, loc *time.Location, end bool) (time.Time, error) {
 
 type usageAgg struct {
 	key           map[string]string
-	tokens        wire.TokenCounts
+	tokens        TokenCounts
 	messages      int64
 	first, last   int64
 	models        map[string]bool
@@ -174,7 +174,7 @@ type UsageCell struct {
 	Model   string
 	Item    string
 	Hour    time.Time
-	Tokens  wire.TokenCounts
+	Tokens  TokenCounts
 }
 
 type cellKey struct {
@@ -184,17 +184,17 @@ type cellKey struct {
 
 // UsageCoster prices the cells of an answer: the total, and each group by its index (the length of byGroup is groups).
 type UsageCoster interface {
-	Cost(ctx context.Context, cells []UsageCell, groups int) (total wire.UsageCost, byGroup []wire.UsageCost, err error)
+	Cost(ctx context.Context, cells []UsageCell, groups int) (total UsageCost, byGroup []UsageCost, err error)
 }
 
 // Usage gives the token totals of the rows that match q, in groups by q.By. With q.Cost and a cost, it also sets the cost.
 // It keeps the last answers (see usageCache). Callers must not change the answer.
-func (s *UsageStore) Usage(ctx context.Context, q wire.UsageQuery, links AccountLinks, cost UsageCoster) (wire.TokenUsagePage, error) {
+func (s *Store) Usage(ctx context.Context, q UsageQuery, links AccountLinks, cost UsageCoster) (TokenUsagePage, error) {
 	return s.cachedUsage(ctx, q, links, cost)
 }
 
-func (s *UsageStore) usage(ctx context.Context, q wire.UsageQuery, links AccountLinks, cost UsageCoster) (wire.TokenUsagePage, error) {
-	page := wire.TokenUsagePage{By: []string{}, Groups: []wire.TokenUsageGroup{}}
+func (s *Store) usage(ctx context.Context, q UsageQuery, links AccountLinks, cost UsageCoster) (TokenUsagePage, error) {
+	page := TokenUsagePage{By: []string{}, Groups: []TokenUsageGroup{}}
 	q, loc, err := checkUsageQuery(q)
 	if err != nil {
 		return page, err
@@ -243,7 +243,7 @@ func usageDimensions() map[string]func(*usageRow) string {
 }
 
 // checkUsageQuery refuses a bad query. It gives q with its limit, its zone and its time span set, and the zone.
-func checkUsageQuery(q wire.UsageQuery) (wire.UsageQuery, *time.Location, error) {
+func checkUsageQuery(q UsageQuery) (UsageQuery, *time.Location, error) {
 	if err := checkDimensions(q.By); err != nil {
 		return q, nil, err
 	}
@@ -301,7 +301,7 @@ func checkDimensions(by []string) error {
 type usageRow struct {
 	agent, account, observed, item, parent, project, phase, harness, machine, session, subagent, model string
 	bucket, messages, first, last                                                                      int64
-	tokens                                                                                             wire.TokenCounts
+	tokens                                                                                             TokenCounts
 	subType, task, groupPhase                                                                          string
 	resolved, epic, day                                                                                string // see usageFold.resolve
 }
@@ -323,7 +323,7 @@ func scanUsageRow(rows scanner) (usageRow, error) {
 }
 
 // readUsage runs the grouped query and gives each of its rows to f.
-func (s *UsageStore) readUsage(ctx context.Context, f *usageFold) error {
+func (s *Store) readUsage(ctx context.Context, f *usageFold) error {
 	sel, group := f.columns()
 	where, args, err := s.usageWhere(ctx, f.q)
 	if err != nil {
@@ -351,7 +351,7 @@ func (s *UsageStore) readUsage(ctx context.Context, f *usageFold) error {
 }
 
 // usageWhere gives the conditions of q that the database can apply.
-func (s *UsageStore) usageWhere(ctx context.Context, q wire.UsageQuery) (where []string, args []any, err error) {
+func (s *Store) usageWhere(ctx context.Context, q UsageQuery) (where []string, args []any, err error) {
 	where, args = []string{"1 = 1"}, []any{}
 	eq := func(col, val string) {
 		if val != "" {
@@ -399,14 +399,14 @@ func (s *UsageStore) usageWhere(ctx context.Context, q wire.UsageQuery) (where [
 
 // usageFold puts the rows of the grouped query in the groups, the total and the cost cells of an answer.
 type usageFold struct {
-	q      wire.UsageQuery
+	q      UsageQuery
 	loc    *time.Location
 	links  AccountLinks
 	cost   bool
 	epics  *epicIndex
 	values map[string]func(*usageRow) string
 
-	total  wire.TokenUsageTotal
+	total  TokenUsageTotal
 	groups map[string]*usageAgg
 	cells  map[cellKey]*UsageCell
 }
@@ -507,7 +507,7 @@ func (f *usageFold) add(r usageRow) {
 func (f *usageFold) addCell(gid string, r usageRow) {
 	account := definedAccount(r.account, r.observed, f.links)
 	if account == "" {
-		account = wire.LoginAccountID(r.harness)
+		account = agent.LoginAccountID(r.harness)
 	}
 	ck := cellKey{gid, account, r.model, r.bucket}
 	c := f.cells[ck]
@@ -519,24 +519,24 @@ func (f *usageFold) addCell(gid string, r usageRow) {
 }
 
 // sorted gives the groups: by day when that is a dimension, then the most tokens first. With no dimension it is empty.
-func (f *usageFold) sorted() []wire.TokenUsageGroup {
+func (f *usageFold) sorted() []TokenUsageGroup {
 	if len(f.q.By) == 0 {
 		return nil
 	}
-	out := make([]wire.TokenUsageGroup, 0, len(f.groups))
+	out := make([]TokenUsageGroup, 0, len(f.groups))
 	for _, g := range f.groups {
-		row := wire.TokenUsageGroup{Key: g.key, Tokens: g.tokens, Messages: g.messages,
+		row := TokenUsageGroup{Key: g.key, Tokens: g.tokens, Messages: g.messages,
 			First: time.UnixMilli(g.first).UTC(), Last: time.UnixMilli(g.last).UTC(), Models: sortedKeys(g.models), Agents: len(g.agents)}
 		if f.by("session") || f.by("subagent") {
 			row.SubagentType, row.SubagentTask = g.subType, g.task
 		}
 		if f.by("session") {
-			row.Phase = wire.UsagePhase(g.phase)
+			row.Phase = UsagePhase(g.phase)
 		}
 		out = append(out, row)
 	}
 	byDay := f.by("day")
-	slices.SortFunc(out, func(a, b wire.TokenUsageGroup) int {
+	slices.SortFunc(out, func(a, b TokenUsageGroup) int {
 		if byDay {
 			if c := strings.Compare(a.Key["day"], b.Key["day"]); c != 0 {
 				return c
@@ -548,7 +548,7 @@ func (f *usageFold) sorted() []wire.TokenUsageGroup {
 }
 
 // setCost prices the cells. A cell of a group that the limit cut goes to the total only.
-func setCost(ctx context.Context, page *wire.TokenUsagePage, by []string, cells map[cellKey]*UsageCell, cost UsageCoster) error {
+func setCost(ctx context.Context, page *TokenUsagePage, by []string, cells map[cellKey]*UsageCell, cost UsageCoster) error {
 	index := make(map[string]int, len(page.Groups))
 	for i, g := range page.Groups {
 		index[groupLabel(by, g)] = i
@@ -577,7 +577,7 @@ func setCost(ctx context.Context, page *wire.TokenUsagePage, by []string, cells 
 	return nil
 }
 
-func groupLabel(by []string, g wire.TokenUsageGroup) string {
+func groupLabel(by []string, g TokenUsageGroup) string {
 	var parts []string
 	for _, d := range by {
 		parts = append(parts, g.Key[d], g.Key["subagent"])
@@ -630,7 +630,7 @@ type epicIndex struct {
 	epics map[string]bool
 }
 
-func (s *UsageStore) loadEpics(ctx context.Context) (*epicIndex, error) {
+func (s *Store) loadEpics(ctx context.Context) (*epicIndex, error) {
 	ep := &epicIndex{state: map[string]string{}, links: map[string]string{}, epics: map[string]bool{}}
 	rows, err := s.core.Read(ctx).QueryContext(ctx, `SELECT item, COALESCE(parent_item, ''), kind FROM events
 		WHERE kind IN ('epic.item_added', 'epic.item_removed') AND item IS NOT NULL ORDER BY at, seq`)

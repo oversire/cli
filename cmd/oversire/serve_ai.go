@@ -108,7 +108,7 @@ type aiSpend struct {
 }
 
 func (a aiSpend) AddSpend(ctx context.Context, s ai.Spend) error {
-	_, err := a.rows.AppendUsage(ctx, []wire.TokenUsage{{ID: s.ID, At: s.At, Machine: a.machine(), Harness: s.Harness, Model: s.Model,
+	_, err := a.rows.Usage().AppendUsage(ctx, []wire.TokenUsage{{ID: s.ID, At: s.At, Machine: a.machine(), Harness: s.Harness, Model: s.Model,
 		Session: s.Session, Phase: wire.UsageOther, Item: s.Item,
 		Tokens: wire.TokenCounts{Input: s.Input, Output: s.Output, CacheRead: s.CacheRead}}})
 	return err

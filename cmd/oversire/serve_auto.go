@@ -235,7 +235,7 @@ func (c *cli) buildConductor(ctx context.Context, p *parts) error {
 		set := prefs.book.Now()
 		return set.Root(s.Summary.Ref.SettingsProject(s.Summary.Identifier)), set.Project(s.Summary.Identifier).GitHub
 	}
-	conductRoutes := conduct.NewRoutes(conducts, ciFwd, cfg.Machine(), rows.UsageSum).WithLaunch(reg, runner, store).WithAgents(agentCatalog.List).
+	conductRoutes := conduct.NewRoutes(conducts, ciFwd, cfg.Machine(), rows.Usage().UsageSum).WithLaunch(reg, runner, store).WithAgents(agentCatalog.List).
 		WithRoots(func(project string) string { root, _ := workspace(project); return root })
 	srv.Handle(conductRoutes.Routes()...)
 	acts.Add(conductRoutes.Actions(conduct.StartDeps{Book: acts, Project: workspace, Machine: starts.Machine, Peers: store,

@@ -86,7 +86,7 @@ func conductRoutes(t *testing.T, runs ...wire.ConductRun) (*events.Store, []serv
 		}
 	}
 	e := conduct.NewEngine(s, nil, nil, nil)
-	routes := conduct.NewRoutes(e, webserver.NewForward(homeIs{}, http.DefaultClient), "mbp", rows.UsageSum).Routes()
+	routes := conduct.NewRoutes(e, webserver.NewForward(homeIs{}, http.DefaultClient), "mbp", rows.Usage().UsageSum).Routes()
 	return rows, append(routes,
 		server.Route{Pattern: "GET /v1/agents/{name}", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 			server.WriteJSON(w, http.StatusOK, wire.AgentView{Def: wire.AgentDef{Name: r.PathValue("name"), CLI: "codex", Effort: "high", Account: "codex:glm"}})
@@ -203,7 +203,7 @@ func TestConductStatusShowsTheTokens(t *testing.T) {
 		return wire.TokenUsage{ID: "opencode:" + id, At: conductT0.Add(time.Duration(min) * time.Minute), Machine: "mbp", Harness: "opencode", Model: "glm-5.4",
 			Session: "ses_1", Subagent: sub, Tokens: wire.TokenCounts{Input: in, Output: out}}
 	}
-	if _, err := rows.AppendUsage(context.Background(), []wire.TokenUsage{
+	if _, err := rows.Usage().AppendUsage(context.Background(), []wire.TokenUsage{
 		usage("m0", "", -60, 9_000_000, 0), usage("m1", "", 60, 1_000_000, 100_000),
 		usage("c1", "ses_d69e0185", 60, 500_000, 50_000), usage("c2", "ses_d69e0201", 60, 250_000, 25_000),
 	}); err != nil {

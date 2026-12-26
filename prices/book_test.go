@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
@@ -339,7 +339,7 @@ func TestPageBoard(t *testing.T) {
 	f := newBook(t, "claude:personal", "claude:btd", "codex:personal", "claude:zai", "claude:zai-2", "claude:ocral")
 	ctx := context.Background()
 	z := f.zone
-	f.usage.cells = []events.UsageCell{
+	f.usage.cells = []usage.UsageCell{
 		cell("claude:personal", "claude-opus-5-5", "OVERSIRE-859", "2026-12-10 10:00", z, out(329_500)),
 		cell("claude:personal", "claude-opus-5-5", "OVERSIRE-860", "2026-12-11 10:00", z, out(100_000_000)),
 		cell("claude:personal", "claude-opus-5-5", "", "2026-12-11 11:00", z, out(230_170_500)),
@@ -418,8 +418,8 @@ func TestPageBoard(t *testing.T) {
 	if v := page.Cards[1]; !slices.Equal(v.UsedBy, []string{"claude:zai", "claude:zai-2"}) {
 		t.Errorf("zai view = %+v", v)
 	}
-	// The book is an events.UsageCoster.
-	var _ events.UsageCoster = f.book
+	// The book is an usage.UsageCoster.
+	var _ usage.UsageCoster = f.book
 	at := day("2026-12-12 00:00", z)
 	if v, err := f.book.Card(ctx, "zai", &at); err != nil || len(v.InForce) != 1 {
 		t.Errorf("in force: %+v %v", v, err)
@@ -433,7 +433,7 @@ func TestPageLoginRows(t *testing.T) {
 	f := newBook(t, "claude:personal")
 	ctx := context.Background()
 	z := f.zone
-	f.usage.cells = []events.UsageCell{
+	f.usage.cells = []usage.UsageCell{
 		cell("claude:personal", "claude-opus-5-5", "X-1", "2026-12-10 10:00", z, out(1_000_000)),
 		cell("claude:login", "claude-opus-5-5", "X-2", "2026-12-10 10:00", z, out(2_000_000)),
 		cell("claude:login", "mystery-model-1", "", "2026-12-11 10:00", z, out(500)),
@@ -498,7 +498,7 @@ func TestPageLoginRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	total, _, err := e.Cost(ctx, []events.UsageCell{f.usage.cells[1]}, 0)
+	total, _, err := e.Cost(ctx, []usage.UsageCell{f.usage.cells[1]}, 0)
 	if err != nil || total.USD <= 0 || total.UnpricedTokens != 0 {
 		t.Errorf("cost = %+v %v", total, err)
 	}
@@ -516,5 +516,5 @@ func TestUsageVersionFollowsCards(t *testing.T) {
 	if f.book.UsageVersion() == v1 {
 		t.Error("a new card keeps the version")
 	}
-	var _ events.UsageVersioner = f.book
+	var _ usage.UsageVersioner = f.book
 }

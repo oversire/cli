@@ -274,6 +274,9 @@ func clip(s string) string {
 	return s
 }
 
+// ValidID tells if id has the form <source>:<native id>.
+func ValidID(id string) bool { return idPattern.MatchString(id) }
+
 // UpperKey gives the item key in upper case, or "" when k is not a key.
 func UpperKey(k string) string {
 	k = strings.ToUpper(strings.TrimSpace(k))

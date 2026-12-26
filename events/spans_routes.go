@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -34,17 +35,17 @@ func (r *Routes) appendSpans(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	for i, sp := range body.Rows {
-		if _, err := NormalizeSpan(sp); err != nil {
+		if _, err := usage.NormalizeSpan(sp); err != nil {
 			server.WriteError(w, http.StatusBadRequest, fmt.Sprintf("rows[%d]: %v", i, err))
 			return
 		}
 	}
-	rows, err := r.store.AppendSpans(req.Context(), body.Rows)
+	rows, err := r.store.Usage().AppendSpans(req.Context(), body.Rows)
 	if err != nil {
 		server.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	head, _ := r.store.SpansHead(req.Context())
+	head, _ := r.store.Usage().SpansHead(req.Context())
 	server.WriteJSON(w, http.StatusOK, wire.AgentSpanAppendResult{Accepted: len(rows), Head: head})
 }
 
@@ -54,7 +55,7 @@ func (r *Routes) spanRows(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	page, err := r.store.SpansTail(req.Context(), after, limit)
+	page, err := r.store.Usage().SpansTail(req.Context(), after, limit)
 	if err != nil {
 		server.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -90,7 +91,7 @@ func (r *Routes) takeSpans(ctx context.Context, base, token string) (int, error)
 		if err := json.Unmarshal(data, &page); err != nil {
 			return copied, fmt.Errorf("events: the span answer of the old home is not valid: %w", err)
 		}
-		rows, err := r.store.addSpans(ctx, page.Rows, false)
+		rows, err := r.store.Usage().CopySpans(ctx, page.Rows)
 		if err != nil {
 			return copied, err
 		}

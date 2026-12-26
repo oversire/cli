@@ -10,10 +10,10 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/oversire/cli/events"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -32,7 +32,7 @@ type Routes struct {
 	e      *Engine
 	fwd    *webserver.Forward
 	self   string // the machine of this daemon
-	tokens func(ctx context.Context, f events.UsageSumFilter) (wire.TokenCounts, int, error)
+	tokens func(ctx context.Context, f usage.UsageSumFilter) (wire.TokenCounts, int, error)
 	pick   Picker                                // gives the runtime of a launched conductor
 	launch Launcher                              // starts it
 	group  interface{ Info() (id, home string) } // names home, which may send a launch here
@@ -52,7 +52,7 @@ type Picker interface {
 
 // NewRoutes makes the routes. self is the machine of this daemon. tokens sums the usage rows of the
 // events store (events.Store.UsageSum); the reads fill the tokens of the runs with it. nil fills nothing.
-func NewRoutes(e *Engine, fwd *webserver.Forward, self string, tokens func(ctx context.Context, f events.UsageSumFilter) (wire.TokenCounts, int, error)) *Routes {
+func NewRoutes(e *Engine, fwd *webserver.Forward, self string, tokens func(ctx context.Context, f usage.UsageSumFilter) (wire.TokenCounts, int, error)) *Routes {
 	return &Routes{e: e, fwd: fwd, self: self, tokens: tokens}
 }
 
@@ -323,7 +323,7 @@ func (rt *Routes) fillTokens(ctx context.Context, runs []wire.ConductRun) error 
 		r := &runs[i]
 		var total wire.TokenCounts
 		if r.Conductor.Session != "" {
-			c, _, err := rt.tokens(ctx, events.UsageSumFilter{Session: r.Conductor.Session, Since: r.Started})
+			c, _, err := rt.tokens(ctx, usage.UsageSumFilter{Session: r.Conductor.Session, Since: r.Started})
 			if err != nil {
 				return err
 			}
@@ -354,11 +354,11 @@ func (rt *Routes) fillTokens(ctx context.Context, runs []wire.ConductRun) error 
 // workerFilter selects the usage rows of a worker since its start, and tells if the worker has a session.
 // A session worker is a root: its rows and the rows of its subagents. A subagent of the conductor has rows
 // that carry the conductor session in session and the child id in subagent (usage/transcript.go).
-func workerFilter(r *wire.ConductRun, w *wire.ConductWorker) (events.UsageSumFilter, bool) {
+func workerFilter(r *wire.ConductRun, w *wire.ConductWorker) (usage.UsageSumFilter, bool) {
 	if w.Started == nil {
-		return events.UsageSumFilter{}, false
+		return usage.UsageSumFilter{}, false
 	}
-	f := events.UsageSumFilter{Since: *w.Started}
+	f := usage.UsageSumFilter{Since: *w.Started}
 	if w.Kind == wire.ConductSession {
 		f.Session, f.Subagent = w.Session, "*"
 	} else {

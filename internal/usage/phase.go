@@ -1,14 +1,13 @@
-package events
+package usage
 
 import (
 	"context"
 
 	"github.com/oversire/cli/internal/core/store"
-	"github.com/oversire/cli/wire"
 )
 
 // PhaseFunc gives the phase of a subagent from its type, task and session role.
-type PhaseFunc func(agentType, task, role string) wire.UsagePhase
+type PhaseFunc func(agentType, task, role string) UsagePhase
 
 // RephaseResult counts the subagents, usage rows and span rows that changed.
 type RephaseResult struct{ Subagents, Usage, Spans int }
@@ -17,7 +16,7 @@ type rephaseGroup struct{ session, subagent, agentType, task, role string }
 
 // Rephase gives the stored subagent usage rows and spans the phase of phase, one transaction for each session.
 // It changes no item, no tie and no main-session row, and queues no outbox row.
-func (s *UsageStore) Rephase(ctx context.Context, phase PhaseFunc) (RephaseResult, error) {
+func (s *Store) Rephase(ctx context.Context, phase PhaseFunc) (RephaseResult, error) {
 	var res RephaseResult
 	if phase == nil {
 		return res, nil
@@ -62,12 +61,12 @@ func (s *UsageStore) Rephase(ctx context.Context, phase PhaseFunc) (RephaseResul
 		res.Spans += spanN
 	}
 	if res.Usage+res.Spans > 0 {
-		s.usageChanged()
+		s.Invalidate()
 	}
 	return res, nil
 }
 
-func (s *UsageStore) rephaseSession(ctx context.Context, session string, groups []rephaseGroup, phase PhaseFunc) (usageN, spanN, subagents int, err error) {
+func (s *Store) rephaseSession(ctx context.Context, session string, groups []rephaseGroup, phase PhaseFunc) (usageN, spanN, subagents int, err error) {
 	err = s.telemetry.Tx(ctx, func(tx *store.Tx) error {
 		usageN, spanN, subagents, err = rephase(tx, session, groups, phase)
 		return err

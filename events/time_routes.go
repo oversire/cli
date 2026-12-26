@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/server"
 )
 
@@ -20,14 +21,14 @@ func (r *Routes) itemTime(w http.ResponseWriter, req *http.Request) {
 	if r.sendHome(w, req) {
 		return
 	}
-	q, err := ParseTimeQuery(req.PathValue("key"), req.URL.Query())
+	q, err := usage.ParseTimeQuery(req.PathValue("key"), req.URL.Query())
 	if err != nil {
 		server.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	page, err := r.store.Time(req.Context(), q)
+	page, err := r.store.Usage().Time(req.Context(), q)
 	switch {
-	case errors.Is(err, ErrBadTimeQuery):
+	case errors.Is(err, usage.ErrBadTimeQuery):
 		server.WriteError(w, http.StatusBadRequest, err.Error())
 	case err != nil:
 		server.WriteError(w, http.StatusInternalServerError, err.Error())
@@ -41,7 +42,7 @@ func (r *Routes) itemSpans(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	v := req.URL.Query()
-	q, err := ParseTimeQuery(req.PathValue("key"), v)
+	q, err := usage.ParseTimeQuery(req.PathValue("key"), v)
 	if err != nil {
 		server.WriteError(w, http.StatusBadRequest, err.Error())
 		return
@@ -50,10 +51,10 @@ func (r *Routes) itemSpans(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	page, err := r.store.ItemSpans(req.Context(), q.Item, SpanFilter{Agent: q.Agent, Tree: q.Tree, Since: q.Since, Until: q.Until,
+	page, err := r.store.Usage().ItemSpans(req.Context(), q.Item, usage.SpanFilter{Agent: q.Agent, Tree: q.Tree, Since: q.Since, Until: q.Until,
 		After: after, Limit: limit})
 	switch {
-	case errors.Is(err, ErrBadTimeQuery):
+	case errors.Is(err, usage.ErrBadTimeQuery):
 		server.WriteError(w, http.StatusBadRequest, err.Error())
 	case err != nil:
 		server.WriteError(w, http.StatusInternalServerError, err.Error())

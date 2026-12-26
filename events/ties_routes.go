@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -42,9 +43,9 @@ func (r *Routes) tie(w http.ResponseWriter, req *http.Request) {
 	}
 	res, err := r.tieBy(req.Context(), body, server.WhoCalls(req, r.machine))
 	switch {
-	case errors.Is(err, ErrBadTie):
+	case errors.Is(err, usage.ErrBadTie):
 		server.WriteError(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, ErrNoSession):
+	case errors.Is(err, usage.ErrNoSession):
 		server.WriteError(w, http.StatusNotFound, err.Error())
 	case err != nil:
 		server.WriteError(w, http.StatusInternalServerError, err.Error())
@@ -57,12 +58,12 @@ func (r *Routes) untiedSessions(w http.ResponseWriter, req *http.Request) {
 	if r.sendHome(w, req) {
 		return
 	}
-	f, err := ParseUntiedQuery(req.URL.Query(), r.store.clock())
+	f, err := usage.ParseUntiedQuery(req.URL.Query(), r.store.Usage().Now())
 	if err != nil {
 		server.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	page, err := r.store.Untied(req.Context(), f)
+	page, err := r.store.Usage().Untied(req.Context(), f)
 	if err != nil {
 		server.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -75,7 +76,7 @@ func (r *Routes) tieBy(ctx context.Context, req wire.AgentSpanTieRequest, by ser
 	if by.Type == wire.ActorHuman && by.Name == "" {
 		by.Name = r.human
 	}
-	return r.store.TieManual(ctx, req, by)
+	return r.store.Usage().TieManual(ctx, req, by)
 }
 
 // Actions gives the action of the manual ties.
@@ -125,7 +126,7 @@ func (r *Routes) tieAction(ctx context.Context, call action.Call) (action.Answer
 	}
 	res, err := r.tieBy(ctx, req, call.Who)
 	if err != nil {
-		return action.Answer{}, action.Refuse(err, ErrBadTie, ErrNoSession)
+		return action.Answer{}, action.Refuse(err, usage.ErrBadTie, usage.ErrNoSession)
 	}
 	rows := func(n int, word string) string {
 		if n != 1 {
@@ -133,7 +134,7 @@ func (r *Routes) tieAction(ctx context.Context, call action.Call) (action.Answer
 		}
 		return strconv.Itoa(n) + " " + word
 	}
-	text := rows(res.Spans, "span") + " and " + rows(res.Usage, "usage row") + " of session " + shortSession(res.Session)
+	text := rows(res.Spans, "span") + " and " + rows(res.Usage, "usage row") + " of session " + usage.ShortSession(res.Session)
 	if req.Untie {
 		return action.Answer{Summary: "Untied " + text + ".", Data: res}, nil
 	}

@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -39,17 +40,17 @@ func (r *Routes) appendUsage(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	for i, u := range body.Rows {
-		if _, err := NormalizeUsage(u); err != nil {
+		if _, err := usage.NormalizeUsage(u); err != nil {
 			server.WriteError(w, http.StatusBadRequest, fmt.Sprintf("rows[%d]: %v", i, err))
 			return
 		}
 	}
-	rows, err := r.store.AppendUsage(req.Context(), body.Rows)
+	rows, err := r.store.Usage().AppendUsage(req.Context(), body.Rows)
 	if err != nil {
 		server.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	head, _ := r.store.UsageHead(req.Context())
+	head, _ := r.store.Usage().UsageHead(req.Context())
 	server.WriteJSON(w, http.StatusOK, wire.TokenUsageAppendResult{Accepted: len(rows), Head: head})
 }
 
@@ -59,7 +60,7 @@ func (r *Routes) usageRows(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	page, err := r.store.UsageTail(req.Context(), after, limit)
+	page, err := r.store.Usage().UsageTail(req.Context(), after, limit)
 	if err != nil {
 		server.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -95,7 +96,7 @@ func (r *Routes) takeUsage(ctx context.Context, base, token string) (int, error)
 		if err := json.Unmarshal(data, &page); err != nil {
 			return copied, fmt.Errorf("events: the usage answer of the old home is not valid: %w", err)
 		}
-		rows, err := r.store.addUsage(ctx, page.Rows, false)
+		rows, err := r.store.Usage().CopyUsage(ctx, page.Rows)
 		if err != nil {
 			return copied, err
 		}
@@ -123,13 +124,13 @@ func (r *Routes) WithHome(h UsageHome) *Routes {
 }
 
 // WithCoster sets the coster that prices the answer of GET /v1/usage?cost=1. Set it on home.
-func (r *Routes) WithCoster(c UsageCoster) *Routes {
+func (r *Routes) WithCoster(c usage.UsageCoster) *Routes {
 	r.coster = c
 	return r
 }
 
 // WithAccountLinks sets the map from an observed account to a defined account.
-func (r *Routes) WithAccountLinks(l AccountLinks) *Routes {
+func (r *Routes) WithAccountLinks(l usage.AccountLinks) *Routes {
 	r.accounts = l
 	return r
 }
@@ -157,15 +158,15 @@ func (r *Routes) usage(w http.ResponseWriter, req *http.Request) {
 	if r.sendHome(w, req) {
 		return
 	}
-	now := r.store.clock()
-	q, err := ParseUsageQuery(req.URL.Query(), now, time.Local)
+	now := r.store.Usage().Now()
+	q, err := usage.ParseUsageQuery(req.URL.Query(), now, time.Local)
 	if err != nil {
 		server.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	page, err := r.store.Usage(req.Context(), q, r.accounts, r.coster)
+	page, err := r.store.Usage().Usage(req.Context(), q, r.accounts, r.coster)
 	switch {
-	case errors.Is(err, ErrBadUsageQuery):
+	case errors.Is(err, usage.ErrBadUsageQuery):
 		server.WriteError(w, http.StatusBadRequest, err.Error())
 	case err != nil:
 		server.WriteError(w, http.StatusInternalServerError, err.Error())

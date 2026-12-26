@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -54,8 +54,8 @@ type AgentSource interface {
 // gives the harnesses with usage and no defined account.
 type ItemUsage interface {
 	PeriodUsage
-	AccountItemHours(ctx context.Context, account string, links events.AccountLinks, since, until time.Time) ([]events.UsageCell, error)
-	LoginHarnesses(ctx context.Context, links events.AccountLinks, since, until time.Time) ([]string, error)
+	AccountItemHours(ctx context.Context, account string, links usage.AccountLinks, since, until time.Time) ([]usage.UsageCell, error)
+	LoginHarnesses(ctx context.Context, links usage.AccountLinks, since, until time.Time) ([]string, error)
 }
 
 // loginDays is how far back a harness with usage and no defined account gets a Mac login row.
@@ -73,7 +73,7 @@ type Book struct {
 	accounts AccountSource
 	agents   AgentSource
 	usage    ItemUsage
-	links    events.AccountLinks
+	links    usage.AccountLinks
 	events   Events
 	zone     func() *time.Location
 	clock    func() time.Time
@@ -82,7 +82,7 @@ type Book struct {
 }
 
 // NewBook makes the book. device gives the device id of this daemon, the writer of the store ops. zone is the zone of home.
-func NewBook(l *fleet.Records, accounts AccountSource, agents AgentSource, usage ItemUsage, links events.AccountLinks, ev Events,
+func NewBook(l *fleet.Records, accounts AccountSource, agents AgentSource, usage ItemUsage, links usage.AccountLinks, ev Events,
 	zone func() *time.Location, clock func() time.Time, device func() string) *Book {
 	if clock == nil {
 		clock = time.Now
@@ -141,8 +141,8 @@ func (b *Book) engine() (*Engine, []wire.RateCard, map[string]wire.AccountPricin
 	return e, cards, pricing, edited, err
 }
 
-// Cost prices the cells (events.UsageCoster).
-func (b *Book) Cost(ctx context.Context, cells []events.UsageCell, groups int) (wire.UsageCost, []wire.UsageCost, error) {
+// Cost prices the cells (usage.UsageCoster).
+func (b *Book) Cost(ctx context.Context, cells []usage.UsageCell, groups int) (wire.UsageCost, []wire.UsageCost, error) {
 	e, err := b.Engine(ctx)
 	if err != nil {
 		return wire.UsageCost{}, nil, err
@@ -150,7 +150,7 @@ func (b *Book) Cost(ctx context.Context, cells []events.UsageCell, groups int) (
 	return e.Cost(ctx, cells, groups)
 }
 
-// UsageVersion gives a hash of the rate cards, the pricing of the accounts and the zone (events.UsageVersioner).
+// UsageVersion gives a hash of the rate cards, the pricing of the accounts and the zone (usage.UsageVersioner).
 // A change of one of them makes the kept usage answers old. A read error gives a new version each time.
 func (b *Book) UsageVersion() string {
 	cards, err1 := b.cards.All()

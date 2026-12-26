@@ -14,6 +14,7 @@ import (
 
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/obs"
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -30,8 +31,8 @@ type Routes struct {
 	client   Doer
 	log      *slog.Logger
 	home     UsageHome
-	accounts AccountLinks
-	coster   UsageCoster
+	accounts usage.AccountLinks
+	coster   usage.UsageCoster
 	machine  string // this daemon, for server.WhoCalls
 	human    string // the user of this machine, the actor of a human tie row
 }
@@ -207,7 +208,7 @@ func (r *Routes) TakeHome(ctx context.Context, base, token string) (records int,
 		return records, false, err
 	}
 	if records > 0 {
-		if res, err := r.store.RetieAll(ctx); err != nil {
+		if res, err := r.store.Usage().RetieAll(ctx); err != nil {
 			r.log.Warn("events: tie the copied sessions again", "err", err)
 		} else {
 			r.log.Info("events: tied the copied sessions again", "sessions", res.Sessions, "spans", res.Spans, "usage", res.Usage)

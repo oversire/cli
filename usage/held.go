@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/wire"
 )
 
@@ -142,7 +142,7 @@ func (c *Capture) ownTie(sp wire.AgentSpan, idx ledgerIndex) wire.AgentSpan {
 func (c *Capture) writeSpans(ctx context.Context, rows []wire.AgentSpan) error {
 	good := rows[:0:0]
 	for _, r := range rows {
-		if _, err := events.NormalizeSpan(r); err != nil {
+		if _, err := usage.NormalizeSpan(r); err != nil {
 			c.o.Log.Warn("usage: skip a span", "err", err)
 			continue
 		}
@@ -226,7 +226,7 @@ func (c *Capture) storedTools(ctx context.Context) []toolSpan {
 	}
 	var out []toolSpan
 	for session, w := range by {
-		spans, _, _, err := c.o.Store.Spans(ctx, events.SpanFilter{Session: session, Since: w.since.Add(-adoptSlack), Until: w.until.Add(adoptSlack)})
+		spans, _, _, err := c.o.Store.Spans(ctx, usage.SpanFilter{Session: session, Since: w.since.Add(-adoptSlack), Until: w.until.Add(adoptSlack)})
 		if err != nil {
 			c.o.Log.Debug("usage: read the spans of a session", "err", err)
 			continue

@@ -1,4 +1,4 @@
-package events
+package usage
 
 import (
 	"context"
@@ -9,27 +9,25 @@ import (
 	"reflect"
 	"testing"
 	"time"
-
-	"github.com/oversire/cli/wire"
 )
 
 func fixture(t *testing.T, parts ...string) []byte {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(append([]string{"..", "contract", "fixtures"}, parts...)...))
+	data, err := os.ReadFile(filepath.Join(append([]string{"..", "..", "contract", "fixtures"}, parts...)...))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return data
 }
 
-func addSpans(t *testing.T, s *Store, rows ...wire.AgentSpan) {
+func addSpans(t *testing.T, s *Store, rows ...AgentSpan) {
 	t.Helper()
 	if _, err := s.AppendSpans(context.Background(), rows); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func timeOf(t *testing.T, s *Store, q TimeQuery) wire.AgentTimePage {
+func timeOf(t *testing.T, s *Store, q TimeQuery) AgentTimePage {
 	t.Helper()
 	p, err := s.Time(context.Background(), q)
 	if err != nil {
@@ -59,14 +57,14 @@ func sameJSON(t *testing.T, got any, want []byte) {
 }
 
 // tspan is a span of the lane (session, subagent) of the main test item.
-func tspan(id string, kind wire.SpanKind, from, to time.Duration, session, subagent, item string) wire.AgentSpan {
-	return wire.AgentSpan{ID: id, Start: t0.Add(from), End: t0.Add(to), Machine: "mini", Harness: "claude", Session: session,
-		Subagent: subagent, Kind: kind, Source: wire.SpanTranscript, Item: item, Phase: wire.UsageWork}
+func tspan(id string, kind SpanKind, from, to time.Duration, session, subagent, item string) AgentSpan {
+	return AgentSpan{ID: id, Start: storeT0.Add(from), End: storeT0.Add(to), Machine: "mini", Harness: "claude", Session: session,
+		Subagent: subagent, Kind: kind, Source: SpanTranscript, Item: item, Phase: UsageWork}
 }
 
 func TestStoreTimeOfItem(t *testing.T) {
 	s := open(t)
-	paths, _ := filepath.Glob(filepath.Join("..", "contract", "fixtures", "agent-span", "*.json"))
+	paths, _ := filepath.Glob(filepath.Join("..", "..", "contract", "fixtures", "agent-span", "*.json"))
 	if len(paths) == 0 {
 		t.Fatal("no agent-span fixtures")
 	}
@@ -75,7 +73,7 @@ func TestStoreTimeOfItem(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var sp wire.AgentSpan
+		var sp AgentSpan
 		if err := json.Unmarshal(data, &sp); err != nil {
 			t.Fatal(err)
 		}
@@ -86,7 +84,7 @@ func TestStoreTimeOfItem(t *testing.T) {
 
 func TestStoreTimeEpicWall(t *testing.T) {
 	want := fixture(t, "agent-time-page", "epic-wall.json")
-	var page wire.AgentTimePage
+	var page AgentTimePage
 	if err := json.Unmarshal(want, &page); err != nil {
 		t.Fatal(err)
 	}
@@ -98,12 +96,12 @@ func TestStoreTimeEpicWall(t *testing.T) {
 
 func TestStoreTimeTreeNotTied(t *testing.T) {
 	s := open(t)
-	sub := tspan("claude:a", wire.SpanModel, 0, 10*time.Second, "s1", "", "OVERSIRE-2")
+	sub := tspan("claude:a", SpanModel, 0, 10*time.Second, "s1", "", "OVERSIRE-2")
 	sub.ParentItem = "OVERSIRE-1"
-	none := tspan("claude:c", wire.SpanModel, 10*time.Second, 12*time.Second, "s1", "", "")
-	onlyParent := tspan("claude:b", wire.SpanTool, 15*time.Second, 20*time.Second, "s1", "", "")
+	none := tspan("claude:c", SpanModel, 10*time.Second, 12*time.Second, "s1", "", "")
+	onlyParent := tspan("claude:b", SpanTool, 15*time.Second, 20*time.Second, "s1", "", "")
 	onlyParent.ParentItem = "OVERSIRE-1"
-	other := tspan("claude:d", wire.SpanModel, 0, time.Minute, "s9", "", "")
+	other := tspan("claude:d", SpanModel, 0, time.Minute, "s9", "", "")
 	addSpans(t, s, sub, onlyParent, none, other)
 
 	p := timeOf(t, s, TimeQuery{Item: "OVERSIRE-1", Tree: true})
@@ -137,8 +135,8 @@ func notTied(t *testing.T, s *Store) int64 {
 }
 
 // member is a span of s1 on OVERSIRE-2, an item of OVERSIRE-1.
-func member(id string, from, to time.Duration) wire.AgentSpan {
-	sp := tspan(id, wire.SpanModel, from, to, "s1", "", "OVERSIRE-2")
+func member(id string, from, to time.Duration) AgentSpan {
+	sp := tspan(id, SpanModel, from, to, "s1", "", "OVERSIRE-2")
 	sp.ParentItem = "OVERSIRE-1"
 	return sp
 }
@@ -146,9 +144,9 @@ func member(id string, from, to time.Duration) wire.AgentSpan {
 func TestStoreTimeTreeNotTiedOnlyInTheWindow(t *testing.T) {
 	s := open(t)
 	addSpans(t, s, member("claude:m1", time.Hour, time.Hour+20*time.Minute), member("claude:m2", time.Hour+40*time.Minute, 2*time.Hour),
-		tspan("claude:before", wire.SpanModel, 0, time.Minute, "s1", "", ""),
-		tspan("claude:in", wire.SpanModel, time.Hour+30*time.Minute, time.Hour+32*time.Minute, "s1", "", ""),
-		tspan("claude:after", wire.SpanModel, 5*time.Hour, 5*time.Hour+time.Minute, "s1", "", ""))
+		tspan("claude:before", SpanModel, 0, time.Minute, "s1", "", ""),
+		tspan("claude:in", SpanModel, time.Hour+30*time.Minute, time.Hour+32*time.Minute, "s1", "", ""),
+		tspan("claude:after", SpanModel, 5*time.Hour, 5*time.Hour+time.Minute, "s1", "", ""))
 	if got := notTied(t, s); got != (2 * time.Minute).Milliseconds() {
 		t.Fatalf("not tied %d ms", got)
 	}
@@ -157,15 +155,13 @@ func TestStoreTimeTreeNotTiedOnlyInTheWindow(t *testing.T) {
 func TestStoreTimeTreeNotTiedWindowFromActions(t *testing.T) {
 	s := open(t)
 	addSpans(t, s, member("claude:m1", time.Hour, 2*time.Hour),
-		tspan("claude:in", wire.SpanModel, 2*time.Hour+45*time.Minute, 2*time.Hour+47*time.Minute, "s1", "", ""),
-		tspan("claude:after", wire.SpanModel, 3*time.Hour+30*time.Minute, 3*time.Hour+31*time.Minute, "s1", "", ""))
+		tspan("claude:in", SpanModel, 2*time.Hour+45*time.Minute, 2*time.Hour+47*time.Minute, "s1", "", ""),
+		tspan("claude:after", SpanModel, 3*time.Hour+30*time.Minute, 3*time.Hour+31*time.Minute, "s1", "", ""))
 	created := draft("plane:1", "item.created", "OVERSIRE-2")
-	created.At, created.ParentItem, created.Actor = t0.Add(3*time.Hour), "OVERSIRE-1", "claude s1"
+	created.At, created.ParentItem, created.Actor = storeT0.Add(3*time.Hour), "OVERSIRE-1", "claude s1"
 	other := draft("plane:2", "item.updated", "OVERSIRE-2")
-	other.At, other.ParentItem, other.Actor = t0.Add(4*time.Hour), "OVERSIRE-1", "claude s9"
-	if _, err := s.Append(context.Background(), []wire.EventDraft{created, other}); err != nil {
-		t.Fatal(err)
-	}
+	other.At, other.ParentItem, other.Actor = storeT0.Add(4*time.Hour), "OVERSIRE-1", "claude s9"
+	appendRows(t, s, created, other)
 	if got := notTied(t, s); got != (2 * time.Minute).Milliseconds() {
 		t.Fatalf("not tied %d ms", got)
 	}
@@ -173,16 +169,16 @@ func TestStoreTimeTreeNotTiedWindowFromActions(t *testing.T) {
 
 func TestStoreTimeItemRow(t *testing.T) {
 	s := open(t)
-	a := tspan("claude:a", wire.SpanModel, 0, 10*time.Second, "s1", "", "OVERSIRE-5")
-	a.Tie = wire.TieSession
-	b := tspan("claude:b", wire.SpanTool, 5*time.Second, 25*time.Second, "s2", "", "OVERSIRE-5")
-	b.Tie = wire.TieTask
-	c := tspan("claude:c", wire.SpanModel, 40*time.Second, 41*time.Second, "s1", "", "OVERSIRE-5")
-	c.Tie = wire.TieSession
+	a := tspan("claude:a", SpanModel, 0, 10*time.Second, "s1", "", "OVERSIRE-5")
+	a.Tie = TieSession
+	b := tspan("claude:b", SpanTool, 5*time.Second, 25*time.Second, "s2", "", "OVERSIRE-5")
+	b.Tie = TieTask
+	c := tspan("claude:c", SpanModel, 40*time.Second, 41*time.Second, "s1", "", "OVERSIRE-5")
+	c.Tie = TieSession
 	addSpans(t, s, a, b, c)
 	p := timeOf(t, s, TimeQuery{Item: "OVERSIRE-5"})
 	r := p.Items[0]
-	if !r.First.Equal(t0) || !r.Last.Equal(t0.Add(41*time.Second)) || r.OpenMs != 41000 || r.ActiveMs != 26000 || r.Tie != wire.TieTask {
+	if !r.First.Equal(storeT0) || !r.Last.Equal(storeT0.Add(41*time.Second)) || r.OpenMs != 41000 || r.ActiveMs != 26000 || r.Tie != TieTask {
 		t.Fatalf("%+v", r)
 	}
 	if p.ActiveMs != 26000 || p.IdleMs != 15000 || p.Total.Active() != 31000 || len(p.Agents) != 2 {
@@ -192,11 +188,11 @@ func TestStoreTimeItemRow(t *testing.T) {
 
 func TestStoreTimeAgentFilter(t *testing.T) {
 	s := open(t)
-	wait := tspan("claude:w", wire.SpanSubagent, 0, 30*time.Second, "s1", "", "OVERSIRE-5")
+	wait := tspan("claude:w", SpanSubagent, 0, 30*time.Second, "s1", "", "OVERSIRE-5")
 	wait.WaitsOn = "a1"
-	addSpans(t, s, tspan("claude:m", wire.SpanModel, 0, time.Second, "s1", "", "OVERSIRE-5"), wait,
-		tspan("claude:r", wire.SpanTool, 2*time.Second, 4*time.Second, "s1", "a1", "OVERSIRE-5"),
-		tspan("claude:x", wire.SpanTool, 5*time.Second, 8*time.Second, "s1", "a2", "OVERSIRE-5"))
+	addSpans(t, s, tspan("claude:m", SpanModel, 0, time.Second, "s1", "", "OVERSIRE-5"), wait,
+		tspan("claude:r", SpanTool, 2*time.Second, 4*time.Second, "s1", "a1", "OVERSIRE-5"),
+		tspan("claude:x", SpanTool, 5*time.Second, 8*time.Second, "s1", "a2", "OVERSIRE-5"))
 	lanes := func(agent string) []string {
 		var out []string
 		for _, a := range timeOf(t, s, TimeQuery{Item: "OVERSIRE-5", Agent: agent}).Agents {
@@ -207,13 +203,13 @@ func TestStoreTimeAgentFilter(t *testing.T) {
 	if got := lanes(""); !reflect.DeepEqual(got, []string{"", "a1", "a2"}) {
 		t.Fatalf("all %v", got)
 	}
-	if got := lanes(wire.AgentMain); !reflect.DeepEqual(got, []string{""}) {
+	if got := lanes(AgentMain); !reflect.DeepEqual(got, []string{""}) {
 		t.Fatalf("main %v", got)
 	}
 	if got := lanes("a1"); !reflect.DeepEqual(got, []string{"a1"}) {
 		t.Fatalf("a1 %v", got)
 	}
-	main := timeOf(t, s, TimeQuery{Item: "OVERSIRE-5", Agent: wire.AgentMain})
+	main := timeOf(t, s, TimeQuery{Item: "OVERSIRE-5", Agent: AgentMain})
 	if main.Agents[0].Spans != 2 || main.Total.Active() != 1000 {
 		t.Fatalf("the wait on a subagent counts: %+v", main.Agents[0])
 	}
@@ -221,23 +217,23 @@ func TestStoreTimeAgentFilter(t *testing.T) {
 
 func TestStoreTimeRange(t *testing.T) {
 	s := open(t)
-	addSpans(t, s, tspan("claude:m", wire.SpanModel, 0, 10*time.Second, "s1", "", "OVERSIRE-5"),
-		tspan("claude:n", wire.SpanModel, 20*time.Second, 30*time.Second, "s1", "", "OVERSIRE-5"))
-	p := timeOf(t, s, TimeQuery{Item: "OVERSIRE-5", Since: t0.Add(5 * time.Second), Until: t0.Add(25 * time.Second)})
-	if p.Total.Model != 10000 || !p.First.Equal(t0.Add(5*time.Second)) || !p.Last.Equal(t0.Add(25*time.Second)) || p.OpenMs != 20000 {
+	addSpans(t, s, tspan("claude:m", SpanModel, 0, 10*time.Second, "s1", "", "OVERSIRE-5"),
+		tspan("claude:n", SpanModel, 20*time.Second, 30*time.Second, "s1", "", "OVERSIRE-5"))
+	p := timeOf(t, s, TimeQuery{Item: "OVERSIRE-5", Since: storeT0.Add(5 * time.Second), Until: storeT0.Add(25 * time.Second)})
+	if p.Total.Model != 10000 || !p.First.Equal(storeT0.Add(5*time.Second)) || !p.Last.Equal(storeT0.Add(25*time.Second)) || p.OpenMs != 20000 {
 		t.Fatalf("%+v", p)
 	}
 }
 
 func TestStoreTimeLongestAndWaits(t *testing.T) {
 	s := open(t)
-	bash := tspan("claude:bash", wire.SpanMachine, 0, 60*time.Second, "s1", "", "OVERSIRE-5")
+	bash := tspan("claude:bash", SpanMachine, 0, 60*time.Second, "s1", "", "OVERSIRE-5")
 	bash.Sub = "test"
-	perm := tspan("hook:p", wire.SpanYou, time.Second, 5*time.Second, "s1", "", "OVERSIRE-5")
+	perm := tspan("hook:p", SpanYou, time.Second, 5*time.Second, "s1", "", "OVERSIRE-5")
 	perm.Sub, perm.Name = "approval", "Bash"
-	ask := tspan("claude:q", wire.SpanYou, 70*time.Second, 90*time.Second, "s1", "", "OVERSIRE-5")
+	ask := tspan("claude:q", SpanYou, 70*time.Second, 90*time.Second, "s1", "", "OVERSIRE-5")
 	ask.Sub, ask.Name = "question", "AskUserQuestion"
-	review := tspan("cmd:r", wire.SpanRemote, 100*time.Second, 110*time.Second, "s1", "", "OVERSIRE-5")
+	review := tspan("cmd:r", SpanRemote, 100*time.Second, 110*time.Second, "s1", "", "OVERSIRE-5")
 	review.Sub, review.Host = "review", "github.com"
 	addSpans(t, s, bash, perm, ask, review)
 	p := timeOf(t, s, TimeQuery{Item: "OVERSIRE-5"})

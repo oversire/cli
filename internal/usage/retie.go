@@ -1,4 +1,4 @@
-package events
+package usage
 
 import (
 	"cmp"
@@ -15,8 +15,6 @@ import (
 
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/store"
-	"github.com/oversire/cli/internal/usage"
-	"github.com/oversire/cli/wire"
 )
 
 // RetieResult counts the sessions that changed, and the span rows and the usage rows that changed.
@@ -25,11 +23,11 @@ type RetieResult struct{ Sessions, Spans, Usage int }
 // retieData holds what each session of a pass reads: the epic index, the epics and the project of each epic.
 type retieData struct {
 	ep       *epicIndex
-	epics    []usage.Epic
+	epics    []Epic
 	projects map[string]string
 }
 
-func (s *UsageStore) retieData(ctx context.Context) (*retieData, error) {
+func (s *Store) retieData(ctx context.Context) (*retieData, error) {
 	ep, err := s.loadEpics(ctx)
 	if err != nil {
 		return nil, err
@@ -63,7 +61,7 @@ func (s *UsageStore) retieData(ctx context.Context) (*retieData, error) {
 		}
 	}
 	for _, k := range keys {
-		d.epics = append(d.epics, usage.Epic{Key: k, Hex: hex[k]})
+		d.epics = append(d.epics, Epic{Key: k, Hex: hex[k]})
 	}
 	return d, rows.Err()
 }
@@ -71,10 +69,10 @@ func (s *UsageStore) retieData(ctx context.Context) (*retieData, error) {
 // project gives the project of an epic from its rows, else the prefix of the key.
 func (d *retieData) project(item string) string { return cmp.Or(d.projects[item], keyProject(item)) }
 
-// Retie applies the tie rules (usage.Infer) to the sessions again, and gives their usage rows the item of their spans.
+// Retie applies the tie rules (Infer) to the sessions again, and gives their usage rows the item of their spans.
 // It skips a session whose last span ended before Keep: retention removed its clues. It publishes no rows and queues
 // no outbox row. A context error stops the pass and keeps the sessions that are done.
-func (s *UsageStore) Retie(ctx context.Context, sessions []string) (RetieResult, error) {
+func (s *Store) Retie(ctx context.Context, sessions []string) (RetieResult, error) {
 	var res RetieResult
 	if len(sessions) == 0 {
 		return res, nil
@@ -102,7 +100,7 @@ func (s *UsageStore) Retie(ctx context.Context, sessions []string) (RetieResult,
 }
 
 // RetieAll runs Retie over each session within Keep with a span that is not exact, or a usage row with no item.
-func (s *UsageStore) RetieAll(ctx context.Context) (RetieResult, error) {
+func (s *Store) RetieAll(ctx context.Context) (RetieResult, error) {
 	cut := s.clock().Add(-Keep).UnixMilli()
 	rows, err := s.telemetry.Read(ctx).QueryContext(ctx, `SELECT session FROM spans GROUP BY session HAVING MAX(end_ms) >= ?
 		AND SUM(item IS NULL OR tie IN ('parent', 'epic', 'action', 'keys', 'created', 'orchestrator', 'carry', 'manual')) > 0
@@ -128,16 +126,16 @@ func (s *UsageStore) RetieAll(ctx context.Context) (RetieResult, error) {
 
 type usageTie struct {
 	id, subagent, task, item string
-	tie                      wire.SpanTie
+	tie                      SpanTie
 	atMs                     int64
 }
 
 type tieChange struct {
 	id, item string
-	tie      wire.SpanTie
+	tie      SpanTie
 }
 
-func (s *UsageStore) retieSession(ctx context.Context, d *retieData, session string, cut time.Time) (spanN, usageN int, err error) {
+func (s *Store) retieSession(ctx context.Context, d *retieData, session string, cut time.Time) (spanN, usageN int, err error) {
 	p, err := s.planSession(ctx, d, session, cut, nil)
 	if err != nil || p == nil || len(p.spanChanges)+len(p.usageChanges) == 0 {
 		return 0, 0, err
@@ -150,7 +148,7 @@ func (s *UsageStore) retieSession(ctx context.Context, d *retieData, session str
 
 // tiePlan holds the rows of one session and the tie changes that the rules give.
 type tiePlan struct {
-	spans        []wire.AgentSpan
+	spans        []AgentSpan
 	usage        []usageTie
 	spanChanges  []tieChange
 	usageChanges []tieChange
@@ -158,7 +156,7 @@ type tiePlan struct {
 
 // planSession applies the rules to the session, with the stored manual rows and then extra. It writes nothing.
 // It gives nil when the session has no span, or when its last span ended before cut.
-func (s *UsageStore) planSession(ctx context.Context, d *retieData, session string, cut time.Time, extra []usage.Manual) (*tiePlan, error) {
+func (s *Store) planSession(ctx context.Context, d *retieData, session string, cut time.Time, extra []Manual) (*tiePlan, error) {
 	spans, _, _, err := s.Spans(ctx, SpanFilter{Session: session})
 	if err != nil || len(spans) == 0 {
 		return nil, err
@@ -172,7 +170,7 @@ func (s *UsageStore) planSession(ctx context.Context, d *retieData, session stri
 	if last.Before(cut) {
 		return nil, nil
 	}
-	in := usage.Session{Spans: spans, Epics: d.epics, Homes: d.ep, Tasks: map[string]string{}}
+	in := Session{Spans: spans, Epics: d.epics, Homes: d.ep, Tasks: map[string]string{}}
 	if in.Actions, err = s.sessionActions(ctx, spans[0].Harness+" "+session); err != nil {
 		return nil, err
 	}
@@ -189,11 +187,11 @@ func (s *UsageStore) planSession(ctx context.Context, d *retieData, session stri
 			in.Tasks[u.subagent] = u.task
 		}
 	}
-	return newTiePlan(spans, tokens, usage.Infer(in)), nil
+	return newTiePlan(spans, tokens, Infer(in)), nil
 }
 
 // newTiePlan gives the changes of the usage rows that follow from the span changes.
-func newTiePlan(spans []wire.AgentSpan, tokens []usageTie, changes []usage.Change) *tiePlan {
+func newTiePlan(spans []AgentSpan, tokens []usageTie, changes []Change) *tiePlan {
 	final := make(map[string]tieChange, len(spans))
 	for _, sp := range spans {
 		final[sp.ID] = tieChange{sp.ID, sp.Item, sp.Tie}
@@ -204,7 +202,7 @@ func newTiePlan(spans []wire.AgentSpan, tokens []usageTie, changes []usage.Chang
 		final[c.ID] = p.spanChanges[i]
 	}
 	for _, u := range tokens {
-		if (u.item != "" && u.tie == "") || (u.tie.Fixed() && u.tie != wire.TieManual) {
+		if (u.item != "" && u.tie == "") || (u.tie.Fixed() && u.tie != TieManual) {
 			continue
 		}
 		to, ok := final[u.id]
@@ -219,11 +217,11 @@ func newTiePlan(spans []wire.AgentSpan, tokens []usageTie, changes []usage.Chang
 }
 
 // holder gives the tie of the shortest counted span of the lane of u that holds its time, or no tie.
-func holder(spans []wire.AgentSpan, final map[string]tieChange, u usageTie) tieChange {
-	var best *wire.AgentSpan
+func holder(spans []AgentSpan, final map[string]tieChange, u usageTie) tieChange {
+	var best *AgentSpan
 	for i := range spans {
 		sp := &spans[i]
-		if sp.Subagent != u.subagent || sp.Kind == wire.SpanSubagent || sp.Start.UnixMilli() > u.atMs || sp.End.UnixMilli() < u.atMs {
+		if sp.Subagent != u.subagent || sp.Kind == SpanSubagent || sp.Start.UnixMilli() > u.atMs || sp.End.UnixMilli() < u.atMs {
 			continue
 		}
 		if best == nil || sp.End.Sub(sp.Start) < best.End.Sub(best.Start) {
@@ -237,7 +235,7 @@ func holder(spans []wire.AgentSpan, final map[string]tieChange, u usageTie) tieC
 	return tieChange{u.id, t.item, t.tie}
 }
 
-func (s *UsageStore) writeTies(ctx context.Context, d *retieData, spans, usage []tieChange) error {
+func (s *Store) writeTies(ctx context.Context, d *retieData, spans, usage []tieChange) error {
 	err := s.telemetry.Tx(ctx, func(tx *store.Tx) error {
 		for _, table := range []struct {
 			name string
@@ -263,22 +261,22 @@ func (s *UsageStore) writeTies(ctx context.Context, d *retieData, spans, usage [
 		return fmt.Errorf("events: write the ties: %w", err)
 	}
 	if len(usage) > 0 {
-		s.usageChanged()
+		s.Invalidate()
 	}
 	return nil
 }
 
 // sessionActions gives the agent item rows of the actor "<harness> <session>".
-func (s *UsageStore) sessionActions(ctx context.Context, actor string) ([]usage.Action, error) {
+func (s *Store) sessionActions(ctx context.Context, actor string) ([]Action, error) {
 	rows, err := s.core.Read(ctx).QueryContext(ctx, `SELECT at, kind, item, COALESCE(parent_item, '') FROM events
 		WHERE actor = ? AND actor_type = 'agent' AND item IS NOT NULL AND item <> '' ORDER BY at, seq`, actor)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []usage.Action
+	var out []Action
 	for rows.Next() {
-		var a usage.Action
+		var a Action
 		var at int64
 		if err := rows.Scan(&at, &a.Kind, &a.Item, &a.ParentItem); err != nil {
 			return nil, err
@@ -300,7 +298,7 @@ type manualPayload struct {
 }
 
 // sessionManual gives the manual tie rows of the session in row order.
-func (s *UsageStore) sessionManual(ctx context.Context, session string) ([]usage.Manual, error) {
+func (s *Store) sessionManual(ctx context.Context, session string) ([]Manual, error) {
 	rows, err := s.core.Read(ctx).QueryContext(ctx, `SELECT at, kind, COALESCE(item, ''), payload FROM events
 		WHERE kind IN ('item.time_tied', 'item.time_untied') AND json_valid(payload) AND json_extract(payload, '$.session') = ?
 		ORDER BY seq`, session)
@@ -308,7 +306,7 @@ func (s *UsageStore) sessionManual(ctx context.Context, session string) ([]usage
 		return nil, err
 	}
 	defer rows.Close()
-	var out []usage.Manual
+	var out []Manual
 	for rows.Next() {
 		var at int64
 		var kind, item, payload string
@@ -319,7 +317,7 @@ func (s *UsageStore) sessionManual(ctx context.Context, session string) ([]usage
 		if json.Unmarshal([]byte(payload), &p) != nil {
 			continue
 		}
-		m := usage.Manual{At: time.UnixMilli(at).UTC(), Item: item, Agent: p.Agent, Untie: kind == "item.time_untied"}
+		m := Manual{At: time.UnixMilli(at).UTC(), Item: item, Agent: p.Agent, Untie: kind == "item.time_untied"}
 		m.Since, _ = time.Parse(time.RFC3339Nano, p.Since)
 		m.Until, _ = time.Parse(time.RFC3339Nano, p.Until)
 		out = append(out, m)
@@ -327,7 +325,7 @@ func (s *UsageStore) sessionManual(ctx context.Context, session string) ([]usage
 	return out, rows.Err()
 }
 
-func (s *UsageStore) sessionUsage(ctx context.Context, session string) ([]usageTie, error) {
+func (s *Store) sessionUsage(ctx context.Context, session string) ([]usageTie, error) {
 	rows, err := s.telemetry.Read(ctx).QueryContext(ctx, `SELECT id, at, COALESCE(subagent, ''), COALESCE(subagent_task, ''), COALESCE(item, ''),
 		COALESCE(tie, '') FROM usage WHERE session = ?`, session)
 	if err != nil {
@@ -341,7 +339,7 @@ func (s *UsageStore) sessionUsage(ctx context.Context, session string) ([]usageT
 		if err := rows.Scan(&u.id, &u.atMs, &u.subagent, &u.task, &u.item, &tie); err != nil {
 			return nil, err
 		}
-		u.tie = wire.SpanTie(tie)
+		u.tie = SpanTie(tie)
 		out = append(out, u)
 	}
 	return out, rows.Err()
@@ -359,7 +357,7 @@ func ActorSession(actor string) (harness, session string, ok bool) {
 // Retier ties the touched sessions again on the home daemon (OVERSIRE-928). New span rows, new usage rows, agent item rows
 // and manual tie rows touch their session.
 type Retier struct {
-	store     *UsageStore
+	store     *Store
 	member    func() bool
 	statePath string
 	log       *slog.Logger
@@ -376,19 +374,19 @@ type Retier struct {
 	phaseFn  PhaseFunc
 }
 
-func NewRetier(store *UsageStore, member func() bool, statePath string, log *slog.Logger) *Retier {
+func NewRetier(store *Store, member func() bool, statePath string, log *slog.Logger) *Retier {
 	if log == nil {
 		log = slog.Default()
 	}
 	r := &Retier{store: store, member: member, statePath: statePath, log: log, wait: 5 * time.Second, most: time.Minute,
 		touched: map[string]bool{}, poke: make(chan struct{}, 1)}
 	r.cancel = append(r.cancel,
-		store.SubscribeSpans(func(rows []wire.AgentSpan) {
+		store.SubscribeSpans(func(rows []AgentSpan) {
 			for _, sp := range rows {
 				r.Touch(sp.Session)
 			}
 		}),
-		store.SubscribeUsage(func(rows []wire.TokenUsage) {
+		store.SubscribeUsage(func(rows []TokenUsage) {
 			for _, u := range rows {
 				r.Touch(u.Session)
 			}
@@ -482,9 +480,9 @@ func (r *Retier) Run(ctx context.Context) error {
 			}
 			res, err := r.store.Retie(ctx, sessions)
 			if err != nil && ctx.Err() == nil {
-				r.log.Warn("events: tie the sessions again", "sessions", len(sessions), "err", err)
+				r.log.WarnContext(ctx, "events: tie the sessions again", "sessions", len(sessions), "err", err)
 			} else if res.Spans+res.Usage > 0 {
-				r.log.Debug("events: tied the sessions again", "sessions", res.Sessions, "spans", res.Spans, "usage", res.Usage)
+				r.log.DebugContext(ctx, "events: tied the sessions again", "sessions", res.Sessions, "spans", res.Spans, "usage", res.Usage)
 			}
 		}
 	}
@@ -500,12 +498,12 @@ type retieState struct {
 func (r *Retier) fullPass(ctx context.Context) bool {
 	var st retieState
 	if b, err := os.ReadFile(r.statePath); err == nil {
-		json.Unmarshal(b, &st)
+		_ = json.Unmarshal(b, &st) // a broken file is an old state
 	} else if !errors.Is(err, os.ErrNotExist) {
-		r.log.Warn("events: read the tie state", "err", err)
+		r.log.WarnContext(ctx, "events: read the tie state", "err", err)
 	}
 	rulesNow, phasesNow := st.Rules, st.Phases
-	rulesOld := rulesNow < usage.RulesVersion
+	rulesOld := rulesNow < RulesVersion
 	phaseOld := r.phaseVer > 0 && phasesNow < r.phaseVer
 	if !rulesOld && !phaseOld {
 		return true
@@ -515,13 +513,13 @@ func (r *Retier) fullPass(ctx context.Context) bool {
 		res, err := r.store.RetieAll(ctx)
 		if err != nil {
 			if ctx.Err() == nil {
-				r.log.Warn("events: tie all sessions again", "err", err)
+				r.log.WarnContext(ctx, "events: tie all sessions again", "err", err)
 			}
 			return false
 		}
-		r.log.Info("events: tied all sessions again", "rules", usage.RulesVersion, "sessions", res.Sessions, "spans", res.Spans,
+		r.log.InfoContext(ctx, "events: tied all sessions again", "rules", RulesVersion, "sessions", res.Sessions, "spans", res.Spans,
 			"usage", res.Usage, "took", time.Since(start).Round(time.Millisecond))
-		rulesNow = usage.RulesVersion
+		rulesNow = RulesVersion
 		r.saveState(retieState{Rules: rulesNow, Phases: phasesNow})
 	}
 	if phaseOld {
@@ -529,16 +527,16 @@ func (r *Retier) fullPass(ctx context.Context) bool {
 		res, err := r.store.Rephase(ctx, r.phaseFn)
 		if err != nil {
 			if ctx.Err() == nil {
-				r.log.Warn("events: give all subagents their phase again", "err", err)
+				r.log.WarnContext(ctx, "events: give all subagents their phase again", "err", err)
 			}
 			return false
 		}
-		r.log.Info("events: gave all subagents their phase again", "phases", r.phaseVer, "subagents", res.Subagents,
+		r.log.InfoContext(ctx, "events: gave all subagents their phase again", "phases", r.phaseVer, "subagents", res.Subagents,
 			"usage", res.Usage, "spans", res.Spans, "took", time.Since(start).Round(time.Millisecond))
 		phasesNow = r.phaseVer
 		r.saveState(retieState{Rules: rulesNow, Phases: phasesNow})
 	}
-	return rulesNow >= usage.RulesVersion && (r.phaseVer == 0 || phasesNow >= r.phaseVer)
+	return rulesNow >= RulesVersion && (r.phaseVer == 0 || phasesNow >= r.phaseVer)
 }
 
 func (r *Retier) saveState(st retieState) {
