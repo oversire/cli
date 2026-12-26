@@ -37,7 +37,7 @@ type Sessions interface {
 	Get(id string) (wire.DaemonSession, bool)
 }
 
-// TokenFiller adds the token counts to a draft of a session (usage.Capture).
+// TokenFiller adds the token counts to a draft of a session (transcript.Capture).
 type TokenFiller interface {
 	Fill(ctx context.Context, d *wire.EventDraft, s wire.DaemonSession)
 }

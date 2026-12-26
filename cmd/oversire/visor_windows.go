@@ -12,7 +12,7 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/usage"
+	"github.com/oversire/cli/internal/usage/transcript"
 )
 
 // agent-visor does not run on Windows. The daemon there has no oversire runtime.
@@ -39,8 +39,8 @@ func (*localSessions) AccountLogins(agentaccount.Prober) agentaccount.MachineLog
 func (*localSessions) OnVisorEvent(func(agentvisor.Event))                          {}
 func (*localSessions) SessionAccounts() agentaccount.VisorSessions                  { return nil }
 
-func (*localSessions) OnUsage(session.UsageSink)            {}
-func (*localSessions) SessionUsage() usage.VisorUsageReader { return nil }
+func (*localSessions) OnUsage(session.UsageSink)                 {}
+func (*localSessions) SessionUsage() transcript.VisorUsageReader { return nil }
 
 func idleRuntime() runtime.Runtime { return nil }
 

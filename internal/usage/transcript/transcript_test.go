@@ -1,4 +1,4 @@
-package usage
+package transcript
 
 import (
 	"context"
@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
+	agentwire "github.com/trebi-ai/agent-wire"
 	_ "modernc.org/sqlite"
 
-	agentwire "github.com/trebi-ai/agent-wire"
-
-	"github.com/oversire/cli/ticket"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/usage"
 )
 
 const (
@@ -93,13 +93,7 @@ func openCodeDB(t *testing.T, r *rig) string {
 	return path
 }
 
-func (r *rig) resetTranscriptStore() {
-	r.store.rows = map[string]wire.TokenUsage{}
-	r.store.spans = map[string]wire.AgentSpan{}
-	r.store.n, r.store.nSpan = 0, 0
-}
-
-func (r *rig) transcriptRow(id string) wire.TokenUsage {
+func (r *rig) transcriptRow(id string) usage.TokenUsage {
 	r.t.Helper()
 	u, ok := r.store.rows[id]
 	if !ok {
@@ -108,7 +102,7 @@ func (r *rig) transcriptRow(id string) wire.TokenUsage {
 	return u
 }
 
-func (r *rig) transcriptSpan(id string) wire.AgentSpan {
+func (r *rig) transcriptSpan(id string) usage.AgentSpan {
 	r.t.Helper()
 	sp, ok := r.store.spans[id]
 	if !ok {
@@ -151,7 +145,7 @@ func TestCaptureCodexRowsAndSpans(t *testing.T) {
 	r.clock = fixtureNow
 	data := fixtureText(t, "codex", "rollout-main.jsonl")
 	r.writeCodex(t, "2026-12-17T10-00-00", testCodexMain, data, fixtureMod)
-	r.book[testCodexMain] = wire.DaemonSession{Harness: "codex", Runtime: "orca", Key: "work:CAR-18", Profile: "builder",
+	r.book[testCodexMain] = session.DaemonSession{Harness: "codex", Runtime: "orca", Key: "work:CAR-18", Profile: "builder",
 		Account: "codex:team", Cwd: "/work/app"}
 	r.scan(r.capture(), false)
 	if len(r.store.rows) != 3 {
@@ -159,21 +153,21 @@ func TestCaptureCodexRowsAndSpans(t *testing.T) {
 	}
 	u := r.transcriptRow("codex:resp-1")
 	if u.Harness != "codex" || u.Model != "model-a" || u.Session != testCodexMain || u.Runtime != "orca" || u.Agent != "builder" ||
-		u.ObservedAccount != "codex:team" || u.Item != "CAR-18" || u.Role != "work" || u.Phase != wire.UsageWork {
+		u.ObservedAccount != "codex:team" || u.Item != "CAR-18" || u.Role != "work" || u.Phase != usage.UsageWork {
 		t.Fatalf("row %+v", u)
 	}
-	if want := (wire.TokenCounts{Input: 800, Output: 100, CacheRead: 200, CacheWrite5m: 50, Reasoning: 20}); u.Tokens != want {
+	if want := (usage.TokenCounts{Input: 800, Output: 100, CacheRead: 200, CacheWrite5m: 50, Reasoning: 20}); u.Tokens != want {
 		t.Fatalf("tokens %+v, want %+v", u.Tokens, want)
 	}
-	if r.transcriptRow("codex:resp-2").Tokens != (wire.TokenCounts{Input: 500, Output: 50, Reasoning: 10}) {
+	if r.transcriptRow("codex:resp-2").Tokens != (usage.TokenCounts{Input: 500, Output: 50, Reasoning: 10}) {
 		t.Fatalf("resp-2: %+v", r.store.rows["codex:resp-2"])
 	}
-	if r.transcriptRow("codex:resp-3").Tokens != (wire.TokenCounts{Input: 300, Output: 30, Reasoning: 5}) {
+	if r.transcriptRow("codex:resp-3").Tokens != (usage.TokenCounts{Input: 300, Output: 30, Reasoning: 5}) {
 		t.Fatalf("resp-3: %+v", r.store.rows["codex:resp-3"])
 	}
 	model := r.transcriptSpan("codex:" + testCodexMain + ":resp-1")
-	if model.Kind != wire.SpanModel || model.Sub != "response" || model.Model != "model-a" || model.OutputTokens != 100 ||
-		model.Turn != 1 || model.Source != wire.SpanTranscript || model.Session != testCodexMain {
+	if model.Kind != usage.SpanModel || model.Sub != "response" || model.Model != "model-a" || model.OutputTokens != 100 ||
+		model.Turn != 1 || model.Source != usage.SpanTranscript || model.Session != testCodexMain {
 		t.Fatalf("model span %+v", model)
 	}
 	if !model.Start.Equal(time.Date(2026, 12, 17, 10, 0, 2, 50_000_000, time.UTC)) ||
@@ -181,15 +175,15 @@ func TestCaptureCodexRowsAndSpans(t *testing.T) {
 		t.Fatalf("model interval %s %s", model.Start, model.End)
 	}
 	shell := r.transcriptSpan("codex:" + testCodexMain + ":call-shell")
-	if shell.Kind != wire.SpanMachine || shell.Sub != "other" || shell.Name != "ls" || shell.Source != wire.SpanTranscript {
+	if shell.Kind != usage.SpanMachine || shell.Sub != "other" || shell.Name != "ls" || shell.Source != usage.SpanTranscript {
 		t.Fatalf("shell span %+v", shell)
 	}
 	write := r.transcriptSpan("codex:" + testCodexMain + ":call-write")
-	if write.Kind != wire.SpanMachine || write.Sub != "other" {
+	if write.Kind != usage.SpanMachine || write.Sub != "other" {
 		t.Fatalf("write_stdin span %+v", write)
 	}
 	spawn := r.transcriptSpan("codex:" + testCodexMain + ":call-spawn")
-	if spawn.Kind != wire.SpanSubagent || spawn.WaitsOn != testCodexSub {
+	if spawn.Kind != usage.SpanSubagent || spawn.WaitsOn != testCodexSub {
 		t.Fatalf("spawn span %+v", spawn)
 	}
 	state, _ := os.ReadFile(r.statePth)
@@ -208,10 +202,10 @@ func TestCaptureOMPRowsAndSpans(t *testing.T) {
 		t.Fatalf("rows %d: %+v", len(r.store.rows), r.store.rows)
 	}
 	u := r.transcriptRow("omp:resp-1")
-	if u.Harness != "omp" || u.Model != "model-a" || u.Session != testOMPMain || u.Phase != wire.UsageOther {
+	if u.Harness != "omp" || u.Model != "model-a" || u.Session != testOMPMain || u.Phase != usage.UsageOther {
 		t.Fatalf("row %+v", u)
 	}
-	if want := (wire.TokenCounts{Input: 100, Output: 20, CacheRead: 10, CacheWrite5m: 5, Reasoning: 4}); u.Tokens != want {
+	if want := (usage.TokenCounts{Input: 100, Output: 20, CacheRead: 10, CacheWrite5m: 5, Reasoning: 4}); u.Tokens != want {
 		t.Fatalf("tokens %+v, want %+v", u.Tokens, want)
 	}
 	aside := r.transcriptRow("omp:" + testOMPMain + ":mu1")
@@ -222,11 +216,11 @@ func TestCaptureOMPRowsAndSpans(t *testing.T) {
 		t.Fatal("an aside model call gave a span")
 	}
 	bash := r.transcriptSpan("omp:" + testOMPMain + ":call-bash")
-	if bash.Kind != wire.SpanMachine || bash.Sub != "test" || bash.Name != "go test" || bash.Source != wire.SpanTranscript {
+	if bash.Kind != usage.SpanMachine || bash.Sub != "test" || bash.Name != "go test" || bash.Source != usage.SpanTranscript {
 		t.Fatalf("bash span %+v", bash)
 	}
 	model := r.transcriptSpan("omp:" + testOMPMain + ":resp-1")
-	if model.Kind != wire.SpanModel || model.Model != "model-a" || model.OutputTokens != 20 {
+	if model.Kind != usage.SpanModel || model.Model != "model-a" || model.OutputTokens != 20 {
 		t.Fatalf("model span %+v", model)
 	}
 }
@@ -243,14 +237,14 @@ func TestCaptureOpenCodeRows(t *testing.T) {
 	if u.Harness != "opencode2" || u.Model != "model-a" || u.Session != "ses_main" || u.Harness == "opencode" {
 		t.Fatalf("row %+v", u)
 	}
-	if want := (wire.TokenCounts{Input: 100, Output: 24, CacheRead: 10, CacheWrite5m: 5, Reasoning: 4}); u.Tokens != want {
+	if want := (usage.TokenCounts{Input: 100, Output: 24, CacheRead: 10, CacheWrite5m: 5, Reasoning: 4}); u.Tokens != want {
 		t.Fatalf("tokens %+v, want %+v", u.Tokens, want)
 	}
 	if _, ok := r.store.rows["opencode:msg_open"]; ok {
 		t.Fatal("an open message was read before final")
 	}
 	sub := r.transcriptSpan("opencode:ses_main:call_sub")
-	if sub.Kind != wire.SpanSubagent || sub.WaitsOn != "ses_child" {
+	if sub.Kind != usage.SpanSubagent || sub.WaitsOn != "ses_child" {
 		t.Fatalf("subagent span %+v", sub)
 	}
 	if _, ok := r.store.spans["opencode:ses_main:msg_asst1"]; !ok {
@@ -312,11 +306,11 @@ func TestCaptureTranscriptSubagent(t *testing.T) {
 	r.scan(r.capture(), false)
 	u := r.transcriptRow("codex:resp-sub-1")
 	if u.Session != testCodexMain || u.Subagent != testCodexSub || u.SubagentType != "planner" ||
-		!strings.Contains(u.SubagentTask, "CAR-18") || u.Item != "CAR-18" || u.Phase != wire.UsageWork || u.Tie != wire.TieTask {
+		!strings.Contains(u.SubagentTask, "CAR-18") || u.Item != "CAR-18" || u.Phase != usage.UsageWork || u.Tie != usage.TieTask {
 		t.Fatalf("subagent row %+v", u)
 	}
 	spawn := r.transcriptSpan("codex:" + testCodexMain + ":call-spawn")
-	if spawn.Kind != wire.SpanSubagent || spawn.WaitsOn != testCodexSub {
+	if spawn.Kind != usage.SpanSubagent || spawn.WaitsOn != testCodexSub {
 		t.Fatalf("spawn span %+v", spawn)
 	}
 	model := r.transcriptSpan("codex:" + testCodexSub + ":resp-sub-1")
@@ -363,12 +357,12 @@ func TestCaptureTranscriptTies(t *testing.T) {
 	t.Run("ledger", func(t *testing.T) {
 		r := newRig(t)
 		r.clock = fixtureNow
-		r.ledger[testCodexMain] = []ticket.SessionRecord{{Key: "L-1", Session: testCodexMain, Role: "work", At: fixtureAt}}
+		r.ledger[testCodexMain] = []session.TicketSession{{Key: "L-1", Session: testCodexMain, Role: "work", At: fixtureAt}}
 		data := codexRollout(testCodexMain, "/work/app", "plain prompt", "resp-tie", fixtureAt, "")
 		r.writeCodex(t, "2026-12-17T10-00-00", testCodexMain, data, fixtureMod)
 		r.scan(r.capture(), false)
 		u := r.transcriptRow("codex:resp-tie")
-		if u.Item != "L-1" || u.Tie != wire.TieLedger || u.Role != "work" {
+		if u.Item != "L-1" || u.Tie != usage.TieLedger || u.Role != "work" {
 			t.Fatalf("row %+v", u)
 		}
 	})
@@ -379,7 +373,7 @@ func TestCaptureTranscriptTies(t *testing.T) {
 		r.writeCodex(t, "2026-12-17T10-00-00", testCodexMain, data, fixtureMod)
 		r.scan(r.capture(), false)
 		u := r.transcriptRow("codex:resp-tie")
-		if u.Item != "P-2" || u.Tie != wire.TiePrompt {
+		if u.Item != "P-2" || u.Tie != usage.TiePrompt {
 			t.Fatalf("row %+v", u)
 		}
 	})
@@ -390,7 +384,7 @@ func TestCaptureTranscriptTies(t *testing.T) {
 		r.writeCodex(t, "2026-12-17T10-00-00", testCodexMain, data, fixtureMod)
 		r.scan(r.capture(), false)
 		u := r.transcriptRow("codex:resp-tie")
-		if u.Item != "W-3" || u.Tie != wire.TieWorktree {
+		if u.Item != "W-3" || u.Tie != usage.TieWorktree {
 			t.Fatalf("row %+v", u)
 		}
 	})
@@ -401,7 +395,7 @@ func TestCaptureSkipsVisorSessions(t *testing.T) {
 		r := newRig(t)
 		r.clock = fixtureNow
 		r.writeCodex(t, "2026-12-17T10-00-00", testCodexMain, fixtureText(t, "codex", "rollout-main.jsonl"), fixtureMod)
-		r.book[testCodexMain] = wire.DaemonSession{ID: "pane", Runtime: wire.RuntimeOversire, Harness: "codex", HarnessSession: testCodexMain}
+		r.book[testCodexMain] = session.DaemonSession{ID: "pane", Runtime: agent.RuntimeOversire, Harness: "codex", HarnessSession: testCodexMain}
 		r.scan(r.capture(), false)
 		if len(r.store.rows) != 0 || len(r.store.spans) != 0 {
 			t.Fatalf("a visor session wrote rows: %+v %+v", r.store.rows, r.store.spans)
@@ -411,8 +405,8 @@ func TestCaptureSkipsVisorSessions(t *testing.T) {
 		r := newRig(t)
 		r.clock = fixtureNow
 		r.writeCodex(t, "2026-12-17T10-00-00", testCodexMain, fixtureText(t, "codex", "rollout-main.jsonl"), fixtureMod)
-		if _, err := r.store.AppendUsage(context.Background(), []wire.TokenUsage{{ID: "codex:visor-1", At: fixtureAt, Machine: "mini",
-			Harness: "codex", Model: "m", Session: testCodexMain, Phase: wire.UsageWork, Runtime: wire.RuntimeOversire}}); err != nil {
+		if _, err := r.store.AppendUsage(context.Background(), []usage.TokenUsage{{ID: "codex:visor-1", At: fixtureAt, Machine: "mini",
+			Harness: "codex", Model: "m", Session: testCodexMain, Phase: usage.UsageWork, Runtime: agent.RuntimeOversire}}); err != nil {
 			t.Fatal(err)
 		}
 		r.scan(r.capture(), false)
@@ -435,8 +429,7 @@ func TestCaptureTranscriptBackfillOnce(t *testing.T) {
 	for {
 		b, _ := os.ReadFile(r.statePth)
 		var st captureState
-		json.Unmarshal(b, &st)
-		if !st.TranscriptsBackfilled.IsZero() {
+		if json.Unmarshal(b, &st) == nil && !st.TranscriptsBackfilled.IsZero() {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -476,14 +469,14 @@ func TestCaptureAdoptsCodexHookSpan(t *testing.T) {
 		fmt.Sprintf(`{"timestamp":%q,"ordinal":6,"type":"event_msg","payload":{"type":"item_completed","thread_id":%q,"turn_id":"turn-1","started_at_ms":%d,"completed_at_ms":%d,"item":{"type":"CommandExecution","id":"call-fail","command":["/bin/bash","-lc","go test ./..."],"exit_code":1,"status":"failed"}}}`+"\n", fixtureAt.Add(2*time.Second).Format(time.RFC3339Nano), testCodexMain, fixtureAt.Add(time.Second).UnixMilli(), fixtureAt.Add(2*time.Second).UnixMilli())
 	r.writeCodex(t, "2026-12-17T10-00-00", testCodexMain, command, fixtureMod)
 	c := r.capture()
-	approvalSpan := wire.AgentSpan{ID: "hook:" + testCodexMain + ":main:1:approval", Start: fixtureAt.Add(1200 * time.Millisecond),
-		End: fixtureAt.Add(1800 * time.Millisecond), Machine: "mini", Harness: "codex", Session: testCodexMain, Kind: wire.SpanYou,
-		Sub: "approval", Name: "exec_command", Approx: true, Source: wire.SpanHook}
-	c.AddSpans([]wire.AgentSpan{approvalSpan})
+	approvalSpan := usage.AgentSpan{ID: "hook:" + testCodexMain + ":main:1:approval", Start: fixtureAt.Add(1200 * time.Millisecond),
+		End: fixtureAt.Add(1800 * time.Millisecond), Machine: "mini", Harness: "codex", Session: testCodexMain, Kind: usage.SpanYou,
+		Sub: "approval", Name: "exec_command", Approx: true, Source: usage.SpanHook}
+	c.AddSpans([]usage.AgentSpan{approvalSpan})
 	c.flushSpans(context.Background())
 	r.scan(c, false)
 	tool := r.transcriptSpan("codex:" + testCodexMain + ":call-fail")
-	if tool.Kind != wire.SpanMachine || tool.Sub != "test" || tool.Name != "go test" {
+	if tool.Kind != usage.SpanMachine || tool.Sub != "test" || tool.Name != "go test" {
 		t.Fatalf("tool span %+v", tool)
 	}
 	child := r.transcriptSpan(approvalSpan.ID)
@@ -505,7 +498,7 @@ func TestCaptureLinksOMPOrcaSession(t *testing.T) {
 	r := newRig(t)
 	r.clock = fixtureNow
 	started := fixtureAt
-	r.book["pane-1"] = wire.DaemonSession{ID: "pane-1", Harness: "omp", Runtime: wire.RuntimeOrca, Cwd: "/work/app",
+	r.book["pane-1"] = session.DaemonSession{ID: "pane-1", Harness: "omp", Runtime: agent.RuntimeOrca, Cwd: "/work/app",
 		Key: "work:CAR-18", Profile: "builder", Account: "omp:team", Prompt: "Build CAR-18", StartedAt: &started}
 	r.writeOMP(t, testOMPMain, fixtureText(t, "omp", "main.jsonl"), fixtureMod)
 	r.scan(r.capture(), false)
@@ -513,8 +506,8 @@ func TestCaptureLinksOMPOrcaSession(t *testing.T) {
 		t.Fatalf("harness session %q", got)
 	}
 	u := r.transcriptRow("omp:resp-1")
-	if u.Runtime != wire.RuntimeOrca || u.Agent != "builder" || u.ObservedAccount != "omp:team" ||
-		u.Item != "CAR-18" || u.Role != "work" || u.Tie != wire.TieSession {
+	if u.Runtime != agent.RuntimeOrca || u.Agent != "builder" || u.ObservedAccount != "omp:team" ||
+		u.Item != "CAR-18" || u.Role != "work" || u.Tie != usage.TieSession {
 		t.Fatalf("row %+v", u)
 	}
 }
@@ -523,9 +516,9 @@ func TestCaptureLinkTieBreakByPrompt(t *testing.T) {
 	r := newRig(t)
 	r.clock = fixtureNow
 	started := fixtureAt
-	r.book["pane-a"] = wire.DaemonSession{ID: "pane-a", Harness: "omp", Runtime: wire.RuntimeOrca, Cwd: "/work/app",
+	r.book["pane-a"] = session.DaemonSession{ID: "pane-a", Harness: "omp", Runtime: agent.RuntimeOrca, Cwd: "/work/app",
 		Prompt: "Deploy one", StartedAt: &started}
-	r.book["pane-b"] = wire.DaemonSession{ID: "pane-b", Harness: "omp", Runtime: wire.RuntimeOrca, Cwd: "/work/app",
+	r.book["pane-b"] = session.DaemonSession{ID: "pane-b", Harness: "omp", Runtime: agent.RuntimeOrca, Cwd: "/work/app",
 		Prompt: "Fix two", StartedAt: &started}
 	data := strings.ReplaceAll(fixtureText(t, "omp", "main.jsonl"), "<text>", "Deploy one now")
 	r.writeOMP(t, testOMPMain, data, fixtureMod)
@@ -542,9 +535,9 @@ func TestCaptureLinkSkipsTwoCandidates(t *testing.T) {
 	r := newRig(t)
 	r.clock = fixtureNow
 	started := fixtureAt
-	r.book["pane-a"] = wire.DaemonSession{ID: "pane-a", Harness: "omp", Runtime: wire.RuntimeOrca, Cwd: "/work/app",
+	r.book["pane-a"] = session.DaemonSession{ID: "pane-a", Harness: "omp", Runtime: agent.RuntimeOrca, Cwd: "/work/app",
 		Prompt: "Deploy one", StartedAt: &started}
-	r.book["pane-b"] = wire.DaemonSession{ID: "pane-b", Harness: "omp", Runtime: wire.RuntimeOrca, Cwd: "/work/app",
+	r.book["pane-b"] = session.DaemonSession{ID: "pane-b", Harness: "omp", Runtime: agent.RuntimeOrca, Cwd: "/work/app",
 		Prompt: "Fix two", StartedAt: &started}
 	data := strings.ReplaceAll(fixtureText(t, "omp", "main.jsonl"), "<text>", "Something else")
 	r.writeOMP(t, testOMPMain, data, fixtureMod)
@@ -561,7 +554,7 @@ func TestCaptureLinkSkipsSubagent(t *testing.T) {
 	r := newRig(t)
 	r.clock = fixtureNow
 	started := fixtureAt
-	r.book["pane-a"] = wire.DaemonSession{ID: "pane-a", Harness: "omp", Runtime: wire.RuntimeOrca, Cwd: "/work/app",
+	r.book["pane-a"] = session.DaemonSession{ID: "pane-a", Harness: "omp", Runtime: agent.RuntimeOrca, Cwd: "/work/app",
 		StartedAt: &started}
 	r.writeOMPSub(t, testOMPMain, "Scout", fixtureText(t, "omp", "Scout.jsonl"), fixtureMod)
 	r.scan(r.capture(), false)
@@ -574,7 +567,7 @@ func TestCaptureLinkNoLinker(t *testing.T) {
 	r := newRig(t)
 	r.clock = fixtureNow
 	started := fixtureAt
-	r.book["pane-a"] = wire.DaemonSession{ID: "pane-a", Harness: "omp", Runtime: wire.RuntimeOrca, Cwd: "/work/app",
+	r.book["pane-a"] = session.DaemonSession{ID: "pane-a", Harness: "omp", Runtime: agent.RuntimeOrca, Cwd: "/work/app",
 		StartedAt: &started}
 	r.writeOMP(t, testOMPMain, fixtureText(t, "omp", "main.jsonl"), fixtureMod)
 	r.scan(r.captureWith(lookupOnly{r.book}), false)
@@ -609,7 +602,7 @@ func TestSyncTranscriptFinal(t *testing.T) {
 			r.writeCodex(t, "2026-12-17T10-00-05", testCodexSub, subData, fixtureMod)
 			c := r.capture()
 			r.scan(c, false)
-			r.store.spans = map[string]wire.AgentSpan{}
+			r.store.spans = map[string]usage.AgentSpan{}
 			r.store.nSpan = 0
 			if len(r.store.spans) != 0 {
 				t.Fatalf("a non-final scan gave spans: %+v", r.store.spans)
@@ -630,9 +623,9 @@ func TestCaptureLinksOpenCodeIgnoresCLI(t *testing.T) {
 	r := newRig(t)
 	r.clock = fixtureNow
 	started := fixtureAt
-	r.book["cli:S1"] = wire.DaemonSession{ID: "cli:S1", Harness: "opencode", Runtime: wire.RuntimeCLI,
+	r.book["cli:S1"] = session.DaemonSession{ID: "cli:S1", Harness: "opencode", Runtime: agent.RuntimeCLI,
 		HarnessSession: "S1", UpdatedAt: fixtureNow}
-	r.book["pane-1"] = wire.DaemonSession{ID: "pane-1", Harness: "opencode", Runtime: wire.RuntimeOrca, Cwd: "/work/app",
+	r.book["pane-1"] = session.DaemonSession{ID: "pane-1", Harness: "opencode", Runtime: agent.RuntimeOrca, Cwd: "/work/app",
 		StartedAt: &started}
 	c := r.capture()
 	s, ok := c.link(agentwire.Transcript{Harness: agentwire.OpenCode}, agentwire.TranscriptInfo{ID: "S1", Started: fixtureAt, Cwd: "/work/app"}, "")
@@ -645,7 +638,7 @@ func TestCaptureLinksOpenCodeIgnoresCLI(t *testing.T) {
 
 	r2 := newRig(t)
 	r2.clock = fixtureNow
-	r2.book["pane-1"] = wire.DaemonSession{ID: "pane-1", Harness: "opencode", Runtime: wire.RuntimeOrca,
+	r2.book["pane-1"] = session.DaemonSession{ID: "pane-1", Harness: "opencode", Runtime: agent.RuntimeOrca,
 		HarnessSession: "S1", Cwd: "/work/app", StartedAt: &started}
 	if _, ok := r2.capture().link(agentwire.Transcript{Harness: agentwire.OpenCode}, agentwire.TranscriptInfo{ID: "S1", Started: fixtureAt, Cwd: "/work/app"}, ""); ok {
 		t.Fatal("linked a session that already has an Orca entry")

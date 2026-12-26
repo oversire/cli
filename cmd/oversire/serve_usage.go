@@ -9,17 +9,17 @@ import (
 
 	"github.com/oversire/cli/events"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/usage/transcript"
 	"github.com/oversire/cli/prices"
-	"github.com/oversire/cli/usage"
 )
 
 // buildUsageCapture builds the usage capture.
 func (c *cli) buildUsageCapture(ctx context.Context, p *parts) error {
 	cfg, data, local, book, capt, places := p.cfg, p.data, p.local, p.book, p.capt, p.places
 	rows, userHome, accBook := p.rows, p.userHome, p.accBook
-	usageCapture := usage.NewCapture(usage.CaptureOptions{Store: rows.Usage(), Sessions: book, Ledger: c.ledger(), Places: places, Logins: accBook,
+	usageCapture := transcript.NewCapture(transcript.CaptureOptions{Store: rows.Usage(), Sessions: book, Ledger: c.ledger(), Places: places, Logins: accBook,
 		Machine: cfg.Machine(), Projects: filepath.Join(userHome, ".claude", "projects"), ClaudeJSON: filepath.Join(userHome, ".claude.json"),
-		Transcripts: []usage.TranscriptHome{{Harness: agentwire.Claude}, {Harness: agentwire.Codex}, {Harness: agentwire.OMP}, {Harness: agentwire.OpenCode2}},
+		Transcripts: []transcript.TranscriptHome{{Harness: agentwire.Claude}, {Harness: agentwire.Codex}, {Harness: agentwire.OMP}, {Harness: agentwire.OpenCode2}},
 		StatePath:   filepath.Join(data, "usage-state.json"), Backfill: 30 * 24 * time.Hour, Visor: local.SessionUsage(), Log: c.log})
 	capt.WithTokens(usageCapture)
 	local.OnUsage(usageCapture)

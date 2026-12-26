@@ -1,4 +1,5 @@
-package usage
+// Package transcript reads the session files and the visor turns of the machine and writes the usage and span rows.
+package transcript
 
 import (
 	"cmp"
@@ -16,12 +17,11 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/digest"
 	"github.com/oversire/cli/internal/session/spankind"
 	"github.com/oversire/cli/internal/usage"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -30,7 +30,7 @@ const (
 	saveEvery = time.Second
 	// batchWindow groups the ledger records of one batch plan: they differ by milliseconds.
 	batchWindow = 2 * time.Second
-	appendChunk = wire.MaxUsageAppend
+	appendChunk = usage.MaxUsageAppend
 )
 
 var (
@@ -39,23 +39,23 @@ var (
 )
 
 type RowStore interface {
-	AppendUsage(ctx context.Context, rows []wire.TokenUsage) ([]wire.TokenUsage, error)
-	UsageSum(ctx context.Context, f usage.UsageSumFilter) (wire.TokenCounts, int, error)
+	AppendUsage(ctx context.Context, rows []usage.TokenUsage) ([]usage.TokenUsage, error)
+	UsageSum(ctx context.Context, f usage.UsageSumFilter) (usage.TokenCounts, int, error)
 	UsageModel(ctx context.Context, f usage.UsageSumFilter) (string, error)
-	AppendSpans(ctx context.Context, rows []wire.AgentSpan) ([]wire.AgentSpan, error)
-	Spans(ctx context.Context, f usage.SpanFilter) ([]wire.AgentSpan, int64, bool, error)
+	AppendSpans(ctx context.Context, rows []usage.AgentSpan) ([]usage.AgentSpan, error)
+	Spans(ctx context.Context, f usage.SpanFilter) ([]usage.AgentSpan, int64, bool, error)
 }
 
 type SessionLookup interface {
-	ByHarness(harnessSession string) (wire.DaemonSession, bool)
-	Get(id string) (wire.DaemonSession, bool)
+	ByHarness(harnessSession string) (session.DaemonSession, bool)
+	Get(id string) (session.DaemonSession, bool)
 }
 
 // SessionLinker is the part of the session book that links an Orca session to its vendor session id.
 type SessionLinker interface {
-	Unlinked(harness string, at time.Time, within time.Duration) []wire.DaemonSession
+	Unlinked(harness string, at time.Time, within time.Duration) []session.DaemonSession
 	SetHarnessSession(id, harnessSession string) bool
-	OrcaByHarness(harnessSession string) (wire.DaemonSession, bool)
+	OrcaByHarness(harnessSession string) (session.DaemonSession, bool)
 }
 
 type LedgerIndex interface {
@@ -63,7 +63,7 @@ type LedgerIndex interface {
 }
 
 type ItemPlaces interface {
-	Item(h events.Hint) string
+	Item(h event.Hint) string
 }
 
 type LoginLookup interface {
@@ -128,7 +128,7 @@ type Capture struct {
 	visorQ    []session.VisorTurn
 	visorWake chan struct{}
 	// spanQ holds the spans of AddSpans until flushSpans (guarded by qmu).
-	spanQ    []wire.AgentSpan
+	spanQ    []usage.AgentSpan
 	spanWake chan struct{}
 	// hmu guards held and heldDirty. Take it after mu, never before.
 	hmu       sync.Mutex
@@ -181,32 +181,8 @@ func (c *Capture) Kick() {
 
 // Run reads the backfill once, then scans each 2 minutes and after each Kick. It returns when ctx is done.
 func (c *Capture) Run(ctx context.Context) error {
-	c.mu.Lock()
-	c.load()
-	backfilled := !c.state.Backfilled.IsZero()
-	spansBackfilled := !c.state.SpansBackfilled.IsZero()
-	transcriptsBackfilled := !c.state.TranscriptsBackfilled.IsZero()
-	c.mu.Unlock()
-	if !backfilled || !spansBackfilled || !transcriptsBackfilled {
-		// A first backfill reads each file from the start. An older state reads each file again, for the spans.
-		// Its usage rows are repeats, and the store drops them; only the rows after the old offset are new and live.
-		if err := c.scan(ctx, !backfilled || !transcriptsBackfilled, backfilled); err != nil {
-			return c.finish(ctx, err)
-		}
-		c.mu.Lock()
-		now := c.o.Clock().UTC()
-		if !backfilled {
-			c.state.Backfilled = now
-		}
-		if !spansBackfilled {
-			c.state.SpansBackfilled = now
-		}
-		if !transcriptsBackfilled {
-			c.state.TranscriptsBackfilled = now
-		}
-		c.dirty = true
-		c.saveLocked(true)
-		c.mu.Unlock()
+	if err := c.firstRead(ctx); err != nil {
+		return c.finish(ctx, err)
 	}
 	t := time.NewTicker(scanEvery)
 	defer t.Stop()
@@ -224,10 +200,43 @@ func (c *Capture) Run(ctx context.Context) error {
 			continue
 		}
 		if err := c.scan(ctx, false, false); err != nil && ctx.Err() == nil {
-			c.o.Log.Warn("usage: scan the transcripts", "err", err)
+			c.o.Log.WarnContext(ctx, "usage: scan the transcripts", "err", err)
 		}
 		c.writeHeld(ctx)
 	}
+}
+
+// firstRead reads the backfills that the state does not have.
+func (c *Capture) firstRead(ctx context.Context) error {
+	c.mu.Lock()
+	c.load()
+	backfilled := !c.state.Backfilled.IsZero()
+	spansBackfilled := !c.state.SpansBackfilled.IsZero()
+	transcriptsBackfilled := !c.state.TranscriptsBackfilled.IsZero()
+	c.mu.Unlock()
+	if backfilled && spansBackfilled && transcriptsBackfilled {
+		return nil
+	}
+	// A first backfill reads each file from the start. An older state reads each file again, for the spans.
+	// Its usage rows are repeats, and the store drops them; only the rows after the old offset are new and live.
+	if err := c.scan(ctx, !backfilled || !transcriptsBackfilled, backfilled); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.o.Clock().UTC()
+	if !backfilled {
+		c.state.Backfilled = now
+	}
+	if !spansBackfilled {
+		c.state.SpansBackfilled = now
+	}
+	if !transcriptsBackfilled {
+		c.state.TranscriptsBackfilled = now
+	}
+	c.dirty = true
+	c.saveLocked(true)
+	return nil
 }
 
 func (c *Capture) finish(ctx context.Context, err error) error {
@@ -271,7 +280,7 @@ func (c *Capture) index() ledgerIndex {
 	return m
 }
 
-func (c *Capture) appendRows(ctx context.Context, rows []wire.TokenUsage) error {
+func (c *Capture) appendRows(ctx context.Context, rows []usage.TokenUsage) error {
 	for i := 0; i < len(rows); i += appendChunk {
 		if _, err := c.o.Store.AppendUsage(ctx, rows[i:min(i+appendChunk, len(rows))]); err != nil {
 			return err
@@ -280,9 +289,9 @@ func (c *Capture) appendRows(ctx context.Context, rows []wire.TokenUsage) error 
 	return nil
 }
 
-func (c *Capture) appendSpans(ctx context.Context, rows []wire.AgentSpan) error {
-	for i := 0; i < len(rows); i += wire.MaxSpanAppend {
-		if _, err := c.o.Store.AppendSpans(ctx, rows[i:min(i+wire.MaxSpanAppend, len(rows))]); err != nil {
+func (c *Capture) appendSpans(ctx context.Context, rows []usage.AgentSpan) error {
+	for i := 0; i < len(rows); i += usage.MaxSpanAppend {
+		if _, err := c.o.Store.AppendSpans(ctx, rows[i:min(i+usage.MaxSpanAppend, len(rows))]); err != nil {
 			return err
 		}
 	}
@@ -303,7 +312,7 @@ type messagePoint struct {
 
 // item finds the item of a point with the rules of itemTie, with no prompt keys, no edit keys and no parent.
 // It also gives the tie and the ledger record that it used, for the role.
-func (c *Capture) item(p messagePoint, s wire.DaemonSession, inBook bool, task string, recs []session.TicketSession) (string, wire.SpanTie, *session.TicketSession) {
+func (c *Capture) item(p messagePoint, s session.DaemonSession, inBook bool, task string, recs []session.TicketSession) (string, usage.SpanTie, *session.TicketSession) {
 	return c.itemTie(tieInput{At: p.At, Cwd: p.Cwd, Branch: p.Branch, Task: task, Session: s, InBook: inBook, Recs: recs})
 }
 
