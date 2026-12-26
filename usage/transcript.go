@@ -17,7 +17,7 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/events"
-	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -500,7 +500,7 @@ func (c *Capture) transcriptBook(t agentwire.Transcript, root string) (wire.Daem
 
 // transcriptTie gives the item, the tie and the ledger record of a transcript event.
 func (c *Capture) transcriptTie(t agentwire.Transcript, st transcriptState, root string, s wire.DaemonSession, inBook bool,
-	recs []ticket.SessionRecord, at time.Time) (string, wire.SpanTie, *ticket.SessionRecord) {
+	recs []session.TicketSession, at time.Time) (string, wire.SpanTie, *session.TicketSession) {
 	in := tieInput{At: at, Cwd: st.Info.Cwd, Branch: st.Info.Branch, Task: st.Info.Task, Session: s, InBook: inBook, Recs: recs,
 		PromptKeys: st.PromptKeys, EditKeys: st.EditKeys}
 	if sub := st.Info.ID != "" && st.Info.ID != root; sub {
@@ -550,7 +550,7 @@ func (c *Capture) transcriptRows(t agentwire.Transcript, st transcriptState, evs
 		}
 		var item string
 		var tie wire.SpanTie
-		var rec *ticket.SessionRecord
+		var rec *session.TicketSession
 		if t.Harness == agentwire.Claude {
 			item, tie, rec = c.item(messagePoint{At: ev.At, Cwd: st.Info.Cwd, Branch: st.Info.Branch}, s, inBook, st.Info.Task, recs)
 		} else {

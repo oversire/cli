@@ -8,9 +8,9 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/agenttime"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/session/digest"
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/wire"
 )
 
@@ -144,7 +144,7 @@ func (c *Capture) timeOf(ctx context.Context, f events.SpanFilter, since, until 
 		lanes[sp.Subagent] = append(lanes[sp.Subagent], sp)
 	}
 	for _, l := range lanes {
-		s := agenttime.Split(agenttime.Flatten(l), since, until)
+		s := usage.Split(usage.Flatten(l), since, until)
 		t.Model += s.Model
 		t.Machine += s.Machine
 		t.Remote += s.Remote
