@@ -91,6 +91,38 @@ func (r *Runner) emit(ctx context.Context, d event.Draft) {
 	}
 }
 
+// SetState changes the state of a finding, writes its event and tells the pages. by is "human", "agent" or "detector".
+func (r *Runner) SetState(ctx context.Context, id string, patch checks.VerifyFindingPatch, by string) (checks.VerifyFinding, error) {
+	before, ok, err := r.st.Get(id)
+	if err == nil && !ok {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return before, err
+	}
+	f, err := r.st.SetState(before.ID, patch, by)
+	if err != nil {
+		return f, err
+	}
+	if before.State != f.State {
+		r.emit(ctx, changedDraft(f, before.State, by, patch.Reason))
+	}
+	r.notify(f)
+	return f, nil
+}
+
+// PutAI writes the weekly AI result and tells the pages. The AI changes no state, so it writes no event row.
+func (r *Runner) PutAI(in checks.VerifyFindingsAI) (int, error) {
+	n, changed, err := r.st.PutAI(in)
+	if err != nil {
+		return 0, err
+	}
+	for _, f := range changed {
+		r.notify(f)
+	}
+	return n, nil
+}
+
 // Once runs the detectors now. A repo with less than 7 days of history gets the per-run detectors only.
 func (r *Runner) Once(ctx context.Context) (Report, error) {
 	r.mu.Lock()

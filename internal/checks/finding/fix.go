@@ -2,6 +2,7 @@ package finding
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -9,12 +10,15 @@ import (
 	"sync"
 	"unicode"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/server"
 )
+
+// ErrRefused is a fix that did not run. Its text is for the caller.
+var ErrRefused = errors.New("finding: the fix is refused")
+
+func refused(format string, a ...any) error { return refusal{ErrRefused, fmt.Sprintf(format, a...)} }
 
 const (
 	fixRunbook = "fix"
@@ -23,13 +27,13 @@ const (
 
 // FixOptions holds what a Fixer reads and calls.
 type FixOptions struct {
-	Findings *Routes // the findings, with the event and the news of a change
+	Findings *Runner // the findings, with the event and the news of a change
 	Settings *settings.Book
 	Runbook  func(id string) error // the runbook is there
 	// Review gives the review line of a project, "" when it is not known.
-	Review func(ctx context.Context, who server.Who, project string) string
-	Create func(ctx context.Context, who server.Who, project, title, body string, labels []string) (key string, err error)
-	Start  func(ctx context.Context, who server.Who, key, runbook string) (run string, err error)
+	Review func(ctx context.Context, who event.Actor, project string) string
+	Create func(ctx context.Context, who event.Actor, project, title, body string, labels []string) (key string, err error)
+	Start  func(ctx context.Context, who event.Actor, key, runbook string) (run string, err error)
 }
 
 // Fixer makes the item of a finding and starts its fix.
@@ -38,48 +42,39 @@ type Fixer struct {
 	mu sync.Mutex // one fix at a time: two calls make one item
 }
 
-func NewFixer(o FixOptions) *Fixer {
-	x := &Fixer{o: o}
-	o.Findings.prompts = x.copyPrompt
-	return x
+func NewFixer(o FixOptions) *Fixer { return &Fixer{o: o} }
+
+// FixAsk is the input of a fix. Mode is "session" (also "") or "item".
+type FixAsk struct{ ID, Project, Mode string }
+
+// FixResult is the answer of a fix. A fix that fails after the item is made also has one.
+type FixResult struct {
+	Summary string
+	Data    any
 }
 
-// Actions gives the entry of the table that fixes a finding.
-func (x *Fixer) Actions() []action.Spec {
-	arg := func(name, help string, required bool) action.Arg {
-		return action.Arg{Name: name, Type: action.String, Help: help, Required: required}
-	}
-	return []action.Spec{{ID: "finding.fix", Title: "Fix CI finding", Kind: action.Outward, Command: "verify findings fix", HumanOnly: true,
-		Help: "Makes an item for the finding. `mode` session (default) also starts the Fix runbook on it. `project` is needed when no project links the repo.",
-		Args: []action.Arg{arg("id", "The finding id.", true), arg("project", "The project identifier.", false), arg("mode", "session or item.", false)},
-		Run:  x.fix}}
-}
-
-func (x *Fixer) fix(ctx context.Context, call action.Call) (action.Answer, error) {
-	var in struct{ ID, Project, Mode string }
-	if err := call.Decode(&in); err != nil {
-		return action.Answer{}, err
-	}
+// Fix makes the item of a finding and starts its fix. A fix that does not run gives ErrRefused.
+func (x *Fixer) Fix(ctx context.Context, who event.Actor, in FixAsk) (FixResult, error) {
 	session := in.Mode == "" || in.Mode == "session"
 	if !session && in.Mode != "item" {
-		return action.Answer{}, action.NotAllowed("The mode must be session or item.")
+		return FixResult{}, refused("The mode must be session or item.")
 	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	f, ok, err := x.o.Findings.st.Get(in.ID)
 	switch {
 	case err != nil:
-		return action.Answer{}, err
+		return FixResult{}, err
 	case !ok:
-		return action.Answer{}, action.NotAllowed("No finding has this id.")
+		return FixResult{}, refused("No finding has this id.")
 	}
 	if session {
 		if err := x.o.Runbook(fixRunbook); err != nil {
-			return action.Answer{}, action.NotAllowed("There is no Fix runbook. Add it again in Settings › Runbooks › Restore defaults.")
+			return FixResult{}, refused("There is no Fix runbook. Add it again in Settings › Runbooks › Restore defaults.")
 		}
 	}
 	by := string(checks.ByHuman)
-	if call.Who.Type == event.ActorAgent {
+	if who.Type == event.ActorAgent {
 		by = string(checks.ByAgent)
 	}
 	// An open finding with an item keeps it: the last try made it. A finding that the detector opened again gets a new one.
@@ -88,34 +83,34 @@ func (x *Fixer) fix(ctx context.Context, call action.Call) (action.Answer, error
 		key = ""
 	}
 	if key == "" {
-		if key, err = x.create(ctx, call.Who, f, in.Project); err != nil {
-			return action.Answer{}, err
+		if key, err = x.create(ctx, who, f, in.Project); err != nil {
+			return FixResult{}, err
 		}
 		made = true
 	}
-	answer := action.Answer{Summary: key + " made", Data: map[string]any{"item": key}}
+	answer := FixResult{Summary: key + " made", Data: map[string]any{"item": key}}
 	if !made {
 		answer.Summary = key + " is the item of this finding already."
 	}
 	patch := checks.VerifyFindingPatch{State: checks.FindingOpen, Item: key}
 	var failed error
 	if session {
-		run, err := x.o.Start(ctx, call.Who, key, fixRunbook)
+		run, err := x.o.Start(ctx, who, key, fixRunbook)
 		if err != nil {
-			failed = action.NotAllowed("%s has the finding. The Fix runbook did not start: %s", key, err)
+			failed = refused("%s has the finding. The Fix runbook did not start: %s", key, err)
 		} else {
 			patch.State, patch.Run = checks.FindingInProgress, run
-			answer = action.Answer{Summary: key + " · Fix runbook started", Data: map[string]any{"item": key, "run": run}}
+			answer = FixResult{Summary: key + " · Fix runbook started", Data: map[string]any{"item": key, "run": run}}
 		}
 	}
-	if _, err := x.o.Findings.set(ctx, f.ID, patch, by); err != nil {
-		return action.Answer{}, fmt.Errorf("%s is made, but the finding did not change: %w", key, err)
+	if _, err := x.o.Findings.SetState(ctx, f.ID, patch, by); err != nil {
+		return FixResult{}, fmt.Errorf("%s is made, but the finding did not change: %w", key, err)
 	}
 	return answer, failed
 }
 
-// copyPrompt is the text of "Copy prompt", with the review line of the only project that links the repo.
-func (x *Fixer) copyPrompt(ctx context.Context, who server.Who, f checks.VerifyFinding) string {
+// CopyPrompt is the text of "Copy prompt", with the review line of the only project that links the repo.
+func (x *Fixer) CopyPrompt(ctx context.Context, who event.Actor, f checks.VerifyFinding) string {
 	review := ""
 	if linked := x.o.Settings.Now().ProjectsOfRepo(f.Repo); len(linked) == 1 {
 		review = x.o.Review(ctx, who, linked[0])
@@ -124,11 +119,11 @@ func (x *Fixer) copyPrompt(ctx context.Context, who server.Who, f checks.VerifyF
 }
 
 // create makes the item of the finding in the project arg, else in the only project that links the repo.
-func (x *Fixer) create(ctx context.Context, who server.Who, f checks.VerifyFinding, project string) (string, error) {
+func (x *Fixer) create(ctx context.Context, who event.Actor, f checks.VerifyFinding, project string) (string, error) {
 	if project == "" {
 		linked := x.o.Settings.Now().ProjectsOfRepo(f.Repo)
 		if len(linked) != 1 {
-			return "", action.NotAllowed("No project links %s. Choose a project.", f.Repo)
+			return "", refused("No project links %s. Choose a project.", f.Repo)
 		}
 		project = linked[0]
 	}
