@@ -100,6 +100,13 @@ func reviewDaemonWith(t *testing.T, c *cli, x *binding.Index) (*session.Book, <-
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	// The pong tells that the daemon knows this socket. A frame before that does not come.
+	if err := conn.Write(ctx, websocket.MessageText, []byte("ping")); err != nil {
+		t.Fatal(err)
+	}
+	if _, data, err := conn.Read(ctx); err != nil || string(data) != "pong" {
+		t.Fatalf("%q %v", data, err)
+	}
 	out := make(chan wire.ReviewEvent, 64)
 	go func() {
 		defer close(out)
