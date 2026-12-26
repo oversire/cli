@@ -1,6 +1,7 @@
 package wire
 
 import (
+	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/code/arbor"
 	"github.com/oversire/cli/internal/code/gitwatch"
@@ -105,20 +106,20 @@ const (
 	KindContextCompacted          = session.KindContextCompacted
 	KindSubagentEnded             = session.KindSubagentEnded
 	KindReviewReady               = "review.ready"
-	KindArtifactWaiting           = "artifact.waiting"
-	KindArtifactShared            = "artifact.shared"
-	KindArtifactExported          = "artifact.exported"
-	KindArtifactShareCreated      = "artifact.share_created"
-	KindArtifactShareRevoked      = "artifact.share_revoked"
-	KindArtifactMoved             = "artifact.moved"
-	KindArtifactTicketAdded       = "artifact.ticket_added"
-	KindArtifactTicketRemoved     = "artifact.ticket_removed"
-	KindArtifactCommentAdded      = "artifact.comment.added"
-	KindArtifactFeedbackSubmitted = "artifact.feedback.submitted"
-	KindArtifactCommentReplied    = "artifact.comment.replied"
-	KindArtifactCommentResolved   = "artifact.comment.resolved"
-	KindArtifactSessionLinked     = "artifact.session.linked"
-	KindArtifactFeedbackDelivered = "artifact.feedback.delivered"
+	KindArtifactWaiting           = art.KindArtifactWaiting
+	KindArtifactShared            = art.KindArtifactShared
+	KindArtifactExported          = art.KindArtifactExported
+	KindArtifactShareCreated      = art.KindArtifactShareCreated
+	KindArtifactShareRevoked      = art.KindArtifactShareRevoked
+	KindArtifactMoved             = art.KindArtifactMoved
+	KindArtifactTicketAdded       = art.KindArtifactTicketAdded
+	KindArtifactTicketRemoved     = art.KindArtifactTicketRemoved
+	KindArtifactCommentAdded      = art.KindArtifactCommentAdded
+	KindArtifactFeedbackSubmitted = art.KindArtifactFeedbackSubmitted
+	KindArtifactCommentReplied    = art.KindArtifactCommentReplied
+	KindArtifactCommentResolved   = art.KindArtifactCommentResolved
+	KindArtifactSessionLinked     = art.KindArtifactSessionLinked
+	KindArtifactFeedbackDelivered = art.KindArtifactFeedbackDelivered
 	KindPromptSubmitted           = session.KindPromptSubmitted
 	KindQuestionAnswered          = session.KindQuestionAnswered
 	KindReviewSubmitted           = "review.submitted"

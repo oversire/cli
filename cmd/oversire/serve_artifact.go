@@ -9,8 +9,7 @@ import (
 
 	artifacts "github.com/trebi-ai/trebi-artifacts"
 
-	"github.com/oversire/cli/artifact"
-	art "github.com/oversire/cli/internal/artifact"
+	"github.com/oversire/cli/internal/artifact"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/ask"
 	webui "github.com/oversire/cli/web"
@@ -24,7 +23,7 @@ func (c *cli) buildArtifacts(ctx context.Context, p *parts) error {
 	// The artifacts of the daemon: the store, the This Mac host page, the comments and the routes.
 	artifactsDir := filepath.Join(data, "artifacts")
 	var artifactSvc *artifact.Service
-	artComments, err := art.OpenCommentStore(artifactsDir, time.Now, func(ch art.CommentChange) {
+	artComments, err := artifact.OpenCommentStore(artifactsDir, time.Now, func(ch artifact.CommentChange) {
 		if artifactSvc != nil {
 			artifactSvc.CommentChanged(ch)
 		}
@@ -37,7 +36,7 @@ func (c *cli) buildArtifacts(ctx context.Context, p *parts) error {
 		return err
 	}
 	// The page features of This Mac (OVERSIRE-1007): the documents, the uploads and the reader.
-	pageData, err := art.OpenPageData(artifactsDir, time.Now)
+	pageData, err := artifact.OpenPageData(artifactsDir, time.Now)
 	if err != nil {
 		return err
 	}
@@ -53,7 +52,7 @@ func (c *cli) buildArtifacts(ctx context.Context, p *parts) error {
 		Handlers: map[artifacts.Capability]artifacts.Handler{
 			artifacts.CapDB:     pageData,
 			artifacts.CapAssets: pageData.Assets(),
-			artifacts.CapUser:   art.User{Name: art.OwnerName()},
+			artifacts.CapUser:   artifact.User{Name: artifact.OwnerName()},
 		},
 	})
 	if err != nil {
@@ -75,7 +74,7 @@ func (c *cli) buildArtifacts(ctx context.Context, p *parts) error {
 	// The hooks of Claude Code and the OpenCode plugin take a batch of comments from the artifact service.
 	ingest.WithInbox(artifactSvc.Feedback())
 	prefs.shareTargets(artifactSvc, syncer)
-	artifactRoutes := artifact.NewRoutes(artifactSvc)
+	artifactRoutes := webserver.NewArtifactRoutes(artifactSvc)
 	srv.Handle(artifactRoutes.Routes()...)
 	srv.Handle(webserver.SessionAccountRoutes(accounts)...)
 	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/artifact-snapshots/", "/share/", "/bridge", "/bridge/confirm"}, artifactRoutes.Web())
