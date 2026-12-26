@@ -6,24 +6,23 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // show answers groom.show.
-func (r *Runs) show(ctx context.Context, c action.Call) (action.Answer, error) {
+func (r *Runs) show(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in struct {
 		Project    string `json:"project"`
 		IntakeOnly bool   `json:"intakeOnly"`
 		Label      string `json:"label"`
 	}
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
-	v, err := r.View(provider.WithUser(ctx), in.Project, Scope{IntakeOnly: in.IntakeOnly, Label: in.Label})
+	v, err := r.View(vendors.WithUser(ctx), in.Project, Scope{IntakeOnly: in.IntakeOnly, Label: in.Label})
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	summary := "Groom of " + v.Project + "."
 	switch {
@@ -32,19 +31,19 @@ func (r *Runs) show(ctx context.Context, c action.Call) (action.Answer, error) {
 	case v.Review == nil:
 		summary = v.Project + " has no Groom review."
 	}
-	return action.Answer{Summary: summary, Data: v}, nil
+	return app.Answer{Summary: summary, Data: v}, nil
 }
 
 // View gives the projects. With a project, it also gives its review, what a run with the scope reads and the Groom to
 // undo.
-func (r *Runs) View(ctx context.Context, project string, s Scope) (wire.GroomView, error) {
-	v := wire.GroomView{Projects: []wire.GroomProject{}, Labels: []string{}}
+func (r *Runs) View(ctx context.Context, project string, s Scope) (View, error) {
+	v := View{Projects: []ViewProject{}, Labels: []string{}}
 	all, err := r.o.Board.Projects()
 	if err != nil {
 		return v, err
 	}
 	for _, p := range all {
-		row := wire.GroomProject{Key: p.Summary.Identifier, Name: p.Summary.Title, Intake: p.Intake != nil}
+		row := ViewProject{Key: p.Summary.Identifier, Name: p.Summary.Title, Intake: p.Intake != nil}
 		if rec, ok := r.review(p.Summary.Ref.StoreKey()); ok {
 			switch {
 			case rec.Result != nil:
@@ -71,7 +70,7 @@ func (r *Runs) View(ctx context.Context, project string, s Scope) (wire.GroomVie
 	if err != nil {
 		return v, err
 	}
-	v.Scope = &wire.GroomScope{Intake: intake, Backlog: backlog, Skipped: skipped, Max: itemsMax}
+	v.Scope = &ViewScope{Intake: intake, Backlog: backlog, Skipped: skipped, Max: itemsMax}
 	labels := map[string]bool{}
 	for _, i := range p.Items {
 		for _, l := range i.Labels {
@@ -86,7 +85,7 @@ func (r *Runs) View(ctx context.Context, project string, s Scope) (wire.GroomVie
 		return v, err
 	}
 	if len(last) > 0 && !last[0].At.IsZero() {
-		v.Last = &wire.GroomLast{At: last[0].At, Changed: last[0].Changed}
+		v.Last = &ViewLast{At: last[0].At, Changed: last[0].Changed}
 	}
 	return v, nil
 }

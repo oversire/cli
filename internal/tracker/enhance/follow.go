@@ -7,8 +7,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -29,16 +29,16 @@ const (
 
 // review is the body of the ai-outputs record of kind enhance-review.
 type review struct {
-	Subject  string              `json:"subject"` // the part of the start key: the item key, else the intake id
-	Project  string              `json:"project"`
-	Intake   string              `json:"intake,omitempty"` // the intake item id
-	Title    string              `json:"title"`
-	State    string              `json:"state"`
-	Result   *wire.EnhanceResult `json:"result,omitempty"`
-	Original string              `json:"original,omitempty"` // the description at the start; empty when the record is too long
-	Reply    string              `json:"reply,omitempty"`    // failed: the last text of the agent
-	Error    string              `json:"error,omitempty"`
-	At       time.Time           `json:"at"` // running: the start of the turn. Else its end
+	Subject  string    `json:"subject"` // the part of the start key: the item key, else the intake id
+	Project  string    `json:"project"`
+	Intake   string    `json:"intake,omitempty"` // the intake item id
+	Title    string    `json:"title"`
+	State    string    `json:"state"`
+	Result   *Result   `json:"result,omitempty"`
+	Original string    `json:"original,omitempty"` // the description at the start; empty when the record is too long
+	Reply    string    `json:"reply,omitempty"`    // failed: the last text of the agent
+	Error    string    `json:"error,omitempty"`
+	At       time.Time `json:"at"` // running: the start of the turn. Else its end
 }
 
 // Follow saves the result of each run at the end of its turn, until ctx ends.
@@ -62,7 +62,7 @@ func (e *Enhance) Check(ctx context.Context) {
 	}
 	records, err := e.records()
 	if err != nil {
-		e.o.Log.Warn("enhance: read the results", "err", err)
+		e.o.Log.Warn("enhance: read the results", "err", err) //nolint:sloglint // the line stays as it was
 		return
 	}
 	for _, rec := range records {
@@ -79,7 +79,7 @@ func (e *Enhance) Check(ctx context.Context) {
 		}
 		rec.At, rec.State, rec.Error = e.now(), stateFailed, turn.Failure
 		if turn.Failure == "" {
-			rec.Error, rec.Reply = noResult, wire.Clip(cmp.Or(turn.Text, turn.Last), replyMax)
+			rec.Error, rec.Reply = noResult, app.Clip(cmp.Or(turn.Text, turn.Last), replyMax)
 			for _, text := range []string{turn.Text, turn.Last} {
 				if result, ok := parseResult(text); ok {
 					rec.State, rec.Result, rec.Error, rec.Reply = stateReady, &result, "", ""
@@ -88,7 +88,7 @@ func (e *Enhance) Check(ctx context.Context) {
 			}
 		}
 		if err := e.put(rec); err != nil {
-			e.o.Log.Warn("enhance: save the result", "item", rec.Subject, "err", err)
+			e.o.Log.Warn("enhance: save the result", "item", rec.Subject, "err", err) //nolint:sloglint // the line stays as it was
 		}
 	}
 }

@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
-
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -14,8 +12,6 @@ const (
 	// originalHeading starts the section that keeps the text of the item. It is in the prompt of Enhance.
 	originalHeading = "## Original note"
 )
-
-var verdicts = []string{"clear", "vague", "duplicate", "off_vision", "reproduced", "not_reproduced"}
 
 // ResultBlock gives the body of the last closed oversire-result block of a message.
 func ResultBlock(text string) (last string, found bool) {
@@ -41,7 +37,7 @@ func ResultBlock(text string) (last string, found bool) {
 }
 
 // parseResult reads the result block of a message, else the last JSON object with a known verdict.
-func parseResult(text string) (wire.EnhanceResult, bool) {
+func parseResult(text string) (Result, bool) {
 	if block, ok := ResultBlock(text); ok {
 		if r, ok := decodeResult(block); ok {
 			return r, true
@@ -52,17 +48,17 @@ func parseResult(text string) (wire.EnhanceResult, bool) {
 			return r, true
 		}
 	}
-	return wire.EnhanceResult{}, false
+	return Result{}, false
 }
 
 // decodeResult reads the object at the start of text. A field with a wrong form is left out.
-func decodeResult(text string) (wire.EnhanceResult, bool) {
+func decodeResult(text string) (Result, bool) {
 	var raw struct {
 		Verdict, Description, Priority, Labels, Relations, Findings json.RawMessage
 	}
-	out := wire.EnhanceResult{Labels: []string{}, Relations: []wire.EnhanceRelation{}, Findings: []string{}}
+	out := Result{Labels: []string{}, Relations: []Relation{}, Findings: []string{}}
 	if json.NewDecoder(strings.NewReader(text)).Decode(&raw) != nil || json.Unmarshal(raw.Verdict, &out.Verdict) != nil ||
-		!slices.Contains(verdicts, out.Verdict) {
+		!slices.Contains([]string{"clear", "vague", "duplicate", "off_vision", "reproduced", "not_reproduced"}, out.Verdict) {
 		return out, false
 	}
 	_ = json.Unmarshal(raw.Description, &out.Description) // a wrong value is no value
@@ -71,7 +67,7 @@ func decodeResult(text string) (wire.EnhanceResult, bool) {
 		out.Priority = ""
 	}
 	var labels, findings []string
-	var relations []wire.EnhanceRelation
+	var relations []Relation
 	if json.Unmarshal(raw.Labels, &labels) == nil && labels != nil {
 		out.Labels = labels
 	}

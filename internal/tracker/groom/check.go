@@ -1,4 +1,5 @@
-// Package groom holds the check before a Groom and the event rows of the changes that a skill applied.
+// Package groom writes the lines of a Groom review to the tracker, and undoes them (OVERSIRE-1286). It also holds the
+// check before a Groom and the event rows of the changes that a skill applied.
 package groom
 
 import (
