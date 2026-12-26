@@ -16,12 +16,12 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/orders"
 
+	"github.com/oversire/cli/internal/flow/pace"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/questions"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
-	"github.com/oversire/cli/pace"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
@@ -108,7 +108,7 @@ func (c *cli) buildRunners(ctx context.Context, p *parts) error {
 	stepRoutes := runbook.NewRoutes(p.runbooks, func() string { _, home := store.Info(); return home }).Routes()
 	srv.Handle(onMember(store, stepRoutes, "POST /v1/runbook-runs/{id}/steps/{step}/done")...)
 	workers := worker.NewEngine(worker.NewStore(filepath.Join(data, "worker-sessions")), book, reg, review.NewGit(c.cmds), runner, reg, worker.NewRows(capt).OnChange, time.Now).
-		WithPace(pace.NewStarts(accBook, paceBook, store, nil, capt))
+		WithPace(pace.NewStarts(accBook, paceBook, store, webserver.PaceHomeReader(nil), capt))
 	workers.Log = c.log
 	srv.Handle(webserver.NewWorkerRoutes(workers).Routes()...)
 	// The pace gate of the pre-tool hook (OVERSIRE-1147): the registry of the automatic work and the keeper of its gate file.
@@ -117,13 +117,13 @@ func (c *cli) buildRunners(ctx context.Context, p *parts) error {
 	paceGate := pace.NewKeeper(paceBook, paceReg, pace.GatePath(data), paceStop{reg}, time.Now)
 	paceGate.Log = c.log
 	ingest.WithPace(paceGate)
-	srv.Handle(paceGate.Routes()...)
+	srv.Handle(webserver.PaceGateRoutes(paceGate)...)
 	// The park and the wake of the paced work (OVERSIRE-1148).
 	paceWake := pace.NewWaker(paceBook, paceReg, book, res, paceSend{runner}, paceWorkers{workers}, review.NewGit(c.cmds), capt,
 		func() wire.AfterLimitSettings { return apStore.Get().LimitResume() }, time.Now)
 	paceWake.Log = c.log
 	ingest.AlsoTo(paceWake)
-	srv.Handle(paceWake.Routes()...)
+	srv.Handle(webserver.PaceWaitRoutes(paceWake)...)
 	p.workers, p.paceReg, p.paceGate, p.paceWake = workers, paceReg, paceGate, paceWake
 	return nil
 }

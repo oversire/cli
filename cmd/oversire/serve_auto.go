@@ -32,12 +32,12 @@ import (
 	"github.com/oversire/cli/internal/core/proc"
 
 	"github.com/oversire/cli/internal/code/openin"
+	"github.com/oversire/cli/internal/flow/pace"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/needs"
 	"github.com/oversire/cli/notices"
-	"github.com/oversire/cli/pace"
 	"github.com/oversire/cli/planner"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"

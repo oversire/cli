@@ -1,10 +1,21 @@
-// Package pace holds the types of the pace of the agent accounts (contract/schema/pace.json).
+// Package pace computes the pace of each agent account of the group (OVERSIRE-1144): the use of each plan limit
+// window against a pace line, the part of the window that automatic work may use by now. The home daemon keeps
+// the settings and the last states. The pace gate, the park and the wake of the automatic work follow from it.
+// Contract: contract/schema/pace.json.
 package pace
 
 import (
 	"errors"
 	"fmt"
 	"time"
+)
+
+// The pace kinds of the event rows.
+const (
+	KindPaceChanged = "pace.changed"
+	KindPaceHeld    = "pace.held"
+	KindPaceParked  = "pace.parked"
+	KindPaceWoke    = "pace.woke"
 )
 
 // PaceRule is the rule that makes a worker ask the pace at each safe point. The prompt of a worker ends with it,

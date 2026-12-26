@@ -4,7 +4,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/oversire/cli/pace"
+	"github.com/oversire/cli/internal/flow/pace"
 	"github.com/oversire/cli/wire"
 )
 

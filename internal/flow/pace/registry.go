@@ -15,11 +15,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/shellcmd"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/hooks"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 // Refused is the last tool call that the pace gate refused.
@@ -71,7 +71,7 @@ type Assessed struct {
 	Stage                                    Stage
 	Known                                    bool // the model knows the account
 	Label, Window                            string
-	State                                    wire.PaceLevel
+	State                                    PaceLevel
 	UsedPercent, LinePercent, ReservePercent float64
 	Until                                    *time.Time
 	IDs                                      []string    // the ids that name the calls of the entry at the hook
@@ -81,9 +81,9 @@ type Assessed struct {
 
 // SessionReader is the session book (session.Book).
 type SessionReader interface {
-	Get(id string) (wire.DaemonSession, bool)
-	ByHarness(harnessSession string) (wire.DaemonSession, bool)
-	All() []wire.DaemonSession
+	Get(id string) (session.DaemonSession, bool)
+	ByHarness(harnessSession string) (session.DaemonSession, bool)
+	All() []session.DaemonSession
 }
 
 // WorkerState is the state of a worker record, with the text of the worker engine.
@@ -181,9 +181,9 @@ func NewRegistry(m Reader, path string, book SessionReader, workers WorkerLister
 // A session of the oversire runtime and an Orca pane give a session entry with that book id. OpenCode names each
 // session by its own id: a subagent entry. Claude: a PreToolUse of the command with an agent id in the same session
 // in the last 30 s gives a subagent entry with that agent id. Else a session entry with the book id cli:<session>.
-func (r *Registry) Register(req wire.PaceGateRequest) (Entry, bool, error) {
+func (r *Registry) Register(req PaceGateRequest) (Entry, bool, error) {
 	if req.Session == "" && req.OversireSession == "" && req.PaneKey == "" {
-		return Entry{}, false, server.Refuse(server.Invalid, "Run the command in an agent session. The env has no session id.")
+		return Entry{}, false, app.Refuse(app.Invalid, "Run the command in an agent session. The env has no session id.")
 	}
 	e, first := r.register(req)
 	if first && e.Key != "" {
@@ -193,7 +193,7 @@ func (r *Registry) Register(req wire.PaceGateRequest) (Entry, bool, error) {
 }
 
 // register adds or refreshes the entry of the caller. It gives a copy that the caller reads outside the lock.
-func (r *Registry) register(req wire.PaceGateRequest) (Entry, bool) {
+func (r *Registry) register(req PaceGateRequest) (Entry, bool) {
 	now := r.clock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -267,11 +267,7 @@ func (r *Registry) preTool(c hooks.PaceCall) (e Entry, bound bool) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for s, p := range r.pending {
-		if c.At.Sub(p.at) > bindWithin {
-			delete(r.pending, s)
-		}
-	}
+	r.dropPendingLocked(c.At)
 	cur := r.findLocked(c.Harness, c.Session, c.Agent, c.Book)
 	if c.Redirect == "" && c.Agent != "" && isGateCall(c.Tool, c.Input) {
 		if sub := r.bindAgentLocked(c); sub != nil {
@@ -286,13 +282,22 @@ func (r *Registry) preTool(c hooks.PaceCall) (e Entry, bound bool) {
 	}
 	cur.Seen = c.At
 	if c.Redirect == "pace" {
-		cur.LastRefused = &Refused{Tool: c.Tool, Input: wire.Clip(string(c.Input), 200), At: c.At}
+		cur.LastRefused = &Refused{Tool: c.Tool, Input: app.Clip(string(c.Input), 200), At: c.At}
 		if cur.stage == StagePark {
 			cur.ParkRefusals++
 		}
 	}
 	r.saveLocked()
 	return *cur, bound
+}
+
+// dropPendingLocked drops each pace-gate call that is too old to bind.
+func (r *Registry) dropPendingLocked(now time.Time) {
+	for s, p := range r.pending {
+		if now.Sub(p.at) > bindWithin {
+			delete(r.pending, s)
+		}
+	}
 }
 
 // bindAgentLocked keeps the agent id of a call of `oversire pace gate` for the Register that follows. When Register
@@ -316,12 +321,12 @@ func (r *Registry) bindAgentLocked(c hooks.PaceCall) *Entry {
 
 // Lookup gives the entry of a call with the pace of its account, and its book session. ok is false when no entry
 // paces the call.
-func (r *Registry) Lookup(c hooks.PaceCall) (Assessed, wire.DaemonSession, bool) {
+func (r *Registry) Lookup(c hooks.PaceCall) (Assessed, session.DaemonSession, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e := r.findLocked(c.Harness, c.Session, c.Agent, c.Book)
 	if e == nil {
-		return Assessed{}, wire.DaemonSession{}, false
+		return Assessed{}, session.DaemonSession{}, false
 	}
 	ses, _ := r.sessionOf(e)
 	return r.assessLocked(e, r.settings()), ses, true
@@ -458,7 +463,7 @@ func (r *Registry) findLocked(harness, session, agent, book string) *Entry {
 
 // assessLocked gives the entry with the pace of its account and the ids that name its calls. The account is the
 // one that the caller gave, else the account of its book session, else the account of the session of its parent.
-func (r *Registry) assessLocked(e *Entry, settings wire.PaceSettings) Assessed {
+func (r *Registry) assessLocked(e *Entry, settings PaceSettings) Assessed {
 	a := Assessed{Entry: *e, IDs: []string{e.ID}, Stage: StageGo}
 	if r.book != nil {
 		if s, ok := r.sessionOf(e); ok {
@@ -482,9 +487,9 @@ func (r *Registry) assessLocked(e *Entry, settings wire.PaceSettings) Assessed {
 }
 
 // sessionOf gives the book session of a session entry, else the book session of the parent of a subagent entry.
-func (r *Registry) sessionOf(e *Entry) (wire.DaemonSession, bool) {
+func (r *Registry) sessionOf(e *Entry) (session.DaemonSession, bool) {
 	if r.book == nil {
-		return wire.DaemonSession{}, false
+		return session.DaemonSession{}, false
 	}
 	if e.Kind == KindSession {
 		return r.book.Get(e.ID)
@@ -492,7 +497,7 @@ func (r *Registry) sessionOf(e *Entry) (wire.DaemonSession, bool) {
 	return r.book.ByHarness(e.Parent)
 }
 
-func (r *Registry) settings() wire.PaceSettings { return r.model.Settings() }
+func (r *Registry) settings() PaceSettings { return r.model.Settings() }
 
 // autopilot gives the item of the run of a step key <run>.<step>.<round> when the autopilot started that run.
 func (r *Registry) autopilot(stepKey string) (string, bool) {
@@ -517,8 +522,8 @@ func (r *Registry) saveLocked() {
 }
 
 // reserveOf gives the reserve of the worst window of an account, in percent.
-func reserveOf(st wire.PaceState) float64 {
-	if i := slices.IndexFunc(st.Windows, func(w wire.PaceWindow) bool { return w.Ref == st.Worst }); i >= 0 {
+func reserveOf(st PaceState) float64 {
+	if i := slices.IndexFunc(st.Windows, func(w PaceWindow) bool { return w.Ref == st.Worst }); i >= 0 {
 		return float64(st.Windows[i].Reserve)
 	}
 	return 0

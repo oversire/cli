@@ -7,38 +7,38 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"net/http"
 	"slices"
 	"strconv"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/session"
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/internal/session/keepgoing"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/ticket"
-	"github.com/oversire/cli/wire"
 )
 
 // Planner plans the resume of a session of the book (keepgoing.Resumer).
 type Planner interface {
-	PlanPace(id string, wake time.Time, text string) (wire.DaemonSession, error)
+	PlanPace(id string, wake time.Time, text string) (session.DaemonSession, error)
 	Expect(id, text string)
 }
 
 // LimitBook is the session book part that the Waker reads and writes (session.Book).
 type LimitBook interface {
-	Get(id string) (wire.DaemonSession, bool)
-	ByHarness(harnessSession string) (wire.DaemonSession, bool)
+	Get(id string) (session.DaemonSession, bool)
+	ByHarness(harnessSession string) (session.DaemonSession, bool)
 	Apply(p session.Patch)
 	ClearLimit(id string) bool
-	UpdateLimit(id string, f func(*wire.SessionLimit)) bool
+	UpdateLimit(id string, f func(*session.SessionLimit)) bool
 	Watch() (<-chan string, func())
 }
 
 // Sender sends a text to a session as the daemon (cmd/oversire.paceSend).
 type Sender interface {
-	Send(ctx context.Context, s wire.DaemonSession, text string) error
+	Send(ctx context.Context, s session.DaemonSession, text string) error
 }
 
 // WorkerWaker wakes a worker, and escalates it to the user for the pace.
@@ -49,12 +49,12 @@ type WorkerWaker interface {
 
 // Heads reads the repos of a worktree group (review.Git). Commits of a repo are newest first.
 type Heads interface {
-	GroupRepos(ctx context.Context, root, key string) ([]wire.ReviewRepo, bool, error)
+	GroupRepos(ctx context.Context, root, key string) ([]review.ReviewRepo, bool, error)
 }
 
 // EventAdder takes the event rows (capture.Writer).
 type EventAdder interface {
-	AddSession(ctx context.Context, session string, d wire.EventDraft)
+	AddSession(ctx context.Context, session string, d event.Draft)
 }
 
 // WakeTick is the time between two passes of the Waker when nothing changes.
@@ -79,14 +79,14 @@ type Waker struct {
 	workers  WorkerWaker
 	heads    Heads
 	events   EventAdder
-	settings func() wire.AfterLimitSettings
+	settings func() session.AfterLimitSettings
 	clock    func() time.Time
-	ctx      context.Context
+	ctx      context.Context //nolint:containedctx // the context of Run lives with the daemon; OnHook has none
 }
 
 // NewWaker makes a Waker. clock nil is time.Now.
 func NewWaker(m Reader, reg *Registry, book LimitBook, plan Planner, send Sender, workers WorkerWaker, heads Heads, ev EventAdder,
-	settings func() wire.AfterLimitSettings, clock func() time.Time) *Waker {
+	settings func() session.AfterLimitSettings, clock func() time.Time) *Waker {
 	if clock == nil {
 		clock = time.Now
 	}
@@ -136,7 +136,7 @@ func (w *Waker) pass(ctx context.Context) {
 	now := w.clock().UTC()
 	for _, a := range w.reg.Entries(now) {
 		if err := w.each(ctx, a, now); err != nil {
-			w.Log.Warn("pace: cannot park or wake", "entry", a.ID, "err", err)
+			w.Log.WarnContext(ctx, "pace: cannot park or wake", "entry", a.ID, "err", err)
 		}
 	}
 }
@@ -165,9 +165,9 @@ func (w *Waker) each(ctx context.Context, a Assessed, now time.Time) error {
 
 // parked wakes a parked entry when the pace allows. A park that ended in another way goes: a prompt of the user, the
 // answer to an escalation, or the end of the session. A subagent in Needs you goes when its park is over.
-func (w *Waker) parked(ctx context.Context, a Assessed, s wire.DaemonSession, now time.Time) error {
+func (w *Waker) parked(ctx context.Context, a Assessed, s session.DaemonSession, now time.Time) error {
 	if a.Kind == KindSession && !paceLimited(s) {
-		if s.Limit != nil && s.Limit.Provider == wire.LimitProviderPace && s.State != wire.PhaseLimited {
+		if s.Limit != nil && s.Limit.Provider == session.LimitProviderPace && s.State != session.PhaseLimited {
 			// A fact of the pace that outlived its park: the answer to an escalation, a turn that ended with a question.
 			w.book.ClearLimit(a.ID)
 		}
@@ -191,18 +191,18 @@ func (w *Waker) parked(ctx context.Context, a Assessed, s wire.DaemonSession, no
 // of Wait at its next call. The wake of a session is over when its limit is gone. The turn of a wake that began,
 // or ended, with no hook to clear the limit loses its limit here. Woke stays until the next park: that park then
 // counts the work since the wake.
-func (w *Waker) woken(a Assessed, s wire.DaemonSession) bool {
+func (w *Waker) woken(a Assessed, s session.DaemonSession) bool {
 	switch {
 	case a.Kind == KindSubagent:
 		return a.Seen.After(*a.Woke)
 	case s.Limit == nil:
 		return true
-	case s.State == wire.PhaseLimited && s.Limit.Resume != wire.LimitFailed:
+	case s.State == session.PhaseLimited && s.Limit.Resume != session.LimitFailed:
 		return false // the woken turn did not begin yet, or its hook clears the limit at its end
-	case s.State == wire.PhaseLimited:
+	case s.State == session.PhaseLimited:
 		w.reg.Update(a.ID, func(e *Entry) { e.Woke = nil }) // the plugin did not send the resume: parked again
 		return false
-	case s.State == wire.PhaseWorking && s.Limit.Resume == wire.LimitSent:
+	case s.State == session.PhaseWorking && s.Limit.Resume == session.LimitSent:
 		return false
 	}
 	w.book.ClearLimit(a.ID)
@@ -213,41 +213,41 @@ func (w *Waker) woken(a Assessed, s wire.DaemonSession) bool {
 // or a call was refused in this park. A session parks when its turn ended: it said PARKED, or the gate refused its
 // calls. A worker that reported is not parked: it waits for its overseer. A Claude or Codex session in a terminal
 // is not parked: the daemon cannot send to it.
-func mayPark(a Assessed, s wire.DaemonSession) bool {
+func mayPark(a Assessed, s session.DaemonSession) bool {
 	if a.Stage != StagePark {
 		return false
 	}
 	if a.Kind == KindSubagent {
 		return a.ParkRefusals > 0 || a.GatePark != nil
 	}
-	if a.Worker != "" && a.Worker != WorkerWorking || s.Runtime == wire.RuntimeCLI && !isOpenCode(a.Harness) {
+	if a.Worker != "" && a.Worker != WorkerWorking || s.Runtime == agent.RuntimeCLI && !isOpenCode(a.Harness) {
 		return false
 	}
-	return s.State == wire.PhaseDone || s.State == wire.PhaseWaiting && s.Reason == wire.ReasonTurnEnd
+	return s.State == session.PhaseDone || s.State == session.PhaseWaiting && s.Reason == session.ReasonTurnEnd
 }
 
 // paceLimited tells if the pace parks the session in the book.
-func paceLimited(s wire.DaemonSession) bool {
-	return s.State == wire.PhaseLimited && s.Limit != nil && s.Limit.Provider == wire.LimitProviderPace
+func paceLimited(s session.DaemonSession) bool {
+	return s.State == session.PhaseLimited && s.Limit != nil && s.Limit.Provider == session.LimitProviderPace
 }
 
 // canWake tells if the pace allows a wake now: the account is off, unknown, unread or failed (they never park); or
 // with wake reset, its reset time came and no window is at its reserve; or with wake pace, it is on pace.
-func canWake(a Assessed, s wire.PaceSettings, now time.Time) bool {
+func canWake(a Assessed, s PaceSettings, now time.Time) bool {
 	switch {
-	case !a.Known, a.State == wire.PaceOff, a.State == wire.PaceUnread, a.State == wire.PaceFailed:
+	case !a.Known, a.State == PaceOff, a.State == PaceUnread, a.State == PaceFailed:
 		return true
-	case a.State == wire.PaceAtReserve:
+	case a.State == PaceAtReserve:
 		return false
-	case s.Wake == wire.PaceWakeReset:
+	case s.Wake == PaceWakeReset:
 		return a.Entry.Until != nil && !now.Before(*a.Entry.Until) // the wake time of the park
 	}
-	return a.State == wire.PaceOnPace
+	return a.State == PaceOnPace
 }
 
 // park marks the entry parked, parks its session in the book, and writes pace.parked. afterWake: this park follows
 // a wake. With no new commit since that wake, the entry did no work; at the cap it goes to Needs you.
-func (w *Waker) park(ctx context.Context, a Assessed, s wire.DaemonSession, now time.Time, afterWake bool) error {
+func (w *Waker) park(ctx context.Context, a Assessed, s session.DaemonSession, now time.Time, afterWake bool) error {
 	heads := w.readHeads(ctx, a)
 	noWork, continues := 0, 0
 	if afterWake {
@@ -267,11 +267,11 @@ func (w *Waker) park(ctx context.Context, a Assessed, s wire.DaemonSession, now 
 	})
 	a.Heads = heads
 	if a.Kind == KindSession {
-		limited, message := wire.PhaseLimited, "Parked by pace: "+a.Label+" at "+num(a.UsedPercent)+"%"
+		limited, message := session.PhaseLimited, "Parked by pace: "+a.Label+" at "+num(a.UsedPercent)+"%"
 		w.book.Apply(session.Patch{ID: a.ID, Source: session.FromPace, At: now, State: &limited,
-			Limit: &wire.SessionLimit{Provider: wire.LimitProviderPace, Message: message, ResetsAt: a.Until}})
+			Limit: &session.SessionLimit{Provider: session.LimitProviderPace, Message: message, ResetsAt: a.Until}})
 		if stop {
-			w.book.UpdateLimit(a.ID, func(l *wire.SessionLimit) { l.Resume, l.ResumeAt = wire.LimitStopped, nil })
+			w.book.UpdateLimit(a.ID, func(l *session.SessionLimit) { l.Resume, l.ResumeAt = session.LimitStopped, nil })
 			if a.Worker == WorkerWorking {
 				question := fmt.Sprintf("%s did no work after %d continues of the pace. Answer to give it %d more, or stop it.", cmp.Or(a.Key, a.ID), noWork, w.settings().Cap)
 				if err := w.workers.Escalate(ctx, a.ID, question); err != nil {
@@ -282,9 +282,9 @@ func (w *Waker) park(ctx context.Context, a Assessed, s wire.DaemonSession, now 
 			return err
 		}
 	}
-	resume := wire.LimitPlanned
+	resume := session.LimitPlanned
 	if stop {
-		resume = wire.LimitStopped
+		resume = session.LimitStopped
 	}
 	until := a.Until
 	if until == nil {
@@ -297,13 +297,13 @@ func (w *Waker) park(ctx context.Context, a Assessed, s wire.DaemonSession, now 
 // wake continues a parked entry: the plugin sends the prompt at its next tick, the daemon sends it to a worker or a
 // session, and a conductor continues a subagent. Each wake counts. A send writes pace.woke; the plugin writes it
 // with its LimitResumed.
-func (w *Waker) wake(ctx context.Context, a Assessed, s wire.DaemonSession, now time.Time) error {
+func (w *Waker) wake(ctx context.Context, a Assessed, s session.DaemonSession, now time.Time) error {
 	prompt := w.prompt(a)
 	how := "send"
 	switch {
 	case a.Kind == KindSubagent:
 		how = "conductor"
-	case isOpenCode(a.Harness) && s.Runtime != wire.RuntimeOversire:
+	case isOpenCode(a.Harness) && s.Runtime != agent.RuntimeOversire:
 		how = "plugin"
 		if _, err := w.plan.PlanPace(a.ID, now, prompt); err != nil {
 			return err
@@ -399,9 +399,9 @@ func (w *Waker) resumed(id string, now time.Time) {
 // Wait blocks until the pace says go to the conductor session, or until max. Go: a parked subagent of the conductor
 // woke and waits for its continue, or the conductor has no parked subagent and its account is on pace, off, unread
 // or failed. With an empty session, each subagent counts.
-func (w *Waker) Wait(ctx context.Context, session string, max time.Duration) (wire.PaceWakeAnswer, error) {
+func (w *Waker) Wait(ctx context.Context, session string, max time.Duration) (PaceWakeAnswer, error) {
 	if max <= 0 || max > MaxWait {
-		return wire.PaceWakeAnswer{}, server.Refuse(server.Invalid, "The max is above 0 and at most %s.", MaxWait)
+		return PaceWakeAnswer{}, app.Refuse(app.Invalid, "The max is above 0 and at most %s.", MaxWait)
 	}
 	model, stopModel := w.model.Watch()
 	defer stopModel()
@@ -413,12 +413,12 @@ func (w *Waker) Wait(ctx context.Context, session string, max time.Duration) (wi
 	defer tick.Stop()
 	for {
 		out := w.answer(session, w.clock())
-		if out.Verdict == wire.PaceGo {
+		if out.Verdict == PaceGo {
 			return out, nil
 		}
 		select {
 		case <-ctx.Done():
-			return wire.PaceWakeAnswer{}, ctx.Err()
+			return PaceWakeAnswer{}, ctx.Err()
 		case <-timer.C:
 			return out, nil
 		case <-model:
@@ -431,9 +431,9 @@ func (w *Waker) Wait(ctx context.Context, session string, max time.Duration) (wi
 }
 
 // answer gives the answer of Wait now.
-func (w *Waker) answer(session string, now time.Time) wire.PaceWakeAnswer {
-	l := waitList{out: wire.PaceWakeAnswer{Verdict: wire.PaceWait, Accounts: []wire.PaceState{}, Continue: []wire.PaceContinue{}},
-		accounts: map[string]wire.PaceState{}}
+func (w *Waker) answer(session string, now time.Time) PaceWakeAnswer {
+	l := waitList{out: PaceWakeAnswer{Verdict: PaceWait, Accounts: []PaceState{}, Continue: []PaceContinue{}},
+		accounts: map[string]PaceState{}}
 	for _, a := range w.reg.Entries(now) {
 		if a.Kind != KindSubagent || a.Parked == nil || session != "" && a.Parent != session && "cli:"+a.Parent != session {
 			continue
@@ -462,9 +462,9 @@ func (w *Waker) answer(session string, now time.Time) wire.PaceWakeAnswer {
 func (w *Waker) verdict(l waitList, session string) string {
 	switch {
 	case len(l.out.Continue) > 0:
-		return wire.PaceGo
+		return PaceGo
 	case l.parked:
-		return wire.PaceWait
+		return PaceWait
 	}
 	if s, ok := w.book.ByHarness(session); ok && s.Account != "" {
 		if st, ok := w.model.State(s.Account); ok {
@@ -472,23 +472,23 @@ func (w *Waker) verdict(l waitList, session string) string {
 		}
 	}
 	for _, st := range l.accounts {
-		if st.State != wire.PaceOnPace && st.State != wire.PaceOff && st.State != wire.PaceUnread && st.State != wire.PaceFailed {
-			return wire.PaceWait
+		if st.State != PaceOnPace && st.State != PaceOff && st.State != PaceUnread && st.State != PaceFailed {
+			return PaceWait
 		}
 	}
-	return wire.PaceGo
+	return PaceGo
 }
 
 // waitList is the answer of Wait as answer makes it.
 type waitList struct {
-	out      wire.PaceWakeAnswer
-	accounts map[string]wire.PaceState // by account id
-	parked   bool                      // a subagent waits for its wake
+	out      PaceWakeAnswer
+	accounts map[string]PaceState // by account id
+	parked   bool                 // a subagent waits for its wake
 }
 
 // add puts a parked subagent in the list of its state.
 func (l *waitList) add(a Assessed, prompt string) {
-	c := wire.PaceContinue{Key: a.Key, Harness: a.Harness, Session: a.Session, Parent: a.Parent, Account: a.Account, Commit: commitText(a.Heads),
+	c := PaceContinue{Key: a.Key, Harness: a.Harness, Session: a.Session, Parent: a.Parent, Account: a.Account, Commit: commitText(a.Heads),
 		Refused: a.LastRefused.Call(), Prompt: prompt, ParkedAt: *a.Parked, Continues: a.Continues}
 	switch {
 	case a.NeedsYou:
@@ -512,29 +512,6 @@ func (l *waitList) untilFirstWake() {
 	}
 }
 
-// Routes are the pace wait route. The CLI on this machine calls it.
-func (w *Waker) Routes() []server.Route {
-	return []server.Route{{Pattern: "GET /v1/pace/wait", Access: server.LoopbackOnly, Handle: w.serveWait}}
-}
-
-func (w *Waker) serveWait(rw http.ResponseWriter, req *http.Request) {
-	max := MaxWait
-	if raw := req.URL.Query().Get("max"); raw != "" {
-		d, err := time.ParseDuration(raw)
-		if err != nil {
-			server.WriteError(rw, http.StatusBadRequest, "The max is not a duration.")
-			return
-		}
-		max = d
-	}
-	out, err := w.Wait(req.Context(), req.URL.Query().Get("session"), max)
-	if err != nil {
-		server.Fail(rw, err)
-		return
-	}
-	server.WriteJSON(rw, http.StatusOK, out)
-}
-
 // heads gives the last commit of each repo of the worktree group of a session entry, else of the session of the
 // parent of a subagent. A session with no group gives no heads.
 func (w *Waker) readHeads(ctx context.Context, a Assessed) map[string]string {
@@ -547,10 +524,10 @@ func (w *Waker) readHeads(ctx context.Context, a Assessed) map[string]string {
 			s, _ = w.book.Get(a.Book)
 		}
 	}
-	if root, name, ok := ticket.GroupOf(cmp.Or(s.Cwd, s.Repo)); ok && w.heads != nil {
+	if root, name, ok := session.GroupOf(cmp.Or(s.Cwd, s.Repo)); ok && w.heads != nil {
 		repos, _, err := w.heads.GroupRepos(ctx, root, name)
 		if err != nil {
-			w.Log.Warn("pace: cannot read the commits of the group", "group", name, "err", err)
+			w.Log.WarnContext(ctx, "pace: cannot read the commits of the group", "group", name, "err", err)
 		}
 		for _, r := range repos {
 			heads[r.Name] = ""
@@ -564,15 +541,15 @@ func (w *Waker) readHeads(ctx context.Context, a Assessed) map[string]string {
 
 // parkedPayload is the pace.parked payload.
 type parkedPayload struct {
-	Account        string           `json:"account"`
-	Window         string           `json:"window,omitempty"`
-	UsedPercent    float64          `json:"usedPercent,omitempty"`
-	ReservePercent float64          `json:"reservePercent,omitempty"`
-	Until          *time.Time       `json:"until,omitempty"`
-	Session        string           `json:"session,omitempty"`
-	Kind           EntryKind        `json:"kind"`
-	Resume         wire.LimitResume `json:"resume"`
-	NoWork         int              `json:"noWork,omitempty"`
+	Account        string              `json:"account"`
+	Window         string              `json:"window,omitempty"`
+	UsedPercent    float64             `json:"usedPercent,omitempty"`
+	ReservePercent float64             `json:"reservePercent,omitempty"`
+	Until          *time.Time          `json:"until,omitempty"`
+	Session        string              `json:"session,omitempty"`
+	Kind           EntryKind           `json:"kind"`
+	Resume         session.LimitResume `json:"resume"`
+	NoWork         int                 `json:"noWork,omitempty"`
 }
 
 // wokePayload is the pace.woke payload.
@@ -585,19 +562,19 @@ type wokePayload struct {
 	Continues int       `json:"continues"`
 }
 
-func (w *Waker) parkedRow(ctx context.Context, a Assessed, until time.Time, resume wire.LimitResume, noWork int, now time.Time) {
+func (w *Waker) parkedRow(ctx context.Context, a Assessed, until time.Time, resume session.LimitResume, noWork int, now time.Time) {
 	if w.events == nil {
 		return
 	}
 	name := cmp.Or(a.Key, a.ID)
 	text := fmt.Sprintf("Parked %s: %s at %s%%, wake at %s", name, a.Label, num(a.UsedPercent), until.In(time.Local).Format("15:04"))
-	if resume == wire.LimitStopped {
+	if resume == session.LimitStopped {
 		text = fmt.Sprintf("Parked %s: %s at %s%%, needs you: no work after %d continues", name, a.Label, num(a.UsedPercent), noWork)
 	}
 	p := parkedPayload{Account: a.Account, Window: a.Window, UsedPercent: a.UsedPercent, ReservePercent: a.ReservePercent, Until: a.Until,
 		Session: a.ID, Kind: a.Kind, Resume: resume, NoWork: noWork}
-	w.events.AddSession(ctx, a.Book, wire.EventDraft{ID: "pace:" + a.ID + ":parked:" + strconv.FormatInt(now.Unix(), 10), At: now, Kind: wire.KindPaceParked,
-		Item: a.Key, ActorType: wire.ActorSystem, Actor: rowActor, Via: rowVia, Summary: wire.Clip(text, wire.MaxEventSummary), Payload: payload(p)})
+	w.events.AddSession(ctx, a.Book, event.Draft{ID: "pace:" + a.ID + ":parked:" + strconv.FormatInt(now.Unix(), 10), At: now, Kind: KindPaceParked,
+		Item: a.Key, ActorType: event.ActorSystem, Actor: rowActor, Via: rowVia, Summary: app.Clip(text, event.MaxSummary), Payload: payload(p)})
 }
 
 func (w *Waker) wokeRow(ctx context.Context, a Assessed, how string, woke time.Time, continues int) {
@@ -609,7 +586,7 @@ func (w *Waker) wokeRow(ctx context.Context, a Assessed, how string, woke time.T
 		waited = max(0, int(woke.Sub(*a.Parked).Seconds()))
 	}
 	p := wokePayload{Account: a.Account, How: how, Session: a.ID, Kind: a.Kind, WaitedSec: waited, Continues: continues}
-	w.events.AddSession(ctx, a.Book, wire.EventDraft{ID: "pace:" + a.ID + ":woke:" + strconv.FormatInt(woke.Unix(), 10), At: woke, Kind: wire.KindPaceWoke,
-		Item: a.Key, ActorType: wire.ActorSystem, Actor: rowActor, Via: rowVia,
+	w.events.AddSession(ctx, a.Book, event.Draft{ID: "pace:" + a.ID + ":woke:" + strconv.FormatInt(woke.Unix(), 10), At: woke, Kind: KindPaceWoke,
+		Item: a.Key, ActorType: event.ActorSystem, Actor: rowActor, Via: rowVia,
 		Summary: "Woke " + cmp.Or(a.Key, a.ID) + ": " + a.Label + " back on pace", Payload: payload(p)})
 }

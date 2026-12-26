@@ -3,27 +3,25 @@ package pace
 import (
 	"testing"
 	"time"
-
-	"github.com/oversire/cli/wire"
 )
 
 // windowsAt gives a state with windows at the given uses, each on pace with a reserve of 20.
-func windowsAt(uses ...float64) wire.PaceState {
-	st := wire.PaceState{State: wire.PaceOnPace, Windows: []wire.PaceWindow{}}
+func windowsAt(uses ...float64) PaceState {
+	st := PaceState{State: PaceOnPace, Windows: []PaceWindow{}}
 	for _, u := range uses {
-		st.Windows = append(st.Windows, wire.PaceWindow{Ref: "w", Minutes: 300, Reserve: 20, Used: u, State: wire.PaceOnPace})
+		st.Windows = append(st.Windows, PaceWindow{Ref: "w", Minutes: 300, Reserve: 20, Used: u, State: PaceOnPace})
 	}
 	return st
 }
 
 func TestStageOf(t *testing.T) {
-	parkSettings := wire.DefaultPaceSettings()
-	hold := wire.DefaultPaceSettings()
-	hold.AtReserve = wire.PaceAtReserveHold
+	parkSettings := DefaultPaceSettings()
+	hold := DefaultPaceSettings()
+	hold.AtReserve = PaceAtReserveHold
 	for _, c := range []struct {
 		name     string
-		st       wire.PaceState
-		settings wire.PaceSettings
+		st       PaceState
+		settings PaceSettings
 		want     Stage
 	}{
 		{"74", windowsAt(74), parkSettings, StageGo},
@@ -31,14 +29,14 @@ func TestStageOf(t *testing.T) {
 		{"80", windowsAt(80), parkSettings, StagePark},
 		{"hold at 80", windowsAt(80), hold, StageGo},
 		{"hold at 75", windowsAt(75), hold, StageGo},
-		{"off", wire.PaceState{State: wire.PaceOff, Windows: windowsAt(90).Windows}, parkSettings, StageGo},
-		{"unread", wire.PaceState{State: wire.PaceUnread, Windows: windowsAt(90).Windows}, parkSettings, StageGo},
-		{"failed", wire.PaceState{State: wire.PaceFailed, Windows: windowsAt(90).Windows}, parkSettings, StageGo},
+		{"off", PaceState{State: PaceOff, Windows: windowsAt(90).Windows}, parkSettings, StageGo},
+		{"unread", PaceState{State: PaceUnread, Windows: windowsAt(90).Windows}, parkSettings, StageGo},
+		{"failed", PaceState{State: PaceFailed, Windows: windowsAt(90).Windows}, parkSettings, StageGo},
 		{"the worst window wins: slow", windowsAt(20, 76), parkSettings, StageSlow},
 		{"the worst window wins: park", windowsAt(76, 81), parkSettings, StagePark},
-		{"a window that no one can read does not count", wire.PaceState{State: wire.PaceOnPace, Windows: []wire.PaceWindow{
-			{Ref: "a", Minutes: 300, Reserve: 20, Used: 20, State: wire.PaceOnPace}, {Ref: "b", Reserve: 20, Used: 90, State: wire.PaceUnread}}}, parkSettings, StageGo},
-		{"a refusal with no window is at the reserve", wire.PaceState{State: wire.PaceAtReserve}, parkSettings, StagePark},
+		{"a window that no one can read does not count", PaceState{State: PaceOnPace, Windows: []PaceWindow{
+			{Ref: "a", Minutes: 300, Reserve: 20, Used: 20, State: PaceOnPace}, {Ref: "b", Reserve: 20, Used: 90, State: PaceUnread}}}, parkSettings, StageGo},
+		{"a refusal with no window is at the reserve", PaceState{State: PaceAtReserve}, parkSettings, StagePark},
 	} {
 		if got := StageOf(c.st, c.settings); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
