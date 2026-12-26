@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/flow/aijobs"
-	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/internal/tracker/source"
 )
 
 // The signs that a message asks the user for steps. A weak sign counts only while the item is open.
@@ -39,7 +39,7 @@ func has(s string, signs []string) bool {
 func strong(s string) bool { return has(s, strongSigns) || tellSign.MatchString(s) }
 
 // blockedSteps reads the last message of an agent with no AI. false: no clear sign.
-func blockedSteps(message string, status provider.StatusCategory) ([]aijobs.Step, bool) {
+func blockedSteps(message string, status source.StatusCategory) ([]aijobs.Step, bool) {
 	var hard, soft []string
 	for _, block := range strings.Split(message, "\n\n") {
 		if strong(block) {
@@ -49,7 +49,7 @@ func blockedSteps(message string, status provider.StatusCategory) ([]aijobs.Step
 			soft = append(soft, block)
 		}
 	}
-	isOpen := status == "" || status == provider.StatusTodo || status == provider.StatusProgress || status == provider.StatusBlocked
+	isOpen := status == "" || status == source.StatusTodo || status == source.StatusProgress || status == source.StatusBlocked
 	if len(hard) == 0 && (len(soft) == 0 || !isOpen) {
 		return nil, false
 	}

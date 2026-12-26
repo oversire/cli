@@ -3,26 +3,27 @@ package popover
 import (
 	"cmp"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/agent/agentaccount"
-	"github.com/oversire/cli/notices"
+	"github.com/oversire/cli/internal/flow/pace"
+	"github.com/oversire/cli/internal/notify/notices"
 	"github.com/oversire/cli/wire"
 )
 
 var harnessNames = map[string]string{"claude": "Claude", "codex": "Codex", "opencode": "OpenCode", "gemini": "Gemini", "cursor": "Cursor",
 	"copilot": "Copilot"}
 
-var levelMarks = map[wire.AgentLimitLevel]string{wire.AgentLevelHigh: "◆", wire.AgentLevelReached: "■"}
+var levelMarks = map[agent.AgentLimitLevel]string{agent.AgentLevelHigh: "◆", agent.AgentLevelReached: "■"}
 
-func harness(a wire.AgentAccount) string {
+func harness(a agent.AgentAccount) string {
 	return cmp.Or(harnessNames[string(a.Harness)], string(a.Harness))
 }
 
-func windowTitle(w wire.AgentLimitWindow) string {
+func windowTitle(w agent.AgentLimitWindow) string {
 	title := ""
 	switch {
 	case w.Minutes == 300:
@@ -65,12 +66,12 @@ func (b build) resets(at *time.Time) string {
 // limitsTab gives one row for each account with numbers, one for the accounts with none, and the pacing line.
 // The title has the worst level that no acknowledge holds.
 func (b build) limitsTab() wire.PopoverTab {
-	page, pace := b.s.Accounts(), b.s.Pace()
+	page, paced := b.s.Accounts(), b.s.Pace()
 	var rows []wire.PopoverRow
 	var none []string
-	var worst wire.AgentLimitLevel
+	var worst agent.AgentLimitLevel
 	order := slices.Clone(page.Accounts)
-	slices.SortStableFunc(order, func(x, y wire.AgentAccount) int {
+	slices.SortStableFunc(order, func(x, y agent.AgentAccount) int {
 		return cmp.Or(cmp.Compare(y.Level.Rank(), x.Level.Rank()), strings.Compare(string(x.Harness), string(y.Harness)), strings.Compare(x.ID, y.ID))
 	})
 	for _, a := range order {
@@ -88,23 +89,23 @@ func (b build) limitsTab() wire.PopoverTab {
 		row := wire.PopoverRow{ID: notices.ID("limit:" + a.ID), Tone: wire.ToneOK, Title: join(harness(a), a.Plan),
 			Detail: strings.Join(a.Machines, ", "), Route: "settings/accounts"}
 		switch {
-		case a.Level == wire.AgentLevelReached:
+		case a.Level == agent.AgentLevelReached:
 			row.Tone = wire.ToneFail
-		case a.Level.Rank() >= wire.AgentLevelWarn.Rank():
+		case a.Level.Rank() >= agent.AgentLevelWarn.Rank():
 			row.Tone = wire.ToneWarn
 		}
 		if a.Limits.Rejected {
 			row.Note = "Refused"
 		}
 		lines := map[string]float64{}
-		if i := slices.IndexFunc(pace.Accounts, func(s wire.PaceState) bool { return s.Account == a.ID }); i >= 0 && pace.Settings.On {
-			for _, w := range pace.Accounts[i].Windows {
+		if i := slices.IndexFunc(paced.Accounts, func(s pace.PaceState) bool { return s.Account == a.ID }); i >= 0 && paced.Settings.On {
+			for _, w := range paced.Accounts[i].Windows {
 				lines[w.Ref] = w.Line
 			}
 		}
 		for _, w := range a.Limits.Windows {
-			bar := wire.PopoverBar{Label: windowTitle(w), Percent: w.UsedPercent, Level: string(wire.AgentLevelOK), Text: b.resets(w.ResetsAt)}
-			if w.Level.Rank() > wire.AgentLevelOK.Rank() {
+			bar := wire.PopoverBar{Label: windowTitle(w), Percent: w.UsedPercent, Level: string(agent.AgentLevelOK), Text: b.resets(w.ResetsAt)}
+			if w.Level.Rank() > agent.AgentLevelOK.Rank() {
 				bar.Level = string(w.Level)
 			}
 			if line := lines[w.Ref()]; line > 0 {
@@ -114,12 +115,12 @@ func (b build) limitsTab() wire.PopoverTab {
 		}
 		var buttons []notices.Button
 		ack := func(label string, undo bool) notices.Button {
-			return notices.Act(label, http.MethodPost, "/v1/agent-accounts/ack", map[string]any{"account": a.ID, "undo": undo})
+			return notices.Act(label, "POST", "/v1/agent-accounts/ack", map[string]any{"account": a.ID, "undo": undo})
 		}
 		switch {
 		case open != "":
 			buttons = []notices.Button{ack("Acknowledge", false)}
-		case slices.ContainsFunc(page.Acks, func(k wire.AgentAccountAck) bool { return k.Account == a.ID }):
+		case slices.ContainsFunc(page.Acks, func(k agent.AgentAccountAck) bool { return k.Account == a.ID }):
 			buttons = []notices.Button{ack("Undo", true)}
 		}
 		rows = append(rows, b.row(row, buttons...))
@@ -130,8 +131,8 @@ func (b build) limitsTab() wire.PopoverTab {
 			Detail: strings.Join(slices.Compact(none), " · "), Route: "settings/accounts"})
 	}
 	pacing := wire.PopoverRow{ID: "pacing", Tone: wire.ToneIdle, Title: "Pacing off", Route: "settings/accounts"}
-	if pace.Settings.On {
-		pacing.Title = fmt.Sprintf("Pacing on · keep %d%% for you", pace.Settings.Reserve.FiveHour)
+	if paced.Settings.On {
+		pacing.Title = fmt.Sprintf("Pacing on · keep %d%% for you", paced.Settings.Reserve.FiveHour)
 	}
 	title := "Limits"
 	if mark := levelMarks[worst]; mark != "" {

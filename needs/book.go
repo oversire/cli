@@ -11,11 +11,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/code"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/aijobs"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/flow/runbook"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // snoozeFor is the time of a snooze with no hours.
@@ -30,9 +36,9 @@ type Question struct {
 
 // Item is what a row needs of an item.
 type Item struct {
-	Ref    wire.ItemRef
+	Ref    session.ItemRef
 	Title  string
-	Status provider.StatusCategory
+	Status source.StatusCategory
 }
 
 // Parent is a done item with open sub-items. At is its last activity.
@@ -45,10 +51,10 @@ type Parent struct {
 // Repo holds the loaded runs and open pull requests of one repository.
 type Repo struct {
 	Path string
-	Runs []wire.CIRun // newest first
-	PRs  []provider.ChangeRequest
+	Runs []checks.CIRun // newest first
+	PRs  []code.ChangeRequest
 	// ItemOf gives the key of the item of a run, or "".
-	ItemOf func(wire.CIRun) string
+	ItemOf func(checks.CIRun) string
 }
 
 // Mention is a comment that names the user.
@@ -61,9 +67,9 @@ type Mention struct {
 type Sources struct {
 	Machine   string // this machine
 	Questions func(context.Context) []Question
-	Runbooks  func(context.Context) []wire.RunbookRun // of all machines
-	Sessions  func(context.Context) []wire.DaemonSession
-	KeyOf     func(wire.DaemonSession) string
+	Runbooks  func(context.Context) []runbook.RunbookRun // of all machines
+	Sessions  func(context.Context) []session.DaemonSession
+	KeyOf     func(session.DaemonSession) string
 	Statuses  func() []aijobs.Record
 	// Decided tells that a person answered or reviewed after the record.
 	Decided func(context.Context, aijobs.Record) bool
@@ -72,10 +78,10 @@ type Sources struct {
 	Item     func(key string) (Item, bool)
 	Parents  func() []Parent
 	Repos    func() []Repo
-	Ignored  func() map[string]wire.IgnoredFailure
+	Ignored  func() map[string]checks.IgnoredFailure
 	User     func() string // the login on the code host
 	Mentions func() []Mention
-	Snoozes  fleet.Collection[wire.Snooze]
+	Snoozes  fleet.Collection[work.Snooze]
 }
 
 // Book makes the list and keeps the snoozes.
@@ -87,15 +93,15 @@ type Book struct {
 func NewBook(s Sources, now func() time.Time) *Book { return &Book{s, now} }
 
 // The kinds in rank order.
-var kinds = []wire.NeedsKind{wire.NeedsQuestion, wire.NeedsPermission, wire.NeedsGate, wire.NeedsInput, wire.NeedsBlocked,
-	wire.NeedsStepEnded, wire.NeedsRoundLimit, wire.NeedsUsageLimit, wire.NeedsStuck, wire.NeedsNotFinished, wire.NeedsOpenSubItems,
-	wire.NeedsDone, wire.NeedsRunFailed, wire.NeedsRunsStuck, wire.NeedsReview, wire.NeedsMention}
+var kinds = []work.NeedsKind{work.NeedsQuestion, work.NeedsPermission, work.NeedsGate, work.NeedsInput, work.NeedsBlocked,
+	work.NeedsStepEnded, work.NeedsRoundLimit, work.NeedsUsageLimit, work.NeedsStuck, work.NeedsNotFinished, work.NeedsOpenSubItems,
+	work.NeedsDone, work.NeedsRunFailed, work.NeedsRunsStuck, work.NeedsReview, work.NeedsMention}
 
 // Snooze hides the row with the id for d, or for one day. A new event of the same item has a new id.
 func (b *Book) Snooze(id string, d time.Duration) error {
 	first, last := strings.Index(id, "|"), strings.LastIndex(id, "|")
 	if first < 0 || first == last {
-		return server.Refuse(server.Invalid, "Give the id of a row, from `oversire needs ls --json`.")
+		return app.Refuse(app.Invalid, "Give the id of a row, from `oversire needs ls --json`.")
 	}
 	key := id[first+1 : last]
 	old, err := b.s.Snoozes.All()
@@ -110,17 +116,17 @@ func (b *Book) Snooze(id string, d time.Duration) error {
 		}
 	}
 	// The record needs a subject. A row with no item has its key as the subject.
-	subject, _ := json.Marshal(wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: "oversire", ID: "needs"}}, ID: key})
-	ref := wire.SubjectRef{Kind: "session", Ref: subject}
+	subject, _ := json.Marshal(session.SessionRef{Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: "oversire", ID: "needs"}}, ID: key})
+	ref := event.SubjectRef{Kind: "session", Ref: subject}
 	if item, ok := b.s.Item(key); ok {
-		ref = wire.ItemSubject(item.Ref)
+		ref = session.ItemSubject(item.Ref)
 	}
 	until := b.now().Add(cmp.Or(d, snoozeFor)).UTC().Truncate(time.Second)
-	return b.s.Snoozes.Put(id, wire.Snooze{ID: id, Subject: ref, Until: until})
+	return b.s.Snoozes.Put(id, work.Snooze{ID: id, Subject: ref, Until: until})
 }
 
 // List gives one row for each key, the row of the most urgent kind first.
-func (b *Book) List(ctx context.Context) wire.NeedsList {
+func (b *Book) List(ctx context.Context) work.NeedsList {
 	sessions := b.s.Sessions(ctx)
 	agents := b.agents(sessions)
 	questions := b.s.Questions(ctx)
@@ -128,15 +134,15 @@ func (b *Book) List(ctx context.Context) wire.NeedsList {
 	rows := slices.Concat(b.questions(questions, runs), b.runbooks(runs), b.waiting(agents, questions), b.blocked(ctx, agents),
 		b.results(ctx, agents), b.openSubItems(), b.failedRuns(agents), b.stuckRuns(), b.reviews(), b.mentions())
 	snoozed, _ := b.s.Snoozes.All()
-	rows = slices.DeleteFunc(rows, func(r wire.NeedsRow) bool { return snoozed[r.ID].Until.After(b.now()) })
+	rows = slices.DeleteFunc(rows, func(r work.NeedsRow) bool { return snoozed[r.ID].Until.After(b.now()) })
 	// Kind first. A failure that a session watches comes after one that no session watches. Then the newest first.
 	// The key is last, so that rows of one time keep their order between two reads.
-	slices.SortStableFunc(rows, func(x, y wire.NeedsRow) int {
+	slices.SortStableFunc(rows, func(x, y work.NeedsRow) int {
 		watched := map[bool]int{true: 1}
 		return cmp.Or(cmp.Compare(slices.Index(kinds, x.Kind), slices.Index(kinds, y.Kind)),
 			cmp.Compare(watched[x.Watched], watched[y.Watched]), y.At.Compare(x.At), cmp.Compare(x.Key, y.Key))
 	})
-	out := wire.NeedsList{Rows: []wire.NeedsRow{}}
+	out := work.NeedsList{Rows: []work.NeedsRow{}}
 	seen := map[string]bool{}
 	for _, r := range rows {
 		if seen[r.Key] {
@@ -144,12 +150,12 @@ func (b *Book) List(ctx context.Context) wire.NeedsList {
 		}
 		seen[r.Key] = true
 		out.Rows = append(out.Rows, r)
-		if slices.Index(kinds, r.Kind) <= slices.Index(kinds, wire.NeedsRoundLimit) {
+		if slices.Index(kinds, r.Kind) <= slices.Index(kinds, work.NeedsRoundLimit) {
 			out.Waiting++
 		}
 	}
 	for _, s := range sessions {
-		if ofItem(s) && (s.State == wire.PhaseStarting || s.State == wire.PhaseWorking) {
+		if ofItem(s) && (s.State == session.PhaseStarting || s.State == session.PhaseWorking) {
 			out.Working++
 		}
 	}
@@ -157,10 +163,10 @@ func (b *Book) List(ctx context.Context) wire.NeedsList {
 }
 
 // row makes a row. Its id holds the time, so a new event of the same key shows again after a snooze.
-func (b *Book) row(kind wire.NeedsKind, key, reason string, at time.Time, page string, acts ...wire.NeedsAct) wire.NeedsRow {
+func (b *Book) row(kind work.NeedsKind, key, reason string, at time.Time, page string, acts ...work.NeedsAct) work.NeedsRow {
 	item, _ := b.s.Item(key)
-	return wire.NeedsRow{ID: string(kind) + "|" + key + "|" + strconv.FormatInt(at.Unix(), 10), Kind: kind, Key: key, Title: item.Title,
-		Reason: reason, At: at.UTC(), Page: page, Acts: append([]wire.NeedsAct{}, acts...)}
+	return work.NeedsRow{ID: string(kind) + "|" + key + "|" + strconv.FormatInt(at.Unix(), 10), Kind: kind, Key: key, Title: item.Title,
+		Reason: reason, At: at.UTC(), Page: page, Acts: append([]work.NeedsAct{}, acts...)}
 }
 
 // away gives the machine when it is not this one.
@@ -172,23 +178,23 @@ func (b *Book) away(machine string) string {
 }
 
 // act is a button that runs an action of the table.
-func act(label, id string, args map[string]any) wire.NeedsAct {
-	return wire.NeedsAct{Label: label, Path: "/v1/actions/" + id, Body: map[string]any{"args": args}}
+func act(label, id string, args map[string]any) work.NeedsAct {
+	return work.NeedsAct{Label: label, Path: "/v1/actions/" + id, Body: map[string]any{"args": args}}
 }
 
 // open is a button that opens the page of the row.
-func open(label string) wire.NeedsAct { return wire.NeedsAct{Label: label} }
+func open(label string) work.NeedsAct { return work.NeedsAct{Label: label} }
 
 func oneLine(s string) string { return strings.TrimSpace(strings.ReplaceAll(s, "\n", " ")) }
 
-func (b *Book) questions(list []Question, runs []wire.RunbookRun) (out []wire.NeedsRow) {
+func (b *Book) questions(list []Question, runs []runbook.RunbookRun) (out []work.NeedsRow) {
 	for _, q := range list {
-		kind, text := wire.NeedsQuestion, cmp.Or(oneLine(q.Text), "Asks a question")
+		kind, text := work.NeedsQuestion, cmp.Or(oneLine(q.Text), "Asks a question")
 		if q.Permission {
-			kind, text = wire.NeedsPermission, "Allow "+text
+			kind, text = work.NeedsPermission, "Allow "+text
 		}
 		for _, r := range runs {
-			if st := r.Runbook.Step(r.Current); st != nil && q.Key != "" && strings.EqualFold(r.Item.Key, q.Key) && r.State == wire.RunRunning {
+			if st := r.Runbook.Step(r.Current); st != nil && q.Key != "" && strings.EqualFold(r.Item.Key, q.Key) && r.State == runbook.RunRunning {
 				if s := lastRound(r, st.ID); s != nil {
 					text = fmt.Sprintf("%s · round %d: %s", st.Name, s.Round, text)
 				}
@@ -201,7 +207,7 @@ func (b *Book) questions(list []Question, runs []wire.RunbookRun) (out []wire.Ne
 	return out
 }
 
-func lastRound(r wire.RunbookRun, step string) *wire.StepRun {
+func lastRound(r runbook.RunbookRun, step string) *runbook.StepRun {
 	for i := len(r.Steps) - 1; i >= 0; i-- {
 		if r.Steps[i].Step == step {
 			return &r.Steps[i]
@@ -211,7 +217,7 @@ func lastRound(r wire.RunbookRun, step string) *wire.StepRun {
 }
 
 // runbooks gives the runs that wait for the user. A run that the user paused gets no row.
-func (b *Book) runbooks(runs []wire.RunbookRun) (out []wire.NeedsRow) {
+func (b *Book) runbooks(runs []runbook.RunbookRun) (out []work.NeedsRow) {
 	for _, r := range runs {
 		st := r.Runbook.Step(r.Current)
 		if st == nil {
@@ -219,13 +225,13 @@ func (b *Book) runbooks(runs []wire.RunbookRun) (out []wire.NeedsRow) {
 		}
 		key := r.Item.Key
 		args, step := map[string]any{"key": key}, map[string]any{"key": key, "step": st.ID}
-		add := func(kind wire.NeedsKind, reason string, acts ...wire.NeedsAct) {
+		add := func(kind work.NeedsKind, reason string, acts ...work.NeedsAct) {
 			row := b.row(kind, key, reason, r.Updated, "item/"+key+"/runbook", acts...)
 			row.Detail = b.away(r.Machine)
 			out = append(out, row)
 		}
 		switch r.State {
-		case wire.RunGate:
+		case runbook.RunGate:
 			reason := "Approve to start " + st.Name
 			if prev := previous(r); prev != nil {
 				name := prev.Step
@@ -233,38 +239,38 @@ func (b *Book) runbooks(runs []wire.RunbookRun) (out []wire.NeedsRow) {
 					name = p.Name
 				}
 				word := "is done"
-				if prev.State == wire.StepPass {
+				if prev.State == runbook.StepPass {
 					word = "passed"
 				}
 				reason += " · " + name + " " + word + quoted(": ", prev.Note)
 			}
-			add(wire.NeedsGate, reason, act("Approve", "runbook.approve", args))
-		case wire.RunPaused:
+			add(work.NeedsGate, reason, act("Approve", "runbook.approve", args))
+		case runbook.RunPaused:
 			s := lastRound(r, st.ID)
 			if s == nil {
 				continue
 			}
 			switch {
-			case s.State == wire.StepGaps && st.Review != nil:
-				add(wire.NeedsRoundLimit, fmt.Sprintf("%s: review still finds gaps · the fix round limit is %d%s", st.Name, st.Review.Rounds, quoted(". ", s.Note)),
+			case s.State == runbook.StepGaps && st.Review != nil:
+				add(work.NeedsRoundLimit, fmt.Sprintf("%s: review still finds gaps · the fix round limit is %d%s", st.Name, st.Review.Rounds, quoted(". ", s.Note)),
 					act("One more round", "runbook.resume", args), act("Mark pass", "runbook.skip", step))
-			case s.State == wire.StepEnded || s.State == wire.StepFailed:
+			case s.State == runbook.StepEnded || s.State == runbook.StepFailed:
 				retry := act("Retry step", "runbook.retry", step)
-				acts := []wire.NeedsAct{retry, act("Skip step", "runbook.skip", step)}
+				acts := []work.NeedsAct{retry, act("Skip step", "runbook.skip", step)}
 				// The daemon takes a verdict only for a step that ended, not for one that failed.
-				if s.State == wire.StepEnded {
-					done := wire.NeedsAct{Label: "Mark done", Path: "/v1/runbook-runs/" + r.ID + "/steps/" + st.ID + "/done", Body: map[string]any{"verdict": "done"}}
+				if s.State == runbook.StepEnded {
+					done := work.NeedsAct{Label: "Mark done", Path: "/v1/runbook-runs/" + r.ID + "/steps/" + st.ID + "/done", Body: map[string]any{"verdict": "done"}}
 					if st.Review != nil {
 						done.Label, done.Body = "Mark pass", map[string]any{"verdict": "pass"}
 					}
 					if away := b.away(r.Machine); away != "" {
 						done.Path += "?machine=" + away
 					}
-					acts = []wire.NeedsAct{done, retry}
+					acts = []work.NeedsAct{done, retry}
 				}
-				add(wire.NeedsStepEnded, st.Name+": step ended with no result · "+cmp.Or(r.Reason, "the session ended"), acts...)
-			case s.State == wire.StepBlocked:
-				add(wire.NeedsStepEnded, st.Name+" is blocked · "+cmp.Or(s.Note, r.Reason, "the agent gives no reason"), act("Retry step", "runbook.retry", step))
+				add(work.NeedsStepEnded, st.Name+": step ended with no result · "+cmp.Or(r.Reason, "the session ended"), acts...)
+			case s.State == runbook.StepBlocked:
+				add(work.NeedsStepEnded, st.Name+" is blocked · "+cmp.Or(s.Note, r.Reason, "the agent gives no reason"), act("Retry step", "runbook.retry", step))
 			}
 		}
 	}
@@ -279,8 +285,8 @@ func quoted(before, note string) string {
 }
 
 // previous gives the step that ended last before the gate.
-func previous(r wire.RunbookRun) (out *wire.StepRun) {
-	ended := func(s *wire.StepRun) time.Time {
+func previous(r runbook.RunbookRun) (out *runbook.StepRun) {
+	ended := func(s *runbook.StepRun) time.Time {
 		if s.Ended == nil {
 			return time.Time{}
 		}
@@ -289,7 +295,7 @@ func previous(r wire.RunbookRun) (out *wire.StepRun) {
 	for i := range r.Steps {
 		s := &r.Steps[i]
 		switch s.State {
-		case wire.StepPass, wire.StepGaps, wire.StepComplete, wire.StepBlocked, wire.StepEnded, wire.StepFailed:
+		case runbook.StepPass, runbook.StepGaps, runbook.StepComplete, runbook.StepBlocked, runbook.StepEnded, runbook.StepFailed:
 			if s.Step != r.Current && (out == nil || ended(s).After(ended(out))) {
 				out = s
 			}
@@ -299,16 +305,16 @@ func previous(r wire.RunbookRun) (out *wire.StepRun) {
 }
 
 // ofItem tells that a session can be of an item: Enhance and Groom sessions are not.
-func ofItem(s wire.DaemonSession) bool {
+func ofItem(s session.DaemonSession) bool {
 	return !strings.HasPrefix(s.Key, "enhance:") && !strings.HasPrefix(s.Key, "groom:")
 }
 
 // urgency ranks the sessions of one item.
-var urgency = []wire.SessionPhase{wire.PhaseWaiting, wire.PhaseLimited, wire.PhaseWorking, wire.PhaseStarting, wire.PhaseDone, wire.PhaseFailed}
+var urgency = []session.SessionPhase{session.PhaseWaiting, session.PhaseLimited, session.PhaseWorking, session.PhaseStarting, session.PhaseDone, session.PhaseFailed}
 
 // agents gives the most urgent session of each item.
-func (b *Book) agents(all []wire.DaemonSession) map[string]wire.DaemonSession {
-	out := map[string]wire.DaemonSession{}
+func (b *Book) agents(all []session.DaemonSession) map[string]session.DaemonSession {
+	out := map[string]session.DaemonSession{}
 	for _, s := range all {
 		key := strings.ToUpper(b.s.KeyOf(s))
 		if key == "" || !ofItem(s) {
@@ -322,31 +328,31 @@ func (b *Book) agents(all []wire.DaemonSession) map[string]wire.DaemonSession {
 }
 
 // waiting gives the sessions that need input and the sessions that wait at a usage limit.
-func (b *Book) waiting(agents map[string]wire.DaemonSession, questions []Question) (out []wire.NeedsRow) {
+func (b *Book) waiting(agents map[string]session.DaemonSession, questions []Question) (out []work.NeedsRow) {
 	asked := map[string]bool{}
 	for _, q := range questions {
 		asked[strings.ToUpper(q.Key)] = true
 	}
 	for key, s := range agents {
-		var row wire.NeedsRow
+		var row work.NeedsRow
 		switch {
 		// The overseer handles the turn ends of its worker. An escalation sets a question, which shows again.
-		case s.State == wire.PhaseWaiting && (s.Overseer == "" || asked[key]):
+		case s.State == session.PhaseWaiting && (s.Overseer == "" || asked[key]):
 			reason := "Waits for your input"
 			if msg := oneLine(s.LastMessage); msg != "" {
 				reason = "Asks: " + msg
 			}
-			row = b.row(wire.NeedsInput, key, reason, s.StateSince, "item/"+key+"/session", open("Reply"))
-		case s.State == wire.PhaseLimited && s.Limit != nil:
+			row = b.row(work.NeedsInput, key, reason, s.StateSince, "item/"+key+"/session", open("Reply"))
+		case s.State == session.PhaseLimited && s.Limit != nil:
 			reason := limitReason(*s.Limit)
 			if reason == "" {
 				continue
 			}
-			resume := wire.NeedsAct{Label: "Resume now", Path: "/v1/sessions/" + s.ID + "/resume"}
+			resume := work.NeedsAct{Label: "Resume now", Path: "/v1/sessions/" + s.ID + "/resume"}
 			if away := b.away(s.Machine); away != "" {
 				resume.Path += "?machine=" + away
 			}
-			row = b.row(wire.NeedsUsageLimit, key, reason, s.StateSince, "item/"+key+"/session", resume)
+			row = b.row(work.NeedsUsageLimit, key, reason, s.StateSince, "item/"+key+"/session", resume)
 		default:
 			continue
 		}
@@ -357,23 +363,23 @@ func (b *Book) waiting(agents map[string]wire.DaemonSession, questions []Questio
 }
 
 // limitReason is "" for a session that resumes by itself.
-func limitReason(l wire.SessionLimit) string {
+func limitReason(l session.SessionLimit) string {
 	switch l.Resume {
-	case wire.LimitUnknownReset:
+	case session.LimitUnknownReset:
 		return "Limited · reset time unknown · resume by hand"
-	case wire.LimitOutOfRange:
+	case session.LimitOutOfRange:
 		if l.ResetsAt == nil {
 			return "Limited · reset time unknown · resume by hand"
 		}
 		return "Limited · resets " + l.ResetsAt.Local().Format("15:04") + " · resume by hand"
-	case wire.LimitOff:
+	case session.LimitOff:
 		return "Limited · auto-resume off"
-	case wire.LimitStopped:
+	case session.LimitStopped:
 		if l.Cap == 1 {
 			return "Limited · stopped after 1 try"
 		}
 		return fmt.Sprintf("Limited · stopped after %d tries", l.Cap)
-	case wire.LimitFailed:
+	case session.LimitFailed:
 		return "Limited · resume failed · resume by hand"
 	}
 	return ""
@@ -388,10 +394,10 @@ func (b *Book) records() map[string]aijobs.Record {
 }
 
 // blocked gives the ended sessions that wait for steps of the user.
-func (b *Book) blocked(ctx context.Context, agents map[string]wire.DaemonSession) (out []wire.NeedsRow) {
+func (b *Book) blocked(ctx context.Context, agents map[string]session.DaemonSession) (out []work.NeedsRow) {
 	records, ai := b.records(), b.s.AIReads()
 	for key, s := range agents {
-		if s.State != wire.PhaseDone {
+		if s.State != session.PhaseDone {
 			continue
 		}
 		var steps []aijobs.Step
@@ -412,7 +418,7 @@ func (b *Book) blocked(ctx context.Context, agents map[string]wire.DaemonSession
 		default:
 			continue
 		}
-		row := b.row(wire.NeedsBlocked, key, stepWords(steps), at, "item/"+key, open("Checklist"))
+		row := b.row(work.NeedsBlocked, key, stepWords(steps), at, "item/"+key, open("Checklist"))
 		row.Detail = b.away(s.Machine)
 		out = append(out, row)
 	}
@@ -420,42 +426,42 @@ func (b *Book) blocked(ctx context.Context, agents map[string]wire.DaemonSession
 }
 
 // results gives the statuses that wait for a decision.
-func (b *Book) results(ctx context.Context, agents map[string]wire.DaemonSession) (out []wire.NeedsRow) {
+func (b *Book) results(ctx context.Context, agents map[string]session.DaemonSession) (out []work.NeedsRow) {
 	for key, r := range b.records() {
 		s, ok := agents[key]
-		if !ok || r.Handled != "open" || s.State == wire.PhaseWaiting || s.State == wire.PhaseLimited || s.State == wire.PhaseFailed ||
-			s.State != wire.PhaseWorking && !r.Reads(s) {
+		if !ok || r.Handled != "open" || s.State == session.PhaseWaiting || s.State == session.PhaseLimited || s.State == session.PhaseFailed ||
+			s.State != session.PhaseWorking && !r.Reads(s) {
 			continue
 		}
 		// The status job does not read a done item again, so only "Looks done" holds.
-		if item, ok := b.s.Item(key); ok && item.Status == provider.StatusDone && r.Reply.State != "done" || b.s.Decided(ctx, r) {
+		if item, ok := b.s.Item(key); ok && item.Status == source.StatusDone && r.Reply.State != "done" || b.s.Decided(ctx, r) {
 			continue
 		}
 		args, headline := map[string]any{"id": r.ID}, strings.TrimSpace(r.Reply.Headline)
-		rest := []wire.NeedsAct{act("Hold", "status.hold", args), act("Blocked on you", "status.markBlocked", args)}
-		var kind wire.NeedsKind
-		var first wire.NeedsAct
+		rest := []work.NeedsAct{act("Hold", "status.hold", args), act("Blocked on you", "status.markBlocked", args)}
+		var kind work.NeedsKind
+		var first work.NeedsAct
 		switch r.Reply.State {
 		case "stuck":
-			kind, headline, first = wire.NeedsStuck, cmp.Or(headline, "Looks stuck"), act("Send nudge", "status.approve", args)
+			kind, headline, first = work.NeedsStuck, cmp.Or(headline, "Looks stuck"), act("Send nudge", "status.approve", args)
 		case "unfinished":
-			kind, headline, first = wire.NeedsNotFinished, cmp.Or(headline, "Not finished"), act("Ask the agent", "status.ask", args)
+			kind, headline, first = work.NeedsNotFinished, cmp.Or(headline, "Not finished"), act("Ask the agent", "status.ask", args)
 		case "done":
-			kind, headline, first = wire.NeedsDone, "Looks done", act("Approve", "status.approve", args)
+			kind, headline, first = work.NeedsDone, "Looks done", act("Approve", "status.approve", args)
 			if r.Phase == "" || r.Phase == "quiet" || r.Phase == "done" {
 				headline = "Looks done · approve to free the slot"
 			}
 		default:
 			continue
 		}
-		row := b.row(kind, key, headline, r.At, "item/"+key, append([]wire.NeedsAct{first}, rest...)...)
+		row := b.row(kind, key, headline, r.At, "item/"+key, append([]work.NeedsAct{first}, rest...)...)
 		row.Detail = b.away(s.Machine)
 		out = append(out, row)
 	}
 	return out
 }
 
-func (b *Book) openSubItems() (out []wire.NeedsRow) {
+func (b *Book) openSubItems() (out []work.NeedsRow) {
 	for _, p := range b.s.Parents() {
 		if b.now().Sub(p.At) >= 7*24*time.Hour {
 			continue
@@ -466,16 +472,16 @@ func (b *Book) openSubItems() (out []wire.NeedsRow) {
 		}
 		closeAll := act("Close sub-items", "item.closeSubItems", map[string]any{"key": p.Key})
 		closeAll.Ask = fmt.Sprintf("Close %d open %s of %s?", p.Open, noun, p.Key)
-		out = append(out, b.row(wire.NeedsOpenSubItems, p.Key, fmt.Sprintf("Done with %d open %s · %s", p.Open, noun, p.Title), p.At,
+		out = append(out, b.row(work.NeedsOpenSubItems, p.Key, fmt.Sprintf("Done with %d open %s · %s", p.Open, noun, p.Title), p.At,
 			"item/"+p.Key, closeAll))
 	}
 	return out
 }
 
-func (b *Book) mentions() (out []wire.NeedsRow) {
+func (b *Book) mentions() (out []work.NeedsRow) {
 	for _, m := range b.s.Mentions() {
 		if b.now().Sub(m.At) < 3*24*time.Hour {
-			out = append(out, b.row(wire.NeedsMention, m.Key, "Mentions you: "+m.Title, m.At, "item/"+m.Key, open("Open item")))
+			out = append(out, b.row(work.NeedsMention, m.Key, "Mentions you: "+m.Title, m.At, "item/"+m.Key, open("Open item")))
 		}
 	}
 	return out

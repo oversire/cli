@@ -12,11 +12,18 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/notices"
-	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/flow/pace"
+	"github.com/oversire/cli/internal/flow/queue"
+	"github.com/oversire/cli/internal/notify"
+	"github.com/oversire/cli/internal/notify/notices"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
 // The most rows of each section.
@@ -31,16 +38,16 @@ const (
 
 // Sources are the reads of the popover. Each one is on this machine.
 type Sources struct {
-	Needs    func(ctx context.Context) wire.NeedsList
-	Runs     func() map[string][]wire.CIRun // by repo, the newest first
-	ItemOf   func(repo string, r wire.CIRun) string
-	Sessions func(ctx context.Context) []wire.DaemonSession
-	KeyOf    func(wire.DaemonSession) string
+	Needs    func(ctx context.Context) work.NeedsList
+	Runs     func() map[string][]checks.CIRun // by repo, the newest first
+	ItemOf   func(repo string, r checks.CIRun) string
+	Sessions func(ctx context.Context) []session.DaemonSession
+	KeyOf    func(session.DaemonSession) string
 	Projects func() []work.Snap
-	Lanes    func() []wire.QueueLane
+	Lanes    func() []queue.QueueLane
 	Plans    func() int // the changes of the open plan suggestions
-	Accounts func() wire.AgentAccountsPage
-	Pace     func() wire.PacePage
+	Accounts func() agent.AgentAccountsPage
+	Pace     func() pace.PacePage
 	Keep     func(rows map[string][]notices.Button) // keeps the buttons of the rows for a press
 }
 
@@ -55,7 +62,7 @@ func New(s Sources, now func() time.Time) *Popover { return &Popover{s, now} }
 // build is one answer: its rows and their buttons.
 type build struct {
 	*Popover
-	by       server.Caller
+	by       notify.Viewer
 	projects []work.Snap
 	buttons  map[string][]notices.Button
 }
@@ -64,7 +71,7 @@ type build struct {
 func (b build) row(row wire.PopoverRow, buttons ...notices.Button) wire.PopoverRow {
 	if len(buttons) > 0 {
 		b.buttons[row.ID] = buttons
-		row.Buttons = notices.View(b.by.Viewer(), row.ID, buttons)
+		row.Buttons = notices.View(b.by, row.ID, buttons)
 	}
 	return row
 }
@@ -75,7 +82,7 @@ func section(title, empty string, rows []wire.PopoverRow, limit int, more *wire.
 }
 
 // Read gives the popover for the caller.
-func (p *Popover) Read(ctx context.Context, by server.Caller) wire.Popover {
+func (p *Popover) Read(ctx context.Context, by notify.Viewer) wire.Popover {
 	b := build{Popover: p, by: by, projects: p.s.Projects(), buttons: map[string][]notices.Button{}}
 	runs := b.s.Runs()
 	out := wire.Popover{At: p.now().UTC(), Tabs: []wire.PopoverTab{b.nowTab(ctx, runs), b.runsTab(runs), b.workTab(), b.limitsTab()}}
@@ -83,17 +90,17 @@ func (p *Popover) Read(ctx context.Context, by server.Caller) wire.Popover {
 	return out
 }
 
-func (b build) nowTab(ctx context.Context, runs map[string][]wire.CIRun) wire.PopoverTab {
+func (b build) nowTab(ctx context.Context, runs map[string][]checks.CIRun) wire.PopoverTab {
 	list := b.s.Needs(ctx)
 	var needs []wire.PopoverRow
 	for _, r := range list.Rows {
 		tone := wire.ToneWait
 		switch r.Kind {
-		case wire.NeedsRunFailed:
+		case work.NeedsRunFailed:
 			tone = wire.ToneFail
-		case wire.NeedsStuck, wire.NeedsNotFinished, wire.NeedsRunsStuck, wire.NeedsUsageLimit, wire.NeedsBlocked:
+		case work.NeedsStuck, work.NeedsNotFinished, work.NeedsRunsStuck, work.NeedsUsageLimit, work.NeedsBlocked:
 			tone = wire.ToneWarn
-		case wire.NeedsDone, wire.NeedsReview:
+		case work.NeedsDone, work.NeedsReview:
 			tone = wire.ToneOK
 		}
 		needs = append(needs, b.row(wire.PopoverRow{ID: notices.ID("need:" + r.Key), Tone: tone, Title: cmp.Or(r.Title, r.Key),
@@ -112,12 +119,12 @@ func (b build) nowTab(ctx context.Context, runs map[string][]wire.CIRun) wire.Po
 	}
 
 	type keyed struct {
-		wire.DaemonSession
+		session.DaemonSession
 		key string
 	}
 	var all []keyed
 	for _, s := range b.s.Sessions(ctx) {
-		if s.State != wire.PhaseFailed {
+		if s.State != session.PhaseFailed {
 			all = append(all, keyed{s, b.s.KeyOf(s)})
 		}
 	}
@@ -141,20 +148,20 @@ func (b build) nowTab(ctx context.Context, runs map[string][]wire.CIRun) wire.Po
 
 // run is a CI run with its repo.
 type run struct {
-	wire.CIRun
+	checks.CIRun
 	repo  string
-	stuck *provider.StuckRun
+	stuck *checks.StuckRun
 }
 
-func workflow(r wire.CIRun) string { return cmp.Or(r.WorkflowName, r.Name) }
+func workflow(r checks.CIRun) string { return cmp.Or(r.WorkflowName, r.Name) }
 
 // runs gives the runs of all repos, the newest first.
-func (b build) runs(byRepo map[string][]wire.CIRun) (out []run) {
+func (b build) runs(byRepo map[string][]checks.CIRun) (out []run) {
 	for repo, runs := range byRepo {
-		stuck := provider.StuckRuns(runs, b.now())
+		stuck := checks.StuckRuns(runs, b.now())
 		for _, r := range runs {
 			one := run{CIRun: r, repo: repo}
-			if i := slices.IndexFunc(stuck, func(s provider.StuckRun) bool { return s.Run.ID == r.ID }); i >= 0 {
+			if i := slices.IndexFunc(stuck, func(s checks.StuckRun) bool { return s.Run.ID == r.ID }); i >= 0 {
 				one.stuck = &stuck[i]
 			}
 			out = append(out, one)
@@ -189,7 +196,7 @@ func join(parts ...string) string {
 }
 
 // runRow gives one run. all are the runs of its repo: the last good run of the workflow gives the expected time.
-func (b build) runRow(r run, all []wire.CIRun) wire.PopoverRow {
+func (b build) runRow(r run, all []checks.CIRun) wire.PopoverRow {
 	key := b.s.ItemOf(r.repo, r.CIRun)
 	row := wire.PopoverRow{ID: "run:" + r.ID, Tone: wire.ToneIdle, Title: fmt.Sprintf("%s #%d", workflow(r.CIRun), r.Number),
 		Detail: join(r.repo, r.HeadBranch, key, b.ago(clock(r.UpdatedAt))), Route: "run/" + r.repo + "/" + r.ID}
@@ -201,7 +208,7 @@ func (b build) runRow(r run, all []wire.CIRun) wire.PopoverRow {
 		if since := clock(cmp.Or(r.StartedAt, r.CreatedAt)); !since.IsZero() {
 			row.Since = &since
 		}
-		i := slices.IndexFunc(all, func(o wire.CIRun) bool { return workflow(o) == workflow(r.CIRun) && o.Conclusion == "success" })
+		i := slices.IndexFunc(all, func(o checks.CIRun) bool { return workflow(o) == workflow(r.CIRun) && o.Conclusion == "success" })
 		if i >= 0 {
 			row.Expected = max(0, int(clock(all[i].UpdatedAt).Sub(clock(cmp.Or(all[i].StartedAt, all[i].CreatedAt))).Seconds()))
 		}
@@ -209,13 +216,13 @@ func (b build) runRow(r run, all []wire.CIRun) wire.PopoverRow {
 		row.Tone = wire.ToneWait
 	case r.Conclusion == "success":
 		row.Tone = wire.ToneOK
-	case wire.CIFailedConclusion(r.Conclusion):
+	case checks.CIFailedConclusion(r.Conclusion):
 		row.Tone = wire.ToneFail
 	}
 	return row
 }
 
-func (b build) runsTab(byRepo map[string][]wire.CIRun) wire.PopoverTab {
+func (b build) runsTab(byRepo map[string][]checks.CIRun) wire.PopoverTab {
 	all := b.runs(byRepo)
 	waits := slices.DeleteFunc(slices.Clone(all), func(r run) bool { return r.stuck == nil })
 	slices.SortStableFunc(waits, func(x, y run) int { return x.stuck.Since.Compare(y.stuck.Since) })
@@ -229,9 +236,9 @@ func (b build) runsTab(byRepo map[string][]wire.CIRun) wire.PopoverTab {
 				clock(n.UpdatedAt).Local().Format("15:04"))
 		}
 		if i < stuckRows {
-			cancel := notices.Act("Cancel run", http.MethodPost, "/v1/actions/ci.cancel", map[string]any{"args": map[string]any{"repo": r.repo, "run": r.ID}})
+			cancel := notices.Act("Cancel run", "POST", "/v1/actions/ci.cancel", map[string]any{"args": map[string]any{"repo": r.repo, "run": r.ID}})
 			cancel.ID, cancel.Destructive = "cancel", true
-			ignore := notices.Act("Ignore", http.MethodPost, "/v1/actions/run.ignore",
+			ignore := notices.Act("Ignore", "POST", "/v1/actions/run.ignore",
 				map[string]any{"args": map[string]any{"repo": r.repo, "runId": r.ID, "on": true}})
 			row = b.row(row, cancel, ignore)
 		}
@@ -256,34 +263,34 @@ func (b build) runsTab(byRepo map[string][]wire.CIRun) wire.PopoverTab {
 }
 
 // rank puts the sessions that wait for the user first.
-func rank(s wire.SessionPhase) int {
-	return slices.Index([]wire.SessionPhase{wire.PhaseWaiting, wire.PhaseLimited, wire.PhaseWorking, wire.PhaseStarting, wire.PhaseDone}, s)
+func rank(s session.SessionPhase) int {
+	return slices.Index([]session.SessionPhase{session.PhaseWaiting, session.PhaseLimited, session.PhaseWorking, session.PhaseStarting, session.PhaseDone}, s)
 }
 
-var phases = map[wire.SessionPhase]struct {
+var phases = map[session.SessionPhase]struct {
 	word string
 	tone wire.PopoverTone
 }{
-	wire.PhaseWaiting:  {"Waits", wire.ToneWait},
-	wire.PhaseLimited:  {"Limited", wire.ToneWarn},
-	wire.PhaseWorking:  {"Works", wire.ToneRun},
-	wire.PhaseStarting: {"Starts", wire.ToneRun},
-	wire.PhaseDone:     {"Done", wire.ToneOK},
+	session.PhaseWaiting:  {"Waits", wire.ToneWait},
+	session.PhaseLimited:  {"Limited", wire.ToneWarn},
+	session.PhaseWorking:  {"Works", wire.ToneRun},
+	session.PhaseStarting: {"Starts", wire.ToneRun},
+	session.PhaseDone:     {"Done", wire.ToneOK},
 }
 
-func (b build) session(s wire.DaemonSession, key string) wire.PopoverRow {
+func (b build) session(s session.DaemonSession, key string) wire.PopoverRow {
 	phase := phases[s.State]
 	row := wire.PopoverRow{ID: notices.ID("session:" + s.ID), Tone: phase.tone, Title: cmp.Or(path.Base(cmp.Or(s.Repo, s.Cwd)), s.Harness),
 		Route: "session/" + s.ID}
 	for _, p := range b.projects {
-		if i := slices.IndexFunc(p.Items, func(i provider.Item) bool { return key != "" && strings.EqualFold(i.Key, key) }); i >= 0 {
+		if i := slices.IndexFunc(p.Items, func(i source.Item) bool { return key != "" && strings.EqualFold(i.Key, key) }); i >= 0 {
 			row.Title, row.Route = p.Items[i].Title, "item/"+p.Items[i].Key+"/session"
 		}
 	}
 	message, counts := "", ""
-	if s.State == wire.PhaseWaiting {
+	if s.State == session.PhaseWaiting {
 		message, _, _ = strings.Cut(strings.TrimSpace(s.LastMessage), "\n")
-		message = wire.ClipWithEllipsis(message, 120)
+		message = app.ClipWithEllipsis(message, 120)
 	}
 	var buttons []notices.Button
 	if a := s.Auto; a != nil {
@@ -297,7 +304,7 @@ func (b build) session(s wire.DaemonSession, key string) wire.PopoverRow {
 		if len(parts) > 0 {
 			counts = "✓ " + strings.Join(parts, " · ")
 		}
-		if s.State == wire.PhaseWorking || s.State == wire.PhaseLimited {
+		if s.State == session.PhaseWorking || s.State == session.PhaseLimited {
 			label := "Keep going on"
 			if a.KeepGoing {
 				label = "Keep going off"
@@ -306,7 +313,7 @@ func (b build) session(s wire.DaemonSession, key string) wire.PopoverRow {
 			if s.Machine != "" {
 				to += "?machine=" + s.Machine
 			}
-			keep := notices.Act(label, http.MethodPut, to, map[string]any{"on": !a.KeepGoing})
+			keep := notices.Act(label, "PUT", to, map[string]any{"on": !a.KeepGoing})
 			keep.ID = "keep-going"
 			buttons = []notices.Button{keep}
 		}
@@ -317,7 +324,7 @@ func (b build) session(s wire.DaemonSession, key string) wire.PopoverRow {
 
 func (b build) workTab() wire.PopoverTab {
 	type own struct {
-		provider.Item
+		source.Item
 		status string
 	}
 	var mine []own
@@ -326,7 +333,7 @@ func (b build) workTab() wire.PopoverTab {
 		intake += len(p.Intake)
 		for _, i := range p.Items {
 			if i.ParentID == "" && i.Mine(p.Me) && !p.Closed(i.StatusOptionID) {
-				n := slices.IndexFunc(p.StatusOptions, func(o provider.StatusOption) bool { return o.ID == i.StatusOptionID })
+				n := slices.IndexFunc(p.StatusOptions, func(o source.StatusOption) bool { return o.ID == i.StatusOptionID })
 				status := ""
 				if n >= 0 {
 					status = p.StatusOptions[n].Name
@@ -380,6 +387,6 @@ func (b build) workTab() wire.PopoverTab {
 func (p *Popover) Routes(wrap func(http.HandlerFunc) http.HandlerFunc) []server.Route {
 	return []server.Route{{Pattern: "GET /v1/popover", Access: server.Member, Handle: wrap(func(w http.ResponseWriter, r *http.Request) {
 		by, _ := server.CallerFrom(r.Context())
-		server.WriteJSON(w, http.StatusOK, p.Read(r.Context(), by))
+		server.WriteJSON(w, http.StatusOK, p.Read(r.Context(), by.Viewer()))
 	})}}
 }

@@ -147,7 +147,7 @@ func TestPopover(t *testing.T) {
 			Pace:     func() wire.PacePage { return tc.in.pace },
 			Keep:     desk.Keep,
 		}, func() time.Time { return now })
-		page := pop.Read(context.Background(), server.Caller{Loopback: true})
+		page := pop.Read(context.Background(), server.Caller{Loopback: true}.Viewer())
 		for i, want := range tc.want {
 			if got := text(page.Tabs[i]); !slices.Equal(got, want) {
 				t.Errorf("%s: tab %d:\n got %q\nwant %q", tc.name, i, got, want)
