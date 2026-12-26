@@ -7,7 +7,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -341,87 +340,14 @@ func (w *Watcher) readLog(ctx context.Context, r repo, ref, file string, known b
 
 // row maps one reflog line to a row. Lines of other kinds (branch, checkout, other fetches) give none.
 func (w *Watcher) row(ctx context.Context, r repo, ref string, e entry) bool {
-	var branch, remote string
-	if b, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
-		branch = b
-	} else if rest, ok := strings.CutPrefix(ref, "refs/remotes/"); ok {
-		remote, branch, _ = strings.Cut(rest, "/")
-	}
-	if branch == "" || branch == "HEAD" || zero(e.new) {
+	c, ok := e.change(ref)
+	if !ok {
 		return false
 	}
-	msg := e.message
-	p := map[string]any{"sha": e.new, "ref": ref}
-	var kind, summary string
-	switch {
-	case remote != "":
-		if !strings.HasPrefix(msg, "update by push") {
-			return false
-		}
-		kind, summary = wire.KindGitPush, fmt.Sprintf("Pushed %s to %s", branch, remote)
-		p["remote"] = remote
-	case strings.HasPrefix(msg, "commit (merge)"):
-		kind, summary = wire.KindGitMerge, ""
-		p["mode"] = "merge"
-	case strings.HasPrefix(msg, "commit") || strings.HasPrefix(msg, "cherry-pick") || strings.HasPrefix(msg, "revert"):
-		kind = wire.KindGitCommit
-	case strings.HasPrefix(msg, "rebase") && strings.Contains(msg, "(finish)"):
-		kind, summary = wire.KindGitRebase, "Rebased "+branch
-		if _, onto, ok := strings.Cut(msg, " onto "); ok {
-			p["onto"] = strings.TrimSpace(onto)
-			summary += " onto " + short(strings.TrimSpace(onto))
-		}
-	case strings.HasPrefix(msg, "merge ") || strings.HasPrefix(msg, "pull"):
-		kind = wire.KindGitMerge
-		from := "pull"
-		if f, _, ok := strings.Cut(strings.TrimPrefix(msg, "merge "), ":"); ok && strings.HasPrefix(msg, "merge ") {
-			from = f
-		}
-		p["branch"] = from
-		p["mode"] = "merge"
-		if strings.Contains(msg, "Fast-forward") {
-			p["mode"] = "fastForward"
-		} else if strings.Contains(msg, "rebase") {
-			p["mode"] = "rebase"
-		}
-		summary = fmt.Sprintf("Merged %s into %s", from, branch)
-	case fetchFF(msg, branch) != "":
-		from := fetchFF(msg, branch)
-		kind = wire.KindGitMerge
-		p["branch"], p["mode"] = from, "fastForward"
-		summary = fmt.Sprintf("Merged %s into %s", from, branch)
-	case strings.HasPrefix(msg, "reset: moving to "):
-		to := strings.TrimPrefix(msg, "reset: moving to ")
-		kind, summary = wire.KindGitReset, fmt.Sprintf("Reset %s to %s", branch, short(to))
-		p["to"] = to
-	default:
-		return false
-	}
-	wt := r.worktreeOf(branch)
+	wt := r.worktreeOf(c.branch)
 	dir := cmp.Or(wt, r.gitdir)
-	body, _ := w.git.Run(ctx, dir, "log", "-1", "--format=%B", e.new)
-	subject, _, _ := strings.Cut(strings.TrimSpace(body), "\n")
-	if subject != "" {
-		p["subject"] = subject
-	}
-	if summary == "" {
-		summary = cmp.Or(subject, "Commit on "+branch)
-	}
-	if wt != "" {
-		p["worktree"] = wt
-	}
-	w.numstat(ctx, dir, e, p)
-	if kind == wire.KindGitMerge && !zero(e.old) {
-		p["from"] = e.old
-	}
-	if (kind == wire.KindGitMerge || kind == wire.KindGitPush) && !zero(e.old) {
-		if n, err := w.git.Run(ctx, dir, "rev-list", "--count", e.old+".."+e.new); err == nil {
-			if c, err := strconv.Atoi(strings.TrimSpace(n)); err == nil {
-				p["commits"] = c
-			}
-		}
-	}
-	d := wire.EventDraft{ID: "git:" + e.new + ":" + ref, At: e.at, Kind: kind, ActorType: wire.ActorHuman, Actor: e.email, Via: "git", Summary: summary}
+	body := w.describe(ctx, dir, wt, e, &c)
+	d := wire.EventDraft{ID: "git:" + e.new + ":" + ref, At: e.at, Kind: c.kind, ActorType: wire.ActorHuman, Actor: e.email, Via: "git", Summary: c.summary}
 	if d.At.IsZero() {
 		d.At = w.clock()
 	}
@@ -430,17 +356,11 @@ func (w *Watcher) row(ctx context.Context, r repo, ref string, e entry) bool {
 		sess = s
 		d.ActorType, d.Actor, d.Via = wire.ActorAgent, "", "git"
 	}
-	d.Payload, _ = json.Marshal(p)
-	if w.items != nil {
-		h := events.Hint{SessionKey: sess.Key, Path: wt, Branch: branch, Message: body}
-		if from, _ := p["branch"].(string); kind == wire.KindGitMerge && from != "" && from != "pull" {
-			h.Branch = from // the merged branch names the item, not the base
-		}
-		d.Item = w.items.Item(h)
-	}
+	d.Payload, _ = json.Marshal(c.payload)
+	d.Item = w.item(c, sess.Key, wt, body)
 	w.out.AddSession(ctx, sess.ID, d)
-	if kind == wire.KindGitPush {
-		p := Push{Dir: dir, Remote: remote, Branch: branch, Ref: ref, SHA: e.new, Old: e.old, Worktree: wt, Email: e.email, At: d.At, Agent: sess.ID != ""}
+	if c.kind == wire.KindGitPush {
+		p := Push{Dir: dir, Remote: c.remote, Branch: c.branch, Ref: ref, SHA: e.new, Old: e.old, Worktree: wt, Email: e.email, At: d.At, Agent: sess.ID != ""}
 		for _, f := range w.onPush {
 			f(ctx, p)
 		}
@@ -448,33 +368,43 @@ func (w *Watcher) row(ctx context.Context, r repo, ref string, e entry) bool {
 	return true
 }
 
-// fetchFF reads the reflog message of a fast-forward by git fetch <remote> <src>:<branch>. It gives <remote>/<src>,
-// or "" for any other message. Git writes the whole command line, so options such as --quiet come first.
-func fetchFF(msg, branch string) string {
-	rest, ok := strings.CutPrefix(msg, "fetch ")
-	if !ok {
-		return ""
+// describe adds what git knows of the new commit to c: the subject, the worktree and the counts. It gives the message.
+func (w *Watcher) describe(ctx context.Context, dir, wt string, e entry, c *change) string {
+	body, _ := w.git.Run(ctx, dir, "log", "-1", "--format=%B", e.new)
+	subject, _, _ := strings.Cut(strings.TrimSpace(body), "\n")
+	if subject != "" {
+		c.payload["subject"] = subject
 	}
-	rest, ok = strings.CutSuffix(rest, ": fast-forward")
-	if !ok {
-		return ""
+	if c.summary == "" {
+		c.summary = cmp.Or(subject, "Commit on "+c.branch)
 	}
-	var words []string
-	for _, w := range strings.Fields(rest) {
-		if !strings.HasPrefix(w, "-") {
-			words = append(words, w)
+	if wt != "" {
+		c.payload["worktree"] = wt
+	}
+	w.numstat(ctx, dir, e, c.payload)
+	if c.kind == wire.KindGitMerge && !zero(e.old) {
+		c.payload["from"] = e.old
+	}
+	if (c.kind == wire.KindGitMerge || c.kind == wire.KindGitPush) && !zero(e.old) {
+		if n, err := w.git.Run(ctx, dir, "rev-list", "--count", e.old+".."+e.new); err == nil {
+			if count, err := strconv.Atoi(strings.TrimSpace(n)); err == nil {
+				c.payload["commits"] = count
+			}
 		}
 	}
-	if len(words) < 2 {
+	return body
+}
+
+// item gives the item key of the row of c, or "".
+func (w *Watcher) item(c change, sessionKey, wt, body string) string {
+	if w.items == nil {
 		return ""
 	}
-	for _, spec := range words[1:] {
-		src, dst, ok := strings.Cut(strings.TrimPrefix(spec, "+"), ":")
-		if ok && src != "" && strings.TrimPrefix(dst, "refs/heads/") == branch {
-			return words[0] + "/" + strings.TrimPrefix(src, "refs/heads/")
-		}
+	h := events.Hint{SessionKey: sessionKey, Path: wt, Branch: c.branch, Message: body}
+	if from, _ := c.payload["branch"].(string); c.kind == wire.KindGitMerge && from != "" && from != "pull" {
+		h.Branch = from // the merged branch names the item, not the base
 	}
-	return ""
+	return w.items.Item(h)
 }
 
 // numstat adds files, add and del: the change from old to new, or of the commit alone for a new ref.
@@ -589,11 +519,4 @@ func sameWorktrees(a, b []worktree) bool {
 		}
 	}
 	return true
-}
-
-func short(sha string) string {
-	if len(sha) > 7 && strings.Trim(sha, "0123456789abcdef") == "" {
-		return sha[:7]
-	}
-	return sha
 }
