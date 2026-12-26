@@ -98,19 +98,9 @@ func (c *cli) groom(ctx context.Context, args []string) error {
 		return err
 	}
 	in := map[string]any{}
-	var show func(json.RawMessage) error
-	switch sub {
-	case "undo":
-		show = c.printGroomUndo
-	case "last":
-		show = c.printGroomLast
-	case "show":
-		show = c.printGroomView
-	case "apply":
-		if err := c.groomLines(f, v.lines, in); err != nil {
-			return err
-		}
-		show = c.printGroomApply
+	show, err := c.groomAnswer(f, sub, v.lines, in)
+	if err != nil {
+		return err
 	}
 	if sub != "last" && sub != "show" || *f.project != "" {
 		p, err := f.projectArg()
@@ -126,6 +116,21 @@ func (c *cli) groom(ctx context.Context, args []string) error {
 		id, show = "groom.show", c.printGroomView
 	}
 	return c.runAction(ctx, f, id, in, show)
+}
+
+// groomAnswer gives the print of the answer of sub. `apply` also reads its lines.
+func (c *cli) groomAnswer(f *appFlags, sub, lines string, in map[string]any) (func(json.RawMessage) error, error) {
+	switch sub {
+	case "undo":
+		return c.printGroomUndo, nil
+	case "last":
+		return c.printGroomLast, nil
+	case "show":
+		return c.printGroomView, nil
+	case "apply":
+		return c.printGroomApply, c.groomLines(f, lines, in)
+	}
+	return nil, nil
 }
 
 // groomLines reads the lines of `groom apply` into the action arguments.
