@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -13,9 +12,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -27,7 +26,7 @@ const (
 // Run removes the lines of one item. done has one text for each removal, errs one "TITLE: why" for each line that
 // stays. Each safety rule is read again directly before each removal. force removes work that is not safe; a live
 // agent and a main checkout stop a removal also then.
-func (c *Cleaner) Run(ctx context.Context, who server.Who, key string, lines []wire.CleanupLine, force bool) (done []string, errs []error) {
+func (c *Cleaner) Run(ctx context.Context, who event.Actor, key string, lines []wire.CleanupLine, force bool) (done []string, errs []error) {
 	key = strings.ToUpper(strings.TrimSpace(key))
 	c.mu.Lock()
 	busy := c.busy[key]
@@ -61,7 +60,7 @@ func (c *Cleaner) Run(ctx context.Context, who server.Who, key string, lines []w
 }
 
 // remove removes one line. repo is the GitHub repo of a removed remote branch.
-func (c *Cleaner) remove(ctx context.Context, who server.Who, key string, l wire.CleanupLine, force bool) (text, repo string, err error) {
+func (c *Cleaner) remove(ctx context.Context, who event.Actor, key string, l wire.CleanupLine, force bool) (text, repo string, err error) {
 	if !l.Removable {
 		return "", "", errors.New(l.Detail)
 	}
@@ -87,7 +86,7 @@ func (c *Cleaner) remove(ctx context.Context, who server.Who, key string, l wire
 
 // expect tells the git watcher that who removes the folder dir. Call done after the removal: when the folder stays,
 // it takes that back.
-func (c *Cleaner) expect(who server.Who, dir string) (done func()) {
+func (c *Cleaner) expect(who event.Actor, dir string) (done func()) {
 	cancel := c.o.Watch.Expect(dir, who.Type, who.Name)
 	return func() {
 		if _, err := os.Stat(dir); err == nil {
@@ -97,11 +96,11 @@ func (c *Cleaner) expect(who server.Who, dir string) (done func()) {
 }
 
 // removeGroup removes a worktree group, after the safety rules for each of its worktrees. force does not apply.
-func (c *Cleaner) removeGroup(ctx context.Context, who server.Who, key string, l wire.CleanupLine) (string, error) {
+func (c *Cleaner) removeGroup(ctx context.Context, who event.Actor, key string, l wire.CleanupLine) (string, error) {
 	machines := c.machines(ctx)
 	self := c.Machine()
 	if slices.ContainsFunc(machines, func(m machine) bool {
-		return m.name == self && m.liveOn(wire.DaemonWorkspace{ID: l.Folder, Path: l.Folder})
+		return m.name == self && m.liveOn(session.DaemonWorkspace{ID: l.Folder, Path: l.Folder})
 	}) || c.itemLive(machines, key) {
 		return "", errors.New("An agent is live in it.")
 	}
@@ -145,8 +144,8 @@ func (c *Cleaner) runStops(ctx context.Context, key string, force bool) error {
 }
 
 // space reads the machine of a line and its workspace now. It is the last read before a removal.
-func (c *Cleaner) space(ctx context.Context, l wire.CleanupLine) (machine, wire.DaemonWorkspace, error) {
-	var none wire.DaemonWorkspace
+func (c *Cleaner) space(ctx context.Context, l wire.CleanupLine) (machine, session.DaemonWorkspace, error) {
+	var none session.DaemonWorkspace
 	for _, m := range c.machines(ctx) {
 		if m.name != l.Machine {
 			continue
@@ -154,7 +153,7 @@ func (c *Cleaner) space(ctx context.Context, l wire.CleanupLine) (machine, wire.
 		if m.offline {
 			break
 		}
-		i := slices.IndexFunc(m.spaces, func(w wire.DaemonWorkspace) bool { return w.ID == l.Workspace })
+		i := slices.IndexFunc(m.spaces, func(w session.DaemonWorkspace) bool { return w.ID == l.Workspace })
 		if i < 0 {
 			return m, none, errors.New("It is gone.")
 		}
@@ -172,16 +171,16 @@ func (c *Cleaner) closePane(ctx context.Context, key string, l wire.CleanupLine,
 		return "", err
 	}
 	id := strings.TrimPrefix(l.ID, "pane|")
-	i := slices.IndexFunc(w.Terminals, func(t wire.DaemonTerminal) bool { return t.ID == id })
+	i := slices.IndexFunc(w.Terminals, func(t session.DaemonTerminal) bool { return t.ID == id })
 	if i < 0 {
 		return "", errors.New("It is gone.")
 	}
 	if _, live := m.pane(w.Terminals[i]); live {
 		return "", errors.New("An agent is live in this pane.")
 	}
-	ref := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: w.Runtime, ID: "local"}, ID: w.ID}, ID: id}
+	ref := session.SessionRef{Workspace: session.WorkspaceRef{Account: wire.AccountID{Provider: w.Runtime, ID: "local"}, ID: w.ID}, ID: id}
 	// Orca closes the tab when its last pane closes.
-	if _, err := c.o.Desk.Order(ctx, m.name, wire.StopPayload{Session: ref}, closeWait); err != nil {
+	if _, err := c.o.Desk.Order(ctx, m.name, session.StopPayload{Session: ref}, closeWait); err != nil {
 		return "", err
 	}
 	return "Closed " + strings.ReplaceAll(l.Title, `"`, ""), nil
@@ -215,24 +214,24 @@ func (c *Cleaner) removeSpace(ctx context.Context, key string, l wire.CleanupLin
 	switch {
 	case err != nil:
 		return "", err
-	case w.Kind == wire.KindMain:
+	case w.Kind == session.KindMain:
 		return "", errors.New("It is a main checkout.")
 	case w.Path != l.Folder:
 		return "", errors.New("Its folder changed.")
 	case m.liveOn(w):
 		return "", errors.New("An agent is live in it.")
 	}
-	body := wire.WorkspaceRemove{Runtime: w.Runtime, Force: force && unsafe, RunHooks: c.o.Settings.Now().Agents.Cleanup.RunHooks}
+	body := session.WorkspaceRemove{Runtime: w.Runtime, Force: force && unsafe, RunHooks: c.o.Settings.Now().Agents.Cleanup.RunHooks}
 	ctx, cancel := context.WithTimeout(ctx, removeWait)
 	defer cancel()
-	err = c.o.Group.Call(ctx, m.name, http.MethodDelete, "/v1/workspaces/"+url.PathEscape(w.ID), body, nil)
+	err = c.o.Group.Call(ctx, m.name, methodDelete, "/v1/workspaces/"+url.PathEscape(w.ID), body, nil)
 	if errors.Is(err, fleet.ErrDown) {
 		return "", fmt.Errorf("%s is offline.", m.name)
 	}
 	if err != nil {
 		return "", err
 	}
-	if w.Kind == wire.KindFolder {
+	if w.Kind == session.KindFolder {
 		return "Closed Orca card " + w.Name, nil
 	}
 	return "Removed worktree " + w.Name, nil
@@ -344,7 +343,7 @@ func (c *Cleaner) read(ctx context.Context, call action.Call) (action.Answer, er
 			summary = "1 finished item has something to clean up."
 		}
 	} else {
-		key, bad := ticket.NormalKey(in.Key)
+		key, bad := session.NormalKey(in.Key)
 		if bad != nil {
 			return action.Answer{}, action.NotAllowed("%s", bad)
 		}

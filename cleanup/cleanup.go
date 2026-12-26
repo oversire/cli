@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,19 +15,19 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/gitwatch"
+	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/gitremote"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/launch"
+	"github.com/oversire/cli/internal/flow/runbook"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/launch"
-	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/review"
-	"github.com/oversire/cli/runbook"
-	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
 
@@ -37,10 +36,24 @@ const (
 	pullsTTL = 10 * time.Minute // the read of the pull requests of a branch, for the lines
 )
 
+// The methods and the status code of HTTP that the calls use. Only the edges import net/http.
+const (
+	methodGet    = "GET"
+	methodDelete = "DELETE"
+
+	statusNotFound = 404
+)
+
+// pullDocs reads the stored pull requests of the tracked repos (docs.Book).
+type pullDocs interface {
+	TrackedRepos(s settings.Settings) []string
+	Changes(repo string) ([]code.ChangeRequest, bool)
+}
+
 // Options holds what a Cleaner reads and calls. Cmds runs git. ItemOf gives the item key of a pull request.
 type Options struct {
 	Board    *work.Board
-	Docs     *docs.Book
+	Docs     pullDocs
 	Settings *settings.Book
 	Scanner  *binding.Scanner
 	Bindings *binding.Index
@@ -50,7 +63,7 @@ type Options struct {
 	Reviews  *review.Engine    // removes a worktree group
 	Watch    *gitwatch.Watcher // gets the actor of each removal of a worktree
 	Cmds     proc.Runner
-	ItemOf   func(repo string, r provider.ChangeRequest) string
+	ItemOf   func(repo string, r code.ChangeRequest) string
 	Log      *slog.Logger
 }
 
@@ -73,8 +86,8 @@ func NewCleaner(o Options) *Cleaner {
 type machine struct {
 	name     string
 	offline  bool
-	sessions []wire.DaemonSession
-	spaces   []wire.DaemonWorkspace
+	sessions []session.DaemonSession
+	spaces   []session.DaemonWorkspace
 }
 
 // mainCheckout is what git tells of a main checkout: its base branch, its GitHub repo and its branches.
@@ -93,7 +106,7 @@ type localBranch struct {
 type scene struct {
 	self     string
 	machines []machine
-	folders  []wire.WorktreeInfo // the linked worktrees of this machine
+	folders  []binding.WorktreeInfo // the linked worktrees of this machine
 	mains    []mainCheckout
 }
 
@@ -156,8 +169,8 @@ func (c *Cleaner) machines(ctx context.Context) []machine {
 		wg.Go(func() {
 			ctx, cancel := context.WithTimeout(ctx, listWait)
 			defer cancel()
-			var page wire.DaemonWorkspacesPage
-			if err := c.o.Group.Call(ctx, m.Machine, http.MethodGet, "/v1/workspaces", nil, &page); err != nil {
+			var page session.DaemonWorkspacesPage
+			if err := c.o.Group.Call(ctx, m.Machine, methodGet, "/v1/workspaces", nil, &page); err != nil {
 				out[i].offline = true
 				return
 			}
@@ -169,7 +182,7 @@ func (c *Cleaner) machines(ctx context.Context) []machine {
 }
 
 // seen gives the main checkouts of the worktrees and of the project folders, and the ones of earlier reads.
-func (c *Cleaner) seen(ctx context.Context, folders []wire.WorktreeInfo) []string {
+func (c *Cleaner) seen(ctx context.Context, folders []binding.WorktreeInfo) []string {
 	var dirs []string
 	for _, f := range folders {
 		dirs = append(dirs, f.Path)
@@ -293,29 +306,29 @@ func inside(path, dir string) bool {
 }
 
 // on tells if the session is in the workspace.
-func on(s wire.DaemonSession, w wire.DaemonWorkspace) bool {
+func on(s session.DaemonSession, w session.DaemonWorkspace) bool {
 	return s.Workspace == w.ID || inside(s.Cwd, w.Path)
 }
 
 // liveOn tells if a session is live in the workspace.
-func (m machine) liveOn(w wire.DaemonWorkspace) bool {
-	return slices.ContainsFunc(m.sessions, func(s wire.DaemonSession) bool { return ticket.Live(s) && on(s, w) })
+func (m machine) liveOn(w session.DaemonWorkspace) bool {
+	return slices.ContainsFunc(m.sessions, func(s session.DaemonSession) bool { return session.Live(s) && on(s, w) })
 }
 
 // startKey gives the item of the start key of a session, or "".
-func startKey(s wire.DaemonSession) string {
-	k, _ := ticket.ItemOf(wire.DaemonSession{Key: s.Key})
+func startKey(s session.DaemonSession) string {
+	k, _ := session.ItemOf(session.DaemonSession{Key: s.Key})
 	return k
 }
 
 // pane gives the item of a terminal of a main workspace, from the start key of its session, else from a part of its
 // title ("CAR-146 · claude"). live: an agent works in it.
-func (m machine) pane(t wire.DaemonTerminal) (key string, live bool) {
-	if i := slices.IndexFunc(m.sessions, func(s wire.DaemonSession) bool { return s.ID == t.Session }); t.Session != "" && i >= 0 {
-		key, live = startKey(m.sessions[i]), ticket.Live(m.sessions[i])
+func (m machine) pane(t session.DaemonTerminal) (key string, live bool) {
+	if i := slices.IndexFunc(m.sessions, func(s session.DaemonSession) bool { return s.ID == t.Session }); t.Session != "" && i >= 0 {
+		key, live = startKey(m.sessions[i]), session.Live(m.sessions[i])
 	}
 	for part := range strings.SplitSeq(t.Title, " · ") {
-		if k, err := ticket.NormalKey(part); key == "" && err == nil {
+		if k, err := session.NormalKey(part); key == "" && err == nil {
 			key = k
 		}
 	}
@@ -324,7 +337,7 @@ func (m machine) pane(t wire.DaemonTerminal) (key string, live bool) {
 
 // folderKey gives the item of a folder of a machine: of its binding or its group folder, or "".
 func (c *Cleaner) folderKey(machine, dir string) string {
-	return c.o.Desk.KeyOf(wire.DaemonSession{Machine: machine, Cwd: dir})
+	return c.o.Desk.KeyOf(session.DaemonSession{Machine: machine, Cwd: dir})
 }
 
 // folderIs tells if the folder is of the item: by its binding or group folder, else by its branch or name.
@@ -335,8 +348,8 @@ func (c *Cleaner) folderIs(key, machine, dir, branch, name string) bool {
 	return branchKey(branch) == key || strings.EqualFold(name, key)
 }
 
-func (c *Cleaner) cardIs(key string, m machine, w wire.DaemonWorkspace) bool {
-	started := slices.ContainsFunc(m.sessions, func(s wire.DaemonSession) bool { return on(s, w) && startKey(s) == key })
+func (c *Cleaner) cardIs(key string, m machine, w session.DaemonWorkspace) bool {
+	started := slices.ContainsFunc(m.sessions, func(s session.DaemonSession) bool { return on(s, w) && startKey(s) == key })
 	return started || c.folderIs(key, m.name, w.Path, w.Branch, w.Name)
 }
 
@@ -345,7 +358,7 @@ func (c *Cleaner) candidates(s scene) []string {
 	keys := map[string]bool{}
 	for _, m := range s.machines {
 		for _, w := range m.spaces {
-			if w.Kind == wire.KindMain {
+			if w.Kind == session.KindMain {
 				for _, t := range w.Terminals {
 					k, _ := m.pane(t)
 					keys[k] = true
@@ -357,7 +370,7 @@ func (c *Cleaner) candidates(s scene) []string {
 					keys[startKey(sess)] = true
 				}
 			}
-			name, _ := ticket.NormalKey(w.Name)
+			name, _ := session.NormalKey(w.Name)
 			keys[c.folderKey(m.name, w.Path)], keys[branchKey(w.Branch)], keys[name] = true, true, true
 		}
 	}
@@ -420,9 +433,9 @@ func (c *Cleaner) keep(key, dir string, git checkout, run string) string {
 // itemLive tells if an agent of the item is live on a machine: a session of the item, or one in a card of the item.
 func (c *Cleaner) itemLive(machines []machine, key string) bool {
 	return slices.ContainsFunc(machines, func(m machine) bool {
-		return slices.ContainsFunc(m.sessions, func(s wire.DaemonSession) bool { return ticket.Live(s) && c.o.Desk.KeyOf(s) == key }) ||
-			slices.ContainsFunc(m.spaces, func(w wire.DaemonWorkspace) bool {
-				return w.Kind != wire.KindMain && m.liveOn(w) && c.cardIs(key, m, w)
+		return slices.ContainsFunc(m.sessions, func(s session.DaemonSession) bool { return session.Live(s) && c.o.Desk.KeyOf(s) == key }) ||
+			slices.ContainsFunc(m.spaces, func(w session.DaemonWorkspace) bool {
+				return w.Kind != session.KindMain && m.liveOn(w) && c.cardIs(key, m, w)
 			})
 	})
 }
@@ -439,7 +452,7 @@ func (c *Cleaner) lines(ctx context.Context, s scene, key string) []wire.Cleanup
 			if m.name == s.self {
 				cards[w.Path] = true
 			}
-			if w.Kind != wire.KindMain && c.cardIs(key, m, w) {
+			if w.Kind != session.KindMain && c.cardIs(key, m, w) {
 				out = append(out, c.cardLine(ctx, s.self, m, w, key, run))
 			}
 		}
@@ -451,7 +464,7 @@ func (c *Cleaner) lines(ctx context.Context, s scene, key string) []wire.Cleanup
 func (c *Cleaner) paneLines(m machine, key string) []wire.CleanupLine {
 	var out []wire.CleanupLine
 	for _, w := range m.spaces {
-		if w.Kind != wire.KindMain {
+		if w.Kind != session.KindMain {
 			continue
 		}
 		for _, t := range w.Terminals {
@@ -470,20 +483,20 @@ func (c *Cleaner) paneLines(m machine, key string) []wire.CleanupLine {
 	return out
 }
 
-func (c *Cleaner) cardLine(ctx context.Context, self string, m machine, w wire.DaemonWorkspace, key, run string) wire.CleanupLine {
+func (c *Cleaner) cardLine(ctx context.Context, self string, m machine, w session.DaemonWorkspace, key, run string) wire.CleanupLine {
 	line := wire.CleanupLine{Machine: m.name, Workspace: w.ID, Folder: w.Path}
 	switch {
 	case m.liveOn(w):
 		line.ID, line.Kind = "session|"+w.ID, wire.CleanupSession
 		line.Title, line.Detail = "Agent session in "+w.Name+" is live", "OverSire does not remove a worktree with a live agent."
-	case w.Kind == wire.KindFolder:
+	case w.Kind == session.KindFolder:
 		line.ID, line.Kind = "card|"+w.ID, wire.CleanupCard
 		line.Title = fmt.Sprintf("Orca card %q", w.Name)
 		line.Detail = "Folder workspace on " + w.Repo + ". OverSire closes the card and keeps the folder."
 		line.Safe, line.Removable = true, true
 	default:
 		line.ID, line.Kind, line.Title = "worktree|"+w.ID, wire.CleanupWorktree, "Orca worktree "+w.Name
-		if w.Runtime != wire.RuntimeOrca {
+		if w.Runtime != agent.RuntimeOrca {
 			line.Title = "Worktree " + w.Name
 		}
 		line.Detail = strings.Join(slices.DeleteFunc([]string{w.Repo, w.Branch}, func(x string) bool { return x == "" }), " · ") + ". "
@@ -523,7 +536,7 @@ func (c *Cleaner) groupLines(ctx context.Context, s scene, cards map[string]bool
 			}
 		}
 		live := slices.ContainsFunc(s.machines, func(m machine) bool {
-			return m.name == s.self && m.liveOn(wire.DaemonWorkspace{ID: dir, Path: dir})
+			return m.name == s.self && m.liveOn(session.DaemonWorkspace{ID: dir, Path: dir})
 		})
 		detail := fmt.Sprintf("%d repos (%s). ", len(names), strings.Join(names, ", "))
 		if len(names) == 1 {
@@ -560,7 +573,7 @@ func (c *Cleaner) branchLines(ctx context.Context, s scene, key, run string) []w
 		blocked = "An agent of the item is live."
 	}
 	flagged := map[string]bool{}
-	open := func(repo string, p provider.ChangeRequest) {
+	open := func(repo string, p code.ChangeRequest) {
 		id := fmt.Sprintf("pr|%s#%d", repo, p.Number)
 		if !flagged[id] {
 			flagged[id] = true
@@ -622,7 +635,7 @@ func (c *Cleaner) branchLines(ctx context.Context, s scene, key, run string) []w
 // remoteRead is what the code host and origin tell of one branch.
 type remoteRead struct {
 	at           time.Time
-	open, merged *provider.ChangeRequest
+	open, merged *code.ChangeRequest
 	tip          string // the head commit of the branch on origin now, "" when the branch is gone
 	err          error
 }
@@ -666,13 +679,13 @@ func (c *Cleaner) remoteBranch(ctx context.Context, main, repo, name string, fre
 	return read
 }
 
-func (c *Cleaner) host(ctx context.Context, repo string) (provider.CodeHost, provider.BranchDeleter, error) {
+func (c *Cleaner) host(ctx context.Context, repo string) (code.CodeHost, code.BranchDeleter, error) {
 	owner, _, _ := strings.Cut(repo, "/")
-	host, err := work.Adapter[provider.CodeHost](ctx, c.o.Board, wire.AccountID{Provider: "github", ID: owner})
+	host, err := work.Adapter[code.CodeHost](ctx, c.o.Board, wire.AccountID{Provider: "github", ID: owner})
 	if err != nil {
 		return nil, nil, err
 	}
-	branches, ok := host.(provider.BranchDeleter)
+	branches, ok := host.(code.BranchDeleter)
 	if !ok {
 		return nil, nil, fmt.Errorf("The code host of %s cannot delete branches.", repo)
 	}
