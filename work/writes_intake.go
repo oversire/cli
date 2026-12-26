@@ -25,10 +25,10 @@ var triageWords = map[provider.IntakeActionKind]string{
 // IntakeWrites makes and triages intake items (OVERSIRE-1266).
 type IntakeWrites struct {
 	b      *Board
-	binder folderBinder
+	binder Branches
 }
 
-func NewIntakeWrites(b *Board, binder *binding.Binder) *IntakeWrites { return &IntakeWrites{b, binder} }
+func NewIntakeWrites(b *Board, binder Branches) *IntakeWrites { return &IntakeWrites{b, binder} }
 
 // intakeChange makes the triage of one call from its args.
 type intakeChange func(context.Context, action.Call, Snap, IntakeHit) (provider.IntakeAction, error)

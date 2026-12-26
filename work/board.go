@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/poll"
@@ -32,14 +31,32 @@ type Vendors interface {
 	Emitted(vendor, kind string) bool
 }
 
+// Docs gives the loaded projects and their activity (docs.Book).
+type Docs interface {
+	Snapshot(key string) (docs.ProjectSnapshot, bool)
+	ProjectRefs() ([]wire.ProjectRef, error)
+	Activity(prefix string, since time.Time) ([]provider.ActivityEntry, error)
+}
+
+// Rows takes the event rows of the writes (capture.Writer).
+type Rows interface {
+	Human() string // the name of the user
+	Add(context.Context, wire.EventDraft)
+}
+
+type noRows struct{}
+
+func (noRows) Human() string                        { return "" }
+func (noRows) Add(context.Context, wire.EventDraft) {}
+
 // Options are the parts of a Board. A nil Rows writes none. A nil Now or Log is the default.
 type Options struct {
-	Docs     *docs.Book
+	Docs     Docs
 	Vendors  Vendors
 	Settings *settings.Book
 	Store    *fleet.Records
 	Refresh  func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error)
-	Rows     *capture.Writer
+	Rows     Rows
 	Machine  func() string
 	Home     func() bool // nil: this machine is home
 	// Sessions gives the sessions that intake.list reads. Nil: none.
@@ -79,6 +96,9 @@ func NewBoard(o Options) *Board {
 		o.Now = time.Now
 	}
 	o.Log = cmp.Or(o.Log, slog.Default())
+	if o.Rows == nil {
+		o.Rows = noRows{}
+	}
 	if o.Base == nil {
 		o.Base = context.Background()
 	}
