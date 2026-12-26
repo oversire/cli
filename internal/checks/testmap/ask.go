@@ -117,6 +117,7 @@ func outlineText(o checks.TestMapOutline, budget int) string {
 	return out + "\n(The list of paths is cut.)" + tail
 }
 
+//nolint:gochecknoglobals // a list that no one writes
 var suiteKinds = []checks.TestMapKind{checks.TestMapSwiftPM, checks.TestMapGo, checks.TestMapXcode, checks.TestMapNode,
 	checks.TestMapCargo, checks.TestMapAI, checks.TestMapManual}
 
@@ -124,14 +125,14 @@ var suiteKinds = []checks.TestMapKind{checks.TestMapSwiftPM, checks.TestMapGo, c
 func ParseSuites(text string, graphs []checks.TestGraph) ([]checks.TestMapSuite, []string, error) {
 	raw, ok := ai.Object(text)
 	if !ok {
-		return nil, nil, errors.New("The reply is not a JSON object.")
+		return nil, nil, errors.New("The reply is not a JSON object.") //nolint:staticcheck // a person reads the text
 	}
 	var in reply
 	if json.Unmarshal(raw, &in) != nil {
-		return nil, nil, errors.New("The reply does not have the shape of a test map.")
+		return nil, nil, errors.New("The reply does not have the shape of a test map.") //nolint:staticcheck // a person reads the text
 	}
 	if len(in.Suites) == 0 {
-		return nil, nil, errors.New("The reply has no suites.")
+		return nil, nil, errors.New("The reply has no suites.") //nolint:staticcheck // a person reads the text
 	}
 	var suites []checks.TestMapSuite
 	for _, s := range in.Suites {
@@ -140,7 +141,7 @@ func ParseSuites(text string, graphs []checks.TestGraph) ([]checks.TestMapSuite,
 			kind = checks.TestMapAI
 		}
 		if !slices.Contains(suiteKinds, kind) {
-			return nil, nil, fmt.Errorf("Unknown suite kind %s.", kind)
+			return nil, nil, fmt.Errorf("Unknown suite kind %s.", kind) //nolint:staticcheck // a person reads the text
 		}
 		if root == "" {
 			root = "."

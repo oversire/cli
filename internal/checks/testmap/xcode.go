@@ -117,86 +117,11 @@ func xcodeUnits(data []byte, dir, proj string) ([]checks.TestGraphUnit, error) {
 	if err := json.Unmarshal(data, &p); err != nil {
 		return nil, fmt.Errorf("%s: %w", proj, err)
 	}
-	o := p.Objects
-	root := o[p.RootObject]
-	parent := map[string]string{}
-	for id, obj := range o {
-		for _, c := range obj.Children {
-			parent[c] = id
-		}
-	}
-	locs := map[string]string{}
-	var loc func(id string) (string, bool)
-	loc = func(id string) (string, bool) {
-		if l, ok := locs[id]; ok {
-			return l, l != ""
-		}
-		obj := o[id]
-		l := ""
-		switch obj.SourceTree {
-		case "<group>":
-			if par, ok := parent[id]; ok {
-				if base, ok := loc(par); ok {
-					l = path.Join(base, obj.Path)
-				}
-			} else {
-				l = path.Join(".", root.ProjectDirPath, obj.Path)
-			}
-		case "SOURCE_ROOT":
-			l = path.Join(".", root.ProjectDirPath, obj.Path)
-		}
-		if l != "" && (strings.HasPrefix(l, "..") || path.IsAbs(l)) {
-			l = ""
-		}
-		locs[id] = l
-		return l, l != ""
-	}
-	depTarget := func(id string) string {
-		d := o[id]
-		if d.Target != "" {
-			return d.Target
-		}
-		return o[d.TargetProxy].RemoteID
-	}
-	var packages []checks.TestRead
-	for _, ref := range root.PackageRefs {
-		if r := o[ref]; r.Isa == "XCLocalSwiftPackageReference" {
-			if l := path.Join(".", root.ProjectDirPath, r.RelativePath); !strings.HasPrefix(l, "..") {
-				packages = append(packages, checks.TestRead{Path: l, Deep: true})
-			}
-		}
-	}
-	targetReads := func(id string) []checks.TestRead {
-		t := o[id]
-		var reads []checks.TestRead
-		for _, sg := range t.SyncGroups {
-			if l, ok := loc(sg); ok {
-				reads = append(reads, checks.TestRead{Path: l, Deep: true})
-			}
-		}
-		for _, ph := range t.BuildPhases {
-			for _, bf := range o[ph].Files {
-				ref := o[bf].FileRef
-				l, ok := loc(ref)
-				switch {
-				case !ok:
-				case o[ref].Isa == "PBXFileReference" && o[ref].FileType != "folder":
-					reads = append(reads, checks.TestRead{Path: path.Dir(l)})
-				default: // a folder or a variant group
-					reads = append(reads, checks.TestRead{Path: l, Deep: true})
-				}
-			}
-		}
-		if len(t.Packages) > 0 {
-			reads = append(reads, packages...)
-		}
-		return reads
-	}
-
+	g := newPbxGraph(p)
 	members := xcodeSchemes(dir, proj)
 	var units []checks.TestGraphUnit
-	for _, id := range root.Targets {
-		t := o[id]
+	for _, id := range g.root.Targets {
+		t := g.objects[id]
 		if !isTestBundle(t.ProductType) {
 			continue
 		}
@@ -204,32 +129,126 @@ func xcodeUnits(data []byte, dir, proj string) ([]checks.TestGraphUnit, error) {
 		if len(members) > 0 && !in {
 			continue
 		}
-		seen := map[string]bool{id: true}
-		queue := slices.Clone(t.Dependencies)
-		var deps []string
-		reads := targetReads(id)
-		for len(queue) > 0 {
-			d := depTarget(queue[0])
-			queue = queue[1:]
-			if d == "" || seen[d] {
-				continue
-			}
-			seen[d] = true
-			deps = append(deps, o[d].Name)
-			reads = append(reads, targetReads(d)...)
-			queue = append(queue, o[d].Dependencies...)
-		}
-		reads = append(reads,
-			checks.TestRead{Path: proj + "/project.pbxproj"},
-			checks.TestRead{Path: proj + "/xcshareddata", Deep: true},
-			checks.TestRead{Path: proj + "/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"})
-		for _, plan := range schemes.plans {
-			reads = append(reads, checks.TestRead{Path: plan})
-		}
-		slices.Sort(deps)
-		units = append(units, checks.TestGraphUnit{Name: t.Name, Label: strings.Join(schemes.names, ","), Deps: deps, Reads: compactReads(reads)})
+		units = append(units, g.unit(id, proj, schemes))
 	}
 	return units, nil
+}
+
+// pbxGraph reads the folders and the targets of one project.
+type pbxGraph struct {
+	objects  map[string]pbxObject
+	root     pbxObject
+	parent   map[string]string // object id -> its group
+	locs     map[string]string
+	packages []checks.TestRead // the local Swift packages
+}
+
+func newPbxGraph(p pbxProject) *pbxGraph {
+	g := &pbxGraph{objects: p.Objects, root: p.Objects[p.RootObject], parent: map[string]string{}, locs: map[string]string{}}
+	for id, obj := range g.objects {
+		for _, c := range obj.Children {
+			g.parent[c] = id
+		}
+	}
+	for _, ref := range g.root.PackageRefs {
+		if r := g.objects[ref]; r.Isa == "XCLocalSwiftPackageReference" {
+			if l := path.Join(".", g.root.ProjectDirPath, r.RelativePath); !strings.HasPrefix(l, "..") {
+				g.packages = append(g.packages, checks.TestRead{Path: l, Deep: true})
+			}
+		}
+	}
+	return g
+}
+
+// loc gives the folder or file of an object, from the suite root.
+func (g *pbxGraph) loc(id string) (string, bool) {
+	if l, ok := g.locs[id]; ok {
+		return l, l != ""
+	}
+	obj := g.objects[id]
+	l := ""
+	switch obj.SourceTree {
+	case "<group>":
+		if par, ok := g.parent[id]; ok {
+			if base, ok := g.loc(par); ok {
+				l = path.Join(base, obj.Path)
+			}
+		} else {
+			l = path.Join(".", g.root.ProjectDirPath, obj.Path)
+		}
+	case "SOURCE_ROOT":
+		l = path.Join(".", g.root.ProjectDirPath, obj.Path)
+	}
+	if l != "" && (strings.HasPrefix(l, "..") || path.IsAbs(l)) {
+		l = ""
+	}
+	g.locs[id] = l
+	return l, l != ""
+}
+
+func (g *pbxGraph) depTarget(id string) string {
+	d := g.objects[id]
+	if d.Target != "" {
+		return d.Target
+	}
+	return g.objects[d.TargetProxy].RemoteID
+}
+
+// reads gives the folders that the target id builds from.
+func (g *pbxGraph) reads(id string) []checks.TestRead {
+	t := g.objects[id]
+	var reads []checks.TestRead
+	for _, sg := range t.SyncGroups {
+		if l, ok := g.loc(sg); ok {
+			reads = append(reads, checks.TestRead{Path: l, Deep: true})
+		}
+	}
+	for _, ph := range t.BuildPhases {
+		for _, bf := range g.objects[ph].Files {
+			ref := g.objects[bf].FileRef
+			l, ok := g.loc(ref)
+			switch {
+			case !ok:
+			case g.objects[ref].Isa == "PBXFileReference" && g.objects[ref].FileType != "folder":
+				reads = append(reads, checks.TestRead{Path: path.Dir(l)})
+			default: // a folder or a variant group
+				reads = append(reads, checks.TestRead{Path: l, Deep: true})
+			}
+		}
+	}
+	if len(t.Packages) > 0 {
+		reads = append(reads, g.packages...)
+	}
+	return reads
+}
+
+// unit gives the test unit of the test target id, with the reads of its dependencies.
+func (g *pbxGraph) unit(id, proj string, schemes schemeSet) checks.TestGraphUnit {
+	t := g.objects[id]
+	seen := map[string]bool{id: true}
+	queue := slices.Clone(t.Dependencies)
+	var deps []string
+	reads := g.reads(id)
+	for len(queue) > 0 {
+		d := g.depTarget(queue[0])
+		queue = queue[1:]
+		if d == "" || seen[d] {
+			continue
+		}
+		seen[d] = true
+		deps = append(deps, g.objects[d].Name)
+		reads = append(reads, g.reads(d)...)
+		queue = append(queue, g.objects[d].Dependencies...)
+	}
+	reads = append(reads,
+		checks.TestRead{Path: proj + "/project.pbxproj"},
+		checks.TestRead{Path: proj + "/xcshareddata", Deep: true},
+		checks.TestRead{Path: proj + "/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"})
+	for _, plan := range schemes.plans {
+		reads = append(reads, checks.TestRead{Path: plan})
+	}
+	slices.Sort(deps)
+	return checks.TestGraphUnit{Name: t.Name, Label: strings.Join(schemes.names, ","), Deps: deps, Reads: compactReads(reads)}
 }
 
 // compactReads sorts the reads and drops the copies.
@@ -277,22 +296,48 @@ type schemeSet struct {
 	plans []string // the test plans that name the target, from the suite root
 }
 
-// xcodeSchemes reads the shared schemes of proj and their test plans. It gives the schemes and plans of each test target.
+// schemeSets is the schemes and plans of each test target, by target name.
+type schemeSets map[string]schemeSet
+
+func (ss schemeSets) add(target, scheme, plan string) {
+	s := ss[target]
+	if !slices.Contains(s.names, scheme) {
+		s.names = append(s.names, scheme)
+	}
+	if plan != "" && !slices.Contains(s.plans, plan) {
+		s.plans = append(s.plans, plan)
+	}
+	ss[target] = s
+}
+
+// addPlan adds the enabled targets of the test plan that the scheme names with ref. dir is the suite root.
+func (ss schemeSets) addPlan(dir, scheme, ref string) {
+	rel, ok := strings.CutPrefix(ref, "container:")
+	if !ok {
+		return
+	}
+	rel = path.Clean(rel)
+	data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return
+	}
+	var plan xcTestPlan
+	if json.Unmarshal(data, &plan) != nil {
+		return
+	}
+	for _, t := range plan.TestTargets {
+		if t.Enabled == nil || *t.Enabled {
+			ss.add(t.Target.Name, scheme, rel)
+		}
+	}
+}
+
+// xcodeSchemes reads the shared schemes of proj and their test plans.
 // No shared scheme gives an empty map: then all test targets are units.
-func xcodeSchemes(dir, proj string) map[string]schemeSet {
-	out := map[string]schemeSet{}
+func xcodeSchemes(dir, proj string) schemeSets {
+	out := schemeSets{}
 	files, _ := filepath.Glob(filepath.Join(dir, proj, "xcshareddata", "xcschemes", "*.xcscheme"))
 	slices.Sort(files)
-	add := func(target, scheme, plan string) {
-		s := out[target]
-		if !slices.Contains(s.names, scheme) {
-			s.names = append(s.names, scheme)
-		}
-		if plan != "" && !slices.Contains(s.plans, plan) {
-			s.plans = append(s.plans, plan)
-		}
-		out[target] = s
-	}
 	for _, f := range files {
 		data, err := os.ReadFile(f)
 		if err != nil {
@@ -305,28 +350,11 @@ func xcodeSchemes(dir, proj string) map[string]schemeSet {
 		name := strings.TrimSuffix(filepath.Base(f), ".xcscheme")
 		for _, t := range s.TestAction.Testables {
 			if t.Skipped != "YES" && t.Ref.Name != "" {
-				add(t.Ref.Name, name, "")
+				out.add(t.Ref.Name, name, "")
 			}
 		}
 		for _, pr := range s.TestAction.Plans {
-			rel, ok := strings.CutPrefix(pr.Reference, "container:")
-			if !ok {
-				continue
-			}
-			rel = path.Clean(rel)
-			data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
-			if err != nil || strings.HasPrefix(rel, "..") {
-				continue
-			}
-			var plan xcTestPlan
-			if json.Unmarshal(data, &plan) != nil {
-				continue
-			}
-			for _, t := range plan.TestTargets {
-				if t.Enabled == nil || *t.Enabled {
-					add(t.Target.Name, name, rel)
-				}
-			}
+			out.addPlan(dir, name, pr.Reference)
 		}
 	}
 	return out

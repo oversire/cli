@@ -22,10 +22,10 @@ import (
 )
 
 var (
-	ErrStale      = errors.New("The test map changed. Reload it.")
-	ErrNoProposal = errors.New("The test map has no proposal.")
-	ErrInvalid    = errors.New("The test map is not valid.")
-	ErrNoMap      = errors.New("The repo has no test map.")
+	ErrStale      = errors.New("The test map changed. Reload it.") //nolint:staticcheck // a person reads the text
+	ErrNoProposal = errors.New("The test map has no proposal.")    //nolint:staticcheck // a person reads the text
+	ErrInvalid    = errors.New("The test map is not valid.")       //nolint:staticcheck // a person reads the text
+	ErrNoMap      = errors.New("The repo has no test map.")        //nolint:staticcheck // a person reads the text
 )
 
 const (
@@ -141,7 +141,7 @@ func (b *Book) write(repo string, fn func(tx *sql.Tx, cur checks.TestMap, found 
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // it does nothing after a commit
 	cur, found, err := getMap(ctx, tx, repo)
 	if err != nil {
 		return err
@@ -255,7 +255,7 @@ func (b *Book) Restore(repo string, rev, base int, by Actor) (checks.TestMap, er
 		return checks.TestMap{}, err
 	}
 	if !ok {
-		return checks.TestMap{}, fmt.Errorf("%w The revision %d of %s is not kept.", ErrInvalid, rev, repo)
+		return checks.TestMap{}, fmt.Errorf("%w The revision %d of %s is not kept.", ErrInvalid, rev, repo) //nolint:staticcheck // a person reads the text
 	}
 	var out checks.TestMap
 	err = b.write(repo, func(tx *sql.Tx, cur checks.TestMap, _ bool) error {
@@ -348,7 +348,7 @@ func (b *Book) Graphs(repo string) ([]checks.TestGraph, error) { return b.graphs
 // PutGraph keeps g when it is newer than the graph of its suite, and gives the unit change.
 func (b *Book) PutGraph(g checks.TestGraph) (Change, error) {
 	if g.Repo == "" || g.Suite == "" {
-		return Change{}, fmt.Errorf("%w The graph needs a repo and a suite.", ErrInvalid)
+		return Change{}, fmt.Errorf("%w The graph needs a repo and a suite.", ErrInvalid) //nolint:staticcheck // a person reads the text
 	}
 	var ch Change
 	err := b.write(g.Repo, func(tx *sql.Tx, _ checks.TestMap, _ bool) error {
@@ -472,27 +472,17 @@ func (b *Book) Settings(repo string) (checks.VerifyRepoSettings, error) {
 // PutSettings writes the Verify settings of s.Repo.
 func (b *Book) PutSettings(s checks.VerifyRepoSettings, _ Actor) (checks.VerifyRepoSettings, error) {
 	if !strings.Contains(s.Repo, "/") {
-		return s, fmt.Errorf("%w Give the repo as owner/name.", ErrInvalid)
+		return s, fmt.Errorf("%w Give the repo as owner/name.", ErrInvalid) //nolint:staticcheck // a person reads the text
 	}
 	switch s.PushCheck {
 	case checks.PushCheckWarn, checks.PushCheckBlock, checks.PushCheckOff:
 	case "":
 		s.PushCheck = checks.PushCheckWarn
 	default:
-		return s, fmt.Errorf("%w The push check %q is not known.", ErrInvalid, s.PushCheck)
+		return s, fmt.Errorf("%w The push check %q is not known.", ErrInvalid, s.PushCheck) //nolint:staticcheck // a person reads the text
 	}
-	if len(s.Jobs) > maxJobs {
-		return s, fmt.Errorf("%w Give at most %d CI jobs.", ErrInvalid, maxJobs)
-	}
-	for _, j := range s.Jobs {
-		if j.Job == "" || j.Job == "*" && j.Workflow == "" {
-			return s, fmt.Errorf("%w Each CI job needs a name. The job * needs a workflow.", ErrInvalid)
-		}
-		for _, c := range j.Commands {
-			if strings.TrimSpace(c) == "" {
-				return s, fmt.Errorf("%w The CI job %s has an empty command.", ErrInvalid, j.Name())
-			}
-		}
+	if err := checkJobs(s.Jobs); err != nil {
+		return s, err
 	}
 	oses, err := checks.ParseVerifyOS(s.OS)
 	if err != nil {
@@ -501,7 +491,7 @@ func (b *Book) PutSettings(s checks.VerifyRepoSettings, _ Actor) (checks.VerifyR
 	s.OS = oses
 	for _, l := range s.Links {
 		if !validLink(l) {
-			return s, fmt.Errorf("%w The link %q is not owner/name or a path such as ../name.", ErrInvalid, l)
+			return s, fmt.Errorf("%w The link %q is not owner/name or a path such as ../name.", ErrInvalid, l) //nolint:staticcheck // a person reads the text
 		}
 	}
 	if s.Pins, err = normalizePins(s.Pins); err != nil {
@@ -518,19 +508,37 @@ func (b *Book) PutSettings(s checks.VerifyRepoSettings, _ Actor) (checks.VerifyR
 	return s, b.saveSettings(s)
 }
 
+// checkJobs refuses CI jobs that the settings cannot hold.
+func checkJobs(jobs []checks.VerifyJobCover) error {
+	if len(jobs) > maxJobs {
+		return fmt.Errorf("%w Give at most %d CI jobs.", ErrInvalid, maxJobs) //nolint:staticcheck // a person reads the text
+	}
+	for _, j := range jobs {
+		if j.Job == "" || j.Job == "*" && j.Workflow == "" {
+			return fmt.Errorf("%w Each CI job needs a name. The job * needs a workflow.", ErrInvalid) //nolint:staticcheck // a person reads the text
+		}
+		for _, c := range j.Commands {
+			if strings.TrimSpace(c) == "" {
+				return fmt.Errorf("%w The CI job %s has an empty command.", ErrInvalid, j.Name()) //nolint:staticcheck // a person reads the text
+			}
+		}
+	}
+	return nil
+}
+
 // normalizeWrappers cleans each path and gives the list sorted with no duplicates. An empty list is nil.
 func normalizeWrappers(paths []string) ([]string, error) {
 	if len(paths) > maxWrappers {
-		return nil, fmt.Errorf("Give at most %d test scripts.", maxWrappers)
+		return nil, fmt.Errorf("Give at most %d test scripts.", maxWrappers) //nolint:staticcheck // a person reads the text
 	}
 	var out []string
 	for _, p := range paths {
 		c := path.Clean(strings.TrimSpace(p))
 		switch {
 		case strings.TrimSpace(p) == "":
-			return nil, errors.New("A test script has an empty path.")
+			return nil, errors.New("A test script has an empty path.") //nolint:staticcheck // a person reads the text
 		case path.IsAbs(c) || c == "." || c == ".." || strings.HasPrefix(c, "../"):
-			return nil, fmt.Errorf("The test script %q must be a path from the repo root.", p)
+			return nil, fmt.Errorf("The test script %q must be a path from the repo root.", p) //nolint:staticcheck // a person reads the text
 		}
 		out = append(out, c)
 	}
@@ -541,7 +549,7 @@ func normalizeWrappers(paths []string) ([]string, error) {
 // normalizePins checks each pin and gives the list as name@version, sorted by tool. An empty list is nil.
 func normalizePins(pins []string) ([]string, error) {
 	if len(pins) > maxPins {
-		return nil, fmt.Errorf("Give at most %d pins.", maxPins)
+		return nil, fmt.Errorf("Give at most %d pins.", maxPins) //nolint:staticcheck // a person reads the text
 	}
 	var parsed []checks.VerifyToolchain
 	for _, p := range pins {
@@ -550,7 +558,7 @@ func normalizePins(pins []string) ([]string, error) {
 			return nil, err
 		}
 		if slices.ContainsFunc(parsed, func(x checks.VerifyToolchain) bool { return x.Name == t.Name }) {
-			return nil, fmt.Errorf("The tool %s has two pins.", t.Name)
+			return nil, fmt.Errorf("The tool %s has two pins.", t.Name) //nolint:staticcheck // a person reads the text
 		}
 		parsed = append(parsed, t)
 	}

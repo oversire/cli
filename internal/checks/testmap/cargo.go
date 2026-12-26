@@ -22,6 +22,7 @@ type cargo struct{ run Runner }
 
 func newCargo(run Runner) cargo { return cargo{run: run} }
 
+//nolint:gochecknoglobals // a list that no one writes
 var cargoShared = []string{"Cargo.toml", "Cargo.lock", ".cargo/config.toml", "rust-toolchain.toml", "rust-toolchain"}
 
 func (cargo) Kind() checks.TestMapKind { return checks.TestMapCargo }
@@ -82,41 +83,7 @@ func cargoGraph(data []byte, dir string) (checks.TestGraph, error) {
 	if err := json.Unmarshal(data, &md); err != nil {
 		return checks.TestGraph{}, fmt.Errorf("cargo metadata: %w", err)
 	}
-	rel := func(abs string) (string, bool) {
-		r, err := filepath.Rel(dir, abs)
-		r = filepath.ToSlash(r)
-		return r, err == nil && r != ".." && !strings.HasPrefix(r, "../")
-	}
-	type member struct {
-		dir, crate string
-		deps       []string // folders of the path deps
-	}
-	byDir := map[string]string{} // folder -> package name
-	members := map[string]member{}
-	for _, p := range md.Packages {
-		if !slices.Contains(md.Members, p.ID) {
-			continue
-		}
-		d, ok := rel(filepath.Dir(p.ManifestPath))
-		if !ok {
-			continue
-		}
-		m := member{dir: d}
-		libs := []string{"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"}
-		for _, kinds := range [][]string{libs, {"bin"}} {
-			for _, t := range p.Targets {
-				if m.crate == "" && slices.ContainsFunc(t.Kind, func(k string) bool { return slices.Contains(kinds, k) }) {
-					m.crate = t.Name
-				}
-			}
-		}
-		for _, dep := range p.Dependencies {
-			if dd, ok := rel(dep.Path); ok && dep.Path != "" {
-				m.deps = append(m.deps, dd)
-			}
-		}
-		members[p.Name], byDir[d] = m, p.Name
-	}
+	members, byDir := cargoMembers(md, dir)
 	g := checks.TestGraph{Kind: checks.TestMapCargo}
 	for name, m := range members {
 		seen := map[string]bool{m.dir: true}
@@ -146,12 +113,54 @@ func cargoGraph(data []byte, dir string) (checks.TestGraph, error) {
 	return g, nil
 }
 
+type cargoMember struct {
+	dir, crate string
+	deps       []string // folders of the path deps
+}
+
+// cargoMembers gives the workspace members in the suite root, by package name, and the package name of each folder.
+func cargoMembers(md cargoMetadata, dir string) (members map[string]cargoMember, byDir map[string]string) {
+	rel := func(abs string) (string, bool) {
+		r, err := filepath.Rel(dir, abs)
+		r = filepath.ToSlash(r)
+		return r, err == nil && r != ".." && !strings.HasPrefix(r, "../")
+	}
+	members, byDir = map[string]cargoMember{}, map[string]string{}
+	libs := []string{"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"}
+	for _, p := range md.Packages {
+		if !slices.Contains(md.Members, p.ID) {
+			continue
+		}
+		d, ok := rel(filepath.Dir(p.ManifestPath))
+		if !ok {
+			continue
+		}
+		m := cargoMember{dir: d}
+		for _, kinds := range [][]string{libs, {"bin"}} {
+			for _, t := range p.Targets {
+				if m.crate == "" && slices.ContainsFunc(t.Kind, func(k string) bool { return slices.Contains(kinds, k) }) {
+					m.crate = t.Name
+				}
+			}
+		}
+		for _, dep := range p.Dependencies {
+			if dd, ok := rel(dep.Path); ok && dep.Path != "" {
+				m.deps = append(m.deps, dd)
+			}
+		}
+		members[p.Name], byDir[d] = m, p.Name
+	}
+	return members, byDir
+}
+
 // Stale is false: a new member or path dep changes a Cargo.toml, and that is a manifest.
 func (cargo) Stale(context.Context, string, checks.TestGraph, []string) (bool, error) {
 	return false, nil
 }
 
 // cargoValueFlags take a value in the next word.
+//
+//nolint:gochecknoglobals // a set that no one writes
 var cargoValueFlags = map[string]bool{
 	"-F": true, "--features": true, "--target": true, "--profile": true, "-j": true, "--jobs": true, "--test": true,
 	"--bench": true, "--bin": true, "--example": true, "--target-dir": true, "--message-format": true, "--color": true,
@@ -175,7 +184,22 @@ func parseCargoTest(argv []string) (cargoArgs, bool) {
 		return cargoArgs{}, false
 	}
 	c := cargoArgs{lead: argv[:i+1]}
-	rest := argv[i+1:]
+	if !c.read(argv[i+1:]) {
+		return cargoArgs{}, false
+	}
+	for _, u := range c.units {
+		if strings.ContainsAny(u, "*?[@:") {
+			return cargoArgs{}, false // a pattern or a package spec with a version
+		}
+	}
+	if len(c.units) == 0 {
+		c.whole = true
+	}
+	return c, true
+}
+
+// read takes the words after "test". It gives false for a word that stops a selection.
+func (c *cargoArgs) read(rest []string) bool {
 	for j := 0; j < len(rest); j++ {
 		w := rest[j]
 		if w == "--" {
@@ -195,7 +219,7 @@ func parseCargoTest(argv []string) (cargoArgs, bool) {
 		case w == "--workspace" || w == "--all":
 			c.whole = true
 		case name == "--exclude" || name == "--manifest-path":
-			return cargoArgs{}, false
+			return false
 		case cargoValueFlags[w] && j+1 < len(rest):
 			c.flags = append(c.flags, w, rest[j+1])
 			j++
@@ -203,15 +227,7 @@ func parseCargoTest(argv []string) (cargoArgs, bool) {
 			c.flags = append(c.flags, w) // a flag or a test name filter
 		}
 	}
-	for _, u := range c.units {
-		if strings.ContainsAny(u, "*?[@:") {
-			return cargoArgs{}, false // a pattern or a package spec with a version
-		}
-	}
-	if len(c.units) == 0 {
-		c.whole = true
-	}
-	return c, true
+	return true
 }
 
 // Match takes cargo test. --workspace, or no -p, is Whole. A test name filter goes into Flags.

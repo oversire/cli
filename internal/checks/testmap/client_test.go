@@ -177,14 +177,15 @@ func TestBookTakeHome(t *testing.T) {
 	cancel()
 	late, stop := context.WithDeadline(context.Background(), time.Now())
 	defer stop()
+	ctxs := map[string]context.Context{"": context.Background(), "late": late, "canceled": canceled}
 	for _, c := range []struct {
 		name    string
 		status  int
 		body    string
 		cut     bool
 		base    string // "" is the server
-		ctx     context.Context
-		offline bool // the maps come from the cache
+		ctx     string // a key of ctxs
+		offline bool   // the maps come from the cache
 		err     error
 	}{
 		{name: "good", status: 200, body: export},
@@ -194,20 +195,17 @@ func TestBookTakeHome(t *testing.T) {
 		{name: "not JSON", status: 200, body: "no", offline: true},
 		{name: "not 2xx", status: 404, body: export, offline: true},
 		{name: "no answer", base: "http://127.0.0.1:1", offline: true},
-		{name: "time limit", base: "http://127.0.0.1:1", ctx: late, offline: true},
-		{name: "canceled", base: "http://127.0.0.1:1", ctx: canceled, err: context.Canceled},
-		{name: "bad URL", base: "http://[::1", ctx: canceled, offline: true},
+		{name: "time limit", base: "http://127.0.0.1:1", ctx: "late", offline: true},
+		{name: "canceled", base: "http://127.0.0.1:1", ctx: "canceled", err: context.Canceled},
+		{name: "bad URL", base: "http://[::1", ctx: "canceled", offline: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if c.base == "" {
 				c.base = homeAnswer(t, c.status, c.body, c.cut).URL
 			}
-			if c.ctx == nil {
-				c.ctx = context.Background()
-			}
 			b := open()
 			b.CachePath = cache
-			n, offline, err := b.TakeHome(c.ctx, c.base, "tok")
+			n, offline, err := b.TakeHome(ctxs[c.ctx], c.base, "tok")
 			if !errors.Is(err, c.err) || offline != c.offline || (n > 0) != (c.err == nil) {
 				t.Fatalf("%d %v %v", n, offline, err)
 			}

@@ -17,81 +17,107 @@ const (
 // Check refuses a map that the selector cannot use. graphs gives the units of the adapter suites, when they are known.
 func Check(m checks.TestMap, graphs ...checks.TestGraph) error {
 	if m.State != checks.TestMapActive && m.State != checks.TestMapOff {
-		return fmt.Errorf("The state %q is not known.", m.State)
+		return fmt.Errorf("The state %q is not known.", m.State) //nolint:staticcheck // a person reads the text
 	}
 	if len(m.Suites) > maxSuites {
-		return fmt.Errorf("The map has %d suites. The limit is %d.", len(m.Suites), maxSuites)
+		return fmt.Errorf("The map has %d suites. The limit is %d.", len(m.Suites), maxSuites) //nolint:staticcheck // a person reads the text
 	}
 	units, ids := 0, map[string]bool{}
 	for _, s := range m.Suites {
 		if s.ID != string(s.Kind)+":"+s.Root {
-			return fmt.Errorf("The suite id %q is not %s:%s.", s.ID, s.Kind, s.Root)
+			return fmt.Errorf("The suite id %q is not %s:%s.", s.ID, s.Kind, s.Root) //nolint:staticcheck // a person reads the text
 		}
 		if ids[s.ID] {
-			return fmt.Errorf("The suite %s is in the map two times.", s.ID)
+			return fmt.Errorf("The suite %s is in the map two times.", s.ID) //nolint:staticcheck // a person reads the text
 		}
 		ids[s.ID] = true
-		if s.Root != "." {
-			if err := CheckGlob(s.Root); err != nil {
-				return err
-			}
-		}
-		if len(s.Rules) > maxRules {
-			return fmt.Errorf("The suite %s has %d rules. The limit is %d.", s.ID, len(s.Rules), maxRules)
-		}
-		if (s.Kind == checks.TestMapAI || s.Kind == checks.TestMapManual) && len(s.Command) == 0 {
-			return fmt.Errorf("The suite %s has no command.", s.ID)
-		}
-		known := map[string]bool{}
-		for _, u := range s.Units {
-			if u.Name == "" {
-				return fmt.Errorf("A unit of %s has no name.", s.ID)
-			}
-			if known[u.Name] {
-				return fmt.Errorf("The unit %s is in %s two times.", u.Name, s.ID)
-			}
-			known[u.Name] = true
-			for _, g := range u.Globs {
-				if err := CheckGlob(g); err != nil {
-					return fmt.Errorf("%s/%s: %w", s.ID, u.Name, err)
-				}
-			}
+		if err := checkSuite(s, graphs); err != nil {
+			return err
 		}
 		units += len(s.Units)
-		graphKnown := false
-		for _, g := range graphs {
-			if g.Suite == s.ID {
-				graphKnown = true
-				for _, u := range g.Units {
-					known[u.Name] = true
-				}
-			}
+	}
+	if units > maxUnits {
+		return fmt.Errorf("The map has %d units. The limit is %d.", units, maxUnits) //nolint:staticcheck // a person reads the text
+	}
+	return nil
+}
+
+func checkSuite(s checks.TestMapSuite, graphs []checks.TestGraph) error {
+	if s.Root != "." {
+		if err := CheckGlob(s.Root); err != nil {
+			return err
 		}
-		for _, r := range s.Rules {
-			if err := CheckGlob(r.Glob); err != nil {
-				return fmt.Errorf("%s: %w", s.ID, err)
-			}
-			switch r.Target {
-			case checks.TargetAll, checks.TargetNone:
-			case checks.TargetUnits:
-				if len(r.Units) == 0 {
-					return fmt.Errorf("The rule %s of %s names no unit.", r.Glob, s.ID)
-				}
-				if len(s.Units) == 0 && !graphKnown {
-					continue // the units of an adapter suite are known only with its graph
-				}
-				for _, u := range r.Units {
-					if !known[u] {
-						return fmt.Errorf("The rule %s of %s names the unit %s, which is not known.", r.Glob, s.ID, u)
-					}
-				}
-			default:
-				return fmt.Errorf("The rule %s of %s has the target %q, which is not known.", r.Glob, s.ID, r.Target)
+	}
+	if len(s.Rules) > maxRules {
+		return fmt.Errorf("The suite %s has %d rules. The limit is %d.", s.ID, len(s.Rules), maxRules) //nolint:staticcheck // a person reads the text
+	}
+	if (s.Kind == checks.TestMapAI || s.Kind == checks.TestMapManual) && len(s.Command) == 0 {
+		return fmt.Errorf("The suite %s has no command.", s.ID) //nolint:staticcheck // a person reads the text
+	}
+	known, err := checkUnits(s)
+	if err != nil {
+		return err
+	}
+	graphKnown := false
+	for _, g := range graphs {
+		if g.Suite == s.ID {
+			graphKnown = true
+			for _, u := range g.Units {
+				known[u.Name] = true
 			}
 		}
 	}
-	if units > maxUnits {
-		return fmt.Errorf("The map has %d units. The limit is %d.", units, maxUnits)
+	// The units of an adapter suite are known only with its graph.
+	unitsKnown := len(s.Units) > 0 || graphKnown
+	for _, r := range s.Rules {
+		if err := checkRule(s.ID, r, known, unitsKnown); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkUnits checks the map units of s and gives their names.
+func checkUnits(s checks.TestMapSuite) (map[string]bool, error) {
+	known := map[string]bool{}
+	for _, u := range s.Units {
+		if u.Name == "" {
+			return nil, fmt.Errorf("A unit of %s has no name.", s.ID) //nolint:staticcheck // a person reads the text
+		}
+		if known[u.Name] {
+			return nil, fmt.Errorf("The unit %s is in %s two times.", u.Name, s.ID) //nolint:staticcheck // a person reads the text
+		}
+		known[u.Name] = true
+		for _, g := range u.Globs {
+			if err := CheckGlob(g); err != nil {
+				return nil, fmt.Errorf("%s/%s: %w", s.ID, u.Name, err)
+			}
+		}
+	}
+	return known, nil
+}
+
+// checkRule checks one rule of the suite. With unitsKnown false, the rule can name each unit.
+func checkRule(suite string, r checks.TestMapRule, known map[string]bool, unitsKnown bool) error {
+	if err := CheckGlob(r.Glob); err != nil {
+		return fmt.Errorf("%s: %w", suite, err)
+	}
+	switch r.Target {
+	case checks.TargetAll, checks.TargetNone:
+	case checks.TargetUnits:
+		if len(r.Units) == 0 {
+			return fmt.Errorf("The rule %s of %s names no unit.", r.Glob, suite) //nolint:staticcheck // a person reads the text
+		}
+		if !unitsKnown {
+			return nil
+		}
+		for _, u := range r.Units {
+			if !known[u] {
+				return fmt.Errorf("The rule %s of %s names the unit %s, which is not known.", r.Glob, suite, u) //nolint:staticcheck // a person reads the text
+			}
+		}
+	default:
+		return fmt.Errorf("The rule %s of %s has the target %q, which is not known.", r.Glob, suite, r.Target) //nolint:staticcheck // a person reads the text
 	}
 	return nil
 }

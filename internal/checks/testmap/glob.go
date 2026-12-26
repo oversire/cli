@@ -9,6 +9,7 @@ import (
 
 const maxGlob = 200
 
+//nolint:gochecknoglobals // a cache of compiled patterns
 var globCache sync.Map // glob -> *regexp.Regexp
 
 // MatchGlob tells if path matches glob. Paths and globs use / and start at the repo root.
@@ -58,9 +59,9 @@ func compileGlob(glob string) *regexp.Regexp {
 func CheckGlob(glob string) error {
 	switch {
 	case strings.TrimSpace(glob) == "":
-		return errors.New("The glob is empty.")
+		return errors.New("The glob is empty.") //nolint:staticcheck // a person reads the text
 	case len(glob) > maxGlob:
-		return errors.New("The glob has more than 200 characters.")
+		return errors.New("The glob has more than 200 characters.") //nolint:staticcheck // a person reads the text
 	case strings.HasPrefix(glob, "/") || len(glob) > 1 && glob[1] == ':':
 		return errors.New("The glob " + glob + " is an absolute path. Give a path from the repo root.")
 	}
@@ -70,18 +71,4 @@ func CheckGlob(glob string) error {
 		}
 	}
 	return nil
-}
-
-// underFolder tells if path is in the folder dir. Deep: also in its subfolders. dir "." is the root.
-func underFolder(path, dir string, deep bool) bool {
-	if dir == "." || dir == "" {
-		return deep || !strings.Contains(path, "/")
-	}
-	if path == dir {
-		return true // a read of one file
-	}
-	if !strings.HasPrefix(path, dir+"/") {
-		return false
-	}
-	return deep || !strings.Contains(path[len(dir)+1:], "/")
 }
