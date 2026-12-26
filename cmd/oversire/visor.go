@@ -17,10 +17,10 @@ import (
 	vorca "github.com/trebi-ai/agent-visor/backend/orca"
 	visorcli "github.com/trebi-ai/agent-visor/cli"
 
-	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/adapter/orca"
 	"github.com/oversire/cli/internal/adapter/visor"
 	"github.com/oversire/cli/internal/agent/agentaccount"
+	"github.com/oversire/cli/internal/cli/hook"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
@@ -69,7 +69,7 @@ type visorForward struct {
 
 // visorHook gives the forward of the session in the env. Outside a visor session, an Orca pane
 // goes to the visor in home with its labels. Else it gives nil.
-func visorHook(getenv func(string) string, home string) hooks.Forwarder {
+func visorHook(getenv func(string) string, home string) hook.Forwarder {
 	f := visorForward{session: getenv(agentvisor.EnvSession), socket: getenv(agentvisor.EnvSocket)}
 	if f.session == "" {
 		f.socket = ""
@@ -85,7 +85,7 @@ func visorHook(getenv func(string) string, home string) hooks.Forwarder {
 
 func (f visorForward) Forward(ctx context.Context, harness string, payload []byte) {
 	call := agentvisor.HookCall{Harness: harness, Session: f.session, Labels: f.labels, Payload: payload, At: time.Now().UTC()}
-	ctx, cancel := context.WithTimeout(ctx, hooks.TotalTimeout)
+	ctx, cancel := context.WithTimeout(ctx, hook.TotalTimeout)
 	defer cancel()
 	c, err := agentvisor.Dial(ctx, f.socket)
 	if err == nil {

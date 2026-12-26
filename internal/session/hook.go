@@ -1,6 +1,9 @@
 package session
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // The hook calls of the harnesses.
 
@@ -14,6 +17,18 @@ type HookEnv struct {
 	Pwd             string `json:"pwd,omitempty"`
 	PPID            int    `json:"ppid,omitempty"`
 	OversireSession string `json:"oversireSession,omitempty"`
+}
+
+// HookCall is the body of POST /v1/hooks/{harness}, and one line of the hook spool.
+type HookCall struct {
+	Env     HookEnv         `json:"env"`
+	Payload json.RawMessage `json:"payload"`
+	// Redirected is true when the hook refused the tool call of this PreToolUse payload.
+	Redirected bool `json:"redirected,omitempty"`
+	// Redirect names the gate that refused ("ci", "verify" or "pace"). A line with only Redirected is a CI refusal.
+	Redirect string `json:"redirect,omitempty"`
+	// Approval is what the check of a PermissionRequest decided. nil: no decision.
+	Approval *HookApproval `json:"approval,omitempty"`
 }
 
 // HookState is the hook state of a harness. HooksUntrusted: Codex did not approve the hooks yet.

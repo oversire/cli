@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/hooks"
+	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/wire"
 )
 
 var wake = time.Date(2026, 12, 22, 1, 23, 0, 0, time.UTC)
 
-func gateCall(session, agent, tool, command string) hooks.GateCall {
-	c := hooks.GateCall{Harness: "claude", Session: session, Agent: agent, Tool: tool}
+func gateCall(session, agent, tool, command string) sessionhooks.GateCall {
+	c := sessionhooks.GateCall{Harness: "claude", Session: session, Agent: agent, Tool: tool}
 	if command != "" {
 		c.Input, _ = json.Marshal(map[string]string{"command": command})
 	}
@@ -44,18 +44,18 @@ func TestGateFileMatch(t *testing.T) {
 	}}
 	for _, c := range []struct {
 		name   string
-		call   hooks.GateCall
+		call   sessionhooks.GateCall
 		wantID string
 	}{
 		{"a Claude subagent by its agent id", gateCall("worker", "agent-1", "Bash", "ls"), "agent-1"},
 		{"the conductor of that subagent by its session: the subagent entry does not match", gateCall("worker", "", "Bash", "ls"), "cli:worker"},
-		{"the harness session of a pane", hooks.GateCall{Harness: "claude", Session: "worker-hs", Tool: "Edit"}, "cli:worker"},
-		{"an oversire session by OVERSIRE_SESSION", hooks.GateCall{Harness: "claude", Tool: "Edit", Env: wire.HookEnv{OversireSession: "os1"}}, "os1"},
-		{"an Orca pane by its pane key", hooks.GateCall{Harness: "claude", Tool: "Edit", Env: wire.HookEnv{PaneKey: "pane1"}}, "pane1"},
-		{"an OpenCode child by its agent id", hooks.GateCall{Harness: "opencode", Session: "ses_root", Agent: "ses_child", Tool: "Edit"}, "ses_child"},
-		{"an OpenCode session by its session id", hooks.GateCall{Harness: "opencode2", Session: "ses_child", Tool: "Edit"}, "ses_child"},
+		{"the harness session of a pane", sessionhooks.GateCall{Harness: "claude", Session: "worker-hs", Tool: "Edit"}, "cli:worker"},
+		{"an oversire session by OVERSIRE_SESSION", sessionhooks.GateCall{Harness: "claude", Tool: "Edit", Env: wire.HookEnv{OversireSession: "os1"}}, "os1"},
+		{"an Orca pane by its pane key", sessionhooks.GateCall{Harness: "claude", Tool: "Edit", Env: wire.HookEnv{PaneKey: "pane1"}}, "pane1"},
+		{"an OpenCode child by its agent id", sessionhooks.GateCall{Harness: "opencode", Session: "ses_root", Agent: "ses_child", Tool: "Edit"}, "ses_child"},
+		{"an OpenCode session by its session id", sessionhooks.GateCall{Harness: "opencode2", Session: "ses_child", Tool: "Edit"}, "ses_child"},
 		{"your own session", gateCall("you", "", "Bash", "ls"), ""},
-		{"a call with no identity", hooks.GateCall{Harness: "claude", Tool: "Edit"}, ""},
+		{"a call with no identity", sessionhooks.GateCall{Harness: "claude", Tool: "Edit"}, ""},
 	} {
 		e, ok := f.Match(c.call)
 		if ok != (c.wantID != "") || ok && !slices.Contains(e.IDs, c.wantID) {
@@ -63,7 +63,7 @@ func TestGateFileMatch(t *testing.T) {
 		}
 	}
 	// OpenCode does not match the pane: its shared service names the pane that started the service.
-	if _, ok := f.Match(hooks.GateCall{Harness: "opencode", Tool: "Edit", Env: wire.HookEnv{PaneKey: "pane1"}}); ok {
+	if _, ok := f.Match(sessionhooks.GateCall{Harness: "opencode", Tool: "Edit", Env: wire.HookEnv{PaneKey: "pane1"}}); ok {
 		t.Error("an OpenCode call matched a pane")
 	}
 }

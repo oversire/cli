@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/oversire/cli/internal/core/event"
@@ -85,7 +86,9 @@ type Installer struct {
 	watch     *Watch
 	events    EventAdder
 	removed   RemovedStore
-	warnings  []string
+
+	mu       sync.Mutex // the daemon calls Status from many goroutines
+	warnings []string
 }
 
 // Repair is one harness that RefreshOutdated installed. Reason is "outdated", "exe-missing" or "added".
@@ -129,7 +132,7 @@ func (i *Installer) WithFS(f FS) *Installer {
 // Install adds or updates our entries. No names means all harnesses, but an Optional harness only when its agent is here.
 // It gives the status after the change.
 func (i *Installer) Install(names ...string) ([]session.HarnessHooks, error) {
-	i.warnings = nil
+	i.clearWarnings()
 	if err := i.install(names); err != nil {
 		return nil, err
 	}
@@ -138,10 +141,20 @@ func (i *Installer) Install(names ...string) ([]session.HarnessHooks, error) {
 
 // Warnings gives the companion problems of the last call, once each.
 func (i *Installer) Warnings() []string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
 	return append([]string(nil), i.warnings...)
 }
 
+func (i *Installer) clearWarnings() {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.warnings = nil
+}
+
 func (i *Installer) warn(err error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
 	if s := err.Error(); !slices.Contains(i.warnings, s) {
 		i.warnings = append(i.warnings, s)
 	}
@@ -225,7 +238,7 @@ func (i *Installer) byName(name string) (Harness, bool) {
 // It skips a harness that needs the trust of the user (Codex): the user must approve the new entries there.
 // It also adds an Optional harness whose agent is on this machine, when the user uses the other hooks and did not remove it.
 func (i *Installer) RefreshOutdated() ([]Repair, error) {
-	i.warnings = nil
+	i.clearWarnings()
 	status := i.status()
 	done, err := i.repairOutdated(status)
 	if err != nil || !i.consented(status) {
@@ -284,7 +297,7 @@ func (i *Installer) addMissing(status []session.HarnessHooks) ([]Repair, error) 
 // Adopt points the hooks of each harness that call the binary old to this binary. It skips a harness
 // that needs the trust of the user (Codex), as RefreshOutdated does. It writes no row: daemon.moved tells.
 func (i *Installer) Adopt(old string) ([]Repair, error) {
-	i.warnings = nil
+	i.clearWarnings()
 	var done []Repair
 	for _, h := range i.harnesses {
 		if _, trusting := h.(Trusting); trusting {
@@ -322,7 +335,7 @@ func (i *Installer) record(r Repair) {
 
 // Remove takes out only our entries. No names means all harnesses. It records each harness as removed.
 func (i *Installer) Remove(names ...string) error {
-	i.warnings = nil
+	i.clearWarnings()
 	hs, err := i.pick(names)
 	if err != nil {
 		return err
@@ -358,7 +371,7 @@ func (i *Installer) Remove(names ...string) error {
 // Status gives the hook state of each harness. An Optional harness is left out when its agent and its file are missing.
 // A missing harness that the user removed has the problem "removed".
 func (i *Installer) Status() []session.HarnessHooks {
-	i.warnings = nil
+	i.clearWarnings()
 	return i.status()
 }
 
