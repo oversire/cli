@@ -1,6 +1,7 @@
 package code
 
 import (
+	"cmp"
 	"regexp"
 	"slices"
 	"strings"
@@ -58,6 +59,16 @@ func (l Links) worktree(repo string, match func(Worktree) bool) (string, bool) {
 	return strings.ToUpper(l.Worktrees[i].Item), true
 }
 
+// keyOfPull gives the key in the title or the body of the first pull request of a branch.
+func (l Links) keyOfPull(repo, branch string) string {
+	list := l.Changes[repo]
+	i := slices.IndexFunc(list, func(c ChangeRequest) bool { return c.HeadRefName == branch })
+	if i < 0 {
+		return ""
+	}
+	return cmp.Or(l.key(list[i].Title), l.key(list[i].Body))
+}
+
 // OfRun gives the item of a run, or "". The first rule wins.
 func (l Links) OfRun(repo string, r LinkedRun) string {
 	if l.Rules.Head {
@@ -76,14 +87,8 @@ func (l Links) OfRun(repo string, r LinkedRun) string {
 		}
 	}
 	if l.Rules.PR {
-		list := l.Changes[repo]
-		if i := slices.IndexFunc(list, func(c ChangeRequest) bool { return c.HeadRefName == r.Branch }); i >= 0 {
-			if k := l.key(list[i].Title); k != "" {
-				return k
-			}
-			if k := l.key(list[i].Body); k != "" {
-				return k
-			}
+		if k := l.keyOfPull(repo, r.Branch); k != "" {
+			return k
 		}
 	}
 	if l.Rules.Trailer {
