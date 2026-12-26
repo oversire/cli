@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/gitwatch"
 	"github.com/oversire/cli/internal/core/gitremote"
 	"github.com/oversire/cli/wire"
 )
@@ -37,15 +36,22 @@ type Attestor struct {
 	machine string
 	clock   func() time.Time
 	log     *slog.Logger
-	jobs    chan gitwatch.Push
+	jobs    chan Push
 
 	mu     sync.Mutex
 	recent []pushed        // the GitHub pushes of the last hour
 	warned map[string]bool // repo and gh error text, for one warn line each
 }
 
+// Push is a push that a reflog line shows (gitwatch.Push). Dir is the worktree of the branch, else the common git folder.
+type Push struct {
+	Dir, Remote, Branch, Ref, SHA, Old, Worktree, Email string
+	At                                                  time.Time
+	Agent                                               bool // an agent session pushed
+}
+
 type pushed struct {
-	p          gitwatch.Push
+	p          Push
 	repo, tree string
 	at         time.Time
 }
@@ -58,11 +64,11 @@ func NewAttestor(git Git, home *HomeClient, gh GH, rows StatusRows, machine stri
 		log = slog.Default()
 	}
 	return &Attestor{git: git, home: home, gh: gh, rows: rows, machine: machine, clock: clock, log: log,
-		jobs: make(chan gitwatch.Push, 64), warned: map[string]bool{}}
+		jobs: make(chan Push, 64), warned: map[string]bool{}}
 }
 
 // OnPush queues the push for Run. It does not wait (gitwatch.Watcher.OnPush).
-func (a *Attestor) OnPush(_ context.Context, p gitwatch.Push) {
+func (a *Attestor) OnPush(_ context.Context, p Push) {
 	select {
 	case a.jobs <- p:
 	default:
@@ -78,7 +84,7 @@ func (a *Attestor) OnRunEnd(ctx context.Context, r wire.VerifyRun) {
 	a.mu.Lock()
 	cut := a.clock().Add(-rememberPush)
 	a.recent = slices.DeleteFunc(a.recent, func(p pushed) bool { return p.at.Before(cut) })
-	var again []gitwatch.Push
+	var again []Push
 	for _, p := range a.recent {
 		if p.repo == r.Repo && p.tree == r.Tree {
 			again = append(again, p.p)
@@ -104,7 +110,7 @@ func (a *Attestor) Run(ctx context.Context) error {
 	}
 }
 
-func (a *Attestor) attest(ctx context.Context, p gitwatch.Push) {
+func (a *Attestor) attest(ctx context.Context, p Push) {
 	repo, tree, ok := a.pushedTree(ctx, p)
 	if !ok {
 		return
@@ -133,7 +139,7 @@ func (a *Attestor) attest(ctx context.Context, p gitwatch.Push) {
 }
 
 // pushedTree gives the repo and the tree of a push to GitHub.
-func (a *Attestor) pushedTree(ctx context.Context, p gitwatch.Push) (repo, tree string, ok bool) {
+func (a *Attestor) pushedTree(ctx context.Context, p Push) (repo, tree string, ok bool) {
 	remote, err := a.git.Run(ctx, p.Dir, nil, "remote", "get-url", p.Remote)
 	if err != nil || gitremote.Host(remote) != "github.com" {
 		return "", "", false
@@ -178,7 +184,7 @@ func (a *Attestor) openJobs(ctx context.Context, repo, tree, sha string) (jobs, 
 	return jobs, ans.Runs
 }
 
-func (a *Attestor) remember(p gitwatch.Push, repo, tree string) {
+func (a *Attestor) remember(p Push, repo, tree string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, r := range a.recent {

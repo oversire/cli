@@ -11,6 +11,7 @@ import (
 
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/gitwatch"
 	"github.com/oversire/cli/internal/adapter/peer"
 	checksci "github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/checks/testmap"
@@ -165,7 +166,7 @@ func (c *cli) buildAttest(ctx context.Context, p *parts) error {
 	// CI attestation: the daemon that sees the push posts oversire/verify/<job> through gh, and keeps the pre-push hooks.
 	attestor := verify.NewAttestor(verify.NewGit(), verifyHome, verify.NewGH(c.cmds.Run), capture.NewVerifyRows(capt), cfg.Machine(), time.Now, c.log)
 	broker.OnRunEnd = attestor.OnRunEnd
-	gitRows.OnPush(attestor.OnPush)
+	gitRows.OnPush(func(ctx context.Context, p gitwatch.Push) { attestor.OnPush(ctx, verify.Push(p)) })
 	hookInstaller := verify.NewHookInstaller(verify.NewGit(), c.log)
 	wrapperSync := verify.NewWrapperSync(verify.NewGit(), verify.WrappersPath(data), c.log)
 	mapRoutes.SettingsSet = func() { hookInstaller.Poke(); wrapperSync.Poke() }
