@@ -60,7 +60,7 @@ func TestKeeperWritesGateFile(t *testing.T) {
 }
 
 func TestKeeperInterruptsAfterThreeParkRefusals(t *testing.T) {
-	r := newGateRig(t, nil, fakeRuns{"rb_1": {ID: "rb_1", Origin: wire.RunOriginAutopilot}})
+	r := newGateRig(t, nil, fakeRuns{"rb_1": ""})
 	r.model.set(80)
 	r.session("os1", "hs1", "claude", wire.RuntimeOversire, "work:OVERSIRE-1", glm)
 	a, err := r.keep.Gate(wire.PaceGateRequest{Harness: "claude", Session: "hs1", OversireSession: "os1"})

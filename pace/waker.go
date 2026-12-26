@@ -18,7 +18,6 @@ import (
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/worker"
 )
 
 // Planner plans the resume of a session of the book (keepgoing.Resumer).
@@ -42,10 +41,10 @@ type Sender interface {
 	Send(ctx context.Context, s wire.DaemonSession, text string) error
 }
 
-// WorkerWaker wakes and escalates a worker record (worker.Engine).
+// WorkerWaker wakes a worker, and escalates it to the user for the pace.
 type WorkerWaker interface {
 	Wake(ctx context.Context, ref, text string) error
-	Escalate(ctx context.Context, ref, question string, reason worker.EscalationReason) error
+	Escalate(ctx context.Context, ref, question string) error
 }
 
 // Heads reads the repos of a worktree group (review.Git). Commits of a repo are newest first.
@@ -63,6 +62,9 @@ const WakeTick = 30 * time.Second
 
 // wakePoll is the time between two answers of Wait when nothing changes.
 const wakePoll = time.Second
+
+// MaxWait is the longest Wait: one call stops before the 30 s client timeout.
+const MaxWait = 25 * time.Second
 
 // Waker parks the automatic work at the reserve of the pace and wakes it when the pace allows (OVERSIRE-1148). It
 // implements hooks.QuestionSink.
@@ -218,7 +220,7 @@ func mayPark(a Assessed, s wire.DaemonSession) bool {
 	if a.Kind == KindSubagent {
 		return a.ParkRefusals > 0 || a.GatePark != nil
 	}
-	if a.Worker != "" && a.Worker != worker.StateWorking || s.Runtime == wire.RuntimeCLI && !isOpenCode(a.Harness) {
+	if a.Worker != "" && a.Worker != WorkerWorking || s.Runtime == wire.RuntimeCLI && !isOpenCode(a.Harness) {
 		return false
 	}
 	return s.State == wire.PhaseDone || s.State == wire.PhaseWaiting && s.Reason == wire.ReasonTurnEnd
@@ -270,9 +272,9 @@ func (w *Waker) park(ctx context.Context, a Assessed, s wire.DaemonSession, now 
 			Limit: &wire.SessionLimit{Provider: wire.LimitProviderPace, Message: message, ResetsAt: a.Until}})
 		if stop {
 			w.book.UpdateLimit(a.ID, func(l *wire.SessionLimit) { l.Resume, l.ResumeAt = wire.LimitStopped, nil })
-			if a.Worker == worker.StateWorking {
+			if a.Worker == WorkerWorking {
 				question := fmt.Sprintf("%s did no work after %d continues of the pace. Answer to give it %d more, or stop it.", cmp.Or(a.Key, a.ID), noWork, w.settings().Cap)
-				if err := w.workers.Escalate(ctx, a.ID, question, worker.ReasonPace); err != nil {
+				if err := w.workers.Escalate(ctx, a.ID, question); err != nil {
 					return err
 				}
 			}
@@ -306,7 +308,7 @@ func (w *Waker) wake(ctx context.Context, a Assessed, s wire.DaemonSession, now 
 		if _, err := w.plan.PlanPace(a.ID, now, prompt); err != nil {
 			return err
 		}
-	case a.Worker == worker.StateWorking:
+	case a.Worker == WorkerWorking:
 		w.plan.Expect(a.ID, prompt)
 		if err := w.workers.Wake(ctx, a.ID, prompt); err != nil {
 			return err
@@ -398,8 +400,8 @@ func (w *Waker) resumed(id string, now time.Time) {
 // woke and waits for its continue, or the conductor has no parked subagent and its account is on pace, off, unread
 // or failed. With an empty session, each subagent counts.
 func (w *Waker) Wait(ctx context.Context, session string, max time.Duration) (wire.PaceWakeAnswer, error) {
-	if max <= 0 || max > worker.MaxWait {
-		return wire.PaceWakeAnswer{}, server.Refuse(server.Invalid, "The max is above 0 and at most %s.", worker.MaxWait)
+	if max <= 0 || max > MaxWait {
+		return wire.PaceWakeAnswer{}, server.Refuse(server.Invalid, "The max is above 0 and at most %s.", MaxWait)
 	}
 	model, stopModel := w.model.Watch()
 	defer stopModel()
@@ -516,7 +518,7 @@ func (w *Waker) Routes() []server.Route {
 }
 
 func (w *Waker) serveWait(rw http.ResponseWriter, req *http.Request) {
-	max := worker.MaxWait
+	max := MaxWait
 	if raw := req.URL.Query().Get("max"); raw != "" {
 		d, err := time.ParseDuration(raw)
 		if err != nil {

@@ -17,7 +17,6 @@ import (
 	"github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/worker"
 )
 
 // Add keeps a row of the Waker.
@@ -74,13 +73,13 @@ func (p *fakePlanner) text(id string) string {
 
 // fakeEngine is the worker engine and its folder: the records, the wakes and the escalations.
 type fakeEngine struct {
-	records     []worker.Record
+	records     []WorkerRecord
 	mu          sync.Mutex
 	wakes       []string
 	escalations []string
 }
 
-func (e *fakeEngine) List() ([]worker.Record, error) { return e.records, nil }
+func (e *fakeEngine) List() ([]WorkerRecord, error) { return e.records, nil }
 
 func (e *fakeEngine) Wake(_ context.Context, ref, text string) error {
 	e.mu.Lock()
@@ -89,10 +88,10 @@ func (e *fakeEngine) Wake(_ context.Context, ref, text string) error {
 	return nil
 }
 
-func (e *fakeEngine) Escalate(_ context.Context, ref, question string, reason worker.EscalationReason) error {
+func (e *fakeEngine) Escalate(_ context.Context, ref, question string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.escalations = append(e.escalations, ref+" "+string(reason)+" "+question)
+	e.escalations = append(e.escalations, ref+" "+question)
 	return nil
 }
 
@@ -136,12 +135,12 @@ type wakeRig struct {
 
 func newWakeRig(t *testing.T) *wakeRig {
 	t.Helper()
-	e := &fakeEngine{records: []worker.Record{}}
+	e := &fakeEngine{records: []WorkerRecord{}}
 	g := &gateRig{model: newModel(), stop: &stopSpy{}, data: t.TempDir(), now: t0}
 	g.path = GatePath(g.data)
 	clock := func() time.Time { return g.now }
 	g.book = session.NewBook("mbp", "", nil, clock)
-	g.reg = NewRegistry(g.model, g.data, g.book, e, fakeRuns{"rb_1": {ID: "rb_1", Item: wire.ItemRef{Key: "OVERSIRE-1068"}, Origin: wire.RunOriginAutopilot}}, clock)
+	g.reg = NewRegistry(g.model, g.data, g.book, e, fakeRuns{"rb_1": "OVERSIRE-1068"}, clock)
 	g.keep = NewKeeper(g.model, g.reg, g.path, g.stop, clock)
 	r := &wakeRig{gateRig: g, t: t, plan: &fakePlanner{book: g.book, wakes: map[string]time.Time{}, texts: map[string]string{}}, sends: &fakeSender{}, engine: e,
 		heads: &fakeHeads{repos: []wire.ReviewRepo{{Name: "cli", Commits: []wire.ReviewCommit{{SHA: "7d1e0a2"}}}}},
@@ -344,12 +343,12 @@ func TestWakerWakesAtResetAndOnPace(t *testing.T) {
 
 func TestWakerWakesAWorkerBySend(t *testing.T) {
 	r := newWakeRig(t)
-	r.engine.records = []worker.Record{{Session: "w1", Key: "work:OVERSIRE-1068", Harness: "claude", State: worker.StateWorking, UpdatedAt: t0}}
+	r.engine.records = []WorkerRecord{{Session: "w1", Item: "OVERSIRE-1068", Harness: "claude", State: WorkerWorking, UpdatedAt: t0}}
 	r.work("w1", "work:OVERSIRE-1068")
 	r.model.set(80)
 	r.turn("w1", wire.PhaseWaiting, wire.ReasonTurnEnd)
 	r.pass()
-	if a, ok := r.entry("w1"); !ok || !a.parked() || a.Worker != worker.StateWorking {
+	if a, ok := r.entry("w1"); !ok || !a.parked() || a.Worker != WorkerWorking {
 		t.Fatalf("the worker did not park: %+v %v", a.Entry, ok)
 	}
 	prompt := "continue: the pace is back. Ticket OVERSIRE-1068. Go on from commit 7d1e0a2. Run `oversire pace gate` at your next safe point."
@@ -447,7 +446,7 @@ func TestWakerNeedsYouAfterThreeNoWork(t *testing.T) {
 	r := newWakeRig(t)
 	r.asker = "os1"
 	r.work("os1", "runbook:rb_1.plan.1")
-	r.engine.records = []worker.Record{{Session: "w1", Key: "work:OVERSIRE-1068", Harness: "claude", State: worker.StateWorking, UpdatedAt: t0}}
+	r.engine.records = []WorkerRecord{{Session: "w1", Item: "OVERSIRE-1068", Harness: "claude", State: WorkerWorking, UpdatedAt: t0}}
 	r.work("w1", "work:OVERSIRE-1068")
 	// A Claude subagent a1 of the conductor s1 asks the gate: the answer is park, so it parks.
 	r.turn("os1", wire.PhaseWorking, "")
@@ -478,7 +477,7 @@ func TestWakerNeedsYouAfterThreeNoWork(t *testing.T) {
 		t.Fatalf("the book session: %+v", s.Limit)
 	}
 	if s, _ := r.book.Get("w1"); s.Limit.Resume != wire.LimitStopped || len(r.engine.escalations) != 1 ||
-		r.engine.escalations[0] != "w1 pace OVERSIRE-1068 did no work after 3 continues of the pace. Answer to give it 3 more, or stop it." {
+		r.engine.escalations[0] != "w1 OVERSIRE-1068 did no work after 3 continues of the pace. Answer to give it 3 more, or stop it." {
 		t.Fatalf("the worker: %+v escalations %v", s.Limit, r.engine.escalations)
 	}
 	var stopped int

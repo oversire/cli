@@ -20,7 +20,6 @@ import (
 	"github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/worker"
 )
 
 // Refused is the last tool call that the pace gate refused.
@@ -75,9 +74,9 @@ type Assessed struct {
 	State                                    wire.PaceLevel
 	UsedPercent, LinePercent, ReservePercent float64
 	Until                                    *time.Time
-	IDs                                      []string     // the ids that name the calls of the entry at the hook
-	Runtime                                  string       // of the book session, or of the session of the parent
-	Worker                                   worker.State // of the worker record of a session entry; empty when there is no record
+	IDs                                      []string    // the ids that name the calls of the entry at the hook
+	Runtime                                  string      // of the book session, or of the session of the parent
+	Worker                                   WorkerState // of the worker record of a session entry; empty when there is no record
 }
 
 // SessionReader is the session book (session.Book).
@@ -87,14 +86,29 @@ type SessionReader interface {
 	All() []wire.DaemonSession
 }
 
-// WorkerLister gives the worker records (worker.Store.List).
-type WorkerLister interface {
-	List() ([]worker.Record, error)
+// WorkerState is the state of a worker record, with the text of the worker engine.
+type WorkerState string
+
+// WorkerWorking is the state of a worker that did not report and did not stop.
+const WorkerWorking WorkerState = "working"
+
+// WorkerRecord is what the pace reads of a worker record.
+type WorkerRecord struct {
+	Session   string
+	Harness   string
+	Item      string // the item key
+	State     WorkerState
+	UpdatedAt time.Time
 }
 
-// RunReader gives a run of a runbook (runbook.Engine.Get).
+// WorkerLister gives the worker records.
+type WorkerLister interface {
+	List() ([]WorkerRecord, error)
+}
+
+// RunReader tells if the autopilot started a run of a runbook, and gives the item key of that run.
 type RunReader interface {
-	Get(run string) (wire.RunbookRun, bool)
+	AutopilotItem(run string) (key string, ok bool)
 }
 
 // EntryTTL is the time after the last call that an entry of the registry goes away.
@@ -359,8 +373,8 @@ func (r *Registry) Entries(now time.Time) []Assessed {
 // automaticLocked gives the automatic work that no call registered: a session entry for each working worker record
 // and for each session of a step of an autopilot run. It also gives the worker records, by session id. The caller
 // holds r.mu.
-func (r *Registry) automaticLocked() (map[string]*Entry, map[string]worker.Record) {
-	entries, records := map[string]*Entry{}, map[string]worker.Record{}
+func (r *Registry) automaticLocked() (map[string]*Entry, map[string]WorkerRecord) {
+	entries, records := map[string]*Entry{}, map[string]WorkerRecord{}
 	if r.workers != nil {
 		recs, err := r.workers.List()
 		if err != nil {
@@ -371,16 +385,16 @@ func (r *Registry) automaticLocked() (map[string]*Entry, map[string]worker.Recor
 				continue
 			}
 			records[rec.Session] = rec
-			if rec.State == worker.StateWorking {
-				entries[rec.Session] = &Entry{ID: rec.Session, Kind: KindSession, Harness: rec.Harness, Book: rec.Session, Key: rec.Item(), Seen: rec.UpdatedAt}
+			if rec.State == WorkerWorking {
+				entries[rec.Session] = &Entry{ID: rec.Session, Kind: KindSession, Harness: rec.Harness, Book: rec.Session, Key: rec.Item, Seen: rec.UpdatedAt}
 			}
 		}
 	}
 	if r.book != nil {
 		for _, s := range r.book.All() {
 			if rest, ok := strings.CutPrefix(s.Key, "runbook:"); ok {
-				if run, ok := r.autopilot(rest); ok && entries[s.ID] == nil {
-					entries[s.ID] = &Entry{ID: s.ID, Kind: KindSession, Harness: s.Harness, Session: s.HarnessSession, Book: s.ID, Key: run.Item.Key, Seen: s.UpdatedAt}
+				if key, ok := r.autopilot(rest); ok && entries[s.ID] == nil {
+					entries[s.ID] = &Entry{ID: s.ID, Kind: KindSession, Harness: s.Harness, Session: s.HarnessSession, Book: s.ID, Key: key, Seen: s.UpdatedAt}
 				}
 			}
 		}
@@ -480,19 +494,13 @@ func (r *Registry) sessionOf(e *Entry) (wire.DaemonSession, bool) {
 
 func (r *Registry) settings() wire.PaceSettings { return r.model.Settings() }
 
-// autopilot gives the run of a step key when the autopilot started that run.
-func (r *Registry) autopilot(stepKey string) (wire.RunbookRun, bool) {
+// autopilot gives the item of the run of a step key <run>.<step>.<round> when the autopilot started that run.
+func (r *Registry) autopilot(stepKey string) (string, bool) {
 	if r.runs == nil {
-		return wire.RunbookRun{}, false
+		return "", false
 	}
-	run, ok := r.runs.Get(runIDOf(stepKey))
-	return run, ok && run.Origin == wire.RunOriginAutopilot
-}
-
-// runIDOf gives the run id of a step key runbook:<run>.<step>.<round>.
-func runIDOf(stepKey string) string {
-	id, _, _ := strings.Cut(stepKey, ".")
-	return id
+	run, _, _ := strings.Cut(stepKey, ".")
+	return r.runs.AutopilotItem(run)
 }
 
 func (r *Registry) saveLocked() {

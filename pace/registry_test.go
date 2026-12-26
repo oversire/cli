@@ -13,7 +13,6 @@ import (
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/worker"
 )
 
 // fakeModel is the model of the pace: the states that it gives and a channel that the test signals.
@@ -56,13 +55,14 @@ func (m *fakeModel) set(used float64) wire.PaceState {
 	return st
 }
 
-type fakeWorkers []worker.Record
+type fakeWorkers []WorkerRecord
 
-func (w fakeWorkers) List() ([]worker.Record, error) { return w, nil }
+func (w fakeWorkers) List() ([]WorkerRecord, error) { return w, nil }
 
-type fakeRuns map[string]wire.RunbookRun
+// fakeRuns gives the item of each run that the autopilot started.
+type fakeRuns map[string]string
 
-func (r fakeRuns) Get(id string) (wire.RunbookRun, bool) { run, ok := r[id]; return run, ok }
+func (r fakeRuns) AutopilotItem(id string) (string, bool) { key, ok := r[id]; return key, ok }
 
 // stopSpy keeps the sessions that the keeper interrupted.
 type stopSpy struct {
@@ -198,13 +198,11 @@ func TestRegistryLearnsOpenCodeParent(t *testing.T) {
 }
 
 func TestRegistryListsAutomaticWork(t *testing.T) {
-	runs := fakeRuns{
-		"rb_1": {ID: "rb_1", Item: wire.ItemRef{Key: "OVERSIRE-5"}, Origin: wire.RunOriginAutopilot},
-		"rb_2": {ID: "rb_2", Item: wire.ItemRef{Key: "OVERSIRE-6"}},
-	}
+	// The autopilot started rb_1, not rb_2.
+	runs := fakeRuns{"rb_1": "OVERSIRE-5"}
 	workers := fakeWorkers{
-		{Session: "w1", Key: "work:OVERSIRE-1", Harness: "claude", State: worker.StateWorking, UpdatedAt: t0},
-		{Session: "w2", Key: "work:OVERSIRE-2", Harness: "claude", State: worker.StateAwaitingCheck, UpdatedAt: t0},
+		{Session: "w1", Item: "OVERSIRE-1", Harness: "claude", State: WorkerWorking, UpdatedAt: t0},
+		{Session: "w2", Item: "OVERSIRE-2", Harness: "claude", State: "awaitingCheck", UpdatedAt: t0},
 	}
 	r := newGateRig(t, workers, runs)
 	for _, s := range []struct{ id, key string }{

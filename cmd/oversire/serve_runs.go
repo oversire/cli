@@ -112,14 +112,14 @@ func (c *cli) buildRunners(ctx context.Context, p *parts) error {
 	workers.Log = c.log
 	srv.Handle(webserver.NewWorkerRoutes(workers).Routes()...)
 	// The pace gate of the pre-tool hook (OVERSIRE-1147): the registry of the automatic work and the keeper of its gate file.
-	paceReg := pace.NewRegistry(paceBook, data, book, workerFolder(filepath.Join(data, "worker-sessions")), p.runbooks, time.Now)
+	paceReg := pace.NewRegistry(paceBook, data, book, workerFolder(filepath.Join(data, "worker-sessions")), paceRuns{p.runbooks}, time.Now)
 	paceReg.Log = c.log
 	paceGate := pace.NewKeeper(paceBook, paceReg, pace.GatePath(data), paceStop{reg}, time.Now)
 	paceGate.Log = c.log
 	ingest.WithPace(paceGate)
 	srv.Handle(paceGate.Routes()...)
 	// The park and the wake of the paced work (OVERSIRE-1148).
-	paceWake := pace.NewWaker(paceBook, paceReg, book, res, paceSend{runner}, workers, review.NewGit(c.cmds), capt,
+	paceWake := pace.NewWaker(paceBook, paceReg, book, res, paceSend{runner}, paceWorkers{workers}, review.NewGit(c.cmds), capt,
 		func() wire.AfterLimitSettings { return apStore.Get().LimitResume() }, time.Now)
 	paceWake.Log = c.log
 	ingest.AlsoTo(paceWake)
@@ -198,7 +198,40 @@ func (p paceBind) bound(b pace.Bound) {
 // same folder and reads it one time, so the pace registry does not share that cache.
 type workerFolder string
 
-func (d workerFolder) List() ([]worker.Record, error) { return worker.NewStore(string(d)).List() }
+func (d workerFolder) List() ([]pace.WorkerRecord, error) {
+	records, err := worker.NewStore(string(d)).List()
+	var out []pace.WorkerRecord
+	for _, r := range records {
+		out = append(out, pace.WorkerRecord{Session: r.Session, Harness: r.Harness, Item: r.Item(), State: pace.WorkerState(r.State), UpdatedAt: r.UpdatedAt})
+	}
+	return out, err
+}
+
+// paceWorkers is the worker engine for the pace: an escalation of the pace has its own reason.
+type paceWorkers struct {
+	workerAsks
+}
+
+type workerAsks interface {
+	Wake(ctx context.Context, ref, text string) error
+	Escalate(ctx context.Context, ref, question string, reason worker.EscalationReason) error
+}
+
+func (p paceWorkers) Escalate(ctx context.Context, ref, question string) error {
+	return p.workerAsks.Escalate(ctx, ref, question, worker.ReasonPace)
+}
+
+// paceRuns tells the pace registry which runs of the runbooks the autopilot started.
+type paceRuns struct {
+	runs interface {
+		Get(run string) (wire.RunbookRun, bool)
+	}
+}
+
+func (p paceRuns) AutopilotItem(id string) (string, bool) {
+	run, ok := p.runs.Get(id)
+	return run.Item.Key, ok && run.Origin == wire.RunOriginAutopilot
+}
 
 // paceStop interrupts a parked worker for the pace gate. A session of the oversire runtime stops through its chat
 // source, as the worker engine does. The refusals end the turn of a session of each other runtime.
