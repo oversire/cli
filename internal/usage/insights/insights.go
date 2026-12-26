@@ -1,4 +1,5 @@
-package work
+// Package insights counts the numbers of the work for Home and Insights.
+package insights
 
 import (
 	"cmp"
@@ -69,7 +70,7 @@ type mergedList struct {
 	list      []code.ChangeRequest
 }
 
-func NewInsights(b *twork.Board, d Docs, hosts Hosts, ev Events, sessions *session.Book) *Insights {
+func New(b *twork.Board, d Docs, hosts Hosts, ev Events, sessions *session.Book) *Insights {
 	return &Insights{b: b, docs: d, hosts: hosts, events: ev, sessions: sessions, first: firstWeekday(locale()), merged: map[string]mergedList{}}
 }
 
@@ -396,7 +397,7 @@ func (in *Insights) mergedPerDay(ctx context.Context, repos []string, w week) ([
 	// The search row has no merge time. The event of the merge gives the day when the daemon saw it.
 	merged, err := in.events.Between(ctx, []string{"pr.merged"}, w[0], w[7], mergeRows)
 	if err != nil {
-		in.b.Options().Log.Warn("insights: no merge events", "err", err)
+		in.b.Options().Log.Warn("insights: no merge events", "err", err) //nolint:sloglint // the line stays as it was
 	}
 	seen := map[string]time.Time{}
 	for _, e := range merged {
@@ -447,8 +448,8 @@ func (in *Insights) search(ctx context.Context, owner, repo string, since time.T
 	}
 	list, err := searcher.SearchChanges(vendors.WithUser(ctx), "author:@me is:merged merged:>="+since.Format(time.DateOnly), 100)
 	if err != nil {
-		in.b.Options().Log.Warn("insights: no merged pull requests", "owner", owner, "err", err)
-		return kept.list, ok // an old list of this week is better than none
+		in.b.Options().Log.Warn("insights: no merged pull requests", "owner", owner, "err", err) //nolint:sloglint // the line stays as it was
+		return kept.list, ok                                                                     // an old list of this week is better than none
 	}
 	in.mu.Lock()
 	in.merged[owner] = mergedList{since: since, at: now, list: list}
