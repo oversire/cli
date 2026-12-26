@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -47,56 +46,6 @@ func (e tooSoonError) Error() string {
 }
 func (tooSoonError) Is(target error) bool { return target == ErrTooSoon }
 
-// refusedError is the result of an action that is not ok.
-type refusedError struct {
-	status  wire.AppCallStatus
-	summary string
-}
-
-func (e *refusedError) Error() string { return e.summary }
-
-// Caller runs an action (action.Book).
-type Caller interface {
-	Command(ctx context.Context, who server.Who, id string, in wire.ActionRequest) (wire.AppCallResult, error)
-}
-
-// actions runs the actions of the CI routes.
-type actions struct {
-	calls Caller
-	self  func() wire.GroupMember
-}
-
-// call runs one action for this machine and gives the data of an ok result.
-func (a actions) call(ctx context.Context, id string, args any) (json.RawMessage, error) {
-	return a.callAs(ctx, id, args, "")
-}
-
-// callAs is call for an agent ("<harness> <session>"). An empty agent means a human.
-func (a actions) callAs(ctx context.Context, id string, args any, agent string) (json.RawMessage, error) {
-	b, err := json.Marshal(args)
-	if err != nil {
-		return nil, err
-	}
-	who := server.Who{Type: wire.ActorHuman, Via: "cli", Machine: a.self().Machine}
-	return a.send(ctx, who, id, wire.ActionRequest{Args: b, Agent: agent})
-}
-
-// send runs an action and gives the data of an ok result. A result that is not ok is a *refusedError.
-func (a actions) send(ctx context.Context, who server.Who, id string, in wire.ActionRequest) (json.RawMessage, error) {
-	res, err := a.calls.Command(ctx, who, id, in)
-	if err != nil {
-		return nil, err
-	}
-	if res.Status != wire.AppCallOK {
-		text := res.Summary
-		if text == "" {
-			text = "OverSire could not do " + id + "."
-		}
-		return nil, &refusedError{status: res.Status, summary: text}
-	}
-	return res.Data, nil
-}
-
 // Reader reads from the vendor in this daemon. The VendorReader of internal/checks/ci has it.
 type Reader interface {
 	Active() bool
@@ -111,7 +60,7 @@ func active(r Reader) bool { return r != nil && r.Active() }
 
 // Routes serves /v1/ci: the reads, the wait and the writes.
 type Routes struct {
-	actions
+	appCalls
 	x    *Index
 	logs *Logs
 	read Reader
@@ -123,8 +72,8 @@ type Routes struct {
 	freshWait time.Duration
 }
 
-func NewRoutes(x *Index, logs *Logs, calls Caller, read Reader, lim *Limiter, fwd *Forward, self func() wire.GroupMember, findings func(repo string) int) *Routes {
-	return &Routes{actions: actions{calls: calls, self: self}, x: x, logs: logs, read: read, lim: lim, fwd: fwd, findings: findings, freshWait: freshWait}
+func NewRoutes(x *Index, logs *Logs, calls Calls, read Reader, lim *Limiter, fwd *Forward, self func() wire.GroupMember, findings func(repo string) int) *Routes {
+	return &Routes{appCalls: appCalls{calls: calls, self: self}, x: x, logs: logs, read: read, lim: lim, fwd: fwd, findings: findings, freshWait: freshWait}
 }
 
 // Routes gives the routes. A member daemon sends each request to home.
@@ -195,8 +144,8 @@ func (r *Routes) fail(w http.ResponseWriter, err error) { failWith(w, err, r.x.S
 // failWith writes the status of an error. source is the machine of the source app.
 func failWith(w http.ResponseWriter, err error, source string) {
 	var soon tooSoonError
-	var refused *refusedError
-	var call *action.CallError
+	var refused *RefusedCall
+	var call *CallError
 	var vendor *provider.Error
 	switch {
 	case errors.Is(err, provider.ErrNotFound):
@@ -216,10 +165,10 @@ func failWith(w http.ResponseWriter, err error, source string) {
 		server.WriteError(w, http.StatusTooManyRequests, err.Error())
 	case errors.Is(err, context.DeadlineExceeded):
 		server.WriteError(w, http.StatusGatewayTimeout, "The daemon on "+source+" did not answer in time. Try again.")
-	case errors.As(err, &refused) && refused.status == wire.AppCallNotAllowed:
-		server.WriteError(w, http.StatusUnprocessableEntity, refused.summary)
+	case errors.As(err, &refused) && refused.NotAllowed:
+		server.WriteError(w, http.StatusUnprocessableEntity, refused.Summary)
 	case errors.As(err, &refused):
-		server.WriteError(w, http.StatusBadGateway, refused.summary)
+		server.WriteError(w, http.StatusBadGateway, refused.Summary)
 	case errors.As(err, &call):
 		server.WriteError(w, call.Status, call.Text)
 	default:
@@ -274,7 +223,7 @@ func (r *Routes) fetchJobs(ctx context.Context, repo, run string, attempt int, f
 			return err
 		}
 		if err := json.Unmarshal(data, &doc); err != nil {
-			return &refusedError{status: wire.AppCallFailed, summary: "OverSire sent no jobs for run " + run + "."}
+			return &RefusedCall{Summary: "OverSire sent no jobs for run " + run + "."}
 		}
 		return nil
 	})
@@ -450,7 +399,7 @@ func (r *Routes) workflows(w http.ResponseWriter, req *http.Request) {
 					return err
 				}
 				if err := json.Unmarshal(data, &wf); err != nil {
-					return &refusedError{status: wire.AppCallFailed, summary: "OverSire sent no workflows."}
+					return &RefusedCall{Summary: "OverSire sent no workflows."}
 				}
 			}
 			wf.Repo = st.Repo

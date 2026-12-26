@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -9,10 +10,12 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/internal/adapter/peer"
 	checksci "github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
 
@@ -27,6 +30,21 @@ import (
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
+
+// ciCalls gives the CI the app calls of the action table.
+type ciCalls struct{ book *action.Book }
+
+func (c ciCalls) Command(ctx context.Context, who event.Actor, id, agent string, args json.RawMessage) (ci.CallResult, error) {
+	res, err := c.book.Command(ctx, who, id, wire.ActionRequest{Args: args, Agent: agent})
+	var refused *action.CallError
+	if errors.As(err, &refused) {
+		return ci.CallResult{}, &ci.CallError{Status: refused.Status, Text: refused.Text}
+	}
+	if err != nil {
+		return ci.CallResult{}, err
+	}
+	return ci.CallResult{OK: res.Status == wire.AppCallOK, NotAllowed: res.Status == wire.AppCallNotAllowed, Summary: res.Summary, Data: res.Data}, nil
+}
 
 // buildCI builds the CI book and index, and the Verify ledger.
 func (c *cli) buildCI(ctx context.Context, p *parts) error {
@@ -54,8 +72,8 @@ func (c *cli) buildCIRoutes(ctx context.Context, p *parts) error {
 	if err != nil {
 		return err
 	}
-	ciLogs := ci.NewLogs(ciBook, ciIndex, acts, p.ciRead, ciLimit, store.Self)
-	srv.Handle(ci.NewRoutes(ciIndex, ciLogs, acts, p.ciRead, ciLimit, ciFwd, store.Self, findings.ActiveCount).Routes()...)
+	ciLogs := ci.NewLogs(ciBook, ciIndex, ciCalls{acts}, p.ciRead, ciLimit, store.Self)
+	srv.Handle(ci.NewRoutes(ciIndex, ciLogs, ciCalls{acts}, p.ciRead, ciLimit, ciFwd, store.Self, findings.ActiveCount).Routes()...)
 	p.findings, p.ciLogs = findings, ciLogs
 	return nil
 }
@@ -69,7 +87,7 @@ func (c *cli) buildCIOps(ctx context.Context, p *parts) error {
 		settings: prefs.book, oplog: oplog, device: device, rows: capt})
 	ciIndex.Mark = ops.Mark
 	acts.Add(ops.Actions()...)
-	explainer := ci.NewExplainer(ciIndex, oplog, acts, cause, ci.NewLimiter(10*time.Minute, time.Now), store.Self)
+	explainer := ci.NewExplainer(ciIndex, oplog, ciCalls{acts}, cause, ci.NewLimiter(10*time.Minute, time.Now), store.Self)
 	acts.Add(explainer.Actions()...)
 	srv.Handle(explainer.Routes(ciFwd)...)
 	p.ops, p.explainer = ops, explainer

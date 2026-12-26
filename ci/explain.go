@@ -63,7 +63,7 @@ func (e AIFailed) Error() string { return string(e) }
 // Explainer gives the cause of a failed run. It reads the shared cache first. On a miss, the daemon runs the AI
 // job. When it does not own the automatic work, the ci.explain call tells what to do.
 type Explainer struct {
-	actions
+	appCalls
 	runs    RunFinder
 	outputs OutputReader
 	cause   Causer
@@ -74,8 +74,8 @@ type Explainer struct {
 }
 
 // NewExplainer makes an Explainer. lim holds the window of `force`.
-func NewExplainer(runs RunFinder, outputs OutputReader, calls Caller, cause Causer, lim *Limiter, self func() wire.GroupMember) *Explainer {
-	return &Explainer{actions: actions{calls: calls, self: self}, runs: runs, outputs: outputs, cause: cause, lim: lim,
+func NewExplainer(runs RunFinder, outputs OutputReader, calls Calls, cause Causer, lim *Limiter, self func() wire.GroupMember) *Explainer {
+	return &Explainer{appCalls: appCalls{calls: calls, self: self}, runs: runs, outputs: outputs, cause: cause, lim: lim,
 		flights: map[string]*explainFlight{}}
 }
 
@@ -260,7 +260,7 @@ func (e *Explainer) askApp(ctx context.Context, runID string, req wire.CIExplain
 	}
 	var res wire.CIExplanation
 	if err := json.Unmarshal(data, &res); err != nil || res.Cause == "" {
-		return wire.CIExplanation{}, &refusedError{status: wire.AppCallFailed, summary: "OverSire sent no explanation for run " + runID + "."}
+		return wire.CIExplanation{}, &RefusedCall{Summary: "OverSire sent no explanation for run " + runID + "."}
 	}
 	if res.Source == "" {
 		res.Source = "ai"

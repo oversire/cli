@@ -325,7 +325,7 @@ func TestOps(t *testing.T) {
 	t.Run("the typed route with no app", func(t *testing.T) {
 		r := newOpsRig(t)
 		a := newAPI(t)
-		a.env, a.routes.x, a.routes.calls = r.env, r.x, r.book
+		a.env, a.routes.x, a.routes.calls = r.env, r.x, bookCalls{r.book}
 		resp, err := http.Post(a.srv.URL+"/v1/ci/runs/4/rerun", "application/json", strings.NewReader(`{"repo":"fake/app"}`))
 		if err != nil {
 			t.Fatal(err)
@@ -393,4 +393,12 @@ func TestOps(t *testing.T) {
 			t.Errorf("%d records, the oldest is there: %v, %v", len(all), oldest, err)
 		}
 	})
+}
+
+// bookCalls is the Calls of the daemon on the book.
+type bookCalls struct{ book *action.Book }
+
+func (b bookCalls) Command(ctx context.Context, who server.Who, id, agent string, args json.RawMessage) (CallResult, error) {
+	res, err := b.book.Command(ctx, who, id, wire.ActionRequest{Args: args, Agent: agent})
+	return CallResult{OK: res.Status == wire.AppCallOK, NotAllowed: res.Status == wire.AppCallNotAllowed, Summary: res.Summary, Data: res.Data}, err
 }

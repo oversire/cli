@@ -135,16 +135,17 @@ type fakeCaller struct {
 	reply func(c ran) (wire.AppCallResult, error)
 }
 
-func (f *fakeCaller) Command(_ context.Context, who server.Who, id string, in wire.ActionRequest) (wire.AppCallResult, error) {
-	c := ran{who, id, in.Args, in.Agent}
+func (f *fakeCaller) Command(_ context.Context, who server.Who, id, agent string, args json.RawMessage) (CallResult, error) {
+	c := ran{who, id, args, agent}
 	f.mu.Lock()
 	f.calls = append(f.calls, c)
 	reply := f.reply
 	f.mu.Unlock()
 	if reply == nil {
-		return wire.AppCallResult{Status: wire.AppCallOK}, nil
+		return CallResult{OK: true}, nil
 	}
-	return reply(c)
+	res, err := reply(c)
+	return CallResult{OK: res.Status == wire.AppCallOK, NotAllowed: res.Status == wire.AppCallNotAllowed, Summary: res.Summary, Data: res.Data}, err
 }
 
 func (f *fakeCaller) actions() []string {
