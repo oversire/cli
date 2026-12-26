@@ -30,6 +30,7 @@ import (
 	"github.com/oversire/cli/groom"
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/internal/adapter/zaiquota"
 	"github.com/oversire/cli/internal/agent/agentsecret"
 	"github.com/oversire/cli/internal/backup"
 	"github.com/oversire/cli/internal/core/config"
@@ -69,7 +70,6 @@ import (
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 	"github.com/oversire/cli/worker"
-	"github.com/oversire/cli/zaiquota"
 )
 
 // named is a part of the serve role with its name in the order lists.

@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/zaiquota"
 )
 
 // foldZAI merges the rows of one z.ai account. z.ai gives no account id, so two keys of one account give two rows.
@@ -15,7 +15,7 @@ import (
 func foldZAI(accounts []wire.AgentAccount) []wire.AgentAccount {
 	var zai []int
 	for i, a := range accounts {
-		if a.Limits != nil && strings.HasPrefix(a.Plan, zaiquota.PlanPrefix) {
+		if a.Limits != nil && strings.HasPrefix(a.Plan, agent.ZAIPlanPrefix) {
 			zai = append(zai, i)
 		}
 	}

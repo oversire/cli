@@ -14,10 +14,9 @@ import (
 	"time"
 
 	agentwire "github.com/trebi-ai/agent-wire"
-)
 
-// PlanPrefix starts the plan name of each quota read, for example "GLM Coding Max".
-const PlanPrefix = "GLM Coding"
+	"github.com/oversire/cli/internal/agent"
+)
 
 const (
 	originGlobal = "https://api.z.ai"
@@ -28,7 +27,7 @@ const (
 
 // unitMinutes maps the z.ai unit code of a window to its length in minutes.
 // z.ai documents no codes: 3 (hours), 5 (months) and 6 (weeks) are seen in answers, 4 (days) is a guess.
-var unitMinutes = map[int]int{3: 60, 4: 1440, 5: 43200, 6: 10080}
+var unitMinutes = map[int]int{3: 60, 4: 1440, 5: 43200, 6: 10080} //nolint:gochecknoglobals // a table that no one writes
 
 // Client reads the quota endpoint.
 type Client struct {
@@ -98,7 +97,7 @@ type limit struct {
 // Read reads the quota of key at origin, for example https://api.z.ai.
 func (c *Client) Read(ctx context.Context, origin, key string) (agentwire.Account, error) {
 	if key == "" {
-		return agentwire.Account{}, errors.New("The z.ai key is empty.")
+		return agentwire.Account{}, errors.New("The z.ai key is empty.") //nolint:staticcheck // a person reads the text
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+quotaPath, nil)
 	if err != nil {
@@ -109,27 +108,27 @@ func (c *Client) Read(ctx context.Context, origin, key string) (agentwire.Accoun
 	req.Header.Set("Accept-Language", "en-US,en")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return agentwire.Account{}, errors.New("z.ai did not answer.")
+		return agentwire.Account{}, errors.New("z.ai did not answer.") //nolint:staticcheck // a person reads the text
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return agentwire.Account{}, fmt.Errorf("z.ai refused the key (HTTP %d).", resp.StatusCode)
+		return agentwire.Account{}, fmt.Errorf("z.ai refused the key (HTTP %d).", resp.StatusCode) //nolint:staticcheck // a person reads the text
 	}
 	if resp.StatusCode != http.StatusOK {
-		return agentwire.Account{}, fmt.Errorf("z.ai answered HTTP %d.", resp.StatusCode)
+		return agentwire.Account{}, fmt.Errorf("z.ai answered HTTP %d.", resp.StatusCode) //nolint:staticcheck // a person reads the text
 	}
 	var ans answer
 	if err := json.NewDecoder(resp.Body).Decode(&ans); err != nil {
-		return agentwire.Account{}, errors.New("The z.ai answer is not valid.")
+		return agentwire.Account{}, errors.New("The z.ai answer is not valid.") //nolint:staticcheck // a person reads the text
 	}
 	if !ans.Success || ans.Code != http.StatusOK {
-		return agentwire.Account{}, fmt.Errorf("z.ai refused the quota read (code %d).", ans.Code)
+		return agentwire.Account{}, fmt.Errorf("z.ai refused the quota read (code %d).", ans.Code) //nolint:staticcheck // a person reads the text
 	}
 	return ans.account(), nil
 }
 
 func (ans answer) account() agentwire.Account {
-	plan := PlanPrefix
+	plan := agent.ZAIPlanPrefix
 	if l := ans.Data.Level; l != "" {
 		plan += " " + strings.ToUpper(l[:1]) + l[1:]
 	}

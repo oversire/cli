@@ -15,13 +15,13 @@ import (
 	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/adapter/zaiquota"
 	"github.com/oversire/cli/internal/agent/agentsecret"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/pace"
 	"github.com/oversire/cli/prices"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/zaiquota"
 )
 
 // addAgentActions adds the actions of the agents, the accounts, the limits, the prices and the time ties.
