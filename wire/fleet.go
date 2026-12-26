@@ -31,8 +31,7 @@ const (
 
 // The answer of GET /v1/whoami. DaemonInfo is in internal/notify, the rest in internal/fleet.
 type (
-	DaemonInfo   = notify.DaemonInfo
-	DaemonListen = fleet.DaemonListen
+	DaemonInfo = notify.DaemonInfo
 )
 
 const (

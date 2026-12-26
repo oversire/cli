@@ -24,7 +24,6 @@ const (
 	NoticePassive       = notices.NoticePassive
 	NoticeTimeSensitive = notices.NoticeTimeSensitive
 	FrameNoticeRemoved  = notices.FrameNoticeRemoved
-	FrameClient         = notify.FrameClient
 )
 
 // The body of POST /v1/handoff and the answer of GET /v1/handoff/{id}: a text that the shim gives to a page. The

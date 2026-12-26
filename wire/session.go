@@ -55,17 +55,16 @@ type (
 	ResumeOrder  = session.ResumeOrder
 	HookAnswer   = session.HookAnswer
 
-	Op                 = session.Op
-	Payload            = session.Payload
-	StopPayload        = session.StopPayload
-	ReadPayload        = session.ReadPayload
-	SendPayload        = session.SendPayload
-	QuestionAnswer     = session.QuestionAnswer
-	QuestionAnswerItem = session.QuestionAnswerItem
-	PermissionAnswer   = session.PermissionAnswer
-	WorkOrderResult    = session.WorkOrderResult
-	LaunchRequest      = session.LaunchRequest
-	LaunchTab          = session.LaunchTab
+	Op               = session.Op
+	Payload          = session.Payload
+	StopPayload      = session.StopPayload
+	ReadPayload      = session.ReadPayload
+	SendPayload      = session.SendPayload
+	QuestionAnswer   = session.QuestionAnswer
+	PermissionAnswer = session.PermissionAnswer
+	WorkOrderResult  = session.WorkOrderResult
+	LaunchRequest    = session.LaunchRequest
+	LaunchTab        = session.LaunchTab
 
 	HistoryBudget  = session.HistoryBudget
 	LastTurn       = session.LastTurn
