@@ -43,18 +43,8 @@ func (c *Capture) itemTie(in tieInput) (string, wire.SpanTie, *session.TicketSes
 			return rec.Key, wire.TieLedger, rec
 		}
 	}
-	if c.o.Places != nil {
-		if in.InBook {
-			if k := c.o.Places.Item(events.Hint{SessionKey: in.Session.Key}); k != "" {
-				return k, wire.TieSession, rec
-			}
-			if k := c.o.Places.Item(events.Hint{Path: in.Session.Cwd, Branch: in.Session.Branch}); k != "" {
-				return k, wire.TieWorktree, rec
-			}
-		}
-		if k := c.o.Places.Item(events.Hint{Path: in.Cwd, Branch: in.Branch}); k != "" {
-			return k, wire.TieWorktree, rec
-		}
+	if item, tie := c.placeTie(in); item != "" {
+		return item, tie, rec
 	}
 	if keys := distinct(in.EditKeys); len(keys) == 1 {
 		return keys[0], wire.TieWorktree, rec
@@ -63,6 +53,25 @@ func (c *Capture) itemTie(in tieInput) (string, wire.SpanTie, *session.TicketSes
 		return in.Parent, wire.TieParent, rec
 	}
 	return "", "", rec
+}
+
+// placeTie gives the item of the book session or of the worktree of the row.
+func (c *Capture) placeTie(in tieInput) (string, wire.SpanTie) {
+	if c.o.Places == nil {
+		return "", ""
+	}
+	if in.InBook {
+		if k := c.o.Places.Item(events.Hint{SessionKey: in.Session.Key}); k != "" {
+			return k, wire.TieSession
+		}
+		if k := c.o.Places.Item(events.Hint{Path: in.Session.Cwd, Branch: in.Session.Branch}); k != "" {
+			return k, wire.TieWorktree
+		}
+	}
+	if k := c.o.Places.Item(events.Hint{Path: in.Cwd, Branch: in.Branch}); k != "" {
+		return k, wire.TieWorktree
+	}
+	return "", ""
 }
 
 func distinct(l []string) []string {

@@ -21,71 +21,30 @@ const fillBudget = 2 * time.Second
 // token counts from their transcripts. A session of the oversire runtime also gives them from its visor rows.
 // A late or failed read leaves the tokens out.
 func (c *Capture) Fill(ctx context.Context, d *wire.EventDraft, s wire.DaemonSession) {
-	if s.HarnessSession == "" {
-		if s.Runtime != wire.RuntimeOrca || !isLinkHarness(s.Harness) {
-			return
-		}
-		id, ok := c.linkForWithin(ctx, s)
-		if !ok {
-			return
-		}
-		s.HarnessSession = id
+	s, ok := c.withHarnessSession(ctx, s)
+	if !ok {
+		return
 	}
 	pl := map[string]json.RawMessage{}
 	if len(d.Payload) > 0 && json.Unmarshal(d.Payload, &pl) != nil {
 		return
 	}
-	f, final := usage.UsageSumFilter{Session: s.HarnessSession}, ""
-	sf := usage.SpanFilter{Session: s.HarnessSession}
-	var since, until time.Time
-	switch d.Kind {
-	case wire.KindTurnEnded:
-		var dur int
-		_ = json.Unmarshal(pl["durationSec"], &dur)
-		start := d.At.Add(-time.Duration(dur) * time.Second)
-		f.Since, f.Until = start.Add(-time.Second), d.At.Add(time.Second)
-		// durationSec is rounded, so the clip starts half a second early. The end is the Stop hook.
-		sf.Agent, sf.Since, sf.Until = wire.AgentMain, f.Since, d.At
-		since, until = start.Add(-500*time.Millisecond), d.At
-	case wire.KindSubagentEnded:
-		var id string
-		_ = json.Unmarshal(pl["agentId"], &id)
-		if id == "" {
-			return
-		}
-		f.Subagent, final = id, id
-		sf.Agent = id
-	case wire.KindSessionEnded:
-		f.Subagent, final = "*", "*"
-	default:
+	w, ok := fillWindowOf(d, pl, s.HarnessSession)
+	if !ok {
 		return
 	}
 	reader := c.hasTranscriptHome(s.Harness)
 	visor := s.Runtime == wire.RuntimeOversire
 	// The queued hook spans go to held first, so that the read of the transcript can adopt them.
 	c.flushSpans(ctx)
-	synced, fromVisor := false, visor && !reader
-	switch {
-	case reader:
-		ok, missing := c.syncTranscriptWithin(ctx, s.Harness, s.HarnessSession, final)
-		if s.Harness == digest.Claude {
-			fromVisor = visor && missing
-			synced = ok || fromVisor
-		} else {
-			fromVisor = visor
-			synced = ok || visor
-		}
-	default:
-		fromVisor = visor
-		synced = visor
-	}
+	synced, fromVisor := c.readForFill(ctx, s, w.final, reader, visor)
 	c.writeHeld(ctx)
 	changed := false
-	if t := c.timeOf(ctx, sf, since, until); !t.IsZero() {
+	if t := c.timeOf(ctx, w.spans, w.since, w.until); !t.IsZero() {
 		pl["time"], _ = json.Marshal(t)
 		changed = true
 	}
-	if (reader || visor) && (!reader || synced) && c.fillTokens(ctx, pl, d.Kind, f, s, fromVisor) {
+	if (reader || visor) && (!reader || synced) && c.fillTokens(ctx, pl, d.Kind, w.rows, s, fromVisor) {
 		changed = true
 	}
 	if !changed {
@@ -94,6 +53,71 @@ func (c *Capture) Fill(ctx context.Context, d *wire.EventDraft, s wire.DaemonSes
 	if b, err := json.Marshal(pl); err == nil {
 		d.Payload = b
 	}
+}
+
+// withHarnessSession gives s with its vendor session id. An Orca session with no id gets it from its transcript.
+func (c *Capture) withHarnessSession(ctx context.Context, s wire.DaemonSession) (wire.DaemonSession, bool) {
+	if s.HarnessSession != "" {
+		return s, true
+	}
+	if s.Runtime != wire.RuntimeOrca || !isLinkHarness(s.Harness) {
+		return s, false
+	}
+	id, ok := c.linkForWithin(ctx, s)
+	s.HarnessSession = id
+	return s, ok
+}
+
+// fillWindow tells which usage rows and spans a draft counts.
+type fillWindow struct {
+	rows  usage.UsageSumFilter
+	spans usage.SpanFilter
+	// since and until clip the time of the spans.
+	since, until time.Time
+	// final names the session whose last events are final, as in Sync.
+	final string
+}
+
+// fillWindowOf gives the window of the draft. Only the three end kinds have one.
+func fillWindowOf(d *wire.EventDraft, pl map[string]json.RawMessage, harnessSession string) (fillWindow, bool) {
+	w := fillWindow{rows: usage.UsageSumFilter{Session: harnessSession}, spans: usage.SpanFilter{Session: harnessSession}}
+	switch d.Kind {
+	case wire.KindTurnEnded:
+		var dur int
+		_ = json.Unmarshal(pl["durationSec"], &dur)
+		start := d.At.Add(-time.Duration(dur) * time.Second)
+		w.rows.Since, w.rows.Until = start.Add(-time.Second), d.At.Add(time.Second)
+		// durationSec is rounded, so the clip starts half a second early. The end is the Stop hook.
+		w.spans.Agent, w.spans.Since, w.spans.Until = wire.AgentMain, w.rows.Since, d.At
+		w.since, w.until = start.Add(-500*time.Millisecond), d.At
+	case wire.KindSubagentEnded:
+		var id string
+		_ = json.Unmarshal(pl["agentId"], &id)
+		if id == "" {
+			return w, false
+		}
+		w.rows.Subagent, w.final = id, id
+		w.spans.Agent = id
+	case wire.KindSessionEnded:
+		w.rows.Subagent, w.final = "*", "*"
+	default:
+		return w, false
+	}
+	return w, true
+}
+
+// readForFill reads the transcript of the session. synced tells that the store has the rows of the session,
+// fromVisor that the visor of the session gives them.
+func (c *Capture) readForFill(ctx context.Context, s wire.DaemonSession, final string, reader, visor bool) (synced, fromVisor bool) {
+	if !reader {
+		return visor, visor
+	}
+	ok, missing := c.syncTranscriptWithin(ctx, s.Harness, s.HarnessSession, final)
+	if s.Harness == digest.Claude {
+		fromVisor = visor && missing
+		return ok || fromVisor, fromVisor
+	}
+	return ok || visor, visor
 }
 
 // fillTokens sets tokens (and the model of a subagent) in pl. It tells if it set them.
@@ -132,7 +156,7 @@ func (c *Capture) timeOf(ctx context.Context, f usage.SpanFilter, since, until t
 	var t wire.AgentTimeSplit
 	spans, _, _, err := c.o.Store.Spans(ctx, f)
 	if err != nil {
-		c.o.Log.Debug("usage: read the spans for the time", "err", err)
+		c.o.Log.DebugContext(ctx, "usage: read the spans for the time", "err", err)
 		return t
 	}
 	lanes := map[string][]wire.AgentSpan{}
@@ -164,7 +188,7 @@ func (c *Capture) syncTranscriptWithin(ctx context.Context, harness, session, fi
 	select {
 	case err := <-done:
 		if err != nil {
-			c.o.Log.Debug("usage: sync transcript before an event", "err", err)
+			c.o.Log.DebugContext(ctx, "usage: sync transcript before an event", "err", err)
 		}
 		return err == nil, errors.Is(err, agentwire.ErrNoTranscript)
 	case <-c.o.After(fillBudget):

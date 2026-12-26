@@ -11,6 +11,7 @@ import (
 
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/digest"
+	"github.com/oversire/cli/internal/session/spankind"
 	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/wire"
 )
@@ -59,7 +60,7 @@ func (c *Capture) flushVisor(ctx context.Context) {
 		rows = append(rows, c.visorRows(t, idx)...)
 	}
 	if err := c.appendRows(ctx, rows); err != nil {
-		c.o.Log.Warn("usage: write the visor rows", "err", err)
+		c.o.Log.WarnContext(ctx, "usage: write the visor rows", "err", err)
 	}
 	read := map[string]bool{}
 	for _, t := range q {
@@ -77,18 +78,21 @@ func (c *Capture) hasClaudeTranscript(id string) bool {
 	return !errors.Is(err, agentwire.ErrNoTranscript)
 }
 
+// visorSession gives the book session of a turn and its harness.
+func (c *Capture) visorSession(t session.VisorTurn) (s wire.DaemonSession, inBook bool, harness string) {
+	if c.o.Sessions != nil {
+		s, inBook = c.o.Sessions.Get(t.Session)
+	}
+	return s, inBook, cmp.Or(t.Harness, s.Harness)
+}
+
 // visorSpans writes the spans of an oversire session that closed after the stored seq, then stores the new seq.
 // A Claude session with a transcript gets its spans from the transcript. A visor error keeps the seq.
 func (c *Capture) visorSpans(ctx context.Context, t session.VisorTurn, idx ledgerIndex) {
 	if c.o.Visor == nil || t.HarnessSession == "" {
 		return
 	}
-	var s wire.DaemonSession
-	var inBook bool
-	if c.o.Sessions != nil {
-		s, inBook = c.o.Sessions.Get(t.Session)
-	}
-	harness := cmp.Or(t.Harness, s.Harness)
+	s, inBook, harness := c.visorSession(t)
 	if harness == digest.Claude && c.hasClaudeTranscript(t.HarnessSession) {
 		return
 	}
@@ -111,18 +115,7 @@ func (c *Capture) visorSpans(ctx context.Context, t session.VisorTurn, idx ledge
 		r := wire.AgentSpan{ID: "visor:" + sp.ID, Start: sp.Start, End: sp.End, Machine: c.o.Machine, Harness: harness,
 			Session: t.HarnessSession, Source: wire.SpanDaemon, Turn: sp.Turn, Runtime: wire.RuntimeOversire, Agent: s.Profile,
 			Item: item, Tie: tie, Repo: repoOf(s.Cwd)}
-		switch sp.Type {
-		case agentvisor.SpanModel:
-			r.Kind, r.Sub, r.Model = wire.SpanModel, "response", cmp.Or(t.Model, s.Model)
-		case agentvisor.SpanTool:
-			r.Kind, r.Sub, r.Name = tools.Tool(harness, s.Cwd, sp.Tool, nil)
-		case agentvisor.SpanRequest:
-			// The visor ends a request at its answer, so the end is exact.
-			r.Kind, r.Sub, r.Name = wire.SpanYou, "approval", sp.Tool
-			if k, sub, _ := tools.Tool(harness, s.Cwd, sp.Tool, nil); k == wire.SpanYou {
-				r.Sub = sub
-			}
-		default:
+		if !visorKind(&r, sp, tools, s.Cwd, cmp.Or(t.Model, s.Model)) {
 			continue
 		}
 		rl := role
@@ -131,35 +124,53 @@ func (c *Capture) visorSpans(ctx context.Context, t session.VisorTurn, idx ledge
 		}
 		r.Phase = Classify(PhaseInput{Role: rl})
 		if _, err := usage.NormalizeSpan(r); err != nil {
-			c.o.Log.Warn("usage: skip a visor span", "err", err)
+			c.o.Log.WarnContext(ctx, "usage: skip a visor span", "err", err)
 			continue
 		}
 		rows = append(rows, r)
 	}
 	if err := c.appendSpans(ctx, rows); err != nil {
-		c.o.Log.Warn("usage: write the visor spans", "err", err)
+		c.o.Log.WarnContext(ctx, "usage: write the visor spans", "err", err)
 		return
 	}
+	c.storeVisorSeq(t.Session, got.Seq)
+}
+
+// visorKind gives r the kind, the name and the model of the visor span. A span type with no kind gives false.
+func visorKind(r *wire.AgentSpan, sp agentvisor.Span, tools spankind.Tools, cwd, model string) bool {
+	switch sp.Type {
+	case agentvisor.SpanModel:
+		r.Kind, r.Sub, r.Model = wire.SpanModel, "response", model
+	case agentvisor.SpanTool:
+		r.Kind, r.Sub, r.Name = tools.Tool(r.Harness, cwd, sp.Tool, nil)
+	case agentvisor.SpanRequest:
+		// The visor ends a request at its answer, so the end is exact.
+		r.Kind, r.Sub, r.Name = wire.SpanYou, "approval", sp.Tool
+		if k, sub, _ := tools.Tool(r.Harness, cwd, sp.Tool, nil); k == wire.SpanYou {
+			r.Sub = sub
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+func (c *Capture) storeVisorSeq(sessionID string, seq uint64) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.state.VisorSeq == nil {
 		c.state.VisorSeq = map[string]uint64{}
 	}
-	c.state.VisorSeq[t.Session] = got.Seq
+	c.state.VisorSeq[sessionID] = seq
 	c.dirty = true
 	c.saveLocked(true)
-	c.mu.Unlock()
 }
 
 func (c *Capture) visorRows(t session.VisorTurn, idx ledgerIndex) []wire.TokenUsage {
 	if t.HarnessSession == "" {
 		return nil
 	}
-	var s wire.DaemonSession
-	var inBook bool
-	if c.o.Sessions != nil {
-		s, inBook = c.o.Sessions.Get(t.Session)
-	}
-	harness := cmp.Or(t.Harness, s.Harness)
+	s, inBook, harness := c.visorSession(t)
 	var counts []agentwire.Usage
 	if harness == digest.Claude {
 		if c.hasClaudeTranscript(t.HarnessSession) {

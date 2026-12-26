@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	agentwire "github.com/trebi-ai/agent-wire"
@@ -134,10 +135,7 @@ func (c *Capture) scanTranscripts(ctx context.Context, idx ledgerIndex, backfill
 				errs = append(errs, ctx.Err())
 				return errors.Join(errs...)
 			}
-			key := transcriptStateKey(t)
-			st, ok := c.state.Transcripts[key]
-			quiet := !t.ModTime.IsZero() && c.o.Clock().Sub(t.ModTime) >= quietFor
-			if ok && !transcriptChanged(t, st) && !(quiet && !st.Done) {
+			if !c.due(t) {
 				continue
 			}
 			if err := c.processTranscript(ctx, t, idx, backfill, false); err != nil {
@@ -148,16 +146,50 @@ func (c *Capture) scanTranscripts(ctx context.Context, idx ledgerIndex, backfill
 	return errors.Join(errs...)
 }
 
+// quiet tells if the file did not change for quietFor.
+func (c *Capture) quiet(t agentwire.Transcript) bool {
+	return !t.ModTime.IsZero() && c.o.Clock().Sub(t.ModTime) >= quietFor
+}
+
+// due tells if a scan reads t: it is new, it changed, or it is quiet and has an open turn.
+func (c *Capture) due(t agentwire.Transcript) bool {
+	st, ok := c.state.Transcripts[transcriptStateKey(t)]
+	quiet := c.quiet(t)
+	return !ok || transcriptChanged(t, st) || quiet && !st.Done
+}
+
 // processTranscript reads a transcript from its stored cursor, writes its rows and spans, and stores the new
 // state. final marks that the session is over, even before it is quiet. The caller holds c.mu.
 func (c *Capture) processTranscript(ctx context.Context, t agentwire.Transcript, idx ledgerIndex, backfill, final bool) error {
 	key := transcriptStateKey(t)
-	st := c.state.Transcripts[key]
-	quiet := !t.ModTime.IsZero() && c.o.Clock().Sub(t.ModTime) >= quietFor
-	isFinal := quiet || final
-	read, err := agentwire.ReadTranscript(ctx, t, st.Cursor, agentwire.TranscriptOptions{Final: isFinal, Text: true})
+	next, evs, err := c.readTranscript(ctx, t, c.state.Transcripts[key], final)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", t.Path, err)
+	}
+	newKey := key
+	if next.Session != "" {
+		newKey = origin(t.Harness) + ":" + next.Session
+	}
+	root := c.rootOf(next)
+	c.link(t, next.Info, lastUserText(evs))
+	// The rows of an oversire session of a different harness than Claude come from its visor.
+	if t.Harness == agentwire.Claude || !c.skipVisor(ctx, root) {
+		if err := c.writeTranscript(ctx, t, next, evs, idx, backfill); err != nil {
+			return err
+		}
+	}
+	c.storeTranscriptState(key, newKey, next)
+	c.dirty = true
+	c.saveLocked(false)
+	return nil
+}
+
+// readTranscript reads t from the cursor of st. It gives the new state and the events.
+func (c *Capture) readTranscript(ctx context.Context, t agentwire.Transcript, st transcriptState, final bool) (transcriptState, []agentwire.TranscriptEvent, error) {
+	isFinal := c.quiet(t) || final
+	read, err := agentwire.ReadTranscript(ctx, t, st.Cursor, agentwire.TranscriptOptions{Final: isFinal, Text: true})
+	if err != nil {
+		return transcriptState{}, nil, err
 	}
 	next := transcriptState{
 		Harness:    string(t.Harness),
@@ -171,45 +203,45 @@ func (c *Capture) processTranscript(ctx context.Context, t agentwire.Transcript,
 		Done:       isFinal,
 	}
 	updateTranscriptKeys(&next, read.Events)
-	newKey := key
-	if next.Session != "" {
-		newKey = origin(t.Harness) + ":" + next.Session
-	}
-	root := c.rootOf(next)
-	lastPrompt := ""
-	for _, ev := range read.Events {
+	return next, read.Events, nil
+}
+
+func lastUserText(evs []agentwire.TranscriptEvent) string {
+	text := ""
+	for _, ev := range evs {
 		if ev.Type == agentwire.EventUser {
-			lastPrompt = ev.Text
+			text = ev.Text
 		}
 	}
-	c.link(t, next.Info, lastPrompt)
-	if t.Harness != agentwire.Claude && c.skipVisor(ctx, root) {
-		c.storeTranscriptState(key, newKey, next)
-		c.dirty = true
-		c.saveLocked(false)
-		return nil
-	}
-	if err := c.appendRows(ctx, c.transcriptRows(t, next, read.Events, idx, backfill)); err != nil {
+	return text
+}
+
+// writeTranscript writes the rows and the spans of a read, and puts the held spans into its tool spans.
+func (c *Capture) writeTranscript(ctx context.Context, t agentwire.Transcript, st transcriptState, evs []agentwire.TranscriptEvent,
+	idx ledgerIndex, backfill bool) error {
+	if err := c.appendRows(ctx, c.transcriptRows(t, st, evs, idx, backfill)); err != nil {
 		return fmt.Errorf("write usage of %s: %w", t.Path, err)
 	}
-	spans := c.transcriptSpans(t, next, read.Events, idx)
+	spans := c.transcriptSpans(t, st, evs, idx)
 	if err := c.appendSpans(ctx, spans); err != nil {
 		return fmt.Errorf("write spans of %s: %w", t.Path, err)
 	}
+	c.adoptHeld(ctx, closedToolEvents(spans, refusedSpans(t, st, evs)))
+	return nil
+}
+
+// refusedSpans gives the span ids of the tool calls that did not run.
+func refusedSpans(t agentwire.Transcript, st transcriptState, evs []agentwire.TranscriptEvent) map[string]bool {
 	refused := map[string]bool{}
-	for _, ev := range read.Events {
+	for _, ev := range evs {
 		if ev.Type != agentwire.EventTool || ev.Tool == nil {
 			continue
 		}
 		if ev.Refused || (t.Harness != agentwire.Claude && ev.Tool.Status == "failed") {
-			refused[transcriptEventSpanID(t, next, ev)] = true
+			refused[transcriptEventSpanID(t, st, ev)] = true
 		}
 	}
-	c.adoptHeld(ctx, closedToolEvents(spans, refused))
-	c.storeTranscriptState(key, newKey, next)
-	c.dirty = true
-	c.saveLocked(false)
-	return nil
+	return refused
 }
 
 func (c *Capture) storeTranscriptState(oldKey, newKey string, st transcriptState) {
@@ -289,28 +321,46 @@ func isOpenCodeHarness(harness agentwire.Harness) bool {
 // does not know the vendor session id yet. One candidate links directly; two or more link only
 // when the book prompt is a prefix of lastPrompt and only one candidate matches.
 func (c *Capture) link(t agentwire.Transcript, info agentwire.TranscriptInfo, lastPrompt string) (wire.DaemonSession, bool) {
-	if c.o.Sessions == nil || !isLinkHarness(string(t.Harness)) {
-		return wire.DaemonSession{}, false
-	}
-	id := cmp.Or(info.ID, transcriptSessionID(t))
-	if id == "" || info.Parent != "" || info.Root != "" && info.Root != id {
-		return wire.DaemonSession{}, false
-	}
-	linker, ok := c.o.Sessions.(SessionLinker)
+	linker, id, ok := c.unlinked(t, info)
 	if !ok {
 		return wire.DaemonSession{}, false
 	}
-	if isOpenCodeHarness(t.Harness) {
-		if _, ok := linker.OrcaByHarness(id); ok {
-			return wire.DaemonSession{}, false
-		}
-	} else if _, ok := c.o.Sessions.ByHarness(id); ok {
+	s, ok := matchSession(linker.Unlinked(string(t.Harness), info.Started, 2*time.Minute), info.Cwd, lastPrompt)
+	if !ok || s.ID == "" || !linker.SetHarnessSession(s.ID, id) {
 		return wire.DaemonSession{}, false
 	}
-	candidates := linker.Unlinked(string(t.Harness), info.Started, 2*time.Minute)
+	s.HarnessSession = id
+	return s, true
+}
+
+// unlinked gives the id of a main omp or OpenCode transcript that no session of the book has.
+func (c *Capture) unlinked(t agentwire.Transcript, info agentwire.TranscriptInfo) (SessionLinker, string, bool) {
+	if c.o.Sessions == nil || !isLinkHarness(string(t.Harness)) {
+		return nil, "", false
+	}
+	id := cmp.Or(info.ID, transcriptSessionID(t))
+	if id == "" || info.Parent != "" || info.Root != "" && info.Root != id {
+		return nil, "", false
+	}
+	linker, ok := c.o.Sessions.(SessionLinker)
+	if !ok {
+		return nil, "", false
+	}
+	if isOpenCodeHarness(t.Harness) {
+		if _, ok := linker.OrcaByHarness(id); ok {
+			return nil, "", false
+		}
+	} else if _, ok := c.o.Sessions.ByHarness(id); ok {
+		return nil, "", false
+	}
+	return linker, id, true
+}
+
+// matchSession gives the one candidate with the folder of the transcript and, of two or more, with its prompt.
+func matchSession(candidates []wire.DaemonSession, cwd, lastPrompt string) (wire.DaemonSession, bool) {
 	var matched []wire.DaemonSession
 	for _, s := range candidates {
-		if linkFolderMatch(s.Cwd, info.Cwd) {
+		if linkFolderMatch(s.Cwd, cwd) {
 			matched = append(matched, s)
 		}
 	}
@@ -327,12 +377,7 @@ func (c *Capture) link(t agentwire.Transcript, info agentwire.TranscriptInfo, la
 	if len(matched) != 1 {
 		return wire.DaemonSession{}, false
 	}
-	s := matched[0]
-	if s.ID == "" || !linker.SetHarnessSession(s.ID, id) {
-		return wire.DaemonSession{}, false
-	}
-	s.HarnessSession = id
-	return s, true
+	return matched[0], true
 }
 
 // linkFolderMatch tells whether the transcript cwd is the session cwd or under it.
@@ -366,26 +411,7 @@ func (c *Capture) linkFor(ctx context.Context, s wire.DaemonSession) (string, bo
 	if err != nil {
 		return "", false
 	}
-	c.mu.Lock()
-	c.load()
-	c.loadTools()
-	idx := c.index()
-	for _, t := range list {
-		if ctx.Err() != nil {
-			break
-		}
-		key := transcriptStateKey(t)
-		st, ok := c.state.Transcripts[key]
-		quiet := !t.ModTime.IsZero() && c.o.Clock().Sub(t.ModTime) >= quietFor
-		if ok && !transcriptChanged(t, st) && !(quiet && !st.Done) {
-			continue
-		}
-		if err := c.processTranscript(ctx, t, idx, false, false); err != nil {
-			c.o.Log.Debug("usage: link transcript", "path", t.Path, "err", err)
-		}
-	}
-	c.saveLocked(true)
-	c.mu.Unlock()
+	c.readForLink(ctx, list)
 	if c.o.Sessions == nil {
 		return "", false
 	}
@@ -393,6 +419,27 @@ func (c *Capture) linkFor(ctx context.Context, s wire.DaemonSession) (string, bo
 		return cur.HarnessSession, true
 	}
 	return "", false
+}
+
+// readForLink reads the due transcripts of list.
+func (c *Capture) readForLink(ctx context.Context, list []agentwire.Transcript) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.load()
+	c.loadTools()
+	idx := c.index()
+	for _, t := range list {
+		if ctx.Err() != nil {
+			break
+		}
+		if !c.due(t) {
+			continue
+		}
+		if err := c.processTranscript(ctx, t, idx, false, false); err != nil {
+			c.o.Log.DebugContext(ctx, "usage: link transcript", "path", t.Path, "err", err)
+		}
+	}
+	c.saveLocked(true)
 }
 
 // linkForWithin runs linkFor with the fill budget. A late read gives no link.
@@ -485,27 +532,60 @@ func claudeWaits(path string, subagent bool) map[string]string {
 	return out
 }
 
-func (c *Capture) transcriptBook(t agentwire.Transcript, root string) (wire.DaemonSession, bool, string) {
-	var s wire.DaemonSession
-	var inBook bool
+// transcriptLane is what the rows and the spans of one transcript share.
+type transcriptLane struct {
+	t  agentwire.Transcript
+	st transcriptState
+	// root is the session of the rows. sub is the sub-agent, "" for the main session.
+	root, sub, harness string
+	s                  wire.DaemonSession
+	inBook             bool
+	recs               []session.TicketSession
+	delegates          bool
+	// waits reads claudeWaits one time.
+	waits func() map[string]string
+}
+
+func (c *Capture) lane(t agentwire.Transcript, st transcriptState, idx ledgerIndex) transcriptLane {
+	l := transcriptLane{t: t, st: st, root: c.rootOf(st), harness: string(t.Harness)}
+	if st.Info.ID != "" && st.Info.ID != l.root {
+		l.sub = st.Info.ID
+	}
 	if c.o.Sessions != nil {
-		s, inBook = c.o.Sessions.ByHarness(root)
+		l.s, l.inBook = c.o.Sessions.ByHarness(l.root)
 	}
-	harness := string(t.Harness)
-	if inBook && s.Harness != "" {
-		harness = s.Harness
+	if l.inBook && l.s.Harness != "" {
+		l.harness = l.s.Harness
 	}
-	return s, inBook, harness
+	l.recs = idx[l.root]
+	l.delegates = t.Harness == agentwire.Claude && l.sub == "" && claudeDelegates(t.Path)
+	l.waits = sync.OnceValue(func() map[string]string { return claudeWaits(t.Path, l.sub != "") })
+	return l
+}
+
+func (l transcriptLane) phase(role string) wire.UsagePhase {
+	return Classify(PhaseInput{Subagent: l.sub != "", AgentType: l.st.Info.AgentType, Task: l.st.Info.Task, Role: role, Delegates: l.delegates})
+}
+
+// roleOf gives the role of the ledger record, else of the key of the book session.
+func roleOf(rec *session.TicketSession, s wire.DaemonSession, inBook bool) string {
+	switch {
+	case rec != nil:
+		return rec.Role
+	case inBook:
+		return keyRole(s.Key)
+	}
+	return ""
 }
 
 // transcriptTie gives the item, the tie and the ledger record of a transcript event.
-func (c *Capture) transcriptTie(t agentwire.Transcript, st transcriptState, root string, s wire.DaemonSession, inBook bool,
-	recs []session.TicketSession, at time.Time) (string, wire.SpanTie, *session.TicketSession) {
-	in := tieInput{At: at, Cwd: st.Info.Cwd, Branch: st.Info.Branch, Task: st.Info.Task, Session: s, InBook: inBook, Recs: recs,
+func (c *Capture) transcriptTie(l transcriptLane, at time.Time) (string, wire.SpanTie, *session.TicketSession) {
+	st := l.st
+	in := tieInput{At: at, Cwd: st.Info.Cwd, Branch: st.Info.Branch, Task: st.Info.Task, Session: l.s, InBook: l.inBook, Recs: l.recs,
 		PromptKeys: st.PromptKeys, EditKeys: st.EditKeys}
-	if sub := st.Info.ID != "" && st.Info.ID != root; sub {
-		if rootSt, ok := c.state.Transcripts[origin(t.Harness)+":"+root]; ok {
-			p := tieInput{At: at, Cwd: rootSt.Info.Cwd, Branch: rootSt.Info.Branch, Session: s, InBook: inBook, Recs: recs,
+	if sub := st.Info.ID != "" && st.Info.ID != l.root; sub {
+		if rootSt, ok := c.state.Transcripts[origin(l.t.Harness)+":"+l.root]; ok {
+			p := tieInput{At: at, Cwd: rootSt.Info.Cwd, Branch: rootSt.Info.Branch, Session: l.s, InBook: l.inBook, Recs: l.recs,
 				PromptKeys: rootSt.PromptKeys, EditKeys: rootSt.EditKeys}
 			in.Parent, _, _ = c.itemTie(p)
 		}
@@ -515,146 +595,69 @@ func (c *Capture) transcriptTie(t agentwire.Transcript, st transcriptState, root
 
 // transcriptRows gives one row for each model call of the events. An aside call gives a row too.
 func (c *Capture) transcriptRows(t agentwire.Transcript, st transcriptState, evs []agentwire.TranscriptEvent, idx ledgerIndex, backfill bool) []wire.TokenUsage {
-	root := c.rootOf(st)
-	sub := ""
-	if st.Info.ID != "" && st.Info.ID != root {
-		sub = st.Info.ID
-	}
-	s, inBook, harness := c.transcriptBook(t, root)
-	recs := idx[root]
-	delegates := t.Harness == agentwire.Claude && sub == "" && claudeDelegates(t.Path)
-	var login string
-	var loginDone bool
+	l := c.lane(t, st, idx)
+	login := sync.OnceValue(func() string {
+		id, _ := c.o.Logins.LoginAccount(l.harness, wire.OriginHomeUser)
+		return id
+	})
 	var out []wire.TokenUsage
 	for _, ev := range evs {
 		if ev.Type != agentwire.EventUsage || ev.Usage == nil || ev.At.IsZero() {
 			continue
 		}
-		u := ev.Usage
-		id := origin(t.Harness) + ":" + cmp.Or(u.MessageID, ev.ID)
-		row := wire.TokenUsage{ID: id, At: ev.At, Machine: c.o.Machine, Harness: harness,
-			Model: cmp.Or(u.Model, st.Info.Model, "unknown"), Session: root,
-			Tokens: countsOf(u.Input, u.Output, u.CacheRead, u.CacheCreation, u.CacheCreation5m, u.CacheCreation1h, u.Reasoning)}
-		if sub != "" {
-			row.Subagent, row.SubagentType, row.SubagentTask = sub, st.Info.AgentType, st.Info.Task
-		}
-		if inBook {
-			row.Runtime, row.Agent, row.ObservedAccount = s.Runtime, s.Profile, s.Account
-		}
+		row := c.usageRow(l, ev)
 		if row.ObservedAccount == "" && !backfill && c.o.Logins != nil {
-			if !loginDone {
-				login, _ = c.o.Logins.LoginAccount(harness, wire.OriginHomeUser)
-				loginDone = true
-			}
-			row.ObservedAccount = login
+			row.ObservedAccount = login()
 		}
-		var item string
-		var tie wire.SpanTie
-		var rec *session.TicketSession
-		if t.Harness == agentwire.Claude {
-			item, tie, rec = c.item(messagePoint{At: ev.At, Cwd: st.Info.Cwd, Branch: st.Info.Branch}, s, inBook, st.Info.Task, recs)
-		} else {
-			item, tie, rec = c.transcriptTie(t, st, root, s, inBook, recs, ev.At)
-		}
-		row.Item, row.Tie = item, tie
-		role := ""
-		switch {
-		case rec != nil:
-			role = rec.Role
-		case inBook:
-			role = keyRole(s.Key)
-		}
-		row.Role = role
-		row.Phase = Classify(PhaseInput{Subagent: sub != "", AgentType: st.Info.AgentType, Task: st.Info.Task, Role: role, Delegates: delegates})
-		row.Repo = repoOf(st.Info.Cwd)
+		c.tieRow(l, &row)
 		out = append(out, row)
 	}
 	return out
 }
 
+// usageRow gives the row of a model call, with no login account and no item.
+func (c *Capture) usageRow(l transcriptLane, ev agentwire.TranscriptEvent) wire.TokenUsage {
+	u := ev.Usage
+	row := wire.TokenUsage{ID: origin(l.t.Harness) + ":" + cmp.Or(u.MessageID, ev.ID), At: ev.At, Machine: c.o.Machine, Harness: l.harness,
+		Model: cmp.Or(u.Model, l.st.Info.Model, "unknown"), Session: l.root,
+		Tokens: countsOf(u.Input, u.Output, u.CacheRead, u.CacheCreation, u.CacheCreation5m, u.CacheCreation1h, u.Reasoning)}
+	if l.sub != "" {
+		row.Subagent, row.SubagentType, row.SubagentTask = l.sub, l.st.Info.AgentType, l.st.Info.Task
+	}
+	if l.inBook {
+		row.Runtime, row.Agent, row.ObservedAccount = l.s.Runtime, l.s.Profile, l.s.Account
+	}
+	return row
+}
+
+// tieRow gives the row its item, role, phase and repo.
+func (c *Capture) tieRow(l transcriptLane, row *wire.TokenUsage) {
+	var rec *session.TicketSession
+	if l.t.Harness == agentwire.Claude {
+		info := l.st.Info
+		row.Item, row.Tie, rec = c.item(messagePoint{At: row.At, Cwd: info.Cwd, Branch: info.Branch}, l.s, l.inBook, info.Task, l.recs)
+	} else {
+		row.Item, row.Tie, rec = c.transcriptTie(l, row.At)
+	}
+	row.Role = roleOf(rec, l.s, l.inBook)
+	row.Phase = l.phase(row.Role)
+	row.Repo = repoOf(l.st.Info.Cwd)
+}
+
 // transcriptSpans gives the model and tool spans of the events. An aside call gives no span.
 func (c *Capture) transcriptSpans(t agentwire.Transcript, st transcriptState, evs []agentwire.TranscriptEvent, idx ledgerIndex) []wire.AgentSpan {
-	root := c.rootOf(st)
-	sub := ""
-	if st.Info.ID != "" && st.Info.ID != root {
-		sub = st.Info.ID
-	}
-	s, inBook, harness := c.transcriptBook(t, root)
-	recs := idx[root]
-	delegates := t.Harness == agentwire.Claude && sub == "" && claudeDelegates(t.Path)
-	var waits map[string]string
+	l := c.lane(t, st, idx)
 	var out []wire.AgentSpan
 	var prevEnd time.Time
 	for _, ev := range evs {
-		var r wire.AgentSpan
-		switch ev.Type {
-		case agentwire.EventUsage:
-			if ev.Usage == nil || ev.Aside || ev.At.IsZero() {
-				break
-			}
-			start := ev.Start
-			if start.IsZero() {
-				start = prevEnd
-			}
-			if start.IsZero() || start.After(ev.At) {
-				start = ev.At
-			}
-			r = wire.AgentSpan{ID: transcriptEventSpanID(t, st, ev), Start: start, End: ev.At, Kind: wire.SpanModel, Sub: "response",
-				Model: cmp.Or(ev.Usage.Model, st.Info.Model), OutputTokens: ev.Usage.Output, Turn: ev.Turn}
-		case agentwire.EventTool:
-			if ev.Tool == nil || ev.At.IsZero() {
-				break
-			}
-			kind, spanSub, name := c.tools.Event(harness, st.Info.Cwd, *ev.Tool, ev.SubAgent)
-			if t.Harness == agentwire.Claude && strings.HasPrefix(ev.ID, "wait:") && !ev.SubAgent {
-				kind, spanSub = wire.SpanMachine, "background"
-			}
-			start := ev.Start
-			if start.IsZero() || start.After(ev.At) {
-				start = ev.At
-			}
-			r = wire.AgentSpan{ID: transcriptEventSpanID(t, st, ev), Start: start, End: ev.At, Kind: kind, Sub: spanSub,
-				Name: name, Turn: ev.Turn}
-			if kind == wire.SpanSubagent {
-				if t.Harness == agentwire.Claude {
-					if waits == nil {
-						waits = claudeWaits(t.Path, sub != "")
-					}
-					r.WaitsOn = waits[ev.Tool.ID]
-				} else if len(ev.SubSessions) == 1 {
-					r.WaitsOn = ev.SubSessions[0]
-				}
-			}
-		default:
-			if !ev.At.IsZero() {
-				prevEnd = ev.At
-			}
-			continue
-		}
+		r := c.eventSpan(l, ev, prevEnd)
 		if r.ID == "" || r.End.IsZero() {
 			if !ev.At.IsZero() {
 				prevEnd = ev.At
 			}
 			continue
 		}
-		r.Machine, r.Harness, r.Session, r.Source = c.o.Machine, harness, root, wire.SpanTranscript
-		if sub != "" {
-			r.Subagent, r.SubagentType = sub, st.Info.AgentType
-		}
-		if inBook {
-			r.Runtime, r.Agent = s.Runtime, s.Profile
-		}
-		item, tie, rec := c.transcriptTie(t, st, root, s, inBook, recs, r.Start)
-		r.Item, r.Tie = item, tie
-		role := ""
-		switch {
-		case rec != nil:
-			role = rec.Role
-		case inBook:
-			role = keyRole(s.Key)
-		}
-		r.Phase = Classify(PhaseInput{Subagent: sub != "", AgentType: st.Info.AgentType, Task: st.Info.Task, Role: role, Delegates: delegates})
-		r.Repo = repoOf(st.Info.Cwd)
+		c.tieSpan(l, &r)
 		if _, err := usage.NormalizeSpan(r); err != nil {
 			c.o.Log.Warn("usage: skip a span", "err", err)
 		} else {
@@ -665,6 +668,66 @@ func (c *Capture) transcriptSpans(t agentwire.Transcript, st transcriptState, ev
 		}
 	}
 	return out
+}
+
+// eventSpan gives the times and the kind of the span of an event. An event with no span gives the zero span.
+// prevEnd is the start of a model call with no start.
+func (c *Capture) eventSpan(l transcriptLane, ev agentwire.TranscriptEvent, prevEnd time.Time) wire.AgentSpan {
+	switch {
+	case ev.At.IsZero():
+	case ev.Type == agentwire.EventUsage && ev.Usage != nil && !ev.Aside:
+		return modelSpan(l, ev, prevEnd)
+	case ev.Type == agentwire.EventTool && ev.Tool != nil:
+		return c.toolCallSpan(l, ev)
+	}
+	return wire.AgentSpan{}
+}
+
+func modelSpan(l transcriptLane, ev agentwire.TranscriptEvent, prevEnd time.Time) wire.AgentSpan {
+	start := ev.Start
+	if start.IsZero() {
+		start = prevEnd
+	}
+	if start.IsZero() || start.After(ev.At) {
+		start = ev.At
+	}
+	return wire.AgentSpan{ID: transcriptEventSpanID(l.t, l.st, ev), Start: start, End: ev.At, Kind: wire.SpanModel, Sub: "response",
+		Model: cmp.Or(ev.Usage.Model, l.st.Info.Model), OutputTokens: ev.Usage.Output, Turn: ev.Turn}
+}
+
+func (c *Capture) toolCallSpan(l transcriptLane, ev agentwire.TranscriptEvent) wire.AgentSpan {
+	kind, sub, name := c.tools.Event(l.harness, l.st.Info.Cwd, *ev.Tool, ev.SubAgent)
+	if l.t.Harness == agentwire.Claude && strings.HasPrefix(ev.ID, "wait:") && !ev.SubAgent {
+		kind, sub = wire.SpanMachine, "background"
+	}
+	start := ev.Start
+	if start.IsZero() || start.After(ev.At) {
+		start = ev.At
+	}
+	r := wire.AgentSpan{ID: transcriptEventSpanID(l.t, l.st, ev), Start: start, End: ev.At, Kind: kind, Sub: sub, Name: name, Turn: ev.Turn}
+	switch {
+	case kind != wire.SpanSubagent:
+	case l.t.Harness == agentwire.Claude:
+		r.WaitsOn = l.waits()[ev.Tool.ID]
+	case len(ev.SubSessions) == 1:
+		r.WaitsOn = ev.SubSessions[0]
+	}
+	return r
+}
+
+// tieSpan gives the span its session, item, phase and repo.
+func (c *Capture) tieSpan(l transcriptLane, r *wire.AgentSpan) {
+	r.Machine, r.Harness, r.Session, r.Source = c.o.Machine, l.harness, l.root, wire.SpanTranscript
+	if l.sub != "" {
+		r.Subagent, r.SubagentType = l.sub, l.st.Info.AgentType
+	}
+	if l.inBook {
+		r.Runtime, r.Agent = l.s.Runtime, l.s.Profile
+	}
+	item, tie, rec := c.transcriptTie(l, r.Start)
+	r.Item, r.Tie = item, tie
+	r.Phase = l.phase(roleOf(rec, l.s, l.inBook))
+	r.Repo = repoOf(l.st.Info.Cwd)
 }
 
 // SyncTranscript reads now the main transcript and its known sub-agent transcripts. final names the session
@@ -688,17 +751,51 @@ func (c *Capture) SyncTranscript(ctx context.Context, harness, harnessSession, f
 	if err := c.processTranscript(ctx, t, idx, false, final == "" || final == "*"); err != nil {
 		errs = append(errs, err)
 	}
+	subs, subErrs := c.subTranscripts(h, home, t, harnessSession, final)
+	errs = append(errs, subErrs...)
+	for _, sub := range subs {
+		if err := c.processTranscript(ctx, sub.t, idx, false, final == "*" || final == sub.id); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	c.saveLocked(true)
+	return errors.Join(errs...)
+}
+
+// subTranscript is the transcript of a sub-agent with its session id.
+type subTranscript struct {
+	t  agentwire.Transcript
+	id string
+}
+
+// subTranscripts gives the sub-agent transcripts that a sync of t reads. h and home are those of the sync.
+// The caller holds c.mu.
+func (c *Capture) subTranscripts(h agentwire.Harness, home string, t agentwire.Transcript, harnessSession, final string) ([]subTranscript, []error) {
 	root := harnessSession
 	if st, ok := c.state.Transcripts[origin(t.Harness)+":"+transcriptSessionID(t)]; ok {
 		root = c.rootOf(st)
 	}
-	type subTranscript struct {
-		h  agentwire.Harness
-		t  agentwire.Transcript
-		id string
+	subs, errs := c.storedSubs(t, root, home)
+	if t.Harness == agentwire.Claude {
+		subs = appendClaudeSubs(subs, t.Path)
 	}
-	var subs []subTranscript
-	seenSub := map[string]bool{}
+	// A final sub-agent that is not in the list yet is read too.
+	if final != "" && final != "*" && final != harnessSession && !hasSub(subs, final) {
+		if subT, err := agentwire.FindTranscript(h, home, final); err == nil {
+			subs = append(subs, subTranscript{t: subT, id: final})
+		} else if !errors.Is(err, agentwire.ErrNoTranscript) {
+			errs = append(errs, fmt.Errorf("usage sync: %w", err))
+		}
+	}
+	return subs, errs
+}
+
+func hasSub(subs []subTranscript, id string) bool {
+	return slices.ContainsFunc(subs, func(s subTranscript) bool { return s.id == id })
+}
+
+// storedSubs gives the transcripts of the sub-agents of root that the state knows. The caller holds c.mu.
+func (c *Capture) storedSubs(t agentwire.Transcript, root, home string) (subs []subTranscript, errs []error) {
 	for _, st := range c.state.Transcripts {
 		if st.Session == "" || st.Session == root || st.Info.ID == root {
 			continue
@@ -718,43 +815,21 @@ func (c *Capture) SyncTranscript(ctx context.Context, harness, harnessSession, f
 			}
 			continue
 		}
-		seenSub[st.Session] = true
-		subs = append(subs, subTranscript{h: subH, t: subT, id: st.Session})
+		subs = append(subs, subTranscript{t: subT, id: st.Session})
 	}
-	if t.Harness == agentwire.Claude {
-		dir := filepath.Join(strings.TrimSuffix(t.Path, ".jsonl"), "subagents")
-		paths, _ := filepath.Glob(filepath.Join(dir, "agent-*.jsonl"))
-		for _, p := range paths {
-			subT, err := agentwire.TranscriptAt(agentwire.Claude, p)
-			if err != nil || subT.ID == "" || seenSub[subT.ID] {
-				continue
-			}
-			seenSub[subT.ID] = true
-			subs = append(subs, subTranscript{h: agentwire.Claude, t: subT, id: subT.ID})
+	return subs, errs
+}
+
+// appendClaudeSubs adds the sub-agent files of the Claude transcript at path that subs does not have.
+func appendClaudeSubs(subs []subTranscript, path string) []subTranscript {
+	dir := filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents")
+	paths, _ := filepath.Glob(filepath.Join(dir, "agent-*.jsonl"))
+	for _, p := range paths {
+		subT, err := agentwire.TranscriptAt(agentwire.Claude, p)
+		if err != nil || subT.ID == "" || hasSub(subs, subT.ID) {
+			continue
 		}
+		subs = append(subs, subTranscript{t: subT, id: subT.ID})
 	}
-	if final != "" && final != "*" && final != harnessSession {
-		found := false
-		for _, sub := range subs {
-			if sub.id == final {
-				found = true
-				break
-			}
-		}
-		if !found {
-			if subT, err := agentwire.FindTranscript(h, home, final); err == nil {
-				subs = append(subs, subTranscript{h: subT.Harness, t: subT, id: final})
-			} else if !errors.Is(err, agentwire.ErrNoTranscript) {
-				errs = append(errs, fmt.Errorf("usage sync: %w", err))
-			}
-		}
-	}
-	for _, sub := range subs {
-		force := final == "*" || final == sub.id
-		if err := c.processTranscript(ctx, sub.t, idx, false, force); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	c.saveLocked(true)
-	return errors.Join(errs...)
+	return subs
 }

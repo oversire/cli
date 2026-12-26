@@ -181,32 +181,8 @@ func (c *Capture) Kick() {
 
 // Run reads the backfill once, then scans each 2 minutes and after each Kick. It returns when ctx is done.
 func (c *Capture) Run(ctx context.Context) error {
-	c.mu.Lock()
-	c.load()
-	backfilled := !c.state.Backfilled.IsZero()
-	spansBackfilled := !c.state.SpansBackfilled.IsZero()
-	transcriptsBackfilled := !c.state.TranscriptsBackfilled.IsZero()
-	c.mu.Unlock()
-	if !backfilled || !spansBackfilled || !transcriptsBackfilled {
-		// A first backfill reads each file from the start. An older state reads each file again, for the spans.
-		// Its usage rows are repeats, and the store drops them; only the rows after the old offset are new and live.
-		if err := c.scan(ctx, !backfilled || !transcriptsBackfilled, backfilled); err != nil {
-			return c.finish(ctx, err)
-		}
-		c.mu.Lock()
-		now := c.o.Clock().UTC()
-		if !backfilled {
-			c.state.Backfilled = now
-		}
-		if !spansBackfilled {
-			c.state.SpansBackfilled = now
-		}
-		if !transcriptsBackfilled {
-			c.state.TranscriptsBackfilled = now
-		}
-		c.dirty = true
-		c.saveLocked(true)
-		c.mu.Unlock()
+	if err := c.firstRead(ctx); err != nil {
+		return c.finish(ctx, err)
 	}
 	t := time.NewTicker(scanEvery)
 	defer t.Stop()
@@ -224,10 +200,43 @@ func (c *Capture) Run(ctx context.Context) error {
 			continue
 		}
 		if err := c.scan(ctx, false, false); err != nil && ctx.Err() == nil {
-			c.o.Log.Warn("usage: scan the transcripts", "err", err)
+			c.o.Log.WarnContext(ctx, "usage: scan the transcripts", "err", err)
 		}
 		c.writeHeld(ctx)
 	}
+}
+
+// firstRead reads the backfills that the state does not have.
+func (c *Capture) firstRead(ctx context.Context) error {
+	c.mu.Lock()
+	c.load()
+	backfilled := !c.state.Backfilled.IsZero()
+	spansBackfilled := !c.state.SpansBackfilled.IsZero()
+	transcriptsBackfilled := !c.state.TranscriptsBackfilled.IsZero()
+	c.mu.Unlock()
+	if backfilled && spansBackfilled && transcriptsBackfilled {
+		return nil
+	}
+	// A first backfill reads each file from the start. An older state reads each file again, for the spans.
+	// Its usage rows are repeats, and the store drops them; only the rows after the old offset are new and live.
+	if err := c.scan(ctx, !backfilled || !transcriptsBackfilled, backfilled); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.o.Clock().UTC()
+	if !backfilled {
+		c.state.Backfilled = now
+	}
+	if !spansBackfilled {
+		c.state.SpansBackfilled = now
+	}
+	if !transcriptsBackfilled {
+		c.state.TranscriptsBackfilled = now
+	}
+	c.dirty = true
+	c.saveLocked(true)
+	return nil
 }
 
 func (c *Capture) finish(ctx context.Context, err error) error {
