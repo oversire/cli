@@ -22,23 +22,30 @@ const (
 	maxGlobs     = 20
 )
 
-// Candidate is a record of the collection area-candidates: the area candidates of the repo of one project. It has
-// paths only, never file text.
+// Collection area-candidates. Area candidates from the import graph of the repos of one project, made on the Mac.
+// The id is the project. Only paths, no code.
+//
+//contract:store AreaCandidates
 type Candidate struct {
-	Project  string    `json:"project"`
-	At       time.Time `json:"at"`
-	Hubs     []Hub     `json:"hubs"`     // many files import them: core areas
-	Clusters []Cluster `json:"clusters"` // files that import each other: feature areas
+	Project string    `json:"project" contract:"minLength=1"`
+	At      time.Time `json:"at"`
+	// Files or folders that many files import. Core area candidates.
+	Hubs []Hub `json:"hubs" contract:"maxItems=50"` // many files import them: core areas
+	// Groups of files that import each other. Feature area candidates.
+	Clusters []Cluster `json:"clusters" contract:"maxItems=50"` // files that import each other: feature areas
 }
 
+//contract:store GraphHub
 type Hub struct {
-	Glob      string `json:"glob"`
-	Importers int    `json:"importers"`
+	Glob string `json:"glob" contract:"minLength=1"`
+	// The number of files that import it.
+	Importers int `json:"importers" contract:"minimum=0"`
 }
 
+//contract:store GraphCluster
 type Cluster struct {
-	Name  string   `json:"name"`
-	Globs []string `json:"globs"`
+	Name  string   `json:"name" contract:"ref=suggestion.Area"`
+	Globs []string `json:"globs" contract:"maxItems=20 items.minLength=1"`
 }
 
 // Areas reads the imports of Swift, Go, TypeScript and JavaScript files. files is the text of each file by its path

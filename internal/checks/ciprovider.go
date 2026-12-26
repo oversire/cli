@@ -18,6 +18,7 @@ const (
 	CapGates       vendors.Capability = "gates"       // GateApprover
 )
 
+//contract:actions
 type RunAction string
 
 const (

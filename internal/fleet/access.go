@@ -6,7 +6,10 @@ import (
 	"time"
 )
 
-// WebAccess is the level of a browser.
+// answer: read all pages, answer questions and permission prompts. full: all, but not the setup of machines and
+// tokens.
+//
+//contract:web
 type WebAccess string
 
 const (
@@ -14,61 +17,88 @@ const (
 	WebFull   WebAccess = "full"   // all but the setup of machines and tokens
 )
 
-// WebSession says what a browser is. Contract: web.json.
+// What this browser is: the answer of GET /v1/web/session and of POST /v1/web/pair.
+//
+//contract:web
 type WebSession struct {
-	Machine  string    `json:"machine"`
-	Home     string    `json:"home"`
-	HomeURL  string    `json:"homeUrl,omitempty"` // absent: this machine is the home
-	Local    bool      `json:"local"`
-	Access   WebAccess `json:"access"`
-	DeviceID string    `json:"deviceId,omitempty"`
-	Name     string    `json:"name,omitempty"`
-	HTTPS    string    `json:"https,omitempty"` // absent: HTTPS is off
-	// Stream is the FeedHead of stream.json. Only GET /v1/web/session gives it.
-	Stream json.RawMessage `json:"stream,omitempty"`
+	// The machine of the daemon that answers.
+	Machine string `json:"machine" contract:"ref=daemon.MachineName"`
+	Home    string `json:"home" contract:"ref=daemon.MachineName"`
+	// The address of the web app on the home. Absent: this machine is the home.
+	HomeURL string `json:"homeUrl,omitempty"`
+	// The browser is on the machine of the daemon. It needs no pairing.
+	Local  bool      `json:"local"`
+	Access WebAccess `json:"access"`
+	// Absent for a local browser.
+	DeviceID string `json:"deviceId,omitempty"`
+	// Absent for a local browser.
+	Name string `json:"name,omitempty"`
+	// The HTTPS address of the web app on this machine. Absent: HTTPS is off.
+	HTTPS string `json:"https,omitempty"`
+	// Where the live stream is now. Only GET /v1/web/session gives it.
+	Stream json.RawMessage `json:"stream,omitempty" contract:"ref=stream.FeedHead"`
 }
 
-// WebPair is the body of POST /v1/web/pair.
+// The body of POST /v1/web/pair.
+//
+//contract:web
 type WebPair struct {
+	// The 6 digits.
 	Code   string    `json:"code"`
 	Access WebAccess `json:"access"`
 }
 
-// WebCode is a one-use pairing code.
+// A pairing code of POST /v1/web/codes. It works one time. A new code replaces it.
+//
+//contract:web
 type WebCode struct {
-	Code      string    `json:"code"`
+	Code string `json:"code" contract:"pattern=^[0-9]{6}$"`
+	// The page that takes the code.
 	URL       string    `json:"url"`
-	ExpiresAt time.Time `json:"expiresAt"`
+	ExpiresAt time.Time `json:"expiresAt" contract:"ref=daemon.Date"`
 }
 
-// WebDevice is one paired browser.
+// One paired browser.
+//
+//contract:web
 type WebDevice struct {
-	DeviceID string     `json:"deviceId"`
-	Name     string     `json:"name"`
+	DeviceID string `json:"deviceId" contract:"minLength=1"`
+	Name     string `json:"name"`
+	// Absent: this machine has no session for the browser.
 	Access   WebAccess  `json:"access,omitempty"`
-	PairedAt time.Time  `json:"pairedAt"`
-	LastSeen *time.Time `json:"lastSeen,omitempty"`
-	Active   bool       `json:"active"`
+	PairedAt time.Time  `json:"pairedAt" contract:"ref=daemon.Date"`
+	LastSeen *time.Time `json:"lastSeen,omitempty" contract:"ref=daemon.Date"`
+	// The session of the browser works on this machine now.
+	Active bool `json:"active"`
 }
 
-// WebDevicesPage is the answer of GET /v1/web/devices.
+// The answer of GET /v1/web/devices.
+//
+//contract:web
 type WebDevicesPage struct {
 	Devices []WebDevice `json:"devices"`
 }
 
-// WebDeviceAccess is the body of PUT /v1/web/devices/{id}.
+// The body of PUT /v1/web/devices/{id}.
+//
+//contract:web
 type WebDeviceAccess struct {
 	Access WebAccess `json:"access"`
 }
 
-// WebHTTPSSet is the body of PUT /v1/web/https.
+// The body of PUT /v1/web/https.
+//
+//contract:web WebHttpsSet
 type WebHTTPSSet struct {
 	On bool `json:"on"`
 }
 
-// WebHTTPS is the state of HTTPS over Tailscale.
+// HTTPS over Tailscale on this machine.
+//
+//contract:web WebHttps
 type WebHTTPS struct {
-	On    bool   `json:"on"`
-	URL   string `json:"url,omitempty"`
+	On  bool   `json:"on"`
+	URL string `json:"url,omitempty"`
+	// Why HTTPS does not work now.
 	Error string `json:"error,omitempty"`
 }

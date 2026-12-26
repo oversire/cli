@@ -7,125 +7,401 @@
   "$defs": {
     "ActionKind": {
       "description": "The risk of an action. read: shows data. change: changes the work. outward: other people see it. settings: changes how OverSire works.",
-      "enum": ["read", "change", "outward", "settings"]
-    },
-    "ItemPatch": {
-      "description": "A write to a tracker item. A missing field stays as it is.",
-      "type": "object",
-      "properties": {
-        "title": { "type": "string" },
-        "status": { "description": "Status option id.", "type": "string" },
-        "priority": { "description": "Priority option id.", "type": "string" },
-        "assignees": { "description": "Person ids.", "type": "array", "items": { "type": "string" } },
-        "labels": { "description": "Label ids.", "type": "array", "items": { "type": "string" } },
-        "parent": { "description": "Item id. An empty string removes the parent.", "type": "string" },
-        "bodyMarkdown": { "type": "string" },
-        "startDate": { "description": "A day as YYYY-MM-DD. An empty string removes the date.", "type": "string", "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$" },
-        "dueDate": { "description": "A day as YYYY-MM-DD. An empty string removes the date.", "type": "string", "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$" },
-        "estimate": { "description": "The label of the tracker, for example M. An empty string removes it.", "type": "string" },
-        "revision": { "description": "The revision that the writer read. The write fails when the title or the body changed after it. A tracker with no revisions ignores it.", "type": "integer" }
-      },
-      "additionalProperties": false
-    },
-    "MergeMethod": { "enum": ["merge", "rebase", "squash"] },
-    "ChangeAction": {
-      "oneOf": [
-        { "type": "object", "properties": { "type": { "const": "approve" }, "body": { "type": "string" } }, "required": ["type"], "additionalProperties": false },
-        { "type": "object", "properties": { "type": { "const": "request-changes" }, "body": { "type": "string" } }, "required": ["type", "body"], "additionalProperties": false },
-        { "type": "object", "properties": { "type": { "const": "comment" }, "body": { "type": "string" } }, "required": ["type", "body"], "additionalProperties": false },
-        { "type": "object", "properties": { "type": { "const": "merge" }, "method": { "$ref": "#/$defs/MergeMethod" }, "headSha": { "description": "The head commit that the merge expects. A merge of another head is refused.", "type": "string", "pattern": "^[0-9a-f]{7,40}$" } }, "required": ["type", "method"], "additionalProperties": false },
-        { "type": "object", "properties": { "type": { "const": "close" } }, "required": ["type"], "additionalProperties": false }
+      "enum": [
+        "read",
+        "change",
+        "outward",
+        "settings"
       ]
     },
-    "RunAction": { "enum": ["rerun", "rerunFailed", "cancel"] },
-    "LaunchRequest": {
-      "description": "Start an agent in a runtime workspace.",
-      "type": "object",
+    "AgentSecretRef": {
+      "additionalProperties": false,
+      "description": "One secret value on the home daemon. The value has the key of its env row.",
       "properties": {
-        "repo": { "description": "Repo path or remote URL in the runtime.", "type": "string" },
-        "item": { "$ref": "refs.json#/$defs/ItemRef" },
-        "name": { "description": "The workspace name. Default: the item key.", "type": "string" },
-        "note": { "description": "The workspace note. Default: the item URL.", "type": "string" },
-        "branch": { "description": "The branch of a new workspace. With `workDir`: the branch of the worktree group that the daemon makes.", "type": "string" },
-        "agent": { "description": "An agent-wire harness name, for example claude, codex, opencode or cursor. With `runtimeAgent`: the id of that agent kind.", "type": "string" },
-        "runtimeAgent": { "description": "An agent kind of the runtime (daemon.json RuntimeAgent). `agent` holds the same id. The runtime starts the kind itself with `prompt`, `model` and `effort`: in a pane of `tab` when it can give the model, else in its own tab, and the result has a note. Not with `command`, `env`, `envSecrets` or `definedAccount`. A runtime without the capability agentKinds refuses the start.", "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
-        "prompt": { "type": "string" },
-        "environment": { "description": "Deprecated. The daemon ignores it: each daemon runs sessions only on its own machine.", "type": "string" },
-        "command": { "description": "The resolved shell command that starts the agent in a terminal runtime. Empty: the runtime default. The first word is the agent program.", "type": "string" },
-        "title": { "description": "The terminal title. Default: the agent name.", "type": "string" },
-        "baseBranch": { "description": "The branch that a new workspace starts from. With `workDir`: the base branch of the worktree group that the daemon makes. Default: the runtime default.", "type": "string" },
-        "inPlace": { "description": "True: open a new terminal in the folder repo. The runtime makes no workspace and ignores name, note, branch and baseBranch.", "type": "boolean" },
-        "tab": { "description": "Tab mode: the session is a new pane in the tab `tab.key` of the main workspace of `repo`. `title` names the pane. Not with `inPlace`. A daemon without the feature `launch-tabs` refuses it (unknown field, HTTP 400).", "$ref": "#/$defs/LaunchTab" },
-        "workDir": { "description": "Only with `tab`. The absolute folder where the agent starts. When the folder does not exist and is `<repo>/.wt/<name>`, the daemon makes it as a worktree group: a git worktree on `branch` from `baseBranch` for a git repo, else a folder with links to the entries of `repo`. Missing: the agent starts in `repo`.", "type": "string", "minLength": 1, "maxLength": 1024 },
-        "key": { "description": "The start key. The daemon starts at most one live session for each key. A start with the key of a live session on the same runtime gives that session. Example: enhance:OVERSIRE-317. One Plan session of many items has one key with `+` between the item keys, for example plan:CAR-165+CAR-166.", "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[a-z]+:[A-Za-z0-9._-]+(\\+[A-Za-z0-9._-]+)*$" },
-        "model": { "description": "The vendor model id, for example claude-opus-5-5. Missing: the CLI default. A terminal runtime adds it as a flag, unless command has the flag already.", "type": "string", "minLength": 1, "maxLength": 200 },
-        "effort": { "description": "The reasoning effort. Open set: low, medium, high, max. Missing: the CLI default.", "type": "string", "minLength": 1, "maxLength": 40 },
-        "profile": { "description": "The OverSire agent name, for example claude-max. Display only: agent stays the base CLI.", "type": "string", "minLength": 1, "maxLength": 200 },
-        "definedAccount": { "description": "The defined account of the agent (store.json AgentAccountDef id). Home adds the env of the account at the start. A daemon without the feature agent-defs ignores it.", "$ref": "store.json#/$defs/AgentAccountDefID" },
-        "mode": { "description": "The permission mode of the agent. The app has put its flags into command already; the daemon uses it for the session record.", "$ref": "store.json#/$defs/AgentMode" },
-        "env": { "$ref": "#/$defs/LaunchEnv" },
-        "envSecrets": { "$ref": "#/$defs/LaunchEnvSecrets" },
-        "overseer": { "description": "The session id of the Claude session that oversees this agent. The daemon hides the asks of an overseen session until the overseer escalates.", "type": "string", "minLength": 1, "maxLength": 200 }
+        "agent": {
+          "description": "The agent name. * is the env for all agents.",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "scope": {
+          "description": "shared: a shared agent. Else the device id of the app of an agent of one Mac only.",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        }
       },
-      "required": ["repo", "agent", "prompt"],
-      "additionalProperties": false
+      "required": [
+        "agent",
+        "scope"
+      ],
+      "type": "object"
     },
-    "LaunchTab": {
-      "description": "A tab of the main workspace. `key` names it (for example `epic:<id>` or `item:CAR-140`). The runtime makes the tab with `title` when no tab with `key` is open.",
-      "type": "object",
+    "ChangeAction": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "body": {
+              "type": "string"
+            },
+            "type": {
+              "const": "approve"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "body": {
+              "type": "string"
+            },
+            "type": {
+              "const": "request-changes"
+            }
+          },
+          "required": [
+            "type",
+            "body"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "body": {
+              "type": "string"
+            },
+            "type": {
+              "const": "comment"
+            }
+          },
+          "required": [
+            "type",
+            "body"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "headSha": {
+              "description": "The head commit that the merge expects. A merge of another head is refused.",
+              "pattern": "^[0-9a-f]{7,40}$",
+              "type": "string"
+            },
+            "method": {
+              "$ref": "#/$defs/MergeMethod"
+            },
+            "type": {
+              "const": "merge"
+            }
+          },
+          "required": [
+            "type",
+            "method"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "close"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ItemPatch": {
+      "additionalProperties": false,
+      "description": "A write to a tracker item. A missing field stays as it is.",
       "properties": {
-        "key": { "type": "string", "minLength": 1, "maxLength": 200 },
-        "title": { "type": "string", "minLength": 1, "maxLength": 120 }
+        "assignees": {
+          "description": "Person ids.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "bodyMarkdown": {
+          "type": "string"
+        },
+        "dueDate": {
+          "description": "A day as YYYY-MM-DD. An empty string removes the date.",
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$",
+          "type": "string"
+        },
+        "estimate": {
+          "description": "The label of the tracker, for example M. An empty string removes it.",
+          "type": "string"
+        },
+        "labels": {
+          "description": "Label ids.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "parent": {
+          "description": "Item id. An empty string removes the parent.",
+          "type": "string"
+        },
+        "priority": {
+          "description": "Priority option id.",
+          "type": "string"
+        },
+        "revision": {
+          "description": "The revision that the writer read. The write fails when the title or the body changed after it. A tracker with no revisions ignores it.",
+          "type": "integer"
+        },
+        "startDate": {
+          "description": "A day as YYYY-MM-DD. An empty string removes the date.",
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$",
+          "type": "string"
+        },
+        "status": {
+          "description": "Status option id.",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
       },
-      "required": ["key", "title"],
-      "additionalProperties": false
+      "type": "object"
+    },
+    "ItemRelation": {
+      "additionalProperties": false,
+      "properties": {
+        "item": {
+          "$ref": "refs.json#/$defs/ItemRef",
+          "description": "The other item."
+        },
+        "kind": {
+          "$ref": "#/$defs/RelationKind"
+        }
+      },
+      "required": [
+        "kind",
+        "item"
+      ],
+      "type": "object"
     },
     "LaunchEnv": {
+      "additionalProperties": {
+        "maxLength": 8192,
+        "type": "string"
+      },
       "description": "Plain env of the agent process, with the placeholders filled. The daemon sets it before the command runs. Keys follow store.json AgentEnvVar. A daemon without the launch-env feature ignores it.",
-      "type": "object",
-      "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
-      "additionalProperties": { "type": "string", "maxLength": 8192 },
-      "maxProperties": 64
+      "maxProperties": 64,
+      "propertyNames": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+      },
+      "type": "object"
     },
     "LaunchEnvSecrets": {
-      "description": "Secret env: env key to the secret on the home daemon. The runner gets the values from home at start (POST /v1/agent-secrets/resolve). The order never holds a value.",
-      "type": "object",
-      "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
-      "additionalProperties": { "$ref": "#/$defs/AgentSecretRef" },
-      "maxProperties": 64
-    },
-    "AgentSecretRef": {
-      "description": "One secret value on the home daemon. The value has the key of its env row.",
-      "type": "object",
-      "properties": {
-        "agent": { "description": "The agent name. * is the env for all agents.", "type": "string", "minLength": 1, "maxLength": 200 },
-        "scope": { "description": "shared: a shared agent. Else the device id of the app of an agent of one Mac only.", "type": "string", "minLength": 1, "maxLength": 200 }
+      "additionalProperties": {
+        "$ref": "#/$defs/AgentSecretRef"
       },
-      "required": ["agent", "scope"],
-      "additionalProperties": false
+      "description": "Secret env: env key to the secret on the home daemon. The runner gets the values from home at start (POST /v1/agent-secrets/resolve). The order never holds a value.",
+      "maxProperties": 64,
+      "propertyNames": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+      },
+      "type": "object"
+    },
+    "LaunchRequest": {
+      "additionalProperties": false,
+      "description": "Start an agent in a runtime workspace.",
+      "properties": {
+        "agent": {
+          "description": "An agent-wire harness name, for example claude, codex, opencode or cursor. With `runtimeAgent`: the id of that agent kind.",
+          "type": "string"
+        },
+        "baseBranch": {
+          "description": "The branch that a new workspace starts from. With `workDir`: the base branch of the worktree group that the daemon makes. Default: the runtime default.",
+          "type": "string"
+        },
+        "branch": {
+          "description": "The branch of a new workspace. With `workDir`: the branch of the worktree group that the daemon makes.",
+          "type": "string"
+        },
+        "command": {
+          "description": "The resolved shell command that starts the agent in a terminal runtime. Empty: the runtime default. The first word is the agent program.",
+          "type": "string"
+        },
+        "definedAccount": {
+          "$ref": "store.json#/$defs/AgentAccountDefID",
+          "description": "The defined account of the agent (store.json AgentAccountDef id). Home adds the env of the account at the start. A daemon without the feature agent-defs ignores it."
+        },
+        "effort": {
+          "description": "The reasoning effort. Open set: low, medium, high, max. Missing: the CLI default.",
+          "maxLength": 40,
+          "minLength": 1,
+          "type": "string"
+        },
+        "env": {
+          "$ref": "#/$defs/LaunchEnv"
+        },
+        "envSecrets": {
+          "$ref": "#/$defs/LaunchEnvSecrets"
+        },
+        "environment": {
+          "description": "Deprecated. The daemon ignores it: each daemon runs sessions only on its own machine.",
+          "type": "string"
+        },
+        "inPlace": {
+          "description": "True: open a new terminal in the folder repo. The runtime makes no workspace and ignores name, note, branch and baseBranch.",
+          "type": "boolean"
+        },
+        "item": {
+          "$ref": "refs.json#/$defs/ItemRef"
+        },
+        "key": {
+          "description": "The start key. The daemon starts at most one live session for each key. A start with the key of a live session on the same runtime gives that session. Example: enhance:OVERSIRE-317. One Plan session of many items has one key with `+` between the item keys, for example plan:CAR-165+CAR-166.",
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[a-z]+:[A-Za-z0-9._-]+(\\+[A-Za-z0-9._-]+)*$",
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "store.json#/$defs/AgentMode",
+          "description": "The permission mode of the agent. The app has put its flags into command already; the daemon uses it for the session record."
+        },
+        "model": {
+          "description": "The vendor model id, for example claude-opus-5-5. Missing: the CLI default. A terminal runtime adds it as a flag, unless command has the flag already.",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "name": {
+          "description": "The workspace name. Default: the item key.",
+          "type": "string"
+        },
+        "note": {
+          "description": "The workspace note. Default: the item URL.",
+          "type": "string"
+        },
+        "overseer": {
+          "description": "The session id of the Claude session that oversees this agent. The daemon hides the asks of an overseen session until the overseer escalates.",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "profile": {
+          "description": "The OverSire agent name, for example claude-max. Display only: agent stays the base CLI.",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "repo": {
+          "description": "Repo path or remote URL in the runtime.",
+          "type": "string"
+        },
+        "runtimeAgent": {
+          "description": "An agent kind of the runtime (daemon.json RuntimeAgent). `agent` holds the same id. The runtime starts the kind itself with `prompt`, `model` and `effort`: in a pane of `tab` when it can give the model, else in its own tab, and the result has a note. Not with `command`, `env`, `envSecrets` or `definedAccount`. A runtime without the capability agentKinds refuses the start.",
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string"
+        },
+        "tab": {
+          "$ref": "#/$defs/LaunchTab",
+          "description": "Tab mode: the session is a new pane in the tab `tab.key` of the main workspace of `repo`. `title` names the pane. Not with `inPlace`. A daemon without the feature `launch-tabs` refuses it (unknown field, HTTP 400)."
+        },
+        "title": {
+          "description": "The terminal title. Default: the agent name.",
+          "type": "string"
+        },
+        "workDir": {
+          "description": "Only with `tab`. The absolute folder where the agent starts. When the folder does not exist and is `<repo>/.wt/<name>`, the daemon makes it as a worktree group: a git worktree on `branch` from `baseBranch` for a git repo, else a folder with links to the entries of `repo`. Missing: the agent starts in `repo`.",
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "agent",
+        "prompt"
+      ],
+      "type": "object"
+    },
+    "LaunchTab": {
+      "additionalProperties": false,
+      "description": "A tab of the main workspace. `key` names it (for example `epic:<id>` or `item:CAR-140`). The runtime makes the tab with `title` when no tab with `key` is open.",
+      "properties": {
+        "key": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "title"
+      ],
+      "type": "object"
+    },
+    "MergeMethod": {
+      "enum": [
+        "merge",
+        "rebase",
+        "squash"
+      ]
     },
     "RelationKind": {
       "description": "The kind of a relation, seen from the item that holds it. A blocks B is the same relation as B blockedBy A. The tracker keeps the relations: OverSire keeps no second graph. A duplicate B: A tells the same problem as B, and B stays. Schema 2 added duplicate (Groom, OVERSIRE-336).",
-      "enum": ["blockedBy", "blocks", "relatesTo", "duplicate"]
-    },
-    "ItemRelation": {
-      "type": "object",
-      "properties": {
-        "kind": { "$ref": "#/$defs/RelationKind" },
-        "item": { "description": "The other item.", "$ref": "refs.json#/$defs/ItemRef" }
-      },
-      "required": ["kind", "item"],
-      "additionalProperties": false
+      "enum": [
+        "blockedBy",
+        "blocks",
+        "relatesTo",
+        "duplicate"
+      ]
     },
     "RelationPatch": {
+      "additionalProperties": false,
       "description": "A write to the relations of one item. The adapter adds before it removes.",
-      "type": "object",
       "properties": {
-        "add": { "type": "array", "items": { "$ref": "#/$defs/ItemRelation" } },
-        "remove": { "type": "array", "items": { "$ref": "#/$defs/ItemRelation" } }
+        "add": {
+          "items": {
+            "$ref": "#/$defs/ItemRelation"
+          },
+          "type": "array"
+        },
+        "remove": {
+          "items": {
+            "$ref": "#/$defs/ItemRelation"
+          },
+          "type": "array"
+        }
       },
-      "required": ["add", "remove"],
-      "additionalProperties": false
+      "required": [
+        "add",
+        "remove"
+      ],
+      "type": "object"
+    },
+    "RunAction": {
+      "enum": [
+        "rerun",
+        "rerunFailed",
+        "cancel"
+      ]
     }
   }
 }

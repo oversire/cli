@@ -23,35 +23,52 @@ const (
 
 var traceStart = regexp.MustCompile(`^[0-9a-f]{6,32}$`)
 
-// LogsPage is the answer of GET /v1/logs. Lines has the oldest first.
+// The answer of GET /v1/logs. lines has the oldest first.
+//
+//contract:logs
 type LogsPage struct {
 	Lines []obs.LogLine `json:"lines"`
-	Level string        `json:"level"`           // the level that the daemon writes
-	Fixed bool          `json:"fixed,omitempty"` // OVERSIRE_LOG_LEVEL is set, so it wins over the setting
-	More  bool          `json:"more,omitempty"`  // there are older lines
+	// The level that the daemon writes.
+	Level string `json:"level" contract:"enum=debug|info|warn|error type=string"`
+	// OVERSIRE_LOG_LEVEL is set, so it wins over the setting.
+	Fixed bool `json:"fixed,omitempty"`
+	// There are older lines.
+	More bool `json:"more,omitempty"`
 }
 
-// LogsSettings is the body of PUT /v1/logs/settings.
+// The body of PUT /v1/logs/settings.
+//
+//contract:logs
 type LogsSettings struct {
-	Level string `json:"level"` // debug or info
+	Level string `json:"level" contract:"enum=debug|info type=string"` // debug or info
 }
 
-// TraceRow is one event or one log line of a trace.
+// One event or one log line of a trace.
+//
+//contract:logs
 type TraceRow struct {
-	At     time.Time `json:"at"`
-	Signal string    `json:"signal"` // event, log or web
-	Source string    `json:"source"`
-	Text   string    `json:"text"`
-	Item   string    `json:"item,omitempty"`
-	Cause  string    `json:"cause,omitempty"` // the id of the event that started the work
+	At time.Time `json:"at" contract:"format=date-time"`
+	// web is a report of a page of the browser.
+	Signal string `json:"signal" contract:"enum=event|log|web type=string"` // event, log or web
+	Source string `json:"source"`
+	// A private event gives only its kind.
+	Text string `json:"text"`
+	Item string `json:"item,omitempty"`
+	// The id of the event that started the work.
+	Cause string `json:"cause,omitempty"`
 }
 
-// TracePage is the answer of GET /v1/traces/{trace}. Rows has the oldest first.
+// The answer of GET /v1/traces/{trace}. rows has the oldest first.
+//
+//contract:logs
 type TracePage struct {
-	Trace  string     `json:"trace"` // the newest trace that fits, or "" when no trace fits
-	Rows   []TraceRow `json:"rows"`
-	Others []string   `json:"others,omitempty"` // the other traces that fit the characters
-	More   bool       `json:"more,omitempty"`   // the trace has more rows
+	// The newest trace that fits the characters, or empty when no trace fits.
+	Trace string     `json:"trace"` // the newest trace that fits, or "" when no trace fits
+	Rows  []TraceRow `json:"rows"`
+	// The other traces that fit the characters.
+	Others []string `json:"others,omitempty"`
+	// The trace has more rows.
+	More bool `json:"more,omitempty"`
 }
 
 // LogRoutes gives the log routes. The log holds titles and texts of the user, so only full access reads it.

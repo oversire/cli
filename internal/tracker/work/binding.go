@@ -21,18 +21,32 @@ const (
 	WorktreeParent WorktreeMode = "parent"
 )
 
-// WorktreeBinding is the fixed worktree folder of one item (store.json WorktreeBinding). The home writes it.
+// Collection worktree-bindings. The id is the item key. The fixed worktree folder of one item: the app writes it
+// when it makes the item.
+//
+// Go-only: the home writes it.
+//
+//contract:store
 type WorktreeBinding struct {
-	Key       string       `json:"key"`
-	Machine   string       `json:"machine"`
-	Root      string       `json:"root"`
-	Group     string       `json:"group"`
-	Branch    string       `json:"branch"`
-	Parent    string       `json:"parent,omitempty"`
-	Mode      WorktreeMode `json:"mode"`
-	Source    string       `json:"source"`
-	UpdatedAt time.Time    `json:"updatedAt"`
-	UpdatedBy string       `json:"updatedBy,omitempty"`
+	// The item key in upper case, the same as the id.
+	Key string `json:"key" contract:"minLength=1 maxLength=60 pattern=^[A-Z0-9][A-Z0-9_-]*$"`
+	// The group member that holds the folder.
+	Machine string `json:"machine" contract:"ref=daemon.MachineName"`
+	// The absolute workspace root on that machine.
+	Root string `json:"root" contract:"minLength=1 maxLength=1024"`
+	// The group folder, relative to root (.wt/oversire-402) or absolute. It has no .. part.
+	Group string `json:"group" contract:"minLength=1 maxLength=1024"`
+	// The planned branch. Empty: none.
+	Branch string `json:"branch" contract:"maxLength=250"`
+	// The key of the parent item.
+	Parent string `json:"parent,omitempty" contract:"minLength=1 maxLength=60 pattern=^[A-Z0-9][A-Z0-9_-]*$"`
+	// own: the item has its own group. parent: group is the group of the parent.
+	Mode WorktreeMode `json:"mode"`
+	// The path that wrote the binding.
+	Source    string    `json:"source" contract:"enum=create|intake|session|auto|link"`
+	UpdatedAt time.Time `json:"updatedAt"`
+	// The name of the actor of the last write.
+	UpdatedBy string `json:"updatedBy,omitempty" contract:"minLength=1 maxLength=200"`
 }
 
 // Dir is the absolute folder of the group.
@@ -48,7 +62,9 @@ func (b WorktreeBinding) Valid() bool {
 	return b.Key != "" && b.Machine != "" && b.Group != "" && !slices.Contains(strings.Split(filepath.ToSlash(b.Group), "/"), "..")
 }
 
-// WorktreeBindingsPage is the answer of GET /v1/worktree-bindings.
+// The answer of GET /v1/worktree-bindings?key=&parent=&dir= on the home daemon.
+//
+//contract:daemon
 type WorktreeBindingsPage struct {
 	Bindings []WorktreeBinding `json:"bindings"`
 }

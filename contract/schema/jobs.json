@@ -5,77 +5,191 @@
   "description": "AI jobs that the cloud hub runs for an account. A job only writes suggestions. Dates are ISO 8601 UTC.",
   "x-oversire-schema": 2,
   "$defs": {
-    "Date": { "type": "string", "format": "date-time" },
+    "Date": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "EventFilter": {
+      "additionalProperties": false,
+      "description": "The ProviderEvent values that start the job. An empty or missing list matches all.",
+      "properties": {
+        "actions": {
+          "description": "ProviderEvent action values.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "kinds": {
+          "description": "ProviderEvent kind values.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "providers": {
+          "items": {
+            "$ref": "refs.json#/$defs/ProviderID"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Job": {
+      "additionalProperties": false,
+      "description": "Collection jobs.",
+      "properties": {
+        "autonomy": {
+          "description": "What the job can do with its result. The only value now is suggest.",
+          "enum": [
+            "suggest"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "description": "Open set: triage, failureReason, digest, changeSummary, tidy, memoryUpkeep, plan. The plan job (the Planner) orders the entries of one queue lane and proposes relations and code areas. It needs a paid plan. Schema 1 named it sequence.",
+          "type": "string"
+        },
+        "lastRun": {
+          "description": "The id of the last JobRun.",
+          "type": "string"
+        },
+        "scope": {
+          "description": "The subjects that the job looks at. Empty: all subjects of the account.",
+          "items": {
+            "$ref": "refs.json#/$defs/SubjectRef"
+          },
+          "type": "array"
+        },
+        "trigger": {
+          "$ref": "#/$defs/JobTrigger"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "trigger",
+        "scope",
+        "enabled",
+        "autonomy"
+      ],
+      "type": "object"
+    },
+    "JobOutcome": {
+      "enum": [
+        "running",
+        "suggested",
+        "nothing",
+        "skipped",
+        "capped",
+        "failed"
+      ]
+    },
+    "JobRun": {
+      "additionalProperties": false,
+      "description": "Collection job-runs. One run of a job.",
+      "properties": {
+        "endedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "error": {
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "job": {
+          "description": "The Job id.",
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/$defs/JobOutcome"
+        },
+        "startedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "suggestions": {
+          "description": "The Suggestion ids that the run wrote.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "usage": {
+          "description": "The UsageRow ids of the model calls of the run.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "job",
+        "startedAt",
+        "outcome",
+        "usage"
+      ],
+      "type": "object"
+    },
     "JobTrigger": {
       "description": "When the job runs.",
       "oneOf": [
         {
-          "type": "object",
+          "additionalProperties": false,
           "properties": {
-            "type": { "const": "schedule" },
-            "cron": { "description": "Five-field cron, UTC. For example 0 7 * * *.", "type": "string", "minLength": 1 }
+            "cron": {
+              "description": "Five-field cron, UTC. For example 0 7 * * *.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": {
+              "const": "schedule"
+            }
           },
-          "required": ["type", "cron"],
-          "additionalProperties": false
+          "required": [
+            "type",
+            "cron"
+          ],
+          "type": "object"
         },
         {
-          "type": "object",
+          "additionalProperties": false,
           "properties": {
-            "type": { "const": "event" },
-            "filter": { "$ref": "#/$defs/EventFilter" }
+            "filter": {
+              "$ref": "#/$defs/EventFilter"
+            },
+            "type": {
+              "const": "event"
+            }
           },
-          "required": ["type", "filter"],
-          "additionalProperties": false
+          "required": [
+            "type",
+            "filter"
+          ],
+          "type": "object"
         },
         {
-          "type": "object",
-          "properties": { "type": { "const": "manual" } },
-          "required": ["type"],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "manual"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
         }
       ]
-    },
-    "EventFilter": {
-      "description": "The ProviderEvent values that start the job. An empty or missing list matches all.",
-      "type": "object",
-      "properties": {
-        "kinds": { "description": "ProviderEvent kind values.", "type": "array", "items": { "type": "string" } },
-        "actions": { "description": "ProviderEvent action values.", "type": "array", "items": { "type": "string" } },
-        "providers": { "type": "array", "items": { "$ref": "refs.json#/$defs/ProviderID" } }
-      },
-      "additionalProperties": false
-    },
-    "Job": {
-      "description": "Collection jobs.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "kind": { "description": "Open set: triage, failureReason, digest, changeSummary, tidy, memoryUpkeep, plan. The plan job (the Planner) orders the entries of one queue lane and proposes relations and code areas. It needs a paid plan. Schema 1 named it sequence.", "type": "string" },
-        "trigger": { "$ref": "#/$defs/JobTrigger" },
-        "scope": { "description": "The subjects that the job looks at. Empty: all subjects of the account.", "type": "array", "items": { "$ref": "refs.json#/$defs/SubjectRef" } },
-        "enabled": { "type": "boolean" },
-        "autonomy": { "description": "What the job can do with its result. The only value now is suggest.", "enum": ["suggest"] },
-        "lastRun": { "description": "The id of the last JobRun.", "type": "string" }
-      },
-      "required": ["id", "kind", "trigger", "scope", "enabled", "autonomy"],
-      "additionalProperties": false
-    },
-    "JobOutcome": { "enum": ["running", "suggested", "nothing", "skipped", "capped", "failed"] },
-    "JobRun": {
-      "description": "Collection job-runs. One run of a job.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "job": { "description": "The Job id.", "type": "string" },
-        "startedAt": { "$ref": "#/$defs/Date" },
-        "endedAt": { "$ref": "#/$defs/Date" },
-        "outcome": { "$ref": "#/$defs/JobOutcome" },
-        "usage": { "description": "The UsageRow ids of the model calls of the run.", "type": "array", "items": { "type": "string" } },
-        "suggestions": { "description": "The Suggestion ids that the run wrote.", "type": "array", "items": { "type": "string" } },
-        "error": { "type": "string" }
-      },
-      "required": ["id", "job", "startedAt", "outcome", "usage"],
-      "additionalProperties": false
     }
   }
 }

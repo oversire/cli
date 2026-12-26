@@ -7,134 +7,350 @@
   "$defs": {
     "GroomKind": {
       "description": "Open set. merge: two or more items tell one problem, and keep stays. done: the code does it already. obsolete: the item is no longer valid, or it works against the vision. fold: the item is a part of parent. relate: add relation. vague: the item stays and needs Enhance. A decoder keeps an unknown kind. The app shows it as a line that it cannot apply.",
-      "type": "string",
+      "maxLength": 40,
       "minLength": 1,
-      "maxLength": 40
-    },
-    "GroomRelation": {
-      "description": "The relation of a relate line, seen from the item in keys.",
-      "type": "object",
-      "properties": {
-        "kind": { "description": "blocked_by, blocks or relates_to.", "type": "string", "minLength": 1 },
-        "key": { "description": "The other item.", "type": "string", "minLength": 1 }
-      },
-      "required": ["kind", "key"],
-      "additionalProperties": false
+      "type": "string"
     },
     "GroomProposal": {
+      "additionalProperties": false,
       "description": "One line of the review. merge: keys has 2 or more keys, and keep is one of them. fold: keys has 1 key, and parent is set. relate: keys has 1 key, and relation is set.",
-      "type": "object",
       "properties": {
-        "kind": { "$ref": "#/$defs/GroomKind" },
-        "keys": { "description": "The items of the line, for example OVERSIRE-402.", "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1 },
-        "keep": { "description": "merge: the item that stays.", "type": "string" },
-        "parent": { "description": "fold: the key of the new parent.", "type": "string" },
-        "relation": { "$ref": "#/$defs/GroomRelation" },
-        "title": { "description": "merge: a short name for the group.", "type": "string" },
-        "reason": { "description": "Why, in at most 25 words.", "type": "string" },
-        "evidence": { "description": "Commits, pull requests, or a file and a line.", "type": "array", "items": { "type": "string" } },
-        "confidence": { "enum": ["sure", "maybe"] },
-        "description": { "description": "merge: the new description of keep, in Markdown.", "type": "string" }
-      },
-      "required": ["kind", "keys", "reason", "confidence"],
-      "additionalProperties": false
-    },
-    "GroomResult": {
-      "type": "object",
-      "properties": {
-        "proposals": { "type": "array", "items": { "$ref": "#/$defs/GroomProposal" } },
-        "skipped": { "description": "The keys that the agent did not check.", "type": "array", "items": { "type": "string" } },
-        "findings": { "description": "Short facts about the set.", "type": "array", "items": { "type": "string" } }
-      },
-      "required": ["proposals"],
-      "additionalProperties": false
-    },
-    "GroomReview": {
-      "description": "The body of the ai-outputs record of kind groom-review. The subject is the store key of the project. A record with no result has a state.",
-      "type": "object",
-      "properties": {
-        "result": { "$ref": "#/$defs/GroomResult" },
-        "keys": { "description": "The keys of the input, in upper case.", "type": "array", "items": { "type": "string", "minLength": 1 } },
-        "intake": {
-          "description": "The IntakeItem of each intake key.",
-          "type": "object",
-          "additionalProperties": {
-            "type": "object",
-            "properties": {
-              "id": { "type": "string" },
-              "workItemId": { "type": "string" },
-              "name": { "type": "string" },
-              "priority": { "type": "string" },
-              "createdAt": { "type": "string", "format": "date-time" },
-              "author": { "type": "string" },
-              "source": { "type": "string" },
-              "status": { "type": "string" },
-              "snoozedUntil": { "type": "string", "format": "date-time" }
-            },
-            "required": ["id", "workItemId", "name", "createdAt"],
-            "additionalProperties": false
-          }
+        "confidence": {
+          "enum": [
+            "sure",
+            "maybe"
+          ]
         },
-        "open": { "description": "The count of the items in the input.", "type": "integer", "minimum": 0 },
-        "scope": { "enum": ["intake", "all"] },
-        "skipped": { "description": "The keys that are not in the input, because they are busy.", "type": "array", "items": { "type": "string" } },
-        "rounds": { "description": "1, plus one for each ask again.", "type": "integer", "minimum": 1 },
-        "worked": { "description": "The seconds of work, without the time of the questions.", "type": "number", "minimum": 0 },
-        "at": { "description": "running: the start of the turn. Else: the end of the turn.", "type": "string", "format": "date-time" },
-        "state": { "description": "Open set. running or failed. A record with a result has none.", "type": "string" },
-        "error": { "description": "failed: the text for the user.", "type": "string" },
-        "reply": { "description": "failed: the last text of the agent, cut to fit.", "type": "string" }
-      },
-      "required": ["keys", "intake", "open", "scope", "skipped", "rounds", "worked", "at"],
-      "additionalProperties": false
-    },
-    "GroomView": {
-      "description": "The data of the action groom.show: the projects, and the Groom of one project.",
-      "type": "object",
-      "properties": {
-        "projects": {
-          "type": "array",
+        "description": {
+          "description": "merge: the new description of keep, in Markdown.",
+          "type": "string"
+        },
+        "evidence": {
+          "description": "Commits, pull requests, or a file and a line.",
           "items": {
-            "type": "object",
-            "properties": {
-              "key": { "description": "The project identifier.", "type": "string" },
-              "name": { "type": "string" },
-              "intake": { "description": "The tracker of the project has an intake.", "type": "boolean" },
-              "state": { "description": "The state of its review: running, failed or ready. None without a review.", "type": "string" }
-            },
-            "required": ["key", "name", "intake"],
-            "additionalProperties": false
-          }
-        },
-        "project": { "description": "The identifier of the shown project.", "type": "string" },
-        "review": { "$ref": "#/$defs/GroomReview" },
-        "session": { "$ref": "intake.json#/$defs/AskedSession" },
-        "scope": {
-          "description": "What a run with the given scope reads.",
-          "type": "object",
-          "properties": {
-            "intake": { "type": "integer", "minimum": 0 },
-            "backlog": { "type": "integer", "minimum": 0 },
-            "skipped": { "description": "The keys that the run does not read, because they are busy.", "type": "array", "items": { "type": "string" } },
-            "max": { "description": "The most items of one run.", "type": "integer", "minimum": 1 }
+            "type": "string"
           },
-          "required": ["intake", "backlog", "skipped", "max"],
-          "additionalProperties": false
+          "type": "array"
         },
-        "labels": { "description": "The labels of the loaded items of the project.", "type": "array", "items": { "type": "string" } },
-        "last": {
-          "description": "The Groom that Undo can take back.",
-          "type": "object",
-          "properties": {
-            "at": { "type": "string", "format": "date-time" },
-            "changed": { "description": "The items that changed after it. Undo leaves them.", "type": "array", "items": { "type": "string" } }
+        "keep": {
+          "description": "merge: the item that stays.",
+          "type": "string"
+        },
+        "keys": {
+          "description": "The items of the line, for example OVERSIRE-402.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
           },
-          "required": ["at", "changed"],
-          "additionalProperties": false
+          "minItems": 1,
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/GroomKind"
+        },
+        "parent": {
+          "description": "fold: the key of the new parent.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why, in at most 25 words.",
+          "type": "string"
+        },
+        "relation": {
+          "$ref": "#/$defs/GroomRelation"
+        },
+        "title": {
+          "description": "merge: a short name for the group.",
+          "type": "string"
         }
       },
-      "required": ["projects", "labels"],
-      "additionalProperties": false
+      "required": [
+        "kind",
+        "keys",
+        "reason",
+        "confidence"
+      ],
+      "type": "object"
+    },
+    "GroomRelation": {
+      "additionalProperties": false,
+      "description": "The relation of a relate line, seen from the item in keys.",
+      "properties": {
+        "key": {
+          "description": "The other item.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "description": "blocked_by, blocks or relates_to.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "key"
+      ],
+      "type": "object"
+    },
+    "GroomResult": {
+      "additionalProperties": false,
+      "properties": {
+        "findings": {
+          "description": "Short facts about the set.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "proposals": {
+          "items": {
+            "$ref": "#/$defs/GroomProposal"
+          },
+          "type": "array"
+        },
+        "skipped": {
+          "description": "The keys that the agent did not check.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "proposals"
+      ],
+      "type": "object"
+    },
+    "GroomReview": {
+      "additionalProperties": false,
+      "description": "The body of the ai-outputs record of kind groom-review. The subject is the store key of the project. A record with no result has a state.",
+      "properties": {
+        "at": {
+          "description": "running: the start of the turn. Else: the end of the turn.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "error": {
+          "description": "failed: the text for the user.",
+          "type": "string"
+        },
+        "intake": {
+          "additionalProperties": {
+            "additionalProperties": false,
+            "properties": {
+              "author": {
+                "type": "string"
+              },
+              "createdAt": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "priority": {
+                "type": "string"
+              },
+              "snoozedUntil": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "workItemId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "workItemId",
+              "name",
+              "createdAt"
+            ],
+            "type": "object"
+          },
+          "description": "The IntakeItem of each intake key.",
+          "type": "object"
+        },
+        "keys": {
+          "description": "The keys of the input, in upper case.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "open": {
+          "description": "The count of the items in the input.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reply": {
+          "description": "failed: the last text of the agent, cut to fit.",
+          "type": "string"
+        },
+        "result": {
+          "$ref": "#/$defs/GroomResult"
+        },
+        "rounds": {
+          "description": "1, plus one for each ask again.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "scope": {
+          "enum": [
+            "intake",
+            "all"
+          ]
+        },
+        "skipped": {
+          "description": "The keys that are not in the input, because they are busy.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "state": {
+          "description": "Open set. running or failed. A record with a result has none.",
+          "type": "string"
+        },
+        "worked": {
+          "description": "The seconds of work, without the time of the questions.",
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "keys",
+        "intake",
+        "open",
+        "scope",
+        "skipped",
+        "rounds",
+        "worked",
+        "at"
+      ],
+      "type": "object"
+    },
+    "GroomView": {
+      "additionalProperties": false,
+      "description": "The data of the action groom.show: the projects, and the Groom of one project.",
+      "properties": {
+        "labels": {
+          "description": "The labels of the loaded items of the project.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "last": {
+          "additionalProperties": false,
+          "description": "The Groom that Undo can take back.",
+          "properties": {
+            "at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "changed": {
+              "description": "The items that changed after it. Undo leaves them.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "at",
+            "changed"
+          ],
+          "type": "object"
+        },
+        "project": {
+          "description": "The identifier of the shown project.",
+          "type": "string"
+        },
+        "projects": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "intake": {
+                "description": "The tracker of the project has an intake.",
+                "type": "boolean"
+              },
+              "key": {
+                "description": "The project identifier.",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "state": {
+                "description": "The state of its review: running, failed or ready. None without a review.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "name",
+              "intake"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "review": {
+          "$ref": "#/$defs/GroomReview"
+        },
+        "scope": {
+          "additionalProperties": false,
+          "description": "What a run with the given scope reads.",
+          "properties": {
+            "backlog": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "intake": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "max": {
+              "description": "The most items of one run.",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "skipped": {
+              "description": "The keys that the run does not read, because they are busy.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "intake",
+            "backlog",
+            "skipped",
+            "max"
+          ],
+          "type": "object"
+        },
+        "session": {
+          "$ref": "intake.json#/$defs/AskedSession"
+        }
+      },
+      "required": [
+        "projects",
+        "labels"
+      ],
+      "type": "object"
     }
   }
 }

@@ -16,7 +16,9 @@ import (
 
 const imagePath = "/v1/item-images/"
 
-// pin is a favorite (the store collection pins).
+// Collection pins.
+//
+//contract:store Pin
 type pin struct {
 	ID      string           `json:"id"`
 	Subject event.SubjectRef `json:"subject"`

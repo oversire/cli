@@ -349,25 +349,31 @@ const (
 	OutcomeChannelPaused = "channelPaused"
 )
 
-// AlertOutcome is one result of the hub. The home daemon writes one event row for each.
+// One result of the cloud for the home daemon. The daemon writes one event row for each: alert.sent, alert.skipped
+// or alert.channel_paused.
+//
+//contract:alerts
 type AlertOutcome struct {
-	Seq         int64        `json:"seq"`
-	At          time.Time    `json:"at"`
-	Kind        string       `json:"kind"`
-	Wait        string       `json:"wait,omitempty"`
-	Request     AlertRequest `json:"request,omitempty"`
-	Machine     string       `json:"machine,omitempty"`
-	Session     string       `json:"session,omitempty"`
-	Repo        string       `json:"repo,omitempty"`
-	Item        string       `json:"item,omitempty"`
-	Reason      string       `json:"reason,omitempty"`
-	WaitedSec   int          `json:"waitedSec,omitempty"`
-	DelayMin    int          `json:"delayMin,omitempty"`
-	Channels    int          `json:"channels,omitempty"`
-	Channel     string       `json:"channel,omitempty"`
-	ChannelKind string       `json:"channelKind,omitempty"`
-	ChannelName string       `json:"channelName,omitempty"`
-	Status      int          `json:"status,omitempty"`
+	Seq       int64        `json:"seq" contract:"minimum=1"`
+	At        time.Time    `json:"at"`
+	Kind      string       `json:"kind" contract:"enum=sent|skipped|channelPaused"`
+	Wait      string       `json:"wait,omitempty"`
+	Request   AlertRequest `json:"request,omitempty"`
+	Machine   string       `json:"machine,omitempty" contract:"ref=daemon.MachineName"`
+	Session   string       `json:"session,omitempty"`
+	Repo      string       `json:"repo,omitempty"`
+	Item      string       `json:"item,omitempty" contract:"ref=event.Key"`
+	Reason    string       `json:"reason,omitempty" contract:"ref=SkipReason"`
+	WaitedSec int          `json:"waitedSec,omitempty" contract:"minimum=0"`
+	DelayMin  int          `json:"delayMin,omitempty" contract:"minimum=1"`
+	// The number of channels that got the alert.
+	Channels int `json:"channels,omitempty" contract:"minimum=0"`
+	// The channel id of a paused channel.
+	Channel     string `json:"channel,omitempty"`
+	ChannelKind string `json:"channelKind,omitempty" contract:"ref=NotifierKind/properties/kind"`
+	ChannelName string `json:"channelName,omitempty"`
+	// The HTTP status that paused the channel.
+	Status int `json:"status,omitempty"`
 }
 
 // OutcomeRows makes one event row for each outcome. The ids are fixed, so a repeat outcome adds no row.

@@ -6,13 +6,9 @@
   "x-oversire-schema": 1,
   "$defs": {
     "Problem": {
+      "additionalProperties": false,
       "description": "One problem.",
-      "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1
-        },
         "area": {
           "description": "vendors, poll, cloud, alerts, update, hooks, ai or machines. Open set.",
           "type": "string"
@@ -21,18 +17,22 @@
           "description": "The machine of the problem.",
           "type": "string"
         },
-        "subject": {
+        "id": {
+          "minLength": 1,
           "type": "string"
         },
         "message": {
           "type": "string"
         },
-        "since": {
-          "type": "string",
-          "format": "date-time"
-        },
         "route": {
           "description": "The page of the web app that fixes it, for example settings/vendors.",
+          "type": "string"
+        },
+        "since": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "subject": {
           "type": "string"
         }
       },
@@ -45,23 +45,23 @@
         "since",
         "route"
       ],
-      "additionalProperties": false
+      "type": "object"
     },
     "ProblemsPage": {
+      "additionalProperties": false,
       "description": "The answer of GET /v1/problems.",
-      "type": "object",
       "properties": {
         "problems": {
-          "type": "array",
           "items": {
             "$ref": "#/$defs/Problem"
-          }
+          },
+          "type": "array"
         }
       },
       "required": [
         "problems"
       ],
-      "additionalProperties": false
+      "type": "object"
     }
   }
 }

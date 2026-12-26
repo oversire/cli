@@ -89,25 +89,44 @@ const (
 	OptionDeny  = "Deny"
 )
 
-// DaemonQuestionItem has the shape of RunnerQuestionItem. Its kind can also be QuestionApprove.
+// The same shape as RunnerQuestionItem (work-order.json), plus the kind approve. An approve item has the options
+// Allow and Deny.
+//
+//contract:daemon kind:enum=single|multi|free|approve header,why,allowsOther:nodoc
 type DaemonQuestionItem RunnerQuestionItem
 
-// DaemonQuestion is one open pause of a session.
+// One open pause of a session. The fields match SessionQuestion of the app.
+//
+//contract:daemon
 type DaemonQuestion struct {
-	ID         string               `json:"id"`
-	Session    string               `json:"session"`
-	Terminal   string               `json:"terminal,omitempty"`
-	Harness    string               `json:"harness"`
-	Via        QuestionVia          `json:"via"`
-	Items      []DaemonQuestionItem `json:"items"`
-	Answerable bool                 `json:"answerable"`
-	Source     QuestionSource       `json:"source"`
-	AskedAt    time.Time            `json:"askedAt"`
-	ExpiresAt  *time.Time           `json:"expiresAt,omitempty"`
-	KeepGoing  *KeepGoingPlan       `json:"keepGoing,omitempty"` // nil: Keep going is off or has no plan
+	// Stable for one pause: form:<tool_use_id>, form:<session>:<page hash>, turn:<session>:<stateSince ms> or
+	// wait:<session>:<stateSince ms>.
+	ID string `json:"id" contract:"minLength=1"`
+	// The DaemonSession id.
+	Session string `json:"session" contract:"minLength=1"`
+	// The Orca terminal handle.
+	Terminal string `json:"terminal,omitempty"`
+	Harness  string `json:"harness" contract:"minLength=1"`
+	// The same values as SessionQuestion.Via. askReply: an ask of an old Enhance worker (before OVERSIRE-322). The
+	// daemon does not send it now.
+	Via   QuestionVia          `json:"via"`
+	Items []DaemonQuestionItem `json:"items" contract:"minItems=1 items.ref=DaemonQuestionItem"`
+	// False for waiting, and for a session with no terminal.
+	Answerable bool `json:"answerable"`
+	// Where the items came from. mail: an ask of an old Enhance worker. The daemon does not send it now.
+	Source QuestionSource `json:"source"`
+	// The start of the pause.
+	AskedAt time.Time `json:"askedAt"`
+	// Permissions only.
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	// What Keep going does with this question (approvals.json). Absent: Keep going is off, or the daemon has no
+	// plan.
+	KeepGoing *KeepGoingPlan `json:"keepGoing,omitempty"` // nil: Keep going is off or has no plan
 }
 
-// DaemonQuestionsPage is the answer of GET /v1/questions.
+// The answer of GET /v1/questions. With all=1 each row is a QuestionView.
+//
+//contract:daemon
 type DaemonQuestionsPage struct {
 	Questions []DaemonQuestion `json:"questions"`
 }
@@ -121,18 +140,24 @@ const (
 	QuestionGone     = "gone"  // the session ended with no answer
 )
 
-// QuestionView is a row of GET /v1/questions?all=1.
+// A DaemonQuestion with its state. sending: an answer is typed now. raced: the answer came after another one.
+// gone: the session ended with no answer.
+//
+//contract:daemon id,session,terminal,harness,via,items,answerable,source,askedAt,expiresAt,keepGoing:ref=DaemonQuestion/properties/*
 type QuestionView struct {
 	DaemonQuestion
-	State     string `json:"state"`
-	Dismissed bool   `json:"dismissed"`
+	State string `json:"state" contract:"enum=open|sending|answered|raced|gone"`
+	// The user hid the question. The agent still waits.
+	Dismissed bool `json:"dismissed"`
 }
 
-// QuestionRowItem is an item of a QuestionRow.
+// An item of a QuestionRow. options has the labels. details has one text for each option.
+//
+//contract:daemon
 type QuestionRowItem struct {
-	ID          string       `json:"id"`
-	Text        string       `json:"text"`
-	Kind        QuestionKind `json:"kind"`
+	ID          string       `json:"id" contract:"ref=DaemonQuestionItem/properties/id"`
+	Text        string       `json:"text" contract:"ref=DaemonQuestionItem/properties/text"`
+	Kind        QuestionKind `json:"kind" contract:"ref=DaemonQuestionItem/properties/kind"`
 	Options     []string     `json:"options"`
 	AllowsOther bool         `json:"allowsOther"`
 	Header      string       `json:"header,omitempty"`
@@ -140,19 +165,22 @@ type QuestionRowItem struct {
 	Details     []string     `json:"details,omitempty"` // one for each option
 }
 
-// QuestionRow is one row of question.list.
+// One row of question.list. id is daemon:<machine>:<the id on that machine>.
+//
+//contract:daemon
 type QuestionRow struct {
-	ID         string            `json:"id"` // daemon:<machine>:<id on the machine>
-	Machine    string            `json:"machine"`
-	Session    string            `json:"session"`
-	Harness    string            `json:"harness"`
-	Key        *string           `json:"key"`
-	State      string            `json:"state"`
-	Via        QuestionVia       `json:"via"`
-	Answerable bool              `json:"answerable"`
-	AskedAt    time.Time         `json:"askedAt"`
-	ExpiresAt  *time.Time        `json:"expiresAt,omitempty"`
-	KeepGoing  *KeepGoingPlan    `json:"keepGoing,omitempty"`
+	ID      string `json:"id" contract:"minLength=1"` // daemon:<machine>:<id on the machine>
+	Machine string `json:"machine" contract:"ref=MachineName"`
+	Session string `json:"session" contract:"ref=DaemonQuestion/properties/session"`
+	Harness string `json:"harness" contract:"ref=DaemonQuestion/properties/harness"`
+	// The item key. null: not known.
+	Key        *string           `json:"key" contract:"type=string|null"`
+	State      string            `json:"state" contract:"ref=QuestionView/properties/state"`
+	Via        QuestionVia       `json:"via" contract:"ref=DaemonQuestion/properties/via"`
+	Answerable bool              `json:"answerable" contract:"ref=DaemonQuestion/properties/answerable"`
+	AskedAt    time.Time         `json:"askedAt" contract:"ref=DaemonQuestion/properties/askedAt"`
+	ExpiresAt  *time.Time        `json:"expiresAt,omitempty" contract:"ref=DaemonQuestion/properties/expiresAt"`
+	KeepGoing  *KeepGoingPlan    `json:"keepGoing,omitempty" contract:"ref=DaemonQuestion/properties/keepGoing"`
 	Items      []QuestionRowItem `json:"items"`
 }
 
@@ -166,12 +194,15 @@ const (
 	AnswerError           AnswerOutcome = "error"
 )
 
-// DaemonAnswerResult is the answer of POST /v1/questions/{id}/answer. The body of the call is a QuestionAnswer (RunnerAnswer).
-// Code and Message are set with AnswerError.
+// The answer of POST /v1/questions/{id}/answer. The body of the call is a RunnerAnswer (work-order.json).
+//
+//contract:daemon
 type DaemonAnswerResult struct {
-	Result  AnswerOutcome `json:"result"`
-	Code    string        `json:"code,omitempty"`
-	Message string        `json:"message,omitempty"`
+	Result AnswerOutcome `json:"result"`
+	// With error. Open set, for example form_changed.
+	Code string `json:"code,omitempty"`
+	// With error. Text for the user.
+	Message string `json:"message,omitempty"`
 }
 
 // CodeFormChanged: the form in the terminal changed after the question was read.
@@ -189,16 +220,26 @@ const (
 // AskReadOnlyLine is the line that a read-only ask adds to the text.
 const AskReadOnlyLine = "Answer only. Do not change files."
 
-// SessionHandover is the body of POST /v1/sessions/{id}/handover.
+// The body of POST /v1/sessions/{id}/handover (Member), for a runtime with the capability sessionHandover. The
+// daemon moves the session to the view at the end of the current turn. A move to chat waits until the user quits
+// the agent CLI in the terminal. HTTP 202: the move started, and the session gets the new view. HTTP 409: the
+// session has ended, has no harness session yet, or moves now. HTTP 501: the runtime cannot move the session.
+//
+//contract:daemon
 type SessionHandover struct {
 	View SessionView `json:"view"`
 }
 
-// SessionAsk is the body of POST /v1/sessions/{id}/ask.
+// The body of POST /v1/sessions/{id}/ask (Member). The daemon sends the text to the session and waits for the end
+// of the turn.
+//
+//contract:daemon
 type SessionAsk struct {
-	Text       string `json:"text"`
-	TimeoutSec int    `json:"timeoutSec,omitempty"`
-	ReadOnly   *bool  `json:"readOnly,omitempty"`
+	Text string `json:"text" contract:"minLength=1 maxLength=8000"`
+	// Default 180, at most 600.
+	TimeoutSec int `json:"timeoutSec,omitempty" contract:"minimum=1 maximum=600"`
+	// Default true. The daemon adds one line to the text: Answer only. Do not change files.
+	ReadOnly *bool `json:"readOnly,omitempty"`
 }
 
 // Check fails on an empty or long text and on a negative timeout.
@@ -243,13 +284,20 @@ const (
 	AskGone        = "gone"        // 410: the session went away during the wait
 )
 
-// SessionAskReply is the answer of POST /v1/sessions/{id}/ask. 200 has Reply, an error status has Error and Message.
+// The answer of POST /v1/sessions/{id}/ask. HTTP 200 has reply. HTTP 409 (a turn is active and the session takes
+// no steering) and 504 (timeout) have error and screenTail.
+//
+//contract:daemon
 type SessionAskReply struct {
-	Reply       string     `json:"reply,omitempty"`
+	// The last agent message of the turn.
+	Reply       string     `json:"reply,omitempty" contract:"maxLength=16000"`
 	TurnEndedAt *time.Time `json:"turnEndedAt,omitempty"`
-	ScreenTail  string     `json:"screenTail,omitempty"`
-	Error       string     `json:"error,omitempty"`
-	Message     string     `json:"message,omitempty"`
+	// The last lines of the screen, when the runtime has a screen.
+	ScreenTail string `json:"screenTail,omitempty" contract:"maxLength=8000"`
+	// With 409 and 504. Open set: busy, timeout.
+	Error string `json:"error,omitempty"`
+	// With error. Text for the user.
+	Message string `json:"message,omitempty"`
 }
 
 // ViaAskReply is the via of an ask of an old Enhance worker. The daemon does not send it.
