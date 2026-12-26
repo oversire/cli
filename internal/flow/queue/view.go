@@ -43,54 +43,65 @@ func (a *Autopilot) View(ctx context.Context, project string) (QueueView, error)
 	// The pages show also when the sessions machine does not answer, with no running item.
 	f, err := q.facts(ctx)
 	if err != nil {
-		q.o.Log.Debug("queue: view", "err", err)
+		q.o.Log.Debug("queue: view", "err", err) //nolint:sloglint // the line stays as it was
 	}
 	for _, p := range projects {
-		v, err := q.view(p, f)
+		row, err := a.projectRow(ctx, p, f, states[p.Summary.Ref.StoreKey()], plans)
 		if err != nil {
 			return out, err
-		}
-		pk := p.Summary.Ref.StoreKey()
-		lane, ok, err := q.lanes.Get(pk)
-		if err != nil {
-			return out, err
-		}
-		if !ok {
-			lane = QueueLane{Project: pk, Identifier: p.Summary.Identifier}
-		}
-		status, err := a.statusOf(ctx, p, v, lane.Pins)
-		if err != nil {
-			return out, err
-		}
-		row := QueueProject{Key: p.Summary.Identifier, Name: p.Summary.Title, Slots: status.Slots, Autopilot: status,
-			Lane: v.viewLane(lane, states[pk]), Order: []QueueOrderRow{}, Needs: v.needs(status),
-			Merged: []QueueMerged{}, Suggestions: []QueuePlanChange{}}
-		// With no relation read, the map order is not known.
-		switch {
-		case v.plan.Read():
-			for _, r := range v.rows(lane.Pins) {
-				row.Order = append(row.Order, QueueOrderRow{Key: r.Key, Title: v.title(r.Key), Hold: r.Hold, Why: r.Why,
-					Slack: r.Slack, Unblocks: r.Unblocks})
-			}
-		case len(v.nodes) > 0:
-			row.PlanError = "The relations did not load."
-		}
-		for _, m := range status.MergedToday {
-			row.Merged = append(row.Merged, QueueMerged{Key: m.Key, Title: v.title(m.Key), What: m.What, At: m.At})
-		}
-		for _, s := range plans {
-			if s.subject.lane() != pk {
-				continue
-			}
-			change := QueuePlanChange{ID: s.ID, CreatedAt: s.CreatedAt, Overlaps: s.draft.overlaps(), Lines: []QueuePlanLine{}}
-			for _, l := range s.draft.lines() {
-				change.Lines = append(change.Lines, QueuePlanLine{Index: l.Index, Text: l.Text, Reason: l.Reason})
-			}
-			row.Suggestions = append(row.Suggestions, change)
 		}
 		out.Projects = append(out.Projects, row)
 	}
 	return out, nil
+}
+
+// projectRow gives the queue of one project of queue.view.
+func (a *Autopilot) projectRow(ctx context.Context, p work.Snap, f facts, state QueueLaneState, plans []openPlan) (QueueProject, error) {
+	var none QueueProject
+	q := a.o.Queue
+	v, err := q.view(p, f)
+	if err != nil {
+		return none, err
+	}
+	pk := p.Summary.Ref.StoreKey()
+	lane, ok, err := q.lanes.Get(pk)
+	if err != nil {
+		return none, err
+	}
+	if !ok {
+		lane = QueueLane{Project: pk, Identifier: p.Summary.Identifier}
+	}
+	status, err := a.statusOf(ctx, p, v, lane.Pins)
+	if err != nil {
+		return none, err
+	}
+	row := QueueProject{Key: p.Summary.Identifier, Name: p.Summary.Title, Slots: status.Slots, Autopilot: status,
+		Lane: v.viewLane(lane, state), Order: []QueueOrderRow{}, Needs: v.needs(status),
+		Merged: []QueueMerged{}, Suggestions: []QueuePlanChange{}}
+	// With no relation read, the map order is not known.
+	switch {
+	case v.plan.Read():
+		for _, r := range v.rows(lane.Pins) {
+			row.Order = append(row.Order, QueueOrderRow{Key: r.Key, Title: v.title(r.Key), Hold: r.Hold, Why: r.Why,
+				Slack: r.Slack, Unblocks: r.Unblocks})
+		}
+	case len(v.nodes) > 0:
+		row.PlanError = "The relations did not load."
+	}
+	for _, m := range status.MergedToday {
+		row.Merged = append(row.Merged, QueueMerged{Key: m.Key, Title: v.title(m.Key), What: m.What, At: m.At})
+	}
+	for _, s := range plans {
+		if s.subject.lane() != pk {
+			continue
+		}
+		change := QueuePlanChange{ID: s.ID, CreatedAt: s.CreatedAt, Overlaps: s.draft.overlaps(), Lines: []QueuePlanLine{}}
+		for _, l := range s.draft.lines() {
+			change.Lines = append(change.Lines, QueuePlanLine{Index: l.Index, Text: l.Text, Reason: l.Reason})
+		}
+		row.Suggestions = append(row.Suggestions, change)
+	}
+	return row, nil
 }
 
 // title gives the title of a loaded item, or "".

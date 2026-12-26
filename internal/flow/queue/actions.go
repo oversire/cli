@@ -18,9 +18,11 @@ import (
 )
 
 // conditions are the start conditions with their labels.
-var conditions = map[string]string{
-	QueueSlot: "When a slot frees", QueueCIPassed: "After the one above passes CI",
-	QueueDone: "After the one above is done", QueueTonight: "Tonight from 22:00",
+func conditions() map[string]string {
+	return map[string]string{
+		QueueSlot: "When a slot frees", QueueCIPassed: "After the one above passes CI",
+		QueueDone: "After the one above is done", QueueTonight: "Tonight from 22:00",
+	}
 }
 
 // Actions gives the entries of the table.
@@ -110,7 +112,7 @@ func (q *Queue) list(ctx context.Context, c app.Call) (app.Answer, error) {
 	// A read shows the lanes also when the sessions machine does not answer, with no running item.
 	f, err := q.facts(ctx)
 	if err != nil {
-		q.o.Log.Debug("queue: list", "err", err)
+		q.o.Log.Debug("queue: list", "err", err) //nolint:sloglint // the line stays as it was
 	}
 	out, shown, entries := []listLane{}, map[string]bool{}, 0
 	for _, l := range lanes {
@@ -119,16 +121,7 @@ func (q *Queue) list(ctx context.Context, c app.Call) (app.Answer, error) {
 			continue
 		}
 		shown[l.Project] = true
-		i := slices.IndexFunc(projects, func(s work.Snap) bool { return s.Summary.Ref.StoreKey() == l.Project })
-		var snap work.Snap
-		if i >= 0 {
-			snap = projects[i]
-		} else {
-			// The lane of a project that is not loaded shows with no plan.
-			account, id, _ := strings.Cut(l.Project, "/")
-			snap.Summary.Identifier, snap.Summary.Ref = l.Identifier, session.ProjectRef{Account: vendors.AccountID{ID: account}, ID: id}
-		}
-		v, err := q.view(snap, f)
+		v, err := q.view(snapOf(l, projects), f)
 		if err != nil {
 			return app.Answer{}, err
 		}
@@ -138,10 +131,27 @@ func (q *Queue) list(ctx context.Context, c app.Call) (app.Answer, error) {
 	if err != nil {
 		return app.Answer{}, err
 	}
+	return app.Answer{Summary: number(entries, "item") + " in " + number(len(lanes), "lane") + ".",
+		Data: map[string]any{"lanes": out, "plans": planRows(open, in.Project == "", shown)}}, nil
+}
+
+// snapOf gives the project of the lane. The lane of a project that is not loaded shows with no plan.
+func snapOf(l QueueLane, projects []work.Snap) work.Snap {
+	if i := slices.IndexFunc(projects, func(s work.Snap) bool { return s.Summary.Ref.StoreKey() == l.Project }); i >= 0 {
+		return projects[i]
+	}
+	var snap work.Snap
+	account, id, _ := strings.Cut(l.Project, "/")
+	snap.Summary.Identifier, snap.Summary.Ref = l.Identifier, session.ProjectRef{Account: vendors.AccountID{ID: account}, ID: id}
+	return snap
+}
+
+// planRows gives the plan changes of queue.list: all, or those of the shown lanes.
+func planRows(open []openPlan, all bool, shown map[string]bool) []map[string]any {
 	plans := []map[string]any{}
 	for _, p := range open {
 		lane := p.subject.lane()
-		if in.Project == "" || shown[lane] {
+		if all || shown[lane] {
 			row := map[string]any{"id": p.ID, "lane": nil}
 			if lane != "" {
 				row["lane"] = lane
@@ -149,8 +159,7 @@ func (q *Queue) list(ctx context.Context, c app.Call) (app.Answer, error) {
 			plans = append(plans, row)
 		}
 	}
-	return app.Answer{Summary: number(entries, "item") + " in " + number(len(lanes), "lane") + ".",
-		Data: map[string]any{"lanes": out, "plans": plans}}, nil
+	return plans
 }
 
 func (v *view) listLane(l QueueLane, state QueueLaneState) listLane {
@@ -182,24 +191,28 @@ func (v *view) listLane(l QueueLane, state QueueLaneState) listLane {
 		}
 		row := listEntry{Key: e.Key, Title: e.Title, Condition: e.Condition, Source: e.Source, Pinned: slices.Contains(l.Pins, e.Key),
 			Why: why, Position: i + 1}
-		h, held := pick.holds[e.Key]
-		switch {
-		case state.Error != "":
-			row.Waits = state.Error
-		case held:
-			row.Waits = h.sentence()
-		case pick.next != "" && pick.next != e.Key:
-			row.Waits = pick.next + " starts first."
-		case pick.start == "":
-			if busy := len(running); busy >= out.Slots {
-				row.Waits = fmt.Sprintf("No free slot: %d of %d sessions run.", busy, out.Slots)
-			} else {
-				row.Waits = "The start condition: " + conditions[e.Condition] + "."
-			}
+		if row.Waits = state.Error; row.Waits == "" {
+			row.Waits = pick.waits(e, len(running), out.Slots)
 		}
 		out.Entries = append(out.Entries, row)
 	}
 	return out
+}
+
+// waits tells why the entry does not start now, or "". busy of the slots of the project run.
+func (c choice) waits(e QueueEntry, busy, slots int) string {
+	h, held := c.holds[e.Key]
+	switch {
+	case held:
+		return h.sentence()
+	case c.next != "" && c.next != e.Key:
+		return c.next + " starts first."
+	case c.start != "":
+		return ""
+	case busy >= slots:
+		return fmt.Sprintf("No free slot: %d of %d sessions run.", busy, slots)
+	}
+	return "The start condition: " + conditions()[e.Condition] + "."
 }
 
 func (q *Queue) addAction(ctx context.Context, c app.Call) (app.Answer, error) {
@@ -431,7 +444,7 @@ func (q *Queue) setRules(ctx context.Context, c app.Call) (app.Answer, error) {
 	}
 	var fields []string
 	if in.StartWhen != nil {
-		if conditions[*in.StartWhen] == "" {
+		if conditions()[*in.StartWhen] == "" {
 			return app.Answer{}, app.NotAllowed("startWhen is slot, ciPassed, done or tonight.")
 		}
 		if *in.StartWhen != rules.StartWhen {
@@ -450,7 +463,7 @@ func (q *Queue) setRules(ctx context.Context, c app.Call) (app.Answer, error) {
 	if rules.AfterPlan == "stop" {
 		after = "stops for you"
 	}
-	label := conditions[rules.StartWhen]
+	label := conditions()[rules.StartWhen]
 	first, size := utf8.DecodeRuneInString(label)
 	line := id + " starts the next item " + string(unicode.ToLower(first)) + label[size:] + ". A plan that passes its review " + after + "."
 	if len(fields) > 0 {

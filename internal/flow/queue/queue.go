@@ -516,11 +516,35 @@ func (q *Queue) add(r *Added, keys []string, runbookID string) ([]QueueLane, err
 	if err != nil {
 		return nil, err
 	}
-	// The keys by project, in the given order.
-	type block struct {
-		snap work.Snap
-		add  []QueueEntry
+	var out []QueueLane
+	for _, b := range q.blocks(r, keys, runbookID, queued, projects) {
+		v, err := q.view(b.snap, facts{})
+		if err != nil {
+			return nil, err
+		}
+		l, err := q.change(v, func(l *QueueLane) { v.insert(l, b.add) })
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range b.add {
+			if err := q.triggers.Put(e.Key, QueueTrigger{Key: e.Key, At: e.Added}); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, l)
 	}
+	return out, nil
+}
+
+// block is the new entries of one project.
+type block struct {
+	snap work.Snap
+	add  []QueueEntry
+}
+
+// blocks sorts the keys that are not in the queue into one block for each project, in the given order. It puts each
+// key in its list of r.
+func (q *Queue) blocks(r *Added, keys []string, runbookID string, queued map[string]bool, projects []work.Snap) []*block {
 	var blocks []*block
 	for _, raw := range keys {
 		key := strings.ToUpper(strings.TrimSpace(raw))
@@ -550,24 +574,7 @@ func (q *Queue) add(r *Added, keys []string, runbookID string) ([]QueueLane, err
 		queued[key] = true
 		r.Added = append(r.Added, key)
 	}
-	var out []QueueLane
-	for _, b := range blocks {
-		v, err := q.view(b.snap, facts{})
-		if err != nil {
-			return nil, err
-		}
-		l, err := q.change(v, func(l *QueueLane) { v.insert(l, b.add) })
-		if err != nil {
-			return nil, err
-		}
-		for _, e := range b.add {
-			if err := q.triggers.Put(e.Key, QueueTrigger{Key: e.Key, At: e.Added}); err != nil {
-				return nil, err
-			}
-		}
-		out = append(out, l)
-	}
-	return out, nil
+	return blocks
 }
 
 // insert puts the entries at the priority place of the first one.
@@ -725,26 +732,9 @@ func (q *Queue) Start(ctx context.Context, who event.Actor, key string, o StartO
 		text := "Choose an Orca workspace for " + id + ": use Start now once."
 		return StartResult{}, q.failed(lane, text, app.NotAllowed("%s", text))
 	}
-	var res StartResult
-	if e.Runbook != "" {
-		if _, err := q.o.Books.Find(e.Runbook); err != nil {
-			text := key + " waits for the runbook " + e.Runbook + ", and it is gone. Remove the entry and add it again."
-			return res, q.failed(lane, text, app.NotAllowed("%s", text))
-		}
-		if err := q.o.Desk.KeepRoot(ctx, who, it.Project, o.Root); err != nil {
-			return res, err
-		}
-		run, err := q.o.Runs.Start(ctx, who, key, runbook.RunAsk{Runbook: e.Runbook, Origin: o.Origin})
-		if err != nil {
-			return res, q.failed(lane, key+": "+err.Error(), err)
-		}
-		res.Run = &run
-	} else {
-		s, err := q.o.Desk.Start(ctx, who, key, launch.Ask{Root: o.Root})
-		if err != nil {
-			return res, q.failed(lane, key+": "+err.Error(), err)
-		}
-		res.Session, res.Note = &s.Session, s.Note
+	res, err := q.begin(ctx, who, lane, e, it, o)
+	if err != nil {
+		return res, err
 	}
 	if err := q.setState(lane, func(s *QueueLaneState) { s.LastStarted, s.Error = key, "" }); err != nil {
 		return res, err
@@ -761,6 +751,32 @@ func (q *Queue) Start(ctx context.Context, who event.Actor, key string, o StartO
 	}
 	q.row(ctx, event.Actor{Type: event.ActorSystem, Name: "queue", Via: cmp.Or(who.Via, "daemon")}, "picked", KindQueuePicked, key, id,
 		"Started from the "+lane.Project+" lane", payload)
+	return res, nil
+}
+
+// begin starts the run of the runbook of the entry, or its one session.
+func (q *Queue) begin(ctx context.Context, who event.Actor, lane QueueLane, e QueueEntry, it work.Item, o StartOptions) (StartResult, error) {
+	var res StartResult
+	if e.Runbook == "" {
+		s, err := q.o.Desk.Start(ctx, who, e.Key, launch.Ask{Root: o.Root})
+		if err != nil {
+			return res, q.failed(lane, e.Key+": "+err.Error(), err)
+		}
+		res.Session, res.Note = &s.Session, s.Note
+		return res, nil
+	}
+	if _, err := q.o.Books.Find(e.Runbook); err != nil {
+		text := e.Key + " waits for the runbook " + e.Runbook + ", and it is gone. Remove the entry and add it again."
+		return res, q.failed(lane, text, app.NotAllowed("%s", text))
+	}
+	if err := q.o.Desk.KeepRoot(ctx, who, it.Project, o.Root); err != nil {
+		return res, err
+	}
+	run, err := q.o.Runs.Start(ctx, who, e.Key, runbook.RunAsk{Runbook: e.Runbook, Origin: o.Origin})
+	if err != nil {
+		return res, q.failed(lane, e.Key+": "+err.Error(), err)
+	}
+	res.Run = &run
 	return res, nil
 }
 
@@ -958,43 +974,42 @@ func (q *Queue) triggered(f facts, projects []work.Snap) error {
 	if label == "" && bot == "" {
 		return nil
 	}
-	is := func(want string) func(string) bool {
-		return func(got string) bool { return want != "" && strings.EqualFold(got, want) }
-	}
 	for _, s := range projects {
 		for _, i := range s.Items {
-			key := strings.ToUpper(i.Key)
-			byLabel, byBot := slices.ContainsFunc(i.Labels, is(label)), slices.ContainsFunc(i.Assignees, is(bot))
-			if !byLabel && !byBot || s.Closed(i.StatusOptionID) || f.live(key) {
-				continue
-			}
-			if _, seen, err := q.triggers.Get(key); seen || err != nil {
-				if err != nil {
-					return err
-				}
-				continue
-			}
-			if _, n, err := q.entry(key); n >= 0 || err != nil {
-				if err != nil {
-					return err
-				}
-				continue
-			}
-			v, err := q.view(s, f)
-			if err != nil {
-				return err
-			}
-			e := QueueEntry{Key: key, Title: i.Title, Condition: QueueSlot, Added: q.now(), Source: "label"}
-			if !byLabel {
-				e.Source = "assignee"
-			}
-			if _, err := q.change(v, func(l *QueueLane) { v.insert(l, []QueueEntry{e}) }); err != nil {
-				return err
-			}
-			if err := q.triggers.Put(key, QueueTrigger{Key: key, At: e.Added}); err != nil {
+			if err := q.trigger(f, s, i, label, bot); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// trigger adds the item to its lane when its label or its assignee asks for it, one time for each key.
+func (q *Queue) trigger(f facts, s work.Snap, i source.Item, label, bot string) error {
+	is := func(want string) func(string) bool {
+		return func(got string) bool { return want != "" && strings.EqualFold(got, want) }
+	}
+	key := strings.ToUpper(i.Key)
+	byLabel, byBot := slices.ContainsFunc(i.Labels, is(label)), slices.ContainsFunc(i.Assignees, is(bot))
+	if !byLabel && !byBot || s.Closed(i.StatusOptionID) || f.live(key) {
+		return nil
+	}
+	if _, seen, err := q.triggers.Get(key); seen || err != nil {
+		return err
+	}
+	if _, n, err := q.entry(key); n >= 0 || err != nil {
+		return err
+	}
+	v, err := q.view(s, f)
+	if err != nil {
+		return err
+	}
+	e := QueueEntry{Key: key, Title: i.Title, Condition: QueueSlot, Added: q.now(), Source: "label"}
+	if !byLabel {
+		e.Source = "assignee"
+	}
+	if _, err := q.change(v, func(l *QueueLane) { v.insert(l, []QueueEntry{e}) }); err != nil {
+		return err
+	}
+	return q.triggers.Put(key, QueueTrigger{Key: key, At: e.Added})
 }

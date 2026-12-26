@@ -31,7 +31,7 @@ func (a *Autopilot) view(ctx context.Context, p work.Snap) (*view, []string, err
 	q := a.o.Queue
 	f, err := q.facts(ctx)
 	if err != nil {
-		q.o.Log.Debug("autopilot: what runs", "err", err)
+		q.o.Log.Debug("autopilot: what runs", "err", err) //nolint:sloglint // the line stays as it was
 	}
 	v, err := q.view(p, f)
 	if err != nil {
@@ -278,6 +278,22 @@ func (a *Autopilot) statusOf(ctx context.Context, p work.Snap, v *view, pins []s
 	}
 	st := AutopilotStatus{Project: id, Name: p.Summary.Title, Slots: a.o.Queue.Slots(r.Project), Since: r.Since, Plans: a.Plans(r),
 		Scope: r.Scope, AgentsMay: r.AgentsMay, RunsOn: a.o.Machine, AllPausedUntil: a.ahead(g.PausedUntil), ForecastEnd: a.forecast(v)}
+	a.fillSwitch(&st, r, g)
+	if st.Running, err = a.running(ctx, items, h); err != nil {
+		return none, err
+	}
+	st.Busy = len(st.Running)
+	taken := st.take(items)
+	st.MergedToday = a.mergedToday(items, h)
+	st.offer(v.candidates(pins, r.Scope), taken)
+	if r.Mode != modeOn {
+		st.Refusal = a.refusal(p)
+	}
+	return st, nil
+}
+
+// fillSwitch puts the state of the switch in st: the pause, the ask of an agent and the agents that hold.
+func (a *Autopilot) fillSwitch(st *AutopilotStatus, r QueueAutopilot, g QueueAutopilotGlobal) {
 	st.State, st.PausedBy, st.Until = a.line(r, g)
 	switch {
 	case st.PausedBy == "all":
@@ -290,19 +306,19 @@ func (a *Autopilot) statusOf(ctx context.Context, p work.Snap, v *view, pins []s
 	}
 	limits := a.limits()
 	if st.State == modeOn {
-		st.Note = a.heldNote(id, limits)
+		st.Note = a.heldNote(st.Project, limits)
 	}
 	st.Limited = limits
 	if a.o.Holds != nil {
-		st.Holds = a.o.Holds(id)
+		st.Holds = a.o.Holds(st.Project)
 	}
 	if a.o.Holds != nil {
-		st.Holds = a.o.Holds(id)
+		st.Holds = a.o.Holds(st.Project)
 	}
-	if st.Running, err = a.running(ctx, items, h); err != nil {
-		return none, err
-	}
-	st.Busy = len(st.Running)
+}
+
+// take puts the items that wait for you in st, and gives the keys that autopilot took.
+func (st *AutopilotStatus) take(items []QueueAutopilotItem) map[string]bool {
 	taken := map[string]bool{}
 	for _, i := range items {
 		taken[i.Key] = true
@@ -310,8 +326,12 @@ func (a *Autopilot) statusOf(ctx context.Context, p work.Snap, v *view, pins []s
 			st.NeedsYou = append(st.NeedsYou, AutopilotNeedsYou{Key: i.Key, Step: i.Step, Reason: i.Stop, Note: i.Note})
 		}
 	}
-	st.MergedToday = a.mergedToday(items, h)
-	for _, row := range v.candidates(pins, r.Scope) {
+	return taken
+}
+
+// offer counts the items of the scope that wait and that are ready, and puts the next ready items in st.
+func (st *AutopilotStatus) offer(rows []Row, taken map[string]bool) {
+	for _, row := range rows {
 		switch {
 		case row.Hold != "":
 			st.Waiting++
@@ -326,10 +346,6 @@ func (a *Autopilot) statusOf(ctx context.Context, p work.Snap, v *view, pins []s
 			}
 		}
 	}
-	if r.Mode != modeOn {
-		st.Refusal = a.refusal(p)
-	}
-	return st, nil
 }
 
 // runOf names the steps of an item: an item with no spec plans first.
