@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/fleet"
 
 	"github.com/oversire/cli/catalog"
@@ -43,7 +44,7 @@ type homeSettings struct {
 	feed     *docs.Book
 	desk     *vendors.Desk
 	accounts *vendors.Accounts
-	registry *provider.Registry
+	registry *vendors.Registry
 }
 
 // openSettings opens the book. A new book takes the values that the app has on this machine.
@@ -148,7 +149,7 @@ func accountPlan(s settings.Settings, c docs.Catalog) vendors.Plan {
 func (h *homeSettings) summaries(ctx context.Context) []settings.AccountSummary {
 	records := h.accounts.List()
 	var out []settings.AccountSummary
-	for _, layer := range []provider.Layer{provider.LayerTracker, provider.LayerCodeHost, provider.LayerCI} {
+	for _, layer := range []vendors.Layer{vendors.LayerTracker, vendors.LayerCodeHost, vendors.LayerCI} {
 		for _, d := range h.registry.Descriptors(layer) {
 			var ids, problems []string
 			caps := []string{}
@@ -252,14 +253,14 @@ func (h *homeSettings) projectSources(cat *catalog.Book, shared *agents.Catalog,
 				return branches[repo]
 			}
 			for _, id := range h.desk.Accounts() {
-				if h.desk.Layer(id) != provider.LayerCodeHost {
+				if h.desk.Layer(id) != vendors.LayerCodeHost {
 					continue
 				}
 				p, err := h.desk.Provider(ctx, id)
 				if err != nil {
 					continue
 				}
-				if host, ok := p.(provider.ChangeOpener); ok {
+				if host, ok := p.(code.ChangeOpener); ok {
 					branch, err := host.DefaultBranch(ctx, vendors.RepoRef{Account: id, Path: repo, URL: "https://github.com/" + repo})
 					if err == nil {
 						branches[repo] = branch

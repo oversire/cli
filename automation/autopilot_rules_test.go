@@ -12,7 +12,7 @@ import (
 
 	"github.com/oversire/cli/internal/flow/automation"
 	"github.com/oversire/cli/internal/flow/pace"
-	"github.com/oversire/cli/queue"
+	"github.com/oversire/cli/internal/flow/queue"
 	"github.com/oversire/cli/wire"
 )
 

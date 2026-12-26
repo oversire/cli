@@ -26,12 +26,13 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/flow/snap"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
-	"github.com/oversire/cli/launch"
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
@@ -40,7 +41,6 @@ import (
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
 var (

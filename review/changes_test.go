@@ -15,19 +15,19 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
 // codeHost is the fake code host that keeps the writes and can fail or hold one.

@@ -7,11 +7,12 @@ import (
 	"github.com/oversire/cli/internal/adapter/plane"
 	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/internal/tracker/builtin"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 )
 
 // providers is the registry of the vendors: one line for each adapter.
-func providers(env provider.Env, tickets *tracker.Store, web func() string) *provider.Registry {
+func providers(env provider.Env, tickets *tracker.Store, web func() string) *vendors.Registry {
 	gh := github.Env{Runner: env.Runner, Gates: env.Gates, CacheDir: env.CacheDir, Now: env.Now, Log: env.Log}
 	return provider.NewRegistry(
 		builtin.Descriptor(tickets, web),

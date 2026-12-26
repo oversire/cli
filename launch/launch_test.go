@@ -24,12 +24,13 @@ import (
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/flow/orders"
 	webserver "github.com/oversire/cli/internal/server"
 	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
-	"github.com/oversire/cli/launch"
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/poll"
@@ -39,7 +40,6 @@ import (
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
 var now = time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)

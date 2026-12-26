@@ -8,11 +8,13 @@ import (
 	"time"
 
 	"github.com/oversire/cli/events/eventstest"
+	"github.com/oversire/cli/internal/flow/views"
 	sessionbook "github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/usage/insights"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
 type noLog struct{}
@@ -97,7 +99,7 @@ func TestSearch(t *testing.T) {
 			if err := r.docs.PutRuns(t.Context(), "fake/app", []wire.CIRun{{ID: "7", DisplayTitle: "Paint the door", Status: "completed", Conclusion: "failure"}}); err != nil {
 				t.Fatal(err)
 			}
-			r.book.Add(work.NewSearch(r.board, r.docs, repos{providertest.NewFakeCI(), host}, session(), 50*time.Millisecond).Actions()...)
+			r.book.Add(views.NewSearch(r.board, r.docs, repos{providertest.NewFakeCI(), host}, session(), 50*time.Millisecond).Actions()...)
 			res, data := r.call("search.all", tc.args)
 			if res.Status != cmpStatus(tc.status) || res.Summary != tc.summary {
 				t.Fatalf("got %s %q, want %s %q %s", res.Status, res.Summary, cmpStatus(tc.status), tc.summary, res.Data)
@@ -182,7 +184,7 @@ func TestInsights(t *testing.T) {
 			found := searched{host, []provider.ChangeRequest{{URL: merged, UpdatedAt: "2026-10-03T12:00:00Z"},
 				{URL: "https://code.fake/fake/other/pull/9", UpdatedAt: "2026-10-02T12:00:00Z"}}}
 			board := work.NewBoard(work.Options{Docs: r.docs, Settings: r.settings, Store: r.store, Now: func() time.Time { return tc.now }})
-			r.book.Add(work.NewInsights(board, r.docs, hostRepos{found}, log, session()).Actions()...)
+			r.book.Add(insights.New(board, r.docs, hostRepos{found}, log, session()).Actions()...)
 			res, data := r.call("insights.summary", `{}`)
 			if res.Status != wire.AppCallOK || res.Summary != tc.summary {
 				t.Fatalf("got %s %q, want %q %s", res.Status, res.Summary, tc.summary, res.Data)

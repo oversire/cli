@@ -12,6 +12,7 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/agent/agents"
+	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
@@ -20,7 +21,9 @@ import (
 	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/flow/queue"
 	"github.com/oversire/cli/internal/flow/runbook"
+	"github.com/oversire/cli/internal/flow/worker"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/work"
 
 	"github.com/oversire/cli/internal/flow/pace"
 	"github.com/oversire/cli/internal/flow/snap"
@@ -28,11 +31,8 @@ import (
 	"github.com/oversire/cli/internal/session/questions"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
-	"github.com/oversire/cli/worker"
 )
 
 // buildStarts builds the launch desk, the snaps and the question board.

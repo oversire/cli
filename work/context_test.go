@@ -15,12 +15,14 @@ import (
 
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/queue"
+	"github.com/oversire/cli/internal/flow/views"
 	sessionbook "github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
 // deaf is a tracker that does not answer for relations.
@@ -48,18 +50,18 @@ func (c jobRepos) Jobs(_ context.Context, r wire.RunRef) ([]wire.CIJob, error) {
 type contextFacts struct {
 	sessions  map[string][]work.SessionFact
 	questions map[string][]sessionbook.QuestionFact
-	queue     map[string]work.QueueFact
+	queue     map[string]queue.QueueFact
 }
 
 func addContext(r *rig, in contextFacts) (jobCalls *int) {
 	jobCalls = new(int)
-	r.book.Add(work.NewContext(work.ContextOptions{
+	r.book.Add(views.NewContext(views.ContextOptions{
 		Board:     r.board,
 		Docs:      r.docs,
 		Relations: work.NewRelations(r.board, filepath.Join(r.t.TempDir(), "relations.json")),
 		Repos:     jobRepos{providertest.NewFakeCI(), jobCalls},
 		Bindings:  binding.NewIndex("mbp", nil),
-		Queue:     func(key string) (work.QueueFact, bool) { q, ok := in.queue[key]; return q, ok },
+		Queue:     func(key string) (queue.QueueFact, bool) { q, ok := in.queue[key]; return q, ok },
 		Sessions:  func(key string) []work.SessionFact { return in.sessions[key] },
 		Questions: func(key string) []sessionbook.QuestionFact { return in.questions[key] },
 		Orders:    fleet.NewCollection[wire.WorkOrder](r.store, "work-orders", device),
@@ -132,7 +134,7 @@ func TestContext(t *testing.T) {
 		{name: "all facts", key: "fake-3", setup: everything,
 			facts: contextFacts{sessions: map[string][]work.SessionFact{"FAKE-3": {session}},
 				questions: map[string][]sessionbook.QuestionFact{"FAKE-3": {{ID: "q1", Text: "Which door?", Items: 1, Via: wire.ViaForm, AskedAt: at}}},
-				queue:     map[string]work.QueueFact{"FAKE-3": {Project: "FAKE", Position: 1, Length: 2, Condition: "slot"}}},
+				queue:     map[string]queue.QueueFact{"FAKE-3": {Project: "FAKE", Position: 1, Length: 2, Condition: "slot"}}},
 			summary: "FAKE-3 In Progress · 1 PR · CI failed · 1 session · 1 question · queue 1 of 2 · blocked by FAKE-2",
 			want: `{"key":"FAKE-3","item":{"key":"FAKE-3","status":"In Progress","parent":"FAKE-2","body":"The door is open.\nClose it."},
 				"relations":[{"kind":"blockedBy","key":"FAKE-2","title":"Add the fake","done":false}],"blockers":["FAKE-2"],"areas":["cli"],

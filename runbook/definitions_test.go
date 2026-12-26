@@ -20,6 +20,9 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/launch"
+	"github.com/oversire/cli/internal/flow/runbook"
+	"github.com/oversire/cli/internal/tracker/work"
 
 	agentdir "github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/code/binding"
@@ -28,7 +31,6 @@ import (
 
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/poll"
@@ -37,7 +39,6 @@ import (
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
 var (
@@ -80,7 +81,7 @@ type defRig struct {
 	t      *testing.T
 	path   string
 	set    *settings.Book
-	books  *Definitions
+	books  *runbook.Definitions
 	acts   *action.Book
 	rows   *eventRows
 	agents []string
@@ -106,7 +107,7 @@ func (r *defRig) reopen() {
 	app := []settings.Project{{Identifier: "APP", Account: "ocral", ID: "p1"}}
 	src := webserver.ProjectSources{Projects: func() []settings.Project { return app }}
 	projects := webserver.NewProjectActions(set, src)
-	r.books = NewDefinitions(DefOptions{Settings: set, Projects: projects, Tracked: src.Projects, Machine: "mbp", Rows: r.rows,
+	r.books = runbook.NewDefinitions(runbook.DefOptions{Settings: set, Projects: projects, Tracked: src.Projects, Machine: "mbp", Rows: r.rows,
 		Agents: func() []string { return r.agents },
 		MakeAgent: func(_ context.Context, _ server.Who, d wire.AgentDef) error {
 			r.agents = append(r.agents, d.Name)
@@ -512,7 +513,7 @@ var t0 = time.Date(2026, 10, 29, 9, 0, 0, 0, time.UTC)
 
 // node is the engine of one machine, with a fake launcher and a fake session book.
 type node struct {
-	e *Engine
+	e *runbook.Engine
 	l *runbooktest.Launcher
 	c *runbooktest.Clock
 }
@@ -520,7 +521,7 @@ type node struct {
 func newNode(t *testing.T) *node {
 	b := runbooktest.NewBook()
 	n := &node{l: runbooktest.NewLauncher(b), c: runbooktest.NewClock(t0)}
-	n.e = NewEngine(NewStore(t.TempDir()), n.l, runbooktest.Picker("orca"), b, "mbp", func(context.Context, wire.RunbookRun) {}, n.c.Now)
+	n.e = runbook.NewEngine(runbook.NewStore(t.TempDir()), n.l, runbooktest.Picker("orca"), b, "mbp", func(context.Context, wire.RunbookRun) {}, n.c.Now)
 	return n
 }
 
@@ -558,10 +559,10 @@ func (n *node) done(t *testing.T, id, step string) {
 }
 
 // serveRuns gives the address of a server with the run routes of e, for the calls of caller. down makes it not answer.
-func serveRuns(t *testing.T, e *Engine, caller server.Caller, down *atomic.Bool) string {
+func serveRuns(t *testing.T, e *runbook.Engine, caller server.Caller, down *atomic.Bool) string {
 	t.Helper()
 	mux := http.NewServeMux()
-	for _, r := range NewRoutes(e, func() string { return "mbp" }).Routes() {
+	for _, r := range webserver.NewRunbookRuns(e, func() string { return "mbp" }).Routes() {
 		mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
 			if down.Load() {
 				panic(http.ErrAbortHandler)
@@ -598,8 +599,8 @@ type groupRig struct {
 	home, mini *node
 	down       *atomic.Bool // mini does not answer
 	machines   *fleet.Roster
-	books      *Definitions
-	starter    *Starter
+	books      *runbook.Definitions
+	starter    *runbook.Starter
 	edit       func(settings.Section, func(map[string]any))
 	must       func(error)
 }
@@ -676,7 +677,7 @@ func newGroupRig(t *testing.T) *groupRig {
 		Links: fleet.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device), Now: home.c.Now,
 		PlanBook: func(string) (wire.Runbook, error) { return wire.Runbook{}, errors.New("no book") }})
 
-	books := NewDefinitions(DefOptions{Settings: set, Rows: rows, Machine: "mbp", Agents: func() []string { return []string{"claude", "reviewer"} }})
+	books := runbook.NewDefinitions(runbook.DefOptions{Settings: set, Rows: rows, Machine: "mbp", Agents: func() []string { return []string{"claude", "reviewer"} }})
 	edit(settings.Projects, func(v map[string]any) {
 		runtime := object(v, "runtime")
 		runtime["agent"] = "claude"
@@ -685,7 +686,7 @@ func newGroupRig(t *testing.T) *groupRig {
 			{ID: "a", Name: "A", Agent: "reviewer", Prompt: "{done}"}, {ID: "b", Name: "B", Agent: "nobody", Prompt: "{done}"}}})
 		runtime["runbooks"] = plain(list)
 	})
-	starter := NewStarter(StartOptions{Desk: desk, Board: board, Books: books})
+	starter := runbook.NewStarter(runbook.StartOptions{Desk: desk, Board: board, Books: books})
 	return &groupRig{home: home, mini: mini, down: down, machines: machines, books: books, starter: starter, edit: edit, must: must}
 }
 
@@ -699,12 +700,12 @@ func abs(path string) string {
 func TestStarter(t *testing.T) {
 	g := newGroupRig(t)
 	home, mini, edit, starter, must := g.home, g.mini, g.edit, g.starter, g.must
-	start := func(key string, a RunAsk) (wire.RunbookRun, error) {
+	start := func(key string, a runbook.RunAsk) (wire.RunbookRun, error) {
 		return starter.Start(t.Context(), byPerson, key, a)
 	}
 
 	// Each step takes its agent. An agent that does not exist runs the default agent.
-	run, err := start("fake-1", RunAsk{Runbook: "mixed", Notes: "n", Origin: "cli"})
+	run, err := start("fake-1", runbook.RunAsk{Runbook: "mixed", Notes: "n", Origin: "cli"})
 	must(err)
 	run = home.run(t, run.ID)
 	if run.Item.Key != "FAKE-1" || run.Title != "Fix door 1" || run.Notes != "n" || run.Origin != "cli" ||
@@ -722,16 +723,16 @@ func TestStarter(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		key  string
-		ask  RunAsk
+		ask  runbook.RunAsk
 		want string // a part of the error, or "place workDir runbook step" of the run
 	}{
 		{name: "the runbook Ship", key: "FAKE-2", want: "tab " + abs("/code/fake/.wt/fake-2") + " ship implement"},
-		{name: "in a workspace, at a step", key: "FAKE-3", ask: RunAsk{In: "Workspace", At: "review"}, want: "  ship review"},
-		{name: "Plan reads the repo in place", key: "FAKE-4", ask: RunAsk{Runbook: "plan"}, want: "tab  plan plan"},
+		{name: "in a workspace, at a step", key: "FAKE-3", ask: runbook.RunAsk{In: "Workspace", At: "review"}, want: "  ship review"},
+		{name: "Plan reads the repo in place", key: "FAKE-4", ask: runbook.RunAsk{Runbook: "plan"}, want: "tab  plan plan"},
 		{name: "an open run", key: "FAKE-2", want: "FAKE-2 has the open run "},
-		{name: "unknown step", key: "FAKE-1", ask: RunAsk{At: "x"}, want: "Ship has no step x."},
-		{name: "unknown place", key: "FAKE-1", ask: RunAsk{In: "pane"}, want: "in is tab or workspace."},
-		{name: "unknown runbook", key: "FAKE-1", ask: RunAsk{Runbook: "x"}, want: "There is no runbook x."},
+		{name: "unknown step", key: "FAKE-1", ask: runbook.RunAsk{At: "x"}, want: "Ship has no step x."},
+		{name: "unknown place", key: "FAKE-1", ask: runbook.RunAsk{In: "pane"}, want: "in is tab or workspace."},
+		{name: "unknown runbook", key: "FAKE-1", ask: runbook.RunAsk{Runbook: "x"}, want: "There is no runbook x."},
 		{name: "unknown item", key: "FAKE-9", want: "FAKE-9"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -751,7 +752,7 @@ func TestStarter(t *testing.T) {
 
 	// The run goes to the machine of the sessions.
 	edit(settings.Sessions, func(v map[string]any) { v["sessions"] = "mini" })
-	run, err = start("FAKE-1", RunAsk{})
+	run, err = start("FAKE-1", runbook.RunAsk{})
 	must(err)
 	mini.run(t, run.ID)
 	if mini.l.Count() != 1 {
@@ -764,7 +765,7 @@ func TestStarter(t *testing.T) {
 		{"FAKE-3", "", "FAKE has no saved Orca workspace."},
 		{"FAKE-4", abs("/code/other"), abs("/code/other")},
 	} {
-		run, err = start(tc.key, RunAsk{Root: tc.root})
+		run, err = start(tc.key, runbook.RunAsk{Root: tc.root})
 		if err == nil {
 			run = mini.run(t, run.ID)
 		}

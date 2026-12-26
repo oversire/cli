@@ -17,6 +17,7 @@ import (
 	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/checks/testmap"
 	"github.com/oversire/cli/internal/checks/verify"
+	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/code/gitwatch"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
@@ -24,12 +25,11 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
 // ciCalls gives the CI the app calls of the action table.
@@ -252,7 +252,7 @@ type ciServe struct {
 	read     *ci.VendorReader
 	poller   *poll.Poller
 	plan     func() poll.Plan
-	changes  func(repo string) ([]provider.ChangeRequest, bool)
+	changes  func(repo string) ([]code.ChangeRequest, bool)
 	settings *settings.Book
 	oplog    *fleet.Records
 	device   func() string // the writer of the store ops
@@ -261,7 +261,7 @@ type ciServe struct {
 
 func ciOps(d ciServe) *ci.Ops {
 	return ci.NewOps(ci.OpsOptions{
-		Provider: func(_ context.Context, repo string) (provider.CIProvider, error) {
+		Provider: func(_ context.Context, repo string) (checks.CIProvider, error) {
 			if p, ok := d.poller.CI(repo); ok {
 				return p, nil
 			}
@@ -279,7 +279,7 @@ func ciOps(d ciServe) *ci.Ops {
 		ItemOf: func(repo string, r checks.CIRun) string {
 			links := d.plan().Links
 			open, _ := d.changes(repo)
-			links.Changes = map[string][]provider.ChangeRequest{repo: open}
+			links.Changes = map[string][]code.ChangeRequest{repo: open}
 			return links.OfRun(repo, r.Linked())
 		},
 		Index: d.index, Logs: d.logs, Read: d.read, Outputs: d.oplog, Now: time.Now,

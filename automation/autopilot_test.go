@@ -23,24 +23,24 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/automation"
+	"github.com/oversire/cli/internal/flow/launch"
+	"github.com/oversire/cli/internal/flow/queue"
+	"github.com/oversire/cli/internal/flow/runbook"
+	"github.com/oversire/cli/internal/tracker/work"
 
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/queue"
-	"github.com/oversire/cli/review"
-	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
 var (
@@ -200,7 +200,7 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 		mux.HandleFunc("GET /v1/runtimes", func(w http.ResponseWriter, _ *http.Request) {
 			server.WriteJSON(w, http.StatusOK, wire.DaemonRuntimesPage{Runtimes: []wire.DaemonRuntime{{ID: "orca", Reachable: true}}})
 		})
-		for _, route := range append(runbook.NewRoutes(m.engine, home).Routes(), webserver.NewReviewRoutes(m.reviews, webserver.ReviewDeps{Machines: views}).Routes()...) {
+		for _, route := range append(webserver.NewRunbookRuns(m.engine, home).Routes(), webserver.NewReviewRoutes(m.reviews, webserver.ReviewDeps{Machines: views}).Routes()...) {
 			mux.HandleFunc(route.Pattern, func(w http.ResponseWriter, req *http.Request) {
 				req = req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true}))
 				merge := strings.HasSuffix(req.URL.Path, "/merge")

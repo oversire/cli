@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	codereview "github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/peertest"
@@ -48,7 +49,7 @@ type landRig struct {
 	key    string
 	rv     review.PRRig
 	g      *fleet.Roster
-	l      *review.Landing
+	l      *codereview.Landing
 	looked chan struct{}
 	tick   chan time.Time
 	// The faults of mini. failPut fails the next PUT.
@@ -57,7 +58,7 @@ type landRig struct {
 
 // serveReviews serves the review routes of e to the caller, with no fault or with those of wrap. mbp is the home of
 // a group of one.
-func serveReviews(t *testing.T, e *review.Engine, d webserver.ReviewDeps, caller server.Caller, wrap func(http.Handler) http.Handler) (host string) {
+func serveReviews(t *testing.T, e *codereview.Engine, d webserver.ReviewDeps, caller server.Caller, wrap func(http.Handler) http.Handler) (host string) {
 	t.Helper()
 	mux := http.NewServeMux()
 	views := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &secrets{}, peertest.Remote{}, time.Now)
@@ -130,7 +131,7 @@ func (r *landRig) start() {
 	done := make(chan struct{})
 	looked, tick := make(chan struct{}, 100), make(chan time.Time)
 	r.looked, r.tick = looked, tick
-	l := review.NewLanding(review.LandingOptions{Board: r.p.board, Docs: r.p.docs, Settings: r.p.settings, Group: r.g,
+	l := codereview.NewLanding(codereview.LandingOptions{Board: r.p.board, Docs: r.p.docs, Settings: r.p.settings, Group: r.g,
 		ItemOf: func(_ string, c provider.ChangeRequest) string { return c.HeadRefName },
 		After: func(time.Duration) <-chan time.Time {
 			looked <- struct{}{}
@@ -171,7 +172,7 @@ func (r *landRig) ended(i int) {
 }
 
 // command merges pull request i with review.mergePR.
-func (r *landRig) command(i int, session string) review.LandResult {
+func (r *landRig) command(i int, session string) codereview.LandResult {
 	r.merge(i)
 	var caller *wire.MergeCaller
 	if session != "" {
@@ -249,7 +250,7 @@ func TestLanding(t *testing.T) {
 	}{
 		{name: "one of two merged", folders: two, run: func(r *landRig) {
 			r.start()
-			if res := r.command(0, ""); res != (review.LandResult{Key: "FAKE-2"}) {
+			if res := r.command(0, ""); res != (codereview.LandResult{Key: "FAKE-2"}) {
 				r.t.Errorf("got %+v", res)
 			}
 			r.look()
@@ -258,7 +259,7 @@ func TestLanding(t *testing.T) {
 		{name: "both merged by command", folders: two, run: func(r *landRig) {
 			r.start()
 			r.command(0, "")
-			if res := r.command(1, ""); res != (review.LandResult{Key: "FAKE-2", Merged: true, Done: true, Removed: true}) {
+			if res := r.command(1, ""); res != (codereview.LandResult{Key: "FAKE-2", Merged: true, Done: true, Removed: true}) {
 				r.t.Errorf("got %+v", res)
 			}
 			r.want(done, false)

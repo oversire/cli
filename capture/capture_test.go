@@ -19,9 +19,9 @@ import (
 	"github.com/oversire/cli/internal/flow/conduct"
 	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/flow/runbook"
+	"github.com/oversire/cli/internal/flow/worker"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/worker"
 )
 
 type book map[string]wire.DaemonSession

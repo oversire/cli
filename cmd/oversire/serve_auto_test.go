@@ -21,14 +21,19 @@ import (
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/gitwatch"
+	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/cleanup"
 	"github.com/oversire/cli/internal/flow/launch"
+	"github.com/oversire/cli/internal/flow/queue"
 	"github.com/oversire/cli/internal/flow/runbook"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/tracker/work"
 
 	"github.com/oversire/cli/internal/flow/automation"
 	webserver "github.com/oversire/cli/internal/server"
@@ -37,14 +42,10 @@ import (
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/queue"
-	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
 // The daemon with no app: a fake tracker and a fake runtime. An item with autopilot on starts, and a finished item
@@ -147,7 +148,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	statuses, err := f.Statuses(ctx, projects[0].Ref)
 	must(err)
 	// The jobs act only on a project that was read after they started.
-	must(book.PutProject(ctx, poll.TrackerRead{Summary: projects[0], StatusOptions: statuses, Items: items, Intake: []provider.IntakeItem{},
+	must(book.PutProject(ctx, poll.TrackerRead{Summary: projects[0], StatusOptions: statuses, Items: items, Intake: []source.IntakeItem{},
 		FetchedAt: time.Now().Add(time.Minute)}, nil))
 	for section, change := range map[settings.Section]func(map[string]any){
 		settings.Projects: func(v map[string]any) {
@@ -191,7 +192,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	runs := runbook.NewRuns(machines, starter, books)
 	cleaner := cleanup.NewCleaner(cleanup.Options{Board: board, Docs: book, Settings: set, Bindings: index, Desk: desk, Runs: runs, Group: machines,
 		Cmds: proc.Local{}, Watch: watch, Scanner: binding.NewScanner(watch, review.NewGit(proc.Local{}), gitwatch.ReadMark, launched.book, time.Now),
-		ItemOf: func(string, provider.ChangeRequest) string { return "" }, Log: quiet})
+		ItemOf: func(string, code.ChangeRequest) string { return "" }, Log: quiet})
 	runner, _, _, _ := openAutomations(automation.Deps{Board: board, Settings: set, Owns: func() bool { return true }, Log: quiet},
 		filepath.Join(dir, "data"), filepath.Join(dir, "app", "daemon"), automationParts{
 			runs:     func() map[string][]checks.CIRun { return nil },

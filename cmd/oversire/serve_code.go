@@ -9,6 +9,7 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/adapter/signedfile"
+	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/code/arbor"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/gitwatch"
@@ -19,10 +20,9 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/work"
 )
 
 // buildBindings builds the worktree bindings and the subscriber of the store ops.
@@ -109,7 +109,7 @@ type reviewServe struct {
 	docs     *docs.Book
 	settings *settings.Book
 	acts     *action.Book
-	itemOf   func(repo string, r provider.ChangeRequest) string
+	itemOf   func(repo string, r code.ChangeRequest) string
 	landing  *review.Landing
 	log      *slog.Logger
 }
@@ -120,11 +120,11 @@ func pullRequests(d reviewServe) *review.Changes {
 }
 
 // reviewItems gives the item key of a pull request from the links of the loaded projects.
-func reviewItems(plan func() poll.Plan, changes func(repo string) ([]provider.ChangeRequest, bool)) func(string, provider.ChangeRequest) string {
-	return func(repo string, r provider.ChangeRequest) string {
+func reviewItems(plan func() poll.Plan, changes func(repo string) ([]code.ChangeRequest, bool)) func(string, code.ChangeRequest) string {
+	return func(repo string, r code.ChangeRequest) string {
 		links := plan().Links
 		open, _ := changes(repo)
-		links.Changes = map[string][]provider.ChangeRequest{repo: open}
+		links.Changes = map[string][]code.ChangeRequest{repo: open}
 		return links.OfChange(repo, r)
 	}
 }

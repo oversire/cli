@@ -11,11 +11,12 @@ import (
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/flow/automation"
+	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/groom"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/fleet"
@@ -25,17 +26,15 @@ import (
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
-type oneTracker struct{ p provider.Provider }
+type oneTracker struct{ p vendors.Adapter }
 
-func (v oneTracker) Provider(context.Context, vendors.AccountID) (provider.Provider, error) {
+func (v oneTracker) Provider(context.Context, vendors.AccountID) (vendors.Adapter, error) {
 	return v.p, nil
 }
 func (oneTracker) Name(string) string          { return "Fake" }
@@ -89,7 +88,7 @@ func TestGroomCommands(t *testing.T) {
 	must(err)
 	statuses, err := f.Statuses(ctx, projects[0].Ref)
 	must(err)
-	must(book.PutProject(ctx, poll.TrackerRead{Summary: projects[0], StatusOptions: statuses, Items: items, Intake: []provider.IntakeItem{}, FetchedAt: now}, nil))
+	must(book.PutProject(ctx, poll.TrackerRead{Summary: projects[0], StatusOptions: statuses, Items: items, Intake: []source.IntakeItem{}, FetchedAt: now}, nil))
 	journal := groom.NewJournal(filepath.Join(dir, "groom"), automation.NewAdopter("", ""), func() time.Time { return now })
 	reviews := ai.NewOutputs(fleet.NewCollection[ai.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), time.Now)
 	grooms := groom.New(board, journal, reviews)

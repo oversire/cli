@@ -11,7 +11,6 @@ import (
 	"github.com/oversire/cli/catalog"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 )
 
@@ -21,14 +20,14 @@ func (fakeVendors) Accounts() []vendors.AccountID {
 	return []vendors.AccountID{{Provider: "fake-tracker", ID: "fake"}, {Provider: "fake-code", ID: "fake"}}
 }
 
-func (fakeVendors) Layer(id vendors.AccountID) provider.Layer {
+func (fakeVendors) Layer(id vendors.AccountID) vendors.Layer {
 	if id.Provider == "fake-tracker" {
-		return provider.LayerTracker
+		return vendors.LayerTracker
 	}
-	return provider.LayerCodeHost
+	return vendors.LayerCodeHost
 }
 
-func (fakeVendors) Provider(_ context.Context, id vendors.AccountID) (provider.Provider, error) {
+func (fakeVendors) Provider(_ context.Context, id vendors.AccountID) (vendors.Adapter, error) {
 	if id.Provider == "fake-tracker" {
 		return providertest.NewFakeTracker(), nil
 	}

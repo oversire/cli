@@ -15,12 +15,12 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/flow/queue"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/groom"
-	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/wire"
 )
 

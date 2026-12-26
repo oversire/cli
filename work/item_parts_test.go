@@ -10,8 +10,8 @@ import (
 
 	"github.com/oversire/cli/internal/adapter/signedfile"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
 // partsRig is a builtinRig with the item ABC-1 and the actions of the parts of an item. live holds the sessions.

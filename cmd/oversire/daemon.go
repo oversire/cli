@@ -21,10 +21,10 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/flow/orders"
+	"github.com/oversire/cli/internal/flow/worker"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/worker"
 )
 
 // daemonClient calls the loopback API of the local daemon, or the paired daemon of a CLI in client mode.

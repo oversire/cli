@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	codereview "github.com/oversire/cli/internal/code/review"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/review"
@@ -20,7 +21,7 @@ import (
 // writesRig is the home with the groups of FAKE-2 and of its sub-item FAKE-3, which is in progress.
 type writesRig struct {
 	*pulls
-	e    *review.Engine
+	e    *codereview.Engine
 	base string
 }
 

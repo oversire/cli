@@ -15,8 +15,10 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/usage"
 
 	"github.com/oversire/cli/action"
@@ -39,9 +41,7 @@ import (
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/work"
 )
 
 const (
@@ -185,7 +185,7 @@ func (d jobsServe) itemWork() map[string]automation.WorkState {
 	for _, repo := range plan.Repos {
 		links := plan.Links
 		list, _ := d.feed.Changes(repo.Path)
-		links.Changes = map[string][]provider.ChangeRequest{repo.Path: list}
+		links.Changes = map[string][]code.ChangeRequest{repo.Path: list}
 		for _, c := range list {
 			key := links.OfChange(repo.Path, c)
 			w := out[key]
@@ -262,7 +262,7 @@ func (d jobsServe) watched(repo string, run checks.CIRun) bool {
 		}
 	}
 	if list, ok := d.feed.Changes(repo); ok {
-		links.Changes = map[string][]provider.ChangeRequest{repo: list}
+		links.Changes = map[string][]code.ChangeRequest{repo: list}
 	}
 	return busy[links.OfRun(repo, run.Linked())]
 }
@@ -351,11 +351,11 @@ type commitFiles struct{ poller *poll.Poller }
 
 func (f commitFiles) CommitFiles(ctx context.Context, repo, sha string) ([]string, error) {
 	host, _ := f.poller.Host(repo)
-	r, ok := host.(provider.CommitFileReader)
+	r, ok := host.(code.CommitFileReader)
 	if !ok {
 		return nil, errors.New("No code host reads the files of " + repo + ".")
 	}
-	return r.CommitFiles(provider.WithUser(ctx), host.RepoRef(repo), sha)
+	return r.CommitFiles(vendors.WithUser(ctx), host.RepoRef(repo), sha)
 }
 
 // buildAI builds the AI engine.

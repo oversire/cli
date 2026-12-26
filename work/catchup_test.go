@@ -12,10 +12,10 @@ import (
 
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
 // journey builds event rows. ago is the time before the clock of the board.

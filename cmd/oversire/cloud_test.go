@@ -32,7 +32,6 @@ import (
 
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
@@ -640,8 +639,8 @@ const cloudSoonAndMore = 3 * time.Second
 // oneHost gives one code host for each account.
 type oneHost struct{ *providertest.FakeCodeHost }
 
-func (oneHost) Accounts() []vendors.AccountID          { return nil }
-func (oneHost) Layer(vendors.AccountID) provider.Layer { return provider.LayerCodeHost }
-func (h oneHost) Provider(context.Context, vendors.AccountID) (provider.Provider, error) {
+func (oneHost) Accounts() []vendors.AccountID         { return nil }
+func (oneHost) Layer(vendors.AccountID) vendors.Layer { return vendors.LayerCodeHost }
+func (h oneHost) Provider(context.Context, vendors.AccountID) (vendors.Adapter, error) {
 	return h.FakeCodeHost, nil
 }

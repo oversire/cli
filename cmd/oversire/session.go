@@ -21,10 +21,10 @@ import (
 	"github.com/coder/websocket"
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/flow/aijobs"
+	"github.com/oversire/cli/internal/flow/worker"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/worker"
 )
 
 const sessionUsage = `usage:

@@ -23,8 +23,8 @@ import (
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/flow/conduct"
 	"github.com/oversire/cli/internal/flow/pace"
+	"github.com/oversire/cli/internal/flow/worker"
 	sessionbook "github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/worker"
 )
 
 const workerUsage = `usage:

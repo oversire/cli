@@ -10,10 +10,10 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
 // noHealth is a tracker with epics and no epic health.

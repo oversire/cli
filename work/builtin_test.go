@@ -22,6 +22,7 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
 	sessionbook "github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/work"
 
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/settings"
@@ -36,7 +37,6 @@ import (
 
 	vendorbook "github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
 // linkedDesk gives the fake tracker for each account that is not the built-in one.

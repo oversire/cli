@@ -15,14 +15,14 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/icon"
-	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/internal/tracker/source"
 )
 
 func TestProjectLookAndIcon(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	dir := t.TempDir()
 	book := icon.NewBook(icon.Options{Data: dir, Changed: func() {}, Log: slog.New(slog.DiscardHandler),
-		Projects: func() []provider.Project { return []provider.Project{{Identifier: "ACME"}} },
+		Projects: func() []source.Project { return []source.Project{{Identifier: "ACME"}} },
 		Settings: func() settings.Settings { return settings.Settings{} }})
 	appDaemon(t, c, webserver.NewIconRoutes(book).Routes(func(h http.HandlerFunc) http.HandlerFunc { return h })...)
 	var img bytes.Buffer

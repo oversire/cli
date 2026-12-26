@@ -14,8 +14,10 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/views"
 	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
@@ -24,7 +26,6 @@ import (
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
 var now = time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
@@ -196,7 +197,7 @@ func (r *rig) actions(dir string, clock func() time.Time) {
 	r.book.Add(writes.Intake.Actions()...)
 	r.book.Add(writes.Items.Actions()...)
 	machines := func() []wire.GroupMember { return []wire.GroupMember{{Machine: "mbp"}, {Machine: "mba"}} }
-	r.book.Add(work.NewPeople(r.board, r.docs, repos{providertest.NewFakeCI(), providertest.NewFakeCodeHost()}, machines).Actions()...)
+	r.book.Add(views.NewPeople(r.board, r.docs, repos{providertest.NewFakeCI(), providertest.NewFakeCodeHost()}, machines).Actions()...)
 }
 
 // track adds a repo to the tracked repos.

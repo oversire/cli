@@ -6,19 +6,27 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/code"
+	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/automation"
+	"github.com/oversire/cli/internal/flow/launch"
+	"github.com/oversire/cli/internal/flow/planner"
+	"github.com/oversire/cli/internal/flow/queue"
+	"github.com/oversire/cli/internal/flow/runbook"
+	"github.com/oversire/cli/internal/flow/worker"
 	"github.com/oversire/cli/internal/session/ask"
+	"github.com/oversire/cli/internal/tracker/enhance"
+	"github.com/oversire/cli/internal/tracker/groom"
+	"github.com/oversire/cli/internal/tracker/work"
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/catalog"
-	"github.com/oversire/cli/enhance"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/events"
-	"github.com/oversire/cli/groom"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/adapter/zaiquota"
 	"github.com/oversire/cli/internal/agent/accountimport"
@@ -56,18 +64,11 @@ import (
 	"github.com/oversire/cli/internal/usage/prices"
 	"github.com/oversire/cli/internal/usage/transcript"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
-	"github.com/oversire/cli/planner"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/queue"
-	"github.com/oversire/cli/review"
-	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/work"
-	"github.com/oversire/cli/worker"
 )
 
 // named is a part of the serve role with its name in the order lists.
@@ -220,7 +221,7 @@ type parts struct {
 	queued          *queueJob
 	polled          chan struct{}
 	feed            *docs.Book
-	registry        *provider.Registry
+	registry        *vendors.Registry
 	vendorAccounts  *vendors.Accounts
 	vendorInstaller *vendors.Installer
 	providerEnv     provider.Env
@@ -243,7 +244,7 @@ type parts struct {
 	hasDocs    func() bool
 	cloudHints *homeHints
 	plan       func() poll.Plan
-	itemOf     func(string, provider.ChangeRequest) string
+	itemOf     func(string, code.ChangeRequest) string
 	landing    *review.Landing
 	keepers    *ci.Keepers
 	hookPlan   func() (poll.Plan, bool)

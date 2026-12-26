@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/wire"
 )
@@ -25,7 +26,7 @@ func TestRuns(t *testing.T) {
 		}}
 		runtime["runbooks"] = append(list, plain([]wire.Runbook{gated})...)
 	})
-	runs := NewRuns(g.machines, g.starter, g.books)
+	runs := runbook.NewRuns(g.machines, g.starter, g.books)
 	book := action.NewBook(action.Options{Machine: "mbp"})
 	book.Add(runs.Actions()...)
 

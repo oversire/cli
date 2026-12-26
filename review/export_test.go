@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/code/review/reviewtest"
 	"github.com/oversire/cli/wire"
 )
@@ -13,7 +14,7 @@ import (
 // PRRig is an engine on a workspace for the tests of the landing. With folders, the group of the key has a review in pull
 // request mode: one repo fake/<folder> and one pull request from number 2 for each folder.
 type PRRig struct {
-	Engine *Engine
+	Engine *review.Engine
 	Group  string
 	PRs    []wire.ReviewPR
 	// Work puts a session that works into the group.
@@ -51,7 +52,7 @@ func NewPRRig(t *testing.T, key string, folders ...string) PRRig {
 }
 
 // NewFoldRig is an engine on a workspace with a group of key and of each part. Each part is bound to key.
-func NewFoldRig(t *testing.T, key string, parts ...string) *Engine {
+func NewFoldRig(t *testing.T, key string, parts ...string) *review.Engine {
 	t.Helper()
 	w, b := reviewtest.PartsWS(t, key, parts...)
 	return boundRig(t, b, w.Root).Engine

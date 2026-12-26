@@ -11,12 +11,16 @@ import (
 
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/launch"
+	"github.com/oversire/cli/internal/flow/planner"
 	"github.com/oversire/cli/internal/flow/queue"
 	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
 
 	goruntime "runtime"
@@ -49,11 +53,8 @@ import (
 	"github.com/oversire/cli/internal/notify/problems"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/launch"
-	"github.com/oversire/cli/planner"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
 
 	"github.com/oversire/cli/internal/checks/verify"
@@ -604,7 +605,7 @@ func (d needsServe) repos() (out []needs.Repo) {
 		runs, _ := d.feed.Runs(repo.Path)
 		prs, _ := d.feed.Changes(repo.Path)
 		links := plan.Links
-		links.Changes = map[string][]provider.ChangeRequest{repo.Path: prs}
+		links.Changes = map[string][]code.ChangeRequest{repo.Path: prs}
 		out = append(out, needs.Repo{Path: repo.Path, Runs: runs, PRs: prs,
 			ItemOf: func(r checks.CIRun) string { return links.OfRun(repo.Path, r.Linked()) }})
 	}
@@ -616,7 +617,7 @@ func (d needsServe) mentions() (out []needs.Mention) {
 	if err != nil {
 		d.log.Warn("needs: read the activity", "err", err)
 	}
-	items := map[string]provider.Item{}
+	items := map[string]source.Item{}
 	for _, s := range d.projects() {
 		for _, i := range s.Items {
 			items[s.Summary.Ref.StoreKey()+"|"+i.ID] = i
@@ -795,7 +796,7 @@ func (d noticesServe) takesAgain(repo, run string) bool {
 func (d noticesServe) itemOfRun(repo string, r checks.CIRun) string {
 	links := d.plan().Links
 	prs, _ := d.feed.Changes(repo)
-	links.Changes = map[string][]provider.ChangeRequest{repo: prs}
+	links.Changes = map[string][]code.ChangeRequest{repo: prs}
 	return links.OfRun(repo, r.Linked())
 }
 
@@ -811,8 +812,8 @@ func (d noticesServe) item(key string) (notices.Item, bool) {
 	open := false
 	for _, repo := range d.plan().Repos {
 		prs, _ := d.feed.Changes(repo.Path)
-		links.Changes = map[string][]provider.ChangeRequest{repo.Path: prs}
-		open = open || slices.ContainsFunc(prs, func(c provider.ChangeRequest) bool {
+		links.Changes = map[string][]code.ChangeRequest{repo.Path: prs}
+		open = open || slices.ContainsFunc(prs, func(c code.ChangeRequest) bool {
 			return strings.EqualFold(c.State, "open") && strings.EqualFold(links.OfChange(repo.Path, c), it.Item.Key)
 		})
 	}
@@ -822,13 +823,13 @@ func (d noticesServe) item(key string) (notices.Item, bool) {
 		Changes:   open,
 		Startable: !unplanned && launch.SavedRoot(d.settings(), it.Project) != "",
 		Done: func(status string) bool {
-			i := slices.IndexFunc(it.Project.StatusOptions, func(o provider.StatusOption) bool { return strings.EqualFold(o.Name, status) })
+			i := slices.IndexFunc(it.Project.StatusOptions, func(o source.StatusOption) bool { return strings.EqualFold(o.Name, status) })
 			if i < 0 {
 				return false
 			}
 			moved := it
 			moved.Item.StatusOptionID = it.Project.StatusOptions[i].ID
-			return d.board.Category(moved) == provider.StatusDone
+			return d.board.Category(moved) == source.StatusDone
 		},
 	}, true
 }

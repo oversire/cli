@@ -25,11 +25,11 @@ import (
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker"
 	oversire "github.com/oversire/cli/internal/tracker/builtin"
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
 	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
 const (

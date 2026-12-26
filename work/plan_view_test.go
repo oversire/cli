@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
 func TestProjectPlanView(t *testing.T) {

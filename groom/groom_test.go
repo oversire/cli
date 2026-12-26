@@ -14,9 +14,10 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/flow/automation"
+	"github.com/oversire/cli/internal/tracker/groom"
+	"github.com/oversire/cli/internal/tracker/work"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/groom"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
@@ -30,7 +31,6 @@ import (
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
 // tracker is the fake tracker with the intake writes of a real one. It records each write.

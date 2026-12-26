@@ -16,12 +16,12 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/flow/conduct"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/internal/usage"
-	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/wire"
 )
 

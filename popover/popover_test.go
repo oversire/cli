@@ -14,12 +14,12 @@ import (
 	"github.com/oversire/cli/internal/notify/notices"
 	"github.com/oversire/cli/internal/notify/popover"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
 var now = time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)

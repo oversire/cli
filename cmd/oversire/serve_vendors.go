@@ -18,18 +18,19 @@ import (
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/cli/selfupdate"
+	"github.com/oversire/cli/internal/code"
+	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/queue"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/queue"
-	"github.com/oversire/cli/review"
 )
 
 // buildMirror builds the mirror.
@@ -67,7 +68,7 @@ func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 	// to another host.
 	providerEnv := provider.Env{
 		HTTP:   &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		Runner: proc.Local{}, Gates: provider.NewGates(provider.GatesOptions{}), CacheDir: filepath.Join(data, "provider"),
+		Runner: proc.Local{}, Gates: vendors.NewGates(vendors.GatesOptions{}), CacheDir: filepath.Join(data, "provider"),
 		Now: time.Now, Log: c.log,
 	}
 	registry := providers(providerEnv, dbs.tickets, web.Get)
@@ -141,7 +142,7 @@ func (c *cli) buildPoller(ctx context.Context, p *parts) error {
 	var keepers *ci.Keepers
 	p.poller = poll.New(poll.Config{Registry: registry, Env: providerEnv, Accounts: vendorAccounts.List, Desk: desk, Plan: plan,
 		Docs: feed, Rows: rows, Cursors: poll.OpenCursors(filepath.Join(data, "poll-cursors.json")), Machine: cfg.Machine,
-		Observe: func(repo string, runs []checks.CIRun, open []provider.ChangeRequest) {
+		Observe: func(repo string, runs []checks.CIRun, open []code.ChangeRequest) {
 			heads := make([]ci.Head, len(open))
 			for i, pr := range open {
 				heads[i] = ci.Head{SHA: pr.HeadSHA, Number: pr.Number}

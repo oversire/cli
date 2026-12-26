@@ -15,13 +15,13 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
 // relTracker is a tracker whose relations the test sets. It records who asked for each key.
