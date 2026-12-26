@@ -371,8 +371,8 @@ func (x *Context) item(ctx context.Context, f *facts, s twork.Snap, it twork.Ite
 	if err != nil {
 		f.Notes = append(f.Notes, "The code areas did not load: "+err.Error())
 	}
-	for _, a := range areas {
-		if strings.EqualFold(a.Item.Key, f.Key) {
+	for _, id := range slices.Sorted(maps.Keys(areas)) {
+		if a := areas[id]; strings.EqualFold(a.Item.Key, f.Key) {
 			f.Areas = append(f.Areas, a.Areas...)
 		}
 	}
