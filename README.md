@@ -2127,6 +2127,7 @@ The layout:
 | `internal/flow/pace` | The types of the pace of the agent accounts and the pace rule of a prompt. |
 | `internal/flow/runbook` | The types of the runbook runs and of the runbooks of a project. |
 | `internal/flow/snap` | The types of the screenshot baskets of the home. |
+| `internal/flow/planner` | The signals of the Planner: the changed paths of each item and the area candidates of each repository. |
 | `internal/flow/launch` | The types of a start of a session: a new session, its choices and the agent link of an item. |
 | `internal/tracker/work` | The work on items: projects, items, epics, intake, the plan, the catch-up, their writes and their answer types. |
 | `internal/code/wtgroup` | The folders of a worktree group. |
