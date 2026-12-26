@@ -1,4 +1,4 @@
-package projecticon
+package icon
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/provider"
+	trackersource "github.com/oversire/cli/internal/tracker/source"
 )
 
 const (
@@ -77,7 +77,7 @@ func linked(links []string) (repos, orgs []source) {
 }
 
 // sources gives the sources of the choice of a project, best first. The letter is last.
-func (b *Book) sources(key string, p provider.Project, local settings.ProjectSettings) []source {
+func (b *Book) sources(key string, p trackersource.Project, local settings.ProjectSettings) []source {
 	var tracker []source
 	if l := p.Logo; l != nil && l.Value != "" {
 		switch l.Kind {
@@ -122,7 +122,7 @@ func (b *Book) sources(key string, p provider.Project, local settings.ProjectSet
 }
 
 // current gives the first source that has an image now.
-func (b *Book) current(key string, p provider.Project, local settings.ProjectSettings) source {
+func (b *Book) current(key string, p trackersource.Project, local settings.ProjectSettings) source {
 	for _, s := range b.sources(key, p, local) {
 		if s.kind == emojiSource || s.kind == letterSource {
 			return s
@@ -176,7 +176,7 @@ func (b *Book) Sync(ctx context.Context) {
 		err := config.WriteJSON(b.index(), b.tried)
 		b.mu.Unlock()
 		if err != nil {
-			b.o.Log.Warn("project icons: keep the index", "err", err)
+			b.o.Log.WarnContext(ctx, "project icons: keep the index", "err", err)
 		}
 	}
 	if changed {
@@ -213,7 +213,7 @@ func (b *Book) syncProject(ctx context.Context, key string, sources []source) (c
 		}
 		fetched = true
 		if err := b.fetch(ctx, src); err != nil {
-			b.o.Log.Debug("project icon", "project", key, "kind", string(src.kind), "err", err)
+			b.o.Log.DebugContext(ctx, "project icon", "project", key, "kind", string(src.kind), "err", err)
 			if missing == nil {
 				break // the old image stays
 			}

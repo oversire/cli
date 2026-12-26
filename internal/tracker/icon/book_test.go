@@ -1,4 +1,4 @@
-package projecticon_test
+package icon_test
 
 import (
 	"bytes"
@@ -19,10 +19,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/projecticon"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/icon"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 var (
@@ -74,10 +75,10 @@ func (g gh) Run(_ context.Context, _ string, args []string, _ []byte) ([]byte, [
 	return raw, nil, err
 }
 
-func newBook(t *testing.T, o projecticon.Options, p provider.Project, local settings.ProjectSettings) *projecticon.Book {
+func newBook(t *testing.T, o icon.Options, p source.Project, local settings.ProjectSettings) *icon.Book {
 	t.Helper()
 	p.Identifier = "ACME"
-	o.Projects = func() []provider.Project { return []provider.Project{p} }
+	o.Projects = func() []source.Project { return []source.Project{p} }
 	o.Settings = func() settings.Settings {
 		return settings.Settings{Projects: settings.ProjectsSettings{Settings: map[string]settings.ProjectSettings{"ACME": local}}}
 	}
@@ -91,10 +92,10 @@ func newBook(t *testing.T, o projecticon.Options, p provider.Project, local sett
 		o.Fetcher = &web{}
 	}
 	if o.Hosts == nil {
-		o.Hosts = func(wire.ProjectRef) []string { return nil }
+		o.Hosts = func(vendors.ProjectRef) []string { return nil }
 	}
 	o.Changed, o.Log = func() {}, slog.New(slog.DiscardHandler)
-	return projecticon.NewBook(o)
+	return icon.NewBook(o)
 }
 
 func TestProjectIcon(t *testing.T) {
@@ -112,7 +113,7 @@ func TestProjectIcon(t *testing.T) {
 		{"large pixels", pngOf(red, 1025), false},
 	} {
 		t.Run("upload "+tc.name, func(t *testing.T) {
-			b := newBook(t, projecticon.Options{}, provider.Project{}, settings.ProjectSettings{})
+			b := newBook(t, icon.Options{}, source.Project{}, settings.ProjectSettings{})
 			err := b.Upload("ACME", tc.raw)
 			raw, has := b.Image("acme", false)
 			if (err == nil) != tc.ok || has != tc.ok {
@@ -122,14 +123,14 @@ func TestProjectIcon(t *testing.T) {
 				if _, err := png.Decode(bytes.NewReader(raw)); err != nil {
 					t.Fatal(err)
 				}
-				if b.Looks()["ACME"].Mark != wire.MarkImage || b.Remove("ACME") != nil || b.Looks()["ACME"].Mark != wire.MarkLetter {
+				if b.Looks()["ACME"].Mark != icon.MarkImage || b.Remove("ACME") != nil || b.Looks()["ACME"].Mark != icon.MarkLetter {
 					t.Fatal(b.Looks())
 				}
 			}
 		})
 	}
 
-	logo := &provider.ProjectLogo{Kind: "image", Value: "https://tracker.example/logo.png"}
+	logo := &source.ProjectLogo{Kind: "image", Value: "https://tracker.example/logo.png"}
 	remote := &web{images: map[string][]byte{logo.Value: pngOf(green, 8), "https://avatars.example/acme?s=128": pngOf(yellow, 8)}}
 	hub := gh{
 		"users/acme": map[string]string{"avatar_url": "https://avatars.example/acme"},
@@ -137,26 +138,26 @@ func TestProjectIcon(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, icon string
-		logo       *provider.ProjectLogo
+		logo       *source.ProjectLogo
 		links      []string
 		upload     bool
 		mark       string
 		want       color.RGBA
 	}{
-		{name: "upload first", upload: true, logo: logo, links: []string{"acme/app"}, mark: wire.MarkImage, want: red},
-		{name: "then the tracker", logo: logo, links: []string{"acme/app"}, mark: wire.MarkImage, want: green},
-		{name: "then the repo", links: []string{"acme/app"}, mark: wire.MarkImage, want: blue},
-		{name: "then the org", links: []string{"acme/none"}, mark: wire.MarkImage, want: yellow},
-		{name: "a bad tracker image", logo: &provider.ProjectLogo{Kind: "image", Value: "http://tracker.example/logo.png"}, mark: wire.MarkLetter},
-		{name: "tracker emoji", logo: &provider.ProjectLogo{Kind: "emoji", Value: "🚀"}, links: []string{"acme"}, mark: wire.MarkEmoji},
-		{name: "choice org", icon: "org:acme", logo: logo, upload: true, mark: wire.MarkImage, want: yellow},
-		{name: "choice repo", icon: "repo:acme/app", logo: logo, mark: wire.MarkImage, want: blue},
-		{name: "choice tracker", icon: "tracker", logo: logo, upload: true, mark: wire.MarkImage, want: green},
-		{name: "choice letter", icon: "letter", logo: logo, upload: true, mark: wire.MarkLetter},
-		{name: "choice upload with none", icon: "upload", logo: logo, mark: wire.MarkLetter},
+		{name: "upload first", upload: true, logo: logo, links: []string{"acme/app"}, mark: icon.MarkImage, want: red},
+		{name: "then the tracker", logo: logo, links: []string{"acme/app"}, mark: icon.MarkImage, want: green},
+		{name: "then the repo", links: []string{"acme/app"}, mark: icon.MarkImage, want: blue},
+		{name: "then the org", links: []string{"acme/none"}, mark: icon.MarkImage, want: yellow},
+		{name: "a bad tracker image", logo: &source.ProjectLogo{Kind: "image", Value: "http://tracker.example/logo.png"}, mark: icon.MarkLetter},
+		{name: "tracker emoji", logo: &source.ProjectLogo{Kind: "emoji", Value: "🚀"}, links: []string{"acme"}, mark: icon.MarkEmoji},
+		{name: "choice org", icon: "org:acme", logo: logo, upload: true, mark: icon.MarkImage, want: yellow},
+		{name: "choice repo", icon: "repo:acme/app", logo: logo, mark: icon.MarkImage, want: blue},
+		{name: "choice tracker", icon: "tracker", logo: logo, upload: true, mark: icon.MarkImage, want: green},
+		{name: "choice letter", icon: "letter", logo: logo, upload: true, mark: icon.MarkLetter},
+		{name: "choice upload with none", icon: "upload", logo: logo, mark: icon.MarkLetter},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			b := newBook(t, projecticon.Options{Fetcher: remote, GitHub: hub}, provider.Project{Logo: tc.logo},
+			b := newBook(t, icon.Options{Fetcher: remote, GitHub: hub}, source.Project{Logo: tc.logo},
 				settings.ProjectSettings{Icon: tc.icon, GitHub: tc.links})
 			if tc.upload {
 				if err := b.Upload("ACME", pngOf(red, 8)); err != nil {
@@ -168,7 +169,7 @@ func TestProjectIcon(t *testing.T) {
 				t.Fatalf("%+v", got)
 			}
 			raw, ok := b.Image("ACME", false)
-			if ok != (tc.mark == wire.MarkImage) {
+			if ok != (tc.mark == icon.MarkImage) {
 				t.Fatal(ok)
 			}
 			if ok {
@@ -182,8 +183,8 @@ func TestProjectIcon(t *testing.T) {
 
 	// The fetcher trusts the hosts of the tracker account.
 	tracker := &web{}
-	newBook(t, projecticon.Options{Fetcher: tracker, Hosts: func(wire.ProjectRef) []string { return []string{"tracker.local"} }},
-		provider.Project{}, settings.ProjectSettings{}).Sync(t.Context())
+	newBook(t, icon.Options{Fetcher: tracker, Hosts: func(vendors.ProjectRef) []string { return []string{"tracker.local"} }},
+		source.Project{}, settings.ProjectSettings{}).Sync(t.Context())
 	if !slices.Equal(tracker.trusted, []string{"tracker.local"}) {
 		t.Fatal(tracker.trusted)
 	}
@@ -193,18 +194,18 @@ func TestProjectIcon(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(app, "ACME.png"), pngOf(red, 8), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	old := newBook(t, projecticon.Options{}, provider.Project{}, settings.ProjectSettings{Icon: "letter"})
+	old := newBook(t, icon.Options{}, source.Project{}, settings.ProjectSettings{Icon: "letter"})
 	if err := old.ImportUploads(app); err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	for _, r := range old.Routes(func(h http.HandlerFunc) http.HandlerFunc { return h }) {
+	for _, r := range server.NewIconRoutes(old).Routes(func(h http.HandlerFunc) http.HandlerFunc { return h }) {
 		mux.HandleFunc(r.Pattern, r.Handle)
 	}
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	next := newBook(t, projecticon.Options{}, provider.Project{}, settings.ProjectSettings{})
-	if n, offline, err := next.TakeHome(t.Context(), srv.URL, "t"); n != 1 || offline || err != nil {
+	next := newBook(t, icon.Options{}, source.Project{}, settings.ProjectSettings{})
+	if n, offline, err := server.NewIconRoutes(next).TakeHome(t.Context(), srv.URL, "t"); n != 1 || offline || err != nil {
 		t.Fatal(n, offline, err)
 	}
 	if _, ok := next.Image("ACME", true); !ok {

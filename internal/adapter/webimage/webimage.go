@@ -14,6 +14,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/oversire/cli/internal/tracker/icon"
 )
 
 const (
@@ -21,18 +23,17 @@ const (
 	timeout     = 30 * time.Second // of one dial
 )
 
-var (
-	errPrivate = errors.New("the image is not at a public address")
-	errImage   = errors.New("The image is a PNG or a JPEG of at most 1 MB and 1024 x 1024 pixels.")
-)
+var errPrivate = errors.New("the image is not at a public address")
 
-// Fetcher gets images.
+// Fetcher gets images. It implements icon.Fetcher.
 type Fetcher struct {
 	transport http.RoundTripper
 
 	mu      sync.Mutex
 	allowed map[string]bool // the trusted hosts
 }
+
+var _ icon.Fetcher = (*Fetcher)(nil)
 
 func New() *Fetcher {
 	f := &Fetcher{allowed: map[string]bool{}}
@@ -74,7 +75,7 @@ func (f *Fetcher) Fetch(ctx context.Context, address string) ([]byte, error) {
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxDownload+1))
 	if err == nil && len(raw) > maxDownload {
-		err = errImage
+		err = icon.ErrImage
 	}
 	return raw, err
 }

@@ -29,10 +29,10 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/questions"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/icon"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/problems"
-	"github.com/oversire/cli/projecticon"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
 
@@ -297,7 +297,7 @@ type forwarder interface {
 }
 
 // serveWebPrefs adds the routes and gives the tasks, the problems and the icons.
-func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]named[func(context.Context) error], *problems.Set, *projecticon.Book) {
+func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]named[func(context.Context) error], *problems.Set, *webserver.IconRoutes) {
 	self := d.cfg.Machine()
 	isHome := func() bool { _, _, home := d.store.MirrorHome(); return home }
 	if c.logBook != nil {
@@ -346,7 +346,7 @@ func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]named[func(conte
 	)
 	d.srv.Handle(set.Routes()...)
 
-	icons := projecticon.NewBook(projecticon.Options{
+	icons := icon.NewBook(icon.Options{
 		Data: d.data, Projects: d.catalog.Tracked, Settings: d.home.book.Now, GitHub: c.cmds, Fetcher: webimage.New(), Log: c.log,
 		Hosts: func(ref wire.ProjectRef) (out []string) {
 			for _, r := range d.accounts.List() {
@@ -371,14 +371,15 @@ func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]named[func(conte
 			c.log.Warn("project icons: import the uploads of the app", "err", err)
 		}
 	}
-	d.srv.Handle(icons.Routes(d.forward.Wrap)...)
+	iconRoutes := webserver.NewIconRoutes(icons)
+	d.srv.Handle(iconRoutes.Routes(d.forward.Wrap)...)
 	d.home.book.Watch(func(s []settings.Section) {
 		if slices.Contains(s, settings.Projects) {
 			icons.Kick()
 			d.signals.Changed(webserver.SignalLooks)
 		}
 	})
-	return []named[func(context.Context) error]{{"problems", set.Run}, {"icons", icons.Run}}, set, icons
+	return []named[func(context.Context) error]{{"problems", set.Run}, {"icons", icons.Run}}, set, iconRoutes
 }
 
 // saveLogLevel keeps the log level in the config.

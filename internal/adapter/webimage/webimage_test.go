@@ -2,6 +2,7 @@ package webimage_test
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/internal/adapter/webimage"
+	"github.com/oversire/cli/internal/tracker/icon"
 )
 
 type roundTrip func(*http.Request) (*http.Response, error)
@@ -56,7 +58,7 @@ func TestFetch(t *testing.T) {
 	}{
 		{name: "an image", address: "https://a.example/x", status: 200, size: 10},
 		{name: "the largest image", address: "https://a.example/x", status: 200, size: limit},
-		{name: "too large", address: "https://a.example/x", status: 200, size: limit + 1, err: "The image is a PNG or a JPEG"},
+		{name: "too large", address: "https://a.example/x", status: 200, size: limit + 1, err: icon.ErrImage.Error()},
 		{name: "a status", address: "https://a.example/x", status: 404, err: "the image answered 404"},
 		{name: "not HTTPS", address: "http://a.example/x", status: 200, err: "the image address is not HTTPS"},
 		{name: "a redirect to HTTP", address: "https://a.example/x", status: 302, location: "http://a.example/y",
@@ -77,7 +79,7 @@ func TestFetch(t *testing.T) {
 			if tc.err == "" && (err != nil || len(raw) != tc.size) || tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)) {
 				t.Fatal(len(raw), err)
 			}
-			if tc.name == "too many redirects" && calls != 6 {
+			if tc.name == "too large" && !errors.Is(err, icon.ErrImage) || tc.name == "too many redirects" && calls != 6 {
 				t.Fatal(calls, err)
 			}
 		})

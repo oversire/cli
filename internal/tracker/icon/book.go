@@ -1,6 +1,6 @@
-// Package projecticon gives how each project shows: its image, emoji or letter (OVERSIRE-1318). The rules of the
+// Package icon gives how each project shows: its image, emoji or letter (OVERSIRE-1318). The rules of the
 // source are those of the project icons of the app.
-package projecticon
+package icon
 
 import (
 	"bytes"
@@ -24,22 +24,42 @@ import (
 
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	trackersource "github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/vendors"
 )
 
+// Values of ProjectLook.Mark.
 const (
-	maxUpload     = 1 << 20
+	MarkImage  = "image"
+	MarkEmoji  = "emoji"
+	MarkLetter = "letter"
+)
+
+// ProjectLook is how a project shows (project-look.json ProjectLook).
+type ProjectLook struct {
+	Mark   string `json:"mark"`
+	Emoji  string `json:"emoji,omitempty"`
+	Color  string `json:"color,omitempty"` // #RRGGBB of the letter; empty: the page picks one
+	Hidden bool   `json:"hidden,omitempty"`
+	Muted  bool   `json:"muted,omitempty"`
+	Rev    string `json:"rev,omitempty"` // changes with the image
+}
+
+const (
+	MaxUpload     = 1 << 20 // the most bytes of a picture of the user
 	maxUploadSide = 1024
 	maxRemoteSide = 4096
 	maxAge        = 24 * time.Hour // the time between two fetches of one source
 )
 
 // ErrImage is the answer to a picture that OverSire does not keep.
-var ErrImage = errors.New("The image is a PNG or a JPEG of at most 1 MB and 1024 x 1024 pixels.")
+var ErrImage = errors.New("The image is a PNG or a JPEG of at most 1 MB and 1024 x 1024 pixels.") //nolint:staticcheck // a person reads the text
 
 // keyRE is an upper-case project identifier, safe as a file name.
 var keyRE = regexp.MustCompile(`^[A-Z0-9][A-Z0-9_-]{0,63}$`)
+
+// ValidKey tells if key is the upper-case identifier of a project that can have a picture.
+func ValidKey(key string) bool { return keyRE.MatchString(key) }
 
 // Runner runs gh (proc.Local).
 type Runner interface {
@@ -56,11 +76,11 @@ type Fetcher interface {
 // Options are the parts of the daemon that Book reads.
 type Options struct {
 	Data     string // uploads are in Data/icons, remote images in Data/cache/icons
-	Projects func() []provider.Project
+	Projects func() []trackersource.Project
 	Settings func() settings.Settings
 	GitHub   Runner
 	// Hosts gives the hosts of the tracker account of a project. An image on one of them can have a private address.
-	Hosts   func(wire.ProjectRef) []string
+	Hosts   func(vendors.ProjectRef) []string
 	Fetcher Fetcher
 	Changed func() // an image changed
 	Log     *slog.Logger
@@ -89,38 +109,38 @@ func (b *Book) cachePath(name string) string {
 	return filepath.Join(b.o.Data, "cache", "icons", name+".png")
 }
 
-// project gives the tracked project of an identifier.
-func (b *Book) project(key string) (provider.Project, bool) {
+// Project gives the tracked project of an identifier.
+func (b *Book) Project(key string) (trackersource.Project, bool) {
 	all := b.o.Projects()
-	i := slices.IndexFunc(all, func(p provider.Project) bool { return strings.EqualFold(p.Identifier, key) })
+	i := slices.IndexFunc(all, func(p trackersource.Project) bool { return strings.EqualFold(p.Identifier, key) })
 	if i < 0 || !keyRE.MatchString(strings.ToUpper(key)) {
-		return provider.Project{}, false
+		return trackersource.Project{}, false
 	}
 	return all[i], true
 }
 
 // Looks gives the look of each tracked project by its upper-case identifier.
-func (b *Book) Looks() map[string]wire.ProjectLook {
+func (b *Book) Looks() map[string]ProjectLook {
 	s := b.o.Settings()
-	out := map[string]wire.ProjectLook{}
+	out := map[string]ProjectLook{}
 	for _, p := range b.o.Projects() {
 		key := strings.ToUpper(p.Identifier)
 		if !keyRE.MatchString(key) {
 			continue
 		}
 		local := s.Project(key)
-		look := wire.ProjectLook{Mark: wire.MarkLetter, Color: local.Color, Hidden: local.Hidden, Muted: local.Muted}
+		look := ProjectLook{Mark: MarkLetter, Color: local.Color, Hidden: local.Hidden, Muted: local.Muted}
 		if p.Logo != nil && p.Logo.Kind == "icon" && p.Logo.Color != "" {
 			look.Color = p.Logo.Color
 		}
 		src := b.current(key, p, local)
 		switch src.kind {
 		case emojiSource:
-			look.Mark, look.Emoji = wire.MarkEmoji, src.value
+			look.Mark, look.Emoji = MarkEmoji, src.value
 		case letterSource:
 		default:
 			if st, err := os.Stat(b.path(src)); err == nil {
-				look.Mark, look.Rev = wire.MarkImage, strconv.FormatInt(st.ModTime().UnixNano(), 36)+"-"+strconv.FormatInt(st.Size(), 36)
+				look.Mark, look.Rev = MarkImage, strconv.FormatInt(st.ModTime().UnixNano(), 36)+"-"+strconv.FormatInt(st.Size(), 36)
 			}
 		}
 		out[key] = look
@@ -130,7 +150,7 @@ func (b *Book) Looks() map[string]wire.ProjectLook {
 
 // Image gives the PNG that a project shows now. upload gives only the image that the user sent.
 func (b *Book) Image(key string, upload bool) ([]byte, bool) {
-	p, ok := b.project(key)
+	p, ok := b.Project(key)
 	if !ok {
 		return nil, false
 	}
@@ -167,7 +187,7 @@ func decode(raw []byte, side int) ([]byte, error) {
 
 // Upload keeps the picture of the user for a project.
 func (b *Book) Upload(key string, raw []byte) error {
-	if len(raw) > maxUpload {
+	if len(raw) > MaxUpload {
 		return ErrImage
 	}
 	out, err := decode(raw, maxUploadSide)

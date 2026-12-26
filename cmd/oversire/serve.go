@@ -59,7 +59,6 @@ import (
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/problems"
-	"github.com/oversire/cli/projecticon"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/review"
@@ -358,7 +357,7 @@ type parts struct {
 	// buildWebPrefs
 	prefTasks  []named[func(context.Context) error]
 	problemSet *problems.Set
-	icons      *projecticon.Book
+	icons      *webserver.IconRoutes
 
 	// buildNotices
 	noticeTask func(context.Context) error
