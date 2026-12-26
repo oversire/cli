@@ -29,9 +29,7 @@ type Catalog struct {
 }
 
 func (b *Book) Catalog() (Catalog, bool) {
-	var c Catalog
-	ok := b.Read(string(wire.MirrorCatalog), homeID, &c)
-	return c, ok
+	return keepDoc[Catalog](b, wire.MirrorCatalog, homeID)
 }
 
 // CodeUser gives the login of the user on the code host.
