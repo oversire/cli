@@ -1,8 +1,16 @@
-package wire
+package agent
 
 import "time"
 
 // The agent accounts of the group and their plan limits. Contract: contract/schema/agent-account.json.
+
+// The agent account limit kinds. Contract: agent-account.json.
+const (
+	KindLimitsWarned       = "limits.warned"
+	KindLimitsReached      = "limits.reached"
+	KindLimitsReset        = "limits.reset"
+	KindLimitsAcknowledged = "limits.acknowledged"
+)
 
 // AgentLogin tells how the harness logs in. Open set.
 type AgentLogin string
@@ -152,7 +160,7 @@ type AgentLimitLevels struct {
 	Via    string `json:"via,omitempty"`
 }
 
-var DefaultAgentLimitLevels = AgentLimitLevels{WarnAt: 70, HighAt: 90}
+var DefaultAgentLimitLevels = AgentLimitLevels{WarnAt: 70, HighAt: 90} //nolint:gochecknoglobals // the default, no one writes it
 
 // AgentAccountsPage is the answer of GET /v1/agent-accounts on home.
 type AgentAccountsPage struct {
