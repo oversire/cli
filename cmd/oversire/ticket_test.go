@@ -62,7 +62,7 @@ func TestSkillCommandsExist(t *testing.T) {
 func oversireCommands(fsys fs.FS) map[string][]string {
 	cmd := regexp.MustCompile("`oversire ([a-z]+)(?: ([a-z][a-z-]*))?")
 	files := map[string][]string{}
-	fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+	_ = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
@@ -108,8 +108,8 @@ func putTranscript(t *testing.T, home, id string) {
 		t.Fatal(err)
 	}
 	p := filepath.Join(home, ".claude", "projects", "-w", id+".jsonl")
-	os.MkdirAll(filepath.Dir(p), 0o700)
-	os.WriteFile(p, b, 0o600)
+	_ = os.MkdirAll(filepath.Dir(p), 0o700)
+	_ = os.WriteFile(p, b, 0o600)
 }
 
 const ticketCodexID = "01a12345-6789-7abc-8def-0123456789ab"
@@ -200,7 +200,7 @@ func TestTicketDoneCodex(t *testing.T) {
 
 func TestTicketWorkTranscriptElsewhere(t *testing.T) {
 	c, out := ticketTest(t)
-	c.ledger().Add(session.TicketSession{Key: "A-1", Harness: "claude", Session: "s1", Machine: "far", Role: "new"})
+	_ = c.ledger().Add(session.TicketSession{Key: "A-1", Harness: "claude", Session: "s1", Machine: "far", Role: "new"})
 	if err := c.ticket([]string{"work", "A-1", "--session", "s2"}); err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestTicketDoneUsesBoundKey(t *testing.T) {
 	c, out := ticketTest(t)
 	closedPort(t, c)
 	putTranscript(t, c.home, "s1")
-	c.ticket([]string{"new", "A-1", "--session", "s1"})
+	_ = c.ticket([]string{"new", "A-1", "--session", "s1"})
 	out.Reset()
 	dir := t.TempDir()
 	if err := c.ticket([]string{"done", "--session", "s1", "--out", dir}); err != nil {
@@ -230,8 +230,8 @@ func TestTicketDoneUsesBoundKey(t *testing.T) {
 
 func TestTicketDoneNoKeyTwoItems(t *testing.T) {
 	c, _ := ticketTest(t)
-	c.ticket([]string{"new", "A-1", "--session", "s1"})
-	c.ticket([]string{"new", "B-2", "--session", "s1"})
+	_ = c.ticket([]string{"new", "A-1", "--session", "s1"})
+	_ = c.ticket([]string{"new", "B-2", "--session", "s1"})
 	err := c.ticket([]string{"done", "--session", "s1"})
 	var e *exitError
 	if !errors.As(err, &e) || !strings.Contains(err.Error(), "A-1, B-2") {
@@ -241,7 +241,7 @@ func TestTicketDoneNoKeyTwoItems(t *testing.T) {
 
 func TestTicketSkillBody(t *testing.T) {
 	c, out := ticketTest(t)
-	c.ticket([]string{"new", "A-1", "--session", "s1"})
+	_ = c.ticket([]string{"new", "A-1", "--session", "s1"})
 	out.Reset()
 	if err := c.ticket([]string{"skill", "--session", "s1"}); err != nil {
 		t.Fatal(err)
@@ -373,12 +373,12 @@ func TestTicketAppliedPosts(t *testing.T) {
 			return
 		}
 		var body wire.EventAppend
-		json.NewDecoder(r.Body).Decode(&body)
+		_ = json.NewDecoder(r.Body).Decode(&body)
 		got = append(got, body.Events...)
-		json.NewEncoder(w).Encode(wire.EventAppendResult{Accepted: len(body.Events), Head: 9})
+		_ = json.NewEncoder(w).Encode(wire.EventAppendResult{Accepted: len(body.Events), Head: 9})
 	}))
 	f := filepath.Join(t.TempDir(), "applied.json")
-	os.WriteFile(f, []byte(`[{"item":"TREBI-12","summary":"Merged into TREBI-10","payload":{"kind":"merge"}},
+	_ = os.WriteFile(f, []byte(`[{"item":"TREBI-12","summary":"Merged into TREBI-10","payload":{"kind":"merge"}},
 		{"item":"TREBI-14","summary":"Done: shipped","payload":{"kind":"done"}}]`), 0o600)
 	if err := c.ticket([]string{"applied", "groom", "--file", f, "--project", "TREBI", "--session", "s1"}); err != nil {
 		t.Fatal(err)
@@ -387,7 +387,7 @@ func TestTicketAppliedPosts(t *testing.T) {
 		t.Fatal(got, out)
 	}
 	bad := filepath.Join(t.TempDir(), "bad.json")
-	os.WriteFile(bad, []byte(`[{"item":"nokey","summary":"x"}]`), 0o600)
+	_ = os.WriteFile(bad, []byte(`[{"item":"nokey","summary":"x"}]`), 0o600)
 	var e *exitError
 	if err := c.ticket([]string{"applied", "groom", "--file", bad}); !errors.As(err, &e) || e.code != 2 || len(got) != 2 {
 		t.Fatal(err, len(got))
@@ -406,7 +406,7 @@ func TestTicketAppliedSpoolsWhenNoDaemon(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	dataDir := closedPort(t, c)
 	f := filepath.Join(t.TempDir(), "applied.json")
-	os.WriteFile(f, []byte(appliedTwo), 0o600)
+	_ = os.WriteFile(f, []byte(appliedTwo), 0o600)
 	if err := c.ticket([]string{"applied", "groom", "--file", f, "--session", "s1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -448,7 +448,7 @@ func TestTicketAppliedDoesNotSpoolARefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := filepath.Join(t.TempDir(), "applied.json")
-	os.WriteFile(f, []byte(appliedTwo), 0o600)
+	_ = os.WriteFile(f, []byte(appliedTwo), 0o600)
 	if err := c.ticket([]string{"applied", "groom", "--file", f, "--session", "s1"}); err == nil {
 		t.Fatal("want an error")
 	}
@@ -488,7 +488,7 @@ func TestTicketStop(t *testing.T) {
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/sessions":
-			json.NewEncoder(w).Encode(session.DaemonSessionsPage{Sessions: []session.DaemonSession{
+			_ = json.NewEncoder(w).Encode(session.DaemonSessionsPage{Sessions: []session.DaemonSession{
 				{ID: "s1", Machine: "mbp", Runtime: "orca", Workspace: "ws1", Terminal: "term-1", HarnessSession: "h1", State: session.PhaseWaiting},
 				{ID: "cli:c1", Runtime: agent.RuntimeCLI, HarnessSession: "c1", State: session.PhaseWorking},
 			}})
@@ -500,9 +500,9 @@ func TestTicketStop(t *testing.T) {
 			}
 			posted = append(posted, o)
 			w.WriteHeader(http.StatusAccepted)
-			json.NewEncoder(w).Encode(map[string]any{"order": o})
+			_ = json.NewEncoder(w).Encode(map[string]any{"order": o})
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/orders/"):
-			json.NewEncoder(w).Encode(map[string]any{"state": orders.StateDone})
+			_ = json.NewEncoder(w).Encode(map[string]any{"state": orders.StateDone})
 		default:
 			http.NotFound(w, r)
 		}
@@ -536,7 +536,7 @@ func stopDaemon(t *testing.T, c *cli, list []session.DaemonSession) *[]orders.Wo
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/sessions":
-			json.NewEncoder(w).Encode(session.DaemonSessionsPage{Sessions: list})
+			_ = json.NewEncoder(w).Encode(session.DaemonSessionsPage{Sessions: list})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/orders":
 			var o orders.WorkOrder
 			if err := json.NewDecoder(r.Body).Decode(&o); err != nil {
@@ -545,9 +545,9 @@ func stopDaemon(t *testing.T, c *cli, list []session.DaemonSession) *[]orders.Wo
 			}
 			*posted = append(*posted, o)
 			w.WriteHeader(http.StatusAccepted)
-			json.NewEncoder(w).Encode(map[string]any{"order": o})
+			_ = json.NewEncoder(w).Encode(map[string]any{"order": o})
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/orders/"):
-			json.NewEncoder(w).Encode(map[string]any{"state": orders.StateDone})
+			_ = json.NewEncoder(w).Encode(map[string]any{"state": orders.StateDone})
 		default:
 			http.NotFound(w, r)
 		}
@@ -674,10 +674,10 @@ func TestTicketSweepShowsSelf(t *testing.T) {
 func turnsDaemon(t *testing.T, c *cli, n int) {
 	t.Helper()
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/v1/workers/A-1":
-			json.NewEncoder(w).Encode(worker.Record{Session: "ws1", Key: "work:A-1"})
-		case r.URL.Path == "/v1/sessions/ws1/turns":
+		switch r.URL.Path {
+		case "/v1/workers/A-1":
+			_ = json.NewEncoder(w).Encode(worker.Record{Session: "ws1", Key: "work:A-1"})
+		case "/v1/sessions/ws1/turns":
 			after, _ := strconv.Atoi(r.URL.Query().Get("after"))
 			limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 			p := session.SessionTurnsPage{Turns: []session.SessionTurn{}}
@@ -685,7 +685,7 @@ func turnsDaemon(t *testing.T, c *cli, n int) {
 				p.Turns = append(p.Turns, session.SessionTurn{Seq: seq, Role: session.RoleAssistant, Text: "turn"})
 			}
 			p.More = len(p.Turns) > 0 && p.Turns[len(p.Turns)-1].Seq < n
-			json.NewEncoder(w).Encode(p)
+			_ = json.NewEncoder(w).Encode(p)
 		default:
 			http.NotFound(w, r)
 		}
@@ -697,7 +697,7 @@ func doneWithWorker(t *testing.T, n int) (string, string) {
 	c, out := ticketTest(t)
 	turnsDaemon(t, c, n)
 	putTranscript(t, c.home, "s1")
-	c.ticket([]string{"new", "A-1", "--session", "s1"})
+	_ = c.ticket([]string{"new", "A-1", "--session", "s1"})
 	out.Reset()
 	dir := t.TempDir()
 	if err := c.ticket([]string{"done", "--session", "s1", "--out", dir}); err != nil {
@@ -740,7 +740,7 @@ func TestTicketDoneWithoutAWorkerPacksOnlyTheTranscript(t *testing.T) {
 	c, out := ticketTest(t)
 	fakeDaemon(t, c, http.NotFoundHandler())
 	putTranscript(t, c.home, "s1")
-	c.ticket([]string{"new", "A-1", "--session", "s1"})
+	_ = c.ticket([]string{"new", "A-1", "--session", "s1"})
 	out.Reset()
 	dir := t.TempDir()
 	if err := c.ticket([]string{"done", "--session", "s1", "--out", dir}); err != nil {
@@ -759,7 +759,7 @@ func TestTicketDoneWithoutADaemonContinues(t *testing.T) {
 	c, out := ticketTest(t)
 	closedPort(t, c)
 	putTranscript(t, c.home, "s1")
-	c.ticket([]string{"new", "A-1", "--session", "s1"})
+	_ = c.ticket([]string{"new", "A-1", "--session", "s1"})
 	out.Reset()
 	dir := t.TempDir()
 	if err := c.ticket([]string{"done", "--session", "s1", "--out", dir}); err != nil {
@@ -798,12 +798,12 @@ func claimDaemon(t *testing.T, c *cli) *session.Book {
 		return notify.DaemonInfo{Machine: "mbp", Version: "test", Contract: fleet.DaemonContract}
 	}
 	srv := webserver.NewServer(cfg, info, nil, vendors.NewHints(10), book, nil)
-	srv.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv.Log = slog.New(slog.DiscardHandler)
 	runner := orders.NewRunner(nil, nil, nil, time.Now).WithKeys(book)
 	srv.Handle(webserver.NewClaimRoutes(runner, nil).Routes()...)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { srv.Run(ctx); close(done) }()
+	go func() { _ = srv.Run(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
 	for i := 0; ; i++ {
 		resp, err := http.Get("http://127.0.0.1:" + strconv.Itoa(port) + "/v1/whoami")
@@ -944,7 +944,7 @@ func TestTicketPlanManyKeysClaimsNone(t *testing.T) {
 func TestTicketBindClaimFailsSoft(t *testing.T) {
 	jsonNotFound := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
-		w.Write([]byte(`{"error":"no session"}`))
+		_, _ = w.Write([]byte(`{"error":"no session"}`))
 	})
 	for _, tc := range []struct {
 		name  string

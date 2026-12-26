@@ -58,10 +58,10 @@ func TestItemImageAndDigest(t *testing.T) {
 				return
 			}
 			w.Header().Set("Content-Type", "image/png")
-			io.WriteString(w, "PNG")
+			_, _ = io.WriteString(w, "PNG")
 		}},
 		webserver.Route{Pattern: "GET /v1/ci/digest", Access: webserver.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
-			json.NewEncoder(w).Encode(work.CIDigest{Day: "2026-12-24", Facts: []string{"2 runs."}, Summary: "All passed."})
+			_ = json.NewEncoder(w).Encode(work.CIDigest{Day: "2026-12-24", Facts: []string{"2 runs."}, Summary: "All passed."})
 		}})
 	file := filepath.Join(t.TempDir(), "a.png")
 	for _, args := range [][]string{

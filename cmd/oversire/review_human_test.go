@@ -115,7 +115,7 @@ func TestReviewCommentAddEditRm(t *testing.T) {
 	}
 
 	file := filepath.Join(t.TempDir(), "b.md")
-	os.WriteFile(file, []byte("Rename it to New."), 0o644)
+	_ = os.WriteFile(file, []byte("Rename it to New."), 0o644)
 	if err := reviewRun(t, c, out, "comment", "edit", "APP-1", id, "--body-file", file); err != nil {
 		t.Fatal(err)
 	}
@@ -161,14 +161,14 @@ func TestReviewCommentPlan(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	reviewDaemon(t, c)
 	root := t.TempDir()
-	os.MkdirAll(filepath.Join(root, ".oversire", "plans"), 0o755)
-	os.WriteFile(filepath.Join(root, ".oversire", "plans", "APP-2.md"), []byte("# P\n\n## Goal\n\nShip it.\n"), 0o644)
+	_ = os.MkdirAll(filepath.Join(root, ".oversire", "plans"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, ".oversire", "plans", "APP-2.md"), []byte("# P\n\n## Goal\n\nShip it.\n"), 0o644)
 	c.wd = root
 	if err := c.dispatch(context.Background(), []string{"review", "ready", "--key", "APP-2", "--kind", "plan", "--plan", ".oversire/plans/APP-2.md"}); err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(t.TempDir(), "b.md")
-	os.WriteFile(file, []byte("Say why."), 0o644)
+	_ = os.WriteFile(file, []byte("Say why."), 0o644)
 	if err := reviewRun(t, c, out, "comment", "APP-2", "--block", "goal", "--body-file", file); err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestReviewSubmitVerdict(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	reviewReadyGroup(t, c)
 	file := filepath.Join(t.TempDir(), "b.md")
-	os.WriteFile(file, []byte("Looks wrong."), 0o644)
+	_ = os.WriteFile(file, []byte("Looks wrong."), 0o644)
 	ctx := context.Background()
 	d, _ := c.daemonClient()
 
@@ -199,7 +199,7 @@ func TestReviewSubmitVerdict(t *testing.T) {
 		t.Fatal(s)
 	}
 	var det review.ReviewDetail
-	d.call(ctx, "GET", "/v1/reviews/APP-1", nil, &det)
+	_ = d.call(ctx, "GET", "/v1/reviews/APP-1", nil, &det)
 	if len(det.Rounds) != 1 || det.Rounds[0].Summary != "Looks wrong." {
 		t.Fatalf("%+v", det.Rounds)
 	}
@@ -283,7 +283,7 @@ func reviewWire(t *testing.T, c *cli, home string) *[]string {
 	calls := &[]string{}
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/whoami" {
-			json.NewEncoder(w).Encode(notify.DaemonInfo{Machine: "mbp", Home: home})
+			_ = json.NewEncoder(w).Encode(notify.DaemonInfo{Machine: "mbp", Home: home})
 			return
 		}
 		if !strings.HasPrefix(r.URL.Path, "/v1/reviews") && !strings.HasPrefix(r.URL.Path, "/v1/actions/") {
@@ -316,7 +316,7 @@ func reviewWire(t *testing.T, c *cli, home string) *[]string {
 		case r.Method != http.MethodGet:
 			out = review.ReviewRound{N: 1, Verdict: review.VerdictApprove}
 		}
-		json.NewEncoder(w).Encode(out)
+		_ = json.NewEncoder(w).Encode(out)
 	}))
 	return calls
 }

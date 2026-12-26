@@ -61,7 +61,7 @@ func TestProjectLinksAddRemove(t *testing.T) {
 		t.Fatal(call.Action, app.count())
 	}
 	var got map[string]any
-	json.Unmarshal(call.Args, &got)
+	_ = json.Unmarshal(call.Args, &got)
 	absDir, _ := filepath.Abs("/abs/dir")
 	want := map[string]any{"project": "TREBI", "add": []any{"trebi-ai/agent-wire", "org"}, "remove": []any{"old/repo"},
 		"branchTemplate": "{KEY}-{slug}", "root": absDir}
@@ -77,7 +77,7 @@ func TestProjectLinksAddRemove(t *testing.T) {
 	if err := c.dispatch(context.Background(), []string{"project", "links", "trebi", "--root", "rel/dir"}); err != nil {
 		t.Fatal(err)
 	}
-	json.Unmarshal(app.last(t).Args, &got)
+	_ = json.Unmarshal(app.last(t).Args, &got)
 	if r, _ := got["root"].(string); !filepath.IsAbs(r) || !strings.HasSuffix(r, filepath.FromSlash("/rel/dir")) {
 		t.Fatal(got)
 	}
@@ -93,7 +93,7 @@ func TestProjectLinksSetNone(t *testing.T) {
 			t.Fatal(err)
 		}
 		var got map[string]any
-		json.Unmarshal(app.last(t).Args, &got)
+		_ = json.Unmarshal(app.last(t).Args, &got)
 		return got
 	}
 	if got := run("--set", "a, b/c"); !reflect.DeepEqual(got, map[string]any{"project": "TREBI", "set": []any{"a", "b/c"}}) {

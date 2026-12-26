@@ -68,7 +68,7 @@ func TestItemShowJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	var want, got any
-	json.Unmarshal([]byte(data), &want)
+	_ = json.Unmarshal([]byte(data), &want)
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil || !jsonEqual(want, got) {
 		t.Fatalf("got %s", out)
 	}
@@ -125,7 +125,7 @@ func TestItemShowNoDaemonExit3(t *testing.T) {
 	ln, _ := net.Listen("tcp4", "127.0.0.1:0")
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
-	c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
+	_ = c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
 	err := c.dispatch(context.Background(), []string{"item", "show", "ACME-1"})
 	if exitCode(err) != 3 || !strings.Contains(err.Error(), "does not answer") {
 		t.Fatal(err)
@@ -157,7 +157,7 @@ func wantArgs(t *testing.T, action string, want map[string]any, call appCall, go
 	t.Helper()
 	b, _ := json.Marshal(want)
 	var w map[string]any
-	json.Unmarshal(b, &w)
+	_ = json.Unmarshal(b, &w)
 	if call.Action != action || !reflect.DeepEqual(got, w) {
 		t.Fatalf("%s %v, want %s %v", call.Action, got, action, w)
 	}
@@ -294,7 +294,7 @@ func TestItemEditBodyUsesEdit(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
 	file := filepath.Join(t.TempDir(), "b.md")
-	os.WriteFile(file, []byte("New body"), 0o600)
+	_ = os.WriteFile(file, []byte("New body"), 0o600)
 	call, got, err := runItem(t, c, app, "item", "edit", "acme-1", "--body-file", file, "--title", "T")
 	if err != nil {
 		t.Fatal(err)
@@ -391,7 +391,7 @@ func TestItemAttach(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
 	file := filepath.Join(t.TempDir(), "note.txt")
-	os.WriteFile(file, []byte("hello"), 0o600)
+	_ = os.WriteFile(file, []byte("hello"), 0o600)
 	call, got, err := runItem(t, c, app, "item", "attach", "acme-1", file)
 	if err != nil {
 		t.Fatal(err)
@@ -408,7 +408,7 @@ func TestItemAttachTooLarge(t *testing.T) {
 	app := appDaemon(t, c)
 	file := filepath.Join(t.TempDir(), "big.bin")
 	f, _ := os.Create(file)
-	f.Truncate(101 << 20)
+	_ = f.Truncate(101 << 20)
 	f.Close()
 	err := c.dispatch(context.Background(), []string{"item", "attach", "acme-1", file})
 	if exitCode(err) != 2 || !strings.Contains(err.Error(), "The file has 101 MB. The limit is 100 MB.") {
@@ -700,7 +700,7 @@ func TestItemEditBodyAndDueOneCall(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
 	file := filepath.Join(t.TempDir(), "b.md")
-	os.WriteFile(file, []byte("New body"), 0o600)
+	_ = os.WriteFile(file, []byte("New body"), 0o600)
 	call, got, err := runItem(t, c, app, "item", "edit", "acme-1", "--body-file", file, "--due", "2026-12-15", "--estimate", "L")
 	if err != nil {
 		t.Fatal(err)
@@ -762,7 +762,7 @@ func TestItemHistoryNoDaemonExit3(t *testing.T) {
 	ln, _ := net.Listen("tcp4", "127.0.0.1:0")
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
-	c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
+	_ = c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
 	if err := c.dispatch(context.Background(), []string{"item", "history", "acme-1"}); exitCode(err) != 3 {
 		t.Fatal(err)
 	}

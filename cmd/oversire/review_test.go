@@ -80,7 +80,7 @@ func reviewDaemonWith(t *testing.T, c *cli, x *binding.Index) (*session.Book, <-
 	srv.Handle(spansFor(c).route())
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { srv.Run(ctx); close(done) }()
+	go func() { _ = srv.Run(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
 
 	var conn *websocket.Conn
@@ -117,7 +117,7 @@ func reviewDaemonWith(t *testing.T, c *cli, x *binding.Index) (*session.Book, <-
 			}
 		}
 	}()
-	t.Cleanup(func() { conn.CloseNow() })
+	t.Cleanup(func() { _ = conn.CloseNow() })
 	return book, out
 }
 
@@ -144,7 +144,7 @@ func gitGroup(t *testing.T) (root, wt string) {
 	run(root, "init", "-q", "-b", "main", app)
 	run(app, "commit", "-q", "--allow-empty", "-m", "init")
 	run(app, "worktree", "add", "-q", "-b", "app-1", wt, "main")
-	os.WriteFile(filepath.Join(wt, "n.go"), []byte("package app\n\nfunc N() {}\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(wt, "n.go"), []byte("package app\n\nfunc N() {}\n"), 0o644)
 	run(wt, "add", "-A")
 	run(wt, "commit", "-q", "-m", "Add N")
 	return root, wt
@@ -222,7 +222,7 @@ func TestReviewReadyAndReply(t *testing.T) {
 		t.Fatal(s)
 	}
 	var det review.ReviewDetail
-	d.call(ctx, "GET", "/v1/reviews/APP-1", nil, &det)
+	_ = d.call(ctx, "GET", "/v1/reviews/APP-1", nil, &det)
 	if det.Comments[0].Reply != "Renamed to New." || det.Comments[0].State != review.CommentAnswered {
 		t.Fatalf("%+v", det.Comments)
 	}
@@ -238,7 +238,7 @@ func TestReviewReadyKeyFromBinding(t *testing.T) {
 	if b, err := exec.Command("git", "-C", filepath.Join(root, "app"), "worktree", "add", "-q", "-b", "quick-fix", dir, "main").CombinedOutput(); err != nil {
 		t.Fatal(string(b))
 	}
-	os.WriteFile(filepath.Join(dir, "q.go"), []byte("package app\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "q.go"), []byte("package app\n"), 0o644)
 	x := binding.NewIndex("mbp", nil)
 	rec, _ := json.Marshal(binding.WorktreeBinding{Key: "APP-7", Machine: "mbp", Root: root, Group: "quick-fix", Parent: "APP-1", Mode: binding.WorktreeOwn, Source: "link"})
 	x.Apply([]fleet.StoreOp{{Collection: binding.CollectionWorktreeBindings, ID: "APP-7", Op: fleet.StorePut, Record: rec}})
@@ -263,8 +263,8 @@ func TestReviewReadyPlan(t *testing.T) {
 	book, frames := reviewDaemon(t, c)
 	root := t.TempDir()
 	plan := "# Review gate\n\nOne gate for all work.\n\n## Goal\n\nShip it.\n\n```\n## not a heading\n```\n\n## Sub-items\n\n- APP-3: Engine\n- [ ] Routes\n"
-	os.MkdirAll(filepath.Join(root, ".oversire", "plans"), 0o755)
-	os.WriteFile(filepath.Join(root, ".oversire", "plans", "APP-2.md"), []byte(plan), 0o644)
+	_ = os.MkdirAll(filepath.Join(root, ".oversire", "plans"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, ".oversire", "plans", "APP-2.md"), []byte(plan), 0o644)
 	c.wd = root
 	ctx := context.Background()
 	if err := c.dispatch(ctx, []string{"review", "ready", "--key", "APP-2", "--kind", "plan", "--plan", ".oversire/plans/APP-2.md", "--note", "First plan."}); err != nil {
@@ -290,7 +290,7 @@ func TestReviewReadyPlan(t *testing.T) {
 
 	// The user asks for changes. The plan session ended, so a new one starts with the key plan:APP-2 in the root.
 	var cm review.ReviewComment
-	d.call(ctx, "POST", "/v1/reviews/APP-2/comments", review.CommentDraft{Kind: review.ReviewPlan, Anchor: review.Anchor{Block: "goal"}, Text: "Say why."}, &cm)
+	_ = d.call(ctx, "POST", "/v1/reviews/APP-2/comments", review.CommentDraft{Kind: review.ReviewPlan, Anchor: review.Anchor{Block: "goal"}, Text: "Say why."}, &cm)
 	var round review.ReviewRound
 	if err := d.call(ctx, "POST", "/v1/reviews/APP-2/submit", review.SubmitReview{Kind: review.ReviewPlan, Verdict: review.VerdictRequestChanges,
 		Launch: &session.AgentLaunch{CLI: "claude"}}, &round); err != nil {
@@ -309,7 +309,7 @@ func TestReviewBackfillCommand(t *testing.T) {
 		got, _ = io.ReadAll(r.Body)
 		gotPath = r.Method + " " + r.URL.Path
 		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"rows":[{"key":"APP-1","repo":"app","source":"reflog","from":"1234567890","to":"abcdefabcdef","commits":2},` +
+		_, _ = w.Write([]byte(`{"rows":[{"key":"APP-1","repo":"app","source":"reflog","from":"1234567890","to":"abcdefabcdef","commits":2},` +
 			`{"key":"APP-2","source":"none","reason":"No merge."}],"checked":2,"skipped":1}`))
 	}))
 	defer srv.Close()
@@ -353,7 +353,7 @@ func TestReviewListMergedQuery(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotQuery = r.URL.RawQuery
 		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"reviews":[],"notPushed":[]}`))
+		_, _ = w.Write([]byte(`{"reviews":[],"notPushed":[]}`))
 	}))
 	defer srv.Close()
 	c, _, _ := testCLI(t, "")
@@ -621,7 +621,7 @@ func TestReviewMergeConflict(t *testing.T) {
 	}
 	root, _, _ := mergeSetup(t, c, nil)
 	app := filepath.Join(root, "app")
-	os.WriteFile(filepath.Join(app, "n.go"), []byte("package app\n\nfunc Other() {}\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(app, "n.go"), []byte("package app\n\nfunc Other() {}\n"), 0o644)
 	gitOut(t, app, "add", "-A")
 	gitOut(t, app, "commit", "-q", "-m", "Other")
 	out.Reset()
@@ -665,7 +665,7 @@ func TestReviewMergeSubItems(t *testing.T) {
 	root, _ := gitGroup(t)
 	dir := filepath.Join(root, "quick-fix")
 	gitOut(t, filepath.Join(root, "app"), "worktree", "add", "-q", "-b", "quick-fix", dir, "main")
-	os.WriteFile(filepath.Join(dir, "q.go"), []byte("package app\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "q.go"), []byte("package app\n"), 0o644)
 	gitOut(t, dir, "add", "-A")
 	gitOut(t, dir, "commit", "-q", "-m", "Quick fix")
 	x := binding.NewIndex("mbp", nil)

@@ -59,7 +59,7 @@ func linkDaemon(t *testing.T, c *cli, links bool) <-chan fleet.OpenRoute {
 	srv.Handle(o.Routes()...)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { srv.Run(ctx); close(done) }()
+	go func() { _ = srv.Run(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
 
 	var conn *websocket.Conn
@@ -82,7 +82,7 @@ func linkDaemon(t *testing.T, c *cli, links bool) <-chan fleet.OpenRoute {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	t.Cleanup(func() { conn.CloseNow() })
+	t.Cleanup(func() { _ = conn.CloseNow() })
 	if links {
 		data, _ := json.Marshal(notify.ClientState{Type: notify.FrameClient, Links: true, Idle: 14})
 		if err := conn.Write(ctx, websocket.MessageText, data); err != nil {

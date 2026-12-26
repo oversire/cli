@@ -65,7 +65,7 @@ func TestActivityListArgs(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got map[string]any
-	json.Unmarshal(app.last(t).Args, &got)
+	_ = json.Unmarshal(app.last(t).Args, &got)
 	if app.last(t).Action != "activity.list" || got["project"] != "ACME" || got["unread"] != true || got["limit"] != float64(5) {
 		t.Fatal(app.last(t).Action, got)
 	}

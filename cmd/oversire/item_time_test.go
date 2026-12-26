@@ -28,15 +28,15 @@ func (d *timeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	d.queries[r.URL.Path] = append(d.queries[r.URL.Path], r.URL.Query())
 	switch r.URL.Path {
 	case "/v1/items/OVERSIRE-862/time":
-		w.Write([]byte(d.raw))
+		_, _ = w.Write([]byte(d.raw))
 	case "/v1/items/OVERSIRE-862/spans":
 		after := r.URL.Query().Get("after")
 		// Two pages: the first holds the first span.
 		if after == "0" {
-			json.NewEncoder(w).Encode(usage.AgentSpanPage{Spans: d.spans[:1], Next: 1, More: true})
+			_ = json.NewEncoder(w).Encode(usage.AgentSpanPage{Spans: d.spans[:1], Next: 1, More: true})
 			return
 		}
-		json.NewEncoder(w).Encode(usage.AgentSpanPage{Spans: d.spans[1:], Next: 2})
+		_ = json.NewEncoder(w).Encode(usage.AgentSpanPage{Spans: d.spans[1:], Next: 2})
 	default:
 		http.NotFound(w, r)
 	}

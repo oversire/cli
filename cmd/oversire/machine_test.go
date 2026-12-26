@@ -187,10 +187,10 @@ func TestGroupPeers(t *testing.T) {
 	mux.HandleFunc("GET /v1/group/peers", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
 		if status != http.StatusOK {
-			json.NewEncoder(w).Encode(map[string]string{"error": "Tailscale is not running."})
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "Tailscale is not running."})
 			return
 		}
-		json.NewEncoder(w).Encode(peers)
+		_ = json.NewEncoder(w).Encode(peers)
 	})
 	macDaemon(t, c, mux)
 	if err := c.dispatch(context.Background(), []string{"group", "peers"}); err != nil {
@@ -228,13 +228,13 @@ func TestGroupAsk(t *testing.T) {
 			http.Error(w, "content type", http.StatusForbidden)
 			return
 		}
-		json.NewDecoder(r.Body).Decode(&body)
+		_ = json.NewDecoder(r.Body).Decode(&body)
 		if fail {
 			w.WriteHeader(http.StatusConflict)
-			json.NewEncoder(w).Encode(map[string]string{"error": "This machine is in a group already."})
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "This machine is in a group already."})
 			return
 		}
-		json.NewEncoder(w).Encode(fleet.JoinPending{Request: "r1", Confirm: "4821", ExpiresAt: time.Now().Add(5 * time.Minute)})
+		_ = json.NewEncoder(w).Encode(fleet.JoinPending{Request: "r1", Confirm: "4821", ExpiresAt: time.Now().Add(5 * time.Minute)})
 	})
 	macDaemon(t, c, mux)
 	if err := c.dispatch(context.Background(), []string{"group", "ask", "100.64.0.2:7690"}); err != nil {

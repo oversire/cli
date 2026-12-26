@@ -104,7 +104,7 @@ func TestItemAttachmentGet(t *testing.T) {
 			webserver.WriteError(w, http.StatusNotFound, "This item has no file with that id.")
 			return
 		}
-		io.WriteString(w, "bytes")
+		_, _ = io.WriteString(w, "bytes")
 	}})
 	dir := t.TempDir()
 	file := filepath.Join(dir, "new", "a.txt")

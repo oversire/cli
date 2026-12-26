@@ -109,7 +109,7 @@ func appDaemon(t *testing.T, c *cli, extra ...webserver.Route) *fakeApp {
 	srv.Handle(extra...)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { srv.Run(ctx); close(done) }()
+	go func() { _ = srv.Run(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
 	for i := 0; ; i++ {
 		conn, err := net.DialTimeout("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), time.Second)
@@ -282,8 +282,8 @@ func TestEpicPlanJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	var want, got any
-	json.Unmarshal([]byte(data), &want)
-	json.Unmarshal(res.Data, &got)
+	_ = json.Unmarshal([]byte(data), &want)
+	_ = json.Unmarshal(res.Data, &got)
 	if res.Status != coreapp.AppCallOK || !jsonEqual(want, got) {
 		t.Fatalf("%s", out)
 	}
@@ -519,7 +519,7 @@ func TestNoDaemonExit3(t *testing.T) {
 	ln, _ := net.Listen("tcp4", "127.0.0.1:0")
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
-	c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
+	_ = c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
 	err := c.dispatch(context.Background(), []string{"epic", "list"})
 	if e, ok := errors.AsType[*exitError](err); !ok || e.code != 3 || !strings.Contains(err.Error(), "does not answer") {
 		t.Fatal(err)
@@ -629,7 +629,7 @@ func TestProjectStatusesLabelsPeople(t *testing.T) {
 	checks := map[string][]string{"statuses": {"NAME", "GROUP", "CATEGORY", "Backlog", "backlog", "s2"}, "labels": {"bug", "l1"}, "people": {"Ann (you)", "u1", "Bo"}}
 	for sub, wants := range checks {
 		out.Reset()
-		c.dispatch(context.Background(), []string{"project", sub, "oversire"})
+		_ = c.dispatch(context.Background(), []string{"project", sub, "oversire"})
 		for _, w := range wants {
 			if !strings.Contains(out.String(), w) {
 				t.Errorf("%s: no %q in %q", sub, w, out)
@@ -836,7 +836,7 @@ func TestProjectReviewSet(t *testing.T) {
 		t.Fatal(call.Action, app.count())
 	}
 	var got map[string]any
-	json.Unmarshal(call.Args, &got)
+	_ = json.Unmarshal(call.Args, &got)
 	want := map[string]any{"project": "BIG", "mode": "pr", "bases": map[string]any{"cli": "dev", "lib": ""}, "merge": "rebase", "shipMerges": false, "landMerges": false, "cleanup": true}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("%v", got)

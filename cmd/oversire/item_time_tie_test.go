@@ -29,16 +29,16 @@ func (d *tieDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method + " " + r.URL.Path {
 	case "POST /v1/spans/ties":
 		var req usage.AgentSpanTieRequest
-		json.NewDecoder(r.Body).Decode(&req)
+		_ = json.NewDecoder(r.Body).Decode(&req)
 		d.bodies, d.agents = append(d.bodies, req), append(d.agents, r.Header.Get(webserver.AgentHeader))
 		res := usage.AgentSpanTieResult{Item: req.Item, Session: "9e4b2d61-0a7c-4f3e", Spans: 184, Usage: 61}
 		if req.Untie {
 			res.Item = "OVERSIRE-901"
 		}
-		json.NewEncoder(w).Encode(res)
+		_ = json.NewEncoder(w).Encode(res)
 	case "GET /v1/spans/untied":
 		d.query = r.URL.RawQuery
-		json.NewEncoder(w).Encode(d.page)
+		_ = json.NewEncoder(w).Encode(d.page)
 	default:
 		http.NotFound(w, r)
 	}

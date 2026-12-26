@@ -52,17 +52,17 @@ func newPRDaemon(t *testing.T, c *cli) *prDaemon {
 	mux := http.NewServeMux()
 	fail := func(w http.ResponseWriter, code int, msg string) {
 		w.WriteHeader(code)
-		json.NewEncoder(w).Encode(map[string]string{"error": msg})
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
 	}
 	mux.HandleFunc("POST /v1/actions/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var in app.ActionRequest
-		json.NewDecoder(r.Body).Decode(&in)
+		_ = json.NewDecoder(r.Body).Decode(&in)
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		id := r.PathValue("id")
 		if res, ok := d.actions[id]; ok {
 			d.events = append(d.events, id)
-			json.NewEncoder(w).Encode(res)
+			_ = json.NewEncoder(w).Encode(res)
 			return
 		}
 		if d.app == nil {
@@ -74,7 +74,7 @@ func newPRDaemon(t *testing.T, c *cli) *prDaemon {
 		d.events = append(d.events, id)
 		res := d.app(call)
 		res.ID = call.ID
-		json.NewEncoder(w).Encode(res)
+		_ = json.NewEncoder(w).Encode(res)
 	})
 	mux.HandleFunc("GET /v1/reviews/{key}", func(w http.ResponseWriter, r *http.Request) {
 		d.mu.Lock()
@@ -88,11 +88,11 @@ func newPRDaemon(t *testing.T, c *cli) *prDaemon {
 			fail(w, http.StatusNotFound, "No review.")
 			return
 		}
-		json.NewEncoder(w).Encode(det)
+		_ = json.NewEncoder(w).Encode(det)
 	})
 	mux.HandleFunc("POST /v1/reviews/{key}/ready", func(w http.ResponseWriter, r *http.Request) {
 		var rd review.ReviewReady
-		json.NewDecoder(r.Body).Decode(&rd)
+		_ = json.NewDecoder(r.Body).Decode(&rd)
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.ready = append(d.ready, rd)
@@ -100,21 +100,21 @@ func newPRDaemon(t *testing.T, c *cli) *prDaemon {
 		if d.readyAt != nil && d.readyAt(w) {
 			return
 		}
-		json.NewEncoder(w).Encode(review.ReviewSummary{Key: r.PathValue("key"), Kind: review.ReviewCode})
+		_ = json.NewEncoder(w).Encode(review.ReviewSummary{Key: r.PathValue("key"), Kind: review.ReviewCode})
 	})
 	mux.HandleFunc("PUT /v1/reviews/{key}/prs", func(w http.ResponseWriter, r *http.Request) {
 		var u review.PRUpdate
-		json.NewDecoder(r.Body).Decode(&u)
+		_ = json.NewDecoder(r.Body).Decode(&u)
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.updates[r.PathValue("key")] = u
-		json.NewEncoder(w).Encode(review.PRUpdateResult{Key: r.PathValue("key"), Merged: true, Removed: u.Cleanup})
+		_ = json.NewEncoder(w).Encode(review.PRUpdateResult{Key: r.PathValue("key"), Merged: true, Removed: u.Cleanup})
 	})
 	mux.HandleFunc("POST /v1/reviews/{key}/merge", func(w http.ResponseWriter, r *http.Request) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.merges++
-		json.NewEncoder(w).Encode(review.MergeResult{Merged: true})
+		_ = json.NewEncoder(w).Encode(review.MergeResult{Merged: true})
 	})
 	mux.HandleFunc("GET /v1/ci/wait", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -130,9 +130,9 @@ func newPRDaemon(t *testing.T, c *cli) *prDaemon {
 			fail(w, http.StatusNotFound, "OverSire does not track "+q.Get("repo")+". Add the repo in Settings › Code hosts.")
 			return
 		}
-		json.NewEncoder(w).Encode(f(q.Get("repo"), q.Get("ref")))
+		_ = json.NewEncoder(w).Encode(f(q.Get("repo"), q.Get("ref")))
 	})
-	mux.HandleFunc("POST /v1/ci/watches", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("{}")) })
+	mux.HandleFunc("POST /v1/ci/watches", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("{}")) })
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	cfg := config.ServeConfig{Port: srv.Listener.Addr().(*net.TCPAddr).Port}
@@ -149,7 +149,7 @@ func (d *prDaemon) callsOf(action string) []map[string]any {
 	for _, c := range d.calls {
 		if c.Action == action {
 			var m map[string]any
-			json.Unmarshal(c.Args, &m)
+			_ = json.Unmarshal(c.Args, &m)
 			out = append(out, m)
 		}
 	}
@@ -197,7 +197,7 @@ func modeAnswer(effective string) func(appCall) app.AppCallResult {
 			return appOK("ok", map[string]string{"title": "Add N"})
 		case "review.openPR":
 			var a map[string]any
-			json.Unmarshal(call.Args, &a)
+			_ = json.Unmarshal(call.Args, &a)
 			return appOK("opened", review.ReviewPR{Repo: "o/app", Folder: "app", Number: 7, URL: "https://github.com/o/app/pull/7",
 				Branch: a["branch"].(string), Base: "main", HeadSHA: a["headSha"].(string), State: review.PROpen})
 		}
@@ -235,7 +235,7 @@ func TestReadyPRSaysMergedAlready(t *testing.T) {
 			return base(call)
 		}
 		var a map[string]any
-		json.Unmarshal(call.Args, &a)
+		_ = json.Unmarshal(call.Args, &a)
 		return appOK("PR #7 of o/app is merged already.", review.ReviewPR{Repo: "o/app", Folder: "app", Number: 7, URL: "https://github.com/o/app/pull/7",
 			Branch: a["branch"].(string), Base: "main", HeadSHA: a["headSha"].(string), State: review.PRMerged})
 	}
@@ -288,7 +288,7 @@ func TestReadyPRPushesAndOpens(t *testing.T) {
 
 	// --title and --body-file win.
 	bf := filepath.Join(t.TempDir(), "body.md")
-	os.WriteFile(bf, []byte("My body\n"), 0o644)
+	_ = os.WriteFile(bf, []byte("My body\n"), 0o644)
 	out.Reset()
 	if err := c.dispatch(context.Background(), []string{"review", "ready", "--title", "My title", "--body-file", bf}); err != nil {
 		t.Fatal(err)
@@ -362,7 +362,7 @@ func TestReadyOpenFailsAndOldDaemon(t *testing.T) {
 	d.app = base
 	d.readyAt = func(w http.ResponseWriter) bool {
 		w.WriteHeader(http.StatusBadRequest)
-		w.Write([]byte(`{"error":"The body is not valid JSON: json: unknown field \"mode\""}`))
+		_, _ = w.Write([]byte(`{"error":"The body is not valid JSON: json: unknown field \"mode\""}`))
 		return true
 	}
 	err = c.dispatch(context.Background(), []string{"review", "ready"})
@@ -694,8 +694,8 @@ func TestSyncBase(t *testing.T) {
 		{name: "checked out with local edits", push: true, result: "updated",
 			setup: func(t *testing.T, root, origin string) {
 				app := filepath.Join(root, "app")
-				os.WriteFile(filepath.Join(app, "tracked.txt"), []byte("edited\n"), 0o644)
-				os.WriteFile(filepath.Join(app, "untracked.txt"), []byte("mine\n"), 0o644)
+				_ = os.WriteFile(filepath.Join(app, "tracked.txt"), []byte("edited\n"), 0o644)
+				_ = os.WriteFile(filepath.Join(app, "untracked.txt"), []byte("mine\n"), 0o644)
 			},
 			check: func(t *testing.T, root, origin string) {
 				app := filepath.Join(root, "app")
@@ -730,7 +730,7 @@ func TestSyncBase(t *testing.T) {
 			}},
 		{name: "an untracked file in the way", push: true, result: "skipped", reason: "git stopped the fast-forward",
 			setup: func(t *testing.T, root, origin string) {
-				os.WriteFile(filepath.Join(root, "app", "other.txt"), []byte("mine\n"), 0o644)
+				_ = os.WriteFile(filepath.Join(root, "app", "other.txt"), []byte("mine\n"), 0o644)
 			},
 			check: func(t *testing.T, root, origin string) {
 				if b, _ := os.ReadFile(filepath.Join(root, "app", "other.txt")); string(b) != "mine\n" {
@@ -753,7 +753,7 @@ func TestSyncBase(t *testing.T) {
 			c, _, _ := testCLI(t, "")
 			root, _, origin := prSetup(t)
 			app := filepath.Join(root, "app")
-			os.WriteFile(filepath.Join(app, "tracked.txt"), []byte("tracked\n"), 0o644)
+			_ = os.WriteFile(filepath.Join(app, "tracked.txt"), []byte("tracked\n"), 0o644)
 			gitOut(t, app, "add", "-A")
 			gitOut(t, app, "commit", "-q", "-m", "Track a file")
 			gitOut(t, app, "push", "-q", "origin", "main")
