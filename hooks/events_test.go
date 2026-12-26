@@ -213,6 +213,21 @@ func TestAllowedWritesApprovalRow(t *testing.T) {
 	}
 }
 
+func TestParallelCallsHaveTheirOwnRows(t *testing.T) {
+	now := time.Unix(1000, 0)
+	r := &rows{}
+	g := NewIngest(session.NewBook("mbp", "", nil, func() time.Time { return now }), nil).WithEvents(r).
+		WithClock(func() time.Time { now = now.Add(100 * time.Microsecond); return now })
+	for range 2 {
+		if _, err := g.Ingest(context.Background(), "claude", permissionCall(t, &wire.HookApproval{Verdict: wire.VerdictAllowed, Rule: wire.RuleWorktreeBash})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(r.got) != 2 || r.got[0].ID == r.got[1].ID {
+		t.Fatalf("rows %+v", r.got)
+	}
+}
+
 func TestHeldWritesRowAndWait(t *testing.T) {
 	g, _, _, _ := newIngest(t)
 	r := &rows{}
