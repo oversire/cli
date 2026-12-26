@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
@@ -27,6 +27,7 @@ const (
 	dispatchWindow = 30 * time.Second
 	maxInputs      = 25 // GitHub takes at most 25 inputs of a workflow_dispatch
 	maxIgnored     = 500
+	writeWait      = 60 * time.Second // the most that a write takes (action.Wait)
 )
 
 // OpsOptions are functions where the type of the daemon makes an import cycle.
@@ -100,19 +101,19 @@ type opsRepo struct {
 func (o *Ops) repo(ctx context.Context, repo string) (opsRepo, error) {
 	st, err := o.o.Index.Repo(repo)
 	if err != nil {
-		return opsRepo{}, action.Refuse(err, ErrUntracked, ErrNoCIData)
+		return opsRepo{}, refuse(err, ErrUntracked, ErrNoCIData)
 	}
 	p, err := o.o.Provider(ctx, st.Repo)
 	if err != nil {
 		owner, _, _ := strings.Cut(st.Repo, "/")
-		return opsRepo{}, action.NotAllowed("OverSire has no CI account for %s.", owner)
+		return opsRepo{}, app.Refuse(app.NotFound, "OverSire has no CI account for %s.", owner)
 	}
 	return opsRepo{name: st.Repo, ci: st.CI, p: p}, nil
 }
 
 func (r opsRepo) need(c provider.Capability, what string) error {
 	if !provider.Has(r.p, c) {
-		return action.NotAllowed("%s has no %s.", r.ci, what)
+		return app.Refuse(app.Invalid, "%s has no %s.", r.ci, what)
 	}
 	return nil
 }
@@ -170,7 +171,7 @@ func (o *Ops) once(ctx context.Context, key string, window time.Duration, wait b
 	o.mu.Unlock()
 
 	// The write goes on when the caller leaves, so its row and its key stay correct.
-	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), action.Wait)
+	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeWait)
 	defer cancel()
 	res, err := write(work)
 
@@ -228,7 +229,7 @@ func (o *Ops) Rerun(ctx context.Context, who server.Who, a RunAsk) (wire.CIActio
 			case !a.Failed:
 				err = r.p.Perform(ctx, ref, wire.RunRerun)
 			case before.Conclusion == "success":
-				err = action.NotAllowed("Run %s has no failed jobs.", a.Run)
+				err = app.Refuse(app.Invalid, "Run %s has no failed jobs.", a.Run)
 			default:
 				err = r.p.Perform(ctx, ref, wire.RunRerunFailed)
 			}
@@ -252,7 +253,7 @@ func (o *Ops) Cancel(ctx context.Context, who server.Who, repo, run string) (wir
 		return wire.CIActionResult{}, err
 	}
 	if cancel, _ := o.o.Rights(); who.Type == wire.ActorAgent && !cancel {
-		return wire.CIActionResult{}, action.NotAllowed("Agents may not cancel runs. Turn it on in Settings › Agents › CI.")
+		return wire.CIActionResult{}, app.Refuse(app.Invalid, "Agents may not cancel runs. Turn it on in Settings › Agents › CI.")
 	}
 	if err := r.need(provider.CapCancel, "cancel"); err != nil {
 		return wire.CIActionResult{}, err
@@ -285,10 +286,10 @@ func (o *Ops) Dispatch(ctx context.Context, who server.Who, d DispatchAsk) (wire
 		return wire.CIActionResult{}, err
 	}
 	if d.Ref == "" {
-		return wire.CIActionResult{}, action.NotAllowed("Give the ref (a branch or a tag).")
+		return wire.CIActionResult{}, app.Refuse(app.Invalid, "Give the ref (a branch or a tag).")
 	}
 	if len(d.Inputs) > maxInputs {
-		return wire.CIActionResult{}, action.NotAllowed("A workflow takes at most %d inputs. This call has %d.", maxInputs, len(d.Inputs))
+		return wire.CIActionResult{}, app.Refuse(app.Invalid, "A workflow takes at most %d inputs. This call has %d.", maxInputs, len(d.Inputs))
 	}
 	inputs := map[string]string{}
 	keys := []string{}
@@ -299,7 +300,7 @@ func (o *Ops) Dispatch(ctx context.Context, who server.Who, d DispatchAsk) (wire
 		case bool, float64, int, json.Number:
 			inputs[k] = fmt.Sprint(v)
 		default:
-			return wire.CIActionResult{}, action.NotAllowed("The input %s must be a string.", k)
+			return wire.CIActionResult{}, app.Refuse(app.Invalid, "The input %s must be a string.", k)
 		}
 		keys = append(keys, k)
 	}
@@ -315,7 +316,7 @@ func (o *Ops) Dispatch(ctx context.Context, who server.Who, d DispatchAsk) (wire
 		for i, w := range list {
 			names[i] = w.Name
 		}
-		return wire.CIActionResult{}, action.NotAllowed("%s has no workflow %s. Workflows: %s.", r.name, d.Workflow, strings.Join(names, ", "))
+		return wire.CIActionResult{}, app.Refuse(app.NotFound, "%s has no workflow %s. Workflows: %s.", r.name, d.Workflow, strings.Join(names, ", "))
 	}
 	sent, err := json.Marshal([]any{r.name, wf.ID, d.Ref, inputs})
 	if err != nil {
@@ -375,7 +376,7 @@ func (o *Ops) Approve(ctx context.Context, who server.Who, a ApproveAsk) (wire.C
 		return wire.CIActionResult{}, err
 	}
 	if _, approve := o.o.Rights(); who.Type == wire.ActorAgent && !approve {
-		return wire.CIActionResult{}, action.NotAllowed("Agents may not approve deployments. Turn it on in Settings › Agents › CI.")
+		return wire.CIActionResult{}, app.Refuse(app.Invalid, "Agents may not approve deployments. Turn it on in Settings › Agents › CI.")
 	}
 	if err := r.need(provider.CapGates, "deployment approval"); err != nil {
 		return wire.CIActionResult{}, err
@@ -480,8 +481,8 @@ func (o *Ops) Mark(repo string, r wire.CIRun, v *wire.CIRunView) {
 }
 
 // Ignore hides a failed or stuck run from the status light, or shows it again. It gives the text of the result.
-func (o *Ops) Ignore(_ server.Who, repo, run string, on bool) (string, error) {
-	unknown := action.NotAllowed("OverSire has no loaded run %s in %s.", run, repo)
+func (o *Ops) Ignore(repo, run string, on bool) (string, error) {
+	unknown := app.Refuse(app.NotFound, "OverSire has no loaded run %s in %s.", run, repo)
 	st, err := o.o.Index.Repo(repo)
 	if err != nil {
 		return "", unknown

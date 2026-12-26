@@ -6,12 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
-	"strings"
-	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/wire"
 )
 
@@ -48,6 +45,14 @@ type opsArgs struct {
 
 type opsRun func(context.Context, action.Call, opsArgs) (action.Answer, error)
 
+// refusalOf makes a refusal of the Ops a call that did not run.
+func refusalOf(err error) error {
+	if r, ok := errors.AsType[*app.Refusal](err); ok {
+		return action.NotAllowed("%s", r.Text)
+	}
+	return err
+}
+
 // entry completes a spec: a call without each required arg gets the text missing.
 func entry(s action.Spec, missing string, run opsRun) action.Spec {
 	s.Run = func(ctx context.Context, call action.Call) (action.Answer, error) {
@@ -61,7 +66,8 @@ func entry(s action.Spec, missing string, run opsRun) action.Spec {
 				return action.Answer{}, action.NotAllowed("%s", missing)
 			}
 		}
-		return run(ctx, call, a)
+		answer, err := run(ctx, call, a)
+		return answer, refusalOf(err)
 	}
 	return s
 }
@@ -71,15 +77,6 @@ func wrote(res wire.CIActionResult, err error) (action.Answer, error) {
 		return action.Answer{}, err
 	}
 	return action.Answer{Summary: res.Summary, Data: res}, nil
-}
-
-// reading refuses a vendor read while the daemon does not read the CI. The CI routes then call this action through
-// the book, so their answer has this refusal.
-func (o *Ops) reading() error {
-	if active(o.o.Read) {
-		return nil
-	}
-	return action.NotAllowed("The daemon does not read the CI now. Try again in a minute.")
 }
 
 // Actions gives the CI operations for the table of the daemon. The run.* ids are the old ids of the pages.
@@ -140,8 +137,8 @@ func (o *Ops) Actions() []action.Spec {
 		entry(action.Spec{ID: "run.ignore", Title: "Ignore run", Kind: action.Change, Command: "ci ignore",
 			Help: "Hides a failed or stuck run from the status light, or shows it again.",
 			Args: []action.Arg{repo, runID, arg("on", action.Bool, "False shows the run again. Default true.")}}, giveRun,
-			func(_ context.Context, call action.Call, a opsArgs) (action.Answer, error) {
-				text, err := o.Ignore(call.Who, a.Repo, a.RunID, a.On == nil || *a.On)
+			func(_ context.Context, _ action.Call, a opsArgs) (action.Answer, error) {
+				text, err := o.Ignore(a.Repo, a.RunID, a.On == nil || *a.On)
 				return action.Answer{Summary: text}, err
 			}),
 		entry(action.Spec{ID: "run.list", Title: "Runs", Kind: action.Read, AppOnly: "copy of `ci ls`",
@@ -165,77 +162,16 @@ func (o *Ops) dispatchAction(ctx context.Context, call action.Call, a opsArgs) (
 	return wrote(o.Dispatch(ctx, call.Who, DispatchAsk{Repo: a.Repo, Workflow: a.Workflow, Ref: a.Ref, Inputs: inputs}))
 }
 
-// log gives the last lines of a job log.
-func (o *Ops) log(ctx context.Context, repo, job string, lines int) (wire.CILogView, error) {
-	if err := o.reading(); err != nil {
-		return wire.CILogView{}, err
-	}
-	v, err := o.o.Logs.Get(ctx, repo, job, lines, false)
-	switch {
-	case err == nil:
-		return v, nil
-	case errors.Is(err, ErrUntracked), errors.Is(err, ErrNoCIData), errors.Is(err, ErrMissingCapability):
-		return v, action.NotAllowed("%s", err)
-	}
-	return v, fmt.Errorf("The log of job %s is not available. %w", job, err)
-}
-
 func (o *Ops) logAction(ctx context.Context, _ action.Call, a opsArgs) (action.Answer, error) {
-	n := a.Lines
-	if n == 0 {
-		n = defaultLines
-	}
-	v, err := o.log(ctx, a.Repo, a.JobID, min(max(n, 1), maxLogLines))
+	v, err := o.Log(ctx, a.Repo, a.JobID, a.Lines)
 	if err != nil {
 		return action.Answer{}, err
 	}
 	return action.Answer{Summary: fmt.Sprintf("%d lines of job %s.", len(v.Lines), a.JobID), Data: v}, nil
 }
 
-// loaded gives a run of the index with the name of its repo.
-func (o *Ops) loaded(repo, id string) (string, wire.CIRun, error) {
-	unknown := action.NotAllowed("OverSire has no loaded run %s in %s.", id, repo)
-	st, err := o.o.Index.Repo(repo)
-	if err != nil {
-		return "", wire.CIRun{}, unknown
-	}
-	run, ok, err := o.o.Index.Stored(st.Repo, id)
-	if err == nil && !ok {
-		err = unknown
-	}
-	run.ID = id
-	return st.Repo, run, err
-}
-
-// jobs gives the held jobs of an attempt, or reads them. fresh reads them again.
-func (o *Ops) jobs(ctx context.Context, repo, run string, attempt int, fresh bool) (wire.CIJobsDoc, error) {
-	if d, ok := o.o.Index.JobsDoc(repo, run, attempt); ok && !fresh {
-		return d, nil
-	}
-	if err := o.reading(); err != nil {
-		return wire.CIJobsDoc{}, err
-	}
-	d, err := o.o.Read.Jobs(ctx, repo, run, attempt)
-	if err != nil {
-		return d, fmt.Errorf("The jobs of run %s are not available. %w", run, err)
-	}
-	return d, nil
-}
-
 func (o *Ops) jobsAction(ctx context.Context, _ action.Call, a opsArgs) (action.Answer, error) {
-	st, err := o.o.Index.Repo(a.Repo)
-	if err != nil {
-		return action.Answer{}, action.Refuse(err, ErrUntracked, ErrNoCIData)
-	}
-	att := a.Attempt
-	if att == 0 {
-		_, run, err := o.loaded(st.Repo, a.RunID)
-		if err != nil {
-			return action.Answer{}, err
-		}
-		att = attempt(0, run)
-	}
-	d, err := o.jobs(ctx, st.Repo, a.RunID, att, a.Fresh)
+	d, err := o.Jobs(ctx, a.Repo, a.RunID, a.Attempt, a.Fresh)
 	if err != nil {
 		return action.Answer{}, err
 	}
@@ -243,122 +179,32 @@ func (o *Ops) jobsAction(ctx context.Context, _ action.Call, a opsArgs) (action.
 }
 
 func (o *Ops) workflowsAction(ctx context.Context, _ action.Call, a opsArgs) (action.Answer, error) {
-	st, err := o.o.Index.Repo(a.Repo)
+	list, err := o.Workflows(ctx, a.Repo)
 	if err != nil {
-		return action.Answer{}, action.Refuse(err, ErrUntracked, ErrNoCIData)
-	}
-	if err := o.reading(); err != nil {
 		return action.Answer{}, err
 	}
-	list, err := o.o.Read.Workflows(ctx, st.Repo)
-	if err != nil {
-		return action.Answer{}, fmt.Errorf("The workflows of %s are not available: %w", st.Repo, err)
-	}
-	if list.Workflows == nil {
-		list.Workflows = []wire.CIWorkflow{}
-	}
-	list.Repo, list.CIFreshness = st.Repo, wire.CIFreshness{AsOf: o.o.Now(), Source: wire.CISourcePoll}
-	return action.Answer{Summary: fmt.Sprintf("%d workflows in %s.", len(list.Workflows), st.Repo), Data: list}, nil
+	return action.Answer{Summary: fmt.Sprintf("%d workflows in %s.", len(list.Workflows), list.Repo), Data: list}, nil
 }
 
 func (o *Ops) refreshAction(ctx context.Context, _ action.Call, a opsArgs) (action.Answer, error) {
-	st, err := o.o.Index.Repo(a.Repo)
+	repo, err := o.Refresh(ctx, a.Repo)
 	if err != nil {
-		return action.Answer{}, action.Refuse(err, ErrUntracked, ErrNoCIData)
-	}
-	if err := o.reading(); err != nil {
 		return action.Answer{}, err
 	}
-	if err := o.o.Read.Refresh(ctx, st.Repo); err != nil {
-		return action.Answer{}, fmt.Errorf("The runs of %s did not load. %w", st.Repo, err)
-	}
-	o.o.Index.Wake()
-	return action.Answer{Summary: "The runs of " + st.Repo + " are fresh."}, nil
-}
-
-// runRow is a run of run.list.
-func (o *Ops) runRow(repo string, r wire.CIRun, ignored map[string]wire.IgnoredFailure) map[string]any {
-	row := map[string]any{"repo": repo, "id": r.ID, "number": r.Number, "workflow": workflowOf(r), "title": r.DisplayTitle,
-		"branch": r.HeadBranch, "sha": r.HeadSha, "event": r.Event, "status": r.Status, "url": r.URL, "updatedAt": r.UpdatedAt}
-	if r.Conclusion != "" {
-		row["conclusion"] = r.Conclusion
-	}
-	if key := o.o.ItemOf(repo, r); key != "" {
-		row["key"] = key
-	}
-	if _, ok := ignored[ignoreID(r)]; ok {
-		row["ignored"] = true
-	}
-	return row
-}
-
-// Failing gives the failures that count: the latest run of each workflow failed, and the user did not ignore it.
-func Failing(runs []wire.CIRun, ignored map[string]wire.IgnoredFailure) []wire.CIRun {
-	seen := map[string]bool{}
-	return slices.DeleteFunc(slices.Clone(runs), func(r wire.CIRun) bool {
-		old := seen[workflowOf(r)]
-		seen[workflowOf(r)] = true
-		_, hidden := ignored[ignoreID(r)]
-		return old || hidden || r.Status != "completed" || r.Conclusion != "failure"
-	})
-}
-
-// activity is when a run was last active: a run that runs is active now, and a run that waits too long is not.
-func activity(r wire.CIRun, stuck []provider.StuckRun, now time.Time) time.Time {
-	waits := slices.ContainsFunc(stuck, func(s provider.StuckRun) bool { return s.Run.ID == r.ID && s.Reason == "queued-too-long" })
-	switch {
-	case waits && r.StartedAt != "":
-		return parseTime(r.StartedAt)
-	case waits:
-		return parseTime(r.CreatedAt)
-	case r.Status != "completed":
-		return now
-	}
-	return parseTime(r.UpdatedAt)
+	return action.Answer{Summary: "The runs of " + repo + " are fresh."}, nil
 }
 
 func (o *Ops) listAction(_ context.Context, _ action.Call, a opsArgs) (action.Answer, error) {
-	ignored, err := o.o.Ignored.All()
+	rows, total, err := o.List(ListAsk{Repo: a.Repo, Branch: a.Branch, Failed: a.Failed, Limit: a.Limit})
 	if err != nil {
 		return action.Answer{}, err
 	}
-	type found struct {
-		repo string
-		run  wire.CIRun
-		at   time.Time
-	}
-	var list []found
-	now := o.o.Now()
-	for _, st := range o.o.Index.Repos() {
-		if a.Repo != "" && !strings.EqualFold(a.Repo, st.Repo) {
-			continue
-		}
-		runs := o.o.Index.repoRuns(st.Repo)
-		stuck := provider.StuckRuns(runs, now)
-		if a.Failed {
-			runs = Failing(runs, ignored)
-		}
-		for _, r := range runs {
-			if a.Branch == "" || r.HeadBranch == a.Branch {
-				list = append(list, found{st.Repo, r, activity(r, stuck, now)})
-			}
-		}
-	}
-	slices.SortStableFunc(list, func(x, y found) int { return y.at.Compare(x.at) })
-	limit := a.Limit
-	if limit == 0 {
-		limit = defaultRuns
-	}
-	rows := []map[string]any{}
-	for _, f := range list[:min(len(list), max(limit, 1), maxRuns)] {
-		rows = append(rows, o.runRow(f.repo, f.run, ignored))
-	}
-	text := fmt.Sprintf("%d runs", len(list))
-	if len(list) == 1 {
+	text := fmt.Sprintf("%d runs", total)
+	if total == 1 {
 		text = "1 run"
 	}
 	if a.Failed {
 		text += " failing"
 	}
-	return action.Answer{Summary: text + ".", Data: action.Clip(map[string]any{"runs": rows, "total": len(list)}, action.ReadLimit)}, nil
+	return action.Answer{Summary: text + ".", Data: action.Clip(map[string]any{"runs": rows, "total": total}, action.ReadLimit)}, nil
 }
