@@ -15,9 +15,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/session"
 )
 
 const (
@@ -29,13 +31,13 @@ const (
 
 // Accounts gives the agent accounts of home and the use history of their windows (*agentaccount.Ledger).
 type Accounts interface {
-	Page() wire.AgentAccountsPage
+	Page() agent.AgentAccountsPage
 	ReachAt(account, ref string, target float64) *time.Time
 }
 
 // Events takes the pace.* rows (*capture.Writer).
 type Events interface {
-	AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventDraft)
+	AddFor(ctx context.Context, s session.DaemonSession, d event.Draft)
 }
 
 type BookOptions struct {
@@ -56,9 +58,9 @@ type bookState struct {
 }
 
 type lastState struct {
-	State  wire.PaceLevel `json:"state"`
-	Window string         `json:"window,omitempty"`
-	Since  time.Time      `json:"since"`
+	State  PaceLevel `json:"state"`
+	Window string    `json:"window,omitempty"`
+	Since  time.Time `json:"since"`
 }
 
 // Book computes the pace of each agent account of the group. Home keeps the settings and the last states.
@@ -70,20 +72,20 @@ type Book struct {
 	machine  func() string
 	clock    func() time.Time
 	log      *slog.Logger
-	// group tells if this machine is home. NewRoutes sets it.
+	// group tells if this machine is home. SetGroup sets it.
 	group    agentaccount.Group
 	watchers []chan struct{}
 
 	mu     sync.Mutex
-	last   map[string]lastState      // by account id
-	states map[string]wire.PaceState // the last evaluation, by account id
+	last   map[string]lastState // by account id
+	states map[string]PaceState // the last evaluation, by account id
 }
 
 // NewBook reads the state file. Only a write error of a new file is an error. After a change of the settings,
 // the store signals the watchers.
 func NewBook(o BookOptions) (*Book, error) {
 	b := &Book{settings: o.Settings, accounts: o.Accounts, events: o.Events, path: o.StatePath, machine: o.Machine, clock: o.Clock, log: o.Log,
-		states: map[string]wire.PaceState{}}
+		states: map[string]PaceState{}}
 	if b.clock == nil {
 		b.clock = time.Now
 	}
@@ -104,6 +106,12 @@ func NewBook(o BookOptions) (*Book, error) {
 	}
 	return b, nil
 }
+
+// SetGroup gives the book the group. On a member the book does nothing.
+func (b *Book) SetGroup(g agentaccount.Group) { b.group = g }
+
+// Machine is the name of this machine.
+func (b *Book) Machine() string { return b.machine() }
 
 // loadLast reads the state file. found is false for a missing file. A bad file gives a warning and an empty state.
 func loadLast(path string, log *slog.Logger) (last map[string]lastState, found bool) {
@@ -132,16 +140,16 @@ func (b *Book) save(last map[string]lastState) error {
 
 // Page evaluates each account now. It keeps the new states, writes the pace.changed rows and gives the page.
 // account filters the accounts to one id.
-func (b *Book) Page(account string) wire.PacePage {
+func (b *Book) Page(account string) PacePage {
 	page := b.evaluate()
 	if account != "" {
-		page.Accounts = slices.DeleteFunc(slices.Clone(page.Accounts), func(st wire.PaceState) bool { return st.Account != account })
+		page.Accounts = slices.DeleteFunc(slices.Clone(page.Accounts), func(st PaceState) bool { return st.Account != account })
 	}
 	return page
 }
 
 // State gives the account as the last evaluation saw it. It evaluates nothing.
-func (b *Book) State(account string) (wire.PaceState, bool) {
+func (b *Book) State(account string) (PaceState, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	st, ok := b.states[account]
@@ -149,23 +157,23 @@ func (b *Book) State(account string) (wire.PaceState, bool) {
 }
 
 // Settings gives the settings of the store, or the defaults with no store.
-func (b *Book) Settings() wire.PaceSettings {
+func (b *Book) Settings() PaceSettings {
 	if b.settings == nil {
-		return wire.DefaultPaceSettings()
+		return DefaultPaceSettings()
 	}
 	return b.settings.Get()
 }
 
 // Hold gives why the new automatic starts of an account wait for a kind of work. It evaluates the account now.
 // account is the id of the account, or the defined account id that it matches (the account of a conductor run).
-func (b *Book) Hold(account string, work wire.PaceWork) (wire.PaceHold, bool) {
+func (b *Book) Hold(account string, work PaceWork) (PaceHold, bool) {
 	page := b.evaluate()
-	i := slices.IndexFunc(page.Accounts, func(st wire.PaceState) bool { return st.Account == account })
+	i := slices.IndexFunc(page.Accounts, func(st PaceState) bool { return st.Account == account })
 	if i < 0 {
-		i = slices.IndexFunc(page.Accounts, func(st wire.PaceState) bool { return st.Defined == account })
+		i = slices.IndexFunc(page.Accounts, func(st PaceState) bool { return st.Defined == account })
 	}
 	if i < 0 {
-		return wire.PaceHold{}, false
+		return PaceHold{}, false
 	}
 	return HoldOf(page.Accounts[i], page.Settings, work)
 }
@@ -220,23 +228,23 @@ func (b *Book) isHome() bool {
 
 // changedPayload is the pace.changed payload.
 type changedPayload struct {
-	Account     string         `json:"account"`
-	Harness     string         `json:"harness"`
-	Plan        string         `json:"plan,omitempty"`
-	From        wire.PaceLevel `json:"from"`
-	To          wire.PaceLevel `json:"to"`
-	Window      string         `json:"window,omitempty"`
-	UsedPercent *float64       `json:"usedPercent,omitempty"`
-	Line        *float64       `json:"line,omitempty"`
-	Until       *time.Time     `json:"until,omitempty"`
+	Account     string     `json:"account"`
+	Harness     string     `json:"harness"`
+	Plan        string     `json:"plan,omitempty"`
+	From        PaceLevel  `json:"from"`
+	To          PaceLevel  `json:"to"`
+	Window      string     `json:"window,omitempty"`
+	UsedPercent *float64   `json:"usedPercent,omitempty"`
+	Line        *float64   `json:"line,omitempty"`
+	Until       *time.Time `json:"until,omitempty"`
 }
 
 // evaluate computes the page of all accounts at now. It keeps the new states and their times in the state file.
 // A change of state signals the watchers; a change between two paced states also writes a pace.changed row.
 // On a member it gives an empty page.
-func (b *Book) evaluate() wire.PacePage {
+func (b *Book) evaluate() PacePage {
 	now := b.clock()
-	page := wire.PacePage{Settings: wire.DefaultPaceSettings(), Accounts: []wire.PaceState{}, Home: b.machine(), At: now.UTC()}
+	page := PacePage{Settings: DefaultPaceSettings(), Accounts: []PaceState{}, Home: b.machine(), At: now.UTC()}
 	if !b.isHome() || b.accounts == nil {
 		return page
 	}
@@ -245,80 +253,97 @@ func (b *Book) evaluate() wire.PacePage {
 	}
 	accounts := b.accounts.Page().Accounts
 	b.mu.Lock()
-	last := maps.Clone(b.last)
+	e := evaluation{now: now, last: maps.Clone(b.last), states: map[string]PaceState{}}
 	b.mu.Unlock()
-	live, rows, states := map[string]bool{}, []wire.EventDraft{}, map[string]wire.PaceState{}
-	dirty, moved := false, false
 	for _, a := range accounts {
-		live[a.ID] = true
-		prev, had := last[a.ID]
-		st := Account(a, page.Settings, prev.State, b.accounts.ReachAt, now)
-		since := now
-		if had && prev.State == st.State {
-			since = prev.Since
-		}
-		if cur := (lastState{State: st.State, Window: st.Worst, Since: since}); !had || cur != prev {
-			last[a.ID], dirty = cur, true
-			if had && prev.State != st.State {
-				moved = true
-				if paced(prev.State) && paced(st.State) {
-					rows = append(rows, changedRow(st, prev.State, now))
-				}
-			}
-		}
-		since = last[a.ID].Since
-		st.Since = &since
-		states[a.ID] = st
-		page.Accounts = append(page.Accounts, st)
+		st := Account(a, page.Settings, e.last[a.ID].State, b.accounts.ReachAt, now)
+		page.Accounts = append(page.Accounts, e.keep(st))
 	}
-	for id := range last {
-		if !live[id] {
-			delete(last, id)
-			dirty = true
-		}
-	}
-	if dirty {
-		if err := b.save(last); err != nil {
+	e.forget()
+	if e.dirty {
+		if err := b.save(e.last); err != nil {
 			b.log.Warn("pace: cannot save the state", "err", err)
 		}
 	}
 	b.mu.Lock()
-	b.last, b.states = last, states
+	b.last, b.states = e.last, e.states
 	b.mu.Unlock()
-	if moved {
+	if e.moved {
 		b.signal()
 	}
-	slices.SortFunc(page.Accounts, func(x, y wire.PaceState) int {
+	slices.SortFunc(page.Accounts, func(x, y PaceState) int {
 		return cmp.Or(cmp.Compare(y.State.Rank(), x.State.Rank()), cmp.Compare(x.Harness, y.Harness), cmp.Compare(x.Account, y.Account))
 	})
 	if b.events != nil {
-		for _, d := range rows {
-			b.events.AddFor(context.Background(), wire.DaemonSession{}, d)
+		for _, d := range e.rows {
+			b.events.AddFor(context.Background(), session.DaemonSession{}, d)
 		}
 	}
 	return page
 }
 
+// evaluation is one pass of the book over the accounts.
+type evaluation struct {
+	now    time.Time
+	last   map[string]lastState // the last states, which the pass changes
+	states map[string]PaceState // the accounts of the pass
+	rows   []event.Draft
+	dirty  bool // last is not as in the state file
+	moved  bool // a state changed
+}
+
+// keep takes the new state of an account, and gives it with the time when that state began.
+func (e *evaluation) keep(st PaceState) PaceState {
+	prev, had := e.last[st.Account]
+	since := e.now
+	if had && prev.State == st.State {
+		since = prev.Since
+	}
+	if cur := (lastState{State: st.State, Window: st.Worst, Since: since}); !had || cur != prev {
+		e.last[st.Account], e.dirty = cur, true
+		if had && prev.State != st.State {
+			e.moved = true
+			if paced(prev.State) && paced(st.State) {
+				e.rows = append(e.rows, changedRow(st, prev.State, e.now))
+			}
+		}
+	}
+	since = e.last[st.Account].Since
+	st.Since = &since
+	e.states[st.Account] = st
+	return st
+}
+
+// forget drops the last state of each account that the pass did not see.
+func (e *evaluation) forget() {
+	for id := range e.last {
+		if _, ok := e.states[id]; !ok {
+			delete(e.last, id)
+			e.dirty = true
+		}
+	}
+}
+
 // paced is true for the states between which home writes pace.changed.
-func paced(l wire.PaceLevel) bool {
-	return l == wire.PaceOnPace || l.HoldsStarts()
+func paced(l PaceLevel) bool {
+	return l == PaceOnPace || l.HoldsStarts()
 }
 
 // changedRow gives the pace.changed row of an account that goes from `from` to its state now.
-func changedRow(st wire.PaceState, from wire.PaceLevel, now time.Time) wire.EventDraft {
+func changedRow(st PaceState, from PaceLevel, now time.Time) event.Draft {
 	p := changedPayload{Account: st.Account, Harness: st.Harness, Plan: st.Plan, From: from, To: st.State, Window: st.Worst, Until: st.Until}
 	if st.Worst != "" {
 		p.UsedPercent, p.Line = &st.Used, &st.Line
 	}
-	return wire.EventDraft{
+	return event.Draft{
 		ID: "pace:" + st.Account + ":" + string(st.State) + ":" + strconv.FormatInt(now.Unix(), 10),
-		At: now.UTC(), Kind: wire.KindPaceChanged, ActorType: wire.ActorSystem, Actor: rowActor, Via: rowVia,
+		At: now.UTC(), Kind: "pace.changed", ActorType: event.ActorSystem, Actor: rowActor, Via: rowVia,
 		Summary: summary(st), Payload: payload(p),
 	}
 }
 
 // summary gives the text of a pace.changed row. It holds no email, no token and no vendor account id.
-func summary(st wire.PaceState) string {
+func summary(st PaceState) string {
 	name := accountName(st)
 	if st.Worst == "" {
 		return name + ": " + string(st.State)

@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-
-	"github.com/oversire/cli/wire"
 )
 
 // Stage is what the pace gate refuses for an account. The worst window sets it.
@@ -23,17 +21,17 @@ const SlowPoints = 5.0
 // StageOf gives the stage of an account. park: a window reached the reserve and the settings say park. slow: a
 // window is SlowPoints before its reserve. go: the states off, unread and failed, the windows that no one can read,
 // and the settings that hold new starts only.
-func StageOf(a wire.PaceState, s wire.PaceSettings) Stage {
-	if s.AtReserve != wire.PaceAtReservePark || a.State == wire.PaceOff || a.State == wire.PaceUnread || a.State == wire.PaceFailed {
+func StageOf(a PaceState, s PaceSettings) Stage {
+	if s.AtReserve != PaceAtReservePark || a.State == PaceOff || a.State == PaceUnread || a.State == PaceFailed {
 		return StageGo
 	}
 	// A refusal with no window: the whole account is at its reserve.
-	if a.State == wire.PaceAtReserve && len(a.Windows) == 0 {
+	if a.State == PaceAtReserve && len(a.Windows) == 0 {
 		return StagePark
 	}
 	stage := StageGo
 	for _, w := range a.Windows {
-		if w.State == wire.PaceUnread {
+		if w.State == PaceUnread {
 			continue
 		}
 		switch limit := float64(100 - w.Reserve); {
@@ -67,7 +65,7 @@ func SlowReason(label string) string {
 }
 
 // label names an account as the CLI shows it: the defined account, else the harness and the plan.
-func label(st wire.PaceState) string {
+func label(st PaceState) string {
 	switch {
 	case st.Defined != "":
 		return st.Defined

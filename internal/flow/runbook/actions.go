@@ -202,8 +202,8 @@ func refusal(b settings.Runbook, problems []CheckProblem) error {
 	return nil
 }
 
-// Runnable refuses a runbook that a run cannot start with.
-func (d *Definitions) Runnable(b settings.Runbook) error {
+// runnable refuses a runbook that a run cannot start with.
+func (d *Definitions) runnable(b settings.Runbook) error {
 	check, _ := d.checker()
 	if errs := lines(check(b), levelError); errs != "" {
 		return app.NotAllowed("%s has problems.\n%s", b.Name, errs)

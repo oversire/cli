@@ -16,9 +16,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/flow/pace"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/worker"
 )
 
 const paceUsage = `usage:
@@ -156,7 +156,7 @@ func (c *cli) paceWait(ctx context.Context, args []string) error {
 			}
 			return &exitError{exitWaitTimeout, errSilent}
 		}
-		q.Set("max", min(left, worker.MaxWait).String())
+		q.Set("max", min(left, pace.MaxWait).String())
 		began := time.Now()
 		if err := d.call(ctx, http.MethodGet, "/v1/pace/wait?"+q.Encode(), nil, &a); err != nil {
 			return paceErr(err)

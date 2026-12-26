@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
-	"github.com/oversire/cli/wire"
 )
 
 var wake = time.Date(2026, 12, 22, 1, 23, 0, 0, time.UTC)
@@ -50,8 +50,8 @@ func TestGateFileMatch(t *testing.T) {
 		{"a Claude subagent by its agent id", gateCall("worker", "agent-1", "Bash", "ls"), "agent-1"},
 		{"the conductor of that subagent by its session: the subagent entry does not match", gateCall("worker", "", "Bash", "ls"), "cli:worker"},
 		{"the harness session of a pane", sessionhooks.GateCall{Harness: "claude", Session: "worker-hs", Tool: "Edit"}, "cli:worker"},
-		{"an oversire session by OVERSIRE_SESSION", sessionhooks.GateCall{Harness: "claude", Tool: "Edit", Env: wire.HookEnv{OversireSession: "os1"}}, "os1"},
-		{"an Orca pane by its pane key", sessionhooks.GateCall{Harness: "claude", Tool: "Edit", Env: wire.HookEnv{PaneKey: "pane1"}}, "pane1"},
+		{"an oversire session by OVERSIRE_SESSION", sessionhooks.GateCall{Harness: "claude", Tool: "Edit", Env: session.HookEnv{OversireSession: "os1"}}, "os1"},
+		{"an Orca pane by its pane key", sessionhooks.GateCall{Harness: "claude", Tool: "Edit", Env: session.HookEnv{PaneKey: "pane1"}}, "pane1"},
 		{"an OpenCode child by its agent id", sessionhooks.GateCall{Harness: "opencode", Session: "ses_root", Agent: "ses_child", Tool: "Edit"}, "ses_child"},
 		{"an OpenCode session by its session id", sessionhooks.GateCall{Harness: "opencode2", Session: "ses_child", Tool: "Edit"}, "ses_child"},
 		{"your own session", gateCall("you", "", "Bash", "ls"), ""},
@@ -63,7 +63,7 @@ func TestGateFileMatch(t *testing.T) {
 		}
 	}
 	// OpenCode does not match the pane: its shared service names the pane that started the service.
-	if _, ok := f.Match(sessionhooks.GateCall{Harness: "opencode", Tool: "Edit", Env: wire.HookEnv{PaneKey: "pane1"}}); ok {
+	if _, ok := f.Match(sessionhooks.GateCall{Harness: "opencode", Tool: "Edit", Env: session.HookEnv{PaneKey: "pane1"}}); ok {
 		t.Error("an OpenCode call matched a pane")
 	}
 }

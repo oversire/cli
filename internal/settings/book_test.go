@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -123,6 +124,27 @@ func TestRenewPrompts(t *testing.T) {
 		"snapPrompt": defaults["snapPrompt"]} {
 		if got[key] != want {
 			t.Errorf("%s = %q, want %q", key, got[key], want)
+		}
+	}
+}
+
+// Now shows a change at once, and a caller that changes its copy changes no other copy.
+func TestNowAfterAChange(t *testing.T) {
+	r := newRig(t)
+	for _, limit := range []int{7, 9} {
+		if err := r.set(person, settings.CI, fmt.Sprintf(`{"runsPerRepo":%d}`, limit)); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.set(person, settings.Repos, fmt.Sprintf(`{"repos":["o/r%d"]}`, limit)); err != nil {
+			t.Fatal(err)
+		}
+		got := r.book.Now()
+		if got.CI.RunsPerRepo != limit || !slices.Equal(got.Repos.Repos, []string{fmt.Sprintf("o/r%d", limit)}) {
+			t.Fatalf("runs %d, repos %v", got.CI.RunsPerRepo, got.Repos.Repos)
+		}
+		got.Repos.Repos[0] = "changed"
+		if again := r.book.Now().Repos.Repos[0]; again == "changed" {
+			t.Fatal("two callers share one list")
 		}
 	}
 }

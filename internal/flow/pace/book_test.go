@@ -8,27 +8,29 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/session"
 )
 
 type fakeAccounts struct {
-	page  wire.AgentAccountsPage
+	page  agent.AgentAccountsPage
 	reach func(account, ref string, target float64) *time.Time
 }
 
-func (f *fakeAccounts) Page() wire.AgentAccountsPage { return f.page }
+func (f *fakeAccounts) Page() agent.AgentAccountsPage { return f.page }
 
 func (f *fakeAccounts) ReachAt(account, ref string, target float64) *time.Time {
 	return f.reach(account, ref, target)
 }
 
-type fakeEvents struct{ rows []wire.EventDraft }
+type fakeEvents struct{ rows []event.Draft }
 
-func (f *fakeEvents) AddFor(_ context.Context, _ wire.DaemonSession, d wire.EventDraft) {
+func (f *fakeEvents) AddFor(_ context.Context, _ session.DaemonSession, d event.Draft) {
 	f.rows = append(f.rows, d)
 }
 
-func (f *fakeEvents) take() []wire.EventDraft {
+func (f *fakeEvents) take() []event.Draft {
 	rows := f.rows
 	f.rows = nil
 	return rows
@@ -76,34 +78,34 @@ func signaled(ch <-chan struct{}) bool {
 
 func TestBookWritesOneChangedRowPerChange(t *testing.T) {
 	r := newRig(t)
-	r.acc.page.Accounts = []wire.AgentAccount{acct(glm, limits(false, win(300, 20, 193)))}
+	r.acc.page.Accounts = []agent.AgentAccount{acct(glm, limits(false, win(300, 20, 193)))}
 	r.book.Page("")
 	if rows := r.ev.take(); len(rows) != 0 {
 		t.Fatalf("the first sight writes no row: %+v", rows)
 	}
 	st, ok := r.book.State(glm)
-	if !ok || st.State != wire.PaceOnPace || st.Since == nil || !st.Since.Equal(t0) || st.Reserve != wire.DefaultPaceSettings().Reserve {
+	if !ok || st.State != PaceOnPace || st.Since == nil || !st.Since.Equal(t0) || st.Reserve != DefaultPaceSettings().Reserve {
 		t.Fatalf("state %+v, %v", st, ok)
 	}
 	r.acc.page.Accounts[0] = acct(glm, limits(false, win(300, 45, 193)))
-	if page := r.book.Page(""); page.Home != "mini" || len(page.Accounts) != 1 || page.Accounts[0].State != wire.PaceAhead {
+	if page := r.book.Page(""); page.Home != "mini" || len(page.Accounts) != 1 || page.Accounts[0].State != PaceAhead {
 		t.Fatalf("page %+v", page)
 	}
 	rows := r.ev.take()
 	want := "pace:" + glm + ":ahead:" + strconv.FormatInt(t0.Unix(), 10)
-	if len(rows) != 1 || rows[0].ID != want || rows[0].Kind != wire.KindPaceChanged || rows[0].ActorType != wire.ActorSystem ||
+	if len(rows) != 1 || rows[0].ID != want || rows[0].Kind != "pace.changed" || rows[0].ActorType != event.ActorSystem ||
 		rows[0].Actor != "pace" || rows[0].Via != "daemon" || !rows[0].At.Equal(t0) {
 		t.Fatalf("rows %+v", rows)
 	}
 	var p changedPayload
 	if err := json.Unmarshal(rows[0].Payload, &p); err != nil || p.Account != glm || p.Harness != "opencode" || p.Plan != "glm-coding-max" ||
-		p.From != wire.PaceOnPace || p.To != wire.PaceAhead || p.Window != "custom" || p.UsedPercent == nil || *p.UsedPercent != 45 || p.Line == nil {
+		p.From != PaceOnPace || p.To != PaceAhead || p.Window != "custom" || p.UsedPercent == nil || *p.UsedPercent != 45 || p.Line == nil {
 		t.Fatalf("payload %s: %v (%+v)", rows[0].Payload, err, p)
 	}
-	if h, ok := r.book.Hold(glm, wire.PaceWorkRun); !ok || h.State != wire.PaceAhead || h.Text == "" {
+	if h, ok := r.book.Hold(glm, PaceWorkRun); !ok || h.State != PaceAhead || h.Text == "" {
 		t.Fatalf("hold %+v, %v", h, ok)
 	}
-	if _, ok := r.book.Hold("codex-4b8d0e6f1a2c9e7d5b31", wire.PaceWorkRun); ok {
+	if _, ok := r.book.Hold("codex-4b8d0e6f1a2c9e7d5b31", PaceWorkRun); ok {
 		t.Fatal("an unknown account holds nothing")
 	}
 	r.book.Page("")
@@ -114,7 +116,7 @@ func TestBookWritesOneChangedRowPerChange(t *testing.T) {
 
 func TestBookKeepsTheLastStateOverARestart(t *testing.T) {
 	r := newRig(t)
-	r.acc.page.Accounts = []wire.AgentAccount{acct(glm, limits(false, win(300, 45, 193)))}
+	r.acc.page.Accounts = []agent.AgentAccount{acct(glm, limits(false, win(300, 45, 193)))}
 	r.book.Page("")
 	r.ev.take()
 	r.now = t0.Add(time.Minute)
@@ -130,7 +132,7 @@ func TestBookKeepsTheLastStateOverARestart(t *testing.T) {
 	}
 	// The account was ahead: 32% is between the line (28.8) and the margin, so it stays ahead.
 	r.acc.page.Accounts[0] = acct(glm, limits(false, win(300, 32, 193)))
-	if page := r.book.Page(""); page.Accounts[0].State != wire.PaceAhead || len(r.ev.take()) != 0 {
+	if page := r.book.Page(""); page.Accounts[0].State != PaceAhead || len(r.ev.take()) != 0 {
 		t.Fatalf("hysteresis: %+v", page.Accounts[0])
 	}
 	// An account that is gone leaves the state.
@@ -145,7 +147,7 @@ func TestBookWatchSignalsAChange(t *testing.T) {
 	r := newRig(t)
 	ch, stop := r.book.Watch()
 	defer stop()
-	r.acc.page.Accounts = []wire.AgentAccount{acct(glm, limits(false, win(300, 20, 193)))}
+	r.acc.page.Accounts = []agent.AgentAccount{acct(glm, limits(false, win(300, 20, 193)))}
 	r.book.Page("")
 	if signaled(ch) {
 		t.Fatal("the first sight signals nothing")

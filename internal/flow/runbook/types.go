@@ -1,5 +1,6 @@
 // Package runbook runs runbooks: a fixed list of steps on one item, one agent session for each step. It has the
-// types of contract/schema, the definitions of the home, the engine of the runs and their event rows.
+// types of contract/schema, the definitions of the home, the engine of the runs and their event rows. It also starts
+// runs from the definitions, and reads and controls the runs of all machines of the group.
 package runbook
 
 import (

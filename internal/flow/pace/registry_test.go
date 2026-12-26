@@ -10,32 +10,31 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/hooks"
-	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/worker"
 )
 
 // fakeModel is the model of the pace: the states that it gives and a channel that the test signals.
 type fakeModel struct {
 	mu       sync.Mutex
-	states   map[string]wire.PaceState
-	settings wire.PaceSettings
+	states   map[string]PaceState
+	settings PaceSettings
 	changes  chan struct{}
 }
 
 func newModel() *fakeModel {
-	return &fakeModel{states: map[string]wire.PaceState{}, settings: wire.DefaultPaceSettings(), changes: make(chan struct{}, 1)}
+	return &fakeModel{states: map[string]PaceState{}, settings: DefaultPaceSettings(), changes: make(chan struct{}, 1)}
 }
 
-func (m *fakeModel) State(id string) (wire.PaceState, bool) {
+func (m *fakeModel) State(id string) (PaceState, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st, ok := m.states[id]
 	return st, ok
 }
 
-func (m *fakeModel) Settings() wire.PaceSettings {
+func (m *fakeModel) Settings() PaceSettings {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.settings
@@ -44,7 +43,7 @@ func (m *fakeModel) Settings() wire.PaceSettings {
 func (m *fakeModel) Watch() (<-chan struct{}, func()) { return m.changes, func() {} }
 
 // set puts the account glm at a use of its window and signals the watch.
-func (m *fakeModel) set(used float64) wire.PaceState {
+func (m *fakeModel) set(used float64) PaceState {
 	st := Account(acct(glm, limits(false, win(300, used, 193))), m.Settings(), "", nil, t0)
 	m.mu.Lock()
 	m.states[st.Account] = st
@@ -56,21 +55,22 @@ func (m *fakeModel) set(used float64) wire.PaceState {
 	return st
 }
 
-type fakeWorkers []worker.Record
+type fakeWorkers []WorkerRecord
 
-func (w fakeWorkers) List() ([]worker.Record, error) { return w, nil }
+func (w fakeWorkers) List() ([]WorkerRecord, error) { return w, nil }
 
-type fakeRuns map[string]wire.RunbookRun
+// fakeRuns gives the item of each run that the autopilot started.
+type fakeRuns map[string]string
 
-func (r fakeRuns) Get(id string) (wire.RunbookRun, bool) { run, ok := r[id]; return run, ok }
+func (r fakeRuns) AutopilotItem(id string) (string, bool) { key, ok := r[id]; return key, ok }
 
 // stopSpy keeps the sessions that the keeper interrupted.
 type stopSpy struct {
 	mu  sync.Mutex
-	got []wire.DaemonSession
+	got []session.DaemonSession
 }
 
-func (s *stopSpy) Interrupt(_ context.Context, d wire.DaemonSession) error {
+func (s *stopSpy) Interrupt(_ context.Context, d session.DaemonSession) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.got = append(s.got, d)
@@ -129,7 +129,7 @@ func entryIDs(entries []Assessed) []string {
 }
 
 func TestRegistryBindsClaudeAgentID(t *testing.T) {
-	req := wire.PaceGateRequest{Harness: "claude", Session: "s1", Key: "oversire-1068"}
+	req := PaceGateRequest{Harness: "claude", Session: "s1", Key: "oversire-1068"}
 	// The PreToolUse of `oversire pace gate` comes before the Register.
 	r := newGateRig(t, nil, nil)
 	r.reg.PreTool(paceCall("claude", "s1", "a1", "cli:s1", "", t0))
@@ -178,18 +178,18 @@ func TestRegistryBindsClaudeAgentID(t *testing.T) {
 
 func TestRegistryLearnsOpenCodeParent(t *testing.T) {
 	r := newGateRig(t, nil, nil)
-	r.session("cli:ses_root", "ses_root", "opencode", wire.RuntimeCLI, "", glm)
-	e, first, err := r.reg.Register(wire.PaceGateRequest{Harness: "opencode", Session: "ses_child"})
+	r.session("cli:ses_root", "ses_root", "opencode", agent.RuntimeCLI, "", glm)
+	e, first, err := r.reg.Register(PaceGateRequest{Harness: "opencode", Session: "ses_child"})
 	if err != nil || !first || e.Kind != KindSubagent || e.Session != "ses_child" || e.Parent != "" {
 		t.Fatalf("entry %+v first %v %v", e, first, err)
 	}
 	call := hooks.PaceCall{Harness: "opencode", Session: "ses_root", Agent: "ses_child", Book: "cli:ses_root", Tool: "Edit", At: t0}
 	r.reg.PreTool(call)
 	a, ses, ok := r.reg.Lookup(call)
-	if !ok || a.Parent != "ses_root" || a.Account != glm || a.Runtime != wire.RuntimeCLI || ses.ID != "cli:ses_root" || !slices.Contains(a.IDs, "ses_child") {
+	if !ok || a.Parent != "ses_root" || a.Account != glm || a.Runtime != agent.RuntimeCLI || ses.ID != "cli:ses_root" || !slices.Contains(a.IDs, "ses_child") {
 		t.Fatalf("assessed %+v session %+v %v", a.Entry, ses.ID, ok)
 	}
-	if _, first, err := r.reg.Register(wire.PaceGateRequest{Harness: "opencode", Session: "ses_child"}); err != nil || first {
+	if _, first, err := r.reg.Register(PaceGateRequest{Harness: "opencode", Session: "ses_child"}); err != nil || first {
 		t.Fatalf("a second call is not the first: %v %v", first, err)
 	}
 	if _, _, ok := r.reg.Lookup(hooks.PaceCall{Harness: "opencode", Session: "ses_none", Tool: "Edit"}); ok {
@@ -198,19 +198,17 @@ func TestRegistryLearnsOpenCodeParent(t *testing.T) {
 }
 
 func TestRegistryListsAutomaticWork(t *testing.T) {
-	runs := fakeRuns{
-		"rb_1": {ID: "rb_1", Item: wire.ItemRef{Key: "OVERSIRE-5"}, Origin: wire.RunOriginAutopilot},
-		"rb_2": {ID: "rb_2", Item: wire.ItemRef{Key: "OVERSIRE-6"}},
-	}
+	// The autopilot started rb_1, not rb_2.
+	runs := fakeRuns{"rb_1": "OVERSIRE-5"}
 	workers := fakeWorkers{
-		{Session: "w1", Key: "work:OVERSIRE-1", Harness: "claude", State: worker.StateWorking, UpdatedAt: t0},
-		{Session: "w2", Key: "work:OVERSIRE-2", Harness: "claude", State: worker.StateAwaitingCheck, UpdatedAt: t0},
+		{Session: "w1", Item: "OVERSIRE-1", Harness: "claude", State: WorkerWorking, UpdatedAt: t0},
+		{Session: "w2", Item: "OVERSIRE-2", Harness: "claude", State: "awaitingCheck", UpdatedAt: t0},
 	}
 	r := newGateRig(t, workers, runs)
 	for _, s := range []struct{ id, key string }{
 		{"w1", "work:OVERSIRE-1"}, {"s-rb1", "runbook:rb_1.implement.1"}, {"s-rb2", "runbook:rb_2.implement.1"}, {"s-own", "work:OVERSIRE-9"},
 	} {
-		r.session(s.id, "", "claude", wire.RuntimeOversire, s.key, glm)
+		r.session(s.id, "", "claude", agent.RuntimeOversire, s.key, glm)
 	}
 	entries := r.reg.Entries(t0)
 	if got := entryIDs(entries); !slices.Equal(got, []string{"s-rb1", "w1"}) {
@@ -219,14 +217,14 @@ func TestRegistryListsAutomaticWork(t *testing.T) {
 	if a := entries[0]; a.Kind != KindSession || a.Key != "OVERSIRE-5" || a.Account != glm || a.Known {
 		t.Fatalf("the autopilot step: %+v", a)
 	}
-	if a := entries[1]; a.Kind != KindSession || a.Key != "OVERSIRE-1" || a.Account != glm || a.Runtime != wire.RuntimeOversire {
+	if a := entries[1]; a.Kind != KindSession || a.Key != "OVERSIRE-1" || a.Account != glm || a.Runtime != agent.RuntimeOversire {
 		t.Fatalf("the worker: %+v", a)
 	}
 }
 
 func TestRegistryDropsOldEntries(t *testing.T) {
 	r := newGateRig(t, nil, nil)
-	if _, _, err := r.reg.Register(wire.PaceGateRequest{Harness: "claude", Session: "s1"}); err != nil {
+	if _, _, err := r.reg.Register(PaceGateRequest{Harness: "claude", Session: "s1"}); err != nil {
 		t.Fatal(err)
 	}
 	// A restart keeps the registry, and a call touches the entry.
@@ -249,7 +247,7 @@ func TestRegistryDropsOldEntries(t *testing.T) {
 // OVERSIRE-1156: the hook of the binds fires when the agent id of a Claude subagent binds, in both orders, and
 // only at the first call of an entry with a key.
 func TestOnBindFiresOnRegisterAndOnAgentBind(t *testing.T) {
-	req := wire.PaceGateRequest{Harness: "claude", Session: "s1", Key: "oversire-1068"}
+	req := PaceGateRequest{Harness: "claude", Session: "s1", Key: "oversire-1068"}
 	var got []Bound
 	r := newGateRig(t, nil, nil)
 	r.reg.OnBind(func(b Bound) { got = append(got, b) })
@@ -281,11 +279,11 @@ func TestOnBindFiresOnRegisterAndOnAgentBind(t *testing.T) {
 	if _, first, err := r.reg.Register(req); err != nil || first || len(got) != 0 {
 		t.Fatalf("a second call: %v %v, binds %+v", first, err, got)
 	}
-	if _, _, err := r.reg.Register(wire.PaceGateRequest{Harness: "claude", Session: "s2"}); err != nil || len(got) != 0 {
+	if _, _, err := r.reg.Register(PaceGateRequest{Harness: "claude", Session: "s2"}); err != nil || len(got) != 0 {
 		t.Fatalf("an entry with no key: %v, binds %+v", err, got)
 	}
 	r.reg.OnBind(nil)
-	if _, first, err := r.reg.Register(wire.PaceGateRequest{Harness: "claude", Session: "s3", Key: "oversire-1"}); err != nil || !first || len(got) != 0 {
+	if _, first, err := r.reg.Register(PaceGateRequest{Harness: "claude", Session: "s3", Key: "oversire-1"}); err != nil || !first || len(got) != 0 {
 		t.Fatalf("the hook is off: %v %v, binds %+v", first, err, got)
 	}
 }

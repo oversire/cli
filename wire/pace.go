@@ -35,14 +35,11 @@ const (
 	PaceWorkAutopilot = pace.PaceWorkAutopilot
 	PaceWorkDelegated = pace.PaceWorkDelegated
 
-	PaceAtReservePark = pace.PaceAtReservePark
 	PaceAtReserveHold = pace.PaceAtReserveHold
-	PaceWakePace      = pace.PaceWakePace
 	PaceWakeReset     = pace.PaceWakeReset
 
 	PaceOverrideOff    = pace.PaceOverrideOff
 	PaceOverrideCustom = pace.PaceOverrideCustom
-	MaxPaceAccounts    = pace.MaxPaceAccounts
 
 	PaceGo          = pace.PaceGo
 	PacePark        = pace.PacePark

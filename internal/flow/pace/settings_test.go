@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/oversire/cli/wire"
 )
 
 func newStore(t *testing.T) (*Store, string) {
@@ -21,7 +19,7 @@ func newStore(t *testing.T) (*Store, string) {
 
 func TestSettingsPutChecksTheRevision(t *testing.T) {
 	s, path := newStore(t)
-	if got, err := Load(filepath.Join(t.TempDir(), "none.json")); err != nil || !reflect.DeepEqual(got, wire.DefaultPaceSettings()) {
+	if got, err := Load(filepath.Join(t.TempDir(), "none.json")); err != nil || !reflect.DeepEqual(got, DefaultPaceSettings()) {
 		t.Fatalf("a missing file gives the defaults: %+v, %v", got, err)
 	}
 	next := s.Get()
@@ -49,21 +47,21 @@ func TestSettingsPutChecksTheRevision(t *testing.T) {
 
 func TestSettingsValidate(t *testing.T) {
 	s, path := newStore(t)
-	many := make([]wire.PaceAccountSetting, wire.MaxPaceAccounts+1)
+	many := make([]PaceAccountSetting, MaxPaceAccounts+1)
 	for i := range many {
-		many[i] = wire.PaceAccountSetting{Account: "codex-" + strconv.Itoa(i)}
+		many[i] = PaceAccountSetting{Account: "codex-" + strconv.Itoa(i)}
 	}
-	for name, change := range map[string]func(*wire.PaceSettings){
-		"reserve":   func(s *wire.PaceSettings) { s.Reserve.Week = 91 },
-		"margin":    func(s *wire.PaceSettings) { s.Margin = 21 },
-		"atReserve": func(s *wire.PaceSettings) { s.AtReserve = "stop" },
-		"wake":      func(s *wire.PaceSettings) { s.Wake = "later" },
-		"account twice": func(s *wire.PaceSettings) {
-			s.Accounts = []wire.PaceAccountSetting{{Account: glm}, {Account: glm, Off: true}}
+	for name, change := range map[string]func(*PaceSettings){
+		"reserve":   func(s *PaceSettings) { s.Reserve.Week = 91 },
+		"margin":    func(s *PaceSettings) { s.Margin = 21 },
+		"atReserve": func(s *PaceSettings) { s.AtReserve = "stop" },
+		"wake":      func(s *PaceSettings) { s.Wake = "later" },
+		"account twice": func(s *PaceSettings) {
+			s.Accounts = []PaceAccountSetting{{Account: glm}, {Account: glm, Off: true}}
 		},
-		"too many accounts": func(s *wire.PaceSettings) { s.Accounts = many },
-		"own reserve": func(s *wire.PaceSettings) {
-			s.Accounts = []wire.PaceAccountSetting{{Account: glm, Reserve: &wire.PaceReserve{FiveHour: -1}}}
+		"too many accounts": func(s *PaceSettings) { s.Accounts = many },
+		"own reserve": func(s *PaceSettings) {
+			s.Accounts = []PaceAccountSetting{{Account: glm, Reserve: &PaceReserve{FiveHour: -1}}}
 		},
 	} {
 		next := s.Get()

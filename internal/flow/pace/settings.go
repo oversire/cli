@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/wire"
 )
 
 var (
@@ -20,27 +19,27 @@ var (
 )
 
 // StaleError is ErrStale with the current settings.
-type StaleError struct{ Current wire.PaceSettings }
+type StaleError struct{ Current PaceSettings }
 
 func (e *StaleError) Error() string { return ErrStale.Error() }
 func (e *StaleError) Unwrap() error { return ErrStale }
 
 // Load reads the settings file. A missing file gives the defaults and no error.
 // A bad file gives the defaults and the error. It takes no lock and uses no network, so the hook can call it.
-func Load(path string) (wire.PaceSettings, error) {
+func Load(path string) (PaceSettings, error) {
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return wire.DefaultPaceSettings(), nil
+		return DefaultPaceSettings(), nil
 	}
 	if err != nil {
-		return wire.DefaultPaceSettings(), err
+		return DefaultPaceSettings(), err
 	}
-	var s wire.PaceSettings
+	var s PaceSettings
 	if err := json.Unmarshal(b, &s); err != nil {
-		return wire.DefaultPaceSettings(), fmt.Errorf("%s: %w", path, err)
+		return DefaultPaceSettings(), fmt.Errorf("%s: %w", path, err)
 	}
 	if err := s.Validate(); err != nil {
-		return wire.DefaultPaceSettings(), fmt.Errorf("%s: %w", path, err)
+		return DefaultPaceSettings(), fmt.Errorf("%s: %w", path, err)
 	}
 	return s, nil
 }
@@ -62,7 +61,7 @@ func NewStore(path string, clock func() time.Time) *Store {
 }
 
 // Get gives the settings. A missing or bad file gives the defaults.
-func (s *Store) Get() wire.PaceSettings {
+func (s *Store) Get() PaceSettings {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cur, _ := Load(s.path)
@@ -70,22 +69,22 @@ func (s *Store) Get() wire.PaceSettings {
 }
 
 // Put is for the home daemon. It checks the revision, raises it, and writes the file. Via stays in the body.
-func (s *Store) Put(next wire.PaceSettings, by string) (wire.PaceSettings, error) {
+func (s *Store) Put(next PaceSettings, by string) (PaceSettings, error) {
 	if err := next.Validate(); err != nil {
-		return wire.PaceSettings{}, fmt.Errorf("%w: %s", ErrInvalid, err)
+		return PaceSettings{}, fmt.Errorf("%w: %s", ErrInvalid, err)
 	}
 	s.mu.Lock()
 	cur, _ := Load(s.path)
 	if next.Revision != cur.Revision {
 		s.mu.Unlock()
-		return wire.PaceSettings{}, &StaleError{Current: cur}
+		return PaceSettings{}, &StaleError{Current: cur}
 	}
 	now := s.clock().UTC()
 	next.Revision, next.UpdatedAt, next.UpdatedBy, next.Via = cur.Revision+1, &now, by, ""
 	err := config.WriteJSON(s.path, next)
 	s.mu.Unlock()
 	if err != nil {
-		return wire.PaceSettings{}, err
+		return PaceSettings{}, err
 	}
 	if s.OnChange != nil {
 		s.OnChange()

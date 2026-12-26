@@ -63,24 +63,26 @@ func WriteGateFile(path string, f GateFile) error { return config.WriteJSON(path
 func (f GateFile) Match(c sessionhooks.GateCall) (GateEntry, bool) {
 	open := isOpenCode(c.Harness)
 	for _, e := range f.Entries {
-		if e.Kind != KindSubagent {
-			continue
-		}
-		if c.Agent != "" && slices.Contains(e.IDs, c.Agent) || open && c.Session != "" && slices.Contains(e.IDs, c.Session) {
+		if e.Kind == KindSubagent && e.namesSubagent(c, open) {
 			return e, true
 		}
 	}
 	for _, e := range f.Entries {
-		if e.Kind != KindSession {
-			continue
-		}
-		if c.Env.OversireSession != "" && slices.Contains(e.IDs, c.Env.OversireSession) ||
-			!open && c.Env.PaneKey != "" && slices.Contains(e.IDs, c.Env.PaneKey) ||
-			c.Session != "" && (slices.Contains(e.IDs, c.Session) || slices.Contains(e.IDs, "cli:"+c.Session)) {
+		if e.Kind == KindSession && e.namesSession(c, open) {
 			return e, true
 		}
 	}
 	return GateEntry{}, false
+}
+
+func (e GateEntry) namesSubagent(c sessionhooks.GateCall, openCode bool) bool {
+	return c.Agent != "" && slices.Contains(e.IDs, c.Agent) || openCode && c.Session != "" && slices.Contains(e.IDs, c.Session)
+}
+
+func (e GateEntry) namesSession(c sessionhooks.GateCall, openCode bool) bool {
+	return c.Env.OversireSession != "" && slices.Contains(e.IDs, c.Env.OversireSession) ||
+		!openCode && c.Env.PaneKey != "" && slices.Contains(e.IDs, c.Env.PaneKey) ||
+		c.Session != "" && (slices.Contains(e.IDs, c.Session) || slices.Contains(e.IDs, "cli:"+c.Session))
 }
 
 func isOpenCode(harness string) bool { return harness == "opencode" || harness == "opencode2" }
