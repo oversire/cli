@@ -56,7 +56,7 @@ func (d *agentsDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer d.mu.Unlock()
 	d.calls = append(d.calls, r.Method+" "+r.URL.EscapedPath())
 	d.agentHdr = append(d.agentHdr, r.Header.Get("X-OverSire-Agent"))
-	reply := func(v any) { json.NewEncoder(w).Encode(v) }
+	reply := func(v any) { _ = json.NewEncoder(w).Encode(v) }
 	fail := func(code int, msg string) {
 		w.WriteHeader(code)
 		reply(map[string]string{"error": msg})
@@ -90,7 +90,7 @@ func (d *agentsDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		d.puts = append(d.puts, body)
 		var a agent.AgentDef
-		json.Unmarshal(body, &a)
+		_ = json.Unmarshal(body, &a)
 		d.agent(a)
 		reply(d.agents[r.PathValue("name")])
 	})
@@ -123,7 +123,7 @@ func (d *agentsDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		d.puts = append(d.puts, body)
 		var a agent.AgentAccountDef
-		json.Unmarshal(body, &a)
+		_ = json.Unmarshal(body, &a)
 		d.account(a, nil, nil, nil)
 		reply(d.accounts[r.PathValue("id")])
 	})
@@ -680,7 +680,7 @@ func TestAgentCmdsAreUnique(t *testing.T) {
 func TestAgentUsageOrder(t *testing.T) {
 	text := append(agentCmds(), agentCmd{path: "fake", order: 15, usage: "  oversire agent fake\n"}).usage()
 	i, j, k := strings.Index(text, "oversire agent test"), strings.Index(text, "oversire agent fake"), strings.Index(text, "oversire agent usage")
-	if !(i < j && j < k) {
+	if i >= j || j >= k {
 		t.Fatalf("order %d %d %d", i, j, k)
 	}
 }

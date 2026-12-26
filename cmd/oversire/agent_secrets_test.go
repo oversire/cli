@@ -27,18 +27,18 @@ func (s *secretsDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	s.calls = append(s.calls, r.Method+" "+r.URL.EscapedPath())
 	var b agent.AgentSecretSet
-	json.NewDecoder(r.Body).Decode(&b)
+	_ = json.NewDecoder(r.Body).Decode(&b)
 	s.bodies = append(s.bodies, b.Value)
 	if s.status != 0 {
 		w.WriteHeader(s.status)
-		json.NewEncoder(w).Encode(map[string]string{"error": "mini is home."})
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "mini is home."})
 		return
 	}
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/agent-secrets":
-		json.NewEncoder(w).Encode(agent.AgentSecretList{Secrets: s.list})
+		_ = json.NewEncoder(w).Encode(agent.AgentSecretList{Secrets: s.list})
 	case r.Method == http.MethodPut:
-		json.NewEncoder(w).Encode(agent.AgentSecretKey{Scope: "shared", Agent: "claude", Key: "TOKEN", SetAt: time.Now()})
+		_ = json.NewEncoder(w).Encode(agent.AgentSecretKey{Scope: "shared", Agent: "claude", Key: "TOKEN", SetAt: time.Now()})
 	case r.Method == http.MethodDelete:
 		w.WriteHeader(http.StatusNoContent)
 	default:

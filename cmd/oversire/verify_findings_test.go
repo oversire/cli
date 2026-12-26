@@ -105,7 +105,7 @@ func TestVerifyFindingsIgnoreAndState(t *testing.T) {
 		t.Fatalf("request %q", d.reqs[0])
 	}
 	var patch checks.VerifyFindingPatch
-	json.Unmarshal([]byte(d.body[0]), &patch)
+	_ = json.Unmarshal([]byte(d.body[0]), &patch)
 	if patch.State != checks.FindingIgnored || patch.Reason != "known" || patch.Until == nil || time.Until(*patch.Until) < 6*24*time.Hour {
 		t.Fatalf("patch %+v", patch)
 	}
@@ -113,7 +113,7 @@ func TestVerifyFindingsIgnoreAndState(t *testing.T) {
 		t.Fatal(err)
 	}
 	patch = checks.VerifyFindingPatch{}
-	json.Unmarshal([]byte(d.body[1]), &patch)
+	_ = json.Unmarshal([]byte(d.body[1]), &patch)
 	if d.reqs[1] != "POST /v1/verify/findings/vf_1/state?by=agent" || patch.Until != nil {
 		t.Fatalf("%q %+v", d.reqs[1], patch)
 	}
@@ -121,7 +121,7 @@ func TestVerifyFindingsIgnoreAndState(t *testing.T) {
 		t.Fatal(err)
 	}
 	patch = checks.VerifyFindingPatch{}
-	json.Unmarshal([]byte(d.body[2]), &patch)
+	_ = json.Unmarshal([]byte(d.body[2]), &patch)
 	if patch.State != checks.FindingInProgress || patch.Item != "OVERSIRE-7" {
 		t.Fatalf("patch %+v", patch)
 	}
@@ -129,7 +129,7 @@ func TestVerifyFindingsIgnoreAndState(t *testing.T) {
 		t.Fatal(err)
 	}
 	patch = checks.VerifyFindingPatch{}
-	json.Unmarshal([]byte(d.body[3]), &patch)
+	_ = json.Unmarshal([]byte(d.body[3]), &patch)
 	if patch.Session != "s_1" || patch.Item != "" {
 		t.Fatalf("patch %+v", patch)
 	}

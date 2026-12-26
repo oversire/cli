@@ -173,7 +173,7 @@ func TestAccountsNoDaemonAndUsage(t *testing.T) {
 	ln, _ := net.Listen("tcp4", "127.0.0.1:0")
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
-	c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
+	_ = c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
 	if err := c.dispatch(context.Background(), []string{"accounts"}); exitCode(err) != 3 {
 		t.Fatal(err)
 	}

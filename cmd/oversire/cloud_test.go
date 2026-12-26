@@ -234,7 +234,7 @@ func TestCloudNoDaemon(t *testing.T) {
 	ln, _ := net.Listen("tcp4", "127.0.0.1:0")
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
-	c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
+	_ = c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
 	for _, args := range [][]string{{"logout"}, {"on"}, {"off"}, {"login"}, {"login", "--url", "https://c.example"}} {
 		if err := c.dispatch(context.Background(), append([]string{"cloud"}, args...)); exitCode(err) != 3 {
 			t.Errorf("%v: %v", args, err)

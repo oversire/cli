@@ -140,8 +140,8 @@ func TestProjectSettingsPatch(t *testing.T) {
 	dir := t.TempDir()
 	desc := filepath.Join(dir, "d.md")
 	patch := filepath.Join(dir, "p.json")
-	os.WriteFile(desc, []byte("New text.\n"), 0o644)
-	os.WriteFile(patch, []byte(`{"visibility":"private","name":"Old"}`), 0o644)
+	_ = os.WriteFile(desc, []byte("New text.\n"), 0o644)
+	_ = os.WriteFile(patch, []byte(`{"visibility":"private","name":"Old"}`), 0o644)
 	for _, tc := range []struct {
 		argv []string
 		want string
@@ -166,7 +166,7 @@ func TestProjectSettingsPatch(t *testing.T) {
 		t.Fatal(err, call.Action, args)
 	}
 	bad := filepath.Join(dir, "bad.json")
-	os.WriteFile(bad, []byte(`[1]`), 0o644)
+	_ = os.WriteFile(bad, []byte(`[1]`), 0o644)
 	for _, argv := range [][]string{
 		{"project", "settings", "acme", "--name", " "},
 		{"project", "settings", "acme", "--lead", ""},

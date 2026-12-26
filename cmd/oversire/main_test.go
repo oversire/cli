@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -66,7 +65,7 @@ func testCLI(t *testing.T, stdin string) (*cli, *bytes.Buffer, *noRun) {
 	out := &bytes.Buffer{}
 	return &cli{
 		paths: paths, in: strings.NewReader(stdin), out: out,
-		log:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		log:         slog.New(slog.DiscardHandler),
 		secrets:     secret.New(run, "windows", secret.Daemon, paths.Token(), nil),
 		clientStore: secret.New(run, "windows", secret.Client, filepath.Join(dir, "client.token"), nil),
 		service:     service.NewManager("linux", dir, 1000, "/bin/oversire", run),
@@ -83,8 +82,8 @@ func fakePair(t *testing.T, role string, got *map[string]string) *httptest.Serve
 			http.NotFound(w, r)
 			return
 		}
-		json.NewDecoder(r.Body).Decode(got)
-		json.NewEncoder(w).Encode(map[string]string{"token": "abc123", "deviceId": "DEV1", "role": role, "account": "acc", "hookRoute": "h"})
+		_ = json.NewDecoder(r.Body).Decode(got)
+		_ = json.NewEncoder(w).Encode(map[string]string{"token": "abc123", "deviceId": "DEV1", "role": role, "account": "acc", "hookRoute": "h"})
 	}))
 	t.Cleanup(srv.Close)
 	return srv
@@ -147,7 +146,7 @@ func TestPairClientCodeFails(t *testing.T) {
 
 func TestStatusJSON(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	c.paths.SaveConfig(config.Config{Hub: "https://hub", Device: "DEV1", Name: "mini"})
+	_ = c.paths.SaveConfig(config.Config{Hub: "https://hub", Device: "DEV1", Name: "mini"})
 	if err := c.status(context.Background(), []string{"--json"}); err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +166,7 @@ func TestStatusJSON(t *testing.T) {
 
 func TestInstallKeepAwake(t *testing.T) {
 	c, _, _ := testCLI(t, "")
-	c.paths.SaveConfig(config.Config{Hub: "https://hub", Device: "DEV1"})
+	_ = c.paths.SaveConfig(config.Config{Hub: "https://hub", Device: "DEV1"})
 	if err := c.install(context.Background(), []string{"--keep-awake"}); err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +177,7 @@ func TestInstallKeepAwake(t *testing.T) {
 
 func TestInstallKeepsKeepAwake(t *testing.T) {
 	c, _, _ := testCLI(t, "")
-	c.paths.SaveConfig(config.Config{Hub: "https://hub", Device: "DEV1", KeepAwake: true})
+	_ = c.paths.SaveConfig(config.Config{Hub: "https://hub", Device: "DEV1", KeepAwake: true})
 	if err := c.install(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +227,7 @@ func TestPairAddsRunnerRole(t *testing.T) {
 	var body map[string]string
 	srv := fakePair(t, "runner", &body)
 	c, _, _ := testCLI(t, "")
-	c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, MaxSessions: 4})
+	_ = c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, MaxSessions: 4})
 	if err := c.pair(context.Background(), []string{"ABCD-1234", "--hub", srv.URL}); err != nil {
 		t.Fatal(err)
 	}
@@ -258,15 +257,15 @@ func TestSetupSetsTheName(t *testing.T) {
 	}
 
 	c, _, _ = testCLI(t, "")
-	c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}})
-	os.WriteFile(filepath.Join(c.paths.Dir, "group.json"), []byte(`{"id":"g1","self":"mbp.tail8ed2.ts.net"}`), 0o600)
+	_ = c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}})
+	_ = os.WriteFile(filepath.Join(c.paths.Dir, "group.json"), []byte(`{"id":"g1","self":"mbp.tail8ed2.ts.net"}`), 0o600)
 	if cfg, _ := c.setup(context.Background()); cfg.Name != "mbp.tail8ed2.ts.net" {
 		t.Fatalf("got %q, want the name in the group", cfg.Name)
 	}
 
 	c, _, _ = testCLI(t, "")
-	c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Name: "mbp"})
-	os.WriteFile(filepath.Join(c.paths.Dir, "group.json"), []byte(`{"id":"g1","self":"mbp.local"}`), 0o600)
+	_ = c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Name: "mbp"})
+	_ = os.WriteFile(filepath.Join(c.paths.Dir, "group.json"), []byte(`{"id":"g1","self":"mbp.local"}`), 0o600)
 	if cfg, _ := c.setup(context.Background()); cfg.Name != "mbp" {
 		t.Fatalf("got %q, want the name of the config", cfg.Name)
 	}

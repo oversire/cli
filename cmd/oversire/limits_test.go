@@ -40,29 +40,29 @@ func (d *limitsDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	d.calls = append(d.calls, r.Method+" "+r.URL.RequestURI())
 	if d.status != 0 {
 		w.WriteHeader(d.status)
-		json.NewEncoder(w).Encode(map[string]string{"error": "mini is home", "home": "mini"})
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "mini is home", "home": "mini"})
 		return
 	}
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/agent-accounts":
-		w.Write(d.page)
+		_, _ = w.Write(d.page)
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/agent-accounts/ack":
 		body, _ := io.ReadAll(r.Body)
 		d.bodies = append(d.bodies, string(body))
 		var req agent.AgentAccountAckRequest
-		json.Unmarshal(body, &req)
+		_ = json.Unmarshal(body, &req)
 		res := agent.AgentAccountAckResult{Acks: []agent.AgentAccountAck{}}
 		if req.Account != "" || req.Undo {
 			res.Acks = append(res.Acks, agent.AgentAccountAck{Account: req.Account, Window: "five_hour", Level: agent.AgentLevelWarn})
 		}
-		json.NewEncoder(w).Encode(res)
+		_ = json.NewEncoder(w).Encode(res)
 	case r.Method == http.MethodPut && r.URL.Path == "/v1/agent-accounts/levels":
 		body, _ := io.ReadAll(r.Body)
 		d.bodies = append(d.bodies, string(body))
 		var lv agent.AgentLimitLevels
-		json.Unmarshal(body, &lv)
+		_ = json.Unmarshal(body, &lv)
 		lv.Via = ""
-		json.NewEncoder(w).Encode(lv)
+		_ = json.NewEncoder(w).Encode(lv)
 	default:
 		http.NotFound(w, r)
 	}

@@ -111,8 +111,8 @@ func TestVendorRunJSON(t *testing.T) {
 	var res coreapp.AppCallResult
 	err := json.Unmarshal(out.Bytes(), &res)
 	var want, got any
-	json.Unmarshal([]byte(data), &want)
-	json.Unmarshal(res.Data, &got)
+	_ = json.Unmarshal([]byte(data), &want)
+	_ = json.Unmarshal(res.Data, &got)
 	if err != nil || res.Status != coreapp.AppCallOK || !jsonEqual(want, got) {
 		t.Fatalf("%s %v", out, err)
 	}
@@ -220,8 +220,8 @@ func TestVendorSkillJSON(t *testing.T) {
 	var res coreapp.AppCallResult
 	err := json.Unmarshal(out.Bytes(), &res)
 	var want, got any
-	json.Unmarshal([]byte(data), &want)
-	json.Unmarshal(res.Data, &got)
+	_ = json.Unmarshal([]byte(data), &want)
+	_ = json.Unmarshal(res.Data, &got)
 	if err != nil || res.Status != coreapp.AppCallOK || !jsonEqual(want, got) {
 		t.Fatalf("%s %v", out, err)
 	}
@@ -317,7 +317,7 @@ func TestVendorNoAppExit3(t *testing.T) {
 	ln, _ := net.Listen("tcp4", "127.0.0.1:0")
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
-	c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
+	_ = c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
 	for _, args := range [][]string{{"vendor", "ls"}, {"vendor", "run", "--project", "X", "--", "wi", "list"}, {"vendor", "skill", "plane"}} {
 		if err := c.dispatch(context.Background(), args); exitCode(err) != 3 {
 			t.Errorf("%v: %v", args, err)
