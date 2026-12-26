@@ -20,7 +20,6 @@ import (
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/alerts"
 	"github.com/oversire/cli/automation"
-	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/cleanup"
 	"github.com/oversire/cli/conduct"
@@ -28,6 +27,7 @@ import (
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 

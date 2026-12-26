@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"net/http"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -14,8 +13,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/code/gitwatch"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 // Lister gives the linked git worktrees of the machine. *gitwatch.Watcher is the real one.
@@ -27,7 +25,9 @@ type Git interface {
 }
 
 // Sessions gives the live sessions. *session.Book is the real one.
-type Sessions interface{ All() []wire.DaemonSession }
+type Sessions interface {
+	All() []session.DaemonSession
+}
 
 const (
 	scanTTL      = 30 * time.Second
@@ -53,14 +53,14 @@ type Scanner struct {
 	clock    func() time.Time
 
 	mu         sync.Mutex
-	page       wire.WorktreesPage
+	page       WorktreesPage
 	seen       map[string]scanned // the last read of each worktree, by path
 	refreshing chan struct{}      // closed when the running refresh is done; nil when none runs
 }
 
 // scanned is the last read of one worktree: its info, the mark of its git files then, and the time of its last status.
 type scanned struct {
-	info wire.WorktreeInfo
+	info WorktreeInfo
 	mark gitwatch.Mark
 	at   time.Time
 }
@@ -71,9 +71,9 @@ func NewScanner(list Lister, git Git, marks func(gitwatch.Worktree) (gitwatch.Ma
 }
 
 // Worktrees gives the worktrees. changed drops the clean ones. dir keeps only the worktrees in that folder.
-func (s *Scanner) Worktrees(ctx context.Context, changed bool, dir string) wire.WorktreesPage {
+func (s *Scanner) Worktrees(ctx context.Context, changed bool, dir string) WorktreesPage {
 	page := s.read(ctx)
-	out := wire.WorktreesPage{Worktrees: []wire.WorktreeInfo{}, At: page.At}
+	out := WorktreesPage{Worktrees: []WorktreeInfo{}, At: page.At}
 	dir = filepath.Clean(dir)
 	for _, w := range page.Worktrees {
 		if changed && w.Uncommitted == 0 && w.Ahead == 0 {
@@ -89,7 +89,7 @@ func (s *Scanner) Worktrees(ctx context.Context, changed bool, dir string) wire.
 
 // read gives the last page at once, old or not. An old page starts one refresh in the background.
 // Only the first read, with no page, waits for the refresh.
-func (s *Scanner) read(ctx context.Context) wire.WorktreesPage {
+func (s *Scanner) read(ctx context.Context) WorktreesPage {
 	s.mu.Lock()
 	page := s.page
 	have := !page.At.IsZero()
@@ -137,7 +137,7 @@ func (s *Scanner) refresh(done chan struct{}) {
 
 	live := s.sessions.All()
 	jobs := s.plan(s.list.Worktrees(), seen, live, start)
-	infos := make([]*wire.WorktreeInfo, len(jobs))
+	infos := make([]*WorktreeInfo, len(jobs))
 	next := make([]*scanned, len(jobs))
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, scanParallel)
@@ -166,7 +166,7 @@ func (s *Scanner) refresh(done chan struct{}) {
 	}
 	wg.Wait()
 
-	page := wire.WorktreesPage{Worktrees: []wire.WorktreeInfo{}, At: start}
+	page := WorktreesPage{Worktrees: []WorktreeInfo{}, At: start}
 	kept := map[string]scanned{}
 	for i, info := range infos {
 		if info != nil {
@@ -183,7 +183,7 @@ func (s *Scanner) refresh(done chan struct{}) {
 }
 
 // plan reads the mark of each worktree and picks its git commands. It runs no git.
-func (s *Scanner) plan(wts []gitwatch.Worktree, seen map[string]scanned, live []wire.DaemonSession, now time.Time) []job {
+func (s *Scanner) plan(wts []gitwatch.Worktree, seen map[string]scanned, live []session.DaemonSession, now time.Time) []job {
 	jobs := make([]job, 0, len(wts))
 	var old []int
 	for _, wt := range wts {
@@ -213,7 +213,7 @@ func (s *Scanner) plan(wts []gitwatch.Worktree, seen map[string]scanned, live []
 }
 
 // touched tells if a session in the worktree changed after since.
-func touched(wt gitwatch.Worktree, live []wire.DaemonSession, since time.Time) bool {
+func touched(wt gitwatch.Worktree, live []session.DaemonSession, since time.Time) bool {
 	for _, ss := range live {
 		if (ss.Cwd == wt.Path || strings.HasPrefix(ss.Cwd, wt.Path+string(filepath.Separator))) && ss.UpdatedAt.After(since) {
 			return true
@@ -224,8 +224,8 @@ func touched(wt gitwatch.Worktree, live []wire.DaemonSession, since time.Time) b
 
 // info runs the asked git commands for one worktree and keeps the other counts of prev.
 // --no-optional-locks keeps the scan from writing the index of an agent.
-func (s *Scanner) info(ctx context.Context, wt gitwatch.Worktree, prev wire.WorktreeInfo, status, ahead bool) (wire.WorktreeInfo, error) {
-	info := wire.WorktreeInfo{Path: wt.Path, Repo: wt.Repo, Branch: wt.Branch, Base: wt.Base, Uncommitted: prev.Uncommitted, Ahead: prev.Ahead}
+func (s *Scanner) info(ctx context.Context, wt gitwatch.Worktree, prev WorktreeInfo, status, ahead bool) (WorktreeInfo, error) {
+	info := WorktreeInfo{Path: wt.Path, Repo: wt.Repo, Branch: wt.Branch, Base: wt.Base, Uncommitted: prev.Uncommitted, Ahead: prev.Ahead}
 	git := func(args ...string) (string, error) {
 		ctx, cancel := context.WithTimeout(ctx, gitLimit)
 		defer cancel()
@@ -255,43 +255,28 @@ func (s *Scanner) info(ctx context.Context, wt gitwatch.Worktree, prev wire.Work
 }
 
 // guess gives the session in the worktree and the likely item: the session key or prompt, then the path, then the branch.
-func guess(wt gitwatch.Worktree, live []wire.DaemonSession) (string, *wire.WorktreeGuess) {
-	session := ""
+func guess(wt gitwatch.Worktree, live []session.DaemonSession) (string, *WorktreeGuess) {
+	id := ""
 	for _, ss := range live {
 		if ss.Cwd != wt.Path && !strings.HasPrefix(ss.Cwd, wt.Path+string(filepath.Separator)) {
 			continue
 		}
-		if session == "" {
-			session = ss.ID
+		if id == "" {
+			id = ss.ID
 		}
 		if k := textKey.FindString(ss.Key); k != "" {
-			return ss.ID, &wire.WorktreeGuess{Key: k, From: "prompt"}
+			return ss.ID, &WorktreeGuess{Key: k, From: "prompt"}
 		}
 		if keys := slices.Compact(slices.Sorted(slices.Values(textKey.FindAllString(ss.Prompt, -1)))); len(keys) == 1 {
-			return ss.ID, &wire.WorktreeGuess{Key: keys[0], From: "prompt"}
+			return ss.ID, &WorktreeGuess{Key: keys[0], From: "prompt"}
 		}
 	}
 	// Only the last two parts of the path: a parent folder such as /tmp/claude-501 names no item.
 	if k := nameKey.FindString(filepath.Base(filepath.Dir(wt.Path)) + "/" + filepath.Base(wt.Path)); k != "" {
-		return session, &wire.WorktreeGuess{Key: strings.ToUpper(k), From: "cwd"}
+		return id, &WorktreeGuess{Key: strings.ToUpper(k), From: "cwd"}
 	}
 	if k := nameKey.FindString(wt.Branch); k != "" {
-		return session, &wire.WorktreeGuess{Key: strings.ToUpper(k), From: "branch"}
+		return id, &WorktreeGuess{Key: strings.ToUpper(k), From: "branch"}
 	}
-	return session, nil
-}
-
-// Routes gives GET /v1/worktrees.
-func (s *Scanner) Routes() []server.Route {
-	return []server.Route{{Pattern: "GET /v1/worktrees", Access: server.Member, Handle: s.serve}}
-}
-
-func (s *Scanner) serve(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	dir := q.Get("dir")
-	if dir != "" && !filepath.IsAbs(dir) {
-		server.WriteError(w, http.StatusBadRequest, "The dir must be an absolute path.")
-		return
-	}
-	server.WriteJSON(w, http.StatusOK, s.Worktrees(r.Context(), q.Get("changed") == "1", dir))
+	return id, nil
 }
