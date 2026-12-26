@@ -1083,7 +1083,7 @@ The commands `project links`, `sessions`, `review` and `artifacts` change `proje
 
 ### Project and repo catalog
 
-The daemon of the home reads the projects of each tracker account and the repos of each GitHub owner, one time each day and on request (package `catalog`). It keeps them in `catalog.json` and writes the mirror doc `catalog/home`. The web UI shows this list.
+The daemon of the home reads the projects of each tracker account and the repos of each GitHub owner, one time each day and on request (package `internal/code/catalog`). It keeps them in `catalog.json` and writes the mirror doc `catalog/home`. The web UI shows this list.
 
 | Command | What it does |
 |---|---|
@@ -2134,6 +2134,7 @@ The layout:
 | `internal/flow/launch` | The types of a start of a session: a new session, its choices and the agent link of an item. |
 | `internal/flow/aijobs` | The AI jobs of the daemon: the digest, the cause of a failed run, the findings rank, the status of a session, and its summary and questions. |
 | `internal/tracker/work` | The work on items: projects, items, epics, intake, the plan, the catch-up, their writes and their answer types. |
+| `internal/code/catalog` | The catalog of the projects and repos that the connected services list, and the actions that track them. |
 | `internal/code/wtgroup` | The folders of a worktree group. |
 | `internal/code/binding` | The bindings of items to worktrees and the worktree scan. |
 | `internal/code/review` | The review gate: its engine and types, the pull request actions and the step after the last merge. |
