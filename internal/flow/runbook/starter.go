@@ -86,7 +86,7 @@ func (s *Starter) definition(project string, a RunAsk) (settings.Runbook, string
 	}
 	in := strings.ToLower(a.In)
 	if in != "" && in != string(PlaceTab) && in != string(PlaceWorkspace) {
-		return none, "", errors.New("in is tab or workspace.")
+		return none, "", errors.New("in is tab or workspace.") //nolint:staticcheck // a person reads the text
 	}
 	if err := books.runnable(b); err != nil {
 		return none, "", err

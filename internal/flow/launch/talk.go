@@ -382,7 +382,7 @@ func (d *Desk) history(ctx context.Context, c app.Call) (app.Answer, error) {
 		return app.Answer{}, err
 	}
 	if res.Digest == nil {
-		return app.Answer{}, fmt.Errorf("%s gave no history.", s.Machine)
+		return app.Answer{}, fmt.Errorf("%s gave no history.", s.Machine) //nolint:staticcheck // a person reads the text
 	}
 	return app.Answer{Summary: fmt.Sprintf("%d turns.", res.Digest.Turns), Data: res.Digest}, nil
 }
@@ -485,19 +485,19 @@ func (d *Desk) reveal(ctx context.Context, c app.Call) (app.Answer, error) {
 	if err != nil {
 		return app.Answer{}, err
 	}
-	elsewhere := fmt.Errorf("Orca cannot show the %s: it runs on %s.", t.what, t.at)
+	elsewhere := fmt.Errorf("Orca cannot show the %s: it runs on %s.", t.what, t.at) //nolint:staticcheck // a person reads the text
 	if t.at != self || c.Who.Machine != self {
 		return app.Answer{}, elsewhere
 	}
 	if t.ref.ID == "" {
-		return app.Answer{}, errors.New("Orca cannot show the worktree: The worktree has no live terminal.")
+		return app.Answer{}, errors.New("Orca cannot show the worktree: The worktree has no live terminal.") //nolint:staticcheck // a person reads the text
 	}
 	err = d.reach(ctx, self, sendWait, methodPost, "/v1/reveal", t.ref, nil)
 	if remote, ok := errors.AsType[*fleet.RemoteError](err); ok && remote.Code == statusNotImplemented {
 		return app.Answer{}, elsewhere // this machine has no screen for the runtime
 	}
 	if err != nil {
-		return app.Answer{}, fmt.Errorf("Orca cannot show the %s: %w", t.what, err)
+		return app.Answer{}, fmt.Errorf("Orca cannot show the %s: %w", t.what, err) //nolint:staticcheck // a person reads the text
 	}
 	return app.Answer{Summary: t.done}, nil
 }

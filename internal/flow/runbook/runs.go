@@ -137,7 +137,7 @@ func (r *Runs) remember(run RunbookRun) {
 }
 
 func offlineRun(machine, key string) error {
-	return fmt.Errorf("%s is offline. The run of %s is there.", machine, key)
+	return fmt.Errorf("%s is offline. The run of %s is there.", machine, key) //nolint:staticcheck // a person reads the text
 }
 
 // Of gives the open run of the item, else its newest run. It gives an error when that is not known.
@@ -150,7 +150,7 @@ func (r *Runs) Of(ctx context.Context, key string) (RunbookRun, bool, error) {
 	if last, had := r.lastKnown(key); had && last.State.Open() {
 		return run, false, offlineRun(last.Machine, key)
 	}
-	return run, false, fmt.Errorf("%s is offline. OverSire does not know if %s has a run there.", all.unsure[0], key)
+	return run, false, fmt.Errorf("%s is offline. OverSire does not know if %s has a run there.", all.unsure[0], key) //nolint:staticcheck // a person reads the text
 }
 
 // InUse tells why the runbook id cannot go: it has an open run, or a machine that can have one does not answer.
@@ -160,11 +160,11 @@ func (r *Runs) InUse(ctx context.Context, id string) error {
 	defer r.mu.Unlock()
 	for _, run := range slices.AppendSeq(all.Runs, maps.Values(r.last)) {
 		if run.State.Open() && run.Runbook.ID == id {
-			return fmt.Errorf("%s has an open run of %s. Stop the run first.", run.Item.Key, run.Runbook.Name)
+			return fmt.Errorf("%s has an open run of %s. Stop the run first.", run.Item.Key, run.Runbook.Name) //nolint:staticcheck // a person reads the text
 		}
 	}
 	if len(all.unsure) > 0 {
-		return fmt.Errorf("%s is offline. OverSire does not know if a run there uses the runbook.", all.unsure[0])
+		return fmt.Errorf("%s is offline. OverSire does not know if a run there uses the runbook.", all.unsure[0]) //nolint:staticcheck // a person reads the text
 	}
 	return nil
 }
@@ -282,7 +282,7 @@ func (r *Runs) control(verb string) func(context.Context, app.Call) (app.Answer,
 		case errors.Is(err, fleet.ErrDown):
 			return none, offlineRun(run.Machine, in.Key)
 		case answered && remote.Code == statusForbidden:
-			return none, fmt.Errorf("The OverSire daemon on %s is too old for this. Run oversire update there.", run.Machine)
+			return none, fmt.Errorf("The OverSire daemon on %s is too old for this. Run oversire update there.", run.Machine) //nolint:staticcheck // a person reads the text
 		case err != nil:
 			return none, err
 		}

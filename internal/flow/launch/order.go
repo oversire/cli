@@ -30,7 +30,7 @@ const (
 	statusNotImplemented = 501
 )
 
-var errNoDaemon = errors.New("No OverSire daemon runs on the sessions machine. See Settings › Machines.")
+var errNoDaemon = errors.New("No OverSire daemon runs on the sessions machine. See Settings › Machines.") //nolint:staticcheck // a person reads the text
 
 // Order gives p to the daemon of machine as a work order, and waits at most wait for its end. The order of a session
 // goes to its runtime, else to the first runtime of the machine that can do it.
@@ -43,7 +43,7 @@ func (d *Desk) Order(ctx context.Context, machine string, p session.Payload, wai
 	}
 	rt := pick(page.Runtimes, p)
 	if rt == "" {
-		return nil, fmt.Errorf("%s has no agent runtime that runs.", machine)
+		return nil, fmt.Errorf("%s has no agent runtime that runs.", machine) //nolint:staticcheck // a person reads the text
 	}
 	id, now := "wo-"+app.RandomHex(8), d.o.Now().UTC()
 	o := orders.WorkOrder{ID: id, Runner: machine, Runtime: rt, Suggestion: id, CreatedAt: now, ExpiresAt: now.Add(wait),
@@ -56,7 +56,7 @@ func (d *Desk) Order(ctx context.Context, machine string, p session.Payload, wai
 	for pause := 100 * time.Millisecond; !slices.Contains(ended, st.State); pause = min(2*pause, 2*time.Second) {
 		select {
 		case <-ctx.Done():
-			return nil, fmt.Errorf("%s did not end the order in time.", machine)
+			return nil, fmt.Errorf("%s did not end the order in time.", machine) //nolint:staticcheck // a person reads the text
 		case <-time.After(pause):
 		}
 		if err := d.Call(ctx, machine, methodGet, "/v1/orders/"+id, nil, &st); err != nil {
@@ -71,7 +71,7 @@ func (d *Desk) Order(ctx context.Context, machine string, p session.Payload, wai
 		if res.Error != "" {
 			return nil, errors.New(res.Error)
 		}
-		return nil, fmt.Errorf("The order %s on %s.", st.State, machine)
+		return nil, fmt.Errorf("The order %s on %s.", st.State, machine) //nolint:staticcheck // a person reads the text
 	}
 	return res, nil
 }
@@ -93,7 +93,7 @@ func (d *Desk) Call(ctx context.Context, machine, method, path string, body, out
 	case !answered:
 		return errNoDaemon
 	case remote.Code == statusForbidden:
-		return fmt.Errorf("The OverSire daemon on %s is too old for this. Run oversire update there.", machine)
+		return fmt.Errorf("The OverSire daemon on %s is too old for this. Run oversire update there.", machine) //nolint:staticcheck // a person reads the text
 	}
 	return remote
 }

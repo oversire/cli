@@ -108,7 +108,7 @@ func (d *Desk) Start(ctx context.Context, who event.Actor, key string, a Ask) (S
 	}
 	in := strings.ToLower(a.In)
 	if in != "" && in != inTab && in != inWorkspace {
-		return Started{}, errors.New("in is tab or workspace.")
+		return Started{}, errors.New("in is tab or workspace.") //nolint:staticcheck // a person reads the text
 	}
 	key = it.Item.Key
 	set := d.o.Settings.Now()
@@ -163,7 +163,7 @@ func (d *Desk) open(ctx context.Context, machine, key string, req session.Launch
 		return Started{}, err
 	}
 	if res.Session == nil {
-		return Started{}, fmt.Errorf("%s started no session.", machine)
+		return Started{}, fmt.Errorf("%s started no session.", machine) //nolint:staticcheck // a person reads the text
 	}
 	place := inWorkspace
 	if req.Tab != nil {
@@ -195,11 +195,11 @@ func (d *Desk) agentOn(m, name string, p source.ProjectSnapshot, v Vars) (sessio
 		return none, err
 	}
 	if len(def.RunsOn) > 0 && !slices.Contains(def.RunsOn, m) {
-		return none, fmt.Errorf("%s runs only on %s. Run sessions on is %s.", name, strings.Join(def.RunsOn, ", "), m)
+		return none, fmt.Errorf("%s runs only on %s. Run sessions on is %s.", name, strings.Join(def.RunsOn, ", "), m) //nolint:staticcheck // a person reads the text
 	}
 	command, err := def.ResolvedCommand(v.Name, v.Key, v.Title)
 	if err != nil {
-		return none, fmt.Errorf("The agent command is not valid: %w", err)
+		return none, fmt.Errorf("The agent command is not valid: %w", err) //nolint:staticcheck // a person reads the text
 	}
 	all, err := d.o.Agents.Get(agent.AllAgents)
 	if err != nil && !app.NotFound.Of(err) {
