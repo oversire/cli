@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/notify/notices"
 	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/notices"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/popover"

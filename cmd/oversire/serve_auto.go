@@ -34,16 +34,16 @@ import (
 	"github.com/oversire/cli/internal/code/openin"
 	"github.com/oversire/cli/internal/flow/pace"
 	"github.com/oversire/cli/internal/notify/light"
+	"github.com/oversire/cli/internal/notify/needs"
 	"github.com/oversire/cli/internal/notify/notices"
+	"github.com/oversire/cli/internal/notify/popover"
 	"github.com/oversire/cli/internal/notify/problems"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
-	"github.com/oversire/cli/needs"
 	"github.com/oversire/cli/planner"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/popover"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/review"
@@ -147,7 +147,7 @@ func (c *cli) buildNeeds(ctx context.Context, p *parts) error {
 	needsReads := needsServe{machine: cfg.Machine(), acts: acts, runs: p.runs, starts: starts, keyOf: keyOf, places: places, status: status,
 		board: p.board, feed: feed, plan: plan, oplog: oplog, device: device, log: c.log}
 	needsBook := needsReads.book()
-	srv.Handle(needsBook.Routes(ciFwd.Wrap)...)
+	srv.Handle(webserver.NeedsRoutes(needsBook, ciFwd.Wrap)...)
 	p.needsReads, p.needsBook = needsReads, needsBook
 	return nil
 }
@@ -730,7 +730,7 @@ func (d noticesServe) serveNotices() func(context.Context) error {
 	clients.OnScreen(statusLight.Screen)
 	d.events.Subscribe(desk.Events)
 
-	pop := popover.New(popover.Sources{
+	pop := popover.NewBuilder(popover.Sources{
 		Needs: needsNow, Runs: d.repoRuns, ItemOf: d.itemOfRun, Sessions: d.sessions, KeyOf: d.sessionKey,
 		Projects: d.projects,
 		Lanes: func() []wire.QueueLane {
@@ -765,7 +765,7 @@ func (d noticesServe) serveNotices() func(context.Context) error {
 
 	d.srv.Handle(webserver.NoticeRoutes(desk, d.srv.Do, d.wrap)...)
 	d.srv.Handle(webserver.StatusLightRoutes(statusLight, d.wrap)...)
-	d.srv.Handle(pop.Routes(d.wrap)...)
+	d.srv.Handle(webserver.PopoverRoutes(pop, d.wrap)...)
 	d.srv.Handle(webserver.NewHandoffs(time.Now).Routes()...)
 	d.srv.Handle(webserver.NewOpenRoutes(folders).Routes()...)
 	return desk.Run
