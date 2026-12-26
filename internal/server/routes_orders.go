@@ -300,7 +300,8 @@ func (c *ClaimRoutes) post(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if claim.Changed {
-		c.Log.InfoContext(r.Context(), "session claimed", "session", claim.Session.ID, "key", claim.Session.Key, "previous", claim.Previous, "freed", claim.Freed)
+		//nolint:sloglint // the line has no trace id, as before the move
+		c.Log.Info("session claimed", "session", claim.Session.ID, "key", claim.Session.Key, "previous", claim.Previous, "freed", claim.Freed)
 		if c.onClaim != nil {
 			c.onClaim(claim, req.Role)
 		}

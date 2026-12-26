@@ -114,13 +114,6 @@ func (r *Runner) Result(order string) (Result, bool) { return r.journal.Get(orde
 // MarkSent keeps the hub client from sending the result of a direct order to the hub.
 func (r *Runner) MarkSent(order string) { r.journal.MarkSent(order) }
 
-// Running is true while the order runs.
-func (r *Runner) Running(order string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.running[order]
-}
-
 // Run runs o at most one time. A finished order gives its stored result.
 func (r *Runner) Run(ctx context.Context, o WorkOrder, h Hooks) (Result, Outcome) {
 	r.mu.Lock()
