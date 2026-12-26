@@ -1,5 +1,5 @@
-// Package review holds the routes of the review gate, the pull request actions and the step after the last merge.
-// The engine is in internal/code/review.
+// Package review holds the pull request actions and the step after the last merge.
+// The engine is in internal/code/review, and its routes are in internal/server.
 package review
 
 import "github.com/oversire/cli/internal/code/review"
@@ -29,7 +29,5 @@ var (
 	SubmitWrites = review.SubmitWrites
 	MergeWrites  = review.MergeWrites
 
-	foldOf       = review.FoldOf
-	sortReviews  = review.SortReviews
 	githubRemote = review.GitHubRemote
 )

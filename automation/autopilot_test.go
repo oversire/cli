@@ -198,7 +198,7 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 		mux.HandleFunc("GET /v1/runtimes", func(w http.ResponseWriter, _ *http.Request) {
 			server.WriteJSON(w, http.StatusOK, wire.DaemonRuntimesPage{Runtimes: []wire.DaemonRuntime{{ID: "orca", Reachable: true}}})
 		})
-		for _, route := range append(runbook.NewRoutes(m.engine, home).Routes(), review.NewRoutes(m.reviews, review.RouteDeps{Machines: views}).Routes()...) {
+		for _, route := range append(runbook.NewRoutes(m.engine, home).Routes(), webserver.NewReviewRoutes(m.reviews, webserver.ReviewDeps{Machines: views}).Routes()...) {
 			mux.HandleFunc(route.Pattern, func(w http.ResponseWriter, req *http.Request) {
 				req = req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true}))
 				m.mu.Lock()
