@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/flow/snap"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/snap"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -47,9 +47,9 @@ func TestSnap(t *testing.T) {
 	book := snap.NewBook(snap.Options{Dir: filepath.Join(dir, "snaps"), Machine: "mbp", Settings: set,
 		Rows: func(context.Context, string, wire.EventDraft) {}, Now: func() time.Time { return at }, Board: work.NewBoard(work.Options{Docs: docs.New(docs.Config{Store: m}), Settings: set})})
 	mux := http.NewServeMux()
-	for _, r := range book.Routes(func(h http.HandlerFunc) http.HandlerFunc { return h }) {
+	for _, r := range webserver.SnapRoutes(book, "mbp", func(h http.HandlerFunc) http.HandlerFunc { return h }) {
 		mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
-			r.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true})))
+			r.Handle(w, req.WithContext(webserver.WithCaller(req.Context(), webserver.Caller{Loopback: true})))
 		})
 	}
 	fakeDaemon(t, c, mux)

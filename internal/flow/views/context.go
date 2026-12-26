@@ -1,4 +1,6 @@
-package work
+// Package views holds the views of the work that also read CI runs, pull requests, sessions and orders: the context
+// of an item, the search and the people.
+package views
 
 import (
 	"cmp"
@@ -10,16 +12,18 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/flow/queue"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/source"
 	twork "github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // The limits of the facts.
@@ -30,19 +34,16 @@ const (
 	factsJobRuns  = 3 // the failed runs whose jobs a call reads
 )
 
-// QueueFact is in internal/flow/queue.
-type QueueFact = queue.QueueFact
-
 type progressFact struct {
 	Done  int `json:"done"`
 	Total int `json:"total"`
 }
 
 type relationFact struct {
-	Kind  wire.RelationKind `json:"kind"`
-	Key   string            `json:"key"`
-	Title string            `json:"title,omitempty"`
-	Done  *bool             `json:"done,omitempty"`
+	Kind  source.RelationKind `json:"kind"`
+	Key   string              `json:"key"`
+	Title string              `json:"title,omitempty"`
+	Done  *bool               `json:"done,omitempty"`
 }
 
 type prFact struct {
@@ -85,11 +86,11 @@ type runFact struct {
 func (r runFact) failed() bool { return r.Status == "completed" && r.Conclusion == "failure" }
 
 type orderFact struct {
-	ID        string     `json:"id"`
-	State     wire.State `json:"state"`
-	Runner    string     `json:"runner"`
-	CreatedAt string     `json:"createdAt"`
-	Hold      string     `json:"hold,omitempty"`
+	ID        string       `json:"id"`
+	State     orders.State `json:"state"`
+	Runner    string       `json:"runner"`
+	CreatedAt string       `json:"createdAt"`
+	Hold      string       `json:"hold,omitempty"`
 }
 
 type activityFact struct {
@@ -100,15 +101,15 @@ type activityFact struct {
 
 // itemFact is the item with its description.
 type itemFact struct {
-	wire.ItemRow
+	twork.ItemRow
 	Body string `json:"body,omitempty"`
 }
 
-// Facts is all that the daemon knows about one work item. The JSON names are those of WorkFacts in the app.
-type Facts struct {
+// facts is all that the daemon knows about one work item. The JSON names are those of WorkFacts in the app.
+type facts struct {
 	Key        string                 `json:"key"`
 	Item       *itemFact              `json:"item,omitempty"`
-	SubItems   []wire.SubItemRow      `json:"subItems"`
+	SubItems   []twork.SubItemRow     `json:"subItems"`
 	Progress   *progressFact          `json:"progress,omitempty"`
 	Relations  []relationFact         `json:"relations,omitzero"` // nil: the tracker has none, or they are not read
 	Blockers   []string               `json:"blockers"`
@@ -120,14 +121,14 @@ type Facts struct {
 	CI         string                 `json:"ci,omitempty"` // ok, running or failed
 	Sessions   []twork.SessionFact    `json:"sessions"`
 	Questions  []session.QuestionFact `json:"questions"`
-	Queue      *QueueFact             `json:"queue,omitempty"`
+	Queue      *queue.QueueFact       `json:"queue,omitempty"`
 	Orders     []orderFact            `json:"orders"`
 	Activity   []activityFact         `json:"activity"` // the newest first
 	Notes      []string               `json:"notes"`    // the facts that are not known, and why
 }
 
 // summary is one line, as the app wrote it.
-func (f Facts) summary() string {
+func (f facts) summary() string {
 	if f.Item == nil {
 		return "No loaded item " + f.Key + "."
 	}
@@ -154,27 +155,35 @@ func (f Facts) summary() string {
 	return strings.Join(parts, " · ")
 }
 
-// Repos gives the adapters of the repos that the daemon reads.
-type Repos interface {
-	CI(repo string) (provider.CIProvider, bool)
-	Host(repo string) (provider.CodeHost, bool)
+// repoAdapters gives the adapters of the repos that the daemon reads (poll.Poller).
+type repoAdapters interface {
+	CI(repo string) (checks.CIProvider, bool)
+	Host(repo string) (code.CodeHost, bool)
+}
+
+// loadedDocs gives the loaded pull requests, CI runs and activity (docs.Book).
+type loadedDocs interface {
+	CodeUser() string
+	TrackedRepos(s settings.Settings) []string // by name, with no case
+	Changes(repo string) ([]code.ChangeRequest, bool)
+	Runs(repo string) ([]checks.CIRun, bool)
+	Activity(prefix string, since time.Time) ([]source.ActivityEntry, error)
 }
 
 // untracked refuses a repo that the daemon does not read.
-func untracked(repo string) error { return action.NotAllowed("%s is not a repo of OverSire.", repo) }
+func untracked(repo string) error { return app.NotAllowed("%s is not a repo of OverSire.", repo) }
 
-// ContextOptions are the parts of a Context. Queue, Sessions and Questions come from the daemon: their packages
-// import work.
+// ContextOptions are the parts of a Context. Queue, Sessions and Questions come from the daemon.
 type ContextOptions struct {
 	Board     *twork.Board
-	Docs      *docs.Book
+	Docs      loadedDocs
 	Relations *twork.Relations
-	Repos     Repos          // the CI of a repo, for the failed jobs
+	Repos     repoAdapters   // the CI of a repo, for the failed jobs
 	Bindings  *binding.Index // the branch of a checkout
-	Queue     func(key string) (QueueFact, bool)
+	Queue     func(key string) (queue.QueueFact, bool)
 	Sessions  func(key string) []twork.SessionFact
 	Questions func(key string) []session.QuestionFact
-	Orders    fleet.Collection[wire.WorkOrder] // `work-orders`; the cloud writes it
+	Orders    fleet.Collection[orders.WorkOrder] // `work-orders`; the cloud writes it
 }
 
 // Context answers work.context.
@@ -183,47 +192,39 @@ type Context struct{ o ContextOptions }
 func NewContext(o ContextOptions) *Context { return &Context{o: o} }
 
 // Actions gives the entries of the table.
-func (x *Context) Actions() []action.Spec {
-	return []action.Spec{{ID: "work.context", Title: "Work context", Kind: action.Read, Command: "item context", Run: x.read,
+func (x *Context) Actions() []app.Action {
+	return []app.Action{{ID: "work.context", Title: "Work context", Kind: app.ActionRead, Command: "item context", Run: x.read,
 		Help: "Reads all that OverSire knows about an item: item, sub-items, relations, blockers, areas, branch, PRs, runs with " +
 			"failed jobs, agent sessions on all machines, open questions, queue position and why it waits, work orders, last " +
 			"activity. `notes` tells what is not known.",
-		Args: []action.Arg{{Name: "key", Type: action.String, Help: "The item key, for example OVERSIRE-12.", Required: true}}}}
+		Args: []app.ActionArg{{Name: "key", Type: app.ArgString, Help: "The item key, for example OVERSIRE-12.", Required: true}}}}
 }
 
-func (x *Context) read(ctx context.Context, c action.Call) (action.Answer, error) {
+func (x *Context) read(ctx context.Context, c app.Call) (app.Answer, error) {
 	var in struct{ Key string }
 	if err := c.Decode(&in); err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	key := strings.ToUpper(strings.TrimSpace(in.Key))
 	if key == "" {
-		return action.Answer{}, action.NotAllowed("Give the key of an item, for example OVERSIRE-12.")
+		return app.Answer{}, app.NotAllowed("Give the key of an item, for example OVERSIRE-12.")
 	}
-	f := Facts{Key: key, SubItems: []wire.SubItemRow{}, Blockers: []string{}, Areas: []string{}, PRs: []prFact{}, Runs: []runFact{},
-		Sessions: append([]twork.SessionFact{}, x.o.Sessions(key)...), Questions: append([]session.QuestionFact{}, x.o.Questions(key)...),
-		Orders: []orderFact{}, Activity: []activityFact{}, Notes: []string{}}
-	for n := range f.Sessions {
-		f.Sessions[n].Message = shorten(f.Sessions[n].Message, factsText)
-	}
-	for n := range f.Questions {
-		f.Questions[n].Text = shorten(f.Questions[n].Text, factsText)
-	}
+	f := x.known(key)
 	b := x.o.Board
 	it, err := b.Ask(ctx, key)
 	found := err == nil
 	switch {
-	case action.Refused(err):
+	case app.Refused(err):
 		f.Notes = append(f.Notes, "OverSire has no loaded item "+key+".")
 	case err != nil: // the code and the sessions are still known
 		f.Notes = append(f.Notes, "The item did not load: "+err.Error())
 	}
 	linked, err := x.code(&f)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	if !found && len(f.PRs) == 0 && len(f.Sessions) == 0 {
-		return action.Answer{}, action.NotAllowed("OverSire has no loaded item %s.", key)
+		return app.Answer{}, app.NotAllowed("OverSire has no loaded item %s.", key)
 	}
 	var s twork.Snap
 	if found {
@@ -235,12 +236,34 @@ func (x *Context) read(ctx context.Context, c action.Call) (action.Answer, error
 	if q, ok := x.o.Queue(key); ok {
 		f.Queue = &q
 	}
-	orders, err := x.o.Orders.All()
-	if err != nil {
-		return action.Answer{}, err
+	if err := x.orders(&f); err != nil {
+		return app.Answer{}, err
 	}
-	for _, o := range orders {
-		req, ok := o.Payload.(wire.LaunchRequest)
+	return app.Answer{Summary: f.summary(), Data: app.ClipData(f, app.ReadLimit)}, nil
+}
+
+// known starts the facts with the sessions and the questions of the daemon.
+func (x *Context) known(key string) facts {
+	f := facts{Key: key, SubItems: []twork.SubItemRow{}, Blockers: []string{}, Areas: []string{}, PRs: []prFact{}, Runs: []runFact{},
+		Sessions: append([]twork.SessionFact{}, x.o.Sessions(key)...), Questions: append([]session.QuestionFact{}, x.o.Questions(key)...),
+		Orders: []orderFact{}, Activity: []activityFact{}, Notes: []string{}}
+	for n := range f.Sessions {
+		f.Sessions[n].Message = shorten(f.Sessions[n].Message, factsText)
+	}
+	for n := range f.Questions {
+		f.Questions[n].Text = shorten(f.Questions[n].Text, factsText)
+	}
+	return f
+}
+
+// orders adds the work orders of the item, newest first.
+func (x *Context) orders(f *facts) error {
+	all, err := x.o.Orders.All()
+	if err != nil {
+		return err
+	}
+	for _, o := range all {
+		req, ok := o.Payload.(session.LaunchRequest)
 		if !ok {
 			continue
 		}
@@ -248,7 +271,7 @@ func (x *Context) read(ctx context.Context, c action.Call) (action.Answer, error
 		if req.Item != nil && req.Item.Key != "" {
 			of = req.Item.Key
 		}
-		if !strings.EqualFold(of, key) {
+		if !strings.EqualFold(of, f.Key) {
 			continue
 		}
 		f.Orders = append(f.Orders, orderFact{ID: o.ID, State: o.State, Runner: o.Runner, CreatedAt: twork.Stamp(o.CreatedAt),
@@ -257,10 +280,10 @@ func (x *Context) read(ctx context.Context, c action.Call) (action.Answer, error
 	slices.SortFunc(f.Orders, func(a, b orderFact) int {
 		return cmp.Or(cmp.Compare(b.CreatedAt, a.CreatedAt), cmp.Compare(a.ID, b.ID))
 	})
-	return action.Answer{Summary: f.summary(), Data: action.Clip(f, action.ReadLimit)}, nil
+	return nil
 }
 
-func holdText(h *wire.WorkOrderHold) string {
+func holdText(h *orders.WorkOrderHold) string {
 	switch {
 	case h == nil:
 		return ""
@@ -279,24 +302,24 @@ func holdText(h *wire.WorkOrderHold) string {
 }
 
 // code adds the pull requests of the item, and gives its runs by repo, newest first.
-func (x *Context) code(f *Facts) (map[string][]wire.CIRun, error) {
+func (x *Context) code(f *facts) (map[string][]checks.CIRun, error) {
 	b := x.o.Board
 	projects, err := b.Projects()
 	if err != nil {
 		return nil, err
 	}
-	links := poll.Links{Rules: b.Options().Settings.Now().Linking}
+	links := code.Links{Rules: b.Options().Settings.Now().Linking}
 	for _, p := range projects {
 		links.Projects = append(links.Projects, p.Summary.Identifier)
 	}
 	if w, ok := x.o.Bindings.Get(f.Key); ok {
-		links.Worktrees = []poll.Worktree{{Branch: w.Branch, Item: f.Key}}
+		links.Worktrees = []code.Worktree{{Branch: w.Branch, Item: f.Key}}
 	}
 	user := x.o.Docs.CodeUser()
-	linked := map[string][]wire.CIRun{}
+	linked := map[string][]checks.CIRun{}
 	for _, repo := range x.o.Docs.TrackedRepos(b.Options().Settings.Now()) {
 		list, _ := x.o.Docs.Changes(repo)
-		links.Changes = map[string][]provider.ChangeRequest{repo: list}
+		links.Changes = map[string][]code.ChangeRequest{repo: list}
 		for _, p := range list {
 			if links.OfChange(repo, p) == f.Key {
 				f.PRs = append(f.PRs, prFact{Repo: repo, Number: p.Number, Title: p.Title, State: p.State, URL: p.URL,
@@ -306,7 +329,7 @@ func (x *Context) code(f *Facts) (map[string][]wire.CIRun, error) {
 		}
 		runs, _ := x.o.Docs.Runs(repo)
 		for _, run := range runs {
-			if links.OfRun(repo, run) == f.Key {
+			if links.OfRun(repo, run.Linked()) == f.Key {
 				linked[repo] = append(linked[repo], run)
 			}
 		}
@@ -318,11 +341,11 @@ func (x *Context) code(f *Facts) (map[string][]wire.CIRun, error) {
 	return linked, nil
 }
 
-func newestFirst(runs []wire.CIRun) {
-	slices.SortStableFunc(runs, func(a, b wire.CIRun) int { return cmp.Compare(b.UpdatedAt, a.UpdatedAt) })
+func newestFirst(runs []checks.CIRun) {
+	slices.SortStableFunc(runs, func(a, b checks.CIRun) int { return cmp.Compare(b.UpdatedAt, a.UpdatedAt) })
 }
 
-func (x *Context) item(ctx context.Context, f *Facts, s twork.Snap, it twork.Item) {
+func (x *Context) item(ctx context.Context, f *facts, s twork.Snap, it twork.Item) {
 	b := x.o.Board
 	row := s.Row(it.Item)
 	row.StatusID = "" // WorkFacts has no status id
@@ -342,8 +365,8 @@ func (x *Context) item(ctx context.Context, f *Facts, s twork.Snap, it twork.Ite
 	}
 	x.relations(ctx, f, it)
 	areas, err := fleet.NewCollection[struct {
-		Item  wire.ItemRef `json:"item"`
-		Areas []string     `json:"areas"`
+		Item  session.ItemRef `json:"item"`
+		Areas []string        `json:"areas"`
 	}](b.Options().Store, "item-areas", b.Options().Machine).All()
 	if err != nil {
 		f.Notes = append(f.Notes, "The code areas did not load: "+err.Error())
@@ -356,14 +379,14 @@ func (x *Context) item(ctx context.Context, f *Facts, s twork.Snap, it twork.Ite
 	x.activity(ctx, f, s, it)
 }
 
-func (x *Context) relations(ctx context.Context, f *Facts, it twork.Item) {
+func (x *Context) relations(ctx context.Context, f *facts, it twork.Item) {
 	b := x.o.Board
 	t, err := b.Tracker(ctx, it.Project.Summary.Ref.Account)
 	if err != nil {
 		f.Notes = append(f.Notes, "The relations did not load: "+err.Error())
 		return
 	}
-	if _, ok := t.(provider.RelationManager); !ok {
+	if _, ok := t.(source.RelationManager); !ok {
 		return
 	}
 	if err := x.o.Relations.Load(ctx, []string{f.Key}); err != nil {
@@ -397,13 +420,13 @@ func (x *Context) relations(ctx context.Context, f *Facts, it twork.Item) {
 }
 
 // activity gives the timeline of the tracker. With none, it gives the changes that the reads saw.
-func (x *Context) activity(ctx context.Context, f *Facts, s twork.Snap, it twork.Item) {
+func (x *Context) activity(ctx context.Context, f *facts, s twork.Snap, it twork.Item) {
 	b := x.o.Board
-	var list []provider.ActivityEntry
+	var list []source.ActivityEntry
 	if t, err := b.Tracker(ctx, s.Summary.Ref.Account); err == nil {
-		if timeline, ok := t.(provider.TimelineReader); ok {
+		if timeline, ok := t.(source.TimelineReader); ok {
 			present, _ := s.Option(it.Item.StatusOptionID)
-			list, _ = timeline.Timeline(provider.WithUser(ctx), it.Ref(), s.StatusOptions, present.Name)
+			list, _ = timeline.Timeline(vendors.WithUser(ctx), it.Ref(), s.StatusOptions, present.Name)
 		}
 	}
 	if len(list) == 0 {
@@ -411,9 +434,9 @@ func (x *Context) activity(ctx context.Context, f *Facts, s twork.Snap, it twork
 		if err != nil {
 			f.Notes = append(f.Notes, "The activity did not load: "+err.Error())
 		}
-		list = slices.DeleteFunc(all, func(e provider.ActivityEntry) bool { return e.ItemID != it.Item.ID })
+		list = slices.DeleteFunc(all, func(e source.ActivityEntry) bool { return e.ItemID != it.Item.ID })
 	}
-	slices.SortStableFunc(list, func(a, b provider.ActivityEntry) int { return b.At.Compare(a.At) })
+	slices.SortStableFunc(list, func(a, b source.ActivityEntry) int { return b.At.Compare(a.At) })
 	for _, e := range list[:min(len(list), factsActivity)] {
 		row := activityFact{At: twork.Stamp(e.At), Text: e.Text, Actor: e.Actor}
 		if c := e.Change.Last; e.Change.Kind == "comments" && c != nil {
@@ -424,7 +447,7 @@ func (x *Context) activity(ctx context.Context, f *Facts, s twork.Snap, it twork
 }
 
 // branch comes from a checkout, then a pull request, then the template of the project.
-func (x *Context) branch(f *Facts, s twork.Snap, it twork.Item, found bool) {
+func (x *Context) branch(f *facts, s twork.Snap, it twork.Item, found bool) {
 	if w, ok := x.o.Bindings.Get(f.Key); ok && w.Branch != "" {
 		f.Branch, f.BranchFrom = w.Branch, "checkout"
 	} else if len(f.PRs) > 0 {
@@ -435,66 +458,88 @@ func (x *Context) branch(f *Facts, s twork.Snap, it twork.Item, found bool) {
 	}
 }
 
+// runPick adds runs to the facts: the latest run of each workflow and branch of a list, and each run one time.
+type runPick struct {
+	docs loadedDocs
+	f    *facts
+	seen map[string]bool
+	all  map[string][]checks.CIRun // the runs of each repo that of read, newest first
+}
+
+func (p *runPick) add(repo string, list []checks.CIRun, onBase bool) {
+	latest := map[string]bool{}
+	for _, r := range list {
+		workflow := cmp.Or(r.WorkflowName, r.Name)
+		if latest[workflow+"|"+r.HeadBranch] {
+			continue
+		}
+		latest[workflow+"|"+r.HeadBranch] = true
+		if p.seen[repo+"|"+r.ID] {
+			continue
+		}
+		p.seen[repo+"|"+r.ID] = true
+		row := runFact{Repo: repo, ID: r.ID, Workflow: workflow, Branch: r.HeadBranch, Sha: r.HeadSha, Status: r.Status,
+			Conclusion: r.Conclusion, URL: r.URL, UpdatedAt: r.UpdatedAt, OnBase: onBase}
+		n := slices.IndexFunc(p.f.PRs, func(c prFact) bool { return c.Repo == repo && c.Head == r.HeadBranch })
+		if n >= 0 && !onBase {
+			row.PR = p.f.PRs[n].Number
+		}
+		p.f.Runs = append(p.f.Runs, row)
+	}
+}
+
+// of gives the runs of repo on the branches that match, newest first.
+func (p *runPick) of(repo string, match func(branch string) bool) []checks.CIRun {
+	if p.all[repo] == nil {
+		p.all[repo], _ = p.docs.Runs(repo)
+		newestFirst(p.all[repo])
+	}
+	var out []checks.CIRun
+	for _, r := range p.all[repo] {
+		if match(r.HeadBranch) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// bases gives the base branches of the pull requests of repo, or the usual base branches.
+func (f facts) bases(repo string) []string {
+	var bases []string
+	for _, p := range f.PRs {
+		if p.Repo == repo {
+			bases = append(bases, p.Base)
+		}
+	}
+	if len(bases) == 0 {
+		return []string{"main", "develop"}
+	}
+	return bases
+}
+
 // runs adds the latest run of each workflow: on each head of a pull request, on the other linked branches, and on the
 // base branches of the repos. It reads the jobs of the first failed runs.
-func (x *Context) runs(ctx context.Context, f *Facts, linked map[string][]wire.CIRun) {
-	seen := map[string]bool{}
-	add := func(repo string, list []wire.CIRun, onBase bool) {
-		latest := map[string]bool{}
-		for _, r := range list {
-			workflow := cmp.Or(r.WorkflowName, r.Name)
-			if latest[workflow+"|"+r.HeadBranch] {
-				continue
-			}
-			latest[workflow+"|"+r.HeadBranch] = true
-			if seen[repo+"|"+r.ID] {
-				continue
-			}
-			seen[repo+"|"+r.ID] = true
-			row := runFact{Repo: repo, ID: r.ID, Workflow: workflow, Branch: r.HeadBranch, Sha: r.HeadSha, Status: r.Status,
-				Conclusion: r.Conclusion, URL: r.URL, UpdatedAt: r.UpdatedAt, OnBase: onBase}
-			if n := slices.IndexFunc(f.PRs, func(p prFact) bool { return p.Repo == repo && p.Head == r.HeadBranch }); n >= 0 && !onBase {
-				row.PR = f.PRs[n].Number
-			}
-			f.Runs = append(f.Runs, row)
-		}
-	}
-	all := map[string][]wire.CIRun{}
-	of := func(repo string, branch func(string) bool) []wire.CIRun {
-		if all[repo] == nil {
-			all[repo], _ = x.o.Docs.Runs(repo)
-			newestFirst(all[repo])
-		}
-		var out []wire.CIRun
-		for _, r := range all[repo] {
-			if branch(r.HeadBranch) {
-				out = append(out, r)
-			}
-		}
-		return out
-	}
+func (x *Context) runs(ctx context.Context, f *facts, linked map[string][]checks.CIRun) {
+	pick := runPick{docs: x.o.Docs, f: f, seen: map[string]bool{}, all: map[string][]checks.CIRun{}}
 	repos := slices.Collect(maps.Keys(linked))
 	for _, p := range f.PRs {
-		add(p.Repo, of(p.Repo, func(b string) bool { return b == p.Head }), false)
+		pick.add(p.Repo, pick.of(p.Repo, func(b string) bool { return b == p.Head }), false)
 		repos = append(repos, p.Repo)
 	}
 	for _, repo := range slices.Sorted(maps.Keys(linked)) {
-		add(repo, linked[repo], false)
+		pick.add(repo, linked[repo], false)
 	}
 	slices.Sort(repos)
 	for _, repo := range slices.Compact(repos) {
-		var bases []string
-		for _, p := range f.PRs {
-			if p.Repo == repo {
-				bases = append(bases, p.Base)
-			}
-		}
-		if len(bases) == 0 {
-			bases = []string{"main", "develop"}
-		}
-		add(repo, of(repo, func(b string) bool { return slices.Contains(bases, b) }), true)
+		bases := f.bases(repo)
+		pick.add(repo, pick.of(repo, func(b string) bool { return slices.Contains(bases, b) }), true)
 	}
 	f.CI = ciWord(linked)
+	x.failedJobs(ctx, f)
+}
+
+// failedJobs reads the jobs of the first failed runs.
+func (x *Context) failedJobs(ctx context.Context, f *facts) {
 	read := 0
 	for n := range f.Runs {
 		r := &f.Runs[n]
@@ -512,7 +557,7 @@ func (x *Context) runs(ctx context.Context, f *Facts, linked map[string][]wire.C
 }
 
 // ciWord is the state of the latest run of each workflow on the item branches, or "" with no run.
-func ciWord(linked map[string][]wire.CIRun) string {
+func ciWord(linked map[string][]checks.CIRun) string {
 	word := ""
 	for _, list := range linked {
 		seen := map[string]bool{}
@@ -540,7 +585,7 @@ func (x *Context) jobs(ctx context.Context, repo, runID string) ([]jobFact, erro
 		return nil, untracked(repo)
 	}
 	ref := c.RepoRef(repo)
-	list, err := c.Jobs(provider.WithUser(ctx), wire.RunRef{Account: ref.Account, Repo: &ref, ID: runID})
+	list, err := c.Jobs(vendors.WithUser(ctx), checks.RunRef{Account: ref.Account, Repo: &ref, ID: runID})
 	out := []jobFact{}
 	for _, j := range list {
 		if j.Conclusion == "failure" {

@@ -2126,8 +2126,9 @@ The layout:
 | `internal/flow/orders` | The work orders and the messages of the hub, the one run path of each order (`Runner`), the allow list and the event rows of the claims. |
 | `internal/flow/pace` | The types of the pace of the agent accounts and the pace rule of a prompt. |
 | `internal/flow/runbook` | The types of the runbook runs and of the runbooks of a project. |
-| `internal/flow/snap` | The types of the screenshot baskets of the home. |
+| `internal/flow/snap` | The screenshot baskets of the home: their types, their folder, the pictures of a send and the send. |
 | `internal/flow/planner` | The signals of the Planner: the changed paths of each item and the area candidates of each repository. |
+| `internal/flow/views` | The views of the work that also read CI runs and pull requests: the context of an item, the search and the people. |
 | `internal/flow/launch` | The types of a start of a session: a new session, its choices and the agent link of an item. |
 | `internal/flow/aijobs` | The AI jobs of the daemon: the digest, the cause of a failed run, the findings rank, the status of a session, and its summary and questions. |
 | `internal/tracker/work` | The work on items: projects, items, epics, intake, the plan, the catch-up, their writes and their answer types. |
@@ -2154,7 +2155,7 @@ The layout:
 | `internal/server` | The HTTP edge: the route, caller and action types, the JSON replies, the live stream, the web reports, the live view of a session (`term*.go`), and the routes and actions of each module (`routes_<area>.go`). |
 | `internal/fleet` | The access level of a browser. |
 | `provider` | The seam of a tracker, the registry and the call gate. It has aliases for the seams of a code host and a CI. |
-| `internal/code` | The types of a code host, the seam `CodeHost` and the event rows of the pull requests. |
+| `internal/code` | The types of a code host, the seam `CodeHost`, the event rows of the pull requests and the rules that give the item of a run or a pull request. |
 | `internal/adapter/github` | The one door to GitHub: `gh` calls, kept answers and block rules. |
 
 ### The GitHub login

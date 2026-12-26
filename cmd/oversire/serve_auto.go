@@ -33,6 +33,7 @@ import (
 
 	"github.com/oversire/cli/internal/code/openin"
 	"github.com/oversire/cli/internal/flow/pace"
+	"github.com/oversire/cli/internal/flow/snap"
 	"github.com/oversire/cli/internal/notify/light"
 	"github.com/oversire/cli/internal/notify/needs"
 	"github.com/oversire/cli/internal/notify/notices"
@@ -49,7 +50,6 @@ import (
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/snap"
 
 	"github.com/oversire/cli/internal/checks/verify"
 	"github.com/oversire/cli/wire"
@@ -602,7 +602,7 @@ func (d needsServe) repos() (out []needs.Repo) {
 		links := plan.Links
 		links.Changes = map[string][]provider.ChangeRequest{repo.Path: prs}
 		out = append(out, needs.Repo{Path: repo.Path, Runs: runs, PRs: prs,
-			ItemOf: func(r wire.CIRun) string { return links.OfRun(repo.Path, r) }})
+			ItemOf: func(r wire.CIRun) string { return links.OfRun(repo.Path, r.Linked()) }})
 	}
 	return out
 }
@@ -792,7 +792,7 @@ func (d noticesServe) itemOfRun(repo string, r wire.CIRun) string {
 	links := d.plan().Links
 	prs, _ := d.feed.Changes(repo)
 	links.Changes = map[string][]provider.ChangeRequest{repo: prs}
-	return links.OfRun(repo, r)
+	return links.OfRun(repo, r.Linked())
 }
 
 // item gives what a notice tells about an item.

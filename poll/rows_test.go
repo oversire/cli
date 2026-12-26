@@ -70,7 +70,7 @@ func TestLinks(t *testing.T) {
 		func(r *poll.LinkRules) { r.Head, r.Branch, r.Prefix, r.PR = false, false, false, false },
 		func(r *poll.LinkRules) { *r = poll.LinkRules{} },
 	} {
-		got = append(got, links(off).OfRun("o/r", run))
+		got = append(got, links(off).OfRun("o/r", run.Linked()))
 	}
 	same(t, "run", got, "OVERSIRE-1", "OVERSIRE-2", "OVERSIRE-3", "OVERSIRE-4", "OVERSIRE-6", "")
 	l := links(func(*poll.LinkRules) {})

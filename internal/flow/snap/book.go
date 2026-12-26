@@ -1,5 +1,5 @@
 // Package snap keeps the screenshot baskets of the home and sends them (OVERSIRE-1324). The pictures leave its folder
-// only by a send.
+// only by a send. The types are those of contract/schema/snap.json.
 package snap
 
 import (
@@ -13,7 +13,6 @@ import (
 	_ "image/jpeg" // an upload can be a JPEG
 	"image/png"
 	"io/fs"
-	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -24,33 +23,40 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/flow/launch"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/launch"
-	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/tracker/work"
+)
+
+// MaxImage is the largest upload in bytes.
+const MaxImage = 20 << 20
+
+// The event kinds of a basket. Contract: event-kinds.json.
+const (
+	KindSnapAdded = "snap.added"
+	KindSnapSent  = "snap.sent"
 )
 
 const (
-	maxImage    = 20 << 20
 	maxPixels   = 40_000_000
 	maxStore    = 500 << 20
 	maxText     = 200 // the app and the title of a window
 	defaultDays = 30
-	maxBody     = 1 << 20 // the notes and the marks of an edit
 )
 
 var nameRx = regexp.MustCompile(`^[a-z0-9-]{1,80}$`)
 
-// Desk is the launch desk of the sessions machine (launch.Desk).
-type Desk interface {
+// desk is the launch desk of the sessions machine (launch.Desk).
+type desk interface {
 	Machine() string
-	InCheckout(ctx context.Context, p docs.ProjectSnapshot, title string) (
+	InCheckout(ctx context.Context, p source.ProjectSnapshot, title string) (
 		func(ctx context.Context, key, prompt string) (launch.Started, error), error)
-	Order(ctx context.Context, machine string, p wire.Payload, wait time.Duration) (*wire.WorkOrderResult, error)
+	Order(ctx context.Context, machine string, p session.Payload, wait time.Duration) (*session.WorkOrderResult, error)
 }
 
 // Options holds what a Book reads and writes.
@@ -59,11 +65,11 @@ type Options struct {
 	Machine  string // this machine, the home
 	Board    *work.Board
 	Settings *settings.Book
-	Acts     *action.Book // the writes of the tracker
-	Desk     Desk
-	Session  func(id string) (wire.DaemonSession, bool)                   // a session of this machine
-	Rows     func(ctx context.Context, session string, d wire.EventDraft) // the event rows
-	Vendor   func(id string) string                                       // the name of a vendor
+	Acts     launch.Invoker // the writes of the tracker
+	Desk     desk
+	Session  func(id string) (session.DaemonSession, bool)            // a session of this machine
+	Rows     func(ctx context.Context, session string, d event.Draft) // the event rows
+	Vendor   func(id string) string                                   // the name of a vendor
 	Now      func() time.Time
 }
 
@@ -84,7 +90,7 @@ func (b *Book) OnChange(fn func()) { b.changed = fn }
 func (b *Book) Waiting() (n int, err error) {
 	list, err := b.List()
 	for _, k := range list.Baskets {
-		if k.State != wire.SnapSent {
+		if k.State != SnapSent {
 			n += len(k.Shots)
 		}
 	}
@@ -93,7 +99,7 @@ func (b *Book) Waiting() (n int, err error) {
 
 // record is basket.json. ItemID and ItemProject name the item of a partial basket for its uploads.
 type record struct {
-	wire.SnapBasket
+	SnapBasket
 	ItemID      string `json:"itemId,omitempty"`
 	ItemProject string `json:"itemProject,omitempty"`
 }
@@ -109,27 +115,38 @@ func (r record) touched() time.Time {
 	return at
 }
 
-func (r record) shot(id string) (wire.SnapShot, bool) {
-	i := slices.IndexFunc(r.Shots, func(s wire.SnapShot) bool { return s.ID == id })
+func (r record) shot(id string) (SnapShot, bool) {
+	i := slices.IndexFunc(r.Shots, func(s SnapShot) bool { return s.ID == id })
 	if i < 0 {
-		return wire.SnapShot{}, false
+		return SnapShot{}, false
 	}
 	return r.Shots[i], true
 }
 
-// refusal is a request that the caller can fix.
-type refusal struct {
-	status int
-	text   string
+// The statuses of the refusals are those of HTTP.
+const (
+	statusBadRequest  = 400
+	statusForbidden   = 403
+	statusNotFound    = 404
+	statusConflict    = 409
+	statusTooLarge    = 413
+	statusUnsupported = 415
+	statusStoreFull   = 507
+)
+
+// Refusal is a request that the caller can fix. Status is the status of HTTP.
+type Refusal struct {
+	Status int
+	Text   string
 }
 
-func (r refusal) Error() string { return r.text }
+func (r Refusal) Error() string { return r.Text }
 
 func refuse(status int, format string, a ...any) error {
-	return refusal{status, fmt.Sprintf(format, a...)}
+	return Refusal{status, fmt.Sprintf(format, a...)}
 }
 
-var errNoBasket = refusal{http.StatusNotFound, "No such basket."}
+var errNoBasket = Refusal{statusNotFound, "No such basket."}
 
 func (b *Book) path(parts ...string) string {
 	return filepath.Join(append([]string{b.o.Dir}, parts...)...)
@@ -172,7 +189,7 @@ func (b *Book) all() ([]record, error) {
 		r, err := b.get(d.Name())
 		switch {
 		case err != nil: // not a basket
-		case r.State == wire.SnapSent && r.SentAt != nil && r.SentAt.Before(limit):
+		case r.State == SnapSent && r.SentAt != nil && r.SentAt.Before(limit):
 			if err := os.RemoveAll(b.path(r.ID)); err != nil {
 				return nil, err
 			}
@@ -185,11 +202,11 @@ func (b *Book) all() ([]record, error) {
 }
 
 // List gives the baskets.
-func (b *Book) List() (wire.SnapList, error) {
+func (b *Book) List() (SnapList, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	all, err := b.all()
-	out := wire.SnapList{Baskets: []wire.SnapBasket{}}
+	out := SnapList{Baskets: []SnapBasket{}}
 	for _, r := range all {
 		out.Baskets = append(out.Baskets, r.SnapBasket)
 	}
@@ -197,7 +214,7 @@ func (b *Book) List() (wire.SnapList, error) {
 }
 
 // One gives a basket with its ticket text.
-func (b *Book) One(id string) (wire.SnapBasket, error) {
+func (b *Book) One(id string) (SnapBasket, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	r, err := b.get(id)
@@ -212,17 +229,17 @@ func (b *Book) One(id string) (wire.SnapBasket, error) {
 // that the window names, else of the last used one.
 type Upload struct {
 	Basket, Project, App, Title string
-	Kind                        wire.SnapKind
+	Kind                        SnapKind
 	Image                       []byte
 }
 
 // decode checks a picture and gives it as PNG, which drops its metadata. The header is read first, so a small file
 // with very large pixels is not decoded.
 func decode(raw []byte) ([]byte, image.Config, error) {
-	tooLarge := refuse(http.StatusRequestEntityTooLarge, "The picture is too large. The limit is %d MB and %d megapixels.",
-		maxImage>>20, maxPixels/1_000_000)
-	notPicture := refuse(http.StatusUnsupportedMediaType, "Send a PNG or a JPEG picture.")
-	if len(raw) > maxImage {
+	tooLarge := refuse(statusTooLarge, "The picture is too large. The limit is %d MB and %d megapixels.",
+		MaxImage>>20, maxPixels/1_000_000)
+	notPicture := refuse(statusUnsupported, "Send a PNG or a JPEG picture.")
+	if len(raw) > MaxImage {
 		return nil, image.Config{}, tooLarge
 	}
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
@@ -242,8 +259,8 @@ func decode(raw []byte) ([]byte, image.Config, error) {
 }
 
 // Add keeps one screenshot.
-func (b *Book) Add(ctx context.Context, who server.Who, u Upload) (wire.SnapAdded, error) {
-	var none wire.SnapAdded
+func (b *Book) Add(ctx context.Context, who event.Actor, u Upload) (SnapAdded, error) {
+	var none SnapAdded
 	data, cfg, err := decode(u.Image)
 	if err != nil {
 		return none, err
@@ -255,20 +272,20 @@ func (b *Book) Add(ctx context.Context, who server.Who, u Upload) (wire.SnapAdde
 		return none, err
 	}
 	if b.size()+int64(len(data)) > maxStore {
-		return none, refuse(http.StatusInsufficientStorage, "The basket store is full. Send or remove a basket.")
+		return none, refuse(statusStoreFull, "The basket store is full. Send or remove a basket.")
 	}
-	app, title := wire.Clip(u.App, maxText), wire.Clip(u.Title, maxText)
-	guess := b.guess(app, title)
+	window, title := app.Clip(u.App, maxText), app.Clip(u.Title, maxText)
+	guess := b.guess(window, title)
 	r, err := b.target(u.Basket, u.Project, guess, all)
 	if err != nil {
 		return none, err
 	}
 	kind := u.Kind
-	if kind != wire.SnapWindow && kind != wire.SnapArea {
-		kind = wire.SnapPaste
+	if kind != SnapWindow && kind != SnapArea {
+		kind = SnapPaste
 	}
-	shot := wire.SnapShot{ID: wire.RandomHex(4), Kind: kind, App: app, Title: title, Guess: guess, Width: cfg.Width,
-		Height: cfg.Height, Marks: []wire.SnapMark{}, AddedAt: b.o.Now().UTC().Truncate(time.Second)}
+	shot := SnapShot{ID: app.RandomHex(4), Kind: kind, App: window, Title: title, Guess: guess, Width: cfg.Width,
+		Height: cfg.Height, Marks: []SnapMark{}, AddedAt: b.o.Now().UTC().Truncate(time.Second)}
 	if err := config.WriteFile(b.path(r.ID, shot.ID+".png"), data, 0o600); err != nil {
 		return none, err
 	}
@@ -280,8 +297,8 @@ func (b *Book) Add(ctx context.Context, who server.Who, u Upload) (wire.SnapAdde
 	if r.Project != "" {
 		of = " to the " + r.Project + " basket"
 	}
-	b.row(ctx, who, r, wire.KindSnapAdded, "snap:"+r.ID+":"+shot.ID, "", "Added a screenshot"+of, map[string]any{})
-	return wire.SnapAdded{Basket: r.ID, Shot: shot.ID}, nil
+	b.row(ctx, who, r, KindSnapAdded, "snap:"+r.ID+":"+shot.ID, "", "Added a screenshot"+of, map[string]any{})
+	return SnapAdded{Basket: r.ID, Shot: shot.ID}, nil
 }
 
 // size is the bytes of the files of all baskets.
@@ -301,12 +318,12 @@ func (b *Book) size() (n int64) {
 func (b *Book) target(id, project, guess string, all []record) (record, error) {
 	if id != "" {
 		r, err := b.claim(id)
-		if err == nil && r.State != wire.SnapOpen {
-			err = refuse(http.StatusConflict, "This basket was sent.")
+		if err == nil && r.State != SnapOpen {
+			err = refuse(statusConflict, "This basket was sent.")
 		}
 		return r, err
 	}
-	why := wire.SnapPicked
+	why := SnapPicked
 	switch {
 	case project != "":
 		p, err := b.o.Board.Project(project)
@@ -315,13 +332,13 @@ func (b *Book) target(id, project, guess string, all []record) (record, error) {
 		}
 		project = p.Summary.Identifier
 	case guess != "":
-		project, why = guess, wire.SnapFromWindow
+		project, why = guess, SnapFromWindow
 	case len(all) > 0:
-		project, why = all[0].Project, wire.SnapLastUsed
+		project, why = all[0].Project, SnapLastUsed
 	default:
 		why = ""
 	}
-	open := func(r record) bool { return r.State == wire.SnapOpen && r.Project == project && !b.busy[r.ID] }
+	open := func(r record) bool { return r.State == SnapOpen && r.Project == project && !b.busy[r.ID] }
 	if i := slices.IndexFunc(all, open); i >= 0 {
 		return all[i], nil
 	}
@@ -334,8 +351,8 @@ func (b *Book) target(id, project, guess string, all []record) (record, error) {
 		}
 		name = fmt.Sprintf("%s-%d", base, i)
 	}
-	return record{SnapBasket: wire.SnapBasket{ID: name, Project: project, Why: why, State: wire.SnapOpen,
-		CreatedAt: now.UTC().Truncate(time.Second), Shots: []wire.SnapShot{}}}, nil
+	return record{SnapBasket: SnapBasket{ID: name, Project: project, Why: why, State: SnapOpen,
+		CreatedAt: now.UTC().Truncate(time.Second), Shots: []SnapShot{}}}, nil
 }
 
 // words gives the ASCII letters and digits of s in lower case, with sep between the runs.
@@ -373,10 +390,10 @@ func (b *Book) guess(app, title string) (found string) {
 }
 
 // row writes the event row of a basket. A title of a window is in no summary.
-func (b *Book) row(ctx context.Context, who server.Who, r record, kind, id, item, summary string, payload map[string]any) {
+func (b *Book) row(ctx context.Context, who event.Actor, r record, kind, id, item, summary string, payload map[string]any) {
 	payload["basket"], payload["count"] = r.ID, len(r.Shots)
 	raw, _ := json.Marshal(payload) // strings and numbers
-	b.o.Rows(ctx, "", wire.EventDraft{ID: id, At: b.o.Now().UTC(), Kind: kind, Item: item, Project: r.Project,
+	b.o.Rows(ctx, "", event.Draft{ID: id, At: b.o.Now().UTC(), Kind: kind, Item: item, Project: r.Project,
 		Machine: b.o.Machine, ActorType: who.Type, Actor: who.Name, Via: who.Via, Summary: summary, Payload: raw})
 }
 
@@ -384,39 +401,39 @@ func (b *Book) row(ctx context.Context, who server.Who, r record, kind, id, item
 func (b *Book) claim(id string) (record, error) {
 	r, err := b.get(id)
 	if err == nil && b.busy[id] {
-		err = refuse(http.StatusConflict, "This basket is being sent.")
+		err = refuse(statusConflict, "This basket is being sent.")
 	}
 	return r, err
 }
 
 // Set replaces the project and the screenshots of an open basket. A screenshot that in does not name is removed, and a
 // basket with no screenshot too.
-func (b *Book) Set(id string, in wire.SnapSet) (wire.SnapBasket, error) {
+func (b *Book) Set(id string, in SnapSet) (SnapBasket, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	var none wire.SnapBasket
+	var none SnapBasket
 	r, err := b.claim(id)
 	switch {
 	case err != nil:
 		return none, err
-	case r.State != wire.SnapOpen:
-		return none, refuse(http.StatusConflict, "This basket was sent.")
+	case r.State != SnapOpen:
+		return none, refuse(statusConflict, "This basket was sent.")
 	case in.Revision != r.Revision:
-		return none, refuse(http.StatusConflict, "The basket changed. Load it again.")
+		return none, refuse(statusConflict, "The basket changed. Load it again.")
 	}
 	if err := b.move(&r, in.Project); err != nil {
 		return none, err
 	}
-	shots := []wire.SnapShot{}
+	shots := []SnapShot{}
 	for _, e := range in.Shots {
 		s, ok := r.shot(e.ID)
-		if !ok || slices.ContainsFunc(shots, func(o wire.SnapShot) bool { return o.ID == e.ID }) {
-			return none, refuse(http.StatusBadRequest, "The basket has no screenshot %s, or it is there two times.", e.ID)
+		if !ok || slices.ContainsFunc(shots, func(o SnapShot) bool { return o.ID == e.ID }) {
+			return none, refuse(statusBadRequest, "The basket has no screenshot %s, or it is there two times.", e.ID)
 		}
 		shots = append(shots, edited(s, e))
 	}
 	for _, old := range r.Shots {
-		if !slices.ContainsFunc(shots, func(s wire.SnapShot) bool { return s.ID == old.ID }) {
+		if !slices.ContainsFunc(shots, func(s SnapShot) bool { return s.ID == old.ID }) {
 			if err := os.Remove(b.path(r.ID, old.ID+".png")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return none, err
 			}
@@ -445,40 +462,40 @@ func (b *Book) move(r *record, project string) error {
 		return err
 	}
 	key := p.Summary.Identifier
-	if slices.ContainsFunc(all, func(o record) bool { return o.ID != r.ID && o.State == wire.SnapOpen && o.Project == key }) {
-		return refuse(http.StatusConflict, "%s has an open basket. Send or remove that basket first.", key)
+	if slices.ContainsFunc(all, func(o record) bool { return o.ID != r.ID && o.State == SnapOpen && o.Project == key }) {
+		return refuse(statusConflict, "%s has an open basket. Send or remove that basket first.", key)
 	}
-	r.Project, r.Why = key, wire.SnapPicked
+	r.Project, r.Why = key, SnapPicked
 	return nil
 }
 
 // within cuts r to the area of. ok is false when nothing stays.
-func within(r, of wire.SnapRect) (wire.SnapRect, bool) {
+func within(r, of SnapRect) (SnapRect, bool) {
 	a := image.Rect(r.X, r.Y, r.X+r.W, r.Y+r.H).Intersect(image.Rect(of.X, of.Y, of.X+of.W, of.Y+of.H))
-	return wire.SnapRect{X: a.Min.X, Y: a.Min.Y, W: a.Dx(), H: a.Dy()}, !a.Empty()
+	return SnapRect{X: a.Min.X, Y: a.Min.Y, W: a.Dx(), H: a.Dy()}, !a.Empty()
 }
 
 // area is the part of the picture that a screenshot shows.
-func area(s wire.SnapShot) wire.SnapRect {
+func area(s SnapShot) SnapRect {
 	if s.Crop != nil {
 		return *s.Crop
 	}
-	return wire.SnapRect{W: s.Width, H: s.Height}
+	return SnapRect{W: s.Width, H: s.Height}
 }
 
 // edited gives s with the note, the crop and the marks of e. A crop cuts the marks.
-func edited(s wire.SnapShot, e wire.SnapShotEdit) wire.SnapShot {
-	full := wire.SnapRect{W: s.Width, H: s.Height}
+func edited(s SnapShot, e SnapShotEdit) SnapShot {
+	full := SnapRect{W: s.Width, H: s.Height}
 	s.Note, s.Crop = strings.TrimSpace(e.Note), nil
 	if e.Crop != nil {
 		if c, ok := within(*e.Crop, full); ok && c != full {
 			s.Crop = &c
 		}
 	}
-	s.Marks = []wire.SnapMark{}
+	s.Marks = []SnapMark{}
 	for _, m := range e.Marks {
 		if rect, ok := within(m.Rect, area(s)); ok {
-			s.Marks = append(s.Marks, wire.SnapMark{Rect: rect, Note: strings.TrimSpace(m.Note)})
+			s.Marks = append(s.Marks, SnapMark{Rect: rect, Note: strings.TrimSpace(m.Note)})
 		}
 	}
 	return s
@@ -505,7 +522,7 @@ func (b *Book) Image(id, shot string, rendered bool) ([]byte, error) {
 	}
 	s, ok := r.shot(shot)
 	if !ok {
-		return nil, refuse(http.StatusNotFound, "No such screenshot.")
+		return nil, refuse(statusNotFound, "No such screenshot.")
 	}
 	raw, err := os.ReadFile(b.path(r.ID, s.ID+".png"))
 	if err != nil || !rendered {

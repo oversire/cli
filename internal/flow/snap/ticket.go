@@ -6,13 +6,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/app"
 )
 
 const maxTitle = 60
 
 // ticket is the text of a basket for a tracker, a person or an agent.
-type ticket wire.SnapBasket
+type ticket SnapBasket
 
 func shots(n int) string {
 	if n == 1 {
@@ -32,7 +32,7 @@ func (t ticket) title() string {
 	if about == "" {
 		about = cmp.Or(t.Shots[0].Title, t.Shots[0].App, t.Project)
 	}
-	return wire.ClipWithEllipsis(strings.TrimSuffix("Snap basket · "+shots(len(t.Shots))+" · "+about, " · "), maxTitle)
+	return app.ClipWithEllipsis(strings.TrimSuffix("Snap basket · "+shots(len(t.Shots))+" · "+about, " · "), maxTitle)
 }
 
 // markdown is the body of the ticket. The pixel boxes are those of the attached pictures.

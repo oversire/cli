@@ -279,7 +279,7 @@ func ciOps(d ciServe) *ci.Ops {
 			links := d.plan().Links
 			open, _ := d.changes(repo)
 			links.Changes = map[string][]provider.ChangeRequest{repo: open}
-			return links.OfRun(repo, r)
+			return links.OfRun(repo, r.Linked())
 		},
 		Index: d.index, Logs: d.logs, Read: d.read, Outputs: d.oplog, Now: time.Now,
 		Ignored: fleet.NewCollection[wire.IgnoredFailure](d.oplog, wire.CollectionIgnored, d.device),
