@@ -20,7 +20,7 @@ import (
 	"github.com/oversire/arbor/hub"
 
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -770,7 +770,7 @@ func TestKeeperRoutes(t *testing.T) {
 	rows := &fakeRows{}
 	k := newTestKeeper(t, nil, fc, rows, clk, nil)
 	routes := map[string]server.Route{}
-	for _, r := range k.Routes() {
+	for _, r := range server.ArborRoutes(k) {
 		routes[r.Pattern] = r
 	}
 	if r, ok := routes["GET /v1/arbor"]; !ok || r.Access != server.Member {

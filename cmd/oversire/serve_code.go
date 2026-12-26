@@ -95,7 +95,7 @@ func (c *cli) buildReviewRoutes(ctx context.Context, p *parts) error {
 		log: c.log}).Actions()...)
 	daemonExe, _ := os.Executable()
 	p.arborKeeper = arbor.NewKeeper(arbor.Options{Paths: c.paths, Override: config.Home() != "", Folders: reviews.Folders, Exe: daemonExe, Rows: capt, Machine: cfg.Machine(), Now: time.Now, Log: c.log})
-	srv.Handle(p.arborKeeper.Routes()...)
+	srv.Handle(webserver.ArborRoutes(p.arborKeeper)...)
 	runtimeAPI.AddCapabilities(runtime.CapRunbooks, runtime.CapReviews)
 	srv.Handle(scanner.Routes()...)
 	return nil

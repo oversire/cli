@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,7 +21,6 @@ import (
 	"github.com/oversire/arbor/hub"
 
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -30,13 +28,12 @@ const (
 	// MinVersion is the first Arbor release with the hub. A hub of another owner below it gets the state old.
 	MinVersion = "0.3.0"
 
-	hubOwner        = "oversire"
-	tick            = time.Minute
-	startWait       = 5 * time.Second
-	startPoll       = 50 * time.Millisecond
-	findPoll        = 250 * time.Millisecond
-	healthTimeout   = time.Second
-	maxSettingsBody = 4 << 10
+	hubOwner      = "oversire"
+	tick          = time.Minute
+	startWait     = 5 * time.Second
+	startPoll     = 50 * time.Millisecond
+	findPoll      = 250 * time.Millisecond
+	healthTimeout = time.Second
 )
 
 // Client is the consumer side of the Arbor hub client (hub.Client). Tests give a fake.
@@ -744,33 +741,4 @@ func (k *Keeper) SetEnabled(ctx context.Context, v wire.ArborSettings) (wire.Arb
 	k.mu.Unlock()
 	k.Kick()
 	return s, nil
-}
-
-// Routes gives GET /v1/arbor (member), PUT /v1/arbor/settings and POST /v1/arbor/sync (loopback only).
-func (k *Keeper) Routes() []server.Route {
-	return []server.Route{
-		{Pattern: "GET /v1/arbor", Access: server.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
-			server.WriteJSON(w, http.StatusOK, k.State())
-		}},
-		{Pattern: "PUT /v1/arbor/settings", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
-			var v wire.ArborSettings
-			if !server.Decode(w, r, maxSettingsBody, "", &v) {
-				return
-			}
-			s, err := k.SetEnabled(r.Context(), v)
-			if err != nil {
-				server.WriteError(w, http.StatusInternalServerError, err.Error())
-				return
-			}
-			server.WriteJSON(w, http.StatusOK, s)
-		}},
-		{Pattern: "POST /v1/arbor/sync", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
-			s, err := k.Sync(r.Context())
-			if err != nil {
-				server.WriteError(w, http.StatusBadGateway, err.Error())
-				return
-			}
-			server.WriteJSON(w, http.StatusOK, s)
-		}},
-	}
 }
