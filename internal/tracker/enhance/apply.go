@@ -256,7 +256,8 @@ func (e *Enhance) target(ctx context.Context, rec review, skip []string) (target
 		return t, nil
 	}
 	_, relates := tracker.(source.RelationManager)
-	return t, e.addRelations(&t, p, rec, relates, skip)
+	err = e.addRelations(&t, p, rec, relates, skip)
+	return t, err
 }
 
 // read gives the text of the intake item while it is in the intake, else that of the loaded item. It also sets the
