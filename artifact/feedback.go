@@ -14,6 +14,7 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
+	art "github.com/oversire/cli/internal/artifact"
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -205,7 +206,7 @@ func (f *Feedback) Wait(ctx context.Context, ref string, w wire.ArtifactFeedback
 	t := time.NewTimer(max)
 	defer t.Stop()
 	for {
-		batches, err := f.s.comments.Batches(ctx, BatchFilter{Artifact: rec.ID, States: []string{wire.ArtifactDeliveryQueued, wire.ArtifactDeliveryReserved}})
+		batches, err := f.s.comments.Batches(ctx, art.BatchFilter{Artifact: rec.ID, States: []string{wire.ArtifactDeliveryQueued, wire.ArtifactDeliveryReserved}})
 		if err == nil && len(batches) > 0 {
 			d := wire.ArtifactDelivery{State: wire.ArtifactDeliveryDone, Path: wire.ArtifactPathWait, Session: cmp.Or(ses.ID, w.Session)}
 			if ok, err := f.s.comments.Claim(ctx, batches[0].ID, []string{wire.ArtifactDeliveryQueued, wire.ArtifactDeliveryReserved}, d); err == nil && ok {
@@ -353,7 +354,7 @@ func (f *Feedback) idle(batch string) bool {
 // hook delivers the batch at once: at the end of a turn, or with the next prompt. The OpenCode plugin sends it, and
 // Settle ends the claim. It gives false when no such batch waits.
 func (f *Feedback) Take(ctx context.Context, c sessionhooks.FeedCall) (sessionhooks.FeedItem, bool) {
-	batches, err := f.s.comments.Batches(ctx, BatchFilter{States: []string{wire.ArtifactDeliveryQueued}})
+	batches, err := f.s.comments.Batches(ctx, art.BatchFilter{States: []string{wire.ArtifactDeliveryQueued}})
 	if err != nil {
 		return sessionhooks.FeedItem{}, false
 	}
@@ -420,7 +421,7 @@ func (f *Feedback) Show(ctx context.Context, id string) (wire.ArtifactFeedback, 
 
 // Open gives each batch that has open comments, oldest first, with its message and its delivery. It only reads.
 func (f *Feedback) Open(ctx context.Context) (wire.ArtifactFeedbackPage, error) {
-	batches, err := f.s.comments.Batches(ctx, BatchFilter{Open: true})
+	batches, err := f.s.comments.Batches(ctx, art.BatchFilter{Open: true})
 	if err != nil {
 		return wire.ArtifactFeedbackPage{}, err
 	}
@@ -441,7 +442,7 @@ func (f *Feedback) Open(ctx context.Context) (wire.ArtifactFeedbackPage, error) 
 // session when the session takes typed text. It ends with ctx.
 func (f *Feedback) Run(ctx context.Context) error {
 	sending := []string{wire.ArtifactDeliverySending}
-	if batches, err := f.s.comments.Batches(ctx, BatchFilter{States: sending}); err == nil {
+	if batches, err := f.s.comments.Batches(ctx, art.BatchFilter{States: sending}); err == nil {
 		for _, b := range batches {
 			f.s.comments.Claim(ctx, b.ID, sending, wire.ArtifactDelivery{State: wire.ArtifactDeliveryQueued})
 		}
@@ -474,7 +475,7 @@ func (f *Feedback) kick(ctx context.Context) {
 	f.endWaits()
 	f.s.checkLinks()
 	for _, state := range []string{wire.ArtifactDeliveryReserved, wire.ArtifactDeliveryQueued} {
-		batches, err := f.s.comments.Batches(ctx, BatchFilter{States: []string{state}})
+		batches, err := f.s.comments.Batches(ctx, art.BatchFilter{States: []string{state}})
 		if err != nil {
 			return
 		}

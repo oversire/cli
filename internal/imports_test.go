@@ -93,8 +93,9 @@ func broken(files []goFile) []string {
 			// An external test is a client of its package. It can drive the package through the edges.
 			case from != "" && !allows(from, to) && (!f.client || !slices.Contains(edges, to)):
 				out = append(out, f.path+" imports "+local+": "+from+" cannot import "+to)
-			case !inside && to == "adapter" && dir != "cmd/oversire":
-				out = append(out, f.path+" imports "+local+": only cmd/oversire imports an adapter")
+			case !inside && to == "adapter" && dir != "cmd/oversire" && dir != "provider/providertest" &&
+				!strings.HasSuffix(f.path, "_test.go"):
+				out = append(out, f.path+" imports "+local+": only cmd/oversire, providertest and a test import an adapter")
 			}
 		}
 	}
@@ -163,6 +164,8 @@ func TestImportRules(t *testing.T) {
 		{"an external test of a module imports a later one", "internal/fleet/sync_test.go", "internal/vendors", 1},
 		{"an edge imports an edge", "internal/server/server.go", "internal/adapter/github", 1},
 		{"the old tree imports an adapter", "server/server.go", "internal/adapter/github", 1},
+		{"providertest imports an adapter", "provider/providertest/alias.go", "internal/adapter/adaptertest", 0},
+		{"a test of the old tree imports an adapter", "vendors/desk_test.go", "internal/adapter/github", 0},
 		{"a folder with an unknown name", "internal/misc/misc.go", "internal/core/obs", 1},
 		{"a core folder with an unknown name", "internal/core/util/util.go", "internal/core/obs", 1},
 		{"a module that does not exist yet", "internal/flow/flow.go", "internal/tracker", 0},

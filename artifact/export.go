@@ -17,6 +17,8 @@ import (
 	"github.com/trebi-ai/trebi-artifacts"
 	"github.com/trebi-ai/trebi-artifacts/chrome"
 
+	art "github.com/oversire/cli/internal/artifact"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -34,11 +36,7 @@ var exportFormats = []wire.ArtifactExportFormat{
 
 // Actor is who exports an artifact: the type, the name ("you" or "browser" for a person) and
 // the path of the call (cli, app, web).
-type Actor struct {
-	Type wire.ActorType
-	Name string
-	Via  string
-}
+type Actor = event.Actor
 
 // exportSource is the bundle of an export: its id in the store (<id> or <id>@draft), its
 // number, the end of the file name and its files.
@@ -126,7 +124,7 @@ func (s *Service) exportSource(rec Record, in wire.ArtifactExport) (exportSource
 	}
 	src := exportSource{n: n, draft: in.Draft}
 	if in.Draft {
-		src.id, src.n, src.suffix = rec.ID+DraftSuffix, 1, "-draft"
+		src.id, src.n, src.suffix = rec.ID+art.DraftSuffix, 1, "-draft"
 	} else {
 		src.id, src.suffix = rec.ID, "-v"+strconv.Itoa(n)
 	}

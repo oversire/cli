@@ -17,13 +17,13 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/adapter/github"
+	"github.com/oversire/cli/internal/adapter/github/actions"
 	"github.com/oversire/cli/internal/core/proc"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/actions"
 	"github.com/oversire/cli/provider/bigtimer"
-	"github.com/oversire/cli/provider/github"
 	"github.com/oversire/cli/provider/oversire"
 	"github.com/oversire/cli/provider/plane"
 	"github.com/oversire/cli/provider/providertest"
@@ -196,8 +196,9 @@ func newDesk(t *testing.T) *deskWorld {
 	log := slog.New(slog.NewTextHandler(&w.log, nil))
 	env := provider.Env{HTTP: http.DefaultClient, Runner: providertest.GH(w.gh), Gates: provider.NewGates(provider.GatesOptions{}),
 		Now: time.Now, Log: log}
-	w.openDesk(provider.NewRegistry(fake(plane.Descriptor(env)), fake(bigtimer.Descriptor(env)), github.Descriptor(env),
-		actions.Descriptor(env), fake(oversire.Descriptor(nil, nil))))
+	gh := githubEnv(env)
+	w.openDesk(provider.NewRegistry(fake(plane.Descriptor(env)), fake(bigtimer.Descriptor(env)), github.Descriptor(gh),
+		actions.Descriptor(gh), fake(oversire.Descriptor(nil, nil))))
 	return w
 }
 
@@ -632,6 +633,10 @@ func TestProviderFollowsTheToken(t *testing.T) {
 	}
 }
 
+func githubEnv(e provider.Env) github.Env {
+	return github.Env{Runner: e.Runner, Gates: e.Gates, CacheDir: e.CacheDir, Now: e.Now, Log: e.Log}
+}
+
 // The probe of the three vendors with real logins: add for the trackers, check for GitHub Actions with gh.
 func TestDeskLive(t *testing.T) {
 	if os.Getenv("OVERSIRE_LIVE") != "1" {
@@ -640,7 +645,8 @@ func TestDeskLive(t *testing.T) {
 	w := newDesk(t)
 	env := provider.Env{HTTP: http.DefaultClient, Runner: proc.Local{}, Gates: provider.NewGates(provider.GatesOptions{}),
 		Now: time.Now, Log: slog.New(slog.NewTextHandler(&w.log, nil))}
-	w.openDesk(provider.NewRegistry(plane.Descriptor(env), bigtimer.Descriptor(env), github.Descriptor(env), actions.Descriptor(env)))
+	gh := githubEnv(env)
+	w.openDesk(provider.NewRegistry(plane.Descriptor(env), bigtimer.Descriptor(env), github.Descriptor(gh), actions.Descriptor(gh)))
 	for vendor, login := range map[string]struct {
 		token  string
 		values map[string]string

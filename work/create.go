@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/binding"
+	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"

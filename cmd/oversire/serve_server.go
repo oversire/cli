@@ -97,7 +97,7 @@ func (c *cli) buildRoutes(ctx context.Context, p *parts) error {
 	for pattern, handle := range tickets.Routes() {
 		srv.Handle(server.Route{Pattern: pattern, Access: server.Member, Handle: fromDaemon(handle)})
 	}
-	srv.Handle(bindings.Routes()...)
+	srv.Handle(webserver.NewBindingRoutes(bindings).Routes()...)
 	srv.Handle(webserver.AgentSecretRoutes(secretHome, store, ciFwd)...)
 	srv.Handle(webserver.AgentAccountRoutes(accDesk, p.accLedger, accDefs, store, ciFwd)...)
 	srv.Handle(pace.NewRoutes(paceBook, paceSettings, store, capt, time.Now).WithForward(ciFwd).Routes()...)

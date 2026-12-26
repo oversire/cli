@@ -146,7 +146,7 @@ func gitSub(args []string) (sub string, rest []string) {
 	for i := 0; i < len(args); i++ {
 		x := args[i]
 		switch {
-		case slices.Contains([]string{"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"}, x):
+		case slices.Contains([]string{"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env", "--attr-source"}, x):
 			i++
 		case strings.HasPrefix(x, "-"):
 		default:
@@ -159,7 +159,8 @@ func gitSub(args []string) (sub string, rest []string) {
 // safeDelete tells if a delete of p stays in the session folder or in a scratch folder.
 // It does not follow symlinks.
 func safeDelete(p string, c Command, env Env) bool {
-	if p == "" || strings.Contains(p, unknownPart) || strings.HasPrefix(p, "~") {
+	// zsh reads =name as the path of a program.
+	if p == "" || strings.Contains(p, unknownPart) || strings.HasPrefix(p, "~") || strings.HasPrefix(p, "=") {
 		return false
 	}
 	if !path.IsAbs(p) {

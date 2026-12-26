@@ -9,6 +9,7 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
+	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -460,7 +461,7 @@ func (s *Service) servePage(w http.ResponseWriter, r *http.Request, rec Record, 
 	id, state := rec.ID, artifacts.HostSaved
 	export := &artifacts.HostExport{URL: base + "/export?v=" + strconv.Itoa(n)}
 	if v.Draft {
-		id, state = rec.ID+DraftSuffix, artifacts.HostLive
+		id, state = rec.ID+art.DraftSuffix, artifacts.HostLive
 		export.URL = base + "/export?draft=1"
 	}
 	reload := ""

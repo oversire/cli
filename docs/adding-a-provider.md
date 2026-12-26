@@ -5,27 +5,30 @@ A provider is an adapter for one vendor in one layer of the daemon. A new vendor
 | Layer | Interface | Fake | Suite |
 |---|---|---|---|
 | Tracker | `provider.Tracker` | `providertest.NewFakeTracker` | `TrackerReads`, `Tracker` |
-| Code host | `provider.CodeHost` | `providertest.NewFakeCodeHost` | `CodeHost` |
+| Code host | `code.CodeHost` (alias `provider.CodeHost`) | `providertest.NewFakeCodeHost` | `CodeHost` |
 | CI | `checks.CIProvider` (alias `provider.CIProvider`) | `providertest.NewFakeCI` | `CI` |
 
 The agent runtimes are not providers. See `adding-a-runtime.md`.
 
 ## 1. Rules
 
-- An adapter imports only `provider` and `wire` of this module. `provider/actions` can also import `provider/github`.
+- A code host or CI adapter is in `internal/adapter/<vendor>/`. It imports only `internal/core`, the modules and `internal/adapter`.
+- A tracker adapter is in `provider/<vendor>/`. It imports only `provider` and `wire` of this module.
 - An adapter does not import `os/exec`. All HTTP goes through `Env.HTTP`. All child processes go through `Env.Runner`.
-- Only `cmd/oversire` imports an adapter. Only test files import `providertest`.
+- Only `cmd/oversire` and test files import an adapter. Only test files import `providertest` and `adaptertest`.
 - A token never goes into a log, a fixture, a gate key or argv.
 - A list or a map that the type calls "never nil" is `[]` or `{}` in JSON, not `null`.
 - Events are hints. An event tells the daemon what to read again.
 
-`TestImports` in `provider` checks the import rules.
+`TestImports` in `internal` and in `provider` checks the import rules.
 
 The ticket store of the daemon is the built-in tracker (`provider/oversire`). It alone can import `internal/tracker` and `internal/core`. It has no account form and no token, it writes its own event rows, and it does not do the steps 7 and 8. Do not copy it for a vendor.
 
 ## 2. Make the package
 
-Make `provider/<vendor>/`. The package has one exported `Descriptor(env provider.Env)` and one type for the adapter.
+Make the folder of section 1. The package has one exported `Descriptor(env)` and one type for the adapter. `env` is `provider.Env` for a tracker. A package in `internal/` has its own `Env`, as `github.Env`.
+
+The next sections use the names of `provider`. A package in `internal/` uses the same names of `internal/vendors`, `internal/code` and `internal/checks`.
 
 ## 3. Fill in the descriptor
 
@@ -98,14 +101,14 @@ http := provider.GateHTTP(gate, env.HTTP)
 
 ## 8. Record fixtures
 
-The tests do not call the vendor. They replay the answers in `provider/<vendor>/testdata/`.
+The tests do not call the vendor. They replay the answers in `testdata/` of the adapter. A test in `internal/` takes the replay, the answers and the suites from `internal/adapter/adaptertest`. `providertest` has aliases for the tests of `provider/`.
 
 ```go
 r := providertest.NewReplay("testdata", http.DefaultClient, nil)
 env := provider.Env{HTTP: r, Gates: provider.NewGates(provider.GatesOptions{}), Now: time.Now, Log: slog.Default()}
 ```
 
-1. Record with a test account: `OVERSIRE_RECORD=1 go test ./provider/<vendor>/`.
+1. Record with a test account: `OVERSIRE_RECORD=1 go test ./<folder of the adapter>/`.
 2. Read the new files. The recorder removes token values and JSON fields with a secret name. Make sure that no private data stays.
 3. Run the test again without `OVERSIRE_RECORD`. A call with no fixture fails, and `Missing` gives its name.
 
@@ -129,6 +132,7 @@ err = providertest.Tracker(ctx, tracker)
 
 - `TrackerReads` writes nothing. `Tracker` writes items into the first open project.
 - `CodeHost` and `CI` take `ReadOnly` to skip the writes.
+- The suites of `adaptertest` do not check `Flags`. A test of a code host or CI adapter asserts its flags.
 
 The suites do not check the event rows, the labels, the links, the assets, the webhooks or the live feed. Test these in the adapter package.
 

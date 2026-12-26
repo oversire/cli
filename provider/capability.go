@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/vendors"
 )
 
@@ -17,10 +18,9 @@ const (
 	CapSubItems      Capability = "subItems"
 	CapDates         Capability = "dates"
 	CapEstimate      Capability = "estimate"
-	CapChangeActions Capability = "changeActions"
+	CapChangeActions            = code.CapChangeActions
 	CapRerun                    = checks.CapRerun
 	CapCancel                   = checks.CapCancel
-	CapAnnotations   Capability = "annotations"
 )
 
 // Each of these has one interface.
