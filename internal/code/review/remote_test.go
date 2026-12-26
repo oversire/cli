@@ -1,4 +1,4 @@
-package review
+package review_test
 
 import (
 	"context"
@@ -14,16 +14,17 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/code/review/reviewtest"
-
-	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 // member serves h as the member machine of the group.
-func member(t *testing.T, machine string, h http.Handler) wire.GroupMember {
+func member(t *testing.T, machine string, h http.Handler) fleet.GroupMember {
 	t.Helper()
 	s := httptest.NewServer(h)
 	t.Cleanup(s.Close)
@@ -32,55 +33,47 @@ func member(t *testing.T, machine string, h http.Handler) wire.GroupMember {
 		t.Fatal(err)
 	}
 	n, _ := strconv.Atoi(port)
-	return wire.GroupMember{Machine: machine, Host: s.Listener.Addr().String(), Port: n}
+	return fleet.GroupMember{Machine: machine, Host: s.Listener.Addr().String(), Port: n}
 }
 
 // daemonMember serves the reviews of a second engine on mini, to the daemon of mbp. Its group has the key APP-2.
-func daemonMember(t *testing.T) (*Engine, wire.GroupMember) {
+func daemonMember(t *testing.T) (*review.Engine, fleet.GroupMember) {
 	t.Helper()
 	w := reviewtest.NewWS(t)
 	w.Repo("app")
 	w.Commit(filepath.Join(w.Group("app-2", "app"), "app"), "Work on the member", map[string]string{"m.go": "package lib\n"})
-	r := newRig(t, w.Root)
+	r := review.NewRig(t, w.Root)
 	r.Self = "mini"
-	e := r.engine(w.Root)
+	e := r.Restart(w.Root)
 	mux := http.NewServeMux()
-	for _, r := range NewRoutes(e, RouteDeps{Machines: myMachines(t, "mini")}).Routes() {
+	for _, r := range server.NewReviewRoutes(e, server.ReviewDeps{Machines: myMachines(t, "mini")}).Routes() {
 		mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
-			r.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{DeviceID: "d-mbp", Kind: string(wire.DeviceDaemon), Machine: "mbp"})))
+			r.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{DeviceID: "d-mbp", Kind: string(fleet.DeviceDaemon), Machine: "mbp"})))
 		})
 	}
 	return e, member(t, "mini", mux)
 }
 
-// writeBook is an action book that keeps the tracker writes as "<action> <key> <status or body>".
+// writeBook runs the actions of the tracker writes and keeps them as "<action> <key> <status or body>".
 type writeBook struct {
-	*action.Book
 	mu  sync.Mutex
 	got []string
 }
 
-func newWriteBook() *writeBook {
-	b := &writeBook{Book: action.NewBook(action.Options{Machine: "mbp"})}
-	for _, id := range []string{"item.comment", "item.setStatus"} {
-		b.Add(action.Spec{ID: id, Title: id, Help: id, Kind: action.Change, Command: "item",
-			Run: func(_ context.Context, c action.Call) (action.Answer, error) {
-				var in struct{ Key, Status, Body string }
-				if err := json.Unmarshal(c.Args, &in); err != nil {
-					return action.Answer{}, err
-				}
-				b.mu.Lock()
-				defer b.mu.Unlock()
-				b.got = append(b.got, id+" "+in.Key+" "+in.Status+in.Body)
-				return action.Answer{}, nil
-			}})
+func (b *writeBook) Run(_ context.Context, id string, c app.Call) (app.Answer, error) {
+	var in struct{ Key, Status, Body string }
+	if err := json.Unmarshal(c.Args, &in); err != nil {
+		return app.Answer{}, err
 	}
-	return b
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.got = append(b.got, id+" "+in.Key+" "+in.Status+in.Body)
+	return app.Answer{}, nil
 }
 
 func TestOtherMachines(t *testing.T) {
 	t.Parallel()
-	_, r, _ := codeRig(t)
+	_, r, _ := review.CodeRig(t)
 	mini, miniMember := daemonMember(t)
 	// An old member has no route for a new path, and refuses a field that it does not know.
 	old := member(t, "old", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -91,21 +84,21 @@ func TestOtherMachines(t *testing.T) {
 		server.WriteError(w, http.StatusBadRequest, `The body is not valid JSON: json: unknown field "x"`)
 	}))
 	closed := httptest.NewServer(nil)
-	top := wire.GroupMember{Machine: "top", Host: closed.Listener.Addr().String()}
+	top := fleet.GroupMember{Machine: "top", Host: closed.Listener.Addr().String()}
 	closed.Close()
 
-	acts := newWriteBook()
-	_, tailnet := serveDeps(t, r.Engine, RouteDeps{Machines: myMachines(t, "mbp", miniMember, old, top), Acts: acts.Book})
+	acts := &writeBook{}
+	_, tailnet := serveDeps(t, r.Engine, server.ReviewDeps{Machines: myMachines(t, "mbp", miniMember, old, top), Acts: acts})
 	app := []string{"Authorization", "Bearer good"}
 
 	code, body := send(t, "GET", tailnet+"/v1/reviews?all=1&kind=code", "", app...)
-	page := decodeAs[wire.ReviewsPage](t, body)
+	page := decodeAs[review.ReviewsPage](t, body)
 	var rows []string
 	for _, s := range page.Reviews {
 		rows = append(rows, s.Key+" "+s.Machine)
 	}
 	slices.Sort(rows)
-	machines := []wire.ReviewMachine{{Machine: "mbp"}, {Machine: "mini"}, {Machine: "old", Error: "Update oversire on old."}, {Machine: "top", Error: "top does not answer."}}
+	machines := []review.ReviewMachine{{Machine: "mbp"}, {Machine: "mini"}, {Machine: "old", Error: "Update oversire on old."}, {Machine: "top", Error: "top does not answer."}}
 	if code != 200 || !slices.Equal(rows, []string{"APP-1 mbp", "APP-2 mini"}) || !reflect.DeepEqual(page.Machines, machines) {
 		t.Fatal(code, body)
 	}
@@ -134,8 +127,8 @@ func TestOtherMachines(t *testing.T) {
 			t.Fatal(c.name, code, body)
 		}
 	}
-	d, err := mini.Get(context.Background(), "APP-2", wire.ReviewCode, Fold{})
-	if err != nil || d.Summary.State != wire.ReviewMerged || len(d.Comments) != 1 || len(d.Rounds) != 1 {
+	d, err := mini.Get(context.Background(), "APP-2", review.ReviewCode, review.Fold{})
+	if err != nil || d.Summary.State != review.ReviewMerged || len(d.Comments) != 1 || len(d.Rounds) != 1 {
 		t.Fatalf("%+v %v", d, err)
 	}
 	// The home writes to the tracker, after the member gives its result.
@@ -146,7 +139,7 @@ func TestOtherMachines(t *testing.T) {
 	}
 	// The frames of the member do not reach the clients of the home, so the home sends them.
 	var frames []string
-	for _, ev := range r.events {
+	for _, ev := range r.Frames() {
 		if ev.Machine == "mini" {
 			frames = append(frames, ev.Event+" "+ev.Key)
 		}
@@ -161,15 +154,15 @@ func TestListAllAsksWithFold(t *testing.T) {
 	var query string
 	mini := member(t, "mini", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		query = req.URL.RawQuery
-		server.WriteJSON(w, http.StatusOK, wire.ReviewsPage{Reviews: []wire.ReviewSummary{},
-			NotPushed: []wire.NotPushed{{Root: "/r", Repo: "app", Base: "main", Ahead: 1}}})
+		server.WriteJSON(w, http.StatusOK, review.ReviewsPage{Reviews: []review.ReviewSummary{},
+			NotPushed: []work.NotPushed{{Root: "/r", Repo: "app", Base: "main", Ahead: 1}}})
 	}))
 	off := false
 	set := settings.Settings{}
 	set.Projects.Settings = map[string]settings.ProjectSettings{"SLING": {FoldSubitems: &off}, "OS": {}}
-	loop, _ := serveDeps(t, newRig(t).Engine, RouteDeps{Machines: myMachines(t, "mbp", mini), Settings: func() settings.Settings { return set }})
+	loop, _ := serveDeps(t, review.NewRig(t).Engine, server.ReviewDeps{Machines: myMachines(t, "mbp", mini), Settings: func() settings.Settings { return set }})
 	code, body := send(t, "GET", loop+"/v1/reviews?all=1&merged=1", "")
-	if page := decodeAs[wire.ReviewsPage](t, body); code != 200 || len(page.NotPushed) != 1 || page.NotPushed[0].Machine != "mini" || query != "fold=1&merged=1&nofold=SLING" {
+	if page := decodeAs[review.ReviewsPage](t, body); code != 200 || len(page.NotPushed) != 1 || page.NotPushed[0].Machine != "mini" || query != "fold=1&merged=1&nofold=SLING" {
 		t.Fatal(code, query, body)
 	}
 }

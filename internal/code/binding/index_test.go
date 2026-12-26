@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -73,6 +74,31 @@ func TestIndexApplyDelete(t *testing.T) {
 	x.Apply([]fleet.StoreOp{{Collection: CollectionWorktreeBindings, ID: "P-1", Op: fleet.StoreDelete}})
 	if _, ok := x.Get("P-1"); ok || len(x.Children("P")) != 0 {
 		t.Fatal("the delete did not drop the key")
+	}
+}
+
+func TestIndexReadsShowEachChange(t *testing.T) {
+	x := index(t, bind("P-2", "mbp", ".wt/p-2", "", WorktreeOwn))
+	one, three := bind("P-1", "mbp", ".wt/p-1", "", WorktreeOwn), bind("P-3", "mbp", ".wt/p-3", "", WorktreeOwn)
+	raw, _ := json.Marshal(three)
+	for _, c := range []struct {
+		name   string
+		change func() error
+		want   []string
+	}{
+		{"start", func() error { return nil }, []string{"P-2"}},
+		{"push", func() error { return x.Put([]WorktreeBinding{one}) }, []string{"P-1", "P-2"}},
+		{"apply", func() error { x.Apply([]fleet.StoreOp{put(three)}); return nil }, []string{"P-1", "P-2", "P-3"}},
+		{"load", func() error { return x.Load(recs{"P-3": raw}) }, []string{"P-1", "P-3"}},
+	} {
+		if err := c.change(); err != nil {
+			t.Fatal(err)
+		}
+		got := x.All()
+		if !slices.Equal(keys(got), c.want) {
+			t.Errorf("%s: keys = %v, want %v", c.name, keys(got), c.want)
+		}
+		clear(got) // a caller owns its list
 	}
 }
 

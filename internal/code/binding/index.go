@@ -31,6 +31,7 @@ type Index struct {
 	mu     sync.RWMutex
 	byKey  map[string]WorktreeBinding
 	pushed map[string]WorktreeBinding
+	sorted []WorktreeBinding // both by key, nil after a change
 }
 
 func NewIndex(machine string, log *slog.Logger) *Index {
@@ -53,7 +54,7 @@ func (x *Index) Keep(path string) {
 		return
 	}
 	x.mu.Lock()
-	x.pushed = x.valid(page.Bindings)
+	x.pushed, x.sorted = x.valid(page.Bindings), nil
 	x.mu.Unlock()
 }
 
@@ -61,7 +62,7 @@ func (x *Index) Keep(path string) {
 func (x *Index) Put(bs []WorktreeBinding) error {
 	next := x.valid(bs)
 	x.mu.Lock()
-	x.pushed = next
+	x.pushed, x.sorted = next, nil
 	x.mu.Unlock()
 	if x.path == "" {
 		return nil
@@ -102,7 +103,7 @@ func (x *Index) Load(r Records) error {
 		}
 	}
 	x.mu.Lock()
-	x.byKey = next
+	x.byKey, x.sorted = next, nil
 	x.mu.Unlock()
 	return nil
 }
@@ -115,6 +116,7 @@ func (x *Index) Apply(accepted []fleet.StoreOp) {
 		if op.Collection != CollectionWorktreeBindings {
 			continue
 		}
+		x.sorted = nil
 		key := strings.ToUpper(op.ID)
 		if op.Op == fleet.StoreDelete {
 			delete(x.byKey, key)
@@ -194,22 +196,31 @@ func (x *Index) GroupPath(key string) string {
 func (x *Index) mine(b WorktreeBinding) bool { return strings.EqualFold(b.Machine, x.machine) }
 
 func (x *Index) filter(keep func(WorktreeBinding) bool) []WorktreeBinding {
-	x.mu.RLock()
-	all := make(map[string]WorktreeBinding, len(x.byKey)+len(x.pushed))
-	for k, b := range x.pushed {
-		all[k] = b
-	}
-	for k, b := range x.byKey {
-		all[k] = b
-	}
-	x.mu.RUnlock()
 	out := []WorktreeBinding{}
-	for _, b := range all {
+	for _, b := range x.list() {
 		if keep(b) {
 			out = append(out, b)
 		}
 	}
-	return sortByKey(out)
+	return out
+}
+
+// list gives the kept list. A change makes a new list, so a reader needs no lock.
+func (x *Index) list() []WorktreeBinding {
+	x.mu.RLock()
+	kept := x.sorted
+	x.mu.RUnlock()
+	if kept != nil {
+		return kept
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.sorted == nil {
+		all := maps.Clone(x.pushed)
+		maps.Copy(all, x.byKey)
+		x.sorted = sortByKey(slices.AppendSeq([]WorktreeBinding{}, maps.Values(all)))
+	}
+	return x.sorted
 }
 
 func sortByKey(bs []WorktreeBinding) []WorktreeBinding {

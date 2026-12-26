@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/fleet"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/review"
@@ -54,8 +55,9 @@ type landRig struct {
 	offline, broken, unlisted, failPut atomic.Bool
 }
 
-// serveReviews serves the review routes of e to the caller, with no fault or with those of wrap.
-func serveReviews(t *testing.T, e *review.Engine, caller server.Caller, wrap func(http.Handler) http.Handler) (host string) {
+// serveReviews serves the review routes of e to the caller, with no fault or with those of wrap. mbp is the home of
+// a group of one.
+func serveReviews(t *testing.T, e *review.Engine, d webserver.ReviewDeps, caller server.Caller, wrap func(http.Handler) http.Handler) (host string) {
 	t.Helper()
 	mux := http.NewServeMux()
 	views := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &secrets{}, peertest.Remote{}, time.Now)
@@ -63,7 +65,8 @@ func serveReviews(t *testing.T, e *review.Engine, caller server.Caller, wrap fun
 	if err := views.EnsureCreated(wire.GroupMember{Machine: "mbp"}); err != nil {
 		t.Fatal(err)
 	}
-	for _, route := range review.NewRoutes(e, review.RouteDeps{Machines: views}).Routes() {
+	d.Machines = views
+	for _, route := range webserver.NewReviewRoutes(e, d).Routes() {
 		mux.HandleFunc(route.Pattern, func(w http.ResponseWriter, req *http.Request) {
 			route.Handle(w, req.WithContext(server.WithCaller(req.Context(), caller)))
 		})
@@ -82,8 +85,8 @@ func newLandRig(t *testing.T, key, cfg string, folders ...string) *landRig {
 	t.Helper()
 	r := &landRig{t: t, p: newPulls(t, setup{fake: cfg}), key: key, rv: review.NewPRRig(t, key, folders...),
 		looked: make(chan struct{}, 100), tick: make(chan time.Time)}
-	mbp := serveReviews(t, review.NewPRRig(t, key).Engine, server.Caller{Loopback: true}, nil)
-	mini := serveReviews(t, r.rv.Engine, server.Caller{Kind: string(wire.DeviceDaemon), Machine: "mbp"}, func(next http.Handler) http.Handler {
+	mbp := serveReviews(t, review.NewPRRig(t, key).Engine, webserver.ReviewDeps{}, server.Caller{Loopback: true}, nil)
+	mini := serveReviews(t, r.rv.Engine, webserver.ReviewDeps{}, server.Caller{Kind: string(wire.DeviceDaemon), Machine: "mbp"}, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			switch {
 			case r.offline.Load():

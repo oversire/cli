@@ -1,13 +1,16 @@
 package review
 
 import (
+	"context"
 	"net/url"
 	"path"
 	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/code"
+	"github.com/oversire/cli/internal/code/arbor"
+	"github.com/oversire/cli/internal/core/app"
 )
 
 // ArborLink is one Arbor address with the title of the group that it opens.
@@ -16,10 +19,86 @@ type ArborLink struct {
 	URL   string `json:"url"`
 }
 
+// Links gives the Arbor addresses of a review. A page adds #L<n> or #O<n> to a file address. hub gives the Arbor
+// hub of this machine, or nil. A local caller gets the loopback addresses, each other caller the tailnet ones.
+func (e *Engine) Links(ctx context.Context, key string, kind ReviewKind, f Fold, local bool, hub func() *arbor.ArborInfo) (ReviewLinks, error) {
+	d, err := e.Get(ctx, key, kind, f)
+	if err != nil {
+		return ReviewLinks{}, err
+	}
+	out := ReviewLinks{Changes: []ReviewChangesLink{}, Files: []ReviewFileLink{}, Landed: []ReviewLandedLink{}}
+	base, refusal := arborBase(hub(), local, e.Machine())
+	if refusal != "" {
+		out.Refusal = refusal
+		return out, nil
+	}
+	changes := func(part string) {
+		for _, l := range arborChanges(base, d.Summary, part) {
+			out.Changes = append(out.Changes, ReviewChangesLink{Title: l.Title, URL: l.URL, Part: part})
+		}
+	}
+	files := func(d ReviewDetail, item string) {
+		for _, f := range d.Files {
+			if address, ok := arborFile(base, d.Summary, f, 0, false); ok {
+				out.Files = append(out.Files, ReviewFileLink{Repo: f.Repo, Path: f.Path, URL: address, Item: item})
+			}
+		}
+		for _, l := range d.Summary.Landed {
+			if address, ok := arborLanded(base, l); ok {
+				out.Landed = append(out.Landed, ReviewLandedLink{Repo: l.Name, URL: address, Item: item})
+			}
+		}
+	}
+	changes("")
+	if len(d.Summary.Parts) == 0 {
+		files(d, "")
+	}
+	// Each part has its own detail: two parts can have the same repo, and one can be merged.
+	for _, p := range d.Summary.Parts {
+		changes(p.Key)
+		part, err := e.Get(ctx, p.Key, ReviewCode, Fold{})
+		if app.NotFound.Of(err) {
+			continue
+		}
+		if err != nil {
+			return ReviewLinks{}, err
+		}
+		files(part, p.Key)
+	}
+	return out, nil
+}
+
+// arborBase gives the address of the Arbor hub of this machine: loopback for a local caller, else the tailnet. With
+// no address it gives why. The texts are the same as ArborBase.refusal in the app.
+func arborBase(info *arbor.ArborInfo, local bool, machine string) (base, refusal string) {
+	if info == nil {
+		return "", "Update oversire on " + machine + " to use Arbor."
+	}
+	switch info.State {
+	case arbor.ArborRunning, arbor.ArborStarting:
+		if local && info.Loopback != "" {
+			return strings.TrimRight(info.Loopback, "/"), ""
+		}
+		if !local && info.Tailnet != "" {
+			return strings.TrimRight(info.Tailnet, "/"), ""
+		}
+		if !local {
+			return "", "Arbor on " + machine + " does not serve the tailnet."
+		}
+	case arbor.ArborOff:
+		return "", "Arbor is off on " + machine + "."
+	case arbor.ArborOld:
+		return "", "Arbor on " + machine + " is too old. Run arbor server restart there."
+	case arbor.ArborUnsupported:
+		return "", "Arbor is not supported on " + machine + "."
+	}
+	return "", "Arbor does not run on " + machine + "."
+}
+
 // arborChanges gives the changes addresses of all parts of a review, or of one part. Empty for a plan or a merged review.
 // The rules are the same as ArborLinks.changes in the app (OVERSIRE-1063).
-func arborChanges(base string, s wire.ReviewSummary, part string) []ArborLink {
-	if s.Kind == wire.ReviewPlan || s.State == wire.ReviewMerged {
+func arborChanges(base string, s ReviewSummary, part string) []ArborLink {
+	if s.Kind == ReviewPlan || s.State == ReviewMerged {
 		return nil
 	}
 	var order []groupKey
@@ -68,15 +147,15 @@ func arborChanges(base string, s wire.ReviewSummary, part string) []ArborLink {
 
 // arborFile gives the diff view of a file in its worktree, or the compare view in a merged local review.
 // A deleted file uses the old side of the hash, and a binary file has no hash.
-func arborFile(base string, s wire.ReviewSummary, f wire.ReviewFile, line int, old bool) (string, bool) {
-	if s.Kind == wire.ReviewPlan {
+func arborFile(base string, s ReviewSummary, f ReviewFile, line int, old bool) (string, bool) {
+	if s.Kind == ReviewPlan {
 		return "", false
 	}
-	if s.State == wire.ReviewMerged {
-		if s.Mode == wire.ReviewModePR {
+	if s.State == ReviewMerged {
+		if s.Mode == ReviewModePR {
 			return "", false
 		}
-		var landed *wire.LandedRepo
+		var landed *LandedRepo
 		for i := range s.Landed {
 			if s.Landed[i].Name == f.Repo {
 				landed = &s.Landed[i]
@@ -92,7 +171,7 @@ func arborFile(base string, s wire.ReviewSummary, f wire.ReviewFile, line int, o
 	wt := arborWorktree(f, s)
 	fragment := ""
 	if line > 0 && !f.Binary {
-		if old || f.Status == wire.FileDeleted {
+		if old || f.Status == code.FileDeleted {
 			fragment = "#O" + strconv.Itoa(line)
 		} else {
 			fragment = "#L" + strconv.Itoa(line)
@@ -103,7 +182,7 @@ func arborFile(base string, s wire.ReviewSummary, f wire.ReviewFile, line int, o
 }
 
 // arborLanded gives the compare view of the landed range of a merged local review.
-func arborLanded(base string, l wire.LandedRepo) (string, bool) {
+func arborLanded(base string, l LandedRepo) (string, bool) {
 	if l.From == "" {
 		return "", false
 	}
@@ -142,11 +221,11 @@ func location(root, group string) (folder, part string) {
 	return root, group
 }
 
-func changesBase(s wire.ReviewSummary, item string) string {
-	if s.Mode != wire.ReviewModePR {
+func changesBase(s ReviewSummary, item string) string {
+	if s.Mode != ReviewModePR {
 		return "checkout"
 	}
-	var repos []wire.ReviewRepo
+	var repos []ReviewRepo
 	if len(s.Parts) > 0 {
 		for _, r := range s.Repos {
 			if r.Item == item {
@@ -176,8 +255,8 @@ func changesBase(s wire.ReviewSummary, item string) string {
 	return "origin/" + branch
 }
 
-func fileBase(s wire.ReviewSummary, repo string) string {
-	if s.Mode != wire.ReviewModePR {
+func fileBase(s ReviewSummary, repo string) string {
+	if s.Mode != ReviewModePR {
 		return "checkout"
 	}
 	pr, ok := pullRequest(s, repo)
@@ -187,7 +266,7 @@ func fileBase(s wire.ReviewSummary, repo string) string {
 	return "origin/" + pr.Base
 }
 
-func pullRequest(s wire.ReviewSummary, repo string) (wire.ReviewPR, bool) {
+func pullRequest(s ReviewSummary, repo string) (ReviewPR, bool) {
 	for _, pr := range s.PRs {
 		folder := pr.Folder
 		if folder == "" {
@@ -198,10 +277,10 @@ func pullRequest(s wire.ReviewSummary, repo string) (wire.ReviewPR, bool) {
 			return pr, true
 		}
 	}
-	return wire.ReviewPR{}, false
+	return ReviewPR{}, false
 }
 
-func arborWorktree(f wire.ReviewFile, s wire.ReviewSummary) string {
+func arborWorktree(f ReviewFile, s ReviewSummary) string {
 	for _, r := range s.Repos {
 		if r.Name == f.Repo && r.Item == f.Item && r.Path != "" {
 			return r.Path

@@ -5,13 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/oversire/cli/wire"
 )
 
 // TestLinksCases runs the shared cases of contract/fixtures/arbor-links. The Swift builder in the app uses the same files.
 func TestLinksCases(t *testing.T) {
-	dir := filepath.Join("..", "contract", "fixtures", "arbor-links")
+	dir := filepath.Join("..", "..", "..", "contract", "fixtures", "arbor-links")
 	paths, err := filepath.Glob(filepath.Join(dir, "*.json"))
 	if err != nil || len(paths) == 0 {
 		t.Fatalf("no arbor-links cases: %v", err)
@@ -24,12 +22,12 @@ func TestLinksCases(t *testing.T) {
 				t.Fatal(err)
 			}
 			var c struct {
-				Base    string             `json:"base"`
-				Summary wire.ReviewSummary `json:"summary"`
-				File    *wire.ReviewFile   `json:"file"`
-				Line    int                `json:"line"`
-				Side    string             `json:"side"`
-				Part    string             `json:"part"`
+				Base    string        `json:"base"`
+				Summary ReviewSummary `json:"summary"`
+				File    *ReviewFile   `json:"file"`
+				Line    int           `json:"line"`
+				Side    string        `json:"side"`
+				Part    string        `json:"part"`
 				Want    struct {
 					Changes []ArborLink `json:"changes"`
 					File    *string     `json:"file"`
