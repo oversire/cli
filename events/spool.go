@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/wire"
 )
 
@@ -67,7 +68,7 @@ func (s *Spool) Drain(ctx context.Context, store *Store) (int, error) {
 		if json.Unmarshal(sc.Bytes(), &d) != nil {
 			continue
 		}
-		if _, err := Normalize(d); err == nil {
+		if _, err := event.Normalize(d); err == nil {
 			drafts = append(drafts, d)
 		}
 	}

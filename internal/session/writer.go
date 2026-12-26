@@ -1,6 +1,4 @@
-// Package capture turns what happens on the daemon into rows of the events table (OVERSIRE-380):
-// hook calls, session changes, questions, reviews, runbook steps and the queue.
-package capture
+package session
 
 import (
 	"cmp"
@@ -10,10 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/obs"
-	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -22,31 +18,31 @@ const (
 	lastMax   = 1000
 )
 
-// Store takes the rows (events.Store).
-type Store interface {
-	Append(ctx context.Context, drafts []wire.EventDraft) ([]wire.Event, error)
+// RowStore takes the rows (events.Store).
+type RowStore interface {
+	Append(ctx context.Context, drafts []event.Draft) ([]event.Record, error)
 }
 
-// Places gives the item of a row (events.Resolver).
-type Places interface {
-	Fill(ctx context.Context, item, parent *string, h events.Hint)
+// RowPlaces gives the item of a row (events.Resolver).
+type RowPlaces interface {
+	Fill(ctx context.Context, item, parent *string, h event.Hint)
 }
 
-// Sessions gives a session of the book (session.Book).
-type Sessions interface {
-	Get(id string) (wire.DaemonSession, bool)
+// RowSessions gives a session of the book (Book).
+type RowSessions interface {
+	Get(id string) (DaemonSession, bool)
 }
 
 // TokenFiller adds the token counts to a draft of a session (transcript.Capture).
 type TokenFiller interface {
-	Fill(ctx context.Context, d *wire.EventDraft, s wire.DaemonSession)
+	Fill(ctx context.Context, d *event.Draft, s DaemonSession)
 }
 
 // Writer completes each draft and writes it to the store in batches. Add never blocks: a full queue drops the row.
 type Writer struct {
-	store    Store
-	places   Places
-	sessions Sessions
+	store    RowStore
+	places   RowPlaces
+	sessions RowSessions
 	machine  string
 	human    string
 	log      *slog.Logger
@@ -54,25 +50,25 @@ type Writer struct {
 	tokens   TokenFiller
 
 	mu   sync.Mutex
-	last map[string]wire.DaemonSession // the last copy of each session: the book drops a session before its end row
+	last map[string]DaemonSession // the last copy of each session: the book drops a session before its end row
 }
 
 // queued is a draft, the place hint of its session and the session. The writer goroutine fills the item, off the locks of the callers.
 type queued struct {
-	d wire.EventDraft
-	h events.Hint
-	s wire.DaemonSession
+	d event.Draft
+	h event.Hint
+	s DaemonSession
 }
 
 // NewWriter makes a writer. human is the user of this machine (the git user.email), the actor of the human rows.
-func NewWriter(store Store, places Places, sessions Sessions, machine, human string, log *slog.Logger) *Writer {
+func NewWriter(store RowStore, places RowPlaces, sessions RowSessions, machine, human string, log *slog.Logger) *Writer {
 	if log == nil {
 		log = slog.Default()
 	}
 	// A row with no actor is not stored, and git and $USER can both be empty.
 	human = cmp.Or(human, os.Getenv("USER"), "user")
 	return &Writer{store: store, places: places, sessions: sessions, machine: machine, human: human, log: log,
-		queue: make(chan queued, queueSize), last: map[string]wire.DaemonSession{}}
+		queue: make(chan queued, queueSize), last: map[string]DaemonSession{}}
 }
 
 // WithTokens sets the filler of the token counts. Call it before Run.
@@ -90,17 +86,17 @@ func (w *Writer) Human() string {
 }
 
 // Add is AddSession for a row that no session made.
-func (w *Writer) Add(ctx context.Context, d wire.EventDraft) {
+func (w *Writer) Add(ctx context.Context, d event.Draft) {
 	w.AddSession(ctx, "", d)
 }
 
 // AddSession completes d from the session of the book with that id (it can be "") and queues it.
 // Each empty field gets a value: session, repo, item, parent, machine, actor, on_behalf and the trace of ctx.
-func (w *Writer) AddSession(ctx context.Context, id string, d wire.EventDraft) {
+func (w *Writer) AddSession(ctx context.Context, id string, d event.Draft) {
 	if w == nil {
 		return
 	}
-	var s wire.DaemonSession
+	var s DaemonSession
 	if id != "" && w.sessions != nil {
 		var ok bool
 		w.mu.Lock()
@@ -118,7 +114,7 @@ func (w *Writer) AddSession(ctx context.Context, id string, d wire.EventDraft) {
 }
 
 // AddFor is AddSession with the session in hand. It does not call the book.
-func (w *Writer) AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventDraft) {
+func (w *Writer) AddFor(ctx context.Context, s DaemonSession, d event.Draft) {
 	d.Trace = cmp.Or(d.Trace, obs.Trace(ctx))
 	if d.Session == "" {
 		d.Session = cmp.Or(s.Key, s.ID)
@@ -133,18 +129,18 @@ func (w *Writer) AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventD
 		d.At = time.Now()
 	}
 	switch d.ActorType {
-	case wire.ActorHuman:
+	case event.ActorHuman:
 		if d.Actor == "" {
 			d.Actor = w.human
 		}
-	case wire.ActorAgent:
+	case event.ActorAgent:
 		if d.Actor == "" {
-			d.Actor = session.AgentActor(s.Harness, s.Model)
+			d.Actor = AgentActor(s.Harness, s.Model)
 		}
 		if d.OnBehalf == "" {
 			d.OnBehalf = w.human
 		}
-	case wire.ActorSystem:
+	case event.ActorSystem:
 		d.Via = cmp.Or(d.Via, "daemon")
 		if d.Actor == "" {
 			d.Actor = "oversire"
@@ -154,9 +150,9 @@ func (w *Writer) AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventD
 		}
 	}
 	select {
-	case w.queue <- queued{d, events.Hint{SessionKey: cmp.Or(s.Key, d.Session), Path: s.Cwd, Branch: s.Branch}, s}:
+	case w.queue <- queued{d, event.Hint{SessionKey: cmp.Or(s.Key, d.Session), Path: s.Cwd, Branch: s.Branch}, s}:
 	default:
-		w.log.Warn("capture: the queue is full; a row is dropped", "kind", d.Kind)
+		w.log.Warn("capture: the queue is full; a row is dropped", "kind", d.Kind) //nolint:sloglint // the line has no trace id, as before the move
 	}
 }
 
@@ -190,7 +186,7 @@ func (w *Writer) drain(batch []queued) []queued {
 
 func (w *Writer) flush(ctx context.Context, batch []queued) {
 	for len(batch) > 0 {
-		good := make([]wire.EventDraft, 0, len(batch))
+		good := make([]event.Draft, 0, len(batch))
 		for _, q := range batch {
 			d := q.d
 			if w.places != nil {
@@ -199,14 +195,14 @@ func (w *Writer) flush(ctx context.Context, batch []queued) {
 			if w.tokens != nil {
 				w.tokens.Fill(ctx, &d, q.s)
 			}
-			if _, err := events.Normalize(d); err != nil {
-				w.log.Warn("capture: a bad row", "kind", d.Kind, "err", err)
+			if _, err := event.Normalize(d); err != nil {
+				w.log.Warn("capture: a bad row", "kind", d.Kind, "err", err) //nolint:sloglint // the line has no trace id, as before the move
 				continue
 			}
 			good = append(good, d)
 		}
 		if _, err := w.store.Append(ctx, good); err != nil {
-			w.log.Warn("capture: write the rows", "err", err, "rows", len(good))
+			w.log.Warn("capture: write the rows", "err", err, "rows", len(good)) //nolint:sloglint // the line has no trace id, as before the move
 		}
 		batch = w.drain(nil)
 	}

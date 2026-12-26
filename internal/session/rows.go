@@ -12,7 +12,7 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 )
 
-// RowWriter writes the rows of a session (capture.Writer).
+// RowWriter writes the rows of a session (Writer).
 type RowWriter interface {
 	AddFor(ctx context.Context, s DaemonSession, d event.Draft)
 }

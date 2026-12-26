@@ -57,7 +57,7 @@ func (r *Routes) append(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	for i, d := range body.Events {
-		if _, err := Normalize(d); err != nil {
+		if _, err := event.Normalize(d); err != nil {
 			server.WriteError(w, http.StatusBadRequest, fmt.Sprintf("events[%d]: %v", i, err))
 			return
 		}
