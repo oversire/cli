@@ -9,6 +9,9 @@ import (
 
 // The questions of the agents and the asks to a session.
 
+// ItemReply is the item id of a question that asks for a text reply.
+const ItemReply = "reply"
+
 // QuestionKind is the kind of a RunnerQuestionItem.
 type QuestionKind string
 

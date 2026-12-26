@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
@@ -55,7 +56,6 @@ const (
 const (
 	ItemPermission = "permission"
 	ItemPlan       = "plan"
-	ItemReply      = "reply"
 	ItemWait       = "wait"
 )
 
@@ -537,7 +537,7 @@ func (c *Channel) find(ctx context.Context, s wire.DaemonSession) (*wire.DaemonQ
 }
 
 func (c *Channel) turn(s wire.DaemonSession, text, message string) *wire.DaemonQuestion {
-	item := wire.DaemonQuestionItem{ID: ItemReply, Text: text, Kind: wire.QuestionFree, Options: []wire.QuestionOption{}}
+	item := wire.DaemonQuestionItem{ID: session.ItemReply, Text: text, Kind: wire.QuestionFree, Options: []wire.QuestionOption{}}
 	if message != text {
 		item.Why = message
 	}

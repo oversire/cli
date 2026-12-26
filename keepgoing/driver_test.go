@@ -12,7 +12,7 @@ import (
 
 	"github.com/oversire/cli/approve"
 	"github.com/oversire/cli/hooks"
-	"github.com/oversire/cli/questions"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -121,7 +121,7 @@ func newRig(t *testing.T) *rig {
 
 func goOnQuestion(id string) wire.DaemonQuestion {
 	return wire.DaemonQuestion{ID: id, Session: "s1", Via: wire.ViaTurn, Answerable: true, AskedAt: asked,
-		Items: []wire.DaemonQuestionItem{{ID: questions.ItemReply, Text: "Shall I run the full tests now?", Kind: wire.QuestionFree}}}
+		Items: []wire.DaemonQuestionItem{{ID: session.ItemReply, Text: "Shall I run the full tests now?", Kind: wire.QuestionFree}}}
 }
 
 // ask opens a question as the channel does.
@@ -161,7 +161,7 @@ func TestPlansAndAnswersAfterTheDelay(t *testing.T) {
 	}
 	r.at(120)
 	r.d.Due(context.Background())
-	if len(r.q.answers) != 1 || r.q.answers[0].Items[0].ID != questions.ItemReply || r.q.answers[0].Items[0].Other != "Yes, continue." {
+	if len(r.q.answers) != 1 || r.q.answers[0].Items[0].ID != session.ItemReply || r.q.answers[0].Items[0].Other != "Yes, continue." {
 		t.Fatalf("answers %+v", r.q.answers)
 	}
 	if r.rows.kinds() != wire.KindKeepGoingAnswered {
