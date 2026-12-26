@@ -310,60 +310,27 @@ func (c *cli) itemMarkdown(ctx context.Context, f *appFlags, key string) (string
 	return d.Markdown, nil
 }
 
+// conductStartCall is the key and the flags of one `conduct start`.
+type conductStartCall struct {
+	key, conductor, machine, workers, agent, repos, merge, finish, session string
+	slots                                                                  int
+	checks, workerMachines                                                 []string
+	dryRun, launch, asJSON, machineGiven                                   bool
+	// harness is the harness of the conductor as the flag or its session gives it.
+	harness string
+}
+
 // conductStart runs `oversire conduct start <epic|KEY> [...]`: it reads the scope from the tracker, makes the run
 // branch from main in each repo, and posts the run. With --dry-run it shows the plan and makes nothing.
 func (c *cli) conductStart(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("conduct start", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	conductor := fs.String("conductor", "", "the harness and the model of the conductor, HARNESS[:MODEL]; the default is the session that runs the command")
-	machine := fs.String("machine", c.machine(), "the machine of the conductor")
-	slots := fs.Int("slots", 4, "the most workers that run at the same time, 1 to 8")
-	workers := fs.String("workers", "subagent", "subagent: a native subagent of the conductor; session: an oversire worker session")
-	agent := fs.String("agent", "", "the OverSire agent of a session worker")
-	repos := fs.String("repos", "", "the repos of the run, comma-separated; the default is the union of the repos of the tickets")
-	merge := fs.String("gate-merge", "touched", "gate 2 after a merge into the run branch: touched, each or off")
-	finish := fs.String("finish", "merge", "what gate 3 does at the end: merge to main, or stop for you")
-	var checks []string
-	fs.Func("finish-check", "an extra command of gate 3, REPO:CMD; give it again for each one", func(v string) error {
-		checks = append(checks, v)
-		return nil
-	})
-	session := fs.String("session", c.bookID(), "the session book id of the conductor")
-	var workerMachines []string
-	fs.Func("worker-machines", "the other machines of the group where the run lets session workers start, M,...; the list is the grant", func(v string) error {
-		workerMachines = strings.Split(v, ",")
-		return nil
-	})
-	dryRun := fs.Bool("dry-run", false, "show the plan and make nothing")
-	launch := fs.Bool("launch", false, "start a conductor session that runs the run; this session does not become the conductor")
-	asJSON := fs.Bool("json", false, "print the answer as JSON")
-	pos, err := workerParse(fs, args)
-	if err == nil && len(pos) != 1 {
-		err = errors.New("give one epic or one key")
-	}
+	a, err := c.conductStartParse(args)
 	if err != nil {
-		return &exitError{2, fmt.Errorf("%w\n%s", err, conductUsage)}
+		return err
 	}
 	f := c.newAppFlags("conduct start")
-	if *launch {
-		// The daemon on home reads the scope and the workspace, and it has the defaults of the flags not given.
-		a := scopeArgs(pos[0])
-		a["slots"], a["workers"], a["gateMerge"], a["finish"], a["finishCheck"] = *slots, *workers, *merge, *finish, checks
-		a["conductor"], a["agent"], a["workerMachines"] = *conductor, *agent, workerMachines
-		if *repos != "" {
-			a["repos"] = strings.Split(*repos, ",")
-		}
-		fs.Visit(func(fl *flag.Flag) {
-			if fl.Name == "machine" {
-				a["machine"] = *machine
-			}
-		})
-		action := "conduct.start"
-		if *dryRun {
-			action = "conduct.preview"
-		}
-		*f.json = *asJSON
-		return c.runAction(ctx, f, action, a, nil)
+	if a.launch {
+		*f.json = a.asJSON
+		return c.conductLaunch(ctx, f, a)
 	}
 	if err := c.refuseFolder(); err != nil {
 		return err
@@ -372,85 +339,163 @@ func (c *cli) conductStart(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	scope, err := c.conductScope(ctx, f, pos[0])
+	kit := conduct.NewKit(proc.Local{}, verify.NewGit())
+	s, err := c.conductStartPlan(ctx, d, f, kit, a)
 	if err != nil {
 		return err
 	}
-	if err := scope.Loaded(); err != nil {
-		return &exitError{1, err}
-	}
-	root, kit := c.sweepRoot(), conduct.NewKit(proc.Local{}, verify.NewGit())
-	known, err := kit.Repos(root)
-	if err != nil {
-		return &exitError{1, err}
-	}
-	var picked []string
-	if *repos != "" {
-		picked = strings.Split(*repos, ",")
-	}
-	s, err := scope.Start(conduct.ConductWorkerKind(*workers), known, picked, func(key string) (string, error) { return c.itemMarkdown(ctx, f, key) })
-	if err != nil {
-		return err
-	}
-	// The conductor is the caller: its harness, model and account come from its session in the book.
-	harness, model, account := "", "", ""
-	if *conductor != "" {
-		harness, model, _ = strings.Cut(*conductor, ":")
-	}
-	var ds sessionbook.DaemonSession
-	if *session != "" && d.call(ctx, http.MethodGet, "/v1/sessions/"+url.PathEscape(*session), nil, &ds) == nil {
-		harness, model, account = cmp.Or(harness, ds.Harness), cmp.Or(model, ds.Model), cmp.Or(ds.DefinedAccount, ds.Account)
-	}
-	agentName, agentAccount := "", ""
-	if *workers == "session" {
-		var v agentdef.AgentView
-		if *agent == "" {
-			return &exitError{2, fmt.Errorf("give --agent with --workers session\n%s", conductUsage)}
-		}
-		if err := d.call(ctx, http.MethodGet, "/v1/agents/"+url.PathEscape(*agent), nil, &v); err != nil {
-			return err
-		}
-		agentName, agentAccount = v.Def.Name, v.Def.Account
-	}
-	if err := c.checkWorkerMachines(ctx, d, workerMachines, *machine); err != nil {
-		return err
-	}
-	s.Machine, s.Root, s.Slots, s.Agent, s.AgentAccount, s.WorkerMachines = *machine, root, *slots, agentName, agentAccount, workerMachines
-	s.Gates = conduct.ConductGates{Merge: conduct.ConductMergeGate(*merge), Finish: conduct.ConductFinishMode(*finish), Extra: checks}
-	s.Conductor = conduct.ConductConductor{Session: *session, Harness: cmp.Or(harness, c.agentSession().harness), Model: model, Account: account}
-	s.DryRun = *dryRun
-	if *dryRun {
-		s.Branch, s.Base = conduct.RunBranch(s.Scope), map[string]string{}
-		s.Worktree = filepath.Join(root, ".wt", s.Branch)
-		var p conduct.ConductPreview
-		if err := d.call(ctx, http.MethodPost, "/v1/runs", s, &p); err != nil {
-			return conductErr(err)
-		}
-		if *asJSON {
-			return c.printJSON(p)
-		}
-		for _, line := range p.Lines {
-			fmt.Fprintln(c.out, line)
-		}
-		if len(p.Problems) > 0 {
-			return &exitError{1, errSilent}
-		}
-		return nil
+	if a.dryRun {
+		return c.conductDryRun(ctx, d, s, a.asJSON)
 	}
 	// Without --launch, the caller is the conductor.
-	if *machine != c.machine() || *conductor != "" && harness != c.agentSession().harness {
+	if a.machine != c.machine() || a.conductor != "" && a.harness != c.agentSession().harness {
 		return &exitError{2, errors.New("This command makes this session the conductor. To start a conductor on another machine or harness, use --launch.")}
 	}
 	s.Branch = conduct.RunBranch(s.Scope)
-	if s.Base, err = kit.Branch(ctx, root, s.Branch, s.Repos); err != nil {
+	if s.Base, err = kit.Branch(ctx, s.Root, s.Branch, s.Repos); err != nil {
 		return &exitError{1, err}
 	}
-	s.Worktree = filepath.Join(root, ".wt", s.Branch)
+	s.Worktree = filepath.Join(s.Root, ".wt", s.Branch)
 	var r conduct.ConductRun
 	if err := d.call(ctx, http.MethodPost, "/v1/runs", s, &r); err != nil {
 		return conductErr(err)
 	}
-	return c.printConductRun(r, *asJSON)
+	return c.printConductRun(r, a.asJSON)
+}
+
+// conductStartParse reads the flags and the one epic or key.
+func (c *cli) conductStartParse(args []string) (*conductStartCall, error) {
+	a := &conductStartCall{}
+	fs := flag.NewFlagSet("conduct start", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&a.conductor, "conductor", "", "the harness and the model of the conductor, HARNESS[:MODEL]; the default is the session that runs the command")
+	fs.StringVar(&a.machine, "machine", c.machine(), "the machine of the conductor")
+	fs.IntVar(&a.slots, "slots", 4, "the most workers that run at the same time, 1 to 8")
+	fs.StringVar(&a.workers, "workers", "subagent", "subagent: a native subagent of the conductor; session: an oversire worker session")
+	fs.StringVar(&a.agent, "agent", "", "the OverSire agent of a session worker")
+	fs.StringVar(&a.repos, "repos", "", "the repos of the run, comma-separated; the default is the union of the repos of the tickets")
+	fs.StringVar(&a.merge, "gate-merge", "touched", "gate 2 after a merge into the run branch: touched, each or off")
+	fs.StringVar(&a.finish, "finish", "merge", "what gate 3 does at the end: merge to main, or stop for you")
+	fs.Func("finish-check", "an extra command of gate 3, REPO:CMD; give it again for each one", func(v string) error {
+		a.checks = append(a.checks, v)
+		return nil
+	})
+	fs.StringVar(&a.session, "session", c.bookID(), "the session book id of the conductor")
+	fs.Func("worker-machines", "the other machines of the group where the run lets session workers start, M,...; the list is the grant", func(v string) error {
+		a.workerMachines = strings.Split(v, ",")
+		return nil
+	})
+	fs.BoolVar(&a.dryRun, "dry-run", false, "show the plan and make nothing")
+	fs.BoolVar(&a.launch, "launch", false, "start a conductor session that runs the run; this session does not become the conductor")
+	fs.BoolVar(&a.asJSON, "json", false, "print the answer as JSON")
+	pos, err := workerParse(fs, args)
+	if err == nil && len(pos) != 1 {
+		err = errors.New("give one epic or one key")
+	}
+	if err != nil {
+		return nil, &exitError{2, fmt.Errorf("%w\n%s", err, conductUsage)}
+	}
+	a.key = pos[0]
+	fs.Visit(func(fl *flag.Flag) { a.machineGiven = a.machineGiven || fl.Name == "machine" })
+	return a, nil
+}
+
+// conductLaunch asks home to start a conductor session. The daemon on home reads the scope and the workspace, and it
+// has the defaults of the flags not given.
+func (c *cli) conductLaunch(ctx context.Context, f *appFlags, a *conductStartCall) error {
+	args := scopeArgs(a.key)
+	args["slots"], args["workers"], args["gateMerge"], args["finish"], args["finishCheck"] = a.slots, a.workers, a.merge, a.finish, a.checks
+	args["conductor"], args["agent"], args["workerMachines"] = a.conductor, a.agent, a.workerMachines
+	if a.repos != "" {
+		args["repos"] = strings.Split(a.repos, ",")
+	}
+	if a.machineGiven {
+		args["machine"] = a.machine
+	}
+	action := "conduct.start"
+	if a.dryRun {
+		action = "conduct.preview"
+	}
+	return c.runAction(ctx, f, action, args, nil)
+}
+
+// conductStartPlan makes the start of a run from the scope of the tracker, the workspace of this machine and the
+// flags. The run branch is not there yet.
+func (c *cli) conductStartPlan(ctx context.Context, d daemonClient, f *appFlags, kit *conduct.Kit, a *conductStartCall) (conduct.ConductStart, error) {
+	s, err := c.conductStartScope(ctx, f, kit, a)
+	if err != nil {
+		return s, err
+	}
+	// The conductor is the caller: its harness, model and account come from its session in the book.
+	model, account := "", ""
+	if a.conductor != "" {
+		a.harness, model, _ = strings.Cut(a.conductor, ":")
+	}
+	var ds sessionbook.DaemonSession
+	if a.session != "" && d.call(ctx, http.MethodGet, "/v1/sessions/"+url.PathEscape(a.session), nil, &ds) == nil {
+		a.harness, model, account = cmp.Or(a.harness, ds.Harness), cmp.Or(model, ds.Model), cmp.Or(ds.DefinedAccount, ds.Account)
+	}
+	if a.workers == "session" {
+		var v agentdef.AgentView
+		if a.agent == "" {
+			return s, &exitError{2, fmt.Errorf("give --agent with --workers session\n%s", conductUsage)}
+		}
+		if err := d.call(ctx, http.MethodGet, "/v1/agents/"+url.PathEscape(a.agent), nil, &v); err != nil {
+			return s, err
+		}
+		s.Agent, s.AgentAccount = v.Def.Name, v.Def.Account
+	}
+	if err := c.checkWorkerMachines(ctx, d, a.workerMachines, a.machine); err != nil {
+		return s, err
+	}
+	s.Machine, s.Slots, s.WorkerMachines = a.machine, a.slots, a.workerMachines
+	s.Gates = conduct.ConductGates{Merge: conduct.ConductMergeGate(a.merge), Finish: conduct.ConductFinishMode(a.finish), Extra: a.checks}
+	s.Conductor = conduct.ConductConductor{Session: a.session, Harness: cmp.Or(a.harness, c.agentSession().harness), Model: model, Account: account}
+	s.DryRun = a.dryRun
+	return s, nil
+}
+
+// conductStartScope reads the scope of the tracker and the repos of the workspace.
+func (c *cli) conductStartScope(ctx context.Context, f *appFlags, kit *conduct.Kit, a *conductStartCall) (conduct.ConductStart, error) {
+	scope, err := c.conductScope(ctx, f, a.key)
+	if err != nil {
+		return conduct.ConductStart{}, err
+	}
+	if err := scope.Loaded(); err != nil {
+		return conduct.ConductStart{}, &exitError{1, err}
+	}
+	root := c.sweepRoot()
+	known, err := kit.Repos(root)
+	if err != nil {
+		return conduct.ConductStart{}, &exitError{1, err}
+	}
+	var picked []string
+	if a.repos != "" {
+		picked = strings.Split(a.repos, ",")
+	}
+	s, err := scope.Start(conduct.ConductWorkerKind(a.workers), known, picked, func(key string) (string, error) { return c.itemMarkdown(ctx, f, key) })
+	s.Root = root
+	return s, err
+}
+
+// conductDryRun shows the plan of the daemon for s. Exit 1: the plan has a problem.
+func (c *cli) conductDryRun(ctx context.Context, d daemonClient, s conduct.ConductStart, asJSON bool) error {
+	s.Branch, s.Base = conduct.RunBranch(s.Scope), map[string]string{}
+	s.Worktree = filepath.Join(s.Root, ".wt", s.Branch)
+	var p conduct.ConductPreview
+	if err := d.call(ctx, http.MethodPost, "/v1/runs", s, &p); err != nil {
+		return conductErr(err)
+	}
+	if asJSON {
+		return c.printJSON(p)
+	}
+	for _, line := range p.Lines {
+		fmt.Fprintln(c.out, line)
+	}
+	if len(p.Problems) > 0 {
+		return &exitError{1, errSilent}
+	}
+	return nil
 }
 
 // checkWorkerMachines refuses a start whose worker machines are not each a member of the group other than the
@@ -494,12 +539,7 @@ func (c *cli) conductNext(ctx context.Context, args []string) error {
 	// The blockers outside the run, as the tracker has them now. A tracker that does not answer changes nothing.
 	f, req := c.newAppFlags("conduct next"), conduct.ConductNextRequest{Session: c.bookID()}
 	if scope, err := c.conductScope(ctx, f, scopeRef(run.Scope)); err == nil {
-		req.External = map[string][]string{}
-		for _, l := range scope.Leaves {
-			if len(l.External) > 0 {
-				req.External[l.Key] = l.External
-			}
-		}
+		req.External = externalBlockers(scope)
 	} else {
 		fmt.Fprintf(c.stderr(), "The tracker did not answer (%v): the blockers outside the run are those of the last read.\n", err)
 	}
@@ -519,6 +559,22 @@ func (c *cli) conductNext(ctx context.Context, args []string) error {
 	if *asJSON {
 		return c.printJSON(next)
 	}
+	c.printConductNext(next)
+	return nil
+}
+
+// externalBlockers gives the blockers outside the run of each ticket of scope that has one.
+func externalBlockers(scope conduct.Scope) map[string][]string {
+	out := map[string][]string{}
+	for _, l := range scope.Leaves {
+		if len(l.External) > 0 {
+			out[l.Key] = l.External
+		}
+	}
+	return out
+}
+
+func (c *cli) printConductNext(next conduct.ConductNext) {
 	for _, s := range next.Start {
 		if s.Note != "" {
 			fmt.Fprintf(c.out, "released %s · %s\n", s.Key, s.Note)
@@ -549,7 +605,6 @@ func (c *cli) conductNext(ctx context.Context, args []string) error {
 	if len(next.Starting) > 0 {
 		fmt.Fprintf(c.out, "starting, with no worker yet: %s\n", strings.Join(next.Starting, ", "))
 	}
-	return nil
 }
 
 // startsLine says why the ready tickets that do not start wait, or how many can start now.
@@ -865,11 +920,61 @@ func verifyCounts(r checks.VerifyRun) (passed, failed int) {
 	return passed, failed
 }
 
+// conductMergeCall is one `conduct merge`: the run, the ticket and what the merge did.
+type conductMergeCall struct {
+	d     daemonClient
+	kit   *conduct.Kit
+	run   conduct.ConductRun
+	w     conduct.ConductWorker
+	i     int
+	repos []string
+	// The record of the merge.
+	m conduct.ConductMerge
+	// The files that the merge changed in each repo.
+	changed          map[string][]string
+	combined, remote bool
+}
+
+func (r *conductMergeCall) tell(ctx context.Context, m conduct.ConductMerge) (conduct.ConductRun, error) {
+	var out conduct.ConductRun
+	err := r.d.call(ctx, http.MethodPost, "/v1/runs/"+url.PathEscape(r.run.ID)+"/workers/"+url.PathEscape(r.w.Key)+"/merge", m, &out)
+	return out, conductErr(err)
+}
+
 // conductMerge runs `oversire conduct merge <KEY> [--run R]`: it merges the branch of the ticket into the run
 // branch in each repo of the ticket, runs gate 2, comments and closes the ticket in the tracker, and removes
 // the group of the worker. The command is safe to run again: a repo whose branch the run branch holds already
 // is skipped. Exit 4: a conflict. Exit 5: gate 2 failed.
 func (c *cli) conductMerge(ctx context.Context, args []string) error {
+	r, err := c.conductMergeTicket(ctx, args)
+	if err != nil {
+		return err
+	}
+	// A worker on another machine commits there: its branch comes back first, and the daemon checks each head
+	// against the report. The group of that ticket stays on that machine.
+	if r.remote {
+		if err := c.conductFetchBack(ctx, r.d, r.run.ID, r.w.Key); err != nil {
+			return err
+		}
+	}
+	if err := c.conductMergeRepos(ctx, r); err != nil {
+		return err
+	}
+	suites, why, err := c.conductMergeSuites(ctx, r)
+	if err != nil {
+		return &exitError{1, err}
+	}
+	c.printConductMerged(r)
+	if why != "" {
+		fmt.Fprintf(c.out, "gate 2   skipped · %s\n", why)
+	} else if err := c.conductMergeGate(ctx, r, suites); err != nil {
+		return err
+	}
+	return c.conductMergeClose(ctx, r)
+}
+
+// conductMergeTicket reads the arguments and the run, and refuses a ticket that cannot merge now.
+func (c *cli) conductMergeTicket(ctx context.Context, args []string) (*conductMergeCall, error) {
 	fs := flag.NewFlagSet("conduct merge", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	ref := fs.String("run", "", "the run; the default is the open run of the session, else the only open run")
@@ -878,171 +983,186 @@ func (c *cli) conductMerge(ctx context.Context, args []string) error {
 		err = errors.New("give one ticket key")
 	}
 	if err != nil {
-		return &exitError{2, fmt.Errorf("%w\n%s", err, conductUsage)}
+		return nil, &exitError{2, fmt.Errorf("%w\n%s", err, conductUsage)}
 	}
 	d, run, err := c.conductLocal(ctx, *ref)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	key, err := sessionbook.NormalKey(pos[0])
 	if err != nil {
-		return &exitError{2, fmt.Errorf("%w\n%s", err, conductUsage)}
+		return nil, &exitError{2, fmt.Errorf("%w\n%s", err, conductUsage)}
 	}
 	i := slices.IndexFunc(run.Tickets, func(t conduct.ConductWorker) bool { return t.Key == key })
 	if i < 0 {
-		return &exitError{1, fmt.Errorf("The run %s has no ticket %s.", run.ID, key)}
+		return nil, &exitError{1, fmt.Errorf("The run %s has no ticket %s.", run.ID, key)}
 	}
 	w := run.Tickets[i]
 	if w.State != conduct.WorkerReported {
-		return &exitError{1, fmt.Errorf("The ticket %s is %s. Only a ticket that reported done merges.", key, w.State)}
+		return nil, &exitError{1, fmt.Errorf("The ticket %s is %s. Only a ticket that reported done merges.", key, w.State)}
 	}
 	if run.State == conduct.ConductFinishing {
-		return &exitError{1, errors.New("The run is finishing. No merge now.")}
+		return nil, &exitError{1, errors.New("The run is finishing. No merge now.")}
 	}
-	kit, repos := conduct.NewKit(proc.Local{}, verify.NewGit()), run.Repos
+	repos := run.Repos
 	if len(w.Repos) > 0 {
 		repos = w.Repos
 	}
-	path := "/v1/runs/" + url.PathEscape(run.ID)
-	tell := func(m conduct.ConductMerge) (conduct.ConductRun, error) {
-		var r conduct.ConductRun
-		err := d.call(ctx, http.MethodPost, path+"/workers/"+url.PathEscape(key)+"/merge", m, &r)
-		return r, conductErr(err)
+	return &conductMergeCall{d: d, kit: conduct.NewKit(proc.Local{}, verify.NewGit()), run: run, w: w, i: i, repos: repos,
+		changed: map[string][]string{}, remote: onAnotherMachine(run, key)}, nil
+}
+
+// conductMergeRepos merges the branch of the ticket into the run branch in each repo. A conflict in a repo stops the
+// command. The merges that went before stay on the run branch: the command again skips them. The commits of the
+// earlier record stay too: a fix after a failed gate adds a commit on the run branch, so the merge itself is skipped
+// then.
+func (c *cli) conductMergeRepos(ctx context.Context, r *conductMergeCall) error {
+	r.m = conduct.ConductMerge{State: conduct.MergeDone, Commits: map[string]string{}, Conflicts: []string{}, At: time.Now()}
+	if old := r.w.Merge; old != nil {
+		maps.Copy(r.m.Commits, old.Commits)
 	}
-	// A conflict in a repo stops the command. The merges that went before stay on the run branch: the command
-	// again skips them. The commits of the earlier record stay too: a fix after a failed gate adds a commit on
-	// the run branch, so the merge itself is skipped then.
-	m := conduct.ConductMerge{State: conduct.MergeDone, Commits: map[string]string{}, Conflicts: []string{}, At: time.Now()}
-	if old := w.Merge; old != nil {
-		maps.Copy(m.Commits, old.Commits)
-	}
-	// A worker on another machine commits there: its branch comes back first, and the daemon checks each head
-	// against the report. The group of that ticket stays on that machine.
-	remote := onAnotherMachine(run, key)
-	if remote {
-		if err := c.conductFetchBack(ctx, d, run.ID, key); err != nil {
-			return err
-		}
-	}
-	changed, combined := map[string][]string{}, false
-	for _, repo := range repos {
-		sha, skipped, conflicts, err := kit.Merge(ctx, run, repo, w.Branch)
+	for _, repo := range r.repos {
+		sha, skipped, conflicts, err := r.kit.Merge(ctx, r.run, repo, r.w.Branch)
 		if err != nil {
 			return &exitError{1, fmt.Errorf("%s: %w", repo, err)}
 		}
+		dir := filepath.Join(r.run.Worktree, repo)
 		if len(conflicts) > 0 {
-			m.State, m.Conflicts = conduct.MergeConflict, conflicts
-			if _, err := tell(m); err != nil {
+			r.m.State, r.m.Conflicts = conduct.MergeConflict, conflicts
+			if _, err := r.tell(ctx, r.m); err != nil {
 				return err
 			}
-			fmt.Fprintf(c.out, "conflict %s · %s\nResolve the files in %s, then run the command again.\n", repo, strings.Join(conflicts, ", "), filepath.Join(run.Worktree, repo))
+			fmt.Fprintf(c.out, "conflict %s · %s\nResolve the files in %s, then run the command again.\n", repo, strings.Join(conflicts, ", "), dir)
 			return &exitError{4, errSilent}
 		}
 		if skipped {
 			continue
 		}
-		m.Commits[repo] = sha
-		if changed[repo], err = kit.Changed(ctx, filepath.Join(run.Worktree, repo), sha+"^1", sha); err != nil {
+		r.m.Commits[repo] = sha
+		if r.changed[repo], err = r.kit.Changed(ctx, dir, sha+"^1", sha); err != nil {
 			return &exitError{1, err}
 		}
-		if !combined {
-			if combined, err = kit.Combined(ctx, filepath.Join(run.Worktree, repo), w.Branch, sha+"^1"); err != nil {
+		if !r.combined {
+			if r.combined, err = r.kit.Combined(ctx, dir, r.w.Branch, sha+"^1"); err != nil {
 				return &exitError{1, err}
 			}
 		}
 	}
-	// Gate 2 runs the suites of the files that the merge changed. With the mode touched, it runs when the run
-	// branch moved since the fork of the branch: then two trees combine. It runs again after a conflict or a
-	// failed gate: the files are those since the tree of that gate, else since the fork from main.
-	var suites []conduct.Suite
-	why := "" // why gate 2 does not run
-	pick := func(files map[string][]string) error {
-		testMaps, err := c.conductMaps(ctx, run)
+	return nil
+}
+
+// conductMergeSuites gives the suites of gate 2, or why it does not run. Gate 2 runs the suites of the files that
+// the merge changed. With the mode touched, it runs when the run branch moved since the fork of the branch: then two
+// trees combine.
+func (c *cli) conductMergeSuites(ctx context.Context, r *conductMergeCall) (suites []conduct.Suite, why string, err error) {
+	switch {
+	case r.run.Gates.Merge == conduct.MergeGateOff:
+		return nil, "off", nil
+	case r.w.Merge != nil:
+		suites, err = c.conductRetrySuites(ctx, r)
+	case len(r.m.Commits) == 0:
+		return nil, "nothing to merge", nil
+	case r.run.Gates.Merge == conduct.MergeGateEach || r.combined:
+		suites, err = c.conductChangedSuites(ctx, r.run, r.changed)
+	default:
+		return nil, "the run branch did not move since the fork of " + r.w.Branch, nil
+	}
+	return suites, "", err
+}
+
+// conductRetrySuites gives the suites of gate 2 after a conflict or a failed gate: the files are those since the tree
+// of that gate, else since the fork from main. The suites of the failed gate run again: they test the fix.
+func (c *cli) conductRetrySuites(ctx context.Context, r *conductMergeCall) ([]conduct.Suite, error) {
+	old := r.w.Merge.Gate
+	for _, repo := range r.repos {
+		from := r.run.Base[repo]
+		if old != nil && old.Trees[repo] != "" {
+			from = old.Trees[repo]
+		}
+		files, err := r.kit.Changed(ctx, filepath.Join(r.run.Worktree, repo), from, "HEAD")
+		r.changed[repo] = files
 		if err != nil {
+			return nil, err
+		}
+	}
+	suites, err := c.conductChangedSuites(ctx, r.run, r.changed)
+	if err != nil || old == nil {
+		return suites, err
+	}
+	for _, o := range old.Runs {
+		if !slices.ContainsFunc(suites, func(s conduct.Suite) bool { return s.Dir == o.Dir && slices.Equal(s.Cmd, o.Cmd) }) {
+			suites = append(suites, conduct.Suite{Repo: o.Repo, Dir: o.Dir, Cmd: o.Cmd})
+		}
+	}
+	return suites, nil
+}
+
+func (c *cli) conductChangedSuites(ctx context.Context, run conduct.ConductRun, files map[string][]string) ([]conduct.Suite, error) {
+	testMaps, err := c.conductMaps(ctx, run)
+	if err != nil {
+		return nil, err
+	}
+	return conduct.MergeSuites(testMaps, run.Worktree, files), nil
+}
+
+func (c *cli) printConductMerged(r *conductMergeCall) {
+	if len(r.m.Commits) == 0 {
+		fmt.Fprintf(c.out, "merged   nothing: the run branch holds %s already\n", r.w.Branch)
+		return
+	}
+	parts := make([]string, 0, len(r.repos))
+	for _, repo := range r.repos {
+		if sha := r.m.Commits[repo]; sha != "" {
+			parts = append(parts, repo+" "+short(sha))
+		}
+	}
+	fmt.Fprintf(c.out, "merged   %s\n", strings.Join(parts, " · "))
+}
+
+// conductMergeGate runs gate 2 and records it. A failed gate is the record of the merge, and exit 5.
+func (c *cli) conductMergeGate(ctx context.Context, r *conductMergeCall, suites []conduct.Suite) error {
+	gate, err := c.conductGate(ctx, 2, suites)
+	if err != nil {
+		return &exitError{1, err}
+	}
+	if gate.Trees, err = r.kit.Trees(ctx, r.run, r.repos); err != nil {
+		return &exitError{1, err}
+	}
+	r.m.Gate = &gate
+	if gate.State != "passed" {
+		r.m.State = conduct.MergeGateFailed
+		if _, err := r.tell(ctx, r.m); err != nil {
 			return err
 		}
-		suites = conduct.MergeSuites(testMaps, run.Worktree, files)
-		return nil
+		fmt.Fprintf(c.out, "The run is paused: gate 2 failed after %s. Fix the run branch, then run the command again.\n", r.w.Key)
+		return &exitError{5, errSilent}
 	}
-	switch {
-	case run.Gates.Merge == conduct.MergeGateOff:
-		why = "off"
-	case w.Merge != nil:
-		for _, repo := range repos {
-			from := run.Base[repo]
-			if old := w.Merge.Gate; old != nil && old.Trees[repo] != "" {
-				from = old.Trees[repo]
-			}
-			if changed[repo], err = kit.Changed(ctx, filepath.Join(run.Worktree, repo), from, "HEAD"); err != nil {
-				return &exitError{1, err}
-			}
-		}
-		if err := pick(changed); err != nil {
-			return &exitError{1, err}
-		}
-		// The suites of the failed gate run again: they test the fix.
-		if old := w.Merge.Gate; old != nil {
-			for _, r := range old.Runs {
-				if !slices.ContainsFunc(suites, func(s conduct.Suite) bool { return s.Dir == r.Dir && slices.Equal(s.Cmd, r.Cmd) }) {
-					suites = append(suites, conduct.Suite{Repo: r.Repo, Dir: r.Dir, Cmd: r.Cmd})
-				}
-			}
-		}
-	case len(m.Commits) == 0:
-		why = "nothing to merge"
-	case run.Gates.Merge == conduct.MergeGateEach || combined:
-		if err := pick(changed); err != nil {
-			return &exitError{1, err}
-		}
-	default:
-		why = "the run branch did not move since the fork of " + w.Branch
+	return nil
+}
+
+// conductNotes are the tracker writes of a merge. The tracker is a note: the merge goes on when a call fails, and the
+// command exits with 1 at the end.
+type conductNotes struct {
+	c      *cli
+	f      *appFlags
+	failed []string
+}
+
+// write runs the action. It gives done, or that the action failed.
+func (n *conductNotes) write(ctx context.Context, action string, a map[string]any, done string) string {
+	res, err := n.c.callAction(ctx, n.f, action, a)
+	if err == nil && res.Status != app.AppCallOK {
+		err = errors.New(res.Summary)
 	}
-	if len(m.Commits) == 0 {
-		fmt.Fprintf(c.out, "merged   nothing: the run branch holds %s already\n", w.Branch)
-	} else {
-		parts := make([]string, 0, len(repos))
-		for _, repo := range repos {
-			if sha := m.Commits[repo]; sha != "" {
-				parts = append(parts, repo+" "+short(sha))
-			}
-		}
-		fmt.Fprintf(c.out, "merged   %s\n", strings.Join(parts, " · "))
+	if err != nil {
+		n.failed = append(n.failed, fmt.Sprintf("%s %v: %v", action, a["key"], err))
+		return action + " failed"
 	}
-	if why != "" {
-		fmt.Fprintf(c.out, "gate 2   skipped · %s\n", why)
-	} else {
-		gate, err := c.conductGate(ctx, 2, suites)
-		if err != nil {
-			return &exitError{1, err}
-		}
-		if gate.Trees, err = kit.Trees(ctx, run, repos); err != nil {
-			return &exitError{1, err}
-		}
-		m.Gate = &gate
-		if gate.State != "passed" {
-			m.State = conduct.MergeGateFailed
-			if _, err := tell(m); err != nil {
-				return err
-			}
-			fmt.Fprintf(c.out, "The run is paused: gate 2 failed after %s. Fix the run branch, then run the command again.\n", key)
-			return &exitError{5, errSilent}
-		}
-	}
-	// The tracker is a note: the merge goes on when a call fails, and the command exits with 1 at the end.
-	f, failed := c.newAppFlags("conduct merge"), []string{}
-	app := func(action string, a map[string]any, done string) string {
-		res, err := c.callAction(ctx, f, action, a)
-		if err == nil && res.Status != app.AppCallOK {
-			err = errors.New(res.Summary)
-		}
-		if err != nil {
-			failed = append(failed, fmt.Sprintf("%s %v: %v", action, a["key"], err))
-			return action + " failed"
-		}
-		return done
-	}
-	parts := []string{app("item.comment", map[string]any{"key": key, "body": conduct.MergeComment(run, w, m)}, "comment posted")}
-	// The UI shots of the worker go on the ticket. Only the images count.
+	return done
+}
+
+// shots puts the UI shots of the worker on the ticket. Only the images count. With no image it gives "".
+func (n *conductNotes) shots(ctx context.Context, run conduct.ConductRun, key string) string {
 	var images []string
 	if entries, _ := os.ReadDir(filepath.Join(run.Files, "shots", key)); len(entries) > 0 {
 		for _, e := range entries {
@@ -1051,43 +1171,53 @@ func (c *cli) conductMerge(ctx context.Context, args []string) error {
 			}
 		}
 	}
+	if len(images) == 0 {
+		return ""
+	}
 	shots := 0
 	for _, name := range images {
 		a, err := readAttachment(map[string]any{"key": key}, filepath.Join(run.Files, "shots", key, name), name)
 		if err != nil {
-			failed = append(failed, fmt.Sprintf("item.attach %s: %v", name, err))
-		} else if app("item.attach", a, "") == "" {
+			n.failed = append(n.failed, fmt.Sprintf("item.attach %s: %v", name, err))
+		} else if n.write(ctx, "item.attach", a, "") == "" {
 			shots++
 		}
 	}
-	if len(images) > 0 {
-		parts = append(parts, fmt.Sprintf("%d of %d shots attached", shots, len(images)))
+	return fmt.Sprintf("%d of %d shots attached", shots, len(images))
+}
+
+// conductMergeClose notes the merge in the tracker, records it and removes the group of the ticket.
+func (c *cli) conductMergeClose(ctx context.Context, r *conductMergeCall) error {
+	n, key := &conductNotes{c: c, f: c.newAppFlags("conduct merge")}, r.w.Key
+	parts := []string{n.write(ctx, "item.comment", map[string]any{"key": key, "body": conduct.MergeComment(r.run, r.w, r.m)}, "comment posted")}
+	if shots := n.shots(ctx, r.run, key); shots != "" {
+		parts = append(parts, shots)
 	}
-	parts = append(parts, app("item.setStatus", map[string]any{"key": key, "status": "done"}, key+" Done"))
-	r, err := tell(m)
+	parts = append(parts, n.write(ctx, "item.setStatus", map[string]any{"key": key, "status": "done"}, key+" Done"))
+	run, err := r.tell(ctx, r.m)
 	if err != nil {
 		return err
 	}
-	if parentDone(run.Tickets, i) {
-		parts = append(parts, app("item.setStatus", map[string]any{"key": w.Parent, "status": "done"}, w.Parent+" Done"))
+	if parentDone(r.run.Tickets, r.i) {
+		parts = append(parts, n.write(ctx, "item.setStatus", map[string]any{"key": r.w.Parent, "status": "done"}, r.w.Parent+" Done"))
 	}
-	if !remote {
-		stay, err := kit.RemoveGroup(ctx, run, w)
+	if !r.remote {
+		stay, err := r.kit.RemoveGroup(ctx, r.run, r.w)
 		if err != nil {
 			return &exitError{1, err}
 		}
 		if len(stay) > 0 {
-			parts = append(parts, "the branch "+w.Branch+" stays in "+strings.Join(stay, ", "))
+			parts = append(parts, "the branch "+r.w.Branch+" stays in "+strings.Join(stay, ", "))
 		} else {
 			parts = append(parts, "group removed")
 		}
 	}
 	fmt.Fprintf(c.out, "tracker  %s\n", strings.Join(parts, " · "))
-	if r.State != conduct.ConductRunning {
-		fmt.Fprintf(c.out, "%s is %s. %s\n", r.ID, r.State, r.Reason)
+	if run.State != conduct.ConductRunning {
+		fmt.Fprintf(c.out, "%s is %s. %s\n", run.ID, run.State, run.Reason)
 	}
-	if len(failed) > 0 {
-		return &exitError{1, fmt.Errorf("The tracker did not take each change: %s", strings.Join(failed, "; "))}
+	if len(n.failed) > 0 {
+		return &exitError{1, fmt.Errorf("The tracker did not take each change: %s", strings.Join(n.failed, "; "))}
 	}
 	return nil
 }
@@ -1106,12 +1236,70 @@ func parentDone(tickets []conduct.ConductWorker, i int) bool {
 	return true
 }
 
+// conductFinishCall is one `conduct finish`.
+type conductFinishCall struct {
+	d   daemonClient
+	kit *conduct.Kit
+	run conduct.ConductRun
+	// --merge: the run goes to main also with the setting stop.
+	merge bool
+}
+
+func (r *conductFinishCall) tell(ctx context.Context, f conduct.ConductFinish) (conduct.ConductRun, error) {
+	if f.Main == nil {
+		f.Main = map[string]string{}
+	}
+	f.At = time.Now()
+	var out conduct.ConductRun
+	err := r.d.call(ctx, http.MethodPost, "/v1/runs/"+url.PathEscape(r.run.ID)+"/finish", f, &out)
+	return out, conductErr(err)
+}
+
 // conductFinish runs `oversire conduct finish [--run R] [--merge]`: it marks the start of the finish, merges
 // main into the run branch when main moved, runs gate 3, then merges the run branch into main on this Mac, or
 // stops for the user (the setting stop). With --merge the run goes to main also with the setting stop, and a
 // passed gate 3 on the same trees is used again. It never pushes. Exit 4: a conflict with main. Exit 5: gate 3
 // failed.
 func (c *cli) conductFinish(ctx context.Context, args []string) error {
+	r, err := c.conductFinishRun(ctx, args)
+	if err != nil {
+		return err
+	}
+	// The suites of gate 3 are known before the start of the finish: a bad extra line leaves the run as it is.
+	testMaps, err := c.conductMaps(ctx, r.run)
+	if err != nil {
+		return &exitError{1, err}
+	}
+	suites, err := conduct.FullSuites(testMaps, r.run.Worktree, r.run.Repos, r.run.Gates.Extra)
+	if err != nil {
+		return &exitError{1, err}
+	}
+	if _, err := r.tell(ctx, conduct.ConductFinish{Begin: true}); err != nil {
+		return err
+	}
+	if err := c.conductMergeMain(ctx, r); err != nil {
+		return err
+	}
+	gate, err := c.conductFinishGate(ctx, r, suites)
+	if err != nil {
+		return err
+	}
+	if r.run.Gates.Finish == conduct.FinishStop && !r.merge {
+		if _, err := r.tell(ctx, conduct.ConductFinish{Gate: &gate, Stopped: true}); err != nil {
+			return err
+		}
+		fmt.Fprintf(c.out, "gate 3   passed · the run waits for you: oversire conduct finish %s --merge\n", r.run.ID)
+		return nil
+	}
+	if err := c.conductToMain(ctx, r, &gate); err != nil {
+		return err
+	}
+	c.conductCloseScope(ctx, r.run)
+	return nil
+}
+
+// conductFinishRun reads the arguments and the run, and refuses a run with an open ticket.
+func (c *cli) conductFinishRun(ctx context.Context, args []string) (*conductFinishCall, error) {
 	fs := flag.NewFlagSet("conduct finish", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	ref := fs.String("run", "", "the run; the default is the open run of the session, else the only open run")
@@ -1121,113 +1309,101 @@ func (c *cli) conductFinish(ctx context.Context, args []string) error {
 		err = errors.New("conduct finish takes no argument")
 	}
 	if err != nil {
-		return &exitError{2, fmt.Errorf("%w\n%s", err, conductUsage)}
+		return nil, &exitError{2, fmt.Errorf("%w\n%s", err, conductUsage)}
 	}
 	d, run, err := c.conductLocal(ctx, *ref)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, t := range run.Tickets {
 		if t.State != conduct.WorkerMerged && t.State != conduct.WorkerSkipped {
-			return &exitError{1, fmt.Errorf("The ticket %s is %s. Merge or skip each ticket first.", t.Key, t.State)}
+			return nil, &exitError{1, fmt.Errorf("The ticket %s is %s. Merge or skip each ticket first.", t.Key, t.State)}
 		}
 	}
-	path := "/v1/runs/" + url.PathEscape(run.ID) + "/finish"
-	tell := func(f conduct.ConductFinish) (conduct.ConductRun, error) {
-		if f.Main == nil {
-			f.Main = map[string]string{}
-		}
-		f.At = time.Now()
-		var r conduct.ConductRun
-		err := d.call(ctx, http.MethodPost, path, f, &r)
-		return r, conductErr(err)
-	}
-	// The suites of gate 3 are known before the start of the finish: a bad extra line leaves the run as it is.
-	kit := conduct.NewKit(proc.Local{}, verify.NewGit())
-	testMaps, err := c.conductMaps(ctx, run)
-	if err != nil {
-		return &exitError{1, err}
-	}
-	suites, err := conduct.FullSuites(testMaps, run.Worktree, run.Repos, run.Gates.Extra)
-	if err != nil {
-		return &exitError{1, err}
-	}
-	if _, err := tell(conduct.ConductFinish{Begin: true}); err != nil {
-		return err
-	}
-	// Main into the run branch first, so that gate 3 runs on the tree that goes to main.
-	for _, repo := range run.Repos {
-		sha, moved, conflicts, err := kit.MergeMain(ctx, run, repo)
+	return &conductFinishCall{d: d, kit: conduct.NewKit(proc.Local{}, verify.NewGit()), run: run, merge: *merge}, nil
+}
+
+// conductMergeMain merges main into the run branch first, so that gate 3 runs on the tree that goes to main. Exit 4:
+// a conflict, which the run keeps as its note.
+func (c *cli) conductMergeMain(ctx context.Context, r *conductFinishCall) error {
+	for _, repo := range r.run.Repos {
+		sha, moved, conflicts, err := r.kit.MergeMain(ctx, r.run, repo)
 		if err != nil {
 			return &exitError{1, fmt.Errorf("%s: %w", repo, err)}
 		}
 		if len(conflicts) > 0 {
-			note := fmt.Sprintf("Main is in conflict with %s in %s: %s. Resolve it in %s, commit, then run conduct finish again.", run.Branch, repo,
-				strings.Join(conflicts, ", "), filepath.Join(run.Worktree, repo))
-			if _, err := tell(conduct.ConductFinish{Note: note}); err != nil {
+			note := fmt.Sprintf("Main is in conflict with %s in %s: %s. Resolve it in %s, commit, then run conduct finish again.", r.run.Branch, repo,
+				strings.Join(conflicts, ", "), filepath.Join(r.run.Worktree, repo))
+			if _, err := r.tell(ctx, conduct.ConductFinish{Note: note}); err != nil {
 				return err
 			}
 			fmt.Fprintf(c.out, "conflict %s · %s\n%s\n", repo, strings.Join(conflicts, ", "), note)
 			return &exitError{4, errSilent}
 		}
 		if moved {
-			fmt.Fprintf(c.out, "main     into %s in %s (%s)\n", run.Branch, repo, short(sha))
+			fmt.Fprintf(c.out, "main     into %s in %s (%s)\n", r.run.Branch, repo, short(sha))
 		}
 	}
-	trees, err := kit.Trees(ctx, run, run.Repos)
+	return nil
+}
+
+// conductFinishGate runs gate 3. With --merge, a passed gate on the same trees is used again. Exit 5: it failed.
+func (c *cli) conductFinishGate(ctx context.Context, r *conductFinishCall, suites []conduct.Suite) (conduct.ConductGate, error) {
+	trees, err := r.kit.Trees(ctx, r.run, r.run.Repos)
 	if err != nil {
-		return &exitError{1, err}
+		return conduct.ConductGate{}, &exitError{1, err}
 	}
-	gate, reuse := conduct.ConductGate{}, ""
-	if old := run.Finish; *merge && old != nil && old.Gate != nil && old.Gate.State == "passed" && maps.Equal(old.Gate.Trees, trees) {
-		gate, reuse = *old.Gate, fmt.Sprintf("passed on these trees at %s", c.clockTime(&old.Gate.At))
-	} else {
-		if gate, err = c.conductGate(ctx, 3, suites); err != nil {
-			return &exitError{1, err}
+	if old := r.run.Finish; r.merge && old != nil && old.Gate != nil && old.Gate.State == "passed" && maps.Equal(old.Gate.Trees, trees) {
+		fmt.Fprintf(c.out, "gate 3   passed on these trees at %s\n", c.clockTime(&old.Gate.At))
+		return *old.Gate, nil
+	}
+	gate, err := c.conductGate(ctx, 3, suites)
+	if err != nil {
+		return gate, &exitError{1, err}
+	}
+	gate.Trees = trees
+	if gate.State != "passed" {
+		if _, err := r.tell(ctx, conduct.ConductFinish{Gate: &gate}); err != nil {
+			return gate, err
 		}
-		gate.Trees = trees
-		if gate.State != "passed" {
-			if _, err := tell(conduct.ConductFinish{Gate: &gate}); err != nil {
-				return err
-			}
-			fmt.Fprintln(c.out, "The run waits: gate 3 failed. Fix the run branch, then run the command again.")
-			return &exitError{5, errSilent}
-		}
+		fmt.Fprintln(c.out, "The run waits: gate 3 failed. Fix the run branch, then run the command again.")
+		return gate, &exitError{5, errSilent}
 	}
-	if reuse != "" {
-		fmt.Fprintf(c.out, "gate 3   %s\n", reuse)
-	}
-	if run.Gates.Finish == conduct.FinishStop && !*merge {
-		if _, err := tell(conduct.ConductFinish{Gate: &gate, Stopped: true}); err != nil {
-			return err
-		}
-		fmt.Fprintf(c.out, "gate 3   passed · the run waits for you: oversire conduct finish %s --merge\n", run.ID)
-		return nil
-	}
+	return gate, nil
+}
+
+// conductToMain merges the run branch into main in each repo of this machine, and records it.
+func (c *cli) conductToMain(ctx context.Context, r *conductFinishCall, gate *conduct.ConductGate) error {
 	main := map[string]string{}
-	for _, repo := range run.Repos {
-		if main[repo], err = kit.ToMain(ctx, run, repo); err != nil {
+	for _, repo := range r.run.Repos {
+		sha, err := r.kit.ToMain(ctx, r.run, repo)
+		if err != nil {
 			return &exitError{1, fmt.Errorf("%s: %w", repo, err)}
 		}
+		main[repo] = sha
 	}
-	if _, err := tell(conduct.ConductFinish{Gate: &gate, Main: main}); err != nil {
+	if _, err := r.tell(ctx, conduct.ConductFinish{Gate: gate, Main: main}); err != nil {
 		return err
 	}
-	fmt.Fprintf(c.out, "merged   %s → main in %s (local, not pushed)\n", run.Branch, strings.Join(run.Repos, ", "))
-	// The epic or the parent of the run closes. A failure is a note: the run is done.
+	fmt.Fprintf(c.out, "merged   %s → main in %s (local, not pushed)\n", r.run.Branch, strings.Join(r.run.Repos, ", "))
+	return nil
+}
+
+// conductCloseScope closes the epic or the parent of the run. A failure is a note: the run is done.
+func (c *cli) conductCloseScope(ctx context.Context, run conduct.ConductRun) {
 	f, action, a := c.newAppFlags("conduct finish"), "epic.close", map[string]any{"epic": scopeRef(run.Scope)}
 	if run.Scope.Kind != conduct.ConductEpic {
 		action, a = "item.setStatus", map[string]any{"key": run.Scope.Key, "status": "done"}
 	}
 	res, err := c.callAction(ctx, f, action, a)
 	if err == nil && res.Status == app.AppCallOK {
-		return nil
+		return
 	}
 	// The app also refuses to close an epic that is done already.
 	if err == nil && action == "epic.close" {
 		var epic struct{ State string }
 		if got, e := c.callAction(ctx, f, "epic.show", a); e == nil && json.Unmarshal(got.Data, &epic) == nil && epic.State == "done" {
-			return nil
+			return
 		}
 	}
 	why := res.Summary
@@ -1235,7 +1411,6 @@ func (c *cli) conductFinish(ctx context.Context, args []string) error {
 		why = err.Error()
 	}
 	fmt.Fprintf(c.stderr(), "The tracker did not close %s: %s\n", run.Scope.Item, why)
-	return nil
 }
 
 // onAnotherMachine tells that the session worker of a ticket of a run runs on another machine of the group.
