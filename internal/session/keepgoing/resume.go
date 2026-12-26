@@ -5,18 +5,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/approve"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/session/approve"
 	"github.com/oversire/cli/internal/session/hooks"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 // MaxAhead is the farthest reset or resume time that the daemon plans.
@@ -27,16 +26,16 @@ const HolderGrace = 15 * time.Minute
 
 var (
 	// ErrNotLimited: the session is not in the limited phase.
-	ErrNotLimited = errors.New("The session is not limited.")
+	ErrNotLimited = errors.New("The session is not limited.") //nolint:staticcheck // a person reads the text
 	// ErrBadTime: the resume time is more than MaxAhead ahead.
-	ErrBadTime = errors.New("The resume time is more than 7 days ahead.")
+	ErrBadTime = errors.New("The resume time is more than 7 days ahead.") //nolint:staticcheck // a person reads the text
 )
 
 // LimitBook is the session book part that the Resumer reads and writes.
 type LimitBook interface {
-	Get(id string) (wire.DaemonSession, bool)
-	All() []wire.DaemonSession
-	UpdateLimit(id string, f func(*wire.SessionLimit)) bool
+	Get(id string) (session.DaemonSession, bool)
+	All() []session.DaemonSession
+	UpdateLimit(id string, f func(*session.SessionLimit)) bool
 	ClearLimit(id string) bool
 }
 
@@ -99,7 +98,7 @@ func copyTimePtr(t *time.Time) *time.Time {
 	return &c
 }
 
-func cloneLimit(l *wire.SessionLimit) *wire.SessionLimit {
+func cloneLimit(l *session.SessionLimit) *session.SessionLimit {
 	if l == nil {
 		return nil
 	}
@@ -117,34 +116,34 @@ func resetsKey(t *time.Time) string {
 }
 
 // planID is the id of one limit plan: the session, the reset time and the resumes in a row.
-func planID(session string, l *wire.SessionLimit) string {
+func planID(sid string, l *session.SessionLimit) string {
 	inRow := 0
 	var resetsAt *time.Time
 	if l != nil {
 		inRow, resetsAt = l.InRow, l.ResetsAt
 	}
-	return fmt.Sprintf("limit:%s:%s:limited:%d", session, resetsKey(resetsAt), inRow)
+	return fmt.Sprintf("limit:%s:%s:limited:%d", sid, resetsKey(resetsAt), inRow)
 }
 
-func (r *Resumer) switchOff(session string) bool {
-	return r.switches != nil && r.switches.Off(session)
+func (r *Resumer) switchOff(sid string) bool {
+	return r.switches != nil && r.switches.Off(sid)
 }
 
 // planResume gives the state of the resume plan of a limited session at now.
-func (r *Resumer) planResume(session string, l *wire.SessionLimit, now time.Time, switchOn bool) (wire.LimitResume, *time.Time) {
+func (r *Resumer) planResume(sid string, l *session.SessionLimit, now time.Time, switchOn bool) (session.LimitResume, *time.Time) {
 	st := r.settings.Get().LimitResume()
 	switch {
 	case l.ResetsAt == nil:
-		return wire.LimitUnknownReset, nil
+		return session.LimitUnknownReset, nil
 	case !l.ResetsAt.After(now) || l.ResetsAt.After(now.Add(MaxAhead)):
-		return wire.LimitOutOfRange, nil
+		return session.LimitOutOfRange, nil
 	case !st.On || !switchOn:
-		return wire.LimitOff, nil
+		return session.LimitOff, nil
 	case l.InRow >= st.Cap:
-		return wire.LimitStopped, nil
+		return session.LimitStopped, nil
 	}
 	at := l.ResetsAt.Add(time.Duration(st.WaitSec) * time.Second)
-	return wire.LimitPlanned, &at
+	return session.LimitPlanned, &at
 }
 
 // OnHook reads the hook events of the limit of a session (hooks.QuestionSink).
@@ -171,15 +170,15 @@ func (r *Resumer) OnHook(ev hooks.Event) {
 	}
 }
 
-func (r *Resumer) onStopFailure(session string, p limitPayload, now time.Time) {
-	s, ok := r.book.Get(session)
-	if !ok || s.State != wire.PhaseLimited || s.Limit == nil {
+func (r *Resumer) onStopFailure(sid string, p limitPayload, now time.Time) {
+	s, ok := r.book.Get(sid)
+	if !ok || s.State != session.PhaseLimited || s.Limit == nil {
 		return
 	}
 	l := cloneLimit(s.Limit)
-	resume, at := r.planResume(session, l, now, !r.switchOff(session))
+	resume, at := r.planResume(sid, l, now, !r.switchOff(sid))
 	settings := r.settings.Get().LimitResume()
-	r.book.UpdateLimit(session, func(x *wire.SessionLimit) {
+	r.book.UpdateLimit(sid, func(x *session.SessionLimit) {
 		x.Cap = settings.Cap
 		x.Resume = resume
 		x.ResumeAt = copyTimePtr(at)
@@ -187,122 +186,122 @@ func (r *Resumer) onStopFailure(session string, p limitPayload, now time.Time) {
 	l.Cap = settings.Cap
 	l.Resume = resume
 	l.ResumeAt = copyTimePtr(at)
-	r.dropHolders(session)
-	delete(r.sent, session)
-	delete(r.resumed, session)
-	pid := planID(session, l)
-	h := holder{session: session, resetsAt: copyTimePtr(l.ResetsAt), planned: resume == wire.LimitPlanned, seen: now, instance: p.Instance}
+	r.dropHolders(sid)
+	delete(r.sent, sid)
+	delete(r.resumed, sid)
+	pid := planID(sid, l)
+	h := holder{session: sid, resetsAt: copyTimePtr(l.ResetsAt), planned: resume == session.LimitPlanned, seen: now, instance: p.Instance}
 	r.holders[pid] = h
-	r.limitedRow(context.Background(), session, l, now)
+	r.limitedRow(context.Background(), sid, l, now)
 }
 
 func (r *Resumer) onPrompt(ev hooks.Event, p limitPayload, now time.Time) {
-	session := ev.Session
-	s, ok := r.book.Get(session)
+	sid := ev.Session
+	s, ok := r.book.Get(sid)
 	if !ok {
 		return
 	}
-	want, sent := r.sent[session]
+	want, sent := r.sent[sid]
 	own := ev.Own || (sent && want == strings.TrimSpace(p.Prompt))
 	if own {
 		text := want
 		if text == "" {
 			text = strings.TrimSpace(p.Prompt)
 		}
-		delete(r.sent, session)
-		r.resumed[session] = text
-		r.dropHolders(session)
-		r.book.UpdateLimit(session, func(l *wire.SessionLimit) {
+		delete(r.sent, sid)
+		r.resumed[sid] = text
+		r.dropHolders(sid)
+		r.book.UpdateLimit(sid, func(l *session.SessionLimit) {
 			l.InRow++
-			l.Resume = wire.LimitSent
+			l.Resume = session.LimitSent
 			l.ResumeAt = nil
 		})
 		return
 	}
 	if s.Limit != nil {
-		if s.Limit.Resume == wire.LimitPlanned {
-			r.canceledRow(context.Background(), session, "prompt", s.Limit.ResetsAt, now)
+		if s.Limit.Resume == session.LimitPlanned {
+			r.canceledRow(context.Background(), sid, "prompt", s.Limit.ResetsAt, now)
 		}
-		r.book.ClearLimit(session)
+		r.book.ClearLimit(sid)
 	}
-	r.dropSession(session)
+	r.dropSession(sid)
 }
 
-func (r *Resumer) onStop(session string) {
-	s, ok := r.book.Get(session)
-	if !ok || s.Limit == nil || s.Limit.Resume != wire.LimitSent {
+func (r *Resumer) onStop(sid string) {
+	s, ok := r.book.Get(sid)
+	if !ok || s.Limit == nil || s.Limit.Resume != session.LimitSent {
 		return
 	}
-	if s.Reason != wire.ReasonTurnEnd {
+	if s.Reason != session.ReasonTurnEnd {
 		return
 	}
-	r.book.ClearLimit(session)
-	r.dropSession(session)
+	r.book.ClearLimit(sid)
+	r.dropSession(sid)
 }
 
 // onResumed reports the resume of the plugin. A pace session writes no row: the Waker writes pace.woke.
-func (r *Resumer) onResumed(session string, p limitPayload, now time.Time) {
-	s, ok := r.book.Get(session)
+func (r *Resumer) onResumed(sid string, p limitPayload, now time.Time) {
+	s, ok := r.book.Get(sid)
 	if !ok {
 		return
 	}
 	if p.OK {
-		text := r.resumed[session]
+		text := r.resumed[sid]
 		if text == "" {
-			text = r.sent[session]
+			text = r.sent[sid]
 		}
 		if text == "" {
 			text = r.settings.Get().LimitResume().Text
 		}
-		if s.Limit == nil || s.Limit.Provider != wire.LimitProviderPace {
-			r.resumedRow(context.Background(), session, s.Limit, text, now)
+		if s.Limit == nil || s.Limit.Provider != session.LimitProviderPace {
+			r.resumedRow(context.Background(), sid, s.Limit, text, now)
 		}
-		delete(r.sent, session)
+		delete(r.sent, sid)
 		return
 	}
 	if s.Limit != nil {
 		resetsAt := copyTimePtr(s.Limit.ResetsAt)
-		pid := planID(session, s.Limit)
-		r.book.UpdateLimit(session, func(l *wire.SessionLimit) {
-			l.Resume = wire.LimitFailed
+		pid := planID(sid, s.Limit)
+		r.book.UpdateLimit(sid, func(l *session.SessionLimit) {
+			l.Resume = session.LimitFailed
 			l.ResumeAt = nil
 		})
 		if h, ok := r.holders[pid]; ok {
 			h.planned, h.sent = false, false
 			r.holders[pid] = h
 		}
-		r.canceledRow(context.Background(), session, "failed", resetsAt, now)
+		r.canceledRow(context.Background(), sid, "failed", resetsAt, now)
 	}
-	delete(r.sent, session)
-	delete(r.resumed, session)
+	delete(r.sent, sid)
+	delete(r.resumed, sid)
 }
 
-func (r *Resumer) onSessionEnd(session string, now time.Time) {
+func (r *Resumer) onSessionEnd(sid string, now time.Time) {
 	for _, h := range r.holders {
-		if h.session == session && h.planned {
-			r.canceledRow(context.Background(), session, "sessionEnd", h.resetsAt, now)
+		if h.session == sid && h.planned {
+			r.canceledRow(context.Background(), sid, "sessionEnd", h.resetsAt, now)
 			break
 		}
 	}
-	r.dropSession(session)
+	r.dropSession(sid)
 }
 
-func (r *Resumer) dropHolders(session string) {
+func (r *Resumer) dropHolders(sid string) {
 	for pid, h := range r.holders {
-		if h.session == session {
+		if h.session == sid {
 			delete(r.holders, pid)
 		}
 	}
 }
 
-func (r *Resumer) dropSession(session string) {
-	r.dropHolders(session)
-	delete(r.sent, session)
-	delete(r.resumed, session)
+func (r *Resumer) dropSession(sid string) {
+	r.dropHolders(sid)
+	delete(r.sent, sid)
+	delete(r.resumed, sid)
 }
 
 // Answer gives the answer of a hook call to the OpenCode plugin (hooks.Answerer).
-func (r *Resumer) Answer(ev hooks.Event) wire.HookAnswer {
+func (r *Resumer) Answer(ev hooks.Event) session.HookAnswer {
 	p := decodeLimitPayload(ev.Payload)
 	name := ev.Name
 	if name == "" {
@@ -314,58 +313,64 @@ func (r *Resumer) Answer(ev hooks.Event) wire.HookAnswer {
 	switch name {
 	case "StopFailure":
 		s, ok := r.book.Get(ev.Session)
-		if ok && s.State == wire.PhaseLimited && s.Limit != nil {
-			return wire.HookAnswer{Limited: true}
+		if ok && s.State == session.PhaseLimited && s.Limit != nil {
+			return session.HookAnswer{Limited: true}
 		}
-		return wire.HookAnswer{}
+		return session.HookAnswer{}
 	case "LimitResume":
 		return r.answerResume(ev.Session, p, now)
 	case "LimitPending":
 		return r.answerPending(ev.Harness, p, now)
 	}
-	return wire.HookAnswer{}
+	return session.HookAnswer{}
 }
 
-func (r *Resumer) answerResume(session string, p limitPayload, now time.Time) wire.HookAnswer {
-	s, ok := r.book.Get(session)
-	if !ok || s.State != wire.PhaseLimited || s.Limit == nil {
-		return wire.HookAnswer{Resume: &wire.ResumeOrder{SessionID: p.SessionID, Drop: true}}
+func (r *Resumer) answerResume(sid string, p limitPayload, now time.Time) session.HookAnswer {
+	s, ok := r.book.Get(sid)
+	if !ok || s.State != session.PhaseLimited || s.Limit == nil {
+		return session.HookAnswer{Resume: &session.ResumeOrder{SessionID: p.SessionID, Drop: true}}
 	}
 	l := s.Limit
-	pid := planID(session, l)
+	pid := planID(sid, l)
+	h, allowed := r.claim(pid, sid, l, p.Instance, now)
+	order := &session.ResumeOrder{ID: pid, SessionID: p.SessionID}
+	st := r.settings.Get().LimitResume()
+	due := l.Resume == session.LimitPlanned && l.ResumeAt != nil && !now.Before(*l.ResumeAt)
+	// A park of the pace needs neither the After limit switch nor the Keep going switch, and sends its kept text.
+	allowedBySwitch := l.Provider == session.LimitProviderPace || st.On && !r.switchOff(sid)
+	if allowed && due && allowedBySwitch && !h.sent {
+		text := cmpOr(r.sent[sid], st.Text)
+		h.sent, h.text = true, text
+		r.holders[pid] = h
+		r.sent[sid] = text
+		order.Text, order.Go = text, true
+	}
+	return session.HookAnswer{Resume: order}
+}
+
+// claim records the call of a plugin instance on the plan pid. It tells if that instance holds the plan.
+func (r *Resumer) claim(pid, sid string, l *session.SessionLimit, instance string, now time.Time) (holder, bool) {
 	h, known := r.holders[pid]
 	if !known {
-		h = holder{session: session, resetsAt: copyTimePtr(l.ResetsAt), planned: l.Resume == wire.LimitPlanned}
+		h = holder{session: sid, resetsAt: copyTimePtr(l.ResetsAt), planned: l.Resume == session.LimitPlanned}
 	}
-	allowed := p.Instance == "" || h.instance == "" || h.instance == p.Instance || staleAfterResume(h, l, now)
+	allowed := instance == "" || h.instance == "" || h.instance == instance || staleAfterResume(h, l, now)
 	if allowed {
-		if p.Instance != "" && h.instance != p.Instance {
-			h.instance = p.Instance
+		if instance != "" && h.instance != instance {
+			h.instance = instance
 		}
 		h.seen = now
 	}
-	h.session = session
+	h.session = sid
 	if l.ResetsAt != nil && h.resetsAt == nil {
 		h.resetsAt = copyTimePtr(l.ResetsAt)
 	}
-	h.planned = l.Resume == wire.LimitPlanned
+	h.planned = l.Resume == session.LimitPlanned
 	r.holders[pid] = h
-	order := &wire.ResumeOrder{ID: pid, SessionID: p.SessionID}
-	st := r.settings.Get().LimitResume()
-	due := l.Resume == wire.LimitPlanned && l.ResumeAt != nil && !now.Before(*l.ResumeAt)
-	// A park of the pace needs neither the After limit switch nor the Keep going switch, and sends its kept text.
-	allowedBySwitch := l.Provider == wire.LimitProviderPace || st.On && !r.switchOff(session)
-	if allowed && due && allowedBySwitch && !h.sent {
-		text := cmpOr(r.sent[session], st.Text)
-		h.sent, h.text = true, text
-		r.holders[pid] = h
-		r.sent[session] = text
-		order.Text, order.Go = text, true
-	}
-	return wire.HookAnswer{Resume: order}
+	return h, allowed
 }
 
-func staleAfterResume(h holder, l *wire.SessionLimit, now time.Time) bool {
+func staleAfterResume(h holder, l *session.SessionLimit, now time.Time) bool {
 	if l.ResumeAt == nil || now.Before(l.ResumeAt.Add(HolderGrace)) {
 		return false
 	}
@@ -394,10 +399,10 @@ func inDir(cwd, dir string) bool {
 	return strings.HasPrefix(cwd, strings.TrimRight(dir, "/")+"/")
 }
 
-func (r *Resumer) answerPending(harness string, p limitPayload, now time.Time) wire.HookAnswer {
+func (r *Resumer) answerPending(harness string, p limitPayload, now time.Time) session.HookAnswer {
 	var out []string
 	for _, s := range r.book.All() {
-		if s.State != wire.PhaseLimited || s.Limit == nil || !sameHarness(s.Harness, harness) {
+		if s.State != session.PhaseLimited || s.Limit == nil || !sameHarness(s.Harness, harness) {
 			continue
 		}
 		pid := planID(s.ID, s.Limit)
@@ -413,7 +418,7 @@ func (r *Resumer) answerPending(harness string, p limitPayload, now time.Time) w
 			if p.Instance != "" {
 				h.instance, h.session, h.seen = p.Instance, s.ID, now
 				h.resetsAt = copyTimePtr(s.Limit.ResetsAt)
-				h.planned = s.Limit.Resume == wire.LimitPlanned
+				h.planned = s.Limit.Resume == session.LimitPlanned
 				r.holders[pid] = h
 			}
 		}
@@ -422,7 +427,7 @@ func (r *Resumer) answerPending(harness string, p limitPayload, now time.Time) w
 		}
 	}
 	sort.Strings(out)
-	return wire.HookAnswer{Sessions: out}
+	return session.HookAnswer{Sessions: out}
 }
 
 func cmpOr(a, b string) string {
@@ -433,77 +438,77 @@ func cmpOr(a, b string) string {
 }
 
 // Switched handles the Keep going switch of a session. Off cancels the planned resume. On plans again when the reset is ahead.
-func (r *Resumer) Switched(ctx context.Context, session string, on bool) {
+func (r *Resumer) Switched(ctx context.Context, sid string, on bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	s, ok := r.book.Get(session)
+	s, ok := r.book.Get(sid)
 	if !ok || s.Limit == nil {
 		return
 	}
 	now := r.clock()
-	pid := planID(session, s.Limit)
+	pid := planID(sid, s.Limit)
 	if !on {
-		wasPlanned := s.Limit.Resume == wire.LimitPlanned
+		wasPlanned := s.Limit.Resume == session.LimitPlanned
 		resetsAt := copyTimePtr(s.Limit.ResetsAt)
-		r.book.UpdateLimit(session, func(l *wire.SessionLimit) {
-			l.Resume = wire.LimitOff
+		r.book.UpdateLimit(sid, func(l *session.SessionLimit) {
+			l.Resume = session.LimitOff
 			l.ResumeAt = nil
 		})
 		if wasPlanned {
-			r.canceledRow(ctx, session, "off", resetsAt, now)
+			r.canceledRow(ctx, sid, "off", resetsAt, now)
 		}
 		if h, ok := r.holders[pid]; ok {
 			h.planned, h.sent = false, false
 			r.holders[pid] = h
 		}
-		delete(r.sent, session)
+		delete(r.sent, sid)
 		return
 	}
-	resume, at := r.planResume(session, s.Limit, now, true)
+	resume, at := r.planResume(sid, s.Limit, now, true)
 	st := r.settings.Get().LimitResume()
-	r.book.UpdateLimit(session, func(l *wire.SessionLimit) {
+	r.book.UpdateLimit(sid, func(l *session.SessionLimit) {
 		l.Cap = st.Cap
 		l.Resume = resume
 		l.ResumeAt = copyTimePtr(at)
 	})
 	h := r.holders[pid]
-	h.session, h.resetsAt, h.planned, h.seen, h.sent = session, copyTimePtr(s.Limit.ResetsAt), resume == wire.LimitPlanned, now, false
+	h.session, h.resetsAt, h.planned, h.seen, h.sent = sid, copyTimePtr(s.Limit.ResetsAt), resume == session.LimitPlanned, now, false
 	r.holders[pid] = h
 }
 
 // FromResume tells if the prompt is the resume text that the daemon sends. It does not consume the mark.
-func (r *Resumer) FromResume(session, prompt string) bool {
+func (r *Resumer) FromResume(sid, prompt string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	want, ok := r.sent[session]
+	want, ok := r.sent[sid]
 	return ok && want == strings.TrimSpace(prompt)
 }
 
 // ResumeAt plans a resume of a limited session at at. by is "now" or "at".
-func (r *Resumer) ResumeAt(ctx context.Context, id string, at time.Time, by string) (wire.DaemonSession, error) {
+func (r *Resumer) ResumeAt(ctx context.Context, id string, at time.Time, by string) (session.DaemonSession, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s, ok := r.book.Get(id)
 	if !ok {
-		return wire.DaemonSession{}, ErrNoSession
+		return session.DaemonSession{}, ErrNoSession
 	}
-	if s.State != wire.PhaseLimited || s.Limit == nil {
-		return wire.DaemonSession{}, ErrNotLimited
+	if s.State != session.PhaseLimited || s.Limit == nil {
+		return session.DaemonSession{}, ErrNotLimited
 	}
 	now := r.clock()
 	if at.IsZero() {
 		at = now
 	}
 	if at.After(now.Add(MaxAhead)) {
-		return wire.DaemonSession{}, ErrBadTime
+		return session.DaemonSession{}, ErrBadTime
 	}
-	r.book.UpdateLimit(id, func(l *wire.SessionLimit) {
-		l.Resume = wire.LimitPlanned
+	r.book.UpdateLimit(id, func(l *session.SessionLimit) {
+		l.Resume = session.LimitPlanned
 		l.ResumeAt = copyTimePtr(&at)
 	})
 	s2, ok := r.book.Get(id)
 	if !ok || s2.Limit == nil {
-		return wire.DaemonSession{}, ErrNoSession
+		return session.DaemonSession{}, ErrNoSession
 	}
 	oldPID := planID(id, s.Limit)
 	pid := planID(id, s2.Limit)
@@ -522,27 +527,27 @@ func (r *Resumer) ResumeAt(ctx context.Context, id string, at time.Time, by stri
 // PlanPace plans the resume of a session that the pace parked: at wake, with the continue prompt that the plugin
 // sends. The pace needs neither the After limit switch nor the Keep going switch. It writes no row: the Waker
 // writes the pace rows.
-func (r *Resumer) PlanPace(id string, wake time.Time, text string) (wire.DaemonSession, error) {
+func (r *Resumer) PlanPace(id string, wake time.Time, text string) (session.DaemonSession, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s, ok := r.book.Get(id)
 	if !ok {
-		return wire.DaemonSession{}, ErrNoSession
+		return session.DaemonSession{}, ErrNoSession
 	}
-	if s.State != wire.PhaseLimited || s.Limit == nil {
-		return wire.DaemonSession{}, ErrNotLimited
+	if s.State != session.PhaseLimited || s.Limit == nil {
+		return session.DaemonSession{}, ErrNotLimited
 	}
 	now := r.clock()
 	if wake.IsZero() {
 		wake = now
 	}
 	if wake.After(now.Add(MaxAhead)) {
-		return wire.DaemonSession{}, ErrBadTime
+		return session.DaemonSession{}, ErrBadTime
 	}
 	cap := r.settings.Get().LimitResume().Cap
-	r.book.UpdateLimit(id, func(l *wire.SessionLimit) { l.Resume, l.ResumeAt, l.Cap = wire.LimitPlanned, &wake, cap })
+	r.book.UpdateLimit(id, func(l *session.SessionLimit) { l.Resume, l.ResumeAt, l.Cap = session.LimitPlanned, &wake, cap })
 	if s, ok = r.book.Get(id); !ok || s.Limit == nil {
-		return wire.DaemonSession{}, ErrNoSession
+		return session.DaemonSession{}, ErrNoSession
 	}
 	delete(r.resumed, id)
 	r.sent[id] = text
@@ -557,7 +562,7 @@ func (r *Resumer) Expect(id, text string) {
 	r.sent[id] = text
 }
 
-func (r *Resumer) limitedRow(ctx context.Context, session string, l *wire.SessionLimit, now time.Time) {
+func (r *Resumer) limitedRow(ctx context.Context, sid string, l *session.SessionLimit, now time.Time) {
 	if r.events == nil {
 		return
 	}
@@ -577,27 +582,27 @@ func (r *Resumer) limitedRow(ctx context.Context, session string, l *wire.Sessio
 	}
 	summary := base
 	switch l.Resume {
-	case wire.LimitPlanned:
+	case session.LimitPlanned:
 		if l.ResumeAt != nil {
 			pl["resumeAt"] = l.ResumeAt.UTC()
 			summary = fmt.Sprintf("%s, resume planned at %s", base, l.ResumeAt.UTC().Format(time.RFC3339))
 		}
-	case wire.LimitUnknownReset:
+	case session.LimitUnknownReset:
 		summary = "Usage limit, reset time unknown"
-	case wire.LimitOutOfRange:
+	case session.LimitOutOfRange:
 		summary = base + ", reset time out of range"
-	case wire.LimitOff:
+	case session.LimitOff:
 		summary = base + ", auto-resume off"
-	case wire.LimitStopped:
+	case session.LimitStopped:
 		summary = fmt.Sprintf("%s, stopped after %d in a row", base, l.Cap)
 	}
 	payload, _ := json.Marshal(pl)
-	id := fmt.Sprintf("limit:%s:%s:limited:%d", session, resetsKey(l.ResetsAt), l.InRow)
-	r.events.AddSession(ctx, session, wire.EventDraft{ID: id, At: now, Kind: wire.KindSessionLimited, ActorType: wire.ActorSystem,
-		Actor: "auto-resume", Via: "hook", Summary: wire.Clip(summary, wire.MaxEventSummary), Payload: payload})
+	id := fmt.Sprintf("limit:%s:%s:limited:%d", sid, resetsKey(l.ResetsAt), l.InRow)
+	r.events.AddSession(ctx, sid, event.Draft{ID: id, At: now, Kind: session.KindSessionLimited, ActorType: event.ActorSystem,
+		Actor: "auto-resume", Via: "hook", Summary: app.Clip(summary, event.MaxSummary), Payload: payload})
 }
 
-func (r *Resumer) resumedRow(ctx context.Context, session string, l *wire.SessionLimit, text string, now time.Time) {
+func (r *Resumer) resumedRow(ctx context.Context, sid string, l *session.SessionLimit, text string, now time.Time) {
 	if r.events == nil {
 		return
 	}
@@ -618,19 +623,19 @@ func (r *Resumer) resumedRow(ctx context.Context, session string, l *wire.Sessio
 		pl["cap"] = cap
 	}
 	if text != "" {
-		pl["text"] = wire.Clip(text, wire.MaxKeepGoingReply)
+		pl["text"] = app.Clip(text, session.MaxKeepGoingReply)
 	}
 	summary := "Usage limit, resumed"
 	if resetsAt != nil {
 		summary = fmt.Sprintf("Usage limit, resumed after %d s", waited)
 	}
 	payload, _ := json.Marshal(pl)
-	id := fmt.Sprintf("limit:%s:%s:resumed:%d", session, resetsKey(resetsAt), inRow)
-	r.events.AddSession(ctx, session, wire.EventDraft{ID: id, At: now, Kind: wire.KindSessionResumed, ActorType: wire.ActorSystem,
+	id := fmt.Sprintf("limit:%s:%s:resumed:%d", sid, resetsKey(resetsAt), inRow)
+	r.events.AddSession(ctx, sid, event.Draft{ID: id, At: now, Kind: session.KindSessionResumed, ActorType: event.ActorSystem,
 		Actor: "auto-resume", Via: "hook", Summary: summary, Payload: payload})
 }
 
-func (r *Resumer) plannedRow(ctx context.Context, session string, l *wire.SessionLimit, at time.Time, by string, now time.Time) {
+func (r *Resumer) plannedRow(ctx context.Context, sid string, l *session.SessionLimit, at time.Time, by string, now time.Time) {
 	if r.events == nil {
 		return
 	}
@@ -639,13 +644,13 @@ func (r *Resumer) plannedRow(ctx context.Context, session string, l *wire.Sessio
 		pl["by"] = by
 	}
 	payload, _ := json.Marshal(pl)
-	id := fmt.Sprintf("limit:%s:%s:planned:%d", session, resetsKey(l.ResetsAt), at.Unix())
+	id := fmt.Sprintf("limit:%s:%s:planned:%d", sid, resetsKey(l.ResetsAt), at.Unix())
 	summary := "Resume planned at " + at.UTC().Format(time.RFC3339)
-	r.events.AddSession(ctx, session, wire.EventDraft{ID: id, At: now, Kind: wire.KindSessionResumePlanned, ActorType: wire.ActorHuman,
+	r.events.AddSession(ctx, sid, event.Draft{ID: id, At: now, Kind: session.KindSessionResumePlanned, ActorType: event.ActorHuman,
 		Via: "app", Summary: summary, Payload: payload})
 }
 
-func (r *Resumer) canceledRow(ctx context.Context, session, reason string, resetsAt *time.Time, now time.Time) {
+func (r *Resumer) canceledRow(ctx context.Context, sid, reason string, resetsAt *time.Time, now time.Time) {
 	if r.events == nil {
 		return
 	}
@@ -654,7 +659,7 @@ func (r *Resumer) canceledRow(ctx context.Context, session, reason string, reset
 		pl["resetsAt"] = resetsAt.UTC()
 	}
 	payload, _ := json.Marshal(pl)
-	id := fmt.Sprintf("limit:%s:%s:canceled", session, resetsKey(resetsAt))
+	id := fmt.Sprintf("limit:%s:%s:canceled", sid, resetsKey(resetsAt))
 	summary := "Resume canceled"
 	switch reason {
 	case "prompt":
@@ -666,37 +671,6 @@ func (r *Resumer) canceledRow(ctx context.Context, session, reason string, reset
 	case "failed":
 		summary = "Resume canceled: the resume did not go through"
 	}
-	r.events.AddSession(ctx, session, wire.EventDraft{ID: id, At: now, Kind: wire.KindSessionResumeCanceled, ActorType: wire.ActorSystem,
+	r.events.AddSession(ctx, sid, event.Draft{ID: id, At: now, Kind: session.KindSessionResumeCanceled, ActorType: event.ActorSystem,
 		Actor: "auto-resume", Via: "daemon", Summary: summary, Payload: payload})
-}
-
-// Routes gives the resume route of the local API.
-func (r *Resumer) Routes() []server.Route {
-	return []server.Route{{Pattern: "POST /v1/sessions/{id}/resume", Access: server.Member, Handle: r.serveResume}}
-}
-
-func (r *Resumer) serveResume(w http.ResponseWriter, req *http.Request) {
-	var body wire.ResumeRequest
-	if err := server.ReadJSON(req, maxBody, &body); err != nil && !errors.Is(err, io.EOF) {
-		server.WriteError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	now := r.clock()
-	at, by := now, "now"
-	if body.At != nil {
-		at, by = *body.At, "at"
-	}
-	s, err := r.ResumeAt(req.Context(), req.PathValue("id"), at, by)
-	switch {
-	case errors.Is(err, ErrNoSession):
-		server.WriteError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, ErrNotLimited):
-		server.WriteError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, ErrBadTime):
-		server.WriteError(w, http.StatusBadRequest, err.Error())
-	case err != nil:
-		server.Fail(w, err)
-	default:
-		server.WriteJSON(w, http.StatusOK, s)
-	}
 }

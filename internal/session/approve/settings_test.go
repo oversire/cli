@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 var t0 = time.Date(2026, 12, 13, 9, 30, 0, 0, time.UTC)
@@ -21,7 +21,7 @@ func newStore(t *testing.T) (*Store, string) {
 
 func TestLoadMissingGivesDefaults(t *testing.T) {
 	got, err := Load(filepath.Join(t.TempDir(), "none.json"))
-	if err != nil || !reflect.DeepEqual(got, wire.DefaultApprovalSettings()) {
+	if err != nil || !reflect.DeepEqual(got, session.DefaultApprovalSettings()) {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 	if got.AutoApprove {
@@ -32,9 +32,11 @@ func TestLoadMissingGivesDefaults(t *testing.T) {
 func TestLoadBadFileGivesDefaultsAndError(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "approvals.json")
 	for _, body := range []string{"{not json", `{"revision":3,"keepGoing":{"afterSec":60,"reply":"x","limit":3}}`} {
-		os.WriteFile(path, []byte(body), 0o600)
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		got, err := Load(path)
-		if err == nil || !reflect.DeepEqual(got, wire.DefaultApprovalSettings()) {
+		if err == nil || !reflect.DeepEqual(got, session.DefaultApprovalSettings()) {
 			t.Fatalf("%s: got %+v, %v", body, got, err)
 		}
 	}
@@ -76,11 +78,11 @@ func TestPutStale(t *testing.T) {
 
 func TestPutInvalid(t *testing.T) {
 	s, path := newStore(t)
-	for name, f := range map[string]func(*wire.ApprovalSettings){
-		"afterSec": func(v *wire.ApprovalSettings) { v.KeepGoing.AfterSec = 60 },
-		"limit":    func(v *wire.ApprovalSettings) { v.KeepGoing.Limit = 2 },
-		"newline":  func(v *wire.ApprovalSettings) { v.KeepGoing.Reply = "a\nb" },
-		"empty":    func(v *wire.ApprovalSettings) { v.KeepGoing.Reply = "" },
+	for name, f := range map[string]func(*session.ApprovalSettings){
+		"afterSec": func(v *session.ApprovalSettings) { v.KeepGoing.AfterSec = 60 },
+		"limit":    func(v *session.ApprovalSettings) { v.KeepGoing.Limit = 2 },
+		"newline":  func(v *session.ApprovalSettings) { v.KeepGoing.Reply = "a\nb" },
+		"empty":    func(v *session.ApprovalSettings) { v.KeepGoing.Reply = "" },
 	} {
 		next := s.Get()
 		f(&next)
@@ -95,7 +97,7 @@ func TestPutInvalid(t *testing.T) {
 
 func TestCopyOnlyWhenDifferent(t *testing.T) {
 	s, path := newStore(t)
-	home := wire.DefaultApprovalSettings()
+	home := session.DefaultApprovalSettings()
 	home.Revision, home.UpdatedAt, home.UpdatedBy, home.AutoApprove = 5, &t0, "app@mini", true
 	if changed, err := s.Copy(home); err != nil || !changed {
 		t.Fatalf("first copy: %v %v", changed, err)

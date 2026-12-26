@@ -4,17 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
-	"github.com/oversire/cli/approve"
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/session"
-	sessionhooks "github.com/oversire/cli/internal/session/hooks"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session/approve"
+	"github.com/oversire/cli/internal/session/hooks"
 )
 
 var resumeNow = time.Date(2026, 12, 20, 17, 0, 0, 0, time.UTC)
@@ -30,7 +32,7 @@ type resumeRig struct {
 
 func newResumeRig(t *testing.T) *resumeRig {
 	t.Helper()
-	set := wire.DefaultApprovalSettings()
+	set := session.DefaultApprovalSettings()
 	r := &resumeRig{set: &fakeSettings{set}, rows: &fakeRows{}, now: resumeNow,
 		sw: approve.NewSwitches(filepath.Join(t.TempDir(), "switches.json"))}
 	r.book = session.NewBook("mbp", "", nil, func() time.Time { return r.now })
@@ -41,61 +43,61 @@ func newResumeRig(t *testing.T) *resumeRig {
 func ptr[T any](v T) *T { return &v }
 
 func (r *resumeRig) applyLimited(id string, resets *time.Time) {
-	st := wire.PhaseLimited
-	var limit *wire.SessionLimit
+	st := session.PhaseLimited
+	var limit *session.SessionLimit
 	if resets == nil {
-		limit = &wire.SessionLimit{Provider: "zai-coding-plan", Code: "1308", Message: "limit"}
+		limit = &session.SessionLimit{Provider: "zai-coding-plan", Code: "1308", Message: "limit"}
 	} else {
-		limit = &wire.SessionLimit{Provider: "zai-coding-plan", Code: "1308", Message: "limit", ResetsAt: ptr(*resets)}
+		limit = &session.SessionLimit{Provider: "zai-coding-plan", Code: "1308", Message: "limit", ResetsAt: ptr(*resets)}
 	}
-	r.book.Apply(session.Patch{ID: id, Source: session.FromHook, At: r.now, Runtime: ptr(wire.RuntimeCLI), Harness: ptr("opencode"),
+	r.book.Apply(session.Patch{ID: id, Source: session.FromHook, At: r.now, Runtime: ptr(agent.RuntimeCLI), Harness: ptr("opencode"),
 		Cwd: ptr("/work"), State: &st, Limit: limit})
 }
 
-func (r *resumeRig) stopFailure(session, instance string) {
+func (r *resumeRig) stopFailure(sid, instance string) {
 	raw, _ := json.Marshal(map[string]any{"hook_event_name": "StopFailure", "instance": instance})
-	r.res.OnHook(sessionhooks.Event{Harness: "opencode", Name: "StopFailure", Payload: raw, Session: session})
+	r.res.OnHook(hooks.Event{Harness: "opencode", Name: "StopFailure", Payload: raw, Session: sid})
 }
 
-func (r *resumeRig) limit(session string, resets *time.Time, instance string) {
-	r.applyLimited(session, resets)
-	r.stopFailure(session, instance)
+func (r *resumeRig) limit(sid string, resets *time.Time, instance string) {
+	r.applyLimited(sid, resets)
+	r.stopFailure(sid, instance)
 }
 
-func (r *resumeRig) nextLimit(session string, resets time.Time, instance string) {
-	r.applyLimited(session, &resets)
-	r.stopFailure(session, instance)
+func (r *resumeRig) nextLimit(sid string, resets time.Time, instance string) {
+	r.applyLimited(sid, &resets)
+	r.stopFailure(sid, instance)
 }
 
-func (r *resumeRig) answerResume(session, instance string) wire.HookAnswer {
-	sid := strings.TrimPrefix(session, "cli:")
+func (r *resumeRig) answerResume(id, instance string) session.HookAnswer {
+	sid := strings.TrimPrefix(id, "cli:")
 	raw, _ := json.Marshal(map[string]any{"hook_event_name": "LimitResume", "session_id": sid, "instance": instance})
-	return r.res.Answer(sessionhooks.Event{Harness: "opencode", Name: "LimitResume", Payload: raw, Session: session})
+	return r.res.Answer(hooks.Event{Harness: "opencode", Name: "LimitResume", Payload: raw, Session: id})
 }
 
-func (r *resumeRig) answerPending(harness, instance, dir string) wire.HookAnswer {
+func (r *resumeRig) answerPending(harness, instance, dir string) session.HookAnswer {
 	raw, _ := json.Marshal(map[string]any{"hook_event_name": "LimitPending", "instance": instance, "directory": dir})
-	return r.res.Answer(sessionhooks.Event{Harness: harness, Name: "LimitPending", Payload: raw})
+	return r.res.Answer(hooks.Event{Harness: harness, Name: "LimitPending", Payload: raw})
 }
 
-func (r *resumeRig) prompt(session, text string, own bool) {
+func (r *resumeRig) prompt(sid, text string, own bool) {
 	raw, _ := json.Marshal(map[string]any{"hook_event_name": "UserPromptSubmit", "prompt": text})
-	r.res.OnHook(sessionhooks.Event{Harness: "opencode", Name: "UserPromptSubmit", Payload: raw, Session: session, Own: own})
+	r.res.OnHook(hooks.Event{Harness: "opencode", Name: "UserPromptSubmit", Payload: raw, Session: sid, Own: own})
 }
 
-func (r *resumeRig) resumed(session string, ok bool, errText string) {
+func (r *resumeRig) resumed(sid string, ok bool, errText string) {
 	raw, _ := json.Marshal(map[string]any{"hook_event_name": "LimitResumed", "resume_id": "p1", "ok": ok, "error": errText})
-	r.res.OnHook(sessionhooks.Event{Harness: "opencode", Name: "LimitResumed", Payload: raw, Session: session})
+	r.res.OnHook(hooks.Event{Harness: "opencode", Name: "LimitResumed", Payload: raw, Session: sid})
 }
 
 func (r *resumeRig) stop(sid string) {
-	st, reason := wire.PhaseDone, wire.ReasonTurnEnd
+	st, reason := session.PhaseDone, session.ReasonTurnEnd
 	r.book.Apply(session.Patch{ID: sid, Source: session.FromHook, At: r.now, State: &st, Reason: &reason})
 	raw := []byte(`{"hook_event_name":"Stop","is_interrupt":false}`)
-	r.res.OnHook(sessionhooks.Event{Harness: "opencode", Name: "Stop", Payload: raw, Session: sid})
+	r.res.OnHook(hooks.Event{Harness: "opencode", Name: "Stop", Payload: raw, Session: sid})
 }
 
-func (r *resumeRig) lastRow(t *testing.T) wire.EventDraft {
+func (r *resumeRig) lastRow(t *testing.T) event.Draft {
 	t.Helper()
 	if len(r.rows.got) == 0 {
 		t.Fatal("no rows")
@@ -108,16 +110,16 @@ func TestResumePlannedAtResetPlusOneMinute(t *testing.T) {
 	resets := resumeNow.Add(44*time.Minute + 3*time.Second)
 	r.limit("s1", &resets, "inst-1")
 	s, _ := r.book.Get("s1")
-	if s.State != wire.PhaseLimited || s.Limit == nil {
+	if s.State != session.PhaseLimited || s.Limit == nil {
 		t.Fatalf("session %+v", s)
 	}
 	l := s.Limit
 	wantAt := resets.Add(time.Minute)
-	if l.Resume != wire.LimitPlanned || l.ResumeAt == nil || !l.ResumeAt.Equal(wantAt) || l.InRow != 0 || l.Cap != 3 {
+	if l.Resume != session.LimitPlanned || l.ResumeAt == nil || !l.ResumeAt.Equal(wantAt) || l.InRow != 0 || l.Cap != 3 {
 		t.Fatalf("limit %+v", l)
 	}
 	row := r.lastRow(t)
-	if row.Kind != wire.KindSessionLimited || row.ActorType != wire.ActorSystem || row.Actor != "auto-resume" || row.Via != "hook" {
+	if row.Kind != session.KindSessionLimited || row.ActorType != event.ActorSystem || row.Actor != "auto-resume" || row.Via != "hook" {
 		t.Fatalf("row %+v", row)
 	}
 	wantID := "limit:s1:" + itoa(resets.Unix()) + ":limited:0"
@@ -129,13 +131,58 @@ func TestResumePlannedAtResetPlusOneMinute(t *testing.T) {
 	if pl["resume"] != "planned" || pl["provider"] != "zai-coding-plan" || pl["code"] != "1308" || pl["resumeAt"] != wantAt.Format(time.RFC3339) || pl["inRow"] != 0.0 || pl["cap"] != 3.0 {
 		t.Fatalf("payload %v", pl)
 	}
-	cat, err := wire.LoadEventCatalog()
+	checkRow(t, row)
+}
+
+// checkRow checks a row with the entry of its kind in the event catalog.
+func checkRow(t *testing.T, d event.Draft) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "contract", "schema", "event-kinds.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := cat.Problems(row); len(p) > 0 {
-		t.Fatalf("row problems: %v", p)
+	var cat struct {
+		Kinds []struct {
+			Kind       string            `json:"kind"`
+			Private    bool              `json:"private"`
+			ActorTypes []event.ActorType `json:"actorTypes"`
+			Payload    struct {
+				Properties map[string]json.RawMessage `json:"properties"`
+				Required   []string                   `json:"required"`
+			} `json:"payload"`
+		} `json:"kinds"`
 	}
+	got := map[string]any{}
+	if err := json.Unmarshal(data, &cat); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(d.Payload, &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range cat.Kinds {
+		if k.Kind != d.Kind {
+			continue
+		}
+		if !slices.Contains(k.ActorTypes, d.ActorType) || k.Private != d.Private {
+			t.Errorf("%s: actor type %s, private %v", d.Kind, d.ActorType, d.Private)
+		}
+		for name := range got {
+			if _, ok := k.Payload.Properties[name]; !ok {
+				t.Errorf("%s: payload field %q is not in the schema", d.Kind, name)
+			}
+		}
+		for _, name := range k.Payload.Required {
+			if _, ok := got[name]; !ok {
+				t.Errorf("%s: payload needs %s", d.Kind, name)
+			}
+		}
+		// The limits of event.json.
+		if utf8.RuneCountInString(d.Summary) > event.MaxSummary || len(d.Payload) > 4096 {
+			t.Errorf("%s: the summary or the payload is too long", d.Kind)
+		}
+		return
+	}
+	t.Errorf("kind %s is not in the catalog", d.Kind)
 }
 
 func itoa(n int64) string {
@@ -147,7 +194,7 @@ func TestUnknownResetPlansNothing(t *testing.T) {
 	r := newResumeRig(t)
 	r.limit("s1", nil, "inst-1")
 	s, _ := r.book.Get("s1")
-	if s.Limit.Resume != wire.LimitUnknownReset || s.Limit.ResumeAt != nil {
+	if s.Limit.Resume != session.LimitUnknownReset || s.Limit.ResumeAt != nil {
 		t.Fatalf("limit %+v", s.Limit)
 	}
 	if ans := r.answerResume("s1", "inst-1"); ans.Resume == nil || ans.Resume.Go || ans.Resume.Drop {
@@ -164,7 +211,7 @@ func TestPastResetPlansNothing(t *testing.T) {
 	resets := resumeNow.Add(-time.Minute)
 	r.limit("s1", &resets, "inst-1")
 	s, _ := r.book.Get("s1")
-	if s.Limit.Resume != wire.LimitOutOfRange || s.Limit.ResumeAt != nil {
+	if s.Limit.Resume != session.LimitOutOfRange || s.Limit.ResumeAt != nil {
 		t.Fatalf("limit %+v", s.Limit)
 	}
 	if ans := r.answerResume("s1", "inst-1"); ans.Resume == nil || ans.Resume.Go {
@@ -177,25 +224,25 @@ func TestFarResetPlansNothing(t *testing.T) {
 	resets := resumeNow.Add(8 * 24 * time.Hour)
 	r.limit("s1", &resets, "inst-1")
 	s, _ := r.book.Get("s1")
-	if s.Limit.Resume != wire.LimitOutOfRange || s.Limit.ResumeAt != nil {
+	if s.Limit.Resume != session.LimitOutOfRange || s.Limit.ResumeAt != nil {
 		t.Fatalf("limit %+v", s.Limit)
 	}
 }
 
 func TestGlobalAfterLimitOffPlansNothing(t *testing.T) {
 	r := newResumeRig(t)
-	r.set.s.AfterLimit = &wire.AfterLimitSettings{On: false, WaitSec: 60, Text: "continue", Cap: 3}
+	r.set.s.AfterLimit = &session.AfterLimitSettings{On: false, WaitSec: 60, Text: "continue", Cap: 3}
 	resets := resumeNow.Add(time.Hour)
 	r.limit("s1", &resets, "inst-1")
 	s, _ := r.book.Get("s1")
-	if s.Limit.Resume != wire.LimitOff || s.Limit.ResumeAt != nil {
+	if s.Limit.Resume != session.LimitOff || s.Limit.ResumeAt != nil {
 		t.Fatalf("limit %+v", s.Limit)
 	}
 }
 
 func TestWaitAndTextFromSettings(t *testing.T) {
 	r := newResumeRig(t)
-	r.set.s.AfterLimit = &wire.AfterLimitSettings{On: true, WaitSec: 300, Text: "go on", Cap: 3}
+	r.set.s.AfterLimit = &session.AfterLimitSettings{On: true, WaitSec: 300, Text: "go on", Cap: 3}
 	resets := resumeNow.Add(time.Hour)
 	r.limit("s1", &resets, "inst-1")
 	s, _ := r.book.Get("s1")
@@ -211,7 +258,7 @@ func TestWaitAndTextFromSettings(t *testing.T) {
 
 func TestCapFromSettings(t *testing.T) {
 	r := newResumeRig(t)
-	r.set.s.AfterLimit = &wire.AfterLimitSettings{On: true, WaitSec: 60, Text: "continue", Cap: 1}
+	r.set.s.AfterLimit = &session.AfterLimitSettings{On: true, WaitSec: 60, Text: "continue", Cap: 1}
 	resets := resumeNow.Add(time.Hour)
 	r.limit("s1", &resets, "inst-1")
 	s, _ := r.book.Get("s1")
@@ -226,7 +273,7 @@ func TestCapFromSettings(t *testing.T) {
 	}
 	r.nextLimit("s1", resets.Add(time.Hour), "inst-1")
 	s, _ = r.book.Get("s1")
-	if s.Limit.Resume != wire.LimitStopped || s.Limit.ResumeAt != nil || s.Limit.Cap != 1 {
+	if s.Limit.Resume != session.LimitStopped || s.Limit.ResumeAt != nil || s.Limit.Cap != 1 {
 		t.Fatalf("limit %+v", s.Limit)
 	}
 }
@@ -238,11 +285,11 @@ func TestResumeNowPlansAtNow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Limit.Resume != wire.LimitPlanned || s.Limit.ResumeAt == nil || !s.Limit.ResumeAt.Equal(r.now) {
+	if s.Limit.Resume != session.LimitPlanned || s.Limit.ResumeAt == nil || !s.Limit.ResumeAt.Equal(r.now) {
 		t.Fatalf("limit %+v", s.Limit)
 	}
 	row := r.lastRow(t)
-	if row.Kind != wire.KindSessionResumePlanned || row.ActorType != wire.ActorHuman {
+	if row.Kind != session.KindSessionResumePlanned || row.ActorType != event.ActorHuman {
 		t.Fatalf("row %+v", row)
 	}
 	if row.ID != "limit:s1:-:planned:"+itoa(r.now.Unix()) || row.Summary != "Resume planned at "+r.now.Format(time.RFC3339) {
@@ -253,10 +300,7 @@ func TestResumeNowPlansAtNow(t *testing.T) {
 	if pl["by"] != "now" || pl["resumeAt"] != r.now.Format(time.RFC3339) {
 		t.Fatalf("payload %v", pl)
 	}
-	cat, _ := wire.LoadEventCatalog()
-	if p := cat.Problems(row); len(p) > 0 {
-		t.Fatalf("problems %v", p)
-	}
+	checkRow(t, row)
 	ans := r.answerResume("s1", "inst-1")
 	if ans.Resume == nil || !ans.Resume.Go || ans.Resume.Text != "continue" {
 		t.Fatalf("answer %+v", ans)
@@ -268,8 +312,8 @@ func TestResumeNowRefusesANotLimitedSession(t *testing.T) {
 	if _, err := r.res.ResumeAt(context.Background(), "nope", r.now, "now"); !errors.Is(err, ErrNoSession) {
 		t.Fatalf("unknown session: %v", err)
 	}
-	st := wire.PhaseWorking
-	r.book.Apply(session.Patch{ID: "s1", Source: session.FromHook, At: r.now, Runtime: ptr(wire.RuntimeCLI), State: &st})
+	st := session.PhaseWorking
+	r.book.Apply(session.Patch{ID: "s1", Source: session.FromHook, At: r.now, Runtime: ptr(agent.RuntimeCLI), State: &st})
 	if _, err := r.res.ResumeAt(context.Background(), "s1", r.now, "now"); !errors.Is(err, ErrNotLimited) {
 		t.Fatalf("not limited: %v", err)
 	}
@@ -283,45 +327,6 @@ func TestLimitResumeDropsAClearedSession(t *testing.T) {
 	ans := r.answerResume("s1", "inst-1")
 	if ans.Resume == nil || !ans.Resume.Drop || ans.Resume.Go {
 		t.Fatalf("answer %+v", ans)
-	}
-}
-
-func TestResumeRoute(t *testing.T) {
-	r := newResumeRig(t)
-	mux := http.NewServeMux()
-	for _, rt := range r.res.Routes() {
-		mux.HandleFunc(rt.Pattern, rt.Handle)
-	}
-	post := func(path, body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
-		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, req)
-		return w
-	}
-	resets := resumeNow.Add(time.Hour)
-	r.limit("s1", &resets, "inst-1")
-	w := post("/v1/sessions/s1/resume", `{}`)
-	var s wire.DaemonSession
-	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &s) != nil || s.Limit == nil || s.Limit.Resume != wire.LimitPlanned || s.Limit.ResumeAt == nil || !s.Limit.ResumeAt.Equal(resumeNow) {
-		t.Fatalf("%d %s", w.Code, w.Body)
-	}
-	if w := post("/v1/sessions/none/resume", `{}`); w.Code != http.StatusNotFound {
-		t.Fatalf("404: %d %s", w.Code, w.Body)
-	}
-	st := wire.PhaseDone
-	r.book.Apply(session.Patch{ID: "s2", Source: session.FromHook, At: r.now, Runtime: ptr(wire.RuntimeCLI), State: &st})
-	if w := post("/v1/sessions/s2/resume", `{}`); w.Code != http.StatusConflict {
-		t.Fatalf("409: %d %s", w.Code, w.Body)
-	}
-	far := resumeNow.Add(8 * 24 * time.Hour).Format(time.RFC3339)
-	if w := post("/v1/sessions/s1/resume", `{"at":"`+far+`"}`); w.Code != http.StatusBadRequest {
-		t.Fatalf("400: %d %s", w.Code, w.Body)
-	}
-	at := resumeNow.Add(30 * time.Minute).Format(time.RFC3339)
-	if w := post("/v1/sessions/s1/resume", `{"at":"`+at+`"}`); w.Code != http.StatusOK {
-		t.Fatalf("at: %d %s", w.Code, w.Body)
-	} else if json.Unmarshal(w.Body.Bytes(), &s) != nil || s.Limit.ResumeAt == nil || s.Limit.ResumeAt.Format(time.RFC3339) != at {
-		t.Fatalf("at body %s", w.Body)
 	}
 }
 
@@ -363,7 +368,7 @@ func TestHumanPromptCancelsResume(t *testing.T) {
 		t.Fatalf("limit stays %+v", s.Limit)
 	}
 	row := r.lastRow(t)
-	if row.Kind != wire.KindSessionResumeCanceled || row.ActorType != wire.ActorSystem || row.Via != "daemon" {
+	if row.Kind != session.KindSessionResumeCanceled || row.ActorType != event.ActorSystem || row.Via != "daemon" {
 		t.Fatalf("row %+v", row)
 	}
 	var pl map[string]any
@@ -371,10 +376,7 @@ func TestHumanPromptCancelsResume(t *testing.T) {
 	if pl["reason"] != "prompt" || row.ID != "limit:s1:"+itoa(resets.Unix())+":canceled" || row.Summary != "Resume canceled: you sent a prompt" {
 		t.Fatalf("row %+v payload %v", row, pl)
 	}
-	cat, _ := wire.LoadEventCatalog()
-	if p := cat.Problems(row); len(p) > 0 {
-		t.Fatalf("problems %v", p)
-	}
+	checkRow(t, row)
 }
 
 func TestOwnResumePromptKeepsTheCount(t *testing.T) {
@@ -387,18 +389,18 @@ func TestOwnResumePromptKeepsTheCount(t *testing.T) {
 	if ans := r.answerResume(sid, "inst-1"); ans.Resume == nil || !ans.Resume.Go {
 		t.Fatalf("answer %+v", ans)
 	}
-	g := sessionhooks.NewIngest(r.book, nil).WithEvents(r.rows).
+	g := hooks.NewIngest(r.book, nil).WithEvents(r.rows).
 		WithPromptSource(func(s, p string) bool { return r.res.FromResume(s, p) }).AlsoTo(r.res)
 	raw := []byte(`{"hook_event_name":"UserPromptSubmit","session_id":"s1","cwd":"/work","prompt":"continue"}`)
 	if _, err := g.Ingest(context.Background(), "opencode", session.HookCall{Payload: raw}); err != nil {
 		t.Fatal(err)
 	}
 	s, _ = r.book.Get(sid)
-	if s.Limit == nil || s.Limit.InRow != 1 || s.Limit.Resume != wire.LimitSent || s.Limit.ResumeAt != nil {
+	if s.Limit == nil || s.Limit.InRow != 1 || s.Limit.Resume != session.LimitSent || s.Limit.ResumeAt != nil {
 		t.Fatalf("limit %+v", s.Limit)
 	}
 	for _, d := range r.rows.got {
-		if d.Kind == wire.KindPromptSubmitted {
+		if d.Kind == session.KindPromptSubmitted {
 			t.Fatalf("own prompt wrote a row: %+v", d)
 		}
 	}
@@ -410,11 +412,11 @@ func TestSwitchOffCancelsResume(t *testing.T) {
 	r.limit("s1", &resets, "inst-1")
 	r.res.Switched(context.Background(), "s1", false)
 	s, _ := r.book.Get("s1")
-	if s.Limit == nil || s.Limit.Resume != wire.LimitOff || s.Limit.ResumeAt != nil {
+	if s.Limit == nil || s.Limit.Resume != session.LimitOff || s.Limit.ResumeAt != nil {
 		t.Fatalf("limit %+v", s.Limit)
 	}
 	row := r.lastRow(t)
-	if row.Kind != wire.KindSessionResumeCanceled || !strings.Contains(string(row.Payload), `"reason":"off"`) {
+	if row.Kind != session.KindSessionResumeCanceled || !strings.Contains(string(row.Payload), `"reason":"off"`) {
 		t.Fatalf("row %+v", row)
 	}
 }
@@ -427,7 +429,7 @@ func TestSwitchOnPlansAgain(t *testing.T) {
 	r.res.Switched(context.Background(), "s1", true)
 	s, _ := r.book.Get("s1")
 	want := resets.Add(time.Minute)
-	if s.Limit == nil || s.Limit.Resume != wire.LimitPlanned || s.Limit.ResumeAt == nil || !s.Limit.ResumeAt.Equal(want) {
+	if s.Limit == nil || s.Limit.Resume != session.LimitPlanned || s.Limit.ResumeAt == nil || !s.Limit.ResumeAt.Equal(want) {
 		t.Fatalf("limit %+v", s.Limit)
 	}
 	r.now = want
@@ -442,7 +444,7 @@ func TestCapStopsAfterThreeInARow(t *testing.T) {
 	r.limit("s1", &resets, "inst-1")
 	for i := 0; i < 3; i++ {
 		s, _ := r.book.Get("s1")
-		if s.Limit.Resume != wire.LimitPlanned {
+		if s.Limit.Resume != session.LimitPlanned {
 			t.Fatalf("round %d: limit %+v", i, s.Limit)
 		}
 		r.now = *s.Limit.ResumeAt
@@ -454,11 +456,11 @@ func TestCapStopsAfterThreeInARow(t *testing.T) {
 		r.nextLimit("s1", resets, "inst-1")
 	}
 	s, _ := r.book.Get("s1")
-	if s.Limit.InRow != 3 || s.Limit.Resume != wire.LimitStopped || s.Limit.ResumeAt != nil {
+	if s.Limit.InRow != 3 || s.Limit.Resume != session.LimitStopped || s.Limit.ResumeAt != nil {
 		t.Fatalf("limit %+v", s.Limit)
 	}
 	row := r.lastRow(t)
-	if row.Kind != wire.KindSessionLimited || !strings.Contains(string(row.Payload), `"resume":"stopped"`) {
+	if row.Kind != session.KindSessionLimited || !strings.Contains(string(row.Payload), `"resume":"stopped"`) {
 		t.Fatalf("row %+v payload %s", row, row.Payload)
 	}
 }
@@ -482,7 +484,7 @@ func TestTurnEndResetsTheCount(t *testing.T) {
 	r.applyLimited("s1", &resets2)
 	r.stopFailure("s1", "inst-1")
 	s, _ = r.book.Get("s1")
-	if s.Limit.InRow != 0 || s.Limit.Resume != wire.LimitPlanned {
+	if s.Limit.InRow != 0 || s.Limit.Resume != session.LimitPlanned {
 		t.Fatalf("limit %+v", s.Limit)
 	}
 }
@@ -540,11 +542,11 @@ func TestFailedReportCancels(t *testing.T) {
 	_ = r.answerResume("s1", "inst-1")
 	r.resumed("s1", false, "prompt failed")
 	s, _ = r.book.Get("s1")
-	if s.Limit.Resume != wire.LimitFailed || s.Limit.ResumeAt != nil {
+	if s.Limit.Resume != session.LimitFailed || s.Limit.ResumeAt != nil {
 		t.Fatalf("limit %+v", s.Limit)
 	}
 	row := r.lastRow(t)
-	if row.Kind != wire.KindSessionResumeCanceled || !strings.Contains(string(row.Payload), `"reason":"failed"`) {
+	if row.Kind != session.KindSessionResumeCanceled || !strings.Contains(string(row.Payload), `"reason":"failed"`) {
 		t.Fatalf("row %+v payload %s", row, row.Payload)
 	}
 }
@@ -553,23 +555,23 @@ func TestResumeSurvivesADaemonRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions.json")
 	now := resumeNow
 	book := session.NewBook("mbp", path, nil, func() time.Time { return now })
-	set := &fakeSettings{wire.DefaultApprovalSettings()}
+	set := &fakeSettings{session.DefaultApprovalSettings()}
 	rows := &fakeRows{}
 	sw := approve.NewSwitches(filepath.Join(t.TempDir(), "switches.json"))
 	res := NewResumer(set, book, sw, rows, func() time.Time { return now })
 	resets := now.Add(time.Hour)
-	st := wire.PhaseLimited
-	book.Apply(session.Patch{ID: "s1", Source: session.FromHook, At: now, Runtime: ptr(wire.RuntimeCLI), Harness: ptr("opencode"), Cwd: ptr("/work"),
-		State: &st, Limit: &wire.SessionLimit{Provider: "zai-coding-plan", Code: "1308", Message: "limit", ResetsAt: &resets}})
+	st := session.PhaseLimited
+	book.Apply(session.Patch{ID: "s1", Source: session.FromHook, At: now, Runtime: ptr(agent.RuntimeCLI), Harness: ptr("opencode"), Cwd: ptr("/work"),
+		State: &st, Limit: &session.SessionLimit{Provider: "zai-coding-plan", Code: "1308", Message: "limit", ResetsAt: &resets}})
 	raw, _ := json.Marshal(map[string]any{"hook_event_name": "StopFailure", "instance": "inst-1"})
-	res.OnHook(sessionhooks.Event{Harness: "opencode", Name: "StopFailure", Payload: raw, Session: "s1"})
+	res.OnHook(hooks.Event{Harness: "opencode", Name: "StopFailure", Payload: raw, Session: "s1"})
 	if err := book.Save(true); err != nil {
 		t.Fatal(err)
 	}
 	book2 := session.NewBook("mbp", path, nil, func() time.Time { return now })
 	res2 := NewResumer(set, book2, sw, rows, func() time.Time { return now })
 	raw, _ = json.Marshal(map[string]any{"hook_event_name": "LimitPending", "instance": "inst-2", "directory": "/work"})
-	ans := res2.Answer(sessionhooks.Event{Harness: "opencode", Name: "LimitPending", Payload: raw})
+	ans := res2.Answer(hooks.Event{Harness: "opencode", Name: "LimitPending", Payload: raw})
 	if len(ans.Sessions) != 1 || ans.Sessions[0] != "s1" {
 		t.Fatalf("sessions %v", ans.Sessions)
 	}
@@ -589,23 +591,20 @@ func TestResumedRowAndCatalog(t *testing.T) {
 	row := r.lastRow(t)
 	var pl map[string]any
 	_ = json.Unmarshal(row.Payload, &pl)
-	if row.Kind != wire.KindSessionResumed || row.Via != "hook" || pl["inRow"] != 1.0 || pl["text"] != "continue" || pl["waitedSec"] != 121.0 {
+	if row.Kind != session.KindSessionResumed || row.Via != "hook" || pl["inRow"] != 1.0 || pl["text"] != "continue" || pl["waitedSec"] != 121.0 {
 		t.Fatalf("row %+v payload %v", row, pl)
 	}
-	cat, _ := wire.LoadEventCatalog()
-	if p := cat.Problems(row); len(p) > 0 {
-		t.Fatalf("problems %v", p)
-	}
+	checkRow(t, row)
 }
 
 // paceLimited parks the session at the reserve of the pace, as the Waker does. The plan is not made.
 func (r *resumeRig) paceLimited(sid string, resets *time.Time) {
-	st := wire.PhaseLimited
-	limit := &wire.SessionLimit{Provider: wire.LimitProviderPace, Message: "Parked by pace: glm at 80%"}
+	st := session.PhaseLimited
+	limit := &session.SessionLimit{Provider: session.LimitProviderPace, Message: "Parked by pace: glm at 80%"}
 	if resets != nil {
 		limit.ResetsAt = ptr(*resets)
 	}
-	r.book.Apply(session.Patch{ID: sid, Source: session.FromPace, At: r.now, Runtime: ptr(wire.RuntimeCLI), Harness: ptr("opencode"),
+	r.book.Apply(session.Patch{ID: sid, Source: session.FromPace, At: r.now, Runtime: ptr(agent.RuntimeCLI), Harness: ptr("opencode"),
 		Cwd: ptr("/work"), State: &st, Limit: limit})
 }
 
@@ -618,7 +617,7 @@ func TestPlanPaceIsDueAtTheWake(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, _ := r.book.Get("s1")
-	if l := s.Limit; l.Resume != wire.LimitPlanned || l.ResumeAt == nil || !l.ResumeAt.Equal(wake) || l.Cap != 3 || !l.ResetsAt.Equal(resets) {
+	if l := s.Limit; l.Resume != session.LimitPlanned || l.ResumeAt == nil || !l.ResumeAt.Equal(wake) || l.Cap != 3 || !l.ResetsAt.Equal(resets) {
 		t.Fatalf("limit %+v", l)
 	}
 	if ans := r.answerResume("s1", "inst-1"); ans.Resume == nil || ans.Resume.Go {
@@ -641,8 +640,8 @@ func TestPlanPaceIsDueAtTheWake(t *testing.T) {
 			t.Errorf("%s: %v, want %v", c.id, err, c.want)
 		}
 	}
-	working := wire.PhaseWorking
-	r.book.Apply(session.Patch{ID: "s2", Source: session.FromHook, At: r.now, Runtime: ptr(wire.RuntimeCLI), State: &working})
+	working := session.PhaseWorking
+	r.book.Apply(session.Patch{ID: "s2", Source: session.FromHook, At: r.now, Runtime: ptr(agent.RuntimeCLI), State: &working})
 	if _, err := r.res.PlanPace("s2", wake, "x"); !errors.Is(err, ErrNotLimited) {
 		t.Fatalf("a working session: %v", err)
 	}
@@ -650,7 +649,7 @@ func TestPlanPaceIsDueAtTheWake(t *testing.T) {
 
 func TestPaceResumeIgnoresTheAfterLimitSwitch(t *testing.T) {
 	r := newResumeRig(t)
-	r.set.s.AfterLimit = &wire.AfterLimitSettings{On: false, WaitSec: 300, Text: "go on", Cap: 3}
+	r.set.s.AfterLimit = &session.AfterLimitSettings{On: false, WaitSec: 300, Text: "go on", Cap: 3}
 	if err := r.sw.Set("s1", false); err != nil {
 		t.Fatal(err)
 	}
@@ -694,7 +693,7 @@ func TestPaceResumedWritesNoSessionResumedRow(t *testing.T) {
 		r.resumed("s1", true, "")
 		var resumed int
 		for _, d := range r.rows.got {
-			if d.Kind == wire.KindSessionResumed {
+			if d.Kind == session.KindSessionResumed {
 				resumed++
 			}
 		}
@@ -714,7 +713,7 @@ func TestExpectedTextIsTheResume(t *testing.T) {
 	}
 	r.prompt("s1", text, false)
 	s, _ := r.book.Get("s1")
-	if s.Limit == nil || s.Limit.Resume != wire.LimitSent || s.Limit.InRow != 1 {
+	if s.Limit == nil || s.Limit.Resume != session.LimitSent || s.Limit.InRow != 1 {
 		t.Fatalf("limit %+v", s.Limit)
 	}
 	if len(r.rows.got) != 0 {

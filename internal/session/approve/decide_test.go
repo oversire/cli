@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 const groupCwd = "/x/.wt/t1/cli"
@@ -20,21 +20,21 @@ func edit(tool, field, p string) Request {
 	return Request{Tool: tool, Input: in, Cwd: groupCwd}
 }
 
-func on() wire.ApprovalSettings {
-	s := wire.DefaultApprovalSettings()
+func on() session.ApprovalSettings {
+	s := session.DefaultApprovalSettings()
 	s.AutoApprove = true
 	return s
 }
 
 func TestDecideOffGivesNone(t *testing.T) {
-	if d := Decide(wire.DefaultApprovalSettings(), bash("ls"), Env{}); d.Verdict != "" {
+	if d := Decide(session.DefaultApprovalSettings(), bash("ls"), Env{}); d.Verdict != "" {
 		t.Errorf("got %+v", d)
 	}
 }
 
 func TestWorktreeBashAllowed(t *testing.T) {
 	d := Decide(on(), bash("go test ./..."), Env{})
-	if d.Verdict != wire.VerdictAllowed || d.Rule != wire.RuleWorktreeBash {
+	if d.Verdict != session.VerdictAllowed || d.Rule != session.RuleWorktreeBash {
 		t.Errorf("got %+v", d)
 	}
 }
@@ -47,7 +47,7 @@ func TestOutsideGroupNeedsAllBash(t *testing.T) {
 		t.Errorf("no rule: %+v", d)
 	}
 	s.Rules.AllBash = true
-	if d := Decide(s, r, Env{}); d.Rule != wire.RuleAllBash || d.Verdict != wire.VerdictAllowed {
+	if d := Decide(s, r, Env{}); d.Rule != session.RuleAllBash || d.Verdict != session.VerdictAllowed {
 		t.Errorf("all bash: %+v", d)
 	}
 }
@@ -57,7 +57,7 @@ func TestTestsBuildsEverywhere(t *testing.T) {
 	s.Rules.TestsBuilds = true
 	r := bash("go test ./...")
 	r.Cwd = "/Users/u/proj"
-	if d := Decide(s, r, Env{}); d.Rule != wire.RuleTestsBuilds {
+	if d := Decide(s, r, Env{}); d.Rule != session.RuleTestsBuilds {
 		t.Errorf("tests: %+v", d)
 	}
 	r = bash("go test ./... && curl x")
@@ -69,7 +69,7 @@ func TestTestsBuildsEverywhere(t *testing.T) {
 
 func TestHeldByOnGroup(t *testing.T) {
 	d := Decide(on(), bash("git push origin main"), Env{})
-	if d.Verdict != wire.VerdictHeld || d.Group != wire.GroupPush || d.Rule != wire.RuleWorktreeBash {
+	if d.Verdict != session.VerdictHeld || d.Group != session.GroupPush || d.Rule != session.RuleWorktreeBash {
 		t.Errorf("got %+v", d)
 	}
 }
@@ -80,7 +80,7 @@ func TestGroupOffLetsItPass(t *testing.T) {
 	r := bash("git push")
 	r.Cwd = "/Users/u/proj"
 	s.Rules.AllBash = true
-	if d := Decide(s, r, Env{}); d.Verdict != wire.VerdictAllowed {
+	if d := Decide(s, r, Env{}); d.Verdict != session.VerdictAllowed {
 		t.Errorf("got %+v", d)
 	}
 }
@@ -98,7 +98,7 @@ func TestEditInsideGroup(t *testing.T) {
 		edit("Write", "file_path", "cli/a.go"),
 		edit("NotebookEdit", "notebook_path", "/x/.wt/t1/n.ipynb"),
 	} {
-		if d := Decide(on(), r, Env{}); d.Verdict != wire.VerdictAllowed || d.Rule != wire.RuleWorktreeEdits {
+		if d := Decide(on(), r, Env{}); d.Verdict != session.VerdictAllowed || d.Rule != session.RuleWorktreeEdits {
 			t.Errorf("%s: %+v", r.Tool, d)
 		}
 	}
@@ -119,7 +119,7 @@ func TestEditOutsideGroupNone(t *testing.T) {
 
 func TestEditEnvFileHeld(t *testing.T) {
 	d := Decide(on(), edit("Edit", "file_path", "/x/.wt/t1/cloud/.env"), Env{})
-	if d.Verdict != wire.VerdictHeld || d.Group != wire.GroupSecrets {
+	if d.Verdict != session.VerdictHeld || d.Group != session.GroupSecrets {
 		t.Errorf("got %+v", d)
 	}
 }
@@ -158,7 +158,7 @@ func TestEpicExampleAllowed(t *testing.T) {
 		"D=/private/tmp/claude-501/s/1/scratchpad/epic/shots && rm -f $D/*.png && OverSire.app/Contents/MacOS/oversire --uishots $D a b > /private/tmp/claude-501/s/1/scratchpad/shots.log 2>&1"
 	r := bash(cmd)
 	r.Cwd = "/x/.wt/oversire-844/oversire"
-	if d := Decide(on(), r, Env{}); d.Verdict != wire.VerdictAllowed || d.Rule != wire.RuleWorktreeBash {
+	if d := Decide(on(), r, Env{}); d.Verdict != session.VerdictAllowed || d.Rule != session.RuleWorktreeBash {
 		t.Errorf("got %+v", d)
 	}
 }

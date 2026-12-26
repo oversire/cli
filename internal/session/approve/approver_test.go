@@ -7,10 +7,9 @@ import (
 
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
 )
 
-func approverFor(t *testing.T, s *wire.ApprovalSettings, off ...string) *Approver {
+func approverFor(t *testing.T, s *session.ApprovalSettings, off ...string) *Approver {
 	t.Helper()
 	dir := t.TempDir()
 	p := config.Paths{Dir: dir}
@@ -35,7 +34,7 @@ func ls() session.ApprovalRequest {
 func TestApproverAllows(t *testing.T) {
 	s := on()
 	got := approverFor(t, &s).Approve(ls())
-	if got == nil || got.Verdict != wire.VerdictAllowed || got.Rule != wire.RuleWorktreeBash || got.AgentType != "Explore" {
+	if got == nil || got.Verdict != session.VerdictAllowed || got.Rule != session.RuleWorktreeBash || got.AgentType != "Explore" {
 		t.Errorf("got %+v", got)
 	}
 }

@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/core/shellcmd"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -37,13 +37,10 @@ type Command struct {
 // Analysis is what the check found in a shell line.
 type Analysis struct {
 	Commands  []Command
-	Groups    []wire.AskGroup
+	Groups    []session.AskGroup
 	Unsure    string // not empty: the line cannot be read for sure
 	TestsOnly bool
 }
-
-// testHelpers are the commands that a test line may add to a test or build command.
-var testHelpers = []string{"cd", "echo", "true", "pwd", "tail", "head", "grep", "wc"}
 
 // Analyze reads a shell line. It runs nothing.
 func Analyze(command string, env Env) Analysis {
@@ -53,6 +50,8 @@ func Analyze(command string, env Env) Analysis {
 	if out.Unsure != "" {
 		return *out
 	}
+	// The commands that a test line may add to a test or build command.
+	testHelpers := []string{"cd", "echo", "true", "pwd", "tail", "head", "grep", "wc"}
 	out.TestsOnly = len(out.Commands) > 0
 	for _, c := range out.Commands {
 		if len(c.Argv) > 0 && !shellcmd.IsTestOrBuild(c.Argv) && !slices.Contains(testHelpers, path.Base(c.Argv[0])) {
@@ -141,13 +140,7 @@ func (a *analyzer) stmt(s *syntax.Stmt) {
 		a.call(call, s.Redirs)
 		return
 	}
-	if len(s.Redirs) > 0 {
-		c := Command{}
-		a.redirects(s.Redirs, &c)
-		if len(c.Redirects) > 0 || len(c.Unknown) > 0 {
-			a.record(c)
-		}
-	}
+	a.compoundRedirects(s.Redirs)
 	switch c := s.Cmd.(type) {
 	case nil:
 	case *syntax.BinaryCmd:
@@ -164,13 +157,7 @@ func (a *analyzer) stmt(s *syntax.Stmt) {
 	case *syntax.ForClause:
 		a.forClause(c)
 	case *syntax.CaseClause:
-		a.scan(c.Word)
-		for _, it := range c.Items {
-			for _, p := range it.Patterns {
-				a.scan(p)
-			}
-			a.maybe(func() { a.stmts(it.Stmts) })
-		}
+		a.caseClause(c)
 	case *syntax.TimeClause:
 		if c.Stmt != nil {
 			a.stmt(c.Stmt)
@@ -182,6 +169,18 @@ func (a *analyzer) stmt(s *syntax.Stmt) {
 	default:
 		// FuncDecl, coproc and the other forms.
 		a.unsure("syntax")
+	}
+}
+
+// compoundRedirects records the redirects of a statement that is not a simple command.
+func (a *analyzer) compoundRedirects(rs []*syntax.Redirect) {
+	if len(rs) == 0 {
+		return
+	}
+	c := Command{}
+	a.redirects(rs, &c)
+	if len(c.Redirects) > 0 || len(c.Unknown) > 0 {
+		a.record(c)
 	}
 }
 
@@ -236,6 +235,16 @@ func (a *analyzer) forClause(c *syntax.ForClause) {
 		delete(a.vars, name)
 		a.stmts(c.Do)
 	})
+}
+
+func (a *analyzer) caseClause(c *syntax.CaseClause) {
+	a.scan(c.Word)
+	for _, it := range c.Items {
+		for _, p := range it.Patterns {
+			a.scan(p)
+		}
+		a.maybe(func() { a.stmts(it.Stmts) })
+	}
 }
 
 // scan finds the commands in a node that the check does not follow (tests, arithmetic, patterns).
@@ -388,18 +397,7 @@ func (a *analyzer) run(c Command, prefix map[string]string) {
 			return
 		case "bash", "sh", "zsh", "dash", "ksh":
 			if script, ok := shellScript(c.Argv[1:]); ok {
-				if strings.Contains(script, unknownPart) {
-					a.unsure("shell script")
-					return
-				}
-				vars := map[string]string{}
-				for k, v := range a.vars {
-					if a.exported[k] {
-						vars[k] = v
-					}
-				}
-				maps.Copy(vars, prefix)
-				a.nested(script, a.dir, vars, "bash -c")
+				a.shell(script, prefix)
 				return
 			}
 		case "npm", "pnpm", "yarn", "bun":
@@ -422,6 +420,22 @@ func (a *analyzer) run(c Command, prefix map[string]string) {
 		}
 		c.Argv = inner
 	}
+}
+
+// shell reads the script of a shell -c call. It gets the exported variables and those of the call.
+func (a *analyzer) shell(script string, prefix map[string]string) {
+	if strings.Contains(script, unknownPart) {
+		a.unsure("shell script")
+		return
+	}
+	vars := map[string]string{}
+	for k, v := range a.vars {
+		if a.exported[k] {
+			vars[k] = v
+		}
+	}
+	maps.Copy(vars, prefix)
+	a.nested(script, a.dir, vars, "bash -c")
 }
 
 // record adds a command and its groups.
@@ -485,54 +499,31 @@ func shellScript(args []string) (string, bool) {
 // unwrap gives the command that a wrapper runs. more is true when the wrapper adds input (xargs).
 // inner is nil when the wrapper runs no command. ok is false when prog is no wrapper.
 func unwrap(prog string, args []string) (inner []string, more, ok bool) {
-	skip := func(withArg ...string) []string {
-		for len(args) > 0 && strings.HasPrefix(args[0], "-") && args[0] != "-" {
-			f := args[0]
-			args = args[1:]
-			if f == "--" {
-				break
-			}
-			if slices.Contains(withArg, f) && len(args) > 0 {
-				args = args[1:]
-			}
-		}
-		return args
-	}
 	switch prog {
+	case "nohup", "builtin": // the command starts at the first argument
 	case "env":
-		skip("-u", "-C", "-S")
-		for len(args) > 0 && strings.Contains(args[0], "=") && !strings.HasPrefix(args[0], "-") {
-			args = args[1:]
-		}
+		args = dropWhile(skipFlags(args, "-u", "-C", "-S"), func(x string) bool { return strings.Contains(x, "=") && !strings.HasPrefix(x, "-") })
 	case "timeout":
-		skip("-s", "-k")
-		if len(args) > 0 {
-			args = args[1:]
-		}
+		args = skipFlags(args, "-s", "-k")
+		args = args[min(1, len(args)):] // the duration
 	case "xargs":
-		skip("-I", "-J", "-L", "-n", "-P", "-s", "-d", "-E", "-a", "-R", "-S")
-		more = true
+		args, more = skipFlags(args, "-I", "-J", "-L", "-n", "-P", "-s", "-d", "-E", "-a", "-R", "-S"), true
 	case "nice":
-		skip("-n")
+		args = skipFlags(args, "-n")
 	case "time":
-		skip("-f", "-o")
-	case "nohup", "builtin":
+		args = skipFlags(args, "-f", "-o")
 	case "exec":
-		skip("-a")
+		args = skipFlags(args, "-a")
 	case "command":
-		for _, f := range args {
-			if f == "-v" || f == "-V" {
-				return nil, false, true
-			}
+		if slices.Contains(args, "-v") || slices.Contains(args, "-V") {
+			return nil, false, true
 		}
-		skip()
+		args = skipFlags(args)
 	case "sudo":
-		skip("-u", "-g", "-h", "-p", "-C", "-U", "-r", "-t", "-D", "-R", "-T")
-		for len(args) > 0 && strings.Contains(args[0], "=") {
-			args = args[1:]
-		}
+		args = dropWhile(skipFlags(args, "-u", "-g", "-h", "-p", "-C", "-U", "-r", "-t", "-D", "-R", "-T"),
+			func(x string) bool { return strings.Contains(x, "=") })
 	case "doas":
-		skip("-u", "-C")
+		args = skipFlags(args, "-u", "-C")
 	default:
 		return nil, false, false
 	}
@@ -540,4 +531,26 @@ func unwrap(prog string, args []string) (inner []string, more, ok bool) {
 		return nil, more, true
 	}
 	return args, more, true
+}
+
+// skipFlags gives the arguments after the flags of a wrapper. withArg lists the flags that take an argument.
+func skipFlags(args []string, withArg ...string) []string {
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") && args[0] != "-" {
+		f := args[0]
+		args = args[1:]
+		if f == "--" {
+			break
+		}
+		if slices.Contains(withArg, f) && len(args) > 0 {
+			args = args[1:]
+		}
+	}
+	return args
+}
+
+func dropWhile(args []string, drop func(string) bool) []string {
+	for len(args) > 0 && drop(args[0]) {
+		args = args[1:]
+	}
+	return args
 }
