@@ -13,13 +13,14 @@ import (
 	"github.com/oversire/cli/internal/notify/notices"
 )
 
-var harnessNames = map[string]string{"claude": "Claude", "codex": "Codex", "opencode": "OpenCode", "gemini": "Gemini", "cursor": "Cursor",
+var harnessNames = map[string]string{ //nolint:gochecknoglobals // a constant table
+	"claude": "Claude", "codex": "Codex", "opencode": "OpenCode", "gemini": "Gemini", "cursor": "Cursor",
 	"copilot": "Copilot"}
 
-var levelMarks = map[agent.AgentLimitLevel]string{agent.AgentLevelHigh: "◆", agent.AgentLevelReached: "■"}
+var levelMarks = map[agent.AgentLimitLevel]string{agent.AgentLevelHigh: "◆", agent.AgentLevelReached: "■"} //nolint:gochecknoglobals // a constant table
 
 func harness(a agent.AgentAccount) string {
-	return cmp.Or(harnessNames[string(a.Harness)], string(a.Harness))
+	return cmp.Or(harnessNames[a.Harness], a.Harness)
 }
 
 func windowTitle(w agent.AgentLimitWindow) string {
@@ -71,7 +72,7 @@ func (b build) limitsTab() PopoverTab {
 	var worst agent.AgentLimitLevel
 	order := slices.Clone(page.Accounts)
 	slices.SortStableFunc(order, func(x, y agent.AgentAccount) int {
-		return cmp.Or(cmp.Compare(y.Level.Rank(), x.Level.Rank()), strings.Compare(string(x.Harness), string(y.Harness)), strings.Compare(x.ID, y.ID))
+		return cmp.Or(cmp.Compare(y.Level.Rank(), x.Level.Rank()), strings.Compare(x.Harness, y.Harness), strings.Compare(x.ID, y.ID))
 	})
 	for _, a := range order {
 		if a.Error != nil && a.Error.Code == "unsupported" {
@@ -85,44 +86,7 @@ func (b build) limitsTab() PopoverTab {
 		if levelMarks[open] != "" && open.Rank() > worst.Rank() {
 			worst = open
 		}
-		row := PopoverRow{ID: notices.ID("limit:" + a.ID), Tone: ToneOK, Title: join(harness(a), a.Plan),
-			Detail: strings.Join(a.Machines, ", "), Route: "settings/accounts"}
-		switch {
-		case a.Level == agent.AgentLevelReached:
-			row.Tone = ToneFail
-		case a.Level.Rank() >= agent.AgentLevelWarn.Rank():
-			row.Tone = ToneWarn
-		}
-		if a.Limits.Rejected {
-			row.Note = "Refused"
-		}
-		lines := map[string]float64{}
-		if i := slices.IndexFunc(paced.Accounts, func(s pace.PaceState) bool { return s.Account == a.ID }); i >= 0 && paced.Settings.On {
-			for _, w := range paced.Accounts[i].Windows {
-				lines[w.Ref] = w.Line
-			}
-		}
-		for _, w := range a.Limits.Windows {
-			bar := PopoverBar{Label: windowTitle(w), Percent: w.UsedPercent, Level: string(agent.AgentLevelOK), Text: b.resets(w.ResetsAt)}
-			if w.Level.Rank() > agent.AgentLevelOK.Rank() {
-				bar.Level = string(w.Level)
-			}
-			if line := lines[w.Ref()]; line > 0 {
-				bar.Mark = &line
-			}
-			row.Bars = append(row.Bars, bar)
-		}
-		var buttons []notices.Button
-		ack := func(label string, undo bool) notices.Button {
-			return notices.Act(label, "POST", "/v1/agent-accounts/ack", map[string]any{"account": a.ID, "undo": undo})
-		}
-		switch {
-		case open != "":
-			buttons = []notices.Button{ack("Acknowledge", false)}
-		case slices.ContainsFunc(page.Acks, func(k agent.AgentAccountAck) bool { return k.Account == a.ID }):
-			buttons = []notices.Button{ack("Undo", true)}
-		}
-		rows = append(rows, b.row(row, buttons...))
+		rows = append(rows, b.row(b.limitRow(a, paceLines(paced, a.ID)), ackButtons(a.ID, open, page.Acks)...))
 	}
 	if len(none) > 0 {
 		slices.Sort(none)
@@ -141,4 +105,56 @@ func (b build) limitsTab() PopoverTab {
 		section("", "No agent account yet.", rows, len(rows), nil),
 		section("", "", []PopoverRow{pacing}, 1, nil),
 	}}
+}
+
+// limitRow gives the row of an account with numbers, with one bar for each window. lines are its pace lines.
+func (b build) limitRow(a agent.AgentAccount, lines map[string]float64) PopoverRow {
+	row := PopoverRow{ID: notices.ID("limit:" + a.ID), Tone: ToneOK, Title: join(harness(a), a.Plan),
+		Detail: strings.Join(a.Machines, ", "), Route: "settings/accounts"}
+	switch {
+	case a.Level == agent.AgentLevelReached:
+		row.Tone = ToneFail
+	case a.Level.Rank() >= agent.AgentLevelWarn.Rank():
+		row.Tone = ToneWarn
+	}
+	if a.Limits.Rejected {
+		row.Note = "Refused"
+	}
+	for _, w := range a.Limits.Windows {
+		bar := PopoverBar{Label: windowTitle(w), Percent: w.UsedPercent, Level: string(agent.AgentLevelOK), Text: b.resets(w.ResetsAt)}
+		if w.Level.Rank() > agent.AgentLevelOK.Rank() {
+			bar.Level = string(w.Level)
+		}
+		if line := lines[w.Ref()]; line > 0 {
+			bar.Mark = &line
+		}
+		row.Bars = append(row.Bars, bar)
+	}
+	return row
+}
+
+// paceLines gives the pace line of each window of the account. With pacing off there is none.
+func paceLines(page pace.PacePage, account string) map[string]float64 {
+	lines := map[string]float64{}
+	if i := slices.IndexFunc(page.Accounts, func(s pace.PaceState) bool { return s.Account == account }); i >= 0 && page.Settings.On {
+		for _, w := range page.Accounts[i].Windows {
+			lines[w.Ref] = w.Line
+		}
+	}
+	return lines
+}
+
+// ackButtons gives the button that acknowledges the open level of the account, or that takes it back.
+func ackButtons(account string, open agent.AgentLimitLevel, acks []agent.AgentAccountAck) []notices.Button {
+	ack := func(label string, undo bool) []notices.Button {
+		body := map[string]any{"account": account, "undo": undo}
+		return []notices.Button{notices.Act(label, "POST", "/v1/agent-accounts/ack", body)}
+	}
+	switch {
+	case open != "":
+		return ack("Acknowledge", false)
+	case slices.ContainsFunc(acks, func(k agent.AgentAccountAck) bool { return k.Account == account }):
+		return ack("Undo", true)
+	}
+	return nil
 }

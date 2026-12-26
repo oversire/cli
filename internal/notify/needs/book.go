@@ -19,6 +19,7 @@ import (
 	"github.com/oversire/cli/internal/flow/aijobs"
 	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
@@ -93,7 +94,8 @@ type Book struct {
 func NewBook(s Sources, now func() time.Time) *Book { return &Book{s, now} }
 
 // The kinds in rank order.
-var kinds = []work.NeedsKind{work.NeedsQuestion, work.NeedsPermission, work.NeedsGate, work.NeedsInput, work.NeedsBlocked,
+var kinds = []work.NeedsKind{ //nolint:gochecknoglobals // a constant table
+	work.NeedsQuestion, work.NeedsPermission, work.NeedsGate, work.NeedsInput, work.NeedsBlocked,
 	work.NeedsStepEnded, work.NeedsRoundLimit, work.NeedsUsageLimit, work.NeedsStuck, work.NeedsNotFinished, work.NeedsOpenSubItems,
 	work.NeedsDone, work.NeedsRunFailed, work.NeedsRunsStuck, work.NeedsReview, work.NeedsMention}
 
@@ -223,58 +225,80 @@ func (b *Book) runbooks(runs []runbook.RunbookRun) (out []work.NeedsRow) {
 		if st == nil {
 			continue
 		}
-		key := r.Item.Key
-		args, step := map[string]any{"key": key}, map[string]any{"key": key, "step": st.ID}
-		add := func(kind work.NeedsKind, reason string, acts ...work.NeedsAct) {
-			row := b.row(kind, key, reason, r.Updated, "item/"+key+"/runbook", acts...)
-			row.Detail = b.away(r.Machine)
-			out = append(out, row)
-		}
 		switch r.State {
 		case runbook.RunGate:
-			reason := "Approve to start " + st.Name
-			if prev := previous(r); prev != nil {
-				name := prev.Step
-				if p := r.Runbook.Step(prev.Step); p != nil {
-					name = p.Name
-				}
-				word := "is done"
-				if prev.State == runbook.StepPass {
-					word = "passed"
-				}
-				reason += " · " + name + " " + word + quoted(": ", prev.Note)
-			}
-			add(work.NeedsGate, reason, act("Approve", "runbook.approve", args))
+			approve := act("Approve", "runbook.approve", map[string]any{"key": r.Item.Key})
+			out = append(out, b.runRow(r, work.NeedsGate, gateReason(r, st.Name), approve))
 		case runbook.RunPaused:
-			s := lastRound(r, st.ID)
-			if s == nil {
-				continue
-			}
-			switch {
-			case s.State == runbook.StepGaps && st.Review != nil:
-				add(work.NeedsRoundLimit, fmt.Sprintf("%s: review still finds gaps · the fix round limit is %d%s", st.Name, st.Review.Rounds, quoted(". ", s.Note)),
-					act("One more round", "runbook.resume", args), act("Mark pass", "runbook.skip", step))
-			case s.State == runbook.StepEnded || s.State == runbook.StepFailed:
-				retry := act("Retry step", "runbook.retry", step)
-				acts := []work.NeedsAct{retry, act("Skip step", "runbook.skip", step)}
-				// The daemon takes a verdict only for a step that ended, not for one that failed.
-				if s.State == runbook.StepEnded {
-					done := work.NeedsAct{Label: "Mark done", Path: "/v1/runbook-runs/" + r.ID + "/steps/" + st.ID + "/done", Body: map[string]any{"verdict": "done"}}
-					if st.Review != nil {
-						done.Label, done.Body = "Mark pass", map[string]any{"verdict": "pass"}
-					}
-					if away := b.away(r.Machine); away != "" {
-						done.Path += "?machine=" + away
-					}
-					acts = []work.NeedsAct{done, retry}
-				}
-				add(work.NeedsStepEnded, st.Name+": step ended with no result · "+cmp.Or(r.Reason, "the session ended"), acts...)
-			case s.State == runbook.StepBlocked:
-				add(work.NeedsStepEnded, st.Name+" is blocked · "+cmp.Or(s.Note, r.Reason, "the agent gives no reason"), act("Retry step", "runbook.retry", step))
+			if row, ok := b.pausedRow(r, st); ok {
+				out = append(out, row)
 			}
 		}
 	}
 	return out
+}
+
+func (b *Book) runRow(r runbook.RunbookRun, kind work.NeedsKind, reason string, acts ...work.NeedsAct) work.NeedsRow {
+	row := b.row(kind, r.Item.Key, reason, r.Updated, "item/"+r.Item.Key+"/runbook", acts...)
+	row.Detail = b.away(r.Machine)
+	return row
+}
+
+// gateReason names the step that the gate holds, and the step that ended before it.
+func gateReason(r runbook.RunbookRun, step string) string {
+	reason := "Approve to start " + step
+	prev := previous(r)
+	if prev == nil {
+		return reason
+	}
+	name := prev.Step
+	if p := r.Runbook.Step(prev.Step); p != nil {
+		name = p.Name
+	}
+	word := "is done"
+	if prev.State == runbook.StepPass {
+		word = "passed"
+	}
+	return reason + " · " + name + " " + word + quoted(": ", prev.Note)
+}
+
+// pausedRow gives the row of a paused run. false: the last round of its step needs no hand.
+func (b *Book) pausedRow(r runbook.RunbookRun, st *settings.RunbookStep) (work.NeedsRow, bool) {
+	s := lastRound(r, st.ID)
+	if s == nil {
+		return work.NeedsRow{}, false
+	}
+	args, step := map[string]any{"key": r.Item.Key}, map[string]any{"key": r.Item.Key, "step": st.ID}
+	switch {
+	case s.State == runbook.StepGaps && st.Review != nil:
+		reason := fmt.Sprintf("%s: review still finds gaps · the fix round limit is %d%s", st.Name, st.Review.Rounds, quoted(". ", s.Note))
+		return b.runRow(r, work.NeedsRoundLimit, reason, act("One more round", "runbook.resume", args), act("Mark pass", "runbook.skip", step)), true
+	case s.State == runbook.StepEnded || s.State == runbook.StepFailed:
+		reason := st.Name + ": step ended with no result · " + cmp.Or(r.Reason, "the session ended")
+		return b.runRow(r, work.NeedsStepEnded, reason, b.endedActs(r, st, s.State)...), true
+	case s.State == runbook.StepBlocked:
+		reason := st.Name + " is blocked · " + cmp.Or(s.Note, r.Reason, "the agent gives no reason")
+		return b.runRow(r, work.NeedsStepEnded, reason, act("Retry step", "runbook.retry", step)), true
+	}
+	return work.NeedsRow{}, false
+}
+
+// endedActs gives the buttons of a step with no result. The daemon takes a verdict only for a step that ended,
+// not for one that failed.
+func (b *Book) endedActs(r runbook.RunbookRun, st *settings.RunbookStep, state runbook.StepState) []work.NeedsAct {
+	step := map[string]any{"key": r.Item.Key, "step": st.ID}
+	retry := act("Retry step", "runbook.retry", step)
+	if state != runbook.StepEnded {
+		return []work.NeedsAct{retry, act("Skip step", "runbook.skip", step)}
+	}
+	done := work.NeedsAct{Label: "Mark done", Path: "/v1/runbook-runs/" + r.ID + "/steps/" + st.ID + "/done", Body: map[string]any{"verdict": "done"}}
+	if st.Review != nil {
+		done.Label, done.Body = "Mark pass", map[string]any{"verdict": "pass"}
+	}
+	if away := b.away(r.Machine); away != "" {
+		done.Path += "?machine=" + away
+	}
+	return []work.NeedsAct{done, retry}
 }
 
 func quoted(before, note string) string {
@@ -310,7 +334,8 @@ func ofItem(s session.DaemonSession) bool {
 }
 
 // urgency ranks the sessions of one item.
-var urgency = []session.SessionPhase{session.PhaseWaiting, session.PhaseLimited, session.PhaseWorking, session.PhaseStarting, session.PhaseDone, session.PhaseFailed}
+var urgency = []session.SessionPhase{ //nolint:gochecknoglobals // a constant table
+	session.PhaseWaiting, session.PhaseLimited, session.PhaseWorking, session.PhaseStarting, session.PhaseDone, session.PhaseFailed}
 
 // agents gives the most urgent session of each item.
 func (b *Book) agents(all []session.DaemonSession) map[string]session.DaemonSession {
@@ -437,28 +462,34 @@ func (b *Book) results(ctx context.Context, agents map[string]session.DaemonSess
 		if item, ok := b.s.Item(key); ok && item.Status == source.StatusDone && r.Reply.State != "done" || b.s.Decided(ctx, r) {
 			continue
 		}
-		args, headline := map[string]any{"id": r.ID}, strings.TrimSpace(r.Reply.Headline)
-		rest := []work.NeedsAct{act("Hold", "status.hold", args), act("Blocked on you", "status.markBlocked", args)}
-		var kind work.NeedsKind
-		var first work.NeedsAct
-		switch r.Reply.State {
-		case "stuck":
-			kind, headline, first = work.NeedsStuck, cmp.Or(headline, "Looks stuck"), act("Send nudge", "status.approve", args)
-		case "unfinished":
-			kind, headline, first = work.NeedsNotFinished, cmp.Or(headline, "Not finished"), act("Ask the agent", "status.ask", args)
-		case "done":
-			kind, headline, first = work.NeedsDone, "Looks done", act("Approve", "status.approve", args)
-			if r.Phase == "" || r.Phase == "quiet" || r.Phase == "done" {
-				headline = "Looks done · approve to free the slot"
-			}
-		default:
+		args := map[string]any{"id": r.ID}
+		kind, headline, first, ok := verdict(r, args)
+		if !ok {
 			continue
 		}
-		row := b.row(kind, key, headline, r.At, "item/"+key, append([]work.NeedsAct{first}, rest...)...)
+		row := b.row(kind, key, headline, r.At, "item/"+key, first, act("Hold", "status.hold", args), act("Blocked on you", "status.markBlocked", args))
 		row.Detail = b.away(s.Machine)
 		out = append(out, row)
 	}
 	return out
+}
+
+// verdict gives the kind, the headline and the first button of the row of a status. false: the state has no row.
+func verdict(r aijobs.Record, args map[string]any) (work.NeedsKind, string, work.NeedsAct, bool) {
+	headline := strings.TrimSpace(r.Reply.Headline)
+	switch r.Reply.State {
+	case "stuck":
+		return work.NeedsStuck, cmp.Or(headline, "Looks stuck"), act("Send nudge", "status.approve", args), true
+	case "unfinished":
+		return work.NeedsNotFinished, cmp.Or(headline, "Not finished"), act("Ask the agent", "status.ask", args), true
+	case "done":
+		headline = "Looks done"
+		if r.Phase == "" || r.Phase == "quiet" || r.Phase == "done" {
+			headline = "Looks done · approve to free the slot"
+		}
+		return work.NeedsDone, headline, act("Approve", "status.approve", args), true
+	}
+	return "", "", work.NeedsAct{}, false
 }
 
 func (b *Book) openSubItems() (out []work.NeedsRow) {

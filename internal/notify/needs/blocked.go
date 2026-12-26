@@ -12,13 +12,14 @@ import (
 
 // The signs that a message asks the user for steps. A weak sign counts only while the item is open.
 var (
-	strongSigns = []string{"need you", "needs you", "i can't do", "i cannot do", "manual check", "your approval", "tell me when",
+	strongSigns = []string{ //nolint:gochecknoglobals // a constant table
+		"need you", "needs you", "i can't do", "i cannot do", "manual check", "your approval", "tell me when",
 		"when you have done", "you need to", "you must", "waiting for your", "your go-ahead"}
-	weakSigns = []string{"not set", "still blocked", "not ready yet"}
+	weakSigns = []string{"not set", "still blocked", "not ready yet"} //nolint:gochecknoglobals // a constant table
 	tellSign  = regexp.MustCompile(`(?i)\bwhen [^.?!]{1,100}, tell me\b`)
 	bullet    = regexp.MustCompile(`^([-*•]|\d+[.)])\s+`)
 	// stepKinds gives the kind of a step from its words. The first hit wins.
-	stepKinds = []struct {
+	stepKinds = []struct { //nolint:gochecknoglobals // a constant table
 		kind  string
 		words []string
 	}{
@@ -28,7 +29,7 @@ var (
 		{"deploy", []string{"deploy", "release", "publish", "upload"}},
 		{"manual-check", []string{"check", "test", "verify", "capture", "permission", "connect", "button", "opens"}},
 	}
-	kindNames = map[string]string{"manual-check": "manual check", "secret": "secret", "approval": "approval", "login": "login", "deploy": "deploy"}
+	kindNames = map[string]string{"manual-check": "manual check", "secret": "secret", "approval": "approval", "login": "login", "deploy": "deploy"} //nolint:gochecknoglobals // a constant table
 )
 
 func has(s string, signs []string) bool {
@@ -53,21 +54,8 @@ func blockedSteps(message string, status source.StatusCategory) ([]aijobs.Step, 
 	if len(hard) == 0 && (len(soft) == 0 || !isOpen) {
 		return nil, false
 	}
-	texts := bullets(hard)
-	if len(texts) == 0 {
-		texts = bullets(soft)
-	}
-	signs := slices.Concat(hard, soft)
-	if len(texts) == 0 {
-		for _, block := range signs {
-			for _, s := range strings.Split(strings.ReplaceAll(block, "\n", " "), ". ") {
-				if s = plain(s); strong(s) || has(s, weakSigns) {
-					texts = append(texts, s)
-				}
-			}
-		}
-	}
-	fallback := stepKind(strings.Join(signs, "\n"), "other")
+	fallback := stepKind(strings.Join(slices.Concat(hard, soft), "\n"), "other")
+	texts := stepTexts(hard, soft)
 	out := []aijobs.Step{}
 	for _, t := range texts[:min(len(texts), 8)] {
 		if r := []rune(t); len(r) > 200 {
@@ -76,6 +64,25 @@ func blockedSteps(message string, status source.StatusCategory) ([]aijobs.Step, 
 		out = append(out, aijobs.Step{Text: t, Kind: stepKind(t, fallback)})
 	}
 	return out, true
+}
+
+// stepTexts gives the list items of the blocks with a sign, else their sentences with a sign.
+func stepTexts(hard, soft []string) []string {
+	texts := bullets(hard)
+	if len(texts) == 0 {
+		texts = bullets(soft)
+	}
+	if len(texts) > 0 {
+		return texts
+	}
+	for _, block := range slices.Concat(hard, soft) {
+		for _, s := range strings.Split(strings.ReplaceAll(block, "\n", " "), ". ") {
+			if s = plain(s); strong(s) || has(s, weakSigns) {
+				texts = append(texts, s)
+			}
+		}
+	}
+	return texts
 }
 
 func bullets(blocks []string) (out []string) {

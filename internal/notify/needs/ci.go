@@ -16,7 +16,7 @@ import (
 	"github.com/oversire/cli/internal/tracker/work"
 )
 
-var defaultBranches = []string{"main", "develop"}
+var defaultBranches = []string{"main", "develop"} //nolint:gochecknoglobals // a constant table
 
 // failedRuns gives the failed runs on a default branch or on a branch of an own pull request.
 func (b *Book) failedRuns(agents map[string]session.DaemonSession) (out []work.NeedsRow) {

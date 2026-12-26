@@ -264,7 +264,7 @@ func rank(s session.SessionPhase) int {
 	return slices.Index([]session.SessionPhase{session.PhaseWaiting, session.PhaseLimited, session.PhaseWorking, session.PhaseStarting, session.PhaseDone}, s)
 }
 
-var phases = map[session.SessionPhase]struct {
+var phases = map[session.SessionPhase]struct { //nolint:gochecknoglobals // a constant table
 	word string
 	tone PopoverTone
 }{
