@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/verify"
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/usage"
 )
@@ -410,17 +410,12 @@ func (c *cli) verifyResult(r checks.VerifyRun) error {
 
 // verifyDirect runs the command with the stdio of this process, with no broker.
 func (c *cli) verifyDirect(ctx context.Context, argv []string) error {
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.in, c.out, c.stderr()
-	if c.wd != "" {
-		cmd.Dir = c.wd
-	}
-	err := cmd.Run()
-	var ee *exec.ExitError
+	err := proc.Attached(ctx, c.wd, c.in, c.out, c.stderr(), argv[0], argv[1:]...)
+	ee, exited := errors.AsType[exitStatus](err)
 	switch {
 	case err == nil:
 		return nil
-	case errors.As(err, &ee):
+	case exited:
 		return &exitError{max(ee.ExitCode(), 1), errSilent}
 	}
 	return &exitError{127, err}

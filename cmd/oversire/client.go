@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 
 	"github.com/oversire/cli/internal/core/app"
@@ -68,7 +67,7 @@ func (c *cli) clientFile() string { return filepath.Join(c.paths.Dir, "client.js
 // clientSecrets keeps the token: the Keychain on macOS, else <config dir>/client.token.
 func (c *cli) clientSecrets() *secret.Store {
 	if c.clientStore == nil {
-		c.clientStore = secret.New(proc.Local{}, goruntime.GOOS, secret.Client, filepath.Join(c.paths.Dir, "client.token"), exec.LookPath)
+		c.clientStore = secret.New(proc.Local{}, goruntime.GOOS, secret.Client, filepath.Join(c.paths.Dir, "client.token"), proc.LookPath)
 	}
 	return c.clientStore
 }

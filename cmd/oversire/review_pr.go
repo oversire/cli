@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -69,10 +68,16 @@ func (c *cli) gitRun() func(ctx context.Context, dir string, args ...string) (st
 	return runGit
 }
 
-// gitFailure gives the text of a failed git command.
+// exitStatus is the error of a child process that ended with no success (exec.ExitError).
+type exitStatus interface {
+	error
+	ExitCode() int
+}
+
+// gitFailure gives the text of a failed git command: its stderr, which proc.Output puts after the exit status.
 func gitFailure(err error) string {
-	if ee, ok := errors.AsType[*exec.ExitError](err); ok && len(ee.Stderr) > 0 {
-		return strings.TrimSpace(string(ee.Stderr))
+	if ee, ok := errors.AsType[exitStatus](err); ok {
+		return strings.TrimPrefix(err.Error(), ee.Error()+": ")
 	}
 	return err.Error()
 }
@@ -560,7 +565,7 @@ func (c *cli) syncBase(ctx context.Context, repo, primary, base string) baseSync
 		return res
 	}
 	if _, err := run(ctx, primary, "merge-base", "--is-ancestor", "refs/heads/"+base, "refs/remotes/"+remote); err != nil {
-		if ee, ok := errors.AsType[*exec.ExitError](err); ok && ee.ExitCode() == 1 {
+		if ee, ok := errors.AsType[exitStatus](err); ok && ee.ExitCode() == 1 {
 			return skip("it has commits that " + remote + " does not have")
 		}
 		return skip(text(err))

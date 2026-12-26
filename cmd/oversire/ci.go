@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
@@ -21,6 +20,7 @@ import (
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/core/gitremote"
+	"github.com/oversire/cli/internal/core/proc"
 	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/internal/tracker/work"
@@ -350,8 +350,7 @@ type gitDir struct {
 }
 
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).Output()
-	return strings.TrimSpace(string(out)), err
+	return proc.Output(ctx, "", nil, "git", append([]string{"-C", dir}, args...)...)
 }
 
 // Repo gives owner/name from the origin remote.

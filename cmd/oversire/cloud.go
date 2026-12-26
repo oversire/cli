@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"net"
-	"os/exec"
 	"runtime"
 	"slices"
 	"strconv"
@@ -15,6 +14,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/vendors"
 )
 
@@ -44,7 +44,7 @@ var openBrowser = func(ctx context.Context, url string) error {
 	if runtime.GOOS == "darwin" {
 		name = "open"
 	}
-	return exec.CommandContext(ctx, name, url).Run()
+	return proc.Attached(ctx, "", nil, nil, nil, name, url)
 }
 
 // cloud runs `oversire cloud status|login|logout|on|off|hooks|retention`.
