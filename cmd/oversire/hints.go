@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/wire"
 )

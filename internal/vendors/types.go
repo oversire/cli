@@ -83,6 +83,15 @@ type EventSummary struct {
 	Actor      string `json:"actor,omitempty"`
 }
 
+// EventsPage is the answer of GET /v1/events?after=<seq>.
+type EventsPage struct {
+	Events    []ProviderEvent `json:"events"`
+	Head      int64           `json:"head"`
+	Next      int64           `json:"next"`
+	More      bool            `json:"more"`
+	Truncated bool            `json:"truncated"`
+}
+
 // VendorMark names the actor of a change that the app or an agent made (vendor-data.json VendorMark).
 // Kind is item, epic or run.
 type VendorMark struct {

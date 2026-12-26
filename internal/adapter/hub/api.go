@@ -54,7 +54,7 @@ func (a *API) Do(ctx context.Context, method, path string, in, out any) error {
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := a.HTTP.Do(req)
 	if err != nil {
-		return fmt.Errorf("The hub %s is not reachable: %w", a.Hub, err)
+		return fmt.Errorf("The hub %s is not reachable: %w", a.Hub, err) //nolint:staticcheck // a person reads the text
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
@@ -69,7 +69,7 @@ func (a *API) Do(ctx context.Context, method, path string, in, out any) error {
 		return nil
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(out); err != nil {
-		return fmt.Errorf("The hub answer is not valid: %w", err)
+		return fmt.Errorf("The hub answer is not valid: %w", err) //nolint:staticcheck // a person reads the text
 	}
 	return nil
 }

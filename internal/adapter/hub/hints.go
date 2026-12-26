@@ -14,7 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const (
@@ -22,7 +22,7 @@ const (
 	refusedWait = time.Hour
 )
 
-var errRefused = errors.New("The hub refused the token for the hints.")
+var errRefused = errors.New("The hub refused the token for the hints.") //nolint:staticcheck // a person reads the text
 
 // HintsConfig configures Hints. All fields are necessary.
 type HintsConfig struct {
@@ -31,7 +31,7 @@ type HintsConfig struct {
 	Now        func() time.Time
 	Log        *slog.Logger
 	// Got gets the new events. nil: events are lost, so read all.
-	Got func([]wire.ProviderEvent)
+	Got func([]vendors.ProviderEvent)
 	// Hooked gets the hooked repos at each read of them, and again when the socket ends.
 	Hooked func(repos []string)
 	// Stored runs at each connect and when the store of the hub changed. It must not block. nil: no one reads the store.
@@ -98,7 +98,7 @@ func (h *Hints) Run(ctx context.Context) error {
 		if !errors.Is(err, errRefused) {
 			wait = retry.next(h.c.Now().Sub(start))
 		}
-		h.c.Log.Warn("hints: connection lost", "err", err, "retry", wait.Round(time.Millisecond))
+		h.c.Log.Warn("hints: connection lost", "err", err, "retry", wait.Round(time.Millisecond)) //nolint:sloglint // the line stays as it was
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -118,7 +118,7 @@ func (h *Hints) session(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer conn.CloseNow()
+	defer func() { _ = conn.CloseNow() }() // the connection ends
 	conn.SetReadLimit(4 << 20)
 	stored := h.c.Stored
 	if stored == nil {
@@ -216,7 +216,7 @@ func (h *Hints) hooks(ctx context.Context) error {
 // read gets the events after the position, and acknowledges each page.
 func (h *Hints) read(ctx context.Context) error {
 	for {
-		var page wire.EventsPage
+		var page vendors.EventsPage
 		if err := h.call(ctx, http.MethodGet, fmt.Sprintf("/v1/events?schema=1&after=%d", h.after), nil, &page); err != nil {
 			return err
 		}

@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/server"
