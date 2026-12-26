@@ -5,8 +5,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -27,9 +27,9 @@ func approverFor(t *testing.T, s *wire.ApprovalSettings, off ...string) *Approve
 	return NewApprover(p, func(string) string { return "" })
 }
 
-func ls() hooks.ApprovalRequest {
+func ls() session.ApprovalRequest {
 	in, _ := json.Marshal(map[string]string{"command": "ls"})
-	return hooks.ApprovalRequest{Session: "cli:s1", Cwd: groupCwd, ToolName: "Bash", ToolInput: in, AgentType: "Explore"}
+	return session.ApprovalRequest{Session: "cli:s1", Cwd: groupCwd, ToolName: "Bash", ToolInput: in, AgentType: "Explore"}
 }
 
 func TestApproverAllows(t *testing.T) {

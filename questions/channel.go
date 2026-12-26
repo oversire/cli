@@ -108,7 +108,7 @@ type Channel struct {
 	decide    Decider
 }
 
-// Decider takes the time of your answer to a permission prompt (hooks.Ingest).
+// Decider takes the time of your answer to a permission prompt (sessionhooks.Ingest).
 type Decider interface {
 	Decided(session string, at time.Time)
 }

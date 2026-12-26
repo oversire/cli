@@ -23,7 +23,7 @@ type Sessions interface {
 	Get(id string) (wire.DaemonSession, bool)
 }
 
-// HookSink takes the payload of `oversire hook <harness>` (hooks.Ingest) and gives the answer.
+// HookSink takes the payload of `oversire hook <harness>` (sessionhooks.Ingest) and gives the answer.
 type HookSink interface {
 	Ingest(ctx context.Context, harness string, call session.HookCall) (wire.HookAnswer, error)
 }

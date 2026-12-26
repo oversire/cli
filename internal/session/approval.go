@@ -1,6 +1,7 @@
 package session
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -275,3 +276,10 @@ type HookApproval struct {
 
 // Allowed tells if a rule allowed the call.
 func (a *HookApproval) Allowed() bool { return a != nil && a.Verdict == VerdictAllowed }
+
+// ApprovalRequest is one tool call that waits for the approval check in the hook.
+type ApprovalRequest struct {
+	Session, Cwd, ToolName, AgentType string
+	ToolInput                         json.RawMessage
+	Getenv                            func(string) string
+}

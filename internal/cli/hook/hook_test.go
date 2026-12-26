@@ -1,4 +1,4 @@
-package hooks
+package hook
 
 import (
 	"bytes"
@@ -16,11 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/ciredirect"
+	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/session"
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
-	"github.com/oversire/cli/verify"
-	"github.com/oversire/cli/wire"
 )
 
 func bashPayload(event, command string) []byte {
@@ -55,10 +54,10 @@ func denied(t *testing.T, out []byte) string {
 
 func TestHookDeniesCIPoll(t *testing.T) {
 	h, got := postSpy(t)
-	h.Gates = []NamedGate{{"ci", ciredirect.NewGate()}}
+	h.Gates = []NamedGate{{"ci", ciGate}}
 	var out bytes.Buffer
 	h.Run(context.Background(), "claude", bytes.NewReader(bashPayload("PreToolUse", "gh run watch 9")), &out)
-	if r := denied(t, out.Bytes()); !strings.Contains(r, "oversire ci wait 9") {
+	if r := denied(t, out.Bytes()); !strings.Contains(r, "refused by ci") {
 		t.Fatalf("reason %q", r)
 	}
 	if !got.Redirected || sessionhooks.ReadPayload(got.Payload).ToolName != "Bash" {
@@ -75,16 +74,21 @@ func TestHookDeniesCIPoll(t *testing.T) {
 	}
 }
 
-// stubGate refuses each Bash call that has the word.
-type stubGate string
+// wordGate refuses each Bash call that has the word, as the CI gate and the Verify gate do.
+type wordGate struct{ word, reason string }
 
-func (g stubGate) Refuse(_, tool string, input json.RawMessage) (string, bool) {
-	return "refused by " + string(g), tool == "Bash" && strings.Contains(string(input), "go test")
+func (g wordGate) Refuse(_, tool string, input json.RawMessage) (string, bool) {
+	return g.reason, tool == "Bash" && strings.Contains(string(input), g.word)
 }
+
+var (
+	ciGate   = wordGate{"gh ", "refused by ci"}
+	testGate = wordGate{"go test", "refused by verify"}
+)
 
 func TestHookFirstGateWins(t *testing.T) {
 	h, got := postSpy(t)
-	h.Gates = []NamedGate{{"ci", stubGate("one")}, {"verify", stubGate("two")}}
+	h.Gates = []NamedGate{{"ci", wordGate{"go test", "refused by one"}}, {"verify", wordGate{"go test", "refused by two"}}}
 	var out bytes.Buffer
 	h.Run(context.Background(), "claude", bytes.NewReader(bashPayload("PreToolUse", "go test ./...")), &out)
 	if r := denied(t, out.Bytes()); r != "refused by one" || got.Redirect != "ci" {
@@ -99,10 +103,10 @@ func TestHookFirstGateWins(t *testing.T) {
 
 func TestHookSendsTheRedirectKind(t *testing.T) {
 	h, got := postSpy(t)
-	h.Gates = []NamedGate{{"ci", ciredirect.NewGate()}, {"verify", verify.NewGate(func(string) string { return "" })}}
+	h.Gates = []NamedGate{{"ci", ciGate}, {"verify", testGate}}
 	var out bytes.Buffer
 	h.Run(context.Background(), "claude", bytes.NewReader(bashPayload("PreToolUse", "go test ./...")), &out)
-	if r := denied(t, out.Bytes()); !strings.Contains(r, "oversire verify -- go test ./...") {
+	if r := denied(t, out.Bytes()); !strings.Contains(r, "refused by verify") {
 		t.Fatalf("reason %q", r)
 	}
 	if got.Redirect != "verify" || !got.Redirected {
@@ -112,13 +116,13 @@ func TestHookSendsTheRedirectKind(t *testing.T) {
 
 // spyGate is a CallGate that keeps the identity of the last call. It refuses with reason when reason is set.
 type spyGate struct {
-	got    GateCall
+	got    sessionhooks.GateCall
 	reason string
 }
 
 func (g *spyGate) Refuse(_, _ string, _ json.RawMessage) (string, bool) { return "", false }
 
-func (g *spyGate) RefuseCall(c GateCall) (string, bool) {
+func (g *spyGate) RefuseCall(c sessionhooks.GateCall) (string, bool) {
 	g.got = c
 	return g.reason, g.reason != ""
 }
@@ -154,7 +158,7 @@ func TestHookCallGateGetsTheIdentity(t *testing.T) {
 func TestHookPaceGateWinsOverVerify(t *testing.T) {
 	h, got := postSpy(t)
 	pace := &spyGate{reason: parkReason}
-	h.Gates = []NamedGate{{"pace", pace}, {"ci", ciredirect.NewGate()}, {"verify", verify.NewGate(func(string) string { return "" })}}
+	h.Gates = []NamedGate{{"pace", pace}, {"ci", ciGate}, {"verify", testGate}}
 	var out bytes.Buffer
 	h.Run(context.Background(), "claude", bytes.NewReader(bashPayload("PreToolUse", "go test ./...")), &out)
 	if r := denied(t, out.Bytes()); r != parkReason || got.Redirect != "pace" {
@@ -164,7 +168,7 @@ func TestHookPaceGateWinsOverVerify(t *testing.T) {
 	pace.reason = ""
 	out.Reset()
 	h.Run(context.Background(), "claude", bytes.NewReader(bashPayload("PreToolUse", "gh run watch 9")), &out)
-	if r := denied(t, out.Bytes()); !strings.Contains(r, "oversire ci wait 9") || got.Redirect != "ci" || pace.got.Tool != "Bash" {
+	if r := denied(t, out.Bytes()); !strings.Contains(r, "refused by ci") || got.Redirect != "ci" || pace.got.Tool != "Bash" {
 		t.Fatalf("reason %q post %+v", r, got.Redirect)
 	}
 }
@@ -193,7 +197,7 @@ func TestHookPostsPaceRefusalOfOversireSession(t *testing.T) {
 		t.Fatalf("post %+v", got)
 	}
 	// A refusal of another gate changes nothing: the visor gets the call, the book does not.
-	*got, h.Visor, h.Gates = session.HookCall{}, spy, []NamedGate{{"verify", verify.NewGate(func(string) string { return "" })}}
+	*got, h.Visor, h.Gates = session.HookCall{}, spy, []NamedGate{{"verify", testGate}}
 	out.Reset()
 	h.Run(context.Background(), "claude", bytes.NewReader(bashPayload("PreToolUse", "go test ./...")), &out)
 	if denied(t, out.Bytes()) == "" || spy.harness != "claude" || got.Redirected || len(got.Payload) != 0 {
@@ -212,7 +216,7 @@ func TestHookNoGate(t *testing.T) {
 
 func TestHookCodexDeny(t *testing.T) {
 	h, got := postSpy(t)
-	h.Gates = []NamedGate{{"ci", ciredirect.NewGate()}}
+	h.Gates = []NamedGate{{"ci", ciGate}}
 	var p map[string]any
 	if err := json.Unmarshal(read(t, "payloads/codex/PreToolUse-shell.json"), &p); err != nil {
 		t.Fatal(err)
@@ -221,7 +225,7 @@ func TestHookCodexDeny(t *testing.T) {
 	raw, _ := json.Marshal(p)
 	var out bytes.Buffer
 	h.Run(context.Background(), "codex", bytes.NewReader(raw), &out)
-	if r := denied(t, out.Bytes()); !strings.Contains(r, "oversire ci wait '#4'") || !got.Redirected {
+	if r := denied(t, out.Bytes()); !strings.Contains(r, "refused by ci") || !got.Redirected {
 		t.Fatalf("reason %q post %+v", r, got)
 	}
 	// A call that passes gets no reply, as before.
@@ -234,7 +238,7 @@ func TestHookCodexDeny(t *testing.T) {
 
 func TestHookBadPayloadKeepsReply(t *testing.T) {
 	h, _ := postSpy(t)
-	h.Gates = []NamedGate{{"ci", ciredirect.NewGate()}}
+	h.Gates = []NamedGate{{"ci", ciGate}}
 	var out bytes.Buffer
 	big := append(bashPayload("PreToolUse", "gh run watch 9"), bytes.Repeat([]byte(" "), MaxPayload)...)
 	h.Run(context.Background(), "claude", bytes.NewReader(big), &out)
@@ -252,7 +256,7 @@ func TestHookSpoolKeepsRedirected(t *testing.T) {
 	spool := t.TempDir() + "/hooks.jsonl"
 	h := NewHook("http://127.0.0.1:1", spool)
 	h.Getenv = func(string) string { return "" }
-	h.Gates = []NamedGate{{"ci", ciredirect.NewGate()}}
+	h.Gates = []NamedGate{{"ci", ciGate}}
 	h.Run(context.Background(), "claude", bytes.NewReader(bashPayload("PreToolUse", "gh run list")), &bytes.Buffer{})
 	b, err := os.ReadFile(spool)
 	var line sessionhooks.SpoolLine
@@ -270,10 +274,10 @@ func openCodePayload(event, tool, command string) []byte {
 
 func TestHookOpenCodeDeniesTests(t *testing.T) {
 	h, got := postSpy(t)
-	h.Gates = []NamedGate{{"verify", verify.NewGate(func(string) string { return "" })}}
+	h.Gates = []NamedGate{{"verify", testGate}}
 	var out bytes.Buffer
 	h.Run(context.Background(), "opencode", bytes.NewReader(openCodePayload("PreToolUse", "shell", "go test ./...")), &out)
-	if r := denied(t, out.Bytes()); !strings.Contains(r, "oversire verify -- go test ./...") {
+	if r := denied(t, out.Bytes()); !strings.Contains(r, "refused by verify") {
 		t.Fatalf("reason %q", r)
 	}
 	if got.Redirect != "verify" || !got.Redirected || sessionhooks.ReadPayload(got.Payload).ToolName != "Bash" {
@@ -283,17 +287,17 @@ func TestHookOpenCodeDeniesTests(t *testing.T) {
 
 func TestHookOpenCodeFirstGateWins(t *testing.T) {
 	h, got := postSpy(t)
-	h.Gates = []NamedGate{{"ci", ciredirect.NewGate()}, {"verify", verify.NewGate(func(string) string { return "" })}}
+	h.Gates = []NamedGate{{"ci", ciGate}, {"verify", testGate}}
 	var out bytes.Buffer
 	h.Run(context.Background(), "opencode", bytes.NewReader(openCodePayload("PreToolUse", "shell", "gh run watch 9 && go test ./...")), &out)
-	if r := denied(t, out.Bytes()); !strings.Contains(r, "oversire ci wait 9") || got.Redirect != "ci" {
+	if r := denied(t, out.Bytes()); !strings.Contains(r, "refused by ci") || got.Redirect != "ci" {
 		t.Fatalf("reason %q post %+v", r, got)
 	}
 }
 
 func TestHookOpenCodeAllows(t *testing.T) {
 	h, got := postSpy(t)
-	h.Gates = []NamedGate{{"ci", ciredirect.NewGate()}, {"verify", verify.NewGate(func(string) string { return "" })}}
+	h.Gates = []NamedGate{{"ci", ciGate}, {"verify", testGate}}
 	var out bytes.Buffer
 	h.Run(context.Background(), "opencode", bytes.NewReader(openCodePayload("PreToolUse", "shell", "ls")), &out)
 	if out.String() != "{}\n" || got.Redirected || len(got.Payload) == 0 {
@@ -303,30 +307,20 @@ func TestHookOpenCodeAllows(t *testing.T) {
 
 func TestHookOpenCode2Reply(t *testing.T) {
 	h, got := postSpy(t)
-	h.Gates = []NamedGate{{"verify", verify.NewGate(func(string) string { return "" })}}
+	h.Gates = []NamedGate{{"verify", testGate}}
 	var out bytes.Buffer
 	h.Run(context.Background(), "opencode2", bytes.NewReader(openCodePayload("PreToolUse", "bash", "go test ./...")), &out)
-	if r := denied(t, out.Bytes()); !strings.Contains(r, "oversire verify -- go test ./...") || got.Redirect != "verify" {
+	if r := denied(t, out.Bytes()); !strings.Contains(r, "refused by verify") || got.Redirect != "verify" {
 		t.Fatalf("reason %q post %+v", r, got)
 	}
 }
 
-func TestTurnEndedCountsWrapperRedirect(t *testing.T) {
-	repo, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, d := range []string{".git", "scripts"} {
-		if err := os.MkdirAll(filepath.Join(repo, d), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	list := verify.Wrappers{Dirs: map[string]verify.WrapperRepo{filepath.Join(repo, ".git"): {Repo: "o/r", Paths: []string{"scripts/test.changed.sh"}}}}
+func TestTurnEndedCountsVerifyRedirect(t *testing.T) {
 	h, got := postSpy(t)
-	h.Gates = []NamedGate{{"verify", verify.NewGate(func(string) string { return "" }).WithWrappers(func() verify.Wrappers { return list })}}
+	h.Gates = []NamedGate{{"verify", wordGate{"test.changed.sh", "refused by verify"}}}
 	run := func(raw string) []byte {
 		in, _ := json.Marshal(map[string]string{"command": raw})
-		b, _ := json.Marshal(map[string]any{"session_id": "s1", "cwd": repo, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": json.RawMessage(in)})
+		b, _ := json.Marshal(map[string]any{"session_id": "s1", "cwd": "/tmp", "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": json.RawMessage(in)})
 		var out bytes.Buffer
 		h.Run(context.Background(), "claude", bytes.NewReader(b), &out)
 		return b
@@ -350,7 +344,7 @@ func TestTurnEndedCountsWrapperRedirect(t *testing.T) {
 	}
 	var pl map[string]any
 	for _, d := range r.got {
-		if d.Kind == wire.KindTurnEnded {
+		if d.Kind == session.KindTurnEnded {
 			_ = json.Unmarshal(d.Payload, &pl)
 		}
 	}
@@ -361,10 +355,10 @@ func TestTurnEndedCountsWrapperRedirect(t *testing.T) {
 
 func TestHookOMPDeniesTests(t *testing.T) {
 	h, got := postSpy(t)
-	h.Gates = []NamedGate{{"verify", verify.NewGate(func(string) string { return "" })}}
+	h.Gates = []NamedGate{{"verify", testGate}}
 	var out bytes.Buffer
 	h.Run(context.Background(), "omp", bytes.NewReader(openCodePayload("PreToolUse", "bash", "go test ./...")), &out)
-	if r := denied(t, out.Bytes()); !strings.Contains(r, "oversire verify -- go test ./...") {
+	if r := denied(t, out.Bytes()); !strings.Contains(r, "refused by verify") {
 		t.Fatalf("reason %q", r)
 	}
 	if got.Redirect != "verify" || !got.Redirected || sessionhooks.ReadPayload(got.Payload).ToolName != "Bash" {
@@ -374,7 +368,7 @@ func TestHookOMPDeniesTests(t *testing.T) {
 
 func TestHookOMPAllows(t *testing.T) {
 	h, got := postSpy(t)
-	h.Gates = []NamedGate{{"ci", ciredirect.NewGate()}, {"verify", verify.NewGate(func(string) string { return "" })}}
+	h.Gates = []NamedGate{{"ci", ciGate}, {"verify", testGate}}
 	var out bytes.Buffer
 	h.Run(context.Background(), "omp", bytes.NewReader(openCodePayload("PreToolUse", "bash", "ls")), &out)
 	if out.String() != "{}\n" || got.Redirected {
@@ -386,12 +380,12 @@ const allowJSON = `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","d
 
 // stubApprover gives a fixed verdict and keeps the last request.
 type stubApprover struct {
-	verdict *wire.HookApproval
+	verdict *session.HookApproval
 	panics  bool
-	got     ApprovalRequest
+	got     session.ApprovalRequest
 }
 
-func (s *stubApprover) Approve(r ApprovalRequest) *wire.HookApproval {
+func (s *stubApprover) Approve(r session.ApprovalRequest) *session.HookApproval {
 	s.got = r
 	if s.panics {
 		panic("boom")
@@ -399,8 +393,8 @@ func (s *stubApprover) Approve(r ApprovalRequest) *wire.HookApproval {
 	return s.verdict
 }
 
-func allowed() *wire.HookApproval {
-	return &wire.HookApproval{Verdict: wire.VerdictAllowed, Rule: wire.RuleWorktreeBash}
+func allowed() *session.HookApproval {
+	return &session.HookApproval{Verdict: session.VerdictAllowed, Rule: session.RuleWorktreeBash}
 }
 
 func permission(t *testing.T) []byte { return read(t, "payloads/claude/PermissionRequest.json") }
@@ -418,7 +412,7 @@ func TestHookAllowsByRule(t *testing.T) {
 	if d := time.Since(start); d > 50*time.Millisecond {
 		t.Errorf("took %s", d)
 	}
-	if got.Approval == nil || got.Approval.Verdict != wire.VerdictAllowed || got.Approval.Rule != wire.RuleWorktreeBash {
+	if got.Approval == nil || got.Approval.Verdict != session.VerdictAllowed || got.Approval.Rule != session.RuleWorktreeBash {
 		t.Fatalf("post %+v", got.Approval)
 	}
 	if ap.got.Session != "cli:5d0c7a52-3f1e-4b8e-9a51-2c6d1f0e8b11" || ap.got.Cwd != "/Users/ada/Projects/app" || ap.got.ToolName != "Bash" {
@@ -431,7 +425,7 @@ func TestHookOfAJob(t *testing.T) {
 	h, got := postSpy(t)
 	ap := &stubApprover{verdict: allowed()}
 	h.Approver = ap
-	h.Getenv = func(k string) string { return map[string]string{"OVERSIRE_SESSION": wire.AIJobSession}[k] }
+	h.Getenv = func(k string) string { return map[string]string{"OVERSIRE_SESSION": ai.AIJobSession}[k] }
 	var out bytes.Buffer
 	h.Run(context.Background(), "claude", bytes.NewReader(permission(t)), &out)
 	if out.Len() != 0 || got.Payload != nil || ap.got.ToolName != "" {
@@ -454,10 +448,10 @@ func TestHookRequestCwdFallsBack(t *testing.T) {
 
 func TestHookHeldKeepsReply(t *testing.T) {
 	h, got := postSpy(t)
-	h.Approver = &stubApprover{verdict: &wire.HookApproval{Verdict: wire.VerdictHeld, Rule: wire.RuleWorktreeBash, Group: wire.GroupPush}}
+	h.Approver = &stubApprover{verdict: &session.HookApproval{Verdict: session.VerdictHeld, Rule: session.RuleWorktreeBash, Group: session.GroupPush}}
 	var out bytes.Buffer
 	h.Run(context.Background(), "claude", bytes.NewReader(permission(t)), &out)
-	if out.String() != "{}\n" || got.Approval == nil || got.Approval.Group != wire.GroupPush {
+	if out.String() != "{}\n" || got.Approval == nil || got.Approval.Group != session.GroupPush {
 		t.Fatalf("stdout %q post %+v", out.String(), got.Approval)
 	}
 }
@@ -516,7 +510,7 @@ func TestSpoolKeepsApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	var line sessionhooks.SpoolLine
-	if err := json.Unmarshal(b, &line); err != nil || line.Approval == nil || line.Approval.Verdict != wire.VerdictAllowed {
+	if err := json.Unmarshal(b, &line); err != nil || line.Approval == nil || line.Approval.Verdict != session.VerdictAllowed {
 		t.Fatalf("line %v %+v", err, line.HookCall)
 	}
 	// The daemon reads the same line.
@@ -533,7 +527,7 @@ func TestSpoolKeepsApproval(t *testing.T) {
 // read gives a recorded file of the harness tests.
 func read(t *testing.T, path string) []byte {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "internal", "session", "hooks", "testdata", path))
+	b, err := os.ReadFile(filepath.Join("..", "..", "session", "hooks", "testdata", path))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -596,7 +590,7 @@ func TestHookPosts(t *testing.T) {
 		calls.Add(1)
 		path = r.URL.Path
 		_ = json.NewDecoder(r.Body).Decode(&got)
-		w.Write([]byte("{}"))
+		_, _ = w.Write([]byte("{}"))
 	}))
 	defer srv.Close()
 	spool := filepath.Join(t.TempDir(), "hooks.jsonl")
@@ -842,6 +836,8 @@ func TestHookSkipsVisor(t *testing.T) {
 	}
 }
 
-type rows struct{ got []wire.EventDraft }
+type rows struct{ got []event.Draft }
 
-func (r *rows) AddSession(_ context.Context, _ string, d wire.EventDraft) { r.got = append(r.got, d) }
+func (r *rows) AddSession(_ context.Context, _ string, d event.Draft) {
+	r.got = append(r.got, d)
+}

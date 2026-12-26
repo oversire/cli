@@ -14,7 +14,7 @@ import (
 
 	"github.com/oversire/cli/approve"
 	"github.com/oversire/cli/ciredirect"
-	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/internal/cli/hook"
 	"github.com/oversire/cli/internal/core/config"
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/pace"
@@ -236,21 +236,21 @@ func (c *cli) hook(ctx context.Context, args []string) error {
 			spool, home = sessionhooks.SpoolPath(data), filepath.Join(data, "visor")
 		}
 	}
-	h := hooks.NewHook("http://127.0.0.1:"+strconv.Itoa(port), spool)
+	h := hook.NewHook("http://127.0.0.1:"+strconv.Itoa(port), spool)
 	h.Visor = visorHook(os.Getenv, home)
 	// The pace gate is first: a parked worker must see why it stops, whatever the CI and Verify switches say.
 	if data != "" {
-		h.Gates = append(h.Gates, hooks.NamedGate{Name: "pace", Gate: pace.NewGate(pace.GatePath(data), h.Clock)})
+		h.Gates = append(h.Gates, hook.NamedGate{Name: "pace", Gate: pace.NewGate(pace.GatePath(data), h.Clock)})
 	}
 	if ciOn {
-		h.Gates = append(h.Gates, hooks.NamedGate{Name: "ci", Gate: ciredirect.NewGate()})
+		h.Gates = append(h.Gates, hook.NamedGate{Name: "ci", Gate: ciredirect.NewGate()})
 	}
 	if verifyOn {
 		g := verify.NewGate(os.Getenv)
 		if data != "" {
 			g.WithWrappers(func() verify.Wrappers { return verify.LoadWrappers(verify.WrappersPath(data)) })
 		}
-		h.Gates = append(h.Gates, hooks.NamedGate{Name: "verify", Gate: g})
+		h.Gates = append(h.Gates, hook.NamedGate{Name: "verify", Gate: g})
 	}
 	if c.paths.Dir != "" {
 		h.Approver = approve.NewApprover(c.paths, os.Getenv)
