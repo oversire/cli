@@ -442,10 +442,8 @@ func TestCIWaitNoAppExit3(t *testing.T) {
 }
 
 func TestCIWaitStaleExit3(t *testing.T) {
-	old := ciStaleGrace
-	ciStaleGrace = 20 * time.Millisecond
-	t.Cleanup(func() { ciStaleGrace = old })
 	c, _, _ := testCLI(t, "")
+	c.waits.ciStale = 20 * time.Millisecond
 	r := rollupOf(checks.CIRunning, false, "r")
 	r.Stale = true
 	d := &ciDaemon{h: func(_ int, w http.ResponseWriter, _ *http.Request) { writeJSON(w, r) }}

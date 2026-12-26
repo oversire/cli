@@ -39,12 +39,6 @@ const clientHelp = `  oversire client pair <host> [-] [--name M] [--port N]
   oversire client unpair                               revoke the device of this CLI and forget the link
 `
 
-// The wait of the pair by request. Tests make them short.
-var (
-	clientPollEvery = time.Second
-	clientPollMax   = 5 * time.Minute
-)
-
 // clientRenewEvery is the age of the credential after which daemonClient renews it and reads fresh bases.
 const clientRenewEvery = 30 * time.Minute
 
@@ -372,7 +366,7 @@ func (c *cli) pairByRequest(ctx context.Context, remote fleet.Remote, host, base
 	}
 	fmt.Fprintf(c.out, "Request %s sent to %s. Confirm code: %s.\nApprove it on %s: Settings › Machines, or oversire group approve %s\n",
 		p.Request, target, p.Confirm, host, p.Request)
-	deadline := time.Now().Add(clientPollMax)
+	deadline := time.Now().Add(c.waits.clientPollMax)
 	for {
 		res, status, err := fleet.PollJoin(ctx, remote, base, p.Request, req.Nonce)
 		switch {
@@ -389,7 +383,7 @@ func (c *cli) pairByRequest(ctx context.Context, remote fleet.Remote, host, base
 		select {
 		case <-ctx.Done():
 			return res, ctx.Err()
-		case <-time.After(clientPollEvery):
+		case <-time.After(c.waits.clientPoll):
 		}
 	}
 }

@@ -829,11 +829,7 @@ func (c *cli) artifactOpen(ctx context.Context, args []string) error {
 	if target == "" {
 		return &exitError{1, fmt.Errorf("%s has no published copy of %s. Run: oversire artifact publish %s", artifactOf(det.Artifact), det.Artifact.Name, det.Artifact.ID)}
 	}
-	browse := c.browse
-	if browse == nil {
-		browse = func(u string) error { return openBrowser(ctx, u) }
-	}
-	if err := browse(target); err != nil {
+	if err := c.openURL(ctx, target); err != nil {
 		return &exitError{1, err}
 	}
 	fmt.Fprintf(c.out, "Opened %s v%d of %s: %s\n", det.Artifact.Name, det.Artifact.Latest, artifactOf(det.Artifact), target)

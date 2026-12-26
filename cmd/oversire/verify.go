@@ -55,10 +55,7 @@ const (
 	verifyIdle          = 100 * time.Millisecond
 )
 
-// verifySubmitWait is the wait for the POST of a run: the daemon makes the key and the test map before it answers.
-var verifySubmitWait = 2 * time.Minute
-
-// errVerifySlow: the daemon took the POST of a run but did not answer in verifySubmitWait.
+// errVerifySlow: the daemon took the POST of a run but did not answer in waits.verifySubmit.
 var errVerifySlow = errors.New("the daemon did not answer in time")
 
 // verifyAsk ends the text of a broken Verify. The gate text does not name the escape; only this text does.
@@ -75,7 +72,10 @@ func verifyBroken(err error) error {
 func verifyUsageErr() error { return &exitError{exitVerifyUsage, errors.New(verifyUsage)} }
 
 // verifyClient calls the Verify routes. A call has no total timeout: each long poll gets its wait plus a margin.
-type verifyClient struct{ d daemonClient }
+type verifyClient struct {
+	d          daemonClient
+	submitWait time.Duration
+}
 
 func (c *cli) verifyClient() (verifyClient, error) {
 	d, err := c.daemonClient()
@@ -84,7 +84,7 @@ func (c *cli) verifyClient() (verifyClient, error) {
 	}
 	d.http = &http.Client{}
 	d.maxBody = 4 << 20
-	return verifyClient{d}, nil
+	return verifyClient{d, c.waits.verifySubmit}, nil
 }
 
 func (cl verifyClient) call(ctx context.Context, method, path string, wait time.Duration, body, out any) error {
@@ -94,7 +94,7 @@ func (cl verifyClient) call(ctx context.Context, method, path string, wait time.
 }
 
 func (cl verifyClient) post(ctx context.Context, req checks.VerifyRequest) (a checks.VerifyRunAnswer, err error) {
-	pctx, cancel := context.WithTimeout(ctx, verifySubmitWait)
+	pctx, cancel := context.WithTimeout(ctx, cl.submitWait)
 	defer cancel()
 	err = cl.d.call(pctx, http.MethodPost, "/v1/verify/runs", req, &a)
 	if err != nil && ctx.Err() == nil && errors.Is(pctx.Err(), context.DeadlineExceeded) {
@@ -222,7 +222,7 @@ func (c *cli) verifyUnsent(ctx context.Context, argv []string, err error) error 
 		return &exitError{exitVerifyInterrupt, errors.New("Verify: stopped.")}
 	}
 	if errors.Is(err, errVerifySlow) {
-		fmt.Fprintf(c.stderr(), "Verify: the daemon did not answer in %s; the command runs directly. %s\n", verifySubmitWait, verifyAsk)
+		fmt.Fprintf(c.stderr(), "Verify: the daemon did not answer in %s; the command runs directly. %s\n", c.waits.verifySubmit, verifyAsk)
 		return c.verifyDirect(ctx, argv)
 	}
 	if errors.Is(err, session.ErrNoDaemon) {
@@ -726,7 +726,7 @@ func (c *cli) verifyAgain(ctx context.Context, args []string) error {
 		return err
 	}
 	var a checks.VerifyRunAnswer
-	if err := cl.call(ctx, http.MethodPost, "/v1/verify/runs/"+url.PathEscape(pos[0])+"/again", verifySubmitWait, in, &a); err != nil {
+	if err := cl.call(ctx, http.MethodPost, "/v1/verify/runs/"+url.PathEscape(pos[0])+"/again", cl.submitWait, in, &a); err != nil {
 		return err
 	}
 	if a.Answer == checks.VerifyCached {

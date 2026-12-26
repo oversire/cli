@@ -249,10 +249,8 @@ func TestWorkerBriefPrintsTheSections(t *testing.T) {
 }
 
 func TestWorkerWaitKeepsAFloorBetweenNoneAnswers(t *testing.T) {
-	old := waitFloor
-	waitFloor = 100 * time.Millisecond
-	t.Cleanup(func() { waitFloor = old })
 	c, _, _ := testCLI(t, "")
+	c.waits.floor = 100 * time.Millisecond
 	d := &waitDaemon{waits: []worker.WakeReason{worker.WakeNone}}
 	fakeDaemon(t, c, d)
 	err := c.worker(context.Background(), []string{"wait", "OVERSIRE-12", "--timeout", "450ms"})

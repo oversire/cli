@@ -73,11 +73,7 @@ func (c *cli) openSend(ctx context.Context, f *appFlags, p fleet.LinkPath, on st
 
 // openHere opens the link of a page in the browser of this machine. It prints the link.
 func (c *cli) openHere(ctx context.Context, link string, asJSON bool) error {
-	browse := c.browse
-	if browse == nil {
-		browse = func(u string) error { return openBrowser(ctx, u) }
-	}
-	err := browse(link)
+	err := c.openURL(ctx, link)
 	switch {
 	case asJSON:
 		if e := c.printJSON(map[string]string{"url": link}); e != nil {

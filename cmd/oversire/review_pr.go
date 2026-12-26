@@ -32,9 +32,6 @@ const (
 	maxPRSubjects   = 20
 )
 
-// prSettle is how long review merge waits for the first CI run of a PR.
-var prSettle = time.Minute
-
 // prFetchLimit is the longest time of one git fetch of a PR hand-off or of a base sync.
 const prFetchLimit = 30 * time.Second
 
@@ -406,7 +403,7 @@ func (c *cli) prCI(ctx context.Context, d daemonClient, j prJob, o mergeOpts, de
 	}
 	waiter := func(ref string) *ciWaiter {
 		return &ciWaiter{cl: newCIClient(d), c: c, repo: j.pr.Repo, ref: ref, timeout: max(time.Until(deadline), time.Second),
-			settle: prSettle, until: checks.CIUntilJob, logLines: defaultCILogs, pr: c.ciPrinter()}
+			settle: c.waits.prSettle, until: checks.CIUntilJob, logLines: defaultCILogs, pr: c.ciPrinter()}
 	}
 	what := fmt.Sprintf("PR #%d", j.pr.Number)
 	w := waiter("#" + strconv.Itoa(j.pr.Number))
