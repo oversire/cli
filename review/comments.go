@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/wire"
@@ -44,41 +45,14 @@ func (e *Engine) AddComment(ctx context.Context, key string, d wire.CommentDraft
 	var excerpt string
 	switch kind {
 	case wire.ReviewPlan:
-		if a.Block == "" || a.Repo != "" || a.Path != "" || a.Line != 0 {
-			return wire.ReviewComment{}, app.Refuse(app.Invalid, "A plan comment needs an anchor with only a block.")
-		}
-		e.mu.Lock()
-		r := e.recs[id(kind, key)]
-		var plan *wire.PlanDoc
-		if r != nil {
-			plan = r.Plan
-		}
-		if plan == nil {
-			e.mu.Unlock()
-			return wire.ReviewComment{}, app.Refuse(app.NotFound, "%s has no plan.", key)
-		}
-		i := slices.IndexFunc(plan.Blocks, func(b wire.PlanBlock) bool { return b.ID == a.Block })
-		if i >= 0 {
-			excerpt = plan.Blocks[i].Heading
-		}
-		e.mu.Unlock()
-		if i < 0 {
-			return wire.ReviewComment{}, app.Refuse(app.Invalid, "The plan of %s has no block %s.", key, a.Block)
-		}
+		excerpt, err = e.planExcerpt(key, a)
 	default:
-		if a.Block != "" || a.Repo == "" || a.Path == "" || a.Line < 1 {
-			return wire.ReviewComment{}, app.Refuse(app.Invalid, "A code comment needs an anchor with a repo, a path and a line.")
+		if err = checkCodeAnchor(a); err == nil {
+			excerpt, err = e.excerpt(ctx, key, a)
 		}
-		if a.Side != "" && a.Side != "old" && a.Side != "new" {
-			return wire.ReviewComment{}, app.Refuse(app.Invalid, "The side %q is not old or new.", a.Side)
-		}
-		if a.From > a.Line {
-			return wire.ReviewComment{}, app.Refuse(app.Invalid, "The anchor starts at line %d after its end at line %d.", a.From, a.Line)
-		}
-		excerpt, err = e.excerpt(ctx, key, a)
-		if err != nil {
-			return wire.ReviewComment{}, err
-		}
+	}
+	if err != nil {
+		return wire.ReviewComment{}, err
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -88,6 +62,37 @@ func (e *Engine) AddComment(ctx context.Context, key string, d wire.CommentDraft
 	r.Comments = append(r.Comments, c)
 	e.changed(r, wire.EventReviewChanged)
 	return c, nil
+}
+
+// planExcerpt checks the anchor of a plan comment and gives the heading of its block.
+func (e *Engine) planExcerpt(key string, a wire.Anchor) (string, error) {
+	if a.Block == "" || a.Repo != "" || a.Path != "" || a.Line != 0 {
+		return "", app.Refuse(app.Invalid, "A plan comment needs an anchor with only a block.")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	r := e.recs[id(wire.ReviewPlan, key)]
+	if r == nil || r.Plan == nil {
+		return "", app.Refuse(app.NotFound, "%s has no plan.", key)
+	}
+	i := slices.IndexFunc(r.Plan.Blocks, func(b wire.PlanBlock) bool { return b.ID == a.Block })
+	if i < 0 {
+		return "", app.Refuse(app.Invalid, "The plan of %s has no block %s.", key, a.Block)
+	}
+	return r.Plan.Blocks[i].Heading, nil
+}
+
+func checkCodeAnchor(a wire.Anchor) error {
+	if a.Block != "" || a.Repo == "" || a.Path == "" || a.Line < 1 {
+		return app.Refuse(app.Invalid, "A code comment needs an anchor with a repo, a path and a line.")
+	}
+	if a.Side != "" && a.Side != "old" && a.Side != "new" {
+		return app.Refuse(app.Invalid, "The side %q is not old or new.", a.Side)
+	}
+	if a.From > a.Line {
+		return app.Refuse(app.Invalid, "The anchor starts at line %d after its end at line %d.", a.From, a.Line)
+	}
+	return nil
 }
 
 // excerpt gives the lines of the anchor a from the diff, or from the file of the worktree when the diff does not have them.
@@ -286,34 +291,53 @@ func (e *Engine) Ready(ctx context.Context, key string, rd wire.ReviewReady) (wi
 	if rd.Mode != "" && rd.Mode != wire.ReviewModeLocal && rd.Mode != wire.ReviewModePR {
 		return wire.ReviewSummary{}, app.Refuse(app.Invalid, "The mode %q is not local or pr.", rd.Mode)
 	}
-	kind, err := e.kindOf(ctx, key, rd.Kind)
+	kind, g, err := e.readyTarget(ctx, key, rd)
 	if err != nil {
 		return wire.ReviewSummary{}, err
 	}
-	if kind == wire.ReviewPlan && (rd.Mode == wire.ReviewModePR || len(rd.PRs) > 0) {
-		return wire.ReviewSummary{}, app.Refuse(app.Invalid, "A plan has no pull request.")
+	round, now := e.handOff(kind, key, g.Root, rd)
+	e.readyEvent(ctx, kind, key, round, now, rd)
+	if kind == wire.ReviewPlan {
+		return e.planSummary(key), nil
 	}
-	var g group
+	s, _, err := e.codeSummary(ctx, e.withMode(key, g))
+	return s, err
+}
+
+// readyTarget gives the kind of a hand-off and, for code, the group. A plan must be in the record already.
+func (e *Engine) readyTarget(ctx context.Context, key string, rd wire.ReviewReady) (wire.ReviewKind, group, error) {
+	kind, err := e.kindOf(ctx, key, rd.Kind)
+	if err != nil {
+		return "", group{}, err
+	}
+	if kind == wire.ReviewPlan && (rd.Mode == wire.ReviewModePR || len(rd.PRs) > 0) {
+		return "", group{}, app.Refuse(app.Invalid, "A plan has no pull request.")
+	}
 	if kind == wire.ReviewCode {
-		var ok bool
-		if g, ok = e.groupOf(ctx, key); !ok {
-			return wire.ReviewSummary{}, noGroup(key)
+		g, ok := e.groupOf(ctx, key)
+		if !ok {
+			return "", group{}, noGroup(key)
 		}
-	} else {
-		e.mu.Lock()
-		r := e.recs[id(kind, key)]
-		none := r == nil || r.Plan == nil
-		e.mu.Unlock()
-		if none {
-			return wire.ReviewSummary{}, app.Refuse(app.NotFound, "%s has no plan. Store it first: oversire review ready --kind plan --plan <file.md>.", key)
-		}
+		return kind, g, nil
 	}
 	e.mu.Lock()
+	defer e.mu.Unlock()
+	if r := e.recs[id(kind, key)]; r == nil || r.Plan == nil {
+		return "", group{}, app.Refuse(app.NotFound, "%s has no plan. Store it first: oversire review ready --kind plan --plan <file.md>.", key)
+	}
+	return kind, group{}, nil
+}
+
+// handOff puts a hand-off into the record of key. root is the workspace root of the group of a code review.
+// It gives the number of rounds and the time of the hand-off.
+func (e *Engine) handOff(kind wire.ReviewKind, key, root string, rd wire.ReviewReady) (int, time.Time) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	r := e.rec(kind, key)
 	now := e.now()
 	r.Note, r.ReadyAt, r.Conflict, r.Approved = strings.TrimSpace(rd.Note), &now, false, false
 	if kind == wire.ReviewCode {
-		r.Root, r.MergedAt = g.Root, nil
+		r.Root, r.MergedAt = root, nil
 		r.Landed, r.Backfilled = nil, false
 		r.Mode, r.PRs = rd.Mode, slices.Clone(rd.PRs)
 		if r.Mode == wire.ReviewModeLocal {
@@ -326,8 +350,10 @@ func (e *Engine) Ready(ctx context.Context, key string, rd wire.ReviewReady) (wi
 	// The hand-off ends the turn: a queued round goes when the book shows it.
 	delete(e.sent, id(kind, key))
 	e.changed(r, wire.EventReviewReady)
-	round := len(r.Rounds)
-	e.mu.Unlock()
+	return len(r.Rounds), now
+}
+
+func (e *Engine) readyEvent(ctx context.Context, kind wire.ReviewKind, key string, round int, now time.Time, rd wire.ReviewReady) {
 	summary := "Ready for review"
 	if kind == wire.ReviewPlan {
 		summary = "Plan ready for review"
@@ -345,11 +371,6 @@ func (e *Engine) Ready(ctx context.Context, key string, rd wire.ReviewReady) (wi
 		payload["prs"] = nums
 	}
 	e.event(ctx, key, fmt.Sprintf("review:%s:%s:ready:%d", kind, key, now.UnixMilli()), wire.KindReviewReady, wire.ActorAgent, summary, payload)
-	if kind == wire.ReviewPlan {
-		return e.planSummary(key), nil
-	}
-	s, _, err := e.codeSummary(ctx, e.withMode(key, g))
-	return s, err
 }
 
 // PutPlan keeps the plan of a Plan session. Each new plan of the key has the next version.
