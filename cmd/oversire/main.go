@@ -29,6 +29,7 @@ import (
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/migrate"
+	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/service"
 	"github.com/oversire/cli/update"
 )
@@ -159,6 +160,8 @@ type cli struct {
 	browse  func(url string) error                                                // opens a web page; nil runs open (macOS) or xdg-open (Linux)
 	apps    []string                                                              // the places of OverSire.app; nil is the Applications folders
 	bundle  bundleRunner                                                          // runs the binary of the app; nil is proc.Local
+
+	findOrca func() (string, bool) // finds the Orca CLI of this machine; newCLI sets orca.FindCLI
 }
 
 // newUpdater makes the updater of this binary. On a Mac, it moves to ~/.local/bin when the folder is not writable.
@@ -352,6 +355,8 @@ func newCLI() (*cli, error) {
 		service: service.NewManager(goruntime.GOOS, home, os.Getuid(), exe, run),
 		exe:     exe,
 		home:    home,
+
+		findOrca: orca.FindCLI,
 	}
 	if config.Home() != "" {
 		// A home override runs beside the real install. It must not change the machine service.

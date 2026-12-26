@@ -64,8 +64,8 @@ func (c *cli) buildSessionBook(ctx context.Context, p *parts) error {
 func (c *cli) buildSession(ctx context.Context, p *parts) error {
 	data, local, pageSignals, reg, book, capt := p.data, p.local, p.pageSignals, p.reg, p.book, p.capt
 	hints, userHome, watch, usageCapture := p.hints, p.userHome, p.watch, p.usageCapture
-	exe, ok := orca.FindCLI()
-	if !ok {
+	exe, ok := c.findOrca()
+	if !ok && exe == "" {
 		exe = orca.MacPath // Reachable is false, and the watcher waits and tries again
 	}
 	orcaCLI := orca.New(exe, c.cmds).WithLog(c.log).WithTabs(orca.NewTabBook(filepath.Join(c.paths.Dir, "orca-tabs.json"))).WithStartScripts(filepath.Join(c.paths.Dir, "orca-launch"))

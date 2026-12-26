@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -26,7 +28,26 @@ func TestMain(m *testing.M) {
 	for _, k := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "PI_SESSION_ID", "OMP_BASH_SESSION", "OVERSIRE_SESSION"} {
 		os.Unsetenv(k)
 	}
+	// The visor of a live test starts the test binary as its holder: `oversire visor hold`.
+	if len(os.Args) > 1 && os.Args[1] == "visor" {
+		if err := visorCLI(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	os.Exit(m.Run())
+}
+
+// freePort gives a port that is free now.
+func freePort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port
 }
 
 type noRun struct{ calls [][]string }
@@ -49,6 +70,8 @@ func testCLI(t *testing.T, stdin string) (*cli, *bytes.Buffer, *noRun) {
 		service:     service.NewManager("linux", dir, 1000, "/bin/oversire", run),
 		exe:         "/bin/oversire",
 		getenv:      func(string) string { return "" },
+		// No test reaches the Orca of the user.
+		findOrca: func() (string, bool) { return filepath.Join(dir, "no-orca"), false },
 	}, out, run
 }
 
