@@ -1,3 +1,4 @@
+// Package agents is the catalog of the shared agents: their checks, the env of a start and the test of an agent.
 package agents
 
 import (
@@ -104,7 +105,7 @@ func (c *Catalog) Def(name string) (agent.AgentDef, bool, error) {
 	d, ok, err := c.defs.Get(name)
 	switch {
 	case err != nil && ok:
-		return agent.AgentDef{}, false, fmt.Errorf("The record of the agent %s is not valid.", name)
+		return agent.AgentDef{}, false, fmt.Errorf("The record of the agent %s is not valid.", name) //nolint:staticcheck // a person reads the text
 	case err != nil || !ok:
 		return agent.AgentDef{}, false, err
 	}

@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/ai"
+	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/provider"

@@ -201,7 +201,7 @@ func (c *Catalog) agentOnHome(ctx context.Context, name string) (agent.AgentDef,
 		}
 		return d, err
 	}
-	noRoute := errors.New("This daemon cannot reach home to read the agent.")
+	noRoute := errors.New("This daemon cannot reach home to read the agent.") //nolint:staticcheck // a person reads the text
 	if base == "" || token == "" {
 		return agent.AgentDef{}, noRoute
 	}
@@ -214,11 +214,11 @@ func (c *Catalog) agentOnHome(ctx context.Context, name string) (agent.AgentDef,
 	case refused && answer.Code == statusNotFound:
 		return agent.AgentDef{}, app.Refuse(app.NotFound, "No agent %s.", name)
 	case refused:
-		return agent.AgentDef{}, fmt.Errorf("Home refused to give the agent %s: %d.", name, answer.Code)
+		return agent.AgentDef{}, fmt.Errorf("Home refused to give the agent %s: %d.", name, answer.Code) //nolint:staticcheck // a person reads the text
 	case errors.Is(err, fleet.ErrDown):
 		return agent.AgentDef{}, noRoute
 	case errors.Is(err, fleet.ErrBadAnswer):
-		return agent.AgentDef{}, errors.New("Home gave an answer that is not valid.")
+		return agent.AgentDef{}, errors.New("Home gave an answer that is not valid.") //nolint:staticcheck // a person reads the text
 	}
 	return agent.AgentDef{}, err
 }

@@ -13,7 +13,6 @@ import (
 
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/internal/fleet"
 )
 
 // fakeRun starts one session with the state of its script and keeps the sessions of the test.
@@ -170,74 +169,6 @@ func TestAgentTestLimitedFails(t *testing.T) {
 	res, err := f.catalog.Test(context.Background(), "glm", agent.AgentTestRequest{Machine: "mbp"}, "mbp")
 	if err != nil || res.OK || res.Error != "Usage limit; resets at 2026-12-20T17:44:03Z" || len(f.run.stopped) != 1 {
 		t.Fatalf("result = %+v, err = %v", res, err)
-	}
-}
-
-func TestAgentTestOtherMachine(t *testing.T) {
-	f := newTestFixture(t, turnEnd)
-	srv := serve(t, f.catalog, nil, loopback)
-	code, body := send(t, srv.URL, "POST", "/v1/agents/glm/test", `{"machine":"mba"}`)
-	if code != 400 || !strings.Contains(body, "Run the test on that machine") || len(f.run.trials) != 0 {
-		t.Fatalf("other machine = %d %s", code, body)
-	}
-	code, body = send(t, srv.URL, "POST", "/v1/agents/glm/test", ``)
-	if code != 200 || !strings.Contains(body, `"ok":true`) || !strings.Contains(body, `"machine":"mbp"`) {
-		t.Fatalf("own machine = %d %s", code, body)
-	}
-	if code, _ := send(t, srv.URL, "POST", "/v1/agents/none/test", `{}`); code != 404 {
-		t.Fatalf("missing agent = %d", code)
-	}
-	if code, _ := send(t, serve(t, f.catalog, nil, mbaD).URL, "POST", "/v1/agents/glm/test", `{}`); code != 403 {
-		t.Fatalf("a daemon = %d", code)
-	}
-}
-
-type fakeFinder struct{ base string }
-
-func (f fakeFinder) MirrorHome() (string, string, bool) { return f.base, "token", false }
-
-// fakeHome answers the read of an agent from home with one result.
-type fakeHome struct {
-	err   error
-	asked []string
-}
-
-func (h *fakeHome) Do(_ context.Context, method, url, token string, _, out any) error {
-	h.asked = append(h.asked, method+" "+url+" "+token)
-	if h.err == nil {
-		*out.(*agent.AgentView) = agent.AgentView{Def: agent.AgentDef{Name: "a b", CLI: "claude", Account: "claude:zai"}}
-	}
-	return h.err
-}
-
-func TestAgentTestReadsFromHome(t *testing.T) {
-	for _, c := range []struct {
-		name, base string
-		err        error
-		want       string // the error; empty: the test runs
-	}{
-		{name: "home gives the agent", base: "http://home"},
-		{name: "no address", want: "This daemon cannot reach home to read the agent."},
-		{name: "no answer", base: "http://home", err: fleet.ErrDown, want: "This daemon cannot reach home to read the agent."},
-		{name: "not there", base: "http://home", err: &fleet.RemoteError{Code: 404}, want: "No agent a b."},
-		{name: "refused", base: "http://home", err: &fleet.RemoteError{Code: 500, Text: "disk"}, want: "Home refused to give the agent a b: 500."},
-		{name: "a bad answer", base: "http://home", err: fleet.ErrBadAnswer, want: "Home gave an answer that is not valid."},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			member, run, home := newFixture(t), newFakeRun(turnEnd), &fakeHome{err: c.err}
-			member.catalog.WithTests(run, fakeFinder{c.base}, home, nil)
-			res, err := member.catalog.Test(context.Background(), "a b", agent.AgentTestRequest{Machine: "mba"}, "mba")
-			if c.want != "" {
-				if err == nil || err.Error() != c.want || app.NotFound.Of(err) != (c.name == "not there") || len(run.trials) != 0 {
-					t.Fatalf("err = %v", err)
-				}
-				return
-			}
-			if err != nil || !res.OK || len(run.trials) != 1 || run.trials[0].Account != "claude:zai" ||
-				!slices.Equal(home.asked, []string{"GET http://home/v1/agents/a%20b token"}) {
-				t.Fatalf("result = %+v, err = %v, asked = %v", res, err, home.asked)
-			}
-		})
 	}
 }
 

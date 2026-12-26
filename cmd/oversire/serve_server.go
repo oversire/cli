@@ -101,7 +101,7 @@ func (c *cli) buildRoutes(ctx context.Context, p *parts) error {
 	srv.Handle(webserver.AgentSecretRoutes(secretHome, store, ciFwd)...)
 	srv.Handle(webserver.AgentAccountRoutes(accDesk, p.accLedger, accDefs, store, ciFwd)...)
 	srv.Handle(pace.NewRoutes(paceBook, paceSettings, store, capt, time.Now).WithForward(ciFwd).Routes()...)
-	srv.Handle(agentCatalog.Routes(ciFwd, selfMachine)...)
+	srv.Handle(webserver.AgentRoutes(agentCatalog, ciFwd, selfMachine)...)
 	srv.Handle(pricesBook.Routes(ciFwd, selfMachine)...)
 	importer := accountimport.NewImporter(webserver.NewLoopHome(func() string { return srv.Listen().Loopback }), os.UserHomeDir, exec.LookPath)
 	srv.Handle(webserver.AgentImportRoutes(importer)...)

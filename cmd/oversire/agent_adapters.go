@@ -5,8 +5,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/agent/agentsecret"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/sessions"

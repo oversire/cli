@@ -20,9 +20,9 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/fleet"
 
-	agentdir "github.com/oversire/cli/agents"
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
+	agentdir "github.com/oversire/cli/internal/agent/agents"
 
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
