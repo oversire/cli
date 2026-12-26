@@ -178,20 +178,9 @@ func (e *Engine) Start(ctx context.Context, s wire.RunbookStart) (wire.RunbookRu
 func (e *Engine) Done(ctx context.Context, run, step string, d wire.StepDone) (wire.RunbookRun, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	r, st, err := e.step(run, step)
+	r, st, sr, err := e.verdictRound(run, step)
 	if err != nil {
 		return wire.RunbookRun{}, err
-	}
-	if step != r.Current {
-		cur := r.Current
-		if c := r.Runbook.Step(cur); c != nil {
-			cur = fmt.Sprintf("%s (%s)", cur, c.Name)
-		}
-		return wire.RunbookRun{}, server.Refuse(server.Conflict, "The step %s is not the current step. The current step is %s.", step, cur)
-	}
-	sr := last(r, step)
-	if sr == nil || !sr.State.Live() && sr.State != wire.StepEnded {
-		return wire.RunbookRun{}, server.Refuse(server.Conflict, "The step %s does not run now.", step)
 	}
 	state, err := verdictState(*st, d.Verdict)
 	if err != nil {
@@ -204,8 +193,35 @@ func (e *Engine) Done(ctx context.Context, run, step string, d wire.StepDone) (w
 	if live && sr.Session != nil && (r.Runtime == wire.RuntimeOversire || r.Place == wire.PlaceTab) {
 		e.stop(r.Runtime, *sr.Session, e.grace)
 	}
+	e.afterVerdict(ctx, r, st, sr, live)
+	e.changed(ctx, r)
+	return clone(r), nil
+}
+
+// verdictRound gives the open run, its step and the round that takes a verdict now.
+func (e *Engine) verdictRound(run, step string) (*wire.RunbookRun, *wire.RunbookStep, *wire.StepRun, error) {
+	r, st, err := e.step(run, step)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if step != r.Current {
+		cur := r.Current
+		if c := r.Runbook.Step(cur); c != nil {
+			cur = fmt.Sprintf("%s (%s)", cur, c.Name)
+		}
+		return nil, nil, nil, server.Refuse(server.Conflict, "The step %s is not the current step. The current step is %s.", step, cur)
+	}
+	sr := last(r, step)
+	if sr == nil || !sr.State.Live() && sr.State != wire.StepEnded {
+		return nil, nil, nil, server.Refuse(server.Conflict, "The step %s does not run now.", step)
+	}
+	return r, st, sr, nil
+}
+
+// afterVerdict pauses the run or goes to the next step. live tells that the session of the round was open.
+func (e *Engine) afterVerdict(ctx context.Context, r *wire.RunbookRun, st *wire.RunbookStep, sr *wire.StepRun, live bool) {
 	switch {
-	case state == wire.StepBlocked:
+	case sr.State == wire.StepBlocked:
 		reason := sr.Note
 		if reason == "" {
 			reason = "The agent says that the step is blocked."
@@ -213,15 +229,13 @@ func (e *Engine) Done(ctx context.Context, run, step string, d wire.StepDone) (w
 		e.pause(r, reason)
 	case live && r.State == wire.RunPaused:
 		// Paused by the user: the run stops after this step.
-		if state == wire.StepGaps && sr.Round > st.Review.Rounds {
+		if sr.State == wire.StepGaps && sr.Round > st.Review.Rounds {
 			r.Reason = roundsText(st.Review.Rounds)
 		}
 	default:
 		r.State, r.Reason = wire.RunRunning, ""
 		e.advance(ctx, r, false)
 	}
-	e.changed(ctx, r)
-	return clone(r), nil
 }
 
 // Approve starts the step that waits at the gate.
@@ -290,7 +304,7 @@ func (e *Engine) Stop(ctx context.Context, run string) (wire.RunbookRun, error) 
 	e.mu.Unlock()
 	if session != nil {
 		if err := e.launch.Stop(ctx, rt, e.order("stop"), *session); err != nil {
-			e.Log.Warn("runbook stop", "run", run, "err", err)
+			e.Log.Warn("runbook stop", "run", run, "err", err) //nolint:sloglint // the line keeps its form: no trace
 		}
 	}
 	return out, nil
@@ -344,24 +358,9 @@ func (e *Engine) Skip(ctx context.Context, run, step string) (wire.RunbookRun, e
 // Patch changes the agent or the prompt of a step that did not start, in the copy of the run.
 func (e *Engine) Patch(ctx context.Context, run, step string, p wire.StepPatch) (wire.RunbookRun, error) {
 	return e.change(ctx, run, func(r *wire.RunbookRun) error {
-		st := r.Runbook.Step(step)
-		if st == nil {
-			return server.Refuse(server.NotFound, "The runbook has no step %s.", step)
-		}
-		for _, sr := range r.Steps {
-			if sr.Step == step && sr.Started != nil {
-				return server.Refuse(server.Conflict, "The step %s started. Only a step that did not start can change.", step)
-			}
-		}
-		switch {
-		case p.Agent == "" && p.Launch != nil:
-			return server.Refuse(server.Invalid, "A launch needs an agent name.")
-		case p.Agent == "" && p.Prompt == "":
-			return server.Refuse(server.Invalid, "The patch changes nothing.")
-		case p.Agent != "" && p.Launch == nil:
-			if _, ok := r.Agents[p.Agent]; !ok {
-				return server.Refuse(server.Invalid, "The run has no agent %s. Send its launch too.", p.Agent)
-			}
+		st, err := patchStep(r, step, p)
+		if err != nil {
+			return err
 		}
 		if p.Prompt != "" {
 			if probs := Validate(wire.Runbook{Name: r.Runbook.Name, Steps: []wire.RunbookStep{{ID: step, Name: st.Name, Prompt: p.Prompt}}}); len(probs) > 0 {
@@ -380,6 +379,30 @@ func (e *Engine) Patch(ctx context.Context, run, step string, p wire.StepPatch) 
 		}
 		return nil
 	})
+}
+
+// patchStep gives the step of r that p can change.
+func patchStep(r *wire.RunbookRun, step string, p wire.StepPatch) (*wire.RunbookStep, error) {
+	st := r.Runbook.Step(step)
+	if st == nil {
+		return nil, server.Refuse(server.NotFound, "The runbook has no step %s.", step)
+	}
+	for _, sr := range r.Steps {
+		if sr.Step == step && sr.Started != nil {
+			return nil, server.Refuse(server.Conflict, "The step %s started. Only a step that did not start can change.", step)
+		}
+	}
+	switch {
+	case p.Agent == "" && p.Launch != nil:
+		return nil, server.Refuse(server.Invalid, "A launch needs an agent name.")
+	case p.Agent == "" && p.Prompt == "":
+		return nil, server.Refuse(server.Invalid, "The patch changes nothing.")
+	case p.Agent != "" && p.Launch == nil:
+		if _, ok := r.Agents[p.Agent]; !ok {
+			return nil, server.Refuse(server.Invalid, "The run has no agent %s. Send its launch too.", p.Agent)
+		}
+	}
+	return st, nil
 }
 
 // List gives the runs of the item key, or all runs for an empty item, newest first.
@@ -572,20 +595,10 @@ func (e *Engine) follow(r *wire.RunbookRun, now time.Time) bool {
 		return false
 	}
 	before := *sr
-	key := stepKey(r.ID, sr.Step, sr.Round)
 	wait := r.Runtime != wire.RuntimeOversire
 	if sr.DaemonSession == "" {
-		if e.launching[key] {
-			return false
-		}
-		if ds, ok := e.sessions.ByKey(r.Runtime, key); ok {
-			sr.DaemonSession = ds.ID
-		} else if !wait || sr.Started == nil || now.Sub(*sr.Started) >= StartWait {
-			sr.State, sr.Ended = wire.StepFailed, &now
-			e.pause(r, reasonNoStart)
-			return true
-		} else {
-			return false
+		if found, failed := e.attach(r, sr, wait, now); !found {
+			return failed
 		}
 	}
 	s, ok := e.sessions.Get(sr.DaemonSession)
@@ -597,38 +610,64 @@ func (e *Engine) follow(r *wire.RunbookRun, now time.Time) bool {
 		e.end(r, sr, now)
 		return true
 	}
+	state, over := sessionStep(s, now)
+	if over {
+		e.end(r, sr, now)
+		return true
+	}
+	if state != "" {
+		sr.State = state
+	}
+	return *sr != before
+}
+
+// attach finds the session of a round that has none, by its start key. found is false when the round has no
+// session yet, and failed tells that the round failed and the run paused.
+func (e *Engine) attach(r *wire.RunbookRun, sr *wire.StepRun, wait bool, now time.Time) (found, failed bool) {
+	key := stepKey(r.ID, sr.Step, sr.Round)
+	if e.launching[key] {
+		return false, false
+	}
+	if ds, ok := e.sessions.ByKey(r.Runtime, key); ok {
+		sr.DaemonSession = ds.ID
+		return true, false
+	}
+	if wait && sr.Started != nil && now.Sub(*sr.Started) < StartWait {
+		return false, false
+	}
+	sr.State, sr.Ended = wire.StepFailed, &now
+	e.pause(r, reasonNoStart)
+	return false, true
+}
+
+// sessionStep gives the state of a live step from its session. over tells that the session ended with no verdict.
+// An empty state keeps the state of the step.
+func sessionStep(s wire.DaemonSession, now time.Time) (state wire.StepState, over bool) {
 	switch s.State {
 	case wire.PhaseWorking:
-		sr.State = wire.StepWorking
+		return wire.StepWorking, false
 	case wire.PhaseWaiting:
-		sr.State = wire.StepWorking
 		if s.Reason == wire.ReasonQuestion || s.Reason == wire.ReasonPermission {
-			sr.State = wire.StepAsks
+			return wire.StepAsks, false
 		}
+		return wire.StepWorking, false
 	case wire.PhaseLimited:
 		if s.Limit != nil && s.Limit.Resume == wire.LimitPlanned {
-			sr.State = wire.StepWorking
-		} else {
-			e.end(r, sr, now)
-			return true
+			return wire.StepWorking, false
 		}
+		return "", true
 	case wire.PhaseDone:
 		// A Claude session is done before its first prompt. Only a session with a prompt ended its turn.
 		switch {
 		case s.Reason == wire.ReasonQuestion:
-			sr.State = wire.StepAsks
-		case s.Runtime == wire.RuntimeOversire:
-			e.end(r, sr, now)
-			return true
-		case s.Prompt != "" && now.Sub(s.StateSince) >= session.EndWait:
-			e.end(r, sr, now)
-			return true
+			return wire.StepAsks, false
+		case s.Runtime == wire.RuntimeOversire, s.Prompt != "" && now.Sub(s.StateSince) >= session.EndWait:
+			return "", true
 		}
 	case wire.PhaseFailed:
-		e.end(r, sr, now)
-		return true
+		return "", true
 	}
-	return *sr != before
+	return "", false
 }
 
 // end ends a live step that has no verdict and pauses the run.
@@ -697,7 +736,7 @@ func paneTitle(r *wire.RunbookRun, step string, round int) string {
 func (e *Engine) changed(ctx context.Context, r *wire.RunbookRun) {
 	r.Updated = e.now()
 	if err := e.store.Save(*r); err != nil {
-		e.Log.Error("runbook save", "run", r.ID, "err", err)
+		e.Log.Error("runbook save", "run", r.ID, "err", err) //nolint:sloglint // the line keeps its form: no trace
 	}
 	e.notify(ctx, clone(r))
 }

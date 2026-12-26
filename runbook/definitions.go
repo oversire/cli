@@ -35,10 +35,12 @@ const (
 )
 
 // aliases are the ids before OVERSIRE-373. A queue entry or a project that names one gets the new runbook.
-var aliases = map[string]string{"full": shipBook, "small": shipBook, "plan-only": planBook}
+func aliases() map[string]string {
+	return map[string]string{"full": shipBook, "small": shipBook, "plan-only": planBook}
+}
 
 // strongSteps are the default steps that run claude-max when the home has that agent.
-var strongSteps = []string{"plan", "plan-fixes", "review", "fixes", "fix-review"}
+func strongSteps() []string { return []string{"plan", "plan-fixes", "review", "fixes", "fix-review"} }
 
 // CheckProblem is a problem of the check of a definition. A warning does not stop a save or a start.
 type CheckProblem struct {
@@ -91,7 +93,7 @@ func (d *Definitions) Find(id string) (wire.Runbook, error) {
 
 func find(books []wire.Runbook, id string) (wire.Runbook, bool) {
 	id = strings.ToLower(id)
-	for _, want := range []string{id, aliases[id]} {
+	for _, want := range []string{id, aliases()[id]} {
 		if i := indexOf(books, want); i >= 0 {
 			return books[i], true
 		}
@@ -229,7 +231,7 @@ func (d *Definitions) defaults() []wire.Runbook {
 	for _, b := range books {
 		for i, s := range b.Steps {
 			b.Steps[i].Agent = base
-			if slices.Contains(strongSteps, s.ID) {
+			if slices.Contains(strongSteps(), s.ID) {
 				b.Steps[i].Agent = strong
 			}
 		}
@@ -282,9 +284,6 @@ type state struct {
 // projectValue is one key of projects.settings.
 type projectValue struct{ project, key string }
 
-// valueKeys are the keys of projects.settings that Undo reverts.
-var valueKeys = []string{"runbook", "planRunbook", "noSpec", "agent"}
-
 func readState(v map[string]any) (state, error) {
 	s := state{values: map[projectValue]string{}}
 	if err := convert(object(v, "runtime")["runbooks"], &s.books); err != nil {
@@ -292,7 +291,7 @@ func readState(v map[string]any) (state, error) {
 	}
 	for project, raw := range object(v, "settings") {
 		entry, _ := raw.(map[string]any)
-		for _, key := range valueKeys {
+		for _, key := range []string{"runbook", "planRunbook", "noSpec", "agent"} { // the values that Undo reverts
 			if id, _ := entry[key].(string); id != "" {
 				s.values[projectValue{project, key}] = id
 			}
@@ -493,40 +492,25 @@ func plain(books []wire.Runbook) []any {
 }
 
 // oldPrompts are the default prompts before OVERSIRE-373, by step id. A step with one of them gets the new default.
-var oldPrompts = map[string]string{
-	"plan":        `Plan {key} ({url}) in worktree group {worktree}. Ask me with AskUserQuestion when a decision is mine. Make the item detailed: logic flow, files and interfaces, test plan. For a sizeable item, make sub-items in a sensible order, each with the same detail, and set the "blocked by" relations. Post a plan comment on {key}. Then run {done} --verdict done --note "<one line>".`,
-	"review-plan": `Review the plan of {key} and of its sub-items (round {round}). Notes so far: {notes}. Check the logic flow, the files and interfaces, the test plan and the order. Do not change the items. Post one comment on {key} with the gaps, item by item. Then run {done} --verdict pass when there are no gaps, else {done} --verdict gaps, with --note "<one line>".`,
-	"plan-fixes":  `Read the last review comment on {key}. Change the items so that each gap is closed. Post a comment with what changed. Then run {done} --verdict done --note "<one line>".`,
-	"implement":   `Implement {key} ({url}) in worktree group {worktree}. Read the item, its sub-items and their comments. Work the sub-items in the plan order. For each sub-item, start one sub-agent with the sub-item key and the worktree, and wait for it to finish before the next one. After each sub-item: run the tests, commit, set the sub-item to Done. Use AskUserQuestion when a decision is mine. Then run {done} --verdict done --note "<one line>".`,
-	"review":      `Read {key}, its sub-items and the comments. Check the work in {worktree} against the spec, item by item. Check that UI work matches the artifact design of the item. Run the tests. Post one comment on {key} with the gaps. Then run {done} --verdict pass or {done} --verdict gaps, with --note "<one line>".`,
-	"fixes":       `Read the last review comment on {key}. Fix each gap in {worktree}. Make sure that the tests pass. Commit. Do not merge: hand off for review. Then run {done} --verdict done --note "<one line>".`,
+func oldPrompts() map[string]string {
+	return map[string]string{
+		"plan":        `Plan {key} ({url}) in worktree group {worktree}. Ask me with AskUserQuestion when a decision is mine. Make the item detailed: logic flow, files and interfaces, test plan. For a sizeable item, make sub-items in a sensible order, each with the same detail, and set the "blocked by" relations. Post a plan comment on {key}. Then run {done} --verdict done --note "<one line>".`,
+		"review-plan": `Review the plan of {key} and of its sub-items (round {round}). Notes so far: {notes}. Check the logic flow, the files and interfaces, the test plan and the order. Do not change the items. Post one comment on {key} with the gaps, item by item. Then run {done} --verdict pass when there are no gaps, else {done} --verdict gaps, with --note "<one line>".`,
+		"plan-fixes":  `Read the last review comment on {key}. Change the items so that each gap is closed. Post a comment with what changed. Then run {done} --verdict done --note "<one line>".`,
+		"implement":   `Implement {key} ({url}) in worktree group {worktree}. Read the item, its sub-items and their comments. Work the sub-items in the plan order. For each sub-item, start one sub-agent with the sub-item key and the worktree, and wait for it to finish before the next one. After each sub-item: run the tests, commit, set the sub-item to Done. Use AskUserQuestion when a decision is mine. Then run {done} --verdict done --note "<one line>".`,
+		"review":      `Read {key}, its sub-items and the comments. Check the work in {worktree} against the spec, item by item. Check that UI work matches the artifact design of the item. Run the tests. Post one comment on {key} with the gaps. Then run {done} --verdict pass or {done} --verdict gaps, with --note "<one line>".`,
+		"fixes":       `Read the last review comment on {key}. Fix each gap in {worktree}. Make sure that the tests pass. Commit. Do not merge: hand off for review. Then run {done} --verdict done --note "<one line>".`,
+	}
 }
 
 // migrate is the split of OVERSIRE-373. Full becomes Ship from its implement step on, Plan only becomes Plan. A Small
 // with the old default steps goes: Ship is the same. The note tells what moved; "" is nothing.
 func migrate(books, defaults []wire.Runbook) ([]wire.Runbook, string) {
-	old := slices.ContainsFunc(books, func(b wire.Runbook) bool { return aliases[b.ID] != "" })
+	old := slices.ContainsFunc(books, func(b wire.Runbook) bool { return aliases()[b.ID] != "" })
 	if !old || indexOf(books, planBook) >= 0 || indexOf(books, shipBook) >= 0 {
 		return books, ""
 	}
-	fresh := map[string]string{}
-	for _, b := range defaults {
-		for _, s := range b.Steps {
-			fresh[s.ID] = s.Prompt
-		}
-	}
-	renew := func(steps []wire.RunbookStep) []wire.RunbookStep {
-		for i, s := range steps {
-			if p := fresh[s.ID]; p != "" && oldPrompts[s.ID] == s.Prompt {
-				steps[i].Prompt = p
-			}
-		}
-		return steps
-	}
-	oldSmall := func(b wire.Runbook) bool {
-		return len(b.Steps) == 3 && b.Steps[0].ID == "implement" && b.Steps[1].ID == "review" && b.Steps[2].ID == "fixes" &&
-			!slices.ContainsFunc(b.Steps, func(s wire.RunbookStep) bool { return oldPrompts[s.ID] != s.Prompt })
-	}
+	renew := newRenewal(defaults)
 	var out []wire.Runbook
 	var moved []string
 	for _, b := range books {
@@ -536,12 +520,12 @@ func migrate(books, defaults []wire.Runbook) ([]wire.Runbook, string) {
 			if len(steps) > 0 {
 				steps[0].PauseBefore = false
 			}
-			out = append(out, wire.Runbook{ID: shipBook, Name: "Ship", Steps: renew(steps)})
+			out = append(out, wire.Runbook{ID: shipBook, Name: "Ship", Steps: renew.steps(steps)})
 			moved = append(moved, "Full → Ship")
 		case b.ID == "plan-only":
-			out = append(out, wire.Runbook{ID: planBook, Name: "Plan", Steps: renew(b.Steps)})
+			out = append(out, wire.Runbook{ID: planBook, Name: "Plan", Steps: renew.steps(b.Steps)})
 			moved = append(moved, "Plan only → Plan")
-		case b.ID == "small" && oldSmall(b):
+		case b.ID == "small" && renew.oldSmall(b):
 			moved = append(moved, "Small → Ship")
 		default:
 			out = append(out, b)
@@ -558,4 +542,33 @@ func migrate(books, defaults []wire.Runbook) ([]wire.Runbook, string) {
 	slices.SortStableFunc(out, func(a, b wire.Runbook) int { return rank(a) - rank(b) })
 	return out, "The runbooks are now Plan and Ship: " + strings.Join(moved, ", ") +
 		". Plan ends at the plan review, Ship ends at the code review. Queue entries and projects that named the old runbooks use the new ones."
+}
+
+// renewal holds the old and the new default prompts, by step id.
+type renewal struct{ old, fresh map[string]string }
+
+func newRenewal(defaults []wire.Runbook) renewal {
+	fresh := map[string]string{}
+	for _, b := range defaults {
+		for _, s := range b.Steps {
+			fresh[s.ID] = s.Prompt
+		}
+	}
+	return renewal{old: oldPrompts(), fresh: fresh}
+}
+
+// steps puts the new default prompt in each step that has the old one. It changes the steps of the caller.
+func (r renewal) steps(steps []wire.RunbookStep) []wire.RunbookStep {
+	for i, s := range steps {
+		if p := r.fresh[s.ID]; p != "" && r.old[s.ID] == s.Prompt {
+			steps[i].Prompt = p
+		}
+	}
+	return steps
+}
+
+// oldSmall tells if b is the Small runbook with the old default steps.
+func (r renewal) oldSmall(b wire.Runbook) bool {
+	return len(b.Steps) == 3 && b.Steps[0].ID == "implement" && b.Steps[1].ID == "review" && b.Steps[2].ID == "fixes" &&
+		!slices.ContainsFunc(b.Steps, func(s wire.RunbookStep) bool { return r.old[s.ID] != s.Prompt })
 }

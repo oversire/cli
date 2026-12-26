@@ -444,14 +444,17 @@ func (d *Definitions) runbooksOf(project string) action.Answer {
 	return action.Answer{Summary: fmt.Sprintf("%s plans with %s and ships with %s. An item with no spec: %s.", project, planName, shipName, rule), Data: r}
 }
 
+// workArgs are the args of project.setRunbooks. A nil field is not given.
+type workArgs struct {
+	Project string          `json:"project"`
+	Plan    json.RawMessage `json:"plan"`
+	Ship    json.RawMessage `json:"ship"`
+	NoSpec  json.RawMessage `json:"noSpec"`
+	Agent   json.RawMessage `json:"agent"`
+}
+
 func (d *Definitions) setRunbooks(ctx context.Context, c action.Call) (action.Answer, error) {
-	var in struct {
-		Project string          `json:"project"`
-		Plan    json.RawMessage `json:"plan"`
-		Ship    json.RawMessage `json:"ship"`
-		NoSpec  json.RawMessage `json:"noSpec"`
-		Agent   json.RawMessage `json:"agent"`
-	}
+	var in workArgs
 	if err := c.Decode(&in); err != nil {
 		return action.Answer{}, err
 	}
@@ -462,53 +465,63 @@ func (d *Definitions) setRunbooks(ctx context.Context, c action.Call) (action.An
 	if in.Plan == nil && in.Ship == nil && in.NoSpec == nil && in.Agent == nil {
 		return action.Answer{}, action.NotAllowed("Give a change.")
 	}
-	// text gives the string of a given arg, or nil for an arg that is not given.
-	text := func(raw json.RawMessage, wrong string) (*string, error) {
-		if raw == nil {
-			return nil, nil
-		}
-		var s *string
-		if json.Unmarshal(raw, &s) != nil || s == nil {
-			return nil, errors.New(wrong)
-		}
-		return s, nil
-	}
-	book := func(raw json.RawMessage, arg string) (*string, error) {
-		id, err := text(raw, arg+` is a runbook id, or "" for the default.`)
-		if err != nil || id == nil || *id == "" {
-			return id, err
-		}
-		b, err := d.Find(*id)
-		return &b.ID, err
-	}
-	plan, err := book(in.Plan, "plan")
+	fields, err := d.workFields(in)
 	if err != nil {
 		return action.Answer{}, err
 	}
-	ship, err := book(in.Ship, "ship")
-	if err != nil {
-		return action.Answer{}, err
-	}
-	noSpec, err := text(in.NoSpec, "noSpec is plan or hold.")
-	if err != nil || noSpec != nil && *noSpec != "plan" && *noSpec != "hold" {
-		return action.Answer{}, errors.New("noSpec is plan or hold.")
-	}
-	agent, err := text(in.Agent, `agent is an agent name, or "" for the default.`)
-	if err != nil {
-		return action.Answer{}, err
-	}
-	if agent != nil && *agent != "" {
-		if agents := d.o.Agents(); !slices.Contains(agents, *agent) {
-			return action.Answer{}, action.NotAllowed("There is no agent %s. The agents: %s.", *agent, strings.Join(agents, ", "))
-		}
-	}
-	err = d.setProject(ctx, c.Who, p.Identifier, "Runbooks of "+p.Identifier,
-		projectField{"planRunbook", "planRunbook", plan}, projectField{"runbook", "shipRunbook", ship},
-		projectField{"noSpec", "noSpec", noSpec}, projectField{"agent", "agent", agent})
-	if err != nil {
+	if err := d.setProject(ctx, c.Who, p.Identifier, "Runbooks of "+p.Identifier, fields...); err != nil {
 		return action.Answer{}, err
 	}
 	return d.runbooksOf(p.Identifier), nil
+}
+
+// workFields checks the args and gives the values of the Work card to set.
+func (d *Definitions) workFields(in workArgs) ([]projectField, error) {
+	plan, err := d.bookArg(in.Plan, "plan")
+	if err != nil {
+		return nil, err
+	}
+	ship, err := d.bookArg(in.Ship, "ship")
+	if err != nil {
+		return nil, err
+	}
+	noSpec, err := textArg(in.NoSpec, "noSpec is plan or hold.")
+	if err != nil || noSpec != nil && *noSpec != "plan" && *noSpec != "hold" {
+		return nil, errors.New("noSpec is plan or hold.") //nolint:staticcheck // a person reads the text
+	}
+	agent, err := textArg(in.Agent, `agent is an agent name, or "" for the default.`)
+	if err != nil {
+		return nil, err
+	}
+	if agent != nil && *agent != "" {
+		if agents := d.o.Agents(); !slices.Contains(agents, *agent) {
+			return nil, action.NotAllowed("There is no agent %s. The agents: %s.", *agent, strings.Join(agents, ", "))
+		}
+	}
+	return []projectField{{"planRunbook", "planRunbook", plan}, {"runbook", "shipRunbook", ship},
+		{"noSpec", "noSpec", noSpec}, {"agent", "agent", agent}}, nil
+}
+
+// textArg gives the string of a given arg, or nil for an arg that is not given.
+func textArg(raw json.RawMessage, wrong string) (*string, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	var s *string
+	if json.Unmarshal(raw, &s) != nil || s == nil {
+		return nil, errors.New(wrong)
+	}
+	return s, nil
+}
+
+// bookArg is textArg for a runbook id. It gives the id of the runbook that the text names.
+func (d *Definitions) bookArg(raw json.RawMessage, arg string) (*string, error) {
+	id, err := textArg(raw, arg+` is a runbook id, or "" for the default.`)
+	if err != nil || id == nil || *id == "" {
+		return id, err
+	}
+	b, err := d.Find(*id)
+	return &b.ID, err
 }
 
 func (d *Definitions) undoLast(ctx context.Context, c action.Call) (action.Answer, error) {
