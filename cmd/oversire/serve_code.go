@@ -85,7 +85,7 @@ func (c *cli) buildReviewRoutes(ctx context.Context, p *parts) error {
 	cfg, capt, rows, ciFwd, store, prefs := p.cfg, p.capt, p.rows, p.ciFwd, p.store, p.prefs
 	srv, acts, itemOf, landing, jobOptions, status := p.srv, p.acts, p.itemOf, p.landing, p.jobOptions, p.status
 	reviews, scanner, runtimeAPI := p.reviews, p.scanner, p.runtimeAPI
-	srv.Handle(review.NewRoutes(reviews, review.RouteDeps{Machines: store, Acts: acts, Settings: prefs.book.Now, Arbor: func() *wire.ArborInfo {
+	srv.Handle(webserver.NewReviewRoutes(reviews, webserver.ReviewDeps{Machines: store, Acts: acts, Settings: prefs.book.Now, Arbor: func() *wire.ArborInfo {
 		if p.arborKeeper != nil { // made after the routes
 			return p.arborKeeper.Info()
 		}

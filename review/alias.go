@@ -1,16 +1,22 @@
-// Package review holds the routes of the review gate, the pull request actions and the step after the last merge.
-// The engine is in internal/code/review.
+// Package review holds the old names of internal/code/review, which has the engine, the pull request actions and the
+// step after the last merge. The routes are in internal/server.
 package review
 
 import "github.com/oversire/cli/internal/code/review"
 
-// The names of the engine that the callers and the files of this package use.
+// The names that the callers use.
 type (
-	Deps   = review.Deps
-	Engine = review.Engine
-	Fold   = review.Fold
-	Order  = review.Order
-	Write  = review.Write
+	ArborLink      = review.ArborLink
+	ChangeOptions  = review.ChangeOptions
+	Changes        = review.Changes
+	Deps           = review.Deps
+	Engine         = review.Engine
+	Fold           = review.Fold
+	LandResult     = review.LandResult
+	Landing        = review.Landing
+	LandingOptions = review.LandingOptions
+	Order          = review.Order
+	Write          = review.Write
 )
 
 const (
@@ -27,8 +33,6 @@ var (
 	Apply        = review.Apply
 	SubmitWrites = review.SubmitWrites
 	MergeWrites  = review.MergeWrites
-
-	foldOf       = review.FoldOf
-	sortReviews  = review.SortReviews
-	githubRemote = review.GitHubRemote
+	NewChanges   = review.NewChanges
+	NewLanding   = review.NewLanding
 )
