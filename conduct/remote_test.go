@@ -232,7 +232,7 @@ func TestStartHereRefusesEachFailedCheck(t *testing.T) {
 		r = fresh()
 		s := remoteStart
 		c.change(&r, &s)
-		got, err := rm.StartHere(context.Background(), c.caller, s)
+		got, err := rm.StartHere(context.Background(), c.caller.Machine, c.caller.IsDaemon(), s)
 		if got.Session != "" || err == nil || err.Error() != c.text || c.kind != 0 && !c.kind.Of(err) {
 			t.Errorf("%s: %+v %v", c.name, got, err)
 		}
@@ -249,7 +249,7 @@ func TestStartHereFetchesMakesTheGroupAndStarts(t *testing.T) {
 	if code, _ := send(t, http.MethodPost, m.daemons["mini"]+"/v1/conduct/workers", `{"run":"r-4a44bd"}`); code != http.StatusForbidden {
 		t.Fatalf("loopback: %d", code)
 	}
-	got, err := m.mini.StartHere(ctx, daemonOf("mbp"), m.start())
+	got, err := m.mini.StartHere(ctx, "mbp", true, m.start())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,13 +286,13 @@ func TestStartHereFetchesMakesTheGroupAndStarts(t *testing.T) {
 	}
 	// The group and the mirror that are there serve a second start.
 	m.starter.got = nil
-	if _, err := m.mini.StartHere(ctx, daemonOf("mbp"), m.start()); err != nil || len(m.starter.got) != 1 {
+	if _, err := m.mini.StartHere(ctx, "mbp", true, m.start()); err != nil || len(m.starter.got) != 1 {
 		t.Fatalf("%v %+v", err, m.starter.got)
 	}
 	// The root of the body (worker start --root) replaces the root of the run.
 	s := m.start()
 	s.Root = t.TempDir()
-	if _, err := m.mini.StartHere(ctx, daemonOf("mbp"), s); !server.Invalid.Of(err) || err.Error() != "The root "+s.Root+" has no git repo cli." {
+	if _, err := m.mini.StartHere(ctx, "mbp", true, s); !server.Invalid.Of(err) || err.Error() != "The root "+s.Root+" has no git repo cli." {
 		t.Fatalf("%v", err)
 	}
 }
@@ -341,7 +341,7 @@ func TestStartThereWithNoAddress(t *testing.T) {
 func TestFetchBackChecksTheReportCommits(t *testing.T) {
 	ctx := context.Background()
 	m := newMachines(t)
-	if _, err := m.mini.StartHere(ctx, daemonOf("mbp"), m.start()); err != nil {
+	if _, err := m.mini.StartHere(ctx, "mbp", true, m.start()); err != nil {
 		t.Fatal(err)
 	}
 	// The worker on mini commits on its branch, then reports the commit.
@@ -446,7 +446,7 @@ func TestGitRouteShowsOnlyTheRunBranches(t *testing.T) {
 		t.Fatalf("%q", refs)
 	}
 	// On the machine of a worker: the branch of its ticket, and no other branch.
-	if _, err := m.mini.StartHere(ctx, daemonOf("mbp"), m.start()); err != nil {
+	if _, err := m.mini.StartHere(ctx, "mbp", true, m.start()); err != nil {
 		t.Fatal(err)
 	}
 	gitAt(t, ctx, filepath.Join(m.roots["mini"], ".wt", "oversire-1068", "cli"), "branch", "secret")

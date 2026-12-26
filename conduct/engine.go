@@ -15,7 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/wire"
 )
 
@@ -94,10 +95,10 @@ func (e *Engine) Get(id string) (wire.ConductRun, bool) {
 }
 
 // Pause holds the new starts of a running run. The workers that run go on.
-func (e *Engine) Pause(id string, who server.Who) (wire.ConductRun, error) {
+func (e *Engine) Pause(id string, who event.Actor) (wire.ConductRun, error) {
 	return e.change(id, func(r *wire.ConductRun) error {
 		if r.State != wire.ConductRunning {
-			return server.Refuse(server.Conflict, "Only a running run can pause. The run is %s.", r.State)
+			return app.Refuse(app.Conflict, "Only a running run can pause. The run is %s.", r.State)
 		}
 		r.State, r.Reason = wire.ConductPaused, "Paused "+by(who)+"."
 		e.log(r, wire.KindConductPaused, "", "Run paused. No new start; the workers that run go on.", who)
@@ -106,10 +107,10 @@ func (e *Engine) Pause(id string, who server.Who) (wire.ConductRun, error) {
 }
 
 // Resume lets a paused run start again.
-func (e *Engine) Resume(id string, who server.Who) (wire.ConductRun, error) {
+func (e *Engine) Resume(id string, who event.Actor) (wire.ConductRun, error) {
 	return e.change(id, func(r *wire.ConductRun) error {
 		if r.State != wire.ConductPaused {
-			return server.Refuse(server.Conflict, "The run is not paused. It is %s.", r.State)
+			return app.Refuse(app.Conflict, "The run is not paused. It is %s.", r.State)
 		}
 		r.State, r.Reason = wire.ConductRunning, ""
 		e.log(r, wire.KindConductResumed, "", "Run resumed.", who)
@@ -118,7 +119,7 @@ func (e *Engine) Resume(id string, who server.Who) (wire.ConductRun, error) {
 }
 
 // Stop ends the run for good.
-func (e *Engine) Stop(id string, who server.Who) (wire.ConductRun, error) {
+func (e *Engine) Stop(id string, who event.Actor) (wire.ConductRun, error) {
 	return e.change(id, func(r *wire.ConductRun) error {
 		now := e.now()
 		r.State, r.Reason, r.Ended = wire.ConductStopped, "Stopped "+by(who)+".", &now
@@ -135,7 +136,7 @@ const maxWorkerMachines = 10
 
 // Start makes the run of a start and saves it in the state running. The id is RunID, then -2, -3 when a run has
 // it. A dry run does not come here: Preview answers it.
-func (e *Engine) Start(s wire.ConductStart, who server.Who) (wire.ConductRun, error) {
+func (e *Engine) Start(s wire.ConductStart, who event.Actor) (wire.ConductRun, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	r, problems := e.prepare(s)
@@ -175,17 +176,17 @@ func (e *Engine) Preview(s wire.ConductStart) wire.ConductPreview {
 // no blocker outside the run is open. A ready ticket that does not start is in Held. Session binds the conductor
 // when the run has none. External replaces the blockers outside the run of the tickets that it names.
 // A call that changes nothing saves nothing and tells nothing.
-func (e *Engine) Next(ctx context.Context, id string, req wire.ConductNextRequest, who server.Who) (wire.ConductNext, error) {
+func (e *Engine) Next(ctx context.Context, id string, req wire.ConductNextRequest, who event.Actor) (wire.ConductNext, error) {
 	out := wire.ConductNext{Run: id, Start: []wire.ConductStartItem{}, Starting: []string{}, Held: []wire.ConductHeld{}}
 	e.mu.Lock()
 	r, ok := e.runs[id]
 	switch {
 	case !ok:
 		e.mu.Unlock()
-		return out, server.Refuse(server.NotFound, "There is no run %s.", id)
+		return out, app.Refuse(app.NotFound, "There is no run %s.", id)
 	case r.State == wire.ConductFinishing:
 		e.mu.Unlock()
-		return out, server.Refuse(server.Conflict, "The run is finishing. No new start.")
+		return out, app.Refuse(app.Conflict, "The run is finishing. No new start.")
 	case !r.State.Open():
 		e.summarize(r, &out, false)
 		e.mu.Unlock()
@@ -243,7 +244,7 @@ func (e *Engine) Next(ctx context.Context, id string, req wire.ConductNextReques
 // and moves its state: starting to working, working to parked (with Until), parked to working, or starting to open
 // (a release after a failed start, which clears what the claim set). An empty field keeps its value. A machine must
 // be in WorkerMachines of the run.
-func (e *Engine) PatchWorker(id, key string, p wire.ConductWorkerPatch, who server.Who) (wire.ConductRun, error) {
+func (e *Engine) PatchWorker(id, key string, p wire.ConductWorkerPatch, who event.Actor) (wire.ConductRun, error) {
 	return e.change(id, func(r *wire.ConductRun) error { return patchTicket(r, id, key, p) })
 }
 
@@ -251,10 +252,10 @@ func (e *Engine) PatchWorker(id, key string, p wire.ConductWorkerPatch, who serv
 func patchTicket(r *wire.ConductRun, id, key string, p wire.ConductWorkerPatch) error {
 	w := ticket(r, key)
 	if w == nil {
-		return server.Refuse(server.NotFound, "The run %s has no ticket %s.", id, key)
+		return app.Refuse(app.NotFound, "The run %s has no ticket %s.", id, key)
 	}
 	if p.Machine != "" && !slices.Contains(r.WorkerMachines, p.Machine) {
-		return server.Refuse(server.Conflict, "The run %s does not let workers run on %s.", id, p.Machine)
+		return app.Refuse(app.Conflict, "The run %s does not let workers run on %s.", id, p.Machine)
 	}
 	switch {
 	case p.State == "" || p.State == w.State:
@@ -268,7 +269,7 @@ func patchTicket(r *wire.ConductRun, id, key string, p wire.ConductWorkerPatch) 
 	case p.State == wire.WorkerParked && w.State == wire.WorkerWorking:
 		w.State, w.Until = wire.WorkerParked, p.Until
 	default:
-		return server.Refuse(server.Conflict, "The ticket %s is %s. It cannot become %s.", key, w.State, p.State)
+		return app.Refuse(app.Conflict, "The ticket %s is %s. It cannot become %s.", key, w.State, p.State)
 	}
 	if p.Kind != "" {
 		w.Kind = p.Kind
@@ -287,7 +288,7 @@ func patchTicket(r *wire.ConductRun, id, key string, p wire.ConductWorkerPatch) 
 
 // Report records the report of a worker. A ticket that holds a slot goes to reported, or to blocked: its slot is
 // free again. The log line is conduct.worker_reported.
-func (e *Engine) Report(id, key string, rep wire.ConductReport, who server.Who) (wire.ConductRun, error) {
+func (e *Engine) Report(id, key string, rep wire.ConductReport, who event.Actor) (wire.ConductRun, error) {
 	var state wire.ConductWorkerState
 	switch rep.Verdict {
 	case "done":
@@ -295,15 +296,15 @@ func (e *Engine) Report(id, key string, rep wire.ConductReport, who server.Who) 
 	case "blocked":
 		state = wire.WorkerBlocked
 	default:
-		return wire.ConductRun{}, server.Refuse(server.Invalid, "The verdict is done or blocked.")
+		return wire.ConductRun{}, app.Refuse(app.Invalid, "The verdict is done or blocked.")
 	}
 	return e.change(id, func(r *wire.ConductRun) error {
 		w := ticket(r, key)
 		switch {
 		case w == nil:
-			return server.Refuse(server.NotFound, "The run %s has no ticket %s.", id, key)
+			return app.Refuse(app.NotFound, "The run %s has no ticket %s.", id, key)
 		case !w.State.Slot():
-			return server.Refuse(server.Conflict, "The ticket %s is %s. It cannot report.", key, w.State)
+			return app.Refuse(app.Conflict, "The ticket %s is %s. It cannot report.", key, w.State)
 		}
 		now := e.now()
 		w.State, w.Report, w.Reported, w.Until = state, &rep, &now, nil
@@ -316,7 +317,7 @@ func (e *Engine) Report(id, key string, rep wire.ConductReport, who server.Who) 
 // (paceBind). It finds the open run that has the ticket in a state that holds a slot, and applies the patch as
 // PatchWorker does. A patch with no state moves a ticket in starting to working: the worker is bound. A patch that
 // changes nothing saves nothing and tells nothing. ok is false when no open run has the key in such a state.
-func (e *Engine) BindByKey(key string, p wire.ConductWorkerPatch, who server.Who) (run wire.ConductRun, ok bool, err error) {
+func (e *Engine) BindByKey(key string, p wire.ConductWorkerPatch, who event.Actor) (run wire.ConductRun, ok bool, err error) {
 	key = strings.ToUpper(key)
 	e.mu.Lock()
 	id := ""
@@ -368,14 +369,14 @@ const (
 // the ticket reported with its merge: a person fixes the run branch, then merges again. gateFailed keeps the
 // merge commit and the ticket, and pauses the run until a merge of the same ticket passes: that merge resumes
 // the run.
-func (e *Engine) Merged(id, key string, m wire.ConductMerge, who server.Who) (wire.ConductRun, error) {
+func (e *Engine) Merged(id, key string, m wire.ConductMerge, who event.Actor) (wire.ConductRun, error) {
 	return e.change(id, func(r *wire.ConductRun) error {
 		w := ticket(r, key)
 		if w == nil {
-			return server.Refuse(server.NotFound, "The run %s has no ticket %s.", id, key)
+			return app.Refuse(app.NotFound, "The run %s has no ticket %s.", id, key)
 		}
 		if w.State != wire.WorkerReported {
-			return server.Refuse(server.Conflict, "The ticket %s is %s. Only a ticket that reported merges.", key, w.State)
+			return app.Refuse(app.Conflict, "The ticket %s is %s. Only a ticket that reported merges.", key, w.State)
 		}
 		now := e.now()
 		m.At = now
@@ -412,7 +413,7 @@ func (e *Engine) Merged(id, key string, m wire.ConductMerge, who server.Who) (wi
 			r.State = wire.ConductPaused
 			e.log(r, wire.KindConductPaused, key, text, who)
 		default:
-			return server.Refuse(server.Invalid, "The merge state %q is not merged, conflict or gateFailed.", m.State)
+			return app.Refuse(app.Invalid, "The merge state %q is not merged, conflict or gateFailed.", m.State)
 		}
 		return nil
 	})
@@ -421,10 +422,10 @@ func (e *Engine) Merged(id, key string, m wire.ConductMerge, who server.Who) (wi
 // Finished stores the end of a run. Begin moves the run to finishing and saves no finish. A failed gate 3, a
 // conflict of main, or the mode stop, moves the run to waiting: a person runs conduct finish again. A merge to
 // main ends the run.
-func (e *Engine) Finished(id string, f wire.ConductFinish, who server.Who) (wire.ConductRun, error) {
+func (e *Engine) Finished(id string, f wire.ConductFinish, who event.Actor) (wire.ConductRun, error) {
 	return e.change(id, func(r *wire.ConductRun) error {
 		if key, state := openTicket(r); key != "" {
-			return server.Refuse(server.Conflict, "The ticket %s is %s. Merge or skip each ticket first.", key, state)
+			return app.Refuse(app.Conflict, "The ticket %s is %s. Merge or skip each ticket first.", key, state)
 		}
 		now := e.now()
 		f.At = now
@@ -447,7 +448,7 @@ func (e *Engine) Finished(id string, f wire.ConductFinish, who server.Who) (wire
 			r.State, r.Reason, r.Finish = wire.ConductWaiting, f.Note, &f
 			e.log(r, wire.KindConductFinished, "", "The run waits: "+f.Note, who)
 		default:
-			return server.Refuse(server.Invalid, "Give begin, a gate, stopped, main or a note.")
+			return app.Refuse(app.Invalid, "Give begin, a gate, stopped, main or a note.")
 		}
 		return nil
 	})
@@ -557,11 +558,11 @@ func (e *Engine) problems(s wire.ConductStart) []error {
 		{slices.Contains(s.WorkerMachines, s.Machine), "Give only other machines: " + s.Machine + " is the machine of the run."},
 	} {
 		if c.bad {
-			errs = append(errs, server.Refuse(server.Invalid, "%s", c.text))
+			errs = append(errs, app.Refuse(app.Invalid, "%s", c.text))
 		}
 	}
 	for _, u := range unknown {
-		errs = append(errs, server.Refuse(server.Invalid, "%s", u))
+		errs = append(errs, app.Refuse(app.Invalid, "%s", u))
 	}
 	id := RunID(s.Scope)
 	for _, other := range slices.Sorted(maps.Keys(e.runs)) {
@@ -570,12 +571,12 @@ func (e *Engine) problems(s wire.ConductStart) []error {
 			continue
 		}
 		if RunID(r.Scope) == id {
-			errs = append(errs, server.Refuse(server.Conflict, "The run %s is open for this scope.", other))
+			errs = append(errs, app.Refuse(app.Conflict, "The run %s is open for this scope.", other))
 			continue
 		}
 		for _, t := range r.Tickets {
 			if keys[t.Key] {
-				errs = append(errs, server.Refuse(server.Conflict, "%s is a ticket of the open run %s.", t.Key, other))
+				errs = append(errs, app.Refuse(app.Conflict, "%s is a ticket of the open run %s.", t.Key, other))
 			}
 		}
 	}
@@ -666,10 +667,10 @@ func (e *Engine) change(id string, f func(r *wire.ConductRun) error) (wire.Condu
 	defer e.mu.Unlock()
 	r, ok := e.runs[id]
 	if !ok {
-		return wire.ConductRun{}, server.Refuse(server.NotFound, "There is no run %s.", id)
+		return wire.ConductRun{}, app.Refuse(app.NotFound, "There is no run %s.", id)
 	}
 	if !r.State.Open() {
-		return wire.ConductRun{}, server.Refuse(server.Conflict, "The run is %s.", r.State)
+		return wire.ConductRun{}, app.Refuse(app.Conflict, "The run is %s.", r.State)
 	}
 	if err := f(r); err != nil {
 		return wire.ConductRun{}, err
@@ -687,14 +688,14 @@ func (e *Engine) change(id string, f func(r *wire.ConductRun) error) (wire.Condu
 }
 
 // log adds a line to the log of the run with the actor of who. kind is an event kind, or empty.
-func (e *Engine) log(r *wire.ConductRun, kind, key, text string, who server.Who) {
+func (e *Engine) log(r *wire.ConductRun, kind, key, text string, who event.Actor) {
 	r.Log = append(r.Log, wire.ConductLogLine{At: e.now(), Kind: kind, Key: key, Text: text, ActorType: who.Type, Actor: who.Name})
 }
 
 func (e *Engine) now() time.Time { return e.clock().UTC().Truncate(time.Second) }
 
 // by names the actor of a reason: you for a person, the name of an agent.
-func by(who server.Who) string {
+func by(who event.Actor) string {
 	if who.Type == wire.ActorAgent {
 		return "by " + who.Name
 	}
