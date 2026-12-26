@@ -17,8 +17,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/cli/selfupdate"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/wire"
 )
 
@@ -146,7 +146,7 @@ func TestInstall(t *testing.T) {
 			}
 			binaryName := map[string]string{"plane": "plane-cli", "bigtimer": "big-timer-cli"}[vendor]
 			w := newWorld(t, defaultRows(), defaultLinks())
-			w.newCalls(vendors.NewInstaller(vendors.InstallerOptions{Get: tc.http.get, Extract: update.Extract, Run: w.run, Root: w.root, GOOS: "linux", GOARCH: "amd64",
+			w.newCalls(vendors.NewInstaller(vendors.InstallerOptions{Get: tc.http.get, Extract: selfupdate.Extract, Run: w.run, Root: w.root, GOOS: "linux", GOARCH: "amd64",
 				CatalogKey: public}))
 			dir := filepath.Join(w.root, vendor)
 			if tc.own != "" {
@@ -230,7 +230,7 @@ func TestInstallOneAtATime(t *testing.T) {
 	h[planeURL] = archive
 	held := &heldGet{h: h, started: make(chan struct{}, 8), hold: make(chan struct{})}
 	w := newWorld(t, defaultRows(), defaultLinks())
-	w.newCalls(vendors.NewInstaller(vendors.InstallerOptions{Get: held.get, Extract: update.Extract, Run: w.run, Root: w.root, GOOS: "linux", GOARCH: "amd64", CatalogKey: public}))
+	w.newCalls(vendors.NewInstaller(vendors.InstallerOptions{Get: held.get, Extract: selfupdate.Extract, Run: w.run, Root: w.root, GOOS: "linux", GOARCH: "amd64", CatalogKey: public}))
 	install := vendorCall("vendor.install", wire.VendorActionArgs{Vendor: "plane"})
 
 	ctx, leave := context.WithCancel(context.Background())

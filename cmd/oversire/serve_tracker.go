@@ -39,7 +39,6 @@ import (
 
 	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -284,7 +283,7 @@ type webPrefs struct {
 	sync     *fleet.CloudSync
 	owns     func() bool // this daemon owns the automatic work
 	alerts   *alerts.Reporter
-	updates  *update.Loop
+	updates  *fleet.Loop
 	hooks    *hooks.Installer
 	ai       *ai.Client
 	forward  forwarder

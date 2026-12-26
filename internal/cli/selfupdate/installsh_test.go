@@ -1,4 +1,4 @@
-package update
+package selfupdate
 
 import (
 	"archive/tar"
@@ -109,7 +109,7 @@ func runInstall(t *testing.T, f *fakeReleases, env ...string) (string, string, e
 		t.Skip("no curl")
 	}
 	dir := filepath.Join(t.TempDir(), "bin")
-	cmd := exec.Command(sh, "../install.sh")
+	cmd := exec.Command(sh, "../../../install.sh")
 	// No test installs an app, except on request, and then only from the fake release to a test folder.
 	cmd.Env = append(os.Environ(), "OVERSIRE_RELEASES_URL="+f.srv.URL+"/releases", "OVERSIRE_INSTALL_DIR="+dir, "OVERSIRE_VERSION=",
 		"OVERSIRE_NO_APP=1", "OVERSIRE_APP_URL="+f.srv.URL+"/OverSire.zip", "OVERSIRE_APP_DIR="+t.TempDir())

@@ -124,7 +124,7 @@ func (c *cli) buildSessionAPI(ctx context.Context, p *parts) error {
 	data, models, reg, updates, book, installer := p.data, p.models, p.reg, p.updates, p.book, p.installer
 	ciFwd, store, srv := p.ciFwd, p.store, p.srv
 	srv.Handle(webserver.HookRoutes(installer, sessionhooks.NewSettings(c.paths))...)
-	srv.Handle(updates.Routes(ciFwd.Wrap)...)
+	srv.Handle(webserver.UpdateRoutes(updates, ciFwd.Wrap)...)
 	runtimeAPI := webserver.NewRuntimes(reg, filepath.Join(data, "files"), c.log, time.Now)
 	srv.Handle(onMember(store, runtimeAPI.Routes(), "POST /v1/sessions/{id}/handover", "GET /v1/runtimes",
 		"POST /v1/runtimes/{id}/retry", "POST /v1/runtimes/{id}/pair", "DELETE /v1/runtimes/{id}/pair")...)
