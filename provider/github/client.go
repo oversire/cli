@@ -288,35 +288,51 @@ func (c *Client) exec(ctx context.Context, stdin []byte, args []string) (output,
 
 // refusal gives the error of an answer, and starts a block when GitHub asks for a pause.
 func (c *Client) refusal(path string, r response) error {
+	var paused error
 	switch {
 	case r.status == http.StatusForbidden || r.status == http.StatusTooManyRequests:
-		seconds, _ := strconv.Atoi(r.header.Get("Retry-After"))
-		switch {
-		case seconds > 0:
-			return c.block(provider.BlockSecondary, time.Duration(seconds)*time.Second, time.Time{})
-		case r.budget != nil && r.budget.Remaining == 0:
-			return c.block(provider.BlockPrimary, 0, r.budget.ResetAt)
-		case r.status == http.StatusTooManyRequests || containsAny(string(r.body), "secondary rate limit", "abuse", "scraping"):
-			return c.block(provider.BlockSecondary, 0, time.Time{})
-		}
+		paused = c.pause(r)
 	case r.status == http.StatusOK && path == "graphql":
-		var a graphAnswer
-		_ = json.Unmarshal(r.body, &a) // graphQL reports a bad body
-		for _, e := range a.Errors {
-			limited := e.Type == "RATE_LIMITED"
-			switch {
-			case limited && r.budget != nil && r.budget.Remaining == 0:
-				return c.block(provider.BlockPrimary, 0, r.budget.ResetAt)
-			case limited || containsAny(e.Message, "secondary rate limit"):
-				return c.block(provider.BlockSecondary, 0, time.Time{})
-			}
-		}
+		paused = c.graphPause(r)
+	}
+	if paused != nil {
+		return paused
 	}
 	err := provider.StatusError(r.status, r.header, errorText(r.status, r.body))
 	if errors.Is(err, provider.ErrUnauthorized) {
 		return &provider.Error{Kind: provider.ErrUnauthorized, Message: loginHint}
 	}
 	return err
+}
+
+// pause starts the block that a 403 or a 429 asks for. nil: the answer asks for none.
+func (c *Client) pause(r response) error {
+	seconds, _ := strconv.Atoi(r.header.Get("Retry-After"))
+	switch {
+	case seconds > 0:
+		return c.block(provider.BlockSecondary, time.Duration(seconds)*time.Second, time.Time{})
+	case r.budget != nil && r.budget.Remaining == 0:
+		return c.block(provider.BlockPrimary, 0, r.budget.ResetAt)
+	case r.status == http.StatusTooManyRequests || containsAny(string(r.body), "secondary rate limit", "abuse", "scraping"):
+		return c.block(provider.BlockSecondary, 0, time.Time{})
+	}
+	return nil
+}
+
+// graphPause starts the block that the errors of a GraphQL answer ask for. nil: they ask for none.
+func (c *Client) graphPause(r response) error {
+	var a graphAnswer
+	_ = json.Unmarshal(r.body, &a) // graphQL reports a bad body
+	for _, e := range a.Errors {
+		limited := e.Type == "RATE_LIMITED"
+		switch {
+		case limited && r.budget != nil && r.budget.Remaining == 0:
+			return c.block(provider.BlockPrimary, 0, r.budget.ResetAt)
+		case limited || containsAny(e.Message, "secondary rate limit"):
+			return c.block(provider.BlockSecondary, 0, time.Time{})
+		}
+	}
+	return nil
 }
 
 func (c *Client) block(kind provider.BlockKind, retryAfter time.Duration, resetAt time.Time) error {

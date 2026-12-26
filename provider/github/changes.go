@@ -52,25 +52,7 @@ func (h *CodeHost) Changes(ctx context.Context, r wire.RepoRef, f provider.Chang
 		if err != nil {
 			return nil, err
 		}
-		// The REST list adds what the late search lacks. With no login, it cannot tell whose a row is.
-		for _, p := range open {
-			if p.Number == 0 || p.Draft && !f.IncludeDrafts || listed(out, p.Number) {
-				continue
-			}
-			own := login != "" && p.User.Login == login
-			requested := login != "" && slices.ContainsFunc(p.Reviewers, func(u restUser) bool { return u.Login == login })
-			wanted := f.Mine && own || f.ReviewRequested && requested
-			if login != "" && !wanted {
-				continue
-			}
-			created, err := time.Parse(time.RFC3339, p.CreatedAt)
-			young = young || err == nil && h.client.env.Now().Sub(created) < searchLag
-			if wanted {
-				c := p.change()
-				c.Mine = own
-				out = append(out, c)
-			}
-		}
+		young = h.addListed(open, login, f, &out)
 		out = out[:min(len(out), limit)]
 	}
 
@@ -82,6 +64,35 @@ func (h *CodeHost) Changes(ctx context.Context, r wire.RepoRef, f provider.Chang
 		h.last[r.Path] = lastChanges{etag: answer.ETag, open: open, filter: f, out: slices.Clone(out), at: h.client.env.Now()}
 	}
 	return out, nil
+}
+
+// addListed adds to out what the late search lacks, from the REST list. With no login, it cannot tell whose a row is.
+// It tells if the list has a pull request that the search can lack.
+func (h *CodeHost) addListed(open []restPull, login string, f provider.ChangeFilter, out *[]provider.ChangeRequest) (young bool) {
+	for _, p := range open {
+		if p.Number == 0 || p.Draft && !f.IncludeDrafts || listed(*out, p.Number) {
+			continue
+		}
+		own, wanted := p.whose(login, f)
+		if login != "" && !wanted {
+			continue
+		}
+		created, err := time.Parse(time.RFC3339, p.CreatedAt)
+		young = young || err == nil && h.client.env.Now().Sub(created) < searchLag
+		if wanted {
+			c := p.change()
+			c.Mine = own
+			*out = append(*out, c)
+		}
+	}
+	return young
+}
+
+// whose tells if the pull request is of login, and if f asks for it. Both are false with no login.
+func (p restPull) whose(login string, f provider.ChangeFilter) (own, wanted bool) {
+	own = login != "" && p.User.Login == login
+	requested := login != "" && slices.ContainsFunc(p.Reviewers, func(u restUser) bool { return u.Login == login })
+	return own, f.Mine && own || f.ReviewRequested && requested
 }
 
 func listed(list []provider.ChangeRequest, number int) bool {
