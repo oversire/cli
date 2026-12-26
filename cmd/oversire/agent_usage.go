@@ -19,7 +19,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oversire/cli/internal/cli/ticket"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -102,7 +102,7 @@ func (c *cli) usageAccount(ctx context.Context, d daemonClient, q string) (strin
 	var page wire.AgentAccountsPage
 	err := d.call(ctx, http.MethodGet, "/v1/agent-accounts", nil, &page)
 	if err != nil {
-		if strings.Contains(q, ":") && !errors.Is(err, ticket.ErrNoDaemon) {
+		if strings.Contains(q, ":") && !errors.Is(err, session.ErrNoDaemon) {
 			return q, nil
 		}
 		return "", usageErr(err)
@@ -355,7 +355,7 @@ func usageKey(v string) (string, error) {
 	if v == "" {
 		return "", nil
 	}
-	k, err := ticket.NormalKey(v)
+	k, err := session.NormalKey(v)
 	if err != nil {
 		return "", usageArgError(err.Error())
 	}
@@ -367,7 +367,7 @@ func usageErr(err error) error {
 	if _, ok := errors.AsType[*exitError](err); ok {
 		return err
 	}
-	if errors.Is(err, ticket.ErrNoDaemon) {
+	if errors.Is(err, session.ErrNoDaemon) {
 		return &exitError{3, err}
 	}
 	if de, ok := errors.AsType[*daemonError](err); ok {

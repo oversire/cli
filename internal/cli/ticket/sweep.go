@@ -12,7 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 // ErrNoReview: the daemon has no code review of the key.
@@ -20,15 +22,15 @@ var ErrNoReview = errors.New("no review")
 
 // SweepDaemon is what Sweep reads from the local daemon.
 type SweepDaemon interface {
-	SessionLister
-	Reviews(ctx context.Context) (wire.ReviewsPage, error)
-	Review(ctx context.Context, key string) (wire.ReviewDetail, error)
+	session.SessionLister
+	Reviews(ctx context.Context) (review.ReviewsPage, error)
+	Review(ctx context.Context, key string) (review.ReviewDetail, error)
 }
 
 // Git runs git. review.Git satisfies it.
 type Git interface {
 	Run(ctx context.Context, dir string, args ...string) (string, error)
-	GroupRepos(ctx context.Context, root, key string) ([]wire.ReviewRepo, bool, error)
+	GroupRepos(ctx context.Context, root, key string) ([]review.ReviewRepo, bool, error)
 }
 
 // Signal is what the facts tell about a started ticket. The agent adds the Plane state.
@@ -46,17 +48,17 @@ const (
 )
 
 type SweepSession struct {
-	ID        string            `json:"id"`
-	Machine   string            `json:"machine,omitempty"`
-	Runtime   string            `json:"runtime,omitempty"`
-	Harness   string            `json:"harness,omitempty"`
-	Role      string            `json:"role,omitempty"` // the ledger role, or the start key prefix
-	State     wire.SessionPhase `json:"state,omitempty"`
-	Live      bool              `json:"live"`
-	Stoppable bool              `json:"stoppable"` // runtime orca or oversire on this daemon
-	Self      bool              `json:"self,omitempty"`
-	Since     time.Time         `json:"since"`
-	Via       string            `json:"via"` // key, worktree or ledger
+	ID        string               `json:"id"`
+	Machine   string               `json:"machine,omitempty"`
+	Runtime   string               `json:"runtime,omitempty"`
+	Harness   string               `json:"harness,omitempty"`
+	Role      string               `json:"role,omitempty"` // the ledger role, or the start key prefix
+	State     session.SessionPhase `json:"state,omitempty"`
+	Live      bool                 `json:"live"`
+	Stoppable bool                 `json:"stoppable"` // runtime orca or oversire on this daemon
+	Self      bool                 `json:"self,omitempty"`
+	Since     time.Time            `json:"since"`
+	Via       string               `json:"via"` // key, worktree or ledger
 }
 
 type BaseCommit struct {
@@ -68,17 +70,17 @@ type BaseCommit struct {
 }
 
 type SweepRow struct {
-	Key       string            `json:"key"`
-	Signal    Signal            `json:"signal"`
-	Sessions  []SweepSession    `json:"sessions"`
-	Review    wire.ReviewState  `json:"review,omitempty"`
-	Approved  bool              `json:"approved"`
-	Group     string            `json:"group,omitempty"`
-	Repos     []wire.ReviewRepo `json:"repos,omitempty"`
-	PRs       []wire.ReviewPR   `json:"prs,omitempty"`
-	OnBase    []BaseCommit      `json:"onBase,omitempty"`
-	NotPushed []wire.NotPushed  `json:"notPushed,omitempty"`
-	LastWork  *time.Time        `json:"lastWork,omitempty"`
+	Key       string              `json:"key"`
+	Signal    Signal              `json:"signal"`
+	Sessions  []SweepSession      `json:"sessions"`
+	Review    review.ReviewState  `json:"review,omitempty"`
+	Approved  bool                `json:"approved"`
+	Group     string              `json:"group,omitempty"`
+	Repos     []review.ReviewRepo `json:"repos,omitempty"`
+	PRs       []review.ReviewPR   `json:"prs,omitempty"`
+	OnBase    []BaseCommit        `json:"onBase,omitempty"`
+	NotPushed []work.NotPushed    `json:"notPushed,omitempty"`
+	LastWork  *time.Time          `json:"lastWork,omitempty"`
 }
 
 type SweepReport struct {
@@ -92,11 +94,11 @@ type SweepReport struct {
 type Sweeper struct {
 	Daemon SweepDaemon // nil: no daemon facts
 	Git    Git
-	Ledger *Ledger
+	Ledger *session.Ledger
 	Root   string
 	Stale  time.Duration
 	Now    func() time.Time
-	Caller Caller
+	Caller session.Caller
 }
 
 const (
@@ -107,8 +109,8 @@ const (
 // sweepFacts are the facts that all keys share.
 type sweepFacts struct {
 	daemon    bool
-	sessions  []wire.DaemonSession
-	notPushed []wire.NotPushed
+	sessions  []session.DaemonSession
+	notPushed []work.NotPushed
 	reviews   []string
 	bases     []baseCheckout
 }
@@ -120,7 +122,7 @@ func (s Sweeper) Sweep(ctx context.Context, keys []string, project string) (Swee
 	rep := SweepReport{Root: s.Root}
 	norm := make([]string, 0, len(keys))
 	for _, k := range keys {
-		n, err := NormalKey(k)
+		n, err := session.NormalKey(k)
 		if err != nil {
 			return rep, err
 		}
@@ -150,7 +152,7 @@ func (s Sweeper) facts(ctx context.Context, rep *SweepReport) sweepFacts {
 	if s.Daemon != nil {
 		list, err := s.Daemon.Sessions(ctx)
 		switch {
-		case errors.Is(err, ErrNoDaemon):
+		case errors.Is(err, session.ErrNoDaemon):
 			rep.Warnings = append(rep.Warnings, "No daemon answers: the sessions and the reviews are not in the report.")
 		case err != nil:
 			rep.Warnings = append(rep.Warnings, "sessions: "+err.Error())
@@ -202,7 +204,7 @@ func isGitDir(dir string) bool {
 func (s Sweeper) discover(f sweepFacts, project string) []string {
 	var found []string
 	add := func(k string) {
-		n, err := NormalKey(k)
+		n, err := session.NormalKey(k)
 		if err != nil || slices.Contains(found, n) || project != "" && !strings.HasPrefix(n, strings.ToUpper(project)+"-") {
 			return
 		}
@@ -222,7 +224,7 @@ func (s Sweeper) discover(f sweepFacts, project string) []string {
 		}
 	}
 	for _, ds := range f.sessions {
-		if k, ok := ItemOf(ds); ok {
+		if k, ok := session.ItemOf(ds); ok {
 			add(k)
 		}
 	}
@@ -237,7 +239,7 @@ func (s Sweeper) row(ctx context.Context, f sweepFacts, key string, rep *SweepRe
 	r := SweepRow{Key: key}
 	seen := map[string]bool{}
 	for _, ds := range f.sessions {
-		if !HasItem(ds, key) {
+		if !session.HasItem(ds, key) {
 			continue
 		}
 		via, role := "worktree", ""
@@ -286,7 +288,7 @@ func (s Sweeper) row(ctx context.Context, f sweepFacts, key string, rep *SweepRe
 		default:
 			r.Review, r.Repos, reviewAt = d.Summary.State, d.Summary.Repos, d.Summary.UpdatedAt
 			r.PRs = d.Summary.PRs
-			if n := len(d.Rounds); n > 0 && d.Rounds[n-1].Verdict == wire.VerdictApprove {
+			if n := len(d.Rounds); n > 0 && d.Rounds[n-1].Verdict == review.VerdictApprove {
 				r.Approved = true
 			}
 		}
@@ -326,9 +328,9 @@ func (s Sweeper) row(ctx context.Context, f sweepFacts, key string, rep *SweepRe
 	return r
 }
 
-func sweepSession(ds wire.DaemonSession, role, via string, self Caller) SweepSession {
+func sweepSession(ds session.DaemonSession, role, via string, self session.Caller) SweepSession {
 	return SweepSession{ID: ds.ID, Machine: ds.Machine, Runtime: ds.Runtime, Harness: ds.Harness, Role: role, State: ds.State,
-		Live: Live(ds), Stoppable: ds.Runtime == "orca" || ds.Runtime == "oversire", Self: self.Self(ds), Since: maxTime(ds.StateSince, ds.UpdatedAt), Via: via}
+		Live: session.Live(ds), Stoppable: ds.Runtime == "orca" || ds.Runtime == "oversire", Self: self.Self(ds), Since: maxTime(ds.StateSince, ds.UpdatedAt), Via: via}
 }
 
 // onBase gives the commits of the base branches that name key, the newest first.
@@ -363,21 +365,21 @@ func signal(r SweepRow, stale time.Duration, now time.Time) Signal {
 	for _, s := range r.Sessions {
 		if s.Live {
 			live = true
-			if s.State == wire.PhaseWorking || s.State == wire.PhaseWaiting || s.State == wire.PhaseStarting || s.State == wire.PhaseLimited {
+			if s.State == session.PhaseWorking || s.State == session.PhaseWaiting || s.State == session.PhaseStarting || s.State == session.PhaseLimited {
 				working = true
 			}
 		}
 	}
 	switch {
-	case r.Review == wire.ReviewMerged, r.Group == "" && !live && len(r.OnBase) > 0:
+	case r.Review == review.ReviewMerged, r.Group == "" && !live && len(r.OnBase) > 0:
 		return SignalMerged
-	case r.Review == wire.ReviewConflict:
+	case r.Review == review.ReviewConflict:
 		return SignalConflict
 	case r.Approved:
 		return SignalApproved
-	case r.Review == wire.ReviewReadyState:
+	case r.Review == review.ReviewReadyState:
 		return SignalReady
-	case r.Review == wire.ReviewWaiting, working:
+	case r.Review == review.ReviewWaiting, working:
 		return SignalWorking
 	case !live && r.LastWork != nil && now.Sub(*r.LastWork) > stale:
 		return SignalStalled

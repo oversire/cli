@@ -17,7 +17,7 @@ import (
 
 	arborhub "github.com/oversire/arbor/hub"
 
-	"github.com/oversire/cli/internal/cli/ticket"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/wire"
 )
@@ -58,7 +58,7 @@ func (c *cli) arbor(ctx context.Context, args []string) error {
 
 // arborErr gives exit 3 when no daemon answers or an old daemon has no Arbor route.
 func arborErr(err error) error {
-	if errors.Is(err, ticket.ErrNoDaemon) {
+	if errors.Is(err, session.ErrNoDaemon) {
 		return &exitError{3, err}
 	}
 	if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusNotFound {
@@ -193,7 +193,7 @@ func (c *cli) arborLink(ctx context.Context, args []string) error {
 	if len(pos) < 1 || len(pos) > 2 {
 		return fail("Give a review key, and at most one REPO/PATH[:LINE].")
 	}
-	key, err := ticket.NormalKey(pos[0])
+	key, err := session.NormalKey(pos[0])
 	if err != nil {
 		return fail(err.Error())
 	}
@@ -220,7 +220,7 @@ func (c *cli) arborLink(ctx context.Context, args []string) error {
 		if err == nil {
 			return nil
 		}
-		if errors.Is(err, ticket.ErrNoDaemon) {
+		if errors.Is(err, session.ErrNoDaemon) {
 			return &exitError{3, err}
 		}
 		if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusNotFound && de.Plain {

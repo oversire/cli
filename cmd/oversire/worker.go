@@ -17,10 +17,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/internal/cli/ticket"
 	"github.com/oversire/cli/internal/code/wtgroup"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/flow/conduct"
+	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
 )
@@ -81,7 +81,7 @@ const (
 
 // startErr gives exit 3 when no daemon answers, as limitsErr does for limits.
 func startErr(err error) error {
-	if errors.Is(err, ticket.ErrNoDaemon) {
+	if errors.Is(err, sessionbook.ErrNoDaemon) {
 		return &exitError{exitNoDaemon, err}
 	}
 	return err
@@ -605,7 +605,7 @@ func (c *cli) workerDone(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	_, name, ok := ticket.GroupOf(wd)
+	_, name, ok := sessionbook.GroupOf(wd)
 	if !ok {
 		return &exitError{2, errors.New("Run the command in a worktree group .wt/<key>.")}
 	}

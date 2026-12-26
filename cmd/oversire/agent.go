@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/internal/cli/ticket"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -102,7 +102,7 @@ func agentErr(err error) error {
 	if _, ok := errors.AsType[*exitError](err); ok {
 		return err
 	}
-	if errors.Is(err, ticket.ErrNoDaemon) {
+	if errors.Is(err, session.ErrNoDaemon) {
 		return &exitError{3, err}
 	}
 	if de, ok := errors.AsType[*daemonError](err); ok {

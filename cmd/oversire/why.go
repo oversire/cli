@@ -11,7 +11,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/oversire/cli/internal/cli/ticket"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -38,7 +38,7 @@ func (c *cli) why(ctx context.Context, args []string) error {
 	}
 	var page wire.TracePage
 	if err := d.call(ctx, http.MethodGet, "/v1/traces/"+strings.ToLower(pos[0]), nil, &page); err != nil {
-		if errors.Is(err, ticket.ErrNoDaemon) {
+		if errors.Is(err, session.ErrNoDaemon) {
 			return &exitError{3, err}
 		}
 		return err

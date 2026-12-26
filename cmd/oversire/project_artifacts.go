@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/oversire/cli/internal/cli/ticket"
+	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/wire"
 )
 
@@ -49,7 +49,7 @@ func (c *cli) projectArtifacts(ctx context.Context, args []string) error {
 	if *f.project == "" {
 		return f.usage(projectUsage, errors.New("give the project"))
 	}
-	project, err := ticket.NormalProject(*f.project)
+	project, err := groom.NormalProject(*f.project)
 	if err != nil {
 		return f.usage(projectUsage, err)
 	}

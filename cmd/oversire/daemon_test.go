@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/internal/cli/ticket"
+	"github.com/oversire/cli/internal/session"
 )
 
 func TestDaemonCallStatus(t *testing.T) {
@@ -21,14 +22,14 @@ func TestDaemonCallStatus(t *testing.T) {
 	if !errors.As(err, &de) || de.Status != 404 || !strings.Contains(err.Error(), "The daemon answered 404") {
 		t.Fatal(err)
 	}
-	if errors.Is(err, ticket.ErrNoDaemon) {
+	if errors.Is(err, session.ErrNoDaemon) {
 		t.Fatal("a 404 is not ErrNoDaemon")
 	}
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")
 	addr := ln.Addr().String()
 	ln.Close()
 	d = daemonClient{base: "http://" + addr, http: http.DefaultClient}
-	if err := d.call(context.Background(), http.MethodGet, "/v1/x", nil, nil); !errors.Is(err, ticket.ErrNoDaemon) ||
+	if err := d.call(context.Background(), http.MethodGet, "/v1/x", nil, nil); !errors.Is(err, session.ErrNoDaemon) ||
 		!strings.Contains(err.Error(), "does not answer") {
 		t.Fatal(err)
 	}

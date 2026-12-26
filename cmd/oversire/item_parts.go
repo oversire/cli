@@ -13,7 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/internal/cli/ticket"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/wire"
 )
 
@@ -75,7 +76,7 @@ func (c *cli) itemParts(ctx context.Context, sub string, args []string) error {
 	}
 	project := ""
 	if *f.project != "" {
-		if project, err = ticket.NormalProject(*f.project); err != nil {
+		if project, err = groom.NormalProject(*f.project); err != nil {
 			return f.usage(itemUsage, err)
 		}
 	}
@@ -127,7 +128,7 @@ func (c *cli) itemDownload(ctx context.Context, f *appFlags, key, id, out string
 	d.http = &long
 	res, err := d.do(ctx, http.MethodGet, "/v1/item-files/"+url.PathEscape(id)+"?key="+url.QueryEscape(key), nil)
 	if err != nil {
-		return &exitError{3, ticket.ErrNoDaemon}
+		return &exitError{3, session.ErrNoDaemon}
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {

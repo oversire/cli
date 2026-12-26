@@ -9,7 +9,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/oversire/cli/internal/ai"
-	"github.com/oversire/cli/internal/cli/ticket"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -98,7 +98,7 @@ func (c *cli) aiKey(ctx context.Context, args []string) error {
 		return err
 	}
 	if err := d.call(ctx, http.MethodPut, "/v1/ai/key", key, nil); err != nil {
-		if errors.Is(err, ticket.ErrNoDaemon) {
+		if errors.Is(err, session.ErrNoDaemon) {
 			return &exitError{3, err}
 		}
 		return err

@@ -12,7 +12,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/oversire/cli/internal/cli/ticket"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -106,7 +106,7 @@ func (c *cli) itemImage(ctx context.Context, args []string) error {
 	}
 	res, err := d.do(ctx, http.MethodGet, "/v1/item-images/"+url.PathEscape(words[want-1])+"?"+q.Encode(), nil)
 	if err != nil {
-		return &exitError{3, ticket.ErrNoDaemon}
+		return &exitError{3, session.ErrNoDaemon}
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(res.Body, 21<<20))

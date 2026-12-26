@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/agent/agentaccount"
-	"github.com/oversire/cli/internal/cli/ticket"
+	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -204,7 +204,7 @@ func (c *cli) limitsLevels(ctx context.Context, args []string) error {
 
 // limitsErr gives exit 3 when no daemon answers, and a clear text for a daemon with no agent accounts.
 func limitsErr(err error) error {
-	if errors.Is(err, ticket.ErrNoDaemon) {
+	if errors.Is(err, sessionbook.ErrNoDaemon) {
 		return &exitError{3, err}
 	}
 	if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusNotFound && de.Plain {

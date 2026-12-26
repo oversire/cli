@@ -10,7 +10,8 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/oversire/cli/internal/cli/ticket"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/wire"
 )
 
@@ -120,7 +121,7 @@ func (c *cli) queue(ctx context.Context, args []string) error {
 			return f.usage(queueUsage, nil)
 		}
 		if len(pos) == 1 {
-			p, err := ticket.NormalProject(pos[0])
+			p, err := groom.NormalProject(pos[0])
 			if err != nil {
 				return f.usage(queueUsage, err)
 			}
@@ -131,7 +132,7 @@ func (c *cli) queue(ctx context.Context, args []string) error {
 		if len(pos) != 2 {
 			return f.usage(queueUsage, nil)
 		}
-		p, err := ticket.NormalProject(pos[0])
+		p, err := groom.NormalProject(pos[0])
 		if err != nil {
 			return f.usage(queueUsage, err)
 		}
@@ -144,7 +145,7 @@ func (c *cli) queue(ctx context.Context, args []string) error {
 		if len(pos) != 1 {
 			return f.usage(queueUsage, nil)
 		}
-		p, err := ticket.NormalProject(pos[0])
+		p, err := groom.NormalProject(pos[0])
 		if err != nil {
 			return f.usage(queueUsage, err)
 		}
@@ -175,7 +176,7 @@ func (c *cli) queue(ctx context.Context, args []string) error {
 		}
 		keys := make([]string, len(pos))
 		for i, k := range pos {
-			n, err := ticket.NormalKey(k)
+			n, err := session.NormalKey(k)
 			if err != nil {
 				return f.usage(queueUsage, err)
 			}

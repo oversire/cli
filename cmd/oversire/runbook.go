@@ -11,7 +11,8 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oversire/cli/internal/cli/ticket"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/wire"
 )
 
@@ -111,7 +112,7 @@ func (c *cli) runbook(ctx context.Context, args []string) error {
 		show = c.printRunbookList
 	case "undo":
 	case "default":
-		p, err := ticket.NormalProject(pos[0])
+		p, err := groom.NormalProject(pos[0])
 		if err != nil {
 			return f.usage(runbookUsage, err)
 		}
@@ -153,7 +154,7 @@ func (c *cli) runbook(ctx context.Context, args []string) error {
 		}
 	default: // start, status, approve, pause, resume, stop, retry, skip
 		show = c.printRunbookStatus
-		key, err := ticket.NormalKey(pos[0])
+		key, err := session.NormalKey(pos[0])
 		if err != nil {
 			return f.usage(runbookUsage, err)
 		}
@@ -396,7 +397,7 @@ func (c *cli) runbookRuns(ctx context.Context, args []string) error {
 	}
 	q := url.Values{}
 	if *item != "" {
-		k, err := ticket.NormalKey(*item)
+		k, err := session.NormalKey(*item)
 		if err != nil {
 			return f.usage(runbookUsage, err)
 		}

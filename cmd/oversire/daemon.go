@@ -54,7 +54,7 @@ func (e *daemonError) Error() string { return e.Msg }
 
 func (e *daemonError) Unwrap() error {
 	if e.Status == 0 {
-		return ticket.ErrNoDaemon
+		return session.ErrNoDaemon
 	}
 	return nil
 }

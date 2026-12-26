@@ -16,8 +16,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/oversire/cli/internal/cli/ticket"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -136,7 +136,7 @@ func (c *cli) events(ctx context.Context, args []string) error {
 	}
 	var page wire.EventPage
 	if err := d.call(ctx, "GET", path, nil, &page); err != nil {
-		if errors.Is(err, ticket.ErrNoDaemon) {
+		if errors.Is(err, session.ErrNoDaemon) {
 			return &exitError{3, err}
 		}
 		return err

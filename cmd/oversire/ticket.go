@@ -23,8 +23,10 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/flow/orders"
+	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/digest"
 	"github.com/oversire/cli/internal/session/hooks"
+	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/wire"
 )
@@ -63,7 +65,9 @@ func ticketCLI() *cli {
 	return c
 }
 
-func (c *cli) ledger() *ticket.Ledger { return ticket.NewLedger(filepath.Join(c.paths.Dir, "tickets")) }
+func (c *cli) ledger() *sessionbook.Ledger {
+	return sessionbook.NewLedger(filepath.Join(c.paths.Dir, "tickets"))
+}
 
 func (c *cli) machine() string {
 	if c.paths.Dir != "" {
@@ -255,7 +259,7 @@ const maxPlanKeys = 20
 func (c *cli) ticketBind(ctx context.Context, role string, keys []string, harness, session string) error {
 	var norm []string
 	for _, k := range keys {
-		k, err := ticket.NormalKey(k)
+		k, err := sessionbook.NormalKey(k)
 		if err != nil {
 			return &exitError{2, err}
 		}
@@ -267,7 +271,7 @@ func (c *cli) ticketBind(ctx context.Context, role string, keys []string, harnes
 		return &exitError{2, fmt.Errorf("Plan at most %d tickets in one batch.", maxPlanKeys)}
 	}
 	l := c.ledger()
-	earlier := make([][]ticket.SessionRecord, len(norm))
+	earlier := make([][]sessionbook.TicketSession, len(norm))
 	for i, k := range norm {
 		var err error
 		if earlier[i], err = l.Sessions(k); err != nil {
@@ -279,14 +283,14 @@ func (c *cli) ticketBind(ctx context.Context, role string, keys []string, harnes
 			fmt.Fprintf(c.out, "%s: no session id (set --session), so this session is not bound.\n", key)
 			continue
 		}
-		r := ticket.SessionRecord{Key: key, Harness: harness, Session: session, Machine: c.machine(), Cwd: c.wd,
+		r := sessionbook.TicketSession{Key: key, Harness: harness, Session: session, Machine: c.machine(), Cwd: c.wd,
 			Role: role, At: time.Now().UTC()}
 		if err := l.Add(r); err != nil {
 			return err
 		}
 		fmt.Fprintf(c.out, "%s: this session (%s %s) is bound (%s).\n", key, harness, session, role)
 	}
-	if startKey, ok := ticket.StartKeyFor(role, norm); ok {
+	if startKey, ok := sessionbook.StartKeyFor(role, norm); ok {
 		c.claimSession(ctx, norm[0], startKey, role, session)
 	}
 	if role == "new" {
@@ -366,8 +370,8 @@ func (c *cli) claimSession(ctx context.Context, item, startKey, role, session st
 	}
 }
 
-func otherSessions(rs []ticket.SessionRecord, session string) []ticket.SessionRecord {
-	var out []ticket.SessionRecord
+func otherSessions(rs []sessionbook.TicketSession, session string) []sessionbook.TicketSession {
+	var out []sessionbook.TicketSession
 	for _, r := range rs {
 		if r.Session != session {
 			out = append(out, r)
@@ -377,7 +381,7 @@ func otherSessions(rs []ticket.SessionRecord, session string) []ticket.SessionRe
 }
 
 // printDigest prints the digest of a session as text, or how to get it when its transcript is not here.
-func (c *cli) printDigest(s ticket.SessionRecord) {
+func (c *cli) printDigest(s sessionbook.TicketSession) {
 	b := wire.NewHistoryBudget(wire.DefaultEarlier, wire.DefaultFull, wire.DefaultMaxChars)
 	r, err := digest.ForHarness(s.Harness, c.home)
 	var d wire.SessionDigest
@@ -425,7 +429,7 @@ func (c *cli) ticketDone(key, harness, session, out string) error {
 		}
 		key = items[0]
 	}
-	key, err := ticket.NormalKey(key)
+	key, err := sessionbook.NormalKey(key)
 	if err != nil {
 		return &exitError{2, err}
 	}
@@ -511,7 +515,7 @@ func (c *cli) noWorker(key string, err error) error {
 }
 
 func (c *cli) ticketGroom(ctx context.Context, project, session string) error {
-	p, err := ticket.NormalProject(project)
+	p, err := groom.NormalProject(project)
 	if err != nil {
 		return &exitError{2, err}
 	}
@@ -519,7 +523,7 @@ func (c *cli) ticketGroom(ctx context.Context, project, session string) error {
 	if err != nil {
 		return err
 	}
-	g, err := ticket.CheckGroom(ctx, d, p, session)
+	g, err := groom.CheckGroom(ctx, d, p, session)
 	if err != nil {
 		return err
 	}
@@ -562,12 +566,12 @@ func (c *cli) ticketApplied(ctx context.Context, verb, file, project, harness, s
 	if err != nil {
 		return &exitError{2, err}
 	}
-	var lines []ticket.AppliedLine
+	var lines []groom.AppliedLine
 	if err := json.Unmarshal(data, &lines); err != nil {
 		return &exitError{2, fmt.Errorf("%s: %w", file, err)}
 	}
-	rows, err := ticket.AppliedDrafts(verb+".applied", project, lines,
-		ticket.Actor{Harness: harness, Session: session, Machine: c.machine()}, time.Now())
+	rows, err := groom.AppliedDrafts(verb+".applied", project, lines,
+		groom.Actor{Harness: harness, Session: session, Machine: c.machine()}, time.Now())
 	if err != nil {
 		return &exitError{2, err}
 	}
@@ -576,7 +580,7 @@ func (c *cli) ticketApplied(ctx context.Context, verb, file, project, harness, s
 		return err
 	}
 	if _, err := d.AppendEvents(ctx, rows); err != nil {
-		if errors.Is(err, ticket.ErrNoDaemon) {
+		if errors.Is(err, sessionbook.ErrNoDaemon) {
 			cfg, _, werr := c.paths.LoadConfig()
 			var data string
 			if werr == nil {
@@ -600,7 +604,7 @@ func (c *cli) ticketApplied(ctx context.Context, verb, file, project, harness, s
 
 func (c *cli) ticketSweep(ctx context.Context, keys []string, project, root string, staleDays int, asJSON bool, session string) error {
 	if project != "" {
-		p, err := ticket.NormalProject(project)
+		p, err := groom.NormalProject(project)
 		if err != nil {
 			return &exitError{2, err}
 		}
@@ -674,7 +678,7 @@ func (c *cli) sweepRoot() string {
 	if err != nil {
 		return ""
 	}
-	if root, _, ok := ticket.GroupOf(wd); ok {
+	if root, _, ok := sessionbook.GroupOf(wd); ok {
 		return root
 	}
 	for d := filepath.Clean(wd); ; d = filepath.Dir(d) {
@@ -687,8 +691,8 @@ func (c *cli) sweepRoot() string {
 	}
 }
 
-func (c *cli) ticketCaller(session string) ticket.Caller {
-	return ticket.Caller{PaneKey: c.orcaEnv("ORCA_PANE_KEY"), Terminal: c.orcaEnv("ORCA_TERMINAL_HANDLE"), Session: c.env("OVERSIRE_SESSION"),
+func (c *cli) ticketCaller(session string) sessionbook.Caller {
+	return sessionbook.Caller{PaneKey: c.orcaEnv("ORCA_PANE_KEY"), Terminal: c.orcaEnv("ORCA_TERMINAL_HANDLE"), Session: c.env("OVERSIRE_SESSION"),
 		HarnessSession: session}
 }
 

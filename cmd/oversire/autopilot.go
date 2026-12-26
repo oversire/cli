@@ -15,8 +15,9 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oversire/cli/internal/cli/ticket"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/wire"
 )
@@ -191,7 +192,7 @@ func (c *cli) autopilot(ctx context.Context, args []string) error {
 		}
 		return c.runAction(ctx, f, "autopilot.resume", target, c.printAutopilotStatus)
 	case "skip":
-		key, err := ticket.NormalKey(pos[0])
+		key, err := session.NormalKey(pos[0])
 		if err != nil {
 			return f.usage(autopilotUsage, err)
 		}
@@ -209,7 +210,7 @@ func (c *cli) autopilot(ctx context.Context, args []string) error {
 // autopilotTarget gives the project of the call: --project, else the working folder and its main checkout.
 func (c *cli) autopilotTarget(f *appFlags) (map[string]any, error) {
 	if *f.project != "" {
-		p, err := ticket.NormalProject(*f.project)
+		p, err := groom.NormalProject(*f.project)
 		if err != nil {
 			return nil, err
 		}
@@ -244,14 +245,14 @@ func autopilotOnArgs(target map[string]any, given map[string]bool, slots int, ep
 		if e == "" {
 			return nil, errors.New("--epic takes the id or the key of an epic")
 		}
-		if k, err := ticket.NormalKey(e); err == nil {
+		if k, err := session.NormalKey(e); err == nil {
 			e = k
 		}
 		a["epic"] = e
 	case given["keys"]:
 		list := []string{}
 		for _, k := range strings.Split(keys, ",") {
-			k, err := ticket.NormalKey(k)
+			k, err := session.NormalKey(k)
 			if err != nil {
 				return nil, err
 			}
@@ -337,7 +338,7 @@ func (c *cli) autopilotLog(ctx context.Context, f *appFlags, since string) error
 	}
 	project := ""
 	if *f.project != "" {
-		if project, err = ticket.NormalProject(*f.project); err != nil {
+		if project, err = groom.NormalProject(*f.project); err != nil {
 			return f.usage(autopilotUsage, err)
 		}
 	} else {
@@ -365,7 +366,7 @@ func (c *cli) autopilotLog(ctx context.Context, f *appFlags, since string) error
 		q := url.Values{"kinds": {"autopilot.*"}, "after": {strconv.FormatInt(after, 10)}, "limit": {"1000"}}
 		var page wire.EventPage
 		if err := d.call(ctx, "GET", "/v1/events/rows?"+q.Encode(), nil, &page); err != nil {
-			if errors.Is(err, ticket.ErrNoDaemon) {
+			if errors.Is(err, session.ErrNoDaemon) {
 				return &exitError{3, err}
 			}
 			return err

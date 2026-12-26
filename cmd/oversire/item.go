@@ -21,8 +21,9 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oversire/cli/internal/cli/ticket"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/wire"
 )
 
@@ -355,7 +356,7 @@ func (c *cli) itemSub(ctx context.Context, sub string, args []string) error {
 	}
 	project := ""
 	if *f.project != "" {
-		if project, err = ticket.NormalProject(*f.project); err != nil {
+		if project, err = groom.NormalProject(*f.project); err != nil {
 			return bad(err)
 		}
 	}
@@ -878,9 +879,9 @@ func tooLarge(size, limit int64) error {
 // itemKey gives the normal key. With a project, a bare number N gives P-N.
 func itemKey(arg, project string) (string, error) {
 	if project == "" {
-		return ticket.NormalKey(arg)
+		return session.NormalKey(arg)
 	}
-	p, err := ticket.NormalProject(project)
+	p, err := groom.NormalProject(project)
 	if err != nil {
 		return "", err
 	}
@@ -888,7 +889,7 @@ func itemKey(arg, project string) (string, error) {
 	if n != "" && strings.Trim(n, "0123456789") == "" {
 		n = p + "-" + n
 	}
-	k, err := ticket.NormalKey(n)
+	k, err := session.NormalKey(n)
 	if err != nil {
 		return "", err
 	}

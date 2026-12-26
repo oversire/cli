@@ -28,7 +28,6 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/internal/checks/finding"
-	"github.com/oversire/cli/internal/cli/ticket"
 	"github.com/oversire/cli/internal/flow/automation"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
@@ -255,7 +254,7 @@ func (d jobsServe) watched(repo string, run wire.CIRun) bool {
 		if s.Branch == run.HeadBranch && s.Branch != "" && s.Branch != "main" && s.Branch != "develop" {
 			return true
 		}
-		if item, ok := ticket.ItemOf(s); ok {
+		if item, ok := session.ItemOf(s); ok {
 			busy[item] = true
 			links.Worktrees = append(links.Worktrees, poll.Worktree{Branch: s.Branch, Item: item})
 		}

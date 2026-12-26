@@ -11,24 +11,26 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 var t0 = time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
 
 func TestSignal(t *testing.T) {
 	old := t0.Add(-8 * 24 * time.Hour)
-	live := []SweepSession{{Live: true, State: wire.PhaseWorking}}
+	live := []SweepSession{{Live: true, State: session.PhaseWorking}}
 	for _, c := range []struct {
 		name string
 		r    SweepRow
 		want Signal
 	}{
-		{"review merged", SweepRow{Review: wire.ReviewMerged, Group: "/g"}, SignalMerged},
+		{"review merged", SweepRow{Review: review.ReviewMerged, Group: "/g"}, SignalMerged},
 		{"base commit, no group", SweepRow{OnBase: []BaseCommit{{SHA: "a"}}}, SignalMerged},
-		{"conflict", SweepRow{Review: wire.ReviewConflict, Group: "/g"}, SignalConflict},
-		{"approved", SweepRow{Review: wire.ReviewReadyState, Approved: true, Group: "/g"}, SignalApproved},
-		{"ready", SweepRow{Review: wire.ReviewReadyState, Group: "/g"}, SignalReady},
+		{"conflict", SweepRow{Review: review.ReviewConflict, Group: "/g"}, SignalConflict},
+		{"approved", SweepRow{Review: review.ReviewReadyState, Approved: true, Group: "/g"}, SignalApproved},
+		{"ready", SweepRow{Review: review.ReviewReadyState, Group: "/g"}, SignalReady},
 		{"live working", SweepRow{Sessions: live, Group: "/g"}, SignalWorking},
 		{"stalled", SweepRow{Group: "/g", LastWork: &old}, SignalStalled},
 		{"group only", SweepRow{Group: "/g"}, SignalOpen},
@@ -41,30 +43,30 @@ func TestSignal(t *testing.T) {
 }
 
 type fakeSweepDaemon struct {
-	sessions []wire.DaemonSession
-	page     wire.ReviewsPage
-	reviews  map[string]wire.ReviewDetail
+	sessions []session.DaemonSession
+	page     review.ReviewsPage
+	reviews  map[string]review.ReviewDetail
 	err      error
 }
 
-func (f fakeSweepDaemon) Sessions(context.Context) ([]wire.DaemonSession, error) {
+func (f fakeSweepDaemon) Sessions(context.Context) ([]session.DaemonSession, error) {
 	return f.sessions, f.err
 }
-func (f fakeSweepDaemon) Reviews(context.Context) (wire.ReviewsPage, error) { return f.page, f.err }
-func (f fakeSweepDaemon) Review(_ context.Context, key string) (wire.ReviewDetail, error) {
+func (f fakeSweepDaemon) Reviews(context.Context) (review.ReviewsPage, error) { return f.page, f.err }
+func (f fakeSweepDaemon) Review(_ context.Context, key string) (review.ReviewDetail, error) {
 	if d, ok := f.reviews[key]; ok {
 		return d, nil
 	}
-	return wire.ReviewDetail{}, ErrNoReview
+	return review.ReviewDetail{}, ErrNoReview
 }
 
 // fakeGit has no checkouts to log, and gives one repo for each group.
 type fakeGit struct{ groups []string }
 
 func (fakeGit) Run(context.Context, string, ...string) (string, error) { return "", nil }
-func (g fakeGit) GroupRepos(_ context.Context, _, key string) ([]wire.ReviewRepo, bool, error) {
+func (g fakeGit) GroupRepos(_ context.Context, _, key string) ([]review.ReviewRepo, bool, error) {
 	if slices.Contains(g.groups, key) {
-		return []wire.ReviewRepo{{Name: "app", Ahead: 1}}, true, nil
+		return []review.ReviewRepo{{Name: "app", Ahead: 1}}, true, nil
 	}
 	return nil, false, nil
 }
@@ -73,17 +75,17 @@ func sweepRig(t *testing.T, d SweepDaemon) (Sweeper, string) {
 	t.Helper()
 	root := t.TempDir()
 	os.MkdirAll(filepath.Join(root, ".wt", "a-1", "app"), 0o755)
-	return Sweeper{Daemon: d, Git: fakeGit{groups: []string{"A-1"}}, Ledger: NewLedger(filepath.Join(t.TempDir(), "tickets")),
+	return Sweeper{Daemon: d, Git: fakeGit{groups: []string{"A-1"}}, Ledger: session.NewLedger(filepath.Join(t.TempDir(), "tickets")),
 		Root: root, Now: func() time.Time { return t0 }}, root
 }
 
 func TestSweepRows(t *testing.T) {
 	d := fakeSweepDaemon{
-		sessions: []wire.DaemonSession{{ID: "o1", Runtime: "orca", Key: "work:A-1", State: wire.PhaseWorking, StateSince: t0.Add(-time.Hour)}},
-		page:     wire.ReviewsPage{NotPushed: []wire.NotPushed{{Repo: "app", Base: "main", Ahead: 1, Items: []string{"A-1"}}}},
+		sessions: []session.DaemonSession{{ID: "o1", Runtime: "orca", Key: "work:A-1", State: session.PhaseWorking, StateSince: t0.Add(-time.Hour)}},
+		page:     review.ReviewsPage{NotPushed: []work.NotPushed{{Repo: "app", Base: "main", Ahead: 1, Items: []string{"A-1"}}}},
 	}
 	s, root := sweepRig(t, d)
-	s.Ledger.Add(SessionRecord{Key: "A-1", Harness: "claude", Session: "c9", Role: "work", At: t0.Add(-2 * time.Hour)})
+	s.Ledger.Add(session.TicketSession{Key: "A-1", Harness: "claude", Session: "c9", Role: "work", At: t0.Add(-2 * time.Hour)})
 	rep, err := s.Sweep(context.Background(), []string{"a-1"}, "")
 	if err != nil || !rep.Daemon || len(rep.Rows) != 1 {
 		t.Fatal(rep, err)
@@ -104,15 +106,15 @@ func TestSweepRows(t *testing.T) {
 }
 
 func TestSweepMarksSelf(t *testing.T) {
-	d := fakeSweepDaemon{sessions: []wire.DaemonSession{
-		{ID: "p1", Runtime: "orca", Key: "work:A-1", State: wire.PhaseWorking},
-		{ID: "p2", Runtime: "orca", Key: "work:A-1", State: wire.PhaseWorking},
-		{ID: "d2", Runtime: "orca", Terminal: "term-h2", HarnessSession: "h2", State: wire.PhaseWorking},
+	d := fakeSweepDaemon{sessions: []session.DaemonSession{
+		{ID: "p1", Runtime: "orca", Key: "work:A-1", State: session.PhaseWorking},
+		{ID: "p2", Runtime: "orca", Key: "work:A-1", State: session.PhaseWorking},
+		{ID: "d2", Runtime: "orca", Terminal: "term-h2", HarnessSession: "h2", State: session.PhaseWorking},
 	}}
 	s, _ := sweepRig(t, d)
-	s.Caller = Caller{PaneKey: "p1", Terminal: "term-h2", HarnessSession: "h-ledger"}
-	s.Ledger.Add(SessionRecord{Key: "A-1", Harness: "claude", Session: "h-ledger", Role: "work", At: t0.Add(-time.Hour)})
-	s.Ledger.Add(SessionRecord{Key: "A-2", Harness: "claude", Session: "h2", Role: "work", At: t0.Add(-time.Hour)})
+	s.Caller = session.Caller{PaneKey: "p1", Terminal: "term-h2", HarnessSession: "h-ledger"}
+	s.Ledger.Add(session.TicketSession{Key: "A-1", Harness: "claude", Session: "h-ledger", Role: "work", At: t0.Add(-time.Hour)})
+	s.Ledger.Add(session.TicketSession{Key: "A-2", Harness: "claude", Session: "h2", Role: "work", At: t0.Add(-time.Hour)})
 	rep, err := s.Sweep(context.Background(), []string{"A-1", "A-2"}, "")
 	if err != nil || len(rep.Rows) != 2 {
 		t.Fatal(rep, err)
@@ -137,13 +139,13 @@ func TestSweepMarksSelf(t *testing.T) {
 }
 
 func TestSweepDiscoversKeys(t *testing.T) {
-	d := fakeSweepDaemon{sessions: []wire.DaemonSession{
-		{ID: "p", Runtime: "orca", Key: "plan:A-4", State: wire.PhaseWorking},
-		{ID: "b", Runtime: "orca", Key: "work:B-1", State: wire.PhaseWorking},
+	d := fakeSweepDaemon{sessions: []session.DaemonSession{
+		{ID: "p", Runtime: "orca", Key: "plan:A-4", State: session.PhaseWorking},
+		{ID: "b", Runtime: "orca", Key: "work:B-1", State: session.PhaseWorking},
 	}}
 	s, root := sweepRig(t, d)
 	os.MkdirAll(filepath.Join(root, ".wt", "a-2"), 0o755)
-	s.Ledger.Add(SessionRecord{Key: "A-3", Session: "x", Role: "work", At: t0})
+	s.Ledger.Add(session.TicketSession{Key: "A-3", Session: "x", Role: "work", At: t0})
 	rep, err := s.Sweep(context.Background(), nil, "a")
 	if err != nil {
 		t.Fatal(err)
@@ -159,8 +161,8 @@ func TestSweepDiscoversKeys(t *testing.T) {
 
 // OVERSIRE-1087: a key finds the Plan session of many items that holds it.
 func TestSweepFindsASharedPlanSession(t *testing.T) {
-	d := fakeSweepDaemon{sessions: []wire.DaemonSession{
-		{ID: "p1", Runtime: "orca", Key: "plan:A-1+A-2", State: wire.PhaseWorking},
+	d := fakeSweepDaemon{sessions: []session.DaemonSession{
+		{ID: "p1", Runtime: "orca", Key: "plan:A-1+A-2", State: session.PhaseWorking},
 	}}
 	s, _ := sweepRig(t, d)
 	rep, err := s.Sweep(context.Background(), []string{"A-2", "A-3"}, "")
@@ -176,8 +178,8 @@ func TestSweepFindsASharedPlanSession(t *testing.T) {
 }
 
 func TestSweepNoDaemon(t *testing.T) {
-	s, _ := sweepRig(t, fakeSweepDaemon{err: ErrNoDaemon})
-	s.Ledger.Add(SessionRecord{Key: "A-1", Session: "x", Role: "work", At: t0})
+	s, _ := sweepRig(t, fakeSweepDaemon{err: session.ErrNoDaemon})
+	s.Ledger.Add(session.TicketSession{Key: "A-1", Session: "x", Role: "work", At: t0})
 	rep, err := s.Sweep(context.Background(), []string{"A-1"}, "")
 	if err != nil || rep.Daemon || len(rep.Warnings) != 1 {
 		t.Fatal(rep, err)
@@ -194,7 +196,7 @@ func (gitGit) Run(ctx context.Context, dir string, args ...string) (string, erro
 	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).Output()
 	return strings.TrimRight(string(out), "\n"), err
 }
-func (gitGit) GroupRepos(context.Context, string, string) ([]wire.ReviewRepo, bool, error) {
+func (gitGit) GroupRepos(context.Context, string, string) ([]review.ReviewRepo, bool, error) {
 	return nil, false, nil
 }
 
@@ -219,7 +221,7 @@ func TestSweepBaseCommits(t *testing.T) {
 			t.Fatalf("%v: %s", args, out)
 		}
 	}
-	s := Sweeper{Git: gitGit{}, Ledger: NewLedger(t.TempDir()), Root: root, Now: time.Now}
+	s := Sweeper{Git: gitGit{}, Ledger: session.NewLedger(t.TempDir()), Root: root, Now: time.Now}
 	rep, err := s.Sweep(context.Background(), []string{"A-1", "A-12"}, "")
 	if err != nil {
 		t.Fatal(err)
@@ -235,12 +237,12 @@ func TestSweepBaseCommits(t *testing.T) {
 
 // A review whose PRs are merged is merged, and the row keeps the PR links.
 func TestSweepPRMerged(t *testing.T) {
-	prs := []wire.ReviewPR{
-		{Repo: "o/app", Folder: "app", Number: 12, URL: "https://github.com/o/app/pull/12", Branch: "a-1", Base: "main", HeadSHA: "abc", State: wire.PRMerged},
-		{Repo: "o/lib", Folder: "lib", Number: 3, URL: "https://github.com/o/lib/pull/3", Branch: "a-1", Base: "main", HeadSHA: "def", State: wire.PROpen},
+	prs := []review.ReviewPR{
+		{Repo: "o/app", Folder: "app", Number: 12, URL: "https://github.com/o/app/pull/12", Branch: "a-1", Base: "main", HeadSHA: "abc", State: review.PRMerged},
+		{Repo: "o/lib", Folder: "lib", Number: 3, URL: "https://github.com/o/lib/pull/3", Branch: "a-1", Base: "main", HeadSHA: "def", State: review.PROpen},
 	}
-	d := fakeSweepDaemon{reviews: map[string]wire.ReviewDetail{
-		"A-1": {Summary: wire.ReviewSummary{Key: "A-1", State: wire.ReviewMerged, Mode: wire.ReviewModePR, PRs: prs}},
+	d := fakeSweepDaemon{reviews: map[string]review.ReviewDetail{
+		"A-1": {Summary: review.ReviewSummary{Key: "A-1", State: review.ReviewMerged, Mode: review.ReviewModePR, PRs: prs}},
 	}}
 	s, _ := sweepRig(t, d)
 	rep, err := s.Sweep(context.Background(), []string{"A-1"}, "")
@@ -248,7 +250,7 @@ func TestSweepPRMerged(t *testing.T) {
 		t.Fatal(rep, err)
 	}
 	r := rep.Rows[0]
-	if r.Signal != SignalMerged || len(r.PRs) != 2 || r.PRs[0].Number != 12 || r.PRs[1].State != wire.PROpen {
+	if r.Signal != SignalMerged || len(r.PRs) != 2 || r.PRs[0].Number != 12 || r.PRs[1].State != review.PROpen {
 		t.Fatalf("%+v", r)
 	}
 	b, _ := json.Marshal(r)
