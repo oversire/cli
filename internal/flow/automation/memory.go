@@ -38,7 +38,7 @@ func (m *Memory) Load(name string, v any) error {
 		err = json.Unmarshal(data, v)
 	}
 	if err != nil {
-		return fmt.Errorf("The memory file %s is not valid: %w", m.path(name), err)
+		return fmt.Errorf("The memory file %s is not valid: %w", m.path(name), err) //nolint:staticcheck // a person reads the text
 	}
 	return nil
 }
@@ -60,7 +60,7 @@ func (m *Memory) Save(name string, v any) error {
 func (m *Memory) adopt(name, file string, v any, add func(data []byte) error) error {
 	return m.old.Take(file, func(data []byte) error {
 		if err := add(data); err != nil {
-			return fmt.Errorf("The memory file %s of the app is not valid: %w", file, err)
+			return fmt.Errorf("The memory file %s of the app is not valid: %w", file, err) //nolint:staticcheck // a person reads the text
 		}
 		return m.Save(name, v)
 	})
@@ -79,7 +79,7 @@ func (m *Memory) Files() (map[string]json.RawMessage, error) {
 			return nil, err
 		}
 		if !json.Valid(data) {
-			return nil, fmt.Errorf("The memory file %s is not valid.", p)
+			return nil, fmt.Errorf("The memory file %s is not valid.", p) //nolint:staticcheck // a person reads the text
 		}
 		out[strings.TrimSuffix(filepath.Base(p), ".json")] = data
 	}
