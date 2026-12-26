@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/oversire/cli/internal/core/app"
 )
 
 // The trust boundary is the SHA-256 of the archive: from the signed Trebi catalog, or from checksums.txt of the
@@ -389,7 +391,7 @@ func (in *Installer) place(ctx context.Context, dir, final string, cli *VendorCL
 		return fmt.Errorf("The archive holds %s %s, not %s. OverSire installs nothing.", cli.Binary, got, want) //nolint:staticcheck // a person reads the text
 	}
 	if _, err := os.Stat(final); err == nil {
-		if err := os.Rename(final, filepath.Join(dir, tempPrefix+"old-"+randomHex())); err != nil {
+		if err := os.Rename(final, filepath.Join(dir, tempPrefix+"old-"+app.RandomHex(8))); err != nil {
 			return err
 		}
 	}

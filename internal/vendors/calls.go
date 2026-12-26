@@ -2,8 +2,6 @@ package vendors
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -383,17 +381,10 @@ func (c *Calls) add(ctx context.Context, d event.Draft, payload map[string]any) 
 	c.o.Rows.Add(ctx, d)
 }
 
-// randomHex gives 16 hex digits that make a name different from each other one.
-func randomHex() string {
-	b := make([]byte, 8)
-	rand.Read(b) //nolint:errcheck // crypto/rand.Read never fails
-	return hex.EncodeToString(b)
-}
-
 // recordRun writes one vendor.call row. It has the command words, never the args.
 func (c *Calls) recordRun(ctx context.Context, who event.Actor, out VendorRunOutput, words []string, project string) {
 	d := c.draft(who)
-	d.ID, d.Kind, d.Project = "vendor:"+c.o.Machine+":"+randomHex(), KindVendorCall, strings.ToLower(project)
+	d.ID, d.Kind, d.Project = "vendor:"+c.o.Machine+":"+app.RandomHex(8), KindVendorCall, strings.ToLower(project)
 	d.Summary = fmt.Sprintf("%s, exit %d", strings.Join(append([]string{out.Vendor}, words...), " "), out.Exit)
 	payload := map[string]any{"vendor": out.Vendor, "account": out.Account, "command": strings.Join(words, " "),
 		"exit": out.Exit, "ms": out.Ms}
@@ -409,7 +400,7 @@ func (c *Calls) recordRun(ctx context.Context, who event.Actor, out VendorRunOut
 // recordChange writes one vendor.installed or vendor.removed row. sha is the digest of an installed archive.
 func (c *Calls) recordChange(ctx context.Context, who event.Actor, ch VendorChange, sha string) {
 	d := c.draft(who)
-	d.ID = "vendor-" + ch.Action + ":" + c.o.Machine + ":" + randomHex()
+	d.ID = "vendor-" + ch.Action + ":" + c.o.Machine + ":" + app.RandomHex(8)
 	d.Kind, d.Summary = KindVendorInstalled, "Installed "+ch.Binary+" "+ch.Version
 	payload := map[string]any{"vendor": ch.Vendor, "binary": ch.Binary, "version": ch.Version}
 	switch ch.Action {
