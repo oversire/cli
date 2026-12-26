@@ -10,6 +10,7 @@ import (
 	"github.com/trebi-ai/trebi-artifacts"
 
 	art "github.com/oversire/cli/internal/artifact"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -91,7 +92,7 @@ func (s *Service) listRoute(w http.ResponseWriter, r *http.Request) {
 	if raw := q.Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 1 || n > 500 {
-			server.Fail(w, server.Refuse(server.Invalid, "The limit %q is not a number from 1 to 500.", raw))
+			server.Fail(w, app.Refuse(app.Invalid, "The limit %q is not a number from 1 to 500.", raw))
 			return
 		}
 		limit = n
@@ -102,7 +103,7 @@ func (s *Service) listRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	kind := q.Get("kind")
 	if kind != "" && !slices.Contains(wire.ArtifactKinds, kind) {
-		server.Fail(w, server.Refuse(server.Invalid, "The kind %q is not one of %s.", kind, strings.Join(wire.ArtifactKinds, ", ")))
+		server.Fail(w, app.Refuse(app.Invalid, "The kind %q is not one of %s.", kind, strings.Join(wire.ArtifactKinds, ", ")))
 		return
 	}
 	page := s.List(Filter{

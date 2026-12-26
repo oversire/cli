@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -90,7 +91,7 @@ func (s *Service) onMember(next http.HandlerFunc) http.HandlerFunc {
 		if id == "" {
 			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPutBody))
 			if err != nil {
-				server.Fail(w, server.Refuse(server.Invalid, "The call is too large."))
+				server.Fail(w, app.Refuse(app.Invalid, "The call is too large."))
 				return
 			}
 			r.Body = io.NopCloser(bytes.NewReader(body))

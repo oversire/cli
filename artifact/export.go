@@ -18,6 +18,7 @@ import (
 	"github.com/trebi-ai/trebi-artifacts/chrome"
 
 	art "github.com/oversire/cli/internal/artifact"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -58,7 +59,7 @@ type exportSource struct {
 func (s *Service) Export(ctx context.Context, ref string, in wire.ArtifactExport, actor Actor) (artifacts.ExportFile, error) {
 	rec, ok := s.book.Resolve(ref)
 	if !ok {
-		return artifacts.ExportFile{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
+		return artifacts.ExportFile{}, app.Refuse(app.NotFound, "No artifact %s.", ref)
 	}
 	if err := checkExport(in); err != nil {
 		return artifacts.ExportFile{}, err
@@ -75,7 +76,7 @@ func (s *Service) Export(ctx context.Context, ref string, in wire.ArtifactExport
 	}
 	format := artifacts.ExportFormat(in.Format)
 	if !slices.Contains(formats, format) {
-		return artifacts.ExportFile{}, server.Refuse(server.Invalid, "%s has no format %s. Its formats are %s.", rec.Name, in.Format, joinFormats(formats))
+		return artifacts.ExportFile{}, app.Refuse(app.Invalid, "%s has no format %s. Its formats are %s.", rec.Name, in.Format, joinFormats(formats))
 	}
 	paper := in.Paper
 	if paper == "" {
@@ -90,7 +91,7 @@ func (s *Service) Export(ctx context.Context, ref string, in wire.ArtifactExport
 	}
 	pageURL, err := s.host.ExportURL(ctx, src.id, src.n, s.loopback)
 	if err != nil {
-		return artifacts.ExportFile{}, server.Refuse(server.NotFound, "No version %d of %s.", src.n, rec.Name)
+		return artifacts.ExportFile{}, app.Refuse(app.NotFound, "No version %d of %s.", src.n, rec.Name)
 	}
 	file, err := artifacts.ExportBundle(ctx, src.fsys, artifacts.BundleExport{
 		Format: format, Board: in.Board, Paper: paper, Name: rec.Name + src.suffix, Title: rec.Title,
@@ -106,13 +107,13 @@ func (s *Service) Export(ctx context.Context, ref string, in wire.ArtifactExport
 // checkExport checks the arguments of an export that do not need the artifact.
 func checkExport(in wire.ArtifactExport) error {
 	if in.Version != 0 && in.Draft {
-		return server.Refuse(server.Invalid, "Give version or draft, not both.")
+		return app.Refuse(app.Invalid, "Give version or draft, not both.")
 	}
 	if !slices.Contains(exportFormats, in.Format) {
-		return server.Refuse(server.Invalid, "The format %q is not one of pdf, png, html, md or docx.", in.Format)
+		return app.Refuse(app.Invalid, "The format %q is not one of pdf, png, html, md or docx.", in.Format)
 	}
 	if in.Paper != "" && in.Paper != "letter" && in.Paper != "a4" {
-		return server.Refuse(server.Invalid, "The paper %q is not letter or a4.", in.Paper)
+		return app.Refuse(app.Invalid, "The paper %q is not letter or a4.", in.Paper)
 	}
 	return nil
 }
@@ -134,7 +135,7 @@ func (s *Service) exportSource(rec Record, in wire.ArtifactExport) (exportSource
 		n = latestVersion(rec)
 	}
 	if !in.Draft && (n == 0 || !hasVersion(rec, n)) {
-		return exportSource{}, server.Refuse(server.NotFound, "No version %d of %s.", n, rec.Name)
+		return exportSource{}, app.Refuse(app.NotFound, "No version %d of %s.", n, rec.Name)
 	}
 	src := exportSource{n: n, draft: in.Draft}
 	if in.Draft {
@@ -144,9 +145,9 @@ func (s *Service) exportSource(rec Record, in wire.ArtifactExport) (exportSource
 	}
 	if src.fsys = s.bundleFS(rec, n, in.Draft); src.fsys == nil {
 		if in.Draft {
-			return exportSource{}, server.Refuse(server.NotFound, "%s has no draft.", rec.Name)
+			return exportSource{}, app.Refuse(app.NotFound, "%s has no draft.", rec.Name)
 		}
-		return exportSource{}, server.Refuse(server.NotFound, "No version %d of %s.", n, rec.Name)
+		return exportSource{}, app.Refuse(app.NotFound, "No version %d of %s.", n, rec.Name)
 	}
 	return src, nil
 }
@@ -231,11 +232,11 @@ func exportErr(err error, machine string) error {
 	var invalid *artifacts.InvalidError
 	switch {
 	case errors.As(err, &limit):
-		return server.Refuse(server.Invalid, "%s", err)
+		return app.Refuse(app.Invalid, "%s", err)
 	case errors.As(err, &invalid):
-		return server.Refuse(server.Invalid, "%s", strings.TrimPrefix(err.Error(), "invalid artifact: "))
+		return app.Refuse(app.Invalid, "%s", strings.TrimPrefix(err.Error(), "invalid artifact: "))
 	case errors.Is(err, artifacts.ErrNoRenderer):
-		return server.Refuse(server.Unavailable, "No Chrome or Chromium on %s. Install one to export PDF and PNG.", machine)
+		return app.Refuse(app.Unavailable, "No Chrome or Chromium on %s. Install one to export PDF and PNG.", machine)
 	}
 	return err
 }
@@ -266,7 +267,7 @@ func (s *Service) takeRenderer(ctx context.Context) error {
 	case s.renderSlot <- struct{}{}:
 		return nil
 	case <-t.C:
-		return server.Refuse(server.Unavailable, "An export is running. Try again in a minute.")
+		return app.Refuse(app.Unavailable, "An export is running. Try again in a minute.")
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -370,7 +371,7 @@ func (s *Service) webExportRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	in, err := exportVersion(r.URL.Query())
 	if err != nil {
-		writeWebExportError(w, server.Refuse(server.Invalid, "%s", err))
+		writeWebExportError(w, app.Refuse(app.Invalid, "%s", err))
 		return
 	}
 	file, err := s.Export(r.Context(), rec.ID, in, Actor{Type: wire.ActorHuman, Name: "browser", Via: "web"})
@@ -436,7 +437,7 @@ func headerName(name string) string {
 // refusal and its text, else internal and the text of the error.
 func writeWebExportError(w http.ResponseWriter, err error) {
 	kind, status := "internal", http.StatusInternalServerError
-	var refusal *server.Refusal
+	var refusal *app.Refusal
 	if errors.As(err, &refusal) {
 		kind, status = refusal.Kind.String(), server.Status(refusal.Kind)
 	}

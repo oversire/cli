@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/wire"
 )
 
@@ -30,7 +30,7 @@ const (
 	maxCandidates = 30
 )
 
-var errHarness = server.Refuse(server.Invalid, "OverSire links only Claude Code and OpenCode sessions to an artifact.")
+var errHarness = app.Refuse(app.Invalid, "OverSire links only Claude Code and OpenCode sessions to an artifact.")
 
 // sessionLinks reads the link of an artifact against the session book. The state of a link comes
 // from the book at each read, never from the record. No book makes each link broken.
@@ -187,7 +187,7 @@ func (l *sessionLinks) resolve(in wire.ArtifactSessionSet) (wire.DaemonSession, 
 		}
 	}
 	if targets != 1 {
-		return wire.DaemonSession{}, server.Refuse(server.Invalid, "Give one of session, here or clear.")
+		return wire.DaemonSession{}, app.Refuse(app.Invalid, "Give one of session, here or clear.")
 	}
 	if in.Clear {
 		return wire.DaemonSession{}, nil
@@ -217,10 +217,10 @@ func (l *sessionLinks) resolve(in wire.ArtifactSessionSet) (wire.DaemonSession, 
 		return wire.DaemonSession{}, errHarness
 	}
 	if !ok {
-		return wire.DaemonSession{}, server.Refuse(server.NotFound, "OverSire does not see the session %s on this daemon.", name)
+		return wire.DaemonSession{}, app.Refuse(app.NotFound, "OverSire does not see the session %s on this daemon.", name)
 	}
 	if state, _ := l.state(s, true); state == wire.ArtifactSessionBroken {
-		return wire.DaemonSession{}, server.Refuse(server.Conflict, "The session %s ended. Link a running session.", name)
+		return wire.DaemonSession{}, app.Refuse(app.Conflict, "The session %s ended. Link a running session.", name)
 	}
 	return s, nil
 }
@@ -230,7 +230,7 @@ func (l *sessionLinks) resolve(in wire.ArtifactSessionSet) (wire.DaemonSession, 
 func (s *Service) pageOf(ref string) (wire.ArtifactSessionPage, error) {
 	rec, ok := s.book.Resolve(ref)
 	if !ok {
-		return wire.ArtifactSessionPage{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
+		return wire.ArtifactSessionPage{}, app.Refuse(app.NotFound, "No artifact %s.", ref)
 	}
 	return s.sessionPage(rec), nil
 }
@@ -250,7 +250,7 @@ func (s *Service) sessionPage(rec Record) wire.ArtifactSessionPage {
 func (s *Service) setLink(ctx context.Context, ref string, in wire.ArtifactSessionSet, a Actor, cause string) (wire.ArtifactSessionPage, error) {
 	rec, ok := s.book.Resolve(ref)
 	if !ok {
-		return wire.ArtifactSessionPage{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
+		return wire.ArtifactSessionPage{}, app.Refuse(app.NotFound, "No artifact %s.", ref)
 	}
 	target, err := s.links.resolve(in)
 	if err != nil {

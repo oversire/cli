@@ -18,7 +18,7 @@ import (
 	"github.com/trebi-ai/trebi-artifacts/dirstore"
 
 	art "github.com/oversire/cli/internal/artifact"
-	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/wire"
 )
 
@@ -263,14 +263,14 @@ func (s *Service) newRecord(in wire.ArtifactNew) (Record, error) {
 		name = s.uniqueName("artifact")
 	}
 	if err != nil {
-		return Record{}, server.Refuse(server.Invalid, "%s", err)
+		return Record{}, app.Refuse(app.Invalid, "%s", err)
 	}
 	if holder, ok := s.book.ByName(name); ok {
-		return Record{}, server.Refuse(server.Conflict, "The name %q is in use by %s.", name, holder.ID)
+		return Record{}, app.Refuse(app.Conflict, "The name %q is in use by %s.", name, holder.ID)
 	}
 	tickets, err := normalTickets(in.Tickets)
 	if err != nil {
-		return Record{}, server.Refuse(server.Invalid, "%s", err)
+		return Record{}, app.Refuse(app.Invalid, "%s", err)
 	}
 	id, err := NewID(Slug(name), s.book.IDs(), rand.Reader)
 	if err != nil {
@@ -306,7 +306,7 @@ func newDraft(rec *Record, dir string, in wire.ArtifactNew) error {
 	}
 	if err := Scaffold(in.Kind, dir, title); err != nil {
 		_ = os.RemoveAll(dir)
-		return server.Refuse(server.Invalid, "%s", err)
+		return app.Refuse(app.Invalid, "%s", err)
 	}
 	rec.Kind = rowKind(in.Kind)
 	if sum, err := StarterSum(dir, in.Kind); err == nil {

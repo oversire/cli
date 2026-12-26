@@ -23,8 +23,8 @@ import (
 	"github.com/trebi-ai/trebi-artifacts/elements"
 
 	art "github.com/oversire/cli/internal/artifact"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -304,7 +304,7 @@ func (s *Service) dropTrebi() error {
 // change makes no version and writes no event: the answer says Unchanged. A refusal keeps the
 // version. A put with a caller links the artifact to the session of the caller when the artifact
 // has no link or its link is broken; SessionLink says what the call did to the link.
-// Errors: server.Refuse for a bad key, name, folder or size; the error of Check
+// Errors: app.Refuse for a bad key, name, folder or size; the error of Check
 // when the folder is not a bundle (nothing is stored); a store error.
 func (s *Service) Put(ctx context.Context, in wire.ArtifactPut) (wire.ArtifactAnswer, error) {
 	call, err := s.checkPut(ctx, in)
@@ -396,30 +396,30 @@ func (s *Service) sameFiles(rec Record, dir string) bool {
 func (s *Service) checkPut(ctx context.Context, in wire.ArtifactPut) (*putCall, error) {
 	if in.To != "" {
 		if _, _, err := wire.ParseArtifactTarget(in.To); err != nil {
-			return nil, server.Refuse(server.Invalid, "%s", err)
+			return nil, app.Refuse(app.Invalid, "%s", err)
 		}
 	}
 	if in.Dir == "" && in.ID == "" && in.Name == "" {
-		return nil, server.Refuse(server.Invalid, "Give <dir>, or the id or name of an artifact with a draft.")
+		return nil, app.Refuse(app.Invalid, "Give <dir>, or the id or name of an artifact with a draft.")
 	}
 	from := "dir"
 	if in.Dir == "" {
 		from = "draft"
 		rec, ok := s.book.Resolve(putRef(in))
 		if !ok {
-			return nil, server.Refuse(server.NotFound, "No artifact %s.", putRef(in))
+			return nil, app.Refuse(app.NotFound, "No artifact %s.", putRef(in))
 		}
 		in.Dir = s.draftDir(rec.ID)
 	}
 	if !filepath.IsAbs(in.Dir) {
-		return nil, server.Refuse(server.Invalid, "The folder %q is not an absolute path on this machine.", in.Dir)
+		return nil, app.Refuse(app.Invalid, "The folder %q is not an absolute path on this machine.", in.Dir)
 	}
 	if info, err := os.Stat(in.Dir); err != nil || !info.IsDir() {
-		return nil, server.Refuse(server.Invalid, "The folder %q is not on this machine.", in.Dir)
+		return nil, app.Refuse(app.Invalid, "The folder %q is not on this machine.", in.Dir)
 	}
 	tickets, err := normalTickets(in.Tickets)
 	if err != nil {
-		return nil, server.Refuse(server.Invalid, "%s", err)
+		return nil, app.Refuse(app.Invalid, "%s", err)
 	}
 	rep, err := s.checkBundle(ctx, in.Dir)
 	if err != nil {
@@ -435,7 +435,7 @@ func (s *Service) checkBundle(ctx context.Context, dir string) (artifacts.Report
 	if err != nil {
 		var limit *artifacts.LimitError
 		if errors.As(err, &limit) {
-			return rep, server.Refuse(server.Invalid, "%s", err)
+			return rep, app.Refuse(app.Invalid, "%s", err)
 		}
 		return rep, err
 	}
@@ -451,7 +451,7 @@ func (s *Service) openRecord(call *putCall) error {
 	if rec.Kind == KindDesignSystem {
 		// A design system holds its three files at the root; a refusal stores nothing.
 		if errs := CheckSystem(os.DirFS(call.in.Dir)); len(errs) > 0 {
-			return server.Refuse(server.Invalid, "%s", &artifacts.InvalidError{Fields: errs})
+			return app.Refuse(app.Invalid, "%s", &artifacts.InvalidError{Fields: errs})
 		}
 	}
 	if err := rec.prepare(); err != nil {
@@ -604,12 +604,12 @@ func (s *Service) recordForPut(in wire.ArtifactPut) (Record, bool, error) {
 	if in.ID != "" {
 		rec, ok := s.book.Get(in.ID)
 		if !ok {
-			return Record{}, false, server.Refuse(server.NotFound, "No artifact %s.", in.ID)
+			return Record{}, false, app.Refuse(app.NotFound, "No artifact %s.", in.ID)
 		}
 		if in.Name != "" {
 			name, err := NormalName(in.Name, in.Dir)
 			if err != nil {
-				return Record{}, false, server.Refuse(server.Invalid, "%s", err)
+				return Record{}, false, app.Refuse(app.Invalid, "%s", err)
 			}
 			rec.Name = name
 		}
@@ -623,7 +623,7 @@ func (s *Service) recordForPut(in wire.ArtifactPut) (Record, bool, error) {
 	case in.Name != "":
 		n, err := NormalName(in.Name, in.Dir)
 		if err != nil {
-			return Record{}, false, server.Refuse(server.Invalid, "%s", err)
+			return Record{}, false, app.Refuse(app.Invalid, "%s", err)
 		}
 		name = n
 	case in.Title != "":
@@ -631,7 +631,7 @@ func (s *Service) recordForPut(in wire.ArtifactPut) (Record, bool, error) {
 	default:
 		n, err := normalName("", in.Dir)
 		if err != nil {
-			return Record{}, false, server.Refuse(server.Invalid, "%s", err)
+			return Record{}, false, app.Refuse(app.Invalid, "%s", err)
 		}
 		name = s.uniqueName(n)
 	}
@@ -673,7 +673,7 @@ func normalTickets(keys []string) ([]string, error) {
 	out := []string{}
 	seen := map[string]bool{}
 	for _, k := range keys {
-		key, err := ticket.NormalKey(k)
+		key, err := session.NormalKey(k)
 		if err != nil {
 			return nil, err
 		}
@@ -707,7 +707,7 @@ func (s *Service) List(f Filter) wire.ArtifactsPage {
 func (s *Service) Detail(ref string) (wire.ArtifactDetail, error) {
 	rec, ok := s.book.Resolve(ref)
 	if !ok {
-		return wire.ArtifactDetail{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
+		return wire.ArtifactDetail{}, app.Refuse(app.NotFound, "No artifact %s.", ref)
 	}
 	d := wire.ArtifactDetail{Artifact: s.row(rec), Versions: s.shownVersions(rec), Copies: []wire.ArtifactCopy{}}
 	if c, ok := rec.Copies["mac"]; ok {
@@ -732,7 +732,7 @@ func (s *Service) Detail(ref string) (wire.ArtifactDetail, error) {
 func (s *Service) Publish(ctx context.Context, ref, agent string) (wire.ArtifactAnswer, error) {
 	rec, ok := s.book.Resolve(ref)
 	if !ok {
-		return wire.ArtifactAnswer{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
+		return wire.ArtifactAnswer{}, app.Refuse(app.NotFound, "No artifact %s.", ref)
 	}
 	latest := 0
 	for _, v := range rec.Versions {
@@ -741,7 +741,7 @@ func (s *Service) Publish(ctx context.Context, ref, agent string) (wire.Artifact
 		}
 	}
 	if latest == 0 {
-		return wire.ArtifactAnswer{}, server.Refuse(server.NotFound, "%s has no version of %s.", firstTicket(rec), rec.Name)
+		return wire.ArtifactAnswer{}, app.Refuse(app.NotFound, "%s has no version of %s.", firstTicket(rec), rec.Name)
 	}
 	now := s.now().UTC()
 	fit, reason := FitOf(reportOf(rec), rec.Target)
@@ -819,11 +819,11 @@ func (s *Service) SetTargets(t wire.ArtifactTargets) error {
 func (s *Service) Comments(ref string, args artifacts.CommentsListArgs, in int) (artifacts.CommentsListResult, error) {
 	rec, ok := s.book.Resolve(ref)
 	if !ok {
-		return artifacts.CommentsListResult{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
+		return artifacts.CommentsListResult{}, app.Refuse(app.NotFound, "No artifact %s.", ref)
 	}
 	for _, n := range []int{args.Version, in} {
 		if n != 0 && !hasVersion(rec, n) {
-			return artifacts.CommentsListResult{}, server.Refuse(server.NotFound, "No version %d of %s.", n, rec.Name)
+			return artifacts.CommentsListResult{}, app.Refuse(app.NotFound, "No version %d of %s.", n, rec.Name)
 		}
 	}
 	ctx := context.Background()
@@ -864,19 +864,19 @@ func (s *Service) deliveryLabelOf(id string, d wire.ArtifactDelivery) string {
 func (s *Service) AddComment(ctx context.Context, ref string, in artifacts.CommentNewArgs, actor Actor) (artifacts.Comment, error) {
 	rec, ok := s.book.Resolve(ref)
 	if !ok {
-		return artifacts.Comment{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
+		return artifacts.Comment{}, app.Refuse(app.NotFound, "No artifact %s.", ref)
 	}
 	if in.Version == 0 {
 		if in.Version = latestVersion(rec); in.Version == 0 {
-			return artifacts.Comment{}, server.Refuse(server.Invalid, "Save a version of %s first.", rec.Name)
+			return artifacts.Comment{}, app.Refuse(app.Invalid, "Save a version of %s first.", rec.Name)
 		}
 	}
 	if !hasVersion(rec, in.Version) {
-		return artifacts.Comment{}, server.Refuse(server.NotFound, "No version %d of %s.", in.Version, rec.Name)
+		return artifacts.Comment{}, app.Refuse(app.NotFound, "No version %d of %s.", in.Version, rec.Name)
 	}
 	if board := in.Anchor.Board; in.ParentID == "" && board != "" {
 		if _, ok := s.Board(rec.ID, in.Version, board); !ok {
-			return artifacts.Comment{}, server.Refuse(server.Invalid, "%s is not a board of %s v%d.", board, rec.Name, in.Version)
+			return artifacts.Comment{}, app.Refuse(app.Invalid, "%s is not a board of %s v%d.", board, rec.Name, in.Version)
 		}
 	}
 	return s.comments.New(ctx, rec.ID, in, actor)
@@ -893,7 +893,7 @@ func (s *Service) ReplyComment(ctx context.Context, comment string, in wire.Arti
 		}
 		rec, ok := s.book.Get(root.ArtifactID)
 		if !ok || !hasVersion(rec, in.Addressed) {
-			return artifacts.Comment{}, server.Refuse(server.NotFound, "No version %d of %s.", in.Addressed, rec.Name)
+			return artifacts.Comment{}, app.Refuse(app.NotFound, "No version %d of %s.", in.Addressed, rec.Name)
 		}
 	}
 	return s.comments.Reply(ctx, comment, in.Text, in.Addressed, actor)
@@ -1262,18 +1262,18 @@ func TargetTitle(target string) string {
 func (s *Service) SetTickets(ctx context.Context, ref string, in wire.ArtifactTickets, agent string) (wire.ArtifactRow, error) {
 	rec, ok := s.book.Resolve(ref)
 	if !ok {
-		return wire.ArtifactRow{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
+		return wire.ArtifactRow{}, app.Refuse(app.NotFound, "No artifact %s.", ref)
 	}
 	add, err := normalTickets(in.Add)
 	if err != nil {
-		return wire.ArtifactRow{}, server.Refuse(server.Invalid, "%s", err)
+		return wire.ArtifactRow{}, app.Refuse(app.Invalid, "%s", err)
 	}
 	remove, err := normalTickets(in.Remove)
 	if err != nil {
-		return wire.ArtifactRow{}, server.Refuse(server.Invalid, "%s", err)
+		return wire.ArtifactRow{}, app.Refuse(app.Invalid, "%s", err)
 	}
 	if len(add) == 0 && len(remove) == 0 {
-		return wire.ArtifactRow{}, server.Refuse(server.Invalid, "Give --add <KEY> or --remove <KEY>.")
+		return wire.ArtifactRow{}, app.Refuse(app.Invalid, "Give --add <KEY> or --remove <KEY>.")
 	}
 	actorType, actor := personOrAgent(agent)
 	now := s.now().UTC()

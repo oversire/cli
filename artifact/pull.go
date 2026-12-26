@@ -17,7 +17,7 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
-	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/wire"
 )
 
@@ -58,15 +58,15 @@ func ClaudeSlug(link string) (string, error) {
 func (s *Service) Pull(ctx context.Context, in wire.ArtifactPull) (wire.ArtifactAnswer, error) {
 	slug, err := ClaudeSlug(in.Link)
 	if err != nil {
-		return wire.ArtifactAnswer{}, server.Refuse(server.Invalid, "%s", err)
+		return wire.ArtifactAnswer{}, app.Refuse(app.Invalid, "%s", err)
 	}
 	tickets, err := normalTickets(in.Tickets)
 	if err != nil {
-		return wire.ArtifactAnswer{}, server.Refuse(server.Invalid, "%s", err)
+		return wire.ArtifactAnswer{}, app.Refuse(app.Invalid, "%s", err)
 	}
 	name, err := NormalName(in.Name, slug)
 	if err != nil {
-		return wire.ArtifactAnswer{}, server.Refuse(server.Invalid, "%s", err)
+		return wire.ArtifactAnswer{}, app.Refuse(app.Invalid, "%s", err)
 	}
 	if in.Dir == "" {
 		return s.pullOffer(slug, tickets, name, strings.TrimSpace(in.Link))
@@ -175,7 +175,7 @@ func (s *Service) pullStore(ctx context.Context, in wire.ArtifactPull, slug stri
 		rec.Source = strings.TrimSpace(in.Link)
 		made = s.publishMac(&rec, v.N)
 		if made.State != wire.ArtifactPublished {
-			return wire.ArtifactAnswer{}, server.Refuse(server.Unavailable, "This Mac did not publish %s: %s", name, made.Reason)
+			return wire.ArtifactAnswer{}, app.Refuse(app.Unavailable, "This Mac did not publish %s: %s", name, made.Reason)
 		}
 	} else {
 		made = wire.ArtifactCopy{Target: target, State: wire.ArtifactPublished, Version: v.N, URL: "https://claude.ai/artifact/" + slug, Unchecked: unchecked, At: now}
@@ -195,10 +195,10 @@ func (s *Service) pullStore(ctx context.Context, in wire.ArtifactPull, slug stri
 func (s *Service) inboxFolder(in string) (string, error) {
 	dir := filepath.Clean(in)
 	if !filepath.IsAbs(dir) {
-		return "", server.Refuse(server.Invalid, "The folder %q is not an absolute path on this machine.", in)
+		return "", app.Refuse(app.Invalid, "The folder %q is not an absolute path on this machine.", in)
 	}
 	if !strings.HasPrefix(dir+string(os.PathSeparator), filepath.Join(s.root, "inbox")+string(os.PathSeparator)) {
-		return "", server.Refuse(server.Invalid, "The folder %q is not in the inbox of this daemon.", in)
+		return "", app.Refuse(app.Invalid, "The folder %q is not in the inbox of this daemon.", in)
 	}
 	return dir, nil
 }
@@ -211,7 +211,7 @@ func (s *Service) pullTarget(in wire.ArtifactPull, project string, design bool) 
 	}
 	account, unchecked := s.pullAccount(in, project)
 	if account == "" {
-		return "", false, server.Refuse(server.Invalid, "Give the account: run pull from a Claude session on that account.")
+		return "", false, app.Refuse(app.Invalid, "Give the account: run pull from a Claude session on that account.")
 	}
 	return "claude:" + account, unchecked, nil
 }
@@ -329,23 +329,23 @@ func checkDesign(dir, project string) error {
 // checkDesignEntry checks the entry at rel of the project folder: it can move to the same place under dir.
 func checkDesignEntry(dir, rel string, d fs.DirEntry) error {
 	if d.Type()&fs.ModeSymlink != 0 {
-		return server.Refuse(server.Invalid, "%s is a link: pull reads plain files only.", filepath.ToSlash(rel))
+		return app.Refuse(app.Invalid, "%s is a link: pull reads plain files only.", filepath.ToSlash(rel))
 	}
 	if d.IsDir() {
 		return nil
 	}
 	if !d.Type().IsRegular() {
-		return server.Refuse(server.Invalid, "%s is not a plain file.", filepath.ToSlash(rel))
+		return app.Refuse(app.Invalid, "%s is not a plain file.", filepath.ToSlash(rel))
 	}
 	if d.Name() == "support.js" {
 		return nil
 	}
 	dest := filepath.Join(dir, rel)
 	if inside, err := filepath.Rel(dir, dest); err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(os.PathSeparator)) {
-		return server.Refuse(server.Invalid, "%s leaves the inbox folder.", filepath.ToSlash(rel))
+		return app.Refuse(app.Invalid, "%s leaves the inbox folder.", filepath.ToSlash(rel))
 	}
 	if _, err := os.Lstat(dest); err == nil {
-		return server.Refuse(server.Invalid, "%s exists already at the top of the folder: pull does not overwrite it.", filepath.ToSlash(rel))
+		return app.Refuse(app.Invalid, "%s exists already at the top of the folder: pull does not overwrite it.", filepath.ToSlash(rel))
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}

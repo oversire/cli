@@ -28,7 +28,7 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
-	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/internal/core/app"
 )
 
 // The sizes of the crops and the limits of their queue and route: the side of the square around
@@ -169,7 +169,7 @@ func (c *crops) work(ctx context.Context, com artifacts.Comment) {
 	if ctx.Err() != nil {
 		return
 	}
-	if server.NotFound.Of(err) {
+	if app.NotFound.Of(err) {
 		// The person deleted the pending comment during the render.
 		c.drop(com.ArtifactID, com.ID)
 		return

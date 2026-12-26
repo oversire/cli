@@ -17,6 +17,7 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -272,10 +273,10 @@ func (s *Service) AllowCap(_ context.Context, c artifacts.Cap) error {
 func (s *Service) MakeShareLink(ctx context.Context, ref string, in wire.ArtifactShareNew, actor Actor) (wire.ArtifactShare, bool, error) {
 	rec, ok := s.book.Resolve(ref)
 	if !ok {
-		return wire.ArtifactShare{}, false, server.Refuse(server.NotFound, "No artifact %s.", ref)
+		return wire.ArtifactShare{}, false, app.Refuse(app.NotFound, "No artifact %s.", ref)
 	}
 	if len(rec.Versions) == 0 {
-		return wire.ArtifactShare{}, false, server.Refuse(server.Invalid, "Save a version first.")
+		return wire.ArtifactShare{}, false, app.Refuse(app.Invalid, "Save a version first.")
 	}
 	scope := in.Scope
 	if scope == "" {
@@ -288,13 +289,13 @@ func (s *Service) MakeShareLink(ctx context.Context, ref string, in wire.Artifac
 		}
 	}
 	if sc == nil {
-		return wire.ArtifactShare{}, false, server.Refuse(server.Invalid, "The scope %q is not one of tailnet or public.", scope)
+		return wire.ArtifactShare{}, false, app.Refuse(app.Invalid, "The scope %q is not one of tailnet or public.", scope)
 	}
 	if info := sc.Info(); !info.Available {
-		return wire.ArtifactShare{}, false, server.Refuse(server.Unavailable, "%s", info.Reason)
+		return wire.ArtifactShare{}, false, app.Refuse(app.Unavailable, "%s", info.Reason)
 	}
 	if in.Version != 0 && !hasVersion(rec, in.Version) {
-		return wire.ArtifactShare{}, false, server.Refuse(server.NotFound, "No version %d of %s.", in.Version, rec.Name)
+		return wire.ArtifactShare{}, false, app.Refuse(app.NotFound, "No version %d of %s.", in.Version, rec.Name)
 	}
 	share, made, err := s.shares.Make(rec.ID, in, actor.Name)
 	if err != nil {
@@ -317,7 +318,7 @@ func (s *Service) MakeShareLink(ctx context.Context, ref string, in wire.Artifac
 func (s *Service) ShareLinks(ref string) (wire.ArtifactSharesPage, error) {
 	rec, ok := s.book.Resolve(ref)
 	if !ok {
-		return wire.ArtifactSharesPage{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
+		return wire.ArtifactSharesPage{}, app.Refuse(app.NotFound, "No artifact %s.", ref)
 	}
 	return s.sharePage(rec), nil
 }
@@ -327,11 +328,11 @@ func (s *Service) ShareLinks(ref string) (wire.ArtifactSharesPage, error) {
 func (s *Service) RevokeShareLink(ctx context.Context, ref, id string, actor Actor) (wire.ArtifactShare, error) {
 	rec, ok := s.book.Resolve(ref)
 	if !ok {
-		return wire.ArtifactShare{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
+		return wire.ArtifactShare{}, app.Refuse(app.NotFound, "No artifact %s.", ref)
 	}
 	share, revoked, err := s.shares.Revoke(rec.ID, id)
 	if errors.Is(err, os.ErrNotExist) {
-		return wire.ArtifactShare{}, server.Refuse(server.NotFound, "No share %s of %s.", id, rec.Name)
+		return wire.ArtifactShare{}, app.Refuse(app.NotFound, "No share %s of %s.", id, rec.Name)
 	}
 	if err != nil {
 		return wire.ArtifactShare{}, err
@@ -384,7 +385,7 @@ func eventItem(rec Record) string {
 // server.
 func writeWebShareError(w http.ResponseWriter, err error) {
 	code, status := "internal", http.StatusInternalServerError
-	var refusal *server.Refusal
+	var refusal *app.Refusal
 	if errors.As(err, &refusal) {
 		code, status = refusal.Kind.String(), server.Status(refusal.Kind)
 	}
@@ -537,7 +538,7 @@ func (s *Service) shareExportRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	in, err := exportVersion(q)
 	if err != nil {
-		writeWebExportError(w, server.Refuse(server.Invalid, "%s", err))
+		writeWebExportError(w, app.Refuse(app.Invalid, "%s", err))
 		return
 	}
 	file, err := s.Export(r.Context(), share.Artifact, in, Actor{Type: wire.ActorHuman, Name: "browser", Via: "web"})

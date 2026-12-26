@@ -15,6 +15,7 @@ import (
 	"github.com/trebi-ai/trebi-artifacts"
 
 	art "github.com/oversire/cli/internal/artifact"
+	"github.com/oversire/cli/internal/core/app"
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -205,7 +206,7 @@ func (f *Feedback) Wait(ctx context.Context, ref string, w wire.ArtifactFeedback
 	}
 	rec, ok := f.s.book.Resolve(ref)
 	if !ok {
-		return wire.ArtifactFeedbackPage{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
+		return wire.ArtifactFeedbackPage{}, app.Refuse(app.NotFound, "No artifact %s.", ref)
 	}
 	ch := f.arrive(rec.ID)
 	defer f.leave(rec.ID, ch)
@@ -234,7 +235,7 @@ func waitFor(text string) (time.Duration, error) {
 	}
 	d, err := time.ParseDuration(text)
 	if err != nil || d <= 0 || d > maxWait {
-		return 0, server.Refuse(server.Invalid, "The max is above 0 and at most 25s.")
+		return 0, app.Refuse(app.Invalid, "The max is above 0 and at most 25s.")
 	}
 	return d, nil
 }
@@ -603,7 +604,7 @@ func (s *Service) feedbackWaitRoute(w http.ResponseWriter, r *http.Request) {
 // feedbackOpenRoute answers GET /v1/artifact-feedback?open=1: each batch that has open comments, oldest first.
 func (s *Service) feedbackOpenRoute(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("open") != "1" {
-		server.Fail(w, server.Refuse(server.Invalid, "Give open=1."))
+		server.Fail(w, app.Refuse(app.Invalid, "Give open=1."))
 		return
 	}
 	page, err := s.feedback.Open(r.Context())

@@ -17,7 +17,7 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
-	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/wire"
 )
 
@@ -205,13 +205,13 @@ func (s *Service) pushTimeline(rec Record) {
 func (s *Service) snapshot(ctx context.Context, ref string, by Actor) (wire.ArtifactAnswer, error) {
 	rec, ok := s.book.Resolve(ref)
 	if !ok {
-		return wire.ArtifactAnswer{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
+		return wire.ArtifactAnswer{}, app.Refuse(app.NotFound, "No artifact %s.", ref)
 	}
 	if !s.hasDraft(rec.ID) {
-		return wire.ArtifactAnswer{}, server.Refuse(server.Invalid, "The artifact has no draft.")
+		return wire.ArtifactAnswer{}, app.Refuse(app.Invalid, "The artifact has no draft.")
 	}
 	if s.waiting(rec) {
-		return wire.ArtifactAnswer{}, server.Refuse(server.Invalid, "The draft has no content yet.")
+		return wire.ArtifactAnswer{}, app.Refuse(app.Invalid, "The draft has no content yet.")
 	}
 	dir := s.draftDir(rec.ID)
 	rep, err := artifacts.Check(ctx, os.DirFS(dir), artifacts.CheckOptions{MaxBytes: s.max})
@@ -219,13 +219,13 @@ func (s *Service) snapshot(ctx context.Context, ref string, by Actor) (wire.Arti
 		var limit *artifacts.LimitError
 		var invalid *artifacts.InvalidError
 		if errors.As(err, &limit) || errors.As(err, &invalid) {
-			return wire.ArtifactAnswer{}, server.Refuse(server.Invalid, "%s", err)
+			return wire.ArtifactAnswer{}, app.Refuse(app.Invalid, "%s", err)
 		}
 		return wire.ArtifactAnswer{}, err
 	}
 	if rec.Kind == KindDesignSystem {
 		if errs := CheckSystem(os.DirFS(dir)); len(errs) > 0 {
-			return wire.ArtifactAnswer{}, server.Refuse(server.Invalid, "%s", &artifacts.InvalidError{Fields: errs})
+			return wire.ArtifactAnswer{}, app.Refuse(app.Invalid, "%s", &artifacts.InvalidError{Fields: errs})
 		}
 	}
 	n := latestVersion(rec)

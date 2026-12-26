@@ -14,6 +14,7 @@ import (
 	"github.com/trebi-ai/trebi-artifacts"
 
 	art "github.com/oversire/cli/internal/artifact"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -94,7 +95,7 @@ func queryVersions(q url.Values, keys ...string) ([]int, error) {
 		}
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 1 {
-			return nil, server.Refuse(server.Invalid, "The %s %q is not a number from 1.", key, raw)
+			return nil, app.Refuse(app.Invalid, "The %s %q is not a number from 1.", key, raw)
 		}
 		ns[i] = n
 	}
@@ -113,7 +114,7 @@ func (s *Service) commentsRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if state != "" && !state.Valid() {
-		server.Fail(w, server.Refuse(server.Invalid, "The state %q is not one of pending, open, sent, addressed or resolved.", state))
+		server.Fail(w, app.Refuse(app.Invalid, "The state %q is not one of pending, open, sent, addressed or resolved.", state))
 		return
 	}
 	out, err := s.Comments(r.PathValue("id"), artifacts.CommentsListArgs{Version: ns[0], State: state}, ns[1])
@@ -226,7 +227,7 @@ func (s *Service) webCommentAnchoredRoute(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if !hasVersion(rec, in.Version) {
-		writeWebShareError(w, server.Refuse(server.NotFound, "No version %d of %s.", in.Version, rec.Name))
+		writeWebShareError(w, app.Refuse(app.NotFound, "No version %d of %s.", in.Version, rec.Name))
 		return
 	}
 	n, err := s.comments.Anchored(r.Context(), rec.ID, in)
@@ -257,7 +258,7 @@ func (s *Service) webCommentNewRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.Version == 0 {
-		writeWebShareError(w, server.Refuse(server.Invalid, "The page shows a state in progress. Save it as a version first."))
+		writeWebShareError(w, app.Refuse(app.Invalid, "The page shows a state in progress. Save it as a version first."))
 		return
 	}
 	com, err := s.AddComment(r.Context(), rec.ID, in, s.webActor())
@@ -343,7 +344,7 @@ func (s *Service) cropRoute(w http.ResponseWriter, r *http.Request) {
 	if raw := r.URL.Query().Get("wait"); raw != "" {
 		d, err := time.ParseDuration(raw)
 		if err != nil || d <= 0 || d > maxCropWait {
-			server.Fail(w, server.Refuse(server.Invalid, "The wait is above 0 and at most 60s."))
+			server.Fail(w, app.Refuse(app.Invalid, "The wait is above 0 and at most 60s."))
 			return
 		}
 		crop, err := s.crops.Wait(r.Context(), com, d)
@@ -393,14 +394,14 @@ func (s *Service) cropPNG(com artifacts.Comment) ([]byte, error) {
 	}
 	switch crop.State {
 	case artifacts.CropQueued:
-		return nil, server.Refuse(server.Unavailable, "The crop of %s is still in the queue.", com.ID)
+		return nil, app.Refuse(app.Unavailable, "The crop of %s is still in the queue.", com.ID)
 	case artifacts.CropReady:
 	default:
-		return nil, server.Refuse(server.NotFound, "%s has no crop: %s", com.ID, crop.Reason)
+		return nil, app.Refuse(app.NotFound, "%s has no crop: %s", com.ID, crop.Reason)
 	}
 	raw, err := os.ReadFile(s.crops.file(com.ArtifactID, com.ID, cropExt))
 	if err != nil {
-		return nil, server.Refuse(server.NotFound, "The crop of %s is not on this machine.", com.ID)
+		return nil, app.Refuse(app.NotFound, "The crop of %s is not on this machine.", com.ID)
 	}
 	return raw, nil
 }

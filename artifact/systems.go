@@ -13,7 +13,7 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
-	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/wire"
 )
 
@@ -77,22 +77,22 @@ func latestOf(rec Record) int {
 func (s *Service) Install(ctx context.Context, ref string, in wire.ArtifactInstall, agent string) (wire.ArtifactRow, error) {
 	rec, ok := s.book.Resolve(ref)
 	if !ok {
-		return wire.ArtifactRow{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
+		return wire.ArtifactRow{}, app.Refuse(app.NotFound, "No artifact %s.", ref)
 	}
 	sys, ok := s.book.Resolve(in.System)
 	if !ok {
-		return wire.ArtifactRow{}, server.Refuse(server.NotFound, "No design system %s.", in.System)
+		return wire.ArtifactRow{}, app.Refuse(app.NotFound, "No design system %s.", in.System)
 	}
 	latest := latestOf(sys)
 	switch {
 	case sys.Kind != KindDesignSystem:
-		return wire.ArtifactRow{}, server.Refuse(server.Conflict, "The artifact %s is not a design system.", sys.Name)
+		return wire.ArtifactRow{}, app.Refuse(app.Conflict, "The artifact %s is not a design system.", sys.Name)
 	case latest == 0:
-		return wire.ArtifactRow{}, server.Refuse(server.Conflict, "Save %s one time before you install it.", sys.Name)
+		return wire.ArtifactRow{}, app.Refuse(app.Conflict, "Save %s one time before you install it.", sys.Name)
 	case rec.Kind == KindDesignSystem:
-		return wire.ArtifactRow{}, server.Refuse(server.Invalid, "%s is a design system. Install a system into a page or a canvas.", rec.Name)
+		return wire.ArtifactRow{}, app.Refuse(app.Invalid, "%s is a design system. Install a system into a page or a canvas.", rec.Name)
 	case len(rec.Systems) >= MaxSystems && !slices.Contains(rec.Systems, sys.ID):
-		return wire.ArtifactRow{}, server.Refuse(server.Invalid, "A draft holds at most %d design systems.", MaxSystems)
+		return wire.ArtifactRow{}, app.Refuse(app.Invalid, "A draft holds at most %d design systems.", MaxSystems)
 	}
 	if err := s.copySystem(ctx, rec, sys, latest); err != nil {
 		return wire.ArtifactRow{}, err
@@ -188,12 +188,12 @@ func (s *Service) mergeCanvasSystems(rec, sys Record, n int) error {
 	}
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return server.Refuse(server.Invalid, "The canvas.json of %s is not valid: %v", rec.Name, err)
+		return app.Refuse(app.Invalid, "The canvas.json of %s is not valid: %v", rec.Name, err)
 	}
 	var systems []canvasSystem
 	if old, ok := doc["designSystems"]; ok && string(old) != "null" {
 		if err := json.Unmarshal(old, &systems); err != nil {
-			return server.Refuse(server.Invalid, "The designSystems of %s are not valid: %v", rec.Name, err)
+			return app.Refuse(app.Invalid, "The designSystems of %s are not valid: %v", rec.Name, err)
 		}
 	}
 	entry := canvasSystem{ID: sys.ID, Name: sys.Name, Version: n, Folder: systemFolder(sys)}
@@ -246,13 +246,13 @@ func (s *Service) SetSettings(ctx context.Context, in wire.ArtifactSettings, age
 	if in.DesignSystem != "" {
 		var ok bool
 		if rec, ok = s.book.Resolve(in.DesignSystem); !ok {
-			return wire.ArtifactSettings{}, server.Refuse(server.NotFound, "No design system %s.", in.DesignSystem)
+			return wire.ArtifactSettings{}, app.Refuse(app.NotFound, "No design system %s.", in.DesignSystem)
 		}
 		switch {
 		case rec.Kind != KindDesignSystem:
-			return wire.ArtifactSettings{}, server.Refuse(server.Conflict, "The artifact %s is not a design system.", rec.Name)
+			return wire.ArtifactSettings{}, app.Refuse(app.Conflict, "The artifact %s is not a design system.", rec.Name)
 		case latestOf(rec) == 0:
-			return wire.ArtifactSettings{}, server.Refuse(server.Conflict, "Save %s one time before you make it the default.", rec.Name)
+			return wire.ArtifactSettings{}, app.Refuse(app.Conflict, "Save %s one time before you make it the default.", rec.Name)
 		}
 	}
 	out, err := json.Marshal(settingsFile{DesignSystem: in.DesignSystem})
