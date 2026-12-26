@@ -71,6 +71,13 @@ func (a *adapter) change(ctx context.Context, op source.Op) (tracker.Op, error) 
 		return tracker.SetEpic{Item: item, Epic: op.Epic.ID}, nil
 	case op.Triage != nil && op.Triage.Kind != "update":
 		return tracker.Triage{Item: op.Intake.WorkItemID, TriageAction: triageAction(*op.Triage)}, nil
+	}
+	return projectChange(op)
+}
+
+// projectChange is change for an operation on an epic or on a project.
+func projectChange(op source.Op) (tracker.Op, error) {
+	switch {
 	case op.CreateEpic != nil:
 		return tracker.CreateEpic{Project: op.Project.ID, As: op.As, EpicDraft: epicDraft(*op.CreateEpic)}, nil
 	case op.EditEpic != nil:

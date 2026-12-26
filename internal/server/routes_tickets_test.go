@@ -1,4 +1,4 @@
-package oversire_test
+package server_test
 
 import (
 	"errors"
@@ -11,9 +11,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
-	"github.com/oversire/cli/provider/oversire"
 )
 
 func must(t *testing.T, err error) {
@@ -27,16 +27,16 @@ func must(t *testing.T, err error) {
 func TestHomeTakesTickets(t *testing.T) {
 	old, _, _ := builtintest.Store(t)
 	taken, _, _ := builtintest.Store(t)
-	from, to := oversire.NewHome(old), oversire.NewHome(taken)
+	from, to := server.NewTicketHome(old), server.NewTicketHome(taken)
 	var broken atomic.Bool
 	mux := http.NewServeMux()
-	for pattern, handle := range from.Routes() {
-		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+	for _, route := range from.Routes() {
+		mux.HandleFunc(route.Pattern, func(w http.ResponseWriter, r *http.Request) {
 			if r.PathValue("sha") != "" && broken.Load() {
 				http.Error(w, "no", http.StatusInternalServerError)
 				return
 			}
-			handle(w, r)
+			route.Handle(w, r.WithContext(server.WithCaller(r.Context(), server.Caller{Kind: "daemon"})))
 		})
 	}
 	srv := httptest.NewServer(mux)

@@ -50,9 +50,7 @@ func TestImports(t *testing.T) {
 		"an adapter imports only provider, wire and core/obs of this module": func(i goImport) bool {
 			local, ok := strings.CutPrefix(i.path, module)
 			a := adapterOf(i.dir)
-			return a != "" && !i.test && ok && local != "provider" && local != "wire" && i.path != obsPkg &&
-				// The adapter of the ticket store of the daemon, and its test helper.
-				!(a == "provider/oversire" && (local == a || local == "internal/tracker" || strings.HasPrefix(local, "internal/core/")))
+			return a != "" && !i.test && ok && local != "provider" && local != "wire" && i.path != obsPkg
 		},
 		"no adapter imports os/exec": func(i goImport) bool {
 			return adapterOf(i.dir) != "" && i.path == "os/exec"

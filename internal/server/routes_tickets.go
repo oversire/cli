@@ -1,4 +1,4 @@
-package oversire
+package server
 
 import (
 	"context"
@@ -11,8 +11,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/tracker"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -21,28 +21,41 @@ const (
 	dialLimit = 5 * time.Second
 )
 
-// Home moves the tickets to a new home. It is a required taker (fleet.RequiredTaker): the tickets have no other copy.
-type Home struct {
+// TicketHome moves the tickets to a new home. It is a required taker (fleet.RequiredTaker): the tickets have no other
+// copy.
+type TicketHome struct {
 	s      *tracker.Store
 	client *http.Client
 }
 
-func NewHome(s *tracker.Store) *Home {
+// NewTicketHome makes the taker and the routes of the old home.
+func NewTicketHome(s *tracker.Store) *TicketHome {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DialContext = (&net.Dialer{Timeout: dialLimit}).DialContext
-	return &Home{s: s, client: &http.Client{Transport: transport}}
+	return &TicketHome{s: s, client: &http.Client{Transport: transport}}
 }
 
-// Routes gives the routes of the old home by pattern. Only a daemon of the group can call them.
-func (h *Home) Routes() map[string]http.HandlerFunc {
-	return map[string]http.HandlerFunc{
-		"GET /v1/tickets/export":      h.export,
-		"GET /v1/tickets/files/{sha}": h.file,
+// Routes gives the routes of the old home. Only a daemon of the group can call them.
+func (h *TicketHome) Routes() []Route {
+	return []Route{
+		{Pattern: "GET /v1/tickets/export", Access: Member, Handle: fromDaemon(h.export)},
+		{Pattern: "GET /v1/tickets/files/{sha}", Access: Member, Handle: fromDaemon(h.file)},
+	}
+}
+
+// fromDaemon lets only another daemon of the group call h.
+func fromDaemon(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if c, ok := CallerFrom(r.Context()); !ok || c.Loopback || !c.IsDaemon() {
+			WriteError(w, http.StatusForbidden, "Only a daemon of the group can call this route.")
+			return
+		}
+		h(w, r)
 	}
 }
 
 // export stops the writes and sends the rows.
-func (h *Home) export(w http.ResponseWriter, r *http.Request) {
+func (h *TicketHome) export(w http.ResponseWriter, r *http.Request) {
 	if err := h.s.Freeze(r.Context(), freezeFor); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -54,7 +67,7 @@ func (h *Home) export(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *Home) file(w http.ResponseWriter, r *http.Request) {
+func (h *TicketHome) file(w http.ResponseWriter, r *http.Request) {
 	f, err := h.s.OpenBytes(r.PathValue("sha"))
 	switch {
 	case errors.Is(err, tracker.ErrNotFound):
@@ -70,7 +83,7 @@ func (h *Home) file(w http.ResponseWriter, r *http.Request) {
 }
 
 // TakeHome copies the tickets and the files of the old home at base. offline tells that the old home does not answer.
-func (h *Home) TakeHome(ctx context.Context, base, token string) (records int, offline bool, err error) {
+func (h *TicketHome) TakeHome(ctx context.Context, base, token string) (records int, offline bool, err error) {
 	resp, err := h.get(ctx, base+"/v1/tickets/export", token)
 	if err != nil {
 		return 0, true, nil //nolint:nilerr // the caller decides what a silent old home means
@@ -105,7 +118,7 @@ func (h *Home) TakeHome(ctx context.Context, base, token string) (records int, o
 }
 
 // take copies one file that this machine does not have. A file that the old home lost stays lost.
-func (h *Home) take(ctx context.Context, base, token, sha string) error {
+func (h *TicketHome) take(ctx context.Context, base, token, sha string) error {
 	if _, err := os.Stat(h.s.Path(sha)); !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -128,7 +141,7 @@ func (h *Home) take(ctx context.Context, base, token, sha string) error {
 	return err
 }
 
-func (h *Home) get(ctx context.Context, url, token string) (*http.Response, error) {
+func (h *TicketHome) get(ctx context.Context, url, token string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
@@ -138,13 +151,13 @@ func (h *Home) get(ctx context.Context, url, token string) (*http.Response, erro
 }
 
 // Feature gives the daemon feature that a new home needs for the tickets here, or "" when there is no item.
-func (h *Home) Feature(ctx context.Context) (string, error) {
+func (h *TicketHome) Feature(ctx context.Context) (string, error) {
 	has, err := h.s.HasItems(ctx)
 	if err != nil || !has {
 		return "", err
 	}
-	return wire.FeatureTickets, nil
+	return fleet.FeatureTickets, nil
 }
 
 // Release ends the stop of the writes after a move that failed.
-func (h *Home) Release() { h.s.Thaw() }
+func (h *TicketHome) Release() { h.s.Thaw() }

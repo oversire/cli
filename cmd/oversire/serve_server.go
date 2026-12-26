@@ -94,9 +94,7 @@ func (c *cli) buildRoutes(ctx context.Context, p *parts) error {
 	pricesBook, bindings, keeper, leases, oplog, tickets := p.pricesBook, p.bindings, p.keeper, p.leases, p.oplog, p.tickets
 	alertReporter, srv := p.alertReporter, p.srv
 	srv.Handle(webserver.StoreRoutes(oplog, store)...)
-	for pattern, handle := range tickets.Routes() {
-		srv.Handle(server.Route{Pattern: pattern, Access: server.Member, Handle: fromDaemon(handle)})
-	}
+	srv.Handle(tickets.Routes()...)
 	srv.Handle(webserver.NewBindingRoutes(bindings).Routes()...)
 	srv.Handle(webserver.AgentSecretRoutes(secretHome, store, ciFwd)...)
 	srv.Handle(webserver.AgentAccountRoutes(accDesk, p.accLedger, accDefs, store, ciFwd)...)

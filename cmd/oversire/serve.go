@@ -61,7 +61,6 @@ import (
 	"github.com/oversire/cli/problems"
 	"github.com/oversire/cli/projecticon"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/provider/oversire"
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
@@ -186,7 +185,7 @@ type parts struct {
 	prefs *homeSettings
 
 	// buildTickets
-	tickets *oversire.Home
+	tickets *webserver.TicketHome
 
 	// buildBackup
 	backups *backup.Backup
