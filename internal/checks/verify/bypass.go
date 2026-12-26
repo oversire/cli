@@ -8,12 +8,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/wire"
 )
 
-// TurnRows reads the events table (events.Store).
+// TurnRows reads the events table (event.Log).
 type TurnRows interface {
-	Between(ctx context.Context, kinds []string, since, until time.Time, limit int) ([]wire.Event, error)
+	Between(ctx context.Context, kinds []string, since, until time.Time, limit int) ([]event.Row, error)
 }
 
 // maxBypassRows caps the turn.ended rows of one stats call.
@@ -24,7 +25,7 @@ const maxBypassList = 20
 
 // Bypass sums the turn.ended rows: the counts of the hooks, and the Orca turns that no hook saw.
 // With org set, only the rows of a repo in that org count.
-func Bypass(rows []wire.Event, org string) wire.VerifyBypass {
+func Bypass(rows []event.Row, org string) wire.VerifyBypass {
 	q := StatsQuery{Org: org}
 	var total wire.VerifyBypassCounts
 	agents, repos := map[string]*wire.VerifyBypassCounts{}, map[string]*wire.VerifyBypassCounts{}
@@ -51,15 +52,15 @@ func Bypass(rows []wire.Event, org string) wire.VerifyBypass {
 		_ = json.Unmarshal(e.Payload, &p)
 		var c wire.VerifyBypassCounts
 		switch {
-		case e.Via == "hook":
+		case e.Actor.Via == "hook":
 			c = wire.VerifyBypassCounts{Turns: 1, Verified: p.Verified, Local: p.Local, Escapes: p.Escapes, Refused: p.Refused, HookBypasses: p.Hooks}
-		case e.Via == "daemon" && p.Runtime == wire.RuntimeOrca:
+		case e.Actor.Via == "daemon" && p.Runtime == wire.RuntimeOrca:
 			c = wire.VerifyBypassCounts{UnseenTurns: 1}
 		default:
 			continue
 		}
 		total.Add(c)
-		add(agents, e.Actor, c)
+		add(agents, e.Actor.Name, c)
 		add(repos, e.Repo, c)
 	}
 	return wire.VerifyBypass{VerifyBypassCounts: total, Agents: bypassList(agents), Repos: bypassList(repos)}

@@ -7,15 +7,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/wire"
 )
 
-func turnRow(via, actor, repo, payload string) wire.Event {
-	return wire.Event{EventDraft: wire.EventDraft{Kind: wire.KindTurnEnded, Via: via, Actor: actor, Repo: repo, Payload: json.RawMessage(payload)}}
+func turnRow(via, actor, repo, payload string) event.Row {
+	return event.Row{Kind: wire.KindTurnEnded, Actor: event.Actor{Via: via, Name: actor}, Repo: repo, Payload: json.RawMessage(payload)}
 }
 
 func TestBypassCounts(t *testing.T) {
-	rows := []wire.Event{
+	rows := []event.Row{
 		turnRow("hook", "claude/opus", "o/app", `{"testsVerified":3,"testsLocal":1,"verifyRedirects":1}`),
 		turnRow("hook", "codex/gpt", "o/app", `{"testsLocal":4,"verifyBypasses":2,"hookBypasses":3}`),
 		turnRow("hook", "claude/opus", "x/lib", `{"testsVerified":1}`),
@@ -45,11 +46,11 @@ func TestBypassCounts(t *testing.T) {
 }
 
 type fakeTurns struct {
-	rows []wire.Event
+	rows []event.Row
 	err  error
 }
 
-func (f fakeTurns) Between(context.Context, []string, time.Time, time.Time, int) ([]wire.Event, error) {
+func (f fakeTurns) Between(context.Context, []string, time.Time, time.Time, int) ([]event.Row, error) {
 	return f.rows, f.err
 }
 
@@ -64,7 +65,7 @@ func TestStatsRouteHasBypass(t *testing.T) {
 		}
 		return m
 	}
-	m := get(fakeTurns{rows: []wire.Event{turnRow("hook", "claude/opus", "o/r", `{"testsLocal":2}`)}})
+	m := get(fakeTurns{rows: []event.Row{turnRow("hook", "claude/opus", "o/r", `{"testsLocal":2}`)}})
 	var b wire.VerifyBypass
 	if err := json.Unmarshal(m["bypass"], &b); err != nil || b.Local != 2 || len(b.Agents) != 1 {
 		t.Fatalf("bypass %s", m["bypass"])
