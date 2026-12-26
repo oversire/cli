@@ -13,6 +13,7 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
+	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -240,7 +241,7 @@ func (s *Service) webCommentAnchoredRoute(w http.ResponseWriter, r *http.Request
 }
 
 // maxCommentBody is the most bytes of the body of a new comment: its text, its anchor, and a copy of the DOM.
-const maxCommentBody = artifacts.MaxSnapshotBytes + MaxAnchorBytes + 16<<10
+const maxCommentBody = artifacts.MaxSnapshotBytes + art.MaxAnchorBytes + 16<<10
 
 // webCommentNewRoute answers POST /artifacts/{token}/comments from the composer of the tray: a
 // comment on the open version, or a reply with parent_id. The body can hold a snapshot of the

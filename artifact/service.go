@@ -22,6 +22,7 @@ import (
 	"github.com/trebi-ai/trebi-artifacts/chrome"
 	"github.com/trebi-ai/trebi-artifacts/elements"
 
+	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
@@ -77,7 +78,7 @@ type Deps struct {
 	Sender   Sender
 	// Comments is the comment store of the daemon. NewService imports the comments file of the
 	// old store into it.
-	Comments *CommentStore
+	Comments *art.CommentStore
 	// Batches takes each batch that a submit makes. Nil takes the Feedback of the service.
 	Batches BatchSink
 }
@@ -104,7 +105,7 @@ type Service struct {
 	hubs        *liveHubs
 	sums        *treeSums
 	links       *sessionLinks
-	comments    *CommentStore
+	comments    *art.CommentStore
 	batches     BatchSink
 	feedback    *Feedback
 	commentHub  *commentHub
@@ -702,7 +703,7 @@ func (s *Service) Comments(ref string, args artifacts.CommentsListArgs, in int) 
 		return artifacts.CommentsListResult{}, err
 	}
 	out := artifacts.CommentsListResult{Comments: list}
-	out.Batches, err = s.comments.Batches(ctx, BatchFilter{Artifact: rec.ID, Open: true})
+	out.Batches, err = s.comments.Batches(ctx, art.BatchFilter{Artifact: rec.ID, Open: true})
 	return out, err
 }
 
@@ -775,26 +776,26 @@ func (s *Service) ReplyComment(ctx context.Context, comment string, in wire.Arti
 // submit changes many comments: its frame on the stream names the artifact only, and the page reads the list again.
 // The submit gives its batch to the sink. A change of a delivery sends the frame, and a delivered batch writes its
 // event. An add puts the crop of the comment in the queue, and a delete removes the files of its crop.
-func (s *Service) CommentChanged(ch CommentChange) {
+func (s *Service) CommentChanged(ch art.CommentChange) {
 	rec, ok := s.book.Get(ch.ArtifactID)
 	if !ok {
 		return
 	}
 	defer s.commentHub.publish(rec.ID, artifacts.CommentChange{ArtifactID: rec.ID, Comment: ch.Comment.ID, State: ch.Comment.State, Revision: ch.Comment.Revision})
-	if ch.Op == OpAdded || ch.Op == OpSubmitted {
+	if ch.Op == art.OpAdded || ch.Op == art.OpSubmitted {
 		// A new thread, or one that opens again, gets its match in each newer version.
 		s.reanchor.Kick(rec.ID)
 	}
 	switch ch.Op {
-	case OpEdited:
+	case art.OpEdited:
 		return
-	case OpDeleted:
+	case art.OpDeleted:
 		s.crops.drop(ch.ArtifactID, ch.Comment.ID)
 		return
-	case OpDelivered:
+	case art.OpDelivered:
 		s.delivered(context.Background(), rec, ch)
 		return
-	case OpAdded:
+	case art.OpAdded:
 		s.crops.enqueue(ch.Comment, ch.Snapshot)
 	}
 	rec.Comments, rec.UpdatedAt = s.comments.Count(rec.ID), s.now().UTC()
@@ -806,14 +807,14 @@ func (s *Service) CommentChanged(ch CommentChange) {
 		s.event(ctx, rec, wire.ArtifactPut{}, kind, ch.Actor.Type, ch.Actor.Name, ch.Actor.Via, summary, payload)
 	}
 	switch ch.Op {
-	case OpAdded:
+	case art.OpAdded:
 		payload := map[string]any{"id": rec.ID, "name": name, "version": com.Version, "comment": com.ID, "anchor": com.Anchor.Kind(), "state": com.State}
 		what := "comment"
 		if com.ParentID != "" {
 			payload["parent"], what = com.ParentID, "reply"
 		}
 		write(wire.KindArtifactCommentAdded, fmt.Sprintf("Added a %s (%s) on %s v%d of %s", what, com.Anchor.Kind(), name, com.Version, item), payload)
-	case OpSubmitted:
+	case art.OpSubmitted:
 		b := ch.Batch
 		word := "comments"
 		if len(b.Comments) == 1 {
@@ -822,7 +823,7 @@ func (s *Service) CommentChanged(ch CommentChange) {
 		write(wire.KindArtifactFeedbackSubmitted, fmt.Sprintf("Submitted %d %s on %s v%d of %s", len(b.Comments), word, name, b.Version, item),
 			map[string]any{"id": rec.ID, "name": name, "version": b.Version, "batch": b.ID, "count": len(b.Comments), "note": b.Note != ""})
 		s.batches.BatchSubmitted(ctx, *b)
-	case OpReplied:
+	case art.OpReplied:
 		if com.AuthorKind != artifacts.AuthorAgent {
 			return
 		}
@@ -832,7 +833,7 @@ func (s *Service) CommentChanged(ch CommentChange) {
 			payload["addressed"], summary = com.Addressed, fmt.Sprintf("%s (addressed in v%d)", summary, com.Addressed)
 		}
 		write(wire.KindArtifactCommentReplied, summary, payload)
-	case OpResolved:
+	case art.OpResolved:
 		write(wire.KindArtifactCommentResolved, fmt.Sprintf("Resolved %s on %s v%d of %s", com.ID, name, com.Version, item),
 			map[string]any{"id": rec.ID, "name": name, "version": com.Version, "comment": com.ID})
 	}
@@ -842,7 +843,7 @@ func (s *Service) CommentChanged(ch CommentChange) {
 // delivered sends the frame of a change of a delivery, and writes artifact.feedback.delivered when the agent got the
 // batch. The system is the actor, and the path is the way of the call. The summary and the payload hold the count of
 // the comments, never their text.
-func (s *Service) delivered(ctx context.Context, rec Record, ch CommentChange) {
+func (s *Service) delivered(ctx context.Context, rec Record, ch art.CommentChange) {
 	d, b := ch.Delivery, ch.Batch
 	if d != nil && d.State == wire.ArtifactDeliveryDone {
 		word := "comments"

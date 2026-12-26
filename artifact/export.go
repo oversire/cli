@@ -17,6 +17,7 @@ import (
 	"github.com/trebi-ai/trebi-artifacts"
 	"github.com/trebi-ai/trebi-artifacts/chrome"
 
+	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -123,7 +124,7 @@ func (s *Service) exportSource(rec Record, in wire.ArtifactExport) (exportSource
 	}
 	src := exportSource{n: n, draft: in.Draft}
 	if in.Draft {
-		src.id, src.n, src.suffix = rec.ID+DraftSuffix, 1, "-draft"
+		src.id, src.n, src.suffix = rec.ID+art.DraftSuffix, 1, "-draft"
 	} else {
 		src.id, src.suffix = rec.ID, "-v"+strconv.Itoa(n)
 	}

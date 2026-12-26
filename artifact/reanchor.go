@@ -12,12 +12,14 @@ import (
 	"sync"
 
 	"github.com/trebi-ai/trebi-artifacts"
+
+	art "github.com/oversire/cli/internal/artifact"
 )
 
 // reanchorer finds each unresolved comment of an artifact in each saved version after its origin, one time for each
 // version, and keeps the result in the comment store.
 type reanchorer struct {
-	store    *CommentStore
+	store    *art.CommentStore
 	bundle   func(id string, n int) fs.FS
 	versions func(id string) []int
 	notify   func(id string)
@@ -32,7 +34,7 @@ type anchorRun struct {
 	now, next []chan struct{}
 }
 
-func newReanchorer(store *CommentStore, bundle func(id string, n int) fs.FS, versions func(id string) []int, notify func(id string)) *reanchorer {
+func newReanchorer(store *art.CommentStore, bundle func(id string, n int) fs.FS, versions func(id string) []int, notify func(id string)) *reanchorer {
 	return &reanchorer{store: store, bundle: bundle, versions: versions, notify: notify, running: map[string]*anchorRun{}}
 }
 

@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,7 +16,6 @@ import (
 	"time"
 
 	"github.com/trebi-ai/trebi-artifacts"
-	"github.com/trebi-ai/trebi-artifacts/dirstore"
 )
 
 // pngBytes is the head of a PNG file.
@@ -467,70 +465,6 @@ func TestAssetsPut(t *testing.T) {
 
 // jpegBytes is the head of a JPEG file.
 var jpegBytes = []byte{0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 'J', 'F', 'I', 'F', 0}
-
-func TestDraftStoreAssetFallback(t *testing.T) {
-	root := t.TempDir()
-	d := openPageDataAt(t, root)
-	got := decode[artifacts.AssetsPutResult](t, call(t, d.Assets(), dataPage("checklist", artifacts.ViewerOwner), putAsset("logo.png", "image/png", pngB64)))
-	if err := os.MkdirAll(filepath.Join(root, "store"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	store, err := dirstore.New(filepath.Join(root, "store"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Version 1 holds a file of the same name: it wins.
-	vdir := bundle(t, map[string]string{"index.html": plainHTML, got.Path: "the file of the version"})
-	if _, err := store.Put(context.Background(), "checklist", os.DirFS(vdir)); err != nil {
-		t.Fatal(err)
-	}
-	ds := NewDraftStore(store, filepath.Join(root, "drafts"), nil)
-	ds.SetAssets(filepath.Join(root, "pagedata"))
-	ctx := context.Background()
-	for _, c := range []struct{ id, want string }{{"checklist", "the file of the version"}, {"checklist@draft", string(pngBytes)}} {
-		rc, f, err := ds.OpenFile(ctx, c.id, 1, got.Path)
-		if err != nil {
-			t.Fatalf("%s: %v", c.id, err)
-		}
-		raw, err := io.ReadAll(rc)
-		_ = rc.Close()
-		// The store of the library gives the path with the separator of the platform (a backslash on Windows).
-		if err != nil || string(raw) != c.want || f.MIME != "image/png" || f.SizeBytes != int64(len(c.want)) || filepath.ToSlash(f.Path) != got.Path {
-			t.Fatalf("%s: %q, %+v, %v", c.id, raw, f, err)
-		}
-	}
-	// Another upload shows through the version and the draft.
-	svg := "<svg/>"
-	got = decode[artifacts.AssetsPutResult](t, call(t, d.Assets(), dataPage("checklist", artifacts.ViewerOwner), putAsset("mark.svg", "image/svg+xml", base64.StdEncoding.EncodeToString([]byte(svg)))))
-	for _, id := range []string{"checklist", "checklist@draft"} {
-		rc, f, err := ds.OpenFile(ctx, id, 1, got.Path)
-		if err != nil {
-			t.Fatalf("%s: %v", id, err)
-		}
-		raw, _ := io.ReadAll(rc)
-		_ = rc.Close()
-		if string(raw) != svg || f.MIME != "image/svg+xml" || f.SHA256 == "" {
-			t.Fatalf("%s: the upload through the page is %q, %+v", id, raw, f)
-		}
-	}
-	// A missing file stays missing, and a path out of assets does not reach the folder.
-	for _, p := range []string{"assets/nope.png", "assets/../nope.png", "assets/./nope.png", "nope.png", "assets/nested/nope.png"} {
-		if _, _, err := ds.OpenFile(ctx, "checklist", 1, p); !errors.Is(err, artifacts.ErrNotFound) {
-			t.Fatalf("%s gave %v; want not found", p, err)
-		}
-	}
-}
-
-// openPageDataAt makes the page data of a folder that the test made.
-func openPageDataAt(t *testing.T, root string) *PageData {
-	t.Helper()
-	d, err := OpenPageData(root, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = d.Close() })
-	return d
-}
 
 func TestUserGet(t *testing.T) {
 	u := User{Name: "Fritz"}

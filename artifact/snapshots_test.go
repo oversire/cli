@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/trebi-ai/trebi-artifacts"
+
+	art "github.com/oversire/cli/internal/artifact"
 )
 
 // snapHTML is a copy of the DOM with an open menu.
@@ -53,8 +55,8 @@ func TestCropSnapshotRendered(t *testing.T) {
 	putPage(t, e, "one")
 	// The worker starts when the comment is saved and its copy is not on the disk yet.
 	saved := e.onChange
-	e.onChange = func(ch CommentChange) {
-		if ch.Op == OpAdded {
+	e.onChange = func(ch art.CommentChange) {
+		if ch.Op == art.OpAdded {
 			e.runCrops(t)
 			time.Sleep(50 * time.Millisecond)
 		}

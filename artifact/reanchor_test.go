@@ -13,6 +13,7 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
+	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/wire"
 )
 
@@ -46,7 +47,7 @@ func (e *env) countSyncs() *atomic.Int32 {
 }
 
 // statuses gives the status of each stored row of the comments of the artifact id, as c12@v3.
-func statuses(t *testing.T, c *CommentStore, id string) map[string]artifacts.AnchorStatus {
+func statuses(t *testing.T, c *art.CommentStore, id string) map[string]artifacts.AnchorStatus {
 	t.Helper()
 	rows, err := c.Matches(context.Background(), id, 0)
 	if err != nil {

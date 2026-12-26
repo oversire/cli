@@ -2,10 +2,20 @@
 package artifact
 
 import (
+	"strings"
 	"time"
 
 	"github.com/oversire/cli/internal/session"
 )
+
+// DraftSuffix ends the id of the draft of an artifact in the store: <id>@draft.
+const DraftSuffix = "@draft"
+
+// DraftID tells if an id is the draft of an artifact, and gives the id of the artifact.
+func DraftID(id string) (string, bool) {
+	base, ok := strings.CutSuffix(id, DraftSuffix)
+	return base, ok && base != ""
+}
 
 // ArtifactCopyState is the state of a copy of an artifact on a target (artifact.json).
 type ArtifactCopyState string

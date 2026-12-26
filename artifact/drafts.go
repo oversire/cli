@@ -17,12 +17,10 @@ import (
 	"github.com/trebi-ai/trebi-artifacts"
 	"github.com/trebi-ai/trebi-artifacts/dirstore"
 
+	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
-
-// DraftSuffix ends the id of the draft of an artifact in the store: <id>@draft.
-const DraftSuffix = "@draft"
 
 // waiting reports whether the draft still shows its starter: New recorded the sum of the entry
 // file, and that file has not changed. A missing entry file also waits. A record with no starter
@@ -76,15 +74,9 @@ func (d *DraftStore) SetStoreDir(dir string) { d.storeDir = dir }
 // hold.
 func (d *DraftStore) SetAssets(dir string) { d.assets = dir }
 
-// DraftID tells if an id is the draft of an artifact, and gives the id of the artifact.
-func DraftID(id string) (string, bool) {
-	base, ok := strings.CutSuffix(id, DraftSuffix)
-	return base, ok && base != ""
-}
-
 // bundle gives the read-only store of the draft folder of an id, and the id of the artifact.
 func (d *DraftStore) bundle(id string) (*dirstore.Store, string, bool) {
-	base, ok := DraftID(id)
+	base, ok := art.DraftID(id)
 	if !ok {
 		return nil, "", false
 	}
@@ -121,7 +113,7 @@ func (d *DraftStore) OpenFile(ctx context.Context, id string, n int, p string) (
 	if !ok {
 		return rc, f, err
 	}
-	base, _ := DraftID(id)
+	base, _ := art.DraftID(id)
 	raw, err := os.ReadFile(filepath.Join(d.assets, base, "assets", rest))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -159,7 +151,7 @@ func assetPath(p string) (string, bool) {
 
 // LoadBuild gives no build for a draft.
 func (d *DraftStore) LoadBuild(ctx context.Context, id string, n int) (artifacts.Build, bool, error) {
-	if _, ok := DraftID(id); ok {
+	if _, ok := art.DraftID(id); ok {
 		return artifacts.Build{}, false, nil
 	}
 	return d.Store.LoadBuild(ctx, id, n)
@@ -167,7 +159,7 @@ func (d *DraftStore) LoadBuild(ctx context.Context, id string, n int) (artifacts
 
 // SaveBuild refuses a draft: a draft has no React build.
 func (d *DraftStore) SaveBuild(ctx context.Context, id string, n int, b artifacts.Build) error {
-	if _, ok := DraftID(id); ok {
+	if _, ok := art.DraftID(id); ok {
 		return errors.New("a draft has no React build")
 	}
 	return d.Store.SaveBuild(ctx, id, n, b)

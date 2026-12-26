@@ -19,6 +19,7 @@ import (
 	"github.com/trebi-ai/trebi-artifacts"
 
 	"github.com/oversire/cli/events"
+	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -105,11 +106,11 @@ type env struct {
 	app      *fakeApp
 	events   *fakeEvents
 	changes  *fakeChanges
-	comments *CommentStore
+	comments *art.CommentStore
 	sender   *fakeSender
 	// now and onChange are the clock and the change function of the comment store.
 	now      func() time.Time
-	onChange func(CommentChange)
+	onChange func(art.CommentChange)
 }
 
 const webBase = "http://127.0.0.1:7690"
@@ -196,7 +197,7 @@ func newEnv(t *testing.T, maxBytes int64) *env {
 	t.Helper()
 	root := t.TempDir()
 	e := &env{t: t, root: root, app: &fakeApp{}, events: &fakeEvents{}, changes: &fakeChanges{}, book: session.NewBook("mbp", "", nil, nil), sender: &fakeSender{}, now: time.Now}
-	e.onChange = func(ch CommentChange) { e.svc.CommentChanged(ch) }
+	e.onChange = func(ch art.CommentChange) { e.svc.CommentChanged(ch) }
 	// The daemon drops a row that events.Normalize refuses, so each test fails on such a row.
 	t.Cleanup(func() {
 		if bad := e.events.badRows(); len(bad) != 0 {
@@ -204,7 +205,7 @@ func newEnv(t *testing.T, maxBytes int64) *env {
 		}
 	})
 	var err error
-	e.comments, err = OpenCommentStore(root, func() time.Time { return e.now() }, func(ch CommentChange) { e.onChange(ch) })
+	e.comments, err = art.OpenCommentStore(root, func() time.Time { return e.now() }, func(ch art.CommentChange) { e.onChange(ch) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,13 +214,13 @@ func newEnv(t *testing.T, maxBytes int64) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pageData, err := OpenPageData(root, nil)
+	pageData, err := art.OpenPageData(root, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = pageData.Close() })
 	host, store, err := NewHost(root, HostParts{Comments: e.comments,
-		Handlers: map[artifacts.Capability]artifacts.Handler{artifacts.CapDB: pageData, artifacts.CapAssets: pageData.Assets(), artifacts.CapUser: User{Name: "Fritz"}},
+		Handlers: map[artifacts.Capability]artifacts.Handler{artifacts.CapDB: pageData, artifacts.CapAssets: pageData.Assets(), artifacts.CapUser: art.User{Name: "Fritz"}},
 		Allow: func(ctx context.Context, c artifacts.Cap) error {
 			if e.svc == nil {
 				return nil
@@ -876,7 +877,7 @@ func TestPageDataThroughTheBridge(t *testing.T) {
 		t.Fatalf("db.get gave %s, %v", got, err)
 	}
 	// The live draft shares the data of the artifact, and a share reader reads it.
-	draft := token(out.Artifact.ID + DraftSuffix)
+	draft := token(out.Artifact.ID + art.DraftSuffix)
 	got = call(draft, artifacts.Request{V: artifacts.Protocol, Type: artifacts.FrameRequest, ID: "d3", Capability: artifacts.CapDB, Method: "get",
 		Args: json.RawMessage(`{"collection":"tasks","key":"milk"}`)})
 	if err := json.Unmarshal(got, &res); err != nil || res.Record == nil || res.Record.Revision != 1 {

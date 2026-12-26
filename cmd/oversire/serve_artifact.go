@@ -10,6 +10,7 @@ import (
 	artifacts "github.com/trebi-ai/trebi-artifacts"
 
 	"github.com/oversire/cli/artifact"
+	art "github.com/oversire/cli/internal/artifact"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/ask"
 	webui "github.com/oversire/cli/web"
@@ -23,7 +24,7 @@ func (c *cli) buildArtifacts(ctx context.Context, p *parts) error {
 	// The artifacts of the daemon: the store, the This Mac host page, the comments and the routes.
 	artifactsDir := filepath.Join(data, "artifacts")
 	var artifactSvc *artifact.Service
-	artComments, err := artifact.OpenCommentStore(artifactsDir, time.Now, func(ch artifact.CommentChange) {
+	artComments, err := art.OpenCommentStore(artifactsDir, time.Now, func(ch art.CommentChange) {
 		if artifactSvc != nil {
 			artifactSvc.CommentChanged(ch)
 		}
@@ -36,7 +37,7 @@ func (c *cli) buildArtifacts(ctx context.Context, p *parts) error {
 		return err
 	}
 	// The page features of This Mac (OVERSIRE-1007): the documents, the uploads and the reader.
-	pageData, err := artifact.OpenPageData(artifactsDir, time.Now)
+	pageData, err := art.OpenPageData(artifactsDir, time.Now)
 	if err != nil {
 		return err
 	}
@@ -52,7 +53,7 @@ func (c *cli) buildArtifacts(ctx context.Context, p *parts) error {
 		Handlers: map[artifacts.Capability]artifacts.Handler{
 			artifacts.CapDB:     pageData,
 			artifacts.CapAssets: pageData.Assets(),
-			artifacts.CapUser:   artifact.User{Name: artifact.OwnerName()},
+			artifacts.CapUser:   art.User{Name: art.OwnerName()},
 		},
 	})
 	if err != nil {
