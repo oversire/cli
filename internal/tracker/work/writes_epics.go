@@ -16,10 +16,22 @@ import (
 	"github.com/oversire/cli/internal/vendors"
 )
 
-var (
-	epicStates   = []source.EpicState{source.EpicPlanned, source.EpicActive, source.EpicPaused, source.EpicDone, source.EpicCanceled}
-	healthLabels = map[source.EpicHealth]string{"on_track": "On track", "at_risk": "At risk", "off_track": "Off track"}
-)
+func epicStates() []source.EpicState {
+	return []source.EpicState{source.EpicPlanned, source.EpicActive, source.EpicPaused, source.EpicDone, source.EpicCanceled}
+}
+
+// healthLabel is "" for a word that is no health.
+func healthLabel(h source.EpicHealth) string {
+	switch h {
+	case "on_track":
+		return "On track"
+	case "at_risk":
+		return "At risk"
+	case "off_track":
+		return "Off track"
+	}
+	return ""
+}
 
 // EpicWrites changes the epics of loaded projects at their tracker (OVERSIRE-1266).
 type EpicWrites struct{ b *Board }
@@ -147,7 +159,7 @@ func (w *EpicWrites) move(ctx context.Context, who event.Actor, s Snap, t epicTr
 			if err := at.(source.EpicTracker).SetEpic(ctx, i.Ref(p), epicID); err != nil {
 				failed = fmt.Errorf("%s did not move. %w", i.Key, err)
 				if n > 0 {
-					failed = fmt.Errorf("%w %d before it moved.", failed, n)
+					failed = fmt.Errorf("%w %d before it moved.", failed, n) //nolint:staticcheck // a person reads the text
 				}
 				break
 			}
@@ -234,38 +246,24 @@ func (w *EpicWrites) create(ctx context.Context, c app.Call) (app.Answer, error)
 		Data: map[string]any{"id": e.ID, "shortId": w.b.shortIDs()[epicSlot(e)]}}, nil
 }
 
-func (w *EpicWrites) update(ctx context.Context, c app.Call) (app.Answer, error) {
-	var in struct {
-		epicArgs
-		Title, Goal, State, TargetDate, StartDate, Lead, Health, Note *string
-	}
-	hit, t, err := w.target(ctx, c, &in, &in.epicArgs)
-	if err != nil {
-		return app.Answer{}, err
-	}
-	var health source.EpicHealth
-	var updater source.EpicUpdater
-	post := in.Health != nil || in.Note != nil
-	if post {
-		var ok bool
-		if updater, ok = t.(source.EpicUpdater); !ok || !source.Has(t, source.CapEpicHealth) {
-			return app.Answer{}, app.NotAllowed("%s has no epic health.", w.b.o.Vendors.Name(t.ID()))
-		}
-	}
-	if in.Health != nil {
-		health = source.EpicHealth(strings.ToLower(*in.Health))
-		if healthLabels[health] == "" {
-			return app.Answer{}, app.NotAllowed("No health %s. Use: on_track, at_risk, off_track.", *in.Health)
-		}
-	}
-	patch := source.EpicPatch{Title: in.Title, Goal: in.Goal, Lead: in.Lead}
-	if in.Lead != nil && strings.EqualFold(*in.Lead, "none") {
+// epicUpdate is the args of epic.update. A nil field stays as it is.
+type epicUpdate struct {
+	epicArgs
+	Title, Goal, State, TargetDate, StartDate, Lead, Health, Note *string
+}
+
+// posts tells that the call posts an epic update.
+func (u epicUpdate) posts() bool { return u.Health != nil || u.Note != nil }
+
+func (u epicUpdate) patch() (source.EpicPatch, error) {
+	patch := source.EpicPatch{Title: u.Title, Goal: u.Goal, Lead: u.Lead}
+	if u.Lead != nil && strings.EqualFold(*u.Lead, "none") {
 		patch.Lead = new(string)
 	}
-	if in.State != nil {
-		state := source.EpicState(strings.ToLower(*in.State))
-		if !slices.Contains(epicStates, state) {
-			return app.Answer{}, app.NotAllowed("No state %s. Use: planned, active, paused, done, canceled.", *in.State)
+	if u.State != nil {
+		state := source.EpicState(strings.ToLower(*u.State))
+		if !slices.Contains(epicStates(), state) {
+			return patch, app.NotAllowed("No state %s. Use: planned, active, paused, done, canceled.", *u.State)
 		}
 		patch.State = &state
 	}
@@ -273,19 +271,84 @@ func (w *EpicWrites) update(ctx context.Context, c app.Call) (app.Answer, error)
 		name  string
 		given *string
 		to    **time.Time
-	}{{"targetDate", in.TargetDate, &patch.TargetDate}, {"startDate", in.StartDate, &patch.StartDate}} {
+	}{{"targetDate", u.TargetDate, &patch.TargetDate}, {"startDate", u.StartDate, &patch.StartDate}} {
 		if d.given == nil {
 			continue
 		}
 		day := time.Time{}
 		if !strings.EqualFold(*d.given, "none") {
+			var err error
 			if day, err = epicDay(d.name, *d.given); err != nil {
-				return app.Answer{}, err
+				return patch, err
 			}
 		}
 		*d.to = &day
 	}
-	change := patch != (source.EpicPatch{})
+	return patch, nil
+}
+
+// row is the event row of the update of hit. e is the epic after the writes, title its new title.
+func (u epicUpdate) row(hit EpicHit, e source.Epic, patch source.EpicPatch, health source.EpicHealth) (row *event.Draft, title string) {
+	title = hit.Epic.Title
+	if u.Title != nil {
+		title = *u.Title
+	}
+	fields := []string{}
+	for _, f := range []struct {
+		name  string
+		given *string
+	}{{"title", u.Title}, {"goal", u.Goal}, {"state", u.State}, {"targetDate", u.TargetDate}, {"startDate", u.StartDate},
+		{"lead", u.Lead}, {"health", u.Health}, {"note", u.Note}} {
+		if f.given != nil {
+			fields = append(fields, f.name)
+		}
+	}
+	payload := map[string]any{"epic": e.ID, "title": title, "fields": fields}
+	if patch.State != nil {
+		payload["state"] = *patch.State
+	}
+	if health != "" {
+		payload["health"] = health
+	}
+	row = &event.Draft{Kind: "epic.updated", Item: hit.Epic.EventKey(), Project: strings.ToLower(hit.Project.Summary.Identifier),
+		Summary: title + " updated: " + strings.Join(fields, ", ")}
+	row.Payload, _ = json.Marshal(payload) // strings only
+	return row, title
+}
+
+// updater gives the health of the args and, for a call that posts an update, the tracker that takes it.
+func (w *EpicWrites) updater(t epicTracker, u epicUpdate) (to source.EpicUpdater, health source.EpicHealth, err error) {
+	if !u.posts() {
+		return nil, "", nil
+	}
+	to, ok := t.(source.EpicUpdater)
+	if !ok || !source.Has(t, source.CapEpicHealth) {
+		return nil, "", app.NotAllowed("%s has no epic health.", w.b.o.Vendors.Name(t.ID()))
+	}
+	if u.Health != nil {
+		health = source.EpicHealth(strings.ToLower(*u.Health))
+		if healthLabel(health) == "" {
+			return nil, "", app.NotAllowed("No health %s. Use: on_track, at_risk, off_track.", *u.Health)
+		}
+	}
+	return to, health, nil
+}
+
+func (w *EpicWrites) update(ctx context.Context, c app.Call) (app.Answer, error) {
+	var in epicUpdate
+	hit, t, err := w.target(ctx, c, &in, &in.epicArgs)
+	if err != nil {
+		return app.Answer{}, err
+	}
+	updater, health, err := w.updater(t, in)
+	if err != nil {
+		return app.Answer{}, err
+	}
+	patch, err := in.patch()
+	if err != nil {
+		return app.Answer{}, err
+	}
+	change, post := patch != (source.EpicPatch{}), in.posts()
 	if !change && !post {
 		return app.Answer{}, app.NotAllowed("Give a field to change.")
 	}
@@ -297,7 +360,7 @@ func (w *EpicWrites) update(ctx context.Context, c app.Call) (app.Answer, error)
 		w.b.showEpicChange(p, e)
 	}
 	if post {
-		note := "Health: " + healthLabels[health]
+		note := "Health: " + healthLabel(health)
 		if in.Note != nil {
 			note = *in.Note
 		}
@@ -312,30 +375,7 @@ func (w *EpicWrites) update(ctx context.Context, c app.Call) (app.Answer, error)
 			w.b.showEpicChange(p, e)
 		}
 	}
-	title := hit.Epic.Title
-	if in.Title != nil {
-		title = *in.Title
-	}
-	fields := []string{}
-	for _, f := range []struct {
-		name  string
-		given *string
-	}{{"title", in.Title}, {"goal", in.Goal}, {"state", in.State}, {"targetDate", in.TargetDate}, {"startDate", in.StartDate},
-		{"lead", in.Lead}, {"health", in.Health}, {"note", in.Note}} {
-		if f.given != nil {
-			fields = append(fields, f.name)
-		}
-	}
-	payload := map[string]any{"epic": e.ID, "title": title, "fields": fields}
-	if patch.State != nil {
-		payload["state"] = *patch.State
-	}
-	if health != "" {
-		payload["health"] = health
-	}
-	row := &event.Draft{Kind: "epic.updated", Item: hit.Epic.EventKey(), Project: strings.ToLower(hit.Project.Summary.Identifier),
-		Summary: title + " updated: " + strings.Join(fields, ", ")}
-	row.Payload, _ = json.Marshal(payload) // strings only
+	row, title := in.row(hit, e, patch, health)
 	w.b.epicWrote(ctx, c.Who, p, e, row)
 	return app.Answer{Summary: "Epic " + title + " is updated."}, nil
 }

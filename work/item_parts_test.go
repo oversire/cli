@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/adapter/signedfile"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -19,7 +21,7 @@ func partsRig(t *testing.T) (r *builtinRig, mux *http.ServeMux, live map[string]
 	parts := work.NewItemParts(r.board, func(key string) []work.SessionFact { return live[key] })
 	r.book.Add(parts.Actions()...)
 	mux = http.NewServeMux()
-	for _, route := range work.NewImageRoutes(r.board).Routes(func(h http.HandlerFunc) http.HandlerFunc { return h }) {
+	for _, route := range webserver.NewImageRoutes(r.board, signedfile.New()).Routes(func(h http.HandlerFunc) http.HandlerFunc { return h }) {
 		mux.HandleFunc(route.Pattern, route.Handle)
 	}
 	r.do("", "item.create", `{"project":"ABC","title":"One"}`)

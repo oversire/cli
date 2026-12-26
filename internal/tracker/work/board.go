@@ -1,4 +1,3 @@
-// Package work answers about the loaded work: projects, items, intake and activity (OVERSIRE-1259).
 package work
 
 import (
@@ -61,7 +60,7 @@ type Options struct {
 	// Sessions gives the sessions that intake.list reads. Nil: none.
 	Sessions func() []session.DaemonSession
 	// Base is the context of a write that goes on when its caller leaves. Nil is the background context.
-	Base context.Context
+	Base context.Context //nolint:containedctx // the context of the process: each user of the board takes it from here
 	Now  func() time.Time
 	Log  *slog.Logger
 }
@@ -506,7 +505,7 @@ func Adapter[T any](ctx context.Context, b *Board, account vendors.AccountID) (T
 	}
 	t, ok := p.(T)
 	if !ok {
-		return none, fmt.Errorf("The account of %s has the wrong kind.", b.o.Vendors.Name(account.Provider))
+		return none, fmt.Errorf("The account of %s has the wrong kind.", b.o.Vendors.Name(account.Provider)) //nolint:staticcheck // a person reads the text
 	}
 	return t, nil
 }
@@ -581,6 +580,6 @@ func (b *Board) Wrote(ctx context.Context, who event.Actor, verb string, row *ev
 		return
 	}
 	if _, err := b.o.Refresh(ctx, r); err != nil {
-		b.o.Log.Warn("work: no read after a write", "verb", verb, "err", err)
+		b.o.Log.Warn("work: no read after a write", "verb", verb, "err", err) //nolint:sloglint // the line stays as it was
 	}
 }

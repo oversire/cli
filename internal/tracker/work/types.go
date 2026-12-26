@@ -1,5 +1,5 @@
-// Package work holds the answers about items, epics, intake, the plan and the rows that wait for the user
-// (OVERSIRE-1338).
+// Package work answers about the loaded work: projects, items, epics, intake, the plan and the rows that wait for the
+// user (OVERSIRE-1259, OVERSIRE-1338).
 package work
 
 import (

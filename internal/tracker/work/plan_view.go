@@ -7,16 +7,15 @@ import (
 
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/tracker/source"
-	twork "github.com/oversire/cli/internal/tracker/work"
 )
 
 // PlanView is the data of project.plan: the map and the timeline of one project (OVERSIRE-1314). The planning mark
 // of an item comes from the caller.
-func (b *Board) PlanView(s Snap, rel *Relations, sig Signals) twork.ProjectPlan {
+func (b *Board) PlanView(s Snap, rel *Relations, sig Signals) ProjectPlan {
 	p := b.Plan(s, PlanScope{}, rel, sig)
-	out := twork.ProjectPlan{Project: s.Summary.Identifier, Start: p.isoDay(0), End: p.isoDay(p.end - 1),
-		Items: []twork.PlanItem{}, Epics: []twork.PlanEpic{}, External: []twork.PlanExternal{}, Edges: []twork.PlanLink{},
-		Relations: twork.PlanRelations{Loaded: p.loaded, Total: p.total, Failed: p.failed}}
+	out := ProjectPlan{Project: s.Summary.Identifier, Start: p.isoDay(0), End: p.isoDay(p.end - 1),
+		Items: []PlanItem{}, Epics: []PlanEpic{}, External: []PlanExternal{}, Edges: []PlanLink{},
+		Relations: PlanRelations{Loaded: p.loaded, Total: p.total, Failed: p.failed}}
 
 	dependents := map[string][]string{}
 	for _, k := range p.order {
@@ -28,7 +27,7 @@ func (b *Board) PlanView(s Snap, rel *Relations, sig Signals) twork.ProjectPlan 
 	for _, k := range p.order {
 		n := p.nodes[k]
 		i := slices.IndexFunc(s.Items, func(i source.Item) bool { return strings.EqualFold(i.Key, k) })
-		item := twork.PlanItem{Key: k, Title: n.title, URL: s.Items[i].URL, State: string(n.state), Epic: n.epic, Days: n.days,
+		item := PlanItem{Key: k, Title: n.title, URL: s.Items[i].URL, State: string(n.state), Epic: n.epic, Days: n.days,
 			NoSpec: n.state == stateNoSpec, Started: n.started, Blockers: nonNil(n.blockers),
 			Dependents: nonNil(slices.Concat(dependents[k], waiting[k])), External: nonNil(n.external)}
 		if slot, ok := p.slots[k]; ok {
@@ -39,13 +38,13 @@ func (b *Board) PlanView(s Snap, rel *Relations, sig Signals) twork.ProjectPlan 
 		// A link that a longer path also gives is not drawn.
 		for _, a := range n.blockers {
 			if !slices.ContainsFunc(dependents[a], func(x string) bool { return x != k && reaches(dependents, x, k) }) {
-				out.Edges = append(out.Edges, twork.PlanLink{From: a, To: k})
+				out.Edges = append(out.Edges, PlanLink{From: a, To: k})
 			}
 		}
 	}
 	for _, e := range p.epics {
 		r := s.rollup(e, p.today)
-		epic := twork.PlanEpic{ID: e.ID, Name: e.Title, Done: r.done, Total: r.total}
+		epic := PlanEpic{ID: e.ID, Name: e.Title, Done: r.done, Total: r.total}
 		if !e.TargetDate.IsZero() {
 			epic.Due = p.isoTime(e.TargetDate)
 		}
@@ -63,7 +62,7 @@ func (b *Board) PlanView(s Snap, rel *Relations, sig Signals) twork.ProjectPlan 
 	slices.SortFunc(outside, KeyOrder)
 	for _, k := range slices.Compact(outside) {
 		prefix, _, _ := strings.Cut(k, "-")
-		e := twork.PlanExternal{Key: k, Project: prefix}
+		e := PlanExternal{Key: k, Project: prefix}
 		if it, err := b.Item(k); err == nil {
 			other := Snap{ProjectSnapshot: it.Project}
 			o, _ := other.Option(it.Item.StatusOptionID)

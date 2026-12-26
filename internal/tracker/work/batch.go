@@ -20,7 +20,6 @@ import (
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/internal/tracker/source"
-	twork "github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
 )
 
@@ -32,14 +31,15 @@ const (
 	otherBatch = "The id %s is of a batch with other calls. Give a new id."
 )
 
-var (
-	// batchActions are the changes of items, epics and intake that a batch can hold. A delete needs its own approval.
-	batchActions = []string{"item.create", "item.edit", "item.update", "item.setStatus", "item.start", "item.reopen",
+var batchName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
+
+// batchActions are the changes of items, epics and intake that a batch can hold. A delete needs its own approval.
+func batchActions() []string {
+	return []string{"item.create", "item.edit", "item.update", "item.setStatus", "item.start", "item.reopen",
 		"item.setPriority", "item.setLabels", "item.assign", "item.assignMe", "item.comment", "item.relate", "item.link",
 		"item.attach", "item.setEpic", "epic.create", "epic.update", "epic.addItems", "epic.removeItems", "intake.create",
 		"intake.edit", "intake.accept", "intake.decline", "intake.snooze", "intake.merge"}
-	batchName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
-)
+}
 
 // Writes are the types whose actions a batch can hold.
 type Writes struct {
@@ -51,9 +51,9 @@ type Writes struct {
 
 // specs gives the actions of a batch by id.
 func (w Writes) specs() map[string]app.Action {
-	out := map[string]app.Action{}
+	out, ids := map[string]app.Action{}, batchActions()
 	for _, s := range slices.Concat(w.Items.Actions(), w.Epics.Actions(), w.Intake.Actions(), w.Creates.Actions()) {
-		if slices.Contains(batchActions, s.ID) {
+		if slices.Contains(ids, s.ID) {
 			out[s.ID] = s
 		}
 	}
@@ -90,7 +90,7 @@ func batchArgs() []app.ActionArg {
 		{Name: "id", Type: app.ArgString, Required: true, Help: "An id of 8 to 64 characters. The answer stays with it for 7 days."},
 		{Name: "calls", Type: app.ArgObjects, Required: true, Help: fmt.Sprintf("At most %d calls, in their order.", maxBatch),
 			Fields: []app.ActionArg{
-				{Name: "action", Type: app.ArgString, Required: true, Help: "One of: " + strings.Join(batchActions, ", ") + "."},
+				{Name: "action", Type: app.ArgString, Required: true, Help: "One of: " + strings.Join(batchActions(), ", ") + "."},
 				{Name: "args", Type: app.ArgObject, Help: "The args of the action. `@name` is what an earlier call made."},
 				{Name: "as", Type: app.ArgString, Help: "A name for the item or the epic that the call makes."},
 			}},
@@ -245,43 +245,14 @@ func (x *Batches) read(c app.Call) (*batch, error) {
 	taken, names := map[string]bool{}, map[string]int{} // names: the calls that make a thing
 	in.uses = make([][]int, len(in.Calls))
 	for i, call := range in.Calls {
-		refuse := func(format string, a ...any) error {
-			return app.NotAllowed("Call %d (%s): %s", i+1, call.Action, fmt.Sprintf(format, a...))
-		}
-		spec, ok := x.specs[call.Action]
-		if !ok {
-			return nil, refuse("a batch cannot do this action.")
-		}
-		if spec.HumanOnly && c.Who.Type == event.ActorAgent {
-			return nil, refuse("an agent cannot run it.")
-		}
-		for _, name := range []string{"worktree", "machine", "branch", "shareParentGroup"} {
-			if _, ok := call.Args[name]; ok {
-				return nil, refuse("a batch takes no %s. Bind the folder after it.", name)
-			}
-		}
-		raw, err := json.Marshal(call.Args)
-		if err != nil {
-			return nil, err
-		}
-		if err := app.CheckArgs(spec.Args, raw); err != nil {
-			return nil, refuse("%s", err)
-		}
-		if _, err := named(call.Args, func(name string) (session.ItemRef, error) {
-			n, ok := names[name]
-			if !ok {
-				return session.ItemRef{}, refuse("no earlier call makes @%s.", name)
-			}
-			in.uses[i] = append(in.uses[i], n)
-			return session.ItemRef{}, nil
-		}); err != nil {
+		if err := x.check(in, i, names); err != nil {
 			return nil, err
 		}
 		if call.As == "" {
 			continue
 		}
 		if !batchName.MatchString(call.As) || taken[call.As] {
-			return nil, refuse("the name %q must be new, and of 1 to 32 letters, digits, - or _.", call.As)
+			return nil, call.refuse(i, "the name %q must be new, and of 1 to 32 letters, digits, - or _.", call.As)
 		}
 		taken[call.As] = true
 		if strings.HasSuffix(call.Action, ".create") {
@@ -292,6 +263,44 @@ func (x *Batches) read(c app.Call) (*batch, error) {
 	sum := sha256.Sum256(raw)
 	in.hash = hex.EncodeToString(sum[:])
 	return in, err
+}
+
+// refuse is the refusal of the call at the index i of a batch.
+func (c batchCall) refuse(i int, format string, a ...any) error {
+	return app.NotAllowed("Call %d (%s): %s", i+1, c.Action, fmt.Sprintf(format, a...))
+}
+
+// check checks the action and the args of the call at the index i, and notes the earlier calls whose names it has.
+func (x *Batches) check(in *batch, i int, names map[string]int) error {
+	call := in.Calls[i]
+	spec, ok := x.specs[call.Action]
+	if !ok {
+		return call.refuse(i, "a batch cannot do this action.")
+	}
+	if spec.HumanOnly && in.who.Type == event.ActorAgent {
+		return call.refuse(i, "an agent cannot run it.")
+	}
+	for _, name := range []string{"worktree", "machine", "branch", "shareParentGroup"} {
+		if _, ok := call.Args[name]; ok {
+			return call.refuse(i, "a batch takes no %s. Bind the folder after it.", name)
+		}
+	}
+	raw, err := json.Marshal(call.Args)
+	if err != nil {
+		return err
+	}
+	if err := app.CheckArgs(spec.Args, raw); err != nil {
+		return call.refuse(i, "%s", err)
+	}
+	_, err = named(call.Args, func(name string) (session.ItemRef, error) {
+		n, ok := names[name]
+		if !ok {
+			return session.ItemRef{}, call.refuse(i, "no earlier call makes @%s.", name)
+		}
+		in.uses[i] = append(in.uses[i], n)
+		return session.ItemRef{}, nil
+	})
+	return err
 }
 
 // named gives a copy of args with each "@name" changed to what made gives for the name.
@@ -441,22 +450,54 @@ func (x *Batches) call(ctx context.Context, b *Board, specs map[string]app.Actio
 func (x *Batches) together(ctx context.Context, in *batch, t storeTracker) (batchAnswer, error) {
 	out := in.answer(true)
 	ask := source.Batch{ID: in.ID, Caller: in.caller(), Hash: in.hash}
-	// apply writes, and tells the call that stopped it.
-	apply := func() ([]source.OpResult, error) {
-		results, replayed, err := t.Apply(ctx, ask)
-		if errors.Is(err, vendors.ErrOtherBatch) {
-			return nil, app.NotAllowed(otherBatch, in.ID)
-		}
-		out.Replayed = replayed
-		return results, err
-	}
 	if !in.DryRun {
-		old, err := apply()
+		old, err := out.apply(ctx, t, ask)
 		if err != nil || out.Replayed {
 			out.done(old)
 			return out, err
 		}
 	}
+	ops, failed, err := x.plan(ctx, in, t, &out)
+	if err != nil {
+		return out, err
+	}
+	var results []source.OpResult
+	if len(ops) > 0 && (failed < 0 || in.DryRun) {
+		ask.DryRun, ask.Ops = in.DryRun, ops
+		results, err = out.apply(ctx, t, ask)
+		if stopped, ok := errors.AsType[*source.OpError](err); ok {
+			failed = ops[stopped.Index].Call
+			out.Results[failed].fail(stopped.Err)
+		} else if err != nil {
+			return out, err
+		}
+	}
+	if failed >= 0 && !in.DryRun {
+		for i := range failed {
+			out.Results[i].Status = "undone"
+		}
+		return out, nil
+	}
+	out.done(results)
+	if !in.DryRun && !out.Replayed {
+		x.settle(ctx, in.who, ops, results, &out)
+	}
+	return out, nil
+}
+
+// apply writes the operations of ask, or reads the results that the store has for them, and notes which.
+func (a *batchAnswer) apply(ctx context.Context, t storeTracker, ask source.Batch) ([]source.OpResult, error) {
+	results, replayed, err := t.Apply(ctx, ask)
+	if errors.Is(err, vendors.ErrOtherBatch) {
+		return nil, app.NotAllowed(otherBatch, ask.ID)
+	}
+	a.Replayed = replayed
+	return results, err
+}
+
+// plan runs the calls on a draft of the board and gives their operations, and the index of a failed call, else -1.
+// A dry run goes on after a failed call. Too many operations are a refusal.
+func (x *Batches) plan(ctx context.Context, in *batch, t storeTracker, out *batchAnswer) ([]source.Op, int, error) {
 	d, rec := x.b.draft(t)
 	specs := Writes{NewItemWrites(d, x.w.Items.rel), NewEpicWrites(d), &IntakeWrites{d, noFolders{}}, &Creates{d, noFolders{}}}.specs()
 	made := map[string]session.ItemRef{}
@@ -473,32 +514,9 @@ func (x *Batches) together(ctx context.Context, in *batch, t storeTracker) (batc
 		}
 	}
 	if n := len(rec.ops); n > maxBatch {
-		return out, app.NotAllowed("The calls give %d operations. The limit is %d.", n, maxBatch)
+		return nil, failed, app.NotAllowed("The calls give %d operations. The limit is %d.", n, maxBatch)
 	}
-	var results []source.OpResult
-	if len(rec.ops) > 0 && (failed < 0 || in.DryRun) {
-		ask.DryRun, ask.Ops = in.DryRun, rec.ops
-		var err error
-		results, err = apply()
-		if stopped, ok := errors.AsType[*source.OpError](err); ok {
-			failed = rec.ops[stopped.Index].Call
-			out.Results[failed].fail(stopped.Err)
-		} else if err != nil {
-			return out, err
-		}
-	}
-	switch {
-	case failed >= 0 && !in.DryRun:
-		for i := range failed {
-			out.Results[i].Status = "undone"
-		}
-	default:
-		out.done(results)
-		if !in.DryRun && !out.Replayed {
-			x.settle(ctx, in.who, rec.ops, results, &out)
-		}
-	}
-	return out, nil
+	return rec.ops, failed, nil
 }
 
 // settle follows a written batch: one read of each project, then the folders of the new items.
@@ -538,10 +556,10 @@ func (x *Batches) settle(ctx context.Context, who event.Actor, ops []source.Op, 
 				p, _ := Snap{ProjectSnapshot: s}.item(op.Create.Parent)
 				parent = p.Key
 			}
-			subject := twork.Subject{Key: results[i].Ref.Key, Title: op.Create.Title, Parent: parent, Project: op.Project}
-			_, err = x.w.Creates.binder.Bind(ctx, who, subject, twork.Request{}, "create")
+			subject := Subject{Key: results[i].Ref.Key, Title: op.Create.Title, Parent: parent, Project: op.Project}
+			_, err = x.w.Creates.binder.Bind(ctx, who, subject, Request{}, "create")
 		case op.Triage != nil && op.Triage.Kind == "accept":
-			subject := twork.Subject{Key: results[i].Ref.Key, Title: op.Intake.Name, Project: op.Item.Project}
+			subject := Subject{Key: results[i].Ref.Key, Title: op.Intake.Name, Project: op.Item.Project}
 			_, err = x.w.Intake.binder.Ensure(ctx, who, subject, "intake")
 		}
 		if err != nil {
@@ -583,29 +601,15 @@ type progress struct {
 // two times. A call that was started and has no result is failed: its change can be there.
 func (x *Batches) inTurn(ctx context.Context, in *batch) (batchAnswer, error) {
 	out := in.answer(false)
-	if in.DryRun { // only the checks that need no vendor call
-		out.done(nil)
-		for i, call := range in.Calls {
-			if _, err := x.targets(call.Args); err != nil {
-				out.Results[i].fail(err)
-			}
-		}
+	if in.DryRun {
+		x.rehearse(in, &out)
 		return out, nil
 	}
 	kept := progress{Results: out.Results, Made: map[string]session.ItemRef{}}
-	receipt, err := x.r.Receipt(ctx, in.caller(), in.ID)
-	out.Replayed = err == nil
-	switch {
-	case errors.Is(err, tracker.ErrNotFound):
-		receipt = tracker.Receipt{Caller: in.caller(), ID: in.ID, Hash: in.hash}
-	case err != nil:
+	receipt, replayed, err := x.receipt(ctx, in, &kept)
+	out.Replayed = replayed
+	if err != nil {
 		return out, err
-	case receipt.Hash != in.hash:
-		return out, app.NotAllowed(otherBatch, in.ID)
-	default:
-		if err := json.Unmarshal(receipt.Body, &kept); err != nil {
-			return out, fmt.Errorf("work: batch %s: %w", in.ID, err)
-		}
 	}
 	save := func() error {
 		var err error
@@ -620,7 +624,7 @@ func (x *Batches) inTurn(ctx context.Context, in *batch) (batchAnswer, error) {
 	for i, call := range in.Calls {
 		res := &kept.Results[i]
 		if res.Status == "started" {
-			res.fail(errors.New("The change can be made already. Check it."))
+			res.fail(errors.New("The change can be made already. Check it.")) //nolint:staticcheck // a person reads the text
 			out.Replayed = false
 			if err := save(); err != nil {
 				return out, err
@@ -659,6 +663,35 @@ func (x *Batches) inTurn(ctx context.Context, in *batch) (batchAnswer, error) {
 	x.b.Wrote(ctx, in.who, "", nil, vendors.VendorRefresh{Projects: run.read})
 	out.Results = kept.Results
 	return out, nil
+}
+
+// rehearse is the dry run of a linked batch: only the checks that need no vendor call.
+func (x *Batches) rehearse(in *batch, out *batchAnswer) {
+	out.done(nil)
+	for i, call := range in.Calls {
+		if _, err := x.targets(call.Args); err != nil {
+			out.Results[i].fail(err)
+		}
+	}
+}
+
+// receipt gives the receipt of a linked batch and puts its progress into kept. replayed tells that the receipt is of
+// an earlier send.
+func (x *Batches) receipt(ctx context.Context, in *batch, kept *progress) (r tracker.Receipt, replayed bool, err error) {
+	r, err = x.r.Receipt(ctx, in.caller(), in.ID)
+	replayed = err == nil
+	switch {
+	case errors.Is(err, tracker.ErrNotFound):
+		return tracker.Receipt{Caller: in.caller(), ID: in.ID, Hash: in.hash}, replayed, nil
+	case err != nil:
+		return r, replayed, err
+	case r.Hash != in.hash:
+		return r, replayed, app.NotAllowed(otherBatch, in.ID)
+	}
+	if err := json.Unmarshal(r.Body, kept); err != nil {
+		return r, replayed, fmt.Errorf("work: batch %s: %w", in.ID, err)
+	}
+	return r, replayed, nil
 }
 
 // note puts the result of a done call of a linked batch.

@@ -17,6 +17,7 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/session"
+	twork "github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
@@ -28,7 +29,7 @@ const mergedKept = 30 * time.Minute
 
 // Insights counts the numbers of Home and Insights.
 type Insights struct {
-	b        *Board
+	b        *twork.Board
 	docs     *docs.Book
 	repos    Repos
 	events   *events.Store
@@ -44,7 +45,7 @@ type mergedList struct {
 	list      []provider.ChangeRequest
 }
 
-func NewInsights(b *Board, d *docs.Book, repos Repos, ev *events.Store, sessions *session.Book) *Insights {
+func NewInsights(b *twork.Board, d *docs.Book, repos Repos, ev *events.Store, sessions *session.Book) *Insights {
 	return &Insights{b: b, docs: d, repos: repos, events: ev, sessions: sessions, first: firstWeekday(locale()), merged: map[string]mergedList{}}
 }
 
@@ -229,13 +230,13 @@ func (in *Insights) pulls(repos []string) (map[string]any, int) {
 	}
 	var first any
 	if !oldest.IsZero() {
-		first = Stamp(oldest)
+		first = twork.Stamp(oldest)
 	}
 	return map[string]any{"open": open, "reviewsWaiting": reviews, "oldestReview": first}, reviews
 }
 
 // items counts the open items of the user and those that closed on each day of the week. It also gives the count in progress.
-func (in *Insights) items(projects []Snap, w week) (map[string]any, int, error) {
+func (in *Insights) items(projects []twork.Snap, w week) (map[string]any, int, error) {
 	var progress, todo int
 	mine := map[string]bool{} // "store key|item id" of each item of the user
 	for _, p := range projects {

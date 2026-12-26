@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/adapter/signedfile"
 	"github.com/oversire/cli/internal/code/arbor"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/gitwatch"
@@ -90,8 +91,8 @@ func (c *cli) buildReviewRoutes(ctx context.Context, p *parts) error {
 		}
 		return nil
 	}}).Routes()...)
-	srv.Handle(work.NewCatchUpRoutes(catchUps(p.board, rows, reviews, status, jobOptions), cfg.Machine).Routes(ciFwd.Wrap)...)
-	srv.Handle(work.NewImageRoutes(p.board).Routes(ciFwd.Wrap)...)
+	srv.Handle(webserver.NewCatchUpRoutes(catchUps(p.board, rows, reviews, status, jobOptions), cfg.Machine).Routes(ciFwd.Wrap)...)
+	srv.Handle(webserver.NewImageRoutes(p.board, signedfile.New()).Routes(ciFwd.Wrap)...)
 	acts.Add(pullRequests(reviewServe{board: p.board, docs: p.feed, settings: prefs.book, acts: acts, itemOf: itemOf, landing: landing,
 		log: c.log}).Actions()...)
 	daemonExe, _ := os.Executable()

@@ -17,9 +17,11 @@ import (
 
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/adapter/signedfile"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	webserver "github.com/oversire/cli/internal/server"
 
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/settings"
@@ -401,7 +403,7 @@ func TestBuiltinPicture(t *testing.T) {
 	}
 	id := upload()
 	mux := http.NewServeMux()
-	for _, route := range work.NewImageRoutes(r.board).Routes(func(h http.HandlerFunc) http.HandlerFunc { return h }) {
+	for _, route := range webserver.NewImageRoutes(r.board, signedfile.New()).Routes(func(h http.HandlerFunc) http.HandlerFunc { return h }) {
 		mux.HandleFunc(route.Pattern, route.Handle)
 	}
 	get := func(path string) string {

@@ -14,6 +14,7 @@ import (
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
+	twork "github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
@@ -122,7 +123,7 @@ type Facts struct {
 	PRs        []prFact               `json:"prs"`
 	Runs       []runFact              `json:"runs"`
 	CI         string                 `json:"ci,omitempty"` // ok, running or failed
-	Sessions   []SessionFact          `json:"sessions"`
+	Sessions   []twork.SessionFact    `json:"sessions"`
 	Questions  []session.QuestionFact `json:"questions"`
 	Queue      *QueueFact             `json:"queue,omitempty"`
 	Orders     []orderFact            `json:"orders"`
@@ -170,13 +171,13 @@ func untracked(repo string) error { return action.NotAllowed("%s is not a repo o
 // ContextOptions are the parts of a Context. Queue, Sessions and Questions come from the daemon: their packages
 // import work.
 type ContextOptions struct {
-	Board     *Board
+	Board     *twork.Board
 	Docs      *docs.Book
-	Relations *Relations
+	Relations *twork.Relations
 	Repos     Repos          // the CI of a repo, for the failed jobs
 	Bindings  *binding.Index // the branch of a checkout
 	Queue     func(key string) (QueueFact, bool)
-	Sessions  func(key string) []SessionFact
+	Sessions  func(key string) []twork.SessionFact
 	Questions func(key string) []session.QuestionFact
 	Orders    fleet.Collection[wire.WorkOrder] // `work-orders`; the cloud writes it
 }
@@ -205,7 +206,7 @@ func (x *Context) read(ctx context.Context, c action.Call) (action.Answer, error
 		return action.Answer{}, action.NotAllowed("Give the key of an item, for example OVERSIRE-12.")
 	}
 	f := Facts{Key: key, SubItems: []wire.SubItemRow{}, Blockers: []string{}, Areas: []string{}, PRs: []prFact{}, Runs: []runFact{},
-		Sessions: append([]SessionFact{}, x.o.Sessions(key)...), Questions: append([]session.QuestionFact{}, x.o.Questions(key)...),
+		Sessions: append([]twork.SessionFact{}, x.o.Sessions(key)...), Questions: append([]session.QuestionFact{}, x.o.Questions(key)...),
 		Orders: []orderFact{}, Activity: []activityFact{}, Notes: []string{}}
 	for n := range f.Sessions {
 		f.Sessions[n].Message = shorten(f.Sessions[n].Message, factsText)
@@ -229,9 +230,9 @@ func (x *Context) read(ctx context.Context, c action.Call) (action.Answer, error
 	if !found && len(f.PRs) == 0 && len(f.Sessions) == 0 {
 		return action.Answer{}, action.NotAllowed("OverSire has no loaded item %s.", key)
 	}
-	var s Snap
+	var s twork.Snap
 	if found {
-		s = WithCategories(it.Project, b.Options().Settings.Now())
+		s = twork.WithCategories(it.Project, b.Options().Settings.Now())
 		x.item(ctx, &f, s, it)
 	}
 	x.branch(&f, s, it, found)
@@ -255,7 +256,7 @@ func (x *Context) read(ctx context.Context, c action.Call) (action.Answer, error
 		if !strings.EqualFold(of, key) {
 			continue
 		}
-		f.Orders = append(f.Orders, orderFact{ID: o.ID, State: o.State, Runner: o.Runner, CreatedAt: Stamp(o.CreatedAt),
+		f.Orders = append(f.Orders, orderFact{ID: o.ID, State: o.State, Runner: o.Runner, CreatedAt: twork.Stamp(o.CreatedAt),
 			Hold: holdText(o.Hold)})
 	}
 	slices.SortFunc(f.Orders, func(a, b orderFact) int {
@@ -325,7 +326,7 @@ func newestFirst(runs []wire.CIRun) {
 	slices.SortStableFunc(runs, func(a, b wire.CIRun) int { return cmp.Compare(b.UpdatedAt, a.UpdatedAt) })
 }
 
-func (x *Context) item(ctx context.Context, f *Facts, s Snap, it Item) {
+func (x *Context) item(ctx context.Context, f *Facts, s twork.Snap, it twork.Item) {
 	b := x.o.Board
 	row := s.Row(it.Item)
 	row.StatusID = "" // WorkFacts has no status id
@@ -359,7 +360,7 @@ func (x *Context) item(ctx context.Context, f *Facts, s Snap, it Item) {
 	x.activity(ctx, f, s, it)
 }
 
-func (x *Context) relations(ctx context.Context, f *Facts, it Item) {
+func (x *Context) relations(ctx context.Context, f *Facts, it twork.Item) {
 	b := x.o.Board
 	t, err := b.Tracker(ctx, it.Project.Summary.Ref.Account)
 	if err != nil {
@@ -400,7 +401,7 @@ func (x *Context) relations(ctx context.Context, f *Facts, it Item) {
 }
 
 // activity gives the timeline of the tracker. With none, it gives the changes that the reads saw.
-func (x *Context) activity(ctx context.Context, f *Facts, s Snap, it Item) {
+func (x *Context) activity(ctx context.Context, f *Facts, s twork.Snap, it twork.Item) {
 	b := x.o.Board
 	var list []provider.ActivityEntry
 	if t, err := b.Tracker(ctx, s.Summary.Ref.Account); err == nil {
@@ -418,16 +419,16 @@ func (x *Context) activity(ctx context.Context, f *Facts, s Snap, it Item) {
 	}
 	slices.SortStableFunc(list, func(a, b provider.ActivityEntry) int { return b.At.Compare(a.At) })
 	for _, e := range list[:min(len(list), factsActivity)] {
-		row := activityFact{At: Stamp(e.At), Text: e.Text, Actor: e.Actor}
+		row := activityFact{At: twork.Stamp(e.At), Text: e.Text, Actor: e.Actor}
 		if c := e.Change.Last; e.Change.Kind == "comments" && c != nil {
-			row = activityFact{At: Stamp(c.CreatedAt), Text: "Comment: " + shorten(c.Body, factsText), Actor: c.Author}
+			row = activityFact{At: twork.Stamp(c.CreatedAt), Text: "Comment: " + shorten(c.Body, factsText), Actor: c.Author}
 		}
 		f.Activity = append(f.Activity, row)
 	}
 }
 
 // branch comes from a checkout, then a pull request, then the template of the project.
-func (x *Context) branch(f *Facts, s Snap, it Item, found bool) {
+func (x *Context) branch(f *Facts, s twork.Snap, it twork.Item, found bool) {
 	if w, ok := x.o.Bindings.Get(f.Key); ok && w.Branch != "" {
 		f.Branch, f.BranchFrom = w.Branch, "checkout"
 	} else if len(f.PRs) > 0 {

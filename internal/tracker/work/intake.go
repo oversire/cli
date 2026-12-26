@@ -81,7 +81,7 @@ func (b *Board) loadNumbers(ctx context.Context, t source.IntakeTriager, s Snap,
 	}
 	found, err := t.IntakeNumbers(vendors.WithUser(ctx), s.Summary.Ref)
 	if err != nil {
-		b.o.Log.Warn("work: no intake numbers", "project", s.Summary.Identifier, "err", err)
+		b.o.Log.Warn("work: no intake numbers", "project", s.Summary.Identifier, "err", err) //nolint:sloglint // the line stays as it was
 		return
 	}
 	b.mu.Lock()

@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/oversire/cli/action"
+	twork "github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
@@ -21,17 +22,17 @@ const (
 
 // People joins the members of the trackers, the collaborators of the repos and the owner of the group machines.
 type People struct {
-	b        *Board
+	b        *twork.Board
 	docs     *docs.Book
 	repos    Repos
 	machines func() []wire.GroupMember
 
 	mu   sync.Mutex
-	kept map[string]MemberList // by store key of the project, or "*" for all
+	kept map[string]twork.MemberList // by store key of the project, or "*" for all
 }
 
-func NewPeople(b *Board, d *docs.Book, repos Repos, machines func() []wire.GroupMember) *People {
-	return &People{b: b, docs: d, repos: repos, machines: machines, kept: map[string]MemberList{}}
+func NewPeople(b *twork.Board, d *docs.Book, repos Repos, machines func() []wire.GroupMember) *People {
+	return &People{b: b, docs: d, repos: repos, machines: machines, kept: map[string]twork.MemberList{}}
 }
 
 // Actions gives the entries of the table.
@@ -95,13 +96,13 @@ func (p *People) of(ctx context.Context, project string) ([]wire.PersonDetail, e
 		if err != nil {
 			return nil, err
 		}
-		key, projects = s.Summary.Ref.StoreKey(), []Snap{s}
+		key, projects = s.Summary.Ref.StoreKey(), []twork.Snap{s}
 	}
 	now := p.b.Options().Now()
 	p.mu.Lock()
 	kept, ok := p.kept[key]
 	p.mu.Unlock()
-	if ok && now.Sub(kept.At) < MembersKept {
+	if ok && now.Sub(kept.At) < twork.MembersKept {
 		return kept.List, nil
 	}
 
@@ -173,7 +174,7 @@ func (p *People) of(ctx context.Context, project string) ([]wire.PersonDetail, e
 		}
 	}
 	p.mu.Lock()
-	p.kept[key] = MemberList{At: now, List: list}
+	p.kept[key] = twork.MemberList{At: now, List: list}
 	p.mu.Unlock()
 	return list, nil
 }
