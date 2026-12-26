@@ -15,6 +15,12 @@ import (
 
 const changeWindow = 2 * time.Minute // the changes of one item in this time are one notice
 
+// factKinds are the kinds of the rows that fact takes.
+var factKinds = []string{ //nolint:gochecknoglobals // a constant table
+	"ci.started", "ci.completed", "ci.stuck", "comment.created", "item.created", "item.state_changed", "item.updated",
+	"intake.created", "session.ended", "limits.warned", "limits.reached",
+}
+
 // itemDiff is the net change of one item in the window.
 type itemDiff struct {
 	start           time.Time
@@ -27,11 +33,11 @@ type itemDiff struct {
 }
 
 // facts makes the notices of new event rows. The caller holds mu.
-func (d *Desk) facts(events []event.Record, list work.NeedsList) {
+func (d *Desk) facts(rows []event.Row, list work.NeedsList) {
 	set := d.s.Settings()
 	var changed []string // the item keys with a change, in order
-	for _, e := range events {
-		if d.now().Sub(e.At) > fresh || muted(set, e.Item, "") {
+	for _, e := range rows {
+		if muted(set, e.Item, "") {
 			continue
 		}
 		if d.fact(set, e, list) && !slices.Contains(changed, e.Item) {
@@ -44,7 +50,7 @@ func (d *Desk) facts(events []event.Record, list work.NeedsList) {
 }
 
 // fact takes one row. It tells if the row changed its item: facts puts one notice for each such item.
-func (d *Desk) fact(set settings.Settings, e event.Record, list work.NeedsList) bool {
+func (d *Desk) fact(set settings.Settings, e event.Row, list work.NeedsList) bool {
 	switch e.Kind {
 	case "ci.started", "ci.completed", "ci.stuck":
 		d.ci(set, e)
@@ -57,7 +63,7 @@ func (d *Desk) fact(set settings.Settings, e event.Record, list work.NeedsList) 
 	case "intake.created":
 		d.intake(set, e)
 	case "session.ended":
-		if !waits(list, e.Item) && !muted(set, "", e.Machine) && e.ActorType != event.ActorHuman {
+		if !waits(list, e.Item) && !muted(set, "", e.Machine) && e.Actor.Type != event.ActorHuman {
 			d.done(set, e)
 		}
 	case "limits.warned", "limits.reached":
@@ -74,13 +80,14 @@ func waits(list work.NeedsList, item string, kinds ...work.NeedsKind) bool {
 }
 
 // ownWrite tells that the row is of the user or of an agent of the user: it gives no notice.
-func ownWrite(e event.Record, me string) bool {
-	return e.ActorType == event.ActorAgent || e.ActorType == event.ActorSystem || strings.EqualFold(e.Actor, me) ||
-		strings.HasPrefix(e.Via, "cli") || strings.HasPrefix(e.Via, "app") || strings.HasPrefix(e.Via, "web")
+func ownWrite(e event.Row, me string) bool {
+	by := e.Actor
+	return by.Type == event.ActorAgent || by.Type == event.ActorSystem || strings.EqualFold(by.Name, me) ||
+		strings.HasPrefix(by.Via, "cli") || strings.HasPrefix(by.Via, "app") || strings.HasPrefix(by.Via, "web")
 }
 
 // change adds the row to the net change of its item. It tells if the settings take the row.
-func (d *Desk) change(set settings.Settings, e event.Record) bool {
+func (d *Desk) change(set settings.Settings, e event.Row) bool {
 	it, ok := d.s.Item(e.Item)
 	if !ok || ownWrite(e, it.Me) {
 		return false
@@ -97,7 +104,7 @@ func (d *Desk) change(set settings.Settings, e event.Record) bool {
 }
 
 // take adds the row to the net change. It tells if the rules take the row. A row that they do not take changes nothing.
-func (c *itemDiff) take(rules settings.ItemNotices, it Item, e event.Record) bool {
+func (c *itemDiff) take(rules settings.ItemNotices, it Item, e event.Row) bool {
 	var p struct {
 		From, To string
 		Fields   []string
@@ -108,7 +115,7 @@ func (c *itemDiff) take(rules settings.ItemNotices, it Item, e event.Record) boo
 		if !rules.Comment.Takes(it.Mine) {
 			return false
 		}
-		c.comments, c.author, c.quote = c.comments+1, e.Actor, excerpt(e.Summary, 180)
+		c.comments, c.author, c.quote = c.comments+1, e.Actor.Name, excerpt(e.Summary, 180)
 	case "item.created":
 		return c.create(rules, it)
 	case "item.state_changed":
@@ -238,11 +245,11 @@ func (d *Desk) item(key string) {
 	d.put(n)
 }
 
-func (d *Desk) intake(set settings.Settings, e event.Record) {
+func (d *Desk) intake(set settings.Settings, e event.Row) {
 	name := strings.ToUpper(e.Project)
 	var p struct{ Intake, Title string }
 	if json.Unmarshal(e.Payload, &p) != nil || p.Intake == "" || !set.ItemNotices(name).Intake || set.Project(name).Muted ||
-		e.ActorType == event.ActorAgent {
+		e.Actor.Type == event.ActorAgent {
 		return
 	}
 	n := &notice{Notice: Notice{ID: ID("intake:" + name + "|" + p.Intake), Title: "＋ Intake · " + name,
@@ -252,7 +259,7 @@ func (d *Desk) intake(set settings.Settings, e event.Record) {
 	d.put(n)
 }
 
-func (d *Desk) done(set settings.Settings, e event.Record) {
+func (d *Desk) done(set settings.Settings, e event.Row) {
 	if !set.Notices.SessionDone || !set.ItemNotices(project(e.Item)).AgentDone {
 		return
 	}
@@ -267,7 +274,7 @@ func (d *Desk) done(set settings.Settings, e event.Record) {
 	d.put(n)
 }
 
-func (d *Desk) limit(e event.Record) {
+func (d *Desk) limit(e event.Row) {
 	var p struct{ Account string }
 	if json.Unmarshal(e.Payload, &p) != nil || p.Account == "" {
 		return
@@ -288,7 +295,7 @@ type ciEnd struct {
 }
 
 // ci makes the notice of a change of a CI run. The id of the row has the run id.
-func (d *Desk) ci(set settings.Settings, e event.Record) {
+func (d *Desk) ci(set settings.Settings, e event.Row) {
 	parts := strings.Split(e.ID, ":")
 	if len(parts) < 4 || e.Repo == "" {
 		return

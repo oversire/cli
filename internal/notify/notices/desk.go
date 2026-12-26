@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -55,6 +56,7 @@ type Sources struct {
 	Runs      func(ctx context.Context) []checks.VerifyRun // queued and running
 	State     func() fleet.StateOwner                      // who has the state of the automatic work
 	Flaky     func(repo, run string) bool                  // the daemon runs the failed run again
+	Log       *event.Log                                   // the event rows
 }
 
 const (
@@ -62,6 +64,7 @@ const (
 	keepFor   = 24 * time.Hour   // a notice of an event closes after this time
 	everyTick = 30 * time.Second
 	debounce  = time.Second
+	cursor    = "notify.notices" // the cursor of the desk in the event log. It must not change
 )
 
 // notice is one open notice.
@@ -91,9 +94,8 @@ type Desk struct {
 	rows    map[string]string    // needs key: the row id that the desk saw
 	held    map[string][]Button  // the buttons of the popover rows
 	changes map[string]*itemDiff // item key: the changes of the last 2 minutes
-	events  []event.Record
-	known   map[string]bool // the ids of the states that hold now, also of a closed notice
-	read    bool            // the desk read the states one time
+	known   map[string]bool      // the ids of the states that hold now, also of a closed notice
+	read    bool                 // the desk read the states one time
 	after   []func(context.Context, work.NeedsList)
 }
 
@@ -105,12 +107,25 @@ func NewDesk(s Sources, srv Server, now func() time.Time) *Desk {
 // After adds fn, which runs after each step with the rows that wait. Call it before Run.
 func (d *Desk) After(fn func(context.Context, work.NeedsList)) { d.after = append(d.after, fn) }
 
-// Events takes new event rows (events.Store.Subscribe). It does not block.
-func (d *Desk) Events(rows []event.Record) {
-	d.mu.Lock()
-	d.events = append(d.events, rows...)
-	d.mu.Unlock()
-	d.Wake()
+// Open makes the cursor of a new desk. Call it before the daemon takes rows: an older row gives no notice.
+func (d *Desk) Open(ctx context.Context) error {
+	_, _, err := d.s.Log.Unread(ctx, cursor, factKinds, d.now())
+	return err
+}
+
+// unread gives the rows of the facts that the desk did not take and that are fresh. taken moves the cursor past them.
+func (d *Desk) unread(ctx context.Context) (rows []event.Row, taken func()) {
+	warn := func(err error) {
+		if err != nil && ctx.Err() == nil {
+			slog.WarnContext(ctx, "notices: the event rows", "err", err)
+		}
+	}
+	rows, done, err := d.s.Log.Unread(ctx, cursor, factKinds, d.now().Add(-fresh))
+	if err != nil {
+		warn(err)
+		return nil, func() {}
+	}
+	return rows, func() { warn(done()) }
 }
 
 // Wake runs a step soon.
@@ -123,6 +138,7 @@ func (d *Desk) Wake() {
 
 // Run steps after each change and each 30 s, at most one time each second.
 func (d *Desk) Run(ctx context.Context) error {
+	defer d.s.Log.OnRows(func([]event.Row) { d.Wake() })()
 	tick := time.NewTicker(everyTick)
 	defer tick.Stop()
 	for {
@@ -144,10 +160,13 @@ func (d *Desk) Run(ctx context.Context) error {
 // Step reads the sources, and makes and closes the notices. A daemon that is not home has none.
 func (d *Desk) Step(ctx context.Context) {
 	if !d.s.Home() {
+		// A new home gives no notice of the rows from before.
+		_, taken := d.unread(ctx)
+		taken()
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.drop(slices.Collect(maps.Keys(d.open))...)
-		d.events, d.rows, d.known, d.read = nil, map[string]string{}, map[string]bool{}, false
+		d.rows, d.known, d.read = map[string]string{}, map[string]bool{}, false
 		return
 	}
 	list := d.s.Needs(ctx)
@@ -156,16 +175,16 @@ func (d *Desk) Step(ctx context.Context) {
 		questions = d.s.Questions(ctx)
 	}
 	states := d.states(ctx)
+	rows, taken := d.unread(ctx)
 
 	d.mu.Lock()
-	events := d.events
-	d.events = nil
 	d.needs(list, questions)
-	d.facts(events, list)
+	d.facts(rows, list)
 	d.keep(states)
 	d.expire()
 	d.read = true
 	d.mu.Unlock()
+	taken() // after the notices: a stop before this gives the rows again
 
 	for _, fn := range d.after {
 		fn(ctx, list)

@@ -110,7 +110,9 @@ func newRig(t *testing.T) *rig {
 		server.Route{Pattern: "POST /v1/group/requests/{id}/approve", Access: server.HostOnly, Handle: record},
 		server.Route{Pattern: "POST /v1/group/requests/{id}/deny", Access: server.HostOnly, Handle: record},
 	)
+	r.events = eventstest.Open(t, clock)
 	r.desk = notices.NewDesk(notices.Sources{
+		Log:       r.events.Log(),
 		Home:      func() bool { return r.home },
 		State:     func() wire.StateOwner { return r.state },
 		Settings:  func() settings.Settings { return r.set },
@@ -122,8 +124,6 @@ func newRig(t *testing.T) *rig {
 		Runs:      func(context.Context) []wire.VerifyRun { return r.runs },
 		Flaky:     func(_, run string) bool { return run == "9" },
 	}, r.srv, clock)
-	r.events = eventstest.Open(t, clock)
-	r.events.Subscribe(r.desk.Events)
 	return r
 }
 
@@ -264,6 +264,14 @@ func TestNotices(t *testing.T) {
 	r.step()
 	if len(r.desk.Page(shim.Viewer()).Notices) != 0 {
 		t.Fatalf("not home: %+v", r.desk.Page(shim.Viewer()))
+	}
+
+	// A new home gives no notice of the rows that it got before the move.
+	r.add(t, ciDraft("10", "failure"))
+	r.home = true
+	r.step()
+	if got := r.desk.Page(shim.Viewer()).Notices; len(got) != 0 {
+		t.Fatalf("new home: %+v", got)
 	}
 }
 
