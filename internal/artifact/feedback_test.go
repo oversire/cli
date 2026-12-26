@@ -402,6 +402,11 @@ func TestTakeConfirmSettles(t *testing.T) {
 	if d := delivery(t, e, "b2"); d.Error != "no prompt" {
 		t.Fatalf("a late confirm changed the batch: %+v", d)
 	}
+	// A prompt that ran delivers the queued batch: after a restart of the daemon the batch is queued again.
+	e.svc.Feedback().Settle(ctx, "oc", "b2", true, "")
+	if d := delivery(t, e, "b2"); d.State != artifact.ArtifactDeliveryDone || d.Path != artifact.ArtifactPathPlugin {
+		t.Fatalf("after the late prompt %+v", d)
+	}
 }
 
 // TestSendingResetsAtStart: a send that ran when the daemon stopped left the batch sending. Run sets it back to

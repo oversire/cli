@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -168,6 +169,32 @@ func TestPutReanchorsComments(t *testing.T) {
 	if got := syncs.Load(); got != 1 {
 		t.Fatalf("%d runs after a put with no change, want 1", got)
 	}
+}
+
+// TestPullReanchorsComments: a pull of a new version makes the daemon find each thread of the older versions in
+// that version.
+func TestPullReanchorsComments(t *testing.T) {
+	e := newEnv(t, 0)
+	e.svc.SetAccounts(fakeAccounts{"h1": "btd"})
+	pull := func(page string) {
+		t.Helper()
+		dir := filepath.Join(e.root, "inbox", "acme-142.flow")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(page), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.svc.Pull(context.Background(), artifact.ArtifactPull{Link: "https://claude.ai/artifact/S3tD", Tickets: []string{"ACME-142"}, Name: "flow", Dir: dir, Session: "h1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pull(pageV1)
+	rec, _ := e.svc.Book().ByName("flow")
+	com := openComment(t, e, rec.ID, 1, "a")
+	pull(pageV2)
+	want := map[string]artifacts.AnchorStatus{com.ID + "@v2": artifacts.AnchorSame}
+	await(t, func() bool { return maps.Equal(statuses(t, e.comments, rec.ID), want) })
 }
 
 // TestSnapshotReanchors: a snapshot of a new version runs the check. A snapshot with no change does not: only the

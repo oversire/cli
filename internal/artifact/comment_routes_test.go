@@ -420,6 +420,23 @@ func TestCommentEvents(t *testing.T) {
 	}
 }
 
+// TestPersonReplyEvents: the answer of a person to a thread writes the row of a new comment, with its thread.
+// Only the answer of an agent writes artifact.comment.replied.
+func TestPersonReplyEvents(t *testing.T) {
+	e := newEnv(t, 0)
+	rec := putPage(t, e, "ui-preview")
+	api(t, e, http.MethodPost, "/v1/artifacts/"+rec.ID+"/comments", `{"oid":"cta-start","text":"A thread."}`, "claude s1")
+	before := len(e.events.rows)
+	if w := api(t, e, http.MethodPost, "/v1/artifact-comments/c1/reply", `{"text":"Done."}`, ""); w.Code != http.StatusCreated {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	rows := e.events.rows[before:]
+	if len(rows) != 1 || rows[0].Kind != "artifact.comment.added" || rows[0].ActorType != event.ActorHuman ||
+		rows[0].Summary != "Added a reply (element) on ui-preview v1 of ACME-142" || !strings.Contains(string(rows[0].Payload), `"parent":"c1"`) {
+		t.Fatalf("rows %+v", rows)
+	}
+}
+
 // TestCommentNewSnapshotTooLarge: the add of a comment takes a copy of the DOM of 2 MiB at most. A copy of one byte
 // more is refused, and a copy on a reply too. The answer and the list never hold the copy.
 func TestCommentNewSnapshotTooLarge(t *testing.T) {
