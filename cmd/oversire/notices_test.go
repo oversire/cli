@@ -53,20 +53,20 @@ func TestNoticeCommands(t *testing.T) {
 		Problems: func() []wire.Problem { return nil },
 		Joins:    func() []fleet.Pending { return nil },
 		Runs:     func(context.Context) []wire.VerifyRun { return nil },
-	}, srv, now)
+	}, webserver.NewNotifyClients(srv), now)
 	empty := func() map[string][]wire.CIRun { return nil }
 	light := statuslight.NewLight(statuslight.Sources{Needs: needs, Runs: empty, Ignored: func() map[string]wire.IgnoredFailure { return nil },
 		Tests:   func(context.Context) []wire.VerifyRun { return nil },
 		Limits:  func() wire.AgentAccountsPage { return wire.AgentAccountsPage{} },
 		Problem: func() int { return 0 }, Unread: func() int { return 0 },
-		Shots: func() int { return 0 }}, srv, now)
+		Shots: func() int { return 0 }}, webserver.NewNotifyClients(srv), now)
 	pop := popover.New(popover.Sources{Needs: needs, Runs: empty, Sessions: func(context.Context) []wire.DaemonSession { return nil },
 		Projects: func() []work.Snap { return nil }, Lanes: func() []wire.QueueLane { return nil }, Plans: func() int { return 0 },
 		Accounts: func() wire.AgentAccountsPage { return wire.AgentAccountsPage{} }, Pace: func() wire.PacePage { return wire.PacePage{} },
 		Keep: desk.Keep}, now)
 	same := func(h http.HandlerFunc) http.HandlerFunc { return h }
 	mux := http.NewServeMux()
-	for _, routes := range [][]server.Route{desk.Routes(same), light.Routes(same), pop.Routes(same), webserver.NewHandoffs(now).Routes(),
+	for _, routes := range [][]server.Route{desk.Routes(srv.Do, same), light.Routes(same), pop.Routes(same), webserver.NewHandoffs(now).Routes(),
 		webserver.NewOpenRoutes(openin.Folders{Machine: "mbp", GOOS: "plan9", Logs: t.TempDir()}).Routes()} {
 		for _, r := range routes {
 			mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {

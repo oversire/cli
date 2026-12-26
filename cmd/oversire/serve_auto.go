@@ -689,6 +689,7 @@ type noticesServe struct {
 // serveNotices adds the routes and gives the task of the notice desk.
 func (d noticesServe) serveNotices() func(context.Context) error {
 	needsNow := d.rows.List
+	clients := webserver.NewNotifyClients(d.srv)
 	desk := notices.NewDesk(notices.Sources{
 		Home:      func() bool { _, _, home := d.store.MirrorHome(); return home },
 		Settings:  d.settings,
@@ -700,7 +701,7 @@ func (d noticesServe) serveNotices() func(context.Context) error {
 		Runs:      d.openVerifyRuns,
 		State:     d.state,
 		Flaky:     d.takesAgain,
-	}, d.srv, time.Now)
+	}, clients, time.Now)
 	light := statuslight.NewLight(statuslight.Sources{
 		Needs: needsNow, Runs: d.repoRuns, Ignored: d.ignored, Tests: d.openVerifyRuns, Limits: d.accounts.Page,
 		Problem: func() int { return len(d.problems.Open()) },
@@ -721,11 +722,11 @@ func (d noticesServe) serveNotices() func(context.Context) error {
 			}
 			return n
 		},
-	}, d.srv, time.Now)
+	}, clients, time.Now)
 	d.snaps.OnChange(desk.Wake)
 	desk.After(light.Update)
-	d.srv.OnScreen(desk.Screen)
-	d.srv.OnScreen(light.Screen)
+	clients.OnScreen(desk.Screen)
+	clients.OnScreen(light.Screen)
 	d.events.Subscribe(desk.Events)
 
 	pop := popover.New(popover.Sources{
@@ -761,7 +762,7 @@ func (d noticesServe) serveNotices() func(context.Context) error {
 		},
 		Drafts: filepath.Join(d.artifacts, "drafts"), Logs: filepath.Join(d.data, "logs")}
 
-	d.srv.Handle(desk.Routes(d.wrap)...)
+	d.srv.Handle(desk.Routes(d.srv.Do, d.wrap)...)
 	d.srv.Handle(light.Routes(d.wrap)...)
 	d.srv.Handle(pop.Routes(d.wrap)...)
 	d.srv.Handle(webserver.NewHandoffs(time.Now).Routes()...)

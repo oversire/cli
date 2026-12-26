@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/internal/notify"
 	"github.com/oversire/cli/statuslight"
 	"github.com/oversire/cli/wire"
 )
@@ -13,7 +13,7 @@ import (
 type screens struct{ frames []wire.StatusLight }
 
 // Screens gives a shim and a page of /v1/stream, which takes no light.
-func (s *screens) Screens() []server.Screen { return []server.Screen{{ID: 1}, {ID: 2, Stream: true}} }
+func (s *screens) Screens() []notify.Screen { return []notify.Screen{{ID: 1}, {ID: 2, Stream: true}} }
 
 func (s *screens) SendScreen(_ uint64, msg any) bool {
 	s.frames = append(s.frames, msg.(wire.StatusLightFrame).Light)
@@ -77,12 +77,12 @@ func TestStatusLight(t *testing.T) {
 			}, srv, func() time.Time { return now })
 			list := wire.NeedsList{Rows: tc.rows}
 			// A screen gets the light at each change, and a new screen gets the last one.
-			light.Screen(server.Screen{ID: 1})
-			light.Screen(server.Screen{ID: 2, Stream: true})
+			light.Screen(notify.Screen{ID: 1})
+			light.Screen(notify.Screen{ID: 2, Stream: true})
 			light.Update(context.Background(), list)
 			light.Update(context.Background(), list)
-			light.Screen(server.Screen{ID: 1})
-			light.Screen(server.Screen{ID: 2, Stream: true})
+			light.Screen(notify.Screen{ID: 1})
+			light.Screen(notify.Screen{ID: 2, Stream: true})
 			if len(srv.frames) != 2 || srv.frames[0] != tc.want || srv.frames[1] != tc.want {
 				t.Fatalf("got %+v", srv.frames)
 			}

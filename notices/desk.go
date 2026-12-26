@@ -15,17 +15,20 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/notify"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
-// Server is the part of server.Server that the desk uses.
+// Server gives the desk the clients of the daemon.
 type Server interface {
-	Screens() []server.Screen
+	Screens() []notify.Screen
 	SendScreen(id uint64, msg any) bool
-	Do(ctx context.Context, by server.Caller, method, path string, body []byte) (int, []byte)
 }
+
+// Run runs the call of a button as the person who pressed it. Its error goes to the caller as it is.
+type Run func(ctx context.Context, method, path string, body []byte) error
 
 // Item is what a notice tells about an item.
 type Item struct {
@@ -68,7 +71,7 @@ type notice struct {
 	hold    bool   // a state that only keeps an open notice, and opens none
 }
 
-func (n *notice) view(c server.Caller) wire.Notice {
+func (n *notice) view(c notify.Viewer) wire.Notice {
 	out := n.Notice
 	out.Buttons = View(c, n.ID, n.buttons)
 	return out
@@ -198,7 +201,7 @@ func (d *Desk) put(n *notice) {
 // send gives the notice to the best screen that shows notices. The caller holds mu.
 func (d *Desk) send(n *notice) {
 	screens := d.srv.Screens()
-	i := slices.IndexFunc(screens, func(s server.Screen) bool { return s.Notices })
+	i := slices.IndexFunc(screens, func(s notify.Screen) bool { return s.Notices })
 	if i < 0 {
 		return
 	}
@@ -206,13 +209,13 @@ func (d *Desk) send(n *notice) {
 	if n.sent != 0 && n.sent != to.ID {
 		d.srv.SendScreen(n.sent, wire.NoticeRemovedFrame{Type: wire.FrameNoticeRemoved, IDs: []string{n.ID}})
 	}
-	if d.srv.SendScreen(to.ID, wire.NoticeFrame{Type: wire.FrameNotice, Notice: n.view(to.Caller)}) {
+	if d.srv.SendScreen(to.ID, wire.NoticeFrame{Type: wire.FrameNotice, Notice: n.view(to.Viewer)}) {
 		n.sent = to.ID
 	}
 }
 
-// Screen gives a client that can show notices the fresh ones that nobody got (server.Server.OnScreen).
-func (d *Desk) Screen(s server.Screen) {
+// Screen gives a client that can show notices the fresh ones that nobody got (server.NotifyClients.OnScreen).
+func (d *Desk) Screen(s notify.Screen) {
 	if !s.Notices {
 		return
 	}
@@ -276,7 +279,7 @@ type refused struct {
 func (e *refused) Error() string { return e.msg }
 
 // Press runs one button of a notice or of a popover row for the person by.
-func (d *Desk) Press(ctx context.Context, by server.Caller, id string, p wire.NoticePress) error {
+func (d *Desk) Press(ctx context.Context, by notify.Viewer, run Run, id string, p wire.NoticePress) error {
 	d.mu.Lock()
 	var buttons []Button
 	n := d.open[id]
@@ -294,7 +297,7 @@ func (d *Desk) Press(ctx context.Context, by server.Caller, id string, p wire.No
 	}
 	b := buttons[i]
 	switch {
-	case by.ReadOnly() && !b.Answers:
+	case by.ReadOnly && !b.Answers:
 		return &refused{http.StatusForbidden, "This browser can only read and answer."}
 	case b.Input != "" && strings.TrimSpace(p.Text) == "":
 		return &refused{http.StatusBadRequest, "Write a text."}
@@ -314,12 +317,8 @@ func (d *Desk) Press(ctx context.Context, by server.Caller, id string, p wire.No
 	} else {
 		body = []byte("{}")
 	}
-	if status, out := d.srv.Do(ctx, by, b.Run.Method, b.Run.Path, body); status >= http.StatusMultipleChoices {
-		var e struct {
-			Error string `json:"error"`
-		}
-		_ = json.Unmarshal(out, &e)
-		return &refused{status, cmp.Or(e.Error, http.StatusText(status))}
+	if err := run(ctx, b.Run.Method, b.Run.Path, body); err != nil {
+		return err
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -330,8 +329,8 @@ func (d *Desk) Press(ctx context.Context, by server.Caller, id string, p wire.No
 	return nil
 }
 
-// Page gives the open notices with the buttons of the caller, the newest first.
-func (d *Desk) Page(c server.Caller) wire.NoticesPage {
+// Page gives the open notices with the buttons of the viewer, the newest first.
+func (d *Desk) Page(c notify.Viewer) wire.NoticesPage {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	out := wire.NoticesPage{Notices: []wire.Notice{}}
@@ -352,8 +351,9 @@ func (d *Desk) Test() bool {
 	return n.sent != 0
 }
 
-// Routes gives the notice routes. wrap sends the call of a member to the home.
-func (d *Desk) Routes(wrap func(http.HandlerFunc) http.HandlerFunc) []server.Route {
+// Routes gives the notice routes. do runs a request of this daemon, and wrap sends the call of a member to the home.
+func (d *Desk) Routes(do func(ctx context.Context, by server.Caller, method, path string, body []byte) (int, []byte),
+	wrap func(http.HandlerFunc) http.HandlerFunc) []server.Route {
 	press := func(w http.ResponseWriter, r *http.Request) {
 		if strings.TrimSpace(r.Header.Get(server.AgentHeader)) != "" {
 			server.WriteError(w, http.StatusForbidden, "A person presses a notice button.")
@@ -364,7 +364,18 @@ func (d *Desk) Routes(wrap func(http.HandlerFunc) http.HandlerFunc) []server.Rou
 			return
 		}
 		by, _ := server.CallerFrom(r.Context())
-		if err := d.Press(r.Context(), by, r.PathValue("id"), p); err != nil {
+		run := func(ctx context.Context, method, path string, body []byte) error {
+			status, out := do(ctx, by, method, path, body)
+			if status < http.StatusMultipleChoices {
+				return nil
+			}
+			var e struct {
+				Error string `json:"error"`
+			}
+			_ = json.Unmarshal(out, &e)
+			return &refused{status, cmp.Or(e.Error, http.StatusText(status))}
+		}
+		if err := d.Press(r.Context(), by.Viewer(), run, r.PathValue("id"), p); err != nil {
 			status := http.StatusInternalServerError
 			if e, ok := err.(*refused); ok {
 				status = e.status
@@ -377,7 +388,7 @@ func (d *Desk) Routes(wrap func(http.HandlerFunc) http.HandlerFunc) []server.Rou
 	return []server.Route{
 		{Pattern: "GET /v1/notices", Access: server.Member, Handle: wrap(func(w http.ResponseWriter, r *http.Request) {
 			c, _ := server.CallerFrom(r.Context())
-			server.WriteJSON(w, http.StatusOK, d.Page(c))
+			server.WriteJSON(w, http.StatusOK, d.Page(c.Viewer()))
 		})},
 		{Pattern: "POST /v1/notices/{id}/press", Access: server.Member,
 			Handle: wrap(server.RefuseDaemonUnlessForwarded("A daemon does not press a notice button.", press))},

@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/internal/notify"
 	"github.com/oversire/cli/wire"
 )
 
@@ -77,10 +77,10 @@ func ID(raw string) string {
 
 // View gives the buttons that the caller gets for the notice or the row id. A "Read and answer" browser gets
 // only the buttons that open a page or answer a question.
-func View(c server.Caller, id string, buttons []Button) []wire.NoticeButton {
+func View(c notify.Viewer, id string, buttons []Button) []wire.NoticeButton {
 	out := []wire.NoticeButton{}
 	for _, b := range buttons {
-		if b.Run != nil && (c.ReadOnly() && !b.Answers || b.HomeOnly && !c.Loopback) {
+		if b.Run != nil && (c.ReadOnly && !b.Answers || b.HomeOnly && !c.Loopback) {
 			continue
 		}
 		v := wire.NoticeButton{ID: b.ID, Label: b.Label, Route: b.Route, Destructive: b.Destructive}

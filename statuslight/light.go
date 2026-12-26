@@ -12,6 +12,7 @@ import (
 
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/notify"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -31,9 +32,9 @@ type Sources struct {
 	Shots   func() int // the screenshots that wait in the snap baskets
 }
 
-// Server is the part of server.Server that the light uses.
+// Server gives the light the clients of the daemon.
 type Server interface {
-	Screens() []server.Screen
+	Screens() []notify.Screen
 	SendScreen(id uint64, msg any) bool
 }
 
@@ -150,8 +151,8 @@ func (l *Light) Update(ctx context.Context, list wire.NeedsList) {
 	}
 }
 
-// Screen gives a client the light that the other ones have (server.Server.OnScreen).
-func (l *Light) Screen(s server.Screen) {
+// Screen gives a client the light that the other ones have (server.NotifyClients.OnScreen).
+func (l *Light) Screen(s notify.Screen) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.last != nil && !s.Stream {
