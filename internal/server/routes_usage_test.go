@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
@@ -337,7 +338,7 @@ func TestTieRouteForwardsToHome(t *testing.T) {
 	homeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.Method == http.MethodPost {
 			b, _ := io.ReadAll(req.Body)
-			gotBody, gotAgent, gotVia, gotType = string(b), req.Header.Get(server.AgentHeader), req.Header.Get(server.ViaHeader),
+			gotBody, gotAgent, gotVia, gotType = string(b), req.Header.Get(app.AgentHeader), req.Header.Get(server.ViaHeader),
 				req.Header.Get("Content-Type")
 			req.Body = io.NopCloser(bytes.NewReader(b))
 		}
@@ -361,7 +362,7 @@ func TestTieRouteForwardsToHome(t *testing.T) {
 	post := func(base string) (int, usage.AgentSpanTieResult) {
 		req, _ := http.NewRequest(http.MethodPost, base+"/v1/spans/ties", bytes.NewBufferString(body))
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set(server.AgentHeader, "claude/s2")
+		req.Header.Set(app.AgentHeader, "claude/s2")
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)

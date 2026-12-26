@@ -20,6 +20,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/notify"
@@ -592,7 +593,7 @@ func TestShimSocket(t *testing.T) {
 	rctx, rdone := context.WithTimeout(ctx, 30*time.Second)
 	defer rdone()
 	_, _, err := remote.Read(rctx)
-	if websocket.CloseStatus(err) != CloseRevoked {
+	if websocket.CloseStatus(err) != app.CloseRevoked {
 		t.Fatal("revoke:", err)
 	}
 	waitClients(t, f.s, 1)

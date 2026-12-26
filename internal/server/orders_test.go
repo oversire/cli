@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/orders"
@@ -261,7 +262,7 @@ func TestOrderAccess(t *testing.T) {
 		want   []string // one for each of ops
 	}{
 		{"loopback CLI", orderCaller{}, every(runs)},
-		{"agent on loopback", orderCaller{headers: []string{server.AgentHeader, "claude"}}, every(runs)},
+		{"agent on loopback", orderCaller{headers: []string{app.AgentHeader, "claude"}}, every(runs)},
 		{"loopback browser", orderCaller{headers: web}, every(runs)},
 		{"loopback browser of another origin", orderCaller{headers: []string{"Origin", "http://evil.test", server.CSRFHeader, "1"}}, every("403 origin not allowed")},
 		{"loopback browser with no CSRF header", orderCaller{headers: web[:2]}, every("403 the request needs the header X-OverSire-CSRF")},
@@ -271,7 +272,7 @@ func TestOrderAccess(t *testing.T) {
 		{"paired app", bearer("app"), every(runs)},
 		{"paired CLI", bearer("cli"), every(runs)},
 		{"daemon of the group, read right", bearer("member"), member},
-		{"agent of a daemon of the group", bearer("member", server.AgentHeader, "claude"), member},
+		{"agent of a daemon of the group", bearer("member", app.AgentHeader, "claude"), member},
 		{"daemon of home, write right", bearer("home"), every(runs)},
 		{"unknown credential", bearer("nope"), every(noAuth)},
 		{"no credential", orderCaller{tail: true}, every(noAuth)},

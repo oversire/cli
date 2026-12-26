@@ -96,8 +96,6 @@ func RefuseDaemonUnlessHome(home func() string, msg string, next http.HandlerFun
 
 // The headers that carry who calls across a forward from a member daemon to home.
 const (
-	// AgentHeader marks a call of an AI agent. The CLI sets it from the env of the agent session; the value names the agent.
-	AgentHeader = "X-OverSire-Agent"
 	// ViaHeader is cli@<machine> on a request that a member forwards for its own CLI.
 	ViaHeader = "X-OverSire-Via"
 	// ForwardedHeader marks a request that a member daemon sent to home.
@@ -114,7 +112,7 @@ const CSRFHeader = "X-OverSire-CSRF"
 // HumanOnly answers 403 with msg when the request has the agent header. Else it calls next.
 func HumanOnly(msg string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get(AgentHeader) != "" {
+		if r.Header.Get(app.AgentHeader) != "" {
 			WriteError(w, http.StatusForbidden, msg)
 			return
 		}
@@ -186,7 +184,7 @@ func WhoCalls(r *http.Request, self string) event.Actor {
 	if w.Via == "" {
 		w.Via = "app@" + w.Machine
 	}
-	if v := strings.TrimSpace(r.Header.Get(AgentHeader)); v != "" {
+	if v := strings.TrimSpace(r.Header.Get(app.AgentHeader)); v != "" {
 		if runes := []rune(v); len(runes) > maxAgentName {
 			v = string(runes[:maxAgentName-1]) + "…"
 		}

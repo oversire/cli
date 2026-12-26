@@ -16,8 +16,8 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
-	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 )
 
@@ -331,7 +331,7 @@ func (t *eventTail) socket(ctx context.Context) (connected bool, err error) {
 		done()
 		if err != nil {
 			var end websocket.CloseError
-			if errors.As(err, &end) && (end.Code == websocket.StatusPolicyViolation || end.Code == webserver.CloseRevoked) {
+			if errors.As(err, &end) && (end.Code == websocket.StatusPolicyViolation || end.Code == app.CloseRevoked) {
 				return true, &exitError{1, errors.New(end.Reason)}
 			}
 			return connected, fmt.Errorf("read the stream: %w", err)
@@ -399,7 +399,7 @@ func (t *eventTail) subscribe(ctx context.Context, conn *websocket.Conn, epoch s
 	if t.epoch == "" {
 		t.epoch, t.cursor = epoch, head
 	}
-	sub, err := json.Marshal(webserver.FeedSub{Sub: t.topics, After: &t.cursor, Epoch: t.epoch})
+	sub, err := json.Marshal(app.FeedSub{Sub: t.topics, After: &t.cursor, Epoch: t.epoch})
 	if err != nil {
 		return fmt.Errorf("encode the topics: %w", err)
 	}

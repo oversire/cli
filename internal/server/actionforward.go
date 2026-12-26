@@ -22,8 +22,6 @@ const (
 	// homeWait is the longest wait for the answer of home. It is longer than actionWait, so home answers first, and
 	// shorter than the timeout of the CLI.
 	homeWait = 95 * time.Second
-	// MaxCallBody is the largest body of a call and of its answer.
-	MaxCallBody = 16 << 20
 )
 
 // CallError is a call that got no result. Status is the status for the caller. There is no retry: a change must not
@@ -89,14 +87,14 @@ func (f *ActionForward) Do(ctx context.Context, id string, r app.ActionRequest) 
 	req.Header.Set(ForwardedHeader, "1")
 	req.Header.Set(ViaHeader, "cli@"+f.g.Self().Machine)
 	if r.Agent != "" {
-		req.Header.Set(AgentHeader, r.Agent)
+		req.Header.Set(app.AgentHeader, r.Agent)
 	}
 	resp, err := f.client.Do(req)
 	if err != nil {
 		return none, f.failed(ctx, err, home)
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, MaxCallBody))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, app.MaxCallBody))
 	if err != nil {
 		return none, f.failed(ctx, err, home)
 	}

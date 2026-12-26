@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/notify"
 	"github.com/oversire/cli/internal/notify/notices"
 )
@@ -47,7 +48,7 @@ type callAnswer struct {
 func (e *callAnswer) Error() string { return e.text }
 
 func (n noticeRoutes) press(w http.ResponseWriter, r *http.Request) {
-	if strings.TrimSpace(r.Header.Get(AgentHeader)) != "" {
+	if strings.TrimSpace(r.Header.Get(app.AgentHeader)) != "" {
 		WriteError(w, http.StatusForbidden, "A person presses a notice button.")
 		return
 	}

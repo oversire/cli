@@ -6,6 +6,12 @@ import (
 	"strings"
 )
 
+// AgentHeader marks a call of an AI agent. The CLI sets it from the env of the agent session; the value names the agent.
+const AgentHeader = "X-OverSire-Agent"
+
+// MaxCallBody is the largest body of a call and of its answer.
+const MaxCallBody = 16 << 20
+
 // One entry of the table of actions. command holds the command words, for example item status. humanOnly: each
 // agent is refused. homeOnly: only from the home machine. appOnly: why only a page runs it.
 //

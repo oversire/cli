@@ -18,6 +18,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/store"
 )
@@ -457,7 +458,7 @@ func sameJSON(t *testing.T, name string, want, got []byte) {
 
 func TestContractFixtures(t *testing.T) {
 	for kind, frame := range map[string]any{
-		"feed-sub": &FeedSub{}, "feed-head": &Head{}, "feed-hello": &helloFrame{}, "feed-event": &eventFrame{},
+		"feed-sub": &app.FeedSub{}, "feed-head": &Head{}, "feed-hello": &helloFrame{}, "feed-event": &eventFrame{},
 		"feed-state": &stateFrame{}, "feed-live": &seqFrame{}, "feed-pong": &seqFrame{}, "feed-gap": &gapFrame{},
 		"web-report": &WebReport{}, "web-reports": &WebReports{},
 	} {

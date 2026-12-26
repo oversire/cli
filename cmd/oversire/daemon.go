@@ -18,11 +18,11 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/cli/ticket"
 	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/flow/worker"
-	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
@@ -92,7 +92,7 @@ var clientTransport = func() http.RoundTripper { //nolint:gochecknoglobals // on
 func (d daemonClient) authorize(req *http.Request) {
 	obs.Inject(req.Context(), req.Header)
 	if d.agent != "" {
-		req.Header.Set(webserver.AgentHeader, d.agent)
+		req.Header.Set(app.AgentHeader, d.agent)
 	}
 	if d.token != "" {
 		req.Header.Set("Authorization", "Bearer "+d.token)

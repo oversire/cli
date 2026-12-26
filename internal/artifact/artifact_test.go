@@ -880,7 +880,7 @@ func TestRoutes(t *testing.T) {
 	}
 	w = httptest.NewRecorder()
 	r = httptest.NewRequest(http.MethodPost, "/v1/artifacts/"+rec.ID+"/publish", nil)
-	r.Header.Set(webserver.AgentHeader, "cli")
+	r.Header.Set(app.AgentHeader, "cli")
 	mux.ServeHTTP(w, r)
 	ans = artifact.ArtifactAnswer{}
 	if err := json.Unmarshal(w.Body.Bytes(), &ans); err != nil || ans.Next.Next != "done" {

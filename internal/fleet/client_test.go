@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 
@@ -273,7 +274,7 @@ func TestPairAndRevokeWriteRows(t *testing.T) {
 	n.local(t, http.MethodDelete, "/v1/group/devices/"+byApproval.Credential.DeviceID, nil, nil)
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, n.net.URL+"/v1/group/leave", nil)
 	req.Header.Set("Authorization", "Bearer "+byCode.Credential.Token)
-	req.Header.Set(webserver.AgentHeader, "claude/s1")
+	req.Header.Set(app.AgentHeader, "claude/s1")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatal(resp, err)

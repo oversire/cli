@@ -23,7 +23,7 @@ func api(t *testing.T, e *env, method, path, body, agent string) *httptest.Respo
 	t.Helper()
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set(webserver.AgentHeader, agent)
+	r.Header.Set(app.AgentHeader, agent)
 	r = r.WithContext(webserver.WithCaller(r.Context(), webserver.Caller{Loopback: true}))
 	w := httptest.NewRecorder()
 	v1Mux(e).ServeHTTP(w, r)

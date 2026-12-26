@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
 )
 
@@ -68,7 +69,7 @@ func TestOnMember(t *testing.T) {
 		{"offline", "GET", "/v1/remote/x?machine=off", full, 502, "off does not answer.", false},
 		{"too-slow", "GET", "/v1/remote/slow?machine=mini", full, 502, "mini does not answer.", true},
 		{"old-member", "GET", "/v1/remote/x?machine=old", full, 409, "Update oversire on old.", false},
-		{"agent-write", "POST", "/v1/remote/x?machine=mini", with(full, AgentHeader, "claude"), 403, "agent", false},
+		{"agent-write", "POST", "/v1/remote/x?machine=mini", with(full, app.AgentHeader, "claude"), 403, "agent", false},
 		{"socket", "GET", "/v1/remote/x?machine=mini", with(with(full, "Upgrade", "websocket"), "Connection", "Upgrade"), 400, "socket", false},
 	} {
 		header := tc.header

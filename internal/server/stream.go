@@ -12,6 +12,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 )
 
@@ -121,21 +122,6 @@ func (s *Stream) Head(ctx context.Context) (Head, error) {
 	return Head{Epoch: s.log.Epoch(), Boot: s.signals.boot, Head: head, State: s.signals.revisions()}, nil
 }
 
-// What the client reads. A new one replaces the old one. A topic is item/<KEY> (the item or its parent),
-// session/<id>, project/<KEY>, machine/<name>, kind/<kind>, kind/<domain>.* or kind/*. A bad topic closes the
-// socket with 1008.
-//
-//contract:stream
-type FeedSub struct {
-	Sub []string `json:"sub" contract:"maxItems=200"`
-	// Start after this row. Absent: start at the head.
-	After *int64 `json:"after,omitempty" contract:"minimum=0"` // nil: the head
-	// The epoch of after.
-	Epoch string `json:"epoch,omitempty"`
-	// The client wants state frames.
-	State bool `json:"state,omitempty"`
-}
-
 // The frames of the daemon.
 const (
 	frameHello = "hello"
@@ -240,7 +226,7 @@ func (c *Client) Send(msg []byte) bool {
 type socket struct {
 	stream *Stream
 	conn   *websocket.Conn
-	subs   chan FeedSub
+	subs   chan app.FeedSub
 	pings  chan struct{}
 
 	frames <-chan event.Frame // nil with no topic
@@ -257,7 +243,7 @@ func (s *Stream) Serve(ctx context.Context, conn *websocket.Conn, c *Client, onT
 	ctx, cancel := context.WithCancel(ctx)
 	wake, unwatch := s.signals.watch()
 	defer unwatch()
-	l := &socket{stream: s, conn: conn, subs: make(chan FeedSub), pings: make(chan struct{}, 1), stop: func() {}}
+	l := &socket{stream: s, conn: conn, subs: make(chan app.FeedSub), pings: make(chan struct{}, 1), stop: func() {}}
 	head, err := s.Head(ctx)
 	if err == nil {
 		l.place, l.seen = head.Head, maps.Clone(head.State)
@@ -300,7 +286,7 @@ func (l *socket) read(ctx context.Context, onText func([]byte)) error {
 		}
 		var m struct {
 			Type string `json:"type"`
-			FeedSub
+			app.FeedSub
 		}
 		if err := json.Unmarshal(data, &m); err != nil {
 			return l.refuse("the message is not JSON of the stream")
@@ -354,7 +340,7 @@ func (l *socket) write(ctx context.Context, c *Client, wake <-chan struct{}, rea
 }
 
 // subscribe replaces the topics. A cursor of a different event log gives a gap.
-func (l *socket) subscribe(ctx context.Context, sub FeedSub) error {
+func (l *socket) subscribe(ctx context.Context, sub app.FeedSub) error {
 	l.stop()
 	l.frames, l.stop, l.live, l.state = nil, func() {}, false, sub.State
 	if len(sub.Sub) > maxTopics {

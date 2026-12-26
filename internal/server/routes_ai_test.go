@@ -18,6 +18,7 @@ import (
 
 	"github.com/oversire/cli/internal/adapter/aiapi"
 	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
@@ -101,7 +102,7 @@ func TestAIActions(t *testing.T) {
 			} else {
 				var header []string
 				if tc.agent {
-					header = []string{server.AgentHeader, "claude s1"}
+					header = []string{app.AgentHeader, "claude s1"}
 				}
 				w := callRoutes(routes, loopback, "PUT", "/v1/ai/key", tc.body, header...)
 				if w.Code != tc.code {

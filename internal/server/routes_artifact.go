@@ -76,7 +76,7 @@ func (h *ArtifactRoutes) newRoute(w http.ResponseWriter, r *http.Request) {
 	if !Decode(w, r, maxPutBody, "artifact new", &in) {
 		return
 	}
-	in.Agent = r.Header.Get(AgentHeader)
+	in.Agent = r.Header.Get(app.AgentHeader)
 	out, err := h.s.New(r.Context(), in)
 	if err != nil {
 		Fail(w, err)
@@ -136,7 +136,7 @@ func (h *ArtifactRoutes) installRoute(w http.ResponseWriter, r *http.Request) {
 	if !Decode(w, r, maxPutBody, "artifact install", &in) {
 		return
 	}
-	row, err := h.s.Install(r.Context(), r.PathValue("id"), in, r.Header.Get(AgentHeader))
+	row, err := h.s.Install(r.Context(), r.PathValue("id"), in, r.Header.Get(app.AgentHeader))
 	if err != nil {
 		Fail(w, err)
 		return
@@ -153,7 +153,7 @@ func (h *ArtifactRoutes) settingsPut(w http.ResponseWriter, r *http.Request) {
 	if !Decode(w, r, maxPutBody, "artifact settings", &in) {
 		return
 	}
-	out, err := h.s.SetSettings(r.Context(), in, r.Header.Get(AgentHeader))
+	out, err := h.s.SetSettings(r.Context(), in, r.Header.Get(app.AgentHeader))
 	if err != nil {
 		Fail(w, err)
 		return
@@ -171,7 +171,7 @@ func (h *ArtifactRoutes) detailRoute(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ArtifactRoutes) publishRoute(w http.ResponseWriter, r *http.Request) {
-	ans, err := h.s.Publish(r.Context(), r.PathValue("id"), r.Header.Get(AgentHeader))
+	ans, err := h.s.Publish(r.Context(), r.PathValue("id"), r.Header.Get(app.AgentHeader))
 	if err != nil {
 		Fail(w, err)
 		return
@@ -218,7 +218,7 @@ func (h *ArtifactRoutes) moveRoute(w http.ResponseWriter, r *http.Request) {
 	if !Decode(w, r, maxPutBody, "artifact move", &in) {
 		return
 	}
-	ans, err := h.s.Move(r.Context(), in, r.Header.Get(AgentHeader))
+	ans, err := h.s.Move(r.Context(), in, r.Header.Get(app.AgentHeader))
 	if err != nil {
 		Fail(w, err)
 		return
@@ -231,7 +231,7 @@ func (h *ArtifactRoutes) linkRoute(w http.ResponseWriter, r *http.Request) {
 	if !Decode(w, r, maxPutBody, "artifact link", &in) {
 		return
 	}
-	ans, err := h.s.Link(r.Context(), r.PathValue("id"), in, r.Header.Get(AgentHeader))
+	ans, err := h.s.Link(r.Context(), r.PathValue("id"), in, r.Header.Get(app.AgentHeader))
 	if err != nil {
 		Fail(w, err)
 		return
@@ -257,7 +257,7 @@ func (h *ArtifactRoutes) pullRoute(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ArtifactRoutes) sharedRoute(w http.ResponseWriter, r *http.Request) {
-	row, err := h.s.Shared(r.PathValue("id"), r.Header.Get(AgentHeader))
+	row, err := h.s.Shared(r.PathValue("id"), r.Header.Get(app.AgentHeader))
 	if err != nil {
 		if errors.Is(err, artifact.ErrAgentShare) {
 			WriteError(w, http.StatusForbidden, err.Error())
@@ -274,7 +274,7 @@ func (h *ArtifactRoutes) ticketsRoute(w http.ResponseWriter, r *http.Request) {
 	if !Decode(w, r, maxPutBody, "artifact tickets", &in) {
 		return
 	}
-	row, err := h.s.SetTickets(r.Context(), r.PathValue("id"), in, r.Header.Get(AgentHeader))
+	row, err := h.s.SetTickets(r.Context(), r.PathValue("id"), in, r.Header.Get(app.AgentHeader))
 	if err != nil {
 		Fail(w, err)
 		return

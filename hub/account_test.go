@@ -20,6 +20,7 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/adapter/hub"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
 	webserver "github.com/oversire/cli/internal/server"
@@ -176,7 +177,7 @@ func (r *rig) hand(hubURL, device, token string, header ...string) (int, string)
 	body, _ := json.Marshal(wire.CloudHandover{Hub: hubURL, Device: device, Token: token, On: true})
 	req := httptest.NewRequest(http.MethodPut, "/v1/cloud/account", bytes.NewReader(body))
 	if len(header) > 0 {
-		req.Header.Set(webserver.AgentHeader, header[0])
+		req.Header.Set(app.AgentHeader, header[0])
 	}
 	w := httptest.NewRecorder()
 	webserver.CloudRoutes(r.account)[0].Handle(w, req)

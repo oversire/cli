@@ -291,7 +291,7 @@ func (b *ActionBook) serveRun(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch {
 	case r.Method == http.MethodPost:
-		err = ReadJSON(r, MaxCallBody, &in)
+		err = ReadJSON(r, app.MaxCallBody, &in)
 	case s.Kind != ActionRead:
 		w.Header().Set("Allow", http.MethodPost)
 		WriteError(w, http.StatusMethodNotAllowed, "Only a read runs with GET.")

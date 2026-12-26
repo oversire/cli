@@ -21,6 +21,7 @@ import (
 	"github.com/trebi-ai/trebi-artifacts/elements"
 
 	"github.com/oversire/cli/internal/artifact"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	webserver "github.com/oversire/cli/internal/server"
 )
@@ -677,7 +678,7 @@ func TestSnapshotRouteUsesCaller(t *testing.T) {
 	draftWrite(t, out.Draft, "index.html", plainHTML)
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/v1/artifacts/"+out.Artifact.ID+"/snapshot", nil)
-	r.Header.Set(webserver.AgentHeader, "claude s1")
+	r.Header.Set(app.AgentHeader, "claude s1")
 	v1Mux(e).ServeHTTP(w, r)
 	if w.Code != http.StatusOK {
 		t.Fatalf("%d %s", w.Code, w.Body)

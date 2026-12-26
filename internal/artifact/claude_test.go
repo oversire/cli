@@ -401,7 +401,7 @@ func TestSharedRefusesAgent(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/v1/artifacts/"+row.ID+"/shared", nil)
-	r.Header.Set(webserver.AgentHeader, "claude s1")
+	r.Header.Set(app.AgentHeader, "claude s1")
 	mux.ServeHTTP(w, r)
 	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "A person confirms the share in claude.ai.") {
 		t.Fatalf("%d %s", w.Code, w.Body)

@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/launch"
@@ -215,7 +216,7 @@ func (r *rig) call(method, path string, body, out any, agent ...string) (int, st
 		r.t.Fatal(err)
 	}
 	if len(agent) > 0 {
-		req.Header.Set(webserver.AgentHeader, agent[0])
+		req.Header.Set(app.AgentHeader, agent[0])
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/agent/accountimport"
+	"github.com/oversire/cli/internal/core/app"
 )
 
 const maxImportBody = 64 << 10
@@ -30,7 +31,7 @@ func (rt importRoutes) handle(w http.ResponseWriter, req *http.Request) {
 	if !Decode(w, req, maxImportBody, "bad json: ", &in) {
 		return
 	}
-	if !in.DryRun && req.Header.Get(AgentHeader) != "" {
+	if !in.DryRun && req.Header.Get(app.AgentHeader) != "" {
 		WriteError(w, http.StatusForbidden, "only a person imports the wrapper scripts. A dry run is free")
 		return
 	}

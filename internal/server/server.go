@@ -21,6 +21,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/proc"
@@ -37,9 +38,6 @@ const (
 	maxSmallBody = 64 << 10
 	pageLimit    = 500
 )
-
-// CloseRevoked is the WebSocket close code for a revoked credential. CloudSource reads it as unauthorized.
-const CloseRevoked websocket.StatusCode = 4001
 
 // HealthSources tells the state of each source of the daemon, for example "live", "off" or "failed: <reason>".
 // Hooks is "broken" (a hook binary is missing), "stale" (no hook call while sessions run), "live" or "off".
@@ -395,12 +393,12 @@ func (s *Server) DropBrowsers() {
 func (s *Server) closeLocked(match func(Caller) bool) {
 	for c := range s.clients {
 		if match(c.caller) {
-			go c.conn.Close(CloseRevoked, "device revoked")
+			go c.conn.Close(app.CloseRevoked, "device revoked")
 		}
 	}
 	for conn, c := range s.held {
 		if match(c) {
-			go conn.Close(CloseRevoked, "device revoked")
+			go conn.Close(app.CloseRevoked, "device revoked")
 		}
 	}
 }
@@ -415,7 +413,7 @@ func (s *Server) Hold(c Caller, conn *websocket.Conn) (release func()) {
 	s.mu.Unlock()
 	if stale {
 		// Close before Hold returns, so that the handler reads no message of a revoked caller.
-		_ = conn.Close(CloseRevoked, "device revoked")
+		_ = conn.Close(app.CloseRevoked, "device revoked")
 	}
 	return func() {
 		s.mu.Lock()
@@ -823,7 +821,7 @@ func (s *Server) join(c *client) bool {
 	s.mu.Lock()
 	if s.staleLocked(c.caller) {
 		s.mu.Unlock()
-		_ = c.conn.Close(CloseRevoked, "device revoked")
+		_ = c.conn.Close(app.CloseRevoked, "device revoked")
 		return false
 	}
 	defer s.mu.Unlock()

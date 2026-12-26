@@ -18,7 +18,6 @@ import (
 	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/flow/conduct"
-	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/groom"
@@ -636,7 +635,7 @@ func (c *cli) showAction(f *appFlags, res app.AppCallResult, show func(json.RawM
 // an older daemon gives exit code 3.
 func (d daemonClient) action(ctx context.Context, id string, r app.ActionRequest) (res app.AppCallResult, err error) {
 	d.http = &http.Client{Timeout: actionTimeout}
-	d.maxBody = webserver.MaxCallBody
+	d.maxBody = app.MaxCallBody
 	err = d.call(ctx, http.MethodPost, "/v1/actions/"+url.PathEscape(id), r, &res)
 	if de, ok := errors.AsType[*daemonError](err); ok {
 		switch de.Status {

@@ -84,7 +84,7 @@ func (m *mcp) serve(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusForbidden, "browser fetch not allowed")
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxCallBody))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, app.MaxCallBody))
 	if err != nil {
 		WriteError(w, http.StatusRequestEntityTooLarge, "The call is too large.")
 		return

@@ -11,6 +11,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/session"
 )
 
@@ -48,7 +49,7 @@ func (a termRoutes) relay(w http.ResponseWriter, req *http.Request, machine stri
 	switch {
 	case caller.ReadOnly():
 		reason = readOnlyReason
-	case req.Header.Get(AgentHeader) != "":
+	case req.Header.Get(app.AgentHeader) != "":
 		reason = agentReason
 	}
 	ctx, cancel := context.WithCancel(context.Background())

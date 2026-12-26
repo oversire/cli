@@ -89,9 +89,9 @@ func TestOtherMachines(t *testing.T) {
 
 	acts := &writeBook{}
 	_, tailnet := serveDeps(t, r.Engine, server.ReviewDeps{Machines: myMachines(t, "mbp", miniMember, old, top), Acts: acts})
-	app := []string{"Authorization", "Bearer good"}
+	paired := []string{"Authorization", "Bearer good"}
 
-	code, body := send(t, "GET", tailnet+"/v1/reviews?all=1&kind=code", "", app...)
+	code, body := send(t, "GET", tailnet+"/v1/reviews?all=1&kind=code", "", paired...)
 	page := decodeAs[review.ReviewsPage](t, body)
 	var rows []string
 	for _, s := range page.Reviews {
@@ -110,18 +110,18 @@ func TestOtherMachines(t *testing.T) {
 		code                     int
 		want                     string
 	}{
-		{"detail", "GET", "/v1/reviews/app-2?machine=mini", "", app, 200, `"machine":"mini"`},
-		{"diff", "GET", "/v1/reviews/APP-2/diff?repo=app&path=m.go&machine=mini", "", app, 200, `"path":"m.go"`},
-		{"this machine", "GET", "/v1/reviews/APP-1?machine=mbp", "", app, 200, `"machine":"mbp"`},
-		{"comment", "POST", "/v1/reviews/APP-2/comments?machine=mini", draft, app, 201, `"text":"Name it."`},
-		{"agent write", "POST", "/v1/reviews/APP-2/comments?machine=mini", draft, append([]string{server.AgentHeader, "claude s1"}, app...), 403, "cannot write on another machine"},
-		{"agent submit", "POST", "/v1/reviews/APP-2/submit?machine=mini", `{"verdict":"approve","postToTracker":false}`, append([]string{server.AgentHeader, "claude s1"}, app...), 403, "cannot write"},
+		{"detail", "GET", "/v1/reviews/app-2?machine=mini", "", paired, 200, `"machine":"mini"`},
+		{"diff", "GET", "/v1/reviews/APP-2/diff?repo=app&path=m.go&machine=mini", "", paired, 200, `"path":"m.go"`},
+		{"this machine", "GET", "/v1/reviews/APP-1?machine=mbp", "", paired, 200, `"machine":"mbp"`},
+		{"comment", "POST", "/v1/reviews/APP-2/comments?machine=mini", draft, paired, 201, `"text":"Name it."`},
+		{"agent write", "POST", "/v1/reviews/APP-2/comments?machine=mini", draft, append([]string{app.AgentHeader, "claude s1"}, paired...), 403, "cannot write on another machine"},
+		{"agent submit", "POST", "/v1/reviews/APP-2/submit?machine=mini", `{"verdict":"approve","postToTracker":false}`, append([]string{app.AgentHeader, "claude s1"}, paired...), 403, "cannot write"},
 		{"daemon write", "POST", "/v1/reviews/APP-2/comments?machine=mini", draft, []string{"Authorization", "Bearer peer"}, 403, "Only an app or the home"},
-		{"unknown machine", "GET", "/v1/reviews/APP-2?machine=nas", "", app, 404, "No machine nas in the group."},
-		{"old member, new route", "GET", "/v1/reviews/APP-2/links?machine=old", "", app, 409, "Update oversire on old."},
-		{"old member, new field", "PUT", "/v1/reviews/APP-2/viewed?machine=old", `{"repo":"app","path":"m.go","viewed":true}`, app, 409, "Update oversire on old."},
-		{"submit", "POST", "/v1/reviews/APP-2/submit?machine=mini", `{"verdict":"approve","postToTracker":true,"writeTracker":true}`, app, 200, `"verdict":"approve"`},
-		{"merge", "POST", "/v1/reviews/APP-2/merge?machine=mini", `{"removeGroup":false,"setDone":true}`, app, 200, `"merged":true`},
+		{"unknown machine", "GET", "/v1/reviews/APP-2?machine=nas", "", paired, 404, "No machine nas in the group."},
+		{"old member, new route", "GET", "/v1/reviews/APP-2/links?machine=old", "", paired, 409, "Update oversire on old."},
+		{"old member, new field", "PUT", "/v1/reviews/APP-2/viewed?machine=old", `{"repo":"app","path":"m.go","viewed":true}`, paired, 409, "Update oversire on old."},
+		{"submit", "POST", "/v1/reviews/APP-2/submit?machine=mini", `{"verdict":"approve","postToTracker":true,"writeTracker":true}`, paired, 200, `"verdict":"approve"`},
+		{"merge", "POST", "/v1/reviews/APP-2/merge?machine=mini", `{"removeGroup":false,"setDone":true}`, paired, 200, `"merged":true`},
 	} {
 		if code, body := send(t, c.method, tailnet+c.path, c.body, c.header...); code != c.code || !strings.Contains(body, c.want) {
 			t.Fatal(c.name, code, body)

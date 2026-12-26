@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
@@ -245,7 +246,7 @@ func TestRoutesDryRunGivesThePreview(t *testing.T) {
 	if code != 200 || json.Unmarshal([]byte(out), &next) != nil || len(next.Start) != 1 || next.Start[0].Key != "OVERSIRE-1072" || next.Start[0].Group == "" || next.Allowed != 4 {
 		t.Fatalf("%d %s", code, out)
 	}
-	code, out = send(t, "PATCH", loop+"/v1/runs/r-4a44bd/workers/OVERSIRE-1072", `{"state":"working","subagent":"child-1"}`, "Authorization", "Bearer x", server.AgentHeader, "claude/s1")
+	code, out = send(t, "PATCH", loop+"/v1/runs/r-4a44bd/workers/OVERSIRE-1072", `{"state":"working","subagent":"child-1"}`, "Authorization", "Bearer x", app.AgentHeader, "claude/s1")
 	if code != 200 || json.Unmarshal([]byte(out), &r) != nil || r.Tickets[0].State != conduct.WorkerWorking || r.Tickets[0].Subagent != "child-1" {
 		t.Fatalf("%d %s", code, out)
 	}
@@ -296,7 +297,7 @@ func TestRoutesRefuseADaemonWrite(t *testing.T) {
 		t.Fatal("a daemon reads", code, body)
 	}
 	// The call of the CLI of mini that its daemon forwards passes. The agent header names the actor.
-	fwd := []string{"Authorization", "Bearer tok", server.ForwardedHeader, "1", server.ViaHeader, "cli@mini", server.AgentHeader, "claude/s1"}
+	fwd := []string{"Authorization", "Bearer tok", server.ForwardedHeader, "1", server.ViaHeader, "cli@mini", app.AgentHeader, "claude/s1"}
 	if code, body := send(t, "POST", tailnet+"/v1/runs/r-a/pause", "", fwd...); code != 200 || !strings.Contains(body, `"reason":"Paused by claude/s1."`) {
 		t.Fatal("a forwarded CLI call", code, body)
 	}

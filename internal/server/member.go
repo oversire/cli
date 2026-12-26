@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
 )
 
@@ -32,7 +33,7 @@ func OnMember(m Members, limit time.Duration, next http.HandlerFunc) http.Handle
 			return
 		}
 		switch {
-		case writes(r.Method) && r.Header.Get(AgentHeader) != "":
+		case writes(r.Method) && r.Header.Get(app.AgentHeader) != "":
 			WriteError(w, http.StatusForbidden, "An agent cannot write on another machine.")
 			return
 		case r.Header.Get("Upgrade") != "": // the member cannot apply the rights of the browser to a socket
