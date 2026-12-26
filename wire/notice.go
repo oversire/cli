@@ -26,21 +26,28 @@ const (
 	FrameClient         = "client"
 )
 
-// ClientState is the message of a client on /v1/connect. Idle is the seconds since the last input of the user.
+// The message of a client on GET /v1/connect. A page sends it on GET /v1/stream. notices: the client can show a
+// notice now. links: the client takes openRoute. idle: the seconds since the last input of the user.
+//
+//contract:notice
 type ClientState struct {
-	Type    string `json:"type"`
+	Type    string `json:"type" contract:"const=client"`
 	Notices bool   `json:"notices"`
 	Links   bool   `json:"links"`
-	Idle    int    `json:"idle"`
+	Idle    int    `json:"idle" contract:"minimum=0"`
 }
 
-// Handoff is a text that the shim gives to a page.
+// The body of POST /v1/handoff and the answer of GET /v1/handoff/{id}: a text that the shim gives to a page. The
+// daemon keeps it in memory for one read or 10 minutes.
+//
+//contract:notice
 type Handoff struct {
-	Text string `json:"text"`
+	Text string `json:"text" contract:"maxLength=65536"`
 }
 
+//contract:notice
 type HandoffRef struct {
-	ID string `json:"id"`
+	ID string `json:"id" contract:"minLength=1"`
 }
 
 type (

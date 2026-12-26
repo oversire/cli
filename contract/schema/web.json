@@ -7,136 +7,295 @@
   "$defs": {
     "WebAccess": {
       "description": "answer: read all pages, answer questions and permission prompts. full: all, but not the setup of machines and tokens.",
-      "enum": ["answer", "full"]
-    },
-    "WebSession": {
-      "description": "What this browser is: the answer of GET /v1/web/session and of POST /v1/web/pair.",
-      "type": "object",
-      "properties": {
-        "machine": { "description": "The machine of the daemon that answers.", "$ref": "daemon.json#/$defs/MachineName" },
-        "home": { "$ref": "daemon.json#/$defs/MachineName" },
-        "homeUrl": { "description": "The address of the web app on the home. Absent: this machine is the home.", "type": "string" },
-        "local": { "description": "The browser is on the machine of the daemon. It needs no pairing.", "type": "boolean" },
-        "access": { "$ref": "#/$defs/WebAccess" },
-        "deviceId": { "description": "Absent for a local browser.", "type": "string" },
-        "name": { "description": "Absent for a local browser.", "type": "string" },
-        "https": { "description": "The HTTPS address of the web app on this machine. Absent: HTTPS is off.", "type": "string" },
-        "stream": { "description": "Where the live stream is now. Only GET /v1/web/session gives it.", "$ref": "stream.json#/$defs/FeedHead" }
-      },
-      "required": ["machine", "home", "local", "access"],
-      "additionalProperties": false
-    },
-    "WebPair": {
-      "description": "The body of POST /v1/web/pair.",
-      "type": "object",
-      "properties": {
-        "code": { "description": "The 6 digits.", "type": "string" },
-        "access": { "$ref": "#/$defs/WebAccess" }
-      },
-      "required": ["code", "access"],
-      "additionalProperties": false
+      "enum": [
+        "answer",
+        "full"
+      ]
     },
     "WebCode": {
+      "additionalProperties": false,
       "description": "A pairing code of POST /v1/web/codes. It works one time. A new code replaces it.",
-      "type": "object",
       "properties": {
-        "code": { "type": "string", "pattern": "^[0-9]{6}$" },
-        "url": { "description": "The page that takes the code.", "type": "string" },
-        "expiresAt": { "$ref": "daemon.json#/$defs/Date" }
+        "code": {
+          "pattern": "^[0-9]{6}$",
+          "type": "string"
+        },
+        "expiresAt": {
+          "$ref": "daemon.json#/$defs/Date"
+        },
+        "url": {
+          "description": "The page that takes the code.",
+          "type": "string"
+        }
       },
-      "required": ["code", "url", "expiresAt"],
-      "additionalProperties": false
+      "required": [
+        "code",
+        "url",
+        "expiresAt"
+      ],
+      "type": "object"
     },
     "WebDevice": {
+      "additionalProperties": false,
       "description": "One paired browser.",
-      "type": "object",
       "properties": {
-        "deviceId": { "type": "string", "minLength": 1 },
-        "name": { "type": "string" },
-        "access": { "description": "Absent: this machine has no session for the browser.", "$ref": "#/$defs/WebAccess" },
-        "pairedAt": { "$ref": "daemon.json#/$defs/Date" },
-        "lastSeen": { "$ref": "daemon.json#/$defs/Date" },
-        "active": { "description": "The session of the browser works on this machine now.", "type": "boolean" }
+        "access": {
+          "$ref": "#/$defs/WebAccess",
+          "description": "Absent: this machine has no session for the browser."
+        },
+        "active": {
+          "description": "The session of the browser works on this machine now.",
+          "type": "boolean"
+        },
+        "deviceId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "lastSeen": {
+          "$ref": "daemon.json#/$defs/Date"
+        },
+        "name": {
+          "type": "string"
+        },
+        "pairedAt": {
+          "$ref": "daemon.json#/$defs/Date"
+        }
       },
-      "required": ["deviceId", "name", "pairedAt", "active"],
-      "additionalProperties": false
-    },
-    "WebDevicesPage": {
-      "description": "The answer of GET /v1/web/devices.",
-      "type": "object",
-      "properties": {
-        "devices": { "type": "array", "items": { "$ref": "#/$defs/WebDevice" } }
-      },
-      "required": ["devices"],
-      "additionalProperties": false
+      "required": [
+        "deviceId",
+        "name",
+        "pairedAt",
+        "active"
+      ],
+      "type": "object"
     },
     "WebDeviceAccess": {
+      "additionalProperties": false,
       "description": "The body of PUT /v1/web/devices/{id}.",
-      "type": "object",
       "properties": {
-        "access": { "$ref": "#/$defs/WebAccess" }
+        "access": {
+          "$ref": "#/$defs/WebAccess"
+        }
       },
-      "required": ["access"],
-      "additionalProperties": false
+      "required": [
+        "access"
+      ],
+      "type": "object"
     },
-    "WebHttpsSet": {
-      "description": "The body of PUT /v1/web/https.",
-      "type": "object",
+    "WebDevicesPage": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/web/devices.",
       "properties": {
-        "on": { "type": "boolean" }
+        "devices": {
+          "items": {
+            "$ref": "#/$defs/WebDevice"
+          },
+          "type": "array"
+        }
       },
-      "required": ["on"],
-      "additionalProperties": false
+      "required": [
+        "devices"
+      ],
+      "type": "object"
     },
     "WebHttps": {
+      "additionalProperties": false,
       "description": "HTTPS over Tailscale on this machine.",
-      "type": "object",
       "properties": {
-        "on": { "type": "boolean" },
-        "url": { "type": "string" },
-        "error": { "description": "Why HTTPS does not work now.", "type": "string" }
+        "error": {
+          "description": "Why HTTPS does not work now.",
+          "type": "string"
+        },
+        "on": {
+          "type": "boolean"
+        },
+        "url": {
+          "type": "string"
+        }
       },
-      "required": ["on"],
-      "additionalProperties": false
+      "required": [
+        "on"
+      ],
+      "type": "object"
+    },
+    "WebHttpsSet": {
+      "additionalProperties": false,
+      "description": "The body of PUT /v1/web/https.",
+      "properties": {
+        "on": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "on"
+      ],
+      "type": "object"
+    },
+    "WebPair": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/web/pair.",
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/WebAccess"
+        },
+        "code": {
+          "description": "The 6 digits.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "access"
+      ],
+      "type": "object"
     },
     "WebReport": {
+      "additionalProperties": false,
       "description": "One failure of a page. A call path has no query. The daemon writes the route pattern in place of the path, and it cuts a long text.",
-      "type": "object",
       "properties": {
-        "kind": {
-          "description": "render: a part of a page stopped. error and promise: an error with no catch. call: a 5xx answer. network: no connection. preload: a file of the page did not load.",
-          "enum": ["render", "error", "promise", "call", "network", "preload"]
+        "at": {
+          "$ref": "daemon.json#/$defs/Date"
         },
-        "part": { "description": "The part of the page that stopped.", "type": "string" },
-        "message": { "type": "string" },
-        "stack": { "type": "string" },
-        "route": { "description": "The route pattern of the page.", "type": "string" },
-        "trace": { "description": "The trace of the action that failed: 32 hex characters.", "type": "string" },
-        "count": { "description": "How many times the same failure came.", "type": "integer", "minimum": 1 },
-        "status": { "description": "The status of a call.", "type": "integer" },
-        "call": { "description": "<METHOD> <path> of a call.", "type": "string" },
         "before": {
           "description": "The last steps before the failure, the newest last: go <route>, <METHOD> <path> <status>, event <kind>, state <signal>.",
-          "type": "array",
-          "items": { "type": "string" }
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
-        "at": { "$ref": "daemon.json#/$defs/Date" }
+        "call": {
+          "description": "<METHOD> <path> of a call.",
+          "type": "string"
+        },
+        "count": {
+          "description": "How many times the same failure came.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "kind": {
+          "description": "render: a part of a page stopped. error and promise: an error with no catch. call: a 5xx answer. network: no connection. preload: a file of the page did not load.",
+          "enum": [
+            "render",
+            "error",
+            "promise",
+            "call",
+            "network",
+            "preload"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "part": {
+          "description": "The part of the page that stopped.",
+          "type": "string"
+        },
+        "route": {
+          "description": "The route pattern of the page.",
+          "type": "string"
+        },
+        "stack": {
+          "type": "string"
+        },
+        "status": {
+          "description": "The status of a call.",
+          "type": "integer"
+        },
+        "trace": {
+          "description": "The trace of the action that failed: 32 hex characters.",
+          "type": "string"
+        }
       },
-      "required": ["kind", "message", "count", "at"],
-      "additionalProperties": false
+      "required": [
+        "kind",
+        "message",
+        "count",
+        "at"
+      ],
+      "type": "object"
     },
     "WebReports": {
+      "additionalProperties": false,
       "description": "The body of POST /v1/web-reports: at most 64 KB and 20 reports. Only a browser sends it.",
-      "type": "object",
       "properties": {
-        "tab": { "description": "A random id of the tab.", "type": "string" },
-        "build": { "description": "The version of the daemon that gave the page.", "type": "string" },
-        "reports": { "type": "array", "items": { "$ref": "#/$defs/WebReport" }, "maxItems": 20 },
-        "refused": { "description": "The calls that the daemon refused with a 4xx status.", "type": "integer", "minimum": 0 },
-        "dropped": { "description": "The reports over the limit of the tab.", "type": "integer", "minimum": 0 }
+        "build": {
+          "description": "The version of the daemon that gave the page.",
+          "type": "string"
+        },
+        "dropped": {
+          "description": "The reports over the limit of the tab.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "refused": {
+          "description": "The calls that the daemon refused with a 4xx status.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reports": {
+          "items": {
+            "$ref": "#/$defs/WebReport"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
+        "tab": {
+          "description": "A random id of the tab.",
+          "type": "string"
+        }
       },
-      "required": ["tab", "reports"],
-      "additionalProperties": false
+      "required": [
+        "tab",
+        "reports"
+      ],
+      "type": "object"
+    },
+    "WebSession": {
+      "additionalProperties": false,
+      "description": "What this browser is: the answer of GET /v1/web/session and of POST /v1/web/pair.",
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/WebAccess"
+        },
+        "deviceId": {
+          "description": "Absent for a local browser.",
+          "type": "string"
+        },
+        "home": {
+          "$ref": "daemon.json#/$defs/MachineName"
+        },
+        "homeUrl": {
+          "description": "The address of the web app on the home. Absent: this machine is the home.",
+          "type": "string"
+        },
+        "https": {
+          "description": "The HTTPS address of the web app on this machine. Absent: HTTPS is off.",
+          "type": "string"
+        },
+        "local": {
+          "description": "The browser is on the machine of the daemon. It needs no pairing.",
+          "type": "boolean"
+        },
+        "machine": {
+          "$ref": "daemon.json#/$defs/MachineName",
+          "description": "The machine of the daemon that answers."
+        },
+        "name": {
+          "description": "Absent for a local browser.",
+          "type": "string"
+        },
+        "stream": {
+          "$ref": "stream.json#/$defs/FeedHead",
+          "description": "Where the live stream is now. Only GET /v1/web/session gives it."
+        }
+      },
+      "required": [
+        "machine",
+        "home",
+        "local",
+        "access"
+      ],
+      "type": "object"
     }
   }
 }

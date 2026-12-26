@@ -6,32 +6,69 @@
   "x-oversire-schema": 1,
   "type": "object",
   "properties": {
-    "id": { "description": "Delivery id. The merge step drops repeats.", "type": "string", "minLength": 1 },
-    "schema": { "const": 1 },
-    "provider": { "$ref": "refs.json#/$defs/ProviderID" },
-    "account": { "$ref": "refs.json#/$defs/AccountID" },
+    "account": {
+      "$ref": "refs.json#/$defs/AccountID"
+    },
+    "action": {
+      "description": "created, updated, completed, deleted, and vendor words.",
+      "type": "string"
+    },
+    "at": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "id": {
+      "description": "Delivery id. The merge step drops repeats.",
+      "minLength": 1,
+      "type": "string"
+    },
     "kind": {
       "description": "Open set: item, comment, intake, change, run, job, push, session.",
       "type": "string"
     },
-    "action": { "description": "created, updated, completed, deleted, and vendor words.", "type": "string" },
-    "subject": { "$ref": "refs.json#/$defs/SubjectRef" },
-    "at": { "type": "string", "format": "date-time" },
-    "summary": { "$ref": "#/$defs/EventSummary" }
+    "provider": {
+      "$ref": "refs.json#/$defs/ProviderID"
+    },
+    "schema": {
+      "const": 1
+    },
+    "subject": {
+      "$ref": "refs.json#/$defs/SubjectRef"
+    },
+    "summary": {
+      "$ref": "#/$defs/EventSummary"
+    }
   },
-  "required": ["id", "schema", "provider", "account", "kind", "action", "subject", "at"],
+  "required": [
+    "id",
+    "schema",
+    "provider",
+    "account",
+    "kind",
+    "action",
+    "subject",
+    "at"
+  ],
   "additionalProperties": false,
   "$defs": {
     "EventSummary": {
+      "additionalProperties": false,
       "description": "Enough for a notice without a fetch.",
-      "type": "object",
       "properties": {
-        "title": { "type": "string" },
-        "status": { "type": "string" },
-        "conclusion": { "type": "string" },
-        "actor": { "type": "string" }
+        "actor": {
+          "type": "string"
+        },
+        "conclusion": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
       },
-      "additionalProperties": false
+      "type": "object"
     }
   }
 }

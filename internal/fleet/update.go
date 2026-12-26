@@ -16,13 +16,20 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 )
 
-// UpdateStatus is the last self-update check of a daemon.
+// The last self-update check of a daemon. Absent before the first check, and on a dev build.
+//
+//contract:daemon
 type UpdateStatus struct {
 	CheckedAt time.Time `json:"checkedAt"`
-	Latest    string    `json:"latest,omitempty"`
-	Installed string    `json:"installed,omitempty"` // the daemon restarts with it
-	Error     string    `json:"error,omitempty"`
-	Fix       string    `json:"fix,omitempty"` // an UpdateFix value
+	// The version of the latest release.
+	Latest string `json:"latest,omitempty"`
+	// The version that the check installed. The daemon restarts with it.
+	Installed string `json:"installed,omitempty"`
+	// Why the check or the install failed, and what to do.
+	Error string `json:"error,omitempty"`
+	// What fixes the failure. Open set: move (the folder of the binary is not writable; move the install to
+	// ~/.local/bin).
+	Fix string `json:"fix,omitempty"` // an UpdateFix value
 }
 
 // The values of UpdateStatus.Fix. The set is open.

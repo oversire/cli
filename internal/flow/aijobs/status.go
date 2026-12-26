@@ -49,41 +49,53 @@ type World struct {
 	Rows    func(ctx context.Context, q event.EventQuery) (event.EventPage, error)
 }
 
-// Record is the status of the session of one item: the JSON of SessionStatus of the app.
+// The body of an AI output of the kind session-status: where the session of one item stands. The daemon writes it
+// (OVERSIRE-1187) and the app shows it. message is the FNV-1a 64 hash, in hex, of the last message of the agent.
+// screen and told come only from an app before the daemon job.
+//
+//contract:store SessionStatus
+//contract:raw {"properties":{"screen":{"type":"string"},"told":{"$ref":"#/$defs/Date"}}}
 type Record struct {
-	ID           string     `json:"id"`
-	Key          string     `json:"key"`
-	Reply        Reply      `json:"reply"`
-	Ticks        []bool     `json:"ticks"`
-	At           time.Time  `json:"at"`
-	Trigger      string     `json:"trigger"`
-	ByAI         bool       `json:"byAI"`
-	Phase        string     `json:"phase"`
-	Message      string     `json:"message"` // the hash of the last message of the agent
-	Since        time.Time  `json:"since"`
+	ID    string `json:"id" contract:"minLength=1"`
+	Key   string `json:"key" contract:"minLength=1"`
+	Reply Reply  `json:"reply"`
+	// One for each step of needsYou.
+	Ticks   []bool    `json:"ticks"`
+	At      time.Time `json:"at"`
+	Trigger string    `json:"trigger" contract:"enum=turnEnd|idle|manual|decision"`
+	ByAI    bool      `json:"byAI"`
+	// The daemon writes working, needsInput, done or quiet.
+	Phase   string `json:"phase" contract:"optional"`
+	Message string `json:"message" contract:"optional"` // the hash of the last message of the agent
+	// The screen is the same since then.
+	Since time.Time `json:"since" contract:"optional"`
+	// What the job read, in words.
 	Read         string     `json:"read"`
-	Handled      string     `json:"handled"`
+	Handled      string     `json:"handled" contract:"enum=open|approved|held"`
 	SnoozedUntil *time.Time `json:"snoozedUntil,omitempty"`
-	Partial      string     `json:"partial,omitempty"`
+	// Why the job read the screen only.
+	Partial string `json:"partial,omitempty"`
 }
 
 // Reads tells that the record is of the last message of the session.
 func (r Record) Reads(s session.DaemonSession) bool { return r.Message == messageHash(s.LastMessage) }
 
-// Reply is the status that the AI gave.
+// Go-only: Reply is the status that the AI gave.
 type Reply struct {
-	State     string   `json:"state"`
-	Headline  string   `json:"headline"`
-	Done      []string `json:"done"`
-	Next      []string `json:"next"`
+	State    string   `json:"state" contract:"enum=working|done|unfinished|blocked|stuck"`
+	Headline string   `json:"headline"`
+	Done     []string `json:"done"`
+	Next     []string `json:"next"`
+	// The steps that only the developer can do.
 	NeedsYou  []Step   `json:"needsYou"`
 	BlockedBy []string `json:"blockedBy"`
 	Nudge     string   `json:"nudge"`
 }
 
-// Step is a step that only the developer can do.
+// Go-only: Step is a step that only the developer can do.
 type Step struct {
-	Text string `json:"text"`
+	Text string `json:"text" contract:"minLength=1"`
+	// manual-check, secret, approval, login, deploy or other.
 	Kind string `json:"kind"`
 }
 

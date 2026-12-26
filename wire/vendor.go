@@ -22,12 +22,14 @@ type (
 	VendorRefreshAnswer  = vendors.VendorRefreshAnswer
 )
 
-// VendorDataState tells who reads the vendor data (vendor-data.json VendorDataState).
-// Reader is daemon, app or none.
+// Who reads the vendor data, and if it is complete.
+//
+//contract:vendor-data
 type VendorDataState struct {
-	Ready    bool                 `json:"ready"`
-	Polling  bool                 `json:"polling"`
-	Reader   string               `json:"reader"`
+	Ready   bool   `json:"ready"`
+	Polling bool   `json:"polling"`
+	Reader  string `json:"reader" contract:"enum=daemon|app|none"`
+	// What has no data.
 	Missing  []string             `json:"missing"`
 	Accounts []VendorAccountState `json:"accounts"`
 }

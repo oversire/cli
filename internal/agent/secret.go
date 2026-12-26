@@ -68,45 +68,71 @@ func CheckLaunchEnv(env map[string]string, secrets map[string]AgentSecretRef) er
 	return nil
 }
 
-// AgentSecretRef is one secret value on the home daemon. Agent "*" is the env for all agents.
-// Scope is AgentSecretShared or the device id of the app of an agent of one Mac only.
+// One secret value on the home daemon. The value has the key of its env row.
+//
+//contract:actions
 type AgentSecretRef struct {
-	Agent string `json:"agent"`
-	Scope string `json:"scope"`
+	// The agent name. * is the env for all agents.
+	Agent string `json:"agent" contract:"minLength=1 maxLength=200"`
+	// shared: a shared agent. Else the device id of the app of an agent of one Mac only.
+	Scope string `json:"scope" contract:"minLength=1 maxLength=200"`
 }
 
-// AgentSecretSet is the body of PUT /v1/agent-secrets/{scope}/{agent}/{key}.
+// The body of PUT /v1/agent-secrets/{scope}/{agent}/{key} (Member) on the home daemon. The value goes only to the
+// secret store of home. No route answers it back to an app.
+//
+//contract:daemon
 type AgentSecretSet struct {
-	Value string `json:"value"`
+	Value string `json:"value" contract:"minLength=1 maxLength=8192"`
 }
 
 // LogValue hides the value.
 func (AgentSecretSet) LogValue() slog.Value { return slog.StringValue("[secret]") }
 
-// AgentSecretKey is one secret on home, with no value.
+// One secret on home, with no value.
+//
+//contract:daemon
 type AgentSecretKey struct {
-	Scope string    `json:"scope"`
-	Agent string    `json:"agent"`
-	Key   string    `json:"key"`
+	// shared, the device id of the app of an agent of one Mac only, or account: a secret of a defined account.
+	Scope string `json:"scope" contract:"minLength=1 maxLength=200"`
+	// The agent name. * is the env for all agents. With scope account: the account id (store.json AgentAccountDef
+	// id).
+	Agent string    `json:"agent" contract:"minLength=1 maxLength=200"`
+	Key   string    `json:"key" contract:"maxLength=200 pattern=^[A-Za-z_][A-Za-z0-9_]*$"`
 	SetAt time.Time `json:"setAt"`
 }
 
-// AgentSecretList is the answer of GET /v1/agent-secrets.
+// The answer of GET /v1/agent-secrets (Member) on the home daemon: the keys, never the values.
+//
+//contract:daemon
 type AgentSecretList struct {
 	Secrets []AgentSecretKey `json:"secrets"`
 }
 
-// AgentSecretResolve is the body of POST /v1/agent-secrets/resolve.
+// The body of POST /v1/agent-secrets/resolve on the home daemon. Only a daemon credential of the group can call
+// it. Home checks the runsOn list of each shared agent against machine.
+//
+//contract:daemon
 type AgentSecretResolve struct {
-	Order   string                    `json:"order,omitempty"`
-	Machine string                    `json:"machine"`
-	Account string                    `json:"account,omitempty"` // the AgentAccountDef id: home adds the env of the account
-	Refs    map[string]AgentSecretRef `json:"refs"`
+	// The start key or the work order id, for the secret.resolved event.
+	Order string `json:"order,omitempty" contract:"maxLength=200"`
+	// The machine that starts the session.
+	Machine string `json:"machine" contract:"ref=MachineName"`
+	// The defined account of the session (store.json AgentAccountDef id). Home adds the plain env and the secrets
+	// of the account to the answer, and checks its machines list against machine. A daemon of the group that talks
+	// to a home with no feature agent-defs does not send it.
+	Account string `json:"account,omitempty" contract:"ref=store.AgentAccountDefID"` // the AgentAccountDef id: home adds the env of the account
+	// Env key to the secret, as in LaunchRequest.envSecrets. Empty is valid when account is set.
+	Refs map[string]AgentSecretRef `json:"refs" contract:"maxProperties=64 keys.pattern=^[A-Za-z_][A-Za-z0-9_]*$"`
 }
 
-// AgentSecretValues is the answer of POST /v1/agent-secrets/resolve: env key to value.
+// The answer of POST /v1/agent-secrets/resolve: env key to value. The runner keeps it in memory only. HTTP 403:
+// the machine is not on runsOn. HTTP 404: home has no value for a key (error names the key). HTTP 409 with home:
+// this daemon is not home.
+//
+//contract:daemon
 type AgentSecretValues struct {
-	Env map[string]string `json:"env"`
+	Env map[string]string `json:"env" contract:"values.maxLength=8192"`
 }
 
 // LogValue gives the keys only.

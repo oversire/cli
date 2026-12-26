@@ -5,69 +5,152 @@
   "description": "Links that open a page of the web UI on the Mac of the click (OVERSIRE-593). GET /go/<RoutePath>?focus=<Focus> on a daemon (Public) finds the Mac of the click from the remote address, sends OpenRouteFrame to a client of that Mac that opens links: the shim on /v1/connect, or a page on /v1/stream, and answers with a small HTML page. When the Mac of the click is not known, the daemon picks the client with the latest user input. POST /v1/open (loopback) does the same push for the command oversire open. The daemon advertises the feature links in DaemonInfo.features, and the base of the web links in DaemonInfo.listen.web.",
   "x-oversire-schema": 2,
   "$defs": {
+    "Focus": {
+      "description": "The row to show on the page, for example a sub-item key.",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$",
+      "type": "string"
+    },
+    "OpenRequest": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/open. on names the machine of the app. Without on, the daemon picks the app with the latest input.",
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "focus": {
+          "$ref": "#/$defs/Focus"
+        },
+        "on": {
+          "$ref": "daemon.json#/$defs/MachineName"
+        },
+        "path": {
+          "$ref": "#/$defs/RoutePath"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "OpenResult": {
+      "additionalProperties": false,
+      "description": "The answer of POST /v1/open. machine is the machine of the app that got the route. how is click (the Mac of the click), input (the app with the latest input) or on (the machine of the request). idle is the age of the last input of that Mac, in seconds. group is the name of the group.",
+      "properties": {
+        "group": {
+          "type": "string"
+        },
+        "how": {
+          "enum": [
+            "click",
+            "input",
+            "on"
+          ]
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "idle": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "machine": {
+          "$ref": "daemon.json#/$defs/MachineName"
+        }
+      },
+      "required": [
+        "id",
+        "machine",
+        "how"
+      ],
+      "type": "object"
+    },
+    "OpenRoute": {
+      "additionalProperties": false,
+      "description": "One open. daemon is the machine of the daemon that sends the frame (the machine of the terminal). agent is the agent that asked for the open.",
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "daemon": {
+          "$ref": "daemon.json#/$defs/MachineName"
+        },
+        "focus": {
+          "$ref": "#/$defs/Focus"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "path": {
+          "$ref": "#/$defs/RoutePath"
+        },
+        "source": {
+          "enum": [
+            "web",
+            "cli"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "source",
+        "daemon"
+      ],
+      "type": "object"
+    },
+    "OpenRouteFrame": {
+      "additionalProperties": false,
+      "description": "The frame of the daemon on the WebSocket of a client that opens links. The client shows the route.",
+      "properties": {
+        "open": {
+          "$ref": "#/$defs/OpenRoute"
+        },
+        "type": {
+          "const": "openRoute"
+        }
+      },
+      "required": [
+        "type",
+        "open"
+      ],
+      "type": "object"
+    },
     "RouteHead": {
       "description": "The first segment of a route path. These are the heads that the router accepts.",
-      "enum": ["home", "inbox", "intake", "activity", "work", "mine", "sessions", "agents", "queue", "plan", "runs", "run", "prs", "insights", "settings", "project", "item", "epic", "artifacts", "pr", "session", "needs", "groom", "snap"]
+      "enum": [
+        "home",
+        "inbox",
+        "intake",
+        "activity",
+        "work",
+        "mine",
+        "sessions",
+        "agents",
+        "queue",
+        "plan",
+        "runs",
+        "run",
+        "prs",
+        "insights",
+        "settings",
+        "project",
+        "item",
+        "epic",
+        "artifacts",
+        "pr",
+        "session",
+        "needs",
+        "groom",
+        "snap"
+      ]
     },
     "RoutePath": {
       "description": "A route of the web UI without the scheme, for example item/OVERSIRE-400/changes or run/oversire/oversire/123. The first segment is a RouteHead, in any case.",
-      "type": "string",
       "maxLength": 256,
-      "pattern": "^[A-Za-z]+(/[A-Za-z0-9][A-Za-z0-9._:-]{0,99}){0,4}$"
-    },
-    "Focus": {
-      "description": "The row to show on the page, for example a sub-item key.",
-      "type": "string",
-      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"
-    },
-    "OpenRoute": {
-      "description": "One open. daemon is the machine of the daemon that sends the frame (the machine of the terminal). agent is the agent that asked for the open.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "path": { "$ref": "#/$defs/RoutePath" },
-        "focus": { "$ref": "#/$defs/Focus" },
-        "source": { "enum": ["web", "cli"] },
-        "daemon": { "$ref": "daemon.json#/$defs/MachineName" },
-        "agent": { "type": "string" }
-      },
-      "required": ["id", "path", "source", "daemon"],
-      "additionalProperties": false
-    },
-    "OpenRouteFrame": {
-      "description": "The frame of the daemon on the WebSocket of a client that opens links. The client shows the route.",
-      "type": "object",
-      "properties": {
-        "type": { "const": "openRoute" },
-        "open": { "$ref": "#/$defs/OpenRoute" }
-      },
-      "required": ["type", "open"],
-      "additionalProperties": false
-    },
-    "OpenRequest": {
-      "description": "The body of POST /v1/open. on names the machine of the app. Without on, the daemon picks the app with the latest input.",
-      "type": "object",
-      "properties": {
-        "path": { "$ref": "#/$defs/RoutePath" },
-        "focus": { "$ref": "#/$defs/Focus" },
-        "on": { "$ref": "daemon.json#/$defs/MachineName" },
-        "agent": { "type": "string" }
-      },
-      "required": ["path"],
-      "additionalProperties": false
-    },
-    "OpenResult": {
-      "description": "The answer of POST /v1/open. machine is the machine of the app that got the route. how is click (the Mac of the click), input (the app with the latest input) or on (the machine of the request). idle is the age of the last input of that Mac, in seconds. group is the name of the group.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "machine": { "$ref": "daemon.json#/$defs/MachineName" },
-        "how": { "enum": ["click", "input", "on"] },
-        "idle": { "type": "integer", "minimum": 0 },
-        "group": { "type": "string" }
-      },
-      "required": ["id", "machine", "how"],
-      "additionalProperties": false
+      "pattern": "^[A-Za-z]+(/[A-Za-z0-9][A-Za-z0-9._:-]{0,99}){0,4}$",
+      "type": "string"
     }
   }
 }

@@ -14,14 +14,21 @@ import (
 	"github.com/oversire/cli/internal/session"
 )
 
-// OpenInRequest is the body of POST /v1/open-in. One of Key, Session, Artifact and Logs names the folder.
+// Go-only: OpenInRequest is the body of POST /v1/open-in. One of Key, Session, Artifact and Logs names the folder.
+//
+//contract:open-in
 type OpenInRequest struct {
-	In       string `json:"in"` // finder or terminal
-	Key      string `json:"key,omitempty"`
-	Session  string `json:"session,omitempty"`
+	In string `json:"in" contract:"enum=finder|terminal"` // finder or terminal
+	// An item key: its worktree.
+	Key string `json:"key,omitempty"`
+	// A session id: its folder.
+	Session string `json:"session,omitempty"`
+	// An artifact id: its draft folder.
 	Artifact string `json:"artifact,omitempty"`
-	Logs     bool   `json:"logs,omitempty"`
-	File     string `json:"file,omitempty"`
+	// The log folder of the daemon.
+	Logs bool `json:"logs,omitempty"`
+	// A relative path in the folder.
+	File string `json:"file,omitempty"`
 }
 
 // Runner runs a program of this machine.

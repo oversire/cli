@@ -24,10 +24,14 @@ const (
 	maxFile  = 5 << 20
 )
 
-// LogLine is one record of the daemon log (logs.json LogLine). It holds no secret.
+// One record of the log.
+//
+// Go-only: it holds no secret.
+//
+//contract:logs
 type LogLine struct {
-	At      time.Time         `json:"at"`
-	Level   string            `json:"level"` // debug, info, warn or error
+	At      time.Time         `json:"at" contract:"format=date-time"`
+	Level   string            `json:"level" contract:"enum=debug|info|warn|error type=string"` // debug, info, warn or error
 	Message string            `json:"message"`
 	Attrs   map[string]string `json:"attrs,omitempty"`
 }

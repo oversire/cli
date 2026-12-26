@@ -30,6 +30,11 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go version
+      # The default temp folder is on the slow C: disk, and the SQLite tests write a lot.
+      - name: use the fast disk for temp files
+        if: matrix.os == 'windows'
+        shell: bash
+        run: printf 'TMP=%s\nTEMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: list the packages
         shell: bash
         run: |

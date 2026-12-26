@@ -5,119 +5,251 @@
   "description": "The WebSocket GET /v1/stream (OVERSIRE-1331). The client sends FeedSub, the ClientState of notice.json and the text ping. The daemon sends the frames with the field t. A frame is a hint: the client reads the data again with GET.",
   "x-oversire-schema": 1,
   "$defs": {
-    "FeedSub": {
-      "description": "What the client reads. A new one replaces the old one. A topic is item/<KEY> (the item or its parent), session/<id>, project/<KEY>, machine/<name>, kind/<kind>, kind/<domain>.* or kind/*. A bad topic closes the socket with 1008.",
-      "type": "object",
+    "FeedClient": {
+      "additionalProperties": false,
+      "description": "A message for this client only: the frame of notice.json or link.json with the field t.",
       "properties": {
-        "sub": { "type": "array", "items": { "type": "string" }, "maxItems": 200 },
-        "after": { "description": "Start after this row. Absent: start at the head.", "type": "integer", "minimum": 0 },
-        "epoch": { "description": "The epoch of after.", "type": "string" },
-        "state": { "description": "The client wants state frames.", "type": "boolean" }
+        "ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "notice": {
+          "$ref": "notice.json#/$defs/Notice"
+        },
+        "open": {
+          "$ref": "link.json#/$defs/OpenRoute"
+        },
+        "t": {
+          "const": "client"
+        },
+        "type": {
+          "enum": [
+            "notice",
+            "noticeRemoved",
+            "openRoute"
+          ]
+        }
       },
-      "required": ["sub"],
-      "additionalProperties": false
-    },
-    "FeedState": {
-      "description": "The new revision of each state signal that changed.",
-      "type": "object",
-      "properties": {
-        "t": { "const": "state" },
-        "state": { "$ref": "#/$defs/FeedRevisions" }
-      },
-      "required": ["t", "state"],
-      "additionalProperties": false
-    },
-    "FeedRevisions": {
-      "description": "One revision for each signal: sessions, feed, store, verify, findings, testmap, runs, reviews, artifacts, group, looks. A signal with no change since the start of the daemon is absent.",
-      "type": "object",
-      "additionalProperties": { "type": "integer", "minimum": 0 }
-    },
-    "FeedHead": {
-      "description": "Where the stream is now. The epoch names the event log. The boot changes at each start of the daemon: the revisions start again then.",
-      "type": "object",
-      "properties": {
-        "epoch": { "type": "string" },
-        "boot": { "type": "string" },
-        "head": { "type": "integer", "minimum": 0 },
-        "state": { "$ref": "#/$defs/FeedRevisions" }
-      },
-      "required": ["epoch", "boot", "head", "state"],
-      "additionalProperties": false
-    },
-    "FeedHello": {
-      "description": "The first frame.",
-      "type": "object",
-      "properties": {
-        "t": { "const": "hello" },
-        "version": { "description": "The version of the daemon.", "type": "string" },
-        "epoch": { "type": "string" },
-        "boot": { "type": "string" },
-        "head": { "type": "integer", "minimum": 0 },
-        "state": { "$ref": "#/$defs/FeedRevisions" }
-      },
-      "required": ["t", "version", "epoch", "boot", "head", "state"],
-      "additionalProperties": false
+      "required": [
+        "t",
+        "type"
+      ],
+      "type": "object"
     },
     "FeedEvent": {
+      "additionalProperties": false,
       "description": "One event row that matches a topic. It holds no summary, payload or actor.",
-      "type": "object",
       "properties": {
-        "t": { "const": "event" },
-        "seq": { "type": "integer", "minimum": 1 },
-        "kind": { "type": "string" },
-        "item": { "type": "string" },
-        "parent": { "type": "string" },
-        "project": { "type": "string" },
-        "repo": { "type": "string" },
-        "session": { "type": "string" },
-        "machine": { "type": "string" },
-        "trace": { "type": "string" }
+        "item": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "machine": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "seq": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "session": {
+          "type": "string"
+        },
+        "t": {
+          "const": "event"
+        },
+        "trace": {
+          "type": "string"
+        }
       },
-      "required": ["t", "seq", "kind"],
-      "additionalProperties": false
-    },
-    "FeedLive": {
-      "description": "The client has each row up to seq.",
-      "type": "object",
-      "properties": {
-        "t": { "const": "live" },
-        "seq": { "type": "integer", "minimum": 0 }
-      },
-      "required": ["t", "seq"],
-      "additionalProperties": false
+      "required": [
+        "t",
+        "seq",
+        "kind"
+      ],
+      "type": "object"
     },
     "FeedGap": {
+      "additionalProperties": false,
       "description": "The client cannot get the rows after its cursor. It must read its data again. The stream continues after head.",
-      "type": "object",
       "properties": {
-        "t": { "const": "gap" },
-        "head": { "type": "integer", "minimum": 0 }
+        "head": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "t": {
+          "const": "gap"
+        }
       },
-      "required": ["t", "head"],
-      "additionalProperties": false
+      "required": [
+        "t",
+        "head"
+      ],
+      "type": "object"
     },
-    "FeedClient": {
-      "description": "A message for this client only: the frame of notice.json or link.json with the field t.",
-      "type": "object",
+    "FeedHead": {
+      "additionalProperties": false,
+      "description": "Where the stream is now. The epoch names the event log. The boot changes at each start of the daemon: the revisions start again then.",
       "properties": {
-        "t": { "const": "client" },
-        "type": { "enum": ["notice", "noticeRemoved", "openRoute"] },
-        "notice": { "$ref": "notice.json#/$defs/Notice" },
-        "ids": { "type": "array", "items": { "type": "string" } },
-        "open": { "$ref": "link.json#/$defs/OpenRoute" }
+        "boot": {
+          "type": "string"
+        },
+        "epoch": {
+          "type": "string"
+        },
+        "head": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/FeedRevisions"
+        }
       },
-      "required": ["t", "type"],
-      "additionalProperties": false
+      "required": [
+        "epoch",
+        "boot",
+        "head",
+        "state"
+      ],
+      "type": "object"
+    },
+    "FeedHello": {
+      "additionalProperties": false,
+      "description": "The first frame.",
+      "properties": {
+        "boot": {
+          "type": "string"
+        },
+        "epoch": {
+          "type": "string"
+        },
+        "head": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/FeedRevisions"
+        },
+        "t": {
+          "const": "hello"
+        },
+        "version": {
+          "description": "The version of the daemon.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "version",
+        "epoch",
+        "boot",
+        "head",
+        "state"
+      ],
+      "type": "object"
+    },
+    "FeedLive": {
+      "additionalProperties": false,
+      "description": "The client has each row up to seq.",
+      "properties": {
+        "seq": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "t": {
+          "const": "live"
+        }
+      },
+      "required": [
+        "t",
+        "seq"
+      ],
+      "type": "object"
     },
     "FeedPong": {
+      "additionalProperties": false,
       "description": "The answer to ping. seq is the place of the reader of this client, not the head of the log.",
-      "type": "object",
       "properties": {
-        "t": { "const": "pong" },
-        "seq": { "type": "integer", "minimum": 0 }
+        "seq": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "t": {
+          "const": "pong"
+        }
       },
-      "required": ["t", "seq"],
-      "additionalProperties": false
+      "required": [
+        "t",
+        "seq"
+      ],
+      "type": "object"
+    },
+    "FeedRevisions": {
+      "additionalProperties": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "description": "One revision for each signal: sessions, feed, store, verify, findings, testmap, runs, reviews, artifacts, group, looks. A signal with no change since the start of the daemon is absent.",
+      "type": "object"
+    },
+    "FeedState": {
+      "additionalProperties": false,
+      "description": "The new revision of each state signal that changed.",
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/FeedRevisions"
+        },
+        "t": {
+          "const": "state"
+        }
+      },
+      "required": [
+        "t",
+        "state"
+      ],
+      "type": "object"
+    },
+    "FeedSub": {
+      "additionalProperties": false,
+      "description": "What the client reads. A new one replaces the old one. A topic is item/<KEY> (the item or its parent), session/<id>, project/<KEY>, machine/<name>, kind/<kind>, kind/<domain>.* or kind/*. A bad topic closes the socket with 1008.",
+      "properties": {
+        "after": {
+          "description": "Start after this row. Absent: start at the head.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "epoch": {
+          "description": "The epoch of after.",
+          "type": "string"
+        },
+        "state": {
+          "description": "The client wants state frames.",
+          "type": "boolean"
+        },
+        "sub": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 200,
+          "type": "array"
+        }
+      },
+      "required": [
+        "sub"
+      ],
+      "type": "object"
     }
   }
 }

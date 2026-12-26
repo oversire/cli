@@ -35,14 +35,18 @@ const (
 	MarkLetter = "letter"
 )
 
-// ProjectLook is how a project shows (project-look.json ProjectLook).
+// How one project shows.
+//
+//contract:project-look
 type ProjectLook struct {
-	Mark   string `json:"mark"`
-	Emoji  string `json:"emoji,omitempty"`
+	Mark  string `json:"mark" contract:"enum=image|emoji|letter type=string"`
+	Emoji string `json:"emoji,omitempty"`
+	// #RRGGBB of the letter. Missing: the page picks one.
 	Color  string `json:"color,omitempty"` // #RRGGBB of the letter; empty: the page picks one
 	Hidden bool   `json:"hidden,omitempty"`
 	Muted  bool   `json:"muted,omitempty"`
-	Rev    string `json:"rev,omitempty"` // changes with the image
+	// Changes with the image of GET /v1/projects/{key}/icon.
+	Rev string `json:"rev,omitempty"`
 }
 
 const (

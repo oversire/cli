@@ -25,39 +25,56 @@ const (
 
 var BranchName = work.BranchName //nolint:gochecknoglobals // an alias for the old callers
 
-// WorktreeGuess is the item that a worktree with no binding is likely for.
+// The item that a worktree with no binding is likely for. The prompt text is not sent, only the guess.
+//
+//contract:daemon
 type WorktreeGuess struct {
-	Key  string `json:"key"`
-	From string `json:"from"` // cwd, branch or prompt
+	Key string `json:"key" contract:"minLength=1 maxLength=60 pattern=^[A-Z0-9][A-Z0-9_-]*$"`
+	// Where the key was found.
+	From string `json:"from" contract:"enum=cwd|branch|prompt"` // cwd, branch or prompt
 }
 
-// WorktreeInfo is one git worktree on the machine of the daemon.
+// One git worktree on the machine of the daemon.
+//
+//contract:daemon
 type WorktreeInfo struct {
-	Path        string         `json:"path"`
-	Repo        string         `json:"repo"`
-	Branch      string         `json:"branch"`
-	Base        string         `json:"base"`
-	Uncommitted int            `json:"uncommitted"`
-	Ahead       int            `json:"ahead"`
-	Session     string         `json:"session,omitempty"`
-	Guess       *WorktreeGuess `json:"guess,omitempty"`
+	// The absolute folder of the worktree.
+	Path string `json:"path" contract:"minLength=1"`
+	// The absolute folder of the main checkout.
+	Repo string `json:"repo" contract:"minLength=1"`
+	// Empty for a detached HEAD.
+	Branch string `json:"branch"`
+	// The base branch that ahead counts from.
+	Base string `json:"base"`
+	// The number of changed files that are not committed.
+	Uncommitted int `json:"uncommitted" contract:"minimum=0"`
+	// The number of commits that are not on base.
+	Ahead int `json:"ahead" contract:"minimum=0"`
+	// The id of a live session in the folder.
+	Session string         `json:"session,omitempty" contract:"minLength=1"`
+	Guess   *WorktreeGuess `json:"guess,omitempty"`
 }
 
-// WorktreesPage is the answer of GET /v1/worktrees.
+// The answer of GET /v1/worktrees?changed=1&dir=.
+//
+//contract:daemon
 type WorktreesPage struct {
 	Worktrees []WorktreeInfo `json:"worktrees"`
 	At        time.Time      `json:"at"`
 }
 
-// GroupWorktrees is the worktrees and the bindings of the group (worktree.list).
+// The worktrees of each machine of the group and the worktree bindings (the action worktree.list). offline and
+// tooOld: the machine gives no worktrees.
+//
+//contract:daemon
 type GroupWorktrees struct {
 	Machines []MachineWorktrees `json:"machines"`
 	Bindings []WorktreeBinding  `json:"bindings"`
 }
 
-// MachineWorktrees is the worktrees of one machine. An offline machine and one with an old daemon have none.
+// Go-only: MachineWorktrees is the worktrees of one machine. An offline machine and one with an old daemon have none.
 type MachineWorktrees struct {
-	Machine   string         `json:"machine"`
+	Machine   string         `json:"machine" contract:"ref=MachineName"`
 	Offline   bool           `json:"offline,omitempty"`
 	TooOld    bool           `json:"tooOld,omitempty"`
 	Worktrees []WorktreeInfo `json:"worktrees"`
