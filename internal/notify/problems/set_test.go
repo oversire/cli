@@ -5,56 +5,59 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/problems"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/notify/problems"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 func TestProblems(t *testing.T) {
 	var why string // the fault of the part; empty: the part is good
 	fault := func() string { return why }
 	good := func() string { return "" }
-	account := wire.AccountID{Provider: "plane", ID: "acme"}
+	account := vendors.AccountID{Provider: "plane", ID: "acme"}
 	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		id     string
 		source problems.Source
 	}{
-		{"vendor.plane:acme", problems.Vendors("mbp", func() []wire.AccountID { return []wire.AccountID{account} },
-			func(wire.AccountID) (string, string, string) {
+		{"vendor.plane:acme", problems.Vendors("mbp", func() []vendors.AccountID { return []vendors.AccountID{account} },
+			func(vendors.AccountID) (string, string, string) {
 				if why == "" {
 					return "ok", "me", ""
 				}
 				return "failed", "", why
 			})},
-		{"poll.plane:acme", problems.Polls("mbp", func() []wire.VendorAccountState {
-			return []wire.VendorAccountState{{Account: account, Error: why}}
+		{"poll.plane:acme", problems.Polls("mbp", func() []vendors.VendorAccountState {
+			return []vendors.VendorAccountState{{Account: account, Error: why}}
 		})},
 		{"cloud.hub", problems.Cloud("mbp", fault, good)},
 		{"cloud.sync", problems.Cloud("mbp", good, fault)},
-		{"cloud.alerts", problems.Alerts("mbp", func() wire.DaemonAlerts { return wire.DaemonAlerts{Error: why} })},
-		{"update", problems.Update("mbp", func() *wire.UpdateStatus { return &wire.UpdateStatus{Error: why} })},
-		{"hooks.claude", problems.Hooks("mbp", func() []wire.HarnessHooks {
-			h := wire.HarnessHooks{Name: "claude", Exe: why}
+		{"cloud.alerts", problems.Alerts("mbp", fault)},
+		{"update", problems.Update("mbp", fault)},
+		{"hooks.claude", problems.Hooks("mbp", func() []session.HarnessHooks {
+			h := session.HarnessHooks{Name: "claude", Exe: why}
 			if why != "" {
-				h.Problem = wire.HookExeMissing
+				h.Problem = session.HookExeMissing
 			}
-			return []wire.HarnessHooks{h, {Name: "codex"}}
+			return []session.HarnessHooks{h, {Name: "codex"}}
 		})},
 		{"ai", problems.AI("mbp", fault)},
-		{"member.mba", problems.Members("mbp", func() bool { return true }, func() []wire.GroupMember {
+		{"member.mba", problems.Members("mbp", func() bool { return true }, func() []fleet.GroupMember {
 			seen := now
 			if why != "" {
 				seen = now.Add(-10 * time.Minute)
 			}
-			return []wire.GroupMember{{Machine: "mbp", Roles: []string{wire.RoleServe}, LastSeen: &now},
-				{Machine: "mba", Roles: []string{wire.RoleServe}, LastSeen: &seen}}
+			return []fleet.GroupMember{{Machine: "mbp", Roles: []string{config.RoleServe}, LastSeen: &now},
+				{Machine: "mba", Roles: []string{config.RoleServe}, LastSeen: &seen}}
 		}, func() time.Time { return now })},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			why = ""
 			set := problems.NewSet(tc.source)
-			var told [][]wire.Problem
-			set.Watch(func(p []wire.Problem) { told = append(told, p) })
+			var told [][]problems.Problem
+			set.Watch(func(p []problems.Problem) { told = append(told, p) })
 			open := func() []string {
 				ids := []string{}
 				for _, p := range set.Open() {

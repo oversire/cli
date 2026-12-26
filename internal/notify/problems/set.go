@@ -4,22 +4,19 @@ package problems
 
 import (
 	"context"
-	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/oversire/cli/internal/core/obs"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 // watchEvery is the time between two reads of the sources for the watchers.
 const watchEvery = 30 * time.Second
 
 // Source gives the problems of one part now. It sets no Since.
-type Source func() []wire.Problem
+type Source func() []Problem
 
 // Set holds the problems of all sources. It keeps nothing on disk.
 type Set struct {
@@ -28,8 +25,8 @@ type Set struct {
 	mu        sync.Mutex
 	since     map[string]time.Time
 	dismissed map[string]string // the message of each dismissed problem
-	last      []wire.Problem
-	watch     []func([]wire.Problem)
+	last      []Problem
+	watch     []func([]Problem)
 }
 
 func NewSet(sources ...Source) *Set {
@@ -37,22 +34,22 @@ func NewSet(sources ...Source) *Set {
 }
 
 // Watch calls fn with the open problems each time they change.
-func (s *Set) Watch(fn func([]wire.Problem)) {
+func (s *Set) Watch(fn func([]Problem)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.watch = append(s.watch, fn)
 }
 
 // Open gives the problems that are open and not dismissed, the oldest first.
-func (s *Set) Open() []wire.Problem {
-	var found []wire.Problem
+func (s *Set) Open() []Problem {
+	var found []Problem
 	for _, source := range s.sources {
 		found = append(found, source()...)
 	}
 	now := time.Now().UTC()
 	s.mu.Lock()
 	since := map[string]time.Time{}
-	open := []wire.Problem{}
+	open := []Problem{}
 	for _, p := range found {
 		p.Message = obs.Mask(p.Message)
 		if since[p.ID] = s.since[p.ID]; since[p.ID].IsZero() {
@@ -70,13 +67,13 @@ func (s *Set) Open() []wire.Problem {
 		}
 	}
 	s.since = since
-	slices.SortFunc(open, func(a, b wire.Problem) int {
+	slices.SortFunc(open, func(a, b Problem) int {
 		if c := a.Since.Compare(b.Since); c != 0 {
 			return c
 		}
 		return strings.Compare(a.ID, b.ID)
 	})
-	var watch []func([]wire.Problem)
+	var watch []func([]Problem)
 	if !slices.Equal(open, s.last) {
 		s.last, watch = slices.Clone(open), s.watch
 	}
@@ -90,7 +87,7 @@ func (s *Set) Open() []wire.Problem {
 // Dismiss hides an open problem until its message changes.
 func (s *Set) Dismiss(id string) bool {
 	open := s.Open()
-	i := slices.IndexFunc(open, func(p wire.Problem) bool { return p.ID == id })
+	i := slices.IndexFunc(open, func(p Problem) bool { return p.ID == id })
 	if i < 0 {
 		return false
 	}
@@ -112,21 +109,5 @@ func (s *Set) Run(ctx context.Context) error {
 		case <-t.C:
 			s.Open()
 		}
-	}
-}
-
-// Routes gives the problem routes.
-func (s *Set) Routes() []server.Route {
-	return []server.Route{
-		{Pattern: "GET /v1/problems", Access: server.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
-			server.WriteJSON(w, http.StatusOK, wire.ProblemsPage{Problems: s.Open()})
-		}},
-		{Pattern: "POST /v1/problems/{id}/dismiss", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
-			if !s.Dismiss(r.PathValue("id")) {
-				server.WriteError(w, http.StatusNotFound, "No problem has this id.")
-				return
-			}
-			server.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
-		}},
 	}
 }
