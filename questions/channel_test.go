@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
@@ -561,7 +562,7 @@ func TestStopGivesATurnQuestion(t *testing.T) {
 		t.Fatalf("open: %+v", qs)
 	}
 	q := qs[0]
-	want := wire.DaemonQuestionItem{ID: ItemReply, Text: "Should I use Postgres?", Why: msg, Kind: wire.QuestionFree, Options: []wire.QuestionOption{}}
+	want := wire.DaemonQuestionItem{ID: session.ItemReply, Text: "Should I use Postgres?", Why: msg, Kind: wire.QuestionFree, Options: []wire.QuestionOption{}}
 	if q.Via != wire.ViaTurn || q.ID != "turn:"+pane+":"+"1792659600000" || !q.Answerable || !reflect.DeepEqual(q.Items, []wire.DaemonQuestionItem{want}) {
 		t.Fatalf("question: %+v", q)
 	}
@@ -569,7 +570,7 @@ func TestStopGivesATurnQuestion(t *testing.T) {
 	if r.screen.reads != 0 || len(r.ch.Open()) != 1 || r.ch.Open()[0].ID != q.ID {
 		t.Fatal("a check keeps the turn question with no screen read")
 	}
-	res, err := r.ch.Answer(context.Background(), q.ID, wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{{ID: ItemReply, Other: "Yes, use it"}}})
+	res, err := r.ch.Answer(context.Background(), q.ID, wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{{ID: session.ItemReply, Other: "Yes, use it"}}})
 	if err != nil || res.Result != wire.AnswerSent {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -587,7 +588,7 @@ func TestTurnAnsweredInTheTerminal(t *testing.T) {
 	r.session(wire.PhaseDone, "", "Added the line.\n\nDo you want a third line?")
 	q := r.open(t)
 	r.session(wire.PhaseWorking, "", "")
-	res, err := r.ch.Answer(context.Background(), q.ID, wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{{ID: ItemReply, Other: "Yes"}}})
+	res, err := r.ch.Answer(context.Background(), q.ID, wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{{ID: session.ItemReply, Other: "Yes"}}})
 	if err != nil || res.Result != wire.AnswerAlreadyAnswered || len(r.screen.sent()) != 0 {
 		t.Fatalf("%+v %v %q", res, err, r.screen.sent())
 	}
@@ -702,7 +703,7 @@ func TestRoutes(t *testing.T) {
 func TestDismissAndRecent(t *testing.T) {
 	answer := func(t *testing.T, r *rig, id string) {
 		t.Helper()
-		a := wire.QuestionAnswer{ID: id, Items: []wire.QuestionAnswerItem{{ID: ItemReply, Other: "Yes"}}}
+		a := wire.QuestionAnswer{ID: id, Items: []wire.QuestionAnswerItem{{ID: session.ItemReply, Other: "Yes"}}}
 		if _, err := r.ch.Answer(context.Background(), id, a); err != nil {
 			t.Fatal(err)
 		}
@@ -911,7 +912,7 @@ func TestAnswerSystemWritesNoHumanRow(t *testing.T) {
 	r.ch.WithEvents(rows)
 	r.session(wire.PhaseDone, "", "Added the line.\n\nShall I go on?")
 	q := r.open(t)
-	a := wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{{ID: ItemReply, Other: "Yes, continue."}}}
+	a := wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{{ID: session.ItemReply, Other: "Yes, continue."}}}
 	res, err := r.ch.AnswerSystem(context.Background(), q.ID, a)
 	if err != nil || res.Result != wire.AnswerSent {
 		t.Fatalf("%+v %v", res, err)

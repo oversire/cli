@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/oversire/cli/internal/session/usagelimit"
 	"github.com/oversire/cli/sessions"
-	"github.com/oversire/cli/usagelimit"
 	"github.com/oversire/cli/wire"
 )
 

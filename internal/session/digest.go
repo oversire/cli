@@ -1,4 +1,6 @@
-package wire
+package session
+
+// The history of a session. Contract: session-digest.json.
 
 // Digest sources (SessionDigest.source). A value that the runner does not know stays as it is.
 const (

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/trebi-ai/agent-wire"
+	agentwire "github.com/trebi-ai/agent-wire"
 )
 
 func TestForHarnessCodex(t *testing.T) {

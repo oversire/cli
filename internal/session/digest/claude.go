@@ -3,7 +3,7 @@ package digest
 import (
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 // Claude is the agent-wire harness name of Claude Code.
@@ -23,7 +23,7 @@ type claudeTurn struct {
 }
 
 // finishDigest applies the shared turn rules to the turns of a session.
-func finishDigest(harness, session string, turns []*claudeTurn, b *wire.HistoryBudget, source string) wire.SessionDigest {
+func finishDigest(harness, sessionID string, turns []*claudeTurn, b *session.HistoryBudget, source string) session.SessionDigest {
 	earlier, full, maxChars := b.Values()
 	kept := turns[:0]
 	for _, t := range turns {
@@ -33,13 +33,13 @@ func finishDigest(harness, session string, turns []*claudeTurn, b *wire.HistoryB
 	}
 	full = min(max(full, 0), len(kept))
 	head, tail := kept[:len(kept)-full], kept[len(kept)-full:]
-	d := wire.SessionDigest{
-		Harness: harness, SessionID: session, Source: source, Turns: len(kept),
-		Earlier: []wire.EarlierTurn{}, Last: []wire.LastTurn{}, Truncated: len(head) > earlier,
+	d := session.SessionDigest{
+		Harness: harness, SessionID: sessionID, Source: source, Turns: len(kept),
+		Earlier: []session.EarlierTurn{}, Last: []session.LastTurn{}, Truncated: len(head) > earlier,
 	}
 	if earlier > 0 {
 		for _, t := range head[max(len(head)-earlier, 0):] {
-			d.Earlier = append(d.Earlier, wire.EarlierTurn{
+			d.Earlier = append(d.Earlier, session.EarlierTurn{
 				Prompt: first(t.prompt, promptChars), Closing: first(t.text[len(t.text)-1], closingChars), Interrupted: t.interrupted,
 			})
 		}
@@ -49,7 +49,7 @@ func finishDigest(harness, session string, turns []*claudeTurn, b *wire.HistoryB
 		if len(text) > maxChars {
 			text, d.Truncated = text[len(text)-maxChars:], true
 		}
-		d.Last = append(d.Last, wire.LastTurn{
+		d.Last = append(d.Last, session.LastTurn{
 			Prompt: first(t.prompt, lastPromptChars), Text: string(text), Tools: t.tools, Interrupted: t.interrupted,
 		})
 	}

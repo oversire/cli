@@ -16,10 +16,10 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/digest"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/session/digest"
+	"github.com/oversire/cli/internal/session/spankind"
 	"github.com/oversire/cli/runtime/oversire"
-	"github.com/oversire/cli/spankind"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )

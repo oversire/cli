@@ -1,11 +1,22 @@
-package wire
+package session
 
 import "time"
 
 // The runtime API of the daemon. Each daemon talks only to the runtimes of its own machine.
 
-// ViaAskReply is the via of an ask of an old Enhance worker. The daemon does not send it.
-const ViaAskReply QuestionVia = "askReply"
+// RuntimeAgent is an agent kind that a runtime detects and can start, for example opencode in Orca.
+type RuntimeAgent struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`    // text for the user
+	Default bool   `json:"default"` // the runtime marks the kind as its default agent
+}
+
+// RuntimeAgentsPage is the answer of GET /v1/runtimes/{id}/agents. An empty list has a reason.
+type RuntimeAgentsPage struct {
+	Runtime string         `json:"runtime"`
+	Agents  []RuntimeAgent `json:"agents"`
+	Reason  string         `json:"reason,omitempty"`
+}
 
 // DaemonRuntime is one agent runtime on the machine.
 type DaemonRuntime struct {

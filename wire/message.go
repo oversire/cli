@@ -1,12 +1,6 @@
 package wire
 
-import (
-	"encoding/json"
-	"fmt"
-)
-
-// Message is one RunnerMessage on the hub channel.
-type Message interface{ Type() string }
+import "github.com/oversire/cli/internal/session"
 
 type AllowSummary struct {
 	Runtimes []string `json:"runtimes"`
@@ -63,69 +57,40 @@ type Update struct {
 	Version string `json:"version"`
 }
 
-// Unknown is a message type that this runner does not know. The runner ignores it.
-type Unknown struct{ Kind string }
-
-func (Hello) Type() string     { return "hello" }
-func (Ack) Type() string       { return "ack" }
-func (Result) Type() string    { return "result" }
-func (Session) Type() string   { return "session" }
-func (Welcome) Type() string   { return "welcome" }
-func (Refused) Type() string   { return "refused" }
-func (Order) Type() string     { return "order" }
-func (Update) Type() string    { return "update" }
-func (u Unknown) Type() string { return u.Kind }
-
-// Encode writes m with its type field.
-func Encode(m Message) ([]byte, error) {
-	if _, ok := m.(Unknown); ok {
-		return nil, fmt.Errorf("wire: cannot encode an unknown message")
-	}
-	body, err := json.Marshal(m)
-	if err != nil {
-		return nil, err
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(body, &fields); err != nil {
-		return nil, err
-	}
-	fields["type"], _ = json.Marshal(m.Type())
-	return json.Marshal(fields)
-}
+func (Hello) Type() string   { return "hello" }
+func (Ack) Type() string     { return "ack" }
+func (Result) Type() string  { return "result" }
+func (Session) Type() string { return "session" }
+func (Welcome) Type() string { return "welcome" }
+func (Refused) Type() string { return "refused" }
+func (Order) Type() string   { return "order" }
+func (Update) Type() string  { return "update" }
 
 // DecodeMessage reads one message. A type that the runner does not know gives Unknown.
 func DecodeMessage(data []byte) (Message, error) {
-	kind, body, err := splitType(data)
+	kind, body, err := session.SplitType(data)
 	if err != nil {
 		return nil, err
 	}
 	switch kind {
 	case "hello":
-		return decodeAs[Hello](body)
+		return session.DecodeAs[Hello](body)
 	case "ack":
-		return decodeAs[Ack](body)
+		return session.DecodeAs[Ack](body)
 	case "result":
-		return decodeAs[Result](body)
+		return session.DecodeAs[Result](body)
 	case "session":
-		return decodeAs[Session](body)
+		return session.DecodeAs[Session](body)
 	case "welcome":
-		return decodeAs[Welcome](body)
+		return session.DecodeAs[Welcome](body)
 	case "refused":
-		return decodeAs[Refused](body)
+		return session.DecodeAs[Refused](body)
 	case "order":
-		return decodeAs[Order](body)
+		return session.DecodeAs[Order](body)
 	case "update":
-		return decodeAs[Update](body)
+		return session.DecodeAs[Update](body)
 	case "paths":
-		return decodeAs[Paths](body)
+		return session.DecodeAs[Paths](body)
 	}
 	return Unknown{Kind: kind}, nil
-}
-
-func decodeAs[T Message](body []byte) (Message, error) {
-	var v T
-	if err := Decode(body, &v); err != nil {
-		return nil, fmt.Errorf("wire: %s: %w", v.Type(), err)
-	}
-	return v, nil
 }

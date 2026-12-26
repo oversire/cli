@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/oversire/cli/internal/session"
 )
 
 // ContractVersion is the x-oversire-schema number of work-order.json.
@@ -11,17 +13,6 @@ const ContractVersion = 1
 
 // DaemonContract is the x-oversire-schema number of daemon.json.
 const DaemonContract = 4
-
-type Op string
-
-const (
-	OpSessionStart Op = "sessionStart"
-	OpSessionStop  Op = "sessionStop"
-	OpSessionRead  Op = "sessionRead"
-	OpSessionSend  Op = "sessionSend"
-	// OpSessionHistory reads the history of a session as a SessionDigest.
-	OpSessionHistory Op = "sessionHistory"
-)
 
 type State string
 
@@ -35,63 +26,6 @@ const (
 	StateFailed  State = "failed"
 	StateExpired State = "expired"
 )
-
-// Payload is the payload of one op: LaunchRequest, StopPayload, ReadPayload, SendPayload or HistoryPayload.
-type Payload interface{ Op() Op }
-
-type StopPayload struct {
-	Session SessionRef `json:"session"`
-}
-
-type ReadPayload struct {
-	Session    SessionRef `json:"session"`
-	Lines      int        `json:"lines"`
-	Scrollback bool       `json:"scrollback,omitempty"` // the scrollback with blank lines, not the visible screen
-}
-
-// SendPayload carries a user message, a permission answer or a question answer. With an answer, Text is "".
-type SendPayload struct {
-	Session    SessionRef        `json:"session"`
-	Text       string            `json:"text"`
-	Permission *PermissionAnswer `json:"permission,omitempty"`
-	Answer     *QuestionAnswer   `json:"answer,omitempty"`
-	Origin     TurnOrigin        `json:"origin,omitempty"` // user or overseer; empty means user
-}
-
-// QuestionAnswer answers the RunnerQuestion with the same id.
-type QuestionAnswer struct {
-	ID    string               `json:"id"`
-	Items []QuestionAnswerItem `json:"items"`
-	Note  string               `json:"note,omitempty"`
-}
-
-type QuestionAnswerItem struct {
-	ID      string   `json:"id"`
-	Choices []string `json:"choices"`
-	Other   string   `json:"other,omitempty"`
-}
-
-// PermissionAnswer answers the PermissionPrompt with the same id.
-type PermissionAnswer struct {
-	ID    string `json:"id"`
-	Allow bool   `json:"allow"`
-}
-
-func (LaunchRequest) Op() Op { return OpSessionStart }
-func (StopPayload) Op() Op   { return OpSessionStop }
-func (ReadPayload) Op() Op   { return OpSessionRead }
-func (SendPayload) Op() Op   { return OpSessionSend }
-
-type WorkOrderResult struct {
-	Session     *SessionRef    `json:"session,omitempty"`
-	Lines       []string       `json:"lines,omitempty"`
-	Digest      *SessionDigest `json:"digest,omitempty"`
-	PaneKey     string         `json:"paneKey,omitempty"`     // sessionStart: the DaemonSession id
-	TurnStarted bool           `json:"turnStarted,omitempty"` // sessionStart, sessionSend
-	Reused      bool           `json:"reused,omitempty"`      // sessionStart: the live session of the start key, not a new one
-	Note        string         `json:"note,omitempty"`        // sessionStart: a note for the user, for example why the session opened in its own tab
-	Error       string         `json:"error,omitempty"`
-}
 
 // WorkOrderHold says why the hub holds an order.
 type WorkOrderHold struct {
@@ -157,7 +91,7 @@ func (o *WorkOrder) UnmarshalJSON(data []byte) error {
 		var v LaunchRequest
 		err = Decode(j.Payload, &v)
 		p = v
-	case OpSessionStop:
+	case session.OpSessionStop:
 		var v StopPayload
 		err = Decode(j.Payload, &v)
 		p = v
@@ -165,7 +99,7 @@ func (o *WorkOrder) UnmarshalJSON(data []byte) error {
 		var v ReadPayload
 		err = Decode(j.Payload, &v)
 		p = v
-	case OpSessionSend:
+	case session.OpSessionSend:
 		var v SendPayload
 		err = Decode(j.Payload, &v)
 		p = v
