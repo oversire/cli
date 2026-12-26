@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/internal/checks/verify"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/flow/conduct"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"

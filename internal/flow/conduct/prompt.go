@@ -7,20 +7,18 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-
-	"github.com/oversire/cli/wire"
 )
 
 // ConductorPrompt is the first prompt of a launched conductor: it starts the run with the same choices as the
 // launch, then it follows the playbook.
-func ConductorPrompt(s wire.ConductStart) string {
+func ConductorPrompt(s ConductStart) string {
 	return fmt.Sprintf("You are the conductor of a run of %s. Run `oversire conduct start %s` with these flags: %s. "+
 		"Then run `oversire conduct playbook --run %s` with the id that the start command gives, and follow it.",
 		ScopeLabel(s.Scope), cmp.Or(s.Scope.ShortID, s.Scope.Epic, s.Scope.Key), startFlags(s), RunID(s.Scope))
 }
 
 // startFlags gives the flags of `oversire conduct start` that make the choices of a start.
-func startFlags(s wire.ConductStart) string {
+func startFlags(s ConductStart) string {
 	var flags []string
 	if s.Conductor.Harness != "" {
 		if s.Conductor.Model != "" {

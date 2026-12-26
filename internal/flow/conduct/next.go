@@ -5,8 +5,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/oversire/cli/wire"
 )
 
 // Allowed is the count of workers that can run now: slots, or the count of the running workers when the pace
@@ -19,7 +17,7 @@ func Allowed(slots, running int, held bool) int {
 }
 
 // Busy counts the tickets that hold a slot.
-func Busy(r wire.ConductRun) int {
+func Busy(r ConductRun) int {
 	n := 0
 	for _, t := range r.Tickets {
 		if t.State.Slot() {
@@ -35,16 +33,16 @@ const minMerged = 3
 // Forecast gives when the run ends: the remaining tickets × the median ticket time ÷ allowed. The median is that
 // of Merged − Started for the merged tickets. It is nil before minMerged merged tickets, with no allowed slot, or
 // with no ticket left.
-func Forecast(r wire.ConductRun, allowed int, now time.Time) *wire.ConductForecast {
+func Forecast(r ConductRun, allowed int, now time.Time) *ConductForecast {
 	var times []time.Duration
 	remaining := 0
 	for _, w := range r.Tickets {
 		switch w.State {
-		case wire.WorkerMerged:
+		case WorkerMerged:
 			if w.Started != nil && w.Merged != nil {
 				times = append(times, w.Merged.Sub(*w.Started))
 			}
-		case wire.WorkerSkipped:
+		case WorkerSkipped:
 		default:
 			remaining++
 		}
@@ -59,12 +57,12 @@ func Forecast(r wire.ConductRun, allowed int, now time.Time) *wire.ConductForeca
 		median = (times[mid-1] + times[mid]) / 2
 	}
 	total := time.Duration(remaining) * median / time.Duration(allowed)
-	return &wire.ConductForecast{Remaining: remaining, MedianSec: int(median / time.Second), Allowed: allowed, Done: now.Add(total),
+	return &ConductForecast{Remaining: remaining, MedianSec: int(median / time.Second), Allowed: allowed, Done: now.Add(total),
 		Text: fmt.Sprintf("About %s: %s left, %s each, %s.", long(total), count(remaining, "ticket"), long(median), count(allowed, "slot"))}
 }
 
 // PreviewLines gives the text of a dry run: run, scope, branch, workers, gates, pace, forecast, problems.
-func PreviewLines(p wire.ConductPreview) []string {
+func PreviewLines(p ConductPreview) []string {
 	r := p.Run
 	pace := fmt.Sprintf("%s lets the starts now", p.Account)
 	if p.Account == "" {
@@ -102,7 +100,7 @@ func PreviewLines(p wire.ConductPreview) []string {
 
 // MachinesLine is the line of the machines of a run: the machine of the conductor, then the other machines where
 // the run lets session workers start. It is empty when the run has no other machine.
-func MachinesLine(r wire.ConductRun) string {
+func MachinesLine(r ConductRun) string {
 	if len(r.WorkerMachines) == 0 {
 		return ""
 	}
@@ -110,24 +108,24 @@ func MachinesLine(r wire.ConductRun) string {
 }
 
 // WorkersLabel names the workers of a run: the subagents of the conductor, or the session workers with their agent.
-func WorkersLabel(r wire.ConductRun) string {
-	if r.Workers != wire.ConductSession {
+func WorkersLabel(r ConductRun) string {
+	if r.Workers != ConductSession {
 		return "subagents of the conductor"
 	}
 	return "session workers (" + strings.Join(slices.DeleteFunc([]string{r.Agent, r.AgentAccount}, func(s string) bool { return s == "" }), ", ") + ")"
 }
 
 // GatesLabel names the three gates of a run on one line.
-func GatesLabel(g wire.ConductGates) string {
+func GatesLabel(g ConductGates) string {
 	merge := "after merges that touch merged files"
 	switch g.Merge {
-	case wire.MergeGateEach:
+	case MergeGateEach:
 		merge = "after each merge"
-	case wire.MergeGateOff:
+	case MergeGateOff:
 		merge = "off"
 	}
 	finish := "merge to main"
-	if g.Finish == wire.FinishStop {
+	if g.Finish == FinishStop {
 		finish = "stop for you"
 	}
 	extra := ""

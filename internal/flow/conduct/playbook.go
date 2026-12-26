@@ -10,7 +10,7 @@ import (
 	"strings"
 	"text/template"
 
-	tickets "github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/internal/session"
 )
 
 //go:embed text/*.md
@@ -18,7 +18,7 @@ var texts embed.FS
 
 // templates holds the playbook of the conductor and the prompt of a worker.
 var templates = template.Must(template.New("").Funcs(template.FuncMap{"lower": strings.ToLower, "trim": strings.TrimSpace,
-	"impactedTests": func() string { return tickets.ImpactedTests }}).ParseFS(texts, "text/*.md"))
+	"impactedTests": func() string { return session.ImpactedTests }}).ParseFS(texts, "text/*.md"))
 
 // Texts gives the embedded text files.
 func Texts() fs.FS { return texts }

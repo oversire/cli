@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/usage"
 )
 
 func TestStoreSavesAndLoadsARun(t *testing.T) {
 	s := NewStore(t.TempDir())
-	in := run("r-4a44bd", wire.ConductRunning, t0)
-	in.Tickets[0].Until, in.Tickets[0].Tokens = &t0, &wire.TokenCounts{Input: 10}
+	in := run("r-4a44bd", ConductRunning, t0)
+	in.Tickets[0].Until, in.Tickets[0].Tokens = &t0, &usage.TokenCounts{Input: 10}
 	if err := s.Save(in); err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestStoreSavesAndLoadsARun(t *testing.T) {
 
 func TestStoreLoadSkipsABadFile(t *testing.T) {
 	s := NewStore(t.TempDir())
-	if err := s.Save(run("r-good", wire.ConductRunning, t0)); err != nil {
+	if err := s.Save(run("r-good", ConductRunning, t0)); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(s.dir, "r-bad.json"), []byte("{"), 0o600); err != nil {

@@ -1,4 +1,4 @@
-package conduct
+package conduct_test
 
 import (
 	"bytes"
@@ -13,15 +13,17 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/oversire/cli/internal/checks/verify"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/worker"
+	"github.com/oversire/cli/internal/flow/conduct"
+	"github.com/oversire/cli/internal/flow/worker"
+	"github.com/oversire/cli/internal/server"
 )
 
 // fakeMembers is the group of the tests: self is the machine of this daemon, home is the machine of home, and eps
@@ -44,7 +46,7 @@ func (g fakeMembers) MirrorHome() (string, string, bool) {
 	return e[0], e[1], g.home == g.self
 }
 
-func (g fakeMembers) Self() wire.GroupMember { return wire.GroupMember{Machine: g.self} }
+func (g fakeMembers) Self() fleet.GroupMember { return fleet.GroupMember{Machine: g.self} }
 
 func (g fakeMembers) Info() (string, string) { return "g1", g.home }
 
@@ -88,7 +90,7 @@ func (s *fakeStarter) Start(_ context.Context, r worker.StartRequest) (worker.Re
 
 // daemonOf is the caller that the server sees for the daemon of a machine of the group.
 func daemonOf(machine string) server.Caller {
-	return server.Caller{Kind: string(wire.DeviceDaemon), Machine: machine, DeviceID: "d-" + machine}
+	return server.Caller{Kind: string(fleet.DeviceDaemon), Machine: machine, DeviceID: "d-" + machine}
 }
 
 // daemonServer serves routes with a fake auth: "Bearer tok-<machine>" is the daemon of that machine, "Bearer app"
@@ -103,7 +105,7 @@ func daemonServer(t *testing.T, routes ...server.Route) *httptest.Server {
 		c := server.Caller{Loopback: true}
 		switch a := req.Header.Get("Authorization"); {
 		case a == "Bearer app":
-			c = server.Caller{Kind: string(wire.DeviceApp), DeviceID: "app1", Name: "mba app"}
+			c = server.Caller{Kind: string(fleet.DeviceApp), DeviceID: "app1", Name: "mba app"}
 		case strings.HasPrefix(a, "Bearer tok-"):
 			c = daemonOf(strings.TrimPrefix(a, "Bearer tok-"))
 		}
@@ -119,13 +121,14 @@ func daemonServer(t *testing.T, routes ...server.Route) *httptest.Server {
 // one commit on main in cli. The ticket OVERSIRE-1068 starts, with the worktree of cli.
 type machines struct {
 	mu      sync.Mutex
-	run     wire.ConductRun   // the servers read it while a test changes it: use now and set
-	heads   map[string]string // the run branch of each repo on mbp
+	run     conduct.ConductRun // the servers read it while a test changes it: use now and set
+	heads   map[string]string  // the run branch of each repo on mbp
 	starter *fakeStarter
 	roots   map[string]string // machine → its root
 	daemons map[string]string // machine → the base URL of its daemon
 	conductor,
-	mini *Remote
+	mini *conduct.Remote
+	gitRoute http.HandlerFunc // of the conductor daemon
 }
 
 func newMachines(t *testing.T) *machines {
@@ -133,26 +136,30 @@ func newMachines(t *testing.T) *machines {
 	ctx := context.Background()
 	m := &machines{starter: &fakeStarter{}, roots: map[string]string{}, daemons: map[string]string{}}
 	eps := map[string][2]string{}
-	mount := func(self string, routes ...server.Route) *Remote {
-		rm := NewRemote(fakeMembers{self: self, home: "mbp", eps: eps}, NewKit(&recordingGit{}, verify.NewGit()), m.starter,
-			func(context.Context, string) (wire.ConductRun, error) { return m.now(), nil })
-		rm.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
-		s := daemonServer(t, append(rm.Routes(), routes...)...)
+	mount := func(self string, routes ...server.Route) (*conduct.Remote, []server.Route) {
+		rm := conduct.NewRemote(fakeMembers{self: self, home: "mbp", eps: eps}, conduct.NewKit(&conduct.RecordingGit{}, verify.NewGit()), m.starter,
+			func(context.Context, string) (conduct.ConductRun, error) { return m.now(), nil })
+		remote := server.NewConductRemoteRoutes(rm)
+		remote.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+		own := remote.Routes()
+		s := daemonServer(t, append(own, routes...)...)
 		m.daemons[self], m.roots[self], eps[self] = s.URL, gitRoot(t, ctx, "cli", "oversire"), [2]string{s.URL, "tok-" + self}
-		return rm
+		return rm, own
 	}
-	m.conductor = mount("mbp", server.Route{Pattern: "GET /v1/runs/{id}", Access: server.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
+	var own []server.Route
+	m.conductor, own = mount("mbp", server.Route{Pattern: "GET /v1/runs/{id}", Access: server.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
 		server.WriteJSON(w, http.StatusOK, m.now())
 	}})
-	m.mini = mount("mini")
-	r := run("r-4a44bd", wire.ConductRunning, t0)
+	m.mini, _ = mount("mini")
+	m.gitRoute = own[slices.IndexFunc(own, func(r server.Route) bool { return r.Pattern == "GET /v1/conduct/git/{run}/{path...}" })].Handle
+	r := run("r-4a44bd", conduct.ConductRunning, t0)
 	r.Root, r.Repos, r.Worktree, r.WorkerMachines = m.roots["mbp"], []string{"cli", "oversire"}, filepath.Join(m.roots["mbp"], ".wt", "epic-4a44bd"), []string{"mini"}
 	for _, root := range m.roots {
 		if err := os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("# rules"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	k := NewKit(&recordingGit{}, verify.NewGit())
+	k := conduct.NewKit(&conduct.RecordingGit{}, verify.NewGit())
 	var err error
 	if r.Base, err = k.Branch(ctx, r.Root, "epic-4a44bd", r.Repos); err != nil {
 		t.Fatal(err)
@@ -165,21 +172,21 @@ func newMachines(t *testing.T) *machines {
 	gitAt(t, ctx, cli, "add", "feat.txt")
 	gitAt(t, ctx, cli, "-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "-m", "on the run branch")
 	m.heads["cli"] = gitAt(t, ctx, cli, "rev-parse", "HEAD")
-	r.Tickets = []wire.ConductWorker{{Key: "OVERSIRE-1068", Title: "Map canvas", Blockers: []string{}, External: []string{}, Repos: []string{"cli"},
-		Kind: wire.ConductSession, State: wire.WorkerStarting, Branch: "oversire-1068", Group: filepath.Join(r.Root, ".wt", "oversire-1068")}}
-	m.set(func(run *wire.ConductRun) { *run = r })
+	r.Tickets = []conduct.ConductWorker{{Key: "OVERSIRE-1068", Title: "Map canvas", Blockers: []string{}, External: []string{}, Repos: []string{"cli"},
+		Kind: conduct.ConductSession, State: conduct.WorkerStarting, Branch: "oversire-1068", Group: filepath.Join(r.Root, ".wt", "oversire-1068")}}
+	m.set(func(run *conduct.ConductRun) { *run = r })
 	return m
 }
 
 // now gives a copy of the run.
-func (m *machines) now() wire.ConductRun {
+func (m *machines) now() conduct.ConductRun {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return clone(m.run)
 }
 
 // set changes the run.
-func (m *machines) set(change func(*wire.ConductRun)) {
+func (m *machines) set(change func(*conduct.ConductRun)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	change(&m.run)
@@ -187,9 +194,9 @@ func (m *machines) set(change func(*wire.ConductRun)) {
 
 // remoteStart is the body of the start of OVERSIRE-1068 on mini. On the machines of the tests the roots differ,
 // so the body names the root of mini, as worker start --root does.
-var remoteStart = RemoteStart{Run: "r-4a44bd", Key: "OVERSIRE-1068", Harness: "codex", Model: "gpt-5", Effort: "high", Account: "codex:glm", Prompt: "Draw the map.", Overseer: "ses_1"}
+var remoteStart = conduct.RemoteStart{Run: "r-4a44bd", Key: "OVERSIRE-1068", Harness: "codex", Model: "gpt-5", Effort: "high", Account: "codex:glm", Prompt: "Draw the map.", Overseer: "ses_1"}
 
-func (m *machines) start() RemoteStart {
+func (m *machines) start() conduct.RemoteStart {
 	s := remoteStart
 	s.Root = m.roots["mini"]
 	return s
@@ -198,35 +205,35 @@ func (m *machines) start() RemoteStart {
 // The run grants the start. Each failed check stops it before any git call.
 func TestStartHereRefusesEachFailedCheck(t *testing.T) {
 	// fresh gives the run as it is when the start is granted. The reader closes on r.
-	fresh := func() wire.ConductRun {
-		r := run("r-4a44bd", wire.ConductRunning, t0)
+	fresh := func() conduct.ConductRun {
+		r := run("r-4a44bd", conduct.ConductRunning, t0)
 		r.Repos, r.WorkerMachines = []string{"cli"}, []string{"mini"}
-		r.Tickets[0].Kind, r.Tickets[0].State = wire.ConductSession, wire.WorkerStarting
+		r.Tickets[0].Kind, r.Tickets[0].State = conduct.ConductSession, conduct.WorkerStarting
 		return r
 	}
 	r := fresh()
 	starter := &fakeStarter{}
-	rm := NewRemote(fakeMembers{self: "mini", home: "mini"}, NewKit(&recordingGit{}, verify.NewGit()), starter,
-		func(context.Context, string) (wire.ConductRun, error) { return r, nil })
+	rm := conduct.NewRemote(fakeMembers{self: "mini", home: "mini"}, conduct.NewKit(&conduct.RecordingGit{}, verify.NewGit()), starter,
+		func(context.Context, string) (conduct.ConductRun, error) { return r, nil })
 	for _, c := range []struct {
 		name   string
-		change func(*wire.ConductRun, *RemoteStart)
+		change func(*conduct.ConductRun, *conduct.RemoteStart)
 		caller server.Caller
-		kind   server.RefusalKind
+		kind   app.Kind
 		text   string
 	}{
-		{"not a daemon", func(*wire.ConductRun, *RemoteStart) {}, server.Caller{Loopback: true}, 0, "Only a daemon of the group can start a worker here."},
-		{"the daemon of another machine", func(*wire.ConductRun, *RemoteStart) {}, daemonOf("mba"), server.Conflict,
+		{"not a daemon", func(*conduct.ConductRun, *conduct.RemoteStart) {}, server.Caller{Loopback: true}, 0, "Only a daemon of the group can start a worker here."},
+		{"the daemon of another machine", func(*conduct.ConductRun, *conduct.RemoteStart) {}, daemonOf("mba"), app.Conflict,
 			"Only the daemon of mbp starts the workers of the run r-4a44bd. This daemon is mba."},
-		{"a closed run", func(r *wire.ConductRun, _ *RemoteStart) { r.State = wire.ConductDone }, daemonOf("mbp"), server.Conflict, "The run r-4a44bd is done."},
-		{"a machine that the run does not list", func(r *wire.ConductRun, _ *RemoteStart) { r.WorkerMachines = nil }, daemonOf("mbp"), server.Conflict,
+		{"a closed run", func(r *conduct.ConductRun, _ *conduct.RemoteStart) { r.State = conduct.ConductDone }, daemonOf("mbp"), app.Conflict, "The run r-4a44bd is done."},
+		{"a machine that the run does not list", func(r *conduct.ConductRun, _ *conduct.RemoteStart) { r.WorkerMachines = nil }, daemonOf("mbp"), app.Conflict,
 			"The run r-4a44bd does not let workers run on mini."},
-		{"no ticket", func(_ *wire.ConductRun, s *RemoteStart) { s.Key = "OVERSIRE-9" }, daemonOf("mbp"), server.NotFound, "The run r-4a44bd has no ticket OVERSIRE-9."},
-		{"a subagent ticket", func(r *wire.ConductRun, _ *RemoteStart) { r.Tickets[0].Kind = wire.ConductSubagent }, daemonOf("mbp"), server.Conflict,
+		{"no ticket", func(_ *conduct.ConductRun, s *conduct.RemoteStart) { s.Key = "OVERSIRE-9" }, daemonOf("mbp"), app.NotFound, "The run r-4a44bd has no ticket OVERSIRE-9."},
+		{"a subagent ticket", func(r *conduct.ConductRun, _ *conduct.RemoteStart) { r.Tickets[0].Kind = conduct.ConductSubagent }, daemonOf("mbp"), app.Conflict,
 			"The ticket OVERSIRE-1068 is a subagent of the conductor. It runs on mbp."},
-		{"a ticket that is not starting", func(r *wire.ConductRun, _ *RemoteStart) { r.Tickets[0].State = wire.WorkerWorking }, daemonOf("mbp"), server.Conflict,
+		{"a ticket that is not starting", func(r *conduct.ConductRun, _ *conduct.RemoteStart) { r.Tickets[0].State = conduct.WorkerWorking }, daemonOf("mbp"), app.Conflict,
 			"The ticket OVERSIRE-1068 is working. It cannot start a worker."},
-		{"a root with no repo of the run", func(_ *wire.ConductRun, s *RemoteStart) { s.Root = "/nope" }, daemonOf("mbp"), server.Invalid,
+		{"a root with no repo of the run", func(_ *conduct.ConductRun, s *conduct.RemoteStart) { s.Root = "/nope" }, daemonOf("mbp"), app.Invalid,
 			"The root /nope has no git repo cli."},
 	} {
 		r = fresh()
@@ -253,7 +260,7 @@ func TestStartHereFetchesMakesTheGroupAndStarts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, into := m.roots["mini"], baseRef+"r-4a44bd/base"
+	root, into := m.roots["mini"], conduct.BaseRef+"r-4a44bd/base"
 	// The run branch came from the daemon of mbp into the base ref of each repo of the run.
 	for repo, head := range m.heads {
 		if sha := gitAt(t, ctx, filepath.Join(root, repo), "rev-parse", "--verify", into); sha != head {
@@ -292,7 +299,7 @@ func TestStartHereFetchesMakesTheGroupAndStarts(t *testing.T) {
 	// The root of the body (worker start --root) replaces the root of the run.
 	s := m.start()
 	s.Root = t.TempDir()
-	if _, err := m.mini.StartHere(ctx, "mbp", true, s); !server.Invalid.Of(err) || err.Error() != "The root "+s.Root+" has no git repo cli." {
+	if _, err := m.mini.StartHere(ctx, "mbp", true, s); !app.Invalid.Of(err) || err.Error() != "The root "+s.Root+" has no git repo cli." {
 		t.Fatalf("%v", err)
 	}
 }
@@ -303,17 +310,17 @@ func TestStartThereSendsTheBodyAsADaemon(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		var got RemoteStart
+		var got conduct.RemoteStart
 		json.NewDecoder(r.Body).Decode(&got)
 		if r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer tok-mini" || r.Header.Get("Content-Type") != "application/json" || got != remoteStart {
 			server.WriteError(w, http.StatusConflict, fmt.Sprintf("the call is not the start: %+v", got))
 			return
 		}
-		server.WriteJSON(w, http.StatusCreated, RemoteStarted{Session: "s-mini", Group: "/m/.wt/oversire-1068", Branch: "oversire-1068"})
+		server.WriteJSON(w, http.StatusCreated, conduct.RemoteStarted{Session: "s-mini", Group: "/m/.wt/oversire-1068", Branch: "oversire-1068"})
 	}))
 	t.Cleanup(srv.Close)
-	rm := NewRemote(fakeMembers{self: "mbp", home: "mbp", eps: map[string][2]string{"mini": {srv.URL, "tok-mini"}}}, nil, nil, nil)
-	want := RemoteStarted{Session: "s-mini", Group: "/m/.wt/oversire-1068", Branch: "oversire-1068"}
+	rm := conduct.NewRemote(fakeMembers{self: "mbp", home: "mbp", eps: map[string][2]string{"mini": {srv.URL, "tok-mini"}}}, nil, nil, nil)
+	want := conduct.RemoteStarted{Session: "s-mini", Group: "/m/.wt/oversire-1068", Branch: "oversire-1068"}
 	if got, err := rm.StartThere(context.Background(), "mini", remoteStart); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v %v", got, err)
 	}
@@ -322,17 +329,17 @@ func TestStartThereSendsTheBodyAsADaemon(t *testing.T) {
 		server.WriteError(w, http.StatusConflict, "The run r-4a44bd does not let workers run on mini.")
 	}))
 	t.Cleanup(refuses.Close)
-	rm.g = fakeMembers{self: "mbp", home: "mbp", eps: map[string][2]string{"mini": {refuses.URL, "tok-mini"}}}
-	if got, err := rm.StartThere(context.Background(), "mini", remoteStart); got.Session != "" || !server.Conflict.Of(err) ||
+	rm = conduct.NewRemote(fakeMembers{self: "mbp", home: "mbp", eps: map[string][2]string{"mini": {refuses.URL, "tok-mini"}}}, nil, nil, nil)
+	if got, err := rm.StartThere(context.Background(), "mini", remoteStart); got.Session != "" || !app.Conflict.Of(err) ||
 		err.Error() != "The run r-4a44bd does not let workers run on mini." {
 		t.Fatalf("%+v %v", got, err)
 	}
 }
 
 func TestStartThereWithNoAddress(t *testing.T) {
-	rm := NewRemote(fakeMembers{self: "mbp", home: "mbp"}, nil, nil, nil)
+	rm := conduct.NewRemote(fakeMembers{self: "mbp", home: "mbp"}, nil, nil, nil)
 	for _, machine := range []string{"mini", "mbp"} {
-		if got, err := rm.StartThere(context.Background(), machine, remoteStart); got.Session != "" || !server.NotFound.Of(err) || err.Error() != machine+" has no address." {
+		if got, err := rm.StartThere(context.Background(), machine, remoteStart); got.Session != "" || !app.NotFound.Of(err) || err.Error() != machine+" has no address." {
 			t.Fatalf("%s: %+v %v", machine, got, err)
 		}
 	}
@@ -352,31 +359,31 @@ func TestFetchBackChecksTheReportCommits(t *testing.T) {
 	gitAt(t, ctx, cli, "add", "map.txt")
 	gitAt(t, ctx, cli, "-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "-m", "the map")
 	head := gitAt(t, ctx, cli, "rev-parse", "HEAD")
-	m.set(func(r *wire.ConductRun) { r.Tickets[0].Machine, r.Tickets[0].Root = "mini", m.roots["mini"] })
-	req := FetchRequest{Run: "r-4a44bd", Key: "OVERSIRE-1068"}
+	m.set(func(r *conduct.ConductRun) { r.Tickets[0].Machine, r.Tickets[0].Root = "mini", m.roots["mini"] })
+	req := conduct.FetchRequest{Run: "r-4a44bd", Key: "OVERSIRE-1068"}
 	// A ticket with no report does not come back.
-	if got, err := m.conductor.FetchBack(ctx, req); got.Heads["cli"] != "" || !server.Conflict.Of(err) || err.Error() != "The ticket OVERSIRE-1068 has no report from another machine yet." {
+	if got, err := m.conductor.FetchBack(ctx, req); got.Heads["cli"] != "" || !app.Conflict.Of(err) || err.Error() != "The ticket OVERSIRE-1068 has no report from another machine yet." {
 		t.Fatalf("%+v %v", got, err)
 	}
-	m.set(func(r *wire.ConductRun) {
-		r.Tickets[0].State, r.Tickets[0].Report = wire.WorkerReported, &wire.ConductReport{Verdict: "done", Commits: map[string]string{"cli": head[:7]}}
+	m.set(func(r *conduct.ConductRun) {
+		r.Tickets[0].State, r.Tickets[0].Report = conduct.WorkerReported, &conduct.ConductReport{Verdict: "done", Commits: map[string]string{"cli": head[:7]}}
 	})
 	// The branch of the ticket comes from mini into the branch of the ticket on mbp, at the commit of the report.
 	got, err := m.conductor.FetchBack(ctx, req)
-	if err != nil || !reflect.DeepEqual(got, Fetched{Heads: map[string]string{"cli": head}}) {
+	if err != nil || !reflect.DeepEqual(got, conduct.Fetched{Heads: map[string]string{"cli": head}}) {
 		t.Fatalf("%+v %v", got, err)
 	}
 	if sha := gitAt(t, ctx, filepath.Join(m.roots["mbp"], "cli"), "rev-parse", "--verify", "refs/heads/oversire-1068"); sha != head {
 		t.Fatalf("the branch of the ticket on mbp is at %s, not at %s", sha, head)
 	}
 	// A head that differs from the report is a conflict.
-	m.set(func(r *wire.ConductRun) { r.Tickets[0].Report.Commits["cli"] = "0000000" })
-	if got, err := m.conductor.FetchBack(ctx, req); got.Heads["cli"] != "" || !server.Conflict.Of(err) ||
+	m.set(func(r *conduct.ConductRun) { r.Tickets[0].Report.Commits["cli"] = "0000000" })
+	if got, err := m.conductor.FetchBack(ctx, req); got.Heads["cli"] != "" || !app.Conflict.Of(err) ||
 		err.Error() != fmt.Sprintf("mini has %s for cli, the report says 0000000. The worker did not commit all its work.", head[:7]) {
 		t.Fatalf("%+v %v", got, err)
 	}
 	// A ticket that the run does not have is not found.
-	if _, err := m.conductor.FetchBack(ctx, FetchRequest{Run: "r-4a44bd", Key: "OVERSIRE-9"}); !server.NotFound.Of(err) {
+	if _, err := m.conductor.FetchBack(ctx, conduct.FetchRequest{Run: "r-4a44bd", Key: "OVERSIRE-9"}); !app.NotFound.Of(err) {
 		t.Fatalf("%v", err)
 	}
 }
@@ -425,7 +432,7 @@ func TestGitRouteRefusesReceivePack(t *testing.T) {
 		req.SetPathValue("run", "r-4a44bd")
 		req.SetPathValue("path", path)
 		rec := httptest.NewRecorder()
-		m.conductor.gitHTTP(rec, req)
+		m.gitRoute(rec, req)
 		if rec.Code != http.StatusNotFound {
 			t.Errorf("%s: %d %s", path, rec.Code, rec.Body)
 		}
@@ -437,7 +444,7 @@ func TestGitRouteShowsOnlyTheRunBranches(t *testing.T) {
 	m := newMachines(t)
 	url, k := func(machine, repo string) string {
 		return m.daemons[machine] + "/v1/conduct/git/r-4a44bd/" + repo + ".git"
-	}, NewKit(&recordingGit{}, verify.NewGit())
+	}, conduct.NewKit(&conduct.RecordingGit{}, verify.NewGit())
 	// On the machine of the run: the run branch, and no other branch (main, or a branch of no run). HEAD is the
 	// main branch of the repo: git always advertises it.
 	gitAt(t, ctx, filepath.Join(m.roots["mbp"], "cli"), "branch", "secret")
@@ -454,7 +461,7 @@ func TestGitRouteShowsOnlyTheRunBranches(t *testing.T) {
 	if code, _ := send(t, http.MethodGet, url("mini", "cli")+"/info/refs?service=git-upload-pack", "", "Authorization", "Bearer tok-mbp"); code != http.StatusNotFound {
 		t.Fatalf("%d", code)
 	}
-	m.set(func(r *wire.ConductRun) { r.Tickets[0].Machine, r.Tickets[0].Root = "mini", m.roots["mini"] })
+	m.set(func(r *conduct.ConductRun) { r.Tickets[0].Machine, r.Tickets[0].Root = "mini", m.roots["mini"] })
 	head := gitAt(t, ctx, filepath.Join(m.roots["mini"], ".wt", "oversire-1068", "cli"), "rev-parse", "HEAD")
 	// HEAD is the main branch of the repo: git always advertises it.
 	mainMini := gitAt(t, ctx, filepath.Join(m.roots["mini"], "cli"), "rev-parse", "HEAD")
@@ -469,14 +476,14 @@ func TestGitRouteShowsOnlyTheRunBranches(t *testing.T) {
 
 func TestGitRouteRefusesAClosedRun(t *testing.T) {
 	m := newMachines(t)
-	for _, state := range []wire.ConductState{wire.ConductDone, wire.ConductStopped} {
-		m.set(func(r *wire.ConductRun) { r.State = state })
+	for _, state := range []conduct.ConductState{conduct.ConductDone, conduct.ConductStopped} {
+		m.set(func(r *conduct.ConductRun) { r.State = state })
 		code, body := send(t, http.MethodGet, m.daemons["mbp"]+"/v1/conduct/git/r-4a44bd/cli.git/info/refs?service=git-upload-pack", "", "Authorization", "Bearer tok-mini")
 		if code != http.StatusConflict || body != fmt.Sprintf(`{"error":"The run r-4a44bd is %s."}`, state) {
 			t.Fatalf("%s: %d %s", state, code, body)
 		}
 	}
-	m.set(func(r *wire.ConductRun) { r.State = wire.ConductPaused })
+	m.set(func(r *conduct.ConductRun) { r.State = conduct.ConductPaused })
 	if code, _ := send(t, http.MethodGet, m.daemons["mbp"]+"/v1/conduct/git/r-4a44bd/cli.git/info/refs?service=git-upload-pack", "", "Authorization", "Bearer tok-mini"); code != http.StatusOK {
 		t.Fatalf("a paused run is open: %d", code)
 	}

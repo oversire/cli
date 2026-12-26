@@ -22,7 +22,6 @@ import (
 	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/cleanup"
-	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/ai"
@@ -30,6 +29,7 @@ import (
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/flow/conduct"
 
 	"github.com/oversire/cli/internal/code/openin"
 	webserver "github.com/oversire/cli/internal/server"
@@ -235,19 +235,19 @@ func (c *cli) buildConductor(ctx context.Context, p *parts) error {
 		set := prefs.book.Now()
 		return set.Root(s.Summary.Ref.SettingsProject(s.Summary.Identifier)), set.Project(s.Summary.Identifier).GitHub
 	}
-	conductRoutes := conduct.NewRoutes(conducts, ciFwd, cfg.Machine(), rows.Usage().UsageSum).WithLaunch(reg, runner, store).WithAgents(agentCatalog.List).
+	starter := conduct.NewStarter(conducts, cfg.Machine()).WithLaunch(reg, runner).WithAgents(agentCatalog.List).
 		WithRoots(func(project string) string { root, _ := workspace(project); return root })
-	srv.Handle(conductRoutes.Routes()...)
-	acts.Add(conductRoutes.Actions(conduct.StartDeps{Book: acts, Project: workspace, Machine: starts.Machine, Peers: store,
+	srv.Handle(webserver.NewConductRoutes(conducts, starter, ciFwd, cfg.Machine(), rows.Usage().UsageSum).WithHome(store).Routes()...)
+	acts.Add(starter.Actions(conduct.StartDeps{Book: acts, Project: workspace, Machine: starts.Machine, Peers: store,
 		Spec: func(key string) (string, error) { it, err := p.board.Item(key); return it.Item.Body, err }})...)
 	// The session workers of a run on another machine of the group, and the git copies between the daemons (OVERSIRE-1158).
-	srv.Handle(conduct.NewRemote(store, conduct.NewKit(proc.Local{}, verify.NewGit()), workers, func(_ context.Context, id string) (wire.ConductRun, error) {
+	srv.Handle(webserver.NewConductRemoteRoutes(conduct.NewRemote(store, conduct.NewKit(proc.Local{}, verify.NewGit()), workers, func(_ context.Context, id string) (wire.ConductRun, error) {
 		r, ok := conducts.Get(id)
 		if !ok {
 			return wire.ConductRun{}, server.Refuse(server.NotFound, "There is no run %s.", id)
 		}
 		return r, nil
-	}).Routes()...)
+	})).Routes()...)
 	return nil
 }
 

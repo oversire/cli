@@ -13,7 +13,6 @@ import (
 
 	"github.com/oversire/cli/internal/checks/verify"
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/wire"
 )
 
 // recordingGit runs the real git and keeps each call. mise refuses, as on a machine that has no mise.
@@ -73,14 +72,14 @@ func commitFile(t *testing.T, ctx context.Context, dir, name, text string) {
 
 // mergeRoot makes a root with the repos, the run branch epic-4a44bd in its run worktree, and the branch
 // oversire-12 of a worker with one commit in each repo. It gives the run and the ticket.
-func mergeRoot(t *testing.T, ctx context.Context, k *Kit, repos ...string) (wire.ConductRun, wire.ConductWorker) {
+func mergeRoot(t *testing.T, ctx context.Context, k *Kit, repos ...string) (ConductRun, ConductWorker) {
 	t.Helper()
 	root := gitRoot(t, ctx, repos...)
-	run := wire.ConductRun{ID: "r-4a44bd", Root: root, Repos: repos, Branch: "epic-4a44bd", Worktree: filepath.Join(root, ".wt", "epic-4a44bd")}
+	run := ConductRun{ID: "r-4a44bd", Root: root, Repos: repos, Branch: "epic-4a44bd", Worktree: filepath.Join(root, ".wt", "epic-4a44bd")}
 	if _, err := k.Branch(ctx, root, run.Branch, repos); err != nil {
 		t.Fatal(err)
 	}
-	w := wire.ConductWorker{Key: "OVERSIRE-12", Repos: repos, State: wire.WorkerReported, Branch: "oversire-12", Group: filepath.Join(root, ".wt", "oversire-12")}
+	w := ConductWorker{Key: "OVERSIRE-12", Repos: repos, State: WorkerReported, Branch: "oversire-12", Group: filepath.Join(root, ".wt", "oversire-12")}
 	if _, err := k.Group(ctx, run, w); err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +180,7 @@ func TestKitGroupForksFromTheRunBranch(t *testing.T) {
 	if _, err := k.Branch(ctx, root, "epic-4a44bd", []string{"cli", "oversire", "cloud"}); err != nil {
 		t.Fatal(err)
 	}
-	run := wire.ConductRun{ID: "r-4a44bd", Root: root, Branch: "epic-4a44bd", Worktree: filepath.Join(root, ".wt", "epic-4a44bd"), Repos: []string{"cli", "oversire", "cloud"}}
+	run := ConductRun{ID: "r-4a44bd", Root: root, Branch: "epic-4a44bd", Worktree: filepath.Join(root, ".wt", "epic-4a44bd"), Repos: []string{"cli", "oversire", "cloud"}}
 	// The run branch goes on after the fork: the worker branch starts there, not at main.
 	gitAt(t, ctx, filepath.Join(run.Worktree, "cli"), "-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "--allow-empty", "-m", "on the run branch")
 	runHead := gitAt(t, ctx, filepath.Join(run.Worktree, "cli"), "rev-parse", "HEAD")
@@ -190,7 +189,7 @@ func TestKitGroupForksFromTheRunBranch(t *testing.T) {
 		t.Fatalf("%q", g.calls)
 	}
 	g.calls = nil
-	dir, err := k.Group(ctx, run, wire.ConductWorker{Key: "OVERSIRE-12", Repos: []string{"cli"}})
+	dir, err := k.Group(ctx, run, ConductWorker{Key: "OVERSIRE-12", Repos: []string{"cli"}})
 	if err != nil || dir != filepath.Join(root, ".wt", "oversire-12") {
 		t.Fatalf("%s %v", dir, err)
 	}
@@ -219,7 +218,7 @@ func TestKitGroupForksFromTheRunBranch(t *testing.T) {
 	// With cloud in the repos of the ticket, its worktree gets the node_modules of the root. A worktree with no
 	// mise.toml asks no trust.
 	g.calls = nil
-	dir, err = k.Group(ctx, run, wire.ConductWorker{Key: "OVERSIRE-13", Repos: []string{"cloud"}})
+	dir, err = k.Group(ctx, run, ConductWorker{Key: "OVERSIRE-13", Repos: []string{"cloud"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +226,7 @@ func TestKitGroupForksFromTheRunBranch(t *testing.T) {
 		t.Fatalf("node_modules links to %s, calls %q", got, g.calls)
 	}
 	// A group that is there is used, with its worktrees and its links as they are.
-	if _, err = k.Group(ctx, run, wire.ConductWorker{Key: "OVERSIRE-13", Repos: []string{"cli", "cloud"}}); err != nil {
+	if _, err = k.Group(ctx, run, ConductWorker{Key: "OVERSIRE-13", Repos: []string{"cli", "cloud"}}); err != nil {
 		t.Fatal(err)
 	}
 	if st, err := os.Lstat(filepath.Join(dir, "cli")); err != nil || st.Mode()&os.ModeSymlink == 0 {
@@ -378,7 +377,7 @@ func TestKitCombinedSeesAMovedRunBranch(t *testing.T) {
 		t.Fatalf("the first merge combines: %v %v", combined, err)
 	}
 	// A second worker forks at the new head. The run branch moves again before its merge: the trees combine.
-	second := wire.ConductWorker{Key: "OVERSIRE-13", Repos: []string{"cli"}, State: wire.WorkerReported, Branch: "oversire-13"}
+	second := ConductWorker{Key: "OVERSIRE-13", Repos: []string{"cli"}, State: WorkerReported, Branch: "oversire-13"}
 	if _, err := k.Group(ctx, run, second); err != nil {
 		t.Fatal(err)
 	}
