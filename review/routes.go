@@ -240,7 +240,7 @@ func (rt *Routes) write(r *http.Request, writes []Write) string {
 	if home := rt.home(); home != "" && home != rt.d.Machines.Self().Machine {
 		return "Only the home writes to the tracker. The home is " + home + "."
 	}
-	who := server.WhoCalls(r, rt.engine.d.Machine)
+	who := server.WhoCalls(r, rt.engine.Machine())
 	ctx := context.WithoutCancel(r.Context()) // a closed page does not stop the writes
 	return Apply(writes, func(w Write) error {
 		args, err := json.Marshal(w.Args)

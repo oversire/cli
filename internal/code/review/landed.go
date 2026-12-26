@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/wire"
 )
 
 // landedRef gives the hidden ref that keeps the new head of a merge: refs/oversire/landed/<key in lower case>/<repo>.
@@ -51,7 +50,7 @@ func (gt Git) keep(ctx context.Context, path, ref, sha string) error {
 }
 
 // rangeOf gives the commits of the range of l. to comes from l.To, else from the hidden ref.
-func (gt Git) rangeOf(ctx context.Context, l wire.LandedRepo) (from, to string, err error) {
+func (gt Git) rangeOf(ctx context.Context, l LandedRepo) (from, to string, err error) {
 	if !dirExists(l.Path) {
 		return "", "", app.Refuse(app.NotFound, "The repo %s is not on this machine.", l.Path)
 	}
@@ -77,7 +76,7 @@ func (gt Git) rangeOf(ctx context.Context, l wire.LandedRepo) (from, to string, 
 }
 
 // landedFiles gives the files that the range of l changed.
-func (gt Git) landedFiles(ctx context.Context, l wire.LandedRepo) ([]wire.ReviewFile, error) {
+func (gt Git) landedFiles(ctx context.Context, l LandedRepo) ([]ReviewFile, error) {
 	from, to, err := gt.rangeOf(ctx, l)
 	if err != nil {
 		return nil, err
@@ -100,10 +99,10 @@ func (gt Git) landedFiles(ctx context.Context, l wire.LandedRepo) ([]wire.Review
 }
 
 // landedDiff gives the diff of the file f for the range of l.
-func (gt Git) landedDiff(ctx context.Context, l wire.LandedRepo, f wire.ReviewFile, full bool) (wire.FileDiff, error) {
+func (gt Git) landedDiff(ctx context.Context, l LandedRepo, f ReviewFile, full bool) (FileDiff, error) {
 	from, to, err := gt.rangeOf(ctx, l)
 	if err != nil {
-		return wire.FileDiff{}, err
+		return FileDiff{}, err
 	}
 	d, err := gt.rangeDiff(ctx, l.Path, []string{from, to}, f, full)
 	d.Repo = l.Name
@@ -111,12 +110,12 @@ func (gt Git) landedDiff(ctx context.Context, l wire.LandedRepo, f wire.ReviewFi
 }
 
 // onOrigin tells if the new head of l is on origin/<base>. It does no fetch: it reads the last known origin.
-func (gt Git) onOrigin(ctx context.Context, l wire.LandedRepo) bool {
+func (gt Git) onOrigin(ctx context.Context, l LandedRepo) bool {
 	_, err := gt.Run(ctx, l.Path, "merge-base", "--is-ancestor", l.To, "refs/remotes/origin/"+l.Base)
 	return err == nil
 }
 
-var githubRemote = regexp.MustCompile(`^(?:git@github\.com:|ssh://(?:[^@/]+@)?github\.com(?::\d+)?/|https?://(?:[^@/]+@)?github\.com/)([^/\s]+)/([^/\s]+?)(?:\.git)?/?$`)
+var GitHubRemote = regexp.MustCompile(`^(?:git@github\.com:|ssh://(?:[^@/]+@)?github\.com(?::\d+)?/|https?://(?:[^@/]+@)?github\.com/)([^/\s]+)/([^/\s]+?)(?:\.git)?/?$`)
 
 // webOf gives the https URL of the GitHub origin of the repo at path. Another host gives "".
 func (gt Git) webOf(ctx context.Context, path string) string {
@@ -124,7 +123,7 @@ func (gt Git) webOf(ctx context.Context, path string) string {
 	if err != nil {
 		return ""
 	}
-	m := githubRemote.FindStringSubmatch(strings.TrimSpace(url))
+	m := GitHubRemote.FindStringSubmatch(strings.TrimSpace(url))
 	if m == nil {
 		return ""
 	}
@@ -146,32 +145,32 @@ func (gt Git) stat(ctx context.Context, path, from, to string) (files, added, re
 }
 
 // landed gives the landed entry of repo for the merged code review of key. The entry needs a known range.
-func (e *Engine) landed(key, repo string) (wire.LandedRepo, bool) {
+func (e *Engine) landed(key, repo string) (LandedRepo, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	r := e.recs[id(wire.ReviewCode, key)]
+	r := e.recs[id(ReviewCode, key)]
 	if r == nil || r.MergedAt == nil {
-		return wire.LandedRepo{}, false
+		return LandedRepo{}, false
 	}
 	for _, l := range r.Landed {
 		if l.Name == repo && l.From != "" {
 			return l, true
 		}
 	}
-	return wire.LandedRepo{}, false
+	return LandedRepo{}, false
 }
 
 // Merged gives the summary of each merged code review of this machine, newest first. It runs no git.
-func (e *Engine) Merged(ctx context.Context) []wire.ReviewSummary {
+func (e *Engine) Merged(ctx context.Context) []ReviewSummary {
 	e.mu.Lock()
 	var keys []string
 	for _, r := range e.recs {
-		if r.Kind == wire.ReviewCode && r.MergedAt != nil {
+		if r.Kind == ReviewCode && r.MergedAt != nil {
 			keys = append(keys, r.Key)
 		}
 	}
 	e.mu.Unlock()
-	out := []wire.ReviewSummary{}
+	out := []ReviewSummary{}
 	for _, k := range keys {
 		if s, ok := e.goneSummary(k); ok {
 			out = append(out, s)
@@ -190,8 +189,8 @@ func (e *Engine) Merged(ctx context.Context) []wire.ReviewSummary {
 // refreshPushed sets Pushed for each entry of key that origin now has. It saves the record when a value changes.
 func (e *Engine) refreshPushed(ctx context.Context, key string) {
 	e.mu.Lock()
-	var open []wire.LandedRepo
-	if r := e.recs[id(wire.ReviewCode, key)]; r != nil {
+	var open []LandedRepo
+	if r := e.recs[id(ReviewCode, key)]; r != nil {
 		for _, l := range r.Landed {
 			if !l.Pushed {
 				open = append(open, l)
@@ -210,7 +209,7 @@ func (e *Engine) refreshPushed(ctx context.Context, key string) {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if r := e.recs[id(wire.ReviewCode, key)]; r != nil {
+	if r := e.recs[id(ReviewCode, key)]; r != nil {
 		for i := range r.Landed {
 			for _, n := range pushed {
 				if r.Landed[i].Name == n {

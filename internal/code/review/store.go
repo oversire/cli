@@ -9,15 +9,15 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 // record is the review state of one key and kind on this machine.
 type record struct {
-	Key      string               `json:"key"`
-	Kind     wire.ReviewKind      `json:"kind"`
-	Comments []wire.ReviewComment `json:"comments"`
-	Rounds   []wire.ReviewRound   `json:"rounds"`
+	Key      string          `json:"key"`
+	Kind     ReviewKind      `json:"kind"`
+	Comments []ReviewComment `json:"comments"`
+	Rounds   []ReviewRound   `json:"rounds"`
 	// Prompts holds the prompt of each round that requests changes, by round number.
 	Prompts map[int]string `json:"prompts,omitempty"`
 	// Viewed holds the files that the user marked, as repo + "/" + path.
@@ -28,18 +28,18 @@ type record struct {
 	Stale   map[string]bool `json:"viewedStale,omitempty"`
 	Note    string          `json:"note,omitempty"`
 	ReadyAt *time.Time      `json:"readyAt,omitempty"`
-	Plan    *wire.PlanDoc   `json:"plan,omitempty"`
+	Plan    *PlanDoc        `json:"plan,omitempty"`
 	// Root is the workspace root of a code review, or the folder of a plan.
 	Root     string     `json:"root,omitempty"`
 	Conflict bool       `json:"conflict,omitempty"`
 	MergedAt *time.Time `json:"mergedAt,omitempty"`
 	// Landed holds the range that a local merge put into each base.
-	Landed []wire.LandedRepo `json:"landed,omitempty"`
+	Landed []LandedRepo `json:"landed,omitempty"`
 	// Backfilled is true after the start check of the landed range. A merge sets it too.
 	Backfilled bool `json:"backfilled,omitempty"`
 	// Mode is pr after a hand-off that opened pull requests. Empty: local.
-	Mode wire.ReviewMode `json:"mode,omitempty"`
-	PRs  []wire.ReviewPR `json:"prs,omitempty"`
+	Mode ReviewMode `json:"mode,omitempty"`
+	PRs  []ReviewPR `json:"prs,omitempty"`
 	// Approved is true after a plan round that approves. A new plan or a hand-off clears it.
 	Approved bool `json:"approved,omitempty"`
 	// Approval is the last code approve. A later round, a fix or an unapprove clears it.
@@ -53,17 +53,17 @@ type record struct {
 
 // approvalMemo is a code approve with the repo heads at that time.
 type approvalMemo struct {
-	Round int               `json:"round"`
-	At    time.Time         `json:"at"`
-	Heads []wire.ReviewHead `json:"heads"`
+	Round int          `json:"round"`
+	At    time.Time    `json:"at"`
+	Heads []ReviewHead `json:"heads"`
 	// Worked latches when the agent worked after At. It stays after the session ends.
 	Worked bool `json:"worked,omitempty"`
 }
 
 // agentMemo is the runtime and the agent of a session.
 type agentMemo struct {
-	Runtime string           `json:"runtime"`
-	Launch  wire.AgentLaunch `json:"launch"`
+	Runtime string              `json:"runtime"`
+	Launch  session.AgentLaunch `json:"launch"`
 }
 
 // Store keeps one JSON file for each key and kind in its folder: <dir>/<kind>-<key>.json,

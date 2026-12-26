@@ -10,8 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/code/review/reviewtest"
+	"github.com/oversire/cli/internal/tracker/work"
+
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/wire"
 )
 
 // countRunner counts the git calls and the most calls at the same time.
@@ -38,19 +40,19 @@ func (c *countRunner) Run(ctx context.Context, exe string, args []string, stdin 
 func countRig(t *testing.T, root string) (*rig, *countRunner) {
 	t.Helper()
 	run := &countRunner{}
-	r := &rig{book: newFakeBook(), sender: &fakeSender{}, launch: &fakeLauncher{},
-		clock: &clock{at: time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)}, store: t.TempDir(), run: run}
+	r := &rig{Fakes: reviewtest.NewFakes(t)}
+	r.Runner = run
 	r.Engine = r.engine(root)
 	return r, run
 }
 
 func TestCacheReadMakesNoGitCall(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	w.repo("app")
-	g := w.group("app-1", "app")
-	w.commit(filepath.Join(g, "app"), "Work", map[string]string{"new.go": "package lib\n"})
-	r, run := countRig(t, w.root)
+	w := reviewtest.NewWS(t)
+	w.Repo("app")
+	g := w.Group("app-1", "app")
+	w.Commit(filepath.Join(g, "app"), "Work", map[string]string{"new.go": "package lib\n"})
+	r, run := countRig(t, w.Root)
 	if len(list(t, r)) != 1 || run.calls.Load() == 0 {
 		t.Fatal("first read")
 	}
@@ -63,45 +65,45 @@ func TestCacheReadMakesNoGitCall(t *testing.T) {
 // The bug of OVERSIRE-421: a conflict that the agent fixed must not stay in the list.
 func TestCacheLiveAfterRefChange(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	app := w.repo("app")
-	g := w.group("app-1", "app")
+	w := reviewtest.NewWS(t)
+	app := w.Repo("app")
+	g := w.Group("app-1", "app")
 	wt := filepath.Join(g, "app")
-	w.commit(wt, "Mine", map[string]string{"lib.go": "package lib\n\nfunc Mine() {}\n"})
-	w.commit(app, "Theirs", map[string]string{"lib.go": "package lib\n\nfunc Theirs() {}\n"})
-	r, _ := countRig(t, w.root)
-	if s := list(t, r)[0]; s.Repos[0].Merge != wire.MergeConflict {
+	w.Commit(wt, "Mine", map[string]string{"lib.go": "package lib\n\nfunc Mine() {}\n"})
+	w.Commit(app, "Theirs", map[string]string{"lib.go": "package lib\n\nfunc Theirs() {}\n"})
+	r, _ := countRig(t, w.Root)
+	if s := list(t, r)[0]; s.Repos[0].Merge != MergeConflict {
 		t.Fatalf("%+v", s.Repos[0])
 	}
-	w.git(wt, "rebase", "-q", "-X", "theirs", "main")
+	w.Git(wt, "rebase", "-q", "-X", "theirs", "main")
 	// No time passes: the read is in the settle time, and it is live.
 	s := list(t, r)[0]
-	if s.Repos[0].Merge != wire.MergeFastForward || s.Repos[0].Behind != 0 || s.Repos[0].Ahead != 1 {
+	if s.Repos[0].Merge != MergeFastForward || s.Repos[0].Behind != 0 || s.Repos[0].Ahead != 1 {
 		t.Fatalf("%+v", s.Repos[0])
 	}
 }
 
 func TestCacheLoopSettles(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	w.repo("app")
-	g := w.group("app-1", "app")
+	w := reviewtest.NewWS(t)
+	w.Repo("app")
+	g := w.Group("app-1", "app")
 	wt := filepath.Join(g, "app")
-	w.commit(wt, "Work", map[string]string{"new.go": "package lib\n"})
-	r, run := countRig(t, w.root)
+	w.Commit(wt, "Work", map[string]string{"new.go": "package lib\n"})
+	r, run := countRig(t, w.Root)
 	list(t, r)
 	var mu sync.Mutex
 	var keys []string
 	changed := func(k string) { mu.Lock(); keys = append(keys, k); mu.Unlock() }
 	ctx := context.Background()
 
-	w.commit(wt, "More", map[string]string{"more.go": "package lib\n"})
+	w.Commit(wt, "More", map[string]string{"more.go": "package lib\n"})
 	n := run.calls.Load()
 	r.cache.step(ctx, changed)
 	if run.calls.Load() != n || len(keys) != 0 {
 		t.Fatal("the change has not settled yet")
 	}
-	r.clock.add(settle)
+	r.Clock.Add(settle)
 	r.cache.step(ctx, changed)
 	if run.calls.Load() == n || !slices.Equal(keys, []string{"APP-1"}) {
 		t.Fatalf("calls %d, keys %v", run.calls.Load()-n, keys)
@@ -112,7 +114,7 @@ func TestCacheLoopSettles(t *testing.T) {
 		t.Fatalf("%+v, %d calls", s.Repos[0], run.calls.Load()-n)
 	}
 	// The sweep computes an old state again, and tells nothing when it did not change.
-	r.clock.add(sweepEvery)
+	r.Clock.Add(sweepEvery)
 	r.cache.step(ctx, changed)
 	if run.calls.Load() == n || len(keys) != 1 {
 		t.Fatalf("calls %d, keys %v", run.calls.Load()-n, keys)
@@ -136,13 +138,13 @@ func TestCacheSettleMax(t *testing.T) {
 
 func TestCacheGoneGroup(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	app := w.repo("app")
-	g := w.group("app-1", "app")
-	w.commit(filepath.Join(g, "app"), "Work", map[string]string{"new.go": "package lib\n"})
-	r, _ := countRig(t, w.root)
+	w := reviewtest.NewWS(t)
+	app := w.Repo("app")
+	g := w.Group("app-1", "app")
+	w.Commit(filepath.Join(g, "app"), "Work", map[string]string{"new.go": "package lib\n"})
+	r, _ := countRig(t, w.Root)
 	list(t, r)
-	w.git(app, "worktree", "remove", "--force", filepath.Join(g, "app"))
+	w.Git(app, "worktree", "remove", "--force", filepath.Join(g, "app"))
 	if err := os.Remove(g); err != nil {
 		t.Fatal(err)
 	}
@@ -156,14 +158,14 @@ func TestCacheGoneGroup(t *testing.T) {
 
 func TestCacheStoppedRequestKeepsResult(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	w.repo("app")
-	g := w.group("app-1", "app")
-	w.commit(filepath.Join(g, "app"), "Work", map[string]string{"new.go": "package lib\n"})
-	r, run := countRig(t, w.root)
+	w := reviewtest.NewWS(t)
+	w.Repo("app")
+	g := w.Group("app-1", "app")
+	w.Commit(filepath.Join(g, "app"), "Work", map[string]string{"new.go": "package lib\n"})
+	r, run := countRig(t, w.Root)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	page, err := r.List(ctx, wire.ReviewCode, Fold{})
+	page, err := r.List(ctx, ReviewCode, Fold{})
 	if err != nil || len(page.Reviews) != 1 {
 		t.Fatal(err, page.Reviews)
 	}
@@ -176,14 +178,14 @@ func TestCacheStoppedRequestKeepsResult(t *testing.T) {
 
 func TestCacheParallel(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	w.repo("app")
-	w.repo("cli")
+	w := reviewtest.NewWS(t)
+	w.Repo("app")
+	w.Repo("cli")
 	for _, k := range []string{"app-1", "app-2", "app-3"} {
-		g := w.group(k, "app", "cli")
-		w.commit(filepath.Join(g, "app"), "Work", map[string]string{k + ".go": "package lib\n"})
+		g := w.Group(k, "app", "cli")
+		w.Commit(filepath.Join(g, "app"), "Work", map[string]string{k + ".go": "package lib\n"})
 	}
-	r, run := countRig(t, w.root)
+	r, run := countRig(t, w.Root)
 	run.delay = 20 * time.Millisecond
 	if len(list(t, r)) != 3 {
 		t.Fatal("three groups")
@@ -195,14 +197,14 @@ func TestCacheParallel(t *testing.T) {
 
 func TestCacheNotPushed(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	app := w.repo("app")
+	w := reviewtest.NewWS(t)
+	app := w.Repo("app")
 	remote := filepath.Join(t.TempDir(), "app.git")
-	w.git(w.root, "init", "-q", "--bare", remote)
-	w.git(app, "remote", "add", "origin", remote)
-	w.git(app, "push", "-q", "-u", "origin", "main")
-	r, run := countRig(t, w.root)
-	notPushed := func() []wire.NotPushed {
+	w.Git(w.Root, "init", "-q", "--bare", remote)
+	w.Git(app, "remote", "add", "origin", remote)
+	w.Git(app, "push", "-q", "-u", "origin", "main")
+	r, run := countRig(t, w.Root)
+	notPushed := func() []work.NotPushed {
 		page, err := r.List(context.Background(), "", Fold{})
 		if err != nil {
 			t.Fatal(err)
@@ -212,7 +214,7 @@ func TestCacheNotPushed(t *testing.T) {
 	if np := notPushed(); len(np) != 0 {
 		t.Fatalf("%+v", np)
 	}
-	w.commit(app, "Fix", map[string]string{"a.md": "a\n"})
+	w.Commit(app, "Fix", map[string]string{"a.md": "a\n"})
 	if np := notPushed(); len(np) != 1 || np[0].Ahead != 1 {
 		t.Fatalf("%+v", np)
 	}
@@ -221,7 +223,7 @@ func TestCacheNotPushed(t *testing.T) {
 	if run.calls.Load() != n {
 		t.Fatal("an unchanged base made git calls")
 	}
-	w.git(app, "push", "-q")
+	w.Git(app, "push", "-q")
 	if np := notPushed(); len(np) != 0 {
 		t.Fatalf("pushed: %+v", np)
 	}
@@ -229,18 +231,18 @@ func TestCacheNotPushed(t *testing.T) {
 
 func TestCacheReadWaitIsBounded(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	w.repo("app")
-	g := w.group("app-1", "app")
+	w := reviewtest.NewWS(t)
+	w.Repo("app")
+	g := w.Group("app-1", "app")
 	wt := filepath.Join(g, "app")
-	w.commit(wt, "Work", map[string]string{"new.go": "package lib\n"})
-	r, run := countRig(t, w.root)
+	w.Commit(wt, "Work", map[string]string{"new.go": "package lib\n"})
+	r, run := countRig(t, w.Root)
 	if s := list(t, r); len(s) != 1 || s[0].Repos[0].Ahead != 1 {
 		t.Fatalf("%+v", s)
 	}
-	w.commit(wt, "More", map[string]string{"more.go": "package lib\n"})
-	g2 := w.group("app-2", "app")
-	w.commit(filepath.Join(g2, "app"), "Work", map[string]string{"two.go": "package lib\n"})
+	w.Commit(wt, "More", map[string]string{"more.go": "package lib\n"})
+	g2 := w.Group("app-2", "app")
+	w.Commit(filepath.Join(g2, "app"), "Work", map[string]string{"two.go": "package lib\n"})
 	run.delay = 200 * time.Millisecond
 	r.cache.readWait = 20 * time.Millisecond
 
@@ -277,21 +279,21 @@ func TestCacheReadWaitIsBounded(t *testing.T) {
 
 func TestCacheOneComputePerGroup(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	w.repo("app")
-	g := w.group("app-1", "app")
+	w := reviewtest.NewWS(t)
+	w.Repo("app")
+	g := w.Group("app-1", "app")
 	wt := filepath.Join(g, "app")
-	w.commit(wt, "Work", map[string]string{"new.go": "package lib\n"})
-	r, run := countRig(t, w.root)
+	w.Commit(wt, "Work", map[string]string{"new.go": "package lib\n"})
+	r, run := countRig(t, w.Root)
 	list(t, r)
 	run.delay = 20 * time.Millisecond
 
-	w.commit(wt, "One", map[string]string{"one.go": "package lib\n"})
+	w.Commit(wt, "One", map[string]string{"one.go": "package lib\n"})
 	n := run.calls.Load()
 	list(t, r)
 	one := run.calls.Load() - n
 
-	w.commit(wt, "Two", map[string]string{"two.go": "package lib\n"})
+	w.Commit(wt, "Two", map[string]string{"two.go": "package lib\n"})
 	n = run.calls.Load()
 	var wg sync.WaitGroup
 	for range 2 {
@@ -310,16 +312,16 @@ func TestCacheOneComputePerGroup(t *testing.T) {
 func TestCacheRecomputesAfterFetch(t *testing.T) {
 	t.Parallel()
 	w, _, wt, bare := staleRig(t)
-	r, _ := countRig(t, w.root)
-	pr := prOf("app", "app-1", w.git(wt, "rev-parse", "HEAD"), 7, wire.PROpen)
-	if _, err := r.Ready(context.Background(), "APP-1", wire.ReviewReady{Mode: wire.ReviewModePR, PRs: []wire.ReviewPR{pr}}); err != nil {
+	r, _ := countRig(t, w.Root)
+	pr := prOf("app", "app-1", w.Git(wt, "rev-parse", "HEAD"), 7, PROpen)
+	if _, err := r.Ready(context.Background(), "APP-1", ReviewReady{Mode: ReviewModePR, PRs: []ReviewPR{pr}}); err != nil {
 		t.Fatal(err)
 	}
 	if s := list(t, r)[0]; s.Repos[0].Behind != 0 {
 		t.Fatalf("%+v", s.Repos[0])
 	}
-	w.originCommit(bare, "Third", map[string]string{"third.go": "package lib\n"})
-	w.git(filepath.Join(w.root, "app"), "fetch", "-q", "origin")
+	w.OriginCommit(bare, "Third", map[string]string{"third.go": "package lib\n"})
+	w.Git(filepath.Join(w.Root, "app"), "fetch", "-q", "origin")
 	if s := list(t, r)[0]; s.Repos[0].Behind != 1 {
 		t.Fatalf("a fetch must make the entry stale: %+v", s.Repos[0])
 	}
@@ -327,14 +329,14 @@ func TestCacheRecomputesAfterFetch(t *testing.T) {
 
 func TestCacheRecomputesOnModeChange(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	w.repo("app")
-	g := w.group("app-1", "app")
-	w.commit(filepath.Join(g, "app"), "Work", map[string]string{"new.go": "package lib\n"})
-	_, run := countRig(t, w.root)
+	w := reviewtest.NewWS(t)
+	w.Repo("app")
+	g := w.Group("app-1", "app")
+	w.Commit(filepath.Join(g, "app"), "Work", map[string]string{"new.go": "package lib\n"})
+	_, run := countRig(t, w.Root)
 	c := NewCache(NewGit(run), nil, time.Now)
 	ctx := context.Background()
-	gr, _ := readGroup(w.root, "app-1")
+	gr, _ := readGroup(w.Root, "app-1")
 	c.states(ctx, []group{gr})
 	n := run.calls.Load()
 	c.states(ctx, []group{gr})

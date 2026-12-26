@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/wire"
 )
 
 // Fold asks a code read to put the groups of the sub-items into the row of their parent (OVERSIRE-590).
@@ -30,8 +30,8 @@ func (f Fold) Folds(key string) bool {
 	return !slices.ContainsFunc(f.Except, func(p string) bool { return strings.EqualFold(p, key[:i]) })
 }
 
-// foldOf reads ?fold=1&nofold=A,B. Any other fold value is no fold.
-func foldOf(q url.Values) Fold {
+// FoldOf reads ?fold=1&nofold=A,B. Any other fold value is no fold.
+func FoldOf(q url.Values) Fold {
 	f := Fold{On: q.Get("fold") == "1"}
 	for _, p := range strings.Split(q.Get("nofold"), ",") {
 		if p = strings.TrimSpace(p); p != "" {
@@ -59,12 +59,12 @@ func keyCompare(a, b string) int {
 // folded is a parent row and the summaries of its groups: the sub-items in key order, then the parent.
 type folded struct {
 	parent string
-	parts  []wire.ReviewSummary
+	parts  []ReviewSummary
 	merged map[string]*time.Time
 }
 
 func (fd *folded) sort() {
-	slices.SortStableFunc(fd.parts, func(a, b wire.ReviewSummary) int {
+	slices.SortStableFunc(fd.parts, func(a, b ReviewSummary) int {
 		switch {
 		case a.Key == fd.parent:
 			return 1
@@ -80,13 +80,13 @@ func (fd *folded) listed() bool { return slices.ContainsFunc(fd.parts, listed) }
 
 // summary is the parent row. It starts from the row of the parent group, or an empty row when the parent has none.
 // The repos carry the key of their part. The counts are sums, the round and the times are the newest.
-func (fd *folded) summary(machine string) wire.ReviewSummary {
-	s := wire.ReviewSummary{Key: fd.parent, Kind: wire.ReviewCode, Machine: machine, Root: fd.parts[0].Root}
+func (fd *folded) summary(machine string) ReviewSummary {
+	s := ReviewSummary{Key: fd.parent, Kind: ReviewCode, Machine: machine, Root: fd.parts[0].Root}
 	if own := fd.parts[len(fd.parts)-1]; own.Key == fd.parent {
 		s = own
 	}
 	s.Approval = nil
-	s.Repos, s.Subitems, s.Parts = []wire.ReviewRepo{}, []string{}, []wire.ReviewPart{}
+	s.Repos, s.Subitems, s.Parts = []ReviewRepo{}, []string{}, []ReviewPart{}
 	s.Pending, s.Unanswered, s.Landed = 0, 0, nil
 	for _, p := range fd.parts {
 		s.Landed = append(s.Landed, p.Landed...)
@@ -108,7 +108,7 @@ func (fd *folded) summary(machine string) wire.ReviewSummary {
 		if p.ReadyAt != nil && (s.ReadyAt == nil || p.ReadyAt.After(*s.ReadyAt)) {
 			s.ReadyAt = p.ReadyAt
 		}
-		s.Parts = append(s.Parts, wire.ReviewPart{Key: p.Key, Root: p.Root, Group: p.Group, State: p.State, Round: p.Round,
+		s.Parts = append(s.Parts, ReviewPart{Key: p.Key, Root: p.Root, Group: p.Group, State: p.State, Round: p.Round,
 			Pending: p.Pending, Unanswered: p.Unanswered, Session: p.Session, Note: p.Note, ReadyAt: p.ReadyAt, MergedAt: fd.merged[p.Key], Approval: p.Approval})
 	}
 	slices.SortFunc(s.Subitems, keyCompare)
@@ -117,21 +117,21 @@ func (fd *folded) summary(machine string) wire.ReviewSummary {
 }
 
 // state: a conflict first, then a part that is ready with work, then a part that waits. Merged when all parts are.
-func (fd *folded) state() wire.ReviewState {
-	has := func(st wire.ReviewState, work bool) bool {
-		return slices.ContainsFunc(fd.parts, func(p wire.ReviewSummary) bool { return p.State == st && (!work || listed(p)) })
+func (fd *folded) state() ReviewState {
+	has := func(st ReviewState, work bool) bool {
+		return slices.ContainsFunc(fd.parts, func(p ReviewSummary) bool { return p.State == st && (!work || listed(p)) })
 	}
 	switch {
-	case has(wire.ReviewConflict, false):
-		return wire.ReviewConflict
-	case has(wire.ReviewReadyState, true):
-		return wire.ReviewReadyState
-	case has(wire.ReviewWaiting, false):
-		return wire.ReviewWaiting
-	case !slices.ContainsFunc(fd.parts, func(p wire.ReviewSummary) bool { return p.State != wire.ReviewMerged }):
-		return wire.ReviewMerged
+	case has(ReviewConflict, false):
+		return ReviewConflict
+	case has(ReviewReadyState, true):
+		return ReviewReadyState
+	case has(ReviewWaiting, false):
+		return ReviewWaiting
+	case !slices.ContainsFunc(fd.parts, func(p ReviewSummary) bool { return p.State != ReviewMerged }):
+		return ReviewMerged
 	}
-	return wire.ReviewReadyState
+	return ReviewReadyState
 }
 
 // directParent gives the parent of key when the group of key folds, else "". A key in parent mode has no group of
@@ -141,7 +141,7 @@ func (e *Engine) directParent(key string, f Fold) string {
 		return ""
 	}
 	b, ok := e.bound(key)
-	if !ok || b.Parent == "" || strings.EqualFold(b.Parent, key) || b.Mode == wire.WorktreeParent {
+	if !ok || b.Parent == "" || strings.EqualFold(b.Parent, key) || b.Mode == binding.WorktreeParent {
 		return ""
 	}
 	return strings.ToUpper(b.Parent)
@@ -158,7 +158,7 @@ func (e *Engine) parentOf(key string, f Fold) string {
 }
 
 // foldRows puts the rows of the sub-items into the row of their parent. The other rows show when they are listed.
-func (e *Engine) foldRows(rows []wire.ReviewSummary, f Fold) []wire.ReviewSummary {
+func (e *Engine) foldRows(rows []ReviewSummary, f Fold) []ReviewSummary {
 	byParent := map[string]*folded{}
 	var parents []string
 	for _, s := range rows {
@@ -170,7 +170,7 @@ func (e *Engine) foldRows(rows []wire.ReviewSummary, f Fold) []wire.ReviewSummar
 			byParent[p].parts = append(byParent[p].parts, s)
 		}
 	}
-	out := []wire.ReviewSummary{}
+	out := []ReviewSummary{}
 	for _, s := range rows {
 		switch {
 		case byParent[s.Key] != nil:
@@ -198,7 +198,7 @@ func (e *Engine) foldRows(rows []wire.ReviewSummary, f Fold) []wire.ReviewSummar
 func (e *Engine) mergedAt(key string) *time.Time {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if r := e.recs[id(wire.ReviewCode, key)]; r != nil && r.MergedAt != nil {
+	if r := e.recs[id(ReviewCode, key)]; r != nil && r.MergedAt != nil {
 		t := *r.MergedAt
 		return &t
 	}
@@ -222,9 +222,9 @@ func (e *Engine) foldedKids(parent string, f Fold) []string {
 
 // foldedDetail is the detail of parent with the groups of its sub-items. Each file and round carries the key of its
 // part. A sub-item with no group is not a part. ok is false when no sub-item has a group.
-func (e *Engine) foldedDetail(ctx context.Context, parent string, kids []string) (wire.ReviewDetail, bool, error) {
+func (e *Engine) foldedDetail(ctx context.Context, parent string, kids []string) (ReviewDetail, bool, error) {
 	fd := &folded{parent: parent, merged: map[string]*time.Time{}}
-	d := wire.ReviewDetail{Files: []wire.ReviewFile{}, Comments: []wire.ReviewComment{}, Rounds: []wire.ReviewRound{}}
+	d := ReviewDetail{Files: []ReviewFile{}, Comments: []ReviewComment{}, Rounds: []ReviewRound{}}
 	for _, k := range append(kids, parent) {
 		one, err := e.codeDetail(ctx, k)
 		if app.NotFound.Of(err) {

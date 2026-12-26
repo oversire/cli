@@ -6,10 +6,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/oversire/cli/internal/code/review/reviewtest"
 
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/server"
@@ -160,7 +163,7 @@ func TestRoutes(t *testing.T) {
 		}
 	}
 
-	r.book.put(session("s1", wire.PhaseWaiting, r.clock.now(), filepath.Join(g, "app")))
+	r.Book.Put(reviewtest.Session("s1", wire.PhaseWaiting, r.Clock.Now(), filepath.Join(g, "app")))
 	code, body = send(t, "POST", tailnet+"/v1/reviews/APP-1/submit", `{"verdict":"requestChanges","summary":"One thing."}`, app...)
 	if round := decodeAs[wire.ReviewRound](t, body); code != 200 || round.Delivery != wire.DeliverySent || round.Count != 1 {
 		t.Fatal(code, body)
@@ -179,12 +182,12 @@ func TestRoutes(t *testing.T) {
 	}
 
 	// A change in the primary checkout in a file of the branch fails the check: 409.
-	w.write(filepath.Join(w.root, "app", "lib.go"), "changed\n")
+	w.Write(filepath.Join(w.Root, "app", "lib.go"), "changed\n")
 	if code, body = send(t, "POST", tailnet+"/v1/reviews/APP-1/merge", `{"removeGroup":false}`, app...); code != 409 {
 		t.Fatal(code, body)
 	}
-	w.git(filepath.Join(w.root, "app"), "checkout", "-q", "lib.go")
-	r.clock.add(sendWait)
+	w.Git(filepath.Join(w.Root, "app"), "checkout", "-q", "lib.go")
+	r.Clock.Add(sendWait)
 	code, body = send(t, "POST", tailnet+"/v1/reviews/APP-1/merge", `{"removeGroup":true}`, app...)
 	if res := decodeAs[wire.MergeResult](t, body); code != 200 || !res.Merged || !res.Removed {
 		t.Fatal(code, body)
@@ -244,7 +247,7 @@ func TestUpdatePRRoute(t *testing.T) {
 	t.Parallel()
 	w, r, g := codeRig(t)
 	wt := filepath.Join(g, "app")
-	pr := prOf("app", w.git(wt, "branch", "--show-current"), w.git(wt, "rev-parse", "HEAD"), 7, wire.PROpen)
+	pr := prOf("app", w.Git(wt, "branch", "--show-current"), w.Git(wt, "rev-parse", "HEAD"), 7, wire.PROpen)
 	if _, err := r.Ready(context.Background(), "APP-1", wire.ReviewReady{Mode: wire.ReviewModePR, PRs: []wire.ReviewPR{pr}}); err != nil {
 		t.Fatal(err)
 	}
@@ -292,5 +295,71 @@ func TestHomeSubmitsAndMerges(t *testing.T) {
 		if code, body := send(t, "POST", tailnet+c.path, c.body, "Authorization", "Bearer home"); code != 200 {
 			t.Errorf("home: %s %d %s", c.path, code, body)
 		}
+	}
+}
+
+func TestBackfillRoute(t *testing.T) {
+	t.Parallel()
+	w, r := mergedRig(t)
+	// A record from an older daemon has no landed range.
+	path := filepath.Join(r.Store, "code-APP-1.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := decodeAs[map[string]any](t, string(data))
+	delete(old, "landed")
+	delete(old, "backfilled")
+	if data, err = json.Marshal(old); err == nil {
+		err = os.WriteFile(path, data, 0o600)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	loop, tailnet := serve(t, r.engine(w.Root))
+	code, body := send(t, "POST", loop+"/v1/reviews/backfill", `{"dryRun":true}`)
+	res := decodeAs[wire.BackfillResult](t, body)
+	if code != 200 || len(res.Rows) != 1 || res.Checked != 1 {
+		t.Fatal(code, body)
+	}
+	if code, _ := send(t, "POST", tailnet+"/v1/reviews/backfill", `{}`, "Authorization", "Bearer good"); code != 404 && code != 405 {
+		t.Fatalf("the route is on the tailnet: %d", code)
+	}
+}
+
+func TestMergedListNeedsParam(t *testing.T) {
+	t.Parallel()
+	_, r := mergedRig(t)
+	if got, err := r.List(context.Background(), wire.ReviewCode, Fold{}); err != nil || len(got.Reviews) != 0 {
+		t.Fatalf("%v %+v", err, got)
+	}
+	loop, _ := serve(t, r.Engine)
+	code, body := send(t, "GET", loop+"/v1/reviews", "")
+	if code != 200 || len(decodeAs[wire.ReviewsPage](t, body).Reviews) != 0 {
+		t.Fatal(code, body)
+	}
+	code, body = send(t, "GET", loop+"/v1/reviews?merged=1", "")
+	page := decodeAs[wire.ReviewsPage](t, body)
+	if code != 200 || len(page.Reviews) != 1 || page.Reviews[0].MergedAt == nil || len(page.Reviews[0].Landed) != 1 || page.Reviews[0].State != wire.ReviewMerged {
+		t.Fatal(code, body)
+	}
+}
+
+func TestRoutesFold(t *testing.T) {
+	t.Parallel()
+	w := reviewtest.FoldWS(t, "oversire-400", "oversire-401", "oversire-402")
+	r := boundRig(t, reviewtest.Family(w.Root), w.Root)
+	loop, _ := serve(t, r.Engine)
+	code, body := send(t, "GET", loop+"/v1/reviews?kind=code&fold=1", "")
+	if page := decodeAs[wire.ReviewsPage](t, body); code != 200 || len(page.Reviews) != 1 || len(page.Reviews[0].Parts) != 3 {
+		t.Fatal(code, body)
+	}
+	_, body = send(t, "GET", loop+"/v1/reviews?kind=code", "")
+	if page := decodeAs[wire.ReviewsPage](t, body); len(page.Reviews) != 3 {
+		t.Fatal(body)
+	}
+	code, body = send(t, "GET", loop+"/v1/reviews/OVERSIRE-400?fold=1", "")
+	if d := decodeAs[wire.ReviewDetail](t, body); code != 200 || len(d.Files) != 3 {
+		t.Fatal(code, body)
 	}
 }
