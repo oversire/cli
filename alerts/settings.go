@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/hub"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/server"
@@ -106,7 +105,7 @@ func (s *Settings) call(ctx context.Context, method, path string, in, out any) e
 }
 
 func cloudError(err error) error {
-	e, ok := errors.AsType[*hub.StatusError](err)
+	e, ok := errors.AsType[*app.RemoteError](err)
 	if !ok {
 		return err
 	}
@@ -117,7 +116,7 @@ func cloudError(err error) error {
 		return errors.New("This cloud has no alerts. Update the cloud.")
 	case http.StatusBadRequest, http.StatusPaymentRequired, http.StatusForbidden, http.StatusConflict, http.StatusUnprocessableEntity:
 		var body struct{ Error string }
-		if json.Unmarshal([]byte(e.Text), &body) == nil && body.Error != "" {
+		if json.Unmarshal(e.Body, &body) == nil && body.Error != "" {
 			return &refusal{e.Code, body.Error}
 		}
 	}
