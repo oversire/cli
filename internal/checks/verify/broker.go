@@ -46,13 +46,13 @@ type Options struct {
 	StallAfter time.Duration   // 5 min: no output and no CPU for this time marks a running run as stalled
 }
 
-// RunRows writes the event row of a run that ended (capture.VerifyRows).
+// RunRows writes the event row of a run that ended (Rows).
 type RunRows interface {
 	OnEnd(ctx context.Context, r checks.VerifyRun, s session.DaemonSession)
 }
 
 // ToolRows writes the verify.toolchain.installed row. It is not part of RunRows: the broker checks b.rows with a type check,
-// so RunRows and the test fakes stay as they are (capture.VerifyRows has both).
+// so RunRows and the test fakes stay as they are (Rows has both).
 type ToolRows interface {
 	OnToolInstalled(ctx context.Context, run checks.VerifyRun, machine string, tool checks.VerifyToolchain, took time.Duration)
 }

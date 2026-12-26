@@ -13,7 +13,7 @@ import (
 	"github.com/oversire/cli/internal/core/gitremote"
 )
 
-// StatusRows writes the verify.status.posted row (capture.VerifyRows).
+// StatusRows writes the verify.status.posted row (Rows).
 type StatusRows interface {
 	OnStatus(ctx context.Context, s checks.VerifyStatus)
 }

@@ -121,7 +121,7 @@ func (c *cli) buildVerify(ctx context.Context, p *parts) error {
 		},
 		Warm: func() []string { return verifyTarget.Warm() }, TmpDir: filepath.Join(data, "verify", "tmp")},
 		verifyKeys, vledger, verify.NewLogs(filepath.Join(data, "verify", "logs"), verify.MaxLog), verifyQueue, proc.Tree{},
-		capture.NewVerifyRows(capt), book, time.Now, c.log, verifyHome, verifyPlacer, verifyOutbox)
+		verify.NewRows(capt), book, time.Now, c.log, verifyHome, verifyPlacer, verifyOutbox)
 	broker.Turns = rows.Log()
 	vledger.OnChange = func(r wire.VerifyRun) {
 		pageSignals.Changed(webserver.SignalVerify)
@@ -164,7 +164,7 @@ func (c *cli) buildAttest(ctx context.Context, p *parts) error {
 	cfg, data, capt, ciFwd, vledger, srv := p.cfg, p.data, p.capt, p.ciFwd, p.vledger, p.srv
 	gitRows, broker, mapRoutes, testMaps, verifyHome := p.gitRows, p.broker, p.mapRoutes, p.testMaps, p.verifyHome
 	// CI attestation: the daemon that sees the push posts oversire/verify/<job> through gh, and keeps the pre-push hooks.
-	attestor := verify.NewAttestor(verify.NewGit(), verifyHome, verify.NewGH(c.cmds.Run), capture.NewVerifyRows(capt), cfg.Machine(), time.Now, c.log)
+	attestor := verify.NewAttestor(verify.NewGit(), verifyHome, verify.NewGH(c.cmds.Run), verify.NewRows(capt), cfg.Machine(), time.Now, c.log)
 	broker.OnRunEnd = attestor.OnRunEnd
 	gitRows.OnPush(func(ctx context.Context, p gitwatch.Push) { attestor.OnPush(ctx, verify.Push(p)) })
 	hookInstaller := verify.NewHookInstaller(verify.NewGit(), c.log)
