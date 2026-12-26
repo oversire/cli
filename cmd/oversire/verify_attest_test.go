@@ -69,13 +69,25 @@ func TestPushCheckWarn(t *testing.T) {
 }
 
 func TestPushCheckBlock(t *testing.T) {
-	c, errOut, _ := pushCLI(t, pushLine, checks.VerifyPushCheckAnswer{Mode: checks.PushCheckBlock})
-	err := c.verify(context.Background(), []string{"push-check", "origin", pushURL})
-	if vExit(t, err) != 1 || !strings.Contains(errOut.String(), "To push anyway: OVERSIRE_VERIFY=off git push, or git push --no-verify.") {
-		t.Fatalf("%v %q", err, errOut)
-	}
-	if !strings.Contains(errOut.String(), "Run: oversire verify --full -- <command>.") {
-		t.Fatalf("%q", errOut)
+	failing := strings.ReplaceAll(pushLine, "1", "3") // the daemon refuses the tree of this ref
+	for name, stdin := range map[string]string{"one ref": pushLine, "an error for a later ref": pushLine + failing} {
+		t.Run(name, func(t *testing.T) {
+			c, errOut, _ := pushCLI(t, stdin, checks.VerifyPushCheckAnswer{Mode: checks.PushCheckBlock})
+			git := c.git
+			c.git = func(ctx context.Context, dir string, args ...string) (string, error) {
+				if strings.HasPrefix(args[len(args)-1], "3") {
+					return "refused", nil
+				}
+				return git(ctx, dir, args...)
+			}
+			err := c.verify(context.Background(), []string{"push-check", "origin", pushURL})
+			if vExit(t, err) != 1 || !strings.Contains(errOut.String(), "To push anyway: OVERSIRE_VERIFY=off git push, or git push --no-verify.") {
+				t.Fatalf("%v %q", err, errOut)
+			}
+			if !strings.Contains(errOut.String(), "Run: oversire verify --full -- <command>.") {
+				t.Fatalf("%q", errOut)
+			}
+		})
 	}
 }
 
@@ -144,6 +156,10 @@ func TestVerifyRepoCoverFlags(t *testing.T) {
 	}
 	if err := c.verify(context.Background(), []string{"repo", "--repo", "o/r", "--cover", "nocommand"}); vExit(t, err) != exitVerifyUsage {
 		t.Fatal(err)
+	}
+	put = checks.VerifyRepoSettings{}
+	if err := c.verify(context.Background(), []string{"repo", "--repo", "o/r", "--json"}); err != nil || put.Repo != "" {
+		t.Fatalf("a read wrote the settings: %v %+v", err, put)
 	}
 }
 
