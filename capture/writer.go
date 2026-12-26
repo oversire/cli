@@ -32,7 +32,7 @@ type Places interface {
 	Fill(ctx context.Context, item, parent *string, h events.Hint)
 }
 
-// Sessions gives a session of the book (sessions.Book).
+// Sessions gives a session of the book (session.Book).
 type Sessions interface {
 	Get(id string) (wire.DaemonSession, bool)
 }

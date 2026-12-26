@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/sessions"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -18,7 +18,7 @@ type view struct {
 	End                                                                             bool
 }
 
-func viewOf(p sessions.Patch) view {
+func viewOf(p session.Patch) view {
 	s := func(v *string) string {
 		if v == nil {
 			return "<nil>"
@@ -84,7 +84,7 @@ func TestClaudeMap(t *testing.T) {
 			if got := viewOf(p); got != c.want {
 				t.Fatalf("\ngot  %+v\nwant %+v", got, c.want)
 			}
-			if p.Source != sessions.SourceHook || *p.Harness != "claude" || *p.HarnessSession == "" || !p.At.Equal(time.Unix(100, 0)) {
+			if p.Source != session.FromHook || *p.Harness != "claude" || *p.HarnessSession == "" || !p.At.Equal(time.Unix(100, 0)) {
 				t.Fatalf("identity: %+v", p)
 			}
 		})

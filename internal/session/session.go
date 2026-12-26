@@ -1,4 +1,4 @@
-// Package session holds the types of the agent sessions on a machine.
+// Package session holds the agent sessions on a machine: the session book, the account of each session and the types.
 package session
 
 import (

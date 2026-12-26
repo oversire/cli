@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/keepgoing"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
@@ -27,11 +27,11 @@ type Planner interface {
 	Expect(id, text string)
 }
 
-// LimitBook is the session book part that the Waker reads and writes (sessions.Book).
+// LimitBook is the session book part that the Waker reads and writes (session.Book).
 type LimitBook interface {
 	Get(id string) (wire.DaemonSession, bool)
 	ByHarness(harnessSession string) (wire.DaemonSession, bool)
-	Apply(p sessions.Patch)
+	Apply(p session.Patch)
 	ClearLimit(id string) bool
 	UpdateLimit(id string, f func(*wire.SessionLimit)) bool
 	Watch() (<-chan string, func())
@@ -266,7 +266,7 @@ func (w *Waker) park(ctx context.Context, a Assessed, s wire.DaemonSession, now 
 	a.Heads = heads
 	if a.Kind == KindSession {
 		limited, message := wire.PhaseLimited, "Parked by pace: "+a.Label+" at "+num(a.UsedPercent)+"%"
-		w.book.Apply(sessions.Patch{ID: a.ID, Source: sessions.SourcePace, At: now, State: &limited,
+		w.book.Apply(session.Patch{ID: a.ID, Source: session.FromPace, At: now, State: &limited,
 			Limit: &wire.SessionLimit{Provider: wire.LimitProviderPace, Message: message, ResetsAt: a.Until}})
 		if stop {
 			w.book.UpdateLimit(a.ID, func(l *wire.SessionLimit) { l.Resume, l.ResumeAt = wire.LimitStopped, nil })

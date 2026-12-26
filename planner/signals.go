@@ -21,8 +21,8 @@ import (
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -38,7 +38,7 @@ var moduleLine = regexp.MustCompile(`(?m)^module\s+(\S+)`)
 
 // Options are the parts of Signals. All fields are necessary.
 type Options struct {
-	Sessions *sessions.Book
+	Sessions *session.Book
 	Board    *work.Board
 	Settings *settings.Book // the local folders of the projects
 	Bindings *binding.Index // the worktree group of an item

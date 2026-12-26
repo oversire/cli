@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -75,7 +75,7 @@ func (f *fakeRuntimes) Do(_ context.Context, o wire.WorkOrder) (*wire.WorkOrderR
 }
 
 type rig struct {
-	book   *sessions.Book
+	book   *session.Book
 	screen *fakeScreen
 	rts    *fakeRuntimes
 	k      *Asker
@@ -87,7 +87,7 @@ type rig struct {
 // the same way as the server does.
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	g := &rig{book: sessions.NewBook("mbp", "", nil, nil), screen: &fakeScreen{lines: []string{"⏺ It works.", ">", ""}}, rts: &fakeRuntimes{}}
+	g := &rig{book: session.NewBook("mbp", "", nil, nil), screen: &fakeScreen{lines: []string{"⏺ It works.", ">", ""}}, rts: &fakeRuntimes{}}
 	g.k = NewAsker(g.book, g.screen, g.rts, nil)
 	g.k.Poll, g.k.Settle, g.k.unit = 10*time.Millisecond, 50*time.Millisecond, 20*time.Millisecond
 	loopMux, netMux := http.NewServeMux(), http.NewServeMux()
@@ -112,12 +112,12 @@ func newRig(t *testing.T) *rig {
 }
 
 func (g *rig) orca(id string, state wire.SessionPhase, last string) {
-	g.book.Apply(sessions.Patch{ID: id, Source: sessions.SourceHook, Runtime: str(wire.RuntimeOrca), Harness: str("claude"),
+	g.book.Apply(session.Patch{ID: id, Source: session.FromHook, Runtime: str(wire.RuntimeOrca), Harness: str("claude"),
 		Terminal: str("term-" + id), State: phase(state), LastMessage: str(last)})
 }
 
 func (g *rig) oversire(id string, state wire.SessionPhase, last string) {
-	g.book.Apply(sessions.Patch{ID: id, Source: sessions.SourceWire, Runtime: str(wire.RuntimeOversire), Harness: str("claude"),
+	g.book.Apply(session.Patch{ID: id, Source: session.FromWire, Runtime: str(wire.RuntimeOversire), Harness: str("claude"),
 		Workspace: str("ws-1"), State: phase(state), LastMessage: str(last)})
 }
 
@@ -143,7 +143,7 @@ func (g *rig) post(t *testing.T, base, id, body string, header ...string) (int, 
 }
 
 func TestRoute(t *testing.T) {
-	r := NewAsker(sessions.NewBook("mbp", "", nil, nil), nil, nil, nil).Routes()
+	r := NewAsker(session.NewBook("mbp", "", nil, nil), nil, nil, nil).Routes()
 	if len(r) != 1 || r[0].Pattern != "POST /v1/sessions/{id}/ask" || r[0].Access != server.Member {
 		t.Fatalf("%+v", r)
 	}
@@ -154,8 +154,8 @@ func TestAskOrcaGivesTheReply(t *testing.T) {
 	g.orca("pane-1", wire.PhaseDone, "old answer")
 	// A short turn: it starts and ends inside the send.
 	g.screen.onSend = func() {
-		g.book.Apply(sessions.Patch{ID: "pane-1", Source: sessions.SourceHook, State: phase(wire.PhaseWorking)})
-		g.book.Apply(sessions.Patch{ID: "pane-1", Source: sessions.SourceHook, State: phase(wire.PhaseDone), LastMessage: str("TREBI-440 waits for a review.")})
+		g.book.Apply(session.Patch{ID: "pane-1", Source: session.FromHook, State: phase(wire.PhaseWorking)})
+		g.book.Apply(session.Patch{ID: "pane-1", Source: session.FromHook, State: phase(wire.PhaseDone), LastMessage: str("TREBI-440 waits for a review.")})
 	}
 	code, rep := g.post(t, g.loop.URL, "pane-1", `{"text":"What blocks you?"}`)
 	if code != http.StatusOK || rep.Reply != "TREBI-440 waits for a review." || rep.TurnEndedAt == nil || rep.Error != "" {
@@ -175,12 +175,12 @@ func TestAskWaitsForTheTurnEnd(t *testing.T) {
 	g.orca("pane-1", wire.PhaseDone, "old")
 	g.screen.onSend = func() {
 		go func() {
-			g.book.Apply(sessions.Patch{ID: "pane-1", Source: sessions.SourceHook, State: phase(wire.PhaseWorking)})
+			g.book.Apply(session.Patch{ID: "pane-1", Source: session.FromHook, State: phase(wire.PhaseWorking)})
 			time.Sleep(30 * time.Millisecond)
 			// The state comes first, the message later.
-			g.book.Apply(sessions.Patch{ID: "pane-1", Source: sessions.SourceHook, State: phase(wire.PhaseWaiting)})
+			g.book.Apply(session.Patch{ID: "pane-1", Source: session.FromHook, State: phase(wire.PhaseWaiting)})
 			time.Sleep(10 * time.Millisecond)
-			g.book.Apply(sessions.Patch{ID: "pane-1", Source: sessions.SourceHook, LastMessage: str("new")})
+			g.book.Apply(session.Patch{ID: "pane-1", Source: session.FromHook, LastMessage: str("new")})
 		}()
 	}
 	code, rep := g.post(t, g.loop.URL, "pane-1", `{"text":"Which test fails?","readOnly":false,"timeoutSec":100}`)
@@ -235,7 +235,7 @@ func TestAskRefusesALimitedSession(t *testing.T) {
 	g := newRig(t)
 	resets := time.Date(2026, 12, 20, 14, 44, 3, 0, time.Local)
 	limited := wire.PhaseLimited
-	g.book.Apply(sessions.Patch{ID: "pane-1", Source: sessions.SourceHook, Runtime: str(wire.RuntimeOrca), Harness: str("claude"),
+	g.book.Apply(session.Patch{ID: "pane-1", Source: session.FromHook, Runtime: str(wire.RuntimeOrca), Harness: str("claude"),
 		Terminal: str("term-pane-1"), State: &limited, Limit: &wire.SessionLimit{ResetsAt: &resets, Resume: wire.LimitPlanned, Cap: 3}})
 	code, rep := g.post(t, g.loop.URL, "pane-1", `{"text":"Hello?"}`)
 	if code != http.StatusConflict || rep.Error != wire.AskBusy || !strings.Contains(rep.Message, "The session is limited until 14:44. Use oversire session resume.") {
@@ -248,8 +248,8 @@ func TestAskRefusesALimitedSession(t *testing.T) {
 
 func TestAskRefusals(t *testing.T) {
 	g := newRig(t)
-	g.book.Apply(sessions.Patch{ID: "cli:abc", Source: sessions.SourceHook, Runtime: str(wire.RuntimeCLI), State: phase(wire.PhaseDone)})
-	g.book.Apply(sessions.Patch{ID: "pane-2", Source: sessions.SourceHook, Runtime: str(wire.RuntimeOrca), State: phase(wire.PhaseDone)})
+	g.book.Apply(session.Patch{ID: "cli:abc", Source: session.FromHook, Runtime: str(wire.RuntimeCLI), State: phase(wire.PhaseDone)})
+	g.book.Apply(session.Patch{ID: "pane-2", Source: session.FromHook, Runtime: str(wire.RuntimeOrca), State: phase(wire.PhaseDone)})
 	cases := []struct {
 		id, body string
 		code     int
@@ -275,8 +275,8 @@ func TestAskAccess(t *testing.T) {
 	// A count, not the time: the clock of Windows is coarse, and two turns can get the same text.
 	var n atomic.Int32
 	g.screen.onSend = func() {
-		g.book.Apply(sessions.Patch{ID: "pane-1", Source: sessions.SourceHook, State: phase(wire.PhaseWorking)})
-		g.book.Apply(sessions.Patch{ID: "pane-1", Source: sessions.SourceHook, State: phase(wire.PhaseDone), LastMessage: str("hi " + strconv.Itoa(int(n.Add(1))))})
+		g.book.Apply(session.Patch{ID: "pane-1", Source: session.FromHook, State: phase(wire.PhaseWorking)})
+		g.book.Apply(session.Patch{ID: "pane-1", Source: session.FromHook, State: phase(wire.PhaseDone), LastMessage: str("hi " + strconv.Itoa(int(n.Add(1))))})
 	}
 	for _, h := range [][]string{nil, {"Authorization", "Bearer wrong"}} {
 		if code, _ := g.post(t, g.net.URL, "pane-1", `{"text":"x"}`, h...); code != http.StatusUnauthorized {

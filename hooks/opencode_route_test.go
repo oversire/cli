@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -25,9 +25,9 @@ func paneEnv(pane string) wire.HookEnv {
 	return e
 }
 
-func addOrca(t *testing.T, book *sessions.Book, id, harness, hs, cwd string, state wire.SessionPhase, at time.Time) {
+func addOrca(t *testing.T, book *session.Book, id, harness, hs, cwd string, state wire.SessionPhase, at time.Time) {
 	t.Helper()
-	p := sessions.Patch{ID: id, Source: sessions.SourceOrca, At: at, Runtime: ptr(wire.RuntimeOrca), Harness: ptr(harness), State: &state}
+	p := session.Patch{ID: id, Source: session.FromOrca, At: at, Runtime: ptr(wire.RuntimeOrca), Harness: ptr(harness), State: &state}
 	if hs != "" {
 		p.HarnessSession = ptr(hs)
 	}
@@ -107,7 +107,7 @@ func TestIngestOpenCodeReplayKeepsOrder(t *testing.T) {
 func TestIngestOpenCodeBindRace(t *testing.T) {
 	now := time.Unix(1000, 0)
 	clock := func() time.Time { return now }
-	book := sessions.NewBook("mbp", "", nil, clock)
+	book := session.NewBook("mbp", "", nil, clock)
 	s := &sink{}
 	g := NewIngest(book, s).WithClock(clock)
 	addOrca(t, book, "P1", "opencode", "", "/work", wire.PhaseDone, now)
@@ -157,7 +157,7 @@ func TestIngestOpenCodeBindRace(t *testing.T) {
 func TestIngestOpenCodeHeldExpires(t *testing.T) {
 	now := time.Unix(1000, 0)
 	clock := func() time.Time { return now }
-	book := sessions.NewBook("mbp", "", nil, clock)
+	book := session.NewBook("mbp", "", nil, clock)
 	g := NewIngest(book, &sink{}).WithClock(clock)
 	addOrca(t, book, "P2", "opencode", "S2", "/svc", wire.PhaseWaiting, now)
 	postHook(t, g, paneEnv("P2"), `{"hook_event_name":"UserPromptSubmit","session_id":"S9","prompt":"Fix it"}`)
@@ -189,7 +189,7 @@ func TestIngestOpenCodeHeldExpires(t *testing.T) {
 func TestIngestOpenCodeSpooledCallNotExpired(t *testing.T) {
 	now := time.Unix(1000, 0)
 	clock := func() time.Time { return now }
-	book := sessions.NewBook("mbp", "", nil, clock)
+	book := session.NewBook("mbp", "", nil, clock)
 	g := NewIngest(book, &sink{}).WithClock(clock)
 	addOrca(t, book, "P2", "opencode", "S2", "/svc", wire.PhaseWaiting, now)
 	old := now.Add(-time.Hour)
@@ -257,7 +257,7 @@ func TestHookSkipsVisor(t *testing.T) {
 func TestIngestOpenCodeAskIsNotHeld(t *testing.T) {
 	now := time.Unix(1000, 0)
 	clock := func() time.Time { return now }
-	book := sessions.NewBook("mbp", "", nil, clock)
+	book := session.NewBook("mbp", "", nil, clock)
 	a := &fakeAnswerer{answ: wire.HookAnswer{Limited: true}}
 	g := NewIngest(book, nil).WithClock(clock).WithAnswerer(a)
 	addOrca(t, book, "P2", "opencode", "S2", "/svc", wire.PhaseWaiting, now)
@@ -295,12 +295,12 @@ func TestIngestOpenCodeNoPaneStaysCLI(t *testing.T) {
 func TestIngestOpenCodeBindMovesID(t *testing.T) {
 	now := time.Unix(1000, 0)
 	clock := func() time.Time { return now }
-	book := sessions.NewBook("mbp", "", nil, clock)
+	book := session.NewBook("mbp", "", nil, clock)
 	g := NewIngest(book, &sink{}).WithClock(clock)
 	addOrca(t, book, "P1", "opencode", "", "/work", wire.PhaseDone, now.Add(-time.Second))
 	addOrca(t, book, "P2", "opencode", "S1", "/svc", wire.PhaseWaiting, now.Add(-time.Second))
 	working := wire.PhaseWorking
-	book.Apply(sessions.Patch{ID: "cli:S1", Source: sessions.SourceHook, At: now, Runtime: ptr(wire.RuntimeCLI),
+	book.Apply(session.Patch{ID: "cli:S1", Source: session.FromHook, At: now, Runtime: ptr(wire.RuntimeCLI),
 		Harness: ptr("opencode"), HarnessSession: ptr("S1"), State: &working})
 	postHook(t, g, paneEnv("P1"), `{"hook_event_name":"PaneSession","session_id":"S1"}`)
 	if p1, _ := book.Get("P1"); p1.HarnessSession != "S1" {
@@ -312,7 +312,7 @@ func TestIngestOpenCodeBindMovesID(t *testing.T) {
 	if _, ok := book.Get("cli:S1"); !ok {
 		t.Fatal("cli:S1 ended before the TTL")
 	}
-	book.Prune(now.Add(sessions.CLIEndTTL + time.Second))
+	book.Prune(now.Add(session.CLIEndTTL + time.Second))
 	if _, ok := book.Get("cli:S1"); ok {
 		t.Fatal("Prune kept cli:S1")
 	}
@@ -321,7 +321,7 @@ func TestIngestOpenCodeBindMovesID(t *testing.T) {
 func TestIngestPaneSessionMakesNoRowAndKeepsOrcaState(t *testing.T) {
 	now := time.Unix(1000, 0)
 	clock := func() time.Time { return now }
-	book := sessions.NewBook("mbp", "", nil, clock)
+	book := session.NewBook("mbp", "", nil, clock)
 	r := &rows{}
 	w := NewWatch(clock, OpenCode{})
 	g := NewIngest(book, nil).WithEvents(r).WithWatch(w).WithClock(clock)
@@ -337,7 +337,7 @@ func TestIngestPaneSessionMakesNoRowAndKeepsOrcaState(t *testing.T) {
 		t.Fatal("PaneSession refreshed the watch")
 	}
 	working := wire.PhaseWorking
-	book.Apply(sessions.Patch{ID: "P1", Source: sessions.SourceOrca, At: now.Add(2 * time.Second), State: &working})
+	book.Apply(session.Patch{ID: "P1", Source: session.FromOrca, At: now.Add(2 * time.Second), State: &working})
 	if s, _ := book.Get("P1"); s.State != wire.PhaseWorking || s.HarnessSession != "S1" {
 		t.Fatalf("P1 %+v", s)
 	}

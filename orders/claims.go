@@ -4,8 +4,8 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 )
 
 const maxClaimBody = 64 << 10
@@ -16,10 +16,10 @@ type Claims struct {
 	Log *slog.Logger
 
 	runner  *Runner
-	onClaim func(c sessions.Claim, role string) // nil: no row
+	onClaim func(c session.Claim, role string) // nil: no row
 }
 
-func NewClaims(r *Runner, onClaim func(c sessions.Claim, role string)) *Claims {
+func NewClaims(r *Runner, onClaim func(c session.Claim, role string)) *Claims {
 	return &Claims{Log: slog.Default(), runner: r, onClaim: onClaim}
 }
 

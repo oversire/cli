@@ -15,16 +15,16 @@ import (
 
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
 // bookLauncher is a runtime that starts each session in the book at once, with the start key, as orders.Runner does.
 type bookLauncher struct {
-	book *sessions.Book
+	book *session.Book
 	mu   sync.Mutex
 	reqs []wire.LaunchRequest
 }
@@ -35,7 +35,7 @@ func (l *bookLauncher) Launch(_ context.Context, rt string, _ runtime.Order, r w
 	id := fmt.Sprintf("s%d", len(l.reqs))
 	l.mu.Unlock()
 	working := wire.PhaseWorking
-	l.book.Apply(sessions.Patch{ID: id, Source: sessions.SourceWire, Runtime: &rt, Key: &r.Key, Prompt: &r.Prompt, State: &working})
+	l.book.Apply(session.Patch{ID: id, Source: session.FromWire, Runtime: &rt, Key: &r.Key, Prompt: &r.Prompt, State: &working})
 	return runtime.Started{Session: wire.SessionRef{ID: id}, PaneKey: id, TurnStarted: true}, nil
 }
 
@@ -62,7 +62,7 @@ func stepDaemon(t *testing.T, c *cli) (base string, runs <-chan wire.RunbookRun)
 		t.Fatal(err)
 	}
 	events := eventlog.New(10)
-	book := sessions.NewBook("mbp", "", events, nil)
+	book := session.NewBook("mbp", "", events, nil)
 	info := func() wire.DaemonInfo {
 		return wire.DaemonInfo{Machine: "mbp", Version: "test", Contract: wire.DaemonContract}
 	}

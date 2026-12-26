@@ -18,7 +18,7 @@ const (
 	maxBody     = 64 << 10
 )
 
-// Book is the session book (sessions.Book).
+// Book is the session book (session.Book).
 type Book interface {
 	Get(id string) (wire.DaemonSession, bool)
 	Watch() (<-chan string, func())

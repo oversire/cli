@@ -16,8 +16,8 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -51,7 +51,7 @@ func linkDaemon(t *testing.T, c *cli, links bool) <-chan wire.OpenRoute {
 	info := func() wire.DaemonInfo {
 		return wire.DaemonInfo{Machine: "mbp", Version: "test", Contract: wire.DaemonContract, Features: []string{wire.FeatureLinks}}
 	}
-	srv := server.NewServer(cfg, info, nil, events, sessions.NewBook("mbp", "", events, nil), nil)
+	srv := server.NewServer(cfg, info, nil, events, session.NewBook("mbp", "", events, nil), nil)
 	srv.Log = c.log
 	srv.Web = func() string { return "http://mbp.tail8ed2.ts.net:7690" }
 	o := webserver.NewOpener(srv, oneGroup{}, noEvents{}, time.Now)

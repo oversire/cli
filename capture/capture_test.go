@@ -16,7 +16,7 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/core/obs"
-	"github.com/oversire/cli/sessions"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
 )
@@ -97,7 +97,7 @@ func TestWriterFillsTheRow(t *testing.T) {
 
 func TestSessionRows(t *testing.T) {
 	st, w := open(t)
-	r := NewSessionRows(w)
+	r := session.NewSessionRows(w)
 	t0 := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
 	s := wire.DaemonSession{ID: "s2", Key: "work:OVERSIRE-12", Harness: "codex", Runtime: "orca", Sources: []string{"orca"}, StartedAt: &t0}
 	step := func(min int, phase wire.SessionPhase, reason wire.SessionReason, action string) {
@@ -368,7 +368,7 @@ func TestSessionStartedNamesTheAgentAndTheEnvKeys(t *testing.T) {
 	t0 := time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)
 	s := wire.DaemonSession{ID: "s4", Key: "work:OVERSIRE-13", Harness: "claude", Runtime: "oversire", Profile: "claude-glm",
 		DefinedAccount: "claude:zai", EnvKeys: []string{"ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"}, Sources: []string{"wire"}, StartedAt: &t0, State: wire.PhaseWorking, StateSince: t0}
-	NewSessionRows(w).OnSend(s, string(wire.PhaseWorking), t0)
+	session.NewSessionRows(w).OnSend(s, string(wire.PhaseWorking), t0)
 	w.Flush(context.Background())
 	rows := item(t, st, "OVERSIRE-13")
 	if len(rows) == 0 || rows[0].Kind != wire.KindSessionStarted {
@@ -443,7 +443,7 @@ func TestWorkerRowsWriteEachChangeOnce(t *testing.T) {
 func TestClaimRowFollowsTheCatalog(t *testing.T) {
 	st, w := open(t)
 	s := wire.DaemonSession{ID: "t1:l1", Key: "work:A-1", Harness: "claude", Runtime: "orca"}
-	NewClaimRows(w).OnClaim(sessions.Claim{Session: s, Previous: "plan:A-1", Freed: []string{"t2:l1"}, Changed: true}, "new")
+	NewClaimRows(w).OnClaim(session.Claim{Session: s, Previous: "plan:A-1", Freed: []string{"t2:l1"}, Changed: true}, "new")
 	w.Flush(context.Background())
 	rows := item(t, st, "A-1")
 	if len(rows) != 1 {
@@ -472,7 +472,7 @@ func TestClaimRowFollowsTheCatalog(t *testing.T) {
 
 func TestSessionRowsWaitEndCause(t *testing.T) {
 	st, w := open(t)
-	r := NewSessionRows(w)
+	r := session.NewSessionRows(w)
 	t0 := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
 	s := wire.DaemonSession{ID: "s4", Key: "work:OVERSIRE-14", Harness: "codex", Runtime: "orca", Sources: []string{"orca"}, StartedAt: &t0}
 	step := func(min int, phase wire.SessionPhase, reason wire.SessionReason, action string) {
@@ -516,11 +516,11 @@ func TestSessionRowsIgnoreAutoChange(t *testing.T) {
 	st, w := open(t)
 	t0 := time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC)
 	s := wire.DaemonSession{ID: "s5", Key: "work:OVERSIRE-14", Harness: "codex", Runtime: "orca", Sources: []string{"orca"}, StartedAt: &t0, State: wire.PhaseWorking, StateSince: t0}
-	r := NewSessionRows(w)
+	r := session.NewSessionRows(w)
 	// An auto change of an unknown session makes no session.started row.
-	r.OnSend(s, sessions.ActionAuto, t0)
+	r.OnSend(s, session.ActionAuto, t0)
 	r.OnSend(s, string(wire.PhaseWorking), t0)
-	r.OnSend(s, sessions.ActionAuto, t0.Add(time.Minute))
+	r.OnSend(s, session.ActionAuto, t0.Add(time.Minute))
 	w.Flush(context.Background())
 	got := kinds(item(t, st, "OVERSIRE-14"))
 	if want := []string{wire.KindSessionStarted, wire.KindTurnStarted}; !slices.Equal(got, want) {

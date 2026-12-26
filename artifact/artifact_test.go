@@ -19,8 +19,8 @@ import (
 	"github.com/trebi-ai/trebi-artifacts"
 
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -101,7 +101,7 @@ type env struct {
 	t        *testing.T
 	root     string
 	svc      *Service
-	book     *sessions.Book
+	book     *session.Book
 	app      *fakeApp
 	events   *fakeEvents
 	changes  *fakeChanges
@@ -192,7 +192,7 @@ func (c *fakeClock) advance(d time.Duration) { c.at.Add(int64(d)) }
 func newEnv(t *testing.T, maxBytes int64) *env {
 	t.Helper()
 	root := t.TempDir()
-	e := &env{t: t, root: root, app: &fakeApp{}, events: &fakeEvents{}, changes: &fakeChanges{}, book: sessions.NewBook("mbp", "", nil, nil), sender: &fakeSender{}}
+	e := &env{t: t, root: root, app: &fakeApp{}, events: &fakeEvents{}, changes: &fakeChanges{}, book: session.NewBook("mbp", "", nil, nil), sender: &fakeSender{}}
 	// The daemon drops a row that events.Normalize refuses, so each test fails on such a row.
 	t.Cleanup(func() {
 		if bad := e.events.badRows(); len(bad) != 0 {

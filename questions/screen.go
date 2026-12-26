@@ -9,7 +9,7 @@ import (
 
 	"github.com/trebi-ai/agent-wire/tui"
 
-	"github.com/oversire/cli/sessions"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -74,7 +74,7 @@ func inputText(tool, input string) string {
 
 // TurnQuestion gives the question at the end of a turn: the rule of AgentSession.question(in:).
 func TurnQuestion(message string) (string, bool) {
-	q := sessions.TurnQuestion(message)
+	q := session.TurnQuestion(message)
 	return q, q != ""
 }
 

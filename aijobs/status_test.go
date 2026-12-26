@@ -19,12 +19,12 @@ import (
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -46,7 +46,7 @@ func (noHints) Append(wire.ProviderEvent) {}
 // statusHome is a jobsHome with the sessions, the events and the project A: A-1 is open and A-2 is done.
 type statusHome struct {
 	*jobsHome
-	book    *sessions.Book
+	book    *session.Book
 	rows    *events.Store
 	job     *aijobs.Status
 	world   aijobs.World
@@ -60,7 +60,7 @@ func newStatusHome(t *testing.T, used int) *statusHome {
 		screen: func() []string { return claudeScreen }}
 	h.reply = func(string) string { return blockedReply }
 	dir, quiet := t.TempDir(), slog.New(slog.DiscardHandler)
-	h.book = sessions.NewBook("mbp", filepath.Join(dir, "sessions.json"), noHints{}, h.Now)
+	h.book = session.NewBook("mbp", filepath.Join(dir, "sessions.json"), noHints{}, h.Now)
 	rows := eventstest.Open(t, h.Now)
 	mirrors, err := mirror.Open(filepath.Join(dir, "mirror.db"), h.Now)
 	if err != nil {
@@ -95,7 +95,7 @@ func newStatusHome(t *testing.T, used int) *statusHome {
 
 func (h *statusHome) session(key string, state wire.SessionPhase, message string) {
 	runtime, start := "orca", "work:"+key
-	h.book.Apply(sessions.Patch{ID: "t:" + key, Source: sessions.SourceHook, Runtime: &runtime, Key: &start, State: &state, LastMessage: &message})
+	h.book.Apply(session.Patch{ID: "t:" + key, Source: session.FromHook, Runtime: &runtime, Key: &start, State: &state, LastMessage: &message})
 }
 
 // live runs one life of the job for d.

@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/runtime/orca"
-	"github.com/oversire/cli/sessions"
 )
 
 // TestLive polls the Orca of this machine once. It runs only with OVERSIRE_LIVE=1. The calls only read.
@@ -19,7 +19,7 @@ func TestLive(t *testing.T) {
 	if !ok {
 		t.Skip("no Orca CLI")
 	}
-	book := sessions.NewBook("live", "", nil, nil)
+	book := session.NewBook("live", "", nil, nil)
 	w := NewWatcher(orca.New(exe, proc.Local{}), book, nil)
 	w.poll(context.Background())
 	if w.Health() != HealthOK {

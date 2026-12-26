@@ -23,9 +23,9 @@ import (
 	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/pace"
 	"github.com/oversire/cli/runtime/orca"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
@@ -400,11 +400,11 @@ func TestClearOpenCodePaneIDs(t *testing.T) {
 	path := filepath.Join(data, "sessions.json")
 	now := time.Now()
 	clock := func() time.Time { return now }
-	book := sessions.NewBook("mbp", path, nil, clock)
+	book := session.NewBook("mbp", path, nil, clock)
 	st := wire.PhaseWorking
-	book.Apply(sessions.Patch{ID: "A", Source: sessions.SourceHook, At: now, Runtime: ptr(wire.RuntimeOrca),
+	book.Apply(session.Patch{ID: "A", Source: session.FromHook, At: now, Runtime: ptr(wire.RuntimeOrca),
 		Harness: ptr("opencode"), HarnessSession: ptr("S1"), State: &st})
-	book.Apply(sessions.Patch{ID: "B", Source: sessions.SourceOrca, At: now, Runtime: ptr(wire.RuntimeOrca),
+	book.Apply(session.Patch{ID: "B", Source: session.FromOrca, At: now, Runtime: ptr(wire.RuntimeOrca),
 		Harness: ptr("opencode"), HarnessSession: ptr("S2"), State: &st})
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	if err := clearOpenCodePaneIDs(book, data, log); err != nil {
@@ -413,14 +413,14 @@ func TestClearOpenCodePaneIDs(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(data, "opencode-pane-ids.cleared")); err != nil {
 		t.Fatal(err)
 	}
-	reload := sessions.NewBook("mbp", path, nil, clock)
+	reload := session.NewBook("mbp", path, nil, clock)
 	if s, _ := reload.Get("A"); s.HarnessSession != "" {
 		t.Fatalf("A %+v", s)
 	}
 	if s, _ := reload.Get("B"); s.HarnessSession != "S2" {
 		t.Fatalf("B %+v", s)
 	}
-	reload.Apply(sessions.Patch{ID: "C", Source: sessions.SourceHook, At: now, Runtime: ptr(wire.RuntimeOrca),
+	reload.Apply(session.Patch{ID: "C", Source: session.FromHook, At: now, Runtime: ptr(wire.RuntimeOrca),
 		Harness: ptr("opencode"), HarnessSession: ptr("S3"), State: &st})
 	if err := reload.Save(true); err != nil {
 		t.Fatal(err)

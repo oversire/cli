@@ -17,12 +17,12 @@ import (
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/core/config"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/keepgoing"
 	"github.com/oversire/cli/orcawatch"
 	"github.com/oversire/cli/questions"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/runtime/orca"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/term"
 	"github.com/oversire/cli/wire"
 )
@@ -35,7 +35,7 @@ func (c *cli) buildSessionBook(ctx context.Context, p *parts) error {
 	if err := hints.Keep(ctx, rows); err != nil {
 		c.log.Warn("events: read the kept hints", "err", err)
 	}
-	book := sessions.NewBook(cfg.Machine(), filepath.Join(data, "sessions.json"), sessionHints{hints, pageSignals}, time.Now)
+	book := session.NewBook(cfg.Machine(), filepath.Join(data, "sessions.json"), sessionHints{hints, pageSignals}, time.Now)
 	if err := clearOpenCodePaneIDs(book, data, c.log); err != nil {
 		c.log.Warn("sessions: clear the OpenCode pane ids", "err", err)
 	}
@@ -51,9 +51,9 @@ func (c *cli) buildSessionBook(ctx context.Context, p *parts) error {
 	capt := capture.NewWriter(rows, places, book, cfg.Machine(), strings.TrimSpace(string(email)), c.log)
 	updates.WithEvents(capt)
 	// The explicit Claude accounts of the sessions. The artifact router asks them.
-	accounts := sessions.NewAccounts(filepath.Join(data, "session-accounts.json"), book, time.Now).WithEvents(capt)
+	accounts := session.NewAccounts(filepath.Join(data, "session-accounts.json"), book, time.Now).WithEvents(capt)
 	watch := hooks.NewWatch(time.Now)
-	sessionRows := capture.NewSessionRows(capt)
+	sessionRows := session.NewSessionRows(capt)
 	userHome, _ := os.UserHomeDir()
 	p.rows, p.hints, p.book, p.places, p.capt, p.accounts = rows, hints, book, places, capt, accounts
 	p.watch, p.sessionRows, p.userHome = watch, sessionRows, userHome
@@ -178,7 +178,7 @@ func (c *cli) keepHooks(i *hooks.Installer) func(context.Context) error {
 }
 
 // clearOpenCodePaneIDs removes the OpenCode pane ids that old hook calls wrote, once, with a marker file.
-func clearOpenCodePaneIDs(book *sessions.Book, data string, log *slog.Logger) error {
+func clearOpenCodePaneIDs(book *session.Book, data string, log *slog.Logger) error {
 	marker := filepath.Join(data, "opencode-pane-ids.cleared")
 	if _, err := os.Stat(marker); err == nil {
 		return nil

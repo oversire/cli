@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/runtime/orca"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -54,7 +54,7 @@ func (realClock) After(d time.Duration) <-chan time.Time { return time.After(d) 
 
 type Watcher struct {
 	list  Lister
-	book  *sessions.Book
+	book  *session.Book
 	clock Clock
 	hint  chan struct{}
 	known map[string]bool // panes that Orca gave, to end them when they go
@@ -65,7 +65,7 @@ type Watcher struct {
 }
 
 // NewWatcher uses the real clock when clock is nil.
-func NewWatcher(list Lister, book *sessions.Book, clock Clock) *Watcher {
+func NewWatcher(list Lister, book *session.Book, clock Clock) *Watcher {
 	if clock == nil {
 		clock = realClock{}
 	}
@@ -206,16 +206,16 @@ func (w *Watcher) apply(cards []orca.WorktreeCard, terms []orca.Terminal) (busy 
 	}
 	for id := range w.known {
 		if !seen[id] {
-			w.book.Apply(sessions.Patch{ID: id, Source: sessions.SourceOrca, At: at, End: true})
+			w.book.Apply(session.Patch{ID: id, Source: session.FromOrca, At: at, End: true})
 			delete(w.known, id)
 		}
 	}
 	return busy
 }
 
-func (w *Watcher) patch(c orca.WorktreeCard, a orca.AgentCard, terminal string, at time.Time) (sessions.Patch, bool) {
+func (w *Watcher) patch(c orca.WorktreeCard, a orca.AgentCard, terminal string, at time.Time) (session.Patch, bool) {
 	if a.PaneKey == "" {
-		return sessions.Patch{}, false
+		return session.Patch{}, false
 	}
 	var state wire.SessionPhase
 	var reason *wire.SessionReason
@@ -240,11 +240,11 @@ func (w *Watcher) patch(c orca.WorktreeCard, a orca.AgentCard, terminal string, 
 			reason = &r
 		}
 	default:
-		return sessions.Patch{}, false
+		return session.Patch{}, false
 	}
 	str := func(s string) *string { return &s }
-	p := sessions.Patch{
-		ID: a.PaneKey, Source: sessions.SourceOrca, At: at,
+	p := session.Patch{
+		ID: a.PaneKey, Source: session.FromOrca, At: at,
 		Runtime: str(wire.RuntimeOrca), Workspace: str(c.ID), Cwd: str(c.Path), Repo: str(c.Repo), Branch: str(c.BranchName()),
 		Tool: str(a.ToolName), ToolInput: str(a.ToolInput),
 	}

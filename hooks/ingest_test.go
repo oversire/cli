@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -42,10 +42,10 @@ type hints struct {
 
 func (h *hints) HintPane(pane string) { h.n.Add(1); h.pane.Store(pane) }
 
-func newIngest(t *testing.T) (*Ingest, *sessions.Book, *sink, *hints) {
+func newIngest(t *testing.T) (*Ingest, *session.Book, *sink, *hints) {
 	t.Helper()
 	now := time.Unix(1000, 0)
-	book := sessions.NewBook("mbp", "", nil, func() time.Time { return now })
+	book := session.NewBook("mbp", "", nil, func() time.Time { return now })
 	s, h := &sink{}, &hints{}
 	g := NewIngest(book, s).WithHinter(h).WithClock(func() time.Time { now = now.Add(time.Second); return now })
 	return g, book, s, h
@@ -123,7 +123,7 @@ func TestIngestIgnores(t *testing.T) {
 func TestIngestPermissionNotification(t *testing.T) {
 	g, _, _, _ := newIngest(t)
 	note := readPayload(read(t, "payloads/claude/Notification-permission.json"))
-	patch := func() sessions.Patch {
+	patch := func() session.Patch {
 		p, _ := Claude{}.Map(event(t, "claude", "Notification-permission", wire.HookEnv{}))
 		g.track(&p, "Notification", note, false)
 		return p
@@ -401,7 +401,7 @@ func TestIngestGivesPreToolToPaceSink(t *testing.T) {
 
 func TestIngestOpenCodeTurn(t *testing.T) {
 	now := time.Unix(1000, 0)
-	book := sessions.NewBook("mbp", "", nil, func() time.Time { return now })
+	book := session.NewBook("mbp", "", nil, func() time.Time { return now })
 	r := &rows{}
 	g := NewIngest(book, nil).WithEvents(r).WithClock(func() time.Time { now = now.Add(time.Second); return now })
 	post := func(raw []byte) {

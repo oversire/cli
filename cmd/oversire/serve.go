@@ -36,6 +36,7 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/keepgoing"
 	"github.com/oversire/cli/launch"
@@ -59,7 +60,6 @@ import (
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/snap"
 	"github.com/oversire/cli/testmap"
 	"github.com/oversire/cli/update"
@@ -110,12 +110,12 @@ type parts struct {
 	// buildSessionBook
 	rows        *events.Store
 	hints       *eventlog.Log
-	book        *sessions.Book
+	book        *session.Book
 	places      *events.Resolver
 	capt        *capture.Writer
-	accounts    *sessions.Accounts
+	accounts    *session.Accounts
 	watch       *hooks.Watch
-	sessionRows *capture.SessionRows
+	sessionRows *session.SessionRows
 	userHome    string
 
 	// buildLogins

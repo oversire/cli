@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -47,7 +47,7 @@ func TestOpenCodeStopFailurePlainError(t *testing.T) {
 
 func TestLimitEventsChangeNoSession(t *testing.T) {
 	now := time.Unix(1000, 0)
-	book := sessions.NewBook("mbp", "", nil, func() time.Time { return now })
+	book := session.NewBook("mbp", "", nil, func() time.Time { return now })
 	r := &rows{}
 	g := NewIngest(book, nil).WithEvents(r)
 	payloads := []string{
@@ -176,7 +176,7 @@ func (f *fakeAnswerer) Answer(ev Event) wire.HookAnswer {
 
 func TestIngestAnswersFromTheAnswerer(t *testing.T) {
 	now := time.Unix(1000, 0)
-	book := sessions.NewBook("mbp", "", nil, func() time.Time { return now })
+	book := session.NewBook("mbp", "", nil, func() time.Time { return now })
 	a := &fakeAnswerer{answ: wire.HookAnswer{Limited: true}}
 	g := NewIngest(book, nil).WithClock(func() time.Time { return now }).WithAnswerer(a)
 	ans, err := g.Ingest(context.Background(), "opencode", server.HookCall{Payload: []byte(openCodeLimitFailure)})
@@ -194,7 +194,7 @@ func TestIngestAnswersFromTheAnswerer(t *testing.T) {
 
 func TestIngestAnswersCallsWithNoPatch(t *testing.T) {
 	now := time.Unix(1000, 0)
-	book := sessions.NewBook("mbp", "", nil, func() time.Time { return now })
+	book := session.NewBook("mbp", "", nil, func() time.Time { return now })
 	a := &fakeAnswerer{answ: wire.HookAnswer{Resume: &wire.ResumeOrder{ID: "p1", SessionID: "ses_1", Drop: true}}}
 	seen := &recordSink{}
 	g := NewIngest(book, nil).WithClock(func() time.Time { return now }).WithAnswerer(a).AlsoTo(seen)
