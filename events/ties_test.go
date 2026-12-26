@@ -49,7 +49,7 @@ func tie(t *testing.T, s *Store, req wire.AgentSpanTieRequest) wire.AgentSpanTie
 
 func TestTieManualTiesTheWindow(t *testing.T) {
 	s, ctx := openTicking(t), context.Background()
-	// The gaps are over agenttie.Gap, so the carry rule ties nothing.
+	// The gaps are over usage.Gap, so the carry rule ties nothing.
 	addSpans(t, s, untiedSpan("claude:a", 0, time.Minute), untiedSpan("claude:b", 60*time.Minute, 61*time.Minute),
 		lane(untiedSpan("claude:c", 60*time.Minute, 61*time.Minute), "s1", "x1"), untiedSpan("claude:d", 120*time.Minute, 121*time.Minute))
 	s.AppendUsage(ctx, []wire.TokenUsage{urow("claude:a", t0.Add(30*time.Second)), urow("claude:b", t0.Add(60*time.Minute+30*time.Second))})

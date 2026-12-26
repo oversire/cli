@@ -13,8 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/agenttie"
-	"github.com/oversire/cli/agenttime"
+	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -66,8 +65,8 @@ func (s *Store) TieManual(ctx context.Context, req wire.AgentSpanTieRequest, by 
 		return res, err
 	}
 	now := s.clock().UTC().Truncate(time.Millisecond)
-	m := agenttie.Manual{At: now, Item: item, Agent: agent, Since: req.Since.UTC(), Until: req.Until.UTC(), Untie: req.Untie}
-	plan, err := s.planSession(ctx, d, session, now.Add(-Keep), []agenttie.Manual{m})
+	m := usage.Manual{At: now, Item: item, Agent: agent, Since: req.Since.UTC(), Until: req.Until.UTC(), Untie: req.Untie}
+	plan, err := s.planSession(ctx, d, session, now.Add(-Keep), []usage.Manual{m})
 	if err != nil {
 		return res, err
 	}
@@ -250,13 +249,13 @@ func (s *Store) Untied(ctx context.Context, f UntiedFilter) (wire.AgentUntiedPag
 	fold := newTimeFold(spans, f.Since, time.Time{})
 	type acc struct {
 		row             wire.AgentUntiedSession
-		segs            []agenttime.Segment
+		segs            []usage.Segment
 		machines, repos weights
 	}
 	bySession := map[string]*acc{}
 	var order []string
 	for _, l := range fold.lanes {
-		var segs []agenttime.Segment
+		var segs []usage.Segment
 		for _, g := range l.segs {
 			if g.Item == "" {
 				segs = append(segs, g)
@@ -288,8 +287,8 @@ func (s *Store) Untied(ctx context.Context, f UntiedFilter) (wire.AgentUntiedPag
 	out := make([]wire.AgentUntiedSession, 0, len(order))
 	for _, id := range order {
 		a := bySession[id]
-		a.row.Time = agenttime.Split(a.segs, time.Time{}, time.Time{})
-		a.row.ActiveMs = agenttime.Union(a.segs)
+		a.row.Time = usage.Split(a.segs, time.Time{}, time.Time{})
+		a.row.ActiveMs = usage.Union(a.segs)
 		a.row.First, a.row.Last = bounds(a.segs)
 		a.row.Machine, a.row.Repo = a.machines.top(), a.repos.top()
 		if a.row.ActiveMs <= 0 {

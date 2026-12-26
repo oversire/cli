@@ -36,7 +36,7 @@ func TestAgentTimeSplitAdd(t *testing.T) {
 	for _, k := range []SpanKind{SpanModel, SpanMachine, SpanRemote, SpanYou, SpanTool, SpanSubagent, "nap"} {
 		s.Add(k, 10)
 	}
-	if s != (AgentTimeSplit{10, 10, 10, 10, 10}) || s.Active() != 50 || s.IsZero() || !(AgentTimeSplit{}).IsZero() {
+	if s != (AgentTimeSplit{Model: 10, Machine: 10, Remote: 10, You: 10, Tool: 10}) || s.Active() != 50 || s.IsZero() || !(AgentTimeSplit{}).IsZero() {
 		t.Fatalf("%+v", s)
 	}
 }
