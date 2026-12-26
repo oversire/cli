@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/groom"
@@ -37,14 +36,8 @@ func (c *cli) projectArtifacts(ctx context.Context, args []string) error {
 	if err != nil {
 		return f.usage(projectUsage, err)
 	}
-	if len(pos) > 1 {
-		return f.usage(projectUsage, nil)
-	}
-	if len(pos) == 1 {
-		if *f.project != "" && !strings.EqualFold(*f.project, pos[0]) {
-			return f.usage(projectUsage, errors.New("the project argument and --project differ"))
-		}
-		*f.project = pos[0]
+	if err := f.projectWord(projectUsage, pos); err != nil {
+		return err
 	}
 	if *f.project == "" {
 		return f.usage(projectUsage, errors.New("give the project"))

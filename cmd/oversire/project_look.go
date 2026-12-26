@@ -72,6 +72,11 @@ func (c *cli) projectLook(ctx context.Context, args []string) error {
 		change["project"] = p
 		return c.runAction(ctx, f, "project.setLook", change, nil)
 	}
+	return c.showProjectLooks(ctx, f, p)
+}
+
+// showProjectLooks prints the mark of project p, or of each loaded project when p is empty.
+func (c *cli) showProjectLooks(ctx context.Context, f *appFlags, p string) error {
 	d, err := c.daemonClient()
 	if err != nil {
 		return err
@@ -138,15 +143,7 @@ func (c *cli) projectIcon(ctx context.Context, args []string) error {
 		fmt.Fprintf(c.out, "%s has no uploaded image.\n", p)
 		return nil
 	case *set != "":
-		raw, err := c.readBody(*set)
-		if err != nil {
-			return err
-		}
-		typ := http.DetectContentType([]byte(raw))
-		if typ != "image/png" && typ != "image/jpeg" {
-			return f.usage(projectUsage, errors.New("give a PNG or a JPEG file"))
-		}
-		if _, err := d.raw(ctx, http.MethodPut, path, typ, []byte(raw)); err != nil {
+		if err := c.uploadProjectIcon(ctx, f, d, path, *set); err != nil {
 			return err
 		}
 		fmt.Fprintf(c.out, "%s uses the uploaded image when its icon is auto or upload.\n", p)
@@ -163,21 +160,37 @@ func (c *cli) projectIcon(ctx context.Context, args []string) error {
 	return nil
 }
 
+// uploadProjectIcon sends the image of file to the icon path of a project.
+func (c *cli) uploadProjectIcon(ctx context.Context, f *appFlags, d daemonClient, path, file string) error {
+	raw, err := c.readBody(file)
+	if err != nil {
+		return err
+	}
+	typ := http.DetectContentType([]byte(raw))
+	if typ != "image/png" && typ != "image/jpeg" {
+		return f.usage(projectUsage, errors.New("give a PNG or a JPEG file"))
+	}
+	_, err = d.raw(ctx, http.MethodPut, path, typ, []byte(raw))
+	return err
+}
+
+// projectFact are the change flags of `oversire project memory`. text is the new text of --edit.
+type projectFact struct{ add, edit, remove, text string }
+
 // projectMemory runs `oversire project memory P`.
 func (c *cli) projectMemory(ctx context.Context, args []string) error {
 	f := c.newAppFlags("project memory")
-	add := f.fs.String("add", "", "a new fact")
-	edit := f.fs.String("edit", "", "the id of the fact to change; the new text is the last argument")
-	remove := f.fs.String("rm", "", "the id of the fact to remove")
+	var v projectFact
+	f.fs.StringVar(&v.add, "add", "", "a new fact")
+	f.fs.StringVar(&v.edit, "edit", "", "the id of the fact to change; the new text is the last argument")
+	f.fs.StringVar(&v.remove, "rm", "", "the id of the fact to remove")
 	pos, err := f.parse(args)
 	if err != nil {
 		return f.usage(projectUsage, err)
 	}
-	given := map[string]bool{}
-	f.fs.Visit(func(fl *flag.Flag) { given[fl.Name] = true })
-	var text string
+	given := f.projectGiven()
 	if given["edit"] && len(pos) > 0 {
-		text, pos = pos[len(pos)-1], pos[:len(pos)-1]
+		v.text, pos = pos[len(pos)-1], pos[:len(pos)-1]
 	}
 	if err := f.takeProject(pos); err != nil {
 		return f.usage(projectUsage, err)
@@ -186,28 +199,34 @@ func (c *cli) projectMemory(ctx context.Context, args []string) error {
 	if err != nil {
 		return f.usage(projectUsage, err)
 	}
-	call := map[string]any{"project": p}
+	return c.projectFacts(ctx, f, map[string]any{"project": p}, given, v)
+}
+
+// projectFacts changes one fact of the project in call, or lists the facts.
+func (c *cli) projectFacts(ctx context.Context, f *appFlags, call map[string]any, given map[string]bool, v projectFact) error {
 	switch {
 	case given["add"] && !given["edit"] && !given["rm"]:
-		call["text"] = *add
+		call["text"] = v.add
 		return c.runAction(ctx, f, "project.setMemory", call, c.printID)
 	case given["edit"] && !given["add"] && !given["rm"]:
-		call["id"], call["text"] = *edit, text
+		call["id"], call["text"] = v.edit, v.text
 		return c.runAction(ctx, f, "project.setMemory", call, nil)
 	case given["rm"] && !given["add"] && !given["edit"]:
-		call["id"] = *remove
+		call["id"] = v.remove
 		return c.runAction(ctx, f, "project.removeMemory", call, nil)
 	case given["add"] || given["edit"] || given["rm"]:
 		return f.usage(projectUsage, errors.New("give one of --add, --edit and --rm"))
 	}
-	return c.runAction(ctx, f, "project.memory", call, func(data json.RawMessage) error {
-		var m work.ProjectMemory
-		if err := json.Unmarshal(data, &m); err != nil {
-			return fmt.Errorf("The answer is not valid: %w", err)
-		}
-		for _, fact := range m.Facts {
-			fmt.Fprintf(c.out, "%s  %s\n", fact.ID, fact.Text)
-		}
-		return nil
-	})
+	return c.runAction(ctx, f, "project.memory", call, c.printProjectMemory)
+}
+
+func (c *cli) printProjectMemory(data json.RawMessage) error {
+	var m work.ProjectMemory
+	if err := json.Unmarshal(data, &m); err != nil {
+		return fmt.Errorf("The answer is not valid: %w", err)
+	}
+	for _, fact := range m.Facts {
+		fmt.Fprintf(c.out, "%s  %s\n", fact.ID, fact.Text)
+	}
+	return nil
 }

@@ -23,6 +23,7 @@ func (c *cli) repo(ctx context.Context, args []string) error {
 	return c.catalogCommand(ctx, "repo", args[0], args[1:])
 }
 
+//nolint:gochecknoglobals // a constant table
 var catalogActions = map[string]string{
 	"project ls": "project.available", "project track": "project.track", "project untrack": "project.untrack",
 	"project catalog-refresh": "project.catalogRefresh",
@@ -30,43 +31,61 @@ var catalogActions = map[string]string{
 	"repo catalog-refresh": "repo.catalogRefresh",
 }
 
+// catalogCall is the state of one command that lists or chooses projects or repos.
+type catalogCall struct {
+	f                                       *appFlags
+	family, sub, name, action, usage, scope string
+	available, all                          bool
+}
+
 // catalogCommand runs the commands that list and choose projects and repos.
 func (c *cli) catalogCommand(ctx context.Context, family, sub string, args []string) error {
-	usage, scope, one := projectHelp, "workspace", "project"
+	v := catalogCall{family: family, sub: sub, action: catalogActions[family+" "+sub], usage: projectHelp, scope: "workspace"}
 	if family == "repo" {
-		usage, scope, one = repoUsage, "owner", "repo"
+		v.usage, v.scope = repoUsage, "owner"
 	}
-	f := c.newAppFlags(family + " " + sub)
-	available := f.fs.Bool("available", false, "list what the services list")
-	all := f.fs.Bool("all", false, "all of the account or the owner")
-	pos, err := f.parse(args)
-	action := catalogActions[family+" "+sub]
-	if err != nil || action == "" || len(pos) > 1 {
-		return f.usage(usage, err)
+	v.f = c.newAppFlags(family + " " + sub)
+	v.f.fs.BoolVar(&v.available, "available", false, "list what the services list")
+	v.f.fs.BoolVar(&v.all, "all", false, "all of the account or the owner")
+	pos, err := v.f.parse(args)
+	if err != nil || v.action == "" || len(pos) > 1 {
+		return v.f.usage(v.usage, err)
 	}
-	name := ""
 	if len(pos) == 1 {
-		name = pos[0]
+		v.name = pos[0]
 	}
 	switch {
-	case sub == "ls" && family == "project" && !*available && !*all && name == "":
-		return c.runAction(ctx, f, "project.list", map[string]any{}, c.printProjects)
-	case sub == "ls" && *available && !*all:
-		return c.runAction(ctx, f, action, map[string]any{scope: name}, c.printAvailable)
-	case sub == "catalog-refresh" && !*available && !*all:
-		return c.runAction(ctx, f, action, map[string]any{scope: name}, nil)
-	case (sub == "track" || sub == "untrack") && name != "" && !*available:
-		if *all {
-			if family == "project" {
-				one = "account"
-			} else {
-				one = "owner"
-			}
-			return c.runAction(ctx, f, action, map[string]any{one: name, "all": true}, nil)
-		}
-		return c.runAction(ctx, f, action, map[string]any{one: name}, nil)
+	case sub == "ls":
+		return c.catalogList(ctx, v)
+	case sub == "catalog-refresh" && !v.available && !v.all:
+		return c.runAction(ctx, v.f, v.action, map[string]any{v.scope: v.name}, nil)
+	case (sub == "track" || sub == "untrack") && v.name != "" && !v.available:
+		return c.catalogTrack(ctx, v)
 	}
-	return f.usage(usage, nil)
+	return v.f.usage(v.usage, nil)
+}
+
+// catalogList lists the tracked projects, or what the services list.
+func (c *cli) catalogList(ctx context.Context, v catalogCall) error {
+	if v.family == "project" && !v.available && !v.all && v.name == "" {
+		return c.runAction(ctx, v.f, "project.list", map[string]any{}, c.printProjects)
+	}
+	if v.available && !v.all {
+		return c.runAction(ctx, v.f, v.action, map[string]any{v.scope: v.name}, c.printAvailable)
+	}
+	return v.f.usage(v.usage, nil)
+}
+
+// catalogTrack tracks or drops one project or repo, or with --all an account or an owner.
+func (c *cli) catalogTrack(ctx context.Context, v catalogCall) error {
+	one, whole := "project", "account"
+	if v.family == "repo" {
+		one, whole = "repo", "owner"
+	}
+	if v.all {
+		return c.runAction(ctx, v.f, v.action, map[string]any{whole: v.name, "all": true}, nil)
+	}
+	return c.runAction(ctx, v.f, v.action, map[string]any{one: v.name}, nil)
 }
 
 func (c *cli) printProjects(data json.RawMessage) error {

@@ -4,13 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"strings"
-
-	"github.com/oversire/cli/internal/code/review"
-	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/internal/tracker/groom"
 )
 
 // projectSessions runs `oversire project sessions`: it shows or sets where the sessions of a project open, and with
@@ -26,16 +21,9 @@ func (c *cli) projectSessions(ctx context.Context, args []string) error {
 	if err != nil {
 		return f.usage(projectUsage, err)
 	}
-	given := map[string]bool{}
-	f.fs.Visit(func(fl *flag.Flag) { given[fl.Name] = true })
-	if len(pos) > 1 {
-		return f.usage(projectUsage, nil)
-	}
-	if len(pos) == 1 {
-		if *f.project != "" && !strings.EqualFold(*f.project, pos[0]) {
-			return f.usage(projectUsage, errors.New("the project argument and --project differ"))
-		}
-		*f.project = pos[0]
+	given := f.projectGiven()
+	if err := f.projectWord(projectUsage, pos); err != nil {
+		return err
 	}
 	change := map[string]any{}
 	if given["open-in"] {
@@ -44,51 +32,12 @@ func (c *cli) projectSessions(ctx context.Context, args []string) error {
 		}
 		change["openIn"] = openIn
 	}
-	for _, r := range []struct{ flag, arg, what string }{{"agent", agent, "an agent name"}, {"model", model, "a model id"}} {
-		if !given[r.flag] {
-			continue
-		}
-		v := strings.TrimSpace(r.arg)
-		switch {
-		case v == "":
-			return f.usage(projectUsage, fmt.Errorf("--%s takes %s, or default", r.flag, r.what))
-		case v == "default":
-			change[r.flag] = ""
-		default:
-			change[r.flag] = v
-		}
+	err = projectDefaults(change, given, []projectDefault{{"agent", agent, "an agent name"}, {"model", model, "a model id"}})
+	if err != nil {
+		return f.usage(projectUsage, err)
 	}
-	project := ""
-	if *f.project != "" {
-		if project, err = groom.NormalProject(*f.project); err != nil {
-			return f.usage(projectUsage, err)
-		}
-	}
-	wd, _ := c.workdir()
-	dirs := []string{wd}
-	if main, ok := review.MainCheckout(wd); ok {
-		dirs = append(dirs, main)
-	}
-	read := map[string]any{"dirs": dirs}
-	if project != "" {
-		read["project"] = project
-	}
-	if len(change) == 0 {
-		return c.runAction(ctx, f, "project.sessions", read, c.printProjectSessions)
-	}
-	if project == "" {
-		res, err := c.callAction(ctx, f, "project.sessions", read)
-		if err != nil {
-			return err
-		}
-		var cur projectSessionsData
-		if res.Status != app.AppCallOK || json.Unmarshal(res.Data, &cur) != nil || cur.Project == "" {
-			return &exitError{1, errors.New(res.Summary)}
-		}
-		project = cur.Project
-	}
-	change["project"] = project
-	return c.runAction(ctx, f, "project.setSessions", change, c.printProjectSessions)
+	var cur projectSessionsData
+	return c.runProjectCard(ctx, f, projectCard{"project.sessions", "project.setSessions", c.printProjectSessions, &cur, &cur.Project}, change)
 }
 
 // projectSessionsData is the answer of project.sessions and project.setSessions: {project, openIn, root, group, agent, model}.

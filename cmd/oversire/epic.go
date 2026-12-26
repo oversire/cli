@@ -167,6 +167,28 @@ func (f *appFlags) usage(text string, err error) error {
 	return &exitError{2, fmt.Errorf("%w\n%s", err, text)}
 }
 
+// projectWord sets --project from the one optional word of a command. text is the usage of the command.
+func (f *appFlags) projectWord(text string, pos []string) error {
+	if len(pos) > 1 {
+		return f.usage(text, nil)
+	}
+	if len(pos) == 0 {
+		return nil
+	}
+	if *f.project != "" && !strings.EqualFold(*f.project, pos[0]) {
+		return f.usage(text, errors.New("the project argument and --project differ"))
+	}
+	*f.project = pos[0]
+	return nil
+}
+
+// projectGiven gives the names of the flags that the caller set.
+func (f *appFlags) projectGiven() map[string]bool {
+	given := map[string]bool{}
+	f.fs.Visit(func(fl *flag.Flag) { given[fl.Name] = true })
+	return given
+}
+
 // epic runs `oversire epic <list|show|create|update|close|add|remove|plan|scope>`.
 func (c *cli) epic(ctx context.Context, args []string) error {
 	if len(args) == 0 {
@@ -179,153 +201,214 @@ func (c *cli) epic(ctx context.Context, args []string) error {
 	if sub == "usage" {
 		return c.epicTokens(ctx, args[1:])
 	}
-	f := c.newAppFlags("epic " + sub)
-	// The epic fields by flag name, with the arg name of the action.
-	type field struct {
-		arg string
-		v   *string
+	e := &epicCall{f: c.newAppFlags("epic " + sub), sub: sub, fields: map[string]epicField{}, a: map[string]any{}}
+	e.register()
+	pos, err := e.f.parse(args[1:])
+	if err != nil {
+		return e.f.usage(epicUsage, err)
 	}
-	fields := map[string]field{}
-	add := func(name, arg, help string) { fields[name] = field{arg, f.fs.String(name, "", help)} }
-	if sub == "create" || sub == "update" {
+	e.pos = pos
+	if err := e.itemKeys(); err != nil {
+		return err
+	}
+	if err := c.epicArgs(e); err != nil {
+		return err
+	}
+	if err := e.project(); err != nil {
+		return err
+	}
+	action := map[string]string{"list": "epic.list", "show": "epic.show", "create": "epic.create", "update": "epic.update",
+		"close": "epic.close", "add": "epic.addItems", "remove": "epic.removeItems", "plan": "epic.plan", "scope": "epic.scope"}[sub]
+	return c.runAction(ctx, e.f, action, e.a, e.show)
+}
+
+// epicField is a flag of `epic create` or `epic update` with the argument name of the action.
+type epicField struct {
+	arg string
+	v   *string
+}
+
+// epicCall is the state of one `oversire epic <command>` that runs an action.
+type epicCall struct {
+	f         *appFlags
+	sub       string
+	fields    map[string]epicField // by flag name
+	noteFile  *string
+	pos, keys []string
+	a         map[string]any
+	show      func(json.RawMessage) error
+}
+
+func (e *epicCall) register() {
+	add := func(name, arg, help string) { e.fields[name] = epicField{arg, e.f.fs.String(name, "", help)} }
+	if e.sub == "create" || e.sub == "update" {
 		add("title", "title", "the title")
 		add("goal", "goal", "the goal, in Markdown")
 		add("start", "startDate", "the start date, YYYY-MM-DD")
 		add("target", "targetDate", "the target date, YYYY-MM-DD")
 		add("lead", "lead", "the person id of the lead")
 	}
-	var noteFile *string
-	if sub == "update" {
+	if e.sub == "update" {
 		add("state", "state", "planned, active, paused, done or canceled")
 		add("health", "health", "on_track, at_risk or off_track")
-		noteFile = f.fs.String("note-file", "", "the Markdown text of the epic update: a path, or - for stdin")
+		e.noteFile = e.f.fs.String("note-file", "", "the Markdown text of the epic update: a path, or - for stdin")
 	}
-	pos, err := f.parse(args[1:])
-	if err != nil {
-		return f.usage(epicUsage, err)
+}
+
+// itemKeys takes the ticket keys of `epic add` and `epic remove`.
+func (e *epicCall) itemKeys() error {
+	e.keys = make([]string, 0, len(e.pos))
+	if e.sub != "add" && e.sub != "remove" {
+		return nil
 	}
-	keys := make([]string, 0, len(pos))
-	if sub == "add" || sub == "remove" {
-		from := 1
-		if sub == "remove" {
-			from = 0
-		}
-		if len(pos) <= from {
-			return f.usage(epicUsage, nil)
-		}
-		for _, k := range pos[from:] {
-			n, err := session.NormalKey(k)
-			if err != nil {
-				return f.usage(epicUsage, err)
-			}
-			keys = append(keys, n)
-		}
+	from := 1
+	if e.sub == "remove" {
+		from = 0
 	}
-	a := map[string]any{}
-	var show func(json.RawMessage) error
-	needEpic := false
-	switch sub {
+	if len(e.pos) <= from {
+		return e.f.usage(epicUsage, nil)
+	}
+	for _, k := range e.pos[from:] {
+		n, err := session.NormalKey(k)
+		if err != nil {
+			return e.f.usage(epicUsage, err)
+		}
+		e.keys = append(e.keys, n)
+	}
+	return nil
+}
+
+// epicArgs checks the words and the flags of the command and fills the action arguments.
+func (c *cli) epicArgs(e *epicCall) error {
+	switch e.sub {
 	case "list":
-		if len(pos) > 0 {
-			return f.usage(epicUsage, nil)
-		}
-		if *f.project != "" {
-			p, err := f.projectArg()
-			if err != nil {
-				return f.usage(epicUsage, err)
-			}
-			a["project"] = p
-		}
-		show = c.printEpicList
+		e.show = c.printEpicList
+		return e.listFilter()
 	case "show", "close":
-		needEpic = true
-		if sub == "show" {
-			show = c.printEpic
+		if e.sub == "show" {
+			e.show = c.printEpic
 		}
+		return e.oneEpic()
 	case "create":
-		if len(pos) > 0 || *fields["title"].v == "" {
-			return f.usage(epicUsage, nil)
+		if len(e.pos) > 0 || *e.fields["title"].v == "" {
+			return e.f.usage(epicUsage, nil)
 		}
-		show = c.printID
+		e.show = c.printID
 	case "update":
-		needEpic = true
-		f.fs.Visit(func(fl *flag.Flag) {
-			if fd, ok := fields[fl.Name]; ok {
-				a[fd.arg] = *fd.v
-			}
-		})
-		f.fs.Visit(func(fl *flag.Flag) {
-			if fl.Name == "note-file" {
-				a["note"] = *noteFile
-			}
-		})
-		if len(a) == 0 {
-			return f.usage(epicUsage, errors.New("give a field to change"))
+		if err := c.epicUpdate(e); err != nil {
+			return err
 		}
-		if path, ok := a["note"].(string); ok {
-			if a["note"], err = c.readBody(path); err != nil {
-				return err
-			}
-		}
+		return e.oneEpic()
 	case "add":
-		a["epic"], a["keys"] = pos[0], keys
+		e.a["epic"], e.a["keys"] = e.pos[0], e.keys
 	case "remove":
-		a["keys"] = keys
+		e.a["keys"] = e.keys
 	case "plan":
-		if len(pos) > 1 {
-			return f.usage(epicUsage, nil)
-		}
-		if len(pos) == 1 {
-			a["epic"] = pos[0]
-		}
-		show = c.printPlan
+		e.show = c.printPlan
+		return e.planEpic()
 	case "scope":
-		if len(pos) != 1 {
-			return f.usage(epicUsage, nil)
-		}
-		// A ticket key names the parent item. The rest names an epic.
-		if k, err := session.NormalKey(pos[0]); err == nil {
-			a["key"] = k
-		} else {
-			a["epic"] = pos[0]
-		}
-		show = c.printScope
+		e.show = c.printScope
+		return e.scopeTarget()
 	default:
-		return f.usage(epicUsage, fmt.Errorf("unknown epic command %q", sub))
+		return e.f.usage(epicUsage, fmt.Errorf("unknown epic command %q", e.sub))
 	}
-	if needEpic {
-		if len(pos) != 1 {
-			return f.usage(epicUsage, nil)
+	return nil
+}
+
+func (e *epicCall) listFilter() error {
+	if len(e.pos) > 0 {
+		return e.f.usage(epicUsage, nil)
+	}
+	if *e.f.project == "" {
+		return nil
+	}
+	p, err := e.f.projectArg()
+	if err != nil {
+		return e.f.usage(epicUsage, err)
+	}
+	e.a["project"] = p
+	return nil
+}
+
+func (e *epicCall) oneEpic() error {
+	if len(e.pos) != 1 {
+		return e.f.usage(epicUsage, nil)
+	}
+	e.a["epic"] = e.pos[0]
+	return nil
+}
+
+func (e *epicCall) planEpic() error {
+	if len(e.pos) > 1 {
+		return e.f.usage(epicUsage, nil)
+	}
+	if len(e.pos) == 1 {
+		e.a["epic"] = e.pos[0]
+	}
+	return nil
+}
+
+// scopeTarget takes the word of `epic scope`. A ticket key names the parent item. The rest names an epic.
+func (e *epicCall) scopeTarget() error {
+	if len(e.pos) != 1 {
+		return e.f.usage(epicUsage, nil)
+	}
+	if k, err := session.NormalKey(e.pos[0]); err == nil {
+		e.a["key"] = k
+	} else {
+		e.a["epic"] = e.pos[0]
+	}
+	return nil
+}
+
+// epicUpdate fills the action arguments of `epic update` from the flags that the caller set.
+func (c *cli) epicUpdate(e *epicCall) (err error) {
+	e.f.fs.Visit(func(fl *flag.Flag) {
+		if fd, ok := e.fields[fl.Name]; ok {
+			e.a[fd.arg] = *fd.v
 		}
-		a["epic"] = pos[0]
+	})
+	e.f.fs.Visit(func(fl *flag.Flag) {
+		if fl.Name == "note-file" {
+			e.a["note"] = *e.noteFile
+		}
+	})
+	if len(e.a) == 0 {
+		return e.f.usage(epicUsage, errors.New("give a field to change"))
 	}
-	if sub == "create" {
-		for _, fd := range fields {
+	if path, ok := e.a["note"].(string); ok {
+		e.a["note"], err = c.readBody(path)
+	}
+	return err
+}
+
+// project adds the project of the action. `epic list` has it already.
+func (e *epicCall) project() error {
+	if e.sub == "create" {
+		for _, fd := range e.fields {
 			if *fd.v != "" {
-				a[fd.arg] = *fd.v
+				e.a[fd.arg] = *fd.v
 			}
 		}
 	}
 	switch {
-	case sub == "list":
-	case sub == "create" || (sub == "plan" && len(pos) == 0):
-		p, err := f.projectArg(keys...)
+	case e.sub == "list":
+	case e.sub == "create" || (e.sub == "plan" && len(e.pos) == 0):
+		p, err := e.f.projectArg(e.keys...)
 		if err != nil {
-			return f.usage(epicUsage, err)
+			return e.f.usage(epicUsage, err)
 		}
-		a["project"] = p
+		e.a["project"] = p
 	default:
-		p, err := f.optionalProject(keys...)
+		p, err := e.f.optionalProject(e.keys...)
 		if err != nil {
-			return f.usage(epicUsage, err)
+			return e.f.usage(epicUsage, err)
 		}
 		if p != "" {
-			a["project"] = p
+			e.a["project"] = p
 		}
 	}
-	action := map[string]string{"list": "epic.list", "show": "epic.show", "create": "epic.create", "update": "epic.update",
-		"close": "epic.close", "add": "epic.addItems", "remove": "epic.removeItems", "plan": "epic.plan", "scope": "epic.scope"}[sub]
-	return c.runAction(ctx, f, action, a, show)
+	return nil
 }
 
 // epicAutoClose runs `oversire epic auto-close [on|off]`: it shows or sets the Epic auto-close setting of a project.
@@ -363,38 +446,41 @@ func (c *cli) project(ctx context.Context, args []string) error {
 		return &exitError{2, errors.New(projectUsage)}
 	}
 	sub := args[0]
-	if sub == "review" {
-		return c.projectReview(ctx, args[1:])
+	own := map[string]func(*cli, context.Context, []string) error{
+		"review": (*cli).projectReview, "links": (*cli).projectLinks, "runbooks": (*cli).projectRunbooks,
+		"sessions": (*cli).projectSessions, "settings": (*cli).projectSettings, "look": (*cli).projectLook,
+		"icon": (*cli).projectIcon, "memory": (*cli).projectMemory, "artifacts": (*cli).projectArtifacts,
 	}
-	if sub == "links" {
-		return c.projectLinks(ctx, args[1:])
-	}
-	if sub == "runbooks" {
-		return c.projectRunbooks(ctx, args[1:])
-	}
-	if sub == "sessions" {
-		return c.projectSessions(ctx, args[1:])
-	}
-	if sub == "settings" {
-		return c.projectSettings(ctx, args[1:])
+	if run, ok := own[sub]; ok {
+		return run(c, ctx, args[1:])
 	}
 	if sub == "create" || sub == "archive" {
 		return c.projectStore(ctx, sub, args[1:])
 	}
-	switch sub {
-	case "look":
-		return c.projectLook(ctx, args[1:])
-	case "icon":
-		return c.projectIcon(ctx, args[1:])
-	case "memory":
-		return c.projectMemory(ctx, args[1:])
-	}
-	if sub == "artifacts" {
-		return c.projectArtifacts(ctx, args[1:])
-	}
 	if catalogActions["project "+sub] != "" {
 		return c.catalogCommand(ctx, "project", sub, args[1:])
 	}
+	return c.projectCall(ctx, sub, args[1:])
+}
+
+// projectValues are the flags of the project commands of projectCall.
+type projectValues struct{ set, add, color, group string }
+
+func (p *projectValues) register(f *appFlags, sub string) {
+	switch sub {
+	case "north-star":
+		f.fs.StringVar(&p.set, "set", "", "the new north star")
+	case "labels":
+		f.fs.StringVar(&p.add, "add", "", "the name of a new label")
+		f.fs.StringVar(&p.color, "color", "", "the color of the new label, for example #3B82F6")
+	case "statuses":
+		f.fs.StringVar(&p.add, "add", "", "the name of a new status")
+		f.fs.StringVar(&p.group, "group", "", "the group of the new status")
+	}
+}
+
+// projectCall runs `oversire project <north-star|statuses|labels|people|refresh|plan>`.
+func (c *cli) projectCall(ctx context.Context, sub string, args []string) error {
 	reads := map[string]struct {
 		action string
 		show   func(json.RawMessage) error
@@ -409,71 +495,70 @@ func (c *cli) project(ctx context.Context, args []string) error {
 		return &exitError{2, fmt.Errorf("unknown project command %q\n%s", sub, projectUsage)}
 	}
 	f := c.newAppFlags("project " + sub)
-	var set, add, color, group string
-	switch sub {
-	case "north-star":
-		f.fs.StringVar(&set, "set", "", "the new north star")
-	case "labels":
-		f.fs.StringVar(&add, "add", "", "the name of a new label")
-		f.fs.StringVar(&color, "color", "", "the color of the new label, for example #3B82F6")
-	case "statuses":
-		f.fs.StringVar(&add, "add", "", "the name of a new status")
-		f.fs.StringVar(&group, "group", "", "the group of the new status")
-	}
-	pos, err := f.parse(args[1:])
+	v := &projectValues{}
+	v.register(f, sub)
+	p, err := f.projectWords(sub, args)
 	if err != nil {
-		return f.usage(projectUsage, err)
+		return err
 	}
-	if len(pos) > 1 || (len(pos) == 1 && sub == "north-star") {
-		return f.usage(projectUsage, nil)
+	given := f.projectGiven()
+	switch {
+	case sub == "labels" && (given["color"] || given["add"]):
+		return c.projectAddLabel(ctx, f, p, v, given["add"])
+	case sub == "statuses" && (given["add"] || given["group"]):
+		return c.projectAddStatus(ctx, f, p, v)
+	case sub == "refresh":
+		return c.runAction(ctx, f, "project.refresh", map[string]any{"project": p}, nil)
+	case isRead:
+		return c.runAction(ctx, f, read.action, map[string]any{"project": p}, read.show)
+	case given["set"]:
+		return c.runAction(ctx, f, "project.setNorthStar", map[string]any{"project": p, "text": v.set}, nil)
 	}
-	if len(pos) == 1 {
-		if *f.project != "" && !strings.EqualFold(*f.project, pos[0]) {
-			return f.usage(projectUsage, errors.New("the project argument and --project differ"))
-		}
-		*f.project = pos[0]
+	return c.runAction(ctx, f, "project.northStar", map[string]any{"project": p}, nil)
+}
+
+// projectWords takes the flags and the words of a command of projectCall, and gives the project.
+func (f *appFlags) projectWords(sub string, args []string) (string, error) {
+	pos, err := f.parse(args)
+	if err != nil {
+		return "", f.usage(projectUsage, err)
+	}
+	if len(pos) == 1 && sub == "north-star" {
+		return "", f.usage(projectUsage, nil)
+	}
+	if err := f.projectWord(projectUsage, pos); err != nil {
+		return "", err
 	}
 	p, err := f.projectArg()
 	if err != nil {
-		return f.usage(projectUsage, err)
+		return "", f.usage(projectUsage, err)
 	}
-	given := map[string]bool{}
-	f.fs.Visit(func(fl *flag.Flag) { given[fl.Name] = true })
-	if sub == "labels" {
-		if given["color"] && !given["add"] {
-			return f.usage(projectUsage, errors.New("--color goes with --add"))
-		}
-		if given["add"] {
-			name := strings.TrimSpace(add)
-			if name == "" {
-				return f.usage(projectUsage, errors.New("give a label name"))
-			}
-			if color == "" {
-				color = "#3B82F6"
-			}
-			if !labelColor.MatchString(color) {
-				return f.usage(projectUsage, errors.New("the color must look like #3B82F6"))
-			}
-			return c.runAction(ctx, f, "project.addLabel", map[string]any{"project": p, "name": name, "color": color}, c.printID)
-		}
+	return p, nil
+}
+
+// projectAddStatus runs `oversire project statuses --add`.
+func (c *cli) projectAddStatus(ctx context.Context, f *appFlags, project string, v *projectValues) error {
+	name := strings.TrimSpace(v.add)
+	if name == "" || v.group == "" {
+		return f.usage(projectUsage, errors.New("give --add and --group"))
 	}
-	if sub == "statuses" && (given["add"] || given["group"]) {
-		name := strings.TrimSpace(add)
-		if name == "" || group == "" {
-			return f.usage(projectUsage, errors.New("give --add and --group"))
-		}
-		return c.runAction(ctx, f, "project.addStatus", map[string]any{"project": p, "name": name, "group": group}, nil)
+	return c.runAction(ctx, f, "project.addStatus", map[string]any{"project": project, "name": name, "group": v.group}, nil)
+}
+
+// projectAddLabel runs `oversire project labels --add`. add is false when the call has only --color.
+func (c *cli) projectAddLabel(ctx context.Context, f *appFlags, project string, v *projectValues, add bool) error {
+	if !add {
+		return f.usage(projectUsage, errors.New("--color goes with --add"))
 	}
-	if sub == "refresh" {
-		return c.runAction(ctx, f, "project.refresh", map[string]any{"project": p}, nil)
+	name := strings.TrimSpace(v.add)
+	if name == "" {
+		return f.usage(projectUsage, errors.New("give a label name"))
 	}
-	if isRead {
-		return c.runAction(ctx, f, read.action, map[string]any{"project": p}, read.show)
+	color := cmp.Or(v.color, "#3B82F6")
+	if !labelColor.MatchString(color) {
+		return f.usage(projectUsage, errors.New("the color must look like #3B82F6"))
 	}
-	if given["set"] {
-		return c.runAction(ctx, f, "project.setNorthStar", map[string]any{"project": p, "text": set}, nil)
-	}
-	return c.runAction(ctx, f, "project.northStar", map[string]any{"project": p}, nil)
+	return c.runAction(ctx, f, "project.addLabel", map[string]any{"project": project, "name": name, "color": color}, c.printID)
 }
 
 // projectStore makes or archives a project of the ticket store of OverSire.
@@ -866,65 +951,97 @@ func reviewSwitch(v string) (bool, bool) {
 // projectReview runs `oversire project review`: it shows or sets how a project reviews code.
 func (c *cli) projectReview(ctx context.Context, args []string) error {
 	f := c.newAppFlags("project review")
-	var mode, merge, shipMerge, cleanup string
-	var bases stringList
-	f.fs.StringVar(&mode, "mode", "", "auto, local or pr")
-	f.fs.Var(&bases, "base", "REPO=BRANCH; repeat for more; an empty BRANCH clears the base")
-	f.fs.StringVar(&merge, "merge", "", "squash, merge or rebase")
-	f.fs.StringVar(&shipMerge, "ship-merge", "", "on or off")
-	f.fs.StringVar(&cleanup, "cleanup", "", "on or off")
+	var v projectReviewFlags
+	f.fs.StringVar(&v.mode, "mode", "", "auto, local or pr")
+	f.fs.Var(&v.bases, "base", "REPO=BRANCH; repeat for more; an empty BRANCH clears the base")
+	f.fs.StringVar(&v.merge, "merge", "", "squash, merge or rebase")
+	f.fs.StringVar(&v.shipMerge, "ship-merge", "", "on or off")
+	f.fs.StringVar(&v.cleanup, "cleanup", "", "on or off")
 	pos, err := f.parse(args)
 	if err != nil {
 		return f.usage(projectUsage, err)
 	}
-	if len(pos) > 1 {
-		return f.usage(projectUsage, nil)
+	if err := f.projectWord(projectUsage, pos); err != nil {
+		return err
 	}
-	if len(pos) == 1 {
-		if *f.project != "" && !strings.EqualFold(*f.project, pos[0]) {
-			return f.usage(projectUsage, errors.New("the project argument and --project differ"))
-		}
-		*f.project = pos[0]
+	set, err := v.change()
+	if err != nil {
+		return f.usage(projectUsage, err)
 	}
+	var cur settings.ProjectReview
+	return c.runProjectCard(ctx, f, projectCard{"project.review", "project.setReview", c.printProjectReview, &cur, &cur.Project}, set)
+}
+
+// projectReviewFlags are the change flags of `oversire project review`.
+type projectReviewFlags struct {
+	mode, merge, shipMerge, cleanup string
+	bases                           stringList
+}
+
+// change gives the arguments of project.setReview. An empty map is a read.
+func (v *projectReviewFlags) change() (map[string]any, error) {
 	set := map[string]any{}
-	if mode != "" {
-		if mode != "auto" && mode != "local" && mode != "pr" {
-			return f.usage(projectUsage, errors.New("--mode is auto, local or pr"))
+	if v.mode != "" {
+		if v.mode != "auto" && v.mode != "local" && v.mode != "pr" {
+			return nil, errors.New("--mode is auto, local or pr")
 		}
-		set["mode"] = mode
+		set["mode"] = v.mode
 	}
-	if merge != "" {
-		if merge != "squash" && merge != "merge" && merge != "rebase" {
-			return f.usage(projectUsage, errors.New("--merge is squash, merge or rebase"))
+	if v.merge != "" {
+		if v.merge != "squash" && v.merge != "merge" && v.merge != "rebase" {
+			return nil, errors.New("--merge is squash, merge or rebase")
 		}
-		set["merge"] = merge
+		set["merge"] = v.merge
 	}
-	for _, sw := range []struct{ flag, arg, v string }{{"ship-merge", "shipMerges", shipMerge}, {"cleanup", "cleanup", cleanup}} {
+	for _, sw := range []struct{ flag, arg, v string }{{"ship-merge", "shipMerges", v.shipMerge}, {"cleanup", "cleanup", v.cleanup}} {
 		if sw.v == "" {
 			continue
 		}
 		on, ok := reviewSwitch(sw.v)
 		if !ok {
-			return f.usage(projectUsage, fmt.Errorf("--%s is on or off", sw.flag))
+			return nil, fmt.Errorf("--%s is on or off", sw.flag)
 		}
 		set[sw.arg] = on
 	}
-	if v, ok := set["shipMerges"]; ok {
-		set["landMerges"] = v // the old name, for an app before OVERSIRE-789
+	if on, ok := set["shipMerges"]; ok {
+		set["landMerges"] = on // the old name, for an app before OVERSIRE-789
 	}
-	if len(bases) > 0 {
-		m := map[string]string{}
-		for _, b := range bases {
-			repo, branch, ok := strings.Cut(b, "=")
-			if repo = strings.TrimSpace(repo); !ok || repo == "" {
-				return f.usage(projectUsage, errors.New("--base is REPO=BRANCH"))
-			}
-			m[repo] = strings.TrimSpace(branch)
+	if len(v.bases) > 0 {
+		bases, err := v.baseMap()
+		if err != nil {
+			return nil, err
 		}
-		set["bases"] = m
+		set["bases"] = bases
 	}
+	return set, nil
+}
+
+func (v *projectReviewFlags) baseMap() (map[string]string, error) {
+	m := map[string]string{}
+	for _, b := range v.bases {
+		repo, branch, ok := strings.Cut(b, "=")
+		if repo = strings.TrimSpace(repo); !ok || repo == "" {
+			return nil, errors.New("--base is REPO=BRANCH")
+		}
+		m[repo] = strings.TrimSpace(branch)
+	}
+	return m, nil
+}
+
+// projectCard is one settings card of a project: the actions that read and set it.
+type projectCard struct {
+	read, write string
+	show        func(json.RawMessage) error
+	current     any     // takes the answer of the read
+	project     *string // the project in current
+}
+
+// runProjectCard reads the card when change is empty, else it sets the change. With no --project, the daemon
+// finds the project from the working folder.
+func (c *cli) runProjectCard(ctx context.Context, f *appFlags, card projectCard, change map[string]any) error {
 	project := ""
 	if *f.project != "" {
+		var err error
 		if project, err = groom.NormalProject(*f.project); err != nil {
 			return f.usage(projectUsage, err)
 		}
@@ -938,22 +1055,21 @@ func (c *cli) projectReview(ctx context.Context, args []string) error {
 	if project != "" {
 		read["project"] = project
 	}
-	if len(set) == 0 {
-		return c.runAction(ctx, f, "project.review", read, c.printProjectReview)
+	if len(change) == 0 {
+		return c.runAction(ctx, f, card.read, read, card.show)
 	}
 	if project == "" {
-		res, err := c.callAction(ctx, f, "project.review", read)
+		res, err := c.callAction(ctx, f, card.read, read)
 		if err != nil {
 			return err
 		}
-		var cur settings.ProjectReview
-		if res.Status != app.AppCallOK || json.Unmarshal(res.Data, &cur) != nil || cur.Project == "" {
+		if res.Status != app.AppCallOK || json.Unmarshal(res.Data, card.current) != nil || *card.project == "" {
 			return &exitError{1, errors.New(res.Summary)}
 		}
-		project = cur.Project
+		project = *card.project
 	}
-	set["project"] = project
-	return c.runAction(ctx, f, "project.setReview", set, c.printProjectReview)
+	change["project"] = project
+	return c.runAction(ctx, f, card.write, change, card.show)
 }
 
 // printProjectReview prints the review setting of a project: the line of the skill, then the values.
