@@ -19,7 +19,10 @@ var (
 	inlineCode = regexp.MustCompile("`[^`\\n]*`")
 	quoted     = regexp.MustCompile(`"[^"\n]*"|“[^”\n]*”`)
 	courtesy   = regexp.MustCompile(`^((thanks|thank you|thx|ty|please|pls|cheers)[\s,.!?]*)+$`)
+)
 
+//nolint:gochecknoglobals // fixed word lists that no code changes
+var (
 	auxWords = wordSet("is are am was were do does did can could would will should shall may might has have had " +
 		"isn't aren't wasn't weren't don't doesn't didn't can't couldn't wouldn't won't shouldn't shan't hasn't haven't hadn't")
 	askFirst     = wordSet("is are was were does did has isn't aren't wasn't weren't doesn't didn't hasn't")
@@ -63,24 +66,31 @@ func Inquiry(prompt string) bool {
 	if strings.HasPrefix(strings.TrimSpace(text), "/") {
 		return false
 	}
+	words, mark := lastWords(text)
+	return len(words) > 0 && asks(words, mark)
+}
+
+// lastWords gives the words of the last sentence that is not only courtesy. mark tells if it ends with "?".
+func lastWords(text string) (words []string, mark bool) {
 	all := sentences(strings.ReplaceAll(text, "’", "'"))
 	for len(all) > 0 && courtesy.MatchString(all[len(all)-1]) {
 		all = all[:len(all)-1]
 	}
 	if len(all) == 0 {
-		return false
+		return nil, false
 	}
 	sentence := all[len(all)-1]
-	mark := strings.HasSuffix(strings.TrimRight(sentence, "!"), "?")
-	var words []string
+	mark = strings.HasSuffix(strings.TrimRight(sentence, "!"), "?")
 	for _, w := range strings.Fields(sentence) {
 		if w = strings.Trim(w, `.,;:!?"'()[]*_…`); w != "" {
 			words = append(words, w)
 		}
 	}
-	if len(words) == 0 {
-		return false
-	}
+	return words, mark
+}
+
+// asks tells if the words of a sentence are a question and not a request.
+func asks(words []string, mark bool) bool {
 	first, second := words[0], ""
 	if len(words) > 1 {
 		second = words[1]
@@ -89,10 +99,7 @@ func Inquiry(prompt string) bool {
 		return true
 	}
 	if rest, ok := requestRest(words); ok {
-		for len(rest) > 0 && requestSkip[rest[0]] {
-			rest = rest[1:]
-		}
-		return len(rest) > 0 && explainVerbs[rest[0]]
+		return explains(rest)
 	}
 	switch {
 	case mark, askFirst[first], askModal[first] && askSubject[second]:
@@ -101,6 +108,14 @@ func Inquiry(prompt string) bool {
 		return true
 	}
 	return false
+}
+
+// explains tells if the words after a request form ask for an explanation.
+func explains(rest []string) bool {
+	for len(rest) > 0 && requestSkip[rest[0]] {
+		rest = rest[1:]
+	}
+	return len(rest) > 0 && explainVerbs[rest[0]]
 }
 
 // requestRest gives the words after a request form: "can you" at any place, or "please" at the start.

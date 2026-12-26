@@ -26,9 +26,9 @@ const HolderGrace = 15 * time.Minute
 
 var (
 	// ErrNotLimited: the session is not in the limited phase.
-	ErrNotLimited = errors.New("The session is not limited.")
+	ErrNotLimited = errors.New("The session is not limited.") //nolint:staticcheck // a person reads the text
 	// ErrBadTime: the resume time is more than MaxAhead ahead.
-	ErrBadTime = errors.New("The resume time is more than 7 days ahead.")
+	ErrBadTime = errors.New("The resume time is more than 7 days ahead.") //nolint:staticcheck // a person reads the text
 )
 
 // LimitBook is the session book part that the Resumer reads and writes.
@@ -332,23 +332,7 @@ func (r *Resumer) answerResume(sid string, p limitPayload, now time.Time) sessio
 	}
 	l := s.Limit
 	pid := planID(sid, l)
-	h, known := r.holders[pid]
-	if !known {
-		h = holder{session: sid, resetsAt: copyTimePtr(l.ResetsAt), planned: l.Resume == session.LimitPlanned}
-	}
-	allowed := p.Instance == "" || h.instance == "" || h.instance == p.Instance || staleAfterResume(h, l, now)
-	if allowed {
-		if p.Instance != "" && h.instance != p.Instance {
-			h.instance = p.Instance
-		}
-		h.seen = now
-	}
-	h.session = sid
-	if l.ResetsAt != nil && h.resetsAt == nil {
-		h.resetsAt = copyTimePtr(l.ResetsAt)
-	}
-	h.planned = l.Resume == session.LimitPlanned
-	r.holders[pid] = h
+	h, allowed := r.claim(pid, sid, l, p.Instance, now)
 	order := &session.ResumeOrder{ID: pid, SessionID: p.SessionID}
 	st := r.settings.Get().LimitResume()
 	due := l.Resume == session.LimitPlanned && l.ResumeAt != nil && !now.Before(*l.ResumeAt)
@@ -362,6 +346,28 @@ func (r *Resumer) answerResume(sid string, p limitPayload, now time.Time) sessio
 		order.Text, order.Go = text, true
 	}
 	return session.HookAnswer{Resume: order}
+}
+
+// claim records the call of a plugin instance on the plan pid. It tells if that instance holds the plan.
+func (r *Resumer) claim(pid, sid string, l *session.SessionLimit, instance string, now time.Time) (holder, bool) {
+	h, known := r.holders[pid]
+	if !known {
+		h = holder{session: sid, resetsAt: copyTimePtr(l.ResetsAt), planned: l.Resume == session.LimitPlanned}
+	}
+	allowed := instance == "" || h.instance == "" || h.instance == instance || staleAfterResume(h, l, now)
+	if allowed {
+		if instance != "" && h.instance != instance {
+			h.instance = instance
+		}
+		h.seen = now
+	}
+	h.session = sid
+	if l.ResetsAt != nil && h.resetsAt == nil {
+		h.resetsAt = copyTimePtr(l.ResetsAt)
+	}
+	h.planned = l.Resume == session.LimitPlanned
+	r.holders[pid] = h
+	return h, allowed
 }
 
 func staleAfterResume(h holder, l *session.SessionLimit, now time.Time) bool {

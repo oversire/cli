@@ -19,9 +19,9 @@ import (
 
 var (
 	// ErrNoPlan: the question has no plan that waits.
-	ErrNoPlan = errors.New("Keep going has no plan for this question.")
+	ErrNoPlan = errors.New("Keep going has no plan for this question.") //nolint:staticcheck // a person reads the text
 	// ErrNoSession: the session is not known.
-	ErrNoSession = errors.New("There is no such session.")
+	ErrNoSession = errors.New("There is no such session.") //nolint:staticcheck // a person reads the text
 )
 
 const maxQuestionText = 2000
@@ -101,10 +101,8 @@ func (d *Driver) WithResumer(r *Resumer) *Driver {
 	return d
 }
 
-// untested are the harnesses that Keep going does not type into. Its typing is not tested with their terminal UI.
-var untested = []string{"opencode", "opencode2"}
-
-func typesInto(harness string) bool { return !slices.Contains(untested, harness) }
+// typesInto tells if Keep going types into the harness. Its typing is not tested with the terminal UI of OpenCode.
+func typesInto(harness string) bool { return harness != "opencode" && harness != "opencode2" }
 
 // on tells if Keep going is on for the session: the global setting and the switch of the session.
 func (d *Driver) on(sid string) bool {
@@ -401,25 +399,24 @@ func (d *Driver) OnHook(ev hooks.Event) {
 	}
 }
 
-var skipWords = map[session.KeepGoingReason]string{
-	session.KeepReasonNotGoOn:       "not a go on question",
-	session.KeepReasonChoice:        "a choice",
-	session.KeepReasonOptions:       "options",
-	session.KeepReasonInquiry:       "a reply to your question",
-	session.KeepReasonNotAnswerable: "cannot send",
-	session.KeepReasonHeld:          "held by you",
-	session.KeepReasonLimit:         "limit reached",
-	session.KeepReasonFailed:        "send failed",
-}
-
 // skipped writes the keepgoing.skipped row of a question.
 func (d *Driver) skipped(ctx context.Context, sid, id string, p plan) {
 	if d.events == nil {
 		return
 	}
+	words := map[session.KeepGoingReason]string{
+		session.KeepReasonNotGoOn:       "not a go on question",
+		session.KeepReasonChoice:        "a choice",
+		session.KeepReasonOptions:       "options",
+		session.KeepReasonInquiry:       "a reply to your question",
+		session.KeepReasonNotAnswerable: "cannot send",
+		session.KeepReasonHeld:          "held by you",
+		session.KeepReasonLimit:         "limit reached",
+		session.KeepReasonFailed:        "send failed",
+	}
 	payload, _ := json.Marshal(map[string]any{"reason": p.Reason, "question": app.ClipWithEllipsis(strings.TrimSpace(p.question), maxQuestionText), "inRow": p.InRow})
 	d.events.AddSession(ctx, sid, event.Draft{ID: "keepgoing:" + id + ":skipped", At: d.clock(), Kind: session.KindKeepGoingSkipped,
-		ActorType: event.ActorSystem, Actor: "oversire", Via: "daemon", Summary: "Keep going did not answer: " + skipWords[p.Reason], Payload: payload})
+		ActorType: event.ActorSystem, Actor: "oversire", Via: "daemon", Summary: "Keep going did not answer: " + words[p.Reason], Payload: payload})
 }
 
 // answered writes the keepgoing.answered row of a question.
