@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
@@ -158,7 +159,7 @@ func TestQuestionSpanGoesToTheStoreAtOnce(t *testing.T) {
 
 func postSpan(t *testing.T, c *Capture, body string) (*httptest.ResponseRecorder, server.Route) {
 	t.Helper()
-	routes := c.Routes()
+	routes := webserver.SpanReportRoutes(c)
 	if len(routes) != 1 || routes[0].Pattern != "POST /v1/spans" {
 		t.Fatalf("routes %+v", routes)
 	}

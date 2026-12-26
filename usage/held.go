@@ -3,6 +3,8 @@ package usage
 import (
 	"cmp"
 	"context"
+	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -64,6 +66,39 @@ func (c *Capture) AddYouSpans(spans []session.YouSpan) {
 			Sub: s.Sub, Name: s.Name, Approx: s.Approx, Source: wire.SpanHook, Subagent: s.Subagent, SubagentType: s.SubagentType}
 	}
 	c.AddSpans(rows)
+}
+
+// Report queues the span of a command that reports its own wait.
+func (c *Capture) Report(r wire.AgentSpanReport) error {
+	sp, err := c.reportRow(r)
+	if err != nil {
+		return err
+	}
+	c.AddSpans([]wire.AgentSpan{sp})
+	return nil
+}
+
+// reportRow makes the span of a report. A remote wait on this machine is a machine span with no host.
+func (c *Capture) reportRow(r wire.AgentSpanReport) (wire.AgentSpan, error) {
+	name := strings.Join(strings.Fields(r.Name), " ")
+	switch {
+	case r.Harness == "" || r.Session == "":
+		return wire.AgentSpan{}, errors.New("give the harness and the session")
+	case r.Start.IsZero() || r.End.IsZero() || r.End.Before(r.Start):
+		return wire.AgentSpan{}, errors.New("give a start and an end; the end must not be before the start")
+	case r.Kind == "" || r.Sub == "":
+		return wire.AgentSpan{}, errors.New("give the kind and the sub-kind")
+	case name == "":
+		return wire.AgentSpan{}, errors.New("give the name of the command")
+	}
+	kind, host := r.Kind, r.Host
+	if kind == wire.SpanRemote && host != "" && strings.EqualFold(host, c.o.Machine) {
+		kind, host = wire.SpanMachine, ""
+	}
+	sp := wire.AgentSpan{ID: "cmd:" + c.o.Machine + ":" + r.Session + ":" + strconv.FormatInt(r.Start.UnixMilli(), 10) + ":" + r.Sub,
+		Start: r.Start, End: r.End, Machine: c.o.Machine, Harness: r.Harness, Session: r.Session, Kind: kind, Sub: r.Sub,
+		Name: wire.ClipWithEllipsis(name, 80), Host: host, Source: wire.SpanDaemon, Subagent: r.Subagent}
+	return usage.NormalizeSpan(sp)
 }
 
 // flushSpans moves the queued spans. A question at the end of a turn goes to the store now. An approval and
