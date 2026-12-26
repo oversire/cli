@@ -40,7 +40,7 @@ The agent * is the env of all agents: only --env, --env-secret and --unset-env a
 // agentTestWait is the HTTP time limit of a test: the daemon waits up to 90 s for the turn.
 const agentTestWait = 2 * time.Minute
 
-var agentModes = []agent.AgentMode{agent.ModeAsk, agent.ModePlan, agent.ModeAcceptEdits, agent.ModeSkip}
+var agentModes = []agent.AgentMode{agent.ModeAsk, agent.ModePlan, agent.ModeAcceptEdits, agent.ModeSkip} //nolint:gochecknoglobals // a constant table
 
 // printRaw writes a daemon answer as it is.
 func (c *cli) printRaw(raw []byte) error {
@@ -229,127 +229,155 @@ func secretOf(s agent.AgentSecretKey, r envRow, v agent.AgentView) bool {
 }
 
 func (c *cli) agentSet(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("agent set", flag.ContinueOnError)
-	harness := fs.String("harness", "", "the harness CLI, for example claude")
-	account := fs.String("account", "", "the account of the agent")
-	noAccount := fs.Bool("no-account", false, "use the login of the Mac")
-	model := fs.String("model", "", "the model")
-	effort := fs.String("effort", "", "the effort")
-	mode := fs.String("mode", "", "the permission mode")
-	command := fs.String("command", "", "the start command")
-	noCommand := fs.Bool("no-command", false, "use the derived command")
-	runsOn := fs.String("runs-on", "", "the machines, as a comma list")
-	anyMachine := fs.Bool("any-machine", false, "run on any machine")
-	noFlags := fs.Bool("no-flags", false, "remove the flags first")
-	var flags, env, envSecret, unsetEnv listFlag
-	fs.Var(&flags, "flag", "add a flag")
-	fs.Var(&env, "env", "set a plain env row, KEY=VALUE")
-	fs.Var(&envSecret, "env-secret", "set a secret env row, KEY")
-	fs.Var(&unsetEnv, "unset-env", "remove an env row")
-	words, err := parseMixed(fs, args, agentSetLine+agentNote)
+	var edit agentEdit
+	name, err := edit.parse(args)
 	if err != nil {
 		return err
-	}
-	name, err := oneName(words, agentSetLine+agentNote)
-	if err != nil {
-		return err
-	}
-	set := changedFlags(fs)
-	pairs := [][2]string{{"account", "no-account"}, {"command", "no-command"}, {"runs-on", "any-machine"}}
-	for _, p := range pairs {
-		if set[p[0]] && set[p[1]] {
-			return &exitError{2, fmt.Errorf("Give only one of --%s and --%s.", p[0], p[1])}
-		}
-	}
-	if len(set) == 0 {
-		return agentUsageError(agentSetLine + agentNote)
-	}
-	if set["mode"] && *mode != "" && !slices.Contains(agentModes, agent.AgentMode(*mode)) {
-		return &exitError{2, fmt.Errorf("The mode %q is not allowed. Use ask, plan, acceptEdits or skip.", *mode)}
 	}
 	d, err := c.agentClient()
 	if err != nil {
 		return err
 	}
-	if set["account"] && *account != "" {
-		if *account, err = c.resolveAccount(ctx, d, *account, false); err != nil {
+	if edit.set["account"] && edit.account != "" {
+		if edit.account, err = c.resolveAccount(ctx, d, edit.account, false); err != nil {
 			return agentErr(err)
 		}
 	}
-	apply := func(a *agent.AgentDef) error {
-		if set["harness"] {
-			a.CLI = *harness
-		}
-		switch {
-		case *noAccount:
-			a.Account = ""
-		case set["account"]:
-			a.Account = *account
-		}
-		if set["model"] {
-			a.Model = *model
-		}
-		if set["effort"] {
-			a.Effort = *effort
-		}
-		if set["mode"] {
-			a.Mode = agent.AgentMode(*mode)
-		}
-		switch {
-		case *noCommand:
-			a.Command = ""
-		case set["command"]:
-			a.Command = *command
-		}
-		if *noFlags {
-			a.Flags = nil
-		}
-		for _, f := range flags {
-			if !slices.Contains(a.Flags, f) {
-				a.Flags = append(a.Flags, f)
-			}
-		}
-		switch {
-		case *anyMachine:
-			a.RunsOn = nil
-		case set["runs-on"]:
-			a.RunsOn = splitList(*runsOn)
-		}
-		var err error
-		a.Env, err = setEnvRows(a.Env, env, envSecret, unsetEnv)
+	created, err := c.saveAgent(ctx, d, name, edit)
+	if err != nil {
 		return err
 	}
+	verb := "saved"
+	if created {
+		verb = "created"
+	}
+	fmt.Fprintf(c.out, "Agent %s %s.\n", name, verb)
+	for _, k := range edit.envSecret {
+		fmt.Fprintf(c.out, "Set the value of %s: oversire agent secret set %s --agent %s\n", k, k, name)
+	}
+	return nil
+}
+
+// agentEdit is the change that `agent set` makes to an agent.
+type agentEdit struct {
+	set                                                    map[string]bool
+	harness, account, model, effort, mode, command, runsOn string
+	noAccount, noCommand, anyMachine, noFlags              bool
+	flags, env, envSecret, unsetEnv                        listFlag
+}
+
+// parse reads the words of `agent set` and gives the name of the agent.
+func (e *agentEdit) parse(args []string) (string, error) {
+	fs := flag.NewFlagSet("agent set", flag.ContinueOnError)
+	fs.StringVar(&e.harness, "harness", "", "the harness CLI, for example claude")
+	fs.StringVar(&e.account, "account", "", "the account of the agent")
+	fs.BoolVar(&e.noAccount, "no-account", false, "use the login of the Mac")
+	fs.StringVar(&e.model, "model", "", "the model")
+	fs.StringVar(&e.effort, "effort", "", "the effort")
+	fs.StringVar(&e.mode, "mode", "", "the permission mode")
+	fs.StringVar(&e.command, "command", "", "the start command")
+	fs.BoolVar(&e.noCommand, "no-command", false, "use the derived command")
+	fs.StringVar(&e.runsOn, "runs-on", "", "the machines, as a comma list")
+	fs.BoolVar(&e.anyMachine, "any-machine", false, "run on any machine")
+	fs.BoolVar(&e.noFlags, "no-flags", false, "remove the flags first")
+	fs.Var(&e.flags, "flag", "add a flag")
+	fs.Var(&e.env, "env", "set a plain env row, KEY=VALUE")
+	fs.Var(&e.envSecret, "env-secret", "set a secret env row, KEY")
+	fs.Var(&e.unsetEnv, "unset-env", "remove an env row")
+	words, err := parseMixed(fs, args, agentSetLine+agentNote)
+	if err != nil {
+		return "", err
+	}
+	name, err := oneName(words, agentSetLine+agentNote)
+	if err != nil {
+		return "", err
+	}
+	e.set = changedFlags(fs)
+	pairs := [][2]string{{"account", "no-account"}, {"command", "no-command"}, {"runs-on", "any-machine"}}
+	for _, p := range pairs {
+		if e.set[p[0]] && e.set[p[1]] {
+			return "", &exitError{2, fmt.Errorf("Give only one of --%s and --%s.", p[0], p[1])}
+		}
+	}
+	if len(e.set) == 0 {
+		return "", agentUsageError(agentSetLine + agentNote)
+	}
+	if e.set["mode"] && e.mode != "" && !slices.Contains(agentModes, agent.AgentMode(e.mode)) {
+		return "", &exitError{2, fmt.Errorf("The mode %q is not allowed. Use ask, plan, acceptEdits or skip.", e.mode)}
+	}
+	return name, nil
+}
+
+// apply puts the given flags on an agent.
+func (e agentEdit) apply(a *agent.AgentDef) error {
+	if e.set["harness"] {
+		a.CLI = e.harness
+	}
+	switch {
+	case e.noAccount:
+		a.Account = ""
+	case e.set["account"]:
+		a.Account = e.account
+	}
+	if e.set["model"] {
+		a.Model = e.model
+	}
+	if e.set["effort"] {
+		a.Effort = e.effort
+	}
+	if e.set["mode"] {
+		a.Mode = agent.AgentMode(e.mode)
+	}
+	switch {
+	case e.noCommand:
+		a.Command = ""
+	case e.set["command"]:
+		a.Command = e.command
+	}
+	if e.noFlags {
+		a.Flags = nil
+	}
+	for _, f := range e.flags {
+		if !slices.Contains(a.Flags, f) {
+			a.Flags = append(a.Flags, f)
+		}
+	}
+	switch {
+	case e.anyMachine:
+		a.RunsOn = nil
+	case e.set["runs-on"]:
+		a.RunsOn = splitList(e.runsOn)
+	}
+	var err error
+	a.Env, err = setEnvRows(a.Env, e.env, e.envSecret, e.unsetEnv)
+	return err
+}
+
+// saveAgent reads the agent, applies the edit and writes it. A conflict gives one more try.
+func (c *cli) saveAgent(ctx context.Context, d daemonClient, name string, edit agentEdit) (created bool, err error) {
 	path := "/v1/agents/" + url.PathEscape(name)
 	for try := 0; ; try++ {
 		var cur agent.AgentView
-		created := false
+		created = false
 		switch err := d.call(ctx, http.MethodGet, path, nil, &cur); {
 		case isNotFound(err):
 			cur.Def = agent.AgentDef{Name: name, Env: []agent.AgentEnvVar{}}
 			created = true
 		case err != nil:
-			return agentErr(err)
+			return false, agentErr(err)
 		}
 		def := cur.Def
-		if err := apply(&def); err != nil {
-			return err
+		if err := edit.apply(&def); err != nil {
+			return false, err
 		}
 		err := d.call(ctx, http.MethodPut, path, def, nil)
 		if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusConflict && try == 0 {
 			continue
 		}
 		if err != nil {
-			return agentErr(err)
+			return false, agentErr(err)
 		}
-		verb := "saved"
-		if created {
-			verb = "created"
-		}
-		fmt.Fprintf(c.out, "Agent %s %s.\n", name, verb)
-		for _, k := range envSecret {
-			fmt.Fprintf(c.out, "Set the value of %s: oversire agent secret set %s --agent %s\n", k, k, name)
-		}
-		return nil
+		return created, nil
 	}
 }
 
