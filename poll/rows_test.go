@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
@@ -20,7 +21,7 @@ import (
 
 var now = time.Date(2026, 10, 29, 16, 0, 0, 0, time.UTC)
 
-var rowContext = poll.RowContext{Machine: "mba", Now: now}
+var rowContext = vendors.RowContext{Machine: "mba", Now: now}
 
 // checked gives the ids of the rows, after the check against the catalog.
 func checked(t *testing.T, ds []wire.EventDraft) []string {
@@ -208,75 +209,6 @@ func TestDiff(t *testing.T) {
 		}
 		same(t, c.name, got, c.want...)
 	}
-}
-
-func ciRun(status, conclusion string, attempt int) wire.CIRun {
-	return wire.CIRun{ID: "812", Name: "test", WorkflowName: "test", DisplayTitle: "Fix merge", Status: status, Conclusion: conclusion,
-		HeadBranch: "oversire-374/fix", HeadSha: "9d1e07a2c0ffee", Number: 2243, CreatedAt: "2026-10-29T15:19:00Z",
-		StartedAt: "2026-10-29T15:20:00Z", UpdatedAt: "2026-10-29T15:25:12Z", ActorLogin: "fritz", Attempt: attempt}
-}
-
-func release(n int, status, created, updated string) wire.CIRun {
-	r := wire.CIRun{ID: strconv.Itoa(n) + "id", Name: "release", Number: n, Status: status, HeadBranch: "main", CreatedAt: created, UpdatedAt: updated, Attempt: 1}
-	if status == "completed" {
-		r.Conclusion = "success"
-	}
-	return r
-}
-
-func TestRunRows(t *testing.T) {
-	queued := ciRun("queued", "", 2)
-	queued.StartedAt = ""
-	old := ciRun("completed", "success", 1)
-	old.ID, old.UpdatedAt = "700", "2026-10-01T10:00:00Z"
-	mark := func(attempt int) []wire.VendorMark {
-		return []wire.VendorMark{{Kind: "run", ID: "812", Attempt: attempt, ActorType: wire.ActorAgent, Actor: "codex", Via: "cli@mba"}}
-	}
-	for _, c := range []struct {
-		name     string
-		old, new []wire.CIRun
-		marks    []wire.VendorMark
-		actor    string
-		want     []string
-	}{
-		{"started", nil, []wire.CIRun{ciRun("in_progress", "", 1)}, nil, "github-actions", []string{"gha:812:1:started"}},
-		{"failed", []wire.CIRun{ciRun("in_progress", "", 1)}, []wire.CIRun{ciRun("completed", "failure", 1)}, nil, "github-actions", []string{"gha:812:1:completed"}},
-		{"no change", []wire.CIRun{ciRun("completed", "failure", 1)}, []wire.CIRun{ciRun("completed", "failure", 1)}, nil, "", nil},
-		{"rerun", []wire.CIRun{ciRun("completed", "failure", 1)}, []wire.CIRun{queued}, nil, "fritz", []string{"gha:812:2:rerun", "gha:812:2:queued"}},
-		{"rerun with a mark", nil, []wire.CIRun{queued}, mark(2), "codex", []string{"gha:812:2:rerun", "gha:812:2:queued"}},
-		{"a mark of another attempt", nil, []wire.CIRun{queued}, mark(3), "fritz", []string{"gha:812:2:rerun", "gha:812:2:queued"}},
-		{"a re-run of the daemon", nil, []wire.CIRun{queued}, []wire.VendorMark{{Kind: "run", ID: "812", Attempt: 2, ActorType: wire.ActorSystem, Actor: "flaky", Via: "daemon"}}, "flaky", []string{"gha:812:2:rerun", "gha:812:2:queued"}},
-		{"cancelled and old", nil, []wire.CIRun{ciRun("completed", "cancelled", 1), old}, nil, "github-actions", []string{"gha:812:1:started", "gha:812:1:completed"}},
-	} {
-		rows := poll.RunRows(rowContext, "github-actions", "oversire/cli", c.old, c.new, c.marks, func(wire.CIRun) string { return "OVERSIRE-374" })
-		same(t, c.name, checked(t, rows), c.want...)
-		if len(rows) > 0 && rows[0].Actor != c.actor {
-			t.Errorf("%s: actor %s", c.name, rows[0].Actor)
-		}
-	}
-
-	rows := poll.RunRows(rowContext, "github-actions", "oversire/cli", nil, []wire.CIRun{ciRun("completed", "failure", 1)}, nil, func(wire.CIRun) string { return "" })
-	end := poll.WithFailures(rows[1], []wire.CIFailureView{{Job: "go test", Step: "TestMergePartialFail"}})
-	if field(end, "durationSec") != 312.0 || end.Summary != "cli test #2243 failed: TestMergePartialFail" || len(checked(t, []wire.EventDraft{end})) != 1 {
-		t.Error(end.Summary, string(end.Payload))
-	}
-
-	at := poll.RowContext{Machine: "mbp", Now: time.Date(2026, 12, 2, 17, 30, 0, 0, time.UTC)}
-	none := func(wire.CIRun) string { return "" }
-	stuck := func(runs ...wire.CIRun) []wire.EventDraft {
-		rows := poll.RunRows(at, "github-actions", "trebi-ai/trebi-ui", runs, runs, nil, none)
-		checked(t, rows)
-		return rows
-	}
-	superseded := stuck(release(136, "completed", "2026-12-02T17:17:00Z", "2026-12-02T17:24:00Z"),
-		release(135, "queued", "2026-12-02T17:13:00Z", "2026-12-02T17:13:00Z"), release(134, "queued", "2026-12-02T16:58:00Z", "2026-12-02T16:58:00Z"))
-	ids := checked(t, superseded)
-	slices.Sort(ids)
-	same(t, "superseded", ids, "gha:134id:1:stuck", "gha:135id:1:stuck")
-	if long := stuck(release(7, "queued", "2026-12-02T16:00:00Z", "2026-12-02T16:00:00Z")); len(long) != 1 || long[0].Summary != "trebi-ui release #7 is stuck: queued 1 h" {
-		t.Error("queued too long", long)
-	}
-	same(t, "queued under one hour", checked(t, stuck(release(7, "queued", "2026-12-02T17:00:00Z", "2026-12-02T17:00:00Z"))))
 }
 
 func pr(n int, sha, state, merge string) provider.ChangeRequest {

@@ -3,6 +3,7 @@ package wire
 import (
 	"encoding/json"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/settings"
 )
 
@@ -107,10 +108,10 @@ func (a ChangeAction) MarshalJSON() ([]byte, error) {
 	}{plain(a), a.Body})
 }
 
-type RunAction string
+type RunAction = checks.RunAction
 
 const (
-	RunRerun       RunAction = "rerun"
-	RunRerunFailed RunAction = "rerunFailed"
-	RunCancel      RunAction = "cancel"
+	RunRerun       = checks.RunRerun
+	RunRerunFailed = checks.RunRerunFailed
+	RunCancel      = checks.RunCancel
 )

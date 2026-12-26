@@ -18,6 +18,8 @@ const (
 	obsPkg = module + "internal/core/obs"
 	// vendorsPkg holds the adapter types, the registry and the call budget.
 	vendorsPkg = module + "internal/vendors"
+	// checksPkg holds the seam of a CI.
+	checksPkg = module + "internal/checks"
 )
 
 type goImport struct {
@@ -38,9 +40,9 @@ func adapterOf(dir string) string {
 
 func TestImports(t *testing.T) {
 	rules := map[string]func(i goImport) bool{ // true: the import breaks the rule
-		"provider imports only the standard library, wire and internal/vendors": func(i goImport) bool {
+		"provider imports only the standard library, wire, internal/vendors and internal/checks": func(i goImport) bool {
 			first, _, _ := strings.Cut(i.path, "/")
-			return i.dir == "provider" && !i.test && strings.Contains(first, ".") && i.path != module+"wire" && i.path != vendorsPkg
+			return i.dir == "provider" && !i.test && strings.Contains(first, ".") && i.path != module+"wire" && i.path != vendorsPkg && i.path != checksPkg
 		},
 		"an adapter imports only provider, wire and core/obs of this module": func(i goImport) bool {
 			local, ok := strings.CutPrefix(i.path, module)
