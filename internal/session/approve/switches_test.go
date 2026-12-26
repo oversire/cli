@@ -15,7 +15,9 @@ func TestSwitchOffAndOn(t *testing.T) {
 	if err := s.Set("a", false); err != nil {
 		t.Fatal(err)
 	}
-	s.Set("b", false)
+	if err := s.Set("b", false); err != nil {
+		t.Fatal(err)
+	}
 	off, err := LoadSwitches(path)
 	if err != nil || !off["a"] || !off["b"] || len(off) != 2 {
 		t.Fatalf("off %v, %v", off, err)
@@ -23,7 +25,9 @@ func TestSwitchOffAndOn(t *testing.T) {
 	if !s.Off("a") {
 		t.Fatal("a is off")
 	}
-	s.Set("a", true)
+	if err := s.Set("a", true); err != nil {
+		t.Fatal(err)
+	}
 	if s.Off("a") || !s.Off("b") {
 		t.Fatal("only a is on again")
 	}
@@ -32,7 +36,9 @@ func TestSwitchOffAndOn(t *testing.T) {
 func TestForget(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "approvals-sessions.json")
 	s := NewSwitches(path)
-	s.Set("a", false)
+	if err := s.Set("a", false); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Forget("a"); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +56,9 @@ func TestLoadSwitchesMissingFile(t *testing.T) {
 		t.Fatalf("off %v, %v", off, err)
 	}
 	bad := filepath.Join(t.TempDir(), "bad.json")
-	os.WriteFile(bad, []byte("{"), 0o600)
+	if err := os.WriteFile(bad, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if off, err := LoadSwitches(bad); err == nil || len(off) != 0 {
 		t.Fatalf("bad file: %v, %v", off, err)
 	}

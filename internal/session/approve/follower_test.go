@@ -26,7 +26,7 @@ type fakeHome struct {
 
 func (h fakeHome) MirrorHome() (string, string, bool) { return h.base, h.token, h.self }
 
-func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+func quiet() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
 // follower gives a follower of home over the HTTP adapter, with its store and its file.
 func follower(t *testing.T, home fakeHome) (*approve.Follower, *approve.Store, string) {
@@ -47,7 +47,7 @@ func TestPullCopiesHome(t *testing.T) {
 			return
 		}
 		auth, fwd = r.Header.Get("Authorization"), r.Header.Get(app.ForwardedHeader)
-		json.NewEncoder(w).Encode(home)
+		_ = json.NewEncoder(w).Encode(home) // the Pull fails on a cut answer
 	}))
 	defer srv.Close()
 	f, _, path := follower(t, fakeHome{base: srv.URL, token: "tok"})

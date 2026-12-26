@@ -37,8 +37,11 @@ type Decision struct {
 	Reason  string
 }
 
-// editTools maps the edit tools to the field of their input that names the file.
-var editTools = map[string]string{"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
+// match is the rule that covers a call, with the always-ask groups of the call.
+type match struct {
+	rule   session.ApprovalRule
+	groups []session.AskGroup
+}
 
 // Decide applies the settings to one tool call. It reads no file, except package.json through env.ReadFile.
 func Decide(s session.ApprovalSettings, r Request, env Env) Decision {
@@ -50,51 +53,75 @@ func Decide(s session.ApprovalSettings, r Request, env Env) Decision {
 	if !inGroup {
 		env.Root = r.Cwd
 	}
-	var rule session.ApprovalRule
-	var groups []session.AskGroup
-	if field, isEdit := editTools[r.Tool]; isEdit {
-		if !s.Rules.WorktreeEdits || !inGroup {
-			return Decision{Reason: "the edit is not in a worktree group"}
-		}
-		file := editPath(r.Input, field, r.Cwd)
-		if file == "" || !strictlyUnder(file, root) {
-			return Decision{Reason: "the file is outside the worktree group"}
-		}
-		rule = session.RuleWorktreeEdits
-		if SecretPath(file) {
-			groups = append(groups, session.GroupSecrets)
-		}
+	var m match
+	var none string // why no rule covers the call
+	if field, isEdit := editField(r.Tool); isEdit {
+		m, none = editMatch(s.Rules, r, field, root, inGroup)
 	} else if r.Tool == "Bash" {
-		var in struct {
-			Command string `json:"command"`
-		}
-		if json.Unmarshal(r.Input, &in) != nil || strings.TrimSpace(in.Command) == "" {
-			return Decision{Reason: "no command"}
-		}
-		a := Analyze(in.Command, env)
-		if a.Unsure != "" {
-			return Decision{Reason: "not sure: " + a.Unsure}
-		}
-		switch {
-		case s.Rules.WorktreeBash && inGroup:
-			rule = session.RuleWorktreeBash
-		case s.Rules.TestsBuilds && a.TestsOnly:
-			rule = session.RuleTestsBuilds
-		case s.Rules.AllBash:
-			rule = session.RuleAllBash
-		default:
-			return Decision{Reason: "no rule matches"}
-		}
-		groups = a.Groups
+		m, none = bashMatch(s.Rules, r.Input, env, inGroup)
 	} else {
-		return Decision{Reason: "the rules do not cover this tool"}
+		none = "the rules do not cover this tool"
+	}
+	if none != "" {
+		return Decision{Reason: none}
 	}
 	for _, g := range session.AskGroupList {
-		if s.AlwaysAsk.On(g) && has(groups, g) {
-			return Decision{Verdict: session.VerdictHeld, Rule: rule, Group: g, Reason: g.Title()}
+		if s.AlwaysAsk.On(g) && has(m.groups, g) {
+			return Decision{Verdict: session.VerdictHeld, Rule: m.rule, Group: g, Reason: g.Title()}
 		}
 	}
-	return Decision{Verdict: session.VerdictAllowed, Rule: rule, Reason: rule.Title()}
+	return Decision{Verdict: session.VerdictAllowed, Rule: m.rule, Reason: m.rule.Title()}
+}
+
+// editField gives the field of the input of an edit tool that names the file.
+func editField(tool string) (field string, isEdit bool) {
+	switch tool {
+	case "Edit", "Write", "MultiEdit":
+		return "file_path", true
+	case "NotebookEdit":
+		return "notebook_path", true
+	}
+	return "", false
+}
+
+func editMatch(rules session.ApprovalRules, r Request, field, root string, inGroup bool) (m match, none string) {
+	if !rules.WorktreeEdits || !inGroup {
+		return match{}, "the edit is not in a worktree group"
+	}
+	file := editPath(r.Input, field, r.Cwd)
+	if file == "" || !strictlyUnder(file, root) {
+		return match{}, "the file is outside the worktree group"
+	}
+	m.rule = session.RuleWorktreeEdits
+	if SecretPath(file) {
+		m.groups = append(m.groups, session.GroupSecrets)
+	}
+	return m, ""
+}
+
+func bashMatch(rules session.ApprovalRules, input json.RawMessage, env Env, inGroup bool) (m match, none string) {
+	var in struct {
+		Command string `json:"command"`
+	}
+	if json.Unmarshal(input, &in) != nil || strings.TrimSpace(in.Command) == "" {
+		return match{}, "no command"
+	}
+	a := Analyze(in.Command, env)
+	if a.Unsure != "" {
+		return match{}, "not sure: " + a.Unsure
+	}
+	switch {
+	case rules.WorktreeBash && inGroup:
+		m.rule = session.RuleWorktreeBash
+	case rules.TestsBuilds && a.TestsOnly:
+		m.rule = session.RuleTestsBuilds
+	case rules.AllBash:
+		m.rule = session.RuleAllBash
+	default:
+		return match{}, "no rule matches"
+	}
+	m.groups = a.Groups
+	return m, ""
 }
 
 func has(groups []session.AskGroup, g session.AskGroup) bool {

@@ -69,7 +69,7 @@ func newApprovalRig(t *testing.T) *approvalRig {
 func (g *approvalRig) do(method, path string, body any) *httptest.ResponseRecorder {
 	var rd bytes.Buffer
 	if body != nil {
-		json.NewEncoder(&rd).Encode(body)
+		_ = json.NewEncoder(&rd).Encode(body) // a test body always encodes
 	}
 	req := httptest.NewRequest(method, path, &rd)
 	req = req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true}))
@@ -88,13 +88,17 @@ func TestSettingsRoundTrip(t *testing.T) {
 	s.AutoApprove = true
 	w = g.do("PUT", "/v1/approvals/settings?by=cli", s)
 	var out session.ApprovalSettings
-	json.Unmarshal(w.Body.Bytes(), &out)
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
 	if w.Code != 200 || out.Revision != 1 || !out.AutoApprove || out.UpdatedBy != "cli@mini" {
 		t.Fatalf("put %d %s", w.Code, w.Body)
 	}
 	w = g.do("GET", "/v1/approvals/settings", nil)
 	var again session.ApprovalSettings
-	json.Unmarshal(w.Body.Bytes(), &again)
+	if err := json.Unmarshal(w.Body.Bytes(), &again); err != nil {
+		t.Fatal(err)
+	}
 	if !reflect.DeepEqual(again, out) {
 		t.Fatalf("get after put %+v, want %+v", again, out)
 	}
@@ -125,7 +129,9 @@ func TestPutStaleIs409WithCurrent(t *testing.T) {
 		Error   string
 		Current session.ApprovalSettings
 	}
-	json.Unmarshal(w.Body.Bytes(), &body)
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
 	if w.Code != 409 || body.Error == "" || body.Current.Revision != 1 {
 		t.Fatalf("stale %d %s", w.Code, w.Body)
 	}
@@ -145,7 +151,9 @@ func TestPutWritesSettingsChanged(t *testing.T) {
 		Keys    []string
 		From    string
 	}
-	json.Unmarshal(d.Payload, &p)
+	if err := json.Unmarshal(d.Payload, &p); err != nil {
+		t.Fatal(err)
+	}
 	if d.Kind != settings.KindSettingsChanged || d.ActorType != event.ActorHuman || p.Section != "approvals" || !reflect.DeepEqual(p.Keys, []string{"keepGoing"}) || p.From != "mini" {
 		t.Fatalf("row %+v payload %+v", d, p)
 	}

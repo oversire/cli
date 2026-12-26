@@ -32,7 +32,9 @@ func TestLoadMissingGivesDefaults(t *testing.T) {
 func TestLoadBadFileGivesDefaultsAndError(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "approvals.json")
 	for _, body := range []string{"{not json", `{"revision":3,"keepGoing":{"afterSec":60,"reply":"x","limit":3}}`} {
-		os.WriteFile(path, []byte(body), 0o600)
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		got, err := Load(path)
 		if err == nil || !reflect.DeepEqual(got, session.DefaultApprovalSettings()) {
 			t.Fatalf("%s: got %+v, %v", body, got, err)

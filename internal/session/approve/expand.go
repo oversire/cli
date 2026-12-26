@@ -51,7 +51,7 @@ func (a *analyzer) part(e *expansion, p syntax.WordPart, quoted, first bool) {
 }
 
 func (a *analyzer) param(e *expansion, p *syntax.ParamExp) {
-	plain := p.Param != nil && !(p.Excl || p.Length || p.Width || p.IsSet || p.Index != nil || p.Slice != nil || p.Repl != nil || p.Exp != nil || p.Names != 0)
+	plain := p.Param != nil && !p.Excl && !p.Length && !p.Width && !p.IsSet && p.Index == nil && p.Slice == nil && p.Repl == nil && p.Exp == nil && p.Names == 0
 	if !plain {
 		a.scan(p)
 		if p.Param != nil {

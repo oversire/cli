@@ -24,85 +24,97 @@ func groupsOf(c Command, env Env) []session.AskGroup {
 	if len(c.Argv) == 0 {
 		return gs
 	}
-	prog, args := path.Base(c.Argv[0]), c.Argv[1:]
-	pos := positionals(args)
-	at := func(i int) string {
-		if i < len(pos) {
-			return pos[i]
-		}
-		return ""
+	for _, g := range programGroups(path.Base(c.Argv[0]), c.Argv[1:], c, env) {
+		add(g)
 	}
+	return gs
+}
+
+// programGroups gives the groups that a program and its arguments need.
+func programGroups(prog string, args []string, c Command, env Env) []session.AskGroup {
 	switch prog {
 	case "git":
 		sub, rest := gitSub(args)
 		switch {
 		case sub == "push":
-			add(session.GroupPush)
+			return []session.AskGroup{session.GroupPush}
 		case sub == "clean", sub == "reset" && slices.Contains(rest, "--hard"):
-			add(session.GroupDeleteWork)
-		}
-	case "gh":
-		switch {
-		case at(0) == "release":
-			add(session.GroupPush)
-		case at(0) == "pr" && at(1) == "merge":
-			add(session.GroupMerge)
-		}
-	case "cargo":
-		if at(0) == "publish" {
-			add(session.GroupPush)
+			return []session.AskGroup{session.GroupDeleteWork}
 		}
 	case "npm", "pnpm", "yarn", "bun":
-		switch {
-		case at(0) == "publish", at(0) == "npm" && at(1) == "publish":
-			add(session.GroupPush)
-		case at(0) == "exec" || at(0) == "dlx" || at(0) == "x":
-			for _, g := range groupsOf(Command{Argv: pos[1:], Dir: c.Dir}, env) {
-				add(g)
-			}
-		}
-		if name, _, ok := npmScript(args); ok && strings.HasPrefix(name, "deploy") {
-			add(session.GroupDeploy)
-		}
+		return packageGroups(args, c, env)
 	case "npx", "bunx", "pnpx":
-		for _, g := range groupsOf(Command{Argv: pos, Dir: c.Dir}, env) {
-			add(g)
-		}
-	case "wrangler":
-		if slices.Contains(pos[:min(2, len(pos))], "deploy") || slices.Contains(pos[:min(2, len(pos))], "publish") {
-			add(session.GroupDeploy)
-		}
-	case "terraform", "tofu":
-		if at(0) == "apply" || at(0) == "destroy" {
-			add(session.GroupDeploy)
-		}
-	case "oversire":
-		switch {
-		case at(0) == "review" && at(1) == "merge":
-			add(session.GroupMerge)
-		case at(0) == "item" && at(1) == "delete":
-			add(session.GroupDeleteWork)
-		}
+		return groupsOf(Command{Argv: positionals(args), Dir: c.Dir}, env)
 	case "rm", "rmdir", "unlink":
-		for _, p := range positionals(args) {
-			if !safeDelete(p, c, env) {
-				add(session.GroupDeleteWork)
-			}
+		if slices.ContainsFunc(positionals(args), func(p string) bool { return !safeDelete(p, c, env) }) {
+			return []session.AskGroup{session.GroupDeleteWork}
 		}
-	case "sudo", "doas", "launchctl":
-		add(session.GroupSystem)
-	case "brew":
-		if slices.Contains([]string{"install", "uninstall", "upgrade", "reinstall", "tap", "untap"}, at(0)) {
-			add(session.GroupSystem)
+	default:
+		if g := subcommandGroup(prog, positionals(args)); g != "" {
+			return []session.AskGroup{g}
 		}
-	case "security":
-		if slices.Contains([]string{"find-generic-password", "find-internet-password", "dump-keychain"}, at(0)) {
-			add(session.GroupSecrets)
-		}
-	case "bw-inject", "infisical":
-		add(session.GroupSecrets)
+	}
+	return nil
+}
+
+// packageGroups gives the groups of an npm, pnpm, yarn or bun command.
+func packageGroups(args []string, c Command, env Env) []session.AskGroup {
+	pos := positionals(args)
+	at := wordAt(pos)
+	var gs []session.AskGroup
+	switch {
+	case at(0) == "publish", at(0) == "npm" && at(1) == "publish":
+		gs = []session.AskGroup{session.GroupPush}
+	case at(0) == "exec" || at(0) == "dlx" || at(0) == "x":
+		gs = groupsOf(Command{Argv: pos[1:], Dir: c.Dir}, env)
+	}
+	if name, _, ok := npmScript(args); ok && strings.HasPrefix(name, "deploy") {
+		gs = append(gs, session.GroupDeploy)
 	}
 	return gs
+}
+
+// subcommandGroup gives the group of a program by its first words, or "".
+func subcommandGroup(prog string, pos []string) session.AskGroup {
+	at := wordAt(pos)
+	one := prog + " " + at(0)
+	switch one {
+	case "gh release", "cargo publish":
+		return session.GroupPush
+	case "terraform apply", "terraform destroy", "tofu apply", "tofu destroy":
+		return session.GroupDeploy
+	case "brew install", "brew uninstall", "brew upgrade", "brew reinstall", "brew tap", "brew untap":
+		return session.GroupSystem
+	case "security find-generic-password", "security find-internet-password", "security dump-keychain":
+		return session.GroupSecrets
+	}
+	switch one + " " + at(1) {
+	case "gh pr merge", "oversire review merge":
+		return session.GroupMerge
+	case "oversire item delete":
+		return session.GroupDeleteWork
+	}
+	switch prog {
+	case "sudo", "doas", "launchctl":
+		return session.GroupSystem
+	case "bw-inject", "infisical":
+		return session.GroupSecrets
+	case "wrangler":
+		if first := pos[:min(2, len(pos))]; slices.Contains(first, "deploy") || slices.Contains(first, "publish") {
+			return session.GroupDeploy
+		}
+	}
+	return ""
+}
+
+// wordAt gives the word at i, or "".
+func wordAt(words []string) func(i int) string {
+	return func(i int) string {
+		if i < len(words) {
+			return words[i]
+		}
+		return ""
+	}
 }
 
 // positionals gives the arguments that are not flags. Each word after -- counts.
@@ -146,23 +158,36 @@ func safeDelete(p string, c Command, env Env) bool {
 		}
 		p = c.Dir + "/" + p
 	}
-	glob := false
-	if i := strings.IndexAny(p, "*?[{"); i >= 0 {
-		for _, part := range strings.Split(p[i:], "/") {
-			if part == ".." {
-				return false
-			}
-		}
-		glob, p = true, p[:strings.LastIndex(p[:i], "/")+1]
+	p, glob, ok := globBase(p)
+	if !ok {
+		return false
 	}
 	p = path.Clean(p)
-	under := func(root string) bool { return root != "" && strings.HasPrefix(p, strings.TrimSuffix(root, "/")+"/") }
-	if root := env.Root; root != "" && root != "/" && root != env.Home && (under(root) || glob && p == root) {
+	if root := env.Root; root != "" && root != "/" && root != env.Home && (inside(p, root) || glob && p == root) {
 		return true
 	}
-	if under(env.TmpDir) {
-		return true
+	return inside(p, env.TmpDir) || inClaudeScratch(p)
+}
+
+// globBase cuts a glob pattern to the folder before its first wildcard. ok is false when the rest can leave that
+// folder.
+func globBase(p string) (dir string, glob, ok bool) {
+	i := strings.IndexAny(p, "*?[{")
+	if i < 0 {
+		return p, false, true
 	}
+	if slices.Contains(strings.Split(p[i:], "/"), "..") {
+		return "", false, false
+	}
+	return p[:strings.LastIndex(p[:i], "/")+1], true, true
+}
+
+func inside(p, root string) bool {
+	return root != "" && strings.HasPrefix(p, strings.TrimSuffix(root, "/")+"/")
+}
+
+// inClaudeScratch tells if p is in the scratch folder of a Claude Code session.
+func inClaudeScratch(p string) bool {
 	for _, t := range []string{"/private/tmp/", "/tmp/"} {
 		if rest, ok := strings.CutPrefix(p, t+"claude-"); ok && strings.Contains(rest, "/") {
 			return true

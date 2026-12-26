@@ -10,7 +10,7 @@ import (
 // scriptText gives the text of the script `name` from the nearest package.json, from dir up to stop.
 // pkgDir is the folder of that package.json.
 func scriptText(dir, name string, read func(string) ([]byte, error), stop string) (text, pkgDir string, ok bool) {
-	if read == nil || dir == "" || stop == "" || !(dir == stop || strings.HasPrefix(dir, stop+"/")) {
+	if read == nil || dir == "" || stop == "" || dir != stop && !strings.HasPrefix(dir, stop+"/") {
 		return "", "", false
 	}
 	for d := dir; ; d = path.Dir(d) {
