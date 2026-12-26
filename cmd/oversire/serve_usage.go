@@ -9,8 +9,8 @@ import (
 
 	"github.com/oversire/cli/events"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/usage/prices"
 	"github.com/oversire/cli/internal/usage/transcript"
-	"github.com/oversire/cli/prices"
 )
 
 // buildUsageCapture builds the usage capture.

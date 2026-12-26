@@ -19,7 +19,7 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/prices"
+	"github.com/oversire/cli/internal/usage/prices"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )

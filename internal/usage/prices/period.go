@@ -3,18 +3,18 @@ package prices
 import (
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/usage"
 )
 
 // Period gives the period of p that holds t, in UTC. A subscription renews at 00:00 of its renew day in zone. A renew
 // day after the last day of a month uses the last day. A yearly period also has a renew month.
 // The kinds card and none have the calendar month of t in zone.
-func Period(p wire.AccountPricing, t time.Time, zone *time.Location) (since, until time.Time) {
+func Period(p usage.AccountPricing, t time.Time, zone *time.Location) (since, until time.Time) {
 	if zone == nil {
 		zone = time.UTC
 	}
 	t = t.In(zone)
-	if p.Kind != wire.PricingSubscription {
+	if p.Kind != usage.PricingSubscription {
 		since = time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, zone)
 		return since.UTC(), since.AddDate(0, 1, 0).UTC()
 	}
@@ -22,7 +22,7 @@ func Period(p wire.AccountPricing, t time.Time, zone *time.Location) (since, unt
 	if p.RenewDay != nil {
 		day = *p.RenewDay
 	}
-	if p.Period == wire.PeriodYearly {
+	if p.Period == usage.PeriodYearly {
 		month := 1
 		if p.RenewMonth != nil {
 			month = *p.RenewMonth

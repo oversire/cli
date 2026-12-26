@@ -19,8 +19,8 @@ import (
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/usage/prices"
 	"github.com/oversire/cli/pace"
-	"github.com/oversire/cli/prices"
 	"github.com/oversire/cli/wire"
 )
 
@@ -30,7 +30,7 @@ func addAgentActions(acts *action.Book, self func() string, catalog *agents.Cata
 	acts.Add(webserver.AgentActions(catalog, self)...)
 	acts.Add(webserver.AgentAccountActions(defs, desk, ledger)...)
 	acts.Add(webserver.AgentImportActions(imports)...)
-	acts.Add(book.Actions()...)
+	acts.Add(webserver.PriceActions(book)...)
 	acts.Add(ties.Actions()...)
 }
 

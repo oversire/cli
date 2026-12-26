@@ -8,6 +8,7 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/usage/prices"
 	"github.com/oversire/cli/internal/vendors"
 )
 
@@ -179,7 +180,7 @@ const (
 const (
 	KindAccountChanged = vendors.KindAccountChanged
 	KindAccountRemoved = vendors.KindAccountRemoved
-	KindPriceChanged   = "price.changed"
+	KindPriceChanged   = prices.KindPriceChanged
 )
 
 // The approval and Keep going kinds. Contract: approvals.json.

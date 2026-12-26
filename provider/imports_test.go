@@ -58,7 +58,9 @@ func TestImports(t *testing.T) {
 		"only cmd/oversire imports an adapter": func(i goImport) bool {
 			local, _ := strings.CutPrefix(i.path, module)
 			a := adapterOf(local)
-			return a != "" && !i.test && i.dir != "cmd/oversire" && adapterOf(i.dir) != a
+			return a != "" && !i.test && i.dir != "cmd/oversire" && adapterOf(i.dir) != a &&
+				// The one-time move tool reads the text of Plane. It goes away with the move.
+				!(i.dir == "cmd/plane-move" && a == "provider/plane")
 		},
 		"no production file imports providertest": func(i goImport) bool {
 			return !i.test && i.path == module+"provider/providertest"

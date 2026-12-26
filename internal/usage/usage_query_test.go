@@ -352,6 +352,27 @@ func TestUsageWithCost(t *testing.T) {
 	if cut != 1 || len(c2.cells) != 3 {
 		t.Errorf("cells = %+v", c2.cells)
 	}
+	// Each cell of a subagent goes to its group, with each order of two dimensions.
+	seed(t, s, qrow("e", storeT0, 3, 0, func(r *TokenUsage) { r.Item, r.Subagent = "OVERSIRE-2", "a1" }))
+	for _, by := range [][]string{{"item", "session"}, {"session", "item"}, {"item", "subagent"}, {"subagent", "item"}} {
+		c := &fakeCoster{}
+		p, err := s.Usage(context.Background(), UsageQuery{By: by, Cost: true}, nil, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sums := make([]int64, len(p.Groups))
+		for _, cell := range c.cells {
+			if cell.Group < 0 {
+				t.Fatalf("%v: a cell with no group: %+v", by, cell)
+			}
+			sums[cell.Group] += cell.Tokens.Total()
+		}
+		for i, g := range p.Groups {
+			if sums[i] != g.Tokens.Total() {
+				t.Errorf("%v: group %v has cells of %d tokens, want %d", by, g.Key, sums[i], g.Tokens.Total())
+			}
+		}
+	}
 	// With q.Cost false, or with no coster, the answer has no cost.
 	for name, run := range map[string]func() (TokenUsagePage, error){
 		"off": func() (TokenUsagePage, error) {

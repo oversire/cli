@@ -469,15 +469,13 @@ func (f *usageFold) resolve(r *usageRow) bool {
 // key gives the values of the dimensions of r, and the id of its group.
 func (f *usageFold) key(r *usageRow) (map[string]string, string) {
 	key := map[string]string{}
-	id := make([]string, 0, len(f.q.By))
 	for _, d := range f.q.By {
 		key[d] = f.values[d](r)
 		if d == "session" {
 			key["subagent"] = r.subagent
 		}
-		id = append(id, key[d], key["subagent"])
 	}
-	return key, strings.Join(id, "\x00")
+	return key, groupID(f.q.By, key)
 }
 
 func (f *usageFold) add(r usageRow) {
@@ -542,7 +540,7 @@ func (f *usageFold) sorted() []TokenUsageGroup {
 				return c
 			}
 		}
-		return cmp.Or(cmp.Compare(b.Tokens.Total(), a.Tokens.Total()), strings.Compare(groupLabel(f.q.By, a), groupLabel(f.q.By, b)))
+		return cmp.Or(cmp.Compare(b.Tokens.Total(), a.Tokens.Total()), strings.Compare(groupID(f.q.By, a.Key), groupID(f.q.By, b.Key)))
 	})
 	return out
 }
@@ -551,7 +549,7 @@ func (f *usageFold) sorted() []TokenUsageGroup {
 func setCost(ctx context.Context, page *TokenUsagePage, by []string, cells map[cellKey]*UsageCell, cost UsageCoster) error {
 	index := make(map[string]int, len(page.Groups))
 	for i, g := range page.Groups {
-		index[groupLabel(by, g)] = i
+		index[groupID(by, g.Key)] = i
 	}
 	list := make([]UsageCell, 0, len(cells))
 	for ck, c := range cells {
@@ -577,10 +575,11 @@ func setCost(ctx context.Context, page *TokenUsagePage, by []string, cells map[c
 	return nil
 }
 
-func groupLabel(by []string, g TokenUsageGroup) string {
+// groupID gives the id of a group from the values of its dimensions.
+func groupID(by []string, key map[string]string) string {
 	var parts []string
 	for _, d := range by {
-		parts = append(parts, g.Key[d], g.Key["subagent"])
+		parts = append(parts, key[d], key["subagent"])
 	}
 	return strings.Join(parts, "\x00")
 }

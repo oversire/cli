@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/usage"
-	"github.com/oversire/cli/wire"
 )
 
 // fakeUsage holds cells of all accounts. It gives the cells of one account in a period.
@@ -30,7 +30,7 @@ func (f *fakeUsage) AccountItemHours(ctx context.Context, account string, l usag
 func (f *fakeUsage) LoginHarnesses(_ context.Context, _ usage.AccountLinks, since, until time.Time) ([]string, error) {
 	var out []string
 	for _, c := range f.cells {
-		if h, ok := wire.LoginHarness(c.Account); ok && !c.Hour.Before(since) && c.Hour.Before(until) && !slices.Contains(out, h) {
+		if h, ok := agent.LoginHarness(c.Account); ok && !c.Hour.Before(since) && c.Hour.Before(until) && !slices.Contains(out, h) {
 			out = append(out, h)
 		}
 	}
@@ -38,11 +38,11 @@ func (f *fakeUsage) LoginHarnesses(_ context.Context, _ usage.AccountLinks, sinc
 	return out, nil
 }
 
-func cell(account, model, item, at string, z *time.Location, t wire.TokenCounts) usage.UsageCell {
+func cell(account, model, item, at string, z *time.Location, t usage.TokenCounts) usage.UsageCell {
 	return usage.UsageCell{Group: -1, Account: account, Model: model, Item: item, Hour: day(at, z).UTC(), Tokens: t}
 }
 
-func newEngine(t *testing.T, u PeriodUsage, now string, cards []wire.RateCard, pricing ...wire.AccountPricing) *Engine {
+func newEngine(t *testing.T, u PeriodUsage, now string, cards []usage.RateCard, pricing ...usage.AccountPricing) *Engine {
 	t.Helper()
 	z := berlin(t)
 	e, err := NewEngine(cards, pricing, u, nil, z, day(now, z))
@@ -52,7 +52,7 @@ func newEngine(t *testing.T, u PeriodUsage, now string, cards []wire.RateCard, p
 	return e
 }
 
-func out(n int64) wire.TokenCounts { return wire.TokenCounts{Output: n} }
+func out(n int64) usage.TokenCounts { return usage.TokenCounts{Output: n} }
 
 // board is the example of the board: $200 a month, renews on the 3rd, 330.5M output tokens of opus in the period.
 func board(z *time.Location) *fakeUsage {
@@ -142,9 +142,9 @@ func TestSubscriptionKindWeights(t *testing.T) {
 	z := berlin(t)
 	fee := 20.0
 	m := int64(1_000_000)
-	c := cell("codex:personal", "gpt-5.5", "", "2026-12-10 10:00", z, wire.TokenCounts{Input: m, Output: m, CacheRead: 10 * m})
+	c := cell("codex:personal", "gpt-5.5", "", "2026-12-10 10:00", z, usage.TokenCounts{Input: m, Output: m, CacheRead: 10 * m})
 	e := newEngine(t, &fakeUsage{cells: []usage.UsageCell{c}}, "2026-12-14 12:00", nil,
-		wire.AccountPricing{Account: "codex:personal", Kind: wire.PricingSubscription, Fee: &fee})
+		usage.AccountPricing{Account: "codex:personal", Kind: usage.PricingSubscription, Fee: &fee})
 	f, weighed, _, _, _, _ := e.Factor(context.Background(), "codex:personal", day("2026-12-14 12:00", z))
 	near(t, "weighed", weighed, 14, 1e-9)
 	near(t, "factor", f, 20.0/14, 1e-9)
@@ -159,10 +159,10 @@ func TestSubscriptionMixedModels(t *testing.T) {
 	z := berlin(t)
 	fee := 20.0
 	u := &fakeUsage{cells: []usage.UsageCell{
-		cell("codex:personal", "claude-opus-5-5", "", "2026-12-10 10:00", z, out(300_000)),                // $6
-		cell("codex:personal", "gpt-5.5", "", "2026-12-10 10:00", z, wire.TokenCounts{Output: 1_400_000}), // 7M units, $14
+		cell("codex:personal", "claude-opus-5-5", "", "2026-12-10 10:00", z, out(300_000)),                 // $6
+		cell("codex:personal", "gpt-5.5", "", "2026-12-10 10:00", z, usage.TokenCounts{Output: 1_400_000}), // 7M units, $14
 	}}
-	e := newEngine(t, u, "2026-12-14 12:00", nil, wire.AccountPricing{Account: "codex:personal", Kind: wire.PricingSubscription, Fee: &fee})
+	e := newEngine(t, u, "2026-12-14 12:00", nil, usage.AccountPricing{Account: "codex:personal", Kind: usage.PricingSubscription, Fee: &fee})
 	f, _, _, _, _, _ := e.Factor(context.Background(), "codex:personal", day("2026-12-14 12:00", z))
 	near(t, "factor", f, 1, 1e-9)
 	total, _, _ := e.Cost(context.Background(), u.cells[:1], 0)
@@ -178,19 +178,19 @@ func TestSubscriptionEmptyPeriod(t *testing.T) {
 	}
 }
 
-func zaiCard(t *testing.T) wire.RateCard {
+func zaiCard(t *testing.T) usage.RateCard {
 	t.Helper()
 	d := 10.0
-	return wire.RateCard{ID: "zai", Name: "Z.ai", DiscountPct: &d, Rows: []wire.RateRow{
+	return usage.RateCard{ID: "zai", Name: "Z.ai", DiscountPct: &d, Rows: []usage.RateRow{
 		{Model: "glm-5.3", ValidFrom: "2026-11-01", Input: 100, Output: 100, CacheRead: 100}}}
 }
 
 func TestCardDiscounts(t *testing.T) {
 	z := berlin(t)
 	acct := 20.0
-	e := newEngine(t, nil, "2026-12-14 12:00", []wire.RateCard{zaiCard(t)},
-		wire.AccountPricing{Account: "claude:zai", Kind: wire.PricingCard, Card: "zai", DiscountPct: &acct})
-	c := cell("claude:zai", "glm-5.3", "", "2026-12-10 10:00", z, wire.TokenCounts{Input: 1_000_000})
+	e := newEngine(t, nil, "2026-12-14 12:00", []usage.RateCard{zaiCard(t)},
+		usage.AccountPricing{Account: "claude:zai", Kind: usage.PricingCard, Card: "zai", DiscountPct: &acct})
+	c := cell("claude:zai", "glm-5.3", "", "2026-12-10 10:00", z, usage.TokenCounts{Input: 1_000_000})
 	total, _, err := e.Cost(context.Background(), []usage.UsageCell{c}, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -202,8 +202,8 @@ func TestCardDiscounts(t *testing.T) {
 
 func TestCardNoRowUnpriced(t *testing.T) {
 	z := berlin(t)
-	e := newEngine(t, nil, "2026-12-14 12:00", []wire.RateCard{zaiCard(t)}, wire.AccountPricing{Account: "claude:zai", Kind: wire.PricingCard, Card: "zai"})
-	c := cell("claude:zai", "mystery", "", "2026-12-10 10:00", z, wire.TokenCounts{Input: 700, Output: 300})
+	e := newEngine(t, nil, "2026-12-14 12:00", []usage.RateCard{zaiCard(t)}, usage.AccountPricing{Account: "claude:zai", Kind: usage.PricingCard, Card: "zai"})
+	c := cell("claude:zai", "mystery", "", "2026-12-10 10:00", z, usage.TokenCounts{Input: 700, Output: 300})
 	total, _, _ := e.Cost(context.Background(), []usage.UsageCell{c}, 0)
 	if total.USD != 0 || total.UnpricedTokens != 1000 || !slices.Equal(total.UnpricedModels, []string{"mystery"}) {
 		t.Errorf("%+v", total)
@@ -212,10 +212,10 @@ func TestCardNoRowUnpriced(t *testing.T) {
 
 func TestNotPricedKinds(t *testing.T) {
 	z := berlin(t)
-	e := newEngine(t, nil, "2026-12-14 12:00", nil, wire.AccountPricing{Account: "claude:btd", Kind: wire.PricingNone})
+	e := newEngine(t, nil, "2026-12-14 12:00", nil, usage.AccountPricing{Account: "claude:btd", Kind: usage.PricingNone})
 	var cells []usage.UsageCell
 	for _, a := range []string{"claude:btd", "claude:nopricing", "claude-x", "unknown", ""} {
-		cells = append(cells, cell(a, "claude-opus-5-5", "", "2026-12-10 10:00", z, wire.TokenCounts{Input: 10}))
+		cells = append(cells, cell(a, "claude-opus-5-5", "", "2026-12-10 10:00", z, usage.TokenCounts{Input: 10}))
 	}
 	total, _, _ := e.Cost(context.Background(), cells, 0)
 	if total.USD != 0 || total.UnpricedTokens != 50 || len(total.UnpricedModels) != 0 {
@@ -225,8 +225,8 @@ func TestNotPricedKinds(t *testing.T) {
 
 func TestCostGroupsAndLimit(t *testing.T) {
 	z := berlin(t)
-	e := newEngine(t, nil, "2026-12-14 12:00", []wire.RateCard{zaiCard(t)}, wire.AccountPricing{Account: "claude:zai", Kind: wire.PricingCard, Card: "zai"})
-	a := cell("claude:zai", "glm-5.3", "", "2026-12-10 10:00", z, wire.TokenCounts{Input: 1_000_000})
+	e := newEngine(t, nil, "2026-12-14 12:00", []usage.RateCard{zaiCard(t)}, usage.AccountPricing{Account: "claude:zai", Kind: usage.PricingCard, Card: "zai"})
+	a := cell("claude:zai", "glm-5.3", "", "2026-12-10 10:00", z, usage.TokenCounts{Input: 1_000_000})
 	b := a
 	b.Group = 1
 	c := a // not in a group: total only
@@ -242,34 +242,34 @@ func TestAgentPrice(t *testing.T) {
 	z := berlin(t)
 	fee := 200.0
 	acct := 20.0
-	e := newEngine(t, nil, "2026-12-14 12:00", []wire.RateCard{zaiCard(t)},
-		wire.AccountPricing{Account: "claude:personal", Kind: wire.PricingSubscription, Fee: &fee},
-		wire.AccountPricing{Account: "claude:zai", Kind: wire.PricingCard, Card: "zai", DiscountPct: &acct})
+	e := newEngine(t, nil, "2026-12-14 12:00", []usage.RateCard{zaiCard(t)},
+		usage.AccountPricing{Account: "claude:personal", Kind: usage.PricingSubscription, Fee: &fee},
+		usage.AccountPricing{Account: "claude:zai", Kind: usage.PricingCard, Card: "zai", DiscountPct: &acct})
 	now := day("2026-12-14 12:00", z)
-	v := e.AgentPrice(wire.AgentDef{Name: "claude-max", Model: "opus", Account: "claude:personal"}, nil, now)
-	if v.Kind != wire.PricingSubscription || v.Model != "claude-opus-5-5" || v.Row == nil || v.Row.Input != 4 || *v.Fee != 200 || v.Period != wire.PeriodMonthly {
+	v := e.AgentPrice(agent.AgentDef{Name: "claude-max", Model: "opus", Account: "claude:personal"}, nil, now)
+	if v.Kind != usage.PricingSubscription || v.Model != "claude-opus-5-5" || v.Row == nil || v.Row.Input != 4 || *v.Fee != 200 || v.Period != usage.PeriodMonthly {
 		t.Errorf("%+v", v)
 	}
-	v = e.AgentPrice(wire.AgentDef{Name: "glm", Model: "glm-5.3", Account: "claude:zai"}, nil, now)
-	if v.Kind != wire.PricingCard || v.Card != "zai" || v.Row == nil || v.Row.Input != 100 || *v.DiscountPct != 20 {
+	v = e.AgentPrice(agent.AgentDef{Name: "glm", Model: "glm-5.3", Account: "claude:zai"}, nil, now)
+	if v.Kind != usage.PricingCard || v.Card != "zai" || v.Row == nil || v.Row.Input != 100 || *v.DiscountPct != 20 {
 		t.Errorf("%+v", v)
 	}
-	def := wire.AgentAccountDef{ID: "claude:zai", Models: map[string]string{"sonnet": "glm-5.3"}}
-	if v = e.AgentPrice(wire.AgentDef{Name: "glm", Model: "sonnet", Account: "claude:zai"}, &def, now); v.Model != "glm-5.3" || v.Row == nil {
+	def := agent.AgentAccountDef{ID: "claude:zai", Models: map[string]string{"sonnet": "glm-5.3"}}
+	if v = e.AgentPrice(agent.AgentDef{Name: "glm", Model: "sonnet", Account: "claude:zai"}, &def, now); v.Model != "glm-5.3" || v.Row == nil {
 		t.Errorf("alias through the model map: %+v", v)
 	}
-	if v = e.AgentPrice(wire.AgentDef{Name: "plain", Account: "claude:personal"}, nil, now); v.Row != nil || v.Model != "" || v.Kind != wire.PricingSubscription {
+	if v = e.AgentPrice(agent.AgentDef{Name: "plain", Account: "claude:personal"}, nil, now); v.Row != nil || v.Model != "" || v.Kind != usage.PricingSubscription {
 		t.Errorf("no model: %+v", v)
 	}
-	if v = e.AgentPrice(wire.AgentDef{Name: "intake"}, nil, now); v.Kind != wire.PricingNone || v.Account != "" {
+	if v = e.AgentPrice(agent.AgentDef{Name: "intake"}, nil, now); v.Kind != usage.PricingNone || v.Account != "" {
 		t.Errorf("no account: %+v", v)
 	}
 }
 
 func TestEngineSkipsBadCard(t *testing.T) {
-	bad := wire.RateCard{ID: "BAD CARD", Name: "x"}
-	e := newEngine(t, nil, "2026-12-14 12:00", []wire.RateCard{bad})
-	if len(e.cards) != 1 || e.cards[wire.BuiltInCard] == nil {
+	bad := usage.RateCard{ID: "BAD CARD", Name: "x"}
+	e := newEngine(t, nil, "2026-12-14 12:00", []usage.RateCard{bad})
+	if len(e.cards) != 1 || e.cards[usage.BuiltInCard] == nil {
 		t.Errorf("cards = %v", e.cards)
 	}
 }
