@@ -20,7 +20,6 @@ import (
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/internal/tracker/source"
-	twork "github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
 )
 
@@ -557,10 +556,10 @@ func (x *Batches) settle(ctx context.Context, who event.Actor, ops []source.Op, 
 				p, _ := Snap{ProjectSnapshot: s}.item(op.Create.Parent)
 				parent = p.Key
 			}
-			subject := twork.Subject{Key: results[i].Ref.Key, Title: op.Create.Title, Parent: parent, Project: op.Project}
-			_, err = x.w.Creates.binder.Bind(ctx, who, subject, twork.Request{}, "create")
+			subject := Subject{Key: results[i].Ref.Key, Title: op.Create.Title, Parent: parent, Project: op.Project}
+			_, err = x.w.Creates.binder.Bind(ctx, who, subject, Request{}, "create")
 		case op.Triage != nil && op.Triage.Kind == "accept":
-			subject := twork.Subject{Key: results[i].Ref.Key, Title: op.Intake.Name, Project: op.Item.Project}
+			subject := Subject{Key: results[i].Ref.Key, Title: op.Intake.Name, Project: op.Item.Project}
 			_, err = x.w.Intake.binder.Ensure(ctx, who, subject, "intake")
 		}
 		if err != nil {

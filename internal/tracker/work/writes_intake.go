@@ -13,7 +13,6 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/source"
-	twork "github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
 )
 
@@ -201,7 +200,7 @@ func (x *IntakeWrites) Triage(ctx context.Context, w event.Actor, p Snap, i Inta
 		return fmt.Errorf("Could not %s: %w", triageWord(a.Kind), err) //nolint:staticcheck // a person reads the text
 	}
 	if a.Kind == "accept" && i.Key != "" {
-		subject := twork.Subject{Key: i.Key, Title: i.Item.Name, Project: project}
+		subject := Subject{Key: i.Key, Title: i.Item.Name, Project: project}
 		if _, err := x.binder.Ensure(ctx, w, subject, "intake"); err != nil {
 			x.b.o.Log.Warn("work: no binding of an accepted item", "item", i.Key, "err", err) //nolint:sloglint // the line stays as it was
 		}

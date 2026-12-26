@@ -10,7 +10,6 @@ import (
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/source"
-	twork "github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
 )
 
@@ -145,7 +144,7 @@ func (p *ItemParts) files(ctx context.Context, c app.Call) (app.Answer, error) {
 		return app.Answer{}, errors.New(notes[0])
 	}
 	return app.Answer{Summary: fmt.Sprintf("Files of %s: %d.", w.key(), len(out)),
-		Data: append([]twork.ItemAttachment{}, out...)}, nil
+		Data: append([]ItemAttachment{}, out...)}, nil
 }
 
 func (p *ItemParts) removeFile(ctx context.Context, c app.Call) (app.Answer, error) {
@@ -179,7 +178,7 @@ func (p *ItemParts) comments(ctx context.Context, c app.Call) (app.Answer, error
 		return app.Answer{}, err
 	}
 	slices.SortStableFunc(list, func(a, b source.Comment) int { return a.CreatedAt.Compare(b.CreatedAt) })
-	out := []twork.ItemComment{}
+	out := []ItemComment{}
 	for _, x := range list {
 		out = append(out, commentRow(x))
 	}

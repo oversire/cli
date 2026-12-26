@@ -14,7 +14,6 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/source"
-	twork "github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
 )
 
@@ -55,7 +54,7 @@ func (r *Reads) intake(ctx context.Context, c app.Call) (app.Answer, error) {
 	if in.Detail {
 		details = r.details(ctx, shown)
 	}
-	rows := make([]twork.IntakeRow, len(shown))
+	rows := make([]IntakeRow, len(shown))
 	for n, f := range shown {
 		rows[n] = r.intakeRow(ctx, f)
 		if d, ok := details[f.hit.Item.WorkItemID]; ok {
@@ -69,7 +68,7 @@ func (r *Reads) intake(ctx context.Context, c app.Call) (app.Answer, error) {
 	if len(all) == 1 {
 		summary = "1 intake item."
 	}
-	return app.Answer{Summary: summary, Data: twork.IntakeList{Items: rows, Total: len(all)}}, nil
+	return app.Answer{Summary: summary, Data: IntakeList{Items: rows, Total: len(all)}}, nil
 }
 
 // intakeStatuses gives the statuses that the args of intake.list ask for.
@@ -110,9 +109,9 @@ func (r *Reads) intakeIn(ctx context.Context, projects []Snap, id string, status
 }
 
 // intakeRow is the row of an item, with no details.
-func (r *Reads) intakeRow(ctx context.Context, f intakeFound) twork.IntakeRow {
+func (r *Reads) intakeRow(ctx context.Context, f intakeFound) IntakeRow {
 	i := f.hit.Item
-	row := twork.IntakeRow{Project: f.s.Summary.Identifier, Tracker: r.b.o.Vendors.Name(f.s.Summary.Ref.Account.Provider),
+	row := IntakeRow{Project: f.s.Summary.Identifier, Tracker: r.b.o.Vendors.Name(f.s.Summary.Ref.Account.Provider),
 		ID: i.ID, WorkItemID: i.WorkItemID, Title: i.Name, CreatedAt: Stamp(i.CreatedAt),
 		Status: string(cmp.Or(i.Status, source.IntakePending)), Key: f.hit.Key, Priority: i.Priority, Author: i.Author,
 		Source: i.Source, SnoozedUntil: Stamp(i.SnoozedUntil), Enhance: r.enhanceState(cmp.Or(f.hit.Key, i.ID)),
@@ -220,7 +219,7 @@ func (r *Reads) details(ctx context.Context, shown []intakeFound) map[string]sou
 }
 
 // files adds the attachments and the pictures of the body of one item.
-func (r *Reads) files(ctx context.Context, f intakeFound, row *twork.IntakeRow) {
+func (r *Reads) files(ctx context.Context, f intakeFound, row *IntakeRow) {
 	t, err := r.b.Tracker(ctx, f.s.Summary.Ref.Account)
 	if err != nil {
 		return

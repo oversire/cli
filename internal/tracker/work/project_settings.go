@@ -17,7 +17,6 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/source"
-	twork "github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
 )
 
@@ -62,9 +61,9 @@ func (w *ProjectWrites) facts() fleet.Collection[map[string]any] {
 }
 
 // factsOf gives the facts of a project, the oldest first.
-func (w *ProjectWrites) factsOf(ref session.ProjectRef) ([]twork.MemoryEntry, error) {
-	all, err := fleet.NewCollection[twork.MemoryEntry](w.b.o.Store, "memory", w.b.o.Machine).All()
-	out := []twork.MemoryEntry{}
+func (w *ProjectWrites) factsOf(ref session.ProjectRef) ([]MemoryEntry, error) {
+	all, err := fleet.NewCollection[MemoryEntry](w.b.o.Store, "memory", w.b.o.Machine).All()
+	out := []MemoryEntry{}
 	for _, e := range all {
 		if e.Scope != "project" || e.Kind != "" && e.Kind != "fact" || e.ScopeRef == nil || e.ScopeRef.Kind != "project" {
 			continue
@@ -74,7 +73,7 @@ func (w *ProjectWrites) factsOf(ref session.ProjectRef) ([]twork.MemoryEntry, er
 			out = append(out, e)
 		}
 	}
-	slices.SortFunc(out, func(a, b twork.MemoryEntry) int {
+	slices.SortFunc(out, func(a, b MemoryEntry) int {
 		if c := a.UpdatedAt.Compare(b.UpdatedAt); c != 0 {
 			return c
 		}
@@ -89,7 +88,7 @@ func (w *ProjectWrites) fact(s Snap, id string) error {
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(all, func(e twork.MemoryEntry) bool { return e.ID == id }) {
+	if !slices.ContainsFunc(all, func(e MemoryEntry) bool { return e.ID == id }) {
 		return app.NotAllowed("%s has no fact %s.", s.Summary.Identifier, id)
 	}
 	return nil
@@ -106,7 +105,7 @@ func (w *ProjectWrites) memory(_ context.Context, c app.Call) (app.Answer, error
 		return app.Answer{}, err
 	}
 	n := fmt.Sprintf("Facts of %s: %d.", s.Summary.Identifier, len(facts))
-	return app.Answer{Summary: n, Data: twork.ProjectMemory{Project: s.Summary.Identifier, Facts: facts}}, nil
+	return app.Answer{Summary: n, Data: ProjectMemory{Project: s.Summary.Identifier, Facts: facts}}, nil
 }
 
 // putFact writes the fields of a fact over its record. It reads the record again when a write of an other machine

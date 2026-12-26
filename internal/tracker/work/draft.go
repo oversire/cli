@@ -9,7 +9,6 @@ import (
 
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/core/app"
-	twork "github.com/oversire/cli/internal/tracker/work"
 )
 
 const titleLength = 70
@@ -62,7 +61,7 @@ func (d *Drafts) draft(ctx context.Context, c app.Call) (app.Answer, error) {
 		if err != nil {
 			return app.Answer{}, err
 		}
-		out := twork.ItemDraft{Body: strings.TrimSpace(ai.Unfenced(reply))}
+		out := ItemDraft{Body: strings.TrimSpace(ai.Unfenced(reply))}
 		if out.Body == "" {
 			return app.Answer{}, app.NotAllowed("The AI reply had no text.")
 		}
@@ -98,19 +97,19 @@ func (d *Drafts) run(ctx context.Context, kind string, in ai.AIInput) (string, e
 }
 
 // suggest asks for a title, fields and, with no project, a project.
-func (d *Drafts) suggest(ctx context.Context, project, note, extra string) (twork.ItemDraft, error) {
+func (d *Drafts) suggest(ctx context.Context, project, note, extra string) (ItemDraft, error) {
 	values := map[string]string{"extra": extra}
 	projects, fields, err := d.choices(project, values)
 	if err != nil {
-		return twork.ItemDraft{}, err
+		return ItemDraft{}, err
 	}
 	reply, err := d.run(ctx, "draft", ai.AIInput{Text: note, Context: values})
 	if err != nil {
-		return twork.ItemDraft{}, err
+		return ItemDraft{}, err
 	}
 	in, err := readSuggestion(reply)
 	if err != nil {
-		return twork.ItemDraft{}, err
+		return ItemDraft{}, err
 	}
 	n := slices.IndexFunc(projects, func(s Snap) bool { return strings.EqualFold(s.Summary.Identifier, strings.TrimSpace(in.Project)) })
 	if n < 0 {
@@ -119,7 +118,7 @@ func (d *Drafts) suggest(ctx context.Context, project, note, extra string) (twor
 	// The project is known now, so ask one more time for its fields.
 	picked, err := d.suggest(ctx, projects[n].Summary.Identifier, note, extra)
 	if err != nil {
-		return twork.ItemDraft{}, err
+		return ItemDraft{}, err
 	}
 	picked.Project, picked.Reason = projects[n].Summary.Identifier, strings.TrimSpace(in.Reason)
 	return picked, nil
@@ -176,8 +175,8 @@ func readSuggestion(reply string) (suggestion, error) {
 }
 
 // draft gives the titles of the reply and its fields. Only a given field and option stay.
-func (in suggestion) draft(fields map[string][]string) twork.ItemDraft {
-	out := twork.ItemDraft{Title: cleanTitle(in.Title)}
+func (in suggestion) draft(fields map[string][]string) ItemDraft {
+	out := ItemDraft{Title: cleanTitle(in.Title)}
 	for _, a := range in.Alternatives {
 		if s, _ := a.(string); cleanTitle(s) != "" && cleanTitle(s) != out.Title {
 			out.Alternatives = append(out.Alternatives, cleanTitle(s))

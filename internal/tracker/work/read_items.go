@@ -15,7 +15,6 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/source"
-	twork "github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
 )
 
@@ -121,10 +120,10 @@ func Stamp(t time.Time) string {
 }
 
 // Row gives the facts of an item that each read has.
-func (s Snap) Row(i source.Item) twork.ItemRow {
+func (s Snap) Row(i source.Item) ItemRow {
 	o, _ := s.Option(i.StatusOptionID)
 	parent, _ := s.item(i.ParentID)
-	return twork.ItemRow{Key: i.Key, Title: i.Title, URL: i.URL, Project: s.Summary.Identifier, Status: o.Name, StatusID: i.StatusOptionID,
+	return ItemRow{Key: i.Key, Title: i.Title, URL: i.URL, Project: s.Summary.Identifier, Status: o.Name, StatusID: i.StatusOptionID,
 		Group: string(s.Group(i.StatusOptionID)), Priority: i.Fields[source.FieldPriority],
 		Assignees: append([]string{}, i.Assignees...), Labels: append([]string{}, i.Labels...), Parent: parent.Key,
 		UpdatedAt: Stamp(i.UpdatedAt), StartDate: i.Fields[source.FieldStart], DueDate: i.Fields[source.FieldDue],
@@ -132,11 +131,11 @@ func (s Snap) Row(i source.Item) twork.ItemRow {
 }
 
 // SubRows gives items as sub-items or siblings.
-func (s Snap) SubRows(items []source.Item) []twork.SubItemRow {
-	below, out := s.OpenBelow(), []twork.SubItemRow{}
+func (s Snap) SubRows(items []source.Item) []SubItemRow {
+	below, out := s.OpenBelow(), []SubItemRow{}
 	for _, k := range items {
 		o, _ := s.Option(k.StatusOptionID)
-		out = append(out, twork.SubItemRow{Key: k.Key, Title: k.Title, Status: o.Name, StatusID: k.StatusOptionID, Done: s.Finished(k, below)})
+		out = append(out, SubItemRow{Key: k.Key, Title: k.Title, Status: o.Name, StatusID: k.StatusOptionID, Done: s.Finished(k, below)})
 	}
 	return out
 }
@@ -165,7 +164,7 @@ type reading struct {
 	silent   bool           // the comments did not load
 	comments []source.Comment
 	links    []string
-	files    []twork.ItemAttachment
+	files    []ItemAttachment
 	pictures []string
 	notes    []string // the parts that did not load
 }
@@ -372,7 +371,7 @@ func (r *Reads) get(ctx context.Context, c app.Call) (app.Answer, error) {
 // view gives one item of item.get. p is nil with no full.
 func (r *Reads) view(x *reading, p *pageData) any {
 	it, s := x.it, x.s
-	out := twork.ItemView{ItemRow: s.Row(it.Item), Body: strings.TrimSpace(it.Item.Body), Revision: it.Item.Revision,
+	out := ItemView{ItemRow: s.Row(it.Item), Body: strings.TrimSpace(it.Item.Body), Revision: it.Item.Revision,
 		CommentCount: it.Item.CommentCount, SubItems: s.SubRows(s.Children(it.Item.ID))}
 	// The list holds no current comment data, so the comments come from this read.
 	last := it.Item.LastComment
@@ -385,7 +384,7 @@ func (r *Reads) view(x *reading, p *pageData) any {
 		}
 	}
 	if last != nil {
-		out.LastComment = &twork.LastComment{ID: last.ID, Author: last.Author, CreatedAt: Stamp(last.CreatedAt), URL: last.URL, Body: last.Body}
+		out.LastComment = &LastComment{ID: last.ID, Author: last.Author, CreatedAt: Stamp(last.CreatedAt), URL: last.URL, Body: last.Body}
 	}
 	if p == nil {
 		return app.ClipData(out, app.ReadLimit)
@@ -403,14 +402,14 @@ func (r *Reads) view(x *reading, p *pageData) any {
 		}
 	}
 	if !it.Item.DeletedAt.IsZero() {
-		out.Deleted = &twork.ItemDeleted{By: it.Item.UpdatedBy, Agent: it.Item.Agent, At: Stamp(it.Item.DeletedAt),
+		out.Deleted = &ItemDeleted{By: it.Item.UpdatedBy, Agent: it.Item.Agent, At: Stamp(it.Item.DeletedAt),
 			Until: Stamp(it.Item.RestoreBy)}
 	}
 	return app.ClipData(out, cliLimit)
 }
 
-func commentRow(c source.Comment) twork.ItemComment {
-	return twork.ItemComment{ID: c.ID, Author: c.Author, Agent: c.Agent, At: Stamp(c.CreatedAt), Edited: c.Edited, URL: c.URL, Body: c.Body}
+func commentRow(c source.Comment) ItemComment {
+	return ItemComment{ID: c.ID, Author: c.Author, Agent: c.Agent, At: Stamp(c.CreatedAt), Edited: c.Edited, URL: c.URL, Body: c.Body}
 }
 
 func (r *Reads) markdown(ctx context.Context, c app.Call) (app.Answer, error) {
@@ -658,23 +657,23 @@ func (r *Reads) list(ctx context.Context, c app.Call) (app.Answer, error) {
 }
 
 // page gives the rows of one page of the items that f matches, and their total.
-func (r *Reads) page(ctx context.Context, projects []Snap, in itemQuery, f itemFilter) (twork.ItemList, error) {
+func (r *Reads) page(ctx context.Context, projects []Snap, in itemQuery, f itemFilter) (ItemList, error) {
 	limit := 50
 	if in.Limit != nil {
 		limit = min(listMost, max(1, *in.Limit))
 	}
 	extra, err := r.extras(projects)
 	if err != nil {
-		return twork.ItemList{}, err
+		return ItemList{}, err
 	}
 	// The board has a part of the closed items only. A named project, or a time, reads them from the ticket store.
 	fromStore := (len(f.groups) == 0 || f.groups[string(source.StatusDone)]) && (in.Project != "" || !f.updated.IsZero())
-	out := twork.ItemList{Items: []twork.ItemRow{}}
+	out := ItemList{Items: []ItemRow{}}
 	for _, s := range projects {
 		var list []source.Item
 		if fromStore && builtin(s.Summary.Ref.Account) {
 			if s, list, err = r.every(ctx, s, f.updated); err != nil {
-				return twork.ItemList{}, err
+				return ItemList{}, err
 			}
 		} else {
 			list = s.Sorted()
@@ -746,7 +745,7 @@ func (r *Reads) activity(_ context.Context, c app.Call) (app.Answer, error) {
 	if err != nil {
 		return app.Answer{}, err
 	}
-	marks, err := fleet.NewCollection[twork.ReadMark](r.b.o.Store, twork.CollectionReadMarks, r.b.o.Machine).All()
+	marks, err := fleet.NewCollection[ReadMark](r.b.o.Store, CollectionReadMarks, r.b.o.Machine).All()
 	if err != nil {
 		return app.Answer{}, err
 	}

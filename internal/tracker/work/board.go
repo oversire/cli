@@ -1,4 +1,3 @@
-// Package work answers about the loaded work: projects, items, intake and activity (OVERSIRE-1259).
 package work
 
 import (

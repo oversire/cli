@@ -9,6 +9,7 @@ import (
 
 	"github.com/oversire/cli/internal/core/app"
 	webserver "github.com/oversire/cli/internal/server"
+	twork "github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
 )
 
@@ -16,11 +17,11 @@ import (
 // It also takes the bytes of a new file.
 type ImageRoutes struct {
 	b      *Board
-	images *Images
+	images *twork.Images
 }
 
-func NewImageRoutes(b *Board, files SignedFiles) *ImageRoutes {
-	return &ImageRoutes{b, NewImages(b, files)}
+func NewImageRoutes(b *Board, files twork.SignedFiles) *ImageRoutes {
+	return &ImageRoutes{b, twork.NewImages(b, files)}
 }
 
 // Routes gives the picture route and the file routes. home sends a call to the machine that reads the trackers.
@@ -35,7 +36,7 @@ func (m *ImageRoutes) Routes(home func(http.HandlerFunc) http.HandlerFunc) []web
 // put keeps the bytes of a file under their hash in the ticket store, for an item.attach that comes next.
 func (m *ImageRoutes) put(w http.ResponseWriter, r *http.Request) {
 	sha := r.PathValue("sha256")
-	if !FileHash.MatchString(sha) {
+	if !twork.FileHash.MatchString(sha) {
 		webserver.WriteError(w, http.StatusBadRequest, "Give the SHA-256 hash of the file: 64 characters, 0 to 9 and a to f.")
 		return
 	}

@@ -22,7 +22,6 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/source"
-	twork "github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
 )
 
@@ -1281,7 +1280,7 @@ func (w *ItemWrites) markRead(ctx context.Context, c app.Call) (app.Answer, erro
 	if err != nil {
 		return app.Answer{}, err
 	}
-	marks := fleet.NewCollection[twork.ReadMark](w.b.o.Store, twork.CollectionReadMarks, w.b.o.Machine)
+	marks := fleet.NewCollection[ReadMark](w.b.o.Store, CollectionReadMarks, w.b.o.Machine)
 	id := strings.ToUpper(it.Item.Key)
 	m, _, err := marks.Get(id)
 	if err != nil {

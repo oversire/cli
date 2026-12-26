@@ -13,7 +13,6 @@ import (
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
-	twork "github.com/oversire/cli/internal/tracker/work"
 )
 
 const (
@@ -25,7 +24,7 @@ const (
 
 // recapRecord is the body of a record of ai-outputs.
 type recapRecord struct {
-	twork.CatchRecap
+	CatchRecap
 	Choices []recapChoice `json:"choices"`
 }
 
@@ -61,7 +60,7 @@ func (c *CatchUps) record(t *tree) (rec recapRecord, ok bool) {
 }
 
 // addRecap adds the AI text when it is of the current rows.
-func (c *CatchUps) addRecap(t *tree, out *twork.CatchUp) {
+func (c *CatchUps) addRecap(t *tree, out *CatchUp) {
 	rec, ok := c.record(t)
 	if !ok {
 		return
@@ -69,7 +68,7 @@ func (c *CatchUps) addRecap(t *tree, out *twork.CatchUp) {
 	out.Recap = &rec.CatchRecap
 	for _, ch := range rec.Choices {
 		if !ch.Confirmed {
-			out.Pending = append(out.Pending, twork.CatchPending{Kind: twork.CatchPendingChoice, ID: ch.ID, Key: ch.Key, Event: ch.Event,
+			out.Pending = append(out.Pending, CatchPending{Kind: CatchPendingChoice, ID: ch.ID, Key: ch.Key, Event: ch.Event,
 				Text: ch.Text, Reason: ch.Reason})
 		}
 	}
@@ -158,10 +157,10 @@ func (t *tree) parseRecap(reply string) (recapRecord, bool) {
 	for _, e := range t.fresh {
 		rows[e.ID] = e
 	}
-	list := func(entries []entry, n int, mark twork.CatchMark) []twork.CatchLine {
-		out := []twork.CatchLine{}
+	list := func(entries []entry, n int, mark CatchMark) []CatchLine {
+		out := []CatchLine{}
 		for _, e := range entries {
-			line := twork.CatchLine{Mark: mark, Text: clipWords(strings.TrimSpace(e.Text), recapClip), Reason: strings.TrimSpace(e.Reason)}
+			line := CatchLine{Mark: mark, Text: clipWords(strings.TrimSpace(e.Text), recapClip), Reason: strings.TrimSpace(e.Reason)}
 			for _, v := range e.IDs {
 				id, _ := v.(string)
 				row, ok := rows[id]
@@ -179,7 +178,7 @@ func (t *tree) parseRecap(reply string) (recapRecord, bool) {
 		}
 		return out
 	}
-	rec := recapRecord{CatchRecap: twork.CatchRecap{Lines: list(in.Lines, 3, twork.CatchNote), Decided: list(in.Decided, 4, twork.CatchYours),
+	rec := recapRecord{CatchRecap: CatchRecap{Lines: list(in.Lines, 3, CatchNote), Decided: list(in.Decided, 4, CatchYours),
 		At: t.now.UTC().Truncate(time.Second)}, Choices: []recapChoice{}}
 	for _, l := range list(in.Choices, 2, "") {
 		rec.Choices = append(rec.Choices, recapChoice{ID: shortHash(l.Text), Text: l.Text, Reason: l.Reason, IDs: l.IDs,

@@ -10,7 +10,6 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/source"
-	twork "github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
 )
 
@@ -102,12 +101,12 @@ func (v draftVendors) Provider(_ context.Context, id vendors.AccountID) (vendors
 // noFolders is the binder of a draft: the batch sets the folders after its operations ran.
 type noFolders struct{}
 
-func (noFolders) Bind(context.Context, event.Actor, twork.Subject, twork.Request, string) (twork.WorktreeBinding, error) {
-	return twork.WorktreeBinding{}, nil
+func (noFolders) Bind(context.Context, event.Actor, Subject, Request, string) (WorktreeBinding, error) {
+	return WorktreeBinding{}, nil
 }
 
-func (noFolders) Ensure(context.Context, event.Actor, twork.Subject, string) (twork.WorktreeBinding, error) {
-	return twork.WorktreeBinding{}, nil
+func (noFolders) Ensure(context.Context, event.Actor, Subject, string) (WorktreeBinding, error) {
+	return WorktreeBinding{}, nil
 }
 
 func (r *recorder) add(op source.Op) {

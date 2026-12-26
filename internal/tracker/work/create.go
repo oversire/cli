@@ -9,14 +9,13 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/source"
-	twork "github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/internal/vendors"
 )
 
 // Branches sets the worktree folders of items (binding.Binder). A draft has one that sets none.
 type Branches interface {
-	Bind(context.Context, event.Actor, twork.Subject, twork.Request, string) (twork.WorktreeBinding, error)
-	Ensure(context.Context, event.Actor, twork.Subject, string) (twork.WorktreeBinding, error)
+	Bind(context.Context, event.Actor, Subject, Request, string) (WorktreeBinding, error)
+	Ensure(context.Context, event.Actor, Subject, string) (WorktreeBinding, error)
 }
 
 // Creates makes new items and binds their worktrees (OVERSIRE-1264).
@@ -35,8 +34,8 @@ type bindArgs struct {
 	ShareParentGroup bool   `json:"shareParentGroup"`
 }
 
-func (a bindArgs) request() twork.Request {
-	return twork.Request{Group: a.Worktree, Machine: a.Machine, Branch: a.Branch, ShareParent: a.ShareParentGroup}
+func (a bindArgs) request() Request {
+	return Request{Group: a.Worktree, Machine: a.Machine, Branch: a.Branch, ShareParent: a.ShareParentGroup}
 }
 
 // NewItem is an item to make. An empty field is not set.
@@ -57,7 +56,7 @@ type NewItem struct {
 type Made struct {
 	Ref     session.ItemRef
 	Summary string
-	Binding *twork.WorktreeBinding // nil: no binding
+	Binding *WorktreeBinding // nil: no binding
 }
 
 // Actions gives the entries of the table.
@@ -106,7 +105,7 @@ func (c *Creates) create(ctx context.Context, call app.Call) (app.Answer, error)
 }
 
 // folderData is the `worktree` of an answer.
-func folderData(b twork.WorktreeBinding) map[string]any {
+func folderData(b WorktreeBinding) map[string]any {
 	d := map[string]any{"group": b.Group, "root": b.Root, "machine": b.Machine, "branch": b.Branch, "mode": b.Mode, "dir": b.Dir()}
 	if b.Parent != "" {
 		d["parent"] = b.Parent
@@ -172,7 +171,7 @@ func (c *Creates) Create(ctx context.Context, w event.Actor, d NewItem) (Made, e
 		}
 	}
 	c.show(s, in.draft, ref, in.labels, epicID)
-	b, err := c.binder.Bind(ctx, w, twork.Subject{Key: ref.Key, Title: d.Title, Parent: in.parent, Project: project}, d.request(), "create")
+	b, err := c.binder.Bind(ctx, w, Subject{Key: ref.Key, Title: d.Title, Parent: in.parent, Project: project}, d.request(), "create")
 	if err != nil {
 		tail += ". No worktree binding: " + strings.TrimSuffix(err.Error(), ".")
 	} else {
@@ -312,7 +311,7 @@ func (c *Creates) bindWorktree(ctx context.Context, call app.Call) (app.Answer, 
 }
 
 // Subject gives the item as the binder takes it, with the key of its loaded parent.
-func (i Item) Subject() twork.Subject {
+func (i Item) Subject() Subject {
 	p, _ := Snap{ProjectSnapshot: i.Project}.item(i.Item.ParentID)
-	return twork.Subject{Key: i.Item.Key, Title: i.Item.Title, Parent: p.Key, Project: i.Project.Summary.Ref}
+	return Subject{Key: i.Item.Key, Title: i.Item.Title, Parent: p.Key, Project: i.Project.Summary.Ref}
 }

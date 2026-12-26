@@ -12,7 +12,6 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/source"
-	twork "github.com/oversire/cli/internal/tracker/work"
 )
 
 const imagePath = "/v1/item-images/"
@@ -73,7 +72,7 @@ func (b *Board) unreadKeys(projects []Snap) (map[string]bool, error) {
 	if err != nil {
 		return out, err
 	}
-	marks, err := fleet.NewCollection[twork.ReadMark](b.o.Store, twork.CollectionReadMarks, b.o.Machine).All()
+	marks, err := fleet.NewCollection[ReadMark](b.o.Store, CollectionReadMarks, b.o.Machine).All()
 	if err != nil {
 		return out, err
 	}
@@ -96,7 +95,7 @@ func (s Snap) mine(who string) bool {
 	return who != "" && (strings.EqualFold(who, s.Me) || strings.EqualFold(who, s.MeID))
 }
 
-func (x extras) row(s Snap, i source.Item, below map[string]bool) twork.ItemRow {
+func (x extras) row(s Snap, i source.Item, below map[string]bool) ItemRow {
 	row := s.Row(i)
 	_, row.Favorite = x.favorites[pinID(i.Key)]
 	row.Unread = x.unread[i.Key]
@@ -133,7 +132,7 @@ func (r *Reads) pageData(list []*reading, relations error) (*pageData, error) {
 }
 
 // full adds the parts of the item page. A part that did not load stays empty and gets a note.
-func (r *Reads) full(x *reading, p *pageData, out *twork.ItemView) {
+func (r *Reads) full(x *reading, p *pageData, out *ItemView) {
 	it, s := x.it, x.s
 	below := p.below[s.Summary.Ref.StoreKey()]
 	view := p.x.row(s, it.Item, below)
@@ -166,7 +165,7 @@ func (r *Reads) full(x *reading, p *pageData, out *twork.ItemView) {
 	for _, rel := range list {
 		key := strings.ToUpper(rel.Item.Key)
 		done, _ := p.finished(key)
-		out.Relations = append(out.Relations, twork.ItemRelated{Kind: rel.Kind, Key: key, Title: titles[key], Done: done})
+		out.Relations = append(out.Relations, ItemRelated{Kind: rel.Kind, Key: key, Title: titles[key], Done: done})
 	}
 }
 
@@ -201,7 +200,7 @@ func (b *Board) Titles(list []source.ItemRelation) (map[string]string, error) {
 }
 
 // attachments reads the files of an item. note gets each part that did not load.
-func attachments(ctx context.Context, reader source.AttachmentReader, ref session.ItemRef, note func(string)) []twork.ItemAttachment {
+func attachments(ctx context.Context, reader source.AttachmentReader, ref session.ItemRef, note func(string)) []ItemAttachment {
 	files, err := reader.Attachments(ctx, ref)
 	if err != nil {
 		note("attachments")
@@ -211,9 +210,9 @@ func attachments(ctx context.Context, reader source.AttachmentReader, ref sessio
 
 // fileRows gives the files with their links. note gets each link that did not load.
 func fileRows(ctx context.Context, reader source.AttachmentReader, ref session.ItemRef, files []source.Attachment,
-	note func(string)) (out []twork.ItemAttachment) {
+	note func(string)) (out []ItemAttachment) {
 	for _, f := range files {
-		a := twork.ItemAttachment{ID: f.ID, Name: f.Name, Size: int64(f.Size), MimeType: f.MimeType, At: Stamp(f.CreatedAt), URL: f.URL}
+		a := ItemAttachment{ID: f.ID, Name: f.Name, Size: int64(f.Size), MimeType: f.MimeType, At: Stamp(f.CreatedAt), URL: f.URL}
 		if a.URL == "" {
 			var err error
 			if a.URL, err = reader.AttachmentURL(ctx, ref, f); err != nil {
@@ -240,13 +239,13 @@ func pictureIDs(tracker source.Tracker, body string, comments []source.Comment) 
 }
 
 // family gives the parent of an item and the sub-items of that parent. The item itself is one of them.
-func (s Snap) family(i source.Item, below map[string]bool) (*twork.ParentInfo, []twork.SubItemRow) {
+func (s Snap) family(i source.Item, below map[string]bool) (*ParentInfo, []SubItemRow) {
 	parent, ok := s.item(i.ParentID)
 	if !ok {
 		return nil, nil
 	}
 	o, _ := s.Option(parent.StatusOptionID)
-	info := &twork.ParentInfo{Key: parent.Key, Title: parent.Title, Status: o.Name, Closed: s.Closed(parent.StatusOptionID)}
+	info := &ParentInfo{Key: parent.Key, Title: parent.Title, Status: o.Name, Closed: s.Closed(parent.StatusOptionID)}
 	siblings := s.Children(parent.ID)
 	for _, k := range siblings {
 		info.Total++
@@ -257,14 +256,14 @@ func (s Snap) family(i source.Item, below map[string]bool) (*twork.ParentInfo, [
 	return info, s.SubRows(siblings)
 }
 
-func (s Snap) epicInfo(id, shortID string) *twork.EpicInfo {
+func (s Snap) epicInfo(id, shortID string) *EpicInfo {
 	n := slices.IndexFunc(s.Epics, func(e source.Epic) bool { return e.ID == id })
 	if n < 0 {
 		return nil
 	}
 	e := s.Epics[n]
 	r := s.rollup(e, 0)
-	return &twork.EpicInfo{ID: e.ID, ShortID: shortID, Title: e.Title, Done: r.done, Total: r.total, TargetDate: Stamp(e.TargetDate)}
+	return &EpicInfo{ID: e.ID, ShortID: shortID, Title: e.Title, Done: r.done, Total: r.total, TargetDate: Stamp(e.TargetDate)}
 }
 
 // projectList gives the tracked projects with their counts.
@@ -273,10 +272,10 @@ func (r *Reads) projectList(_ context.Context, _ app.Call) (app.Answer, error) {
 	if err != nil {
 		return app.Answer{}, err
 	}
-	out := twork.ProjectList{Projects: []twork.ProjectRow{}}
+	out := ProjectList{Projects: []ProjectRow{}}
 	for _, s := range projects {
 		ref := s.Summary.Ref
-		row := twork.ProjectRow{Identifier: s.Summary.Identifier, Name: s.Summary.Title, Account: ref.Account.ID, Vendor: ref.Account.Provider,
+		row := ProjectRow{Identifier: s.Summary.Identifier, Name: s.Summary.Title, Account: ref.Account.ID, Vendor: ref.Account.Provider,
 			URL: s.Summary.URL}
 		for _, i := range s.Items {
 			switch s.Group(i.StatusOptionID) {
