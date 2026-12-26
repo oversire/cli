@@ -202,11 +202,19 @@ func (e *Enhance) lookup(subject string) (review, error) {
 	if err != nil {
 		return review{}, err
 	}
-	n := slices.IndexFunc(records, func(r review) bool { return strings.EqualFold(r.Subject, subject) || r.Intake == subject })
-	if n < 0 {
-		return review{}, app.NotAllowed("Enhance has no result for %s.", subject)
+	var found *review
+	for i, r := range records {
+		switch {
+		case strings.EqualFold(r.Subject, subject):
+			return r, nil
+		case r.Intake != "" && r.Intake == subject && (found == nil || r.At.After(found.At)):
+			found = &records[i]
+		}
 	}
-	return records[n], nil
+	if found == nil {
+		return review{}, app.NotAllowed("Enhance has no result for %s.", cmp.Or(subject, "an empty target"))
+	}
+	return *found, nil
 }
 
 // text is what the item or the intake item holds now.

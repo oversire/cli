@@ -579,6 +579,9 @@ func TestEnhanceApply(t *testing.T) {
 			_, err = e.Start(t.Context(), project, item)
 			r.must(err)
 			r.finish(e, subject, block(tc.result))
+			if _, err := e.Apply(t.Context(), human, enhance.ApplyEnhance{Target: " "}); err == nil || err.Error() != "Enhance has no result for an empty target." {
+				t.Fatalf("an empty target: %v", err)
+			}
 			v, err := e.Changes(t.Context(), subject)
 			r.must(err)
 			var ids []string
