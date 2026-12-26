@@ -11,7 +11,6 @@ import (
 
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/wire"
 )
 
@@ -162,7 +161,7 @@ func (t *Turns) Ended(ctx context.Context, key string, at time.Time, worked, lim
 	// A done state from before the turn is the old answer. An Orca session is done before its first prompt, and
 	// between two tool calls for a short time.
 	if s.State == wire.PhaseDone && !s.StateSince.Before(at) &&
-		(s.Runtime == wire.RuntimeOversire || s.Prompt != "" && now.Sub(s.StateSince) >= runbook.EndWait) {
+		(s.Runtime == wire.RuntimeOversire || s.Prompt != "" && now.Sub(s.StateSince) >= session.EndWait) {
 		return end(t.read(ctx, s))
 	}
 	if worked+c.worked(now) > limit {

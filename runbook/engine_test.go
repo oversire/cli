@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -578,7 +579,7 @@ func TestShortDoneKeepsTheStep(t *testing.T) {
 	}
 	set(wire.PhaseWorking)
 	set(wire.PhaseDone)
-	g.c.add(EndWait - time.Second)
+	g.c.add(session.EndWait - time.Second)
 	g.e.check(context.Background())
 	r = g.run(t, r.ID)
 	expect(t, r, wire.RunRunning, "plan", "plan.1:working")
@@ -588,7 +589,7 @@ func TestShortDoneKeepsTheStep(t *testing.T) {
 	expect(t, g.run(t, r.ID), wire.RunRunning, "plan", "plan.1:working")
 
 	set(wire.PhaseDone)
-	g.c.add(EndWait)
+	g.c.add(session.EndWait)
 	g.e.check(context.Background())
 	r = g.run(t, r.ID)
 	if r.State != wire.RunPaused || r.Reason != reasonEnded || r.Steps[0].State != wire.StepEnded {
