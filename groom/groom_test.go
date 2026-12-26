@@ -15,10 +15,10 @@ import (
 
 	"github.com/oversire/cli/internal/flow/automation"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/groom"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/fleet"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
@@ -169,7 +169,7 @@ type rig struct {
 	reviews  *ai.Outputs
 	app, dir string // the config folder of the app and the folder of the journals
 	g        *groom.Groom
-	acts     *action.Book
+	acts     *webserver.ActionBook
 	now      time.Time
 	reads    int
 	oplog    *fleet.Records
@@ -227,7 +227,7 @@ func newRig(t *testing.T) *rig {
 		}})
 	r.reviews = ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", device), time.Now)
 	r.g = groom.New(r.board, groom.NewJournal(r.dir, automation.NewAdopter(r.app, filepath.Join(dir, "adopted.json")), clock), r.reviews)
-	r.acts = action.NewBook(action.Options{Machine: "mbp"})
+	r.acts = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	r.acts.Add(r.g.Actions()...)
 	r.publish()
 	return r
@@ -303,7 +303,7 @@ func (r *rig) relations(key string) string {
 
 func (r *rig) run(id, args string, into any) error {
 	r.t.Helper()
-	a, err := r.acts.Run(r.t.Context(), id, action.Call{Who: server.Who{Type: wire.ActorHuman, Via: "web"}, Args: []byte(args)})
+	a, err := r.acts.Run(r.t.Context(), id, webserver.Call{Who: server.Who{Type: wire.ActorHuman, Via: "web"}, Args: []byte(args)})
 	if err != nil {
 		return err
 	}
@@ -710,7 +710,7 @@ func TestGroomLineIsAtomic(t *testing.T) {
 	board.Changed()
 	g := groom.New(board, groom.NewJournal(filepath.Join(dir, "groom"), automation.NewAdopter(dir, filepath.Join(dir, "adopted.json")), time.Now),
 		ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", device), time.Now))
-	r.acts = action.NewBook(action.Options{Machine: "mbp"})
+	r.acts = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	r.acts.Add(g.Actions()...)
 
 	var got applied

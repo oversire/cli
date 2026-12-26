@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/adapter/bigtimer"
 	"github.com/oversire/cli/internal/adapter/github"
 	"github.com/oversire/cli/internal/adapter/github/actions"
@@ -82,9 +81,9 @@ type world struct {
 	*env
 	run     *fakeRunner
 	rows    *fakeRows
-	book    *action.Book // of the home daemon "mba", with the vendor actions
-	paths   string       // the folder of the PATH copies
-	root    string       // the folder of the OverSire copies
+	book    *webserver.ActionBook // of the home daemon "mba", with the vendor actions
+	paths   string                // the folder of the PATH copies
+	root    string                // the folder of the OverSire copies
 	environ map[string]string
 }
 
@@ -150,7 +149,7 @@ func (w *world) newCalls(install *vendors.Installer) {
 		Environ: func(k string) string { return w.environ[k] },
 		Paths:   []string{w.paths}, Now: time.Now,
 	})
-	w.book = action.NewBook(action.Options{Machine: "mba", Log: slog.New(slog.NewTextHandler(&w.log, nil))})
+	w.book = webserver.NewActionBook(webserver.ActionOptions{Machine: "mba", Log: slog.New(slog.NewTextHandler(&w.log, nil))})
 	w.book.Add(webserver.VendorCLIActions(calls)...)
 }
 

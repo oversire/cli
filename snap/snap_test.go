@@ -23,7 +23,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/snap"
@@ -103,7 +102,7 @@ func (*desk) Machine() string { return "mbp" }
 func (d *desk) InCheckout(context.Context, docs.ProjectSnapshot, string) (
 	func(context.Context, string, string) (launch.Started, error), error) {
 	if d.noFolder {
-		return nil, action.NotAllowed("Set the folder of FAKE in the project settings.")
+		return nil, webserver.NotAllowed("Set the folder of FAKE in the project settings.")
 	}
 	return func(_ context.Context, key, prompt string) (launch.Started, error) {
 		d.starts = append(d.starts, key+" "+prompt)
@@ -174,7 +173,7 @@ func newRig(t *testing.T) *rig {
 	binder := binding.NewBinder(binding.Options{Index: binding.NewIndex("mbp", nil), Settings: r.set, Now: clock,
 		Records: fleet.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, func() string { return "mbp" }),
 		Rows:    func(context.Context, server.Who, wire.EventDraft) error { return nil }})
-	acts := action.NewBook(action.Options{Machine: "mbp"})
+	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	acts.Add(work.NewIntakeWrites(board, binder).Actions()...)
 	acts.Add(work.NewItemWrites(board, work.NewRelations(board, filepath.Join(dir, "relations.json"))).Actions()...)
 

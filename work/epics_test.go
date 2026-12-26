@@ -13,7 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/oversire/cli/action"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
@@ -101,7 +101,7 @@ func newPlanRig(t *testing.T, now func() time.Time, home func() bool, sig work.S
 	}})
 	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: vendors{r.tracker}, Settings: set, Machine: device, Now: now, Home: home})
 	r.rel = work.NewRelations(r.board, r.path)
-	book := action.NewBook(action.Options{Machine: "mbp"})
+	book := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	book.Add(work.NewEpicReads(r.board, r.rel, func() work.Signals { return sig }).Actions()...)
 	r.rig = rig{t: t, book: book, settings: set}
 	for _, file := range files {

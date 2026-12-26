@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/code/catalog"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
 	"github.com/oversire/cli/poll/docs"
@@ -237,7 +237,7 @@ func TestTrack(t *testing.T) {
 	if err := book.Refresh(t.Context(), ""); err != nil {
 		t.Fatal(err)
 	}
-	acts := action.NewBook(action.Options{Machine: "mbp"})
+	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	acts.Add(book.Actions()...)
 	for _, c := range []struct{ id, args, want string }{
 		{"project.track", `{"project":"a/nope"}`, "No project NOPE in a."},
@@ -260,7 +260,7 @@ func TestTrack(t *testing.T) {
 		{"project.catalogRefresh", `{}`, "Fetched 2 workspaces."},
 		{"repo.catalogRefresh", `{"owner":"FAKE"}`, "Fetched the repos of fake."},
 	} {
-		a, err := acts.Run(t.Context(), c.id, action.Call{Who: who, Args: json.RawMessage(c.args)})
+		a, err := acts.Run(t.Context(), c.id, webserver.Call{Who: who, Args: json.RawMessage(c.args)})
 		got := a.Summary
 		if err != nil {
 			got = err.Error()
@@ -318,11 +318,11 @@ func TestTrackBuiltin(t *testing.T) {
 	if err := book.Refresh(t.Context(), ""); err != nil {
 		t.Fatal(err)
 	}
-	acts := action.NewBook(action.Options{Machine: "mbp"})
+	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	acts.Add(book.Actions()...)
-	run := func(id, args string) action.Answer {
+	run := func(id, args string) webserver.Answer {
 		t.Helper()
-		a, err := acts.Run(t.Context(), id, action.Call{Who: who, Args: json.RawMessage(args)})
+		a, err := acts.Run(t.Context(), id, webserver.Call{Who: who, Args: json.RawMessage(args)})
 		if err != nil {
 			t.Fatal(id, err)
 		}
@@ -353,7 +353,7 @@ func TestCreateProject(t *testing.T) {
 	if err := book.Refresh(t.Context(), ""); err != nil {
 		t.Fatal(err)
 	}
-	acts := action.NewBook(action.Options{Machine: "mbp"})
+	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	acts.Add(book.Actions()...)
 	for _, c := range []struct {
 		id, args, want, listed string
@@ -365,7 +365,7 @@ func TestCreateProject(t *testing.T) {
 		{id: "project.archive", args: `{"project":"NEW","on":false}`, want: "back", listed: `"key":"NEW"`},
 		{id: "project.archive", args: `{"project":"NONE"}`, refused: true},
 	} {
-		a, err := acts.Run(t.Context(), c.id, action.Call{Who: who, Args: json.RawMessage(c.args)})
+		a, err := acts.Run(t.Context(), c.id, webserver.Call{Who: who, Args: json.RawMessage(c.args)})
 		if c.refused {
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("%s %s: %v %s", c.id, c.args, err, a.Summary)
@@ -375,7 +375,7 @@ func TestCreateProject(t *testing.T) {
 		if err != nil || !strings.Contains(a.Summary, c.want) {
 			t.Fatalf("%s %s = %q, %v; want %q", c.id, c.args, a.Summary, err, c.want)
 		}
-		a, err = acts.Run(t.Context(), "project.available", action.Call{Who: who, Args: json.RawMessage(`{}`)})
+		a, err = acts.Run(t.Context(), "project.available", webserver.Call{Who: who, Args: json.RawMessage(`{}`)})
 		if err != nil {
 			t.Fatal(err)
 		}

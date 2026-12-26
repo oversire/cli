@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
+	webserver "github.com/oversire/cli/internal/server"
 	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/mirror"
@@ -59,7 +59,7 @@ type bare struct{ provider.Tracker }
 
 type rig struct {
 	t        *testing.T
-	book     *action.Book
+	book     *webserver.ActionBook
 	store    *fleet.Records
 	settings *settings.Book
 
@@ -185,7 +185,7 @@ func (r *rig) actions(dir string, clock func() time.Time) {
 			r.board.Wrote(ctx, who, "worktree", &row, wire.VendorRefresh{})
 			return nil
 		}})
-	r.book = action.NewBook(action.Options{Machine: "mbp", Human: "fritz@example.com"})
+	r.book = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Human: "fritz@example.com"})
 	writes := work.Writes{Items: work.NewItemWrites(r.board, work.NewRelations(r.board, filepath.Join(dir, "relations.json"))),
 		Epics: work.NewEpicWrites(r.board), Intake: work.NewIntakeWrites(r.board, binder), Creates: work.NewCreates(r.board, binder)}
 	r.book.Add(work.NewBatches(r.board, writes, r.receipts).Actions()...)

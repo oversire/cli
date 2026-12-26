@@ -8,9 +8,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/flow/aijobs"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -107,9 +107,9 @@ func TestRankAction(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h, f, a, _ := rankHome(t)
 		h.reply = func(body string) string { return `{"findings":[{"id":"` + a + `","why":"x.","fix":"item"}]}` }
-		book := action.NewBook(action.Options{Machine: "mbp", Log: h.Log})
+		book := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: h.Log})
 		book.Add(f.Actions()...)
-		got, err := book.Run(context.Background(), "finding.rank", action.Call{})
+		got, err := book.Run(context.Background(), "finding.rank", webserver.Call{})
 		if err != nil || got.Summary != "Ranked 1 findings." {
 			t.Fatalf("%q %v", got.Summary, err)
 		}

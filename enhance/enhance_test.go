@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/enhance"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
@@ -129,7 +129,7 @@ type rig struct {
 	intake   bool // false: the project has no intake
 
 	relations *work.Relations
-	writes    *action.Book // the writes that Apply runs
+	writes    *webserver.ActionBook // the writes that Apply runs
 	reviews   *ai.Outputs
 	edits     []provider.IntakeAction // of intake items
 }
@@ -159,7 +159,7 @@ func newRig(t *testing.T) *rig {
 			return wire.VendorRefreshAnswer{}, nil
 		}})
 	r.relations = work.NewRelations(r.board, filepath.Join(dir, "relations.json"))
-	r.writes = action.NewBook(action.Options{Machine: "mbp"})
+	r.writes = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	binder := binding.NewBinder(binding.Options{Index: binding.NewIndex("mbp", nil), Settings: r.settings, Now: clock,
 		Records: fleet.NewCollection[wire.WorktreeBinding](r.store, wire.CollectionWorktreeBindings, device),
 		Rows:    func(context.Context, server.Who, wire.EventDraft) error { return nil }})
@@ -366,11 +366,11 @@ func TestStart(t *testing.T) {
 			if tc.setup != nil {
 				tc.setup(r)
 			}
-			book := action.NewBook(action.Options{Machine: "mbp"})
+			book := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 			book.Add(r.daemon(nil).Actions()...)
 			args, err := json.Marshal(map[string]string{"project": tc.project, "item": strings.ReplaceAll(tc.item, "{id}", id)})
 			r.must(err)
-			got, err := book.Run(t.Context(), "enhance.start", action.Call{Args: args})
+			got, err := book.Run(t.Context(), "enhance.start", webserver.Call{Args: args})
 			if tc.refused != "" {
 				if err == nil || !strings.HasPrefix(err.Error(), tc.refused) || len(r.run.started) != 0 {
 					t.Fatalf("%v, %d launches", err, len(r.run.started))
@@ -434,9 +434,9 @@ func TestStartAll(t *testing.T) {
 			if tc.setup != nil {
 				tc.setup(r)
 			}
-			book := action.NewBook(action.Options{Machine: "mbp"})
+			book := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 			book.Add(r.daemon(nil).Actions()...)
-			got, err := book.Run(t.Context(), "intake.triageAll", action.Call{Args: []byte(`{"project":"fake"}`)})
+			got, err := book.Run(t.Context(), "intake.triageAll", webserver.Call{Args: []byte(`{"project":"fake"}`)})
 			summary := got.Summary
 			if err != nil {
 				summary = err.Error()

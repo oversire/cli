@@ -17,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/adapter/hub"
@@ -117,7 +116,7 @@ type rig struct {
 	account *vendors.Cloud
 	vault   *secret.Keychain
 	rows    *events.Store
-	acts    *action.Book
+	acts    *webserver.ActionBook
 	log     *bytes.Buffer
 	home    string // the home machine; this machine is mbp
 	changes int
@@ -145,7 +144,7 @@ func newRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	r.account.Watch(func() { r.changes++ })
-	r.acts = action.NewBook(action.Options{Machine: "mbp", Log: log})
+	r.acts = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: log})
 	r.acts.Add(webserver.CloudActions(r.account)...)
 	return r
 }
