@@ -21,7 +21,7 @@ import (
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/server"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -550,7 +550,7 @@ func TestCopiedRowsKeepTheirTrace(t *testing.T) {
 		t.Fatalf("moved home: %s", got)
 	}
 	// A caller that is not a daemon gives its trace to a row with none.
-	o = NewOutbox(member, &home{base: serveAs(t, next, server.Caller{Kind: string(wire.DeviceCLI)}).URL}, nil, nil)
+	o = NewOutbox(member, &home{base: serveAs(t, next, webserver.Caller{Kind: string(wire.DeviceCLI)}).URL}, nil, nil)
 	member.Append(ctx, []wire.EventDraft{draft("app:x", "item.viewed", "X-1")})
 	if _, err := o.Flush(ctx); err != nil {
 		t.Fatal(err)

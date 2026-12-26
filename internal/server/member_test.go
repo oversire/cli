@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/fleet"
 )
 
 type fakeMembers map[string]string // machine: base URL
 
-func (f fakeMembers) Self() wire.GroupMember { return wire.GroupMember{Machine: "mbp"} }
+func (f fakeMembers) Self() fleet.GroupMember { return fleet.GroupMember{Machine: "mbp"} }
 
 func (f fakeMembers) MemberEndpoint(machine string) (string, string, bool) {
 	base, ok := f[machine]
@@ -103,7 +103,7 @@ func TestOnMember(t *testing.T) {
 			t.Errorf("%s: authorization %q", tc.name, got.Header.Get("Authorization"))
 		}
 	}
-	resp := send(t, "GET", w.net.URL+"/v1/remote/x?machine=mini", "", full...)
+	resp := sendRequest(t, "GET", w.net.URL+"/v1/remote/x?machine=mini", "", full...)
 	if len(resp.Cookies()) != 0 || len(resp.Header.Values("Content-Security-Policy")) != 1 {
 		t.Error("the member set a header of the home", resp.Header)
 	}

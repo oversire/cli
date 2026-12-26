@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/agent"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/usage"
-	"github.com/oversire/cli/server"
 )
 
 type priceCall struct {
@@ -88,7 +88,7 @@ func (p *pricesDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			body.Write(raw)
 		}
 	}
-	p.calls = append(p.calls, priceCall{r.Method, r.URL.RequestURI(), r.Header.Get(server.AgentHeader), body.String()})
+	p.calls = append(p.calls, priceCall{r.Method, r.URL.RequestURI(), r.Header.Get(webserver.AgentHeader), body.String()})
 	switch {
 	case r.URL.Path == "/v1/agent-accounts":
 		jsonReply(w, 200, agent.AgentAccountsPage{Defined: []agent.AgentAccountView{

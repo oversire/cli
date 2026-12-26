@@ -10,7 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/internal/core/event"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -19,20 +20,20 @@ func (d *daemon) talk(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
 		i := slices.IndexFunc(d.live, func(s wire.DaemonSession) bool { return s.ID == r.PathValue("id") })
 		if i < 0 {
-			server.WriteError(w, http.StatusNotFound, "There is no session.")
+			webserver.WriteError(w, http.StatusNotFound, "There is no session.")
 			return
 		}
-		server.WriteJSON(w, http.StatusOK, d.live[i])
+		webserver.WriteJSON(w, http.StatusOK, d.live[i])
 	})
 	mux.HandleFunc("POST /v1/sessions/{id}/ask", func(w http.ResponseWriter, r *http.Request) {
 		var a wire.SessionAsk
 		json.NewDecoder(r.Body).Decode(&a)
 		d.did("ask %s %s %d %v", r.PathValue("id"), a.Text, a.TimeoutSec, a.ReadOnly == nil || *a.ReadOnly)
 		if a.Text == "slow" {
-			server.WriteJSON(w, http.StatusGatewayTimeout, wire.SessionAskReply{Error: "timeout", Message: "No reply in time.", ScreenTail: "busy"})
+			webserver.WriteJSON(w, http.StatusGatewayTimeout, wire.SessionAskReply{Error: "timeout", Message: "No reply in time.", ScreenTail: "busy"})
 			return
 		}
-		server.WriteJSON(w, http.StatusOK, wire.SessionAskReply{Reply: "yes"})
+		webserver.WriteJSON(w, http.StatusOK, wire.SessionAskReply{Reply: "yes"})
 	})
 	mux.HandleFunc("GET /v1/runbook-runs", func(w http.ResponseWriter, r *http.Request) {
 		out := []wire.RunbookRun{}
@@ -41,7 +42,7 @@ func (d *daemon) talk(mux *http.ServeMux) {
 				out = append(out, run)
 			}
 		}
-		server.WriteJSON(w, http.StatusOK, out)
+		webserver.WriteJSON(w, http.StatusOK, out)
 	})
 	mux.HandleFunc("POST /v1/questions/{id}/answer", func(w http.ResponseWriter, r *http.Request) {
 		var a wire.QuestionAnswer
@@ -49,20 +50,20 @@ func (d *daemon) talk(mux *http.ServeMux) {
 		b, _ := json.Marshal(a.Items)
 		d.did("answer %s %s %s", r.PathValue("id"), b, a.Note)
 		if a.ID == "gone" {
-			server.WriteJSON(w, http.StatusBadRequest, wire.DaemonAnswerResult{Result: wire.AnswerError, Message: "The question is gone."})
+			webserver.WriteJSON(w, http.StatusBadRequest, wire.DaemonAnswerResult{Result: wire.AnswerError, Message: "The question is gone."})
 			return
 		}
-		server.WriteJSON(w, http.StatusOK, wire.DaemonAnswerResult{Result: wire.AnswerSent})
+		webserver.WriteJSON(w, http.StatusOK, wire.DaemonAnswerResult{Result: wire.AnswerSent})
 	})
 	mux.HandleFunc("GET /v1/workspaces", func(w http.ResponseWriter, _ *http.Request) {
-		server.WriteJSON(w, http.StatusOK, wire.DaemonWorkspacesPage{Workspaces: []wire.DaemonWorkspace{{ID: "card1", Runtime: "orca",
+		webserver.WriteJSON(w, http.StatusOK, wire.DaemonWorkspacesPage{Workspaces: []wire.DaemonWorkspace{{ID: "card1", Runtime: "orca",
 			Terminals: []wire.DaemonTerminal{{ID: "old", Orphaned: true}, {ID: "t2"}}}}})
 	})
 	mux.HandleFunc("POST /v1/reveal", func(w http.ResponseWriter, r *http.Request) {
 		var ref wire.SessionRef
 		json.NewDecoder(r.Body).Decode(&ref)
 		if !d.screen {
-			server.WriteError(w, http.StatusNotImplemented, "not supported")
+			webserver.WriteError(w, http.StatusNotImplemented, "not supported")
 			return
 		}
 		d.did("reveal %s %s", ref.Workspace.Account.Provider, ref.ID)
@@ -292,7 +293,7 @@ func TestReveal(t *testing.T) {
 			if tc.setup != nil {
 				tc.setup(r)
 			}
-			who := server.Who{Type: wire.ActorHuman, Via: "cli", Machine: cmp.Or(tc.from, "mbp")}
+			who := event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: cmp.Or(tc.from, "mbp")}
 			res, err := r.acts.Command(t.Context(), who, "session.reveal", wire.ActionRequest{Args: json.RawMessage(tc.args)})
 			if err != nil || res.Summary != tc.summary || !slices.Equal(r.self.calls, tc.calls) {
 				t.Errorf("%v %s %q %q", err, res.Status, res.Summary, r.self.calls)

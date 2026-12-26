@@ -13,7 +13,6 @@ import (
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/code/review"
-	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/flow/planner"
@@ -54,9 +53,10 @@ import (
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/server"
 
 	"github.com/oversire/cli/internal/checks/verify"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/wire"
 )
 
@@ -248,7 +248,7 @@ func (c *cli) buildConductor(ctx context.Context, p *parts) error {
 	srv.Handle(webserver.NewConductRemoteRoutes(conduct.NewRemote(store, conduct.NewKit(proc.Local{}, verify.NewGit()), workers, func(_ context.Context, id string) (conduct.ConductRun, error) {
 		r, ok := conducts.Get(id)
 		if !ok {
-			return conduct.ConductRun{}, server.Refuse(server.NotFound, "There is no run %s.", id)
+			return conduct.ConductRun{}, app.Refuse(app.NotFound, "There is no run %s.", id)
 		}
 		return r, nil
 	})).Routes()...)
@@ -274,7 +274,7 @@ type automationParts struct {
 	runs    func() map[string][]checks.CIRun
 	marks   fleet.Collection[ai.AIOutput]
 	watched func(repo string, r checks.CIRun) bool
-	rerun   func(context.Context, server.Who, ci.RunAsk) (checks.CIActionResult, error)
+	rerun   func(context.Context, event.Actor, ci.RunAsk) (checks.CIActionResult, error)
 
 	// The write-back, the session summary and the worktree bindings.
 	work     func() map[string]automation.WorkState
@@ -366,7 +366,7 @@ func autopilotStart(board *work.Board, books *runbook.Definitions, starter *runb
 		if !ok {
 			return runbook.RunbookRun{}, fmt.Errorf("%s has no %s runbook, or no loaded item %s.", project, step, key)
 		}
-		who := server.Who{Type: event.ActorSystem, Name: "autopilot", Via: "daemon"}
+		who := event.Actor{Type: event.ActorSystem, Name: "autopilot", Via: "daemon"}
 		return starter.Start(ctx, who, key, runbook.RunAsk{Runbook: b.ID, Origin: runbook.RunOriginAutopilot})
 	}
 }
@@ -631,10 +631,10 @@ func (d needsServe) mentions() (out []needs.Mention) {
 }
 
 // onMember lets a call about a row of a different machine reach that machine with ?machine=.
-func onMember(members server.Members, routes []server.Route, patterns ...string) []server.Route {
+func onMember(members webserver.Members, routes []webserver.Route, patterns ...string) []webserver.Route {
 	for i, r := range routes {
 		if slices.Contains(patterns, r.Pattern) {
-			routes[i].Handle = server.OnMember(members, 30*time.Second, r.Handle)
+			routes[i].Handle = webserver.OnMember(members, 30*time.Second, r.Handle)
 		}
 	}
 	return routes
@@ -670,7 +670,7 @@ func catchUps(board *work.Board, rows *events.Store, reviews *review.Engine, sta
 type noticesServe struct {
 	needsServe
 	rows      *needs.Book
-	srv       *server.Server
+	srv       *webserver.Server
 	store     *fleet.Roster
 	events    *events.Store
 	settings  func() settings.Settings

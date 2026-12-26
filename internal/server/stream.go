@@ -1,4 +1,3 @@
-// Package server is the edge of the daemon for a page of the browser: the live stream and the reports of failures.
 package server
 
 import (

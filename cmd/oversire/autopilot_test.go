@@ -14,7 +14,7 @@ import (
 	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
-	"github.com/oversire/cli/server"
+	webserver "github.com/oversire/cli/internal/server"
 )
 
 // OVERSIRE-1102: the autopilot commands run the autopilot actions.
@@ -508,7 +508,7 @@ func TestAutopilotLogFiltersTheProject(t *testing.T) {
 			Kind: kind, Project: project, ActorType: event.ActorHuman, Actor: "fritz", Summary: summary}}
 	}
 	var queries []string
-	app := appDaemon(t, c, server.Route{Pattern: "GET /v1/events/rows", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
+	app := appDaemon(t, c, webserver.Route{Pattern: "GET /v1/events/rows", Access: webserver.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 		queries = append(queries, r.URL.Path+"?"+r.URL.RawQuery)
 		if r.URL.Query().Get("after") == "0" {
 			writeJSON(w, event.EventPage{Events: []event.Record{
@@ -584,7 +584,7 @@ func TestAutopilotLogFiltersTheProject(t *testing.T) {
 func TestAutopilotLogTakesTheProjectOfTheFolder(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	c.clock, c.zone, c.wd = autopilotNow, time.UTC, t.TempDir()
-	app := appDaemon(t, c, server.Route{Pattern: "GET /v1/events/rows", Access: server.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
+	app := appDaemon(t, c, webserver.Route{Pattern: "GET /v1/events/rows", Access: webserver.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, event.EventPage{Events: []event.Record{{Seq: 1, EventDraft: event.Draft{ID: "t:1", At: time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC),
 			Kind: "autopilot.turned_on", Project: "oversire", ActorType: event.ActorHuman, Actor: "fritz", Summary: "Autopilot of OVERSIRE on"}}}, Next: 1, Head: 1})
 	}})

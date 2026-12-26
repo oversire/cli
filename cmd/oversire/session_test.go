@@ -24,7 +24,6 @@ import (
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -935,8 +934,8 @@ func TestSessionStartModel(t *testing.T) {
 // OVERSIRE-1313: session new uploads its files first, then sends their paths.
 func TestSessionNewCommand(t *testing.T) {
 	c, _, _ := testCLI(t, "")
-	app := appDaemon(t, c, server.Route{Pattern: "POST /v1/files", Access: server.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
-		server.WriteJSON(w, http.StatusOK, session.WorkspaceFilesResult{Paths: []string{"/up/1a/notes.txt"}})
+	app := appDaemon(t, c, webserver.Route{Pattern: "POST /v1/files", Access: webserver.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
+		webserver.WriteJSON(w, http.StatusOK, session.WorkspaceFilesResult{Paths: []string{"/up/1a/notes.txt"}})
 	}})
 	app.answer = func(call appCall) coreapp.AppCallResult {
 		return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "A session starts in repo."}

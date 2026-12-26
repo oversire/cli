@@ -11,10 +11,11 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/tracker/work"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -89,7 +90,7 @@ func (r *catchRig) look(ago time.Duration) {
 	r.t.Helper()
 	at := r.at
 	r.at = at.Add(-ago)
-	if err := r.ups.Seen(r.t.Context(), "FAKE-2", server.Who{Type: wire.ActorHuman, Via: "web"}); err != nil {
+	if err := r.ups.Seen(r.t.Context(), "FAKE-2", event.Actor{Type: wire.ActorHuman, Via: "web"}); err != nil {
 		r.t.Fatal(err)
 	}
 	r.at = at
@@ -217,7 +218,7 @@ func TestSeen(t *testing.T) {
 	if err != nil || mark.LookedAt == nil || !mark.LookedAt.Equal(r.at) {
 		t.Fatalf("mark %+v, %v", mark, err)
 	}
-	if _, err := r.ups.CatchUp(t.Context(), "FAKE-99"); !server.NotFound.Of(err) {
+	if _, err := r.ups.CatchUp(t.Context(), "FAKE-99"); !app.NotFound.Of(err) {
 		t.Fatalf("err %v", err)
 	}
 }
@@ -225,7 +226,7 @@ func TestSeen(t *testing.T) {
 func TestRecap(t *testing.T) {
 	r := newCatchRig(t)
 	ctx := t.Context()
-	if err := r.ups.Recap(ctx, "FAKE-2"); !server.Conflict.Of(err) {
+	if err := r.ups.Recap(ctx, "FAKE-2"); !app.Conflict.Of(err) {
 		t.Fatalf("with no look: %v", err)
 	}
 	r.look(20 * hour)
@@ -236,11 +237,11 @@ func TestRecap(t *testing.T) {
 		name string
 		err  error
 		text string
-		want server.RefusalKind
+		want app.Kind
 	}{
-		{name: "no engine", err: ai.ErrNotConfigured, want: server.Conflict},
-		{name: "the engine fails", err: errors.New("No answer."), want: server.Unavailable},
-		{name: "no JSON", text: "not json", want: server.Unavailable},
+		{name: "no engine", err: ai.ErrNotConfigured, want: app.Conflict},
+		{name: "the engine fails", err: errors.New("No answer."), want: app.Unavailable},
+		{name: "no JSON", text: "not json", want: app.Unavailable},
 	} {
 		r.ai.err, r.ai.reply = tc.err, tc.text
 		if err := r.ups.Recap(ctx, "FAKE-2"); !tc.want.Of(err) {
@@ -278,7 +279,7 @@ func TestRecap(t *testing.T) {
 	if choice.Kind != wire.CatchPendingChoice || choice.Key != "FAKE-20" || choice.Text != "Comments stay in SQLite." || choice.Event != "s7" {
 		t.Fatalf("choice %+v", choice)
 	}
-	if err := r.ups.Confirm(r.t.Context(), "FAKE-2", "other"); !server.NotFound.Of(err) {
+	if err := r.ups.Confirm(r.t.Context(), "FAKE-2", "other"); !app.NotFound.Of(err) {
 		t.Fatalf("err %v", err)
 	}
 	if err := r.ups.Confirm(r.t.Context(), "FAKE-2", choice.ID); err != nil {

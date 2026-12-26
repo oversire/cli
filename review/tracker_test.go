@@ -14,7 +14,6 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/review"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -44,7 +43,7 @@ func newWritesRig(t *testing.T) *writesRig {
 	}
 	p.loadItems()
 	e := review.NewFoldRig(t, "FAKE-2", "FAKE-3")
-	host := serveReviews(t, e, webserver.ReviewDeps{Acts: p.book}, server.Caller{Loopback: true}, nil)
+	host := serveReviews(t, e, webserver.ReviewDeps{Acts: p.book}, webserver.Caller{Loopback: true}, nil)
 	return &writesRig{pulls: p, e: e, base: "http://" + host}
 }
 

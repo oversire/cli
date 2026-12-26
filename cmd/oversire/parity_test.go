@@ -457,7 +457,7 @@ var routeRE = regexp.MustCompile(`^(GET|POST|PUT|PATCH|DELETE) /v1/\S*$`)
 const moduleRoot = "../.."
 
 // goLiterals gives the string literals of the non-test files of the module. It skips contract/ and
-// server/webrights.go, whose lists name routes but define none.
+// internal/server/webrights.go, whose lists name routes but define none.
 func goLiterals(t *testing.T) map[string]bool {
 	t.Helper()
 	lits := map[string]bool{}
@@ -472,7 +472,7 @@ func goLiterals(t *testing.T) map[string]bool {
 			}
 			return nil
 		}
-		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") || rel == filepath.Join("server", "webrights.go") {
+		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") || rel == filepath.Join("internal", "server", "webrights.go") {
 			return nil
 		}
 		f, err := parser.ParseFile(token.NewFileSet(), p, nil, parser.SkipObjectResolution)

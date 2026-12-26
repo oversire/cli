@@ -10,17 +10,17 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/server"
+	webserver "github.com/oversire/cli/internal/server"
 )
 
 func TestWebCommands(t *testing.T) {
 	seen := time.Date(2026, 12, 24, 11, 0, 0, 0, time.UTC)
 	var calls []string
-	stub := func(pattern string, answer any) server.Route {
-		return server.Route{Pattern: pattern, Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
+	stub := func(pattern string, answer any) webserver.Route {
+		return webserver.Route{Pattern: pattern, Access: webserver.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 			body, _ := io.ReadAll(r.Body)
 			calls = append(calls, strings.TrimSpace(r.Method+" "+r.URL.Path+" "+string(body)))
-			server.WriteJSON(w, http.StatusOK, answer)
+			webserver.WriteJSON(w, http.StatusOK, answer)
 		}}
 	}
 	c, out, _ := testCLI(t, "")

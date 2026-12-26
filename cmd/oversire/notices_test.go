@@ -23,15 +23,14 @@ import (
 	"github.com/oversire/cli/internal/notify/popover"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/server"
 )
 
 func TestNoticeCommands(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	srv := server.NewServer(config.ServeConfig{}, nil, nil, nil, nil, nil)
+	srv := webserver.NewServer(config.ServeConfig{}, nil, nil, nil, nil, nil)
 	now := func() time.Time { return time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC) }
 	var sent []string
-	srv.Handle(server.Route{Pattern: "POST /v1/sessions/{id}/resume", Access: server.Member, Handle: func(_ http.ResponseWriter, r *http.Request) {
+	srv.Handle(webserver.Route{Pattern: "POST /v1/sessions/{id}/resume", Access: webserver.Member, Handle: func(_ http.ResponseWriter, r *http.Request) {
 		sent = append(sent, r.URL.Path)
 	}})
 	needs := func(context.Context) work.NeedsList {
@@ -60,12 +59,12 @@ func TestNoticeCommands(t *testing.T) {
 		Keep: desk.Keep}, now)
 	same := func(h http.HandlerFunc) http.HandlerFunc { return h }
 	mux := http.NewServeMux()
-	for _, routes := range [][]server.Route{webserver.NoticeRoutes(desk, srv.Do, same), webserver.StatusLightRoutes(statusLight, same),
+	for _, routes := range [][]webserver.Route{webserver.NoticeRoutes(desk, srv.Do, same), webserver.StatusLightRoutes(statusLight, same),
 		webserver.PopoverRoutes(pop, same), webserver.NewHandoffs(now).Routes(),
 		webserver.NewOpenRoutes(openin.Folders{Machine: "mbp", GOOS: "plan9", Logs: t.TempDir()}).Routes()} {
 		for _, r := range routes {
 			mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
-				r.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true})))
+				r.Handle(w, req.WithContext(webserver.WithCaller(req.Context(), webserver.Caller{Loopback: true})))
 			})
 		}
 	}

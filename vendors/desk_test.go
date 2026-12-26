@@ -20,13 +20,13 @@ import (
 	"github.com/oversire/cli/internal/adapter/github"
 	"github.com/oversire/cli/internal/adapter/github/actions"
 	"github.com/oversire/cli/internal/adapter/plane"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/tracker/builtin"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -215,7 +215,7 @@ func (w *deskWorld) openDesk(providers *provider.Registry) {
 			step("forget", "plane:"+workspace)
 			return w.forget
 		},
-		Dropped: func(_ context.Context, _ server.Who, id wire.AccountID) error {
+		Dropped: func(_ context.Context, _ event.Actor, id wire.AccountID) error {
 			step("dropped", id.Provider+":"+id.ID)
 			return nil
 		},
@@ -247,7 +247,7 @@ func (c vcall) send(ctx context.Context, book *webserver.ActionBook) (wire.AppCa
 	if c.from != "mba" {
 		via = "cli@" + c.from
 	}
-	return book.Command(ctx, server.Who{Type: wire.ActorHuman, Via: via, Machine: c.from}, c.action,
+	return book.Command(ctx, event.Actor{Type: wire.ActorHuman, Via: via, Machine: c.from}, c.action,
 		wire.ActionRequest{Args: c.args, Agent: c.agent})
 }
 

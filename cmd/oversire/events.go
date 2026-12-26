@@ -19,7 +19,6 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/server"
 )
 
 const eventsUsage = `usage:
@@ -309,7 +308,7 @@ func (t *eventTail) socket(ctx context.Context) (connected bool, err error) {
 		done()
 		if err != nil {
 			var end websocket.CloseError
-			if errors.As(err, &end) && (end.Code == websocket.StatusPolicyViolation || end.Code == server.CloseRevoked) {
+			if errors.As(err, &end) && (end.Code == websocket.StatusPolicyViolation || end.Code == webserver.CloseRevoked) {
 				return true, &exitError{1, errors.New(end.Reason)}
 			}
 			return connected, fmt.Errorf("read the stream: %w", err)

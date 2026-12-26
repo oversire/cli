@@ -23,6 +23,7 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/internal/adapter/orca"
+	"github.com/oversire/cli/internal/core/event"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
@@ -30,7 +31,6 @@ import (
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -108,7 +108,7 @@ func (h *homeSettings) write(ctx context.Context) {
 }
 
 // dropAccount takes a removed tracker account out of the picked projects.
-func (h *homeSettings) dropAccount(ctx context.Context, who server.Who, id vendors.AccountID) error {
+func (h *homeSettings) dropAccount(ctx context.Context, who event.Actor, id vendors.AccountID) error {
 	if h.book.Unset() {
 		return nil
 	}

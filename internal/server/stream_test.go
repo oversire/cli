@@ -22,12 +22,12 @@ import (
 	"github.com/oversire/cli/internal/core/store"
 )
 
-type note struct {
+type noteEvent struct {
 	kind string
 	Text string `json:"text,omitempty"`
 }
 
-func (n note) Kind() string { return n.kind }
+func (n noteEvent) Kind() string { return n.kind }
 
 // home is a daemon with a stream on a real event log.
 type home struct {
@@ -76,7 +76,7 @@ func (h *home) emit(kind string, subjects ...event.Subject) {
 	h.t.Helper()
 	err := h.db.Tx(h.t.Context(), func(tx *store.Tx) error {
 		for _, s := range subjects {
-			if err := event.Emit(tx, note{kind: kind}, s); err != nil {
+			if err := event.Emit(tx, noteEvent{kind: kind}, s); err != nil {
 				return err
 			}
 		}
@@ -385,7 +385,7 @@ func TestStreamThinFrame(t *testing.T) {
 	p.send(`{"sub":["kind/*"]}`)
 	p.until("live:0")
 	err := h.db.Tx(t.Context(), func(tx *store.Tx) error {
-		return event.Emit(tx, note{kind: "turn.ended", Text: "hidden payload"},
+		return event.Emit(tx, noteEvent{kind: "turn.ended", Text: "hidden payload"},
 			event.Subject{ID: "t:1", Item: "X-1", Session: "s1", Summary: "hidden summary", Private: true})
 	})
 	if err != nil {

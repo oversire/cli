@@ -16,7 +16,7 @@ import (
 
 	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/server"
+	webserver "github.com/oversire/cli/internal/server"
 )
 
 func answerWith(app *fakeApp, status coreapp.AppCallStatus, summary, data string) {
@@ -494,7 +494,7 @@ func TestItemBatchCommand(t *testing.T) {
 		{"action":"item.attach","args":{"key":"@a","files":["note.txt"]}}]`)
 	c, out, _ := testCLI(t, "")
 	var sent string
-	app := appDaemon(t, c, server.Route{Pattern: "PUT /v1/item-files/{sha256}", Access: server.LoopbackOnly, Bytes: true,
+	app := appDaemon(t, c, webserver.Route{Pattern: "PUT /v1/item-files/{sha256}", Access: webserver.LoopbackOnly, Bytes: true,
 		Handle: func(w http.ResponseWriter, r *http.Request) {
 			b, _ := io.ReadAll(r.Body)
 			sent = r.PathValue("sha256") + " " + string(b)

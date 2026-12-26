@@ -40,7 +40,6 @@ import (
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/server"
 )
 
 const (
@@ -64,7 +63,7 @@ type aiServe struct {
 	logs       *ci.Logs
 	keeper     *fleet.Keeper
 	acts       *webserver.ActionBook
-	srv        *server.Server
+	srv        *webserver.Server
 }
 
 // serveAI adds the AI engine, its actions and its route. It gives the cause job of a failed run, and what the

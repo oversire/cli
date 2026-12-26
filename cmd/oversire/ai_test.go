@@ -12,8 +12,8 @@ import (
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/ai"
 	coreapp "github.com/oversire/cli/internal/core/app"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/usage"
-	"github.com/oversire/cli/server"
 )
 
 func TestAICommand(t *testing.T) {
@@ -49,7 +49,7 @@ func TestAICommand(t *testing.T) {
 				agentEnv(c, map[string]string{"CLAUDE_CODE_SESSION_ID": "s1"})
 			}
 			var keys []string
-			app := appDaemon(t, c, server.Route{Pattern: "PUT /v1/ai/key", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
+			app := appDaemon(t, c, webserver.Route{Pattern: "PUT /v1/ai/key", Access: webserver.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
 				b, _ := io.ReadAll(r.Body)
 				keys = append(keys, string(b))
 				w.WriteHeader(http.StatusNoContent)

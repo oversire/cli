@@ -15,11 +15,13 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/orders"
-	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/notify"
+	"github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 var orderAt = time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC)
@@ -29,7 +31,7 @@ const (
 	orderListed = "The allow list does not have the runtime oversire."
 )
 
-var orderRef = wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: "oversire", ID: "local"}, ID: "app/w"}, ID: "s-1"}
+var orderRef = session.SessionRef{Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: "oversire", ID: "local"}, ID: "app/w"}, ID: "s-1"}
 
 // orderStarts is a runtime that counts the orders. gate holds each order until it closes.
 type orderStarts struct {
@@ -41,7 +43,7 @@ type orderStarts struct {
 
 func (*orderStarts) Has(id string) bool { return id == "oversire" }
 
-func (s *orderStarts) Do(context.Context, wire.WorkOrder) (*wire.WorkOrderResult, error) {
+func (s *orderStarts) Do(context.Context, orders.WorkOrder) (*session.WorkOrderResult, error) {
 	s.mu.Lock()
 	s.n++
 	s.mu.Unlock()
@@ -49,7 +51,7 @@ func (s *orderStarts) Do(context.Context, wire.WorkOrder) (*wire.WorkOrderResult
 		s.entered <- struct{}{}
 		<-s.gate
 	}
-	return &wire.WorkOrderResult{Session: &orderRef, PaneKey: "s-1"}, nil
+	return &session.WorkOrderResult{Session: &orderRef, PaneKey: "s-1"}, nil
 }
 
 func (s *orderStarts) count() int {
@@ -61,23 +63,23 @@ func (s *orderStarts) count() int {
 // orderDeny is an allow list with no entry.
 type orderDeny struct{}
 
-func (orderDeny) Check(o wire.WorkOrder) error {
+func (orderDeny) Check(o orders.WorkOrder) error {
 	return errors.New("The allow list does not have the runtime " + o.Runtime + ".")
 }
 
 type orderJournal struct {
 	mu  sync.Mutex
-	res map[string]wire.Result
+	res map[string]orders.Result
 }
 
-func (j *orderJournal) Get(id string) (wire.Result, bool) {
+func (j *orderJournal) Get(id string) (orders.Result, bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	r, ok := j.res[id]
 	return r, ok
 }
 
-func (j *orderJournal) Put(r wire.Result, _ wire.Op) {
+func (j *orderJournal) Put(r orders.Result, _ session.Op) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	j.res[r.Order] = r
@@ -99,7 +101,7 @@ func (orderTokens) DeviceSeen(string)      {}
 // orderDaemon is mbp, the home of the group, with the real access rules in front of the order routes.
 type orderDaemon struct {
 	runner *orders.Runner
-	direct *webserver.DirectOrders
+	direct *server.DirectOrders
 	rts    *orderStarts
 	loop   http.Handler
 	tail   http.Handler
@@ -109,8 +111,8 @@ func newOrderDaemon(t *testing.T) *orderDaemon {
 	t.Helper()
 	g := &orderDaemon{rts: &orderStarts{}}
 	clock := func() time.Time { return orderAt }
-	g.runner = orders.NewRunner(g.rts, orderDeny{}, &orderJournal{res: map[string]wire.Result{}}, clock)
-	g.direct = webserver.NewDirectOrders(g.runner, clock, func() string { return "mbp" })
+	g.runner = orders.NewRunner(g.rts, orderDeny{}, &orderJournal{res: map[string]orders.Result{}}, clock)
+	g.direct = server.NewDirectOrders(g.runner, clock, func() string { return "mbp" })
 	g.direct.Log = slog.New(slog.DiscardHandler)
 	v := orderTokens{
 		"app":    {DeviceID: "a1", Name: "mba app", Kind: "app", Machine: "mba"},
@@ -118,11 +120,11 @@ func newOrderDaemon(t *testing.T) *orderDaemon {
 		"member": {DeviceID: "d1", Name: "mba", Kind: "daemon", Machine: "mba"},
 		"home":   {DeviceID: "d2", Name: "mbp", Kind: "daemon", Machine: "mbp"},
 	}
-	s := server.NewServer(config.ServeConfig{}, func() wire.DaemonInfo { return wire.DaemonInfo{Machine: "mbp"} }, v, nil, nil, nil)
+	s := server.NewServer(config.ServeConfig{}, func() notify.DaemonInfo { return notify.DaemonInfo{Machine: "mbp"} }, v, nil, nil, nil)
 	s.Log = slog.New(slog.DiscardHandler)
 	s.Browsers = orderTokens{
-		"full":   {DeviceID: "w1", Name: "phone", Access: wire.WebFull},
-		"answer": {DeviceID: "w2", Name: "tablet", Access: wire.WebAnswer},
+		"full":   {DeviceID: "w1", Name: "phone", Access: fleet.WebFull},
+		"answer": {DeviceID: "w2", Name: "tablet", Access: fleet.WebAnswer},
 	}
 	s.Handle(g.direct.Routes()...)
 	g.loop, g.tail = s.Listeners(netip.MustParseAddrPort(orderAddr).Addr())
@@ -152,19 +154,19 @@ func (g *orderDaemon) call(c orderCaller, method, path, body string) (int, strin
 
 // report puts a session with an open prompt and an open question, for the answer routes.
 func (g *orderDaemon) report() {
-	g.direct.Report(wire.RunnerSession{ID: "s-1", Runner: "mbp", Session: orderRef, Order: "wo-0", Agent: "claude",
-		State: wire.SessionWaitingPermission, StartedAt: orderAt, UpdatedAt: orderAt,
-		Permission: &wire.PermissionPrompt{ID: "p-1", Tool: "Bash", Text: "ls", ExpiresAt: orderAt.Add(time.Minute)},
-		Question:   &wire.RunnerQuestion{ID: "q-1", Round: 1, AskedAt: orderAt}})
+	g.direct.Report(session.RunnerSession{ID: "s-1", Runner: "mbp", Session: orderRef, Order: "wo-0", Agent: "claude",
+		State: session.SessionWaitingPermission, StartedAt: orderAt, UpdatedAt: orderAt,
+		Permission: &session.PermissionPrompt{ID: "p-1", Tool: "Bash", Text: "ls", ExpiresAt: orderAt.Add(time.Minute)},
+		Question:   &session.RunnerQuestion{ID: "q-1", Round: 1, AskedAt: orderAt}})
 }
 
-func orderWith(id string, p wire.Payload) wire.WorkOrder {
-	return wire.WorkOrder{ID: id, Runner: "mbp", Runtime: "oversire", Suggestion: id, CreatedAt: orderAt,
-		ExpiresAt: orderAt.Add(time.Hour), State: wire.StateQueued, Payload: p}
+func orderWith(id string, p session.Payload) orders.WorkOrder {
+	return orders.WorkOrder{ID: id, Runner: "mbp", Runtime: "oversire", Suggestion: id, CreatedAt: orderAt,
+		ExpiresAt: orderAt.Add(time.Hour), State: orders.StateQueued, Payload: p}
 }
 
-func orderStart() wire.Payload {
-	return wire.LaunchRequest{Repo: "/src/app", Agent: "claude", Prompt: "go"}
+func orderStart() session.Payload {
+	return session.LaunchRequest{Repo: "/src/app", Agent: "claude", Prompt: "go"}
 }
 
 // give sends one order of the op as c and tells what happens: "runs", "refused" (by the allow list),
@@ -177,20 +179,20 @@ func (g *orderDaemon) give(t *testing.T, c orderCaller, op string) string {
 	case "start":
 		body = orderWith("wo-1", orderStart())
 	case "send":
-		body = orderWith("wo-1", wire.SendPayload{Session: orderRef, Text: "go"})
+		body = orderWith("wo-1", session.SendPayload{Session: orderRef, Text: "go"})
 	case "stop":
-		body = orderWith("wo-1", wire.StopPayload{Session: orderRef})
+		body = orderWith("wo-1", session.StopPayload{Session: orderRef})
 	case "read":
-		body = orderWith("wo-1", wire.ReadPayload{Session: orderRef, Lines: 4})
+		body = orderWith("wo-1", session.ReadPayload{Session: orderRef, Lines: 4})
 	case "history":
-		body = orderWith("wo-1", wire.HistoryPayload{Session: orderRef})
+		body = orderWith("wo-1", session.HistoryPayload{Session: orderRef})
 	case "permission":
 		g.report()
 		path, ok, body = "/v1/runner-sessions/s-1/permission", http.StatusOK, map[string]any{"permission": "p-1", "allow": true}
 	case "answer":
 		g.report()
 		path, ok, body = "/v1/runner-sessions/s-1/answer", http.StatusOK,
-			wire.QuestionAnswer{ID: "q-1", Items: []wire.QuestionAnswerItem{{ID: "i-1", Choices: []string{"yes"}}}}
+			session.QuestionAnswer{ID: "q-1", Items: []session.QuestionAnswerItem{{ID: "i-1", Choices: []string{"yes"}}}}
 	}
 	b, err := json.Marshal(body)
 	if err != nil {
@@ -213,8 +215,8 @@ func (g *orderDaemon) give(t *testing.T, c orderCaller, op string) string {
 		return fmt.Sprintf("%d %s", code, e.Error)
 	}
 	var got struct {
-		ID    string         `json:"id"`
-		Order wire.WorkOrder `json:"order"`
+		ID    string           `json:"id"`
+		Order orders.WorkOrder `json:"order"`
 	}
 	if err := json.Unmarshal([]byte(answer), &got); err != nil {
 		t.Fatal(err, answer)
@@ -225,9 +227,9 @@ func (g *orderDaemon) give(t *testing.T, c orderCaller, op string) string {
 	}
 	res, found := g.runner.Result(id)
 	switch {
-	case found && res.State == wire.ResultDone && starts == 1:
+	case found && res.State == orders.ResultDone && starts == 1:
 		return "runs"
-	case found && res.State == wire.ResultFailed && res.Result.Error == orderListed && starts == 0:
+	case found && res.State == orders.ResultFailed && res.Result.Error == orderListed && starts == 0:
 		return "refused"
 	}
 	return fmt.Sprintf("%+v, %d starts", res, starts)
@@ -286,17 +288,17 @@ func TestOrderAccess(t *testing.T) {
 
 // The hub and the daemon itself give their orders with no request.
 func TestOrderAccessWithNoRequest(t *testing.T) {
-	for _, p := range []wire.Payload{orderStart(), wire.SendPayload{Session: orderRef}, wire.StopPayload{Session: orderRef},
-		wire.ReadPayload{Session: orderRef}, wire.HistoryPayload{Session: orderRef}} {
+	for _, p := range []session.Payload{orderStart(), session.SendPayload{Session: orderRef}, session.StopPayload{Session: orderRef},
+		session.ReadPayload{Session: orderRef}, session.HistoryPayload{Session: orderRef}} {
 		g := newOrderDaemon(t)
 		res, out := g.runner.Run(t.Context(), orderWith("wo-1", p), orders.Hooks{})
-		if out != orders.Ran || res.State != wire.ResultFailed || res.Result.Error != orderListed || g.rts.count() != 0 {
+		if out != orders.Ran || res.State != orders.ResultFailed || res.Result.Error != orderListed || g.rts.count() != 0 {
 			t.Errorf("hub %s: %v %+v, %d starts", p.Op(), out, res.Result, g.rts.count())
 		}
 	}
 	g := newOrderDaemon(t)
 	o := runtime.Order{ID: "step-1", ExpiresAt: orderAt.Add(time.Hour)}
-	if _, err := g.runner.Launch(t.Context(), "oversire", o, orderStart().(wire.LaunchRequest)); err != nil || g.rts.count() != 1 {
+	if _, err := g.runner.Launch(t.Context(), "oversire", o, orderStart().(session.LaunchRequest)); err != nil || g.rts.count() != 1 {
 		t.Errorf("the daemon itself: %v, %d starts", err, g.rts.count())
 	}
 }
@@ -311,7 +313,7 @@ func TestOrderThatRunsStartsOneAgent(t *testing.T) {
 		if hubFirst {
 			// The hub passes the allow list here only with the facts of a trusted caller: the daemon itself.
 			hub.Go(func() {
-				_, _ = g.runner.Launch(context.Background(), "oversire", runtime.Order{ID: "wo-1", ExpiresAt: orderAt.Add(time.Hour)}, orderStart().(wire.LaunchRequest))
+				_, _ = g.runner.Launch(context.Background(), "oversire", runtime.Order{ID: "wo-1", ExpiresAt: orderAt.Add(time.Hour)}, orderStart().(session.LaunchRequest))
 			})
 			<-g.rts.entered
 		}
@@ -328,7 +330,7 @@ func TestOrderThatRunsStartsOneAgent(t *testing.T) {
 		close(g.rts.gate)
 		g.direct.Wait()
 		hub.Wait()
-		if res, ok := g.runner.Result("wo-1"); !ok || res.State != wire.ResultDone || g.rts.count() != 1 {
+		if res, ok := g.runner.Result("wo-1"); !ok || res.State != orders.ResultDone || g.rts.count() != 1 {
 			t.Errorf("hub first %v: %+v, %d starts", hubFirst, res, g.rts.count())
 		}
 	}

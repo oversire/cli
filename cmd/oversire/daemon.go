@@ -22,8 +22,8 @@ import (
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/flow/worker"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -92,7 +92,7 @@ var clientTransport = func() http.RoundTripper {
 func (d daemonClient) authorize(req *http.Request) {
 	obs.Inject(req.Context(), req.Header)
 	if d.agent != "" {
-		req.Header.Set(server.AgentHeader, d.agent)
+		req.Header.Set(webserver.AgentHeader, d.agent)
 	}
 	if d.token != "" {
 		req.Header.Set("Authorization", "Bearer "+d.token)

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/server"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -435,7 +435,7 @@ func TestPutDaemon(t *testing.T) {
 
 func TestSourceMatchSkipsBrowsers(t *testing.T) {
 	src := Source{Loopback: true}
-	if !src.Match(server.Caller{Loopback: true}) || src.Match(server.Caller{Loopback: true, Kind: string(wire.DeviceWeb)}) {
+	if !src.Match(webserver.Caller{Loopback: true}) || src.Match(webserver.Caller{Loopback: true, Kind: string(wire.DeviceWeb)}) {
 		t.Fatal("a browser tab counts as the source app")
 	}
 }

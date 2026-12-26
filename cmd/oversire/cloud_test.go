@@ -26,14 +26,13 @@ import (
 	"github.com/oversire/cli/internal/adapter/hub"
 	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/fleet"
 
+	"github.com/oversire/cli/internal/core/event"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/server"
 )
 
 const loginAnswer = `{"url":"https://c.example","device":"0A1B2C3D4E5F6071","role":"client"}`
@@ -349,7 +348,7 @@ func TestCloudCommandsOfTheDaemon(t *testing.T) {
 		"cloud.repairHooks":  "cloud.repairHooks runs only from a CLI on mbp.",
 		"cloud.setRetention": "This Mac is not connected to the cloud.",
 	} {
-		res, err := acts.Command(context.Background(), server.Who{Type: event.ActorHuman, Via: "cli", Machine: "mba"}, id, coreapp.ActionRequest{Args: json.RawMessage(`{"hours":1}`)})
+		res, err := acts.Command(context.Background(), event.Actor{Type: event.ActorHuman, Via: "cli", Machine: "mba"}, id, coreapp.ActionRequest{Args: json.RawMessage(`{"hours":1}`)})
 		if err != nil || !strings.HasPrefix(res.Summary, want) {
 			t.Error(id, res.Summary, err)
 		}
@@ -412,7 +411,7 @@ func TestHintsAccountBeforePairing(t *testing.T) {
 	if got := next(); got != "account" {
 		t.Fatal(got)
 	}
-	if err := account.Logout(context.Background(), server.Who{Type: event.ActorHuman, Via: "cli"}); err != nil {
+	if err := account.Logout(context.Background(), event.Actor{Type: event.ActorHuman, Via: "cli"}); err != nil {
 		t.Fatal(err)
 	}
 	got := next()

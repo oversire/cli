@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/server"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 	_ "modernc.org/sqlite"
 )
@@ -51,7 +51,7 @@ type Source struct {
 }
 
 // Match tells if a connected caller is the app of the source. Device is the credential of the put request.
-func (src Source) Match(c server.Caller) bool {
+func (src Source) Match(c webserver.Caller) bool {
 	if src.Loopback {
 		return c.Loopback && !c.IsWeb()
 	}

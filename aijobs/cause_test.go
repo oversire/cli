@@ -11,12 +11,12 @@ import (
 
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/aijobs"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -92,7 +92,7 @@ func TestExplainRun(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := book.Edit(context.Background(), server.Who{Type: wire.ActorHuman}, settings.Engine, func(m map[string]any) error {
+			if _, err := book.Edit(context.Background(), event.Actor{Type: wire.ActorHuman}, settings.Engine, func(m map[string]any) error {
 				m["enabled"], m["baseURL"], m["model"] = tc.enabled, "http://ai.test", "m"
 				return nil
 			}); err != nil {

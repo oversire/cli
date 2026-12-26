@@ -9,7 +9,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/notify/notices"
 )
 
 // streamDial opens /v1/stream and reads the hello frame.
@@ -30,7 +31,7 @@ func streamDial(t *testing.T, base string, header http.Header) *websocket.Conn {
 
 func TestStreamRights(t *testing.T) {
 	w := newWeb(t)
-	w.v.callers["member"] = Caller{DeviceID: "D3", Name: "mini daemon", Kind: string(wire.DeviceDaemon), Machine: "mini"}
+	w.v.callers["member"] = Caller{DeviceID: "D3", Name: "mini daemon", Kind: string(fleet.DeviceDaemon), Machine: "mini"}
 	url := func(base string) string { return "ws" + strings.TrimPrefix(base, "http") + "/v1/stream" }
 	dialStream := func(base, host string, header http.Header) (int, *websocket.Conn) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -115,8 +116,8 @@ func TestStreamScreens(t *testing.T) {
 		t.Fatal(m)
 	}
 	for _, msg := range []any{
-		wire.NoticeRemovedFrame{Type: wire.FrameNoticeRemoved, IDs: []string{"n1"}},
-		wire.OpenRouteFrame{Type: wire.FrameOpenRoute, Open: wire.OpenRoute{ID: "o1"}},
+		notices.NoticeRemovedFrame{Type: notices.FrameNoticeRemoved, IDs: []string{"n1"}},
+		fleet.OpenRouteFrame{Type: fleet.FrameOpenRoute, Open: fleet.OpenRoute{ID: "o1"}},
 	} {
 		if !f.s.SendScreen(screens[1].ID, msg) {
 			t.Fatal("not sent")

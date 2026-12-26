@@ -9,12 +9,12 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/automation"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -41,8 +41,8 @@ func (r *flakyRig) run(id, sha, conclusion string, attempt int, ago time.Duratio
 func (r *flakyRig) job() *automation.Flaky {
 	return automation.NewFlaky(r.deps(), func() map[string][]wire.CIRun { return map[string][]wire.CIRun{flakyRepo: r.list} }, r.marks,
 		func(string, wire.CIRun) bool { return r.busy },
-		func(_ context.Context, who server.Who, a ci.RunAsk) (wire.CIActionResult, error) {
-			if who != (server.Who{Type: wire.ActorSystem, Name: "flaky", Via: "daemon"}) || a.Repo != flakyRepo || !a.Failed {
+		func(_ context.Context, who event.Actor, a ci.RunAsk) (wire.CIActionResult, error) {
+			if who != (event.Actor{Type: wire.ActorSystem, Name: "flaky", Via: "daemon"}) || a.Repo != flakyRepo || !a.Failed {
 				r.t.Errorf("re-run: %+v by %+v", a, who)
 			}
 			r.reruns = append(r.reruns, a.Run)
@@ -127,7 +127,7 @@ func TestFlaky(t *testing.T) {
 			r.look()
 		}},
 		{name: "the setting is off", run: func(r *flakyRig) {
-			_, err := r.settings.Edit(r.t.Context(), server.Who{Type: wire.ActorHuman}, settings.AIJobs, func(v map[string]any) error {
+			_, err := r.settings.Edit(r.t.Context(), event.Actor{Type: wire.ActorHuman}, settings.AIJobs, func(v map[string]any) error {
 				v["flaky"] = false
 				return nil
 			})

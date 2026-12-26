@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/usage"
-	"github.com/oversire/cli/server"
 )
 
 // tieDaemon answers the tie routes of OVERSIRE-930 and keeps the calls.
@@ -30,7 +30,7 @@ func (d *tieDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST /v1/spans/ties":
 		var req usage.AgentSpanTieRequest
 		json.NewDecoder(r.Body).Decode(&req)
-		d.bodies, d.agents = append(d.bodies, req), append(d.agents, r.Header.Get(server.AgentHeader))
+		d.bodies, d.agents = append(d.bodies, req), append(d.agents, r.Header.Get(webserver.AgentHeader))
 		res := usage.AgentSpanTieResult{Item: req.Item, Session: "9e4b2d61-0a7c-4f3e", Spans: 184, Usage: 61}
 		if req.Untie {
 			res.Item = "OVERSIRE-901"

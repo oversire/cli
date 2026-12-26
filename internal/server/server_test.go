@@ -21,22 +21,22 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/notify"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/vendors"
-	webui "github.com/oversire/cli/web"
-	"github.com/oversire/cli/wire"
 )
 
-type fakeSessions []wire.DaemonSession
+type fakeSessions []session.DaemonSession
 
-func (f fakeSessions) All() []wire.DaemonSession { return f }
-func (f fakeSessions) Get(id string) (wire.DaemonSession, bool) {
+func (f fakeSessions) All() []session.DaemonSession { return f }
+func (f fakeSessions) Get(id string) (session.DaemonSession, bool) {
 	for _, s := range f {
 		if s.ID == id {
 			return s, true
 		}
 	}
-	return wire.DaemonSession{}, false
+	return session.DaemonSession{}, false
 }
 
 type fakeVerifier struct {
@@ -60,12 +60,12 @@ func (f *fakeVerifier) DeviceSeen(id string) {
 type fakeHooks struct {
 	mu     sync.Mutex
 	calls  []string
-	answer wire.HookAnswer
+	answer session.HookAnswer
 }
 
-func (f *fakeHooks) Ingest(_ context.Context, harness string, call session.HookCall) (wire.HookAnswer, error) {
+func (f *fakeHooks) Ingest(_ context.Context, harness string, call session.HookCall) (session.HookAnswer, error) {
 	if harness == "bad" {
-		return wire.HookAnswer{}, errors.New("unknown harness")
+		return session.HookAnswer{}, errors.New("unknown harness")
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -73,7 +73,7 @@ func (f *fakeHooks) Ingest(_ context.Context, harness string, call session.HookC
 	return f.answer, nil
 }
 
-type fixture struct {
+type serverRig struct {
 	s     *Server
 	log   *vendors.Hints
 	v     *fakeVerifier
@@ -82,9 +82,9 @@ type fixture struct {
 	net   *httptest.Server // Tailscale listener
 }
 
-func newFixture(t *testing.T, withVerifier bool) *fixture {
+func newFixture(t *testing.T, withVerifier bool) *serverRig {
 	t.Helper()
-	f := &fixture{log: vendors.NewHints(10), hooks: &fakeHooks{}}
+	f := &serverRig{log: vendors.NewHints(10), hooks: &fakeHooks{}}
 	f.v = &fakeVerifier{callers: map[string]Caller{
 		"good": {DeviceID: "D1", Name: "mba app", Kind: "app", Machine: "mba"},
 		"cli":  {DeviceID: "D2", Name: "oversire CLI on mba", Kind: "cli", Machine: "mba"},
@@ -93,10 +93,10 @@ func newFixture(t *testing.T, withVerifier bool) *fixture {
 	if withVerifier {
 		v = f.v
 	}
-	info := func() wire.DaemonInfo {
-		return wire.DaemonInfo{Machine: "mbp", Version: "test", Contract: 1, Roles: []string{"serve"}, Group: "g1", Home: "mbp"}
+	info := func() notify.DaemonInfo {
+		return notify.DaemonInfo{Machine: "mbp", Version: "test", Contract: 1, Roles: []string{"serve"}, Group: "g1", Home: "mbp"}
 	}
-	ses := fakeSessions{{ID: "s1", Machine: "mbp", Runtime: "cli", Harness: "claude", State: wire.PhaseWorking}}
+	ses := fakeSessions{{ID: "s1", Machine: "mbp", Runtime: "cli", Harness: "claude", State: session.PhaseWorking}}
 	f.s = NewServer(config.ServeConfig{}, info, v, f.log, ses, f.hooks)
 	f.s.Log = discardLog()
 	var guarded http.Handler
@@ -115,13 +115,13 @@ func newFixture(t *testing.T, withVerifier bool) *fixture {
 
 func call(t *testing.T, method, url string, body string, header ...string) (int, []byte) {
 	t.Helper()
-	resp := send(t, method, url, body, header...)
+	resp := sendRequest(t, method, url, body, header...)
 	b, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, b
 }
 
-// send does a request with the header pairs and gives the answer. It follows no redirect.
-func send(t *testing.T, method, url string, body string, header ...string) *http.Response {
+// sendRequest does a request with the header pairs and gives the answer. It follows no redirect.
+func sendRequest(t *testing.T, method, url string, body string, header ...string) *http.Response {
 	t.Helper()
 	req, err := http.NewRequest(method, url, strings.NewReader(body))
 	if err != nil {
@@ -192,7 +192,7 @@ func TestRouteTable(t *testing.T) {
 }
 
 // loopbackRoute adds a LoopbackOnly route that answers with its caller.
-func (f *fixture) loopbackRoute() {
+func (f *serverRig) loopbackRoute() {
 	f.s.Handle(Route{Pattern: "POST /v1/local", Access: LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
 		c, _ := CallerFrom(r.Context())
 		WriteJSON(w, 200, map[string]any{"device": c.DeviceID, "loopback": c.Loopback, "local": c.Local()})
@@ -408,15 +408,15 @@ func TestTailnetAuth(t *testing.T) {
 		t.Fatal("revoked:", code)
 	}
 	f.v.callers["good"] = Caller{DeviceID: "D1", Loopback: true}
-	var d wire.DaemonInfo
+	var d notify.DaemonInfo
 	_, b := call(t, "GET", f.net.URL+"/v1/whoami", "", "Authorization", "Bearer good")
-	json.Unmarshal(b, &d)
+	_ = json.Unmarshal(b, &d)
 	if d.Device != "D1" || d.Machine != "mbp" {
 		t.Fatalf("%s", b)
 	}
 	_, b = call(t, "GET", f.net.URL+"/v1/whoami", "")
-	d = wire.DaemonInfo{}
-	json.Unmarshal(b, &d)
+	d = notify.DaemonInfo{}
+	_ = json.Unmarshal(b, &d)
 	if d.Device != "" {
 		t.Fatalf("whoami without a credential: %s", b)
 	}
@@ -439,19 +439,19 @@ func TestNoGroup(t *testing.T) {
 
 func TestRoutes(t *testing.T) {
 	f := newFixture(t, true)
-	f.log.Append(wire.ProviderEvent{ID: "e1", Schema: 1})
-	f.log.Append(wire.ProviderEvent{ID: "e2", Schema: 1})
+	f.log.Append(vendors.ProviderEvent{ID: "e1", Schema: 1})
+	f.log.Append(vendors.ProviderEvent{ID: "e2", Schema: 1})
 
-	var info wire.DaemonInfo
+	var info notify.DaemonInfo
 	_, b := call(t, "GET", f.loop.URL+"/v1/whoami", "")
-	json.Unmarshal(b, &info)
+	_ = json.Unmarshal(b, &info)
 	if info.Machine != "mbp" || info.Group != "g1" || info.Listen.Loopback != "127.0.0.1:"+strconv.Itoa(f.s.port) || info.Device != "" {
 		t.Fatalf("whoami %s", b)
 	}
 
-	var page wire.EventsPage
+	var page vendors.EventsPage
 	_, b = call(t, "GET", f.loop.URL+"/v1/events?after=1&limit=10&schema=1", "")
-	json.Unmarshal(b, &page)
+	_ = json.Unmarshal(b, &page)
 	if len(page.Events) != 1 || page.Events[0].ID != "e2" || page.Head != 2 || page.Next != 2 {
 		t.Fatalf("events %s", b)
 	}
@@ -459,7 +459,7 @@ func TestRoutes(t *testing.T) {
 		t.Fatal("schema 9:", code)
 	}
 	_, b = call(t, "GET", f.loop.URL+"/v1/events?limit=1", "")
-	json.Unmarshal(b, &page)
+	_ = json.Unmarshal(b, &page)
 	if len(page.Events) != 1 || !page.More {
 		t.Fatalf("limit %s", b)
 	}
@@ -476,8 +476,8 @@ func TestRoutes(t *testing.T) {
 	}
 
 	_, b = call(t, "GET", f.loop.URL+"/v1/sessions", "")
-	var sp wire.DaemonSessionsPage
-	json.Unmarshal(b, &sp)
+	var sp session.DaemonSessionsPage
+	_ = json.Unmarshal(b, &sp)
 	if len(sp.Sessions) != 1 || sp.Sessions[0].ID != "s1" {
 		t.Fatalf("sessions %s", b)
 	}
@@ -492,7 +492,7 @@ func TestRoutes(t *testing.T) {
 	f.s.started = time.Now().Add(-90 * time.Second)
 	var h Health
 	_, b = call(t, "GET", f.loop.URL+"/v1/health", "")
-	json.Unmarshal(b, &h)
+	_ = json.Unmarshal(b, &h)
 	if !h.OK || h.Uptime < 89 || h.Sources.Hub != "failed: refused" || h.Sources.Hooks != "live" {
 		t.Fatalf("health %s", b)
 	}
@@ -517,7 +517,7 @@ func dial(t *testing.T, base string, header http.Header) *websocket.Conn {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { conn.CloseNow() })
+	t.Cleanup(func() { _ = conn.CloseNow() })
 	return conn
 }
 
@@ -567,7 +567,7 @@ func TestShimSocket(t *testing.T) {
 	}
 
 	// A row of the events tells the shim nothing.
-	f.log.Append(wire.ProviderEvent{ID: "e1", Schema: 1})
+	f.log.Append(vendors.ProviderEvent{ID: "e1", Schema: 1})
 	f.s.NotifyShim(map[string]string{"type": "group"})
 	for _, c := range []*websocket.Conn{local, remote} {
 		if m := read(t, c); m != `{"type":"group"}` {
@@ -680,7 +680,7 @@ func (s staticAddrs) Addrs(context.Context) ([]netip.Addr, error) { return s, ni
 func TestRun(t *testing.T) {
 	port := freePort(t)
 	off := false
-	s := NewServer(config.ServeConfig{Port: port, Tailscale: &off}, func() wire.DaemonInfo { return wire.DaemonInfo{Machine: "mbp"} },
+	s := NewServer(config.ServeConfig{Port: port, Tailscale: &off}, func() notify.DaemonInfo { return notify.DaemonInfo{Machine: "mbp"} },
 		nil, vendors.NewHints(10), fakeSessions{}, nil)
 	s.Log = discardLog()
 	s.tailnet = staticAddrs{netip.MustParseAddr("127.0.0.1")} // unused: Tailscale is off
@@ -732,8 +732,8 @@ func TestCallerTrusted(t *testing.T) {
 		want bool
 	}{
 		{"loopback", Caller{Loopback: true}, true},
-		{"app", Caller{DeviceID: "a-1", Kind: string(wire.DeviceApp), Machine: "mba"}, true},
-		{"daemon", Caller{DeviceID: "d-1", Kind: string(wire.DeviceDaemon), Machine: "mba"}, false},
+		{"app", Caller{DeviceID: "a-1", Kind: string(fleet.DeviceApp), Machine: "mba"}, true},
+		{"daemon", Caller{DeviceID: "d-1", Kind: string(fleet.DeviceDaemon), Machine: "mba"}, false},
 		{"no caller", Caller{}, false},
 	}
 	for _, c := range cases {
@@ -748,17 +748,17 @@ func TestCallerTrusted(t *testing.T) {
 
 func TestHookRouteWritesTheAnswer(t *testing.T) {
 	f := newFixture(t, true)
-	f.hooks.answer = wire.HookAnswer{Limited: true, Resume: &wire.ResumeOrder{ID: "p1", SessionID: "ses_1", Text: "continue", Go: true}}
+	f.hooks.answer = session.HookAnswer{Limited: true, Resume: &session.ResumeOrder{ID: "p1", SessionID: "ses_1", Text: "continue", Go: true}}
 	body, _ := json.Marshal(session.HookCall{Payload: json.RawMessage(`{}`)})
 	code, b := call(t, "POST", f.loop.URL+"/v1/hooks/opencode", string(body), "Content-Type", jsonCT)
 	if code != http.StatusOK {
 		t.Fatalf("%d %s", code, b)
 	}
-	var got wire.HookAnswer
+	var got session.HookAnswer
 	if err := json.Unmarshal(b, &got); err != nil || !got.Limited || got.Resume == nil || !got.Resume.Go || got.Resume.ID != "p1" {
 		t.Fatalf("answer %s", b)
 	}
-	f.hooks.answer = wire.HookAnswer{}
+	f.hooks.answer = session.HookAnswer{}
 	code, b = call(t, "POST", f.loop.URL+"/v1/hooks/opencode", string(body), "Content-Type", jsonCT)
 	if code != http.StatusOK || strings.TrimSpace(string(b)) != "{}" {
 		t.Fatalf("%d %s", code, b)
@@ -768,27 +768,27 @@ func TestHookRouteWritesTheAnswer(t *testing.T) {
 func TestSessionListLowersLimitedForOldReaders(t *testing.T) {
 	f := newFixture(t, true)
 	resets := time.Date(2026, 12, 20, 17, 44, 3, 0, time.UTC)
-	f.s.sessions = fakeSessions{{ID: "s1", Machine: "mbp", Runtime: "cli", Harness: "opencode", State: wire.PhaseLimited, Cwd: "/work",
-		Limit: &wire.SessionLimit{Provider: "zai-coding-plan", Code: "1308", ResetsAt: &resets, Resume: wire.LimitPlanned, InRow: 0, Cap: 3}}}
+	f.s.sessions = fakeSessions{{ID: "s1", Machine: "mbp", Runtime: "cli", Harness: "opencode", State: session.PhaseLimited, Cwd: "/work",
+		Limit: &session.SessionLimit{Provider: "zai-coding-plan", Code: "1308", ResetsAt: &resets, Resume: session.LimitPlanned, InRow: 0, Cap: 3}}}
 	for _, scheme := range []string{"", "?schema=2"} {
 		code, b := call(t, "GET", f.loop.URL+"/v1/sessions"+scheme, "")
-		var page wire.DaemonSessionsPage
+		var page session.DaemonSessionsPage
 		if code != 200 || json.Unmarshal(b, &page) != nil || len(page.Sessions) != 1 {
 			t.Fatalf("%s: %d %s", scheme, code, b)
 		}
 		s := page.Sessions[0]
-		if s.State != wire.PhaseDone || s.Reason != wire.ReasonError || s.Limit == nil || s.Limit.Provider != "zai-coding-plan" {
+		if s.State != session.PhaseDone || s.Reason != session.ReasonError || s.Limit == nil || s.Limit.Provider != "zai-coding-plan" {
 			t.Fatalf("%s: %+v", scheme, s)
 		}
 		code, b = call(t, "GET", f.loop.URL+"/v1/sessions/s1"+scheme, "")
-		var one wire.DaemonSession
-		if code != 200 || json.Unmarshal(b, &one) != nil || one.State != wire.PhaseDone || one.Reason != wire.ReasonError {
+		var one session.DaemonSession
+		if code != 200 || json.Unmarshal(b, &one) != nil || one.State != session.PhaseDone || one.Reason != session.ReasonError {
 			t.Fatalf("single %s: %d %s", scheme, code, b)
 		}
 	}
 	code, b := call(t, "GET", f.loop.URL+"/v1/sessions?schema=3", "")
-	var page wire.DaemonSessionsPage
-	if code != 200 || json.Unmarshal(b, &page) != nil || len(page.Sessions) != 1 || page.Sessions[0].State != wire.PhaseLimited {
+	var page session.DaemonSessionsPage
+	if code != 200 || json.Unmarshal(b, &page) != nil || len(page.Sessions) != 1 || page.Sessions[0].State != session.PhaseLimited {
 		t.Fatalf("schema 3: %d %s", code, b)
 	}
 	code, _ = call(t, "GET", f.loop.URL+"/v1/sessions/s1?schema=3", "")
@@ -806,7 +806,7 @@ func TestSessionListLowersLimitedForOldReaders(t *testing.T) {
 func TestWebMount(t *testing.T) {
 	f := newFixture(t, true)
 	port := strconv.Itoa(f.s.port)
-	f.s.HandleWeb([]string{"/ui/", "/{$}"}, webui.NewHandler(fstest.MapFS{"index.html": {Data: []byte("app")}}, f.s.PageOrigin))
+	f.s.HandleWeb([]string{"/ui/", "/{$}"}, NewWebApp(fstest.MapFS{"index.html": {Data: []byte("app")}}, f.s.PageOrigin))
 	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	get := func(url string, header ...string) int {
 		req, err := http.NewRequest("GET", url, nil)

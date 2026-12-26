@@ -14,3 +14,17 @@ type Screen struct {
 	Stream  bool // a page on /v1/stream: it takes no status light
 	Viewer  Viewer
 }
+
+// FrameClient is the type of a ClientState.
+const FrameClient = "client"
+
+// The message of a client on GET /v1/connect. A page sends it on GET /v1/stream. notices: the client can show a
+// notice now. links: the client takes openRoute. idle: the seconds since the last input of the user.
+//
+//contract:notice
+type ClientState struct {
+	Type    string `json:"type" contract:"const=client"`
+	Notices bool   `json:"notices"`
+	Links   bool   `json:"links"`
+	Idle    int    `json:"idle" contract:"minimum=0"`
+}

@@ -25,7 +25,6 @@ import (
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/gitwatch"
 	"github.com/oversire/cli/internal/code/review"
-	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/cleanup"
@@ -35,6 +34,7 @@ import (
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/tracker/work"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/flow/automation"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
@@ -43,7 +43,6 @@ import (
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -63,7 +62,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	}
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	must(err)
-	quiet, person := slog.New(slog.DiscardHandler), server.Who{Type: event.ActorHuman, Via: "cli", Machine: "mbp"}
+	quiet, person := slog.New(slog.DiscardHandler), event.Actor{Type: event.ActorHuman, Via: "cli", Machine: "mbp"}
 	device := func() string { return "mbp" }
 
 	// The workspace has a clean worktree of FAKE-1, which is done.
@@ -106,14 +105,14 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	mux := http.NewServeMux()
 	for _, route := range webserver.NewRunbookRuns(engine, device).Routes() {
 		mux.HandleFunc(route.Pattern, func(w http.ResponseWriter, req *http.Request) {
-			route.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true})))
+			route.Handle(w, req.WithContext(webserver.WithCaller(req.Context(), webserver.Caller{Loopback: true})))
 		})
 	}
 	mux.HandleFunc("GET /v1/sessions", func(w http.ResponseWriter, _ *http.Request) {
-		server.WriteJSON(w, http.StatusOK, session.DaemonSessionsPage{Sessions: []session.DaemonSession{}})
+		webserver.WriteJSON(w, http.StatusOK, session.DaemonSessionsPage{Sessions: []session.DaemonSession{}})
 	})
 	mux.HandleFunc("GET /v1/runtimes", func(w http.ResponseWriter, _ *http.Request) {
-		server.WriteJSON(w, http.StatusOK, session.DaemonRuntimesPage{Runtimes: []session.DaemonRuntime{{ID: "orca", Reachable: true}}})
+		webserver.WriteJSON(w, http.StatusOK, session.DaemonRuntimesPage{Runtimes: []session.DaemonRuntime{{ID: "orca", Reachable: true}}})
 	})
 	mux.HandleFunc("GET /v1/workspaces", func(w http.ResponseWriter, _ *http.Request) {
 		page := session.DaemonWorkspacesPage{}
@@ -121,11 +120,11 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 			page.Workspaces = []session.DaemonWorkspace{{ID: "w1", Runtime: "orca", Repo: "fake", Path: worktree, Name: "fake-1",
 				Kind: session.KindWorktree, Branch: "fake-1"}}
 		}
-		server.WriteJSON(w, http.StatusOK, page)
+		webserver.WriteJSON(w, http.StatusOK, page)
 	})
 	mux.HandleFunc("DELETE /v1/workspaces/{id}", func(w http.ResponseWriter, _ *http.Request) {
 		git("worktree", "remove", worktree)
-		server.WriteJSON(w, http.StatusOK, session.WorkspaceRemoval{})
+		webserver.WriteJSON(w, http.StatusOK, session.WorkspaceRemoval{})
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
@@ -164,7 +163,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	index := binding.NewIndex("mbp", nil)
 	binder := binding.NewBinder(binding.Options{Index: index, Settings: set, Now: time.Now,
 		Records: fleet.NewCollection[binding.WorktreeBinding](oplog, binding.CollectionWorktreeBindings, device),
-		Rows:    func(context.Context, server.Who, event.Draft) error { return nil }})
+		Rows:    func(context.Context, event.Actor, event.Draft) error { return nil }})
 	desk := launch.NewDesk(launch.Options{Board: board, Settings: set, Agents: agents.NewCatalog(oplog, nil, writer, device, time.Now),
 		Binder: binder, Bindings: index, Group: machines, Links: fleet.NewCollection[launch.AgentLink](oplog, wire.CollectionAgentLinks, device),
 		Now: time.Now})

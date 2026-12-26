@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/usage"
-	"github.com/oversire/cli/server"
 )
 
 // spanSink keeps the span reports that a fake daemon gets. status 0 answers 202.
@@ -36,14 +36,14 @@ func (s *spanSink) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	status := s.status
 	s.mu.Unlock()
 	if status != 0 {
-		server.WriteError(w, status, "no")
+		webserver.WriteError(w, status, "no")
 		return
 	}
-	server.WriteJSON(w, http.StatusAccepted, map[string]int{"accepted": 1})
+	webserver.WriteJSON(w, http.StatusAccepted, map[string]int{"accepted": 1})
 }
 
-func (s *spanSink) route() server.Route {
-	return server.Route{Pattern: "POST /v1/spans", Access: server.LoopbackOnly, Handle: s.ServeHTTP}
+func (s *spanSink) route() webserver.Route {
+	return webserver.Route{Pattern: "POST /v1/spans", Access: webserver.LoopbackOnly, Handle: s.ServeHTTP}
 }
 
 func (s *spanSink) reports() []usage.AgentSpanReport {

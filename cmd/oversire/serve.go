@@ -8,7 +8,6 @@ import (
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/code/review"
-	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/automation"
 	"github.com/oversire/cli/internal/flow/launch"
@@ -48,6 +47,7 @@ import (
 	"github.com/oversire/cli/internal/adapter/orca"
 	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/checks/verify"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/flow/pace"
 	"github.com/oversire/cli/internal/flow/snap"
@@ -66,7 +66,6 @@ import (
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/server"
 )
 
 // named is a part of the serve role with its name in the order lists.
@@ -137,7 +136,7 @@ type parts struct {
 	spool     string
 
 	// buildFleet
-	tailnet  *server.Tailnet
+	tailnet  *webserver.Tailnet
 	goos     string
 	store    *fleet.Roster
 	noHome   string
@@ -203,7 +202,7 @@ type parts struct {
 	alertReporter *alerts.Reporter
 
 	// buildServer
-	srv        *server.Server
+	srv        *webserver.Server
 	eventSpool *events.Spool
 	browsers   *webserver.WebSessions
 	https      *webserver.HTTPS
@@ -417,7 +416,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			if err := p.runbookBooks.Seed(ctx); err != nil {
 				c.log.Warn("runbooks: seed the defaults", "err", err)
 			}
-			if err := p.prefs.book.RenewPrompts(ctx, server.Who{Type: event.ActorSystem, Machine: cfg.Machine()}); err != nil {
+			if err := p.prefs.book.RenewPrompts(ctx, event.Actor{Type: event.ActorSystem, Machine: cfg.Machine()}); err != nil {
 				c.log.Warn("settings: renew the default prompts", "err", err)
 			}
 		}}}

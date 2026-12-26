@@ -123,7 +123,7 @@ A session works only on the home. It ends after 90 days with no use. When the ho
 | Session stream | Read and type | Read only |
 | Host-only routes | Read the vendors again, remove a browser, change the access of a browser | None: 404 |
 
-The daemon checks the rights on each route and on each socket. No browser calls the protocol routes of the shims, the daemons and the hub, or `POST /v1/agent-secrets/resolve`: they give 404, also on loopback. The lists are in `server/webrights.go`.
+The daemon checks the rights on each route and on each socket. No browser calls the protocol routes of the shims, the daemons and the hub, or `POST /v1/agent-secrets/resolve`: they give 404, also on loopback. The lists are in `internal/server/webrights.go`.
 
 ### Rules of a browser request
 

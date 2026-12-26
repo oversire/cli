@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/server"
 )
 
 func TestItemCatchUp(t *testing.T) {
@@ -17,7 +17,7 @@ func TestItemCatchUp(t *testing.T) {
 	var calls []string
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls = append(calls, r.Method+" "+r.URL.Path)
-		server.WriteJSON(w, http.StatusOK, work.CatchUp{
+		webserver.WriteJSON(w, http.StatusOK, work.CatchUp{
 			Now:    &work.CatchNow{Mark: work.CatchYours, Key: "A-2", Text: "Your turn: 2: code review · not merged", Since: at},
 			Board:  []work.CatchRow{{Key: "A-2", Title: "Docs", Mark: work.CatchYours, Note: "code review · not merged"}},
 			Since:  &at,

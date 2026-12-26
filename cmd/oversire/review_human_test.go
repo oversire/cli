@@ -15,8 +15,8 @@ import (
 	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/notify"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/server"
 )
 
 // reviewReadyGroup makes the group APP-1 and hands it off, so that the daemon knows its review.
@@ -293,7 +293,7 @@ func reviewWire(t *testing.T, c *cli, home string) *[]string {
 		call := r.Method + " " + r.URL.RequestURI()
 		if r.Method != http.MethodGet {
 			body, _ := io.ReadAll(r.Body)
-			call += " [" + r.Header.Get(server.AgentHeader) + "] " + strings.TrimSpace(string(body))
+			call += " [" + r.Header.Get(webserver.AgentHeader) + "] " + strings.TrimSpace(string(body))
 		}
 		*calls = append(*calls, call)
 		var out any = review.ReviewDetail{

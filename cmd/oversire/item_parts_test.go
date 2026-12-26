@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	coreapp "github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/server"
+	webserver "github.com/oversire/cli/internal/server"
 )
 
 func TestItemPartCommands(t *testing.T) {
@@ -99,9 +99,9 @@ func TestItemOldAddress(t *testing.T) {
 
 func TestItemAttachmentGet(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	appDaemon(t, c, server.Route{Pattern: "GET /v1/item-files/{id}", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
+	appDaemon(t, c, webserver.Route{Pattern: "GET /v1/item-files/{id}", Access: webserver.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("id") != "f1" || r.URL.Query().Get("key") != "FAKE-1" {
-			server.WriteError(w, http.StatusNotFound, "This item has no file with that id.")
+			webserver.WriteError(w, http.StatusNotFound, "This item has no file with that id.")
 			return
 		}
 		io.WriteString(w, "bytes")

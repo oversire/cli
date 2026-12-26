@@ -20,10 +20,10 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/adapter/hub"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -37,7 +37,7 @@ const (
 	tokenR       = "token-of-r-secret"
 )
 
-var person = server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}
+var person = event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}
 
 // fakeCloud is the cloud Worker: the discovery, the pairing and the routes of a client.
 type fakeCloud struct {
@@ -152,7 +152,7 @@ func newRig(t *testing.T) *rig {
 // run runs an action as a command of a person on this machine.
 func (r *rig) run(id, args string) wire.AppCallResult {
 	r.t.Helper()
-	res, err := r.acts.Command(context.Background(), server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args)})
+	res, err := r.acts.Command(context.Background(), event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args)})
 	return r.answered(res, err)
 }
 
@@ -176,7 +176,7 @@ func (r *rig) hand(hubURL, device, token string, header ...string) (int, string)
 	body, _ := json.Marshal(wire.CloudHandover{Hub: hubURL, Device: device, Token: token, On: true})
 	req := httptest.NewRequest(http.MethodPut, "/v1/cloud/account", bytes.NewReader(body))
 	if len(header) > 0 {
-		req.Header.Set(server.AgentHeader, header[0])
+		req.Header.Set(webserver.AgentHeader, header[0])
 	}
 	w := httptest.NewRecorder()
 	webserver.CloudRoutes(r.account)[0].Handle(w, req)
@@ -343,11 +343,11 @@ func TestAccount(t *testing.T) {
 func TestAccountAccess(t *testing.T) {
 	r := newRig(t)
 	for id, args := range map[string]string{"cloud.login": `{"url":"x","credential":"y"}`, "cloud.logout": `{}`, "cloud.setEnabled": `{"on":true}`, "cloud.runnerCode": `{}`} {
-		agent, err := r.acts.Command(context.Background(), server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args), Agent: "claude s"})
+		agent, err := r.acts.Command(context.Background(), event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args), Agent: "claude s"})
 		if got := r.answered(agent, err).Summary; got != "An agent cannot run "+id+". Ask the user to run it." {
 			t.Error(got)
 		}
-		cli, err := r.acts.Command(context.Background(), server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mba"}, id, wire.ActionRequest{Args: json.RawMessage(args)})
+		cli, err := r.acts.Command(context.Background(), event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mba"}, id, wire.ActionRequest{Args: json.RawMessage(args)})
 		if got := r.answered(cli, err).Summary; got != id+" runs only from a CLI on mbp." {
 			t.Error(got)
 		}

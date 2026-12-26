@@ -19,8 +19,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/launch"
 	"github.com/oversire/cli/internal/flow/orders"
@@ -31,12 +33,10 @@ import (
 	"github.com/oversire/cli/internal/tracker/work"
 	engine "github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/mirror"
-	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -117,7 +117,7 @@ func (j *journal) Put(r wire.Result, _ wire.Op) {
 func (*journal) MarkSent(string) {}
 
 // serve starts a daemon that sees each request as one of caller.
-func serve(t *testing.T, machine string, caller server.Caller) *daemon {
+func serve(t *testing.T, machine string, caller webserver.Caller) *daemon {
 	t.Helper()
 	d := &daemon{}
 	book := sessionbook.NewBook(machine, filepath.Join(t.TempDir(), "sessions.json"), engine.NewHints(10), clock)
@@ -128,24 +128,24 @@ func serve(t *testing.T, machine string, caller server.Caller) *daemon {
 	for _, r := range direct.Routes() {
 		mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
 			if d.old && req.Method == http.MethodPost {
-				server.WriteError(w, http.StatusForbidden, "A daemon cannot give an order.")
+				webserver.WriteError(w, http.StatusForbidden, "A daemon cannot give an order.")
 				return
 			}
-			r.Handle(w, req.WithContext(server.WithCaller(req.Context(), caller)))
+			r.Handle(w, req.WithContext(webserver.WithCaller(req.Context(), caller)))
 		})
 	}
 	mux.HandleFunc("GET /v1/runtimes", func(w http.ResponseWriter, _ *http.Request) {
-		server.WriteJSON(w, http.StatusOK, wire.DaemonRuntimesPage{Runtimes: []wire.DaemonRuntime{
+		webserver.WriteJSON(w, http.StatusOK, wire.DaemonRuntimesPage{Runtimes: []wire.DaemonRuntime{
 			{ID: "oversire", Reachable: true, Capabilities: []string{"workspaces", "agentKinds"}}}})
 	})
 	mux.HandleFunc("POST /v1/files", func(w http.ResponseWriter, req *http.Request) {
 		var body wire.WorkspaceFiles
 		json.NewDecoder(req.Body).Decode(&body)
 		d.did("file %s %s", body.Files[0].Name, body.Files[0].Data)
-		server.WriteJSON(w, http.StatusOK, wire.WorkspaceFilesResult{Paths: []string{"/up/" + body.Files[0].Name}})
+		webserver.WriteJSON(w, http.StatusOK, wire.WorkspaceFilesResult{Paths: []string{"/up/" + body.Files[0].Name}})
 	})
 	mux.HandleFunc("GET /v1/sessions", func(w http.ResponseWriter, _ *http.Request) {
-		server.WriteJSON(w, http.StatusOK, wire.DaemonSessionsPage{Sessions: d.live})
+		webserver.WriteJSON(w, http.StatusOK, wire.DaemonSessionsPage{Sessions: d.live})
 	})
 	d.talk(mux)
 	srv := httptest.NewServer(mux)
@@ -243,8 +243,8 @@ func newRig(t *testing.T) *rig {
 		}
 	}
 	dir := t.TempDir()
-	r := &rig{t: t, rows: &rows{}, self: serve(t, "mbp", server.Caller{Loopback: true}),
-		mini: serve(t, "mini", server.Caller{Kind: string(wire.DeviceDaemon), Machine: "mbp"}), gone: &daemon{},
+	r := &rig{t: t, rows: &rows{}, self: serve(t, "mbp", webserver.Caller{Loopback: true}),
+		mini: serve(t, "mini", webserver.Caller{Kind: string(wire.DeviceDaemon), Machine: "mbp"}), gone: &daemon{},
 		tracker: providertest.NewFakeTracker(), files: filepath.Join(dir, "files")}
 
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), clock)
@@ -276,7 +276,7 @@ func newRig(t *testing.T) *rig {
 		{Name: "bad", CLI: "claude", Command: "claude | tee log"},
 		{Name: "there", CLI: "codex", RunsOn: []string{"mini"}},
 	} {
-		_, err := catalog.Put(context.Background(), def, server.Who{Type: wire.ActorHuman})
+		_, err := catalog.Put(context.Background(), def, event.Actor{Type: wire.ActorHuman})
 		must(err)
 	}
 
@@ -285,7 +285,7 @@ func newRig(t *testing.T) *rig {
 	must(err)
 	self.Port, err = strconv.Atoi(port)
 	must(err)
-	machines := fleet.NewRoster(filepath.Join(dir, "group.json"), &secrets{}, peertest.Remote{}, nil)
+	machines := fleet.NewRoster(filepath.Join(dir, "group.json"), &secrets{}, peer.New(http.DefaultClient), nil)
 	must(machines.EnsureCreated(self))
 	must(machines.Adopt(wire.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: wire.Group{ID: "g1", Home: "mbp",
 		Members: []wire.GroupMember{self, {Machine: "mini", Host: r.mini.url, Roles: []string{"serve"}},
@@ -303,7 +303,7 @@ func newRig(t *testing.T) *rig {
 			return wire.VendorRefreshAnswer{}, nil
 		}})
 	binder := binding.NewBinder(binding.Options{Index: index, Settings: r.set, Now: clock, Records: r.bindings,
-		Rows: func(context.Context, server.Who, wire.EventDraft) error { return nil }})
+		Rows: func(context.Context, event.Actor, wire.EventDraft) error { return nil }})
 	r.acts = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	desk := launch.NewDesk(launch.Options{Board: board, Settings: r.set, Agents: catalog, Binder: binder, Bindings: index, Group: machines, Links: r.links,
 		Acts: r.acts, Files: r.files, Now: clock, PlanBook: func(string) (wire.Runbook, error) {
@@ -321,7 +321,7 @@ func newRig(t *testing.T) *rig {
 
 func (r *rig) edit(s settings.Section, change func(map[string]any)) {
 	r.t.Helper()
-	_, err := r.set.Edit(r.t.Context(), server.Who{Type: wire.ActorHuman}, s, func(v map[string]any) error {
+	_, err := r.set.Edit(r.t.Context(), event.Actor{Type: wire.ActorHuman}, s, func(v map[string]any) error {
 		change(v)
 		return nil
 	})
@@ -359,7 +359,7 @@ func (r *rig) sessionsOn(machine string) {
 // call runs the action as a CLI does.
 func (r *rig) call(id, args, agent string) wire.AppCallResult {
 	r.t.Helper()
-	res, err := r.acts.Command(r.t.Context(), server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args), Agent: agent})
+	res, err := r.acts.Command(r.t.Context(), event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args), Agent: agent})
 	if err != nil {
 		r.t.Fatal(err)
 	}

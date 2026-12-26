@@ -15,7 +15,7 @@ import (
 	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/code/arbor"
 	"github.com/oversire/cli/internal/code/review"
-	"github.com/oversire/cli/server"
+	webserver "github.com/oversire/cli/internal/server"
 )
 
 type arborFake struct {
@@ -241,11 +241,11 @@ func TestArborLink(t *testing.T) {
 		calls = append(calls, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery)
 		switch r.URL.Path {
 		case "/v1/reviews/APP-1":
-			server.WriteJSON(w, http.StatusOK, detail)
+			webserver.WriteJSON(w, http.StatusOK, detail)
 		case "/v1/reviews/APP-1/links":
 			answer := links
 			answer.Refusal = refusal
-			server.WriteJSON(w, http.StatusOK, answer)
+			webserver.WriteJSON(w, http.StatusOK, answer)
 		default:
 			http.NotFound(w, r)
 		}

@@ -31,7 +31,6 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/server"
 )
 
 type noRepos struct{}
@@ -64,7 +63,7 @@ func reviewDaemonWith(t *testing.T, c *cli, x *binding.Index) (*session.Book, <-
 	info := func() notify.DaemonInfo {
 		return notify.DaemonInfo{Machine: "mbp", Version: "test", Contract: fleet.DaemonContract, Features: []string{fleet.FeatureLinks}}
 	}
-	srv := server.NewServer(cfg, info, nil, events, book, nil)
+	srv := webserver.NewServer(cfg, info, nil, events, book, nil)
 	srv.Log = c.log
 	srv.Web = func() string { return "http://mbp:7690" }
 	deps := review.Deps{Store: review.NewStore(filepath.Join(t.TempDir(), "reviews")), Git: review.NewGit(proc.Local{}),

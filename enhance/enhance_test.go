@@ -17,6 +17,7 @@ import (
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
@@ -29,11 +30,10 @@ import (
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
-var human = server.Who{Type: wire.ActorHuman}
+var human = event.Actor{Type: wire.ActorHuman}
 
 func device() string { return "mbp" }
 
@@ -161,7 +161,7 @@ func newRig(t *testing.T) *rig {
 	r.writes = webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
 	binder := binding.NewBinder(binding.Options{Index: binding.NewIndex("mbp", nil), Settings: r.settings, Now: clock,
 		Records: fleet.NewCollection[wire.WorktreeBinding](r.store, wire.CollectionWorktreeBindings, device),
-		Rows:    func(context.Context, server.Who, wire.EventDraft) error { return nil }})
+		Rows:    func(context.Context, event.Actor, wire.EventDraft) error { return nil }})
 	r.writes.Add(work.NewIntakeWrites(r.board, binder).Actions()...)
 	r.writes.Add(work.NewItemWrites(r.board, r.relations).Actions()...)
 	r.reviews = ai.NewOutputs(fleet.NewCollection[wire.AIOutput](r.store, "ai-outputs", device), clock)

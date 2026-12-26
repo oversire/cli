@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/automation"
 	webserver "github.com/oversire/cli/internal/server"
@@ -26,7 +27,6 @@ import (
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -367,7 +367,7 @@ func TestParentGuard(t *testing.T) {
 			return look(r)
 		}},
 		{name: "the setting is off", status: "done", run: func(r *rig) error {
-			_, err := r.settings.Edit(r.t.Context(), server.Who{Type: wire.ActorHuman}, settings.Projects, func(v map[string]any) error {
+			_, err := r.settings.Edit(r.t.Context(), event.Actor{Type: wire.ActorHuman}, settings.Projects, func(v map[string]any) error {
 				v["reopenOpenParents"] = false
 				return nil
 			})
@@ -537,7 +537,7 @@ func TestEpicClose(t *testing.T) {
 			return ready(r)
 		}},
 		{name: "the switch of the project is off", state: provider.EpicActive, run: func(r *rig, _ provider.Epic) error {
-			r.must(r.settings.EditProject(r.t.Context(), server.Who{Type: wire.ActorHuman}, "FAKE", func(project, _ map[string]any) ([]string, error) {
+			r.must(r.settings.EditProject(r.t.Context(), event.Actor{Type: wire.ActorHuman}, "FAKE", func(project, _ map[string]any) ([]string, error) {
 				project["closeDoneEpics"] = false
 				return []string{"epicAutoClose"}, nil
 			}))

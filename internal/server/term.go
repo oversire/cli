@@ -37,7 +37,7 @@ type TermMembers interface {
 	MemberEndpoint(machine string) (base, token string, ok bool)
 }
 
-// Hold keeps a socket, so that a revoked device loses it (server.Server.Hold).
+// Hold keeps a socket, so that a revoked device loses it (Server.Hold).
 type Hold func(c Caller, conn *websocket.Conn) (release func())
 
 // TermOptions are the parts of the live view of the sessions.

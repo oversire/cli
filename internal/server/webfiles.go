@@ -1,4 +1,4 @@
-package web
+package server
 
 import (
 	"bytes"
@@ -12,11 +12,11 @@ import (
 
 // Scripts come only from /ui/: the artifact pages of agents have the same origin. Inline style is for bar widths
 // and the terminal.
-const csp = "default-src 'self'; script-src %s; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
+const webCSP = "default-src 'self'; script-src %s; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
 	"font-src 'self'; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 // The MIME table of the OS is not used: Windows gives wrong types.
-var contentTypes = map[string]string{
+var webTypes = map[string]string{ //nolint:gochecknoglobals // a constant table
 	".js":    "text/javascript; charset=utf-8",
 	".css":   "text/css; charset=utf-8",
 	".html":  "text/html; charset=utf-8",
@@ -35,17 +35,17 @@ const noBuild = `<!doctype html>
 </body></html>
 `
 
-// NewHandler serves the web app of files under /ui/, and sends / to it. Each path that is not a
+// NewWebApp serves the web app of files under /ui/, and sends / to it. Each path that is not a
 // file of the build gives index.html, so each page of the app has a URL. origin gives the origin of a request
 // with a known Host, else "": then no script runs.
-func NewHandler(files fs.FS, origin func(*http.Request) string) http.Handler {
+func NewWebApp(files fs.FS, origin func(*http.Request) string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		scripts := "'none'"
 		if o := origin(r); o != "" {
 			scripts = o + "/ui/"
 		}
-		h.Set("Content-Security-Policy", fmt.Sprintf(csp, scripts))
+		h.Set("Content-Security-Policy", fmt.Sprintf(webCSP, scripts))
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
@@ -68,14 +68,14 @@ func NewHandler(files fs.FS, origin func(*http.Request) string) http.Handler {
 			}
 			name = "index.html"
 			if b, err = fs.ReadFile(files, name); err != nil {
-				h.Set("Content-Type", contentTypes[".html"])
+				h.Set("Content-Type", webTypes[".html"])
 				h.Set("Cache-Control", "no-store")
 				w.WriteHeader(http.StatusServiceUnavailable)
 				_, _ = w.Write([]byte(noBuild))
 				return
 			}
 		}
-		if t := contentTypes[path.Ext(name)]; t != "" {
+		if t := webTypes[path.Ext(name)]; t != "" {
 			h.Set("Content-Type", t)
 		} else {
 			h.Set("Content-Type", "application/octet-stream")

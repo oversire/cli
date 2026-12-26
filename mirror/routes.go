@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/server"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -49,11 +49,11 @@ type errorBody struct {
 	Error string `json:"error"`
 }
 
-func (r *Routes) Routes() []server.Route {
-	return []server.Route{
-		{Pattern: "GET /v1/mirror", Access: server.Member, Handle: r.home(r.head)},
-		{Pattern: "GET /v1/mirror/docs", Access: server.Member, Handle: r.home(r.page)},
-		{Pattern: "GET /v1/mirror/index", Access: server.Member, Handle: r.home(r.apps(r.index))},
+func (r *Routes) Routes() []webserver.Route {
+	return []webserver.Route{
+		{Pattern: "GET /v1/mirror", Access: webserver.Member, Handle: r.home(r.head)},
+		{Pattern: "GET /v1/mirror/docs", Access: webserver.Member, Handle: r.home(r.page)},
+		{Pattern: "GET /v1/mirror/index", Access: webserver.Member, Handle: r.home(r.apps(r.index))},
 	}
 }
 
@@ -74,7 +74,7 @@ func (r *Routes) home(next http.HandlerFunc) http.HandlerFunc {
 // apps refuses a daemon credential: only an app reads the index.
 func (r *Routes) apps(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		if c, ok := server.CallerFrom(req.Context()); ok && c.Kind == string(wire.DeviceDaemon) {
+		if c, ok := webserver.CallerFrom(req.Context()); ok && c.Kind == string(wire.DeviceDaemon) {
 			writeJSON(w, http.StatusForbidden, errorBody{Error: "only an app reads the index"})
 			return
 		}
@@ -84,7 +84,7 @@ func (r *Routes) apps(next http.HandlerFunc) http.HandlerFunc {
 
 // caller is the sender of a request. A loopback caller has the machine of this daemon.
 func (r *Routes) caller(req *http.Request) Source {
-	c, _ := server.CallerFrom(req.Context())
+	c, _ := webserver.CallerFrom(req.Context())
 	src := Source{Device: c.DeviceID, Name: c.Name, Machine: c.Machine, Loopback: c.Loopback}
 	if c.Loopback {
 		src.Machine = r.self().Machine
@@ -95,7 +95,7 @@ func (r *Routes) caller(req *http.Request) Source {
 // seen records the reader of a request. head < 0 keeps the head that the store has. A browser is no reader:
 // its reads change nothing.
 func (r *Routes) seen(req *http.Request, head int64) {
-	if c, _ := server.CallerFrom(req.Context()); c.IsWeb() {
+	if c, _ := webserver.CallerFrom(req.Context()); c.IsWeb() {
 		return
 	}
 	c := r.caller(req)

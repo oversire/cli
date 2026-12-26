@@ -5,13 +5,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/fleet"
 )
 
 // The rights of a browser. An entry is a route pattern, or the id of an action for /v1/actions/{id}.
 var (
 	// No browser calls these: they are protocols of the apps, the daemons and the hub, or they give a secret.
-	webNever = []string{
+	webNever = []string{ //nolint:gochecknoglobals // a constant table
 		"POST /v1/agent-secrets/resolve",
 		"POST /v1/group/renew", "POST /v1/group/leave", "POST /v1/group/rekey", "POST /v1/group/poke", "POST /v1/group/take-home",
 		"POST /v1/leases/{name}", "DELETE /v1/leases/{name}",
@@ -19,7 +19,7 @@ var (
 		"POST /v1/hooks/{harness}",
 	}
 	// The writes of a browser that can only read and answer.
-	webAnswers = []string{
+	webAnswers = []string{ //nolint:gochecknoglobals // a constant table
 		"POST /v1/questions/{id}/answer", "POST /v1/questions/{id}/hold",
 		"POST /v1/runner-sessions/{id}/answer", "POST /v1/runner-sessions/{id}/permission",
 		"question.answer",
@@ -30,10 +30,10 @@ var (
 	}
 	// The reads that need full access: they start an AI job, run a program with the secrets of an account,
 	// read the vendors again, or give the clipboard or the screenshots of the user.
-	webFullReads = []string{"ci.explain", "account.check", "ci.refresh", "GET /v1/handoff/{id}",
+	webFullReads = []string{"ci.explain", "account.check", "ci.refresh", "GET /v1/handoff/{id}", //nolint:gochecknoglobals // a constant table
 		"GET /v1/snaps", "GET /v1/snaps/{id}", "GET /v1/snaps/{id}/shots/{shot}/image"}
 	// The host-only routes that a paired browser with full access calls. A browser on loopback calls them all.
-	webHostRoutes = []string{"POST /v1/vendor-data/refresh", "DELETE /v1/group/devices/{id}", "PUT /v1/web/devices/{id}"}
+	webHostRoutes = []string{"POST /v1/vendor-data/refresh", "DELETE /v1/group/devices/{id}", "PUT /v1/web/devices/{id}"} //nolint:gochecknoglobals // a constant table
 )
 
 // WebRightsRoutes gives each entry of the rights lists, so that a test finds an entry that names nothing.
@@ -54,11 +54,11 @@ func webCheck(c Caller, route Route, action string) int {
 	case c.Loopback:
 		return 0
 	case route.Access == HostOnly:
-		if c.Access == wire.WebFull && slices.Contains(webHostRoutes, name) {
+		if c.Access == fleet.WebFull && slices.Contains(webHostRoutes, name) {
 			return 0
 		}
 		return http.StatusNotFound
-	case c.Access == wire.WebFull:
+	case c.Access == fleet.WebFull:
 		return 0
 	case slices.Contains(webFullReads, name):
 		return http.StatusForbidden

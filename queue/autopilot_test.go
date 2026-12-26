@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/queue"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -257,7 +257,7 @@ func TestAutopilotStatus(t *testing.T) {
 		t.Fatalf("%+v", o)
 	}
 	// The engine turns autopilot off when the scope is done. The row has a fixed id.
-	if was, err := a.Off(t.Context(), server.Who{Type: wire.ActorSystem, Name: "autopilot", Via: "daemon"}, "FAKE", "scope-done"); err != nil || !was {
+	if was, err := a.Off(t.Context(), event.Actor{Type: wire.ActorSystem, Name: "autopilot", Via: "daemon"}, "FAKE", "scope-done"); err != nil || !was {
 		t.Fatal(was, err)
 	}
 	if got := r.summaries(wire.KindAutopilotTurnedOff); !slices.Equal(got, []string{"Autopilot of FAKE off: the scope is done"}) {

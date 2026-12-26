@@ -15,11 +15,11 @@ import (
 
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/automation"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -35,7 +35,7 @@ func (r *rig) binder() (*binding.Index, *binding.Binder) {
 		r.oplog.OnApply(func(ops []wire.StoreOp, _ int) { r.bindings.Apply(ops) })
 		r.binds = binding.NewBinder(binding.Options{Index: r.bindings, Settings: r.settings, Now: func() time.Time { return r.now },
 			Records: fleet.NewCollection[wire.WorktreeBinding](r.oplog, wire.CollectionWorktreeBindings, func() string { return "mbp" }),
-			Rows:    func(context.Context, server.Who, wire.EventDraft) error { return nil },
+			Rows:    func(context.Context, event.Actor, wire.EventDraft) error { return nil },
 			Item: func(key string) (binding.Subject, bool) {
 				it, err := r.board.Item(key)
 				return it.Subject(), err == nil
@@ -49,13 +49,13 @@ func (r *rig) bind(key, group string) {
 	_, b := r.binder()
 	it, err := r.board.Item(key)
 	r.must(err)
-	_, err = b.Bind(r.t.Context(), server.Who{Type: wire.ActorHuman, Name: "ann"}, it.Subject(), binding.Request{Group: abs(group), Branch: "feat"}, "create")
+	_, err = b.Bind(r.t.Context(), event.Actor{Type: wire.ActorHuman, Name: "ann"}, it.Subject(), binding.Request{Group: abs(group), Branch: "feat"}, "create")
 	r.must(err)
 }
 
 func (r *rig) switchOff(section settings.Section, key string) {
 	r.t.Helper()
-	_, err := r.settings.Edit(r.t.Context(), server.Who{Type: wire.ActorHuman}, section, func(v map[string]any) error {
+	_, err := r.settings.Edit(r.t.Context(), event.Actor{Type: wire.ActorHuman}, section, func(v map[string]any) error {
 		if block, ok := v["writeBack"].(map[string]any); ok && section == settings.Agents {
 			block[key] = !block[key].(bool)
 			return nil

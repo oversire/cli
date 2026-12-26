@@ -13,17 +13,17 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/code/catalog"
+	"github.com/oversire/cli/internal/core/event"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/builtin/builtintest"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
-var who = server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}
+var who = event.Actor{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}
 
 type noRows struct{}
 

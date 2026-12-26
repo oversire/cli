@@ -12,7 +12,6 @@ import (
 	"github.com/oversire/cli/internal/core/obs"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/usage"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -35,20 +34,20 @@ func spanIDs(spans []wire.AgentSpan) string {
 }
 
 // serveAs serves the event routes and the usage routes with a fixed caller.
-func serveAs(t *testing.T, s *Store, c server.Caller) *httptest.Server {
+func serveAs(t *testing.T, s *Store, c webserver.Caller) *httptest.Server {
 	mux := http.NewServeMux()
 	rowRoutes := webserver.NewUsageRoutes(s.Usage(), nil, nil, "mbp", "fritz")
 	for _, r := range append(NewRoutes(s, nil).Routes(), rowRoutes.Routes(webserver.NewRowForward(&home{self: true}, http.DefaultClient))...) {
 		mux.HandleFunc(r.Pattern, r.Handle)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		mux.ServeHTTP(w, req.WithContext(server.WithCaller(obs.WithTrace(req.Context(), reqTrace), c)))
+		mux.ServeHTTP(w, req.WithContext(webserver.WithCaller(obs.WithTrace(req.Context(), reqTrace), c)))
 	}))
 	t.Cleanup(srv.Close)
 	return srv
 }
 
-var daemonCaller = server.Caller{DeviceID: "d1", Kind: string(wire.DeviceDaemon), Machine: "mba"}
+var daemonCaller = webserver.Caller{DeviceID: "d1", Kind: string(wire.DeviceDaemon), Machine: "mba"}
 
 func TestOutboxFlushSendsUsage(t *testing.T) {
 	ctx := context.Background()

@@ -43,7 +43,7 @@ func TestAccessLogAFailureHasTheErrorAndTheRequestID(t *testing.T) {
 }
 
 func TestAccessLogLevels(t *testing.T) {
-	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("{}")) })
+	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("{}")) })
 	boom := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "orca: exit 1\nmore", http.StatusBadGateway)
 	})

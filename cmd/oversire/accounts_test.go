@@ -13,7 +13,7 @@ import (
 	"github.com/oversire/cli/internal/agent"
 	coreapp "github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/server"
+	webserver "github.com/oversire/cli/internal/server"
 )
 
 // squeeze gives the lines of a table with one space between the words.
@@ -26,7 +26,7 @@ func squeeze(s string) []string {
 }
 
 // agentAccountsRoute answers GET /v1/agent-accounts with one defined account.
-func agentAccountsRoute() server.Route {
+func agentAccountsRoute() webserver.Route {
 	page := agent.AgentAccountsPage{
 		Accounts: []agent.AgentAccount{{ID: "claude:obs", Level: agent.AgentLevelWarn}},
 		Defined: []agent.AgentAccountView{{
@@ -35,7 +35,7 @@ func agentAccountsRoute() server.Route {
 			Observed: []string{"claude:obs"},
 		}},
 	}
-	return server.Route{Pattern: "GET /v1/agent-accounts", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
+	return webserver.Route{Pattern: "GET /v1/agent-accounts", Access: webserver.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
 		jsonReply(w, 200, page)
 	}}
 }

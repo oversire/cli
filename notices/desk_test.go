@@ -21,18 +21,17 @@ import (
 	"github.com/oversire/cli/internal/notify/notices"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
 var (
-	shim  = server.Caller{Loopback: true}
-	phone = server.Caller{DeviceID: "D-phone", Kind: string(wire.DeviceWeb), Access: wire.WebFull}
+	shim  = webserver.Caller{Loopback: true}
+	phone = webserver.Caller{DeviceID: "D-phone", Kind: string(wire.DeviceWeb), Access: wire.WebFull}
 )
 
 // screens is the server of the desk: real routes, and fake clients that record their frames.
 type screens struct {
-	*server.Server
+	*webserver.Server
 	list    []notify.Screen
 	notices []wire.Notice
 	sentTo  []uint64
@@ -100,7 +99,7 @@ func newRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	r.set = book.Now()
-	r.srv = &screens{Server: server.NewServer(config.ServeConfig{}, nil, nil, nil, nil, nil),
+	r.srv = &screens{Server: webserver.NewServer(config.ServeConfig{}, nil, nil, nil, nil, nil),
 		list: []notify.Screen{{ID: 1, Viewer: shim.Viewer(), Notices: true}, {ID: 2, Viewer: phone.Viewer(), Notices: true}}}
 	record := func(w http.ResponseWriter, req *http.Request) {
 		body, _ := io.ReadAll(req.Body)
@@ -108,9 +107,9 @@ func newRig(t *testing.T) *rig {
 		w.WriteHeader(http.StatusNoContent)
 	}
 	r.srv.Handle(
-		server.Route{Pattern: "POST /v1/actions/{id}", Access: server.Member, Handle: record},
-		server.Route{Pattern: "POST /v1/group/requests/{id}/approve", Access: server.HostOnly, Handle: record},
-		server.Route{Pattern: "POST /v1/group/requests/{id}/deny", Access: server.HostOnly, Handle: record},
+		webserver.Route{Pattern: "POST /v1/actions/{id}", Access: webserver.Member, Handle: record},
+		webserver.Route{Pattern: "POST /v1/group/requests/{id}/approve", Access: webserver.HostOnly, Handle: record},
+		webserver.Route{Pattern: "POST /v1/group/requests/{id}/deny", Access: webserver.HostOnly, Handle: record},
 	)
 	r.events, r.core = eventstest.OpenCore(t, clock)
 	r.desk = notices.NewDesk(notices.Sources{
@@ -245,7 +244,7 @@ func TestNotices(t *testing.T) {
 	r.srv.list, r.srv.notices = nil, nil
 	r.rows = []wire.NeedsRow{r.row(wire.NeedsInput, "A-2", "session/s-2")}
 	r.step()
-	reader := notify.Screen{ID: 3, Viewer: server.Caller{Kind: string(wire.DeviceWeb), Access: wire.WebAnswer}.Viewer(), Notices: true}
+	reader := notify.Screen{ID: 3, Viewer: webserver.Caller{Kind: string(wire.DeviceWeb), Access: wire.WebAnswer}.Viewer(), Notices: true}
 	r.srv.list = []notify.Screen{reader}
 	r.desk.Screen(reader)
 	r.desk.Screen(reader)
@@ -320,28 +319,28 @@ func TestNoticePress(t *testing.T) {
 	for _, route := range webserver.NoticeRoutes(r.desk, r.srv.Do, func(h http.HandlerFunc) http.HandlerFunc { return h }) {
 		mux.HandleFunc(route.Pattern, route.Handle)
 	}
-	press := func(by server.Caller, id, button, text string, header ...string) int {
+	press := func(by webserver.Caller, id, button, text string, header ...string) int {
 		body, _ := json.Marshal(wire.NoticePress{Button: button, Text: text})
 		req := httptest.NewRequest("POST", "/v1/notices/"+id+"/press", strings.NewReader(string(body)))
 		if len(header) == 2 {
 			req.Header.Set(header[0], header[1])
 		}
 		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, req.WithContext(server.WithCaller(req.Context(), by)))
+		mux.ServeHTTP(w, req.WithContext(webserver.WithCaller(req.Context(), by)))
 		return w.Code
 	}
-	reader := server.Caller{Kind: string(wire.DeviceWeb), Access: wire.WebAnswer}
-	remote := server.Caller{Kind: string(wire.DeviceApp), DeviceID: "D-mba", Machine: "mba"}
-	daemon := server.Caller{Kind: string(wire.DeviceDaemon), Machine: "mini"}
+	reader := webserver.Caller{Kind: string(wire.DeviceWeb), Access: wire.WebAnswer}
+	remote := webserver.Caller{Kind: string(wire.DeviceApp), DeviceID: "D-mba", Machine: "mba"}
+	daemon := webserver.Caller{Kind: string(wire.DeviceDaemon), Machine: "mini"}
 
 	for _, tc := range []struct {
 		name       string
-		by         server.Caller
+		by         webserver.Caller
 		id, button string
 		header     []string
 		want       int
 	}{
-		{name: "an agent", by: shim, id: "need:A-1", button: "approve", header: []string{server.AgentHeader, "claude s-1"}, want: 403},
+		{name: "an agent", by: shim, id: "need:A-1", button: "approve", header: []string{webserver.AgentHeader, "claude s-1"}, want: 403},
 		{name: "a daemon", by: daemon, id: "need:A-1", button: "approve", want: 403},
 		{name: "a closed notice", by: shim, id: "need:Z-9", button: "approve", want: 409},
 		{name: "a button that opens a page", by: shim, id: "need:A-1", button: "open", want: 400},
@@ -363,7 +362,7 @@ func TestNoticePress(t *testing.T) {
 		name   string
 		rows   []wire.NeedsRow
 		events []wire.EventDraft
-		by     server.Caller
+		by     webserver.Caller
 		id     string
 		button string
 		text   string

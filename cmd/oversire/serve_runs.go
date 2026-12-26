@@ -12,8 +12,6 @@ import (
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/code/review"
-	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/conduct"
 	"github.com/oversire/cli/internal/flow/launch"
@@ -24,13 +22,14 @@ import (
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/work"
 
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/flow/pace"
 	"github.com/oversire/cli/internal/flow/snap"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/questions"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -145,7 +144,7 @@ func openRunbooks(ctx context.Context, book *settings.Book, src webserver.Projec
 	var books *runbook.Definitions
 	books = runbook.NewDefinitions(runbook.DefOptions{Settings: book, Projects: projects, Tracked: src.Projects, Machine: machine, Rows: rows,
 		Agents: func() []string { return src.Agents(ctx) },
-		MakeAgent: func(ctx context.Context, who server.Who, d agent.AgentDef) error {
+		MakeAgent: func(ctx context.Context, who event.Actor, d agent.AgentDef) error {
 			_, err := shared.Put(ctx, d, who)
 			return err
 		},
@@ -194,7 +193,7 @@ func (p paceBind) bound(b pace.Bound) {
 		patch.State, patch.Until = conduct.WorkerParked, b.Until
 	}
 	// A refusal of the engine (a park on a ticket that did not start, a run that closed) changes nothing.
-	_, _, _ = p.e.BindByKey(b.Key, patch, server.Who{Type: event.ActorSystem})
+	_, _, _ = p.e.BindByKey(b.Key, patch, event.Actor{Type: event.ActorSystem})
 }
 
 // workerFolder reads the records of the worker folder at each call. The worker engine keeps its own store of the
@@ -248,7 +247,7 @@ func (p paceStop) Interrupt(ctx context.Context, s session.DaemonSession) error 
 	defer cancel()
 	src, err := p.reg.Chat(ctx, s)
 	if errors.Is(err, runtime.ErrNoView) {
-		return server.Refuse(server.Conflict, "The session %s has no turns.", s.ID)
+		return app.Refuse(app.Conflict, "The session %s has no turns.", s.ID)
 	}
 	if err != nil {
 		return err
