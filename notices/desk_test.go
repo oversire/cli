@@ -194,6 +194,13 @@ func TestNotices(t *testing.T) {
 		t.Fatalf("ci: %+v", r.srv.notices)
 	}
 
+	// A changed item with no field names gives no notice.
+	r.set.Notices.Items.OtherFields = settings.NotifyScope{Any: true}
+	r.add(t, wire.EventDraft{ID: "plane:0", Kind: "item.updated", Item: "A-1", Actor: "other"})
+	if len(r.srv.notices) != 2 {
+		t.Fatalf("no fields: %+v", r.srv.notices)
+	}
+
 	// The changes of an item in 2 minutes are one notice of the net change.
 	r.add(t, state("1", "Todo", "Done"))
 	n = r.srv.last(t, "project:A-1")

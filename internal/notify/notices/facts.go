@@ -150,7 +150,7 @@ func (c *itemDiff) update(rules settings.ItemNotices, it Item, fields []string) 
 	switch {
 	case slices.Contains(fields, "Assignees") && it.Assigned && rules.Assigned:
 		c.assigned = true
-	case rules.OtherFields.Takes(it.Mine):
+	case len(fields) > 0 && rules.OtherFields.Takes(it.Mine):
 		c.fields = append(c.fields, fields...)
 	default:
 		return false
