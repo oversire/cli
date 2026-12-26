@@ -431,6 +431,31 @@ func TestPageBoard(t *testing.T) {
 	}
 }
 
+func TestPageReadsUsageOnce(t *testing.T) {
+	f := newBook(t, "claude:personal", "claude:btd")
+	f.usage.cells = []usage.UsageCell{
+		cell("claude:personal", "claude-opus-5-5", "X-1", "2026-12-10 10:00", f.zone, out(1000)),
+		cell("claude:btd", "claude-opus-5-5", "X-2", "2026-03-10 10:00", f.zone, out(1000)),
+		cell("codex:login", "gpt-5.5-codex", "", "2026-12-10 10:00", f.zone, out(1000)),
+	}
+	fee := 200.0
+	for _, p := range []usage.AccountPricing{
+		{Account: "claude:personal", Kind: usage.PricingSubscription, Fee: &fee},
+		{Account: "claude:btd", Kind: usage.PricingSubscription, Fee: &fee, Period: usage.PeriodYearly},
+	} {
+		if _, err := f.book.PutPricing(context.Background(), p, person); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.usage.reads = 0
+	if _, err := f.book.Page(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if f.usage.reads != 1 {
+		t.Errorf("Page reads the usage %d times, want 1", f.usage.reads)
+	}
+}
+
 func TestPageLoginRows(t *testing.T) {
 	f := newBook(t, "claude:personal")
 	ctx := context.Background()
