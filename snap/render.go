@@ -20,18 +20,10 @@ const (
 	zoomMargin = 30
 )
 
-var (
-	vermillion = color.NRGBA{0xD5, 0x5E, 0x00, 0xFF}
-	white      = color.NRGBA{0xFF, 0xFF, 0xFF, 0xFF}
-	halo       = color.NRGBA{0xFF, 0xFF, 0xFF, 0xE6}
-)
+// A color cannot be a constant.
+func vermillion() color.NRGBA { return color.NRGBA{0xD5, 0x5E, 0x00, 0xFF} }
 
-// glyphs are the digits 0 to 9, 5 by 7: one row for each byte, the left pixel is bit 4.
-var glyphs = [10][7]byte{
-	{14, 17, 19, 21, 25, 17, 14}, {4, 12, 4, 4, 4, 4, 14}, {14, 17, 1, 2, 4, 8, 31}, {31, 2, 4, 2, 1, 17, 14},
-	{2, 6, 10, 18, 31, 2, 2}, {31, 16, 30, 1, 1, 17, 14}, {6, 8, 16, 30, 17, 17, 14}, {31, 1, 2, 4, 8, 8, 8},
-	{14, 17, 17, 14, 17, 17, 14}, {14, 17, 17, 15, 1, 2, 12},
-}
+func white() color.NRGBA { return color.NRGBA{0xFF, 0xFF, 0xFF, 0xFF} }
 
 // picture is one file of a send.
 type picture struct {
@@ -68,7 +60,7 @@ func pictures(n int, img image.Image, s wire.SnapShot) ([]picture, error) {
 		m := s.Marks[i].Rect
 		around, _ := within(wire.SnapRect{X: m.X - zoomMargin, Y: m.Y - zoomMargin, W: m.W + 2*zoomMargin, H: m.H + 2*zoomMargin}, area(s))
 		z := double(cut(img, around))
-		frame(z, image.Rect((m.X-around.X)*2, (m.Y-around.Y)*2, (m.X-around.X+m.W)*2, (m.Y-around.Y+m.H)*2), 1, vermillion)
+		frame(z, image.Rect((m.X-around.X)*2, (m.Y-around.Y)*2, (m.X-around.X+m.W)*2, (m.Y-around.Y+m.H)*2), 1, vermillion())
 		if err := add(fmt.Sprintf("snap-%d-mark-%d.png", n, i+1), z); err != nil {
 			return nil, err
 		}
@@ -94,16 +86,17 @@ func marked(img image.Image, s wire.SnapShot) *image.NRGBA {
 	whole := area(s)
 	out := cut(img, whole)
 	k := math.Max(1, float64(max(whole.W, whole.H))/800)
+	halo := color.NRGBA{0xFF, 0xFF, 0xFF, 0xE6}
 	for i, m := range s.Marks {
 		r := image.Rect(m.Rect.X, m.Rect.Y, m.Rect.X+m.Rect.W, m.Rect.Y+m.Rect.H).Sub(image.Pt(whole.X, whole.Y))
 		frame(out, r, int(math.Round(4*k)), halo)
-		frame(out, r, int(math.Round(2*k)), vermillion)
+		frame(out, r, int(math.Round(2*k)), vermillion())
 		x, y := float64(r.Min.X)+9*k, float64(r.Min.Y)-11*k
 		if float64(r.Min.Y)-20*k < 0 {
 			y = float64(r.Min.Y) + 11*k
 		}
-		disc(out, x, y, 9.75*k, white)
-		disc(out, x, y, 8.25*k, vermillion)
+		disc(out, x, y, 9.75*k, white())
+		disc(out, x, y, 8.25*k, vermillion())
 		number(out, i+1, x, y, k)
 	}
 	return out
@@ -145,6 +138,12 @@ func disc(img draw.Image, cx, cy, radius float64, c color.NRGBA) {
 
 // number draws n in white with its center at cx,cy, as large as the disc of the scale k permits.
 func number(img draw.Image, n int, cx, cy, k float64) {
+	// The digits 0 to 9, 5 by 7: one row for each byte, the left pixel is bit 4.
+	glyphs := [10][7]byte{
+		{14, 17, 19, 21, 25, 17, 14}, {4, 12, 4, 4, 4, 4, 14}, {14, 17, 1, 2, 4, 8, 31}, {31, 2, 4, 2, 1, 17, 14},
+		{2, 6, 10, 18, 31, 2, 2}, {31, 16, 30, 1, 1, 17, 14}, {6, 8, 16, 30, 17, 17, 14}, {31, 1, 2, 4, 8, 8, 8},
+		{14, 17, 17, 14, 17, 17, 14}, {14, 17, 17, 15, 1, 2, 12},
+	}
 	text := strconv.Itoa(n)
 	cols := 6*len(text) - 1
 	px := max(1, min(int(math.Round(8*k/7)), int(14*k)/cols))
@@ -154,7 +153,7 @@ func number(img draw.Image, n int, cx, cy, k float64) {
 			for col := range 5 {
 				if bits&(16>>col) != 0 {
 					x, y := left+(i*6+col)*px, top+row*px
-					draw.Draw(img, image.Rect(x, y, x+px, y+px), image.NewUniform(white), image.Point{}, draw.Src)
+					draw.Draw(img, image.Rect(x, y, x+px, y+px), image.NewUniform(white()), image.Point{}, draw.Src)
 				}
 			}
 		}
