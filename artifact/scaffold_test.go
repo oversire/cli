@@ -1,4 +1,4 @@
-package artifact
+package artifact_test
 
 import (
 	"context"
@@ -10,13 +10,15 @@ import (
 	"testing"
 
 	"github.com/trebi-ai/trebi-artifacts"
+
+	"github.com/oversire/cli/artifact"
 )
 
 // scaffoldDir makes the starter of a kind in a new folder.
 func scaffoldDir(t *testing.T, kind, title string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "draft")
-	if err := Scaffold(kind, dir, title); err != nil {
+	if err := artifact.Scaffold(kind, dir, title); err != nil {
 		t.Fatal(err)
 	}
 	return dir
@@ -90,7 +92,7 @@ func cssBlocks(src string) []cssBlock {
 }
 
 func TestHouseCSSBlocksMatch(t *testing.T) {
-	blocks := cssBlocks(string(houseCSS))
+	blocks := cssBlocks(string(artifact.HouseCSS()))
 	byName := map[string]cssBlock{}
 	for _, b := range blocks {
 		byName[b.selector] = b
@@ -238,11 +240,11 @@ func TestScaffoldRefusesNonEmpty(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := Scaffold("page", dir, "Pricing")
+	err := artifact.Scaffold("page", dir, "Pricing")
 	if err == nil || !strings.Contains(err.Error(), "not empty") {
 		t.Fatalf("a folder with a file gave %v", err)
 	}
-	if err := Scaffold("poster", t.TempDir(), "Pricing"); err == nil || !strings.Contains(err.Error(), "unknown artifact kind") {
+	if err := artifact.Scaffold("poster", t.TempDir(), "Pricing"); err == nil || !strings.Contains(err.Error(), "unknown artifact kind") {
 		t.Fatalf("an unknown kind gave %v", err)
 	}
 }

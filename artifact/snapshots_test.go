@@ -1,4 +1,4 @@
-package artifact
+package artifact_test
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
+	"github.com/oversire/cli/artifact"
 	art "github.com/oversire/cli/internal/artifact"
 )
 
@@ -40,7 +41,7 @@ func (e *env) loader() func(*http.Request) *httptest.ResponseRecorder {
 	return func(r *http.Request) *httptest.ResponseRecorder {
 		r.RemoteAddr = "127.0.0.1:5000"
 		w := httptest.NewRecorder()
-		NewRoutes(e.svc).Web().ServeHTTP(w, r)
+		artifact.NewRoutes(e.svc).Web().ServeHTTP(w, r)
 		return w
 	}
 }
@@ -51,7 +52,7 @@ func (e *env) loader() func(*http.Request) *httptest.ResponseRecorder {
 func TestCropSnapshotRendered(t *testing.T) {
 	e := newEnv(t, 0)
 	r := &fetchRenderer{load: e.loader()}
-	e.svc.renderer = r
+	e.svc.SetRenderer(r)
 	putPage(t, e, "one")
 	// The worker starts when the comment is saved and its copy is not on the disk yet.
 	saved := e.onChange
@@ -98,12 +99,12 @@ func TestSnapshotRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := webBase + "/a/cap/"
-	key := e.svc.snapshots.mint(path, base)
+	key := e.svc.MintSnapshot(path, base)
 	get := func(key, addr string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodGet, "/artifact-snapshots/"+key, nil)
 		r.RemoteAddr = addr
 		w := httptest.NewRecorder()
-		NewRoutes(e.svc).Web().ServeHTTP(w, r)
+		artifact.NewRoutes(e.svc).Web().ServeHTTP(w, r)
 		return w
 	}
 	for _, addr := range []string{"100.64.0.2:5000", "[fd7a::1]:5000", ""} {
@@ -121,7 +122,7 @@ func TestSnapshotRoute(t *testing.T) {
 	if w := get(key, "127.0.0.1:5000"); w.Code != http.StatusNotFound {
 		t.Errorf("a used key: %d", w.Code)
 	}
-	late := e.svc.snapshots.mint(path, base)
+	late := e.svc.MintSnapshot(path, base)
 	clock.advance(3 * time.Minute)
 	if w := get(late, "127.0.0.1:5000"); w.Code != http.StatusNotFound {
 		t.Errorf("an old key: %d", w.Code)

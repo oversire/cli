@@ -1,4 +1,4 @@
-package artifact
+package artifact_test
 
 import (
 	"context"
@@ -10,18 +10,19 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/artifact"
+	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	webserver "github.com/oversire/cli/internal/server"
 )
 
 // fakeGroup is the group of the home mbp with the member mini, and the member top that is off.
 type fakeGroup struct{ mini string }
 
-func (g fakeGroup) Self() wire.GroupMember { return wire.GroupMember{Machine: "mbp"} }
+func (g fakeGroup) Self() fleet.GroupMember { return fleet.GroupMember{Machine: "mbp"} }
 
-func (g fakeGroup) Members() []wire.GroupMember {
-	return []wire.GroupMember{{Machine: "mbp"}, {Machine: "mini"}, {Machine: "top"}}
+func (g fakeGroup) Members() []fleet.GroupMember {
+	return []fleet.GroupMember{{Machine: "mbp"}, {Machine: "mini"}, {Machine: "top"}}
 }
 
 func (g fakeGroup) MemberEndpoint(machine string) (string, string, bool) {
@@ -45,10 +46,10 @@ func (g fakeGroup) Call(ctx context.Context, machine, method, path string, _, ou
 }
 
 // serveRoutes serves the /v1 routes of a service with no access rules.
-func serveRoutes(t *testing.T, s *Service) string {
+func serveRoutes(t *testing.T, s *artifact.Service) string {
 	t.Helper()
 	mux := http.NewServeMux()
-	for _, r := range NewRoutes(s).Routes() {
+	for _, r := range artifact.NewRoutes(s).Routes() {
 		mux.HandleFunc(r.Pattern, r.Handle)
 	}
 	srv := httptest.NewServer(mux)
@@ -58,13 +59,13 @@ func serveRoutes(t *testing.T, s *Service) string {
 
 func TestOtherMachines(t *testing.T) {
 	mini := tailnetEnv(t)
-	mini.svc.machine = "mini"
-	theirs := mini.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "on-mini"}).Artifact.ID
+	mini.svc.SetMachine("mini")
+	theirs := mini.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "on-mini"}).Artifact.ID
 
 	home := newEnv(t, 0)
-	home.svc.group = fakeGroup{mini: serveRoutes(t, mini.svc)}
-	home.svc.home = func() string { return "mbp" }
-	home.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "on-mbp"})
+	home.svc.SetGroup(fakeGroup{mini: serveRoutes(t, mini.svc)})
+	home.svc.SetHome(func() string { return "mbp" })
+	home.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "on-mbp"})
 	base := serveRoutes(t, home.svc)
 
 	for _, tc := range []struct {
@@ -90,7 +91,7 @@ func TestOtherMachines(t *testing.T) {
 			}
 			req.Header.Set("Content-Type", "application/json")
 			if tc.agent {
-				req.Header.Set(server.AgentHeader, "claude s1")
+				req.Header.Set(webserver.AgentHeader, "claude s1")
 			}
 			before := home.changes.count()
 			res, err := http.DefaultClient.Do(req)

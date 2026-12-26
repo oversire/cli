@@ -1,4 +1,4 @@
-package artifact
+package artifact_test
 
 import (
 	"context"
@@ -11,9 +11,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/artifact"
+	agentdef "github.com/oversire/cli/internal/agent"
+	art "github.com/oversire/cli/internal/artifact"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 // fakeAccounts is the account lookup of a test: the explicit account of each session.
@@ -40,18 +44,18 @@ func TestCheckVerdicts(t *testing.T) {
 	lookup := fakeAccounts{"h1": "btd", "h2": "personal"}
 	cases := []struct {
 		name, want, session string
-		lookup              AccountLookup
-		verdict             Verdict
+		lookup              artifact.AccountLookup
+		verdict             artifact.Verdict
 		account             string
 	}{
-		{"match", "btd", "h1", lookup, VerdictMatch, "btd"},
-		{"mismatch", "btd", "h2", lookup, VerdictMismatch, "personal"},
-		{"unknown", "btd", "h9", lookup, VerdictUnknown, ""},
-		{"no lookup", "btd", "h1", nil, VerdictUnknown, ""},
-		{"no session", "btd", "", lookup, VerdictNoSession, ""},
+		{"match", "btd", "h1", lookup, artifact.VerdictMatch, "btd"},
+		{"mismatch", "btd", "h2", lookup, artifact.VerdictMismatch, "personal"},
+		{"unknown", "btd", "h9", lookup, artifact.VerdictUnknown, ""},
+		{"no lookup", "btd", "h1", nil, artifact.VerdictUnknown, ""},
+		{"no session", "btd", "", lookup, artifact.VerdictNoSession, ""},
 	}
 	for _, c := range cases {
-		verdict, account := Check(c.want, c.session, c.lookup)
+		verdict, account := artifact.Check(c.want, c.session, c.lookup)
 		if verdict != c.verdict || account != c.account {
 			t.Errorf("%s: verdict %v account %q", c.name, verdict, account)
 		}
@@ -60,12 +64,12 @@ func TestCheckVerdicts(t *testing.T) {
 
 func TestPutClaudeMatchOffers(t *testing.T) {
 	e := newEnv(t, 0)
-	e.svc.accounts = fakeAccounts{"h1": "btd"}
-	if err := e.svc.SetTargets(wire.ArtifactTargets{Projects: map[string]string{"ACME": "claude:btd"}}); err != nil {
+	e.svc.SetAccounts(fakeAccounts{"h1": "btd"})
+	if err := e.svc.SetTargets(art.ArtifactTargets{Projects: map[string]string{"ACME": "claude:btd"}}); err != nil {
 		t.Fatal(err)
 	}
 	dir := bundle(t, map[string]string{"index.html": plainHTML, "app.js": "console.log(1)"})
-	ans := e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: dir, Name: "ui-preview", Session: "h1", Harness: "claude"})
+	ans := e.put(art.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: dir, Name: "ui-preview", Session: "h1", Harness: "claude"})
 	n := ans.Next
 	if n.Next != "publish_with_mcp" || n.Account != "btd" || n.Tool != "publish_files" || n.Unchecked {
 		t.Fatalf("next %+v", n)
@@ -80,19 +84,19 @@ func TestPutClaudeMatchOffers(t *testing.T) {
 	if n.Then != "oversire artifact link "+ans.Artifact.ID+" --claude <slug> --version 1" || n.Stored != "v1" || n.ID != ans.Artifact.ID || n.Name != "ui-preview" {
 		t.Fatalf("next %+v", n)
 	}
-	if ans.Artifact.Target != "claude:btd" || ans.Artifact.Copy.State != wire.ArtifactWaiting || ans.Artifact.Copy.Version != 1 ||
+	if ans.Artifact.Target != "claude:btd" || ans.Artifact.Copy.State != art.ArtifactWaiting || ans.Artifact.Copy.Version != 1 ||
 		ans.Artifact.Copy.Reason != "Waiting for the agent to publish with the claude-artifacts MCP." || ans.Artifact.Copy.Static {
 		t.Fatalf("row %+v", ans.Artifact)
 	}
-	rec, _ := e.svc.book.ByName("ui-preview")
+	rec, _ := e.svc.Book().ByName("ui-preview")
 	if rec.Offer == nil || rec.Offer.Account != "btd" || len(rec.Offer.Files) != 2 || rec.Offer.Slug != "" {
 		t.Fatalf("offer %+v", rec.Offer)
 	}
 	if len(e.app.links()) != 0 {
 		t.Fatal("a waiting copy wrote the tracker link")
 	}
-	rows := e.events.of(wire.KindArtifactWaiting)
-	if len(rows) != 1 || rows[0].ActorType != wire.ActorSystem || rows[0].Via != "daemon" ||
+	rows := e.events.of("artifact.waiting")
+	if len(rows) != 1 || rows[0].ActorType != event.ActorSystem || rows[0].Via != "daemon" ||
 		rows[0].Summary != "Waiting ui-preview v1 of ACME-142 for claude:btd: waiting for the agent to publish with the claude-artifacts MCP." ||
 		!strings.Contains(string(rows[0].Payload), `"account":"btd"`) || !strings.Contains(string(rows[0].Payload), `"reason":"Waiting for the agent`) {
 		t.Fatalf("waiting %+v %s", rows, rows[0].Payload)
@@ -104,8 +108,8 @@ func TestPutClaudeMatchOffers(t *testing.T) {
 
 func TestPutClaudeMismatchWaits(t *testing.T) {
 	e := newEnv(t, 0)
-	e.svc.accounts = fakeAccounts{"h2": "personal"}
-	ans := e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude:btd", Session: "h2", Harness: "claude"})
+	e.svc.SetAccounts(fakeAccounts{"h2": "personal"})
+	ans := e.put(art.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude:btd", Session: "h2", Harness: "claude"})
 	n := ans.Next
 	if n.Next != "wrong_account" || n.Session != "personal" || n.Project != "btd" || n.Stored != "v1" || n.ID == "" || n.Name != "ui-preview" {
 		t.Fatalf("next %+v", n)
@@ -113,10 +117,10 @@ func TestPutClaudeMismatchWaits(t *testing.T) {
 	if n.Reason != "The Claude session runs the account personal, not btd, the account of the project. Publish from a session of btd." {
 		t.Fatalf("reason %q", n.Reason)
 	}
-	if ans.Artifact.Copy.State != wire.ArtifactWaiting || ans.Artifact.Copy.Reason != "Waiting for Claude · BTD" || ans.Artifact.Copy.Unchecked {
+	if ans.Artifact.Copy.State != art.ArtifactWaiting || ans.Artifact.Copy.Reason != "Waiting for Claude · BTD" || ans.Artifact.Copy.Unchecked {
 		t.Fatalf("copy %+v", ans.Artifact.Copy)
 	}
-	rows := e.events.of(wire.KindArtifactWaiting)
+	rows := e.events.of("artifact.waiting")
 	if len(rows) != 1 || !strings.Contains(rows[0].Summary, "Waiting ui-preview v1 of ACME-142 for claude:btd: waiting for Claude · BTD") {
 		t.Fatalf("waiting %+v", rows)
 	}
@@ -124,13 +128,13 @@ func TestPutClaudeMismatchWaits(t *testing.T) {
 
 func TestPutClaudeUnknownSessionUnchecked(t *testing.T) {
 	e := newEnv(t, 0)
-	e.svc.accounts = fakeAccounts{}
-	ans := e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude:btd", Session: "h9"})
+	e.svc.SetAccounts(fakeAccounts{})
+	ans := e.put(art.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude:btd", Session: "h9"})
 	n := ans.Next
 	if n.Next != "publish_with_mcp" || !n.Unchecked || n.Account != "" || len(n.Files) != 1 {
 		t.Fatalf("next %+v", n)
 	}
-	if ans.Artifact.Copy.State != wire.ArtifactWaiting || !ans.Artifact.Copy.Unchecked ||
+	if ans.Artifact.Copy.State != art.ArtifactWaiting || !ans.Artifact.Copy.Unchecked ||
 		ans.Artifact.Copy.Reason != "Waiting for the agent to publish with the claude-artifacts MCP (account not checked)." {
 		t.Fatalf("copy %+v", ans.Artifact.Copy)
 	}
@@ -140,10 +144,10 @@ func TestPutClaudeUnknownSessionUnchecked(t *testing.T) {
 // caller of the link is not a Claude session: it links the artifact and changes nothing else.
 func TestPutClaudeNoSessionWaits(t *testing.T) {
 	e := newEnv(t, 0)
-	e.svc.accounts = fakeAccounts{"h1": "btd"}
-	e.bookSession("cli:oc1", wire.RuntimeCLI, "opencode", "oc1", wire.PhaseWorking, "", 0)
-	ans := e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude:btd", Harness: "codex",
-		Caller: &wire.MergeCaller{HarnessSession: "oc1", Harness: "opencode"}})
+	e.svc.SetAccounts(fakeAccounts{"h1": "btd"})
+	e.bookSession("cli:oc1", agentdef.RuntimeCLI, "opencode", "oc1", session.PhaseWorking, "", 0)
+	ans := e.put(art.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude:btd", Harness: "codex",
+		Caller: &session.MergeCaller{HarnessSession: "oc1", Harness: "opencode"}})
 	n := ans.Next
 	if n.Next != "waiting" || n.Reason != "No Claude session runs this put. Run oversire artifact pending in a Claude session." || n.Stored != "v1" || len(n.Files) != 0 {
 		t.Fatalf("next %+v", n)
@@ -151,10 +155,10 @@ func TestPutClaudeNoSessionWaits(t *testing.T) {
 	if !ans.SessionLink.Linked() || ans.SessionLink.Link.Session.ID != "cli:oc1" {
 		t.Fatalf("note %+v", ans.SessionLink)
 	}
-	if ans.Artifact.Copy.State != wire.ArtifactWaiting || ans.Artifact.Copy.Reason != "No Claude session runs this put." {
+	if ans.Artifact.Copy.State != art.ArtifactWaiting || ans.Artifact.Copy.Reason != "No Claude session runs this put." {
 		t.Fatalf("copy %+v", ans.Artifact.Copy)
 	}
-	rec, _ := e.svc.book.ByName("ui-preview")
+	rec, _ := e.svc.Book().ByName("ui-preview")
 	if rec.Offer == nil || len(rec.Offer.Files) != 1 {
 		t.Fatalf("the offer keeps the files for pending: %+v", rec.Offer)
 	}
@@ -167,8 +171,8 @@ func TestPutClaudeNoSessionWaits(t *testing.T) {
 
 func TestPutClaudeTierBUsesBuildPortable(t *testing.T) {
 	e := newEnv(t, 0)
-	e.svc.accounts = fakeAccounts{"h1": "btd"}
-	ans := e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: reportBundle(t), Name: "plan", To: "claude:btd", Session: "h1"})
+	e.svc.SetAccounts(fakeAccounts{"h1": "btd"})
+	ans := e.put(art.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: reportBundle(t), Name: "plan", To: "claude:btd", Session: "h1"})
 	if ans.Artifact.Tier != "B" || !ans.Artifact.Copy.Static {
 		t.Fatalf("row %+v", ans.Artifact)
 	}
@@ -184,13 +188,13 @@ func TestPutClaudeTierBUsesBuildPortable(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(e.root, "store", ans.Artifact.ID, "1", "data.json")); err != nil {
 		t.Fatalf("the stored version lost its files: %v", err)
 	}
-	ans, err = e.svc.Link(context.Background(), "plan", wire.ArtifactLink{Claude: "77ab", Version: 1, Session: "h1"}, "")
-	if err != nil || ans.Artifact.Copy.State != wire.ArtifactPublished || !ans.Artifact.Copy.Static || !ans.Artifact.Copy.Private {
+	ans, err = e.svc.Link(context.Background(), "plan", art.ArtifactLink{Claude: "77ab", Version: 1, Session: "h1"}, "")
+	if err != nil || ans.Artifact.Copy.State != art.ArtifactPublished || !ans.Artifact.Copy.Static || !ans.Artifact.Copy.Private {
 		t.Fatalf("%v %+v", err, ans.Artifact.Copy)
 	}
 	// A publish again builds the same version again: the first build must not be in the way.
 	ans, err = e.svc.Publish(context.Background(), "plan", "")
-	if err != nil || ans.Next.Next != "waiting" || ans.Artifact.Copy.State != wire.ArtifactWaiting || !ans.Artifact.Copy.Static {
+	if err != nil || ans.Next.Next != "waiting" || ans.Artifact.Copy.State != art.ArtifactWaiting || !ans.Artifact.Copy.Static {
 		t.Fatalf("%v %+v", err, ans.Next)
 	}
 	p := e.svc.Pending("h1")
@@ -205,8 +209,8 @@ func TestPutClaudeUsesDefinedAccount(t *testing.T) {
 	harnessSession, account, harness := "h1", "claude:btd", "claude"
 	book.Apply(session.Patch{ID: "s1", HarnessSession: &harnessSession, DefinedAccount: &account, Harness: &harness})
 	path := filepath.Join(t.TempDir(), "session-accounts.json")
-	e.svc.accounts = session.NewAccounts(path, book, time.Now)
-	ans := e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude", Session: "h1"})
+	e.svc.SetAccounts(session.NewAccounts(path, book, time.Now))
+	ans := e.put(art.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude", Session: "h1"})
 	if ans.Artifact.Target != "claude:btd" || ans.Next.Next != "publish_with_mcp" || ans.Next.Account != "btd" || ans.Next.Unchecked {
 		t.Fatalf("%+v", ans)
 	}
@@ -217,25 +221,25 @@ func TestPutClaudeUsesDefinedAccount(t *testing.T) {
 
 func TestPutClaudeTierCTrebiRefused(t *testing.T) {
 	e := newEnv(t, 0)
-	e.svc.accounts = fakeAccounts{"h1": "btd"}
-	ans := e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": trebiHTML}), Name: "flow", To: "claude:btd", Session: "h1"})
+	e.svc.SetAccounts(fakeAccounts{"h1": "btd"})
+	ans := e.put(art.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": trebiHTML}), Name: "flow", To: "claude:btd", Session: "h1"})
 	if ans.Next.Next != "refused" || !strings.Contains(ans.Next.Reason, "trebi.use") {
 		t.Fatalf("next %+v", ans.Next)
 	}
-	rec, _ := e.svc.book.ByName("flow")
-	if ans.Artifact.Copy.State != wire.ArtifactRefused || ans.Artifact.Copy.Target != "claude:btd" || len(rec.Versions) != 1 || rec.Offer != nil {
+	rec, _ := e.svc.Book().ByName("flow")
+	if ans.Artifact.Copy.State != art.ArtifactRefused || ans.Artifact.Copy.Target != "claude:btd" || len(rec.Versions) != 1 || rec.Offer != nil {
 		t.Fatalf("copy %+v record %+v", ans.Artifact.Copy, rec)
 	}
-	if len(e.events.of("artifact.refused")) != 1 || len(e.events.of(wire.KindArtifactWaiting)) != 0 {
+	if len(e.events.of("artifact.refused")) != 1 || len(e.events.of("artifact.waiting")) != 0 {
 		t.Fatal("the refusal wrote the wrong rows")
 	}
 }
 
 func TestPutClaudeEntryBecomesIndex(t *testing.T) {
 	e := newEnv(t, 0)
-	e.svc.accounts = fakeAccounts{"h1": "btd"}
+	e.svc.SetAccounts(fakeAccounts{"h1": "btd"})
 	dir := bundle(t, map[string]string{"trebi.json": `{"type":"app","entry":"page.html"}`, "page.html": plainHTML, "app.js": "x"})
-	ans := e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: dir, Name: "ui-preview", To: "claude:btd", Session: "h1"})
+	ans := e.put(art.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: dir, Name: "ui-preview", To: "claude:btd", Session: "h1"})
 	files := ans.Next.Files
 	if len(files) != 3 || files[0].As != "app.js" || files[1].As != "index.html" || !strings.HasSuffix(filepath.ToSlash(files[1].Path), "/page.html") || files[2].As != "trebi.json" {
 		t.Fatalf("files %+v", files)
@@ -244,20 +248,20 @@ func TestPutClaudeEntryBecomesIndex(t *testing.T) {
 
 func TestLinkPublishesAndKeepsSlug(t *testing.T) {
 	e := newEnv(t, 0)
-	e.svc.accounts = fakeAccounts{"h1": "btd"}
-	e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude:btd", Session: "h1"})
-	ans, err := e.svc.Link(context.Background(), "ui-preview", wire.ArtifactLink{Claude: "9f2c", Version: 1, Session: "h1"}, "claude s1")
+	e.svc.SetAccounts(fakeAccounts{"h1": "btd"})
+	e.put(art.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude:btd", Session: "h1"})
+	ans, err := e.svc.Link(context.Background(), "ui-preview", art.ArtifactLink{Claude: "9f2c", Version: 1, Session: "h1"}, "claude s1")
 	if err != nil || ans.Next.Next != "done" || ans.Next.Link != "https://claude.ai/artifact/9f2c" {
 		t.Fatalf("%v %+v", err, ans)
 	}
-	if ans.Artifact.Copy.State != wire.ArtifactPublished || !ans.Artifact.Copy.Private || ans.Artifact.Copy.URL != "https://claude.ai/artifact/9f2c" || ans.Artifact.Copy.Unchecked {
+	if ans.Artifact.Copy.State != art.ArtifactPublished || !ans.Artifact.Copy.Private || ans.Artifact.Copy.URL != "https://claude.ai/artifact/9f2c" || ans.Artifact.Copy.Unchecked {
 		t.Fatalf("copy %+v", ans.Artifact.Copy)
 	}
 	links := e.app.links()
 	if len(links) != 1 || links[0].Agent != "claude s1" || !strings.Contains(string(links[0].Args), `"title":"Artifact ui-preview · Claude · btd"`) {
 		t.Fatalf("links %+v %s", links, links[0].Args)
 	}
-	rec, _ := e.svc.book.ByName("ui-preview")
+	rec, _ := e.svc.Book().ByName("ui-preview")
 	if rec.Tracker["ACME-142"]["claude:btd"] != "https://claude.ai/artifact/9f2c" || rec.Offer.Slug != "9f2c" || rec.Offer.BaseVersion != "v1" {
 		t.Fatalf("record tracker %+v offer %+v", rec.Tracker, rec.Offer)
 	}
@@ -268,16 +272,16 @@ func TestLinkPublishesAndKeepsSlug(t *testing.T) {
 	if err != nil || row.Copy.Private {
 		t.Fatalf("%v %+v", err, row.Copy)
 	}
-	two := e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>v2</p>"}), Name: "ui-preview", Session: "h1"})
+	two := e.put(art.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>v2</p>"}), Name: "ui-preview", Session: "h1"})
 	if two.Version != 2 || two.Next.Slug != "9f2c" || two.Next.BaseVersion != "v1" || !strings.Contains(two.Next.Then, "--claude 9f2c --version 2") {
 		t.Fatalf("next %+v", two.Next)
 	}
-	ans, err = e.svc.Link(context.Background(), "ui-preview", wire.ArtifactLink{Claude: "https://claude.ai/public/artifacts/9f2c", Version: 2, Session: "h1"}, "")
-	if err != nil || ans.Artifact.Copy.State != wire.ArtifactPublished || ans.Artifact.Copy.Private || ans.Artifact.Copy.Version != 2 ||
+	ans, err = e.svc.Link(context.Background(), "ui-preview", art.ArtifactLink{Claude: "https://claude.ai/public/artifacts/9f2c", Version: 2, Session: "h1"}, "")
+	if err != nil || ans.Artifact.Copy.State != art.ArtifactPublished || ans.Artifact.Copy.Private || ans.Artifact.Copy.Version != 2 ||
 		ans.Artifact.Copy.URL != "https://claude.ai/public/artifacts/9f2c" {
 		t.Fatalf("%v %+v", err, ans.Artifact.Copy)
 	}
-	rec, _ = e.svc.book.ByName("ui-preview")
+	rec, _ = e.svc.Book().ByName("ui-preview")
 	if rec.Offer.Slug != "9f2c" || rec.Offer.BaseVersion != "v2" || rec.Tracker["ACME-142"]["claude:btd"] != "https://claude.ai/public/artifacts/9f2c" {
 		t.Fatalf("offer %+v tracker %+v", rec.Offer, rec.Tracker)
 	}
@@ -291,9 +295,9 @@ func TestLinkPublishesAndKeepsSlug(t *testing.T) {
 
 func TestLinkNewPageIsPrivate(t *testing.T) {
 	e := newEnv(t, 0)
-	e.svc.accounts = fakeAccounts{"h1": "btd"}
-	e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude:btd", Session: "h1"})
-	ans, err := e.svc.Link(context.Background(), "ui-preview", wire.ArtifactLink{Claude: "9f2c", Version: 1, Session: "h1"}, "")
+	e.svc.SetAccounts(fakeAccounts{"h1": "btd"})
+	e.put(art.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude:btd", Session: "h1"})
+	ans, err := e.svc.Link(context.Background(), "ui-preview", art.ArtifactLink{Claude: "9f2c", Version: 1, Session: "h1"}, "")
 	if err != nil || !ans.Artifact.Copy.Private {
 		t.Fatalf("%v %+v", err, ans.Artifact.Copy)
 	}
@@ -301,14 +305,14 @@ func TestLinkNewPageIsPrivate(t *testing.T) {
 
 func TestLinkMismatchChangesNothing(t *testing.T) {
 	e := newEnv(t, 0)
-	e.svc.accounts = fakeAccounts{"h2": "personal"}
-	e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude:btd", Session: "h2"})
-	ans, err := e.svc.Link(context.Background(), "ui-preview", wire.ArtifactLink{Claude: "9f2c", Version: 1, Session: "h2"}, "claude s2")
+	e.svc.SetAccounts(fakeAccounts{"h2": "personal"})
+	e.put(art.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude:btd", Session: "h2"})
+	ans, err := e.svc.Link(context.Background(), "ui-preview", art.ArtifactLink{Claude: "9f2c", Version: 1, Session: "h2"}, "claude s2")
 	if err != nil || ans.Next.Next != "wrong_account" || ans.Next.Session != "personal" || ans.Version != 1 {
 		t.Fatalf("%v %+v", err, ans)
 	}
-	rec, _ := e.svc.book.ByName("ui-preview")
-	if rec.Copies["claude:btd"].State != wire.ArtifactWaiting || rec.Offer.Slug != "" || rec.Tracker["ACME-142"]["claude:btd"] != "" {
+	rec, _ := e.svc.Book().ByName("ui-preview")
+	if rec.Copies["claude:btd"].State != art.ArtifactWaiting || rec.Offer.Slug != "" || rec.Tracker["ACME-142"]["claude:btd"] != "" {
 		t.Fatalf("the mismatch changed the record: %+v %+v", rec.Copies, rec.Offer)
 	}
 	if len(e.app.links()) != 0 || len(e.events.of("artifact.published")) != 0 {
@@ -318,23 +322,23 @@ func TestLinkMismatchChangesNothing(t *testing.T) {
 
 func TestLinkWithoutOfferConflicts(t *testing.T) {
 	e := newEnv(t, 0)
-	e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "mac"})
-	_, err := e.svc.Link(context.Background(), "ui-preview", wire.ArtifactLink{Claude: "9f2c", Version: 1}, "")
-	if !server.Conflict.Of(err) || !strings.Contains(err.Error(), "No offer waits for ui-preview. Run oversire artifact put first.") {
+	e.put(art.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "mac"})
+	_, err := e.svc.Link(context.Background(), "ui-preview", art.ArtifactLink{Claude: "9f2c", Version: 1}, "")
+	if !app.Conflict.Of(err) || !strings.Contains(err.Error(), "No offer waits for ui-preview. Run oversire artifact put first.") {
 		t.Fatalf("err %v", err)
 	}
-	if _, err := e.svc.Link(context.Background(), "nope", wire.ArtifactLink{Claude: "9f2c", Version: 1}, ""); !server.NotFound.Of(err) {
+	if _, err := e.svc.Link(context.Background(), "nope", art.ArtifactLink{Claude: "9f2c", Version: 1}, ""); !app.NotFound.Of(err) {
 		t.Fatalf("unknown artifact: %v", err)
 	}
-	e.svc.accounts = fakeAccounts{"h1": "btd"}
-	e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "flow", To: "claude:btd", Session: "h1"})
-	for name, in := range map[string]wire.ArtifactLink{
+	e.svc.SetAccounts(fakeAccounts{"h1": "btd"})
+	e.put(art.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "flow", To: "claude:btd", Session: "h1"})
+	for name, in := range map[string]art.ArtifactLink{
 		"version 0":  {Claude: "9f2c", Version: 0},
 		"other":      {Claude: "9f2c", Version: 2},
 		"no slug":    {Version: 1},
 		"blank slug": {Claude: "  ", Version: 1},
 	} {
-		if _, err := e.svc.Link(context.Background(), "flow", in, ""); !server.Invalid.Of(err) {
+		if _, err := e.svc.Link(context.Background(), "flow", in, ""); !app.Invalid.Of(err) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -342,9 +346,9 @@ func TestLinkWithoutOfferConflicts(t *testing.T) {
 
 func TestPendingListsMatchesFirst(t *testing.T) {
 	e := newEnv(t, 0)
-	e.svc.accounts = fakeAccounts{"h1": "btd"}
+	e.svc.SetAccounts(fakeAccounts{"h1": "btd"})
 	for _, a := range []struct{ name, to string }{{"ui-preview", "claude:btd"}, {"flow", "claude:btd"}, {"notes", "claude:personal"}} {
-		e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: a.name, To: a.to})
+		e.put(art.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: a.name, To: a.to})
 	}
 	p := e.svc.Pending("h1")
 	if len(p.Items) != 3 {
@@ -368,37 +372,37 @@ func TestPendingListsMatchesFirst(t *testing.T) {
 
 func TestSharedRefusesAgent(t *testing.T) {
 	e := newEnv(t, 0)
-	e.svc.accounts = fakeAccounts{"h1": "btd"}
-	e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude:btd", Session: "h1"})
-	if _, err := e.svc.Shared("ui-preview", "claude s1"); !errors.Is(err, ErrAgentShare) {
+	e.svc.SetAccounts(fakeAccounts{"h1": "btd"})
+	e.put(art.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude:btd", Session: "h1"})
+	if _, err := e.svc.Shared("ui-preview", "claude s1"); !errors.Is(err, artifact.ErrAgentShare) {
 		t.Fatalf("an agent shared the page: %v", err)
 	}
-	if _, err := e.svc.Shared("ui-preview", ""); !server.Conflict.Of(err) {
+	if _, err := e.svc.Shared("ui-preview", ""); !app.Conflict.Of(err) {
 		t.Fatalf("a waiting copy shared: %v", err)
 	}
-	if _, err := e.svc.Shared("nope", ""); !server.NotFound.Of(err) {
+	if _, err := e.svc.Shared("nope", ""); !app.NotFound.Of(err) {
 		t.Fatalf("unknown artifact: %v", err)
 	}
-	if _, err := e.svc.Link(context.Background(), "ui-preview", wire.ArtifactLink{Claude: "9f2c", Version: 1, Session: "h1"}, ""); err != nil {
+	if _, err := e.svc.Link(context.Background(), "ui-preview", art.ArtifactLink{Claude: "9f2c", Version: 1, Session: "h1"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	row, err := e.svc.Shared("ui-preview", "")
-	if err != nil || row.Copy.Private || row.Copy.State != wire.ArtifactPublished {
+	if err != nil || row.Copy.Private || row.Copy.State != art.ArtifactPublished {
 		t.Fatalf("%v %+v", err, row.Copy)
 	}
-	rows := e.events.of(wire.KindArtifactShared)
-	if len(rows) != 1 || rows[0].ActorType != wire.ActorHuman || rows[0].Actor != "you" || rows[0].Via != "cli" ||
+	rows := e.events.of("artifact.shared")
+	if len(rows) != 1 || rows[0].ActorType != event.ActorHuman || rows[0].Actor != "you" || rows[0].Via != "cli" ||
 		rows[0].Summary != "Shared ui-preview v1 of ACME-142 on claude:btd." || !strings.Contains(string(rows[0].Payload), `"target":"claude:btd"`) {
 		t.Fatalf("shared %+v %s", rows, rows[0].Payload)
 	}
 	// Through the route: an agent gets 403, before any change.
 	mux := http.NewServeMux()
-	for _, rt := range NewRoutes(e.svc).Routes() {
+	for _, rt := range artifact.NewRoutes(e.svc).Routes() {
 		mux.Handle(rt.Pattern, rt.Handle)
 	}
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/v1/artifacts/"+row.ID+"/shared", nil)
-	r.Header.Set(server.AgentHeader, "claude s1")
+	r.Header.Set(webserver.AgentHeader, "claude s1")
 	mux.ServeHTTP(w, r)
 	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "A person confirms the share in claude.ai.") {
 		t.Fatalf("%d %s", w.Code, w.Body)
@@ -407,32 +411,32 @@ func TestSharedRefusesAgent(t *testing.T) {
 
 func TestBareClaudeTargetNeedsAnAccount(t *testing.T) {
 	e := newEnv(t, 0)
-	ans := e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude"})
+	ans := e.put(art.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude"})
 	if ans.Next.Next != "refused" || ans.Next.Reason != "Give --to claude:<name>. The project has no Claude account and OverSire does not know the account of this session." {
 		t.Fatalf("next %+v", ans.Next)
 	}
-	rec, _ := e.svc.book.ByName("ui-preview")
-	if len(rec.Versions) != 1 || rec.Copies["claude"].State != wire.ArtifactRefused {
+	rec, _ := e.svc.Book().ByName("ui-preview")
+	if len(rec.Versions) != 1 || rec.Copies["claude"].State != art.ArtifactRefused {
 		t.Fatalf("record %+v", rec)
 	}
-	if err := e.svc.SetTargets(wire.ArtifactTargets{Projects: map[string]string{"ACME": "claude:btd"}}); err != nil {
+	if err := e.svc.SetTargets(art.ArtifactTargets{Projects: map[string]string{"ACME": "claude:btd"}}); err != nil {
 		t.Fatal(err)
 	}
-	ans = e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude"})
+	ans = e.put(art.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude"})
 	if ans.Artifact.Target != "claude:btd" || ans.Next.Next != "waiting" {
 		t.Fatalf("project account: %+v", ans)
 	}
 	// The project account wins over the account of the session: the session answers wrong_account.
-	e.svc.accounts = fakeAccounts{"h1": "personal"}
-	ans = e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude", Session: "h1"})
+	e.svc.SetAccounts(fakeAccounts{"h1": "personal"})
+	ans = e.put(art.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude", Session: "h1"})
 	if ans.Artifact.Target != "claude:btd" || ans.Next.Next != "wrong_account" || ans.Next.Session != "personal" {
 		t.Fatalf("project and session: %+v", ans)
 	}
 	// With no project account, the account of the session names the target.
-	if err := e.svc.SetTargets(wire.ArtifactTargets{}); err != nil {
+	if err := e.svc.SetTargets(art.ArtifactTargets{}); err != nil {
 		t.Fatal(err)
 	}
-	ans = e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude", Session: "h1"})
+	ans = e.put(art.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude", Session: "h1"})
 	if ans.Artifact.Target != "claude:personal" || ans.Next.Next != "publish_with_mcp" || ans.Next.Account != "personal" {
 		t.Fatalf("session account: %+v", ans)
 	}
@@ -440,16 +444,16 @@ func TestBareClaudeTargetNeedsAnAccount(t *testing.T) {
 
 func TestPublishClaudeOffersAgain(t *testing.T) {
 	e := newEnv(t, 0)
-	e.svc.accounts = fakeAccounts{"h1": "btd"}
-	e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude:btd", Session: "h1"})
-	if _, err := e.svc.Link(context.Background(), "ui-preview", wire.ArtifactLink{Claude: "9f2c", Version: 1, Session: "h1"}, ""); err != nil {
+	e.svc.SetAccounts(fakeAccounts{"h1": "btd"})
+	e.put(art.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude:btd", Session: "h1"})
+	if _, err := e.svc.Link(context.Background(), "ui-preview", art.ArtifactLink{Claude: "9f2c", Version: 1, Session: "h1"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	ans, err := e.svc.Publish(context.Background(), "ui-preview", "")
-	if err != nil || ans.Next.Next != "waiting" || ans.Artifact.Copy.State != wire.ArtifactWaiting || ans.Artifact.Copy.Version != 1 {
+	if err != nil || ans.Next.Next != "waiting" || ans.Artifact.Copy.State != art.ArtifactWaiting || ans.Artifact.Copy.Version != 1 {
 		t.Fatalf("%v %+v", err, ans)
 	}
-	rows := e.events.of(wire.KindArtifactWaiting)
+	rows := e.events.of("artifact.waiting")
 	if len(rows) != 2 || !strings.Contains(rows[1].Summary, "Waiting ui-preview v1 of ACME-142 for claude:btd: no Claude session runs this put") {
 		t.Fatalf("waiting %+v", rows)
 	}

@@ -1,4 +1,4 @@
-package artifact
+package artifact_test
 
 import (
 	"context"
@@ -15,7 +15,8 @@ import (
 
 	artifacts "github.com/trebi-ai/trebi-artifacts"
 
-	"github.com/oversire/cli/eventlog"
+	"github.com/oversire/cli/artifact"
+	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/core/config"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
@@ -26,9 +27,9 @@ import (
 // (origin null), or its CSP permits no script and no call of an agent.
 func TestNoAgentPageReachesV1(t *testing.T) {
 	e := newEnv(t, 0)
-	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview"})
-	rec, _ := e.svc.book.ByName("ui-preview")
-	share, _, err := e.svc.shares.Make(rec.ID, wire.ArtifactShareNew{}, "Ann")
+	e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview"})
+	rec, _ := e.svc.Book().ByName("ui-preview")
+	share, _, err := e.svc.Shares().Make(rec.ID, art.ArtifactShareNew{}, "Ann")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,8 +41,8 @@ func TestNoAgentPageReachesV1(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
 	srv := server.NewServer(config.ServeConfig{Port: port, Tailscale: new(bool)}, func() wire.DaemonInfo { return wire.DaemonInfo{} }, nil,
-		eventlog.New(1), e.book, nil)
-	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/share/", "/artifact-snapshots/", "/bridge", "/bridge/confirm"}, NewRoutes(e.svc).Web())
+		nil, e.book, nil)
+	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/share/", "/artifact-snapshots/", "/bridge", "/bridge/confirm"}, artifact.NewRoutes(e.svc).Web())
 	srv.Handle(webserver.NewOpener(srv, nil, nil, time.Now).Routes()...)
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -105,7 +106,7 @@ func TestNoAgentPageReachesV1(t *testing.T) {
 		t.Helper()
 		for _, method := range []string{"GET", "POST"} {
 			for _, header := range [][]string{
-				{"Origin", origin, "Content-Type", "application/json", server.CSRFHeader, "1"},
+				{"Origin", origin, "Content-Type", "application/json", webserver.CSRFHeader, "1"},
 				{"Origin", origin, "Content-Type", "text/plain", "Sec-Fetch-Site", "same-origin"},
 				{"Sec-Fetch-Site", "same-origin"},
 				{"Sec-Fetch-Site", "cross-site"},
@@ -117,7 +118,7 @@ func TestNoAgentPageReachesV1(t *testing.T) {
 		}
 	}
 
-	page, err := e.svc.host.Link(context.Background(), rec.ID, 1, "", time.Hour)
+	page, err := e.svc.Host().Link(context.Background(), rec.ID, 1, "", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +158,7 @@ func TestNoAgentPageReachesV1(t *testing.T) {
 	if raw, err := json.Marshal(artifacts.DOMSnapshot{HTML: plainHTML}); err != nil || os.WriteFile(snap, raw, 0o600) != nil {
 		t.Fatal(err)
 	}
-	sandboxed("/artifact-snapshots/" + e.svc.snapshots.mint(snap, base+content))
+	sandboxed("/artifact-snapshots/" + e.svc.MintSnapshot(snap, base+content))
 
 	if resp, _ := send("HEAD", "/go/work"); directive(resp.Header.Get("Content-Security-Policy"), "default-src") != "'none'" {
 		t.Errorf("/go/: %v", resp.Header)
