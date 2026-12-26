@@ -69,7 +69,7 @@ var (
 	goImport    = regexp.MustCompile(`(?m)^\s*import\s+(?:[A-Za-z_.]+\s+)?"([^"]+)"`)
 	goBlock     = regexp.MustCompile(`(?s)import\s*\((.*?)\)`)
 	goQuoted    = regexp.MustCompile(`"([^"]+)"`)
-	jsImports   = []*regexp.Regexp{
+	jsImports   = []*regexp.Regexp{ //nolint:gochecknoglobals // compiled patterns that no code changes
 		regexp.MustCompile(`(?:import|export)\s[^'"]*?from\s*['"]([^'"]+)['"]`),
 		regexp.MustCompile(`(?m)^\s*import\s*['"]([^'"]+)['"]`),
 		regexp.MustCompile(`(?:require|import)\(\s*['"]([^'"]+)['"]\s*\)`),
@@ -196,6 +196,25 @@ func (g *graph) hubs() []Hub {
 
 // clusters gives the groups of files that import each other: label propagation on the file graph without the hubs.
 func (g *graph) clusters(hubs []Hub) []Cluster {
+	near := g.near(hubs)
+	nodes := slices.Sorted(maps.Keys(near))
+	label := propagate(nodes, near)
+	groups := map[string][]string{}
+	for _, n := range nodes {
+		groups[label[n]] = append(groups[label[n]], n)
+	}
+	out := []Cluster{}
+	for _, group := range groups {
+		if len(group) >= 2 {
+			out = append(out, Cluster{Name: clusterName(group), Globs: group[:min(len(group), maxGlobs)]})
+		}
+	}
+	slices.SortFunc(out, func(a, b Cluster) int { return strings.Compare(a.Globs[0], b.Globs[0]) })
+	return out[:min(len(out), maxClusters)]
+}
+
+// near gives the neighbors of each file on the file graph without the hubs, in both directions.
+func (g *graph) near(hubs []Hub) map[string]map[string]bool {
 	hub := map[string]bool{}
 	for _, h := range hubs {
 		hub[h.Glob] = true
@@ -215,7 +234,11 @@ func (g *graph) clusters(hubs []Hub) []Cluster {
 			}
 		}
 	}
-	nodes := slices.Sorted(maps.Keys(near))
+	return near
+}
+
+// propagate gives the label of each node. In each round, a node takes the label that most of its neighbors have.
+func propagate(nodes []string, near map[string]map[string]bool) map[string]string {
 	label := map[string]string{}
 	for _, n := range nodes {
 		label[n] = n
@@ -241,18 +264,7 @@ func (g *graph) clusters(hubs []Hub) []Cluster {
 			break
 		}
 	}
-	groups := map[string][]string{}
-	for _, n := range nodes {
-		groups[label[n]] = append(groups[label[n]], n)
-	}
-	out := []Cluster{}
-	for _, group := range groups {
-		if len(group) >= 2 {
-			out = append(out, Cluster{Name: clusterName(group), Globs: group[:min(len(group), maxGlobs)]})
-		}
-	}
-	slices.SortFunc(out, func(a, b Cluster) int { return strings.Compare(a.Globs[0], b.Globs[0]) })
-	return out[:min(len(out), maxClusters)]
+	return label
 }
 
 // clusterName makes an area name from the last part of the common folder, or from the stem of the first file.

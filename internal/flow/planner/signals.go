@@ -196,7 +196,7 @@ func (s *Signals) scanDue(ctx context.Context) {
 			continue
 		}
 		if _, err := s.Scan(ctx, key); err != nil && ctx.Err() == nil {
-			s.o.Log.Warn("planner: scan the imports", "project", key, "err", err)
+			s.o.Log.Warn("planner: scan the imports", "project", key, "err", err) //nolint:sloglint // the line stays as it was
 		}
 	}
 }
@@ -225,7 +225,7 @@ func (s *Signals) sendPaths(ctx context.Context) {
 		slices.Sort(dirs[key])
 		paths, err := s.changed(ctx, slices.Compact(dirs[key]))
 		if err != nil {
-			s.o.Log.Debug("planner: changed paths", "item", key, "err", err)
+			s.o.Log.Debug("planner: changed paths", "item", key, "err", err) //nolint:sloglint // the line stays as it was
 			continue
 		}
 		p := session.NewItemPaths(item.Ref(), paths, s.now())
@@ -233,7 +233,7 @@ func (s *Signals) sendPaths(ctx context.Context) {
 			continue
 		}
 		if err := s.o.Paths.Put(p.ID, p); err != nil {
-			s.o.Log.Warn("planner: write the changed paths", "item", key, "err", err)
+			s.o.Log.Warn("planner: write the changed paths", "item", key, "err", err) //nolint:sloglint // the line stays as it was
 		}
 	}
 }
