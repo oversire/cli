@@ -8,6 +8,9 @@ import (
 // ErrDown is the error of a call to a different machine that got no answer. It wraps the cause.
 var ErrDown = errors.New("does not answer")
 
+// ErrBadAnswer is the error of a 2xx answer that is cut, empty or not the expected JSON. It wraps the cause.
+var ErrBadAnswer = errors.New("is not valid")
+
 // RemoteError is an answer of a different machine, or of the cloud, that is not 2xx.
 type RemoteError struct {
 	Code       int

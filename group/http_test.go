@@ -214,8 +214,10 @@ func TestCall(t *testing.T) {
 	}
 	mini, nas := member("mini"), member("nas")
 	mini.Host, mini.Addrs, nas.Host, nas.Addrs = u.Host, nil, "127.0.0.1:1", nil
+	zed := member("zed")
+	zed.Host, zed.Addrs = "fe80::1%en0", nil // the zone makes a URL that is not valid
 	if err := s.Adopt(wire.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, keySize)),
-		Group: wire.Group{ID: "g1", Home: "mbp", Members: []wire.GroupMember{mini, nas},
+		Group: wire.Group{ID: "g1", Home: "mbp", Members: []wire.GroupMember{mini, nas, zed},
 			Devices: []wire.GroupDevice{{DeviceID: "d-mbp", Name: "oversire on mbp", Kind: wire.DeviceDaemon, Machine: "mbp"}}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -227,6 +229,7 @@ func TestCall(t *testing.T) {
 		{"another machine", "mini", "/v1/x", "POST Bearer " + s.Tokens()[0], "", false},
 		{"a refusal", "mini", "/v1/refuse", "", "The run is closed.", false},
 		{"no answer", "nas", "/v1/x", "", "nas does not answer: ", true},
+		{"no request goes out", "zed", "/v1/x", "", "zed does not answer: parse ", true},
 		{"the context ends first", "mini", "/v1/slow", "", "context deadline exceeded", true},
 		{"an unknown name", "top", "/v1/x", "", "top is not in the group.", false},
 	} {

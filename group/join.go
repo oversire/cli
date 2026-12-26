@@ -377,7 +377,9 @@ func (j *Joins) poll(ctx context.Context, base, id, nonce string) (string, error
 	t := time.NewTicker(j.pollEvery)
 	defer t.Stop()
 	for {
-		res, status, err := PollJoin(ctx, j.peers.remote, base, id, nonce)
+		call, cancel := context.WithTimeout(ctx, j.peers.limit)
+		res, status, err := PollJoin(call, j.peers.remote, base, id, nonce)
+		cancel()
 		switch {
 		case err == nil && status == StatusApproved:
 			return status, j.store.Adopt(res)

@@ -308,8 +308,10 @@ func (k *Keeper) TakeHome(ctx context.Context, base, token string) (int, bool, e
 		return 0, false, fmt.Errorf("Update OverSire on %s first.", old)
 	case answered:
 		return 0, false, fmt.Errorf("%s answered %s", old, re.Status)
-	case err != nil:
+	case errors.Is(err, fleet.ErrBadAnswer):
 		return 0, false, fmt.Errorf("the answer of %s is not valid", old)
+	case err != nil:
+		return 0, false, err
 	case s.Owner != wire.OwnerDaemon:
 		return 0, false, fmt.Errorf("%s does not have the state yet. Run oversire group take-state there, then move the home.", old)
 	}

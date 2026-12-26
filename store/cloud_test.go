@@ -244,6 +244,20 @@ func TestCloudSync(t *testing.T) {
 			has(t, r.cloud, "pins", "kept=mba", "late=mbp", "unsent=mbp")
 			has(t, r.home, "billing")
 		},
+		"reset: an empty answer of the cloud drops nothing": func(t *testing.T, r *cloudRig) {
+			mustApply(t, r.cloud, pin("gone", 1, "mba"), pin("kept", 1, "mba"))
+			r.round()
+			mustApply(t, r.cloud, unpin("gone", 2, "mba"))
+			if err := r.cloud.Prune(start.Add(TombstoneTTL + time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			r.fake = func(_ http.ResponseWriter, req *http.Request, _ string) bool {
+				return req.URL.Query().Get("after") == "0"
+			}
+			r.round()
+			has(t, r.home, "pins", "gone=mba", "kept=mba")
+			r.state("offline")
+		},
 		"the cloud refuses one record of three": func(t *testing.T, r *cloudRig) {
 			r.fake = func(w http.ResponseWriter, req *http.Request, body string) bool {
 				if req.Method != http.MethodPost || !strings.Contains(body, `"bad"`) {

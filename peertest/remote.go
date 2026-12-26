@@ -44,7 +44,7 @@ func (r Remote) Do(ctx context.Context, method, url, token string, in, out any) 
 		return fmt.Errorf("%w: %w", fleet.ErrDown, err)
 	}
 	defer resp.Body.Close()
-	data, _ := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(resp.Body)
 	if resp.StatusCode/100 != 2 {
 		var e struct{ Error string }
 		_ = json.Unmarshal(data, &e)
@@ -52,8 +52,11 @@ func (r Remote) Do(ctx context.Context, method, url, token string, in, out any) 
 		return &fleet.RemoteError{Code: resp.StatusCode, Status: resp.Status, Text: e.Error, Body: data,
 			RetryAfter: time.Duration(seconds) * time.Second}
 	}
-	if out == nil || len(data) == 0 {
-		return nil
+	if err == nil && out != nil && resp.StatusCode != http.StatusNoContent {
+		err = json.Unmarshal(data, out)
 	}
-	return json.Unmarshal(data, out)
+	if err != nil {
+		return fmt.Errorf("the answer of %s %w: %w", url, fleet.ErrBadAnswer, err)
+	}
+	return nil
 }

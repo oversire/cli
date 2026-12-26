@@ -55,14 +55,17 @@ func (s *Store) Call(ctx context.Context, machine, method, path string, body, ou
 			return fmt.Errorf("%s is not in the group.", machine)
 		}
 	}
-	_, err := s.calls.do(ctx, method, base+path, token, body, out)
-	if errors.Is(err, ErrOffline) {
+	code, err := s.calls.do(ctx, method, base+path, token, body, out)
+	switch {
+	case errors.Is(err, ErrOffline):
 		return fmt.Errorf("%s %w", machine, err)
+	case err != nil && code == 0: // the request did not go out
+		return fmt.Errorf("%s %w: %w", machine, ErrOffline, err)
 	}
 	return err
 }
 
-// do is one call. code is the status of the answer: 200 for each answer in 2xx, and 0 with no answer.
+// do is one call. code is the status of the answer: 200 for each answer in 2xx, and 0 with no answer or no request.
 func (c peerClient) do(ctx context.Context, method, url, token string, in, out any) (code int, err error) {
 	if c.limit > 0 {
 		var cancel context.CancelFunc
@@ -73,7 +76,7 @@ func (c peerClient) do(ctx context.Context, method, url, token string, in, out a
 	if re, ok := errors.AsType[*RemoteError](err); ok {
 		return re.Code, err
 	}
-	if errors.Is(err, fleet.ErrDown) {
+	if err != nil && !errors.Is(err, fleet.ErrBadAnswer) {
 		return 0, err
 	}
 	return http.StatusOK, err

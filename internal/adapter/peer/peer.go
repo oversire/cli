@@ -24,7 +24,8 @@ type Client struct{ http *http.Client }
 func New(c *http.Client) *Client { return &Client{http: c} }
 
 // Do sends one call with the credential token, if it is not "". A nil in sends no body, and a nil out reads none. An
-// answer that is not 2xx gives *app.RemoteError. No answer gives an error that is app.ErrDown.
+// answer that is not 2xx gives *app.RemoteError. No answer gives an error that is app.ErrDown. A 2xx answer that is
+// not valid gives an error that is app.ErrBadAnswer.
 func (c *Client) Do(ctx context.Context, method, url, token string, in, out any) error {
 	var body io.Reader
 	if in != nil {
@@ -47,15 +48,15 @@ func (c *Client) Do(ctx context.Context, method, url, token string, in, out any)
 		return fmt.Errorf("%w: %w", app.ErrDown, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, maxAnswer)) // a part of an answer is not valid JSON
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return refusal(resp, data)
 	}
-	if out == nil || len(data) == 0 {
-		return nil
+	if err == nil && out != nil && resp.StatusCode != http.StatusNoContent {
+		err = json.Unmarshal(data, out) // an empty body is not valid JSON
 	}
-	if err := json.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("the answer of %s is not valid: %w", url, err)
+	if err != nil {
+		return fmt.Errorf("the answer of %s %w: %w", url, app.ErrBadAnswer, err)
 	}
 	return nil
 }
