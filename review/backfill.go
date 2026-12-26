@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -44,11 +45,30 @@ func (e *Engine) Backfill(ctx context.Context, req wire.BackfillRequest) (wire.B
 	}
 	defer e.back.Unlock()
 
-	type target struct {
-		key, root string
-		pr        bool
+	todo := e.backfillTargets(key, &res)
+	found := len(todo) > 0
+	for _, t := range todo {
+		e.backfillReview(ctx, t, req.DryRun, &res)
 	}
-	var todo []target
+	// Merges of items that have no review record.
+	if key == "" || !found {
+		found = e.backfillItems(ctx, key, req.DryRun, &res) || found
+	}
+	if key != "" && !found {
+		return res, app.Refuse(app.NotFound, "%s has no merged review.", key)
+	}
+	return res, nil
+}
+
+// backfillTarget is one merged review that a backfill checks.
+type backfillTarget struct {
+	key, root string
+	pr        bool
+}
+
+// backfillTargets gives the merged reviews to check, in key order: of key, or of all keys for "".
+func (e *Engine) backfillTargets(key string, res *wire.BackfillResult) []backfillTarget {
+	var todo []backfillTarget
 	e.mu.Lock()
 	for _, r := range e.recs {
 		if r.Kind != wire.ReviewCode || r.MergedAt == nil || key != "" && r.Key != key {
@@ -58,87 +78,81 @@ func (e *Engine) Backfill(ctx context.Context, req wire.BackfillRequest) (wire.B
 			res.Skipped++
 			continue
 		}
-		todo = append(todo, target{r.Key, r.Root, r.Mode == wire.ReviewModePR})
+		todo = append(todo, backfillTarget{r.Key, r.Root, r.Mode == wire.ReviewModePR})
 	}
 	e.mu.Unlock()
-	slices.SortFunc(todo, func(a, b target) int { return cmp.Compare(a.key, b.key) })
+	slices.SortFunc(todo, func(a, b backfillTarget) int { return cmp.Compare(a.key, b.key) })
+	return todo
+}
 
-	found := len(todo) > 0
-	for _, t := range todo {
-		if t.pr {
+// backfillReview finds the landed range of one merged review.
+func (e *Engine) backfillReview(ctx context.Context, t backfillTarget, dry bool, res *wire.BackfillResult) {
+	if t.pr {
+		res.Skipped++
+		e.markBackfilled(t.key, nil, dry)
+		return
+	}
+	res.Checked++
+	rows, err := e.mergeRows(ctx, t.key)
+	if err != nil {
+		e.Log.WarnContext(ctx, "review backfill rows", "key", t.key, "err", err)
+	}
+	facts := e.facts(ctx, t.key, t.root, rows)
+	if len(facts) == 0 {
+		facts = e.d.Git.findMerge(ctx, t.root, t.key)
+	}
+	entries := e.entries(ctx, t.key, facts, dry)
+	res.Rows = append(res.Rows, backfillRows(t.key, entries)...)
+	e.markBackfilled(t.key, entries, dry)
+}
+
+// backfillItems makes the merged record of each item that has a git.merge row and no merge in a record: of key,
+// or of all keys for "". It tells if an item has a landed range.
+func (e *Engine) backfillItems(ctx context.Context, key string, dry bool, res *wire.BackfillResult) (found bool) {
+	rows, err := e.mergeRows(ctx, key)
+	if err != nil {
+		e.Log.WarnContext(ctx, "review backfill rows", "err", err)
+	}
+	byItem := map[string][]wire.Event{}
+	for _, ev := range rows {
+		if validKey(ev.Item) {
+			byItem[ev.Item] = append(byItem[ev.Item], ev)
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(byItem)) {
+		found = e.backfillItem(ctx, k, byItem[k], dry, res) || found
+	}
+	return found
+}
+
+// backfillItem makes the merged record of the item k from its rows. It tells if the item has a landed range.
+func (e *Engine) backfillItem(ctx context.Context, k string, rows []wire.Event, dry bool, res *wire.BackfillResult) bool {
+	e.mu.Lock()
+	r := e.recs[id(wire.ReviewCode, k)]
+	done := r != nil && (r.MergedAt != nil || r.Mode == wire.ReviewModePR)
+	e.mu.Unlock()
+	if done {
+		return false
+	}
+	// A record with no merge time merged outside OverSire. With a group, the item can be in work again.
+	if r != nil {
+		if _, open := e.groupOf(ctx, k); open {
 			res.Skipped++
-			e.markBackfilled(t.key, nil, req.DryRun)
-			continue
-		}
-		res.Checked++
-		rows, err := e.mergeRows(ctx, t.key)
-		if err != nil {
-			e.Log.Warn("review backfill rows", "key", t.key, "err", err)
-		}
-		facts := e.facts(ctx, t.key, t.root, rows)
-		if len(facts) == 0 {
-			facts = e.d.Git.findMerge(ctx, t.root, t.key)
-		}
-		entries := e.entries(ctx, t.key, facts, req.DryRun)
-		res.Rows = append(res.Rows, backfillRows(t.key, entries)...)
-		e.markBackfilled(t.key, entries, req.DryRun)
-	}
-
-	// Merges of items that have no review record.
-	if e.d.MergeRows != nil {
-		item := key
-		var rows []wire.Event
-		var err error
-		if key == "" || !found {
-			rows, err = e.mergeRows(ctx, item)
-			if err != nil {
-				e.Log.Warn("review backfill rows", "err", err)
-			}
-		}
-		byItem := map[string][]wire.Event{}
-		for _, ev := range rows {
-			if validKey(ev.Item) {
-				byItem[ev.Item] = append(byItem[ev.Item], ev)
-			}
-		}
-		items := make([]string, 0, len(byItem))
-		for k := range byItem {
-			items = append(items, k)
-		}
-		slices.Sort(items)
-		for _, k := range items {
-			e.mu.Lock()
-			r := e.recs[id(wire.ReviewCode, k)]
-			done := r != nil && (r.MergedAt != nil || r.Mode == wire.ReviewModePR)
-			e.mu.Unlock()
-			if done {
-				continue
-			}
-			// A record with no merge time merged outside OverSire. With a group, the item can be in work again.
-			if r != nil {
-				if _, open := e.groupOf(ctx, k); open {
-					res.Skipped++
-					continue
-				}
-			}
-			facts := e.facts(ctx, k, "", byItem[k])
-			entries := e.entries(ctx, k, facts, req.DryRun)
-			if len(entries) == 0 {
-				res.Skipped++
-				continue
-			}
-			found = true
-			res.Checked++
-			res.Rows = append(res.Rows, backfillRows(k, entries)...)
-			if !req.DryRun {
-				e.addMerged(k, entries, facts)
-			}
+			return false
 		}
 	}
-	if key != "" && !found {
-		return res, app.Refuse(app.NotFound, "%s has no merged review.", key)
+	facts := e.facts(ctx, k, "", rows)
+	entries := e.entries(ctx, k, facts, dry)
+	if len(entries) == 0 {
+		res.Skipped++
+		return false
 	}
-	return res, nil
+	res.Checked++
+	res.Rows = append(res.Rows, backfillRows(k, entries)...)
+	if !dry {
+		e.addMerged(k, entries, facts)
+	}
+	return true
 }
 
 // mergeRows gives the git.merge rows of item, or of all items for "". A failed read gives the rows that it had.
@@ -246,7 +260,7 @@ func (e *Engine) entry(ctx context.Context, key string, f foundMerge, dry bool) 
 		l.Files, l.Added, l.Removed = gt.stat(ctx, f.path, l.From, to)
 		if ref, ok := landedRef(key, f.repo); ok && !dry {
 			if err := gt.keep(ctx, f.path, ref, to); err != nil {
-				e.Log.Warn("review landed ref", "key", key, "repo", f.repo, "err", err)
+				e.Log.WarnContext(ctx, "review landed ref", "key", key, "repo", f.repo, "err", err)
 			} else {
 				l.Ref = ref
 			}
