@@ -65,153 +65,192 @@ const planHelp = `  oversire plan ls [--json]                            list th
   oversire plan dismiss ID                             dismiss a Planner change
 `
 
+// queueCall is one call of queue: the command word, its flags and its arguments.
+type queueCall struct {
+	sub, runbook, root, start, afterPlan string
+	off                                  bool
+	by                                   int
+	f                                    *appFlags
+	pos                                  []string
+}
+
+// parseFlags registers the flags of the command and reads args.
+func (q *queueCall) parseFlags(args []string) error {
+	fs := q.f.fs
+	switch q.sub {
+	case "add":
+		fs.StringVar(&q.runbook, "runbook", "", "the runbook id that runs in place of one session")
+	case "pin":
+		fs.BoolVar(&q.off, "off", false, "remove the pin")
+	case "move":
+		fs.IntVar(&q.by, "by", -1, "the steps: -1 is one up, 1 is one down")
+	case "start":
+		fs.StringVar(&q.root, "root", "", "the Orca workspace path of a project that has none")
+	case "rules":
+		fs.StringVar(&q.start, "start", "", "when the next item starts: slot, ci, done or tonight")
+		fs.StringVar(&q.afterPlan, "after-plan", "", "what happens to a plan that passes its review: ship or stop")
+	case "ls", "show", "rm", "slots":
+	default:
+		return q.f.usage(queueUsage, fmt.Errorf("unknown queue command %q", q.sub))
+	}
+	var err error
+	if q.pos, err = q.f.parse(args); err != nil {
+		return q.f.usage(queueUsage, err)
+	}
+	return nil
+}
+
+func (q *queueCall) ls(a map[string]any) error {
+	if len(q.pos) > 0 {
+		return q.f.usage(queueUsage, nil)
+	}
+	if *q.f.project != "" {
+		p, err := q.f.projectArg()
+		if err != nil {
+			return q.f.usage(queueUsage, err)
+		}
+		a["project"] = p
+	}
+	return nil
+}
+
+func (q *queueCall) show(a map[string]any) error {
+	if len(q.pos) > 1 {
+		return q.f.usage(queueUsage, nil)
+	}
+	if len(q.pos) == 1 {
+		p, err := groom.NormalProject(q.pos[0])
+		if err != nil {
+			return q.f.usage(queueUsage, err)
+		}
+		a["project"] = p
+	}
+	return nil
+}
+
+func (q *queueCall) slots(a map[string]any) error {
+	if len(q.pos) != 2 {
+		return q.f.usage(queueUsage, nil)
+	}
+	p, err := groom.NormalProject(q.pos[0])
+	if err != nil {
+		return q.f.usage(queueUsage, err)
+	}
+	n, err := strconv.Atoi(q.pos[1])
+	if err != nil || n < 1 || n > 4 {
+		return q.f.usage(queueUsage, errors.New("N is a number from 1 to 4"))
+	}
+	a["project"], a["slots"] = p, n
+	return nil
+}
+
+func (q *queueCall) rules(a map[string]any) error {
+	if len(q.pos) != 1 {
+		return q.f.usage(queueUsage, nil)
+	}
+	p, err := groom.NormalProject(q.pos[0])
+	if err != nil {
+		return q.f.usage(queueUsage, err)
+	}
+	given := map[string]bool{}
+	q.f.fs.Visit(func(fl *flag.Flag) { given[fl.Name] = true })
+	if !given["start"] && !given["after-plan"] {
+		return q.f.usage(queueUsage, errors.New("give --start or --after-plan"))
+	}
+	if given["start"] {
+		// The queue knows the condition as ciPassed.
+		when, ok := map[string]string{"slot": "slot", "ci": "ciPassed", "done": "done", "tonight": "tonight"}[q.start]
+		if !ok {
+			return q.f.usage(queueUsage, errors.New("--start takes slot, ci, done or tonight"))
+		}
+		a["startWhen"] = when
+	}
+	if given["after-plan"] {
+		if q.afterPlan != "ship" && q.afterPlan != "stop" {
+			return q.f.usage(queueUsage, errors.New("--after-plan takes ship or stop"))
+		}
+		a["afterPlan"] = q.afterPlan
+	}
+	a["project"] = p
+	return nil
+}
+
+// keyed fills a for a command on keys and gives its action. add takes one or more keys, the other commands one.
+func (q *queueCall) keyed(a map[string]any) (string, error) {
+	if len(q.pos) == 0 || (q.sub != "add" && len(q.pos) != 1) {
+		return "", q.f.usage(queueUsage, nil)
+	}
+	keys := make([]string, len(q.pos))
+	for i, k := range q.pos {
+		n, err := session.NormalKey(k)
+		if err != nil {
+			return "", q.f.usage(queueUsage, err)
+		}
+		keys[i] = n
+	}
+	if q.sub == "add" {
+		// More than one key goes as `keys`, in the given order. One key goes as `key`, as before.
+		if len(keys) == 1 {
+			a["key"] = keys[0]
+		} else {
+			a["keys"] = keys
+		}
+		if q.runbook != "" {
+			a["runbook"] = q.runbook
+		}
+		return "queue.add", nil
+	}
+	a["key"] = keys[0]
+	switch q.sub {
+	case "rm":
+		return "queue.remove", nil
+	case "pin":
+		if q.off {
+			a["off"] = true
+		}
+		return "queue.pin", nil
+	case "move":
+		if q.by == 0 {
+			return "", q.f.usage(queueUsage, errors.New("--by is not 0"))
+		}
+		a["by"] = q.by
+		return "queue.move", nil
+	}
+	if q.root != "" {
+		a["root"] = q.root
+	}
+	return "queue.start", nil
+}
+
 // queue runs `oversire queue <ls|show|add|rm|pin|move|start|slots|rules>`. add takes one or more keys.
 func (c *cli) queue(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(queueUsage)}
 	}
-	sub := args[0]
-	f := c.newAppFlags("queue " + sub)
-	var runbook, root, start, afterPlan string
-	var off bool
-	by := -1
-	switch sub {
-	case "add":
-		f.fs.StringVar(&runbook, "runbook", "", "the runbook id that runs in place of one session")
-	case "pin":
-		f.fs.BoolVar(&off, "off", false, "remove the pin")
-	case "move":
-		f.fs.IntVar(&by, "by", -1, "the steps: -1 is one up, 1 is one down")
-	case "start":
-		f.fs.StringVar(&root, "root", "", "the Orca workspace path of a project that has none")
-	case "rules":
-		f.fs.StringVar(&start, "start", "", "when the next item starts: slot, ci, done or tonight")
-		f.fs.StringVar(&afterPlan, "after-plan", "", "what happens to a plan that passes its review: ship or stop")
-	case "ls", "show", "rm", "slots":
-	default:
-		return f.usage(queueUsage, fmt.Errorf("unknown queue command %q", sub))
-	}
-	pos, err := f.parse(args[1:])
-	if err != nil {
-		return f.usage(queueUsage, err)
+	q := &queueCall{sub: args[0], f: c.newAppFlags("queue " + args[0]), by: -1}
+	if err := q.parseFlags(args[1:]); err != nil {
+		return err
 	}
 	a := map[string]any{}
 	var action string
 	var show func(json.RawMessage) error
-	switch sub {
+	var err error
+	switch q.sub {
 	case "ls":
-		if len(pos) > 0 {
-			return f.usage(queueUsage, nil)
-		}
-		if *f.project != "" {
-			p, err := f.projectArg()
-			if err != nil {
-				return f.usage(queueUsage, err)
-			}
-			a["project"] = p
-		}
-		action, show = "queue.list", c.printQueue
+		action, show, err = "queue.list", c.printQueue, q.ls(a)
 	case "show":
-		if len(pos) > 1 {
-			return f.usage(queueUsage, nil)
-		}
-		if len(pos) == 1 {
-			p, err := groom.NormalProject(pos[0])
-			if err != nil {
-				return f.usage(queueUsage, err)
-			}
-			a["project"] = p
-		}
-		action, show = "queue.view", c.printQueueView
+		action, show, err = "queue.view", c.printQueueView, q.show(a)
 	case "slots":
-		if len(pos) != 2 {
-			return f.usage(queueUsage, nil)
-		}
-		p, err := groom.NormalProject(pos[0])
-		if err != nil {
-			return f.usage(queueUsage, err)
-		}
-		n, err := strconv.Atoi(pos[1])
-		if err != nil || n < 1 || n > 4 {
-			return f.usage(queueUsage, errors.New("N is a number from 1 to 4"))
-		}
-		action, a["project"], a["slots"] = "queue.setSlots", p, n
+		action, err = "queue.setSlots", q.slots(a)
 	case "rules":
-		if len(pos) != 1 {
-			return f.usage(queueUsage, nil)
-		}
-		p, err := groom.NormalProject(pos[0])
-		if err != nil {
-			return f.usage(queueUsage, err)
-		}
-		given := map[string]bool{}
-		f.fs.Visit(func(fl *flag.Flag) { given[fl.Name] = true })
-		if !given["start"] && !given["after-plan"] {
-			return f.usage(queueUsage, errors.New("give --start or --after-plan"))
-		}
-		if given["start"] {
-			// The queue knows the condition as ciPassed.
-			when, ok := map[string]string{"slot": "slot", "ci": "ciPassed", "done": "done", "tonight": "tonight"}[start]
-			if !ok {
-				return f.usage(queueUsage, errors.New("--start takes slot, ci, done or tonight"))
-			}
-			a["startWhen"] = when
-		}
-		if given["after-plan"] {
-			if afterPlan != "ship" && afterPlan != "stop" {
-				return f.usage(queueUsage, errors.New("--after-plan takes ship or stop"))
-			}
-			a["afterPlan"] = afterPlan
-		}
-		action, a["project"] = "queue.setRules", p
+		action, err = "queue.setRules", q.rules(a)
 	default:
-		// add takes one or more keys. The other commands take one key.
-		if len(pos) == 0 || (sub != "add" && len(pos) != 1) {
-			return f.usage(queueUsage, nil)
-		}
-		keys := make([]string, len(pos))
-		for i, k := range pos {
-			n, err := session.NormalKey(k)
-			if err != nil {
-				return f.usage(queueUsage, err)
-			}
-			keys[i] = n
-		}
-		if sub == "add" {
-			// More than one key goes as `keys`, in the given order. One key goes as `key`, as before.
-			if len(keys) == 1 {
-				a["key"] = keys[0]
-			} else {
-				a["keys"] = keys
-			}
-			action = "queue.add"
-			if runbook != "" {
-				a["runbook"] = runbook
-			}
-		} else {
-			a["key"] = keys[0]
-			switch sub {
-			case "rm":
-				action = "queue.remove"
-			case "pin":
-				action = "queue.pin"
-				if off {
-					a["off"] = true
-				}
-			case "move":
-				if by == 0 {
-					return f.usage(queueUsage, errors.New("--by is not 0"))
-				}
-				action, a["by"] = "queue.move", by
-			case "start":
-				action = "queue.start"
-				if root != "" {
-					a["root"] = root
-				}
-			}
-		}
+		action, err = q.keyed(a)
 	}
-	return c.runAction(ctx, f, action, a, show)
+	if err != nil {
+		return err
+	}
+	return c.runAction(ctx, q.f, action, a, show)
 }
 
 // printQueue shows each lane: its slots, the running items, the pins, and a table of the entries with their pin and why each has its place.
