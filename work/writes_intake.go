@@ -17,10 +17,19 @@ import (
 	"github.com/oversire/cli/internal/vendors"
 )
 
-// triageWords are the words of the failure of each triage.
-var triageWords = map[source.IntakeActionKind]string{
-	"accept": "accept", "decline": "decline", "snooze": "snooze", "duplicate": "mark as duplicate", "delete": "delete",
-	"pending": "put the item back in the intake", "update": "write the changes",
+// triageWord is the word of the failure of a triage.
+func triageWord(k source.IntakeActionKind) string {
+	switch k {
+	case "accept", "decline", "snooze", "delete":
+		return string(k)
+	case "duplicate":
+		return "mark as duplicate"
+	case "pending":
+		return "put the item back in the intake"
+	case "update":
+		return "write the changes"
+	}
+	return ""
 }
 
 // IntakeWrites makes and triages intake items (OVERSIRE-1266).
@@ -160,7 +169,7 @@ func (x *IntakeWrites) label(ctx context.Context, w event.Actor, p Snap, i Intak
 	start, ok := findOption(all, name)
 	if !ok {
 		if start.ID, err = labels.CreateLabel(vendors.WithUser(ctx), project, name, labelColor); err != nil {
-			return fmt.Errorf("Could not find or make the label %q in the project: %w", name, err)
+			return fmt.Errorf("Could not find or make the label %q in the project: %w", name, err) //nolint:staticcheck // a person reads the text
 		}
 	}
 	if !slices.Contains(ids, start.ID) {
@@ -185,33 +194,19 @@ func (x *IntakeWrites) Triage(ctx context.Context, w event.Actor, p Snap, i Inta
 	if comment = strings.TrimSpace(comment); comment != "" {
 		ref := session.ItemRef{Project: project, ID: i.Item.WorkItemID, Key: i.Key, URL: p.Summary.URL}
 		if err := t.Comment(ctx, ref, comment); err != nil {
-			return fmt.Errorf("Could not comment: %w", err)
+			return fmt.Errorf("Could not comment: %w", err) //nolint:staticcheck // a person reads the text
 		}
 	}
 	if err := triager.Triage(ctx, project, i.Item, a); err != nil {
-		return fmt.Errorf("Could not %s: %w", triageWords[a.Kind], err)
+		return fmt.Errorf("Could not %s: %w", triageWord(a.Kind), err) //nolint:staticcheck // a person reads the text
 	}
-	kind, payload := "", map[string]any{"intake": i.Item.ID, "title": i.Item.Name}
-	switch a.Kind {
-	case "accept":
-		kind, payload["commented"] = "intake.accepted", comment != ""
-		if i.Key != "" {
-			subject := twork.Subject{Key: i.Key, Title: i.Item.Name, Project: project}
-			if _, err := x.binder.Ensure(ctx, w, subject, "intake"); err != nil {
-				x.b.o.Log.Warn("work: no binding of an accepted item", "item", i.Key, "err", err)
-			}
+	if a.Kind == "accept" && i.Key != "" {
+		subject := twork.Subject{Key: i.Key, Title: i.Item.Name, Project: project}
+		if _, err := x.binder.Ensure(ctx, w, subject, "intake"); err != nil {
+			x.b.o.Log.Warn("work: no binding of an accepted item", "item", i.Key, "err", err) //nolint:sloglint // the line stays as it was
 		}
-	case "decline":
-		kind, payload["commented"] = "intake.declined", comment != ""
-	case "snooze":
-		kind, payload["until"] = "intake.snoozed", a.Until.UTC().Format(time.RFC3339)
-	case "duplicate":
-		kind, payload["of"] = "intake.duplicated", a.DuplicateOf
-	case "delete":
-		kind = "intake.deleted"
-	case "update":
-		kind, payload["fields"] = "intake.updated", editedFields(a)
 	}
+	kind, payload := triageEvent(i, a, comment != "")
 	var row *event.Draft
 	if kind != "" { // a put back to pending writes none
 		wr := &write{s: p}
@@ -223,6 +218,26 @@ func (x *IntakeWrites) Triage(ctx context.Context, w event.Actor, p Snap, i Inta
 	}
 	x.b.Wrote(ctx, w, "intake:"+i.Item.ID, row, vendors.VendorRefresh{Projects: []session.ProjectRef{project}})
 	return nil
+}
+
+// triageEvent gives the kind and the payload of the row of a done triage. A put back to pending has no kind.
+func triageEvent(i IntakeHit, a source.IntakeAction, commented bool) (kind string, payload map[string]any) {
+	payload = map[string]any{"intake": i.Item.ID, "title": i.Item.Name}
+	switch a.Kind {
+	case "accept":
+		kind, payload["commented"] = "intake.accepted", commented
+	case "decline":
+		kind, payload["commented"] = "intake.declined", commented
+	case "snooze":
+		kind, payload["until"] = "intake.snoozed", a.Until.UTC().Format(time.RFC3339)
+	case "duplicate":
+		kind, payload["of"] = "intake.duplicated", a.DuplicateOf
+	case "delete":
+		kind = "intake.deleted"
+	case "update":
+		kind, payload["fields"] = "intake.updated", editedFields(a)
+	}
+	return kind, payload
 }
 
 func editedFields(a source.IntakeAction) []string {
@@ -287,20 +302,36 @@ func (x *IntakeWrites) merge(ctx context.Context, c app.Call, p Snap, i IntakeHi
 	return a, nil
 }
 
+// intakeEdit is the args of intake.edit. A field replaces the same field of Patch.
+type intakeEdit struct {
+	Body      *string               `json:"body"`
+	Priority  *string               `json:"priority"`
+	Parent    *string               `json:"parent"`
+	Kind      string                `json:"kind"`
+	Other     string                `json:"other"`
+	Patch     source.ItemPatch      `json:"patch"`
+	Relations []source.ItemRelation `json:"relations"`
+}
+
 func (x *IntakeWrites) edit(ctx context.Context, c app.Call, p Snap, hit IntakeHit) (source.IntakeAction, error) {
-	var in struct {
-		Body      *string               `json:"body"`
-		Priority  *string               `json:"priority"`
-		Parent    *string               `json:"parent"`
-		Kind      string                `json:"kind"`
-		Other     string                `json:"other"`
-		Patch     source.ItemPatch      `json:"patch"`
-		Relations []source.ItemRelation `json:"relations"`
-	}
+	var in intakeEdit
 	none := source.IntakeAction{}
 	if err := c.Decode(&in); err != nil {
 		return none, err
 	}
+	patch, err := x.editPatch(ctx, p, in)
+	if err != nil {
+		return none, err
+	}
+	relations, err := x.editRelations(ctx, p, hit, in)
+	if err != nil {
+		return none, err
+	}
+	return source.IntakeAction{Kind: "update", Patch: patch, Relations: relations}, nil
+}
+
+// editPatch gives the patch of an edit, with the ids that the names are of.
+func (x *IntakeWrites) editPatch(ctx context.Context, p Snap, in intakeEdit) (source.ItemPatch, error) {
 	patch := in.Patch
 	if in.Body != nil {
 		patch.BodyMarkdown = in.Body
@@ -311,7 +342,7 @@ func (x *IntakeWrites) edit(ctx context.Context, c app.Call, p Snap, hit IntakeH
 	if patch.Priority != nil {
 		o, ok := findOption(source.Priorities, *patch.Priority)
 		if !ok {
-			return none, app.NotAllowed("No priority %s. Use: %s.", *patch.Priority, optionNames(source.Priorities))
+			return patch, app.NotAllowed("No priority %s. Use: %s.", *patch.Priority, optionNames(source.Priorities))
 		}
 		patch.Priority = &o.ID
 	}
@@ -320,61 +351,74 @@ func (x *IntakeWrites) edit(ctx context.Context, c app.Call, p Snap, hit IntakeH
 		if *in.Parent != "" && !strings.EqualFold(*in.Parent, "none") {
 			parent, err := x.ref(ctx, p, *in.Parent)
 			if err != nil {
-				return none, err
+				return patch, err
 			}
 			id = parent.ID
 		}
 		patch.Parent = &id
 	}
-	if patch.Labels != nil {
-		t, err := x.b.Tracker(ctx, p.Summary.Ref.Account)
-		if err != nil {
-			return none, err
-		}
-		lm, err := Need[source.LabelManager](x.b, t, "labels")
-		if err != nil {
-			return none, err
-		}
-		all, err := lm.Labels(ctx, p.Summary.Ref)
-		if err != nil {
-			return none, err
-		}
-		ids := []string{}
-		for _, word := range patch.Labels {
-			l, ok := findOption(all, word)
-			if !ok {
-				return none, app.NotAllowed("No label %s. Use: %s.", word, optionNames(all))
-			}
-			ids = append(ids, l.ID)
-		}
-		patch.Labels = ids
+	if patch.Labels == nil {
+		return patch, nil
 	}
+	ids, err := x.labelIDs(ctx, p, patch.Labels)
+	patch.Labels = ids
+	return patch, err
+}
+
+// labelIDs gives the id of each label of the project.
+func (x *IntakeWrites) labelIDs(ctx context.Context, p Snap, words []string) ([]string, error) {
+	t, err := x.b.Tracker(ctx, p.Summary.Ref.Account)
+	if err != nil {
+		return nil, err
+	}
+	lm, err := Need[source.LabelManager](x.b, t, "labels")
+	if err != nil {
+		return nil, err
+	}
+	all, err := lm.Labels(ctx, p.Summary.Ref)
+	if err != nil {
+		return nil, err
+	}
+	ids := []string{}
+	for _, word := range words {
+		l, ok := findOption(all, word)
+		if !ok {
+			return nil, app.NotAllowed("No label %s. Use: %s.", word, optionNames(all))
+		}
+		ids = append(ids, l.ID)
+	}
+	return ids, nil
+}
+
+// editRelations gives the relations that an edit adds, when the tracker of the item can hold them.
+func (x *IntakeWrites) editRelations(ctx context.Context, p Snap, hit IntakeHit, in intakeEdit) ([]source.ItemRelation, error) {
 	relations := in.Relations
 	if in.Kind != "" || in.Other != "" {
 		if in.Kind == "" || in.Other == "" {
-			return none, app.NotAllowed("Give kind and other together.")
+			return nil, app.NotAllowed("Give kind and other together.")
 		}
 		other, err := x.ref(ctx, p, in.Other)
 		if err != nil {
-			return none, err
+			return nil, err
 		}
-		n := slices.IndexFunc(relationKinds, func(k source.RelationKind) bool { return strings.EqualFold(string(k), in.Kind) })
+		kinds := relationKinds()
+		n := slices.IndexFunc(kinds, func(k source.RelationKind) bool { return strings.EqualFold(string(k), in.Kind) })
 		if n < 0 {
-			return none, app.NotAllowed("No relation kind %s. Use: blockedBy, blocks, relatesTo, duplicate.", in.Kind)
+			return nil, app.NotAllowed("No relation kind %s. Use: blockedBy, blocks, relatesTo, duplicate.", in.Kind)
 		}
-		relations = append(relations, source.ItemRelation{Kind: relationKinds[n], Item: other})
+		relations = append(relations, source.ItemRelation{Kind: kinds[n], Item: other})
 	}
 	at := session.ItemRef{Project: p.Summary.Ref, ID: hit.Item.WorkItemID, Key: hit.Key}
 	if err := relationRefusal(at, relations); err != nil {
-		return none, err
+		return nil, err
 	}
 	for _, r := range relations {
 		// The store of OverSire has such a relation at the built-in item. Its item.relate action writes it.
 		if !builtin(at.Project.Account) && builtin(r.Item.Project.Account) {
-			return none, app.NotAllowed("%s is an item of OverSire. Add this relation with oversire item relate %s.", r.Item.Key, r.Item.Key)
+			return nil, app.NotAllowed("%s is an item of OverSire. Add this relation with oversire item relate %s.", r.Item.Key, r.Item.Key)
 		}
 	}
-	return source.IntakeAction{Kind: "update", Patch: patch, Relations: relations}, nil
+	return relations, nil
 }
 
 // ref finds a loaded item by key or id, else an intake item of the project.

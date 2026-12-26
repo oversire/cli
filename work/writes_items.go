@@ -36,10 +36,11 @@ type storedFile struct {
 	SHA256   string `json:"sha256"`
 }
 
-var (
-	relationKinds = []source.RelationKind{source.RelBlockedBy, source.RelBlocks, source.RelRelatesTo, source.RelDuplicate}
-	areaTag       = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
-)
+var areaTag = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
+
+func relationKinds() []source.RelationKind {
+	return []source.RelationKind{source.RelBlockedBy, source.RelBlocks, source.RelRelatesTo, source.RelDuplicate}
+}
 
 // ItemWrites changes loaded items: at their tracker, or in the home store (OVERSIRE-1264).
 type ItemWrites struct {
@@ -121,11 +122,7 @@ func (w *ItemWrites) Actions() []app.Action {
 			"at most %d MB, or `files` for bytes that the home has. For an item that is not loaded yet, give `project`, `id` and `url` too.",
 			maxAttach>>20), nil,
 			arg("name", app.ArgString, "The file name."), arg("data", app.ArgString, "The file bytes as base64."),
-			arg("mimeType", app.ArgString, "The media type. Default application/octet-stream."),
-			app.ActionArg{Name: "files", Type: app.ArgObjects, Help: "Files in place of name and data. Upload each with PUT /v1/item-files/{sha256} first.",
-				Fields: []app.ActionArg{required("name", app.ArgString, "The file name."),
-					required("sha256", app.ArgString, "The SHA-256 hash of the bytes, in lower case hex."),
-					arg("mimeType", app.ArgString, "The media type. Default application/octet-stream.")}},
+			arg("mimeType", app.ArgString, "The media type. Default application/octet-stream."), filesArg(),
 			arg("project", app.ArgString, "The project identifier, for example OVERSIRE."),
 			arg("id", app.ArgString, "The work item id. For an item that is not loaded."),
 			arg("url", app.ArgString, "The item URL. For an item that is not loaded.")), w.attach),
@@ -137,6 +134,14 @@ func (w *ItemWrites) Actions() []app.Action {
 			arg("on", app.ArgBool, "False removes the item from Favorites. Default true.")),
 		markRead,
 	}
+}
+
+// filesArg is the arg of item.attach for files whose bytes the home has.
+func filesArg() app.ActionArg {
+	return app.ActionArg{Name: "files", Type: app.ArgObjects, Help: "Files in place of name and data. Upload each with PUT /v1/item-files/{sha256} first.",
+		Fields: []app.ActionArg{{Name: "name", Type: app.ArgString, Help: "The file name.", Required: true},
+			{Name: "sha256", Type: app.ArgString, Help: "The SHA-256 hash of the bytes, in lower case hex.", Required: true},
+			{Name: "mimeType", Type: app.ArgString, Help: "The media type. Default application/octet-stream."}}}
 }
 
 // whole runs a write to its end, also when the caller leaves. An id makes a repeat of the call wait for the first one.
@@ -248,7 +253,7 @@ func (b *Board) marked(ctx context.Context, p session.ProjectRef, key string, m 
 	b.Show(p, m.ID, change)
 	r := vendors.VendorRefresh{Projects: []session.ProjectRef{p}, Marks: []vendors.VendorMark{m}, Hint: true}
 	if _, err := b.o.Refresh(ctx, r); err != nil {
-		b.o.Log.Warn("work: no mark of a write", "item", key, "err", err)
+		b.o.Log.Warn("work: no mark of a write", "item", key, "err", err) //nolint:sloglint // the line stays as it was
 	}
 }
 
@@ -298,7 +303,7 @@ func (b *Board) SetStatusFor(ctx context.Context, who event.Actor, i Item, to so
 		return err
 	}
 	if failed > 0 && subItems {
-		return fmt.Errorf("Could not set %d of %d items to %s", failed, len(ids), to.Name)
+		return fmt.Errorf("Could not set %d of %d items to %s", failed, len(ids), to.Name) //nolint:staticcheck // a person reads the text
 	}
 	return last
 }
@@ -407,12 +412,7 @@ func patched(p source.ItemPatch) func(*source.Item) {
 }
 
 func (w *ItemWrites) setLabels(ctx context.Context, c app.Call) (app.Answer, error) {
-	var in struct {
-		Key    string    `json:"key"`
-		Labels *[]string `json:"labels"`
-		Add    []string  `json:"add"`
-		Remove []string  `json:"remove"`
-	}
+	var in labelChange
 	wr, err := w.target(ctx, c, &in, &in.Key)
 	if err != nil {
 		return app.Answer{}, err
@@ -431,50 +431,9 @@ func (w *ItemWrites) setLabels(ctx context.Context, c app.Call) (app.Answer, err
 	if err != nil {
 		return app.Answer{}, err
 	}
-	ids := func(words []string) ([]string, error) {
-		out := []string{}
-		for _, word := range words {
-			l, ok := findOption(all, word)
-			if !ok {
-				return nil, app.NotAllowed("No label %s. Use: %s.", word, optionNames(all))
-			}
-			if !slices.Contains(out, l.ID) {
-				out = append(out, l.ID)
-			}
-		}
-		return out, nil
-	}
-	var target []string
-	if in.Labels != nil {
-		if target, err = ids(*in.Labels); err != nil {
-			return app.Answer{}, err
-		}
-	} else {
-		add, err := ids(in.Add)
-		if err != nil {
-			return app.Answer{}, err
-		}
-		remove, err := ids(in.Remove)
-		if err != nil {
-			return app.Answer{}, err
-		}
-		current, err := lm.ItemLabelIDs(ctx, wr.ref())
-		if err != nil {
-			return app.Answer{}, err
-		}
-		for _, id := range current {
-			if !slices.ContainsFunc(all, func(o source.StatusOption) bool { return o.ID == id }) {
-				return app.Answer{}, app.NotAllowed("%s has the label %s, which %s does not list. Give labels to set all.",
-					wr.key(), id, wr.s.Summary.Identifier)
-			}
-		}
-		target = append([]string{}, current...)
-		for _, id := range add {
-			if !slices.Contains(target, id) {
-				target = append(target, id)
-			}
-		}
-		target = slices.DeleteFunc(target, func(id string) bool { return slices.Contains(remove, id) })
+	target, err := wr.wantedLabels(ctx, lm, all, in)
+	if err != nil {
+		return app.Answer{}, err
 	}
 	if err := wr.t.Update(ctx, wr.ref(), source.ItemPatch{Labels: target}); err != nil {
 		return app.Answer{}, err
@@ -491,6 +450,61 @@ func (w *ItemWrites) setLabels(ctx context.Context, c app.Call) (app.Answer, err
 		summary = wr.key() + " labels: " + strings.Join(names, ", ") + "."
 	}
 	return app.Answer{Summary: summary, Data: map[string]any{"labels": names}}, nil
+}
+
+// labelChange is the args of item.setLabels: Labels sets all, else Add and Remove change some.
+type labelChange struct {
+	Key    string    `json:"key"`
+	Labels *[]string `json:"labels"`
+	Add    []string  `json:"add"`
+	Remove []string  `json:"remove"`
+}
+
+// wantedLabels gives the ids of the labels that the item has after the change. all are the labels of the project.
+func (w *write) wantedLabels(ctx context.Context, lm source.LabelManager, all []source.StatusOption, in labelChange) ([]string, error) {
+	if in.Labels != nil {
+		return labelSet(all, *in.Labels)
+	}
+	add, err := labelSet(all, in.Add)
+	if err != nil {
+		return nil, err
+	}
+	remove, err := labelSet(all, in.Remove)
+	if err != nil {
+		return nil, err
+	}
+	current, err := lm.ItemLabelIDs(ctx, w.ref())
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range current {
+		if !slices.ContainsFunc(all, func(o source.StatusOption) bool { return o.ID == id }) {
+			return nil, app.NotAllowed("%s has the label %s, which %s does not list. Give labels to set all.",
+				w.key(), id, w.s.Summary.Identifier)
+		}
+	}
+	target := append([]string{}, current...)
+	for _, id := range add {
+		if !slices.Contains(target, id) {
+			target = append(target, id)
+		}
+	}
+	return slices.DeleteFunc(target, func(id string) bool { return slices.Contains(remove, id) }), nil
+}
+
+// labelSet gives the id of each label one time.
+func labelSet(all []source.StatusOption, words []string) ([]string, error) {
+	out := []string{}
+	for _, word := range words {
+		l, ok := findOption(all, word)
+		if !ok {
+			return nil, app.NotAllowed("No label %s. Use: %s.", word, optionNames(all))
+		}
+		if !slices.Contains(out, l.ID) {
+			out = append(out, l.ID)
+		}
+	}
+	return out, nil
 }
 
 // schedule is the date and estimate args of a call. `none` and an empty text remove a value.
@@ -647,20 +661,13 @@ func (w *ItemWrites) update(ctx context.Context, c app.Call) (app.Answer, error)
 		patch.Title = in.Title
 	}
 	patch.Revision = cmp.Or(in.Revision, patch.Revision)
-	if err := in.schedule.apply(wr, &patch); err != nil {
+	if err := in.apply(wr, &patch); err != nil {
 		return app.Answer{}, err
 	}
-	if p := in.Parent; p != nil {
-		if err := wr.needs(source.CapSubItems, "sub-items"); err != nil {
+	if in.Parent != nil {
+		id, err := wr.parentID(*in.Parent)
+		if err != nil {
 			return app.Answer{}, err
-		}
-		id := ""
-		if *p != "" && !strings.EqualFold(*p, "none") {
-			parent, err := w.b.Item(*p)
-			if err != nil {
-				return app.Answer{}, err
-			}
-			id = parent.Item.ID
 		}
 		patch.Parent = &id
 	}
@@ -708,7 +715,7 @@ func (w *ItemWrites) edit(ctx context.Context, c app.Call) (app.Answer, error) {
 	if in.Title != "" {
 		patch.Title = &in.Title
 	}
-	if err := in.schedule.apply(wr, &patch); err != nil {
+	if err := in.apply(wr, &patch); err != nil {
 		return app.Answer{}, err
 	}
 	if emptyPatch(patch) {
@@ -907,7 +914,7 @@ func (w *ItemWrites) closeSubItems(ctx context.Context, c app.Call) (app.Answer,
 				continue
 			}
 			if err := t.Comment(ctx, ref, "OverSire closed this sub-item with its parent "+wr.key()+"."); err != nil {
-				w.b.o.Log.Warn("work: no comment on a closed sub-item", "item", ref.Key, "err", err)
+				w.b.o.Log.Warn("work: no comment on a closed sub-item", "item", ref.Key, "err", err) //nolint:sloglint // the line stays as it was
 			}
 		}
 		return nil
@@ -917,7 +924,7 @@ func (w *ItemWrites) closeSubItems(ctx context.Context, c app.Call) (app.Answer,
 		return app.Answer{}, err
 	}
 	if failed > 0 {
-		return app.Answer{}, fmt.Errorf("Could not close %d of %d sub-items", failed, len(refs))
+		return app.Answer{}, fmt.Errorf("Could not close %d of %d sub-items", failed, len(refs)) //nolint:staticcheck // a person reads the text
 	}
 	noun := "sub-items"
 	if len(refs) == 1 {
@@ -937,7 +944,8 @@ func (w *ItemWrites) relate(ctx context.Context, c app.Call) (app.Answer, error)
 	if err != nil {
 		return app.Answer{}, err
 	}
-	n := slices.IndexFunc(relationKinds, func(k source.RelationKind) bool { return strings.EqualFold(string(k), in.Kind) })
+	kinds := relationKinds()
+	n := slices.IndexFunc(kinds, func(k source.RelationKind) bool { return strings.EqualFold(string(k), in.Kind) })
 	if n < 0 {
 		return app.Answer{}, app.NotAllowed("No relation kind %s. Use: blockedBy, blocks, relatesTo, duplicate.", in.Kind)
 	}
@@ -945,7 +953,7 @@ func (w *ItemWrites) relate(ctx context.Context, c app.Call) (app.Answer, error)
 	if err != nil {
 		return app.Answer{}, err
 	}
-	rel := []source.ItemRelation{{Kind: relationKinds[n], Item: other}}
+	rel := []source.ItemRelation{{Kind: kinds[n], Item: other}}
 	patch := source.RelationPatch{Add: rel}
 	if in.Remove {
 		patch = source.RelationPatch{Remove: rel}
@@ -959,7 +967,7 @@ func (w *ItemWrites) relate(ctx context.Context, c app.Call) (app.Answer, error)
 	if err != nil {
 		return app.Answer{}, err
 	}
-	return app.Answer{Summary: fmt.Sprintf("%s %s %s.", wr.key(), relationKinds[n], other.Key)}, nil
+	return app.Answer{Summary: fmt.Sprintf("%s %s %s.", wr.key(), kinds[n], other.Key)}, nil
 }
 
 // other finds the other item of a relation: a loaded one, or one that the tracker finds by its key.
@@ -1085,6 +1093,39 @@ func (w *write) attached(ctx context.Context, id, name, mime string, size int) {
 	w.b.Wrote(ctx, w.who, "attach", row, vendors.VendorRefresh{})
 }
 
+// parentID gives the item id of the new parent of the key. "" or "none" removes the parent.
+func (w *write) parentID(key string) (string, error) {
+	if err := w.needs(source.CapSubItems, "sub-items"); err != nil {
+		return "", err
+	}
+	if key == "" || strings.EqualFold(key, "none") {
+		return "", nil
+	}
+	parent, err := w.b.Item(key)
+	if err != nil {
+		return "", err
+	}
+	return parent.Item.ID, nil
+}
+
+// checkStored checks that the home has the bytes of each file, and sets the default media type.
+func checkStored(ctx context.Context, keeper source.BytesKeeper, files []storedFile) error {
+	for n, f := range files {
+		if f.Name == "" || !FileHash.MatchString(f.SHA256) {
+			return app.NotAllowed("Give the name and the sha256 of each file.")
+		}
+		has, err := keeper.HasBytes(ctx, f.SHA256)
+		if err != nil {
+			return err
+		}
+		if !has {
+			return app.NotAllowed("OverSire does not have the bytes of %s. Upload them first.", f.Name)
+		}
+		files[n].MimeType = cmp.Or(f.MimeType, "application/octet-stream")
+	}
+	return nil
+}
+
 // attachStored attaches files whose bytes the store of the home has: all in one step at a BatchWriter, else one upload
 // for each.
 func (w *ItemWrites) attachStored(ctx context.Context, wr *write, au source.AttachmentUploader, files []storedFile) (app.Answer, error) {
@@ -1092,18 +1133,8 @@ func (w *ItemWrites) attachStored(ctx context.Context, wr *write, au source.Atta
 	if err != nil {
 		return app.Answer{}, err
 	}
-	for n, f := range files {
-		if f.Name == "" || !FileHash.MatchString(f.SHA256) {
-			return app.Answer{}, app.NotAllowed("Give the name and the sha256 of each file.")
-		}
-		has, err := keeper.HasBytes(ctx, f.SHA256)
-		if err != nil {
-			return app.Answer{}, err
-		}
-		if !has {
-			return app.Answer{}, app.NotAllowed("OverSire does not have the bytes of %s. Upload them first.", f.Name)
-		}
-		files[n].MimeType = cmp.Or(f.MimeType, "application/octet-stream")
+	if err := checkStored(ctx, keeper, files); err != nil {
+		return app.Answer{}, err
 	}
 	ids := []string{}
 	if bw, ok := wr.t.(source.BatchWriter); ok {
