@@ -52,7 +52,6 @@ var (
 	// The first form is the start of an inline code that holds a fence: the word after the fence stays.
 	mdMarkRE  = regexp.MustCompile("`{4,} +`*|```[\\w+#-]*|\\b[0-9]+\\.(?:[^\\p{L}\\p{N}]|$)")
 	urlRE     = regexp.MustCompile("https?://[^\\s)\\]<>\"'`]+")
-	tickRE    = regexp.MustCompile("`+")
 	wordRE    = regexp.MustCompile(`[\p{L}\p{N}]+`)
 	itemKeyRE = regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9]*-[0-9]+\b`)
 
@@ -61,6 +60,8 @@ var (
 	markerRE     = regexp.MustCompile(`^(?:> ?)*( *)([-*+]|[0-9]{1,9}[.)])(?: +|$)`)
 	openFenceRE  = regexp.MustCompile("^([> \t]*(?:(?:[-*+]|[0-9]+[.)]) +)?)```[^`]*$")
 	closeFenceRE = regexp.MustCompile("^[> \t]*```+[ \t]*$")
+	// A fence of words in a text of Plane: three backticks and no other one. It opens a fence only at the start of a line.
+	wordFenceRE = regexp.MustCompile("^[\\s\\p{Z}]*```[^`]*$")
 )
 
 const uuidPattern = `([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})`
@@ -158,12 +159,13 @@ func (f facts) htmlForm(entity, source string) {
 	fence := -1     // the list depth of an open fence of words
 	broken := false // a break that shows when a text comes after it
 	shut := false   // the last text closed a fence
+	start := true   // no text stands on the line yet
 	for _, t := range tokenRE.FindAllStringSubmatch(source, -1) {
 		closing, name := t[1] == "/", t[2]
 		switch name {
 		case "":
 			shut = false
-			if verbatim == 0 && fences(t[0])%2 == 1 {
+			if verbatim == 0 && start && wordFenceRE.MatchString(t[0]) {
 				if fence < 0 {
 					fence, broken = depth, false
 				} else {
@@ -198,18 +200,9 @@ func (f facts) htmlForm(entity, source string) {
 			breaks++
 			broken = false
 		}
+		start = name == "br" || blockNameRE.MatchString(name) || start && name == "" && strings.TrimSpace(t[0]) == ""
 	}
 	f.form(entity, breaks, items)
-}
-
-// fences counts the runs of three backticks. A longer run starts an inline code.
-func fences(text string) (n int) {
-	for _, run := range tickRE.FindAllString(text, -1) {
-		if len(run) == 3 {
-			n++
-		}
-	}
-	return n
 }
 
 // markdownForm is htmlForm of the Markdown of the store.
