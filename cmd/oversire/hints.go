@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/wire"
 )
 
@@ -16,7 +17,7 @@ import (
 // daemon runs.
 type homeHints struct {
 	c       *cli
-	account *hub.Account // nil: only the pairing of the config
+	account *vendors.Cloud // nil: only the pairing of the config
 	home    func() bool
 	got     func([]wire.ProviderEvent)
 	changed func()        // Hooked can give another answer
@@ -46,11 +47,11 @@ func (h *homeHints) Hooked(repo string) bool {
 }
 
 // live gives the state of the connection of the account.
-func (h *homeHints) live() hub.Live {
+func (h *homeHints) live() vendors.CloudLive {
 	h.mu.Lock()
 	hints, signed := h.hints, h.signed
 	h.mu.Unlock()
-	out := hub.Live{State: "connecting"}
+	out := vendors.CloudLive{State: "connecting"}
 	if hints == nil || !signed {
 		return out
 	}

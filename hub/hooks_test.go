@@ -23,6 +23,8 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/hub"
 	"github.com/oversire/cli/internal/core/secret"
+	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
@@ -66,9 +68,9 @@ func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f
 
 type hookRows struct{ drafts []wire.EventDraft }
 
-func (h *hookRows) Append(_ context.Context, d []wire.EventDraft) ([]wire.Event, error) {
-	h.drafts = append(h.drafts, d...)
-	return nil, nil
+func (h *hookRows) Write(_ context.Context, d wire.EventDraft) error {
+	h.drafts = append(h.drafts, d)
+	return nil
 }
 
 // hooksRig is a home machine, its cloud and its vendors, all in memory.
@@ -85,13 +87,13 @@ type hooksRig struct {
 
 	code    *providertest.FakeCodeHost
 	plane   *planeHooks
-	plan    hub.HookPlan
+	plan    vendors.HookPlan
 	unknown bool
 	unset   bool
 	owns    bool
 	rows    hookRows
-	account *hub.Account
-	hooks   *hub.Hooks
+	account *vendors.Cloud
+	hooks   *vendors.Hooks
 	acts    *action.Book
 }
 
@@ -197,34 +199,34 @@ func newHooksRig(t *testing.T, file string) *hooksRig {
 	}
 	quiet := slog.New(slog.DiscardHandler)
 	var err error
-	r.account, err = hub.NewAccount(hub.AccountOptions{
+	r.account, err = vendors.NewCloud(vendors.CloudOptions{
 		Path: path, Vault: vault, Name: "mbp", Human: "me@example.com", Rows: &r.rows, Now: time.Now, Log: quiet,
-		HTTP: &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		Hub: hub.Caller{HTTP: &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
 			if req.Body == nil {
 				req.Body = http.NoBody
 			}
 			rec := httptest.NewRecorder()
 			r.serve(rec, req)
 			return rec.Result(), nil
-		})},
+		})}},
 		Home:   func() (bool, string) { return true, "mbp" },
 		Tracks: func() ([]string, []string) { return r.plan.Repos, r.plan.Workspaces },
-		Status: func() hub.Live {
+		Status: func() vendors.CloudLive {
 			health, _ := json.Marshal(r.health())
-			return hub.Live{State: "live", Health: health}
+			return vendors.CloudLive{State: "live", Health: health}
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.hooks = hub.NewHooks(hub.HooksOptions{Account: r.account, Vendors: r, Now: time.Now, Log: quiet,
+	r.hooks = vendors.NewHooks(vendors.HooksOptions{Cloud: r.account, Vendors: r, Now: time.Now, Log: quiet,
 		Owns:  func() bool { return r.owns },
 		Unset: func() bool { return r.unset },
-		Plan:  func() (hub.HookPlan, bool) { return r.plan, !r.unknown },
+		Plan:  func() (vendors.HookPlan, bool) { return r.plan, !r.unknown },
 	})
 	r.acts = action.NewBook(action.Options{Machine: "mbp", Log: quiet})
-	r.acts.Add(r.account.Actions()...)
-	r.acts.Add(r.hooks.Actions()...)
+	r.acts.Add(webserver.CloudActions(r.account)...)
+	r.acts.Add(webserver.HookActions(r.account, r.hooks)...)
 	return r
 }
 
@@ -238,7 +240,7 @@ func signed(on bool, hooked string) string {
 
 // follow changes the plan and waits for the run.
 func (r *hooksRig) follow(repos []string, workspaces ...string) {
-	r.plan = hub.HookPlan{Repos: repos, Workspaces: workspaces}
+	r.plan = vendors.HookPlan{Repos: repos, Workspaces: workspaces}
 	r.hooks.Changed()
 	time.Sleep(6 * time.Second)
 	synctest.Wait()
@@ -254,7 +256,7 @@ func (r *hooksRig) call(id, args, agent string) wire.AppCallResult {
 
 // list gives the rows of an answer as "target state detail".
 func (r *hooksRig) list(res wire.AppCallResult) []string {
-	var d struct{ Hooks []hub.HookRow }
+	var d struct{ Hooks []vendors.HookRow }
 	if res.Status != wire.AppCallOK || json.Unmarshal(res.Data, &d) != nil {
 		r.t.Fatal(res.Status, res.Summary)
 	}
@@ -329,7 +331,7 @@ func TestHooks(t *testing.T) {
 		}},
 		{"many changes in 5 s make one run", signed(true, none), func(r *hooksRig) {
 			for _, repos := range [][]string{app, both, app} {
-				r.plan = hub.HookPlan{Repos: repos}
+				r.plan = vendors.HookPlan{Repos: repos}
 				r.hooks.Changed()
 				time.Sleep(time.Second)
 			}
@@ -381,7 +383,7 @@ func TestHooks(t *testing.T) {
 			r.want([]string{registered}, "")
 		}},
 		{"a wrong secret, then a repair", signed(true, hasApp), func(r *hooksRig) {
-			r.plan = hub.HookPlan{Repos: app}
+			r.plan = vendors.HookPlan{Repos: app}
 			r.code.Hooks["acme/app"], r.cloudHooks["acme/app"] = []provider.RepoWebhook{hookAt("1", newURL, 401)}, 1
 			if got := r.list(r.call("cloud.hooks", `{}`, "")); got[0] != "acme/app error Secret mismatch (401)" {
 				r.t.Error(got)
@@ -400,7 +402,7 @@ func TestHooks(t *testing.T) {
 			r.want([]string{putApp}, "acme/app=1:new")
 		}},
 		{"Plane with no secret in the cloud, and Big Timer", signed(true, hasPlane), func(r *hooksRig) {
-			r.plan = hub.HookPlan{Workspaces: []string{"acme"}}
+			r.plan = vendors.HookPlan{Workspaces: []string{"acme"}}
 			r.plane.hooks = []provider.Webhook{{ID: "p1", URL: planeURL, Active: true}}
 			if got := r.list(r.call("cloud.hooks", `{}`, "")); !slices.Equal(got,
 				[]string{"acme error The relay has no secret. Repair it.", "big pollingOnly polls only"}) {
@@ -416,7 +418,7 @@ func TestHooks(t *testing.T) {
 		}},
 		{"the cloud does not save the Plane secret", signed(true, none), func(r *hooksRig) {
 			r.refuseStore = true
-			r.plan = hub.HookPlan{Workspaces: []string{"acme"}}
+			r.plan = vendors.HookPlan{Workspaces: []string{"acme"}}
 			if got := r.list(r.call("cloud.repairHooks", `{}`, "")); got[0] != "acme error The relay did not save the secret" {
 				r.t.Error(got)
 			}
@@ -450,7 +452,7 @@ func TestHooks(t *testing.T) {
 			r.want([]string{"register [acme/app acme/web] []", `PUT /v1/hooks/acme/web {"hookId":1}`}, "acme/web=1:new")
 		}},
 		{"a login to another account makes no hook and gives the number", "", func(r *hooksRig) {
-			r.plan = hub.HookPlan{Repos: both}
+			r.plan = vendors.HookPlan{Repos: both}
 			const text = "2 of your repos and workspaces have no webhook for this account. Run oversire cloud hooks repair."
 			if res := r.call("cloud.login", `{"url":"`+hookHub+`","credential":"ABCD-EFGH"}`, ""); !strings.HasSuffix(res.Summary, " "+text) {
 				r.t.Error(res.Summary)

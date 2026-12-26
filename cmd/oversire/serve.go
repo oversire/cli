@@ -29,7 +29,6 @@ import (
 	"github.com/oversire/cli/gitwatch"
 	"github.com/oversire/cli/groom"
 	"github.com/oversire/cli/hooks"
-	"github.com/oversire/cli/hub"
 	"github.com/oversire/cli/internal/adapter/zaiquota"
 	"github.com/oversire/cli/internal/agent/accountimport"
 	"github.com/oversire/cli/internal/agent/agentaccount"
@@ -253,7 +252,7 @@ type parts struct {
 
 	// buildCloud
 	stateSync *fleet.CloudSync
-	webhooks  *hub.Hooks
+	webhooks  *vendors.Hooks
 
 	// buildPlanner
 	signals *planner.Signals

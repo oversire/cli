@@ -22,6 +22,7 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/hub"
 	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -125,11 +126,11 @@ func newSettingsRig(t *testing.T, signedIn bool) *settingsRig {
 	srv := g.cloud.serve(t)
 	log := slog.New(slog.NewTextHandler(&lockedWriter{b: g.log}, nil))
 	dir := t.TempDir()
-	account, err := hub.NewAccount(hub.AccountOptions{
+	account, err := vendors.NewCloud(vendors.CloudOptions{
 		Path:  filepath.Join(dir, "cloud.json"),
 		Vault: secret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(dir, "v"), func(string) (string, error) { return "", exec.ErrNotFound }),
-		HTTP:  srv.Client(), Name: "mbp", Human: "me@example.com", Home: func() (bool, string) { return true, "mbp" },
-		Tracks: func() ([]string, []string) { return nil, nil }, Status: func() hub.Live { return hub.Live{} },
+		Hub:   hub.Caller{HTTP: srv.Client()}, Name: "mbp", Human: "me@example.com", Home: func() (bool, string) { return true, "mbp" },
+		Tracks: func() ([]string, []string) { return nil, nil }, Status: func() vendors.CloudLive { return vendors.CloudLive{} },
 		Rows: g.rows, Now: time.Now, Log: log,
 	})
 	if err != nil {

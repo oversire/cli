@@ -22,6 +22,8 @@ import (
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/hub"
 	"github.com/oversire/cli/internal/core/secret"
+	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -112,7 +114,7 @@ type rig struct {
 	t       *testing.T
 	cloud   *fakeCloud
 	dir     string
-	account *hub.Account
+	account *vendors.Cloud
 	vault   *secret.Keychain
 	rows    *events.Store
 	acts    *action.Book
@@ -130,12 +132,12 @@ func newRig(t *testing.T) *rig {
 	var err error
 	r.rows = eventstest.Open(t, time.Now)
 	log := slog.New(slog.NewTextHandler(r.log, nil))
-	r.account, err = hub.NewAccount(hub.AccountOptions{
-		Path: filepath.Join(r.dir, "cloud.json"), Vault: r.vault, HTTP: r.cloud.Client(), Name: "mbp", Human: "me@example.com",
+	r.account, err = vendors.NewCloud(vendors.CloudOptions{
+		Path: filepath.Join(r.dir, "cloud.json"), Vault: r.vault, Hub: hub.Caller{HTTP: r.cloud.Client()}, Name: "mbp", Human: "me@example.com",
 		Home:   func() (bool, string) { return r.home == "mbp", r.home },
 		Tracks: func() ([]string, []string) { return []string{"o/r"}, []string{"ws"} },
-		Status: func() hub.Live {
-			return hub.Live{State: "live", Health: json.RawMessage(`{"version":"5","events":3,"retentionHours":24,"rowsWrittenToday":6,"lastWebhookAt":1796040480000,"devices":[{"id":"A","name":"mbp","connected":true,"lag":0,"lastSeen":null}]}`)}
+		Status: func() vendors.CloudLive {
+			return vendors.CloudLive{State: "live", Health: json.RawMessage(`{"version":"5","events":3,"retentionHours":24,"rowsWrittenToday":6,"lastWebhookAt":1796040480000,"devices":[{"id":"A","name":"mbp","connected":true,"lag":0,"lastSeen":null}]}`)}
 		},
 		Rows: r.rows, Now: time.Now, Log: log,
 	})
@@ -144,7 +146,7 @@ func newRig(t *testing.T) *rig {
 	}
 	r.account.Watch(func() { r.changes++ })
 	r.acts = action.NewBook(action.Options{Machine: "mbp", Log: log})
-	r.acts.Add(r.account.Actions()...)
+	r.acts.Add(webserver.CloudActions(r.account)...)
 	return r
 }
 
@@ -178,7 +180,7 @@ func (r *rig) hand(hubURL, device, token string, header ...string) (int, string)
 		req.Header.Set(server.AgentHeader, header[0])
 	}
 	w := httptest.NewRecorder()
-	r.account.Routes()[0].Handle(w, req)
+	webserver.CloudRoutes(r.account)[0].Handle(w, req)
 	r.answers.WriteString(w.Body.String())
 	return w.Code, strings.TrimSpace(w.Body.String())
 }

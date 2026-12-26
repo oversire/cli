@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/app"
 )
 
 // API calls the JSON routes of one hub.
@@ -28,6 +28,9 @@ type StatusError struct {
 func (e *StatusError) Error() string {
 	return fmt.Sprintf("The hub answered %d %s: %s", e.Code, http.StatusText(e.Code), e.Text)
 }
+
+// Unwrap gives the status to a module, which does not know this type.
+func (e *StatusError) Unwrap() error { return &app.RemoteError{Code: e.Code} }
 
 // Do sends in as JSON and reads the answer into out. A nil in sends no body. A nil out reads no answer.
 func (a *API) Do(ctx context.Context, method, path string, in, out any) error {
@@ -71,25 +74,10 @@ func (a *API) Do(ctx context.Context, method, path string, in, out any) error {
 	return nil
 }
 
-// WhoAmI tells what the token is.
-func (a *API) WhoAmI(ctx context.Context) (wire.WhoAmI, error) {
-	var out wire.WhoAmI
-	err := a.Do(ctx, http.MethodGet, "/v1/whoami", nil, &out)
-	return out, err
-}
+// Caller calls the JSON routes of a hub. It is the network seam of the cloud sign-in (vendors.Hub).
+type Caller struct{ HTTP *http.Client }
 
-// PairingCode makes a code for a runner or a reporter. Only a client token can.
-func (a *API) PairingCode(ctx context.Context, role string) (string, error) {
-	var out struct {
-		Code string `json:"code"`
-	}
-	err := a.Do(ctx, http.MethodPost, "/v1/pairing", map[string]string{"role": role}, &out)
-	return out.Code, err
-}
-
-// Register tells the hub the name of this device and what it watches.
-func (a *API) Register(ctx context.Context, name string, repos, orgs []string) error {
-	// The hub refuses a null list.
-	return a.Do(ctx, http.MethodPut, "/v1/devices/self",
-		map[string]any{"name": name, "repos": append([]string{}, repos...), "orgs": append([]string{}, orgs...)}, nil)
+// Do is API.Do on the hub with the token.
+func (c Caller) Do(ctx context.Context, hub, token, method, path string, in, out any) error {
+	return (&API{Hub: hub, Token: token, HTTP: c.HTTP}).Do(ctx, method, path, in, out)
 }
