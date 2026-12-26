@@ -64,21 +64,8 @@ func (k *Asker) Ask(ctx context.Context, id string, a session.SessionAsk) sessio
 	if !ok {
 		return session.SessionAskReply{Error: session.AskNoSession, Message: "The daemon has no session " + id + "."}
 	}
-	if !k.CanSend(before) {
-		return session.SessionAskReply{Error: session.AskUnsupported,
-			Message: fmt.Sprintf("OverSire cannot type into the %s session %s.", before.Runtime, id)}
-	}
-	if before.State == session.PhaseLimited {
-		until := "an unknown time"
-		if before.Limit != nil && before.Limit.ResetsAt != nil {
-			until = before.Limit.ResetsAt.Local().Format("15:04")
-		}
-		return session.SessionAskReply{Error: session.AskBusy,
-			Message: "The session is limited until " + until + ". Use oversire session resume."}
-	}
-	if before.State == session.PhaseWorking && !steers(before) {
-		return session.SessionAskReply{Error: session.AskBusy, ScreenTail: k.screenTail(ctx, before),
-			Message: "The agent is in a turn. Ask again when the turn ends."}
+	if refusal, refused := k.refuse(ctx, before); refused {
+		return refusal
 	}
 
 	changes, stop := k.book.Watch()
@@ -88,7 +75,33 @@ func (k *Asker) Ask(ctx context.Context, id string, a session.SessionAsk) sessio
 		return session.SessionAskReply{Error: session.AskSendFailed, Message: err.Error()}
 	}
 
-	t := turn{before: before, sentAt: sentAt}
+	return k.wait(ctx, a, &turn{before: before, sentAt: sentAt}, deadline, changes)
+}
+
+// refuse gives the reply for a session that cannot take the text now. refused is false for a session that can.
+func (k *Asker) refuse(ctx context.Context, s session.DaemonSession) (reply session.SessionAskReply, refused bool) {
+	if !k.CanSend(s) {
+		return session.SessionAskReply{Error: session.AskUnsupported,
+			Message: fmt.Sprintf("OverSire cannot type into the %s session %s.", s.Runtime, s.ID)}, true
+	}
+	if s.State == session.PhaseLimited {
+		until := "an unknown time"
+		if s.Limit != nil && s.Limit.ResetsAt != nil {
+			until = s.Limit.ResetsAt.Local().Format("15:04")
+		}
+		return session.SessionAskReply{Error: session.AskBusy,
+			Message: "The session is limited until " + until + ". Use oversire session resume."}, true
+	}
+	if s.State == session.PhaseWorking && !steers(s) {
+		return session.SessionAskReply{Error: session.AskBusy, ScreenTail: k.screenTail(ctx, s),
+			Message: "The agent is in a turn. Ask again when the turn ends."}, true
+	}
+	return session.SessionAskReply{}, false
+}
+
+// wait follows the session until the turn of t ends, and not past the deadline.
+func (k *Asker) wait(ctx context.Context, a session.SessionAsk, t *turn, deadline time.Time, changes <-chan string) session.SessionAskReply {
+	id := t.before.ID
 	timer := time.NewTimer(max(deadline.Sub(k.clock()), 0))
 	defer timer.Stop()
 	poll := time.NewTicker(k.Poll)
@@ -99,11 +112,11 @@ func (k *Asker) Ask(ctx context.Context, id string, a session.SessionAsk) sessio
 			return session.SessionAskReply{Error: session.AskGone, Message: "The session " + id + " went away."}
 		}
 		if t.ended(s) {
-			if s.LastMessage == before.LastMessage {
+			if s.LastMessage == t.before.LastMessage {
 				s = k.settle(ctx, s, deadline)
 			}
 			at := s.StateSince
-			if at.Before(sentAt) {
+			if at.Before(t.sentAt) {
 				at = k.clock()
 			}
 			return session.SessionAskReply{Reply: app.Clip(s.LastMessage, session.MaxAskReply), TurnEndedAt: &at,
