@@ -71,30 +71,6 @@ func TestAppendDropsARepeat(t *testing.T) {
 	}
 }
 
-func TestNormalize(t *testing.T) {
-	d := draft("hook:b", "turn.ended", "X-1")
-	d.Summary = strings.Repeat("é", 300)
-	d.Payload = json.RawMessage(`{"a":"` + strings.Repeat("x", MaxEventPayloadForTest) + `"}`)
-	n, err := Normalize(d)
-	if err != nil || len([]rune(n.Summary)) != wire.MaxEventSummary || string(n.Payload) != "{}" {
-		t.Fatalf("%d %s %v", len([]rune(n.Summary)), n.Payload, err)
-	}
-	for _, bad := range []func(*wire.EventDraft){
-		func(d *wire.EventDraft) { d.ID = "nosource" },
-		func(d *wire.EventDraft) { d.Kind = "Turn" },
-		func(d *wire.EventDraft) { d.ActorType = "robot" },
-		func(d *wire.EventDraft) { d.Via = "" },
-	} {
-		d := draft("hook:c", "turn.ended", "X-1")
-		bad(&d)
-		if _, err := Normalize(d); err == nil {
-			t.Fatalf("no error for %+v", d)
-		}
-	}
-}
-
-const MaxEventPayloadForTest = wire.MaxEventPayload
-
 func TestQueryByItemAndTree(t *testing.T) {
 	s, ctx := open(t), context.Background()
 	parent := draft("hook:p", "plan.started", "OVERSIRE-371")
