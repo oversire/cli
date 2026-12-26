@@ -79,15 +79,13 @@ func (c *cli) projectPatch(f *appFlags, v projectSettingsFlags, given map[string
 
 // people puts --lead and --default-assignee in patch.
 func (v projectSettingsFlags) people(patch map[string]any, given map[string]bool) error {
-	for flagName, p := range map[string]struct {
-		key, val string
-	}{"lead": {"lead", v.lead}, "default-assignee": {"defaultAssignee", v.assignee}} {
-		if !given[flagName] {
+	for _, p := range []struct{ flag, key, val string }{{"lead", "lead", v.lead}, {"default-assignee", "defaultAssignee", v.assignee}} {
+		if !given[p.flag] {
 			continue
 		}
 		switch {
 		case strings.TrimSpace(p.val) == "":
-			return errors.New("give a person id or none to --" + flagName)
+			return errors.New("give a person id or none to --" + p.flag)
 		case strings.EqualFold(p.val, "none"):
 			patch[p.key] = nil
 		default:

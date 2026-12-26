@@ -124,15 +124,15 @@ func (c *cli) itemTimeQuery(t *itemTimeCall) error {
 	if a := strings.TrimSpace(t.agent); a != "" {
 		t.q.Set("agent", a)
 	}
-	for name, v := range map[string]string{"since": t.since, "until": t.until} {
-		if v == "" {
+	for _, b := range []struct{ name, v string }{{"since", t.since}, {"until", t.until}} {
+		if b.v == "" {
 			continue
 		}
-		at, err := c.timeBound(v, name == "until")
+		at, err := c.timeBound(b.v, b.name == "until")
 		if err != nil {
 			return err
 		}
-		t.q.Set(name, at)
+		t.q.Set(b.name, at)
 	}
 	return nil
 }
