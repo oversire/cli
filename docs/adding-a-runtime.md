@@ -16,7 +16,7 @@ Thus a new runtime (Conductor, Superset, Emdash) is a new driver in this repo. T
 
 1. Make the folder `internal/adapter/<name>/`, for example `internal/adapter/conductor/`.
 2. Add a `const ID = "<name>"`. The id goes into work orders, the allow list and the web UI. Do not change it after a release.
-3. Add `New(exe string, run Runner) *T` and a `FindCLI() (string, bool)` that finds the program of the runtime on this machine.
+3. Add `New(exe string, run Runner) *T` and a `FindCLI(lookPath) (string, bool)` that finds the program of the runtime on this machine. `internal/` does not import `os/exec`, so `cmd` gives `exec.LookPath`.
 
 ## 2. Implement the base interface
 
@@ -25,7 +25,7 @@ Thus a new runtime (Conductor, Superset, Emdash) is a new driver in this repo. T
 | Method | What it does |
 |---|---|
 | `ID()` | The const `ID`. |
-| `Launch` | Opens a session for a `wire.LaunchRequest` and gives a `Started`: its `wire.SessionRef`, and how far the prompt got. Use `LaunchRequest.Command` when it is set. Else use the default command of the agent. |
+| `Launch` | Opens a session for a `session.LaunchRequest` and gives a `Started`: its `session.SessionRef`, and how far the prompt got. Use `LaunchRequest.Command` when it is set. Else use the default command of the agent. |
 | `Stop` | Ends the session. |
 | `Read` | The last lines of the session screen or transcript. |
 | `Send` | Gives the text, or the permission answer, to the session. |
@@ -54,7 +54,7 @@ A runtime that is not reachable gives no capabilities. The web UI then hides the
 Add the driver to `cli.registry` in `cmd/oversire/run.go`. Add it only when `FindCLI` finds the program:
 
 ```go
-if exe, ok := conductor.FindCLI(); ok {
+if exe, ok := conductor.FindCLI(exec.LookPath); ok {
 	rts = append(rts, conductor.New(exe, proc.Local{}))
 }
 ```
