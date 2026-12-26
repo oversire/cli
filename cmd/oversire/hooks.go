@@ -233,7 +233,7 @@ func (c *cli) hook(ctx context.Context, args []string) error {
 		}
 		if d, err := cfg.Data(); err == nil {
 			data = d
-			spool, home = hooks.SpoolPath(data), filepath.Join(data, "visor")
+			spool, home = sessionhooks.SpoolPath(data), filepath.Join(data, "visor")
 		}
 	}
 	h := hooks.NewHook("http://127.0.0.1:"+strconv.Itoa(port), spool)

@@ -12,10 +12,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/approve"
-	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/session"
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -382,20 +380,20 @@ func TestHumanPromptCancelsResume(t *testing.T) {
 func TestOwnResumePromptKeepsTheCount(t *testing.T) {
 	r := newResumeRig(t)
 	resets := resumeNow.Add(time.Hour)
-	session := "cli:s1"
-	r.limit(session, &resets, "inst-1")
-	s, _ := r.book.Get(session)
+	sid := "cli:s1"
+	r.limit(sid, &resets, "inst-1")
+	s, _ := r.book.Get(sid)
 	r.now = *s.Limit.ResumeAt
-	if ans := r.answerResume(session, "inst-1"); ans.Resume == nil || !ans.Resume.Go {
+	if ans := r.answerResume(sid, "inst-1"); ans.Resume == nil || !ans.Resume.Go {
 		t.Fatalf("answer %+v", ans)
 	}
-	g := hooks.NewIngest(r.book, nil).WithEvents(r.rows).
+	g := sessionhooks.NewIngest(r.book, nil).WithEvents(r.rows).
 		WithPromptSource(func(s, p string) bool { return r.res.FromResume(s, p) }).AlsoTo(r.res)
 	raw := []byte(`{"hook_event_name":"UserPromptSubmit","session_id":"s1","cwd":"/work","prompt":"continue"}`)
-	if _, err := g.Ingest(context.Background(), "opencode", server.HookCall{Payload: raw}); err != nil {
+	if _, err := g.Ingest(context.Background(), "opencode", session.HookCall{Payload: raw}); err != nil {
 		t.Fatal(err)
 	}
-	s, _ = r.book.Get(session)
+	s, _ = r.book.Get(sid)
 	if s.Limit == nil || s.Limit.InRow != 1 || s.Limit.Resume != wire.LimitSent || s.Limit.ResumeAt != nil {
 		t.Fatalf("limit %+v", s.Limit)
 	}

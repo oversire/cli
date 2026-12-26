@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/session"
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/keepgoing"
@@ -355,7 +354,7 @@ func (w *Waker) OnHook(ev sessionhooks.Event) {
 	_ = json.Unmarshal(ev.Payload, &p)
 	switch ev.Name {
 	case "Stop":
-		if a, _, ok := w.reg.Lookup(hooks.PaceCall{Harness: ev.Harness, Session: p.SessionID, Book: ev.Session}); !ok || a.Kind != KindSession || a.Stage != StagePark {
+		if a, _, ok := w.reg.Lookup(sessionhooks.PaceCall{Harness: ev.Harness, Session: p.SessionID, Book: ev.Session}); !ok || a.Kind != KindSession || a.Stage != StagePark {
 			return
 		}
 		// Entries knows the worker record and the park answer of the gate.

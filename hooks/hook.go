@@ -1,4 +1,4 @@
-// Package hooks runs `oversire hook <harness>` and turns the hook calls into session patches and event rows.
+// Package hooks runs `oversire hook <harness>`.
 package hooks
 
 import (
@@ -12,31 +12,20 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
 // Limits of the hook command.
 const (
 	MaxPayload     = 1 << 20
-	MaxSpool       = 5 << 20
 	ConnectTimeout = 300 * time.Millisecond
 	TotalTimeout   = time.Second
 )
 
-// spoolLine is one line of the hook spool: a server.HookCall that did not reach the daemon, with its harness and time.
-type spoolLine struct {
-	Harness string    `json:"harness"`
-	At      time.Time `json:"at"`
-	server.HookCall
-}
-
 // Replying is a harness that needs a reply on stdout from each hook.
 type Replying interface{ Reply() []byte }
-
-// Asking is a harness whose hook call needs the answer of the daemon on stdout.
-type Asking interface{ Asks(event string) bool }
 
 // Approving is a harness that takes an allow reply to a PermissionRequest.
 type Approving interface{ Allow() []byte }
@@ -142,7 +131,7 @@ func (h *Hook) Run(ctx context.Context, harness string, in io.Reader, out io.Wri
 	}
 	event := sessionhooks.ReadPayload(data).HookEventName
 	env := h.Env()
-	call := server.HookCall{Env: env, Payload: data, Redirected: redirect != "", Redirect: redirect, Approval: approval}
+	call := session.HookCall{Env: env, Payload: data, Redirected: redirect != "", Redirect: redirect, Approval: approval}
 	// A visor session reports to its visor, not to the book. In a terminal, the hooks give its state.
 	// An Orca pane reports to the book too: the watcher and the questions read it there.
 	// PaneSession and the feedback calls go only to the book: agent-visor would make a hook row for an unknown name.
@@ -166,7 +155,7 @@ func (h *Hook) Run(ctx context.Context, harness string, in io.Reader, out io.Wri
 		return
 	}
 	if known {
-		if a, ok := hs.(Asking); ok && a.Asks(event) {
+		if a, ok := hs.(sessionhooks.Asking); ok && a.Asks(event) {
 			answer, ok, reached := h.ask(ctx, harness, call)
 			if ok {
 				_, _ = out.Write(append(answer, '\n'))
@@ -245,7 +234,7 @@ func (h *Hook) approve(p sessionhooks.Payload) (approval *wire.HookApproval) {
 		AgentType: p.AgentType, ToolInput: p.ToolInput, Getenv: h.Getenv})
 }
 
-func (h *Hook) post(ctx context.Context, harness string, call server.HookCall) bool {
+func (h *Hook) post(ctx context.Context, harness string, call session.HookCall) bool {
 	body, err := json.Marshal(call)
 	if err != nil {
 		return false
@@ -269,7 +258,7 @@ func (h *Hook) post(ctx context.Context, harness string, call server.HookCall) b
 
 // ask posts the call. reached is true when the daemon answered with a status below 500. ok is true when the answer
 // is 200 with one JSON object of at most 64 KiB: then ask gives its compact body.
-func (h *Hook) ask(ctx context.Context, harness string, call server.HookCall) (answer []byte, ok, reached bool) {
+func (h *Hook) ask(ctx context.Context, harness string, call session.HookCall) (answer []byte, ok, reached bool) {
 	body, err := json.Marshal(call)
 	if err != nil {
 		return nil, false, false
@@ -302,11 +291,11 @@ func (h *Hook) ask(ctx context.Context, harness string, call server.HookCall) (a
 	return b.Bytes(), true, true
 }
 
-func (h *Hook) spool(harness string, call server.HookCall) {
+func (h *Hook) spool(harness string, call session.HookCall) {
 	if h.Spool == "" {
 		return
 	}
-	line, err := json.Marshal(spoolLine{Harness: harness, At: h.Clock(), HookCall: call})
+	line, err := json.Marshal(sessionhooks.SpoolLine{Harness: harness, At: h.Clock(), HookCall: call})
 	if err != nil {
 		return
 	}
@@ -318,11 +307,8 @@ func (h *Hook) spool(harness string, call server.HookCall) {
 		return
 	}
 	defer f.Close()
-	if st, err := f.Stat(); err != nil || st.Size()+int64(len(line))+1 > MaxSpool {
+	if st, err := f.Stat(); err != nil || st.Size()+int64(len(line))+1 > sessionhooks.MaxSpool {
 		return
 	}
 	_, _ = f.Write(append(line, '\n'))
 }
-
-// SpoolPath is the hook spool in the data folder of the daemon.
-func SpoolPath(data string) string { return filepath.Join(data, "spool", "hooks.jsonl") }
