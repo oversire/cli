@@ -17,7 +17,7 @@ import (
 	"github.com/oversire/cli/internal/session/spankind"
 )
 
-// SpanAdder takes the waits on you of the hook calls (usage.Capture). AddYouSpans must not block.
+// SpanAdder takes the waits on you of the hook calls (transcript.Capture). AddYouSpans must not block.
 type SpanAdder interface {
 	AddYouSpans(spans []session.YouSpan)
 }

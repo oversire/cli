@@ -1,21 +1,24 @@
-package usage
+package transcript
 
 import (
 	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 )
 
 func TestLoadMCPKinds(t *testing.T) {
 	dir := t.TempDir()
 	repo := filepath.Join(dir, "repo")
-	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
-	os.MkdirAll(filepath.Join(repo, "sub"), 0o755)
-	os.WriteFile(filepath.Join(repo, ".mcp.json"), []byte(`{"mcpServers":{"proj":{"type":"http","url":"https://p"},"local":{"command":"x"}}}`), 0o600)
-	cj := filepath.Join(dir, "claude.json")
-	os.WriteFile(cj, []byte(`{"mcpServers":{"top":{"type":"sse","url":"https://t"},"fs":{"type":"stdio","command":"fs"},"both":{"url":"https://b"}},
-		"projects":{`+strconv.Quote(repo)+`:{"mcpServers":{"both":{"command":"b"}}}}}`), 0o600)
+	for _, d := range []string{".git", "sub"} {
+		if err := os.MkdirAll(filepath.Join(repo, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeAt(t, filepath.Join(repo, ".mcp.json"), `{"mcpServers":{"proj":{"type":"http","url":"https://p"},"local":{"command":"x"}}}`, time.Now())
+	cj := writeAt(t, filepath.Join(dir, "claude.json"), `{"mcpServers":{"top":{"type":"sse","url":"https://t"},"fs":{"type":"stdio","command":"fs"},"both":{"url":"https://b"}},
+		"projects":{`+strconv.Quote(repo)+`:{"mcpServers":{"both":{"command":"b"}}}}}`, time.Now())
 	k := LoadMCPKinds(cj)
 	cases := []struct {
 		server, cwd string
@@ -39,7 +42,7 @@ func TestLoadMCPKinds(t *testing.T) {
 	if none.Remote("top", "/elsewhere") {
 		t.Fatal("a missing file gives a remote server")
 	}
-	os.WriteFile(cj, []byte(`{bad`), 0o600)
+	writeAt(t, cj, `{bad`, time.Now())
 	bad := LoadMCPKinds(cj)
 	if bad.Remote("top", "/elsewhere") {
 		t.Fatal("a bad file gives a remote server")

@@ -1,4 +1,4 @@
-package usage
+package transcript
 
 import (
 	"cmp"
@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/usage"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -24,21 +24,21 @@ const (
 
 // heldSpan is a hook or command span that waits for the tool span that holds it, until Until.
 type heldSpan struct {
-	Span  wire.AgentSpan `json:"span"`
-	Until time.Time      `json:"until"`
+	Span  usage.AgentSpan `json:"span"`
+	Until time.Time       `json:"until"`
 }
 
 // toolSpan is a closed transcript span that can hold a held span. Head is the tool name or the command head.
 // CmdStart is the start of a command span that the store holds already as a child of this span.
 type toolSpan struct {
-	Span     wire.AgentSpan
+	Span     usage.AgentSpan
 	Head     string
 	Refused  bool
 	CmdStart time.Time
 }
 
 // AddSpans queues the spans of the hooks and of the commands, and wakes Run. It never blocks.
-func (c *Capture) AddSpans(rows []wire.AgentSpan) {
+func (c *Capture) AddSpans(rows []usage.AgentSpan) {
 	if len(rows) == 0 {
 		return
 	}
@@ -60,44 +60,44 @@ func (c *Capture) AddSpans(rows []wire.AgentSpan) {
 
 // AddYouSpans queues the waits on you of the hook calls. It never blocks.
 func (c *Capture) AddYouSpans(spans []session.YouSpan) {
-	rows := make([]wire.AgentSpan, len(spans))
+	rows := make([]usage.AgentSpan, len(spans))
 	for i, s := range spans {
-		rows[i] = wire.AgentSpan{ID: s.ID, Start: s.Start, End: s.End, Harness: s.Harness, Session: s.Session, Kind: wire.SpanYou,
-			Sub: s.Sub, Name: s.Name, Approx: s.Approx, Source: wire.SpanHook, Subagent: s.Subagent, SubagentType: s.SubagentType}
+		rows[i] = usage.AgentSpan{ID: s.ID, Start: s.Start, End: s.End, Harness: s.Harness, Session: s.Session, Kind: usage.SpanYou,
+			Sub: s.Sub, Name: s.Name, Approx: s.Approx, Source: usage.SpanHook, Subagent: s.Subagent, SubagentType: s.SubagentType}
 	}
 	c.AddSpans(rows)
 }
 
 // Report queues the span of a command that reports its own wait.
-func (c *Capture) Report(r wire.AgentSpanReport) error {
+func (c *Capture) Report(r usage.AgentSpanReport) error {
 	sp, err := c.reportRow(r)
 	if err != nil {
 		return err
 	}
-	c.AddSpans([]wire.AgentSpan{sp})
+	c.AddSpans([]usage.AgentSpan{sp})
 	return nil
 }
 
 // reportRow makes the span of a report. A remote wait on this machine is a machine span with no host.
-func (c *Capture) reportRow(r wire.AgentSpanReport) (wire.AgentSpan, error) {
+func (c *Capture) reportRow(r usage.AgentSpanReport) (usage.AgentSpan, error) {
 	name := strings.Join(strings.Fields(r.Name), " ")
 	switch {
 	case r.Harness == "" || r.Session == "":
-		return wire.AgentSpan{}, errors.New("give the harness and the session")
+		return usage.AgentSpan{}, errors.New("give the harness and the session")
 	case r.Start.IsZero() || r.End.IsZero() || r.End.Before(r.Start):
-		return wire.AgentSpan{}, errors.New("give a start and an end; the end must not be before the start")
+		return usage.AgentSpan{}, errors.New("give a start and an end; the end must not be before the start")
 	case r.Kind == "" || r.Sub == "":
-		return wire.AgentSpan{}, errors.New("give the kind and the sub-kind")
+		return usage.AgentSpan{}, errors.New("give the kind and the sub-kind")
 	case name == "":
-		return wire.AgentSpan{}, errors.New("give the name of the command")
+		return usage.AgentSpan{}, errors.New("give the name of the command")
 	}
 	kind, host := r.Kind, r.Host
-	if kind == wire.SpanRemote && host != "" && strings.EqualFold(host, c.o.Machine) {
-		kind, host = wire.SpanMachine, ""
+	if kind == usage.SpanRemote && host != "" && strings.EqualFold(host, c.o.Machine) {
+		kind, host = usage.SpanMachine, ""
 	}
-	sp := wire.AgentSpan{ID: "cmd:" + c.o.Machine + ":" + r.Session + ":" + strconv.FormatInt(r.Start.UnixMilli(), 10) + ":" + r.Sub,
+	sp := usage.AgentSpan{ID: "cmd:" + c.o.Machine + ":" + r.Session + ":" + strconv.FormatInt(r.Start.UnixMilli(), 10) + ":" + r.Sub,
 		Start: r.Start, End: r.End, Machine: c.o.Machine, Harness: r.Harness, Session: r.Session, Kind: kind, Sub: r.Sub,
-		Name: wire.ClipWithEllipsis(name, 80), Host: host, Source: wire.SpanDaemon, Subagent: r.Subagent}
+		Name: app.ClipWithEllipsis(name, 80), Host: host, Source: usage.SpanDaemon, Subagent: r.Subagent}
 	return usage.NormalizeSpan(sp)
 }
 
@@ -114,10 +114,10 @@ func (c *Capture) flushSpans(ctx context.Context) {
 	until := c.o.Clock().Add(heldFor)
 	c.hmu.Lock()
 	defer c.hmu.Unlock()
-	var now []wire.AgentSpan
+	var now []usage.AgentSpan
 	for _, sp := range q {
 		sp.Machine = cmp.Or(sp.Machine, c.o.Machine)
-		if sp.Kind == wire.SpanYou && sp.Sub == "question" {
+		if sp.Kind == usage.SpanYou && sp.Sub == "question" {
 			now = append(now, sp)
 			continue
 		}
@@ -129,12 +129,12 @@ func (c *Capture) flushSpans(ctx context.Context) {
 
 // writeOwn writes spans that no tool span holds, with the item of their session. A store error keeps them
 // in held for the next scan. The caller holds hmu.
-func (c *Capture) writeOwn(ctx context.Context, rows []wire.AgentSpan) bool {
+func (c *Capture) writeOwn(ctx context.Context, rows []usage.AgentSpan) bool {
 	if len(rows) == 0 {
 		return true
 	}
 	idx := c.index()
-	out := make([]wire.AgentSpan, 0, len(rows))
+	out := make([]usage.AgentSpan, 0, len(rows))
 	for _, sp := range rows {
 		out = append(out, c.ownTie(sp, idx))
 	}
@@ -151,8 +151,8 @@ func (c *Capture) writeOwn(ctx context.Context, rows []wire.AgentSpan) bool {
 }
 
 // ownTie sets the item of a span with the rules of itemTie and the book session.
-func (c *Capture) ownTie(sp wire.AgentSpan, idx ledgerIndex) wire.AgentSpan {
-	var s wire.DaemonSession
+func (c *Capture) ownTie(sp usage.AgentSpan, idx ledgerIndex) usage.AgentSpan {
+	var s session.DaemonSession
 	var inBook bool
 	if c.o.Sessions != nil {
 		s, inBook = c.o.Sessions.ByHarness(sp.Session)
@@ -174,7 +174,7 @@ func (c *Capture) ownTie(sp wire.AgentSpan, idx ledgerIndex) wire.AgentSpan {
 }
 
 // writeSpans writes the rows that the store takes. A row that NormalizeSpan refuses is dropped with a log line.
-func (c *Capture) writeSpans(ctx context.Context, rows []wire.AgentSpan) error {
+func (c *Capture) writeSpans(ctx context.Context, rows []usage.AgentSpan) error {
 	good := rows[:0:0]
 	for _, r := range rows {
 		if _, err := usage.NormalizeSpan(r); err != nil {
@@ -187,10 +187,10 @@ func (c *Capture) writeSpans(ctx context.Context, rows []wire.AgentSpan) error {
 }
 
 // closedToolEvents gives the closed tool spans of a read, with the refusals as span ids.
-func closedToolEvents(rows []wire.AgentSpan, refused map[string]bool) []toolSpan {
+func closedToolEvents(rows []usage.AgentSpan, refused map[string]bool) []toolSpan {
 	var out []toolSpan
 	for _, r := range rows {
-		if r.Kind != wire.SpanModel {
+		if r.Kind != usage.SpanModel {
 			out = append(out, toolSpan{Span: r, Head: r.Name, Refused: refused[r.ID]})
 		}
 	}
@@ -229,7 +229,7 @@ func (c *Capture) writeHeld(ctx context.Context) {
 	}
 	c.adoptLocked(ctx, c.storedTools(ctx))
 	at := c.o.Clock()
-	var due []wire.AgentSpan
+	var due []usage.AgentSpan
 	var keep []heldSpan
 	for _, h := range c.held {
 		if at.Before(h.Until) {
@@ -279,10 +279,10 @@ func heldWindows(held []heldSpan) map[string]timeWindow {
 }
 
 // transcriptTools gives the transcript tool spans of the stored spans of a session.
-func transcriptTools(spans []wire.AgentSpan) []toolSpan {
+func transcriptTools(spans []usage.AgentSpan) []toolSpan {
 	cmdStart := map[string]time.Time{}
 	for _, sp := range spans {
-		if sp.Source == wire.SpanDaemon && sp.Parent != "" {
+		if sp.Source == usage.SpanDaemon && sp.Parent != "" {
 			if t, ok := cmdStart[sp.Parent]; !ok || sp.Start.Before(t) {
 				cmdStart[sp.Parent] = sp.Start
 			}
@@ -290,7 +290,7 @@ func transcriptTools(spans []wire.AgentSpan) []toolSpan {
 	}
 	var out []toolSpan
 	for _, sp := range spans {
-		if sp.Source == wire.SpanTranscript && sp.Kind != wire.SpanModel {
+		if sp.Source == usage.SpanTranscript && sp.Kind != usage.SpanModel {
 			out = append(out, toolSpan{Span: sp, Head: sp.Name, CmdStart: cmdStart[sp.ID]})
 		}
 	}
@@ -301,7 +301,7 @@ func transcriptTools(spans []wire.AgentSpan) []toolSpan {
 // parent, the agent, the phase and the item of the tool span, and is clipped to it. The smallest tool span wins.
 // A command span needs a shell call of an oversire command. An approval needs the same agent. An approval ends
 // exactly at the refusal of the call, or at the start of the approved oversire command.
-func (c *Capture) adopt(closed []toolSpan, held []heldSpan) (children []wire.AgentSpan, rest []heldSpan) {
+func (c *Capture) adopt(closed []toolSpan, held []heldSpan) (children []usage.AgentSpan, rest []heldSpan) {
 	if len(closed) == 0 || len(held) == 0 {
 		return nil, held
 	}
@@ -330,7 +330,7 @@ func holders(closed []toolSpan, held []heldSpan) ([]int, map[int]time.Time) {
 	}
 	for i, h := range held {
 		pick[i] = smallestHolder(closed, h.Span)
-		if j := pick[i]; j >= 0 && h.Span.Source == wire.SpanDaemon {
+		if j := pick[i]; j >= 0 && h.Span.Source == usage.SpanDaemon {
 			if s, ok := cmdStart[j]; !ok || h.Span.Start.Before(s) {
 				cmdStart[j] = h.Span.Start
 			}
@@ -340,7 +340,7 @@ func holders(closed []toolSpan, held []heldSpan) ([]int, map[int]time.Time) {
 }
 
 // smallestHolder gives the index of the shortest tool span that can hold sp, or -1.
-func smallestHolder(closed []toolSpan, sp wire.AgentSpan) int {
+func smallestHolder(closed []toolSpan, sp usage.AgentSpan) int {
 	pick := -1
 	for j, t := range closed {
 		if t.holds(sp) && (pick < 0 || t.Span.End.Sub(t.Span.Start) < closed[pick].Span.End.Sub(closed[pick].Span.Start)) {
@@ -351,7 +351,7 @@ func smallestHolder(closed []toolSpan, sp wire.AgentSpan) int {
 }
 
 // child gives sp as a span inside t. cmd is the start of the oversire command of t, when hasCmd.
-func (t toolSpan) child(sp wire.AgentSpan, cmd time.Time, hasCmd bool) wire.AgentSpan {
+func (t toolSpan) child(sp usage.AgentSpan, cmd time.Time, hasCmd bool) usage.AgentSpan {
 	sp.Parent, sp.Subagent, sp.SubagentType, sp.Phase = t.Span.ID, t.Span.Subagent, t.Span.SubagentType, t.Span.Phase
 	sp.Item, sp.ParentItem, sp.Tie = t.Span.Item, t.Span.ParentItem, t.Span.Tie
 	sp.Runtime, sp.Agent, sp.Repo = t.Span.Runtime, t.Span.Agent, t.Span.Repo
@@ -361,7 +361,7 @@ func (t toolSpan) child(sp wire.AgentSpan, cmd time.Time, hasCmd bool) wire.Agen
 	if sp.End.After(t.Span.End) {
 		sp.End = t.Span.End
 	}
-	if sp.Source == wire.SpanHook {
+	if sp.Source == usage.SpanHook {
 		if t.Refused {
 			sp.End, sp.Approx = t.Span.End, false
 		}
@@ -376,21 +376,21 @@ func (t toolSpan) child(sp wire.AgentSpan, cmd time.Time, hasCmd bool) wire.Agen
 }
 
 // holds tells if the tool span t can hold the held span sp.
-func (t toolSpan) holds(sp wire.AgentSpan) bool {
-	if t.Span.Session != sp.Session || t.Span.Kind == wire.SpanModel || t.Span.ID == sp.ID {
+func (t toolSpan) holds(sp usage.AgentSpan) bool {
+	if t.Span.Session != sp.Session || t.Span.Kind == usage.SpanModel || t.Span.ID == sp.ID {
 		return false
 	}
 	switch sp.Source {
-	case wire.SpanDaemon:
+	case usage.SpanDaemon:
 		return t.holdsCommand(sp)
-	case wire.SpanHook:
+	case usage.SpanHook:
 		return sp.Subagent == t.Span.Subagent && !sp.Start.Before(t.Span.Start.Add(-adoptSlack)) && sp.Start.Before(t.Span.End)
 	}
 	return false
 }
 
 // holdsCommand tells if the oversire command of the span sp ran in the shell call t.
-func (t toolSpan) holdsCommand(sp wire.AgentSpan) bool {
+func (t toolSpan) holdsCommand(sp usage.AgentSpan) bool {
 	if t.Head != "oversire" && !strings.HasPrefix(t.Head, "oversire ") || sp.Subagent != "" && sp.Subagent != t.Span.Subagent {
 		return false
 	}

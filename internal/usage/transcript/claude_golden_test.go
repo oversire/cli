@@ -1,4 +1,4 @@
-package usage
+package transcript
 
 import (
 	"context"
@@ -13,13 +13,13 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/usage"
 )
 
 type claudeGolden struct {
-	Rows    []wire.TokenUsage `json:"rows"`
-	Spans   []wire.AgentSpan  `json:"spans"`
-	Refused []string          `json:"refused"`
+	Rows    []usage.TokenUsage `json:"rows"`
+	Spans   []usage.AgentSpan  `json:"spans"`
+	Refused []string           `json:"refused"`
 }
 
 type claudeFixture struct {
@@ -120,26 +120,26 @@ func mainSpanCase(name string) func(t *testing.T) []claudeFixture {
 	}
 }
 
-func sortedTokens(m map[string]wire.TokenUsage) []wire.TokenUsage {
+func sortedTokens(m map[string]usage.TokenUsage) []usage.TokenUsage {
 	keys := make([]string, 0, len(m))
 	for k := range m {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	out := make([]wire.TokenUsage, 0, len(keys))
+	out := make([]usage.TokenUsage, 0, len(keys))
 	for _, k := range keys {
 		out = append(out, m[k])
 	}
 	return out
 }
 
-func sortedAgentSpans(m map[string]wire.AgentSpan) []wire.AgentSpan {
+func sortedAgentSpans(m map[string]usage.AgentSpan) []usage.AgentSpan {
 	keys := make([]string, 0, len(m))
 	for k := range m {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	out := make([]wire.AgentSpan, 0, len(keys))
+	out := make([]usage.AgentSpan, 0, len(keys))
 	for _, k := range keys {
 		out = append(out, m[k])
 	}

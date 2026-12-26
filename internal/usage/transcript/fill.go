@@ -1,4 +1,4 @@
-package usage
+package transcript
 
 import (
 	"context"
@@ -8,9 +8,11 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/digest"
 	"github.com/oversire/cli/internal/usage"
-	"github.com/oversire/cli/wire"
 )
 
 // fillBudget is the longest time that Fill waits for a transcript read.
@@ -20,7 +22,7 @@ const fillBudget = 2 * time.Second
 // spans of the session; it needs only the harness session. Claude, Codex, omp and OpenCode sessions give their
 // token counts from their transcripts. A session of the oversire runtime also gives them from its visor rows.
 // A late or failed read leaves the tokens out.
-func (c *Capture) Fill(ctx context.Context, d *wire.EventDraft, s wire.DaemonSession) {
+func (c *Capture) Fill(ctx context.Context, d *event.Draft, s session.DaemonSession) {
 	s, ok := c.withHarnessSession(ctx, s)
 	if !ok {
 		return
@@ -34,7 +36,7 @@ func (c *Capture) Fill(ctx context.Context, d *wire.EventDraft, s wire.DaemonSes
 		return
 	}
 	reader := c.hasTranscriptHome(s.Harness)
-	visor := s.Runtime == wire.RuntimeOversire
+	visor := s.Runtime == agent.RuntimeOversire
 	// The queued hook spans go to held first, so that the read of the transcript can adopt them.
 	c.flushSpans(ctx)
 	synced, fromVisor := c.readForFill(ctx, s, w.final, reader, visor)
@@ -56,11 +58,11 @@ func (c *Capture) Fill(ctx context.Context, d *wire.EventDraft, s wire.DaemonSes
 }
 
 // withHarnessSession gives s with its vendor session id. An Orca session with no id gets it from its transcript.
-func (c *Capture) withHarnessSession(ctx context.Context, s wire.DaemonSession) (wire.DaemonSession, bool) {
+func (c *Capture) withHarnessSession(ctx context.Context, s session.DaemonSession) (session.DaemonSession, bool) {
 	if s.HarnessSession != "" {
 		return s, true
 	}
-	if s.Runtime != wire.RuntimeOrca || !isLinkHarness(s.Harness) {
+	if s.Runtime != agent.RuntimeOrca || !isLinkHarness(s.Harness) {
 		return s, false
 	}
 	id, ok := c.linkForWithin(ctx, s)
@@ -79,18 +81,18 @@ type fillWindow struct {
 }
 
 // fillWindowOf gives the window of the draft. Only the three end kinds have one.
-func fillWindowOf(d *wire.EventDraft, pl map[string]json.RawMessage, harnessSession string) (fillWindow, bool) {
+func fillWindowOf(d *event.Draft, pl map[string]json.RawMessage, harnessSession string) (fillWindow, bool) {
 	w := fillWindow{rows: usage.UsageSumFilter{Session: harnessSession}, spans: usage.SpanFilter{Session: harnessSession}}
 	switch d.Kind {
-	case wire.KindTurnEnded:
+	case session.KindTurnEnded:
 		var dur int
 		_ = json.Unmarshal(pl["durationSec"], &dur)
 		start := d.At.Add(-time.Duration(dur) * time.Second)
 		w.rows.Since, w.rows.Until = start.Add(-time.Second), d.At.Add(time.Second)
 		// durationSec is rounded, so the clip starts half a second early. The end is the Stop hook.
-		w.spans.Agent, w.spans.Since, w.spans.Until = wire.AgentMain, w.rows.Since, d.At
+		w.spans.Agent, w.spans.Since, w.spans.Until = usage.AgentMain, w.rows.Since, d.At
 		w.since, w.until = start.Add(-500*time.Millisecond), d.At
-	case wire.KindSubagentEnded:
+	case session.KindSubagentEnded:
 		var id string
 		_ = json.Unmarshal(pl["agentId"], &id)
 		if id == "" {
@@ -98,7 +100,7 @@ func fillWindowOf(d *wire.EventDraft, pl map[string]json.RawMessage, harnessSess
 		}
 		w.rows.Subagent, w.final = id, id
 		w.spans.Agent = id
-	case wire.KindSessionEnded:
+	case session.KindSessionEnded:
 		w.rows.Subagent, w.final = "*", "*"
 	default:
 		return w, false
@@ -108,7 +110,7 @@ func fillWindowOf(d *wire.EventDraft, pl map[string]json.RawMessage, harnessSess
 
 // readForFill reads the transcript of the session. synced tells that the store has the rows of the session,
 // fromVisor that the visor of the session gives them.
-func (c *Capture) readForFill(ctx context.Context, s wire.DaemonSession, final string, reader, visor bool) (synced, fromVisor bool) {
+func (c *Capture) readForFill(ctx context.Context, s session.DaemonSession, final string, reader, visor bool) (synced, fromVisor bool) {
 	if !reader {
 		return visor, visor
 	}
@@ -121,12 +123,12 @@ func (c *Capture) readForFill(ctx context.Context, s wire.DaemonSession, final s
 }
 
 // fillTokens sets tokens (and the model of a subagent) in pl. It tells if it set them.
-func (c *Capture) fillTokens(ctx context.Context, pl map[string]json.RawMessage, kind string, f usage.UsageSumFilter, s wire.DaemonSession, fromVisor bool) bool {
-	var sum wire.TokenCounts
+func (c *Capture) fillTokens(ctx context.Context, pl map[string]json.RawMessage, kind string, f usage.UsageSumFilter, s session.DaemonSession, fromVisor bool) bool {
+	var sum usage.TokenCounts
 	var have bool
 	if fromVisor {
 		c.flushVisor(ctx)
-		if kind == wire.KindSessionEnded && c.o.Visor != nil {
+		if kind == session.KindSessionEnded && c.o.Visor != nil {
 			if u, ok := c.o.Visor.SessionUsage(ctx, s.ID); ok {
 				sum, have = visorTotal(u.Total), true
 			}
@@ -142,7 +144,7 @@ func (c *Capture) fillTokens(ctx context.Context, pl map[string]json.RawMessage,
 		return false
 	}
 	pl["tokens"], _ = json.Marshal(sum)
-	if kind == wire.KindSubagentEnded {
+	if kind == session.KindSubagentEnded {
 		if m, err := c.o.Store.UsageModel(ctx, f); err == nil && m != "" {
 			pl["model"], _ = json.Marshal(m)
 		}
@@ -152,16 +154,16 @@ func (c *Capture) fillTokens(ctx context.Context, pl map[string]json.RawMessage,
 
 // timeOf adds the time of the spans of f: one lane for each agent, each clipped to [since, until).
 // A turn does not count the wait for the prompt that started it: that question belongs to the turn before.
-func (c *Capture) timeOf(ctx context.Context, f usage.SpanFilter, since, until time.Time) wire.AgentTimeSplit {
-	var t wire.AgentTimeSplit
+func (c *Capture) timeOf(ctx context.Context, f usage.SpanFilter, since, until time.Time) usage.AgentTimeSplit {
+	var t usage.AgentTimeSplit
 	spans, _, _, err := c.o.Store.Spans(ctx, f)
 	if err != nil {
 		c.o.Log.DebugContext(ctx, "usage: read the spans for the time", "err", err)
 		return t
 	}
-	lanes := map[string][]wire.AgentSpan{}
+	lanes := map[string][]usage.AgentSpan{}
 	for _, sp := range spans {
-		if !since.IsZero() && sp.Kind == wire.SpanYou && sp.Sub == "question" && sp.Source == wire.SpanHook && sp.Start.Before(since) {
+		if !since.IsZero() && sp.Kind == usage.SpanYou && sp.Sub == "question" && sp.Source == usage.SpanHook && sp.Start.Before(since) {
 			continue
 		}
 		lanes[sp.Subagent] = append(lanes[sp.Subagent], sp)

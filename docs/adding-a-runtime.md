@@ -85,7 +85,7 @@ Each session of the runtime gives event rows (see [events.md](events.md)). The s
 
 ## 8. Usage
 
-The daemon writes one usage row for each model message. A runtime whose harness writes transcripts needs a reader in `usage/` (Claude has `usage/claude.go`). A runtime with no transcript sends usage rows from its own event stream.
+The daemon writes one usage row for each model message. A runtime whose harness writes transcripts needs a reader in agent-wire, which `internal/usage/transcript` calls. A runtime with no transcript sends usage rows from its own event stream.
 
 ## 9. Test
 

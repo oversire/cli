@@ -353,7 +353,7 @@ func (rt *Routes) fillTokens(ctx context.Context, runs []wire.ConductRun) error 
 
 // workerFilter selects the usage rows of a worker since its start, and tells if the worker has a session.
 // A session worker is a root: its rows and the rows of its subagents. A subagent of the conductor has rows
-// that carry the conductor session in session and the child id in subagent (usage/transcript.go).
+// that carry the conductor session in session and the child id in subagent (internal/usage/transcript).
 func workerFilter(r *wire.ConductRun, w *wire.ConductWorker) (usage.UsageSumFilter, bool) {
 	if w.Started == nil {
 		return usage.UsageSumFilter{}, false

@@ -1,4 +1,4 @@
-package usage
+package transcript
 
 import (
 	"bufio"
@@ -17,9 +17,10 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/usage"
-	"github.com/oversire/cli/wire"
 )
 
 // TranscriptHome is one source of stored session files. For OpenCode one entry covers both harnesses
@@ -320,14 +321,14 @@ func isOpenCodeHarness(harness agentwire.Harness) bool {
 // link finds the Orca session in the book for a main omp or OpenCode transcript when the book
 // does not know the vendor session id yet. One candidate links directly; two or more link only
 // when the book prompt is a prefix of lastPrompt and only one candidate matches.
-func (c *Capture) link(t agentwire.Transcript, info agentwire.TranscriptInfo, lastPrompt string) (wire.DaemonSession, bool) {
+func (c *Capture) link(t agentwire.Transcript, info agentwire.TranscriptInfo, lastPrompt string) (session.DaemonSession, bool) {
 	linker, id, ok := c.unlinked(t, info)
 	if !ok {
-		return wire.DaemonSession{}, false
+		return session.DaemonSession{}, false
 	}
 	s, ok := matchSession(linker.Unlinked(string(t.Harness), info.Started, 2*time.Minute), info.Cwd, lastPrompt)
 	if !ok || s.ID == "" || !linker.SetHarnessSession(s.ID, id) {
-		return wire.DaemonSession{}, false
+		return session.DaemonSession{}, false
 	}
 	s.HarnessSession = id
 	return s, true
@@ -357,16 +358,16 @@ func (c *Capture) unlinked(t agentwire.Transcript, info agentwire.TranscriptInfo
 }
 
 // matchSession gives the one candidate with the folder of the transcript and, of two or more, with its prompt.
-func matchSession(candidates []wire.DaemonSession, cwd, lastPrompt string) (wire.DaemonSession, bool) {
-	var matched []wire.DaemonSession
+func matchSession(candidates []session.DaemonSession, cwd, lastPrompt string) (session.DaemonSession, bool) {
+	var matched []session.DaemonSession
 	for _, s := range candidates {
 		if linkFolderMatch(s.Cwd, cwd) {
 			matched = append(matched, s)
 		}
 	}
 	if len(matched) > 1 {
-		lastPrompt = wire.Clip(lastPrompt, wire.MaxSessionPrompt)
-		var keep []wire.DaemonSession
+		lastPrompt = app.Clip(lastPrompt, session.MaxSessionPrompt)
+		var keep []session.DaemonSession
 		for _, s := range matched {
 			if strings.HasPrefix(lastPrompt, s.Prompt) {
 				keep = append(keep, s)
@@ -375,7 +376,7 @@ func matchSession(candidates []wire.DaemonSession, cwd, lastPrompt string) (wire
 		matched = keep
 	}
 	if len(matched) != 1 {
-		return wire.DaemonSession{}, false
+		return session.DaemonSession{}, false
 	}
 	return matched[0], true
 }
@@ -398,7 +399,7 @@ func linkFolderMatch(sessionCwd, transcriptCwd string) bool {
 
 // linkFor reads the recent transcripts of s's harness so that a new transcript can link to s in the book.
 // It gives the vendor session id of s when the book has one after the reads.
-func (c *Capture) linkFor(ctx context.Context, s wire.DaemonSession) (string, bool) {
+func (c *Capture) linkFor(ctx context.Context, s session.DaemonSession) (string, bool) {
 	if s.StartedAt == nil || !isLinkHarness(s.Harness) {
 		return "", false
 	}
@@ -443,7 +444,7 @@ func (c *Capture) readForLink(ctx context.Context, list []agentwire.Transcript) 
 }
 
 // linkForWithin runs linkFor with the fill budget. A late read gives no link.
-func (c *Capture) linkForWithin(ctx context.Context, s wire.DaemonSession) (string, bool) {
+func (c *Capture) linkForWithin(ctx context.Context, s session.DaemonSession) (string, bool) {
 	type result struct {
 		id string
 		ok bool
@@ -471,12 +472,12 @@ func (c *Capture) skipVisor(ctx context.Context, harnessSession string) bool {
 		return false
 	}
 	if c.o.Sessions != nil {
-		if s, ok := c.o.Sessions.ByHarness(harnessSession); ok && s.Runtime == wire.RuntimeOversire {
+		if s, ok := c.o.Sessions.ByHarness(harnessSession); ok && s.Runtime == agent.RuntimeOversire {
 			return true
 		}
 	}
 	if c.o.Store != nil {
-		if _, n, err := c.o.Store.UsageSum(ctx, usage.UsageSumFilter{Session: harnessSession, Subagent: "*", Runtime: wire.RuntimeOversire}); err == nil && n > 0 {
+		if _, n, err := c.o.Store.UsageSum(ctx, usage.UsageSumFilter{Session: harnessSession, Subagent: "*", Runtime: agent.RuntimeOversire}); err == nil && n > 0 {
 			return true
 		}
 	}
@@ -504,7 +505,7 @@ func claudeDelegates(path string) bool {
 			continue
 		}
 		switch Classify(PhaseInput{Subagent: true, AgentType: meta.AgentType, Task: meta.Description}) {
-		case wire.UsagePlan, wire.UsageSpecCheck, wire.UsageWork, wire.UsageReview:
+		case usage.UsagePlan, usage.UsageSpecCheck, usage.UsageWork, usage.UsageReview:
 			return true
 		}
 	}
@@ -538,7 +539,7 @@ type transcriptLane struct {
 	st transcriptState
 	// root is the session of the rows. sub is the sub-agent, "" for the main session.
 	root, sub, harness string
-	s                  wire.DaemonSession
+	s                  session.DaemonSession
 	inBook             bool
 	recs               []session.TicketSession
 	delegates          bool
@@ -563,12 +564,12 @@ func (c *Capture) lane(t agentwire.Transcript, st transcriptState, idx ledgerInd
 	return l
 }
 
-func (l transcriptLane) phase(role string) wire.UsagePhase {
+func (l transcriptLane) phase(role string) usage.UsagePhase {
 	return Classify(PhaseInput{Subagent: l.sub != "", AgentType: l.st.Info.AgentType, Task: l.st.Info.Task, Role: role, Delegates: l.delegates})
 }
 
 // roleOf gives the role of the ledger record, else of the key of the book session.
-func roleOf(rec *session.TicketSession, s wire.DaemonSession, inBook bool) string {
+func roleOf(rec *session.TicketSession, s session.DaemonSession, inBook bool) string {
 	switch {
 	case rec != nil:
 		return rec.Role
@@ -579,7 +580,7 @@ func roleOf(rec *session.TicketSession, s wire.DaemonSession, inBook bool) strin
 }
 
 // transcriptTie gives the item, the tie and the ledger record of a transcript event.
-func (c *Capture) transcriptTie(l transcriptLane, at time.Time) (string, wire.SpanTie, *session.TicketSession) {
+func (c *Capture) transcriptTie(l transcriptLane, at time.Time) (string, usage.SpanTie, *session.TicketSession) {
 	st := l.st
 	in := tieInput{At: at, Cwd: st.Info.Cwd, Branch: st.Info.Branch, Task: st.Info.Task, Session: l.s, InBook: l.inBook, Recs: l.recs,
 		PromptKeys: st.PromptKeys, EditKeys: st.EditKeys}
@@ -594,13 +595,13 @@ func (c *Capture) transcriptTie(l transcriptLane, at time.Time) (string, wire.Sp
 }
 
 // transcriptRows gives one row for each model call of the events. An aside call gives a row too.
-func (c *Capture) transcriptRows(t agentwire.Transcript, st transcriptState, evs []agentwire.TranscriptEvent, idx ledgerIndex, backfill bool) []wire.TokenUsage {
+func (c *Capture) transcriptRows(t agentwire.Transcript, st transcriptState, evs []agentwire.TranscriptEvent, idx ledgerIndex, backfill bool) []usage.TokenUsage {
 	l := c.lane(t, st, idx)
 	login := sync.OnceValue(func() string {
-		id, _ := c.o.Logins.LoginAccount(l.harness, wire.OriginHomeUser)
+		id, _ := c.o.Logins.LoginAccount(l.harness, agent.OriginHomeUser)
 		return id
 	})
-	var out []wire.TokenUsage
+	var out []usage.TokenUsage
 	for _, ev := range evs {
 		if ev.Type != agentwire.EventUsage || ev.Usage == nil || ev.At.IsZero() {
 			continue
@@ -616,9 +617,9 @@ func (c *Capture) transcriptRows(t agentwire.Transcript, st transcriptState, evs
 }
 
 // usageRow gives the row of a model call, with no login account and no item.
-func (c *Capture) usageRow(l transcriptLane, ev agentwire.TranscriptEvent) wire.TokenUsage {
+func (c *Capture) usageRow(l transcriptLane, ev agentwire.TranscriptEvent) usage.TokenUsage {
 	u := ev.Usage
-	row := wire.TokenUsage{ID: origin(l.t.Harness) + ":" + cmp.Or(u.MessageID, ev.ID), At: ev.At, Machine: c.o.Machine, Harness: l.harness,
+	row := usage.TokenUsage{ID: origin(l.t.Harness) + ":" + cmp.Or(u.MessageID, ev.ID), At: ev.At, Machine: c.o.Machine, Harness: l.harness,
 		Model: cmp.Or(u.Model, l.st.Info.Model, "unknown"), Session: l.root,
 		Tokens: countsOf(u.Input, u.Output, u.CacheRead, u.CacheCreation, u.CacheCreation5m, u.CacheCreation1h, u.Reasoning)}
 	if l.sub != "" {
@@ -631,7 +632,7 @@ func (c *Capture) usageRow(l transcriptLane, ev agentwire.TranscriptEvent) wire.
 }
 
 // tieRow gives the row its item, role, phase and repo.
-func (c *Capture) tieRow(l transcriptLane, row *wire.TokenUsage) {
+func (c *Capture) tieRow(l transcriptLane, row *usage.TokenUsage) {
 	var rec *session.TicketSession
 	if l.t.Harness == agentwire.Claude {
 		info := l.st.Info
@@ -645,9 +646,9 @@ func (c *Capture) tieRow(l transcriptLane, row *wire.TokenUsage) {
 }
 
 // transcriptSpans gives the model and tool spans of the events. An aside call gives no span.
-func (c *Capture) transcriptSpans(t agentwire.Transcript, st transcriptState, evs []agentwire.TranscriptEvent, idx ledgerIndex) []wire.AgentSpan {
+func (c *Capture) transcriptSpans(t agentwire.Transcript, st transcriptState, evs []agentwire.TranscriptEvent, idx ledgerIndex) []usage.AgentSpan {
 	l := c.lane(t, st, idx)
-	var out []wire.AgentSpan
+	var out []usage.AgentSpan
 	var prevEnd time.Time
 	for _, ev := range evs {
 		r := c.eventSpan(l, ev, prevEnd)
@@ -672,7 +673,7 @@ func (c *Capture) transcriptSpans(t agentwire.Transcript, st transcriptState, ev
 
 // eventSpan gives the times and the kind of the span of an event. An event with no span gives the zero span.
 // prevEnd is the start of a model call with no start.
-func (c *Capture) eventSpan(l transcriptLane, ev agentwire.TranscriptEvent, prevEnd time.Time) wire.AgentSpan {
+func (c *Capture) eventSpan(l transcriptLane, ev agentwire.TranscriptEvent, prevEnd time.Time) usage.AgentSpan {
 	switch {
 	case ev.At.IsZero():
 	case ev.Type == agentwire.EventUsage && ev.Usage != nil && !ev.Aside:
@@ -680,10 +681,10 @@ func (c *Capture) eventSpan(l transcriptLane, ev agentwire.TranscriptEvent, prev
 	case ev.Type == agentwire.EventTool && ev.Tool != nil:
 		return c.toolCallSpan(l, ev)
 	}
-	return wire.AgentSpan{}
+	return usage.AgentSpan{}
 }
 
-func modelSpan(l transcriptLane, ev agentwire.TranscriptEvent, prevEnd time.Time) wire.AgentSpan {
+func modelSpan(l transcriptLane, ev agentwire.TranscriptEvent, prevEnd time.Time) usage.AgentSpan {
 	start := ev.Start
 	if start.IsZero() {
 		start = prevEnd
@@ -691,22 +692,22 @@ func modelSpan(l transcriptLane, ev agentwire.TranscriptEvent, prevEnd time.Time
 	if start.IsZero() || start.After(ev.At) {
 		start = ev.At
 	}
-	return wire.AgentSpan{ID: transcriptEventSpanID(l.t, l.st, ev), Start: start, End: ev.At, Kind: wire.SpanModel, Sub: "response",
+	return usage.AgentSpan{ID: transcriptEventSpanID(l.t, l.st, ev), Start: start, End: ev.At, Kind: usage.SpanModel, Sub: "response",
 		Model: cmp.Or(ev.Usage.Model, l.st.Info.Model), OutputTokens: ev.Usage.Output, Turn: ev.Turn}
 }
 
-func (c *Capture) toolCallSpan(l transcriptLane, ev agentwire.TranscriptEvent) wire.AgentSpan {
+func (c *Capture) toolCallSpan(l transcriptLane, ev agentwire.TranscriptEvent) usage.AgentSpan {
 	kind, sub, name := c.tools.Event(l.harness, l.st.Info.Cwd, *ev.Tool, ev.SubAgent)
 	if l.t.Harness == agentwire.Claude && strings.HasPrefix(ev.ID, "wait:") && !ev.SubAgent {
-		kind, sub = wire.SpanMachine, "background"
+		kind, sub = usage.SpanMachine, "background"
 	}
 	start := ev.Start
 	if start.IsZero() || start.After(ev.At) {
 		start = ev.At
 	}
-	r := wire.AgentSpan{ID: transcriptEventSpanID(l.t, l.st, ev), Start: start, End: ev.At, Kind: kind, Sub: sub, Name: name, Turn: ev.Turn}
+	r := usage.AgentSpan{ID: transcriptEventSpanID(l.t, l.st, ev), Start: start, End: ev.At, Kind: kind, Sub: sub, Name: name, Turn: ev.Turn}
 	switch {
-	case kind != wire.SpanSubagent:
+	case kind != usage.SpanSubagent:
 	case l.t.Harness == agentwire.Claude:
 		r.WaitsOn = l.waits()[ev.Tool.ID]
 	case len(ev.SubSessions) == 1:
@@ -716,8 +717,8 @@ func (c *Capture) toolCallSpan(l transcriptLane, ev agentwire.TranscriptEvent) w
 }
 
 // tieSpan gives the span its session, item, phase and repo.
-func (c *Capture) tieSpan(l transcriptLane, r *wire.AgentSpan) {
-	r.Machine, r.Harness, r.Session, r.Source = c.o.Machine, l.harness, l.root, wire.SpanTranscript
+func (c *Capture) tieSpan(l transcriptLane, r *usage.AgentSpan) {
+	r.Machine, r.Harness, r.Session, r.Source = c.o.Machine, l.harness, l.root, usage.SpanTranscript
 	if l.sub != "" {
 		r.Subagent, r.SubagentType = l.sub, l.st.Info.AgentType
 	}

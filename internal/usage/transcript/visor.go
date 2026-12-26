@@ -1,4 +1,4 @@
-package usage
+package transcript
 
 import (
 	"cmp"
@@ -9,11 +9,11 @@ import (
 	agentvisor "github.com/trebi-ai/agent-visor"
 	agentwire "github.com/trebi-ai/agent-wire"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/digest"
 	"github.com/oversire/cli/internal/session/spankind"
 	"github.com/oversire/cli/internal/usage"
-	"github.com/oversire/cli/wire"
 )
 
 // visorQueue is the most turns that wait for the next flush.
@@ -55,7 +55,7 @@ func (c *Capture) flushVisor(ctx context.Context) {
 		return
 	}
 	idx := c.index()
-	var rows []wire.TokenUsage
+	var rows []usage.TokenUsage
 	for _, t := range q {
 		rows = append(rows, c.visorRows(t, idx)...)
 	}
@@ -79,7 +79,7 @@ func (c *Capture) hasClaudeTranscript(id string) bool {
 }
 
 // visorSession gives the book session of a turn and its harness.
-func (c *Capture) visorSession(t session.VisorTurn) (s wire.DaemonSession, inBook bool, harness string) {
+func (c *Capture) visorSession(t session.VisorTurn) (s session.DaemonSession, inBook bool, harness string) {
 	if c.o.Sessions != nil {
 		s, inBook = c.o.Sessions.Get(t.Session)
 	}
@@ -106,14 +106,14 @@ func (c *Capture) visorSpans(ctx context.Context, t session.VisorTurn, idx ledge
 	}
 	recs := idx[t.HarnessSession]
 	role := keyRole(s.Key)
-	rows := make([]wire.AgentSpan, 0, len(got.Spans))
+	rows := make([]usage.AgentSpan, 0, len(got.Spans))
 	for _, sp := range got.Spans {
 		if sp.End.IsZero() {
 			continue
 		}
 		item, tie, rec := c.itemTie(tieInput{At: sp.Start, Cwd: s.Cwd, Branch: s.Branch, Session: s, InBook: inBook, Recs: recs})
-		r := wire.AgentSpan{ID: "visor:" + sp.ID, Start: sp.Start, End: sp.End, Machine: c.o.Machine, Harness: harness,
-			Session: t.HarnessSession, Source: wire.SpanDaemon, Turn: sp.Turn, Runtime: wire.RuntimeOversire, Agent: s.Profile,
+		r := usage.AgentSpan{ID: "visor:" + sp.ID, Start: sp.Start, End: sp.End, Machine: c.o.Machine, Harness: harness,
+			Session: t.HarnessSession, Source: usage.SpanDaemon, Turn: sp.Turn, Runtime: agent.RuntimeOversire, Agent: s.Profile,
 			Item: item, Tie: tie, Repo: repoOf(s.Cwd)}
 		if !visorKind(&r, sp, tools, s.Cwd, cmp.Or(t.Model, s.Model)) {
 			continue
@@ -137,16 +137,16 @@ func (c *Capture) visorSpans(ctx context.Context, t session.VisorTurn, idx ledge
 }
 
 // visorKind gives r the kind, the name and the model of the visor span. A span type with no kind gives false.
-func visorKind(r *wire.AgentSpan, sp agentvisor.Span, tools spankind.Tools, cwd, model string) bool {
+func visorKind(r *usage.AgentSpan, sp agentvisor.Span, tools spankind.Tools, cwd, model string) bool {
 	switch sp.Type {
 	case agentvisor.SpanModel:
-		r.Kind, r.Sub, r.Model = wire.SpanModel, "response", model
+		r.Kind, r.Sub, r.Model = usage.SpanModel, "response", model
 	case agentvisor.SpanTool:
 		r.Kind, r.Sub, r.Name = tools.Tool(r.Harness, cwd, sp.Tool, nil)
 	case agentvisor.SpanRequest:
 		// The visor ends a request at its answer, so the end is exact.
-		r.Kind, r.Sub, r.Name = wire.SpanYou, "approval", sp.Tool
-		if k, sub, _ := tools.Tool(r.Harness, cwd, sp.Tool, nil); k == wire.SpanYou {
+		r.Kind, r.Sub, r.Name = usage.SpanYou, "approval", sp.Tool
+		if k, sub, _ := tools.Tool(r.Harness, cwd, sp.Tool, nil); k == usage.SpanYou {
 			r.Sub = sub
 		}
 	default:
@@ -166,7 +166,7 @@ func (c *Capture) storeVisorSeq(sessionID string, seq uint64) {
 	c.saveLocked(true)
 }
 
-func (c *Capture) visorRows(t session.VisorTurn, idx ledgerIndex) []wire.TokenUsage {
+func (c *Capture) visorRows(t session.VisorTurn, idx ledgerIndex) []usage.TokenUsage {
 	if t.HarnessSession == "" {
 		return nil
 	}
@@ -186,15 +186,15 @@ func (c *Capture) visorRows(t session.VisorTurn, idx ledgerIndex) []wire.TokenUs
 	if rec != nil {
 		role = rec.Role
 	}
-	var out []wire.TokenUsage
+	var out []usage.TokenUsage
 	for _, u := range counts {
 		tokens := countsOf(u.Input, u.Output, u.CacheRead, u.CacheCreation, u.CacheCreation5m, u.CacheCreation1h, u.Reasoning)
 		if tokens.IsZero() {
 			continue
 		}
 		model := cmp.Or(u.Model, t.Model, s.Model, "unknown")
-		row := wire.TokenUsage{At: t.At, Machine: c.o.Machine, Harness: harness, Model: model, Session: t.HarnessSession, Tokens: tokens,
-			Runtime: wire.RuntimeOversire, Agent: s.Profile, ObservedAccount: s.Account, Subagent: u.ParentToolUseID, Role: role, Item: item,
+		row := usage.TokenUsage{At: t.At, Machine: c.o.Machine, Harness: harness, Model: model, Session: t.HarnessSession, Tokens: tokens,
+			Runtime: agent.RuntimeOversire, Agent: s.Profile, ObservedAccount: s.Account, Subagent: u.ParentToolUseID, Role: role, Item: item,
 			Tie: tie, Repo: repoOf(s.Cwd)}
 		if harness == digest.Claude {
 			if u.MessageID == "" {
@@ -212,11 +212,11 @@ func (c *Capture) visorRows(t session.VisorTurn, idx ledgerIndex) []wire.TokenUs
 
 // countsOf splits the cache writes by lifetime. A write with no known lifetime counts as 5 minutes,
 // as the transcript reader does with no cache_creation object.
-func countsOf(input, output, cacheRead, creation, c5m, c1h, reasoning int64) wire.TokenCounts {
-	return wire.TokenCounts{Input: input, Output: output, CacheRead: cacheRead, CacheWrite5m: c5m + max(0, creation-c5m-c1h),
+func countsOf(input, output, cacheRead, creation, c5m, c1h, reasoning int64) usage.TokenCounts {
+	return usage.TokenCounts{Input: input, Output: output, CacheRead: cacheRead, CacheWrite5m: c5m + max(0, creation-c5m-c1h),
 		CacheWrite1h: c1h, Reasoning: reasoning}
 }
 
-func visorTotal(u agentvisor.Usage) wire.TokenCounts {
+func visorTotal(u agentvisor.Usage) usage.TokenCounts {
 	return countsOf(u.Input, u.Output, u.CacheRead, u.CacheCreation, u.CacheCreation5m, u.CacheCreation1h, u.Reasoning)
 }

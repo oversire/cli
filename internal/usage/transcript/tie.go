@@ -1,11 +1,11 @@
-package usage
+package transcript
 
 import (
 	"time"
 
-	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/usage"
 )
 
 // tieInput holds the clues for the item of a usage row or a span.
@@ -13,7 +13,7 @@ type tieInput struct {
 	At          time.Time
 	Cwd, Branch string
 	Task        string
-	Session     wire.DaemonSession
+	Session     session.DaemonSession
 	InBook      bool
 	Recs        []session.TicketSession
 	PromptKeys  []string
@@ -24,13 +24,13 @@ type tieInput struct {
 // itemTie finds the item of a row and tells how: the task key, the prompt key, the ledger, the book session,
 // the worktree, then the item of the main session. One key means exactly one distinct key.
 // It also gives the ledger record at the time, for the role.
-func (c *Capture) itemTie(in tieInput) (string, wire.SpanTie, *session.TicketSession) {
+func (c *Capture) itemTie(in tieInput) (string, usage.SpanTie, *session.TicketSession) {
 	rec := ledgerRecord(in.Recs, in.At)
 	if keys := uniqueKeys(in.Task); len(keys) == 1 {
-		return keys[0], wire.TieTask, rec
+		return keys[0], usage.TieTask, rec
 	}
 	if keys := distinct(in.PromptKeys); len(keys) == 1 {
-		return keys[0], wire.TiePrompt, rec
+		return keys[0], usage.TiePrompt, rec
 	}
 	if rec != nil {
 		var batch []string
@@ -40,36 +40,36 @@ func (c *Capture) itemTie(in tieInput) (string, wire.SpanTie, *session.TicketSes
 			}
 		}
 		if len(batch) == 1 {
-			return rec.Key, wire.TieLedger, rec
+			return rec.Key, usage.TieLedger, rec
 		}
 	}
 	if item, tie := c.placeTie(in); item != "" {
 		return item, tie, rec
 	}
 	if keys := distinct(in.EditKeys); len(keys) == 1 {
-		return keys[0], wire.TieWorktree, rec
+		return keys[0], usage.TieWorktree, rec
 	}
 	if in.Parent != "" {
-		return in.Parent, wire.TieParent, rec
+		return in.Parent, usage.TieParent, rec
 	}
 	return "", "", rec
 }
 
 // placeTie gives the item of the book session or of the worktree of the row.
-func (c *Capture) placeTie(in tieInput) (string, wire.SpanTie) {
+func (c *Capture) placeTie(in tieInput) (string, usage.SpanTie) {
 	if c.o.Places == nil {
 		return "", ""
 	}
 	if in.InBook {
-		if k := c.o.Places.Item(events.Hint{SessionKey: in.Session.Key}); k != "" {
-			return k, wire.TieSession
+		if k := c.o.Places.Item(event.Hint{SessionKey: in.Session.Key}); k != "" {
+			return k, usage.TieSession
 		}
-		if k := c.o.Places.Item(events.Hint{Path: in.Session.Cwd, Branch: in.Session.Branch}); k != "" {
-			return k, wire.TieWorktree
+		if k := c.o.Places.Item(event.Hint{Path: in.Session.Cwd, Branch: in.Session.Branch}); k != "" {
+			return k, usage.TieWorktree
 		}
 	}
-	if k := c.o.Places.Item(events.Hint{Path: in.Cwd, Branch: in.Branch}); k != "" {
-		return k, wire.TieWorktree
+	if k := c.o.Places.Item(event.Hint{Path: in.Cwd, Branch: in.Branch}); k != "" {
+		return k, usage.TieWorktree
 	}
 	return "", ""
 }

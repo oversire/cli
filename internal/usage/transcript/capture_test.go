@@ -1,10 +1,11 @@
-package usage
+package transcript
 
 import (
 	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -14,29 +15,29 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/usage"
-	"github.com/oversire/cli/ticket"
-	"github.com/oversire/cli/wire"
 )
 
 var now = time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 
 type memStore struct {
 	mu    sync.Mutex
-	rows  map[string]wire.TokenUsage
-	spans map[string]wire.AgentSpan
+	rows  map[string]usage.TokenUsage
+	spans map[string]usage.AgentSpan
 	n     int
 	nSpan int
 }
 
-func (m *memStore) AppendSpans(_ context.Context, rows []wire.AgentSpan) ([]wire.AgentSpan, error) {
+func (m *memStore) AppendSpans(_ context.Context, rows []usage.AgentSpan) ([]usage.AgentSpan, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.spans == nil {
-		m.spans = map[string]wire.AgentSpan{}
+		m.spans = map[string]usage.AgentSpan{}
 	}
-	var out []wire.AgentSpan
+	var out []usage.AgentSpan
 	for _, r := range rows {
 		r, err := usage.NormalizeSpan(r)
 		if err != nil {
@@ -52,22 +53,22 @@ func (m *memStore) AppendSpans(_ context.Context, rows []wire.AgentSpan) ([]wire
 }
 
 // Spans gives the spans of a session, with the agent filter and the window of f, in start order.
-func (m *memStore) Spans(_ context.Context, f usage.SpanFilter) ([]wire.AgentSpan, int64, bool, error) {
+func (m *memStore) Spans(_ context.Context, f usage.SpanFilter) ([]usage.AgentSpan, int64, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var out []wire.AgentSpan
+	var out []usage.AgentSpan
 	for _, sp := range m.spans {
 		switch {
 		case f.Session != "" && sp.Session != f.Session,
-			f.Agent == wire.AgentMain && sp.Subagent != "",
-			f.Agent != "" && f.Agent != wire.AgentMain && sp.Subagent != f.Agent,
+			f.Agent == usage.AgentMain && sp.Subagent != "",
+			f.Agent != "" && f.Agent != usage.AgentMain && sp.Subagent != f.Agent,
 			!f.Since.IsZero() && !sp.End.After(f.Since),
 			!f.Until.IsZero() && !sp.Start.Before(f.Until):
 			continue
 		}
 		out = append(out, sp)
 	}
-	slices.SortFunc(out, func(a, b wire.AgentSpan) int {
+	slices.SortFunc(out, func(a, b usage.AgentSpan) int {
 		if c := a.Start.Compare(b.Start); c != 0 {
 			return c
 		}
@@ -76,13 +77,13 @@ func (m *memStore) Spans(_ context.Context, f usage.SpanFilter) ([]wire.AgentSpa
 	return out, 0, false, nil
 }
 
-func (m *memStore) AppendUsage(_ context.Context, rows []wire.TokenUsage) ([]wire.TokenUsage, error) {
+func (m *memStore) AppendUsage(_ context.Context, rows []usage.TokenUsage) ([]usage.TokenUsage, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.rows == nil {
-		m.rows = map[string]wire.TokenUsage{}
+		m.rows = map[string]usage.TokenUsage{}
 	}
-	var out []wire.TokenUsage
+	var out []usage.TokenUsage
 	for _, r := range rows {
 		r, err := usage.NormalizeUsage(r)
 		if err != nil {
@@ -97,10 +98,10 @@ func (m *memStore) AppendUsage(_ context.Context, rows []wire.TokenUsage) ([]wir
 	return out, nil
 }
 
-func (m *memStore) match(f usage.UsageSumFilter) []wire.TokenUsage {
+func (m *memStore) match(f usage.UsageSumFilter) []usage.TokenUsage {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var out []wire.TokenUsage
+	var out []usage.TokenUsage
 	for _, r := range m.rows {
 		switch {
 		case r.Session != f.Session:
@@ -116,8 +117,8 @@ func (m *memStore) match(f usage.UsageSumFilter) []wire.TokenUsage {
 	return out
 }
 
-func (m *memStore) UsageSum(_ context.Context, f usage.UsageSumFilter) (wire.TokenCounts, int, error) {
-	var t wire.TokenCounts
+func (m *memStore) UsageSum(_ context.Context, f usage.UsageSumFilter) (usage.TokenCounts, int, error) {
+	var t usage.TokenCounts
 	rows := m.match(f)
 	for _, r := range rows {
 		t.Add(r.Tokens)
@@ -126,7 +127,7 @@ func (m *memStore) UsageSum(_ context.Context, f usage.UsageSumFilter) (wire.Tok
 }
 
 func (m *memStore) UsageModel(_ context.Context, f usage.UsageSumFilter) (string, error) {
-	var last wire.TokenUsage
+	var last usage.TokenUsage
 	for _, r := range m.match(f) {
 		if r.At.After(last.At) {
 			last = r
@@ -135,9 +136,9 @@ func (m *memStore) UsageModel(_ context.Context, f usage.UsageSumFilter) (string
 	return last.Model, nil
 }
 
-type fakeBook map[string]wire.DaemonSession
+type fakeBook map[string]session.DaemonSession
 
-func (b fakeBook) ByHarness(id string) (wire.DaemonSession, bool) {
+func (b fakeBook) ByHarness(id string) (session.DaemonSession, bool) {
 	if s, ok := b[id]; ok {
 		return s, true
 	}
@@ -146,10 +147,10 @@ func (b fakeBook) ByHarness(id string) (wire.DaemonSession, bool) {
 			return s, true
 		}
 	}
-	return wire.DaemonSession{}, false
+	return session.DaemonSession{}, false
 }
 
-func (b fakeBook) Get(id string) (wire.DaemonSession, bool) {
+func (b fakeBook) Get(id string) (session.DaemonSession, bool) {
 	if s, ok := b[id]; ok {
 		return s, true
 	}
@@ -158,13 +159,13 @@ func (b fakeBook) Get(id string) (wire.DaemonSession, bool) {
 			return s, true
 		}
 	}
-	return wire.DaemonSession{}, false
+	return session.DaemonSession{}, false
 }
 
-func (b fakeBook) Unlinked(harness string, at time.Time, within time.Duration) []wire.DaemonSession {
-	var out []wire.DaemonSession
+func (b fakeBook) Unlinked(harness string, at time.Time, within time.Duration) []session.DaemonSession {
+	var out []session.DaemonSession
 	for _, s := range b {
-		if s.Runtime != wire.RuntimeOrca || s.HarnessSession != "" || s.StartedAt == nil {
+		if s.Runtime != agent.RuntimeOrca || s.HarnessSession != "" || s.StartedAt == nil {
 			continue
 		}
 		if !fakeHarnessSame(s.Harness, harness) {
@@ -188,14 +189,14 @@ func (b fakeBook) Unlinked(harness string, at time.Time, within time.Duration) [
 	return out
 }
 
-func (b fakeBook) OrcaByHarness(harnessSession string) (wire.DaemonSession, bool) {
+func (b fakeBook) OrcaByHarness(harnessSession string) (session.DaemonSession, bool) {
 	if harnessSession == "" {
-		return wire.DaemonSession{}, false
+		return session.DaemonSession{}, false
 	}
-	var best wire.DaemonSession
+	var best session.DaemonSession
 	found := false
 	for _, s := range b {
-		if s.Runtime != wire.RuntimeOrca || s.HarnessSession != harnessSession {
+		if s.Runtime != agent.RuntimeOrca || s.HarnessSession != harnessSession {
 			continue
 		}
 		if !found || s.UpdatedAt.After(best.UpdatedAt) {
@@ -223,16 +224,29 @@ func fakeHarnessSame(a, b string) bool {
 	return (a == "opencode" || a == "opencode2") && (b == "opencode" || b == "opencode2")
 }
 
-type fakeLedger map[string][]ticket.SessionRecord
+type fakeLedger map[string][]session.TicketSession
 
-func (l fakeLedger) BySession() (map[string][]ticket.SessionRecord, error) { return l, nil }
+func (l fakeLedger) BySession() (map[string][]session.TicketSession, error) { return l, nil }
 
-type fakePlaces struct{ calls []events.Hint }
+var (
+	placeSession = regexp.MustCompile(`^(?:work|plan|refine|enhance|fix|review):([A-Za-z0-9][A-Za-z0-9_]*-\d+)`)
+	placePath    = regexp.MustCompile(`/\.wt/([A-Za-z][A-Za-z0-9_]*-\d+)(?:/|$)`)
+	placeBranch  = regexp.MustCompile(`(?:^|[/_])([A-Za-z][A-Za-z0-9]*-\d+)(?:$|[-_/])`)
+)
 
-func (p *fakePlaces) Item(h events.Hint) string {
-	p.calls = append(p.calls, h)
-	r := events.NewResolver(nil, nil)
-	return r.Item(h)
+// fakePlaces gives the key of the session key, of the worktree path, then of the branch.
+type fakePlaces struct{}
+
+func (fakePlaces) Item(h event.Hint) string {
+	for _, c := range []struct {
+		re *regexp.Regexp
+		in string
+	}{{placeSession, h.SessionKey}, {placePath, h.Path}, {placeBranch, h.Branch}} {
+		if m := c.re.FindStringSubmatch(c.in); m != nil {
+			return strings.ToUpper(m[1])
+		}
+	}
+	return ""
 }
 
 type fakeLogins map[string]string
@@ -295,10 +309,14 @@ func (r *rig) write(rel string, mtime time.Time, lines ...string) string {
 		r.t.Fatal(err)
 	}
 	for _, l := range lines {
-		f.WriteString(l)
+		if _, err := f.WriteString(l); err != nil {
+			r.t.Fatal(err)
+		}
 	}
 	f.Close()
-	os.Chtimes(p, mtime, mtime)
+	if err := os.Chtimes(p, mtime, mtime); err != nil {
+		r.t.Fatal(err)
+	}
 	return p
 }
 
@@ -309,7 +327,7 @@ func (r *rig) scan(c *Capture, backfill bool) {
 	}
 }
 
-func (r *rig) row(id string) wire.TokenUsage {
+func (r *rig) row(id string) usage.TokenUsage {
 	r.t.Helper()
 	u, ok := r.store.rows["claude:"+id]
 	if !ok {
@@ -331,11 +349,11 @@ func ms(s string) time.Time {
 func TestCaptureItemOrder(t *testing.T) {
 	r := newRig(t)
 	at := now.Add(-time.Hour)
-	r.ledger[sess] = []ticket.SessionRecord{
+	r.ledger[sess] = []session.TicketSession{
 		{Key: "L-1", Session: sess, Role: "plan", At: at.Add(-time.Minute)},
 		{Key: "L-2", Session: sess, Role: "work", At: at.Add(time.Minute)},
 	}
-	r.book[sess] = wire.DaemonSession{Key: "work:B-3", Runtime: "orca", Profile: "main", Cwd: "/x/.wt/W-4/cli"}
+	r.book[sess] = session.DaemonSession{Key: "work:B-3", Runtime: "orca", Profile: "main", Cwd: "/x/.wt/W-4/cli"}
 	p := r.write("-p/"+sess+".jsonl", now.Add(-time.Hour),
 		line(sess, "m1", 5, at, "/x/.wt/C-5/cli"),
 		line(sess, "m2", 5, at.Add(2*time.Minute), "/x/.wt/C-5/cli"))
@@ -350,8 +368,8 @@ func TestCaptureItemOrder(t *testing.T) {
 
 	// The ledger has no record before the message: the book key wins over the cwd.
 	r2 := newRig(t)
-	r2.ledger[sess] = []ticket.SessionRecord{{Key: "L-9", Session: sess, Role: "work", At: at.Add(time.Hour)}}
-	r2.book[sess] = wire.DaemonSession{Key: "work:B-3", Cwd: "/x/.wt/W-4/cli"}
+	r2.ledger[sess] = []session.TicketSession{{Key: "L-9", Session: sess, Role: "work", At: at.Add(time.Hour)}}
+	r2.book[sess] = session.DaemonSession{Key: "work:B-3", Cwd: "/x/.wt/W-4/cli"}
 	r2.write("-p/"+sess+".jsonl", now.Add(-time.Hour), line(sess, "m1", 5, at, "/x/.wt/C-5/cli"))
 	r2.scan(r2.capture(), false)
 	if u := r2.row("m1"); u.Item != "B-3" || u.Role != "work" {
@@ -371,18 +389,18 @@ func TestCaptureItemOrder(t *testing.T) {
 func TestCaptureTaskKeyWinsOverLedger(t *testing.T) {
 	r := newRig(t)
 	at := now.Add(-time.Hour)
-	r.ledger[sess] = []ticket.SessionRecord{{Key: "L-1", Session: sess, Role: "work", At: at.Add(-time.Minute)}}
+	r.ledger[sess] = []session.TicketSession{{Key: "L-1", Session: sess, Role: "work", At: at.Add(-time.Minute)}}
 	r.write("-p/"+sess+".jsonl", now.Add(-time.Hour), line(sess, "m1", 5, at, "/x"))
 	sub := "-p/" + sess + "/subagents/agent-a1"
 	r.write(sub+".jsonl", now.Add(-time.Hour), line(sess, "sm1", 7, at, "/x"))
 	r.write(sub+".meta.json", now.Add(-time.Hour), `{"agentType":"general-purpose","description":"Implement T-77 the parser"}`)
 	r.scan(r.capture(), false)
 	u := r.row("sm1")
-	if u.Item != "T-77" || u.Subagent != "a1" || u.SubagentType != "general-purpose" || u.Phase != wire.UsageWork || u.Role != "work" {
+	if u.Item != "T-77" || u.Subagent != "a1" || u.SubagentType != "general-purpose" || u.Phase != usage.UsageWork || u.Role != "work" {
 		t.Fatalf("%+v", u)
 	}
 	m := r.row("m1")
-	if m.Item != "L-1" || m.Subagent != "" || m.Phase != wire.UsageOrchestration {
+	if m.Item != "L-1" || m.Subagent != "" || m.Phase != usage.UsageOrchestration {
 		t.Fatalf("a work session with a work subagent is orchestration: %+v", m)
 	}
 }
@@ -390,7 +408,7 @@ func TestCaptureTaskKeyWinsOverLedger(t *testing.T) {
 func TestCaptureBatchPlanGivesNoLedgerItem(t *testing.T) {
 	r := newRig(t)
 	at := now.Add(-time.Hour)
-	r.ledger[sess] = []ticket.SessionRecord{
+	r.ledger[sess] = []session.TicketSession{
 		{Key: "A-1", Session: sess, Role: "plan", At: at.Add(-time.Minute)},
 		{Key: "A-2", Session: sess, Role: "plan", At: at.Add(-time.Minute + 5*time.Millisecond)},
 	}
@@ -405,7 +423,7 @@ func TestCaptureAccount(t *testing.T) {
 	r := newRig(t)
 	at := now.Add(-time.Hour)
 	r.logins["claude/user"] = "acct-login"
-	r.book["s-book"] = wire.DaemonSession{Account: "acct-book", Runtime: "oversire", Profile: "main"}
+	r.book["s-book"] = session.DaemonSession{Account: "acct-book", Runtime: "oversire", Profile: "main"}
 	r.write("-p/s-book.jsonl", now.Add(-time.Hour), line("s-book", "b1", 5, at, "/x"))
 	r.write("-p/s-free.jsonl", now.Add(-time.Hour), line("s-free", "f1", 5, at, "/x"))
 	r.scan(r.capture(), false)
@@ -453,7 +471,9 @@ func TestCaptureResumesFromState(t *testing.T) {
 	st, _ := os.Stat(p)
 	var s captureState
 	b, _ := os.ReadFile(r.statePth)
-	json.Unmarshal(b, &s)
+	if err := json.Unmarshal(b, &s); err != nil {
+		t.Fatal(err)
+	}
 	got := s.Transcripts["claude:"+sess]
 	if got.Size != st.Size() || got.Cursor.Offset == 0 || got.Cursor.Offset > got.Size || len(got.Cursor.State) == 0 {
 		t.Fatalf("%+v", got)
@@ -474,7 +494,7 @@ func TestCaptureMovesOldOffsets(t *testing.T) {
 	if err := os.WriteFile(r.statePth, oldJSON, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r.ledger[sess] = []ticket.SessionRecord{{Key: "L-1", Session: sess, Role: "work", At: at}}
+	r.ledger[sess] = []session.TicketSession{{Key: "L-1", Session: sess, Role: "work", At: at}}
 	r.scan(r.capture(), false)
 	if len(r.store.rows) != 2 {
 		t.Fatalf("old offsets lost or repeated rows: %d", len(r.store.rows))
@@ -484,7 +504,9 @@ func TestCaptureMovesOldOffsets(t *testing.T) {
 	}
 	var s captureState
 	data, _ := os.ReadFile(r.statePth)
-	json.Unmarshal(data, &s)
+	if err := json.Unmarshal(data, &s); err != nil {
+		t.Fatal(err)
+	}
 	if len(s.Files) != 0 || len(s.Transcripts) != 1 {
 		t.Fatalf("state was not migrated: files=%d transcripts=%d", len(s.Files), len(s.Transcripts))
 	}
@@ -503,8 +525,7 @@ func TestCaptureBackfillSkipsOld(t *testing.T) {
 	for {
 		b, _ := os.ReadFile(r.statePth)
 		var s captureState
-		json.Unmarshal(b, &s)
-		if !s.Backfilled.IsZero() {
+		if json.Unmarshal(b, &s) == nil && !s.Backfilled.IsZero() {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -558,7 +579,7 @@ func TestCaptureNoItem(t *testing.T) {
 	r.write("-p/"+sess+".jsonl", now.Add(-time.Hour), line(sess, "m1", 5, now.Add(-time.Hour), "/Users/me/misc"))
 	r.scan(r.capture(), false)
 	u := r.row("m1")
-	if u.Item != "" || u.Project != "" || u.Repo != "/Users/me/misc" || u.Phase != wire.UsageOther {
+	if u.Item != "" || u.Project != "" || u.Repo != "/Users/me/misc" || u.Phase != usage.UsageOther {
 		t.Fatalf("%+v", u)
 	}
 }
@@ -606,8 +627,11 @@ func TestCaptureSync(t *testing.T) {
 func TestRepoOf(t *testing.T) {
 	root := t.TempDir()
 	cwd := filepath.Join(root, ".wt", "K-1", "cli", "sub")
-	os.MkdirAll(cwd, 0o755)
-	os.MkdirAll(filepath.Join(root, ".wt", "K-1", "cli", ".git"), 0o755)
+	for _, d := range []string{cwd, filepath.Join(root, ".wt", "K-1", "cli", ".git")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if got, want := repoOf(cwd), filepath.Join(root, ".wt", "K-1", "cli"); got != want {
 		t.Fatal(got, want)
 	}
@@ -625,7 +649,7 @@ func copyFixture(t *testing.T, r *rig, name, rel string, mtime time.Time) string
 	return r.write(rel, mtime, string(b))
 }
 
-func (r *rig) span(id string) wire.AgentSpan {
+func (r *rig) span(id string) usage.AgentSpan {
 	r.t.Helper()
 	s, ok := r.store.spans[id]
 	if !ok {
@@ -648,17 +672,17 @@ func TestSyncWritesTheSpansOfTheSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := r.span("claude:msg_1")
-	if m.Machine != "mini" || m.Harness != "claude" || m.Session != sess || m.Source != wire.SpanTranscript || m.Kind != wire.SpanModel ||
-		m.Item != "OVERSIRE-862" || m.Tie != wire.TieWorktree || m.Turn != 1 {
+	if m.Machine != "mini" || m.Harness != "claude" || m.Session != sess || m.Source != usage.SpanTranscript || m.Kind != usage.SpanModel ||
+		m.Item != "OVERSIRE-862" || m.Tie != usage.TieWorktree || m.Turn != 1 {
 		t.Fatalf("%+v", m)
 	}
-	if w := r.span("claude:wait:n1"); w.Kind != wire.SpanSubagent || w.WaitsOn != "a7" {
+	if w := r.span("claude:wait:n1"); w.Kind != usage.SpanSubagent || w.WaitsOn != "a7" {
 		t.Fatalf("the wait names the subagent: %+v", w)
 	}
-	if s := r.span("claude:msg_s1"); s.Subagent != "a7" || s.SubagentType != "general-purpose" || s.Item != "OVERSIRE-862" || s.Tie != wire.TiePrompt {
+	if s := r.span("claude:msg_s1"); s.Subagent != "a7" || s.SubagentType != "general-purpose" || s.Item != "OVERSIRE-862" || s.Tie != usage.TiePrompt {
 		t.Fatalf("the first prompt ties the subagent: %+v", s)
 	}
-	if s := r.span("claude:toolu_e2"); s.Subagent != "a8" || s.Item != "OVERSIRE-862" || s.Tie != wire.TieParent {
+	if s := r.span("claude:toolu_e2"); s.Subagent != "a8" || s.Item != "OVERSIRE-862" || s.Tie != usage.TieParent {
 		t.Fatalf("no clue: the item of the main session: %+v", s)
 	}
 }
@@ -684,7 +708,7 @@ func TestSpanRowsHoldNoText(t *testing.T) {
 	if len(r.store.spans) < 4 {
 		t.Fatalf("%d spans", len(r.store.spans))
 	}
-	if s := r.span("claude:toolu_1"); s.Kind != wire.SpanRemote || s.Name != "curl" {
+	if s := r.span("claude:toolu_1"); s.Kind != usage.SpanRemote || s.Name != "curl" {
 		t.Fatalf("%+v", s)
 	}
 	b, _ := json.Marshal(r.store.spans)
@@ -709,12 +733,16 @@ func TestBackfillSpansOnce(t *testing.T) {
 	// The state of a daemon before the spans: the usage backfill ran, and the file has no span state.
 	var s captureState
 	b, _ := os.ReadFile(r.statePth)
-	json.Unmarshal(b, &s)
+	if err := json.Unmarshal(b, &s); err != nil {
+		t.Fatal(err)
+	}
 	_ = p
 	s.Transcripts = nil
 	s.Backfilled, s.SpansBackfilled = now.Add(-time.Hour), time.Time{}
 	b, _ = json.Marshal(s)
-	os.WriteFile(r.statePth, b, 0o600)
+	if err := os.WriteFile(r.statePth, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	r.store.spans = nil
 
 	c := r.capture()
@@ -726,8 +754,7 @@ func TestBackfillSpansOnce(t *testing.T) {
 		for {
 			var st captureState
 			b, _ := os.ReadFile(r.statePth)
-			json.Unmarshal(b, &st)
-			if !st.SpansBackfilled.IsZero() {
+			if json.Unmarshal(b, &st) == nil && !st.SpansBackfilled.IsZero() {
 				break
 			}
 			if time.Now().After(deadline) {
@@ -757,7 +784,7 @@ func TestCaptureUsageRowGetsTheTie(t *testing.T) {
 	r.write(sub+".jsonl", now.Add(-time.Hour), line(sess, "sm1", 7, at, "/x"))
 	r.write(sub+".meta.json", now.Add(-time.Hour), `{"agentType":"general-purpose","description":"Implement T-77 the parser"}`)
 	r.scan(r.capture(), false)
-	if u := r.row("sm1"); u.Item != "T-77" || u.Tie != wire.TieTask {
+	if u := r.row("sm1"); u.Item != "T-77" || u.Tie != usage.TieTask {
 		t.Fatalf("%+v", u)
 	}
 	if u := r.row("m1"); u.Item != "" || u.Tie != "" {
