@@ -172,6 +172,50 @@ func TestPutProjectOrder(t *testing.T) {
 	}
 }
 
+// The book keeps its reads. Each write shows at the next read.
+func TestReadsFollowTheWrites(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, nil)
+	other := proj
+	other.Identifier, other.Ref.ID = "ZZ", "other"
+	steps := []struct {
+		name  string
+		write func() error
+		want  string // projects, activity, open pull requests, runs, code user
+	}{
+		{"nothing", func() error { return nil }, "0 0 0 0 "},
+		{"a project", func() error {
+			return r.book.PutProject(ctx, poll.TrackerRead{Summary: proj, FetchedAt: at, Items: items("a")},
+				[]poll.ItemDiff{{ItemID: "a", Change: provider.ItemChange{Kind: "added"}}})
+		}, "1 1 0 0 "},
+		{"a second project", func() error { return r.book.PutProject(ctx, poll.TrackerRead{Summary: other, FetchedAt: at}, nil) }, "2 1 0 0 "},
+		{"a pull request", func() error { return r.book.PutChanges(ctx, "o/r", []provider.ChangeRequest{{Number: 1}}, nil) }, "2 1 1 0 "},
+		{"a run", func() error { return r.book.PutRuns(ctx, "o/r", []wire.CIRun{{ID: "1"}}) }, "2 1 1 1 "},
+		{"a catalog", func() error { return r.book.PutCatalog(ctx, json.RawMessage(`{"repos":{"user":"ann"}}`)) }, "2 1 1 1 ann"},
+		{"no pull request", func() error { return r.book.PutChanges(ctx, "o/r", nil, nil) }, "2 1 0 1 ann"},
+		{"a new feed", r.store.Reset, "0 0 0 0 "},
+	}
+	for _, s := range steps {
+		if err := s.write(); err != nil {
+			t.Fatalf("%s: %v", s.name, err)
+		}
+		for range 2 {
+			refs, err1 := r.book.ProjectRefs()
+			activity, err2 := r.book.Activity("", time.Time{})
+			prs, _ := r.book.Changes("o/r")
+			runs, _ := r.book.Runs("o/r")
+			got := fmt.Sprintf("%d %d %d %d %s", len(refs), len(activity), len(prs), len(runs), r.book.CodeUser())
+			if err1 != nil || err2 != nil || got != s.want {
+				t.Fatalf("%s: %q, want %q (%v %v)", s.name, got, s.want, err1, err2)
+			}
+			// The lists belong to the caller.
+			slices.Reverse(refs)
+			clear(activity)
+			clear(prs)
+		}
+	}
+}
+
 func TestPutChangesEnded(t *testing.T) {
 	ctx := context.Background()
 	change := func(n int, state string, end time.Time) provider.ChangeRequest {

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -160,6 +161,9 @@ type Records struct {
 	clock   func() time.Time
 	mu      sync.Mutex // one write at a time, so that a batch is atomic and seq grows
 	onApply []func(accepted []StoreOp, head int)
+
+	liveMu sync.RWMutex
+	live   map[string]map[string]json.RawMessage // the live records of each collection that was read
 }
 
 // Open opens or makes the op log at path (<data>/store.db). shapes checks the records of an op.
@@ -187,7 +191,7 @@ func Open(path string, shapes Shapes, clock func() time.Time) (*Records, error) 
 		db.Close()
 		return nil, fmt.Errorf("store: open %s: %w", path, err)
 	}
-	return &Records{db: db, shapes: shapes, clock: clock}, nil
+	return &Records{db: db, shapes: shapes, clock: clock, live: map[string]map[string]json.RawMessage{}}, nil
 }
 
 // Close closes the database.
@@ -236,19 +240,47 @@ func (l *Records) nextHLC(collection, id, device string) (string, error) {
 
 // Record gives the record of collection and id. ok is false for a missing record and for a tombstone.
 func (l *Records) Record(collection, id string) (record json.RawMessage, ok bool, err error) {
-	var rec sql.NullString
-	err = l.db.QueryRow("SELECT record FROM records WHERE collection = ? AND id = ? AND op = 'put'", collection, id).Scan(&rec)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && !rec.Valid {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	return json.RawMessage(rec.String), true, nil
+	err = l.read(collection, func(live map[string]json.RawMessage) { record, ok = live[id] })
+	return record, ok, err
 }
 
-// Records gives the live records of collection, by id. It skips the tombstones.
-func (l *Records) Records(collection string) (map[string]json.RawMessage, error) {
+// Records gives the live records of collection, by id. It skips the tombstones. Do not write into a record.
+func (l *Records) Records(collection string) (out map[string]json.RawMessage, err error) {
+	err = l.read(collection, func(live map[string]json.RawMessage) { out = maps.Clone(live) })
+	return out, err
+}
+
+// read calls f with the live records of collection. The first read of a collection loads them, and apply keeps them current.
+func (l *Records) read(collection string, f func(map[string]json.RawMessage)) error {
+	kept := func() bool {
+		l.liveMu.RLock()
+		defer l.liveMu.RUnlock()
+		live, ok := l.live[collection]
+		if ok {
+			f(live)
+		}
+		return ok
+	}
+	if kept() {
+		return nil
+	}
+	l.mu.Lock() // no write between the load and the first apply
+	defer l.mu.Unlock()
+	if kept() {
+		return nil
+	}
+	live, err := l.load(collection)
+	if err != nil {
+		return err
+	}
+	l.liveMu.Lock()
+	l.live[collection] = live
+	l.liveMu.Unlock()
+	f(live)
+	return nil
+}
+
+func (l *Records) load(collection string) (map[string]json.RawMessage, error) {
 	rows, err := l.db.Query("SELECT id, record FROM records WHERE collection = ? AND op = 'put'", collection)
 	if err != nil {
 		return nil, err
@@ -278,6 +310,7 @@ func (l *Records) apply(ops []StoreOp) (StoreApplyResult, error) {
 	}
 	defer func() { _ = tx.Rollback() }() // an error after Commit is not an error
 	accepted := []StoreOp{}
+	records := []json.RawMessage{} // as stored, for each accepted op
 	var head int
 	for _, op := range ops {
 		var cur string
@@ -289,12 +322,13 @@ func (l *Records) apply(ops []StoreOp) (StoreApplyResult, error) {
 			continue
 		}
 		var record any // NULL for a delete
+		var stored json.RawMessage
 		if op.Record != nil {
 			var b bytes.Buffer
 			if err := json.Compact(&b, op.Record); err != nil {
 				return StoreApplyResult{}, fmt.Errorf("store: record of %s/%s: %w", op.Collection, op.ID, err)
 			}
-			record = b.String()
+			record, stored = b.String(), b.Bytes()
 		}
 		var seq int
 		if err := tx.QueryRow("INSERT INTO ops (collection, id, hlc, device, op, record, at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING seq",
@@ -308,7 +342,7 @@ func (l *Records) apply(ops []StoreOp) (StoreApplyResult, error) {
 			return StoreApplyResult{}, err
 		}
 		head = seq
-		accepted = append(accepted, op)
+		accepted, records = append(accepted, op), append(records, stored)
 	}
 	if len(accepted) > 0 {
 		if err := setMeta(tx, "head", head); err != nil {
@@ -321,7 +355,24 @@ func (l *Records) apply(ops []StoreOp) (StoreApplyResult, error) {
 	if len(accepted) == 0 {
 		head = l.Head()
 	}
+	l.keep(accepted, records)
 	return StoreApplyResult{Accepted: accepted, Head: head}, nil
+}
+
+// keep puts the accepted ops into the collections that were read. records holds the stored record of each op.
+func (l *Records) keep(accepted []StoreOp, records []json.RawMessage) {
+	l.liveMu.Lock()
+	defer l.liveMu.Unlock()
+	for i, op := range accepted {
+		live, ok := l.live[op.Collection]
+		switch {
+		case !ok:
+		case op.Op == StorePut && records[i] != nil:
+			live[op.ID] = records[i]
+		default:
+			delete(live, op.ID)
+		}
+	}
 }
 
 // Head is the last seq. It does not go back when the log is pruned.

@@ -43,6 +43,49 @@ type Book struct {
 
 	mu     sync.Mutex
 	polled map[string]ci.Poll
+	kept   map[keptKey]kept
+}
+
+type keptKey struct {
+	kind wire.MirrorKind
+	id   string
+}
+
+// kept is a decoded read, with the generation of its kind.
+type kept struct {
+	gen int
+	v   any
+}
+
+// keep gives the value of read until a doc of the kind changes. The callers share the value: do not write into it.
+func keep[T any](b *Book, kind wire.MirrorKind, id string, read func() (T, error)) (T, error) {
+	key, gen := keptKey{kind, id}, b.c.Store.Gen(kind)
+	b.mu.Lock()
+	k, ok := b.kept[key]
+	b.mu.Unlock()
+	if ok && k.gen == gen {
+		return k.v.(T), nil
+	}
+	v, err := read()
+	if err == nil {
+		b.mu.Lock()
+		b.kept[key] = kept{gen, v}
+		b.mu.Unlock()
+	}
+	return v, err
+}
+
+var errNoDoc = errors.New("no doc")
+
+// keepDoc is Read, kept.
+func keepDoc[T any](b *Book, kind wire.MirrorKind, id string) (T, bool) {
+	v, err := keep(b, kind, id, func() (out T, err error) {
+		if !b.Read(string(kind), id, &out) {
+			err = errNoDoc
+		}
+		return out, err
+	})
+	return v, err == nil
 }
 
 var (
@@ -60,7 +103,7 @@ func New(c Config) *Book {
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
 	}
-	return &Book{c: c, polled: map[string]ci.Poll{}}
+	return &Book{c: c, polled: map[string]ci.Poll{}, kept: map[keptKey]kept{}}
 }
 
 // Read decodes the live doc kind/id into out.
@@ -124,40 +167,43 @@ func (b *Book) Snapshot(key string) (ProjectSnapshot, bool) {
 
 // ProjectRefs gives the refs of the loaded projects, sorted by identifier.
 func (b *Book) ProjectRefs() ([]wire.ProjectRef, error) {
-	var heads []provider.Project
-	err := each(b, wire.MirrorProject, "", func(_ string, s ProjectSnapshot) { heads = append(heads, s.Summary) })
-	slices.SortFunc(heads, func(x, y provider.Project) int {
-		return cmp.Or(strings.Compare(x.Identifier, y.Identifier), strings.Compare(x.Ref.StoreKey(), y.Ref.StoreKey()))
+	refs, err := keep(b, wire.MirrorProject, "", func() ([]wire.ProjectRef, error) {
+		var heads []provider.Project
+		err := each(b, wire.MirrorProject, "", func(_ string, s ProjectSnapshot) { heads = append(heads, s.Summary) })
+		slices.SortFunc(heads, func(x, y provider.Project) int {
+			return cmp.Or(strings.Compare(x.Identifier, y.Identifier), strings.Compare(x.Ref.StoreKey(), y.Ref.StoreKey()))
+		})
+		out := make([]wire.ProjectRef, len(heads))
+		for n, h := range heads {
+			out[n] = h.Ref
+		}
+		return out, err
 	})
-	out := make([]wire.ProjectRef, len(heads))
-	for n, h := range heads {
-		out[n] = h.Ref
-	}
-	return out, err
+	return slices.Clone(refs), err
 }
 
 // Activity gives the activity docs whose id starts with prefix and that are not older than since, newest first.
 func (b *Book) Activity(prefix string, since time.Time) ([]provider.ActivityEntry, error) {
-	var out []provider.ActivityEntry
-	err := each(b, wire.MirrorActivity, prefix, func(_ string, e provider.ActivityEntry) {
-		if !e.At.Before(since) {
-			out = append(out, e)
-		}
+	all, err := keep(b, wire.MirrorActivity, prefix, func() (out []provider.ActivityEntry, err error) {
+		err = each(b, wire.MirrorActivity, prefix, func(_ string, e provider.ActivityEntry) { out = append(out, e) })
+		slices.SortStableFunc(out, func(x, y provider.ActivityEntry) int { return y.At.Compare(x.At) })
+		return out, err
 	})
-	slices.SortStableFunc(out, func(x, y provider.ActivityEntry) int { return y.At.Compare(x.At) })
-	return out, err
+	n := slices.IndexFunc(all, func(e provider.ActivityEntry) bool { return e.At.Before(since) })
+	if n < 0 {
+		n = len(all)
+	}
+	return slices.Clone(all[:n]), err
 }
 
 func (b *Book) Runs(repo string) ([]wire.CIRun, bool) {
-	var d wire.CIRunsDoc
-	ok := b.Read(string(wire.MirrorRuns), repo, &d)
-	return d.Runs, ok
+	d, ok := keepDoc[wire.CIRunsDoc](b, wire.MirrorRuns, repo)
+	return slices.Clone(d.Runs), ok
 }
 
 func (b *Book) Changes(repo string) ([]provider.ChangeRequest, bool) {
-	var d PRs
-	ok := b.Read(string(wire.MirrorPRs), repo, &d)
-	return d.PRs, ok
+	d, ok := keepDoc[PRs](b, wire.MirrorPRs, repo)
+	return slices.Clone(d.PRs), ok
 }
 
 // batch holds the docs of one write. The first error stays.
