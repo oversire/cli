@@ -58,7 +58,7 @@ func npmScript(args []string) (name string, other, ok bool) {
 }
 
 // npm reads the scripts that an npm run command starts.
-func (a *analyzer) npm(c Command) {
+func (a *analyzer) npm(c Command, prefix map[string]string) {
 	name, other, ok := npmScript(c.Argv[1:])
 	if !ok {
 		return
@@ -76,7 +76,7 @@ func (a *analyzer) npm(c Command) {
 		if n == name {
 			found = true
 		}
-		a.nested(text, dir, nil, "npm run "+n)
+		a.nested(text, dir, a.childVars(prefix), "npm run "+n)
 	}
 	if !found && strings.HasPrefix(name, "deploy") {
 		a.unsure("script " + name)
