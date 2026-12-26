@@ -15,12 +15,19 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
+// Routes holds the HTTP handlers of the artifacts. It uses only the exported methods of Service.
+type Routes struct{ s *Service }
+
+// NewRoutes makes the handlers of s.
+func NewRoutes(s *Service) *Routes { return &Routes{s: s} }
+
 // Routes gives the /v1 routes of the artifacts. The put and pull routes read a folder of the
 // machine of the daemon and the pending route reads the offers of this Mac, so they are
 // HostOnly; the other routes are Member, and link takes a paired CLI too (LoopbackOnly). The
 // export route answers the file of an export of a version or of the draft. A route with onMember
 // takes ?machine=<member> for an artifact of that member.
 func (s *Service) Routes() []server.Route {
+	h := NewRoutes(s)
 	return []server.Route{
 		{Pattern: "POST /v1/artifacts", Access: server.HostOnly, Handle: s.newRoute},
 		{Pattern: "POST /v1/artifacts/put", Access: server.HostOnly, Handle: s.putRoute},
@@ -28,12 +35,12 @@ func (s *Service) Routes() []server.Route {
 		{Pattern: "GET /v1/artifacts/{id}", Access: server.Member, Handle: s.onMember(s.detailRoute)},
 		{Pattern: "POST /v1/artifacts/{id}/publish", Access: server.Member, Handle: s.onMember(s.publishRoute)},
 		{Pattern: "POST /v1/artifacts/{id}/snapshot", Access: server.Member, Handle: s.snapshotRoute},
-		{Pattern: "GET /v1/artifacts/{id}/comments", Access: server.Member, Handle: s.commentsRoute},
-		{Pattern: "POST /v1/artifacts/{id}/comments", Access: server.Member, Handle: s.commentNewRoute},
-		{Pattern: "POST /v1/artifact-comments/{comment}/reply", Access: server.Member, Handle: s.commentReplyRoute},
+		{Pattern: "GET /v1/artifacts/{id}/comments", Access: server.Member, Handle: h.commentsRoute},
+		{Pattern: "POST /v1/artifacts/{id}/comments", Access: server.Member, Handle: h.commentNewRoute},
+		{Pattern: "POST /v1/artifact-comments/{comment}/reply", Access: server.Member, Handle: h.commentReplyRoute},
 		{Pattern: "POST /v1/artifact-comments/{comment}/resolve", Access: server.Member,
-			Handle: server.HumanOnly("only a person resolves a comment", s.commentResolveRoute)},
-		{Pattern: "GET /v1/artifact-comments/{comment}/crop", Access: server.Member, Handle: s.cropRoute},
+			Handle: server.HumanOnly("only a person resolves a comment", h.commentResolveRoute)},
+		{Pattern: "GET /v1/artifact-comments/{comment}/crop", Access: server.Member, Handle: h.cropRoute},
 		{Pattern: "POST /v1/artifacts/{id}/export", Access: server.Member, Handle: s.exportRoute},
 		{Pattern: "POST /v1/artifacts/{id}/shares", Access: server.Member, Handle: s.onMember(s.shareNewRoute)},
 		{Pattern: "GET /v1/artifacts/{id}/shares", Access: server.Member, Handle: s.onMember(s.sharesRoute)},
@@ -335,6 +342,7 @@ func (s *Service) targetsPut(w http.ResponseWriter, r *http.Request) {
 // share links of a share reader, and the page host of the library for /a/, /_t/, /h/ and the
 // bridge routes.
 func (s *Service) Web() http.Handler {
+	h := NewRoutes(s)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /artifacts/{token}", s.stableRoute)
 	mux.HandleFunc("GET /artifacts/{token}/v/{n}", s.versionRoute)
@@ -349,15 +357,15 @@ func (s *Service) Web() http.Handler {
 	mux.HandleFunc("GET /artifacts/{token}/session", s.webSessionRoute)
 	mux.HandleFunc("GET /artifacts/{token}/session/sessions", s.webSessionsRoute)
 	mux.HandleFunc("POST /artifacts/{token}/session", s.webSetSessionRoute)
-	mux.HandleFunc("GET /artifacts/{token}/comments", s.webCommentsRoute)
-	mux.HandleFunc("GET /artifacts/{token}/comments/stream", s.webCommentStreamRoute)
-	mux.HandleFunc("POST /artifacts/{token}/comments", s.webCommentNewRoute)
-	mux.HandleFunc("POST /artifacts/{token}/comments/submit", s.webCommentSubmitRoute)
-	mux.HandleFunc("POST /artifacts/{token}/comments/anchored", s.webCommentAnchoredRoute)
-	mux.HandleFunc("POST /artifacts/{token}/comments/{comment}/edit", s.webCommentRoute)
-	mux.HandleFunc("POST /artifacts/{token}/comments/{comment}/delete", s.webCommentRoute)
-	mux.HandleFunc("POST /artifacts/{token}/comments/{comment}/resolve", s.webCommentRoute)
-	mux.HandleFunc("GET /artifacts/{token}/comments/{comment}/crop.png", s.webCropRoute)
+	mux.HandleFunc("GET /artifacts/{token}/comments", h.webCommentsRoute)
+	mux.HandleFunc("GET /artifacts/{token}/comments/stream", h.webCommentStreamRoute)
+	mux.HandleFunc("POST /artifacts/{token}/comments", h.webCommentNewRoute)
+	mux.HandleFunc("POST /artifacts/{token}/comments/submit", h.webCommentSubmitRoute)
+	mux.HandleFunc("POST /artifacts/{token}/comments/anchored", h.webCommentAnchoredRoute)
+	mux.HandleFunc("POST /artifacts/{token}/comments/{comment}/edit", h.webCommentRoute)
+	mux.HandleFunc("POST /artifacts/{token}/comments/{comment}/delete", h.webCommentRoute)
+	mux.HandleFunc("POST /artifacts/{token}/comments/{comment}/resolve", h.webCommentRoute)
+	mux.HandleFunc("GET /artifacts/{token}/comments/{comment}/crop.png", h.webCropRoute)
 	mux.HandleFunc("GET /artifact-snapshots/{key}", s.snapshots.route)
 	mux.HandleFunc("GET /share/{token}", s.shareRoute)
 	mux.HandleFunc("GET /share/{token}/export", s.shareExportRoute)

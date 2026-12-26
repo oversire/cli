@@ -41,7 +41,7 @@ const (
 	cropBigSide   = 1000
 	cropBoardWide = 480
 	cropQueueMost = 1024
-	maxCropWait   = 60 * time.Second
+	MaxCropWait   = 60 * time.Second
 )
 
 // The end of the file name of a crop picture and of the copy of the DOM.
@@ -587,4 +587,29 @@ func (m mark) draw(dst draw.Image) {
 	draw.Draw(dst, box.Inset(-1), white, image.Point{}, draw.Src)
 	draw.Draw(dst, box, orange, image.Point{}, draw.Src)
 	draw.Draw(dst, box.Inset(1), inside, image.Point{}, draw.Src)
+}
+
+// CropPNG reads the picture of a crop that is ready. Errors: Refuse NotFound when the comment
+// has no crop, with the reason, or when its picture is not on this machine; Refuse Unavailable
+// when the crop is still in the queue.
+func (s *Service) CropPNG(com artifacts.Comment) ([]byte, error) {
+	crop := noCrop("The daemon made no crop for it.")
+	if com.ParentID != "" {
+		crop = noCrop("A reply has no crop.")
+	}
+	if com.Crop != nil {
+		crop = *com.Crop
+	}
+	switch crop.State {
+	case artifacts.CropQueued:
+		return nil, app.Refuse(app.Unavailable, "The crop of %s is still in the queue.", com.ID)
+	case artifacts.CropReady:
+	default:
+		return nil, app.Refuse(app.NotFound, "%s has no crop: %s", com.ID, crop.Reason)
+	}
+	raw, err := os.ReadFile(s.crops.file(com.ArtifactID, com.ID, cropExt))
+	if err != nil {
+		return nil, app.Refuse(app.NotFound, "The crop of %s is not on this machine.", com.ID)
+	}
+	return raw, nil
 }

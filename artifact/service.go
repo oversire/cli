@@ -216,7 +216,7 @@ func (s *Service) startParts() {
 	s.comments.Doc = s.isDoc
 	s.crops = newCrops(filepath.Join(s.root, "crops"), s)
 	s.snapshots = &snapshots{byKey: map[string]snapshotEntry{}, now: s.now}
-	s.reanchor = newReanchorer(s.comments, s.Bundle, s.versionNumbers, s.anchorsChanged)
+	s.reanchor = newReanchorer(s.comments, s.Bundle, s.versionNumbers, s.AnchorsChanged)
 	s.links.waits = s.feedback.present
 	// The export checks and builds with the elements of the host. A library that does not open
 	// leaves the export without it, as the put does.
@@ -1008,9 +1008,9 @@ func (s *Service) versionNumbers(id string) []int {
 	return out
 }
 
-// anchorsChanged tells each open tray of the artifact id to read the list again: the daemon found the anchors of
+// AnchorsChanged tells each open tray of the artifact id to read the list again: the daemon found the anchors of
 // its comments in a newer version, or a page measured their boxes. The frame names the artifact only.
-func (s *Service) anchorsChanged(id string) {
+func (s *Service) AnchorsChanged(id string) {
 	s.commentHub.publish(id, artifacts.CommentChange{ArtifactID: id})
 }
 
@@ -1317,3 +1317,12 @@ func filterTicket(keys []string, drop string) []string {
 	}
 	return out
 }
+
+// Machine is the name of the machine of this daemon.
+func (s *Service) Machine() string { return s.machine }
+
+// ByToken gives the record of a link token.
+func (s *Service) ByToken(token string) (Record, bool) { return s.book.ByToken(token) }
+
+// CommentStore gives the store of the comments of the artifacts.
+func (s *Service) CommentStore() *art.CommentStore { return s.comments }
