@@ -14,9 +14,10 @@ import (
 	"slices"
 	"time"
 
-	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
@@ -276,7 +277,7 @@ func (c *Copy) records(path, machine string) (err error) {
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	log, err := homestore.Open(path, time.Now)
+	log, err := fleet.Open(path, homestore.Shapes(), time.Now)
 	if err != nil {
 		return err
 	}
@@ -287,7 +288,7 @@ func (c *Copy) records(path, machine string) (err error) {
 		"queue-autopilot-items": nil,
 		"jobs":                  {"enabled": false},
 	} {
-		records := homestore.NewCollection[map[string]any](log, name, func() string { return machine })
+		records := fleet.NewCollection[map[string]any](log, name, func() string { return machine })
 		all, err := records.All()
 		if err != nil {
 			return err

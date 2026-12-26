@@ -19,7 +19,7 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/internal/core/config"
 )
 
 const (

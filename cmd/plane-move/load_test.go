@@ -17,15 +17,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/core/config"
 	corestore "github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker"
-	"github.com/oversire/cli/lease"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/oversire"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
 	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -541,21 +541,21 @@ func TestLoadTakesAPull(t *testing.T) {
 // put writes one record of the store of the daemon.
 func put(t *testing.T, home, collection, id string, record any) {
 	t.Helper()
-	withRecords(t, home, func(log *homestore.OpLog) {
+	withRecords(t, home, func(log *fleet.Records) {
 		data, err := json.Marshal(record)
 		if err != nil {
 			t.Fatal(err)
 		}
-		c := homestore.NewCollection[json.RawMessage](log, collection, func() string { return "mbp" })
+		c := fleet.NewCollection[json.RawMessage](log, collection, func() string { return "mbp" })
 		if err := c.Put(id, data); err != nil {
 			t.Fatal(collection, id, err)
 		}
 	})
 }
 
-func withRecords(t *testing.T, home string, fn func(*homestore.OpLog)) {
+func withRecords(t *testing.T, home string, fn func(*fleet.Records)) {
 	t.Helper()
-	log, err := homestore.Open(filepath.Join(home, "data", "store.db"), time.Now)
+	log, err := fleet.Open(filepath.Join(home, "data", "store.db"), homestore.Shapes(), time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -571,8 +571,8 @@ func withRecords(t *testing.T, home string, fn func(*homestore.OpLog)) {
 func records(t *testing.T, home string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
-	withRecords(t, home, func(log *homestore.OpLog) {
-		for _, name := range homestore.Synced {
+	withRecords(t, home, func(log *fleet.Records) {
+		for _, name := range fleet.Synced() {
 			all, err := log.Records(name)
 			if err != nil {
 				t.Fatal(err)
@@ -787,7 +787,7 @@ func TestRecordsAfterMove(t *testing.T) {
 	project := wire.ProjectRef{Account: wire.AccountID{Provider: provider.BuiltinID, ID: provider.BuiltinAccount}, ID: pidF}
 	withStore(t, home, func(d *ticketData) {
 		made, err := oversire.Descriptor(d.tickets, func() string { return "" }).Make(
-			provider.Account{ID: project.Account}, provider.Env{})
+			provider.Account{ID: project.Account})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -839,7 +839,7 @@ func TestRecordsAfterMove(t *testing.T) {
 		opens("the trigger of the suggestion", suggestion.Proposal.Plan.Triggers[0].Subject.Ref)
 	})
 
-	withRecords(t, home, func(log *homestore.OpLog) {
+	withRecords(t, home, func(log *fleet.Records) {
 		board := work.NewBoard(work.Options{Store: log, Machine: func() string { return "mbp" }})
 		areas, err := board.Areas()
 		if err != nil || !slices.Equal(areas["FRITZ-1"], []string{"api"}) {
@@ -896,7 +896,7 @@ func TestRefsUnknownPlace(t *testing.T) {
 		}, "settings"},
 		"an open order": {func(t *testing.T, home string) {
 			order := obj{"state": "queued", "item": itemRefOf(fritz, fid(1), "FRITZ-1")}
-			withRecords(t, home, func(log *homestore.OpLog) {
+			withRecords(t, home, func(log *fleet.Records) {
 				_, err := log.Apply([]wire.StoreOp{{Schema: wire.StoreSchema, Collection: "work-orders", ID: "o1",
 					Op: wire.StorePut, Record: []byte(marshal(t, order)), HLC: "000000000000001-000000-mbp", Device: "mbp"}})
 				if err != nil {
@@ -951,27 +951,27 @@ func TestCopyIsQuiet(t *testing.T) {
 		writeFile(t, path, text)
 	}
 	addEvents(t, data, wire.EventDraft{ID: "t:0", Kind: "comment.created", Item: "A-1", Project: "a"})
-	withLog := func(path string, fn func(*homestore.OpLog)) {
-		log, err := homestore.Open(path, time.Now)
+	withLog := func(path string, fn func(*fleet.Records)) {
+		log, err := fleet.Open(path, homestore.Shapes(), time.Now)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer func() { _ = log.Close() }()
 		fn(log)
 	}
-	withLog(filepath.Join(data, "store.db"), func(log *homestore.OpLog) {
-		c := homestore.NewCollection[json.RawMessage](log, "read-marks", func() string { return "mbp" })
+	withLog(filepath.Join(data, "store.db"), func(log *fleet.Records) {
+		c := fleet.NewCollection[json.RawMessage](log, "read-marks", func() string { return "mbp" })
 		if err := c.Put("A-1", json.RawMessage(`{"id":"A-1"}`)); err != nil {
 			t.Fatal(err)
 		}
 	})
-	put := func(log *homestore.OpLog, collection, id, record string) {
-		c := homestore.NewCollection[json.RawMessage](log, collection, func() string { return "mbp" })
+	put := func(log *fleet.Records, collection, id, record string) {
+		c := fleet.NewCollection[json.RawMessage](log, collection, func() string { return "mbp" })
 		if err := c.Put(id, json.RawMessage(record)); err != nil {
 			t.Fatal(collection, err)
 		}
 	}
-	withLog(filepath.Join(data, "store.db"), func(log *homestore.OpLog) {
+	withLog(filepath.Join(data, "store.db"), func(log *fleet.Records) {
 		at := `"2026-01-02T10:00:00Z"`
 		put(log, "queue-lanes", "a", `{"project":"a","identifier":"A","pins":["A-1"],"entries":[{"key":"A-1","title":"x",`+
 			`"condition":"","added":`+at+`,"source":"you"}]}`)
@@ -1044,7 +1044,7 @@ func TestCopyIsQuiet(t *testing.T) {
 		}
 	}
 	// The daemon of the copy has the state, so it answers each read.
-	keeper := lease.NewKeeper(lease.KeeperOptions{Book: lease.NewBook(filepath.Join(to, "data", "leases.json"), time.Now),
+	keeper := fleet.NewKeeper(fleet.KeeperOptions{Book: fleet.NewLeaseBook(filepath.Join(to, "data", "leases.json"), time.Now),
 		Path: filepath.Join(to, "data", "owner.json"), Self: "mbp", IsHome: func() bool { return true },
 		Fresh: func() bool { return false }})
 	if !keeper.Owns() {
@@ -1063,7 +1063,7 @@ func TestCopyIsQuiet(t *testing.T) {
 	if on := set.Project("A").CloseDoneEpics; on == nil || *on {
 		t.Error("an epic of the copy closes on its own")
 	}
-	withLog(filepath.Join(to, "data", "store.db"), func(log *homestore.OpLog) {
+	withLog(filepath.Join(to, "data", "store.db"), func(log *fleet.Records) {
 		if marks, err := log.Records("read-marks"); err != nil || marks["A-1"] == nil {
 			t.Errorf("read marks = %v, %v", marks, err)
 		}
@@ -1115,7 +1115,7 @@ func TestLoadRefusesReal(t *testing.T) {
 		}},
 		{name: "an open order", want: "the work order o1 is not done", prepare: func(t *testing.T, _ folder, home string) {
 			order := obj{"state": "queued", "item": itemRefOf(refOf("plane", "acme", pidF), fid(1), "FRITZ-1")}
-			withRecords(t, home, func(log *homestore.OpLog) {
+			withRecords(t, home, func(log *fleet.Records) {
 				_, err := log.Apply([]wire.StoreOp{{Schema: wire.StoreSchema, Collection: "work-orders", ID: "o1",
 					Op: wire.StorePut, Record: []byte(marshal(t, order)), HLC: "000000000000001-000000-mbp", Device: "mbp"}})
 				if err != nil {

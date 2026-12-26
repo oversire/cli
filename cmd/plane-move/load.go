@@ -18,12 +18,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/backup"
+	"github.com/oversire/cli/internal/core/config"
 	corestore "github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/tracker"
-	"github.com/oversire/cli/link"
 	"github.com/oversire/cli/provider"
 	homestore "github.com/oversire/cli/store"
 )
@@ -93,7 +93,7 @@ func sameFolder(a, b string) bool {
 // web is the address of the browser UI of the home.
 func (h homeFolder) web() string {
 	serve := h.cfg.ServeOrDefault()
-	return link.NewWebBase(nil, serve.ListenPort(), serve.UseTailscale(), os.Hostname).Get()
+	return fleet.NewWebBase(nil, serve.ListenPort(), serve.UseTailscale(), os.Hostname).Get()
 }
 
 // stopped gives an error when a daemon has a database of the home open.
@@ -110,7 +110,7 @@ func (h homeFolder) stopped(ctx context.Context) error {
 type ticketData struct {
 	core, telemetry *corestore.DB
 	tickets         *tracker.Store
-	records         *homestore.OpLog // nil when the home has none
+	records         *fleet.Records // nil when the home has none
 }
 
 func openData(ctx context.Context, data string) (_ *ticketData, err error) {
@@ -140,7 +140,7 @@ func openData(ctx context.Context, data string) (_ *ticketData, err error) {
 	case errors.Is(err, fs.ErrNotExist):
 		return d, nil
 	case err == nil:
-		d.records, err = homestore.Open(path, time.Now)
+		d.records, err = fleet.Open(path, homestore.Shapes(), time.Now)
 	}
 	return d, err
 }
@@ -417,13 +417,13 @@ func (l *Load) Check(ctx context.Context) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
-	var records *homestore.OpLog
+	var records *fleet.Records
 	snapshot := filepath.Join(dir, "store.db")
 	if err := snapshotDatabase(ctx, filepath.Join(home.data, "store.db"), snapshot); err != nil {
 		return err
 	}
 	if _, err := os.Stat(snapshot); err == nil {
-		if records, err = homestore.Open(snapshot, time.Now); err != nil {
+		if records, err = fleet.Open(snapshot, homestore.Shapes(), time.Now); err != nil {
 			return err
 		}
 		defer func() { err = errors.Join(err, records.Close()) }()
@@ -593,7 +593,7 @@ func (l *Load) otherProjects(moved []string) ([]string, error) {
 }
 
 // openOrders refuses a move while an order of a moved project can still start.
-func openOrders(records *homestore.OpLog, r *rewriter) error {
+func openOrders(records *fleet.Records, r *rewriter) error {
 	if records == nil {
 		return nil
 	}

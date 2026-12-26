@@ -17,10 +17,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/settings"
-	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -260,8 +260,8 @@ func (r *rewriter) projectSettings(value map[string]any, others []string) map[st
 // references are the places of one daemon home that name items and projects.
 type references struct {
 	home    homeFolder
-	records *homestore.OpLog // nil when the daemon never made it
-	drop    bool             // the records of moved items go out of the relations cache
+	records *fleet.Records // nil when the daemon never made it
+	drop    bool           // the records of moved items go out of the relations cache
 }
 
 // plan is the rewrite of one home, and the places that it cannot rewrite.
@@ -291,12 +291,12 @@ func (f references) planRecords(r *rewriter, p *plan) error {
 		return nil
 	}
 	device := func() string { return f.home.cfg.Machine() }
-	for _, name := range homestore.Synced {
+	for _, name := range fleet.Synced() {
 		records, err := f.records.Records(name)
 		if err != nil {
 			return err
 		}
-		collection := homestore.NewCollection[json.RawMessage](f.records, name, device)
+		collection := fleet.NewCollection[json.RawMessage](f.records, name, device)
 		for _, id := range slices.Sorted(maps.Keys(records)) {
 			old, err := decodeJSON(records[id])
 			if err != nil {
@@ -340,8 +340,8 @@ func (f references) planRecords(r *rewriter, p *plan) error {
 
 type noRows struct{}
 
-// AddFor writes no row: the load makes no event.
-func (noRows) AddFor(context.Context, wire.DaemonSession, wire.EventDraft) {}
+// Add writes no row: the load makes no event.
+func (noRows) Add(context.Context, wire.EventDraft) {}
 
 func (f references) planSettings(r *rewriter, others []string, p *plan) error {
 	path := f.home.paths.Settings()
