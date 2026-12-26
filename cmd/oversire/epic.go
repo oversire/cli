@@ -15,8 +15,8 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/flow/conduct"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/review"
@@ -81,7 +81,7 @@ icon writes the image of a project to a file, uploads a PNG or a JPEG, or remove
 memory lists the facts that OverSire keeps about a project. --add, --edit and --rm change them.
 The project is a positional argument or --project. The daemon runs the command.`
 
-// actionTimeout is longer than the wait of the daemon for the home (action.HomeWait), so the daemon answers first.
+// actionTimeout is longer than the wait of the daemon for the home (server.homeWait), so the daemon answers first.
 const actionTimeout = 100 * time.Second
 
 // appFlags are the flags of each command that runs an action.
@@ -549,7 +549,7 @@ func (c *cli) showAction(f *appFlags, res wire.AppCallResult, show func(json.Raw
 // an older daemon gives exit code 3.
 func (d daemonClient) action(ctx context.Context, id string, r wire.ActionRequest) (res wire.AppCallResult, err error) {
 	d.http = &http.Client{Timeout: actionTimeout}
-	d.maxBody = action.MaxCallBody
+	d.maxBody = webserver.MaxCallBody
 	err = d.call(ctx, http.MethodPost, "/v1/actions/"+url.PathEscape(id), r, &res)
 	if de, ok := errors.AsType[*daemonError](err); ok {
 		switch de.Status {

@@ -8,10 +8,10 @@ import (
 	"slices"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/backup"
 	"github.com/oversire/cli/internal/core/app"
 	corestore "github.com/oversire/cli/internal/core/store"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker"
 )
@@ -59,48 +59,48 @@ func backupJob(b *backup.Backup, dbs *dataFiles, isHome func() bool) func(contex
 }
 
 // backupActions gives the entries of the table for the copies. They run on the home.
-func backupActions(b *backup.Backup) []action.Spec {
-	return []action.Spec{
-		{ID: "backup.now", Title: "Make a backup", Kind: action.Change, Command: "backup now",
+func backupActions(b *backup.Backup) []webserver.Action {
+	return []webserver.Action{
+		{ID: "backup.now", Title: "Make a backup", Kind: webserver.ActionChange, Command: "backup now",
 			Help: "Copies the database and the files of the tickets to the backup folder of the home, and checks the copy.",
-			Run: func(ctx context.Context, _ action.Call) (action.Answer, error) {
+			Run: func(ctx context.Context, _ webserver.Call) (webserver.Answer, error) {
 				// The copy ends also when the caller stops the wait.
 				r, err := b.Run(context.WithoutCancel(ctx))
 				if err != nil {
-					return action.Answer{}, err
+					return webserver.Answer{}, err
 				}
-				return action.Answer{Summary: "Backup made: " + backupText(r), Data: r}, nil
+				return webserver.Answer{Summary: "Backup made: " + backupText(r), Data: r}, nil
 			}},
-		{ID: "backup.ls", Title: "List the backups", Kind: action.Read, Command: "backup ls",
+		{ID: "backup.ls", Title: "List the backups", Kind: webserver.ActionRead, Command: "backup ls",
 			Help: "Gives the copies in the backup folder of the home, the newest first.",
-			Run: func(ctx context.Context, _ action.Call) (action.Answer, error) {
+			Run: func(ctx context.Context, _ webserver.Call) (webserver.Answer, error) {
 				list, err := b.List(ctx)
 				if err != nil {
-					return action.Answer{}, err
+					return webserver.Answer{}, err
 				}
-				return action.Answer{Summary: fmt.Sprintf("%d backups in %s.", len(list), b.Status().Folder), Data: list}, nil
+				return webserver.Answer{Summary: fmt.Sprintf("%d backups in %s.", len(list), b.Status().Folder), Data: list}, nil
 			}},
-		{ID: "backup.status", Title: "Read the state of the backup", Kind: action.Read, Command: "backup status",
+		{ID: "backup.status", Title: "Read the state of the backup", Kind: webserver.ActionRead, Command: "backup status",
 			Help: "Gives the backup folder of the home, the last good copy and the last fault.",
-			Run: func(context.Context, action.Call) (action.Answer, error) {
+			Run: func(context.Context, webserver.Call) (webserver.Answer, error) {
 				s := b.Status()
-				return action.Answer{Summary: statusText(s), Data: s}, nil
+				return webserver.Answer{Summary: statusText(s), Data: s}, nil
 			}},
-		{ID: "backup.check", Title: "Check a backup", Kind: action.Change, Command: "backup check",
+		{ID: "backup.check", Title: "Check a backup", Kind: webserver.ActionChange, Command: "backup check",
 			Help: "Checks one copy: the database, the counts and the files. Once a week it reads each file again.",
-			Args: []action.Arg{{Name: "name", Type: action.String, Help: "The name of the copy. Without it, the newest one."}},
-			Run: func(ctx context.Context, call action.Call) (action.Answer, error) {
+			Args: []webserver.ActionArg{{Name: "name", Type: webserver.ArgString, Help: "The name of the copy. Without it, the newest one."}},
+			Run: func(ctx context.Context, call webserver.Call) (webserver.Answer, error) {
 				var in struct {
 					Name string `json:"name"`
 				}
 				if err := call.Decode(&in); err != nil {
-					return action.Answer{}, err
+					return webserver.Answer{}, err
 				}
 				r, err := b.Check(ctx, in.Name)
 				if err != nil {
-					return action.Answer{}, err
+					return webserver.Answer{}, err
 				}
-				return action.Answer{Summary: "The backup is good: " + backupText(r), Data: r}, nil
+				return webserver.Answer{Summary: "The backup is good: " + backupText(r), Data: r}, nil
 			}},
 	}
 }

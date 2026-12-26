@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
@@ -280,7 +279,7 @@ func TestVendorAccountDaemonAnswers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	book := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	book := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	env := provider.Env{HTTP: answers, Gates: provider.NewGates(provider.GatesOptions{}), Now: time.Now, Log: c.log}
 	book.Add(webserver.VendorAccountActions(vendors.NewDesk(vendors.DeskOptions{Accounts: accounts, Providers: providers(env, nil, nil),
 		Rows: session.NewWriter(nil, nil, nil, "mbp", "", c.log), Machine: "mbp", Now: time.Now, Log: c.log,

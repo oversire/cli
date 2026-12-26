@@ -8,17 +8,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/core/config"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
 func TestHelp(t *testing.T) {
-	book := action.NewBook(action.Options{Machine: "mbp"})
-	run := func(context.Context, action.Call) (action.Answer, error) { return action.Answer{}, nil }
-	for _, s := range []action.Spec{{ID: "item.setStatus", Command: "item status"}, {ID: "item.get", Command: "item show"},
+	book := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp"})
+	run := func(context.Context, webserver.Call) (webserver.Answer, error) { return webserver.Answer{}, nil }
+	for _, s := range []webserver.Action{{ID: "item.setStatus", Command: "item status"}, {ID: "item.get", Command: "item show"},
 		{ID: "mirror.read", AppOnly: "member only"}} {
-		s.Title, s.Help, s.Kind, s.Run = s.ID, "Help of "+s.ID+".", action.Change, run
+		s.Title, s.Help, s.Kind, s.Run = s.ID, "Help of "+s.ID+".", webserver.ActionChange, run
 		book.Add(s)
 	}
 	const (

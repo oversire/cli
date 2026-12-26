@@ -10,11 +10,11 @@ import (
 
 	"github.com/oversire/cli/internal/flow/automation"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/groom"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/fleet"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
@@ -93,13 +93,13 @@ func TestGroomCommands(t *testing.T) {
 		Agents: agents.NewCatalog(oplog, nil, nil, func() string { return "mbp" }, nil), Sessions: held, Questions: noQuestions{},
 		Reviews: reviews, Files: filepath.Join(dir, "files"), Busy: func(context.Context, string) bool { return false },
 		Owns: func() bool { return true }, Now: time.Now, Log: c.log})
-	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	acts.Add(grooms.Actions()...)
 	acts.Add(runs.Actions()...)
 	app := appDaemon(t, c, acts.Routes()...)
 
 	// The Groom page applies one line. Later the user changes the item.
-	_, err = acts.Run(ctx, "groom.apply", action.Call{Who: server.Who{Type: wire.ActorHuman},
+	_, err = acts.Run(ctx, "groom.apply", webserver.Call{Who: server.Who{Type: wire.ActorHuman},
 		Args: json.RawMessage(`{"project":"FAKE","lines":[{"kind":"done","keys":["FAKE-2"],"reason":"r"}]}`)})
 	must(err)
 	ref, err := f.ItemByKey(ctx, "FAKE-2")

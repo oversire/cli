@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/core/config"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -40,7 +40,7 @@ type fakeApp struct {
 
 func (a *fakeApp) serve(w http.ResponseWriter, r *http.Request) {
 	var in wire.ActionRequest
-	if err := server.ReadJSON(r, action.MaxCallBody, &in); err != nil {
+	if err := server.ReadJSON(r, webserver.MaxCallBody, &in); err != nil {
 		server.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}

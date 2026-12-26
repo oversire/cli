@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/fleet"
@@ -34,7 +33,7 @@ func TestSettingsCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	acts.Add(webserver.SettingsActions(book)...)
 	appDaemon(t, c, acts.Routes()...)
 	file := filepath.Join(t.TempDir(), "ci.json")
@@ -91,7 +90,7 @@ func TestProjectSettingsOfTheDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	acts.Add(webserver.NewProjectActions(book, webserver.ProjectSources{
 		Projects: func() []settings.Project { return []settings.Project{{Identifier: "ACME", ID: "p1"}} },
 		Accounts: func() []webserver.AccountLabel { return nil },

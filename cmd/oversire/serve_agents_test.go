@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/agent/accountimport"
 	"github.com/oversire/cli/internal/agent/agentaccount"
@@ -51,7 +50,7 @@ type noImport struct{}
 func (noImport) Do(context.Context, string, string, any, any) error { return nil }
 
 // agentActions is the action table of the home "mbp" with real records and one session of agent time.
-func agentActions(t *testing.T) *action.Book {
+func agentActions(t *testing.T) *webserver.ActionBook {
 	t.Helper()
 	log := slog.New(slog.DiscardHandler)
 	self := func() string { return "mbp" }
@@ -76,7 +75,7 @@ func agentActions(t *testing.T) *action.Book {
 	defs := agentaccount.NewDefs(oplog, noKeys{}, ledger, noRows{}, self, nil).WithChecks(goodProbe{}, nil, self)
 	ledger.SetDefined(defs)
 	catalog := agents.NewCatalog(oplog, defs, noRows{}, self, nil).WithTests(agentStarter{noRuntime{}, noRuntime{}}, nil, nil, nil)
-	book := action.NewBook(action.Options{Machine: "mbp", Log: log})
+	book := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: log})
 	imports := accountimport.NewImporter(noImport{}, os.UserHomeDir, exec.LookPath)
 	addAgentActions(book, self, catalog, defs, agentaccount.NewDesk(nil, ledger, nil, nil, nil, nil), ledger, imports,
 		prices.NewBook(oplog, defs, catalog, rows.Usage(), ledger, noRows{}, nil, nil, self), webserver.NewUsageRoutes(rows.Usage(), nil, nil, "mbp", "Sam"))

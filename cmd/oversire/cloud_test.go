@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/core/config"
@@ -309,7 +308,7 @@ func TestCloudCommandsOfTheDaemon(t *testing.T) {
 	var paired map[string]string
 	runnerHub := fakePair(t, "runner", &paired)
 	c, out, _ := testCLI(t, "ABCD-EFGH\n")
-	acts := action.NewBook(action.Options{Machine: "mbp", Log: slog.New(slog.DiscardHandler)})
+	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: slog.New(slog.DiscardHandler)})
 	account := testAccount(t, cloud.URL, cloud.Client())
 	acts.Add(webserver.CloudActions(account)...)
 	acts.Add(webserver.HookActions(account, vendors.NewHooks(vendors.HooksOptions{Cloud: account, Vendors: oneHost{providertest.NewFakeCodeHost()}, Now: time.Now,

@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
@@ -661,7 +661,7 @@ func TestSessionStartOfTheDaemon(t *testing.T) {
 	}
 	t.Cleanup(func() { m.Close() })
 	board := work.NewBoard(work.Options{Docs: docs.New(docs.Config{Store: m}), Log: c.log})
-	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	acts.Add(launch.NewDesk(launch.Options{Board: board}).Actions()...)
 	app := appDaemon(t, c, acts.Routes()...)
 	for _, args := range []string{"session start OVERSIRE-12", "session plan OVERSIRE-12"} {
@@ -681,7 +681,7 @@ func TestSessionsOfAMachineOfTheDaemon(t *testing.T) {
 	}
 	t.Cleanup(func() { ops.Close() })
 	machines := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil)
-	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	acts.Add(launch.NewDesk(launch.Options{Group: machines, Bindings: binding.NewIndex("mbp", nil),
 		Links: fleet.NewCollection[wire.AgentLink](ops, wire.CollectionAgentLinks, func() string { return "mbp" })}).Actions()...)
 	app := appDaemon(t, c, acts.Routes()...)

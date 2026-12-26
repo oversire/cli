@@ -16,7 +16,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/agent/agentaccount"
@@ -478,7 +477,7 @@ func ciPassed(plan func() poll.Plan, feed *docs.Book) func(string) bool {
 // needsServe is what Needs you reads (OVERSIRE-1304).
 type needsServe struct {
 	machine string
-	acts    *action.Book
+	acts    *webserver.ActionBook
 	runs    *runbook.Runs
 	starts  *launch.Desk
 	keyOf   func(wire.DaemonSession) string
@@ -544,7 +543,7 @@ func (d needsServe) ignored() map[string]wire.IgnoredFailure {
 // questionRows gives the open questions of all machines, as question.list does.
 func (d needsServe) questionRows(ctx context.Context) []wire.QuestionRow {
 	var list struct{ Questions []wire.QuestionRow }
-	a, err := d.acts.Run(ctx, "question.list", action.Call{})
+	a, err := d.acts.Run(ctx, "question.list", webserver.Call{})
 	if err == nil {
 		var raw []byte
 		if raw, err = json.Marshal(a.Data); err == nil {

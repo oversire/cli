@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
@@ -32,11 +31,11 @@ import (
 )
 
 // ciCalls gives the CI the app calls of the action table.
-type ciCalls struct{ book *action.Book }
+type ciCalls struct{ book *webserver.ActionBook }
 
 func (c ciCalls) Command(ctx context.Context, who event.Actor, id, agent string, args json.RawMessage) (ci.CallResult, error) {
 	res, err := c.book.Command(ctx, who, id, wire.ActionRequest{Args: args, Agent: agent})
-	var refused *action.CallError
+	var refused *webserver.CallError
 	if errors.As(err, &refused) {
 		return ci.CallResult{}, &ci.CallError{Status: refused.Status, Text: refused.Text}
 	}

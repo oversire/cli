@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/checks/finding"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -203,10 +203,10 @@ func TestFindingFix(t *testing.T) {
 
 func TestVerifyFindingsRank(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	book := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
-	book.Add(action.Spec{ID: "finding.rank", Title: "Rank findings again", Help: "Ranks.", Kind: action.Change, Command: "verify findings rank",
-		Run: func(context.Context, action.Call) (action.Answer, error) {
-			return action.Answer{Summary: "Ranked 2 findings."}, nil
+	book := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
+	book.Add(webserver.Action{ID: "finding.rank", Title: "Rank findings again", Help: "Ranks.", Kind: webserver.ActionChange, Command: "verify findings rank",
+		Run: func(context.Context, webserver.Call) (webserver.Answer, error) {
+			return webserver.Answer{Summary: "Ranked 2 findings."}, nil
 		}})
 	appDaemon(t, c, book.Routes()...)
 	if err := c.verify(context.Background(), []string{"findings", "rank"}); err != nil || out.String() != "Ranked 2 findings.\n" {

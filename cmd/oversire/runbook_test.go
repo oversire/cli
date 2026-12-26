@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/checks/finding"
@@ -56,7 +55,7 @@ func TestRunbookOfTheDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	acts.Add(runbook.NewDefinitions(runbook.DefOptions{Settings: book, Tracked: func() []settings.Project { return nil },
 		Agents: func() []string { return []string{"claude"} }, Machine: "mbp", Rows: noRows{}}).Actions()...)
 	app := appDaemon(t, c, acts.Routes()...)
@@ -223,7 +222,7 @@ func TestRunbookRunsOfTheDaemon(t *testing.T) {
 	book := docs.New(docs.Config{Store: m})
 	board := work.NewBoard(work.Options{Docs: book, Log: c.log})
 	starter := runbook.NewStarter(runbook.StartOptions{Desk: launch.NewDesk(launch.Options{Board: board, Settings: set, Group: machines}), Board: board})
-	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	acts.Add(runbook.NewRuns(machines, starter, nil).Actions()...)
 	acts.Add(webserver.NewCleanupActions(cleanup.NewCleaner(cleanup.Options{Board: board, Docs: book, Log: c.log})).Actions()...)
 	findings, err := finding.OpenStore(filepath.Join(t.TempDir(), "findings.db"), time.Now)

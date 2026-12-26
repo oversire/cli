@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/fleet"
@@ -72,7 +71,7 @@ func TestQuestionsAndResultsOfTheDaemon(t *testing.T) {
 	status := aijobs.NewStatus(aijobs.Options{Out: results, Now: time.Now}, aijobs.World{}).
 		WithHooks(aijobs.Hooks{Release: func(key string) { freed = append(freed, key) }})
 
-	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts := webserver.NewActionBook(webserver.ActionOptions{Machine: "mbp", Log: c.log})
 	acts.Add(status.Actions()...)
 	acts.Add(webserver.QuestionActions(questions.NewBoard(machines, func(wire.DaemonSession) string { return "OVERSIRE-12" },
 		func(context.Context) []wire.DaemonSession { return book.All() }))...)

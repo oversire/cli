@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/fleet"
@@ -63,7 +62,7 @@ func (c *cli) buildStarts(ctx context.Context, p *parts) error {
 func (c *cli) buildRunbooks(ctx context.Context, p *parts) error {
 	cfg, reg, capt, accDefs, agentCatalog, prefs := p.cfg, p.reg, p.capt, p.accDefs, p.agentCatalog, p.prefs
 	acts := p.acts
-	var projectActions []action.Spec
+	var projectActions []webserver.Action
 	p.runbookBooks, projectActions = openRunbooks(ctx, prefs.book, prefs.projectSources(p.cat, agentCatalog, accDefs, reg), agentCatalog,
 		func(ctx context.Context, id string) error { return p.runs.InUse(ctx, id) },
 		func() ([]wire.QueueLane, error) { return p.works.Lanes() }, cfg.Machine(), capt)
@@ -136,7 +135,7 @@ func openStarts(o launch.Options, oplog *fleet.Records, device func() string) *l
 // openRunbooks makes the runbook definitions of the home, and their actions with those of the project settings
 // (OVERSIRE-1277). inUse reads the runs of the group and lanes the queue: both work after the start of serve.
 func openRunbooks(ctx context.Context, book *settings.Book, src webserver.ProjectSources, shared *agents.Catalog, inUse func(ctx context.Context, id string) error,
-	lanes func() ([]wire.QueueLane, error), machine string, rows settings.Rows) (*runbook.Definitions, []action.Spec) {
+	lanes func() ([]wire.QueueLane, error), machine string, rows settings.Rows) (*runbook.Definitions, []webserver.Action) {
 	projects := webserver.NewProjectActions(book, src)
 	var books *runbook.Definitions
 	books = runbook.NewDefinitions(runbook.DefOptions{Settings: book, Projects: projects, Tracked: src.Projects, Machine: machine, Rows: rows,

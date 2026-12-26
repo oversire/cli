@@ -13,7 +13,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/adapter/peer"
@@ -160,7 +159,7 @@ type cloudServe struct {
 	vendors                    vendors.HookVendors
 	accounts                   func() []wire.VendorAccountState // of the poll
 	hints                      *homeHints
-	acts                       *action.Book
+	acts                       *webserver.ActionBook
 	srv                        *server.Server
 	store                      *fleet.Records
 }

@@ -14,7 +14,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/agent/accountimport"
@@ -133,7 +132,7 @@ func (c *cli) buildActions(ctx context.Context, p *parts) error {
 	homeTransport := http.DefaultTransport.(*http.Transport).Clone()
 	homeTransport.DialContext = (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext
 	// The table of actions. Each family adds its actions here: acts.Add(x.Actions()...), sorted.
-	acts := action.NewBook(action.Options{Keeper: keeper, Home: action.NewForward(store, &http.Client{Transport: homeTransport}),
+	acts := webserver.NewActionBook(webserver.ActionOptions{Keeper: keeper, Home: webserver.NewActionForward(store, &http.Client{Transport: homeTransport}),
 		NoHome: noHome, Machine: cfg.Machine(), Version: version, Log: c.log, Human: capt.Human()})
 	addAgentActions(acts, selfMachine, agentCatalog, accDefs, accDesk, p.accLedger, importer, pricesBook, p.usageRoutes)
 	acts.Add(webserver.SettingsActions(prefs.book)...)
