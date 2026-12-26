@@ -14,8 +14,7 @@ import (
 	agentvisor "github.com/trebi-ai/agent-visor"
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/runtime"
-	"github.com/oversire/cli/term"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/wire"
 )
 
@@ -54,7 +53,7 @@ func (r *recorder) waitView(t *testing.T, id string, v wire.SessionView) wire.Ru
 }
 
 // waitOutput reads chunks until the terminal shows want.
-func waitOutput(t *testing.T, snap term.Snapshot, ch <-chan term.Chunk, want string) {
+func waitOutput(t *testing.T, snap runtime.Snapshot, ch <-chan runtime.Chunk, want string) {
 	t.Helper()
 	var buf bytes.Buffer
 	buf.Write(snap.Data)
@@ -85,7 +84,7 @@ func TestHandoverToTerminalAndBack(t *testing.T) {
 		t.Fatalf("view %q", s.View)
 	}
 	d := wire.DaemonSession{ID: ref.ID}
-	if _, err := f.rt.Terminal(ctx, d); !errors.Is(err, term.ErrNoView) {
+	if _, err := f.rt.Terminal(ctx, d); !errors.Is(err, runtime.ErrNoView) {
 		t.Fatalf("terminal of a chat session: %v", err)
 	}
 
@@ -103,10 +102,10 @@ func TestHandoverToTerminalAndBack(t *testing.T) {
 	actx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// The view flips before the process is up. Attach again until it is.
-	var snap term.Snapshot
-	var ch <-chan term.Chunk
+	var snap runtime.Snapshot
+	var ch <-chan runtime.Chunk
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		snap, ch, err = src.Attach(actx, term.Viewport{Cols: 80, Rows: 24})
+		snap, ch, err = src.Attach(actx, runtime.Viewport{Cols: 80, Rows: 24})
 		if !errors.Is(err, agentvisor.ErrState) || time.Now().After(deadline) {
 			break
 		}
@@ -118,7 +117,7 @@ func TestHandoverToTerminalAndBack(t *testing.T) {
 	if err := src.Write(ctx, []byte("hello\r")); err != nil {
 		t.Fatal(err)
 	}
-	waitOutput(t, term.Snapshot{}, ch, "got:hello")
+	waitOutput(t, runtime.Snapshot{}, ch, "got:hello")
 
 	// The move to chat waits until the agent CLI exits.
 	// The first move can still run when the view flips. Ask again until it ends.

@@ -1,4 +1,4 @@
-package term
+package server
 
 import (
 	"context"
@@ -11,28 +11,18 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 const agentReason = "An agent cannot write on another machine."
 
-// Relay passes the stream of a session on another machine of the group to a viewer. It keeps no data: the
-// acks go to the member, so the member stops at MaxInFlight.
-type Relay struct {
-	members server.Members
-	hold    Hold
-}
-
-// NewRelay dials the members with the credential of this daemon.
-func NewRelay(members server.Members, hold Hold) *Relay { return &Relay{members: members, hold: hold} }
-
-// Stream joins the socket of the caller to the stream of the session on machine. The member sees the daemon,
-// not the caller, so the rights of the caller apply here.
-func (r *Relay) Stream(w http.ResponseWriter, req *http.Request, machine string) {
-	base, token, ok := r.members.MemberEndpoint(machine)
+// relay joins the socket of the caller to the stream of the session on machine. The member sees the daemon,
+// not the caller, so the rights of the caller apply here. It keeps no data: the acks go to the member, so the
+// member stops at maxInFlight.
+func (a termRoutes) relay(w http.ResponseWriter, req *http.Request, machine string) {
+	base, token, ok := a.o.Members.MemberEndpoint(machine)
 	if !ok {
-		server.WriteError(w, http.StatusNotFound, "No machine "+machine+" in the group.")
+		WriteError(w, http.StatusNotFound, "No machine "+machine+" in the group.")
 		return
 	}
 	dctx, done := context.WithTimeout(req.Context(), attachTimeout)
@@ -43,22 +33,22 @@ func (r *Relay) Stream(w http.ResponseWriter, req *http.Request, machine string)
 		relayRefused(w, res, machine)
 		return
 	}
-	defer member.CloseNow()
+	defer func() { _ = member.CloseNow() }()
 	member.SetReadLimit(-1) // a snapshot has the scrollback
 	conn, err := websocket.Accept(w, req, nil)
 	if err != nil {
 		return
 	}
-	defer conn.CloseNow()
-	caller, _ := server.CallerFrom(req.Context())
-	defer r.hold(caller, conn)()
-	conn.SetReadLimit(readLimit)
+	defer func() { _ = conn.CloseNow() }()
+	caller, _ := CallerFrom(req.Context())
+	defer a.o.Hold(caller, conn)()
+	conn.SetReadLimit(termReadLimit)
 
 	reason := "" // why the caller cannot write
 	switch {
 	case caller.ReadOnly():
 		reason = readOnlyReason
-	case req.Header.Get(server.AgentHeader) != "":
+	case req.Header.Get(AgentHeader) != "":
 		reason = agentReason
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -74,18 +64,18 @@ func (r *Relay) Stream(w http.ResponseWriter, req *http.Request, machine string)
 // relayRefused gives the refusal of the member to the caller.
 func relayRefused(w http.ResponseWriter, res *http.Response, machine string) {
 	if res == nil {
-		server.WriteError(w, http.StatusBadGateway, machine+" does not answer.")
+		WriteError(w, http.StatusBadGateway, machine+" does not answer.")
 		return
 	}
 	var body struct{ Error string }
 	raw, _ := io.ReadAll(res.Body)
 	switch {
 	case json.Unmarshal(raw, &body) == nil && body.Error != "":
-		server.WriteError(w, res.StatusCode, body.Error)
+		WriteError(w, res.StatusCode, body.Error)
 	case res.StatusCode == http.StatusNotFound:
-		server.WriteError(w, http.StatusConflict, "Update oversire on "+machine+".")
+		WriteError(w, http.StatusConflict, "Update oversire on "+machine+".")
 	default:
-		server.WriteError(w, http.StatusBadGateway, machine+" refused the stream: "+strings.TrimSpace(string(raw)))
+		WriteError(w, http.StatusBadGateway, machine+" refused the stream: "+strings.TrimSpace(string(raw)))
 	}
 }
 
@@ -99,7 +89,7 @@ func toMember(ctx context.Context, conn, member *websocket.Conn, reason string) 
 		to := member
 		if reason != "" && !readsOnly(typ, data) {
 			to, typ = conn, websocket.MessageText
-			if data, err = wire.Encode(wire.StreamError{Code: "notWritable", Message: reason}); err != nil {
+			if data, err = session.Encode(session.StreamError{Code: "notWritable", Message: reason}); err != nil {
 				return
 			}
 		}
@@ -113,12 +103,12 @@ func readsOnly(typ websocket.MessageType, data []byte) bool {
 	if typ != websocket.MessageText {
 		return false
 	}
-	m, err := wire.DecodeClientFrame(data)
+	m, err := session.DecodeClientFrame(data)
 	if err != nil {
 		return false
 	}
 	switch m.(type) {
-	case wire.StreamAttach, wire.StreamAck:
+	case session.StreamAttach, session.StreamAck:
 		return true
 	}
 	return false
@@ -145,13 +135,13 @@ func toViewer(ctx context.Context, member, conn *websocket.Conn, reason string) 
 
 // withoutWrite gives an attached frame with no write rights. Each other frame stays.
 func withoutWrite(data []byte, reason string) []byte {
-	m, err := wire.DecodeDaemonFrame(data)
-	at, ok := m.(wire.StreamAttached)
+	m, err := session.DecodeDaemonFrame(data)
+	at, ok := m.(session.StreamAttached)
 	if err != nil || !ok {
 		return data
 	}
 	at.Writable, at.Resizable, at.Reason = false, false, reason
-	if b, err := wire.Encode(at); err == nil {
+	if b, err := session.Encode(at); err == nil {
 		return b
 	}
 	return data

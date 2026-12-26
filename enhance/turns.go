@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/runbook"
-	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/wire"
 )
 

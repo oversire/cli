@@ -13,7 +13,7 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/internal/session/digest"
-	"github.com/oversire/cli/runtime"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/wire"
 )
 
@@ -60,7 +60,7 @@ func TestHistory(t *testing.T) {
 	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
 
 	reg := runtime.NewRegistry(f.rt)
-	res, err := reg.Do(ctx, wire.WorkOrder{ID: "o2", Runtime: ID, Payload: wire.HistoryPayload{Session: ref}})
+	res, err := reg.Do(ctx, ID, runtime.Order{ID: "o2"}, wire.HistoryPayload{Session: ref})
 	if err != nil {
 		t.Fatal(err)
 	}

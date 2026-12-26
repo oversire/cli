@@ -16,8 +16,8 @@ import (
 	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/term"
 	"github.com/oversire/cli/wire"
 )
 
@@ -42,7 +42,7 @@ type SummaryOptions struct {
 	Book    Book
 	History func(context.Context, wire.DaemonSession, wire.HistoryBudget) (wire.SessionDigest, error)
 	Chats   interface {
-		Chat(context.Context, wire.DaemonSession) (term.TurnSource, error)
+		Chat(context.Context, wire.DaemonSession) (runtime.TurnSource, error)
 	}
 	Screen func(context.Context, wire.DaemonSession) ([]string, error)
 	AI     interface {

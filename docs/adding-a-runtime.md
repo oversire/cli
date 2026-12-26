@@ -20,12 +20,12 @@ Thus a new runtime (Conductor, Superset, Emdash) is a new driver in this repo. T
 
 ## 2. Implement the base interface
 
-`runtime.Runtime` in `runtime/runtime.go`:
+`runtime.Runtime` in `internal/session/runtime/runtime.go`:
 
 | Method | What it does |
 |---|---|
 | `ID()` | The const `ID`. |
-| `Start` | Opens a session for a `wire.LaunchRequest` and gives its `wire.SessionRef`. Use `LaunchRequest.Command` when it is set. Else use the default command of the agent. |
+| `Launch` | Opens a session for a `wire.LaunchRequest` and gives a `Started`: its `wire.SessionRef`, and how far the prompt got. Use `LaunchRequest.Command` when it is set. Else use the default command of the agent. |
 | `Stop` | Ends the session. |
 | `Read` | The last lines of the session screen or transcript. |
 | `Send` | Gives the text, or the permission answer, to the session. |
@@ -33,7 +33,7 @@ Thus a new runtime (Conductor, Superset, Emdash) is a new driver in this repo. T
 
 ## 3. Add the optional parts
 
-Each part is a small interface in `runtime/runtime.go`. `runtime.Capabilities` gives a client a capability for each part that the driver has. Each runtime has `sessionInput`, `sessionTail`, `sessionHistory`, `hostFiles` and `sessionKey`. The daemon writes the files and keeps the start keys itself.
+Each part is a small interface in `internal/session/runtime/`. `runtime.Capabilities` gives a client a capability for each part that the driver has. Each runtime has `sessionInput`, `sessionTail`, `sessionHistory`, `hostFiles` and `sessionKey`. The daemon writes the files and keeps the start keys itself.
 
 Enhance needs only a start and `History`: it starts one keyed session and reads the result from the last message. A runtime needs no extra part for it.
 
@@ -44,7 +44,7 @@ Enhance needs only a start and `History`: it starts one keyed session and reads 
 | `WorkspaceRemover` | `removeWorkspace` | `DELETE /v1/workspaces/{id}` |
 | `Revealer` | `reveal` | `POST /v1/reveal` (loopback only) |
 | `AgentKinds` | `agentKinds` | `GET /v1/runtimes/{id}/agents`, `GET /v1/runtimes/{id}/agents/{agent}/models` |
-| `Launcher`, `Submitter`, `ScrollbackReader` | none; better results for start, send and read | direct orders |
+| `Submitter`, `ScrollbackReader` | none; better results for send and read | direct orders |
 | `Oversight` | none; the worker engine of the daemon uses it | none; `Registry.Inspect` and `Registry.Escalate` |
 
 A runtime that is not reachable gives no capabilities. The web UI then hides the features of that machine.
@@ -90,6 +90,6 @@ The daemon writes one usage row for each model message. A runtime whose harness 
 ## 9. Test
 
 - Record the output of the runtime CLI into `runtime/<name>/testdata/`, as `runtime/orca/testdata/` does. The tests replay it through a fake runner.
-- `runtime/routes_test.go` runs the routes against a small fake runtime. Add a case for each new part.
+- `internal/server/routes_runtimes_test.go` runs the routes against a small fake runtime. Add a case for each new part.
 - Run `go vet ./... && go test ./...`.
 - Manual check: run a second daemon with `OVERSIRE_DAEMON_HOME=<dir>` and its own `serve.port`. Do not test with the installed service.

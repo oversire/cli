@@ -15,7 +15,7 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/term"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/wire"
 )
 
@@ -255,7 +255,7 @@ func (f *feed) run(ctx context.Context, leave func()) {
 }
 
 // Chat opens the chat view of a session. A session from before agent-visor gives its history only.
-func (rt *Runtime) Chat(_ context.Context, s wire.DaemonSession) (term.TurnSource, error) {
+func (rt *Runtime) Chat(_ context.Context, s wire.DaemonSession) (runtime.TurnSource, error) {
 	if !sessionID.MatchString(s.ID) {
 		return nil, fmt.Errorf("The oversire runtime has no session %s.", s.ID)
 	}

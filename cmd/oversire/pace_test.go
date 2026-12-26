@@ -18,8 +18,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/pace"
-	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/wire"
 )
 

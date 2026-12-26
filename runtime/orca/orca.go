@@ -24,7 +24,7 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/internal/session/digest"
-	"github.com/oversire/cli/runtime"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/wire"
 )
 
@@ -175,12 +175,6 @@ func (o *Orca) WithPairing(p *Pairing) *Orca {
 }
 
 func (o *Orca) ID() string { return ID }
-
-// Start is Launch with only the session.
-func (o *Orca) Start(ctx context.Context, ord runtime.Order, r wire.LaunchRequest) (wire.SessionRef, error) {
-	st, err := o.Launch(ctx, ord, r)
-	return st.Session, err
-}
 
 // Launch opens an agent session in the workspace with the request name, then sends the prompt once.
 // A workspace with that name at the repo path is used again. A new workspace gets a fallback shell,

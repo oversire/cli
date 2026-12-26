@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/runtime/orca/orcaws"
 	"github.com/oversire/cli/runtime/orca/orcaws/orcawstest"
-	"github.com/oversire/cli/term"
 	"github.com/oversire/cli/wire"
 )
 
@@ -107,7 +107,7 @@ func pairedOrca(t *testing.T) (*Orca, *orcawstest.Server, *fakeTerminal) {
 	return o, srv, ft
 }
 
-func recv(t *testing.T, ch <-chan term.Chunk) term.Chunk {
+func recv(t *testing.T, ch <-chan runtime.Chunk) runtime.Chunk {
 	t.Helper()
 	select {
 	case c, ok := <-ch:
@@ -118,7 +118,7 @@ func recv(t *testing.T, ch <-chan term.Chunk) term.Chunk {
 	case <-time.After(2 * time.Second):
 		t.Fatal("no chunk")
 	}
-	return term.Chunk{}
+	return runtime.Chunk{}
 }
 
 func TestLiveStream(t *testing.T) {
@@ -135,11 +135,11 @@ func TestLiveStream(t *testing.T) {
 	if c := src.Caps(); c.Source != wire.SourceStream || !c.Writable || !c.Resizable {
 		t.Fatal(c)
 	}
-	snap, chunks, err := src.Attach(ctx, term.Viewport{})
+	snap, chunks, err := src.Attach(ctx, runtime.Viewport{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(snap.Data) != "\x1b[1mhi\x1b[0m" || snap.Size != (term.Viewport{Cols: 80, Rows: 24}) {
+	if string(snap.Data) != "\x1b[1mhi\x1b[0m" || snap.Size != (runtime.Viewport{Cols: 80, Rows: 24}) {
 		t.Fatal(snap)
 	}
 	ft.emit(map[string]any{"type": "data", "chunk": "out\r\n"})
@@ -162,10 +162,10 @@ func TestLiveStream(t *testing.T) {
 	}
 
 	// Take control, then Orca takes the size back.
-	if err := src.Control(ctx, &term.Viewport{Cols: 100, Rows: 30}); err != nil {
+	if err := src.Control(ctx, &runtime.Viewport{Cols: 100, Rows: 30}); err != nil {
 		t.Fatal(err)
 	}
-	if c := recv(t, chunks); c.Resized == nil || *c.Resized != (term.Viewport{Cols: 100, Rows: 30}) {
+	if c := recv(t, chunks); c.Resized == nil || *c.Resized != (runtime.Viewport{Cols: 100, Rows: 30}) {
 		t.Fatal(c)
 	}
 	ft.emit(map[string]any{"type": "fit-override-changed", "mode": "desktop-fit", "cols": 120, "rows": 40})
@@ -207,7 +207,7 @@ func TestLiveDropEndsView(t *testing.T) {
 	o, srv, _ := pairedOrca(t)
 	ctx := context.Background()
 	src, _ := o.Terminal(ctx, wire.DaemonSession{Terminal: "t1"})
-	_, chunks, err := src.Attach(ctx, term.Viewport{})
+	_, chunks, err := src.Attach(ctx, runtime.Viewport{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestLiveDropEndsView(t *testing.T) {
 func TestLiveGoneTerminal(t *testing.T) {
 	o, _, _ := pairedOrca(t)
 	src, _ := o.Terminal(context.Background(), wire.DaemonSession{Terminal: "gone"})
-	if _, _, err := src.Attach(context.Background(), term.Viewport{}); err == nil || !strings.Contains(err.Error(), "terminal_not_found") {
+	if _, _, err := src.Attach(context.Background(), runtime.Viewport{}); err == nil || !strings.Contains(err.Error(), "terminal_not_found") {
 		t.Fatal(err)
 	}
 }
@@ -272,7 +272,7 @@ func TestPairingStates(t *testing.T) {
 	srv.Status = orcaws.Status{ProtocolVersion: 1}
 	for range liveFailures {
 		src, _ := o2.Terminal(ctx, wire.DaemonSession{Terminal: "t1"})
-		if _, _, err := src.Attach(ctx, term.Viewport{}); err == nil {
+		if _, _, err := src.Attach(ctx, runtime.Viewport{}); err == nil {
 			t.Fatal("an old Orca must fail")
 		}
 	}

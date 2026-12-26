@@ -10,7 +10,7 @@ import (
 	agentvisor "github.com/trebi-ai/agent-visor"
 	vorca "github.com/trebi-ai/agent-visor/backend/orca"
 
-	"github.com/oversire/cli/runtime"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/wire"
 )
 

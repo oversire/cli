@@ -30,12 +30,12 @@ import (
 
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/verify/finding"
@@ -309,7 +309,7 @@ func (h sessionHost) read(ctx context.Context, s wire.DaemonSession, p wire.Payl
 		if !h.reg.Has(s.Runtime) {
 			return none, runtime.ErrUnsupported
 		}
-		res, err := h.reg.Do(ctx, wire.WorkOrder{Runtime: s.Runtime, Payload: p})
+		res, err := h.reg.Do(ctx, s.Runtime, runtime.Order{}, p)
 		if res == nil {
 			return none, err
 		}

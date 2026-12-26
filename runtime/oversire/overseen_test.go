@@ -12,7 +12,7 @@ import (
 	agentvisor "github.com/trebi-ai/agent-visor"
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/runtime"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/wire"
 )
 
@@ -61,7 +61,8 @@ func (c turnSink) next(t *testing.T) VisorTurn {
 
 func (f fixture) overseen(t *testing.T, name string) wire.SessionRef {
 	t.Helper()
-	ref, err := f.rt.Start(context.Background(), runtime.Order{ID: "o-" + name}, wire.LaunchRequest{Repo: f.repo, Name: name, Agent: "fake", Prompt: "go", Overseer: "claude-1"})
+	st, err := f.rt.Launch(context.Background(), runtime.Order{ID: "o-" + name}, wire.LaunchRequest{Repo: f.repo, Name: name, Agent: "fake", Prompt: "go", Overseer: "claude-1"})
+	ref := st.Session
 	if err != nil {
 		t.Fatal(err)
 	}

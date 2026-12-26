@@ -10,6 +10,7 @@ import (
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/session/runtime"
 )
 
 // screenLines is the number of screen lines in a screenTail.
@@ -29,7 +30,7 @@ type Screen interface {
 
 // Runtimes runs a sessionSend or sessionRead order in its runtime (runtime.Registry).
 type Runtimes interface {
-	Do(ctx context.Context, runtime, id string, p session.Payload) (*session.WorkOrderResult, error)
+	Do(ctx context.Context, name string, o runtime.Order, p session.Payload) (*session.WorkOrderResult, error)
 }
 
 // Asker sends the text of an ask to a session and waits for the end of the turn.
@@ -210,7 +211,7 @@ func (k *Asker) screenTail(ctx context.Context, s session.DaemonSession) string 
 
 // do runs one order of the ask in the runtime of the session.
 func (k *Asker) do(ctx context.Context, s session.DaemonSession, p session.Payload) (*session.WorkOrderResult, error) {
-	return k.runtimes.Do(ctx, s.Runtime, "ask-"+s.ID, p)
+	return k.runtimes.Do(ctx, s.Runtime, runtime.Order{ID: "ask-" + s.ID}, p)
 }
 
 func tail(s string, n int) string {

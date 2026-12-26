@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/runtime"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/wire"
 )
 
@@ -20,7 +20,7 @@ func TestConformance(t *testing.T) {
 	ctx := context.Background()
 	do := func(step string, p wire.Payload) *wire.WorkOrderResult {
 		t.Helper()
-		res, err := reg.Do(ctx, wire.WorkOrder{ID: "o-" + step, Runtime: ID, Payload: p, ExpiresAt: time.Now().Add(time.Hour)})
+		res, err := reg.Do(ctx, ID, runtime.Order{ID: "o-" + step, ExpiresAt: time.Now().Add(time.Hour)}, p)
 		if err != nil {
 			t.Fatalf("%s: %v", step, err)
 		}

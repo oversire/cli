@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 // slowCat counts the fetches. A fetch waits for gate when gate is set.
@@ -33,19 +33,19 @@ func (c *slowCat) wait(ctx context.Context) error {
 	}
 	return nil
 }
-func (c *slowCat) Repos(ctx context.Context) ([]wire.DaemonRepo, error) {
+func (c *slowCat) Repos(ctx context.Context) ([]session.DaemonRepo, error) {
 	c.repos.Add(1)
 	if err := c.wait(ctx); err != nil {
 		return nil, err
 	}
-	return []wire.DaemonRepo{{ID: "r1", Runtime: "slow", Path: "/r"}}, nil
+	return []session.DaemonRepo{{ID: "r1", Runtime: "slow", Path: "/r"}}, nil
 }
-func (c *slowCat) Workspaces(ctx context.Context) ([]wire.DaemonWorkspace, error) {
+func (c *slowCat) Workspaces(ctx context.Context) ([]session.DaemonWorkspace, error) {
 	n := c.lists.Add(1)
 	if err := c.wait(ctx); err != nil {
 		return nil, err
 	}
-	return []wire.DaemonWorkspace{{ID: "w", Name: string(rune('0' + n)), Runtime: "slow"}}, nil
+	return []session.DaemonWorkspace{{ID: "w", Name: string(rune('0' + n)), Runtime: "slow"}}, nil
 }
 
 // testClock moves only when the test moves it.
@@ -125,7 +125,7 @@ func TestCatalogStoppedCallKeepsTheFetch(t *testing.T) {
 	c := &slowCat{gate: make(chan struct{})}
 	r, _ := clockRegistry(c)
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan wire.DaemonWorkspacesPage)
+	done := make(chan session.DaemonWorkspacesPage)
 	go func() { done <- r.Workspaces(ctx) }()
 	time.Sleep(10 * time.Millisecond)
 	cancel()
@@ -174,13 +174,13 @@ func TestCatalogLaunchAndRemoveClearWorkspaces(t *testing.T) {
 	ctx := context.Background()
 	r.Workspaces(ctx)
 	r.Workspaces(ctx)
-	if _, err := r.Do(ctx, wire.WorkOrder{Runtime: "slow", Payload: wire.LaunchRequest{}}); err != nil {
+	if _, err := r.Do(ctx, "slow", Order{}, session.LaunchRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	if page := r.Workspaces(ctx); c.lists.Load() != 2 || page.Workspaces[0].Name != "2" {
 		t.Fatalf("%d fetches, %+v", c.lists.Load(), page)
 	}
-	if _, err := r.Do(ctx, wire.WorkOrder{Runtime: "slow", Payload: wire.StopPayload{}}); err != nil {
+	if _, err := r.Do(ctx, "slow", Order{}, session.StopPayload{}); err != nil {
 		t.Fatal(err)
 	}
 	r.Workspaces(ctx)
@@ -241,7 +241,7 @@ func TestSharedClearWaits(t *testing.T) {
 	var n atomic.Int64
 	get := func(context.Context) (int, error) { return int(n.Add(1)), nil }
 	ctx := context.Background()
-	s.Get(ctx, "k", get)
+	_, _ = s.Get(ctx, "k", get)
 	clk.add(5 * time.Second)
 	s.Clear("k")
 	if v, _ := s.Get(ctx, "k", get); v != 2 {

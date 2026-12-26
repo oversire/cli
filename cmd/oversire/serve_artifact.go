@@ -59,7 +59,7 @@ func (c *cli) buildArtifacts(ctx context.Context, p *parts) error {
 		return err
 	}
 	// The asker comes before the artifact service: the link of an artifact asks it who can get a message.
-	asker := ask.NewAsker(book, screen, askRuntimes{reg}, time.Now)
+	asker := ask.NewAsker(book, screen, reg, time.Now)
 	// The renderer of an export loads the page from the loopback port of this daemon.
 	artifactSvc, err = artifact.NewService(artifact.Deps{Root: artifactsDir, Store: artStore, Host: artHost, Machine: cfg.Machine(),
 		Home:     func() string { _, home := store.Info(); return home },

@@ -14,8 +14,8 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/store"
-	"github.com/oversire/cli/term"
 	"github.com/oversire/cli/wire"
 )
 
@@ -70,8 +70,8 @@ func (oneSession) Get(id string) (wire.DaemonSession, bool) {
 
 type noChat struct{}
 
-func (noChat) Chat(context.Context, wire.DaemonSession) (term.TurnSource, error) {
-	return nil, term.ErrNoView
+func (noChat) Chat(context.Context, wire.DaemonSession) (runtime.TurnSource, error) {
+	return nil, runtime.ErrNoView
 }
 
 // OVERSIRE-1312: the summary of a session and a question about it, through the actions and the routes.

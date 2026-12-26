@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/oversire/cli/term"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/wire"
 )
 
@@ -37,7 +37,7 @@ type Poll struct {
 }
 
 // Terminal opens the view of an Orca session: live when Orca is paired, else text only. A session with no handle is found by its pane key.
-func (o *Orca) Terminal(ctx context.Context, s wire.DaemonSession) (term.Source, error) {
+func (o *Orca) Terminal(ctx context.Context, s wire.DaemonSession) (runtime.Source, error) {
 	h := s.Terminal
 	if h == "" {
 		ts, err := o.Terminals(ctx)
@@ -46,7 +46,7 @@ func (o *Orca) Terminal(ctx context.Context, s wire.DaemonSession) (term.Source,
 		}
 		i := slices.IndexFunc(ts, func(t Terminal) bool { return t.PaneKey() == s.ID && !t.Orphaned })
 		if i < 0 {
-			return nil, term.ErrNoView
+			return nil, runtime.ErrNoView
 		}
 		h = ts[i].Handle
 	}
@@ -57,8 +57,8 @@ func (o *Orca) Terminal(ctx context.Context, s wire.DaemonSession) (term.Source,
 }
 
 // Chat: an Orca session has a terminal.
-func (o *Orca) Chat(context.Context, wire.DaemonSession) (term.TurnSource, error) {
-	return nil, term.ErrNoView
+func (o *Orca) Chat(context.Context, wire.DaemonSession) (runtime.TurnSource, error) {
+	return nil, runtime.ErrNoView
 }
 
 // StreamState tells if the views are live. With no pairing store, they are text only.
@@ -98,23 +98,23 @@ func (o *Orca) UnpairStream(ctx context.Context) {
 	}
 }
 
-func (p *Poll) Caps() term.Caps {
-	return term.Caps{Source: wire.SourcePoll, Writable: true, Reason: p.reason}
+func (p *Poll) Caps() runtime.Caps {
+	return runtime.Caps{Source: wire.SourcePoll, Writable: true, Reason: p.reason}
 }
 
-func (p *Poll) Control(context.Context, *term.Viewport) error { return term.ErrNoView }
+func (p *Poll) Control(context.Context, *runtime.Viewport) error { return runtime.ErrNoView }
 
-func (p *Poll) Attach(ctx context.Context, _ term.Viewport) (term.Snapshot, <-chan term.Chunk, error) {
+func (p *Poll) Attach(ctx context.Context, _ runtime.Viewport) (runtime.Snapshot, <-chan runtime.Chunk, error) {
 	first, err := p.read(ctx)
 	if err != nil {
-		return term.Snapshot{}, nil, err
+		return runtime.Snapshot{}, nil, err
 	}
-	out := make(chan term.Chunk)
+	out := make(chan runtime.Chunk)
 	go p.loop(ctx, first, out)
 	return first, out, nil
 }
 
-func (p *Poll) loop(ctx context.Context, last term.Snapshot, out chan<- term.Chunk) {
+func (p *Poll) loop(ctx context.Context, last runtime.Snapshot, out chan<- runtime.Chunk) {
 	defer close(out)
 	t := time.NewTicker(p.every)
 	defer t.Stop()
@@ -126,23 +126,23 @@ func (p *Poll) loop(ctx context.Context, last term.Snapshot, out chan<- term.Chu
 		case <-t.C:
 		}
 		snap, err := p.read(ctx)
-		var c term.Chunk
+		var c runtime.Chunk
 		switch {
 		case ctx.Err() != nil:
 			return
 		case gone(err):
-			c = term.Chunk{Ended: "exited"}
+			c = runtime.Chunk{Ended: "exited"}
 		case err != nil:
 			if failures++; failures < pollFailures {
 				continue
 			}
-			c = term.Chunk{Ended: "closed"}
+			c = runtime.Chunk{Ended: "closed"}
 		case bytes.Equal(snap.Data, last.Data):
 			failures = 0
 			continue
 		default:
 			failures, last = 0, snap
-			c = term.Chunk{Repaint: &snap}
+			c = runtime.Chunk{Repaint: &snap}
 		}
 		select {
 		case out <- c:
@@ -161,14 +161,14 @@ func gone(err error) bool {
 }
 
 // read gives the screen as a repaint: home, clear, then the rows. The size is the rows and the widest row.
-func (p *Poll) read(ctx context.Context) (term.Snapshot, error) {
+func (p *Poll) read(ctx context.Context) (runtime.Snapshot, error) {
 	var r struct {
 		Terminal struct {
 			Tail []string `json:"tail"`
 		} `json:"terminal"`
 	}
 	if err := p.o.callInto(ctx, 10*time.Second, &r, "terminal", "read", "--terminal", p.terminal, "--screen"); err != nil {
-		return term.Snapshot{}, err
+		return runtime.Snapshot{}, err
 	}
 	var b strings.Builder
 	b.WriteString("\x1b[H\x1b[2J")
@@ -181,7 +181,7 @@ func (p *Poll) read(ctx context.Context) (term.Snapshot, error) {
 		b.WriteString(row)
 		cols = max(cols, utf8.RuneCountInString(row))
 	}
-	return term.Snapshot{Data: []byte(b.String()), Size: term.Viewport{Cols: cols, Rows: len(r.Terminal.Tail)}}, nil
+	return runtime.Snapshot{Data: []byte(b.String()), Size: runtime.Viewport{Cols: cols, Rows: len(r.Terminal.Tail)}}, nil
 }
 
 // Write types the keys. Return is --enter and Ctrl+C is --interrupt; other bytes go as text.

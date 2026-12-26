@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/runtime"
+	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/wire"
 )
 
@@ -86,7 +86,8 @@ func TestTurnReportsChangedPathsOnce(t *testing.T) {
 	rec := &pathsRecorder{}
 	f.rt.report = rec
 	item := wire.ItemRef{Project: wire.ProjectRef{Account: wire.AccountID{Provider: "plane", ID: "ocral"}, ID: "p1", Key: "APP"}, ID: "i9", Key: "APP-9", URL: "u"}
-	ref, err := f.rt.Start(context.Background(), runtime.Order{ID: "o9"}, wire.LaunchRequest{Repo: f.repo, Item: &item, Agent: "fake", Prompt: "go"})
+	st, err := f.rt.Launch(context.Background(), runtime.Order{ID: "o9"}, wire.LaunchRequest{Repo: f.repo, Item: &item, Agent: "fake", Prompt: "go"})
+	ref := st.Session
 	if err != nil {
 		t.Fatal(err)
 	}
