@@ -14,8 +14,8 @@ import (
 // fakeOrca puts an orca program in the machine. It knows one repository, one workspace with one shell and one
 // agent. The agent works after the first prompt and is done after the next one. findOrca gives this program.
 //
-// A send ends only when no read of the daemon runs. The daemon has a known race: a read that started before a
-// send hides the send, and the next read comes 30 s later.
+// The daemon has a known race: a read that started before a send can hide the send, and the next read comes
+// 30 s later. Thus a send changes the state first. Then it ends only when the read that runs has ended.
 func (m *liveMachine) fakeOrca(t *testing.T) {
 	t.Helper()
 	const script = `#!/bin/sh
@@ -28,7 +28,7 @@ case "$1 $2" in
   "status "*) ok '{"runtime":{"reachable":true}}';;
   "repo list") ok '{"repos":[{"id":"r1","path":"%[3]s","displayName":"app","kind":"git"}]}';;
   "worktree ps")
-    : > "$d/orca-reading"
+    echo ps > "$d/orca-read"
     cards=''
     if [ -e "$d/orca-workspace" ]; then
       agents=''
@@ -40,14 +40,20 @@ case "$1 $2" in
     fi
     ok '{"worktrees":['"$cards"']}';;
   "worktree create") : > "$d/orca-workspace"; ok '{"worktree":{"id":"r1::'"$ws"'","path":"'"$ws"'"}}';;
-  "terminal list") /bin/rm -f "$d/orca-reading"; if [ -e "$d/orca-workspace" ]; then ok '{"terminals":['"$term"']}'; else ok '{"terminals":[]}'; fi;;
+  "terminal list") case "$*" in *--worktree*) ;; *) echo $$ > "$d/orca-read";; esac; if [ -e "$d/orca-workspace" ]; then ok '{"terminals":['"$term"']}'; else ok '{"terminals":[]}'; fi;;
   "terminal create"|"terminal show") ok '{"terminal":'"$term"'}';;
   "terminal wait") ok '{"wait":{"satisfied":true}}';;
   "terminal send")
-    while [ -e "$d/orca-reading" ]; do /bin/sleep 0.01; done
     case "$*" in
       *--wait-submit*)
         if [ -e "$d/orca-agent" ]; then echo done > "$d/orca-agent"; else echo working > "$d/orca-agent"; fi
+        # A read ends when its terminal list exits. The limit is for a read with no terminal list.
+        n=0
+        while [ -e "$d/orca-read" ] && [ $n -lt 200 ]; do
+          p=''; read -r p < "$d/orca-read"
+          case "$p" in ''|ps) ;; *) kill -0 "$p" 2>/dev/null || break;; esac
+          n=$((n+1)); /bin/sleep 0.01
+        done
         ok '{"send":{"prompt":{"stages":["turn_started"]}}}';;
       *) ok '{}';;
     esac;;

@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -153,7 +154,8 @@ func (m *liveMachine) start(t *testing.T) (stop func()) {
 		cancel()
 		select {
 		case err := <-done:
-			if err != nil {
+			// A stop can give context.Canceled: the task that ends first decides the error.
+			if err != nil && !errors.Is(err, context.Canceled) {
 				t.Errorf("daemon: %v", err)
 			}
 		case <-time.After(20 * time.Second):
