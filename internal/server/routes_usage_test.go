@@ -1,4 +1,4 @@
-package events
+package server_test
 
 import (
 	"bytes"
@@ -7,65 +7,143 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/usage"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
+var rowT0 = time.Date(2026, 10, 30, 9, 0, 0, 0, time.UTC)
+
 // qrow makes a usage row with the tokens in and out.
-func qrow(id string, at time.Time, in, out int64, f func(*wire.TokenUsage)) wire.TokenUsage {
-	r := wire.TokenUsage{ID: "claude:" + id, At: at, Machine: "mbp", Harness: "claude", Model: "claude-sonnet-5-5", Session: "s1",
-		Phase: wire.UsageWork, Tokens: wire.TokenCounts{Input: in, Output: out}}
+func qrow(id string, at time.Time, in, out int64, f func(*usage.TokenUsage)) usage.TokenUsage {
+	r := usage.TokenUsage{ID: "claude:" + id, At: at, Machine: "mbp", Harness: "claude", Model: "claude-sonnet-5-5", Session: "s1",
+		Phase: usage.UsageWork, Tokens: usage.TokenCounts{Input: in, Output: out}}
 	if f != nil {
 		f(&r)
 	}
 	return r
 }
 
-func seed(t *testing.T, s *Store, rows ...wire.TokenUsage) {
+func seed(t *testing.T, s *usage.Store, rows ...usage.TokenUsage) {
 	t.Helper()
-	if _, err := s.Usage().AppendUsage(context.Background(), rows); err != nil {
+	if _, err := s.AppendUsage(context.Background(), rows); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func addSpans(t *testing.T, s *Store, rows ...wire.AgentSpan) {
+func addSpans(t *testing.T, s *usage.Store, rows ...usage.AgentSpan) {
 	t.Helper()
-	if _, err := s.Usage().AppendSpans(context.Background(), rows); err != nil {
+	if _, err := s.AppendSpans(context.Background(), rows); err != nil {
 		t.Fatal(err)
 	}
 }
 
 // tspan is a span of the lane (session, subagent) of the main test item.
-func tspan(id string, kind wire.SpanKind, from, to time.Duration, session, subagent, item string) wire.AgentSpan {
-	return wire.AgentSpan{ID: id, Start: t0.Add(from), End: t0.Add(to), Machine: "mini", Harness: "claude", Session: session,
-		Subagent: subagent, Kind: kind, Source: wire.SpanTranscript, Item: item, Phase: wire.UsageWork}
+func tspan(id string, kind usage.SpanKind, from, to time.Duration, session, subagent, item string) usage.AgentSpan {
+	return usage.AgentSpan{ID: id, Start: rowT0.Add(from), End: rowT0.Add(to), Machine: "mini", Harness: "claude", Session: session,
+		Subagent: subagent, Kind: kind, Source: usage.SpanTranscript, Item: item, Phase: usage.UsageWork}
 }
 
 // untiedSpan is a span of session s1 with no item.
-func untiedSpan(id string, from, to time.Duration) wire.AgentSpan {
+func untiedSpan(id string, from, to time.Duration) usage.AgentSpan {
 	r := srow(id, from, to)
 	r.Item = ""
 	return r
 }
 
-// openTicking is open with a clock that moves 1 ms on each read, so that each tie row has its own id.
-func openTicking(t *testing.T) *Store {
+// openRows makes a usage store on new files.
+func openRows(t *testing.T) *usage.Store {
+	t.Helper()
+	s, _ := openLog(t, func() time.Time { return rowT0.Add(time.Hour) })
+	return s
+}
+
+// openTicking is openRows with a clock that moves 1 ms on each read, so that each tie row has its own id.
+func openTicking(t *testing.T) (*usage.Store, *event.Log) {
 	t.Helper()
 	var mu sync.Mutex
-	now := t0.Add(time.Hour)
-	return openClock(t, func() time.Time {
+	now := rowT0.Add(time.Hour)
+	return openLog(t, func() time.Time {
 		mu.Lock()
 		defer mu.Unlock()
 		now = now.Add(time.Millisecond)
 		return now
 	})
 }
+
+func openLog(t *testing.T, clock func() time.Time) (*usage.Store, *event.Log) {
+	t.Helper()
+	ctx, dir := context.Background(), t.TempDir()
+	file := func(name string) *store.DB {
+		db, err := store.Open(ctx, filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+		return db
+	}
+	core := file("core.db")
+	log, err := event.New(ctx, core)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := usage.NewStore(ctx, core, file("telemetry.db"), log, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, log
+}
+
+func urow(id string, at time.Time) usage.TokenUsage {
+	return usage.TokenUsage{ID: id, At: at, Machine: "mbp", Harness: "claude", Model: "claude-opus-5-5", Session: "s1",
+		Phase: usage.UsageWork, Tokens: usage.TokenCounts{Input: 10, Output: 5}}
+}
+
+func srow(id string, from, to time.Duration) usage.AgentSpan {
+	return usage.AgentSpan{ID: id, Start: rowT0.Add(from), End: rowT0.Add(to), Machine: "mbp", Harness: "claude", Session: "s1",
+		Kind: usage.SpanMachine, Sub: "test", Name: "go test", Source: usage.SpanTranscript, Turn: 2, Item: "OVERSIRE-859"}
+}
+
+func spanIDs(spans []usage.AgentSpan) string {
+	ids := make([]string, len(spans))
+	for i, s := range spans {
+		ids[i] = s.ID
+	}
+	return strings.Join(ids, ",")
+}
+
+// usageMux serves the usage routes of s for the group h.
+func usageMux(rt *server.UsageRoutes, h server.RowHomes) *http.ServeMux {
+	mux := http.NewServeMux()
+	for _, r := range rt.Routes(server.NewRowForward(h, http.DefaultClient)) {
+		mux.HandleFunc(r.Pattern, r.Handle)
+	}
+	return mux
+}
+
+func rowRoutes(s *usage.Store) *server.UsageRoutes {
+	return server.NewUsageRoutes(s, nil, nil, "mbp", "fritz")
+}
+
+// serveAs serves the routes on home with a fixed caller.
+func serveAs(t *testing.T, s *usage.Store, c server.Caller) *httptest.Server {
+	mux := usageMux(rowRoutes(s), fakeHome{self: true})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		mux.ServeHTTP(w, req.WithContext(server.WithCaller(req.Context(), c)))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+var daemonCaller = server.Caller{DeviceID: "d1", Kind: string(fleet.DeviceDaemon), Machine: "mba"}
 
 type fakeHome struct {
 	base, token string
@@ -76,14 +154,13 @@ func (f fakeHome) HomeEndpoint() (string, string, bool) { return f.base, f.token
 
 func (f fakeHome) Info() (string, string) { return "g1", "mba" }
 
-func usageServer(t *testing.T, s *Store, h UsageHome, header string) *httptest.Server {
-	mux := http.NewServeMux()
-	for _, r := range NewRoutes(s, nil).WithHome(h).Routes() {
-		mux.HandleFunc(r.Pattern, r.Handle)
-	}
+func (f fakeHome) Self() fleet.GroupMember { return fleet.GroupMember{Machine: "mini"} }
+
+func usageServer(t *testing.T, s *usage.Store, h server.RowHomes, header string) *httptest.Server {
+	mux := usageMux(rowRoutes(s), h)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if header != "" {
-			req.Header.Set(usageForwardedHeader, header)
+			req.Header.Set(server.ForwardedHeader, header)
 		}
 		mux.ServeHTTP(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true})))
 	}))
@@ -91,14 +168,14 @@ func usageServer(t *testing.T, s *Store, h UsageHome, header string) *httptest.S
 	return srv
 }
 
-func getUsage(t *testing.T, base, query string) (int, wire.TokenUsagePage) {
+func getUsage(t *testing.T, base, query string) (int, usage.TokenUsagePage) {
 	t.Helper()
 	resp, err := http.Get(base + "/v1/usage?" + query)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	var p wire.TokenUsagePage
+	var p usage.TokenUsagePage
 	_ = json.NewDecoder(resp.Body).Decode(&p)
 	return resp.StatusCode, p
 }
@@ -109,44 +186,44 @@ type fakeCoster struct {
 	groups int
 }
 
-func (f *fakeCoster) Cost(_ context.Context, cells []usage.UsageCell, groups int) (wire.UsageCost, []wire.UsageCost, error) {
+func (f *fakeCoster) Cost(_ context.Context, cells []usage.UsageCell, groups int) (usage.UsageCost, []usage.UsageCost, error) {
 	f.calls++
 	f.cells, f.groups = cells, groups
-	by := make([]wire.UsageCost, groups)
+	by := make([]usage.UsageCost, groups)
 	for i := range by {
 		by[i].USD = float64(i + 1)
 	}
-	return wire.UsageCost{USD: 100}, by, nil
+	return usage.UsageCost{USD: 100}, by, nil
 }
 
 func TestUsageRowsRouteRefusesApp(t *testing.T) {
-	body, _ := json.Marshal(wire.TokenUsageAppend{Rows: []wire.TokenUsage{urow("claude:m1", t0)}})
+	body, _ := json.Marshal(usage.TokenUsageAppend{Rows: []usage.TokenUsage{urow("claude:m1", rowT0)}})
 	for name, c := range map[string]server.Caller{
 		"loopback": {Loopback: true},
-		"app":      {DeviceID: "a1", Kind: string(wire.DeviceApp)},
+		"app":      {DeviceID: "a1", Kind: string(fleet.DeviceApp)},
 		"none":     {},
 	} {
-		srv := serveAs(t, open(t), c)
+		srv := serveAs(t, openRows(t), c)
 		resp, err := http.Post(srv.URL+"/v1/usage/rows", "application/json", strings.NewReader(string(body)))
 		if err != nil || resp.StatusCode != http.StatusForbidden {
 			t.Errorf("%s: %v %v", name, resp, err)
 		}
 	}
-	s := open(t)
+	s := openRows(t)
 	srv := serveAs(t, s, daemonCaller)
 	resp, err := http.Post(srv.URL+"/v1/usage/rows", "application/json", strings.NewReader(string(body)))
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("daemon: %v %v", resp, err)
 	}
-	var res wire.TokenUsageAppendResult
-	json.NewDecoder(resp.Body).Decode(&res)
+	var res usage.TokenUsageAppendResult
+	_ = json.NewDecoder(resp.Body).Decode(&res)
 	if res.Accepted != 1 || res.Head != 1 {
 		t.Fatalf("%+v", res)
 	}
 	if resp, _ := http.Post(srv.URL+"/v1/usage/rows", "application/json", strings.NewReader(`{"rows":[{"id":"bad"}]}`)); resp.StatusCode != 400 {
 		t.Fatalf("bad row %d", resp.StatusCode)
 	}
-	over := wire.TokenUsageAppend{Rows: make([]wire.TokenUsage, wire.MaxUsageAppend+1)}
+	over := usage.TokenUsageAppend{Rows: make([]usage.TokenUsage, usage.MaxUsageAppend+1)}
 	b, _ := json.Marshal(over)
 	if resp, _ := http.Post(srv.URL+"/v1/usage/rows", "application/json", strings.NewReader(string(b))); resp.StatusCode != 413 {
 		t.Fatalf("too many %d", resp.StatusCode)
@@ -154,54 +231,51 @@ func TestUsageRowsRouteRefusesApp(t *testing.T) {
 }
 
 func TestSpanRowsRouteRefusesApp(t *testing.T) {
-	body, _ := json.Marshal(wire.AgentSpanAppend{Rows: []wire.AgentSpan{srow("claude:t1", 0, time.Second)}})
+	body, _ := json.Marshal(usage.AgentSpanAppend{Rows: []usage.AgentSpan{srow("claude:t1", 0, time.Second)}})
 	for name, c := range map[string]server.Caller{
 		"loopback": {Loopback: true},
-		"app":      {DeviceID: "a1", Kind: string(wire.DeviceApp)},
+		"app":      {DeviceID: "a1", Kind: string(fleet.DeviceApp)},
 		"none":     {},
 	} {
-		srv := serveAs(t, open(t), c)
+		srv := serveAs(t, openRows(t), c)
 		resp, err := http.Post(srv.URL+"/v1/spans/rows", "application/json", strings.NewReader(string(body)))
 		if err != nil || resp.StatusCode != http.StatusForbidden {
 			t.Errorf("%s: %v %v", name, resp, err)
 		}
 	}
-	srv := serveAs(t, open(t), daemonCaller)
+	srv := serveAs(t, openRows(t), daemonCaller)
 	resp, err := http.Post(srv.URL+"/v1/spans/rows", "application/json", strings.NewReader(string(body)))
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("daemon: %v %v", resp, err)
 	}
-	var res wire.AgentSpanAppendResult
-	json.NewDecoder(resp.Body).Decode(&res)
+	var res usage.AgentSpanAppendResult
+	_ = json.NewDecoder(resp.Body).Decode(&res)
 	if res.Accepted != 1 || res.Head != 1 {
 		t.Fatalf("%+v", res)
 	}
 	if resp, _ := http.Post(srv.URL+"/v1/spans/rows", "application/json", strings.NewReader(`{"rows":[{"id":"bad"}]}`)); resp.StatusCode != 400 {
 		t.Fatalf("bad row %d", resp.StatusCode)
 	}
-	over := wire.AgentSpanAppend{Rows: make([]wire.AgentSpan, wire.MaxSpanAppend+1)}
+	over := usage.AgentSpanAppend{Rows: make([]usage.AgentSpan, usage.MaxSpanAppend+1)}
 	b, _ := json.Marshal(over)
 	if resp, _ := http.Post(srv.URL+"/v1/spans/rows", "application/json", strings.NewReader(string(b))); resp.StatusCode != 413 {
 		t.Fatalf("too many %d", resp.StatusCode)
 	}
 	resp, err = http.Get(srv.URL + "/v1/spans/rows?after=0")
-	var page wire.AgentSpanRowsPage
+	var page usage.AgentSpanRowsPage
 	if err != nil || json.NewDecoder(resp.Body).Decode(&page) != nil || spanIDs(page.Rows) != "claude:t1" {
 		t.Fatalf("rows %+v %v", page, err)
 	}
 }
 
 func TestUsageRouteForwardsToHome(t *testing.T) {
-	homeStore, member := open(t), open(t)
-	seed(t, homeStore, qrow("h", t0, 7, 0, nil))
-	seed(t, member, qrow("m", t0, 1, 0, nil))
+	homeStore, member := openRows(t), openRows(t)
+	seed(t, homeStore, qrow("h", rowT0, 7, 0, nil))
+	seed(t, member, qrow("m", rowT0, 1, 0, nil))
 	var gotAuth, gotFwd, gotQuery string
-	homeMux := http.NewServeMux()
-	for _, r := range NewRoutes(homeStore, nil).WithHome(fakeHome{self: true}).Routes() {
-		homeMux.HandleFunc(r.Pattern, r.Handle)
-	}
+	homeMux := usageMux(rowRoutes(homeStore), fakeHome{self: true})
 	homeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		gotAuth, gotFwd, gotQuery = req.Header.Get("Authorization"), req.Header.Get(usageForwardedHeader), req.URL.RawQuery
+		gotAuth, gotFwd, gotQuery = req.Header.Get("Authorization"), req.Header.Get(server.ForwardedHeader), req.URL.RawQuery
 		homeMux.ServeHTTP(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true})))
 	}))
 	defer homeSrv.Close()
@@ -215,6 +289,12 @@ func TestUsageRouteForwardsToHome(t *testing.T) {
 	homeSrv.Close()
 	if code, _ := getUsage(t, srv.URL, ""); code != http.StatusServiceUnavailable {
 		t.Fatalf("offline gave %d", code)
+	}
+
+	var refused map[string]string
+	lost := usageServer(t, member, fakeHome{base: "http://home.invalid", token: "t"}, "")
+	if code := getJSON(t, lost.URL+"/v1/usage", &refused); code != http.StatusBadGateway || refused["error"] != "This machine cannot reach mba (home)." {
+		t.Fatalf("no route gave %d %v", code, refused)
 	}
 
 	// A forwarded request that reaches a member is a loop.
@@ -233,13 +313,10 @@ func TestUsageRouteForwardsToHome(t *testing.T) {
 }
 
 func TestUsageRouteCost(t *testing.T) {
-	s := open(t)
-	seed(t, s, qrow("a", t0, 7, 0, nil))
-	mux := http.NewServeMux()
+	s := openRows(t)
+	seed(t, s, qrow("a", rowT0, 7, 0, nil))
 	fc := &fakeCoster{}
-	for _, r := range NewRoutes(s, nil).WithHome(fakeHome{self: true}).WithCoster(fc).Routes() {
-		mux.HandleFunc(r.Pattern, r.Handle)
-	}
+	mux := usageMux(server.NewUsageRoutes(s, nil, fc, "mbp", "fritz"), fakeHome{self: true})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	q := "since=2026-01-01&until=2027-01-01"
@@ -252,13 +329,11 @@ func TestUsageRouteCost(t *testing.T) {
 }
 
 func TestTieRouteForwardsToHome(t *testing.T) {
-	homeStore, member := openTicking(t), open(t)
+	homeStore, homeLog := openTicking(t)
+	member := openRows(t)
 	addSpans(t, homeStore, untiedSpan("claude:a", 0, time.Minute))
 	var gotBody, gotAgent, gotVia, gotType string
-	homeMux := http.NewServeMux()
-	for _, r := range NewRoutes(homeStore, nil).WithHome(fakeHome{self: true}).WithMachine("mba", "fritz").Routes() {
-		homeMux.HandleFunc(r.Pattern, r.Handle)
-	}
+	homeMux := usageMux(server.NewUsageRoutes(homeStore, nil, nil, "mba", "fritz"), fakeHome{self: true})
 	homeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.Method == http.MethodPost {
 			b, _ := io.ReadAll(req.Body)
@@ -266,18 +341,15 @@ func TestTieRouteForwardsToHome(t *testing.T) {
 				req.Header.Get("Content-Type")
 			req.Body = io.NopCloser(bytes.NewReader(b))
 		}
-		caller := server.Caller{DeviceID: "d1", Kind: string(wire.DeviceDaemon), Machine: "mini"}
+		caller := server.Caller{DeviceID: "d1", Kind: string(fleet.DeviceDaemon), Machine: "mini"}
 		homeMux.ServeHTTP(w, req.WithContext(server.WithCaller(req.Context(), caller)))
 	}))
 	defer homeSrv.Close()
-	memberServer := func(h UsageHome, fwd string) *httptest.Server {
-		mux := http.NewServeMux()
-		for _, r := range NewRoutes(member, nil).WithHome(h).WithMachine("mini", "fritz").Routes() {
-			mux.HandleFunc(r.Pattern, r.Handle)
-		}
+	memberServer := func(h server.RowHomes, fwd string) *httptest.Server {
+		mux := usageMux(server.NewUsageRoutes(member, nil, nil, "mini", "fritz"), h)
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			if fwd != "" {
-				req.Header.Set(usageForwardedHeader, fwd)
+				req.Header.Set(server.ForwardedHeader, fwd)
 			}
 			mux.ServeHTTP(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true})))
 		}))
@@ -286,7 +358,7 @@ func TestTieRouteForwardsToHome(t *testing.T) {
 	}
 	srv := memberServer(fakeHome{base: homeSrv.URL, token: "tok"}, "")
 	body := `{"item":"OVERSIRE-900","session":"s1"}`
-	post := func(base string) (int, wire.AgentSpanTieResult) {
+	post := func(base string) (int, usage.AgentSpanTieResult) {
 		req, _ := http.NewRequest(http.MethodPost, base+"/v1/spans/ties", bytes.NewBufferString(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set(server.AgentHeader, "claude/s2")
@@ -295,19 +367,20 @@ func TestTieRouteForwardsToHome(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer resp.Body.Close()
-		var res wire.AgentSpanTieResult
-		json.NewDecoder(resp.Body).Decode(&res)
+		var res usage.AgentSpanTieResult
+		_ = json.NewDecoder(resp.Body).Decode(&res)
 		return resp.StatusCode, res
 	}
 	code, res := post(srv.URL)
 	if code != 200 || res.Spans != 1 || gotBody != body || gotAgent != "claude/s2" || gotVia != "cli@mini" || gotType != "application/json" {
 		t.Fatalf("%d %+v %q %q %q %q", code, res, gotBody, gotAgent, gotVia, gotType)
 	}
-	page, _ := homeStore.QueryAll(context.Background(), wire.EventQuery{Kinds: []string{"item.time_tied"}})
-	if len(page.Events) != 1 || page.Events[0].Actor != "claude/s2" || page.Events[0].Via != "cli@mini" || page.Events[0].Machine != "mini" {
-		t.Fatalf("%+v", page.Events)
+	page, err := homeLog.Page(context.Background(), event.Query{WithItem: true, Kinds: []string{"item.time_tied"}})
+	if err != nil || len(page.Rows) != 1 || page.Rows[0].Actor.Name != "claude/s2" || page.Rows[0].Actor.Via != "cli@mini" ||
+		page.Rows[0].Machine != "mini" {
+		t.Fatalf("%+v %v", page.Rows, err)
 	}
-	var untied wire.AgentUntiedPage
+	var untied usage.AgentUntiedPage
 	if code := getJSON(t, srv.URL+"/v1/spans/untied", &untied); code != 200 || len(untied.Sessions) != 0 {
 		t.Fatalf("untied %d %+v", code, untied)
 	}

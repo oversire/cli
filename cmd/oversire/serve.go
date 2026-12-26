@@ -169,6 +169,7 @@ type parts struct {
 	// buildPrices
 	pricesBook  *prices.Book
 	eventRoutes *events.Routes
+	usageRoutes *webserver.UsageRoutes
 
 	// buildBindings
 	bindings *binding.Index

@@ -8,6 +8,7 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/events"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/prices"
 	"github.com/oversire/cli/usage"
 )
@@ -26,13 +27,12 @@ func (c *cli) buildUsageCapture(ctx context.Context, p *parts) error {
 	return nil
 }
 
-// buildPrices builds the price book and the event routes, which use its costs.
+// buildPrices builds the price book, the event routes and the usage routes, which use its costs.
 func (c *cli) buildPrices(ctx context.Context, p *parts) error {
-	cfg, capt, rows, oplog, store, accDefs := p.cfg, p.capt, p.rows, p.oplog, p.store, p.accDefs
+	cfg, capt, rows, oplog, accDefs := p.cfg, p.capt, p.rows, p.oplog, p.accDefs
 	accLedger, agentCatalog, device := p.accLedger, p.agentCatalog, p.device
 	pricesBook := prices.NewBook(oplog, accDefs, agentCatalog, rows.Usage(), accLedger, capt, func() *time.Location { return time.Local }, time.Now, device)
-	eventRoutes := events.NewRoutes(rows, c.log).WithHome(store).WithAccountLinks(accLedger).WithCoster(pricesBook).
-		WithMachine(cfg.Machine(), capt.Human())
-	p.pricesBook, p.eventRoutes = pricesBook, eventRoutes
+	p.pricesBook, p.eventRoutes = pricesBook, events.NewRoutes(rows, c.log)
+	p.usageRoutes = webserver.NewUsageRoutes(rows.Usage(), accLedger, pricesBook, cfg.Machine(), capt.Human())
 	return nil
 }

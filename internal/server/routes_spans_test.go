@@ -1,4 +1,4 @@
-package events
+package server_test
 
 import (
 	"encoding/json"
@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/usage"
 )
 
 func getJSON(t *testing.T, url string, out any) int {
@@ -25,27 +25,24 @@ func getJSON(t *testing.T, url string, out any) int {
 }
 
 func TestItemTimeRouteForwardsToHome(t *testing.T) {
-	homeStore, member := open(t), open(t)
-	addSpans(t, homeStore, tspan("claude:h", wire.SpanModel, 0, 7*time.Second, "s1", "", "OVERSIRE-5"))
-	addSpans(t, member, tspan("claude:m", wire.SpanModel, 0, time.Second, "s1", "", "OVERSIRE-5"))
+	homeStore, member := openRows(t), openRows(t)
+	addSpans(t, homeStore, tspan("claude:h", usage.SpanModel, 0, 7*time.Second, "s1", "", "OVERSIRE-5"))
+	addSpans(t, member, tspan("claude:m", usage.SpanModel, 0, time.Second, "s1", "", "OVERSIRE-5"))
 	var gotAuth, gotFwd, gotQuery string
-	homeMux := http.NewServeMux()
-	for _, r := range NewRoutes(homeStore, nil).WithHome(fakeHome{self: true}).Routes() {
-		homeMux.HandleFunc(r.Pattern, r.Handle)
-	}
+	homeMux := usageMux(rowRoutes(homeStore), fakeHome{self: true})
 	homeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		gotAuth, gotFwd, gotQuery = req.Header.Get("Authorization"), req.Header.Get(usageForwardedHeader), req.URL.RawQuery
+		gotAuth, gotFwd, gotQuery = req.Header.Get("Authorization"), req.Header.Get(server.ForwardedHeader), req.URL.RawQuery
 		homeMux.ServeHTTP(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true})))
 	}))
 	defer homeSrv.Close()
 	srv := usageServer(t, member, fakeHome{base: homeSrv.URL, token: "tok"}, "")
 
-	var p wire.AgentTimePage
+	var p usage.AgentTimePage
 	if code := getJSON(t, srv.URL+"/v1/items/OVERSIRE-5/time?agent=main", &p); code != 200 || p.Total.Model != 7000 ||
 		gotAuth != "Bearer tok" || gotFwd == "" || gotQuery != "agent=main" {
 		t.Fatalf("time %d %+v %q %q %q", code, p.Total, gotAuth, gotFwd, gotQuery)
 	}
-	var sp wire.AgentSpanPage
+	var sp usage.AgentSpanPage
 	if code := getJSON(t, srv.URL+"/v1/items/OVERSIRE-5/spans", &sp); code != 200 || len(sp.Spans) != 1 || sp.Spans[0].ID != "claude:h" {
 		t.Fatalf("spans %d %+v", code, sp)
 	}
@@ -76,17 +73,17 @@ func TestItemTimeRouteForwardsToHome(t *testing.T) {
 }
 
 func TestItemSpansRoutePages(t *testing.T) {
-	s := open(t)
-	addSpans(t, s, tspan("claude:c", wire.SpanModel, 20*time.Second, 21*time.Second, "s1", "", "OVERSIRE-5"),
-		tspan("claude:a", wire.SpanModel, 0, time.Second, "s1", "", "OVERSIRE-5"),
-		tspan("claude:b", wire.SpanModel, 10*time.Second, 11*time.Second, "s1", "", "OVERSIRE-5"),
-		tspan("claude:z", wire.SpanModel, 0, time.Second, "s1", "", "OVERSIRE-6"))
+	s := openRows(t)
+	addSpans(t, s, tspan("claude:c", usage.SpanModel, 20*time.Second, 21*time.Second, "s1", "", "OVERSIRE-5"),
+		tspan("claude:a", usage.SpanModel, 0, time.Second, "s1", "", "OVERSIRE-5"),
+		tspan("claude:b", usage.SpanModel, 10*time.Second, 11*time.Second, "s1", "", "OVERSIRE-5"),
+		tspan("claude:z", usage.SpanModel, 0, time.Second, "s1", "", "OVERSIRE-6"))
 	srv := usageServer(t, s, fakeHome{self: true}, "")
-	var p wire.AgentSpanPage
+	var p usage.AgentSpanPage
 	if code := getJSON(t, srv.URL+"/v1/items/OVERSIRE-5/spans?limit=2", &p); code != 200 || !p.More || spanIDs(p.Spans) != "claude:a,claude:c" || p.Next != 2 {
 		t.Fatalf("first %d %+v", code, p)
 	}
-	p = wire.AgentSpanPage{}
+	p = usage.AgentSpanPage{}
 	if code := getJSON(t, srv.URL+"/v1/items/OVERSIRE-5/spans?limit=2&after=2", &p); code != 200 || p.More || spanIDs(p.Spans) != "claude:b" {
 		t.Fatalf("next %d %+v", code, p)
 	}

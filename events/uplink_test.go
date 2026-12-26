@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/obs"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/usage"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -33,10 +34,11 @@ func spanIDs(spans []wire.AgentSpan) string {
 	return strings.Join(ids, ",")
 }
 
-// serveAs serves the routes with a fixed caller.
+// serveAs serves the event routes and the usage routes with a fixed caller.
 func serveAs(t *testing.T, s *Store, c server.Caller) *httptest.Server {
 	mux := http.NewServeMux()
-	for _, r := range NewRoutes(s, nil).Routes() {
+	rowRoutes := webserver.NewUsageRoutes(s.Usage(), nil, nil, "mbp", "fritz")
+	for _, r := range append(NewRoutes(s, nil).Routes(), rowRoutes.Routes(webserver.NewRowForward(&home{self: true}, http.DefaultClient))...) {
 		mux.HandleFunc(r.Pattern, r.Handle)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

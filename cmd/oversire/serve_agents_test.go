@@ -12,12 +12,12 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/agent/accountimport"
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/fleet"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/prices"
 	"github.com/oversire/cli/store"
@@ -79,7 +79,7 @@ func agentActions(t *testing.T) *action.Book {
 	book := action.NewBook(action.Options{Machine: "mbp", Log: log})
 	imports := accountimport.NewImporter(noImport{}, os.UserHomeDir, exec.LookPath)
 	addAgentActions(book, self, catalog, defs, agentaccount.NewDesk(nil, ledger, nil, nil, nil, nil), ledger, imports,
-		prices.NewBook(oplog, defs, catalog, rows.Usage(), ledger, noRows{}, nil, nil, self), events.NewRoutes(rows, log).WithMachine("mbp", "Sam"))
+		prices.NewBook(oplog, defs, catalog, rows.Usage(), ledger, noRows{}, nil, nil, self), webserver.NewUsageRoutes(rows.Usage(), nil, nil, "mbp", "Sam"))
 	return book
 }
 

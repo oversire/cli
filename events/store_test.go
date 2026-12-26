@@ -20,6 +20,7 @@ import (
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -216,6 +217,10 @@ type home struct {
 }
 
 func (h *home) HomeEndpoint() (string, string, bool) { return h.base, "tok", h.self }
+
+func (h *home) Info() (string, string) { return "g1", "mba" }
+
+func (h *home) Self() fleet.GroupMember { return fleet.GroupMember{} }
 
 // flaky fails the first n requests.
 type flaky struct {
