@@ -506,16 +506,9 @@ func (t *tracker) Items(ctx context.Context, p wire.ProjectRef, since time.Time,
 		return t.newestItems(ctx, r, p, since, limit)
 	}
 
-	var closed map[string]bool
-	states, err := t.Statuses(ctx, p)
-	if err != nil && stops(ctx, err) {
+	closed, err := t.closedStates(ctx, p)
+	if err != nil {
 		return nil, err
-	}
-	if len(states) > 0 {
-		closed = map[string]bool{}
-		for _, s := range states {
-			closed[s.ID] = s.Group == "completed" || s.Group == "cancelled"
-		}
 	}
 	want := wanted(index, closed, since, limit)
 	nodes := newTree(index)
@@ -526,66 +519,52 @@ func (t *tracker) Items(ctx context.Context, p wire.ProjectRef, since time.Time,
 	}
 
 	full := len(previous) == 0 || !t.fresh(fullAt, fullEvery)
-	if !full {
-		need, depth := map[string]bool{}, 0
-		for n, s := range want {
-			if prev, ok := previous[s.ID]; ok && !s.ActivityAt.IsZero() && prev.ActivityAt.Equal(s.ActivityAt) {
-				l.items = append(l.items, prev)
-				continue
-			}
-			need[s.ID] = true
-			depth = n + listExtra // changed items have the newest activity, so they are near the top
-		}
-		if err := l.load(ctx, need, depth); err != nil {
-			return nil, err
-		}
+	if full {
+		loaded, err = l.loadAll(ctx, nodes, loaded, max(len(index), limit))
 	} else {
-		ids := nodes.complete(loaded)
-		maps.DeleteFunc(ids, func(id string, _ bool) bool { return l.pending[id] })
-		if err := l.fromList(ctx, ids, max(len(index), limit)); err != nil {
-			return nil, err
-		}
-		if err := l.load(ctx, l.missing(ids), 0); err != nil {
-			return nil, err
-		}
-		loaded = ids
+		err = l.loadChanged(ctx, want)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := l.loadTree(ctx, nodes, loaded); err != nil {
+		return nil, err
 	}
 
-	// The parents and the sub-items of the loaded items. An item that did not change stays.
-	need := map[string]bool{}
-	for id := range nodes.complete(loaded) {
-		if loaded[id] {
-			continue
-		}
-		if prev, ok := previous[id]; ok && prev.ActivityAt.Equal(nodes.byID[id].ActivityAt) {
-			l.items = append(l.items, prev)
-		} else {
-			need[id] = true
-		}
-	}
-	if err := l.load(ctx, need, maxTree); err != nil {
-		if stops(ctx, err) {
-			return nil, err
-		}
-		for id := range need {
-			l.keep(id)
-		}
-	}
-
-	var members map[string][]string
-	t.with(p.ID, func(s *project) { members = s.members })
 	out := newestByID(l.items)
-	for i := range out {
-		out[i].EpicID, out[i].OtherEpicIDs = "", nil
-		if m := members[out[i].ID]; len(m) > 0 {
-			out[i].EpicID = m[0]
-			if len(m) > 1 {
-				out[i].OtherEpicIDs = slices.Clone(m[1:])
-			}
-		}
-	}
+	t.setEpics(p.ID, out)
 	t.keepItems(p.ID, out, full)
 	return out, nil
+}
+
+// closedStates tells for each state if it is closed. nil: the states are not known.
+func (t *tracker) closedStates(ctx context.Context, p wire.ProjectRef) (map[string]bool, error) {
+	states, err := t.Statuses(ctx, p)
+	if err != nil && stops(ctx, err) {
+		return nil, err
+	}
+	if len(states) == 0 {
+		return nil, nil
+	}
+	closed := map[string]bool{}
+	for _, s := range states {
+		closed[s.ID] = s.Group == "completed" || s.Group == "cancelled"
+	}
+	return closed, nil
+}
+
+func (t *tracker) setEpics(projectID string, items []provider.Item) {
+	var members map[string][]string
+	t.with(projectID, func(s *project) { members = s.members })
+	for i := range items {
+		items[i].EpicID, items[i].OtherEpicIDs = "", nil
+		if m := members[items[i].ID]; len(m) > 0 {
+			items[i].EpicID = m[0]
+			if len(m) > 1 {
+				items[i].OtherEpicIDs = slices.Clone(m[1:])
+			}
+		}
+	}
 }
 
 // newestItems is the read with no index. It gives no epics.
@@ -653,6 +632,57 @@ func (l *loader) missing(ids map[string]bool) map[string]bool {
 	out := maps.Clone(ids)
 	maps.DeleteFunc(out, func(id string, _ bool) bool { return l.listed[id] })
 	return out
+}
+
+// loadAll reads the wanted items and their trees from the list. It gives the ids that it loaded.
+func (l *loader) loadAll(ctx context.Context, nodes tree, wanted map[string]bool, depth int) (map[string]bool, error) {
+	ids := nodes.complete(wanted)
+	maps.DeleteFunc(ids, func(id string, _ bool) bool { return l.pending[id] })
+	if err := l.fromList(ctx, ids, depth); err != nil {
+		return nil, err
+	}
+	if err := l.load(ctx, l.missing(ids), 0); err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+// loadChanged loads each wanted item that changed. Another one stays as it is.
+func (l *loader) loadChanged(ctx context.Context, want []provider.ItemStub) error {
+	need, depth := map[string]bool{}, 0
+	for n, s := range want {
+		if prev, ok := l.previous[s.ID]; ok && !s.ActivityAt.IsZero() && prev.ActivityAt.Equal(s.ActivityAt) {
+			l.items = append(l.items, prev)
+			continue
+		}
+		need[s.ID] = true
+		depth = n + listExtra // changed items have the newest activity, so they are near the top
+	}
+	return l.load(ctx, need, depth)
+}
+
+// loadTree adds the parents and the sub-items of the loaded items. An item that did not change stays.
+func (l *loader) loadTree(ctx context.Context, nodes tree, loaded map[string]bool) error {
+	need := map[string]bool{}
+	for id := range nodes.complete(loaded) {
+		if loaded[id] {
+			continue
+		}
+		if prev, ok := l.previous[id]; ok && prev.ActivityAt.Equal(nodes.byID[id].ActivityAt) {
+			l.items = append(l.items, prev)
+		} else {
+			need[id] = true
+		}
+	}
+	if err := l.load(ctx, need, maxTree); err != nil {
+		if stops(ctx, err) {
+			return err
+		}
+		for id := range need {
+			l.keep(id)
+		}
+	}
+	return nil
 }
 
 // fromList reads the newest list until it has all ids, up to depth rows.

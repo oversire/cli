@@ -69,27 +69,9 @@ func (c canceled) Close() error {
 
 // send makes one call. out can be nil.
 func (a *api) send(ctx context.Context, method, path string, query url.Values, body, out any) error {
-	address := a.host + path
-	if len(query) > 0 {
-		address += "?" + query.Encode()
-	}
-	var payload io.Reader
-	if body != nil {
-		data, err := json.Marshal(body)
-		if err != nil {
-			return err
-		}
-		payload = bytes.NewReader(data)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, address, payload)
+	req, err := a.request(ctx, method, path, query, body)
 	if err != nil {
-		return provider.Transport(err)
-	}
-	req.Header.Set("X-Api-Key", a.token)
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "oversire")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		return err
 	}
 	resp, err := a.http.Do(req)
 	if err != nil {
@@ -100,6 +82,37 @@ func (a *api) send(ctx context.Context, method, path string, query url.Values, b
 		return provider.Transport(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	return a.answer(req, resp, out)
+}
+
+func (a *api) request(ctx context.Context, method, path string, query url.Values, body any) (*http.Request, error) {
+	address := a.host + path
+	if len(query) > 0 {
+		address += "?" + query.Encode()
+	}
+	var payload io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		payload = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, address, payload)
+	if err != nil {
+		return nil, provider.Transport(err)
+	}
+	req.Header.Set("X-Api-Key", a.token)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "oversire")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return req, nil
+}
+
+// answer reads the answer of req into out.
+func (a *api) answer(req *http.Request, resp *http.Response, out any) error {
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		to, err := req.URL.Parse(resp.Header.Get("Location"))
 		if err != nil {

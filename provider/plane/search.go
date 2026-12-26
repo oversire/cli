@@ -75,24 +75,10 @@ func (t *tracker) SearchItems(ctx context.Context, query string, projects []wire
 	for _, p := range projects {
 		only[p.ID] = true
 	}
-	q := url.Values{"search": {text}, "workspace_search": {"true"}, "limit": {strconv.Itoa(limit)}}
-	switch {
-	case len(only) == 1:
-		q.Set("project_id", projects[0].ID)
-		q.Set("workspace_search", "false")
-	case len(only) > 1:
-		q.Set("limit", strconv.Itoa(max(limit, 50))) // more rows leave room for the filter
-	}
 	var r struct {
-		Issues []struct {
-			ID         ref     `json:"id"`
-			Name       *string `json:"name"`
-			Identifier string  `json:"project__identifier"`
-			ProjectID  ref     `json:"project_id"`
-			Sequence   int     `json:"sequence_id"`
-		} `json:"issues"`
+		Issues []searchHit `json:"issues"`
 	}
-	if err := t.get(ctx, t.api.v1()+"/work-items/search/", q, &r); err != nil {
+	if err := t.get(ctx, t.api.v1()+"/work-items/search/", searchQuery(text, projects, only, limit), &r); err != nil {
 		return nil, err
 	}
 	if r.Issues == nil {
@@ -103,21 +89,48 @@ func (t *tracker) SearchItems(ctx context.Context, query string, projects []wire
 		if len(out) == limit || hit.ID == "" || pid == "" || hit.Sequence == 0 || len(only) > 0 && !only[pid] {
 			continue
 		}
-		var item provider.Item
-		var kept bool
-		t.with(pid, func(s *project) {
-			s.identifier = cmp.Or(hit.Identifier, s.identifier)
-			item, kept = s.items[string(hit.ID)]
-		})
-		if !kept {
-			key := hit.Identifier + "-" + strconv.Itoa(hit.Sequence)
-			item = provider.Item{ID: string(hit.ID), Key: key, Title: key, URL: t.api.itemURL(key),
-				Fields: map[string]string{}, Assignees: []string{}, Labels: []string{}}
-			if hit.Name != nil {
-				item.Title = *hit.Name
-			}
-		}
-		out = append(out, item)
+		out = append(out, t.found(pid, hit))
 	}
 	return out, nil
+}
+
+type searchHit struct {
+	ID         ref     `json:"id"`
+	Name       *string `json:"name"`
+	Identifier string  `json:"project__identifier"`
+	ProjectID  ref     `json:"project_id"`
+	Sequence   int     `json:"sequence_id"`
+}
+
+// searchQuery: only holds the ids of projects. The search of Plane takes one project or all.
+func searchQuery(text string, projects []wire.ProjectRef, only map[string]bool, limit int) url.Values {
+	q := url.Values{"search": {text}, "workspace_search": {"true"}, "limit": {strconv.Itoa(limit)}}
+	switch {
+	case len(only) == 1:
+		q.Set("project_id", projects[0].ID)
+		q.Set("workspace_search", "false")
+	case len(only) > 1:
+		q.Set("limit", strconv.Itoa(max(limit, 50))) // more rows leave room for the filter
+	}
+	return q
+}
+
+// found gives the kept item of a hit, else an item with the id, the title and the key.
+func (t *tracker) found(projectID string, hit searchHit) provider.Item {
+	var item provider.Item
+	var kept bool
+	t.with(projectID, func(s *project) {
+		s.identifier = cmp.Or(hit.Identifier, s.identifier)
+		item, kept = s.items[string(hit.ID)]
+	})
+	if kept {
+		return item
+	}
+	key := hit.Identifier + "-" + strconv.Itoa(hit.Sequence)
+	item = provider.Item{ID: string(hit.ID), Key: key, Title: key, URL: t.api.itemURL(key),
+		Fields: map[string]string{}, Assignees: []string{}, Labels: []string{}}
+	if hit.Name != nil {
+		item.Title = *hit.Name
+	}
+	return item
 }
