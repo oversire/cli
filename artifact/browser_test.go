@@ -15,7 +15,6 @@ import (
 
 	artifacts "github.com/trebi-ai/trebi-artifacts"
 
-	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/core/config"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
@@ -40,7 +39,7 @@ func TestNoAgentPageReachesV1(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
 	srv := server.NewServer(config.ServeConfig{Port: port, Tailscale: new(bool)}, func() wire.DaemonInfo { return wire.DaemonInfo{} }, nil,
-		eventlog.New(1), e.book, nil)
+		nil, e.book, nil)
 	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/share/", "/artifact-snapshots/", "/bridge", "/bridge/confirm"}, NewRoutes(e.svc).Web())
 	srv.Handle(webserver.NewOpener(srv, nil, nil, time.Now).Routes()...)
 	ctx, stop := context.WithCancel(context.Background())

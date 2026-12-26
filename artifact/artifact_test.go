@@ -15,11 +15,13 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/trebi-ai/trebi-artifacts"
 
-	"github.com/oversire/cli/events"
 	art "github.com/oversire/cli/internal/artifact"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -57,20 +59,59 @@ func (a *fakeApp) links() []ticketCall {
 
 // fakeEvents is the event writer of the daemon in a test.
 type fakeEvents struct {
+	db   *store.DB
 	mu   sync.Mutex
 	rows []wire.EventDraft
 	bad  []error
 }
 
-// Add keeps the row, and keeps the error when the daemon would drop the row (events.Normalize).
+// newEventDB opens a new event database, to check the rows of fakeEvents.
+func newEventDB(t *testing.T) *store.DB {
+	t.Helper()
+	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "core.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := event.New(context.Background(), db); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+// AddSession keeps the row, and keeps the error when the daemon would drop the row.
 func (e *fakeEvents) AddSession(_ context.Context, _ string, d wire.EventDraft) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if _, err := events.Normalize(d); err != nil {
+	if err := e.write(d); err != nil {
 		e.bad = append(e.bad, fmt.Errorf("%s: %w", d.Kind, err))
 	}
 	e.rows = append(e.rows, d)
 }
+
+// write writes the row with event.EmitNew, as the daemon does. The daemon also drops a row with no time or with
+// a null payload, which EmitNew takes.
+func (e *fakeEvents) write(d wire.EventDraft) error {
+	if d.At.IsZero() || string(d.Payload) == "null" {
+		return fmt.Errorf("%s: no at, or a null payload", d.ID)
+	}
+	return e.db.Tx(context.Background(), func(tx *store.Tx) error {
+		ctx := event.WithActor(tx.Context(), event.Actor{Type: d.ActorType, Name: d.Actor, Via: d.Via})
+		_, err := event.EmitNew(tx.With(ctx), fakeKind{d.Kind, d.Payload},
+			event.Subject{ID: d.ID, At: d.At, Item: d.Item, Parent: d.ParentItem, Summary: d.Summary})
+		return err
+	})
+}
+
+// fakeKind gives the kind and the payload of a draft to event.EmitNew.
+type fakeKind struct {
+	kind    string
+	payload json.RawMessage
+}
+
+func (k fakeKind) Kind() string { return k.kind }
+
+func (k fakeKind) MarshalJSON() ([]byte, error) { return json.Marshal(k.payload) }
 
 // badRows gives the errors of the rows that the daemon would drop.
 func (e *fakeEvents) badRows() []error {
@@ -86,6 +127,56 @@ func (e *fakeEvents) of(kind string) []wire.EventDraft {
 	for _, r := range e.rows {
 		if r.Kind == kind {
 			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// catalogProblems tells why a row does not follow contract/schema/event-kinds.json. Empty when it does.
+func catalogProblems(t *testing.T, d wire.EventDraft) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "contract", "schema", "event-kinds.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cat struct {
+		Kinds []struct {
+			Kind       string            `json:"kind"`
+			ActorTypes []event.ActorType `json:"actorTypes"`
+			Private    bool              `json:"private"`
+			Payload    struct {
+				Properties map[string]json.RawMessage `json:"properties"`
+				Required   []string                   `json:"required"`
+			} `json:"payload"`
+		} `json:"kinds"`
+	}
+	if err := json.Unmarshal(data, &cat); err != nil {
+		t.Fatal(err)
+	}
+	i := 0
+	for i < len(cat.Kinds) && cat.Kinds[i].Kind != d.Kind {
+		i++
+	}
+	if i == len(cat.Kinds) {
+		return []string{d.Kind + " is not in event-kinds.json"}
+	}
+	k := cat.Kinds[i]
+	var out []string
+	if !slices.Contains(k.ActorTypes, d.ActorType) || k.Private != d.Private || utf8.RuneCountInString(d.Summary) > event.MaxSummary {
+		out = append(out, fmt.Sprintf("actor type %s, private %v, summary %q", d.ActorType, d.Private, d.Summary))
+	}
+	var payload map[string]json.RawMessage
+	if len(d.Payload) > 4096 || len(d.Payload) > 0 && json.Unmarshal(d.Payload, &payload) != nil {
+		out = append(out, fmt.Sprintf("the payload is not an object of 4096 bytes at most: %.100s", d.Payload))
+	}
+	for f := range payload {
+		if _, ok := k.Payload.Properties[f]; !ok {
+			out = append(out, "payload field "+f)
+		}
+	}
+	for _, f := range k.Payload.Required {
+		if _, ok := payload[f]; !ok {
+			out = append(out, "payload needs "+f)
 		}
 	}
 	return out
@@ -198,9 +289,9 @@ func (c *fakeClock) advance(d time.Duration) { c.at.Add(int64(d)) }
 func newEnv(t *testing.T, maxBytes int64) *env {
 	t.Helper()
 	root := t.TempDir()
-	e := &env{t: t, root: root, app: &fakeApp{}, events: &fakeEvents{}, changes: &fakeChanges{}, book: session.NewBook("mbp", "", nil, nil), sender: &fakeSender{}, now: time.Now}
+	e := &env{t: t, root: root, app: &fakeApp{}, events: &fakeEvents{db: newEventDB(t)}, changes: &fakeChanges{}, book: session.NewBook("mbp", "", nil, nil), sender: &fakeSender{}, now: time.Now}
 	e.onChange = func(ch art.CommentChange) { e.svc.CommentChanged(ch) }
-	// The daemon drops a row that events.Normalize refuses, so each test fails on such a row.
+	// The daemon drops a row that the event database refuses, so each test fails on such a row.
 	t.Cleanup(func() {
 		if bad := e.events.badRows(); len(bad) != 0 {
 			t.Errorf("the daemon would drop these rows: %v", bad)

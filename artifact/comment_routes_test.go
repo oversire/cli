@@ -360,10 +360,6 @@ func TestServePageComments(t *testing.T) {
 // holds the text of a comment, and each row follows the catalog. An edit writes no event. The
 // count of the row is the count of the threads that are not pending.
 func TestCommentEvents(t *testing.T) {
-	cat, err := wire.LoadEventCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
 	e := newEnv(t, 0)
 	rec := putPage(t, e, "ui-preview")
 	path, web := "/v1/artifacts/"+rec.ID+"/comments", "/artifacts/"+rec.LinkToken+"/comments"
@@ -409,7 +405,7 @@ func TestCommentEvents(t *testing.T) {
 			if strings.Contains(row.Summary, "secret") || strings.Contains(string(row.Payload), "secret") {
 				t.Errorf("%s holds the text of a comment: %s %s", kind, row.Summary, row.Payload)
 			}
-			if p := cat.Problems(row); len(p) > 0 {
+			if p := catalogProblems(t, row); len(p) > 0 {
 				t.Errorf("%s: %v", kind, p)
 			}
 		}

@@ -420,11 +420,7 @@ func TestLinkEventRow(t *testing.T) {
 	if strings.Contains(r.Summary+string(r.Payload), "SECRET") {
 		t.Fatal("the row has the prompt text")
 	}
-	cat, err := wire.LoadEventCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p := cat.Problems(r); len(p) > 0 {
+	if p := catalogProblems(t, r); len(p) > 0 {
 		t.Fatal(p)
 	}
 }
