@@ -9,22 +9,14 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/event"
-	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/vendors"
 )
 
-type ProjectRef struct {
-	Account vendors.AccountID `json:"account"`
-	ID      string            `json:"id"`
-	Key     string            `json:"key,omitempty"`
-}
-
-type ItemRef struct {
-	Project ProjectRef `json:"project"`
-	ID      string     `json:"id"`
-	Key     string     `json:"key"`
-	URL     string     `json:"url"`
-}
+// The refs of a tracker. internal/vendors holds them.
+type (
+	ProjectRef = vendors.ProjectRef
+	ItemRef    = vendors.ItemRef
+)
 
 type WorkspaceRef struct {
 	Account vendors.AccountID `json:"account"`
@@ -35,17 +27,6 @@ type SessionRef struct {
 	Workspace WorkspaceRef `json:"workspace"`
 	ID        string       `json:"id"`
 }
-
-// StoreKey is "<account id>/<id>", the same as ProjectRef.storeKey in the app.
-func (p ProjectRef) StoreKey() string { return p.Account.ID + "/" + p.ID }
-
-// SettingsProject gives the project as the settings functions read it.
-func (p ProjectRef) SettingsProject(identifier string) settings.Project {
-	return settings.Project{Account: p.Account.ID, ID: p.ID, Identifier: identifier}
-}
-
-// ItemAreasID is the store id of the item records (ItemAreas.id(of:) in the app).
-func (r ItemRef) ItemAreasID() string { return r.Project.StoreKey() + "/" + r.ID }
 
 func ItemSubject(r ItemRef) event.SubjectRef {
 	b, _ := json.Marshal(r)
