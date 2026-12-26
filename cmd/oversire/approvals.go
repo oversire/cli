@@ -56,6 +56,8 @@ const approvalsHelp = `  oversire approvals show [--local] [--json]           sh
 `
 
 // approvalRuleNames and approvalGroupNames map the words of the command to the wire values.
+//
+//nolint:gochecknoglobals // a constant table
 var (
 	approvalRuleNames = map[string]session.ApprovalRule{
 		"worktree-bash": session.RuleWorktreeBash, "worktree-edits": session.RuleWorktreeEdits,
@@ -140,7 +142,7 @@ func (c *cli) printApprovals(s session.ApprovalSettings) {
 	for _, g := range session.AskGroupList {
 		fmt.Fprintf(tw, "  %s\t%s\t%s\n", approvalName(approvalGroupNames, g), onOff(s.AlwaysAsk.On(g)), g.Title())
 	}
-	tw.Flush()
+	_ = tw.Flush()
 	k := s.KeepGoing
 	fmt.Fprintf(c.out, "Keep going: %s\n  answer after  %s\n  stop after    %s\n  reply         %q\n",
 		onOff(k.On), approvalName(approvalAfter, k.AfterSec), approvalName(approvalLimit, k.Limit), k.Reply)
@@ -165,83 +167,107 @@ type approvalChange struct {
 
 // parseApprovalChange reads the words after `set`. A bad word gives a usage error.
 func parseApprovalChange(args []string) (approvalChange, error) {
-	bad := &exitError{2, errors.New(approvalsUsage)}
 	if len(args) == 0 {
-		return approvalChange{}, bad
+		return approvalChange{}, approvalsBad()
 	}
-	field, rest := args[0], args[1:]
-	switch field {
+	switch field, rest := args[0], args[1:]; field {
 	case "auto", "keep-going":
-		if len(rest) != 1 {
-			return approvalChange{}, bad
-		}
-		on, ok := parseOnOff(rest[0])
-		if !ok {
-			return approvalChange{}, bad
-		}
-		if field == "auto" {
-			return approvalChange{func(s *session.ApprovalSettings) { s.AutoApprove = on }, "Auto-approve is " + onOff(on) + "."}, nil
-		}
-		return approvalChange{func(s *session.ApprovalSettings) { s.KeepGoing.On = on }, "Keep going is " + onOff(on) + "."}, nil
+		return approvalSwitchChange(field, rest)
 	case "rule":
-		if len(rest) != 2 {
-			return approvalChange{}, bad
-		}
-		rule, ok := approvalRuleNames[rest[0]]
-		on, ok2 := parseOnOff(rest[1])
-		if !ok || !ok2 {
-			return approvalChange{}, bad
-		}
-		return approvalChange{func(s *session.ApprovalSettings) {
-			switch rule {
-			case session.RuleWorktreeBash:
-				s.Rules.WorktreeBash = on
-			case session.RuleWorktreeEdits:
-				s.Rules.WorktreeEdits = on
-			case session.RuleTestsBuilds:
-				s.Rules.TestsBuilds = on
-			case session.RuleAllBash:
-				s.Rules.AllBash = on
-			}
-		}, fmt.Sprintf("Rule %q is %s.", rule.Title(), onOff(on))}, nil
+		return approvalRuleChange(rest)
 	case "ask":
-		if len(rest) != 2 {
-			return approvalChange{}, bad
+		return approvalAskChange(rest)
+	case "answer-after", "stop-after", "reply":
+		return approvalKeepGoingChange(field, rest)
+	case "limit-resume", "limit-wait", "limit-text", "limit-cap":
+		return approvalLimitChange(field, rest)
+	}
+	return approvalChange{}, approvalsBad()
+}
+
+func approvalsBad() error { return &exitError{2, errors.New(approvalsUsage)} }
+
+// approvalSwitchChange reads `auto on|off` and `keep-going on|off`.
+func approvalSwitchChange(field string, rest []string) (approvalChange, error) {
+	if len(rest) != 1 {
+		return approvalChange{}, approvalsBad()
+	}
+	on, ok := parseOnOff(rest[0])
+	if !ok {
+		return approvalChange{}, approvalsBad()
+	}
+	if field == "auto" {
+		return approvalChange{func(s *session.ApprovalSettings) { s.AutoApprove = on }, "Auto-approve is " + onOff(on) + "."}, nil
+	}
+	return approvalChange{func(s *session.ApprovalSettings) { s.KeepGoing.On = on }, "Keep going is " + onOff(on) + "."}, nil
+}
+
+func approvalRuleChange(rest []string) (approvalChange, error) {
+	if len(rest) != 2 {
+		return approvalChange{}, approvalsBad()
+	}
+	rule, ok := approvalRuleNames[rest[0]]
+	on, ok2 := parseOnOff(rest[1])
+	if !ok || !ok2 {
+		return approvalChange{}, approvalsBad()
+	}
+	return approvalChange{func(s *session.ApprovalSettings) {
+		switch rule {
+		case session.RuleWorktreeBash:
+			s.Rules.WorktreeBash = on
+		case session.RuleWorktreeEdits:
+			s.Rules.WorktreeEdits = on
+		case session.RuleTestsBuilds:
+			s.Rules.TestsBuilds = on
+		case session.RuleAllBash:
+			s.Rules.AllBash = on
 		}
-		g, ok := approvalGroupNames[rest[0]]
-		on, ok2 := parseOnOff(rest[1])
-		if !ok || !ok2 {
-			return approvalChange{}, bad
+	}, fmt.Sprintf("Rule %q is %s.", rule.Title(), onOff(on))}, nil
+}
+
+func approvalAskChange(rest []string) (approvalChange, error) {
+	if len(rest) != 2 {
+		return approvalChange{}, approvalsBad()
+	}
+	g, ok := approvalGroupNames[rest[0]]
+	on, ok2 := parseOnOff(rest[1])
+	if !ok || !ok2 {
+		return approvalChange{}, approvalsBad()
+	}
+	return approvalChange{func(s *session.ApprovalSettings) {
+		switch g {
+		case session.GroupPush:
+			s.AlwaysAsk.Push = on
+		case session.GroupDeploy:
+			s.AlwaysAsk.Deploy = on
+		case session.GroupMerge:
+			s.AlwaysAsk.Merge = on
+		case session.GroupDeleteWork:
+			s.AlwaysAsk.DeleteWork = on
+		case session.GroupSystem:
+			s.AlwaysAsk.System = on
+		case session.GroupSecrets:
+			s.AlwaysAsk.Secrets = on
 		}
-		return approvalChange{func(s *session.ApprovalSettings) {
-			switch g {
-			case session.GroupPush:
-				s.AlwaysAsk.Push = on
-			case session.GroupDeploy:
-				s.AlwaysAsk.Deploy = on
-			case session.GroupMerge:
-				s.AlwaysAsk.Merge = on
-			case session.GroupDeleteWork:
-				s.AlwaysAsk.DeleteWork = on
-			case session.GroupSystem:
-				s.AlwaysAsk.System = on
-			case session.GroupSecrets:
-				s.AlwaysAsk.Secrets = on
-			}
-		}, fmt.Sprintf("Always ask for %q is %s.", g.Title(), onOff(on))}, nil
+	}, fmt.Sprintf("Always ask for %q is %s.", g.Title(), onOff(on))}, nil
+}
+
+// approvalKeepGoingChange reads answer-after, stop-after and reply.
+func approvalKeepGoingChange(field string, rest []string) (approvalChange, error) {
+	switch field {
 	case "answer-after":
 		sec, ok := approvalAfter[strings.Join(rest, " ")]
 		if !ok {
-			return approvalChange{}, bad
+			return approvalChange{}, approvalsBad()
 		}
 		return approvalChange{func(s *session.ApprovalSettings) { s.KeepGoing.AfterSec = sec }, "Keep going answers after " + rest[0] + "."}, nil
 	case "stop-after":
 		n, ok := approvalLimit[strings.Join(rest, " ")]
 		if !ok {
-			return approvalChange{}, bad
+			return approvalChange{}, approvalsBad()
 		}
 		return approvalChange{func(s *session.ApprovalSettings) { s.KeepGoing.Limit = n }, "Keep going stops after " + rest[0] + " in a row."}, nil
-	case "reply":
+	default: // reply
 		text := strings.TrimSpace(strings.Join(rest, " "))
 		probe := session.DefaultApprovalSettings()
 		probe.KeepGoing.Reply = text
@@ -249,19 +275,25 @@ func parseApprovalChange(args []string) (approvalChange, error) {
 			return approvalChange{}, &exitError{2, fmt.Errorf("%w\n%s", err, approvalsUsage)}
 		}
 		return approvalChange{func(s *session.ApprovalSettings) { s.KeepGoing.Reply = text }, fmt.Sprintf("Keep going replies %q.", text)}, nil
+	}
+}
+
+// approvalLimitChange reads the limit-* words: the resume after a usage limit.
+func approvalLimitChange(field string, rest []string) (approvalChange, error) {
+	switch field {
 	case "limit-resume":
 		if len(rest) != 1 {
-			return approvalChange{}, bad
+			return approvalChange{}, approvalsBad()
 		}
 		on, ok := parseOnOff(rest[0])
 		if !ok {
-			return approvalChange{}, bad
+			return approvalChange{}, approvalsBad()
 		}
 		return approvalChange{func(s *session.ApprovalSettings) { afterLimit(s).On = on }, "Resume after a usage limit is " + onOff(on) + "."}, nil
 	case "limit-wait":
 		sec, ok := approvalWait[strings.Join(rest, " ")]
 		if !ok || len(rest) != 1 {
-			return approvalChange{}, bad
+			return approvalChange{}, approvalsBad()
 		}
 		return approvalChange{func(s *session.ApprovalSettings) { afterLimit(s).WaitSec = sec }, "Resume after a usage limit waits " + rest[0] + " after the reset."}, nil
 	case "limit-text":
@@ -272,14 +304,13 @@ func parseApprovalChange(args []string) (approvalChange, error) {
 			return approvalChange{}, &exitError{2, fmt.Errorf("%w\n%s", err, approvalsUsage)}
 		}
 		return approvalChange{func(s *session.ApprovalSettings) { afterLimit(s).Text = text }, fmt.Sprintf("Resume after a usage limit sends %q.", text)}, nil
-	case "limit-cap":
+	default: // limit-cap
 		n, ok := approvalCap[strings.Join(rest, " ")]
 		if !ok || len(rest) != 1 {
-			return approvalChange{}, bad
+			return approvalChange{}, approvalsBad()
 		}
 		return approvalChange{func(s *session.ApprovalSettings) { afterLimit(s).Cap = n }, "Resume after a usage limit stops after " + rest[0] + " in a row."}, nil
 	}
-	return approvalChange{}, bad
 }
 
 // afterLimit gives the AfterLimit settings, or its defaults when it is nil, and makes them part of s.
