@@ -16,34 +16,90 @@ import (
 // now when it is idle, at the end of its turn when it works, or in a new session in the same folder when it ended.
 // Approve sends nothing. A failed delivery is in the round, not in the error.
 func (e *Engine) Submit(ctx context.Context, key string, s wire.SubmitReview) (wire.ReviewRound, error) {
-	if s.Verdict != wire.VerdictRequestChanges && s.Verdict != wire.VerdictApprove {
-		return wire.ReviewRound{}, app.Refuse(app.Invalid, "The verdict %q is not requestChanges or approve.", s.Verdict)
-	}
-	if len([]rune(s.Summary)) > MaxText {
-		return wire.ReviewRound{}, app.Refuse(app.Invalid, "The summary has more than %d characters.", MaxText)
-	}
-	kind, err := e.kindOf(ctx, key, s.Kind)
+	t, err := e.submitTarget(ctx, key, s)
 	if err != nil {
 		return wire.ReviewRound{}, err
-	}
-	if err := e.closed(kind, key); err != nil {
-		return wire.ReviewRound{}, err
-	}
-	dir, err := e.folder(ctx, kind, key)
-	if err != nil {
-		return wire.ReviewRound{}, err
-	}
-	var heads []wire.ReviewHead
-	if kind == wire.ReviewCode && s.Verdict == wire.VerdictApprove {
-		if heads, err = e.approvable(ctx, key); err != nil {
-			return wire.ReviewRound{}, err
-		}
 	}
 	e.send.Lock()
 	defer e.send.Unlock()
+	round, err := e.addRound(key, t, s)
+	if err != nil {
+		return wire.ReviewRound{}, err
+	}
+	e.submitEvent(ctx, t.kind, key, round)
+	if s.Verdict == wire.VerdictRequestChanges {
+		e.deliver(ctx, t.kind, key, round.N, s.Launch)
+	}
+	return e.round(t.kind, key, round.N), nil
+}
+
+// submitTarget is the review that a submit is for. heads are the repo heads of a code approve.
+type submitTarget struct {
+	kind  wire.ReviewKind
+	dir   string
+	heads []wire.ReviewHead
+}
+
+// submitTarget checks a submit of key before it changes the record.
+func (e *Engine) submitTarget(ctx context.Context, key string, s wire.SubmitReview) (t submitTarget, err error) {
+	if s.Verdict != wire.VerdictRequestChanges && s.Verdict != wire.VerdictApprove {
+		return t, app.Refuse(app.Invalid, "The verdict %q is not requestChanges or approve.", s.Verdict)
+	}
+	if len([]rune(s.Summary)) > MaxText {
+		return t, app.Refuse(app.Invalid, "The summary has more than %d characters.", MaxText)
+	}
+	if t.kind, err = e.kindOf(ctx, key, s.Kind); err != nil {
+		return t, err
+	}
+	if err = e.closed(t.kind, key); err != nil {
+		return t, err
+	}
+	if t.dir, err = e.folder(ctx, t.kind, key); err != nil {
+		return t, err
+	}
+	if t.kind == wire.ReviewCode && s.Verdict == wire.VerdictApprove {
+		t.heads, err = e.approvable(ctx, key)
+	}
+	return t, err
+}
+
+// addRound makes one round of the pending comments of key. A round that requests changes gets its prompt.
+func (e *Engine) addRound(key string, t submitTarget, s wire.SubmitReview) (wire.ReviewRound, error) {
 	e.mu.Lock()
-	r := e.rec(kind, key)
-	var batch, open []wire.ReviewComment
+	defer e.mu.Unlock()
+	r := e.rec(t.kind, key)
+	batch, open := e.toAnswer(r)
+	if s.Verdict == wire.VerdictRequestChanges && len(batch) == 0 && strings.TrimSpace(s.Summary) == "" {
+		return wire.ReviewRound{}, app.Refuse(app.Invalid, "The review has no comments and no summary. Add one first.")
+	}
+	n := len(r.Rounds) + 1
+	for i := range r.Comments {
+		if r.Comments[i].State == wire.CommentPending {
+			r.Comments[i].State, r.Comments[i].Round = wire.CommentSubmitted, n
+		}
+	}
+	round := wire.ReviewRound{N: n, Verdict: s.Verdict, Summary: strings.TrimSpace(s.Summary), Count: len(batch), SubmittedAt: e.now(), Delivery: wire.DeliveryNone}
+	if s.Verdict == wire.VerdictApprove {
+		r.Approved = t.kind == wire.ReviewPlan
+		if t.kind == wire.ReviewCode {
+			r.Approval = &approvalMemo{Round: n, At: round.SubmittedAt, Heads: t.heads}
+		}
+	} else {
+		r.Approval = nil
+		round.Delivery = ""
+		for i := range batch {
+			batch[i].Round = n
+		}
+		e.setPrompt(r, n, prompt(t.kind, key, t.dir, round, batch, open))
+	}
+	r.Rounds = append(r.Rounds, round)
+	e.changed(r, wire.EventReviewChanged)
+	return round, nil
+}
+
+// toAnswer gives the pending comments of r, and the submitted comments of earlier rounds that have no answer.
+// Call it with e.mu held.
+func (e *Engine) toAnswer(r *record) (batch, open []wire.ReviewComment) {
 	for _, c := range r.Comments {
 		switch c.State {
 		case wire.CommentPending:
@@ -55,46 +111,19 @@ func (e *Engine) Submit(ctx context.Context, key string, s wire.SubmitReview) (w
 			}
 		}
 	}
-	if s.Verdict == wire.VerdictRequestChanges && len(batch) == 0 && strings.TrimSpace(s.Summary) == "" {
-		e.mu.Unlock()
-		return wire.ReviewRound{}, app.Refuse(app.Invalid, "The review has no comments and no summary. Add one first.")
-	}
-	n := len(r.Rounds) + 1
-	for i := range r.Comments {
-		if r.Comments[i].State == wire.CommentPending {
-			r.Comments[i].State, r.Comments[i].Round = wire.CommentSubmitted, n
-		}
-	}
-	round := wire.ReviewRound{N: n, Verdict: s.Verdict, Summary: strings.TrimSpace(s.Summary), Count: len(batch), SubmittedAt: e.now(), Delivery: wire.DeliveryNone}
-	if s.Verdict == wire.VerdictApprove {
-		r.Approved = kind == wire.ReviewPlan
-		if kind == wire.ReviewCode {
-			r.Approval = &approvalMemo{Round: n, At: round.SubmittedAt, Heads: heads}
-		}
-	} else {
-		r.Approval = nil
-		round.Delivery = ""
-		for i := range batch {
-			batch[i].Round = n
-		}
-		e.setPrompt(r, n, prompt(kind, key, dir, round, batch, open))
-	}
-	r.Rounds = append(r.Rounds, round)
-	e.changed(r, wire.EventReviewChanged)
-	e.mu.Unlock()
-	rowKind, summary := wire.KindReviewSubmitted, fmt.Sprintf("You asked for changes: %d comments", len(batch))
-	if s.Verdict == wire.VerdictApprove {
+	return batch, open
+}
+
+func (e *Engine) submitEvent(ctx context.Context, kind wire.ReviewKind, key string, round wire.ReviewRound) {
+	rowKind, summary := wire.KindReviewSubmitted, fmt.Sprintf("You asked for changes: %d comments", round.Count)
+	if round.Verdict == wire.VerdictApprove {
 		rowKind, summary = wire.KindReviewApproved, "You approved the "+string(kind)
 	}
 	if round.Summary != "" {
 		summary += ". " + round.Summary
 	}
-	e.event(ctx, key, fmt.Sprintf("review:%s:%s:%d", kind, key, n), rowKind, wire.ActorHuman, summary,
-		map[string]any{"kind": kind, "round": n, "comments": len(batch)})
-	if s.Verdict == wire.VerdictRequestChanges {
-		e.deliver(ctx, kind, key, n, s.Launch)
-	}
-	return e.round(kind, key, n), nil
+	e.event(ctx, key, fmt.Sprintf("review:%s:%s:%d", kind, key, round.N), rowKind, wire.ActorHuman, summary,
+		map[string]any{"kind": kind, "round": round.N, "comments": round.Count})
 }
 
 // Fix sends the fixed prompt of a conflict to the session of the code review of key, with the delivery rules of Submit.
@@ -141,10 +170,10 @@ func (e *Engine) Run(ctx context.Context) error {
 	go func() {
 		res, err := e.Backfill(ctx, wire.BackfillRequest{})
 		if err != nil {
-			e.Log.Warn("review backfill", "err", err)
+			e.Log.WarnContext(ctx, "review backfill", "err", err)
 			return
 		}
-		e.Log.Info("review backfill", "checked", res.Checked, "skipped", res.Skipped, "rows", len(res.Rows))
+		e.Log.InfoContext(ctx, "review backfill", "checked", res.Checked, "skipped", res.Skipped, "rows", len(res.Rows))
 	}()
 	go e.cache.Run(ctx, func(key string) {
 		e.d.Notify(wire.ReviewEvent{Type: "review", Event: wire.EventReviewChanged, Key: key, Kind: wire.ReviewCode, Machine: e.d.Machine})
@@ -227,12 +256,12 @@ func (e *Engine) deliver(ctx context.Context, kind wire.ReviewKind, key string, 
 		}
 		e.mu.Unlock()
 	}
-	switch {
-	case rs.State == wire.ReviewSessionWorking:
+	switch rs.State {
+	case wire.ReviewSessionWorking:
 		e.mu.Lock()
 		e.mark(e.rec(kind, key), n, func(x *wire.ReviewRound) { x.Delivery = wire.DeliveryQueued })
 		e.mu.Unlock()
-	case rs.State == wire.ReviewSessionIdle:
+	case wire.ReviewSessionIdle:
 		mode := wire.DeliverySent
 		e.mu.Lock()
 		if x := e.roundOf(e.rec(kind, key), n); x != nil && x.Delivery == wire.DeliveryQueued {
@@ -240,7 +269,7 @@ func (e *Engine) deliver(ctx context.Context, kind wire.ReviewKind, key string, 
 		}
 		e.mu.Unlock()
 		if !rs.CanSend {
-			e.fail(kind, key, n, mode, fmt.Errorf("OverSire cannot type into the %s session %s.", ses.Runtime, ses.ID))
+			e.fail(kind, key, n, mode, fmt.Errorf("OverSire cannot type into the %s session %s.", ses.Runtime, ses.ID)) //nolint:staticcheck // a person reads the text
 			return
 		}
 		if err := e.d.Sender.Deliver(ctx, ses, text); err != nil {
@@ -279,7 +308,7 @@ func (e *Engine) launch(ctx context.Context, kind wire.ReviewKind, key, dir stri
 		return "", errors.New("The session of " + key + " ended, and no agent is known for a new session. Give the agent in the submit.")
 	}
 	if e.d.Launcher == nil || e.d.Picker == nil {
-		return "", errors.New("This daemon cannot start a session.")
+		return "", errors.New("This daemon cannot start a session.") //nolint:staticcheck // a person reads the text
 	}
 	rt, err := e.d.Picker.Pick(ctx, rt)
 	if err != nil {
