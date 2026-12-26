@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/review/reviewtest"
 
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/wire"
 )
 
 // staleRig is a primary checkout whose origin/main is one commit ahead of main, and a group on origin/main with one
@@ -29,10 +29,10 @@ func staleRig(t *testing.T) (*reviewtest.WS, *rig, string, string) {
 	return w, newRig(t, w.Root), wt, bare
 }
 
-func readyPR(t *testing.T, r *rig, w *reviewtest.WS, wt string) wire.ReviewSummary {
+func readyPR(t *testing.T, r *rig, w *reviewtest.WS, wt string) ReviewSummary {
 	t.Helper()
-	pr := prOf("app", w.Git(wt, "branch", "--show-current"), w.Git(wt, "rev-parse", "HEAD"), 7, wire.PROpen)
-	s, err := r.Ready(context.Background(), "APP-1", wire.ReviewReady{Mode: wire.ReviewModePR, PRs: []wire.ReviewPR{pr}})
+	pr := prOf("app", w.Git(wt, "branch", "--show-current"), w.Git(wt, "rev-parse", "HEAD"), 7, PROpen)
+	s, err := r.Ready(context.Background(), "APP-1", ReviewReady{Mode: ReviewModePR, PRs: []ReviewPR{pr}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestPRModeFallsBackToUpstreamThenLocal(t *testing.T) {
 	w := reviewtest.NewWS(t)
 	app := w.Repo("app")
 	g := group{Root: w.Root, Name: "app-1", Repos: []string{"app"}, pr: true}
-	repo := wire.ReviewRepo{Name: "app", Base: "main"}
+	repo := ReviewRepo{Name: "app", Base: "main"}
 	if got := git.baseOf(ctx, g, repo); got != "main" {
 		t.Fatalf("no remote: %q", got)
 	}
@@ -98,8 +98,8 @@ func TestPRModeWithNoRemoteEqualsLocalMode(t *testing.T) {
 	w, r, g := codeRig(t)
 	local := list(t, r)[0].Repos[0]
 	wt := filepath.Join(g, "app")
-	pr := prOf("app", "app-1", w.Git(wt, "rev-parse", "HEAD"), 7, wire.PROpen)
-	s, err := r.Ready(context.Background(), "APP-1", wire.ReviewReady{Mode: wire.ReviewModePR, PRs: []wire.ReviewPR{pr}})
+	pr := prOf("app", "app-1", w.Git(wt, "rev-parse", "HEAD"), 7, PROpen)
+	s, err := r.Ready(context.Background(), "APP-1", ReviewReady{Mode: ReviewModePR, PRs: []ReviewPR{pr}})
 	if err != nil || s.Repos[0].Ahead != local.Ahead || s.Repos[0].Behind != local.Behind || s.Repos[0].Files != local.Files {
 		t.Fatalf("%v %+v %+v", err, s.Repos[0], local)
 	}
@@ -116,18 +116,18 @@ func TestPRModeBehindAndConflictUseOrigin(t *testing.T) {
 	w.OriginCommit(bare, "Theirs", map[string]string{"lib.go": "package lib\n\nfunc Theirs() {}\n"})
 	w.Git(app, "fetch", "-q", "origin")
 	r := newRig(t, w.Root)
-	if s := list(t, r)[0]; s.Repos[0].Behind != 0 || s.Repos[0].Merge != wire.MergeFastForward {
+	if s := list(t, r)[0]; s.Repos[0].Behind != 0 || s.Repos[0].Merge != MergeFastForward {
 		t.Fatalf("local mode sees the local base: %+v", s.Repos[0])
 	}
 	s := readyPR(t, r, w, wt)
-	if s.Repos[0].Behind != 1 || s.Repos[0].Merge != wire.MergeConflict || s.State != wire.ReviewConflict {
+	if s.Repos[0].Behind != 1 || s.Repos[0].Merge != MergeConflict || s.State != ReviewConflict {
 		t.Fatalf("%s %+v", s.State, s.Repos[0])
 	}
 }
 
 func TestFixPromptNamesTheRemoteBase(t *testing.T) {
 	t.Parallel()
-	repos := []wire.ReviewRepo{{Name: "app", Branch: "app-1", Base: "main", ConflictFiles: []string{"lib.go"}}, {Name: "cli", Branch: "app-1", Base: "main"}}
+	repos := []ReviewRepo{{Name: "app", Branch: "app-1", Base: "main", ConflictFiles: []string{"lib.go"}}, {Name: "cli", Branch: "app-1", Base: "main"}}
 	got := fixPrompt("APP-1", "/g", repos, map[string]string{"app": "refs/remotes/origin/main"})
 	for _, want := range []string{"Run git fetch origin in each repo.", "app: rebase app-1 on refs/remotes/origin/main (conflicts: lib.go)", "cli: rebase app-1 on main\n"} {
 		if !strings.Contains(got, want) {
@@ -152,10 +152,10 @@ func TestParentModeSubItemUsesPRMode(t *testing.T) {
 	w.Git(wt, "reset", "-q", "--hard", "origin/main")
 	w.Commit(wt, "Work\n\nItem: P-2", map[string]string{"n.go": "package lib\n"})
 	sub := reviewtest.Bound("P-2", w.Root, ".wt/p-1")
-	sub.Mode, sub.Parent = wire.WorktreeParent, "P-1"
+	sub.Mode, sub.Parent = binding.WorktreeParent, "P-1"
 	r := boundRig(t, reviewtest.Bindings{"P-1": reviewtest.Bound("P-1", w.Root, ".wt/p-1"), "P-2": sub}, w.Root)
-	pr := prOf("app", "p-1", w.Git(wt, "rev-parse", "HEAD"), 7, wire.PROpen)
-	s, err := r.Ready(context.Background(), "P-2", wire.ReviewReady{Mode: wire.ReviewModePR, PRs: []wire.ReviewPR{pr}})
+	pr := prOf("app", "p-1", w.Git(wt, "rev-parse", "HEAD"), 7, PROpen)
+	s, err := r.Ready(context.Background(), "P-2", ReviewReady{Mode: ReviewModePR, PRs: []ReviewPR{pr}})
 	if err != nil || s.Repos[0].Ahead != 1 || s.Title != "Work" {
 		t.Fatalf("%v %+v", err, s.Repos[0])
 	}

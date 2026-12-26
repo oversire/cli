@@ -6,13 +6,12 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/oversire/cli/ticket"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 // ReadyCommand is the hand-off command of the agent, without the note.
-func ReadyCommand(kind wire.ReviewKind, key string) string {
-	if kind == wire.ReviewPlan {
+func ReadyCommand(kind ReviewKind, key string) string {
+	if kind == ReviewPlan {
 		return "oversire review ready --key " + key + " --kind plan --plan <file.md>"
 	}
 	return "oversire review ready --key " + key
@@ -23,10 +22,10 @@ func ReplyCommand(key string) string { return "oversire review reply --key " + k
 
 // prompt is the text of a round that requests changes: the header, the summary, each comment, the open comments
 // of earlier rounds, then the rules. dir is the group folder of a code review, or the folder of the plan.
-func prompt(kind wire.ReviewKind, key, dir string, round wire.ReviewRound, cs, open []wire.ReviewComment) string {
+func prompt(kind ReviewKind, key, dir string, round ReviewRound, cs, open []ReviewComment) string {
 	var b strings.Builder
 	what := key
-	if kind == wire.ReviewPlan {
+	if kind == ReviewPlan {
 		what = "the plan of " + key
 	}
 	fmt.Fprintf(&b, "Review of %s, round %d: changes requested.\n", what, round.N)
@@ -39,7 +38,7 @@ func prompt(kind wire.ReviewKind, key, dir string, round wire.ReviewRound, cs, o
 		writeComments(&b, kind, open)
 	}
 	b.WriteString("\n")
-	if kind == wire.ReviewPlan {
+	if kind == ReviewPlan {
 		fmt.Fprintf(&b, "Do not write code. Change the plan in %s for each comment.\n", dir)
 	} else {
 		fmt.Fprintf(&b, "Work in the group folder %s. Do not merge.\n", dir)
@@ -48,17 +47,17 @@ func prompt(kind wire.ReviewKind, key, dir string, round wire.ReviewRound, cs, o
 	if len(cs)+len(open) > 0 {
 		fmt.Fprintf(&b, "Then answer each comment with its id:\n  %s <id> \"<what you did>\"\n", ReplyCommand(key))
 	}
-	if kind == wire.ReviewCode {
-		b.WriteString(ticket.ImpactedTests + "\n")
+	if kind == ReviewCode {
+		b.WriteString(session.ImpactedTests + "\n")
 	}
 	fmt.Fprintf(&b, "At the end, hand off for review:\n  %s --note \"<one line>\"\n", ReadyCommand(kind, key))
 	return b.String()
 }
 
-func writeComments(b *strings.Builder, kind wire.ReviewKind, cs []wire.ReviewComment) {
+func writeComments(b *strings.Builder, kind ReviewKind, cs []ReviewComment) {
 	for _, c := range cs {
 		fmt.Fprintf(b, "\n[%s] %s\n", c.ID, anchorText(c))
-		if kind == wire.ReviewCode && c.Excerpt != "" {
+		if kind == ReviewCode && c.Excerpt != "" {
 			for _, l := range strings.Split(c.Excerpt, "\n") {
 				fmt.Fprintf(b, "    > %s\n", l)
 			}
@@ -68,7 +67,7 @@ func writeComments(b *strings.Builder, kind wire.ReviewKind, cs []wire.ReviewCom
 }
 
 // anchorText is repo/path:from-line for code, with "(old)" for a line of the base, or the block heading of a plan.
-func anchorText(c wire.ReviewComment) string {
+func anchorText(c ReviewComment) string {
 	a := c.Anchor
 	if a.IsPlan() {
 		h := c.Excerpt
@@ -90,7 +89,7 @@ func anchorText(c wire.ReviewComment) string {
 
 // fixPrompt asks the agent to rebase the group on its bases and fix the conflicts. onto gives the ref of a repo
 // when it is not the base branch, as in PR mode.
-func fixPrompt(key, dir string, repos []wire.ReviewRepo, onto map[string]string) string {
+func fixPrompt(key, dir string, repos []ReviewRepo, onto map[string]string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "The merge of %s stops on a conflict.\n\n", key)
 	fmt.Fprintf(&b, "Work in the group folder %s. Do not merge.\n", dir)
@@ -105,7 +104,7 @@ func fixPrompt(key, dir string, repos []wire.ReviewRepo, onto map[string]string)
 		}
 		b.WriteString(line + "\n")
 	}
-	b.WriteString(ticket.ImpactedTests + " Here, the diff is the conflict files.\n")
-	fmt.Fprintf(&b, "At the end, hand off for review:\n  %s --note \"<one line>\"\n", ReadyCommand(wire.ReviewCode, key))
+	b.WriteString(session.ImpactedTests + " Here, the diff is the conflict files.\n")
+	fmt.Fprintf(&b, "At the end, hand off for review:\n  %s --note \"<one line>\"\n", ReadyCommand(ReviewCode, key))
 	return b.String()
 }

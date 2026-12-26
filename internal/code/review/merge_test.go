@@ -14,11 +14,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/internal/code/review/reviewtest"
+	coreapp "github.com/oversire/cli/internal/core/app"
 
+	"github.com/oversire/cli/internal/code/gitwatch"
+	"github.com/oversire/cli/internal/code/review/reviewtest"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/work"
+
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 func TestMergeFastForward(t *testing.T) {
@@ -33,18 +37,18 @@ func TestMergeFastForward(t *testing.T) {
 	head := w.Commit(filepath.Join(g, "app"), "Work", map[string]string{"n.go": "package lib\n"})
 	r := newRig(t, w.Root)
 
-	res, err := r.Merge(context.Background(), "APP-1", wire.MergeRequest{})
+	res, err := r.Merge(context.Background(), "APP-1", MergeRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.Merged || res.Removed || res.Error != "" || len(res.Repos) != 1 || res.Repos[0].Result != wire.MergeMerged || !strings.HasPrefix(head, res.Repos[0].Head) {
+	if !res.Merged || res.Removed || res.Error != "" || len(res.Repos) != 1 || res.Repos[0].Result != MergeMerged || !strings.HasPrefix(head, res.Repos[0].Head) {
 		t.Fatalf("%+v", res)
 	}
 	if got := w.Git(app, "rev-parse", "main"); got != head {
 		t.Fatal(got)
 	}
 	// The fast-forward leaves no merge commit: the reflog names the branch.
-	if len(res.NotPushed) != 1 || !reflect.DeepEqual(res.NotPushed[0], wire.NotPushed{Root: w.Root, Repo: "app", Base: "main", Ahead: 1, Items: []string{"APP-1"}}) {
+	if len(res.NotPushed) != 1 || !reflect.DeepEqual(res.NotPushed[0], work.NotPushed{Root: w.Root, Repo: "app", Base: "main", Ahead: 1, Items: []string{"APP-1"}}) {
 		t.Fatalf("%+v", res.NotPushed)
 	}
 	// The group stays, with nothing to merge: the review is merged and leaves the list.
@@ -52,17 +56,17 @@ func TestMergeFastForward(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	d, err := r.Get(context.Background(), "APP-1", "", Fold{})
-	if err != nil || d.Summary.State != wire.ReviewMerged {
+	if err != nil || d.Summary.State != ReviewMerged {
 		t.Fatal(err, d.Summary.State)
 	}
-	if !slices.Contains(r.eventNames(), wire.EventReviewMerged) {
+	if !slices.Contains(r.eventNames(), EventReviewMerged) {
 		t.Fatal(r.eventNames())
 	}
 	// The id is the one that the git watcher gives to the same merge.
-	if m, ok := r.Row(wire.KindGitMerge); !ok || m.ID != "git:"+head+":refs/heads/main" || m.Item != "APP-1" || m.ActorType != wire.ActorHuman {
+	if m, ok := r.Row(gitwatch.KindGitMerge); !ok || m.ID != "git:"+head+":refs/heads/main" || m.Item != "APP-1" || m.ActorType != event.ActorHuman {
 		t.Fatalf("%+v", m)
 	}
-	if s, ok := r.Row(wire.KindItemShipped); !ok || s.Summary != "Shipped app" {
+	if s, ok := r.Row(KindItemShipped); !ok || s.Summary != "Shipped app" {
 		t.Fatalf("%+v", s)
 	}
 	// The daemon never pushes.
@@ -79,8 +83,8 @@ func TestMergeRebasesFirst(t *testing.T) {
 	w.Commit(filepath.Join(g, "app"), "Work", map[string]string{"n.go": "package lib\n"})
 	theirs := w.Commit(app, "Other", map[string]string{"o.go": "package lib\n"})
 	r := newRig(t, w.Root)
-	res, err := r.Merge(context.Background(), "APP-1", wire.MergeRequest{})
-	if err != nil || !res.Merged || res.Repos[0].Result != wire.MergeRebased {
+	res, err := r.Merge(context.Background(), "APP-1", MergeRequest{})
+	if err != nil || !res.Merged || res.Repos[0].Result != MergeRebased {
 		t.Fatalf("%v %+v", err, res)
 	}
 	if w.Git(app, "rev-parse", "main") != w.Git(filepath.Join(g, "app"), "rev-parse", "HEAD") {
@@ -98,11 +102,11 @@ func TestMergeConflict(t *testing.T) {
 	mine := w.Commit(wt, "Mine", map[string]string{"lib.go": "package lib\n\nfunc Mine() {}\n"})
 	theirs := w.Commit(app, "Theirs", map[string]string{"lib.go": "package lib\n\nfunc Theirs() {}\n"})
 	r := newRig(t, w.Root)
-	res, err := r.Merge(context.Background(), "APP-1", wire.MergeRequest{RemoveGroup: true})
+	res, err := r.Merge(context.Background(), "APP-1", MergeRequest{RemoveGroup: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Merged || res.Removed || res.Repos[0].Result != wire.MergeStopped || !slices.Equal(res.Repos[0].ConflictFiles, []string{"lib.go"}) ||
+	if res.Merged || res.Removed || res.Repos[0].Result != MergeStopped || !slices.Equal(res.Repos[0].ConflictFiles, []string{"lib.go"}) ||
 		!strings.Contains(res.Error, "conflict") {
 		t.Fatalf("%+v", res)
 	}
@@ -110,10 +114,10 @@ func TestMergeConflict(t *testing.T) {
 	if w.Git(wt, "rev-parse", "HEAD") != mine || w.Git(app, "rev-parse", "main") != theirs || w.Git(wt, "status", "--porcelain") != "" {
 		t.Fatal("not back")
 	}
-	if s := list(t, r)[0]; s.State != wire.ReviewConflict {
+	if s := list(t, r)[0]; s.State != ReviewConflict {
 		t.Fatal(s.State)
 	}
-	if !slices.Contains(r.eventNames(), wire.EventReviewConflict) {
+	if !slices.Contains(r.eventNames(), EventReviewConflict) {
 		t.Fatal(r.eventNames())
 	}
 }
@@ -129,12 +133,12 @@ func TestMergeAllOrNone(t *testing.T) {
 	w.Write(filepath.Join(cli, "x.txt"), "local\n")
 	old := w.Git(ov, "rev-parse", "main")
 	r := newRig(t, w.Root)
-	res, err := r.Merge(context.Background(), "OS-5", wire.MergeRequest{RemoveGroup: true})
+	res, err := r.Merge(context.Background(), "OS-5", MergeRequest{RemoveGroup: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Merged || res.Removed || len(res.Repos) != 2 || res.Repos[0].Name != "oversire" || res.Repos[0].Result != wire.MergeSkipped || res.Repos[0].Head != "" ||
-		res.Repos[1].Name != "cli" || res.Repos[1].Result != wire.MergeStopped || !strings.HasPrefix(res.Error, "cli: ") {
+	if res.Merged || res.Removed || len(res.Repos) != 2 || res.Repos[0].Name != "oversire" || res.Repos[0].Result != MergeSkipped || res.Repos[0].Head != "" ||
+		res.Repos[1].Name != "cli" || res.Repos[1].Result != MergeStopped || !strings.HasPrefix(res.Error, "cli: ") {
 		t.Fatalf("%+v", res)
 	}
 	if got := w.Git(ov, "rev-parse", "main"); got != old {
@@ -153,26 +157,26 @@ func TestMergeChecks(t *testing.T) {
 	wt := filepath.Join(g, "app")
 	r := newRig(t, w.Root)
 	ctx := context.Background()
-	if _, err := r.Merge(ctx, "APP-1", wire.MergeRequest{}); !kindIs(err, server.Conflict) {
+	if _, err := r.Merge(ctx, "APP-1", MergeRequest{}); !kindIs(err, coreapp.Conflict) {
 		t.Fatal("no commits:", err)
 	}
 	w.Commit(wt, "Work", map[string]string{"n.go": "package lib\n", "README.md": "branch\n"})
 	w.Write(filepath.Join(wt, "wip.go"), "package lib\n")
-	if _, err := r.Merge(ctx, "APP-1", wire.MergeRequest{}); !kindIs(err, server.Conflict) {
+	if _, err := r.Merge(ctx, "APP-1", MergeRequest{}); !kindIs(err, coreapp.Conflict) {
 		t.Fatal("dirty worktree:", err)
 	}
 	os.Remove(filepath.Join(wt, "wip.go"))
 	w.Write(filepath.Join(app, "README.md"), "changed\n")
-	_, err := r.Merge(ctx, "APP-1", wire.MergeRequest{})
-	if !kindIs(err, server.Conflict) || !strings.Contains(err.Error(), "primary checkout") || !strings.Contains(err.Error(), "README.md") {
+	_, err := r.Merge(ctx, "APP-1", MergeRequest{})
+	if !kindIs(err, coreapp.Conflict) || !strings.Contains(err.Error(), "primary checkout") || !strings.Contains(err.Error(), "README.md") {
 		t.Fatal("dirty primary:", err)
 	}
 	w.Git(app, "checkout", "-q", "README.md")
-	r.Book.Put(reviewtest.Session("s1", wire.PhaseWorking, r.Clock.Now(), wt))
-	if _, err := r.Merge(ctx, "APP-1", wire.MergeRequest{}); !kindIs(err, server.Conflict) {
+	r.Book.Put(reviewtest.Session("s1", session.PhaseWorking, r.Clock.Now(), wt))
+	if _, err := r.Merge(ctx, "APP-1", MergeRequest{}); !kindIs(err, coreapp.Conflict) {
 		t.Fatal("working session:", err)
 	}
-	if _, err := r.Merge(ctx, "APP-2", wire.MergeRequest{}); !kindIs(err, server.NotFound) {
+	if _, err := r.Merge(ctx, "APP-2", MergeRequest{}); !kindIs(err, coreapp.NotFound) {
 		t.Fatal(err)
 	}
 	if w.Git(app, "rev-parse", "main") == w.Git(wt, "rev-parse", "HEAD") {
@@ -194,15 +198,15 @@ func TestMergeRemovesGroup(t *testing.T) {
 	w.Commit(filepath.Join(g, "cli"), "CLI part", map[string]string{"c.go": "package c\n"})
 	w.Commit(filepath.Join(g, "oversire"), "App part", map[string]string{"a.swift": "let a = 1\n"})
 	r := newRig(t, w.Root)
-	res, err := r.Merge(context.Background(), "OS-5", wire.MergeRequest{RemoveGroup: true})
+	res, err := r.Merge(context.Background(), "OS-5", MergeRequest{RemoveGroup: true})
 	if err != nil || !res.Merged || !res.Removed || res.Error != "" {
 		t.Fatalf("%v %+v", err, res)
 	}
-	results := map[string]wire.MergeOutcome{}
+	results := map[string]MergeOutcome{}
 	for _, x := range res.Repos {
 		results[x.Name] = x.Result
 	}
-	if results["cloud"] != wire.MergeSkipped || results["cli"] != wire.MergeMerged || results["oversire"] != wire.MergeMerged {
+	if results["cloud"] != MergeSkipped || results["cli"] != MergeMerged || results["oversire"] != MergeMerged {
 		t.Fatalf("%+v", res.Repos)
 	}
 	if _, err := os.Lstat(g); !os.IsNotExist(err) {
@@ -222,7 +226,7 @@ func TestMergeRemovesGroup(t *testing.T) {
 	}
 	// The review of the removed group is merged.
 	d, err := r.Get(context.Background(), "OS-5", "", Fold{})
-	if err != nil || d.Summary.State != wire.ReviewMerged {
+	if err != nil || d.Summary.State != ReviewMerged {
 		t.Fatal(err, d.Summary)
 	}
 }
@@ -236,7 +240,7 @@ func TestMergeKeepsPrimaryChanges(t *testing.T) {
 	head := w.Commit(filepath.Join(g, "app"), "Work", map[string]string{"n.go": "package lib\n"})
 	w.Write(filepath.Join(app, "README.md"), "changed\n")
 	r := newRig(t, w.Root)
-	res, err := r.Merge(context.Background(), "APP-1", wire.MergeRequest{})
+	res, err := r.Merge(context.Background(), "APP-1", MergeRequest{})
 	if err != nil || !res.Merged || res.Error != "" {
 		t.Fatalf("%v %+v", err, res)
 	}
@@ -256,7 +260,7 @@ func TestMergeKeepsUnknownFiles(t *testing.T) {
 	w.Commit(filepath.Join(g, "app"), "Work", map[string]string{"n.go": "package lib\n"})
 	w.Write(filepath.Join(g, "notes.txt"), "keep me\n")
 	r := newRig(t, w.Root)
-	res, err := r.Merge(context.Background(), "APP-1", wire.MergeRequest{RemoveGroup: true})
+	res, err := r.Merge(context.Background(), "APP-1", MergeRequest{RemoveGroup: true})
 	if err != nil || !res.Merged || res.Removed || !strings.Contains(res.Error, "the group stays") {
 		t.Fatalf("%v %+v", err, res)
 	}
@@ -292,7 +296,7 @@ func TestRemoveGroup(t *testing.T) {
 		},
 			kept: "unmerged"},
 		{name: "a session that works", change: func(_ *reviewtest.WS, r *rig, g string) {
-			r.Book.Put(wire.DaemonSession{ID: "s1", Cwd: filepath.Join(g, "cli"), State: wire.PhaseWorking})
+			r.Book.Put(session.DaemonSession{ID: "s1", Cwd: filepath.Join(g, "cli"), State: session.PhaseWorking})
 		}, kept: "working"},
 		{name: "a folder with no group", change: func(w *reviewtest.WS, _ *rig, g string) {
 			w.Git(filepath.Join(w.Root, "cli"), "worktree", "remove", filepath.Join(g, "cli"))
@@ -380,7 +384,7 @@ func TestNotPushedItems(t *testing.T) {
 func landRig(t *testing.T) (*reviewtest.WS, *rig, string) {
 	t.Helper()
 	w, r, g := codeRig(t)
-	s := reviewtest.Session("s-land", wire.PhaseWorking, r.Clock.Now(), w.Root)
+	s := reviewtest.Session("s-land", session.PhaseWorking, r.Clock.Now(), w.Root)
 	s.Key, s.HarnessSession = "work:APP-1", "h-land"
 	r.Book.Put(s)
 	return w, r, g
@@ -390,11 +394,11 @@ func TestMergeSkipsCallerSession(t *testing.T) {
 	t.Parallel()
 	w, r, g := landRig(t)
 	ctx := context.Background()
-	_, err := r.Merge(ctx, "APP-1", wire.MergeRequest{})
-	if !kindIs(err, server.Conflict) || !strings.Contains(err.Error(), "The session of APP-1 works") {
+	_, err := r.Merge(ctx, "APP-1", MergeRequest{})
+	if !kindIs(err, coreapp.Conflict) || !strings.Contains(err.Error(), "The session of APP-1 works") {
 		t.Fatal(err)
 	}
-	res, err := r.Merge(ctx, "APP-1", wire.MergeRequest{Caller: &wire.MergeCaller{HarnessSession: "h-land"}})
+	res, err := r.Merge(ctx, "APP-1", MergeRequest{Caller: &session.MergeCaller{HarnessSession: "h-land"}})
 	if err != nil || !res.Merged {
 		t.Fatalf("%v %+v", err, res)
 	}
@@ -407,9 +411,9 @@ func TestMergeCallerStillWaitsForOthers(t *testing.T) {
 	t.Parallel()
 	w, r, g := landRig(t)
 	old := w.Git(filepath.Join(w.Root, "app"), "rev-parse", "main")
-	r.Book.Put(reviewtest.Session("s-worker", wire.PhaseWorking, r.Clock.Now(), filepath.Join(g, "app")))
-	_, err := r.Merge(context.Background(), "APP-1", wire.MergeRequest{Caller: &wire.MergeCaller{HarnessSession: "h-land"}})
-	if !kindIs(err, server.Conflict) || !strings.Contains(err.Error(), "works") || !strings.Contains(err.Error(), "Do not stop it.") {
+	r.Book.Put(reviewtest.Session("s-worker", session.PhaseWorking, r.Clock.Now(), filepath.Join(g, "app")))
+	_, err := r.Merge(context.Background(), "APP-1", MergeRequest{Caller: &session.MergeCaller{HarnessSession: "h-land"}})
+	if !kindIs(err, coreapp.Conflict) || !strings.Contains(err.Error(), "works") || !strings.Contains(err.Error(), "Do not stop it.") {
 		t.Fatal(err)
 	}
 	if w.Git(filepath.Join(w.Root, "app"), "rev-parse", "main") != old {
@@ -421,11 +425,11 @@ func TestMergeCallerStillWaitsForOthers(t *testing.T) {
 func TestMergeSkipsEachEntryOfCallerSession(t *testing.T) {
 	t.Parallel()
 	w, r, g := landRig(t)
-	svc := reviewtest.Session("p-service", wire.PhaseWorking, r.Clock.Now(), t.TempDir())
+	svc := reviewtest.Session("p-service", session.PhaseWorking, r.Clock.Now(), t.TempDir())
 	svc.HarnessSession = "h-land"
 	r.Book.Put(svc)
 	ctx := context.Background()
-	res, err := r.Merge(ctx, "APP-1", wire.MergeRequest{Caller: &wire.MergeCaller{PaneKey: "p-service", HarnessSession: "h-land"}})
+	res, err := r.Merge(ctx, "APP-1", MergeRequest{Caller: &session.MergeCaller{PaneKey: "p-service", HarnessSession: "h-land"}})
 	if err != nil || !res.Merged {
 		t.Fatalf("%v %+v", err, res)
 	}
@@ -439,15 +443,15 @@ func TestUpdatePRSkipsEachEntryOfCallerSession(t *testing.T) {
 	t.Parallel()
 	_, r, g, pr := prRig(t)
 	ctx := context.Background()
-	r.Book.Put(reviewtest.Session("s-worker", wire.PhaseWaiting, r.Clock.Now(), filepath.Join(g, "app")))
-	caller := reviewtest.Session("s-land", wire.PhaseWorking, r.Clock.Now(), r.Engine.allRoots(ctx)[0])
+	r.Book.Put(reviewtest.Session("s-worker", session.PhaseWaiting, r.Clock.Now(), filepath.Join(g, "app")))
+	caller := reviewtest.Session("s-land", session.PhaseWorking, r.Clock.Now(), r.allRoots(ctx)[0])
 	caller.Key, caller.HarnessSession = "work:APP-1", "h-land"
 	r.Book.Put(caller)
-	svc := reviewtest.Session("p-service", wire.PhaseWorking, r.Clock.Now(), filepath.Join(g, "app"))
+	svc := reviewtest.Session("p-service", session.PhaseWorking, r.Clock.Now(), filepath.Join(g, "app"))
 	svc.HarnessSession = "h-land"
 	r.Book.Put(svc)
-	pr.State = wire.PRMerged
-	res, err := r.UpdatePR(ctx, "APP-1", wire.PRUpdate{PRs: []wire.ReviewPR{pr}, Cleanup: true, Caller: &wire.MergeCaller{PaneKey: "p-service", HarnessSession: "h-land"}})
+	pr.State = PRMerged
+	res, err := r.UpdatePR(ctx, "APP-1", PRUpdate{PRs: []ReviewPR{pr}, Cleanup: true, Caller: &session.MergeCaller{PaneKey: "p-service", HarnessSession: "h-land"}})
 	if err != nil || !res.Removed {
 		t.Fatalf("%v %+v", err, res)
 	}
@@ -457,15 +461,15 @@ func TestMergePaneCallerWithoutSessionIsHuman(t *testing.T) {
 	t.Parallel()
 	_, r, _ := codeRig(t)
 	ctx := context.Background()
-	if _, err := r.AddComment(ctx, "APP-1", wire.CommentDraft{Anchor: wire.Anchor{Repo: "app", Path: "n.go", Line: 3}, Text: "Rename N."}); err != nil {
+	if _, err := r.AddComment(ctx, "APP-1", CommentDraft{Anchor: Anchor{Repo: "app", Path: "n.go", Line: 3}, Text: "Rename N."}); err != nil {
 		t.Fatal(err)
 	}
-	res, err := r.Merge(ctx, "APP-1", wire.MergeRequest{Caller: &wire.MergeCaller{PaneKey: "p-human"}})
+	res, err := r.Merge(ctx, "APP-1", MergeRequest{Caller: &session.MergeCaller{PaneKey: "p-human"}})
 	if err != nil || !res.Merged {
 		t.Fatalf("%v %+v", err, res)
 	}
-	sh, ok := r.Row(wire.KindItemShipped)
-	if !ok || sh.ActorType != wire.ActorHuman {
+	sh, ok := r.Row(KindItemShipped)
+	if !ok || sh.ActorType != event.ActorHuman {
 		t.Fatalf("%+v", sh)
 	}
 }
@@ -477,27 +481,27 @@ func TestMergeByAgentRows(t *testing.T) {
 	g := w.Group("app-1", "app")
 	head := w.Commit(filepath.Join(g, "app"), "Work", map[string]string{"n.go": "package lib\n"})
 	r := newRig(t, w.Root)
-	s := reviewtest.Session("s-land", wire.PhaseWorking, r.Clock.Now(), w.Root)
+	s := reviewtest.Session("s-land", session.PhaseWorking, r.Clock.Now(), w.Root)
 	s.HarnessSession = "h-land"
 	r.Book.Put(s)
-	res, err := r.Merge(context.Background(), "APP-1", wire.MergeRequest{Caller: &wire.MergeCaller{HarnessSession: "h-land"}})
+	res, err := r.Merge(context.Background(), "APP-1", MergeRequest{Caller: &session.MergeCaller{HarnessSession: "h-land"}})
 	if err != nil || !res.Merged {
 		t.Fatalf("%v %+v", err, res)
 	}
-	cat, err := wire.LoadEventCatalog()
+	cat, err := event.LoadCatalog()
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, ok := r.Row(wire.KindGitMerge)
+	m, ok := r.Row(gitwatch.KindGitMerge)
 	if !ok || m.ID != "git:"+head+":refs/heads/main" {
 		t.Fatalf("%+v", m)
 	}
-	sh, ok := r.Row(wire.KindItemShipped)
+	sh, ok := r.Row(KindItemShipped)
 	if !ok {
 		t.Fatal("no item.shipped row")
 	}
-	for _, d := range []wire.EventDraft{m, sh} {
-		if d.ActorType != wire.ActorAgent || d.Via != "cli" || r.From(d.ID) != "s-land" {
+	for _, d := range []event.Draft{m, sh} {
+		if d.ActorType != event.ActorAgent || d.Via != "cli" || r.From(d.ID) != "s-land" {
 			t.Fatalf("%s: %+v from %q", d.Kind, d, r.From(d.ID))
 		}
 		if p := cat.Problems(d); len(p) > 0 {
@@ -509,7 +513,7 @@ func TestMergeByAgentRows(t *testing.T) {
 func TestMergeEmptyCaller(t *testing.T) {
 	t.Parallel()
 	_, r, _ := codeRig(t)
-	if _, err := r.Merge(context.Background(), "APP-1", wire.MergeRequest{Caller: &wire.MergeCaller{}}); !kindIs(err, server.Invalid) {
+	if _, err := r.Merge(context.Background(), "APP-1", MergeRequest{Caller: &session.MergeCaller{}}); !kindIs(err, coreapp.Invalid) {
 		t.Fatal(err)
 	}
 }
@@ -518,26 +522,26 @@ func TestMergeByAgentRefusesUserComments(t *testing.T) {
 	t.Parallel()
 	_, r, _ := codeRig(t)
 	ctx := context.Background()
-	if _, err := r.AddComment(ctx, "APP-1", wire.CommentDraft{Anchor: wire.Anchor{Repo: "app", Path: "n.go", Line: 3}, Text: "Rename N."}); err != nil {
+	if _, err := r.AddComment(ctx, "APP-1", CommentDraft{Anchor: Anchor{Repo: "app", Path: "n.go", Line: 3}, Text: "Rename N."}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := r.Merge(ctx, "APP-1", wire.MergeRequest{Caller: &wire.MergeCaller{HarnessSession: "h-none"}})
-	if !kindIs(err, server.Conflict) || !strings.Contains(err.Error(), "The user reviews APP-1 now") {
+	_, err := r.Merge(ctx, "APP-1", MergeRequest{Caller: &session.MergeCaller{HarnessSession: "h-none"}})
+	if !kindIs(err, coreapp.Conflict) || !strings.Contains(err.Error(), "The user reviews APP-1 now") {
 		t.Fatal(err)
 	}
-	res, err := r.Merge(ctx, "APP-1", wire.MergeRequest{})
+	res, err := r.Merge(ctx, "APP-1", MergeRequest{})
 	if err != nil || !res.Merged {
 		t.Fatalf("%v %+v", err, res)
 	}
 }
 
 // prRig is codeRig after a PR hand-off: the group app-1 with one open PR at the branch head.
-func prRig(t *testing.T) (*reviewtest.WS, *rig, string, wire.ReviewPR) {
+func prRig(t *testing.T) (*reviewtest.WS, *rig, string, ReviewPR) {
 	t.Helper()
 	w, r, g := codeRig(t)
 	wt := filepath.Join(g, "app")
-	pr := prOf("app", w.Git(wt, "branch", "--show-current"), w.Git(wt, "rev-parse", "HEAD"), 7, wire.PROpen)
-	if _, err := r.Ready(context.Background(), "APP-1", wire.ReviewReady{Mode: wire.ReviewModePR, PRs: []wire.ReviewPR{pr}}); err != nil {
+	pr := prOf("app", w.Git(wt, "branch", "--show-current"), w.Git(wt, "rev-parse", "HEAD"), 7, PROpen)
+	if _, err := r.Ready(context.Background(), "APP-1", ReviewReady{Mode: ReviewModePR, PRs: []ReviewPR{pr}}); err != nil {
 		t.Fatal(err)
 	}
 	return w, r, g, pr
@@ -547,8 +551,8 @@ func TestMergeRefusesPRMode(t *testing.T) {
 	t.Parallel()
 	w, r, _, _ := prRig(t)
 	old := w.Git(filepath.Join(w.Root, "app"), "rev-parse", "main")
-	_, err := r.Merge(context.Background(), "APP-1", wire.MergeRequest{})
-	if !kindIs(err, server.Conflict) || !strings.Contains(err.Error(), "This review is a pull request") {
+	_, err := r.Merge(context.Background(), "APP-1", MergeRequest{})
+	if !kindIs(err, coreapp.Conflict) || !strings.Contains(err.Error(), "This review is a pull request") {
 		t.Fatal(err)
 	}
 	if w.Git(filepath.Join(w.Root, "app"), "rev-parse", "main") != old {
@@ -561,8 +565,8 @@ func TestUpdatePRMergedRemovesGroup(t *testing.T) {
 	w, r, g, pr := prRig(t)
 	ctx := context.Background()
 	branch := pr.Branch
-	pr.State = wire.PRMerged
-	res, err := r.UpdatePR(ctx, "APP-1", wire.PRUpdate{PRs: []wire.ReviewPR{pr}, Cleanup: true})
+	pr.State = PRMerged
+	res, err := r.UpdatePR(ctx, "APP-1", PRUpdate{PRs: []ReviewPR{pr}, Cleanup: true})
 	if err != nil || !res.Merged || !res.Removed || res.Kept != "" {
 		t.Fatalf("%v %+v", err, res)
 	}
@@ -573,27 +577,27 @@ func TestUpdatePRMergedRemovesGroup(t *testing.T) {
 	if got := w.Git(filepath.Join(w.Root, "app"), "branch", "--list", branch); got != "" {
 		t.Fatalf("the branch stays: %q", got)
 	}
-	sh, ok := r.Row(wire.KindItemShipped)
-	if !ok || sh.ActorType != wire.ActorSystem || sh.Item != "APP-1" || !strings.HasPrefix(sh.ID, "review:code:APP-1:shipped:") {
+	sh, ok := r.Row(KindItemShipped)
+	if !ok || sh.ActorType != event.ActorSystem || sh.Item != "APP-1" || !strings.HasPrefix(sh.ID, "review:code:APP-1:shipped:") {
 		t.Fatalf("%+v", sh)
 	}
-	cat, err := wire.LoadEventCatalog()
+	cat, err := event.LoadCatalog()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if p := cat.Problems(sh); len(p) > 0 {
 		t.Fatal(p)
 	}
-	if !slices.Contains(r.eventNames(), wire.EventReviewMerged) {
+	if !slices.Contains(r.eventNames(), EventReviewMerged) {
 		t.Fatal(r.eventNames())
 	}
 	d, err := r.Get(ctx, "APP-1", "", Fold{})
-	if err != nil || d.Summary.State != wire.ReviewMerged || d.Summary.Mode != wire.ReviewModePR || d.Summary.PRs[0].State != wire.PRMerged {
+	if err != nil || d.Summary.State != ReviewMerged || d.Summary.Mode != ReviewModePR || d.Summary.PRs[0].State != PRMerged {
 		t.Fatalf("%v %+v", err, d.Summary)
 	}
 	// A second call is quiet: no second item.shipped row.
 	n := len(r.Rows())
-	if res, err = r.UpdatePR(ctx, "APP-1", wire.PRUpdate{PRs: []wire.ReviewPR{pr}, Cleanup: true}); err != nil || !res.Merged || !res.Removed || len(r.Rows()) != n {
+	if res, err = r.UpdatePR(ctx, "APP-1", PRUpdate{PRs: []ReviewPR{pr}, Cleanup: true}); err != nil || !res.Merged || !res.Removed || len(r.Rows()) != n {
 		t.Fatalf("%v %+v", err, res)
 	}
 }
@@ -602,8 +606,8 @@ func TestUpdatePRKeepsMovedBranch(t *testing.T) {
 	t.Parallel()
 	w, r, g, pr := prRig(t)
 	w.Commit(filepath.Join(g, "app"), "More", map[string]string{"m.go": "package lib\n"})
-	pr.State = wire.PRMerged
-	res, err := r.UpdatePR(context.Background(), "APP-1", wire.PRUpdate{PRs: []wire.ReviewPR{pr}, Cleanup: true})
+	pr.State = PRMerged
+	res, err := r.UpdatePR(context.Background(), "APP-1", PRUpdate{PRs: []ReviewPR{pr}, Cleanup: true})
 	if err != nil || !res.Merged || res.Removed || res.Kept != "moved" {
 		t.Fatalf("%v %+v", err, res)
 	}
@@ -616,8 +620,8 @@ func TestUpdatePRKeepsDirtyGroup(t *testing.T) {
 	t.Parallel()
 	w, r, g, pr := prRig(t)
 	w.Write(filepath.Join(g, "app", "n.go"), "changed\n")
-	pr.State = wire.PRMerged
-	res, err := r.UpdatePR(context.Background(), "APP-1", wire.PRUpdate{PRs: []wire.ReviewPR{pr}, Cleanup: true})
+	pr.State = PRMerged
+	res, err := r.UpdatePR(context.Background(), "APP-1", PRUpdate{PRs: []ReviewPR{pr}, Cleanup: true})
 	if err != nil || res.Removed || res.Kept != "dirty" {
 		t.Fatalf("%v %+v", err, res)
 	}
@@ -627,18 +631,18 @@ func TestUpdatePRKeepsWorkingSession(t *testing.T) {
 	t.Parallel()
 	_, r, g, pr := prRig(t)
 	ctx := context.Background()
-	r.Book.Put(reviewtest.Session("s-worker", wire.PhaseWorking, r.Clock.Now(), filepath.Join(g, "app")))
-	caller := reviewtest.Session("s-land", wire.PhaseWorking, r.Clock.Now(), r.Engine.allRoots(ctx)[0])
+	r.Book.Put(reviewtest.Session("s-worker", session.PhaseWorking, r.Clock.Now(), filepath.Join(g, "app")))
+	caller := reviewtest.Session("s-land", session.PhaseWorking, r.Clock.Now(), r.allRoots(ctx)[0])
 	caller.Key, caller.HarnessSession = "work:APP-1", "h-land"
 	r.Book.Put(caller)
-	pr.State = wire.PRMerged
-	res, err := r.UpdatePR(ctx, "APP-1", wire.PRUpdate{PRs: []wire.ReviewPR{pr}, Cleanup: true, Caller: &wire.MergeCaller{HarnessSession: "h-land"}})
+	pr.State = PRMerged
+	res, err := r.UpdatePR(ctx, "APP-1", PRUpdate{PRs: []ReviewPR{pr}, Cleanup: true, Caller: &session.MergeCaller{HarnessSession: "h-land"}})
 	if err != nil || res.Removed || res.Kept != "working" {
 		t.Fatalf("%v %+v", err, res)
 	}
 	// Only the caller works: the group goes.
-	r.Book.Put(reviewtest.Session("s-worker", wire.PhaseWaiting, r.Clock.Now(), filepath.Join(g, "app")))
-	if res, err = r.UpdatePR(ctx, "APP-1", wire.PRUpdate{PRs: []wire.ReviewPR{pr}, Cleanup: true, Caller: &wire.MergeCaller{HarnessSession: "h-land"}}); err != nil || !res.Removed {
+	r.Book.Put(reviewtest.Session("s-worker", session.PhaseWaiting, r.Clock.Now(), filepath.Join(g, "app")))
+	if res, err = r.UpdatePR(ctx, "APP-1", PRUpdate{PRs: []ReviewPR{pr}, Cleanup: true, Caller: &session.MergeCaller{HarnessSession: "h-land"}}); err != nil || !res.Removed {
 		t.Fatalf("%v %+v", err, res)
 	}
 }
@@ -649,30 +653,30 @@ func TestUpdatePRPartial(t *testing.T) {
 	w.Repo("oversire")
 	w.Repo("cli")
 	g := w.Group("os-5", "cli", "oversire")
-	var prs []wire.ReviewPR
+	var prs []ReviewPR
 	for i, name := range []string{"oversire", "cli"} {
 		wt := filepath.Join(g, name)
 		w.Commit(wt, "Part", map[string]string{"x.txt": name + "\n"})
-		prs = append(prs, prOf(name, w.Git(wt, "branch", "--show-current"), w.Git(wt, "rev-parse", "HEAD"), i+1, wire.PROpen))
+		prs = append(prs, prOf(name, w.Git(wt, "branch", "--show-current"), w.Git(wt, "rev-parse", "HEAD"), i+1, PROpen))
 	}
 	r := newRig(t, w.Root)
 	ctx := context.Background()
-	if _, err := r.Ready(ctx, "OS-5", wire.ReviewReady{Mode: wire.ReviewModePR, PRs: prs}); err != nil {
+	if _, err := r.Ready(ctx, "OS-5", ReviewReady{Mode: ReviewModePR, PRs: prs}); err != nil {
 		t.Fatal(err)
 	}
-	prs[0].State = wire.PRMerged
-	res, err := r.UpdatePR(ctx, "OS-5", wire.PRUpdate{PRs: prs[:1], Cleanup: true})
+	prs[0].State = PRMerged
+	res, err := r.UpdatePR(ctx, "OS-5", PRUpdate{PRs: prs[:1], Cleanup: true})
 	if err != nil || res.Merged || res.Removed {
 		t.Fatalf("%v %+v", err, res)
 	}
-	if _, ok := r.Row(wire.KindItemShipped); ok {
+	if _, ok := r.Row(KindItemShipped); ok {
 		t.Fatal("shipped too early")
 	}
-	if d, err := r.Get(ctx, "OS-5", "", Fold{}); err != nil || d.Summary.State == wire.ReviewMerged {
+	if d, err := r.Get(ctx, "OS-5", "", Fold{}); err != nil || d.Summary.State == ReviewMerged {
 		t.Fatalf("%v %+v", err, d.Summary)
 	}
-	prs[1].State = wire.PRMerged
-	if res, err = r.UpdatePR(ctx, "OS-5", wire.PRUpdate{PRs: prs[1:], Cleanup: true}); err != nil || !res.Merged || !res.Removed {
+	prs[1].State = PRMerged
+	if res, err = r.UpdatePR(ctx, "OS-5", PRUpdate{PRs: prs[1:], Cleanup: true}); err != nil || !res.Merged || !res.Removed {
 		t.Fatalf("%v %+v", err, res)
 	}
 }
@@ -725,7 +729,7 @@ func TestMergeCallerGone(t *testing.T) {
 				r.Runner = &stopRunner{at: c.at, hit: cancel}
 				r.Engine = r.engine(w.Root)
 			}
-			res, err := r.Merge(ctx, "OS-5", wire.MergeRequest{})
+			res, err := r.Merge(ctx, "OS-5", MergeRequest{})
 			if res.Merged != c.want || (c.at == "") != errors.Is(err, context.Canceled) {
 				t.Fatalf("%+v %v", res, err)
 			}
@@ -750,7 +754,7 @@ func TestCloseWaitsForMerge(t *testing.T) {
 	r := newRig(t, w.Root)
 	r.Runner = &stopRunner{at: "merge", hit: func() { close(started); <-goOn }}
 	r.Engine = r.engine(w.Root)
-	go func() { _, _ = r.Merge(context.Background(), "APP-1", wire.MergeRequest{}) }()
+	go func() { _, _ = r.Merge(context.Background(), "APP-1", MergeRequest{}) }()
 	<-started
 	closed := make(chan bool)
 	go func() { closed <- r.Close(20 * time.Second) }()

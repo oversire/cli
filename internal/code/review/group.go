@@ -15,8 +15,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/code"
+	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 // MaxCommits is the number of commits in a ReviewRepo.
@@ -135,7 +137,7 @@ func (g group) read() (group, bool) {
 
 // readBound reads the bound folder of b as the group of key. A folder that is one git worktree gives a single
 // group, whose root is the parent of its main checkout. ok is false when the folder is missing.
-func readBound(b wire.WorktreeBinding, key string) (group, bool) {
+func readBound(b binding.WorktreeBinding, key string) (group, bool) {
 	g := group{Root: b.Root, Name: strings.ToLower(key), dir: b.Dir()}
 	if s, ok := g.asSingle(g.dir); ok {
 		return s, true
@@ -206,7 +208,7 @@ func NewGit(r proc.Runner) Git { return Git{proc.NewGit(r)} }
 
 // baseOf gives the ref that r compares with. In local mode it is the base branch. In PR mode it is the first that
 // resolves: origin/<base>, the upstream of <base>, then the local base.
-func (gt Git) baseOf(ctx context.Context, g group, r wire.ReviewRepo) string {
+func (gt Git) baseOf(ctx context.Context, g group, r ReviewRepo) string {
 	if !g.pr {
 		return r.Base
 	}
@@ -227,10 +229,10 @@ func (gt Git) has(ctx context.Context, dir, ref string) bool {
 }
 
 // repo gives the state of the worktree name of g, and the time of its newest commit.
-func (gt Git) repo(ctx context.Context, g group, name string) (wire.ReviewRepo, time.Time, error) {
+func (gt Git) repo(ctx context.Context, g group, name string) (ReviewRepo, time.Time, error) {
 	var at time.Time
 	wt, primary := g.worktree(name), g.primary(name)
-	r := wire.ReviewRepo{Name: name, Path: wt}
+	r := ReviewRepo{Name: name, Path: wt}
 	var err error
 	if r.Branch, err = gt.Run(ctx, wt, "branch", "--show-current"); err != nil {
 		return r, at, err
@@ -253,19 +255,19 @@ func (gt Git) repo(ctx context.Context, g group, name string) (wire.ReviewRepo, 
 		return r, at, err
 	}
 	r.Dirty = status != ""
-	r.Merge = wire.MergeFastForward
+	r.Merge = MergeFastForward
 	if r.Behind > 0 {
 		out, code, err := gt.Exit(ctx, primary, "merge-tree", "--write-tree", "--name-only", "--no-messages", cmpRef, r.Branch)
 		switch {
 		case code == 1:
-			r.Merge = wire.MergeConflict
+			r.Merge = MergeConflict
 			if l := proc.Lines(out); len(l) > 1 {
 				r.ConflictFiles = l[1:]
 			}
 		case err != nil:
 			return r, at, err
 		default:
-			r.Merge = wire.MergeRebase
+			r.Merge = MergeRebase
 		}
 	}
 	if r.Ahead > 0 {
@@ -279,7 +281,7 @@ func (gt Git) repo(ctx context.Context, g group, name string) (wire.ReviewRepo, 
 }
 
 // countChanges sets how far the branch of r is from cmpRef, and the size of its diff.
-func (gt Git) countChanges(ctx context.Context, r *wire.ReviewRepo, primary, cmpRef string) error {
+func (gt Git) countChanges(ctx context.Context, r *ReviewRepo, primary, cmpRef string) error {
 	counts, err := gt.Run(ctx, primary, "rev-list", "--left-right", "--count", cmpRef+"..."+r.Branch)
 	if err != nil {
 		return err
@@ -303,8 +305,8 @@ func (gt Git) countChanges(ctx context.Context, r *wire.ReviewRepo, primary, cmp
 }
 
 // parseLog reads the log records of repo, newest first. It gives the commits and the time of the newest.
-func parseLog(log string) ([]wire.ReviewCommit, time.Time) {
-	var out []wire.ReviewCommit
+func parseLog(log string) ([]ReviewCommit, time.Time) {
+	var out []ReviewCommit
 	var newest time.Time
 	for _, rec := range strings.Split(log, "\x1e") {
 		f := strings.SplitN(strings.TrimLeft(rec, "\n"), "\x1f", 4)
@@ -314,7 +316,7 @@ func parseLog(log string) ([]wire.ReviewCommit, time.Time) {
 		if t, err := time.Parse(time.RFC3339, f[1]); err == nil && t.After(newest) {
 			newest = t
 		}
-		out = append(out, wire.ReviewCommit{SHA: f[0], Subject: f[2], Items: itemKeys(f[3])})
+		out = append(out, ReviewCommit{SHA: f[0], Subject: f[2], Items: itemKeys(f[3])})
 	}
 	return out, newest.UTC()
 }
@@ -333,13 +335,13 @@ func itemKeys(body string) []string {
 }
 
 // mergeBase is the commit where branch left base.
-func (gt Git) mergeBase(ctx context.Context, g group, r wire.ReviewRepo) (string, error) {
+func (gt Git) mergeBase(ctx context.Context, g group, r ReviewRepo) (string, error) {
 	return gt.Run(ctx, g.primary(r.Name), "merge-base", gt.baseOf(ctx, g, r), r.Branch)
 }
 
 // files gives the changed files of the repo r: the diff from the merge base to the work tree of the worktree,
 // so the uncommitted changes of tracked files are in it, plus the untracked files.
-func (gt Git) files(ctx context.Context, g group, r wire.ReviewRepo) ([]wire.ReviewFile, error) {
+func (gt Git) files(ctx context.Context, g group, r ReviewRepo) ([]ReviewFile, error) {
 	wt := g.worktree(r.Name)
 	mb, err := gt.mergeBase(ctx, g, r)
 	if err != nil {
@@ -367,7 +369,7 @@ func (gt Git) files(ctx context.Context, g group, r wire.ReviewRepo) ([]wire.Rev
 		if p == "" {
 			continue
 		}
-		f := wire.ReviewFile{Repo: r.Name, Path: p, Status: wire.FileAdded, Untracked: true}
+		f := ReviewFile{Repo: r.Name, Path: p, Status: code.FileAdded, Untracked: true}
 		if data, err := os.ReadFile(filepath.Join(wt, p)); err == nil {
 			f.Binary = isBinary(data)
 			if !f.Binary {
@@ -405,33 +407,33 @@ func numstat(out string) map[string]counts {
 }
 
 // parseNameStatus reads git diff -z --name-status. A copy counts as an added file, a type change as a change.
-func parseNameStatus(repo, out string) []wire.ReviewFile {
-	var files []wire.ReviewFile
+func parseNameStatus(repo, out string) []ReviewFile {
+	var files []ReviewFile
 	tok := strings.Split(out, "\x00")
 	for i := 0; i+1 < len(tok); i++ {
-		code := tok[i]
-		if code == "" {
+		status := tok[i]
+		if status == "" {
 			continue
 		}
-		f := wire.ReviewFile{Repo: repo, Path: tok[i+1]}
+		f := ReviewFile{Repo: repo, Path: tok[i+1]}
 		i++
-		switch code[0] {
+		switch status[0] {
 		case 'R', 'C':
 			if i+1 >= len(tok) {
 				continue
 			}
 			f.Path = tok[i+1]
 			i++
-			f.Status = wire.FileAdded
-			if code[0] == 'R' {
-				f.Status, f.OldPath = wire.FileRenamed, tok[i-1]
+			f.Status = code.FileAdded
+			if status[0] == 'R' {
+				f.Status, f.OldPath = code.FileRenamed, tok[i-1]
 			}
 		case 'A':
-			f.Status = wire.FileAdded
+			f.Status = code.FileAdded
 		case 'D':
-			f.Status = wire.FileDeleted
+			f.Status = code.FileDeleted
 		default:
-			f.Status = wire.FileModified
+			f.Status = code.FileModified
 		}
 		files = append(files, f)
 	}
@@ -440,8 +442,8 @@ func parseNameStatus(repo, out string) []wire.ReviewFile {
 
 // diff gives the diff of the file f of the repo r. With full, it gives the whole file as one hunk and sets Full.
 // A file over MaxFullDiffLines falls back to the -U3 diff.
-func (gt Git) diff(ctx context.Context, g group, r wire.ReviewRepo, f wire.ReviewFile, full bool) (wire.FileDiff, error) {
-	d := wire.FileDiff{Repo: r.Name, Path: f.Path, OldPath: f.OldPath, Status: f.Status, Binary: f.Binary, Hunks: []wire.DiffHunk{}}
+func (gt Git) diff(ctx context.Context, g group, r ReviewRepo, f ReviewFile, full bool) (FileDiff, error) {
+	d := FileDiff{Repo: r.Name, Path: f.Path, OldPath: f.OldPath, Status: f.Status, Binary: f.Binary, Hunks: []DiffHunk{}}
 	wt := g.worktree(r.Name)
 	if f.Untracked {
 		data, err := os.ReadFile(filepath.Join(wt, f.Path))
@@ -471,8 +473,8 @@ func (gt Git) diff(ctx context.Context, g group, r wire.ReviewRepo, f wire.Revie
 // rangeDiff gives the diff of the file f between the revisions rev, run in dir. One revision compares with the
 // work tree of dir. With full, it gives the whole file as one hunk and sets Full. A file over MaxFullDiffLines
 // falls back to the -U3 diff.
-func (gt Git) rangeDiff(ctx context.Context, dir string, rev []string, f wire.ReviewFile, full bool) (wire.FileDiff, error) {
-	d := wire.FileDiff{Path: f.Path, OldPath: f.OldPath, Status: f.Status, Binary: f.Binary, Hunks: []wire.DiffHunk{}}
+func (gt Git) rangeDiff(ctx context.Context, dir string, rev []string, f ReviewFile, full bool) (FileDiff, error) {
+	d := FileDiff{Path: f.Path, OldPath: f.OldPath, Status: f.Status, Binary: f.Binary, Hunks: []DiffHunk{}}
 	run := func(unified, limit int) error {
 		args := append([]string{"diff", "--no-color", "--unified=" + strconv.Itoa(unified), "-M"}, rev...)
 		args = append(args, "--")
@@ -520,14 +522,14 @@ func (gt Git) baseState(ctx context.Context, root, name string) baseState {
 		return st
 	}
 	st.Ahead = true
-	st.NotPushed = wire.NotPushed{Root: root, Repo: name, Base: base, Ahead: atoi(n), Items: gt.items(ctx, dir, base)}
+	st.NotPushed = work.NotPushed{Root: root, Repo: name, Base: base, Ahead: atoi(n), Items: gt.items(ctx, dir, base)}
 	return st
 }
 
 // groupState gives the repos of g in merge order, computed at the same time, and the time of the newest commit.
 func (gt Git) groupState(ctx context.Context, g group, order Order) groupState {
 	names := order.Sort(g.Repos)
-	repos := make([]wire.ReviewRepo, len(names))
+	repos := make([]ReviewRepo, len(names))
 	ats := make([]time.Time, len(names))
 	errs := make([]error, len(names))
 	parallel(len(names), func(i int) { repos[i], ats[i], errs[i] = gt.repo(ctx, g, names[i]) })
@@ -595,7 +597,7 @@ func primaries(root string) []string {
 }
 
 // GroupRepos gives the repos of the group <root>/.wt/<key>. ok is false when the folder does not exist.
-func (gt Git) GroupRepos(ctx context.Context, root, key string) ([]wire.ReviewRepo, bool, error) {
+func (gt Git) GroupRepos(ctx context.Context, root, key string) ([]ReviewRepo, bool, error) {
 	g, ok := readGroup(root, strings.ToLower(key))
 	if !ok {
 		return nil, false, nil

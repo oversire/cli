@@ -1,4 +1,3 @@
-// Package review holds the types of the review gate (review.json, OVERSIRE-365).
 package review
 
 import (
@@ -491,6 +490,17 @@ type MergeResult struct {
 	// TrackerError is why a write of SetDone failed. The merge stays.
 	TrackerError string `json:"trackerError,omitempty"`
 }
+
+// The event kinds of the reviews. Contract: event-kinds.json.
+const (
+	KindReviewReady      = "review.ready"
+	KindReviewSubmitted  = "review.submitted"
+	KindReviewApproved   = "review.approved"
+	KindReviewUnapproved = "review.unapproved"
+	KindReviewViewed     = "review.viewed"
+	KindReviewUnviewed   = "review.unviewed"
+	KindItemShipped      = "item.shipped"
+)
 
 // The names of a ReviewEvent.
 const (

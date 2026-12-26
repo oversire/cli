@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/internal/code/review/reviewtest"
+	coreapp "github.com/oversire/cli/internal/core/app"
 
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/code/review/reviewtest"
 )
 
 // boundRig gives a rig whose engine has the bindings.
@@ -28,7 +28,7 @@ func TestGroupOfUsesBinding(t *testing.T) {
 	w := reviewtest.NewWS(t)
 	app := w.Repo("app")
 	dir := filepath.Join(w.Root, "other", "grp")
-	os.MkdirAll(dir, 0o755)
+	_ = os.MkdirAll(dir, 0o755)
 	w.Git(app, "worktree", "add", "-q", "-b", "x-1", filepath.Join(dir, "app"), "main")
 	w.Commit(filepath.Join(dir, "app"), "Work", map[string]string{"n.go": "package lib\n"})
 	r := boundRig(t, reviewtest.Bindings{"X-1": reviewtest.Bound("X-1", w.Root, "other/grp")}, w.Root)
@@ -48,7 +48,7 @@ func TestGroupOfFallsBackToWt(t *testing.T) {
 	w.Repo("app")
 	g := w.Group("x-1", "app")
 	w.Commit(filepath.Join(g, "app"), "Work", map[string]string{"n.go": "package lib\n"})
-	r := boundRig(t, reviewtest.Bindings{"X-1": {Key: "X-1", Machine: "mini", Root: w.Root, Group: "elsewhere", Mode: wire.WorktreeOwn}}, w.Root)
+	r := boundRig(t, reviewtest.Bindings{"X-1": {Key: "X-1", Machine: "mini", Root: w.Root, Group: "elsewhere", Mode: binding.WorktreeOwn}}, w.Root)
 
 	d, err := r.Get(context.Background(), "X-1", "", Fold{})
 	if err != nil || d.Summary.Group != ".wt/x-1" {
@@ -70,7 +70,7 @@ func TestSingleWorktreeGroup(t *testing.T) {
 	if !ok || !g.single || len(g.Repos) != 1 || g.Repos[0] != "app" || g.Root != w.Root || g.worktree("app") != dir || g.Rel() != dir {
 		t.Fatalf("%+v", g)
 	}
-	res, err := r.Merge(ctx, "X-2", wire.MergeRequest{RemoveGroup: true})
+	res, err := r.Merge(ctx, "X-2", MergeRequest{RemoveGroup: true})
 	if err != nil || !res.Merged || !res.Removed || res.Error != "" {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -94,11 +94,11 @@ func TestUnboundSingleWorktreeGroup(t *testing.T) {
 	if !ok || !g.single || !slices.Equal(g.Repos, []string{"app"}) || g.Root != w.Root || g.Dir() != dir || g.Rel() != "app/.wt/x-3" {
 		t.Fatalf("%+v", g)
 	}
-	page, err := r.List(ctx, wire.ReviewCode, Fold{})
+	page, err := r.List(ctx, ReviewCode, Fold{})
 	if err != nil || len(page.Reviews) != 1 || page.Reviews[0].Key != "X-3" || len(page.Reviews[0].Repos) != 1 || page.Reviews[0].Repos[0].Ahead != 1 {
 		t.Fatalf("%v %+v", err, page.Reviews)
 	}
-	res, err := r.Merge(ctx, "X-3", wire.MergeRequest{RemoveGroup: true})
+	res, err := r.Merge(ctx, "X-3", MergeRequest{RemoveGroup: true})
 	if err != nil || !res.Merged || !res.Removed || res.Error != "" {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -114,7 +114,7 @@ func TestParentModeUsesParentGroup(t *testing.T) {
 	g := w.Group("p-1", "app")
 	w.Commit(filepath.Join(g, "app"), "Work\n\nItem: P-2", map[string]string{"n.go": "package lib\n"})
 	sub := reviewtest.Bound("P-2", w.Root, ".wt/p-1")
-	sub.Mode, sub.Parent = wire.WorktreeParent, "P-1"
+	sub.Mode, sub.Parent = binding.WorktreeParent, "P-1"
 	r := boundRig(t, reviewtest.Bindings{"P-1": reviewtest.Bound("P-1", w.Root, ".wt/p-1"), "P-2": sub}, w.Root)
 	ctx := context.Background()
 
@@ -134,7 +134,7 @@ func TestListAddsBoundGroups(t *testing.T) {
 	g := w.Group("x-1", "app")
 	w.Commit(filepath.Join(g, "app"), "One", map[string]string{"a.go": "package lib\n"})
 	dir := filepath.Join(w.Root, "elsewhere", "x-2")
-	os.MkdirAll(dir, 0o755)
+	_ = os.MkdirAll(dir, 0o755)
 	w.Git(app, "worktree", "add", "-q", "-b", "x-2", filepath.Join(dir, "app"), "main")
 	w.Commit(filepath.Join(dir, "app"), "Two", map[string]string{"b.go": "package lib\n"})
 	r := boundRig(t, reviewtest.Bindings{"X-1": reviewtest.Bound("X-1", w.Root, ".wt/x-1"), "X-2": reviewtest.Bound("X-2", w.Root, "elsewhere/x-2")}, w.Root)
@@ -154,8 +154,8 @@ func TestReadyRefusalNamesBind(t *testing.T) {
 	w := reviewtest.NewWS(t)
 	w.Repo("app")
 	r := newRig(t, w.Root)
-	_, err := r.Ready(context.Background(), "APP-7", wire.ReviewReady{})
-	if !kindIs(err, server.NotFound) || !strings.Contains(err.Error(), "oversire item bind APP-7 --worktree here, or make .wt/app-7") {
+	_, err := r.Ready(context.Background(), "APP-7", ReviewReady{})
+	if !kindIs(err, coreapp.NotFound) || !strings.Contains(err.Error(), "oversire item bind APP-7 --worktree here, or make .wt/app-7") {
 		t.Fatal(err)
 	}
 }

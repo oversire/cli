@@ -343,13 +343,13 @@ func (f Bindings) Children(parent string) []binding.WorktreeBinding {
 
 // Fakes are the parts around an engine. Each test package makes its engine from them.
 type Fakes struct {
-	Book    *Book
-	Sender  *Sender
-	Launch  *Launcher
-	Clock   *Clock
-	Store   string // the folder of the store
-	Machine string
-	Runner  proc.Runner
+	Book   *Book
+	Sender *Sender
+	Launch *Launcher
+	Clock  *Clock
+	Store  string // the folder of the store
+	Self   string // the name of the machine
+	Runner proc.Runner
 	// Bindings are the worktree bindings. Set them before the test makes the engine.
 	Bindings Bindings
 
@@ -362,7 +362,7 @@ type Fakes struct {
 func NewFakes(t *testing.T) *Fakes {
 	t.Helper()
 	return &Fakes{Book: &Book{ch: make(chan string, 16)}, Sender: &Sender{}, Launch: &Launcher{},
-		Clock: &Clock{at: time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)}, Store: t.TempDir(), Machine: "mbp", Runner: proc.Local{}}
+		Clock: &Clock{at: time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)}, Store: t.TempDir(), Self: "mbp", Runner: proc.Local{}}
 }
 
 // AddSession takes the event rows of the engine.

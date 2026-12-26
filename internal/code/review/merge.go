@@ -11,9 +11,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/code/gitwatch"
 	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 // Close waits for a merge that runs, at most limit, and lets no new one start. It tells if no merge runs.
@@ -36,7 +40,7 @@ func (e *Engine) Close(limit time.Duration) bool {
 type part struct {
 	key   string
 	g     group
-	repos []wire.ReviewRepo
+	repos []ReviewRepo
 }
 
 // heads keeps the first old head of each primary checkout, for the rollback of a merge.
@@ -73,8 +77,8 @@ func (h *heads) restore(ctx context.Context, git Git) map[string]error {
 // then key. A repo that is behind its base is rebased first. A conflict stops the merge: the rebase goes back,
 // each base that merged goes back to its old head, and the review of the part is in the conflict state.
 // A failed check before the merge is an Error of kind Conflict. The daemon never pushes.
-func (e *Engine) Merge(ctx context.Context, key string, m wire.MergeRequest) (wire.MergeResult, error) {
-	res := wire.MergeResult{Repos: []wire.RepoMerge{}, NotPushed: []wire.NotPushed{}}
+func (e *Engine) Merge(ctx context.Context, key string, m MergeRequest) (MergeResult, error) {
+	res := MergeResult{Repos: []RepoMerge{}, NotPushed: []work.NotPushed{}}
 	self, agent, err := e.admitMerge(key, m.Caller)
 	if err != nil {
 		return res, err
@@ -112,7 +116,7 @@ func (e *Engine) Merge(ctx context.Context, key string, m wire.MergeRequest) (wi
 }
 
 // admitMerge checks a request to merge key and finds the session of its caller. agent tells that an agent asks.
-func (e *Engine) admitMerge(key string, c *wire.MergeCaller) (self wire.DaemonSession, agent bool, err error) {
+func (e *Engine) admitMerge(key string, c *session.MergeCaller) (self session.DaemonSession, agent bool, err error) {
 	if !validKey(key) {
 		return self, false, app.Refuse(app.Invalid, "The key %q is not valid.", key)
 	}
@@ -150,7 +154,7 @@ type mergeRun struct {
 	e     *Engine
 	parts []part
 	many  bool // a merge of items: the answer and the errors name the part
-	res   wire.MergeResult
+	res   MergeResult
 
 	heads heads
 	done  []doneMerge
@@ -167,13 +171,13 @@ type doneMerge struct {
 type mergedRepo struct {
 	key  string
 	g    group
-	repo wire.ReviewRepo
-	rm   wire.RepoMerge
+	repo ReviewRepo
+	rm   RepoMerge
 	from string
 }
 
 func (m mergedRepo) mode() string {
-	if m.rm.Result == wire.MergeRebased {
+	if m.rm.Result == MergeRebased {
 		return "rebase"
 	}
 	return "fastForward"
@@ -195,7 +199,7 @@ func (r *mergeRun) prefix(key string) string {
 }
 
 // check fills the repos of each part when its merge can start.
-func (r *mergeRun) check(ctx context.Context, agent bool, self func(wire.DaemonSession) bool) error {
+func (r *mergeRun) check(ctx context.Context, agent bool, self func(session.DaemonSession) bool) error {
 	e := r.e
 	for i := range r.parts {
 		p := &r.parts[i]
@@ -241,7 +245,7 @@ func (r *mergeRun) refresh(ctx context.Context, pi int) bool {
 	for ri, repo := range p.repos {
 		fresh, _, err := r.e.d.Git.repo(ctx, p.g, repo.Name)
 		if err != nil {
-			r.fail(ctx, pi, ri, wire.RepoMerge{Name: repo.Name, Result: wire.MergeStopped, Item: r.item(p.key)}, err.Error()+" Nothing merged.")
+			r.fail(ctx, pi, ri, RepoMerge{Name: repo.Name, Result: MergeStopped, Item: r.item(p.key)}, err.Error()+" Nothing merged.")
 			return false
 		}
 		p.repos[ri] = fresh
@@ -254,30 +258,30 @@ func (r *mergeRun) mergeRepo(ctx context.Context, pi, ri int) bool {
 	e, p := r.e, &r.parts[pi]
 	repo, item := p.repos[ri], r.item(p.key)
 	if repo.Ahead == 0 {
-		r.res.Repos = append(r.res.Repos, wire.RepoMerge{Name: repo.Name, Result: wire.MergeSkipped, Item: item})
+		r.res.Repos = append(r.res.Repos, RepoMerge{Name: repo.Name, Result: MergeSkipped, Item: item})
 		return true
 	}
 	git := e.d.Git
 	primary, wt := p.g.primary(repo.Name), p.g.worktree(repo.Name)
 	old, err := git.Run(ctx, primary, "rev-parse", repo.Base)
 	if err != nil {
-		r.fail(ctx, pi, ri, wire.RepoMerge{Name: repo.Name, Result: wire.MergeStopped, Item: item}, err.Error()+" Nothing merged.")
+		r.fail(ctx, pi, ri, RepoMerge{Name: repo.Name, Result: MergeStopped, Item: item}, err.Error()+" Nothing merged.")
 		return false
 	}
-	rm := wire.RepoMerge{Name: repo.Name, Result: wire.MergeMerged, Item: item}
+	rm := RepoMerge{Name: repo.Name, Result: MergeMerged, Item: item}
 	if repo.Behind > 0 {
 		if _, err := git.Run(ctx, wt, "rebase", repo.Base); err != nil {
 			files, _ := git.Run(ctx, wt, "diff", "--name-only", "--diff-filter=U")
 			_, _ = git.Run(ctx, wt, "rebase", "--abort")
-			rm.Result, rm.ConflictFiles = wire.MergeStopped, proc.Lines(files)
+			rm.Result, rm.ConflictFiles = MergeStopped, proc.Lines(files)
 			r.fail(ctx, pi, ri, rm, fmt.Sprintf("the rebase on %s has a conflict. Nothing merged.", repo.Base))
 			e.conflict(p.key, true)
 			return false
 		}
-		rm.Result = wire.MergeRebased
+		rm.Result = MergeRebased
 	}
 	if _, err := git.Run(ctx, primary, "merge", "--ff-only", repo.Branch); err != nil {
-		rm.Result = wire.MergeStopped
+		rm.Result = MergeStopped
 		r.fail(ctx, pi, ri, rm, "the fast-forward of "+repo.Base+" failed. Nothing merged. "+err.Error())
 		e.conflict(p.key, false)
 		return false
@@ -292,15 +296,15 @@ func (r *mergeRun) mergeRepo(ctx context.Context, pi, ri int) bool {
 
 // fail ends the merge at the repo ri of the part pi: it marks the rest as skipped, puts each base back and
 // sets the error of the answer.
-func (r *mergeRun) fail(ctx context.Context, pi, ri int, rm wire.RepoMerge, text string) {
+func (r *mergeRun) fail(ctx context.Context, pi, ri int, rm RepoMerge, text string) {
 	p := r.parts[pi]
 	r.res.Repos = append(r.res.Repos, rm)
 	for _, x := range p.repos[ri+1:] {
-		r.res.Repos = append(r.res.Repos, wire.RepoMerge{Name: x.Name, Result: wire.MergeSkipped, Item: r.item(p.key)})
+		r.res.Repos = append(r.res.Repos, RepoMerge{Name: x.Name, Result: MergeSkipped, Item: r.item(p.key)})
 	}
 	for _, later := range r.parts[pi+1:] {
 		for _, x := range later.repos {
-			r.res.Repos = append(r.res.Repos, wire.RepoMerge{Name: x.Name, Result: wire.MergeSkipped, Item: r.item(later.key)})
+			r.res.Repos = append(r.res.Repos, RepoMerge{Name: x.Name, Result: MergeSkipped, Item: r.item(later.key)})
 		}
 	}
 	failed := r.heads.restore(ctx, r.e.d.Git)
@@ -311,7 +315,7 @@ func (r *mergeRun) fail(ctx context.Context, pi, ri int, rm wire.RepoMerge, text
 	}
 	for _, d := range r.done {
 		if failed[d.primary] == nil {
-			r.res.Repos[d.at] = wire.RepoMerge{Name: r.res.Repos[d.at].Name, Result: wire.MergeSkipped, Item: r.res.Repos[d.at].Item}
+			r.res.Repos[d.at] = RepoMerge{Name: r.res.Repos[d.at].Name, Result: MergeSkipped, Item: r.res.Repos[d.at].Item}
 		}
 	}
 	r.res.Error = r.prefix(p.key) + p.repos[ri].Name + ": " + text
@@ -323,17 +327,17 @@ func (r *mergeRun) record(ctx context.Context, session string, agent bool) {
 	e := r.e
 	r.res.Merged = true
 	now := e.now()
-	landed := map[string][]wire.LandedRepo{}
+	landed := map[string][]LandedRepo{}
 	shas := map[string]string{}
 	for _, m := range r.rows {
 		sha, _ := e.d.Git.Run(ctx, m.g.primary(m.repo.Name), "rev-parse", m.rm.Head)
 		shas[m.key+"/"+m.repo.Name] = strings.TrimSpace(sha)
-		landed[m.key] = append(landed[m.key], e.land(ctx, m.key, m.g, m.repo, m.from, shas[m.key+"/"+m.repo.Name], m.mode(), wire.LandedMerge))
+		landed[m.key] = append(landed[m.key], e.land(ctx, m.key, m.g, m.repo, m.from, shas[m.key+"/"+m.repo.Name], m.mode(), LandedMerge))
 	}
 	r.markMerged(now, landed)
-	actor := wire.ActorHuman
+	actor := event.ActorHuman
 	if agent {
-		actor = wire.ActorAgent
+		actor = event.ActorAgent
 	}
 	for _, p := range r.parts {
 		var names []string
@@ -344,29 +348,29 @@ func (r *mergeRun) record(ctx context.Context, session string, agent bool) {
 			names = append(names, m.repo.Name)
 			// The id is the one of the git watcher, so that its read of the reflog gives no second row.
 			sha := shas[m.key+"/"+m.repo.Name]
-			e.eventBy(ctx, session, p.key, "git:"+sha+":refs/heads/"+m.repo.Base, wire.KindGitMerge, actor,
+			e.eventBy(ctx, session, p.key, "git:"+sha+":refs/heads/"+m.repo.Base, gitwatch.KindGitMerge, actor,
 				fmt.Sprintf("Merged %s into %s (%s)", m.repo.Branch, m.repo.Base, m.repo.Name),
 				map[string]any{"sha": sha, "ref": "refs/heads/" + m.repo.Base, "branch": m.repo.Branch, "mode": m.mode(),
 					"commits": m.repo.Ahead, "worktree": m.g.primary(m.repo.Name), "from": m.from})
 		}
 		if len(names) > 0 {
-			e.eventBy(ctx, session, p.key, fmt.Sprintf("review:code:%s:shipped:%d", p.key, now.UnixMilli()), wire.KindItemShipped, actor,
+			e.eventBy(ctx, session, p.key, fmt.Sprintf("review:code:%s:shipped:%d", p.key, now.UnixMilli()), KindItemShipped, actor,
 				"Shipped "+strings.Join(names, ", "), map[string]any{"repos": names, "group": p.g.Rel()})
 		}
 	}
 }
 
 // markMerged sets the merge and the landed ranges of the record of each part.
-func (r *mergeRun) markMerged(now time.Time, landed map[string][]wire.LandedRepo) {
+func (r *mergeRun) markMerged(now time.Time, landed map[string][]LandedRepo) {
 	e := r.e
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, p := range r.parts {
 		at := now
-		rec := e.rec(wire.ReviewCode, p.key)
+		rec := e.rec(ReviewCode, p.key)
 		rec.MergedAt, rec.Conflict, rec.Root = &at, false, p.g.Root
 		rec.Landed, rec.Backfilled = landed[p.key], true
-		e.changed(rec, wire.EventReviewMerged)
+		e.changed(rec, EventReviewMerged)
 	}
 }
 
@@ -387,9 +391,9 @@ func (r *mergeRun) removeGroups(ctx context.Context) {
 
 // land makes the landed entry of one merged repo: it writes the hidden ref and reads the counts, the web link and
 // the push state. A failed git call leaves its field empty.
-func (e *Engine) land(ctx context.Context, key string, g group, r wire.ReviewRepo, from, to, mode string, src wire.LandedSource) wire.LandedRepo {
+func (e *Engine) land(ctx context.Context, key string, g group, r ReviewRepo, from, to, mode string, src LandedSource) LandedRepo {
 	path := g.primary(r.Name)
-	l := wire.LandedRepo{Name: r.Name, Path: path, Base: r.Base, Branch: r.Branch, From: from, To: to, Commits: r.Ahead, Mode: mode, Source: src}
+	l := LandedRepo{Name: r.Name, Path: path, Base: r.Base, Branch: r.Branch, From: from, To: to, Commits: r.Ahead, Mode: mode, Source: src}
 	if ref, ok := landedRef(key, r.Name); ok {
 		if err := e.d.Git.keep(ctx, path, ref, to); err != nil {
 			e.Log.WarnContext(ctx, "review landed ref", "key", key, "repo", r.Name, "err", err)
@@ -409,19 +413,19 @@ var errPRMode = app.Refuse(app.Conflict, "This review is a pull request. Run ove
 func (e *Engine) prMode(key string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	r := e.recs[id(wire.ReviewCode, key)]
-	return r != nil && r.Mode == wire.ReviewModePR
+	r := e.recs[id(ReviewCode, key)]
+	return r != nil && r.Mode == ReviewModePR
 }
 
 // UpdatePR keeps the state of the pull requests of the code review of key. When all are merged, the review is merged.
 // With u.Cleanup it then removes the group, but only when the group is safe: no session other than the caller
 // works in it, each worktree is clean, and each branch tip is the head of its pull request. Else Kept names the reason.
-func (e *Engine) UpdatePR(ctx context.Context, key string, u wire.PRUpdate) (wire.PRUpdateResult, error) {
-	res := wire.PRUpdateResult{Key: key}
+func (e *Engine) UpdatePR(ctx context.Context, key string, u PRUpdate) (PRUpdateResult, error) {
+	res := PRUpdateResult{Key: key}
 	if !validKey(key) {
 		return res, app.Refuse(app.Invalid, "The key %q is not valid.", key)
 	}
-	var self wire.DaemonSession
+	var self session.DaemonSession
 	if u.Caller != nil {
 		if u.Caller.Empty() {
 			return res, app.Refuse(app.Invalid, "Give the session of the caller.")
@@ -450,7 +454,7 @@ func (e *Engine) UpdatePR(ctx context.Context, key string, u wire.PRUpdate) (wir
 		if haveGroup {
 			rel = g.Rel()
 		}
-		e.event(ctx, key, fmt.Sprintf("review:code:%s:shipped:%d", key, e.d.Clock().UnixMilli()), wire.KindItemShipped, wire.ActorSystem,
+		e.event(ctx, key, fmt.Sprintf("review:code:%s:shipped:%d", key, e.d.Clock().UnixMilli()), KindItemShipped, event.ActorSystem,
 			"Shipped "+strings.Join(names, ", "), map[string]any{"repos": names, "group": rel})
 	}
 	if !u.Cleanup {
@@ -472,21 +476,21 @@ func (e *Engine) UpdatePR(ctx context.Context, key string, u wire.PRUpdate) (wir
 
 // prState is the record of a review in pull request mode after an update. first tells that this update merged it.
 type prState struct {
-	prs           []wire.ReviewPR
+	prs           []ReviewPR
 	merged, first bool
 	root          string
 }
 
 // keepPRs puts the states of the pull requests into the record of key.
-func (e *Engine) keepPRs(key string, updates []wire.ReviewPR) (prState, error) {
+func (e *Engine) keepPRs(key string, updates []ReviewPR) (prState, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	r := e.recs[id(wire.ReviewCode, key)]
-	if r == nil || r.Mode != wire.ReviewModePR {
+	r := e.recs[id(ReviewCode, key)]
+	if r == nil || r.Mode != ReviewModePR {
 		return prState{}, app.Refuse(app.NotFound, "%s has no review in pull request mode.", key)
 	}
 	for _, p := range updates {
-		i := slices.IndexFunc(r.PRs, func(x wire.ReviewPR) bool { return x.Repo == p.Repo && x.Number == p.Number })
+		i := slices.IndexFunc(r.PRs, func(x ReviewPR) bool { return x.Repo == p.Repo && x.Number == p.Number })
 		if i < 0 {
 			r.PRs = append(r.PRs, p)
 			continue
@@ -497,14 +501,14 @@ func (e *Engine) keepPRs(key string, updates []wire.ReviewPR) (prState, error) {
 		r.PRs[i] = p
 	}
 	st := prState{prs: slices.Clone(r.PRs)}
-	st.merged = len(st.prs) > 0 && !slices.ContainsFunc(st.prs, func(p wire.ReviewPR) bool { return p.State != wire.PRMerged })
+	st.merged = len(st.prs) > 0 && !slices.ContainsFunc(st.prs, func(p ReviewPR) bool { return p.State != PRMerged })
 	st.first = st.merged && r.MergedAt == nil
 	if st.first {
 		now := e.now()
 		r.MergedAt, r.Conflict = &now, false
-		e.changed(r, wire.EventReviewMerged)
+		e.changed(r, EventReviewMerged)
 	} else {
-		e.changed(r, wire.EventReviewChanged)
+		e.changed(r, EventReviewChanged)
 	}
 	st.root = r.Root
 	return st, nil
@@ -546,7 +550,7 @@ func (e *Engine) RemoveGroup(ctx context.Context, dir string) (kept string, err 
 
 // unsafeToRemove gives why the group g must stay, or "" when it is safe to remove: working, dirty, or moved (a branch
 // tip that no pull request of prs has). With no pull request the proof is the base branch: unmerged.
-func (e *Engine) unsafeToRemove(ctx context.Context, g group, prs []wire.ReviewPR, self func(wire.DaemonSession) bool) string {
+func (e *Engine) unsafeToRemove(ctx context.Context, g group, prs []ReviewPR, self func(session.DaemonSession) bool) string {
 	if _, busy := e.workingSession(g.Key(), g.Dir(), self); busy {
 		return "working"
 	}
@@ -568,7 +572,7 @@ func (e *Engine) unsafeToRemove(ctx context.Context, g group, prs []wire.ReviewP
 			return "moved"
 		}
 		branch, _ := git.Run(ctx, wt, "branch", "--show-current")
-		i := slices.IndexFunc(prs, func(p wire.ReviewPR) bool { return p.Folder == name || p.Folder == "" && p.Branch == branch })
+		i := slices.IndexFunc(prs, func(p ReviewPR) bool { return p.Folder == name || p.Folder == "" && p.Branch == branch })
 		if i < 0 || !sameSHA(tip, prs[i].HeadSHA) {
 			return "moved"
 		}
@@ -593,7 +597,7 @@ func (e *Engine) mergeOrder(ctx context.Context, parent string, items []string) 
 			return nil, app.Refuse(app.Invalid, "The key %q is not valid.", it)
 		}
 		if k != parent {
-			var b wire.WorktreeBinding
+			var b binding.WorktreeBinding
 			ok := false
 			if e.d.Bindings != nil {
 				b, ok = e.d.Bindings.Get(k)
@@ -629,8 +633,8 @@ func (e *Engine) mergeOrder(ctx context.Context, parent string, items []string) 
 
 // selfOf gives the match of the sessions of the caller: the session that Find gave, and each entry with its harness
 // session id. A nil caller matches nothing.
-func selfOf(c *wire.MergeCaller, found wire.DaemonSession) func(wire.DaemonSession) bool {
-	return func(s wire.DaemonSession) bool {
+func selfOf(c *session.MergeCaller, found session.DaemonSession) func(session.DaemonSession) bool {
+	return func(s session.DaemonSession) bool {
 		if c == nil {
 			return false
 		}
@@ -639,10 +643,10 @@ func selfOf(c *wire.MergeCaller, found wire.DaemonSession) func(wire.DaemonSessi
 }
 
 // workingSession gives a session of the code review of key that works and is not self. It takes all matches of sessionOf.
-func (e *Engine) workingSession(key, dir string, self func(wire.DaemonSession) bool) (wire.DaemonSession, bool) {
+func (e *Engine) workingSession(key, dir string, self func(session.DaemonSession) bool) (session.DaemonSession, bool) {
 	e.mu.Lock()
-	last, sentAt := "", e.sent[id(wire.ReviewCode, key)]
-	if r := e.recs[id(wire.ReviewCode, key)]; r != nil {
+	last, sentAt := "", e.sent[id(ReviewCode, key)]
+	if r := e.recs[id(ReviewCode, key)]; r != nil {
 		last = r.Session
 	}
 	e.mu.Unlock()
@@ -651,12 +655,12 @@ func (e *Engine) workingSession(key, dir string, self func(wire.DaemonSession) b
 			continue
 		}
 		if s.Key == "work:"+key || s.ID == last || inside(s.Cwd, dir) || inside(s.Repo, dir) {
-			if e.reviewSession(s, sentAt).State == wire.ReviewSessionWorking {
+			if e.reviewSession(s, sentAt).State == ReviewSessionWorking {
 				return s, true
 			}
 		}
 	}
-	return wire.DaemonSession{}, false
+	return session.DaemonSession{}, false
 }
 
 // checkAgentMerge refuses the merge of an agent while the user reviews the code of key.
@@ -664,9 +668,9 @@ func (e *Engine) checkAgentMerge(key string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	n := 0
-	if r := e.recs[id(wire.ReviewCode, key)]; r != nil {
+	if r := e.recs[id(ReviewCode, key)]; r != nil {
 		for _, c := range r.Comments {
-			if c.State == wire.CommentPending || c.State == wire.CommentSubmitted {
+			if c.State == CommentPending || c.State == CommentSubmitted {
 				n++
 			}
 		}
@@ -678,12 +682,12 @@ func (e *Engine) checkAgentMerge(key string) error {
 }
 
 // checkMerge gives the repos of g in merge order when the merge can start. The session self does not stop it.
-func (e *Engine) checkMerge(ctx context.Context, g group, self func(wire.DaemonSession) bool) ([]wire.ReviewRepo, error) {
+func (e *Engine) checkMerge(ctx context.Context, g group, self func(session.DaemonSession) bool) ([]ReviewRepo, error) {
 	key := g.Key()
 	if _, busy := e.workingSession(key, g.Dir(), self); busy {
 		return nil, app.Refuse(app.Conflict, "The session of %s works. Wait for its hand-off. Do not stop it.", key)
 	}
-	var repos []wire.ReviewRepo
+	var repos []ReviewRepo
 	ahead := false
 	for _, name := range e.d.Order.Sort(g.Repos) {
 		r, _, err := e.d.Git.repo(ctx, g, name)
@@ -734,13 +738,13 @@ func (e *Engine) checkMerge(ctx context.Context, g group, self func(wire.DaemonS
 func (e *Engine) conflict(key string, state bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	r := e.rec(wire.ReviewCode, key)
+	r := e.rec(ReviewCode, key)
 	if state {
 		r.Conflict = true
-		e.changed(r, wire.EventReviewConflict)
+		e.changed(r, EventReviewConflict)
 		return
 	}
-	e.changed(r, wire.EventReviewChanged)
+	e.changed(r, EventReviewChanged)
 }
 
 // removeGroup removes each worktree and its merged branch, then the links, then the empty group folder.

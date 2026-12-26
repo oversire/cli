@@ -10,11 +10,15 @@ import (
 	"testing"
 	"time"
 
+	coreapp "github.com/oversire/cli/internal/core/app"
+
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/code"
+	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/review/reviewtest"
+	"github.com/oversire/cli/internal/session"
 
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 func TestOneRepo(t *testing.T) {
@@ -35,15 +39,15 @@ func TestOneRepo(t *testing.T) {
 		t.Fatalf("%+v", page.Reviews)
 	}
 	s := page.Reviews[0]
-	if s.Key != "APP-1" || s.Kind != wire.ReviewCode || s.State != wire.ReviewReadyState || s.Group != ".wt/app-1" || s.Root != w.Root || s.Machine != "mbp" {
+	if s.Key != "APP-1" || s.Kind != ReviewCode || s.State != ReviewReadyState || s.Group != ".wt/app-1" || s.Root != w.Root || s.Machine != "mbp" {
 		t.Fatalf("%+v", s)
 	}
-	if s.Title != "Add the store" || !slices.Equal(s.Subitems, []string{"APP-2"}) || s.Session.State != wire.ReviewSessionNone {
+	if s.Title != "Add the store" || !slices.Equal(s.Subitems, []string{"APP-2"}) || s.Session.State != ReviewSessionNone {
 		t.Fatalf("title %q, subitems %v, session %+v", s.Title, s.Subitems, s.Session)
 	}
 	repo := s.Repos[0]
 	if repo.Name != "app" || repo.Branch != "app-1" || repo.Base != "main" || repo.Ahead != 2 || repo.Behind != 0 ||
-		repo.Merge != wire.MergeFastForward || repo.Files != 2 || repo.Added != 4 || repo.Removed != 1 || repo.Dirty {
+		repo.Merge != MergeFastForward || repo.Files != 2 || repo.Added != 4 || repo.Removed != 1 || repo.Dirty {
 		t.Fatalf("%+v", repo)
 	}
 	if len(repo.Commits) != 2 || repo.Commits[0].Subject != "Use the store" || !slices.Equal(repo.Commits[0].Items, []string{"APP-2"}) {
@@ -54,20 +58,20 @@ func TestOneRepo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(d.Files) != 2 || d.Files[0].Path != "lib.go" || d.Files[0].Status != wire.FileModified || d.Files[1].Status != wire.FileAdded {
+	if len(d.Files) != 2 || d.Files[0].Path != "lib.go" || d.Files[0].Status != code.FileModified || d.Files[1].Status != code.FileAdded {
 		t.Fatalf("%+v", d.Files)
 	}
 	fd, err := r.Diff(ctx, "APP-1", "app", "lib.go", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fd.Status != wire.FileModified || len(fd.Hunks) != 1 || fd.Hunks[0].Lines[3].Text != "func A() { Store() }" {
+	if fd.Status != code.FileModified || len(fd.Hunks) != 1 || fd.Hunks[0].Lines[3].Text != "func A() { Store() }" {
 		t.Fatalf("%+v", fd)
 	}
-	if _, err := r.Diff(ctx, "APP-1", "app", "none.go", false); !kindIs(err, server.NotFound) {
+	if _, err := r.Diff(ctx, "APP-1", "app", "none.go", false); !kindIs(err, coreapp.NotFound) {
 		t.Fatal(err)
 	}
-	if _, err := r.Get(ctx, "APP-9", "", Fold{}); !kindIs(err, server.NotFound) {
+	if _, err := r.Get(ctx, "APP-9", "", Fold{}); !kindIs(err, coreapp.NotFound) {
 		t.Fatal(err)
 	}
 }
@@ -91,7 +95,7 @@ func TestThreeReposWithLink(t *testing.T) {
 	if !ok || !slices.Equal(gr.Links, []string{"CLAUDE.md"}) || len(gr.Repos) != 3 {
 		t.Fatalf("%+v", gr)
 	}
-	page, err := r.List(context.Background(), wire.ReviewCode, Fold{})
+	page, err := r.List(context.Background(), ReviewCode, Fold{})
 	if err != nil || len(page.Reviews) != 1 {
 		t.Fatal(err, page)
 	}
@@ -106,7 +110,7 @@ func TestThreeReposWithLink(t *testing.T) {
 	if page.Reviews[0].Title != "App part" {
 		t.Fatal(page.Reviews[0].Title)
 	}
-	d, err := r.Get(context.Background(), "OS-5", wire.ReviewCode, Fold{})
+	d, err := r.Get(context.Background(), "OS-5", ReviewCode, Fold{})
 	if err != nil || len(d.Files) != 2 {
 		t.Fatal(err, d.Files)
 	}
@@ -121,7 +125,7 @@ func TestBaseMoved(t *testing.T) {
 	w.Commit(app, "Other work", map[string]string{"other.go": "package lib\n"})
 	r := newRig(t, w.Root)
 	s := list(t, r)[0]
-	if s.Repos[0].Behind != 1 || s.Repos[0].Ahead != 1 || s.Repos[0].Merge != wire.MergeRebase || s.State != wire.ReviewReadyState {
+	if s.Repos[0].Behind != 1 || s.Repos[0].Ahead != 1 || s.Repos[0].Merge != MergeRebase || s.State != ReviewReadyState {
 		t.Fatalf("%+v", s.Repos[0])
 	}
 	// The diff starts at the merge base: the commit of main is not in it.
@@ -140,7 +144,7 @@ func TestConflictState(t *testing.T) {
 	w.Commit(app, "Theirs", map[string]string{"lib.go": "package lib\n\nfunc Theirs() {}\n"})
 	r := newRig(t, w.Root)
 	s := list(t, r)[0]
-	if s.Repos[0].Merge != wire.MergeConflict || !slices.Equal(s.Repos[0].ConflictFiles, []string{"lib.go"}) {
+	if s.Repos[0].Merge != MergeConflict || !slices.Equal(s.Repos[0].ConflictFiles, []string{"lib.go"}) {
 		t.Fatalf("%+v", s.Repos[0])
 	}
 }
@@ -165,7 +169,7 @@ func TestUntrackedAndDirty(t *testing.T) {
 		t.Fatalf("%+v", d.Files)
 	}
 	fd, err := r.Diff(context.Background(), "APP-1", "app", "notes.txt", false)
-	if err != nil || fd.Status != wire.FileAdded || len(fd.Hunks) != 1 || len(fd.Hunks[0].Lines) != 2 {
+	if err != nil || fd.Status != code.FileAdded || len(fd.Hunks) != 1 || len(fd.Hunks[0].Lines) != 2 {
 		t.Fatalf("%v %+v", err, fd)
 	}
 }
@@ -183,7 +187,7 @@ func TestRenameAndBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ren, bin wire.ReviewFile
+	var ren, bin ReviewFile
 	for _, f := range d.Files {
 		switch f.Path {
 		case "core.go":
@@ -192,14 +196,14 @@ func TestRenameAndBinary(t *testing.T) {
 			bin = f
 		}
 	}
-	if ren.Status != wire.FileRenamed || ren.OldPath != "lib.go" || len(d.Files) != 2 {
+	if ren.Status != code.FileRenamed || ren.OldPath != "lib.go" || len(d.Files) != 2 {
 		t.Fatalf("%+v", d.Files)
 	}
-	if !bin.Binary || bin.Status != wire.FileAdded {
+	if !bin.Binary || bin.Status != code.FileAdded {
 		t.Fatalf("%+v", bin)
 	}
 	fd, err := r.Diff(context.Background(), "APP-1", "app", "core.go", false)
-	if err != nil || fd.Status != wire.FileRenamed || fd.OldPath != "lib.go" {
+	if err != nil || fd.Status != code.FileRenamed || fd.OldPath != "lib.go" {
 		t.Fatalf("%v %+v", err, fd)
 	}
 	fd, err = r.Diff(context.Background(), "APP-1", "app", "i.png", false)
@@ -224,8 +228,8 @@ func TestEmptyGroupNotListed(t *testing.T) {
 
 func TestLimitedSessionIsBusy(t *testing.T) {
 	r := newRig(t)
-	rs := r.Engine.reviewSession(wire.DaemonSession{ID: "s1", State: wire.PhaseLimited, StateSince: r.Clock.Now()}, time.Time{})
-	if rs.State != wire.ReviewSessionWorking {
+	rs := r.reviewSession(session.DaemonSession{ID: "s1", State: session.PhaseLimited, StateSince: r.Clock.Now()}, time.Time{})
+	if rs.State != ReviewSessionWorking {
 		t.Fatalf("%+v", rs)
 	}
 }
@@ -238,42 +242,42 @@ func TestSessionLookup(t *testing.T) {
 	w.Commit(filepath.Join(g, "app"), "Work", map[string]string{"n.go": "package lib\n"})
 	r := newRig(t, w.Root)
 	now := r.Clock.Now()
-	r.Book.Put(wire.DaemonSession{ID: "other", Runtime: wire.RuntimeOrca, Harness: "claude", Cwd: w.Root, State: wire.PhaseWorking, StateSince: now})
-	r.Book.Put(wire.DaemonSession{ID: "s1", Runtime: wire.RuntimeOrca, Harness: "claude", Terminal: "t1", Cwd: filepath.Join(g, "app"), Model: "opus",
-		State: wire.PhaseWorking, StateSince: now})
+	r.Book.Put(session.DaemonSession{ID: "other", Runtime: agent.RuntimeOrca, Harness: "claude", Cwd: w.Root, State: session.PhaseWorking, StateSince: now})
+	r.Book.Put(session.DaemonSession{ID: "s1", Runtime: agent.RuntimeOrca, Harness: "claude", Terminal: "t1", Cwd: filepath.Join(g, "app"), Model: "opus",
+		State: session.PhaseWorking, StateSince: now})
 	s := list(t, r)[0]
-	if s.State != wire.ReviewWaiting || s.Session.ID != "s1" || s.Session.State != wire.ReviewSessionWorking {
+	if s.State != ReviewWaiting || s.Session.ID != "s1" || s.Session.State != ReviewSessionWorking {
 		t.Fatalf("%+v %+v", s, s.Session)
 	}
-	r.Book.Put(wire.DaemonSession{ID: "s1", Runtime: wire.RuntimeOrca, Harness: "claude", Cwd: filepath.Join(g, "app"),
-		State: wire.PhaseWaiting, Reason: wire.ReasonTurnEnd, StateSince: now})
-	if s := list(t, r)[0]; s.State != wire.ReviewReadyState || s.Session.State != wire.ReviewSessionIdle || !s.Session.CanSend {
+	r.Book.Put(session.DaemonSession{ID: "s1", Runtime: agent.RuntimeOrca, Harness: "claude", Cwd: filepath.Join(g, "app"),
+		State: session.PhaseWaiting, Reason: session.ReasonTurnEnd, StateSince: now})
+	if s := list(t, r)[0]; s.State != ReviewReadyState || s.Session.State != ReviewSessionIdle || !s.Session.CanSend {
 		t.Fatalf("%+v", s.Session)
 	}
-	r.Book.Put(wire.DaemonSession{ID: "s1", Runtime: wire.RuntimeOrca, Harness: "claude", Cwd: filepath.Join(g, "app"),
-		State: wire.PhaseWaiting, Reason: wire.ReasonQuestion, StateSince: now})
-	if s := list(t, r)[0]; s.Session.State != wire.ReviewSessionWorking {
+	r.Book.Put(session.DaemonSession{ID: "s1", Runtime: agent.RuntimeOrca, Harness: "claude", Cwd: filepath.Join(g, "app"),
+		State: session.PhaseWaiting, Reason: session.ReasonQuestion, StateSince: now})
+	if s := list(t, r)[0]; s.Session.State != ReviewSessionWorking {
 		t.Fatalf("%+v", s.Session)
 	}
 	// The session goes from the book: the review knows it ended and keeps its agent.
 	r.Book.Clear()
-	if s := list(t, r)[0]; s.Session.State != wire.ReviewSessionEnded || s.Session.ID != "s1" {
+	if s := list(t, r)[0]; s.Session.State != ReviewSessionEnded || s.Session.ID != "s1" {
 		t.Fatalf("%+v", s.Session)
 	}
 	r.mu.Lock()
-	rec := r.recs[id(wire.ReviewCode, "APP-1")]
+	rec := r.recs[id(ReviewCode, "APP-1")]
 	r.mu.Unlock()
-	if rec.Agent == nil || rec.Agent.Launch.CLI != "claude" || rec.Agent.Runtime != wire.RuntimeOrca {
+	if rec.Agent == nil || rec.Agent.Launch.CLI != "claude" || rec.Agent.Runtime != agent.RuntimeOrca {
 		t.Fatalf("%+v", rec.Agent)
 	}
 
 	// A plan session by its start key.
-	r.Book.Put(wire.DaemonSession{ID: "p1", Runtime: wire.RuntimeOversire, Harness: "codex", Key: "plan:APP-1", State: wire.PhaseWorking, StateSince: now})
-	if _, rs := r.sessionOf(wire.ReviewPlan, "APP-1", ""); rs.ID != "p1" || rs.State != wire.ReviewSessionWorking {
+	r.Book.Put(session.DaemonSession{ID: "p1", Runtime: agent.RuntimeOversire, Harness: "codex", Key: "plan:APP-1", State: session.PhaseWorking, StateSince: now})
+	if _, rs := r.sessionOf(ReviewPlan, "APP-1", ""); rs.ID != "p1" || rs.State != ReviewSessionWorking {
 		t.Fatalf("%+v", rs)
 	}
-	r.Book.Put(wire.DaemonSession{ID: "p1", Runtime: wire.RuntimeOversire, Harness: "codex", Key: "plan:APP-1", State: wire.PhaseDone, StateSince: now})
-	if _, rs := r.sessionOf(wire.ReviewPlan, "APP-1", ""); rs.State != wire.ReviewSessionEnded || rs.CanSend {
+	r.Book.Put(session.DaemonSession{ID: "p1", Runtime: agent.RuntimeOversire, Harness: "codex", Key: "plan:APP-1", State: session.PhaseDone, StateSince: now})
+	if _, rs := r.sessionOf(ReviewPlan, "APP-1", ""); rs.State != ReviewSessionEnded || rs.CanSend {
 		t.Fatalf("%+v", rs)
 	}
 }
@@ -285,21 +289,21 @@ func TestPlanReviewFindsASessionOfManyItems(t *testing.T) {
 	root := t.TempDir()
 	ctx := context.Background()
 	for _, key := range []string{"CAR-1", "CAR-2", "CAR-3"} {
-		r.PutPlan(key, wire.PlanDoc{Root: root, Blocks: []wire.PlanBlock{{ID: "goal", Heading: "Goal", Markdown: "x"}}})
+		_, _ = r.PutPlan(key, PlanDoc{Root: root, Blocks: []PlanBlock{{ID: "goal", Heading: "Goal", Markdown: "x"}}})
 	}
-	r.Book.Put(wire.DaemonSession{ID: "p1", Runtime: wire.RuntimeOversire, Harness: "claude", Key: "plan:CAR-1+CAR-2", Cwd: root,
-		State: wire.PhaseWaiting, Reason: wire.ReasonTurnEnd, StateSince: r.Clock.Now()})
+	r.Book.Put(session.DaemonSession{ID: "p1", Runtime: agent.RuntimeOversire, Harness: "claude", Key: "plan:CAR-1+CAR-2", Cwd: root,
+		State: session.PhaseWaiting, Reason: session.ReasonTurnEnd, StateSince: r.Clock.Now()})
 	for _, key := range []string{"CAR-2", "CAR-1"} {
-		r.AddComment(ctx, key, wire.CommentDraft{Anchor: wire.Anchor{Block: "goal"}, Text: "Say why."})
-		round, err := r.Submit(ctx, key, wire.SubmitReview{Kind: wire.ReviewPlan, Verdict: wire.VerdictRequestChanges})
-		if err != nil || round.Delivery != wire.DeliverySent || round.Session != "p1" {
+		_, _ = r.AddComment(ctx, key, CommentDraft{Anchor: Anchor{Block: "goal"}, Text: "Say why."})
+		round, err := r.Submit(ctx, key, SubmitReview{Kind: ReviewPlan, Verdict: VerdictRequestChanges})
+		if err != nil || round.Delivery != DeliverySent || round.Session != "p1" {
 			t.Fatalf("%s: %v %+v", key, err, round)
 		}
 	}
 	// A key that the shared session does not hold gets its own session.
-	r.AddComment(ctx, "CAR-3", wire.CommentDraft{Anchor: wire.Anchor{Block: "goal"}, Text: "Say who."})
-	round, _ := r.Submit(ctx, "CAR-3", wire.SubmitReview{Kind: wire.ReviewPlan, Verdict: wire.VerdictRequestChanges, Launch: &wire.AgentLaunch{CLI: "claude"}})
-	if round.Delivery != wire.DeliveryNewSession || round.Error != "" || len(r.Launch.Reqs) != 1 || r.Launch.Reqs[0].Key != "plan:CAR-3" {
+	_, _ = r.AddComment(ctx, "CAR-3", CommentDraft{Anchor: Anchor{Block: "goal"}, Text: "Say who."})
+	round, _ := r.Submit(ctx, "CAR-3", SubmitReview{Kind: ReviewPlan, Verdict: VerdictRequestChanges, Launch: &session.AgentLaunch{CLI: "claude"}})
+	if round.Delivery != DeliveryNewSession || round.Error != "" || len(r.Launch.Reqs) != 1 || r.Launch.Reqs[0].Key != "plan:CAR-3" {
 		t.Fatalf("%+v %+v", round, r.Launch.Reqs)
 	}
 }
@@ -308,26 +312,26 @@ func TestPlanReviewPrefersTheNewestSession(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	now := r.Clock.Now()
-	r.Book.Put(wire.DaemonSession{ID: "shared", Runtime: wire.RuntimeOversire, Harness: "claude", Key: "plan:CAR-1+CAR-2", State: wire.PhaseWorking, StateSince: now})
-	if _, rs := r.sessionOf(wire.ReviewPlan, "CAR-2", ""); rs.ID != "shared" || rs.State != wire.ReviewSessionWorking {
+	r.Book.Put(session.DaemonSession{ID: "shared", Runtime: agent.RuntimeOversire, Harness: "claude", Key: "plan:CAR-1+CAR-2", State: session.PhaseWorking, StateSince: now})
+	if _, rs := r.sessionOf(ReviewPlan, "CAR-2", ""); rs.ID != "shared" || rs.State != ReviewSessionWorking {
 		t.Fatalf("%+v", rs)
 	}
 	// A one-item plan session that is newer wins.
-	r.Book.Put(wire.DaemonSession{ID: "p2", Runtime: wire.RuntimeOrca, Harness: "claude", Key: "plan:CAR-2", State: wire.PhaseWaiting, StateSince: now})
-	if _, rs := r.sessionOf(wire.ReviewPlan, "CAR-2", ""); rs.ID != "p2" || rs.State != wire.ReviewSessionIdle {
+	r.Book.Put(session.DaemonSession{ID: "p2", Runtime: agent.RuntimeOrca, Harness: "claude", Key: "plan:CAR-2", State: session.PhaseWaiting, StateSince: now})
+	if _, rs := r.sessionOf(ReviewPlan, "CAR-2", ""); rs.ID != "p2" || rs.State != ReviewSessionIdle {
 		t.Fatalf("%+v", rs)
 	}
-	if _, rs := r.sessionOf(wire.ReviewPlan, "CAR-1", ""); rs.ID != "shared" {
+	if _, rs := r.sessionOf(ReviewPlan, "CAR-1", ""); rs.ID != "shared" {
 		t.Fatalf("the shared session still takes CAR-1: %+v", rs)
 	}
-	if _, rs := r.sessionOf(wire.ReviewCode, "CAR-1", ""); rs.State != wire.ReviewSessionNone {
+	if _, rs := r.sessionOf(ReviewCode, "CAR-1", ""); rs.State != ReviewSessionNone {
 		t.Fatalf("a code review takes no plan session: %+v", rs)
 	}
 }
 
-func list(t *testing.T, r *rig) []wire.ReviewSummary {
+func list(t *testing.T, r *rig) []ReviewSummary {
 	t.Helper()
-	page, err := r.List(context.Background(), wire.ReviewCode, Fold{})
+	page, err := r.List(context.Background(), ReviewCode, Fold{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,7 +446,7 @@ func TestEngineFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	parent := reviewtest.Bound("P-1", w.Root, "elsewhere")
-	parent.Mode = wire.WorktreeParent
+	parent.Mode = binding.WorktreeParent
 	r := boundRig(t, reviewtest.Bindings{
 		"X-1": reviewtest.Bound("X-1", w.Root, ".wt/x-1"),
 		"X-2": reviewtest.Bound("X-2", w.Root, realOut),

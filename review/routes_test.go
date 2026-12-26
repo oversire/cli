@@ -298,17 +298,6 @@ func TestHomeSubmitsAndMerges(t *testing.T) {
 	}
 }
 
-// mergedRig is a rig after the merge of the review APP-1, with the removal of its group.
-func mergedRig(t *testing.T) (*reviewtest.WS, *rig) {
-	t.Helper()
-	w, _, _, _, _ := reviewtest.TwoCommitWS(t, false)
-	r := newRig(t, w.Root)
-	if res, err := r.Merge(context.Background(), "APP-1", wire.MergeRequest{RemoveGroup: true}); err != nil || !res.Merged || res.Error != "" {
-		t.Fatalf("%v %+v", err, res)
-	}
-	return w, r
-}
-
 func TestBackfillRoute(t *testing.T) {
 	t.Parallel()
 	w, r := mergedRig(t)

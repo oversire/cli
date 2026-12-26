@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/oversire/cli/wire"
 )
 
 // Write is one tracker write: an action of the book and its arguments.
@@ -31,24 +29,24 @@ func Apply(writes []Write, run func(Write) error) string {
 
 // SubmitWrites are the writes after a round: the comment with post, and todo on a plan approval. d is the review
 // after the submit, and machine is its machine.
-func SubmitWrites(d wire.ReviewDetail, round wire.ReviewRound, post bool, machine string) []Write {
-	key, plan := d.Summary.Key, d.Summary.Kind == wire.ReviewPlan
+func SubmitWrites(d ReviewDetail, round ReviewRound, post bool, machine string) []Write {
+	key, plan := d.Summary.Key, d.Summary.Kind == ReviewPlan
 	var out []Write
 	if post {
 		out = append(out, Write{"item.comment", map[string]any{"key": key, "body": roundComment(d, round, machine)}})
 	}
-	if plan && round.Verdict == wire.VerdictApprove {
+	if plan && round.Verdict == VerdictApprove {
 		out = append(out, Write{"item.setStatus", map[string]any{"key": key, "status": "todo", "force": true, "subItems": true}})
 	}
 	return out
 }
 
-func roundComment(d wire.ReviewDetail, round wire.ReviewRound, machine string) string {
+func roundComment(d ReviewDetail, round ReviewRound, machine string) string {
 	what, verdict := "Code review", "Request changes"
-	if d.Summary.Kind == wire.ReviewPlan {
+	if d.Summary.Kind == ReviewPlan {
 		what = "Plan review"
 	}
-	if round.Verdict == wire.VerdictApprove {
+	if round.Verdict == VerdictApprove {
 		verdict = "Approve"
 	}
 	lines := []string{fmt.Sprintf("**%s round %d · %s**", what, round.N, verdict)}
@@ -69,12 +67,12 @@ func roundComment(d wire.ReviewDetail, round wire.ReviewRound, machine string) s
 }
 
 // place names where a comment is: the plan section, or the file and its lines.
-func place(d wire.ReviewDetail, c wire.ReviewComment) string {
+func place(d ReviewDetail, c ReviewComment) string {
 	a := c.Anchor
 	if a.IsPlan() {
 		name := ""
 		if d.Plan != nil {
-			if i := slices.IndexFunc(d.Plan.Blocks, func(b wire.PlanBlock) bool { return b.ID == a.Block }); i >= 0 {
+			if i := slices.IndexFunc(d.Plan.Blocks, func(b PlanBlock) bool { return b.ID == a.Block }); i >= 0 {
 				name = d.Plan.Blocks[i].Heading
 			}
 		}
@@ -96,7 +94,7 @@ func place(d wire.ReviewDetail, c wire.ReviewComment) string {
 // MergeWrites are the writes of a merge with setDone: a comment and done for each merged group, the sub-items first.
 // The parent gets done only when all its groups are merged. d is the folded review from before the merge, and items
 // are the items of the request.
-func MergeWrites(d wire.ReviewDetail, res wire.MergeResult, items []string, machine string) []Write {
+func MergeWrites(d ReviewDetail, res MergeResult, items []string, machine string) []Write {
 	if !res.Merged {
 		return nil
 	}
@@ -125,7 +123,7 @@ func MergeWrites(d wire.ReviewDetail, res wire.MergeResult, items []string, mach
 	if slices.Contains(merged, key) {
 		comment(key)
 	}
-	open := func(p wire.ReviewPart) bool { return p.MergedAt == nil && !slices.Contains(merged, p.Key) }
+	open := func(p ReviewPart) bool { return p.MergedAt == nil && !slices.Contains(merged, p.Key) }
 	if !slices.ContainsFunc(d.Summary.Parts, open) {
 		done(key, true)
 	}
@@ -133,10 +131,10 @@ func MergeWrites(d wire.ReviewDetail, res wire.MergeResult, items []string, mach
 }
 
 // mergeComment names the repos of the group item that the merge put into their bases.
-func mergeComment(d wire.ReviewDetail, res wire.MergeResult, item string, many bool, machine string) string {
+func mergeComment(d ReviewDetail, res MergeResult, item string, many bool, machine string) string {
 	lines := []string{"**Merged locally** on " + machine + ". Not pushed."}
 	for _, m := range res.Repos {
-		if m.Result != wire.MergeMerged && m.Result != wire.MergeRebased || many && m.Item != item {
+		if m.Result != MergeMerged && m.Result != MergeRebased || many && m.Item != item {
 			continue
 		}
 		base := "base"
@@ -150,7 +148,7 @@ func mergeComment(d wire.ReviewDetail, res wire.MergeResult, item string, many b
 		if m.Head != "" {
 			line += " at `" + m.Head + "`"
 		}
-		if m.Result == wire.MergeRebased {
+		if m.Result == MergeRebased {
 			line += ", after a rebase"
 		}
 		lines = append(lines, line)

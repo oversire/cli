@@ -18,10 +18,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/ticket"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 const (
@@ -33,25 +36,25 @@ const (
 
 // Repos gives the repos of the runtimes of this machine (runtime.Registry).
 type Repos interface {
-	Repos(ctx context.Context) wire.DaemonReposPage
+	Repos(ctx context.Context) session.DaemonReposPage
 }
 
 // Sessions is the session book (session.Book).
 type Sessions interface {
-	All() []wire.DaemonSession
-	Get(id string) (wire.DaemonSession, bool)
+	All() []session.DaemonSession
+	Get(id string) (session.DaemonSession, bool)
 	Watch() (<-chan string, func())
 }
 
 // Sender types a prompt into a live session (ask.Asker).
 type Sender interface {
-	CanSend(s wire.DaemonSession) bool
-	Deliver(ctx context.Context, s wire.DaemonSession, text string) error
+	CanSend(s session.DaemonSession) bool
+	Deliver(ctx context.Context, s session.DaemonSession, text string) error
 }
 
 // Launcher starts a session on a runtime of this machine (orders.Runner).
 type Launcher interface {
-	Launch(ctx context.Context, rt string, o runtime.Order, r wire.LaunchRequest) (runtime.Started, error)
+	Launch(ctx context.Context, rt string, o runtime.Order, r session.LaunchRequest) (runtime.Started, error)
 }
 
 // Picker gives the runtime of a new session (runtime.Registry).
@@ -71,7 +74,7 @@ type Deps struct {
 	Machine  string
 	// Order is the merge order: repo names. Names that it does not list come after, in alphabetic order.
 	Order  Order
-	Notify func(wire.ReviewEvent)
+	Notify func(ReviewEvent)
 	Clock  func() time.Time
 	// Events takes the rows review.ready, review.submitted, review.approved, review.unapproved, git.merge and item.shipped. It can be nil.
 	Events EventAdder
@@ -84,21 +87,21 @@ type Deps struct {
 // MergeRows reads the git.merge rows of the events table (events.Store). Query reads the rows of one item.
 // QueryAll reads the rows of all items. The kinds, the cursor and the limit of the query apply to both.
 type MergeRows interface {
-	Query(ctx context.Context, q wire.EventQuery) (wire.EventPage, error)
-	QueryAll(ctx context.Context, q wire.EventQuery) (wire.EventPage, error)
+	Query(ctx context.Context, q event.EventQuery) (event.EventPage, error)
+	QueryAll(ctx context.Context, q event.EventQuery) (event.EventPage, error)
 }
 
 // Bindings gives the worktree bindings of the home store (binding.Index).
 type Bindings interface {
-	Get(key string) (wire.WorktreeBinding, bool)
-	Mine() []wire.WorktreeBinding
+	Get(key string) (binding.WorktreeBinding, bool)
+	Mine() []binding.WorktreeBinding
 	// Children gives the bindings whose parent is parent, on all machines.
-	Children(parent string) []wire.WorktreeBinding
+	Children(parent string) []binding.WorktreeBinding
 }
 
 // EventAdder takes the event rows (capture.Writer).
 type EventAdder interface {
-	AddSession(ctx context.Context, session string, d wire.EventDraft)
+	AddSession(ctx context.Context, session string, d event.Draft)
 }
 
 // Engine keeps the reviews of this machine. mu guards the records and the roots.
@@ -128,7 +131,7 @@ func NewEngine(d Deps) *Engine {
 		d.Clock = time.Now
 	}
 	if d.Notify == nil {
-		d.Notify = func(wire.ReviewEvent) {}
+		d.Notify = func(ReviewEvent) {}
 	}
 	e := &Engine{Log: slog.Default(), d: d, cache: NewCache(d.Git, d.Order, d.Clock), recs: map[string]*record{}, sent: map[string]time.Time{}, working: map[string]bool{}}
 	recs, err := d.Store.load()
@@ -144,20 +147,26 @@ func NewEngine(d Deps) *Engine {
 	return e
 }
 
-func id(kind wire.ReviewKind, key string) string { return string(kind) + ":" + key }
+// Machine is the name of this machine.
+func (e *Engine) Machine() string { return e.d.Machine }
+
+// Notify sends the frame of a review change.
+func (e *Engine) Notify(ev ReviewEvent) { e.d.Notify(ev) }
+
+func id(kind ReviewKind, key string) string { return string(kind) + ":" + key }
 
 // List gives the reviews of kind, or of both kinds for "", and the bases that are not pushed. f folds the code
 // rows of the sub-items into the row of their parent.
-func (e *Engine) List(ctx context.Context, kind wire.ReviewKind, f Fold) (wire.ReviewsPage, error) {
-	page := wire.ReviewsPage{Reviews: []wire.ReviewSummary{}, NotPushed: []wire.NotPushed{}}
-	if kind != "" && kind != wire.ReviewCode && kind != wire.ReviewPlan {
+func (e *Engine) List(ctx context.Context, kind ReviewKind, f Fold) (ReviewsPage, error) {
+	page := ReviewsPage{Reviews: []ReviewSummary{}, NotPushed: []work.NotPushed{}}
+	if kind != "" && kind != ReviewCode && kind != ReviewPlan {
 		return page, app.Refuse(app.Invalid, "The kind %q is not code or plan.", kind)
 	}
 	roots := e.allRoots(ctx)
-	if kind != wire.ReviewPlan {
+	if kind != ReviewPlan {
 		gs := e.groups(roots)
 		states := e.cache.states(ctx, gs)
-		var rows []wire.ReviewSummary
+		var rows []ReviewSummary
 		for _, g := range gs {
 			st, ok := states[g.Dir()]
 			if !ok {
@@ -171,11 +180,11 @@ func (e *Engine) List(ctx context.Context, kind wire.ReviewKind, f Fold) (wire.R
 		}
 		page.Reviews = append(page.Reviews, e.foldRows(rows, f)...)
 	}
-	if kind != wire.ReviewCode {
+	if kind != ReviewCode {
 		e.mu.Lock()
 		var plans []*record
 		for _, r := range e.recs {
-			if r.Kind == wire.ReviewPlan && r.Plan != nil && !r.Approved {
+			if r.Kind == ReviewPlan && r.Plan != nil && !r.Approved {
 				plans = append(plans, r)
 			}
 		}
@@ -184,13 +193,13 @@ func (e *Engine) List(ctx context.Context, kind wire.ReviewKind, f Fold) (wire.R
 			page.Reviews = append(page.Reviews, e.planSummary(r.Key))
 		}
 	}
-	sortReviews(page.Reviews)
+	SortReviews(page.Reviews)
 	page.NotPushed = e.cache.NotPushed(ctx, roots)
 	return page, nil
 }
 
-// sortReviews puts the newest first.
-func sortReviews(rows []wire.ReviewSummary) {
+// SortReviews puts the newest first.
+func SortReviews(rows []ReviewSummary) {
 	sort.Slice(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
 		if !a.UpdatedAt.Equal(b.UpdatedAt) {
@@ -201,14 +210,14 @@ func sortReviews(rows []wire.ReviewSummary) {
 }
 
 // listed is true for a code review with a repo that has commits or changes, which is not merged.
-func listed(s wire.ReviewSummary) bool {
-	return s.State != wire.ReviewMerged && slices.ContainsFunc(s.Repos, func(r wire.ReviewRepo) bool { return r.Ahead > 0 || r.Dirty })
+func listed(s ReviewSummary) bool {
+	return s.State != ReviewMerged && slices.ContainsFunc(s.Repos, func(r ReviewRepo) bool { return r.Ahead > 0 || r.Dirty })
 }
 
 // Get gives the review of key and kind. An empty kind is code, or plan for a key that only has a plan.
 // f folds the code groups of the sub-items of key into the detail. A sub-item key gives its own detail.
-func (e *Engine) Get(ctx context.Context, key string, kind wire.ReviewKind, f Fold) (wire.ReviewDetail, error) {
-	if kind != wire.ReviewPlan && validKey(key) {
+func (e *Engine) Get(ctx context.Context, key string, kind ReviewKind, f Fold) (ReviewDetail, error) {
+	if kind != ReviewPlan && validKey(key) {
 		if kids := e.foldedKids(key, f); len(kids) > 0 {
 			if d, ok, err := e.foldedDetail(ctx, key, kids); ok || err != nil {
 				return d, err
@@ -217,15 +226,15 @@ func (e *Engine) Get(ctx context.Context, key string, kind wire.ReviewKind, f Fo
 	}
 	kind, err := e.kindOf(ctx, key, kind)
 	if err != nil {
-		return wire.ReviewDetail{}, err
+		return ReviewDetail{}, err
 	}
-	if kind != wire.ReviewPlan {
+	if kind != ReviewPlan {
 		return e.codeDetail(ctx, key)
 	}
-	d := wire.ReviewDetail{Files: []wire.ReviewFile{}, Comments: []wire.ReviewComment{}, Rounds: []wire.ReviewRound{}}
+	d := ReviewDetail{Files: []ReviewFile{}, Comments: []ReviewComment{}, Rounds: []ReviewRound{}}
 	e.mu.Lock()
 	r := e.recs[id(kind, key)]
-	var plan *wire.PlanDoc
+	var plan *PlanDoc
 	if r != nil && r.Plan != nil {
 		p := clone(*r.Plan)
 		plan = &p
@@ -240,9 +249,9 @@ func (e *Engine) Get(ctx context.Context, key string, kind wire.ReviewKind, f Fo
 }
 
 // codeDetail gives the code review of key: its summary, its files, its comments and its rounds.
-func (e *Engine) codeDetail(ctx context.Context, key string) (wire.ReviewDetail, error) {
-	kind := wire.ReviewCode
-	d := wire.ReviewDetail{Files: []wire.ReviewFile{}, Comments: []wire.ReviewComment{}, Rounds: []wire.ReviewRound{}}
+func (e *Engine) codeDetail(ctx context.Context, key string) (ReviewDetail, error) {
+	kind := ReviewCode
+	d := ReviewDetail{Files: []ReviewFile{}, Comments: []ReviewComment{}, Rounds: []ReviewRound{}}
 	e.mu.Lock()
 	r := e.recs[id(kind, key)]
 	landed := r != nil && r.MergedAt != nil && len(r.Landed) > 0
@@ -251,7 +260,7 @@ func (e *Engine) codeDetail(ctx context.Context, key string) (wire.ReviewDetail,
 		e.refreshPushed(ctx, key)
 	}
 	g, ok := e.groupOf(ctx, key)
-	var repos []wire.ReviewRepo
+	var repos []ReviewRepo
 	var err error
 	if ok {
 		if d.Summary, repos, err = e.codeSummary(ctx, g); err != nil {
@@ -292,8 +301,8 @@ func (e *Engine) codeDetail(ctx context.Context, key string) (wire.ReviewDetail,
 }
 
 // landedDetail adds the files of the landed ranges to d. A range that is gone has no files, and the counts stay.
-func (e *Engine) landedDetail(ctx context.Context, d wire.ReviewDetail, key string) (wire.ReviewDetail, error) {
-	kind := wire.ReviewCode
+func (e *Engine) landedDetail(ctx context.Context, d ReviewDetail, key string) (ReviewDetail, error) {
+	kind := ReviewCode
 	e.mu.Lock()
 	entries := clone(e.recs[id(kind, key)].Landed)
 	e.mu.Unlock()
@@ -321,7 +330,7 @@ func (e *Engine) landedDetail(ctx context.Context, d wire.ReviewDetail, key stri
 }
 
 // addThread adds the comments and the rounds of the record of key to d.
-func (e *Engine) addThread(d *wire.ReviewDetail, kind wire.ReviewKind, key string) {
+func (e *Engine) addThread(d *ReviewDetail, kind ReviewKind, key string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if r := e.recs[id(kind, key)]; r != nil {
@@ -329,75 +338,75 @@ func (e *Engine) addThread(d *wire.ReviewDetail, kind wire.ReviewKind, key strin
 		d.Rounds = clone(r.Rounds)
 	}
 	if d.Rounds == nil {
-		d.Rounds = []wire.ReviewRound{}
+		d.Rounds = []ReviewRound{}
 	}
 }
 
 // Diff gives the diff of one file of the code review of key. full asks for the whole file.
-func (e *Engine) Diff(ctx context.Context, key, repo, path string, full bool) (wire.FileDiff, error) {
+func (e *Engine) Diff(ctx context.Context, key, repo, path string, full bool) (FileDiff, error) {
 	if l, ok := e.landed(key, repo); ok {
 		files, err := e.d.Git.landedFiles(ctx, l)
 		if err != nil {
-			return wire.FileDiff{}, err
+			return FileDiff{}, err
 		}
 		for _, f := range files {
 			if f.Path == path {
 				return e.d.Git.landedDiff(ctx, l, f, full)
 			}
 		}
-		return wire.FileDiff{}, app.Refuse(app.NotFound, "The review %s has no changed file %s/%s.", key, repo, path)
+		return FileDiff{}, app.Refuse(app.NotFound, "The review %s has no changed file %s/%s.", key, repo, path)
 	}
 	g, r, err := e.repoOf(ctx, key, repo)
 	if err != nil {
-		return wire.FileDiff{}, err
+		return FileDiff{}, err
 	}
 	files, err := e.d.Git.files(ctx, g, r)
 	if err != nil {
-		return wire.FileDiff{}, err
+		return FileDiff{}, err
 	}
 	for _, f := range files {
 		if f.Path == path {
 			return e.d.Git.diff(ctx, g, r, f, full)
 		}
 	}
-	return wire.FileDiff{}, app.Refuse(app.NotFound, "The review %s has no changed file %s/%s.", key, repo, path)
+	return FileDiff{}, app.Refuse(app.NotFound, "The review %s has no changed file %s/%s.", key, repo, path)
 }
 
 // repoOf gives the group of key and the state of its repo.
-func (e *Engine) repoOf(ctx context.Context, key, repo string) (group, wire.ReviewRepo, error) {
+func (e *Engine) repoOf(ctx context.Context, key, repo string) (group, ReviewRepo, error) {
 	g, ok := e.groupOf(ctx, key)
 	if !ok {
-		return g, wire.ReviewRepo{}, noGroup(key)
+		return g, ReviewRepo{}, noGroup(key)
 	}
 	if !slices.Contains(g.Repos, repo) {
-		return g, wire.ReviewRepo{}, app.Refuse(app.NotFound, "The group %s has no repo %s.", g.Rel(), repo)
+		return g, ReviewRepo{}, app.Refuse(app.NotFound, "The group %s has no repo %s.", g.Rel(), repo)
 	}
 	r, _, err := e.d.Git.repo(ctx, g, repo)
 	return g, r, err
 }
 
 // codeSummary gives the summary of the group g and its repos in merge order, computed live.
-func (e *Engine) codeSummary(ctx context.Context, g group) (wire.ReviewSummary, []wire.ReviewRepo, error) {
+func (e *Engine) codeSummary(ctx context.Context, g group) (ReviewSummary, []ReviewRepo, error) {
 	st := e.cache.state(ctx, g)
 	if st.Err != nil {
-		return wire.ReviewSummary{}, nil, st.Err
+		return ReviewSummary{}, nil, st.Err
 	}
 	s := e.summary(g, st)
 	return s, s.Repos, nil
 }
 
 // summary makes the summary of the group g from its git state, its record and its session.
-func (e *Engine) summary(g group, st groupState) wire.ReviewSummary {
+func (e *Engine) summary(g group, st groupState) ReviewSummary {
 	key := g.Key()
-	s := wire.ReviewSummary{Key: key, Kind: wire.ReviewCode, Machine: e.d.Machine, Root: g.Root, Group: g.Rel(),
-		Repos: append([]wire.ReviewRepo{}, st.Repos...)}
+	s := ReviewSummary{Key: key, Kind: ReviewCode, Machine: e.d.Machine, Root: g.Root, Group: g.Rel(),
+		Repos: append([]ReviewRepo{}, st.Repos...)}
 	s.Title, s.Subitems = fromCommits(key, s.Repos)
-	ses, rs := e.sessionOf(wire.ReviewCode, key, g.Dir())
+	ses, rs := e.sessionOf(ReviewCode, key, g.Dir())
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	r := e.recs[id(wire.ReviewCode, key)]
+	r := e.recs[id(ReviewCode, key)]
 	if r == nil && ses.Harness != "" {
-		r = e.rec(wire.ReviewCode, key) // keep the agent for a new session after this one ends
+		r = e.rec(ReviewCode, key) // keep the agent for a new session after this one ends
 		r.Root = g.Root
 	}
 	e.fill(&s, r, ses, rs, st.Newest)
@@ -406,7 +415,7 @@ func (e *Engine) summary(g group, st groupState) wire.ReviewSummary {
 }
 
 // fromCommits gives the title of a review, the oldest subject of the first repo with one, and the other item keys.
-func fromCommits(key string, repos []wire.ReviewRepo) (title string, items []string) {
+func fromCommits(key string, repos []ReviewRepo) (title string, items []string) {
 	items = []string{}
 	for _, r := range repos {
 		if len(r.Commits) > 0 && title == "" {
@@ -425,55 +434,55 @@ func fromCommits(key string, repos []wire.ReviewRepo) (title string, items []str
 }
 
 // codeState is the state of a code review. r can be nil.
-func codeState(r *record, rs wire.ReviewSession, repos []wire.ReviewRepo) wire.ReviewState {
+func codeState(r *record, rs ReviewSession, repos []ReviewRepo) ReviewState {
 	switch {
-	case rs.State == wire.ReviewSessionWorking:
-		return wire.ReviewWaiting
+	case rs.State == ReviewSessionWorking:
+		return ReviewWaiting
 	case r != nil && r.Conflict,
-		r != nil && r.ReadyAt != nil && slices.ContainsFunc(repos, func(x wire.ReviewRepo) bool { return x.Merge == wire.MergeConflict }):
-		return wire.ReviewConflict
-	case r != nil && r.MergedAt != nil && (r.Mode == wire.ReviewModePR || !slices.ContainsFunc(repos, func(x wire.ReviewRepo) bool { return x.Ahead > 0 })):
-		return wire.ReviewMerged
+		r != nil && r.ReadyAt != nil && slices.ContainsFunc(repos, func(x ReviewRepo) bool { return x.Merge == MergeConflict }):
+		return ReviewConflict
+	case r != nil && r.MergedAt != nil && (r.Mode == ReviewModePR || !slices.ContainsFunc(repos, func(x ReviewRepo) bool { return x.Ahead > 0 })):
+		return ReviewMerged
 	}
-	return wire.ReviewReadyState
+	return ReviewReadyState
 }
 
 // goneSummary is the summary of a merged code review whose group is gone.
-func (e *Engine) goneSummary(key string) (wire.ReviewSummary, bool) {
+func (e *Engine) goneSummary(key string) (ReviewSummary, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	r := e.recs[id(wire.ReviewCode, key)]
+	r := e.recs[id(ReviewCode, key)]
 	if r == nil || r.MergedAt == nil || r.Root == "" {
-		return wire.ReviewSummary{}, false
+		return ReviewSummary{}, false
 	}
 	rel := ".wt/" + strings.ToLower(key)
 	if b, ok := e.bound(key); ok {
 		rel = group{Root: r.Root, Name: strings.ToLower(key), dir: b.Dir()}.Rel()
 	}
-	s := wire.ReviewSummary{Key: key, Kind: wire.ReviewCode, Machine: e.d.Machine, Root: r.Root, Group: rel,
-		Repos: []wire.ReviewRepo{}, Subitems: []string{}}
+	s := ReviewSummary{Key: key, Kind: ReviewCode, Machine: e.d.Machine, Root: r.Root, Group: rel,
+		Repos: []ReviewRepo{}, Subitems: []string{}}
 	for _, l := range r.Landed {
-		s.Repos = append(s.Repos, wire.ReviewRepo{Name: l.Name, Branch: l.Branch, Base: l.Base, Ahead: l.Commits, Added: l.Added,
-			Removed: l.Removed, Files: l.Files, Merge: wire.MergeFastForward})
+		s.Repos = append(s.Repos, ReviewRepo{Name: l.Name, Branch: l.Branch, Base: l.Base, Ahead: l.Commits, Added: l.Added,
+			Removed: l.Removed, Files: l.Files, Merge: MergeFastForward})
 	}
-	e.fill(&s, r, wire.DaemonSession{}, wire.ReviewSession{State: wire.ReviewSessionNone}, time.Time{})
-	s.State = wire.ReviewMerged
+	e.fill(&s, r, session.DaemonSession{}, ReviewSession{State: ReviewSessionNone}, time.Time{})
+	s.State = ReviewMerged
 	return s, true
 }
 
 // planSummary is the summary of the plan of key.
-func (e *Engine) planSummary(key string) wire.ReviewSummary {
+func (e *Engine) planSummary(key string) ReviewSummary {
 	e.mu.Lock()
 	root := ""
-	if r := e.recs[id(wire.ReviewPlan, key)]; r != nil {
+	if r := e.recs[id(ReviewPlan, key)]; r != nil {
 		root = r.Root
 	}
 	e.mu.Unlock()
-	ses, rs := e.sessionOf(wire.ReviewPlan, key, root)
+	ses, rs := e.sessionOf(ReviewPlan, key, root)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	r := e.recs[id(wire.ReviewPlan, key)]
-	s := wire.ReviewSummary{Key: key, Kind: wire.ReviewPlan, Machine: e.d.Machine, Root: root, Repos: []wire.ReviewRepo{}, Subitems: []string{}}
+	r := e.recs[id(ReviewPlan, key)]
+	s := ReviewSummary{Key: key, Kind: ReviewPlan, Machine: e.d.Machine, Root: root, Repos: []ReviewRepo{}, Subitems: []string{}}
 	if r != nil && r.Plan != nil {
 		s.Title = r.Plan.Title
 		for _, it := range r.Plan.Subitems {
@@ -483,15 +492,15 @@ func (e *Engine) planSummary(key string) wire.ReviewSummary {
 		}
 	}
 	e.fill(&s, r, ses, rs, time.Time{})
-	if rs.State == wire.ReviewSessionWorking {
-		s.State = wire.ReviewWaiting
+	if rs.State == ReviewSessionWorking {
+		s.State = ReviewWaiting
 	}
 	return s
 }
 
 // fill sets the parts of s that come from the record and the session. The state is ready. Call it with e.mu held.
-func (e *Engine) fill(s *wire.ReviewSummary, r *record, ses wire.DaemonSession, rs wire.ReviewSession, newest time.Time) {
-	s.State = wire.ReviewReadyState
+func (e *Engine) fill(s *ReviewSummary, r *record, ses session.DaemonSession, rs ReviewSession, newest time.Time) {
+	s.State = ReviewReadyState
 	s.Session = &rs
 	if r == nil {
 		s.UpdatedAt = newest
@@ -504,7 +513,7 @@ func (e *Engine) fill(s *wire.ReviewSummary, r *record, ses wire.DaemonSession, 
 		e.save(r)
 	}
 	s.Round, s.Note, s.ReadyAt = len(r.Rounds), r.Note, r.ReadyAt
-	if s.Kind == wire.ReviewCode {
+	if s.Kind == ReviewCode {
 		var worked bool
 		if s.Approval, worked = approvalOf(r.Approval, s.Repos, r.ReadyAt, ses); worked && !r.Approval.Worked {
 			r.Approval.Worked = true
@@ -518,9 +527,9 @@ func (e *Engine) fill(s *wire.ReviewSummary, r *record, ses wire.DaemonSession, 
 	}
 	for _, c := range r.Comments {
 		switch c.State {
-		case wire.CommentPending:
+		case CommentPending:
 			s.Pending++
-		case wire.CommentSubmitted:
+		case CommentSubmitted:
 			s.Unanswered++
 		}
 	}
@@ -531,8 +540,8 @@ func (e *Engine) fill(s *wire.ReviewSummary, r *record, ses wire.DaemonSession, 
 }
 
 // remember keeps the session and its agent in r, for a new session after it ends. It tells if r changed.
-func (e *Engine) remember(r *record, s wire.DaemonSession) bool {
-	a := &agentMemo{Runtime: s.Runtime, Launch: wire.AgentLaunch{CLI: s.Harness, Model: s.Model, Effort: s.Effort, Profile: s.Profile, DefinedAccount: s.DefinedAccount}}
+func (e *Engine) remember(r *record, s session.DaemonSession) bool {
+	a := &agentMemo{Runtime: s.Runtime, Launch: session.AgentLaunch{CLI: s.Harness, Model: s.Model, Effort: s.Effort, Profile: s.Profile, DefinedAccount: s.DefinedAccount}}
 	if s.Harness == "" || r.Session == s.ID && r.Agent != nil && reflect.DeepEqual(*r.Agent, *a) {
 		return false
 	}
@@ -546,9 +555,9 @@ func (e *Engine) remember(r *record, s wire.DaemonSession) bool {
 // sessionOf gives the newest session of key in the book: for code, a session in the group folder dir or with the
 // start key work:<KEY>; for a plan, a session with the start key plan:<KEY> or refine:<KEY>, or a plan: key of many
 // items that holds KEY. The last known session counts too. ok in the ReviewSession is false when there is none.
-func (e *Engine) sessionOf(kind wire.ReviewKind, key, dir string) (wire.DaemonSession, wire.ReviewSession) {
+func (e *Engine) sessionOf(kind ReviewKind, key, dir string) (session.DaemonSession, ReviewSession) {
 	keys := []string{"work:" + key}
-	if kind == wire.ReviewPlan {
+	if kind == ReviewPlan {
 		keys = []string{"plan:" + key, "refine:" + key}
 		dir = ""
 	}
@@ -559,41 +568,41 @@ func (e *Engine) sessionOf(kind wire.ReviewKind, key, dir string) (wire.DaemonSe
 	}
 	e.mu.Unlock()
 	for _, s := range e.d.Sessions.All() {
-		if slices.Contains(keys, s.Key) || s.ID == last || kind == wire.ReviewPlan && slices.Contains(ticket.PlanItems(s), key) ||
+		if slices.Contains(keys, s.Key) || s.ID == last || kind == ReviewPlan && slices.Contains(session.PlanItems(s), key) ||
 			dir != "" && (inside(s.Cwd, dir) || inside(s.Repo, dir)) {
 			return s, e.reviewSession(s, sentAt)
 		}
 	}
 	if last != "" {
-		return wire.DaemonSession{}, wire.ReviewSession{ID: last, State: wire.ReviewSessionEnded}
+		return session.DaemonSession{}, ReviewSession{ID: last, State: ReviewSessionEnded}
 	}
-	return wire.DaemonSession{}, wire.ReviewSession{State: wire.ReviewSessionNone}
+	return session.DaemonSession{}, ReviewSession{State: ReviewSessionNone}
 }
 
 // reviewSession maps the phase of s. A session that got a prompt at sentAt counts as working until the book shows a newer state.
-func (e *Engine) reviewSession(s wire.DaemonSession, sentAt time.Time) wire.ReviewSession {
-	rs := wire.ReviewSession{ID: s.ID, Harness: s.Harness, Profile: s.Profile, CanSend: e.d.Sender != nil && e.d.Sender.CanSend(s)}
+func (e *Engine) reviewSession(s session.DaemonSession, sentAt time.Time) ReviewSession {
+	rs := ReviewSession{ID: s.ID, Harness: s.Harness, Profile: s.Profile, CanSend: e.d.Sender != nil && e.d.Sender.CanSend(s)}
 	switch s.State {
-	case wire.PhaseWorking, wire.PhaseStarting, wire.PhaseLimited:
-		rs.State = wire.ReviewSessionWorking
-	case wire.PhaseWaiting:
-		rs.State = wire.ReviewSessionIdle
-		if s.Reason == wire.ReasonQuestion || s.Reason == wire.ReasonPermission {
-			rs.State = wire.ReviewSessionWorking // the agent waits for an answer, not for a prompt
+	case session.PhaseWorking, session.PhaseStarting, session.PhaseLimited:
+		rs.State = ReviewSessionWorking
+	case session.PhaseWaiting:
+		rs.State = ReviewSessionIdle
+		if s.Reason == session.ReasonQuestion || s.Reason == session.ReasonPermission {
+			rs.State = ReviewSessionWorking // the agent waits for an answer, not for a prompt
 		}
-	case wire.PhaseDone:
+	case session.PhaseDone:
 		// A session of the oversire runtime is done when it ends. A Claude session is done at the end of each turn.
-		rs.State = wire.ReviewSessionIdle
-		if s.Runtime == wire.RuntimeOversire {
-			rs.State = wire.ReviewSessionEnded
+		rs.State = ReviewSessionIdle
+		if s.Runtime == agent.RuntimeOversire {
+			rs.State = ReviewSessionEnded
 		}
 	default:
-		rs.State = wire.ReviewSessionEnded
+		rs.State = ReviewSessionEnded
 	}
-	if rs.State == wire.ReviewSessionIdle && !sentAt.IsZero() && !s.StateSince.After(sentAt) && e.d.Clock().Sub(sentAt) < sendWait {
-		rs.State = wire.ReviewSessionWorking
+	if rs.State == ReviewSessionIdle && !sentAt.IsZero() && !s.StateSince.After(sentAt) && e.d.Clock().Sub(sentAt) < sendWait {
+		rs.State = ReviewSessionWorking
 	}
-	if rs.State == wire.ReviewSessionEnded {
+	if rs.State == ReviewSessionEnded {
 		rs.CanSend = false
 	}
 	return rs
@@ -609,26 +618,26 @@ func inside(path, dir string) bool {
 }
 
 // kindOf checks the key and gives the kind: kind when it is set, else code, or plan for a key that only has a plan.
-func (e *Engine) kindOf(ctx context.Context, key string, kind wire.ReviewKind) (wire.ReviewKind, error) {
+func (e *Engine) kindOf(ctx context.Context, key string, kind ReviewKind) (ReviewKind, error) {
 	if !validKey(key) {
 		return "", app.Refuse(app.Invalid, "The key %q is not valid. Use the item key in upper case, for example SLING-170.", key)
 	}
 	switch kind {
-	case wire.ReviewCode, wire.ReviewPlan:
+	case ReviewCode, ReviewPlan:
 		return kind, nil
 	case "":
 	default:
 		return "", app.Refuse(app.Invalid, "The kind %q is not code or plan.", kind)
 	}
 	e.mu.Lock()
-	code, plan := e.recs[id(wire.ReviewCode, key)], e.recs[id(wire.ReviewPlan, key)]
+	code, plan := e.recs[id(ReviewCode, key)], e.recs[id(ReviewPlan, key)]
 	e.mu.Unlock()
 	if plan != nil && code == nil {
 		if _, ok := e.groupOf(ctx, key); !ok {
-			return wire.ReviewPlan, nil
+			return ReviewPlan, nil
 		}
 	}
-	return wire.ReviewCode, nil
+	return ReviewCode, nil
 }
 
 // noGroup is the refusal for a key with no worktree group on this daemon.
@@ -638,9 +647,9 @@ func noGroup(key string) error {
 }
 
 // bound gives the binding of key on this machine.
-func (e *Engine) bound(key string) (wire.WorktreeBinding, bool) {
+func (e *Engine) bound(key string) (binding.WorktreeBinding, bool) {
 	if e.d.Bindings == nil {
-		return wire.WorktreeBinding{}, false
+		return binding.WorktreeBinding{}, false
 	}
 	b, ok := e.d.Bindings.Get(key)
 	return b, ok && strings.EqualFold(b.Machine, e.d.Machine)
@@ -654,7 +663,7 @@ func (e *Engine) groupOf(ctx context.Context, key string) (group, bool) {
 	for {
 		key = strings.ToUpper(key)
 		b, ok := e.bound(key)
-		if ok && b.Mode == wire.WorktreeParent && b.Parent != "" && !seen[b.Parent] {
+		if ok && b.Mode == binding.WorktreeParent && b.Parent != "" && !seen[b.Parent] {
 			seen[key] = true
 			key = b.Parent
 			continue
@@ -677,14 +686,14 @@ func (e *Engine) groupOf(ctx context.Context, key string) (group, bool) {
 func (e *Engine) withMode(key string, g group) group {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	r := e.recs[id(wire.ReviewCode, key)]
+	r := e.recs[id(ReviewCode, key)]
 	if r == nil || r.Mode == "" {
-		if p := e.recs[id(wire.ReviewCode, g.Key())]; p != nil {
+		if p := e.recs[id(ReviewCode, g.Key())]; p != nil {
 			r = p
 		}
 	}
 	g.pr, g.prBase = false, nil
-	if r == nil || r.Mode != wire.ReviewModePR {
+	if r == nil || r.Mode != ReviewModePR {
 		return g
 	}
 	g.pr = true
@@ -703,7 +712,7 @@ func (e *Engine) groups(roots []string) []group {
 	seen := map[string]bool{}
 	if e.d.Bindings != nil {
 		for _, b := range e.d.Bindings.Mine() {
-			if b.Mode == wire.WorktreeParent {
+			if b.Mode == binding.WorktreeParent {
 				continue
 			}
 			if g, ok := readBound(b, b.Key); ok && !seen[g.Dir()] {
@@ -744,7 +753,7 @@ func (e *Engine) Folders(ctx context.Context) []string {
 	out := slices.Clone(roots)
 	if e.d.Bindings != nil {
 		for _, b := range e.d.Bindings.Mine() {
-			if b.Mode == wire.WorktreeParent {
+			if b.Mode == binding.WorktreeParent {
 				continue
 			}
 			if _, ok := readBound(b, b.Key); !ok {
@@ -792,7 +801,7 @@ func (e *Engine) addRoot(root string) {
 }
 
 // notPushed gives each base of the primary checkouts of the roots that is ahead of its upstream, computed live.
-func (e *Engine) notPushed(ctx context.Context, roots []string) []wire.NotPushed {
+func (e *Engine) notPushed(ctx context.Context, roots []string) []work.NotPushed {
 	type place struct{ root, name string }
 	var all []place
 	for _, root := range roots {
@@ -802,7 +811,7 @@ func (e *Engine) notPushed(ctx context.Context, roots []string) []wire.NotPushed
 	}
 	states := make([]baseState, len(all))
 	parallel(len(all), func(i int) { states[i] = e.d.Git.baseState(ctx, all[i].root, all[i].name) })
-	out := []wire.NotPushed{}
+	out := []work.NotPushed{}
 	for _, st := range states {
 		if st.Ahead {
 			out = append(out, st.NotPushed)
@@ -815,17 +824,17 @@ func (e *Engine) notPushed(ctx context.Context, roots []string) []wire.NotPushed
 func (e *Engine) viewed(key string) (viewed, stale map[string]bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if r := e.recs[id(wire.ReviewCode, key)]; r != nil {
+	if r := e.recs[id(ReviewCode, key)]; r != nil {
 		return maps.Clone(r.Viewed), maps.Clone(r.Stale)
 	}
 	return nil, nil
 }
 
 // rec gives the record of kind and key, and makes it when it is missing. Call it with e.mu held.
-func (e *Engine) rec(kind wire.ReviewKind, key string) *record {
+func (e *Engine) rec(kind ReviewKind, key string) *record {
 	r := e.recs[id(kind, key)]
 	if r == nil {
-		r = &record{Key: key, Kind: kind, Comments: []wire.ReviewComment{}, Rounds: []wire.ReviewRound{}, UpdatedAt: e.now()}
+		r = &record{Key: key, Kind: kind, Comments: []ReviewComment{}, Rounds: []ReviewRound{}, UpdatedAt: e.now()}
 		e.recs[id(kind, key)] = r
 	}
 	return r
@@ -835,7 +844,7 @@ func (e *Engine) rec(kind wire.ReviewKind, key string) *record {
 func (e *Engine) changed(r *record, event string) {
 	r.UpdatedAt = e.now()
 	e.save(r)
-	e.d.Notify(wire.ReviewEvent{Type: "review", Event: event, Key: r.Key, Kind: r.Kind, Machine: e.d.Machine})
+	e.d.Notify(ReviewEvent{Type: "review", Event: event, Key: r.Key, Kind: r.Kind, Machine: e.d.Machine})
 }
 
 func (e *Engine) save(r *record) {
@@ -845,20 +854,20 @@ func (e *Engine) save(r *record) {
 }
 
 // event writes one row about the item key.
-func (e *Engine) event(ctx context.Context, key, id, kind string, actor wire.ActorType, summary string, payload map[string]any) {
+func (e *Engine) event(ctx context.Context, key, id, kind string, actor event.ActorType, summary string, payload map[string]any) {
 	e.eventBy(ctx, "", key, id, kind, actor, summary, payload)
 }
 
 // eventBy writes one row about the item key for a book session. The writer fills the actor and the user from the session.
-func (e *Engine) eventBy(ctx context.Context, session, key, id, kind string, actor wire.ActorType, summary string, payload map[string]any) {
+func (e *Engine) eventBy(ctx context.Context, session, key, id, kind string, actor event.ActorType, summary string, payload map[string]any) {
 	if e.d.Events == nil {
 		return
 	}
-	d := wire.EventDraft{ID: id, At: e.d.Clock().UTC(), Kind: kind, Item: key, ActorType: actor, Via: "oversire", Summary: summary}
+	d := event.Draft{ID: id, At: e.d.Clock().UTC(), Kind: kind, Item: key, ActorType: actor, Via: "oversire", Summary: summary}
 	if b, ok := e.bound(key); ok && b.Parent != "" && !strings.EqualFold(b.Parent, key) {
 		d.ParentItem = strings.ToUpper(b.Parent)
 	}
-	if actor == wire.ActorAgent {
+	if actor == event.ActorAgent {
 		d.Via = "cli"
 	}
 	d.Payload, _ = json.Marshal(payload)
@@ -868,13 +877,13 @@ func (e *Engine) eventBy(ctx context.Context, session, key, id, kind string, act
 func (e *Engine) now() time.Time { return e.d.Clock().UTC().Truncate(time.Second) }
 
 // comments gives the comments of r, oldest first. A pending comment has the next round.
-func comments(r *record) []wire.ReviewComment {
+func comments(r *record) []ReviewComment {
 	out := clone(r.Comments)
 	if out == nil {
-		out = []wire.ReviewComment{}
+		out = []ReviewComment{}
 	}
 	for i := range out {
-		if out[i].State == wire.CommentPending {
+		if out[i].State == CommentPending {
 			out[i].Round = len(r.Rounds) + 1
 		}
 	}

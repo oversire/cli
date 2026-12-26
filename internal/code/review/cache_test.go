@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/code/review/reviewtest"
+	"github.com/oversire/cli/internal/tracker/work"
 
 	"github.com/oversire/cli/internal/core/proc"
-	"github.com/oversire/cli/wire"
 )
 
 // countRunner counts the git calls and the most calls at the same time.
@@ -72,13 +72,13 @@ func TestCacheLiveAfterRefChange(t *testing.T) {
 	w.Commit(wt, "Mine", map[string]string{"lib.go": "package lib\n\nfunc Mine() {}\n"})
 	w.Commit(app, "Theirs", map[string]string{"lib.go": "package lib\n\nfunc Theirs() {}\n"})
 	r, _ := countRig(t, w.Root)
-	if s := list(t, r)[0]; s.Repos[0].Merge != wire.MergeConflict {
+	if s := list(t, r)[0]; s.Repos[0].Merge != MergeConflict {
 		t.Fatalf("%+v", s.Repos[0])
 	}
 	w.Git(wt, "rebase", "-q", "-X", "theirs", "main")
 	// No time passes: the read is in the settle time, and it is live.
 	s := list(t, r)[0]
-	if s.Repos[0].Merge != wire.MergeFastForward || s.Repos[0].Behind != 0 || s.Repos[0].Ahead != 1 {
+	if s.Repos[0].Merge != MergeFastForward || s.Repos[0].Behind != 0 || s.Repos[0].Ahead != 1 {
 		t.Fatalf("%+v", s.Repos[0])
 	}
 }
@@ -165,7 +165,7 @@ func TestCacheStoppedRequestKeepsResult(t *testing.T) {
 	r, run := countRig(t, w.Root)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	page, err := r.List(ctx, wire.ReviewCode, Fold{})
+	page, err := r.List(ctx, ReviewCode, Fold{})
 	if err != nil || len(page.Reviews) != 1 {
 		t.Fatal(err, page.Reviews)
 	}
@@ -204,7 +204,7 @@ func TestCacheNotPushed(t *testing.T) {
 	w.Git(app, "remote", "add", "origin", remote)
 	w.Git(app, "push", "-q", "-u", "origin", "main")
 	r, run := countRig(t, w.Root)
-	notPushed := func() []wire.NotPushed {
+	notPushed := func() []work.NotPushed {
 		page, err := r.List(context.Background(), "", Fold{})
 		if err != nil {
 			t.Fatal(err)
@@ -313,8 +313,8 @@ func TestCacheRecomputesAfterFetch(t *testing.T) {
 	t.Parallel()
 	w, _, wt, bare := staleRig(t)
 	r, _ := countRig(t, w.Root)
-	pr := prOf("app", "app-1", w.Git(wt, "rev-parse", "HEAD"), 7, wire.PROpen)
-	if _, err := r.Ready(context.Background(), "APP-1", wire.ReviewReady{Mode: wire.ReviewModePR, PRs: []wire.ReviewPR{pr}}); err != nil {
+	pr := prOf("app", "app-1", w.Git(wt, "rev-parse", "HEAD"), 7, PROpen)
+	if _, err := r.Ready(context.Background(), "APP-1", ReviewReady{Mode: ReviewModePR, PRs: []ReviewPR{pr}}); err != nil {
 		t.Fatal(err)
 	}
 	if s := list(t, r)[0]; s.Repos[0].Behind != 0 {

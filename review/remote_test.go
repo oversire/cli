@@ -41,8 +41,9 @@ func daemonMember(t *testing.T) (*Engine, wire.GroupMember) {
 	w := reviewtest.NewWS(t)
 	w.Repo("app")
 	w.Commit(filepath.Join(w.Group("app-2", "app"), "app"), "Work on the member", map[string]string{"m.go": "package lib\n"})
-	e := newRig(t, w.Root).Engine
-	e.d.Machine = "mini"
+	r := newRig(t, w.Root)
+	r.Self = "mini"
+	e := r.engine(w.Root)
 	mux := http.NewServeMux()
 	for _, r := range NewRoutes(e, RouteDeps{Machines: myMachines(t, "mini")}).Routes() {
 		mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {

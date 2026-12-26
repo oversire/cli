@@ -115,7 +115,7 @@ func call[T any](rt *Routes, w http.ResponseWriter, r *http.Request, limit time.
 
 // changed sends the frame of a write on a member: the frames of the member do not reach the clients of this daemon.
 func (rt *Routes) changed(r *http.Request, event string, kind wire.ReviewKind) {
-	rt.engine.d.Notify(wire.ReviewEvent{Type: "review", Event: event, Key: pathKey(r), Kind: cmp.Or(kind, wire.ReviewCode), Machine: rt.member(r)})
+	rt.engine.Notify(wire.ReviewEvent{Type: "review", Event: event, Key: pathKey(r), Kind: cmp.Or(kind, wire.ReviewCode), Machine: rt.member(r)})
 }
 
 // answer is the answer of a member, held until this daemon sends it.

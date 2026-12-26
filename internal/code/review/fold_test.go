@@ -8,21 +8,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/review/reviewtest"
-
-	"github.com/oversire/cli/wire"
 )
 
-func foldList(t *testing.T, r *rig, f Fold) []wire.ReviewSummary {
+func foldList(t *testing.T, r *rig, f Fold) []ReviewSummary {
 	t.Helper()
-	page, err := r.List(context.Background(), wire.ReviewCode, f)
+	page, err := r.List(context.Background(), ReviewCode, f)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return page.Reviews
 }
 
-func partKeys(s wire.ReviewSummary) []string {
+func partKeys(s ReviewSummary) []string {
 	var out []string
 	for _, p := range s.Parts {
 		out = append(out, p.Key)
@@ -39,10 +38,10 @@ func TestFoldFolds(t *testing.T) {
 
 func TestFoldQuery(t *testing.T) {
 	q, _ := url.ParseQuery("fold=1&nofold=sling,os")
-	if got := foldOf(q); !reflect.DeepEqual(got, Fold{On: true, Except: []string{"SLING", "OS"}}) {
+	if got := FoldOf(q); !reflect.DeepEqual(got, Fold{On: true, Except: []string{"SLING", "OS"}}) {
 		t.Fatalf("%+v", got)
 	}
-	if got := foldOf(url.Values{}); got.On {
+	if got := FoldOf(url.Values{}); got.On {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -97,7 +96,7 @@ func TestListFoldSharedGroup(t *testing.T) {
 	w := reviewtest.FoldWS(t, "oversire-400")
 	bs := reviewtest.Family(w.Root)
 	shared := reviewtest.Child("OVERSIRE-401", "OVERSIRE-400", w.Root, ".wt/oversire-400")
-	shared.Mode = wire.WorktreeParent
+	shared.Mode = binding.WorktreeParent
 	bs["OVERSIRE-401"] = shared
 	delete(bs, "OVERSIRE-402")
 	r := boundRig(t, bs, w.Root)
@@ -140,21 +139,21 @@ func TestListFoldOtherMachine(t *testing.T) {
 
 func TestFoldedSummaryState(t *testing.T) {
 	at := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
-	work := []wire.ReviewRepo{{Name: "app", Ahead: 1}}
-	row := func(key string, st wire.ReviewState, round, pending int) wire.ReviewSummary {
-		return wire.ReviewSummary{Key: key, State: st, Round: round, Pending: pending, Root: "/w", Repos: work, UpdatedAt: at}
+	work := []ReviewRepo{{Name: "app", Ahead: 1}}
+	row := func(key string, st ReviewState, round, pending int) ReviewSummary {
+		return ReviewSummary{Key: key, State: st, Round: round, Pending: pending, Root: "/w", Repos: work, UpdatedAt: at}
 	}
-	fd := &folded{parent: "P-1", parts: []wire.ReviewSummary{row("P-2", wire.ReviewConflict, 1, 2), row("P-3", wire.ReviewReadyState, 3, 1)}}
+	fd := &folded{parent: "P-1", parts: []ReviewSummary{row("P-2", ReviewConflict, 1, 2), row("P-3", ReviewReadyState, 3, 1)}}
 	s := fd.summary("mbp")
-	if s.State != wire.ReviewConflict || s.Pending != 3 || s.Round != 3 || s.Key != "P-1" {
+	if s.State != ReviewConflict || s.Pending != 3 || s.Round != 3 || s.Key != "P-1" {
 		t.Fatalf("%+v", s)
 	}
-	fd.parts[0].State = wire.ReviewWaiting
-	if s := fd.summary("mbp"); s.State != wire.ReviewReadyState {
+	fd.parts[0].State = ReviewWaiting
+	if s := fd.summary("mbp"); s.State != ReviewReadyState {
 		t.Fatal(s.State)
 	}
-	fd.parts[0].State, fd.parts[1].State = wire.ReviewMerged, wire.ReviewMerged
-	if s := fd.summary("mbp"); s.State != wire.ReviewMerged {
+	fd.parts[0].State, fd.parts[1].State = ReviewMerged, ReviewMerged
+	if s := fd.summary("mbp"); s.State != ReviewMerged {
 		t.Fatal(s.State)
 	}
 }
@@ -164,14 +163,14 @@ func TestGetFolded(t *testing.T) {
 	w := reviewtest.FoldWS(t, "oversire-400", "oversire-401", "oversire-402")
 	r := boundRig(t, reviewtest.Family(w.Root), w.Root)
 	ctx := context.Background()
-	if _, err := r.AddComment(ctx, "OVERSIRE-401", wire.CommentDraft{Anchor: wire.Anchor{Repo: "app", Path: "oversire-401.go", Line: 1}, Text: "Why?"}); err != nil {
+	if _, err := r.AddComment(ctx, "OVERSIRE-401", CommentDraft{Anchor: Anchor{Repo: "app", Path: "oversire-401.go", Line: 1}, Text: "Why?"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Submit(ctx, "OVERSIRE-402", wire.SubmitReview{Verdict: wire.VerdictApprove}); err != nil {
+	if _, err := r.Submit(ctx, "OVERSIRE-402", SubmitReview{Verdict: VerdictApprove}); err != nil {
 		t.Fatal(err)
 	}
 
-	d, err := r.Get(ctx, "OVERSIRE-400", wire.ReviewCode, Fold{On: true})
+	d, err := r.Get(ctx, "OVERSIRE-400", ReviewCode, Fold{On: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,11 +198,11 @@ func TestGetFolded(t *testing.T) {
 	if rows := foldList(t, r, Fold{On: true}); len(rows) != 1 || rows[0].Approval != nil || rows[0].Parts[1].Approval == nil {
 		t.Fatalf("%+v", rows)
 	}
-	own, err := r.Get(ctx, "OVERSIRE-401", wire.ReviewCode, Fold{On: true})
+	own, err := r.Get(ctx, "OVERSIRE-401", ReviewCode, Fold{On: true})
 	if err != nil || own.Summary.Key != "OVERSIRE-401" || own.Summary.Parts != nil || len(own.Files) != 1 {
 		t.Fatalf("%+v %v", own.Summary, err)
 	}
-	plain, err := r.Get(ctx, "OVERSIRE-400", wire.ReviewCode, Fold{})
+	plain, err := r.Get(ctx, "OVERSIRE-400", ReviewCode, Fold{})
 	if err != nil || len(plain.Files) != 1 || plain.Files[0].Item != "" {
 		t.Fatalf("%+v %v", plain.Files, err)
 	}
@@ -214,10 +213,10 @@ func TestEventParentItem(t *testing.T) {
 	w := reviewtest.FoldWS(t, "oversire-400", "oversire-401")
 	r := boundRig(t, reviewtest.Family(w.Root), w.Root)
 	ctx := context.Background()
-	if _, err := r.Ready(ctx, "OVERSIRE-401", wire.ReviewReady{}); err != nil {
+	if _, err := r.Ready(ctx, "OVERSIRE-401", ReviewReady{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Ready(ctx, "OVERSIRE-400", wire.ReviewReady{}); err != nil {
+	if _, err := r.Ready(ctx, "OVERSIRE-400", ReviewReady{}); err != nil {
 		t.Fatal(err)
 	}
 	got := map[string]string{}
