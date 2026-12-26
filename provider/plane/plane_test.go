@@ -880,7 +880,7 @@ func TestBody(t *testing.T) {
 			"Text before.\n\nOverSire block ▾ (OverSire updates this part)\n\n- Status: working\n- PR: #12\n\nOverSire block ▴"},
 		{"mentions", `<p><mention-component entity_identifier="zz" entity_name="Cy"></mention-component> <mention-component entity_identifier="zz" entity_name="user_mention"></mention-component></p>`,
 			"@Cy @someone"},
-		{"nested list", `<ol><li><p>a</p><ul><li><p>b<br>c</p></li></ul></li><li><p>d</p></li></ol>`, "1. a\n  - b\n    c\n2. d"},
+		{"nested list", `<ol><li><p>a</p><ul><li><p>b<br>c</p></li></ul></li><li><p>d</p></li></ol>`, "1. a\n   - b\n     c\n2. d"},
 		{"quote and rule", `<blockquote><p>one</p><p>two</p></blockquote><hr><h6>h</h6>`, "> one\n>\n> two\n\n---\n\n###### h"},
 		{"entities", `<p>&copy; &nbsp;x&#39;&amp;lt; &lt;b&gt;</p>`, "&copy;  x'&lt; <b>"},
 		{"open angle", `<p>a < b`, "a < b"},
