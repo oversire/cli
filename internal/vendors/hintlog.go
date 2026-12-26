@@ -1,59 +1,60 @@
-// Package eventlog keeps the last ProviderEvents of the daemon in memory, for GET /v1/events.
-// With a Keeper, the log also writes each event to disk and reads the end again at the start (OVERSIRE-379).
-// Without one, the log starts again at seq 1 after a restart. A client then sees head < its cursor and reads from the start.
-package eventlog
+package vendors
 
 import (
 	"context"
 	"log/slog"
 	"sync"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/app"
 )
 
-const DefaultCapacity = 2000
+// The hint ring keeps the last ProviderEvents of the daemon in memory, for GET /v1/events. With a HintKeeper, the ring
+// also writes each event to disk and reads the end again at the start (OVERSIRE-379). Without one, the ring starts
+// again at seq 1 after a restart. A client then sees head < its cursor and reads from the start.
 
-// keepQueue is the capacity of the queue of hints that wait for the keeper.
-const keepQueue = 4096
+const DefaultHintCapacity = 2000
 
-type entry struct {
+// hintQueue is the capacity of the queue of hints that wait for the keeper.
+const hintQueue = 4096
+
+type hintEntry struct {
 	seq int64
-	e   wire.ProviderEvent
+	e   ProviderEvent
 }
 
 // Hint is one kept event.
 type Hint struct {
 	Seq   int64
-	Event wire.ProviderEvent
+	Event ProviderEvent
 }
 
-// Keeper writes the hints to disk (events.Store).
-type Keeper interface {
-	SaveHint(ctx context.Context, seq int64, e wire.ProviderEvent) error
+// HintKeeper writes the hints to disk (events.Store).
+type HintKeeper interface {
+	SaveHint(ctx context.Context, seq int64, e ProviderEvent) error
 	Hints(ctx context.Context, limit int) ([]Hint, error)
 }
 
-// Log is a ring of events with a seq that increases.
-type Log struct {
+// Hints is a ring of events with a seq that increases.
+type Hints struct {
 	mu     sync.Mutex
-	ring   []entry
+	ring   []hintEntry
 	start  int // index of the oldest entry when the ring is full
 	head   int64
 	epoch  string
 	cap    int
-	keeper Keeper
+	keeper HintKeeper
 	keep   chan Hint // hints that wait for the keeper
 }
 
-func New(capacity int) *Log {
+func NewHints(capacity int) *Hints {
 	if capacity <= 0 {
-		capacity = DefaultCapacity
+		capacity = DefaultHintCapacity
 	}
-	return &Log{cap: capacity, epoch: wire.RandomHex(8), keep: make(chan Hint, keepQueue)}
+	return &Hints{cap: capacity, epoch: app.RandomHex(8), keep: make(chan Hint, hintQueue)}
 }
 
-// Keep reads the last hints of k into the log and writes each new event to k.
-func (l *Log) Keep(ctx context.Context, k Keeper) error {
+// Keep reads the last hints of k into the ring and writes each new event to k.
+func (l *Hints) Keep(ctx context.Context, k HintKeeper) error {
 	hints, err := k.Hints(ctx, l.cap)
 	if err != nil {
 		return err
@@ -62,15 +63,15 @@ func (l *Log) Keep(ctx context.Context, k Keeper) error {
 	defer l.mu.Unlock()
 	l.keeper = k
 	for _, h := range hints {
-		l.addLocked(entry{seq: h.Seq, e: h.Event})
+		l.addLocked(hintEntry{seq: h.Seq, e: h.Event})
 	}
 	return nil
 }
 
-// Epoch is a random id of this log. It changes at each start.
-func (l *Log) Epoch() string { return l.epoch }
+// Epoch is a random id of this ring. It changes at each start.
+func (l *Hints) Epoch() string { return l.epoch }
 
-func (l *Log) Head() int64 {
+func (l *Hints) Head() int64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.head
@@ -78,9 +79,9 @@ func (l *Log) Head() int64 {
 
 // Append adds the event and pokes each subscriber. A slow subscriber misses pokes, not events.
 // With a keeper, it queues the hint for Run. A full queue drops the hint.
-func (l *Log) Append(e wire.ProviderEvent) {
+func (l *Hints) Append(e ProviderEvent) {
 	l.mu.Lock()
-	en := entry{seq: l.head + 1, e: e}
+	en := hintEntry{seq: l.head + 1, e: e}
 	l.addLocked(en)
 	if l.keeper != nil {
 		select {
@@ -93,7 +94,7 @@ func (l *Log) Append(e wire.ProviderEvent) {
 }
 
 // Run writes the queued hints to the keeper until ctx ends. Then it writes the rest of the queue and returns nil.
-func (l *Log) Run(ctx context.Context) error {
+func (l *Hints) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
@@ -106,7 +107,7 @@ func (l *Log) Run(ctx context.Context) error {
 }
 
 // Flush writes the hints that are in the queue now.
-func (l *Log) Flush(ctx context.Context) {
+func (l *Hints) Flush(ctx context.Context) {
 	for {
 		select {
 		case h := <-l.keep:
@@ -118,7 +119,7 @@ func (l *Log) Flush(ctx context.Context) {
 }
 
 // save writes one hint with no lock held.
-func (l *Log) save(ctx context.Context, h Hint) {
+func (l *Hints) save(ctx context.Context, h Hint) {
 	l.mu.Lock()
 	k := l.keeper
 	l.mu.Unlock()
@@ -128,13 +129,13 @@ func (l *Log) save(ctx context.Context, h Hint) {
 }
 
 // Page gives at most limit events after the seq `after`, the same shape as the cloud.
-func (l *Log) Page(after, limit int) wire.EventsPage {
+func (l *Hints) Page(after, limit int) EventsPage {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if limit <= 0 {
 		limit = 500
 	}
-	p := wire.EventsPage{Events: []wire.ProviderEvent{}, Head: l.head, Next: l.head}
+	p := EventsPage{Events: []ProviderEvent{}, Head: l.head, Next: l.head}
 	if len(l.ring) == 0 {
 		return p
 	}
@@ -159,7 +160,7 @@ func (l *Log) Page(after, limit int) wire.EventsPage {
 	return p
 }
 
-func (l *Log) addLocked(en entry) {
+func (l *Hints) addLocked(en hintEntry) {
 	l.head = en.seq
 	if len(l.ring) < l.cap {
 		l.ring = append(l.ring, en)
@@ -169,4 +170,4 @@ func (l *Log) addLocked(en entry) {
 	}
 }
 
-func (l *Log) at(i int) entry { return l.ring[(l.start+i)%len(l.ring)] }
+func (l *Hints) at(i int) hintEntry { return l.ring[(l.start+i)%len(l.ring)] }

@@ -19,12 +19,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/adapter/signedfile"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/core/config"
 	webserver "github.com/oversire/cli/internal/server"
 	sessionbook "github.com/oversire/cli/internal/session"
+	vendorbook "github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
@@ -450,7 +450,7 @@ func TestPutFile(t *testing.T) {
 	}
 	off := false
 	info := func() wire.DaemonInfo { return wire.DaemonInfo{Machine: "mbp", Contract: wire.DaemonContract} }
-	log := eventlog.New(1)
+	log := vendorbook.NewHints(1)
 	srv := server.NewServer(config.ServeConfig{Port: port, Tailscale: &off}, info, nil, log, sessionbook.NewBook("mbp", "", log, nil), nil)
 	srv.Log = slog.New(slog.DiscardHandler)
 	srv.Handle(webserver.NewImageRoutes(r.board, signedfile.New()).Routes(func(h http.HandlerFunc) http.HandlerFunc { return h })...)

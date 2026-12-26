@@ -13,12 +13,12 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/planner"
 	"github.com/oversire/cli/poll"
@@ -102,7 +102,7 @@ func newRig(t *testing.T, app, cwd, key string, canPlan, owns bool, bound *wire.
 	feed := docs.New(docs.Config{Store: m, Now: time.Now, Log: quiet})
 	must(feed.PutProject(t.Context(), poll.TrackerRead{Summary: provider.Project{Ref: p, Identifier: "FAKE"},
 		Items: []provider.Item{{ID: "i2", Key: "FAKE-2", URL: "https://plane.example/FAKE-2"}}, FetchedAt: time.Now()}, nil))
-	book := session.NewBook("mbp", "", eventlog.New(10), nil)
+	book := session.NewBook("mbp", "", vendors.NewHints(10), nil)
 	state := wire.PhaseWorking
 	book.Apply(session.Patch{ID: "s1", Source: session.FromHook, Key: &key, Cwd: &cwd, State: &state})
 	bindings := binding.NewIndex("mbp", quiet)

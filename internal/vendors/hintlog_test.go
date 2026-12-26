@@ -1,4 +1,4 @@
-package eventlog
+package vendors
 
 import (
 	"context"
@@ -8,13 +8,11 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/oversire/cli/wire"
 )
 
-func ev(i int) wire.ProviderEvent { return wire.ProviderEvent{ID: fmt.Sprint("e", i), Schema: 1} }
+func ev(i int) ProviderEvent { return ProviderEvent{ID: fmt.Sprint("e", i), Schema: 1} }
 
-func ids(p wire.EventsPage) []string {
+func ids(p EventsPage) []string {
 	var s []string
 	for _, e := range p.Events {
 		s = append(s, e.ID)
@@ -23,7 +21,7 @@ func ids(p wire.EventsPage) []string {
 }
 
 func TestPaging(t *testing.T) {
-	l := New(10)
+	l := NewHints(10)
 	if p := l.Page(0, 5); len(p.Events) != 0 || p.Head != 0 || p.Next != 0 || p.More || p.Truncated {
 		t.Fatalf("empty %+v", p)
 	}
@@ -44,7 +42,7 @@ func TestPaging(t *testing.T) {
 }
 
 func TestTruncated(t *testing.T) {
-	l := New(3)
+	l := NewHints(3)
 	for i := 1; i <= 5; i++ {
 		l.Append(ev(i))
 	}
@@ -59,11 +57,11 @@ func TestTruncated(t *testing.T) {
 
 // After a restart the head is lower than the cursor of the client.
 func TestEpochReset(t *testing.T) {
-	a := New(10)
+	a := NewHints(10)
 	for i := 1; i <= 4; i++ {
 		a.Append(ev(i))
 	}
-	b := New(10)
+	b := NewHints(10)
 	b.Append(ev(9))
 	if a.Epoch() == b.Epoch() {
 		t.Fatal("same epoch")
@@ -81,7 +79,7 @@ type blockKeeper struct {
 	seqs    []int64
 }
 
-func (k *blockKeeper) SaveHint(_ context.Context, seq int64, _ wire.ProviderEvent) error {
+func (k *blockKeeper) SaveHint(_ context.Context, seq int64, _ ProviderEvent) error {
 	if k.release != nil {
 		<-k.release
 	}
@@ -104,7 +102,7 @@ func (k *blockKeeper) saved() []int64 {
 
 func TestAppendDoesNotWaitForTheKeeper(t *testing.T) {
 	k := &blockKeeper{release: make(chan struct{})}
-	l := New(20)
+	l := NewHints(20)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if err := l.Keep(ctx, k); err != nil {
@@ -138,7 +136,7 @@ func TestAppendDoesNotWaitForTheKeeper(t *testing.T) {
 
 func TestRunWritesTheQueueAtStop(t *testing.T) {
 	k := &blockKeeper{release: make(chan struct{})}
-	l := New(20)
+	l := NewHints(20)
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := l.Keep(ctx, k); err != nil {
 		t.Fatal(err)
@@ -159,7 +157,7 @@ func TestRunWritesTheQueueAtStop(t *testing.T) {
 }
 
 func TestFullHintQueueDrops(t *testing.T) {
-	l := New(10)
+	l := NewHints(10)
 	if err := l.Keep(context.Background(), &blockKeeper{}); err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +171,7 @@ func TestFullHintQueueDrops(t *testing.T) {
 }
 
 func TestAppendWithoutKeeperQueuesNothing(t *testing.T) {
-	l := New(10)
+	l := NewHints(10)
 	for i := 1; i <= 3; i++ {
 		l.Append(ev(i))
 	}
@@ -184,7 +182,7 @@ func TestAppendWithoutKeeperQueuesNothing(t *testing.T) {
 
 func TestKeeperErrorDoesNotStopRun(t *testing.T) {
 	k := &blockKeeper{failAt: 2}
-	l := New(10)
+	l := NewHints(10)
 	if err := l.Keep(context.Background(), k); err != nil {
 		t.Fatal(err)
 	}

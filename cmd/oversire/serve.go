@@ -15,7 +15,6 @@ import (
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/catalog"
 	"github.com/oversire/cli/enhance"
-	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/groom"
 	"github.com/oversire/cli/internal/adapter/peer"
@@ -107,7 +106,7 @@ type parts struct {
 
 	// buildSessionBook
 	rows        *events.Store
-	hints       *eventlog.Log
+	hints       *vendors.Hints
 	book        *session.Book
 	places      *events.Resolver
 	capt        *capture.Writer

@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -61,7 +61,7 @@ func stepDaemon(t *testing.T, c *cli) (base string, runs <-chan wire.RunbookRun)
 	if err := c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &cfg}); err != nil {
 		t.Fatal(err)
 	}
-	events := eventlog.New(10)
+	events := vendors.NewHints(10)
 	book := session.NewBook("mbp", "", events, nil)
 	info := func() wire.DaemonInfo {
 		return wire.DaemonInfo{Machine: "mbp", Version: "test", Contract: wire.DaemonContract}

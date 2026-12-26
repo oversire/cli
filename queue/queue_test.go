@@ -22,7 +22,6 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/capture"
-	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
@@ -31,6 +30,7 @@ import (
 	webserver "github.com/oversire/cli/internal/server"
 	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
+	engine "github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/peertest"
@@ -90,7 +90,7 @@ func (*journal) MarkSent(string)                {}
 func serve(t *testing.T) *daemon {
 	t.Helper()
 	d := &daemon{}
-	book := sessionbook.NewBook("mbp", filepath.Join(t.TempDir(), "sessions.json"), eventlog.New(10), clock)
+	book := sessionbook.NewBook("mbp", filepath.Join(t.TempDir(), "sessions.json"), engine.NewHints(10), clock)
 	direct := webserver.NewDirectOrders(orders.NewRunner(d, d, &journal{}, clock).WithKeys(book).WithEnv(d), clock, device)
 	direct.Log = slog.New(slog.DiscardHandler)
 	mux := http.NewServeMux()
