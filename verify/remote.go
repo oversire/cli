@@ -61,34 +61,33 @@ func repoPath(repo string) (owner, name string) {
 	return owner, name
 }
 
+// endpoint is the address of the daemon of a machine.
+type endpoint struct{ machine, base, token string }
+
+// sentCommits are the commits of a run that are on the target.
+type sentCommits struct {
+	lay       SlotLayout
+	base, tip string      // the default branch of the main repo
+	links     [][2]string // the default branch and its tip of each link
+}
+
+// ranHere is the error of a run that did not go to another machine.
+func ranHere(format string, a ...any) error { return fmt.Errorf("Ran here. "+format, a...) }
+
 // runRemote runs a placed run on its machine and follows it. It gives nil when the run has ended there.
 // An error means that the run did not start or was lost: the caller runs it here and notes the text as the reason.
 func (b *Broker) runRemote(ctx context.Context, l *liveRun) error {
 	machine := l.remote
 	base, token, ok := b.place.Endpoint(machine)
 	if !ok {
-		return fmt.Errorf("Ran here. %s has no address.", machine)
+		return ranHere("%s has no address.", machine)
 	}
-	here := func(format string, a ...any) error { return fmt.Errorf("Ran here. "+format, a...) }
-	in, id := l.in, l.run.ID
-	lay, err := slotLayout(in.Root, in.Linked)
+	to := endpoint{machine, base, token}
+	sent, err := b.pushRun(ctx, l, to)
 	if err != nil {
-		return here("%v", err)
+		return err
 	}
-	mainBase, mainTip, err := b.push(ctx, in, base, token, l.run.Key)
-	if err != nil {
-		return here("The push to %s failed: %v", machine, err)
-	}
-	linkBase := make([][2]string, len(lay.Links))
-	for n, ln := range lay.Links {
-		ref := linkRef(l.run.Key, n+1)
-		linkBase[n][0], linkBase[n][1] = b.baseBranch(ctx, ln.Root)
-		if err := b.pushRef(ctx, ln.Root, ln.Repo, ln.Head, ref, base, token, baseSpec(linkBase[n][1], ref)); err != nil {
-			return here("The push of the link %s to %s failed: %v", ln.Path, machine, err)
-		}
-	}
-	// tars[0] is the main repo, tars[n] link n; "" means no files.
-	tars := make([]string, len(lay.Links)+1)
+	tars, err := b.packRun(ctx, l.in, sent.lay)
 	defer func() {
 		for _, p := range tars {
 			if p != "" {
@@ -96,74 +95,126 @@ func (b *Broker) runRemote(ctx context.Context, l *liveRun) error {
 			}
 		}
 	}()
+	if err != nil {
+		return ranHere("%v", err)
+	}
+	if err := b.postRun(ctx, l, b.remoteRequest(ctx, l, sent, tars), to); err != nil {
+		return err
+	}
+	if err := b.sendFiles(ctx, l.run.ID, sent.lay, tars, to); err != nil {
+		return err
+	}
+	return b.followRemote(ctx, l, base, token)
+}
+
+// pushRun sends the commits of the run and of its links to the target.
+func (b *Broker) pushRun(ctx context.Context, l *liveRun, to endpoint) (sent sentCommits, err error) {
+	in := l.in
+	if sent.lay, err = slotLayout(in.Root, in.Linked); err != nil {
+		return sent, ranHere("%v", err)
+	}
+	if sent.base, sent.tip, err = b.push(ctx, in, to.base, to.token, l.run.Key); err != nil {
+		return sent, ranHere("The push to %s failed: %v", to.machine, err)
+	}
+	sent.links = make([][2]string, len(sent.lay.Links))
+	for n, ln := range sent.lay.Links {
+		ref := linkRef(l.run.Key, n+1)
+		sent.links[n][0], sent.links[n][1] = b.baseBranch(ctx, ln.Root)
+		if err := b.pushRef(ctx, ln.Root, ln.Repo, ln.Head, ref, to.base, to.token, baseSpec(sent.links[n][1], ref)); err != nil {
+			return sent, ranHere("The push of the link %s to %s failed: %v", ln.Path, to.machine, err)
+		}
+	}
+	return sent, nil
+}
+
+// packRun makes the file tars of a run: tars[0] of the main repo, tars[n] of link n; "" means no files.
+// The caller removes them, also after an error.
+func (b *Broker) packRun(ctx context.Context, in Input, lay SlotLayout) (tars []string, err error) {
+	tars = make([]string, len(lay.Links)+1)
 	if !in.Clean || len(in.Ignored) > 0 {
 		if tars[0], err = b.packFiles(ctx, in.Root, slices.Sorted(maps.Keys(in.Ignored))); err != nil {
-			return here("%v", err)
+			return tars, err
 		}
 	}
 	for n, ln := range lay.Links {
 		if !ln.Clean {
 			if tars[n+1], err = b.packFiles(ctx, ln.Root, nil); err != nil {
-				return here("%v", err)
+				return tars, err
 			}
 		}
 	}
+	return tars, nil
+}
+
+// remoteRequest makes the body of the call that gives the run to the target.
+func (b *Broker) remoteRequest(ctx context.Context, l *liveRun, sent sentCommits, tars []string) wire.VerifyRemote {
+	in, lay := l.in, sent.lay
 	b.mu.Lock()
 	run := l.run
 	b.mu.Unlock()
 	rem := wire.VerifyRemote{Run: run, Argv: remoteArgv(in, l.argv), Env: l.remoteEnv, Head: in.Head, Files: tars[0] != "", Fresh: l.fresh}
-	if mainTip != "" {
-		rem.Base, rem.BaseHead = mainBase, mainTip
+	if sent.tip != "" {
+		rem.Base, rem.BaseHead = sent.base, sent.tip
 	}
 	rem.Prepare = b.prepareCommand(ctx, run.Repo)
 	rem.Run.Dir = cmp.Or(filepath.ToSlash(in.Dir), ".") // the folder in the repo
 	if len(lay.Links) > 0 {
 		rem.Path = lay.Main
 		for n, ln := range lay.Links {
-			rem.Links = append(rem.Links, wire.VerifyRemoteLink{Repo: ln.Repo, Path: ln.Path, Head: ln.Head, Files: tars[n+1] != "", Base: linkBase[n][0], BaseHead: linkBase[n][1]})
+			rem.Links = append(rem.Links, wire.VerifyRemoteLink{Repo: ln.Repo, Path: ln.Path, Head: ln.Head, Files: tars[n+1] != "", Base: sent.links[n][0], BaseHead: sent.links[n][1]})
 		}
 	}
+	return rem
+}
+
+// postRun asks the target to take the run.
+func (b *Broker) postRun(ctx context.Context, l *liveRun, rem wire.VerifyRemote, to endpoint) error {
 	// The target can install the pins before it answers.
 	post := callTimeout
-	if len(l.install) > 0 || slices.ContainsFunc(run.Toolchains, func(p wire.VerifyToolchain) bool {
+	if len(l.install) > 0 || slices.ContainsFunc(rem.Run.Toolchains, func(p wire.VerifyToolchain) bool {
 		return p.Name == "go" && (p.Source == "go.mod" || p.Source == "go.work")
 	}) {
 		post += installTimeout
 	}
 	cctx, cancel := context.WithTimeout(ctx, post)
 	var accepted wire.VerifyRun
-	_, err = doJSON(cctx, b.place.peers, http.MethodPost, base+"/v1/verify/remote", nil, token, rem, &accepted)
+	_, err := doJSON(cctx, b.place.peers, http.MethodPost, to.base+"/v1/verify/remote", nil, to.token, rem, &accepted)
 	cancel()
-	if err != nil {
-		var se *statusError
-		refused := errors.As(err, &se) && se.Status/100 == 4
-		switch {
-		case refused && se.Status == http.StatusConflict && se.Text == errNoFreeSlot.Error():
-			return here("%s said: %w", machine, errNoFreeSlot)
-		case refused && se.Status == http.StatusConflict:
-			return here("%s said: %s", machine, se.Text)
-		case !refused:
-			b.cancelRemote(base, token, id) // the target can have the run
-		}
-		return here("%s did not take the run: %v", machine, err)
+	if err == nil {
+		return nil
 	}
-	files := base + "/v1/verify/remote/" + url.PathEscape(id) + "/files"
+	var se *statusError
+	refused := errors.As(err, &se) && se.Status/100 == 4
+	switch {
+	case refused && se.Status == http.StatusConflict && se.Text == errNoFreeSlot.Error():
+		return ranHere("%s said: %w", to.machine, errNoFreeSlot)
+	case refused && se.Status == http.StatusConflict:
+		return ranHere("%s said: %s", to.machine, se.Text)
+	case !refused:
+		b.cancelRemote(to.base, to.token, l.run.ID) // the target can have the run
+	}
+	return ranHere("%s did not take the run: %v", to.machine, err)
+}
+
+// sendFiles uploads the tars of a run that the target took. A failure cancels the run there.
+func (b *Broker) sendFiles(ctx context.Context, id string, lay SlotLayout, tars []string, to endpoint) error {
+	files := to.base + "/v1/verify/remote/" + url.PathEscape(id) + "/files"
 	if tars[0] != "" {
-		if err := b.putFiles(ctx, files, token, tars[0]); err != nil {
-			b.cancelRemote(base, token, id)
-			return here("The files did not reach %s: %v", machine, err)
+		if err := b.putFiles(ctx, files, to.token, tars[0]); err != nil {
+			b.cancelRemote(to.base, to.token, id)
+			return ranHere("The files did not reach %s: %v", to.machine, err)
 		}
 	}
 	for n, ln := range lay.Links {
 		if tars[n+1] == "" {
 			continue
 		}
-		if err := b.putFiles(ctx, files+"?link="+strconv.Itoa(n+1), token, tars[n+1]); err != nil {
-			b.cancelRemote(base, token, id)
-			return here("The files of the link %s did not reach %s: %v", ln.Path, machine, err)
+		if err := b.putFiles(ctx, files+"?link="+strconv.Itoa(n+1), to.token, tars[n+1]); err != nil {
+			b.cancelRemote(to.base, to.token, id)
+			return ranHere("The files of the link %s did not reach %s: %v", ln.Path, to.machine, err)
 		}
 	}
-	return b.followRemote(ctx, l, base, token)
+	return nil
 }
 
 // remoteArgv makes argv fit the member. An absolute command inside the repo becomes a path relative to the folder of the run.
@@ -275,29 +326,9 @@ const ignoredMark = "OVERSIRE.ignored"
 // packFiles makes a tar of the files of the repo at root that are not in the commit: the changed and the new files, and the list of deleted paths.
 // ignored are more paths that go, with the same checks.
 func (b *Broker) packFiles(ctx context.Context, root string, ignored []string) (string, error) {
-	git := b.keyer.git
-	changed, err := git.Run(ctx, root, nil, "diff", "--no-renames", "--name-status", "-z", "HEAD")
+	present, deleted, err := b.changedFiles(ctx, root)
 	if err != nil {
 		return "", err
-	}
-	others, err := git.Run(ctx, root, nil, "ls-files", "--others", "--exclude-standard", "-z")
-	if err != nil {
-		return "", err
-	}
-	var present, deleted []string
-	toks := strings.Split(strings.TrimRight(changed, "\x00"), "\x00")
-	for i := 0; i+1 < len(toks); i += 2 {
-		if strings.HasPrefix(toks[i], "D") {
-			deleted = append(deleted, toks[i+1])
-		} else {
-			present = append(present, toks[i+1])
-		}
-	}
-	for _, p := range strings.Split(others, "\x00") {
-		// The target installs its own packages, and it refuses a link that goes outside.
-		if p != "" && !(path.Base(p) == "node_modules" && linksOutside(root, p)) {
-			present = append(present, p)
-		}
 	}
 	mark := map[string]bool{}
 	for _, p := range ignored {
@@ -315,15 +346,49 @@ func (b *Broker) packFiles(ctx context.Context, root string, ignored []string) (
 	if err != nil {
 		return "", err
 	}
-	tw, total := tar.NewWriter(f), int64(0)
-	fail := func(err error) (string, error) {
+	if err := writeFilesTar(f, root, present, deleted, mark); err != nil {
 		f.Close()
 		os.Remove(f.Name())
 		return "", err
 	}
+	return f.Name(), f.Close()
+}
+
+// changedFiles gives the paths of the repo at root that differ from HEAD: the files that are there, and the deleted ones.
+func (b *Broker) changedFiles(ctx context.Context, root string) (present, deleted []string, err error) {
+	git := b.keyer.git
+	changed, err := git.Run(ctx, root, nil, "diff", "--no-renames", "--name-status", "-z", "HEAD")
+	if err != nil {
+		return nil, nil, err
+	}
+	others, err := git.Run(ctx, root, nil, "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return nil, nil, err
+	}
+	toks := strings.Split(strings.TrimRight(changed, "\x00"), "\x00")
+	for i := 0; i+1 < len(toks); i += 2 {
+		if strings.HasPrefix(toks[i], "D") {
+			deleted = append(deleted, toks[i+1])
+		} else {
+			present = append(present, toks[i+1])
+		}
+	}
+	for _, p := range strings.Split(others, "\x00") {
+		// The target installs its own packages, and it refuses a link that goes outside.
+		if p != "" && !(path.Base(p) == "node_modules" && linksOutside(root, p)) {
+			present = append(present, p)
+		}
+	}
+	return present, deleted, nil
+}
+
+// writeFilesTar writes the tar of the present files of root, with the mark on the marked ones, and the list of the
+// deleted paths. A present path that is gone goes into that list.
+func writeFilesTar(w io.Writer, root string, present, deleted []string, mark map[string]bool) error {
+	tw, total := tar.NewWriter(w), int64(0)
 	for _, p := range present {
 		if strings.ContainsAny(p, "\n") {
-			return fail(errors.New("A file name has a line break."))
+			return errors.New("A file name has a line break.")
 		}
 		full := filepath.Join(root, filepath.FromSlash(p))
 		info, err := os.Lstat(full)
@@ -332,55 +397,67 @@ func (b *Broker) packFiles(ctx context.Context, root string, ignored []string) (
 			continue
 		}
 		if err != nil {
-			return fail(err)
+			return err
 		}
 		if info.IsDir() {
 			continue // a submodule or a nested repo
 		}
-		hdr, err := tar.FileInfoHeader(info, "")
+		hdr, err := tarHeader(info, full, p)
 		if err != nil {
-			return fail(err)
+			return err
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			if hdr.Linkname, err = os.Readlink(full); err != nil {
-				return fail(err)
-			}
-		} else if !info.Mode().IsRegular() {
-			return fail(fmt.Errorf("%s is not a file.", p))
-		}
-		hdr.Name, hdr.Uid, hdr.Gid, hdr.Uname, hdr.Gname = p, 0, 0, "", ""
 		if mark[p] {
 			hdr.PAXRecords = map[string]string{ignoredMark: "1"}
 		}
 		if total += hdr.Size; total > maxFilesTar {
-			return fail(errors.New("The changed files are over 200 MB."))
+			return errors.New("The changed files are over 200 MB.")
 		}
-		if err := tw.WriteHeader(hdr); err != nil {
-			return fail(err)
-		}
-		if hdr.Typeflag == tar.TypeReg {
-			src, err := os.Open(full)
-			if err != nil {
-				return fail(err)
-			}
-			_, err = io.Copy(tw, src)
-			src.Close()
-			if err != nil {
-				return fail(err)
-			}
+		if err := writeTarFile(tw, hdr, full); err != nil {
+			return err
 		}
 	}
 	list := strings.Join(deleted, "\n")
 	if err := tw.WriteHeader(&tar.Header{Name: deletedList, Mode: 0o600, Size: int64(len(list)), Typeflag: tar.TypeReg}); err != nil {
-		return fail(err)
+		return err
 	}
 	if _, err := io.WriteString(tw, list); err != nil {
-		return fail(err)
+		return err
 	}
-	if err := tw.Close(); err != nil {
-		return fail(err)
+	return tw.Close()
+}
+
+// tarHeader makes the header of the file or the link at full, with the name name and no owner.
+func tarHeader(info os.FileInfo, full, name string) (*tar.Header, error) {
+	hdr, err := tar.FileInfoHeader(info, "")
+	if err != nil {
+		return nil, err
 	}
-	return f.Name(), f.Close()
+	if info.Mode()&os.ModeSymlink != 0 {
+		if hdr.Linkname, err = os.Readlink(full); err != nil {
+			return nil, err
+		}
+	} else if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a file.", name)
+	}
+	hdr.Name, hdr.Uid, hdr.Gid, hdr.Uname, hdr.Gname = name, 0, 0, "", ""
+	return hdr, nil
+}
+
+// writeTarFile writes the header, and the content of full when the header is of a file.
+func writeTarFile(tw *tar.Writer, hdr *tar.Header, full string) error {
+	if err := tw.WriteHeader(hdr); err != nil {
+		return err
+	}
+	if hdr.Typeflag != tar.TypeReg {
+		return nil
+	}
+	src, err := os.Open(full)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	_, err = io.Copy(tw, src)
+	return err
 }
 
 // linksOutside tells that rel is a symlink whose target is not in root.
