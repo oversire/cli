@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
-	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/settings"
@@ -431,24 +430,30 @@ func (c *cli) prCI(ctx context.Context, d daemonClient, j prJob, o mergeOpts, de
 		return nil
 	case e.code == exitCIFailed && errors.Is(err, errSilent):
 		fmt.Fprintf(c.out, "CI of PR #%d of %s failed. Nothing is merged.\n", j.pr.Number, j.pr.Repo)
-		if w.prev != nil {
-			for _, r := range w.prev.Runs {
-				if !ciRunFailed(r) {
-					continue
-				}
-				if jobs := r.FailedJobs(); r.Conclusion == "" {
-					fmt.Fprintf(c.out, "Find the cause: oversire ci logs %s --repo %s\n", jobs[0].ID, j.pr.Repo)
-				} else {
-					fmt.Fprintf(c.out, "Find the cause: oversire ci why %s --repo %s\n", r.ID, j.pr.Repo)
-				}
-				break
-			}
-		}
+		c.printCIHint(w, j.pr.Repo)
 		return &exitError{exitMergeCIFailed, errSilent}
 	case e.code == exitCITimeout:
 		return &exitError{exitMergeCIPending, fmt.Errorf("CI of PR #%d of %s is not done after %s. Nothing is merged.", j.pr.Number, j.pr.Repo, o.timeout)}
 	}
 	return err
+}
+
+// printCIHint names the command that finds the cause of the first failed run.
+func (c *cli) printCIHint(w *ciWaiter, repo string) {
+	if w.prev == nil {
+		return
+	}
+	for _, r := range w.prev.Runs {
+		if !ciRunFailed(r) {
+			continue
+		}
+		if jobs := r.FailedJobs(); r.Conclusion == "" {
+			fmt.Fprintf(c.out, "Find the cause: oversire ci logs %s --repo %s\n", jobs[0].ID, repo)
+		} else {
+			fmt.Fprintf(c.out, "Find the cause: oversire ci why %s --repo %s\n", r.ID, repo)
+		}
+		break
+	}
 }
 
 // noPR tells if the daemon answered that it does not know the PR yet.
@@ -642,10 +647,11 @@ func (c *cli) printMergePR(res prMergeResult, asJSON bool) {
 }
 
 // prReady does the hand-off of a code review in pull request mode. It gives no PRs when the review is local.
-// root is the folder of the group, b the binding of the working folder.
-func (c *cli) prReady(ctx context.Context, key, wd, root string, b binding.WorktreeBinding, isBound bool, note, title, bodyFile string) ([]review.ReviewPR, error) {
+// root is the folder of the group.
+func (c *cli) prReady(ctx context.Context, r *reviewReadyCall, root string) ([]review.ReviewPR, error) {
 	f := c.newAppFlags("review ready")
-	mode := c.reviewMode(ctx, f, key, wd)
+	key := r.key
+	mode := c.reviewMode(ctx, f, key, r.wd)
 	switch mode.Effective {
 	case "pr":
 	case "unknown":
@@ -656,19 +662,19 @@ func (c *cli) prReady(ctx context.Context, key, wd, root string, b binding.Workt
 	}
 	dir := ""
 	switch {
-	case isBound && b.Key == key:
-		dir = b.Dir()
+	case r.isBound && r.bound.Key == key:
+		dir = r.bound.Dir()
 	case root != "":
 		dir = filepath.Join(root, ".wt", strings.ToLower(key))
 	}
 	if dir == "" || !isDir(dir) {
 		return nil, &exitError{1, fmt.Errorf("Pull request mode needs the worktree group of %s. Run the command in .wt/%s or in the bound worktree.", key, strings.ToLower(key))}
 	}
-	h := prHandoff{c: c, f: f, key: key, mode: mode, note: note, title: title}
-	if bodyFile != "" {
-		file := bodyFile
+	h := prHandoff{c: c, f: f, key: key, mode: mode, note: r.note, title: r.title}
+	if r.bodyFile != "" {
+		file := r.bodyFile
 		if !filepath.IsAbs(file) {
-			file = filepath.Join(wd, file)
+			file = filepath.Join(r.wd, file)
 		}
 		text, err := os.ReadFile(file)
 		if err != nil {

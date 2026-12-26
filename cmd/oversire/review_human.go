@@ -158,7 +158,13 @@ func (c *cli) reviewShow(ctx context.Context, args []string) error {
 	if *asJSON {
 		return reviewJSON(c.out, det)
 	}
-	s := det.Summary
+	c.printReviewHeader(det.Summary)
+	c.printReviewTables(det)
+	c.printReviewComments(det)
+	return nil
+}
+
+func (c *cli) printReviewHeader(s review.ReviewSummary) {
 	fmt.Fprintf(c.out, "%s  %s  %s  round %d  %d pending  %d unanswered  %s\n", s.Key, s.Kind, s.State, s.Round, s.Pending, s.Unanswered, s.Title)
 	if s.Note != "" {
 		fmt.Fprintf(c.out, "Note: %s\n", s.Note)
@@ -172,10 +178,14 @@ func (c *cli) reviewShow(ctx context.Context, args []string) error {
 			fmt.Fprintln(c.out, "Changed since approval: the agent worked")
 		}
 	}
+}
+
+// printReviewTables prints the repos, the files and the plan blocks of a review.
+func (c *cli) printReviewTables(det review.ReviewDetail) {
 	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
-	if len(s.Repos) > 0 {
+	if len(det.Summary.Repos) > 0 {
 		fmt.Fprintln(tw, "\nREPO\tBRANCH\tBASE\tAHEAD\tBEHIND\tCHANGES\tMERGE")
-		for _, r := range s.Repos {
+		for _, r := range det.Summary.Repos {
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%d\t+%d -%d\t%s\n", r.Name, r.Branch, r.Base, r.Ahead, r.Behind, r.Added, r.Removed, r.Merge)
 		}
 	}
@@ -196,6 +206,10 @@ func (c *cli) reviewShow(ctx context.Context, args []string) error {
 		}
 	}
 	tw.Flush()
+}
+
+// printReviewComments prints the comments and the rounds of a review.
+func (c *cli) printReviewComments(det review.ReviewDetail) {
 	for _, cm := range det.Comments {
 		fmt.Fprintf(c.out, "\nComment %s  %s  %s\n  %s\n", cm.ID, cm.State, anchorText(cm.Anchor), strings.ReplaceAll(cm.Text, "\n", "\n  "))
 		if cm.Reply != "" {
@@ -212,7 +226,6 @@ func (c *cli) reviewShow(ctx context.Context, args []string) error {
 		}
 		fmt.Fprintln(c.out)
 	}
-	return nil
 }
 
 func anchorText(a review.Anchor) string {
@@ -244,12 +257,7 @@ func (c *cli) reviewDiff(ctx context.Context, args []string) error {
 	if err := d.call(ctx, "GET", reviewPath(key)+reviewQuery("code", *machine), nil, &det); err != nil {
 		return err
 	}
-	var files []review.ReviewFile
-	for _, f := range det.Files {
-		if (*repo == "" || f.Repo == *repo) && (*path == "" || f.Path == *path) {
-			files = append(files, f)
-		}
-	}
+	files := reviewDiffFiles(det.Files, *repo, *path)
 	if len(files) == 0 {
 		if *asJSON {
 			return reviewJSON(c.out, []review.FileDiff{})
@@ -279,6 +287,16 @@ func (c *cli) reviewDiff(ctx context.Context, args []string) error {
 		printFileDiff(c.out, fd)
 	}
 	return nil
+}
+
+// reviewDiffFiles keeps the files of --repo and --path. An empty value keeps all.
+func reviewDiffFiles(all []review.ReviewFile, repo, path string) (files []review.ReviewFile) {
+	for _, f := range all {
+		if (repo == "" || f.Repo == repo) && (path == "" || f.Path == path) {
+			files = append(files, f)
+		}
+	}
+	return files
 }
 
 func printFileDiff(w io.Writer, fd review.FileDiff) {
@@ -320,14 +338,15 @@ func (c *cli) reviewComment(ctx context.Context, args []string) error {
 		}
 	}
 	fs := flag.NewFlagSet("review comment", flag.ContinueOnError)
+	var v reviewCommentFlags
 	kind := fs.String("kind", "", "code or plan; empty is code, or plan with --block")
-	repo := fs.String("repo", "", "the repo of the file; empty is the only repo of the review")
-	file := fs.String("file", "", "the path of the file, in the repo")
-	line := fs.Int("line", 0, "the line of the comment")
-	from := fs.Int("from", 0, "the first line of a comment on many lines")
-	side := fs.String("side", "", "old or new; empty is new")
-	block := fs.String("block", "", "the plan block id, for --kind plan")
-	bodyFile := fs.String("body-file", "", "the text of the comment: a file, or - for stdin")
+	fs.StringVar(&v.repo, "repo", "", "the repo of the file; empty is the only repo of the review")
+	fs.StringVar(&v.file, "file", "", "the path of the file, in the repo")
+	fs.IntVar(&v.line, "line", 0, "the line of the comment")
+	fs.IntVar(&v.from, "from", 0, "the first line of a comment on many lines")
+	fs.StringVar(&v.side, "side", "", "old or new; empty is new")
+	fs.StringVar(&v.block, "block", "", "the plan block id, for --kind plan")
+	fs.StringVar(&v.bodyFile, "body-file", "", "the text of the comment: a file, or - for stdin")
 	machine := reviewMachineFlag(fs)
 	key, _, err := reviewKeyArgs(fs, args, 0)
 	if err != nil {
@@ -337,23 +356,14 @@ func (c *cli) reviewComment(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if k == "" && *block != "" {
+	if k == "" && v.block != "" {
 		k = review.ReviewPlan
 	}
 	plan := k == review.ReviewPlan
-	switch {
-	case *bodyFile == "":
-		return &exitError{2, errors.New("Give --body-file.")}
-	case plan && (*block == "" || *file != "" || *line != 0):
-		return &exitError{2, errors.New("A plan comment needs --block and no --file or --line.")}
-	case !plan && (*block != "" || *file == "" || *line <= 0):
-		return &exitError{2, errors.New("A code comment needs --file and --line.")}
-	case *side != "" && *side != "old" && *side != "new":
-		return &exitError{2, errors.New("--side is old or new.")}
-	case *from < 0 || *from > *line:
-		return &exitError{2, errors.New("--from is at most --line.")}
+	if err := v.check(plan); err != nil {
+		return &exitError{2, err}
 	}
-	text, err := c.readBody(*bodyFile)
+	text, err := c.readBody(v.bodyFile)
 	if err != nil {
 		return err
 	}
@@ -361,9 +371,9 @@ func (c *cli) reviewComment(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	a := review.Anchor{Block: *block}
+	a := review.Anchor{Block: v.block}
 	if !plan {
-		a = review.Anchor{Repo: *repo, Path: *file, Line: *line, From: *from, Side: *side}
+		a = review.Anchor{Repo: v.repo, Path: v.file, Line: v.line, From: v.from, Side: v.side}
 		if a.Repo == "" {
 			if a.Repo, err = onlyRepo(ctx, d, key, *machine); err != nil {
 				return err
@@ -375,6 +385,29 @@ func (c *cli) reviewComment(ctx context.Context, args []string) error {
 		return err
 	}
 	fmt.Fprintf(c.out, "Comment %s of %s: added to the pending batch.\n", cm.ID, key)
+	return nil
+}
+
+// reviewCommentFlags are the flags of a new comment.
+type reviewCommentFlags struct {
+	repo, file, side, block, bodyFile string
+	line, from                        int
+}
+
+// check checks the flags of a plan comment or of a code comment.
+func (v reviewCommentFlags) check(plan bool) error {
+	switch {
+	case v.bodyFile == "":
+		return errors.New("Give --body-file.")
+	case plan && (v.block == "" || v.file != "" || v.line != 0):
+		return errors.New("A plan comment needs --block and no --file or --line.")
+	case !plan && (v.block != "" || v.file == "" || v.line <= 0):
+		return errors.New("A code comment needs --file and --line.")
+	case v.side != "" && v.side != "old" && v.side != "new":
+		return errors.New("--side is old or new.")
+	case v.from < 0 || v.from > v.line:
+		return errors.New("--from is at most --line.")
+	}
 	return nil
 }
 
