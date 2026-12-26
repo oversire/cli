@@ -65,6 +65,7 @@ type DepsRows interface {
 // It runs with the pinned env and writes its output into the log of the run.
 type Prepared struct {
 	Dir     string
+	Env     []string // wins over the env of the run; no key covers it
 	Cleanup func()
 	Setup   func(ctx context.Context, env []string, out io.Writer) error
 	Note    string // a line for the top of the log, after the preface
@@ -708,6 +709,7 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 	if !ok {
 		return
 	}
+	env = slices.Concat(env, prepared.Env)
 	b.mu.Lock()
 	dir, preface := l.run.Dir, l.preface
 	b.mu.Unlock()

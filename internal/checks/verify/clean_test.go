@@ -9,11 +9,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/oversire/cli/internal/checks"
 )
 
 const gb = 1 << 30
@@ -176,4 +179,62 @@ func TestBrokerCleansAtStart(t *testing.T) {
 		_, err := os.Stat(filepath.Join(f.dir, "00", "old"))
 		return errors.Is(err, fs.ErrNotExist)
 	})
+}
+
+func TestSlotTemporaryFolder(t *testing.T) {
+	r := newTargetRig(t)
+	t.Setenv("TMPDIR", t.TempDir())
+	r.pushHead(t)
+	// The run leaves a read-only folder, as the module cache of go does.
+	const script = `echo "tmp=$TMPDIR="; echo "in=$(ls -A "$TMPDIR")="; mkdir "$TMPDIR/ro" && touch "$TMPDIR/ro/f" && chmod 500 "$TMPDIR/ro"`
+	line := regexp.MustCompile(`(?m)^tmp=(.+)=\nin=(.*)=$`)
+	post := func(id string) {
+		t.Helper()
+		if code, text := r.postArgv(t, id, []string{"sh", "-c", script}); code != http.StatusAccepted {
+			t.Fatalf("%d %s", code, text)
+		}
+	}
+	run := func(id string) string {
+		t.Helper()
+		post(id)
+		got := r.finish(t, id)
+		m := line.FindStringSubmatch(r.logOf(t, id))
+		if got.State != checks.VerifyPassed || m == nil || m[2] != "" {
+			t.Fatalf("%+v %q", got, r.logOf(t, id))
+		}
+		if _, err := os.Lstat(m[1]); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("%s stays after the run: %v", m[1], err)
+		}
+		return m[1]
+	}
+	leave := func(dir string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(dir, "left"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tmp := run("vr_one")
+	leave(tmp) // as after a stop of the daemon
+	if again := run("vr_two"); again != tmp || !strings.HasPrefix(tmp, os.TempDir()) {
+		t.Fatalf("%s then %s", tmp, again)
+	}
+
+	leave(tmp)
+	if err := r.n.target.Prune(t.Context(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(tmp); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Prune left %s: %v", tmp, err)
+	}
+
+	outside := t.TempDir()
+	leave(outside)
+	if err := os.Symlink(outside, tmp); err != nil {
+		t.Fatal(err)
+	}
+	post("vr_link")
+	r.handedBack(t, "vr_link")
+	if _, err := os.Stat(filepath.Join(outside, "left")); err != nil {
+		t.Fatal("the run followed the symlink", err)
+	}
 }

@@ -4,6 +4,8 @@ import (
 	"archive/tar"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -563,8 +565,14 @@ func (t *Target) prepare(run checks.VerifyRun, rel string, parts []checkoutPart,
 			cleanup()
 			return Prepared{}, err
 		}
+		tmp, err := freshTmp(slot)
+		if err != nil {
+			cleanup()
+			return Prepared{}, fmt.Errorf("Cannot set up the temporary folder: %v", err) //nolint:staticcheck // a person reads the text
+		}
 		t.markRun(owner + "/" + name)
-		p := Prepared{Dir: dirs[0], Cleanup: cleanup, Setup: t.setup(run, parts, dirs, rel, prepareCmd, fresh)}
+		p := Prepared{Dir: dirs[0], Cleanup: cleanup, Setup: t.setup(run, parts, dirs, rel, prepareCmd, fresh),
+			Env: []string{"TMPDIR=" + tmp, "TMP=" + tmp, "TEMP=" + tmp}} // TMP and TEMP are for Windows
 		if len(came) > 0 {
 			p.Note = "oversire: the ignored files " + strings.Join(came, ", ") + " came with the run."
 		}
@@ -582,6 +590,9 @@ func (t *Target) leaveSlot(slot string, free func(), id string, parts []checkout
 	case len(paths) > 0:
 		t.log.Info("verify: removed app bundles from the slot", "slot", slot, "paths", paths)
 	}
+	if err := removeTmp(slotTmp(slot)); err != nil {
+		t.log.Warn("verify: cannot remove the temporary folder of the slot", "slot", slot, "err", err)
+	}
 	free()
 	t.mu.Lock()
 	for i, p := range parts {
@@ -595,6 +606,47 @@ func (t *Target) leaveSlot(slot string, free func(), id string, parts []checkout
 			os.Remove(p.up.path)
 		}
 	}
+}
+
+// slotTmp gives the temporary folder of the runs in a slot. Each run of the slot gets the same path, because go test
+// keys a cached result on it. The path is short: the path of a Unix socket has at most 104 bytes on macOS.
+func slotTmp(slot string) string {
+	sum := sha256.Sum256([]byte(slot))
+	return filepath.Join(os.TempDir(), "ov-"+hex.EncodeToString(sum[:4]))
+}
+
+// freshTmp makes the temporary folder of a slot again, empty. Mkdir refuses a name that stays in use.
+func freshTmp(slot string) (string, error) {
+	dir := slotTmp(slot)
+	if err := removeTmp(dir); err != nil {
+		return "", err
+	}
+	return dir, os.Mkdir(dir, 0o700)
+}
+
+// removeTmp removes a temporary folder. It refuses a symlink, and Chmod refuses a folder of a different user.
+func removeTmp(dir string) error {
+	st, err := os.Lstat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !st.IsDir() {
+		return fmt.Errorf("%s is not a folder", dir)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return err
+	}
+	// The module folders of go are read-only.
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, _ error) error {
+		if d != nil && d.IsDir() {
+			_ = os.Chmod(path, 0o700) // RemoveAll gives the error
+		}
+		return nil
+	})
+	return os.RemoveAll(dir)
 }
 
 // checkoutAll puts the commit of each part in its folder of the slot, and gives the folders.
@@ -1028,8 +1080,8 @@ func (t *Target) Prune(ctx context.Context, now time.Time) error {
 			firstErr = err
 		}
 	}
+	note(t.cleanIdleSlots()) // before pruneSlots: a slot that goes away leaves no temporary folder
 	note(t.pruneSlots(now))
-	note(t.dropIdleSlotApps())
 	t.pruneDeps()
 	owners, _ := os.ReadDir(filepath.Join(t.dir, "repos"))
 	for _, o := range owners {
@@ -1119,10 +1171,10 @@ func (t *Target) pruneSlots(now time.Time) error {
 	return firstErr
 }
 
-// dropIdleSlotApps removes the app bundles of each slot folder that no run holds. It holds t.mu during the removal of
-// each slot, so takeSlot waits and no run builds in that slot at the same time. An old build of an app then cannot
-// start through LaunchServices.
-func (t *Target) dropIdleSlotApps() error {
+// cleanIdleSlots removes the app bundles and the temporary folder of each slot that no run holds. It holds t.mu during
+// the removal, so takeSlot waits and no run builds in that slot at the same time. An old build of an app then cannot
+// start through LaunchServices. A temporary folder stays only after a stop of the daemon.
+func (t *Target) cleanIdleSlots() error {
 	var firstErr error
 	owners, _ := os.ReadDir(filepath.Join(t.dir, "slots"))
 	for _, o := range owners {
@@ -1134,6 +1186,9 @@ func (t *Target) dropIdleSlotApps() error {
 				t.mu.Lock()
 				if !t.inUse[dir] {
 					paths, err := dropAppBundles(dir)
+					if tmpErr := removeTmp(slotTmp(dir)); firstErr == nil {
+						firstErr = tmpErr
+					}
 					switch {
 					case err != nil:
 						if firstErr == nil {
