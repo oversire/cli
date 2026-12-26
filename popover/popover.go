@@ -64,7 +64,7 @@ type build struct {
 func (b build) row(row wire.PopoverRow, buttons ...notices.Button) wire.PopoverRow {
 	if len(buttons) > 0 {
 		b.buttons[row.ID] = buttons
-		row.Buttons = notices.View(b.by, row.ID, buttons)
+		row.Buttons = notices.View(b.by.Viewer(), row.ID, buttons)
 	}
 	return row
 }

@@ -5,13 +5,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/problems"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/notify/problems"
+	webserver "github.com/oversire/cli/internal/server"
 )
 
 func TestProblemsCommand(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	appDaemon(t, c, problems.NewSet(problems.Alerts("mbp", func() wire.DaemonAlerts { return wire.DaemonAlerts{Error: "No answer."} })).Routes()...)
+	appDaemon(t, c, webserver.ProblemRoutes(problems.NewSet(problems.Alerts("mbp", func() string { return "No answer." })))...)
 	run := func(args ...string) string {
 		t.Helper()
 		out.Reset()

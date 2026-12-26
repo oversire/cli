@@ -2,6 +2,7 @@ package popover_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/config"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/notices"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
@@ -124,7 +126,7 @@ func TestPopover(t *testing.T) {
 			"POST /v1/agent-accounts/ack"} {
 			srv.Handle(server.Route{Pattern: p, Access: server.Member, Handle: record})
 		}
-		desk := notices.NewDesk(notices.Sources{}, srv, func() time.Time { return now })
+		desk := notices.NewDesk(notices.Sources{}, webserver.NewNotifyClients(srv), func() time.Time { return now })
 		pop := popover.New(popover.Sources{
 			Needs:  func(context.Context) wire.NeedsList { return wire.NeedsList{Rows: tc.in.rows} },
 			Runs:   func() map[string][]wire.CIRun { return map[string][]wire.CIRun{"o/r": tc.in.runs} },
@@ -158,9 +160,16 @@ func TestPopover(t *testing.T) {
 			t.Errorf("running row: %+v", r)
 		}
 		// Each button of a row runs through the press of its notice id.
+		by := server.Caller{Loopback: true}
+		run := func(ctx context.Context, method, path string, body []byte) error {
+			if status, out := srv.Do(ctx, by, method, path, body); status >= http.StatusMultipleChoices {
+				return fmt.Errorf("%d %s", status, out)
+			}
+			return nil
+		}
 		for _, press := range [][2]string{{"need:A-1", "resume"}, {"need:A-1", "reply"}, {"session:s-2", "keep-going"}, {"stuck:2", "cancel"},
 			{"stuck:2", "ignore"}, {"limit:claude:a", "acknowledge"}} {
-			if err := desk.Press(context.Background(), server.Caller{Loopback: true}, press[0], wire.NoticePress{Button: press[1], Text: "go"}); err != nil {
+			if err := desk.Press(context.Background(), by.Viewer(), run, press[0], wire.NoticePress{Button: press[1], Text: "go"}); err != nil {
 				t.Errorf("press %v: %v", press, err)
 			}
 		}

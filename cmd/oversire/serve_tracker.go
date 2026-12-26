@@ -26,13 +26,13 @@ import (
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/hooks"
 
+	"github.com/oversire/cli/internal/notify/problems"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/questions"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/icon"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/problems"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
 
@@ -323,8 +323,13 @@ func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]named[func(conte
 			_, home := d.store.Info()
 			return s.Text(home)
 		}),
-		problems.Alerts(self, d.alerts.Status),
-		problems.Update(self, d.updates.Status),
+		problems.Alerts(self, func() string { return d.alerts.Status().Error }),
+		problems.Update(self, func() string {
+			if s := d.updates.Status(); s != nil {
+				return s.Error
+			}
+			return ""
+		}),
 		problems.Hooks(self, d.hooks.Status),
 		problems.AI(self, func() string {
 			j := d.home.book.Now().AIJobs
@@ -344,7 +349,7 @@ func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]named[func(conte
 		problems.Members(self, isHome, d.store.Members, time.Now),
 		problems.Backup(self, d.backup),
 	)
-	d.srv.Handle(set.Routes()...)
+	d.srv.Handle(webserver.ProblemRoutes(set)...)
 
 	icons := icon.NewBook(icon.Options{
 		Data: d.data, Projects: d.catalog.Tracked, Settings: d.home.book.Now, GitHub: c.cmds, Fetcher: webimage.New(), Log: c.log,

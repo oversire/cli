@@ -6,8 +6,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 type sound int
@@ -18,33 +19,33 @@ const (
 	ready
 )
 
-func (s sound) on(set wire.NoticeSounds) bool {
+func (s sound) on(set settings.NoticeSounds) bool {
 	return s == asks && set.Asks || s == fails && set.Fails || s == ready && set.Ready
 }
 
 // needKinds are the kinds of Needs you that make a notice. CI notices come from the events.
-var needKinds = map[wire.NeedsKind]struct {
+var needKinds = map[work.NeedsKind]struct { //nolint:gochecknoglobals // a constant table
 	head  string
-	level wire.NoticeLevel
+	level NoticeLevel
 	sound sound
 }{
-	wire.NeedsQuestion:    {"? Question", wire.NoticeTimeSensitive, asks},
-	wire.NeedsPermission:  {"? Permission", wire.NoticeTimeSensitive, asks},
-	wire.NeedsGate:        {"⏸ Runbook waits", wire.NoticeTimeSensitive, asks},
-	wire.NeedsInput:       {"⏸ Needs your input", wire.NoticeTimeSensitive, asks},
-	wire.NeedsBlocked:     {"⏸ Waits on you", wire.NoticeActive, asks},
-	wire.NeedsStepEnded:   {"⏸ Runbook waits", wire.NoticeTimeSensitive, asks},
-	wire.NeedsRoundLimit:  {"⏸ Runbook waits", wire.NoticeTimeSensitive, asks},
-	wire.NeedsUsageLimit:  {"◆ Usage limit", wire.NoticeActive, fails},
-	wire.NeedsStuck:       {"⚠ Looks stuck", wire.NoticeActive, fails},
-	wire.NeedsNotFinished: {"⚠ Not finished", wire.NoticeActive, fails},
-	wire.NeedsDone:        {"✓ Agent done", wire.NoticeActive, ready},
-	wire.NeedsReview:      {"→ Review", wire.NoticeActive, ready},
-	wire.NeedsMention:     {"@ Mentioned you", wire.NoticeActive, ready},
+	work.NeedsQuestion:    {"? Question", NoticeTimeSensitive, asks},
+	work.NeedsPermission:  {"? Permission", NoticeTimeSensitive, asks},
+	work.NeedsGate:        {"⏸ Runbook waits", NoticeTimeSensitive, asks},
+	work.NeedsInput:       {"⏸ Needs your input", NoticeTimeSensitive, asks},
+	work.NeedsBlocked:     {"⏸ Waits on you", NoticeActive, asks},
+	work.NeedsStepEnded:   {"⏸ Runbook waits", NoticeTimeSensitive, asks},
+	work.NeedsRoundLimit:  {"⏸ Runbook waits", NoticeTimeSensitive, asks},
+	work.NeedsUsageLimit:  {"◆ Usage limit", NoticeActive, fails},
+	work.NeedsStuck:       {"⚠ Looks stuck", NoticeActive, fails},
+	work.NeedsNotFinished: {"⚠ Not finished", NoticeActive, fails},
+	work.NeedsDone:        {"✓ Agent done", NoticeActive, ready},
+	work.NeedsReview:      {"→ Review", NoticeActive, ready},
+	work.NeedsMention:     {"@ Mentioned you", NoticeActive, ready},
 }
 
 // needs makes a notice for each new row, and closes the notice of a row that went away. The caller holds mu.
-func (d *Desk) needs(list wire.NeedsList, questions []wire.QuestionRow) {
+func (d *Desk) needs(list work.NeedsList, questions []session.QuestionRow) {
 	set := d.s.Settings()
 	present := map[string]bool{}
 	for _, r := range list.Rows {
@@ -62,11 +63,11 @@ func (d *Desk) needs(list wire.NeedsList, questions []wire.QuestionRow) {
 			d.drop(id)
 			continue
 		}
-		n := &notice{source: "need", Notice: wire.Notice{ID: id, At: r.At, Title: kind.head + " · " + r.Key,
+		n := &notice{source: "need", Notice: Notice{ID: id, At: r.At, Title: kind.head + " · " + r.Key,
 			Subtitle: r.Title, Body: excerpt(r.Reason, 200), Thread: thread(r.Key), Level: kind.level,
 			Sound: kind.sound.on(set.Notices.Sound), Route: RowRoute(r)}}
-		if r.Kind == wire.NeedsQuestion || r.Kind == wire.NeedsPermission {
-			if i := slices.IndexFunc(questions, func(q wire.QuestionRow) bool { return "needs/"+q.ID == r.Page }); i >= 0 {
+		if r.Kind == work.NeedsQuestion || r.Kind == work.NeedsPermission {
+			if i := slices.IndexFunc(questions, func(q session.QuestionRow) bool { return "needs/"+q.ID == r.Page }); i >= 0 {
 				n.question(questions[i])
 			}
 		} else {
@@ -87,14 +88,14 @@ func (d *Desk) needs(list wire.NeedsList, questions []wire.QuestionRow) {
 }
 
 // waitsNotice applies the switches of the agent notices.
-func waitsNotice(set settings.Settings, r wire.NeedsRow) bool {
+func waitsNotice(set settings.Settings, r work.NeedsRow) bool {
 	items := set.ItemNotices(project(r.Key))
 	switch r.Kind {
-	case wire.NeedsInput, wire.NeedsQuestion, wire.NeedsPermission:
+	case work.NeedsInput, work.NeedsQuestion, work.NeedsPermission:
 		return items.AgentWaiting
-	case wire.NeedsDone:
+	case work.NeedsDone:
 		return set.Notices.SessionDone && items.AgentDone
-	case wire.NeedsMention:
+	case work.NeedsMention:
 		return items.Mention
 	}
 	return true
@@ -102,11 +103,11 @@ func waitsNotice(set settings.Settings, r wire.NeedsRow) bool {
 
 // RowButtons gives the buttons of a row of Needs you from its acts. A session that waits and a mention also
 // take a text.
-func RowButtons(r wire.NeedsRow) (out []Button) {
+func RowButtons(r work.NeedsRow) (out []Button) {
 	page := RowRoute(r)
 	for _, a := range r.Acts {
 		switch {
-		case r.Kind == wire.NeedsInput && a.Path == "":
+		case r.Kind == work.NeedsInput && a.Path == "":
 			out = append(out, route("Open session", page))
 		// A row that asks first opens its page, which asks.
 		case a.Path == "" || a.Ask != "":
@@ -116,11 +117,11 @@ func RowButtons(r wire.NeedsRow) (out []Button) {
 		}
 	}
 	switch r.Kind {
-	case wire.NeedsInput:
+	case work.NeedsInput:
 		if isKey(r.Key) {
 			out = append(out, reply(action("session.send", map[string]any{"key": r.Key}), "text", "Write to the session"))
 		}
-	case wire.NeedsMention:
+	case work.NeedsMention:
 		out = append(out, reply(action("item.comment", map[string]any{"key": r.Key}), "body", "Write a comment"))
 	}
 	return out
@@ -128,10 +129,10 @@ func RowButtons(r wire.NeedsRow) (out []Button) {
 
 // question gives the answer buttons. The labels of the options go in the body of the call: a label of a button
 // is never text of an agent.
-func (n *notice) question(q wire.QuestionRow) {
-	session := n.Route
+func (n *notice) question(q session.QuestionRow) {
+	page := n.Route
 	if q.Key != nil && isKey(*q.Key) {
-		session = "item/" + *q.Key + "/session"
+		page = "item/" + *q.Key + "/session"
 	}
 	answer := func(label, value string) Button {
 		b := call(label, action("question.answer", map[string]any{"id": q.ID, "answer": value}))
@@ -141,23 +142,23 @@ func (n *notice) question(q wire.QuestionRow) {
 	if len(q.Items) == 1 && q.Answerable {
 		item := q.Items[0]
 		switch {
-		case item.Kind == wire.QuestionApprove:
-			deny := answer("Deny", wire.OptionDeny)
+		case item.Kind == session.QuestionApprove:
+			deny := answer("Deny", session.OptionDeny)
 			deny.Destructive = true
-			n.buttons = append(n.buttons, answer("Approve", wire.OptionAllow), deny)
-		case item.Kind == wire.QuestionSingle && len(item.Options) <= 3:
+			n.buttons = append(n.buttons, answer("Approve", session.OptionAllow), deny)
+		case item.Kind == session.QuestionSingle && len(item.Options) <= 3:
 			for i, option := range item.Options {
 				n.buttons = append(n.buttons, answer(strconv.Itoa(i+1), option))
 				n.Body += fmt.Sprintf("\n%d. %s", i+1, excerpt(option, 80))
 			}
 		}
-		if (item.Kind == wire.QuestionFree || item.AllowsOther) && len(n.buttons) < 3 {
+		if (item.Kind == session.QuestionFree || item.AllowsOther) && len(n.buttons) < 3 {
 			b := reply(action("question.answer", map[string]any{"id": q.ID}), "answer", "Write an answer")
 			b.Answers = true
 			n.buttons = append(n.buttons, b)
 		}
 	}
-	n.buttons = append(n.buttons, route("Open session", session))
+	n.buttons = append(n.buttons, route("Open session", page))
 }
 
 // isKey tells that a key of Needs you names an item, not a run, a repo or a session.
@@ -185,7 +186,7 @@ func muted(set settings.Settings, key, machine string) bool {
 }
 
 // RowRoute gives the route of the page of a row. A pull request has the address of the code host.
-func RowRoute(r wire.NeedsRow) string {
+func RowRoute(r work.NeedsRow) string {
 	rest, ok := strings.CutPrefix(r.Page, "https://github.com/")
 	if !ok {
 		return r.Page
