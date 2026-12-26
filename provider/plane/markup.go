@@ -160,8 +160,16 @@ func (w *writer) text(t string) {
 	if strings.TrimFunc(flat, isSpace) == "" && (len(w.out) == 0 || w.ends("\n") || w.ends(" ")) {
 		return
 	}
+	w.resume()
 	w.add(flat)
 	w.itemOpen = false
+}
+
+// resume puts the indent of the list item before text that comes after its table or code.
+func (w *writer) resume() {
+	if w.move && !w.pre && w.table == nil && len(w.lists) > 0 && w.ends("\n") {
+		w.add("\n", w.column(len(w.lists)))
+	}
 }
 
 // block makes a blank line before a block, or one new line inside a list.
@@ -195,7 +203,11 @@ func (w *writer) tag(t tag) {
 	case "table":
 		if open {
 			w.block()
-			w.table = &table{}
+			// The table of a list item needs a blank line and the indent of the item.
+			if w.move && !w.itemOpen && len(w.lists) > 0 {
+				w.add("\n")
+			}
+			w.table, w.itemOpen = &table{}, false
 		} else {
 			w.table = nil
 			w.add("\n")
@@ -228,9 +240,15 @@ func (w *writer) tag(t tag) {
 		}
 		w.add("\n", w.column(len(w.lists)))
 	case "strong", "b", "em", "i", "s", "del", "strike":
+		if open {
+			w.resume()
+		}
 		w.add(marks[t.name])
 	case "code":
 		if !w.pre {
+			if open {
+				w.resume()
+			}
 			w.add("`")
 			w.span = open
 		}
@@ -259,6 +277,7 @@ func (w *writer) tag(t tag) {
 		}
 	case "a":
 		if open {
+			w.resume()
 			w.links = append(w.links, t.attrs["href"])
 			w.add("[")
 			return
@@ -271,6 +290,7 @@ func (w *writer) tag(t tag) {
 	case "img", "image-component":
 		// Plane keeps the asset id in src.
 		if src := t.attrs["src"]; open && src != "" {
+			w.resume()
 			w.add("![](", src, ")")
 		}
 	case "ul", "ol":
@@ -357,6 +377,7 @@ func (w *writer) tableRow(open bool) {
 	switch {
 	case w.table == nil:
 	case open:
+		w.rowIndent()
 		w.add("| ")
 		w.table.cells = 0
 	default:
@@ -365,9 +386,17 @@ func (w *writer) tableRow(open bool) {
 		}
 		w.add("\n")
 		if w.table.row == 0 {
+			w.rowIndent()
 			w.add("|", strings.Repeat(" --- |", max(1, w.table.cells)), "\n")
 		}
 		w.table.row++
+	}
+}
+
+// rowIndent puts a table line in its list item.
+func (w *writer) rowIndent() {
+	if w.move && w.ends("\n") {
+		w.add(w.column(len(w.lists)))
 	}
 }
 
