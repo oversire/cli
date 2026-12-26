@@ -6,16 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/http"
 	"path"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/checks/ci"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/ticket"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/work"
 )
 
 // The record is that of the app: one record, and its hash is the day.
@@ -27,7 +26,7 @@ const (
 // Facts reads the work that the digest tells.
 type Facts struct {
 	Runs     func(since time.Time) []ci.HistoryRun
-	Sessions func() []wire.DaemonSession // of the machine that runs the sessions
+	Sessions func() []session.DaemonSession // of the machine that runs the sessions
 	Queued   func() int
 	Intake   func() int
 }
@@ -40,18 +39,16 @@ type Digest struct {
 
 func NewDigest(o Options, facts Facts) *Digest { return &Digest{o: o, facts: facts} }
 
-// DigestRoutes serves the last digest record. home sends a call to the machine that writes it.
-func (o Options) DigestRoutes(home func(http.HandlerFunc) http.HandlerFunc) []server.Route {
-	return []server.Route{{Pattern: "GET /v1/ci/digest", Access: server.Member, Handle: home(func(w http.ResponseWriter, _ *http.Request) {
-		rec := wire.CIDigest{Facts: []string{}}
-		o.Out.Body(digestKind, digestSubject, &rec)
-		server.WriteJSON(w, http.StatusOK, rec)
-	})}}
+// LastDigest gives the last digest record. With none, it has only empty facts.
+func (o Options) LastDigest() work.CIDigest {
+	rec := work.CIDigest{Facts: []string{}}
+	o.Out.Body(digestKind, digestSubject, &rec)
+	return rec
 }
 
 // saved gives the record of the day.
-func (d *Digest) saved(day string) (wire.CIDigest, bool) {
-	var rec wire.CIDigest
+func (d *Digest) saved(day string) (work.CIDigest, bool) {
+	var rec work.CIDigest
 	_, ok := d.o.Out.Body(digestKind, digestSubject, &rec)
 	return rec, ok && rec.Day == day
 }
@@ -72,7 +69,7 @@ func (d *Digest) Make(ctx context.Context, now time.Time) error {
 	day := now.Format(time.DateOnly)
 	rec, ok := d.saved(day)
 	if !ok {
-		rec = wire.CIDigest{Day: day, Facts: d.lines(now)}
+		rec = work.CIDigest{Day: day, Facts: d.lines(now)}
 		if err := d.put(ctx, rec); err != nil {
 			return err
 		}
@@ -80,19 +77,19 @@ func (d *Digest) Make(ctx context.Context, now time.Time) error {
 	if rec.Summary != "" || !d.o.AI.Ready() || !d.o.Owns() {
 		return nil
 	}
-	res, err := d.o.AI.RunAuto(ctx, wire.AITask{Schema: 1, ID: "digest:" + day, Kind: "digest",
-		Input: wire.AIInput{Text: strings.Join(rec.Facts, "\n")}})
+	res, err := d.o.AI.RunAuto(ctx, ai.AITask{Schema: 1, ID: "digest:" + day, Kind: "digest",
+		Input: ai.AIInput{Text: strings.Join(rec.Facts, "\n")}})
 	if err != nil {
 		return err
 	}
 	if rec.Summary = strings.TrimSpace(res.Text); rec.Summary == "" {
-		return errors.New("The AI reply had no summary.")
+		return errors.New("The AI reply had no summary.") //nolint:staticcheck // a person reads the text
 	}
 	return d.put(ctx, rec)
 }
 
 // put writes nothing after the daemon lost the automatic work.
-func (d *Digest) put(ctx context.Context, rec wire.CIDigest) error {
+func (d *Digest) put(ctx context.Context, rec work.CIDigest) error {
 	if ctx.Err() != nil || !d.o.Owns() {
 		return ctx.Err()
 	}
@@ -122,12 +119,12 @@ func (d *Digest) lines(now time.Time) []string {
 		out = append(out, "Failures: "+strings.Join(repos, ", ")+".")
 	}
 	if items := itemSessions(d.facts.Sessions()); len(items) > 0 {
-		states := map[wire.SessionPhase]int{}
+		states := map[session.SessionPhase]int{}
 		for _, s := range items {
 			states[s.State]++
 		}
 		out = append(out, fmt.Sprintf("Sessions: %d work, %d wait for you, %d are done.",
-			states[wire.PhaseWorking], states[wire.PhaseWaiting], states[wire.PhaseDone]))
+			states[session.PhaseWorking], states[session.PhaseWaiting], states[session.PhaseDone]))
 	}
 	if n := d.facts.Queued(); n > 0 {
 		out = append(out, fmt.Sprintf("%d items wait in the queue.", n))
@@ -139,18 +136,18 @@ func (d *Digest) lines(now time.Time) []string {
 }
 
 // urgency ranks the states of the sessions of one item, the most urgent first.
-var urgency = []wire.SessionPhase{wire.PhaseWaiting, wire.PhaseLimited, wire.PhaseWorking, wire.PhaseStarting, wire.PhaseDone, wire.PhaseFailed}
+var urgency = []session.SessionPhase{session.PhaseWaiting, session.PhaseLimited, session.PhaseWorking, session.PhaseStarting, session.PhaseDone, session.PhaseFailed} //nolint:gochecknoglobals // a fixed list
 
 // itemSessions gives the most urgent session of each item. A plan session of many items counts for each of them.
 // The Enhance and Groom sessions are not of an item, as in the app.
-func itemSessions(all []wire.DaemonSession) map[string]wire.DaemonSession {
-	out := map[string]wire.DaemonSession{}
+func itemSessions(all []session.DaemonSession) map[string]session.DaemonSession {
+	out := map[string]session.DaemonSession{}
 	for _, s := range all {
 		if strings.HasPrefix(s.Key, "enhance:") || strings.HasPrefix(s.Key, "groom:") {
 			continue
 		}
-		keys := ticket.PlanItems(s)
-		if key, ok := ticket.ItemOf(s); ok && len(keys) == 0 {
+		keys := session.PlanItems(s)
+		if key, ok := session.ItemOf(s); ok && len(keys) == 0 {
 			keys = []string{key}
 		}
 		for _, k := range keys {

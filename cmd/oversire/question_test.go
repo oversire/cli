@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/aijobs"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/questions"

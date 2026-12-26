@@ -13,8 +13,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
-	"github.com/oversire/cli/wire"
 )
 
 // The limits of the record and of the input.
@@ -33,12 +33,12 @@ const (
 
 // Jobs reads the jobs of a run attempt (ci.Reader).
 type Jobs interface {
-	Jobs(ctx context.Context, repo, run string, attempt int) (wire.CIJobsDoc, error)
+	Jobs(ctx context.Context, repo, run string, attempt int) (checks.CIJobsDoc, error)
 }
 
 // Logs reads the last lines of the log of a job (*ci.Logs).
 type Logs interface {
-	Get(ctx context.Context, repo, jobID string, lines int, fresh bool) (wire.CILogView, error)
+	Get(ctx context.Context, repo, jobID string, lines int, fresh bool) (checks.CILogView, error)
 }
 
 // Files gives the files that a commit changed.
@@ -61,11 +61,11 @@ func NewCause(client *ai.Client, out *ai.Outputs, jobs Jobs, logs Logs, files Fi
 
 // Explain asks the AI for the cause of the failed job: the given one, else the first failure, else the first
 // failed job. auto: a job of the daemon asks, not a person.
-func (c *Cause) Explain(ctx context.Context, run wire.CIRun, repo, job string, auto bool) (wire.CIExplanation, error) {
+func (c *Cause) Explain(ctx context.Context, run checks.CIRun, repo, job string, auto bool) (checks.CIExplanation, error) {
 	attempt := max(run.Attempt, 1)
 	doc, err := c.jobs.Jobs(ctx, repo, run.ID, attempt)
 	if err != nil {
-		return wire.CIExplanation{}, err
+		return checks.CIExplanation{}, err
 	}
 	failed, lines := failedJob(doc, run, job)
 	if len(lines.tail) == 0 && failed.ID != "" {
@@ -82,7 +82,7 @@ func (c *Cause) Explain(ctx context.Context, run wire.CIRun, repo, job string, a
 		files = nil // the prompt then says "unknown"
 	}
 	key := run.URL + "#" + strconv.Itoa(attempt)
-	task := wire.AITask{Schema: 1, ID: "failureReason:" + key, Kind: "failureReason", Input: failureInput(run, failed.Name, lines.tail, files)}
+	task := ai.AITask{Schema: 1, ID: "failureReason:" + key, Kind: "failureReason", Input: failureInput(run, failed.Name, lines.tail, files)}
 	ask := c.ai.Run
 	if auto {
 		ask = c.ai.RunAuto
@@ -91,20 +91,20 @@ func (c *Cause) Explain(ctx context.Context, run wire.CIRun, repo, job string, a
 	switch {
 	case errors.Is(err, ai.ErrNotConfigured):
 		if err == ai.ErrNotConfigured {
-			return wire.CIExplanation{}, ci.NoEngine("Set an AI engine in Settings › AI.")
+			return checks.CIExplanation{}, ci.NoEngine("Set an AI engine in Settings › AI.")
 		}
-		return wire.CIExplanation{}, ci.NoEngine(err.Error())
+		return checks.CIExplanation{}, ci.NoEngine(err.Error())
 	case err != nil:
-		return wire.CIExplanation{}, ci.AIFailed(err.Error())
+		return checks.CIExplanation{}, ci.AIFailed(err.Error())
 	}
 	out, ok := parseCause(res.Text)
 	if !ok {
-		return wire.CIExplanation{}, ci.AIFailed("The AI reply had no cause.")
+		return checks.CIExplanation{}, ci.AIFailed("The AI reply had no cause.")
 	}
 	out.Repo, out.Run, out.Attempt, out.Job, out.At, out.Source = repo, run.ID, attempt, failed.ID, res.At, "ai"
 	body := map[string]string{"cause": out.Cause, "fix": out.Fix, "confidence": out.Confidence, "at": out.At.Format(dateMillis)}
 	if err := c.out.Put(causeKind, key, key, body, causeKeep); err != nil {
-		slog.Warn("aijobs: cannot save the cause", "run", run.URL, "err", err)
+		slog.WarnContext(ctx, "aijobs: cannot save the cause", "run", run.URL, "err", err)
 	}
 	return out, nil
 }
@@ -112,24 +112,24 @@ func (c *Cause) Explain(ctx context.Context, run wire.CIRun, repo, job string, a
 type jobLines struct{ tail, messages []string }
 
 // failedJob selects the job as the app does.
-func failedJob(doc wire.CIJobsDoc, run wire.CIRun, want string) (wire.CIJob, jobLines) {
+func failedJob(doc checks.CIJobsDoc, run checks.CIRun, want string) (checks.CIJob, jobLines) {
 	var lines jobLines
 	id := want
-	if i := slices.IndexFunc(doc.Failures, func(f wire.CIFailureView) bool { return want == "" || f.JobID == want }); i >= 0 {
+	if i := slices.IndexFunc(doc.Failures, func(f checks.CIFailureView) bool { return want == "" || f.JobID == want }); i >= 0 {
 		f := doc.Failures[i]
 		lines, id = jobLines{f.LogTail, f.Messages}, cmp.Or(want, f.JobID)
 	}
-	i := slices.IndexFunc(doc.Jobs, func(j wire.CIJob) bool { return id != "" && j.ID == id })
+	i := slices.IndexFunc(doc.Jobs, func(j checks.CIJob) bool { return id != "" && j.ID == id })
 	if i < 0 {
-		i = slices.IndexFunc(doc.Jobs, func(j wire.CIJob) bool { return wire.CIFailedConclusion(j.Conclusion) })
+		i = slices.IndexFunc(doc.Jobs, func(j checks.CIJob) bool { return checks.CIFailedConclusion(j.Conclusion) })
 	}
 	if i < 0 {
-		return wire.CIJob{ID: want, Name: cmp.Or(run.WorkflowName, run.Name)}, lines
+		return checks.CIJob{ID: want, Name: cmp.Or(run.WorkflowName, run.Name)}, lines
 	}
 	return doc.Jobs[i], lines
 }
 
-func failureInput(run wire.CIRun, job string, lines, files []string) wire.AIInput {
+func failureInput(run checks.CIRun, job string, lines, files []string) ai.AIInput {
 	var errorsOf []string
 	for _, line := range lines {
 		if isError(line) {
@@ -140,7 +140,7 @@ func failureInput(run wire.CIRun, job string, lines, files []string) wire.AIInpu
 	if len(files) > 0 {
 		changed = strings.Join(files[:min(len(files), maxFiles)], ", ")
 	}
-	return wire.AIInput{Text: logText(errorsOf, lines), Context: map[string]string{
+	return ai.AIInput{Text: logText(errorsOf, lines), Context: map[string]string{
 		"workflow": cmp.Or(run.WorkflowName, run.Name), "number": strconv.Itoa(run.Number), "branch": run.HeadBranch,
 		"sha": run.HeadSha[:min(len(run.HeadSha), 7)], "commit": run.DisplayTitle, "job": job, "files": changed}}
 }
@@ -191,11 +191,11 @@ func clip(s string, n int, mark string) string {
 }
 
 // parseCause reads the reply of the prompt failureReason.
-func parseCause(reply string) (wire.CIExplanation, bool) {
+func parseCause(reply string) (checks.CIExplanation, bool) {
 	raw, ok := ai.Object(reply)
 	var o map[string]any
 	if !ok || json.Unmarshal(raw, &o) != nil {
-		return wire.CIExplanation{}, false
+		return checks.CIExplanation{}, false
 	}
 	cause, _ := o["cause"].(string)
 	fix, _ := o["fix"].(string)
@@ -204,5 +204,5 @@ func parseCause(reply string) (wire.CIExplanation, bool) {
 		confidence = "low"
 	}
 	cause = strings.TrimSpace(cause)
-	return wire.CIExplanation{Cause: clip(cause, 400, ""), Fix: clip(fix, 300, ""), Confidence: confidence}, cause != ""
+	return checks.CIExplanation{Cause: clip(cause, 400, ""), Fix: clip(fix, 300, ""), Confidence: confidence}, cause != ""
 }
