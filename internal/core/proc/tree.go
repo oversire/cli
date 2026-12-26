@@ -1,4 +1,4 @@
-package verify
+package proc
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// Spec is one command to run. Env is the full env of the child. It is never logged.
+// Spec is one command for Tree. Env is the full env of the child, and nil is the env of the daemon. It is never logged.
 type Spec struct {
 	Dir        string
 	Argv, Env  []string
@@ -23,12 +23,12 @@ type Spec struct {
 	Started    func(pid int) // nil: no call. Exec calls it once, when the process runs.
 }
 
-// check tells if the command can start. A bare name must be in the PATH of the env.
+// Check tells if the command can start. A bare name must be in the PATH of the env.
 // A path is tested from Dir. The exit is 127 for a missing file and 126 for a file that cannot run.
-func (s Spec) check() (exit int, err error) {
+func (s Spec) Check() (exit int, err error) {
 	name := s.Argv[0]
 	if !strings.ContainsAny(name, "/"+string(filepath.Separator)) {
-		if _, err := lookPath(name, envValue(s.Env, "PATH")); err != nil {
+		if _, err := LookPathIn(name, EnvValue(s.Env, "PATH")); err != nil {
 			return 127, err
 		}
 		return 0, nil
@@ -40,9 +40,9 @@ func (s Spec) check() (exit int, err error) {
 	st, err := os.Stat(p)
 	switch {
 	case err != nil:
-		return 127, fmt.Errorf("The command %s does not exist.", name)
+		return 127, fmt.Errorf("The command %s does not exist.", name) //nolint:staticcheck // a person reads the text
 	case st.IsDir() || runtime.GOOS != "windows" && st.Mode()&0o111 == 0:
-		return 126, fmt.Errorf("The command %s cannot run.", name)
+		return 126, fmt.Errorf("The command %s cannot run.", name) //nolint:staticcheck // a person reads the text
 	}
 	return 0, nil
 }
@@ -54,19 +54,15 @@ type Result struct {
 	Err                 error // the start error, or the wait error that is not an exit code
 }
 
-// Runner runs a command and waits for it. It stops the command when ctx ends.
-type Runner interface {
-	Run(ctx context.Context, s Spec) Result
-}
+// Tree runs a command with its process tree.
+type Tree struct{}
 
-// Exec runs real processes.
-type Exec struct{}
-
-func (Exec) Run(ctx context.Context, s Spec) Result {
+// Run runs s and waits for it. It stops the command and each process below it when ctx ends.
+func (Tree) Run(ctx context.Context, s Spec) Result {
 	if len(s.Argv) == 0 {
-		return Result{Exit: 127, Err: errors.New("The command is empty.")}
+		return Result{Exit: 127, Err: errors.New("The command is empty.")} //nolint:staticcheck // a person reads the text
 	}
-	if exit, err := s.check(); err != nil {
+	if exit, err := s.Check(); err != nil {
 		return Result{Exit: exit, Err: err}
 	}
 	argv := s.Argv
@@ -79,7 +75,7 @@ func (Exec) Run(ctx context.Context, s Spec) Result {
 		rctx, cancel = context.WithTimeout(ctx, s.Timeout)
 		defer cancel()
 	}
-	path, err := lookPath(argv[0], envValue(s.Env, "PATH"))
+	path, err := LookPathIn(argv[0], EnvValue(s.Env, "PATH"))
 	if err != nil {
 		return Result{Exit: 127, Err: err}
 	}
@@ -115,8 +111,8 @@ func (Exec) Run(ctx context.Context, s Spec) Result {
 	return res
 }
 
-// envValue gives the last value of name in a list of KEY=value entries.
-func envValue(env []string, name string) string {
+// EnvValue gives the last value of name in a list of KEY=value entries.
+func EnvValue(env []string, name string) string {
 	v := ""
 	for _, e := range env {
 		if len(e) > len(name) && e[:len(name)] == name && e[len(name)] == '=' {

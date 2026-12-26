@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/ci"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -22,7 +22,7 @@ func TestUnitPassesQuery(t *testing.T) {
 	}
 	// An older pass does not replace a newer one.
 	_ = l.AddUnitPasses(ctx, []wire.UnitPass{unitPass("k1", "mbc", t0)})
-	srv := serve(t, NewUnitPassRoutes(l, ci.NewForward(&fakeGroup{self: "mbp", home: "mbp"}, http.DefaultClient)).Routes())
+	srv := serve(t, NewUnitPassRoutes(l, webserver.NewForward(&fakeGroup{self: "mbp", home: "mbp"}, http.DefaultClient)).Routes())
 	var page wire.UnitPassesPage
 	if code := call(t, "POST", srv.URL+"/v1/verify/unit-passes/query", "tok-mba", wire.UnitPassQuery{Keys: []string{"k1", "k3"}}, &page); code != 200 {
 		t.Fatalf("query %d", code)
@@ -43,10 +43,10 @@ func TestUnitPassesQuery(t *testing.T) {
 
 func TestUnitPassesForward(t *testing.T) {
 	homeLedger, _ := testLedger(t)
-	home := serve(t, NewUnitPassRoutes(homeLedger, ci.NewForward(&fakeGroup{self: "mbp", home: "mbp"}, http.DefaultClient)).Routes())
+	home := serve(t, NewUnitPassRoutes(homeLedger, webserver.NewForward(&fakeGroup{self: "mbp", home: "mbp"}, http.DefaultClient)).Routes())
 	g := &fakeGroup{self: "mba", home: "mbp", homeBase: home.URL, homeToken: "tok-mba"}
 	local, _ := testLedger(t)
-	store := NewUnitStore(local, NewHomeClient(g, "", http.DefaultClient))
+	store := NewUnitStore(local, testHome(g, ""))
 	ctx := context.Background()
 	if err := store.AddUnitPasses(ctx, []wire.UnitPass{unitPass("k1", "mba", t0)}); err != nil {
 		t.Fatal(err)

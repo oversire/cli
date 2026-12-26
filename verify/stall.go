@@ -107,18 +107,22 @@ type StallRows interface {
 	OnStalled(ctx context.Context, run wire.VerifyRun, s wire.DaemonSession, episode int, idle time.Duration)
 }
 
-// watchStalls samples the CPU time of each running command one time, then marks or clears the stall of each run.
-// It does not stop a run.
-func (b *Broker) watchStalls(ctx context.Context) {
+// watched gives the running runs that have a command, and the process of each command.
+func (b *Broker) watched() (runs []*liveRun, pids []int) {
 	b.mu.Lock()
-	var runs []*liveRun
-	var pids []int
+	defer b.mu.Unlock()
 	for _, l := range b.live {
 		if l.run.State == wire.VerifyRunning && l.watch.pid > 0 {
 			runs, pids = append(runs, l), append(pids, l.watch.pid)
 		}
 	}
-	b.mu.Unlock()
+	return runs, pids
+}
+
+// watchStalls samples the CPU time of each running command one time, then marks or clears the stall of each run.
+// It does not stop a run.
+func (b *Broker) watchStalls(ctx context.Context) {
+	runs, pids := b.watched()
 	if len(runs) == 0 {
 		return
 	}

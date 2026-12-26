@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/wire"
 )
 
@@ -414,7 +415,7 @@ func TestGoPinDownload(t *testing.T) {
 	if !ok || err != nil || len(*long) != 1 {
 		t.Fatalf("%v %v %v", ok, err, *long)
 	}
-	if c := (*long)[0]; envValue(c.env, "GOTOOLCHAIN") != "go1.26.5" || c.dir != os.TempDir() || !slices.Equal(c.args, []string{"version"}) {
+	if c := (*long)[0]; proc.EnvValue(c.env, "GOTOOLCHAIN") != "go1.26.5" || c.dir != os.TempDir() || !slices.Equal(c.args, []string{"version"}) {
 		t.Fatalf("call %+v", c)
 	}
 	tc, _ = setup("go version go1.25.0 darwin/arm64", "go version go1.25.0 darwin/arm64", nil)

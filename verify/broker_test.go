@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/wire"
 )
 
@@ -71,8 +72,8 @@ func (c *clock) Advance(d time.Duration) {
 // With pid set, it reports pid to Spec.Started, plus one for each earlier call.
 type fakeRunner struct {
 	mu      sync.Mutex
-	specs   []Spec
-	result  Result
+	specs   []proc.Spec
+	result  proc.Result
 	output  string
 	early   string // written before the run waits
 	block   chan struct{}
@@ -82,7 +83,7 @@ type fakeRunner struct {
 
 func newFakeRunner() *fakeRunner { return &fakeRunner{started: make(chan struct{}, 16)} }
 
-func (f *fakeRunner) Run(ctx context.Context, s Spec) Result {
+func (f *fakeRunner) Run(ctx context.Context, s proc.Spec) proc.Result {
 	f.mu.Lock()
 	f.specs = append(f.specs, s)
 	res, out, block, pid := f.result, f.output, f.block, f.pid
@@ -100,7 +101,7 @@ func (f *fakeRunner) Run(ctx context.Context, s Spec) Result {
 		select {
 		case <-block:
 		case <-ctx.Done():
-			return Result{Exit: 143, Cancelled: true}
+			return proc.Result{Exit: 143, Cancelled: true}
 		}
 	}
 	_, _ = io.WriteString(s.Out, out)
@@ -334,7 +335,7 @@ func TestFreshRunsAgain(t *testing.T) {
 
 func TestFailedIsNotCached(t *testing.T) {
 	r := newRig(t, nil)
-	r.runner.result = Result{Exit: 1}
+	r.runner.result = proc.Result{Exit: 1}
 	r.runner.output = "--- FAIL: TestA (0.00s)\nFAIL\n"
 	a := r.request(t, r.req("go", "test"))
 	run := r.finish(t, a.Run.ID)
@@ -540,7 +541,7 @@ func waitFor(t *testing.T, ok func() bool) {
 
 func TestTimeout(t *testing.T) {
 	r := newRig(t, nil)
-	r.runner.result = Result{Exit: 143, TimedOut: true}
+	r.runner.result = proc.Result{Exit: 143, TimedOut: true}
 	run := r.finish(t, r.request(t, r.req("go", "test")).Run.ID)
 	if run.State != wire.VerifyTimedOut || !strings.Contains(run.Reason, "60 min") {
 		t.Fatalf("run %+v", run)
@@ -552,7 +553,7 @@ func TestTimeout(t *testing.T) {
 
 func TestStartErrorIsAnError(t *testing.T) {
 	r := newRig(t, nil)
-	r.runner.result = Result{Exit: 127, Err: errors.New("not found")}
+	r.runner.result = proc.Result{Exit: 127, Err: errors.New("not found")}
 	run := r.finish(t, r.request(t, r.req("nope")).Run.ID)
 	if run.State != wire.VerifyError || run.Exit != nil || !strings.Contains(run.Reason, "not found") {
 		t.Fatalf("run %+v", run)
@@ -689,13 +690,13 @@ func TestRunEnvSetsNoRestart(t *testing.T) {
 	r.finish(t, a.Run.ID)
 	env := r.runner.specs[0].Env
 	// A request that sets NO_RESTART gives one entry, and its value is 1.
-	if n := envCount(env, "NO_RESTART"); n != 1 || envValue(env, "NO_RESTART") != "1" {
+	if n := envCount(env, "NO_RESTART"); n != 1 || proc.EnvValue(env, "NO_RESTART") != "1" {
 		t.Fatalf("NO_RESTART entries %d in the env of the run %v", n, env)
 	}
-	if n := envCount(env, "OVERSIRE_VERIFY_RUN"); n != 1 || envValue(env, "OVERSIRE_VERIFY_RUN") != a.Run.ID {
+	if n := envCount(env, "OVERSIRE_VERIFY_RUN"); n != 1 || proc.EnvValue(env, "OVERSIRE_VERIFY_RUN") != a.Run.ID {
 		t.Fatalf("OVERSIRE_VERIFY_RUN entries %d in the env of the run %v", n, env)
 	}
-	if envValue(env, "TOKEN") != "x" {
+	if proc.EnvValue(env, "TOKEN") != "x" {
 		t.Fatalf("the env of the request is not in the run %v", env)
 	}
 }
@@ -1250,11 +1251,11 @@ func TestLocalRunUsesPinnedEnv(t *testing.T) {
 	r.runner.mu.Lock()
 	defer r.runner.mu.Unlock()
 	env := r.runner.specs[0].Env
-	if p := envValue(env, "PATH"); p != "/mise/node/22.19.0/bin"+string(os.PathListSeparator)+"/usr/bin" {
+	if p := proc.EnvValue(env, "PATH"); p != "/mise/node/22.19.0/bin"+string(os.PathListSeparator)+"/usr/bin" {
 		t.Fatalf("PATH %q", p)
 	}
-	if envValue(env, "GOTOOLCHAIN") != "go1.26.5" {
-		t.Fatalf("GOTOOLCHAIN %q", envValue(env, "GOTOOLCHAIN"))
+	if proc.EnvValue(env, "GOTOOLCHAIN") != "go1.26.5" {
+		t.Fatalf("GOTOOLCHAIN %q", proc.EnvValue(env, "GOTOOLCHAIN"))
 	}
 }
 
@@ -1273,7 +1274,7 @@ func TestLocalRunInstallsPin(t *testing.T) {
 	r.runner.mu.Lock()
 	env := r.runner.specs[0].Env
 	r.runner.mu.Unlock()
-	if p := envValue(env, "PATH"); p != "/mise/node/22.19.0/bin"+string(os.PathListSeparator)+"/usr/bin" {
+	if p := proc.EnvValue(env, "PATH"); p != "/mise/node/22.19.0/bin"+string(os.PathListSeparator)+"/usr/bin" {
 		t.Fatalf("PATH %q", p)
 	}
 	r.rows.mu.Lock()
@@ -1302,7 +1303,7 @@ func TestLocalRunEndsWhenTheInstallFails(t *testing.T) {
 func TestLocalExit127StaysAFailure(t *testing.T) {
 	for _, code := range []int{126, 127, 128} {
 		r := newRig(t, nil)
-		r.runner.result = Result{Exit: code}
+		r.runner.result = proc.Result{Exit: code}
 		a := r.request(t, r.req("go", "test", "./..."))
 		done := r.finish(t, a.Run.ID)
 		if done.State != wire.VerifyFailed || done.Exit == nil || *done.Exit != code || done.EnvFault != "" {

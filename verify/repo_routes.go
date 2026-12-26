@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/ci"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -25,11 +25,11 @@ type RepoSettings interface {
 type RepoRoutes struct {
 	l        *Ledger
 	settings RepoSettings
-	fwd      *ci.Forward
+	fwd      *webserver.Forward
 	self     func() string
 }
 
-func NewRepoRoutes(l *Ledger, settings RepoSettings, fwd *ci.Forward, self func() string) *RepoRoutes {
+func NewRepoRoutes(l *Ledger, settings RepoSettings, fwd *webserver.Forward, self func() string) *RepoRoutes {
 	return &RepoRoutes{l: l, settings: settings, fwd: fwd, self: self}
 }
 
@@ -137,7 +137,7 @@ func (h *HomeClient) Statuses(ctx context.Context, repo, sha string) ([]wire.Ver
 // AddStatus calls POST /v1/verify/statuses. added is false when home has the record (409).
 func (h *HomeClient) AddStatus(ctx context.Context, s wire.VerifyStatus) (added bool, err error) {
 	err = h.do(ctx, http.MethodPost, "/v1/verify/statuses", nil, 0, s, nil)
-	var he *ci.HomeError
+	var he *HomeError
 	if errors.As(err, &he) && he.Status == http.StatusConflict {
 		return false, nil
 	}

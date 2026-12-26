@@ -95,37 +95,37 @@ func cdTo(dir string, known bool, args []shellcmd.Word) (string, bool) {
 	return "", false
 }
 
-// wrapped tells if the command runs a test script of the repo, directly or through bash, sh or zsh.
-func wrapped(args []string, dir string, wrappers func() Wrappers) bool {
-	script := args[0]
-	switch path.Base(script) {
+// scriptOf gives the script file that args run: the command itself when it is a path, or the script of bash, sh or zsh.
+// "" is none.
+func scriptOf(args []string) string {
+	switch path.Base(args[0]) {
 	case "bash", "sh", "zsh":
-		script = ""
-		for i := 1; i < len(args); i++ {
-			a := args[i]
-			switch {
-			case a == "--":
-			case a == "-o" || a == "+o":
-				i++
-			case strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.Contains(a, "c"):
-				return false
-			case strings.HasPrefix(a, "-") || strings.HasPrefix(a, "+"):
-			default:
-				script = a
-			}
-			if script != "" {
-				break
-			}
-		}
-		if script == "" {
-			return false
-		}
 	default:
-		if !strings.Contains(script, "/") {
-			return false
+		if !strings.Contains(args[0], "/") {
+			return ""
+		}
+		return args[0]
+	}
+	for i := 1; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--":
+		case a == "-o" || a == "+o":
+			i++
+		case strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.Contains(a, "c"):
+			return ""
+		case strings.HasPrefix(a, "-") || strings.HasPrefix(a, "+"):
+		case a != "":
+			return a
 		}
 	}
-	if strings.ContainsAny(script, "$~`") {
+	return ""
+}
+
+// wrapped tells if the command runs a test script of the repo, directly or through bash, sh or zsh.
+func wrapped(args []string, dir string, wrappers func() Wrappers) bool {
+	script := scriptOf(args)
+	if script == "" || strings.ContainsAny(script, "$~`") {
 		return false
 	}
 	abs := script

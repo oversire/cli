@@ -105,46 +105,17 @@ func (a *Attestor) Run(ctx context.Context) error {
 }
 
 func (a *Attestor) attest(ctx context.Context, p gitwatch.Push) {
-	remote, err := a.git.Run(ctx, p.Dir, nil, "remote", "get-url", p.Remote)
-	if err != nil || gitremote.Host(remote) != "github.com" {
-		return
-	}
-	repo, ok := gitremote.ParseRemote(remote)
+	repo, tree, ok := a.pushedTree(ctx, p)
 	if !ok {
 		return
 	}
-	tree, err := a.git.Run(ctx, p.Dir, nil, "rev-parse", p.SHA+"^{tree}")
-	if err != nil {
-		a.log.Debug("verify: no tree for the push", "sha", p.SHA, "err", err)
-		return
-	}
 	a.remember(p, repo, tree)
-	s, err := a.home.RepoSettings(ctx, repo)
-	if err != nil || len(s.Jobs) == 0 {
+	jobs, passes := a.openJobs(ctx, repo, tree, p.SHA)
+	if len(passes) == 0 {
 		return
 	}
-	ans, err := a.home.Covered(ctx, repo, tree)
-	if err != nil || len(ans.Runs) == 0 {
-		return
-	}
-	posted, err := a.home.Statuses(ctx, repo, p.SHA)
-	if err != nil {
-		return
-	}
-	skip := map[string]bool{}
-	for _, m := range ans.Missing {
-		skip[m] = true
-	}
-	for _, st := range posted {
-		skip[st.Job] = true
-	}
-	desc, run := a.describe(ctx, ans.Runs)
-	for _, j := range s.Jobs {
-		name := j.Name()
-		if skip[name] {
-			continue
-		}
-		skip[name] = true
+	desc, run := a.describe(ctx, passes)
+	for _, name := range jobs {
 		if err := a.gh.PostStatus(ctx, repo, p.SHA, StatusPost{State: "success", Context: statusPrefix + name, Description: desc}); err != nil {
 			a.warnOnce(repo, err)
 			return
@@ -159,6 +130,52 @@ func (a *Attestor) attest(ctx context.Context, p gitwatch.Push) {
 			a.rows.OnStatus(ctx, st)
 		}
 	}
+}
+
+// pushedTree gives the repo and the tree of a push to GitHub.
+func (a *Attestor) pushedTree(ctx context.Context, p gitwatch.Push) (repo, tree string, ok bool) {
+	remote, err := a.git.Run(ctx, p.Dir, nil, "remote", "get-url", p.Remote)
+	if err != nil || gitremote.Host(remote) != "github.com" {
+		return "", "", false
+	}
+	if repo, ok = gitremote.ParseRemote(remote); !ok {
+		return "", "", false
+	}
+	if tree, err = a.git.Run(ctx, p.Dir, nil, "rev-parse", p.SHA+"^{tree}"); err != nil {
+		a.log.Debug("verify: no tree for the push", "sha", p.SHA, "err", err)
+		return "", "", false
+	}
+	return repo, tree, true
+}
+
+// openJobs gives the jobs of the repo that the runs cover and that have no status on sha, and the ids of those runs.
+func (a *Attestor) openJobs(ctx context.Context, repo, tree, sha string) (jobs, passes []string) {
+	s, err := a.home.RepoSettings(ctx, repo)
+	if err != nil || len(s.Jobs) == 0 {
+		return nil, nil
+	}
+	ans, err := a.home.Covered(ctx, repo, tree)
+	if err != nil || len(ans.Runs) == 0 {
+		return nil, nil
+	}
+	posted, err := a.home.Statuses(ctx, repo, sha)
+	if err != nil {
+		return nil, nil
+	}
+	skip := map[string]bool{}
+	for _, m := range ans.Missing {
+		skip[m] = true
+	}
+	for _, st := range posted {
+		skip[st.Job] = true
+	}
+	for _, j := range s.Jobs {
+		if name := j.Name(); !skip[name] {
+			skip[name] = true
+			jobs = append(jobs, name)
+		}
+	}
+	return jobs, ans.Runs
 }
 
 func (a *Attestor) remember(p gitwatch.Push, repo, tree string) {

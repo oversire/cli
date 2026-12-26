@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/wire"
 )
 
@@ -320,7 +319,7 @@ func TestHomePutDropsTheStallForAnOldHome(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(srv.Close)
-	h := NewHomeClient(&fakeGroup{self: "B", home: "A", homeBase: srv.URL, homeToken: "tok"}, "", srv.Client())
+	h := testHome(&fakeGroup{self: "B", home: "A", homeBase: srv.URL, homeToken: "tok"}, "")
 	ctx := context.Background()
 	run := wire.VerifyRun{ID: "vr_1", State: wire.VerifyRunning, Stall: &wire.VerifyStall{Since: t0, Hint: "h"}}
 	if err := h.Put(ctx, run); err != nil {
@@ -331,7 +330,7 @@ func TestHomePutDropsTheStallForAnOldHome(t *testing.T) {
 	}
 	// A 400 for a run with no mark stays an error, with no second put.
 	bodies = nil
-	var he *ci.HomeError
+	var he *HomeError
 	if err := h.Put(ctx, wire.VerifyRun{ID: "vr_bad"}); !errors.As(err, &he) || he.Status != http.StatusBadRequest || len(bodies) != 1 {
 		t.Fatalf("%v, %d puts", err, len(bodies))
 	}

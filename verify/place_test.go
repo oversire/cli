@@ -17,7 +17,7 @@ import (
 func TestHeavyByFullAndMedian(t *testing.T) {
 	ctx := context.Background()
 	l, _ := testLedger(t)
-	p := NewPlacer(&fakeGroup{self: "mbp"}, l, http.DefaultClient, nil)
+	p := NewPlacer(&fakeGroup{self: "mbp"}, l, testPeer{}, nil)
 	in := Input{Repo: "o/r", Argv: []string{"go", "test", "./a"}}
 	if !p.Heavy(ctx, in, true) {
 		t.Fatal("--full is heavy")
@@ -34,7 +34,7 @@ func TestHeavyByFullAndMedian(t *testing.T) {
 		t.Fatal("59 s is not heavy")
 	}
 	l2, _ := testLedger(t)
-	p = NewPlacer(&fakeGroup{self: "mbp"}, l2, http.DefaultClient, nil)
+	p = NewPlacer(&fakeGroup{self: "mbp"}, l2, testPeer{}, nil)
 	l = l2
 	add(61000)
 	if !p.Heavy(ctx, in, false) {
@@ -78,7 +78,7 @@ func pickOrdered(t *testing.T, in Input, members map[string]*httptest.Server, or
 			g.addMember(n, s.URL)
 		}
 	}
-	p := NewPlacer(g, l, http.DefaultClient, func() time.Time { return t0 })
+	p := NewPlacer(g, l, testPeer{}, func() time.Time { return t0 })
 	p.Timeout = 150 * time.Millisecond
 	return p.Pick(context.Background(), in, order, self, nil)
 }
@@ -135,10 +135,9 @@ func TestPickDropsOldDaemon(t *testing.T) {
 func TestPickTimeout(t *testing.T) {
 	slow := loadServer(t, &wire.VerifyLoad{Slots: 4, TakeRemote: true}, 400*time.Millisecond)
 	fast := loadServer(t, &wire.VerifyLoad{Slots: 1, TakeRemote: true}, 0)
-	start := time.Now()
-	m, ok := pick(t, Input{Repo: "o/r"}, map[string]*httptest.Server{"mba": slow, "mbc": fast})
-	if !ok || m != "mbc" || time.Since(start) > time.Second {
-		t.Fatalf("%q %v %v", m, ok, time.Since(start))
+	// With an answer of mba, mba wins: it has more free slots.
+	if m, ok := pick(t, Input{Repo: "o/r"}, map[string]*httptest.Server{"mba": slow, "mbc": fast}); !ok || m != "mbc" {
+		t.Fatalf("%q %v", m, ok)
 	}
 }
 
@@ -171,7 +170,7 @@ func TestPickSkipsStaleMembers(t *testing.T) {
 	g := &fakeGroup{self: "mbp"}
 	g.addMember("mba", a.URL)
 	g.members[0].LastSeen = &time.Time{}
-	p := NewPlacer(g, l, http.DefaultClient, func() time.Time { return t0 })
+	p := NewPlacer(g, l, testPeer{}, func() time.Time { return t0 })
 	if c := p.Pick(context.Background(), Input{Repo: "o/r"}, nil, wire.VerifyLoad{}, nil); c.Machine != "" {
 		t.Fatal("a member that was not seen is skipped")
 	}
@@ -224,7 +223,7 @@ func TestPickWhyNoMachine(t *testing.T) {
 
 	l, _ := testLedger(t)
 	g := &fakeGroup{self: "mbp", members: []wire.GroupMember{{Machine: "mba", Version: defaultVersion}, {Machine: "mbc", LastSeen: &t0, Version: defaultVersion}}}
-	p := NewPlacer(g, l, http.DefaultClient, func() time.Time { return t0 })
+	p := NewPlacer(g, l, testPeer{}, func() time.Time { return t0 })
 	if got := p.Pick(context.Background(), in, nil, wire.VerifyLoad{}, nil); got.Machine != "" || got.Why != "mba: not seen for 5 min; mbc: no address" {
 		t.Fatalf("%+v", got)
 	}
@@ -429,7 +428,7 @@ func TestPickAsksOnlyTheMachinesBeforeThisOne(t *testing.T) {
 func TestShouldPlace(t *testing.T) {
 	ctx := context.Background()
 	l, _ := testLedger(t)
-	p := NewPlacer(&fakeGroup{self: "mbp"}, l, http.DefaultClient, nil)
+	p := NewPlacer(&fakeGroup{self: "mbp"}, l, testPeer{}, nil)
 	in := Input{Repo: "o/r", Argv: []string{"go", "test", "./..."}}
 	for _, c := range []struct {
 		place wire.VerifyPlace
@@ -461,7 +460,7 @@ func versionPick(t *testing.T, miniVer string, order []string, servers map[strin
 		}
 	}
 	g.setVersion("mini", miniVer)
-	p := NewPlacer(g, l, http.DefaultClient, func() time.Time { return t0 })
+	p := NewPlacer(g, l, testPeer{}, func() time.Time { return t0 })
 	return p.Pick(context.Background(), Input{Repo: "o/r", Toolchains: goTool}, order, wire.VerifyLoad{}, nil)
 }
 
@@ -491,7 +490,7 @@ func TestPickVersionMatchesAgain(t *testing.T) {
 	g.addMember("mini", servers["mini"].URL)
 	g.addMember("mba", servers["mba"].URL)
 	g.setVersion("mini", "0.3.52")
-	p := NewPlacer(g, l, http.DefaultClient, func() time.Time { return t0 })
+	p := NewPlacer(g, l, testPeer{}, func() time.Time { return t0 })
 	in := Input{Repo: "o/r", Toolchains: goTool}
 	order := []string{"mini", "mba"}
 	if c := p.Pick(context.Background(), in, order, wire.VerifyLoad{}, nil); c.Machine != "mba" {
@@ -535,7 +534,7 @@ func TestPickWaitsAfterAHandBack(t *testing.T) {
 	g := &fakeGroup{self: "mbp"}
 	g.addMember("mini", mini.URL)
 	now, advance := fixedClock(t0)
-	p := NewPlacer(g, l, http.DefaultClient, now)
+	p := NewPlacer(g, l, testPeer{}, now)
 	pick := func(repo string) Choice {
 		in := in
 		in.Repo = repo

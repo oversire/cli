@@ -9,7 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/internal/core/app"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -18,7 +19,7 @@ func homeRig(t *testing.T) (*Ledger, string) {
 	t.Helper()
 	l, _ := testLedger(t)
 	g := &fakeGroup{self: "mbp", home: "mbp"}
-	fwd := ci.NewForward(g, http.DefaultClient)
+	fwd := webserver.NewForward(g, http.DefaultClient)
 	srv := serve(t, NewLedgerRoutes(l, fwd, func() string { return "mbp" }, func() time.Time { return t0 }).Routes())
 	return l, srv.URL
 }
@@ -112,8 +113,8 @@ func TestClaimRouteChecksTheMachine(t *testing.T) {
 func TestForwardedOnMemberGives409(t *testing.T) {
 	l, _ := testLedger(t)
 	g := &fakeGroup{self: "mba", home: "mbp", homeBase: "http://127.0.0.1:1", homeToken: "t"}
-	srv := serve(t, NewLedgerRoutes(l, ci.NewForward(g, http.DefaultClient), func() string { return "mba" }, nil).Routes())
-	if code := call(t, "GET", srv.URL+"/v1/verify/ledger/runs", "tok-mbc", nil, nil, ci.ForwardedHeader, "1"); code != 409 {
+	srv := serve(t, NewLedgerRoutes(l, webserver.NewForward(g, http.DefaultClient), func() string { return "mba" }, nil).Routes())
+	if code := call(t, "GET", srv.URL+"/v1/verify/ledger/runs", "tok-mbc", nil, nil, app.ForwardedHeader, "1"); code != 409 {
 		t.Fatalf("%d", code)
 	}
 }

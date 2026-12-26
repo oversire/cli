@@ -101,7 +101,7 @@ const (
 	// ViaHeader is cli@<machine> on a request that a member forwards for its own CLI.
 	ViaHeader = "X-OverSire-Via"
 	// ForwardedHeader marks a request that a member daemon sent to home.
-	ForwardedHeader = "X-OverSire-Forwarded"
+	ForwardedHeader = app.ForwardedHeader
 )
 
 // CSRFHeader is on each /v1 request of the web app. A page of another origin cannot set it, because the

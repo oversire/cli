@@ -1,6 +1,6 @@
 //go:build darwin
 
-package verify
+package proc
 
 import "os"
 

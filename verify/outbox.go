@@ -6,8 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
-
-	"github.com/oversire/cli/ci"
 )
 
 const (
@@ -55,7 +53,7 @@ func (o *Outbox) Flush(ctx context.Context) (int, error) {
 		done := 0
 		for _, r := range runs {
 			err := o.home.Put(ctx, r)
-			var he *ci.HomeError
+			var he *HomeError
 			switch {
 			case err == nil:
 			case errors.As(err, &he) && he.Status >= 400 && he.Status < 500 && he.Status != http.StatusNotFound && he.Status != http.StatusRequestTimeout:

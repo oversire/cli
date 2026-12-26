@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/ci"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/testmap"
 	"github.com/oversire/cli/wire"
 )
@@ -134,7 +134,7 @@ func (f fixedSettings) Settings(repo string) (wire.VerifyRepoSettings, error) {
 func TestPostStatusConflict(t *testing.T) {
 	l, _ := testLedger(t)
 	g := &fakeGroup{self: "mbp", home: "mbp"}
-	srv := serve(t, NewRepoRoutes(l, fixedSettings{}, ci.NewForward(g, http.DefaultClient), func() string { return "mbp" }).Routes())
+	srv := serve(t, NewRepoRoutes(l, fixedSettings{}, webserver.NewForward(g, http.DefaultClient), func() string { return "mbp" }).Routes())
 	s := wire.VerifyStatus{Repo: "o/r", SHA: "abc", Job: "test", State: "success", Run: "vr_1", At: t0}
 	if code := call(t, "POST", srv.URL+"/v1/verify/statuses", "tok-mba", s, nil); code != http.StatusCreated {
 		t.Fatalf("first %d", code)

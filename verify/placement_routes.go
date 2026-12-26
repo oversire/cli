@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/ci"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -24,7 +24,7 @@ type PlacementEvents interface {
 // PlacementRoutes are the routes of the Verify placement. Home keeps it. A member daemon forwards the call to home.
 type PlacementRoutes struct {
 	l       *Ledger
-	fwd     *ci.Forward
+	fwd     *webserver.Forward
 	g       Members
 	events  PlacementEvents
 	changed func()
@@ -33,7 +33,7 @@ type PlacementRoutes struct {
 }
 
 // NewPlacementRoutes makes the routes. events and changed can be nil.
-func NewPlacementRoutes(l *Ledger, fwd *ci.Forward, g Members, events PlacementEvents, changed func(), clock func() time.Time) *PlacementRoutes {
+func NewPlacementRoutes(l *Ledger, fwd *webserver.Forward, g Members, events PlacementEvents, changed func(), clock func() time.Time) *PlacementRoutes {
 	if clock == nil {
 		clock = time.Now
 	}

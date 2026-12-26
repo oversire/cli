@@ -121,18 +121,25 @@ func (s *spanReader) read(line string) bool {
 		return true
 	}
 	if m := cargoEnd.FindStringSubmatch(line); m != nil {
-		if i, ok := s.index[s.cargo]; ok {
-			sp := s.list[i]
-			sp.State, sp.DurationMs = wire.SpanFailed, millis(m[2])
-			if m[1] == "ok" {
-				sp.State = wire.SpanPassed
-			}
-			s.put(sp)
-			s.cargo = ""
-		}
+		s.endCargo(m[1], millis(m[2]))
 		return true
 	}
 	return false
+}
+
+// endCargo ends the part of the cargo binary that runs, with its result.
+func (s *spanReader) endCargo(result string, ms int64) {
+	i, ok := s.index[s.cargo]
+	if !ok {
+		return
+	}
+	sp := s.list[i]
+	sp.State, sp.DurationMs = wire.SpanFailed, ms
+	if result == "ok" {
+		sp.State = wire.SpanPassed
+	}
+	s.put(sp)
+	s.cargo = ""
 }
 
 // millis reads a duration such as "1.23s". Other text gives 0.
