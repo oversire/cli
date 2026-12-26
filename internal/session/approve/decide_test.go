@@ -170,3 +170,24 @@ func BenchmarkDecide(b *testing.B) {
 		Decide(s, r, Env{})
 	}
 }
+
+func TestDecideAfterAssignments(t *testing.T) {
+	env := Env{Home: "/Users/u", TmpDir: "/var/folders/ab/T"}
+	cases := []struct {
+		cmd  string
+		want session.ApprovalVerdict // empty: no decision
+	}{
+		{"rm -rf $TMPDIR/y", session.VerdictAllowed},
+		{"IFS= read -r x; X= ls; a[1]=2; rm -rf $TMPDIR/y", session.VerdictAllowed},
+		{"export TMPDIR=; rm -rf $TMPDIR/y", session.VerdictHeld},
+		{"TMPDIR=$(x); rm -rf $TMPDIR/y", ""},
+		{"unset TMPDIR; rm -rf $TMPDIR/y", ""},
+		{"read TMPDIR; rm -rf $TMPDIR/y", ""},
+		{"TMPDIR=$(x) bash -c 'rm -rf $TMPDIR/y'", ""},
+	}
+	for _, c := range cases {
+		if d := Decide(on(), bash(c.cmd), env); d.Verdict != c.want {
+			t.Errorf("%q: got %+v, want %q", c.cmd, d, c.want)
+		}
+	}
+}
