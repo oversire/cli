@@ -17,7 +17,8 @@ import (
 
 // Roster tells where home is (fleet.Roster).
 type Roster interface {
-	Group
+	Snapshot() (fleet.Group, bool)
+	Self() fleet.GroupMember
 	HomeEndpoint() (base, token string, self bool)
 }
 

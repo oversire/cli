@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 
-	"github.com/oversire/cli/agentsecret"
+	"github.com/oversire/cli/internal/agent/agentsecret"
 	"github.com/oversire/cli/wire"
 )
 

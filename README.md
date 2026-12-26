@@ -2117,7 +2117,8 @@ The layout:
 | `internal/core/obs` | The trace, the line of each unit of work and the log of the daemon. |
 | `internal/core/config` | The config folder, `config.json` and `state.json`. |
 | `internal/core/secret` | The token storage, and the Keychain store of one service. |
-| `agentsecret` | The secret env of the agents: the index of the keys, the `/v1/agent-secrets` routes on home and the resolve at a launch. |
+| `internal/agent` | The types of the agent definitions, the agent accounts and the secret names. |
+| `internal/agent/agentsecret` | The secret env of the agents on home: the index of the keys, the values and the resolve at a launch. |
 | `service` | LaunchAgent, systemd unit and logon task. |
 | `update` | The self-update. |
 | `migrate` | The move from an `oversire-runner` install. |
@@ -2125,7 +2126,7 @@ The layout:
 | `internal/core/app` | The run of the modules, the refusals and the strict JSON decode. |
 | `internal/settings` | The settings book of the home, its typed view and the types of its sections. |
 | `internal/adapter/peer` | The HTTP call to the daemon of a different machine. |
-| `internal/server` | The route, caller and action types, the JSON replies, the live stream, the web reports, the log routes, and the settings and project actions. |
+| `internal/server` | The route, caller and action types, the JSON replies, the live stream, the web reports, the log routes, the `/v1/agent-secrets` routes, and the settings and project actions. |
 | `internal/fleet` | The access level of a browser. |
 | `provider` | The seams of a tracker, a code host and a CI, the registry and the call gate. |
 | `provider/github` | The one door to GitHub: `gh` calls, kept answers and block rules. |

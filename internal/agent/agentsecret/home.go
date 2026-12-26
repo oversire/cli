@@ -42,9 +42,8 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Text }
 
-// Group gives the roster of this machine (fleet.Roster).
+// Group gives this machine (fleet.Roster).
 type Group interface {
-	Snapshot() (fleet.Group, bool)
 	Self() fleet.GroupMember
 }
 
@@ -69,7 +68,6 @@ type Home struct {
 	agents Agents
 	rows   Rows
 	clock  func() time.Time
-	fwd    Wrapper // the routes use it
 }
 
 func NewHome(store *Store, group Group, agents Agents, rows Rows, clock func() time.Time) *Home {

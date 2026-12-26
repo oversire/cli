@@ -13,9 +13,9 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/agentaccount"
 	"github.com/oversire/cli/agents"
-	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/agent/agentsecret"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/pace"
@@ -72,7 +72,6 @@ func (c *cli) buildAgents(ctx context.Context, p *parts) error {
 	}
 	secretHome := agentsecret.NewHome(secretValues, store, oplog, capt, time.Now)
 	secretHome.Log = c.log
-	secretHome.WithForward(ciFwd)
 	accLedger, err := agentaccount.OpenLedger(agentaccount.LedgerOptions{Path: filepath.Join(data, "agent-accounts.json"), Machine: cfg.Machine,
 		Members: func() []string {
 			ms := store.Members()

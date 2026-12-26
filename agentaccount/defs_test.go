@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/agentsecret"
+	"github.com/oversire/cli/internal/agent/agentsecret"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
