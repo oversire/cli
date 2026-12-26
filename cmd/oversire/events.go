@@ -64,69 +64,11 @@ func (c *cli) events(ctx context.Context, args []string) error {
 	if args[0] != "ls" {
 		return eventsUsageErr(fmt.Errorf("unknown events command %q", args[0]))
 	}
-	fs := flag.NewFlagSet("events ls", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	item := fs.String("item", "", "item key")
-	tree := fs.Bool("tree", false, "add the sub-items")
-	kinds := fs.String("kinds", "", "comma list of kinds")
-	project := fs.String("project", "", "the rows of one project")
-	since := fs.String("since", "", "the rows from an RFC 3339 time")
-	after := fs.Int64("after", 0, "seq of the last row that you have")
-	limit := fs.Int("limit", 0, "most rows")
-	newest := fs.Bool("newest", false, "newest rows first")
-	before := fs.Int64("before", 0, "seq of the oldest row that you have, with --newest")
-	trace := fs.String("trace", "", "the rows of one trace")
-	asJSON := fs.Bool("json", false, "print JSON")
-	pos, err := workerParse(fs, args[1:])
+	l, err := eventsListParse(args[1:])
 	if err != nil {
-		return eventsUsageErr(err)
+		return err
 	}
-	var from time.Time
-	switch {
-	case len(pos) > 0:
-		return eventsUsageErr(nil)
-	case *trace != "" && (*item+*kinds+*project+*since != "" || *tree || *newest || *after != 0 || *before != 0):
-		return eventsUsageErr(errors.New("--trace goes only with --limit and --json"))
-	case *tree && *item == "":
-		return eventsUsageErr(errors.New("--tree needs --item"))
-	case (*project != "" || *since != "") && *item != "":
-		return eventsUsageErr(errors.New("--project and --since do not go with --item"))
-	case *after < 0 || *before < 0:
-		return eventsUsageErr(errors.New("--after and --before must be 0 or more"))
-	case *newest && (*item != "" || *after > 0), !*newest && *before > 0:
-		return eventsUsageErr(errors.New("--newest does not go with --item or --after, and --before needs --newest"))
-	case *limit < 0 || *limit > 1000:
-		return eventsUsageErr(errors.New("--limit must be 1 to 1000"))
-	}
-	if *since != "" {
-		t, err := time.Parse(time.RFC3339, *since)
-		if err != nil {
-			return eventsUsageErr(errors.New("--since must be an RFC 3339 time, for example 2026-10-30T00:00:00Z"))
-		}
-		from = t
-	}
-	path, q := eventRoute(*item, *tree, *kinds, *project)
-	if *trace != "" {
-		q.Set("trace", *trace)
-	}
-	if *since != "" {
-		q.Set("since", from.UTC().Format(time.RFC3339))
-	}
-	if *after > 0 {
-		q.Set("after", strconv.FormatInt(*after, 10))
-	}
-	if *newest {
-		q.Set("newest", "1")
-	}
-	if *before > 0 {
-		q.Set("before", strconv.FormatInt(*before, 10))
-	}
-	if *limit > 0 {
-		q.Set("limit", strconv.Itoa(*limit))
-	}
-	if len(q) > 0 {
-		path += "?" + q.Encode()
-	}
+	path := l.route()
 	d, err := c.daemonClient()
 	if err != nil {
 		return err
@@ -138,11 +80,110 @@ func (c *cli) events(ctx context.Context, args []string) error {
 		}
 		return err
 	}
-	if *asJSON {
+	if l.asJSON {
 		return c.ciJSON(page)
 	}
-	c.printEvents(page, *newest)
+	c.printEvents(page, l.newest)
 	return nil
+}
+
+// eventList is the flags of one `events ls`.
+type eventList struct {
+	item, kinds, project, since, trace string
+	tree, newest, asJSON               bool
+	after, before                      int64
+	limit                              int
+	from                               time.Time // of since
+}
+
+// eventsListParse reads the flags of `events ls` and refuses those that do not go together.
+func eventsListParse(args []string) (*eventList, error) {
+	l := &eventList{}
+	fs := flag.NewFlagSet("events ls", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&l.item, "item", "", "item key")
+	fs.BoolVar(&l.tree, "tree", false, "add the sub-items")
+	fs.StringVar(&l.kinds, "kinds", "", "comma list of kinds")
+	fs.StringVar(&l.project, "project", "", "the rows of one project")
+	fs.StringVar(&l.since, "since", "", "the rows from an RFC 3339 time")
+	fs.Int64Var(&l.after, "after", 0, "seq of the last row that you have")
+	fs.IntVar(&l.limit, "limit", 0, "most rows")
+	fs.BoolVar(&l.newest, "newest", false, "newest rows first")
+	fs.Int64Var(&l.before, "before", 0, "seq of the oldest row that you have, with --newest")
+	fs.StringVar(&l.trace, "trace", "", "the rows of one trace")
+	fs.BoolVar(&l.asJSON, "json", false, "print JSON")
+	pos, err := workerParse(fs, args)
+	if err != nil {
+		return nil, eventsUsageErr(err)
+	}
+	if len(pos) > 0 {
+		return nil, eventsUsageErr(nil)
+	}
+	if err := l.checkFilters(); err != nil {
+		return nil, eventsUsageErr(err)
+	}
+	if err := l.checkPage(); err != nil {
+		return nil, eventsUsageErr(err)
+	}
+	if l.since != "" {
+		t, err := time.Parse(time.RFC3339, l.since)
+		if err != nil {
+			return nil, eventsUsageErr(errors.New("--since must be an RFC 3339 time, for example 2026-10-30T00:00:00Z"))
+		}
+		l.from = t
+	}
+	return l, nil
+}
+
+func (l *eventList) checkFilters() error {
+	switch {
+	case l.trace != "" && (l.item+l.kinds+l.project+l.since != "" || l.tree || l.newest || l.after != 0 || l.before != 0):
+		return errors.New("--trace goes only with --limit and --json")
+	case l.tree && l.item == "":
+		return errors.New("--tree needs --item")
+	case (l.project != "" || l.since != "") && l.item != "":
+		return errors.New("--project and --since do not go with --item")
+	}
+	return nil
+}
+
+func (l *eventList) checkPage() error {
+	switch {
+	case l.after < 0 || l.before < 0:
+		return errors.New("--after and --before must be 0 or more")
+	case l.newest && (l.item != "" || l.after > 0), !l.newest && l.before > 0:
+		return errors.New("--newest does not go with --item or --after, and --before needs --newest")
+	case l.limit < 0 || l.limit > 1000:
+		return errors.New("--limit must be 1 to 1000")
+	}
+	return nil
+}
+
+// route gives the path of the rows with the query of the flags.
+func (l *eventList) route() string {
+	path, q := eventRoute(l.item, l.tree, l.kinds, l.project)
+	if l.trace != "" {
+		q.Set("trace", l.trace)
+	}
+	if l.since != "" {
+		q.Set("since", l.from.UTC().Format(time.RFC3339))
+	}
+	if l.after > 0 {
+		q.Set("after", strconv.FormatInt(l.after, 10))
+	}
+	if l.newest {
+		q.Set("newest", "1")
+	}
+	if l.before > 0 {
+		q.Set("before", strconv.FormatInt(l.before, 10))
+	}
+	if l.limit > 0 {
+		q.Set("limit", strconv.Itoa(l.limit))
+	}
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	return path
 }
 
 func (c *cli) printEvents(p event.EventPage, newest bool) {
@@ -167,7 +208,7 @@ func (c *cli) printRows(rows []event.Record) {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", e.At.Local().Format("2006-01-02 15:04:05"), e.Kind, item, e.Actor,
 			strings.ReplaceAll(e.Summary, "\n", " "))
 	}
-	tw.Flush()
+	_ = tw.Flush()
 }
 
 // eventRoute gives the path and the filters of the rows.
@@ -278,30 +319,12 @@ func (t *eventTail) follow(ctx context.Context) error {
 func (t *eventTail) socket(ctx context.Context) (connected bool, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	opts := &websocket.DialOptions{HTTPHeader: http.Header{}}
-	if t.d.token != "" {
-		opts.HTTPHeader.Set("Authorization", "Bearer "+t.d.token)
+	conn, err := t.dial(ctx)
+	if err != nil {
+		return false, err
 	}
-	conn, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(t.d.base, "http")+"/v1/stream", opts)
-	switch {
-	case err != nil && resp != nil && resp.StatusCode == http.StatusNotFound:
-		return false, &exitError{1, errors.New("Update oversire. The daemon has no live stream.")}
-	case err != nil && resp != nil:
-		return false, &exitError{1, fmt.Errorf("The daemon refused the live stream: %s", resp.Status)}
-	case err != nil:
-		return false, fmt.Errorf("connect to the stream: %w", err)
-	}
-	defer conn.CloseNow()
-	go func() { // ends with the connection
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(tailPing):
-				_ = conn.Write(ctx, websocket.MessageText, []byte("ping")) // the read reports a dead socket
-			}
-		}
-	}()
+	defer func() { _ = conn.CloseNow() }()
+	go tailKeepAlive(ctx, conn)
 	for {
 		rctx, done := context.WithTimeout(ctx, tailSilent)
 		_, data, err := conn.Read(rctx)
@@ -324,17 +347,10 @@ func (t *eventTail) socket(ctx context.Context) (connected bool, err error) {
 		}
 		switch f.T {
 		case "hello":
-			if t.epoch == "" {
-				t.epoch, t.cursor = f.Epoch, f.Head
+			if err := t.subscribe(ctx, conn, f.Epoch, f.Head); err != nil {
+				return connected, err
 			}
-			sub, err := json.Marshal(webserver.FeedSub{Sub: t.topics, After: &t.cursor, Epoch: t.epoch})
-			if err != nil {
-				return connected, fmt.Errorf("encode the topics: %w", err)
-			}
-			if err := conn.Write(ctx, websocket.MessageText, sub); err != nil {
-				return connected, fmt.Errorf("send the topics: %w", err)
-			}
-			connected, t.epoch = true, f.Epoch
+			connected = true
 		case "gap":
 			fmt.Fprintln(t.cli.stderr(), "events: rows were lost here. The tail continues at the newest row.")
 			t.cursor = f.Head
@@ -347,6 +363,51 @@ func (t *eventTail) socket(ctx context.Context) (connected bool, err error) {
 			}
 		}
 	}
+}
+
+func (t *eventTail) dial(ctx context.Context) (*websocket.Conn, error) {
+	opts := &websocket.DialOptions{HTTPHeader: http.Header{}}
+	if t.d.token != "" {
+		opts.HTTPHeader.Set("Authorization", "Bearer "+t.d.token)
+	}
+	conn, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(t.d.base, "http")+"/v1/stream", opts)
+	switch {
+	case err != nil && resp != nil && resp.StatusCode == http.StatusNotFound:
+		return nil, &exitError{1, errors.New("Update oversire. The daemon has no live stream.")}
+	case err != nil && resp != nil:
+		return nil, &exitError{1, fmt.Errorf("The daemon refused the live stream: %s", resp.Status)}
+	case err != nil:
+		return nil, fmt.Errorf("connect to the stream: %w", err)
+	}
+	return conn, nil
+}
+
+// tailKeepAlive pings the daemon until ctx ends.
+func tailKeepAlive(ctx context.Context, conn *websocket.Conn) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(tailPing):
+			_ = conn.Write(ctx, websocket.MessageText, []byte("ping")) // the read reports a dead socket
+		}
+	}
+}
+
+// subscribe answers the hello of the stream with the topics, from the cursor.
+func (t *eventTail) subscribe(ctx context.Context, conn *websocket.Conn, epoch string, head int64) error {
+	if t.epoch == "" {
+		t.epoch, t.cursor = epoch, head
+	}
+	sub, err := json.Marshal(webserver.FeedSub{Sub: t.topics, After: &t.cursor, Epoch: t.epoch})
+	if err != nil {
+		return fmt.Errorf("encode the topics: %w", err)
+	}
+	if err := conn.Write(ctx, websocket.MessageText, sub); err != nil {
+		return fmt.Errorf("send the topics: %w", err)
+	}
+	t.epoch = epoch
+	return nil
 }
 
 // read prints the rows after the cursor.
