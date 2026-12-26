@@ -70,85 +70,113 @@ func yesNo(b bool) string {
 	return "no"
 }
 
+// runtimeCall is one call of runtime: the command word, its flags and its arguments.
+type runtimeCall struct {
+	sub, rt, repo, machine string
+	pos                    []string
+	asJSON                 bool
+}
+
+func (c *cli) runtimeParse(sub string, args []string) (runtimeCall, error) {
+	a := runtimeCall{sub: sub}
+	var err error
+	a.pos, a.asJSON, err = c.runtimeFlags("runtime "+sub, runtimeUsage, args, func(fs *flag.FlagSet) {
+		if sub == "retry" {
+			fs.StringVar(&a.machine, "machine", "", "the machine of the runtime; the default is this machine")
+		}
+		if sub == "models" {
+			fs.StringVar(&a.rt, "runtime", "", "the runtime that lists the models of an agent kind")
+			fs.StringVar(&a.repo, "repo", "", "the repo whose Orca workspace lists the models")
+		}
+	})
+	if err != nil {
+		return a, err
+	}
+	// agents takes no runtime or one: the default is orca.
+	want, fixed := map[string]int{"ls": 0, "repos": 0, "retry": 1, "models": 1}[sub]
+	if fixed && len(a.pos) != want || !fixed && (sub != "agents" || len(a.pos) > 1) {
+		return a, &exitError{2, errors.New(runtimeUsage)}
+	}
+	if sub == "models" && a.repo != "" && a.rt == "" {
+		return a, &exitError{2, errors.New("--repo needs --runtime.\n" + runtimeUsage)}
+	}
+	return a, nil
+}
+
 // runtime runs `oversire runtime <ls|repos|retry|models|agents>`.
 func (c *cli) runtime(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(runtimeUsage)}
 	}
-	sub := args[0]
-	var rt, repo, machine string
-	pos, asJSON, err := c.runtimeFlags("runtime "+sub, runtimeUsage, args[1:], func(fs *flag.FlagSet) {
-		if sub == "retry" {
-			fs.StringVar(&machine, "machine", "", "the machine of the runtime; the default is this machine")
-		}
-		if sub == "models" {
-			fs.StringVar(&rt, "runtime", "", "the runtime that lists the models of an agent kind")
-			fs.StringVar(&repo, "repo", "", "the repo whose Orca workspace lists the models")
-		}
-	})
+	a, err := c.runtimeParse(args[0], args[1:])
 	if err != nil {
 		return err
-	}
-	// agents takes no runtime or one: the default is orca.
-	want, fixed := map[string]int{"ls": 0, "repos": 0, "retry": 1, "models": 1}[sub]
-	if fixed && len(pos) != want || !fixed && (sub != "agents" || len(pos) > 1) {
-		return &exitError{2, errors.New(runtimeUsage)}
-	}
-	if sub == "models" && repo != "" && rt == "" {
-		return &exitError{2, errors.New("--repo needs --runtime.\n" + runtimeUsage)}
 	}
 	d, err := c.daemonClient()
 	if err != nil {
 		return err
 	}
-	switch sub {
+	switch a.sub {
 	case "ls":
 		var page session.DaemonRuntimesPage
 		if err := d.call(ctx, "GET", "/v1/runtimes", nil, &page); err != nil {
 			return err
 		}
-		return c.printRuntimes(page, asJSON)
+		return c.printRuntimes(page, a.asJSON)
 	case "retry":
-		var rt session.DaemonRuntime
-		if err := d.call(ctx, "POST", "/v1/runtimes/"+url.PathEscape(pos[0])+"/retry"+machineQuery(machine), nil, &rt); err != nil {
-			return err
-		}
-		if asJSON {
-			return encodeIndent(c.out, rt)
-		}
-		fmt.Fprintf(c.out, "Connected %s again.\n", rt.ID)
-		return c.printRuntimes(session.DaemonRuntimesPage{Runtimes: []session.DaemonRuntime{rt}}, false)
+		return c.runtimeRetry(ctx, d, a)
 	case "repos":
 		var page session.DaemonReposPage
 		if err := d.call(ctx, "GET", "/v1/repos", nil, &page); err != nil {
 			return err
 		}
-		return c.printRepos(page, asJSON)
+		return c.printRepos(page, a.asJSON)
 	case "agents":
-		id := "orca"
-		if len(pos) == 1 {
-			id = pos[0]
-		}
-		var page session.RuntimeAgentsPage
-		if err := d.call(ctx, "GET", "/v1/runtimes/"+url.PathEscape(id)+"/agents", nil, &page); err != nil {
-			return err
-		}
-		return c.printRuntimeAgents(page, asJSON)
+		return c.runtimeAgents(ctx, d, a)
 	default:
-		// With --runtime, the models come from the runtime: the agent is then an agent kind of that runtime.
-		path := "/v1/agents/" + url.PathEscape(pos[0]) + "/models"
-		if rt != "" {
-			path = "/v1/runtimes/" + url.PathEscape(rt) + "/agents/" + url.PathEscape(pos[0]) + "/models"
-			if repo != "" {
-				path += "?" + url.Values{"repo": {repo}}.Encode()
-			}
-		}
-		var m agent.AgentModels
-		if err := d.call(ctx, "GET", path, nil, &m); err != nil {
-			return err
-		}
-		return c.printModels(m, asJSON)
+		return c.runtimeModels(ctx, d, a)
 	}
+}
+
+func (c *cli) runtimeRetry(ctx context.Context, d daemonClient, a runtimeCall) error {
+	var rt session.DaemonRuntime
+	if err := d.call(ctx, "POST", "/v1/runtimes/"+url.PathEscape(a.pos[0])+"/retry"+machineQuery(a.machine), nil, &rt); err != nil {
+		return err
+	}
+	if a.asJSON {
+		return encodeIndent(c.out, rt)
+	}
+	fmt.Fprintf(c.out, "Connected %s again.\n", rt.ID)
+	return c.printRuntimes(session.DaemonRuntimesPage{Runtimes: []session.DaemonRuntime{rt}}, false)
+}
+
+func (c *cli) runtimeAgents(ctx context.Context, d daemonClient, a runtimeCall) error {
+	id := "orca"
+	if len(a.pos) == 1 {
+		id = a.pos[0]
+	}
+	var page session.RuntimeAgentsPage
+	if err := d.call(ctx, "GET", "/v1/runtimes/"+url.PathEscape(id)+"/agents", nil, &page); err != nil {
+		return err
+	}
+	return c.printRuntimeAgents(page, a.asJSON)
+}
+
+// runtimeModels lists the models of an agent. With --runtime, the models come from the runtime: the agent is then an
+// agent kind of that runtime.
+func (c *cli) runtimeModels(ctx context.Context, d daemonClient, a runtimeCall) error {
+	path := "/v1/agents/" + url.PathEscape(a.pos[0]) + "/models"
+	if a.rt != "" {
+		path = "/v1/runtimes/" + url.PathEscape(a.rt) + "/agents/" + url.PathEscape(a.pos[0]) + "/models"
+		if a.repo != "" {
+			path += "?" + url.Values{"repo": {a.repo}}.Encode()
+		}
+	}
+	var m agent.AgentModels
+	if err := d.call(ctx, "GET", path, nil, &m); err != nil {
+		return err
+	}
+	return c.printModels(m, a.asJSON)
 }
 
 func (c *cli) printRuntimeAgents(page session.RuntimeAgentsPage, asJSON bool) error {
@@ -256,19 +284,27 @@ func (c *cli) workspace(ctx context.Context, args []string) error {
 	if args[0] == "ls" {
 		return c.printWorkspaces(page, asJSON)
 	}
+	if rt, err = workspaceRuntime(page, pos[0]); err != nil {
+		return err
+	}
+	return c.workspaceRemove(ctx, d, pos[0], session.WorkspaceRemove{Runtime: rt, Force: force, RunHooks: hooks}, asJSON)
+}
+
+// workspaceRuntime gives the one runtime of page that has the workspace id.
+func workspaceRuntime(page session.DaemonWorkspacesPage, id string) (string, error) {
 	var runtimes []string
 	for _, w := range page.Workspaces {
-		if w.ID == pos[0] && !slices.Contains(runtimes, w.Runtime) {
+		if w.ID == id && !slices.Contains(runtimes, w.Runtime) {
 			runtimes = append(runtimes, w.Runtime)
 		}
 	}
 	switch len(runtimes) {
 	case 0:
-		return fmt.Errorf("No workspace %s. List them with: oversire workspace ls", pos[0])
+		return "", fmt.Errorf("No workspace %s. List them with: oversire workspace ls", id)
 	case 1:
-		return c.workspaceRemove(ctx, d, pos[0], session.WorkspaceRemove{Runtime: runtimes[0], Force: force, RunHooks: hooks}, asJSON)
+		return runtimes[0], nil
 	}
-	return &exitError{2, fmt.Errorf("More than one runtime (%s) has the workspace %s. Give --runtime R.", strings.Join(runtimes, ", "), pos[0])}
+	return "", &exitError{2, fmt.Errorf("More than one runtime (%s) has the workspace %s. Give --runtime R.", strings.Join(runtimes, ", "), id)}
 }
 
 func (c *cli) workspaceRemove(ctx context.Context, d daemonClient, id string, rm session.WorkspaceRemove, asJSON bool) error {
