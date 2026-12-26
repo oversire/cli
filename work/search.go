@@ -42,8 +42,8 @@ func (s *Search) Actions() []action.Spec {
 
 type row = map[string]any
 
-// source is one remote search: all projects of a tracker account, or one owner of a code host.
-type source struct {
+// remote is one remote search: all projects of a tracker account, or one owner of a code host.
+type remote struct {
 	group, name string
 	fetch       func(context.Context) ([]row, error)
 }
@@ -124,15 +124,15 @@ func (s *Search) all(ctx context.Context, c action.Call) (action.Answer, error) 
 		}
 	}
 
-	var sources []source
+	var sources []remote
 	for _, account := range accounts {
 		t, err := s.b.Tracker(ctx, account)
 		if err != nil {
-			sources = append(sources, source{"items", account.Provider + "/" + account.ID, func(context.Context) ([]row, error) { return nil, err }})
+			sources = append(sources, remote{"items", account.Provider + "/" + account.ID, func(context.Context) ([]row, error) { return nil, err }})
 			continue
 		}
 		if searcher, ok := t.(provider.ItemSearcher); ok {
-			sources = append(sources, source{"items", account.Provider + "/" + account.ID, func(ctx context.Context) ([]row, error) {
+			sources = append(sources, remote{"items", account.Provider + "/" + account.ID, func(ctx context.Context) ([]row, error) {
 				items, err := searcher.SearchItems(ctx, query, refs[account], limit)
 				var out []row
 				for _, i := range items {
@@ -145,7 +145,7 @@ func (s *Search) all(ctx context.Context, c action.Call) (action.Answer, error) 
 	for _, owner := range owners {
 		h := hosts[strings.ToLower(owner)]
 		if searcher, ok := h.(provider.ChangeSearcher); ok {
-			sources = append(sources, source{"prs", h.Account().Provider + "/" + owner, func(ctx context.Context) ([]row, error) {
+			sources = append(sources, remote{"prs", h.Account().Provider + "/" + owner, func(ctx context.Context) ([]row, error) {
 				prs, err := searcher.SearchChanges(ctx, query, limit)
 				var out []row
 				for _, p := range prs {
@@ -198,7 +198,7 @@ func (s *Search) all(ctx context.Context, c action.Call) (action.Answer, error) 
 
 // gather runs the sources at the same time. The rows come in source order. A source that fails or is not done
 // in time gives no rows and is named in slow.
-func (s *Search) gather(ctx context.Context, sources []source) ([][]row, []row) {
+func (s *Search) gather(ctx context.Context, sources []remote) ([][]row, []row) {
 	ctx, cancel := context.WithTimeout(provider.WithUser(ctx), s.wait)
 	defer cancel()
 	type result struct {

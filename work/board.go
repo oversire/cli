@@ -13,19 +13,18 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // Vendors gives the adapter and the name of a vendor (vendors.Desk).
 type Vendors interface {
-	Provider(ctx context.Context, id wire.AccountID) (provider.Provider, error)
+	Provider(ctx context.Context, id vendors.AccountID) (vendors.Adapter, error)
 	Name(vendor string) string
 	// Emitted tells that the vendor writes the rows of the kind itself.
 	Emitted(vendor, kind string) bool
@@ -33,21 +32,21 @@ type Vendors interface {
 
 // Docs gives the loaded projects and their activity (docs.Book).
 type Docs interface {
-	Snapshot(key string) (docs.ProjectSnapshot, bool)
-	ProjectRefs() ([]wire.ProjectRef, error)
-	Activity(prefix string, since time.Time) ([]provider.ActivityEntry, error)
+	Snapshot(key string) (source.ProjectSnapshot, bool)
+	ProjectRefs() ([]session.ProjectRef, error)
+	Activity(prefix string, since time.Time) ([]source.ActivityEntry, error)
 }
 
 // Rows takes the event rows of the writes (capture.Writer).
 type Rows interface {
 	Human() string // the name of the user
-	Add(context.Context, wire.EventDraft)
+	Add(context.Context, event.Draft)
 }
 
 type noRows struct{}
 
-func (noRows) Human() string                        { return "" }
-func (noRows) Add(context.Context, wire.EventDraft) {}
+func (noRows) Human() string                    { return "" }
+func (noRows) Add(context.Context, event.Draft) {}
 
 // Options are the parts of a Board. A nil Rows writes none. A nil Now or Log is the default.
 type Options struct {
@@ -55,12 +54,12 @@ type Options struct {
 	Vendors  Vendors
 	Settings *settings.Book
 	Store    *fleet.Records
-	Refresh  func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error)
+	Refresh  func(context.Context, vendors.VendorRefresh) (vendors.VendorRefreshAnswer, error)
 	Rows     Rows
 	Machine  func() string
 	Home     func() bool // nil: this machine is home
 	// Sessions gives the sessions that intake.list reads. Nil: none.
-	Sessions func() []wire.DaemonSession
+	Sessions func() []session.DaemonSession
 	// Base is the context of a write that goes on when its caller leaves. Nil is the background context.
 	Base context.Context
 	Now  func() time.Time
@@ -72,11 +71,11 @@ func (b *Board) Options() Options { return b.o }
 
 // Item is a loaded item with its project.
 type Item struct {
-	Project docs.ProjectSnapshot
-	Item    provider.Item
+	Project source.ProjectSnapshot
+	Item    source.Item
 }
 
-func (i Item) Ref() wire.ItemRef { return i.Item.Ref(i.Project.Summary.Ref) }
+func (i Item) Ref() session.ItemRef { return i.Item.Ref(i.Project.Summary.Ref) }
 
 // Board finds a loaded project or item, and the service that owns it. All actions of the work use it.
 type Board struct {
@@ -86,10 +85,10 @@ type Board struct {
 
 	mu      sync.Mutex
 	gen     int
-	cache   map[string]docs.ProjectSnapshot // by store key, until the mirror changes
-	numbers map[string]map[string]int       // intake numbers by store key, then by work item id: a number never changes
-	unread  map[string][]unread             // by store key, the writes that the docs do not have yet
-	flights map[string]*flight              // by the once of Finish
+	cache   map[string]source.ProjectSnapshot // by store key, until the mirror changes
+	numbers map[string]map[string]int         // intake numbers by store key, then by work item id: a number never changes
+	unread  map[string][]unread               // by store key, the writes that the docs do not have yet
+	flights map[string]*flight                // by the once of Finish
 
 	asking sync.Mutex // one read at a time of a linked item that a call asks for
 }
@@ -105,7 +104,7 @@ func NewBoard(o Options) *Board {
 	if o.Base == nil {
 		o.Base = context.Background()
 	}
-	return &Board{o: o, changed: make(chan struct{}, 1), cache: map[string]docs.ProjectSnapshot{}, numbers: map[string]map[string]int{},
+	return &Board{o: o, changed: make(chan struct{}, 1), cache: map[string]source.ProjectSnapshot{}, numbers: map[string]map[string]int{},
 		unread: map[string][]unread{}, flights: map[string]*flight{}}
 }
 
@@ -122,7 +121,7 @@ func (b *Board) Changed() {
 }
 
 // snapshot caches the docs of a project with the unread writes: a read of 2,000 items takes more than 50 ms.
-func (b *Board) snapshot(key string) (docs.ProjectSnapshot, bool) {
+func (b *Board) snapshot(key string) (source.ProjectSnapshot, bool) {
 	b.mu.Lock()
 	s, ok := b.cache[key]
 	gen := b.gen
@@ -146,8 +145,8 @@ func (b *Board) snapshot(key string) (docs.ProjectSnapshot, bool) {
 }
 
 // WithCategories adds the categories that the user set for the statuses of the project.
-func WithCategories(s docs.ProjectSnapshot, set settings.Settings) Snap {
-	return Snap{ProjectSnapshot: s, categories: poll.CategoriesOf(set.Project(s.Summary.Identifier).Categories)}
+func WithCategories(s source.ProjectSnapshot, set settings.Settings) Snap {
+	return Snap{ProjectSnapshot: s, categories: source.CategoriesOf(set.Project(s.Summary.Identifier).Categories)}
 }
 
 // Finished tells that the item is closed, and all its sub-items at all levels are closed.
@@ -157,17 +156,17 @@ func (b *Board) Finished(i Item) bool {
 }
 
 // Named finds a status of the project of an item by id, by name or by category word.
-func (b *Board) Named(i Item, word string) (provider.StatusOption, bool) {
+func (b *Board) Named(i Item, word string) (source.StatusOption, bool) {
 	return WithCategories(i.Project, b.o.Settings.Now()).named(word)
 }
 
 // Category gives the category of the status of an item, with the categories of the user.
-func (b *Board) Category(i Item) provider.StatusCategory {
+func (b *Board) Category(i Item) source.StatusCategory {
 	return WithCategories(i.Project, b.o.Settings.Now()).Group(i.Item.StatusOptionID)
 }
 
 // Vision gives the north star of a project from the project memory, or "".
-func (b *Board) Vision(p wire.ProjectRef) (string, error) {
+func (b *Board) Vision(p session.ProjectRef) (string, error) {
 	type entry struct {
 		Kind string `json:"kind"`
 		Text string `json:"text"`
@@ -183,8 +182,8 @@ func (b *Board) Vision(p wire.ProjectRef) (string, error) {
 // Areas gives the area tags of the items by their upper-case key.
 func (b *Board) Areas() (map[string][]string, error) {
 	type record struct {
-		Item  wire.ItemRef `json:"item"`
-		Areas []string     `json:"areas"`
+		Item  session.ItemRef `json:"item"`
+		Areas []string        `json:"areas"`
 	}
 	all, err := fleet.NewCollection[record](b.o.Store, "item-areas", b.o.Machine).All()
 	out := map[string][]string{}
@@ -216,7 +215,7 @@ func (b *Board) Project(name string) (Snap, error) {
 	if err != nil {
 		return Snap{}, err
 	}
-	find := func(match func(docs.ProjectSnapshot) bool, try func(wire.ProjectRef) bool) (Snap, bool) {
+	find := func(match func(source.ProjectSnapshot) bool, try func(session.ProjectRef) bool) (Snap, bool) {
 		for _, r := range refs {
 			if !try(r) {
 				continue
@@ -227,32 +226,32 @@ func (b *Board) Project(name string) (Snap, error) {
 		}
 		return Snap{}, false
 	}
-	named := func(s docs.ProjectSnapshot) bool {
+	named := func(s source.ProjectSnapshot) bool {
 		return strings.EqualFold(s.Summary.Identifier, name) || strings.EqualFold(s.Summary.Ref.StoreKey(), name)
 	}
 	// The key of the ref finds most names with no read of the other projects.
-	if s, ok := find(named, func(r wire.ProjectRef) bool { return strings.EqualFold(r.Key, name) }); ok {
+	if s, ok := find(named, func(r session.ProjectRef) bool { return strings.EqualFold(r.Key, name) }); ok {
 		return s, nil
 	}
-	every := func(wire.ProjectRef) bool { return true }
+	every := func(session.ProjectRef) bool { return true }
 	if s, ok := find(named, every); ok {
 		return s, nil
 	}
-	if s, ok := find(func(s docs.ProjectSnapshot) bool { return strings.EqualFold(s.Summary.Title, name) }, every); ok {
+	if s, ok := find(func(s source.ProjectSnapshot) bool { return strings.EqualFold(s.Summary.Title, name) }, every); ok {
 		return s, nil
 	}
-	return Snap{}, action.NotAllowed("OverSire has no loaded project %s.", name)
+	return Snap{}, app.NotAllowed("OverSire has no loaded project %s.", name)
 }
 
 // ProjectAt finds the project of a call: the named one, else the one whose workspace folder holds a dir.
-func (b *Board) ProjectAt(project string, dirs []string) (docs.ProjectSnapshot, error) {
+func (b *Board) ProjectAt(project string, dirs []string) (source.ProjectSnapshot, error) {
 	if project != "" {
 		s, err := b.Project(project)
 		return s.ProjectSnapshot, err
 	}
 	all, err := b.Projects()
 	if err != nil {
-		return docs.ProjectSnapshot{}, err
+		return source.ProjectSnapshot{}, err
 	}
 	list := make([]settings.Project, len(all))
 	for i, s := range all {
@@ -261,7 +260,7 @@ func (b *Board) ProjectAt(project string, dirs []string) (docs.ProjectSnapshot, 
 	if p, ok := b.o.Settings.Now().Under(list, dirs); ok {
 		return all[slices.Index(list, p)].ProjectSnapshot, nil
 	}
-	return docs.ProjectSnapshot{}, action.NotAllowed("Give --project. No project has this folder as your workspace.")
+	return source.ProjectSnapshot{}, app.NotAllowed("Give --project. No project has this folder as your workspace.")
 }
 
 // items gives the loaded items of all projects by upper-case key.
@@ -284,7 +283,7 @@ func (b *Board) items() (map[string]Item, error) {
 func (b *Board) Item(key string) (Item, error) {
 	key = strings.ToUpper(strings.TrimSpace(key))
 	if key == "" {
-		return Item{}, action.NotAllowed("Give the key of an item, for example OVERSIRE-12.")
+		return Item{}, app.NotAllowed("Give the key of an item, for example OVERSIRE-12.")
 	}
 	refs, err := b.o.Docs.ProjectRefs()
 	if err != nil {
@@ -292,53 +291,53 @@ func (b *Board) Item(key string) (Item, error) {
 	}
 	// The project of the key goes first.
 	prefix, _, _ := strings.Cut(key, "-")
-	other := func(r wire.ProjectRef) int {
+	other := func(r session.ProjectRef) int {
 		if strings.EqualFold(r.Key, prefix) {
 			return 0
 		}
 		return 1
 	}
-	slices.SortStableFunc(refs, func(x, y wire.ProjectRef) int { return cmp.Compare(other(x), other(y)) })
+	slices.SortStableFunc(refs, func(x, y session.ProjectRef) int { return cmp.Compare(other(x), other(y)) })
 	for _, r := range refs {
 		s, ok := b.snapshot(r.StoreKey())
 		if !ok {
 			continue
 		}
-		if n := slices.IndexFunc(s.Items, func(i provider.Item) bool { return strings.EqualFold(i.Key, key) }); n >= 0 {
+		if n := slices.IndexFunc(s.Items, func(i source.Item) bool { return strings.EqualFold(i.Key, key) }); n >= 0 {
 			return b.withFamily(s, s.Items[n]), nil
 		}
 	}
-	if slices.ContainsFunc(refs, func(r wire.ProjectRef) bool { return builtin(r.Account) }) {
+	if slices.ContainsFunc(refs, func(r session.ProjectRef) bool { return builtin(r.Account) }) {
 		if it, ok := b.stored(key); ok {
 			return it, nil
 		}
 	}
-	return Item{}, action.NotAllowed("OverSire has no loaded item %s.", key)
+	return Item{}, app.NotAllowed("OverSire has no loaded item %s.", key)
 }
 
 // ticketStore is the built-in adapter, with the read that only it has.
 type ticketStore interface {
-	provider.ItemKeyResolver
+	source.ItemKeyResolver
 	// ItemsByID gives the items that are not deleted and not in triage, in one read.
-	ItemsByID(ctx context.Context, ids []string) ([]provider.Item, error)
+	ItemsByID(ctx context.Context, ids []string) ([]source.Item, error)
 }
 
 func (b *Board) ticketStore() (ticketStore, error) {
 	if b.base != nil { // the adapter of a draft only records writes
 		b = b.base
 	}
-	return Adapter[ticketStore](b.o.Base, b, wire.AccountID{Provider: provider.BuiltinID, ID: provider.BuiltinAccount})
+	return Adapter[ticketStore](b.o.Base, b, vendors.AccountID{Provider: vendors.BuiltinID, ID: vendors.BuiltinAccount})
 }
 
 // stored finds a built-in item that the board did not load: an old closed one, an archived one, or one by an old key.
 func (b *Board) stored(key string) (Item, bool) {
 	t, err := b.ticketStore()
-	var ref wire.ItemRef
+	var ref session.ItemRef
 	if err == nil {
 		ref, err = t.ItemByKey(b.o.Base, key)
 	}
 	if err != nil {
-		if !errors.Is(err, provider.ErrNotFound) {
+		if !errors.Is(err, vendors.ErrNotFound) {
 			b.o.Log.Warn("work: no read of an item", "item", key, "err", err)
 		}
 		return Item{}, false
@@ -356,7 +355,7 @@ func (b *Board) stored(key string) (Item, bool) {
 }
 
 // withFamily gives the item with its project, which has the parent, the siblings and the sub-items of a built-in item.
-func (b *Board) withFamily(s docs.ProjectSnapshot, item provider.Item) Item {
+func (b *Board) withFamily(s source.ProjectSnapshot, item source.Item) Item {
 	ids := []string{item.ParentID}
 	if builtin(s.Summary.Ref.Account) {
 		for _, i := range s.Index {
@@ -370,7 +369,7 @@ func (b *Board) withFamily(s docs.ProjectSnapshot, item provider.Item) Item {
 
 // filled adds to a built-in project the items of the ids that it did not load, in one read of the ticket store. A
 // linked project stays as it is: each item would cost a call.
-func (b *Board) filled(s docs.ProjectSnapshot, ids []string) docs.ProjectSnapshot {
+func (b *Board) filled(s source.ProjectSnapshot, ids []string) source.ProjectSnapshot {
 	if !builtin(s.Summary.Ref.Account) {
 		return s
 	}
@@ -383,7 +382,7 @@ func (b *Board) filled(s docs.ProjectSnapshot, ids []string) docs.ProjectSnapsho
 		return s
 	}
 	t, err := b.ticketStore()
-	var items []provider.Item
+	var items []source.Item
 	if err == nil {
 		items, err = t.ItemsByID(b.o.Base, ids)
 	}
@@ -404,7 +403,7 @@ func (b *Board) filled(s docs.ProjectSnapshot, ids []string) docs.ProjectSnapsho
 // loaded, and keeps it in view until the next read of its project.
 func (b *Board) Ask(ctx context.Context, key string) (Item, error) {
 	it, missed := b.Item(key)
-	if missed == nil || b.base != nil || !action.Refused(missed) {
+	if missed == nil || b.base != nil || !app.Refused(missed) {
 		return it, missed
 	}
 	found, ok, err := b.find(ctx, key)
@@ -437,12 +436,12 @@ func (b *Board) find(ctx context.Context, key string) (it Item, ok bool, err err
 	if err != nil {
 		return Item{}, false, err
 	}
-	resolver, can := t.(provider.ItemKeyResolver)
+	resolver, can := t.(source.ItemKeyResolver)
 	if !can {
 		return Item{}, false, missed
 	}
 	linked := !builtin(project.Account)
-	var ref wire.ItemRef
+	var ref session.ItemRef
 	if linked {
 		b.asking.Lock() // the calls of one page do one read
 		defer b.asking.Unlock()
@@ -450,14 +449,14 @@ func (b *Board) find(ctx context.Context, key string) (it Item, ok bool, err err
 			return it, true, nil
 		}
 		// The index has the id with no call.
-		if n := slices.IndexFunc(s.Index, func(i provider.ItemStub) bool { return strings.EqualFold(i.Key, key) }); n >= 0 {
-			ref = wire.ItemRef{Project: project, ID: s.Index[n].ID, Key: s.Index[n].Key}
+		if n := slices.IndexFunc(s.Index, func(i source.ItemStub) bool { return strings.EqualFold(i.Key, key) }); n >= 0 {
+			ref = session.ItemRef{Project: project, ID: s.Index[n].ID, Key: s.Index[n].Key}
 		}
 	}
-	it = Item{Project: s.ProjectSnapshot, Item: provider.Item{Key: key}}
+	it = Item{Project: s.ProjectSnapshot, Item: source.Item{Key: key}}
 	if ref.ID == "" {
 		ref, err = resolver.ItemByKey(ctx, key)
-		if errors.Is(err, provider.ErrNotFound) {
+		if errors.Is(err, vendors.ErrNotFound) {
 			return it, false, nil
 		}
 		if err != nil {
@@ -468,8 +467,8 @@ func (b *Board) find(ctx context.Context, key string) (it Item, ok bool, err err
 	if !linked {
 		return it, true, nil
 	}
-	full, err := t.Item(provider.WithUser(ctx), ref)
-	if errors.Is(err, provider.ErrNotFound) {
+	full, err := t.Item(vendors.WithUser(ctx), ref)
+	if errors.Is(err, vendors.ErrNotFound) {
 		return it, false, nil
 	}
 	if err != nil {
@@ -490,7 +489,7 @@ func (b *Board) deleted(ctx context.Context, key string) (Item, bool) {
 	if err != nil {
 		return Item{}, false
 	}
-	remover, ok := t.(provider.ItemRemover)
+	remover, ok := t.(source.ItemRemover)
 	if !ok {
 		return Item{}, false
 	}
@@ -499,7 +498,7 @@ func (b *Board) deleted(ctx context.Context, key string) (Item, bool) {
 }
 
 // Adapter gives the adapter of an account as a T.
-func Adapter[T any](ctx context.Context, b *Board, account wire.AccountID) (T, error) {
+func Adapter[T any](ctx context.Context, b *Board, account vendors.AccountID) (T, error) {
 	var none T
 	p, err := b.o.Vendors.Provider(ctx, account)
 	if err != nil {
@@ -513,7 +512,7 @@ func Adapter[T any](ctx context.Context, b *Board, account wire.AccountID) (T, e
 }
 
 // open decodes the args into in and finds the item of the key.
-func (b *Board) open(ctx context.Context, c action.Call, in any, key *string) (Item, Snap, error) {
+func (b *Board) open(ctx context.Context, c app.Call, in any, key *string) (Item, Snap, error) {
 	if err := c.Decode(in); err != nil {
 		return Item{}, Snap{}, err
 	}
@@ -525,21 +524,21 @@ func (b *Board) open(ctx context.Context, c action.Call, in any, key *string) (I
 }
 
 // Tracker gives the tracker adapter of an account.
-func (b *Board) Tracker(ctx context.Context, account wire.AccountID) (provider.Tracker, error) {
-	return Adapter[provider.Tracker](ctx, b, account)
+func (b *Board) Tracker(ctx context.Context, account vendors.AccountID) (source.Tracker, error) {
+	return Adapter[source.Tracker](ctx, b, account)
 }
 
 // Need gives a capability interface of an adapter. what names the feature in the refusal, for example "links".
-func Need[T any](b *Board, p provider.Provider, what string) (T, error) {
+func Need[T any](b *Board, p vendors.Adapter, what string) (T, error) {
 	t, ok := p.(T)
 	if !ok {
-		return t, action.NotAllowed("%s has no %s.", b.o.Vendors.Name(p.ID()), what)
+		return t, app.NotAllowed("%s has no %s.", b.o.Vendors.Name(p.ID()), what)
 	}
 	return t, nil
 }
 
 // emitted tells that the tracker of the project of the row writes this row itself.
-func (b *Board) emitted(row *wire.EventDraft) bool {
+func (b *Board) emitted(row *event.Draft) bool {
 	if row.Project == "" {
 		return false
 	}
@@ -548,15 +547,15 @@ func (b *Board) emitted(row *wire.EventDraft) bool {
 }
 
 // caller puts who into ctx for a write with no action call: the automations and the groom pass.
-func (b *Board) caller(ctx context.Context, who server.Who) context.Context {
-	return action.WithCaller(ctx, who, b.o.Rows.Human())
+func (b *Board) caller(ctx context.Context, who event.Actor) context.Context {
+	return source.WithCaller(ctx, who, b.o.Rows.Human())
 }
 
 // Wrote records a write to a vendor: it adds the row, then reads the changed places again. A nil row writes none. A
 // refresh with no project and no repo does no read. With Wait 0 the read starts and Wrote does not wait for it.
 // A row with no id gets one: verb makes it unique with the time. A row that the tracker writes itself is not added.
 // A draft records nothing. In a batch at a linked tracker, the rows name the batch and the read comes at its end.
-func (b *Board) Wrote(ctx context.Context, who server.Who, verb string, row *wire.EventDraft, r wire.VendorRefresh) {
+func (b *Board) Wrote(ctx context.Context, who event.Actor, verb string, row *event.Draft, r vendors.VendorRefresh) {
 	if b.base != nil {
 		return
 	}

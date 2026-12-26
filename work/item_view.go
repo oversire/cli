@@ -7,19 +7,21 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/source"
+	twork "github.com/oversire/cli/internal/tracker/work"
 )
 
 const imagePath = "/v1/item-images/"
 
 // pin is a favorite (the store collection pins).
 type pin struct {
-	ID      string          `json:"id"`
-	Subject wire.SubjectRef `json:"subject"`
-	At      time.Time       `json:"at"`
+	ID      string           `json:"id"`
+	Subject event.SubjectRef `json:"subject"`
+	At      time.Time        `json:"at"`
 }
 
 func (b *Board) pins() fleet.Collection[pin] {
@@ -71,7 +73,7 @@ func (b *Board) unreadKeys(projects []Snap) (map[string]bool, error) {
 	if err != nil {
 		return out, err
 	}
-	marks, err := fleet.NewCollection[wire.ReadMark](b.o.Store, wire.CollectionReadMarks, b.o.Machine).All()
+	marks, err := fleet.NewCollection[twork.ReadMark](b.o.Store, twork.CollectionReadMarks, b.o.Machine).All()
 	if err != nil {
 		return out, err
 	}
@@ -94,11 +96,11 @@ func (s Snap) mine(who string) bool {
 	return who != "" && (strings.EqualFold(who, s.Me) || strings.EqualFold(who, s.MeID))
 }
 
-func (x extras) row(s Snap, i provider.Item, below map[string]bool) wire.ItemRow {
+func (x extras) row(s Snap, i source.Item, below map[string]bool) twork.ItemRow {
 	row := s.Row(i)
 	_, row.Favorite = x.favorites[pinID(i.Key)]
 	row.Unread = x.unread[i.Key]
-	if n := slices.IndexFunc(s.Epics, func(e provider.Epic) bool { return e.ID == i.EpicID }); n >= 0 {
+	if n := slices.IndexFunc(s.Epics, func(e source.Epic) bool { return e.ID == i.EpicID }); n >= 0 {
 		row.Epic = x.epics[epicSlot(s.Epics[n])]
 	}
 	row.SubDone, row.SubTotal = s.SubProgress(i.ID, below)
@@ -131,7 +133,7 @@ func (r *Reads) pageData(list []*reading, relations error) (*pageData, error) {
 }
 
 // full adds the parts of the item page. A part that did not load stays empty and gets a note.
-func (r *Reads) full(x *reading, p *pageData, out *wire.ItemView) {
+func (r *Reads) full(x *reading, p *pageData, out *twork.ItemView) {
 	it, s := x.it, x.s
 	below := p.below[s.Summary.Ref.StoreKey()]
 	view := p.x.row(s, it.Item, below)
@@ -164,13 +166,13 @@ func (r *Reads) full(x *reading, p *pageData, out *wire.ItemView) {
 	for _, rel := range list {
 		key := strings.ToUpper(rel.Item.Key)
 		done, _ := p.finished(key)
-		out.Relations = append(out.Relations, wire.ItemRelated{Kind: rel.Kind, Key: key, Title: titles[key], Done: done})
+		out.Relations = append(out.Relations, twork.ItemRelated{Kind: rel.Kind, Key: key, Title: titles[key], Done: done})
 	}
 }
 
 // Titles gives the title of the other item of each relation by upper-case key. Those of built-in items that are not
 // loaded come from the ticket store in one read.
-func (b *Board) Titles(list []wire.ItemRelation) (map[string]string, error) {
+func (b *Board) Titles(list []source.ItemRelation) (map[string]string, error) {
 	loaded, err := b.items()
 	if err != nil {
 		return nil, err
@@ -199,7 +201,7 @@ func (b *Board) Titles(list []wire.ItemRelation) (map[string]string, error) {
 }
 
 // attachments reads the files of an item. note gets each part that did not load.
-func attachments(ctx context.Context, reader provider.AttachmentReader, ref wire.ItemRef, note func(string)) []wire.ItemAttachment {
+func attachments(ctx context.Context, reader source.AttachmentReader, ref session.ItemRef, note func(string)) []twork.ItemAttachment {
 	files, err := reader.Attachments(ctx, ref)
 	if err != nil {
 		note("attachments")
@@ -208,10 +210,10 @@ func attachments(ctx context.Context, reader provider.AttachmentReader, ref wire
 }
 
 // fileRows gives the files with their links. note gets each link that did not load.
-func fileRows(ctx context.Context, reader provider.AttachmentReader, ref wire.ItemRef, files []provider.Attachment,
-	note func(string)) (out []wire.ItemAttachment) {
+func fileRows(ctx context.Context, reader source.AttachmentReader, ref session.ItemRef, files []source.Attachment,
+	note func(string)) (out []twork.ItemAttachment) {
 	for _, f := range files {
-		a := wire.ItemAttachment{ID: f.ID, Name: f.Name, Size: int64(f.Size), MimeType: f.MimeType, At: Stamp(f.CreatedAt), URL: f.URL}
+		a := twork.ItemAttachment{ID: f.ID, Name: f.Name, Size: int64(f.Size), MimeType: f.MimeType, At: Stamp(f.CreatedAt), URL: f.URL}
 		if a.URL == "" {
 			var err error
 			if a.URL, err = reader.AttachmentURL(ctx, ref, f); err != nil {
@@ -224,8 +226,8 @@ func fileRows(ctx context.Context, reader provider.AttachmentReader, ref wire.It
 }
 
 // pictureIDs gives the ids of the pictures in the description and the comments.
-func pictureIDs(tracker provider.Tracker, body string, comments []provider.Comment) []string {
-	assets, ok := tracker.(provider.AssetResolver)
+func pictureIDs(tracker source.Tracker, body string, comments []source.Comment) []string {
+	assets, ok := tracker.(source.AssetResolver)
 	if !ok {
 		return nil
 	}
@@ -238,13 +240,13 @@ func pictureIDs(tracker provider.Tracker, body string, comments []provider.Comme
 }
 
 // family gives the parent of an item and the sub-items of that parent. The item itself is one of them.
-func (s Snap) family(i provider.Item, below map[string]bool) (*wire.ParentInfo, []wire.SubItemRow) {
+func (s Snap) family(i source.Item, below map[string]bool) (*twork.ParentInfo, []twork.SubItemRow) {
 	parent, ok := s.item(i.ParentID)
 	if !ok {
 		return nil, nil
 	}
 	o, _ := s.Option(parent.StatusOptionID)
-	info := &wire.ParentInfo{Key: parent.Key, Title: parent.Title, Status: o.Name, Closed: s.Closed(parent.StatusOptionID)}
+	info := &twork.ParentInfo{Key: parent.Key, Title: parent.Title, Status: o.Name, Closed: s.Closed(parent.StatusOptionID)}
 	siblings := s.Children(parent.ID)
 	for _, k := range siblings {
 		info.Total++
@@ -255,39 +257,39 @@ func (s Snap) family(i provider.Item, below map[string]bool) (*wire.ParentInfo, 
 	return info, s.SubRows(siblings)
 }
 
-func (s Snap) epicInfo(id, shortID string) *wire.EpicInfo {
-	n := slices.IndexFunc(s.Epics, func(e provider.Epic) bool { return e.ID == id })
+func (s Snap) epicInfo(id, shortID string) *twork.EpicInfo {
+	n := slices.IndexFunc(s.Epics, func(e source.Epic) bool { return e.ID == id })
 	if n < 0 {
 		return nil
 	}
 	e := s.Epics[n]
 	r := s.rollup(e, 0)
-	return &wire.EpicInfo{ID: e.ID, ShortID: shortID, Title: e.Title, Done: r.done, Total: r.total, TargetDate: Stamp(e.TargetDate)}
+	return &twork.EpicInfo{ID: e.ID, ShortID: shortID, Title: e.Title, Done: r.done, Total: r.total, TargetDate: Stamp(e.TargetDate)}
 }
 
 // projectList gives the tracked projects with their counts.
-func (r *Reads) projectList(_ context.Context, _ action.Call) (action.Answer, error) {
+func (r *Reads) projectList(_ context.Context, _ app.Call) (app.Answer, error) {
 	projects, err := r.b.Projects()
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
-	out := wire.ProjectList{Projects: []wire.ProjectRow{}}
+	out := twork.ProjectList{Projects: []twork.ProjectRow{}}
 	for _, s := range projects {
 		ref := s.Summary.Ref
-		row := wire.ProjectRow{Identifier: s.Summary.Identifier, Name: s.Summary.Title, Account: ref.Account.ID, Vendor: ref.Account.Provider,
+		row := twork.ProjectRow{Identifier: s.Summary.Identifier, Name: s.Summary.Title, Account: ref.Account.ID, Vendor: ref.Account.Provider,
 			URL: s.Summary.URL}
 		for _, i := range s.Items {
 			switch s.Group(i.StatusOptionID) {
-			case provider.StatusDone:
+			case source.StatusDone:
 				continue
-			case provider.StatusProgress, provider.StatusReview:
+			case source.StatusProgress, source.StatusReview:
 				row.InProgress++
-			case provider.StatusBlocked:
+			case source.StatusBlocked:
 				row.Blocked++
 			}
 			row.Open++
 		}
 		out.Projects = append(out.Projects, row)
 	}
-	return action.Answer{Summary: count(len(out.Projects), "project") + ".", Data: action.Clip(out, cliLimit)}, nil
+	return app.Answer{Summary: count(len(out.Projects), "project") + ".", Data: app.ClipData(out, cliLimit)}, nil
 }

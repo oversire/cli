@@ -6,55 +6,53 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/poll"
-	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/source"
 )
 
 // Snap is a loaded project with the rules of the Swift ProjectSnapshot.
 type Snap struct {
-	docs.ProjectSnapshot
-	categories poll.Categories // the user set these
+	source.ProjectSnapshot
+	categories source.Categories // the user set these
 }
 
-func (s Snap) Option(id string) (provider.StatusOption, bool) {
-	n := slices.IndexFunc(s.StatusOptions, func(o provider.StatusOption) bool { return o.ID == id })
+func (s Snap) Option(id string) (source.StatusOption, bool) {
+	n := slices.IndexFunc(s.StatusOptions, func(o source.StatusOption) bool { return o.ID == id })
 	if n < 0 {
-		return provider.StatusOption{}, false
+		return source.StatusOption{}, false
 	}
 	return s.StatusOptions[n], true
 }
 
-func (s Snap) category(o provider.StatusOption) provider.StatusCategory {
+func (s Snap) category(o source.StatusOption) source.StatusCategory {
 	return cmp.Or(s.categories[o.ID], o.Category())
 }
 
 // Group gives the category of a status id. An unknown status is todo.
-func (s Snap) Group(statusID string) provider.StatusCategory {
+func (s Snap) Group(statusID string) source.StatusCategory {
 	if o, ok := s.Option(statusID); ok {
 		return s.category(o)
 	}
-	return provider.StatusTodo
+	return source.StatusTodo
 }
 
 // Closed tells that the status is in the done category.
 func (s Snap) Closed(statusID string) bool {
 	o, ok := s.Option(statusID)
-	return ok && s.category(o) == provider.StatusDone
+	return ok && s.category(o) == source.StatusDone
 }
 
-func (s Snap) item(id string) (provider.Item, bool) {
-	n := slices.IndexFunc(s.Items, func(i provider.Item) bool { return i.ID == id })
+func (s Snap) item(id string) (source.Item, bool) {
+	n := slices.IndexFunc(s.Items, func(i source.Item) bool { return i.ID == id })
 	if n < 0 {
-		return provider.Item{}, false
+		return source.Item{}, false
 	}
 	return s.Items[n], true
 }
 
 // Children gives the loaded direct sub-items, sorted.
-func (s Snap) Children(id string) []provider.Item {
-	var out []provider.Item
+func (s Snap) Children(id string) []source.Item {
+	var out []source.Item
 	for _, i := range s.Items {
 		if i.ParentID == id {
 			out = append(out, i)
@@ -112,45 +110,45 @@ func (s Snap) OpenBelow() map[string]bool {
 }
 
 // named finds a status by id, by name, or by category word: todo, progress, review, blocked or done.
-func (s Snap) named(word string) (provider.StatusOption, bool) {
+func (s Snap) named(word string) (source.StatusOption, bool) {
 	if o, ok := findOption(s.StatusOptions, word); ok {
 		return o, true
 	}
 	switch strings.ToLower(word) {
 	case "todo":
-		return s.first("unstarted", provider.StatusTodo)
+		return s.first("unstarted", source.StatusTodo)
 	case "progress":
-		return s.first("started", provider.StatusProgress)
+		return s.first("started", source.StatusProgress)
 	case "review":
-		return s.first("", provider.StatusReview)
+		return s.first("", source.StatusReview)
 	case "blocked":
-		return s.first("", provider.StatusBlocked)
+		return s.first("", source.StatusBlocked)
 	case "done":
-		return s.first("completed", provider.StatusDone)
+		return s.first("completed", source.StatusDone)
 	}
-	return provider.StatusOption{}, false
+	return source.StatusOption{}, false
 }
 
 // first gives the first status of the tracker group, else of the category.
-func (s Snap) first(group string, category provider.StatusCategory) (provider.StatusOption, bool) {
-	n := slices.IndexFunc(s.StatusOptions, func(o provider.StatusOption) bool { return group != "" && o.Group == group })
+func (s Snap) first(group string, category source.StatusCategory) (source.StatusOption, bool) {
+	n := slices.IndexFunc(s.StatusOptions, func(o source.StatusOption) bool { return group != "" && o.Group == group })
 	if n < 0 {
-		n = slices.IndexFunc(s.StatusOptions, func(o provider.StatusOption) bool { return s.category(o) == category })
+		n = slices.IndexFunc(s.StatusOptions, func(o source.StatusOption) bool { return s.category(o) == category })
 	}
 	if n < 0 {
-		return provider.StatusOption{}, false
+		return source.StatusOption{}, false
 	}
 	return s.StatusOptions[n], true
 }
 
 // ref gives the ref of an item of the project, also of one that is only in the index. Such an item has no URL of its
 // own: the tracker writes by id.
-func (s Snap) ref(id, url string) wire.ItemRef {
+func (s Snap) ref(id, url string) session.ItemRef {
 	if i, ok := s.item(id); ok {
 		return i.Ref(s.Summary.Ref)
 	}
-	ref := wire.ItemRef{Project: s.Summary.Ref, ID: id, URL: url}
-	if n := slices.IndexFunc(s.Index, func(i provider.ItemStub) bool { return i.ID == id }); n >= 0 {
+	ref := session.ItemRef{Project: s.Summary.Ref, ID: id, URL: url}
+	if n := slices.IndexFunc(s.Index, func(i source.ItemStub) bool { return i.ID == id }); n >= 0 {
 		ref.Key = s.Index[n].Key
 	}
 	return ref
@@ -205,38 +203,38 @@ func (s Snap) CloseRefusal(id, statusID string) string {
 }
 
 // Finished tells that the item is closed, and all its sub-items at all levels are closed. below is OpenBelow.
-func (s Snap) Finished(item provider.Item, below map[string]bool) bool {
+func (s Snap) Finished(item source.Item, below map[string]bool) bool {
 	return s.Closed(item.StatusOptionID) && !below[item.ID]
 }
 
 // Sorted gives the loaded items in the page order: status, priority, then title with no case.
-func (s Snap) Sorted() []provider.Item { return s.sorted(slices.Clone(s.Items)) }
+func (s Snap) Sorted() []source.Item { return s.sorted(slices.Clone(s.Items)) }
 
-func (s Snap) sorted(list []provider.Item) []provider.Item {
+func (s Snap) sorted(list []source.Item) []source.Item {
 	// The most active category first. In todo, the backlog group goes last.
-	ranks := map[provider.StatusCategory]int{provider.StatusBlocked: 0, provider.StatusReview: 2, provider.StatusProgress: 4, provider.StatusTodo: 6, provider.StatusDone: 8}
+	ranks := map[source.StatusCategory]int{source.StatusBlocked: 0, source.StatusReview: 2, source.StatusProgress: 4, source.StatusTodo: 6, source.StatusDone: 8}
 	rank := map[string]int{}
 	for _, o := range s.StatusOptions {
 		c := s.category(o)
 		rank[o.ID] = ranks[c]
-		if c == provider.StatusTodo && o.Group == "backlog" {
+		if c == source.StatusTodo && o.Group == "backlog" {
 			rank[o.ID]++
 		}
 	}
-	of := func(i provider.Item) int {
+	of := func(i source.Item) int {
 		if r, ok := rank[i.StatusOptionID]; ok {
 			return r
 		}
-		return ranks[provider.StatusTodo]
+		return ranks[source.StatusTodo]
 	}
-	priority := func(i provider.Item) int {
-		n := slices.IndexFunc(provider.Priorities, func(o provider.StatusOption) bool { return o.Name == i.Fields[provider.FieldPriority] })
+	priority := func(i source.Item) int {
+		n := slices.IndexFunc(source.Priorities, func(o source.StatusOption) bool { return o.Name == i.Fields[source.FieldPriority] })
 		if n < 0 {
-			return len(provider.Priorities)
+			return len(source.Priorities)
 		}
 		return n
 	}
-	slices.SortStableFunc(list, func(a, b provider.Item) int {
+	slices.SortStableFunc(list, func(a, b source.Item) int {
 		return cmp.Or(cmp.Compare(of(a), of(b)), cmp.Compare(priority(a), priority(b)),
 			strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)))
 	})

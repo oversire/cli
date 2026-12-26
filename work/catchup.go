@@ -10,11 +10,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	twork "github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const (
@@ -25,9 +26,9 @@ const (
 
 // CatchUpDeps are the parts of a catch-up that the board does not hold.
 type CatchUpDeps struct {
-	Rows      func(ctx context.Context, q wire.EventQuery) (wire.EventPage, error)
-	NotPushed func(ctx context.Context) []wire.NotPushed
-	Status    func(key string) *wire.CatchStatus
+	Rows      func(ctx context.Context, q event.EventQuery) (event.EventPage, error)
+	NotPushed func(ctx context.Context) []twork.NotPushed
+	Status    func(key string) *twork.CatchStatus
 	AI        Engine
 	Outputs   *ai.Outputs
 }
@@ -44,11 +45,11 @@ func NewCatchUps(b *Board, d CatchUpDeps) *CatchUps { return &CatchUps{b: b, d: 
 type tree struct {
 	key    string
 	item   Item
-	rows   []wire.Event // oldest first
+	rows   []event.Record // oldest first
 	now    time.Time
 	since  *time.Time
-	fresh  []wire.Event // the rows after since, without the looks
-	subs   []string     // the keys of the sub-items
+	fresh  []event.Record // the rows after since, without the looks
+	subs   []string       // the keys of the sub-items
 	titles map[string]string
 	closed map[string]bool
 }
@@ -66,7 +67,7 @@ type payload struct {
 	Question   string          `json:"question"`
 }
 
-func payloadOf(e wire.Event) (p payload) {
+func payloadOf(e event.Record) (p payload) {
 	_ = json.Unmarshal(e.Payload, &p) // a field of another type stays empty
 	return p
 }
@@ -74,21 +75,21 @@ func payloadOf(e wire.Event) (p payload) {
 // keyState is the state of one key.
 type keyState struct {
 	key    string
-	mark   wire.CatchMark
+	mark   twork.CatchMark
 	note   string
 	at     time.Time // zero: no row
-	action wire.CatchAction
+	action twork.CatchAction
 	event  string
 }
 
-func (c *CatchUps) marks() fleet.Collection[wire.ReadMark] {
-	return fleet.NewCollection[wire.ReadMark](c.b.o.Store, wire.CollectionReadMarks, c.b.o.Machine)
+func (c *CatchUps) marks() fleet.Collection[twork.ReadMark] {
+	return fleet.NewCollection[twork.ReadMark](c.b.o.Store, twork.CollectionReadMarks, c.b.o.Machine)
 }
 
 func (c *CatchUps) item(ctx context.Context, key string) (Item, error) {
 	it, err := c.b.Ask(ctx, key)
-	if action.Refused(err) {
-		err = server.Refuse(server.NotFound, "%s", err)
+	if app.Refused(err) {
+		err = app.Refuse(app.NotFound, "%s", err)
 	}
 	return it, err
 }
@@ -104,7 +105,7 @@ func (c *CatchUps) tree(ctx context.Context, key string) (*tree, error) {
 		k := strings.ToUpper(sub.Key)
 		t.subs, t.titles[k], t.closed[k] = append(t.subs, k), sub.Title, s.Closed(sub.StatusOptionID)
 	}
-	q := wire.EventQuery{Item: t.key, Tree: true, Limit: 1000}
+	q := event.EventQuery{Item: t.key, Tree: true, Limit: 1000}
 	for range treePages {
 		page, err := c.d.Rows(ctx, q)
 		if err != nil {
@@ -115,7 +116,7 @@ func (c *CatchUps) tree(ctx context.Context, key string) (*tree, error) {
 			break
 		}
 	}
-	slices.SortStableFunc(t.rows, func(a, b wire.Event) int { return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.Seq, b.Seq)) })
+	slices.SortStableFunc(t.rows, func(a, b event.Record) int { return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.Seq, b.Seq)) })
 	mark, _, err := c.marks().Get(t.key)
 	if err != nil {
 		return nil, err
@@ -131,15 +132,15 @@ func (c *CatchUps) tree(ctx context.Context, key string) (*tree, error) {
 }
 
 // CatchUp gives where the item stands: the Now line, the sub-items, the pending points and what is new.
-func (c *CatchUps) CatchUp(ctx context.Context, key string) (wire.CatchUp, error) {
+func (c *CatchUps) CatchUp(ctx context.Context, key string) (twork.CatchUp, error) {
 	t, err := c.tree(ctx, key)
 	if err != nil {
-		return wire.CatchUp{}, err
+		return twork.CatchUp{}, err
 	}
 	out := t.catchUp()
 	for _, np := range c.d.NotPushed(ctx) {
 		if slices.ContainsFunc(np.Items, t.holds) {
-			out.Pending = append(out.Pending, wire.CatchPending{Kind: wire.CatchPendingNotPushed,
+			out.Pending = append(out.Pending, twork.CatchPending{Kind: twork.CatchPendingNotPushed,
 				Text: fmt.Sprintf("Not pushed: %s %s +%d", np.Repo, np.Base, np.Ahead), Yours: true})
 		}
 	}
@@ -149,7 +150,7 @@ func (c *CatchUps) CatchUp(ctx context.Context, key string) (wire.CatchUp, error
 }
 
 // Seen sets the last look of the user at the item.
-func (c *CatchUps) Seen(ctx context.Context, key string, who server.Who) error {
+func (c *CatchUps) Seen(ctx context.Context, key string, who event.Actor) error {
 	it, err := c.item(ctx, key)
 	if err != nil {
 		return err
@@ -165,8 +166,8 @@ func (c *CatchUps) Seen(ctx context.Context, key string, who server.Who) error {
 	if err := marks.Put(key, mark); err != nil {
 		return err
 	}
-	c.b.Wrote(ctx, who, "viewed", &wire.EventDraft{Kind: kindView, Item: key, Project: strings.ToLower(it.Project.Summary.Identifier),
-		Summary: "Opened the item page", Payload: json.RawMessage(`{"page":"overview"}`)}, wire.VendorRefresh{})
+	c.b.Wrote(ctx, who, "viewed", &event.Draft{Kind: kindView, Item: key, Project: strings.ToLower(it.Project.Summary.Identifier),
+		Summary: "Opened the item page", Payload: json.RawMessage(`{"page":"overview"}`)}, vendors.VendorRefresh{})
 	return nil
 }
 
@@ -176,23 +177,23 @@ func (t *tree) holds(key string) bool {
 }
 
 // keyOf gives the key of a row. A row with no item is of the item of the tree.
-func (t *tree) keyOf(e wire.Event) string { return strings.ToUpper(cmp.Or(e.Item, t.key)) }
+func (t *tree) keyOf(e event.Record) string { return strings.ToUpper(cmp.Or(e.Item, t.key)) }
 
-func (t *tree) catchUp() wire.CatchUp {
-	byKey := map[string][]wire.Event{}
+func (t *tree) catchUp() twork.CatchUp {
+	byKey := map[string][]event.Record{}
 	for _, e := range t.rows {
 		byKey[t.keyOf(e)] = append(byKey[t.keyOf(e)], e)
 	}
-	out := wire.CatchUp{Board: []wire.CatchRow{}, Pending: []wire.CatchPending{}, Since: t.since, Folded: t.since != nil && len(t.fresh) == 0,
-		Counts: t.counts(), Lines: t.lines(), Decided: []wire.CatchLine{}}
+	out := twork.CatchUp{Board: []twork.CatchRow{}, Pending: []twork.CatchPending{}, Since: t.since, Folded: t.since != nil && len(t.fresh) == 0,
+		Counts: t.counts(), Lines: t.lines(), Decided: []twork.CatchLine{}}
 	states := []keyState{t.state(t.key, byKey[t.key])}
 	for _, k := range t.subs {
 		st := t.state(k, byKey[k])
 		states = append(states, st)
-		if st.mark == wire.CatchTodo && t.closed[k] {
-			st.mark, st.note = wire.CatchMerged, "done"
+		if st.mark == twork.CatchTodo && t.closed[k] {
+			st.mark, st.note = twork.CatchMerged, "done"
 		}
-		row := wire.CatchRow{Key: k, Title: t.titles[k], Mark: st.mark, Note: st.note, Ships: t.ships(k)}
+		row := twork.CatchRow{Key: k, Title: t.titles[k], Mark: st.mark, Note: st.note, Ships: t.ships(k)}
 		if !st.at.IsZero() {
 			row.At = &st.at
 		}
@@ -200,25 +201,25 @@ func (t *tree) catchUp() wire.CatchUp {
 	}
 	out.Now = t.nowLine(states)
 	for _, s := range states {
-		if s.mark != wire.CatchYours {
+		if s.mark != twork.CatchYours {
 			continue
 		}
-		p := wire.CatchPending{Kind: wire.CatchPendingReview, Key: s.key, Yours: true, Event: s.event,
+		p := twork.CatchPending{Kind: twork.CatchPendingReview, Key: s.key, Yours: true, Event: s.event,
 			Text: "Review " + t.short(s.key) + ", " + strings.ReplaceAll(s.note, " · not merged", "") + "."}
-		if s.action == wire.CatchAnswer {
-			p.Kind, p.Text = wire.CatchPendingQuestion, "Answer "+t.short(s.key)+": "+s.note+"."
+		if s.action == twork.CatchAnswer {
+			p.Kind, p.Text = twork.CatchPendingQuestion, "Answer "+t.short(s.key)+": "+s.note+"."
 		}
 		out.Pending = append(out.Pending, p)
 	}
 	for _, e := range t.rows {
-		if e.ActorType != wire.ActorHuman {
+		if e.ActorType != event.ActorHuman {
 			continue
 		}
 		switch e.Kind {
 		case "prompt.submitted", "review.submitted", "comment.created":
-			out.LastWords = &wire.CatchWords{Text: e.Summary, Key: t.keyOf(e), Kind: e.Kind, At: e.At}
+			out.LastWords = &twork.CatchWords{Text: e.Summary, Key: t.keyOf(e), Kind: e.Kind, At: e.At}
 		case "question.answered", "review.approved", "review.unapproved":
-			out.Decided = append(out.Decided, wire.CatchLine{Mark: wire.CatchYours, Text: e.Summary, At: &e.At, IDs: []string{e.ID},
+			out.Decided = append(out.Decided, twork.CatchLine{Mark: twork.CatchYours, Text: e.Summary, At: &e.At, IDs: []string{e.ID},
 				Reason: payloadOf(e).Question})
 		}
 	}
@@ -227,7 +228,7 @@ func (t *tree) catchUp() wire.CatchUp {
 }
 
 // lastOf gives the index of the last row of one of the kinds, or -1.
-func lastOf(rows []wire.Event, kinds ...string) int {
+func lastOf(rows []event.Record, kinds ...string) int {
 	for i := len(rows) - 1; i >= 0; i-- {
 		if slices.Contains(kinds, rows[i].Kind) {
 			return i
@@ -237,46 +238,46 @@ func lastOf(rows []wire.Event, kinds ...string) int {
 }
 
 // open gives the last row of kind start with no row of ends of its session after it.
-func open(rows []wire.Event, start string, ends ...string) (wire.Event, bool) {
+func open(rows []event.Record, start string, ends ...string) (event.Record, bool) {
 	i := lastOf(rows, start)
-	if i < 0 || slices.ContainsFunc(rows[i+1:], func(e wire.Event) bool {
+	if i < 0 || slices.ContainsFunc(rows[i+1:], func(e event.Record) bool {
 		return slices.Contains(ends, e.Kind) && (e.Session == "" || e.Session == rows[i].Session)
 	}) {
-		return wire.Event{}, false
+		return event.Record{}, false
 	}
 	return rows[i], true
 }
 
 // state gives the state of one key from its rows. Merged wins, then your turn, then a failed CI, then a working agent.
-func (t *tree) state(key string, rows []wire.Event) keyState {
+func (t *tree) state(key string, rows []event.Record) keyState {
 	s := keyState{key: key}
-	set := func(e wire.Event, mark wire.CatchMark, note string) keyState {
+	set := func(e event.Record, mark twork.CatchMark, note string) keyState {
 		s.mark, s.note, s.at, s.event = mark, note, e.At, e.ID
 		return s
 	}
 	if i := lastOf(rows, "item.shipped", "pr.merged"); i >= 0 {
-		return set(rows[i], wire.CatchMerged, "merged "+t.day(rows[i].At))
+		return set(rows[i], twork.CatchMerged, "merged "+t.day(rows[i].At))
 	}
 	// A review is open until your answer or a merge.
 	if i := lastOf(rows, "review.ready"); i >= 0 && lastOf(rows[i:], "review.submitted", "review.approved", "review.unapproved") < 0 {
 		p := payloadOf(rows[i])
 		note := "code review"
-		s.action = wire.CatchReviewCode
+		s.action = twork.CatchReviewCode
 		if p.Kind == "plan" {
-			note, s.action = "plan review", wire.CatchReviewPlan
+			note, s.action = "plan review", twork.CatchReviewPlan
 		}
 		if p.Round > 0 {
 			note += " round " + strconv.Itoa(p.Round)
 		}
-		return set(rows[i], wire.CatchYours, note+" · not merged")
+		return set(rows[i], twork.CatchYours, note+" · not merged")
 	}
 	if w, ok := open(rows, "wait.started", "wait.ended", "session.ended"); ok {
 		reason := cmp.Or(payloadOf(w).Reason, "input")
-		s.action = wire.CatchContinue
+		s.action = twork.CatchContinue
 		if reason == "question" || reason == "permission" {
-			s.action = wire.CatchAnswer
+			s.action = twork.CatchAnswer
 		}
-		return set(w, wire.CatchYours, "waits for your "+reason)
+		return set(w, twork.CatchYours, "waits for your "+reason)
 	}
 	if i := lastOf(rows, "ci.completed"); i >= 0 {
 		if p := payloadOf(rows[i]); p.Conclusion == "failure" {
@@ -288,7 +289,7 @@ func (t *tree) state(key string, rows []wire.Event) keyState {
 				}
 				note += ": " + after
 			}
-			return set(rows[i], wire.CatchFailed, note)
+			return set(rows[i], twork.CatchFailed, note)
 		}
 	}
 	if w, ok := open(rows, "turn.started", "turn.ended", "turn.interrupted", "session.ended"); ok {
@@ -296,9 +297,9 @@ func (t *tree) state(key string, rows []wire.Event) keyState {
 		if n := payloadOf(w).Turn; n > 0 {
 			turn = "turn " + strconv.Itoa(n)
 		}
-		return set(w, wire.CatchWorks, "agent works · "+turn)
+		return set(w, twork.CatchWorks, "agent works · "+turn)
 	}
-	s.mark, s.note = wire.CatchTodo, "idle"
+	s.mark, s.note = twork.CatchTodo, "idle"
 	if len(rows) == 0 {
 		s.note = "no events"
 	} else {
@@ -322,8 +323,8 @@ func (t *tree) ships(key string) []string {
 }
 
 // nowLine gives your turn first, the oldest wait first. Else a failure, else the newest working agent.
-func (t *tree) nowLine(states []keyState) *wire.CatchNow {
-	of := func(mark wire.CatchMark) []keyState {
+func (t *tree) nowLine(states []keyState) *twork.CatchNow {
+	of := func(mark twork.CatchMark) []keyState {
 		var out []keyState
 		for _, s := range states {
 			if s.mark == mark {
@@ -333,24 +334,24 @@ func (t *tree) nowLine(states []keyState) *wire.CatchNow {
 		slices.SortStableFunc(out, func(a, b keyState) int { return a.at.Compare(b.at) })
 		return out
 	}
-	line := func(s keyState, text string) *wire.CatchNow {
-		return &wire.CatchNow{Mark: s.mark, Key: s.key, Text: text, Since: s.at, Action: s.action}
+	line := func(s keyState, text string) *twork.CatchNow {
+		return &twork.CatchNow{Mark: s.mark, Key: s.key, Text: text, Since: s.at, Action: s.action}
 	}
-	if y := of(wire.CatchYours); len(y) > 0 {
+	if y := of(twork.CatchYours); len(y) > 0 {
 		return line(y[0], "Your turn: "+t.short(y[0].key)+": "+y[0].note)
 	}
-	if f := of(wire.CatchFailed); len(f) > 0 {
+	if f := of(twork.CatchFailed); len(f) > 0 {
 		s := f[len(f)-1]
 		return line(s, t.short(s.key)+": "+s.note)
 	}
-	if w := of(wire.CatchWorks); len(w) > 0 {
+	if w := of(twork.CatchWorks); len(w) > 0 {
 		s := w[len(w)-1]
 		return line(s, "Agent works on "+t.short(s.key)+" · "+strings.TrimPrefix(s.note, "agent works · "))
 	}
 	return nil
 }
 
-func (t *tree) counts() (c wire.CatchCounts) {
+func (t *tree) counts() (c twork.CatchCounts) {
 	merged := map[string]bool{}
 	for _, e := range t.fresh {
 		switch e.Kind {
@@ -369,7 +370,7 @@ func (t *tree) counts() (c wire.CatchCounts) {
 				continue
 			}
 			c.CIFails++
-			if slices.ContainsFunc(t.rows, func(l wire.Event) bool {
+			if slices.ContainsFunc(t.rows, func(l event.Record) bool {
 				return l.Kind == "ci.completed" && l.Item == e.Item && l.At.After(e.At) && payloadOf(l).Conclusion == "success"
 			}) {
 				c.CIFixed++
@@ -381,29 +382,29 @@ func (t *tree) counts() (c wire.CatchCounts) {
 }
 
 // lines gives the 3 most important new rows: a failed CI, your turn, a release, a merge.
-func (t *tree) lines() []wire.CatchLine {
+func (t *tree) lines() []twork.CatchLine {
 	type ranked struct {
-		e    wire.Event
+		e    event.Record
 		rank int
-		mark wire.CatchMark
+		mark twork.CatchMark
 	}
 	var all []ranked
 	for _, e := range t.fresh {
 		switch {
 		case e.Kind == "ci.completed" && payloadOf(e).Conclusion == "failure":
-			all = append(all, ranked{e, 0, wire.CatchFailed})
+			all = append(all, ranked{e, 0, twork.CatchFailed})
 		case e.Kind == "review.ready" || e.Kind == "wait.started":
-			all = append(all, ranked{e, 1, wire.CatchYours})
+			all = append(all, ranked{e, 1, twork.CatchYours})
 		case e.Kind == "release.published":
-			all = append(all, ranked{e, 2, wire.CatchRelease})
+			all = append(all, ranked{e, 2, twork.CatchRelease})
 		case e.Kind == "item.shipped" || e.Kind == "pr.merged":
-			all = append(all, ranked{e, 3, wire.CatchMerged})
+			all = append(all, ranked{e, 3, twork.CatchMerged})
 		}
 	}
 	slices.SortStableFunc(all, func(a, b ranked) int { return cmp.Or(cmp.Compare(a.rank, b.rank), b.e.At.Compare(a.e.At)) })
-	out := []wire.CatchLine{}
+	out := []twork.CatchLine{}
 	for _, r := range all[:min(len(all), 3)] {
-		out = append(out, wire.CatchLine{Mark: r.mark, Text: t.short(t.keyOf(r.e)) + ": " + r.e.Summary, At: &r.e.At, IDs: []string{r.e.ID}})
+		out = append(out, twork.CatchLine{Mark: r.mark, Text: t.short(t.keyOf(r.e)) + ": " + r.e.Summary, At: &r.e.At, IDs: []string{r.e.ID}})
 	}
 	return out
 }

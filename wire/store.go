@@ -10,7 +10,7 @@ import (
 
 const (
 	CollectionIgnored        = "ignored-failures"
-	CollectionReadMarks      = "read-marks"
+	CollectionReadMarks      = work.CollectionReadMarks
 	CollectionQueueLaneState = "queue-lane-state"
 	CollectionAgentLinks     = "agent-links"
 )

@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const (
@@ -25,15 +25,15 @@ const (
 )
 
 type relationRecord struct {
-	Relations     []wire.ItemRelation `json:"relations"`
-	At            time.Time           `json:"at"`
-	ItemUpdatedAt time.Time           `json:"itemUpdatedAt"`
+	Relations     []source.ItemRelation `json:"relations"`
+	At            time.Time             `json:"at"`
+	ItemUpdatedAt time.Time             `json:"itemUpdatedAt"`
 	// Item is set when the tracker lists the relations of a project. Its relations with items of other accounts show
 	// on those items too.
-	Item *wire.ItemRef `json:"item,omitempty"`
+	Item *session.ItemRef `json:"item,omitempty"`
 }
 
-func (r relationRecord) stale(i provider.Item, now time.Time) bool {
+func (r relationRecord) stale(i source.Item, now time.Time) bool {
 	return now.Sub(r.At) > relationsAge || i.UpdatedAt.After(r.ItemUpdatedAt)
 }
 
@@ -62,7 +62,7 @@ func NewRelations(b *Board, path string) *Relations {
 }
 
 // Of gives the relations of an item. loaded is false when no read did end yet. An old record counts as loaded.
-func (r *Relations) Of(key string) (list []wire.ItemRelation, loaded bool) {
+func (r *Relations) Of(key string) (list []source.ItemRelation, loaded bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	key = strings.ToUpper(key)
@@ -72,8 +72,8 @@ func (r *Relations) Of(key string) (list []wire.ItemRelation, loaded bool) {
 
 // reversed gives the relations that a listed item has with an item of another account, seen from that item: its
 // tracker does not know them. The caller holds the lock.
-func (r *Relations) reversed() map[string][]wire.ItemRelation {
-	out := map[string][]wire.ItemRelation{}
+func (r *Relations) reversed() map[string][]source.ItemRelation {
+	out := map[string][]source.ItemRelation{}
 	for _, rec := range r.records {
 		if rec.Item == nil {
 			continue
@@ -81,12 +81,12 @@ func (r *Relations) reversed() map[string][]wire.ItemRelation {
 		for _, rel := range rec.Relations {
 			if rel.Item.Project.Account != rec.Item.Project.Account {
 				key := strings.ToUpper(rel.Item.Key)
-				out[key] = append(out[key], wire.ItemRelation{Kind: rel.Kind.Inverse(), Item: *rec.Item})
+				out[key] = append(out[key], source.ItemRelation{Kind: rel.Kind.Inverse(), Item: *rec.Item})
 			}
 		}
 	}
 	for _, list := range out {
-		slices.SortFunc(list, func(a, b wire.ItemRelation) int { return strings.Compare(a.Item.Key, b.Item.Key) })
+		slices.SortFunc(list, func(a, b source.ItemRelation) int { return strings.Compare(a.Item.Key, b.Item.Key) })
 	}
 	return out
 }
@@ -104,10 +104,10 @@ func (r *Relations) Failure(key string) error {
 }
 
 // all gives the relations of each loaded key.
-func (r *Relations) all() map[string][]wire.ItemRelation {
+func (r *Relations) all() map[string][]source.ItemRelation {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := make(map[string][]wire.ItemRelation, len(r.records))
+	out := make(map[string][]source.ItemRelation, len(r.records))
 	for k, rec := range r.records {
 		out[k] = rec.Relations
 	}
@@ -119,7 +119,7 @@ func (r *Relations) all() map[string][]wire.ItemRelation {
 
 // list writes the records of all loaded items of a project with one call, when its tracker can list them. It gives
 // false for a tracker that needs one call for each item. A project that did not change gets no call.
-func (r *Relations) list(ctx context.Context, p docs.ProjectSnapshot) bool {
+func (r *Relations) list(ctx context.Context, p source.ProjectSnapshot) bool {
 	ref := p.Summary.Ref
 	place := ref.StoreKey()
 	r.mu.Lock()
@@ -132,7 +132,7 @@ func (r *Relations) list(ctx context.Context, p docs.ProjectSnapshot) bool {
 	if err != nil {
 		return false
 	}
-	lister, ok := t.(provider.RelationLister)
+	lister, ok := t.(source.RelationLister)
 	if !ok {
 		return false
 	}
@@ -152,13 +152,13 @@ func (r *Relations) list(ctx context.Context, p docs.ProjectSnapshot) bool {
 	// An item that is gone takes its record with it.
 	maps.DeleteFunc(r.records, func(_ string, rec relationRecord) bool { return rec.Item != nil && rec.Item.Project.ID == ref.ID })
 	// An item that the board did not load also gets a record: its page shows its relations.
-	items := map[string]provider.Item{}
+	items := map[string]source.Item{}
 	for key := range all {
-		items[strings.ToUpper(key)] = provider.Item{Key: key}
+		items[strings.ToUpper(key)] = source.Item{Key: key}
 	}
 	for _, i := range p.Index {
 		if key := strings.ToUpper(i.Key); items[key].Key != "" {
-			items[key] = provider.Item{ID: i.ID, Key: i.Key}
+			items[key] = source.Item{ID: i.ID, Key: i.Key}
 		}
 	}
 	for _, i := range p.Items {
@@ -182,9 +182,9 @@ func (r *Relations) Load(ctx context.Context, keys []string) error {
 		return err
 	}
 	listed := map[string]bool{} // by store key
-	list := func(p docs.ProjectSnapshot) {
+	list := func(p source.ProjectSnapshot) {
 		if place := p.Summary.Ref.StoreKey(); !listed[place] {
-			listed[place] = r.list(provider.WithUser(ctx), p)
+			listed[place] = r.list(vendors.WithUser(ctx), p)
 		}
 	}
 	for _, k := range keys {
@@ -226,7 +226,7 @@ func (r *Relations) Load(ctx context.Context, keys []string) error {
 	var wg sync.WaitGroup
 	for _, k := range first {
 		// A read that ends after the wait still fills the record.
-		wg.Go(func() { r.read(provider.WithUser(context.WithoutCancel(ctx)), k) })
+		wg.Go(func() { r.read(vendors.WithUser(context.WithoutCancel(ctx)), k) })
 	}
 	done := make(chan struct{})
 	go func() { wg.Wait(); close(done) }()
@@ -369,7 +369,7 @@ func (r *Relations) read(ctx context.Context, key string) {
 }
 
 // fetch also gives the change time of the item at the start of the read.
-func (r *Relations) fetch(ctx context.Context, key string) ([]wire.ItemRelation, time.Time, error) {
+func (r *Relations) fetch(ctx context.Context, key string) ([]source.ItemRelation, time.Time, error) {
 	it, err := r.b.Item(key)
 	if err != nil {
 		return nil, time.Time{}, err
@@ -378,7 +378,7 @@ func (r *Relations) fetch(ctx context.Context, key string) ([]wire.ItemRelation,
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	rm, ok := t.(provider.RelationManager)
+	rm, ok := t.(source.RelationManager)
 	if !ok {
 		return nil, it.Item.UpdatedAt, nil
 	}

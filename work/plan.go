@@ -9,9 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/ticket"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/source"
 )
 
 // The plan is the port of PlanGraph, PlanSchedule, PlanSteps and plan_report of the app: what the epic reads print.
@@ -21,7 +20,7 @@ import (
 type Signals struct{ Working, Input map[string]bool }
 
 // SignalsOf reads the signals from the sessions and the open questions. A key with a session that waits is not working.
-func SignalsOf(list []wire.DaemonSession, open []wire.DaemonQuestion) Signals {
+func SignalsOf(list []session.DaemonSession, open []session.DaemonQuestion) Signals {
 	sig := Signals{Working: map[string]bool{}, Input: map[string]bool{}}
 	items, waits := map[string][]string{}, map[string]bool{}
 	for _, s := range list {
@@ -29,12 +28,12 @@ func SignalsOf(list []wire.DaemonSession, open []wire.DaemonQuestion) Signals {
 		if strings.HasPrefix(s.Key, "enhance:") || strings.HasPrefix(s.Key, "refine:") {
 			continue
 		}
-		keys := ticket.PlanItems(s)
+		keys := session.PlanItems(s)
 		if len(keys) == 0 {
-			k, ok := ticket.ItemOf(s)
+			k, ok := session.ItemOf(s)
 			if !ok {
 				s.Key = "" // a key of another kind: the worktree group tells the item
-				k, ok = ticket.ItemOf(s)
+				k, ok = session.ItemOf(s)
 			}
 			if ok {
 				keys = []string{k}
@@ -43,9 +42,9 @@ func SignalsOf(list []wire.DaemonSession, open []wire.DaemonQuestion) Signals {
 		items[s.ID] = keys
 		for _, k := range keys {
 			switch {
-			case s.State == wire.PhaseWaiting || s.State == wire.PhaseWorking && s.Reason == wire.ReasonQuestion:
+			case s.State == session.PhaseWaiting || s.State == session.PhaseWorking && s.Reason == session.ReasonQuestion:
 				sig.Input[k], waits[k] = true, true
-			case s.State == wire.PhaseStarting || s.State == wire.PhaseWorking:
+			case s.State == session.PhaseStarting || s.State == session.PhaseWorking:
 				sig.Working[k] = true
 			}
 		}
@@ -64,8 +63,8 @@ func SignalsOf(list []wire.DaemonSession, open []wire.DaemonQuestion) Signals {
 // PlanScope is the part of a project that a plan answers for: one epic, the open leaves below one parent item, or,
 // with the zero value, all open epics.
 type PlanScope struct {
-	Epic   *provider.Epic
-	Parent *provider.Item
+	Epic   *source.Epic
+	Parent *source.Item
 }
 
 func (s PlanScope) root() string {
@@ -114,7 +113,7 @@ type Plan struct {
 	today                 int // the civil day of today
 	nodes                 map[string]planNode
 	order                 []string // topological, ties by key
-	epics                 []provider.Epic
+	epics                 []source.Epic
 	slots                 map[string]slot
 	end                   int // the first day after all open work, at least 1
 	loaded, total, failed int // the relation reads of the keys of the plan
@@ -179,7 +178,7 @@ func (s Snap) finishedKeys() map[string]bool {
 
 // Unplanned tells that the item is in the group backlog or triage, and gives the name of its state. A tracker with no
 // groups matches the state name.
-func (s Snap) Unplanned(i provider.Item) (state string, ok bool) {
+func (s Snap) Unplanned(i source.Item) (state string, ok bool) {
 	o, found := s.Option(i.StatusOptionID)
 	if !found {
 		return "", false
@@ -224,11 +223,11 @@ func (s Snap) epicOf() func(id string) string {
 
 // selection is the items of a plan.
 type selection struct {
-	items  map[string]provider.Item // the nodes
-	epic   map[string]string        // of the nodes and of the parents that fold
-	parent map[string]string        // node → its open parent
-	leaves map[string][]string      // a parent that folds → its open leaf nodes, in key order
-	folded map[string][]string      // node → the parents that fold above it, nearest first
+	items  map[string]source.Item // the nodes
+	epic   map[string]string      // of the nodes and of the parents that fold
+	parent map[string]string      // node → its open parent
+	leaves map[string][]string    // a parent that folds → its open leaf nodes, in key order
+	folded map[string][]string    // node → the parents that fold above it, nearest first
 }
 
 // selection picks the nodes. With no root: the leaves of the open epics, and the leaves with no epic that are not in
@@ -236,12 +235,12 @@ type selection struct {
 // it folds into them: each of its links applies to those leaves. A parent with none stays a node, because the index
 // holds sub-items that the project does not load.
 func (s Snap) selection(root string) selection {
-	sel := selection{map[string]provider.Item{}, map[string]string{}, map[string]string{}, map[string][]string{}, map[string][]string{}}
+	sel := selection{map[string]source.Item{}, map[string]string{}, map[string]string{}, map[string][]string{}, map[string][]string{}}
 	open := map[string]bool{}
 	for _, e := range s.Epics {
 		open[e.ID] = !e.State.Closed()
 	}
-	kids, byID := map[string][]provider.Item{}, map[string]provider.Item{}
+	kids, byID := map[string][]source.Item{}, map[string]source.Item{}
 	for _, i := range s.Items {
 		if i.ParentID != "" {
 			kids[i.ParentID] = append(kids[i.ParentID], i)
@@ -249,7 +248,7 @@ func (s Snap) selection(root string) selection {
 		byID[i.ID] = i
 	}
 	below, epicOf, finished := s.OpenBelow(), s.epicOf(), s.finishedKeys()
-	done := func(i provider.Item) bool { return finished[strings.ToUpper(i.Key)] }
+	done := func(i source.Item) bool { return finished[strings.ToUpper(i.Key)] }
 	under := map[string]bool{} // the root and the items under it
 	var walk func(id string)
 	walk = func(id string) {
@@ -401,20 +400,20 @@ func KeyOrder(a, b string) int {
 }
 
 // build makes the nodes and their open blockers. A blocker that closes a cycle is left out.
-func (p *Plan) build(sel selection, relations map[string][]wire.ItemRelation, sig Signals, outside func(string) (bool, bool)) {
+func (p *Plan) build(sel selection, relations map[string][]source.ItemRelation, sig Signals, outside func(string) (bool, bool)) {
 	// blockedBy of the item first, then the blocks relations of the other items.
 	raw := map[string][]string{}
 	from := slices.SortedFunc(maps.Keys(relations), KeyOrder)
 	for _, k := range from {
 		for _, r := range relations[k] {
-			if r.Kind == wire.RelBlockedBy {
+			if r.Kind == source.RelBlockedBy {
 				raw[k] = append(raw[k], strings.ToUpper(r.Item.Key))
 			}
 		}
 	}
 	for _, k := range from {
 		for _, r := range relations[k] {
-			if r.Kind == wire.RelBlocks {
+			if r.Kind == source.RelBlocks {
 				t := strings.ToUpper(r.Item.Key)
 				raw[t] = append(raw[t], k)
 			}
@@ -496,8 +495,8 @@ func (p *Plan) build(sel selection, relations map[string][]wire.ItemRelation, si
 		}
 		group := p.snap.Group(i.StatusOptionID)
 		n.started = n.state != stateDone && (n.state == stateWorking || n.state == stateInput ||
-			group == provider.StatusProgress || group == provider.StatusReview)
-		if day, ok := fieldDay(i, provider.FieldStart); ok && n.started {
+			group == source.StatusProgress || group == source.StatusReview)
+		if day, ok := fieldDay(i, source.FieldStart); ok && n.started {
 			n.start = day - p.today
 		}
 		p.nodes[k] = n
@@ -560,13 +559,13 @@ func (b *Board) Blockers(rel *Relations, key string) (open []string, loaded bool
 	all := rel.all()
 	var from []string
 	for _, r := range all[key] {
-		if r.Kind == wire.RelBlockedBy {
+		if r.Kind == source.RelBlockedBy {
 			from = append(from, strings.ToUpper(r.Item.Key))
 		}
 	}
 	for k, list := range all {
 		for _, r := range list {
-			if r.Kind == wire.RelBlocks && strings.EqualFold(r.Item.Key, key) {
+			if r.Kind == source.RelBlocks && strings.EqualFold(r.Item.Key, key) {
 				from = append(from, k)
 			}
 		}
@@ -643,12 +642,12 @@ func (p *Plan) schedule() {
 }
 
 // duration is the days from Start to Due, else the days of the Estimate, else 2.
-func duration(i provider.Item) int {
-	start, hasStart := fieldDay(i, provider.FieldStart)
-	if due, ok := fieldDay(i, provider.FieldDue); ok && hasStart {
+func duration(i source.Item) int {
+	start, hasStart := fieldDay(i, source.FieldStart)
+	if due, ok := fieldDay(i, source.FieldDue); ok && hasStart {
 		return max(1, due-start+1)
 	}
-	text := strings.ToUpper(strings.TrimSpace(i.Fields[provider.FieldEstimate]))
+	text := strings.ToUpper(strings.TrimSpace(i.Fields[source.FieldEstimate]))
 	if n, err := strconv.Atoi(text); err == nil && n >= 1 && n <= 60 {
 		return n
 	}
@@ -661,7 +660,7 @@ func civilDay(t time.Time) int {
 	return int(time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix() / 86400)
 }
 
-func fieldDay(i provider.Item, field string) (int, bool) {
+func fieldDay(i source.Item, field string) (int, bool) {
 	text := i.Fields[field]
 	t, err := time.Parse(time.DateOnly, text[:min(10, len(text))])
 	return int(t.Unix() / 86400), err == nil
@@ -695,7 +694,7 @@ type forecast struct {
 	end, lateBy *int
 }
 
-func (p Plan) forecast(e provider.Epic) forecast {
+func (p Plan) forecast(e source.Epic) forecast {
 	f := forecast{}
 	first := 0
 	for _, k := range p.members(e.ID) {
@@ -723,7 +722,7 @@ func (p Plan) title(key string) string {
 	if n, ok := p.nodes[key]; ok {
 		return n.title
 	}
-	if n := slices.IndexFunc(p.snap.Items, func(i provider.Item) bool { return i.Key == key }); n >= 0 {
+	if n := slices.IndexFunc(p.snap.Items, func(i source.Item) bool { return i.Key == key }); n >= 0 {
 		return p.snap.Items[n].Title
 	}
 	return key
@@ -741,7 +740,7 @@ func (p Plan) relationsNote() string {
 }
 
 // forecastJSON: end is the last day of the open work.
-func (p Plan) forecastJSON(e provider.Epic) map[string]any {
+func (p Plan) forecastJSON(e source.Epic) map[string]any {
 	f := p.forecast(e)
 	out := map[string]any{"start": p.isoDay(f.start)}
 	if f.end != nil {
@@ -866,9 +865,9 @@ func (p Plan) EpicJSON(shortID string) map[string]any {
 }
 
 // shown gives the epics of PlanText and PlanJSON.
-func (p Plan) shown() []provider.Epic {
+func (p Plan) shown() []source.Epic {
 	if p.scope.Epic != nil {
-		return []provider.Epic{*p.scope.Epic}
+		return []source.Epic{*p.scope.Epic}
 	}
 	return p.epics
 }
@@ -958,7 +957,7 @@ func (p Plan) ScopeText() string {
 // ScopeJSON is the open leaves in plan order, each with its open parent, its blockers in the scope and its open
 // blockers outside the scope. shortID is that of an epic scope.
 func (p Plan) ScopeJSON(shortID string) map[string]any {
-	items := map[string]provider.Item{}
+	items := map[string]source.Item{}
 	for _, i := range p.snap.Items {
 		items[strings.ToUpper(i.Key)] = i
 	}

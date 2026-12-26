@@ -1,4 +1,4 @@
-package server
+package app
 
 import (
 	"bytes"
@@ -12,9 +12,9 @@ import (
 // ReadLimit is the default byte limit of the data of a read action.
 const ReadLimit = 24_000
 
-// Clip gives data of at most limit bytes as JSON. It cuts the end of the largest lists and of long texts and adds the
+// ClipData gives data of at most limit bytes as JSON. It cuts the end of the largest lists and of long texts and adds the
 // field cut, for example "items: showing 40 of 212". A top-level list becomes {"items": [...], "cut": ...}.
-func Clip(data any, limit int) any {
+func ClipData(data any, limit int) any {
 	raw := JSONText(data)
 	if len(raw) <= limit {
 		return data

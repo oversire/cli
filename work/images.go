@@ -11,9 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/tracker/source"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const imageMost = 20 << 20
@@ -30,11 +31,11 @@ type Images struct {
 func NewImages(b *Board) *Images { return &Images{b, &http.Client{Timeout: 10 * time.Minute}} }
 
 // Keeper gives the store of the file bytes of the home. A draft has that of its board.
-func (b *Board) Keeper(ctx context.Context) (provider.BytesKeeper, error) {
+func (b *Board) Keeper(ctx context.Context) (source.BytesKeeper, error) {
 	for b.base != nil {
 		b = b.base
 	}
-	return Adapter[provider.BytesKeeper](ctx, b, wire.AccountID{Provider: provider.BuiltinID, ID: provider.BuiltinAccount})
+	return Adapter[source.BytesKeeper](ctx, b, vendors.AccountID{Provider: vendors.BuiltinID, ID: vendors.BuiltinAccount})
 }
 
 // Open gives the bytes and the name of a file: from the tracker, or from the signed address that it gives.
@@ -47,17 +48,17 @@ func (m *Images) Open(ctx context.Context, key, id string) (io.ReadCloser, strin
 	case err != nil:
 		return nil, "", err
 	case !ok:
-		return nil, "", action.NotAllowed("OverSire has no item %s.", key)
+		return nil, "", app.NotAllowed("OverSire has no item %s.", key)
 	}
 	t, err := m.b.Tracker(ctx, it.Project.Summary.Ref.Account)
 	if err != nil {
 		return nil, "", err
 	}
-	if opener, ok := t.(provider.FileOpener); ok {
+	if opener, ok := t.(source.FileOpener); ok {
 		body, a, err := opener.OpenFile(ctx, it.Ref(), id)
 		return body, a.Name, err
 	}
-	reader, err := Need[provider.AttachmentReader](m.b, t, "attachments")
+	reader, err := Need[source.AttachmentReader](m.b, t, "attachments")
 	if err != nil {
 		return nil, "", err
 	}
@@ -65,9 +66,9 @@ func (m *Images) Open(ctx context.Context, key, id string) (io.ReadCloser, strin
 	if err != nil {
 		return nil, "", err
 	}
-	n := slices.IndexFunc(files, func(a provider.Attachment) bool { return a.ID == id })
+	n := slices.IndexFunc(files, func(a source.Attachment) bool { return a.ID == id })
 	if n < 0 {
-		return nil, "", action.NotAllowed("%s has no file with that id.", key)
+		return nil, "", app.NotAllowed("%s has no file with that id.", key)
 	}
 	address, err := reader.AttachmentURL(ctx, it.Ref(), files[n])
 	if err != nil {
@@ -87,8 +88,8 @@ func (m *Images) OfItem(ctx context.Context, key, id string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctx = provider.WithUser(ctx)
-	if assets, ok := t.(provider.AssetResolver); ok {
+	ctx = vendors.WithUser(ctx)
+	if assets, ok := t.(source.AssetResolver); ok {
 		if slices.Contains(assets.AssetIDs(it.Item.Body), id) {
 			return m.asset(ctx, assets, id)
 		}
@@ -100,7 +101,7 @@ func (m *Images) OfItem(ctx context.Context, key, id string) ([]byte, error) {
 			return m.asset(ctx, assets, id)
 		}
 	}
-	reader, ok := t.(provider.AttachmentReader)
+	reader, ok := t.(source.AttachmentReader)
 	if !ok {
 		return nil, nil
 	}
@@ -108,11 +109,11 @@ func (m *Images) OfItem(ctx context.Context, key, id string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	n := slices.IndexFunc(files, func(a provider.Attachment) bool { return a.ID == id && strings.HasPrefix(a.MimeType, "image/") })
+	n := slices.IndexFunc(files, func(a source.Attachment) bool { return a.ID == id && strings.HasPrefix(a.MimeType, "image/") })
 	if n < 0 {
 		return nil, nil
 	}
-	if opener, ok := t.(provider.FileOpener); ok {
+	if opener, ok := t.(source.FileOpener); ok {
 		return picture(opener.OpenFile(ctx, it.Ref(), id))
 	}
 	address, err := reader.AttachmentURL(ctx, it.Ref(), files[n])
@@ -129,7 +130,7 @@ func (m *Images) OfIntake(ctx context.Context, project, intake, id string) ([]by
 		return nil, nil
 	}
 	hit, err := m.b.FindIntake(ctx, s, intake)
-	if errors.Is(err, provider.ErrNotFound) {
+	if errors.Is(err, vendors.ErrNotFound) {
 		return nil, nil
 	}
 	if err != nil {
@@ -143,17 +144,17 @@ func (m *Images) OfIntake(ctx context.Context, project, intake, id string) ([]by
 	if err != nil {
 		return nil, err
 	}
-	assets, ok := t.(provider.AssetResolver)
+	assets, ok := t.(source.AssetResolver)
 	if !ok || !slices.Contains(assets.AssetIDs(d.Body), id) {
 		return nil, nil
 	}
-	return m.asset(provider.WithUser(ctx), assets, id)
+	return m.asset(vendors.WithUser(ctx), assets, id)
 }
 
 // asset gives a picture of a text. A text can hold a picture of a different item, thus the file is of no one item.
-func (m *Images) asset(ctx context.Context, assets provider.AssetResolver, id string) ([]byte, error) {
-	if opener, ok := assets.(provider.FileOpener); ok {
-		return picture(opener.OpenFile(ctx, wire.ItemRef{}, id))
+func (m *Images) asset(ctx context.Context, assets source.AssetResolver, id string) ([]byte, error) {
+	if opener, ok := assets.(source.FileOpener); ok {
+		return picture(opener.OpenFile(ctx, session.ItemRef{}, id))
 	}
 	address, err := assets.AssetURL(ctx, id)
 	if err != nil {
@@ -195,7 +196,7 @@ func (m *Images) signed(ctx context.Context, what, address string) (io.ReadClose
 }
 
 // picture reads a file that the tracker opened.
-func picture(r io.ReadCloser, _ provider.Attachment, err error) ([]byte, error) {
+func picture(r io.ReadCloser, _ source.Attachment, err error) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
