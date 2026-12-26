@@ -75,7 +75,7 @@ func agentActions(t *testing.T) *action.Book {
 	}
 	defs := agentaccount.NewDefs(oplog, noKeys{}, ledger, noRows{}, self, nil).WithChecks(goodProbe{}, nil, self)
 	ledger.SetDefined(defs)
-	catalog := agents.NewCatalog(oplog, defs, noRows{}, self, nil).WithTests(noRuntime{}, noRuntime{}, nil, nil)
+	catalog := agents.NewCatalog(oplog, defs, noRows{}, self, nil).WithTests(agentStarter{noRuntime{}, noRuntime{}}, nil, nil, nil)
 	book := action.NewBook(action.Options{Machine: "mbp", Log: log})
 	imports := accountimport.NewImporter(noImport{}, os.UserHomeDir, exec.LookPath)
 	addAgentActions(book, self, catalog, defs, agentaccount.NewDesk(nil, ledger, nil, nil, nil, nil), ledger, imports,

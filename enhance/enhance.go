@@ -286,9 +286,11 @@ func (e *Enhance) launch(ctx context.Context, p work.Snap, s subject) (Session, 
 	}
 	req := wire.LaunchRequest{Repo: dir, Agent: agent, InPlace: true, Title: "Enhance " + s.key, Key: key,
 		Prompt: s.prompt(set.Agents.IntakePrompt, vision)}
-	if err := e.o.Agents.Apply(&req, agent, s.key, s.title); err != nil {
+	vals, err := e.o.Agents.Prepare(agent, s.key, s.title)
+	if err != nil {
 		return Session{}, err
 	}
+	req.Env, req.EnvSecrets, req.DefinedAccount, req.Mode = vals.Env, vals.Secrets, vals.Account, vals.Mode
 	rec := review{Subject: s.id, Project: p.Summary.Identifier, Title: s.title, State: stateRunning, Original: s.body, At: e.now()}
 	if s.intake != nil {
 		rec.Intake = s.intake.ID

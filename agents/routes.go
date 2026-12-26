@@ -133,10 +133,10 @@ func (c *Catalog) testHere(ctx context.Context, name string, in wire.AgentTestRe
 		return wire.AgentTestResult{}, fmt.Errorf("This daemon is on %s, not on %s. %w", me, in.Machine, errElsewhere)
 	}
 	in.Machine = me
-	if c.starter == nil {
+	if c.run == nil {
 		return wire.AgentTestResult{}, errNoStarter
 	}
-	return c.Test(ctx, name, in, c.starter)
+	return c.Test(ctx, name, in)
 }
 
 func (c *Catalog) remove(self func() string) http.HandlerFunc {

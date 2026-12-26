@@ -3,11 +3,8 @@ package agents
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"regexp"
@@ -15,8 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/runtime"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/fleet"
 )
 
 const (
@@ -25,39 +23,53 @@ const (
 	// observedWait is how long a test waits for the link to the observed account after the turn.
 	observedWait = 3 * time.Second
 	testTextMax  = 200
+	// statusNotFound is the HTTP status of an agent that home does not have. Only the edges import net/http.
+	statusNotFound = 404
 )
 
-// Starter starts and stops a session on a runtime of this machine (*orders.Runner).
+// Starter runs the test session of an agent on this machine. cmd wires it to the order runner and the session book.
 type Starter interface {
-	Launch(ctx context.Context, rt string, o runtime.Order, r wire.LaunchRequest) (runtime.Started, error)
-	Stop(ctx context.Context, rt string, o runtime.Order, s wire.SessionRef) error
-}
-
-// Follower follows the sessions of this machine (*sessions.Book).
-type Follower interface {
-	Get(id string) (wire.DaemonSession, bool)
+	Start(ctx context.Context, t Trial) (Started, error)
+	Session(id string) (agent.Session, bool)
+	// Watch gives the id of each session that changes. The func ends the watch.
 	Watch() (<-chan string, func())
 }
 
-// HomeFinder tells where home is (group.Store). A member reads the agent from home.
-type HomeFinder interface {
+// Trial is the test session of an agent.
+type Trial struct {
+	Dir, Name, Title, Key                      string
+	CLI, Model, Effort, Profile, Account, Mode string
+	Prompt                                     string
+	Env                                        map[string]string
+	Secrets                                    map[string]agent.AgentSecretRef
+}
+
+// Started is a test session that runs.
+type Started struct {
+	ID     string
+	Reused bool // a test with this key runs now
+	Stop   func(context.Context) error
+}
+
+// Home tells where home is (*fleet.Roster). A member reads the agent from home.
+type Home interface {
 	MirrorHome() (base, token string, self bool)
 }
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
-// WithTests sets what Test needs: the starter, the book that follows the sessions and the finder of home.
-// kick asks for a new link of the sessions to their observed accounts. It can be nil, and so can home.
-func (c *Catalog) WithTests(run Starter, book Follower, home HomeFinder, kick func()) *Catalog {
-	c.starter, c.book, c.home, c.kick = run, book, home, kick
+// WithTests sets what Test needs. remote reads the agent from home. kick asks for a new link of the sessions to their
+// observed accounts. It can be nil, and so can home.
+func (c *Catalog) WithTests(run Starter, home Home, remote fleet.Remote, kick func()) *Catalog {
+	c.run, c.home, c.remote, c.kick = run, home, remote, kick
 	return c
 }
 
 // Test runs one short turn of the agent, with the env of its account, in a new folder on this machine. The session is
 // an oversire session with the key test:<name>. It stops at the end. A start that fails or a turn that does not end
 // gives a result with Error. An agent that is not there gives ErrNotFound. in.Machine is the machine of this daemon.
-func (c *Catalog) Test(ctx context.Context, name string, in wire.AgentTestRequest, run Starter) (wire.AgentTestResult, error) {
-	res := wire.AgentTestResult{Agent: name, Machine: in.Machine}
+func (c *Catalog) Test(ctx context.Context, name string, in agent.AgentTestRequest) (agent.AgentTestResult, error) {
+	res := agent.AgentTestResult{Agent: name, Machine: in.Machine}
 	d, err := c.agentOnHome(ctx, name)
 	if err != nil {
 		return res, err
@@ -69,8 +81,6 @@ func (c *Catalog) Test(ctx context.Context, name string, in wire.AgentTestReques
 		return res, invalid("The agent %s has no cli. Set the cli to test it.", name)
 	case len(d.RunsOn) > 0 && !slices.Contains(d.RunsOn, in.Machine):
 		return res, invalid("The agent %s runs on %s, not on %s.", name, strings.Join(d.RunsOn, ", "), in.Machine)
-	case c.book == nil:
-		return res, errors.New("This daemon cannot follow a session.")
 	}
 	dir, err := os.MkdirTemp("", "oversire-agent-test-")
 	if err != nil {
@@ -78,70 +88,66 @@ func (c *Catalog) Test(ctx context.Context, name string, in wire.AgentTestReques
 	}
 	defer os.RemoveAll(dir)
 
-	slug := strings.Trim(unsafeName.ReplaceAllString(name, "-"), "-")
-	slug = wire.Clip(cmp.Or(slug, "agent"), 100)
 	start := c.clock()
-	req := wire.LaunchRequest{Repo: dir, InPlace: true, Name: "test-" + slug, Title: "test · " + name, Key: "test:" + slug,
-		Agent: harness, Model: d.Model, Effort: d.Effort, Profile: name, DefinedAccount: d.Account, Prompt: testPrompt}
-	if in.Prompt != "" {
-		req.Prompt = in.Prompt
+	done := func(msg string) (agent.AgentTestResult, error) {
+		res.MS = int(c.clock().Sub(start).Milliseconds())
+		res.Error, res.OK = msg, msg == ""
+		return res, nil
 	}
-	if _, ok := wire.ModeFlags(harness, wire.ModePlan); ok {
-		req.Mode = string(wire.ModePlan)
-	}
-	req.Env, req.EnvSecrets = Env(map[string]string{"name": req.Name, "KEY": req.Key, "key": strings.ToLower(req.Key), "title": req.Title}, d)
-
-	done := func(r wire.AgentTestResult, msg string) (wire.AgentTestResult, error) {
-		r.MS = int(c.clock().Sub(start).Milliseconds())
-		r.Error, r.OK = msg, msg == ""
-		return r, nil
-	}
-	order := func(kind string) runtime.Order {
-		return runtime.Order{ID: "agent-test-" + kind + "-" + wire.RandomHex(8), ExpiresAt: c.clock().Add(2 * time.Minute)}
-	}
-	st, err := run.Launch(ctx, wire.RuntimeOversire, order("start"), req)
+	st, err := c.run.Start(ctx, trial(dir, name, in.Prompt, d))
 	if err != nil {
-		return done(res, err.Error())
+		return done(err.Error())
 	}
 	if st.Reused {
-		return done(res, "A test of the agent "+name+" runs now. Try again when it ends.")
+		return done("A test of the agent " + name + " runs now. Try again when it ends.")
 	}
 	defer func() {
 		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
-		_ = run.Stop(stop, wire.RuntimeOversire, order("stop"), st.Session)
+		_ = st.Stop(stop)
 	}()
-	id := cmp.Or(st.PaneKey, st.Session.ID)
-	s, msg := c.followTurn(ctx, id)
+	s, msg := c.followTurn(ctx, st.ID)
 	if msg != "" {
-		return done(res, msg)
+		return done(msg)
 	}
-	res.Model, res.Text = cmp.Or(s.Model, d.Model), wire.Clip(strings.TrimSpace(s.LastMessage), testTextMax)
-	res.Observed = c.observed(ctx, id)
-	return done(res, "")
+	res.Model, res.Text = cmp.Or(s.Model, d.Model), app.Clip(strings.TrimSpace(s.LastMessage), testTextMax)
+	res.Observed = c.observed(ctx, st.ID)
+	return done("")
+}
+
+// trial is the test session of the agent d in the folder dir. An empty prompt gets the default.
+func trial(dir, name, prompt string, d agent.AgentDef) Trial {
+	slug := strings.Trim(unsafeName.ReplaceAllString(name, "-"), "-")
+	slug = app.Clip(cmp.Or(slug, "agent"), 100)
+	t := Trial{Dir: dir, Name: "test-" + slug, Title: "test · " + name, Key: "test:" + slug,
+		CLI: d.CLI, Model: d.Model, Effort: d.Effort, Profile: name, Account: d.Account, Prompt: cmp.Or(prompt, testPrompt)}
+	if _, ok := agent.ModeFlags(d.CLI, agent.ModePlan); ok {
+		t.Mode = string(agent.ModePlan)
+	}
+	t.Env, t.Secrets = Env(map[string]string{"name": t.Name, "KEY": t.Key, "key": strings.ToLower(t.Key), "title": t.Title}, d)
+	return t
 }
 
 // followTurn waits until the session ends its first turn. msg is the reason when it does not.
-func (c *Catalog) followTurn(ctx context.Context, id string) (s wire.DaemonSession, msg string) {
-	changes, cancel := c.book.Watch()
+func (c *Catalog) followTurn(ctx context.Context, id string) (s agent.Session, msg string) {
+	changes, cancel := c.run.Watch()
 	defer cancel()
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
 	timeout := time.NewTimer(c.testWait)
 	defer timeout.Stop()
 	for {
-		s, _ = c.book.Get(id)
+		s, _ = c.run.Session(id)
 		switch {
-		case s.State == wire.PhaseFailed:
-			return s, "The session failed. " + wire.Clip(strings.TrimSpace(s.LastMessage), testTextMax)
-		case s.State == wire.PhaseLimited:
-			if s.Limit != nil && s.Limit.ResetsAt != nil {
-				return s, "Usage limit; resets at " + s.Limit.ResetsAt.Format(time.RFC3339)
-			}
+		case s.Turn == agent.TurnFailed:
+			return s, "The session failed. " + app.Clip(strings.TrimSpace(s.LastMessage), testTextMax)
+		case s.Turn == agent.TurnLimited && s.ResetsAt != nil:
+			return s, "Usage limit; resets at " + s.ResetsAt.Format(time.RFC3339)
+		case s.Turn == agent.TurnLimited:
 			return s, "Usage limit; reset time unknown"
-		case s.State == wire.PhaseWaiting && (s.Reason == wire.ReasonPermission || s.Reason == wire.ReasonQuestion):
+		case s.Turn == agent.TurnBlocked:
 			return s, "The agent waits for an answer, so the test cannot finish."
-		case (s.State == wire.PhaseDone || s.State == wire.PhaseWaiting && s.Reason == wire.ReasonTurnEnd) && s.LastMessage != "":
+		case s.Turn == agent.TurnEnded && s.LastMessage != "":
 			return s, ""
 		}
 		select {
@@ -158,13 +164,13 @@ func (c *Catalog) followTurn(ctx context.Context, id string) (s wire.DaemonSessi
 // observed gives the observed account that the session links to. It can be empty: the link comes a little later.
 func (c *Catalog) observed(ctx context.Context, id string) string {
 	if c.kick == nil {
-		s, _ := c.book.Get(id)
+		s, _ := c.run.Session(id)
 		return s.Account
 	}
 	c.kick()
 	until := time.Now().Add(observedWait)
 	for {
-		if s, _ := c.book.Get(id); s.Account != "" || !time.Now().Before(until) {
+		if s, _ := c.run.Session(id); s.Account != "" || !time.Now().Before(until) {
 			return s.Account
 		}
 		select {
@@ -176,7 +182,7 @@ func (c *Catalog) observed(ctx context.Context, id string) string {
 }
 
 // agentOnHome reads the agent from the store on this daemon when it is home, else from home.
-func (c *Catalog) agentOnHome(ctx context.Context, name string) (wire.AgentDef, error) {
+func (c *Catalog) agentOnHome(ctx context.Context, name string) (agent.AgentDef, error) {
 	base, token, self := "", "", true
 	if c.home != nil {
 		base, token, self = c.home.MirrorHome()
@@ -188,28 +194,24 @@ func (c *Catalog) agentOnHome(ctx context.Context, name string) (wire.AgentDef, 
 		}
 		return d, err
 	}
+	noRoute := errors.New("This daemon cannot reach home to read the agent.")
 	if base == "" || token == "" {
-		return wire.AgentDef{}, errors.New("This daemon cannot reach home to read the agent.")
+		return agent.AgentDef{}, noRoute
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/agents/"+url.PathEscape(name), nil)
-	if err != nil {
-		return wire.AgentDef{}, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
-	if err != nil {
-		return wire.AgentDef{}, errors.New("This daemon cannot reach home to read the agent.")
-	}
-	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	var v wire.AgentView
+	var v agent.AgentView
+	err := c.remote.Do(ctx, "GET", base+"/v1/agents/"+url.PathEscape(name), token, nil, &v)
+	answer, refused := errors.AsType[*fleet.RemoteError](err)
 	switch {
-	case resp.StatusCode == http.StatusNotFound:
-		return wire.AgentDef{}, refusal{ErrNotFound, fmt.Sprintf("No agent %s.", name)}
-	case resp.StatusCode != http.StatusOK:
-		return wire.AgentDef{}, fmt.Errorf("Home refused to give the agent %s: %d.", name, resp.StatusCode)
-	case json.Unmarshal(data, &v) != nil:
-		return wire.AgentDef{}, errors.New("Home gave an answer that is not valid.")
+	case err == nil:
+		return v.Def, nil
+	case refused && answer.Code == statusNotFound:
+		return agent.AgentDef{}, refusal{ErrNotFound, fmt.Sprintf("No agent %s.", name)}
+	case refused:
+		return agent.AgentDef{}, fmt.Errorf("Home refused to give the agent %s: %d.", name, answer.Code)
+	case errors.Is(err, fleet.ErrDown):
+		return agent.AgentDef{}, noRoute
+	case errors.Is(err, fleet.ErrBadAnswer):
+		return agent.AgentDef{}, errors.New("Home gave an answer that is not valid.")
 	}
-	return v.Def, nil
+	return agent.AgentDef{}, err
 }

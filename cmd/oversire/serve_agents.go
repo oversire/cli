@@ -118,9 +118,11 @@ func (c *cli) buildAgents(ctx context.Context, p *parts) error {
 	accDefs := agentaccount.NewDefs(oplog, secretValues, accLedger, capt, device, time.Now).WithChecks(accSecrets, accDesk, selfMachine)
 	accLedger.SetDefined(accDefs)
 	accSecrets.WithDefs(accDefs).WithQuotas(zai)
-	agentCatalog := agents.NewCatalog(oplog, accDefs, capt, device, time.Now).WithSessions(book).WithTests(runner, book, store, linker.Kick)
-	// A launch waits for home for this long.
-	secretEnv := agentsecret.NewEnv(store, secretHome, peer.New(&http.Client{Timeout: 15 * time.Second}))
+	// A launch and a test of an agent wait for home for this long.
+	homePeer := peer.New(&http.Client{Timeout: 15 * time.Second})
+	agentCatalog := agents.NewCatalog(oplog, accDefs, capt, device, time.Now).WithSessions(agentSessions{book}).
+		WithTests(agentStarter{runner, book}, store, homePeer, linker.Kick)
+	secretEnv := agentsecret.NewEnv(store, secretHome, homePeer)
 	secretEnv.Log = c.log
 	runner.WithEnv(launchEnv{secretEnv})
 	p.secretHome, p.accLedger, p.paceSettings, p.paceBook, p.accSecrets, p.accOutbox = secretHome, accLedger, paceSettings, paceBook, accSecrets, accOutbox

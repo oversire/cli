@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
@@ -32,7 +33,7 @@ type fakeEvents struct {
 	rows []wire.EventDraft
 }
 
-func (f *fakeEvents) AddFor(_ context.Context, _ wire.DaemonSession, d wire.EventDraft) {
+func (f *fakeEvents) Add(_ context.Context, d wire.EventDraft) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.rows = append(f.rows, d)
@@ -280,9 +281,9 @@ func TestCatalogRemove(t *testing.T) {
 	}
 }
 
-type fakeSessions []wire.DaemonSession
+type fakeSessions []agent.Session
 
-func (f fakeSessions) All() []wire.DaemonSession { return f }
+func (f fakeSessions) All() []agent.Session { return f }
 
 func TestCatalogListAndGet(t *testing.T) {
 	f := newFixture(t)
