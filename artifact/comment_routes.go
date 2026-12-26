@@ -159,7 +159,7 @@ func (h *Routes) webCommentAnchoredRoute(w http.ResponseWriter, r *http.Request)
 		server.WriteError(w, http.StatusBadRequest, fmt.Sprintf("artifact comment anchored: at most %d reports", maxReports))
 		return
 	}
-	if !hasVersion(rec, in.Version) {
+	if !rec.HasVersion(in.Version) {
 		writeWebShareError(w, app.Refuse(app.NotFound, "No version %d of %s.", in.Version, rec.Name))
 		return
 	}

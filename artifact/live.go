@@ -1,21 +1,16 @@
 package artifact
 
 import (
-	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
-	"errors"
-	"fmt"
-	"html"
-	"net/http"
-	"net/url"
-	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/trebi-ai/trebi-artifacts"
 	"github.com/trebi-ai/trebi-artifacts/live"
+
+	art "github.com/oversire/cli/internal/artifact"
 )
 
 // draftTick is the scan rate of the watcher of a draft.
@@ -52,11 +47,11 @@ func (s *Service) get(rec Record) *liveEntry {
 		return e
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	e := &liveEntry{hub: live.NewHub(s.draftDir(rec.ID)), cancel: cancel, id: rec.ID}
+	e := &liveEntry{hub: live.NewHub(s.DraftDir(rec.ID)), cancel: cancel, id: rec.ID}
 	s.hubs.entries[rec.ID] = e
 	// A stream that connects gets the last timeline first.
 	e.hub.SendTimeline(s.timeline(rec))
-	w := live.NewWatcher(s.draftDir(rec.ID), draftTick)
+	w := live.NewWatcher(s.DraftDir(rec.ID), draftTick)
 	changes := make(chan live.Change, 8)
 	go func() { _ = w.Run(ctx, changes) }()
 	go func() {
@@ -123,159 +118,75 @@ func (s *Service) draftChanged(e *liveEntry) {
 	}
 }
 
-// liveRoute sends the old live link to the stable link, which shows the newest state. The
-// query of the request stays. An unknown token is a 404.
-func (s *Service) liveRoute(w http.ResponseWriter, r *http.Request) {
-	token := r.PathValue("token")
-	if _, ok := s.book.ByToken(token); !ok || token == "" {
-		http.NotFound(w, r)
-		return
-	}
-	http.Redirect(w, r, (&url.URL{Path: "/artifacts/" + token, RawQuery: r.URL.RawQuery}).String(), http.StatusSeeOther)
+// PageView is what a host page shows. Draft frames the draft folder as version 1 of its id;
+// else the page shows version N (0 is the newest). Follow says that the page follows the newest
+// state, so the change stream patches it. A page that does not follow is a fixed view of one
+// version: it takes only the timeline events of the stream.
+type PageView struct {
+	N      int
+	Draft  bool
+	Follow bool
 }
 
-// stateRoute answers whether a draft still waits: its entry file is the starter, or the draft is
-// not valid. The waiting page reads it on each files event and loads again when the wait ends.
-func (s *Service) stateRoute(w http.ResponseWriter, r *http.Request) {
-	token := r.PathValue("token")
-	rec, ok := s.book.ByToken(token)
-	if !ok || token == "" {
-		http.NotFound(w, r)
-		return
+// HostPage gives the cap and the options of the host page of rec, with a new page key of DefaultLinkTTL.
+// An owner page gets the version picker with the timeline, the count of versions, and the change
+// stream when the draft folder exists. Its Export control takes the draft folder with ?draft=1, else
+// the version with ?v=<n>. viewer is "owner" for the pages of the owner, or the share viewer of a
+// share link (OVERSIRE-1005): a share page has no Share control, no picker and no stream, and its
+// export route is under /share/.
+func (s *Service) HostPage(ctx context.Context, rec Record, v PageView, viewer string) (hostCap string, opts artifacts.HostPageOptions, err error) {
+	n := v.N
+	if n == 0 {
+		n = rec.LatestVersion()
 	}
-	dir := s.draftDir(rec.ID)
-	if _, err := os.Stat(dir); err != nil {
-		http.NotFound(w, r)
-		return
+	base := "/artifacts/" + rec.LinkToken
+	id, state := rec.ID, artifacts.HostSaved
+	export := &artifacts.HostExport{URL: base + "/export?v=" + strconv.Itoa(n)}
+	if v.Draft {
+		id, state = rec.ID+art.DraftSuffix, artifacts.HostLive
+		export.URL = base + "/export?draft=1"
 	}
-	waiting := s.waiting(rec)
-	if !waiting {
-		_, err := artifacts.Check(r.Context(), os.DirFS(dir), artifacts.CheckOptions{})
-		var invalid *artifacts.InvalidError
-		waiting = errors.As(err, &invalid)
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	if r.Method != http.MethodHead {
-		_, _ = fmt.Fprintf(w, "{\"waiting\":%t}", waiting)
-	}
-}
-
-// eventsRoute serves the SSE stream of the draft of an artifact.
-func (s *Service) eventsRoute(w http.ResponseWriter, r *http.Request) {
-	token := r.PathValue("token")
-	rec, ok := s.book.ByToken(token)
-	if !ok || token == "" {
-		http.NotFound(w, r)
-		return
-	}
-	if _, err := os.Stat(s.draftDir(rec.ID)); err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	e := s.get(rec)
-	e.hub.ServeHTTP(w, r)
-	s.release(rec.ID)
-}
-
-// waitingPage answers the page that a viewer sees while a draft still shows its starter, or
-// before its first valid file lands. It listens to the change stream and loads again when the
-// state route says that the wait ended.
-func (s *Service) waitingPage(w http.ResponseWriter, r *http.Request, rec Record, token string) {
-	nonce := randomNonce()
-	reload := "/artifacts/" + token + "/events"
-	state := "/artifacts/" + token + "/state"
-	body := waitingHTML(html.EscapeString(titleOf(rec)), html.EscapeString(rec.Name), reload, state, nonce)
-	h := w.Header()
-	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Content-Security-Policy", fmt.Sprintf(
-		"default-src 'none'; script-src 'nonce-%s'; style-src 'unsafe-inline'; connect-src %s %s; img-src data:; base-uri 'none'; form-action 'none'", nonce, reload, state))
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Referrer-Policy", "no-referrer")
-	h.Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	if r.Method != http.MethodHead {
-		_, _ = w.Write([]byte(body))
-	}
-}
-
-func titleOf(rec Record) string {
-	if rec.Title != "" {
-		return rec.Title
-	}
-	return rec.Name
-}
-
-func randomNonce() string {
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		return "0000000000000000"
-	}
-	return hex.EncodeToString(b)
-}
-
-// stripImport removes each @import rule of a style sheet. The house style starts with a font
-// import that the waiting page cannot load.
-func stripImport(css []byte) []byte {
-	out := make([]byte, 0, len(css))
-	for len(css) > 0 {
-		i := bytes.Index(css, []byte("@import"))
-		if i < 0 {
-			return append(out, css...)
+	reload := ""
+	if viewer == "owner" {
+		if s.HasDraft(rec.ID) {
+			reload = base + "/events"
 		}
-		out = append(out, css[:i]...)
-		rest := css[i:]
-		j := bytes.IndexByte(rest, ';')
-		if j < 0 {
-			return out
-		}
-		css = rest[j+1:]
+	} else if share, ok := s.shares.ByID(strings.TrimPrefix(viewer, "share:")); ok {
+		// The export of a share page goes through the share link, not the owner link.
+		export.URL = "/share/" + share.Token + "/export?v=" + strconv.Itoa(n)
 	}
-	return out
+	if fsys := s.bundleFS(rec, n, v.Draft); fsys != nil {
+		export.Formats, _ = s.formatsOf(ctx, fsys)
+	}
+	l, err := s.host.Link(ctx, id, n, viewer, artifacts.DefaultLinkTTL)
+	if err != nil {
+		return "", opts, err
+	}
+	hostCap = strings.TrimSuffix(strings.TrimPrefix(l.HostURL, "/h/"), "/")
+	opts = artifacts.HostPageOptions{Bridge: "/bridge", Reload: reload, State: state, Of: len(rec.Versions), Export: export}
+	if viewer == "owner" {
+		// The owner page gets the version picker, the Share popover, the session chip and, on a
+		// canvas, a page or a doc, the comment layer. A React page has no picker, and a design
+		// system has no page to point at. A draft view has version 0: a state in progress.
+		tl := s.timeline(rec)
+		opts.Timeline, opts.Follow = &tl, v.Follow
+		opts.VersionURL, opts.LatestURL, opts.Snapshot = base+"/v/{n}", base, base+"/snapshot"
+		opts.Share = &artifacts.HostShare{URL: base + "/shares", Version: rec.LatestVersion(), Scopes: s.hostScopes()}
+		opts.Session = &artifacts.HostSession{URL: base + "/session"}
+		if rec.Kind != "react" && rec.Kind != KindDesignSystem {
+			opts.Comments = &artifacts.HostComments{URL: base + "/comments", Version: n, Crop: base + "/comments/{comment}/crop.png"}
+			if v.Draft {
+				opts.Comments.Version = 0
+			}
+		}
+	}
+	return hostCap, opts, nil
 }
 
-// waitingHTML gives the waiting view of a draft: the header of the host page, the chip that
-// says that the newest state is in progress, disabled Share and Export buttons, a spinner and
-// two lines of text. A hidden page closes its stream, because a browser permits six connections
-// to one host. The name and the title are HTML-escaped by the caller.
-func waitingHTML(title, name, reload, state, nonce string) string {
-	return `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark light">
-<title>Waiting · ` + title + `</title>
-<link rel="icon" type="image/svg+xml" href="` + artifacts.HostIcon(artifacts.HostWaiting) + `">
-<style>` + string(stripImport(houseCSS)) + `
-html, body { margin: 0; height: 100%; background: var(--t-background); color: var(--t-foreground); font: 13px/1.4 var(--t-font-sans, system-ui, sans-serif); }
-.bar { position: relative; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--t-border); font-size: 13px; }
-.bar h1 { margin: 0; font: 600 13px/1.4 var(--os-font-body, var(--t-font-sans, system-ui, sans-serif)); color: var(--t-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.chip { display: inline-flex; align-items: center; gap: 5px; padding: 1px 7px; border: 1px solid var(--t-border); border-radius: 999px; font-size: 12px; color: var(--t-muted-foreground); white-space: nowrap; }
-.chip .live { width: 7px; height: 7px; border-radius: 50%; background: var(--t-ok); }
-.spacer { flex: 1; }
-.btn { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 2px 10px; font: inherit; font-size: 13px; color: var(--t-foreground); background: none; border: 1px solid var(--t-border); border-radius: 6px; cursor: pointer; }
-.btn:disabled { opacity: .5; cursor: default; }
-.wait { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; }
-.wait .in { display: grid; justify-items: center; gap: 12px; max-width: 420px; }
-.spin { width: 18px; height: 18px; box-sizing: border-box; border: 2px solid var(--t-border); border-top-color: var(--t-primary); border-radius: 50%; animation: spin .8s linear infinite; }
-@keyframes spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
-.wait h2 { margin: 0; font: 600 var(--os-step-2, 1.25rem)/1.3 var(--os-font-head, var(--t-font-sans, system-ui, sans-serif)); }
-.wait p { margin: 0; color: var(--t-muted-foreground); font-size: 14px; }
-</style></head><body>
-<header class="bar">
-<h1>` + title + `</h1>
-<span class="chip"><span class="live" aria-hidden="true"></span>Latest · in progress</span>
-<span class="spacer"></span>
-<button class="btn" type="button" disabled title="Available after the first edit">Share</button>
-<button class="btn" type="button" disabled title="Available after the first edit">Export</button>
-</header>
-<main class="wait" role="status" aria-busy="true"><div class="in">
-<span class="spin" aria-hidden="true"></span>
-<h2>Waiting for the first edit</h2>
-<p>The agent is writing <b>` + name + `</b>. The page shows here as soon as it has content.</p>
-</div></main>
-<script nonce="` + nonce + `">let s=null;const check=async()=>{try{const r=await fetch("` + state + `",{cache:"no-store"});if((await r.json()).waiting===false)location.reload();}catch{}};
-const follow=()=>{s?.close();s=null;if(document.hidden)return;s=new EventSource("` + reload + `");s.addEventListener("files",check);check();};
-document.addEventListener("visibilitychange",follow);follow();</script>
-</body></html>`
+// Host gives the page host of the library.
+func (s *Service) Host() *artifacts.Host { return s.host }
+
+// DraftStream gives the stream of the draft of rec. The caller calls release when its viewer left.
+func (s *Service) DraftStream(rec Record) (hub *live.Hub, release func()) {
+	return s.get(rec).hub, func() { s.release(rec.ID) }
 }

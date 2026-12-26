@@ -44,7 +44,7 @@ func feedbackMessage(rec Record, b artifacts.Batch, list []artifacts.Comment) (s
 		fmt.Fprintf(&m, "Note: %s\n", wire.ClipWithEllipsis(b.Note, maxFeedbackText))
 	}
 	tail := fmt.Sprintf("Crops: oversire artifact feedback show %s --crops\nAnswer: oversire artifact comment reply <c> \"<text>\" [--addressed v%d]",
-		b.ID, latestVersion(rec)+1)
+		b.ID, rec.LatestVersion()+1)
 	var ids []string
 	for i, com := range list {
 		block := fmt.Sprintf("%s %s\n%s\n", com.ID, wire.ClipWithEllipsis(anchorLine(com.Anchor), maxFeedbackText), wire.ClipWithEllipsis(com.Text, maxFeedbackText))

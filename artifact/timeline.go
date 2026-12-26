@@ -162,7 +162,7 @@ func (s *Service) changedSince(rec Record, dir string) ([]string, error) {
 		return nil, err
 	}
 	then := map[string]string{}
-	if n := latestVersion(rec); n > 0 {
+	if n := rec.LatestVersion(); n > 0 {
 		if then, err = s.sums.saved(s.versionPath(rec, n)); err != nil {
 			return nil, err
 		}
@@ -178,8 +178,8 @@ func (s *Service) timeline(rec Record) artifacts.HostTimeline {
 		t.Versions = append(t.Versions, artifacts.HostVersion{N: v.N, At: v.At, By: v.By, Label: v.Label})
 	}
 	slices.SortFunc(t.Versions, func(a, b artifacts.HostVersion) int { return cmp.Compare(b.N, a.N) })
-	if s.hasDraft(rec.ID) {
-		if changed, err := s.changedSince(rec, s.draftDir(rec.ID)); err == nil {
+	if s.HasDraft(rec.ID) {
+		if changed, err := s.changedSince(rec, s.DraftDir(rec.ID)); err == nil {
 			t.Changed = len(changed)
 		}
 	}
@@ -207,13 +207,13 @@ func (s *Service) snapshot(ctx context.Context, ref string, by Actor) (wire.Arti
 	if !ok {
 		return wire.ArtifactAnswer{}, app.Refuse(app.NotFound, "No artifact %s.", ref)
 	}
-	if !s.hasDraft(rec.ID) {
+	if !s.HasDraft(rec.ID) {
 		return wire.ArtifactAnswer{}, app.Refuse(app.Invalid, "The artifact has no draft.")
 	}
-	if s.waiting(rec) {
+	if s.Waiting(rec) {
 		return wire.ArtifactAnswer{}, app.Refuse(app.Invalid, "The draft has no content yet.")
 	}
-	dir := s.draftDir(rec.ID)
+	dir := s.DraftDir(rec.ID)
 	rep, err := artifacts.Check(ctx, os.DirFS(dir), artifacts.CheckOptions{MaxBytes: s.max})
 	if err != nil {
 		var limit *artifacts.LimitError
@@ -228,7 +228,7 @@ func (s *Service) snapshot(ctx context.Context, ref string, by Actor) (wire.Arti
 			return wire.ArtifactAnswer{}, app.Refuse(app.Invalid, "%s", &artifacts.InvalidError{Fields: errs})
 		}
 	}
-	n := latestVersion(rec)
+	n := rec.LatestVersion()
 	if changed, err := s.changedSince(rec, dir); err == nil && len(changed) == 0 {
 		return wire.ArtifactAnswer{
 			Artifact: s.row(rec), Version: n, Next: wire.ArtifactNext{Next: "done", Link: s.versionLink(rec.LinkToken, n)}, Unchanged: true,

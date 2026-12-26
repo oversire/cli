@@ -129,7 +129,7 @@ func TestPutKeepsSystemKind(t *testing.T) {
 	e := newEnv(t, 0)
 	rec := designSystem(t, e, "acme-ds")
 	// The second put changes a file, so it makes v2.
-	draftWrite(t, e.svc.draftDir(rec.ID), "README.md", "# acme-ds\n\nSecond version.\n")
+	draftWrite(t, e.svc.DraftDir(rec.ID), "README.md", "# acme-ds\n\nSecond version.\n")
 	ans := e.put(wire.ArtifactPut{ID: rec.ID, Agent: "claude"})
 	if ans.Version != 2 || ans.Artifact.Kind != "design-system" {
 		t.Fatalf("second put: %+v", ans.Artifact)
@@ -197,7 +197,7 @@ func TestInstallTwiceReplaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	// v2 of the system changes its README.
-	if err := os.WriteFile(filepath.Join(e.svc.draftDir(sys.ID), "README.md"), []byte("# acme-ds v2\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(e.svc.DraftDir(sys.ID), "README.md"), []byte("# acme-ds v2\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if ans := e.put(wire.ArtifactPut{ID: sys.ID, Agent: "claude"}); ans.Version != 2 {

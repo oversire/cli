@@ -22,10 +22,10 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// waiting reports whether the draft still shows its starter: New recorded the sum of the entry
+// Waiting reports whether the draft still shows its starter: New recorded the sum of the entry
 // file, and that file has not changed. A missing entry file also waits. A record with no starter
 // (an old record, a design system) never waits.
-func (s *Service) waiting(rec Record) bool {
+func (s *Service) Waiting(rec Record) bool {
 	if rec.Starter == "" {
 		return false
 	}
@@ -33,7 +33,7 @@ func (s *Service) waiting(rec Record) bool {
 	if !ok || entry == "" || sum == "" {
 		return false
 	}
-	raw, err := os.ReadFile(filepath.Join(s.draftDir(rec.ID), entry))
+	raw, err := os.ReadFile(filepath.Join(s.DraftDir(rec.ID), entry))
 	if err != nil {
 		return true
 	}
@@ -41,8 +41,8 @@ func (s *Service) waiting(rec Record) bool {
 	return hex.EncodeToString(got[:]) == sum
 }
 
-// draftDir gives the folder of the draft of an artifact: <root>/drafts/<id>.
-func (s *Service) draftDir(id string) string {
+// DraftDir gives the folder of the draft of an artifact: <root>/drafts/<id>.
+func (s *Service) DraftDir(id string) string {
 	return filepath.Join(s.root, "drafts", id)
 }
 
@@ -165,16 +165,16 @@ func (d *DraftStore) SaveBuild(ctx context.Context, id string, n int, b artifact
 	return d.Store.SaveBuild(ctx, id, n, b)
 }
 
-// hasDraft tells if the draft folder of an artifact exists.
-func (s *Service) hasDraft(id string) bool {
-	info, err := os.Stat(s.draftDir(id))
+// HasDraft tells if the draft folder of an artifact exists.
+func (s *Service) HasDraft(id string) bool {
+	info, err := os.Stat(s.DraftDir(id))
 	return err == nil && info.IsDir()
 }
 
 // draftInfo gives the state of the draft folder of an artifact: the count, the size and the
 // newest mtime of its files. It gives nil for an empty or absent folder.
 func (s *Service) draftInfo(id string) *wire.ArtifactDraft {
-	dir := s.draftDir(id)
+	dir := s.DraftDir(id)
 	var out *wire.ArtifactDraft
 	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -217,7 +217,7 @@ func (s *Service) New(ctx context.Context, in wire.ArtifactNew) (wire.ArtifactCr
 	if err != nil {
 		return wire.ArtifactCreated{}, err
 	}
-	dir := s.draftDir(rec.ID)
+	dir := s.DraftDir(rec.ID)
 	if err := newDraft(&rec, dir, in); err != nil {
 		return wire.ArtifactCreated{}, err
 	}
@@ -339,7 +339,7 @@ func (s *Service) replaceDraft(id string, n int) error {
 		return nil
 	}
 	src := filepath.Join(s.store.storeDir, id, strconv.Itoa(n))
-	dst := s.draftDir(id)
+	dst := s.DraftDir(id)
 	if _, err := os.Stat(src); err != nil {
 		return err
 	}

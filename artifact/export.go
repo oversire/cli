@@ -132,9 +132,9 @@ func (s *Service) holdRenderer(ctx context.Context) (artifacts.Renderer, error) 
 func (s *Service) exportSource(rec Record, in wire.ArtifactExport) (exportSource, error) {
 	n := in.Version
 	if n == 0 {
-		n = latestVersion(rec)
+		n = rec.LatestVersion()
 	}
-	if !in.Draft && (n == 0 || !hasVersion(rec, n)) {
+	if !in.Draft && (n == 0 || !rec.HasVersion(n)) {
 		return exportSource{}, app.Refuse(app.NotFound, "No version %d of %s.", n, rec.Name)
 	}
 	src := exportSource{n: n, draft: in.Draft}
@@ -156,10 +156,10 @@ func (s *Service) exportSource(rec Record, in wire.ArtifactExport) (exportSource
 // It gives nil when they are not on this machine.
 func (s *Service) bundleFS(rec Record, n int, draft bool) fs.FS {
 	if draft {
-		if !s.hasDraft(rec.ID) {
+		if !s.HasDraft(rec.ID) {
 			return nil
 		}
-		return os.DirFS(s.draftDir(rec.ID))
+		return os.DirFS(s.DraftDir(rec.ID))
 	}
 	fsys, err := s.store.FS(rec.ID, n)
 	if err != nil {
@@ -180,7 +180,7 @@ func (s *Service) formatsOf(ctx context.Context, fsys fs.FS) ([]artifacts.Export
 // exportFormats gives the formats of the export of an artifact as the app sees them: the ones
 // of its latest version, else of its draft. A bundle that does not check gives no format.
 func (s *Service) exportFormats(rec Record) []wire.ArtifactExportFormat {
-	n := latestVersion(rec)
+	n := rec.LatestVersion()
 	fsys := s.bundleFS(rec, n, n == 0)
 	if fsys == nil {
 		return nil
@@ -196,8 +196,8 @@ func (s *Service) exportFormats(rec Record) []wire.ArtifactExportFormat {
 	return out
 }
 
-// latestVersion gives the number of the newest saved version of a record, or 0.
-func latestVersion(rec Record) int {
+// LatestVersion gives the number of the newest saved version of a record, or 0.
+func (rec Record) LatestVersion() int {
 	n := 0
 	for _, v := range rec.Versions {
 		if v.N > n {
@@ -205,6 +205,11 @@ func latestVersion(rec Record) int {
 		}
 	}
 	return n
+}
+
+// HasVersion tells if the record has the saved version n.
+func (rec Record) HasVersion(n int) bool {
+	return slices.ContainsFunc(rec.Versions, func(v wire.ArtifactVersion) bool { return v.N == n })
 }
 
 // joinFormats lists formats for a message: pdf, png and html.

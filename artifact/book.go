@@ -90,7 +90,7 @@ func (rec *Record) setSession(v *wire.ArtifactSession, by, cause string, now tim
 	rec.Session = nil
 	if v != nil {
 		rec.Session = &SessionLink{Session: v.ID, HarnessSession: v.HarnessSession, Harness: v.Harness, Runtime: v.Runtime,
-			Title: v.Title, Folder: v.Folder, Version: latestVersion(*rec), At: now, By: by, Cause: cause}
+			Title: v.Title, Folder: v.Folder, Version: rec.LatestVersion(), At: now, By: by, Cause: cause}
 	}
 	return old
 }

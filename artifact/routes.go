@@ -9,7 +9,6 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
-	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -344,12 +343,12 @@ func (s *Service) targetsPut(w http.ResponseWriter, r *http.Request) {
 func (s *Service) Web() http.Handler {
 	h := NewRoutes(s)
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /artifacts/{token}", s.stableRoute)
-	mux.HandleFunc("GET /artifacts/{token}/v/{n}", s.versionRoute)
-	mux.HandleFunc("GET /artifacts/{token}/live", s.liveRoute)
+	mux.HandleFunc("GET /artifacts/{token}", h.stableRoute)
+	mux.HandleFunc("GET /artifacts/{token}/v/{n}", h.versionRoute)
+	mux.HandleFunc("GET /artifacts/{token}/live", h.liveRoute)
 	mux.HandleFunc("GET /artifacts/{token}/export", s.webExportRoute)
-	mux.HandleFunc("GET /artifacts/{token}/state", s.stateRoute)
-	mux.HandleFunc("GET /artifacts/{token}/events", s.eventsRoute)
+	mux.HandleFunc("GET /artifacts/{token}/state", h.stateRoute)
+	mux.HandleFunc("GET /artifacts/{token}/events", h.eventsRoute)
 	mux.HandleFunc("GET /artifacts/{token}/shares", s.webSharesRoute)
 	mux.HandleFunc("POST /artifacts/{token}/shares", s.webShareNewRoute)
 	mux.HandleFunc("POST /artifacts/{token}/shares/{share}/revoke", s.webShareRevokeRoute)
@@ -366,7 +365,7 @@ func (s *Service) Web() http.Handler {
 	mux.HandleFunc("POST /artifacts/{token}/comments/{comment}/delete", h.webCommentRoute)
 	mux.HandleFunc("POST /artifacts/{token}/comments/{comment}/resolve", h.webCommentRoute)
 	mux.HandleFunc("GET /artifacts/{token}/comments/{comment}/crop.png", h.webCropRoute)
-	mux.HandleFunc("GET /artifact-snapshots/{key}", s.snapshots.route)
+	mux.HandleFunc("GET /artifact-snapshots/{key}", h.domCopyRoute)
 	mux.HandleFunc("GET /share/{token}", s.shareRoute)
 	mux.HandleFunc("GET /share/{token}/export", s.shareExportRoute)
 	host := s.host.Handler()
@@ -443,139 +442,4 @@ func hostSessionLink(v wire.ArtifactSessionLink) artifacts.HostSessionLink {
 
 func hostAgentSession(v wire.ArtifactSession) artifacts.HostAgentSession {
 	return artifacts.HostAgentSession{ID: v.ID, Agent: v.Harness, Title: v.Title, Folder: v.Folder, LastTurn: v.LastTurn}
-}
-
-// pageView is what a host page shows. Draft frames the draft folder as version 1 of its id;
-// else the page shows version N (0 is the newest). Follow says that the page follows the newest
-// state, so the change stream patches it. A page that does not follow is a fixed view of one
-// version: it takes only the timeline events of the stream.
-type pageView struct {
-	N      int
-	Draft  bool
-	Follow bool
-}
-
-// servePage serves the host page in place: the address bar keeps its link, and each load makes
-// a new page key of DefaultLinkTTL. An owner page gets the version picker with the timeline,
-// the count of versions, and the change stream when the draft folder exists. Its Export control
-// takes the draft folder with ?draft=1, else the version with ?v=<n>. viewer is "owner" for the
-// pages of the owner, or the share viewer of a share link (OVERSIRE-1005): a share page has no
-// Share control, no picker and no stream, and its export route is under /share/.
-func (s *Service) servePage(w http.ResponseWriter, r *http.Request, rec Record, v pageView, viewer string) error {
-	n := v.N
-	if n == 0 {
-		n = latestVersion(rec)
-	}
-	base := "/artifacts/" + rec.LinkToken
-	id, state := rec.ID, artifacts.HostSaved
-	export := &artifacts.HostExport{URL: base + "/export?v=" + strconv.Itoa(n)}
-	if v.Draft {
-		id, state = rec.ID+art.DraftSuffix, artifacts.HostLive
-		export.URL = base + "/export?draft=1"
-	}
-	reload := ""
-	if viewer == "owner" {
-		if s.hasDraft(rec.ID) {
-			reload = base + "/events"
-		}
-	} else if share, ok := s.shares.ByID(strings.TrimPrefix(viewer, "share:")); ok {
-		// The export of a share page goes through the share link, not the owner link.
-		export.URL = "/share/" + share.Token + "/export?v=" + strconv.Itoa(n)
-	}
-	if fsys := s.bundleFS(rec, n, v.Draft); fsys != nil {
-		export.Formats, _ = s.formatsOf(r.Context(), fsys)
-	}
-	l, err := s.host.Link(r.Context(), id, n, viewer, artifacts.DefaultLinkTTL)
-	if err != nil {
-		return err
-	}
-	cap := strings.TrimSuffix(strings.TrimPrefix(l.HostURL, "/h/"), "/")
-	// A reload makes a new cap, so no cache may keep the page of an old cap.
-	w.Header().Set("Cache-Control", "no-store")
-	opts := artifacts.HostPageOptions{Bridge: "/bridge", Reload: reload, State: state, Of: len(rec.Versions), Export: export}
-	if viewer == "owner" {
-		// The owner page gets the version picker, the Share popover, the session chip and, on a
-		// canvas, a page or a doc, the comment layer. A React page has no picker, and a design
-		// system has no page to point at. A draft view has version 0: a state in progress.
-		tl := s.timeline(rec)
-		opts.Timeline, opts.Follow = &tl, v.Follow
-		opts.VersionURL, opts.LatestURL, opts.Snapshot = base+"/v/{n}", base, base+"/snapshot"
-		opts.Share = &artifacts.HostShare{URL: base + "/shares", Version: latestVersion(rec), Scopes: s.hostScopes()}
-		opts.Session = &artifacts.HostSession{URL: base + "/session"}
-		if rec.Kind != "react" && rec.Kind != KindDesignSystem {
-			opts.Comments = &artifacts.HostComments{URL: base + "/comments", Version: n, Crop: base + "/comments/{comment}/crop.png"}
-			if v.Draft {
-				opts.Comments.Version = 0
-			}
-		}
-	}
-	return s.host.ServeHost(w, r, cap, opts)
-}
-
-// stableRoute serves the newest state in place, so the address bar keeps the stable link. A
-// valid draft gives the follow page. A draft that waits for its first edit gives the waiting
-// page. A draft that is not a bundle gives the waiting page before the first version, then the
-// fixed view of the newest version. A record with no draft folder follows its newest version,
-// with no stream.
-func (s *Service) stableRoute(w http.ResponseWriter, r *http.Request) {
-	token := r.PathValue("token")
-	rec, ok := s.book.ByToken(token)
-	if !ok || token == "" {
-		http.NotFound(w, r)
-		return
-	}
-	newest := latestVersion(rec)
-	if !s.hasDraft(rec.ID) {
-		if err := s.servePage(w, r, rec, pageView{N: newest, Follow: true}, "owner"); err != nil {
-			http.NotFound(w, r)
-		}
-		return
-	}
-	if s.waiting(rec) {
-		s.waitingPage(w, r, rec, token)
-		return
-	}
-	err := s.servePage(w, r, rec, pageView{N: 1, Draft: true, Follow: true}, "owner")
-	if err == nil {
-		return
-	}
-	var invalid *artifacts.InvalidError
-	if !errors.As(err, &invalid) {
-		http.Error(w, "the draft could not be read", http.StatusNotFound)
-		return
-	}
-	if newest == 0 {
-		s.waitingPage(w, r, rec, token)
-		return
-	}
-	if err := s.servePage(w, r, rec, pageView{N: newest}, "owner"); err != nil {
-		http.NotFound(w, r)
-	}
-}
-
-// versionRoute serves the host page of version n of an artifact in place: a fixed view.
-func (s *Service) versionRoute(w http.ResponseWriter, r *http.Request) {
-	token, raw := r.PathValue("token"), r.PathValue("n")
-	rec, ok := s.book.ByToken(token)
-	if !ok || token == "" {
-		http.NotFound(w, r)
-		return
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n < 1 || !hasVersion(rec, n) {
-		http.NotFound(w, r)
-		return
-	}
-	if err := s.servePage(w, r, rec, pageView{N: n}, "owner"); err != nil {
-		http.NotFound(w, r)
-	}
-}
-
-func hasVersion(rec Record, n int) bool {
-	for _, v := range rec.Versions {
-		if v.N == n {
-			return true
-		}
-	}
-	return false
 }

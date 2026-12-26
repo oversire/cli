@@ -316,7 +316,7 @@ func (s *Service) Put(ctx context.Context, in wire.ArtifactPut) (wire.ArtifactAn
 	}
 	call.unchanged = s.sameFiles(call.rec, call.in.Dir)
 	now := s.now().UTC()
-	call.version = latestVersion(call.rec)
+	call.version = call.rec.LatestVersion()
 	if !call.unchanged {
 		if err := s.saveVersion(ctx, call, now); err != nil {
 			return wire.ArtifactAnswer{}, err
@@ -409,7 +409,7 @@ func (s *Service) checkPut(ctx context.Context, in wire.ArtifactPut) (*putCall, 
 		if !ok {
 			return nil, app.Refuse(app.NotFound, "No artifact %s.", putRef(in))
 		}
-		in.Dir = s.draftDir(rec.ID)
+		in.Dir = s.DraftDir(rec.ID)
 	}
 	if !filepath.IsAbs(in.Dir) {
 		return nil, app.Refuse(app.Invalid, "The folder %q is not an absolute path on this machine.", in.Dir)
@@ -822,12 +822,12 @@ func (s *Service) Comments(ref string, args artifacts.CommentsListArgs, in int) 
 		return artifacts.CommentsListResult{}, app.Refuse(app.NotFound, "No artifact %s.", ref)
 	}
 	for _, n := range []int{args.Version, in} {
-		if n != 0 && !hasVersion(rec, n) {
+		if n != 0 && !rec.HasVersion(n) {
 			return artifacts.CommentsListResult{}, app.Refuse(app.NotFound, "No version %d of %s.", n, rec.Name)
 		}
 	}
 	ctx := context.Background()
-	list, err := s.comments.ListIn(ctx, rec.ID, args.Version, args, cmp.Or(in, latestVersion(rec)))
+	list, err := s.comments.ListIn(ctx, rec.ID, args.Version, args, cmp.Or(in, rec.LatestVersion()))
 	if err != nil {
 		return artifacts.CommentsListResult{}, err
 	}
@@ -867,11 +867,11 @@ func (s *Service) AddComment(ctx context.Context, ref string, in artifacts.Comme
 		return artifacts.Comment{}, app.Refuse(app.NotFound, "No artifact %s.", ref)
 	}
 	if in.Version == 0 {
-		if in.Version = latestVersion(rec); in.Version == 0 {
+		if in.Version = rec.LatestVersion(); in.Version == 0 {
 			return artifacts.Comment{}, app.Refuse(app.Invalid, "Save a version of %s first.", rec.Name)
 		}
 	}
-	if !hasVersion(rec, in.Version) {
+	if !rec.HasVersion(in.Version) {
 		return artifacts.Comment{}, app.Refuse(app.NotFound, "No version %d of %s.", in.Version, rec.Name)
 	}
 	if board := in.Anchor.Board; in.ParentID == "" && board != "" {
@@ -892,7 +892,7 @@ func (s *Service) ReplyComment(ctx context.Context, comment string, in wire.Arti
 			return artifacts.Comment{}, err
 		}
 		rec, ok := s.book.Get(root.ArtifactID)
-		if !ok || !hasVersion(rec, in.Addressed) {
+		if !ok || !rec.HasVersion(in.Addressed) {
 			return artifacts.Comment{}, app.Refuse(app.NotFound, "No version %d of %s.", in.Addressed, rec.Name)
 		}
 	}
@@ -1135,7 +1135,7 @@ func (s *Service) row(rec Record) wire.ArtifactRow {
 		Session: &link,
 	}
 	row.Draft = s.draftInfo(rec.ID)
-	if s.hasDraft(rec.ID) {
+	if s.HasDraft(rec.ID) {
 		// The stable link shows the newest state, so it is also the link of the draft.
 		row.Live = s.stableLocal(rec)
 	}

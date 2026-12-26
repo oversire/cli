@@ -123,8 +123,8 @@ func systemFolder(sys Record) string { return "ds/" + sys.Name }
 // copySystem copies the files of version n of the system into ds/<name> of the draft of the artifact, through a
 // temporary folder and a rename, so an older copy goes away as a whole.
 func (s *Service) copySystem(ctx context.Context, rec, sys Record, n int) error {
-	ds := filepath.Join(s.draftDir(rec.ID), "ds")
-	dir := filepath.Join(s.draftDir(rec.ID), systemFolder(sys))
+	ds := filepath.Join(s.DraftDir(rec.ID), "ds")
+	dir := filepath.Join(s.DraftDir(rec.ID), systemFolder(sys))
 	if err := os.MkdirAll(ds, 0o700); err != nil {
 		return err
 	}
@@ -178,7 +178,7 @@ type canvasSystem struct {
 // the entry of the same id. Each other key stays. It writes the file through a temporary file and a rename. A draft
 // with no canvas.json stays as it is.
 func (s *Service) mergeCanvasSystems(rec, sys Record, n int) error {
-	path := filepath.Join(s.draftDir(rec.ID), "canvas.json")
+	path := filepath.Join(s.DraftDir(rec.ID), "canvas.json")
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil

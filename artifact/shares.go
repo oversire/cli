@@ -294,7 +294,7 @@ func (s *Service) MakeShareLink(ctx context.Context, ref string, in wire.Artifac
 	if info := sc.Info(); !info.Available {
 		return wire.ArtifactShare{}, false, app.Refuse(app.Unavailable, "%s", info.Reason)
 	}
-	if in.Version != 0 && !hasVersion(rec, in.Version) {
+	if in.Version != 0 && !rec.HasVersion(in.Version) {
 		return wire.ArtifactShare{}, false, app.Refuse(app.NotFound, "No version %d of %s.", in.Version, rec.Name)
 	}
 	share, made, err := s.shares.Make(rec.ID, in, actor.Name)
@@ -511,13 +511,13 @@ func (s *Service) shareRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	n := share.Version
 	if n == 0 {
-		n = latestVersion(rec)
+		n = rec.LatestVersion()
 	}
-	if n == 0 || !hasVersion(rec, n) {
+	if n == 0 || !rec.HasVersion(n) {
 		shareGone(w, http.StatusNotFound, "This link is not valid.", "The version of the share is gone.")
 		return
 	}
-	if err := s.servePage(w, r, rec, pageView{N: n}, artifacts.ShareViewer(share.ID)); err != nil {
+	if err := NewRoutes(s).servePage(w, r, rec, PageView{N: n}, artifacts.ShareViewer(share.ID)); err != nil {
 		shareGone(w, http.StatusNotFound, "This link is not valid.", "The page of the share could not be read.")
 	}
 }
