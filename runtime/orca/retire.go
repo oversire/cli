@@ -7,7 +7,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 // coordinatorTitle names the terminal of the old Orca orchestration coordinator (before OVERSIRE-322).
@@ -30,7 +30,7 @@ func (o *Orca) RetireWorkers(ctx context.Context, journal string, log *slog.Logg
 			if e.Handle.Terminal == "" || (len(e.Settled) > 0 && string(e.Settled) != "null") {
 				continue
 			}
-			err := o.Stop(ctx, wire.SessionRef{ID: e.Handle.Terminal})
+			err := o.Stop(ctx, session.SessionRef{ID: e.Handle.Terminal})
 			if gone(err) {
 				err = nil
 			}
@@ -53,7 +53,7 @@ func (o *Orca) RetireWorkers(ctx context.Context, journal string, log *slog.Logg
 	}
 	for _, t := range list.Terminals {
 		if t.Title == coordinatorTitle && !t.Orphaned {
-			err := o.Stop(ctx, wire.SessionRef{ID: t.Handle})
+			err := o.Stop(ctx, session.SessionRef{ID: t.Handle})
 			log.Info("retire worker: close coordinator", "terminal", t.Handle, "err", err)
 		}
 	}

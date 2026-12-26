@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"maps"
 	"os"
-	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
@@ -23,9 +22,11 @@ import (
 	vorca "github.com/trebi-ai/agent-visor/backend/orca"
 	agentwire "github.com/trebi-ai/agent-wire"
 
+	agentdef "github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/digest"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 const (
@@ -51,11 +52,11 @@ type Error struct {
 func (e *Error) Error() string { return e.Message + " (" + e.Code + ")" }
 
 // FindCLI gives the Orca CLI of the app on macOS, else orca on PATH. ok is false when there is none.
-func FindCLI() (path string, ok bool) {
+func FindCLI(lookPath func(string) (string, error)) (path string, ok bool) {
 	if st, err := os.Stat(MacPath); err == nil && !st.IsDir() {
 		return MacPath, true
 	}
-	p, err := exec.LookPath("orca")
+	p, err := lookPath("orca")
 	return p, err == nil
 }
 
@@ -112,8 +113,8 @@ type Orca struct {
 	slots chan struct{}             // the Orca processes that run now
 	reads *runtime.Shared[[]string] // the screen of each terminal, for readShare
 	// agents and models keep the agent kinds of Orca and the models of each (agent, repo) for 10 minutes.
-	agents *runtime.Shared[[]wire.RuntimeAgent]
-	models *runtime.Shared[wire.AgentModels]
+	agents *runtime.Shared[[]session.RuntimeAgent]
+	models *runtime.Shared[agentdef.AgentModels]
 
 	scripts string // the folder of the start scripts with no visor (WithStartScripts)
 }
@@ -130,8 +131,8 @@ func New(exe string, run Runner) *Orca {
 	o.cli = vorca.NewCLI(exe, visorRunner{o})
 	now := func() time.Time { return o.now() }
 	o.reads = runtime.NewShared[[]string](readShare, 30*time.Second, false, now)
-	o.agents = runtime.NewShared[[]wire.RuntimeAgent](agentsTTL, agentsWait, false, now)
-	o.models = runtime.NewShared[wire.AgentModels](agentsTTL, modelsWait, true, now)
+	o.agents = runtime.NewShared[[]session.RuntimeAgent](agentsTTL, agentsWait, false, now)
+	o.models = runtime.NewShared[agentdef.AgentModels](agentsTTL, modelsWait, true, now)
 	return o
 }
 
@@ -183,7 +184,7 @@ func (o *Orca) ID() string { return ID }
 // starts in WorkDir, else in Repo.
 // With RuntimeAgent, the agent kind of Orca starts through planAgent: in a pane when the driver can give
 // it its model, else in its own tab through launchAgent, and the note says why.
-func (o *Orca) Launch(ctx context.Context, _ runtime.Order, r wire.LaunchRequest) (runtime.Started, error) {
+func (o *Orca) Launch(ctx context.Context, _ runtime.Order, r session.LaunchRequest) (runtime.Started, error) {
 	var none runtime.Started
 	name := r.WorkspaceName()
 	if r.InPlace {
@@ -263,7 +264,7 @@ func (o *Orca) Launch(ctx context.Context, _ runtime.Order, r wire.LaunchRequest
 			return none, err
 		}
 	}
-	ref := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: ID, ID: account}, ID: t.Worktree}, ID: t.Handle}
+	ref := session.SessionRef{Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: ID, ID: account}, ID: t.Worktree}, ID: t.Handle}
 	if err := o.waitIdle(ctx, t.Handle, name); err != nil {
 		return none, o.abandon(ctx, t.Handle, err)
 	}
@@ -284,14 +285,14 @@ const launchWait = 120 * time.Second
 
 // launchAgent starts an agent kind of Orca in its own tab: the fall back of a start that the driver cannot
 // run in a pane. The tab gets the title. The tab book does not know the tab.
-func (o *Orca) launchAgent(ctx context.Context, r wire.LaunchRequest, title string) (runtime.Started, error) {
+func (o *Orca) launchAgent(ctx context.Context, r session.LaunchRequest, title string) (runtime.Started, error) {
 	var none runtime.Started
 	id := r.RuntimeAgent
 	installed, err := o.Agents(ctx)
 	if err != nil {
 		return none, err
 	}
-	if !slices.ContainsFunc(installed, func(a wire.RuntimeAgent) bool { return a.ID == id }) {
+	if !slices.ContainsFunc(installed, func(a session.RuntimeAgent) bool { return a.ID == id }) {
 		return none, &Error{Code: "agent_not_installed", Message: "Orca does not list the agent " + id + "."}
 	}
 	sel, err := o.agentWorkspace(ctx, r, r.WorkspaceName())
@@ -338,7 +339,7 @@ func (o *Orca) launchAgent(ctx context.Context, r wire.LaunchRequest, title stri
 	if _, err := o.call(ctx, 20*time.Second, "terminal", "rename", "--terminal", made.Outcome.Handle, "--title", title); err != nil {
 		o.log.Warn("orca: tab title", "terminal", made.Outcome.Handle, "err", err)
 	}
-	ref := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: ID, ID: account}, ID: cmp.Or(made.WorktreeID, strings.TrimPrefix(sel, "id:"))}, ID: made.Outcome.Handle}
+	ref := session.SessionRef{Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: ID, ID: account}, ID: cmp.Or(made.WorktreeID, strings.TrimPrefix(sel, "id:"))}, ID: made.Outcome.Handle}
 	// handed-to-terminal: the prompt rode the launch command of the agent, so a turn starts.
 	turn := r.Prompt != "" && made.Prompt.Outcome == "handed-to-terminal"
 	return runtime.Started{Session: ref, PaneKey: made.Outcome.PaneKey, TurnStarted: turn}, nil
@@ -346,7 +347,7 @@ func (o *Orca) launchAgent(ctx context.Context, r wire.LaunchRequest, title stri
 
 // agentWorkspace gives the Orca workspace of an own-tab start: the main workspace of the repo for a tab
 // start or an in-place start, else the card of the item, found or made as workspaceTerminal does.
-func (o *Orca) agentWorkspace(ctx context.Context, r wire.LaunchRequest, name string) (string, error) {
+func (o *Orca) agentWorkspace(ctx context.Context, r session.LaunchRequest, name string) (string, error) {
 	if r.Tab != nil || r.InPlace {
 		main, err := o.mainWorkspace(ctx, r.Repo)
 		return "id:" + main, err
@@ -362,7 +363,7 @@ func (o *Orca) agentWorkspace(ctx context.Context, r wire.LaunchRequest, name st
 // command into a start script, waits until the agent is idle and sends the prompt. env is the env of the
 // plan of an agent kind: it goes into the script too.
 // With Tab, the driver makes a shell pane of the tab, and the backend types the script into it.
-func (o *Orca) launchInVisor(ctx context.Context, r wire.LaunchRequest, name, title, command string, env map[string]string) (runtime.Started, error) {
+func (o *Orca) launchInVisor(ctx context.Context, r session.LaunchRequest, name, title, command string, env map[string]string) (runtime.Started, error) {
 	var none runtime.Started
 	spec := agentvisor.StartSpec{
 		Kind: vorca.Kind, Role: agentvisor.RoleAgent, Harness: r.Agent, Title: title, WorkingDir: r.Repo,
@@ -406,7 +407,7 @@ func (o *Orca) launchInVisor(ctx context.Context, r wire.LaunchRequest, name, ti
 		return none, fmt.Errorf("The agent did not start in %s: %w", name, err)
 	}
 	pane, handle, worktree, _ := o.backend.Binding(s.ID)
-	ref := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: ID, ID: account}, ID: worktree}, ID: handle}
+	ref := session.SessionRef{Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: ID, ID: account}, ID: worktree}, ID: handle}
 	return runtime.Started{Session: ref, PaneKey: pane, TurnStarted: r.Prompt != "" && s.State == agentvisor.StateRunning}, nil
 }
 
@@ -429,7 +430,7 @@ func (o *Orca) visorSession(ctx context.Context, terminal string) (string, bool)
 }
 
 // sendPrompt tries again two times while Orca says that it sent no input.
-func (o *Orca) sendPrompt(ctx context.Context, s wire.SessionRef, text string) (bool, error) {
+func (o *Orca) sendPrompt(ctx context.Context, s session.SessionRef, text string) (bool, error) {
 	for i := 0; ; i++ {
 		started, err := o.send(ctx, s, text)
 		var e *Error
@@ -479,7 +480,7 @@ func (t terminal) paneKey() string {
 }
 
 // workspaceTerminal finds or makes the workspace and starts the agent command in it.
-func (o *Orca) workspaceTerminal(ctx context.Context, r wire.LaunchRequest, name, title, command string) (terminal, error) {
+func (o *Orca) workspaceTerminal(ctx context.Context, r session.LaunchRequest, name, title, command string) (terminal, error) {
 	card, err := o.findWorkspace(ctx, r.Repo, name)
 	if err != nil {
 		return terminal{}, err
@@ -563,7 +564,7 @@ func (o *Orca) mainWorkspace(ctx context.Context, repo string) (string, error) {
 	return "", &Error{Code: "repo_not_found", Message: "Orca has no main workspace at " + repo + ". Add the folder to Orca."}
 }
 
-func (o *Orca) createWorkspace(ctx context.Context, r wire.LaunchRequest) (string, error) {
+func (o *Orca) createWorkspace(ctx context.Context, r session.LaunchRequest) (string, error) {
 	args := []string{"worktree", "create", "--repo", "path:" + r.Repo, "--name", r.WorkspaceName()}
 	if note := r.WorkspaceNote(); note != "" {
 		args = append(args, "--comment", note)
@@ -730,7 +731,7 @@ func hasAnyFlag(words, flags []string) bool {
 }
 
 // Stop closes the pane of the session. A tab of the book with no live pane then leaves the book.
-func (o *Orca) Stop(ctx context.Context, s wire.SessionRef) error {
+func (o *Orca) Stop(ctx context.Context, s session.SessionRef) error {
 	defer o.reads.Clear(s.ID)
 	if id, ok := o.visorSession(ctx, s.ID); ok {
 		if err := o.host.Stop(ctx, id); err != nil {
@@ -746,13 +747,13 @@ func (o *Orca) Stop(ctx context.Context, s wire.SessionRef) error {
 	return nil
 }
 
-func (o *Orca) Send(ctx context.Context, p wire.SendPayload) error {
+func (o *Orca) Send(ctx context.Context, p session.SendPayload) error {
 	_, err := o.Submit(ctx, p)
 	return err
 }
 
 // Submit types the text into the terminal. Orca has no permission prompts, so a permission answer fails.
-func (o *Orca) Submit(ctx context.Context, p wire.SendPayload) (bool, error) {
+func (o *Orca) Submit(ctx context.Context, p session.SendPayload) (bool, error) {
 	if p.Permission != nil {
 		return false, errors.New("The orca runtime has no permission prompts. Answer the agent in its terminal.")
 	}
@@ -768,7 +769,7 @@ func (o *Orca) Submit(ctx context.Context, p wire.SendPayload) (bool, error) {
 }
 
 // send is true when the agent started a turn on the text.
-func (o *Orca) send(ctx context.Context, s wire.SessionRef, text string) (bool, error) {
+func (o *Orca) send(ctx context.Context, s session.SessionRef, text string) (bool, error) {
 	var r struct {
 		Send struct {
 			Prompt struct {
@@ -783,7 +784,7 @@ func (o *Orca) send(ctx context.Context, s wire.SessionRef, text string) (bool, 
 }
 
 // Read gives the last lines of the screen without blank lines and rules. Reads of one terminal within readShare share one call.
-func (o *Orca) Read(ctx context.Context, s wire.SessionRef, lines int) ([]string, error) {
+func (o *Orca) Read(ctx context.Context, s session.SessionRef, lines int) ([]string, error) {
 	all, err := o.reads.Get(ctx, s.ID, func(ctx context.Context) ([]string, error) { return o.screen(ctx, s.ID) })
 	if err != nil {
 		return nil, err
@@ -816,7 +817,7 @@ func (o *Orca) screen(ctx context.Context, terminal string) ([]string, error) {
 }
 
 // ReadScrollback gives the last lines of the output, with blank lines.
-func (o *Orca) ReadScrollback(ctx context.Context, s wire.SessionRef, lines int) ([]string, error) {
+func (o *Orca) ReadScrollback(ctx context.Context, s session.SessionRef, lines int) ([]string, error) {
 	var r struct {
 		Terminal struct {
 			Tail []string `json:"tail"`
@@ -836,8 +837,8 @@ func (o *Orca) ReadScrollback(ctx context.Context, s wire.SessionRef, lines int)
 // The session is the newest one of the agent at the workspace path with the terminal title as its name.
 // The agent of a pane of a tab works in its group folder, so a search that finds nothing at the path
 // runs again with no path. Orca gives the transcript path only for a session on this machine.
-func (o *Orca) History(ctx context.Context, s wire.SessionRef, b wire.HistoryBudget) (wire.SessionDigest, error) {
-	var none wire.SessionDigest
+func (o *Orca) History(ctx context.Context, s session.SessionRef, b session.HistoryBudget) (session.SessionDigest, error) {
+	var none session.SessionDigest
 	var shown struct {
 		Terminal struct {
 			Title         string `json:"title"`
@@ -873,7 +874,7 @@ func (o *Orca) History(ctx context.Context, s wire.SessionRef, b wire.HistoryBud
 			if h.Source.FilePath == "" {
 				return none, fmt.Errorf("Orca gives no transcript path for the session %q.", name)
 			}
-			return reader.Digest(h.Source.FilePath, &b, wire.DigestFromRunner)
+			return reader.Digest(h.Source.FilePath, &b, session.DigestFromRunner)
 		}
 	}
 	return none, fmt.Errorf("Orca found no %s session %q at %s.", t.AgentIdentity, name, t.WorktreePath)

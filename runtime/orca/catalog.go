@@ -8,13 +8,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
 )
 
 // Probe reads `orca status`. An error of the CLI makes the runtime not reachable.
-func (o *Orca) Probe(ctx context.Context) wire.DaemonRuntime {
-	d := wire.DaemonRuntime{ID: ID, Name: "Orca", Installed: o.installed()}
+func (o *Orca) Probe(ctx context.Context) session.DaemonRuntime {
+	d := session.DaemonRuntime{ID: ID, Name: "Orca", Installed: o.installed()}
 	if !d.Installed {
 		d.Error = "The Orca CLI is not at " + o.exe + "."
 		return d
@@ -44,7 +44,7 @@ func (o *Orca) installed() bool {
 	return true
 }
 
-func (o *Orca) Repos(ctx context.Context) ([]wire.DaemonRepo, error) {
+func (o *Orca) Repos(ctx context.Context) ([]session.DaemonRepo, error) {
 	var r struct {
 		Repos []struct {
 			ID          string `json:"id"`
@@ -56,7 +56,7 @@ func (o *Orca) Repos(ctx context.Context) ([]wire.DaemonRepo, error) {
 	if err := o.callInto(ctx, 20*time.Second, &r, "repo", "list"); err != nil {
 		return nil, err
 	}
-	out := []wire.DaemonRepo{}
+	out := []session.DaemonRepo{}
 	for _, d := range r.Repos {
 		if d.ID == "" || d.Path == "" {
 			continue
@@ -65,7 +65,7 @@ func (o *Orca) Repos(ctx context.Context) ([]wire.DaemonRepo, error) {
 		if name == "" {
 			name = filepath.Base(d.Path)
 		}
-		out = append(out, wire.DaemonRepo{ID: d.ID, Runtime: ID, Name: name, Path: d.Path, Folder: d.Kind == "folder"})
+		out = append(out, session.DaemonRepo{ID: d.ID, Runtime: ID, Name: name, Path: d.Path, Folder: d.Kind == "folder"})
 	}
 	return out, nil
 }
@@ -84,14 +84,14 @@ type worktree struct {
 	LastActivity int64  `json:"lastActivityAt"` // ms
 }
 
-func (w worktree) kind() wire.WorkspaceKind {
+func (w worktree) kind() session.WorkspaceKind {
 	switch {
 	case w.IsMain:
-		return wire.KindMain
+		return session.KindMain
 	case strings.Contains(w.ID, "::workspace:"):
-		return wire.KindFolder
+		return session.KindFolder
 	}
-	return wire.KindWorktree
+	return session.KindWorktree
 }
 
 func (o *Orca) worktrees(ctx context.Context) ([]worktree, error) {
@@ -106,11 +106,11 @@ func (o *Orca) worktrees(ctx context.Context) ([]worktree, error) {
 
 // Workspaces gives the cards that are not archived, each with its terminals. It uses the shared read
 // when no command changed Orca after it, else it reads Orca.
-func (o *Orca) Workspaces(ctx context.Context) ([]wire.DaemonWorkspace, error) {
-	terms := map[string][]wire.DaemonTerminal{}
+func (o *Orca) Workspaces(ctx context.Context) ([]session.DaemonWorkspace, error) {
+	terms := map[string][]session.DaemonTerminal{}
 	add := func(worktree, handle, title, pane string, orphaned bool) {
 		if handle != "" {
-			terms[worktree] = append(terms[worktree], wire.DaemonTerminal{ID: handle, Title: title, Session: pane, Orphaned: orphaned})
+			terms[worktree] = append(terms[worktree], session.DaemonTerminal{ID: handle, Title: title, Session: pane, Orphaned: orphaned})
 		}
 	}
 	if s, ok := o.gate.Last(); ok && !s.Dirty && len(s.Terminals) < gateLimit {
@@ -136,13 +136,13 @@ func (o *Orca) Workspaces(ctx context.Context) ([]wire.DaemonWorkspace, error) {
 }
 
 // workspaceCards makes the cards of the workspaces that are not archived. terms holds the terminals of each workspace.
-func workspaceCards(wts []worktree, terms map[string][]wire.DaemonTerminal) []wire.DaemonWorkspace {
-	out := []wire.DaemonWorkspace{}
+func workspaceCards(wts []worktree, terms map[string][]session.DaemonTerminal) []session.DaemonWorkspace {
+	out := []session.DaemonWorkspace{}
 	for _, w := range wts {
 		if w.ID == "" || w.IsArchived {
 			continue
 		}
-		out = append(out, wire.DaemonWorkspace{
+		out = append(out, session.DaemonWorkspace{
 			ID: w.ID, Runtime: ID, Repo: w.Repo, Path: w.Path, Name: w.DisplayName, Comment: w.Comment, Kind: w.kind(),
 			Branch: strings.TrimPrefix(w.Branch, "refs/heads/"), LiveTerminals: w.LiveTerms,
 			LastActivity: time.UnixMilli(w.LastActivity).UTC(), Terminals: terms[w.ID],
@@ -152,8 +152,8 @@ func workspaceCards(wts []worktree, terms map[string][]wire.DaemonTerminal) []wi
 }
 
 // RemoveWorkspace runs `orca worktree rm`. Orca stops the terminals. A folder card closes, and the folder stays.
-func (o *Orca) RemoveWorkspace(ctx context.Context, id string, force, runHooks bool) (wire.WorkspaceRemoval, error) {
-	var none wire.WorkspaceRemoval
+func (o *Orca) RemoveWorkspace(ctx context.Context, id string, force, runHooks bool) (session.WorkspaceRemoval, error) {
+	var none session.WorkspaceRemoval
 	wts, err := o.worktrees(ctx)
 	if err != nil {
 		return none, err
@@ -187,11 +187,11 @@ func (o *Orca) RemoveWorkspace(ctx context.Context, id string, force, runHooks b
 	if r.Warning != "" {
 		r.Warnings = append(r.Warnings, r.Warning)
 	}
-	return wire.WorkspaceRemoval{Warning: strings.Join(r.Warnings, " ")}, nil
+	return session.WorkspaceRemoval{Warning: strings.Join(r.Warnings, " ")}, nil
 }
 
 // Reveal brings the terminal to the front of the Orca window, then shows Orca.
-func (o *Orca) Reveal(ctx context.Context, s wire.SessionRef) error {
+func (o *Orca) Reveal(ctx context.Context, s session.SessionRef) error {
 	if _, err := o.call(ctx, 20*time.Second, "terminal", "switch", "--terminal", s.ID); err != nil {
 		return err
 	}

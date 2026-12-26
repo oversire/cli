@@ -8,8 +8,9 @@ import (
 	"slices"
 	"time"
 
+	agentdef "github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
 )
 
 // The agent kinds and the models of Orca change seldom, so each list stays 10 minutes. A fetch of the
@@ -21,18 +22,18 @@ const (
 )
 
 // Agents gives the agent kinds that Orca detects on this host: `orca agent installed`.
-func (o *Orca) Agents(ctx context.Context) ([]wire.RuntimeAgent, error) {
+func (o *Orca) Agents(ctx context.Context) ([]session.RuntimeAgent, error) {
 	return o.agents.Get(ctx, ID, o.installedAgents)
 }
 
-func (o *Orca) installedAgents(ctx context.Context) ([]wire.RuntimeAgent, error) {
+func (o *Orca) installedAgents(ctx context.Context) ([]session.RuntimeAgent, error) {
 	var r struct {
-		Agents []wire.RuntimeAgent `json:"agents"`
+		Agents []session.RuntimeAgent `json:"agents"`
 	}
 	if err := o.callInto(ctx, agentsWait, &r, "agent", "installed"); err != nil {
 		return nil, err
 	}
-	out := []wire.RuntimeAgent{}
+	out := []session.RuntimeAgent{}
 	for _, a := range r.Agents {
 		if a.ID != "" {
 			a.Name = cmp.Or(a.Name, a.ID)
@@ -45,18 +46,18 @@ func (o *Orca) installedAgents(ctx context.Context) ([]wire.RuntimeAgent, error)
 // AgentModels gives the models that Orca lists for the agent kind, in the main workspace of repo. With no
 // repo, or when Orca has no main workspace there, Orca lists the models of the host. An agent kind that
 // Orca does not list gives ErrNotFound.
-func (o *Orca) AgentModels(ctx context.Context, agent, repo string) (wire.AgentModels, error) {
+func (o *Orca) AgentModels(ctx context.Context, agent, repo string) (agentdef.AgentModels, error) {
 	key := agent + "\n" + repo
-	return o.models.Get(ctx, key, func(ctx context.Context) (wire.AgentModels, error) { return o.orcaModels(ctx, agent, repo) })
+	return o.models.Get(ctx, key, func(ctx context.Context) (agentdef.AgentModels, error) { return o.orcaModels(ctx, agent, repo) })
 }
 
-func (o *Orca) orcaModels(ctx context.Context, agent, repo string) (wire.AgentModels, error) {
-	out := wire.AgentModels{Agent: agent, Models: []wire.AgentModel{}, Source: wire.ModelSourceOrca}
+func (o *Orca) orcaModels(ctx context.Context, agent, repo string) (agentdef.AgentModels, error) {
+	out := agentdef.AgentModels{Agent: agent, Models: []agentdef.AgentModel{}, Source: agentdef.ModelSourceOrca}
 	installed, err := o.Agents(ctx)
 	if err != nil {
 		return out, err
 	}
-	if !slices.ContainsFunc(installed, func(a wire.RuntimeAgent) bool { return a.ID == agent }) {
+	if !slices.ContainsFunc(installed, func(a session.RuntimeAgent) bool { return a.ID == agent }) {
 		return out, fmt.Errorf("%w: Orca does not list the agent %s", runtime.ErrNotFound, agent)
 	}
 	args := []string{"agent", "models", "--agent", agent}
@@ -89,7 +90,7 @@ func (o *Orca) orcaModels(ctx context.Context, agent, repo string) (wire.AgentMo
 		if m.ID == "" {
 			continue
 		}
-		mm := wire.AgentModel{ID: m.ID, Name: m.Label, Description: m.Description, IsDefault: m.IsDefault}
+		mm := agentdef.AgentModel{ID: m.ID, Name: m.Label, Description: m.Description, IsDefault: m.IsDefault}
 		for _, e := range m.Efforts {
 			if e.Value != "" {
 				mm.Efforts = append(mm.Efforts, e.Value)
@@ -98,7 +99,7 @@ func (o *Orca) orcaModels(ctx context.Context, agent, repo string) (wire.AgentMo
 		out.Models = append(out.Models, mm)
 	}
 	if len(out.Models) == 0 {
-		out.Source, out.Reason = wire.ModelSourceNone, "Orca lists no model for "+agent+"."
+		out.Source, out.Reason = agentdef.ModelSourceNone, "Orca lists no model for "+agent+"."
 	}
 	return out, nil
 }

@@ -10,7 +10,7 @@ import (
 
 	vorca "github.com/trebi-ai/agent-visor/backend/orca"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 // visorReplay gives the replay to the Orca CLI of agent-visor.
@@ -238,7 +238,7 @@ func TestWorkspacesFromTheSharedRead(t *testing.T) {
 	}
 	w := ws[0]
 	if w.LiveTerminals != 1 || !w.LastActivity.Equal(time.UnixMilli(1792764909139)) ||
-		!slices.Equal(w.Terminals, []wire.DaemonTerminal{{ID: "h1", Title: "claude", Session: "t1:l1"}}) {
+		!slices.Equal(w.Terminals, []session.DaemonTerminal{{ID: "h1", Title: "claude", Session: "t1:l1"}}) {
 		t.Fatalf("card %#v", w)
 	}
 }

@@ -10,8 +10,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
 )
 
 // PollEvery is how often a text-only view reads the screen.
@@ -37,7 +37,7 @@ type Poll struct {
 }
 
 // Terminal opens the view of an Orca session: live when Orca is paired, else text only. A session with no handle is found by its pane key.
-func (o *Orca) Terminal(ctx context.Context, s wire.DaemonSession) (runtime.Source, error) {
+func (o *Orca) Terminal(ctx context.Context, s session.DaemonSession) (runtime.Source, error) {
 	h := s.Terminal
 	if h == "" {
 		ts, err := o.Terminals(ctx)
@@ -57,14 +57,14 @@ func (o *Orca) Terminal(ctx context.Context, s wire.DaemonSession) (runtime.Sour
 }
 
 // Chat: an Orca session has a terminal.
-func (o *Orca) Chat(context.Context, wire.DaemonSession) (runtime.TurnSource, error) {
+func (o *Orca) Chat(context.Context, session.DaemonSession) (runtime.TurnSource, error) {
 	return nil, runtime.ErrNoView
 }
 
 // StreamState tells if the views are live. With no pairing store, they are text only.
-func (o *Orca) StreamState() wire.RuntimeStream {
+func (o *Orca) StreamState() session.RuntimeStream {
 	if o.pairing == nil {
-		return wire.RuntimeStream{State: wire.StreamTextOnly, Reason: PollReason}
+		return session.RuntimeStream{State: session.StreamTextOnly, Reason: PollReason}
 	}
 	return o.pairing.State(context.Background())
 }
@@ -99,7 +99,7 @@ func (o *Orca) UnpairStream(ctx context.Context) {
 }
 
 func (p *Poll) Caps() runtime.Caps {
-	return runtime.Caps{Source: wire.SourcePoll, Writable: true, Reason: p.reason}
+	return runtime.Caps{Source: session.SourcePoll, Writable: true, Reason: p.reason}
 }
 
 func (p *Poll) Control(context.Context, *runtime.Viewport) error { return runtime.ErrNoView }

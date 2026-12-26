@@ -19,9 +19,11 @@ import (
 	"testing"
 	"time"
 
+	agentdef "github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/digest"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // replay answers with recorded CLI output, keyed by the first two arguments. The last answer repeats.
@@ -89,12 +91,12 @@ func TestStartInANewWorkspaceUsesTheShell(t *testing.T) {
 	r.on("terminal send", `{"ok":true,"result":{}}`, `{"ok":true,"result":{"send":{"prompt":{"stages":["typed","turn_started"]}}}}`)
 
 	// The daemon ignores the environment: it talks only to its own Orca.
-	st, err := o.Launch(context.Background(), runtime.Order{}, wire.LaunchRequest{Repo: "/w", Name: "ENG-4", Note: "https://x/ENG-4", Agent: "claude", Prompt: "go",
+	st, err := o.Launch(context.Background(), runtime.Order{}, session.LaunchRequest{Repo: "/w", Name: "ENG-4", Note: "https://x/ENG-4", Agent: "claude", Prompt: "go",
 		Environment: "mbp", BaseBranch: "release/1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: "orca", ID: "local"}, ID: "c1"}, ID: "h1"}
+	want := session.SessionRef{Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: "orca", ID: "local"}, ID: "c1"}, ID: "h1"}
 	if st.Session != want || st.PaneKey != "t1:l1" || !st.TurnStarted {
 		t.Fatalf("started %#v", st)
 	}
@@ -129,7 +131,7 @@ func TestPromptSendTriesAgainWhenOrcaSentNothing(t *testing.T) {
 	o, r := setup()
 	existing(r)
 	r.on("terminal send", notSent, `{"ok":true,"result":{"send":{"prompt":{"stages":["typed","turn_started"]}}}}`)
-	st, err := o.Launch(context.Background(), runtime.Order{}, wire.LaunchRequest{Repo: "/w", Name: "ENG-4", Agent: "claude", Prompt: "go"})
+	st, err := o.Launch(context.Background(), runtime.Order{}, session.LaunchRequest{Repo: "/w", Name: "ENG-4", Agent: "claude", Prompt: "go"})
 	if err != nil || !st.TurnStarted {
 		t.Fatalf("started %#v, %v", st, err)
 	}
@@ -145,7 +147,7 @@ func TestFailedPromptClosesTheTerminal(t *testing.T) {
 	o, r := setup()
 	existing(r)
 	r.on("terminal send", notSent)
-	_, err := o.Launch(context.Background(), runtime.Order{}, wire.LaunchRequest{Repo: "/w", Name: "ENG-4", Agent: "claude", Prompt: "go"})
+	_, err := o.Launch(context.Background(), runtime.Order{}, session.LaunchRequest{Repo: "/w", Name: "ENG-4", Agent: "claude", Prompt: "go"})
 	want := "The agent started in ENG-4, but Orca did not send the prompt: Orca could not verify prompt-delivery support, so no input was sent. (runtime_unavailable) OverSire closed the new terminal."
 	if err == nil || err.Error() != want {
 		t.Fatalf("err = %v", err)
@@ -163,7 +165,7 @@ func TestOtherSendErrorsFailAtOnce(t *testing.T) {
 	existing(r)
 	r.on("terminal send", `{"ok":false,"error":{"code":"terminal_not_found","message":"no terminal h2"}}`)
 	r.on("terminal close", `{"ok":false,"error":{"code":"terminal_not_found","message":"no terminal h2"}}`)
-	_, err := o.Launch(context.Background(), runtime.Order{}, wire.LaunchRequest{Repo: "/w", Name: "ENG-4", Agent: "claude", Prompt: "go"})
+	_, err := o.Launch(context.Background(), runtime.Order{}, session.LaunchRequest{Repo: "/w", Name: "ENG-4", Agent: "claude", Prompt: "go"})
 	if err == nil || !strings.HasSuffix(err.Error(), "The new terminal is still open in Orca.") {
 		t.Fatalf("err = %v", err)
 	}
@@ -207,7 +209,7 @@ func TestStartUsesTheCheckedCommand(t *testing.T) {
 	r.on("terminal send", `{"ok":true,"result":{}}`)
 
 	custom := "claude -n ENG-4 --dangerously-skip-permissions"
-	if _, err := o.Launch(context.Background(), runtime.Order{}, wire.LaunchRequest{Repo: "/w", Name: "ENG-4", Agent: "claude", Prompt: "go", Command: custom}); err != nil {
+	if _, err := o.Launch(context.Background(), runtime.Order{}, session.LaunchRequest{Repo: "/w", Name: "ENG-4", Agent: "claude", Prompt: "go", Command: custom}); err != nil {
 		t.Fatal(err)
 	}
 	if sends := r.args("terminal send"); len(sends) != 2 || sends[0][5] != custom {
@@ -215,7 +217,7 @@ func TestStartUsesTheCheckedCommand(t *testing.T) {
 	}
 
 	calls := len(r.calls)
-	_, err := o.Launch(context.Background(), runtime.Order{}, wire.LaunchRequest{Repo: "/w", Name: "ENG-4", Agent: "claude", Prompt: "go", Command: "claude; rm -rf ~"})
+	_, err := o.Launch(context.Background(), runtime.Order{}, session.LaunchRequest{Repo: "/w", Name: "ENG-4", Agent: "claude", Prompt: "go", Command: "claude; rm -rf ~"})
 	if err == nil || err.Error() != "The command has the shell operator ;. The runner does not run it." {
 		t.Fatalf("err %v", err)
 	}
@@ -231,8 +233,8 @@ func TestStartReusesTheWorkspace(t *testing.T) {
 	r.on("terminal wait", `{"ok":true,"result":{"wait":{"satisfied":true}}}`)
 	r.on("terminal send", `{"ok":true,"result":{}}`)
 
-	item := &wire.ItemRef{Key: "eng-4", URL: "https://x/ENG-4"}
-	st, err := o.Launch(context.Background(), runtime.Order{}, wire.LaunchRequest{Repo: "/Users/ada/Projects/app", Item: item, Agent: "codex", Prompt: "go"})
+	item := &session.ItemRef{Key: "eng-4", URL: "https://x/ENG-4"}
+	st, err := o.Launch(context.Background(), runtime.Order{}, session.LaunchRequest{Repo: "/Users/ada/Projects/app", Item: item, Agent: "codex", Prompt: "go"})
 	ref := st.Session
 	if err != nil {
 		t.Fatal(err)
@@ -265,7 +267,7 @@ func TestLaunchInPlace(t *testing.T) {
 	r.on("terminal wait", `{"ok":true,"result":{"wait":{"satisfied":true}}}`)
 	r.on("terminal send", `{"ok":true,"result":{"send":{"prompt":{"stages":["typed"]}}}}`)
 
-	st, err := o.Launch(context.Background(), runtime.Order{}, wire.LaunchRequest{Repo: "/w", Name: "ignored", Agent: "claude", Prompt: "fix it",
+	st, err := o.Launch(context.Background(), runtime.Order{}, session.LaunchRequest{Repo: "/w", Name: "ignored", Agent: "claude", Prompt: "fix it",
 		Command: "claude -n fix-it", Title: "fix-it", InPlace: true})
 	if err != nil {
 		t.Fatal(err)
@@ -280,7 +282,7 @@ func TestLaunchInPlace(t *testing.T) {
 	if !slices.Equal(tc, []string{"terminal", "create", "--worktree", "path:/w", "--title", "fix-it", "--command", "claude -n fix-it", "--json"}) {
 		t.Fatalf("terminal create %q", tc)
 	}
-	if _, err := o.Launch(context.Background(), runtime.Order{}, wire.LaunchRequest{Repo: "/w", Agent: "claude", Prompt: "x", InPlace: true}); err == nil {
+	if _, err := o.Launch(context.Background(), runtime.Order{}, session.LaunchRequest{Repo: "/w", Agent: "claude", Prompt: "x", InPlace: true}); err == nil {
 		t.Fatal("an in-place launch needs a title")
 	}
 }
@@ -288,10 +290,10 @@ func TestLaunchInPlace(t *testing.T) {
 func TestStartFailures(t *testing.T) {
 	o, r := setup()
 	ctx := context.Background()
-	if _, err := o.Launch(ctx, runtime.Order{}, wire.LaunchRequest{Repo: "/w", Agent: "claude", Prompt: "go"}); err == nil {
+	if _, err := o.Launch(ctx, runtime.Order{}, session.LaunchRequest{Repo: "/w", Agent: "claude", Prompt: "go"}); err == nil {
 		t.Fatal("no name passed")
 	}
-	if _, err := o.Launch(ctx, runtime.Order{}, wire.LaunchRequest{Repo: "/w", Name: "A-1", Agent: "codex; rm -rf ~", Prompt: "go"}); err == nil {
+	if _, err := o.Launch(ctx, runtime.Order{}, session.LaunchRequest{Repo: "/w", Name: "A-1", Agent: "codex; rm -rf ~", Prompt: "go"}); err == nil {
 		t.Fatal("a bad agent name passed")
 	}
 	if len(r.calls) != 0 {
@@ -299,7 +301,7 @@ func TestStartFailures(t *testing.T) {
 	}
 	r.on("worktree ps", `{"ok":true,"result":{"worktrees":[]}}`)
 	r.on("worktree create", `{"ok":false,"error":{"code":"repo_not_found","message":"no repo"}}`)
-	_, err := o.Launch(ctx, runtime.Order{}, wire.LaunchRequest{Repo: "/nope", Name: "A-1", Agent: "claude", Prompt: "go"})
+	_, err := o.Launch(ctx, runtime.Order{}, session.LaunchRequest{Repo: "/nope", Name: "A-1", Agent: "claude", Prompt: "go"})
 	var e *Error
 	if !errors.As(err, &e) || e.Code != "repo_not_found" || e.Message != "Orca has no workspace at /nope" {
 		t.Fatalf("got %v", err)
@@ -309,7 +311,7 @@ func TestStartFailures(t *testing.T) {
 	r.on("terminal list", `{"ok":true,"result":{"terminals":[{"handle":"h1"}]}}`)
 	r.on("terminal send", `{"ok":true,"result":{}}`)
 	r.on("terminal wait", `{"ok":true,"result":{"wait":{"satisfied":false}}}`)
-	_, err = o.Launch(ctx, runtime.Order{}, wire.LaunchRequest{Repo: "/w", Name: "A-1", Agent: "claude", Prompt: "go"})
+	_, err = o.Launch(ctx, runtime.Order{}, session.LaunchRequest{Repo: "/w", Name: "A-1", Agent: "claude", Prompt: "go"})
 	if !errors.As(err, &e) || e.Code != "not_started" {
 		t.Fatalf("got %v", err)
 	}
@@ -321,7 +323,7 @@ func TestStartFailures(t *testing.T) {
 func TestSessionIO(t *testing.T) {
 	o, r := setup()
 	ctx := context.Background()
-	s := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: "orca", ID: "local"}, ID: "c1"}, ID: "h1"}
+	s := session.SessionRef{Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: "orca", ID: "local"}, ID: "c1"}, ID: "h1"}
 
 	r.on("terminal read", `{"ok":true,"result":{"terminal":{"tail":["a b","","──────","  done  ","x y"]}}}`)
 	lines, err := o.Read(ctx, s, 8)
@@ -337,7 +339,7 @@ func TestSessionIO(t *testing.T) {
 	}
 
 	r.on("terminal send", `{"ok":true,"result":{}}`)
-	if err := o.Send(ctx, wire.SendPayload{Session: s, Text: "continue"}); err != nil {
+	if err := o.Send(ctx, session.SendPayload{Session: s, Text: "continue"}); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"terminal", "send", "--terminal", "h1", "--text", "continue", "--enter", "--wait-submit", "15", "--json"}
@@ -369,7 +371,7 @@ func TestSessionIO(t *testing.T) {
 func TestErrorMapping(t *testing.T) {
 	o, r := setup()
 	ctx := context.Background()
-	s := wire.SessionRef{ID: "h1"}
+	s := session.SessionRef{ID: "h1"}
 
 	r.on("terminal close", `{"ok":false,"error":{"code":"terminal_not_found","message":"no terminal h1"}}`)
 	var e *Error
@@ -380,15 +382,15 @@ func TestErrorMapping(t *testing.T) {
 	if _, err := o.Read(ctx, s, 4); err == nil || err.Error() != "orca terminal read: no JSON reply" {
 		t.Fatalf("got %v", err)
 	}
-	if err := o.Send(ctx, wire.SendPayload{Session: s, Text: "x"}); err == nil || err.Error() != "orca terminal send: unknown command terminal send" {
+	if err := o.Send(ctx, session.SendPayload{Session: s, Text: "x"}); err == nil || err.Error() != "orca terminal send: unknown command terminal send" {
 		t.Fatalf("got %v", err)
 	}
 	r.on("terminal send", `{"ok":false}`)
-	if err := o.Send(ctx, wire.SendPayload{Session: s, Text: "x"}); !errors.As(err, &e) || e.Message != "orca terminal send failed" {
+	if err := o.Send(ctx, session.SendPayload{Session: s, Text: "x"}); !errors.As(err, &e) || e.Message != "orca terminal send failed" {
 		t.Fatalf("got %v", err)
 	}
 	n := len(r.calls)
-	err := o.Send(ctx, wire.SendPayload{Session: s, Permission: &wire.PermissionAnswer{ID: "p-1", Allow: true}})
+	err := o.Send(ctx, session.SendPayload{Session: s, Permission: &session.PermissionAnswer{ID: "p-1", Allow: true}})
 	if err == nil || !strings.Contains(err.Error(), "no permission prompts") || len(r.calls) != n {
 		t.Fatalf("permission answer: %v", err)
 	}
@@ -420,9 +422,9 @@ func TestHistory(t *testing.T) {
 	r.on("search --query", `{"ok":true,"result":{"kind":"results","hits":[`+
 		`{"agent":"claude","sessionId":"x","title":"Other","source":{"presence":"present","filePath":"/nope.jsonl"}},`+
 		`{"agent":"claude","sessionId":"y","title":"ENG-4","source":{"presence":"present","filePath":"`+file+`"}}]}}`)
-	ref := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: ID, ID: "local"}, ID: "c1"}, ID: "h1"}
-	d, err := o.History(context.Background(), ref, wire.NewHistoryBudget(12, 3, 4000))
-	if err != nil || d.Source != wire.DigestFromRunner || d.Turns == 0 {
+	ref := session.SessionRef{Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: ID, ID: "local"}, ID: "c1"}, ID: "h1"}
+	d, err := o.History(context.Background(), ref, session.NewHistoryBudget(12, 3, 4000))
+	if err != nil || d.Source != session.DigestFromRunner || d.Turns == 0 {
 		t.Fatal(d, err)
 	}
 	want := []string{"search", "--query", "ENG-4", "--agent", "claude", "--path", "/w/eng-4", "--sort", "newest", "--limit", "100", "--json"}
@@ -443,9 +445,9 @@ func TestHistoryCodex(t *testing.T) {
 	r.on("terminal show", `{"ok":true,"result":{"terminal":{"handle":"h1","title":"✳ ENG-4","worktreePath":"/w/eng-4","agentIdentity":"codex"}}}`)
 	r.on("search --query", `{"ok":true,"result":{"kind":"results","hits":[`+
 		`{"agent":"codex","sessionId":"x","title":"ENG-4","source":{"presence":"present","filePath":"`+file+`"}}]}}`)
-	ref := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: ID, ID: "local"}, ID: "c1"}, ID: "h1"}
-	d, err := o.History(context.Background(), ref, wire.NewHistoryBudget(12, 3, 4000))
-	if err != nil || d.Harness != "codex" || d.Source != wire.DigestFromRunner || d.Turns != 3 {
+	ref := session.SessionRef{Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: ID, ID: "local"}, ID: "c1"}, ID: "h1"}
+	d, err := o.History(context.Background(), ref, session.NewHistoryBudget(12, 3, 4000))
+	if err != nil || d.Harness != "codex" || d.Source != session.DigestFromRunner || d.Turns != 3 {
 		t.Fatal(d, err)
 	}
 	want := []string{"search", "--query", "ENG-4", "--agent", "codex", "--path", "/w/eng-4", "--sort", "newest", "--limit", "100", "--json"}
@@ -455,7 +457,7 @@ func TestHistoryCodex(t *testing.T) {
 }
 
 func TestHistoryFailures(t *testing.T) {
-	ref := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: ID, ID: "mbp"}, ID: "c1"}, ID: "h1"}
+	ref := session.SessionRef{Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: ID, ID: "mbp"}, ID: "c1"}, ID: "h1"}
 	cases := map[string]struct{ show, search, want string }{
 		"no agent": {`{"ok":true,"result":{"terminal":{"title":"ENG-4","worktreePath":"/w","agentIdentity":""}}}`, "", "knows no agent"},
 		"omp":      {`{"ok":true,"result":{"terminal":{"title":"ENG-4","worktreePath":"/w","agentIdentity":"omp"}}}`, "", `harness "omp"`},
@@ -467,7 +469,7 @@ func TestHistoryFailures(t *testing.T) {
 		o.digests = func(h string) (digest.Reader, error) { return digest.ForHarness(h, t.TempDir()) }
 		r.on("terminal show", c.show)
 		r.on("search --query", c.search)
-		if _, err := o.History(context.Background(), ref, wire.HistoryBudget{}); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := o.History(context.Background(), ref, session.HistoryBudget{}); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v", name, err)
 		}
 		noEnvironment(t, r)
@@ -516,7 +518,7 @@ func TestStartAddsTheModelFlags(t *testing.T) {
 	r.on("terminal wait", `{"ok":true,"result":{"wait":{"satisfied":true}}}`)
 	r.on("terminal send", `{"ok":true,"result":{}}`)
 
-	if _, err := o.Launch(context.Background(), runtime.Order{}, wire.LaunchRequest{Repo: "/w", Name: "ENG-4", Agent: "claude", Prompt: "go",
+	if _, err := o.Launch(context.Background(), runtime.Order{}, session.LaunchRequest{Repo: "/w", Name: "ENG-4", Agent: "claude", Prompt: "go",
 		Model: "claude-opus-5-5", Effort: "max", Profile: "claude-max"}); err != nil {
 		t.Fatal(err)
 	}
@@ -615,7 +617,7 @@ func TestReadsOfOneTerminalShareACall(t *testing.T) {
 	at := time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)
 	var mu sync.Mutex
 	o.now = func() time.Time { mu.Lock(); defer mu.Unlock(); return at }
-	s := wire.SessionRef{ID: "h1"}
+	s := session.SessionRef{ID: "h1"}
 	var wg sync.WaitGroup
 	for range 5 {
 		wg.Go(func() {
@@ -625,7 +627,7 @@ func TestReadsOfOneTerminalShareACall(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if _, err := o.Read(context.Background(), wire.SessionRef{ID: "h2"}, 5); err != nil || run.calls.Load() != 2 {
+	if _, err := o.Read(context.Background(), session.SessionRef{ID: "h2"}, 5); err != nil || run.calls.Load() != 2 {
 		t.Fatal(err, run.calls.Load())
 	}
 	mu.Lock()
@@ -647,7 +649,7 @@ const (
 	tabCommand = `cd '` + appRepo + `/.wt/car-146' && claude -n 'CAR-146'`
 )
 
-var appTab = wire.LaunchTab{Key: "epic:e1", Title: "DIS · Discovery v0"}
+var appTab = session.LaunchTab{Key: "epic:e1", Title: "DIS · Discovery v0"}
 
 // tabSetup is setup with a book of tabs and a silent log.
 func tabSetup(t *testing.T) (*Orca, *replay) {
@@ -658,9 +660,9 @@ func tabSetup(t *testing.T) (*Orca, *replay) {
 	return o, r
 }
 
-func tabRequest() wire.LaunchRequest {
-	return wire.LaunchRequest{Repo: appRepo, Name: "CAR-146", Agent: "claude", Prompt: "go", Title: "CAR-146 · claude",
-		Tab: &wire.LaunchTab{Key: appTab.Key, Title: appTab.Title}, WorkDir: appRepo + "/.wt/car-146"}
+func tabRequest() session.LaunchRequest {
+	return session.LaunchRequest{Repo: appRepo, Name: "CAR-146", Agent: "claude", Prompt: "go", Title: "CAR-146 · claude",
+		Tab: &session.LaunchTab{Key: appTab.Key, Title: appTab.Title}, WorkDir: appRepo + "/.wt/car-146"}
 }
 
 // tabReplies answers the calls after the pane is made: the pane title, the wait and the prompt.
@@ -684,7 +686,7 @@ func TestTabStartMakesTheTab(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: ID, ID: account}, ID: main}, ID: "h1"}
+	want := session.SessionRef{Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: ID, ID: account}, ID: main}, ID: "h1"}
 	if st.Session != want || st.PaneKey != "t1:l1" || !st.TurnStarted {
 		t.Fatalf("started %#v", st)
 	}
@@ -968,7 +970,7 @@ func TestStopForgetsAnEmptyTab(t *testing.T) {
 	}
 	r.on("terminal close", `{"ok":true,"result":{}}`)
 	r.on("terminal list", `{"ok":true,"result":{"terminals":[{"handle":"h9","tabId":"t2","leafId":"l9"}]}}`)
-	s := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: ID, ID: account}, ID: main}, ID: "h1"}
+	s := session.SessionRef{Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: ID, ID: account}, ID: main}, ID: "h1"}
 	if err := o.Stop(context.Background(), s); err != nil {
 		t.Fatal(err)
 	}
@@ -986,14 +988,14 @@ func TestStopForgetsAnEmptyTab(t *testing.T) {
 	}
 	// A pane of a tab that still has a pane keeps the tab: the close and the list of the workspace.
 	n := len(r.calls)
-	if err := o.Stop(context.Background(), wire.SessionRef{Workspace: s.Workspace, ID: "h9"}); err != nil || len(r.calls) != n+2 {
+	if err := o.Stop(context.Background(), session.SessionRef{Workspace: s.Workspace, ID: "h9"}); err != nil || len(r.calls) != n+2 {
 		t.Fatalf("stop %v, calls %d", err, len(r.calls)-n)
 	}
 	if e, ok := o.tabs.get("epic:e2"); !ok || e.TabID != "t2" {
 		t.Fatal("the tab with a live pane left the book")
 	}
 	// A workspace with no tab in the book lists no terminals.
-	if err := o.Stop(context.Background(), wire.SessionRef{Workspace: wire.WorkspaceRef{ID: "r1::/other"}, ID: "hx"}); err != nil || len(r.calls) != n+3 {
+	if err := o.Stop(context.Background(), session.SessionRef{Workspace: session.WorkspaceRef{ID: "r1::/other"}, ID: "hx"}); err != nil || len(r.calls) != n+3 {
 		t.Fatalf("stop %v, calls %d", err, len(r.calls)-n)
 	}
 }
@@ -1010,9 +1012,9 @@ func TestHistoryInATabSearchesAgainWithoutThePath(t *testing.T) {
 	// The agent works in the group folder, so the path of the main workspace finds nothing.
 	r.on("search --query", `{"ok":true,"result":{"kind":"results","hits":[]}}`,
 		`{"ok":true,"result":{"kind":"results","hits":[{"agent":"claude","sessionId":"y","title":"CAR-146","source":{"presence":"present","filePath":"`+strings.Trim(string(q), `"`)+`"}}]}}`)
-	ref := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: ID, ID: main}, ID: "h1"}, ID: "h1"}
-	d, err := o.History(context.Background(), ref, wire.NewHistoryBudget(12, 3, 4000))
-	if err != nil || d.Source != wire.DigestFromRunner || d.Turns == 0 {
+	ref := session.SessionRef{Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: ID, ID: main}, ID: "h1"}, ID: "h1"}
+	d, err := o.History(context.Background(), ref, session.NewHistoryBudget(12, 3, 4000))
+	if err != nil || d.Source != session.DigestFromRunner || d.Turns == 0 {
 		t.Fatal(d, err)
 	}
 	got := r.args("search --query")
@@ -1027,7 +1029,7 @@ func TestHistoryInATabSearchesAgainWithoutThePath(t *testing.T) {
 
 // agentRequest is a tab start of the Orca agent kind opencode with a model and an effort: the driver cannot
 // give the effort, so the kind opens in its own tab.
-func agentRequest() wire.LaunchRequest {
+func agentRequest() session.LaunchRequest {
 	req := tabRequest()
 	req.Name, req.Title = "CAR-153", "CAR-153 · opencode"
 	req.Agent, req.RuntimeAgent = opencodeID, opencodeID
@@ -1157,7 +1159,7 @@ func TestLaunchAgentRunsAgentLaunch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: ID, ID: account}, ID: launchWork}, ID: launchHandle}
+	want := session.SessionRef{Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: ID, ID: account}, ID: launchWork}, ID: launchHandle}
 	note := "opencode opens in its own tab: OverSire cannot give opencode the effort high."
 	if st.Session != want || st.PaneKey != launchPane || !st.TurnStarted || st.Note != note {
 		t.Fatalf("started %#v", st)
@@ -1271,13 +1273,13 @@ func TestLaunchAgentRetriesALostReply(t *testing.T) {
 }
 
 func TestLaunchAgentRefusesCommandEnvAndAccount(t *testing.T) {
-	cases := map[string]func(*wire.LaunchRequest){
-		"command": func(r *wire.LaunchRequest) { r.Command = "opencode" },
-		"env":     func(r *wire.LaunchRequest) { r.Env = map[string]string{"OPENCODE_CONFIG_CONTENT": "{}"} },
-		"envSecrets": func(r *wire.LaunchRequest) {
-			r.EnvSecrets = map[string]wire.AgentSecretRef{"K": {Agent: "opencode", Scope: wire.AgentSecretShared}}
+	cases := map[string]func(*session.LaunchRequest){
+		"command": func(r *session.LaunchRequest) { r.Command = "opencode" },
+		"env":     func(r *session.LaunchRequest) { r.Env = map[string]string{"OPENCODE_CONFIG_CONTENT": "{}"} },
+		"envSecrets": func(r *session.LaunchRequest) {
+			r.EnvSecrets = map[string]agentdef.AgentSecretRef{"K": {Agent: "opencode", Scope: agentdef.AgentSecretShared}}
 		},
-		"account": func(r *wire.LaunchRequest) { r.DefinedAccount = "opencode:ada" },
+		"account": func(r *session.LaunchRequest) { r.DefinedAccount = "opencode:ada" },
 	}
 	for name, set := range cases {
 		o, r := tabSetup(t)

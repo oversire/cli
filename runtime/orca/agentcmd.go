@@ -11,7 +11,7 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 const (
@@ -78,7 +78,7 @@ func opencodeConfig(base, model string) (string, error) {
 
 // checkRuntimeAgent refuses a start of an agent kind that the driver cannot do. The kind starts itself,
 // so it takes no command, no env and no account. Orca takes an effort only with a model.
-func checkRuntimeAgent(r wire.LaunchRequest) error {
+func checkRuntimeAgent(r session.LaunchRequest) error {
 	id := r.RuntimeAgent
 	if !agentName.MatchString(id) {
 		return fmt.Errorf("The agent kind %q is not valid.", id)

@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 // TabBook keeps the Orca tab of each tab key: the main workspace, the tab id and the title. It is a JSON
@@ -204,7 +204,7 @@ func (t terminal) inTab(tabID string) bool {
 
 // findTab gives a live pane of the tab of t in the main workspace main, or "" when Orca has no such tab.
 // A tab that the book knows is used. Else a tab with the title of t goes into the book.
-func (o *Orca) findTab(ctx context.Context, main string, t wire.LaunchTab) (string, error) {
+func (o *Orca) findTab(ctx context.Context, main string, t session.LaunchTab) (string, error) {
 	var list struct {
 		Terminals []terminal `json:"terminals"`
 		Layouts   layouts    `json:"visualLayouts"`
@@ -282,7 +282,7 @@ func (o *Orca) paneTitle(ctx context.Context, handle, title string) error {
 // tabTerminal makes the pane of a tab start. The tab of the key is found in the book and in the live
 // terminals of the main workspace: an open tab gets a split, and a missing tab is made. The pane gets
 // the title r.Title. An empty command gives a shell pane. The session belongs to the main workspace.
-func (o *Orca) tabTerminal(ctx context.Context, r wire.LaunchRequest, command string) (terminal, error) {
+func (o *Orca) tabTerminal(ctx context.Context, r session.LaunchRequest, command string) (terminal, error) {
 	if o.tabs == nil {
 		return terminal{}, errors.New("This Orca driver has no book of tabs, so it cannot open a tab.")
 	}
@@ -317,7 +317,7 @@ func (o *Orca) tabTerminal(ctx context.Context, r wire.LaunchRequest, command st
 }
 
 // forgetEmptyTab removes the tabs of the workspace of s that have no live pane. Orca closes a tab when its last pane closes.
-func (o *Orca) forgetEmptyTab(ctx context.Context, s wire.SessionRef) {
+func (o *Orca) forgetEmptyTab(ctx context.Context, s session.SessionRef) {
 	if o.tabs == nil {
 		return
 	}

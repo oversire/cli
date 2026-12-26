@@ -9,8 +9,9 @@ import (
 	"testing"
 	"time"
 
+	agentdef "github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
 )
 
 // agentSetup is setup with the installed agents of the recorded answer and a silent log.
@@ -28,7 +29,7 @@ func TestAgentsReadsInstalled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []wire.RuntimeAgent{{ID: "claude", Name: "Claude"}, {ID: "opencode", Name: "OpenCode"}, {ID: "omp", Name: "OMP", Default: true}}
+	want := []session.RuntimeAgent{{ID: "claude", Name: "Claude"}, {ID: "opencode", Name: "OpenCode"}, {ID: "omp", Name: "OMP", Default: true}}
 	if !slices.Equal(agents, want) {
 		t.Fatalf("agents %+v", agents)
 	}
@@ -67,7 +68,7 @@ func TestAgentsUsesTheCache(t *testing.T) {
 	o, r = setup()
 	r.on("agent installed", `{"ok":true,"result":{"agents":[{"id":"omp","name":"OMP","default":true},{"id":"x"},{"id":""}]}}`)
 	agents, err := o.Agents(ctx)
-	if want := []wire.RuntimeAgent{{ID: "omp", Name: "OMP", Default: true}, {ID: "x", Name: "x"}}; err != nil || !slices.Equal(agents, want) {
+	if want := []session.RuntimeAgent{{ID: "omp", Name: "OMP", Default: true}, {ID: "x", Name: "x"}}; err != nil || !slices.Equal(agents, want) {
 		t.Fatalf("agents %+v, %v", agents, err)
 	}
 }
@@ -80,7 +81,7 @@ func TestAgentModelsMapsEfforts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Agent != "opencode" || m.Source != wire.ModelSourceOrca || m.Reason != "" || len(m.Models) != 108 {
+	if m.Agent != "opencode" || m.Source != agentdef.ModelSourceOrca || m.Reason != "" || len(m.Models) != 108 {
 		t.Fatalf("models %+v", m)
 	}
 	var found bool
@@ -177,7 +178,7 @@ func TestAgentModelsRefusesAnAgentThatOrcaDoesNotList(t *testing.T) {
 	r.on("agent models", `{"ok":true,"result":{"agent":"opencode","origin":"probe","models":[]}}`)
 	o.now = func() time.Time { return time.Now().Add(agentsTTL + time.Second) }
 	m, err := o.AgentModels(ctx, "opencode", "")
-	if err != nil || m.Source != wire.ModelSourceNone || m.Models == nil || len(m.Models) != 0 || m.Reason == "" {
+	if err != nil || m.Source != agentdef.ModelSourceNone || m.Models == nil || len(m.Models) != 0 || m.Reason == "" {
 		t.Fatalf("models %+v, %v", m, err)
 	}
 	// Orca is off: the list of the agents fails too.

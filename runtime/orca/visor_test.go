@@ -10,8 +10,8 @@ import (
 	agentvisor "github.com/trebi-ai/agent-visor"
 	vorca "github.com/trebi-ai/agent-visor/backend/orca"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
 )
 
 // fakeHost is the visor with one orca session for each start.
@@ -65,8 +65,8 @@ func TestLaunchInTheVisor(t *testing.T) {
 	r.on("worktree create", `{"ok":true,"result":{"worktree":{"id":"r1::/src/app-1","path":"/src/app-1"}}}`)
 	r.on("terminal list", `{"ok":true,"result":{"terminals":[{"handle":"sh1","worktreeId":"r1::/src/app-1","tabId":"t1","leafId":"l1"}]}}`)
 
-	item := &wire.ItemRef{Key: "eng-4", URL: "https://x/ENG-4"}
-	st, err := o.Launch(context.Background(), runtime.Order{}, wire.LaunchRequest{Repo: "/src/app", Item: item, Agent: "claude", Prompt: "go", Model: "opus"})
+	item := &session.ItemRef{Key: "eng-4", URL: "https://x/ENG-4"}
+	st, err := o.Launch(context.Background(), runtime.Order{}, session.LaunchRequest{Repo: "/src/app", Item: item, Agent: "claude", Prompt: "go", Model: "opus"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,8 +95,8 @@ func TestVisorSessionIO(t *testing.T) {
 	h := &fakeHost{sessions: []agentvisor.Session{{ID: "ses_1", Kind: vorca.Kind, State: agentvisor.StateIdle, Labels: map[string]string{vorca.LabelTerminal: "h9"}}}}
 	o.WithVisor(h, &fakeBackend{})
 	ctx := context.Background()
-	in := wire.SessionRef{ID: "h9"}
-	if err := o.Send(ctx, wire.SendPayload{Session: in, Text: "next"}); err != nil {
+	in := session.SessionRef{ID: "h9"}
+	if err := o.Send(ctx, session.SendPayload{Session: in, Text: "next"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := o.Stop(ctx, in); err != nil {
@@ -107,7 +107,7 @@ func TestVisorSessionIO(t *testing.T) {
 	}
 	// A terminal that the visor does not follow goes to the Orca CLI.
 	r.on("terminal close", `{"ok":true,"result":{}}`)
-	if err := o.Stop(ctx, wire.SessionRef{ID: "h1"}); err != nil || len(r.args("terminal close")) != 1 {
+	if err := o.Stop(ctx, session.SessionRef{ID: "h1"}); err != nil || len(r.args("terminal close")) != 1 {
 		t.Fatalf("stop outside the visor: %v %q", err, r.calls)
 	}
 }
@@ -121,7 +121,7 @@ func TestLaunchInTheVisorPassesTheEnv(t *testing.T) {
 	r.on("worktree create", `{"ok":true,"result":{"worktree":{"id":"r1::/src/app-1","path":"/src/app-1"}}}`)
 	r.on("terminal list", `{"ok":true,"result":{"terminals":[{"handle":"sh1","worktreeId":"r1::/src/app-1","tabId":"t1","leafId":"l1"}]}}`)
 	env := map[string]string{"ANTHROPIC_AUTH_TOKEN": "sk-SECRET", "PLAIN": "1"}
-	if _, err := o.Launch(context.Background(), runtime.Order{}, wire.LaunchRequest{Repo: "/src/app", Name: "eng-5", Agent: "claude", Prompt: "go", Env: env}); err != nil {
+	if _, err := o.Launch(context.Background(), runtime.Order{}, session.LaunchRequest{Repo: "/src/app", Name: "eng-5", Agent: "claude", Prompt: "go", Env: env}); err != nil {
 		t.Fatal(err)
 	}
 	if got := h.starts[0].Env; got["ANTHROPIC_AUTH_TOKEN"] != "sk-SECRET" || got["PLAIN"] != "1" {
@@ -136,7 +136,7 @@ func TestLaunchInTheVisorPassesTheEnv(t *testing.T) {
 
 func TestLaunchWithEnvNeedsTheVisor(t *testing.T) {
 	o, r := setup()
-	_, err := o.Launch(context.Background(), runtime.Order{}, wire.LaunchRequest{Repo: "/src/app", Name: "eng-5", Agent: "claude", Prompt: "go", Env: map[string]string{"K": "v"}})
+	_, err := o.Launch(context.Background(), runtime.Order{}, session.LaunchRequest{Repo: "/src/app", Name: "eng-5", Agent: "claude", Prompt: "go", Env: map[string]string{"K": "v"}})
 	if err == nil || !strings.Contains(err.Error(), "no visor") || len(r.calls) != 0 {
 		t.Fatalf("err %v, calls %q", err, r.calls)
 	}
@@ -173,7 +173,7 @@ func TestVisorTabStartUsesAShellPane(t *testing.T) {
 
 func TestLaunchNoVisorRefusesAccount(t *testing.T) {
 	o, r := setup()
-	_, err := o.Launch(context.Background(), runtime.Order{}, wire.LaunchRequest{Repo: "/src/app", Name: "eng-5", Agent: "claude", Prompt: "go", DefinedAccount: "claude:zai"})
+	_, err := o.Launch(context.Background(), runtime.Order{}, session.LaunchRequest{Repo: "/src/app", Name: "eng-5", Agent: "claude", Prompt: "go", DefinedAccount: "claude:zai"})
 	want := "This Orca driver has no visor, so it cannot start an agent with the account claude:zai."
 	if err == nil || err.Error() != want || len(r.calls) != 0 {
 		t.Fatalf("err %v, calls %q", err, r.calls)
@@ -226,7 +226,7 @@ func TestVisorOrcaAgentHasTheEnv(t *testing.T) {
 	r.on("worktree create", `{"ok":true,"result":{"worktree":{"id":"r1::/src/app-1","path":"/src/app-1"}}}`)
 	r.on("terminal list", `{"ok":true,"result":{"terminals":[{"handle":"sh1","worktreeId":"r1::/src/app-1","tabId":"t1","leafId":"l1"}]}}`)
 	t.Setenv(opencodeEnv, "")
-	req = wire.LaunchRequest{Repo: "/src/app", Name: "eng-5", Agent: opencodeID, RuntimeAgent: opencodeID, Prompt: "go", Model: "m"}
+	req = session.LaunchRequest{Repo: "/src/app", Name: "eng-5", Agent: opencodeID, RuntimeAgent: opencodeID, Prompt: "go", Model: "m"}
 	if _, err := o.Launch(context.Background(), runtime.Order{}, req); err != nil {
 		t.Fatal(err)
 	}

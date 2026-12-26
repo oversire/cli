@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
 )
 
 const screenB = `{"ok":true,"result":{"terminal":{"tail":["$ ls","a  b"]}}}`
@@ -18,13 +18,13 @@ const goneReply = `{"ok":false,"error":{"code":"terminal_handle_stale","message"
 func TestPollAttachRepaintsOnChange(t *testing.T) {
 	r := newReplay()
 	r.on("terminal read", recorded(t, "terminal-read-screen.json"), recorded(t, "terminal-read-screen.json"), screenB, goneReply)
-	src, err := New("orca", r).Terminal(context.Background(), wire.DaemonSession{ID: "tab:leaf", Terminal: "term_1"})
+	src, err := New("orca", r).Terminal(context.Background(), session.DaemonSession{ID: "tab:leaf", Terminal: "term_1"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	p := src.(*Poll)
 	p.every = 5 * time.Millisecond
-	if c := p.Caps(); c.Source != wire.SourcePoll || !c.Writable || c.Resizable || c.Reason == "" {
+	if c := p.Caps(); c.Source != session.SourcePoll || !c.Writable || c.Resizable || c.Reason == "" {
 		t.Fatalf("caps %+v", c)
 	}
 	snap, chunks, err := p.Attach(context.Background(), runtime.Viewport{})
@@ -57,7 +57,7 @@ func TestPollAttachRepaintsOnChange(t *testing.T) {
 func TestPollEndsAfterFailures(t *testing.T) {
 	r := newReplay()
 	r.on("terminal read", screenB, `{"ok":false,"error":{"code":"runtime_unavailable","message":"down"}}`)
-	src, _ := New("orca", r).Terminal(context.Background(), wire.DaemonSession{Terminal: "term_1"})
+	src, _ := New("orca", r).Terminal(context.Background(), session.DaemonSession{Terminal: "term_1"})
 	p := src.(*Poll)
 	p.every = time.Millisecond
 	_, chunks, err := p.Attach(context.Background(), runtime.Viewport{})
@@ -75,7 +75,7 @@ func TestPollEndsAfterFailures(t *testing.T) {
 func TestPollWriteSplitsKeys(t *testing.T) {
 	r := newReplay()
 	r.on("terminal send", `{"ok":true,"result":{}}`)
-	src, _ := New("orca", r).Terminal(context.Background(), wire.DaemonSession{Terminal: "term_1"})
+	src, _ := New("orca", r).Terminal(context.Background(), session.DaemonSession{Terminal: "term_1"})
 	if err := src.Write(context.Background(), []byte("--help\r\rab\x03\x1b[A\x00")); err != nil {
 		t.Fatal(err)
 	}
@@ -95,11 +95,11 @@ func TestPollWriteSplitsKeys(t *testing.T) {
 func TestTerminalByPaneKey(t *testing.T) {
 	r := newReplay()
 	r.on("terminal list", `{"ok":true,"result":{"terminals":[{"handle":"term_old","tabId":"t","leafId":"l","orphaned":true},{"handle":"term_new","tabId":"t","leafId":"l"}]}}`)
-	src, err := New("orca", r).Terminal(context.Background(), wire.DaemonSession{ID: "t:l"})
+	src, err := New("orca", r).Terminal(context.Background(), session.DaemonSession{ID: "t:l"})
 	if err != nil || src.(*Poll).terminal != "term_new" {
 		t.Fatalf("%v %v", src, err)
 	}
-	if _, err := New("orca", r).Terminal(context.Background(), wire.DaemonSession{ID: "x:y"}); !errors.Is(err, runtime.ErrNoView) {
+	if _, err := New("orca", r).Terminal(context.Background(), session.DaemonSession{ID: "x:y"}); !errors.Is(err, runtime.ErrNoView) {
 		t.Fatalf("err %v", err)
 	}
 }

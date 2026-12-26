@@ -9,7 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	agentdef "github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/session"
 )
 
 func TestPlanAgent(t *testing.T) {
@@ -138,25 +139,25 @@ func TestStartScript(t *testing.T) {
 }
 
 func TestCheckRuntimeAgent(t *testing.T) {
-	ok := wire.LaunchRequest{Agent: "opencode", RuntimeAgent: "opencode", Prompt: "go"}
+	ok := session.LaunchRequest{Agent: "opencode", RuntimeAgent: "opencode", Prompt: "go"}
 	if err := checkRuntimeAgent(ok); err != nil {
 		t.Fatal(err)
 	}
 	cases := map[string]struct {
-		set  func(*wire.LaunchRequest)
+		set  func(*session.LaunchRequest)
 		want string
 	}{
-		"command": {func(r *wire.LaunchRequest) { r.Command = "opencode" }, "takes no command."},
-		"env":     {func(r *wire.LaunchRequest) { r.Env = map[string]string{"K": "v"} }, "takes no env."},
-		"envSecrets": {func(r *wire.LaunchRequest) {
-			r.EnvSecrets = map[string]wire.AgentSecretRef{"K": {Agent: "opencode", Scope: wire.AgentSecretShared}}
+		"command": {func(r *session.LaunchRequest) { r.Command = "opencode" }, "takes no command."},
+		"env":     {func(r *session.LaunchRequest) { r.Env = map[string]string{"K": "v"} }, "takes no env."},
+		"envSecrets": {func(r *session.LaunchRequest) {
+			r.EnvSecrets = map[string]agentdef.AgentSecretRef{"K": {Agent: "opencode", Scope: agentdef.AgentSecretShared}}
 		}, "takes no env."},
-		"account":        {func(r *wire.LaunchRequest) { r.DefinedAccount = "opencode:ada" }, "takes no account."},
-		"effort alone":   {func(r *wire.LaunchRequest) { r.Effort = "high" }, "The effort of opencode needs a model."},
-		"bad model":      {func(r *wire.LaunchRequest) { r.Model = "m; rm -rf ~" }, `The model "m; rm -rf ~" is not valid.`},
-		"bad effort":     {func(r *wire.LaunchRequest) { r.Model, r.Effort = "m", "high'" }, `The effort "high'" is not valid.`},
-		"bad kind":       {func(r *wire.LaunchRequest) { r.RuntimeAgent = "open code" }, "is not valid."},
-		"brackets model": {func(r *wire.LaunchRequest) { r.Model = "a[1]" }, ""},
+		"account":        {func(r *session.LaunchRequest) { r.DefinedAccount = "opencode:ada" }, "takes no account."},
+		"effort alone":   {func(r *session.LaunchRequest) { r.Effort = "high" }, "The effort of opencode needs a model."},
+		"bad model":      {func(r *session.LaunchRequest) { r.Model = "m; rm -rf ~" }, `The model "m; rm -rf ~" is not valid.`},
+		"bad effort":     {func(r *session.LaunchRequest) { r.Model, r.Effort = "m", "high'" }, `The effort "high'" is not valid.`},
+		"bad kind":       {func(r *session.LaunchRequest) { r.RuntimeAgent = "open code" }, "is not valid."},
+		"brackets model": {func(r *session.LaunchRequest) { r.Model = "a[1]" }, ""},
 	}
 	for name, c := range cases {
 		req := ok

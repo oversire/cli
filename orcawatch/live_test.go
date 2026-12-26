@@ -3,6 +3,7 @@ package orcawatch
 import (
 	"context"
 	"os"
+	"os/exec"
 	"testing"
 
 	"github.com/oversire/cli/internal/core/proc"
@@ -15,7 +16,7 @@ func TestLive(t *testing.T) {
 	if os.Getenv("OVERSIRE_LIVE") != "1" {
 		t.Skip("OVERSIRE_LIVE is not 1")
 	}
-	exe, ok := orca.FindCLI()
+	exe, ok := orca.FindCLI(exec.LookPath)
 	if !ok {
 		t.Skip("no Orca CLI")
 	}

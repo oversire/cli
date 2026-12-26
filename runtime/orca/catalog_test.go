@@ -10,8 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 func TestProbe(t *testing.T) {
@@ -38,7 +39,7 @@ func TestRepos(t *testing.T) {
 	r.on("repo list", `{"ok":true,"result":{"repos":[{"id":"r1","path":"/p/app","displayName":"App","kind":"git"},`+
 		`{"id":"r2","path":"/p/ws","kind":"folder"},{"id":"","path":"/bad"}]}}`)
 	repos, err := o.Repos(context.Background())
-	want := []wire.DaemonRepo{{ID: "r1", Runtime: "orca", Name: "App", Path: "/p/app"}, {ID: "r2", Runtime: "orca", Name: "ws", Path: "/p/ws", Folder: true}}
+	want := []session.DaemonRepo{{ID: "r1", Runtime: "orca", Name: "App", Path: "/p/app"}, {ID: "r2", Runtime: "orca", Name: "ws", Path: "/p/ws", Folder: true}}
 	if err != nil || !slices.Equal(repos, want) {
 		t.Fatalf("repos %#v %v", repos, err)
 	}
@@ -59,14 +60,14 @@ func TestWorkspaces(t *testing.T) {
 	if err != nil || len(ws) != 3 {
 		t.Fatalf("workspaces %#v %v", ws, err)
 	}
-	if ws[0].Kind != wire.KindMain || ws[1].Kind != wire.KindWorktree || ws[2].Kind != wire.KindFolder {
+	if ws[0].Kind != session.KindMain || ws[1].Kind != session.KindWorktree || ws[2].Kind != session.KindFolder {
 		t.Fatalf("kinds %v %v %v", ws[0].Kind, ws[1].Kind, ws[2].Kind)
 	}
 	w := ws[1]
 	if w.Branch != "eng-4" || w.Name != "ENG-4" || w.Comment != "https://x/ENG-4" || w.LiveTerminals != 1 || !w.LastActivity.Equal(time.UnixMilli(1792764909139)) {
 		t.Fatalf("card %#v", w)
 	}
-	terms := []wire.DaemonTerminal{{ID: "h1", Title: "claude", Session: "t1:l1"}, {ID: "h2", Title: "zsh", Session: "t2:l2", Orphaned: true},
+	terms := []session.DaemonTerminal{{ID: "h1", Title: "claude", Session: "t1:l1"}, {ID: "h2", Title: "zsh", Session: "t2:l2", Orphaned: true},
 		{ID: "h3", Title: "Enhance ENG-4", Session: "t3:l3"}}
 	if !slices.Equal(w.Terminals, terms) || ws[0].Terminals != nil {
 		t.Fatalf("terminals %#v", w.Terminals)
@@ -105,7 +106,7 @@ func TestReveal(t *testing.T) {
 	o, r := setup()
 	r.on("terminal switch", `{"ok":true,"result":{}}`)
 	r.on("-a Orca", ``)
-	s := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: ID, ID: "local"}, ID: "c1"}, ID: "h1"}
+	s := session.SessionRef{Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: ID, ID: "local"}, ID: "c1"}, ID: "h1"}
 	if err := o.Reveal(context.Background(), s); err != nil {
 		t.Fatal(err)
 	}

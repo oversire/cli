@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
+	agentdef "github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/runtime/orca"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -90,7 +90,7 @@ func (w *Watcher) Health() string {
 // Run polls at the start, then on hints, on the baseline interval and after a wake, until ctx ends.
 func (w *Watcher) Run(ctx context.Context) error {
 	for _, s := range w.book.All() {
-		if s.Runtime == wire.RuntimeOrca {
+		if s.Runtime == agentdef.RuntimeOrca {
 			w.known[s.ID] = true
 		}
 	}
@@ -217,26 +217,26 @@ func (w *Watcher) patch(c orca.WorktreeCard, a orca.AgentCard, terminal string, 
 	if a.PaneKey == "" {
 		return session.Patch{}, false
 	}
-	var state wire.SessionPhase
-	var reason *wire.SessionReason
+	var state session.SessionPhase
+	var reason *session.SessionReason
 	switch a.State {
 	case "working":
-		state = wire.PhaseWorking
-		r := wire.SessionReason("")
+		state = session.PhaseWorking
+		r := session.SessionReason("")
 		if a.WorkingMode == "monitoring" {
-			r = wire.ReasonMonitoring
+			r = session.ReasonMonitoring
 		}
 		reason = &r
 	case "waiting":
-		state = wire.PhaseWaiting
+		state = session.PhaseWaiting
 	case "blocked":
-		state = wire.PhaseWaiting
-		r := wire.ReasonPermission
+		state = session.PhaseWaiting
+		r := session.ReasonPermission
 		reason = &r
 	case "done":
-		state = wire.PhaseDone
+		state = session.PhaseDone
 		if a.Interrupted {
-			r := wire.ReasonInterrupted
+			r := session.ReasonInterrupted
 			reason = &r
 		}
 	default:
@@ -245,7 +245,7 @@ func (w *Watcher) patch(c orca.WorktreeCard, a orca.AgentCard, terminal string, 
 	str := func(s string) *string { return &s }
 	p := session.Patch{
 		ID: a.PaneKey, Source: session.FromOrca, At: at,
-		Runtime: str(wire.RuntimeOrca), Workspace: str(c.ID), Cwd: str(c.Path), Repo: str(c.Repo), Branch: str(c.BranchName()),
+		Runtime: str(agentdef.RuntimeOrca), Workspace: str(c.ID), Cwd: str(c.Path), Repo: str(c.Repo), Branch: str(c.BranchName()),
 		Tool: str(a.ToolName), ToolInput: str(a.ToolInput),
 	}
 	if a.StateStartedAt > 0 {

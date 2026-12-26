@@ -5,8 +5,8 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/runtime/orca/orcaws"
-	"github.com/oversire/cli/wire"
 )
 
 // pairAccount is the keychain account of the Orca pairing.
@@ -143,9 +143,9 @@ func (p *Pairing) Retry(ctx context.Context) {
 }
 
 // State is the stream state for GET /v1/runtimes.
-func (p *Pairing) State(ctx context.Context) wire.RuntimeStream {
+func (p *Pairing) State(ctx context.Context) session.RuntimeStream {
 	paired := p.load(ctx) != nil
-	st := wire.RuntimeStream{State: wire.StreamTextOnly, Pairable: true, Paired: paired}
+	st := session.RuntimeStream{State: session.StreamTextOnly, Pairable: true, Paired: paired}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	switch {
@@ -154,7 +154,7 @@ func (p *Pairing) State(ctx context.Context) wire.RuntimeStream {
 	case p.failures >= liveFailures:
 		st.Reason = "Pairing failed: " + p.reason
 	default:
-		st.State = wire.StreamLive
+		st.State = session.StreamLive
 	}
 	return st
 }

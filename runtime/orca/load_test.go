@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
 )
 
 // sleepyOrca is a slow Orca CLI: each call takes delay, like an Orca app that is busy.
@@ -74,7 +74,7 @@ func TestManyWorkspaceReadsMakeOneFetch(t *testing.T) {
 				return
 			}
 			defer res.Body.Close()
-			var page wire.DaemonWorkspacesPage
+			var page session.DaemonWorkspacesPage
 			if json.NewDecoder(res.Body).Decode(&page) == nil && len(page.Workspaces) == 1 {
 				good.Add(1)
 			}
@@ -83,7 +83,7 @@ func TestManyWorkspaceReadsMakeOneFetch(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	// A session read while the workspace fetch runs gets a free slot at once.
 	start := time.Now()
-	res, err := reg.Do(context.Background(), ID, runtime.Order{}, wire.ReadPayload{Session: wire.SessionRef{ID: "h1"}, Lines: 5})
+	res, err := reg.Do(context.Background(), ID, runtime.Order{}, session.ReadPayload{Session: session.SessionRef{ID: "h1"}, Lines: 5})
 	if took := time.Since(start); err != nil || len(res.Lines) != 1 || took > 50*time.Millisecond {
 		t.Fatalf("read took %v: %+v %v", took, res, err)
 	}

@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/runtime/orca/orcaws"
 	"github.com/oversire/cli/runtime/orca/orcaws/orcawstest"
-	"github.com/oversire/cli/wire"
 )
 
 type memSecrets struct {
@@ -125,14 +125,14 @@ func TestLiveStream(t *testing.T) {
 	o, _, ft := pairedOrca(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if st := o.StreamState(); st.State != wire.StreamLive || !st.Paired || !st.Pairable {
+	if st := o.StreamState(); st.State != session.StreamLive || !st.Paired || !st.Pairable {
 		t.Fatal(st)
 	}
-	src, err := o.Terminal(ctx, wire.DaemonSession{ID: "tab:leaf", Terminal: "t1"})
+	src, err := o.Terminal(ctx, session.DaemonSession{ID: "tab:leaf", Terminal: "t1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := src.Caps(); c.Source != wire.SourceStream || !c.Writable || !c.Resizable {
+	if c := src.Caps(); c.Source != session.SourceStream || !c.Writable || !c.Resizable {
 		t.Fatal(c)
 	}
 	snap, chunks, err := src.Attach(ctx, runtime.Viewport{})
@@ -206,7 +206,7 @@ func TestLiveStream(t *testing.T) {
 func TestLiveDropEndsView(t *testing.T) {
 	o, srv, _ := pairedOrca(t)
 	ctx := context.Background()
-	src, _ := o.Terminal(ctx, wire.DaemonSession{Terminal: "t1"})
+	src, _ := o.Terminal(ctx, session.DaemonSession{Terminal: "t1"})
 	_, chunks, err := src.Attach(ctx, runtime.Viewport{})
 	if err != nil {
 		t.Fatal(err)
@@ -221,7 +221,7 @@ func TestLiveDropEndsView(t *testing.T) {
 
 func TestLiveGoneTerminal(t *testing.T) {
 	o, _, _ := pairedOrca(t)
-	src, _ := o.Terminal(context.Background(), wire.DaemonSession{Terminal: "gone"})
+	src, _ := o.Terminal(context.Background(), session.DaemonSession{Terminal: "gone"})
 	if _, _, err := src.Attach(context.Background(), runtime.Viewport{}); err == nil || !strings.Contains(err.Error(), "terminal_not_found") {
 		t.Fatal(err)
 	}
@@ -233,11 +233,11 @@ func TestPairingStates(t *testing.T) {
 	defer srv.Close()
 	secrets := &memSecrets{}
 	o := New("orca", nil).WithPairing(NewPairing(secrets))
-	if st := o.StreamState(); st.State != wire.StreamTextOnly || st.Paired || !st.Pairable || st.Reason != UnpairedReason {
+	if st := o.StreamState(); st.State != session.StreamTextOnly || st.Paired || !st.Pairable || st.Reason != UnpairedReason {
 		t.Fatal(st)
 	}
-	src, _ := o.Terminal(ctx, wire.DaemonSession{Terminal: "t1"})
-	if c := src.Caps(); c.Source != wire.SourcePoll || c.Reason != UnpairedReason {
+	src, _ := o.Terminal(ctx, session.DaemonSession{Terminal: "t1"})
+	if c := src.Caps(); c.Source != session.SourcePoll || c.Reason != UnpairedReason {
 		t.Fatal(c)
 	}
 
@@ -264,40 +264,40 @@ func TestPairingStates(t *testing.T) {
 	}
 	// A new daemon reads the pairing from the keychain.
 	o2 := New("orca", nil).WithPairing(NewPairing(secrets))
-	if st := o2.StreamState(); st.State != wire.StreamLive {
+	if st := o2.StreamState(); st.State != session.StreamLive {
 		t.Fatal(st)
 	}
 
 	// Three failed dials in a row: text only, with the reason, until a retry.
 	srv.Status = orcaws.Status{ProtocolVersion: 1}
 	for range liveFailures {
-		src, _ := o2.Terminal(ctx, wire.DaemonSession{Terminal: "t1"})
+		src, _ := o2.Terminal(ctx, session.DaemonSession{Terminal: "t1"})
 		if _, _, err := src.Attach(ctx, runtime.Viewport{}); err == nil {
 			t.Fatal("an old Orca must fail")
 		}
 	}
 	st := o2.StreamState()
-	if st.State != wire.StreamTextOnly || !st.Paired || !strings.HasPrefix(st.Reason, "Pairing failed: This Orca is too old") {
+	if st.State != session.StreamTextOnly || !st.Paired || !strings.HasPrefix(st.Reason, "Pairing failed: This Orca is too old") {
 		t.Fatal(st)
 	}
-	if src, _ := o2.Terminal(ctx, wire.DaemonSession{Terminal: "t1"}); src.Caps().Source != wire.SourcePoll || !strings.HasPrefix(src.Caps().Reason, "Pairing failed") {
+	if src, _ := o2.Terminal(ctx, session.DaemonSession{Terminal: "t1"}); src.Caps().Source != session.SourcePoll || !strings.HasPrefix(src.Caps().Reason, "Pairing failed") {
 		t.Fatal(src.Caps())
 	}
 	srv.Status = orcaws.Status{ProtocolVersion: 3, MinClientVersion: 2}
 	o2.RetryStream(ctx)
-	if st := o2.StreamState(); st.State != wire.StreamLive {
+	if st := o2.StreamState(); st.State != session.StreamLive {
 		t.Fatal(st)
 	}
 
 	o2.UnpairStream(ctx)
-	if st := o2.StreamState(); st.Paired || st.State != wire.StreamTextOnly || len(secrets.m) != 0 {
+	if st := o2.StreamState(); st.Paired || st.State != session.StreamTextOnly || len(secrets.m) != 0 {
 		t.Fatal(st, secrets.m)
 	}
 }
 
 func TestNoPairingStore(t *testing.T) {
 	o := New("orca", nil)
-	if st := o.StreamState(); st.State != wire.StreamTextOnly || st.Pairable || st.Reason != PollReason {
+	if st := o.StreamState(); st.State != session.StreamTextOnly || st.Pairable || st.Reason != PollReason {
 		t.Fatal(st)
 	}
 	if err := o.PairStream(context.Background(), "x"); err == nil {
