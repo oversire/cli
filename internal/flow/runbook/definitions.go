@@ -20,7 +20,7 @@ import (
 
 // The runbooks of a new home.
 const (
-	PlanBook = "plan" // its steps read the repo in place
+	planBook = "plan" // its steps read the repo in place
 	shipBook = "ship"
 	fixBook  = "fix"
 )
@@ -36,7 +36,7 @@ const (
 
 // aliases are the ids before OVERSIRE-373. A queue entry or a project that names one gets the new runbook.
 func aliases() map[string]string {
-	return map[string]string{"full": shipBook, "small": shipBook, "plan-only": PlanBook}
+	return map[string]string{"full": shipBook, "small": shipBook, "plan-only": planBook}
 }
 
 // strongSteps are the default steps that run claude-max when the home has that agent.
@@ -133,7 +133,7 @@ func (d *Definitions) Plan(project string) (settings.Runbook, bool) {
 	if b, ok := find(books, d.o.Settings.Now().Project(project).PlanRunbook); ok {
 		return b, true
 	}
-	return find(books, PlanBook)
+	return find(books, planBook)
 }
 
 // Check checks a runbook against the rules and the agents.
@@ -507,7 +507,7 @@ func oldPrompts() map[string]string {
 // with the old default steps goes: Ship is the same. The note tells what moved; "" is nothing.
 func migrate(books, defaults []settings.Runbook) ([]settings.Runbook, string) {
 	old := slices.ContainsFunc(books, func(b settings.Runbook) bool { return aliases()[b.ID] != "" })
-	if !old || indexOf(books, PlanBook) >= 0 || indexOf(books, shipBook) >= 0 {
+	if !old || indexOf(books, planBook) >= 0 || indexOf(books, shipBook) >= 0 {
 		return books, ""
 	}
 	renew := newRenewal(defaults)
@@ -523,7 +523,7 @@ func migrate(books, defaults []settings.Runbook) ([]settings.Runbook, string) {
 			out = append(out, settings.Runbook{ID: shipBook, Name: "Ship", Steps: renew.steps(steps)})
 			moved = append(moved, "Full → Ship")
 		case b.ID == "plan-only":
-			out = append(out, settings.Runbook{ID: PlanBook, Name: "Plan", Steps: renew.steps(b.Steps)})
+			out = append(out, settings.Runbook{ID: planBook, Name: "Plan", Steps: renew.steps(b.Steps)})
 			moved = append(moved, "Plan only → Plan")
 		case b.ID == "small" && renew.oldSmall(b):
 			moved = append(moved, "Small → Ship")
@@ -537,7 +537,7 @@ func migrate(books, defaults []settings.Runbook) ([]settings.Runbook, string) {
 		}
 	}
 	rank := func(b settings.Runbook) int {
-		return cmp.Or(slices.Index([]string{PlanBook, shipBook}, b.ID)+1, 3)
+		return cmp.Or(slices.Index([]string{planBook, shipBook}, b.ID)+1, 3)
 	}
 	slices.SortStableFunc(out, func(a, b settings.Runbook) int { return rank(a) - rank(b) })
 	return out, "The runbooks are now Plan and Ship: " + strings.Join(moved, ", ") +

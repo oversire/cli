@@ -11,9 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -37,36 +36,36 @@ type Runs struct {
 	books *Definitions
 
 	mu   sync.Mutex
-	last map[string]wire.RunbookRun // item key → the last known run
+	last map[string]RunbookRun // item key → the last known run
 }
 
 func NewRuns(g *fleet.Roster, start *Starter, books *Definitions) *Runs {
-	return &Runs{g: g, start: start, books: books, last: map[string]wire.RunbookRun{}}
+	return &Runs{g: g, start: start, books: books, last: map[string]RunbookRun{}}
 }
 
 // GroupRuns are the runs of one read of the group. Offline are the members that did not answer.
 type GroupRuns struct {
-	Runs    []wire.RunbookRun
+	Runs    []RunbookRun
 	Offline []string
 	unsure  []string // the members of Offline that can have a run
 }
 
 // Of gives the open run of key, else its newest run. It is not known when no answer has an open run and a machine that
 // can have a run did not answer.
-func (g GroupRuns) Of(key string) (run wire.RunbookRun, ok, known bool) {
+func (g GroupRuns) Of(key string) (run RunbookRun, ok, known bool) {
 	for _, r := range g.Runs {
 		if strings.EqualFold(r.Item.Key, key) && (!ok || better(r, run)) {
 			run, ok = r, true
 		}
 	}
 	if (!ok || !run.State.Open()) && len(g.unsure) > 0 {
-		return wire.RunbookRun{}, false, false
+		return RunbookRun{}, false, false
 	}
 	return run, ok, true
 }
 
 // better tells if a goes before b: an open run first, then the newer one.
-func better(a, b wire.RunbookRun) bool {
+func better(a, b RunbookRun) bool {
 	if a.State.Open() != b.State.Open() {
 		return a.State.Open()
 	}
@@ -77,9 +76,9 @@ func better(a, b wire.RunbookRun) bool {
 func (r *Runs) All(ctx context.Context) GroupRuns {
 	members := r.g.Members()
 	if len(members) == 0 {
-		members = []wire.GroupMember{r.g.Self()}
+		members = []fleet.GroupMember{r.g.Self()}
 	}
-	lists, errs := make([][]wire.RunbookRun, len(members)), make([]error, len(members))
+	lists, errs := make([][]RunbookRun, len(members)), make([]error, len(members))
 	var wg sync.WaitGroup
 	for i, m := range members {
 		wg.Go(func() {
@@ -115,7 +114,7 @@ func (r *Runs) All(ctx context.Context) GroupRuns {
 			out.Runs = append(out.Runs, run)
 		}
 	}
-	maps.DeleteFunc(r.last, func(_ string, run wire.RunbookRun) bool { return answered[run.Machine] })
+	maps.DeleteFunc(r.last, func(_ string, run RunbookRun) bool { return answered[run.Machine] })
 	for _, run := range out.Runs {
 		if old, ok := r.last[run.Item.Key]; !ok || better(run, old) {
 			r.last[run.Item.Key] = run
@@ -124,14 +123,14 @@ func (r *Runs) All(ctx context.Context) GroupRuns {
 	return out
 }
 
-func (r *Runs) lastKnown(key string) (wire.RunbookRun, bool) {
+func (r *Runs) lastKnown(key string) (RunbookRun, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	run, ok := r.last[key]
 	return run, ok
 }
 
-func (r *Runs) remember(run wire.RunbookRun) {
+func (r *Runs) remember(run RunbookRun) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.last[run.Item.Key] = run
@@ -142,7 +141,7 @@ func offlineRun(machine, key string) error {
 }
 
 // Of gives the open run of the item, else its newest run. It gives an error when that is not known.
-func (r *Runs) Of(ctx context.Context, key string) (wire.RunbookRun, bool, error) {
+func (r *Runs) Of(ctx context.Context, key string) (RunbookRun, bool, error) {
 	all := r.All(ctx)
 	run, ok, known := all.Of(key)
 	if known {
@@ -171,82 +170,84 @@ func (r *Runs) InUse(ctx context.Context, id string) error {
 }
 
 // Actions gives the entries of the table that start, read and control the runs.
-func (r *Runs) Actions() []action.Spec {
-	str := func(name, help string) action.Arg { return action.Arg{Name: name, Type: action.String, Help: help} }
-	key := action.Arg{Name: "key", Type: action.String, Help: "The item key, for example OVERSIRE-12.", Required: true}
-	step := str("step", "A step id. Default: the current step.")
-	control := func(verb, title string, kind action.Kind, help string, more ...action.Arg) action.Spec {
-		return action.Spec{ID: "runbook." + verb, Title: title, Kind: kind, Command: "runbook " + verb, Help: help,
-			Args: append([]action.Arg{key}, more...), Run: r.control(verb)}
+func (r *Runs) Actions() []app.Action {
+	str := func(name, help string) app.ActionArg {
+		return app.ActionArg{Name: name, Type: app.ArgString, Help: help}
 	}
-	stop := control("stop", "Stop runbook", action.Outward,
+	key := app.ActionArg{Name: "key", Type: app.ArgString, Help: "The item key, for example OVERSIRE-12.", Required: true}
+	step := str("step", "A step id. Default: the current step.")
+	control := func(verb, title string, kind app.ActionKind, help string, more ...app.ActionArg) app.Action {
+		return app.Action{ID: "runbook." + verb, Title: title, Kind: kind, Command: "runbook " + verb, Help: help,
+			Args: append([]app.ActionArg{key}, more...), Run: r.control(verb)}
+	}
+	stop := control("stop", "Stop runbook", app.ActionOutward,
 		"Stops the run of the item for good. The session of the live step stops too.")
 	stop.HumanOnly = true
-	return []action.Spec{
-		{ID: "runbook.start", Title: "Run runbook", Kind: action.Outward, Command: "runbook start", HumanOnly: true, Run: r.begin,
+	return []app.Action{
+		{ID: "runbook.start", Title: "Run runbook", Kind: app.ActionOutward, Command: "runbook start", HumanOnly: true, Run: r.begin,
 			Help: "Starts a runbook run on the item, on the sessions machine. `id`: the runbook (default: the default of the " +
 				"project). `at`: the first step; the steps before are skipped.",
-			Args: []action.Arg{key, str("id", "The runbook id, for example ship."), str("at", "A step id."),
+			Args: []app.ActionArg{key, str("id", "The runbook id, for example ship."), str("at", "A step id."),
 				str("in", "tab or workspace. Empty: the project setting."), str("root", "The Orca workspace folder.")}},
-		{ID: "runbook.status", Title: "Runbook run", Kind: action.Read, Command: "runbook status", Args: []action.Arg{key}, Run: r.status,
+		{ID: "runbook.status", Title: "Runbook run", Kind: app.ActionRead, Command: "runbook status", Args: []app.ActionArg{key}, Run: r.status,
 			Help: "Reads the last runbook run of an item: its state, the current step, and each step with its rounds, verdict and note."},
-		control("approve", "Approve step", action.Change, "Approves the gate of the run of the item: the step that waits starts."),
-		control("pause", "Pause runbook", action.Change, "Pauses the run of the item. The live step goes on; the next step does not start."),
-		control("resume", "Resume runbook", action.Change, "Resumes a paused run. After the round limit it runs one more fix and review round."),
+		control("approve", "Approve step", app.ActionChange, "Approves the gate of the run of the item: the step that waits starts."),
+		control("pause", "Pause runbook", app.ActionChange, "Pauses the run of the item. The live step goes on; the next step does not start."),
+		control("resume", "Resume runbook", app.ActionChange, "Resumes a paused run. After the round limit it runs one more fix and review round."),
 		stop,
-		control("retry", "Retry step", action.Change, "Runs the step again in a new session. `step`: default the current step.", step),
-		control("skip", "Skip step", action.Change, "Skips the step and goes on with the next one. `step`: default the current step.", step),
+		control("retry", "Retry step", app.ActionChange, "Runs the step again in a new session. `step`: default the current step.", step),
+		control("skip", "Skip step", app.ActionChange, "Skips the step and goes on with the next one. `step`: default the current step.", step),
 	}
 }
 
 type runArgs struct{ Key, ID, At, In, Root, Step string }
 
-func decodeRun(c action.Call) (in runArgs, err error) {
+func decodeRun(c app.Call) (in runArgs, err error) {
 	if err := c.Decode(&in); err != nil {
 		return in, err
 	}
 	if in.Key = strings.ToUpper(strings.TrimSpace(in.Key)); in.Key == "" {
-		return in, action.NotAllowed("Give the key of an item, for example OVERSIRE-12.")
+		return in, app.NotAllowed("Give the key of an item, for example OVERSIRE-12.")
 	}
 	return in, nil
 }
 
-func (r *Runs) begin(ctx context.Context, c action.Call) (action.Answer, error) {
+func (r *Runs) begin(ctx context.Context, c app.Call) (app.Answer, error) {
 	in, err := decodeRun(c)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	// A run that is not known does not stop the start: the sessions machine refuses a second open run.
 	if run, ok, _ := r.All(ctx).Of(in.Key); ok && run.State.Open() {
-		return action.Answer{}, action.NotAllowed("%s has an open run of %s. Stop it first.", in.Key, run.Runbook.Name)
+		return app.Answer{}, app.NotAllowed("%s has an open run of %s. Stop it first.", in.Key, run.Runbook.Name)
 	}
 	run, err := r.start.Start(ctx, c.Who, in.Key, RunAsk{Runbook: in.ID, At: in.At, In: in.In, Root: in.Root})
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	r.remember(run)
 	return runAnswer(run), nil
 }
 
-func (r *Runs) status(ctx context.Context, c action.Call) (action.Answer, error) {
+func (r *Runs) status(ctx context.Context, c app.Call) (app.Answer, error) {
 	in, err := decodeRun(c)
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	run, ok, err := r.Of(ctx, in.Key)
 	if err == nil && !ok {
-		err = action.NotAllowed("%s has no runbook run.", in.Key)
+		err = app.NotAllowed("%s has no runbook run.", in.Key)
 	}
 	if err != nil {
-		return action.Answer{}, err
+		return app.Answer{}, err
 	}
 	return runAnswer(run), nil
 }
 
 // control sends verb to the machine of the open run of the item.
-func (r *Runs) control(verb string) func(context.Context, action.Call) (action.Answer, error) {
-	return func(ctx context.Context, c action.Call) (action.Answer, error) {
-		var none action.Answer
+func (r *Runs) control(verb string) func(context.Context, app.Call) (app.Answer, error) {
+	return func(ctx context.Context, c app.Call) (app.Answer, error) {
+		var none app.Answer
 		in, err := decodeRun(c)
 		if err != nil {
 			return none, err
@@ -256,7 +257,7 @@ func (r *Runs) control(verb string) func(context.Context, action.Call) (action.A
 			return none, err
 		}
 		if !ok || !run.State.Open() {
-			return none, action.NotAllowed("%s has no open runbook run.", in.Key)
+			return none, app.NotAllowed("%s has no open runbook run.", in.Key)
 		}
 		path := "/v1/runbook-runs/" + url.PathEscape(run.ID) + "/" + verb
 		if verb == "retry" || verb == "skip" {
@@ -268,13 +269,13 @@ func (r *Runs) control(verb string) func(context.Context, action.Call) (action.A
 				if id == "" {
 					id = "that runs now"
 				}
-				return none, action.NotAllowed("%s has no step %s.", run.Runbook.Name, id)
+				return none, app.NotAllowed("%s has no step %s.", run.Runbook.Name, id)
 			}
 			path = "/v1/runbook-runs/" + url.PathEscape(run.ID) + "/steps/" + url.PathEscape(id) + "/" + verb
 		}
 		ctx, cancel := context.WithTimeout(ctx, actWait)
 		defer cancel()
-		var next wire.RunbookRun
+		var next RunbookRun
 		err = r.g.Call(ctx, run.Machine, methodPost, path, nil, &next)
 		remote, answered := errors.AsType[*fleet.RemoteError](err)
 		switch {
@@ -313,13 +314,13 @@ type briefRun struct {
 }
 
 // runAnswer gives the line of a run, and its compact data with no prompts and no launch specs.
-func runAnswer(r wire.RunbookRun) action.Answer {
+func runAnswer(r RunbookRun) app.Answer {
 	data := briefRun{ID: r.ID, Key: r.Item.Key, Runbook: r.Runbook.Name, State: string(r.State), Machine: r.Machine,
 		Current: r.Current, Reason: r.Reason, Steps: []briefStep{}}
 	step, state := "", ""
 	for i, s := range r.Runbook.Steps {
-		out := briefStep{ID: s.ID, Name: s.Name, Agent: s.Agent, State: string(wire.StepWaits)}
-		var last *wire.StepRun
+		out := briefStep{ID: s.ID, Name: s.Name, Agent: s.Agent, State: string(StepWaits)}
+		var last *StepRun
 		rounds := 0
 		for _, sr := range r.Steps {
 			if sr.Step == s.ID {
@@ -350,16 +351,16 @@ func runAnswer(r wire.RunbookRun) action.Answer {
 	}
 	word := string(r.State)
 	switch r.State {
-	case wire.RunRunning:
+	case RunRunning:
 		if state != "" {
 			word = state
 		}
-	case wire.RunGate:
+	case RunGate:
 		word = "waits for your approval"
 	}
 	line := fmt.Sprintf("%s on %s:%s %s.", r.Runbook.Name, r.Item.Key, step, word)
 	if r.Reason != "" {
 		line += " " + r.Reason
 	}
-	return action.Answer{Summary: line, Data: data}
+	return app.Answer{Summary: line, Data: data}
 }
