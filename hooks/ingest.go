@@ -14,9 +14,9 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/digest"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/session/digest"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -76,7 +76,7 @@ type Inbox interface {
 
 // Ingest turns hook calls into patches of the session book. It implements server.HookSink.
 type Ingest struct {
-	book      *sessions.Book
+	book      *session.Book
 	questions QuestionSink
 	sinks     []QuestionSink
 	pace      PaceSink
@@ -102,7 +102,7 @@ type Ingest struct {
 }
 
 // NewIngest takes all harnesses when hs is empty. questions can be nil.
-func NewIngest(book *sessions.Book, questions QuestionSink, hs ...Harness) *Ingest {
+func NewIngest(book *session.Book, questions QuestionSink, hs ...Harness) *Ingest {
 	if len(hs) == 0 {
 		hs = append(Harnesses(), Aliases()...)
 	}
@@ -303,7 +303,7 @@ func (g *Ingest) apply(ctx context.Context, harness string, call server.HookCall
 			}
 		}
 		// Needs input: a turn that ends with a question.
-		if patch.LastMessage != nil && patch.Reason != nil && *patch.Reason == wire.ReasonTurnEnd && sessions.TurnQuestion(*patch.LastMessage) != "" {
+		if patch.LastMessage != nil && patch.Reason != nil && *patch.Reason == wire.ReasonTurnEnd && session.TurnQuestion(*patch.LastMessage) != "" {
 			patch.Reason = ptr(wire.ReasonQuestion)
 		}
 	}
@@ -339,10 +339,10 @@ func clearOrcaEnv(env wire.HookEnv) wire.HookEnv {
 	return env
 }
 
-func (g *Ingest) remapCLI(harness string, call server.HookCall, p payload, at time.Time) sessions.Patch {
+func (g *Ingest) remapCLI(harness string, call server.HookCall, p payload, at time.Time) session.Patch {
 	h := g.byName[harness]
 	if h == nil {
-		return sessions.Patch{}
+		return session.Patch{}
 	}
 	redirect := call.Redirect
 	if redirect == "" && call.Redirected {
@@ -355,7 +355,7 @@ func (g *Ingest) remapCLI(harness string, call server.HookCall, p payload, at ti
 }
 
 // route picks the book entry of an OpenCode hook call by its session id, and holds calls that wait for a pane bind.
-func (g *Ingest) route(ctx context.Context, harness string, call server.HookCall, p payload, patch *sessions.Patch, at time.Time, replay bool) (held bool) {
+func (g *Ingest) route(ctx context.Context, harness string, call server.HookCall, p payload, patch *session.Patch, at time.Time, replay bool) (held bool) {
 	session := p.SessionID
 	if session == "" {
 		return false
@@ -471,12 +471,12 @@ func (g *Ingest) markUnboundLocked(id string, now time.Time) {
 	}
 }
 
-func (g *Ingest) bind(ctx context.Context, harness string, env wire.HookEnv, session string) {
-	if env.PaneKey == "" || session == "" {
+func (g *Ingest) bind(ctx context.Context, harness string, env wire.HookEnv, sid string) {
+	if env.PaneKey == "" || sid == "" {
 		return
 	}
 	g.bindMu.Lock()
-	patch := sessions.Patch{ID: env.PaneKey, At: g.clock(), Runtime: ptr(wire.RuntimeOrca), Harness: ptr(harness)}
+	patch := session.Patch{ID: env.PaneKey, At: g.clock(), Runtime: ptr(wire.RuntimeOrca), Harness: ptr(harness)}
 	if env.WorktreeID != "" {
 		patch.Workspace = ptr(env.WorktreeID)
 	}
@@ -491,14 +491,14 @@ func (g *Ingest) bind(ctx context.Context, harness string, env wire.HookEnv, ses
 		patch.Cwd = ptr(cwd)
 	}
 	g.book.Apply(patch)
-	g.book.TakeHarnessSession(env.PaneKey, session)
-	delete(g.unbound, session)
-	g.book.Apply(sessions.Patch{ID: "cli:" + session, End: true})
-	if gr := g.held[session]; gr != nil {
+	g.book.TakeHarnessSession(env.PaneKey, sid)
+	delete(g.unbound, sid)
+	g.book.Apply(session.Patch{ID: "cli:" + sid, End: true})
+	if gr := g.held[sid]; gr != nil {
 		gr.replaying = true
 	}
 	g.bindMu.Unlock()
-	g.drain(ctx, session)
+	g.drain(ctx, sid)
 }
 
 func (g *Ingest) drain(ctx context.Context, session string) {
@@ -580,7 +580,7 @@ func (g *Ingest) countAllowed(ev Event, id string) {
 }
 
 // track keeps the transcript of each session, and drops a permission Notification that follows a PermissionRequest.
-func (g *Ingest) track(patch *sessions.Patch, name string, p payload, allowed bool) {
+func (g *Ingest) track(patch *session.Patch, name string, p payload, allowed bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	id := patch.ID

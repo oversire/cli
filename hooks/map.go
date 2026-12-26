@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oversire/cli/sessions"
-	"github.com/oversire/cli/usagelimit"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/session/usagelimit"
 	"github.com/oversire/cli/wire"
 )
 
@@ -68,7 +68,7 @@ type eventMap struct {
 	plan      string   // the tool that asks for plan approval
 }
 
-func (m eventMap) patch(ev Event) (sessions.Patch, bool) {
+func (m eventMap) patch(ev Event) (session.Patch, bool) {
 	p := readPayload(ev.Payload)
 	name := ev.Name
 	if name == "" {
@@ -165,8 +165,8 @@ func BookID(env wire.HookEnv, sessionID string) string {
 }
 
 // identity gives the session fields. An Orca pane is the session id; else the harness session id is.
-func (m eventMap) identity(ev Event, p payload) (sessions.Patch, bool) {
-	out := sessions.Patch{Source: sessions.SourceHook, At: ev.At, Harness: ptr(m.harness)}
+func (m eventMap) identity(ev Event, p payload) (session.Patch, bool) {
+	out := session.Patch{Source: session.FromHook, At: ev.At, Harness: ptr(m.harness)}
 	if p.SessionID != "" {
 		out.HarnessSession = ptr(p.SessionID)
 	}
@@ -198,13 +198,13 @@ func (m eventMap) identity(ev Event, p payload) (sessions.Patch, bool) {
 	return out, true
 }
 
-func (m eventMap) tool(out *sessions.Patch, p payload) {
+func (m eventMap) tool(out *session.Patch, p payload) {
 	out.Tool = ptr(p.ToolName)
 	out.ToolInput = ptr(toolInputText(p.ToolInput))
 }
 
 // set gives the state and the reason. An empty reason clears it.
-func set(out *sessions.Patch, state wire.SessionPhase, reason wire.SessionReason) {
+func set(out *session.Patch, state wire.SessionPhase, reason wire.SessionReason) {
 	out.State, out.Reason = &state, &reason
 }
 

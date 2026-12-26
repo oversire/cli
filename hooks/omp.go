@@ -4,7 +4,7 @@ import (
 	_ "embed"
 	"path/filepath"
 
-	"github.com/oversire/cli/sessions"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -46,7 +46,7 @@ func (OMP) Exes(cfg []byte) []string {
 	return nil
 }
 
-func (OMP) Map(Event) (sessions.Patch, bool) { return sessions.Patch{}, false }
+func (OMP) Map(Event) (session.Patch, bool) { return session.Patch{}, false }
 
 func (OMP) Reply() []byte { return []byte("{}\n") }
 

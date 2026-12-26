@@ -89,7 +89,7 @@ func mdoc(kind wire.MirrorKind, id string, body any) wire.MirrorDoc {
 // put writes docs to the feed and reads them into the index.
 func (e *env) put(docs ...wire.MirrorDoc) {
 	e.t.Helper()
-	if _, err := e.feed.PutDaemon(docs, false, func() bool { return true }); err != nil {
+	if _, err := e.feed.PutDaemon(docs, false); err != nil {
 		e.t.Fatal(err)
 	}
 	e.x.sync()

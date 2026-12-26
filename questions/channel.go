@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/hooks"
-	"github.com/oversire/cli/sessions"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -55,7 +55,6 @@ const (
 const (
 	ItemPermission = "permission"
 	ItemPlan       = "plan"
-	ItemReply      = "reply"
 	ItemWait       = "wait"
 )
 
@@ -79,10 +78,10 @@ func (e *keyError) Error() string { return e.message }
 
 // Channel finds the pauses of the sessions in the book, from the hooks, the screen and the transcript, and answers them.
 type Channel struct {
-	book   *sessions.Book
+	book   *session.Book
 	screen Screen
 	tr     Transcripts
-	log    sessions.Appender
+	log    session.Appender
 	clock  func() time.Time
 
 	// Tries and Wait: the reads of the screen for each key until the step holds.
@@ -155,7 +154,7 @@ func (c *Channel) WithEvents(a EventAdder) *Channel {
 }
 
 // NewChannel needs a book. screen and tr can be nil: then no question is answerable and no transcript is read.
-func NewChannel(book *sessions.Book, screen Screen, tr Transcripts, log sessions.Appender, clock func() time.Time) *Channel {
+func NewChannel(book *session.Book, screen Screen, tr Transcripts, log session.Appender, clock func() time.Time) *Channel {
 	if clock == nil {
 		clock = time.Now
 	}
@@ -537,7 +536,7 @@ func (c *Channel) find(ctx context.Context, s wire.DaemonSession) (*wire.DaemonQ
 }
 
 func (c *Channel) turn(s wire.DaemonSession, text, message string) *wire.DaemonQuestion {
-	item := wire.DaemonQuestionItem{ID: ItemReply, Text: text, Kind: wire.QuestionFree, Options: []wire.QuestionOption{}}
+	item := wire.DaemonQuestionItem{ID: session.ItemReply, Text: text, Kind: wire.QuestionFree, Options: []wire.QuestionOption{}}
 	if message != text {
 		item.Why = message
 	}

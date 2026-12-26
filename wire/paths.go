@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/event"
-	"github.com/oversire/cli/internal/settings"
 )
 
 // MaxChangedPaths caps ChangedPaths.Paths.
@@ -18,17 +17,6 @@ func ItemSubject(r ItemRef) SubjectRef {
 	b, _ := json.Marshal(r)
 	return SubjectRef{Kind: "item", Ref: b}
 }
-
-// StoreKey is "<account id>/<id>", the same as ProjectRef.storeKey in the app.
-func (p ProjectRef) StoreKey() string { return p.Account.ID + "/" + p.ID }
-
-// SettingsProject gives the project as the settings functions read it.
-func (p ProjectRef) SettingsProject(identifier string) settings.Project {
-	return settings.Project{Account: p.Account.ID, ID: p.ID, Identifier: identifier}
-}
-
-// ItemAreasID is the store id of the item records (ItemAreas.id(of:) in the app).
-func (r ItemRef) ItemAreasID() string { return r.Project.StoreKey() + "/" + r.ID }
 
 // ChangedPaths is the paths that the running work of one subject changed. Only paths, never file text.
 type ChangedPaths struct {

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/capture"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -32,7 +32,7 @@ func raw(m map[string]any) json.RawMessage {
 // openedDraft is the row for a finding that the detector found for the first time. The evidence stays out of the row.
 func openedDraft(f wire.VerifyFinding) wire.EventDraft {
 	return wire.EventDraft{
-		ID: capture.ID("verify", f.ID, "opened"), At: f.OpenedAt, Kind: wire.KindVerifyFindingOpened, Item: f.Item, Repo: eventRepo(f.Repo),
+		ID: session.ID("verify", f.ID, "opened"), At: f.OpenedAt, Kind: wire.KindVerifyFindingOpened, Item: f.Item, Repo: eventRepo(f.Repo),
 		ActorType: wire.ActorSystem, Actor: "oversire", Via: "verify", Summary: f.Title + " in " + f.Repo,
 		Payload: raw(map[string]any{"finding": f.ID, "repo": f.Repo, "detector": f.Detector, "severity": f.Severity, "minutes30d": f.Minutes30d}),
 	}
@@ -45,7 +45,7 @@ func changedDraft(f wire.VerifyFinding, from wire.VerifyFindingState, by, reason
 		at = *f.ChangedAt
 	}
 	d := wire.EventDraft{
-		ID: capture.ID("verify", f.ID, string(f.State), strconv.FormatInt(at.Unix(), 10)), At: at, Kind: wire.KindVerifyFindingChanged, Item: f.Item,
+		ID: session.ID("verify", f.ID, string(f.State), strconv.FormatInt(at.Unix(), 10)), At: at, Kind: wire.KindVerifyFindingChanged, Item: f.Item,
 		Repo: eventRepo(f.Repo), ActorType: wire.ActorSystem, Actor: "oversire", Via: "verify", Summary: f.Title + ": " + string(f.State),
 	}
 	switch by {

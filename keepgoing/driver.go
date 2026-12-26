@@ -12,7 +12,7 @@ import (
 
 	"github.com/oversire/cli/approve"
 	"github.com/oversire/cli/hooks"
-	"github.com/oversire/cli/questions"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -35,7 +35,7 @@ type Questions interface {
 	Touch(session string)
 }
 
-// Sessions is the session book (sessions.Book).
+// Sessions is the session book (session.Book).
 type Sessions interface {
 	Get(id string) (wire.DaemonSession, bool)
 	UpdateAuto(id string, f func(*wire.SessionAuto)) bool
@@ -262,7 +262,7 @@ func (d *Driver) answer(ctx context.Context, id string) {
 	d.mu.Lock()
 	d.sent[cp.session] = cp.Reply
 	d.mu.Unlock()
-	res, err := d.questions.AnswerSystem(ctx, id, wire.QuestionAnswer{ID: id, Items: []wire.QuestionAnswerItem{{ID: questions.ItemReply, Other: cp.Reply}}})
+	res, err := d.questions.AnswerSystem(ctx, id, wire.QuestionAnswer{ID: id, Items: []wire.QuestionAnswerItem{{ID: session.ItemReply, Other: cp.Reply}}})
 	switch {
 	case err == nil && res.Result == wire.AnswerSent:
 		n := d.count(cp.session) + 1

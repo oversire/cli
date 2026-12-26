@@ -3,32 +3,34 @@ package main
 import (
 	"cmp"
 	"context"
+	"net/http"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/accountimport"
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/agentaccount"
-	"github.com/oversire/cli/agents"
-	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/adapter/zaiquota"
+	"github.com/oversire/cli/internal/agent/accountimport"
+	"github.com/oversire/cli/internal/agent/agentaccount"
+	"github.com/oversire/cli/internal/agent/agents"
+	"github.com/oversire/cli/internal/agent/agentsecret"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/pace"
 	"github.com/oversire/cli/prices"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/zaiquota"
 )
 
 // addAgentActions adds the actions of the agents, the accounts, the limits, the prices and the time ties.
-func addAgentActions(acts *action.Book, self func() string, catalog *agents.Catalog, defs *agentaccount.Defs, limits *agentaccount.Routes,
-	imports *accountimport.Routes, book *prices.Book, ties *events.Routes) {
-	acts.Add(catalog.Actions(self)...)
-	acts.Add(defs.Actions()...)
-	acts.Add(limits.Actions()...)
-	acts.Add(imports.Actions()...)
+func addAgentActions(acts *action.Book, self func() string, catalog *agents.Catalog, defs *agentaccount.Defs, desk *agentaccount.Desk,
+	ledger *agentaccount.Ledger, imports *accountimport.Importer, book *prices.Book, ties *events.Routes) {
+	acts.Add(webserver.AgentActions(catalog, self)...)
+	acts.Add(webserver.AgentAccountActions(defs, desk, ledger)...)
+	acts.Add(webserver.AgentImportActions(imports)...)
 	acts.Add(book.Actions()...)
 	acts.Add(ties.Actions()...)
 }
@@ -46,8 +48,8 @@ func (c *cli) buildLogins(ctx context.Context, p *parts) error {
 	if logins != nil {
 		bookLogins = agentaccount.NewZAILogins(logins, zai, agentaccount.OpenCodeAuthFile())
 	}
-	accBook := agentaccount.NewBook(agentaccount.BookOptions{Machine: cfg.Machine(), Logins: bookLogins, Sessions: book, Log: c.log})
-	linker := agentaccount.NewLinker(book, accBook, local.SessionAccounts(), c.log)
+	accBook := agentaccount.NewBook(agentaccount.BookOptions{Machine: cfg.Machine(), Logins: bookLogins, Sessions: agentSessions{book}, Log: c.log})
+	linker := agentaccount.NewLinker(agentSessions{book}, accBook, local.SessionAccounts(), c.log)
 	book.OnSend(func(s wire.DaemonSession, action string, at time.Time) {
 		sessionRows.OnSend(s, action, at)
 		watch.OnSession(s, action, at)
@@ -57,10 +59,10 @@ func (c *cli) buildLogins(ctx context.Context, p *parts) error {
 	return nil
 }
 
-// buildAgents builds the agent secrets, the account ledger and routes, the pace book and the agent catalog.
+// buildAgents builds the agent secrets, the account ledger and desk, the pace book and the agent catalog.
 func (c *cli) buildAgents(ctx context.Context, p *parts) error {
 	cfg, data, probe, runner, book, capt := p.cfg, p.data, p.probe, p.runner, p.book, p.capt
-	accBook, linker, logins, zai, ciFwd, goos := p.accBook, p.linker, p.logins, p.zai, p.ciFwd, p.goos
+	accBook, linker, logins, zai, goos := p.accBook, p.linker, p.logins, p.zai, p.goos
 	oplog, store := p.oplog, p.store
 	// The agent secrets live on home. A daemon that is not home forwards the key routes and resolves through home.
 	secretValues, err := agentsecret.NewStore(secret.NewKeychain(proc.Local{}, goos, agentsecret.Service, filepath.Join(data, "agent-secrets"), exec.LookPath),
@@ -70,7 +72,8 @@ func (c *cli) buildAgents(ctx context.Context, p *parts) error {
 	}
 	secretHome := agentsecret.NewHome(secretValues, store, oplog, capt, time.Now)
 	secretHome.Log = c.log
-	secretHome.WithForward(ciFwd)
+	// A call of the accounts to a different daemon waits for this long.
+	accPeer := peer.New(&http.Client{Timeout: 20 * time.Second})
 	accLedger, err := agentaccount.OpenLedger(agentaccount.LedgerOptions{Path: filepath.Join(data, "agent-accounts.json"), Machine: cfg.Machine,
 		Members: func() []string {
 			ms := store.Members()
@@ -82,7 +85,7 @@ func (c *cli) buildAgents(ctx context.Context, p *parts) error {
 				names = append(names, m.Machine)
 			}
 			return names
-		}, Events: capt, Log: c.log})
+		}, Events: capt, Remote: accPeer, Log: c.log})
 	if err != nil {
 		return err
 	}
@@ -103,24 +106,26 @@ func (c *cli) buildAgents(ctx context.Context, p *parts) error {
 			}
 		}()
 	}
-	accOutbox := agentaccount.NewOutbox(accBook, accLedger, store, nil, c.log)
+	accOutbox := agentaccount.NewOutbox(accBook, accLedger, store, accPeer, c.log)
 	// The user name of an ack or a levels change. It has no email.
 	userName, _, _ := c.cmds.Run(ctx, "git", []string{"config", "--global", "user.name"}, nil)
 	human := strings.TrimSpace(string(userName))
-	accRoutes := agentaccount.NewRoutes(accBook, accLedger, accSecrets, store, capt, nil, time.Now, func() string { return human })
-	accRoutes.Log = c.log
-	accRoutes.WithForward(ciFwd)
+	accDesk := agentaccount.NewDesk(accBook, accLedger, accSecrets, store, accPeer, func() string { return human })
+	accDesk.Log = c.log
 	// The writer of the store ops of this daemon is its own device.
 	device := func() string { return cmp.Or(store.SelfDevice(), store.Self().Machine) }
 	selfMachine := func() string { return store.Self().Machine }
-	accDefs := agentaccount.NewDefs(oplog, secretValues, accLedger, capt, device, time.Now).WithChecks(accSecrets, accRoutes, selfMachine)
+	accDefs := agentaccount.NewDefs(oplog, secretValues, accLedger, capt, device, time.Now).WithChecks(accSecrets, accDesk, selfMachine)
 	accLedger.SetDefined(accDefs)
 	accSecrets.WithDefs(accDefs).WithQuotas(zai)
-	agentCatalog := agents.NewCatalog(oplog, accDefs, capt, device, time.Now).WithSessions(book).WithTests(runner, book, store, linker.Kick)
-	secretEnv := agentsecret.NewEnv(store, secretHome, nil)
+	// A launch and a test of an agent wait for home for this long.
+	homePeer := peer.New(&http.Client{Timeout: 15 * time.Second})
+	agentCatalog := agents.NewCatalog(oplog, accDefs, capt, device, time.Now).WithSessions(agentSessions{book}).
+		WithTests(agentStarter{runner, book}, store, homePeer, linker.Kick)
+	secretEnv := agentsecret.NewEnv(store, secretHome, homePeer)
 	secretEnv.Log = c.log
-	runner.WithEnv(secretEnv)
+	runner.WithEnv(launchEnv{secretEnv})
 	p.secretHome, p.accLedger, p.paceSettings, p.paceBook, p.accSecrets, p.accOutbox = secretHome, accLedger, paceSettings, paceBook, accSecrets, accOutbox
-	p.accRoutes, p.device, p.selfMachine, p.accDefs, p.agentCatalog = accRoutes, device, selfMachine, accDefs, agentCatalog
+	p.accDesk, p.device, p.selfMachine, p.accDefs, p.agentCatalog = accDesk, device, selfMachine, accDefs, agentCatalog
 	return nil
 }

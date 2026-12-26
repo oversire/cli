@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -32,7 +33,7 @@ func (r *RunbookRows) OnChange(ctx context.Context, run wire.RunbookRun) {
 		ActorType: wire.ActorSystem, Actor: "oversire", Via: "runbook"}
 	if r.once(run.ID) {
 		d := base
-		d.ID, d.Kind, d.At = ID("runbook", run.ID, "started"), wire.KindPlanStarted, run.Started
+		d.ID, d.Kind, d.At = session.ID("runbook", run.ID, "started"), wire.KindPlanStarted, run.Started
 		d.Summary = "Runbook " + book
 		d.Payload = payload(map[string]any{"runbook": book, "run": run.ID})
 		r.w.Add(ctx, d)
@@ -46,14 +47,14 @@ func (r *RunbookRows) OnChange(ctx context.Context, run wire.RunbookRun) {
 		p := map[string]any{"run": run.ID, "runbook": book, "step": s.Step, "index": max(run.Runbook.Index(s.Step), 0)}
 		d := base
 		d.Session = s.DaemonSession
-		if (s.Started != nil || s.State.Live()) && r.once(ID(run.ID, s.Step, round, "started")) {
-			d.ID, d.Kind, d.At = ID("runbook", run.ID, s.Step, round, "started"), wire.KindRunbookStepStarted, timeOr(s.Started, run.Updated)
+		if (s.Started != nil || s.State.Live()) && r.once(session.ID(run.ID, s.Step, round, "started")) {
+			d.ID, d.Kind, d.At = session.ID("runbook", run.ID, s.Step, round, "started"), wire.KindRunbookStepStarted, timeOr(s.Started, run.Updated)
 			d.Summary = "Step " + name
 			d.Payload = payload(p)
 			r.w.AddSession(ctx, s.DaemonSession, d)
 		}
-		if (s.Ended != nil || (!s.State.Live() && s.State != wire.StepWaits)) && r.once(ID(run.ID, s.Step, round, "ended")) {
-			d.ID, d.Kind, d.At = ID("runbook", run.ID, s.Step, round, "ended"), wire.KindRunbookStepEnded, timeOr(s.Ended, run.Updated)
+		if (s.Ended != nil || (!s.State.Live() && s.State != wire.StepWaits)) && r.once(session.ID(run.ID, s.Step, round, "ended")) {
+			d.ID, d.Kind, d.At = session.ID("runbook", run.ID, s.Step, round, "ended"), wire.KindRunbookStepEnded, timeOr(s.Ended, run.Updated)
 			d.Summary = fmt.Sprintf("Step %s: %s", name, s.State)
 			if s.Note != "" {
 				d.Summary += ". " + s.Note

@@ -1,11 +1,11 @@
 package wire
 
 import (
-	"encoding/json"
 	"time"
 
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/vendors"
 )
@@ -23,11 +23,6 @@ type EventsPage struct {
 	Next      int64           `json:"next"`
 	More      bool            `json:"more"`
 	Truncated bool            `json:"truncated"`
-}
-
-func SessionSubject(r SessionRef) SubjectRef {
-	b, _ := json.Marshal(r)
-	return SubjectRef{Kind: "session", Ref: b}
 }
 
 // ActorType says who did it (event.json).
@@ -95,23 +90,23 @@ type ItemLinks struct {
 
 // The kinds of contract/schema/event-kinds.json that the daemon writes.
 const (
-	KindSessionStarted            = "session.started"
-	KindSessionEnded              = "session.ended"
-	KindSessionClaimed            = "session.claimed"
-	KindSessionAccountSet         = "session.account_set"
-	KindTurnStarted               = "turn.started"
-	KindTurnEnded                 = "turn.ended"
-	KindHooksRepaired             = "hooks.repaired"
+	KindSessionStarted            = session.KindSessionStarted
+	KindSessionEnded              = session.KindSessionEnded
+	KindSessionClaimed            = session.KindSessionClaimed
+	KindSessionAccountSet         = session.KindSessionAccountSet
+	KindTurnStarted               = session.KindTurnStarted
+	KindTurnEnded                 = session.KindTurnEnded
+	KindHooksRepaired             = session.KindHooksRepaired
 	KindArborStarted              = "arbor.started"
 	KindArborWorkspaceAdded       = "arbor.workspace_added"
 	KindDaemonMoved               = "daemon.moved"
 	KindDaemonUpdated             = "daemon.updated"
 	KindDaemonUpdateFailed        = "daemon.update_failed"
-	KindTurnInterrupted           = "turn.interrupted"
-	KindWaitStarted               = "wait.started"
-	KindWaitEnded                 = "wait.ended"
-	KindContextCompacted          = "context.compacted"
-	KindSubagentEnded             = "subagent.ended"
+	KindTurnInterrupted           = session.KindTurnInterrupted
+	KindWaitStarted               = session.KindWaitStarted
+	KindWaitEnded                 = session.KindWaitEnded
+	KindContextCompacted          = session.KindContextCompacted
+	KindSubagentEnded             = session.KindSubagentEnded
 	KindReviewReady               = "review.ready"
 	KindArtifactWaiting           = "artifact.waiting"
 	KindArtifactShared            = "artifact.shared"
@@ -127,8 +122,8 @@ const (
 	KindArtifactCommentResolved   = "artifact.comment.resolved"
 	KindArtifactSessionLinked     = "artifact.session.linked"
 	KindArtifactFeedbackDelivered = "artifact.feedback.delivered"
-	KindPromptSubmitted           = "prompt.submitted"
-	KindQuestionAnswered          = "question.answered"
+	KindPromptSubmitted           = session.KindPromptSubmitted
+	KindQuestionAnswered          = session.KindQuestionAnswered
 	KindReviewSubmitted           = "review.submitted"
 	KindReviewApproved            = "review.approved"
 	KindReviewUnapproved          = "review.unapproved"
@@ -186,10 +181,10 @@ const (
 	KindDeviceAccessChanged       = fleet.KindDeviceAccessChanged
 	KindSettingsChanged           = settings.KindSettingsChanged
 	KindProjectSettingsChanged    = settings.KindProjectSettingsChanged
-	KindSessionLimited            = "session.limited"
-	KindSessionResumed            = "session.resumed"
-	KindSessionResumePlanned      = "session.resume_planned"
-	KindSessionResumeCanceled     = "session.resume_canceled"
+	KindSessionLimited            = session.KindSessionLimited
+	KindSessionResumed            = session.KindSessionResumed
+	KindSessionResumePlanned      = session.KindSessionResumePlanned
+	KindSessionResumeCanceled     = session.KindSessionResumeCanceled
 	KindVendorCall                = vendors.KindVendorCall
 	KindVendorInstalled           = vendors.KindVendorInstalled
 	KindVendorRemoved             = vendors.KindVendorRemoved
@@ -197,22 +192,19 @@ const (
 	KindSnapSent                  = "snap.sent"
 )
 
-// The agent and account kinds. Contract: event-kinds.json. The app writes agent.changed from its own edits too.
+// The kinds of a vendor account and of a price. Contract: event-kinds.json. The agent kinds are in agent.go.
 const (
-	KindAgentChanged     = "agent.changed"
-	KindAgentRemoved     = "agent.removed"
-	KindAccountChanged   = vendors.KindAccountChanged
-	KindAccountRemoved   = vendors.KindAccountRemoved
-	KindAccountSecretSet = "account.secret_set"
-	KindPriceChanged     = "price.changed"
+	KindAccountChanged = vendors.KindAccountChanged
+	KindAccountRemoved = vendors.KindAccountRemoved
+	KindPriceChanged   = "price.changed"
 )
 
 // The approval and Keep going kinds. Contract: approvals.json.
 const (
-	KindApprovalAllowed   = "approval.allowed"
-	KindApprovalHeld      = "approval.held"
-	KindKeepGoingAnswered = "keepgoing.answered"
-	KindKeepGoingSkipped  = "keepgoing.skipped"
+	KindApprovalAllowed   = session.KindApprovalAllowed
+	KindApprovalHeld      = session.KindApprovalHeld
+	KindKeepGoingAnswered = session.KindKeepGoingAnswered
+	KindKeepGoingSkipped  = session.KindKeepGoingSkipped
 )
 
 // The cloud alert kinds. Contract: alerts.json.
@@ -223,14 +215,6 @@ const (
 	KindAlertChannelRemoved = "alert.channel_removed"
 	KindAlertChannelTested  = "alert.channel_tested"
 	KindAlertChannelPaused  = "alert.channel_paused"
-)
-
-// The agent account limit kinds. Contract: agent-account.json.
-const (
-	KindLimitsWarned       = "limits.warned"
-	KindLimitsReached      = "limits.reached"
-	KindLimitsReset        = "limits.reset"
-	KindLimitsAcknowledged = "limits.acknowledged"
 )
 
 // The pace kinds. Contract: pace.json.

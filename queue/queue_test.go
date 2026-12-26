@@ -21,13 +21,14 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/eventlog"
+	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/fleet"
 
 	webserver "github.com/oversire/cli/internal/server"
+	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
@@ -40,7 +41,6 @@ import (
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -90,7 +90,7 @@ func (*journal) MarkSent(string)                {}
 func serve(t *testing.T) *daemon {
 	t.Helper()
 	d := &daemon{}
-	book := sessions.NewBook("mbp", filepath.Join(t.TempDir(), "sessions.json"), eventlog.New(10), clock)
+	book := sessionbook.NewBook("mbp", filepath.Join(t.TempDir(), "sessions.json"), eventlog.New(10), clock)
 	direct := orders.NewDirect(orders.NewRunner(d, d, &journal{}, clock).WithKeys(book).WithEnv(d), clock, device)
 	direct.Log = slog.New(slog.DiscardHandler)
 	mux := http.NewServeMux()

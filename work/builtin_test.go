@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 
@@ -32,7 +32,7 @@ import (
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/store"
 
-	vendorbook "github.com/oversire/cli/vendors"
+	vendorbook "github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )

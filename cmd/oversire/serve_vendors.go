@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"os"
 	"os/exec"
@@ -14,17 +13,20 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/adapter/releases"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/review"
-	"github.com/oversire/cli/vendors"
+	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/wire"
 )
 
@@ -57,8 +59,7 @@ func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 		default:
 		}
 	}
-	feed := docs.New(docs.Config{Store: mirrors, Changed: feedChanged,
-		May: func() bool { return !p.handover.AppReads() }, Log: c.log})
+	feed := docs.New(docs.Config{Store: mirrors, Changed: feedChanged, Log: c.log})
 	// Not proc.Logged: the args of a vendor command do not go to the log.
 	// One Env for all adapters: all calls of one login share one gate. A redirect can take the token of a header
 	// to another host.
@@ -71,7 +72,7 @@ func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 	vendorAccounts, err := vendors.NewAccounts(vendors.Options{
 		Builtin: registry.Builtin(),
 		Vault:   secret.NewKeychain(proc.Local{}, goos, vendors.Service, filepath.Join(data, "vendor-secrets"), exec.LookPath),
-		Path:    filepath.Join(data, "vendor-accounts.json"), Log: c.log, Home: isHome,
+		Path:    filepath.Join(data, "vendor-accounts.json"), Log: c.log, Home: isHome, Peers: peer.New(http.DefaultClient),
 		Plan: func() vendors.Plan {
 			lists, _ := feed.Catalog()
 			return accountPlan(prefs.book.Now(), lists)
@@ -86,7 +87,7 @@ func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 	if err != nil {
 		return err
 	}
-	srv.Handle(vendorAccounts.Routes()...)
+	srv.Handle(webserver.VendorAccountRoutes(vendorAccounts)...)
 	// The vendor commands. An app of release 1 uses the same folder of copies.
 	vendorRoot := filepath.Join(filepath.Dir(c.paths.Dir), "vendors")
 	if home := config.Home(); home != "" {
@@ -97,8 +98,8 @@ func (c *cli) buildVendors(ctx context.Context, p *parts) error {
 		return err
 	}
 	// The downloads follow redirects and have no token.
-	vendorInstaller := vendors.NewInstaller(vendors.InstallerOptions{HTTP: &http.Client{}, Run: proc.Local{}, Root: vendorRoot,
-		GOOS: goos, GOARCH: goruntime.GOARCH, UserAgent: "OverSire/" + version, CatalogKey: catalogKey})
+	vendorInstaller := vendors.NewInstaller(vendors.InstallerOptions{Get: releases.New(&http.Client{}, "OverSire/"+version).Get,
+		Extract: update.Extract, Run: proc.Local{}, Root: vendorRoot, GOOS: goos, GOARCH: goruntime.GOARCH, CatalogKey: catalogKey})
 	desk := vendors.NewDesk(vendors.DeskOptions{Accounts: vendorAccounts, Providers: registry,
 		Rows: capt, Machine: cfg.Machine(), Now: time.Now, Log: c.log, Dropped: prefs.dropAccount,
 		Forget: func(ctx context.Context, workspace string) error { return p.webhooks.Forget(ctx, workspace) },
@@ -165,14 +166,13 @@ func (c *cli) buildHandover(ctx context.Context, p *parts) error {
 	noHome, store, leases, prefs, desk, feed := p.noHome, p.store, p.leases, p.prefs, p.desk, p.feed
 	registry, vendorAccounts, hasDocs, keepers, plan := p.registry, p.vendorAccounts, p.hasDocs, p.keepers, p.plan
 	planChanged := make(chan struct{}, 1)
-	p.handover = poll.NewHandover(poll.HandoverConfig{
-		Lease:    func() (wire.Lease, bool) { return leases.Last(mirror.LeaseAutomations) },
-		IsHome:   func() bool { _, _, self := store.MirrorHome(); return self && noHome == "" },
-		HasDocs:  hasDocs,
-		Current:  vendorAccounts.Current,
-		Accounts: vendorAccounts.List,
-		Plan:     plan,
-		Desk:     desk,
+	p.handover = vendors.NewHandover(vendors.HandoverConfig{
+		Lease:   func() (wire.Lease, bool) { return leases.Last(mirror.LeaseAutomations) },
+		IsHome:  func() bool { _, _, self := store.MirrorHome(); return self && noHome == "" },
+		HasDocs: hasDocs,
+		Current: vendorAccounts.Current,
+		Logins:  func() []wire.AccountID { return plan().Logins(vendorAccounts.List()) },
+		Desk:    desk,
 		Run: func(ctx context.Context) error {
 			var wg sync.WaitGroup
 			wg.Go(func() {
@@ -184,7 +184,7 @@ func (c *cli) buildHandover(ctx context.Context, p *parts) error {
 			wg.Go(func() {
 				for ctx.Err() == nil {
 					if hasDocs() {
-						if err := feed.Keep(ctx, plan()); err != nil && ctx.Err() == nil && !errors.Is(err, mirror.ErrAppReads) {
+						if err := feed.Keep(ctx, plan()); err != nil && ctx.Err() == nil {
 							c.log.Warn("poll: drop old docs", "err", err)
 						}
 					}
@@ -233,10 +233,10 @@ func (c *cli) buildReader(ctx context.Context, p *parts) error {
 	srv.Handle(mirror.NewRoutes(mirrors, store, store.Self, func(src mirror.Source) bool {
 		return srv.HasCaller(src.Match)
 	}, keeper.Owns).Routes()...)
-	acts.Add(desk.Actions()...)
-	acts.Add(vendors.NewCalls(vendors.CallsOptions{Accounts: vendorAccounts, Providers: registry, Run: proc.Local{},
-		Install: vendorInstaller, Rows: capt, Machine: cfg.Machine(), Environ: os.Getenv,
-		Paths: []string{"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"}, Now: time.Now}).Actions()...)
+	acts.Add(webserver.VendorAccountActions(desk)...)
+	acts.Add(webserver.VendorCLIActions(vendors.NewCalls(vendors.CallsOptions{Accounts: vendorAccounts, Providers: registry,
+		Run: proc.Local{}, Install: vendorInstaller, Rows: capt, Machine: cfg.Machine(), Environ: os.Getenv,
+		Paths: []string{"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"}, Now: time.Now}))...)
 	return nil
 }
 

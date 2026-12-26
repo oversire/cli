@@ -11,12 +11,12 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/questions"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
@@ -56,9 +56,9 @@ func TestQuestionsAndResultsOfTheDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ops.Close() })
-	book := sessions.NewBook("mbp", "", nil, time.Now)
+	book := session.NewBook("mbp", "", nil, time.Now)
 	runtime, state, message := wire.RuntimeCLI, wire.PhaseDone, "Added it.\n\nShall I go on?"
-	book.Apply(sessions.Patch{ID: "s1", Source: sessions.SourceHook, Runtime: &runtime, State: &state, LastMessage: &message})
+	book.Apply(session.Patch{ID: "s1", Source: session.FromHook, Runtime: &runtime, State: &state, LastMessage: &message})
 	asks := questions.NewChannel(book, nil, nil, nil, nil)
 	asks.Check(context.Background(), "s1")
 	machines := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil)

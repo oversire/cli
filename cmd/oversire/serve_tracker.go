@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/alerts"
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/catalog"
@@ -21,6 +20,7 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/groom"
 	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/fleet"
 
@@ -34,9 +34,9 @@ import (
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
 
+	"github.com/oversire/cli/internal/vendors"
 	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/update"
-	"github.com/oversire/cli/vendors"
 	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"

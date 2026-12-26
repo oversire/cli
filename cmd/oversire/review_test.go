@@ -26,9 +26,9 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -42,13 +42,13 @@ func (noRepos) Repos(context.Context) wire.DaemonReposPage { return wire.DaemonR
 
 // reviewDaemon runs a real server with the review engine on a free loopback port, and points the config of c at it.
 // The daemon knows no roots: the hand-off names them.
-func reviewDaemon(t *testing.T, c *cli) (*sessions.Book, <-chan wire.ReviewEvent) {
+func reviewDaemon(t *testing.T, c *cli) (*session.Book, <-chan wire.ReviewEvent) {
 	t.Helper()
 	return reviewDaemonWith(t, c, nil)
 }
 
 // reviewDaemonWith is reviewDaemon with the worktree bindings x. x can be nil.
-func reviewDaemonWith(t *testing.T, c *cli, x *binding.Index) (*sessions.Book, <-chan wire.ReviewEvent) {
+func reviewDaemonWith(t *testing.T, c *cli, x *binding.Index) (*session.Book, <-chan wire.ReviewEvent) {
 	t.Helper()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -62,7 +62,7 @@ func reviewDaemonWith(t *testing.T, c *cli, x *binding.Index) (*sessions.Book, <
 		t.Fatal(err)
 	}
 	events := eventlog.New(10)
-	book := sessions.NewBook("mbp", "", events, nil)
+	book := session.NewBook("mbp", "", events, nil)
 	info := func() wire.DaemonInfo {
 		return wire.DaemonInfo{Machine: "mbp", Version: "test", Contract: wire.DaemonContract, Features: []string{wire.FeatureLinks}}
 	}
@@ -407,7 +407,7 @@ func mergeSetup(t *testing.T, c *cli, x *binding.Index) (root, wt string, frames
 		t.Fatal(err)
 	}
 	h1, working := "h1", wire.PhaseWorking
-	book.Apply(sessions.Patch{ID: "cli:h1", Source: sessions.SourceHook, HarnessSession: &h1, Cwd: &wt, State: &working})
+	book.Apply(session.Patch{ID: "cli:h1", Source: session.FromHook, HarnessSession: &h1, Cwd: &wt, State: &working})
 	c.wd = root
 	return root, wt, frames
 }
@@ -478,7 +478,7 @@ func TestReviewMergeOrcaPaneOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	working, rt, harness, terminal, key := wire.PhaseWorking, wire.RuntimeOrca, "omp", "t1", "work:APP-1"
-	book.Apply(sessions.Patch{ID: "p1", Source: sessions.SourceOrca, Runtime: &rt, Harness: &harness, Terminal: &terminal, Key: &key, State: &working})
+	book.Apply(session.Patch{ID: "p1", Source: session.FromOrca, Runtime: &rt, Harness: &harness, Terminal: &terminal, Key: &key, State: &working})
 	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "p1"})
 	c.wd = root
 	head := gitOut(t, wt, "rev-parse", "HEAD")
@@ -499,7 +499,7 @@ func TestReviewMergeOrcaPaneNoSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	working, rt, key := wire.PhaseWorking, wire.RuntimeOrca, "work:APP-1"
-	book.Apply(sessions.Patch{ID: "other", Source: sessions.SourceOrca, Runtime: &rt, Key: &key, State: &working})
+	book.Apply(session.Patch{ID: "other", Source: session.FromOrca, Runtime: &rt, Key: &key, State: &working})
 	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "nobody"})
 	c.wd = root
 	old := gitOut(t, filepath.Join(root, "app"), "rev-parse", "main")
@@ -536,8 +536,8 @@ func TestReviewMergeOpenCodeSharedService(t *testing.T) {
 		t.Fatal(err)
 	}
 	working, rt, harness, h1, h2, key := wire.PhaseWorking, wire.RuntimeOrca, "opencode", "S1", "S2", "work:APP-1"
-	book.Apply(sessions.Patch{ID: "P1", Source: sessions.SourceOrca, Runtime: &rt, Harness: &harness, HarnessSession: &h1, Key: &key, State: &working})
-	book.Apply(sessions.Patch{ID: "P2", Source: sessions.SourceOrca, Runtime: &rt, Harness: &harness, HarnessSession: &h2})
+	book.Apply(session.Patch{ID: "P1", Source: session.FromOrca, Runtime: &rt, Harness: &harness, HarnessSession: &h1, Key: &key, State: &working})
+	book.Apply(session.Patch{ID: "P2", Source: session.FromOrca, Runtime: &rt, Harness: &harness, HarnessSession: &h2})
 	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "P2", "OPENCODE_SESSION_ID": "S1"})
 	c.wd = root
 	head := gitOut(t, wt, "rev-parse", "HEAD")
@@ -559,8 +559,8 @@ func TestReviewMergeOpenCodeServicePaneHoldsCallerSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	working, rt, harness, h1, key := wire.PhaseWorking, wire.RuntimeOrca, "opencode", "S1", "work:APP-1"
-	book.Apply(sessions.Patch{ID: "P1", Source: sessions.SourceOrca, Runtime: &rt, Harness: &harness, HarnessSession: &h1, Key: &key, State: &working})
-	book.Apply(sessions.Patch{ID: "P2", Source: sessions.SourceOrca, Runtime: &rt, Harness: &harness, HarnessSession: &h1})
+	book.Apply(session.Patch{ID: "P1", Source: session.FromOrca, Runtime: &rt, Harness: &harness, HarnessSession: &h1, Key: &key, State: &working})
+	book.Apply(session.Patch{ID: "P2", Source: session.FromOrca, Runtime: &rt, Harness: &harness, HarnessSession: &h1})
 	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "P2", "OPENCODE_SESSION_ID": "S1"})
 	c.wd = root
 	head := gitOut(t, wt, "rev-parse", "HEAD")
@@ -582,8 +582,8 @@ func TestReviewMergeOpenCodeAnotherSessionWorks(t *testing.T) {
 		t.Fatal(err)
 	}
 	working, rt, harness, h3, h1, key := wire.PhaseWorking, wire.RuntimeOrca, "opencode", "S3", "S1", "work:APP-1"
-	book.Apply(sessions.Patch{ID: "P1", Source: sessions.SourceOrca, Runtime: &rt, Harness: &harness, HarnessSession: &h3, Key: &key, State: &working})
-	book.Apply(sessions.Patch{ID: "P2", Source: sessions.SourceOrca, Runtime: &rt, Harness: &harness, HarnessSession: &h1})
+	book.Apply(session.Patch{ID: "P1", Source: session.FromOrca, Runtime: &rt, Harness: &harness, HarnessSession: &h3, Key: &key, State: &working})
+	book.Apply(session.Patch{ID: "P2", Source: session.FromOrca, Runtime: &rt, Harness: &harness, HarnessSession: &h1})
 	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "P2", "OPENCODE_SESSION_ID": "S1"})
 	c.wd = root
 	old := gitOut(t, filepath.Join(root, "app"), "rev-parse", "main")
@@ -678,7 +678,7 @@ func TestReviewMergeSubItems(t *testing.T) {
 		t.Fatal(err)
 	}
 	h1, working := "h1", wire.PhaseWorking
-	book.Apply(sessions.Patch{ID: "cli:h1", Source: sessions.SourceHook, HarnessSession: &h1, Cwd: &root, State: &working})
+	book.Apply(session.Patch{ID: "cli:h1", Source: session.FromHook, HarnessSession: &h1, Cwd: &root, State: &working})
 	c.wd = root
 	out.Reset()
 	if err := c.dispatch(ctx, []string{"review", "merge", "APP-1", "--sub-items"}); err != nil {

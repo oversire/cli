@@ -19,13 +19,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/eventlog"
+	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/core/config"
+	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -449,7 +449,7 @@ func TestPutFile(t *testing.T) {
 	off := false
 	info := func() wire.DaemonInfo { return wire.DaemonInfo{Machine: "mbp", Contract: wire.DaemonContract} }
 	log := eventlog.New(1)
-	srv := server.NewServer(config.ServeConfig{Port: port, Tailscale: &off}, info, nil, log, sessions.NewBook("mbp", "", log, nil), nil)
+	srv := server.NewServer(config.ServeConfig{Port: port, Tailscale: &off}, info, nil, log, sessionbook.NewBook("mbp", "", log, nil), nil)
 	srv.Log = slog.New(slog.DiscardHandler)
 	srv.Handle(work.NewImages(r.board).Routes(func(h http.HandlerFunc) http.HandlerFunc { return h })...)
 	done := make(chan struct{})

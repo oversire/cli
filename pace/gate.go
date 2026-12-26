@@ -8,7 +8,7 @@ import (
 
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/core/shellcmd"
-	"github.com/oversire/cli/spankind"
+	"github.com/oversire/cli/internal/session/spankind"
 )
 
 // Gate is the pace gate of the pre-tool hook. It reads the gate file that the daemon writes and makes no network

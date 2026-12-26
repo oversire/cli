@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/groom"
+	"github.com/oversire/cli/internal/agent/agents"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/runtime"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -73,7 +73,7 @@ func (a *asked) Open() []wire.DaemonQuestion { return *a }
 type runRig struct {
 	*rig
 	m         *machine
-	book      *sessions.Book
+	book      *session.Book
 	questions asked
 	busy      []string
 	owns      bool
@@ -85,7 +85,7 @@ func newRunRig(t *testing.T) *runRig {
 	t.Helper()
 	r := &runRig{rig: newRig(t), owns: true, clock: time.Date(2026, 10, 2, 9, 0, 0, 0, time.UTC)}
 	r.m = &machine{r: r}
-	r.book = sessions.NewBook("mbp", filepath.Join(t.TempDir(), "sessions.json"), nil, func() time.Time { return r.clock })
+	r.book = session.NewBook("mbp", filepath.Join(t.TempDir(), "sessions.json"), nil, func() time.Time { return r.clock })
 	r.setRoot("/work/fake")
 	r.daemon()
 	return r
@@ -108,9 +108,9 @@ func (r *runRig) setRoot(root string) {
 }
 
 // session sets the state of a session of the Groom.
-func (r *runRig) session(id string, state wire.SessionPhase, change ...func(*sessions.Patch)) {
+func (r *runRig) session(id string, state wire.SessionPhase, change ...func(*session.Patch)) {
 	rt, key := wire.RuntimeOversire, "groom:FAKE"
-	p := sessions.Patch{ID: id, Source: sessions.SourceWire, At: r.clock, Runtime: &rt, Key: &key, State: &state}
+	p := session.Patch{ID: id, Source: session.FromWire, At: r.clock, Runtime: &rt, Key: &key, State: &state}
 	for _, f := range change {
 		f(&p)
 	}
@@ -276,14 +276,14 @@ func TestGroomFollow(t *testing.T) {
 			state: wire.GroomFailed, fail: "No result after 60 minutes of work. Open the session to look."},
 		{name: "the limit of the login", steps: func(r *runRig) {
 			at := time.Date(2026, 10, 2, 17, 30, 0, 0, time.Local)
-			r.session("s1", wire.PhaseLimited, func(p *sessions.Patch) { p.Limit = &wire.SessionLimit{ResetsAt: &at} })
+			r.session("s1", wire.PhaseLimited, func(p *session.Patch) { p.Limit = &wire.SessionLimit{ResetsAt: &at} })
 			r.pass(time.Minute)
 		}, state: wire.GroomFailed, fail: "Usage limit until 17:30"},
 		{name: "a failed session", steps: func(r *runRig) { r.session("s1", wire.PhaseFailed); r.pass(time.Minute) },
 			state: wire.GroomFailed, fail: "The session did not start."},
 		{name: "a session that ended", text: result, steps: func(r *runRig) {
 			r.clock = r.clock.Add(time.Minute)
-			r.book.Apply(sessions.Patch{ID: "s1", Source: sessions.SourceWire, At: r.clock, End: true})
+			r.book.Apply(session.Patch{ID: "s1", Source: session.FromWire, At: r.clock, End: true})
 			r.pass(time.Minute)
 		}, lines: 2},
 		{name: "a restart in the middle", text: result, steps: func(r *runRig) {
@@ -350,7 +350,7 @@ func TestGroomFollow(t *testing.T) {
 		r := newRunRig(t)
 		_, err := r.runs.Start(t.Context(), "FAKE", groom.Scope{})
 		r.must(err)
-		r.book = sessions.NewBook("mbp", filepath.Join(t.TempDir(), "s.json"), nil, func() time.Time { return r.clock })
+		r.book = session.NewBook("mbp", filepath.Join(t.TempDir(), "s.json"), nil, func() time.Time { return r.clock })
 		r.daemon()
 		r.pass(time.Minute)
 		if rec := r.review(); rec.State != wire.GroomRunning {

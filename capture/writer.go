@@ -7,12 +7,12 @@ import (
 	"context"
 	"log/slog"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/core/obs"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -32,7 +32,7 @@ type Places interface {
 	Fill(ctx context.Context, item, parent *string, h events.Hint)
 }
 
-// Sessions gives a session of the book (sessions.Book).
+// Sessions gives a session of the book (session.Book).
 type Sessions interface {
 	Get(id string) (wire.DaemonSession, bool)
 }
@@ -96,21 +96,21 @@ func (w *Writer) Add(ctx context.Context, d wire.EventDraft) {
 
 // AddSession completes d from the session of the book with that id (it can be "") and queues it.
 // Each empty field gets a value: session, repo, item, parent, machine, actor, on_behalf and the trace of ctx.
-func (w *Writer) AddSession(ctx context.Context, session string, d wire.EventDraft) {
+func (w *Writer) AddSession(ctx context.Context, id string, d wire.EventDraft) {
 	if w == nil {
 		return
 	}
 	var s wire.DaemonSession
-	if session != "" && w.sessions != nil {
+	if id != "" && w.sessions != nil {
 		var ok bool
 		w.mu.Lock()
-		if s, ok = w.sessions.Get(session); ok {
+		if s, ok = w.sessions.Get(id); ok {
 			if len(w.last) >= lastMax {
 				clear(w.last)
 			}
-			w.last[session] = s
+			w.last[id] = s
 		} else {
-			s = w.last[session]
+			s = w.last[id]
 		}
 		w.mu.Unlock()
 	}
@@ -139,7 +139,7 @@ func (w *Writer) AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventD
 		}
 	case wire.ActorAgent:
 		if d.Actor == "" {
-			d.Actor = AgentActor(s.Harness, s.Model)
+			d.Actor = session.AgentActor(s.Harness, s.Model)
 		}
 		if d.OnBehalf == "" {
 			d.OnBehalf = w.human
@@ -158,15 +158,6 @@ func (w *Writer) AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventD
 	default:
 		w.log.Warn("capture: the queue is full; a row is dropped", "kind", d.Kind)
 	}
-}
-
-// AgentActor gives harness/model, or the harness alone.
-func AgentActor(harness, model string) string {
-	harness = cmp.Or(harness, "agent")
-	if model == "" {
-		return harness
-	}
-	return harness + "/" + model
 }
 
 // Run writes the queue in batches until ctx is done. Then it writes what is left.
@@ -219,9 +210,4 @@ func (w *Writer) flush(ctx context.Context, batch []queued) {
 		}
 		batch = w.drain(nil)
 	}
-}
-
-// ID makes the id of a row: <source>:<parts joined by colons>.
-func ID(source string, parts ...string) string {
-	return source + ":" + strings.Join(parts, ":")
 }

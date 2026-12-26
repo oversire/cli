@@ -1,0 +1,277 @@
+package session
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// The questions of the agents and the asks to a session.
+
+// ItemReply is the item id of a question that asks for a text reply.
+const ItemReply = "reply"
+
+// QuestionKind is the kind of a RunnerQuestionItem.
+type QuestionKind string
+
+const (
+	QuestionSingle QuestionKind = "single"
+	QuestionMulti  QuestionKind = "multi"
+	QuestionFree   QuestionKind = "free"
+)
+
+// RunnerQuestion is a question of an agent. ID is the pending request id of the runtime.
+type RunnerQuestion struct {
+	ID      string               `json:"id"`
+	Round   int                  `json:"round"`
+	Items   []RunnerQuestionItem `json:"items"`
+	AskedAt time.Time            `json:"askedAt"`
+}
+
+type RunnerQuestionItem struct {
+	ID          string           `json:"id"`
+	Header      string           `json:"header,omitempty"`
+	Text        string           `json:"text"`
+	Why         string           `json:"why,omitempty"`
+	Kind        QuestionKind     `json:"kind"`
+	Options     []QuestionOption `json:"options"`
+	AllowsOther bool             `json:"allowsOther"`
+}
+
+type QuestionOption struct {
+	Label  string `json:"label"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// QuestionVia has the same values as SessionQuestion.Via in the app.
+type QuestionVia string
+
+const (
+	ViaForm       QuestionVia = "form"
+	ViaPermission QuestionVia = "permission"
+	ViaTurn       QuestionVia = "turn"
+	ViaWaiting    QuestionVia = "waiting"
+)
+
+// QuestionSource tells where the items of a question came from.
+type QuestionSource string
+
+const (
+	SourceHook       QuestionSource = "hook"
+	SourceScreen     QuestionSource = "screen"
+	SourceTranscript QuestionSource = "transcript"
+	SourceMail       QuestionSource = "mail" // an ask of an old Enhance worker; not sent
+)
+
+// QuestionApprove is for daemon questions only. Its options are Allow and Deny.
+const QuestionApprove QuestionKind = "approve"
+
+// Option labels of a QuestionApprove item.
+const (
+	OptionAllow = "Allow"
+	OptionDeny  = "Deny"
+)
+
+// DaemonQuestionItem has the shape of RunnerQuestionItem. Its kind can also be QuestionApprove.
+type DaemonQuestionItem RunnerQuestionItem
+
+// DaemonQuestion is one open pause of a session.
+type DaemonQuestion struct {
+	ID         string               `json:"id"`
+	Session    string               `json:"session"`
+	Terminal   string               `json:"terminal,omitempty"`
+	Harness    string               `json:"harness"`
+	Via        QuestionVia          `json:"via"`
+	Items      []DaemonQuestionItem `json:"items"`
+	Answerable bool                 `json:"answerable"`
+	Source     QuestionSource       `json:"source"`
+	AskedAt    time.Time            `json:"askedAt"`
+	ExpiresAt  *time.Time           `json:"expiresAt,omitempty"`
+	KeepGoing  *KeepGoingPlan       `json:"keepGoing,omitempty"` // nil: Keep going is off or has no plan
+}
+
+// DaemonQuestionsPage is the answer of GET /v1/questions.
+type DaemonQuestionsPage struct {
+	Questions []DaemonQuestion `json:"questions"`
+}
+
+// States of a QuestionView.
+const (
+	QuestionOpen     = "open"
+	QuestionSending  = "sending"
+	QuestionAnswered = "answered"
+	QuestionRaced    = "raced" // our answer came after another one
+	QuestionGone     = "gone"  // the session ended with no answer
+)
+
+// QuestionView is a row of GET /v1/questions?all=1.
+type QuestionView struct {
+	DaemonQuestion
+	State     string `json:"state"`
+	Dismissed bool   `json:"dismissed"`
+}
+
+// QuestionRowItem is an item of a QuestionRow.
+type QuestionRowItem struct {
+	ID          string       `json:"id"`
+	Text        string       `json:"text"`
+	Kind        QuestionKind `json:"kind"`
+	Options     []string     `json:"options"`
+	AllowsOther bool         `json:"allowsOther"`
+	Header      string       `json:"header,omitempty"`
+	Why         string       `json:"why,omitempty"`
+	Details     []string     `json:"details,omitempty"` // one for each option
+}
+
+// QuestionRow is one row of question.list.
+type QuestionRow struct {
+	ID         string            `json:"id"` // daemon:<machine>:<id on the machine>
+	Machine    string            `json:"machine"`
+	Session    string            `json:"session"`
+	Harness    string            `json:"harness"`
+	Key        *string           `json:"key"`
+	State      string            `json:"state"`
+	Via        QuestionVia       `json:"via"`
+	Answerable bool              `json:"answerable"`
+	AskedAt    time.Time         `json:"askedAt"`
+	ExpiresAt  *time.Time        `json:"expiresAt,omitempty"`
+	KeepGoing  *KeepGoingPlan    `json:"keepGoing,omitempty"`
+	Items      []QuestionRowItem `json:"items"`
+}
+
+// AnswerOutcome is the result of an answer.
+type AnswerOutcome string
+
+const (
+	AnswerSent            AnswerOutcome = "sent"
+	AnswerAlreadyAnswered AnswerOutcome = "alreadyAnswered"
+	AnswerGone            AnswerOutcome = "gone"
+	AnswerError           AnswerOutcome = "error"
+)
+
+// DaemonAnswerResult is the answer of POST /v1/questions/{id}/answer. The body of the call is a QuestionAnswer (RunnerAnswer).
+// Code and Message are set with AnswerError.
+type DaemonAnswerResult struct {
+	Result  AnswerOutcome `json:"result"`
+	Code    string        `json:"code,omitempty"`
+	Message string        `json:"message,omitempty"`
+}
+
+// CodeFormChanged: the form in the terminal changed after the question was read.
+const CodeFormChanged = "form_changed"
+
+// Limits and defaults of a SessionAsk and a SessionAskReply, in characters and seconds.
+const (
+	MaxAskText        = 8000
+	MaxAskReply       = 16000
+	MaxAskScreenTail  = 8000
+	DefaultAskTimeout = 180
+	MaxAskTimeout     = 600
+)
+
+// AskReadOnlyLine is the line that a read-only ask adds to the text.
+const AskReadOnlyLine = "Answer only. Do not change files."
+
+// SessionHandover is the body of POST /v1/sessions/{id}/handover.
+type SessionHandover struct {
+	View SessionView `json:"view"`
+}
+
+// SessionAsk is the body of POST /v1/sessions/{id}/ask.
+type SessionAsk struct {
+	Text       string `json:"text"`
+	TimeoutSec int    `json:"timeoutSec,omitempty"`
+	ReadOnly   *bool  `json:"readOnly,omitempty"`
+}
+
+// Check fails on an empty or long text and on a negative timeout.
+func (a SessionAsk) Check() error {
+	n := len([]rune(a.Text))
+	switch {
+	case strings.TrimSpace(a.Text) == "":
+		return errors.New("text is empty")
+	case n > MaxAskText:
+		return fmt.Errorf("text has %d characters, the limit is %d", n, MaxAskText)
+	case a.TimeoutSec < 0:
+		return errors.New("timeoutSec is negative")
+	}
+	return nil
+}
+
+// Timeout is TimeoutSec, else the default, at most MaxAskTimeout.
+func (a SessionAsk) Timeout() time.Duration {
+	sec := a.TimeoutSec
+	if sec <= 0 {
+		sec = DefaultAskTimeout
+	}
+	return time.Duration(min(sec, MaxAskTimeout)) * time.Second
+}
+
+// Prompt is the text for the agent. Read-only is the default: it adds AskReadOnlyLine.
+func (a SessionAsk) Prompt() string {
+	if a.ReadOnly != nil && !*a.ReadOnly {
+		return a.Text
+	}
+	return strings.TrimRight(a.Text, "\n") + "\n" + AskReadOnlyLine
+}
+
+// Values of SessionAskReply.Error. Open set.
+const (
+	AskBusy        = "busy"        // 409: a turn is active and the runtime takes no steering
+	AskTimeout     = "timeout"     // 504
+	AskBadRequest  = "badRequest"  // 400
+	AskNoSession   = "noSession"   // 404
+	AskUnsupported = "unsupported" // 409: the session has no input path
+	AskSendFailed  = "sendFailed"  // 502
+	AskGone        = "gone"        // 410: the session went away during the wait
+)
+
+// SessionAskReply is the answer of POST /v1/sessions/{id}/ask. 200 has Reply, an error status has Error and Message.
+type SessionAskReply struct {
+	Reply       string     `json:"reply,omitempty"`
+	TurnEndedAt *time.Time `json:"turnEndedAt,omitempty"`
+	ScreenTail  string     `json:"screenTail,omitempty"`
+	Error       string     `json:"error,omitempty"`
+	Message     string     `json:"message,omitempty"`
+}
+
+// ViaAskReply is the via of an ask of an old Enhance worker. The daemon does not send it.
+const ViaAskReply QuestionVia = "askReply"
+
+// TurnQuestion gives the last paragraph of a reply whose last sentence is a question. A "?" in a code block does not count.
+// The same rule as AgentSession.question(in:) in the app.
+func TurnQuestion(message string) string {
+	var prose []string
+	code := false
+	for _, line := range strings.Split(message, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			code = !code
+			prose = append(prose, "")
+		} else if code {
+			prose = append(prose, "")
+		} else {
+			prose = append(prose, line)
+		}
+	}
+	if code {
+		return ""
+	}
+	var last string
+	for _, p := range strings.Split(strings.Join(prose, "\n"), "\n\n") {
+		if p = strings.TrimSpace(p); p != "" {
+			last = p
+		}
+	}
+	if last == "" {
+		return ""
+	}
+	r := []rune(last)
+	if !strings.HasSuffix(strings.TrimSpace(message), string(r[len(r)-1])) {
+		return ""
+	}
+	if strings.HasSuffix(strings.Trim(last, "*_\"')”’ "), "?") {
+		return last
+	}
+	return ""
+}

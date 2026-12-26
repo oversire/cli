@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/hooks"
-	"github.com/oversire/cli/sessions"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -106,7 +106,7 @@ var t0 = time.Date(2026, 10, 22, 9, 0, 0, 0, time.UTC)
 func ptr[T any](v T) *T { return &v }
 
 type rig struct {
-	book   *sessions.Book
+	book   *session.Book
 	screen *fakeScreen
 	files  *fakeFiles
 	log    *events
@@ -115,7 +115,7 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	r := &rig{book: sessions.NewBook("mbp", "", nil, func() time.Time { return t0 }), screen: &fakeScreen{}, files: &fakeFiles{}, log: &events{}}
+	r := &rig{book: session.NewBook("mbp", "", nil, func() time.Time { return t0 }), screen: &fakeScreen{}, files: &fakeFiles{}, log: &events{}}
 	r.ch = NewChannel(r.book, r.screen, r.files, r.log, func() time.Time { return t0 })
 	r.ch.Wait = 0
 	return r
@@ -123,7 +123,7 @@ func newRig(t *testing.T) *rig {
 
 // session puts an Orca session into the book.
 func (r *rig) session(state wire.SessionPhase, tool, message string) {
-	p := sessions.Patch{ID: pane, Source: sessions.SourceHook, At: t0, Runtime: ptr(wire.RuntimeOrca), Harness: ptr("claude"),
+	p := session.Patch{ID: pane, Source: session.FromHook, At: t0, Runtime: ptr(wire.RuntimeOrca), Harness: ptr("claude"),
 		Terminal: ptr(term), Cwd: ptr("/w"), State: &state, Tool: &tool}
 	if message != "" {
 		p.LastMessage = &message
@@ -321,7 +321,7 @@ const command = "git -C . status --short > status.txt"
 func TestPermissionFromTheScreen(t *testing.T) {
 	r := newRig(t)
 	r.session(wire.PhaseWaiting, "Bash", "")
-	r.book.Apply(sessions.Patch{ID: pane, Source: sessions.SourceHook, At: t0, ToolInput: ptr(command)})
+	r.book.Apply(session.Patch{ID: pane, Source: session.FromHook, At: t0, ToolInput: ptr(command)})
 	r.screen.show(false, screen(t, "permission-bash-2.1.308"))
 	q := r.open(t)
 	if q.Via != wire.ViaPermission || q.Source != wire.SourceScreen || !strings.HasPrefix(q.ID, "form:"+pane+":") {
@@ -561,7 +561,7 @@ func TestStopGivesATurnQuestion(t *testing.T) {
 		t.Fatalf("open: %+v", qs)
 	}
 	q := qs[0]
-	want := wire.DaemonQuestionItem{ID: ItemReply, Text: "Should I use Postgres?", Why: msg, Kind: wire.QuestionFree, Options: []wire.QuestionOption{}}
+	want := wire.DaemonQuestionItem{ID: session.ItemReply, Text: "Should I use Postgres?", Why: msg, Kind: wire.QuestionFree, Options: []wire.QuestionOption{}}
 	if q.Via != wire.ViaTurn || q.ID != "turn:"+pane+":"+"1792659600000" || !q.Answerable || !reflect.DeepEqual(q.Items, []wire.DaemonQuestionItem{want}) {
 		t.Fatalf("question: %+v", q)
 	}
@@ -569,7 +569,7 @@ func TestStopGivesATurnQuestion(t *testing.T) {
 	if r.screen.reads != 0 || len(r.ch.Open()) != 1 || r.ch.Open()[0].ID != q.ID {
 		t.Fatal("a check keeps the turn question with no screen read")
 	}
-	res, err := r.ch.Answer(context.Background(), q.ID, wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{{ID: ItemReply, Other: "Yes, use it"}}})
+	res, err := r.ch.Answer(context.Background(), q.ID, wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{{ID: session.ItemReply, Other: "Yes, use it"}}})
 	if err != nil || res.Result != wire.AnswerSent {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -587,7 +587,7 @@ func TestTurnAnsweredInTheTerminal(t *testing.T) {
 	r.session(wire.PhaseDone, "", "Added the line.\n\nDo you want a third line?")
 	q := r.open(t)
 	r.session(wire.PhaseWorking, "", "")
-	res, err := r.ch.Answer(context.Background(), q.ID, wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{{ID: ItemReply, Other: "Yes"}}})
+	res, err := r.ch.Answer(context.Background(), q.ID, wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{{ID: session.ItemReply, Other: "Yes"}}})
 	if err != nil || res.Result != wire.AnswerAlreadyAnswered || len(r.screen.sent()) != 0 {
 		t.Fatalf("%+v %v %q", res, err, r.screen.sent())
 	}
@@ -612,7 +612,7 @@ func TestWaitingWithAnEmptyScreen(t *testing.T) {
 
 func TestCLISessionIsNotAnswerable(t *testing.T) {
 	r := newRig(t)
-	r.book.Apply(sessions.Patch{ID: pane, Source: sessions.SourceHook, At: t0, Runtime: ptr(wire.RuntimeCLI), Harness: ptr("claude"),
+	r.book.Apply(session.Patch{ID: pane, Source: session.FromHook, At: t0, Runtime: ptr(wire.RuntimeCLI), Harness: ptr("claude"),
 		Cwd: ptr("/w"), State: ptr(wire.PhaseWaiting)})
 	r.ch.OnHook(hookEvent(t, "PreToolUse-AskUserQuestion"))
 	q := r.ch.Open()[0]
@@ -702,7 +702,7 @@ func TestRoutes(t *testing.T) {
 func TestDismissAndRecent(t *testing.T) {
 	answer := func(t *testing.T, r *rig, id string) {
 		t.Helper()
-		a := wire.QuestionAnswer{ID: id, Items: []wire.QuestionAnswerItem{{ID: ItemReply, Other: "Yes"}}}
+		a := wire.QuestionAnswer{ID: id, Items: []wire.QuestionAnswerItem{{ID: session.ItemReply, Other: "Yes"}}}
 		if _, err := r.ch.Answer(context.Background(), id, a); err != nil {
 			t.Fatal(err)
 		}
@@ -789,7 +789,7 @@ func TestFormFromTheFileOfTheHarnessSession(t *testing.T) {
 	r := newRig(t)
 	r.ch = NewChannel(r.book, r.screen, NewFiles(projects, noHits{}), r.log, func() time.Time { return t0 })
 	r.session(wire.PhaseWaiting, "AskUserQuestion", "")
-	r.book.Apply(sessions.Patch{ID: pane, Source: sessions.SourceHook, At: t0, HarnessSession: ptr("s1")})
+	r.book.Apply(session.Patch{ID: pane, Source: session.FromHook, At: t0, HarnessSession: ptr("s1")})
 	r.screen.show(true, frame(t, 0))
 	q := r.open(t)
 	if q.Source != wire.SourceTranscript || len(q.Items) != 2 {
@@ -911,7 +911,7 @@ func TestAnswerSystemWritesNoHumanRow(t *testing.T) {
 	r.ch.WithEvents(rows)
 	r.session(wire.PhaseDone, "", "Added the line.\n\nShall I go on?")
 	q := r.open(t)
-	a := wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{{ID: ItemReply, Other: "Yes, continue."}}}
+	a := wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{{ID: session.ItemReply, Other: "Yes, continue."}}}
 	res, err := r.ch.AnswerSystem(context.Background(), q.ID, a)
 	if err != nil || res.Result != wire.AnswerSent {
 		t.Fatalf("%+v %v", res, err)

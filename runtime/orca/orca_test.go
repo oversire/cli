@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/digest"
+	"github.com/oversire/cli/internal/session/digest"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/wire"
 )
@@ -433,7 +433,7 @@ func TestHistory(t *testing.T) {
 func TestHistoryCodex(t *testing.T) {
 	o, r := setup()
 	o.digests = func(h string) (digest.Reader, error) { return digest.ForHarness(h, t.TempDir()) }
-	abs, err := filepath.Abs("../../digest/testdata/codex/basic.jsonl")
+	abs, err := filepath.Abs("../../internal/session/digest/testdata/codex/basic.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}

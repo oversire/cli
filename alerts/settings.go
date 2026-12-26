@@ -15,6 +15,8 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -29,7 +31,7 @@ const (
 
 // SettingsOptions configures Settings. All fields are necessary.
 type SettingsOptions struct {
-	Cloud    *hub.Account // the sign-in of the home machine; it also writes the rows
+	Cloud    *vendors.Cloud // the sign-in of the home machine; it also writes the rows
 	Link     *Pairing
 	Reporter *Reporter
 	Now      func() time.Time
@@ -96,11 +98,11 @@ func (e *refusal) Error() string { return e.text }
 
 // call sends one request to the hub with the client token. An error has the text for the user.
 func (s *Settings) call(ctx context.Context, method, path string, in, out any) error {
-	api, err := s.o.Cloud.API(ctx)
-	if err != nil {
+	err := s.o.Cloud.Call(ctx, method, path, in, out)
+	if _, noSignIn := errors.AsType[*app.Refusal](err); noSignIn {
 		return action.NotAllowed(msgNoCloud)
 	}
-	return cloudError(api.Do(ctx, method, path, in, out))
+	return cloudError(err)
 }
 
 func cloudError(err error) error {
@@ -163,16 +165,15 @@ func (s *Settings) link(ctx context.Context, st wire.AlertsState) {
 func (s *Settings) pair(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	api, err := s.o.Cloud.API(ctx)
-	if err != nil {
+	hubURL, code, err := s.o.Cloud.PairingCode(ctx, wire.DeviceRoleReporter)
+	if _, noSignIn := errors.AsType[*app.Refusal](err); noSignIn {
 		return // signed out since the read
 	}
-	code, err := api.PairingCode(ctx, wire.DeviceRoleReporter)
 	if err != nil {
 		s.o.Reporter.setError(cloudError(err).Error())
 		return
 	}
-	_, err = s.o.Link.Link(ctx, wire.AlertsLink{Hub: api.Hub, Code: code, Name: s.o.Name})
+	_, err = s.o.Link.Link(ctx, wire.AlertsLink{Hub: hubURL, Code: code, Name: s.o.Name})
 	if e, ok := errors.AsType[*pairError](err); ok {
 		s.o.Reporter.setError(fmt.Sprintf("The cloud refused the code of %s: %v", s.o.Name, e))
 	} else if err != nil {

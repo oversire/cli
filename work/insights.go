@@ -17,8 +17,8 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/agenttime"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -30,7 +30,7 @@ type Insights struct {
 	b        *Board
 	repos    Repos
 	events   *events.Store
-	sessions *sessions.Book
+	sessions *session.Book
 	first    time.Weekday // the first day of a week, from the locale
 
 	mu     sync.Mutex
@@ -42,7 +42,7 @@ type mergedList struct {
 	list      []provider.ChangeRequest
 }
 
-func NewInsights(b *Board, repos Repos, ev *events.Store, sessions *sessions.Book) *Insights {
+func NewInsights(b *Board, repos Repos, ev *events.Store, sessions *session.Book) *Insights {
 	return &Insights{b: b, repos: repos, events: ev, sessions: sessions, first: firstWeekday(locale()), merged: map[string]mergedList{}}
 }
 

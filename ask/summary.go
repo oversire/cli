@@ -1,3 +1,4 @@
+// Package ask makes the summary of a session and answers questions about it.
 package ask
 
 import (
@@ -12,8 +13,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/automation"
+	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/term"
@@ -25,7 +26,13 @@ const (
 	summaryKept = 200
 	aiWait      = 60 * time.Second // the limit of an action, which an AI task needs
 	textLimit   = 24_000           // the most bytes of a session that the AI reads with no history
+	maxBody     = 64 << 10
 )
+
+// Book is the session book (session.Book).
+type Book interface {
+	Get(id string) (wire.DaemonSession, bool)
+}
 
 // Summaries makes the summary of a session and answers questions about it. The work is on the machine of the
 // session, with its AI engine: the actions of the home call the routes of that machine.

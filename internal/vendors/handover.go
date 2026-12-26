@@ -1,0 +1,270 @@
+package vendors
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/oversire/cli/internal/fleet"
+)
+
+// The words of Decision.Reader.
+const (
+	readerDaemon = "daemon"
+	readerNone   = "none"
+)
+
+const (
+	currentEvery = 10 * time.Second
+	handoverTick = 30 * time.Second // the wall clock can jump
+	probeGood    = 10 * time.Minute
+	probeFirst   = time.Minute
+	probeAgain   = 10 * time.Minute
+	probeLimit   = 30 * time.Second
+)
+
+// Decision tells who reads the vendors, and what stops the daemon from a take-over.
+type Decision struct {
+	Poll, Ready bool
+	Reader      string
+	Missing     []string
+}
+
+// HandoverConfig is what a Handover needs. All are necessary.
+type HandoverConfig struct {
+	Lease   func() (fleet.Lease, bool) // (*fleet.LeaseBook).Last; Until tells if it still holds
+	IsHome  func() bool
+	HasDocs func() bool        // settings and catalog
+	Current func() bool        // (*Accounts).Current
+	Logins  func() []AccountID // the logins that the plan reads with
+	Desk    Adapters
+	Run     func(ctx context.Context) error // the poller and the CI keepers
+	Now     func() time.Time
+	Sleep   func(context.Context, time.Duration) error
+}
+
+// check is the probe of one login.
+type check struct {
+	adapter Adapter
+	running bool
+	ok      bool
+	fails   int
+	next    time.Time // the next probe; a good one counts until then
+	problem string
+}
+
+// Handover starts and stops the poller of the home daemon (OVERSIRE-1176).
+type Handover struct {
+	c    HandoverConfig
+	wake chan struct{}
+
+	mu      sync.Mutex
+	polling bool
+	ready   bool
+	missing []string
+	checks  map[string]*check
+
+	// Only Run uses these.
+	stop   func()
+	probes sync.WaitGroup
+}
+
+func NewHandover(c HandoverConfig) *Handover {
+	return &Handover{c: c, wake: make(chan struct{}, 1), checks: map[string]*check{}}
+}
+
+// Wake makes Run look again. It does not block, so a caller can hold a lock.
+func (h *Handover) Wake() {
+	select {
+	case h.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (h *Handover) State() Decision {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	d := Decision{Poll: h.polling, Ready: h.polling || h.ready, Reader: readerNone, Missing: append([]string{}, h.missing...)}
+	if h.polling {
+		d.Reader = readerDaemon
+	}
+	return d
+}
+
+// Run starts and stops c.Run until ctx ends.
+func (h *Handover) Run(ctx context.Context) error {
+	defer func() {
+		h.stopPoll()
+		h.probes.Wait()
+	}()
+	for ctx.Err() == nil {
+		h.sleep(ctx, h.step(ctx))
+	}
+	return ctx.Err()
+}
+
+// sleep waits for d, a Wake or the end of ctx.
+func (h *Handover) sleep(ctx context.Context, d time.Duration) {
+	sleep, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		select {
+		case <-h.wake:
+			cancel()
+		case <-sleep.Done():
+		}
+	}()
+	_ = h.c.Sleep(sleep, d) // an error is a wake or the end of ctx
+	cancel()
+	<-done
+}
+
+// step starts or stops the poller and gives the time until the next look.
+func (h *Handover) step(ctx context.Context) time.Duration {
+	now := h.c.Now()
+	wait := handoverTick
+	until := func(t time.Time) {
+		if d := t.Sub(now); d > 0 {
+			wait = min(wait, d)
+		}
+	}
+	home := h.c.IsHome()
+	if !home {
+		h.stopPoll()
+	}
+	polling := h.stop != nil
+
+	var missing []string
+	ready := false
+	docs := home && h.c.HasDocs()
+	switch {
+	case !home:
+		missing = append(missing, "This machine is not home.")
+	case !docs:
+		missing = append(missing, "The settings and catalog docs are not there.")
+	default:
+		current := polling || h.c.Current()
+		if !current {
+			missing = append(missing, "The app did not send its accounts.")
+			wait = min(wait, currentEvery)
+		}
+		problems := h.probe(ctx, polling, until)
+		missing = append(missing, problems...)
+		ready = current && len(problems) == 0
+	}
+
+	h.mu.Lock()
+	h.ready, h.missing = ready, missing
+	h.mu.Unlock()
+	// A home that the daemon held before starts also with a bad account or no network: one must not stop all reads.
+	lease, leased := h.c.Lease()
+	if !polling && docs && (ready || leased && lease.Reads == fleet.ReadsDaemon) {
+		h.startPoll(ctx)
+	}
+	return wait
+}
+
+func (h *Handover) startPoll(ctx context.Context) {
+	run, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = h.c.Run(run) // it ends with the end of run
+	}()
+	h.stop = func() { cancel(); <-done }
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.polling = true
+}
+
+// stopPoll ends the poller and waits for its end.
+func (h *Handover) stopPoll() {
+	if h.stop == nil {
+		return
+	}
+	h.stop()
+	h.stop = nil
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.polling = false
+}
+
+// probe checks each login of the plan and gives a sentence for each one that is not good.
+func (h *Handover) probe(ctx context.Context, polling bool, until func(time.Time)) (problems []string) {
+	for _, id := range h.c.Logins() {
+		if problem := h.login(ctx, id, polling, until); problem != "" {
+			problems = append(problems, problem)
+		}
+	}
+	return problems
+}
+
+// login starts the probe of one login when it is due, and gives its problem.
+func (h *Handover) login(ctx context.Context, id AccountID, polling bool, until func(time.Time)) string {
+	name := id.Provider + ":" + id.ID
+	adapter, err := h.c.Desk.Provider(ctx, id)
+	if errors.Is(err, ErrNoToken) {
+		return "No token for " + name + "."
+	} else if err != nil {
+		return err.Error()
+	}
+	now := h.c.Now()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c := h.checks[name]
+	// Another adapter: the values or the token changed.
+	if c == nil || c.adapter != adapter {
+		c = &check{adapter: adapter}
+		h.checks[name] = c
+	}
+	// While the daemon polls, a good login needs no more probes.
+	good := c.ok && (polling || now.Before(c.next))
+	if !c.running && !now.Before(c.next) && (!polling || !c.ok) {
+		c.running = true
+		h.probes.Add(1)
+		go h.runProbe(ctx, c, name)
+	}
+	until(c.next)
+	switch {
+	case good:
+		return ""
+	case c.problem != "":
+		return c.problem
+	}
+	return "The check of " + name + " did not end."
+}
+
+func (h *Handover) runProbe(ctx context.Context, c *check, name string) {
+	defer h.probes.Done()
+	limited, cancel := context.WithTimeout(ctx, probeLimit)
+	defer cancel()
+	_, err := c.adapter.Probe(limited)
+
+	h.mu.Lock()
+	defer h.Wake()
+	defer h.mu.Unlock()
+	c.running, c.ok, c.problem = false, err == nil, ""
+	wait := probeGood
+	if err == nil {
+		c.fails = 0
+	} else {
+		c.fails++
+		wait = probeAgain
+		if c.fails == 1 {
+			wait = probeFirst
+		}
+		switch {
+		case !errors.Is(err, ErrUnauthorized):
+			c.problem = fmt.Sprintf("The check of %s failed: %s.", name, strings.TrimSuffix(err.Error(), "."))
+		case repoVendor(c.adapter.ID()):
+			c.problem = "GitHub refused the login of gh."
+		default:
+			c.problem = name + " refused the token."
+		}
+	}
+	c.next = h.c.Now().Add(wait)
+}

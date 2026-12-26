@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/oversire/cli/sessions"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -21,7 +21,7 @@ type Harness interface {
 	Remove(cfg []byte) ([]byte, error)
 	Status(cfg []byte, codexTrust []byte) wire.HarnessHooks
 	Exes(cfg []byte) []string // the binaries that our hooks call
-	Map(ev Event) (sessions.Patch, bool)
+	Map(ev Event) (session.Patch, bool)
 }
 
 // Trusting is a harness that runs a new hook only after the user trusts it. TrustPath is the file of that trust.
@@ -110,7 +110,7 @@ func (c Claude) Status(cfg, _ []byte) wire.HarnessHooks {
 
 func (Claude) Exes(cfg []byte) []string { return claudeTable.exes(cfg) }
 
-func (Claude) Map(ev Event) (sessions.Patch, bool) { return claudeMap.patch(ev) }
+func (Claude) Map(ev Event) (session.Patch, bool) { return claudeMap.patch(ev) }
 
 // Asks tells that the call needs the answer of the daemon: a Stop can go on with a text, a prompt gets one as context.
 func (Claude) Asks(event string) bool { return event == "Stop" || event == "UserPromptSubmit" }
@@ -166,7 +166,7 @@ func (c Codex) Status(cfg, trust []byte) wire.HarnessHooks {
 
 func (Codex) Exes(cfg []byte) []string { return codexTable.exes(cfg) }
 
-func (Codex) Map(ev Event) (sessions.Patch, bool) { return codexMap.patch(ev) }
+func (Codex) Map(ev Event) (session.Patch, bool) { return codexMap.patch(ev) }
 
 func tableState(t table, cfg []byte, trusted func(map[string]place) bool) wire.HookState {
 	p, err := t.places(cfg)

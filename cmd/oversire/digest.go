@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/oversire/cli/digest"
+	"github.com/oversire/cli/internal/session/digest"
 	"github.com/oversire/cli/wire"
 )
 

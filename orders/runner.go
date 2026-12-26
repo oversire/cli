@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -36,13 +36,13 @@ type Journal interface {
 	MarkSent(order string)
 }
 
-// Keys finds the live session of a start key and keeps the key, model, effort and profile of a new session (sessions.Book).
+// Keys finds the live session of a start key and keeps the key, model, effort and profile of a new session (session.Book).
 type Keys interface {
 	ByKey(runtime, key string) (wire.DaemonSession, bool)
 	Get(id string) (wire.DaemonSession, bool)
-	Apply(p sessions.Patch)
+	Apply(p session.Patch)
 	Unkey(ref string)
-	Claim(id, key string) (sessions.Claim, error)
+	Claim(id, key string) (session.Claim, error)
 }
 
 // Env fills the secret env of a launch from home (agentsecret.Env).
@@ -206,7 +206,7 @@ func (r *Runner) start(ctx context.Context, o wire.WorkOrder) (*wire.WorkOrderRe
 				ref.ID = s.Terminal
 			}
 			if p.Overseer != "" {
-				r.keys.Apply(sessions.Patch{ID: s.ID, Overseer: &p.Overseer})
+				r.keys.Apply(session.Patch{ID: s.ID, Overseer: &p.Overseer})
 			}
 			return &wire.WorkOrderResult{Session: &ref, PaneKey: s.ID, Reused: true}, nil
 		}
@@ -221,7 +221,7 @@ func (r *Runner) start(ctx context.Context, o wire.WorkOrder) (*wire.WorkOrderRe
 		return out, err
 	}
 	// The session ref names the terminal when its id is not the session id.
-	patch := sessions.Patch{ID: out.PaneKey, Runtime: &o.Runtime, Workspace: &out.Session.Workspace.ID,
+	patch := session.Patch{ID: out.PaneKey, Runtime: &o.Runtime, Workspace: &out.Session.Workspace.ID,
 		Key: nonEmpty(p.Key), Model: nonEmpty(p.Model), Effort: nonEmpty(p.Effort), Profile: nonEmpty(p.Profile),
 		Overseer: nonEmpty(p.Overseer), DefinedAccount: nonEmpty(p.DefinedAccount)}
 	if keys := p.EnvKeys(); len(keys) > 0 {
@@ -245,18 +245,18 @@ type ClaimRequest struct {
 
 // Claim gives the start key to the live session that a hand-started agent runs in, so a keyed start reuses it.
 // The pane comes first: in an Orca pane the book id is the pane key, and OVERSIRE_SESSION can come from a parent session.
-func (r *Runner) Claim(ctx context.Context, c ClaimRequest) (sessions.Claim, error) {
+func (r *Runner) Claim(ctx context.Context, c ClaimRequest) (session.Claim, error) {
 	if r.keys == nil {
-		return sessions.Claim{}, errors.New("This daemon keeps no start keys.")
+		return session.Claim{}, errors.New("This daemon keeps no start keys.")
 	}
 	if !startKey.MatchString(c.Key) || len(c.Key) > 200 {
-		return sessions.Claim{}, server.Refuse(server.Invalid, "The start key %q is not valid.", c.Key)
+		return session.Claim{}, server.Refuse(server.Invalid, "The start key %q is not valid.", c.Key)
 	}
 	if !slices.Contains([]string{"", "new", "plan", "work"}, c.Role) {
-		return sessions.Claim{}, server.Refuse(server.Invalid, "The role %q is not new, plan or work.", c.Role)
+		return session.Claim{}, server.Refuse(server.Invalid, "The role %q is not new, plan or work.", c.Role)
 	}
 	if c.PaneKey == "" && c.Session == "" {
-		return sessions.Claim{}, server.Refuse(server.Invalid, "Give the paneKey or the session of the caller.")
+		return session.Claim{}, server.Refuse(server.Invalid, "Give the paneKey or the session of the caller.")
 	}
 	defer r.lockKey(c.Key)()
 	s, ok := r.keys.Get(c.PaneKey)
@@ -264,17 +264,17 @@ func (r *Runner) Claim(ctx context.Context, c ClaimRequest) (sessions.Claim, err
 		s, ok = r.keys.Get(c.Session)
 	}
 	if !ok {
-		return sessions.Claim{}, server.Refuse(server.NotFound, "The daemon has no live session for this terminal.")
+		return session.Claim{}, server.Refuse(server.NotFound, "The daemon has no live session for this terminal.")
 	}
 	if s.Runtime == wire.RuntimeCLI {
-		return sessions.Claim{}, server.Refuse(server.Conflict, "OverSire cannot type into this terminal.")
+		return session.Claim{}, server.Refuse(server.Conflict, "OverSire cannot type into this terminal.")
 	}
 	if c.HarnessSession != "" && s.HarnessSession != "" && c.HarnessSession != s.HarnessSession {
-		return sessions.Claim{}, server.Refuse(server.Conflict, "The terminal runs another agent session now.")
+		return session.Claim{}, server.Refuse(server.Conflict, "The terminal runs another agent session now.")
 	}
 	claim, err := r.keys.Claim(s.ID, c.Key)
-	if errors.Is(err, sessions.ErrNoSession) {
-		return sessions.Claim{}, server.Refuse(server.NotFound, "%s", err.Error())
+	if errors.Is(err, session.ErrNoSession) {
+		return session.Claim{}, server.Refuse(server.NotFound, "%s", err.Error())
 	}
 	return claim, err
 }

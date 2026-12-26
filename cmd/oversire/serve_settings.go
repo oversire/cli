@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"maps"
 	"net/http"
 	"path/filepath"
@@ -14,23 +13,23 @@ import (
 
 	"github.com/oversire/cli/internal/fleet"
 
-	"github.com/oversire/cli/agentaccount"
-	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/artifact"
 	"github.com/oversire/cli/catalog"
 	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/agent/agentaccount"
+	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/core/config"
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/vendors"
 	"github.com/oversire/cli/wire"
 )
 
@@ -101,8 +100,7 @@ func (h *homeSettings) write(ctx context.Context) {
 	if body == nil {
 		return
 	}
-	err := h.feed.PutSettings(ctx, body)
-	if err != nil && !errors.Is(err, mirror.ErrAppReads) {
+	if err := h.feed.PutSettings(ctx, body); err != nil {
 		h.c.log.Warn("settings: write the doc", "err", err)
 	}
 }

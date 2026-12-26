@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -20,12 +20,12 @@ import (
 type Search struct {
 	b        *Board
 	repos    Repos
-	sessions *sessions.Book
+	sessions *session.Book
 	wait     time.Duration
 }
 
 // NewSearch makes the search. wait is the longest wait for one service; 0 is 8 s.
-func NewSearch(b *Board, repos Repos, sessions *sessions.Book, wait time.Duration) *Search {
+func NewSearch(b *Board, repos Repos, sessions *session.Book, wait time.Duration) *Search {
 	return &Search{b: b, repos: repos, sessions: sessions, wait: cmp.Or(wait, 8*time.Second)}
 }
 

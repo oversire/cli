@@ -676,7 +676,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire vendor account add PROVIDER [--workspace W] [--host URL] [--server URL] [--field KEY=VALUE]... [--replace] [--json]` | Add a Plane (`--workspace`, optional `--host`) or Big Timer (`--server`) account. The token comes on stdin, never in an argument: a terminal gets a prompt with no echo. The command refuses `--token`, `--api-key` and a `--field` with a secret name (exit 2). The daemon of the home machine tests the token with the vendor and then saves the account. The token goes to the Keychain on a Mac and to the secret store on Linux. A failed test saves nothing. The id comes from the provider: the workspace slug for Plane, the host of the server URL for Big Timer. An account that exists needs `--replace`, which tests and replaces its values and its token. GitHub accounts follow the repo picker: the command refuses them. A person only, on the home machine: an agent and a client Mac get a refusal. |
 | `oversire vendor account check ACCOUNT [--json]` | Test the token of an account (`<provider>:<id>` or `<id>`), and keep the result for `ls`. Exit 1 with the reason when the test fails. An agent may run it. |
 | `oversire vendor account rm ACCOUNT [--json]` | Remove a Plane or Big Timer account, its token, its Plane webhook and its picked projects. It asks no confirm. A person only, on the home machine. |
-| `oversire data status [--json]` | Show who reads the vendor data (`daemon`, `app` or `none`), what stops the daemon, and for each account the last read, a block and an error. The daemon reads when it is ready and no old app reads for itself. Exit 1 when nobody reads, 3 when no daemon answers. |
+| `oversire data status [--json]` | Show who reads the vendor data (`daemon` or `none`), what stops the daemon, and for each account the last read, a block and an error. The daemon reads when it is ready. Exit 1 when nobody reads, 3 when no daemon answers. |
 | `oversire data refresh [--project KEY] [--repo org/name] [--wait SECONDS] [--json]` | Let the daemon read again now: each project and repo, or only the named ones. `--wait` is 0 to 60 (default 30). Run it on the home machine. Exit 1 when the daemon does not poll or a read failed. |
 | `oversire review ready [--key K] [--kind code\|plan] [--note <text>] [--plan <file.md>] [--title <text>] [--body-file <file.md>]` | Hand off a worktree group or a plan for review. In PR mode, it pushes each branch and opens a pull request. The agent runs it. See "Reviews". |
 | `oversire review reply [--key K] <comment id> "<text>"` | Answer a review comment. The agent runs it. |
@@ -1057,7 +1057,7 @@ The `vendor account` commands run the actions `vendorAccount.list` and `vendorAc
 
 The `cloud` commands run the actions `cloud.status`, `cloud.login`, `cloud.logout` and `cloud.setEnabled` of the daemon (see Actions). `oversire hub pair --account` runs `cloud.runnerCode`. The home daemon holds the sign-in: `<data>/cloud.json` (the URL, the device id, on or off) and the token in the secret store (service `oversire.cloud`). The sign-in is a device of the role `client`, apart from the runner or reporter pairing of `hub pair`. `cloud login`, `logout`, `on` and `off` run only on the home machine: a call from a client Mac gets "This Mac is a client", and a paired CLI gets "runs only from a CLI on <home>". `cloud login` and `cloud logout` write one `account.changed` or `account.removed` event row with `scope: cloud`. `cloud on` and `cloud off` write one `settings.changed` row with `section: cloud` when the value changes. A row holds no pairing code and no device token. `oversire accounts` runs no action of its own: it reads `vendorAccount.list`, `cloud.status` and `GET /v1/agent-accounts`.
 
-The home daemon keeps the webhooks (`cloud.hooks`, `cloud.repairHooks`, `cloud.setRetention`, `hub/hooks.go`). While it owns the automatic work and the live updates are on, it makes a webhook for each repo or Plane workspace that you follow after a change, and it removes the webhook of one that you left, when no other machine follows it. A change waits 5 s. It does nothing while the list is not complete: a settings file that is bad or missing, or an organization or tracker account with no list in the catalog. `<data>/cloud.json` keeps the list of the last run as `hooked`. A login to another account makes no webhook for what you follow already: `cloud login` and `cloud status` then give the number with no webhook (`missingHooks`), and `cloud hooks repair` makes them. The automatic work writes no event row. It goes to the daemon log.
+The home daemon keeps the webhooks (`cloud.hooks`, `cloud.repairHooks`, `cloud.setRetention`, `internal/vendors/webhooks.go`). While it owns the automatic work and the live updates are on, it makes a webhook for each repo or Plane workspace that you follow after a change, and it removes the webhook of one that you left, when no other machine follows it. A change waits 5 s. It does nothing while the list is not complete: a settings file that is bad or missing, or an organization or tracker account with no list in the catalog. `<data>/cloud.json` keeps the list of the last run as `hooked`. A login to another account makes no webhook for what you follow already: `cloud login` and `cloud status` then give the number with no webhook (`missingHooks`), and `cloud hooks repair` makes them. The automatic work writes no event row. It goes to the daemon log.
 
 At its first start with an earlier sign-in, an old app of the home gives it to the daemon with `PUT /v1/cloud/account` (internal, loopback only, person only; `CloudHandover` and `CloudHandoverAnswer` of `account.json`). The daemon does not take it when it has a sign-in, or when a person signed that device out or replaced it here (`signedOut`: the app then turns its live updates off). The first connect checks the token.
 
@@ -2102,30 +2102,38 @@ The layout:
 | `cmd/oversire` | The commands. |
 | `wire` | The Go types of the wire contract. |
 | `hub` | The WebSocket client and the journal of finished orders. |
-| `ask` | The route `POST /v1/sessions/{id}/ask`: it sends a question to a session and waits for the turn end. |
-| `agents` | The route `GET /v1/agents/{agent}/models`. |
+| `ask` | The summary of a session and the questions about it (`/v1/sessions/{id}/summary` and `/about`). |
 | `term` | The route `GET /v1/sessions/{id}/stream`: the viewers, the acks, the size lease and the `Source` and `TurnSource` interfaces of the runtimes. |
 | `orders` | The one run path of each order (`Runner`), and the direct orders from the paired devices of the group (`Direct`). |
 | `runtime` | The `Runtime` interface, the registry and the runtime routes (`API`). `runtime/orca` is the Orca driver for the local Orca. It starts, sends to and stops sessions through the `orca` backend of the visor. `runtime/oversire` is the agent-visor client. |
 | `digest` | The transcript readers that make a `SessionDigest`. |
 | `store` | The home store: the op log in SQLite and the `/v1/store/ops` routes. |
 | `gitwatch` | Makes the git event rows from the reflogs, with kqueue on macOS. |
-| `capture` | Makes the event rows of the daemon: the hook calls, the session book, the questions, the reviews and the runbooks. |
+| `capture` | Makes the event rows of the daemon: the hook calls, the questions, the reviews and the runbooks. |
 | `events` | The events table: the store on `core.db` and `telemetry.db`, the move of an old `events.db`, the item links, the outbox to the home, the spool, the retention, the item resolver and the `/v1/events` routes. |
 | `lease` | The leases of the home member: the book in `leases.json` and the `/v1/leases` routes. |
 | `allow` | The allow list. |
 | `internal/core/obs` | The trace, the line of each unit of work and the log of the daemon. |
 | `internal/core/config` | The config folder, `config.json` and `state.json`. |
 | `internal/core/secret` | The token storage, and the Keychain store of one service. |
-| `agentsecret` | The secret env of the agents: the index of the keys, the `/v1/agent-secrets` routes on home and the resolve at a launch. |
+| `internal/session` | The session types, the session book, the account of each session and the event rows of the book. |
+| `internal/session/ask` | Sends a question to a session and waits for the turn end (`POST /v1/sessions/{id}/ask`). |
+| `internal/agent` | The types of the agent definitions, the agent accounts and the secret names. |
+| `internal/agent/agents` | The catalog of the shared agents: their checks, the env of a start and the test of an agent. |
+| `internal/agent/agentsecret` | The secret env of the agents on home: the index of the keys, the values and the resolve at a launch. |
+| `internal/agent/agentaccount` | The agent accounts and their plan limits: the logins of a machine, the ledger on home and the defined accounts. |
+| `internal/agent/accountimport` | The import of wrapper scripts: the scan, the plan and the writes through the routes of the daemon. |
 | `service` | LaunchAgent, systemd unit and logon task. |
 | `update` | The self-update. |
 | `migrate` | The move from an `oversire-runner` install. |
 | `internal/core/proc` | The child process runner and the git runner. |
 | `internal/core/app` | The run of the modules, the refusals and the strict JSON decode. |
 | `internal/settings` | The settings book of the home, its typed view and the types of its sections. |
+| `internal/ai` | The AI engine: the short AI tasks on the agent CLI of the user or on an API key, the prompts and the results. |
+| `internal/adapter/aiapi` | The calls with the API key, in the OpenAI and the Anthropic format. |
 | `internal/adapter/peer` | The HTTP call to the daemon of a different machine. |
-| `internal/server` | The route, caller and action types, the JSON replies, the live stream, the web reports, the log routes, and the settings and project actions. |
+| `internal/adapter/zaiquota` | The plan quota of a z.ai GLM Coding Plan key. |
+| `internal/server` | The route, caller and action types, the JSON replies, the live stream, the web reports, the log routes, the `/v1/agents`, `/v1/agent-secrets`, `/v1/agent-accounts` and `/v1/ai/key` routes, the account and ask routes of the sessions, and the settings, project, account, import and AI actions. |
 | `internal/fleet` | The access level of a browser. |
 | `provider` | The seams of a tracker, a code host and a CI, the registry and the call gate. |
 | `provider/github` | The one door to GitHub: `gh` calls, kept answers and block rules. |

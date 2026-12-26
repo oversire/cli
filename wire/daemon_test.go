@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/oversire/cli/internal/session"
 )
 
 func roundTrip[T any](t *testing.T, kind string) {
@@ -138,7 +140,7 @@ func TestLeaseRequestLeavesOutTakeWhenFalse(t *testing.T) {
 }
 
 func TestSessionSubject(t *testing.T) {
-	s := SessionSubject(SessionRef{Workspace: WorkspaceRef{Account: AccountID{Provider: "orca", ID: "mbp"}, ID: "wt-cloud-88"}, ID: "tab-2:leaf-1"})
+	s := session.SessionSubject(SessionRef{Workspace: WorkspaceRef{Account: AccountID{Provider: "orca", ID: "mbp"}, ID: "wt-cloud-88"}, ID: "tab-2:leaf-1"})
 	out, _ := json.Marshal(s)
 	want := `{"kind":"session","ref":{"workspace":{"account":{"provider":"orca","id":"mbp"},"id":"wt-cloud-88"},"id":"tab-2:leaf-1"}}`
 	if string(out) != want {
@@ -194,31 +196,6 @@ func TestSessionAsk(t *testing.T) {
 	}
 }
 
-func TestClip(t *testing.T) {
-	if Clip("ok", 5) != "ok" {
-		t.Fatal("short text changed")
-	}
-	if c := Clip(strings.Repeat("é", 6), 5); len([]rune(c)) != 5 || strings.Contains(c, "…") {
-		t.Fatal(c)
-	}
-	if s := strings.Repeat("é", 5); Clip(s, 5) != s {
-		t.Fatal("text of n runes changed")
-	}
-}
-
-func TestClipWithEllipsis(t *testing.T) {
-	c := ClipWithEllipsis(strings.Repeat("é", 600), 500)
-	if len([]rune(c)) != 500 || !strings.HasSuffix(c, "…") {
-		t.Fatal(len([]rune(c)))
-	}
-	if ClipWithEllipsis("ok", 500) != "ok" {
-		t.Fatal("short text changed")
-	}
-	if s := strings.Repeat("é", 500); ClipWithEllipsis(s, 500) != s {
-		t.Fatal("text of n runes changed")
-	}
-}
-
 func TestDaemonSessionRef(t *testing.T) {
 	r := DaemonSession{Runtime: "orca", Workspace: "w", ID: "t", Terminal: "h"}.Ref()
 	if r.Workspace.Account != (AccountID{Provider: "orca", ID: "local"}) || r.Workspace.ID != "w" || r.ID != "t" {
@@ -237,7 +214,7 @@ func TestDaemonSessionEvent(t *testing.T) {
 	if *ev.Summary != (EventSummary{Title: "app", Status: "waiting", Actor: "claude"}) {
 		t.Fatalf("%+v", ev.Summary)
 	}
-	want := SessionSubject(SessionRef{Workspace: WorkspaceRef{Account: acct, ID: "/x/app"}, ID: "s1"})
+	want := session.SessionSubject(SessionRef{Workspace: WorkspaceRef{Account: acct, ID: "/x/app"}, ID: "s1"})
 	if string(ev.Subject.Ref) != string(want.Ref) || ev.Subject.Kind != "session" {
 		t.Fatalf("%s", ev.Subject.Ref)
 	}

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/ci"
+	engine "github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
 )
@@ -20,13 +21,13 @@ type JobReader interface {
 // Reader reads from the vendor for the CI routes (ci.Reader), while the daemon polls.
 type Reader struct {
 	p *Poller
-	h *Handover
+	h *engine.Handover
 	c JobReader
 }
 
 var _ ci.Reader = (*Reader)(nil)
 
-func NewReader(p *Poller, h *Handover, c JobReader) *Reader { return &Reader{p: p, h: h, c: c} }
+func NewReader(p *Poller, h *engine.Handover, c JobReader) *Reader { return &Reader{p: p, h: h, c: c} }
 
 func (r *Reader) Active() bool { return r.h.State().Poll }
 

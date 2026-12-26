@@ -13,8 +13,8 @@ import (
 
 	"github.com/oversire/cli/approve"
 	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -22,7 +22,7 @@ var resumeNow = time.Date(2026, 12, 20, 17, 0, 0, 0, time.UTC)
 
 type resumeRig struct {
 	res  *Resumer
-	book *sessions.Book
+	book *session.Book
 	set  *fakeSettings
 	rows *fakeRows
 	sw   *approve.Switches
@@ -34,14 +34,14 @@ func newResumeRig(t *testing.T) *resumeRig {
 	set := wire.DefaultApprovalSettings()
 	r := &resumeRig{set: &fakeSettings{set}, rows: &fakeRows{}, now: resumeNow,
 		sw: approve.NewSwitches(filepath.Join(t.TempDir(), "switches.json"))}
-	r.book = sessions.NewBook("mbp", "", nil, func() time.Time { return r.now })
+	r.book = session.NewBook("mbp", "", nil, func() time.Time { return r.now })
 	r.res = NewResumer(r.set, r.book, r.sw, r.rows, func() time.Time { return r.now })
 	return r
 }
 
 func ptr[T any](v T) *T { return &v }
 
-func (r *resumeRig) applyLimited(session string, resets *time.Time) {
+func (r *resumeRig) applyLimited(id string, resets *time.Time) {
 	st := wire.PhaseLimited
 	var limit *wire.SessionLimit
 	if resets == nil {
@@ -49,7 +49,7 @@ func (r *resumeRig) applyLimited(session string, resets *time.Time) {
 	} else {
 		limit = &wire.SessionLimit{Provider: "zai-coding-plan", Code: "1308", Message: "limit", ResetsAt: ptr(*resets)}
 	}
-	r.book.Apply(sessions.Patch{ID: session, Source: sessions.SourceHook, At: r.now, Runtime: ptr(wire.RuntimeCLI), Harness: ptr("opencode"),
+	r.book.Apply(session.Patch{ID: id, Source: session.FromHook, At: r.now, Runtime: ptr(wire.RuntimeCLI), Harness: ptr("opencode"),
 		Cwd: ptr("/work"), State: &st, Limit: limit})
 }
 
@@ -89,11 +89,11 @@ func (r *resumeRig) resumed(session string, ok bool, errText string) {
 	r.res.OnHook(hooks.Event{Harness: "opencode", Name: "LimitResumed", Payload: raw, Session: session})
 }
 
-func (r *resumeRig) stop(session string) {
+func (r *resumeRig) stop(sid string) {
 	st, reason := wire.PhaseDone, wire.ReasonTurnEnd
-	r.book.Apply(sessions.Patch{ID: session, Source: sessions.SourceHook, At: r.now, State: &st, Reason: &reason})
+	r.book.Apply(session.Patch{ID: sid, Source: session.FromHook, At: r.now, State: &st, Reason: &reason})
 	raw := []byte(`{"hook_event_name":"Stop","is_interrupt":false}`)
-	r.res.OnHook(hooks.Event{Harness: "opencode", Name: "Stop", Payload: raw, Session: session})
+	r.res.OnHook(hooks.Event{Harness: "opencode", Name: "Stop", Payload: raw, Session: sid})
 }
 
 func (r *resumeRig) lastRow(t *testing.T) wire.EventDraft {
@@ -270,7 +270,7 @@ func TestResumeNowRefusesANotLimitedSession(t *testing.T) {
 		t.Fatalf("unknown session: %v", err)
 	}
 	st := wire.PhaseWorking
-	r.book.Apply(sessions.Patch{ID: "s1", Source: sessions.SourceHook, At: r.now, Runtime: ptr(wire.RuntimeCLI), State: &st})
+	r.book.Apply(session.Patch{ID: "s1", Source: session.FromHook, At: r.now, Runtime: ptr(wire.RuntimeCLI), State: &st})
 	if _, err := r.res.ResumeAt(context.Background(), "s1", r.now, "now"); !errors.Is(err, ErrNotLimited) {
 		t.Fatalf("not limited: %v", err)
 	}
@@ -310,7 +310,7 @@ func TestResumeRoute(t *testing.T) {
 		t.Fatalf("404: %d %s", w.Code, w.Body)
 	}
 	st := wire.PhaseDone
-	r.book.Apply(sessions.Patch{ID: "s2", Source: sessions.SourceHook, At: r.now, Runtime: ptr(wire.RuntimeCLI), State: &st})
+	r.book.Apply(session.Patch{ID: "s2", Source: session.FromHook, At: r.now, Runtime: ptr(wire.RuntimeCLI), State: &st})
 	if w := post("/v1/sessions/s2/resume", `{}`); w.Code != http.StatusConflict {
 		t.Fatalf("409: %d %s", w.Code, w.Body)
 	}
@@ -500,7 +500,7 @@ func TestPendingListsOnlyThisInstance(t *testing.T) {
 	// A harness session id is used when present.
 	r.applyLimited("cli:ses_9", &resets)
 	r.stopFailure("cli:ses_9", "inst-A")
-	r.book.Apply(sessions.Patch{ID: "cli:ses_9", Source: sessions.SourceHook, At: r.now, HarnessSession: ptr("ses_9")})
+	r.book.Apply(session.Patch{ID: "cli:ses_9", Source: session.FromHook, At: r.now, HarnessSession: ptr("ses_9")})
 	ans = r.answerPending("opencode", "inst-A", "/work")
 	if len(ans.Sessions) != 2 || ans.Sessions[0] != "s1" || ans.Sessions[1] != "ses_9" {
 		t.Fatalf("sessions %v", ans.Sessions)
@@ -553,21 +553,21 @@ func TestFailedReportCancels(t *testing.T) {
 func TestResumeSurvivesADaemonRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions.json")
 	now := resumeNow
-	book := sessions.NewBook("mbp", path, nil, func() time.Time { return now })
+	book := session.NewBook("mbp", path, nil, func() time.Time { return now })
 	set := &fakeSettings{wire.DefaultApprovalSettings()}
 	rows := &fakeRows{}
 	sw := approve.NewSwitches(filepath.Join(t.TempDir(), "switches.json"))
 	res := NewResumer(set, book, sw, rows, func() time.Time { return now })
 	resets := now.Add(time.Hour)
 	st := wire.PhaseLimited
-	book.Apply(sessions.Patch{ID: "s1", Source: sessions.SourceHook, At: now, Runtime: ptr(wire.RuntimeCLI), Harness: ptr("opencode"), Cwd: ptr("/work"),
+	book.Apply(session.Patch{ID: "s1", Source: session.FromHook, At: now, Runtime: ptr(wire.RuntimeCLI), Harness: ptr("opencode"), Cwd: ptr("/work"),
 		State: &st, Limit: &wire.SessionLimit{Provider: "zai-coding-plan", Code: "1308", Message: "limit", ResetsAt: &resets}})
 	raw, _ := json.Marshal(map[string]any{"hook_event_name": "StopFailure", "instance": "inst-1"})
 	res.OnHook(hooks.Event{Harness: "opencode", Name: "StopFailure", Payload: raw, Session: "s1"})
 	if err := book.Save(true); err != nil {
 		t.Fatal(err)
 	}
-	book2 := sessions.NewBook("mbp", path, nil, func() time.Time { return now })
+	book2 := session.NewBook("mbp", path, nil, func() time.Time { return now })
 	res2 := NewResumer(set, book2, sw, rows, func() time.Time { return now })
 	raw, _ = json.Marshal(map[string]any{"hook_event_name": "LimitPending", "instance": "inst-2", "directory": "/work"})
 	ans := res2.Answer(hooks.Event{Harness: "opencode", Name: "LimitPending", Payload: raw})
@@ -600,13 +600,13 @@ func TestResumedRowAndCatalog(t *testing.T) {
 }
 
 // paceLimited parks the session at the reserve of the pace, as the Waker does. The plan is not made.
-func (r *resumeRig) paceLimited(session string, resets *time.Time) {
+func (r *resumeRig) paceLimited(sid string, resets *time.Time) {
 	st := wire.PhaseLimited
 	limit := &wire.SessionLimit{Provider: wire.LimitProviderPace, Message: "Parked by pace: glm at 80%"}
 	if resets != nil {
 		limit.ResetsAt = ptr(*resets)
 	}
-	r.book.Apply(sessions.Patch{ID: session, Source: sessions.SourcePace, At: r.now, Runtime: ptr(wire.RuntimeCLI), Harness: ptr("opencode"),
+	r.book.Apply(session.Patch{ID: sid, Source: session.FromPace, At: r.now, Runtime: ptr(wire.RuntimeCLI), Harness: ptr("opencode"),
 		Cwd: ptr("/work"), State: &st, Limit: limit})
 }
 
@@ -643,7 +643,7 @@ func TestPlanPaceIsDueAtTheWake(t *testing.T) {
 		}
 	}
 	working := wire.PhaseWorking
-	r.book.Apply(sessions.Patch{ID: "s2", Source: sessions.SourceHook, At: r.now, Runtime: ptr(wire.RuntimeCLI), State: &working})
+	r.book.Apply(session.Patch{ID: "s2", Source: session.FromHook, At: r.now, Runtime: ptr(wire.RuntimeCLI), State: &working})
 	if _, err := r.res.PlanPace("s2", wake, "x"); !errors.Is(err, ErrNotLimited) {
 		t.Fatalf("a working session: %v", err)
 	}

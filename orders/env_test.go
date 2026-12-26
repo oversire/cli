@@ -3,18 +3,20 @@ package orders
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/agentsecret"
-	"github.com/oversire/cli/sessions"
+	"github.com/oversire/cli/internal/agent/agentsecret"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -29,26 +31,47 @@ func (r roster) HomeEndpoint() (string, string, bool) {
 	return r.base, "group-token", false
 }
 
-// fakeHome answers POST /v1/agent-secrets/resolve with status and body.
-func fakeHome(t *testing.T, status int, body any) *httptest.Server {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var in wire.AgentSecretResolve
-		if r.URL.Path != "/v1/agent-secrets/resolve" || r.Header.Get("Authorization") != "Bearer group-token" || json.NewDecoder(r.Body).Decode(&in) != nil || in.Machine != "mba" {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(body)
-	}))
-	t.Cleanup(srv.Close)
-	return srv
+// secretFill is the adapter of cmd/oversire on the secret env filler.
+type secretFill struct{ env *agentsecret.Env }
+
+func (a secretFill) Fill(ctx context.Context, order string, r wire.LaunchRequest) (wire.LaunchRequest, error) {
+	env, err := a.env.Fill(ctx, agentsecret.Launch{Order: order, Account: r.DefinedAccount, Agent: r.AgentName(), Env: r.Env, Secrets: r.EnvSecrets})
+	if err != nil {
+		return r, err
+	}
+	r.Env, r.EnvSecrets = env, nil
+	return r, nil
 }
 
-type failDoer struct{ err error }
+// fillWith gives a filler on mba that calls home.
+func fillWith(home fleet.Remote) secretFill {
+	return secretFill{agentsecret.NewEnv(roster{"http://mini"}, nil, home)}
+}
 
-func (d failDoer) Do(*http.Request) (*http.Response, error) { return nil, d.err }
+// fakeHome is home: it answers POST /v1/agent-secrets/resolve with answer, or gives err.
+type fakeHome struct {
+	answer wire.AgentSecretValues
+	err    error
+	got    *wire.AgentSecretResolve
+}
+
+func (f fakeHome) Do(_ context.Context, method, url, token string, in, out any) error {
+	q, ok := in.(wire.AgentSecretResolve)
+	if !ok || method != "POST" || url != "http://mini/v1/agent-secrets/resolve" || token != "group-token" || q.Machine != "mba" {
+		return &fleet.RemoteError{Code: 400}
+	}
+	if f.got != nil {
+		*f.got = q
+	}
+	if f.err != nil {
+		return f.err
+	}
+	data, err := json.Marshal(f.answer)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, out)
+}
 
 func secretOrder(id string) wire.WorkOrder {
 	o := order(id, "claude", now.Add(time.Hour))
@@ -68,9 +91,9 @@ func (f *paneRuntimes) Do(ctx context.Context, o wire.WorkOrder) (*wire.WorkOrde
 	return out, err
 }
 
-func envRig(env Env) (*Runner, *paneRuntimes, *sessions.Book) {
+func envRig(env Env) (*Runner, *paneRuntimes, *session.Book) {
 	rts := &paneRuntimes{}
-	book := sessions.NewBook("mba", "", nil, func() time.Time { return now })
+	book := session.NewBook("mba", "", nil, func() time.Time { return now })
 	r := NewRunner(rts, fakeAllow{agent: "claude"}, &memJournal{res: map[string]wire.Result{}, sent: map[string]bool{}}, func() time.Time { return now })
 	if env != nil {
 		r.WithEnv(env)
@@ -79,8 +102,7 @@ func envRig(env Env) (*Runner, *paneRuntimes, *sessions.Book) {
 }
 
 func TestLaunchResolvesTheSecretsFirst(t *testing.T) {
-	home := fakeHome(t, http.StatusOK, wire.AgentSecretValues{Env: map[string]string{"ANTHROPIC_AUTH_TOKEN": secretValue}})
-	r, rts, book := envRig(agentsecret.NewEnv(roster{home.URL}, nil, nil))
+	r, rts, book := envRig(fillWith(fakeHome{answer: wire.AgentSecretValues{Env: map[string]string{"ANTHROPIC_AUTH_TOKEN": secretValue}}}))
 	res, _ := r.Run(trusted(), secretOrder("wo-1"), Hooks{})
 	if res.State != wire.ResultDone {
 		t.Fatalf("result = %+v", res.Result)
@@ -100,20 +122,22 @@ func TestLaunchResolvesTheSecretsFirst(t *testing.T) {
 }
 
 func TestLaunchSecretErrors(t *testing.T) {
-	closed := httptest.NewServer(http.NotFoundHandler())
-	closed.Close()
-	noValue := fakeHome(t, http.StatusNotFound, map[string]string{"error": "mini has no value for ANTHROPIC_AUTH_TOKEN of claude. Type it again in Settings › Agents."})
-	runsOn := fakeHome(t, http.StatusForbidden, map[string]string{"error": "claude cannot run on build-box. Its Runs on list is mbp, mba."})
+	refused := func(code int, text string) fleet.Remote {
+		return fakeHome{err: &fleet.RemoteError{Code: code, Text: text}}
+	}
+	down := func(cause error) fleet.Remote { return fakeHome{err: fmt.Errorf("%w: %w", fleet.ErrDown, cause)} }
 	cases := []struct {
 		name string
 		env  Env
 		want string
 	}{
-		{"offline", agentsecret.NewEnv(roster{closed.URL}, nil, nil), "mini (home) is offline. claude needs the secret ANTHROPIC_AUTH_TOKEN."},
-		{"no route", agentsecret.NewEnv(roster{"http://mini.example"}, nil, failDoer{&net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ENETUNREACH)}}),
+		{"offline", fillWith(down(errors.New("connection refused"))), "mini (home) is offline. claude needs the secret ANTHROPIC_AUTH_TOKEN."},
+		{"no route", fillWith(down(&net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ENETUNREACH)})),
 			"mba cannot reach mini (home). A secret needs a route to home."},
-		{"no value", agentsecret.NewEnv(roster{noValue.URL}, nil, nil), "mini has no value for ANTHROPIC_AUTH_TOKEN of claude. Type it again in Settings › Agents."},
-		{"runs on", agentsecret.NewEnv(roster{runsOn.URL}, nil, nil), "claude cannot run on build-box. Its Runs on list is mbp, mba."},
+		{"no value", fillWith(refused(http.StatusNotFound, "mini has no value for ANTHROPIC_AUTH_TOKEN of claude. Type it again in Settings › Agents.")),
+			"mini has no value for ANTHROPIC_AUTH_TOKEN of claude. Type it again in Settings › Agents."},
+		{"runs on", fillWith(refused(http.StatusForbidden, "claude cannot run on build-box. Its Runs on list is mbp, mba.")),
+			"claude cannot run on build-box. Its Runs on list is mbp, mba."},
 		{"no filler", nil, "This daemon has no route to the agent secrets."},
 	}
 	for _, c := range cases {
@@ -140,9 +164,8 @@ func TestDirectRefusesABadEnvKey(t *testing.T) {
 }
 
 func TestDirectLogsNoSecretValue(t *testing.T) {
-	home := fakeHome(t, http.StatusOK, wire.AgentSecretValues{Env: map[string]string{"ANTHROPIC_AUTH_TOKEN": secretValue}})
 	g := newRig(t)
-	g.d.runner.WithEnv(agentsecret.NewEnv(roster{home.URL}, nil, nil))
+	g.d.runner.WithEnv(fillWith(fakeHome{answer: wire.AgentSecretValues{Env: map[string]string{"ANTHROPIC_AUTH_TOKEN": secretValue}}}))
 	var buf lockedBuf
 	g.d.Log = slog.New(slog.NewTextHandler(&buf, nil))
 	o := secretOrder("wo-1")
@@ -179,12 +202,8 @@ func accountOrder(id string) wire.WorkOrder {
 
 func TestStartWithAccountFillsEnv(t *testing.T) {
 	var got wire.AgentSecretResolve
-	home := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewDecoder(r.Body).Decode(&got)
-		_ = json.NewEncoder(w).Encode(wire.AgentSecretValues{Env: map[string]string{"ANTHROPIC_BASE_URL": "https://api.z.ai/api/anthropic", "ANTHROPIC_AUTH_TOKEN": secretValue}})
-	}))
-	t.Cleanup(home.Close)
-	r, rts, book := envRig(agentsecret.NewEnv(roster{home.URL}, nil, nil))
+	home := fakeHome{got: &got, answer: wire.AgentSecretValues{Env: map[string]string{"ANTHROPIC_BASE_URL": "https://api.z.ai/api/anthropic", "ANTHROPIC_AUTH_TOKEN": secretValue}}}
+	r, rts, book := envRig(fillWith(home))
 	res, _ := r.Run(trusted(), accountOrder("wo-1"), Hooks{})
 	if res.State != wire.ResultDone {
 		t.Fatalf("result = %+v", res.Result)

@@ -26,9 +26,9 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/orders"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
@@ -109,7 +109,7 @@ const ticketCodexID = "01a12345-6789-7abc-8def-0123456789ab"
 // putCodexTranscript puts a Codex rollout of session id under the fake home.
 func putCodexTranscript(t *testing.T, home, id string) string {
 	t.Helper()
-	b, err := os.ReadFile("../../digest/testdata/codex/basic.jsonl")
+	b, err := os.ReadFile("../../internal/session/digest/testdata/codex/basic.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,7 +314,7 @@ func TestTicketGroom(t *testing.T) {
 		}
 	}
 	rt, key, working := "oversire", "groom:TREBI", wire.PhaseWorking
-	book.Apply(sessions.Patch{ID: "g1", Source: sessions.SourceWire, Runtime: &rt, Key: &key, State: &working})
+	book.Apply(session.Patch{ID: "g1", Source: session.FromWire, Runtime: &rt, Key: &key, State: &working})
 	err := c.ticket([]string{"groom", "trebi", "--session", "s9"})
 	var e *exitError
 	if !errors.As(err, &e) || e.code != 1 || !strings.Contains(err.Error(), "A Groom session of TREBI runs") {
@@ -617,8 +617,8 @@ func TestTicketSweepShowsSelf(t *testing.T) {
 	root, _ := gitGroup(t)
 	working, rt := wire.PhaseWorking, "orca"
 	k1, k2 := "work:APP-1", "work:APP-2"
-	book.Apply(sessions.Patch{ID: "p1", Source: sessions.SourceOrca, Runtime: &rt, Key: &k1, State: &working})
-	book.Apply(sessions.Patch{ID: "p2", Source: sessions.SourceOrca, Runtime: &rt, Key: &k2, State: &working})
+	book.Apply(session.Patch{ID: "p1", Source: session.FromOrca, Runtime: &rt, Key: &k1, State: &working})
+	book.Apply(session.Patch{ID: "p2", Source: session.FromOrca, Runtime: &rt, Key: &k2, State: &working})
 	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "p1"})
 	if err := c.ticket([]string{"sweep", "APP-1", "APP-2", "--json", "--root", root}); err != nil {
 		t.Fatal(err)
@@ -772,7 +772,7 @@ func agentEnv(c *cli, env map[string]string) {
 }
 
 // claimDaemon runs a real server with the claim route on a loopback port and points the config of c at it.
-func claimDaemon(t *testing.T, c *cli) *sessions.Book {
+func claimDaemon(t *testing.T, c *cli) *session.Book {
 	t.Helper()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -785,7 +785,7 @@ func claimDaemon(t *testing.T, c *cli) *sessions.Book {
 	if err := c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &cfg}); err != nil {
 		t.Fatal(err)
 	}
-	book := sessions.NewBook("mbp", "", nil, nil)
+	book := session.NewBook("mbp", "", nil, nil)
 	info := func() wire.DaemonInfo {
 		return wire.DaemonInfo{Machine: "mbp", Version: "test", Contract: wire.DaemonContract}
 	}
@@ -811,8 +811,8 @@ func claimDaemon(t *testing.T, c *cli) *sessions.Book {
 	return book
 }
 
-func orcaPane(book *sessions.Book, id string) {
-	book.Apply(sessions.Patch{ID: id, Source: sessions.SourceHook, Runtime: ptr(wire.RuntimeOrca), Harness: ptr("claude")})
+func orcaPane(book *session.Book, id string) {
+	book.Apply(session.Patch{ID: id, Source: session.FromHook, Runtime: ptr(wire.RuntimeOrca), Harness: ptr("claude")})
 }
 
 func ptr[T any](v T) *T { return &v }

@@ -277,7 +277,7 @@ func TestActivity(t *testing.T) {
 func TestPlanOf(t *testing.T) {
 	r := newRig(t, nil)
 	set := func(kind wire.MirrorKind, b string) {
-		if _, err := r.store.PutDaemon([]wire.MirrorDoc{{Kind: kind, ID: "home", V: 1, Body: json.RawMessage(b)}}, false, func() bool { return true }); err != nil {
+		if _, err := r.store.PutDaemon([]wire.MirrorDoc{{Kind: kind, ID: "home", V: 1, Body: json.RawMessage(b)}}, false); err != nil {
 			t.Fatal(err)
 		}
 	}

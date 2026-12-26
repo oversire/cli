@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/ai"
+	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/term"
@@ -67,7 +67,6 @@ type oneSession struct{}
 func (oneSession) Get(id string) (wire.DaemonSession, bool) {
 	return wire.DaemonSession{ID: "s1"}, id == "s1"
 }
-func (oneSession) Watch() (<-chan string, func()) { return nil, func() {} }
 
 type noChat struct{}
 

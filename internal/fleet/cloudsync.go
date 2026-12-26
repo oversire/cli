@@ -43,7 +43,7 @@ var errMoved = errors.New("the cloud account changed")
 type CloudOptions struct {
 	Log  *Records
 	Path string // <data>/cloud-sync.json
-	// Account gives the sign-in of this machine (hub.Account.Client).
+	// Account gives the sign-in of this machine (vendors.Cloud.Client).
 	Account func(ctx context.Context) (hub, device, token string, ok bool)
 	Remote  Remote
 	Now     func() time.Time

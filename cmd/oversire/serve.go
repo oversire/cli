@@ -6,19 +6,16 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session/ask"
 
-	"github.com/oversire/cli/accountimport"
+	agentwire "github.com/trebi-ai/agent-wire"
+
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/agentaccount"
-	"github.com/oversire/cli/agents"
-	"github.com/oversire/cli/agentsecret"
-	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/alerts"
 	"github.com/oversire/cli/approve"
 	"github.com/oversire/cli/arbor"
 	"github.com/oversire/cli/artifact"
-	"github.com/oversire/cli/ask"
 	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
@@ -30,12 +27,18 @@ import (
 	"github.com/oversire/cli/gitwatch"
 	"github.com/oversire/cli/groom"
 	"github.com/oversire/cli/hooks"
-	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/internal/adapter/zaiquota"
+	"github.com/oversire/cli/internal/agent/accountimport"
+	"github.com/oversire/cli/internal/agent/agentaccount"
+	"github.com/oversire/cli/internal/agent/agents"
+	"github.com/oversire/cli/internal/agent/agentsecret"
+	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/backup"
 	"github.com/oversire/cli/internal/core/config"
-	agentwire "github.com/trebi-ai/agent-wire"
 
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/keepgoing"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
@@ -58,18 +61,15 @@ import (
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/snap"
 	"github.com/oversire/cli/testmap"
 	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/usage"
-	"github.com/oversire/cli/vendors"
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 	"github.com/oversire/cli/worker"
-	"github.com/oversire/cli/zaiquota"
 )
 
 // named is a part of the serve role with its name in the order lists.
@@ -100,7 +100,7 @@ type parts struct {
 	runner      *orders.Runner
 	reports     *reports
 	updates     *update.Loop
-	models      agents.Lister
+	models      webserver.ModelLister
 	probe       *agentwire.Runtime
 	local       *localSessions
 	serveCfg    config.ServeConfig
@@ -110,12 +110,12 @@ type parts struct {
 	// buildSessionBook
 	rows        *events.Store
 	hints       *eventlog.Log
-	book        *sessions.Book
+	book        *session.Book
 	places      *events.Resolver
 	capt        *capture.Writer
-	accounts    *sessions.Accounts
+	accounts    *session.Accounts
 	watch       *hooks.Watch
-	sessionRows *capture.SessionRows
+	sessionRows *session.SessionRows
 	userHome    string
 
 	// buildLogins
@@ -159,7 +159,7 @@ type parts struct {
 	paceBook     *pace.Book
 	accSecrets   *agentaccount.SecretReader
 	accOutbox    *agentaccount.Outbox
-	accRoutes    *agentaccount.Routes
+	accDesk      *agentaccount.Desk
 	device       func() string
 	selfMachine  func() string
 	accDefs      *agentaccount.Defs
@@ -211,7 +211,7 @@ type parts struct {
 	https      *webserver.HTTPS
 
 	// buildRoutes
-	importRoutes *accountimport.Routes
+	importer     *accountimport.Importer
 	alertPairing *alerts.Pairing
 
 	// buildActions
@@ -252,14 +252,14 @@ type parts struct {
 
 	// buildCloud
 	stateSync *fleet.CloudSync
-	webhooks  *hub.Hooks
+	webhooks  *vendors.Hooks
 
 	// buildPlanner
 	signals *planner.Signals
 
 	// buildHandover
 	planMoved func()
-	handover  *poll.Handover
+	handover  *vendors.Handover
 
 	// buildCatalog
 	cat *catalog.Book
@@ -365,7 +365,7 @@ type parts struct {
 
 // serveTasks builds the serve role: the event log, the session book, the hooks, the Orca watcher, the group, the direct orders and the server.
 // hubToken is the token of a paired daemon; the cloud alert reports use it. runner runs the direct orders. reports gets the book and the direct orders as sinks of the oversire runtime.
-func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string, reg *runtime.Registry, data string, hubHealth func() string, runner *orders.Runner, reports *reports, updates *update.Loop, models agents.Lister, probe *agentwire.Runtime, local *localSessions) ([]func(context.Context) error, error) {
+func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string, reg *runtime.Registry, data string, hubHealth func() string, runner *orders.Runner, reports *reports, updates *update.Loop, models webserver.ModelLister, probe *agentwire.Runtime, local *localSessions) ([]func(context.Context) error, error) {
 	serveCfg := cfg.ServeOrDefault()
 	// Before the hints and the listeners: no caller sees the files before the move ends.
 	dbs, err := openDataFiles(ctx, data, c.log)

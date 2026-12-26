@@ -178,6 +178,12 @@ func (s *Store) Append(ctx context.Context, drafts []wire.EventDraft) ([]wire.Ev
 	return s.add(ctx, drafts, false)
 }
 
+// Write is Append for one row, for a module that does not read the stored row.
+func (s *Store) Write(ctx context.Context, d wire.EventDraft) error {
+	_, err := s.Append(ctx, []wire.EventDraft{d})
+	return err
+}
+
 // draftKind gives the kind and the payload of a draft to event.EmitNew.
 type draftKind struct {
 	kind    string

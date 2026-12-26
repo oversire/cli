@@ -38,7 +38,7 @@ var (
 	ErrFull       = errors.New("OverSire has too many notify jobs. Wait for one to end.")
 )
 
-// SessionFinder finds a session of this daemon (sessions.Book).
+// SessionFinder finds a session of this daemon (session.Book).
 type SessionFinder interface {
 	Get(id string) (wire.DaemonSession, bool)
 }

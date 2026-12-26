@@ -17,8 +17,8 @@ import (
 	vorca "github.com/trebi-ai/agent-visor/backend/orca"
 	visorcli "github.com/trebi-ai/agent-visor/cli"
 
-	"github.com/oversire/cli/agentaccount"
 	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/runtime/orca"

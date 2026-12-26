@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -16,13 +16,13 @@ func TestClaimRoute(t *testing.T) {
 	r, _, book := keyRig()
 	handStarted(book, "t1:l1", wire.RuntimeOrca)
 	var rows []string
-	c := NewClaims(r, func(c sessions.Claim, role string) { rows = append(rows, c.Session.Key+" "+role) })
+	c := NewClaims(r, func(c session.Claim, role string) { rows = append(rows, c.Session.Key+" "+role) })
 	mux := http.NewServeMux()
 	mux.HandleFunc(c.Routes()[0].Pattern, c.Routes()[0].Handle)
-	post := func(body string) (int, sessions.Claim) {
+	post := func(body string) (int, session.Claim) {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest("POST", "/v1/sessions/claim", strings.NewReader(body)))
-		var got sessions.Claim
+		var got session.Claim
 		_ = json.Unmarshal(w.Body.Bytes(), &got)
 		return w.Code, got
 	}
