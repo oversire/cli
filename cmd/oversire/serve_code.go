@@ -90,8 +90,8 @@ func (c *cli) buildReviewRoutes(ctx context.Context, p *parts) error {
 		}
 		return nil
 	}}).Routes()...)
-	srv.Handle(catchUps(p.board, rows, reviews, status, jobOptions).Routes(ciFwd.Wrap)...)
-	srv.Handle(work.NewImages(p.board).Routes(ciFwd.Wrap)...)
+	srv.Handle(work.NewCatchUpRoutes(catchUps(p.board, rows, reviews, status, jobOptions), cfg.Machine).Routes(ciFwd.Wrap)...)
+	srv.Handle(work.NewImageRoutes(p.board).Routes(ciFwd.Wrap)...)
 	acts.Add(pullRequests(reviewServe{board: p.board, docs: p.feed, settings: prefs.book, acts: acts, itemOf: itemOf, landing: landing,
 		log: c.log}).Actions()...)
 	daemonExe, _ := os.Executable()

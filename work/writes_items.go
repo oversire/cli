@@ -1086,12 +1086,12 @@ func (w *write) attached(ctx context.Context, id, name, mime string, size int) {
 // attachStored attaches files whose bytes the store of the home has: all in one step at a BatchWriter, else one upload
 // for each.
 func (w *ItemWrites) attachStored(ctx context.Context, wr *write, au provider.AttachmentUploader, files []storedFile) (action.Answer, error) {
-	keeper, err := w.b.keeper(ctx)
+	keeper, err := w.b.Keeper(ctx)
 	if err != nil {
 		return action.Answer{}, err
 	}
 	for n, f := range files {
-		if f.Name == "" || !fileHash.MatchString(f.SHA256) {
+		if f.Name == "" || !FileHash.MatchString(f.SHA256) {
 			return action.Answer{}, action.NotAllowed("Give the name and the sha256 of each file.")
 		}
 		has, err := keeper.HasBytes(ctx, f.SHA256)
