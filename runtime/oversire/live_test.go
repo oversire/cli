@@ -38,7 +38,8 @@ func TestLive(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ref, err := rt.Start(ctx, runtime.Order{ID: "live"}, wire.LaunchRequest{Repo: repo, Name: "LIVE-1", Agent: agent, Prompt: "Answer with the one word hello. Do not use tools."})
+	st, err := rt.Launch(ctx, runtime.Order{ID: "live"}, wire.LaunchRequest{Repo: repo, Name: "LIVE-1", Agent: agent, Prompt: "Answer with the one word hello. Do not use tools."})
+	ref := st.Session
 	if err != nil {
 		t.Fatal(err)
 	}

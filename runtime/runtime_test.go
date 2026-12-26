@@ -20,9 +20,9 @@ type fake struct {
 }
 
 func (f *fake) ID() string { return "fake" }
-func (f *fake) Start(_ context.Context, o Order, _ wire.LaunchRequest) (wire.SessionRef, error) {
+func (f *fake) Launch(_ context.Context, o Order, _ wire.LaunchRequest) (Started, error) {
 	f.order = o
-	return wire.SessionRef{ID: "s1"}, nil
+	return Started{Session: wire.SessionRef{ID: "s1"}}, nil
 }
 func (f *fake) Stop(context.Context, wire.SessionRef) error { return nil }
 func (f *fake) Read(_ context.Context, _ wire.SessionRef, n int) ([]string, error) {
@@ -46,30 +46,30 @@ func TestRegistry(t *testing.T) {
 	}
 	ctx := context.Background()
 	exp := time.Date(2026, 10, 1, 21, 0, 0, 0, time.UTC)
-	res, err := r.Do(ctx, wire.WorkOrder{ID: "o1", ExpiresAt: exp, Runtime: "fake", Payload: wire.LaunchRequest{}})
+	res, err := r.Do(ctx, "fake", Order{ID: "o1", ExpiresAt: exp}, wire.LaunchRequest{})
 	if err != nil || res.Session.ID != "s1" || f.order != (Order{ID: "o1", ExpiresAt: exp}) {
 		t.Fatal(res, err, f.order)
 	}
 	answer := &wire.PermissionAnswer{ID: "p-1", Allow: true}
-	if _, err := r.Do(ctx, wire.WorkOrder{Runtime: "fake", Payload: wire.SendPayload{Permission: answer}}); err != nil || f.sent.Permission != answer {
+	if _, err := r.Do(ctx, "fake", Order{}, wire.SendPayload{Permission: answer}); err != nil || f.sent.Permission != answer {
 		t.Fatal(f.sent, err)
 	}
-	res, err = r.Do(ctx, wire.WorkOrder{Runtime: "fake", Payload: wire.ReadPayload{Lines: 5000}})
+	res, err = r.Do(ctx, "fake", Order{}, wire.ReadPayload{Lines: 5000})
 	if err != nil || f.read != MaxReadLines || res.Lines == nil {
 		t.Fatal(f.read, res, err)
 	}
-	res, err = r.Do(ctx, wire.WorkOrder{Runtime: "fake", Payload: wire.HistoryPayload{}})
+	res, err = r.Do(ctx, "fake", Order{}, wire.HistoryPayload{})
 	if e, fu, c := f.budget.Values(); err != nil || res.Digest == nil || e != wire.DefaultEarlier || fu != wire.DefaultFull || c != wire.DefaultMaxChars {
 		t.Fatal(f.budget, res, err)
 	}
 	big := wire.NewHistoryBudget(1000, -1, 1<<30)
-	if _, err := r.Do(ctx, wire.WorkOrder{Runtime: "fake", Payload: wire.HistoryPayload{Budget: &big}}); err != nil {
+	if _, err := r.Do(ctx, "fake", Order{}, wire.HistoryPayload{Budget: &big}); err != nil {
 		t.Fatal(err)
 	}
 	if e, fu, c := f.budget.Values(); e != MaxHistoryEarlier || fu != 0 || c != MaxHistoryChars {
 		t.Fatal(e, fu, c)
 	}
-	if _, err := r.Do(ctx, wire.WorkOrder{Runtime: "orca", Payload: wire.StopPayload{}}); err == nil {
+	if _, err := r.Do(ctx, "orca", Order{}, wire.StopPayload{}); err == nil {
 		t.Fatal("an unknown runtime passed")
 	}
 }
@@ -148,7 +148,7 @@ func TestRegistryDoMakesTheGroupFirst(t *testing.T) {
 	r := NewRegistry(x).WithGroups(x)
 	req := wire.LaunchRequest{Repo: "/r", Agent: "claude", Prompt: "go", Branch: "car-146", BaseBranch: "main",
 		Tab: &wire.LaunchTab{Key: "item:CAR-146", Title: "CAR-146"}, WorkDir: "/r/.wt/car-146"}
-	if _, err := r.Do(context.Background(), wire.WorkOrder{ID: "o1", Runtime: "tab", Payload: req}); err != nil {
+	if _, err := r.Do(context.Background(), "tab", Order{ID: "o1"}, req); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(x.events, []string{"ensure", "launch"}) || !slices.Equal(x.ensure, []string{"/r", "/r/.wt/car-146", "car-146", "main"}) {
@@ -159,7 +159,7 @@ func TestRegistryDoMakesTheGroupFirst(t *testing.T) {
 	}
 	// An error of the group maker gives no launch.
 	x.events, x.err = nil, errors.New("git worktree add: boom")
-	if _, err := r.Do(context.Background(), wire.WorkOrder{ID: "o2", Runtime: "tab", Payload: req}); err == nil || err.Error() != "git worktree add: boom" {
+	if _, err := r.Do(context.Background(), "tab", Order{ID: "o2"}, req); err == nil || err.Error() != "git worktree add: boom" {
 		t.Fatalf("err %v", err)
 	}
 	if !slices.Equal(x.events, []string{"ensure"}) {
@@ -184,18 +184,18 @@ func TestRegistryDoRefusesABadTab(t *testing.T) {
 	for _, c := range cases {
 		x := &tabRig{}
 		r := NewRegistry(x).WithGroups(x)
-		_, err := r.Do(context.Background(), wire.WorkOrder{Runtime: "tab", Payload: c.r})
+		_, err := r.Do(context.Background(), "tab", Order{}, c.r)
 		if err == nil || err.Error() != c.want || len(x.events) != 0 {
 			t.Errorf("%s: err %v, want %q, calls %q", c.name, err, c.want, x.events)
 		}
 	}
 	// No group maker: a workDir cannot be made.
 	x := &tabRig{}
-	if _, err := NewRegistry(x).Do(context.Background(), wire.WorkOrder{Runtime: "tab", Payload: wire.LaunchRequest{Tab: tab, WorkDir: "/r/.wt/k"}}); !errors.Is(err, ErrUnsupported) || len(x.events) != 0 {
+	if _, err := NewRegistry(x).Do(context.Background(), "tab", Order{}, wire.LaunchRequest{Tab: tab, WorkDir: "/r/.wt/k"}); !errors.Is(err, ErrUnsupported) || len(x.events) != 0 {
 		t.Errorf("no group maker: %v, calls %q", err, x.events)
 	}
 	// A tab with no workDir needs no group maker.
-	if _, err := NewRegistry(x).Do(context.Background(), wire.WorkOrder{Runtime: "tab", Payload: wire.LaunchRequest{Tab: tab}}); err != nil || !slices.Equal(x.events, []string{"launch"}) {
+	if _, err := NewRegistry(x).Do(context.Background(), "tab", Order{}, wire.LaunchRequest{Tab: tab}); err != nil || !slices.Equal(x.events, []string{"launch"}) {
 		t.Errorf("a tab with no workDir: %v, calls %q", err, x.events)
 	}
 }
@@ -211,7 +211,7 @@ func (*kindsRig) AgentModels(context.Context, string, string) (wire.AgentModels,
 func TestRegistryDoRefusesRuntimeAgentWithoutTheCapability(t *testing.T) {
 	req := wire.LaunchRequest{Repo: "/r", Agent: "opencode", RuntimeAgent: "opencode", Prompt: "go"}
 	x := &tabRig{}
-	if _, err := NewRegistry(x).Do(context.Background(), wire.WorkOrder{Runtime: "tab", Payload: req}); !errors.Is(err, ErrUnsupported) || len(x.events) != 0 {
+	if _, err := NewRegistry(x).Do(context.Background(), "tab", Order{}, req); !errors.Is(err, ErrUnsupported) || len(x.events) != 0 {
 		t.Fatalf("err %v, calls %q", err, x.events)
 	}
 	if slices.Contains(Capabilities(x), CapAgentKinds) || !slices.Contains(Capabilities(&kindsRig{}), CapAgentKinds) {
@@ -219,24 +219,23 @@ func TestRegistryDoRefusesRuntimeAgentWithoutTheCapability(t *testing.T) {
 	}
 	// With the part, the start goes on. A start with no agent kind needs no part.
 	y := &kindsRig{}
-	if _, err := NewRegistry(y).Do(context.Background(), wire.WorkOrder{Runtime: "tab", Payload: req}); err != nil || y.launch.RuntimeAgent != "opencode" {
+	if _, err := NewRegistry(y).Do(context.Background(), "tab", Order{}, req); err != nil || y.launch.RuntimeAgent != "opencode" {
 		t.Fatalf("err %v, launch %+v", err, y.launch)
 	}
 	req.RuntimeAgent = ""
-	if _, err := NewRegistry(x).Do(context.Background(), wire.WorkOrder{Runtime: "tab", Payload: req}); err != nil || !slices.Equal(x.events, []string{"launch"}) {
+	if _, err := NewRegistry(x).Do(context.Background(), "tab", Order{}, req); err != nil || !slices.Equal(x.events, []string{"launch"}) {
 		t.Fatalf("err %v, calls %q", err, x.events)
 	}
 }
 
 func TestRegistryDoCopiesTheNote(t *testing.T) {
 	y := &kindsRig{tabRig{note: "opencode opens in its own tab: OverSire cannot give opencode the effort high."}}
-	res, err := NewRegistry(y).Do(context.Background(), wire.WorkOrder{ID: "o1", Runtime: "tab",
-		Payload: wire.LaunchRequest{Repo: "/r", Agent: "opencode", RuntimeAgent: "opencode", Prompt: "go"}})
+	res, err := NewRegistry(y).Do(context.Background(), "tab", Order{ID: "o1"}, wire.LaunchRequest{Repo: "/r", Agent: "opencode", RuntimeAgent: "opencode", Prompt: "go"})
 	if err != nil || res.Note != y.note || res.Session == nil || res.Session.ID != "s1" {
 		t.Fatalf("res %+v, %v", res, err)
 	}
 	// A start with no note has no note on the wire.
-	res, err = NewRegistry(&fake{}).Do(context.Background(), wire.WorkOrder{Runtime: "fake", Payload: wire.LaunchRequest{}})
+	res, err = NewRegistry(&fake{}).Do(context.Background(), "fake", Order{}, wire.LaunchRequest{})
 	if err != nil || res.Note != "" {
 		t.Fatalf("res %+v, %v", res, err)
 	}

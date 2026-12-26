@@ -60,7 +60,8 @@ func TestRestartDuringTurn(t *testing.T) {
 	if err := rt.Boot(ctx); err != nil {
 		t.Fatal(err)
 	}
-	ref, err := rt.Start(ctx, runtime.Order{ID: "o1"}, wire.LaunchRequest{Repo: repo, Item: item, Agent: "fake", Prompt: "go"})
+	st, err := rt.Launch(ctx, runtime.Order{ID: "o1"}, wire.LaunchRequest{Repo: repo, Item: item, Agent: "fake", Prompt: "go"})
+	ref := st.Session
 	if err != nil {
 		t.Fatal(err)
 	}

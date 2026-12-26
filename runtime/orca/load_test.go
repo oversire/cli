@@ -81,7 +81,7 @@ func TestManyWorkspaceReadsMakeOneFetch(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	// A session read while the workspace fetch runs gets a free slot at once.
 	start := time.Now()
-	res, err := reg.Do(context.Background(), wire.WorkOrder{Runtime: ID, Payload: wire.ReadPayload{Session: wire.SessionRef{ID: "h1"}, Lines: 5}})
+	res, err := reg.Do(context.Background(), ID, runtime.Order{}, wire.ReadPayload{Session: wire.SessionRef{ID: "h1"}, Lines: 5})
 	if took := time.Since(start); err != nil || len(res.Lines) != 1 || took > 50*time.Millisecond {
 		t.Fatalf("read took %v: %+v %v", took, res, err)
 	}

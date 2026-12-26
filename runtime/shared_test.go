@@ -174,13 +174,13 @@ func TestCatalogLaunchAndRemoveClearWorkspaces(t *testing.T) {
 	ctx := context.Background()
 	r.Workspaces(ctx)
 	r.Workspaces(ctx)
-	if _, err := r.Do(ctx, wire.WorkOrder{Runtime: "slow", Payload: wire.LaunchRequest{}}); err != nil {
+	if _, err := r.Do(ctx, "slow", Order{}, wire.LaunchRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	if page := r.Workspaces(ctx); c.lists.Load() != 2 || page.Workspaces[0].Name != "2" {
 		t.Fatalf("%d fetches, %+v", c.lists.Load(), page)
 	}
-	if _, err := r.Do(ctx, wire.WorkOrder{Runtime: "slow", Payload: wire.StopPayload{}}); err != nil {
+	if _, err := r.Do(ctx, "slow", Order{}, wire.StopPayload{}); err != nil {
 		t.Fatal(err)
 	}
 	r.Workspaces(ctx)

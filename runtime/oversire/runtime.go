@@ -348,13 +348,13 @@ func (rt *Runtime) all() []*session {
 	return out
 }
 
-// Start makes the worktree and gives the session at once. With r.InPlace, the session works in the folder r.Repo itself.
+// Launch makes the worktree and gives the session at once. Its pane key is the session id. With r.InPlace, the session works in the folder r.Repo itself.
 // With r.Tab, the session works in the folder r.WorkDir, else r.Repo: the daemon made that group before the start,
 // and this runtime has no tabs, so it does not read Tab.Key. The agent starts when a slot is free.
 // A session that has no slot at o.ExpiresAt fails. agent-wire has no command line, so r.Command has no effect.
 // An agent kind of a runtime (r.RuntimeAgent) starts only in a runtime that lists agent kinds, for example Orca.
-func (rt *Runtime) Start(ctx context.Context, o runtime.Order, r wire.LaunchRequest) (wire.SessionRef, error) {
-	var none wire.SessionRef
+func (rt *Runtime) Launch(ctx context.Context, o runtime.Order, r wire.LaunchRequest) (runtime.Started, error) {
+	var none runtime.Started
 	if r.RuntimeAgent != "" {
 		return none, fmt.Errorf("%w: the oversire runtime cannot start the agent kind %s.", runtime.ErrUnsupported, r.RuntimeAgent)
 	}
@@ -410,15 +410,6 @@ func (rt *Runtime) Start(ctx context.Context, o runtime.Order, r wire.LaunchRequ
 	s.publish()
 	s.mu.Unlock()
 	go s.run(context.WithoutCancel(ctx), o.ExpiresAt)
-	return ref, nil
-}
-
-// Launch is Start with the DaemonSession id, which is the session id.
-func (rt *Runtime) Launch(ctx context.Context, o runtime.Order, r wire.LaunchRequest) (runtime.Started, error) {
-	ref, err := rt.Start(ctx, o, r)
-	if err != nil {
-		return runtime.Started{}, err
-	}
 	return runtime.Started{Session: ref, PaneKey: ref.ID}, nil
 }
 

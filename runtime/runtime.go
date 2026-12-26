@@ -34,7 +34,8 @@ type Order struct {
 // Runtime drives the sessions of one agent runtime.
 type Runtime interface {
 	ID() string
-	Start(ctx context.Context, o Order, r wire.LaunchRequest) (wire.SessionRef, error)
+	// Launch starts a session and tells how far the prompt got.
+	Launch(ctx context.Context, o Order, r wire.LaunchRequest) (Started, error)
 	Stop(ctx context.Context, s wire.SessionRef) error
 	Read(ctx context.Context, s wire.SessionRef, lines int) ([]string, error)
 	// Send gives the text, or the permission answer, of p to the session p.Session.
@@ -43,7 +44,7 @@ type Runtime interface {
 	History(ctx context.Context, s wire.SessionRef, b wire.HistoryBudget) (wire.SessionDigest, error)
 }
 
-// Started is what a Launcher start made.
+// Started is what a Launch made.
 type Started struct {
 	Session     wire.SessionRef
 	PaneKey     string // the DaemonSession id, when the runtime knows it
@@ -53,11 +54,6 @@ type Started struct {
 }
 
 // The optional parts of a runtime. Registry.Status gives a capability only when the runtime has the part.
-
-// Launcher starts a session and tells how far the prompt got. Do uses it in place of Start.
-type Launcher interface {
-	Launch(ctx context.Context, o Order, r wire.LaunchRequest) (Started, error)
-}
 
 // Submitter sends like Send and tells if the agent started a turn. Do uses it in place of Send.
 type Submitter interface {
@@ -193,21 +189,20 @@ func absClean(p string) bool {
 	return filepath.IsAbs(p) && filepath.Clean(p) == p
 }
 
-// Do runs the op of o in its runtime. A launch with a workDir gets its worktree group before the start.
-func (r *Registry) Do(ctx context.Context, o wire.WorkOrder) (*wire.WorkOrderResult, error) {
-	rt, ok := r.byID[o.Runtime]
+// Do runs the op of p in the runtime. A launch with a workDir gets its worktree group before the start.
+func (r *Registry) Do(ctx context.Context, runtime string, o Order, p wire.Payload) (*wire.WorkOrderResult, error) {
+	rt, ok := r.byID[runtime]
 	if !ok {
-		return nil, fmt.Errorf("This runner has no runtime %s.", o.Runtime)
+		return nil, fmt.Errorf("This runner has no runtime %s.", runtime)
 	}
-	switch p := o.Payload.(type) {
+	switch p := p.(type) {
 	case wire.LaunchRequest:
 		if p.RuntimeAgent != "" {
 			if _, ok := rt.(AgentKinds); !ok {
-				return nil, fmt.Errorf("%w: the runtime %s cannot start the agent kind %s.", ErrUnsupported, o.Runtime, p.RuntimeAgent)
+				return nil, fmt.Errorf("%w: the runtime %s cannot start the agent kind %s.", ErrUnsupported, runtime, p.RuntimeAgent)
 			}
 		}
-		defer r.cache.Changed(o.Runtime)
-		order := Order{ID: o.ID, ExpiresAt: o.ExpiresAt}
+		defer r.cache.Changed(runtime)
 		if p.Tab != nil || p.WorkDir != "" {
 			if err := checkTab(p); err != nil {
 				return nil, err
@@ -221,20 +216,13 @@ func (r *Registry) Do(ctx context.Context, o wire.WorkOrder) (*wire.WorkOrderRes
 				}
 			}
 		}
-		if l, ok := rt.(Launcher); ok {
-			st, err := l.Launch(ctx, order, p)
-			if err != nil {
-				return nil, err
-			}
-			return &wire.WorkOrderResult{Session: &st.Session, PaneKey: st.PaneKey, TurnStarted: st.TurnStarted, Note: st.Note}, nil
-		}
-		s, err := rt.Start(ctx, order, p)
+		st, err := rt.Launch(ctx, o, p)
 		if err != nil {
 			return nil, err
 		}
-		return &wire.WorkOrderResult{Session: &s}, nil
+		return &wire.WorkOrderResult{Session: &st.Session, PaneKey: st.PaneKey, TurnStarted: st.TurnStarted, Note: st.Note}, nil
 	case wire.StopPayload:
-		defer r.cache.Changed(o.Runtime)
+		defer r.cache.Changed(runtime)
 		return &wire.WorkOrderResult{}, rt.Stop(ctx, p.Session)
 	case wire.ReadPayload:
 		n := min(max(p.Lines, 1), MaxReadLines)

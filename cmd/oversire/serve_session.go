@@ -127,7 +127,7 @@ func (c *cli) buildSummaries(ctx context.Context, p *parts) error {
 type askRuntimes struct{ reg *runtime.Registry }
 
 func (a askRuntimes) Do(ctx context.Context, name, id string, p session.Payload) (*session.WorkOrderResult, error) {
-	return a.reg.Do(ctx, wire.WorkOrder{ID: id, Runtime: name, CreatedAt: time.Now(), State: wire.StateQueued, Payload: p})
+	return a.reg.Do(ctx, name, runtime.Order{ID: id}, p)
 }
 
 // buildSessionAPI builds the routes of the hooks, the updates, the runtimes, the agents and the terminals.

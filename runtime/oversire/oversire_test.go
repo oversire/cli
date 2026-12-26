@@ -251,7 +251,8 @@ func (f fixture) workdir(t *testing.T, key string) agentvisor.Workdir {
 
 func (f fixture) launch(t *testing.T, name string, o runtime.Order) wire.SessionRef {
 	t.Helper()
-	ref, err := f.rt.Start(context.Background(), o, wire.LaunchRequest{Repo: f.repo, Name: name, Agent: "fake", Prompt: "go"})
+	st, err := f.rt.Launch(context.Background(), o, wire.LaunchRequest{Repo: f.repo, Name: name, Agent: "fake", Prompt: "go"})
+	ref := st.Session
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +264,8 @@ func TestStartReadSendStop(t *testing.T) {
 	f := setup(t, chat, Options{})
 	ctx := context.Background()
 	item := &wire.ItemRef{Project: wire.ProjectRef{Account: wire.AccountID{Provider: "plane", ID: "ocral"}, ID: "p", Key: "APP"}, ID: "9a", Key: "APP-2", URL: "https://x/APP-2"}
-	ref, err := f.rt.Start(ctx, runtime.Order{ID: "o1"}, wire.LaunchRequest{Repo: f.repo, Item: item, Agent: "fake", Prompt: "go"})
+	st, err := f.rt.Launch(ctx, runtime.Order{ID: "o1"}, wire.LaunchRequest{Repo: f.repo, Item: item, Agent: "fake", Prompt: "go"})
+	ref := st.Session
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -466,12 +468,12 @@ func TestStartRefuses(t *testing.T) {
 		"runtime agent": {Repo: f.repo, Name: "A-1", Agent: "fake", RuntimeAgent: "opencode", Prompt: "go"},
 	}
 	for name, r := range cases {
-		if _, err := f.rt.Start(ctx, runtime.Order{ID: "o"}, r); err == nil {
+		if _, err := f.rt.Launch(ctx, runtime.Order{ID: "o"}, r); err == nil {
 			t.Errorf("%s: start passed", name)
 		}
 	}
 	real := New(Options{DataDir: t.TempDir()}, f.visor, proc.Local{}, nil)
-	_, err := real.Start(ctx, runtime.Order{ID: "o"}, wire.LaunchRequest{Repo: f.repo, Name: "A-1", Agent: "fake", Prompt: "go"})
+	_, err := real.Launch(ctx, runtime.Order{ID: "o"}, wire.LaunchRequest{Repo: f.repo, Name: "A-1", Agent: "fake", Prompt: "go"})
 	if err == nil || !strings.Contains(err.Error(), `agent "fake"`) {
 		t.Fatalf("fake without the test option: %v", err)
 	}
@@ -570,8 +572,9 @@ func TestStartPassesModelAndEffort(t *testing.T) {
 		spy = &startSpy{Visor: v}
 		return spy
 	})
-	ref, err := f.rt.Start(context.Background(), runtime.Order{ID: "o1"}, wire.LaunchRequest{Repo: f.repo, Name: "APP-9", Agent: "fake", Prompt: "go",
+	st, err := f.rt.Launch(context.Background(), runtime.Order{ID: "o1"}, wire.LaunchRequest{Repo: f.repo, Name: "APP-9", Agent: "fake", Prompt: "go",
 		Model: "claude-opus-5-5", Effort: "max", Profile: "claude-max"})
+	ref := st.Session
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -597,7 +600,8 @@ func TestInPlaceUsesTheFolder(t *testing.T) {
 	if err := os.MkdirAll(group, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	ref, err := f.rt.Start(ctx, runtime.Order{ID: "o1"}, wire.LaunchRequest{Repo: group, Name: "APP-9", InPlace: true, Agent: "fake", Prompt: "go"})
+	st, err := f.rt.Launch(ctx, runtime.Order{ID: "o1"}, wire.LaunchRequest{Repo: group, Name: "APP-9", InPlace: true, Agent: "fake", Prompt: "go"})
+	ref := st.Session
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -628,7 +632,8 @@ func TestStartTabWithWorkDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	tab := &wire.LaunchTab{Key: "item:APP-9", Title: "APP-9"}
-	ref, err := f.rt.Start(ctx, runtime.Order{ID: "o1"}, wire.LaunchRequest{Repo: dir, Name: "APP-9", Agent: "fake", Prompt: "go", Tab: tab, WorkDir: group})
+	st, err := f.rt.Launch(ctx, runtime.Order{ID: "o1"}, wire.LaunchRequest{Repo: dir, Name: "APP-9", Agent: "fake", Prompt: "go", Tab: tab, WorkDir: group})
+	ref := st.Session
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -641,7 +646,8 @@ func TestStartTabWithWorkDir(t *testing.T) {
 		t.Fatalf("visor sessions %#v %v", vs, err)
 	}
 	// With no WorkDir, the session works in the repo folder itself.
-	ref, err = f.rt.Start(ctx, runtime.Order{ID: "o2"}, wire.LaunchRequest{Repo: group, Name: "APP-10", Agent: "fake", Prompt: "go", Tab: tab})
+	st, err = f.rt.Launch(ctx, runtime.Order{ID: "o2"}, wire.LaunchRequest{Repo: group, Name: "APP-10", Agent: "fake", Prompt: "go", Tab: tab})
+	ref = st.Session
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -665,7 +671,8 @@ func TestStartPassesTheEnvAndOversireSessionWins(t *testing.T) {
 		return spy
 	})
 	env := map[string]string{"ANTHROPIC_AUTH_TOKEN": "sk-\"q\"\nv", "OVERSIRE_SESSION": "not-this"}
-	ref, err := f.rt.Start(context.Background(), runtime.Order{ID: "o1"}, wire.LaunchRequest{Repo: f.repo, Name: "APP-10", Agent: "fake", Prompt: "go", Env: env})
+	st, err := f.rt.Launch(context.Background(), runtime.Order{ID: "o1"}, wire.LaunchRequest{Repo: f.repo, Name: "APP-10", Agent: "fake", Prompt: "go", Env: env})
+	ref := st.Session
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -799,7 +806,7 @@ func TestSpecModePlanIsInheritWithFlag(t *testing.T) {
 		t.Fatalf("spec mode %q, extra %v", sp.Permissions.Mode, sp.ExtraArgs)
 	}
 	f := setup(t, chat, Options{Fake: true})
-	_, err := f.rt.Start(context.Background(), runtime.Order{ID: "o"}, wire.LaunchRequest{Repo: f.repo, Name: "A-1", Agent: "codex", Mode: "plan", Prompt: "go"})
+	_, err := f.rt.Launch(context.Background(), runtime.Order{ID: "o"}, wire.LaunchRequest{Repo: f.repo, Name: "A-1", Agent: "codex", Mode: "plan", Prompt: "go"})
 	if err == nil || !strings.Contains(err.Error(), "no plan mode for the agent codex") {
 		t.Fatalf("codex plan: %v", err)
 	}

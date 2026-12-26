@@ -25,7 +25,7 @@ Thus a new runtime (Conductor, Superset, Emdash) is a new driver in this repo. T
 | Method | What it does |
 |---|---|
 | `ID()` | The const `ID`. |
-| `Start` | Opens a session for a `wire.LaunchRequest` and gives its `wire.SessionRef`. Use `LaunchRequest.Command` when it is set. Else use the default command of the agent. |
+| `Launch` | Opens a session for a `wire.LaunchRequest` and gives a `Started`: its `wire.SessionRef`, and how far the prompt got. Use `LaunchRequest.Command` when it is set. Else use the default command of the agent. |
 | `Stop` | Ends the session. |
 | `Read` | The last lines of the session screen or transcript. |
 | `Send` | Gives the text, or the permission answer, to the session. |
@@ -44,7 +44,7 @@ Enhance needs only a start and `History`: it starts one keyed session and reads 
 | `WorkspaceRemover` | `removeWorkspace` | `DELETE /v1/workspaces/{id}` |
 | `Revealer` | `reveal` | `POST /v1/reveal` (loopback only) |
 | `AgentKinds` | `agentKinds` | `GET /v1/runtimes/{id}/agents`, `GET /v1/runtimes/{id}/agents/{agent}/models` |
-| `Launcher`, `Submitter`, `ScrollbackReader` | none; better results for start, send and read | direct orders |
+| `Submitter`, `ScrollbackReader` | none; better results for send and read | direct orders |
 | `Oversight` | none; the worker engine of the daemon uses it | none; `Registry.Inspect` and `Registry.Escalate` |
 
 A runtime that is not reachable gives no capabilities. The web UI then hides the features of that machine.

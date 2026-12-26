@@ -60,7 +60,7 @@ func TestHistory(t *testing.T) {
 	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
 
 	reg := runtime.NewRegistry(f.rt)
-	res, err := reg.Do(ctx, wire.WorkOrder{ID: "o2", Runtime: ID, Payload: wire.HistoryPayload{Session: ref}})
+	res, err := reg.Do(ctx, ID, runtime.Order{ID: "o2"}, wire.HistoryPayload{Session: ref})
 	if err != nil {
 		t.Fatal(err)
 	}

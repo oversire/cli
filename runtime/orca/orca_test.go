@@ -207,7 +207,7 @@ func TestStartUsesTheCheckedCommand(t *testing.T) {
 	r.on("terminal send", `{"ok":true,"result":{}}`)
 
 	custom := "claude -n ENG-4 --dangerously-skip-permissions"
-	if _, err := o.Start(context.Background(), runtime.Order{}, wire.LaunchRequest{Repo: "/w", Name: "ENG-4", Agent: "claude", Prompt: "go", Command: custom}); err != nil {
+	if _, err := o.Launch(context.Background(), runtime.Order{}, wire.LaunchRequest{Repo: "/w", Name: "ENG-4", Agent: "claude", Prompt: "go", Command: custom}); err != nil {
 		t.Fatal(err)
 	}
 	if sends := r.args("terminal send"); len(sends) != 2 || sends[0][5] != custom {
@@ -215,7 +215,7 @@ func TestStartUsesTheCheckedCommand(t *testing.T) {
 	}
 
 	calls := len(r.calls)
-	_, err := o.Start(context.Background(), runtime.Order{}, wire.LaunchRequest{Repo: "/w", Name: "ENG-4", Agent: "claude", Prompt: "go", Command: "claude; rm -rf ~"})
+	_, err := o.Launch(context.Background(), runtime.Order{}, wire.LaunchRequest{Repo: "/w", Name: "ENG-4", Agent: "claude", Prompt: "go", Command: "claude; rm -rf ~"})
 	if err == nil || err.Error() != "The command has the shell operator ;. The runner does not run it." {
 		t.Fatalf("err %v", err)
 	}
@@ -232,7 +232,8 @@ func TestStartReusesTheWorkspace(t *testing.T) {
 	r.on("terminal send", `{"ok":true,"result":{}}`)
 
 	item := &wire.ItemRef{Key: "eng-4", URL: "https://x/ENG-4"}
-	ref, err := o.Start(context.Background(), runtime.Order{}, wire.LaunchRequest{Repo: "/Users/ada/Projects/app", Item: item, Agent: "codex", Prompt: "go"})
+	st, err := o.Launch(context.Background(), runtime.Order{}, wire.LaunchRequest{Repo: "/Users/ada/Projects/app", Item: item, Agent: "codex", Prompt: "go"})
+	ref := st.Session
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,10 +288,10 @@ func TestLaunchInPlace(t *testing.T) {
 func TestStartFailures(t *testing.T) {
 	o, r := setup()
 	ctx := context.Background()
-	if _, err := o.Start(ctx, runtime.Order{}, wire.LaunchRequest{Repo: "/w", Agent: "claude", Prompt: "go"}); err == nil {
+	if _, err := o.Launch(ctx, runtime.Order{}, wire.LaunchRequest{Repo: "/w", Agent: "claude", Prompt: "go"}); err == nil {
 		t.Fatal("no name passed")
 	}
-	if _, err := o.Start(ctx, runtime.Order{}, wire.LaunchRequest{Repo: "/w", Name: "A-1", Agent: "codex; rm -rf ~", Prompt: "go"}); err == nil {
+	if _, err := o.Launch(ctx, runtime.Order{}, wire.LaunchRequest{Repo: "/w", Name: "A-1", Agent: "codex; rm -rf ~", Prompt: "go"}); err == nil {
 		t.Fatal("a bad agent name passed")
 	}
 	if len(r.calls) != 0 {
@@ -298,7 +299,7 @@ func TestStartFailures(t *testing.T) {
 	}
 	r.on("worktree ps", `{"ok":true,"result":{"worktrees":[]}}`)
 	r.on("worktree create", `{"ok":false,"error":{"code":"repo_not_found","message":"no repo"}}`)
-	_, err := o.Start(ctx, runtime.Order{}, wire.LaunchRequest{Repo: "/nope", Name: "A-1", Agent: "claude", Prompt: "go"})
+	_, err := o.Launch(ctx, runtime.Order{}, wire.LaunchRequest{Repo: "/nope", Name: "A-1", Agent: "claude", Prompt: "go"})
 	var e *Error
 	if !errors.As(err, &e) || e.Code != "repo_not_found" || e.Message != "Orca has no workspace at /nope" {
 		t.Fatalf("got %v", err)
@@ -308,7 +309,7 @@ func TestStartFailures(t *testing.T) {
 	r.on("terminal list", `{"ok":true,"result":{"terminals":[{"handle":"h1"}]}}`)
 	r.on("terminal send", `{"ok":true,"result":{}}`)
 	r.on("terminal wait", `{"ok":true,"result":{"wait":{"satisfied":false}}}`)
-	_, err = o.Start(ctx, runtime.Order{}, wire.LaunchRequest{Repo: "/w", Name: "A-1", Agent: "claude", Prompt: "go"})
+	_, err = o.Launch(ctx, runtime.Order{}, wire.LaunchRequest{Repo: "/w", Name: "A-1", Agent: "claude", Prompt: "go"})
 	if !errors.As(err, &e) || e.Code != "not_started" {
 		t.Fatalf("got %v", err)
 	}
@@ -515,7 +516,7 @@ func TestStartAddsTheModelFlags(t *testing.T) {
 	r.on("terminal wait", `{"ok":true,"result":{"wait":{"satisfied":true}}}`)
 	r.on("terminal send", `{"ok":true,"result":{}}`)
 
-	if _, err := o.Start(context.Background(), runtime.Order{}, wire.LaunchRequest{Repo: "/w", Name: "ENG-4", Agent: "claude", Prompt: "go",
+	if _, err := o.Launch(context.Background(), runtime.Order{}, wire.LaunchRequest{Repo: "/w", Name: "ENG-4", Agent: "claude", Prompt: "go",
 		Model: "claude-opus-5-5", Effort: "max", Profile: "claude-max"}); err != nil {
 		t.Fatal(err)
 	}

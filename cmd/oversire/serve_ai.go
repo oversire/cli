@@ -295,7 +295,7 @@ func (h sessionHost) read(ctx context.Context, s wire.DaemonSession, p wire.Payl
 		if !h.reg.Has(s.Runtime) {
 			return none, runtime.ErrUnsupported
 		}
-		res, err := h.reg.Do(ctx, wire.WorkOrder{Runtime: s.Runtime, Payload: p})
+		res, err := h.reg.Do(ctx, s.Runtime, runtime.Order{}, p)
 		if res == nil {
 			return none, err
 		}
