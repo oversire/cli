@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/events"
-	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -15,7 +15,7 @@ type tieInput struct {
 	Task        string
 	Session     wire.DaemonSession
 	InBook      bool
-	Recs        []ticket.SessionRecord
+	Recs        []session.TicketSession
 	PromptKeys  []string
 	EditKeys    []string
 	Parent      string
@@ -24,7 +24,7 @@ type tieInput struct {
 // itemTie finds the item of a row and tells how: the task key, the prompt key, the ledger, the book session,
 // the worktree, then the item of the main session. One key means exactly one distinct key.
 // It also gives the ledger record at the time, for the role.
-func (c *Capture) itemTie(in tieInput) (string, wire.SpanTie, *ticket.SessionRecord) {
+func (c *Capture) itemTie(in tieInput) (string, wire.SpanTie, *session.TicketSession) {
 	rec := ledgerRecord(in.Recs, in.At)
 	if keys := uniqueKeys(in.Task); len(keys) == 1 {
 		return keys[0], wire.TieTask, rec
