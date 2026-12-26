@@ -5,147 +5,404 @@
   "description": "IDs and refs that name a thing at a vendor.",
   "x-oversire-schema": 1,
   "$defs": {
-    "ProviderID": {
-      "description": "Open set: plane, github, github-actions, orca, and later vendors.",
-      "type": "string",
-      "pattern": "^[a-z0-9][a-z0-9-]*$"
-    },
     "AccountID": {
-      "type": "object",
+      "additionalProperties": false,
       "properties": {
-        "provider": { "$ref": "#/$defs/ProviderID" },
-        "id": { "type": "string", "minLength": 1 }
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "provider": {
+          "$ref": "#/$defs/ProviderID"
+        }
       },
-      "required": ["provider", "id"],
-      "additionalProperties": false
-    },
-    "PersonRef": {
-      "type": "object",
-      "properties": {
-        "id": { "type": "string" },
-        "name": { "type": "string" },
-        "login": { "type": "string" }
-      },
-      "required": ["id", "name"],
-      "additionalProperties": false
-    },
-    "PersonDetail": {
-      "description": "One person, joined from trackers, code hosts and machines. Empty lists stay out.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string" },
-        "name": { "type": "string" },
-        "login": { "type": "string" },
-        "email": { "type": "string" },
-        "sources": { "description": "The accounts that know the person: <provider>:<account>.", "type": "array", "items": { "type": "string" } },
-        "machines": { "description": "The machines of the person, by name.", "type": "array", "items": { "type": "string" } }
-      },
-      "required": ["id", "name"],
-      "additionalProperties": false
-    },
-    "ProjectRef": {
-      "type": "object",
-      "properties": {
-        "account": { "$ref": "#/$defs/AccountID" },
-        "id": { "type": "string" },
-        "key": { "description": "A label, for example OVERSIRE. Not part of the identity.", "type": "string" }
-      },
-      "required": ["account", "id"],
-      "additionalProperties": false
-    },
-    "ItemRef": {
-      "type": "object",
-      "properties": {
-        "project": { "$ref": "#/$defs/ProjectRef" },
-        "id": { "type": "string" },
-        "key": { "type": "string" },
-        "url": { "type": "string", "format": "uri" }
-      },
-      "required": ["project", "id", "key", "url"],
-      "additionalProperties": false
-    },
-    "RepoRef": {
-      "type": "object",
-      "properties": {
-        "account": { "$ref": "#/$defs/AccountID" },
-        "path": { "description": "org/repo or group/sub/project", "type": "string" },
-        "url": { "type": "string", "format": "uri" }
-      },
-      "required": ["account", "path", "url"],
-      "additionalProperties": false
+      "required": [
+        "provider",
+        "id"
+      ],
+      "type": "object"
     },
     "ChangeRef": {
+      "additionalProperties": false,
       "description": "A pull request or a merge request.",
-      "type": "object",
       "properties": {
-        "repo": { "$ref": "#/$defs/RepoRef" },
-        "number": { "type": "integer" },
-        "url": { "type": "string", "format": "uri" }
+        "number": {
+          "type": "integer"
+        },
+        "repo": {
+          "$ref": "#/$defs/RepoRef"
+        },
+        "url": {
+          "format": "uri",
+          "type": "string"
+        }
       },
-      "required": ["repo", "number", "url"],
-      "additionalProperties": false
+      "required": [
+        "repo",
+        "number",
+        "url"
+      ],
+      "type": "object"
     },
-    "RunRef": {
-      "type": "object",
+    "ItemRef": {
+      "additionalProperties": false,
       "properties": {
-        "account": { "$ref": "#/$defs/AccountID" },
-        "repo": { "$ref": "#/$defs/RepoRef" },
-        "id": { "type": "string" },
-        "attempt": { "type": "integer", "minimum": 1 }
+        "id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "project": {
+          "$ref": "#/$defs/ProjectRef"
+        },
+        "url": {
+          "format": "uri",
+          "type": "string"
+        }
       },
-      "required": ["account", "id", "attempt"],
-      "additionalProperties": false
+      "required": [
+        "project",
+        "id",
+        "key",
+        "url"
+      ],
+      "type": "object"
     },
     "JobRef": {
-      "type": "object",
+      "additionalProperties": false,
       "properties": {
-        "run": { "$ref": "#/$defs/RunRef" },
-        "id": { "type": "string" }
+        "id": {
+          "type": "string"
+        },
+        "run": {
+          "$ref": "#/$defs/RunRef"
+        }
       },
-      "required": ["run", "id"],
-      "additionalProperties": false
+      "required": [
+        "run",
+        "id"
+      ],
+      "type": "object"
     },
-    "WorkspaceRef": {
-      "description": "An agent runtime workspace.",
-      "type": "object",
+    "PersonDetail": {
+      "additionalProperties": false,
+      "description": "One person, joined from trackers, code hosts and machines. Empty lists stay out.",
       "properties": {
-        "account": { "$ref": "#/$defs/AccountID" },
-        "id": { "type": "string" }
+        "email": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "login": {
+          "type": "string"
+        },
+        "machines": {
+          "description": "The machines of the person, by name.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "sources": {
+          "description": "The accounts that know the person: <provider>:<account>.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
       },
-      "required": ["account", "id"],
-      "additionalProperties": false
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "PersonRef": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "login": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "ProjectRef": {
+      "additionalProperties": false,
+      "properties": {
+        "account": {
+          "$ref": "#/$defs/AccountID"
+        },
+        "id": {
+          "type": "string"
+        },
+        "key": {
+          "description": "A label, for example OVERSIRE. Not part of the identity.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "account",
+        "id"
+      ],
+      "type": "object"
+    },
+    "ProviderID": {
+      "description": "Open set: plane, github, github-actions, orca, and later vendors.",
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "type": "string"
+    },
+    "RepoRef": {
+      "additionalProperties": false,
+      "properties": {
+        "account": {
+          "$ref": "#/$defs/AccountID"
+        },
+        "path": {
+          "description": "org/repo or group/sub/project",
+          "type": "string"
+        },
+        "url": {
+          "format": "uri",
+          "type": "string"
+        }
+      },
+      "required": [
+        "account",
+        "path",
+        "url"
+      ],
+      "type": "object"
+    },
+    "RunRef": {
+      "additionalProperties": false,
+      "properties": {
+        "account": {
+          "$ref": "#/$defs/AccountID"
+        },
+        "attempt": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "repo": {
+          "$ref": "#/$defs/RepoRef"
+        }
+      },
+      "required": [
+        "account",
+        "id",
+        "attempt"
+      ],
+      "type": "object"
     },
     "SessionRef": {
-      "type": "object",
+      "additionalProperties": false,
       "properties": {
-        "workspace": { "$ref": "#/$defs/WorkspaceRef" },
-        "id": { "type": "string" }
+        "id": {
+          "type": "string"
+        },
+        "workspace": {
+          "$ref": "#/$defs/WorkspaceRef"
+        }
       },
-      "required": ["workspace", "id"],
-      "additionalProperties": false
+      "required": [
+        "workspace",
+        "id"
+      ],
+      "type": "object"
     },
     "SubjectRef": {
       "description": "Any thing that an event or an AI task names.",
       "oneOf": [
-        { "$ref": "#/$defs/subject/project" },
-        { "$ref": "#/$defs/subject/item" },
-        { "$ref": "#/$defs/subject/repo" },
-        { "$ref": "#/$defs/subject/change" },
-        { "$ref": "#/$defs/subject/run" },
-        { "$ref": "#/$defs/subject/job" },
-        { "$ref": "#/$defs/subject/workspace" },
-        { "$ref": "#/$defs/subject/session" }
+        {
+          "$ref": "#/$defs/subject/project"
+        },
+        {
+          "$ref": "#/$defs/subject/item"
+        },
+        {
+          "$ref": "#/$defs/subject/repo"
+        },
+        {
+          "$ref": "#/$defs/subject/change"
+        },
+        {
+          "$ref": "#/$defs/subject/run"
+        },
+        {
+          "$ref": "#/$defs/subject/job"
+        },
+        {
+          "$ref": "#/$defs/subject/workspace"
+        },
+        {
+          "$ref": "#/$defs/subject/session"
+        }
       ]
     },
+    "WorkspaceRef": {
+      "additionalProperties": false,
+      "description": "An agent runtime workspace.",
+      "properties": {
+        "account": {
+          "$ref": "#/$defs/AccountID"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "account",
+        "id"
+      ],
+      "type": "object"
+    },
     "subject": {
-      "project": { "type": "object", "properties": { "kind": { "const": "project" }, "ref": { "$ref": "#/$defs/ProjectRef" } }, "required": ["kind", "ref"], "additionalProperties": false },
-      "item": { "type": "object", "properties": { "kind": { "const": "item" }, "ref": { "$ref": "#/$defs/ItemRef" } }, "required": ["kind", "ref"], "additionalProperties": false },
-      "repo": { "type": "object", "properties": { "kind": { "const": "repo" }, "ref": { "$ref": "#/$defs/RepoRef" } }, "required": ["kind", "ref"], "additionalProperties": false },
-      "change": { "type": "object", "properties": { "kind": { "const": "change" }, "ref": { "$ref": "#/$defs/ChangeRef" } }, "required": ["kind", "ref"], "additionalProperties": false },
-      "run": { "type": "object", "properties": { "kind": { "const": "run" }, "ref": { "$ref": "#/$defs/RunRef" } }, "required": ["kind", "ref"], "additionalProperties": false },
-      "job": { "type": "object", "properties": { "kind": { "const": "job" }, "ref": { "$ref": "#/$defs/JobRef" } }, "required": ["kind", "ref"], "additionalProperties": false },
-      "workspace": { "type": "object", "properties": { "kind": { "const": "workspace" }, "ref": { "$ref": "#/$defs/WorkspaceRef" } }, "required": ["kind", "ref"], "additionalProperties": false },
-      "session": { "type": "object", "properties": { "kind": { "const": "session" }, "ref": { "$ref": "#/$defs/SessionRef" } }, "required": ["kind", "ref"], "additionalProperties": false }
+      "change": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "change"
+          },
+          "ref": {
+            "$ref": "#/$defs/ChangeRef"
+          }
+        },
+        "required": [
+          "kind",
+          "ref"
+        ],
+        "type": "object"
+      },
+      "item": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "item"
+          },
+          "ref": {
+            "$ref": "#/$defs/ItemRef"
+          }
+        },
+        "required": [
+          "kind",
+          "ref"
+        ],
+        "type": "object"
+      },
+      "job": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "job"
+          },
+          "ref": {
+            "$ref": "#/$defs/JobRef"
+          }
+        },
+        "required": [
+          "kind",
+          "ref"
+        ],
+        "type": "object"
+      },
+      "project": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "project"
+          },
+          "ref": {
+            "$ref": "#/$defs/ProjectRef"
+          }
+        },
+        "required": [
+          "kind",
+          "ref"
+        ],
+        "type": "object"
+      },
+      "repo": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "repo"
+          },
+          "ref": {
+            "$ref": "#/$defs/RepoRef"
+          }
+        },
+        "required": [
+          "kind",
+          "ref"
+        ],
+        "type": "object"
+      },
+      "run": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "run"
+          },
+          "ref": {
+            "$ref": "#/$defs/RunRef"
+          }
+        },
+        "required": [
+          "kind",
+          "ref"
+        ],
+        "type": "object"
+      },
+      "session": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "session"
+          },
+          "ref": {
+            "$ref": "#/$defs/SessionRef"
+          }
+        },
+        "required": [
+          "kind",
+          "ref"
+        ],
+        "type": "object"
+      },
+      "workspace": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "workspace"
+          },
+          "ref": {
+            "$ref": "#/$defs/WorkspaceRef"
+          }
+        },
+        "required": [
+          "kind",
+          "ref"
+        ],
+        "type": "object"
+      }
     }
   }
 }

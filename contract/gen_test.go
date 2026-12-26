@@ -20,19 +20,32 @@ import (
 	"testing"
 )
 
-// The Go types are the source of each schema file that has a head.
+// The Go types are the source of each schema file. Only event-kinds.json is by hand: it is a catalog, not types.
 //
 //	//contract:file <file> <x-oversire-schema> <title>   the head of a file; the comment is its description
-//	//contract:<file> [Name] [rule...]                   the type is the definition Name (default: its own name)
+//	//contract:<file> [Name] [rule...]                   the type is the definition Name (default: its own name).
+//	                                                     Name "root" is the type of the file itself, also in ref=file.root. Name a/b is
+//	                                                     the member b of the namespace a.
 //	//contract:union <folder> Type...                    one of these messages; Type() gives the "type" field
-//	//contract:raw <JSON>                                oneOf, anyOf, allOf or more properties; the lines join
+//	//contract:raw <JSON>                                oneOf, anyOf, allOf, not or more properties; the lines join
+//	//contract:doc <file> <Name> <text>                  the description of one definition of a type with more claims
 //	contract:"rule..."                                   the struct tag with the rules of a field
 //
 // The description of a type or of a field is its doc comment. A line that starts with "Go-only:" ends it. The lines
 // join with a space, and \n gives a line break.
-// A rule is a schema keyword as key=value (enum=a|b), ref=[file.]Name, uniqueItems, writeOnly, optional
-// (not required) or open (takes unknown fields, or unknown values of a string type). items.<rule> and
-// values.<rule> are for the elements of an array and of a map.
+// A rule is a schema keyword as key=value (enum=a|b, type=a|b), ref=[file.]Name, uniqueItems, writeOnly,
+// optional (not required), oneOfNull and anyOfNull (or null), or open (takes unknown fields, or unknown values of
+// a string type). "-" leaves a field out of the schema, and as=<folder>.<Type> gives the schema of an other Go type
+// for a raw JSON value. A ~ in an enum value is a space. items.<rule>, values.<rule> and keys.<rule> are for the elements of an array, and for the values
+// and the keys of a map.
+//
+// Some rules are only for a definition:
+//
+//	a,b:rule        the fields a and b of this definition have the rule in place of their tag; * is the name, and
+//	                nodoc removes the description
+//	raw             the raw directive is the whole definition, not the Go type
+//	emptyRequired   keeps "required": [] when no field is required
+//	query           a URL query with no json tags: each name is the field name with a lower first letter
 
 var update = flag.Bool("update", false, "write the schema files that Go types make")
 
@@ -48,6 +61,15 @@ func TestSchemas(t *testing.T) {
 	files, err := g.files()
 	if err != nil {
 		t.Fatal(err)
+	}
+	paths, err := filepath.Glob(filepath.Join("schema", "*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range paths {
+		if name := strings.TrimSuffix(filepath.Base(p), ".json"); files[name] == nil && name != "event-kinds" {
+			t.Errorf("%s has no head: add //contract:file %s to files.go and claim its definitions", p, name)
+		}
 	}
 	for file, want := range files {
 		p := filepath.Join("schema", file+".json")
@@ -70,6 +92,7 @@ type gen struct {
 	messages map[string]string // folder.Name: the result of the method Type()
 	heads    map[string]*head
 	file     string // the file in work
+	query    bool   // the definition in work is a URL query
 	date     bool   // the file in work refers to Date
 }
 
@@ -79,6 +102,10 @@ type head struct {
 	Title       string         `json:"title"`
 	Description string         `json:"description"`
 	Version     int            `json:"x-oversire-schema"`
+	Type        any            `json:"type,omitempty"`
+	Properties  any            `json:"properties,omitempty"`
+	Required    any            `json:"required,omitempty"`
+	Additional  any            `json:"additionalProperties,omitempty"`
 	Defs        map[string]any `json:"$defs"`
 	claims      map[string]*decl
 }
@@ -220,17 +247,21 @@ func literal(e ast.Expr) (string, bool) {
 func (d *decl) claims() (out []claim) {
 	for _, text := range d.directives {
 		words := strings.Fields(text)
-		if len(words) == 0 || words[0] == "raw" || words[0] == "union" || words[0] == "file" {
+		if len(words) == 0 || slices.Contains([]string{"file", "union", "raw", "doc"}, words[0]) {
 			continue
 		}
 		c := claim{file: words[0], name: d.spec.Name.Name, rules: words[1:]}
-		if len(c.rules) > 0 && c.rules[0] != "open" && !strings.Contains(c.rules[0], "=") {
+		if len(c.rules) > 0 && !slices.Contains([]string{"open", "raw", "emptyRequired", "query"}, c.rules[0]) &&
+			!strings.ContainsAny(c.rules[0], "=:") {
 			c.name, c.rules = c.rules[0], c.rules[1:]
 		}
 		out = append(out, c)
 	}
 	return out
 }
+
+// override is the rule of a definition for some of its fields.
+var override = regexp.MustCompile(`^([A-Za-z0-9,]+):(.+)$`)
 
 // claim is one directive //contract:<file> [Name] [rule...].
 type claim struct {
@@ -261,7 +292,22 @@ func (g *gen) files() (map[string][]byte, error) {
 			if err != nil {
 				return nil, fmt.Errorf("%s: %s: %w", file, d.key, err)
 			}
-			h.Defs[name] = s
+			switch space, member, nested := strings.Cut(name, "/"); {
+			case name == "root":
+				if s["description"] != nil {
+					return nil, fmt.Errorf("%s: %s: the head has the description: start the comment with Go-only:", file, d.key)
+				}
+				h.Type, h.Properties, h.Required, h.Additional = s["type"], s["properties"], s["required"], s["additionalProperties"]
+			case nested:
+				members, _ := h.Defs[space].(map[string]any)
+				if members == nil {
+					members = map[string]any{}
+					h.Defs[space] = members
+				}
+				members[member] = s
+			default:
+				h.Defs[name] = s
+			}
 		}
 		if g.date && h.Defs["Date"] == nil {
 			h.Defs["Date"] = map[string]any{"type": "string", "format": "date-time"}
@@ -276,8 +322,10 @@ func (g *gen) files() (map[string][]byte, error) {
 		out[file] = b.Bytes()
 	}
 	for _, file := range sorted(g.heads) {
-		if err := g.targets(file, "$defs", g.heads[file].Defs); err != nil {
-			return nil, err
+		for at, v := range map[string]any{"properties": g.heads[file].Properties, "$defs": g.heads[file].Defs} {
+			if err := g.targets(file, at, v); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return out, nil
@@ -302,8 +350,7 @@ func (g *gen) targets(file, at string, v any) error {
 		if !strings.HasSuffix(at, "/$ref") {
 			return nil
 		}
-		other, name, _ := strings.Cut(v, "#/$defs/")
-		name, _, _ = strings.Cut(name, "/")
+		other, name, inDefs := strings.Cut(v, "#/$defs/")
 		if other = strings.TrimSuffix(other, ".json"); other == "" {
 			other = file
 		}
@@ -315,7 +362,16 @@ func (g *gen) targets(file, at string, v any) error {
 				return fmt.Errorf("%s: %w", other, err)
 			}
 		}
-		if disk.Defs[name] == nil {
+		var found any = disk.Defs
+		if !inDefs {
+			name, found = "root", disk.Type
+		} else {
+			for _, k := range strings.Split(name, "/") {
+				m, _ := found.(map[string]any)
+				found = m[k]
+			}
+		}
+		if found == nil {
 			return fmt.Errorf("%s: type not found: no definition %s in %s.json, at %s", file, name, other, at)
 		}
 	}
@@ -329,6 +385,15 @@ func (g *gen) definition(d *decl, name string) (map[string]any, error) {
 			rules = c.rules
 		}
 	}
+	var overrides [][]string
+	rules = slices.DeleteFunc(rules, func(r string) bool {
+		m := override.FindStringSubmatch(r)
+		if m != nil {
+			overrides = append(overrides, m)
+		}
+		return m != nil
+	})
+	g.query = slices.Contains(rules, "query")
 	raw := ""
 	for _, text := range d.directives {
 		if rest, ok := strings.CutPrefix(text, "raw "); ok {
@@ -343,11 +408,21 @@ func (g *gen) definition(d *decl, name string) (map[string]any, error) {
 	switch {
 	case union != nil:
 		s, err = g.union(union[0], union[1:])
-	case raw != "" && isAny(d.spec.Type):
+	case raw != "" && (isAny(d.spec.Type) || slices.Contains(rules, "raw")):
 		s = map[string]any{}
 	default:
-		s, err = g.underlying(d, rules)
+		// A defined type over a struct, as type A B, has the fields of B.
+		of := d
+		if id, ok := d.spec.Type.(*ast.Ident); ok && !d.spec.Assign.IsValid() {
+			if base := g.types[d.dir+"."+id.Name]; base != nil {
+				if _, ok := base.spec.Type.(*ast.StructType); ok {
+					of = base
+				}
+			}
+		}
+		s, err = g.underlying(of, rules)
 	}
+	g.query = false
 	if err != nil {
 		return nil, err
 	}
@@ -364,16 +439,46 @@ func (g *gen) definition(d *decl, name string) (map[string]any, error) {
 			}
 		}
 	}
+	for _, m := range overrides {
+		if err := g.override(s, m[1], m[2]); err != nil {
+			return nil, err
+		}
+	}
 	if d.doc != "" {
 		s["description"] = d.doc
 	}
+	for _, text := range d.directives {
+		if rest, ok := strings.CutPrefix(text, "doc "+g.file+" "+name+" "); ok {
+			s["description"] = rest
+		}
+	}
+	if slices.Contains(rules, "emptyRequired") && s["required"] == nil {
+		s["required"] = []string{}
+	}
 	return s, nil
+}
+
+// override puts rule in place of the tag rules of the fields.
+func (g *gen) override(s map[string]any, fields, rule string) (err error) {
+	props, _ := s["properties"].(map[string]any)
+	for _, name := range strings.Split(fields, ",") {
+		p, ok := props[name].(map[string]any)
+		if !ok {
+			return fmt.Errorf("rule %s:%s: no field %s", fields, rule, name)
+		}
+		if to, ok := strings.CutPrefix(rule, "ref="); ok {
+			props[name] = g.ref(strings.ReplaceAll(to, "*", name))
+		} else if props[name], err = apply(p, []string{rule}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // merge puts one keyword of a raw directive into s. "properties" adds fields that the struct does not have.
 func merge(s map[string]any, key string, v any) error {
 	switch key {
-	case "oneOf", "anyOf", "allOf":
+	case "oneOf", "anyOf", "allOf", "not":
 		s[key] = v
 		return nil
 	case "properties":
@@ -451,6 +556,13 @@ func (g *gen) schema(d *decl, e ast.Expr, rules []string) (map[string]any, error
 		if strings.HasPrefix(r, "enum=") {
 			return apply(map[string]any{}, rules)
 		}
+		if to, ok := strings.CutPrefix(r, "as="); ok {
+			s, err := g.named(to, nil)
+			if err != nil {
+				return nil, err
+			}
+			return apply(s, rules)
+		}
 	}
 	var s map[string]any
 	var err error
@@ -486,13 +598,24 @@ func (g *gen) schema(d *decl, e ast.Expr, rules []string) (map[string]any, error
 			s, err = g.named(d.imports[pkg]+"."+e.Sel.Name, rules)
 		}
 	case *ast.ArrayType:
+		// encoding/json gives []byte as base64.
+		if i, ok := e.Elt.(*ast.Ident); ok && i.Name == "byte" {
+			s = map[string]any{"type": "string"}
+			break
+		}
 		var items map[string]any
 		items, err = g.schema(d, e.Elt, below(rules, "items."))
 		s = map[string]any{"type": "array", "items": items}
 	case *ast.MapType:
 		var values map[string]any
 		values, err = g.schema(d, e.Value, below(rules, "values."))
-		s = map[string]any{"type": "object", "additionalProperties": values}
+		s = map[string]any{"type": "object"}
+		if len(values) > 0 {
+			s["additionalProperties"] = values
+		}
+		if keys := below(rules, "keys."); keys != nil && err == nil {
+			s["propertyNames"], err = g.schema(d, &ast.Ident{Name: "any"}, keys)
+		}
 	case *ast.StructType:
 		s, err = g.object(d, e, slices.Contains(rules, "open"))
 	default:
@@ -536,7 +659,10 @@ func (g *gen) ref(to string) map[string]any {
 	}
 	g.date = g.date || (file == g.file && name == "Date")
 	target := "#/$defs/" + name
-	if file != g.file {
+	switch {
+	case name == "root":
+		target = file + ".json"
+	case file != g.file:
 		target = file + ".json" + target
 	}
 	return map[string]any{"$ref": target}
@@ -574,8 +700,12 @@ func (g *gen) fields(d *decl, st *ast.StructType, props map[string]any, required
 			}
 			continue
 		}
-		if name == "-" || len(f.Names) > 0 && !f.Names[0].IsExported() {
+		if name == "-" || slices.Contains(rules, "-") || len(f.Names) > 0 && !f.Names[0].IsExported() {
 			continue
+		}
+		query := g.query && name == "" && len(f.Names) == 1
+		if query {
+			name = strings.ToLower(f.Names[0].Name[:1]) + f.Names[0].Name[1:]
 		}
 		if name == "" || len(f.Names) > 1 {
 			return fmt.Errorf("field %v: each field needs its own json name", f.Names)
@@ -592,7 +722,7 @@ func (g *gen) fields(d *decl, st *ast.StructType, props map[string]any, required
 			s["description"] = doc
 		}
 		props[name] = s
-		if !strings.Contains(options, "omit") && !slices.Contains(rules, "optional") {
+		if !query && !strings.Contains(options, "omit") && !slices.Contains(rules, "optional") {
 			*required = append(*required, name)
 		}
 	}
@@ -601,27 +731,27 @@ func (g *gen) fields(d *decl, st *ast.StructType, props map[string]any, required
 
 // embedded puts the fields of an embedded struct into the object, as encoding/json does.
 func (g *gen) embedded(d *decl, e ast.Expr, props map[string]any, required *[]string) error {
-	key := ""
-	switch e := e.(type) {
-	case *ast.Ident:
-		key = d.dir + "." + e.Name
-	case *ast.SelectorExpr:
-		key = d.imports[e.X.(*ast.Ident).Name] + "." + e.Sel.Name
-	}
-	t := g.types[key]
-	for t != nil && t.spec.Assign.IsValid() {
-		sel, ok := t.spec.Type.(*ast.SelectorExpr)
-		if !ok {
-			return fmt.Errorf("type not found: the embedded type %s", key)
+	// key gives folder.Name of the type that e names in the file of from.
+	key := func(from *decl, e ast.Expr) string {
+		switch e := e.(type) {
+		case *ast.Ident:
+			return from.dir + "." + e.Name
+		case *ast.SelectorExpr:
+			return from.imports[e.X.(*ast.Ident).Name] + "." + e.Sel.Name
 		}
-		t = g.types[t.imports[sel.X.(*ast.Ident).Name]+"."+sel.Sel.Name]
+		return ""
+	}
+	name := key(d, e)
+	t := g.types[name]
+	for t != nil && t.spec.Assign.IsValid() {
+		t = g.types[key(t, t.spec.Type)]
 	}
 	if t == nil {
-		return fmt.Errorf("type not found: the embedded type %s", key)
+		return fmt.Errorf("type not found: the embedded type %s", name)
 	}
 	st, ok := t.spec.Type.(*ast.StructType)
 	if !ok {
-		return fmt.Errorf("the embedded type %s is not a struct", key)
+		return fmt.Errorf("the embedded type %s is not a struct", name)
 	}
 	return g.fields(t, st, props, required)
 }
@@ -631,31 +761,35 @@ func apply(s map[string]any, rules []string) (map[string]any, error) {
 	for _, r := range rules {
 		key, value, has := strings.Cut(r, "=")
 		switch {
-		case strings.HasPrefix(r, "items.") && s["items"] != nil, strings.HasPrefix(r, "values.") && s["additionalProperties"] != nil:
-		case has && key == "ref", !has && (key == "optional" || key == "open"):
+		case strings.HasPrefix(r, "items.") && s["items"] != nil,
+			strings.HasPrefix(r, "values.") && s["additionalProperties"] != nil,
+			strings.HasPrefix(r, "keys.") && s["propertyNames"] != nil:
+		case has && (key == "ref" || key == "as"), !has && slices.Contains([]string{"optional", "open", "raw", "emptyRequired", "query"}, key):
+		case !has && key == "nodoc":
+			delete(s, "description")
 		case !has && (key == "uniqueItems" || key == "writeOnly"):
 			s[key] = true
-		case has && (key == "pattern" || key == "format" || key == "const"):
+		case !has && (key == "oneOfNull" || key == "anyOfNull"):
+			s = map[string]any{strings.TrimSuffix(key, "Null"): []any{s, map[string]any{"type": "null"}}}
+		case has && (key == "pattern" || key == "format"):
 			s[key] = value
-			if key == "const" {
-				delete(s, "type")
-			}
+		case has && key == "const":
+			s[key] = scalar(value)
+			delete(s, "type")
 		case has && key == "type" && value == "none":
 			delete(s, "type")
+		case has && key == "type" && strings.Contains(value, "|"):
+			s[key] = strings.Split(value, "|")
 		case has && key == "type":
 			s[key] = value
 		case has && key == "enum":
 			var values []any
 			for _, v := range strings.Split(value, "|") {
-				if _, err := strconv.Atoi(v); err == nil {
-					values = append(values, json.Number(v))
-				} else {
-					values = append(values, v)
-				}
+				values = append(values, scalar(strings.ReplaceAll(v, "~", " ")))
 			}
 			s["enum"] = values
 			delete(s, "type")
-		case has && slices.Contains([]string{"minLength", "maxLength", "minItems", "maxItems", "minimum", "maximum", "exclusiveMinimum", "default"}, key):
+		case has && slices.Contains([]string{"minLength", "maxLength", "minItems", "maxItems", "minProperties", "maxProperties", "minimum", "maximum", "exclusiveMinimum", "default"}, key):
 			if _, err := strconv.ParseFloat(value, 64); err != nil {
 				return nil, fmt.Errorf("the rule %q needs a number", r)
 			}
@@ -665,6 +799,17 @@ func apply(s map[string]any, rules []string) (map[string]any, error) {
 		}
 	}
 	return s, nil
+}
+
+// scalar gives the number or the bool that v is, else the string v.
+func scalar(v string) any {
+	if _, err := strconv.Atoi(v); err == nil {
+		return json.Number(v)
+	}
+	if v == "true" || v == "false" {
+		return v == "true"
+	}
+	return v
 }
 
 func sorted[V any](m map[string]V) []string {

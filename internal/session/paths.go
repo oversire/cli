@@ -10,11 +10,14 @@ import (
 // MaxChangedPaths caps ChangedPaths.Paths.
 const MaxChangedPaths = 500
 
-// ChangedPaths is the paths that the running work of one subject changed. Only paths, never file text.
+// Collection changed-paths. The paths that the running work of one subject changed: git diff against the base plus
+// untracked files. Only paths, never file text. The id is the ItemAreas id of the item, or the session key.
+//
+//contract:store
 type ChangedPaths struct {
-	ID      string           `json:"id"`
+	ID      string           `json:"id" contract:"minLength=1"`
 	Subject event.SubjectRef `json:"subject"`
-	Paths   []string         `json:"paths"`
+	Paths   []string         `json:"paths" contract:"maxItems=500 items.minLength=1"`
 	At      time.Time        `json:"at"`
 }
 

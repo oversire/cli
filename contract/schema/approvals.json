@@ -5,93 +5,250 @@
   "description": "Auto-approve and Keep going. Auto-approve answers a tool permission prompt for the user when a preset rule matches and no always-ask group matches. Keep going answers a simple go on question at the end of a turn after a delay. The home daemon keeps the settings. Routes: GET and PUT /v1/approvals/settings, GET /v1/approvals/activity, POST /v1/questions/{id}/hold, PUT /v1/sessions/{id}/keep-going. The plan of a question is DaemonQuestion.keepGoing and the counts of a session are DaemonSession.auto (daemon.json). Feature names: approvals and keep-going. The events are approval.allowed, approval.held, keepgoing.answered and keepgoing.skipped (event-kinds.json).",
   "x-oversire-schema": 1,
   "$defs": {
-    "Date": { "type": "string", "format": "date-time" },
+    "AfterLimitSettings": {
+      "additionalProperties": false,
+      "description": "Resume a session after a usage limit of its provider.",
+      "properties": {
+        "cap": {
+          "description": "The resumes in a row.",
+          "enum": [
+            1,
+            3,
+            5
+          ]
+        },
+        "on": {
+          "type": "boolean"
+        },
+        "text": {
+          "description": "The text that the daemon sends. One line.",
+          "maxLength": 500,
+          "minLength": 1,
+          "pattern": "^[^\\n\\r]+$",
+          "type": "string"
+        },
+        "waitSec": {
+          "description": "The wait after the reset.",
+          "enum": [
+            30,
+            60,
+            300
+          ]
+        }
+      },
+      "required": [
+        "on",
+        "waitSec",
+        "text",
+        "cap"
+      ],
+      "type": "object"
+    },
+    "ApprovalActivity": {
+      "additionalProperties": false,
+      "description": "The body of GET /v1/approvals/activity?since=&limit=.",
+      "properties": {
+        "answered": {
+          "description": "The Keep going replies since `since`.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "counts": {
+          "additionalProperties": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "The tool calls that each rule allowed since `since`.",
+          "propertyNames": {
+            "$ref": "#/$defs/ApprovalRule"
+          },
+          "type": "object"
+        },
+        "recent": {
+          "description": "The latest rows of the four kinds, newest first.",
+          "items": {
+            "$ref": "event.json#/$defs/Event"
+          },
+          "maxItems": 50,
+          "type": "array"
+        },
+        "since": {
+          "$ref": "#/$defs/Date"
+        }
+      },
+      "required": [
+        "since",
+        "counts",
+        "recent"
+      ],
+      "type": "object"
+    },
     "ApprovalRule": {
       "description": "A preset rule. worktreeBash: Bash commands in worktree groups. worktreeEdits: file edits in worktree groups. testsBuilds: tests and builds everywhere. allBash: all Bash commands.",
-      "enum": ["worktreeBash", "worktreeEdits", "testsBuilds", "allBash"]
+      "enum": [
+        "worktreeBash",
+        "worktreeEdits",
+        "testsBuilds",
+        "allBash"
+      ]
+    },
+    "ApprovalSettings": {
+      "additionalProperties": false,
+      "description": "The body of GET and PUT /v1/approvals/settings. The defaults: autoApprove false; worktreeBash and worktreeEdits on, testsBuilds and allBash off; all alwaysAsk groups on; keepGoing off, afterSec 120, reply \"Yes, continue.\", limit 3; afterLimit on, waitSec 60, text \"continue\", cap 3. A PUT with an old revision gives 409 with the current settings.",
+      "properties": {
+        "afterLimit": {
+          "$ref": "#/$defs/AfterLimitSettings",
+          "description": "Resume a session after a usage limit. Absent: the defaults on, waitSec 60, text \"continue\", cap 3."
+        },
+        "alwaysAsk": {
+          "additionalProperties": false,
+          "properties": {
+            "deleteWork": {
+              "type": "boolean"
+            },
+            "deploy": {
+              "type": "boolean"
+            },
+            "merge": {
+              "type": "boolean"
+            },
+            "push": {
+              "type": "boolean"
+            },
+            "secrets": {
+              "type": "boolean"
+            },
+            "system": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "push",
+            "deploy",
+            "merge",
+            "deleteWork",
+            "system",
+            "secrets"
+          ],
+          "type": "object"
+        },
+        "autoApprove": {
+          "description": "The master switch.",
+          "type": "boolean"
+        },
+        "keepGoing": {
+          "additionalProperties": false,
+          "properties": {
+            "afterSec": {
+              "description": "The delay before the reply.",
+              "enum": [
+                0,
+                120,
+                300,
+                600
+              ]
+            },
+            "limit": {
+              "description": "The replies in a row. 0: no limit.",
+              "enum": [
+                0,
+                1,
+                3,
+                5
+              ]
+            },
+            "on": {
+              "type": "boolean"
+            },
+            "reply": {
+              "description": "The text that the daemon sends. One line.",
+              "maxLength": 500,
+              "minLength": 1,
+              "pattern": "^[^\\n\\r]+$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "on",
+            "afterSec",
+            "reply",
+            "limit"
+          ],
+          "type": "object"
+        },
+        "revision": {
+          "description": "Grows with each change. A PUT must send the revision that it read.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rules": {
+          "additionalProperties": false,
+          "properties": {
+            "allBash": {
+              "type": "boolean"
+            },
+            "testsBuilds": {
+              "type": "boolean"
+            },
+            "worktreeBash": {
+              "type": "boolean"
+            },
+            "worktreeEdits": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "worktreeBash",
+            "worktreeEdits",
+            "testsBuilds",
+            "allBash"
+          ],
+          "type": "object"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "updatedBy": {
+          "description": "Who made the last change, for example app@mbp or cli.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "revision",
+        "autoApprove",
+        "rules",
+        "alwaysAsk",
+        "keepGoing"
+      ],
+      "type": "object"
     },
     "AskGroup": {
       "description": "A group of risky commands that always wait for the user when the group is on. push: push and release (also npm publish and cargo publish). deploy. merge. deleteWork: delete work. system: system changes. secrets.",
-      "enum": ["push", "deploy", "merge", "deleteWork", "system", "secrets"]
+      "enum": [
+        "push",
+        "deploy",
+        "merge",
+        "deleteWork",
+        "system",
+        "secrets"
+      ]
     },
-    "AfterLimitSettings": {
-      "description": "Resume a session after a usage limit of its provider.",
-      "type": "object",
-      "properties": {
-        "on": { "type": "boolean" },
-        "waitSec": { "description": "The wait after the reset.", "enum": [30, 60, 300] },
-        "text": { "description": "The text that the daemon sends. One line.", "type": "string", "minLength": 1, "maxLength": 500, "pattern": "^[^\\n\\r]+$" },
-        "cap": { "description": "The resumes in a row.", "enum": [1, 3, 5] }
-      },
-      "required": ["on", "waitSec", "text", "cap"],
-      "additionalProperties": false
-    },
-    "ApprovalSettings": {
-      "description": "The body of GET and PUT /v1/approvals/settings. The defaults: autoApprove false; worktreeBash and worktreeEdits on, testsBuilds and allBash off; all alwaysAsk groups on; keepGoing off, afterSec 120, reply \"Yes, continue.\", limit 3; afterLimit on, waitSec 60, text \"continue\", cap 3. A PUT with an old revision gives 409 with the current settings.",
-      "type": "object",
-      "properties": {
-        "revision": { "description": "Grows with each change. A PUT must send the revision that it read.", "type": "integer", "minimum": 0 },
-        "updatedAt": { "$ref": "#/$defs/Date" },
-        "updatedBy": { "description": "Who made the last change, for example app@mbp or cli.", "type": "string" },
-        "autoApprove": { "description": "The master switch.", "type": "boolean" },
-        "rules": {
-          "type": "object",
-          "properties": {
-            "worktreeBash": { "type": "boolean" },
-            "worktreeEdits": { "type": "boolean" },
-            "testsBuilds": { "type": "boolean" },
-            "allBash": { "type": "boolean" }
-          },
-          "required": ["worktreeBash", "worktreeEdits", "testsBuilds", "allBash"],
-          "additionalProperties": false
-        },
-        "alwaysAsk": {
-          "type": "object",
-          "properties": {
-            "push": { "type": "boolean" },
-            "deploy": { "type": "boolean" },
-            "merge": { "type": "boolean" },
-            "deleteWork": { "type": "boolean" },
-            "system": { "type": "boolean" },
-            "secrets": { "type": "boolean" }
-          },
-          "required": ["push", "deploy", "merge", "deleteWork", "system", "secrets"],
-          "additionalProperties": false
-        },
-        "keepGoing": {
-          "type": "object",
-          "properties": {
-            "on": { "type": "boolean" },
-            "afterSec": { "description": "The delay before the reply.", "enum": [0, 120, 300, 600] },
-            "reply": { "description": "The text that the daemon sends. One line.", "type": "string", "minLength": 1, "maxLength": 500, "pattern": "^[^\\n\\r]+$" },
-            "limit": { "description": "The replies in a row. 0: no limit.", "enum": [0, 1, 3, 5] }
-          },
-          "required": ["on", "afterSec", "reply", "limit"],
-          "additionalProperties": false
-        },
-        "afterLimit": { "description": "Resume a session after a usage limit. Absent: the defaults on, waitSec 60, text \"continue\", cap 3.", "$ref": "#/$defs/AfterLimitSettings" }
-      },
-      "required": ["revision", "autoApprove", "rules", "alwaysAsk", "keepGoing"],
-      "additionalProperties": false
-    },
-    "ApprovalActivity": {
-      "description": "The body of GET /v1/approvals/activity?since=&limit=.",
-      "type": "object",
-      "properties": {
-        "since": { "$ref": "#/$defs/Date" },
-        "counts": { "description": "The tool calls that each rule allowed since `since`.", "type": "object", "propertyNames": { "$ref": "#/$defs/ApprovalRule" }, "additionalProperties": { "type": "integer", "minimum": 0 } },
-        "answered": { "description": "The Keep going replies since `since`.", "type": "integer", "minimum": 0 },
-        "recent": { "description": "The latest rows of the four kinds, newest first.", "type": "array", "maxItems": 50, "items": { "$ref": "event.json#/$defs/Event" } }
-      },
-      "required": ["since", "counts", "recent"],
-      "additionalProperties": false
+    "Date": {
+      "format": "date-time",
+      "type": "string"
     },
     "KeepGoingSwitch": {
+      "additionalProperties": false,
       "description": "The body of PUT /v1/sessions/{id}/keep-going. The answer is a SessionAuto (daemon.json).",
-      "type": "object",
-      "properties": { "on": { "type": "boolean" } },
-      "required": ["on"],
-      "additionalProperties": false
+      "properties": {
+        "on": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "on"
+      ],
+      "type": "object"
     }
   }
 }

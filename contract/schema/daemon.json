@@ -5,967 +5,2553 @@
   "description": "The HTTP API of the oversire daemon on a machine, and the group of the machines of one user. Events use provider-event.json (kind session), the home store uses store.json and work orders use work-order.json.",
   "x-oversire-schema": 4,
   "$defs": {
-    "Date": { "type": "string", "format": "date-time" },
+    "AgentModel": {
+      "additionalProperties": false,
+      "description": "One model of an agent CLI. The fields match ModelInfo of AgentBinder and agent-wire.",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "efforts": {
+          "description": "The reasoning efforts that the model takes, for example low, high, max. Absent: the source does not list them.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "The value of LaunchRequest.model.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "isDefault"
+      ],
+      "type": "object"
+    },
+    "AgentModels": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/agents/{agent}/models (Member): the models of one CLI on the machine. Also the answer of GET /v1/runtimes/{id}/agents/{agent}/models?repo= (Member): the models of one agent kind of a runtime, with the source orca. HTTP 404: the daemon does not know the agent or the runtime. HTTP 501: the runtime does not list agent kinds. A source that cannot list gives an empty list and a reason.",
+      "properties": {
+        "agent": {
+          "description": "The base CLI: an agent-wire harness name, or the id of a runtime agent kind (RuntimeAgent.id).",
+          "minLength": 1,
+          "type": "string"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/$defs/AgentModel"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "description": "Why the list is empty.",
+          "type": "string"
+        },
+        "source": {
+          "description": "wire: the CLI gave the list through agent-wire. orca: Orca gave the list for an agent kind. none: no list. Open set.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "models",
+        "source"
+      ],
+      "type": "object"
+    },
+    "AgentSecretKey": {
+      "additionalProperties": false,
+      "description": "One secret on home, with no value.",
+      "properties": {
+        "agent": {
+          "description": "The agent name. * is the env for all agents. With scope account: the account id (store.json AgentAccountDef id).",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "key": {
+          "maxLength": 200,
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "type": "string"
+        },
+        "scope": {
+          "description": "shared, the device id of the app of an agent of one Mac only, or account: a secret of a defined account.",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "setAt": {
+          "$ref": "#/$defs/Date"
+        }
+      },
+      "required": [
+        "scope",
+        "agent",
+        "key",
+        "setAt"
+      ],
+      "type": "object"
+    },
+    "AgentSecretList": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/agent-secrets (Member) on the home daemon: the keys, never the values.",
+      "properties": {
+        "secrets": {
+          "items": {
+            "$ref": "#/$defs/AgentSecretKey"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "secrets"
+      ],
+      "type": "object"
+    },
+    "AgentSecretResolve": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/agent-secrets/resolve on the home daemon. Only a daemon credential of the group can call it. Home checks the runsOn list of each shared agent against machine.",
+      "properties": {
+        "account": {
+          "$ref": "store.json#/$defs/AgentAccountDefID",
+          "description": "The defined account of the session (store.json AgentAccountDef id). Home adds the plain env and the secrets of the account to the answer, and checks its machines list against machine. A daemon of the group that talks to a home with no feature agent-defs does not send it."
+        },
+        "machine": {
+          "$ref": "#/$defs/MachineName",
+          "description": "The machine that starts the session."
+        },
+        "order": {
+          "description": "The start key or the work order id, for the secret.resolved event.",
+          "maxLength": 200,
+          "type": "string"
+        },
+        "refs": {
+          "additionalProperties": {
+            "$ref": "actions.json#/$defs/AgentSecretRef"
+          },
+          "description": "Env key to the secret, as in LaunchRequest.envSecrets. Empty is valid when account is set.",
+          "maxProperties": 64,
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "machine",
+        "refs"
+      ],
+      "type": "object"
+    },
+    "AgentSecretSet": {
+      "additionalProperties": false,
+      "description": "The body of PUT /v1/agent-secrets/{scope}/{agent}/{key} (Member) on the home daemon. The value goes only to the secret store of home. No route answers it back to an app.",
+      "properties": {
+        "value": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "type": "object"
+    },
+    "AgentSecretValues": {
+      "additionalProperties": false,
+      "description": "The answer of POST /v1/agent-secrets/resolve: env key to value. The runner keeps it in memory only. HTTP 403: the machine is not on runsOn. HTTP 404: home has no value for a key (error names the key). HTTP 409 with home: this daemon is not home.",
+      "properties": {
+        "env": {
+          "additionalProperties": {
+            "maxLength": 8192,
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "env"
+      ],
+      "type": "object"
+    },
+    "CleanupLine": {
+      "additionalProperties": false,
+      "description": "One thing that a finished item left behind (the actions worktree.lines and worktree.remove). kind is an open set.",
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "folder": {
+          "description": "A branch line: the main checkout.",
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "pane",
+            "session",
+            "card",
+            "worktree",
+            "group",
+            "localBranch",
+            "remoteBranch",
+            "pr"
+          ]
+        },
+        "machine": {
+          "$ref": "#/$defs/MachineName"
+        },
+        "removable": {
+          "type": "boolean"
+        },
+        "safe": {
+          "description": "The removal loses no work.",
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "workspace": {
+          "description": "The id for the runtime.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "detail",
+        "safe",
+        "removable"
+      ],
+      "type": "object"
+    },
+    "DaemonAnswerResult": {
+      "additionalProperties": false,
+      "description": "The answer of POST /v1/questions/{id}/answer. The body of the call is a RunnerAnswer (work-order.json).",
+      "properties": {
+        "code": {
+          "description": "With error. Open set, for example form_changed.",
+          "type": "string"
+        },
+        "message": {
+          "description": "With error. Text for the user.",
+          "type": "string"
+        },
+        "result": {
+          "enum": [
+            "sent",
+            "alreadyAnswered",
+            "gone",
+            "error"
+          ]
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "type": "object"
+    },
+    "DaemonInfo": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/whoami on a daemon. device is set only on a call with a credential. group is absent before the machine has a group.",
+      "properties": {
+        "alerts": {
+          "$ref": "alerts.json#/$defs/DaemonAlerts",
+          "description": "The cloud alert state of this daemon. Absent on an old daemon."
+        },
+        "arbor": {
+          "$ref": "arbor.json#/$defs/ArborInfo",
+          "description": "The Arbor hub of this machine. Absent on an old daemon."
+        },
+        "contract": {
+          "description": "The x-oversire-schema number of daemon.json.",
+          "type": "integer"
+        },
+        "device": {
+          "description": "The device id of the credential of the call.",
+          "type": "string"
+        },
+        "features": {
+          "description": "The features of this daemon version. Open set: launch-env (LaunchRequest.env on the session), agent-secrets (the /v1/agent-secrets routes and LaunchRequest.envSecrets), mirror (the /v1/mirror routes, mirror.json), mirror-ci (the mirror kinds ciJobs, ciChecks, ciState and the with=ci filter, mirror.json), ci (the /v1/ci routes, ci.json), ci-history (the mirror kind ciHistory, mirror.json), verify-findings (the /v1/verify/findings routes and the frame verifyFinding, verify-finding.json), verify-findings-ai (POST /v1/verify/findings/ai and GET /v1/verify/note, verify-findings-ai.json), ci-actions (the ci.rerun, ci.rerunJob, ci.cancel, ci.dispatch and ci.approve actions), ci-redirect (the /v1/hooks/settings routes, HookSettings), verify (the /v1/verify routes and verifyRedirect, verify-run.json), verify-placement (GET and PUT /v1/verify/placement, VerifyClaimAnswer.placement and the frame verifyPlacement, verify-run.json), links (the routes /go/ and /v1/open, and the frame openRoute, link.json), test-maps (the /v1/test-maps routes, /v1/verify/settings, /v1/verify/unit-passes and the frame testMap, test-map.json), cloud-alerts (POST /v1/alerts/link and DaemonInfo.alerts, alerts.json), agent-accounts (the /v1/agent-accounts routes, agent-account.json), approvals (the /v1/approvals routes, approvals.json), arbor (DaemonInfo.arbor and the /v1/arbor routes, arbor.json), keep-going (KeepGoingPlan, SessionAuto, POST /v1/questions/{id}/hold and PUT /v1/sessions/{id}/keep-going, approvals.json), usage (the /v1/usage routes: GET /v1/usage, GET and POST /v1/usage/rows, token-usage.json), agent-defs (the fields account, mode and flags of AgentDef, the collection agent-accounts, the /v1/agents routes, the /v1/agent-accounts/{id} routes and LaunchRequest.definedAccount, agents.json), prices (the collections rate-cards and agent-prices, the /v1/prices routes, /v1/agent-accounts/{id}/price, and cost=1 on GET /v1/usage, prices.json), cli-clients (the device kind cli, the loopback routes for a cli credential on Tailscale, POST /v1/group/leave and GET /v1/group?devices=all), usage-limit (the phase limited, DaemonSession.limit, ?schema=3 on the session routes, POST /v1/sessions/{id}/resume, afterLimit settings), launch-tabs (LaunchRequest.tab and workDir; RunbookStart.place, tab and workDir), actions (the /v1/actions routes, app-call.json).",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "group": {
+          "description": "The group id.",
+          "type": "string"
+        },
+        "harnesses": {
+          "items": {
+            "$ref": "#/$defs/HarnessHooks"
+          },
+          "type": "array"
+        },
+        "home": {
+          "$ref": "#/$defs/MachineName",
+          "description": "The home machine of the group."
+        },
+        "listen": {
+          "additionalProperties": false,
+          "properties": {
+            "loopback": {
+              "description": "host:port",
+              "type": "string"
+            },
+            "tailscale": {
+              "description": "host:port",
+              "type": "string"
+            },
+            "web": {
+              "description": "The base of the web links (link.json), for example http://mbp.tail1234.ts.net:7690.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "loopback"
+          ],
+          "type": "object"
+        },
+        "machine": {
+          "$ref": "#/$defs/MachineName"
+        },
+        "os": {
+          "description": "The OS of the machine: darwin, linux or windows. A windows machine cannot be the home. Absent on an old daemon.",
+          "type": "string"
+        },
+        "roles": {
+          "items": {
+            "$ref": "#/$defs/DaemonRole"
+          },
+          "type": "array"
+        },
+        "runtimes": {
+          "items": {
+            "$ref": "refs.json#/$defs/ProviderID"
+          },
+          "type": "array"
+        },
+        "update": {
+          "$ref": "#/$defs/UpdateStatus"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "machine",
+        "version",
+        "contract",
+        "roles",
+        "runtimes",
+        "harnesses",
+        "listen"
+      ],
+      "type": "object"
+    },
+    "DaemonQuestion": {
+      "additionalProperties": false,
+      "description": "One open pause of a session. The fields match SessionQuestion of the app.",
+      "properties": {
+        "answerable": {
+          "description": "False for waiting, and for a session with no terminal.",
+          "type": "boolean"
+        },
+        "askedAt": {
+          "$ref": "#/$defs/Date",
+          "description": "The start of the pause."
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/Date",
+          "description": "Permissions only."
+        },
+        "harness": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "description": "Stable for one pause: form:<tool_use_id>, form:<session>:<page hash>, turn:<session>:<stateSince ms> or wait:<session>:<stateSince ms>.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/DaemonQuestionItem"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "keepGoing": {
+          "$ref": "#/$defs/KeepGoingPlan",
+          "description": "What Keep going does with this question (approvals.json). Absent: Keep going is off, or the daemon has no plan."
+        },
+        "session": {
+          "description": "The DaemonSession id.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "source": {
+          "description": "Where the items came from. mail: an ask of an old Enhance worker. The daemon does not send it now.",
+          "enum": [
+            "hook",
+            "screen",
+            "transcript",
+            "mail"
+          ]
+        },
+        "terminal": {
+          "description": "The Orca terminal handle.",
+          "type": "string"
+        },
+        "via": {
+          "description": "The same values as SessionQuestion.Via. askReply: an ask of an old Enhance worker (before OVERSIRE-322). The daemon does not send it now.",
+          "enum": [
+            "form",
+            "permission",
+            "turn",
+            "waiting",
+            "askReply"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "session",
+        "harness",
+        "via",
+        "items",
+        "answerable",
+        "source",
+        "askedAt"
+      ],
+      "type": "object"
+    },
+    "DaemonQuestionItem": {
+      "additionalProperties": false,
+      "description": "The same shape as RunnerQuestionItem (work-order.json), plus the kind approve. An approve item has the options Allow and Deny.",
+      "properties": {
+        "allowsOther": {
+          "type": "boolean"
+        },
+        "header": {
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "single",
+            "multi",
+            "free",
+            "approve"
+          ]
+        },
+        "options": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "detail": {
+                "type": "string"
+              },
+              "label": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "label"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "text": {
+          "maxLength": 2000,
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "kind",
+        "options",
+        "allowsOther"
+      ],
+      "type": "object"
+    },
+    "DaemonQuestionsPage": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/questions. With all=1 each row is a QuestionView.",
+      "properties": {
+        "questions": {
+          "items": {
+            "$ref": "#/$defs/DaemonQuestion"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "questions"
+      ],
+      "type": "object"
+    },
+    "DaemonRepo": {
+      "additionalProperties": false,
+      "description": "One repo that a runtime knows.",
+      "properties": {
+        "folder": {
+          "description": "A plain folder, not a git repo.",
+          "type": "boolean"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "runtime": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "runtime",
+        "name",
+        "path",
+        "folder"
+      ],
+      "type": "object"
+    },
+    "DaemonReposPage": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/repos (Member).",
+      "properties": {
+        "repos": {
+          "items": {
+            "$ref": "#/$defs/DaemonRepo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "repos"
+      ],
+      "type": "object"
+    },
+    "DaemonRole": {
+      "description": "Open set.",
+      "enum": [
+        "serve",
+        "runner"
+      ]
+    },
+    "DaemonRuntime": {
+      "additionalProperties": false,
+      "description": "One agent runtime on the machine. The daemon talks only to the runtimes of its own machine.",
+      "properties": {
+        "capabilities": {
+          "description": "The same raw values as Capability of the app, for example sessionInput, reveal, hostFiles. sessionStream: GET /v1/sessions/{id}/stream works for the sessions of this runtime. sessionKey: a start with a key gives the live session of the key. sessionHandover: POST /v1/sessions/{id}/handover works. agentKinds: GET /v1/runtimes/{id}/agents lists the agent kinds of the runtime, and a start with runtimeAgent names one. Open set.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "error": {
+          "description": "Why the runtime is not reachable. Text for the user.",
+          "type": "string"
+        },
+        "id": {
+          "description": "orca or oversire. Open set.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "installed": {
+          "description": "The daemon found the runtime program.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "Text for the user, for example Orca.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "reachable": {
+          "description": "The runtime answered its last status call.",
+          "type": "boolean"
+        },
+        "stream": {
+          "$ref": "#/$defs/RuntimeStream"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "installed",
+        "reachable",
+        "capabilities"
+      ],
+      "type": "object"
+    },
+    "DaemonRuntimesPage": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/runtimes (Member).",
+      "properties": {
+        "runtimes": {
+          "items": {
+            "$ref": "#/$defs/DaemonRuntime"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "runtimes"
+      ],
+      "type": "object"
+    },
+    "DaemonSession": {
+      "additionalProperties": false,
+      "description": "One agent session on the machine, merged from all sources.",
+      "properties": {
+        "account": {
+          "$ref": "agent-account.json#/$defs/AgentAccountID",
+          "description": "The AgentAccount id of the session (agent-account.json). Absent: the daemon does not know the account yet, or the harness gives no account."
+        },
+        "auto": {
+          "$ref": "#/$defs/SessionAuto",
+          "description": "The auto-approve and Keep going state of the session (approvals.json). Absent: the daemon has no data for the session."
+        },
+        "branch": {
+          "type": "string"
+        },
+        "cwd": {
+          "description": "The working folder of the agent.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "definedAccount": {
+          "$ref": "store.json#/$defs/AgentAccountDefID",
+          "description": "LaunchRequest.definedAccount of the start: the defined account (store.json AgentAccountDef id). Absent for a session that OverSire did not start, or an agent with no account."
+        },
+        "effort": {
+          "description": "LaunchRequest.effort of the start.",
+          "maxLength": 40,
+          "minLength": 1,
+          "type": "string"
+        },
+        "harness": {
+          "description": "An agent-wire harness name, for example claude or codex.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "harnessSession": {
+          "description": "The harness session id (Claude session_id).",
+          "type": "string"
+        },
+        "id": {
+          "description": "Stable on the machine. Orca: the pane key <tabId>:<leafId>. CLI: cli:<harness session id>. oversire runtime: the session id s-….",
+          "minLength": 1,
+          "type": "string"
+        },
+        "key": {
+          "description": "The start key of the sessionStart order that made the session (LaunchRequest.key). A Plan session of many items has a key with `+` between the item keys, for example plan:CAR-165+CAR-166.",
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[a-z]+:[A-Za-z0-9._-]+(\\+[A-Za-z0-9._-]+)*$",
+          "type": "string"
+        },
+        "lastMessage": {
+          "description": "The last agent message.",
+          "maxLength": 4000,
+          "type": "string"
+        },
+        "limit": {
+          "$ref": "#/$defs/SessionLimit",
+          "description": "The usage limit of the session and the resume plan. Absent: the session did not stop at a usage limit."
+        },
+        "machine": {
+          "$ref": "#/$defs/MachineName"
+        },
+        "model": {
+          "description": "LaunchRequest.model of the start. Absent for a session that OverSire did not start.",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "overseer": {
+          "description": "LaunchRequest.overseer of the start: the session id of the Claude session that oversees this session.",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "profile": {
+          "description": "LaunchRequest.profile of the start: the OverSire agent name.",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "prompt": {
+          "description": "The last user prompt.",
+          "maxLength": 2000,
+          "type": "string"
+        },
+        "question": {
+          "description": "The id of the open DaemonQuestion of the session.",
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/SessionReason"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "runtime": {
+          "description": "orca, oversire or cli (a harness outside a runtime). Open set.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "sources": {
+          "description": "The sources that gave data.",
+          "items": {
+            "enum": [
+              "hook",
+              "orca",
+              "wire"
+            ]
+          },
+          "type": "array"
+        },
+        "startedAt": {
+          "$ref": "#/$defs/Date",
+          "description": "When the daemon first saw the session. A restart of the daemon keeps it."
+        },
+        "state": {
+          "$ref": "#/$defs/SessionPhase"
+        },
+        "stateSince": {
+          "$ref": "#/$defs/Date",
+          "description": "The start of the current state."
+        },
+        "terminal": {
+          "description": "The Orca terminal handle (term_…).",
+          "type": "string"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Date",
+          "description": "The last change of any field."
+        },
+        "view": {
+          "$ref": "#/$defs/SessionView",
+          "description": "The view of the session now. Absent: chat for the oversire runtime, terminal for the other runtimes. POST /v1/sessions/{id}/handover changes it."
+        },
+        "workspace": {
+          "description": "The Orca worktreeId, or the oversire workspace id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "machine",
+        "runtime",
+        "harness",
+        "cwd",
+        "state",
+        "stateSince",
+        "updatedAt",
+        "sources"
+      ],
+      "type": "object"
+    },
+    "DaemonSessionsPage": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/sessions.",
+      "properties": {
+        "sessions": {
+          "items": {
+            "$ref": "#/$defs/DaemonSession"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "sessions"
+      ],
+      "type": "object"
+    },
+    "DaemonTerminal": {
+      "additionalProperties": false,
+      "description": "One terminal of a workspace. A terminal can hold an agent session.",
+      "properties": {
+        "id": {
+          "description": "The terminal handle (Orca term_…).",
+          "minLength": 1,
+          "type": "string"
+        },
+        "orphaned": {
+          "description": "The terminal has no live process.",
+          "type": "boolean"
+        },
+        "session": {
+          "description": "The DaemonSession id of the terminal (Orca: the pane key).",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "orphaned"
+      ],
+      "type": "object"
+    },
+    "DaemonWorkspace": {
+      "additionalProperties": false,
+      "description": "One runtime workspace: an Orca card, a worktree of the oversire runtime.",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "comment": {
+          "type": "string"
+        },
+        "id": {
+          "description": "The workspace id of the runtime (Orca worktreeId).",
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "description": "worktree: a git worktree of its own. folder: a card on a shared folder. main: the main checkout of a repo.",
+          "enum": [
+            "worktree",
+            "folder",
+            "main"
+          ]
+        },
+        "lastActivity": {
+          "$ref": "#/$defs/Date"
+        },
+        "liveTerminals": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "repo": {
+          "description": "The repo name.",
+          "type": "string"
+        },
+        "runtime": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "terminals": {
+          "items": {
+            "$ref": "#/$defs/DaemonTerminal"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "runtime",
+        "path",
+        "kind",
+        "liveTerminals",
+        "lastActivity"
+      ],
+      "type": "object"
+    },
+    "DaemonWorkspacesPage": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/workspaces (Member). A runtime that does not answer is in errors, not in workspaces.",
+      "properties": {
+        "errors": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Runtime id to error text.",
+          "type": "object"
+        },
+        "workspaces": {
+          "items": {
+            "$ref": "#/$defs/DaemonWorkspace"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "workspaces"
+      ],
+      "type": "object"
+    },
+    "Date": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "DeviceCredential": {
+      "additionalProperties": false,
+      "description": "The token is opaque to clients.",
+      "properties": {
+        "deviceId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "token": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "deviceId",
+        "token"
+      ],
+      "type": "object"
+    },
+    "DeviceKind": {
+      "description": "daemon: a machine of the group. app: an app on a machine without a daemon. cli: an oversire CLI with no daemon on its machine. It has the rights of loopback on the daemons of the group, except the host-only routes. web: a paired browser (web.json). It has no group credential.",
+      "enum": [
+        "daemon",
+        "app",
+        "cli",
+        "web"
+      ]
+    },
+    "EventsPage": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/events?after=<seq>, on the cloud hub and on a daemon. The app reads it as CloudEventsPage.",
+      "properties": {
+        "events": {
+          "items": {
+            "$ref": "provider-event.json"
+          },
+          "type": "array"
+        },
+        "head": {
+          "description": "The newest seq.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "more": {
+          "type": "boolean"
+        },
+        "next": {
+          "description": "The after value of the next call.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "truncated": {
+          "description": "The log lost events after the after value. The reader does a full read.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "events",
+        "head",
+        "next",
+        "more",
+        "truncated"
+      ],
+      "type": "object"
+    },
+    "Group": {
+      "additionalProperties": false,
+      "description": "The My machines group. It never holds the secret. Only a JoinResult holds it.",
+      "properties": {
+        "cloud": {
+          "additionalProperties": false,
+          "description": "The cloud hub of the group, when the group uses one.",
+          "properties": {
+            "account": {
+              "description": "The OverSire account id.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "hub": {
+              "description": "The hub URL.",
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "hub",
+            "account"
+          ],
+          "type": "object"
+        },
+        "devices": {
+          "items": {
+            "$ref": "#/$defs/GroupDevice"
+          },
+          "type": "array"
+        },
+        "home": {
+          "$ref": "#/$defs/MachineName",
+          "description": "The member that keeps the home store."
+        },
+        "homeEpoch": {
+          "default": 0,
+          "description": "Increases at each change of the home. In a merge, the roster with the higher homeEpoch gives home and homeEpoch. Thus an old home that comes back does not set its stale home again. Absent means 0.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "members": {
+          "items": {
+            "$ref": "#/$defs/GroupMember"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "removed": {
+          "description": "The removed members.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "$ref": "#/$defs/Date"
+              },
+              "machine": {
+                "$ref": "#/$defs/MachineName"
+              }
+            },
+            "required": [
+              "machine",
+              "at"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "revoked": {
+          "description": "The revoked device ids.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "version": {
+          "description": "Increases on each change.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "home",
+        "version",
+        "members",
+        "devices",
+        "revoked",
+        "removed"
+      ],
+      "type": "object"
+    },
+    "GroupDevice": {
+      "additionalProperties": false,
+      "description": "One credential holder.",
+      "properties": {
+        "deviceId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "issuedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "issuedBy": {
+          "$ref": "#/$defs/MachineName",
+          "description": "The member that issued the credential."
+        },
+        "kind": {
+          "$ref": "#/$defs/DeviceKind"
+        },
+        "lastSeen": {
+          "$ref": "#/$defs/Date",
+          "description": "The last call of the device with its credential to this daemon. Absent: no call yet, or an old daemon."
+        },
+        "machine": {
+          "$ref": "#/$defs/MachineName"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "deviceId",
+        "name",
+        "kind",
+        "machine",
+        "issuedBy",
+        "issuedAt"
+      ],
+      "type": "object"
+    },
+    "GroupInvite": {
+      "additionalProperties": false,
+      "description": "A join code that a member made.",
+      "properties": {
+        "code": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "via": {
+          "$ref": "#/$defs/MachineName",
+          "description": "The member that made the code."
+        }
+      },
+      "required": [
+        "code",
+        "via",
+        "expiresAt"
+      ],
+      "type": "object"
+    },
+    "GroupMember": {
+      "additionalProperties": false,
+      "description": "One machine (daemon) of the group.",
+      "properties": {
+        "addrs": {
+          "description": "The addresses that other members dial, for example Tailscale addresses.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "host": {
+          "description": "The host name.",
+          "type": "string"
+        },
+        "joinedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "lastSeen": {
+          "$ref": "#/$defs/Date"
+        },
+        "machine": {
+          "$ref": "#/$defs/MachineName"
+        },
+        "port": {
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "roles": {
+          "items": {
+            "$ref": "#/$defs/DaemonRole"
+          },
+          "type": "array"
+        },
+        "version": {
+          "description": "The CLI version of the member. Each member writes its own entry.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "machine",
+        "host",
+        "addrs",
+        "port",
+        "roles",
+        "joinedAt"
+      ],
+      "type": "object"
+    },
+    "GroupWorktrees": {
+      "additionalProperties": false,
+      "description": "The worktrees of each machine of the group and the worktree bindings (the action worktree.list). offline and tooOld: the machine gives no worktrees.",
+      "properties": {
+        "bindings": {
+          "items": {
+            "$ref": "store.json#/$defs/WorktreeBinding"
+          },
+          "type": "array"
+        },
+        "machines": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "machine": {
+                "$ref": "#/$defs/MachineName"
+              },
+              "offline": {
+                "type": "boolean"
+              },
+              "tooOld": {
+                "type": "boolean"
+              },
+              "worktrees": {
+                "items": {
+                  "$ref": "#/$defs/WorktreeInfo"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "machine",
+              "worktrees"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "machines",
+        "bindings"
+      ],
+      "type": "object"
+    },
+    "HarnessHooks": {
+      "additionalProperties": false,
+      "description": "The hook state of one harness on the machine. untrusted: Codex did not approve the hooks yet.",
+      "properties": {
+        "exe": {
+          "description": "The missing binary, with problem exe-missing.",
+          "type": "string"
+        },
+        "hooks": {
+          "enum": [
+            "installed",
+            "missing",
+            "untrusted",
+            "outdated",
+            "unsupported"
+          ]
+        },
+        "lastCall": {
+          "$ref": "#/$defs/Date",
+          "description": "The last hook call of the harness that this daemon got."
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "problem": {
+          "description": "Open set. exe-missing: a hook calls a binary that is missing or not executable (hooks is then outdated). stale: sessions of the harness ran, but no hook call came for 15 min. removed: the user removed these hooks; the daemon does not install them again.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "hooks"
+      ],
+      "type": "object"
+    },
+    "HookEnv": {
+      "additionalProperties": false,
+      "description": "The environment of the agent process. The oversire hook command sends it with each hook call.",
+      "properties": {
+        "oversireSession": {
+          "description": "The session id of the oversire runtime (s-…).",
+          "type": "string"
+        },
+        "paneKey": {
+          "description": "The Orca pane key <tabId>:<leafId>.",
+          "type": "string"
+        },
+        "ppid": {
+          "description": "The parent process id of the hook command.",
+          "type": "integer"
+        },
+        "pwd": {
+          "type": "string"
+        },
+        "tabId": {
+          "type": "string"
+        },
+        "terminalHandle": {
+          "description": "The Orca terminal handle (term_…).",
+          "type": "string"
+        },
+        "worktreeId": {
+          "description": "The Orca worktreeId.",
+          "type": "string"
+        },
+        "worktreePath": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "HookSettings": {
+      "additionalProperties": false,
+      "description": "The hook switches of one machine, the body of GET and PUT /v1/hooks/settings (loopback only). ciRedirect: the hooks refuse gh and glab CI polls and name the oversire ci command. verifyRedirect: the hooks refuse test commands and name the oversire verify command. An old daemon gives no verifyRedirect.",
+      "properties": {
+        "ciRedirect": {
+          "type": "boolean"
+        },
+        "verifyRedirect": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ciRedirect"
+      ],
+      "type": "object"
+    },
+    "JoinPending": {
+      "additionalProperties": false,
+      "description": "The answer of a join request that waits for approval. Both sides show confirm.",
+      "properties": {
+        "confirm": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "request": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "request",
+        "confirm",
+        "expiresAt"
+      ],
+      "type": "object"
+    },
+    "JoinRequest": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/group/join and POST /v1/group/requests. code is absent for a request that waits for approval.",
+      "properties": {
+        "addrs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "code": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/DeviceKind"
+        },
+        "machine": {
+          "$ref": "#/$defs/MachineName"
+        },
+        "nonce": {
+          "description": "16 hex characters.",
+          "pattern": "^[0-9a-f]{16}$",
+          "type": "string"
+        },
+        "port": {
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "roles": {
+          "items": {
+            "$ref": "#/$defs/DaemonRole"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "machine",
+        "host",
+        "kind",
+        "nonce"
+      ],
+      "type": "object"
+    },
+    "JoinResult": {
+      "additionalProperties": false,
+      "description": "The answer of an accepted join. Only a result for kind daemon holds the secret.",
+      "properties": {
+        "credential": {
+          "$ref": "#/$defs/DeviceCredential"
+        },
+        "group": {
+          "$ref": "#/$defs/Group"
+        },
+        "secret": {
+          "description": "Base64 of 32 bytes.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "group",
+        "credential"
+      ],
+      "type": "object"
+    },
+    "KeepGoingPlan": {
+      "additionalProperties": false,
+      "description": "The Keep going plan of one open question. planned: the daemon answers at answerAt. held: the user pressed Wait for me. stopped: the limit of replies in a row is reached. skipped: Keep going does not answer this question, see reason.",
+      "properties": {
+        "answerAt": {
+          "$ref": "#/$defs/Date",
+          "description": "Only with planned."
+        },
+        "inRow": {
+          "description": "The replies in a row before this question.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "limit": {
+          "description": "The limit of replies in a row. 0: no limit.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "description": "Why Keep going does not answer. Open set: notGoOn, choice, options, inquiry, notAnswerable, held, limit, failed. inquiry: the last prompt of the user was a question, so the offer at the end is a new proposal. A reader keeps a value that it does not know.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "reply": {
+          "description": "The text that the daemon sends.",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "planned",
+            "held",
+            "stopped",
+            "skipped"
+          ]
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
+    "Lease": {
+      "additionalProperties": false,
+      "description": "A named lease on the home daemon: one holder until the time limit. The answer of POST and GET /v1/leases/{name}. HTTP 409 with a Lease: another holder has it. HTTP 409 with error and home: this daemon is not home. HTTP 403 with error and home: the caller is not the app on the home machine.",
+      "properties": {
+        "epoch": {
+          "description": "Increases at each new holder. A renew keeps it.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "holder": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "holderName": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "name": {
+          "description": "For example automations.",
+          "pattern": "^[a-z][a-z0-9-]{0,63}$",
+          "type": "string"
+        },
+        "reads": {
+          "description": "daemon: the holder takes the vendor data from the home daemon. Absent: the holder reads the vendors.",
+          "enum": [
+            "daemon"
+          ]
+        },
+        "until": {
+          "$ref": "#/$defs/Date"
+        }
+      },
+      "required": [
+        "name",
+        "holder",
+        "holderName",
+        "epoch",
+        "until"
+      ],
+      "type": "object"
+    },
+    "LeaseRequest": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/leases/{name} (Member) on the home daemon. The app gets or renews the lease.",
+      "properties": {
+        "holder": {
+          "description": "The store device id of the app. It stays the same across launches.",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "holderName": {
+          "description": "The machine name that the other apps show.",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "take": {
+          "description": "Ignored. Apps before OVERSIRE-1019 send it.",
+          "type": "boolean"
+        },
+        "ttlSeconds": {
+          "description": "The time limit of the lease.",
+          "maximum": 600,
+          "minimum": 30,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "holder",
+        "holderName",
+        "ttlSeconds"
+      ],
+      "type": "object"
+    },
     "MachineName": {
       "description": "The daemon name (config name, default the host name). Unique in a group.",
-      "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "type": "string"
     },
-    "DaemonRole": { "description": "Open set.", "enum": ["serve", "runner"] },
+    "MachineSessions": {
+      "additionalProperties": false,
+      "description": "The data of session.list: the sessions of each machine of the group.",
+      "properties": {
+        "offline": {
+          "items": {
+            "$ref": "#/$defs/OfflineMachine"
+          },
+          "type": "array"
+        },
+        "sessions": {
+          "items": {
+            "$ref": "#/$defs/SessionRow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "sessions"
+      ],
+      "type": "object"
+    },
+    "NewSession": {
+      "additionalProperties": false,
+      "description": "A session with no item (the action session.new). An empty machine is the sessions machine, an empty agent the agent of the project. files are paths that POST /v1/files of the daemon gave. intake makes an intake item first.",
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "intake": {
+          "type": "boolean"
+        },
+        "machine": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
+    "OfflineMachine": {
+      "additionalProperties": false,
+      "description": "A machine of the group that did not answer.",
+      "properties": {
+        "lastSeen": {
+          "$ref": "#/$defs/Date"
+        },
+        "machine": {
+          "$ref": "#/$defs/MachineName"
+        }
+      },
+      "required": [
+        "machine"
+      ],
+      "type": "object"
+    },
+    "QuestionRow": {
+      "additionalProperties": false,
+      "description": "One row of question.list. id is daemon:<machine>:<the id on that machine>.",
+      "properties": {
+        "answerable": {
+          "$ref": "#/$defs/DaemonQuestion/properties/answerable"
+        },
+        "askedAt": {
+          "$ref": "#/$defs/DaemonQuestion/properties/askedAt"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/DaemonQuestion/properties/expiresAt"
+        },
+        "harness": {
+          "$ref": "#/$defs/DaemonQuestion/properties/harness"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/QuestionRowItem"
+          },
+          "type": "array"
+        },
+        "keepGoing": {
+          "$ref": "#/$defs/DaemonQuestion/properties/keepGoing"
+        },
+        "key": {
+          "description": "The item key. null: not known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "machine": {
+          "$ref": "#/$defs/MachineName"
+        },
+        "session": {
+          "$ref": "#/$defs/DaemonQuestion/properties/session"
+        },
+        "state": {
+          "$ref": "#/$defs/QuestionView/properties/state"
+        },
+        "via": {
+          "$ref": "#/$defs/DaemonQuestion/properties/via"
+        }
+      },
+      "required": [
+        "id",
+        "machine",
+        "session",
+        "harness",
+        "key",
+        "state",
+        "via",
+        "answerable",
+        "askedAt",
+        "items"
+      ],
+      "type": "object"
+    },
+    "QuestionRowItem": {
+      "additionalProperties": false,
+      "description": "An item of a QuestionRow. options has the labels. details has one text for each option.",
+      "properties": {
+        "allowsOther": {
+          "type": "boolean"
+        },
+        "details": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "header": {
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/DaemonQuestionItem/properties/id"
+        },
+        "kind": {
+          "$ref": "#/$defs/DaemonQuestionItem/properties/kind"
+        },
+        "options": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "text": {
+          "$ref": "#/$defs/DaemonQuestionItem/properties/text"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "kind",
+        "options",
+        "allowsOther"
+      ],
+      "type": "object"
+    },
+    "QuestionView": {
+      "additionalProperties": false,
+      "description": "A DaemonQuestion with its state. sending: an answer is typed now. raced: the answer came after another one. gone: the session ended with no answer.",
+      "properties": {
+        "answerable": {
+          "$ref": "#/$defs/DaemonQuestion/properties/answerable"
+        },
+        "askedAt": {
+          "$ref": "#/$defs/DaemonQuestion/properties/askedAt"
+        },
+        "dismissed": {
+          "description": "The user hid the question. The agent still waits.",
+          "type": "boolean"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/DaemonQuestion/properties/expiresAt"
+        },
+        "harness": {
+          "$ref": "#/$defs/DaemonQuestion/properties/harness"
+        },
+        "id": {
+          "$ref": "#/$defs/DaemonQuestion/properties/id"
+        },
+        "items": {
+          "$ref": "#/$defs/DaemonQuestion/properties/items"
+        },
+        "keepGoing": {
+          "$ref": "#/$defs/DaemonQuestion/properties/keepGoing"
+        },
+        "session": {
+          "$ref": "#/$defs/DaemonQuestion/properties/session"
+        },
+        "source": {
+          "$ref": "#/$defs/DaemonQuestion/properties/source"
+        },
+        "state": {
+          "enum": [
+            "open",
+            "sending",
+            "answered",
+            "raced",
+            "gone"
+          ]
+        },
+        "terminal": {
+          "$ref": "#/$defs/DaemonQuestion/properties/terminal"
+        },
+        "via": {
+          "$ref": "#/$defs/DaemonQuestion/properties/via"
+        }
+      },
+      "required": [
+        "id",
+        "session",
+        "harness",
+        "via",
+        "items",
+        "answerable",
+        "source",
+        "askedAt",
+        "state",
+        "dismissed"
+      ],
+      "type": "object"
+    },
+    "RuntimeAgent": {
+      "additionalProperties": false,
+      "description": "An agent kind that a runtime detects and can start, for example opencode in Orca.",
+      "properties": {
+        "default": {
+          "description": "The runtime marks the kind as its default agent.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "The id of the agent kind in the runtime. The value of LaunchRequest.runtimeAgent.",
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string"
+        },
+        "name": {
+          "description": "Text for the user, for example OpenCode.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "default"
+      ],
+      "type": "object"
+    },
+    "RuntimeAgentsPage": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/runtimes/{id}/agents (Member): the agent kinds that a runtime detects. HTTP 404: the daemon has no runtime with this id. HTTP 501: the runtime does not list agent kinds. An empty list has a reason.",
+      "properties": {
+        "agents": {
+          "items": {
+            "$ref": "#/$defs/RuntimeAgent"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "description": "Why the list is empty, for example Orca is not running.",
+          "type": "string"
+        },
+        "runtime": {
+          "description": "The runtime id, for example orca.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "runtime",
+        "agents"
+      ],
+      "type": "object"
+    },
+    "RuntimePair": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/runtimes/{id}/pair (Member). The link holds a device token: do not log it.",
+      "properties": {
+        "link": {
+          "description": "For Orca: the runtime pairing link from Orca › Settings.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "link"
+      ],
+      "type": "object"
+    },
+    "RuntimeStream": {
+      "additionalProperties": false,
+      "description": "The state of the live session stream of a runtime. live: live bytes. pairing: the daemon connects to the runtime now. textOnly: the daemon reads the screen as text, reason tells why. POST /v1/runtimes/{id}/retry (Member) connects again and gives the DaemonRuntime. POST /v1/runtimes/{id}/pair (Member, body RuntimePair) keeps a pairing link and DELETE forgets it. Both give the DaemonRuntime. HTTP 400: the link did not pair. HTTP 501: the runtime takes no link.",
+      "properties": {
+        "pairable": {
+          "description": "The runtime takes a pairing link from the user.",
+          "type": "boolean"
+        },
+        "paired": {
+          "description": "The daemon keeps a pairing link.",
+          "type": "boolean"
+        },
+        "reason": {
+          "description": "Text for the user, for example Orca 1.3.9 is older than 1.4.200.",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "live",
+            "pairing",
+            "textOnly"
+          ]
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
+    "SessionAsk": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/sessions/{id}/ask (Member). The daemon sends the text to the session and waits for the end of the turn.",
+      "properties": {
+        "readOnly": {
+          "description": "Default true. The daemon adds one line to the text: Answer only. Do not change files.",
+          "type": "boolean"
+        },
+        "text": {
+          "maxLength": 8000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "timeoutSec": {
+          "description": "Default 180, at most 600.",
+          "maximum": 600,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "SessionAskReply": {
+      "additionalProperties": false,
+      "description": "The answer of POST /v1/sessions/{id}/ask. HTTP 200 has reply. HTTP 409 (a turn is active and the session takes no steering) and 504 (timeout) have error and screenTail.",
+      "properties": {
+        "error": {
+          "description": "With 409 and 504. Open set: busy, timeout.",
+          "type": "string"
+        },
+        "message": {
+          "description": "With error. Text for the user.",
+          "type": "string"
+        },
+        "reply": {
+          "description": "The last agent message of the turn.",
+          "maxLength": 16000,
+          "type": "string"
+        },
+        "screenTail": {
+          "description": "The last lines of the screen, when the runtime has a screen.",
+          "maxLength": 8000,
+          "type": "string"
+        },
+        "turnEndedAt": {
+          "$ref": "#/$defs/Date"
+        }
+      },
+      "type": "object"
+    },
+    "SessionAuto": {
+      "additionalProperties": false,
+      "description": "The automatic answers of one session. Counts are for the life of the session.",
+      "properties": {
+        "allowed": {
+          "description": "The tool calls that a rule allowed.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "answered": {
+          "description": "The Keep going replies sent.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "inRow": {
+          "description": "The Keep going replies in a row, with no answer of the user between them.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "keepGoing": {
+          "description": "False: the session switch is off, and Keep going does not answer for this session.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "keepGoing"
+      ],
+      "type": "object"
+    },
+    "SessionHandover": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/sessions/{id}/handover (Member), for a runtime with the capability sessionHandover. The daemon moves the session to the view at the end of the current turn. A move to chat waits until the user quits the agent CLI in the terminal. HTTP 202: the move started, and the session gets the new view. HTTP 409: the session has ended, has no harness session yet, or moves now. HTTP 501: the runtime cannot move the session.",
+      "properties": {
+        "view": {
+          "$ref": "#/$defs/SessionView"
+        }
+      },
+      "required": [
+        "view"
+      ],
+      "type": "object"
+    },
+    "SessionLimit": {
+      "additionalProperties": false,
+      "description": "A usage limit of the provider of a session, and the plan to resume it. resume: planned: the daemon resumes at resumeAt. unknownReset: the error has no reset time. outOfRange: the reset time is past or too far ahead. off: auto-resume is off or the session switch is off. stopped: the cap of resumes in a row is reached. sent: the plugin sent the text. failed: the resume did not go through.",
+      "properties": {
+        "cap": {
+          "description": "The cap of resumes in a row.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "code": {
+          "description": "The vendor code, for example 1308.",
+          "type": "string"
+        },
+        "inRow": {
+          "description": "Resumes in a row.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "message": {
+          "description": "The vendor text.",
+          "maxLength": 300,
+          "type": "string"
+        },
+        "provider": {
+          "description": "The harness provider id, for example zai-coding-plan, or pace when OverSire parked the session.",
+          "type": "string"
+        },
+        "resetsAt": {
+          "$ref": "#/$defs/Date",
+          "description": "The reset time. Absent: the reset time is not known."
+        },
+        "resume": {
+          "enum": [
+            "planned",
+            "unknownReset",
+            "outOfRange",
+            "off",
+            "stopped",
+            "sent",
+            "failed"
+          ]
+        },
+        "resumeAt": {
+          "$ref": "#/$defs/Date",
+          "description": "Only with planned."
+        }
+      },
+      "required": [
+        "resume",
+        "inRow",
+        "cap"
+      ],
+      "type": "object"
+    },
+    "SessionMachine": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/MachineName"
+        },
+        "name": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "online"
+      ],
+      "type": "object"
+    },
+    "SessionOptions": {
+      "additionalProperties": false,
+      "description": "What a person can choose for a new session (the action session.options). machine is Run sessions on. intake is the default of the intake choice. maxBytes is the limit of the files of a session with no intake item.",
+      "properties": {
+        "agents": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "intake": {
+          "type": "boolean"
+        },
+        "machine": {
+          "$ref": "#/$defs/MachineName"
+        },
+        "machines": {
+          "items": {
+            "$ref": "#/$defs/SessionMachine"
+          },
+          "type": "array"
+        },
+        "maxBytes": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "projects": {
+          "items": {
+            "$ref": "#/$defs/SessionProject"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "projects",
+        "agents",
+        "machines",
+        "machine",
+        "intake",
+        "maxBytes"
+      ],
+      "type": "object"
+    },
     "SessionPhase": {
       "description": "The same values as AgentSession.Phase. limited: the session stopped at a usage limit of its provider. `limit` tells the reset.",
-      "enum": ["starting", "working", "waiting", "done", "failed", "limited"]
+      "enum": [
+        "starting",
+        "working",
+        "waiting",
+        "done",
+        "failed",
+        "limited"
+      ]
     },
-    "SessionView": {
-      "description": "How a client shows a session. chat: the turns from agent-wire. terminal: the agent CLI in a terminal. Open set.",
-      "enum": ["chat", "terminal"]
+    "SessionProject": {
+      "additionalProperties": false,
+      "description": "A tracked project. No folder: the project has none. intake: the tracker takes intake items.",
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "folder": {
+          "type": "string"
+        },
+        "intake": {
+          "type": "boolean"
+        },
+        "key": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "name",
+        "agent",
+        "intake"
+      ],
+      "type": "object"
     },
     "SessionReason": {
       "description": "Why the session waits or stopped. monitoring: the session works, but only a background shell runs.",
-      "enum": ["question", "permission", "turnEnd", "interrupted", "error", "monitoring"]
-    },
-    "SessionAuto": {
-      "description": "The automatic answers of one session. Counts are for the life of the session.",
-      "type": "object",
-      "properties": {
-        "keepGoing": { "description": "False: the session switch is off, and Keep going does not answer for this session.", "type": "boolean" },
-        "allowed": { "description": "The tool calls that a rule allowed.", "type": "integer", "minimum": 0 },
-        "answered": { "description": "The Keep going replies sent.", "type": "integer", "minimum": 0 },
-        "inRow": { "description": "The Keep going replies in a row, with no answer of the user between them.", "type": "integer", "minimum": 0 }
-      },
-      "required": ["keepGoing"],
-      "additionalProperties": false
-    },
-    "SessionLimit": {
-      "description": "A usage limit of the provider of a session, and the plan to resume it. resume: planned: the daemon resumes at resumeAt. unknownReset: the error has no reset time. outOfRange: the reset time is past or too far ahead. off: auto-resume is off or the session switch is off. stopped: the cap of resumes in a row is reached. sent: the plugin sent the text. failed: the resume did not go through.",
-      "type": "object",
-      "properties": {
-        "provider": { "description": "The harness provider id, for example zai-coding-plan, or pace when OverSire parked the session.", "type": "string" },
-        "code": { "description": "The vendor code, for example 1308.", "type": "string" },
-        "message": { "description": "The vendor text.", "type": "string", "maxLength": 300 },
-        "resetsAt": { "description": "The reset time. Absent: the reset time is not known.", "$ref": "#/$defs/Date" },
-        "resume": { "enum": ["planned", "unknownReset", "outOfRange", "off", "stopped", "sent", "failed"] },
-        "resumeAt": { "description": "Only with planned.", "$ref": "#/$defs/Date" },
-        "inRow": { "description": "Resumes in a row.", "type": "integer", "minimum": 0 },
-        "cap": { "description": "The cap of resumes in a row.", "type": "integer", "minimum": 0 }
-      },
-      "required": ["resume", "inRow", "cap"],
-      "additionalProperties": false
-    },
-    "DaemonSession": {
-      "description": "One agent session on the machine, merged from all sources.",
-      "type": "object",
-      "properties": {
-        "id": { "description": "Stable on the machine. Orca: the pane key <tabId>:<leafId>. CLI: cli:<harness session id>. oversire runtime: the session id s-….", "type": "string", "minLength": 1 },
-        "machine": { "$ref": "#/$defs/MachineName" },
-        "runtime": { "description": "orca, oversire or cli (a harness outside a runtime). Open set.", "type": "string", "minLength": 1 },
-        "harness": { "description": "An agent-wire harness name, for example claude or codex.", "type": "string", "minLength": 1 },
-        "workspace": { "description": "The Orca worktreeId, or the oversire workspace id.", "type": "string" },
-        "terminal": { "description": "The Orca terminal handle (term_…).", "type": "string" },
-        "harnessSession": { "description": "The harness session id (Claude session_id).", "type": "string" },
-        "cwd": { "description": "The working folder of the agent.", "type": "string", "minLength": 1 },
-        "repo": { "type": "string" },
-        "branch": { "type": "string" },
-        "state": { "$ref": "#/$defs/SessionPhase" },
-        "reason": { "$ref": "#/$defs/SessionReason" },
-        "question": { "description": "The id of the open DaemonQuestion of the session.", "type": "string" },
-        "prompt": { "description": "The last user prompt.", "type": "string", "maxLength": 2000 },
-        "lastMessage": { "description": "The last agent message.", "type": "string", "maxLength": 4000 },
-        "stateSince": { "description": "The start of the current state.", "$ref": "#/$defs/Date" },
-        "startedAt": { "description": "When the daemon first saw the session. A restart of the daemon keeps it.", "$ref": "#/$defs/Date" },
-        "updatedAt": { "description": "The last change of any field.", "$ref": "#/$defs/Date" },
-        "sources": { "description": "The sources that gave data.", "type": "array", "items": { "enum": ["hook", "orca", "wire"] } },
-        "key": { "description": "The start key of the sessionStart order that made the session (LaunchRequest.key). A Plan session of many items has a key with `+` between the item keys, for example plan:CAR-165+CAR-166.", "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[a-z]+:[A-Za-z0-9._-]+(\\+[A-Za-z0-9._-]+)*$" },
-        "model": { "description": "LaunchRequest.model of the start. Absent for a session that OverSire did not start.", "type": "string", "minLength": 1, "maxLength": 200 },
-        "effort": { "description": "LaunchRequest.effort of the start.", "type": "string", "minLength": 1, "maxLength": 40 },
-        "profile": { "description": "LaunchRequest.profile of the start: the OverSire agent name.", "type": "string", "minLength": 1, "maxLength": 200 },
-        "view": { "description": "The view of the session now. Absent: chat for the oversire runtime, terminal for the other runtimes. POST /v1/sessions/{id}/handover changes it.", "$ref": "#/$defs/SessionView" },
-        "overseer": { "description": "LaunchRequest.overseer of the start: the session id of the Claude session that oversees this session.", "type": "string", "minLength": 1, "maxLength": 200 },
-        "account": { "description": "The AgentAccount id of the session (agent-account.json). Absent: the daemon does not know the account yet, or the harness gives no account.", "$ref": "agent-account.json#/$defs/AgentAccountID" },
-        "definedAccount": { "description": "LaunchRequest.definedAccount of the start: the defined account (store.json AgentAccountDef id). Absent for a session that OverSire did not start, or an agent with no account.", "$ref": "store.json#/$defs/AgentAccountDefID" },
-        "auto": { "description": "The auto-approve and Keep going state of the session (approvals.json). Absent: the daemon has no data for the session.", "$ref": "#/$defs/SessionAuto" },
-        "limit": { "description": "The usage limit of the session and the resume plan. Absent: the session did not stop at a usage limit.", "$ref": "#/$defs/SessionLimit" }
-      },
-      "required": ["id", "machine", "runtime", "harness", "cwd", "state", "stateSince", "updatedAt", "sources"],
-      "additionalProperties": false
-    },
-    "AgentModel": {
-      "description": "One model of an agent CLI. The fields match ModelInfo of AgentBinder and agent-wire.",
-      "type": "object",
-      "properties": {
-        "id": { "description": "The value of LaunchRequest.model.", "type": "string", "minLength": 1 },
-        "name": { "type": "string" },
-        "description": { "type": "string" },
-        "isDefault": { "type": "boolean" },
-        "efforts": { "description": "The reasoning efforts that the model takes, for example low, high, max. Absent: the source does not list them.", "type": "array", "items": { "type": "string", "minLength": 1 } }
-      },
-      "required": ["id", "isDefault"],
-      "additionalProperties": false
-    },
-    "AgentModels": {
-      "description": "The answer of GET /v1/agents/{agent}/models (Member): the models of one CLI on the machine. Also the answer of GET /v1/runtimes/{id}/agents/{agent}/models?repo= (Member): the models of one agent kind of a runtime, with the source orca. HTTP 404: the daemon does not know the agent or the runtime. HTTP 501: the runtime does not list agent kinds. A source that cannot list gives an empty list and a reason.",
-      "type": "object",
-      "properties": {
-        "agent": { "description": "The base CLI: an agent-wire harness name, or the id of a runtime agent kind (RuntimeAgent.id).", "type": "string", "minLength": 1 },
-        "models": { "type": "array", "items": { "$ref": "#/$defs/AgentModel" } },
-        "source": { "description": "wire: the CLI gave the list through agent-wire. orca: Orca gave the list for an agent kind. none: no list. Open set.", "type": "string", "minLength": 1 },
-        "reason": { "description": "Why the list is empty.", "type": "string" }
-      },
-      "required": ["agent", "models", "source"],
-      "additionalProperties": false
-    },
-    "RuntimeAgent": {
-      "description": "An agent kind that a runtime detects and can start, for example opencode in Orca.",
-      "type": "object",
-      "properties": {
-        "id": { "description": "The id of the agent kind in the runtime. The value of LaunchRequest.runtimeAgent.", "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
-        "name": { "description": "Text for the user, for example OpenCode.", "type": "string", "minLength": 1 },
-        "default": { "description": "The runtime marks the kind as its default agent.", "type": "boolean" }
-      },
-      "required": ["id", "name", "default"],
-      "additionalProperties": false
-    },
-    "RuntimeAgentsPage": {
-      "description": "The answer of GET /v1/runtimes/{id}/agents (Member): the agent kinds that a runtime detects. HTTP 404: the daemon has no runtime with this id. HTTP 501: the runtime does not list agent kinds. An empty list has a reason.",
-      "type": "object",
-      "properties": {
-        "runtime": { "description": "The runtime id, for example orca.", "type": "string", "minLength": 1 },
-        "agents": { "type": "array", "items": { "$ref": "#/$defs/RuntimeAgent" } },
-        "reason": { "description": "Why the list is empty, for example Orca is not running.", "type": "string" }
-      },
-      "required": ["runtime", "agents"],
-      "additionalProperties": false
-    },
-    "DaemonSessionsPage": {
-      "description": "The answer of GET /v1/sessions.",
-      "type": "object",
-      "properties": { "sessions": { "type": "array", "items": { "$ref": "#/$defs/DaemonSession" } } },
-      "required": ["sessions"],
-      "additionalProperties": false
+      "enum": [
+        "question",
+        "permission",
+        "turnEnd",
+        "interrupted",
+        "error",
+        "monitoring"
+      ]
     },
     "SessionRow": {
+      "additionalProperties": false,
       "description": "One row of session.list.",
-      "type": "object",
       "properties": {
-        "machine": { "$ref": "#/$defs/MachineName" },
-        "id": { "$ref": "#/$defs/DaemonSession/properties/id" },
-        "key": { "description": "The item key, when OverSire knows it.", "type": "string" },
-        "kind": { "description": "The start of the session key: work, plan, enhance or groom. Open set.", "type": "string" },
-        "title": { "description": "The title of the item, else the first line of the last prompt.", "type": "string" },
-        "local": { "description": "On the machine of the caller.", "type": "boolean" },
-        "agent": { "$ref": "#/$defs/DaemonSession/properties/harness" },
-        "runtime": { "$ref": "#/$defs/DaemonSession/properties/runtime" },
-        "account": { "$ref": "#/$defs/DaemonSession/properties/account" },
-        "view": { "$ref": "#/$defs/SessionView" },
-        "state": { "description": "A SessionPhase, or needsInput for a session that waits for an answer.", "type": "string" },
-        "since": { "description": "The start of the current state.", "$ref": "#/$defs/Date" },
-        "repo": { "type": "string" },
-        "branch": { "type": "string" },
-        "workspace": { "type": "string" },
-        "message": { "description": "The start of the last agent message.", "type": "string" },
-        "auto": { "$ref": "#/$defs/SessionAuto" },
-        "limit": { "$ref": "#/$defs/SessionLimit" }
+        "account": {
+          "$ref": "#/$defs/DaemonSession/properties/account"
+        },
+        "agent": {
+          "$ref": "#/$defs/DaemonSession/properties/harness"
+        },
+        "auto": {
+          "$ref": "#/$defs/SessionAuto"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/DaemonSession/properties/id"
+        },
+        "key": {
+          "description": "The item key, when OverSire knows it.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "The start of the session key: work, plan, enhance or groom. Open set.",
+          "type": "string"
+        },
+        "limit": {
+          "$ref": "#/$defs/SessionLimit"
+        },
+        "local": {
+          "description": "On the machine of the caller.",
+          "type": "boolean"
+        },
+        "machine": {
+          "$ref": "#/$defs/MachineName"
+        },
+        "message": {
+          "description": "The start of the last agent message.",
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "runtime": {
+          "$ref": "#/$defs/DaemonSession/properties/runtime"
+        },
+        "since": {
+          "$ref": "#/$defs/Date",
+          "description": "The start of the current state."
+        },
+        "state": {
+          "description": "A SessionPhase, or needsInput for a session that waits for an answer.",
+          "type": "string"
+        },
+        "title": {
+          "description": "The title of the item, else the first line of the last prompt.",
+          "type": "string"
+        },
+        "view": {
+          "$ref": "#/$defs/SessionView"
+        },
+        "workspace": {
+          "type": "string"
+        }
       },
-      "required": ["machine", "id", "local", "agent", "runtime", "state", "since"],
-      "additionalProperties": false
+      "required": [
+        "machine",
+        "id",
+        "local",
+        "agent",
+        "runtime",
+        "state",
+        "since"
+      ],
+      "type": "object"
     },
     "SessionSummary": {
+      "additionalProperties": false,
       "description": "The AI summary of a session: GET and POST /v1/sessions/{id}/summary. The machine of the session keeps it.",
-      "type": "object",
       "properties": {
-        "done": { "type": "array", "items": { "type": "string" } },
-        "files": { "type": "array", "items": { "type": "string" } },
-        "decisions": { "type": "array", "items": { "type": "string" } },
-        "questions": { "type": "array", "items": { "type": "string" } },
-        "at": { "description": "The time of the summary.", "$ref": "#/$defs/Date" }
-      },
-      "required": ["done", "files", "decisions", "questions", "at"],
-      "additionalProperties": false
-    },
-    "OfflineMachine": {
-      "description": "A machine of the group that did not answer.",
-      "type": "object",
-      "properties": {
-        "machine": { "$ref": "#/$defs/MachineName" },
-        "lastSeen": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["machine"],
-      "additionalProperties": false
-    },
-    "MachineSessions": {
-      "description": "The data of session.list: the sessions of each machine of the group.",
-      "type": "object",
-      "properties": {
-        "sessions": { "type": "array", "items": { "$ref": "#/$defs/SessionRow" } },
-        "offline": { "type": "array", "items": { "$ref": "#/$defs/OfflineMachine" } }
-      },
-      "required": ["sessions"],
-      "additionalProperties": false
-    },
-    "EventsPage": {
-      "description": "The answer of GET /v1/events?after=<seq>, on the cloud hub and on a daemon. The app reads it as CloudEventsPage.",
-      "type": "object",
-      "properties": {
-        "events": { "type": "array", "items": { "$ref": "provider-event.json" } },
-        "head": { "description": "The newest seq.", "type": "integer", "minimum": 0 },
-        "next": { "description": "The after value of the next call.", "type": "integer", "minimum": 0 },
-        "more": { "type": "boolean" },
-        "truncated": { "description": "The log lost events after the after value. The reader does a full read.", "type": "boolean" }
-      },
-      "required": ["events", "head", "next", "more", "truncated"],
-      "additionalProperties": false
-    },
-    "HookEnv": {
-      "description": "The environment of the agent process. The oversire hook command sends it with each hook call.",
-      "type": "object",
-      "properties": {
-        "paneKey": { "description": "The Orca pane key <tabId>:<leafId>.", "type": "string" },
-        "tabId": { "type": "string" },
-        "worktreeId": { "description": "The Orca worktreeId.", "type": "string" },
-        "terminalHandle": { "description": "The Orca terminal handle (term_…).", "type": "string" },
-        "worktreePath": { "type": "string" },
-        "pwd": { "type": "string" },
-        "ppid": { "description": "The parent process id of the hook command.", "type": "integer" },
-        "oversireSession": { "description": "The session id of the oversire runtime (s-…).", "type": "string" }
-      },
-      "additionalProperties": false
-    },
-    "HarnessHooks": {
-      "description": "The hook state of one harness on the machine. untrusted: Codex did not approve the hooks yet.",
-      "type": "object",
-      "properties": {
-        "name": { "type": "string", "minLength": 1 },
-        "hooks": { "enum": ["installed", "missing", "untrusted", "outdated", "unsupported"] },
-        "problem": { "type": "string", "description": "Open set. exe-missing: a hook calls a binary that is missing or not executable (hooks is then outdated). stale: sessions of the harness ran, but no hook call came for 15 min. removed: the user removed these hooks; the daemon does not install them again." },
-        "exe": { "type": "string", "description": "The missing binary, with problem exe-missing." },
-        "lastCall": { "$ref": "#/$defs/Date", "description": "The last hook call of the harness that this daemon got." }
-      },
-      "required": ["name", "hooks"],
-      "additionalProperties": false
-    },
-    "HookSettings": {
-      "description": "The hook switches of one machine, the body of GET and PUT /v1/hooks/settings (loopback only). ciRedirect: the hooks refuse gh and glab CI polls and name the oversire ci command. verifyRedirect: the hooks refuse test commands and name the oversire verify command. An old daemon gives no verifyRedirect.",
-      "type": "object",
-      "properties": {
-        "ciRedirect": { "type": "boolean" },
-        "verifyRedirect": { "type": "boolean" }
-      },
-      "required": ["ciRedirect"],
-      "additionalProperties": false
-    },
-    "DaemonInfo": {
-      "description": "The answer of GET /v1/whoami on a daemon. device is set only on a call with a credential. group is absent before the machine has a group.",
-      "type": "object",
-      "properties": {
-        "machine": { "$ref": "#/$defs/MachineName" },
-        "version": { "type": "string" },
-        "contract": { "description": "The x-oversire-schema number of daemon.json.", "type": "integer" },
-        "roles": { "type": "array", "items": { "$ref": "#/$defs/DaemonRole" } },
-        "runtimes": { "type": "array", "items": { "$ref": "refs.json#/$defs/ProviderID" } },
-        "harnesses": { "type": "array", "items": { "$ref": "#/$defs/HarnessHooks" } },
-        "group": { "description": "The group id.", "type": "string" },
-        "home": { "description": "The home machine of the group.", "$ref": "#/$defs/MachineName" },
-        "device": { "description": "The device id of the credential of the call.", "type": "string" },
-        "update": { "$ref": "#/$defs/UpdateStatus" },
-        "features": { "description": "The features of this daemon version. Open set: launch-env (LaunchRequest.env on the session), agent-secrets (the /v1/agent-secrets routes and LaunchRequest.envSecrets), mirror (the /v1/mirror routes, mirror.json), mirror-ci (the mirror kinds ciJobs, ciChecks, ciState and the with=ci filter, mirror.json), ci (the /v1/ci routes, ci.json), ci-history (the mirror kind ciHistory, mirror.json), verify-findings (the /v1/verify/findings routes and the frame verifyFinding, verify-finding.json), verify-findings-ai (POST /v1/verify/findings/ai and GET /v1/verify/note, verify-findings-ai.json), ci-actions (the ci.rerun, ci.rerunJob, ci.cancel, ci.dispatch and ci.approve actions), ci-redirect (the /v1/hooks/settings routes, HookSettings), verify (the /v1/verify routes and verifyRedirect, verify-run.json), verify-placement (GET and PUT /v1/verify/placement, VerifyClaimAnswer.placement and the frame verifyPlacement, verify-run.json), links (the routes /go/ and /v1/open, and the frame openRoute, link.json), test-maps (the /v1/test-maps routes, /v1/verify/settings, /v1/verify/unit-passes and the frame testMap, test-map.json), cloud-alerts (POST /v1/alerts/link and DaemonInfo.alerts, alerts.json), agent-accounts (the /v1/agent-accounts routes, agent-account.json), approvals (the /v1/approvals routes, approvals.json), arbor (DaemonInfo.arbor and the /v1/arbor routes, arbor.json), keep-going (KeepGoingPlan, SessionAuto, POST /v1/questions/{id}/hold and PUT /v1/sessions/{id}/keep-going, approvals.json), usage (the /v1/usage routes: GET /v1/usage, GET and POST /v1/usage/rows, token-usage.json), agent-defs (the fields account, mode and flags of AgentDef, the collection agent-accounts, the /v1/agents routes, the /v1/agent-accounts/{id} routes and LaunchRequest.definedAccount, agents.json), prices (the collections rate-cards and agent-prices, the /v1/prices routes, /v1/agent-accounts/{id}/price, and cost=1 on GET /v1/usage, prices.json), cli-clients (the device kind cli, the loopback routes for a cli credential on Tailscale, POST /v1/group/leave and GET /v1/group?devices=all), usage-limit (the phase limited, DaemonSession.limit, ?schema=3 on the session routes, POST /v1/sessions/{id}/resume, afterLimit settings), launch-tabs (LaunchRequest.tab and workDir; RunbookStart.place, tab and workDir), actions (the /v1/actions routes, app-call.json).", "type": "array", "items": { "type": "string", "minLength": 1 } },
-        "listen": {
-          "type": "object",
-          "properties": {
-            "loopback": { "description": "host:port", "type": "string" },
-            "tailscale": { "description": "host:port", "type": "string" },
-            "web": { "description": "The base of the web links (link.json), for example http://mbp.tail1234.ts.net:7690.", "type": "string" }
-          },
-          "required": ["loopback"],
-          "additionalProperties": false
+        "at": {
+          "$ref": "#/$defs/Date",
+          "description": "The time of the summary."
         },
-        "alerts": { "description": "The cloud alert state of this daemon. Absent on an old daemon.", "$ref": "alerts.json#/$defs/DaemonAlerts" },
-        "arbor": { "description": "The Arbor hub of this machine. Absent on an old daemon.", "$ref": "arbor.json#/$defs/ArborInfo" },
-        "os": { "description": "The OS of the machine: darwin, linux or windows. A windows machine cannot be the home. Absent on an old daemon.", "type": "string" }
-      },
-      "required": ["machine", "version", "contract", "roles", "runtimes", "harnesses", "listen"],
-      "additionalProperties": false
-    },
-    "GroupMember": {
-      "description": "One machine (daemon) of the group.",
-      "type": "object",
-      "properties": {
-        "machine": { "$ref": "#/$defs/MachineName" },
-        "host": { "description": "The host name.", "type": "string" },
-        "addrs": { "description": "The addresses that other members dial, for example Tailscale addresses.", "type": "array", "items": { "type": "string" } },
-        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
-        "roles": { "type": "array", "items": { "$ref": "#/$defs/DaemonRole" } },
-        "joinedAt": { "$ref": "#/$defs/Date" },
-        "lastSeen": { "$ref": "#/$defs/Date" },
-        "version": { "description": "The CLI version of the member. Each member writes its own entry.", "type": "string" }
-      },
-      "required": ["machine", "host", "addrs", "port", "roles", "joinedAt"],
-      "additionalProperties": false
-    },
-    "UpdateStatus": {
-      "description": "The last self-update check of a daemon. Absent before the first check, and on a dev build.",
-      "type": "object",
-      "properties": {
-        "checkedAt": { "$ref": "#/$defs/Date" },
-        "latest": { "description": "The version of the latest release.", "type": "string" },
-        "installed": { "description": "The version that the check installed. The daemon restarts with it.", "type": "string" },
-        "error": { "description": "Why the check or the install failed, and what to do.", "type": "string" },
-        "fix": { "description": "What fixes the failure. Open set: move (the folder of the binary is not writable; move the install to ~/.local/bin).", "type": "string" }
-      },
-      "required": ["checkedAt"],
-      "additionalProperties": false
-    },
-    "DeviceKind": { "description": "daemon: a machine of the group. app: an app on a machine without a daemon. cli: an oversire CLI with no daemon on its machine. It has the rights of loopback on the daemons of the group, except the host-only routes. web: a paired browser (web.json). It has no group credential.", "enum": ["daemon", "app", "cli", "web"] },
-    "GroupDevice": {
-      "description": "One credential holder.",
-      "type": "object",
-      "properties": {
-        "deviceId": { "type": "string", "minLength": 1 },
-        "name": { "type": "string" },
-        "kind": { "$ref": "#/$defs/DeviceKind" },
-        "machine": { "$ref": "#/$defs/MachineName" },
-        "issuedBy": { "description": "The member that issued the credential.", "$ref": "#/$defs/MachineName" },
-        "issuedAt": { "$ref": "#/$defs/Date" },
-        "lastSeen": { "description": "The last call of the device with its credential to this daemon. Absent: no call yet, or an old daemon.", "$ref": "#/$defs/Date" }
-      },
-      "required": ["deviceId", "name", "kind", "machine", "issuedBy", "issuedAt"],
-      "additionalProperties": false
-    },
-    "Group": {
-      "description": "The My machines group. It never holds the secret. Only a JoinResult holds it.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "name": { "type": "string" },
-        "home": { "description": "The member that keeps the home store.", "$ref": "#/$defs/MachineName" },
-        "version": { "description": "Increases on each change.", "type": "integer", "minimum": 1 },
-        "homeEpoch": { "description": "Increases at each change of the home. In a merge, the roster with the higher homeEpoch gives home and homeEpoch. Thus an old home that comes back does not set its stale home again. Absent means 0.", "type": "integer", "minimum": 0, "default": 0 },
-        "members": { "type": "array", "items": { "$ref": "#/$defs/GroupMember" } },
-        "devices": { "type": "array", "items": { "$ref": "#/$defs/GroupDevice" } },
-        "revoked": { "description": "The revoked device ids.", "type": "array", "items": { "type": "string" } },
-        "removed": {
-          "description": "The removed members.",
-          "type": "array",
+        "decisions": {
           "items": {
-            "type": "object",
-            "properties": { "machine": { "$ref": "#/$defs/MachineName" }, "at": { "$ref": "#/$defs/Date" } },
-            "required": ["machine", "at"],
-            "additionalProperties": false
-          }
-        },
-        "cloud": {
-          "description": "The cloud hub of the group, when the group uses one.",
-          "type": "object",
-          "properties": {
-            "hub": { "description": "The hub URL.", "type": "string", "minLength": 1 },
-            "account": { "description": "The OverSire account id.", "type": "string", "minLength": 1 }
+            "type": "string"
           },
-          "required": ["hub", "account"],
-          "additionalProperties": false
+          "type": "array"
+        },
+        "done": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "questions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
-      "required": ["id", "name", "home", "version", "members", "devices", "revoked", "removed"],
-      "additionalProperties": false
+      "required": [
+        "done",
+        "files",
+        "decisions",
+        "questions",
+        "at"
+      ],
+      "type": "object"
     },
-    "GroupInvite": {
-      "description": "A join code that a member made.",
-      "type": "object",
-      "properties": {
-        "code": { "type": "string", "minLength": 1 },
-        "via": { "description": "The member that made the code.", "$ref": "#/$defs/MachineName" },
-        "expiresAt": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["code", "via", "expiresAt"],
-      "additionalProperties": false
-    },
-    "JoinRequest": {
-      "description": "The body of POST /v1/group/join and POST /v1/group/requests. code is absent for a request that waits for approval.",
-      "type": "object",
-      "properties": {
-        "code": { "type": "string", "minLength": 1 },
-        "machine": { "$ref": "#/$defs/MachineName" },
-        "host": { "type": "string" },
-        "addrs": { "type": "array", "items": { "type": "string" } },
-        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
-        "roles": { "type": "array", "items": { "$ref": "#/$defs/DaemonRole" } },
-        "kind": { "$ref": "#/$defs/DeviceKind" },
-        "nonce": { "description": "16 hex characters.", "type": "string", "pattern": "^[0-9a-f]{16}$" }
-      },
-      "required": ["machine", "host", "kind", "nonce"],
-      "additionalProperties": false
-    },
-    "JoinPending": {
-      "description": "The answer of a join request that waits for approval. Both sides show confirm.",
-      "type": "object",
-      "properties": {
-        "request": { "type": "string", "minLength": 1 },
-        "confirm": { "type": "string", "minLength": 1 },
-        "expiresAt": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["request", "confirm", "expiresAt"],
-      "additionalProperties": false
-    },
-    "DeviceCredential": {
-      "description": "The token is opaque to clients.",
-      "type": "object",
-      "properties": {
-        "deviceId": { "type": "string", "minLength": 1 },
-        "token": { "type": "string", "minLength": 1 }
-      },
-      "required": ["deviceId", "token"],
-      "additionalProperties": false
-    },
-    "JoinResult": {
-      "description": "The answer of an accepted join. Only a result for kind daemon holds the secret.",
-      "type": "object",
-      "properties": {
-        "group": { "$ref": "#/$defs/Group" },
-        "secret": { "description": "Base64 of 32 bytes.", "type": "string" },
-        "credential": { "$ref": "#/$defs/DeviceCredential" }
-      },
-      "required": ["group", "credential"],
-      "additionalProperties": false
-    },
-    "DaemonQuestionItem": {
-      "description": "The same shape as RunnerQuestionItem (work-order.json), plus the kind approve. An approve item has the options Allow and Deny.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "header": { "type": "string" },
-        "text": { "type": "string", "maxLength": 2000 },
-        "why": { "type": "string" },
-        "kind": { "enum": ["single", "multi", "free", "approve"] },
-        "options": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": { "label": { "type": "string", "minLength": 1 }, "detail": { "type": "string" } },
-            "required": ["label"],
-            "additionalProperties": false
-          }
-        },
-        "allowsOther": { "type": "boolean" }
-      },
-      "required": ["id", "text", "kind", "options", "allowsOther"],
-      "additionalProperties": false
-    },
-    "KeepGoingPlan": {
-      "description": "The Keep going plan of one open question. planned: the daemon answers at answerAt. held: the user pressed Wait for me. stopped: the limit of replies in a row is reached. skipped: Keep going does not answer this question, see reason.",
-      "type": "object",
-      "properties": {
-        "state": { "enum": ["planned", "held", "stopped", "skipped"] },
-        "answerAt": { "description": "Only with planned.", "$ref": "#/$defs/Date" },
-        "reply": { "description": "The text that the daemon sends.", "type": "string" },
-        "inRow": { "description": "The replies in a row before this question.", "type": "integer", "minimum": 0 },
-        "limit": { "description": "The limit of replies in a row. 0: no limit.", "type": "integer", "minimum": 0 },
-        "reason": { "description": "Why Keep going does not answer. Open set: notGoOn, choice, options, inquiry, notAnswerable, held, limit, failed. inquiry: the last prompt of the user was a question, so the offer at the end is a new proposal. A reader keeps a value that it does not know.", "type": "string", "minLength": 1 }
-      },
-      "required": ["state"],
-      "additionalProperties": false
-    },
-    "DaemonQuestion": {
-      "description": "One open pause of a session. The fields match SessionQuestion of the app.",
-      "type": "object",
-      "properties": {
-        "id": { "description": "Stable for one pause: form:<tool_use_id>, form:<session>:<page hash>, turn:<session>:<stateSince ms> or wait:<session>:<stateSince ms>.", "type": "string", "minLength": 1 },
-        "session": { "description": "The DaemonSession id.", "type": "string", "minLength": 1 },
-        "terminal": { "description": "The Orca terminal handle.", "type": "string" },
-        "harness": { "type": "string", "minLength": 1 },
-        "via": { "description": "The same values as SessionQuestion.Via. askReply: an ask of an old Enhance worker (before OVERSIRE-322). The daemon does not send it now.", "enum": ["form", "permission", "turn", "waiting", "askReply"] },
-        "items": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/DaemonQuestionItem" } },
-        "answerable": { "description": "False for waiting, and for a session with no terminal.", "type": "boolean" },
-        "source": { "description": "Where the items came from. mail: an ask of an old Enhance worker. The daemon does not send it now.", "enum": ["hook", "screen", "transcript", "mail"] },
-        "askedAt": { "description": "The start of the pause.", "$ref": "#/$defs/Date" },
-        "expiresAt": { "description": "Permissions only.", "$ref": "#/$defs/Date" },
-        "keepGoing": { "description": "What Keep going does with this question (approvals.json). Absent: Keep going is off, or the daemon has no plan.", "$ref": "#/$defs/KeepGoingPlan" }
-      },
-      "required": ["id", "session", "harness", "via", "items", "answerable", "source", "askedAt"],
-      "additionalProperties": false
-    },
-    "QuestionView": {
-      "description": "A DaemonQuestion with its state. sending: an answer is typed now. raced: the answer came after another one. gone: the session ended with no answer.",
-      "type": "object",
-      "properties": {
-        "id": { "$ref": "#/$defs/DaemonQuestion/properties/id" },
-        "session": { "$ref": "#/$defs/DaemonQuestion/properties/session" },
-        "terminal": { "$ref": "#/$defs/DaemonQuestion/properties/terminal" },
-        "harness": { "$ref": "#/$defs/DaemonQuestion/properties/harness" },
-        "via": { "$ref": "#/$defs/DaemonQuestion/properties/via" },
-        "items": { "$ref": "#/$defs/DaemonQuestion/properties/items" },
-        "answerable": { "$ref": "#/$defs/DaemonQuestion/properties/answerable" },
-        "source": { "$ref": "#/$defs/DaemonQuestion/properties/source" },
-        "askedAt": { "$ref": "#/$defs/DaemonQuestion/properties/askedAt" },
-        "expiresAt": { "$ref": "#/$defs/DaemonQuestion/properties/expiresAt" },
-        "keepGoing": { "$ref": "#/$defs/DaemonQuestion/properties/keepGoing" },
-        "state": { "enum": ["open", "sending", "answered", "raced", "gone"] },
-        "dismissed": { "description": "The user hid the question. The agent still waits.", "type": "boolean" }
-      },
-      "required": ["id", "session", "harness", "via", "items", "answerable", "source", "askedAt", "state", "dismissed"],
-      "additionalProperties": false
-    },
-    "DaemonQuestionsPage": {
-      "description": "The answer of GET /v1/questions. With all=1 each row is a QuestionView.",
-      "type": "object",
-      "properties": { "questions": { "type": "array", "items": { "$ref": "#/$defs/DaemonQuestion" } } },
-      "required": ["questions"],
-      "additionalProperties": false
-    },
-    "QuestionRowItem": {
-      "description": "An item of a QuestionRow. options has the labels. details has one text for each option.",
-      "type": "object",
-      "properties": {
-        "id": { "$ref": "#/$defs/DaemonQuestionItem/properties/id" },
-        "text": { "$ref": "#/$defs/DaemonQuestionItem/properties/text" },
-        "kind": { "$ref": "#/$defs/DaemonQuestionItem/properties/kind" },
-        "options": { "type": "array", "items": { "type": "string" } },
-        "allowsOther": { "type": "boolean" },
-        "header": { "type": "string" },
-        "why": { "type": "string" },
-        "details": { "type": "array", "items": { "type": "string" } }
-      },
-      "required": ["id", "text", "kind", "options", "allowsOther"],
-      "additionalProperties": false
-    },
-    "QuestionRow": {
-      "description": "One row of question.list. id is daemon:<machine>:<the id on that machine>.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "machine": { "$ref": "#/$defs/MachineName" },
-        "session": { "$ref": "#/$defs/DaemonQuestion/properties/session" },
-        "harness": { "$ref": "#/$defs/DaemonQuestion/properties/harness" },
-        "key": { "description": "The item key. null: not known.", "type": ["string", "null"] },
-        "state": { "$ref": "#/$defs/QuestionView/properties/state" },
-        "via": { "$ref": "#/$defs/DaemonQuestion/properties/via" },
-        "answerable": { "$ref": "#/$defs/DaemonQuestion/properties/answerable" },
-        "askedAt": { "$ref": "#/$defs/DaemonQuestion/properties/askedAt" },
-        "expiresAt": { "$ref": "#/$defs/DaemonQuestion/properties/expiresAt" },
-        "keepGoing": { "$ref": "#/$defs/DaemonQuestion/properties/keepGoing" },
-        "items": { "type": "array", "items": { "$ref": "#/$defs/QuestionRowItem" } }
-      },
-      "required": ["id", "machine", "session", "harness", "key", "state", "via", "answerable", "askedAt", "items"],
-      "additionalProperties": false
-    },
-    "DaemonAnswerResult": {
-      "description": "The answer of POST /v1/questions/{id}/answer. The body of the call is a RunnerAnswer (work-order.json).",
-      "type": "object",
-      "properties": {
-        "result": { "enum": ["sent", "alreadyAnswered", "gone", "error"] },
-        "code": { "description": "With error. Open set, for example form_changed.", "type": "string" },
-        "message": { "description": "With error. Text for the user.", "type": "string" }
-      },
-      "required": ["result"],
-      "additionalProperties": false
-    },
-    "SessionAsk": {
-      "description": "The body of POST /v1/sessions/{id}/ask (Member). The daemon sends the text to the session and waits for the end of the turn.",
-      "type": "object",
-      "properties": {
-        "text": { "type": "string", "minLength": 1, "maxLength": 8000 },
-        "timeoutSec": { "description": "Default 180, at most 600.", "type": "integer", "minimum": 1, "maximum": 600 },
-        "readOnly": { "description": "Default true. The daemon adds one line to the text: Answer only. Do not change files.", "type": "boolean" }
-      },
-      "required": ["text"],
-      "additionalProperties": false
-    },
-    "SessionHandover": {
-      "description": "The body of POST /v1/sessions/{id}/handover (Member), for a runtime with the capability sessionHandover. The daemon moves the session to the view at the end of the current turn. A move to chat waits until the user quits the agent CLI in the terminal. HTTP 202: the move started, and the session gets the new view. HTTP 409: the session has ended, has no harness session yet, or moves now. HTTP 501: the runtime cannot move the session.",
-      "type": "object",
-      "properties": { "view": { "$ref": "#/$defs/SessionView" } },
-      "required": ["view"],
-      "additionalProperties": false
-    },
-    "SessionAskReply": {
-      "description": "The answer of POST /v1/sessions/{id}/ask. HTTP 200 has reply. HTTP 409 (a turn is active and the session takes no steering) and 504 (timeout) have error and screenTail.",
-      "type": "object",
-      "properties": {
-        "reply": { "description": "The last agent message of the turn.", "type": "string", "maxLength": 16000 },
-        "turnEndedAt": { "$ref": "#/$defs/Date" },
-        "screenTail": { "description": "The last lines of the screen, when the runtime has a screen.", "type": "string", "maxLength": 8000 },
-        "error": { "description": "With 409 and 504. Open set: busy, timeout.", "type": "string" },
-        "message": { "description": "With error. Text for the user.", "type": "string" }
-      },
-      "additionalProperties": false
-    },
-    "DaemonRuntime": {
-      "description": "One agent runtime on the machine. The daemon talks only to the runtimes of its own machine.",
-      "type": "object",
-      "properties": {
-        "id": { "description": "orca or oversire. Open set.", "type": "string", "minLength": 1 },
-        "name": { "description": "Text for the user, for example Orca.", "type": "string", "minLength": 1 },
-        "installed": { "description": "The daemon found the runtime program.", "type": "boolean" },
-        "reachable": { "description": "The runtime answered its last status call.", "type": "boolean" },
-        "version": { "type": "string" },
-        "error": { "description": "Why the runtime is not reachable. Text for the user.", "type": "string" },
-        "capabilities": { "description": "The same raw values as Capability of the app, for example sessionInput, reveal, hostFiles. sessionStream: GET /v1/sessions/{id}/stream works for the sessions of this runtime. sessionKey: a start with a key gives the live session of the key. sessionHandover: POST /v1/sessions/{id}/handover works. agentKinds: GET /v1/runtimes/{id}/agents lists the agent kinds of the runtime, and a start with runtimeAgent names one. Open set.", "type": "array", "items": { "type": "string", "minLength": 1 } },
-        "stream": { "$ref": "#/$defs/RuntimeStream" }
-      },
-      "required": ["id", "name", "installed", "reachable", "capabilities"],
-      "additionalProperties": false
-    },
-    "RuntimeStream": {
-      "description": "The state of the live session stream of a runtime. live: live bytes. pairing: the daemon connects to the runtime now. textOnly: the daemon reads the screen as text, reason tells why. POST /v1/runtimes/{id}/retry (Member) connects again and gives the DaemonRuntime. POST /v1/runtimes/{id}/pair (Member, body RuntimePair) keeps a pairing link and DELETE forgets it. Both give the DaemonRuntime. HTTP 400: the link did not pair. HTTP 501: the runtime takes no link.",
-      "type": "object",
-      "properties": {
-        "state": { "enum": ["live", "pairing", "textOnly"] },
-        "reason": { "description": "Text for the user, for example Orca 1.3.9 is older than 1.4.200.", "type": "string" },
-        "pairable": { "description": "The runtime takes a pairing link from the user.", "type": "boolean" },
-        "paired": { "description": "The daemon keeps a pairing link.", "type": "boolean" }
-      },
-      "required": ["state"],
-      "additionalProperties": false
-    },
-    "RuntimePair": {
-      "description": "The body of POST /v1/runtimes/{id}/pair (Member). The link holds a device token: do not log it.",
-      "type": "object",
-      "properties": { "link": { "description": "For Orca: the runtime pairing link from Orca › Settings.", "type": "string", "minLength": 1 } },
-      "required": ["link"],
-      "additionalProperties": false
-    },
-    "DaemonRuntimesPage": {
-      "description": "The answer of GET /v1/runtimes (Member).",
-      "type": "object",
-      "properties": { "runtimes": { "type": "array", "items": { "$ref": "#/$defs/DaemonRuntime" } } },
-      "required": ["runtimes"],
-      "additionalProperties": false
-    },
-    "DaemonRepo": {
-      "description": "One repo that a runtime knows.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "runtime": { "type": "string", "minLength": 1 },
-        "name": { "type": "string", "minLength": 1 },
-        "path": { "type": "string", "minLength": 1 },
-        "folder": { "description": "A plain folder, not a git repo.", "type": "boolean" }
-      },
-      "required": ["id", "runtime", "name", "path", "folder"],
-      "additionalProperties": false
-    },
-    "DaemonReposPage": {
-      "description": "The answer of GET /v1/repos (Member).",
-      "type": "object",
-      "properties": { "repos": { "type": "array", "items": { "$ref": "#/$defs/DaemonRepo" } } },
-      "required": ["repos"],
-      "additionalProperties": false
-    },
-    "DaemonTerminal": {
-      "description": "One terminal of a workspace. A terminal can hold an agent session.",
-      "type": "object",
-      "properties": {
-        "id": { "description": "The terminal handle (Orca term_…).", "type": "string", "minLength": 1 },
-        "title": { "type": "string" },
-        "session": { "description": "The DaemonSession id of the terminal (Orca: the pane key).", "type": "string" },
-        "orphaned": { "description": "The terminal has no live process.", "type": "boolean" }
-      },
-      "required": ["id", "title", "orphaned"],
-      "additionalProperties": false
-    },
-    "DaemonWorkspace": {
-      "description": "One runtime workspace: an Orca card, a worktree of the oversire runtime.",
-      "type": "object",
-      "properties": {
-        "id": { "description": "The workspace id of the runtime (Orca worktreeId).", "type": "string", "minLength": 1 },
-        "runtime": { "type": "string", "minLength": 1 },
-        "repo": { "description": "The repo name.", "type": "string" },
-        "path": { "type": "string", "minLength": 1 },
-        "name": { "type": "string" },
-        "comment": { "type": "string" },
-        "kind": { "description": "worktree: a git worktree of its own. folder: a card on a shared folder. main: the main checkout of a repo.", "enum": ["worktree", "folder", "main"] },
-        "branch": { "type": "string" },
-        "liveTerminals": { "type": "integer", "minimum": 0 },
-        "lastActivity": { "$ref": "#/$defs/Date" },
-        "terminals": { "type": "array", "items": { "$ref": "#/$defs/DaemonTerminal" } }
-      },
-      "required": ["id", "runtime", "path", "kind", "liveTerminals", "lastActivity"],
-      "additionalProperties": false
-    },
-    "DaemonWorkspacesPage": {
-      "description": "The answer of GET /v1/workspaces (Member). A runtime that does not answer is in errors, not in workspaces.",
-      "type": "object",
-      "properties": {
-        "workspaces": { "type": "array", "items": { "$ref": "#/$defs/DaemonWorkspace" } },
-        "errors": { "description": "Runtime id to error text.", "type": "object", "additionalProperties": { "type": "string" } }
-      },
-      "required": ["workspaces"],
-      "additionalProperties": false
-    },
-    "WorkspaceRemove": {
-      "description": "The body of DELETE /v1/workspaces/{id} (Member).",
-      "type": "object",
-      "properties": {
-        "runtime": { "type": "string", "minLength": 1 },
-        "force": { "description": "Remove a workspace with changes that are not committed.", "type": "boolean" },
-        "runHooks": { "description": "Run the archive hooks of the runtime.", "type": "boolean" }
-      },
-      "required": ["runtime", "force", "runHooks"],
-      "additionalProperties": false
-    },
-    "WorkspaceRemoval": {
-      "description": "The answer of DELETE /v1/workspaces/{id}. HTTP 404: no runtime knows the workspace.",
-      "type": "object",
-      "properties": { "warning": { "description": "A note of the runtime, for example a kept branch or a failed hook.", "type": "string" } },
-      "additionalProperties": false
-    },
-    "WorkspaceFile": {
-      "type": "object",
-      "properties": {
-        "name": { "description": "A plain file name. No folder, no .. and no leading dot.", "type": "string", "minLength": 1, "maxLength": 255 },
-        "data": { "description": "Base64 of the file bytes.", "type": "string" }
-      },
-      "required": ["name", "data"],
-      "additionalProperties": false
-    },
-    "WorkspaceFiles": {
-      "description": "The body of POST /v1/files (Member). The daemon writes the files into a new folder of its own and gives their full paths. The client cannot choose the folder. At most 20 files and 25 MB.",
-      "type": "object",
-      "properties": { "files": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "$ref": "#/$defs/WorkspaceFile" } } },
-      "required": ["files"],
-      "additionalProperties": false
-    },
-    "WorkspaceFilesResult": {
-      "description": "The answer of POST /v1/files. The paths are in the order of the files.",
-      "type": "object",
-      "properties": { "paths": { "type": "array", "items": { "type": "string", "minLength": 1 } } },
-      "required": ["paths"],
-      "additionalProperties": false
-    },
-    "LeaseRequest": {
-      "description": "The body of POST /v1/leases/{name} (Member) on the home daemon. The app gets or renews the lease.",
-      "type": "object",
-      "properties": {
-        "holder": { "description": "The store device id of the app. It stays the same across launches.", "type": "string", "minLength": 1, "maxLength": 200 },
-        "holderName": { "description": "The machine name that the other apps show.", "type": "string", "minLength": 1, "maxLength": 200 },
-        "ttlSeconds": { "description": "The time limit of the lease.", "type": "integer", "minimum": 30, "maximum": 600 },
-        "take": { "description": "Ignored. Apps before OVERSIRE-1019 send it.", "type": "boolean" }
-      },
-      "required": ["holder", "holderName", "ttlSeconds"],
-      "additionalProperties": false
-    },
-    "Lease": {
-      "description": "A named lease on the home daemon: one holder until the time limit. The answer of POST and GET /v1/leases/{name}. HTTP 409 with a Lease: another holder has it. HTTP 409 with error and home: this daemon is not home. HTTP 403 with error and home: the caller is not the app on the home machine.",
-      "type": "object",
-      "properties": {
-        "name": { "description": "For example automations.", "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
-        "holder": { "type": "string", "minLength": 1, "maxLength": 200 },
-        "holderName": { "type": "string", "minLength": 1, "maxLength": 200 },
-        "epoch": { "description": "Increases at each new holder. A renew keeps it.", "type": "integer", "minimum": 1 },
-        "until": { "$ref": "#/$defs/Date" },
-        "reads": { "description": "daemon: the holder takes the vendor data from the home daemon. Absent: the holder reads the vendors.", "enum": ["daemon"] }
-      },
-      "required": ["name", "holder", "holderName", "epoch", "until"],
-      "additionalProperties": false
+    "SessionView": {
+      "description": "How a client shows a session. chat: the turns from agent-wire. terminal: the agent CLI in a terminal. Open set.",
+      "enum": [
+        "chat",
+        "terminal"
+      ]
     },
     "StateOwner": {
+      "additionalProperties": false,
       "description": "The answer of GET /v1/state-owner on the home: who has the state of the automatic work. daemon: the daemon owns it. app: an app holds the automations lease. none: the daemon waits for the app of the home, and text says so. On a Windows home, text says that Windows cannot be the home, and the daemon runs nothing. POST /v1/state-owner gives the state to the daemon: only the caller that can hold the lease, no agent, HTTP 409 while an app holds the lease.",
-      "type": "object",
       "properties": {
-        "owner": { "enum": ["daemon", "app", "none"] },
-        "text": { "type": "string", "minLength": 1 }
-      },
-      "required": ["owner"],
-      "additionalProperties": false
-    },
-    "AgentSecretSet": {
-      "description": "The body of PUT /v1/agent-secrets/{scope}/{agent}/{key} (Member) on the home daemon. The value goes only to the secret store of home. No route answers it back to an app.",
-      "type": "object",
-      "properties": { "value": { "type": "string", "minLength": 1, "maxLength": 8192 } },
-      "required": ["value"],
-      "additionalProperties": false
-    },
-    "AgentSecretKey": {
-      "description": "One secret on home, with no value.",
-      "type": "object",
-      "properties": {
-        "scope": { "description": "shared, the device id of the app of an agent of one Mac only, or account: a secret of a defined account.", "type": "string", "minLength": 1, "maxLength": 200 },
-        "agent": { "description": "The agent name. * is the env for all agents. With scope account: the account id (store.json AgentAccountDef id).", "type": "string", "minLength": 1, "maxLength": 200 },
-        "key": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "maxLength": 200 },
-        "setAt": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["scope", "agent", "key", "setAt"],
-      "additionalProperties": false
-    },
-    "AgentSecretList": {
-      "description": "The answer of GET /v1/agent-secrets (Member) on the home daemon: the keys, never the values.",
-      "type": "object",
-      "properties": { "secrets": { "type": "array", "items": { "$ref": "#/$defs/AgentSecretKey" } } },
-      "required": ["secrets"],
-      "additionalProperties": false
-    },
-    "AgentSecretResolve": {
-      "description": "The body of POST /v1/agent-secrets/resolve on the home daemon. Only a daemon credential of the group can call it. Home checks the runsOn list of each shared agent against machine.",
-      "type": "object",
-      "properties": {
-        "order": { "description": "The start key or the work order id, for the secret.resolved event.", "type": "string", "maxLength": 200 },
-        "machine": { "description": "The machine that starts the session.", "$ref": "#/$defs/MachineName" },
-        "account": { "description": "The defined account of the session (store.json AgentAccountDef id). Home adds the plain env and the secrets of the account to the answer, and checks its machines list against machine. A daemon of the group that talks to a home with no feature agent-defs does not send it.", "$ref": "store.json#/$defs/AgentAccountDefID" },
-        "refs": {
-          "description": "Env key to the secret, as in LaunchRequest.envSecrets. Empty is valid when account is set.",
-          "type": "object",
-          "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
-          "additionalProperties": { "$ref": "actions.json#/$defs/AgentSecretRef" },
-          "maxProperties": 64
-        }
-      },
-      "required": ["machine", "refs"],
-      "additionalProperties": false
-    },
-    "AgentSecretValues": {
-      "description": "The answer of POST /v1/agent-secrets/resolve: env key to value. The runner keeps it in memory only. HTTP 403: the machine is not on runsOn. HTTP 404: home has no value for a key (error names the key). HTTP 409 with home: this daemon is not home.",
-      "type": "object",
-      "properties": {
-        "env": {
-          "type": "object",
-          "additionalProperties": { "type": "string", "maxLength": 8192 }
-        }
-      },
-      "required": ["env"],
-      "additionalProperties": false
-    },
-    "WorktreeBindingsPage": {
-      "description": "The answer of GET /v1/worktree-bindings?key=&parent=&dir= on the home daemon.",
-      "type": "object",
-      "properties": { "bindings": { "type": "array", "items": { "$ref": "store.json#/$defs/WorktreeBinding" } } },
-      "required": ["bindings"],
-      "additionalProperties": false
-    },
-    "WorktreeGuess": {
-      "description": "The item that a worktree with no binding is likely for. The prompt text is not sent, only the guess.",
-      "type": "object",
-      "properties": {
-        "key": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9_-]*$", "minLength": 1, "maxLength": 60 },
-        "from": { "description": "Where the key was found.", "enum": ["cwd", "branch", "prompt"] }
-      },
-      "required": ["key", "from"],
-      "additionalProperties": false
-    },
-    "GroupWorktrees": {
-      "description": "The worktrees of each machine of the group and the worktree bindings (the action worktree.list). offline and tooOld: the machine gives no worktrees.",
-      "type": "object",
-      "properties": {
-        "machines": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "machine": { "$ref": "#/$defs/MachineName" },
-              "offline": { "type": "boolean" },
-              "tooOld": { "type": "boolean" },
-              "worktrees": { "type": "array", "items": { "$ref": "#/$defs/WorktreeInfo" } }
-            },
-            "required": ["machine", "worktrees"],
-            "additionalProperties": false
-          }
+        "owner": {
+          "enum": [
+            "daemon",
+            "app",
+            "none"
+          ]
         },
-        "bindings": { "type": "array", "items": { "$ref": "store.json#/$defs/WorktreeBinding" } }
+        "text": {
+          "minLength": 1,
+          "type": "string"
+        }
       },
-      "required": ["machines", "bindings"],
-      "additionalProperties": false
+      "required": [
+        "owner"
+      ],
+      "type": "object"
     },
-    "WorktreeInfo": {
-      "description": "One git worktree on the machine of the daemon.",
-      "type": "object",
+    "UpdateStatus": {
+      "additionalProperties": false,
+      "description": "The last self-update check of a daemon. Absent before the first check, and on a dev build.",
       "properties": {
-        "path": { "description": "The absolute folder of the worktree.", "type": "string", "minLength": 1 },
-        "repo": { "description": "The absolute folder of the main checkout.", "type": "string", "minLength": 1 },
-        "branch": { "description": "Empty for a detached HEAD.", "type": "string" },
-        "base": { "description": "The base branch that ahead counts from.", "type": "string" },
-        "uncommitted": { "description": "The number of changed files that are not committed.", "type": "integer", "minimum": 0 },
-        "ahead": { "description": "The number of commits that are not on base.", "type": "integer", "minimum": 0 },
-        "session": { "description": "The id of a live session in the folder.", "type": "string", "minLength": 1 },
-        "guess": { "$ref": "#/$defs/WorktreeGuess" }
+        "checkedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "error": {
+          "description": "Why the check or the install failed, and what to do.",
+          "type": "string"
+        },
+        "fix": {
+          "description": "What fixes the failure. Open set: move (the folder of the binary is not writable; move the install to ~/.local/bin).",
+          "type": "string"
+        },
+        "installed": {
+          "description": "The version that the check installed. The daemon restarts with it.",
+          "type": "string"
+        },
+        "latest": {
+          "description": "The version of the latest release.",
+          "type": "string"
+        }
       },
-      "required": ["path", "repo", "branch", "base", "uncommitted", "ahead"],
-      "additionalProperties": false
-    },
-    "WorktreesPage": {
-      "description": "The answer of GET /v1/worktrees?changed=1&dir=.",
-      "type": "object",
-      "properties": {
-        "worktrees": { "type": "array", "items": { "$ref": "#/$defs/WorktreeInfo" } },
-        "at": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["worktrees", "at"],
-      "additionalProperties": false
+      "required": [
+        "checkedAt"
+      ],
+      "type": "object"
     },
     "VendorProjectLink": {
+      "additionalProperties": false,
       "description": "The tracker account of a project identifier.",
-      "type": "object",
       "properties": {
-        "identifier": { "type": "string", "minLength": 1 },
-        "account": { "$ref": "refs.json#/$defs/AccountID" }
+        "account": {
+          "$ref": "refs.json#/$defs/AccountID"
+        },
+        "identifier": {
+          "minLength": 1,
+          "type": "string"
+        }
       },
-      "required": ["identifier", "account"],
-      "additionalProperties": false
+      "required": [
+        "identifier",
+        "account"
+      ],
+      "type": "object"
     },
-    "CleanupLine": {
-      "description": "One thing that a finished item left behind (the actions worktree.lines and worktree.remove). kind is an open set.",
-      "type": "object",
+    "WorkspaceFile": {
+      "additionalProperties": false,
       "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "kind": { "enum": ["pane", "session", "card", "worktree", "group", "localBranch", "remoteBranch", "pr"] },
-        "title": { "type": "string" },
-        "detail": { "type": "string" },
-        "safe": { "description": "The removal loses no work.", "type": "boolean" },
-        "removable": { "type": "boolean" },
-        "machine": { "$ref": "#/$defs/MachineName" },
-        "workspace": { "description": "The id for the runtime.", "type": "string" },
-        "folder": { "description": "A branch line: the main checkout.", "type": "string" },
-        "url": { "type": "string" }
+        "data": {
+          "description": "Base64 of the file bytes.",
+          "type": "string"
+        },
+        "name": {
+          "description": "A plain file name. No folder, no .. and no leading dot.",
+          "maxLength": 255,
+          "minLength": 1,
+          "type": "string"
+        }
       },
-      "required": ["id", "kind", "title", "detail", "safe", "removable"],
-      "additionalProperties": false
+      "required": [
+        "name",
+        "data"
+      ],
+      "type": "object"
     },
-    "NewSession": {
-      "description": "A session with no item (the action session.new). An empty machine is the sessions machine, an empty agent the agent of the project. files are paths that POST /v1/files of the daemon gave. intake makes an intake item first.",
-      "type": "object",
+    "WorkspaceFiles": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/files (Member). The daemon writes the files into a new folder of its own and gives their full paths. The client cannot choose the folder. At most 20 files and 25 MB.",
       "properties": {
-        "project": { "type": "string" },
-        "prompt": { "type": "string" },
-        "title": { "type": "string" },
-        "machine": { "type": "string" },
-        "agent": { "type": "string" },
-        "files": { "type": "array", "items": { "type": "string" } },
-        "intake": { "type": "boolean" }
+        "files": {
+          "items": {
+            "$ref": "#/$defs/WorkspaceFile"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "type": "array"
+        }
       },
-      "required": ["project"],
-      "additionalProperties": false
+      "required": [
+        "files"
+      ],
+      "type": "object"
     },
-    "SessionOptions": {
-      "description": "What a person can choose for a new session (the action session.options). machine is Run sessions on. intake is the default of the intake choice. maxBytes is the limit of the files of a session with no intake item.",
-      "type": "object",
+    "WorkspaceFilesResult": {
+      "additionalProperties": false,
+      "description": "The answer of POST /v1/files. The paths are in the order of the files.",
       "properties": {
-        "projects": { "type": "array", "items": { "$ref": "#/$defs/SessionProject" } },
-        "agents": { "type": "array", "items": { "type": "string" } },
-        "machines": { "type": "array", "items": { "$ref": "#/$defs/SessionMachine" } },
-        "machine": { "$ref": "#/$defs/MachineName" },
-        "intake": { "type": "boolean" },
-        "maxBytes": { "type": "integer", "minimum": 0 }
+        "paths": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        }
       },
-      "required": ["projects", "agents", "machines", "machine", "intake", "maxBytes"],
-      "additionalProperties": false
+      "required": [
+        "paths"
+      ],
+      "type": "object"
     },
-    "SessionProject": {
-      "description": "A tracked project. No folder: the project has none. intake: the tracker takes intake items.",
-      "type": "object",
+    "WorkspaceRemoval": {
+      "additionalProperties": false,
+      "description": "The answer of DELETE /v1/workspaces/{id}. HTTP 404: no runtime knows the workspace.",
       "properties": {
-        "key": { "type": "string", "minLength": 1 },
-        "name": { "type": "string" },
-        "folder": { "type": "string" },
-        "agent": { "type": "string" },
-        "intake": { "type": "boolean" }
+        "warning": {
+          "description": "A note of the runtime, for example a kept branch or a failed hook.",
+          "type": "string"
+        }
       },
-      "required": ["key", "name", "agent", "intake"],
-      "additionalProperties": false
+      "type": "object"
     },
-    "SessionMachine": {
-      "type": "object",
+    "WorkspaceRemove": {
+      "additionalProperties": false,
+      "description": "The body of DELETE /v1/workspaces/{id} (Member).",
       "properties": {
-        "id": { "$ref": "#/$defs/MachineName" },
-        "name": { "type": "string" },
-        "online": { "type": "boolean" }
+        "force": {
+          "description": "Remove a workspace with changes that are not committed.",
+          "type": "boolean"
+        },
+        "runHooks": {
+          "description": "Run the archive hooks of the runtime.",
+          "type": "boolean"
+        },
+        "runtime": {
+          "minLength": 1,
+          "type": "string"
+        }
       },
-      "required": ["id", "name", "online"],
-      "additionalProperties": false
+      "required": [
+        "runtime",
+        "force",
+        "runHooks"
+      ],
+      "type": "object"
+    },
+    "WorktreeBindingsPage": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/worktree-bindings?key=&parent=&dir= on the home daemon.",
+      "properties": {
+        "bindings": {
+          "items": {
+            "$ref": "store.json#/$defs/WorktreeBinding"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "bindings"
+      ],
+      "type": "object"
+    },
+    "WorktreeGuess": {
+      "additionalProperties": false,
+      "description": "The item that a worktree with no binding is likely for. The prompt text is not sent, only the guess.",
+      "properties": {
+        "from": {
+          "description": "Where the key was found.",
+          "enum": [
+            "cwd",
+            "branch",
+            "prompt"
+          ]
+        },
+        "key": {
+          "maxLength": 60,
+          "minLength": 1,
+          "pattern": "^[A-Z0-9][A-Z0-9_-]*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "from"
+      ],
+      "type": "object"
+    },
+    "WorktreeInfo": {
+      "additionalProperties": false,
+      "description": "One git worktree on the machine of the daemon.",
+      "properties": {
+        "ahead": {
+          "description": "The number of commits that are not on base.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "base": {
+          "description": "The base branch that ahead counts from.",
+          "type": "string"
+        },
+        "branch": {
+          "description": "Empty for a detached HEAD.",
+          "type": "string"
+        },
+        "guess": {
+          "$ref": "#/$defs/WorktreeGuess"
+        },
+        "path": {
+          "description": "The absolute folder of the worktree.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "repo": {
+          "description": "The absolute folder of the main checkout.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "session": {
+          "description": "The id of a live session in the folder.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "uncommitted": {
+          "description": "The number of changed files that are not committed.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "repo",
+        "branch",
+        "base",
+        "uncommitted",
+        "ahead"
+      ],
+      "type": "object"
+    },
+    "WorktreesPage": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/worktrees?changed=1&dir=.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "worktrees": {
+          "items": {
+            "$ref": "#/$defs/WorktreeInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "worktrees",
+        "at"
+      ],
+      "type": "object"
     }
   }
 }

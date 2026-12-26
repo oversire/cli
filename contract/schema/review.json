@@ -5,627 +5,1694 @@
   "description": "The review gate (OVERSIRE-365). An agent ends a task with commits in its worktree group .wt/<key>, or with a plan. The daemon of the session machine finds each review, computes the diffs, keeps the pending comments and the rounds, sends a submitted batch to the session, and merges locally. It never pushes. Routes: /v1/reviews. GET /v1/reviews?merged=1 adds the merged reviews. POST /v1/reviews/backfill (loopback only) finds the landed range of old merges. Dates are ISO 8601 UTC.",
   "x-oversire-schema": 1,
   "$defs": {
-    "Date": { "type": "string", "format": "date-time" },
-    "Key": { "description": "The item key in upper case, for example SLING-170. The group of a code review is .wt/<key in lower case>.", "type": "string", "pattern": "^[A-Z0-9][A-Z0-9_-]*$", "minLength": 1, "maxLength": 60 },
-    "Kind": { "description": "code: the commits of a worktree group. plan: the plan of a Plan session.", "enum": ["code", "plan"] },
-    "ReviewState": {
-      "description": "ready: your turn. waiting: a session of the key works. conflict: a merge or a rebase stopped on a conflict. merged: the merge is done.",
-      "enum": ["ready", "waiting", "conflict", "merged"]
+    "Anchor": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/CodeAnchor"
+        },
+        {
+          "$ref": "#/$defs/PlanAnchor"
+        }
+      ]
     },
-    "ReviewMode": {
-      "description": "local: the user reviews the diff in OverSire and ship merges locally. pr: the review is a GitHub pull request.",
-      "enum": ["local", "pr"]
-    },
-    "ReviewPR": {
-      "description": "One pull request of a review in pull request mode.",
-      "type": "object",
+    "BackfillRequest": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/reviews/backfill. The daemon checks its merged reviews that have no landed range. key checks one review again. dryRun writes nothing.",
       "properties": {
-        "repo": { "description": "owner/name.", "type": "string", "minLength": 1 },
-        "folder": { "description": "The repo folder name in the group.", "type": "string", "minLength": 1 },
-        "number": { "type": "integer", "minimum": 1 },
-        "url": { "type": "string", "minLength": 1 },
-        "branch": { "type": "string", "minLength": 1 },
-        "base": { "type": "string", "minLength": 1 },
-        "headSha": { "type": "string", "minLength": 4 },
-        "state": { "enum": ["open", "merged", "closed"] }
+        "dryRun": {
+          "type": "boolean"
+        },
+        "key": {
+          "$ref": "#/$defs/Key"
+        }
       },
-      "required": ["repo", "number", "url", "branch", "base", "headSha", "state"],
-      "additionalProperties": false
+      "required": [
+        "dryRun"
+      ],
+      "type": "object"
     },
-    "PRUpdate": {
-      "description": "The body of PUT /v1/reviews/{key}/prs. The owner app tells the daemon the state of the pull requests. When all are merged, the daemon marks the review merged. With cleanup, it removes the group if the group is safe to remove.",
-      "type": "object",
+    "BackfillResult": {
+      "additionalProperties": false,
+      "description": "The answer of POST /v1/reviews/backfill. checked: the merged reviews that the run examined. skipped: the merged reviews that it left alone (a pull request review, or one that is done).",
       "properties": {
-        "prs": { "type": "array", "items": { "$ref": "#/$defs/ReviewPR" } },
-        "cleanup": { "type": "boolean" },
-        "caller": { "$ref": "#/$defs/MergeCaller" }
+        "checked": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/BackfillRow"
+          },
+          "type": "array"
+        },
+        "skipped": {
+          "minimum": 0,
+          "type": "integer"
+        }
       },
-      "required": ["prs", "cleanup"],
-      "additionalProperties": false
+      "required": [
+        "rows",
+        "checked",
+        "skipped"
+      ],
+      "type": "object"
     },
-    "PRUpdateResult": {
-      "type": "object",
+    "BackfillRow": {
+      "additionalProperties": false,
+      "description": "One merge that the backfill found, or one merged review with no merge found (source none, no repo).",
       "properties": {
-        "key": { "$ref": "#/$defs/Key" },
-        "merged": { "description": "All pull requests of the review are merged.", "type": "boolean" },
-        "removed": { "description": "The group is gone.", "type": "boolean" },
-        "kept": { "description": "The reason the group stays: dirty, moved or working.", "type": "string" }
+        "commits": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "type": "string"
+        },
+        "key": {
+          "$ref": "#/$defs/Key"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/LandedSource"
+        },
+        "to": {
+          "type": "string"
+        }
       },
-      "required": ["key", "merged", "removed"],
-      "additionalProperties": false
+      "required": [
+        "key",
+        "source"
+      ],
+      "type": "object"
     },
-    "MergeMode": {
-      "description": "fastForward: the base did not move. rebase: the base moved and git merge-tree finds no conflict. conflict: git merge-tree finds a conflict.",
-      "enum": ["fastForward", "rebase", "conflict"]
-    },
-    "SessionState": {
-      "description": "The session of the key. idle: it waits for input, a submit goes now. working: a submit waits for the end of the turn. ended: a submit starts a new session in the same place. none: the daemon knows no session of the key.",
-      "enum": ["idle", "working", "ended", "none"]
-    },
-    "ReviewSession": {
-      "type": "object",
+    "CodeAnchor": {
+      "additionalProperties": false,
+      "description": "A line, or the lines from..line, of one file. side old is a line of the base.",
       "properties": {
-        "id": { "description": "The DaemonSession id.", "type": "string", "minLength": 1 },
-        "state": { "$ref": "#/$defs/SessionState" },
-        "harness": { "type": "string" },
-        "profile": { "description": "The OverSire agent name of the session.", "type": "string" },
-        "canSend": { "description": "The daemon can type a prompt into the session.", "type": "boolean" }
+        "from": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "line": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "repo": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "side": {
+          "enum": [
+            "old",
+            "new"
+          ]
+        }
       },
-      "required": ["state", "canSend"],
-      "additionalProperties": false
+      "required": [
+        "repo",
+        "path",
+        "line"
+      ],
+      "type": "object"
     },
-    "ReviewRepo": {
-      "description": "One repo of a group that has a worktree. A symlink in the group is not a ReviewRepo.",
-      "type": "object",
+    "CommentDraft": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/reviews/{key}/comments. HTTP 201 gives the ReviewComment.",
       "properties": {
-        "name": { "description": "The folder name in the root, for example cli.", "type": "string", "minLength": 1 },
-        "branch": { "description": "The branch of the worktree, the key in lower case.", "type": "string", "minLength": 1 },
-        "base": { "description": "The branch of the primary checkout.", "type": "string", "minLength": 1 },
-        "ahead": { "description": "Commits of branch that base does not have.", "type": "integer", "minimum": 0 },
-        "behind": { "description": "Commits of base that branch does not have.", "type": "integer", "minimum": 0 },
-        "added": { "type": "integer", "minimum": 0 },
-        "removed": { "type": "integer", "minimum": 0 },
-        "files": { "type": "integer", "minimum": 0 },
-        "dirty": { "description": "The worktree has uncommitted or untracked files.", "type": "boolean" },
-        "merge": { "$ref": "#/$defs/MergeMode" },
-        "conflictFiles": { "type": "array", "items": { "type": "string" } },
-        "commits": { "description": "The commits of branch that base does not have, newest first, at most 50.", "type": "array", "items": { "$ref": "#/$defs/ReviewCommit" } },
-        "item": { "description": "The key of the group that owns the repo. Only in a folded summary.", "$ref": "#/$defs/Key" },
-        "path": { "description": "The worktree folder of the repo on the machine of the daemon.", "type": "string" }
+        "anchor": {
+          "$ref": "#/$defs/Anchor"
+        },
+        "kind": {
+          "$ref": "#/$defs/Kind"
+        },
+        "text": {
+          "maxLength": 8000,
+          "minLength": 1,
+          "type": "string"
+        }
       },
-      "required": ["name", "branch", "base", "ahead", "behind", "added", "removed", "files", "dirty", "merge"],
-      "additionalProperties": false
+      "required": [
+        "anchor",
+        "text"
+      ],
+      "type": "object"
     },
-    "ReviewCommit": {
-      "type": "object",
+    "CommentEdit": {
+      "additionalProperties": false,
+      "description": "The body of PATCH /v1/reviews/{key}/comments/{id}. HTTP 409 for a comment that is not pending.",
       "properties": {
-        "sha": { "description": "The short sha.", "type": "string", "minLength": 4 },
-        "subject": { "type": "string" },
-        "items": { "description": "The keys of the Item: lines of the message.", "type": "array", "items": { "type": "string" } }
+        "text": {
+          "maxLength": 8000,
+          "minLength": 1,
+          "type": "string"
+        }
       },
-      "required": ["sha", "subject"],
-      "additionalProperties": false
+      "required": [
+        "text"
+      ],
+      "type": "object"
     },
-    "ReviewHead": {
-      "description": "The tip of the branch of one repo at the time of an approval.",
-      "type": "object",
+    "CommentReply": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/reviews/{key}/comments/{id}/reply (loopback only): the answer of the agent.",
       "properties": {
-        "repo": { "type": "string", "minLength": 1 },
-        "sha": { "description": "The short tip of the branch, the same as commits[0].sha. Empty when ahead is 0.", "type": "string" },
-        "dirty": { "type": "boolean" }
+        "text": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "type": "string"
+        }
       },
-      "required": ["repo", "sha", "dirty"],
-      "additionalProperties": false
+      "required": [
+        "text"
+      ],
+      "type": "object"
     },
-    "ReviewApproval": {
-      "description": "The last approve round of a code review, while no later round came. stale: the heads changed, or the agent worked after `at`.",
-      "type": "object",
-      "properties": {
-        "round": { "type": "integer", "minimum": 1 },
-        "at": { "$ref": "#/$defs/Date" },
-        "heads": { "type": "array", "items": { "$ref": "#/$defs/ReviewHead" } },
-        "stale": { "type": "boolean" },
-        "staleBy": { "description": "Why the approval is stale. Absent when it is not stale.", "enum": ["heads", "worked"] }
-      },
-      "required": ["round", "at", "heads", "stale"],
-      "additionalProperties": false
+    "CommentState": {
+      "description": "pending: in the batch, not sent. submitted: sent in a round. answered: the agent replied.",
+      "enum": [
+        "pending",
+        "submitted",
+        "answered"
+      ]
     },
-    "ReviewSummary": {
-      "description": "One row of Work › Review.",
-      "type": "object",
+    "Date": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "Delivery": {
+      "description": "sent: typed into the idle session. queued: the session works, the prompt goes at the end of its turn. newSession: a new session in the same place. none: no prompt (approve).",
+      "enum": [
+        "sent",
+        "queued",
+        "newSession",
+        "none"
+      ]
+    },
+    "DiffHunk": {
+      "additionalProperties": false,
       "properties": {
-        "key": { "$ref": "#/$defs/Key" },
-        "kind": { "$ref": "#/$defs/Kind" },
-        "title": { "description": "The title of the plan, or the subject of the first commit. The app shows the tracker title when it has one.", "type": "string" },
-        "machine": { "description": "The machine of the daemon.", "type": "string", "minLength": 1 },
-        "state": { "$ref": "#/$defs/ReviewState" },
-        "round": { "description": "The number of submitted rounds.", "type": "integer", "minimum": 0 },
-        "pending": { "description": "The pending comments, not submitted yet.", "type": "integer", "minimum": 0 },
-        "unanswered": { "description": "Submitted comments with no reply.", "type": "integer", "minimum": 0 },
-        "root": { "description": "The absolute path of the workspace root.", "type": "string", "minLength": 1 },
-        "group": { "description": "The group folder relative to root, for example .wt/sling-170, or absolute when the folder is outside the root. Absent for a plan.", "type": "string" },
-        "repos": { "type": "array", "items": { "$ref": "#/$defs/ReviewRepo" } },
-        "subitems": { "description": "The keys of the sub-items, from the Item: lines of the commits.", "type": "array", "items": { "type": "string" } },
-        "session": { "$ref": "#/$defs/ReviewSession" },
-        "note": { "description": "The note of the last hand-off (oversire review ready --note).", "type": "string" },
-        "readyAt": { "$ref": "#/$defs/Date" },
-        "updatedAt": { "$ref": "#/$defs/Date" },
-        "parts": { "description": "The groups of a folded parent row (GET ?fold=1): the sub-items in key order, then the parent when it has a group. Absent when the row is not folded.", "type": "array", "items": { "$ref": "#/$defs/ReviewPart" } },
-        "mode": { "description": "How the review lands. Absent: local.", "$ref": "#/$defs/ReviewMode" },
-        "prs": { "description": "The pull requests of a review in pull request mode.", "type": "array", "items": { "$ref": "#/$defs/ReviewPR" } },
-        "mergedAt": { "description": "The time of the merge. Only a merged review has it.", "$ref": "#/$defs/Date" },
-        "landed": { "description": "The commits that a local merge put into each base. Only a merged local review has it.", "type": "array", "items": { "$ref": "#/$defs/LandedRepo" } },
-        "approval": { "description": "Code only. Absent when there is no approval, or when a later round came. Absent on a folded row: each part carries its own.", "$ref": "#/$defs/ReviewApproval" }
+        "header": {
+          "description": "The text after the second @@, often the enclosing function.",
+          "type": "string"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/DiffLine"
+          },
+          "type": "array"
+        },
+        "newLines": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "newStart": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "oldLines": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "oldStart": {
+          "minimum": 0,
+          "type": "integer"
+        }
       },
-      "required": ["key", "kind", "machine", "state", "round", "pending", "unanswered", "root", "repos", "subitems", "updatedAt"],
-      "additionalProperties": false
+      "required": [
+        "oldStart",
+        "oldLines",
+        "newStart",
+        "newLines",
+        "header",
+        "lines"
+      ],
+      "type": "object"
+    },
+    "DiffLine": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "ctx",
+            "add",
+            "del"
+          ]
+        },
+        "new": {
+          "description": "The line number on the branch side. Absent for del.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "old": {
+          "description": "The line number on the base side. Absent for add.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text": {
+          "description": "The line without the +, - or space mark and without the line end.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "text"
+      ],
+      "type": "object"
+    },
+    "FileDiff": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/reviews/{key}/diff?repo=&path=. git diff --unified=3 base...branch, or the full text of an untracked file. With `context=full`: the whole file, and `full` is true.",
+      "properties": {
+        "binary": {
+          "type": "boolean"
+        },
+        "full": {
+          "description": "The daemon sent the whole file as one hunk (context=full). Absent from an older daemon.",
+          "type": "boolean"
+        },
+        "hunks": {
+          "items": {
+            "$ref": "#/$defs/DiffHunk"
+          },
+          "type": "array"
+        },
+        "oldPath": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "repo": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/FileStatus"
+        },
+        "truncated": {
+          "description": "The diff has more than 3000 lines, or more than 20000 lines when `full` is true. hunks holds the first lines up to that limit.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "repo",
+        "path",
+        "status",
+        "binary",
+        "truncated",
+        "hunks"
+      ],
+      "type": "object"
+    },
+    "FileStatus": {
+      "description": "A added, M modified, D deleted, R renamed.",
+      "enum": [
+        "A",
+        "M",
+        "D",
+        "R"
+      ]
+    },
+    "Key": {
+      "description": "The item key in upper case, for example SLING-170. The group of a code review is .wt/<key in lower case>.",
+      "maxLength": 60,
+      "minLength": 1,
+      "pattern": "^[A-Z0-9][A-Z0-9_-]*$",
+      "type": "string"
+    },
+    "Kind": {
+      "description": "code: the commits of a worktree group. plan: the plan of a Plan session.",
+      "enum": [
+        "code",
+        "plan"
+      ]
+    },
+    "LandedRepo": {
+      "additionalProperties": false,
+      "description": "The commits that one merge put into the base of one repo. The daemon keeps the range and a hidden ref at to (refs/oversire/landed/<key in lower case>/<name>). It never copies the diff.",
+      "properties": {
+        "added": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "base": {
+          "description": "The branch that the review merged into.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "branch": {
+          "description": "The branch that the review merged.",
+          "type": "string"
+        },
+        "commits": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "description": "The head of base before the merge. Absent when source is none.",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "fastForward",
+            "rebase"
+          ]
+        },
+        "name": {
+          "description": "The folder name in the root.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "path": {
+          "description": "The absolute path of the primary checkout on the machine of the daemon.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "pushed": {
+          "description": "to is on origin/<base>, as the last local check saw it. The daemon does no fetch.",
+          "type": "boolean"
+        },
+        "reason": {
+          "description": "Why the range is not known, when source is none.",
+          "type": "string"
+        },
+        "ref": {
+          "description": "The hidden ref at to. Absent when the daemon could not write it.",
+          "type": "string"
+        },
+        "removed": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source": {
+          "$ref": "#/$defs/LandedSource"
+        },
+        "to": {
+          "description": "The head of base after the merge.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "web": {
+          "description": "The https URL of the GitHub origin of the repo. Absent for another host.",
+          "pattern": "^https://",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "base",
+        "to",
+        "commits",
+        "source",
+        "pushed"
+      ],
+      "type": "object"
     },
     "LandedSource": {
       "description": "How the daemon knows the landed range. merge: recorded at merge time. reflog: found in the reflog of the base, the range is exact. count: an estimate from the commit count, checked with rev-list. none: no range.",
-      "enum": ["merge", "reflog", "count", "none"]
-    },
-    "LandedRepo": {
-      "description": "The commits that one merge put into the base of one repo. The daemon keeps the range and a hidden ref at to (refs/oversire/landed/<key in lower case>/<name>). It never copies the diff.",
-      "type": "object",
-      "properties": {
-        "name": { "description": "The folder name in the root.", "type": "string", "minLength": 1 },
-        "path": { "description": "The absolute path of the primary checkout on the machine of the daemon.", "type": "string", "minLength": 1 },
-        "base": { "description": "The branch that the review merged into.", "type": "string", "minLength": 1 },
-        "branch": { "description": "The branch that the review merged.", "type": "string" },
-        "from": { "description": "The head of base before the merge. Absent when source is none.", "type": "string" },
-        "to": { "description": "The head of base after the merge.", "type": "string", "minLength": 1 },
-        "commits": { "type": "integer", "minimum": 0 },
-        "files": { "type": "integer", "minimum": 0 },
-        "added": { "type": "integer", "minimum": 0 },
-        "removed": { "type": "integer", "minimum": 0 },
-        "mode": { "enum": ["fastForward", "rebase"] },
-        "source": { "$ref": "#/$defs/LandedSource" },
-        "ref": { "description": "The hidden ref at to. Absent when the daemon could not write it.", "type": "string" },
-        "web": { "description": "The https URL of the GitHub origin of the repo. Absent for another host.", "type": "string", "pattern": "^https://" },
-        "pushed": { "description": "to is on origin/<base>, as the last local check saw it. The daemon does no fetch.", "type": "boolean" },
-        "reason": { "description": "Why the range is not known, when source is none.", "type": "string" }
-      },
-      "required": ["name", "path", "base", "to", "commits", "source", "pushed"],
-      "additionalProperties": false
-    },
-    "BackfillRequest": {
-      "description": "The body of POST /v1/reviews/backfill. The daemon checks its merged reviews that have no landed range. key checks one review again. dryRun writes nothing.",
-      "type": "object",
-      "properties": {
-        "key": { "$ref": "#/$defs/Key" },
-        "dryRun": { "type": "boolean" }
-      },
-      "required": ["dryRun"],
-      "additionalProperties": false
-    },
-    "BackfillRow": {
-      "description": "One merge that the backfill found, or one merged review with no merge found (source none, no repo).",
-      "type": "object",
-      "properties": {
-        "key": { "$ref": "#/$defs/Key" },
-        "repo": { "type": "string" },
-        "source": { "$ref": "#/$defs/LandedSource" },
-        "from": { "type": "string" },
-        "to": { "type": "string" },
-        "commits": { "type": "integer", "minimum": 0 },
-        "reason": { "type": "string" }
-      },
-      "required": ["key", "source"],
-      "additionalProperties": false
-    },
-    "BackfillResult": {
-      "description": "The answer of POST /v1/reviews/backfill. checked: the merged reviews that the run examined. skipped: the merged reviews that it left alone (a pull request review, or one that is done).",
-      "type": "object",
-      "properties": {
-        "rows": { "type": "array", "items": { "$ref": "#/$defs/BackfillRow" } },
-        "checked": { "type": "integer", "minimum": 0 },
-        "skipped": { "type": "integer", "minimum": 0 }
-      },
-      "required": ["rows", "checked", "skipped"],
-      "additionalProperties": false
-    },
-    "ReviewPart": {
-      "description": "One group of a folded parent row. A sub-item folds into its parent when its worktree binding names the parent.",
-      "type": "object",
-      "properties": {
-        "key": { "$ref": "#/$defs/Key" },
-        "root": { "type": "string", "minLength": 1 },
-        "group": { "type": "string" },
-        "state": { "$ref": "#/$defs/ReviewState" },
-        "round": { "type": "integer", "minimum": 0 },
-        "pending": { "type": "integer", "minimum": 0 },
-        "unanswered": { "type": "integer", "minimum": 0 },
-        "session": { "$ref": "#/$defs/ReviewSession" },
-        "note": { "type": "string" },
-        "readyAt": { "$ref": "#/$defs/Date" },
-        "mergedAt": { "$ref": "#/$defs/Date" },
-        "approval": { "description": "Code only. Absent when there is no approval, or when a later round came.", "$ref": "#/$defs/ReviewApproval" }
-      },
-      "required": ["key", "root", "state", "round", "pending", "unanswered"],
-      "additionalProperties": false
-    },
-    "NotPushed": {
-      "description": "A base branch with local commits that its upstream does not have.",
-      "type": "object",
-      "properties": {
-        "root": { "type": "string", "minLength": 1 },
-        "repo": { "type": "string", "minLength": 1 },
-        "base": { "type": "string", "minLength": 1 },
-        "ahead": { "type": "integer", "minimum": 1 },
-        "items": {
-          "description": "The item keys that the commits name: in the message, a trailer Item: KEY or a merged branch.",
-          "type": "array",
-          "items": { "$ref": "#/$defs/Key" }
-        },
-        "machine": { "description": "The machine of the root. Only with ?all=1.", "type": "string" }
-      },
-      "required": ["root", "repo", "base", "ahead"],
-      "additionalProperties": false
-    },
-    "ReviewMachine": {
-      "description": "One machine of the group in a list with ?all=1.",
-      "type": "object",
-      "properties": {
-        "machine": { "type": "string", "minLength": 1 },
-        "error": { "description": "Why the list has no reviews of the machine.", "type": "string" }
-      },
-      "required": ["machine"],
-      "additionalProperties": false
-    },
-    "ReviewsPage": {
-      "description": "The answer of GET /v1/reviews. ?kind=code|plan filters. ?all=1 adds the reviews of the other machines of the group.",
-      "type": "object",
-      "properties": {
-        "reviews": { "type": "array", "items": { "$ref": "#/$defs/ReviewSummary" } },
-        "notPushed": { "type": "array", "items": { "$ref": "#/$defs/NotPushed" } },
-        "machines": { "description": "The machines that the daemon asked. Only with ?all=1.", "type": "array", "items": { "$ref": "#/$defs/ReviewMachine" } }
-      },
-      "required": ["reviews", "notPushed"],
-      "additionalProperties": false
-    },
-    "FileStatus": { "description": "A added, M modified, D deleted, R renamed.", "enum": ["A", "M", "D", "R"] },
-    "ReviewFile": {
-      "type": "object",
-      "properties": {
-        "repo": { "type": "string", "minLength": 1 },
-        "path": { "type": "string", "minLength": 1 },
-        "oldPath": { "description": "The old path of a rename.", "type": "string", "minLength": 1 },
-        "status": { "$ref": "#/$defs/FileStatus" },
-        "added": { "type": "integer", "minimum": 0 },
-        "removed": { "type": "integer", "minimum": 0 },
-        "binary": { "type": "boolean" },
-        "untracked": { "description": "The file is not committed. The merge does not take it.", "type": "boolean" },
-        "viewed": { "type": "boolean" },
-        "viewedStale": { "description": "The file changed after the reviewer marked it viewed. Then viewed is false.", "type": "boolean" },
-        "item": { "description": "The key of the group of the file. Only in a folded detail. Diff, comment and viewed calls use this key.", "$ref": "#/$defs/Key" }
-      },
-      "required": ["repo", "path", "status", "added", "removed", "binary", "viewed"],
-      "additionalProperties": false
-    },
-    "DiffLine": {
-      "type": "object",
-      "properties": {
-        "kind": { "enum": ["ctx", "add", "del"] },
-        "old": { "description": "The line number on the base side. Absent for add.", "type": "integer", "minimum": 1 },
-        "new": { "description": "The line number on the branch side. Absent for del.", "type": "integer", "minimum": 1 },
-        "text": { "description": "The line without the +, - or space mark and without the line end.", "type": "string" }
-      },
-      "required": ["kind", "text"],
-      "additionalProperties": false
-    },
-    "DiffHunk": {
-      "type": "object",
-      "properties": {
-        "oldStart": { "type": "integer", "minimum": 0 },
-        "oldLines": { "type": "integer", "minimum": 0 },
-        "newStart": { "type": "integer", "minimum": 0 },
-        "newLines": { "type": "integer", "minimum": 0 },
-        "header": { "description": "The text after the second @@, often the enclosing function.", "type": "string" },
-        "lines": { "type": "array", "items": { "$ref": "#/$defs/DiffLine" } }
-      },
-      "required": ["oldStart", "oldLines", "newStart", "newLines", "header", "lines"],
-      "additionalProperties": false
-    },
-    "FileDiff": {
-      "description": "The answer of GET /v1/reviews/{key}/diff?repo=&path=. git diff --unified=3 base...branch, or the full text of an untracked file. With `context=full`: the whole file, and `full` is true.",
-      "type": "object",
-      "properties": {
-        "repo": { "type": "string", "minLength": 1 },
-        "path": { "type": "string", "minLength": 1 },
-        "oldPath": { "type": "string", "minLength": 1 },
-        "status": { "$ref": "#/$defs/FileStatus" },
-        "binary": { "type": "boolean" },
-        "truncated": { "description": "The diff has more than 3000 lines, or more than 20000 lines when `full` is true. hunks holds the first lines up to that limit.", "type": "boolean" },
-        "full": { "description": "The daemon sent the whole file as one hunk (context=full). Absent from an older daemon.", "type": "boolean" },
-        "hunks": { "type": "array", "items": { "$ref": "#/$defs/DiffHunk" } }
-      },
-      "required": ["repo", "path", "status", "binary", "truncated", "hunks"],
-      "additionalProperties": false
-    },
-    "CodeAnchor": {
-      "description": "A line, or the lines from..line, of one file. side old is a line of the base.",
-      "type": "object",
-      "properties": {
-        "repo": { "type": "string", "minLength": 1 },
-        "path": { "type": "string", "minLength": 1 },
-        "line": { "type": "integer", "minimum": 1 },
-        "from": { "type": "integer", "minimum": 1 },
-        "side": { "enum": ["old", "new"] }
-      },
-      "required": ["repo", "path", "line"],
-      "additionalProperties": false
-    },
-    "PlanAnchor": {
-      "description": "One block of the plan.",
-      "type": "object",
-      "properties": {
-        "block": { "type": "string", "minLength": 1 }
-      },
-      "required": ["block"],
-      "additionalProperties": false
-    },
-    "Anchor": { "oneOf": [{ "$ref": "#/$defs/CodeAnchor" }, { "$ref": "#/$defs/PlanAnchor" }] },
-    "CommentState": {
-      "description": "pending: in the batch, not sent. submitted: sent in a round. answered: the agent replied.",
-      "enum": ["pending", "submitted", "answered"]
-    },
-    "ReviewComment": {
-      "type": "object",
-      "properties": {
-        "id": { "description": "c_ and 8 hex digits.", "type": "string", "pattern": "^c_[0-9a-f]{8}$" },
-        "key": { "$ref": "#/$defs/Key" },
-        "round": { "description": "The round of the comment. A pending comment has the next round.", "type": "integer", "minimum": 1 },
-        "state": { "$ref": "#/$defs/CommentState" },
-        "anchor": { "$ref": "#/$defs/Anchor" },
-        "excerpt": { "description": "The code lines or the block heading of the anchor, kept when the comment was made.", "type": "string" },
-        "text": { "type": "string", "minLength": 1, "maxLength": 8000 },
-        "reply": { "description": "The answer of the agent (oversire review reply).", "type": "string" },
-        "createdAt": { "$ref": "#/$defs/Date" },
-        "updatedAt": { "$ref": "#/$defs/Date" },
-        "answeredAt": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["id", "key", "round", "state", "anchor", "text", "createdAt"],
-      "additionalProperties": false
-    },
-    "Verdict": { "enum": ["requestChanges", "approve"] },
-    "Delivery": {
-      "description": "sent: typed into the idle session. queued: the session works, the prompt goes at the end of its turn. newSession: a new session in the same place. none: no prompt (approve).",
-      "enum": ["sent", "queued", "newSession", "none"]
-    },
-    "ReviewRound": {
-      "type": "object",
-      "properties": {
-        "n": { "type": "integer", "minimum": 1 },
-        "verdict": { "$ref": "#/$defs/Verdict" },
-        "summary": { "type": "string" },
-        "count": { "description": "The comments of the round.", "type": "integer", "minimum": 0 },
-        "submittedAt": { "$ref": "#/$defs/Date" },
-        "delivery": { "$ref": "#/$defs/Delivery" },
-        "session": { "description": "The DaemonSession id that got the prompt.", "type": "string" },
-        "deliveredAt": { "$ref": "#/$defs/Date" },
-        "error": { "description": "Why the prompt did not go.", "type": "string" },
-        "answeredAt": { "description": "The agent handed off again after the round.", "$ref": "#/$defs/Date" },
-        "item": { "description": "The key of the group of the round. Only in a folded detail.", "$ref": "#/$defs/Key" },
-        "trackerError": { "description": "Why a tracker write of this submit failed. Only in the answer of the submit.", "type": "string" }
-      },
-      "required": ["n", "verdict", "count", "submittedAt", "delivery"],
-      "additionalProperties": false
-    },
-    "PlanBlock": {
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "pattern": "^[a-z0-9-]+$", "minLength": 1 },
-        "heading": { "type": "string" },
-        "markdown": { "type": "string" }
-      },
-      "required": ["id", "heading", "markdown"],
-      "additionalProperties": false
-    },
-    "PlanDoc": {
-      "description": "The plan of a Plan session, split at each ## heading. The body of PUT /v1/reviews/{key}/plan (loopback only).",
-      "type": "object",
-      "properties": {
-        "key": { "$ref": "#/$defs/Key" },
-        "version": { "description": "1 for the first plan. Each new plan of the key adds 1.", "type": "integer", "minimum": 1 },
-        "title": { "type": "string" },
-        "root": { "description": "The folder of the Plan session.", "type": "string" },
-        "blocks": { "type": "array", "items": { "$ref": "#/$defs/PlanBlock" }, "minItems": 1 },
-        "subitems": { "description": "The sub-items that the plan made, in order.", "type": "array", "items": { "$ref": "#/$defs/PlanSubitem" } }
-      },
-      "required": ["key", "version", "blocks"],
-      "additionalProperties": false
-    },
-    "PlanSubitem": {
-      "type": "object",
-      "properties": {
-        "key": { "type": "string", "minLength": 1 },
-        "title": { "type": "string", "minLength": 1 }
-      },
-      "required": ["title"],
-      "additionalProperties": false
-    },
-    "ReviewDetail": {
-      "description": "The answer of GET /v1/reviews/{key}. ?kind=plan for the plan review of a key that also has code.",
-      "type": "object",
-      "properties": {
-        "summary": { "$ref": "#/$defs/ReviewSummary" },
-        "files": { "type": "array", "items": { "$ref": "#/$defs/ReviewFile" } },
-        "comments": { "type": "array", "items": { "$ref": "#/$defs/ReviewComment" } },
-        "rounds": { "type": "array", "items": { "$ref": "#/$defs/ReviewRound" } },
-        "plan": { "$ref": "#/$defs/PlanDoc" }
-      },
-      "required": ["summary", "files", "comments", "rounds"],
-      "additionalProperties": false
-    },
-    "CommentDraft": {
-      "description": "The body of POST /v1/reviews/{key}/comments. HTTP 201 gives the ReviewComment.",
-      "type": "object",
-      "properties": {
-        "kind": { "$ref": "#/$defs/Kind" },
-        "anchor": { "$ref": "#/$defs/Anchor" },
-        "text": { "type": "string", "minLength": 1, "maxLength": 8000 }
-      },
-      "required": ["anchor", "text"],
-      "additionalProperties": false
-    },
-    "CommentEdit": {
-      "description": "The body of PATCH /v1/reviews/{key}/comments/{id}. HTTP 409 for a comment that is not pending.",
-      "type": "object",
-      "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 8000 } },
-      "required": ["text"],
-      "additionalProperties": false
-    },
-    "CommentReply": {
-      "description": "The body of POST /v1/reviews/{key}/comments/{id}/reply (loopback only): the answer of the agent.",
-      "type": "object",
-      "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 4000 } },
-      "required": ["text"],
-      "additionalProperties": false
-    },
-    "ViewedMark": {
-      "description": "The body of PUT /v1/reviews/{key}/viewed.",
-      "type": "object",
-      "properties": {
-        "repo": { "type": "string", "minLength": 1 },
-        "path": { "type": "string", "minLength": 1 },
-        "viewed": { "type": "boolean" }
-      },
-      "required": ["repo", "path", "viewed"],
-      "additionalProperties": false
-    },
-    "SubmitReview": {
-      "description": "The body of POST /v1/reviews/{key}/submit. All pending comments become one round. The answer is the ReviewRound.",
-      "type": "object",
-      "properties": {
-        "kind": { "$ref": "#/$defs/Kind" },
-        "verdict": { "$ref": "#/$defs/Verdict" },
-        "summary": { "type": "string", "maxLength": 8000 },
-        "postToTracker": { "description": "Post the round as one tracker comment.", "type": "boolean" },
-        "writeTracker": { "description": "The daemon does the tracker writes: the comment of postToTracker, and todo on a plan approval. The home does them. Absent: the client does them. An older daemon refuses the field with HTTP 400.", "type": "boolean" },
-        "launch": { "description": "The agent for a new session when the session ended. Absent: the agent of the last session.", "$ref": "runbook.json#/$defs/AgentLaunch" }
-      },
-      "required": ["verdict", "postToTracker"],
-      "additionalProperties": false
-    },
-    "ReviewReady": {
-      "description": "The body of POST /v1/reviews/{key}/ready (loopback only): the agent hands off.",
-      "type": "object",
-      "properties": {
-        "kind": { "$ref": "#/$defs/Kind" },
-        "root": { "description": "The workspace root, when the daemon cannot find the group from its repos.", "type": "string" },
-        "note": { "type": "string", "maxLength": 300 },
-        "mode": { "description": "pr: the agent pushed the branches and opened the pull requests. Absent: local.", "$ref": "#/$defs/ReviewMode" },
-        "prs": { "description": "The pull requests that the agent opened or updated, one for each repo.", "type": "array", "items": { "$ref": "#/$defs/ReviewPR" } }
-      },
-      "additionalProperties": false
-    },
-    "MergeRequest": {
-      "description": "The body of POST /v1/reviews/{key}/merge. Done goes to each merged sub-item, and to the parent only when all its groups are merged. The daemon writes it with `setDone`, else the app does. HTTP 409 when a check fails. A merge with `caller` comes from `oversire review merge`. The app sets no Done for it: the agent does.",
-      "type": "object",
-      "properties": {
-        "removeGroup": { "description": "Remove the worktrees, the branches and the links of the group after all repos merge.", "type": "boolean" },
-        "items": { "description": "The groups to merge as all or none: the key of the path and its sub-items. The daemon merges the sub-items in key order, then the parent. Absent: the group of the key only. An older daemon refuses the field with HTTP 400.", "type": "array", "items": { "$ref": "#/$defs/Key" }, "minItems": 1 },
-        "caller": { "$ref": "#/$defs/MergeCaller" },
-        "setDone": { "description": "The daemon comments on each merged group and sets done. The home does the writes. Absent: no write by the daemon. An older daemon refuses the field with HTTP 400.", "type": "boolean" }
-      },
-      "required": ["removeGroup"],
-      "additionalProperties": false
+      "enum": [
+        "merge",
+        "reflog",
+        "count",
+        "none"
+      ]
     },
     "MergeCaller": {
+      "additionalProperties": false,
       "description": "The agent session that asks for the merge, or that an artifact links to. The merge check skips this session only. Only a loopback call can send it to the merge. An older daemon refuses the field with HTTP 400.",
-      "type": "object",
       "properties": {
-        "session": { "description": "The value of OVERSIRE_SESSION.", "type": "string", "minLength": 1 },
-        "paneKey": { "description": "The value of ORCA_PANE_KEY.", "type": "string", "minLength": 1 },
-        "harnessSession": { "description": "The session id of the harness.", "type": "string", "minLength": 1 },
-        "harness": { "description": "The harness of harnessSession: claude, opencode, opencode2.", "type": "string", "minLength": 1 }
+        "harness": {
+          "description": "The harness of harnessSession: claude, opencode, opencode2.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "harnessSession": {
+          "description": "The session id of the harness.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "paneKey": {
+          "description": "The value of ORCA_PANE_KEY.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "session": {
+          "description": "The value of OVERSIRE_SESSION.",
+          "minLength": 1,
+          "type": "string"
+        }
       },
-      "additionalProperties": false
+      "type": "object"
     },
-    "RepoMerge": {
-      "type": "object",
+    "MergeMode": {
+      "description": "fastForward: the base did not move. rebase: the base moved and git merge-tree finds no conflict. conflict: git merge-tree finds a conflict.",
+      "enum": [
+        "fastForward",
+        "rebase",
+        "conflict"
+      ]
+    },
+    "MergeRequest": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/reviews/{key}/merge. Done goes to each merged sub-item, and to the parent only when all its groups are merged. The daemon writes it with `setDone`, else the app does. HTTP 409 when a check fails. A merge with `caller` comes from `oversire review merge`. The app sets no Done for it: the agent does.",
       "properties": {
-        "name": { "type": "string", "minLength": 1 },
-        "result": { "description": "skipped: the repo has no commits to merge, or another repo failed. A repo that merged before the failure goes back to its old base and is skipped.", "enum": ["merged", "rebased", "conflict", "skipped"] },
-        "head": { "description": "The base head after the merge.", "type": "string" },
-        "conflictFiles": { "type": "array", "items": { "type": "string" } },
-        "item": { "description": "The key of the group of the repo, when the request had items.", "$ref": "#/$defs/Key" }
+        "caller": {
+          "$ref": "#/$defs/MergeCaller"
+        },
+        "items": {
+          "description": "The groups to merge as all or none: the key of the path and its sub-items. The daemon merges the sub-items in key order, then the parent. Absent: the group of the key only. An older daemon refuses the field with HTTP 400.",
+          "items": {
+            "$ref": "#/$defs/Key"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "removeGroup": {
+          "description": "Remove the worktrees, the branches and the links of the group after all repos merge.",
+          "type": "boolean"
+        },
+        "setDone": {
+          "description": "The daemon comments on each merged group and sets done. The home does the writes. Absent: no write by the daemon. An older daemon refuses the field with HTTP 400.",
+          "type": "boolean"
+        }
       },
-      "required": ["name", "result"],
-      "additionalProperties": false
+      "required": [
+        "removeGroup"
+      ],
+      "type": "object"
     },
     "MergeResult": {
+      "additionalProperties": false,
       "description": "All or none: after a conflict each base is back at its head from before the merge.",
-      "type": "object",
       "properties": {
-        "merged": { "type": "boolean" },
-        "repos": { "type": "array", "items": { "$ref": "#/$defs/RepoMerge" } },
-        "removed": { "description": "The group is gone.", "type": "boolean" },
-        "error": { "type": "string" },
-        "notPushed": { "type": "array", "items": { "$ref": "#/$defs/NotPushed" } },
-        "trackerError": { "description": "Why a tracker write of setDone failed. The merge stays.", "type": "string" }
+        "error": {
+          "type": "string"
+        },
+        "merged": {
+          "type": "boolean"
+        },
+        "notPushed": {
+          "items": {
+            "$ref": "#/$defs/NotPushed"
+          },
+          "type": "array"
+        },
+        "removed": {
+          "description": "The group is gone.",
+          "type": "boolean"
+        },
+        "repos": {
+          "items": {
+            "$ref": "#/$defs/RepoMerge"
+          },
+          "type": "array"
+        },
+        "trackerError": {
+          "description": "Why a tracker write of setDone failed. The merge stays.",
+          "type": "string"
+        }
       },
-      "required": ["merged", "repos", "removed", "notPushed"],
-      "additionalProperties": false
+      "required": [
+        "merged",
+        "repos",
+        "removed",
+        "notPushed"
+      ],
+      "type": "object"
     },
-    "ReviewEvent": {
-      "description": "The WebSocket frame {type: review} of a change. A hint: the app gets the data with GET.",
-      "type": "object",
+    "NotPushed": {
+      "additionalProperties": false,
+      "description": "A base branch with local commits that its upstream does not have.",
       "properties": {
-        "type": { "const": "review" },
-        "event": { "enum": ["review.ready", "review.changed", "review.merged", "review.conflict"] },
-        "key": { "$ref": "#/$defs/Key" },
-        "kind": { "$ref": "#/$defs/Kind" },
-        "machine": { "type": "string" }
+        "ahead": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "base": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "items": {
+          "description": "The item keys that the commits name: in the message, a trailer Item: KEY or a merged branch.",
+          "items": {
+            "$ref": "#/$defs/Key"
+          },
+          "type": "array"
+        },
+        "machine": {
+          "description": "The machine of the root. Only with ?all=1.",
+          "type": "string"
+        },
+        "repo": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "root": {
+          "minLength": 1,
+          "type": "string"
+        }
       },
-      "required": ["type", "event", "key", "kind"],
-      "additionalProperties": false
+      "required": [
+        "root",
+        "repo",
+        "base",
+        "ahead"
+      ],
+      "type": "object"
     },
-    "ReviewLinks": {
-      "description": "The answer of GET /v1/reviews/{key}/links: the Arbor addresses of a review. With a refusal, the lists are empty.",
-      "type": "object",
+    "PRUpdate": {
+      "additionalProperties": false,
+      "description": "The body of PUT /v1/reviews/{key}/prs. The owner app tells the daemon the state of the pull requests. When all are merged, the daemon marks the review merged. With cleanup, it removes the group if the group is safe to remove.",
       "properties": {
-        "refusal": { "description": "Why there is no link.", "type": "string" },
-        "changes": { "type": "array", "items": { "$ref": "#/$defs/ReviewChangesLink" } },
-        "files": { "type": "array", "items": { "$ref": "#/$defs/ReviewFileLink" } },
-        "landed": { "type": "array", "items": { "$ref": "#/$defs/ReviewLandedLink" } }
+        "caller": {
+          "$ref": "#/$defs/MergeCaller"
+        },
+        "cleanup": {
+          "type": "boolean"
+        },
+        "prs": {
+          "items": {
+            "$ref": "#/$defs/ReviewPR"
+          },
+          "type": "array"
+        }
       },
-      "required": ["changes", "files", "landed"],
-      "additionalProperties": false
+      "required": [
+        "prs",
+        "cleanup"
+      ],
+      "type": "object"
+    },
+    "PRUpdateResult": {
+      "additionalProperties": false,
+      "properties": {
+        "kept": {
+          "description": "The reason the group stays: dirty, moved or working.",
+          "type": "string"
+        },
+        "key": {
+          "$ref": "#/$defs/Key"
+        },
+        "merged": {
+          "description": "All pull requests of the review are merged.",
+          "type": "boolean"
+        },
+        "removed": {
+          "description": "The group is gone.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "key",
+        "merged",
+        "removed"
+      ],
+      "type": "object"
+    },
+    "PlanAnchor": {
+      "additionalProperties": false,
+      "description": "One block of the plan.",
+      "properties": {
+        "block": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "block"
+      ],
+      "type": "object"
+    },
+    "PlanBlock": {
+      "additionalProperties": false,
+      "properties": {
+        "heading": {
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "pattern": "^[a-z0-9-]+$",
+          "type": "string"
+        },
+        "markdown": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "heading",
+        "markdown"
+      ],
+      "type": "object"
+    },
+    "PlanDoc": {
+      "additionalProperties": false,
+      "description": "The plan of a Plan session, split at each ## heading. The body of PUT /v1/reviews/{key}/plan (loopback only).",
+      "properties": {
+        "blocks": {
+          "items": {
+            "$ref": "#/$defs/PlanBlock"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "key": {
+          "$ref": "#/$defs/Key"
+        },
+        "root": {
+          "description": "The folder of the Plan session.",
+          "type": "string"
+        },
+        "subitems": {
+          "description": "The sub-items that the plan made, in order.",
+          "items": {
+            "$ref": "#/$defs/PlanSubitem"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        },
+        "version": {
+          "description": "1 for the first plan. Each new plan of the key adds 1.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "key",
+        "version",
+        "blocks"
+      ],
+      "type": "object"
+    },
+    "PlanSubitem": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "type": "object"
+    },
+    "RepoMerge": {
+      "additionalProperties": false,
+      "properties": {
+        "conflictFiles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "head": {
+          "description": "The base head after the merge.",
+          "type": "string"
+        },
+        "item": {
+          "$ref": "#/$defs/Key",
+          "description": "The key of the group of the repo, when the request had items."
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "result": {
+          "description": "skipped: the repo has no commits to merge, or another repo failed. A repo that merged before the failure goes back to its old base and is skipped.",
+          "enum": [
+            "merged",
+            "rebased",
+            "conflict",
+            "skipped"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "result"
+      ],
+      "type": "object"
+    },
+    "ReviewApproval": {
+      "additionalProperties": false,
+      "description": "The last approve round of a code review, while no later round came. stale: the heads changed, or the agent worked after `at`.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "heads": {
+          "items": {
+            "$ref": "#/$defs/ReviewHead"
+          },
+          "type": "array"
+        },
+        "round": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "staleBy": {
+          "description": "Why the approval is stale. Absent when it is not stale.",
+          "enum": [
+            "heads",
+            "worked"
+          ]
+        }
+      },
+      "required": [
+        "round",
+        "at",
+        "heads",
+        "stale"
+      ],
+      "type": "object"
     },
     "ReviewChangesLink": {
+      "additionalProperties": false,
       "description": "The changes view of one worktree folder.",
-      "type": "object",
       "properties": {
-        "title": { "type": "string" },
-        "url": { "type": "string", "minLength": 1 },
-        "part": { "description": "The link shows this part of a folded review only. Absent: a link of the whole review.", "$ref": "#/$defs/Key" }
+        "part": {
+          "$ref": "#/$defs/Key",
+          "description": "The link shows this part of a folded review only. Absent: a link of the whole review."
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "minLength": 1,
+          "type": "string"
+        }
       },
-      "required": ["title", "url"],
-      "additionalProperties": false
+      "required": [
+        "title",
+        "url"
+      ],
+      "type": "object"
+    },
+    "ReviewComment": {
+      "additionalProperties": false,
+      "properties": {
+        "anchor": {
+          "$ref": "#/$defs/Anchor"
+        },
+        "answeredAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "excerpt": {
+          "description": "The code lines or the block heading of the anchor, kept when the comment was made.",
+          "type": "string"
+        },
+        "id": {
+          "description": "c_ and 8 hex digits.",
+          "pattern": "^c_[0-9a-f]{8}$",
+          "type": "string"
+        },
+        "key": {
+          "$ref": "#/$defs/Key"
+        },
+        "reply": {
+          "description": "The answer of the agent (oversire review reply).",
+          "type": "string"
+        },
+        "round": {
+          "description": "The round of the comment. A pending comment has the next round.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/CommentState"
+        },
+        "text": {
+          "maxLength": 8000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Date"
+        }
+      },
+      "required": [
+        "id",
+        "key",
+        "round",
+        "state",
+        "anchor",
+        "text",
+        "createdAt"
+      ],
+      "type": "object"
+    },
+    "ReviewCommit": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "description": "The keys of the Item: lines of the message.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sha": {
+          "description": "The short sha.",
+          "minLength": 4,
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sha",
+        "subject"
+      ],
+      "type": "object"
+    },
+    "ReviewDetail": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/reviews/{key}. ?kind=plan for the plan review of a key that also has code.",
+      "properties": {
+        "comments": {
+          "items": {
+            "$ref": "#/$defs/ReviewComment"
+          },
+          "type": "array"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/ReviewFile"
+          },
+          "type": "array"
+        },
+        "plan": {
+          "$ref": "#/$defs/PlanDoc"
+        },
+        "rounds": {
+          "items": {
+            "$ref": "#/$defs/ReviewRound"
+          },
+          "type": "array"
+        },
+        "summary": {
+          "$ref": "#/$defs/ReviewSummary"
+        }
+      },
+      "required": [
+        "summary",
+        "files",
+        "comments",
+        "rounds"
+      ],
+      "type": "object"
+    },
+    "ReviewEvent": {
+      "additionalProperties": false,
+      "description": "The WebSocket frame {type: review} of a change. A hint: the app gets the data with GET.",
+      "properties": {
+        "event": {
+          "enum": [
+            "review.ready",
+            "review.changed",
+            "review.merged",
+            "review.conflict"
+          ]
+        },
+        "key": {
+          "$ref": "#/$defs/Key"
+        },
+        "kind": {
+          "$ref": "#/$defs/Kind"
+        },
+        "machine": {
+          "type": "string"
+        },
+        "type": {
+          "const": "review"
+        }
+      },
+      "required": [
+        "type",
+        "event",
+        "key",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "ReviewFile": {
+      "additionalProperties": false,
+      "properties": {
+        "added": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "binary": {
+          "type": "boolean"
+        },
+        "item": {
+          "$ref": "#/$defs/Key",
+          "description": "The key of the group of the file. Only in a folded detail. Diff, comment and viewed calls use this key."
+        },
+        "oldPath": {
+          "description": "The old path of a rename.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "removed": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repo": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/FileStatus"
+        },
+        "untracked": {
+          "description": "The file is not committed. The merge does not take it.",
+          "type": "boolean"
+        },
+        "viewed": {
+          "type": "boolean"
+        },
+        "viewedStale": {
+          "description": "The file changed after the reviewer marked it viewed. Then viewed is false.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "repo",
+        "path",
+        "status",
+        "added",
+        "removed",
+        "binary",
+        "viewed"
+      ],
+      "type": "object"
     },
     "ReviewFileLink": {
+      "additionalProperties": false,
       "description": "The diff view of one file. Add #L<line> for a line, or #O<line> for a line of the old side.",
-      "type": "object",
       "properties": {
-        "repo": { "type": "string", "minLength": 1 },
-        "path": { "type": "string", "minLength": 1 },
-        "url": { "type": "string", "minLength": 1 },
-        "item": { "description": "The key of the group of the file. Only in a folded review.", "$ref": "#/$defs/Key" }
+        "item": {
+          "$ref": "#/$defs/Key",
+          "description": "The key of the group of the file. Only in a folded review."
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "repo": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "url": {
+          "minLength": 1,
+          "type": "string"
+        }
       },
-      "required": ["repo", "path", "url"],
-      "additionalProperties": false
+      "required": [
+        "repo",
+        "path",
+        "url"
+      ],
+      "type": "object"
+    },
+    "ReviewHead": {
+      "additionalProperties": false,
+      "description": "The tip of the branch of one repo at the time of an approval.",
+      "properties": {
+        "dirty": {
+          "type": "boolean"
+        },
+        "repo": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sha": {
+          "description": "The short tip of the branch, the same as commits[0].sha. Empty when ahead is 0.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "sha",
+        "dirty"
+      ],
+      "type": "object"
     },
     "ReviewLandedLink": {
+      "additionalProperties": false,
       "description": "The compare view of the landed range of a merged repo.",
-      "type": "object",
       "properties": {
-        "repo": { "type": "string", "minLength": 1 },
-        "url": { "type": "string", "minLength": 1 },
-        "item": { "description": "The key of the group of the repo. Only in a folded review.", "$ref": "#/$defs/Key" }
+        "item": {
+          "$ref": "#/$defs/Key",
+          "description": "The key of the group of the repo. Only in a folded review."
+        },
+        "repo": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "url": {
+          "minLength": 1,
+          "type": "string"
+        }
       },
-      "required": ["repo", "url"],
-      "additionalProperties": false
+      "required": [
+        "repo",
+        "url"
+      ],
+      "type": "object"
+    },
+    "ReviewLinks": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/reviews/{key}/links: the Arbor addresses of a review. With a refusal, the lists are empty.",
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/ReviewChangesLink"
+          },
+          "type": "array"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/ReviewFileLink"
+          },
+          "type": "array"
+        },
+        "landed": {
+          "items": {
+            "$ref": "#/$defs/ReviewLandedLink"
+          },
+          "type": "array"
+        },
+        "refusal": {
+          "description": "Why there is no link.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "changes",
+        "files",
+        "landed"
+      ],
+      "type": "object"
+    },
+    "ReviewMachine": {
+      "additionalProperties": false,
+      "description": "One machine of the group in a list with ?all=1.",
+      "properties": {
+        "error": {
+          "description": "Why the list has no reviews of the machine.",
+          "type": "string"
+        },
+        "machine": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "machine"
+      ],
+      "type": "object"
+    },
+    "ReviewMode": {
+      "description": "local: the user reviews the diff in OverSire and ship merges locally. pr: the review is a GitHub pull request.",
+      "enum": [
+        "local",
+        "pr"
+      ]
+    },
+    "ReviewPR": {
+      "additionalProperties": false,
+      "description": "One pull request of a review in pull request mode.",
+      "properties": {
+        "base": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "branch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "folder": {
+          "description": "The repo folder name in the group.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "headSha": {
+          "minLength": 4,
+          "type": "string"
+        },
+        "number": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "repo": {
+          "description": "owner/name.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "open",
+            "merged",
+            "closed"
+          ]
+        },
+        "url": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "number",
+        "url",
+        "branch",
+        "base",
+        "headSha",
+        "state"
+      ],
+      "type": "object"
+    },
+    "ReviewPart": {
+      "additionalProperties": false,
+      "description": "One group of a folded parent row. A sub-item folds into its parent when its worktree binding names the parent.",
+      "properties": {
+        "approval": {
+          "$ref": "#/$defs/ReviewApproval",
+          "description": "Code only. Absent when there is no approval, or when a later round came."
+        },
+        "group": {
+          "type": "string"
+        },
+        "key": {
+          "$ref": "#/$defs/Key"
+        },
+        "mergedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "note": {
+          "type": "string"
+        },
+        "pending": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "readyAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "root": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "round": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/$defs/ReviewSession"
+        },
+        "state": {
+          "$ref": "#/$defs/ReviewState"
+        },
+        "unanswered": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "key",
+        "root",
+        "state",
+        "round",
+        "pending",
+        "unanswered"
+      ],
+      "type": "object"
+    },
+    "ReviewReady": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/reviews/{key}/ready (loopback only): the agent hands off.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/Kind"
+        },
+        "mode": {
+          "$ref": "#/$defs/ReviewMode",
+          "description": "pr: the agent pushed the branches and opened the pull requests. Absent: local."
+        },
+        "note": {
+          "maxLength": 300,
+          "type": "string"
+        },
+        "prs": {
+          "description": "The pull requests that the agent opened or updated, one for each repo.",
+          "items": {
+            "$ref": "#/$defs/ReviewPR"
+          },
+          "type": "array"
+        },
+        "root": {
+          "description": "The workspace root, when the daemon cannot find the group from its repos.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ReviewRepo": {
+      "additionalProperties": false,
+      "description": "One repo of a group that has a worktree. A symlink in the group is not a ReviewRepo.",
+      "properties": {
+        "added": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ahead": {
+          "description": "Commits of branch that base does not have.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "base": {
+          "description": "The branch of the primary checkout.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "behind": {
+          "description": "Commits of base that branch does not have.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "branch": {
+          "description": "The branch of the worktree, the key in lower case.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "commits": {
+          "description": "The commits of branch that base does not have, newest first, at most 50.",
+          "items": {
+            "$ref": "#/$defs/ReviewCommit"
+          },
+          "type": "array"
+        },
+        "conflictFiles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "dirty": {
+          "description": "The worktree has uncommitted or untracked files.",
+          "type": "boolean"
+        },
+        "files": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "item": {
+          "$ref": "#/$defs/Key",
+          "description": "The key of the group that owns the repo. Only in a folded summary."
+        },
+        "merge": {
+          "$ref": "#/$defs/MergeMode"
+        },
+        "name": {
+          "description": "The folder name in the root, for example cli.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "path": {
+          "description": "The worktree folder of the repo on the machine of the daemon.",
+          "type": "string"
+        },
+        "removed": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "branch",
+        "base",
+        "ahead",
+        "behind",
+        "added",
+        "removed",
+        "files",
+        "dirty",
+        "merge"
+      ],
+      "type": "object"
+    },
+    "ReviewRound": {
+      "additionalProperties": false,
+      "properties": {
+        "answeredAt": {
+          "$ref": "#/$defs/Date",
+          "description": "The agent handed off again after the round."
+        },
+        "count": {
+          "description": "The comments of the round.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "deliveredAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "delivery": {
+          "$ref": "#/$defs/Delivery"
+        },
+        "error": {
+          "description": "Why the prompt did not go.",
+          "type": "string"
+        },
+        "item": {
+          "$ref": "#/$defs/Key",
+          "description": "The key of the group of the round. Only in a folded detail."
+        },
+        "n": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "session": {
+          "description": "The DaemonSession id that got the prompt.",
+          "type": "string"
+        },
+        "submittedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "trackerError": {
+          "description": "Why a tracker write of this submit failed. Only in the answer of the submit.",
+          "type": "string"
+        },
+        "verdict": {
+          "$ref": "#/$defs/Verdict"
+        }
+      },
+      "required": [
+        "n",
+        "verdict",
+        "count",
+        "submittedAt",
+        "delivery"
+      ],
+      "type": "object"
+    },
+    "ReviewSession": {
+      "additionalProperties": false,
+      "properties": {
+        "canSend": {
+          "description": "The daemon can type a prompt into the session.",
+          "type": "boolean"
+        },
+        "harness": {
+          "type": "string"
+        },
+        "id": {
+          "description": "The DaemonSession id.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "profile": {
+          "description": "The OverSire agent name of the session.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/SessionState"
+        }
+      },
+      "required": [
+        "state",
+        "canSend"
+      ],
+      "type": "object"
+    },
+    "ReviewState": {
+      "description": "ready: your turn. waiting: a session of the key works. conflict: a merge or a rebase stopped on a conflict. merged: the merge is done.",
+      "enum": [
+        "ready",
+        "waiting",
+        "conflict",
+        "merged"
+      ]
+    },
+    "ReviewSummary": {
+      "additionalProperties": false,
+      "description": "One row of Work › Review.",
+      "properties": {
+        "approval": {
+          "$ref": "#/$defs/ReviewApproval",
+          "description": "Code only. Absent when there is no approval, or when a later round came. Absent on a folded row: each part carries its own."
+        },
+        "group": {
+          "description": "The group folder relative to root, for example .wt/sling-170, or absolute when the folder is outside the root. Absent for a plan.",
+          "type": "string"
+        },
+        "key": {
+          "$ref": "#/$defs/Key"
+        },
+        "kind": {
+          "$ref": "#/$defs/Kind"
+        },
+        "landed": {
+          "description": "The commits that a local merge put into each base. Only a merged local review has it.",
+          "items": {
+            "$ref": "#/$defs/LandedRepo"
+          },
+          "type": "array"
+        },
+        "machine": {
+          "description": "The machine of the daemon.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "mergedAt": {
+          "$ref": "#/$defs/Date",
+          "description": "The time of the merge. Only a merged review has it."
+        },
+        "mode": {
+          "$ref": "#/$defs/ReviewMode",
+          "description": "How the review lands. Absent: local."
+        },
+        "note": {
+          "description": "The note of the last hand-off (oversire review ready --note).",
+          "type": "string"
+        },
+        "parts": {
+          "description": "The groups of a folded parent row (GET ?fold=1): the sub-items in key order, then the parent when it has a group. Absent when the row is not folded.",
+          "items": {
+            "$ref": "#/$defs/ReviewPart"
+          },
+          "type": "array"
+        },
+        "pending": {
+          "description": "The pending comments, not submitted yet.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "prs": {
+          "description": "The pull requests of a review in pull request mode.",
+          "items": {
+            "$ref": "#/$defs/ReviewPR"
+          },
+          "type": "array"
+        },
+        "readyAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "repos": {
+          "items": {
+            "$ref": "#/$defs/ReviewRepo"
+          },
+          "type": "array"
+        },
+        "root": {
+          "description": "The absolute path of the workspace root.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "round": {
+          "description": "The number of submitted rounds.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/$defs/ReviewSession"
+        },
+        "state": {
+          "$ref": "#/$defs/ReviewState"
+        },
+        "subitems": {
+          "description": "The keys of the sub-items, from the Item: lines of the commits.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "title": {
+          "description": "The title of the plan, or the subject of the first commit. The app shows the tracker title when it has one.",
+          "type": "string"
+        },
+        "unanswered": {
+          "description": "Submitted comments with no reply.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Date"
+        }
+      },
+      "required": [
+        "key",
+        "kind",
+        "machine",
+        "state",
+        "round",
+        "pending",
+        "unanswered",
+        "root",
+        "repos",
+        "subitems",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "ReviewsPage": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/reviews. ?kind=code|plan filters. ?all=1 adds the reviews of the other machines of the group.",
+      "properties": {
+        "machines": {
+          "description": "The machines that the daemon asked. Only with ?all=1.",
+          "items": {
+            "$ref": "#/$defs/ReviewMachine"
+          },
+          "type": "array"
+        },
+        "notPushed": {
+          "items": {
+            "$ref": "#/$defs/NotPushed"
+          },
+          "type": "array"
+        },
+        "reviews": {
+          "items": {
+            "$ref": "#/$defs/ReviewSummary"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "reviews",
+        "notPushed"
+      ],
+      "type": "object"
+    },
+    "SessionState": {
+      "description": "The session of the key. idle: it waits for input, a submit goes now. working: a submit waits for the end of the turn. ended: a submit starts a new session in the same place. none: the daemon knows no session of the key.",
+      "enum": [
+        "idle",
+        "working",
+        "ended",
+        "none"
+      ]
+    },
+    "SubmitReview": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/reviews/{key}/submit. All pending comments become one round. The answer is the ReviewRound.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/Kind"
+        },
+        "launch": {
+          "$ref": "runbook.json#/$defs/AgentLaunch",
+          "description": "The agent for a new session when the session ended. Absent: the agent of the last session."
+        },
+        "postToTracker": {
+          "description": "Post the round as one tracker comment.",
+          "type": "boolean"
+        },
+        "summary": {
+          "maxLength": 8000,
+          "type": "string"
+        },
+        "verdict": {
+          "$ref": "#/$defs/Verdict"
+        },
+        "writeTracker": {
+          "description": "The daemon does the tracker writes: the comment of postToTracker, and todo on a plan approval. The home does them. Absent: the client does them. An older daemon refuses the field with HTTP 400.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "verdict",
+        "postToTracker"
+      ],
+      "type": "object"
+    },
+    "Verdict": {
+      "enum": [
+        "requestChanges",
+        "approve"
+      ]
+    },
+    "ViewedMark": {
+      "additionalProperties": false,
+      "description": "The body of PUT /v1/reviews/{key}/viewed.",
+      "properties": {
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "repo": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "viewed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "repo",
+        "path",
+        "viewed"
+      ],
+      "type": "object"
     }
   }
 }

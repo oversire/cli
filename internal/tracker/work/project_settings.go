@@ -23,11 +23,15 @@ import (
 // maxMemoryText is MemoryDraft.maxText of the app.
 const maxMemoryText = 500
 
-// TrackerSettings is the data of the action project.trackerSettings (project-look.json ProjectTrackerSettings): the
-// settings of a project at its tracker, and the fields that the adapter can change.
+// The data of the action project.trackerSettings.
+//
+// Go-only: the settings of a project at its tracker, and the fields that the adapter can change.
+//
+//contract:project-look ProjectTrackerSettings
 type TrackerSettings struct {
 	source.ProjectSettings
-	Project  string                 `json:"project"`
+	Project string `json:"project" contract:"minLength=1"`
+	// The fields that the adapter can change.
 	Editable []source.SettingsField `json:"editable"`
 }
 

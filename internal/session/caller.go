@@ -2,15 +2,19 @@ package session
 
 import "slices"
 
-// MergeCaller names the session of a merge by its env. The merge check skips this session only.
-// A pane key with no matching session is a human merge. An artifact link uses the same caller.
+// The agent session that asks for the merge, or that an artifact links to. The merge check skips this session
+// only. Only a loopback call can send it to the merge. An older daemon refuses the field with HTTP 400.
+//
+//contract:review
 type MergeCaller struct {
-	Session        string `json:"session,omitempty"`        // OVERSIRE_SESSION
-	PaneKey        string `json:"paneKey,omitempty"`        // ORCA_PANE_KEY
-	HarnessSession string `json:"harnessSession,omitempty"` // the harness session id
-	// Harness is the harness of HarnessSession: claude, opencode, opencode2. The link of an
-	// artifact needs it when the book does not know the session yet.
-	Harness string `json:"harness,omitempty"`
+	// The value of OVERSIRE_SESSION.
+	Session string `json:"session,omitempty" contract:"minLength=1"`
+	// The value of ORCA_PANE_KEY.
+	PaneKey string `json:"paneKey,omitempty" contract:"minLength=1"`
+	// The session id of the harness.
+	HarnessSession string `json:"harnessSession,omitempty" contract:"minLength=1"` // the harness session id
+	// The harness of harnessSession: claude, opencode, opencode2.
+	Harness string `json:"harness,omitempty" contract:"minLength=1"`
 }
 
 func (c MergeCaller) Empty() bool {

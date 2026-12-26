@@ -25,7 +25,9 @@ const (
 	MaxAccountEnv   = 32
 )
 
-// AgentProvider tells where the calls of an account go. Open set.
+// Where the calls of the account go. One harness can use many providers.
+//
+//contract:store
 type AgentProvider string
 
 const (
@@ -38,8 +40,10 @@ const (
 	ProviderCustom     AgentProvider = "custom"
 )
 
-// AgentAccountLogin tells how the harness logs in with a defined account. Open set.
-// Not AgentLogin: oauth here is the observed login token.
+// How the harness logs in. subscription: the login of each Mac, no secret. oauth: a login token in secretKey (the
+// observed login token). api_key: an API key in secretKey.
+//
+//contract:store
 type AgentAccountLogin string
 
 const (
@@ -76,22 +80,37 @@ func LoginHarness(id string) (string, bool) {
 // LoginLabel gives the label of the Mac login row, for example "Claude · Mac login".
 func LoginLabel(harness string) string { return capitalize(harness) + " · Mac login" }
 
-// AgentAccountDef is a defined account in the home store. The id is <harness>:<name>.
+// Collection agent-accounts. One defined account of a harness, on home: how the harness logs in and where its
+// calls go. The id is id. The secret value is never here: it is on the home daemon (scope account, agent = id, key
+// = secretKey or the key of a secret env row). Many agents share one account (AgentDef.account).
+//
+//contract:store
 type AgentAccountDef struct {
-	ID           string            `json:"id"`
-	Label        string            `json:"label,omitempty"`
-	Harness      string            `json:"harness"`
-	Provider     AgentProvider     `json:"provider"`
-	Login        AgentAccountLogin `json:"login"`
-	SecretKey    string            `json:"secretKey,omitempty"` // the env key of the secret; empty for a subscription
-	BaseURL      string            `json:"baseUrl,omitempty"`
-	Region       string            `json:"region,omitempty"`
-	Models       map[string]string `json:"models,omitempty"` // alias to model id
-	Env          []AgentEnvVar     `json:"env"`
-	Machines     []string          `json:"machines,omitempty"`     // empty: all machines of the group
-	ImportedFrom string            `json:"importedFrom,omitempty"` // the script name, never the path
-	UpdatedAt    time.Time         `json:"updatedAt"`
-	UpdatedBy    string            `json:"updatedBy,omitempty"`
+	ID string `json:"id" contract:"ref=AgentAccountDefID"`
+	// Absent: the harness and the name, for example Claude · Btd.
+	Label string `json:"label,omitempty" contract:"minLength=1 maxLength=80"`
+	// An agent-wire harness name. It equals the part of id before the colon.
+	Harness  string            `json:"harness" contract:"minLength=1 maxLength=32"`
+	Provider AgentProvider     `json:"provider"`
+	Login    AgentAccountLogin `json:"login"`
+	// The env key of the secret, for example CLAUDE_CODE_OAUTH_TOKEN. Required when login is not subscription.
+	// Absent for subscription.
+	SecretKey string `json:"secretKey,omitempty" contract:"maxLength=200 pattern=^[A-Za-z_][A-Za-z0-9_]*$"` // the env key of the secret; empty for a subscription
+	// An https URL, or an http URL to a loopback or .lan host. No user, query or fragment.
+	BaseURL string `json:"baseUrl,omitempty" contract:"maxLength=500 pattern=^(https://[^\\s?#@]+|http://(localhost|127\\.0\\.0\\.1|\\[::1\\]|[A-Za-z0-9.-]+\\.lan)(:[0-9]+)?(/[^\\s?#@]*)?)$"`
+	// The cloud region of bedrock and vertex.
+	Region string `json:"region,omitempty" contract:"minLength=1 maxLength=64"`
+	// Model alias to model id. Absent: the models of the harness.
+	Models map[string]string `json:"models,omitempty" contract:"keys.enum=default|opus|sonnet|haiku|small values.minLength=1 values.maxLength=200"`
+	// Extra env of the harness process. A secret row has no value.
+	Env []AgentEnvVar `json:"env" contract:"maxItems=32"`
+	// The machines that can use the account. Absent: all machines of the group.
+	Machines []string `json:"machines,omitempty" contract:"maxItems=50 items.ref=daemon.MachineName"` // empty: all machines of the group
+	// The name of the wrapper script that the import read. Never the path.
+	ImportedFrom string    `json:"importedFrom,omitempty" contract:"minLength=1 maxLength=200"` // the script name, never the path
+	UpdatedAt    time.Time `json:"updatedAt"`
+	// The machine of the last edit.
+	UpdatedBy string `json:"updatedBy,omitempty" contract:"minLength=1 maxLength=200"`
 }
 
 // Values of AgentEnvPreview.From.

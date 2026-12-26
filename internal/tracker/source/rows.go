@@ -379,8 +379,11 @@ func ItemLinks(r TrackerRead) []ItemLink {
 	return out
 }
 
-// ItemLink is the parent of an item. An empty parent: no parent now.
+// Go-only: ItemLink is the parent of an item. An empty parent: no parent now.
+//
+//contract:event
 type ItemLink struct {
-	Item   string `json:"item"`
-	Parent string `json:"parent,omitempty"`
+	Item string `json:"item" contract:"ref=Key"`
+	// Absent: the item has no parent now.
+	Parent string `json:"parent,omitempty" contract:"ref=Key"`
 }

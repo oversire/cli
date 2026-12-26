@@ -5,59 +5,114 @@
   "description": "Short, editable facts that AI jobs read. The user edits them. An entry that the AI proposes is a suggestion first.",
   "x-oversire-schema": 1,
   "$defs": {
-    "MemoryScope": { "enum": ["user", "project", "subject"] },
-    "MemoryKind": {
-      "description": "Missing means fact. A vision entry is the true north of a project: scope project, a scopeRef of kind project, and the id vision-<ProjectRef.storeKey>. Thus each project has one vision entry, and a second write replaces the first. Only the user writes a vision. The hub refuses a suggestion with kind vision.",
-      "enum": ["fact", "vision"]
-    },
     "MemoryDraft": {
+      "additionalProperties": false,
       "description": "The proposal of a suggestion. On accept, the hub writes a MemoryEntry.",
-      "type": "object",
       "properties": {
-        "scope": { "$ref": "#/$defs/MemoryScope" },
-        "scopeRef": { "description": "The project or the subject. Missing for scope user.", "$ref": "refs.json#/$defs/SubjectRef" },
-        "text": { "type": "string", "minLength": 1, "maxLength": 500 },
-        "kind": { "$ref": "#/$defs/MemoryKind" }
+        "kind": {
+          "$ref": "#/$defs/MemoryKind"
+        },
+        "scope": {
+          "$ref": "#/$defs/MemoryScope"
+        },
+        "scopeRef": {
+          "$ref": "refs.json#/$defs/SubjectRef",
+          "description": "The project or the subject. Missing for scope user."
+        },
+        "text": {
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string"
+        }
       },
-      "required": ["scope", "text"],
-      "additionalProperties": false
+      "required": [
+        "scope",
+        "text"
+      ],
+      "type": "object"
     },
     "MemoryEntry": {
+      "additionalProperties": false,
       "description": "Collection memory.",
-      "type": "object",
       "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "scope": { "$ref": "#/$defs/MemoryScope" },
-        "scopeRef": { "description": "The project or the subject. Missing for scope user.", "$ref": "refs.json#/$defs/SubjectRef" },
-        "text": { "type": "string", "minLength": 1, "maxLength": 500 },
-        "kind": { "$ref": "#/$defs/MemoryKind" },
-        "source": { "description": "Who wrote the entry.", "enum": ["user", "suggestion"] },
-        "suggestion": { "description": "The Suggestion id when the source is suggestion.", "type": "string" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/MemoryKind"
+        },
+        "scope": {
+          "$ref": "#/$defs/MemoryScope"
+        },
+        "scopeRef": {
+          "$ref": "refs.json#/$defs/SubjectRef",
+          "description": "The project or the subject. Missing for scope user."
+        },
+        "source": {
+          "description": "Who wrote the entry.",
+          "enum": [
+            "user",
+            "suggestion"
+          ]
+        },
+        "suggestion": {
+          "description": "The Suggestion id when the source is suggestion.",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "type": "string"
+        }
       },
-      "required": ["id", "scope", "text", "source", "updatedAt"],
-      "additionalProperties": false
+      "required": [
+        "id",
+        "scope",
+        "text",
+        "source",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "MemoryKind": {
+      "description": "Missing means fact. A vision entry is the true north of a project: scope project, a scopeRef of kind project, and the id vision-<ProjectRef.storeKey>. Thus each project has one vision entry, and a second write replaces the first. Only the user writes a vision. The hub refuses a suggestion with kind vision.",
+      "enum": [
+        "fact",
+        "vision"
+      ]
+    },
+    "MemoryScope": {
+      "enum": [
+        "user",
+        "project",
+        "subject"
+      ]
     },
     "ProjectMemory": {
+      "additionalProperties": false,
       "description": "The data of the action project.memory: the facts of one project, the oldest first.",
-      "type": "object",
       "properties": {
-        "project": {
-          "type": "string",
-          "minLength": 1
-        },
         "facts": {
-          "type": "array",
           "items": {
             "$ref": "#/$defs/MemoryEntry"
-          }
+          },
+          "type": "array"
+        },
+        "project": {
+          "minLength": 1,
+          "type": "string"
         }
       },
       "required": [
         "project",
         "facts"
       ],
-      "additionalProperties": false
+      "type": "object"
     }
   }
 }

@@ -36,10 +36,16 @@ const FeatureActions = "actions"
 // FeatureTickets is the value of the features of a daemon that has the built-in ticket store.
 const FeatureTickets = "tickets"
 
-// StateOwner is the answer of GET /v1/state-owner: who has the state of the automatic work.
+// The answer of GET /v1/state-owner on the home: who has the state of the automatic work. daemon: the daemon owns
+// it. app: an app holds the automations lease. none: the daemon waits for the app of the home, and text says so.
+// On a Windows home, text says that Windows cannot be the home, and the daemon runs nothing. POST /v1/state-owner
+// gives the state to the daemon: only the caller that can hold the lease, no agent, HTTP 409 while an app holds
+// the lease.
+//
+//contract:daemon
 type StateOwner struct {
-	Owner string `json:"owner"`
-	Text  string `json:"text,omitempty"`
+	Owner string `json:"owner" contract:"enum=daemon|app|none"`
+	Text  string `json:"text,omitempty" contract:"minLength=1"`
 }
 
 // Values of StateOwner.Owner.
@@ -49,8 +55,11 @@ const (
 	OwnerNone   = "none"
 )
 
-// DeviceKind: DeviceDaemon is a machine of the group, DeviceApp an app on a machine without a daemon,
-// DeviceCLI an oversire CLI with no daemon on its machine, DeviceWeb a paired browser.
+// daemon: a machine of the group. app: an app on a machine without a daemon. cli: an oversire CLI with no daemon
+// on its machine. It has the rights of loopback on the daemons of the group, except the host-only routes. web: a
+// paired browser (web.json). It has no group credential.
+//
+//contract:daemon
 type DeviceKind string
 
 const (
@@ -60,92 +69,123 @@ const (
 	DeviceWeb    DeviceKind = "web"
 )
 
-// GroupMember is one machine (daemon) of the group.
+// One machine (daemon) of the group.
+//
+//contract:daemon
 type GroupMember struct {
-	Machine  string     `json:"machine"`
-	Host     string     `json:"host"`
+	Machine string `json:"machine" contract:"ref=MachineName"`
+	// The host name.
+	Host string `json:"host"`
+	// The addresses that other members dial, for example Tailscale addresses.
 	Addrs    []string   `json:"addrs"`
-	Port     int        `json:"port"`
-	Roles    []string   `json:"roles"`
+	Port     int        `json:"port" contract:"minimum=1 maximum=65535"`
+	Roles    []string   `json:"roles" contract:"items.ref=DaemonRole"`
 	JoinedAt time.Time  `json:"joinedAt"`
 	LastSeen *time.Time `json:"lastSeen,omitempty"`
-	Version  string     `json:"version,omitempty"` // the CLI version; each member writes its own entry
+	// The CLI version of the member. Each member writes its own entry.
+	Version string `json:"version,omitempty"` // the CLI version; each member writes its own entry
 }
 
-// GroupDevice is one credential holder: a daemon, an app or a CLI.
+// One credential holder.
+//
+//contract:daemon
 type GroupDevice struct {
-	DeviceID string     `json:"deviceId"`
+	DeviceID string     `json:"deviceId" contract:"minLength=1"`
 	Name     string     `json:"name"`
 	Kind     DeviceKind `json:"kind"`
-	Machine  string     `json:"machine"`
-	IssuedBy string     `json:"issuedBy"`
-	IssuedAt time.Time  `json:"issuedAt"`
+	Machine  string     `json:"machine" contract:"ref=MachineName"`
+	// The member that issued the credential.
+	IssuedBy string    `json:"issuedBy" contract:"ref=MachineName"`
+	IssuedAt time.Time `json:"issuedAt"`
+	// The last call of the device with its credential to this daemon. Absent: no call yet, or an old daemon.
 	LastSeen *time.Time `json:"lastSeen,omitempty"` // the last call of the device to this daemon
 }
 
 type RemovedMember struct {
-	Machine string    `json:"machine"`
+	Machine string    `json:"machine" contract:"ref=MachineName"`
 	At      time.Time `json:"at"`
 }
 
 // GroupCloud is the cloud hub of a group.
 type GroupCloud struct {
-	Hub     string `json:"hub"`
-	Account string `json:"account"`
+	// The hub URL.
+	Hub string `json:"hub" contract:"minLength=1"`
+	// The OverSire account id.
+	Account string `json:"account" contract:"minLength=1"`
 }
 
-// Group is the "My machines" group. It never holds the secret. Only a JoinResult holds it.
+// The My machines group. It never holds the secret. Only a JoinResult holds it.
+//
+//contract:daemon
 type Group struct {
-	ID      string          `json:"id"`
-	Name    string          `json:"name"`
-	Home    string          `json:"home"`
-	Version int             `json:"version"`
-	Members []GroupMember   `json:"members"`
-	Devices []GroupDevice   `json:"devices"`
-	Revoked []string        `json:"revoked"`
+	ID   string `json:"id" contract:"minLength=1"`
+	Name string `json:"name"`
+	// The member that keeps the home store.
+	Home string `json:"home" contract:"ref=MachineName"`
+	// Increases on each change.
+	Version int           `json:"version" contract:"minimum=1"`
+	Members []GroupMember `json:"members"`
+	Devices []GroupDevice `json:"devices"`
+	// The revoked device ids.
+	Revoked []string `json:"revoked"`
+	// The removed members.
 	Removed []RemovedMember `json:"removed"`
-	Cloud   *GroupCloud     `json:"cloud,omitempty"`
-	// HomeEpoch increases at each change of the home. A merge takes home and homeEpoch from the side with the higher
-	// homeEpoch, so an old home that comes back does not set its stale home again. Absent means 0.
-	HomeEpoch int `json:"homeEpoch,omitempty"`
+	// The cloud hub of the group, when the group uses one.
+	Cloud *GroupCloud `json:"cloud,omitempty"`
+	// Increases at each change of the home. In a merge, the roster with the higher homeEpoch gives home and
+	// homeEpoch. Thus an old home that comes back does not set its stale home again. Absent means 0.
+	HomeEpoch int `json:"homeEpoch,omitempty" contract:"minimum=0 default=0"`
 }
 
-// GroupInvite is a join code that a member made.
+// A join code that a member made.
+//
+//contract:daemon
 type GroupInvite struct {
-	Code      string    `json:"code"`
-	Via       string    `json:"via"`
+	Code string `json:"code" contract:"minLength=1"`
+	// The member that made the code.
+	Via       string    `json:"via" contract:"ref=MachineName"`
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
-// JoinRequest is the body of POST /v1/group/join and POST /v1/group/requests.
-// Code is empty for a request that waits for approval.
+// The body of POST /v1/group/join and POST /v1/group/requests. code is absent for a request that waits for
+// approval.
+//
+//contract:daemon
 type JoinRequest struct {
-	Code    string     `json:"code,omitempty"`
-	Machine string     `json:"machine"`
+	Code    string     `json:"code,omitempty" contract:"minLength=1"`
+	Machine string     `json:"machine" contract:"ref=MachineName"`
 	Host    string     `json:"host"`
 	Addrs   []string   `json:"addrs,omitempty"`
-	Port    int        `json:"port,omitempty"`
-	Roles   []string   `json:"roles,omitempty"`
+	Port    int        `json:"port,omitempty" contract:"minimum=1 maximum=65535"`
+	Roles   []string   `json:"roles,omitempty" contract:"items.ref=DaemonRole"`
 	Kind    DeviceKind `json:"kind"`
-	Nonce   string     `json:"nonce"`
+	// 16 hex characters.
+	Nonce string `json:"nonce" contract:"pattern=^[0-9a-f]{16}$"`
 }
 
-// JoinPending is a join request that waits for approval. Both sides show Confirm.
+// The answer of a join request that waits for approval. Both sides show confirm.
+//
+//contract:daemon
 type JoinPending struct {
-	Request   string    `json:"request"`
-	Confirm   string    `json:"confirm"`
+	Request   string    `json:"request" contract:"minLength=1"`
+	Confirm   string    `json:"confirm" contract:"minLength=1"`
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
-// DeviceCredential holds a token that is opaque to clients.
+// The token is opaque to clients.
+//
+//contract:daemon
 type DeviceCredential struct {
-	DeviceID string `json:"deviceId"`
-	Token    string `json:"token"`
+	DeviceID string `json:"deviceId" contract:"minLength=1"`
+	Token    string `json:"token" contract:"minLength=1"`
 }
 
-// JoinResult is an accepted join. Only a result for DeviceDaemon holds Secret (base64 of 32 bytes).
+// The answer of an accepted join. Only a result for kind daemon holds the secret.
+//
+//contract:daemon
 type JoinResult struct {
-	Group      Group            `json:"group"`
+	Group Group `json:"group"`
+	// Base64 of 32 bytes.
 	Secret     string           `json:"secret,omitempty"`
 	Credential DeviceCredential `json:"credential"`
 }
@@ -188,12 +228,18 @@ type RekeyBody struct {
 	Secret string `json:"secret"`
 }
 
-// LeaseRequest is the body of POST /v1/leases/{name} on the home daemon.
+// The body of POST /v1/leases/{name} (Member) on the home daemon. The app gets or renews the lease.
+//
+//contract:daemon
 type LeaseRequest struct {
-	Holder     string `json:"holder"` // the store device id of the app
-	HolderName string `json:"holderName"`
-	TTLSeconds int    `json:"ttlSeconds"`
-	Take       bool   `json:"take,omitempty"` // Ignored by the route. Apps before OVERSIRE-1019 send it.
+	// The store device id of the app. It stays the same across launches.
+	Holder string `json:"holder" contract:"minLength=1 maxLength=200"`
+	// The machine name that the other apps show.
+	HolderName string `json:"holderName" contract:"minLength=1 maxLength=200"`
+	// The time limit of the lease.
+	TTLSeconds int `json:"ttlSeconds" contract:"minimum=30 maximum=600"`
+	// Ignored. Apps before OVERSIRE-1019 send it.
+	Take bool `json:"take,omitempty"` // Ignored by the route. Apps before OVERSIRE-1019 send it.
 	// Reads is the query value reads: the strict decode of an old daemon refuses a new body field.
 	Reads string `json:"-"`
 }
@@ -210,14 +256,21 @@ const (
 	LeaseMaxTTL = 600
 )
 
-// Lease is one named lease: one holder until Until. Epoch increases at each new holder.
+// A named lease on the home daemon: one holder until the time limit. The answer of POST and GET /v1/leases/{name}.
+// HTTP 409 with a Lease: another holder has it. HTTP 409 with error and home: this daemon is not home. HTTP 403
+// with error and home: the caller is not the app on the home machine.
+//
+//contract:daemon
 type Lease struct {
-	Name       string    `json:"name"`
-	Holder     string    `json:"holder"`
-	HolderName string    `json:"holderName"`
-	Epoch      int       `json:"epoch"`
-	Until      time.Time `json:"until"`
-	Reads      string    `json:"reads,omitempty"` // ReadsDaemon or empty
+	// For example automations.
+	Name       string `json:"name" contract:"pattern=^[a-z][a-z0-9-]{0,63}$"`
+	Holder     string `json:"holder" contract:"minLength=1 maxLength=200"`
+	HolderName string `json:"holderName" contract:"minLength=1 maxLength=200"`
+	// Increases at each new holder. A renew keeps it.
+	Epoch int       `json:"epoch" contract:"minimum=1"`
+	Until time.Time `json:"until"`
+	// daemon: the holder takes the vendor data from the home daemon. Absent: the holder reads the vendors.
+	Reads string `json:"reads,omitempty" contract:"enum=daemon"` // ReadsDaemon or empty
 }
 
 // StoreSchema is the x-oversire-schema number of store.json.
@@ -237,15 +290,23 @@ const (
 	StoreDelete StoreOpKind = "delete"
 )
 
-// StoreOp is one write to a synced collection. Last write wins for each collection and id, by HLC.
+// One write to a synced collection. The hub keeps an op log of them. Last write wins for each collection and id,
+// by hlc.
+//
+//contract:store
 type StoreOp struct {
-	Schema     int             `json:"schema"`
-	Collection string          `json:"collection"`
-	ID         string          `json:"id"`
-	Op         StoreOpKind     `json:"op"`
-	Record     json.RawMessage `json:"record,omitempty"` // missing for a delete
-	HLC        string          `json:"hlc"`
-	Device     string          `json:"device"`
+	// The x-oversire-schema number of store.json that the writer uses.
+	Schema     int         `json:"schema" contract:"minimum=1"`
+	Collection string      `json:"collection" contract:"minLength=1"`
+	ID         string      `json:"id" contract:"minLength=1"`
+	Op         StoreOpKind `json:"op"`
+	// The record of a put. Missing for a delete.
+	Record json.RawMessage `json:"record,omitempty" contract:"type=object"`
+	// Hybrid clock: milliseconds since 1970 (15 digits), a counter (6 digits) and the device id. The text order is
+	// the time order.
+	HLC string `json:"hlc" contract:"pattern=^[0-9]{15}-[0-9]{6}-.+$"`
+	// The device id of the writer.
+	Device string `json:"device" contract:"minLength=1"`
 }
 
 // StoreOps is the body of POST /v1/store/ops.
@@ -276,29 +337,37 @@ const (
 	OpenCLI OpenSource = "cli"
 )
 
-// OpenRoute is one open of a route in the app.
+// One open. daemon is the machine of the daemon that sends the frame (the machine of the terminal). agent is the
+// agent that asked for the open.
+//
+//contract:link
 type OpenRoute struct {
-	ID     string     `json:"id"`
-	Path   string     `json:"path"`
-	Focus  string     `json:"focus,omitempty"`
+	ID     string     `json:"id" contract:"minLength=1"`
+	Path   string     `json:"path" contract:"ref=RoutePath"`
+	Focus  string     `json:"focus,omitempty" contract:"ref=Focus"`
 	Source OpenSource `json:"source"`
-	Daemon string     `json:"daemon"`
+	Daemon string     `json:"daemon" contract:"ref=daemon.MachineName"`
 	Agent  string     `json:"agent,omitempty"`
 }
 
 const FrameOpenRoute = "openRoute"
 
-// OpenRouteFrame is the frame on the WebSocket of the app that opens a route.
+// The frame of the daemon on the WebSocket of a client that opens links. The client shows the route.
+//
+//contract:link
 type OpenRouteFrame struct {
-	Type string    `json:"type"`
+	Type string    `json:"type" contract:"const=openRoute"`
 	Open OpenRoute `json:"open"`
 }
 
-// OpenRequest is the body of POST /v1/open.
+// The body of POST /v1/open. on names the machine of the app. Without on, the daemon picks the app with the latest
+// input.
+//
+//contract:link
 type OpenRequest struct {
-	Path  string `json:"path"`
-	Focus string `json:"focus,omitempty"`
-	On    string `json:"on,omitempty"`
+	Path  string `json:"path" contract:"ref=RoutePath"`
+	Focus string `json:"focus,omitempty" contract:"ref=Focus"`
+	On    string `json:"on,omitempty" contract:"ref=daemon.MachineName"`
 	Agent string `json:"agent,omitempty"`
 }
 
@@ -311,11 +380,15 @@ const (
 	OpenOn      OpenHow = "on"
 )
 
-// OpenResult is the answer of POST /v1/open.
+// The answer of POST /v1/open. machine is the machine of the app that got the route. how is click (the Mac of the
+// click), input (the app with the latest input) or on (the machine of the request). idle is the age of the last
+// input of that Mac, in seconds. group is the name of the group.
+//
+//contract:link
 type OpenResult struct {
-	ID      string  `json:"id"`
-	Machine string  `json:"machine"`
+	ID      string  `json:"id" contract:"minLength=1"`
+	Machine string  `json:"machine" contract:"ref=daemon.MachineName"`
 	How     OpenHow `json:"how"`
-	Idle    *int    `json:"idle,omitempty"`
+	Idle    *int    `json:"idle,omitempty" contract:"minimum=0"`
 	Group   string  `json:"group,omitempty"`
 }

@@ -25,7 +25,10 @@ type PermissionPrompt struct {
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
-// ApprovalRule is a preset rule that allows a tool call.
+// A preset rule. worktreeBash: Bash commands in worktree groups. worktreeEdits: file edits in worktree groups.
+// testsBuilds: tests and builds everywhere. allBash: all Bash commands.
+//
+//contract:approvals
 type ApprovalRule string
 
 const (
@@ -52,7 +55,10 @@ func (r ApprovalRule) Title() string {
 	return string(r)
 }
 
-// AskGroup is a group of risky commands that always wait for the user.
+// A group of risky commands that always wait for the user when the group is on. push: push and release (also npm
+// publish and cargo publish). deploy. merge. deleteWork: delete work. system: system changes. secrets.
+//
+//contract:approvals
 type AskGroup string
 
 const (
@@ -136,30 +142,47 @@ func (a AlwaysAsk) On(g AskGroup) bool {
 }
 
 type KeepGoingSettings struct {
-	On       bool   `json:"on"`
-	AfterSec int    `json:"afterSec"` // 0, 120, 300 or 600
-	Reply    string `json:"reply"`
-	Limit    int    `json:"limit"` // 0, 1, 3 or 5. 0: no limit
+	On bool `json:"on"`
+	// The delay before the reply.
+	AfterSec int `json:"afterSec" contract:"enum=0|120|300|600"` // 0, 120, 300 or 600
+	// The text that the daemon sends. One line.
+	Reply string `json:"reply" contract:"minLength=1 maxLength=500 pattern=^[^\\n\\r]+$"`
+	// The replies in a row. 0: no limit.
+	Limit int `json:"limit" contract:"enum=0|1|3|5"` // 0, 1, 3 or 5. 0: no limit
 }
 
-// AfterLimitSettings resumes a session after a usage limit of its provider. Contract: approvals.json.
+// Resume a session after a usage limit of its provider.
+//
+//contract:approvals
 type AfterLimitSettings struct {
-	On      bool   `json:"on"`
-	WaitSec int    `json:"waitSec"` // 30, 60 or 300
-	Text    string `json:"text"`
-	Cap     int    `json:"cap"` // 1, 3 or 5
+	On bool `json:"on"`
+	// The wait after the reset.
+	WaitSec int `json:"waitSec" contract:"enum=30|60|300"` // 30, 60 or 300
+	// The text that the daemon sends. One line.
+	Text string `json:"text" contract:"minLength=1 maxLength=500 pattern=^[^\\n\\r]+$"`
+	// The resumes in a row.
+	Cap int `json:"cap" contract:"enum=1|3|5"` // 1, 3 or 5
 }
 
-// ApprovalSettings is the body of GET and PUT /v1/approvals/settings.
+// The body of GET and PUT /v1/approvals/settings. The defaults: autoApprove false; worktreeBash and worktreeEdits
+// on, testsBuilds and allBash off; all alwaysAsk groups on; keepGoing off, afterSec 120, reply "Yes, continue.",
+// limit 3; afterLimit on, waitSec 60, text "continue", cap 3. A PUT with an old revision gives 409 with the
+// current settings.
+//
+//contract:approvals
 type ApprovalSettings struct {
-	Revision    int                 `json:"revision"`
-	UpdatedAt   *time.Time          `json:"updatedAt,omitempty"`
-	UpdatedBy   string              `json:"updatedBy,omitempty"`
-	AutoApprove bool                `json:"autoApprove"`
-	Rules       ApprovalRules       `json:"rules"`
-	AlwaysAsk   AlwaysAsk           `json:"alwaysAsk"`
-	KeepGoing   KeepGoingSettings   `json:"keepGoing"`
-	AfterLimit  *AfterLimitSettings `json:"afterLimit,omitempty"`
+	// Grows with each change. A PUT must send the revision that it read.
+	Revision  int        `json:"revision" contract:"minimum=0"`
+	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
+	// Who made the last change, for example app@mbp or cli.
+	UpdatedBy string `json:"updatedBy,omitempty"`
+	// The master switch.
+	AutoApprove bool              `json:"autoApprove"`
+	Rules       ApprovalRules     `json:"rules"`
+	AlwaysAsk   AlwaysAsk         `json:"alwaysAsk"`
+	KeepGoing   KeepGoingSettings `json:"keepGoing"`
+	// Resume a session after a usage limit. Absent: the defaults on, waitSec 60, text "continue", cap 3.
+	AfterLimit *AfterLimitSettings `json:"afterLimit,omitempty"`
 }
 
 // LimitResume gives AfterLimit, or its defaults when it is nil: on, 60 s, "continue", cap 3.
@@ -241,25 +264,44 @@ const (
 	KeepReasonFailed        KeepGoingReason = "failed"
 )
 
-// KeepGoingPlan is DaemonQuestion.KeepGoing.
+// The Keep going plan of one open question. planned: the daemon answers at answerAt. held: the user pressed Wait
+// for me. stopped: the limit of replies in a row is reached. skipped: Keep going does not answer this question,
+// see reason.
+//
+//contract:daemon
 type KeepGoingPlan struct {
-	State    KeepGoingState  `json:"state"`
-	AnswerAt *time.Time      `json:"answerAt,omitempty"`
-	Reply    string          `json:"reply,omitempty"`
-	InRow    int             `json:"inRow,omitempty"`
-	Limit    int             `json:"limit,omitempty"`
-	Reason   KeepGoingReason `json:"reason,omitempty"`
+	State KeepGoingState `json:"state"`
+	// Only with planned.
+	AnswerAt *time.Time `json:"answerAt,omitempty"`
+	// The text that the daemon sends.
+	Reply string `json:"reply,omitempty"`
+	// The replies in a row before this question.
+	InRow int `json:"inRow,omitempty" contract:"minimum=0"`
+	// The limit of replies in a row. 0: no limit.
+	Limit int `json:"limit,omitempty" contract:"minimum=0"`
+	// Why Keep going does not answer. Open set: notGoOn, choice, options, inquiry, notAnswerable, held, limit,
+	// failed. inquiry: the last prompt of the user was a question, so the offer at the end is a new proposal. A
+	// reader keeps a value that it does not know.
+	Reason KeepGoingReason `json:"reason,omitempty" contract:"open minLength=1"`
 }
 
-// SessionAuto is DaemonSession.Auto.
+// The automatic answers of one session. Counts are for the life of the session.
+//
+//contract:daemon
 type SessionAuto struct {
+	// False: the session switch is off, and Keep going does not answer for this session.
 	KeepGoing bool `json:"keepGoing"`
-	Allowed   int  `json:"allowed"`
-	Answered  int  `json:"answered"`
-	InRow     int  `json:"inRow"`
+	// The tool calls that a rule allowed.
+	Allowed int `json:"allowed" contract:"minimum=0 optional"`
+	// The Keep going replies sent.
+	Answered int `json:"answered" contract:"minimum=0 optional"`
+	// The Keep going replies in a row, with no answer of the user between them.
+	InRow int `json:"inRow" contract:"minimum=0 optional"`
 }
 
-// KeepGoingSwitch is the body of PUT /v1/sessions/{id}/keep-going.
+// The body of PUT /v1/sessions/{id}/keep-going. The answer is a SessionAuto (daemon.json).
+//
+//contract:approvals
 type KeepGoingSwitch struct {
 	On bool `json:"on"`
 }
@@ -283,12 +325,17 @@ type HookApproval struct {
 // Allowed tells if a rule allowed the call.
 func (a *HookApproval) Allowed() bool { return a != nil && a.Verdict == VerdictAllowed }
 
-// ApprovalActivity is the body of GET /v1/approvals/activity.
+// The body of GET /v1/approvals/activity?since=&limit=.
+//
+//contract:approvals
 type ApprovalActivity struct {
-	Since    time.Time            `json:"since"`
-	Counts   map[ApprovalRule]int `json:"counts"`
-	Answered int                  `json:"answered"`
-	Recent   []event.Record       `json:"recent"` // newest first
+	Since time.Time `json:"since"`
+	// The tool calls that each rule allowed since `since`.
+	Counts map[ApprovalRule]int `json:"counts" contract:"keys.ref=ApprovalRule values.minimum=0"`
+	// The Keep going replies since `since`.
+	Answered int `json:"answered" contract:"minimum=0 optional"`
+	// The latest rows of the four kinds, newest first.
+	Recent []event.Record `json:"recent" contract:"maxItems=50"`
 }
 
 // ApprovalRequest is one tool call that waits for the approval check in the hook.

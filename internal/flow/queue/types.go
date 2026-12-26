@@ -30,12 +30,17 @@ const (
 // CollectionQueueLaneState is the collection of QueueLaneState.
 const CollectionQueueLaneState = "queue-lane-state"
 
-// QueueLaneState is a record of queue-lane-state (store.json $defs.QueueLaneState). The id is the project.
+// Collection queue-lane-state. The id is the project. The queue writes it, not the user.
+//
+//contract:store
 type QueueLaneState struct {
-	Project     string    `json:"project"`
-	LastStarted string    `json:"lastStarted,omitempty"` // item key
-	Error       string    `json:"error,omitempty"`       // why the lane cannot start
-	UpdatedAt   time.Time `json:"updatedAt"`
+	// The store key of the project.
+	Project string `json:"project"`
+	// Item key of the last start in the lane.
+	LastStarted string `json:"lastStarted,omitempty"`
+	// Why the lane cannot start.
+	Error     string    `json:"error,omitempty"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 // The start conditions of a queue entry, also the values of the start rule of a project.
@@ -46,39 +51,59 @@ const (
 	QueueTonight  = "tonight"
 )
 
-// QueueLane is a record of queue-lanes. The id is the project.
+// Collection queue-lanes. The id is the project.
+//
+//contract:store
 type QueueLane struct {
+	// The store key of the project.
 	Project    string       `json:"project"` // ProjectRef.StoreKey
 	Identifier string       `json:"identifier"`
 	Entries    []QueueEntry `json:"entries"`
-	Pins       []string     `json:"pins,omitempty"` // the pinned item keys, the first first
+	// Pinned item keys, first first. A pin can name a ready item that is no entry. Absent: none.
+	Pins []string `json:"pins,omitempty"` // the pinned item keys, the first first
 }
 
-// QueueEntry is one item that waits in a lane.
+// Go-only: QueueEntry is one item that waits in a lane.
+//
+//contract:store
 type QueueEntry struct {
+	// Item key, for example TOWERTAIL-2.
 	Key       string    `json:"key"`
 	Title     string    `json:"title"`
-	Condition string    `json:"condition"`
+	Condition string    `json:"condition" contract:"enum=slot|ciPassed|done|tonight"`
 	Added     time.Time `json:"added"`
-	Source    string    `json:"source"`            // you, label or assignee
-	Runbook   string    `json:"runbook,omitempty"` // empty: one session
+	Source    string    `json:"source" contract:"enum=you|label|assignee"` // you, label or assignee
+	// The Runbook id (runbook.json) that the start runs. Absent: one session.
+	Runbook string `json:"runbook,omitempty" contract:"minLength=1"` // empty: one session
 }
 
-// QueueTrigger is a record of queue-triggers: a key that a label or an assignee added one time. The id is the key.
+// Collection queue-triggers. The id is the key.
+//
+//contract:store
 type QueueTrigger struct {
 	Key string    `json:"key"`
 	At  time.Time `json:"at"`
 }
 
-// PlannerSettings is a record of planner-settings. The id is the project.
+// Collection planner-settings. The Planner settings of one project. The id is the project.
+//
+//contract:store
 type PlannerSettings struct {
-	Project       string    `json:"project"`
-	Mode          string    `json:"mode"`
-	HoldLimit     int       `json:"holdLimit"`
-	Triggers      []string  `json:"triggers,omitempty"`
-	SharedFeature string    `json:"sharedFeature"` // serial or parallel
-	Slots         int       `json:"slots"`
-	UpdatedAt     time.Time `json:"updatedAt"`
+	// The store key of the project, the same as QueueLane.project.
+	Project string `json:"project" contract:"minLength=1"`
+	// off: no plan job; the gate still holds orders. hourly: at most one plan change each hour. live: a plan
+	// change about 2 minutes after a change. Open set: an unknown mode acts as hourly.
+	Mode string `json:"mode" contract:"minLength=1"`
+	// Seconds. A held order older than this is a heldLong trigger.
+	HoldLimit int `json:"holdLimit" contract:"minimum=60"`
+	// The PlannerTrigger kinds that wake the Planner. Missing: all.
+	Triggers []string `json:"triggers,omitempty"`
+	// serial: two items do not hold the same feature area at the same time. parallel: they can. Core areas are
+	// always serial.
+	SharedFeature string `json:"sharedFeature" contract:"enum=serial|parallel"` // serial or parallel
+	// The number of items that run at the same time.
+	Slots     int       `json:"slots" contract:"minimum=1 maximum=10"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 // The states of the ask of an agent to turn autopilot on.
@@ -88,78 +113,136 @@ const (
 	askDeclined  = "declined"
 )
 
-// QueueAutopilot is a record of queue-autopilot: the Autopilot switch of a project. The id is the project.
+// Collection queue-autopilot. The id is the project (ProjectRef.storeKey). The user and agents write it through
+// the autopilot actions. The engine does not write it, except `scope-done` (see below).
+//
+//contract:store
 type QueueAutopilot struct {
-	Project     string             `json:"project"` // ProjectRef.StoreKey
-	Identifier  string             `json:"identifier"`
-	Mode        string             `json:"mode"` // on or off
-	PausedUntil *time.Time         `json:"pausedUntil,omitempty"`
-	Scope       *AutopilotScope    `json:"scope,omitempty"`
-	Plans       string             `json:"plans,omitempty"` // auto or review; empty: auto
-	AgentsMay   bool               `json:"agentsMay,omitempty"`
-	Since       *time.Time         `json:"since,omitempty"`
-	By          string             `json:"by,omitempty"` // human, or the name of the agent
-	UpdatedAt   time.Time          `json:"updatedAt"`
-	Ask         *QueueAutopilotAsk `json:"ask,omitempty"`
+	// The store key of the project, the same as QueueLane.project.
+	Project string `json:"project" contract:"minLength=1"` // ProjectRef.StoreKey
+	// The identifier of the project, for example OVERSIRE.
+	Identifier string `json:"identifier"`
+	// on: autopilot takes the ready items in the slots. off: it starts nothing. A pause keeps the mode on.
+	Mode string `json:"mode" contract:"enum=on|off"` // on or off
+	// The end of the pause of the project. Absent or in the past: no pause.
+	PausedUntil *time.Time `json:"pausedUntil,omitempty"`
+	// The items that autopilot takes. Absent: the whole project, and it stays on. epic: the ready items of that
+	// epic. keys: only these items. A scope that is done turns the mode to off: the engine writes it (scope-done).
+	Scope *AutopilotScope `json:"scope,omitempty"`
+	// auto: a plan that passes its review goes on to Ship. review: it stops for you. Absent: auto.
+	Plans string `json:"plans,omitempty" contract:"enum=auto|review"` // auto or review; empty: auto
+	// Agents turn autopilot on for this project with no question. Absent: false.
+	AgentsMay bool `json:"agentsMay,omitempty"`
+	// The time of the last turn on.
+	Since *time.Time `json:"since,omitempty"`
+	// human, or the name of the agent, of the last change.
+	By        string    `json:"by,omitempty"`
+	UpdatedAt time.Time `json:"updatedAt"`
+	// The ask of an agent to turn autopilot on. It waits for the answer of a person (autopilot.answer).
+	Ask *QueueAutopilotAsk `json:"ask,omitempty"`
 }
 
 // QueueAutopilotAsk is the ask of an agent to turn autopilot on, with the options of its call. At is the time of the
 // ask, then of the answer.
 type QueueAutopilotAsk struct {
-	Agent string    `json:"agent"`
+	Agent string `json:"agent" contract:"minLength=1"`
+	// The time of the ask, then of the answer.
 	At    time.Time `json:"at"`
-	State string    `json:"state"` // waits, confirmed or declined
-	Slots int       `json:"slots,omitempty"`
+	State string    `json:"state" contract:"enum=waits|confirmed|declined"` // waits, confirmed or declined
+	Slots int       `json:"slots,omitempty" contract:"minimum=1 maximum=4"`
 	Epic  string    `json:"epic,omitempty"`
-	Keys  []string  `json:"keys,omitempty"`
-	Plans string    `json:"plans,omitempty"`
+	Keys  []string  `json:"keys,omitempty" contract:"maxItems=50"`
+	Plans string    `json:"plans,omitempty" contract:"enum=auto|review"`
 }
 
-// QueueAutopilotItem is a record of queue-autopilot-items: an item that autopilot took. The id is the key.
+// Collection queue-autopilot-items. The id is the item key. One record for each item that autopilot took. The
+// automation owner writes it.
+//
+//contract:store
 type QueueAutopilotItem struct {
-	Key       string    `json:"key"`
-	Project   string    `json:"project"` // ProjectRef.StoreKey
-	Step      string    `json:"step"`    // plan, ship or merge
-	State     string    `json:"state"`   // running, waits, stopped, merged or skipped
-	Stop      string    `json:"stop,omitempty"`
-	Note      string    `json:"note,omitempty"`
+	// Item key, upper case, the same as the id.
+	Key string `json:"key"`
+	// The store key of the project.
+	Project string `json:"project"` // ProjectRef.StoreKey
+	// The step of the item. plan: the Plan runbook (an item with no spec). ship: the Ship runbook. merge: the
+	// local merge and the close.
+	Step string `json:"step" contract:"enum=plan|ship|merge"` // plan, ship or merge
+	// running: the step runs. waits: the item needs you. stopped: autopilot stopped the item (stop says why).
+	// merged: the merge and the close are done. skipped: you skipped the item until the next turn on.
+	State string `json:"state" contract:"enum=running|waits|stopped|merged|skipped"` // running, waits, stopped, merged or skipped
+	// Why autopilot stopped the item. Open set: decision (a gate waits for you), blocked (a failed test),
+	// review-gaps, step-ended (a step ended with no verdict), merge-conflict, account-limit, start-failed,
+	// plan-review (the plan stops for you).
+	Stop string `json:"stop,omitempty" contract:"minLength=1"`
+	// A short note on the stop or the wait. No agent text.
+	Note string `json:"note,omitempty" contract:"maxLength=200"`
+	// The RunbookRun id of the step.
 	Run       string    `json:"run,omitempty"`
 	StartedAt time.Time `json:"startedAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
-// QueueAutopilotGlobal is the record `all` of queue-autopilot-global: the pause of all projects.
+// Collection queue-autopilot-global. One record with the id `all`. The global pause of autopilot in all projects.
+// The user and agents write it through `autopilot.pauseAll` and `autopilot.resumeAll`. The engine does not write
+// it.
+//
+//contract:store
 type QueueAutopilotGlobal struct {
-	ID          string     `json:"id"`
+	ID string `json:"id" contract:"const=all"`
+	// The end of the global pause. Absent or in the past: no global pause. The global pause wins over the state of
+	// each project, and the switches stay.
 	PausedUntil *time.Time `json:"pausedUntil,omitempty"`
-	Spec        string     `json:"spec,omitempty"`
-	By          string     `json:"by,omitempty"`
-	UpdatedAt   time.Time  `json:"updatedAt"`
+	// The pause spec that the user chose, for example `until mon`.
+	Spec string `json:"spec,omitempty"`
+	// human, or the name of the agent, of the last change.
+	By        string    `json:"by,omitempty"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
-// Suggestion is a record of suggestions (suggestion.json). The queue reads the plan changes and decides them.
+// Collection suggestions.
+//
+// Go-only: the queue reads the plan changes and decides them.
+//
+//contract:suggestion
 type Suggestion struct {
-	ID             string          `json:"id"`
-	Subject        json.RawMessage `json:"subject"`
-	Kind           string          `json:"kind"`
-	Title          string          `json:"title"`
-	Body           string          `json:"body"`
-	Proposal       json.RawMessage `json:"proposal,omitempty"`
-	State          string          `json:"state"`
-	DedupeKey      string          `json:"dedupeKey"`
-	SubjectVersion string          `json:"subjectVersion"`
-	CreatedAt      time.Time       `json:"createdAt"`
-	ExpiresAt      time.Time       `json:"expiresAt"`
-	DecidedAt      *time.Time      `json:"decidedAt,omitempty"`
-	DecidedBy      string          `json:"decidedBy,omitempty"`
-	JobRun         string          `json:"jobRun,omitempty"`
-	Error          string          `json:"error,omitempty"`
-	Edit           *SuggestionEdit `json:"edit,omitempty"`
+	ID      string          `json:"id" contract:"minLength=1"`
+	Subject json.RawMessage `json:"subject" contract:"ref=refs.SubjectRef"`
+	// The Job kind. Open set: triage, failureReason, digest, changeSummary, tidy, memoryUpkeep, plan.
+	Kind  string `json:"kind"`
+	Title string `json:"title"`
+	// Markdown.
+	Body string `json:"body"`
+	// Missing: the suggestion only informs. Accept then sets it to done. A reader that does not know the proposal
+	// type keeps it as it is. Schema 1 had the type sequence. A schema 2 reader keeps it as an unknown type. The
+	// hub does not write it.
+	Proposal json.RawMessage `json:"proposal,omitempty" contract:"ref=Proposal"`
+	State    string          `json:"state" contract:"ref=SuggestionState"`
+	// Subject, kind and subject version. A job does not write a second open suggestion with the same key.
+	DedupeKey string `json:"dedupeKey" contract:"minLength=1"`
+	// The vendor version of the subject, for example its updatedAt or head SHA. An open plan change keeps its id
+	// and gets a new subjectVersion when a new trigger updates it.
+	SubjectVersion string     `json:"subjectVersion"`
+	CreatedAt      time.Time  `json:"createdAt"`
+	ExpiresAt      time.Time  `json:"expiresAt"`
+	DecidedAt      *time.Time `json:"decidedAt,omitempty"`
+	// The device id that accepted or dismissed.
+	DecidedBy string `json:"decidedBy,omitempty"`
+	// The JobRun id that wrote the suggestion.
+	JobRun string `json:"jobRun,omitempty"`
+	// Why the accepted proposal failed.
+	Error string `json:"error,omitempty"`
+	// Set with state accepted. On accept, the hub drops these lines from the proposal, saves the edited proposal
+	// and removes the edit.
+	Edit *SuggestionEdit `json:"edit,omitempty"`
 }
 
-// SuggestionEdit holds the lines of a plan change that the user cleared.
+// What the user removed before Accept. The user can only remove lines, never add text. Only a plan proposal takes
+// an edit.
+//
+//contract:suggestion
 type SuggestionEdit struct {
-	Drop []int `json:"drop"`
+	// The indexes of the proposal lines to drop.
+	Drop []int `json:"drop" contract:"items.minimum=0"`
 }
 
 // QueueFact is the place of an item in the queue of its project. Position 1 is the first entry.
@@ -434,88 +517,118 @@ type AutopilotProjectLine struct {
 	MergedToday int `json:"mergedToday,omitempty" contract:"minimum=0"`
 }
 
-// QueueView is the data of the action queue.view: the queue of each project (plan.json).
+// The data of the action queue.view: the queue of each project.
+//
+//contract:plan
 type QueueView struct {
-	PausedUntil *time.Time     `json:"pausedUntil,omitempty"` // the end of the pause of all projects
+	// The end of the pause of all projects.
+	PausedUntil *time.Time     `json:"pausedUntil,omitempty" contract:"format=date-time"`
 	Projects    []QueueProject `json:"projects"`
 }
 
-// QueueProject is one project of the queue pages. PlanError tells why the map order is not known.
+// Go-only: QueueProject is one project of the queue pages. PlanError tells why the map order is not known.
+//
+//contract:plan
 type QueueProject struct {
-	Key         string            `json:"key"` // the identifier of the project
-	Name        string            `json:"name"`
-	Slots       int               `json:"slots"`
-	Autopilot   AutopilotStatus   `json:"autopilot"`
-	Lane        QueueViewLane     `json:"lane"`
-	Order       []QueueOrderRow   `json:"order"` // the open items of the map in queue order
+	// The identifier of the project.
+	Key       string          `json:"key"`
+	Name      string          `json:"name"`
+	Slots     int             `json:"slots"`
+	Autopilot AutopilotStatus `json:"autopilot"`
+	Lane      QueueViewLane   `json:"lane"`
+	// The open items of the map in queue order.
+	Order       []QueueOrderRow   `json:"order"`
 	Needs       []QueueNeed       `json:"needs"`
 	Merged      []QueueMerged     `json:"merged"`
 	Suggestions []QueuePlanChange `json:"suggestions"`
-	PlanError   string            `json:"planError,omitempty"`
+	// Why the map order is not known.
+	PlanError string `json:"planError,omitempty"`
 }
 
-// QueueViewLane is the lane of a project: what runs, the pins and the entries in queue order.
+// Go-only: QueueViewLane is the lane of a project: what runs, the pins and the entries in queue order.
+//
+//contract:plan
 type QueueViewLane struct {
-	Running   []QueueItem      `json:"running"`
-	Pins      []string         `json:"pins"`
-	StartWhen string           `json:"startWhen"`
-	AfterPlan string           `json:"afterPlan"`
-	Error     string           `json:"error,omitempty"`
-	Entries   []QueueViewEntry `json:"entries"`
+	Running   []QueueItem `json:"running"`
+	Pins      []string    `json:"pins"`
+	StartWhen string      `json:"startWhen"`
+	AfterPlan string      `json:"afterPlan"`
+	Error     string      `json:"error,omitempty"`
+	// In queue order.
+	Entries []QueueViewEntry `json:"entries"`
 }
 
-// QueueItem is an item with its title.
+// Go-only: QueueItem is an item with its title.
+//
+//contract:plan
 type QueueItem struct {
 	Key   string `json:"key"`
 	Title string `json:"title"`
 }
 
-// QueueViewEntry is one entry of a lane. Held: a blocker, its state or its area stops the start.
+// Go-only: QueueViewEntry is one entry of a lane. Held: a blocker, its state or its area stops the start.
+//
+//contract:plan
 type QueueViewEntry struct {
 	Key    string `json:"key"`
 	Title  string `json:"title"`
 	Pinned bool   `json:"pinned"`
 	Why    string `json:"why"`
-	Waits  string `json:"waits,omitempty"`
-	Held   bool   `json:"held,omitempty"`
+	// Why it does not start now.
+	Waits string `json:"waits,omitempty"`
+	// A blocker, its state or its area stops the start.
+	Held bool `json:"held,omitempty"`
 }
 
-// QueueOrderRow is one open item of the map. Why is pinned, critical, slack or not planned.
+// Go-only: QueueOrderRow is one open item of the map. Why is pinned, critical, slack or not planned.
+//
+//contract:plan
 type QueueOrderRow struct {
-	Key      string `json:"key"`
-	Title    string `json:"title"`
-	Hold     string `json:"hold,omitempty"`
+	Key   string `json:"key"`
+	Title string `json:"title"`
+	Hold  string `json:"hold,omitempty"`
+	// pinned, critical, slack or not planned.
 	Why      string `json:"why"`
 	Slack    *int   `json:"slack,omitempty"`
 	Unblocks int    `json:"unblocks"`
 }
 
-// QueueNeed is one item that waits for the user. Reason is input, or a stop of autopilot.
+// Go-only: QueueNeed is one item that waits for the user. Reason is input, or a stop of autopilot.
+//
+//contract:plan
 type QueueNeed struct {
-	Key    string `json:"key"`
-	Title  string `json:"title"`
-	Step   string `json:"step,omitempty"`
+	Key   string `json:"key"`
+	Title string `json:"title"`
+	Step  string `json:"step,omitempty"`
+	// input, or a stop of autopilot.
 	Reason string `json:"reason"`
 	Note   string `json:"note,omitempty"`
 }
 
-// QueueMerged is one item that autopilot merged today.
+// Go-only: QueueMerged is one item that autopilot merged today.
+//
+//contract:plan
 type QueueMerged struct {
-	Key   string     `json:"key"`
-	Title string     `json:"title"`
-	What  string     `json:"what,omitempty"` // code or plan+code
-	At    *time.Time `json:"at,omitempty"`
+	Key   string `json:"key"`
+	Title string `json:"title"`
+	// code or plan+code.
+	What string     `json:"what,omitempty"`
+	At   *time.Time `json:"at,omitempty" contract:"format=date-time"`
 }
 
-// QueuePlanChange is one open suggestion of the Planner.
+// Go-only: QueuePlanChange is one open suggestion of the Planner.
+//
+//contract:plan
 type QueuePlanChange struct {
 	ID        string          `json:"id"`
-	CreatedAt time.Time       `json:"createdAt"`
+	CreatedAt time.Time       `json:"createdAt" contract:"format=date-time"`
 	Overlaps  string          `json:"overlaps,omitempty"`
 	Lines     []QueuePlanLine `json:"lines"`
 }
 
-// QueuePlanLine is one line of a suggestion. plan.accept drops a line by its index.
+// Go-only: QueuePlanLine is one line of a suggestion. plan.accept drops a line by its index.
+//
+//contract:plan
 type QueuePlanLine struct {
 	Index  int    `json:"index"`
 	Text   string `json:"text"`

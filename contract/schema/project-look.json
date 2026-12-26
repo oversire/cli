@@ -6,26 +6,26 @@
   "x-oversire-schema": 1,
   "$defs": {
     "ProjectLook": {
+      "additionalProperties": false,
       "description": "How one project shows.",
-      "type": "object",
       "properties": {
-        "mark": {
-          "type": "string",
-          "enum": [
-            "image",
-            "emoji",
-            "letter"
-          ]
-        },
-        "emoji": {
-          "type": "string"
-        },
         "color": {
           "description": "#RRGGBB of the letter. Missing: the page picks one.",
           "type": "string"
         },
+        "emoji": {
+          "type": "string"
+        },
         "hidden": {
           "type": "boolean"
+        },
+        "mark": {
+          "enum": [
+            "image",
+            "emoji",
+            "letter"
+          ],
+          "type": "string"
         },
         "muted": {
           "type": "boolean"
@@ -38,31 +38,121 @@
       "required": [
         "mark"
       ],
-      "additionalProperties": false
+      "type": "object"
     },
     "ProjectLooks": {
-      "description": "The answer of GET /v1/project-looks, by the upper-case project identifier.",
-      "type": "object",
       "additionalProperties": {
         "$ref": "#/$defs/ProjectLook"
-      }
+      },
+      "description": "The answer of GET /v1/project-looks, by the upper-case project identifier.",
+      "type": "object"
+    },
+    "ProjectTrackerSettings": {
+      "additionalProperties": false,
+      "description": "The data of the action project.trackerSettings.",
+      "properties": {
+        "defaultAssignee": {
+          "$ref": "refs.json#/$defs/PersonRef"
+        },
+        "description": {
+          "type": "string"
+        },
+        "editable": {
+          "description": "The fields that the adapter can change.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "features": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "type": "object"
+        },
+        "key": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "$ref": "#/$defs/TrackerStatus"
+          },
+          "type": "array"
+        },
+        "lead": {
+          "$ref": "refs.json#/$defs/PersonRef"
+        },
+        "logo": {
+          "$ref": "#/$defs/TrackerLogo"
+        },
+        "members": {
+          "items": {
+            "$ref": "#/$defs/TrackerMember"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "priorities": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "project": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "readOnlyFeatures": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "statuses": {
+          "items": {
+            "$ref": "#/$defs/TrackerStatus"
+          },
+          "type": "array"
+        },
+        "visibility": {
+          "enum": [
+            "public",
+            "private"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "statuses",
+        "labels",
+        "priorities",
+        "members",
+        "features",
+        "readOnlyFeatures",
+        "project",
+        "editable"
+      ],
+      "type": "object"
     },
     "TrackerLogo": {
+      "additionalProperties": false,
       "description": "The logo of a project at its tracker.",
-      "type": "object",
       "properties": {
+        "color": {
+          "type": "string"
+        },
         "kind": {
-          "type": "string",
           "enum": [
             "emoji",
             "icon",
             "image"
-          ]
-        },
-        "value": {
+          ],
           "type": "string"
         },
-        "color": {
+        "value": {
           "type": "string"
         }
       },
@@ -70,34 +160,10 @@
         "kind",
         "value"
       ],
-      "additionalProperties": false
-    },
-    "TrackerStatus": {
-      "description": "A status or a label.",
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "color": {
-          "type": "string"
-        },
-        "group": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "name",
-        "color"
-      ],
-      "additionalProperties": false
+      "type": "object"
     },
     "TrackerMember": {
-      "type": "object",
+      "additionalProperties": false,
       "properties": {
         "person": {
           "$ref": "refs.json#/$defs/PersonRef"
@@ -109,97 +175,31 @@
       "required": [
         "person"
       ],
-      "additionalProperties": false
+      "type": "object"
     },
-    "ProjectTrackerSettings": {
-      "description": "The data of the action project.trackerSettings.",
-      "type": "object",
+    "TrackerStatus": {
+      "additionalProperties": false,
+      "description": "A status or a label.",
       "properties": {
-        "project": {
-          "type": "string",
-          "minLength": 1
+        "color": {
+          "type": "string"
         },
-        "editable": {
-          "description": "The fields that the adapter can change.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
+        "group": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
         },
         "name": {
           "type": "string"
-        },
-        "key": {
-          "type": "string"
-        },
-        "description": {
-          "type": "string"
-        },
-        "logo": {
-          "$ref": "#/$defs/TrackerLogo"
-        },
-        "lead": {
-          "$ref": "refs.json#/$defs/PersonRef"
-        },
-        "defaultAssignee": {
-          "$ref": "refs.json#/$defs/PersonRef"
-        },
-        "visibility": {
-          "type": "string",
-          "enum": [
-            "public",
-            "private"
-          ]
-        },
-        "statuses": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/TrackerStatus"
-          }
-        },
-        "labels": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/TrackerStatus"
-          }
-        },
-        "priorities": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "members": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/TrackerMember"
-          }
-        },
-        "features": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "boolean"
-          }
-        },
-        "readOnlyFeatures": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
         }
       },
       "required": [
-        "project",
-        "editable",
+        "id",
         "name",
-        "statuses",
-        "labels",
-        "priorities",
-        "members",
-        "features",
-        "readOnlyFeatures"
+        "color"
       ],
-      "additionalProperties": false
+      "type": "object"
     }
   }
 }

@@ -5,301 +5,774 @@
   "description": "Cloud alerts (paid): the cloud sends one alert when an agent waits for the user longer than the delay. The app reads and changes the settings and the channels (GET /v1/alerts, PUT /v1/alerts/settings, the channel routes). The home daemon reports the open waits of the group (POST /v1/alerts/report, device role reporter). The cloud keeps the timer and the history (7 days). A wait id is the id of the wait.started row.",
   "x-oversire-schema": 1,
   "$defs": {
-    "Date": { "type": "string", "format": "date-time" },
+    "AlertAgent": {
+      "description": "main: the main agent of the session. helper: a subagent.",
+      "enum": [
+        "main",
+        "helper"
+      ]
+    },
+    "AlertAttempt": {
+      "additionalProperties": false,
+      "description": "One send to one channel.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "channel": {
+          "description": "The channel id.",
+          "type": "string"
+        },
+        "status": {
+          "description": "The HTTP status. 0: no answer.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "channel",
+        "status",
+        "at"
+      ],
+      "type": "object"
+    },
+    "AlertChannel": {
+      "additionalProperties": false,
+      "description": "One channel of the account. The cloud pauses a channel on HTTP 401, 403 or 404.",
+      "properties": {
+        "createdAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/NotifierKind/properties/kind"
+        },
+        "lastSentAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "name": {
+          "maxLength": 80,
+          "minLength": 1,
+          "type": "string"
+        },
+        "pausedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "pausedStatus": {
+          "description": "The HTTP status that paused the channel.",
+          "type": "integer"
+        },
+        "state": {
+          "enum": [
+            "active",
+            "paused"
+          ]
+        },
+        "target": {
+          "description": "The URL with the secret part masked. Only for display.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "name",
+        "target",
+        "state",
+        "createdAt"
+      ],
+      "type": "object"
+    },
+    "AlertChannelAdd": {
+      "additionalProperties": false,
+      "description": "The body of POST /v1/alerts/channels. url is a secret. The cloud seals it and never sends it back.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/NotifierKind/properties/kind"
+        },
+        "name": {
+          "maxLength": 80,
+          "minLength": 1,
+          "type": "string"
+        },
+        "url": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "url"
+      ],
+      "type": "object"
+    },
+    "AlertChannelTest": {
+      "additionalProperties": false,
+      "description": "The body of a test of a URL before the add. url is a secret. The cloud does not keep it.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/NotifierKind/properties/kind"
+        },
+        "url": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "url"
+      ],
+      "type": "object"
+    },
+    "AlertHistoryPage": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/alerts/history. The rows since from, the newest first.",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/Date"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/AlertHistoryRow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "from",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "AlertHistoryRow": {
+      "additionalProperties": false,
+      "description": "One wait in the history. waiting: the timer runs. held: the reporter is silent, so the cloud holds the alert. sent: the alert went out. skipped: no alert, reason tells why.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AlertAgent"
+        },
+        "attempts": {
+          "items": {
+            "$ref": "#/$defs/AlertAttempt"
+          },
+          "type": "array"
+        },
+        "endCause": {
+          "$ref": "#/$defs/WaitEnd"
+        },
+        "endedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "item": {
+          "$ref": "event.json#/$defs/Key"
+        },
+        "machine": {
+          "$ref": "daemon.json#/$defs/MachineName"
+        },
+        "project": {
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/SkipReason"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "request": {
+          "$ref": "#/$defs/AlertRequest"
+        },
+        "sentAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "session": {
+          "type": "string"
+        },
+        "startedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "state": {
+          "enum": [
+            "waiting",
+            "held",
+            "sent",
+            "skipped"
+          ]
+        },
+        "wait": {
+          "description": "The wait id.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "waitedSec": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "wait",
+        "request",
+        "machine",
+        "startedAt",
+        "state"
+      ],
+      "type": "object"
+    },
+    "AlertOutcome": {
+      "additionalProperties": false,
+      "description": "One result of the cloud for the home daemon. The daemon writes one event row for each: alert.sent, alert.skipped or alert.channel_paused.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "channel": {
+          "description": "The channel id of a paused channel.",
+          "type": "string"
+        },
+        "channelKind": {
+          "$ref": "#/$defs/NotifierKind/properties/kind"
+        },
+        "channelName": {
+          "type": "string"
+        },
+        "channels": {
+          "description": "The number of channels that got the alert.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "delayMin": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "item": {
+          "$ref": "event.json#/$defs/Key"
+        },
+        "kind": {
+          "enum": [
+            "sent",
+            "skipped",
+            "channelPaused"
+          ]
+        },
+        "machine": {
+          "$ref": "daemon.json#/$defs/MachineName"
+        },
+        "reason": {
+          "$ref": "#/$defs/SkipReason"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "request": {
+          "$ref": "#/$defs/AlertRequest"
+        },
+        "seq": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "session": {
+          "type": "string"
+        },
+        "status": {
+          "description": "The HTTP status that paused the channel.",
+          "type": "integer"
+        },
+        "wait": {
+          "type": "string"
+        },
+        "waitedSec": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seq",
+        "at",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "AlertReporterState": {
+      "additionalProperties": false,
+      "description": "The daemon that reports the waits, as the cloud knows it.",
+      "properties": {
+        "device": {
+          "description": "The device id of the reporter.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "lastReportAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "machine": {
+          "$ref": "daemon.json#/$defs/MachineName"
+        },
+        "machines": {
+          "items": {
+            "$ref": "#/$defs/ReportedMachine"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "machine",
+        "device",
+        "lastReportAt",
+        "machines"
+      ],
+      "type": "object"
+    },
     "AlertRequest": {
       "description": "The kind of request that a wait shows. turnQuestion is a question at the end of a turn. verifyQueue is a stuck Verify queue of a machine. Open set: a reader keeps a value that it does not know.",
-      "enum": ["permission", "question", "plan", "turnQuestion", "verifyQueue"]
+      "enum": [
+        "permission",
+        "question",
+        "plan",
+        "turnQuestion",
+        "verifyQueue"
+      ]
     },
-    "AlertAgent": { "description": "main: the main agent of the session. helper: a subagent.", "enum": ["main", "helper"] },
-    "WaitEnd": {
-      "description": "What ended a wait. answer: the user answered. prompt: a new prompt. agent: the agent continued. sessionEnd: the session ended. gone: the session is not on its machine any more, or the queue is clear.",
-      "enum": ["answer", "prompt", "agent", "sessionEnd", "gone"]
+    "AlertSettings": {
+      "additionalProperties": false,
+      "description": "The alert settings of the account. The defaults: enabled false, delayMin 10, requests [permission, question, plan, verifyQueue], includeText false.",
+      "properties": {
+        "delayMin": {
+          "description": "The minutes that a wait stays open before the alert.",
+          "maximum": 1440,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "includeText": {
+          "description": "Put the request text in the alert. Off: the report has no text.",
+          "type": "boolean"
+        },
+        "onAt": {
+          "$ref": "#/$defs/Date",
+          "description": "When the alerts went on the last time. The cloud sets it."
+        },
+        "requests": {
+          "description": "The requests that make an alert.",
+          "items": {
+            "$ref": "#/$defs/AlertRequest"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "enabled",
+        "delayMin",
+        "requests",
+        "includeText"
+      ],
+      "type": "object"
+    },
+    "AlertSettingsPatch": {
+      "additionalProperties": false,
+      "description": "The body of PUT /v1/alerts/settings. An absent field does not change.",
+      "properties": {
+        "delayMin": {
+          "maximum": 1440,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "includeText": {
+          "type": "boolean"
+        },
+        "requests": {
+          "items": {
+            "$ref": "#/$defs/AlertRequest"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "type": "object"
+    },
+    "AlertTestResult": {
+      "additionalProperties": false,
+      "description": "The result of a test message.",
+      "properties": {
+        "message": {
+          "description": "One line for the user.",
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "status": {
+          "description": "The HTTP status of the channel. Absent when the cloud got no answer.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ok",
+        "message"
+      ],
+      "type": "object"
+    },
+    "AlertsLink": {
+      "additionalProperties": false,
+      "description": "The body of the daemon route POST /v1/alerts/link. The daemon pairs with the hub as a reporter with this code.",
+      "properties": {
+        "code": {
+          "description": "The pairing code.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "hub": {
+          "description": "The base URL of the cloud.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "name": {
+          "description": "The device name.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "hub",
+        "code",
+        "name"
+      ],
+      "type": "object"
+    },
+    "AlertsState": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/alerts. access plan: the plan of the account has no alerts. The cloud computes access. The app only shows it. reporter is absent before the first report.",
+      "properties": {
+        "access": {
+          "enum": [
+            "ok",
+            "plan"
+          ]
+        },
+        "channels": {
+          "items": {
+            "$ref": "#/$defs/AlertChannel"
+          },
+          "type": "array"
+        },
+        "kinds": {
+          "items": {
+            "$ref": "#/$defs/NotifierKind"
+          },
+          "type": "array"
+        },
+        "plan": {
+          "description": "The plan of the account.",
+          "type": "string"
+        },
+        "reporter": {
+          "$ref": "#/$defs/AlertReporterState"
+        },
+        "settings": {
+          "$ref": "#/$defs/AlertSettings"
+        }
+      },
+      "required": [
+        "access",
+        "plan",
+        "settings",
+        "kinds",
+        "channels"
+      ],
+      "type": "object"
+    },
+    "DaemonAlerts": {
+      "additionalProperties": false,
+      "description": "The alert state of a daemon (DaemonInfo.alerts). off: no alerts. unpaired: no reporter credential. reporting: the reports go to the cloud. silent: the last reports failed. refused: the cloud refused the credential. notHome: this daemon is not the home.",
+      "properties": {
+        "device": {
+          "description": "The device id of the reporter credential.",
+          "type": "string"
+        },
+        "error": {
+          "description": "The last error, for the user.",
+          "type": "string"
+        },
+        "lastReportAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "state": {
+          "enum": [
+            "off",
+            "unpaired",
+            "reporting",
+            "silent",
+            "refused",
+            "notHome"
+          ]
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
+    "Date": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "EndedWait": {
+      "additionalProperties": false,
+      "description": "One wait that ended since the last report.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "end": {
+          "$ref": "#/$defs/WaitEnd"
+        },
+        "id": {
+          "$ref": "#/$defs/ReportedWait/properties/id"
+        }
+      },
+      "required": [
+        "id",
+        "end",
+        "at"
+      ],
+      "type": "object"
+    },
+    "NotifierKind": {
+      "additionalProperties": false,
+      "description": "One kind of channel that the cloud knows, for example discord. available false: the cloud does not send to this kind yet.",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "help": {
+          "description": "How to get the URL, in Markdown.",
+          "type": "string"
+        },
+        "kind": {
+          "pattern": "^[a-z][a-z0-9-]{0,31}$",
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "title",
+        "available"
+      ],
+      "type": "object"
+    },
+    "ReportedMachine": {
+      "additionalProperties": false,
+      "description": "One machine of the group in a report. reachable false: the home daemon cannot see its waits.",
+      "properties": {
+        "checkedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "machine": {
+          "$ref": "daemon.json#/$defs/MachineName"
+        },
+        "reachable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "machine",
+        "checkedAt",
+        "reachable"
+      ],
+      "type": "object"
+    },
+    "ReportedWait": {
+      "additionalProperties": false,
+      "description": "One open wait in a report. text is present only when includeText is on. For verifyQueue, text is always present and holds no user text.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AlertAgent"
+        },
+        "id": {
+          "description": "The wait id: the id of the wait.started row.",
+          "maxLength": 300,
+          "minLength": 1,
+          "type": "string"
+        },
+        "item": {
+          "$ref": "event.json#/$defs/Key"
+        },
+        "link": {
+          "description": "A link that opens the session.",
+          "type": "string"
+        },
+        "machine": {
+          "$ref": "daemon.json#/$defs/MachineName"
+        },
+        "project": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "request": {
+          "$ref": "#/$defs/AlertRequest"
+        },
+        "session": {
+          "description": "The session of the wait. For verifyQueue: verify-queue:<machine>.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "startedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "text": {
+          "description": "The question or the command. For verifyQueue: the counts and the wait of the queue.",
+          "maxLength": 300,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "session",
+        "machine",
+        "request",
+        "startedAt"
+      ],
+      "type": "object"
+    },
+    "ReporterSettings": {
+      "additionalProperties": false,
+      "description": "The part of AlertSettings that the reporter needs. enabled false: the daemon sends only heartbeats.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "includeText": {
+          "type": "boolean"
+        },
+        "requests": {
+          "items": {
+            "$ref": "#/$defs/AlertRequest"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "enabled",
+        "requests",
+        "includeText"
+      ],
+      "type": "object"
     },
     "SkipReason": {
       "description": "Why the cloud sent no alert. beforeOn: the wait started before the alerts were on. failed: each channel failed.",
-      "enum": ["answered", "newPrompt", "agentContinued", "sessionEnded", "sessionGone", "alertsOff", "requestOff", "notPaid", "noChannel", "beforeOn", "failed"]
+      "enum": [
+        "answered",
+        "newPrompt",
+        "agentContinued",
+        "sessionEnded",
+        "sessionGone",
+        "alertsOff",
+        "requestOff",
+        "notPaid",
+        "noChannel",
+        "beforeOn",
+        "failed"
+      ]
     },
-    "AlertSettings": {
-      "description": "The alert settings of the account. The defaults: enabled false, delayMin 10, requests [permission, question, plan, verifyQueue], includeText false.",
-      "type": "object",
-      "properties": {
-        "enabled": { "type": "boolean" },
-        "delayMin": { "description": "The minutes that a wait stays open before the alert.", "type": "integer", "minimum": 1, "maximum": 1440 },
-        "requests": { "description": "The requests that make an alert.", "type": "array", "items": { "$ref": "#/$defs/AlertRequest" }, "uniqueItems": true },
-        "includeText": { "description": "Put the request text in the alert. Off: the report has no text.", "type": "boolean" },
-        "onAt": { "description": "When the alerts went on the last time. The cloud sets it.", "$ref": "#/$defs/Date" }
-      },
-      "required": ["enabled", "delayMin", "requests", "includeText"],
-      "additionalProperties": false
-    },
-    "AlertSettingsPatch": {
-      "description": "The body of PUT /v1/alerts/settings. An absent field does not change.",
-      "type": "object",
-      "properties": {
-        "enabled": { "type": "boolean" },
-        "delayMin": { "type": "integer", "minimum": 1, "maximum": 1440 },
-        "requests": { "type": "array", "items": { "$ref": "#/$defs/AlertRequest" }, "uniqueItems": true },
-        "includeText": { "type": "boolean" }
-      },
-      "additionalProperties": false
-    },
-    "NotifierKind": {
-      "description": "One kind of channel that the cloud knows, for example discord. available false: the cloud does not send to this kind yet.",
-      "type": "object",
-      "properties": {
-        "kind": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
-        "title": { "type": "string", "minLength": 1 },
-        "available": { "type": "boolean" },
-        "help": { "description": "How to get the URL, in Markdown.", "type": "string" }
-      },
-      "required": ["kind", "title", "available"],
-      "additionalProperties": false
-    },
-    "AlertChannel": {
-      "description": "One channel of the account. The cloud pauses a channel on HTTP 401, 403 or 404.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "kind": { "$ref": "#/$defs/NotifierKind/properties/kind" },
-        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "target": { "description": "The URL with the secret part masked. Only for display.", "type": "string" },
-        "state": { "enum": ["active", "paused"] },
-        "pausedAt": { "$ref": "#/$defs/Date" },
-        "pausedStatus": { "description": "The HTTP status that paused the channel.", "type": "integer" },
-        "lastSentAt": { "$ref": "#/$defs/Date" },
-        "createdAt": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["id", "kind", "name", "target", "state", "createdAt"],
-      "additionalProperties": false
-    },
-    "AlertChannelAdd": {
-      "description": "The body of POST /v1/alerts/channels. url is a secret. The cloud seals it and never sends it back.",
-      "type": "object",
-      "properties": {
-        "kind": { "$ref": "#/$defs/NotifierKind/properties/kind" },
-        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "url": { "type": "string", "minLength": 1, "maxLength": 512 }
-      },
-      "required": ["kind", "name", "url"],
-      "additionalProperties": false
-    },
-    "AlertChannelTest": {
-      "description": "The body of a test of a URL before the add. url is a secret. The cloud does not keep it.",
-      "type": "object",
-      "properties": {
-        "kind": { "$ref": "#/$defs/NotifierKind/properties/kind" },
-        "url": { "type": "string", "minLength": 1, "maxLength": 512 }
-      },
-      "required": ["kind", "url"],
-      "additionalProperties": false
-    },
-    "AlertTestResult": {
-      "description": "The result of a test message.",
-      "type": "object",
-      "properties": {
-        "ok": { "type": "boolean" },
-        "status": { "description": "The HTTP status of the channel. Absent when the cloud got no answer.", "type": "integer" },
-        "message": { "description": "One line for the user.", "type": "string" }
-      },
-      "required": ["ok", "message"],
-      "additionalProperties": false
-    },
-    "ReportedMachine": {
-      "description": "One machine of the group in a report. reachable false: the home daemon cannot see its waits.",
-      "type": "object",
-      "properties": {
-        "machine": { "$ref": "daemon.json#/$defs/MachineName" },
-        "checkedAt": { "$ref": "#/$defs/Date" },
-        "reachable": { "type": "boolean" }
-      },
-      "required": ["machine", "checkedAt", "reachable"],
-      "additionalProperties": false
-    },
-    "AlertReporterState": {
-      "description": "The daemon that reports the waits, as the cloud knows it.",
-      "type": "object",
-      "properties": {
-        "machine": { "$ref": "daemon.json#/$defs/MachineName" },
-        "device": { "description": "The device id of the reporter.", "type": "string", "minLength": 1 },
-        "lastReportAt": { "$ref": "#/$defs/Date" },
-        "machines": { "type": "array", "items": { "$ref": "#/$defs/ReportedMachine" } }
-      },
-      "required": ["machine", "device", "lastReportAt", "machines"],
-      "additionalProperties": false
-    },
-    "AlertsState": {
-      "description": "The answer of GET /v1/alerts. access plan: the plan of the account has no alerts. The cloud computes access. The app only shows it. reporter is absent before the first report.",
-      "type": "object",
-      "properties": {
-        "access": { "enum": ["ok", "plan"] },
-        "plan": { "description": "The plan of the account.", "type": "string" },
-        "settings": { "$ref": "#/$defs/AlertSettings" },
-        "kinds": { "type": "array", "items": { "$ref": "#/$defs/NotifierKind" } },
-        "channels": { "type": "array", "items": { "$ref": "#/$defs/AlertChannel" } },
-        "reporter": { "$ref": "#/$defs/AlertReporterState" }
-      },
-      "required": ["access", "plan", "settings", "kinds", "channels"],
-      "additionalProperties": false
-    },
-    "AlertAttempt": {
-      "description": "One send to one channel.",
-      "type": "object",
-      "properties": {
-        "channel": { "description": "The channel id.", "type": "string" },
-        "status": { "description": "The HTTP status. 0: no answer.", "type": "integer" },
-        "at": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["channel", "status", "at"],
-      "additionalProperties": false
-    },
-    "AlertHistoryRow": {
-      "description": "One wait in the history. waiting: the timer runs. held: the reporter is silent, so the cloud holds the alert. sent: the alert went out. skipped: no alert, reason tells why.",
-      "type": "object",
-      "properties": {
-        "wait": { "description": "The wait id.", "type": "string", "minLength": 1 },
-        "request": { "$ref": "#/$defs/AlertRequest" },
-        "machine": { "$ref": "daemon.json#/$defs/MachineName" },
-        "startedAt": { "$ref": "#/$defs/Date" },
-        "state": { "enum": ["waiting", "held", "sent", "skipped"] },
-        "session": { "type": "string" },
-        "repo": { "type": "string" },
-        "project": { "type": "string" },
-        "item": { "$ref": "event.json#/$defs/Key" },
-        "agent": { "$ref": "#/$defs/AlertAgent" },
-        "reason": { "$ref": "#/$defs/SkipReason" },
-        "sentAt": { "$ref": "#/$defs/Date" },
-        "endedAt": { "$ref": "#/$defs/Date" },
-        "endCause": { "$ref": "#/$defs/WaitEnd" },
-        "waitedSec": { "type": "integer", "minimum": 0 },
-        "attempts": { "type": "array", "items": { "$ref": "#/$defs/AlertAttempt" } }
-      },
-      "required": ["wait", "request", "machine", "startedAt", "state"],
-      "additionalProperties": false
-    },
-    "AlertHistoryPage": {
-      "description": "The answer of GET /v1/alerts/history. The rows since from, the newest first.",
-      "type": "object",
-      "properties": {
-        "from": { "$ref": "#/$defs/Date" },
-        "rows": { "type": "array", "items": { "$ref": "#/$defs/AlertHistoryRow" } }
-      },
-      "required": ["from", "rows"],
-      "additionalProperties": false
-    },
-    "ReportedWait": {
-      "description": "One open wait in a report. text is present only when includeText is on. For verifyQueue, text is always present and holds no user text.",
-      "type": "object",
-      "properties": {
-        "id": { "description": "The wait id: the id of the wait.started row.", "type": "string", "minLength": 1, "maxLength": 300 },
-        "session": { "description": "The session of the wait. For verifyQueue: verify-queue:<machine>.", "type": "string", "minLength": 1 },
-        "machine": { "$ref": "daemon.json#/$defs/MachineName" },
-        "request": { "$ref": "#/$defs/AlertRequest" },
-        "startedAt": { "$ref": "#/$defs/Date" },
-        "repo": { "type": "string" },
-        "project": { "type": "string" },
-        "item": { "$ref": "event.json#/$defs/Key" },
-        "agent": { "$ref": "#/$defs/AlertAgent" },
-        "text": { "description": "The question or the command. For verifyQueue: the counts and the wait of the queue.", "type": "string", "maxLength": 300 },
-        "link": { "description": "A link that opens the session.", "type": "string" }
-      },
-      "required": ["id", "session", "machine", "request", "startedAt"],
-      "additionalProperties": false
-    },
-    "EndedWait": {
-      "description": "One wait that ended since the last report.",
-      "type": "object",
-      "properties": {
-        "id": { "$ref": "#/$defs/ReportedWait/properties/id" },
-        "end": { "$ref": "#/$defs/WaitEnd" },
-        "at": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["id", "end", "at"],
-      "additionalProperties": false
+    "WaitEnd": {
+      "description": "What ended a wait. answer: the user answered. prompt: a new prompt. agent: the agent continued. sessionEnd: the session ended. gone: the session is not on its machine any more, or the queue is clear.",
+      "enum": [
+        "answer",
+        "prompt",
+        "agent",
+        "sessionEnd",
+        "gone"
+      ]
     },
     "WaitReport": {
+      "additionalProperties": false,
       "description": "The body of POST /v1/alerts/report from the home daemon. A full snapshot of the open waits: a wait that is not in waits and not in ended is gone. A report with no waits is a heartbeat. ack is the last outcome seq that the daemon wrote as an event row.",
-      "type": "object",
       "properties": {
-        "machine": { "$ref": "daemon.json#/$defs/MachineName" },
-        "at": { "$ref": "#/$defs/Date" },
-        "waits": { "type": "array", "items": { "$ref": "#/$defs/ReportedWait" }, "maxItems": 200 },
-        "ended": { "type": "array", "items": { "$ref": "#/$defs/EndedWait" }, "maxItems": 500 },
-        "machines": { "type": "array", "items": { "$ref": "#/$defs/ReportedMachine" } },
-        "ack": { "type": "integer", "minimum": 0 }
+        "ack": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "ended": {
+          "items": {
+            "$ref": "#/$defs/EndedWait"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
+        "machine": {
+          "$ref": "daemon.json#/$defs/MachineName"
+        },
+        "machines": {
+          "items": {
+            "$ref": "#/$defs/ReportedMachine"
+          },
+          "type": "array"
+        },
+        "waits": {
+          "items": {
+            "$ref": "#/$defs/ReportedWait"
+          },
+          "maxItems": 200,
+          "type": "array"
+        }
       },
-      "required": ["machine", "at", "waits", "ended", "machines"],
-      "additionalProperties": false
-    },
-    "ReporterSettings": {
-      "description": "The part of AlertSettings that the reporter needs. enabled false: the daemon sends only heartbeats.",
-      "type": "object",
-      "properties": {
-        "enabled": { "type": "boolean" },
-        "requests": { "type": "array", "items": { "$ref": "#/$defs/AlertRequest" }, "uniqueItems": true },
-        "includeText": { "type": "boolean" }
-      },
-      "required": ["enabled", "requests", "includeText"],
-      "additionalProperties": false
-    },
-    "AlertOutcome": {
-      "description": "One result of the cloud for the home daemon. The daemon writes one event row for each: alert.sent, alert.skipped or alert.channel_paused.",
-      "type": "object",
-      "properties": {
-        "seq": { "type": "integer", "minimum": 1 },
-        "at": { "$ref": "#/$defs/Date" },
-        "kind": { "enum": ["sent", "skipped", "channelPaused"] },
-        "wait": { "type": "string" },
-        "request": { "$ref": "#/$defs/AlertRequest" },
-        "machine": { "$ref": "daemon.json#/$defs/MachineName" },
-        "session": { "type": "string" },
-        "repo": { "type": "string" },
-        "item": { "$ref": "event.json#/$defs/Key" },
-        "reason": { "$ref": "#/$defs/SkipReason" },
-        "waitedSec": { "type": "integer", "minimum": 0 },
-        "delayMin": { "type": "integer", "minimum": 1 },
-        "channels": { "description": "The number of channels that got the alert.", "type": "integer", "minimum": 0 },
-        "channel": { "description": "The channel id of a paused channel.", "type": "string" },
-        "channelKind": { "$ref": "#/$defs/NotifierKind/properties/kind" },
-        "channelName": { "type": "string" },
-        "status": { "description": "The HTTP status that paused the channel.", "type": "integer" }
-      },
-      "required": ["seq", "at", "kind"],
-      "additionalProperties": false
+      "required": [
+        "machine",
+        "at",
+        "waits",
+        "ended",
+        "machines"
+      ],
+      "type": "object"
     },
     "WaitReportAnswer": {
+      "additionalProperties": false,
       "description": "The answer of POST /v1/alerts/report. everySec: the time to the next report. outcomes: the results after ack. cursor: the last seq of the outcomes.",
-      "type": "object",
       "properties": {
-        "settings": { "$ref": "#/$defs/ReporterSettings" },
-        "everySec": { "type": "integer", "minimum": 1 },
-        "outcomes": { "type": "array", "items": { "$ref": "#/$defs/AlertOutcome" } },
-        "cursor": { "type": "integer", "minimum": 0 }
+        "cursor": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "everySec": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "outcomes": {
+          "items": {
+            "$ref": "#/$defs/AlertOutcome"
+          },
+          "type": "array"
+        },
+        "settings": {
+          "$ref": "#/$defs/ReporterSettings"
+        }
       },
-      "required": ["settings", "everySec", "outcomes", "cursor"],
-      "additionalProperties": false
-    },
-    "AlertsLink": {
-      "description": "The body of the daemon route POST /v1/alerts/link. The daemon pairs with the hub as a reporter with this code.",
-      "type": "object",
-      "properties": {
-        "hub": { "description": "The base URL of the cloud.", "type": "string", "minLength": 1 },
-        "code": { "description": "The pairing code.", "type": "string", "minLength": 1 },
-        "name": { "description": "The device name.", "type": "string", "minLength": 1 }
-      },
-      "required": ["hub", "code", "name"],
-      "additionalProperties": false
-    },
-    "DaemonAlerts": {
-      "description": "The alert state of a daemon (DaemonInfo.alerts). off: no alerts. unpaired: no reporter credential. reporting: the reports go to the cloud. silent: the last reports failed. refused: the cloud refused the credential. notHome: this daemon is not the home.",
-      "type": "object",
-      "properties": {
-        "state": { "enum": ["off", "unpaired", "reporting", "silent", "refused", "notHome"] },
-        "device": { "description": "The device id of the reporter credential.", "type": "string" },
-        "lastReportAt": { "$ref": "#/$defs/Date" },
-        "error": { "description": "The last error, for the user.", "type": "string" }
-      },
-      "required": ["state"],
-      "additionalProperties": false
+      "required": [
+        "settings",
+        "everySec",
+        "outcomes",
+        "cursor"
+      ],
+      "type": "object"
     }
   }
 }

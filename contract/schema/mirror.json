@@ -5,91 +5,230 @@
   "description": "The mirror feed of the home daemon (OVERSIRE-525). The home daemon writes the provider data in the feed. Each client reads it with a cursor. The daemon reads only the bodies named in MirrorDoc.body. Routes: GET /v1/mirror (MirrorHead), GET /v1/mirror/docs (MirrorPage), GET /v1/mirror/index (MirrorIndex, apps only). All routes are on the home daemon, also when the group has a cloud. A daemon that is not home answers 409 with error and home. The daemon advertises the feature mirror in DaemonInfo.features. Without `with=ci`, the answer of the page and index routes leaves out the docs of the kinds `ciJobs`, `ciChecks`, `ciState` and `ciHistory`. An app that does not know these kinds thus works. The head `seq` values stay the same, so a page can have gaps in `seq`. The daemon advertises the feature mirror-ci for these kinds (ci.json). It advertises the feature ci-history for `ciHistory`.",
   "x-oversire-schema": 2,
   "$defs": {
-    "Date": { "type": "string", "format": "date-time" },
-    "MirrorKind": { "enum": ["project", "item", "runs", "prs", "activity", "settings", "catalog", "ciJobs", "ciChecks", "ciState", "ciHistory"] },
+    "Date": {
+      "format": "date-time",
+      "type": "string"
+    },
     "MirrorDoc": {
+      "additionalProperties": false,
       "description": "One doc of the feed. id by kind: project is <storeKey>, item is <storeKey>/<itemId>, runs and prs are <owner>/<repo>, activity is the entry id, settings and catalog are home, ciJobs is <owner>/<repo>/<run>/<attempt>, ciChecks is <owner>/<repo>/<sha>, ciHistory is <owner>/<repo>/<yyyy-mm-dd> (the UTC day of createdAt of the runs; a large day splits to <owner>/<repo>/<yyyy-mm-dd>/<n>), ciState is home. v is the version of the body type: a reader skips a higher v. The daemon sets hash (sha256 of the body bytes, hex) and seq. A deleted doc is a tombstone and has no body.",
-      "type": "object",
       "properties": {
-        "kind": { "$ref": "#/$defs/MirrorKind" },
-        "id": { "type": "string", "minLength": 1 },
-        "v": { "type": "integer", "minimum": 1 },
-        "hash": { "type": "string" },
-        "seq": { "description": "The place of the last change of the doc in the feed.", "type": "integer", "minimum": 0 },
-        "at": { "description": "When the source made the doc.", "$ref": "#/$defs/Date" },
-        "deleted": { "type": "boolean" },
-        "body": { "description": "The daemon reads the bodies of `runs`, `prs` (only CIPullRef), `ciJobs`, `ciChecks`, `ciState` and `ciHistory` (ci.json). It does not read the other bodies.", "type": "object" }
-      },
-      "required": ["kind", "id", "v", "hash", "seq", "at"],
-      "additionalProperties": false
-    },
-    "MirrorReader": {
-      "description": "A client that read the feed.",
-      "type": "object",
-      "properties": {
-        "machine": { "type": "string", "minLength": 1 },
-        "name": { "type": "string" },
-        "device": { "type": "string" },
-        "head": { "description": "The last seq that it read.", "type": "integer", "minimum": 0 },
-        "seenAt": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["machine", "name", "head", "seenAt"],
-      "additionalProperties": false
-    },
-    "MirrorHead": {
-      "description": "The state of the feed. epoch changes when the feed starts again (a new home, a reset). floor is the lowest seq that a reader can continue from. ready is true after all docs are in the feed. source is the app device that put the docs of an older version. sourceOnline is true when a WebSocket client of the source is connected.",
-      "type": "object",
-      "properties": {
-        "epoch": { "type": "string", "minLength": 1 },
-        "head": { "type": "integer", "minimum": 0 },
-        "floor": { "type": "integer", "minimum": 0 },
-        "ready": { "type": "boolean" },
-        "source": { "type": "string" },
-        "sourceName": { "type": "string" },
-        "sourceMachine": { "type": "string" },
-        "appVersion": { "type": "string" },
-        "publishedAt": { "$ref": "#/$defs/Date" },
-        "sourceOnline": { "type": "boolean" },
-        "readers": { "type": "array", "items": { "$ref": "#/$defs/MirrorReader" } }
-      },
-      "required": ["epoch", "head", "floor", "ready"],
-      "additionalProperties": false
-    },
-    "MirrorPage": {
-      "description": "The answer of GET /v1/mirror/docs?after=&limit=&epoch=. The docs have seq above after. next is the cursor for the next page. more is true when the page is not the last one. reset is true when epoch is not the epoch of the feed, or when after is below floor: the reader drops its docs and reads from 0. The body can be gzip.",
-      "type": "object",
-      "properties": {
-        "epoch": { "type": "string", "minLength": 1 },
-        "docs": { "type": "array", "items": { "$ref": "#/$defs/MirrorDoc" } },
-        "next": { "type": "integer", "minimum": 0 },
-        "more": { "type": "boolean" },
-        "reset": { "type": "boolean" }
-      },
-      "required": ["epoch", "docs", "next", "more", "reset"],
-      "additionalProperties": false
-    },
-    "MirrorIndex": {
-      "description": "The answer of GET /v1/mirror/index: the kind, id and hash of each live doc. The source of an older version compares it with its own docs.",
-      "type": "object",
-      "properties": {
-        "epoch": { "type": "string", "minLength": 1 },
-        "head": { "type": "integer", "minimum": 0 },
-        "docs": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "kind": { "$ref": "#/$defs/MirrorKind" },
-              "id": { "type": "string", "minLength": 1 },
-              "hash": { "type": "string" }
-            },
-            "required": ["kind", "id", "hash"],
-            "additionalProperties": false
-          }
+        "at": {
+          "$ref": "#/$defs/Date",
+          "description": "When the source made the doc."
+        },
+        "body": {
+          "description": "The daemon reads the bodies of `runs`, `prs` (only CIPullRef), `ciJobs`, `ciChecks`, `ciState` and `ciHistory` (ci.json). It does not read the other bodies.",
+          "type": "object"
+        },
+        "deleted": {
+          "type": "boolean"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/MirrorKind"
+        },
+        "seq": {
+          "description": "The place of the last change of the doc in the feed.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "v": {
+          "minimum": 1,
+          "type": "integer"
         }
       },
-      "required": ["epoch", "head", "docs"],
-      "additionalProperties": false
+      "required": [
+        "kind",
+        "id",
+        "v",
+        "hash",
+        "seq",
+        "at"
+      ],
+      "type": "object"
+    },
+    "MirrorHead": {
+      "additionalProperties": false,
+      "description": "The state of the feed. epoch changes when the feed starts again (a new home, a reset). floor is the lowest seq that a reader can continue from. ready is true after all docs are in the feed. source is the app device that put the docs of an older version. sourceOnline is true when a WebSocket client of the source is connected.",
+      "properties": {
+        "appVersion": {
+          "type": "string"
+        },
+        "epoch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "floor": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "head": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "publishedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "readers": {
+          "items": {
+            "$ref": "#/$defs/MirrorReader"
+          },
+          "type": "array"
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": "string"
+        },
+        "sourceMachine": {
+          "type": "string"
+        },
+        "sourceName": {
+          "type": "string"
+        },
+        "sourceOnline": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "epoch",
+        "head",
+        "floor",
+        "ready"
+      ],
+      "type": "object"
+    },
+    "MirrorIndex": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/mirror/index: the kind, id and hash of each live doc. The source of an older version compares it with its own docs.",
+      "properties": {
+        "docs": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "hash": {
+                "type": "string"
+              },
+              "id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "kind": {
+                "$ref": "#/$defs/MirrorKind"
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "hash"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "epoch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "head": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "epoch",
+        "head",
+        "docs"
+      ],
+      "type": "object"
+    },
+    "MirrorKind": {
+      "enum": [
+        "project",
+        "item",
+        "runs",
+        "prs",
+        "activity",
+        "settings",
+        "catalog",
+        "ciJobs",
+        "ciChecks",
+        "ciState",
+        "ciHistory"
+      ]
+    },
+    "MirrorPage": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/mirror/docs?after=&limit=&epoch=. The docs have seq above after. next is the cursor for the next page. more is true when the page is not the last one. reset is true when epoch is not the epoch of the feed, or when after is below floor: the reader drops its docs and reads from 0. The body can be gzip.",
+      "properties": {
+        "docs": {
+          "items": {
+            "$ref": "#/$defs/MirrorDoc"
+          },
+          "type": "array"
+        },
+        "epoch": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "more": {
+          "type": "boolean"
+        },
+        "next": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reset": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "epoch",
+        "docs",
+        "next",
+        "more",
+        "reset"
+      ],
+      "type": "object"
+    },
+    "MirrorReader": {
+      "additionalProperties": false,
+      "description": "A client that read the feed.",
+      "properties": {
+        "device": {
+          "type": "string"
+        },
+        "head": {
+          "description": "The last seq that it read.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "machine": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "seenAt": {
+          "$ref": "#/$defs/Date"
+        }
+      },
+      "required": [
+        "machine",
+        "name",
+        "head",
+        "seenAt"
+      ],
+      "type": "object"
     }
   }
 }

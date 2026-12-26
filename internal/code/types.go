@@ -11,11 +11,13 @@ import (
 // CapChangeActions is a flag: it has no interface.
 const CapChangeActions vendors.Capability = "changeActions"
 
-// ChangeRef is a pull request or a merge request.
+// A pull request or a merge request.
+//
+//contract:refs
 type ChangeRef struct {
 	Repo   vendors.RepoRef `json:"repo"`
 	Number int             `json:"number"`
-	URL    string          `json:"url"`
+	URL    string          `json:"url" contract:"format=uri"`
 }
 
 func ChangeSubject(r ChangeRef) event.SubjectRef {
@@ -33,6 +35,8 @@ const (
 	ChangeClose          ChangeActionType = "close"
 )
 
+//contract:actions raw
+//contract:raw {"oneOf":[{"additionalProperties":false,"properties":{"body":{"type":"string"},"type":{"const":"approve"}},"required":["type"],"type":"object"},{"additionalProperties":false,"properties":{"body":{"type":"string"},"type":{"const":"request-changes"}},"required":["type","body"],"type":"object"},{"additionalProperties":false,"properties":{"body":{"type":"string"},"type":{"const":"comment"}},"required":["type","body"],"type":"object"},{"additionalProperties":false,"properties":{"headSha":{"description":"The head commit that the merge expects. A merge of another head is refused.","pattern":"^[0-9a-f]{7,40}$","type":"string"},"method":{"$ref":"#/$defs/MergeMethod"},"type":{"const":"merge"}},"required":["type","method"],"type":"object"},{"additionalProperties":false,"properties":{"type":{"const":"close"}},"required":["type"],"type":"object"}]}
 type ChangeAction struct {
 	Type   ChangeActionType     `json:"type"`
 	Body   string               `json:"body,omitempty"`
@@ -53,7 +57,9 @@ func (a ChangeAction) MarshalJSON() ([]byte, error) {
 	}{plain(a), a.Body})
 }
 
-// FileStatus: A, M, D or R.
+// A added, M modified, D deleted, R renamed.
+//
+//contract:review
 type FileStatus string
 
 const (

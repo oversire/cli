@@ -6,64 +6,140 @@
   "x-oversire-schema": 1,
   "type": "object",
   "properties": {
-    "schema": { "const": 1 },
-    "id": { "type": "string", "minLength": 1 },
+    "deadline": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "id": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "input": {
+      "$ref": "#/$defs/AIInput"
+    },
     "kind": {
       "description": "Open set: ping, triage, failureReason, digest, changeSummary, draft, tidy, order, sessionSummary, question, status, recap. Old apps sent check and sessionEnd. No prompt exists for them now.",
       "type": "string"
     },
-    "subject": { "$ref": "refs.json#/$defs/SubjectRef" },
-    "input": { "$ref": "#/$defs/AIInput" },
-    "deadline": { "type": "string", "format": "date-time" }
+    "schema": {
+      "const": 1
+    },
+    "subject": {
+      "$ref": "refs.json#/$defs/SubjectRef"
+    }
   },
-  "required": ["schema", "id", "kind", "input"],
+  "required": [
+    "schema",
+    "id",
+    "kind",
+    "input"
+  ],
   "additionalProperties": false,
   "$defs": {
     "AIInput": {
-      "type": "object",
+      "additionalProperties": false,
       "properties": {
-        "text": { "description": "The main input: item text, a log snippet, a diff.", "type": "string" },
-        "context": { "description": "Named extra inputs, for example labels or statuses.", "type": "object", "additionalProperties": { "type": "string" } }
+        "context": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Named extra inputs, for example labels or statuses.",
+          "type": "object"
+        },
+        "text": {
+          "description": "The main input: item text, a log snippet, a diff.",
+          "type": "string"
+        }
       },
-      "required": ["text"],
-      "additionalProperties": false
-    },
-    "AIResult": {
-      "description": "Store collection ai-results. The id is the task.",
-      "type": "object",
-      "properties": {
-        "schema": { "const": 1 },
-        "task": { "type": "string" },
-        "engine": { "description": "Open set: api-key, and later agentbinder and cloud.", "type": "string" },
-        "text": { "type": "string" },
-        "at": { "type": "string", "format": "date-time" },
-        "usage": { "$ref": "#/$defs/AIUsage" }
-      },
-      "required": ["schema", "task", "engine", "text", "at"],
-      "additionalProperties": false
+      "required": [
+        "text"
+      ],
+      "type": "object"
     },
     "AIKeySet": {
+      "additionalProperties": false,
       "description": "The body of PUT /v1/ai/key. An empty key deletes the key. format and baseURL come together: the pair that a person tested.",
-      "type": "object",
       "properties": {
-        "key": { "type": "string" },
-        "format": { "enum": ["openai", "anthropic"] },
-        "baseURL": { "type": "string" }
+        "baseURL": {
+          "type": "string"
+        },
+        "format": {
+          "enum": [
+            "openai",
+            "anthropic"
+          ]
+        },
+        "key": {
+          "type": "string"
+        }
       },
-      "required": ["key"],
-      "additionalProperties": false
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
+    "AIResult": {
+      "additionalProperties": false,
+      "description": "Store collection ai-results. The id is the task.",
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "engine": {
+          "description": "Open set: api-key, and later agentbinder and cloud.",
+          "type": "string"
+        },
+        "schema": {
+          "const": 1
+        },
+        "task": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "usage": {
+          "$ref": "#/$defs/AIUsage"
+        }
+      },
+      "required": [
+        "schema",
+        "task",
+        "engine",
+        "text",
+        "at"
+      ],
+      "type": "object"
     },
     "AIUsage": {
+      "additionalProperties": false,
       "description": "Tokens of one call or one turn.",
-      "type": "object",
       "properties": {
-        "input": { "type": "integer", "minimum": 0 },
-        "output": { "type": "integer", "minimum": 0 },
-        "cached": { "description": "Input tokens read from the cache.", "type": "integer", "minimum": 0 },
-        "costUSD": { "description": "When the engine knows the price.", "type": "number", "minimum": 0 }
+        "cached": {
+          "description": "Input tokens read from the cache.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "costUSD": {
+          "description": "When the engine knows the price.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "input": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "output": {
+          "minimum": 0,
+          "type": "integer"
+        }
       },
-      "required": ["input", "output"],
-      "additionalProperties": false
+      "required": [
+        "input",
+        "output"
+      ],
+      "type": "object"
     }
   }
 }

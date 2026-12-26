@@ -5,53 +5,122 @@
   "description": "The Arbor hub of a machine and the setting of its keeper (OVERSIRE-1062). The answer of GET /v1/arbor, PUT /v1/arbor/settings and POST /v1/arbor/sync, and the arbor block of GET /v1/whoami.",
   "x-oversire-schema": 1,
   "$defs": {
-    "Date": { "type": "string", "format": "date-time" },
-    "ArborStateName": {
-      "description": "The state of the Arbor hub on the machine. Open set. off: disabled, or a test daemon with no own home. starting: the daemon starts its own hub. running: a hub answers. old: the hub of another owner is older than minVersion. failed: the last pass failed. unsupported: the system has no Arbor hub (Windows).",
-      "enum": ["off", "starting", "running", "old", "failed", "unsupported"]
-    },
     "ArborInfo": {
+      "additionalProperties": false,
       "description": "The Arbor hub of this machine, in the answer of GET /v1/whoami (DaemonInfo.arbor). Absent on an old daemon.",
-      "type": "object",
       "properties": {
-        "state": { "$ref": "#/$defs/ArborStateName" },
-        "version": { "description": "The version of the running Arbor hub, for example 0.3.0.", "type": "string" },
-        "loopback": { "description": "The loopback base address of the hub, for example http://127.0.0.1:7691.", "type": "string" },
-        "tailnet": { "description": "The tailnet base address of the hub, for example http://mbp.tail1234.ts.net:7691.", "type": "string" }
+        "loopback": {
+          "description": "The loopback base address of the hub, for example http://127.0.0.1:7691.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/ArborStateName"
+        },
+        "tailnet": {
+          "description": "The tailnet base address of the hub, for example http://mbp.tail1234.ts.net:7691.",
+          "type": "string"
+        },
+        "version": {
+          "description": "The version of the running Arbor hub, for example 0.3.0.",
+          "type": "string"
+        }
       },
-      "required": ["state"],
-      "additionalProperties": false
-    },
-    "ArborState": {
-      "description": "The answer of GET /v1/arbor, PUT /v1/arbor/settings and POST /v1/arbor/sync. owner: oversire for the hub of the daemon, else the owner in server.json. pid: the process of the hub. home: the ARBOR_HOME of the hub; empty: the shared hub of the user. minVersion: the first Arbor version with the hub. workspaces: the roots of the hub. folders: the review folders of the daemon.",
-      "type": "object",
-      "properties": {
-        "state": { "$ref": "#/$defs/ArborStateName" },
-        "version": { "type": "string" },
-        "loopback": { "type": "string" },
-        "tailnet": { "type": "string" },
-        "enabled": { "type": "boolean" },
-        "owner": { "type": "string" },
-        "pid": { "type": "integer", "minimum": 1 },
-        "home": { "type": "string" },
-        "minVersion": { "type": "string" },
-        "workspaces": { "type": "array", "items": { "type": "string" } },
-        "folders": { "type": "array", "items": { "type": "string" } },
-        "error": { "type": "string" },
-        "checkedAt": { "$ref": "#/$defs/Date" }
-      },
-      "required": ["state", "enabled", "minVersion", "workspaces", "folders"],
-      "additionalProperties": false
+      "required": [
+        "state"
+      ],
+      "type": "object"
     },
     "ArborSettings": {
+      "additionalProperties": false,
       "description": "The body of PUT /v1/arbor/settings. enabled: arbor.enabled in config.json. via names the program that makes the change, for example cli or app@mbp.",
-      "type": "object",
       "properties": {
-        "enabled": { "type": "boolean" },
-        "via": { "type": "string", "minLength": 1 }
+        "enabled": {
+          "type": "boolean"
+        },
+        "via": {
+          "minLength": 1,
+          "type": "string"
+        }
       },
-      "required": ["enabled"],
-      "additionalProperties": false
+      "required": [
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "ArborState": {
+      "additionalProperties": false,
+      "description": "The answer of GET /v1/arbor, PUT /v1/arbor/settings and POST /v1/arbor/sync. owner: oversire for the hub of the daemon, else the owner in server.json. pid: the process of the hub. home: the ARBOR_HOME of the hub; empty: the shared hub of the user. minVersion: the first Arbor version with the hub. workspaces: the roots of the hub. folders: the review folders of the daemon.",
+      "properties": {
+        "checkedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        },
+        "folders": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "home": {
+          "type": "string"
+        },
+        "loopback": {
+          "type": "string"
+        },
+        "minVersion": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "pid": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/ArborStateName"
+        },
+        "tailnet": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "workspaces": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "state",
+        "enabled",
+        "minVersion",
+        "workspaces",
+        "folders"
+      ],
+      "type": "object"
+    },
+    "ArborStateName": {
+      "description": "The state of the Arbor hub on the machine. Open set. off: disabled, or a test daemon with no own home. starting: the daemon starts its own hub. running: a hub answers. old: the hub of another owner is older than minVersion. failed: the last pass failed. unsupported: the system has no Arbor hub (Windows).",
+      "enum": [
+        "off",
+        "starting",
+        "running",
+        "old",
+        "failed",
+        "unsupported"
+      ]
+    },
+    "Date": {
+      "format": "date-time",
+      "type": "string"
     }
   }
 }
