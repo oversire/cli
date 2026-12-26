@@ -3,7 +3,6 @@ package conduct
 import (
 	"context"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -86,7 +85,7 @@ func (g *rig) open() *Engine {
 		pacer = g.pace
 	}
 	g.e = NewEngine(NewStore(g.dir), pacer, func(r ConductRun) { g.frames = append(g.frames, r) }, func() time.Time { return g.now })
-	g.e.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	g.e.Log = slog.New(slog.DiscardHandler)
 	return g.e
 }
 
@@ -785,13 +784,13 @@ func TestBindByKeyMovesTheWorker(t *testing.T) {
 		t.Fatalf("%+v %v %v", r.Tickets[0], ok, err)
 	}
 	frames := len(g.frames)
-	go_ := ConductWorkerPatch{State: WorkerWorking, Subagent: "child-1"}
-	if r, ok, err = g.e.BindByKey("OVERSIRE-1070", go_, system); err != nil || !ok || r.Tickets[0].Until != nil || r.Tickets[0].Subagent != "child-1" || len(g.frames) != frames+1 {
+	goOn := ConductWorkerPatch{State: WorkerWorking, Subagent: "child-1"}
+	if r, ok, err = g.e.BindByKey("OVERSIRE-1070", goOn, system); err != nil || !ok || r.Tickets[0].Until != nil || r.Tickets[0].Subagent != "child-1" || len(g.frames) != frames+1 {
 		t.Fatalf("%+v %v %v %d frames", r.Tickets[0], ok, err, len(g.frames))
 	}
 	// The same patch again changes nothing: it saves nothing and tells nothing. A move that the patch refuses is
 	// the refusal of PatchWorker.
-	if r, ok, err = g.e.BindByKey("OVERSIRE-1070", go_, system); err != nil || !ok || len(g.frames) != frames+1 {
+	if r, ok, err = g.e.BindByKey("OVERSIRE-1070", goOn, system); err != nil || !ok || len(g.frames) != frames+1 {
 		t.Fatalf("%v %v %d frames", ok, err, len(g.frames))
 	}
 	if _, ok, err = g.e.BindByKey("OVERSIRE-1071", ConductWorkerPatch{State: WorkerParked}, system); ok || !app.Conflict.Of(err) || err.Error() != "The ticket OVERSIRE-1071 is starting. It cannot become parked." {

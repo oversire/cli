@@ -97,7 +97,7 @@ func (k *Kit) Branch(ctx context.Context, root, branch string, repos []string) (
 	for _, repo := range repos {
 		trees[repo] = "main"
 		if _, err := k.git(ctx, filepath.Join(root, repo), "rev-parse", "--verify", "--quiet", "refs/heads/main"); err != nil {
-			return nil, fmt.Errorf("The repo %s has no main branch.", repo)
+			return nil, fmt.Errorf("The repo %s has no main branch.", repo) //nolint:staticcheck // a person reads the text
 		}
 	}
 	dir := filepath.Join(root, ".wt", branch)
@@ -195,14 +195,14 @@ func (k *Kit) ToMain(ctx context.Context, run ConductRun, repo string) (sha stri
 	dir := filepath.Join(run.Root, repo)
 	branch, _ := k.git(ctx, dir, "branch", "--show-current")
 	if branch != "main" {
-		return "", fmt.Errorf("The checkout of %s is on %s, not on main.", repo, branch)
+		return "", fmt.Errorf("The checkout of %s is on %s, not on main.", repo, branch) //nolint:staticcheck // a person reads the text
 	}
 	if err := k.clean(ctx, dir, "checkout of "+repo); err != nil {
 		return "", err
 	}
 	if _, err = k.git(ctx, dir, "merge", "--no-ff", "--no-edit", run.Branch); err != nil {
 		if files, cerr := k.unmerged(ctx, dir); cerr == nil && len(files) > 0 {
-			return "", fmt.Errorf("git merge: %s is in conflict in %s. The merge stays open.", strings.Join(files, ", "), repo)
+			return "", fmt.Errorf("git merge: %s is in conflict in %s. The merge stays open.", strings.Join(files, ", "), repo) //nolint:staticcheck // a person reads the text
 		}
 		return "", err
 	}
@@ -289,7 +289,7 @@ func (k *Kit) clean(ctx context.Context, dir, what string) error {
 	}
 	for _, line := range strings.Split(out, "\n") {
 		if line = strings.TrimSpace(line); line != "" && line != "?? node_modules" && line != "?? node_modules/" {
-			return fmt.Errorf("The %s has changes. Commit or stash them first.", what)
+			return fmt.Errorf("The %s has changes. Commit or stash them first.", what) //nolint:staticcheck // a person reads the text
 		}
 	}
 	return nil

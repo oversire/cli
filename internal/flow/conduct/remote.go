@@ -122,7 +122,7 @@ func (rm *Remote) StartHere(ctx context.Context, from string, daemon bool, s Rem
 	w := ticket(&run, s.Key)
 	switch {
 	case !daemon:
-		return out, errors.New("Only a daemon of the group can start a worker here.")
+		return out, errors.New("Only a daemon of the group can start a worker here.") //nolint:staticcheck // a person reads the text
 	case from != run.Machine:
 		return out, app.Refuse(app.Conflict, "Only the daemon of %s starts the workers of the run %s. This daemon is %s.", run.Machine, run.ID, from)
 	case !run.State.Open():

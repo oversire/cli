@@ -387,8 +387,9 @@ const maxGitBody = 4 << 20
 // gitHTTP serves the branches of a run that are on this machine (Served) to the daemons of the group, read only:
 // git smart HTTP (git http-backend) for the upload pack.
 func (rt *ConductRemoteRoutes) gitHTTP(w http.ResponseWriter, r *http.Request) {
-	repo, rest, ok := strings.Cut(r.PathValue("path"), "/")
-	if repo, ok = strings.CutSuffix(repo, ".git"); !ok || repo == "" || strings.Contains(rest, "..") {
+	repo, rest, _ := strings.Cut(r.PathValue("path"), "/")
+	repo, ok := strings.CutSuffix(repo, ".git")
+	if !ok || repo == "" || strings.Contains(rest, "..") {
 		WriteError(w, http.StatusNotFound, "The repo path is not valid.")
 		return
 	}

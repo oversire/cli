@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -140,7 +139,7 @@ func newMachines(t *testing.T) *machines {
 		rm := conduct.NewRemote(fakeMembers{self: self, home: "mbp", eps: eps}, conduct.NewKit(&conduct.RecordingGit{}, verify.NewGit()), m.starter,
 			func(context.Context, string) (conduct.ConductRun, error) { return m.now(), nil })
 		remote := server.NewConductRemoteRoutes(rm)
-		remote.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+		remote.Log = slog.New(slog.DiscardHandler)
 		own := remote.Routes()
 		s := daemonServer(t, append(own, routes...)...)
 		m.daemons[self], m.roots[self], eps[self] = s.URL, gitRoot(t, ctx, "cli", "oversire"), [2]string{s.URL, "tok-" + self}
@@ -311,7 +310,7 @@ func TestStartThereSendsTheBodyAsADaemon(t *testing.T) {
 			return
 		}
 		var got conduct.RemoteStart
-		json.NewDecoder(r.Body).Decode(&got)
+		_ = json.NewDecoder(r.Body).Decode(&got)
 		if r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer tok-mini" || r.Header.Get("Content-Type") != "application/json" || got != remoteStart {
 			server.WriteError(w, http.StatusConflict, fmt.Sprintf("the call is not the start: %+v", got))
 			return
@@ -389,7 +388,7 @@ func TestFetchBackChecksTheReportCommits(t *testing.T) {
 }
 
 // lsRemote runs git ls-remote on the git route of a daemon with the token of a daemon, and gives ref → commit.
-func lsRemote(t *testing.T, ctx context.Context, url, token string) map[string]string {
+func lsRemote(t *testing.T, ctx context.Context, url, token string) map[string]string { //nolint:revive // t comes first in a test helper
 	t.Helper()
 	cmd := exec.CommandContext(ctx, "git", "ls-remote", url)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader",

@@ -44,7 +44,7 @@ func FullSuites(maps map[string]checks.TestMap, worktree string, repos, extra []
 	for _, line := range extra {
 		repo, cmd, found := strings.Cut(line, ":")
 		if !found || cmd == "" || !slices.Contains(repos, repo) {
-			return nil, fmt.Errorf("The extra check %q is not <repo>:<command line> with a repo of the run.", line)
+			return nil, fmt.Errorf("The extra check %q is not <repo>:<command line> with a repo of the run.", line) //nolint:staticcheck // a person reads the text
 		}
 		out = append(out, Suite{Repo: repo, Dir: filepath.Join(worktree, repo), Cmd: []string{"sh", "-c", cmd}})
 	}
@@ -87,7 +87,7 @@ func suiteCmd(s checks.TestMapSuite) []string {
 
 // sessionIDs are the env names that bind a run to the session of an agent. A test of the daemon refuses an agent
 // call when it sees one (TestSessionStartAgentRefused).
-var sessionIDs = []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID"}
+var sessionIDs = []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID"} //nolint:gochecknoglobals // a fixed list that no code changes
 
 // GateEnv gives the env of a gate run: the env of the conductor with no session id of an agent. The env of a
 // Verify request replaces the whole env of the run, so the gate sends all of it.

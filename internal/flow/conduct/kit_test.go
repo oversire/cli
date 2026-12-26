@@ -30,7 +30,7 @@ func (g *recordingGit) Run(ctx context.Context, exe string, args []string, stdin
 }
 
 // gitAt runs git in dir and gives its output.
-func gitAt(t *testing.T, ctx context.Context, dir string, args ...string) string {
+func gitAt(t *testing.T, ctx context.Context, dir string, args ...string) string { //nolint:revive // t comes first in a test helper
 	t.Helper()
 	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).CombinedOutput()
 	if err != nil {
@@ -42,7 +42,7 @@ func gitAt(t *testing.T, ctx context.Context, dir string, args ...string) string
 // gitRoot makes a root with the git repos of the workspace, each on main with one commit. It reads no global git
 // config of the user, so a hook does not refuse its commits: the global config is a new file with only the
 // identity of the commits.
-func gitRoot(t *testing.T, ctx context.Context, repos ...string) string {
+func gitRoot(t *testing.T, ctx context.Context, repos ...string) string { //nolint:revive // t comes first in a test helper
 	t.Helper()
 	cfg := filepath.Join(t.TempDir(), "gitconfig")
 	if err := os.WriteFile(cfg, []byte("[user]\n\tname = t\n\temail = t@x\n"), 0o600); err != nil {
@@ -58,7 +58,7 @@ func gitRoot(t *testing.T, ctx context.Context, repos ...string) string {
 }
 
 // commitFile writes a file in dir and commits it.
-func commitFile(t *testing.T, ctx context.Context, dir, name, text string) {
+func commitFile(t *testing.T, ctx context.Context, dir, name, text string) { //nolint:revive // t comes first in a test helper
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o700); err != nil {
 		t.Fatal(err)
@@ -72,7 +72,7 @@ func commitFile(t *testing.T, ctx context.Context, dir, name, text string) {
 
 // mergeRoot makes a root with the repos, the run branch epic-4a44bd in its run worktree, and the branch
 // oversire-12 of a worker with one commit in each repo. It gives the run and the ticket.
-func mergeRoot(t *testing.T, ctx context.Context, k *Kit, repos ...string) (ConductRun, ConductWorker) {
+func mergeRoot(t *testing.T, ctx context.Context, k *Kit, repos ...string) (ConductRun, ConductWorker) { //nolint:revive // t comes first in a test helper
 	t.Helper()
 	root := gitRoot(t, ctx, repos...)
 	run := ConductRun{ID: "r-4a44bd", Root: root, Repos: repos, Branch: "epic-4a44bd", Worktree: filepath.Join(root, ".wt", "epic-4a44bd")}
@@ -90,7 +90,7 @@ func mergeRoot(t *testing.T, ctx context.Context, k *Kit, repos ...string) (Cond
 }
 
 // gitRepo makes a real git repo on main with one commit.
-func gitRepo(t *testing.T, ctx context.Context, dir string) {
+func gitRepo(t *testing.T, ctx context.Context, dir string) { //nolint:revive // t comes first in a test helper
 	t.Helper()
 	for _, args := range [][]string{
 		{"init", "-q", "-b", "main", dir},

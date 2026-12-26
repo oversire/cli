@@ -34,7 +34,7 @@ type ScopeLeaf struct {
 // Loaded refuses a scope whose relations are not all read: the order of the plan can be wrong.
 func (s Scope) Loaded() error {
 	if s.Relations.Loaded < s.Relations.Total {
-		return fmt.Errorf("Relations %d of %d loaded: try again.", s.Relations.Loaded, s.Relations.Total)
+		return fmt.Errorf("Relations %d of %d loaded: try again.", s.Relations.Loaded, s.Relations.Total) //nolint:staticcheck // a person reads the text
 	}
 	return nil
 }
@@ -79,9 +79,9 @@ func CheckWorkerMachines(machines []string, members []fleet.GroupMember, self st
 	for _, m := range machines {
 		switch {
 		case m == self:
-			return fmt.Errorf("Give only other machines: %s is the machine of the run.", m)
+			return fmt.Errorf("Give only other machines: %s is the machine of the run.", m) //nolint:staticcheck // a person reads the text
 		case !slices.Contains(known, m):
-			return fmt.Errorf("%s is not a machine of the group. The group has %s.", m, strings.Join(known, ", "))
+			return fmt.Errorf("%s is not a machine of the group. The group has %s.", m, strings.Join(known, ", ")) //nolint:staticcheck // a person reads the text
 		}
 	}
 	return nil
@@ -160,16 +160,16 @@ func (s *Starter) Preview(start ConductStart) ConductPreview {
 // launch is refused. It is 0 when the runtime did not start the session.
 func (s *Starter) Launch(ctx context.Context, start ConductStart) (out ConductLaunched, kind app.Kind, err error) {
 	if start.Machine != s.self {
-		return out, app.Conflict, fmt.Errorf("Send the launch to the daemon of %s.", start.Machine)
+		return out, app.Conflict, fmt.Errorf("Send the launch to the daemon of %s.", start.Machine) //nolint:staticcheck // a person reads the text
 	}
 	if s.pick == nil || s.launch == nil {
-		return out, app.Unavailable, errors.New("This daemon cannot start a session.")
+		return out, app.Unavailable, errors.New("This daemon cannot start a session.") //nolint:staticcheck // a person reads the text
 	}
 	if start.Root == "" && s.root != nil {
 		start.Root = s.root(start.Scope.Project)
 	}
 	if start.Root == "" {
-		return out, app.Conflict, fmt.Errorf("The project %s has no workspace root. Set it in Settings › Projects.", start.Scope.Project)
+		return out, app.Conflict, fmt.Errorf("The project %s has no workspace root. Set it in Settings › Projects.", start.Scope.Project) //nolint:staticcheck // a person reads the text
 	}
 	start.Root = settings.Expand(start.Root)
 	rtID, err := s.pick.Pick(ctx, "")
@@ -364,7 +364,7 @@ func (st *startActions) scope(ctx context.Context, c app.Call, a startArgs) (Sco
 // agent sets the agent of the session workers and its account, which the pace of the run uses.
 func (st *startActions) agent(s *ConductStart) error {
 	if s.Agent == "" {
-		return errors.New("Give the agent of the session workers.")
+		return errors.New("Give the agent of the session workers.") //nolint:staticcheck // a person reads the text
 	}
 	list, err := st.s.agents()
 	if err != nil {
@@ -372,7 +372,7 @@ func (st *startActions) agent(s *ConductStart) error {
 	}
 	i := slices.IndexFunc(list, func(v agent.AgentView) bool { return v.Def.Name == s.Agent })
 	if i < 0 {
-		return fmt.Errorf("There is no agent %s.", s.Agent)
+		return fmt.Errorf("There is no agent %s.", s.Agent) //nolint:staticcheck // a person reads the text
 	}
 	s.AgentAccount = list[i].Def.Account
 	return nil

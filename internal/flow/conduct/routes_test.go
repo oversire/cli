@@ -95,7 +95,7 @@ func homeEngine(t *testing.T, runs ...conduct.ConductRun) *conduct.Engine {
 		}
 	}
 	e := conduct.NewEngine(s, nil, nil, nil)
-	e.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	e.Log = slog.New(slog.DiscardHandler)
 	return e
 }
 
