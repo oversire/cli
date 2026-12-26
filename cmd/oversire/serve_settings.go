@@ -13,11 +13,11 @@ import (
 
 	"github.com/oversire/cli/internal/fleet"
 
-	"github.com/oversire/cli/catalog"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/artifact"
+	"github.com/oversire/cli/internal/code/catalog"
 	"github.com/oversire/cli/internal/core/config"
 	agentwire "github.com/trebi-ai/agent-wire"
 
@@ -84,7 +84,8 @@ func (h *homeSettings) importDoc() {
 
 // openCatalog makes the catalog book. A book with no cache takes the lists of the last catalog doc.
 func (h *homeSettings) openCatalog(path string, put func(context.Context, json.RawMessage) error) *catalog.Book {
-	book := catalog.New(catalog.Options{Path: path, Vendors: h.desk, Settings: h.book, Put: put, Log: h.c.log})
+	book := catalog.New(catalog.Options{Path: path, Vendors: h.desk, Settings: h.book,
+		Capabilities: provider.Capabilities, Put: put, Log: h.c.log})
 	if d, ok := h.mirrors.Doc(wire.MirrorCatalog, "home"); ok && !d.Deleted {
 		book.Import(d.Body)
 	}
