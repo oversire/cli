@@ -4,6 +4,7 @@
 package arbor
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -250,6 +251,7 @@ func (k *Keeper) Sync(ctx context.Context) (wire.ArborState, error) {
 	return k.State(), err
 }
 
+// pass checks the hub one time and keeps the state.
 func (k *Keeper) pass(ctx context.Context, trigger string) error {
 	k.passMu.Lock()
 	defer k.passMu.Unlock()
@@ -261,170 +263,189 @@ func (k *Keeper) pass(ctx context.Context, trigger string) error {
 		return k.passFailed(err, now)
 	}
 	if !cfg.ArborOn(k.o.Override) {
-		k.stopOwn()
-		k.setState(wire.ArborState{
-			State: wire.ArborOff, Enabled: false, MinVersion: MinVersion,
-			Workspaces: []string{}, Folders: []string{}, CheckedAt: &now,
-		}, 0, true)
+		k.noHub(wire.ArborOff, false, now)
 		return nil
 	}
 	client, err := k.o.NewClient(cfg.ArborHome())
-	if err != nil {
-		if errors.Is(err, hub.ErrUnsupported) {
-			k.stopOwn()
-			k.setState(wire.ArborState{
-				State: wire.ArborUnsupported, Enabled: true, MinVersion: MinVersion,
-				Workspaces: []string{}, Folders: []string{}, CheckedAt: &now,
-			}, 0, true)
-			return nil
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
+	switch {
+	case errors.Is(err, hub.ErrUnsupported):
+		k.noHub(wire.ArborUnsupported, true, now)
+		return nil
+	case err != nil && ctx.Err() != nil:
+		return ctx.Err()
+	case err != nil:
 		return k.passFailed(err, now)
 	}
-
-	info, ferr := client.Find(ctx)
-	switch {
-	case errors.Is(ferr, hub.ErrNoHub):
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if k.ownAlive() {
-			return nil
-		}
-		if trigger != "sync" && !k.nextTry.IsZero() && now.Before(k.nextTry) {
-			return nil
-		}
-		startTrigger := trigger
-		if startTrigger == "" {
-			switch {
-			case k.failureCount() > 0:
-				startTrigger = "retry"
-			case prev.Pid > 0 && prev.Owner != "" && prev.Owner != hubOwner:
-				startTrigger = "takeover"
-			default:
-				startTrigger = "boot"
-			}
-		}
-		if err := k.startOwn(cfg, now); err != nil {
-			return k.passFailed(err, now)
-		}
-		var ok bool
-		info, ok, err = k.waitOwn(ctx, client)
-		if err != nil {
-			return k.passFailed(err, now)
-		}
-		if !ok {
-			// Another process won the lock. No row and no failed state: the next pass uses that hub.
-			k.Kick()
-			return nil
-		}
-		k.rowStarted(ctx, now, info, startTrigger)
-	case ferr != nil:
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return k.passFailed(ferr, now)
+	info, ok, err := k.findHub(ctx, client, cfg, prev, trigger, now)
+	if !ok {
+		return err
 	}
-
-	// A hub runs.
-	owner := info.Owner
-	if owner != hubOwner {
-		hctx, cancel := context.WithTimeout(ctx, healthTimeout)
-		_, herr := client.Health(hctx, info)
-		cancel()
-		if herr != nil {
-			msg := fmt.Sprintf("The Arbor hub (pid %d) does not answer.", info.PID)
-			k.setState(wire.ArborState{
-				State: wire.ArborFailed, Enabled: true, MinVersion: MinVersion,
-				Owner: owner, Pid: info.PID, Version: info.Version,
-				Workspaces: []string{}, Folders: []string{}, Error: msg, CheckedAt: &now,
-			}, 0, true)
-			return errors.New(msg)
-		}
-		if !AtLeast(info.Version, MinVersion) {
-			folders := k.folders(ctx)
-			k.setState(wire.ArborState{
-				State: wire.ArborOld, Enabled: true, MinVersion: MinVersion,
-				Owner: owner, Pid: info.PID, Version: info.Version,
-				Loopback: info.Loopback(), Tailnet: info.Tailnet(),
-				Workspaces: []string{}, Folders: folders, CheckedAt: &now,
-			}, 0, true)
-			return nil
+	if info.Owner != hubOwner {
+		if use, err := k.useOther(ctx, client, info, now); !use {
+			return err
 		}
 	}
-
 	folders := k.folders(ctx)
+	roots, readErr := k.workspaces(ctx, client, info)
+	roots, addErr := k.addFolders(ctx, client, info, folders, roots, now)
+	k.running(cfg, info, roots, folders, cmp.Or(addErr, readErr), now)
+	return nil
+}
+
+// noHub stops the own hub and keeps a state with no hub.
+func (k *Keeper) noHub(name wire.ArborStateName, enabled bool, now time.Time) {
+	k.stopOwn()
+	k.setState(wire.ArborState{
+		State: name, Enabled: enabled, MinVersion: MinVersion,
+		Workspaces: []string{}, Folders: []string{}, CheckedAt: &now,
+	}, 0, true)
+}
+
+// findHub gives the hub that runs, and starts the own hub when no hub runs. With no ok, the pass ends with err.
+func (k *Keeper) findHub(ctx context.Context, client Client, cfg config.Config, prev wire.ArborState, trigger string, now time.Time) (info hub.Info, ok bool, err error) {
+	info, err = client.Find(ctx)
+	switch {
+	case err == nil:
+		return info, true, nil
+	case ctx.Err() != nil:
+		return hub.Info{}, false, ctx.Err()
+	case !errors.Is(err, hub.ErrNoHub):
+		return hub.Info{}, false, k.passFailed(err, now)
+	case k.ownAlive():
+		return hub.Info{}, false, nil
+	case trigger != "sync" && !k.nextTry.IsZero() && now.Before(k.nextTry):
+		return hub.Info{}, false, nil
+	}
+	if trigger == "" {
+		trigger = k.startTrigger(prev)
+	}
+	if err := k.startOwn(cfg, now); err != nil {
+		return hub.Info{}, false, k.passFailed(err, now)
+	}
+	info, ok, err = k.waitOwn(ctx, client)
+	if err != nil {
+		return hub.Info{}, false, k.passFailed(err, now)
+	}
+	if !ok {
+		// Another process won the lock. No row and no failed state: the next pass uses that hub.
+		k.Kick()
+		return hub.Info{}, false, nil
+	}
+	k.rowStarted(ctx, now, info, trigger)
+	return info, true, nil
+}
+
+// startTrigger tells why the keeper starts a hub with no caller.
+func (k *Keeper) startTrigger(prev wire.ArborState) string {
+	switch {
+	case k.failureCount() > 0:
+		return "retry"
+	case prev.Pid > 0 && prev.Owner != "" && prev.Owner != hubOwner:
+		return "takeover"
+	}
+	return "boot"
+}
+
+// useOther checks the hub of another owner. With no use, the pass ends with err.
+func (k *Keeper) useOther(ctx context.Context, client Client, info hub.Info, now time.Time) (use bool, err error) {
+	hctx, cancel := context.WithTimeout(ctx, healthTimeout)
+	_, herr := client.Health(hctx, info)
+	cancel()
+	if herr != nil {
+		msg := fmt.Sprintf("The Arbor hub (pid %d) does not answer.", info.PID)
+		k.setState(wire.ArborState{
+			State: wire.ArborFailed, Enabled: true, MinVersion: MinVersion,
+			Owner: info.Owner, Pid: info.PID, Version: info.Version,
+			Workspaces: []string{}, Folders: []string{}, Error: msg, CheckedAt: &now,
+		}, 0, true)
+		return false, errors.New(msg)
+	}
+	if !AtLeast(info.Version, MinVersion) {
+		folders := k.folders(ctx)
+		k.setState(wire.ArborState{
+			State: wire.ArborOld, Enabled: true, MinVersion: MinVersion,
+			Owner: info.Owner, Pid: info.PID, Version: info.Version,
+			Loopback: info.Loopback(), Tailnet: info.Tailnet(),
+			Workspaces: []string{}, Folders: folders, CheckedAt: &now,
+		}, 0, true)
+		return false, nil
+	}
+	return true, nil
+}
+
+// workspaces gives the workspace roots of the hub, and the error text of a failed read. It reads a hub one time.
+func (k *Keeper) workspaces(ctx context.Context, client Client, info hub.Info) (roots []string, readErr string) {
 	k.mu.Lock()
 	samePid := info.PID != 0 && k.hubPid == info.PID
 	k.mu.Unlock()
-	var wsRoots []string
-	var hubErr string
 	if samePid {
 		k.mu.Lock()
-		wsRoots = append([]string{}, k.state.Workspaces...)
-		k.mu.Unlock()
-	} else {
-		list, werr := client.Workspaces(ctx, info)
-		if werr != nil {
-			k.o.Log.Warn("arbor: read the workspaces", "err", werr)
-			hubErr = werr.Error()
-		}
-		for _, w := range list {
-			wsRoots = append(wsRoots, w.Root)
-		}
-		if wsRoots == nil {
-			wsRoots = []string{}
-		}
-		slices.Sort(wsRoots)
-		wsRoots = slices.Compact(wsRoots)
-		k.mu.Lock()
-		k.hubPid = info.PID
-		k.added = map[string]bool{}
-		k.mu.Unlock()
+		defer k.mu.Unlock()
+		return append([]string{}, k.state.Workspaces...), ""
 	}
+	list, err := client.Workspaces(ctx, info)
+	if err != nil {
+		k.o.Log.Warn("arbor: read the workspaces", "err", err)
+		readErr = err.Error()
+	}
+	for _, w := range list {
+		roots = append(roots, w.Root)
+	}
+	if roots == nil {
+		roots = []string{}
+	}
+	slices.Sort(roots)
+	roots = slices.Compact(roots)
+	k.mu.Lock()
+	k.hubPid = info.PID
+	k.added = map[string]bool{}
+	k.mu.Unlock()
+	return roots, readErr
+}
 
+// addFolders adds each folder that the hub does not have. It gives the new roots and the error text of the last
+// failed add.
+func (k *Keeper) addFolders(ctx context.Context, client Client, info hub.Info, folders, roots []string, now time.Time) ([]string, string) {
 	var addErr string
 	for i, folder := range folders {
 		k.mu.Lock()
 		done := k.added[folder]
 		k.mu.Unlock()
-		if done || Covered(folder, wsRoots) {
+		if done || Covered(folder, roots) {
 			continue
 		}
-		added, aerr := client.AddWorkspace(ctx, info, folder)
-		if aerr != nil {
-			k.o.Log.Warn("arbor: add a folder", "err", aerr)
-			addErr = aerr.Error()
+		added, err := client.AddWorkspace(ctx, info, folder)
+		if err != nil {
+			k.o.Log.Warn("arbor: add a folder", "err", err)
+			addErr = err.Error()
 			continue
 		}
 		k.mu.Lock()
 		k.added[folder] = true
 		k.mu.Unlock()
-		if added.Added {
-			root := added.Root
-			if root != "" && !slices.Contains(wsRoots, root) {
-				wsRoots = append(wsRoots, root)
-				slices.Sort(wsRoots)
-			}
-			if root == "" {
-				root = folder
-			}
-			k.rowWorkspaceAdded(ctx, now, i, root, len(added.TakenIn))
+		if !added.Added {
+			continue
 		}
+		root := added.Root
+		if root != "" && !slices.Contains(roots, root) {
+			roots = append(roots, root)
+			slices.Sort(roots)
+		}
+		if root == "" {
+			root = folder
+		}
+		k.rowWorkspaceAdded(ctx, now, i, root, len(added.TakenIn))
 	}
+	return roots, addErr
+}
 
+// running keeps the state of a pass that ends with a hub, and clears the failures.
+func (k *Keeper) running(cfg config.Config, info hub.Info, roots, folders []string, errText string, now time.Time) {
 	st := wire.ArborState{
 		State: wire.ArborRunning, Enabled: true, MinVersion: MinVersion,
 		Version: info.Version, Loopback: info.Loopback(), Tailnet: info.Tailnet(),
 		Owner: info.Owner, Pid: info.PID, Home: cfg.ArborHome(),
-		Workspaces: wsRoots, Folders: folders, CheckedAt: &now,
-	}
-	if addErr != "" {
-		st.Error = addErr
-	} else if hubErr != "" {
-		st.Error = hubErr
+		Workspaces: roots, Folders: folders, Error: errText, CheckedAt: &now,
 	}
 	k.mu.Lock()
 	k.fails = 0
@@ -434,7 +455,6 @@ func (k *Keeper) pass(ctx context.Context, trigger string) error {
 		k.hubPid = info.PID
 	}
 	k.mu.Unlock()
-	return nil
 }
 
 // startOwn starts hub.Run in a goroutine with a child context of the keeper.
