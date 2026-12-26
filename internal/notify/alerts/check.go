@@ -10,9 +10,6 @@ import (
 	"github.com/oversire/cli/internal/session"
 )
 
-// ListFunc reads the live sessions of a member of the group (server.MemberSessions).
-type ListFunc func(ctx context.Context, base, token string) ([]session.DaemonSession, error)
-
 // Local lists the sessions of this machine (session.Book).
 type Local interface {
 	All() []session.DaemonSession
@@ -36,14 +33,16 @@ type MachineCheck struct {
 type Checker struct {
 	local   Local
 	members Members
-	list    ListFunc
+	list    func(ctx context.Context, base, token string) ([]session.DaemonSession, error)
 	now     func() time.Time
 
 	mu   sync.Mutex
 	last map[string]time.Time
 }
 
-func NewChecker(local Local, members Members, list ListFunc, now func() time.Time) *Checker {
+// NewChecker makes the checker. list reads the live sessions of a member (server.MemberSessions).
+func NewChecker(local Local, members Members, list func(ctx context.Context, base, token string) ([]session.DaemonSession, error),
+	now func() time.Time) *Checker {
 	return &Checker{local: local, members: members, list: list, now: now, last: map[string]time.Time{}}
 }
 
