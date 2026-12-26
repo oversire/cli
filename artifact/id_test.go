@@ -18,6 +18,7 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
+	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -305,7 +306,7 @@ func TestStableLinkAfterMigration(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "store", "acme-142.ui-preview", "1", "index.html"), []byte(plainHTML), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	comments, err := OpenCommentStore(root, nil, nil)
+	comments, err := art.OpenCommentStore(root, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +381,7 @@ func TestStableLinkServesHostPageInPlace(t *testing.T) {
 	}
 	// The stable page frames the draft folder, which holds the files that the put copied.
 	a, n, x := capOf(t, page)
-	if a != rec.ID+DraftSuffix || n != 1 {
+	if a != rec.ID+art.DraftSuffix || n != 1 {
 		t.Fatalf("cap %s v%d", a, n)
 	}
 	// The page key lives DefaultLinkTTL: 12 h after now, plus or minus a minute.

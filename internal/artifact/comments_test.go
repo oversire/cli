@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/trebi-ai/trebi-artifacts"
+	artifacts "github.com/trebi-ai/trebi-artifacts"
 
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 )
 
 // agent is an agent that answers a comment from the CLI.
-var agent = Actor{Type: wire.ActorAgent, Name: "claude", Via: "cli"}
+var agent = event.Actor{Type: event.ActorAgent, Name: "claude", Via: "cli"}
 
 // cta is the anchor of the comment tests: the element with the data-oid cta-start.
 var cta = artifacts.Anchor{Element: &artifacts.ElementAnchor{OID: "cta-start", Tag: "button", Text: "Get started"}}
@@ -71,7 +71,7 @@ func TestCommentStorePending(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name  string
-		by    Actor
+		by    event.Actor
 		id    string
 		state artifacts.CommentState
 		kind  string
@@ -97,7 +97,7 @@ func TestCommentStorePending(t *testing.T) {
 	}
 	// The bridge add of a doc writes a pending comment of the owner of this Mac.
 	doc, err := again.Add(ctx, "notes-7k2q", 3, artifacts.CommentsAddArgs{Anchor: artifacts.Anchor{Block: "b1"}, Text: "A note."})
-	if err != nil || doc.State != artifacts.CommentPending || doc.AuthorKind != artifacts.AuthorUser || doc.Version != 3 || doc.Author != again.owner {
+	if err != nil || doc.State != artifacts.CommentPending || doc.AuthorKind != artifacts.AuthorUser || doc.Version != 3 || doc.Author != again.Owner() {
 		t.Fatalf("%+v %v", doc, err)
 	}
 }
@@ -118,7 +118,7 @@ func TestCommentStoreEditDelete(t *testing.T) {
 	if err := c.Delete(ctx, "c2"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Get(ctx, "c2"); !server.NotFound.Of(err) {
+	if _, err := c.Get(ctx, "c2"); !app.NotFound.Of(err) {
 		t.Fatalf("the deleted comment is still there: %v", err)
 	}
 	if _, err := c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 1}, human); err != nil {
@@ -128,11 +128,11 @@ func TestCommentStoreEditDelete(t *testing.T) {
 		"edit":   func() error { _, err := c.Edit(ctx, "c1", "Late"); return err },
 		"delete": func() error { return c.Delete(ctx, "c1") },
 	} {
-		if err := change(); !server.Conflict.Of(err) {
+		if err := change(); !app.Conflict.Of(err) {
 			t.Errorf("the %s of an open comment gave %v", name, err)
 		}
 	}
-	if _, err := c.Edit(ctx, "c9", "x"); !server.NotFound.Of(err) {
+	if _, err := c.Edit(ctx, "c9", "x"); !app.NotFound.Of(err) {
 		t.Errorf("an unknown comment gave %v", err)
 	}
 }
@@ -160,17 +160,17 @@ func TestCommentStoreSubmit(t *testing.T) {
 	if got, err := c.Batch(ctx, "b1"); err != nil || got.ID != "b1" || got.Note != b.Note || got.Author != b.Author || !reflect.DeepEqual(got.Comments, b.Comments) {
 		t.Fatalf("batch %+v %v", got, err)
 	}
-	if _, err := c.Batch(ctx, "b9"); !server.NotFound.Of(err) {
+	if _, err := c.Batch(ctx, "b9"); !app.NotFound.Of(err) {
 		t.Errorf("an unknown batch gave %v", err)
 	}
-	if _, err := c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 1}, human); !server.Invalid.Of(err) || err.Error() != "No pending comments." {
+	if _, err := c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 1}, human); !app.Invalid.Of(err) || err.Error() != "No pending comments." {
 		t.Fatalf("the second submit gave %v", err)
 	}
 	for name, in := range map[string]artifacts.CommentSubmitArgs{
 		"no version": {Note: "x"},
 		"long note":  {Version: 2, Note: strings.Repeat("é", MaxCommentText+1)},
 	} {
-		if _, err := c.Submit(ctx, review, in, human); !server.Invalid.Of(err) {
+		if _, err := c.Submit(ctx, review, in, human); !app.Invalid.Of(err) {
 			t.Errorf("%s gave %v", name, err)
 		}
 	}
@@ -191,19 +191,19 @@ func TestClaimCompareAndSet(t *testing.T) {
 	if _, err := c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 1}, human); err != nil {
 		t.Fatal(err)
 	}
-	done := wire.ArtifactDelivery{State: wire.ArtifactDeliveryDone, Path: wire.ArtifactPathRuntime, Session: "pane-1"}
-	sending := wire.ArtifactDelivery{State: wire.ArtifactDeliverySending, Path: wire.ArtifactPathRuntime, Session: "pane-1"}
+	done := ArtifactDelivery{State: ArtifactDeliveryDone, Path: ArtifactPathRuntime, Session: "pane-1"}
+	sending := ArtifactDelivery{State: ArtifactDeliverySending, Path: ArtifactPathRuntime, Session: "pane-1"}
 	for _, tc := range []struct {
 		name    string
 		from    []string
-		to      wire.ArtifactDelivery
+		to      ArtifactDelivery
 		ok      bool
 		changes int
 	}{
-		{"reserved has it", []string{wire.ArtifactDeliveryReserved}, done, false, 0},
-		{"queued to sending", []string{wire.ArtifactDeliveryQueued, wire.ArtifactDeliveryReserved}, sending, true, 1},
-		{"queued no more", []string{wire.ArtifactDeliveryQueued}, done, false, 0},
-		{"sending to delivered", []string{wire.ArtifactDeliverySending}, done, true, 1},
+		{"reserved has it", []string{ArtifactDeliveryReserved}, done, false, 0},
+		{"queued to sending", []string{ArtifactDeliveryQueued, ArtifactDeliveryReserved}, sending, true, 1},
+		{"queued no more", []string{ArtifactDeliveryQueued}, done, false, 0},
+		{"sending to delivered", []string{ArtifactDeliverySending}, done, true, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := len(changes)
@@ -212,7 +212,7 @@ func TestClaimCompareAndSet(t *testing.T) {
 			}
 		})
 	}
-	if d, err := c.Delivery(ctx, "b1"); err != nil || d.State != wire.ArtifactDeliveryDone || d.Path != wire.ArtifactPathRuntime || d.Session != "pane-1" ||
+	if d, err := c.Delivery(ctx, "b1"); err != nil || d.State != ArtifactDeliveryDone || d.Path != ArtifactPathRuntime || d.Session != "pane-1" ||
 		d.At == nil || !d.At.Equal(at) {
 		t.Fatalf("delivery %+v %v", d, err)
 	}
@@ -220,8 +220,8 @@ func TestClaimCompareAndSet(t *testing.T) {
 		t.Fatalf("batch %+v %v", b, err)
 	}
 	ch := changes[len(changes)-1]
-	if ch.Op != opDelivered || ch.Actor != (Actor{}) || ch.ArtifactID != review || ch.Batch == nil || ch.Batch.ID != "b1" ||
-		ch.Delivery == nil || ch.Delivery.State != wire.ArtifactDeliveryDone || ch.Delivery.At == nil {
+	if ch.Op != OpDelivered || ch.Actor != (event.Actor{}) || ch.ArtifactID != review || ch.Batch == nil || ch.Batch.ID != "b1" ||
+		ch.Delivery == nil || ch.Delivery.State != ArtifactDeliveryDone || ch.Delivery.At == nil {
 		t.Fatalf("the change of the delivery: %+v", ch)
 	}
 	// A reserved batch shows as sending to the tray, and keeps its state for the API.
@@ -229,21 +229,21 @@ func TestClaimCompareAndSet(t *testing.T) {
 	if _, err := c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 1}, human); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := c.Claim(ctx, "b2", []string{wire.ArtifactDeliveryQueued}, wire.ArtifactDelivery{State: wire.ArtifactDeliveryReserved}); err != nil || !ok {
+	if ok, err := c.Claim(ctx, "b2", []string{ArtifactDeliveryQueued}, ArtifactDelivery{State: ArtifactDeliveryReserved}); err != nil || !ok {
 		t.Fatalf("the reservation: %v %v", ok, err)
 	}
 	if b, _ := c.Batch(ctx, "b2"); b.Delivery == nil || b.Delivery.State != artifacts.DeliverySending {
 		t.Fatalf("a reserved batch shows as %+v", b.Delivery)
 	}
-	if d, _ := c.Delivery(ctx, "b2"); d.State != wire.ArtifactDeliveryReserved || d.At != nil {
+	if d, _ := c.Delivery(ctx, "b2"); d.State != ArtifactDeliveryReserved || d.At != nil {
 		t.Fatalf("the reservation is %+v", d)
 	}
 	// An unknown batch is NotFound for each read and for a claim.
-	_, claimErr := c.Claim(ctx, "b9", []string{wire.ArtifactDeliveryQueued}, done)
+	_, claimErr := c.Claim(ctx, "b9", []string{ArtifactDeliveryQueued}, done)
 	_, batchErr := c.Batch(ctx, "b9")
 	_, deliveryErr := c.Delivery(ctx, "b9")
 	for _, err := range []error{claimErr, batchErr, deliveryErr} {
-		if !server.NotFound.Of(err) {
+		if !app.NotFound.Of(err) {
 			t.Errorf("an unknown batch gave %v", err)
 		}
 	}
@@ -278,7 +278,7 @@ func TestStoreBatches(t *testing.T) {
 		}
 		return strings.Join(out, " ")
 	}
-	if got := ids(BatchFilter{States: []string{wire.ArtifactDeliveryQueued}}); got != "b1:c1 b2:c2 b3:c3" {
+	if got := ids(BatchFilter{States: []string{ArtifactDeliveryQueued}}); got != "b1:c1 b2:c2 b3:c3" {
 		t.Fatalf("queued: %q", got)
 	}
 	if got := ids(BatchFilter{Artifact: review}); got != "b1:c1 b2:c2" {
@@ -291,7 +291,7 @@ func TestStoreBatches(t *testing.T) {
 	if got := ids(BatchFilter{Open: true}); got != "b2:c2 b3:c3" {
 		t.Fatalf("open: %q", got)
 	}
-	if got := ids(BatchFilter{States: []string{wire.ArtifactDeliveryDone}}); got != "" {
+	if got := ids(BatchFilter{States: []string{ArtifactDeliveryDone}}); got != "" {
 		t.Fatalf("delivered: %q", got)
 	}
 }
@@ -337,7 +337,7 @@ func TestCommentStoreReply(t *testing.T) {
 	c := commentStore(t)
 	ctx := context.Background()
 	writeComment(t, c, review, "Too close.")
-	if _, err := c.Reply(ctx, "c1", "Done", 2, agent); !server.Conflict.Of(err) {
+	if _, err := c.Reply(ctx, "c1", "Done", 2, agent); !app.Conflict.Of(err) {
 		t.Fatalf("a reply to a pending thread gave %v", err)
 	}
 	if _, err := c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 1}, human); err != nil {
@@ -361,16 +361,16 @@ func TestCommentStoreReply(t *testing.T) {
 	if got, _ := c.Get(ctx, "c1"); got.State != artifacts.CommentOpen || got.Revision != 4 || got.Addressed != 2 {
 		t.Fatalf("the root is not open again: %+v", got)
 	}
-	if _, err := c.Reply(ctx, "c1", "  ", 0, agent); !server.Invalid.Of(err) {
+	if _, err := c.Reply(ctx, "c1", "  ", 0, agent); !app.Invalid.Of(err) {
 		t.Errorf("an empty reply gave %v", err)
 	}
-	if _, err := c.Reply(ctx, "c9", "x", 0, agent); !server.NotFound.Of(err) {
+	if _, err := c.Reply(ctx, "c9", "x", 0, agent); !app.NotFound.Of(err) {
 		t.Errorf("an unknown comment gave %v", err)
 	}
 	if _, err := c.Resolve(ctx, "c1", human); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Reply(ctx, "c1", "Late", 0, agent); !server.Conflict.Of(err) {
+	if _, err := c.Reply(ctx, "c1", "Late", 0, agent); !app.Conflict.Of(err) {
 		t.Errorf("a reply to a resolved thread gave %v", err)
 	}
 }
@@ -380,7 +380,7 @@ func TestCommentStoreResolve(t *testing.T) {
 	c := commentStore(t)
 	ctx := context.Background()
 	writeComment(t, c, review, "One")
-	if _, err := c.Resolve(ctx, "c1", human); !server.Conflict.Of(err) {
+	if _, err := c.Resolve(ctx, "c1", human); !app.Conflict.Of(err) {
 		t.Fatalf("the resolve of a pending comment gave %v", err)
 	}
 	if _, err := c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 1}, human); err != nil {
@@ -389,17 +389,17 @@ func TestCommentStoreResolve(t *testing.T) {
 	if _, err := c.Reply(ctx, "c1", "Done", 0, agent); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Resolve(ctx, "c2", human); !server.Conflict.Of(err) {
+	if _, err := c.Resolve(ctx, "c2", human); !app.Conflict.Of(err) {
 		t.Fatalf("the resolve of a reply gave %v", err)
 	}
 	root, err := c.Resolve(ctx, "c1", human)
 	if err != nil || root.ID != "c1" || root.State != artifacts.CommentResolved || root.Revision != 3 {
 		t.Fatalf("%+v %v", root, err)
 	}
-	if _, err := c.Resolve(ctx, "c1", human); !server.Conflict.Of(err) {
+	if _, err := c.Resolve(ctx, "c1", human); !app.Conflict.Of(err) {
 		t.Errorf("the second resolve gave %v", err)
 	}
-	if _, err := c.Resolve(ctx, "c9", human); !server.NotFound.Of(err) {
+	if _, err := c.Resolve(ctx, "c9", human); !app.NotFound.Of(err) {
 		t.Errorf("an unknown comment gave %v", err)
 	}
 }
@@ -416,11 +416,11 @@ func TestCommentStoreLimits(t *testing.T) {
 		"no place":   {Version: 1, Text: "Where?"},
 		"big place":  {Version: 1, Anchor: artifacts.Anchor{Block: strings.Repeat("a", MaxAnchorBytes+1)}, Text: "Here"},
 	} {
-		if _, err := c.New(ctx, review, in, human); !server.Invalid.Of(err) {
+		if _, err := c.New(ctx, review, in, human); !app.Invalid.Of(err) {
 			t.Errorf("%s gave %v", name, err)
 		}
 	}
-	if _, err := c.New(ctx, review, artifacts.CommentNewArgs{Version: 1, Anchor: cta, ParentID: "c7", Text: "A reply"}, human); !server.NotFound.Of(err) {
+	if _, err := c.New(ctx, review, artifacts.CommentNewArgs{Version: 1, Anchor: cta, ParentID: "c7", Text: "A reply"}, human); !app.NotFound.Of(err) {
 		t.Errorf("a reply to an unknown comment gave %v", err)
 	}
 	if _, err := c.New(ctx, review, artifacts.CommentNewArgs{Version: 1, Anchor: cta, Text: "A question"}, agent); err != nil {
@@ -429,7 +429,7 @@ func TestCommentStoreLimits(t *testing.T) {
 	for range MaxPending {
 		writeComment(t, c, review, "Pending")
 	}
-	if _, err := c.New(ctx, review, artifacts.CommentNewArgs{Version: 1, Anchor: cta, Text: "One more"}, human); !server.Invalid.Of(err) || !strings.Contains(err.Error(), "100") {
+	if _, err := c.New(ctx, review, artifacts.CommentNewArgs{Version: 1, Anchor: cta, Text: "One more"}, human); !app.Invalid.Of(err) || !strings.Contains(err.Error(), "100") {
 		t.Fatalf("the 101st pending comment gave %v", err)
 	}
 }
@@ -544,7 +544,7 @@ func TestCommentStoreAnchored(t *testing.T) {
 	}
 	rows := func() map[string]map[int]artifacts.AnchorMatch {
 		t.Helper()
-		got, err := c.matches(ctx, review, 0)
+		got, err := c.Matches(ctx, review, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -567,7 +567,7 @@ func TestCommentStoreAnchored(t *testing.T) {
 		"unknown comment":  {Version: 2, Reports: []artifacts.AnchorReport{{CommentID: "c9", Status: artifacts.AnchorSame}}},
 		"bad status":       {Version: 2, Reports: []artifacts.AnchorReport{{CommentID: a.ID, Status: "bogus"}}},
 	} {
-		if _, err := c.Anchored(ctx, review, in); !server.Invalid.Of(err) {
+		if _, err := c.Anchored(ctx, review, in); !app.Invalid.Of(err) {
 			t.Errorf("%s gave %v", name, err)
 		}
 	}
@@ -608,7 +608,7 @@ func TestCommentsListAllVersions(t *testing.T) {
 		}
 	}
 	// c3 is the thread of v3, c2 is missing in v2, c1 is at the same place, and c4 is the reply of c1.
-	list, err := c.listIn(ctx, review, 0, artifacts.CommentsListArgs{AllVersions: true}, 2)
+	list, err := c.ListIn(ctx, review, 0, artifacts.CommentsListArgs{AllVersions: true}, 2)
 	if err != nil || commentIDs(list) != "c3 c2 c1 c4" {
 		t.Fatalf("%v %s", err, commentIDs(list))
 	}
@@ -625,7 +625,7 @@ func TestCommentsListAllVersions(t *testing.T) {
 		}
 	}
 	// In v3, the thread of v3 is at its own version: no match.
-	if list, err = c.listIn(ctx, review, 0, artifacts.CommentsListArgs{AllVersions: true}, 3); err != nil || commentIDs(list) != "c3 c2 c1 c4" {
+	if list, err = c.ListIn(ctx, review, 0, artifacts.CommentsListArgs{AllVersions: true}, 3); err != nil || commentIDs(list) != "c3 c2 c1 c4" {
 		t.Fatalf("%v %s", err, commentIDs(list))
 	}
 	for _, com := range list {
@@ -634,7 +634,7 @@ func TestCommentsListAllVersions(t *testing.T) {
 		}
 	}
 	// The threads of v1 keep the order of their ids, with their match in v2.
-	if list, err = c.listIn(ctx, review, 1, artifacts.CommentsListArgs{}, 2); err != nil || commentIDs(list) != "c1 c2 c4" {
+	if list, err = c.ListIn(ctx, review, 1, artifacts.CommentsListArgs{}, 2); err != nil || commentIDs(list) != "c1 c2 c4" {
 		t.Fatalf("%v %s", err, commentIDs(list))
 	}
 	// The bridge gives the list of the page: version 2 holds the threads of v2, here none.
