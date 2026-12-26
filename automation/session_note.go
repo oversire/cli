@@ -10,8 +10,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/oversire/cli/ask"
 	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/flow/aijobs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
@@ -121,7 +121,7 @@ func (n *SessionNote) note(ctx context.Context, s wire.DaemonSession, it work.It
 	}) {
 		return errors.Join(change(func(m *writeBackMemory) { m.item(key, n.d.Now()).Commented = true }), finish())
 	}
-	text, err := ask.SessionText(ctx, n.history, s)
+	text, err := aijobs.SessionText(ctx, n.history, s)
 	if err != nil {
 		return errors.Join(err, finish())
 	}

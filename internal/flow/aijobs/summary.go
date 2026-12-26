@@ -1,5 +1,4 @@
-// Package ask makes the summary of a session and answers questions about it.
-package ask
+package aijobs
 
 import (
 	"context"
@@ -7,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -17,15 +15,19 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/server"
 )
+
+// SummaryWait is the limit of an action, which an AI task needs.
+const SummaryWait = 60 * time.Second
 
 const (
 	summaryKind = "session-summary" // of ai-outputs
 	summaryKept = 200
-	aiWait      = 60 * time.Second // the limit of an action, which an AI task needs
-	textLimit   = 24_000           // the most bytes of a session that the AI reads
-	maxBody     = 64 << 10
+	textLimit   = 24_000 // the most bytes of a session that the AI reads
+
+	// The status codes of a member with no route. A module does not import net/http.
+	statusNotFound  = 404
+	statusNotServed = 405
 )
 
 // Book is the session book (session.Book).
@@ -49,9 +51,9 @@ type SummaryOptions struct {
 	}
 	Out  *ai.Outputs
 	Item func(session.DaemonSession) (key, title string)
-	// Group gives and calls the daemons of the group (group.Store).
+	// Group gives this machine and calls the daemons of the group (fleet.Roster).
 	Group interface {
-		server.Members
+		Self() fleet.GroupMember
 		Call(ctx context.Context, machine, method, path string, body, out any) error
 	}
 	Now func() time.Time
@@ -106,13 +108,14 @@ func (s *Summaries) About(ctx context.Context, id, question string) (string, err
 	return res.Text, err
 }
 
-var errNoSession = errors.New("no session")
+// ErrNoSession tells that this machine has no session with the id.
+var ErrNoSession = errors.New("no session")
 
 // read gives a session and its text: the history, else the turns, else the screen.
 func (s *Summaries) read(ctx context.Context, id string) (session.DaemonSession, string, error) {
 	ses, ok := s.o.Book.Get(id)
 	if !ok {
-		return ses, "", errNoSession
+		return ses, "", ErrNoSession
 	}
 	text, err := SessionText(ctx, s.o.History, ses)
 	if err != nil || text == "" {
@@ -186,59 +189,14 @@ func (s *Summaries) turns(ctx context.Context, ses session.DaemonSession) string
 	return strings.Join(lines, "\n")
 }
 
-type aboutRequest struct {
+// AboutRequest is the body of POST /v1/sessions/{id}/about.
+type AboutRequest struct {
 	Question string `json:"question"`
 }
 
-type aboutReply struct {
+// AboutReply is the answer of that route.
+type AboutReply struct {
 	Answer string `json:"answer"`
-}
-
-// Routes gives the routes of this machine. With ?machine=, a call goes to that member.
-func (s *Summaries) Routes() []server.Route {
-	route := func(pattern string, next http.HandlerFunc) server.Route {
-		return server.Route{Pattern: pattern, Access: server.Member, Handle: server.OnMember(s.o.Group, aiWait, next)}
-	}
-	return []server.Route{
-		route("GET /v1/sessions/{id}/summary", s.serveGet),
-		route("POST /v1/sessions/{id}/summary", s.serveMake),
-		route("POST /v1/sessions/{id}/about", s.serveAbout),
-	}
-}
-
-// serveGet answers null for a session with no summary.
-func (s *Summaries) serveGet(w http.ResponseWriter, r *http.Request) {
-	var out *session.SessionSummary
-	if got, ok := s.Get(r.PathValue("id")); ok {
-		out = &got
-	}
-	server.WriteJSON(w, http.StatusOK, out)
-}
-
-func (s *Summaries) serveMake(w http.ResponseWriter, r *http.Request) {
-	out, err := s.Make(r.Context(), r.PathValue("id"))
-	s.reply(w, out, err)
-}
-
-func (s *Summaries) serveAbout(w http.ResponseWriter, r *http.Request) {
-	var in aboutRequest
-	if !server.Decode(w, r, maxBody, "", &in) {
-		return
-	}
-	answer, err := s.About(r.Context(), r.PathValue("id"), in.Question)
-	s.reply(w, aboutReply{answer}, err)
-}
-
-// reply writes out, or the text of err: for example the reason that no AI engine is ready.
-func (s *Summaries) reply(w http.ResponseWriter, out any, err error) {
-	switch {
-	case errors.Is(err, errNoSession):
-		server.WriteError(w, http.StatusNotFound, "No session with this id on "+s.o.Group.Self().Machine+".")
-	case err != nil:
-		server.WriteError(w, http.StatusConflict, err.Error())
-	default:
-		server.WriteJSON(w, http.StatusOK, out)
-	}
 }
 
 // Actions gives the entries of the table. They run on the home, and call the machine of the session.
@@ -271,14 +229,14 @@ func (s *Summaries) args(c app.Call) (in sessionArgs, err error) {
 
 // call runs a route of the session on its machine.
 func (s *Summaries) call(ctx context.Context, in sessionArgs, method, rest string, body, out any) error {
-	ctx, cancel := context.WithTimeout(ctx, aiWait)
+	ctx, cancel := context.WithTimeout(ctx, SummaryWait)
 	defer cancel()
 	err := s.o.Group.Call(ctx, in.Machine, method, "/v1/sessions/"+url.PathEscape(in.ID)+rest, body, out)
 	remote, ok := errors.AsType[*fleet.RemoteError](err)
 	switch {
 	case ok && remote.Text != "":
 		return app.NotAllowed("%s", remote.Text)
-	case ok && (remote.Code == http.StatusNotFound || remote.Code == http.StatusMethodNotAllowed):
+	case ok && (remote.Code == statusNotFound || remote.Code == statusNotServed):
 		return fmt.Errorf("Update oversire on %s.", in.Machine)
 	}
 	return err
@@ -290,7 +248,7 @@ func (s *Summaries) summary(ctx context.Context, c app.Call) (app.Answer, error)
 		return app.Answer{}, err
 	}
 	var out *session.SessionSummary
-	if err := s.call(ctx, in, http.MethodGet, "/summary", nil, &out); err != nil {
+	if err := s.call(ctx, in, "GET", "/summary", nil, &out); err != nil {
 		return app.Answer{}, err
 	}
 	if out == nil {
@@ -305,7 +263,7 @@ func (s *Summaries) summarize(ctx context.Context, c app.Call) (app.Answer, erro
 		return app.Answer{}, err
 	}
 	var out session.SessionSummary
-	if err := s.call(ctx, in, http.MethodPost, "/summary", nil, &out); err != nil {
+	if err := s.call(ctx, in, "POST", "/summary", nil, &out); err != nil {
 		return app.Answer{}, err
 	}
 	return app.Answer{Summary: "The summary is ready.", Data: out}, nil
@@ -316,8 +274,8 @@ func (s *Summaries) about(ctx context.Context, c app.Call) (app.Answer, error) {
 	if err != nil {
 		return app.Answer{}, err
 	}
-	var out aboutReply
-	if err := s.call(ctx, in, http.MethodPost, "/about", aboutRequest{in.Question}, &out); err != nil {
+	var out AboutReply
+	if err := s.call(ctx, in, "POST", "/about", AboutRequest{in.Question}, &out); err != nil {
 		return app.Answer{}, err
 	}
 	return app.Answer{Summary: out.Answer, Data: out}, nil

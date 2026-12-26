@@ -14,6 +14,7 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/fleet"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
@@ -94,7 +95,7 @@ func TestSessionSummary(t *testing.T) {
 		Screen: func(context.Context, wire.DaemonSession) ([]string, error) { return r.screen, nil },
 		Item:   func(wire.DaemonSession) (string, string) { return "FAKE-1", "Fix the door" },
 	})
-	for _, route := range s.Routes() {
+	for _, route := range webserver.SummaryRoutes(s, r) {
 		r.mux.HandleFunc(route.Pattern, route.Handle)
 	}
 	book := action.NewBook(action.Options{Machine: "mbp"})

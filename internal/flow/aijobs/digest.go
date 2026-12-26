@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/http"
 	"path"
 	"slices"
 	"strings"
@@ -16,7 +15,6 @@ import (
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/tracker/work"
-	"github.com/oversire/cli/server"
 )
 
 // The record is that of the app: one record, and its hash is the day.
@@ -41,13 +39,11 @@ type Digest struct {
 
 func NewDigest(o Options, facts Facts) *Digest { return &Digest{o: o, facts: facts} }
 
-// DigestRoutes serves the last digest record. home sends a call to the machine that writes it.
-func (o Options) DigestRoutes(home func(http.HandlerFunc) http.HandlerFunc) []server.Route {
-	return []server.Route{{Pattern: "GET /v1/ci/digest", Access: server.Member, Handle: home(func(w http.ResponseWriter, _ *http.Request) {
-		rec := work.CIDigest{Facts: []string{}}
-		o.Out.Body(digestKind, digestSubject, &rec)
-		server.WriteJSON(w, http.StatusOK, rec)
-	})}}
+// LastDigest gives the last digest record. With none, it has only empty facts.
+func (o Options) LastDigest() work.CIDigest {
+	rec := work.CIDigest{Facts: []string{}}
+	o.Out.Body(digestKind, digestSubject, &rec)
+	return rec
 }
 
 // saved gives the record of the day.
