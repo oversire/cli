@@ -256,7 +256,7 @@ func (b *Broker) prepareCommand(ctx context.Context, repo string) string {
 
 // pushBuffer is the http.postBuffer of a push. A pack up to this size goes with a Content-Length:
 // git 2.44.0 on the system libcurl of macOS sends an empty chunked body. The target spools a larger pack.
-const pushBuffer = "67108864"
+const pushBuffer = "1073741824"
 
 // push sends the commit of the main repo to the hidden ref of the mirror checkout on the target.
 // It sends the tip of the default branch too, and gives its name and tip.
