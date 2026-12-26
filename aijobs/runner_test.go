@@ -23,6 +23,7 @@ import (
 	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/fleet"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
@@ -140,7 +141,7 @@ func TestDigestRoute(t *testing.T) {
 	h := newJobsHome(t, time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC), 0)
 	get := func() (rec wire.CIDigest) {
 		w := httptest.NewRecorder()
-		h.DigestRoutes(func(f http.HandlerFunc) http.HandlerFunc { return f })[0].Handle(w, httptest.NewRequest("GET", "/v1/ci/digest", nil))
+		webserver.DigestRoutes(h.Options, func(f http.HandlerFunc) http.HandlerFunc { return f })[0].Handle(w, httptest.NewRequest("GET", "/v1/ci/digest", nil))
 		if err := wire.Decode(w.Body.Bytes(), &rec); err != nil {
 			t.Fatal(err)
 		}

@@ -13,6 +13,7 @@ import (
 	"github.com/oversire/cli/internal/flow/queue"
 	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/flow/worker"
+	"github.com/oversire/cli/internal/notify/alerts"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/groom"
@@ -185,12 +186,12 @@ const (
 
 // The cloud alert kinds. Contract: alerts.json.
 const (
-	KindAlertSent           = "alert.sent"
-	KindAlertSkipped        = "alert.skipped"
-	KindAlertChannelAdded   = "alert.channel_added"
-	KindAlertChannelRemoved = "alert.channel_removed"
-	KindAlertChannelTested  = "alert.channel_tested"
-	KindAlertChannelPaused  = "alert.channel_paused"
+	KindAlertSent           = alerts.KindAlertSent
+	KindAlertSkipped        = alerts.KindAlertSkipped
+	KindAlertChannelAdded   = alerts.KindAlertChannelAdded
+	KindAlertChannelRemoved = alerts.KindAlertChannelRemoved
+	KindAlertChannelTested  = alerts.KindAlertChannelTested
+	KindAlertChannelPaused  = alerts.KindAlertChannelPaused
 )
 
 // The pace kind that automation writes. Contract: pace.json.

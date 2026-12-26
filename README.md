@@ -2103,7 +2103,6 @@ The layout:
 |---|---|
 | `cmd/oversire` | The commands. |
 | `wire` | The Go types of the wire contract. |
-| `ask` | The summary of a session and the questions about it (`/v1/sessions/{id}/summary` and `/about`). |
 | `digest` | The transcript readers that make a `SessionDigest`. |
 | `store` | The home store: the op log in SQLite and the `/v1/store/ops` routes. |
 | `capture` | Makes the event rows of the daemon: the hook calls, the questions, the reviews and the runbooks. |
@@ -2123,11 +2122,14 @@ The layout:
 | `internal/agent/agentaccount` | The agent accounts and their plan limits: the logins of a machine, the ledger on home and the defined accounts. |
 | `internal/agent/accountimport` | The import of wrapper scripts: the scan, the plan and the writes through the routes of the daemon. |
 | `internal/usage` | The usage, span and price types, the time math, the tie math, and the store of the usage rows and spans on `telemetry.db`, with its retention. |
+| `internal/usage/insights` | The counts of Home and Insights: CI runs, pull requests, the items of the user, the merges and the session hours. |
 | `internal/flow/orders` | The work orders and the messages of the hub, the one run path of each order (`Runner`), the allow list and the event rows of the claims. |
 | `internal/flow/pace` | The types of the pace of the agent accounts and the pace rule of a prompt. |
 | `internal/flow/runbook` | The types of the runbook runs and of the runbooks of a project. |
 | `internal/flow/snap` | The types of the screenshot baskets of the home. |
+| `internal/flow/planner` | The signals of the Planner: the changed paths of each item and the area candidates of each repository. |
 | `internal/flow/launch` | The types of a start of a session: a new session, its choices and the agent link of an item. |
+| `internal/flow/aijobs` | The AI jobs of the daemon: the digest, the cause of a failed run, the findings rank, the status of a session, and its summary and questions. |
 | `internal/tracker/work` | The work on items: projects, items, epics, intake, the plan, the catch-up, their writes and their answer types. |
 | `internal/code/wtgroup` | The folders of a worktree group. |
 | `internal/code/binding` | The bindings of items to worktrees and the worktree scan. |

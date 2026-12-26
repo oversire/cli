@@ -8,12 +8,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/ask"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/orca"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/flow/aijobs"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/approve"
@@ -104,7 +104,7 @@ func (c *cli) buildSummaries(ctx context.Context, p *parts) error {
 	reg, book, store, srv, acts, keyOf := p.reg, p.book, p.store, p.srv, p.acts, p.keyOf
 	asker, jobOptions, jobsRead := p.asker, p.jobOptions, p.jobsRead
 	srv.Handle(webserver.SessionAskRoutes(asker)...)
-	summaries := ask.NewSummaries(ask.SummaryOptions{Book: book, History: jobsRead.sessions.history, Chats: reg,
+	summaries := aijobs.NewSummaries(aijobs.SummaryOptions{Book: book, History: jobsRead.sessions.history, Chats: reg,
 		Screen: jobsRead.sessions.screen, AI: jobOptions.AI, Out: jobOptions.Out, Group: store, Now: time.Now,
 		Item: func(s wire.DaemonSession) (string, string) {
 			key := keyOf(s)
@@ -115,7 +115,7 @@ func (c *cli) buildSummaries(ctx context.Context, p *parts) error {
 			return key, it.Item.Title
 		}})
 	acts.Add(summaries.Actions()...)
-	srv.Handle(summaries.Routes()...)
+	srv.Handle(webserver.SummaryRoutes(summaries, store)...)
 	return nil
 }
 

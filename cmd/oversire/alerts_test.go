@@ -17,8 +17,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/alerts"
 	"github.com/oversire/cli/events/eventstest"
+	"github.com/oversire/cli/internal/adapter/hub"
+	"github.com/oversire/cli/internal/notify/alerts"
 )
 
 const testWebhook = "https://discord.com/api/webhooks/1/x"
@@ -53,7 +54,7 @@ func alertsDaemon(t *testing.T, stdin string) (c *cli, out *bytes.Buffer, run *n
 	rows := eventstest.Open(t, time.Now)
 	reporter := alerts.NewReporter(alerts.ReporterConfig{Machine: "mbp", Book: alerts.NewBook(time.Now), Group: oneGroup{}, Rows: rows,
 		Log: slog.New(slog.DiscardHandler)})
-	reporter.SetHub(&alerts.HTTPHub{}, "DEV1")
+	reporter.SetHub(hub.NewReports("", ""), "DEV1")
 	acts := action.NewBook(action.Options{Machine: "mbp", Log: slog.New(slog.DiscardHandler)})
 	acts.Add(alerts.NewSettings(alerts.SettingsOptions{Cloud: testAccount(t, cloud.URL, cloud.Client()), Reporter: reporter,
 		Now: time.Now, Name: "mbp"}).Actions()...)

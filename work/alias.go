@@ -1,9 +1,10 @@
 // Package work holds the views of the work that also read CI runs and pull requests. internal/tracker/work holds the
-// rest. This file keeps the old names for the callers (OVERSIRE-1338).
+// rest, and internal/usage/insights the counts. This file keeps the old names for the callers (OVERSIRE-1338).
 package work
 
 import (
 	"github.com/oversire/cli/internal/tracker/work"
+	"github.com/oversire/cli/internal/usage/insights"
 	"github.com/oversire/cli/internal/vendors"
 )
 
@@ -38,6 +39,7 @@ var (
 	NewDrafts        = work.NewDrafts
 	NewEpicReads     = work.NewEpicReads
 	NewEpicWrites    = work.NewEpicWrites
+	NewInsights      = insights.New
 	NewIntakeWrites  = work.NewIntakeWrites
 	NewItemParts     = work.NewItemParts
 	NewItemWrites    = work.NewItemWrites

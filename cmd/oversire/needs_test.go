@@ -10,7 +10,8 @@ import (
 
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/needs"
+	"github.com/oversire/cli/internal/notify/needs"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
@@ -45,7 +46,7 @@ func TestNeeds(t *testing.T) {
 		Snoozes:  fleet.NewCollection[wire.Snooze](log, "snoozes", func() string { return "mbp" }),
 	}, func() time.Time { return at })
 	mux := http.NewServeMux()
-	for _, r := range book.Routes(func(h http.HandlerFunc) http.HandlerFunc { return h }) {
+	for _, r := range webserver.NeedsRoutes(book, func(h http.HandlerFunc) http.HandlerFunc { return h }) {
 		mux.HandleFunc(r.Pattern, r.Handle)
 	}
 	fakeDaemon(t, c, mux)

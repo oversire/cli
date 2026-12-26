@@ -17,9 +17,9 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/notify"
+	"github.com/oversire/cli/internal/notify/notices"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/notices"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
