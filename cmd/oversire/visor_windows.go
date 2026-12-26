@@ -9,9 +9,9 @@ import (
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
 	"github.com/oversire/cli/runtime/orca"
-	"github.com/oversire/cli/runtime/oversire"
 	"github.com/oversire/cli/usage"
 )
 
@@ -39,7 +39,7 @@ func (*localSessions) AccountLogins(agentaccount.Prober) agentaccount.MachineLog
 func (*localSessions) OnVisorEvent(func(agentvisor.Event))                          {}
 func (*localSessions) SessionAccounts() agentaccount.VisorSessions                  { return nil }
 
-func (*localSessions) OnUsage(oversire.UsageSink)           {}
+func (*localSessions) OnUsage(session.UsageSink)            {}
 func (*localSessions) SessionUsage() usage.VisorUsageReader { return nil }
 
 func idleRuntime() runtime.Runtime { return nil }

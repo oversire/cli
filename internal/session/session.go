@@ -47,6 +47,11 @@ func (p ProjectRef) SettingsProject(identifier string) settings.Project {
 // ItemAreasID is the store id of the item records (ItemAreas.id(of:) in the app).
 func (r ItemRef) ItemAreasID() string { return r.Project.StoreKey() + "/" + r.ID }
 
+func ItemSubject(r ItemRef) event.SubjectRef {
+	b, _ := json.Marshal(r)
+	return event.SubjectRef{Kind: "item", Ref: b}
+}
+
 func SessionSubject(r SessionRef) event.SubjectRef {
 	b, _ := json.Marshal(r)
 	return event.SubjectRef{Kind: "session", Ref: b}

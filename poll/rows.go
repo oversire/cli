@@ -2,7 +2,6 @@ package poll
 
 import (
 	"cmp"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -10,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	engine "github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
 )
@@ -17,25 +17,7 @@ import (
 // The rows of the provider events. The ids are those of ProviderEvents.swift, so a webhook, the app and the daemon
 // give the same id for the same change.
 
-// runHorizon: on the first sight of a run, an older run gives no row.
-const runHorizon = 72 * time.Hour
-
-// RowContext is the machine that reads and the time of the read.
-type RowContext struct {
-	Machine string
-	Now     time.Time
-}
-
 type payload = map[string]any
-
-func (c RowContext) draft(id string, at time.Time, kind string, actorType wire.ActorType, actor, summary string, p payload) wire.EventDraft {
-	if at.IsZero() {
-		at = c.Now
-	}
-	body, _ := json.Marshal(p) // strings, numbers and lists of them always marshal
-	return wire.EventDraft{ID: id, At: at, Kind: kind, Machine: c.Machine, ActorType: actorType, Actor: actor, Via: "poll",
-		Summary: wire.ClipWithEllipsis(strings.Join(strings.Fields(summary), " "), wire.MaxEventSummary), Payload: body}
-}
 
 func parseTime(s string) time.Time {
 	t, _ := time.Parse(time.RFC3339, s)
@@ -44,159 +26,9 @@ func parseTime(s string) time.Time {
 
 func short(sha string, n int) string { return sha[:min(len(sha), n)] }
 
-func repoName(repo string) string { return repo[strings.LastIndex(repo, "/")+1:] }
-
-func runKey(r wire.CIRun) string { return r.ID + ":" + strconv.Itoa(max(r.Attempt, 1)) }
-
-func runRank(status string) int {
-	switch status {
-	case "in_progress":
-		return 1
-	case "completed":
-		return 2
-	}
-	return 0
-}
-
-func runPayload(r wire.CIRun) payload {
-	p := payload{"workflow": cmp.Or(r.WorkflowName, r.Name), "run": r.Number, "attempt": max(r.Attempt, 1),
-		"headSha": short(r.HeadSha, 12), "url": r.URL}
-	if r.HeadBranch != "" {
-		p["branch"] = r.HeadBranch
-	}
-	return p
-}
-
-func runName(repo string, r wire.CIRun) string {
-	return fmt.Sprintf("%s %s #%d", repoName(repo), cmp.Or(r.WorkflowName, r.Name), r.Number)
-}
-
-var conclusionWords = map[string]string{"success": "passed", "failure": "failed", "cancelled": "was cancelled", "timed_out": "timed out", "skipped": "skipped"}
-
-// RunRows gives the rows of the runs of one repo of a CI. old is the stored list.
-// item gives the item of a run. A run mark names the actor of a rerun.
-func RunRows(c RowContext, ci, repo string, old, new []wire.CIRun, marks []wire.VendorMark, item func(wire.CIRun) string) []wire.EventDraft {
-	source, vendor := ci, ci
-	if ci == "github-actions" {
-		source, vendor = "gha", "github"
-	}
-	var out []wire.EventDraft
-	add := func(r wire.CIRun, verb, kind string, at time.Time, actorType wire.ActorType, actor, summary string, p payload) *wire.EventDraft {
-		d := c.draft(source+":"+runKey(r)+":"+verb, at, kind, actorType, actor, summary, p)
-		d.Item, d.Repo, d.Provider = item(r), repo, vendor
-		out = append(out, d)
-		return &out[len(out)-1]
-	}
-	for _, s := range provider.StuckRuns(new, c.Now) {
-		r := s.Run
-		seen := parseTime(r.UpdatedAt)
-		if seen.Before(s.Since) {
-			seen = s.Since
-		}
-		if c.Now.Sub(seen) > runHorizon {
-			continue
-		}
-		p := runPayload(r)
-		p["reason"], p["queuedSec"] = s.Reason, max(0, int(c.Now.Sub(s.Since).Seconds()))
-		why := "a newer run finished"
-		if s.Newer != nil {
-			p["newerRun"] = s.Newer.Number
-		}
-		if s.Reason != "superseded" {
-			why = fmt.Sprintf("queued %d h", max(1, int(c.Now.Sub(s.Since).Hours())))
-		}
-		add(r, "stuck", "ci.stuck", c.Now, wire.ActorSystem, "stuck-runs", runName(repo, r)+" is stuck: "+why, p)
-	}
-	ranks := map[string]int{}
-	for _, r := range old {
-		ranks[runKey(r)] = runRank(r.Status)
-	}
-	for _, r := range new {
-		rank, attempt := runRank(r.Status), max(r.Attempt, 1)
-		last, seen := ranks[runKey(r)]
-		if !seen {
-			last = -1
-			if at := parseTime(r.UpdatedAt); !at.IsZero() && c.Now.Sub(at) > runHorizon {
-				continue
-			}
-		}
-		if last >= rank {
-			continue
-		}
-		name := runName(repo, r)
-		run := func(verb, kind string, at time.Time, summary string, p payload) *wire.EventDraft {
-			return add(r, verb, kind, at, wire.ActorProvider, "github-actions", summary, p)
-		}
-		if !seen && attempt > 1 {
-			d := run("rerun", "ci.rerun", parseTime(r.CreatedAt), fmt.Sprintf("%s attempt %d", name, attempt), runPayload(r))
-			if r.ActorLogin != "" && !strings.HasSuffix(r.ActorLogin, "[bot]") {
-				d.ActorType, d.Actor = wire.ActorHuman, r.ActorLogin
-			}
-			i := slices.IndexFunc(marks, func(m wire.VendorMark) bool {
-				return m.Kind == "run" && m.ID == r.ID && m.Attempt == attempt
-			})
-			if i >= 0 {
-				m := marks[i]
-				d.ActorType, d.Via = m.ActorType, cmp.Or(m.Via, "app@"+c.Machine)
-				switch {
-				case m.Actor != "":
-					d.Actor = m.Actor
-				case m.ActorType != wire.ActorHuman || r.ActorLogin == "":
-					d.Actor = string(m.ActorType)
-				default:
-					d.Actor = r.ActorLogin
-				}
-			}
-		}
-		if rank == 0 {
-			run("queued", "ci.queued", parseTime(r.CreatedAt), name+" queued on "+r.HeadBranch, runPayload(r))
-		}
-		started := parseTime(cmp.Or(r.StartedAt, r.CreatedAt))
-		if rank >= 1 && last < 1 && (rank == 1 || r.StartedAt != "") {
-			run("started", "ci.started", started, name+" started on "+r.HeadBranch, runPayload(r))
-		}
-		if rank == 2 {
-			conclusion := cmp.Or(r.Conclusion, "failure")
-			p := runPayload(r)
-			word, known := conclusionWords[conclusion]
-			if known {
-				p["conclusion"] = conclusion
-			} else {
-				word = strings.ReplaceAll(conclusion, "_", " ")
-			}
-			end := parseTime(r.UpdatedAt)
-			if !started.IsZero() && !end.Before(started) {
-				p["durationSec"] = int(end.Sub(started).Seconds())
-			}
-			run("completed", "ci.completed", end, name+" "+word, p)
-		}
-	}
-	return out
-}
-
-// WithFailures adds the first 3 failed jobs and steps to a ci.completed row.
-func WithFailures(d wire.EventDraft, f []wire.CIFailureView) wire.EventDraft {
-	var p payload
-	if d.Kind != "ci.completed" || len(f) == 0 || json.Unmarshal(d.Payload, &p) != nil {
-		return d
-	}
-	var failed []payload
-	for _, x := range f[:min(len(f), 3)] {
-		o := payload{"job": x.Job}
-		if x.Step != "" {
-			o["step"] = x.Step
-		}
-		failed = append(failed, o)
-	}
-	p["failed"] = failed
-	d.Payload, _ = json.Marshal(p)
-	d.Summary = wire.ClipWithEllipsis(d.Summary+": "+cmp.Or(f[0].Step, f[0].Job), wire.MaxEventSummary)
-	return d
-}
-
 // ChangeRows gives the rows of the pull requests of one repo. old and new are the open lists. ended holds the
 // pull requests that left the open list, with their end state.
-func ChangeRows(c RowContext, host, repo string, old, new, ended []provider.ChangeRequest, item func(provider.ChangeRequest) string) []wire.EventDraft {
+func ChangeRows(c engine.RowContext, host, repo string, old, new, ended []provider.ChangeRequest, item func(provider.ChangeRequest) string) []wire.EventDraft {
 	source := host + "-pr"
 	if host == "github" {
 		source = "gh-pr"
@@ -211,7 +43,7 @@ func ChangeRows(c RowContext, host, repo string, old, new, ended []provider.Chan
 		}
 		// The catalog has no provider actor for these rows. A host can leave the author out.
 		actorType, actor := wire.ActorHuman, cmp.Or(r.Author.Login, host)
-		d := c.draft(fmt.Sprintf("%s:%s#%d:%s", source, repo, r.Number, verb), parseTime(at), kind, actorType, actor, summary, p)
+		d := c.Draft(fmt.Sprintf("%s:%s#%d:%s", source, repo, r.Number, verb), parseTime(at), kind, actorType, actor, summary, p)
 		d.Item, d.Repo, d.Provider = item(r), repo, host
 		out = append(out, d)
 		return &out[len(out)-1]
@@ -257,7 +89,7 @@ func markOf(marks []wire.VendorMark, kind, id string) (wire.VendorMark, bool) {
 
 // TrackerRows gives the rows of the changes of one read of a project. An item mark of an agent or the system names
 // the actor of its item. A mark with a status drops the state row: the app wrote it.
-func TrackerRows(c RowContext, changes []ItemDiff, old *TrackerRead, new TrackerRead, marks []wire.VendorMark) []wire.EventDraft {
+func TrackerRows(c engine.RowContext, changes []ItemDiff, old *TrackerRead, new TrackerRead, marks []wire.VendorMark) []wire.EventDraft {
 	vendor := new.Summary.Ref.Account.Provider
 	project := strings.ToLower(new.Summary.Identifier)
 	byID := new.items()
@@ -271,7 +103,7 @@ func TrackerRows(c RowContext, changes []ItemDiff, old *TrackerRead, new Tracker
 		if m, ok := markOf(marks, "item", itemID); ok && m.ActorType != wire.ActorHuman && (m.ActorType != wire.ActorSystem || kind == "item.state_changed") {
 			actorType, actor = m.ActorType, cmp.Or(m.Actor, string(m.ActorType))
 		}
-		d := c.draft(id, at, kind, actorType, actor, summary, p)
+		d := c.Draft(id, at, kind, actorType, actor, summary, p)
 		d.Project, d.Provider = project, vendor
 		out = append(out, d)
 		return &out[len(out)-1]
@@ -388,7 +220,7 @@ func (r TrackerRead) openItems(e provider.Epic) int {
 
 // EpicRows gives the rows of the epic changes of one read. With no old epics there are none.
 // An item mark names the actor of add and remove, an epic mark that of the other rows. me is the name of the user.
-func EpicRows(c RowContext, old *TrackerRead, new TrackerRead, marks []wire.VendorMark, me string) []wire.EventDraft {
+func EpicRows(c engine.RowContext, old *TrackerRead, new TrackerRead, marks []wire.VendorMark, me string) []wire.EventDraft {
 	if old == nil || old.Epics == nil || new.Epics == nil {
 		return nil
 	}
@@ -416,7 +248,7 @@ func EpicRows(c RowContext, old *TrackerRead, new TrackerRead, marks []wire.Vend
 				actorType, actor = wire.ActorHuman, name
 			}
 		}
-		d := c.draft(vendor+":"+id, at, kind, actorType, actor, summary, p)
+		d := c.Draft(vendor+":"+id, at, kind, actorType, actor, summary, p)
 		d.Item, d.ParentItem, d.Project, d.Provider = item, parent, project, vendor
 		out = append(out, d)
 	}

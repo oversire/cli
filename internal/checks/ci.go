@@ -1,4 +1,4 @@
-package wire
+package checks
 
 import (
 	"errors"
@@ -9,6 +9,18 @@ import (
 )
 
 // The CI data of the mirror feed and the answers of GET /v1/ci. Contract: ci.json.
+
+type RunRef struct {
+	Account vendors.AccountID `json:"account"`
+	Repo    *vendors.RepoRef  `json:"repo,omitempty"`
+	ID      string            `json:"id"`
+	Attempt int               `json:"attempt"`
+}
+
+type JobRef struct {
+	Run RunRef `json:"run"`
+	ID  string `json:"id"`
+}
 
 type CICheckKind string
 
@@ -390,7 +402,7 @@ const (
 	CIUntilAll CIWaitUntil = "all"
 )
 
-var ErrBadCIUntil = errors.New("Give until as job, run or all.")
+var ErrBadCIUntil = errors.New("Give until as job, run or all.") //nolint:staticcheck // a person reads the text
 
 // ParseCIWaitUntil gives the value of s. An empty text gives CIUntilJob.
 func ParseCIWaitUntil(s string) (CIWaitUntil, error) {

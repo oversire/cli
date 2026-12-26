@@ -1,6 +1,6 @@
 //go:build !windows
 
-package oversire
+package visor
 
 import (
 	"context"
@@ -15,8 +15,9 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // gated runs the first part of each turn, then waits for the file $GATE.
@@ -52,7 +53,7 @@ func TestRestartDuringTurn(t *testing.T) {
 	gate := filepath.Join(home, "gate")
 	repo := gitRepo(t)
 	ctx := context.Background()
-	item := &wire.ItemRef{Project: wire.ProjectRef{Account: wire.AccountID{Provider: "plane", ID: "ocral"}, ID: "p", Key: "APP"}, ID: "9a", Key: "APP-5", URL: "https://x/APP-5"}
+	item := &session.ItemRef{Project: session.ProjectRef{Account: vendors.AccountID{Provider: "plane", ID: "ocral"}, ID: "p", Key: "APP"}, ID: "9a", Key: "APP-5", URL: "https://x/APP-5"}
 
 	v := heldVisor(t, home, gate)
 	rec := &recorder{}
@@ -60,12 +61,12 @@ func TestRestartDuringTurn(t *testing.T) {
 	if err := rt.Boot(ctx); err != nil {
 		t.Fatal(err)
 	}
-	st, err := rt.Launch(ctx, runtime.Order{ID: "o1"}, wire.LaunchRequest{Repo: repo, Item: item, Agent: "fake", Prompt: "go"})
+	st, err := rt.Launch(ctx, runtime.Order{ID: "o1"}, session.LaunchRequest{Repo: repo, Item: item, Agent: "fake", Prompt: "go"})
 	ref := st.Session
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec.wait(t, ref.ID, wire.SessionWorking)
+	rec.wait(t, ref.ID, session.SessionWorking)
 	waitFor(t, func() bool {
 		lines, _ := rt.Read(ctx, ref, 10)
 		return slices.Contains(lines, "step1")
@@ -85,13 +86,13 @@ func TestRestartDuringTurn(t *testing.T) {
 	}
 	t.Cleanup(func() { rt.Close(context.Background()) })
 	s, ok := rec.latest(ref.ID)
-	if !ok || s.State != wire.SessionWorking || s.Order != "o1" || s.Item == nil || s.Item.Key != "APP-5" || s.Session != ref {
+	if !ok || s.State != session.SessionWorking || s.Order != "o1" || s.Item == nil || s.Item.Key != "APP-5" || s.Session != ref {
 		t.Fatalf("after the restart %#v", s)
 	}
 	if err := os.WriteFile(gate, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s = rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	s = rec.wait(t, ref.ID, session.SessionWaitingInput)
 	if s.Summary != "step2" || s.Error != "" {
 		t.Fatalf("after the turn %#v", s)
 	}
@@ -101,7 +102,7 @@ func TestRestartDuringTurn(t *testing.T) {
 	}
 
 	// The session resumes for the next turn in a new holder.
-	if err := rt.Send(ctx, wire.SendPayload{Session: ref, Text: "more"}); err != nil {
+	if err := rt.Send(ctx, session.SendPayload{Session: ref, Text: "more"}); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"> go", "step1", "step2", "> more", "step1", "step2"}
@@ -115,13 +116,13 @@ func TestRestartDuringTurn(t *testing.T) {
 			t.Fatalf("lines %q, state %s", lines, s.State)
 		}
 	}
-	rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	rec.wait(t, ref.ID, session.SessionWaitingInput)
 	stop, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := rt.Stop(stop, ref); err != nil {
 		t.Fatal(err)
 	}
-	rec.wait(t, ref.ID, wire.SessionDone)
+	rec.wait(t, ref.ID, session.SessionDone)
 }
 
 // spyHost records each Events call. A hook runs one time in the replay of a session.
@@ -163,13 +164,13 @@ func TestBootAfterOtherSessions(t *testing.T) {
 	f := setup(t, chat, Options{})
 	ctx := context.Background()
 	ref := f.launch(t, "A-1", runtime.Order{ID: "o1"})
-	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 	ended := f.launch(t, "A-2", runtime.Order{ID: "o2"})
-	f.rec.wait(t, ended.ID, wire.SessionWaitingInput)
+	f.rec.wait(t, ended.ID, session.SessionWaitingInput)
 	if err := f.rt.Stop(ctx, ended); err != nil {
 		t.Fatal(err)
 	}
-	f.rec.wait(t, ended.ID, wire.SessionDone)
+	f.rec.wait(t, ended.ID, session.SessionDone)
 	other, err := f.visor.Start(ctx, agentvisor.StartSpec{Harness: "fake", WorkingDir: t.TempDir(), Prompt: "hi"})
 	if err != nil {
 		t.Fatal(err)
@@ -192,7 +193,7 @@ func TestBootAfterOtherSessions(t *testing.T) {
 	if err := rt.Boot(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if s, ok := rec.latest(ref.ID); !ok || s.State != wire.SessionWaitingInput {
+	if s, ok := rec.latest(ref.ID); !ok || s.State != session.SessionWaitingInput {
 		t.Fatalf("after boot %#v", s)
 	}
 	if rt.Known(ended.ID) {
@@ -216,7 +217,7 @@ func TestBootAppliesEachEventOnce(t *testing.T) {
 			f := setup(t, chat, Options{})
 			ctx := context.Background()
 			ref := f.launch(t, "A-1", runtime.Order{ID: "o1"})
-			f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+			f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 			f.rt.Close(ctx)
 			vid, _ := f.rt.visorID(ref.ID)
 
@@ -242,7 +243,7 @@ func TestBootAppliesEachEventOnce(t *testing.T) {
 				return len(lines) >= len(want)
 			})
 			// A later turn shows that no event of the second turn comes again.
-			if err := rt.Send(ctx, wire.SendPayload{Session: ref, Text: "last"}); err != nil {
+			if err := rt.Send(ctx, session.SendPayload{Session: ref, Text: "last"}); err != nil {
 				t.Fatal(err)
 			}
 			want = append(want, "> last", "turn 3")

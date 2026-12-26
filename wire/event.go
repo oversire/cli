@@ -3,6 +3,7 @@ package wire
 import (
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
@@ -36,7 +37,7 @@ const (
 )
 
 const (
-	MaxEventSummary = 200
+	MaxEventSummary = event.MaxSummary
 	MaxEventPayload = 4096
 )
 
@@ -227,12 +228,12 @@ const (
 
 // The Verify kinds. Contract: verify-run.json.
 const (
-	KindVerifyRunEnded           = "verify.run.ended"
-	KindVerifyRunStalled         = "verify.run.stalled"
-	KindVerifyStatusPosted       = "verify.status.posted"
-	KindVerifyToolchainInstalled = "verify.toolchain.installed"
-	KindVerifyDepsInstalled      = "verify.deps.installed"
-	KindVerifyFindingOpened      = "verify.finding.opened"
-	KindVerifyFindingChanged     = "verify.finding.changed"
-	KindVerifyMapChanged         = "verify.map.changed"
+	KindVerifyRunEnded           = checks.KindVerifyRunEnded
+	KindVerifyRunStalled         = checks.KindVerifyRunStalled
+	KindVerifyStatusPosted       = checks.KindVerifyStatusPosted
+	KindVerifyToolchainInstalled = checks.KindVerifyToolchainInstalled
+	KindVerifyDepsInstalled      = checks.KindVerifyDepsInstalled
+	KindVerifyFindingOpened      = checks.KindVerifyFindingOpened
+	KindVerifyFindingChanged     = checks.KindVerifyFindingChanged
+	KindVerifyMapChanged         = checks.KindVerifyMapChanged
 )

@@ -1,6 +1,6 @@
 //go:build !windows
 
-package oversire
+package visor
 
 import (
 	"context"
@@ -15,8 +15,8 @@ import (
 	agentvisor "github.com/trebi-ai/agent-visor"
 	agentwire "github.com/trebi-ai/agent-wire"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
 )
 
 const askJSON = `{"questions":[` +
@@ -98,31 +98,31 @@ func TestAskUserQuestion(t *testing.T) {
 	f, h := setupAsk(t, askScript(true))
 	ctx := context.Background()
 	ref := f.launch(t, "APP-8", runtime.Order{ID: "o1"})
-	s := f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	s := f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 	q := s.Question
 	if q == nil || q.ID != "q-1" || q.Round != 1 || len(q.Items) != 2 || s.Permission != nil {
 		t.Fatalf("question %#v", s)
 	}
-	if it := q.Items[0]; it.ID != "q1" || it.Kind != wire.QuestionSingle || it.Header != "Retry" || !it.AllowsOther ||
-		it.Options[0] != (wire.QuestionOption{Label: "Exponential", Detail: "1 s, 2 s"}) {
+	if it := q.Items[0]; it.ID != "q1" || it.Kind != session.QuestionSingle || it.Header != "Retry" || !it.AllowsOther ||
+		it.Options[0] != (session.QuestionOption{Label: "Exponential", Detail: "1 s, 2 s"}) {
 		t.Fatalf("item 1 %#v", it)
 	}
-	if it := q.Items[1]; it.Kind != wire.QuestionMulti || len(it.Options) != 2 {
+	if it := q.Items[1]; it.Kind != session.QuestionMulti || len(it.Options) != 2 {
 		t.Fatalf("item 2 %#v", it)
 	}
 
-	wrong := wire.QuestionAnswer{ID: "q-9", Items: []wire.QuestionAnswerItem{{ID: "q1", Choices: []string{"Fixed"}}}}
-	if err := f.rt.Send(ctx, wire.SendPayload{Session: ref, Answer: &wrong}); !errors.Is(err, ErrAnswered) {
+	wrong := session.QuestionAnswer{ID: "q-9", Items: []session.QuestionAnswerItem{{ID: "q1", Choices: []string{"Fixed"}}}}
+	if err := f.rt.Send(ctx, session.SendPayload{Session: ref, Answer: &wrong}); !errors.Is(err, ErrAnswered) {
 		t.Fatalf("wrong id: %v", err)
 	}
-	a := wire.QuestionAnswer{ID: "q-1", Note: "Keep it short.", Items: []wire.QuestionAnswerItem{
+	a := session.QuestionAnswer{ID: "q-1", Note: "Keep it short.", Items: []session.QuestionAnswerItem{
 		{ID: "q1", Choices: []string{"Exponential"}},
 		{ID: "q2", Choices: []string{"Unit", "Live"}, Other: "and lint"},
 	}}
-	if err := f.rt.Send(ctx, wire.SendPayload{Session: ref, Answer: &a}); err != nil {
+	if err := f.rt.Send(ctx, session.SendPayload{Session: ref, Answer: &a}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.rt.Send(ctx, wire.SendPayload{Session: ref, Answer: &a}); !errors.Is(err, ErrAnswered) {
+	if err := f.rt.Send(ctx, session.SendPayload{Session: ref, Answer: &a}); !errors.Is(err, ErrAnswered) {
 		t.Fatalf("a repeat: %v", err)
 	}
 	d := h.all()
@@ -138,7 +138,7 @@ func TestAskUserQuestion(t *testing.T) {
 	if fmt.Sprint(got["answers"]) != fmt.Sprint(want) || fmt.Sprint(got["annotations"]) != fmt.Sprint(notes) || got["questions"] == nil {
 		t.Fatalf("updated input %s", d[0].UpdatedInput)
 	}
-	s = f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	s = f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 	if s.Question != nil || s.Summary != "went on" {
 		t.Fatalf("after answer %#v", s)
 	}
@@ -148,7 +148,7 @@ func TestAssistantClearsQuestion(t *testing.T) {
 	t.Parallel()
 	f, h := setupAsk(t, askScript(false))
 	ref := f.launch(t, "APP-9", runtime.Order{ID: "o1"})
-	s := f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	s := f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 	if s.Question == nil {
 		f.rec.mu.Lock()
 		asked := false
@@ -182,7 +182,7 @@ func TestBadAskInputIsAPermission(t *testing.T) {
 echo '{"type":"permission","id":"q-1","tool":"AskUserQuestion","question":"not json"}'
 while read -r l; do :; done`)
 	ref := f.launch(t, "APP-10", runtime.Order{ID: "o1"})
-	s := f.rec.wait(t, ref.ID, wire.SessionWaitingPermission)
+	s := f.rec.wait(t, ref.ID, session.SessionWaitingPermission)
 	if s.Question != nil || s.Permission == nil || s.Permission.Tool != askTool {
 		t.Fatalf("%#v", s)
 	}

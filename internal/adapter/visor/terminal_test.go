@@ -1,6 +1,6 @@
 //go:build !windows
 
-package oversire
+package visor
 
 import (
 	"bytes"
@@ -14,8 +14,8 @@ import (
 	agentvisor "github.com/trebi-ai/agent-visor"
 	agentwire "github.com/trebi-ai/agent-wire"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/wire"
 )
 
 // vendorChat is chat with a vendor session id, so the visor can resume it.
@@ -37,7 +37,7 @@ func resumeTUI(l agentvisor.Launch) ([]string, error) {
 }
 
 // waitView waits for a report of the session with the view.
-func (r *recorder) waitView(t *testing.T, id string, v wire.SessionView) wire.RunnerSession {
+func (r *recorder) waitView(t *testing.T, id string, v session.SessionView) session.RunnerSession {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -79,24 +79,24 @@ func TestHandoverToTerminalAndBack(t *testing.T) {
 	f := setupDriver(t, agentwire.FakeDriver{Script: vendorChat}, Options{}, func(v *agentvisor.Visor) Host { return v }, resumeTUI)
 	ctx := context.Background()
 	ref := f.launch(t, "tui", runtime.Order{ID: "o1"})
-	s := f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
-	if s.View != wire.SessionViewChat {
+	s := f.rec.wait(t, ref.ID, session.SessionWaitingInput)
+	if s.View != session.SessionViewChat {
 		t.Fatalf("view %q", s.View)
 	}
-	d := wire.DaemonSession{ID: ref.ID}
+	d := session.DaemonSession{ID: ref.ID}
 	if _, err := f.rt.Terminal(ctx, d); !errors.Is(err, runtime.ErrNoView) {
 		t.Fatalf("terminal of a chat session: %v", err)
 	}
 
-	if err := f.rt.Handover(ctx, ref.ID, wire.SessionViewTerminal); err != nil {
+	if err := f.rt.Handover(ctx, ref.ID, session.SessionViewTerminal); err != nil {
 		t.Fatal(err)
 	}
-	f.rec.waitView(t, ref.ID, wire.SessionViewTerminal)
+	f.rec.waitView(t, ref.ID, session.SessionViewTerminal)
 	src, err := f.rt.Terminal(ctx, d)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := src.Caps(); c.Source != wire.SourceStream || !c.Writable {
+	if c := src.Caps(); c.Source != session.SourceStream || !c.Writable {
 		t.Fatalf("caps %+v", c)
 	}
 	actx, cancel := context.WithCancel(ctx)
@@ -123,7 +123,7 @@ func TestHandoverToTerminalAndBack(t *testing.T) {
 	// The first move can still run when the view flips. Ask again until it ends.
 	var err2 error
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		err2 = f.rt.Handover(ctx, ref.ID, wire.SessionViewChat)
+		err2 = f.rt.Handover(ctx, ref.ID, session.SessionViewChat)
 		if err2 == nil || !strings.Contains(err2.Error(), "moves now") || time.Now().After(deadline) {
 			break
 		}
@@ -131,14 +131,14 @@ func TestHandoverToTerminalAndBack(t *testing.T) {
 	if err2 != nil {
 		t.Fatal(err2)
 	}
-	if err := f.rt.Handover(ctx, ref.ID, wire.SessionViewChat); !errors.Is(err, runtime.ErrConflict) {
+	if err := f.rt.Handover(ctx, ref.ID, session.SessionViewChat); !errors.Is(err, runtime.ErrConflict) {
 		t.Fatalf("a second move: %v", err)
 	}
 	if err := src.Write(ctx, []byte("exit\r")); err != nil {
 		t.Fatal(err)
 	}
-	f.rec.waitView(t, ref.ID, wire.SessionViewChat)
-	if err := f.rt.Send(ctx, wire.SendPayload{Session: ref, Text: "again"}); err != nil {
+	f.rec.waitView(t, ref.ID, session.SessionViewChat)
+	if err := f.rt.Send(ctx, session.SendPayload{Session: ref, Text: "again"}); err != nil {
 		t.Fatal(err)
 	}
 	// The resumed CLI is a new process, so its count starts again.
@@ -150,7 +150,7 @@ func TestHandoverToTerminalAndBack(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if s, _ := f.rec.latest(ref.ID); !slices.Equal(lines, []string{"> go", "turn 1", "> again", "turn 1"}) || s.View != wire.SessionViewChat {
+	if s, _ := f.rec.latest(ref.ID); !slices.Equal(lines, []string{"> go", "turn 1", "> again", "turn 1"}) || s.View != session.SessionViewChat {
 		t.Fatalf("after the move back %q %#v %v", lines, s, f.rec.states(ref.ID))
 	}
 }
@@ -159,19 +159,19 @@ func TestHandoverRefusals(t *testing.T) {
 	t.Parallel()
 	f := setupDriver(t, agentwire.FakeDriver{Script: vendorChat}, Options{}, func(v *agentvisor.Visor) Host { return v }, TerminalCommand)
 	ctx := context.Background()
-	if err := f.rt.Handover(ctx, "s-none", wire.SessionViewTerminal); !errors.Is(err, runtime.ErrNotFound) {
+	if err := f.rt.Handover(ctx, "s-none", session.SessionViewTerminal); !errors.Is(err, runtime.ErrNotFound) {
 		t.Fatalf("unknown session: %v", err)
 	}
 	ref := f.launch(t, "fake", runtime.Order{ID: "o1"})
-	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	f.rec.wait(t, ref.ID, session.SessionWaitingInput)
 	// The fake harness has no resume command.
-	if err := f.rt.Handover(ctx, ref.ID, wire.SessionViewTerminal); !errors.Is(err, runtime.ErrUnsupported) {
+	if err := f.rt.Handover(ctx, ref.ID, session.SessionViewTerminal); !errors.Is(err, runtime.ErrUnsupported) {
 		t.Fatalf("no resume command: %v", err)
 	}
 	if err := f.rt.Stop(ctx, ref); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.rt.Handover(ctx, ref.ID, wire.SessionViewTerminal); !errors.Is(err, runtime.ErrConflict) {
+	if err := f.rt.Handover(ctx, ref.ID, session.SessionViewTerminal); !errors.Is(err, runtime.ErrConflict) {
 		t.Fatalf("ended session: %v", err)
 	}
 }
