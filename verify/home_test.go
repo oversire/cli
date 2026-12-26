@@ -3,6 +3,7 @@ package verify
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -91,5 +92,42 @@ func TestHomeClientStatusErrors(t *testing.T) {
 	}
 	if _, err := h.Get(context.Background(), "a", 0); !homeGone(err) || Offline(err) {
 		t.Fatalf("%v", err)
+	}
+}
+
+// A home answer with no body, or with a cut body that holds the full value, is good.
+func TestHomeClientAnswers(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("repo") {
+		case "empty":
+		case "cut":
+			w.Header().Set("Content-Length", "100")
+			_, _ = io.WriteString(w, `{"next":"n"}`)
+		case "half":
+			w.Header().Set("Content-Length", "100")
+			_, _ = io.WriteString(w, `{"next":`)
+		default:
+			_, _ = io.WriteString(w, "<html>")
+		}
+	}))
+	t.Cleanup(srv.Close)
+	for _, c := range []struct{ name, base, next, fail string }{
+		{name: "empty", base: srv.URL},
+		{name: "cut", base: srv.URL, next: "n"},
+		{name: "half", base: srv.URL, fail: "The answer is not valid."},
+		{name: "html", base: srv.URL, fail: "The answer is not valid."},
+		{name: "bad URL", base: "http://[fe80::1%en0]:1", fail: "mbp (home) is offline."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := NewHomeClient(&fakeGroup{self: "mba", home: "mbp", homeBase: c.base, homeToken: "tok"}, "", http.DefaultClient)
+			p, err := h.List(context.Background(), ListQuery{Repo: c.name})
+			text := ""
+			if err != nil {
+				text = err.Error()
+			}
+			if p.Next != c.next || text != c.fail || Offline(err) != (c.name == "bad URL") {
+				t.Fatalf("%q %v", p.Next, err)
+			}
+		})
 	}
 }

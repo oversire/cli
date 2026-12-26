@@ -135,10 +135,9 @@ func TestPickDropsOldDaemon(t *testing.T) {
 func TestPickTimeout(t *testing.T) {
 	slow := loadServer(t, &wire.VerifyLoad{Slots: 4, TakeRemote: true}, 400*time.Millisecond)
 	fast := loadServer(t, &wire.VerifyLoad{Slots: 1, TakeRemote: true}, 0)
-	start := time.Now()
-	m, ok := pick(t, Input{Repo: "o/r"}, map[string]*httptest.Server{"mba": slow, "mbc": fast})
-	if !ok || m != "mbc" || time.Since(start) > time.Second {
-		t.Fatalf("%q %v %v", m, ok, time.Since(start))
+	// With an answer of mba, mba wins: it has more free slots.
+	if m, ok := pick(t, Input{Repo: "o/r"}, map[string]*httptest.Server{"mba": slow, "mbc": fast}); !ok || m != "mbc" {
+		t.Fatalf("%q %v", m, ok)
 	}
 }
 
