@@ -547,6 +547,9 @@ func TestHTML(t *testing.T) {
 			"<tr><td><p>TREBI-286</p></td><td><p>a|b</p></td></tr><tr><td><p>one</p></td><td><p></p></td></tr></tbody></table>"},
 		{"1. a\n   - b\n     c\n2) d", "<ol><li><p>a</p><ul><li><p>b<br>c</p></li></ul></li><li><p>d</p></li></ol>"},
 		{"- [ ] a\n- b", "<ul><li><p>a</p></li><li><p>b</p></li></ul>"},
+		// Code in a list item, at its marker and below its text.
+		{"1. ```go\n   a\n\n     b\n   ```\n2. c\n   ```\n   d\n   ```\n   e", "<ol><li><p></p><pre><code class=\"language-go\">a\n\n  b</code></pre></li>" +
+			"<li><p>c</p><pre><code>d</code></pre><p>e</p></li></ol>"},
 		{"> one\n> > two\n---\nx\ny", "<blockquote><p>one</p><blockquote><p>two</p></blockquote></blockquote><hr><p>x<br>y</p>"},
 		{"![a](" + asset + ")", `<p><image-component src="` + asset + `"></image-component></p>`},
 		{"![x](https://e.com/a.png) [y](https://e.com)", `<p><img src="https://e.com/a.png" alt="x"> <a href="https://e.com">y</a></p>`},

@@ -45,22 +45,28 @@ func ParseTimeQuery(key string, v url.Values) (TimeQuery, error) {
 	if q.Item == "" {
 		return q, badTime("%q is not an item key", key)
 	}
-	for name, dst := range map[string]*bool{"tree": &q.Tree, "wall": &q.Wall} {
-		switch s := v.Get(name); s {
+	for _, p := range []struct {
+		name string
+		dst  *bool
+	}{{"tree", &q.Tree}, {"wall", &q.Wall}} {
+		switch s := v.Get(p.name); s {
 		case "", "0", "false":
 		case "1", "true":
-			*dst = true
+			*p.dst = true
 		default:
-			return q, badTime("%s %q is not 1 or 0", name, s)
+			return q, badTime("%s %q is not 1 or 0", p.name, s)
 		}
 	}
-	for name, dst := range map[string]*time.Time{"since": &q.Since, "until": &q.Until} {
-		if s := v.Get(name); s != "" {
+	for _, p := range []struct {
+		name string
+		dst  *time.Time
+	}{{"since", &q.Since}, {"until", &q.Until}} {
+		if s := v.Get(p.name); s != "" {
 			t, err := time.Parse(time.RFC3339, s)
 			if err != nil {
-				return q, badTime("%s %q is not an RFC 3339 time", name, s)
+				return q, badTime("%s %q is not an RFC 3339 time", p.name, s)
 			}
-			*dst = t.UTC()
+			*p.dst = t.UTC()
 		}
 	}
 	if !q.Since.IsZero() && !q.Until.IsZero() && !q.Since.Before(q.Until) {

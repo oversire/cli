@@ -193,6 +193,13 @@ func TestFillAddsTimeToTurnEnded(t *testing.T) {
 	if want := (usage.AgentTimeSplit{Model: 2000, Machine: 3000, Remote: 6000, You: 1000}); !ok || got != want {
 		t.Fatalf("time %+v, want %+v (%s)", got, want, d.Payload)
 	}
+	// A null payload is an empty one. Its turn has no length, so only the last half second counts.
+	r.spans(span("claude:m2", "", usage.SpanModel, "response", "", -s/2, 0))
+	d = draft(session.KindTurnEnded, now, `null`)
+	r.capture().Fill(context.Background(), &d, claudeSession)
+	if got, ok := timeOfDraft(t, d); !ok || got != (usage.AgentTimeSplit{Model: 500}) {
+		t.Fatalf("time %+v (%s)", got, d.Payload)
+	}
 }
 
 func TestFillTimeOfSubagentEnded(t *testing.T) {

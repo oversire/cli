@@ -9,9 +9,8 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/artifact"
 	"github.com/oversire/cli/internal/adapter/peer"
-	art "github.com/oversire/cli/internal/artifact"
+	"github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/fleet"
 
 	webserver "github.com/oversire/cli/internal/server"
@@ -99,7 +98,7 @@ func TestProjectSettingsOfTheDaemon(t *testing.T) {
 	}).Actions()...)
 	appDaemon(t, c, acts.Routes()...)
 
-	comments, err := art.OpenCommentStore(dir, nil, func(art.CommentChange) {})
+	comments, err := artifact.OpenCommentStore(dir, nil, func(artifact.CommentChange) {})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,4 +1,4 @@
-package artifact
+package artifact_test
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 
 	artifacts "github.com/trebi-ai/trebi-artifacts"
 
+	"github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 )
@@ -27,9 +28,9 @@ var cta = artifacts.Anchor{Element: &artifacts.ElementAnchor{OID: "cta-start", T
 const review = "ui-preview-7k2q"
 
 // openComments opens a comment store under root. It closes at the end of the test.
-func openComments(t *testing.T, root string) *CommentStore {
+func openComments(t *testing.T, root string) *artifact.CommentStore {
 	t.Helper()
-	c, err := OpenCommentStore(root, nil, nil)
+	c, err := artifact.OpenCommentStore(root, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,13 +39,13 @@ func openComments(t *testing.T, root string) *CommentStore {
 }
 
 // commentStore opens a comment store in a temporary folder.
-func commentStore(t *testing.T) *CommentStore {
+func commentStore(t *testing.T) *artifact.CommentStore {
 	t.Helper()
 	return openComments(t, t.TempDir())
 }
 
 // writeComment keeps a pending comment of a person on v1 of the artifact id.
-func writeComment(t *testing.T, c *CommentStore, id, text string) artifacts.Comment {
+func writeComment(t *testing.T, c *artifact.CommentStore, id, text string) artifacts.Comment {
 	t.Helper()
 	com, err := c.New(context.Background(), id, artifacts.CommentNewArgs{Version: 1, Anchor: cta, Text: text}, human)
 	if err != nil {
@@ -54,7 +55,7 @@ func writeComment(t *testing.T, c *CommentStore, id, text string) artifacts.Comm
 }
 
 // listComments gives each comment of the artifact id.
-func listComments(t *testing.T, c *CommentStore, id string) []artifacts.Comment {
+func listComments(t *testing.T, c *artifact.CommentStore, id string) []artifacts.Comment {
 	t.Helper()
 	list, err := c.List(context.Background(), id, 0, artifacts.CommentsListArgs{})
 	if err != nil {
@@ -168,7 +169,7 @@ func TestCommentStoreSubmit(t *testing.T) {
 	}
 	for name, in := range map[string]artifacts.CommentSubmitArgs{
 		"no version": {Note: "x"},
-		"long note":  {Version: 2, Note: strings.Repeat("é", MaxCommentText+1)},
+		"long note":  {Version: 2, Note: strings.Repeat("é", artifact.MaxCommentText+1)},
 	} {
 		if _, err := c.Submit(ctx, review, in, human); !app.Invalid.Of(err) {
 			t.Errorf("%s gave %v", name, err)
@@ -180,8 +181,8 @@ func TestCommentStoreSubmit(t *testing.T) {
 // changed gives false and calls no onChange. A claim to delivered sets the time. An unknown batch is NotFound.
 func TestClaimCompareAndSet(t *testing.T) {
 	at := time.Date(2026, 12, 21, 12, 31, 5, 0, time.UTC)
-	var changes []CommentChange
-	c, err := OpenCommentStore(t.TempDir(), func() time.Time { return at }, func(ch CommentChange) { changes = append(changes, ch) })
+	var changes []artifact.CommentChange
+	c, err := artifact.OpenCommentStore(t.TempDir(), func() time.Time { return at }, func(ch artifact.CommentChange) { changes = append(changes, ch) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,19 +192,19 @@ func TestClaimCompareAndSet(t *testing.T) {
 	if _, err := c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 1}, human); err != nil {
 		t.Fatal(err)
 	}
-	done := ArtifactDelivery{State: ArtifactDeliveryDone, Path: ArtifactPathRuntime, Session: "pane-1"}
-	sending := ArtifactDelivery{State: ArtifactDeliverySending, Path: ArtifactPathRuntime, Session: "pane-1"}
+	done := artifact.ArtifactDelivery{State: artifact.ArtifactDeliveryDone, Path: artifact.ArtifactPathRuntime, Session: "pane-1"}
+	sending := artifact.ArtifactDelivery{State: artifact.ArtifactDeliverySending, Path: artifact.ArtifactPathRuntime, Session: "pane-1"}
 	for _, tc := range []struct {
 		name    string
 		from    []string
-		to      ArtifactDelivery
+		to      artifact.ArtifactDelivery
 		ok      bool
 		changes int
 	}{
-		{"reserved has it", []string{ArtifactDeliveryReserved}, done, false, 0},
-		{"queued to sending", []string{ArtifactDeliveryQueued, ArtifactDeliveryReserved}, sending, true, 1},
-		{"queued no more", []string{ArtifactDeliveryQueued}, done, false, 0},
-		{"sending to delivered", []string{ArtifactDeliverySending}, done, true, 1},
+		{"reserved has it", []string{artifact.ArtifactDeliveryReserved}, done, false, 0},
+		{"queued to sending", []string{artifact.ArtifactDeliveryQueued, artifact.ArtifactDeliveryReserved}, sending, true, 1},
+		{"queued no more", []string{artifact.ArtifactDeliveryQueued}, done, false, 0},
+		{"sending to delivered", []string{artifact.ArtifactDeliverySending}, done, true, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := len(changes)
@@ -212,7 +213,7 @@ func TestClaimCompareAndSet(t *testing.T) {
 			}
 		})
 	}
-	if d, err := c.Delivery(ctx, "b1"); err != nil || d.State != ArtifactDeliveryDone || d.Path != ArtifactPathRuntime || d.Session != "pane-1" ||
+	if d, err := c.Delivery(ctx, "b1"); err != nil || d.State != artifact.ArtifactDeliveryDone || d.Path != artifact.ArtifactPathRuntime || d.Session != "pane-1" ||
 		d.At == nil || !d.At.Equal(at) {
 		t.Fatalf("delivery %+v %v", d, err)
 	}
@@ -220,8 +221,8 @@ func TestClaimCompareAndSet(t *testing.T) {
 		t.Fatalf("batch %+v %v", b, err)
 	}
 	ch := changes[len(changes)-1]
-	if ch.Op != OpDelivered || ch.Actor != (event.Actor{}) || ch.ArtifactID != review || ch.Batch == nil || ch.Batch.ID != "b1" ||
-		ch.Delivery == nil || ch.Delivery.State != ArtifactDeliveryDone || ch.Delivery.At == nil {
+	if ch.Op != artifact.OpDelivered || ch.Actor != (event.Actor{}) || ch.ArtifactID != review || ch.Batch == nil || ch.Batch.ID != "b1" ||
+		ch.Delivery == nil || ch.Delivery.State != artifact.ArtifactDeliveryDone || ch.Delivery.At == nil {
 		t.Fatalf("the change of the delivery: %+v", ch)
 	}
 	// A reserved batch shows as sending to the tray, and keeps its state for the API.
@@ -229,17 +230,17 @@ func TestClaimCompareAndSet(t *testing.T) {
 	if _, err := c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 1}, human); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := c.Claim(ctx, "b2", []string{ArtifactDeliveryQueued}, ArtifactDelivery{State: ArtifactDeliveryReserved}); err != nil || !ok {
+	if ok, err := c.Claim(ctx, "b2", []string{artifact.ArtifactDeliveryQueued}, artifact.ArtifactDelivery{State: artifact.ArtifactDeliveryReserved}); err != nil || !ok {
 		t.Fatalf("the reservation: %v %v", ok, err)
 	}
 	if b, _ := c.Batch(ctx, "b2"); b.Delivery == nil || b.Delivery.State != artifacts.DeliverySending {
 		t.Fatalf("a reserved batch shows as %+v", b.Delivery)
 	}
-	if d, _ := c.Delivery(ctx, "b2"); d.State != ArtifactDeliveryReserved || d.At != nil {
+	if d, _ := c.Delivery(ctx, "b2"); d.State != artifact.ArtifactDeliveryReserved || d.At != nil {
 		t.Fatalf("the reservation is %+v", d)
 	}
 	// An unknown batch is NotFound for each read and for a claim.
-	_, claimErr := c.Claim(ctx, "b9", []string{ArtifactDeliveryQueued}, done)
+	_, claimErr := c.Claim(ctx, "b9", []string{artifact.ArtifactDeliveryQueued}, done)
 	_, batchErr := c.Batch(ctx, "b9")
 	_, deliveryErr := c.Delivery(ctx, "b9")
 	for _, err := range []error{claimErr, batchErr, deliveryErr} {
@@ -266,7 +267,7 @@ func TestStoreBatches(t *testing.T) {
 	if _, err := c.Submit(ctx, "other-7k2q", artifacts.CommentSubmitArgs{Version: 1}, human); err != nil {
 		t.Fatal(err)
 	}
-	ids := func(f BatchFilter) string {
+	ids := func(f artifact.BatchFilter) string {
 		t.Helper()
 		list, err := c.Batches(ctx, f)
 		if err != nil {
@@ -278,20 +279,20 @@ func TestStoreBatches(t *testing.T) {
 		}
 		return strings.Join(out, " ")
 	}
-	if got := ids(BatchFilter{States: []string{ArtifactDeliveryQueued}}); got != "b1:c1 b2:c2 b3:c3" {
+	if got := ids(artifact.BatchFilter{States: []string{artifact.ArtifactDeliveryQueued}}); got != "b1:c1 b2:c2 b3:c3" {
 		t.Fatalf("queued: %q", got)
 	}
-	if got := ids(BatchFilter{Artifact: review}); got != "b1:c1 b2:c2" {
+	if got := ids(artifact.BatchFilter{Artifact: review}); got != "b1:c1 b2:c2" {
 		t.Fatalf("artifact: %q", got)
 	}
 	// A resolved thread takes its batch out of the open ones.
 	if _, err := c.Resolve(ctx, "c1", human); err != nil {
 		t.Fatal(err)
 	}
-	if got := ids(BatchFilter{Open: true}); got != "b2:c2 b3:c3" {
+	if got := ids(artifact.BatchFilter{Open: true}); got != "b2:c2 b3:c3" {
 		t.Fatalf("open: %q", got)
 	}
-	if got := ids(BatchFilter{States: []string{ArtifactDeliveryDone}}); got != "" {
+	if got := ids(artifact.BatchFilter{States: []string{artifact.ArtifactDeliveryDone}}); got != "" {
 		t.Fatalf("delivered: %q", got)
 	}
 }
@@ -412,9 +413,9 @@ func TestCommentStoreLimits(t *testing.T) {
 	ctx := context.Background()
 	for name, in := range map[string]artifacts.CommentNewArgs{
 		"empty text": {Version: 1, Anchor: cta, Text: " \n "},
-		"long text":  {Version: 1, Anchor: cta, Text: strings.Repeat("é", MaxCommentText+1)},
+		"long text":  {Version: 1, Anchor: cta, Text: strings.Repeat("é", artifact.MaxCommentText+1)},
 		"no place":   {Version: 1, Text: "Where?"},
-		"big place":  {Version: 1, Anchor: artifacts.Anchor{Block: strings.Repeat("a", MaxAnchorBytes+1)}, Text: "Here"},
+		"big place":  {Version: 1, Anchor: artifacts.Anchor{Block: strings.Repeat("a", artifact.MaxAnchorBytes+1)}, Text: "Here"},
 	} {
 		if _, err := c.New(ctx, review, in, human); !app.Invalid.Of(err) {
 			t.Errorf("%s gave %v", name, err)
@@ -426,7 +427,7 @@ func TestCommentStoreLimits(t *testing.T) {
 	if _, err := c.New(ctx, review, artifacts.CommentNewArgs{Version: 1, Anchor: cta, Text: "A question"}, agent); err != nil {
 		t.Fatal(err)
 	}
-	for range MaxPending {
+	for range artifact.MaxPending {
 		writeComment(t, c, review, "Pending")
 	}
 	if _, err := c.New(ctx, review, artifacts.CommentNewArgs{Version: 1, Anchor: cta, Text: "One more"}, human); !app.Invalid.Of(err) || !strings.Contains(err.Error(), "100") {
@@ -500,7 +501,7 @@ func elementWith(oid, text string) artifacts.Anchor {
 }
 
 // agentThread adds an open comment of an agent on version n of the artifact id, at the anchor a.
-func agentThread(t *testing.T, c *CommentStore, id string, n int, a artifacts.Anchor) artifacts.Comment {
+func agentThread(t *testing.T, c *artifact.CommentStore, id string, n int, a artifacts.Anchor) artifacts.Comment {
 	t.Helper()
 	com, err := c.New(context.Background(), id, artifacts.CommentNewArgs{Version: n, Anchor: a, Text: "A thread."}, agent)
 	if err != nil {
@@ -586,7 +587,7 @@ func TestCommentStoreAnchored(t *testing.T) {
 // list by version keeps the order of the ids. The list of the bridge takes the version of the page.
 func TestCommentsListAllVersions(t *testing.T) {
 	n := 0
-	c, err := OpenCommentStore(t.TempDir(), func() time.Time { n++; return time.Unix(int64(n), 0).UTC() }, nil)
+	c, err := artifact.OpenCommentStore(t.TempDir(), func() time.Time { n++; return time.Unix(int64(n), 0).UTC() }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

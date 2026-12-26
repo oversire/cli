@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -257,6 +258,16 @@ func TestParseTimeQuery(t *testing.T) {
 		if _, err := ParseTimeQuery("OVERSIRE-5", v); err == nil {
 			t.Errorf("%v: no error", v)
 		}
+	}
+	// With more than one bad value, the error always names the first one.
+	bad := url.Values{"tree": {"x"}, "wall": {"y"}, "since": {"z"}, "until": {"z"}}
+	for _, name := range []string{"tree", "wall", "since", "until"} {
+		for range 20 {
+			if _, err := ParseTimeQuery("OVERSIRE-5", bad); err == nil || !strings.Contains(err.Error(), name+" ") {
+				t.Fatalf("%v, want an error of %s", err, name)
+			}
+		}
+		bad.Del(name)
 	}
 	if _, err := ParseTimeQuery("a b", nil); err == nil {
 		t.Error("a bad key gives no error")

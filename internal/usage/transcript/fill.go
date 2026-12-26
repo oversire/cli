@@ -27,9 +27,12 @@ func (c *Capture) Fill(ctx context.Context, d *event.Draft, s session.DaemonSess
 	if !ok {
 		return
 	}
-	pl := map[string]json.RawMessage{}
+	var pl map[string]json.RawMessage
 	if len(d.Payload) > 0 && json.Unmarshal(d.Payload, &pl) != nil {
 		return
+	}
+	if pl == nil { // no payload, or null
+		pl = map[string]json.RawMessage{}
 	}
 	w, ok := fillWindowOf(d, pl, s.HarnessSession)
 	if !ok {
