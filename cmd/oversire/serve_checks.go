@@ -16,6 +16,7 @@ import (
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/checks/finding"
 	"github.com/oversire/cli/internal/checks/testmap"
 	"github.com/oversire/cli/internal/checks/verify"
 	"github.com/oversire/cli/internal/core/event"
@@ -26,7 +27,6 @@ import (
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -235,10 +235,11 @@ func (c *cli) buildFindings(ctx context.Context, p *parts) error {
 	findingRunner.Log = c.log
 	// Only the runs of this daemon are known. A fix run on another machine gets the 14-day rule.
 	findings.RunEnds = p.runbooks
-	findingRoutes := finding.NewRoutes(findings, findingRunner, ciFwd, capt, findingNotify)
-	srv.Handle(findingRoutes.Routes()...)
-	acts.Add(findingFixer(finding.FixOptions{Findings: findingRoutes, Settings: prefs.book}, acts,
-		work.NewCreates(p.board, binder), starter, p.runbookBooks).Actions()...)
+	fixer := findingFixer(finding.FixOptions{Findings: findingRunner, Settings: prefs.book}, acts,
+		work.NewCreates(p.board, binder), starter, p.runbookBooks)
+	findingRoutes := webserver.NewFindingRoutes(findings, findingRunner, fixer)
+	srv.Handle(findingRoutes.Routes(ciFwd)...)
+	acts.Add(findingRoutes.Actions()...)
 	p.findingRunner = findingRunner
 	return nil
 }

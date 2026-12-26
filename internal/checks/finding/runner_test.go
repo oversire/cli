@@ -7,8 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/event"
 )
 
 type fixedInput struct {
@@ -21,9 +22,9 @@ func (f *fixedInput) Input(_ context.Context, now time.Time) (Input, error) {
 	return Input{Now: now, Days: 30, Runs: f.runs, Covered: f.covered}, f.err
 }
 
-type drafts struct{ rows []wire.EventDraft }
+type drafts struct{ rows []event.Draft }
 
-func (d *drafts) AddSession(_ context.Context, _ string, e wire.EventDraft) {
+func (d *drafts) AddSession(_ context.Context, _ string, e event.Draft) {
 	d.rows = append(d.rows, e)
 }
 
@@ -47,16 +48,22 @@ func newRunner(t *testing.T, in InputSource, ds ...Detector) (*Runner, *Store, *
 	return NewRunner(st, ds, in, ev, nil, c.now), st, c, ev
 }
 
+func once(t *testing.T, r *Runner) {
+	t.Helper()
+	_, err := r.Once(context.Background())
+	must(t, err)
+}
+
 func TestRunnerWritesOpenedAndChangedEvents(t *testing.T) {
 	in := &fixedInput{runs: slowRuns(), covered: map[string]time.Time{"acme/app": t0}}
 	r, st, c, ev := newRunner(t, in, NewNoTimeout())
-	var told []wire.VerifyFinding
-	r.notify = func(f wire.VerifyFinding) { told = append(told, f) }
+	var told []checks.VerifyFinding
+	r.notify = func(f checks.VerifyFinding) { told = append(told, f) }
 	rep, err := r.Once(context.Background())
 	if err != nil || rep.Opened != 1 || rep.Candidates != 1 {
 		t.Fatalf("first run: %+v %v", rep, err)
 	}
-	if got := ev.kinds(); len(got) != 1 || got[0] != wire.KindVerifyFindingOpened {
+	if got := ev.kinds(); len(got) != 1 || got[0] != checks.KindVerifyFindingOpened {
 		t.Fatalf("events %v", got)
 	}
 	if ev.rows[0].ID == "" || ev.rows[0].Repo != "acme/app" || len(told) != 1 {
@@ -71,11 +78,11 @@ func TestRunnerWritesOpenedAndChangedEvents(t *testing.T) {
 	in.runs = history(spec{wf: "Release", at: 0, minutes: 5}, spec{wf: "Release", at: 10, minutes: 5}, spec{wf: "Release", at: 20, minutes: 5})
 	c.add(time.Hour)
 	rep, _ = r.Once(context.Background())
-	if rep.Fixed != 1 || ev.kinds()[1] != wire.KindVerifyFindingChanged {
+	if rep.Fixed != 1 || ev.kinds()[1] != checks.KindVerifyFindingChanged {
 		t.Fatalf("fixed: %+v %v", rep, ev.kinds())
 	}
 	page, _ := st.List(Query{})
-	if page.Findings[0].State != wire.FindingFixed || page.LastRun == nil {
+	if page.Findings[0].State != checks.FindingFixed || page.LastRun == nil {
 		t.Fatalf("page %+v", page)
 	}
 	// The waste comes back.
@@ -85,7 +92,7 @@ func TestRunnerWritesOpenedAndChangedEvents(t *testing.T) {
 	if rep.Changed != 1 || len(ev.rows) != 3 || len(told) != 3 {
 		t.Fatalf("reopen: %+v %v", rep, ev.kinds())
 	}
-	if page, _ = st.List(Query{}); page.Findings[0].State != wire.FindingOpen {
+	if page, _ = st.List(Query{}); page.Findings[0].State != checks.FindingOpen {
 		t.Fatalf("state %s", page.Findings[0].State)
 	}
 }
@@ -137,13 +144,13 @@ func TestRunnerKeepsRateFindingThroughQuietTime(t *testing.T) {
 	}
 	in := &fixedInput{runs: history(specs...), covered: map[string]time.Time{"acme/app": t0}}
 	r, st, c, _ := newRunner(t, in, NewFlaky())
-	r.Once(context.Background())
+	once(t, r)
 	// Only green runs now. The flaky finding stays for the quiet time.
 	green := history(spec{at: 29 * 24 * 60, minutes: 5}, spec{at: 29*24*60 + 10, minutes: 5})
 	in.runs = green
 	c.t = t0.Add(29*24*time.Hour + time.Hour)
 	st.now = c.now
-	st.Upsert(Candidate{Detector: "flaky", Repo: "acme/app", Subject: ".github/workflows/ci.yml", Title: "x", Severity: wire.SeverityMedium})
+	seed(t, st, Candidate{Detector: "flaky", Repo: "acme/app", Subject: ".github/workflows/ci.yml", Title: "x", Severity: checks.SeverityMedium})
 	c.add(24 * time.Hour)
 	rep, _ := r.Once(context.Background())
 	if rep.Fixed != 0 {
@@ -160,10 +167,10 @@ func TestRunnerKeepsRateFindingThroughQuietTime(t *testing.T) {
 func TestRunnerKeepsFindingWhenRepoHasNoRuns(t *testing.T) {
 	in := &fixedInput{runs: slowRuns(), covered: map[string]time.Time{"acme/app": t0}}
 	r, st, _, _ := newRunner(t, in, NewNoTimeout())
-	r.Once(context.Background())
+	once(t, r)
 	in.runs = nil
 	rep, _ := r.Once(context.Background())
-	if p, _ := st.List(Query{}); rep.Fixed != 0 || p.Findings[0].State != wire.FindingNew {
+	if p, _ := st.List(Query{}); rep.Fixed != 0 || p.Findings[0].State != checks.FindingNew {
 		t.Fatalf("got %+v %+v", rep, p.Findings)
 	}
 }
@@ -174,7 +181,7 @@ func TestRunnerGlobalDetectorResolves(t *testing.T) {
 	facts := []MachineFacts{{Machine: "mbp", BuildDirs: []string{"/s/app/.build"}, Synced: []string{"/s"}}}
 	in := &machineInput{facts: facts}
 	r := NewRunner(st, []Detector{NewMachineSetup()}, in, ev, nil, c.now)
-	r.Once(context.Background())
+	once(t, r)
 	in.facts = nil
 	rep, _ := r.Once(context.Background())
 	if rep.Fixed != 1 || len(ev.rows) != 2 {
@@ -233,7 +240,7 @@ func TestInProgressBackAfterFix(t *testing.T) {
 	r, st, c, ev := newRunner(t, in, NewNoTimeout())
 	ends := runEnds{}
 	st.RunEnds = ends
-	r.Once(context.Background())
+	once(t, r)
 	page, _ := st.List(Query{})
 	f := page.Findings[0]
 	var last time.Time
@@ -245,7 +252,7 @@ func TestInProgressBackAfterFix(t *testing.T) {
 	if last.IsZero() {
 		t.Fatal("the evidence has no run time")
 	}
-	st.SetState(f.ID, wire.VerifyFindingPatch{State: wire.FindingInProgress, Item: "OVERSIRE-1", Run: "rb_1"}, "human")
+	setState(t, st, f.ID, checks.VerifyFindingPatch{State: checks.FindingInProgress, Item: "OVERSIRE-1", Run: "rb_1"}, "human")
 	n := len(ev.rows)
 	// The evidence run started 2 h after the end of the fix run: no change.
 	ends["rb_1"] = last.Add(-2 * time.Hour)
@@ -253,20 +260,20 @@ func TestInProgressBackAfterFix(t *testing.T) {
 	if rep, _ := r.Once(context.Background()); rep.Changed != 0 || len(ev.rows) != n {
 		t.Fatalf("2 h: %+v %v", rep, ev.kinds())
 	}
-	if g, _, _ := st.Get(f.ID); g.State != wire.FindingInProgress {
+	if g, _, _ := st.Get(f.ID); g.State != checks.FindingInProgress {
 		t.Fatalf("2 h: %s", g.State)
 	}
 	ends["rb_1"] = last.Add(-25 * time.Hour)
 	c.add(time.Hour)
 	rep, _ := r.Once(context.Background())
 	g, _, _ := st.Get(f.ID)
-	if rep.Changed != 1 || g.State != wire.FindingOpen || g.ChangedBy != wire.ByDetector || len(ev.rows) != n+1 {
+	if rep.Changed != 1 || g.State != checks.FindingOpen || g.ChangedBy != checks.ByDetector || len(ev.rows) != n+1 {
 		t.Fatalf("25 h: %+v %+v %v", rep, g, ev.kinds())
 	}
 	row := ev.rows[n]
 	var p map[string]any
-	json.Unmarshal(row.Payload, &p)
-	if row.Kind != wire.KindVerifyFindingChanged || p["from"] != "inProgress" || p["to"] != "open" || p["reason"] != "The waste came back after the fix." {
+	must(t, json.Unmarshal(row.Payload, &p))
+	if row.Kind != checks.KindVerifyFindingChanged || p["from"] != "inProgress" || p["to"] != "open" || p["reason"] != "The waste came back after the fix." {
 		t.Fatalf("row %+v %v", row, p)
 	}
 }

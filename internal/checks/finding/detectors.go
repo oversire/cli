@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
-	"github.com/oversire/cli/wire"
 )
 
 // The numbers are defaults. The tests fix them.
@@ -117,41 +117,62 @@ func NewPassedInputs() Detector {
 		traits: Traits{}}}
 }
 
-func (d passedInputs) Detect(in Input) []Candidate {
-	var out []Candidate
-	ledgerOn := in.Ledger != nil
-	for _, g := range byWorkflow(in.Runs) {
-		passed := map[string]time.Time{} // tree → end of the first pass
-		var hits []ci.HistoryRun
-		var onMain, local int
-		for _, r := range g {
-			tree := r.Run.HeadTreeID
-			switch {
-			case tree == "", r.Run.Event == "schedule", r.Run.Event == "workflow_dispatch", r.Run.Event == "repository_dispatch":
-				continue
-			}
-			at, seen := passed[tree]
-			redundant := seen && !r.Created().Before(at)
-			if !redundant && ledgerOn && (r.Run.Event == "push" || r.Run.Event == "pull_request") {
-				ok, err := in.Ledger.PassedTree(r.Repo, tree, r.Created())
-				switch {
-				case err != nil:
-					ledgerOn = !errors.Is(err, ErrNoLedger) && ledgerOn
-				case ok:
-					redundant = true
-					local++
-				}
-			}
-			if redundant {
-				hits = append(hits, r)
-				if isDefaultBranch(r.Run.HeadBranch) {
-					onMain++
-				}
-			}
-			if !seen && completed(r) && r.Run.Conclusion == "success" {
-				passed[tree] = end(r)
+// treeLedger asks the ledger for a local pass of a tree, until the ledger tells that it is not there.
+type treeLedger struct{ view LedgerView }
+
+func (l *treeLedger) passed(r ci.HistoryRun) bool {
+	if l.view == nil || r.Run.Event != "push" && r.Run.Event != "pull_request" {
+		return false
+	}
+	ok, err := l.view.PassedTree(r.Repo, r.Run.HeadTreeID, r.Created())
+	if errors.Is(err, ErrNoLedger) {
+		l.view = nil
+	}
+	return err == nil && ok
+}
+
+// sameTreeCounts tells if a run on a tree that passed is waste. A run of a schedule, of a person or of another repo is wanted.
+func sameTreeCounts(r ci.HistoryRun) bool {
+	switch r.Run.Event {
+	case "schedule", "workflow_dispatch", "repository_dispatch":
+		return false
+	}
+	return r.Run.HeadTreeID != ""
+}
+
+// passedRuns gives the runs of one workflow on a tree that passed before. onMain counts those on the default branch,
+// local counts those whose tree passed on a local run only.
+func passedRuns(runs []ci.HistoryRun, ledger *treeLedger) (hits []ci.HistoryRun, onMain, local int) {
+	passed := map[string]time.Time{} // tree → end of the first pass
+	for _, r := range runs {
+		if !sameTreeCounts(r) {
+			continue
+		}
+		tree := r.Run.HeadTreeID
+		at, seen := passed[tree]
+		redundant := seen && !r.Created().Before(at)
+		if !redundant && ledger.passed(r) {
+			redundant = true
+			local++
+		}
+		if redundant {
+			hits = append(hits, r)
+			if isDefaultBranch(r.Run.HeadBranch) {
+				onMain++
 			}
 		}
+		if !seen && completed(r) && r.Run.Conclusion == "success" {
+			passed[tree] = end(r)
+		}
+	}
+	return hits, onMain, local
+}
+
+func (d passedInputs) Detect(in Input) []Candidate {
+	var out []Candidate
+	ledger := &treeLedger{in.Ledger}
+	for _, g := range byWorkflow(in.Runs) {
+		hits, onMain, local := passedRuns(g, ledger)
 		if len(hits) < passedInputsMin {
 			continue
 		}
@@ -160,12 +181,12 @@ func (d passedInputs) Detect(in Input) []Candidate {
 			note += fmt.Sprintf(" %d trees passed on a local run.", local)
 		}
 		ev := evidenceOf(hits, ci.HistoryRun.Cost, note)
-		sev := wire.SeverityMedium
+		sev := checks.SeverityMedium
 		if ev.Minutes >= passedInputsHigh {
-			sev = wire.SeverityHigh
+			sev = checks.SeverityHigh
 		}
 		out = append(out, Candidate{Detector: d.id, Repo: g[0].Repo, Subject: workflowID(g[0]), Workflow: workflowName(g[0]),
-			Title: workflowName(g[0]) + " runs again on a tree that passed", Severity: sev, Evidence: ev, Minutes30d: ev.Minutes, Fix: wire.FixWorkOrder})
+			Title: workflowName(g[0]) + " runs again on a tree that passed", Severity: sev, Evidence: ev, Minutes30d: ev.Minutes, Fix: checks.FixWorkOrder})
 	}
 	return sortCandidates(out)
 }
@@ -212,7 +233,7 @@ func (d doubleTrigger) Detect(in Input) []Candidate {
 		}
 		ev := evidenceOf(dup, ci.HistoryRun.Cost, fmt.Sprintf("Commits that started this workflow by push and by pull_request: %d.", shas))
 		out = append(out, Candidate{Detector: d.id, Repo: g[0].Repo, Subject: workflowID(g[0]), Workflow: workflowName(g[0]),
-			Title: workflowName(g[0]) + " runs twice for one commit", Severity: wire.SeverityMedium, Evidence: ev, Minutes30d: ev.Minutes, Fix: wire.FixWorkOrder})
+			Title: workflowName(g[0]) + " runs twice for one commit", Severity: checks.SeverityMedium, Evidence: ev, Minutes30d: ev.Minutes, Fix: checks.FixWorkOrder})
 	}
 	return sortCandidates(out)
 }
@@ -225,35 +246,40 @@ func NewStaleRuns() Detector {
 	return staleRuns{meta{id: "staleRuns", rule: "Two runs of one workflow and branch run at the same time and the newer push does not cancel the older run.", traits: Traits{}}}
 }
 
+// overlaps gives the runs that went on after a newer push of the same branch, and the minutes of the overlap of each run.
+func overlaps(runs []ci.HistoryRun) (hits []ci.HistoryRun, minutes map[string]float64) {
+	var branches []string
+	by := map[string][]ci.HistoryRun{}
+	for _, r := range runs {
+		b := r.Run.HeadBranch
+		if b == "" || isDefaultBranch(b) || !completed(r) {
+			continue
+		}
+		if by[b] == nil {
+			branches = append(branches, b)
+		}
+		by[b] = append(by[b], r)
+	}
+	minutes = map[string]float64{}
+	for _, b := range branches {
+		rs := by[b]
+		sort.SliceStable(rs, func(i, j int) bool { return start(rs[i]).Before(start(rs[j])) })
+		for i := 0; i+1 < len(rs); i++ {
+			older, newer := rs[i], rs[i+1]
+			if older.Run.Conclusion == "cancelled" || !start(newer).Before(end(older)) {
+				continue
+			}
+			minutes[older.Run.ID] = end(older).Sub(start(newer)).Minutes()
+			hits = append(hits, older)
+		}
+	}
+	return hits, minutes
+}
+
 func (d staleRuns) Detect(in Input) []Candidate {
 	var out []Candidate
 	for _, g := range byWorkflow(in.Runs) {
-		var branches []string
-		by := map[string][]ci.HistoryRun{}
-		for _, r := range g {
-			b := r.Run.HeadBranch
-			if b == "" || isDefaultBranch(b) || !completed(r) {
-				continue
-			}
-			if by[b] == nil {
-				branches = append(branches, b)
-			}
-			by[b] = append(by[b], r)
-		}
-		overlap := map[string]float64{}
-		var hits []ci.HistoryRun
-		for _, b := range branches {
-			rs := by[b]
-			sort.SliceStable(rs, func(i, j int) bool { return start(rs[i]).Before(start(rs[j])) })
-			for i := 0; i+1 < len(rs); i++ {
-				older, newer := rs[i], rs[i+1]
-				if older.Run.Conclusion == "cancelled" || !start(newer).Before(end(older)) {
-					continue
-				}
-				overlap[older.Run.ID] = end(older).Sub(start(newer)).Minutes()
-				hits = append(hits, older)
-			}
-		}
+		hits, overlap := overlaps(g)
 		var total float64
 		for _, m := range overlap {
 			total += m
@@ -269,7 +295,7 @@ func (d staleRuns) Detect(in Input) []Candidate {
 		}
 		ev := evidenceOf(hits, func(h ci.HistoryRun) float64 { return overlap[h.Run.ID] }, note)
 		out = append(out, Candidate{Detector: d.id, Repo: g[0].Repo, Subject: workflowID(g[0]), Workflow: workflowName(g[0]),
-			Title: workflowName(g[0]) + " has no concurrency group", Severity: wire.SeverityMedium, Evidence: ev, Minutes30d: ev.Minutes, Fix: wire.FixWorkOrder})
+			Title: workflowName(g[0]) + " has no concurrency group", Severity: checks.SeverityMedium, Evidence: ev, Minutes30d: ev.Minutes, Fix: checks.FixWorkOrder})
 	}
 	return sortCandidates(out)
 }
@@ -323,13 +349,13 @@ func (d noTimeout) Detect(in Input) []Candidate {
 		} else if strings.Contains(text, "timeout-minutes") {
 			continue
 		}
-		sev := wire.SeverityMedium
+		sev := checks.SeverityMedium
 		if longest > noTimeoutHigh {
-			sev = wire.SeverityHigh
+			sev = checks.SeverityHigh
 		}
 		ev := evidenceOf(long, ci.HistoryRun.Minutes, note)
 		out = append(out, Candidate{Detector: d.id, Repo: g[0].Repo, Subject: workflowID(g[0]), Workflow: workflowName(g[0]),
-			Title: workflowName(g[0]) + " workflow has no timeout", Severity: sev, Evidence: ev, Minutes30d: ev.Minutes, Fix: wire.FixWorkOrder})
+			Title: workflowName(g[0]) + " workflow has no timeout", Severity: sev, Evidence: ev, Minutes30d: ev.Minutes, Fix: checks.FixWorkOrder})
 	}
 	return sortCandidates(out)
 }
@@ -376,17 +402,17 @@ func (d coldBuild) Detect(in Input) []Candidate {
 			continue
 		}
 		ev := evidenceOf(g.runs, func(h ci.HistoryRun) float64 { return g.cost[h.Run.ID] }, fmt.Sprintf("%d runs of the job took more than 10 min with no cache step.", len(g.runs)))
-		sev := wire.SeverityLow
+		sev := checks.SeverityLow
 		if ev.Minutes >= coldBuildMedium {
-			sev = wire.SeverityMedium
+			sev = checks.SeverityMedium
 		}
 		out = append(out, Candidate{Detector: d.id, Repo: g.repo, Subject: g.wf + "#" + g.job, Workflow: g.name,
-			Title: "Job " + g.job + " in " + g.name + " has no cache step", Severity: sev, Evidence: ev, Minutes30d: ev.Minutes, Fix: wire.FixWorkOrder})
+			Title: "Job " + g.job + " in " + g.name + " has no cache step", Severity: sev, Evidence: ev, Minutes30d: ev.Minutes, Fix: checks.FixWorkOrder})
 	}
 	return sortCandidates(out)
 }
 
-func hasCacheStep(j wire.CIJob) bool {
+func hasCacheStep(j checks.CIJob) bool {
 	for _, s := range j.Steps {
 		if strings.Contains(strings.ToLower(s.Name), "cache") {
 			return true
@@ -408,7 +434,7 @@ func NewReleaseTestsAgain() Detector {
 	return releaseTestsAgain{meta{id: "releaseTestsAgain", rule: "A release, deploy or tag workflow runs test steps on a tree that already passed in another workflow.", traits: Traits{}}}
 }
 
-func stepMinutes(s wire.CIStep) float64 {
+func stepMinutes(s checks.CIStep) float64 {
 	a, b := parse(s.StartedAt), parse(s.CompletedAt)
 	if a.IsZero() || b.IsZero() || b.Before(a) {
 		return 0
@@ -433,6 +459,10 @@ func testMinutes(r ci.HistoryRun) float64 {
 	return s
 }
 
+func isRelease(r ci.HistoryRun) bool {
+	return releaseRe.MatchString(workflowName(r)) || releaseRe.MatchString(workflowID(r)) || r.Run.Event == "release"
+}
+
 func (d releaseTestsAgain) Detect(in Input) []Candidate {
 	type pass struct {
 		wf  string
@@ -449,7 +479,7 @@ func (d releaseTestsAgain) Detect(in Input) []Candidate {
 		var hits []ci.HistoryRun
 		cost := map[string]float64{}
 		for _, r := range g {
-			if !(releaseRe.MatchString(workflowName(r)) || releaseRe.MatchString(workflowID(r)) || r.Run.Event == "release") {
+			if !isRelease(r) {
 				continue
 			}
 			m := testMinutes(r)
@@ -469,7 +499,7 @@ func (d releaseTestsAgain) Detect(in Input) []Candidate {
 		}
 		ev := evidenceOf(hits, func(h ci.HistoryRun) float64 { return cost[h.Run.ID] }, fmt.Sprintf("%d runs repeat the tests on a tree that passed in CI.", len(hits)))
 		out = append(out, Candidate{Detector: d.id, Repo: g[0].Repo, Subject: workflowID(g[0]), Workflow: workflowName(g[0]),
-			Title: workflowName(g[0]) + " runs the tests again", Severity: wire.SeverityMedium, Evidence: ev, Minutes30d: ev.Minutes, Fix: wire.FixWorkOrder})
+			Title: workflowName(g[0]) + " runs the tests again", Severity: checks.SeverityMedium, Evidence: ev, Minutes30d: ev.Minutes, Fix: checks.FixWorkOrder})
 	}
 	return sortCandidates(out)
 }
@@ -480,6 +510,34 @@ type fanOut struct{ meta }
 
 func NewFanOut() Detector {
 	return fanOut{meta{id: "fanOut", rule: "Runs started by repository_dispatch in other repos begin within 5 min after a run in this repo.", traits: Traits{}}}
+}
+
+// runningAt gives the newest run of rs that ran at most fanOutWindow before at. rs is in the order of the start.
+func runningAt(rs []ci.HistoryRun, at, now time.Time) (ci.HistoryRun, bool) {
+	i := sort.Search(len(rs), func(i int) bool { return rs[i].Created().After(at) }) - 1
+	for n := 0; i >= 0 && n < 50 && at.Sub(rs[i].Created()) < 24*time.Hour; i, n = i-1, n+1 {
+		limit := end(rs[i])
+		if !completed(rs[i]) {
+			limit = now
+		}
+		if !at.After(limit.Add(fanOutWindow)) {
+			return rs[i], true
+		}
+	}
+	return ci.HistoryRun{}, false
+}
+
+// sourceOf gives the newest run of another repo that can be the start of the dispatched run dr.
+func sourceOf(dr ci.HistoryRun, repos []string, byRepo map[string][]ci.HistoryRun, now time.Time) (best ci.HistoryRun, found bool) {
+	for _, repo := range repos {
+		if repo == dr.Repo {
+			continue
+		}
+		if r, ok := runningAt(byRepo[repo], dr.Created(), now); ok && (!found || r.Created().After(best.Created())) {
+			best, found = r, true
+		}
+	}
+	return best, found
 }
 
 func (d fanOut) Detect(in Input) []Candidate {
@@ -502,27 +560,7 @@ func (d fanOut) Detect(in Input) []Candidate {
 		if dr.Run.Event != "repository_dispatch" {
 			continue
 		}
-		var best ci.HistoryRun
-		found := false
-		for _, repo := range repos {
-			if repo == dr.Repo {
-				continue
-			}
-			rs := byRepo[repo]
-			i := sort.Search(len(rs), func(i int) bool { return rs[i].Created().After(dr.Created()) }) - 1
-			for n := 0; i >= 0 && n < 50 && dr.Created().Sub(rs[i].Created()) < 24*time.Hour; i, n = i-1, n+1 {
-				limit := end(rs[i])
-				if !completed(rs[i]) {
-					limit = in.Now
-				}
-				if !dr.Created().After(limit.Add(fanOutWindow)) {
-					if !found || rs[i].Created().After(best.Created()) {
-						best, found = rs[i], true
-					}
-					break
-				}
-			}
-		}
+		best, found := sourceOf(dr, repos, byRepo, in.Now)
 		if !found {
 			continue
 		}
@@ -540,7 +578,7 @@ func (d fanOut) Detect(in Input) []Candidate {
 		}
 		ev := evidenceOf(runs, ci.HistoryRun.Cost, fmt.Sprintf("%d runs of %s started within 5 min after a run in this repo. This can be correct.", len(runs), p.target))
 		out = append(out, Candidate{Detector: d.id, Repo: p.source, Subject: p.target + " / " + p.wf, Workflow: p.name,
-			Title: "Runs in this repo start " + p.name + " in " + p.target, Severity: wire.SeverityLow, Evidence: ev, Minutes30d: ev.Minutes, Fix: wire.FixItem})
+			Title: "Runs in this repo start " + p.name + " in " + p.target, Severity: checks.SeverityLow, Evidence: ev, Minutes30d: ev.Minutes, Fix: checks.FixItem})
 	}
 	return sortCandidates(out)
 }
@@ -551,6 +589,27 @@ type flaky struct{ meta }
 
 func NewFlaky() Detector {
 	return flaky{meta{id: "flaky", rule: "A workflow fails and then passes on the same commit, by a rerun or by a new run.", traits: Traits{Quiet: rateQuiet}}}
+}
+
+// attempt is one attempt of a run.
+type attempt struct {
+	ci.AttemptSummary
+	run ci.HistoryRun
+}
+
+// failedBeforePass gives the failed attempts of the runs of one commit, when a later attempt passed.
+func failedBeforePass(runs []ci.HistoryRun) []attempt {
+	var seq []attempt
+	for _, r := range runs {
+		for _, a := range attemptsOf(r) {
+			seq = append(seq, attempt{a, r})
+		}
+	}
+	firstFail := slices.IndexFunc(seq, func(a attempt) bool { return failed(a.Conclusion) })
+	if firstFail < 0 || !slices.ContainsFunc(seq[firstFail+1:], func(a attempt) bool { return a.Conclusion == "success" }) {
+		return nil
+	}
+	return slices.DeleteFunc(seq, func(a attempt) bool { return !failed(a.Conclusion) })
 }
 
 func (d flaky) Detect(in Input) []Candidate {
@@ -571,27 +630,11 @@ func (d flaky) Detect(in Input) []Candidate {
 		var hits []ci.HistoryRun
 		cost := map[string]float64{}
 		for _, k := range order {
-			var seq []ci.AttemptSummary
-			var owner []ci.HistoryRun // the run of each entry of seq
-			for _, r := range bySHA[k] {
-				for _, a := range attemptsOf(r) {
-					seq = append(seq, a)
-					owner = append(owner, r)
+			for _, a := range failedBeforePass(bySHA[k]) {
+				if _, ok := cost[a.run.Run.ID]; !ok {
+					hits = append(hits, a.run)
 				}
-			}
-			firstFail := slices.IndexFunc(seq, func(a ci.AttemptSummary) bool { return failed(a.Conclusion) })
-			if firstFail < 0 || !slices.ContainsFunc(seq[firstFail+1:], func(a ci.AttemptSummary) bool { return a.Conclusion == "success" }) {
-				continue
-			}
-			for i, a := range seq {
-				if !failed(a.Conclusion) {
-					continue
-				}
-				r := owner[i]
-				if _, ok := cost[r.Run.ID]; !ok {
-					hits = append(hits, r)
-				}
-				cost[r.Run.ID] += a.Minutes
+				cost[a.run.Run.ID] += a.Minutes
 			}
 		}
 		if len(order) == 0 || shaCount(hits) < flakyMin {
@@ -599,7 +642,7 @@ func (d flaky) Detect(in Input) []Candidate {
 		}
 		ev := evidenceOf(hits, func(h ci.HistoryRun) float64 { return cost[h.Run.ID] }, fmt.Sprintf("Commits that failed first and passed later: %d.", shaCount(hits)))
 		out = append(out, Candidate{Detector: d.id, Repo: g[0].Repo, Subject: workflowID(g[0]), Workflow: workflowName(g[0]),
-			Title: workflowName(g[0]) + " is flaky", Severity: wire.SeverityMedium, Evidence: ev, Minutes30d: ev.Minutes, Fix: wire.FixItem})
+			Title: workflowName(g[0]) + " is flaky", Severity: checks.SeverityMedium, Evidence: ev, Minutes30d: ev.Minutes, Fix: checks.FixItem})
 	}
 	return sortCandidates(out)
 }
@@ -640,13 +683,13 @@ func (d reruns) Detect(in Input) []Candidate {
 		if share <= rerunsShare {
 			continue
 		}
-		sev := wire.SeverityLow
+		sev := checks.SeverityLow
 		if share > rerunsMedium {
-			sev = wire.SeverityMedium
+			sev = checks.SeverityMedium
 		}
 		ev := evidenceOf(again, extraMinutes, fmt.Sprintf("%d of %d runs (%.0f%%) ran again.", len(again), len(done), share*100))
 		out = append(out, Candidate{Detector: d.id, Repo: g[0].Repo, Subject: workflowID(g[0]), Workflow: workflowName(g[0]),
-			Title: workflowName(g[0]) + " runs again often", Severity: sev, Evidence: ev, Minutes30d: ev.Minutes, Fix: wire.FixItem})
+			Title: workflowName(g[0]) + " runs again often", Severity: sev, Evidence: ev, Minutes30d: ev.Minutes, Fix: checks.FixItem})
 	}
 	return sortCandidates(out)
 }
@@ -661,8 +704,12 @@ func NewPushBeforePass() Detector {
 }
 
 func (d pushBeforePass) Detect(in Input) []Candidate {
-	var out []Candidate
 	since := in.Now.AddDate(0, 0, -max(in.Days, 1))
+	return sortCandidates(append(d.ofLedger(in, since), d.ofShare(in, since)...))
+}
+
+// ofLedger gives the candidates of the repos that the ledger knows.
+func (d pushBeforePass) ofLedger(in Input, since time.Time) []Candidate {
 	bySHA := map[string][]ci.HistoryRun{}
 	var repos []string
 	for _, r := range in.Runs {
@@ -672,11 +719,18 @@ func (d pushBeforePass) Detect(in Input) []Candidate {
 		bySHA[r.Repo+"|"+r.Run.HeadSha] = append(bySHA[r.Repo+"|"+r.Run.HeadSha], r)
 	}
 	sort.Strings(repos)
+	var out []Candidate
 	for _, repo := range repos {
 		if c, ok := d.withLedger(in, repo, since, bySHA); ok {
 			out = append(out, c...)
 		}
 	}
+	return out
+}
+
+// ofShare gives the candidates of the other repos, from the share of the push runs that fail.
+func (d pushBeforePass) ofShare(in Input, since time.Time) []Candidate {
+	var out []Candidate
 	for _, g := range byWorkflow(in.Runs) {
 		if in.Ledger != nil && ledgerKnows(in, g[0].Repo, since) {
 			continue
@@ -699,9 +753,9 @@ func (d pushBeforePass) Detect(in Input) []Candidate {
 		}
 		ev := evidenceOf(bad, ci.HistoryRun.Cost, fmt.Sprintf("No ledger: %d of %d push runs (%.0f%%) failed.", len(bad), len(pushes), share*100))
 		out = append(out, Candidate{Detector: d.id, Repo: g[0].Repo, Subject: workflowID(g[0]), Workflow: workflowName(g[0]),
-			Title: workflowName(g[0]) + " fails on many pushes", Severity: wire.SeverityMedium, Evidence: ev, Minutes30d: ev.Minutes, Fix: wire.FixItem})
+			Title: workflowName(g[0]) + " fails on many pushes", Severity: checks.SeverityMedium, Evidence: ev, Minutes30d: ev.Minutes, Fix: checks.FixItem})
 	}
-	return sortCandidates(out)
+	return out
 }
 
 // ledgerKnows tells if the ledger has pushes for the repo.
@@ -736,8 +790,8 @@ func (d pushBeforePass) withLedger(in Input, repo string, since time.Time, bySHA
 		return nil, true
 	}
 	ev := evidenceOf(hits, ci.HistoryRun.Cost, fmt.Sprintf("%d pushes had no local pass and the CI run failed.", len(hits)))
-	return []Candidate{{Detector: d.id, Repo: repo, Subject: "pushes", Title: "Pushes fail in CI with no local pass", Severity: wire.SeverityMedium,
-		Evidence: ev, Minutes30d: ev.Minutes, Fix: wire.FixItem}}, true
+	return []Candidate{{Detector: d.id, Repo: repo, Subject: "pushes", Title: "Pushes fail in CI with no local pass", Severity: checks.SeverityMedium,
+		Evidence: ev, Minutes30d: ev.Minutes, Fix: checks.FixItem}}, true
 }
 
 // -- machineSetup
@@ -769,8 +823,8 @@ func (d machineSetup) Detect(in Input) []Candidate {
 						continue
 					}
 					out = append(out, Candidate{Detector: d.id, Repo: MachineRepo(m.Machine), Subject: c.kind + ":" + dir,
-						Title: fmt.Sprintf("Build folder %s is in %s on %s", dir, c.what, m.Machine), Severity: wire.SeverityMedium,
-						Evidence: wire.VerifyEvidence{Count: 1, Note: "The folder " + root + " holds the build folder."}, Fix: wire.FixItem})
+						Title: fmt.Sprintf("Build folder %s is in %s on %s", dir, c.what, m.Machine), Severity: checks.SeverityMedium,
+						Evidence: checks.VerifyEvidence{Count: 1, Note: "The folder " + root + " holds the build folder."}, Fix: checks.FixItem})
 					break
 				}
 			}
@@ -801,9 +855,9 @@ func (d mapError) Detect(in Input) []Candidate {
 	var out []Candidate
 	for _, k := range order {
 		es := by[k]
-		ev := wire.VerifyEvidence{Count: len(es), Note: fmt.Sprintf("The map said not affected %d times and the test failed.", len(es))}
+		ev := checks.VerifyEvidence{Count: len(es), Note: fmt.Sprintf("The map said not affected %d times and the test failed.", len(es))}
 		for _, e := range es[:min(len(es), maxEvidenceRuns)] {
-			r := wire.VerifyEvidenceRun{URL: e.URL, Minutes: round1(e.Minutes)}
+			r := checks.VerifyEvidenceRun{URL: e.URL, Minutes: round1(e.Minutes)}
 			if !e.At.IsZero() {
 				at := e.At
 				r.At = &at
@@ -815,7 +869,7 @@ func (d mapError) Detect(in Input) []Candidate {
 		}
 		ev.Minutes = round1(ev.Minutes)
 		out = append(out, Candidate{Detector: d.id, Repo: k.repo, Subject: k.test, Title: "Test " + k.test + " failed while the map said not affected",
-			Severity: wire.SeverityHigh, Evidence: ev, Minutes30d: ev.Minutes, Fix: wire.FixMapChange})
+			Severity: checks.SeverityHigh, Evidence: ev, Minutes30d: ev.Minutes, Fix: checks.FixMapChange})
 	}
 	return sortCandidates(out)
 }
