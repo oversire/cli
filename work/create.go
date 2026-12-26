@@ -150,100 +150,29 @@ func (c *Creates) Create(ctx context.Context, w event.Actor, d NewItem) (Made, e
 	if err != nil {
 		return Made{}, err
 	}
-	wr := &write{b: c.b, who: w, s: s, t: t}
-	draft := source.ItemDraft{Title: d.Title, BodyMarkdown: strings.TrimSpace(d.Body)}
-	if d.Status != "" {
-		o, ok := s.named(d.Status)
-		if !ok {
-			return Made{}, app.NotAllowed("No status %s. Use: %s.", d.Status, optionNames(s.StatusOptions))
-		}
-		draft.Status = o.ID
-	}
-	if d.Priority != "" {
-		if err := wr.needs(source.CapPriority, "priority"); err != nil {
-			return Made{}, err
-		}
-		o, ok := findOption(source.Priorities, d.Priority)
-		if !ok {
-			return Made{}, app.NotAllowed("No priority %s. Use: %s.", d.Priority, optionNames(source.Priorities))
-		}
-		draft.Priority = o.ID
-	}
-	parent := ""
-	if d.Parent != "" {
-		if err := wr.needs(source.CapSubItems, "sub-items"); err != nil {
-			return Made{}, err
-		}
-		it, err := c.b.Item(d.Parent)
-		if err != nil {
-			return Made{}, err
-		}
-		parent, draft.Parent = it.Item.Key, it.Item.ID
-	}
-	var epics source.EpicTracker
-	var epic source.Epic
-	if d.Epic != "" {
-		var ok bool
-		if epics, ok = t.(source.EpicTracker); !ok || !source.Has(t, source.CapEpics) {
-			return Made{}, app.NotAllowed("%s has no epics.", s.Summary.Identifier)
-		}
-		hit, err := c.b.Epic(d.Epic, s.Summary.Identifier)
-		if err != nil {
-			return Made{}, err
-		}
-		epic = hit.Epic
-	}
-	var labels []string
-	if len(d.Labels) > 0 {
-		lm, err := Need[source.LabelManager](c.b, t, "labels")
-		if err != nil {
-			return Made{}, err
-		}
-		all, err := lm.Labels(ctx, project)
-		if err != nil {
-			return Made{}, err
-		}
-		for _, word := range d.Labels {
-			l, ok := findOption(all, word)
-			if !ok {
-				return Made{}, app.NotAllowed("No label %s. Use: %s.", word, optionNames(all))
-			}
-			if !slices.Contains(draft.Labels, l.ID) {
-				draft.Labels, labels = append(draft.Labels, l.ID), append(labels, l.Name)
-			}
-		}
-	}
-	var dates source.ItemPatch
-	if err := d.schedule.apply(wr, &dates); err != nil {
+	in, err := c.check(ctx, &write{b: c.b, who: w, s: s, t: t}, d)
+	if err != nil {
 		return Made{}, err
 	}
-	set := func(to, from *string) {
-		if from != nil {
-			*to = *from
-		}
-	}
-	set(&draft.StartDate, dates.StartDate)
-	set(&draft.DueDate, dates.DueDate)
-	set(&draft.Estimate, dates.Estimate)
 
-	ref, err := t.Create(ctx, project, draft)
+	ref, err := t.Create(ctx, project, in.draft)
 	if err != nil {
 		return Made{}, err
 	}
 	made := Made{Ref: ref}
 	tail, epicID := "", ""
-	if parent != "" {
-		tail = " under " + parent
+	if in.parent != "" {
+		tail = " under " + in.parent
 	}
-	if epics != nil {
-		if err := epics.SetEpic(ctx, ref, epic.ID); err != nil {
-			tail += ". It is not in " + epic.Title + ": " + err.Error()
+	if in.epics != nil {
+		if err := in.epics.SetEpic(ctx, ref, in.epic.ID); err != nil {
+			tail += ". It is not in " + in.epic.Title + ": " + err.Error()
 		} else {
-			tail, epicID = tail+" in "+epic.Title, epic.ID
+			tail, epicID = tail+" in "+in.epic.Title, in.epic.ID
 		}
 	}
-	c.show(s, draft, ref, labels, epicID)
-	b, err := c.binder.Bind(ctx, w, twork.Subject{Key: ref.Key, Title: d.Title, Parent: parent, Project: project}, d.request(), "create")
+	c.show(s, in.draft, ref, in.labels, epicID)
+	b, err := c.binder.Bind(ctx, w, twork.Subject{Key: ref.Key, Title: d.Title, Parent: in.parent, Project: project}, d.request(), "create")
 	if err != nil {
 		tail += ". No worktree binding: " + strings.TrimSuffix(err.Error(), ".")
 	} else {
@@ -252,6 +181,107 @@ func (c *Creates) Create(ctx context.Context, w event.Actor, d NewItem) (Made, e
 	made.Summary = ref.Key + " is made" + tail + "."
 	c.b.Wrote(ctx, w, "", nil, vendors.VendorRefresh{Projects: []session.ProjectRef{project}, Marks: []vendors.VendorMark{mark(w, ref.ID, "")}})
 	return made, nil
+}
+
+// checked is a new item that passed all checks.
+type checked struct {
+	draft  source.ItemDraft
+	parent string             // the key of the parent
+	epics  source.EpicTracker // nil: no epic
+	epic   source.Epic
+	labels []string // the names of the labels
+}
+
+// check does all checks of d, in one order. It writes nothing.
+func (c *Creates) check(ctx context.Context, wr *write, d NewItem) (checked, error) {
+	out := checked{draft: source.ItemDraft{Title: d.Title, BodyMarkdown: strings.TrimSpace(d.Body)}}
+	if err := wr.options(d.Status, d.Priority, &out.draft); err != nil {
+		return out, err
+	}
+	if d.Parent != "" {
+		if err := wr.needs(source.CapSubItems, "sub-items"); err != nil {
+			return out, err
+		}
+		it, err := c.b.Item(d.Parent)
+		if err != nil {
+			return out, err
+		}
+		out.parent, out.draft.Parent = it.Item.Key, it.Item.ID
+	}
+	if d.Epic != "" {
+		var ok bool
+		if out.epics, ok = wr.t.(source.EpicTracker); !ok || !source.Has(wr.t, source.CapEpics) {
+			return out, app.NotAllowed("%s has no epics.", wr.s.Summary.Identifier)
+		}
+		hit, err := c.b.Epic(d.Epic, wr.s.Summary.Identifier)
+		if err != nil {
+			return out, err
+		}
+		out.epic = hit.Epic
+	}
+	if len(d.Labels) > 0 {
+		var err error
+		if out.draft.Labels, out.labels, err = wr.newLabels(ctx, d.Labels); err != nil {
+			return out, err
+		}
+	}
+	var dates source.ItemPatch
+	if err := d.apply(wr, &dates); err != nil {
+		return out, err
+	}
+	set := func(to, from *string) {
+		if from != nil {
+			*to = *from
+		}
+	}
+	set(&out.draft.StartDate, dates.StartDate)
+	set(&out.draft.DueDate, dates.DueDate)
+	set(&out.draft.Estimate, dates.Estimate)
+	return out, nil
+}
+
+// options puts the status and the priority of the names into d. An empty name sets none.
+func (w *write) options(status, priority string, d *source.ItemDraft) error {
+	if status != "" {
+		o, ok := w.s.named(status)
+		if !ok {
+			return app.NotAllowed("No status %s. Use: %s.", status, optionNames(w.s.StatusOptions))
+		}
+		d.Status = o.ID
+	}
+	if priority != "" {
+		if err := w.needs(source.CapPriority, "priority"); err != nil {
+			return err
+		}
+		o, ok := findOption(source.Priorities, priority)
+		if !ok {
+			return app.NotAllowed("No priority %s. Use: %s.", priority, optionNames(source.Priorities))
+		}
+		d.Priority = o.ID
+	}
+	return nil
+}
+
+// newLabels gives the ids and the names of the labels of a new item, each one time.
+func (w *write) newLabels(ctx context.Context, words []string) (ids, names []string, err error) {
+	lm, err := Need[source.LabelManager](w.b, w.t, "labels")
+	if err != nil {
+		return nil, nil, err
+	}
+	all, err := lm.Labels(ctx, w.s.Summary.Ref)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, word := range words {
+		l, ok := findOption(all, word)
+		if !ok {
+			return nil, nil, app.NotAllowed("No label %s. Use: %s.", word, optionNames(all))
+		}
+		if !slices.Contains(ids, l.ID) {
+			ids, names = append(ids, l.ID), append(names, l.Name)
+		}
+	}
+	return ids, names, nil
 }
 
 // show keeps the made item in view until a read has it, so the next command finds it.
