@@ -15,9 +15,6 @@ import (
 	"github.com/oversire/cli/internal/core/obs"
 )
 
-// RequestID is the header that the app sends on each request. The app log and the daemon log both show it.
-const RequestID = "X-Request-Id"
-
 // slowRequest is the time after which the line of a request has the fact slow (OVERSIRE-427).
 const slowRequest = time.Second
 

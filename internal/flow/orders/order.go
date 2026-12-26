@@ -26,6 +26,12 @@ const (
 	StateExpired State = "expired"
 )
 
+// OrderState is the answer of GET /v1/orders/{id}.
+type OrderState struct {
+	State  State                    `json:"state"`
+	Result *session.WorkOrderResult `json:"result,omitempty"`
+}
+
 // WorkOrderHold says why the hub holds an order.
 type WorkOrderHold struct {
 	Blockers []session.ItemRef `json:"blockers"`

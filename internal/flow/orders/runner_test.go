@@ -1,4 +1,4 @@
-package orders
+package orders_test
 
 import (
 	"context"
@@ -8,34 +8,36 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 // slowRuntimes launches one new session for each call, after a pause, so that two orders overlap.
 type slowRuntimes struct {
 	mu    sync.Mutex
 	calls int
-	last  wire.WorkOrder
+	last  orders.WorkOrder
 }
 
-func (f *slowRuntimes) Has(id string) bool { return id == "oversire" || id == wire.RuntimeOrca }
-func (f *slowRuntimes) Do(_ context.Context, o wire.WorkOrder) (*wire.WorkOrderResult, error) {
+func (f *slowRuntimes) Has(id string) bool { return id == "oversire" || id == agent.RuntimeOrca }
+func (f *slowRuntimes) Do(_ context.Context, o orders.WorkOrder) (*session.WorkOrderResult, error) {
 	f.mu.Lock()
 	f.last = o
 	f.mu.Unlock()
-	if _, ok := o.Payload.(wire.StopPayload); ok {
-		return &wire.WorkOrderResult{}, nil
+	if _, ok := o.Payload.(session.StopPayload); ok {
+		return &session.WorkOrderResult{}, nil
 	}
 	time.Sleep(20 * time.Millisecond)
 	f.mu.Lock()
 	f.calls++
 	n := f.calls
 	f.mu.Unlock()
-	s := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: "oversire", ID: "local"}, ID: "app/enhance"}, ID: fmt.Sprintf("s-%d", n)}
-	return &wire.WorkOrderResult{Session: &s, PaneKey: s.ID}, nil
+	s := session.SessionRef{Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: "oversire", ID: "local"}, ID: "app/enhance"}, ID: fmt.Sprintf("s-%d", n)}
+	return &session.WorkOrderResult{Session: &s, PaneKey: s.ID}, nil
 }
 
 func (f *slowRuntimes) count() int {
@@ -44,28 +46,28 @@ func (f *slowRuntimes) count() int {
 	return f.calls
 }
 
-func keyed(id, key string) wire.WorkOrder {
+func keyed(id, key string) orders.WorkOrder {
 	o := order(id, "claude", now.Add(time.Hour))
-	p := o.Payload.(wire.LaunchRequest)
+	p := o.Payload.(session.LaunchRequest)
 	p.Key = key
 	o.Payload = p
 	return o
 }
 
-func keyRig() (*Runner, *slowRuntimes, *session.Book) {
+func keyRig() (*orders.Runner, *slowRuntimes, *session.Book) {
 	rts := &slowRuntimes{}
 	book := session.NewBook("mbp", "", nil, func() time.Time { return now })
-	r := NewRunner(rts, fakeAllow{agent: "claude"}, &memJournal{res: map[string]wire.Result{}, sent: map[string]bool{}}, func() time.Time { return now })
+	r := orders.NewRunner(rts, fakeAllow{agent: "claude"}, &memJournal{res: map[string]orders.Result{}, sent: map[string]bool{}}, func() time.Time { return now })
 	return r.WithKeys(book), rts, book
 }
 
 // trusted gives the hooks of an order of loopback.
-func trusted() Hooks { return Hooks{Caller: Caller{Trusted: true}} }
+func trusted() orders.Hooks { return orders.Hooks{Caller: orders.Caller{Trusted: true}} }
 
 func TestKeyedOrdersStartOneSession(t *testing.T) {
 	r, rts, book := keyRig()
 	var wg sync.WaitGroup
-	res := make([]wire.Result, 2)
+	res := make([]orders.Result, 2)
 	for i := range res {
 		wg.Go(func() {
 			res[i], _ = r.Run(context.Background(), keyed(fmt.Sprintf("wo-%d", i), "enhance:OVERSIRE-317"), trusted())
@@ -76,7 +78,7 @@ func TestKeyedOrdersStartOneSession(t *testing.T) {
 		t.Fatalf("launches = %d, want 1", rts.count())
 	}
 	for _, x := range res {
-		if x.State != wire.ResultDone || x.Result.Session == nil || x.Result.Session.ID != "s-1" || x.Result.PaneKey != "s-1" {
+		if x.State != orders.ResultDone || x.Result.Session == nil || x.Result.Session.ID != "s-1" || x.Result.PaneKey != "s-1" {
 			t.Fatalf("result = %+v", x)
 		}
 	}
@@ -110,15 +112,15 @@ func TestKeyedOrderChecks(t *testing.T) {
 
 	// A hub order with an agent that the allow list does not have learns nothing of the session.
 	o := keyed("wo-2", "enhance:K-1")
-	p := o.Payload.(wire.LaunchRequest)
+	p := o.Payload.(session.LaunchRequest)
 	p.Agent = "codex"
 	o.Payload = p
-	res, _ := r.Run(context.Background(), o, Hooks{})
-	if res.State != wire.ResultFailed || res.Result.Session != nil {
+	res, _ := r.Run(context.Background(), o, orders.Hooks{})
+	if res.State != orders.ResultFailed || res.Result.Session != nil {
 		t.Fatalf("refused order = %+v", res.Result)
 	}
 	res, _ = r.Run(context.Background(), keyed("wo-3", "Enhance K-1"), trusted())
-	if res.State != wire.ResultFailed || res.Result.Error != `The start key "Enhance K-1" is not valid.` {
+	if res.State != orders.ResultFailed || res.Result.Error != `The start key "Enhance K-1" is not valid.` {
 		t.Fatalf("bad key = %+v", res.Result)
 	}
 	if rts.count() != 1 {
@@ -130,7 +132,7 @@ func TestKeyedOrderChecks(t *testing.T) {
 func TestStartKeyAllowsManyPlanItems(t *testing.T) {
 	r, rts, book := keyRig()
 	res, _ := r.Run(context.Background(), keyed("wo-1", "plan:A-1+A-2"), trusted())
-	if res.State != wire.ResultDone || rts.count() != 1 {
+	if res.State != orders.ResultDone || rts.count() != 1 {
 		t.Fatalf("many items: %+v, launches = %d", res.Result, rts.count())
 	}
 	if s, ok := book.ByKey("oversire", "plan:A-1+A-2"); !ok || s.ID != "s-1" {
@@ -138,7 +140,7 @@ func TestStartKeyAllowsManyPlanItems(t *testing.T) {
 	}
 	for i, key := range []string{"plan:A-1+", "plan:+A-1", "plan:A 1", "plan:A-1++A-2"} {
 		res, _ = r.Run(context.Background(), keyed(fmt.Sprintf("wo-bad-%d", i), key), trusted())
-		if res.State != wire.ResultFailed || res.Result.Error != fmt.Sprintf("The start key %q is not valid.", key) {
+		if res.State != orders.ResultFailed || res.Result.Error != fmt.Sprintf("The start key %q is not valid.", key) {
 			t.Errorf("%s: %+v", key, res.Result)
 		}
 	}
@@ -149,10 +151,10 @@ func TestStartKeyAllowsManyPlanItems(t *testing.T) {
 
 func TestKeyedOrderGivesTheTerminal(t *testing.T) {
 	r, rts, book := keyRig()
-	book.Apply(session.Patch{ID: "tab-1:leaf-1", Source: session.FromOrca, Runtime: ptr(wire.RuntimeOrca), Workspace: ptr("wt-1"),
+	book.Apply(session.Patch{ID: "tab-1:leaf-1", Source: session.FromOrca, Runtime: ptr(agent.RuntimeOrca), Workspace: ptr("wt-1"),
 		Terminal: ptr("term_1"), Key: ptr("enhance:K-1")})
 	res, _ := r.Run(context.Background(), onOrca(keyed("wo-1", "enhance:K-1")), trusted())
-	want := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: "orca", ID: "local"}, ID: "wt-1"}, ID: "term_1"}
+	want := session.SessionRef{Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: "orca", ID: "local"}, ID: "wt-1"}, ID: "term_1"}
 	if rts.count() != 0 || *res.Result.Session != want || res.Result.PaneKey != "tab-1:leaf-1" || !res.Result.Reused {
 		t.Fatalf("launches = %d, result = %+v", rts.count(), res.Result)
 	}
@@ -160,14 +162,14 @@ func TestKeyedOrderGivesTheTerminal(t *testing.T) {
 
 func TestStopFreesTheKey(t *testing.T) {
 	r, rts, book := keyRig()
-	book.Apply(session.Patch{ID: "tab-1:leaf-1", Source: session.FromOrca, Runtime: ptr(wire.RuntimeOrca), Workspace: ptr("wt-1"),
+	book.Apply(session.Patch{ID: "tab-1:leaf-1", Source: session.FromOrca, Runtime: ptr(agent.RuntimeOrca), Workspace: ptr("wt-1"),
 		Terminal: ptr("term_1"), Key: ptr("enhance:K-1")})
 	stop := order("wo-1", "claude", now.Add(time.Hour))
-	stop.Payload = wire.StopPayload{Session: wire.SessionRef{Workspace: wire.WorkspaceRef{ID: "wt-1"}, ID: "term_1"}}
-	if res, _ := r.Run(context.Background(), stop, trusted()); res.State != wire.ResultDone {
+	stop.Payload = session.StopPayload{Session: session.SessionRef{Workspace: session.WorkspaceRef{ID: "wt-1"}, ID: "term_1"}}
+	if res, _ := r.Run(context.Background(), stop, trusted()); res.State != orders.ResultDone {
 		t.Fatalf("stop = %+v", res.Result)
 	}
-	if _, ok := book.ByKey(wire.RuntimeOrca, "enhance:K-1"); ok {
+	if _, ok := book.ByKey(agent.RuntimeOrca, "enhance:K-1"); ok {
 		t.Fatal("the stopped session keeps its key")
 	}
 	r.Run(context.Background(), onOrca(keyed("wo-2", "enhance:K-1")), trusted())
@@ -193,13 +195,13 @@ func TestKeyedOrderOnAnotherRuntimeLaunches(t *testing.T) {
 	if s, ok := book.ByKey("oversire", "work:MCPQ-52"); !ok || s.ID != "s-1" {
 		t.Fatalf("oversire key = %+v %v", s, ok)
 	}
-	if s, ok := book.ByKey(wire.RuntimeOrca, "work:MCPQ-52"); !ok || s.ID != "s-2" {
+	if s, ok := book.ByKey(agent.RuntimeOrca, "work:MCPQ-52"); !ok || s.ID != "s-2" {
 		t.Fatalf("orca key = %+v %v", s, ok)
 	}
 }
 
-func onOrca(o wire.WorkOrder) wire.WorkOrder {
-	o.Runtime = wire.RuntimeOrca
+func onOrca(o orders.WorkOrder) orders.WorkOrder {
+	o.Runtime = agent.RuntimeOrca
 	return o
 }
 
@@ -208,10 +210,10 @@ func ptr[T any](v T) *T { return &v }
 func TestStartKeepsModelEffortAndProfile(t *testing.T) {
 	r, _, book := keyRig()
 	o := order("wo-1", "claude", now.Add(time.Hour))
-	p := o.Payload.(wire.LaunchRequest)
+	p := o.Payload.(session.LaunchRequest)
 	p.Model, p.Effort, p.Profile = "claude-opus-5-5", "max", "claude-max"
 	o.Payload = p
-	if res, _ := r.Run(context.Background(), o, trusted()); res.State != wire.ResultDone {
+	if res, _ := r.Run(context.Background(), o, trusted()); res.State != orders.ResultDone {
 		t.Fatalf("result = %+v", res.Result)
 	}
 	s, ok := book.Get("s-1")
@@ -223,7 +225,7 @@ func TestStartKeepsModelEffortAndProfile(t *testing.T) {
 func TestLaunchAndStopOfTheDaemon(t *testing.T) {
 	r, rts, book := keyRig()
 	o := runtime.Order{ID: "runbook-rb_1.plan.1", ExpiresAt: now.Add(time.Hour)}
-	req := wire.LaunchRequest{Repo: "/r", Agent: "codex", Key: "runbook:rb_1.plan.1", Profile: "codex", Prompt: "go"}
+	req := session.LaunchRequest{Repo: "/r", Agent: "codex", Key: "runbook:rb_1.plan.1", Profile: "codex", Prompt: "go"}
 	st, err := r.Launch(context.Background(), "oversire", o, req)
 	if err != nil || st.Session.ID != "s-1" || st.PaneKey != "s-1" {
 		t.Fatalf("launch = %+v %v", st, err)
@@ -231,7 +233,7 @@ func TestLaunchAndStopOfTheDaemon(t *testing.T) {
 	if s, ok := book.ByKey("oversire", req.Key); !ok || s.Profile != "codex" {
 		t.Fatalf("book = %+v %v", s, ok)
 	}
-	if !r.journal.(*memJournal).sent[o.ID] {
+	if !r.Journal().(*memJournal).sent[o.ID] {
 		t.Fatal("the hub gets the result")
 	}
 	again, err := r.Launch(context.Background(), "oversire", o, req)
@@ -255,10 +257,10 @@ func TestLaunchAndStopOfTheDaemon(t *testing.T) {
 func TestKeyedStartKeepsTheOverseer(t *testing.T) {
 	r, _, book := keyRig()
 	o := keyed("wo-1", "work:OVERSIRE-12")
-	p := o.Payload.(wire.LaunchRequest)
+	p := o.Payload.(session.LaunchRequest)
 	p.Overseer = "claude-1"
 	o.Payload = p
-	if res, _ := r.Run(context.Background(), o, trusted()); res.State != wire.ResultDone {
+	if res, _ := r.Run(context.Background(), o, trusted()); res.State != orders.ResultDone {
 		t.Fatalf("result = %+v", res.Result)
 	}
 	if s, ok := book.Get("s-1"); !ok || s.Overseer != "claude-1" {
@@ -268,7 +270,7 @@ func TestKeyedStartKeepsTheOverseer(t *testing.T) {
 
 func TestReusedStartSetsTheNewOverseer(t *testing.T) {
 	r, rts, book := keyRig()
-	req := wire.LaunchRequest{Repo: "/r", Agent: "codex", Key: "work:OVERSIRE-12", Prompt: "go", Overseer: "claude-1"}
+	req := session.LaunchRequest{Repo: "/r", Agent: "codex", Key: "work:OVERSIRE-12", Prompt: "go", Overseer: "claude-1"}
 	if _, err := r.Launch(context.Background(), "oversire", runtime.Order{ID: "a", ExpiresAt: now.Add(time.Hour)}, req); err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +286,7 @@ func TestReusedStartSetsTheNewOverseer(t *testing.T) {
 
 func TestLaunchGivesReused(t *testing.T) {
 	r, _, _ := keyRig()
-	req := wire.LaunchRequest{Repo: "/r", Agent: "codex", Key: "work:OVERSIRE-12", Prompt: "go"}
+	req := session.LaunchRequest{Repo: "/r", Agent: "codex", Key: "work:OVERSIRE-12", Prompt: "go"}
 	first, err := r.Launch(context.Background(), "oversire", runtime.Order{ID: "a", ExpiresAt: now.Add(time.Hour)}, req)
 	if err != nil || first.Reused {
 		t.Fatalf("first = %+v %v", first, err)
@@ -297,18 +299,18 @@ func TestLaunchGivesReused(t *testing.T) {
 
 func TestRunnerSendRunsASessionSendOrder(t *testing.T) {
 	r, rts, _ := keyRig()
-	ref := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: "oversire", ID: "local"}, ID: "app/work"}, ID: "s-1"}
-	p := wire.SendPayload{Session: ref, Text: "go on", Origin: wire.OriginOverseer}
+	ref := session.SessionRef{Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: "oversire", ID: "local"}, ID: "app/work"}, ID: "s-1"}
+	p := session.SendPayload{Session: ref, Text: "go on", Origin: session.OriginOverseer}
 	if err := r.Send(context.Background(), "oversire", runtime.Order{ID: "send-1", ExpiresAt: now.Add(time.Hour)}, p); err != nil {
 		t.Fatal(err)
 	}
 	rts.mu.Lock()
-	got, ok := rts.last.Payload.(wire.SendPayload)
+	got, ok := rts.last.Payload.(session.SendPayload)
 	rts.mu.Unlock()
-	if !ok || got.Text != "go on" || got.Origin != wire.OriginOverseer || rts.last.Runtime != "oversire" {
+	if !ok || got.Text != "go on" || got.Origin != session.OriginOverseer || rts.last.Runtime != "oversire" {
 		t.Fatalf("last order = %+v", rts.last)
 	}
-	if !r.journal.(*memJournal).sent["send-1"] {
+	if !r.Journal().(*memJournal).sent["send-1"] {
 		t.Fatal("the hub gets the result")
 	}
 	if err := r.Send(context.Background(), "oversire", runtime.Order{ID: "send-2", ExpiresAt: now.Add(-time.Hour)}, p); err == nil {
@@ -321,9 +323,9 @@ func handStarted(book *session.Book, id, runtime string) {
 	book.Apply(session.Patch{ID: id, Source: session.FromHook, Runtime: ptr(runtime), Harness: ptr("claude")})
 }
 
-func refusal(t *testing.T, err error, kind server.RefusalKind) {
+func refusal(t *testing.T, err error, kind app.Kind) {
 	t.Helper()
-	var ref *server.Refusal
+	var ref *app.Refusal
 	if !errors.As(err, &ref) || ref.Kind != kind {
 		t.Fatalf("error = %v, want %v", err, kind)
 	}
@@ -331,13 +333,13 @@ func refusal(t *testing.T, err error, kind server.RefusalKind) {
 
 func TestClaimFindsThePaneThenTheSession(t *testing.T) {
 	r, _, book := keyRig()
-	handStarted(book, "t1:l1", wire.RuntimeOrca)
+	handStarted(book, "t1:l1", agent.RuntimeOrca)
 	handStarted(book, "v-1", "oversire")
-	c, err := r.Claim(context.Background(), ClaimRequest{Key: "work:A-1", PaneKey: "t9:l9", Session: "v-1"})
+	c, err := r.Claim(context.Background(), orders.ClaimRequest{Key: "work:A-1", PaneKey: "t9:l9", Session: "v-1"})
 	if err != nil || c.Session.ID != "v-1" || !c.Changed {
 		t.Fatalf("claim = %+v, %v", c, err)
 	}
-	c, err = r.Claim(context.Background(), ClaimRequest{Key: "work:A-2", PaneKey: "t1:l1", Session: "v-1"})
+	c, err = r.Claim(context.Background(), orders.ClaimRequest{Key: "work:A-2", PaneKey: "t1:l1", Session: "v-1"})
 	if err != nil || c.Session.ID != "t1:l1" {
 		t.Fatalf("claim = %+v, %v", c, err)
 	}
@@ -345,40 +347,40 @@ func TestClaimFindsThePaneThenTheSession(t *testing.T) {
 
 func TestClaimChecks(t *testing.T) {
 	r, _, book := keyRig()
-	handStarted(book, "t1:l1", wire.RuntimeOrca)
+	handStarted(book, "t1:l1", agent.RuntimeOrca)
 	book.Apply(session.Patch{ID: "t1:l1", HarnessSession: ptr("h1")})
-	handStarted(book, "cli:h2", wire.RuntimeCLI)
+	handStarted(book, "cli:h2", agent.RuntimeCLI)
 
-	_, err := r.Claim(context.Background(), ClaimRequest{Key: "bad key", PaneKey: "t1:l1"})
-	refusal(t, err, server.Invalid)
-	_, err = r.Claim(context.Background(), ClaimRequest{Key: "work:A-1", PaneKey: "t1:l1", Role: "other"})
-	refusal(t, err, server.Invalid)
-	_, err = r.Claim(context.Background(), ClaimRequest{Key: "work:A-1"})
-	refusal(t, err, server.Invalid)
-	_, err = r.Claim(context.Background(), ClaimRequest{Key: "work:A-1", PaneKey: "nope"})
-	refusal(t, err, server.NotFound)
-	_, err = r.Claim(context.Background(), ClaimRequest{Key: "work:A-1", PaneKey: "t1:l1", HarnessSession: "h9"})
-	refusal(t, err, server.Conflict)
-	_, err = r.Claim(context.Background(), ClaimRequest{Key: "work:A-1", Session: "cli:h2"})
-	refusal(t, err, server.Conflict)
-	if _, err = r.Claim(context.Background(), ClaimRequest{Key: "work:A-1", PaneKey: "t1:l1", HarnessSession: "h1"}); err != nil {
+	_, err := r.Claim(context.Background(), orders.ClaimRequest{Key: "bad key", PaneKey: "t1:l1"})
+	refusal(t, err, app.Invalid)
+	_, err = r.Claim(context.Background(), orders.ClaimRequest{Key: "work:A-1", PaneKey: "t1:l1", Role: "other"})
+	refusal(t, err, app.Invalid)
+	_, err = r.Claim(context.Background(), orders.ClaimRequest{Key: "work:A-1"})
+	refusal(t, err, app.Invalid)
+	_, err = r.Claim(context.Background(), orders.ClaimRequest{Key: "work:A-1", PaneKey: "nope"})
+	refusal(t, err, app.NotFound)
+	_, err = r.Claim(context.Background(), orders.ClaimRequest{Key: "work:A-1", PaneKey: "t1:l1", HarnessSession: "h9"})
+	refusal(t, err, app.Conflict)
+	_, err = r.Claim(context.Background(), orders.ClaimRequest{Key: "work:A-1", Session: "cli:h2"})
+	refusal(t, err, app.Conflict)
+	if _, err = r.Claim(context.Background(), orders.ClaimRequest{Key: "work:A-1", PaneKey: "t1:l1", HarnessSession: "h1"}); err != nil {
 		t.Fatal(err)
 	}
 
-	bare := NewRunner(&slowRuntimes{}, fakeAllow{}, &memJournal{}, func() time.Time { return now })
-	if _, err = bare.Claim(context.Background(), ClaimRequest{Key: "work:A-1", PaneKey: "t1:l1"}); err == nil {
+	bare := orders.NewRunner(&slowRuntimes{}, fakeAllow{}, &memJournal{}, func() time.Time { return now })
+	if _, err = bare.Claim(context.Background(), orders.ClaimRequest{Key: "work:A-1", PaneKey: "t1:l1"}); err == nil {
 		t.Fatal("a runner with no keys claims")
 	}
 }
 
 func TestKeyedStartAfterClaimReuses(t *testing.T) {
 	r, rts, book := keyRig()
-	handStarted(book, "t1:l1", wire.RuntimeOrca)
-	if _, err := r.Claim(context.Background(), ClaimRequest{Key: "work:A-1", PaneKey: "t1:l1", Role: "new"}); err != nil {
+	handStarted(book, "t1:l1", agent.RuntimeOrca)
+	if _, err := r.Claim(context.Background(), orders.ClaimRequest{Key: "work:A-1", PaneKey: "t1:l1", Role: "new"}); err != nil {
 		t.Fatal(err)
 	}
 	res, _ := r.Run(context.Background(), onOrca(keyed("wo-1", "work:A-1")), trusted())
-	if res.State != wire.ResultDone || !res.Result.Reused || res.Result.PaneKey != "t1:l1" || rts.count() != 0 {
+	if res.State != orders.ResultDone || !res.Result.Reused || res.Result.PaneKey != "t1:l1" || rts.count() != 0 {
 		t.Fatalf("result = %+v, launches = %d", res.Result, rts.count())
 	}
 }

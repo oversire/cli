@@ -15,8 +15,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/flow/orders"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session/runtime"
-	"github.com/oversire/cli/orders"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -98,7 +99,7 @@ func (orderTokens) DeviceSeen(string)      {}
 // orderDaemon is mbp, the home of the group, with the real access rules in front of the order routes.
 type orderDaemon struct {
 	runner *orders.Runner
-	direct *orders.Direct
+	direct *webserver.DirectOrders
 	rts    *orderStarts
 	loop   http.Handler
 	tail   http.Handler
@@ -109,7 +110,7 @@ func newOrderDaemon(t *testing.T) *orderDaemon {
 	g := &orderDaemon{rts: &orderStarts{}}
 	clock := func() time.Time { return orderAt }
 	g.runner = orders.NewRunner(g.rts, orderDeny{}, &orderJournal{res: map[string]wire.Result{}}, clock)
-	g.direct = orders.NewDirect(g.runner, clock, func() string { return "mbp" })
+	g.direct = webserver.NewDirectOrders(g.runner, clock, func() string { return "mbp" })
 	g.direct.Log = slog.New(slog.DiscardHandler)
 	v := orderTokens{
 		"app":    {DeviceID: "a1", Name: "mba app", Kind: "app", Machine: "mba"},

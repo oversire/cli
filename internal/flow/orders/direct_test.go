@@ -1,4 +1,4 @@
-package orders
+package orders_test
 
 import (
 	"bytes"
@@ -15,23 +15,26 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/obs"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/orders"
+	"github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 var now = time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC)
 
 type fakeRuntimes struct {
 	mu    sync.Mutex
-	calls []wire.WorkOrder
+	calls []orders.WorkOrder
 }
 
 func (f *fakeRuntimes) Has(id string) bool { return id == "oversire" }
-func (f *fakeRuntimes) Do(_ context.Context, o wire.WorkOrder) (*wire.WorkOrderResult, error) {
+func (f *fakeRuntimes) Do(_ context.Context, o orders.WorkOrder) (*session.WorkOrderResult, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, o)
 	f.mu.Unlock()
-	return &wire.WorkOrderResult{Session: &ref}, nil
+	return &session.WorkOrderResult{Session: &ref}, nil
 }
 
 func (f *fakeRuntimes) count() int {
@@ -42,8 +45,8 @@ func (f *fakeRuntimes) count() int {
 
 type fakeAllow struct{ agent string }
 
-func (a fakeAllow) Check(o wire.WorkOrder) error {
-	if p, ok := o.Payload.(wire.LaunchRequest); ok && p.Agent != a.agent {
+func (a fakeAllow) Check(o orders.WorkOrder) error {
+	if p, ok := o.Payload.(session.LaunchRequest); ok && p.Agent != a.agent {
 		return errors.New("The allow list does not have the agent " + p.Agent + ".")
 	}
 	return nil
@@ -51,17 +54,17 @@ func (a fakeAllow) Check(o wire.WorkOrder) error {
 
 type memJournal struct {
 	mu   sync.Mutex
-	res  map[string]wire.Result
+	res  map[string]orders.Result
 	sent map[string]bool
 }
 
-func (j *memJournal) Get(id string) (wire.Result, bool) {
+func (j *memJournal) Get(id string) (orders.Result, bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	r, ok := j.res[id]
 	return r, ok
 }
-func (j *memJournal) Put(r wire.Result, _ wire.Op) {
+func (j *memJournal) Put(r orders.Result, _ session.Op) {
 	j.mu.Lock()
 	j.res[r.Order] = r
 	j.mu.Unlock()
@@ -72,15 +75,16 @@ func (j *memJournal) MarkSent(id string) {
 	j.mu.Unlock()
 }
 
-var ref = wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: "oversire", ID: "local"}, ID: "app/oversire-1"}, ID: "s-1"}
+var ref = session.SessionRef{Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: "oversire", ID: "local"}, ID: "app/oversire-1"}, ID: "s-1"}
 
-func order(id, agent string, expires time.Time) wire.WorkOrder {
-	return wire.WorkOrder{ID: id, Runner: "mbp", Runtime: "oversire", Suggestion: "sg-1", CreatedAt: now, ExpiresAt: expires,
-		State: wire.StateQueued, Payload: wire.LaunchRequest{Agent: agent, Repo: "/src/app", Prompt: "fix"}}
+func order(id, agent string, expires time.Time) orders.WorkOrder {
+	return orders.WorkOrder{ID: id, Runner: "mbp", Runtime: "oversire", Suggestion: "sg-1", CreatedAt: now, ExpiresAt: expires,
+		State: orders.StateQueued, Payload: session.LaunchRequest{Agent: agent, Repo: "/src/app", Prompt: "fix"}}
 }
 
 type rig struct {
-	d      *Direct
+	runner *orders.Runner
+	d      *server.DirectOrders
 	rts    *fakeRuntimes
 	jr     *memJournal
 	srv    *httptest.Server
@@ -89,8 +93,9 @@ type rig struct {
 }
 
 func newRig(t *testing.T) *rig {
-	g := &rig{rts: &fakeRuntimes{}, jr: &memJournal{res: map[string]wire.Result{}, sent: map[string]bool{}}, caller: server.Caller{Loopback: true}}
-	g.d = NewDirect(NewRunner(g.rts, fakeAllow{agent: "claude"}, g.jr, func() time.Time { return now }), func() time.Time { return now }, func() string { return "mbp" })
+	g := &rig{rts: &fakeRuntimes{}, jr: &memJournal{res: map[string]orders.Result{}, sent: map[string]bool{}}, caller: server.Caller{Loopback: true}}
+	g.runner = orders.NewRunner(g.rts, fakeAllow{agent: "claude"}, g.jr, func() time.Time { return now })
+	g.d = server.NewDirectOrders(g.runner, func() time.Time { return now }, func() string { return "mbp" })
 	g.d.Log = slog.New(slog.DiscardHandler)
 	mux := http.NewServeMux()
 	for _, r := range g.d.Routes() {
@@ -125,14 +130,14 @@ func (g *rig) post(t *testing.T, path string, body any) (int, []byte) {
 	return resp.StatusCode, data
 }
 
-func (g *rig) state(t *testing.T, id string) (int, OrderState) {
+func (g *rig) state(t *testing.T, id string) (int, orders.OrderState) {
 	t.Helper()
 	resp, err := http.Get(g.srv.URL + "/v1/orders/" + id)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	var st OrderState
+	var st orders.OrderState
 	_ = json.NewDecoder(resp.Body).Decode(&st)
 	return resp.StatusCode, st
 }
@@ -144,14 +149,14 @@ func TestDirectOrder(t *testing.T) {
 		t.Fatal(code, string(body))
 	}
 	var acc struct {
-		Order wire.WorkOrder `json:"order"`
+		Order orders.WorkOrder `json:"order"`
 	}
 	if err := json.Unmarshal(body, &acc); err != nil || acc.Order.ID != "wo-1" {
 		t.Fatal("answer:", err, string(body))
 	}
 	g.d.Wait()
 	code, st := g.state(t, "wo-1")
-	if code != 200 || st.State != wire.StateDone || st.Result == nil || st.Result.Session.ID != "s-1" {
+	if code != 200 || st.State != orders.StateDone || st.Result == nil || st.Result.Session.ID != "s-1" {
 		t.Fatalf("state: %d %+v", code, st)
 	}
 	if !g.jr.sent["wo-1"] {
@@ -169,9 +174,9 @@ func TestDirectRepeatID(t *testing.T) {
 	g.d.Wait()
 	code, body := g.post(t, "/v1/orders", o)
 	g.d.Wait()
-	var st OrderState
+	var st orders.OrderState
 	_ = json.Unmarshal(body, &st)
-	if code != 200 || st.State != wire.StateDone || st.Result.Session.ID != "s-1" {
+	if code != 200 || st.State != orders.StateDone || st.Result.Session.ID != "s-1" {
 		t.Fatal(code, string(body))
 	}
 	if g.rts.count() != 1 {
@@ -183,7 +188,7 @@ func TestDirectExpired(t *testing.T) {
 	g := newRig(t)
 	g.post(t, "/v1/orders", order("wo-1", "claude", now.Add(-time.Second)))
 	g.d.Wait()
-	if _, st := g.state(t, "wo-1"); st.State != wire.StateExpired {
+	if _, st := g.state(t, "wo-1"); st.State != orders.StateExpired {
 		t.Fatal(st)
 	}
 	if g.rts.count() != 0 {
@@ -193,10 +198,10 @@ func TestDirectExpired(t *testing.T) {
 
 func TestDirectGroupAppSkipsAllowList(t *testing.T) {
 	g := newRig(t)
-	g.setCaller(server.Caller{DeviceID: "a-1", Kind: string(wire.DeviceApp), Machine: "mba"})
+	g.setCaller(server.Caller{DeviceID: "a-1", Kind: string(fleet.DeviceApp), Machine: "mba"})
 	g.post(t, "/v1/orders", order("wo-1", "codex", now.Add(time.Hour)))
 	g.d.Wait()
-	if _, st := g.state(t, "wo-1"); st.State != wire.StateDone || g.rts.count() != 1 {
+	if _, st := g.state(t, "wo-1"); st.State != orders.StateDone || g.rts.count() != 1 {
 		t.Fatalf("%+v", st)
 	}
 }
@@ -204,20 +209,20 @@ func TestDirectGroupAppSkipsAllowList(t *testing.T) {
 // emptyAllow is an allow list with no entries.
 type emptyAllow struct{}
 
-func (emptyAllow) Check(o wire.WorkOrder) error {
+func (emptyAllow) Check(o orders.WorkOrder) error {
 	return errors.New("The allow list does not have the runtime " + o.Runtime + ".")
 }
 
 func TestRunnerAllowList(t *testing.T) {
-	daemon, trusted := Caller{Daemon: true}, Caller{Trusted: true}
+	daemon, trusted := orders.Caller{Daemon: true}, orders.Caller{Trusted: true}
 	cases := []struct {
 		name   string
-		caller Caller
+		caller orders.Caller
 		read   bool // the order reads a session
 		pass   bool
 	}{
-		{"hub order", Caller{}, false, false},
-		{"hub read", Caller{}, true, false},
+		{"hub order", orders.Caller{}, false, false},
+		{"hub read", orders.Caller{}, true, false},
 		{"daemon", daemon, false, false},
 		{"daemon read", daemon, true, true},
 		{"loopback or group app", trusted, false, true},
@@ -225,19 +230,19 @@ func TestRunnerAllowList(t *testing.T) {
 	}
 	for _, c := range cases {
 		rts := &fakeRuntimes{}
-		r := NewRunner(rts, emptyAllow{}, &memJournal{res: map[string]wire.Result{}, sent: map[string]bool{}}, func() time.Time { return now })
+		r := orders.NewRunner(rts, emptyAllow{}, &memJournal{res: map[string]orders.Result{}, sent: map[string]bool{}}, func() time.Time { return now })
 		o := order("wo-1", "codex", now.Add(time.Hour))
 		if c.read {
-			o.Payload = wire.ReadPayload{Session: ref, Lines: 10}
+			o.Payload = session.ReadPayload{Session: ref, Lines: 10}
 		}
-		res, _ := r.Run(context.Background(), o, Hooks{Caller: c.caller})
+		res, _ := r.Run(context.Background(), o, orders.Hooks{Caller: c.caller})
 		if c.pass {
-			if res.State != wire.ResultDone || rts.count() != 1 {
+			if res.State != orders.ResultDone || rts.count() != 1 {
 				t.Errorf("%s: %+v", c.name, res)
 			}
 			continue
 		}
-		if res.State != wire.ResultFailed || res.Result == nil || !strings.Contains(res.Result.Error, "allow list") || rts.count() != 0 {
+		if res.State != orders.ResultFailed || res.Result == nil || !strings.Contains(res.Result.Error, "allow list") || rts.count() != 0 {
 			t.Errorf("%s: %+v", c.name, res)
 		}
 	}
@@ -247,35 +252,35 @@ func TestDirectLoopbackSkipsAllowList(t *testing.T) {
 	g := newRig(t)
 	g.post(t, "/v1/orders", order("wo-1", "codex", now.Add(time.Hour)))
 	g.d.Wait()
-	if _, st := g.state(t, "wo-1"); st.State != wire.StateDone || g.rts.count() != 1 {
+	if _, st := g.state(t, "wo-1"); st.State != orders.StateDone || g.rts.count() != 1 {
 		t.Fatalf("%+v", st)
 	}
 }
 
 func TestDirectRefusesDaemon(t *testing.T) {
 	g := newRig(t)
-	g.setCaller(server.Caller{DeviceID: "d-2", Kind: string(wire.DeviceDaemon), Machine: "mba"})
+	g.setCaller(server.Caller{DeviceID: "d-2", Kind: string(fleet.DeviceDaemon), Machine: "mba"})
 	for _, path := range []string{"/v1/orders", "/v1/runner-sessions/s-1/permission", "/v1/runner-sessions/s-1/answer"} {
 		if code, _ := g.post(t, path, order("wo-1", "claude", now.Add(time.Hour))); code != http.StatusForbidden {
 			t.Fatal(path, code)
 		}
 	}
 	read := order("wo-2", "claude", now.Add(time.Hour))
-	read.Payload = wire.ReadPayload{Session: ref, Lines: 10}
+	read.Payload = session.ReadPayload{Session: ref, Lines: 10}
 	if code, _ := g.post(t, "/v1/orders", read); code != http.StatusAccepted {
 		t.Fatal("daemon read:", code)
 	}
-	g.setCaller(server.Caller{DeviceID: "a-1", Kind: string(wire.DeviceApp), Machine: "mba"})
+	g.setCaller(server.Caller{DeviceID: "a-1", Kind: string(fleet.DeviceApp), Machine: "mba"})
 	if code, _ := g.post(t, "/v1/orders", order("wo-1", "claude", now.Add(time.Hour))); code != http.StatusAccepted {
 		t.Fatal("app:", code)
 	}
 	// The daemon of home gives orders, and the allow list does not apply to them.
-	g.setCaller(server.Caller{DeviceID: "d-1", Kind: string(wire.DeviceDaemon), Machine: "mbp"})
+	g.setCaller(server.Caller{DeviceID: "d-1", Kind: string(fleet.DeviceDaemon), Machine: "mbp"})
 	if code, _ := g.post(t, "/v1/orders", order("wo-3", "codex", now.Add(time.Hour))); code != http.StatusAccepted {
 		t.Fatal("home:", code)
 	}
 	g.d.Wait()
-	if _, st := g.state(t, "wo-3"); st.State != wire.StateDone {
+	if _, st := g.state(t, "wo-3"); st.State != orders.StateDone {
 		t.Fatalf("home: %+v", st)
 	}
 }
@@ -289,9 +294,9 @@ func TestDirectBadBody(t *testing.T) {
 
 func TestDirectPermission(t *testing.T) {
 	g := newRig(t)
-	s := wire.RunnerSession{ID: "s-1", Runner: "mbp", Session: ref, Order: "wo-1", Agent: "claude", Repo: "/src/app",
-		State: wire.SessionWaitingPermission, StartedAt: now, UpdatedAt: now,
-		Permission: &wire.PermissionPrompt{ID: "p-1", Tool: "Bash", Text: "ls", ExpiresAt: now.Add(time.Minute)}}
+	s := session.RunnerSession{ID: "s-1", Runner: "mbp", Session: ref, Order: "wo-1", Agent: "claude", Repo: "/src/app",
+		State: session.SessionWaitingPermission, StartedAt: now, UpdatedAt: now,
+		Permission: &session.PermissionPrompt{ID: "p-1", Tool: "Bash", Text: "ls", ExpiresAt: now.Add(time.Minute)}}
 	g.d.Report(s)
 	if code, _ := g.post(t, "/v1/runner-sessions/s-1/permission", map[string]any{"permission": "p-2", "allow": true}); code != http.StatusConflict {
 		t.Fatal("wrong prompt:", code)
@@ -310,7 +315,7 @@ func TestDirectPermission(t *testing.T) {
 	if g.rts.count() != 1 {
 		t.Fatal("no send order")
 	}
-	p := g.rts.calls[0].Payload.(wire.SendPayload)
+	p := g.rts.calls[0].Payload.(session.SendPayload)
 	if p.Permission == nil || p.Permission.ID != "p-1" || !p.Permission.Allow || p.Session != ref {
 		t.Fatalf("%+v", p)
 	}
@@ -318,7 +323,7 @@ func TestDirectPermission(t *testing.T) {
 		t.Fatal("second answer:", code)
 	}
 
-	s.ID, s.Permission = "s-2", &wire.PermissionPrompt{ID: "p-3", ExpiresAt: now}
+	s.ID, s.Permission = "s-2", &session.PermissionPrompt{ID: "p-3", ExpiresAt: now}
 	g.d.Report(s)
 	if code, _ := g.post(t, "/v1/runner-sessions/s-2/permission", map[string]any{"permission": "p-3", "allow": false}); code != http.StatusGone {
 		t.Fatal("expired prompt:", code)
@@ -327,10 +332,10 @@ func TestDirectPermission(t *testing.T) {
 
 func TestDirectAnswer(t *testing.T) {
 	g := newRig(t)
-	g.d.Report(wire.RunnerSession{ID: "s-1", Runner: "mbp", Session: ref, Order: "wo-1", Agent: "claude", State: wire.SessionWaitingInput,
-		Question: &wire.RunnerQuestion{ID: "q-1", Round: 1, AskedAt: now}, StartedAt: now, UpdatedAt: now})
-	a := wire.QuestionAnswer{ID: "q-1", Items: []wire.QuestionAnswerItem{{ID: "i-1", Choices: []string{"yes"}}}}
-	if code, _ := g.post(t, "/v1/runner-sessions/s-1/answer", wire.QuestionAnswer{ID: "q-2", Items: a.Items}); code != http.StatusConflict {
+	g.d.Report(session.RunnerSession{ID: "s-1", Runner: "mbp", Session: ref, Order: "wo-1", Agent: "claude", State: session.SessionWaitingInput,
+		Question: &session.RunnerQuestion{ID: "q-1", Round: 1, AskedAt: now}, StartedAt: now, UpdatedAt: now})
+	a := session.QuestionAnswer{ID: "q-1", Items: []session.QuestionAnswerItem{{ID: "i-1", Choices: []string{"yes"}}}}
+	if code, _ := g.post(t, "/v1/runner-sessions/s-1/answer", session.QuestionAnswer{ID: "q-2", Items: a.Items}); code != http.StatusConflict {
 		t.Fatal("wrong question:", code)
 	}
 	if code, _ := g.post(t, "/v1/runner-sessions/s-1/answer", map[string]any{"id": "q-1", "items": []any{}, "x": 1}); code != http.StatusBadRequest {
@@ -340,12 +345,12 @@ func TestDirectAnswer(t *testing.T) {
 	if code != 200 {
 		t.Fatal(code, string(body))
 	}
-	var o wire.WorkOrder
-	if err := json.Unmarshal(body, &o); err != nil || !o.ExpiresAt.Equal(now.Add(answerWait)) {
+	var o orders.WorkOrder
+	if err := json.Unmarshal(body, &o); err != nil || !o.ExpiresAt.Equal(now.Add(60*time.Minute)) {
 		t.Fatal(err, string(body))
 	}
 	g.d.Wait()
-	if p := g.rts.calls[0].Payload.(wire.SendPayload); p.Answer == nil || p.Answer.ID != "q-1" {
+	if p := g.rts.calls[0].Payload.(session.SendPayload); p.Answer == nil || p.Answer.ID != "q-1" {
 		t.Fatalf("%+v", p)
 	}
 }
