@@ -34,35 +34,17 @@ func (r *Reads) intake(ctx context.Context, c app.Call) (app.Answer, error) {
 	if err := c.Decode(&in); err != nil {
 		return app.Answer{}, err
 	}
-	var statuses []source.IntakeStatus
-	switch strings.ToLower(cmp.Or(in.Status, "pending")) {
-	case "pending":
-		statuses = []source.IntakeStatus{source.IntakePending}
-	case "snoozed":
-		statuses = []source.IntakeStatus{source.IntakeSnoozed}
-	case "all":
-		statuses = []source.IntakeStatus{source.IntakePending, source.IntakeSnoozed}
-	default:
-		return app.Answer{}, app.NotAllowed("No intake status %s. Use: pending, snoozed or all.", in.Status)
-	}
-	// An id with no status searches both.
-	if in.ID != "" && in.Status == "" {
-		statuses = []source.IntakeStatus{source.IntakePending, source.IntakeSnoozed}
+	statuses, err := intakeStatuses(in.Status, in.ID)
+	if err != nil {
+		return app.Answer{}, err
 	}
 	projects, err := r.withIntake(ctx, in.Project)
 	if err != nil {
 		return app.Answer{}, err
 	}
-	var all []intakeFound
-	for _, s := range projects {
-		found, err := r.intakeOf(ctx, s, in.ID, statuses)
-		if err != nil && len(projects) == 1 && !errors.Is(err, vendors.ErrNotFound) {
-			return app.Answer{}, err
-		}
-		all = append(all, found...)
-		if in.ID != "" && len(found) > 0 {
-			break
-		}
+	all, err := r.intakeIn(ctx, projects, in.ID, statuses)
+	if err != nil {
+		return app.Answer{}, err
 	}
 	if in.ID != "" && len(all) == 0 {
 		return app.Answer{}, app.NotAllowed("No intake item %s in %s.", in.ID, cmp.Or(in.Project, "the loaded projects"))
@@ -75,16 +57,8 @@ func (r *Reads) intake(ctx context.Context, c app.Call) (app.Answer, error) {
 	}
 	rows := make([]twork.IntakeRow, len(shown))
 	for n, f := range shown {
-		i := f.hit.Item
-		rows[n] = twork.IntakeRow{Project: f.s.Summary.Identifier, Tracker: r.b.o.Vendors.Name(f.s.Summary.Ref.Account.Provider),
-			ID: i.ID, WorkItemID: i.WorkItemID, Title: i.Name, CreatedAt: Stamp(i.CreatedAt),
-			Status: string(cmp.Or(i.Status, source.IntakePending)), Key: f.hit.Key, Priority: i.Priority, Author: i.Author,
-			Source: i.Source, SnoozedUntil: Stamp(i.SnoozedUntil), Enhance: r.enhanceState(cmp.Or(f.hit.Key, i.ID)),
-			Session: r.session(f.hit.Key)}
-		if t, err := r.b.triager(ctx, f.s); err == nil {
-			rows[n].URL = t.IntakeURL(f.s.Summary.Ref)
-		}
-		if d, ok := details[i.WorkItemID]; ok {
+		rows[n] = r.intakeRow(ctx, f)
+		if d, ok := details[f.hit.Item.WorkItemID]; ok {
 			rows[n].Body, rows[n].Labels = &d.Body, append([]string{}, d.Labels...)
 		}
 	}
@@ -96,6 +70,57 @@ func (r *Reads) intake(ctx context.Context, c app.Call) (app.Answer, error) {
 		summary = "1 intake item."
 	}
 	return app.Answer{Summary: summary, Data: twork.IntakeList{Items: rows, Total: len(all)}}, nil
+}
+
+// intakeStatuses gives the statuses that the args of intake.list ask for.
+func intakeStatuses(status, id string) ([]source.IntakeStatus, error) {
+	both := []source.IntakeStatus{source.IntakePending, source.IntakeSnoozed}
+	var out []source.IntakeStatus
+	switch strings.ToLower(cmp.Or(status, "pending")) {
+	case "pending":
+		out = []source.IntakeStatus{source.IntakePending}
+	case "snoozed":
+		out = []source.IntakeStatus{source.IntakeSnoozed}
+	case "all":
+		out = both
+	default:
+		return nil, app.NotAllowed("No intake status %s. Use: pending, snoozed or all.", status)
+	}
+	// An id with no status searches both.
+	if id != "" && status == "" {
+		return both, nil
+	}
+	return out, nil
+}
+
+// intakeIn gives the intake items of the projects, or the first item of id. The error of the only project stays.
+func (r *Reads) intakeIn(ctx context.Context, projects []Snap, id string, statuses []source.IntakeStatus) ([]intakeFound, error) {
+	var all []intakeFound
+	for _, s := range projects {
+		found, err := r.intakeOf(ctx, s, id, statuses)
+		if err != nil && len(projects) == 1 && !errors.Is(err, vendors.ErrNotFound) {
+			return nil, err
+		}
+		all = append(all, found...)
+		if id != "" && len(found) > 0 {
+			break
+		}
+	}
+	return all, nil
+}
+
+// intakeRow is the row of an item, with no details.
+func (r *Reads) intakeRow(ctx context.Context, f intakeFound) twork.IntakeRow {
+	i := f.hit.Item
+	row := twork.IntakeRow{Project: f.s.Summary.Identifier, Tracker: r.b.o.Vendors.Name(f.s.Summary.Ref.Account.Provider),
+		ID: i.ID, WorkItemID: i.WorkItemID, Title: i.Name, CreatedAt: Stamp(i.CreatedAt),
+		Status: string(cmp.Or(i.Status, source.IntakePending)), Key: f.hit.Key, Priority: i.Priority, Author: i.Author,
+		Source: i.Source, SnoozedUntil: Stamp(i.SnoozedUntil), Enhance: r.enhanceState(cmp.Or(f.hit.Key, i.ID)),
+		Session: r.session(f.hit.Key)}
+	if t, err := r.b.triager(ctx, f.s); err == nil {
+		row.URL = t.IntakeURL(f.s.Summary.Ref)
+	}
+	return row
 }
 
 // withIntake gives the named project, or all projects whose tracker has an intake.
