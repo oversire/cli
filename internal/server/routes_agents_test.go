@@ -154,7 +154,7 @@ func TestAgentRoutesHumanOnly(t *testing.T) {
 	f := newAgentRig(t)
 	srv := f.serve(t, nil, loopback)
 	doReq(t, "PUT", srv.URL+"/v1/agents/a", `{"cli":"claude"}`)
-	if code, body := doReq(t, "DELETE", srv.URL+"/v1/agents/a", "", server.AgentHeader, "claude/s1"); code != 403 {
+	if code, body := doReq(t, "DELETE", srv.URL+"/v1/agents/a", "", app.AgentHeader, "claude/s1"); code != 403 {
 		t.Fatalf("delete by an agent = %d %s", code, body)
 	}
 	if _, ok, _ := f.records.Record("agents", "a"); !ok {
@@ -168,7 +168,7 @@ func TestAgentRoutesHumanOnly(t *testing.T) {
 func TestAgentPutAllFieldsByAgent(t *testing.T) {
 	f := newAgentRig(t)
 	srv := f.serve(t, nil, loopback)
-	h := []string{server.AgentHeader, "claude/s1"}
+	h := []string{app.AgentHeader, "claude/s1"}
 	if code, body := doReq(t, "PUT", srv.URL+"/v1/agents/a", `{"cli":"claude","env":[]}`, h...); code != 200 {
 		t.Fatalf("create = %d %s", code, body)
 	}
@@ -205,11 +205,11 @@ func TestAgentRoutesForwardOnMember(t *testing.T) {
 		t.Fatalf("get = %d %s", code, body)
 	}
 	// The agent mark crosses the forward.
-	doReq(t, "PUT", member.URL+"/v1/agents/a", `{"cli":"claude","model":"m"}`, server.AgentHeader, "claude/s9")
+	doReq(t, "PUT", member.URL+"/v1/agents/a", `{"cli":"claude","model":"m"}`, app.AgentHeader, "claude/s9")
 	if rows := f.take(); len(rows) != 1 || rows[0].ActorType != event.ActorAgent || rows[0].Actor != "claude/s9" || rows[0].Via != "cli@mba" {
 		t.Fatalf("rows = %+v", rows)
 	}
-	if code, _ := doReq(t, "DELETE", member.URL+"/v1/agents/a", "", server.AgentHeader, "claude/s9"); code != 403 {
+	if code, _ := doReq(t, "DELETE", member.URL+"/v1/agents/a", "", app.AgentHeader, "claude/s9"); code != 403 {
 		t.Fatalf("delete by an agent = %d", code)
 	}
 	if code, _ := doReq(t, "DELETE", member.URL+"/v1/agents/a", ""); code != 204 {

@@ -59,7 +59,7 @@ func (c *cli) artifactFeedbackWait(ctx context.Context, args []string) error {
 	}
 	as := c.agentSession()
 	in := artifact.ArtifactFeedbackWait{Session: cmp.Or(*f.session, as.id), Harness: cmp.Or(*f.harness, as.harness)}
-	page, err := d.nextFeedback(ctx, pos[0], in, time.Now().Add(wait))
+	page, err := d.nextFeedback(ctx, pos[0], in, time.Now().Add(wait), c.waits.floor)
 	if err != nil {
 		return err
 	}
@@ -78,7 +78,7 @@ func (c *cli) artifactFeedbackWait(ctx context.Context, args []string) error {
 
 // nextFeedback calls the daemon until a batch comes or the deadline is past. A page with no batch is the end of
 // the time.
-func (d daemonClient) nextFeedback(ctx context.Context, ref string, in artifact.ArtifactFeedbackWait, deadline time.Time) (artifact.ArtifactFeedbackPage, error) {
+func (d daemonClient) nextFeedback(ctx context.Context, ref string, in artifact.ArtifactFeedbackWait, deadline time.Time, floor time.Duration) (artifact.ArtifactFeedbackPage, error) {
 	var none artifact.ArtifactFeedbackPage
 	var failing time.Time
 	var lastErr error
@@ -109,7 +109,7 @@ func (d daemonClient) nextFeedback(ctx context.Context, ref string, in artifact.
 			failing = time.Time{}
 		}
 		// A call that answers none at once must not spin.
-		if gap := waitFloor - time.Since(began); gap > 0 {
+		if gap := floor - time.Since(began); gap > 0 {
 			select {
 			case <-ctx.Done():
 				return none, ctx.Err()

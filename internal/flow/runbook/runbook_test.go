@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/server"
@@ -168,7 +169,7 @@ func TestRoutes(t *testing.T) {
 		{"/v1/runbook-runs/" + run.ID + "/stop", "", 403, "An agent cannot run runbook.stop. Ask the user to run it."},
 		{"/v1/runbook-runs/" + run.ID + "/steps/plan/done", `{"verdict":"done"}`, 200, `"current":"build"`},
 	} {
-		code, body := send(t, "POST", loop+c.path, c.body, server.AgentHeader, "claude s1")
+		code, body := send(t, "POST", loop+c.path, c.body, app.AgentHeader, "claude s1")
 		wait()
 		if code != c.code || !strings.Contains(body, c.has) {
 			t.Errorf("agent %s: %d %s", c.path, code, body)

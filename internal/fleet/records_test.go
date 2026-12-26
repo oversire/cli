@@ -305,6 +305,13 @@ func TestRecordsGivesPuts(t *testing.T) {
 	if err != nil || len(recs) != 1 || string(recs["X-1"]) != `{"key":"X-1"}` {
 		t.Fatalf("records = %v %v", recs, err)
 	}
+	// The log keeps the collection after a read. The map belongs to the caller, and a later write shows.
+	clear(recs)
+	mustApply(t, l, put("worktree-bindings", "X-3", 1000), put("worktree-bindings", "X-1", 500)) // X-1 is older
+	mustApply(t, l, fleet.StoreOp{Schema: 2, Collection: "worktree-bindings", ID: "X-1", Op: fleet.StoreDelete, HLC: hlc(3000, 0, "mac"), Device: "mac"})
+	if recs, err = l.Records("worktree-bindings"); err != nil || len(recs) != 1 || string(recs["X-3"]) != `{"key":"X-3"}` {
+		t.Fatalf("records after a read = %v %v", recs, err)
+	}
 }
 
 func TestApplyHeadIsTheLastSeq(t *testing.T) {

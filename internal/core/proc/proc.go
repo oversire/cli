@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os/exec"
 	"path/filepath"
@@ -49,6 +50,15 @@ func Output(ctx context.Context, dir string, env []string, exe string, args ...s
 		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(string(ee.Stderr)))
 	}
 	return strings.TrimSpace(string(out)), err
+}
+
+// Attached runs exe in dir with the given streams, for example those of a terminal, and waits. A nil stream is the
+// null device. An empty dir is the folder of this process. The end of ctx kills the child.
+func Attached(ctx context.Context, dir string, stdin io.Reader, stdout, stderr io.Writer, exe string, args ...string) error {
+	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd.Dir = dir
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+	return cmd.Run()
 }
 
 // Logged runs commands like Local and writes one line for each command: debug when it works, warn when it fails.

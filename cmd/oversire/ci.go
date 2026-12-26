@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
@@ -21,6 +20,7 @@ import (
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/core/gitremote"
+	"github.com/oversire/cli/internal/core/proc"
 	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/internal/tracker/work"
@@ -69,9 +69,6 @@ const (
 	defaultCILogs    = 40
 	defaultCITimeout = 30 * time.Minute
 )
-
-// ciStaleGrace is how long wait accepts stale answers before it exits with 3.
-var ciStaleGrace = 2 * time.Minute
 
 // ciStalePoll is the poll time of wait while the answers are stale.
 const ciStalePoll = 30 * time.Second
@@ -350,8 +347,7 @@ type gitDir struct {
 }
 
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).Output()
-	return strings.TrimSpace(string(out)), err
+	return proc.Output(ctx, "", nil, "git", append([]string{"-C", dir}, args...)...)
 }
 
 // Repo gives owner/name from the origin remote.
@@ -930,7 +926,7 @@ func (w *ciWaiter) run(ctx context.Context) error {
 			return w.finish(ctx, roll)
 		}
 		// An answer that comes at once must not spin.
-		if gap := waitFloor - time.Since(began); gap > 0 {
+		if gap := w.c.waits.floor - time.Since(began); gap > 0 {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
@@ -940,7 +936,7 @@ func (w *ciWaiter) run(ctx context.Context) error {
 	}
 }
 
-// checkStale gives exit 3 when the answers stay stale for ciStaleGrace.
+// checkStale gives exit 3 when the answers stay stale for waits.ciStale.
 func (w *ciWaiter) checkStale(r checks.CIRollup) error {
 	if !r.Stale {
 		w.staleSince = time.Time{}
@@ -949,7 +945,7 @@ func (w *ciWaiter) checkStale(r checks.CIRollup) error {
 	if w.staleSince.IsZero() {
 		w.staleSince = time.Now()
 	}
-	if time.Since(w.staleSince) >= ciStaleGrace {
+	if time.Since(w.staleSince) >= w.c.waits.ciStale {
 		return &exitError{exitCINoSource, errors.New("The daemon does not poll the CI, so the CI state is old. Run oversire status, or check CI on the web.")}
 	}
 	return nil

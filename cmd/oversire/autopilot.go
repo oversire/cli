@@ -80,12 +80,6 @@ var autopilotPauseForms = []*regexp.Regexp{
 
 const autopilotPauseSpecs = "1h|4h|1d|until 09:00|until tomorrow|until mon"
 
-// The wait for the yes of the user when an agent turns autopilot on. Tests set small values.
-var (
-	autopilotPoll    = 2 * time.Second
-	autopilotAskWait = 10 * time.Minute
-)
-
 // autopilotCall is one `oversire autopilot` call: its word, its flags and its arguments.
 type autopilotCall struct {
 	sub, name                      string
@@ -357,10 +351,10 @@ func (c *cli) autopilotOn(ctx context.Context, f *appFlags, target, a map[string
 
 // autopilotWait polls autopilot.get until the answer to the question of autopilotOn, or the end of the wait.
 func (c *cli) autopilotWait(ctx context.Context, f *appFlags, target map[string]any) error {
-	deadline := time.Now().Add(autopilotAskWait)
+	deadline := time.Now().Add(c.waits.autopilotAskWait)
 	for {
 		select {
-		case <-time.After(autopilotPoll):
+		case <-time.After(c.waits.autopilotPoll):
 		case <-ctx.Done():
 			return ctx.Err()
 		}

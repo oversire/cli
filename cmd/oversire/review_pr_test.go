@@ -15,7 +15,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/code/review"
@@ -44,10 +43,7 @@ type prDaemon struct {
 
 func newPRDaemon(t *testing.T, c *cli) *prDaemon {
 	t.Helper()
-	old := waitFloor
-	waitFloor = 5 * time.Millisecond
-	t.Cleanup(func() { waitFloor = old })
-	prSettle = 0
+	c.waits.prSettle = 0
 	d := &prDaemon{t: t, details: map[string]review.ReviewDetail{}, folded: map[string]review.ReviewDetail{}, updates: map[string]review.PRUpdate{}}
 	mux := http.NewServeMux()
 	fail := func(w http.ResponseWriter, code int, msg string) {

@@ -277,9 +277,7 @@ func TestVerifySlowDaemonRunsDirectly(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	setDaemonPort(t, c, srv.Listener.Addr().(*net.TCPAddr).Port)
-	saved := verifySubmitWait
-	verifySubmitWait = 50 * time.Millisecond
-	t.Cleanup(func() { verifySubmitWait = saved })
+	c.waits.verifySubmit = 50 * time.Millisecond
 	if err := c.verify(context.Background(), []string{"--", "sh", "-c", "echo hi"}); err != nil {
 		t.Fatal(err)
 	}

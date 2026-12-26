@@ -17,6 +17,7 @@ import (
 
 	agentdef "github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/agent/agentaccount"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/server"
@@ -384,7 +385,7 @@ func TestLevelsRouteActor(t *testing.T) {
 			api := accountAPI(nil, l, roster("mini", "mini", "mini", "mbp"), c.human)
 			var header []string
 			if c.agent != "" {
-				header = []string{server.AgentHeader, c.agent}
+				header = []string{app.AgentHeader, c.agent}
 			}
 			w := callRoutes(api, c.caller, "PUT", "/v1/agent-accounts/levels", `{"warnAt":60,"highAt":85,"via":"`+c.via+`"}`, header...)
 			got := l.take()
@@ -785,7 +786,7 @@ func TestDefsRoutesHumanOnly(t *testing.T) {
 	srv := f.serve(nil, loopback)
 	url := srv.URL + "/v1/agent-accounts/claude:btd"
 	doReq(t, "PUT", url, subscriptionDef)
-	if code, out := doReq(t, "DELETE", url, "", server.AgentHeader, "claude/s1"); code != 403 {
+	if code, out := doReq(t, "DELETE", url, "", app.AgentHeader, "claude/s1"); code != 403 {
 		t.Fatalf("delete by an agent = %d %s", code, out)
 	}
 	rec, _ := json.Marshal(agentdef.AgentDef{Name: "a", CLI: "claude", Account: "claude:btd", Env: []agentdef.AgentEnvVar{}, UpdatedAt: t0})
@@ -802,13 +803,13 @@ func TestDefsRoutesHumanOnly(t *testing.T) {
 func TestAccountPutAllFieldsByAgent(t *testing.T) {
 	f := newAccountDefs(t)
 	url := f.serve(nil, loopback).URL + "/v1/agent-accounts/claude:btd"
-	if code, out := doReq(t, "PUT", url, subscriptionDef, server.AgentHeader, "claude/s1"); code != 200 {
+	if code, out := doReq(t, "PUT", url, subscriptionDef, app.AgentHeader, "claude/s1"); code != 200 {
 		t.Fatalf("create = %d %s", code, out)
 	}
 	f.ledger.take()
 	body := `{"harness":"claude","provider":"zai","login":"api_key","secretKey":"ANTHROPIC_AUTH_TOKEN","baseUrl":"https://proxy.example.com/api","label":"BTD",
 		"models":{"opus":"m"},"region":"us","machines":["mini"],"env":[{"key":"A","value":"1","secret":false}]}`
-	if code, out := doReq(t, "PUT", url, body, server.AgentHeader, "claude/s1"); code != 200 {
+	if code, out := doReq(t, "PUT", url, body, app.AgentHeader, "claude/s1"); code != 200 {
 		t.Fatalf("put = %d %s", code, out)
 	}
 	got := f.ledger.take()
@@ -834,14 +835,14 @@ func TestDefsRoutesForwardOnMember(t *testing.T) {
 	home := f.serve(nil, daemonOf("mba"))
 	fwd := server.NewForward(forwardHome{base: home.URL}, &http.Client{Timeout: 5 * time.Second})
 	member := f.serve(fwd, loopback).URL + "/v1/agent-accounts"
-	if code, out := doReq(t, "PUT", member+"/claude:btd", subscriptionDef, server.AgentHeader, "claude/s1"); code != 200 {
+	if code, out := doReq(t, "PUT", member+"/claude:btd", subscriptionDef, app.AgentHeader, "claude/s1"); code != 200 {
 		t.Fatalf("put = %d %s", code, out)
 	}
 	got := f.ledger.take()
 	if len(got) != 1 || got[0].ActorType != event.ActorAgent || got[0].Via != "cli@mba" {
 		t.Fatalf("rows = %+v", got)
 	}
-	if code, _ := doReq(t, "DELETE", member+"/claude:btd", "", server.AgentHeader, "claude/s1"); code != 403 {
+	if code, _ := doReq(t, "DELETE", member+"/claude:btd", "", app.AgentHeader, "claude/s1"); code != 403 {
 		t.Fatalf("delete by an agent = %d", code)
 	}
 	// The limits routes work on a member too.

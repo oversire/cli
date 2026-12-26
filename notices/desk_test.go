@@ -14,6 +14,7 @@ import (
 
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/fleet"
@@ -340,7 +341,7 @@ func TestNoticePress(t *testing.T) {
 		header     []string
 		want       int
 	}{
-		{name: "an agent", by: shim, id: "need:A-1", button: "approve", header: []string{webserver.AgentHeader, "claude s-1"}, want: 403},
+		{name: "an agent", by: shim, id: "need:A-1", button: "approve", header: []string{app.AgentHeader, "claude s-1"}, want: 403},
 		{name: "a daemon", by: daemon, id: "need:A-1", button: "approve", want: 403},
 		{name: "a closed notice", by: shim, id: "need:Z-9", button: "approve", want: 409},
 		{name: "a button that opens a page", by: shim, id: "need:A-1", button: "open", want: 400},

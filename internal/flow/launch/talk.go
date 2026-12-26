@@ -233,14 +233,8 @@ func (d *Desk) KeyOf(s session.DaemonSession) string {
 			}
 		}
 	}
-	best, dir := "", ""
-	for _, b := range d.o.Bindings.All() {
-		if b.Mode != binding.WorktreeParent && strings.EqualFold(b.Machine, s.Machine) && inside(s.Cwd, b.Dir()) && len(b.Dir()) > len(dir) {
-			best, dir = b.Key, b.Dir()
-		}
-	}
-	if best != "" {
-		return best
+	if b, ok := d.o.Bindings.On(s.Machine, s.Cwd); ok {
+		return b.Key
 	}
 	s.Key = ""
 	name, _ := session.ItemOf(s)

@@ -302,7 +302,7 @@ func TestExportRoute(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/v1/artifacts/ui-preview/export", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		if agent != "" {
-			req.Header.Set(webserver.AgentHeader, agent)
+			req.Header.Set(app.AgentHeader, agent)
 		}
 		v1Mux(e).ServeHTTP(w, req)
 		return w

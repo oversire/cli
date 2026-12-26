@@ -13,6 +13,7 @@ import (
 	"time"
 
 	agentdef "github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/server"
@@ -108,7 +109,7 @@ func TestDeleteCardHumanOnly(t *testing.T) {
 	book, _ := newPriceBook(t)
 	srv := priceServer(t, book, nil, "mbp")
 	doReq(t, "PUT", srv.URL+"/v1/prices/cards/zai", zaiBody)
-	if code, _ := doReq(t, "DELETE", srv.URL+"/v1/prices/cards/zai", "", server.AgentHeader, "claude/s1"); code != 403 {
+	if code, _ := doReq(t, "DELETE", srv.URL+"/v1/prices/cards/zai", "", app.AgentHeader, "claude/s1"); code != 403 {
 		t.Fatalf("agent %d", code)
 	}
 	if code, _ := doReq(t, "DELETE", srv.URL+"/v1/prices/cards/zai", ""); code != 204 {
@@ -119,7 +120,7 @@ func TestDeleteCardHumanOnly(t *testing.T) {
 func TestPutCardAgentAllowed(t *testing.T) {
 	book, rows := newPriceBook(t)
 	srv := priceServer(t, book, nil, "mbp")
-	if code, body := doReq(t, "PUT", srv.URL+"/v1/prices/cards/zai", zaiBody, server.AgentHeader, "claude/s1"); code != 200 {
+	if code, body := doReq(t, "PUT", srv.URL+"/v1/prices/cards/zai", zaiBody, app.AgentHeader, "claude/s1"); code != 200 {
 		t.Fatalf("%d %s", code, body)
 	}
 	got := rows.take()

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"net"
-	"os/exec"
 	"runtime"
 	"slices"
 	"strconv"
@@ -15,6 +14,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/vendors"
 )
 
@@ -38,13 +38,16 @@ retention sets how many hours the cloud keeps the events, 1 to 720.
 Only a person runs login, logout, on, off and hooks repair, on the home machine. An agent cannot run them.
 Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or the daemon is not ready.`
 
-// openBrowser opens a URL in the browser of the person. Tests swap it.
-var openBrowser = func(ctx context.Context, url string) error {
+// openURL opens a URL in the browser of the person. c.browse is the seam of the tests.
+func (c *cli) openURL(ctx context.Context, url string) error {
+	if c.browse != nil {
+		return c.browse(url)
+	}
 	name := "xdg-open"
 	if runtime.GOOS == "darwin" {
 		name = "open"
 	}
-	return exec.CommandContext(ctx, name, url).Run()
+	return proc.Attached(ctx, "", nil, nil, nil, name, url)
 }
 
 // cloud runs `oversire cloud status|login|logout|on|off|hooks|retention`.
@@ -181,7 +184,7 @@ func (c *cli) cloudLogin(ctx context.Context, args []string) error {
 	}
 	console := base + "/console"
 	if *open {
-		if err := openBrowser(ctx, console); err != nil {
+		if err := c.openURL(ctx, console); err != nil {
 			fmt.Fprintf(c.stderr(), "The browser did not open. Open %s yourself.\n", console)
 		}
 	}

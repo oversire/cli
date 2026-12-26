@@ -17,6 +17,7 @@ import (
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/checks/verify"
 	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/flow/conduct"
 	"github.com/oversire/cli/internal/flow/pace"
@@ -248,10 +249,8 @@ func TestWorkerBriefPrintsTheSections(t *testing.T) {
 }
 
 func TestWorkerWaitKeepsAFloorBetweenNoneAnswers(t *testing.T) {
-	old := waitFloor
-	waitFloor = 100 * time.Millisecond
-	t.Cleanup(func() { waitFloor = old })
 	c, _, _ := testCLI(t, "")
+	c.waits.floor = 100 * time.Millisecond
 	d := &waitDaemon{waits: []worker.WakeReason{worker.WakeNone}}
 	fakeDaemon(t, c, d)
 	err := c.worker(context.Background(), []string{"wait", "OVERSIRE-12", "--timeout", "450ms"})
@@ -350,7 +349,7 @@ type recorder struct {
 func (r *recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	var body map[string]any
 	_ = json.NewDecoder(req.Body).Decode(&body)
-	c := call{req.Method, req.URL.Path, req.URL.RawQuery, body, req.Header.Get(webserver.AgentHeader)}
+	c := call{req.Method, req.URL.Path, req.URL.RawQuery, body, req.Header.Get(app.AgentHeader)}
 	r.mu.Lock()
 	r.calls = append(r.calls, c)
 	runs, answer := r.runs, r.answer

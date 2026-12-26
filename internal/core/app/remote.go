@@ -8,6 +8,24 @@ import (
 // ForwardedHeader marks a request that a member daemon sent to home.
 const ForwardedHeader = "X-OverSire-Forwarded"
 
+// CloseRevoked is the WebSocket close code for a revoked credential. CloudSource reads it as unauthorized.
+const CloseRevoked = 4001
+
+// What the client reads. A new one replaces the old one. A topic is item/<KEY> (the item or its parent),
+// session/<id>, project/<KEY>, machine/<name>, kind/<kind>, kind/<domain>.* or kind/*. A bad topic closes the
+// socket with 1008.
+//
+//contract:stream
+type FeedSub struct {
+	Sub []string `json:"sub" contract:"maxItems=200"`
+	// Start after this row. Absent: start at the head.
+	After *int64 `json:"after,omitempty" contract:"minimum=0"` // nil: the head
+	// The epoch of after.
+	Epoch string `json:"epoch,omitempty"`
+	// The client wants state frames.
+	State bool `json:"state,omitempty"`
+}
+
 // ErrDown is the error of a call to a different machine that got no answer. It wraps the cause.
 var ErrDown = errors.New("does not answer")
 

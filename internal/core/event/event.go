@@ -146,6 +146,21 @@ type EventPage struct {
 	More bool  `json:"more"`
 }
 
+// The body of POST /v1/events.
+//
+//contract:event
+type EventAppend struct {
+	Events []EventDraft `json:"events" contract:"maxItems=500"`
+}
+
+// The answer of POST /v1/events. accepted counts the new rows; a repeat id is not new.
+//
+//contract:event
+type EventAppendResult struct {
+	Accepted int   `json:"accepted" contract:"minimum=0"`
+	Head     int64 `json:"head" contract:"minimum=0"`
+}
+
 // Any thing that an event or an AI task names.
 //
 // Go-only: Ref stays raw, because the runner only makes item subjects.

@@ -15,16 +15,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/cli/ticket"
 	"github.com/oversire/cli/internal/code/review"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/flow/orders"
 	"github.com/oversire/cli/internal/flow/worker"
-	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
 )
 
 // daemonClient calls the loopback API of the local daemon, or the paired daemon of a CLI in client mode.
@@ -92,7 +90,7 @@ var clientTransport = func() http.RoundTripper { //nolint:gochecknoglobals // on
 func (d daemonClient) authorize(req *http.Request) {
 	obs.Inject(req.Context(), req.Header)
 	if d.agent != "" {
-		req.Header.Set(webserver.AgentHeader, d.agent)
+		req.Header.Set(app.AgentHeader, d.agent)
 	}
 	if d.token != "" {
 		req.Header.Set("Authorization", "Bearer "+d.token)
@@ -256,13 +254,13 @@ func (d daemonClient) Worker(ctx context.Context, key string) (worker.Record, er
 	return r, err
 }
 
-// AppendEvents posts rows to POST /v1/events, at most events.MaxAppend in one call.
-func (d daemonClient) AppendEvents(ctx context.Context, rows []event.Draft) (wire.EventAppendResult, error) {
-	var sum wire.EventAppendResult
+// AppendEvents posts rows to POST /v1/events, at most event.MaxAppend in one call.
+func (d daemonClient) AppendEvents(ctx context.Context, rows []event.Draft) (event.EventAppendResult, error) {
+	var sum event.EventAppendResult
 	for len(rows) > 0 {
-		n := min(len(rows), events.MaxAppend)
-		var r wire.EventAppendResult
-		if err := d.call(ctx, http.MethodPost, "/v1/events", wire.EventAppend{Events: rows[:n]}, &r); err != nil {
+		n := min(len(rows), event.MaxAppend)
+		var r event.EventAppendResult
+		if err := d.call(ctx, http.MethodPost, "/v1/events", event.EventAppend{Events: rows[:n]}, &r); err != nil {
 			return sum, err
 		}
 		sum.Accepted += r.Accepted

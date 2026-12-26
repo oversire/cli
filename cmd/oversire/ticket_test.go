@@ -22,7 +22,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/cli/ticket"
@@ -39,7 +38,6 @@ import (
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/internal/vendors"
-	"github.com/oversire/cli/wire"
 )
 
 // TestSkillCommandsExist fails when the skill body names an oversire command that the CLI does not have.
@@ -372,10 +370,10 @@ func TestTicketAppliedPosts(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		var body wire.EventAppend
+		var body event.EventAppend
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		got = append(got, body.Events...)
-		_ = json.NewEncoder(w).Encode(wire.EventAppendResult{Accepted: len(body.Events), Head: 9})
+		_ = json.NewEncoder(w).Encode(event.EventAppendResult{Accepted: len(body.Events), Head: 9})
 	}))
 	f := filepath.Join(t.TempDir(), "applied.json")
 	_ = os.WriteFile(f, []byte(`[{"item":"TREBI-12","summary":"Merged into TREBI-10","payload":{"kind":"merge"}},
@@ -413,7 +411,7 @@ func TestTicketAppliedSpoolsWhenNoDaemon(t *testing.T) {
 	if !strings.Contains(out.String(), "2 event rows wait in the spool") {
 		t.Fatal(out)
 	}
-	raw, err := os.ReadFile(events.SpoolPath(dataDir))
+	raw, err := os.ReadFile(event.SpoolPath(dataDir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,7 +429,7 @@ func TestTicketAppliedSpoolsWhenNoDaemon(t *testing.T) {
 		}
 	}
 	store := eventstest.Open(t, nil)
-	if n, err := events.NewSpool(events.SpoolPath(dataDir)).Drain(context.Background(), store); n != 2 || err != nil {
+	if n, err := event.NewSpool(event.SpoolPath(dataDir)).Drain(context.Background(), store); n != 2 || err != nil {
 		t.Fatal(n, err)
 	}
 }
@@ -452,7 +450,7 @@ func TestTicketAppliedDoesNotSpoolARefusal(t *testing.T) {
 	if err := c.ticket([]string{"applied", "groom", "--file", f, "--session", "s1"}); err == nil {
 		t.Fatal("want an error")
 	}
-	if _, err := os.Stat(events.SpoolPath(dataDir)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(event.SpoolPath(dataDir)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("a refusal was spooled", err)
 	}
 }

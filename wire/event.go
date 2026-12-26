@@ -56,20 +56,11 @@ type EventQuery = event.EventQuery
 // EventPage is the answer of GET /v1/items/{key}/events.
 type EventPage = event.EventPage
 
-// The body of POST /v1/events.
-//
-//contract:event
-type EventAppend struct {
-	Events []EventDraft `json:"events" contract:"maxItems=500"`
-}
-
-// The answer of POST /v1/events. accepted counts the new rows; a repeat id is not new.
-//
-//contract:event
-type EventAppendResult struct {
-	Accepted int   `json:"accepted" contract:"minimum=0"`
-	Head     int64 `json:"head" contract:"minimum=0"`
-}
+// The body and the answer of POST /v1/events.
+type (
+	EventAppend       = event.EventAppend
+	EventAppendResult = event.EventAppendResult
+)
 
 // ItemLink is the parent of an item, from the tracker.
 type ItemLink = source.ItemLink

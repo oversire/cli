@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/hub"
+	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/cli/service"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/secret"
@@ -25,7 +27,6 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	waitFloor = 5 * time.Millisecond // short waits between the polls of the worker commands
 	for _, k := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "PI_SESSION_ID", "OMP_BASH_SESSION", "OVERSIRE_SESSION"} {
 		os.Unsetenv(k)
 	}
@@ -63,6 +64,8 @@ func testCLI(t *testing.T, stdin string) (*cli, *bytes.Buffer, *noRun) {
 	paths := config.Paths{Dir: dir}
 	run := &noRun{}
 	out := &bytes.Buffer{}
+	short := defaultWaits()
+	short.floor = 5 * time.Millisecond // short waits between the polls of the worker commands
 	return &cli{
 		paths: paths, in: strings.NewReader(stdin), out: out,
 		log:         slog.New(slog.DiscardHandler),
@@ -70,9 +73,12 @@ func testCLI(t *testing.T, stdin string) (*cli, *bytes.Buffer, *noRun) {
 		clientStore: secret.New(run, "windows", secret.Client, filepath.Join(dir, "client.token"), nil),
 		service:     service.NewManager("linux", dir, 1000, "/bin/oversire", run),
 		exe:         "/bin/oversire",
+		waits:       short,
 		getenv:      func(string) string { return "" },
 		// No test reaches the Orca of the user.
 		findOrca: func() (string, bool) { return filepath.Join(dir, "no-orca"), false },
+		newPeer:  func(hc *http.Client) fleet.Remote { return peer.New(hc) },
+		hubPair:  hub.Pair,
 	}, out, run
 }
 

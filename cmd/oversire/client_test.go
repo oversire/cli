@@ -169,10 +169,9 @@ func pairByCode(t *testing.T, c *cli, ft *fakeTarget) clientLink {
 }
 
 func TestClientPairByRequest(t *testing.T) {
-	defer func(e, m time.Duration) { clientPollEvery, clientPollMax = e, m }(clientPollEvery, clientPollMax)
-	clientPollEvery = 10 * time.Millisecond
 	ft := newFakeTarget(t)
 	c, out := clientCLI(t, "")
+	c.waits.clientPoll = 10 * time.Millisecond
 	go func() {
 		id := <-ft.requests
 		_ = ft.joins.Decide(id, true)
@@ -202,13 +201,14 @@ func TestClientPairByRequest(t *testing.T) {
 
 	// A denied request.
 	c2, _ := clientCLI(t, "")
+	c2.waits.clientPoll = 10 * time.Millisecond
 	go func() { _ = ft.joins.Decide(<-ft.requests, false) }()
 	if err := c2.client(context.Background(), []string{"pair", ft.srv.URL}); err == nil || err.Error() != "mbp denied the request." {
 		t.Fatal(err)
 	}
 	// No decision in time.
-	clientPollMax = 30 * time.Millisecond
 	c3, _ := clientCLI(t, "")
+	c3.waits.clientPoll, c3.waits.clientPollMax = 10*time.Millisecond, 30*time.Millisecond
 	go func() { <-ft.requests }()
 	if err := c3.client(context.Background(), []string{"pair", ft.srv.URL}); err == nil || err.Error() != "The request expired. Try again." {
 		t.Fatal(err)

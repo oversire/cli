@@ -11,7 +11,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/session"
 )
 
@@ -36,7 +36,7 @@ func (c *cli) why(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var page server.TracePage
+	var page obs.TracePage
 	if err := d.call(ctx, http.MethodGet, "/v1/traces/"+strings.ToLower(pos[0]), nil, &page); err != nil {
 		if errors.Is(err, session.ErrNoDaemon) {
 			return &exitError{3, err}
@@ -60,7 +60,7 @@ func (c *cli) why(ctx context.Context, args []string) error {
 	return c.printTrace(page)
 }
 
-func (c *cli) printTrace(page server.TracePage) error {
+func (c *cli) printTrace(page obs.TracePage) error {
 	fmt.Fprintf(c.out, "trace %s\n", page.Trace)
 	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "TIME\tSIGNAL\tSOURCE\tTEXT\tCAUSE")

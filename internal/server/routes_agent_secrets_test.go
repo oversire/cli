@@ -366,7 +366,7 @@ func TestSetSecretHumanOnly(t *testing.T) {
 	} {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest(c.method, c.path, strings.NewReader(`{"value":"x"}`))
-		r.Header.Set(server.AgentHeader, "claude/s1")
+		r.Header.Set(app.AgentHeader, "claude/s1")
 		f.handler(loopback).ServeHTTP(w, r)
 		if w.Code != 403 {
 			t.Errorf("%s %s = %d %s", c.method, c.path, w.Code, w.Body)
@@ -400,7 +400,7 @@ func TestSetSecretForwardedFromAMember(t *testing.T) {
 	if r := *f.events; len(r) != 1 || r[0].Via != "cli@mba" {
 		t.Fatalf("rows = %+v", r)
 	}
-	if w := do(map[string]string{server.ForwardedHeader: "1", server.ViaHeader: "cli@mba", server.AgentHeader: "claude/s1"}); w.Code != 403 {
+	if w := do(map[string]string{server.ForwardedHeader: "1", server.ViaHeader: "cli@mba", app.AgentHeader: "claude/s1"}); w.Code != 403 {
 		t.Fatalf("forwarded agent = %d", w.Code)
 	}
 }

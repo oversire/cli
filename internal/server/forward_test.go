@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/server"
 )
@@ -164,7 +165,7 @@ func TestForwardCopiesAgentHeader(t *testing.T) {
 		}))
 		req, _ := http.NewRequest("PUT", srv.URL+"/v1/agents/x", strings.NewReader("{}"))
 		if c.agent != "" {
-			req.Header.Set(server.AgentHeader, c.agent)
+			req.Header.Set(app.AgentHeader, c.agent)
 		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -176,8 +177,8 @@ func TestForwardCopiesAgentHeader(t *testing.T) {
 			t.Fatalf("%s: %d requests", c.name, len(s.reqs))
 		}
 		h := s.reqs[0].Header
-		if h.Get(server.AgentHeader) != c.wantName || h.Get(server.ViaHeader) != c.wantVia {
-			t.Errorf("%s: agent %q via %q", c.name, h.Get(server.AgentHeader), h.Get(server.ViaHeader))
+		if h.Get(app.AgentHeader) != c.wantName || h.Get(server.ViaHeader) != c.wantVia {
+			t.Errorf("%s: agent %q via %q", c.name, h.Get(app.AgentHeader), h.Get(server.ViaHeader))
 		}
 	}
 }

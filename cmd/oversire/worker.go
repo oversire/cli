@@ -103,9 +103,6 @@ func heldMessage(h pace.PaceHold, now time.Time) string {
 	return "Held by the pace: " + strings.TrimSuffix(h.Text, ".") + ". " + again
 }
 
-// waitFloor is the least time between two wait calls that answer none.
-var waitFloor = time.Second
-
 // The longest timeout of worker wait. A Bash call of an agent stops after 10 min.
 const (
 	defaultWaitTimeout = 8 * time.Minute
@@ -343,7 +340,7 @@ func (c *cli) waitRemote(ctx context.Context, d daemonClient, run, key, machine 
 		select {
 		case <-ctx.Done():
 			return waited{}, ctx.Err()
-		case <-time.After(min(waitFloor, left)):
+		case <-time.After(min(c.waits.floor, left)):
 		}
 	}
 }
@@ -365,7 +362,7 @@ func (c *cli) waitOne(ctx context.Context, d daemonClient, ref, reader string, d
 			return last, nil
 		}
 		// A call that answers none at once must not spin.
-		if gap := waitFloor - time.Since(began); gap > 0 {
+		if gap := c.waits.floor - time.Since(began); gap > 0 {
 			select {
 			case <-ctx.Done():
 				return worker.Wake{}, ctx.Err()

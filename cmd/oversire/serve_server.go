@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/notify"
 	"github.com/oversire/cli/internal/session"
@@ -16,7 +17,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/agent/accountimport"
 	"github.com/oversire/cli/internal/notify/alerts"
@@ -59,7 +59,7 @@ func (c *cli) buildServer(ctx context.Context, p *parts) error {
 		srv.Handle(webserver.TraceRoute(c.logBook, rows.Log()))
 	}
 	// The drain publishes to srv, so it comes after srv.
-	eventSpool := events.NewSpool(events.SpoolPath(data))
+	eventSpool := event.NewSpool(event.SpoolPath(data))
 	if n, err := eventSpool.Drain(ctx, rows); err != nil {
 		c.log.Warn("events: spool", "err", err)
 	} else if n > 0 {

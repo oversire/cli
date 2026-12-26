@@ -12,6 +12,7 @@ import (
 
 	agentdef "github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/agent/accountimport"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/server"
 )
 
@@ -50,7 +51,7 @@ func runImport(t *testing.T, agentHeader string, in agentdef.AgentAccountImportR
 	body, _ := json.Marshal(in)
 	var header []string
 	if agentHeader != "" {
-		header = []string{server.AgentHeader, agentHeader}
+		header = []string{app.AgentHeader, agentHeader}
 	}
 	w := callRoutes(server.AgentImportRoutes(imp), loopback, "POST", "/v1/agent-accounts/import", string(body), header...)
 	return w.Code, w.Body.Bytes(), calls

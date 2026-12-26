@@ -22,8 +22,6 @@ const (
 	// DefaultLimit and MaxLimit bound one page of rows.
 	DefaultLimit = 500
 	MaxLimit     = 1000
-	// MaxAppend is the most drafts in one POST /v1/events.
-	MaxAppend = 500
 )
 
 // A schema step also runs on a file that the move made. Such a file has the tables, so each statement says IF NOT EXISTS.

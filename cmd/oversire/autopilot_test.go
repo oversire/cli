@@ -333,8 +333,7 @@ func TestAutopilotOnWaitsForTheConfirm(t *testing.T) {
 		}
 		return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "asks.", Data: json.RawMessage(data)}
 	}
-	autopilotPoll, autopilotAskWait = 2*time.Millisecond, time.Second
-	t.Cleanup(func() { autopilotPoll, autopilotAskWait = 2*time.Second, 10*time.Minute })
+	c.waits.autopilotPoll, c.waits.autopilotAskWait = 2*time.Millisecond, time.Second
 	if err := c.dispatch(context.Background(), []string{"autopilot", "on", "--project", "oversire"}); err != nil {
 		t.Fatal(err)
 	}
@@ -368,8 +367,7 @@ func TestAutopilotOnDeclined(t *testing.T) {
 		}
 		return coreapp.AppCallResult{ID: call.ID, Status: coreapp.AppCallOK, Summary: "asks.", Data: json.RawMessage(data)}
 	}
-	autopilotPoll, autopilotAskWait = 2*time.Millisecond, time.Second
-	t.Cleanup(func() { autopilotPoll, autopilotAskWait = 2*time.Second, 10*time.Minute })
+	c.waits.autopilotPoll, c.waits.autopilotAskWait = 2*time.Millisecond, time.Second
 	err := c.dispatch(context.Background(), []string{"autopilot", "on", "--project", "oversire"})
 	if exitCode(err) != 1 || !strings.Contains(err.Error(), "You said no in OverSire.") {
 		t.Fatal(err)
@@ -383,8 +381,7 @@ func TestAutopilotOnAskTimesOut(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
 	answerWith(app, coreapp.AppCallOK, "asks.", autopilotFixture(t, "autopilot-status/asks.json"))
-	autopilotPoll, autopilotAskWait = 2*time.Millisecond, 30*time.Millisecond
-	t.Cleanup(func() { autopilotPoll, autopilotAskWait = 2*time.Second, 10*time.Minute })
+	c.waits.autopilotPoll, c.waits.autopilotAskWait = 2*time.Millisecond, 30*time.Millisecond
 	err := c.dispatch(context.Background(), []string{"autopilot", "on", "--project", "oversire"})
 	if exitCode(err) != 1 || !strings.Contains(err.Error(), "No answer yet. The question stays open in OverSire. Run oversire autopilot to see the state.") {
 		t.Fatal(err)

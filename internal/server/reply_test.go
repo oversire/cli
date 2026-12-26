@@ -155,7 +155,7 @@ func TestHumanOnlyRefusesAgentHeader(t *testing.T) {
 	ran := 0
 	h := HumanOnly("only a person", func(w http.ResponseWriter, _ *http.Request) { ran++ })
 	req := httptest.NewRequest("DELETE", "/", nil)
-	req.Header.Set(AgentHeader, "claude/s1")
+	req.Header.Set(app.AgentHeader, "claude/s1")
 	rec := httptest.NewRecorder()
 	h(rec, req)
 	if rec.Code != 403 || ran != 0 || rec.Body.String() != "{\"error\":\"only a person\"}\n" {
@@ -247,7 +247,7 @@ func TestWhoCalls(t *testing.T) {
 		want   event.Actor
 	}{
 		{"cli", Caller{Loopback: true}, nil, event.Actor{Type: event.ActorHuman, Via: "cli", Machine: "mbp"}},
-		{"cli of an agent", Caller{Loopback: true}, map[string]string{AgentHeader: "claude/s1"},
+		{"cli of an agent", Caller{Loopback: true}, map[string]string{app.AgentHeader: "claude/s1"},
 			event.Actor{Type: event.ActorAgent, Name: "claude/s1", Via: "cli", Machine: "mbp"}},
 		{"app", Caller{DeviceID: "d2", Kind: "app", Machine: "mini"}, nil, event.Actor{Type: event.ActorHuman, Via: "app@mini", Machine: "mini"}},
 		{"forwarded cli", daemon, map[string]string{ForwardedHeader: "1", ViaHeader: "cli@mba"}, event.Actor{Type: event.ActorHuman, Via: "cli@mba", Machine: "mba"}},
@@ -266,7 +266,7 @@ func TestWhoCalls(t *testing.T) {
 func TestWhoCallsNamesTheCLIClient(t *testing.T) {
 	cli := Caller{DeviceID: "d3", Name: "oversire CLI on mba", Kind: kindCLI, Machine: "mba"}
 	req := httptest.NewRequest("POST", "/", nil)
-	req.Header.Set(AgentHeader, "claude/s9")
+	req.Header.Set(app.AgentHeader, "claude/s9")
 	got := WhoCalls(req.WithContext(WithCaller(req.Context(), cli)), "mbp")
 	want := event.Actor{Type: event.ActorAgent, Name: "claude/s9", Via: "cli@mba", Machine: "mba"}
 	if got != want {

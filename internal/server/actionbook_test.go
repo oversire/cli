@@ -54,7 +54,7 @@ type actionHome struct {
 func (h *actionHome) RoundTrip(r *http.Request) (*http.Response, error) {
 	body, _ := io.ReadAll(r.Body)
 	h.sent = append(h.sent, strings.Join([]string{r.Method, r.URL.Path, r.Header.Get("Content-Type"), r.Header.Get("Authorization"),
-		r.Header.Get(server.ForwardedHeader), r.Header.Get(server.ViaHeader), r.Header.Get(server.AgentHeader), string(body)}, "|"))
+		r.Header.Get(server.ForwardedHeader), r.Header.Get(server.ViaHeader), r.Header.Get(app.AgentHeader), string(body)}, "|"))
 	if h.answer != nil {
 		return h.answer(r)
 	}

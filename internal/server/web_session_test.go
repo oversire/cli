@@ -22,6 +22,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/obs"
@@ -321,7 +322,7 @@ func TestPairCodes(t *testing.T) {
 				"Origin", loopHost, server.CSRFHeader, "1"), http.StatusConflict)
 		}},
 		{"only-the-home-person-makes-a-code", func(h *home) {
-			h.want(h.send(loopHost, http.MethodPost, "/v1/web/codes", "{}", server.AgentHeader, "claude"), http.StatusForbidden)
+			h.want(h.send(loopHost, http.MethodPost, "/v1/web/codes", "{}", app.AgentHeader, "claude"), http.StatusForbidden)
 			full := h.pair(fleet.WebFull)
 			h.want(h.page(full.token, http.MethodPost, "/v1/web/codes", "{}"), http.StatusNotFound)
 			h.want(h.page("", http.MethodPost, "/v1/web/codes", "{}"), http.StatusNotFound)
@@ -392,7 +393,7 @@ func TestWebSession(t *testing.T) {
 		{"access-change", func(h *home) {
 			one, other := h.pair(fleet.WebFull), h.pair(fleet.WebFull)
 			path := "/v1/web/devices/" + one.id
-			h.want(h.send(loopHost, http.MethodPut, path, `{"access":"answer"}`, server.AgentHeader, "claude"), http.StatusForbidden)
+			h.want(h.send(loopHost, http.MethodPut, path, `{"access":"answer"}`, app.AgentHeader, "claude"), http.StatusForbidden)
 			h.want(h.send(loopHost, http.MethodPut, path, `{"access":"root"}`), http.StatusBadRequest)
 			h.want(h.send(loopHost, http.MethodPut, "/v1/web/devices/NONE", `{"access":"answer"}`), http.StatusNotFound)
 			h.want(h.page(other.token, http.MethodPut, path, `{"access":"answer"}`), http.StatusOK)
@@ -611,7 +612,7 @@ func closed(t *testing.T, conn *websocket.Conn) {
 	for err == nil {
 		_, _, err = conn.Read(ctx)
 	}
-	if websocket.CloseStatus(err) != server.CloseRevoked {
+	if websocket.CloseStatus(err) != app.CloseRevoked {
 		t.Error(err)
 	}
 }
@@ -682,7 +683,7 @@ func TestRevokeClosesSockets(t *testing.T) {
 						h.srv.DropBrowsers()
 					}
 					ok, code := alive(t, h.socket(ts.URL, path, one.token))
-					if stale := path != "/v1/connect"; ok == stale || stale && code != server.CloseRevoked {
+					if stale := path != "/v1/connect"; ok == stale || stale && code != app.CloseRevoked {
 						t.Fatal(path, ok, code)
 					}
 				}
@@ -983,7 +984,7 @@ func TestHTTPSSet(t *testing.T) {
 		}},
 		{"only-a-person-on-the-machine", func(h *home) {
 			full, answer := h.pair(fleet.WebFull), h.pair(fleet.WebAnswer)
-			h.want(h.setHTTPS(true, server.AgentHeader, "claude"), http.StatusForbidden)
+			h.want(h.setHTTPS(true, app.AgentHeader, "claude"), http.StatusForbidden)
 			for _, b := range []browser{full, answer} {
 				// The path has a GET route on the tailnet, and no PUT route.
 				h.want(h.page(b.token, http.MethodPut, "/v1/web/https", `{"on":true}`), http.StatusMethodNotAllowed)

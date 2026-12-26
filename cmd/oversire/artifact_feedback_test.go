@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/oversire/cli/internal/artifact"
 )
@@ -90,9 +89,6 @@ func feedbackDaemon(t *testing.T, c *cli, calls *[]string, empty bool, waits ...
 // message. An empty page, or a daemon that does not answer, gets another call. At the timeout it prints a line and
 // exits 5. A refusal of the daemon keeps its exit code. A bad timeout or a missing artifact is exit 2 with no call.
 func TestArtifactFeedbackWait(t *testing.T) {
-	old := waitFloor
-	waitFloor = 5 * time.Millisecond
-	t.Cleanup(func() { waitFloor = old })
 	for _, tc := range []struct {
 		name  string
 		env   map[string]string

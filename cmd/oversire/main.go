@@ -21,7 +21,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/adapter/orca"
+	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/cli/selfupdate"
 	"github.com/oversire/cli/internal/cli/service"
 	"github.com/oversire/cli/internal/core/config"
@@ -30,6 +32,7 @@ import (
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session/hooks"
+	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/migrate"
 )
 
@@ -179,6 +182,24 @@ func (e *exitError) Unwrap() error { return e.err }
 // errSilent ends the program without a message. The command printed its own.
 var errSilent = errors.New("")
 
+// waits are the poll times of the commands. newCLI sets defaultWaits, and a test makes them short.
+type waits struct {
+	floor            time.Duration // the least time between two wait calls that answer none
+	ciStale          time.Duration // how long ci wait accepts stale answers before it exits with 3
+	prSettle         time.Duration // how long review merge waits for the first CI run of a PR
+	clientPoll       time.Duration // between two reads of a pair request
+	clientPollMax    time.Duration // the longest wait for the approval of a pair request
+	verifySubmit     time.Duration // the wait for the POST of a run: the daemon makes the key and the test map first
+	autopilotPoll    time.Duration // between two reads while autopilot waits for a yes
+	autopilotAskWait time.Duration // the longest wait for that yes
+}
+
+func defaultWaits() waits {
+	return waits{floor: time.Second, ciStale: 2 * time.Minute, prSettle: time.Minute, clientPoll: time.Second,
+		clientPollMax: 5 * time.Minute, verifySubmit: 2 * time.Minute, autopilotPoll: 2 * time.Second,
+		autopilotAskWait: 10 * time.Minute}
+}
+
 type cli struct {
 	paths   config.Paths
 	in      io.Reader
@@ -212,7 +233,11 @@ type cli struct {
 	apps    []string                                                              // the places of OverSire.app; nil is the Applications folders
 	bundle  bundleRunner                                                          // runs the binary of the app; nil is proc.Local
 
+	waits    waits
 	findOrca func() (string, bool) // finds the Orca CLI of this machine; newCLI sets it from orca.FindCLI
+	// The calls of the pair commands. newCLI sets them from the adapters.
+	newPeer func(*http.Client) fleet.Remote // calls a daemon of a group
+	hubPair func(ctx context.Context, hubURL, code, name string) (vendors.PairResult, error)
 }
 
 // newUpdater makes the updater of this binary. On a Mac, it moves to ~/.local/bin when the folder is not writable.
@@ -406,8 +431,11 @@ func newCLI() (*cli, error) {
 		service: service.NewManager(goruntime.GOOS, home, os.Getuid(), exe, run),
 		exe:     exe,
 		home:    home,
+		waits:   defaultWaits(),
 
 		findOrca: func() (string, bool) { return orca.FindCLI(exec.LookPath) },
+		newPeer:  func(hc *http.Client) fleet.Remote { return peer.New(hc) },
+		hubPair:  hub.Pair,
 	}
 	if config.Home() != "" {
 		// A home override runs beside the real install. It must not change the machine service.

@@ -16,6 +16,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
@@ -768,7 +769,7 @@ func TestStreamRelay(t *testing.T) {
 		defer cancel()
 		header := http.Header{}
 		if agent != "" {
-			header.Set(server.AgentHeader, agent)
+			header.Set(app.AgentHeader, agent)
 		}
 		conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(home.URL, "http")+"/v1/sessions/s-1/stream?machine=mini",
 			&websocket.DialOptions{HTTPHeader: header})

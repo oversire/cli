@@ -160,7 +160,7 @@ func (c *cli) paceWait(ctx context.Context, args []string) error {
 			return c.printPaceWake(a, *asJSON)
 		}
 		// A call that answers wait at once must not spin.
-		if gap := waitFloor - time.Since(began); gap > 0 {
+		if gap := c.waits.floor - time.Since(began); gap > 0 {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()

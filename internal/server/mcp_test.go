@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/server"
 )
@@ -120,7 +121,7 @@ func TestMCP(t *testing.T) {
 			`Help of t.human.`, `Only a person runs it.\n  Runs only on the home machine.`}, not: []string{"t.page", failed}},
 		{name: "call", body: tool("t", "list", `{"key":"K","limit":2,"all":true,"mode":"a","list":["b"],"one":{"n":1},"many":[{"key":"K"}]}`),
 			want: []string{`by agent mcp.\n{\"key\":\"K\",\"limit\":2,`}, not: []string{failed}},
-		{name: "name of the header", body: tool("t", "send", "{}"), header: []string{server.AgentHeader, "codex s1", mcpSession, "claude-code.ab"},
+		{name: "name of the header", body: tool("t", "send", "{}"), header: []string{app.AgentHeader, "codex s1", mcpSession, "claude-code.ab"},
 			want: []string{"by agent codex s1."}},
 		{name: "name of the session", body: tool("t", "send", "null"), header: []string{mcpSession, "claude-code.ab"},
 			want: []string{`by agent claude-code.\n{}`}},

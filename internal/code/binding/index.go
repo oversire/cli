@@ -31,8 +31,12 @@ type Index struct {
 	mu     sync.RWMutex
 	byKey  map[string]WorktreeBinding
 	pushed map[string]WorktreeBinding
-	sorted []WorktreeBinding // both by key, nil after a change
+	sorted []WorktreeBinding         // both by key, nil after a change
+	places map[place]WorktreeBinding // the own-mode bindings of sorted
 }
+
+// place is the folder of a binding on a machine in lower case. The folder has slashes on each system.
+type place struct{ machine, dir string }
 
 func NewIndex(machine string, log *slog.Logger) *Index {
 	if log == nil {
@@ -168,21 +172,23 @@ func (x *Index) All() []WorktreeBinding {
 // Page is the page of all bindings, for the sender of the home.
 func (x *Index) Page() any { return WorktreeBindingsPage{Bindings: x.All()} }
 
-// At gives the own-mode binding of this machine whose folder is dir or holds it. The longest folder wins.
-func (x *Index) At(dir string) (WorktreeBinding, bool) {
-	dir = filepath.Clean(dir)
-	var best WorktreeBinding
-	found := false
-	for _, b := range x.Mine() {
-		d := b.Dir()
-		if b.Mode == WorktreeParent || (dir != d && !strings.HasPrefix(dir, d+string(filepath.Separator))) {
-			continue
+// At is On for this machine.
+func (x *Index) At(dir string) (WorktreeBinding, bool) { return x.On(x.machine, dir) }
+
+// On gives the own-mode binding of the machine whose folder is dir or holds it. The longest folder wins.
+func (x *Index) On(machine, dir string) (WorktreeBinding, bool) {
+	_, places := x.list()
+	at := place{strings.ToLower(machine), filepath.ToSlash(filepath.Clean(dir))}
+	for {
+		if b, ok := places[at]; ok {
+			return b, true
 		}
-		if !found || len(d) > len(best.Dir()) {
-			best, found = b, true
+		i := strings.LastIndexByte(at.dir, '/')
+		if i <= 0 {
+			return WorktreeBinding{}, false
 		}
+		at.dir = at.dir[:i]
 	}
-	return best, found
 }
 
 // GroupPath gives the group of the binding of key on this machine, or "" when there is none.
@@ -197,7 +203,8 @@ func (x *Index) mine(b WorktreeBinding) bool { return strings.EqualFold(b.Machin
 
 func (x *Index) filter(keep func(WorktreeBinding) bool) []WorktreeBinding {
 	out := []WorktreeBinding{}
-	for _, b := range x.list() {
+	all, _ := x.list()
+	for _, b := range all {
 		if keep(b) {
 			out = append(out, b)
 		}
@@ -205,22 +212,28 @@ func (x *Index) filter(keep func(WorktreeBinding) bool) []WorktreeBinding {
 	return out
 }
 
-// list gives the kept list. A change makes a new list, so a reader needs no lock.
-func (x *Index) list() []WorktreeBinding {
+// list gives the kept list and its places. A change makes new ones, so a reader needs no lock.
+func (x *Index) list() ([]WorktreeBinding, map[place]WorktreeBinding) {
 	x.mu.RLock()
-	kept := x.sorted
+	kept, places := x.sorted, x.places
 	x.mu.RUnlock()
 	if kept != nil {
-		return kept
+		return kept, places
 	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	if x.sorted == nil {
 		all := maps.Clone(x.pushed)
 		maps.Copy(all, x.byKey)
-		x.sorted = sortByKey(slices.AppendSeq([]WorktreeBinding{}, maps.Values(all)))
+		x.sorted, x.places = sortByKey(slices.AppendSeq([]WorktreeBinding{}, maps.Values(all))), map[place]WorktreeBinding{}
+		for _, b := range x.sorted {
+			at := place{strings.ToLower(b.Machine), filepath.ToSlash(b.Dir())}
+			if _, ok := x.places[at]; !ok && b.Mode != WorktreeParent {
+				x.places[at] = b
+			}
+		}
 	}
-	return x.sorted
+	return x.sorted, x.places
 }
 
 func sortByKey(bs []WorktreeBinding) []WorktreeBinding {

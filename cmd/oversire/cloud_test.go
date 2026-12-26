@@ -103,10 +103,8 @@ func TestCloudLoginNoURL(t *testing.T) {
 
 func TestCloudLoginOpen(t *testing.T) {
 	var opened []string
-	old := openBrowser
-	openBrowser = func(_ context.Context, url string) error { opened = append(opened, url); return nil }
-	t.Cleanup(func() { openBrowser = old })
 	c, _, _, app := cloudCLI(t, "ABCD-EFGH\n")
+	c.browse = func(url string) error { opened = append(opened, url); return nil }
 	answerWith(app, coreapp.AppCallOK, "ok.", loginAnswer)
 	if err := c.dispatch(context.Background(), []string{"cloud", "login", "--url", "https://c.example/", "--open"}); err != nil {
 		t.Fatal(err)
@@ -117,10 +115,8 @@ func TestCloudLoginOpen(t *testing.T) {
 }
 
 func TestCloudLoginOpenFailureContinues(t *testing.T) {
-	old := openBrowser
-	openBrowser = func(context.Context, string) error { return errors.New("no browser") }
-	t.Cleanup(func() { openBrowser = old })
 	c, _, errOut, app := cloudCLI(t, "ABCD-EFGH\n")
+	c.browse = func(string) error { return errors.New("no browser") }
 	answerWith(app, coreapp.AppCallOK, "ok.", loginAnswer)
 	if err := c.dispatch(context.Background(), []string{"cloud", "login", "--url", "https://c.example", "--open"}); err != nil {
 		t.Fatal(err)

@@ -64,6 +64,17 @@ type Store struct {
 	clock func() time.Time
 	mu    sync.Mutex // one write at a time, so that a batch is atomic and seq grows
 	Log   *slog.Logger
+
+	genMu  sync.Mutex
+	gens   map[wire.MirrorKind]int // the writes that changed a doc of the kind
+	resets int
+}
+
+// Gen grows after each change of a doc of the kind. Read it before the docs, to know later if they are still good.
+func (s *Store) Gen(kind wire.MirrorKind) int {
+	s.genMu.Lock()
+	defer s.genMu.Unlock()
+	return s.gens[kind] + s.resets
 }
 
 // Open opens or makes the feed at path (<data>/mirror.db). A new database gets a random epoch.
@@ -104,7 +115,7 @@ func Open(path string, clock func() time.Time) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{db: db, clock: clock, Log: slog.Default()}, nil
+	return &Store{db: db, clock: clock, Log: slog.Default(), gens: map[wire.MirrorKind]int{}}, nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -205,7 +216,7 @@ func (s *Store) PutDaemon(docs []wire.MirrorDoc, ready bool) (PutResult, error) 
 		return PutResult{}, err
 	}
 	now := s.clock().UnixMilli()
-	applied, err := apply(tx, &m, docs, now)
+	kinds, err := apply(tx, &m, docs, now)
 	if err != nil {
 		return PutResult{}, err
 	}
@@ -215,18 +226,26 @@ func (s *Store) PutDaemon(docs []wire.MirrorDoc, ready bool) (PutResult, error) 
 	if err := tx.Commit(); err != nil {
 		return PutResult{}, err
 	}
+	applied := 0
+	s.genMu.Lock()
+	for kind, n := range kinds {
+		s.gens[kind]++
+		applied += n
+	}
+	s.genMu.Unlock()
 	return PutResult{Head: s.Head(), Applied: applied, Same: len(docs) - applied}, nil
 }
 
-// apply writes the docs that changed and moves m.head. It gives the number of them.
-func apply(tx *sql.Tx, m *meta, docs []wire.MirrorDoc, now int64) (applied int, err error) {
+// apply writes the docs that changed and moves m.head. It gives the number of them for each kind.
+func apply(tx *sql.Tx, m *meta, docs []wire.MirrorDoc, now int64) (map[wire.MirrorKind]int, error) {
+	applied := map[wire.MirrorKind]int{}
 	for _, d := range docs {
 		var body any // NULL for a tombstone
 		hash := ""
 		if !d.Deleted {
 			var b bytes.Buffer
 			if err := json.Compact(&b, d.Body); err != nil {
-				return 0, fmt.Errorf("%w: %s/%s: %v", ErrBadDoc, d.Kind, d.ID, err)
+				return nil, fmt.Errorf("%w: %s/%s: %v", ErrBadDoc, d.Kind, d.ID, err)
 			}
 			sum := sha256.Sum256(b.Bytes())
 			hash, body = hex.EncodeToString(sum[:]), b.String()
@@ -237,7 +256,7 @@ func apply(tx *sql.Tx, m *meta, docs []wire.MirrorDoc, now int64) (applied int, 
 		err := tx.QueryRow("SELECT hash, v, deleted FROM docs WHERE kind = ? AND id = ?", string(d.Kind), d.ID).Scan(&curHash, &curV, &curDeleted)
 		found := err == nil
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return 0, err
+			return nil, err
 		}
 		if d.Deleted && (!found || curDeleted) || !d.Deleted && found && !curDeleted && curHash == hash && curV == d.V {
 			continue
@@ -247,9 +266,9 @@ func apply(tx *sql.Tx, m *meta, docs []wire.MirrorDoc, now int64) (applied int, 
 			ON CONFLICT(kind, id) DO UPDATE SET v = excluded.v, hash = excluded.hash, seq = excluded.seq, at = excluded.at,
 				stored = excluded.stored, deleted = excluded.deleted, body = excluded.body`,
 			string(d.Kind), d.ID, d.V, hash, m.head, d.At.UnixMilli(), now, d.Deleted, body); err != nil {
-			return 0, err
+			return nil, err
 		}
-		applied++
+		applied[d.Kind]++
 	}
 	return applied, nil
 }
@@ -508,7 +527,13 @@ func (s *Store) Reset() error {
 		source_caller = '', source_machine = '', source_loopback = 0, app_version = '', published_at = 0 WHERE id = 1`, epoch); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.genMu.Lock()
+	s.resets++
+	s.genMu.Unlock()
+	return nil
 }
 
 // TakeHome implements group.HomeTaker. The mirror pulls nothing from the old home: the source sends all its docs again

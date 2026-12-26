@@ -146,7 +146,7 @@ func TestVendorDataEndToEnd(t *testing.T) {
 	must("POST", "/v1/leases/automations?reads=daemon", fleet.LeaseRequest{Holder: "app-1", HolderName: "mbp", TTLSeconds: 600}, nil)
 	var head wire.MirrorHead
 
-	var state wire.VendorDataState
+	var state vendors.VendorDataState
 	until("poller", func() bool { must("GET", "/v1/vendor-data", nil, &state); return state.Polling })
 	docsNow := func() string { return must("GET", "/v1/mirror/docs?with=ci&limit=1000", nil, nil) }
 	until("ready feed", func() bool { must("GET", "/v1/mirror", nil, &head); return head.Ready })

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"syscall"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/fleet"
 )
@@ -64,8 +65,8 @@ func (f *Forward) send(w http.ResponseWriter, req *http.Request, base, token, ho
 	out.Header.Set("Authorization", "Bearer "+token)
 	out.Header.Set(ForwardedHeader, "1")
 	obs.Inject(req.Context(), out.Header)
-	if agent := req.Header.Get(AgentHeader); agent != "" {
-		out.Header.Set(AgentHeader, agent)
+	if agent := req.Header.Get(app.AgentHeader); agent != "" {
+		out.Header.Set(app.AgentHeader, agent)
 	}
 	if c, _ := CallerFrom(req.Context()); c.Loopback {
 		out.Header.Set(ViaHeader, "cli@"+f.g.Self().Machine)

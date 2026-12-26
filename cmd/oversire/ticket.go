@@ -18,11 +18,11 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/cli/ticket"
 	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/flow/orders"
 	sessionbook "github.com/oversire/cli/internal/session"
@@ -622,7 +622,7 @@ func (c *cli) ticketApplied(ctx context.Context, verb, file, project, harness, s
 				data, werr = cfg.Data()
 			}
 			if werr == nil {
-				werr = events.NewSpool(events.SpoolPath(data)).Write(rows)
+				werr = event.NewSpool(event.SpoolPath(data)).Write(rows)
 			}
 			if werr != nil {
 				fmt.Fprintf(c.out, "No daemon answers: the event rows are not written (%v).\n", werr)

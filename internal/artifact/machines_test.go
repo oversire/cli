@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/internal/artifact"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
 )
@@ -90,7 +91,7 @@ func TestOtherMachines(t *testing.T) {
 			}
 			req.Header.Set("Content-Type", "application/json")
 			if tc.agent {
-				req.Header.Set(webserver.AgentHeader, "claude s1")
+				req.Header.Set(app.AgentHeader, "claude s1")
 			}
 			before := home.changes.count()
 			res, err := http.DefaultClient.Do(req)

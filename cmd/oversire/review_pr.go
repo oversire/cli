@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -32,9 +31,6 @@ const (
 	reviewLocalNote = "OverSire did not answer. This review is local. Nothing is pushed."
 	maxPRSubjects   = 20
 )
-
-// prSettle is how long review merge waits for the first CI run of a PR.
-var prSettle = time.Minute
 
 // prFetchLimit is the longest time of one git fetch of a PR hand-off or of a base sync.
 const prFetchLimit = 30 * time.Second
@@ -69,10 +65,16 @@ func (c *cli) gitRun() func(ctx context.Context, dir string, args ...string) (st
 	return runGit
 }
 
-// gitFailure gives the text of a failed git command.
+// exitStatus is the error of a child process that ended with no success (exec.ExitError).
+type exitStatus interface {
+	error
+	ExitCode() int
+}
+
+// gitFailure gives the text of a failed git command: its stderr, which proc.Output puts after the exit status.
 func gitFailure(err error) string {
-	if ee, ok := errors.AsType[*exec.ExitError](err); ok && len(ee.Stderr) > 0 {
-		return strings.TrimSpace(string(ee.Stderr))
+	if ee, ok := errors.AsType[exitStatus](err); ok {
+		return strings.TrimPrefix(err.Error(), ee.Error()+": ")
 	}
 	return err.Error()
 }
@@ -401,7 +403,7 @@ func (c *cli) prCI(ctx context.Context, d daemonClient, j prJob, o mergeOpts, de
 	}
 	waiter := func(ref string) *ciWaiter {
 		return &ciWaiter{cl: newCIClient(d), c: c, repo: j.pr.Repo, ref: ref, timeout: max(time.Until(deadline), time.Second),
-			settle: prSettle, until: checks.CIUntilJob, logLines: defaultCILogs, pr: c.ciPrinter()}
+			settle: c.waits.prSettle, until: checks.CIUntilJob, logLines: defaultCILogs, pr: c.ciPrinter()}
 	}
 	what := fmt.Sprintf("PR #%d", j.pr.Number)
 	w := waiter("#" + strconv.Itoa(j.pr.Number))
@@ -560,7 +562,7 @@ func (c *cli) syncBase(ctx context.Context, repo, primary, base string) baseSync
 		return res
 	}
 	if _, err := run(ctx, primary, "merge-base", "--is-ancestor", "refs/heads/"+base, "refs/remotes/"+remote); err != nil {
-		if ee, ok := errors.AsType[*exec.ExitError](err); ok && ee.ExitCode() == 1 {
+		if ee, ok := errors.AsType[exitStatus](err); ok && ee.ExitCode() == 1 {
 			return skip("it has commits that " + remote + " does not have")
 		}
 		return skip(text(err))

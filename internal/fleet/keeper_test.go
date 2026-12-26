@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/fleet"
 
 	webserver "github.com/oversire/cli/internal/server"
@@ -80,7 +81,7 @@ func (r *keeperRig) post(c webserver.Caller, agent string) (int, string) {
 	}
 	req := httptest.NewRequest(http.MethodPost, "/v1/state-owner", nil)
 	if agent != "" {
-		req.Header.Set(webserver.AgentHeader, agent)
+		req.Header.Set(app.AgentHeader, agent)
 	}
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req.WithContext(webserver.WithCaller(req.Context(), c)))
