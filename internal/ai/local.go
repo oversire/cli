@@ -17,7 +17,6 @@ import (
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -119,7 +118,7 @@ func childEnv(harness string, environ []string) map[string]string {
 			env[name] = ""
 		}
 	}
-	env["OVERSIRE_SESSION"] = wire.AIJobSession
+	env["OVERSIRE_SESSION"] = AIJobSession
 	return env
 }
 
@@ -286,7 +285,7 @@ func (t *turnRead) result(ctx context.Context, r *agentwire.Result) (Reply, erro
 		return Reply{}, e.failed(ctx, "", h+" gave an empty reply.")
 	}
 	u := r.Usage
-	usage := wire.AIUsage{Input: u.Input + u.CacheRead + u.CacheCreation, Output: u.Output}
+	usage := AIUsage{Input: u.Input + u.CacheRead + u.CacheCreation, Output: u.Output}
 	if u.CacheRead > 0 {
 		usage.Cached = &u.CacheRead
 	}

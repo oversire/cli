@@ -2127,9 +2127,11 @@ The layout:
 | `internal/core/proc` | The child process runner and the git runner. |
 | `internal/core/app` | The run of the modules, the refusals and the strict JSON decode. |
 | `internal/settings` | The settings book of the home, its typed view and the types of its sections. |
+| `internal/ai` | The AI engine: the short AI tasks on the agent CLI of the user or on an API key, the prompts and the results. |
+| `internal/adapter/aiapi` | The calls with the API key, in the OpenAI and the Anthropic format. |
 | `internal/adapter/peer` | The HTTP call to the daemon of a different machine. |
 | `internal/adapter/zaiquota` | The plan quota of a z.ai GLM Coding Plan key. |
-| `internal/server` | The route, caller and action types, the JSON replies, the live stream, the web reports, the log routes, the `/v1/agent-secrets` and `/v1/agent-accounts` routes, and the settings, project, account and import actions. |
+| `internal/server` | The route, caller and action types, the JSON replies, the live stream, the web reports, the log routes, the `/v1/agent-secrets`, `/v1/agent-accounts` and `/v1/ai/key` routes, and the settings, project, account, import and AI actions. |
 | `internal/fleet` | The access level of a browser. |
 | `provider` | The seams of a tracker, a code host and a CI, the registry and the call gate. |
 | `provider/github` | The one door to GitHub: `gh` calls, kept answers and block rules. |

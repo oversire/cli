@@ -21,22 +21,22 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/ai"
+	"github.com/oversire/cli/internal/adapter/aiapi"
+	agentdef "github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 var (
-	person = server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}
-	agent  = server.Who{Type: wire.ActorAgent, Name: "claude s1", Via: "cli", Machine: "mbp"}
+	person = event.Actor{Type: event.ActorHuman, Via: "cli", Machine: "mbp"}
+	agent  = event.Actor{Type: event.ActorAgent, Name: "claude s1", Via: "cli", Machine: "mbp"}
 )
 
 type noRows struct{}
 
-func (noRows) Add(context.Context, wire.EventDraft) {}
+func (noRows) Add(context.Context, event.Draft) {}
 
 // fakeCLI is the agent-wire seam: each turn answers reply.
 type fakeCLI struct {
@@ -111,13 +111,9 @@ func (s *spends) AddSpend(_ context.Context, in ai.Spend) error {
 	return nil
 }
 
-type limits wire.AgentAccountsPage
+type limits agentdef.AgentAccountsPage
 
-func (l *limits) Page() wire.AgentAccountsPage { return wire.AgentAccountsPage(*l) }
-
-type call struct {
-	path, auth, body string
-}
+func (l *limits) Page() agentdef.AgentAccountsPage { return agentdef.AgentAccountsPage(*l) }
 
 // env is a client on real settings, a real secret file and a real usage table. The AI service is a local server.
 type env struct {
@@ -133,7 +129,7 @@ type env struct {
 	slept []time.Duration
 
 	mu     sync.Mutex
-	calls  []call
+	calls  []string // the bodies of the calls of the AI service
 	status int
 	reply  string
 }
@@ -152,7 +148,7 @@ func newEnv(t *testing.T, engine map[string]any) *env {
 		b, _ := io.ReadAll(r.Body)
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		e.calls = append(e.calls, call{r.URL.Path, r.Header.Get("Authorization") + r.Header.Get("x-api-key"), string(b)})
+		e.calls = append(e.calls, string(b))
 		w.WriteHeader(e.status)
 		_, _ = io.WriteString(w, e.reply)
 	}))
@@ -168,18 +164,18 @@ func newEnv(t *testing.T, engine map[string]any) *env {
 	e.set(person, values)
 	e.spend = &spends{}
 	e.o = ai.Options{Path: filepath.Join(dir, "ai.json"), Settings: e.book, Vault: secret.NewKeychain(nil, "", "oversire.ai", filepath.Join(dir, "secrets"), nil),
-		Key: ai.NewKeyEngine(hs.Client()), Start: e.cli, Limits: &limits{}, Usage: e.spend, Machine: func() string { return "mbp" },
+		Key: aiapi.New(hs.Client()), Start: e.cli, Limits: &limits{}, Usage: e.spend, Machine: func() string { return "mbp" },
 		Now:   func() time.Time { return e.clock },
 		Sleep: func(_ context.Context, d time.Duration) error { e.slept = append(e.slept, d); return nil },
 		Log:   slog.New(slog.NewTextHandler(e.log, nil))}
 	e.c = ai.New(e.o)
-	if err := e.c.SetKey(context.Background(), wire.AIKeySet{Key: "test-key-0001"}); err != nil {
+	if err := e.c.SetKey(context.Background(), ai.AIKeySet{Key: "test-key-0001"}); err != nil {
 		t.Fatal(err)
 	}
 	return e
 }
 
-func (e *env) set(who server.Who, values map[string]any) {
+func (e *env) set(who event.Actor, values map[string]any) {
 	e.t.Helper()
 	if _, err := e.book.Edit(context.Background(), who, settings.Engine, func(m map[string]any) error {
 		maps.Copy(m, values)
@@ -189,7 +185,7 @@ func (e *env) set(who server.Who, values map[string]any) {
 	}
 }
 
-func (e *env) requests() []call {
+func (e *env) requests() []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return slices.Clone(e.calls)
@@ -201,11 +197,11 @@ func (e *env) answer(status int, reply string) {
 	e.status, e.reply = status, reply
 }
 
-func task(id, text string) wire.AITask {
-	return wire.AITask{Schema: 1, ID: id, Kind: "tidy", Input: wire.AIInput{Text: text}}
+func task(id, text string) ai.AITask {
+	return ai.AITask{Schema: 1, ID: id, Kind: "tidy", Input: ai.AIInput{Text: text}}
 }
 
-func (e *env) run(auto bool) (wire.AIResult, error) {
+func (e *env) run(auto bool) (ai.AIResult, error) {
 	run := e.c.Run
 	if auto {
 		run = e.c.RunAuto
@@ -224,9 +220,9 @@ func with(base map[string]any, more ...any) map[string]any {
 }
 
 func TestRun(t *testing.T) {
-	full := &limits{Accounts: []wire.AgentAccount{{Harness: "claude",
-		Origins: []wire.AgentAccountOrigin{{Kind: wire.OriginLogin, Home: wire.OriginHomeUser, Machine: "mbp"}},
-		Limits:  &wire.AgentLimits{Windows: []wire.AgentLimitWindow{{UsedPercent: 95}}}}}}
+	full := &limits{Accounts: []agentdef.AgentAccount{{Harness: "claude",
+		Origins: []agentdef.AgentAccountOrigin{{Kind: agentdef.OriginLogin, Home: agentdef.OriginHomeUser, Machine: "mbp"}},
+		Limits:  &agentdef.AgentLimits{Windows: []agentdef.AgentLimitWindow{{UsedPercent: 95}}}}}}
 	for _, tc := range []struct {
 		name   string
 		engine map[string]any
@@ -301,27 +297,6 @@ func TestRun(t *testing.T) {
 	}
 }
 
-// The request of each format has the path, the key and the limit of the format.
-func TestKeyRequest(t *testing.T) {
-	for _, tc := range []struct{ format, reply, path, auth, want string }{
-		{"openai", openAIReply, "/v1/chat/completions", "Bearer test-key-0001", `"reasoning_effort":"low"`},
-		{"anthropic", anthropicReply, "/v1/messages", "test-key-0001", `"max_tokens":`},
-	} {
-		t.Run(tc.format, func(t *testing.T) {
-			e := newEnv(t, map[string]any{"format": tc.format})
-			e.answer(200, tc.reply)
-			res, err := e.run(false)
-			if err != nil || res.Text != "from the API" || res.Usage.Input != 10 || res.Usage.Output != 3 || *res.Usage.Cached != 4 {
-				t.Fatalf("%+v %v", res, err)
-			}
-			got := e.requests()[1]
-			if got.path != tc.path || got.auth != tc.auth || !strings.Contains(got.body, tc.want) {
-				t.Fatalf("%+v", got)
-			}
-		})
-	}
-}
-
 // Only claude starts, with its tools off and with a small environment.
 func TestLocalJob(t *testing.T) {
 	for name, v := range map[string]string{"AWS_SECRET_ACCESS_KEY": "aws", "GH_TOKEN": "gh", "ANTHROPIC_API_KEY": "sk", "PI_CONFIG": "pi", "LC_ALL": "C"} {
@@ -364,7 +339,7 @@ func TestLocalJob(t *testing.T) {
 					t.Fatal(name)
 				}
 			}
-			if req.Env["OVERSIRE_SESSION"] != wire.AIJobSession {
+			if req.Env["OVERSIRE_SESSION"] != ai.AIJobSession {
 				t.Fatal(req.Env["OVERSIRE_SESSION"])
 			}
 		})
@@ -390,7 +365,7 @@ func TestAddress(t *testing.T) {
 		}, sent: 2},
 		{name: "a pair that came with a key", do: func(e *env, other string) {
 			e.set(agent, map[string]any{"baseURL": other})
-			if err := e.c.SetKey(context.Background(), wire.AIKeySet{Key: "test-key-0001", Format: "openai", BaseURL: other}); err != nil {
+			if err := e.c.SetKey(context.Background(), ai.AIKeySet{Key: "test-key-0001", Format: "openai", BaseURL: other}); err != nil {
 				e.t.Fatal(err)
 			}
 		}, sent: 2},
@@ -425,7 +400,7 @@ func TestDayLimit(t *testing.T) {
 	auto := func(kind string, n int) (failed int) {
 		t.Helper()
 		for range n {
-			if _, err := e.c.RunAuto(context.Background(), wire.AITask{ID: kind, Kind: kind}); err != nil {
+			if _, err := e.c.RunAuto(context.Background(), ai.AITask{ID: kind, Kind: kind}); err != nil {
 				if !errors.As(err, new(ai.UnavailableError)) {
 					t.Fatal(err)
 				}
@@ -477,7 +452,7 @@ func TestRunHidesSecrets(t *testing.T) {
 	if err == nil {
 		t.Fatal("no error")
 	}
-	body := e.requests()[1].body
+	body := e.requests()[1]
 	for _, secret := range []string{"test-key-0001", "vendor-value-42", shaped, "hunter22"} {
 		if strings.Contains(body, secret) || strings.Contains(e.log.String(), secret) || strings.Contains(err.Error(), secret) {
 			t.Fatalf("%s: %s\n%s\n%v", secret, body, e.log, err)
@@ -496,7 +471,7 @@ func TestKeySpend(t *testing.T) {
 	}
 	e.answer(200, strings.Replace(openAIReply, "r1", "r9", 1))
 	in := task("tidy:1", "text")
-	in.Subject = &wire.SubjectRef{Kind: "item", Ref: json.RawMessage(`{"key":"ACME-1"}`)}
+	in.Subject = &event.SubjectRef{Kind: "item", Ref: json.RawMessage(`{"key":"ACME-1"}`)}
 	for range 2 {
 		if _, err := e.c.Run(context.Background(), in); err != nil {
 			t.Fatal(err)
@@ -517,60 +492,5 @@ func TestKeySpend(t *testing.T) {
 		Input: 6, Output: 3, CacheRead: 4}
 	if got := (*e.spend)[1]; got != want {
 		t.Fatalf("%+v", got)
-	}
-}
-
-func TestAIActions(t *testing.T) {
-	e := newEnv(t, nil)
-	book := action.NewBook(action.Options{Machine: "mbp", Log: slog.New(slog.DiscardHandler)})
-	book.Add(e.c.Actions()...)
-	mux := http.NewServeMux()
-	for _, r := range append(book.Routes(), e.c.Routes()...) {
-		if r.Pattern == "PUT /v1/ai/key" && r.Access != server.HostOnly {
-			t.Fatal("the key route is open to other machines")
-		}
-		mux.HandleFunc(r.Pattern, r.Handle)
-	}
-	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mux.ServeHTTP(w, r.WithContext(server.WithCaller(r.Context(), server.Caller{Loopback: true})))
-	}))
-	defer hs.Close()
-	for _, tc := range []struct {
-		name, method, path, body string
-		agent                    bool
-		code                     int
-		want                     string
-	}{
-		{name: "status", method: "POST", path: "/v1/actions/ai.status", body: `{}`, code: 200, want: `"keyPrint"`},
-		{name: "clis", method: "POST", path: "/v1/actions/ai.clis", body: `{}`, code: 200,
-			want: `"harness":"codex","name":"Codex","version":"2.1.0","supported":true,"ready":true,"login":"ok","detail":"codex cannot run with its tools off.`},
-		{name: "test", method: "POST", path: "/v1/actions/ai.test", body: `{}`, code: 200, want: "The Test passed in"},
-		{name: "test of an agent", method: "POST", path: "/v1/actions/ai.test", body: `{"agent":"claude s1"}`, code: 200, want: `"status":"notAllowed"`},
-		{name: "half a pair", method: "PUT", path: "/v1/ai/key", body: `{"key":"new-key-0002","format":"openai"}`, code: 400, want: "not valid"},
-		{name: "key of an agent", method: "PUT", path: "/v1/ai/key", body: `{"key":"new-key-0002"}`, agent: true, code: 403, want: "An agent cannot set the AI key."},
-		{name: "new key", method: "PUT", path: "/v1/ai/key", body: `{"key":"new-key-0002"}`, code: 204},
-		{name: "delete the key", method: "PUT", path: "/v1/ai/key", body: `{"key":""}`, code: 204},
-		{name: "status with no key", method: "POST", path: "/v1/actions/ai.status", body: `{}`, code: 200, want: "No API key is set."},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			req, _ := http.NewRequest(tc.method, hs.URL+tc.path, strings.NewReader(tc.body))
-			req.Header.Set("Content-Type", "application/json")
-			if tc.agent {
-				req.Header.Set(server.AgentHeader, "claude s1")
-			}
-			before := len(e.requests())
-			resp, err := http.DefaultClient.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer resp.Body.Close()
-			b, _ := io.ReadAll(resp.Body)
-			if resp.StatusCode != tc.code || !strings.Contains(string(b), tc.want) || strings.Contains(string(b), "-key-000") {
-				t.Fatalf("%d %s", resp.StatusCode, b)
-			}
-			if strings.Contains(tc.name, "of an agent") && len(e.requests()) != before {
-				t.Fatal("an agent sent the key")
-			}
-		})
 	}
 }

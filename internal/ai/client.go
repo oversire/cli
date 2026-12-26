@@ -22,7 +22,6 @@ import (
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/wire"
 )
 
 // The ids of the engines.
@@ -63,7 +62,7 @@ type UnavailableError struct{ Why string }
 
 func (e UnavailableError) Error() string { return e.Why }
 
-// Engine runs one prompt. Two I/O seams fit it: an agent CLI and an API key.
+// Engine runs one prompt. Two I/O seams fit it: an agent CLI and an API key (adapter/aiapi).
 type Engine interface {
 	Run(ctx context.Context, p Prompt) (Reply, error)
 }
@@ -71,7 +70,7 @@ type Engine interface {
 // Reply is the answer of an engine. ID names the reply at the AI service.
 type Reply struct {
 	Text, Model, ID string
-	Usage           wire.AIUsage
+	Usage           AIUsage
 }
 
 // BadReply holds a part of the body, so the log does not get its text.
@@ -209,7 +208,7 @@ func (c *Client) apiKey(ctx context.Context) string {
 }
 
 // SetKey keeps the key of the AI service; an empty key deletes it. With a pair, a person tested that address.
-func (c *Client) SetKey(ctx context.Context, k wire.AIKeySet) error {
+func (c *Client) SetKey(ctx context.Context, k AIKeySet) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if k.Key == "" {
@@ -313,11 +312,11 @@ func (c *Client) prepare(ctx context.Context, id string, cfg settings.EngineSett
 
 // ping is the Test of an engine. It keeps the result.
 func (c *Client) ping(ctx context.Context, id string, cfg settings.EngineSettings, e Engine, print string, person bool) error {
-	p, err := Render("ping", wire.AIInput{})
+	p, err := Render("ping", AIInput{})
 	if err != nil {
 		return err
 	}
-	_, err = c.call(ctx, wire.AITask{ID: "ping", Kind: "ping"}, p, id, e)
+	_, err = c.call(ctx, AITask{ID: "ping", Kind: "ping"}, p, id, e)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err != nil {
@@ -420,38 +419,38 @@ func (c *Client) count(kind string, auto bool) error {
 }
 
 // Run runs a task that a person asked for.
-func (c *Client) Run(ctx context.Context, t wire.AITask) (wire.AIResult, error) {
+func (c *Client) Run(ctx context.Context, t AITask) (AIResult, error) {
 	return c.run(ctx, t, false)
 }
 
 // RunAuto runs a task that a job started.
-func (c *Client) RunAuto(ctx context.Context, t wire.AITask) (wire.AIResult, error) {
+func (c *Client) RunAuto(ctx context.Context, t AITask) (AIResult, error) {
 	return c.run(ctx, t, true)
 }
 
-func (c *Client) run(ctx context.Context, t wire.AITask, auto bool) (wire.AIResult, error) {
+func (c *Client) run(ctx context.Context, t AITask, auto bool) (AIResult, error) {
 	cfg := c.config()
 	if !cfg.Enabled {
-		return wire.AIResult{}, ErrNotConfigured
+		return AIResult{}, ErrNotConfigured
 	}
 	p, err := Render(t.Kind, t.Input)
 	if err != nil {
-		return wire.AIResult{}, err
+		return AIResult{}, err
 	}
 	p.System, p.User = c.redact(ctx, p.System), c.redact(ctx, p.User)
 	if n := utf8.RuneCountInString(p.System) + utf8.RuneCountInString(p.User); n > maxPrompt {
-		return wire.AIResult{}, fmt.Errorf("The AI task is too long: %d characters of %d.", n, maxPrompt) //nolint:staticcheck // a person reads the text
+		return AIResult{}, fmt.Errorf("The AI task is too long: %d characters of %d.", n, maxPrompt) //nolint:staticcheck // a person reads the text
 	}
 	if auto {
 		select {
 		case c.auto <- struct{}{}:
 			defer func() { <-c.auto }()
 		case <-ctx.Done():
-			return wire.AIResult{}, ctx.Err()
+			return AIResult{}, ctx.Err()
 		}
 	}
 	if err := c.count(t.Kind, auto); err != nil {
-		return wire.AIResult{}, err
+		return AIResult{}, err
 	}
 	res, err := c.attempt(ctx, t, p, cfg)
 	var cannot UnavailableError
@@ -462,13 +461,13 @@ func (c *Client) run(ctx context.Context, t wire.AITask, auto bool) (wire.AIResu
 		return res, err
 	}
 	if err := c.count(t.Kind, auto); err != nil {
-		return wire.AIResult{}, err
+		return AIResult{}, err
 	}
 	return c.attempt(ctx, t, p, cfg)
 }
 
 // attempt is one try through the engines of the settings.
-func (c *Client) attempt(ctx context.Context, t wire.AITask, p Prompt, cfg settings.EngineSettings) (wire.AIResult, error) {
+func (c *Client) attempt(ctx context.Context, t AITask, p Prompt, cfg settings.EngineSettings) (AIResult, error) {
 	last := ErrNotConfigured
 	for _, id := range order(cfg) {
 		e, err := c.prepare(ctx, id, cfg)
@@ -479,8 +478,8 @@ func (c *Client) attempt(ctx context.Context, t wire.AITask, p Prompt, cfg setti
 		var cannot UnavailableError
 		switch {
 		case err == nil:
-			res := wire.AIResult{Schema: 1, Task: t.ID, Engine: id, Text: r.Text, At: c.o.Now().UTC().Truncate(time.Millisecond)}
-			if r.Usage != (wire.AIUsage{}) {
+			res := AIResult{Schema: 1, Task: t.ID, Engine: id, Text: r.Text, At: c.o.Now().UTC().Truncate(time.Millisecond)}
+			if r.Usage != (AIUsage{}) {
 				res.Usage = &r.Usage
 			}
 			return res, nil
@@ -492,14 +491,14 @@ func (c *Client) attempt(ctx context.Context, t wire.AITask, p Prompt, cfg setti
 				last = err
 			}
 		default:
-			return wire.AIResult{}, err
+			return AIResult{}, err
 		}
 	}
-	return wire.AIResult{}, last
+	return AIResult{}, last
 }
 
 // call runs one prompt on one engine, counts its tokens and writes one log line. The line holds no prompt and no reply.
-func (c *Client) call(ctx context.Context, t wire.AITask, p Prompt, id string, e Engine) (Reply, error) {
+func (c *Client) call(ctx context.Context, t AITask, p Prompt, id string, e Engine) (Reply, error) {
 	start := c.o.Now()
 	r, err := e.Run(ctx, p)
 	_, subject, _ := strings.Cut(t.ID, ":")
@@ -534,7 +533,7 @@ func (c *Client) call(ctx context.Context, t wire.AITask, p Prompt, id string, e
 }
 
 // record keeps the cost of a call with the key. A call of an agent CLI gets its row from the usage capture.
-func (c *Client) record(ctx context.Context, t wire.AITask, r Reply) {
+func (c *Client) record(ctx context.Context, t AITask, r Reply) {
 	var cached int64
 	if r.Usage.Cached != nil {
 		cached = *r.Usage.Cached

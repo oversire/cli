@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
 

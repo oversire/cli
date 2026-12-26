@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/binding"
+	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/provider"

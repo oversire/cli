@@ -5,15 +5,14 @@ import (
 	"os"
 	"testing"
 
-	"github.com/oversire/cli/ai"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/ai"
 )
 
 // testdata/prompts.json holds fixed inputs and the text of each prompt for them.
 func TestRender(t *testing.T) {
 	type golden struct {
 		Kind         string
-		Input        wire.AIInput
+		Input        ai.AIInput
 		System, User string
 		MaxTokens    int
 	}
@@ -34,11 +33,11 @@ func TestRender(t *testing.T) {
 		})
 	}
 	// One pass: a value that holds a tag stays as it is.
-	in := wire.AIInput{Text: "{{x}}", Context: map[string]string{"x": " y "}}
+	in := ai.AIInput{Text: "{{x}}", Context: map[string]string{"x": " y "}}
 	if got := ai.Fill("ping", "{{text}} {{x|trim}}{{#if none}} no{{/if}}", in); got != "{{x}} y" {
 		t.Fatalf("%q", got)
 	}
-	if _, err := ai.Render("nothing", wire.AIInput{}); err == nil || err.Error() != "No prompt for the AI task nothing." {
+	if _, err := ai.Render("nothing", ai.AIInput{}); err == nil || err.Error() != "No prompt for the AI task nothing." {
 		t.Fatal(err)
 	}
 }

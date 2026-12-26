@@ -8,17 +8,16 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/fleet"
-	"github.com/oversire/cli/wire"
 )
 
 // Outputs writes the AI results that the clients share (the store collection ai-outputs). The id and the form of a
 // record are those of AIOutputBook of the app.
 type Outputs struct {
-	records fleet.Collection[wire.AIOutput]
+	records fleet.Collection[AIOutput]
 	now     func() time.Time
 }
 
-func NewOutputs(c fleet.Collection[wire.AIOutput], now func() time.Time) *Outputs {
+func NewOutputs(c fleet.Collection[AIOutput], now func() time.Time) *Outputs {
 	return &Outputs{records: c, now: now}
 }
 
@@ -31,7 +30,7 @@ func (o *Outputs) Put(kind, subject, hash string, body any, keep int) error {
 		return err
 	}
 	id := outputID(kind, subject)
-	rec := wire.AIOutput{ID: id, Kind: kind, Subject: subject, Hash: hash, Body: b, At: o.now().UTC().Truncate(time.Second)}
+	rec := AIOutput{ID: id, Kind: kind, Subject: subject, Hash: hash, Body: b, At: o.now().UTC().Truncate(time.Second)}
 	if err := o.records.Put(id, rec); err != nil {
 		return err
 	}
@@ -40,8 +39,8 @@ func (o *Outputs) Put(kind, subject, hash string, body any, keep int) error {
 		return err
 	}
 	delete(all, id)
-	others := slices.DeleteFunc(slices.Collect(maps.Values(all)), func(r wire.AIOutput) bool { return r.Kind != kind })
-	slices.SortFunc(others, func(a, b wire.AIOutput) int { return cmp.Or(b.At.Compare(a.At), cmp.Compare(a.ID, b.ID)) })
+	others := slices.DeleteFunc(slices.Collect(maps.Values(all)), func(r AIOutput) bool { return r.Kind != kind })
+	slices.SortFunc(others, func(a, b AIOutput) int { return cmp.Or(b.At.Compare(a.At), cmp.Compare(a.ID, b.ID)) })
 	for _, old := range others[min(len(others), keep-1):] {
 		if err := o.records.Delete(old.ID); err != nil {
 			return err
