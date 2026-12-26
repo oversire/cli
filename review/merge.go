@@ -392,7 +392,7 @@ func (e *Engine) land(ctx context.Context, key string, g group, r wire.ReviewRep
 	l := wire.LandedRepo{Name: r.Name, Path: path, Base: r.Base, Branch: r.Branch, From: from, To: to, Commits: r.Ahead, Mode: mode, Source: src}
 	if ref, ok := landedRef(key, r.Name); ok {
 		if err := e.d.Git.keep(ctx, path, ref, to); err != nil {
-			e.Log.Warn("review landed ref", "key", key, "repo", r.Name, "err", err)
+			e.Log.WarnContext(ctx, "review landed ref", "key", key, "repo", r.Name, "err", err)
 		} else {
 			l.Ref = ref
 		}
@@ -779,7 +779,7 @@ func (e *Engine) removeGroup(ctx context.Context, g group, force bool) error {
 	}
 	_ = os.Remove(filepath.Join(g.Dir(), ".DS_Store")) // the Finder makes it
 	// git removes the folder of a single group with its worktree.
-	if err := os.Remove(g.Dir()); err != nil && !(g.single && errors.Is(err, os.ErrNotExist)) {
+	if err := os.Remove(g.Dir()); err != nil && (!g.single || !errors.Is(err, os.ErrNotExist)) {
 		errs = append(errs, err.Error())
 	}
 	if len(errs) > 0 {
