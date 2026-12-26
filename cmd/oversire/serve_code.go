@@ -10,7 +10,7 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/arbor"
 	"github.com/oversire/cli/binding"
-	"github.com/oversire/cli/gitwatch"
+	"github.com/oversire/cli/internal/code/gitwatch"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	webserver "github.com/oversire/cli/internal/server"

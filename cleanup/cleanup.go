@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/binding"
-	"github.com/oversire/cli/gitwatch"
+	"github.com/oversire/cli/internal/code/gitwatch"
 	"github.com/oversire/cli/internal/core/gitremote"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"

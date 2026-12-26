@@ -2108,7 +2108,6 @@ The layout:
 | `orders` | The one run path of each order (`Runner`), and the direct orders from the paired devices of the group (`Direct`). |
 | `digest` | The transcript readers that make a `SessionDigest`. |
 | `store` | The home store: the op log in SQLite and the `/v1/store/ops` routes. |
-| `gitwatch` | Makes the git event rows from the reflogs, with kqueue on macOS. |
 | `capture` | Makes the event rows of the daemon: the hook calls, the questions, the reviews and the runbooks. |
 | `events` | The events table: the store on `core.db` and `telemetry.db`, the move of an old `events.db`, the item links, the outbox to the home, the spool, the retention, the item resolver and the `/v1/events` routes. |
 | `lease` | The leases of the home member: the book in `leases.json` and the `/v1/leases` routes. |
@@ -2127,6 +2126,8 @@ The layout:
 | `internal/agent/agentaccount` | The agent accounts and their plan limits: the logins of a machine, the ledger on home and the defined accounts. |
 | `internal/agent/accountimport` | The import of wrapper scripts: the scan, the plan and the writes through the routes of the daemon. |
 | `internal/usage` | The usage, span and price types, the time math and the tie math of the agent spans. |
+| `internal/code/wtgroup` | The folders of a worktree group. |
+| `internal/code/gitwatch` | Makes the git event rows from the reflogs, with kqueue on macOS. |
 | `service` | LaunchAgent, systemd unit and logon task. |
 | `update` | The self-update. |
 | `migrate` | The move from an `oversire-runner` install. |

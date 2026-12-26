@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/gitwatch"
+	"github.com/oversire/cli/internal/code/gitwatch"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )

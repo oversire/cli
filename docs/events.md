@@ -191,7 +191,7 @@ A write from an `oversire` command names the agent as the actor. This holds for 
 
 ## The path
 
-1. **The daemon.** `cli/capture` writes the rows of the hook calls, the session book, the questions, the reviews, the runbook steps and the queue. `cli/gitwatch` reads the reflogs and writes the git rows. A working session in a worktree makes its git rows agent rows.
+1. **The daemon.** `cli/capture` writes the rows of the hook calls, the session book, the questions, the reviews, the runbook steps and the queue. `cli/internal/code/gitwatch` reads the reflogs and writes the git rows. A working session in a worktree makes its git rows agent rows.
 2. **The actions.** Each action of the daemon writes the rows of its change. A button of a notice of the shim posts the same action.
    **The daemon reader.** The home daemon (`cli/poll`) reads the repos and the tracker projects, compares each answer with the stored state, and writes one row for each difference: `ci.*`, `pr.*`, `item.*`, `comment.created`, `intake.created` and `epic.*`. The ids are those of an action and of a webhook, so a repeat is dropped. A pull request or epic of a first read gives no row, and a run older than 3 days gives none. `VendorMark` of a refresh names the agent or the system as the actor.
 3. **The outbox.** A member daemon sends its rows to `POST /v1/events` of the home daemon, in `seq` order, at least once. When the home does not answer, the rows wait and the outbox tries again: 2 s, then twice as long, at most 5 min. The home drops a repeat by its id. The `at` time stays the time of the change. An older home refuses `trace` and `cause` with 400. Then the outbox sends the rows again without them.

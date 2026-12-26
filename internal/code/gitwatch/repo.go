@@ -8,8 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/oversire/cli/wire"
 )
 
 // repo is the common git folder of one repository and its worktrees.
@@ -106,14 +104,14 @@ func (r repo) logs() map[string]string {
 	out := map[string]string{}
 	for _, top := range []string{"refs/heads", "refs/remotes"} {
 		base := filepath.Join(r.gitdir, "logs")
-		filepath.WalkDir(filepath.Join(base, top), func(p string, d os.DirEntry, err error) error {
+		_ = filepath.WalkDir(filepath.Join(base, top), func(p string, d os.DirEntry, err error) error {
 			if err == nil && !d.IsDir() {
 				if rel, err := filepath.Rel(base, p); err == nil {
 					out[filepath.ToSlash(rel)] = p
 				}
 			}
 			return nil
-		})
+		}) // the func gives no error
 	}
 	return out
 }
@@ -123,12 +121,12 @@ func (r repo) logs() map[string]string {
 func (r repo) dirs() []string {
 	out := []string{r.gitdir, filepath.Join(r.gitdir, "worktrees")}
 	for _, top := range []string{"refs/heads", "refs/remotes"} {
-		filepath.WalkDir(filepath.Join(r.gitdir, top), func(p string, d os.DirEntry, err error) error {
+		_ = filepath.WalkDir(filepath.Join(r.gitdir, top), func(p string, d os.DirEntry, err error) error {
 			if err == nil && d.IsDir() {
 				out = append(out, p)
 			}
 			return nil
-		})
+		}) // the func gives no error
 	}
 	return out
 }
@@ -192,7 +190,7 @@ func (c *change) push(msg string) bool {
 	if !strings.HasPrefix(msg, "update by push") {
 		return false
 	}
-	c.kind, c.summary = wire.KindGitPush, fmt.Sprintf("Pushed %s to %s", c.branch, c.remote)
+	c.kind, c.summary = KindGitPush, fmt.Sprintf("Pushed %s to %s", c.branch, c.remote)
 	c.payload["remote"] = c.remote
 	return true
 }
@@ -201,12 +199,12 @@ func (c *change) push(msg string) bool {
 func (c *change) local(msg string) bool {
 	switch {
 	case strings.HasPrefix(msg, "commit (merge)"):
-		c.kind = wire.KindGitMerge
+		c.kind = KindGitMerge
 		c.payload["mode"] = "merge"
 	case strings.HasPrefix(msg, "commit") || strings.HasPrefix(msg, "cherry-pick") || strings.HasPrefix(msg, "revert"):
-		c.kind = wire.KindGitCommit
+		c.kind = KindGitCommit
 	case strings.HasPrefix(msg, "rebase") && strings.Contains(msg, "(finish)"):
-		c.kind, c.summary = wire.KindGitRebase, "Rebased "+c.branch
+		c.kind, c.summary = KindGitRebase, "Rebased "+c.branch
 		if _, onto, ok := strings.Cut(msg, " onto "); ok {
 			c.payload["onto"] = strings.TrimSpace(onto)
 			c.summary += " onto " + short(strings.TrimSpace(onto))
@@ -217,7 +215,7 @@ func (c *change) local(msg string) bool {
 		c.merge(fetchFF(msg, c.branch), "fastForward")
 	case strings.HasPrefix(msg, "reset: moving to "):
 		to := strings.TrimPrefix(msg, "reset: moving to ")
-		c.kind, c.summary = wire.KindGitReset, fmt.Sprintf("Reset %s to %s", c.branch, short(to))
+		c.kind, c.summary = KindGitReset, fmt.Sprintf("Reset %s to %s", c.branch, short(to))
 		c.payload["to"] = to
 	default:
 		return false
@@ -226,7 +224,7 @@ func (c *change) local(msg string) bool {
 }
 
 func (c *change) merge(from, mode string) {
-	c.kind, c.summary = wire.KindGitMerge, fmt.Sprintf("Merged %s into %s", from, c.branch)
+	c.kind, c.summary = KindGitMerge, fmt.Sprintf("Merged %s into %s", from, c.branch)
 	c.payload["branch"], c.payload["mode"] = from, mode
 }
 

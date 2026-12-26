@@ -17,9 +17,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/session"
 )
 
 const (
@@ -29,6 +29,17 @@ const (
 	expectLife = 10 * time.Minute // how long an expected removal waits for its row
 )
 
+// The event kinds of the watcher.
+const (
+	KindWorktreeAdded   = "worktree.added"
+	KindWorktreeRemoved = "worktree.removed"
+	KindGitCommit       = "git.commit"
+	KindGitRebase       = "git.rebase"
+	KindGitReset        = "git.reset"
+	KindGitMerge        = "git.merge"
+	KindGitPush         = "git.push"
+)
+
 // Git runs git in a folder (proc.Git).
 type Git interface {
 	Run(ctx context.Context, dir string, args ...string) (string, error)
@@ -36,17 +47,17 @@ type Git interface {
 
 // Sessions gives the sessions of the book. A working session in a worktree makes its git rows agent rows.
 type Sessions interface {
-	All() []wire.DaemonSession
+	All() []session.DaemonSession
 }
 
 // Adder takes the rows (capture.Writer).
 type Adder interface {
-	AddSession(ctx context.Context, session string, d wire.EventDraft)
+	AddSession(ctx context.Context, id string, d event.Draft)
 }
 
 // Items gives the item key of a place (events.Resolver).
 type Items interface {
-	Item(h events.Hint) string
+	Item(h event.Hint) string
 }
 
 type notifier interface {
@@ -85,7 +96,7 @@ type Watcher struct {
 
 // expected is who removes a worktree folder soon.
 type expected struct {
-	actor wire.ActorType
+	actor event.ActorType
 	name  string
 	at    time.Time
 }
@@ -158,7 +169,7 @@ func NewWatcher(git Git, sessions Sessions, out Adder, items Items, roots func(c
 
 // Expect gives the next worktree.removed row of the folder dir this actor: the watcher sees only that the folder is
 // gone. It holds 10 minutes. Call it before the removal, and call cancel when the folder stays.
-func (w *Watcher) Expect(dir string, actor wire.ActorType, name string) (cancel func()) {
+func (w *Watcher) Expect(dir string, actor event.ActorType, name string) (cancel func()) {
 	if real, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = real // git keeps the real path
 	}
@@ -185,7 +196,7 @@ func (w *Watcher) remover(dir string) (expected, bool) {
 func (w *Watcher) Run(ctx context.Context) error {
 	n, err := newNotifier()
 	if err != nil {
-		w.log.Warn("gitwatch: no file events; a read each 2 s", "err", err)
+		w.log.WarnContext(ctx, "gitwatch: no file events; a read each 2 s", "err", err)
 		n = &pollNotifier{ch: make(chan struct{}, 1)}
 	}
 	w.notify = n
@@ -347,19 +358,19 @@ func (w *Watcher) row(ctx context.Context, r repo, ref string, e entry) bool {
 	wt := r.worktreeOf(c.branch)
 	dir := cmp.Or(wt, r.gitdir)
 	body := w.describe(ctx, dir, wt, e, &c)
-	d := wire.EventDraft{ID: "git:" + e.new + ":" + ref, At: e.at, Kind: c.kind, ActorType: wire.ActorHuman, Actor: e.email, Via: "git", Summary: c.summary}
+	d := event.Draft{ID: "git:" + e.new + ":" + ref, At: e.at, Kind: c.kind, ActorType: event.ActorHuman, Actor: e.email, Via: "git", Summary: c.summary}
 	if d.At.IsZero() {
 		d.At = w.clock()
 	}
-	var sess wire.DaemonSession
+	var sess session.DaemonSession
 	if s, ok := w.agent(wt, d.At); ok {
 		sess = s
-		d.ActorType, d.Actor, d.Via = wire.ActorAgent, "", "git"
+		d.ActorType, d.Actor, d.Via = event.ActorAgent, "", "git"
 	}
 	d.Payload, _ = json.Marshal(c.payload)
 	d.Item = w.item(c, sess.Key, wt, body)
 	w.out.AddSession(ctx, sess.ID, d)
-	if c.kind == wire.KindGitPush {
+	if c.kind == KindGitPush {
 		p := Push{Dir: dir, Remote: c.remote, Branch: c.branch, Ref: ref, SHA: e.new, Old: e.old, Worktree: wt, Email: e.email, At: d.At, Agent: sess.ID != ""}
 		for _, f := range w.onPush {
 			f(ctx, p)
@@ -382,10 +393,10 @@ func (w *Watcher) describe(ctx context.Context, dir, wt string, e entry, c *chan
 		c.payload["worktree"] = wt
 	}
 	w.numstat(ctx, dir, e, c.payload)
-	if c.kind == wire.KindGitMerge && !zero(e.old) {
+	if c.kind == KindGitMerge && !zero(e.old) {
 		c.payload["from"] = e.old
 	}
-	if (c.kind == wire.KindGitMerge || c.kind == wire.KindGitPush) && !zero(e.old) {
+	if (c.kind == KindGitMerge || c.kind == KindGitPush) && !zero(e.old) {
 		if n, err := w.git.Run(ctx, dir, "rev-list", "--count", e.old+".."+e.new); err == nil {
 			if count, err := strconv.Atoi(strings.TrimSpace(n)); err == nil {
 				c.payload["commits"] = count
@@ -400,8 +411,8 @@ func (w *Watcher) item(c change, sessionKey, wt, body string) string {
 	if w.items == nil {
 		return ""
 	}
-	h := events.Hint{SessionKey: sessionKey, Path: wt, Branch: c.branch, Message: body}
-	if from, _ := c.payload["branch"].(string); c.kind == wire.KindGitMerge && from != "" && from != "pull" {
+	h := event.Hint{SessionKey: sessionKey, Path: wt, Branch: c.branch, Message: body}
+	if from, _ := c.payload["branch"].(string); c.kind == KindGitMerge && from != "" && from != "pull" {
 		h.Branch = from // the merged branch names the item, not the base
 	}
 	return w.items.Item(h)
@@ -434,19 +445,19 @@ func (w *Watcher) numstat(ctx context.Context, dir string, e entry, p map[string
 // agent gives the session in the worktree that was in a turn at the time at: it works now, or its state changed after at.
 // The scan runs after the debounce, so an agent that commits and then ends its turn still owns the commit.
 // A reflog time has whole seconds.
-func (w *Watcher) agent(wt string, at time.Time) (wire.DaemonSession, bool) {
+func (w *Watcher) agent(wt string, at time.Time) (session.DaemonSession, bool) {
 	if wt == "" || w.sessions == nil {
-		return wire.DaemonSession{}, false
+		return session.DaemonSession{}, false
 	}
 	for _, s := range w.sessions.All() {
-		if !(s.Cwd == wt || strings.HasPrefix(s.Cwd, wt+string(filepath.Separator))) {
+		if s.Cwd != wt && !strings.HasPrefix(s.Cwd, wt+string(filepath.Separator)) {
 			continue
 		}
-		if s.State == wire.PhaseWorking || !s.StateSince.Before(at) {
+		if s.State == session.PhaseWorking || !s.StateSince.Before(at) {
 			return s, true
 		}
 	}
-	return wire.DaemonSession{}, false
+	return session.DaemonSession{}, false
 }
 
 func (w *Watcher) worktreeRows(ctx context.Context, old, now []worktree) int {
@@ -465,12 +476,12 @@ func (w *Watcher) worktreeRows(ctx context.Context, old, now []worktree) int {
 		if at.IsZero() {
 			at = w.clock()
 		}
-		w.worktreeRow(ctx, t, wire.KindWorktreeAdded, at, "Added worktree "+filepath.Base(t.Path))
+		w.worktreeRow(ctx, t, KindWorktreeAdded, at, "Added worktree "+filepath.Base(t.Path))
 		rows++
 	}
 	for _, t := range old {
 		if !has[t.Path] {
-			w.worktreeRow(ctx, t, wire.KindWorktreeRemoved, w.clock(), "Removed worktree "+filepath.Base(t.Path))
+			w.worktreeRow(ctx, t, KindWorktreeRemoved, w.clock(), "Removed worktree "+filepath.Base(t.Path))
 			rows++
 		}
 	}
@@ -479,9 +490,9 @@ func (w *Watcher) worktreeRows(ctx context.Context, old, now []worktree) int {
 
 func (w *Watcher) worktreeRow(ctx context.Context, t worktree, kind string, at time.Time, summary string) {
 	verb := strings.TrimPrefix(kind, "worktree.")
-	d := wire.EventDraft{ID: "worktree:" + t.Path + ":" + verb + ":" + strconv.FormatInt(at.UnixMilli(), 10), At: at, Kind: kind,
-		ActorType: wire.ActorHuman, Via: "git", Summary: summary}
-	if kind == wire.KindWorktreeRemoved {
+	d := event.Draft{ID: "worktree:" + t.Path + ":" + verb + ":" + strconv.FormatInt(at.UnixMilli(), 10), At: at, Kind: kind,
+		ActorType: event.ActorHuman, Via: "git", Summary: summary}
+	if kind == KindWorktreeRemoved {
 		if x, ok := w.remover(t.Path); ok {
 			d.ActorType, d.Actor = x.actor, x.name
 		}
@@ -494,7 +505,7 @@ func (w *Watcher) worktreeRow(ctx context.Context, t worktree, kind string, at t
 	d.Summary = summary
 	d.Payload, _ = json.Marshal(p)
 	if w.items != nil {
-		d.Item = w.items.Item(events.Hint{Path: t.Path, Branch: t.Branch})
+		d.Item = w.items.Item(event.Hint{Path: t.Path, Branch: t.Branch})
 	}
 	w.out.AddSession(ctx, "", d)
 }
