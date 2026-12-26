@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/oversire/cli/internal/core/obs"
 )
 
 func logged(t *testing.T, h http.Handler, method, target string, header map[string]string) string {
@@ -47,7 +48,7 @@ func TestAccessLogLevels(t *testing.T) {
 		http.Error(w, "orca: exit 1\nmore", http.StatusBadGateway)
 	})
 	held := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusConflict) })
-	read := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { MarkRead(r.Context()) })
+	read := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { obs.Current(r.Context()).Read() })
 	slow := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { time.Sleep(slowRequest) })
 	for _, c := range []struct {
 		h              http.Handler

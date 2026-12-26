@@ -4,6 +4,7 @@ import "github.com/oversire/cli/internal/core/app"
 
 // The action types are in internal/core/app, because a module keeps its action rows and handlers.
 type (
+	ActionKind    = app.ActionKind
 	ActionArgType = app.ActionArgType
 	ActionArg     = app.ActionArg
 	Action        = app.Action
@@ -24,6 +25,7 @@ const (
 	ArgBool    = app.ArgBool
 	ArgStrings = app.ArgStrings
 	ArgObject  = app.ArgObject
+	ArgObjects = app.ArgObjects
 )
 
 // NotAllowed is app.NotAllowed. It is a function, so go vet checks the format of each caller.

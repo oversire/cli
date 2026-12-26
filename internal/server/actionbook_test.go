@@ -1,4 +1,4 @@
-package action
+package server_test
 
 import (
 	"bytes"
@@ -19,9 +19,11 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/obs"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/server"
 )
 
 type fakeOwner struct{ owns bool }
@@ -40,16 +42,16 @@ func (g fakeGroup) MirrorHome() (string, string, bool) {
 	}
 	return g.base, "tok", false
 }
-func (g fakeGroup) Info() (string, string) { return "g", g.home }
-func (g fakeGroup) Self() wire.GroupMember { return wire.GroupMember{Machine: "mbp"} }
+func (g fakeGroup) Info() (string, string)  { return "g", g.home }
+func (g fakeGroup) Self() fleet.GroupMember { return fleet.GroupMember{Machine: "mbp"} }
 
-// fakeHome is the transport to the home daemon of a test. It records each request.
-type fakeHome struct {
+// actionHome is the transport to the home daemon of a test. It records each request.
+type actionHome struct {
 	answer func(*http.Request) (*http.Response, error) // nil: the action is ok
 	sent   []string
 }
 
-func (h *fakeHome) RoundTrip(r *http.Request) (*http.Response, error) {
+func (h *actionHome) RoundTrip(r *http.Request) (*http.Response, error) {
 	body, _ := io.ReadAll(r.Body)
 	h.sent = append(h.sent, strings.Join([]string{r.Method, r.URL.Path, r.Header.Get("Content-Type"), r.Header.Get("Authorization"),
 		r.Header.Get(server.ForwardedHeader), r.Header.Get(server.ViaHeader), r.Header.Get(server.AgentHeader), string(body)}, "|"))
@@ -59,8 +61,8 @@ func (h *fakeHome) RoundTrip(r *http.Request) (*http.Response, error) {
 	return reply(200, `{"id":"a-home","status":"ok","summary":"from home."}`)(r)
 }
 
-func (h *fakeHome) forward(home, base string) *Forward {
-	return NewForward(fakeGroup{home, base}, &http.Client{Transport: h})
+func (h *actionHome) forward(home, base string) *server.ActionForward {
+	return server.NewActionForward(fakeGroup{home, base}, &http.Client{Transport: h})
 }
 
 func reply(code int, body string) func(*http.Request) (*http.Response, error) {
@@ -81,12 +83,12 @@ func hold(r *http.Request) (*http.Response, error) {
 
 func TestBook(t *testing.T) {
 	var (
-		cli       = server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}
-		agent     = server.Who{Type: wire.ActorAgent, Name: "claude s1", Via: "cli", Machine: "mbp"}
-		paired    = server.Who{Type: wire.ActorHuman, Via: "cli@mba", Machine: "mba"}
+		cli       = event.Actor{Type: event.ActorHuman, Via: "cli", Machine: "mbp"}
+		agent     = event.Actor{Type: event.ActorAgent, Name: "claude s1", Via: "cli", Machine: "mbp"}
+		paired    = event.Actor{Type: event.ActorHuman, Via: "cli@mba", Machine: "mba"}
 		loop      = server.Caller{Loopback: true}
-		mbaCLI    = server.Caller{Kind: string(wire.DeviceCLI), Machine: "mba", DeviceID: "D1"}
-		member    = server.Caller{Kind: string(wire.DeviceDaemon), Machine: "mba", DeviceID: "D2"}
+		mbaCLI    = server.Caller{Kind: string(fleet.DeviceCLI), Machine: "mba", DeviceID: "D1"}
+		member    = server.Caller{Kind: string(fleet.DeviceDaemon), Machine: "mba", DeviceID: "D2"}
 		agentNo   = "An agent cannot run t.human. Ask the user to run it."
 		hostNo    = "t.host runs only from a CLI on mbp."
 		owned     = fakeOwner{owns: true}
@@ -111,10 +113,10 @@ func TestBook(t *testing.T) {
 		noHome string
 
 		code   int // of the route
-		status wire.AppCallStatus
+		status app.AppCallStatus
 		text   string
-		who    server.Who // of the method; zero: it did not run
-		sent   string     // the request to home
+		who    event.Actor // of the method; zero: it did not run
+		sent   string      // the request to home
 	}{
 		{name: "route", code: 200, status: "ok", text: "done.", who: cli},
 		{name: "agent", agent: "claude s1", code: 200, status: "ok", text: "done.", who: agent},
@@ -130,12 +132,12 @@ func TestBook(t *testing.T) {
 		{name: "host only from a paired CLI", id: "t.host", caller: mbaCLI, code: 200, status: "notAllowed", text: hostNo},
 		{name: "host only", id: "t.host", code: 200, status: "ok", text: "done.", who: cli},
 		{name: "no state", owner: &fakeOwner{}, code: 503, text: hint},
-		{name: "a Windows home", noHome: wire.NoWindowsHome, code: 200, status: "notAllowed", text: wire.NoWindowsHome},
+		{name: "a Windows home", noHome: fleet.NoWindowsHome, code: 200, status: "notAllowed", text: fleet.NoWindowsHome},
 
 		{name: "not home", home: "mini", code: 200, status: "ok", text: "from home.", sent: toHome + `|{"args":{"do":"","note":"s3cret"}}`},
 		{name: "not home, agent", home: "mini", agent: "claude s1", code: 200, status: "ok", text: "from home.",
 			sent: toHome + `claude s1|{"args":{"do":"","note":"s3cret"},"agent":"claude s1"}`},
-		{name: "a Windows worker", noHome: wire.NoWindowsHome, home: "mini", args: "{}", code: 200, status: "ok", text: "from home.", sent: toHome + `|{"args":{}}`},
+		{name: "a Windows worker", noHome: fleet.NoWindowsHome, home: "mini", args: "{}", code: 200, status: "ok", text: "from home.", sent: toHome + `|{"args":{}}`},
 		{name: "not home, host only", id: "t.host", home: "mini", code: 409, text: "t.host runs only from a CLI on mini."},
 		{name: "forwarded to a machine that is not home", home: "mini", caller: member, code: 409, text: "This machine is not home."},
 		{name: "not home, paired CLI", home: "mini", caller: mbaCLI, code: 409, text: "This machine is not home."},
@@ -157,11 +159,11 @@ func TestBook(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				logs := &bytes.Buffer{}
-				owner, home := owned, &fakeHome{answer: tc.answer}
+				owner, home := owned, &actionHome{answer: tc.answer}
 				if tc.owner != nil {
 					owner = *tc.owner
 				}
-				o := Options{Keeper: &owner, NoHome: tc.noHome, Machine: "mbp",
+				o := server.ActionOptions{Keeper: &owner, NoHome: tc.noHome, Machine: "mbp",
 					Log: slog.New(slog.NewTextHandler(logs, nil))}
 				if tc.home != "" {
 					base := "http://" + tc.home + ":7690"
@@ -170,35 +172,35 @@ func TestBook(t *testing.T) {
 					}
 					o.Home = home.forward(tc.home, base)
 				}
-				b := NewBook(o)
-				var who server.Who
-				run := func(ctx context.Context, c Call) (Answer, error) {
+				b := server.NewActionBook(o)
+				var who event.Actor
+				run := func(ctx context.Context, c server.Call) (server.Answer, error) {
 					who = c.Who
 					var in struct{ Do string }
 					if err := c.Decode(&in); err != nil {
-						return Answer{}, err
+						return server.Answer{}, err
 					}
 					switch in.Do {
 					case "fail":
-						return Answer{}, errors.New(notFailed)
+						return server.Answer{}, errors.New(notFailed)
 					case "refuse":
-						return Answer{}, NotAllowed("No %s.", "right")
+						return server.Answer{}, server.NotAllowed("No %s.", "right")
 					case "wait":
 						<-ctx.Done()
-						return Answer{}, ctx.Err()
+						return server.Answer{}, ctx.Err()
 					}
-					return Answer{Summary: "done."}, nil
+					return server.Answer{Summary: "done."}, nil
 				}
-				for _, s := range []Spec{{ID: "t.run"}, {ID: "t.read", Kind: Read}, {ID: "item.create"}, {ID: "t.human", HumanOnly: true},
+				for _, s := range []server.Action{{ID: "t.run"}, {ID: "t.read", Kind: server.ActionRead}, {ID: "item.create"}, {ID: "t.human", HumanOnly: true},
 					{ID: "t.host", HostOnly: true}, {ID: "t.app", AppOnly: "a page"}} {
 					s.Title, s.Help, s.Command, s.Run = "Test", "Tests.", "item status", run
-					s.Kind = cmp.Or(s.Kind, Change)
+					s.Kind = cmp.Or(s.Kind, server.ActionChange)
 					b.Add(s)
 				}
 				args := cmp.Or(tc.args, `{"do":"`+tc.do+`","note":"s3cret"}`)
 				id := cmp.Or(tc.id, "t.run")
 
-				body, _ := json.Marshal(wire.ActionRequest{Args: json.RawMessage(args), Agent: tc.agent})
+				body, _ := json.Marshal(app.ActionRequest{Args: json.RawMessage(args), Agent: tc.agent})
 				req := httptest.NewRequest(http.MethodPost, "/v1/actions/"+id, bytes.NewReader(body))
 				if tc.caller == member {
 					req.Header.Set(server.ForwardedHeader, "1")
@@ -209,7 +211,7 @@ func TestBook(t *testing.T) {
 				}
 				rec := serve(b, req, tc.caller)
 				var out struct {
-					wire.AppCallResult
+					app.AppCallResult
 					Error string `json:"error"`
 				}
 				_ = json.Unmarshal(rec.Body.Bytes(), &out)
@@ -233,7 +235,7 @@ func TestBook(t *testing.T) {
 }
 
 // serve gives the answer of the routes of b to the request of caller.
-func serve(b *Book, req *http.Request, caller server.Caller) *httptest.ResponseRecorder {
+func serve(b *server.ActionBook, req *http.Request, caller server.Caller) *httptest.ResponseRecorder {
 	mux := http.NewServeMux()
 	for _, r := range b.Routes() {
 		mux.HandleFunc(r.Pattern, r.Handle)
@@ -255,7 +257,7 @@ func TestOldRoutes(t *testing.T) {
 		{"old auto-open", "PUT", "/v1/app/settings", old},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rec := serve(NewBook(Options{Machine: "mbp"}), httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{}`)), server.Caller{Loopback: true})
+			rec := serve(server.NewActionBook(server.ActionOptions{Machine: "mbp"}), httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{}`)), server.Caller{Loopback: true})
 			if rec.Code != http.StatusServiceUnavailable || strings.TrimSpace(rec.Body.String()) != tc.want {
 				t.Errorf("%d %s", rec.Code, rec.Body)
 			}
@@ -264,26 +266,30 @@ func TestOldRoutes(t *testing.T) {
 }
 
 func TestAdd(t *testing.T) {
-	good := Spec{ID: "t.run", Title: "Test", Help: "Tests.", Kind: Read, Command: "item show",
-		Run: func(context.Context, Call) (Answer, error) { return Answer{}, nil }}
-	arg := Arg{Name: "key", Type: String, Help: "The key."}
+	good := server.Action{ID: "t.run", Title: "Test", Help: "Tests.", Kind: server.ActionRead, Command: "item show",
+		Run: func(context.Context, server.Call) (server.Answer, error) { return server.Answer{}, nil }}
+	arg := server.ActionArg{Name: "key", Type: server.ArgString, Help: "The key."}
 	for _, tc := range []struct {
 		name string
-		edit func(*Spec)
+		edit func(*server.Action)
 	}{
-		{"a double id", func(s *Spec) { s.ID = "t.first" }},
-		{"no title", func(s *Spec) { s.Title = "" }},
-		{"no help", func(s *Spec) { s.Help = "" }},
-		{"no kind", func(s *Spec) { s.Kind = "" }},
-		{"no method", func(s *Spec) { s.Run = nil }},
-		{"no command", func(s *Spec) { s.Command = "" }},
-		{"an arg with no help", func(s *Spec) { s.Args = []Arg{{Name: "key", Type: String}} }},
-		{"a double arg", func(s *Spec) { s.Args = []Arg{arg, arg} }},
-		{"fields on a string", func(s *Spec) { s.Args = []Arg{{Name: "key", Type: String, Help: "h", Fields: []Arg{arg}}} }},
-		{"a secret for an agent", func(s *Spec) { s.Args = []Arg{{Name: "key", Type: String, Help: "h", Secret: true}} }},
+		{"a double id", func(s *server.Action) { s.ID = "t.first" }},
+		{"no title", func(s *server.Action) { s.Title = "" }},
+		{"no help", func(s *server.Action) { s.Help = "" }},
+		{"no kind", func(s *server.Action) { s.Kind = "" }},
+		{"no method", func(s *server.Action) { s.Run = nil }},
+		{"no command", func(s *server.Action) { s.Command = "" }},
+		{"an arg with no help", func(s *server.Action) { s.Args = []server.ActionArg{{Name: "key", Type: server.ArgString}} }},
+		{"a double arg", func(s *server.Action) { s.Args = []server.ActionArg{arg, arg} }},
+		{"fields on a string", func(s *server.Action) {
+			s.Args = []server.ActionArg{{Name: "key", Type: server.ArgString, Help: "h", Fields: []server.ActionArg{arg}}}
+		}},
+		{"a secret for an agent", func(s *server.Action) {
+			s.Args = []server.ActionArg{{Name: "key", Type: server.ArgString, Help: "h", Secret: true}}
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			b := NewBook(Options{})
+			b := server.NewActionBook(server.ActionOptions{})
 			first := good
 			first.ID = "t.first"
 			b.Add(first)
@@ -301,13 +307,13 @@ func TestAdd(t *testing.T) {
 
 func TestGetRunsOnlyReads(t *testing.T) {
 	var runs []string
-	run := func(_ context.Context, c Call) (Answer, error) {
+	run := func(_ context.Context, c server.Call) (server.Answer, error) {
 		runs = append(runs, string(c.Args))
-		return Answer{Summary: "read.", Data: c.Who.Via}, nil
+		return server.Answer{Summary: "read.", Data: c.Who.Via}, nil
 	}
-	b := NewBook(Options{Machine: "mbp"})
-	b.Add(Spec{ID: "t.read", Title: "Read", Help: "Reads.", Kind: Read, Command: "t read", Run: run},
-		Spec{ID: "t.change", Title: "Change", Help: "Changes.", Kind: Change, Command: "t change", Run: run})
+	b := server.NewActionBook(server.ActionOptions{Machine: "mbp"})
+	b.Add(server.Action{ID: "t.read", Title: "Read", Help: "Reads.", Kind: server.ActionRead, Command: "t read", Run: run},
+		server.Action{ID: "t.change", Title: "Change", Help: "Changes.", Kind: server.ActionChange, Command: "t change", Run: run})
 	mux := http.NewServeMux()
 	for _, r := range b.Routes() {
 		mux.Handle(r.Pattern, r.Handle)
@@ -317,7 +323,7 @@ func TestGetRunsOnlyReads(t *testing.T) {
 		req = req.WithContext(server.WithCaller(req.Context(), caller))
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, req)
-		var res wire.AppCallResult
+		var res app.AppCallResult
 		if w.Code == http.StatusOK {
 			if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
 				t.Fatal(err)
@@ -326,7 +332,7 @@ func TestGetRunsOnlyReads(t *testing.T) {
 		}
 		return w.Code, w.Body.String()
 	}
-	browser := server.Caller{DeviceID: "W1", Name: "Safari on iPhone", Kind: string(wire.DeviceWeb), Machine: "browser", Access: wire.WebAnswer}
+	browser := server.Caller{DeviceID: "W1", Name: "Safari on iPhone", Kind: string(fleet.DeviceWeb), Machine: "browser", Access: fleet.WebAnswer}
 	args := "/v1/actions/t.read?args=" + url.QueryEscape(`{"key":"A-1"}`)
 	for _, tc := range []struct {
 		name, method, path, body string
@@ -341,7 +347,7 @@ func TestGetRunsOnlyReads(t *testing.T) {
 		{"get of a change", "GET", "/v1/actions/t.change", "", server.Caller{Loopback: true}, 405, "-"},
 		{"bad args", "GET", "/v1/actions/t.read?args=%7B", "", browser, 400, "-"},
 		{"unknown id", "GET", "/v1/actions/t.none", "", browser, 404, "-"},
-		{"an app", "GET", "/v1/actions/t.read", "", server.Caller{DeviceID: "D1", Kind: string(wire.DeviceApp), Machine: "mba"}, 404, "-"},
+		{"an app", "GET", "/v1/actions/t.read", "", server.Caller{DeviceID: "D1", Kind: string(fleet.DeviceApp), Machine: "mba"}, 404, "-"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runs = nil
@@ -371,9 +377,9 @@ func TestGetRunsOnlyReads(t *testing.T) {
 func TestAnActionWritesOneLine(t *testing.T) {
 	var logs bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&logs, nil))
-	b := NewBook(Options{Machine: "mbp", Log: log})
-	b.Add(Spec{ID: "t.run", Title: "Run", Help: "Runs.", Kind: Change, Command: "t run",
-		Run: func(context.Context, Call) (Answer, error) { return Answer{}, nil }})
+	b := server.NewActionBook(server.ActionOptions{Machine: "mbp", Log: log})
+	b.Add(server.Action{ID: "t.run", Title: "Run", Help: "Runs.", Kind: server.ActionChange, Command: "t run",
+		Run: func(context.Context, server.Call) (server.Answer, error) { return server.Answer{}, nil }})
 	start := func(kind, name string) (context.Context, *obs.Work) {
 		logs.Reset()
 		return obs.Unit(obs.WithLogger(context.Background(), log), kind, name)
@@ -397,7 +403,7 @@ func TestAnActionWritesOneLine(t *testing.T) {
 	}
 
 	ctx, job := start("job", "sweep")
-	if _, err := b.Run(ctx, "t.run", Call{}); err != nil {
+	if _, err := b.Run(ctx, "t.run", server.Call{}); err != nil {
 		t.Fatal(err)
 	}
 	job.End(nil)
