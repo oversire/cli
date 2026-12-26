@@ -116,7 +116,7 @@ func (in *Insights) summary(ctx context.Context, _ action.Call) (action.Answer, 
 	if err != nil {
 		return action.Answer{}, err
 	}
-	repos := TrackedRepos(in.b, in.docs)
+	repos := in.docs.TrackedRepos(in.b.Options().Settings.Now())
 	runs, failing, err := in.runs(repos, now)
 	if err != nil {
 		return action.Answer{}, err

@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/settings"
 )
 
 // DoneCommand is the command that ends a step, without the verdict and the note.
@@ -15,7 +15,7 @@ func DoneCommand(run, step string) string {
 
 // render fills the placeholders of the prompt of step for round. group is the bound group of the item, or "".
 // An unknown placeholder stays as typed.
-func render(r *wire.RunbookRun, step wire.RunbookStep, round int, group string) string {
+func render(r *RunbookRun, step settings.RunbookStep, round int, group string) string {
 	return placeholder.ReplaceAllStringFunc(step.Prompt, func(m string) string {
 		switch m[1 : len(m)-1] {
 		case "key":
@@ -50,7 +50,7 @@ func render(r *wire.RunbookRun, step wire.RunbookStep, round int, group string) 
 }
 
 // notes is the notes of the start, then one part for each finished step round with a note.
-func notes(r *wire.RunbookRun) string {
+func notes(r *RunbookRun) string {
 	var parts []string
 	if r.Notes != "" {
 		parts = append(parts, r.Notes)

@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/fleet"
@@ -23,6 +24,7 @@ import (
 	"github.com/oversire/cli/capture"
 	agentdir "github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/code/binding"
+	"github.com/oversire/cli/internal/flow/runbook/runbooktest"
 
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
@@ -385,7 +387,7 @@ func TestCheck(t *testing.T) {
 			if err != nil {
 				summary = err.Error()
 			}
-			var out struct{ Problems []problemRow }
+			var out struct{ Problems []struct{ Fixes []string } }
 			raw, _ := json.Marshal(a.Data)
 			_ = json.Unmarshal(raw, &out)
 			var got []string
@@ -506,9 +508,94 @@ func (noAccounts) Account(string) (wire.AgentAccountDef, bool, error) {
 	return wire.AgentAccountDef{}, false, nil
 }
 
+var t0 = time.Date(2026, 10, 29, 9, 0, 0, 0, time.UTC)
+
+// node is the engine of one machine, with a fake launcher and a fake session book.
+type node struct {
+	e *Engine
+	l *runbooktest.Launcher
+	c *runbooktest.Clock
+}
+
+func newNode(t *testing.T) *node {
+	b := runbooktest.NewBook()
+	n := &node{l: runbooktest.NewLauncher(b), c: runbooktest.NewClock(t0)}
+	n.e = NewEngine(NewStore(t.TempDir()), n.l, runbooktest.Picker("orca"), b, "mbp", func(context.Context, wire.RunbookRun) {}, n.c.Now)
+	return n
+}
+
+// settle waits until no step of a run starts.
+func (n *node) settle(t *testing.T) {
+	t.Helper()
+	starts := func(r wire.RunbookRun) bool {
+		return slices.ContainsFunc(r.Steps, func(s wire.StepRun) bool { return s.State == wire.StepStarting })
+	}
+	for end := time.Now().Add(30 * time.Second); slices.ContainsFunc(n.e.List(""), starts); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the start of a step does not end")
+		}
+	}
+}
+
+// run gives the run after the background launches end.
+func (n *node) run(t *testing.T, id string) wire.RunbookRun {
+	t.Helper()
+	n.settle(t)
+	r, ok := n.e.Get(id)
+	if !ok {
+		t.Fatalf("no run %s", id)
+	}
+	return r
+}
+
+func (n *node) done(t *testing.T, id, step string) {
+	t.Helper()
+	n.settle(t)
+	if _, err := n.e.Done(context.Background(), id, step, wire.StepDone{Verdict: wire.VerdictDone}); err != nil {
+		t.Fatalf("done %s: %v", step, err)
+	}
+	n.settle(t)
+}
+
+// serveRuns gives the address of a server with the run routes of e, for the calls of caller. down makes it not answer.
+func serveRuns(t *testing.T, e *Engine, caller server.Caller, down *atomic.Bool) string {
+	t.Helper()
+	mux := http.NewServeMux()
+	for _, r := range NewRoutes(e, func() string { return "mbp" }).Routes() {
+		mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
+			if down.Load() {
+				panic(http.ErrAbortHandler)
+			}
+			r.Handle(w, req.WithContext(server.WithCaller(req.Context(), caller)))
+		})
+	}
+	s := httptest.NewServer(mux)
+	t.Cleanup(s.Close)
+	return s.URL
+}
+
+func prompt(s string) string { return s + " Then run {done} --verdict done." }
+
+func object(v map[string]any, k string) map[string]any {
+	o, ok := v[k].(map[string]any)
+	if !ok {
+		o = map[string]any{}
+		v[k] = o
+	}
+	return o
+}
+
+// plain is the form of the runbooks in the settings.
+func plain(books []wire.Runbook) []any {
+	var out []any
+	raw, _ := json.Marshal(books) // runbooks always encode
+	_ = json.Unmarshal(raw, &out)
+	return out
+}
+
 // groupRig is a group of mbp (home), mini and a machine that never answers, with a Starter on mbp.
 type groupRig struct {
-	home, mini *rig
+	home, mini *node
 	down       *atomic.Bool // mini does not answer
 	machines   *fleet.Roster
 	books      *Definitions
@@ -527,26 +614,16 @@ func newGroupRig(t *testing.T) *groupRig {
 	}
 	dir := t.TempDir()
 	device := func() string { return "mbp" }
-	home, mini := newRig(t, ""), newRig(t, "")
-	homeURL, _ := serve(t, home.e)
+	home, mini := newNode(t), newNode(t)
+	homeURL := serveRuns(t, home.e, server.Caller{Loopback: true}, &atomic.Bool{})
 	// mini takes the calls of the home daemon. down makes it not answer.
 	down := &atomic.Bool{}
-	mux := http.NewServeMux()
-	for _, r := range NewRoutes(mini.e, func() string { return "mbp" }).Routes() {
-		mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
-			if down.Load() {
-				panic(http.ErrAbortHandler)
-			}
-			r.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{DeviceID: "d-mbp", Kind: string(wire.DeviceDaemon), Machine: "mbp"})))
-		})
-	}
-	miniServer := httptest.NewServer(mux)
-	t.Cleanup(miniServer.Close)
+	miniURL := serveRuns(t, mini.e, server.Caller{DeviceID: "d-mbp", Kind: string(wire.DeviceDaemon), Machine: "mbp"}, down)
 
-	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), home.c.now)
+	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), home.c.Now)
 	must(err)
 	t.Cleanup(func() { m.Close() })
-	d := docs.New(docs.Config{Store: m, Now: home.c.now})
+	d := docs.New(docs.Config{Store: m, Now: home.c.Now})
 	project := provider.Project{Identifier: "FAKE", Title: "Fake project",
 		Ref: wire.ProjectRef{Account: wire.AccountID{Provider: "fake-tracker", ID: "fake"}, ID: "p1", Key: "FAKE"}}
 	read := poll.TrackerRead{Summary: project, FetchedAt: t0}
@@ -556,7 +633,7 @@ func newGroupRig(t *testing.T) *groupRig {
 	must(d.PutProject(t.Context(), read, nil))
 
 	rows := &eventRows{}
-	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), home.c.now)
+	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), home.c.Now)
 	must(err)
 	t.Cleanup(func() { oplog.Close() })
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: rows})
@@ -572,7 +649,7 @@ func newGroupRig(t *testing.T) *groupRig {
 	edit(settings.Projects, func(v map[string]any) {
 		v["orca"] = map[string]any{"roots": map[string]any{project.Ref.StoreKey(): abs("/code/fake")}}
 	})
-	catalog := agentdir.NewCatalog(oplog, noAccounts{}, rows, device, home.c.now)
+	catalog := agentdir.NewCatalog(oplog, noAccounts{}, rows, device, home.c.Now)
 	_, err = catalog.Put(context.Background(), wire.AgentDef{Name: "reviewer", CLI: "claude", Model: "opus", Effort: "high"}, byPerson)
 	must(err)
 
@@ -584,19 +661,19 @@ func newGroupRig(t *testing.T) *groupRig {
 	machines := fleet.NewRoster(filepath.Join(dir, "group.json"), &memSecrets{}, peertest.Remote{}, nil)
 	must(machines.EnsureCreated(self))
 	must(machines.Adopt(wire.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: wire.Group{ID: "g1", Home: "mbp",
-		Members: []wire.GroupMember{self, {Machine: "mini", Host: miniServer.URL, Roles: []string{"serve"}},
+		Members: []wire.GroupMember{self, {Machine: "mini", Host: miniURL, Roles: []string{"serve"}},
 			{Machine: "gone", Host: "http://127.0.0.1:1", Roles: []string{"serve"}}},
 		Devices: []wire.GroupDevice{{DeviceID: "d-mbp", Name: "oversire on mbp", Kind: wire.DeviceDaemon, Machine: "mbp"}}}}))
 
 	index := binding.NewIndex("mbp", nil)
 	oplog.OnApply(func(ops []wire.StoreOp, _ int) { index.Apply(ops) })
 	writer := capture.NewWriter(rows, nil, nil, "mbp", "fritz", nil)
-	board := work.NewBoard(work.Options{Docs: d, Settings: set, Rows: writer, Machine: device, Now: home.c.now})
-	binder := binding.NewBinder(binding.Options{Index: index, Settings: set, Now: home.c.now,
+	board := work.NewBoard(work.Options{Docs: d, Settings: set, Rows: writer, Machine: device, Now: home.c.Now})
+	binder := binding.NewBinder(binding.Options{Index: index, Settings: set, Now: home.c.Now,
 		Records: fleet.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, device),
 		Rows:    func(context.Context, server.Who, wire.EventDraft) error { return nil }})
 	desk := launch.NewDesk(launch.Options{Board: board, Settings: set, Agents: catalog, Binder: binder, Group: machines,
-		Links: fleet.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device), Now: home.c.now,
+		Links: fleet.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device), Now: home.c.Now,
 		PlanBook: func(string) (wire.Runbook, error) { return wire.Runbook{}, errors.New("no book") }})
 
 	books := NewDefinitions(DefOptions{Settings: set, Rows: rows, Machine: "mbp", Agents: func() []string { return []string{"claude", "reviewer"} }})
@@ -634,11 +711,11 @@ func TestStarter(t *testing.T) {
 		run.Place != wire.PlaceTab || run.WorkDir != abs("/code/fake/.wt/fake-1") {
 		t.Fatalf("%+v", run)
 	}
-	if req := home.l.last(); req.Agent != "claude" || req.Model != "opus" || req.Effort != "high" || req.Profile != "reviewer" {
+	if req := home.l.Last(); req.Agent != "claude" || req.Model != "opus" || req.Effort != "high" || req.Profile != "reviewer" {
 		t.Fatalf("%+v", req)
 	}
-	home.done(t, run.ID, "a", wire.VerdictDone, "")
-	if req := home.l.last(); req.Profile != "claude" || req.Model != "" {
+	home.done(t, run.ID, "a")
+	if req := home.l.Last(); req.Profile != "claude" || req.Model != "" {
 		t.Fatalf("%+v", req)
 	}
 
@@ -677,8 +754,8 @@ func TestStarter(t *testing.T) {
 	run, err = start("FAKE-1", RunAsk{})
 	must(err)
 	mini.run(t, run.ID)
-	if mini.l.count() != 1 {
-		t.Fatal(mini.l.count())
+	if mini.l.Count() != 1 {
+		t.Fatal(mini.l.Count())
 	}
 
 	// A project with no saved folder takes the root of the ask and saves it.

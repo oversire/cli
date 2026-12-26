@@ -7,6 +7,8 @@ import (
 	"github.com/oversire/cli/internal/code/review"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/launch"
+	"github.com/oversire/cli/internal/flow/runbook"
 	"github.com/oversire/cli/internal/flow/worker"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
@@ -109,7 +111,7 @@ const (
 	KindReviewViewed           = review.KindReviewViewed
 	KindReviewUnviewed         = review.KindReviewUnviewed
 	KindItemShipped            = review.KindItemShipped
-	KindPlanStarted            = "plan.started"
+	KindPlanStarted            = launch.KindPlanStarted
 	KindWorktreeAdded          = gitwatch.KindWorktreeAdded
 	KindWorktreeRemoved        = gitwatch.KindWorktreeRemoved
 	KindGitCommit              = gitwatch.KindGitCommit
@@ -132,9 +134,9 @@ const (
 	KindAutopilotItemSkipped   = "autopilot.item_skipped"
 	KindAutopilotItemStopped   = "autopilot.item_stopped"
 	KindAutopilotItemMerged    = "autopilot.item_merged"
-	KindRunbookStepStarted     = "runbook.step_started"
-	KindRunbookStepEnded       = "runbook.step_ended"
-	KindRunbookChanged         = "runbook.changed"
+	KindRunbookStepStarted     = runbook.KindRunbookStepStarted
+	KindRunbookStepEnded       = runbook.KindRunbookStepEnded
+	KindRunbookChanged         = runbook.KindRunbookChanged
 	KindAutomationRan          = "automation.ran"
 	KindGroomApplied           = groom.KindGroomApplied
 	KindGroomUndone            = "groom.undone"

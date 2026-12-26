@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/wire"
 )
 
 // Store keeps one JSON file for each run in its folder: <dir>/<run>.json.
@@ -17,7 +16,7 @@ type Store struct{ dir string }
 func NewStore(dir string) *Store { return &Store{dir: dir} }
 
 // Save writes the run.
-func (s *Store) Save(r wire.RunbookRun) error {
+func (s *Store) Save(r RunbookRun) error {
 	data, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {
 		return err
@@ -26,7 +25,7 @@ func (s *Store) Save(r wire.RunbookRun) error {
 }
 
 // Load reads each run file. A bad file is in the error, and the other runs load.
-func (s *Store) Load() ([]wire.RunbookRun, error) {
+func (s *Store) Load() ([]RunbookRun, error) {
 	entries, err := os.ReadDir(s.dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -34,14 +33,14 @@ func (s *Store) Load() ([]wire.RunbookRun, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []wire.RunbookRun
+	var out []RunbookRun
 	var errs []error
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(s.dir, e.Name()))
-		var r wire.RunbookRun
+		var r RunbookRun
 		if err == nil {
 			err = json.Unmarshal(data, &r)
 		}

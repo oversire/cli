@@ -34,6 +34,23 @@ func (b *Book) Catalog() (Catalog, bool) {
 	return c, ok
 }
 
+// CodeUser gives the login of the user on the code host.
+func (b *Book) CodeUser() string {
+	c, _ := b.Catalog()
+	return c.Repos.User
+}
+
+// TrackedRepos gives the repos that the settings s track, by name with no case.
+func (b *Book) TrackedRepos(s settings.Settings) []string {
+	c, _ := b.Catalog()
+	var out []string
+	for _, r := range PlanOf(s, c, nil, func(string) bool { return false }).Repos {
+		out = append(out, r.Path)
+	}
+	slices.SortFunc(out, func(x, y string) int { return strings.Compare(strings.ToLower(x), strings.ToLower(y)) })
+	return out
+}
+
 // PlanOf gives what the poller reads. hooked tells if the cloud reports the changes of a repo.
 func PlanOf(s settings.Settings, c Catalog, w []poll.Worktree, hooked func(repo string) bool) poll.Plan {
 	p := poll.Plan{

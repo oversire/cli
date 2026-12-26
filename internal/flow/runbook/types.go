@@ -1,4 +1,5 @@
-// Package runbook holds the types of the runbook runs and of the runbooks of a project (contract/schema).
+// Package runbook runs runbooks: a fixed list of steps on one item, one agent session for each step. It has the
+// types of contract/schema, the definitions of the home, the engine of the runs and their event rows.
 package runbook
 
 import (
@@ -32,6 +33,13 @@ type RunbookStart struct {
 	Notes   string                         `json:"notes,omitempty"`
 	Origin  string                         `json:"origin,omitempty"` // who started the run: RunOriginAutopilot, or "" for you
 }
+
+// The event kinds of the runbooks. Contract: event-kinds.json.
+const (
+	KindRunbookStepStarted = "runbook.step_started"
+	KindRunbookStepEnded   = "runbook.step_ended"
+	KindRunbookChanged     = "runbook.changed"
+)
 
 // RunOriginAutopilot marks a run that the autopilot of the app started. The pace gate paces its steps.
 const RunOriginAutopilot = "autopilot"

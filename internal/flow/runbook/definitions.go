@@ -12,16 +12,15 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/oversire/cli/action"
-	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 // The runbooks of a new home.
 const (
-	planBook = "plan"
+	PlanBook = "plan" // its steps read the repo in place
 	shipBook = "ship"
 	fixBook  = "fix"
 )
@@ -36,10 +35,12 @@ const (
 )
 
 // aliases are the ids before OVERSIRE-373. A queue entry or a project that names one gets the new runbook.
-var aliases = map[string]string{"full": shipBook, "small": shipBook, "plan-only": planBook}
+func aliases() map[string]string {
+	return map[string]string{"full": shipBook, "small": shipBook, "plan-only": PlanBook}
+}
 
 // strongSteps are the default steps that run claude-max when the home has that agent.
-var strongSteps = []string{"plan", "plan-fixes", "review", "fixes", "fix-review"}
+func strongSteps() []string { return []string{"plan", "plan-fixes", "review", "fixes", "fix-review"} }
 
 // CheckProblem is a problem of the check of a definition. A warning does not stop a save or a start.
 type CheckProblem struct {
@@ -48,13 +49,19 @@ type CheckProblem struct {
 	Agent, Fallback string // for a problem about an agent
 }
 
+// Projects finds the project that an action names (server.ProjectActions).
+type Projects interface {
+	Named(name string) (settings.Project, error)
+	Match(c app.Call) (settings.Project, error)
+}
+
 // DefOptions holds what the definitions read and write.
 type DefOptions struct {
 	Settings  *settings.Book
-	Projects  *webserver.ProjectActions
+	Projects  Projects
 	Tracked   func() []settings.Project
 	Agents    func() []string // the agents that a step can use
-	MakeAgent func(ctx context.Context, who server.Who, d wire.AgentDef) error
+	MakeAgent func(ctx context.Context, who event.Actor, d agent.AgentDef) error
 	InUse     func(ctx context.Context, id string) error // why the runbook cannot go, or nil
 	Machine   string
 	Rows      settings.Rows
@@ -69,10 +76,10 @@ type Definitions struct {
 
 func NewDefinitions(o DefOptions) *Definitions { return &Definitions{o: o} }
 
-func (d *Definitions) books() []wire.Runbook { return d.o.Settings.Now().Projects.Runtime.Runbooks }
+func (d *Definitions) books() []settings.Runbook { return d.o.Settings.Now().Projects.Runtime.Runbooks }
 
 // Find gives the runbook with the id, or with its alias.
-func (d *Definitions) Find(id string) (wire.Runbook, error) {
+func (d *Definitions) Find(id string) (settings.Runbook, error) {
 	books := d.books()
 	if b, ok := find(books, id); ok {
 		return b, nil
@@ -81,25 +88,25 @@ func (d *Definitions) Find(id string) (wire.Runbook, error) {
 	for i, b := range books {
 		ids[i] = b.ID
 	}
-	return wire.Runbook{}, action.NotAllowed("There is no runbook %s. The runbooks: %s.", id, strings.Join(ids, ", "))
+	return settings.Runbook{}, app.NotAllowed("There is no runbook %s. The runbooks: %s.", id, strings.Join(ids, ", "))
 }
 
-func find(books []wire.Runbook, id string) (wire.Runbook, bool) {
+func find(books []settings.Runbook, id string) (settings.Runbook, bool) {
 	id = strings.ToLower(id)
-	for _, want := range []string{id, aliases[id]} {
+	for _, want := range []string{id, aliases()[id]} {
 		if i := indexOf(books, want); i >= 0 {
 			return books[i], true
 		}
 	}
-	return wire.Runbook{}, false
+	return settings.Runbook{}, false
 }
 
-func indexOf(books []wire.Runbook, id string) int {
-	return slices.IndexFunc(books, func(b wire.Runbook) bool { return b.ID == id })
+func indexOf(books []settings.Runbook, id string) int {
+	return slices.IndexFunc(books, func(b settings.Runbook) bool { return b.ID == id })
 }
 
 // Ship gives the runbook that ships an item of the project: the one of the project, else ship, else the first.
-func (d *Definitions) Ship(project string) (wire.Runbook, bool) {
+func (d *Definitions) Ship(project string) (settings.Runbook, bool) {
 	books := d.books()
 	for _, id := range []string{d.o.Settings.Now().Project(project).Runbook, shipBook} {
 		if b, ok := find(books, id); ok {
@@ -107,7 +114,7 @@ func (d *Definitions) Ship(project string) (wire.Runbook, bool) {
 		}
 	}
 	if len(books) == 0 {
-		return wire.Runbook{}, false
+		return settings.Runbook{}, false
 	}
 	return books[0], true
 }
@@ -121,22 +128,22 @@ func (d *Definitions) AgentOf(name string) string {
 }
 
 // Plan gives the runbook that plans an item of the project: the one of the project, else plan.
-func (d *Definitions) Plan(project string) (wire.Runbook, bool) {
+func (d *Definitions) Plan(project string) (settings.Runbook, bool) {
 	books := d.books()
 	if b, ok := find(books, d.o.Settings.Now().Project(project).PlanRunbook); ok {
 		return b, true
 	}
-	return find(books, planBook)
+	return find(books, PlanBook)
 }
 
 // Check checks a runbook against the rules and the agents.
-func (d *Definitions) Check(b wire.Runbook) []CheckProblem {
+func (d *Definitions) Check(b settings.Runbook) []CheckProblem {
 	return checkAgents(b, d.o.Agents(), d.o.Settings.Now().Projects.Runtime.Agent)
 }
 
 // checkAgents is check with the agent list. An unknown agent is a warning when the fallback agent exists.
-func checkAgents(b wire.Runbook, agents []string, fallback string) []CheckProblem {
-	return check(b, func(label string, s wire.RunbookStep) *CheckProblem {
+func checkAgents(b settings.Runbook, agents []string, fallback string) []CheckProblem {
+	return check(b, func(label string, s settings.RunbookStep) *CheckProblem {
 		if slices.Contains(agents, s.Agent) {
 			return nil
 		}
@@ -153,7 +160,7 @@ func checkAgents(b wire.Runbook, agents []string, fallback string) []CheckProble
 // fix is a one-click fix of a problem of a step (OVERSIRE-1080).
 type fix struct {
 	label, step, agent string
-	make               *wire.AgentDef // the agent to make, in place of a change of the step
+	make               *agent.AgentDef // the agent to make, in place of a change of the step
 }
 
 // fixes gives the fixes of a warning about an agent: the near agent, the strong agent or the default agent.
@@ -166,7 +173,7 @@ func fixes(p CheckProblem, agents []string) []fix {
 		return []fix{use(near)}
 	}
 	if p.Agent == strongAgent {
-		def := wire.AgentDef{Name: strongAgent, CLI: "claude", Model: "opus", Effort: "max"}
+		def := agent.AgentDef{Name: strongAgent, CLI: "claude", Model: "opus", Effort: "max"}
 		return []fix{{label: fmt.Sprintf("Make %s (%s · %s)", def.Name, def.Model, def.Effort), step: p.Step, make: &def}, use(p.Fallback)}
 	}
 	return []fix{use(p.Fallback)}
@@ -214,7 +221,7 @@ func distance(a, b string) int {
 }
 
 // defaults gives Plan, Ship and Fix with the agents of this home.
-func (d *Definitions) defaults() []wire.Runbook {
+func (d *Definitions) defaults() []settings.Runbook {
 	base := d.o.Settings.Now().Projects.Runtime.Agent
 	strong := base
 	if slices.Contains(d.o.Agents(), strongAgent) {
@@ -224,7 +231,7 @@ func (d *Definitions) defaults() []wire.Runbook {
 	for _, b := range books {
 		for i, s := range b.Steps {
 			b.Steps[i].Agent = base
-			if slices.Contains(strongSteps, s.ID) {
+			if slices.Contains(strongSteps(), s.ID) {
 				b.Steps[i].Agent = strong
 			}
 		}
@@ -239,14 +246,14 @@ func (d *Definitions) Seed(ctx context.Context) error {
 		return nil
 	}
 	defaults := d.defaults() // before Edit: the settings book is locked there
-	_, err := d.o.Settings.Edit(ctx, server.Who{Type: wire.ActorSystem, Machine: d.o.Machine}, settings.Projects, func(v map[string]any) error {
+	_, err := d.o.Settings.Edit(ctx, event.Actor{Type: event.ActorSystem, Machine: d.o.Machine}, settings.Projects, func(v map[string]any) error {
 		runtime := object(v, "runtime")
 		raw, listed := runtime["runbooks"]
 		if !listed {
 			runtime["runbooks"], runtime["fixRunbookAdded"] = plain(defaults), true
 			return nil
 		}
-		var books []wire.Runbook
+		var books []settings.Runbook
 		if err := convert(raw, &books); err != nil {
 			return err
 		}
@@ -270,15 +277,12 @@ func (d *Definitions) Seed(ctx context.Context) error {
 
 // state is the part of the projects section that a change touches.
 type state struct {
-	books  []wire.Runbook
+	books  []settings.Runbook
 	values map[projectValue]string // an unset value has no key
 }
 
 // projectValue is one key of projects.settings.
 type projectValue struct{ project, key string }
-
-// valueKeys are the keys of projects.settings that Undo reverts.
-var valueKeys = []string{"runbook", "planRunbook", "noSpec", "agent"}
 
 func readState(v map[string]any) (state, error) {
 	s := state{values: map[projectValue]string{}}
@@ -287,7 +291,7 @@ func readState(v map[string]any) (state, error) {
 	}
 	for project, raw := range object(v, "settings") {
 		entry, _ := raw.(map[string]any)
-		for _, key := range valueKeys {
+		for _, key := range []string{"runbook", "planRunbook", "noSpec", "agent"} { // the values that Undo reverts
 			if id, _ := entry[key].(string); id != "" {
 				s.values[projectValue{project, key}] = id
 			}
@@ -299,19 +303,19 @@ func readState(v map[string]any) (state, error) {
 // entry is one step of Undo: the runbooks and the project values that one change touched.
 type entry struct {
 	label  string
-	event  event // the row of the change; no id: a change of project settings
+	event  bookRow // the row of the change; no id: a change of project settings
 	books  []bookChange
 	values map[projectValue][2]string // before and after
 }
 
 type bookChange struct {
-	before, after *wire.Runbook // nil: the runbook is not there
-	at            int           // the place before
+	before, after *settings.Runbook // nil: the runbook is not there
+	at            int               // the place before
 }
 
 func diff(before, after state) entry {
 	e := entry{values: map[projectValue][2]string{}}
-	pick := func(books []wire.Runbook, id string) *wire.Runbook {
+	pick := func(books []settings.Runbook, id string) *settings.Runbook {
 		if i := indexOf(books, id); i >= 0 {
 			return &books[i]
 		}
@@ -343,7 +347,7 @@ func (e entry) revert(s *state) (later []string) {
 	for _, c := range e.books {
 		b := cmp.Or(c.after, c.before)
 		i := indexOf(s.books, b.ID)
-		var now *wire.Runbook
+		var now *settings.Runbook
 		if i >= 0 {
 			now = &s.books[i]
 		}
@@ -387,7 +391,7 @@ func (e entry) write(v map[string]any, after state) {
 
 // change is the one writer of the runbooks: the settings, the undo entry with the label and the row runbook.changed.
 // fn must not read the settings book. No change gives no entry and no row. The caller holds mu.
-func (d *Definitions) change(ctx context.Context, who server.Who, label string, ev *event, fn func(s *state) error) error {
+func (d *Definitions) change(ctx context.Context, who event.Actor, label string, ev *bookRow, fn func(s *state) error) error {
 	var e entry
 	_, err := d.o.Settings.Edit(ctx, who, settings.Projects, func(v map[string]any) error {
 		before, err := readState(v)
@@ -425,14 +429,14 @@ func (d *Definitions) push(e entry) {
 	}
 }
 
-// event is one row runbook.changed. action is created, saved, deleted, restored, fixed or undone.
-type event struct {
+// bookRow is one row runbook.changed. action is created, saved, deleted, restored, fixed or undone.
+type bookRow struct {
 	id, action string
 	fields     []string
 	fix        string // the labels of the fixes
 }
 
-func (d *Definitions) row(ctx context.Context, who server.Who, e event) {
+func (d *Definitions) row(ctx context.Context, who event.Actor, e bookRow) {
 	payload := map[string]any{"runbook": e.id, "action": e.action}
 	text := "Runbook " + e.id + " " + e.action
 	if e.fix != "" {
@@ -449,10 +453,10 @@ func (d *Definitions) row(ctx context.Context, who server.Who, e event) {
 	}
 	raw, _ := json.Marshal(payload) // strings only
 	now := time.Now().UTC()
-	d.o.Rows.Add(ctx, wire.EventDraft{
+	d.o.Rows.Add(ctx, event.Draft{
 		ID:        fmt.Sprintf("runbook:%s:%s:%s:%d", d.o.Machine, e.id, e.action, now.UnixNano()),
 		At:        now,
-		Kind:      wire.KindRunbookChanged,
+		Kind:      KindRunbookChanged,
 		ActorType: who.Type,
 		Actor:     who.Name,
 		Via:       who.Via,
@@ -481,48 +485,33 @@ func convert(v, out any) error {
 }
 
 // plain gives the runbooks as the settings book keeps a value.
-func plain(books []wire.Runbook) []any {
+func plain(books []settings.Runbook) []any {
 	out := []any{}
 	_ = convert(books, &out) // runbooks always encode
 	return out
 }
 
 // oldPrompts are the default prompts before OVERSIRE-373, by step id. A step with one of them gets the new default.
-var oldPrompts = map[string]string{
-	"plan":        `Plan {key} ({url}) in worktree group {worktree}. Ask me with AskUserQuestion when a decision is mine. Make the item detailed: logic flow, files and interfaces, test plan. For a sizeable item, make sub-items in a sensible order, each with the same detail, and set the "blocked by" relations. Post a plan comment on {key}. Then run {done} --verdict done --note "<one line>".`,
-	"review-plan": `Review the plan of {key} and of its sub-items (round {round}). Notes so far: {notes}. Check the logic flow, the files and interfaces, the test plan and the order. Do not change the items. Post one comment on {key} with the gaps, item by item. Then run {done} --verdict pass when there are no gaps, else {done} --verdict gaps, with --note "<one line>".`,
-	"plan-fixes":  `Read the last review comment on {key}. Change the items so that each gap is closed. Post a comment with what changed. Then run {done} --verdict done --note "<one line>".`,
-	"implement":   `Implement {key} ({url}) in worktree group {worktree}. Read the item, its sub-items and their comments. Work the sub-items in the plan order. For each sub-item, start one sub-agent with the sub-item key and the worktree, and wait for it to finish before the next one. After each sub-item: run the tests, commit, set the sub-item to Done. Use AskUserQuestion when a decision is mine. Then run {done} --verdict done --note "<one line>".`,
-	"review":      `Read {key}, its sub-items and the comments. Check the work in {worktree} against the spec, item by item. Check that UI work matches the artifact design of the item. Run the tests. Post one comment on {key} with the gaps. Then run {done} --verdict pass or {done} --verdict gaps, with --note "<one line>".`,
-	"fixes":       `Read the last review comment on {key}. Fix each gap in {worktree}. Make sure that the tests pass. Commit. Do not merge: hand off for review. Then run {done} --verdict done --note "<one line>".`,
+func oldPrompts() map[string]string {
+	return map[string]string{
+		"plan":        `Plan {key} ({url}) in worktree group {worktree}. Ask me with AskUserQuestion when a decision is mine. Make the item detailed: logic flow, files and interfaces, test plan. For a sizeable item, make sub-items in a sensible order, each with the same detail, and set the "blocked by" relations. Post a plan comment on {key}. Then run {done} --verdict done --note "<one line>".`,
+		"review-plan": `Review the plan of {key} and of its sub-items (round {round}). Notes so far: {notes}. Check the logic flow, the files and interfaces, the test plan and the order. Do not change the items. Post one comment on {key} with the gaps, item by item. Then run {done} --verdict pass when there are no gaps, else {done} --verdict gaps, with --note "<one line>".`,
+		"plan-fixes":  `Read the last review comment on {key}. Change the items so that each gap is closed. Post a comment with what changed. Then run {done} --verdict done --note "<one line>".`,
+		"implement":   `Implement {key} ({url}) in worktree group {worktree}. Read the item, its sub-items and their comments. Work the sub-items in the plan order. For each sub-item, start one sub-agent with the sub-item key and the worktree, and wait for it to finish before the next one. After each sub-item: run the tests, commit, set the sub-item to Done. Use AskUserQuestion when a decision is mine. Then run {done} --verdict done --note "<one line>".`,
+		"review":      `Read {key}, its sub-items and the comments. Check the work in {worktree} against the spec, item by item. Check that UI work matches the artifact design of the item. Run the tests. Post one comment on {key} with the gaps. Then run {done} --verdict pass or {done} --verdict gaps, with --note "<one line>".`,
+		"fixes":       `Read the last review comment on {key}. Fix each gap in {worktree}. Make sure that the tests pass. Commit. Do not merge: hand off for review. Then run {done} --verdict done --note "<one line>".`,
+	}
 }
 
 // migrate is the split of OVERSIRE-373. Full becomes Ship from its implement step on, Plan only becomes Plan. A Small
 // with the old default steps goes: Ship is the same. The note tells what moved; "" is nothing.
-func migrate(books, defaults []wire.Runbook) ([]wire.Runbook, string) {
-	old := slices.ContainsFunc(books, func(b wire.Runbook) bool { return aliases[b.ID] != "" })
-	if !old || indexOf(books, planBook) >= 0 || indexOf(books, shipBook) >= 0 {
+func migrate(books, defaults []settings.Runbook) ([]settings.Runbook, string) {
+	old := slices.ContainsFunc(books, func(b settings.Runbook) bool { return aliases()[b.ID] != "" })
+	if !old || indexOf(books, PlanBook) >= 0 || indexOf(books, shipBook) >= 0 {
 		return books, ""
 	}
-	fresh := map[string]string{}
-	for _, b := range defaults {
-		for _, s := range b.Steps {
-			fresh[s.ID] = s.Prompt
-		}
-	}
-	renew := func(steps []wire.RunbookStep) []wire.RunbookStep {
-		for i, s := range steps {
-			if p := fresh[s.ID]; p != "" && oldPrompts[s.ID] == s.Prompt {
-				steps[i].Prompt = p
-			}
-		}
-		return steps
-	}
-	oldSmall := func(b wire.Runbook) bool {
-		return len(b.Steps) == 3 && b.Steps[0].ID == "implement" && b.Steps[1].ID == "review" && b.Steps[2].ID == "fixes" &&
-			!slices.ContainsFunc(b.Steps, func(s wire.RunbookStep) bool { return oldPrompts[s.ID] != s.Prompt })
-	}
-	var out []wire.Runbook
+	renew := newRenewal(defaults)
+	var out []settings.Runbook
 	var moved []string
 	for _, b := range books {
 		switch {
@@ -531,12 +520,12 @@ func migrate(books, defaults []wire.Runbook) ([]wire.Runbook, string) {
 			if len(steps) > 0 {
 				steps[0].PauseBefore = false
 			}
-			out = append(out, wire.Runbook{ID: shipBook, Name: "Ship", Steps: renew(steps)})
+			out = append(out, settings.Runbook{ID: shipBook, Name: "Ship", Steps: renew.steps(steps)})
 			moved = append(moved, "Full → Ship")
 		case b.ID == "plan-only":
-			out = append(out, wire.Runbook{ID: planBook, Name: "Plan", Steps: renew(b.Steps)})
+			out = append(out, settings.Runbook{ID: PlanBook, Name: "Plan", Steps: renew.steps(b.Steps)})
 			moved = append(moved, "Plan only → Plan")
-		case b.ID == "small" && oldSmall(b):
+		case b.ID == "small" && renew.oldSmall(b):
 			moved = append(moved, "Small → Ship")
 		default:
 			out = append(out, b)
@@ -547,10 +536,39 @@ func migrate(books, defaults []wire.Runbook) ([]wire.Runbook, string) {
 			out = append(out, b)
 		}
 	}
-	rank := func(b wire.Runbook) int {
-		return cmp.Or(slices.Index([]string{planBook, shipBook}, b.ID)+1, 3)
+	rank := func(b settings.Runbook) int {
+		return cmp.Or(slices.Index([]string{PlanBook, shipBook}, b.ID)+1, 3)
 	}
-	slices.SortStableFunc(out, func(a, b wire.Runbook) int { return rank(a) - rank(b) })
+	slices.SortStableFunc(out, func(a, b settings.Runbook) int { return rank(a) - rank(b) })
 	return out, "The runbooks are now Plan and Ship: " + strings.Join(moved, ", ") +
 		". Plan ends at the plan review, Ship ends at the code review. Queue entries and projects that named the old runbooks use the new ones."
+}
+
+// renewal holds the old and the new default prompts, by step id.
+type renewal struct{ old, fresh map[string]string }
+
+func newRenewal(defaults []settings.Runbook) renewal {
+	fresh := map[string]string{}
+	for _, b := range defaults {
+		for _, s := range b.Steps {
+			fresh[s.ID] = s.Prompt
+		}
+	}
+	return renewal{old: oldPrompts(), fresh: fresh}
+}
+
+// steps puts the new default prompt in each step that has the old one. It changes the steps of the caller.
+func (r renewal) steps(steps []settings.RunbookStep) []settings.RunbookStep {
+	for i, s := range steps {
+		if p := r.fresh[s.ID]; p != "" && r.old[s.ID] == s.Prompt {
+			steps[i].Prompt = p
+		}
+	}
+	return steps
+}
+
+// oldSmall tells if b is the Small runbook with the old default steps.
+func (r renewal) oldSmall(b settings.Runbook) bool {
+	return len(b.Steps) == 3 && b.Steps[0].ID == "implement" && b.Steps[1].ID == "review" && b.Steps[2].ID == "fixes" &&
+		!slices.ContainsFunc(b.Steps, func(s settings.RunbookStep) bool { return r.old[s.ID] != s.Prompt })
 }
