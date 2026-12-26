@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
@@ -90,7 +91,7 @@ func (f fakeAgents) List() ([]wire.AgentView, error) { return f, nil }
 
 type bookFixture struct {
 	book   *Book
-	log    *store.OpLog
+	log    *fleet.Records
 	events *fakeEvents
 	usage  *fakeUsage
 	now    time.Time
@@ -109,7 +110,7 @@ func newBook(t *testing.T, accounts ...string) *bookFixture {
 	t.Helper()
 	f := &bookFixture{events: &fakeEvents{}, usage: &fakeUsage{}, zone: berlin(t)}
 	f.now = day("2026-12-14 12:00", f.zone)
-	log, err := store.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), func() time.Time { return f.now })
+	log, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), func() time.Time { return f.now })
 	if err != nil {
 		t.Fatal(err)
 	}

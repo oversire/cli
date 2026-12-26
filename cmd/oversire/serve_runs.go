@@ -13,6 +13,8 @@ import (
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/fleet"
+
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
@@ -24,7 +26,6 @@ import (
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/snap"
-	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/term"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -129,8 +130,8 @@ func (c *cli) buildRunners(ctx context.Context, p *parts) error {
 }
 
 // openStarts makes the starts of sessions (OVERSIRE-1271). The links of the sessions go to the home store.
-func openStarts(o launch.Options, oplog *homestore.OpLog, device func() string) *launch.Desk {
-	o.Links, o.Now = homestore.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device), time.Now
+func openStarts(o launch.Options, oplog *fleet.Records, device func() string) *launch.Desk {
+	o.Links, o.Now = fleet.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device), time.Now
 	return launch.NewDesk(o)
 }
 

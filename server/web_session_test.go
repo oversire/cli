@@ -21,10 +21,10 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-
-	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/obs"
+	"github.com/oversire/cli/internal/fleet"
+
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/peertest"
 	"github.com/oversire/cli/server"
@@ -64,7 +64,7 @@ type home struct {
 	t                 *testing.T
 	now               time.Time
 	dir               string
-	store             *group.Store
+	store             *fleet.Roster
 	srv               *server.Server
 	loopback, tailnet http.Handler
 	tailscale         *fakeTailscale
@@ -82,7 +82,8 @@ func newHome(t *testing.T) *home {
 	clock := func() time.Time { return h.now }
 	// The store calls back while it holds its lock, as in the daemon.
 	var sessions *websession.Sessions
-	h.store = group.NewStore(filepath.Join(h.dir, "group.json"), memSecrets{}, peertest.Remote{}, clock, func() {
+	h.store = fleet.NewRoster(filepath.Join(h.dir, "group.json"), memSecrets{}, peertest.Remote{}, clock)
+	h.store.OnChange(func() {
 		if sessions != nil {
 			sessions.GroupChanged()
 		}
@@ -90,18 +91,17 @@ func newHome(t *testing.T) *home {
 	if err := h.store.EnsureCreated(wire.GroupMember{Machine: "mbp", Host: "mbp", Addrs: []string{"100.64.0.1"}, Port: 7690}); err != nil {
 		t.Fatal(err)
 	}
-	joins := group.NewJoins(h.store, nil, nil, clock)
-	joins.Rows = &h.rows
-	syncer := group.NewSyncer(h.store, nil, nil, nil)
+	joins := fleet.NewJoins(h.store, nil, &h.rows, nil, clock)
+	syncer := fleet.NewSyncer(h.store, nil, nil, nil)
 	syncer.Rows = &h.rows
 	info := func() wire.DaemonInfo { return wire.DaemonInfo{Machine: "mbp"} }
 	srv := server.NewServer(config.ServeConfig{Port: 7690}, info, webserver.Devices{DeviceRoster: h.store}, nil, nil, nil)
 	srv.Log = slog.New(slog.NewTextHandler(&h.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	srv.Names = func() []string { return []string{"mbp.tail1.ts.net", "mbp"} }
 	sessions = websession.New(filepath.Join(h.dir, "web-sessions.json"), struct {
-		*group.Store
-		*group.Joins
-		*group.Syncer
+		*fleet.Roster
+		*fleet.Joins
+		*fleet.Syncer
 	}{h.store, joins, syncer}, srv, clock)
 	srv.Browsers = sessions
 	srv.Stream = server.NewTestStream(t)

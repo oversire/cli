@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/wire"
 )
 
@@ -25,7 +25,7 @@ const (
 // Runs reads the runbook runs of all machines of the group and controls them (OVERSIRE-1272). A run lives on the
 // machine that runs its sessions, and that machine can be offline: Runs keeps the last known run of each item.
 type Runs struct {
-	g     *group.Store
+	g     *fleet.Roster
 	start *Starter
 	books *Definitions
 
@@ -33,7 +33,7 @@ type Runs struct {
 	last map[string]wire.RunbookRun // item key → the last known run
 }
 
-func NewRuns(g *group.Store, start *Starter, books *Definitions) *Runs {
+func NewRuns(g *fleet.Roster, start *Starter, books *Definitions) *Runs {
 	return &Runs{g: g, start: start, books: books, last: map[string]wire.RunbookRun{}}
 }
 
@@ -269,9 +269,9 @@ func (r *Runs) control(verb string) func(context.Context, action.Call) (action.A
 		defer cancel()
 		var next wire.RunbookRun
 		err = r.g.Call(ctx, run.Machine, http.MethodPost, path, nil, &next)
-		remote, answered := errors.AsType[*group.RemoteError](err)
+		remote, answered := errors.AsType[*fleet.RemoteError](err)
 		switch {
-		case errors.Is(err, group.ErrOffline):
+		case errors.Is(err, fleet.ErrDown):
 			return none, offlineRun(run.Machine, in.Key)
 		case answered && remote.Code == http.StatusForbidden:
 			return none, fmt.Errorf("The OverSire daemon on %s is too old for this. Run oversire update there.", run.Machine)

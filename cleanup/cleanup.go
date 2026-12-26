@@ -18,9 +18,9 @@ import (
 
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/gitwatch"
-	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/internal/core/gitremote"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/provider"
@@ -44,7 +44,7 @@ type Options struct {
 	Bindings *binding.Index
 	Desk     *launch.Desk
 	Runs     *runbook.Runs
-	Group    *group.Store
+	Group    *fleet.Roster
 	Reviews  *review.Engine    // removes a worktree group
 	Watch    *gitwatch.Watcher // gets the actor of each removal of a worktree
 	Cmds     proc.Runner

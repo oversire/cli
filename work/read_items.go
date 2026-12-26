@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -715,7 +715,7 @@ func (r *Reads) activity(_ context.Context, c action.Call) (action.Answer, error
 	if err != nil {
 		return action.Answer{}, err
 	}
-	marks, err := store.NewCollection[wire.ReadMark](r.b.o.Store, wire.CollectionReadMarks, r.b.o.Machine).All()
+	marks, err := fleet.NewCollection[wire.ReadMark](r.b.o.Store, wire.CollectionReadMarks, r.b.o.Machine).All()
 	if err != nil {
 		return action.Answer{}, err
 	}

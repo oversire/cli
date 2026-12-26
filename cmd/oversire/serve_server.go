@@ -6,6 +6,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+
+	"github.com/oversire/cli/internal/fleet"
+
 	goruntime "runtime"
 	"slices"
 	"time"
@@ -15,10 +18,9 @@ import (
 	"github.com/oversire/cli/alerts"
 	"github.com/oversire/cli/approve"
 	"github.com/oversire/cli/events"
-	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/hub"
+
 	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/link"
 	"github.com/oversire/cli/pace"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/websession"
@@ -28,7 +30,7 @@ import (
 // buildWebBase builds the web base of the links.
 func (c *cli) buildWebBase(ctx context.Context, p *parts) error {
 	serveCfg, tailnet := p.serveCfg, p.tailnet
-	web := link.NewWebBase(tailnet, serveCfg.ListenPort(), serveCfg.UseTailscale(), os.Hostname)
+	web := fleet.NewWebBase(tailnet, serveCfg.ListenPort(), serveCfg.UseTailscale(), os.Hostname)
 	p.web = web
 	return nil
 }
@@ -69,11 +71,13 @@ func (c *cli) buildServer(ctx context.Context, p *parts) error {
 		return server.HealthSources{Hooks: hookHealth(installer.Status()), Orca: watcher.Health(), Hub: hubHealth()}
 	}
 	srv.Handle(webserver.JoinRoutes(joins, store.Self)...)
-	srv.Handle(webserver.GroupRoutes(store, syncer, func(ctx context.Context, peers []server.Peer) any { return syncer.Discover(ctx, peers) })...)
+	srv.Handle(webserver.GroupRoutes(store, syncer, func(ctx context.Context, peers []server.Peer) any {
+		return fleet.Discover(ctx, syncer, peers, func(i wire.DaemonInfo) string { return i.Machine })
+	})...)
 	browsers := websession.New(filepath.Join(c.paths.Dir, "web-sessions.json"), struct {
-		*group.Store
-		*group.Joins
-		*group.Syncer
+		*fleet.Roster
+		*fleet.Joins
+		*fleet.Syncer
 	}{store, joins, syncer}, srv, time.Now)
 	srv.Browsers = browsers
 	https := websession.NewHTTPS(c.paths, tailnet, srv, serveCfg.ListenPort(), c.log)

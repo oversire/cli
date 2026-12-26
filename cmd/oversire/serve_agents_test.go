@@ -15,6 +15,7 @@ import (
 	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/prices"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/store"
@@ -55,7 +56,7 @@ func agentActions(t *testing.T) *action.Book {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
-	oplog, err := store.Open(filepath.Join(dir, "store.db"), store.Shapes(), nil)
+	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

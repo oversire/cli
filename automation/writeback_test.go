@@ -16,10 +16,10 @@ import (
 	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/binding"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -34,7 +34,7 @@ func (r *rig) binder() (*binding.Index, *binding.Binder) {
 		r.bindings = binding.NewIndex("mbp", slog.Default())
 		r.oplog.OnApply(func(ops []wire.StoreOp, _ int) { r.bindings.Apply(ops) })
 		r.binds = binding.NewBinder(binding.Options{Index: r.bindings, Settings: r.settings, Now: func() time.Time { return r.now },
-			Records: store.NewCollection[wire.WorktreeBinding](r.oplog, wire.CollectionWorktreeBindings, func() string { return "mbp" }),
+			Records: fleet.NewCollection[wire.WorktreeBinding](r.oplog, wire.CollectionWorktreeBindings, func() string { return "mbp" }),
 			Rows:    func(context.Context, server.Who, wire.EventDraft) error { return nil },
 			Item: func(key string) (binding.Subject, bool) {
 				it, err := r.board.Item(key)
@@ -469,7 +469,7 @@ func TestBinds(t *testing.T) {
 				r.bind("FAKE-3", "/w/three")
 				wrong, _ := x.Get("FAKE-3")
 				wrong.Parent = "FAKE-9"
-				r.must(store.NewCollection[wire.WorktreeBinding](r.oplog, wire.CollectionWorktreeBindings, func() string { return "mbp" }).Put("FAKE-3", wrong))
+				r.must(fleet.NewCollection[wire.WorktreeBinding](r.oplog, wire.CollectionWorktreeBindings, func() string { return "mbp" }).Put("FAKE-3", wrong))
 				g.machines = []string{"mbp", "mini"}
 				g.answers["mini /v1/reviews?kind=code"] = wire.ReviewsPage{Reviews: []wire.ReviewSummary{
 					{Key: "FAKE-4", Kind: wire.ReviewCode, Group: abs("/w/four"), Machine: "mini", Root: abs("/w")}}}

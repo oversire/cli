@@ -17,6 +17,7 @@ import (
 	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/groom"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
@@ -169,7 +170,7 @@ type rig struct {
 	acts     *action.Book
 	now      time.Time
 	reads    int
-	oplog    *store.OpLog
+	oplog    *fleet.Records
 	settings *settings.Book
 }
 
@@ -208,7 +209,7 @@ func newRig(t *testing.T) *rig {
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), nil)
 	r.must(err)
 	t.Cleanup(func() { m.Close() })
-	oplog, err := store.Open(filepath.Join(dir, "store.db"), store.Shapes(), time.Now)
+	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), time.Now)
 	r.must(err)
 	t.Cleanup(func() { oplog.Close() })
 	r.oplog = oplog
@@ -222,7 +223,7 @@ func newRig(t *testing.T) *rig {
 		Refresh: func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
 			return wire.VendorRefreshAnswer{}, nil
 		}})
-	r.reviews = ai.NewOutputs(store.NewCollection[wire.AIOutput](oplog, "ai-outputs", device), time.Now)
+	r.reviews = ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", device), time.Now)
 	r.g = groom.New(r.board, groom.NewJournal(r.dir, store.NewAdopter(r.app, filepath.Join(dir, "adopted.json")), clock), r.reviews)
 	r.acts = action.NewBook(action.Options{Machine: "mbp"})
 	r.acts.Add(r.g.Actions()...)
@@ -251,7 +252,7 @@ func (r *rig) create(title, body, parent string) wire.ItemRef {
 
 func (r *rig) put(collection, id string, v any) {
 	r.t.Helper()
-	r.must(store.NewCollection[any](r.oplog, collection, device).Put(id, v))
+	r.must(fleet.NewCollection[any](r.oplog, collection, device).Put(id, v))
 }
 
 // publish writes the snapshot of the project, as a poll does.
@@ -686,7 +687,7 @@ func TestGroomLineIsAtomic(t *testing.T) {
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), nil)
 	r.must(err)
 	t.Cleanup(func() { m.Close() })
-	oplog, err := store.Open(filepath.Join(dir, "store.db"), store.Shapes(), time.Now)
+	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), time.Now)
 	r.must(err)
 	t.Cleanup(func() { oplog.Close() })
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
@@ -706,7 +707,7 @@ func TestGroomLineIsAtomic(t *testing.T) {
 	r.must(book.PutProject(ctx, poll.TrackerRead{Summary: p, StatusOptions: statuses, Items: items, Intake: waiting, FetchedAt: time.Now()}, nil))
 	board.Changed()
 	g := groom.New(board, groom.NewJournal(filepath.Join(dir, "groom"), store.NewAdopter(dir, filepath.Join(dir, "adopted.json")), time.Now),
-		ai.NewOutputs(store.NewCollection[wire.AIOutput](oplog, "ai-outputs", device), time.Now))
+		ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", device), time.Now))
 	r.acts = action.NewBook(action.Options{Machine: "mbp"})
 	r.acts.Add(g.Actions()...)
 

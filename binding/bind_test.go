@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
@@ -77,7 +78,7 @@ func TestBind(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, person := context.Background(), server.Who{Type: wire.ActorHuman, Name: "ann"}
 			dir := t.TempDir()
-			log, err := store.Open(filepath.Join(dir, "store.db"), store.Shapes(), func() time.Time { return now })
+			log, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), func() time.Time { return now })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -105,7 +106,7 @@ func TestBind(t *testing.T) {
 			}
 			x := NewIndex(machine, nil)
 			log.OnApply(func(ops []wire.StoreOp, _ int) { x.Apply(ops) })
-			records := store.NewCollection[wire.WorktreeBinding](log, wire.CollectionWorktreeBindings, func() string { return "mbp" })
+			records := fleet.NewCollection[wire.WorktreeBinding](log, wire.CollectionWorktreeBindings, func() string { return "mbp" })
 			for _, b := range tc.have {
 				if err := records.Put(b.Key, b); err != nil {
 					t.Fatal(err)

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	agentwire "github.com/trebi-ai/agent-wire"
+	"github.com/oversire/cli/internal/fleet"
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/agentaccount"
@@ -23,19 +23,18 @@ import (
 	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/events"
-	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
+	agentwire "github.com/trebi-ai/agent-wire"
+
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/lease"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
-	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/vendors"
 	"github.com/oversire/cli/verify/finding"
@@ -54,7 +53,7 @@ type aiServe struct {
 	machine    func() string
 	device     func() string // the writer of the store ops
 	settings   *settings.Book
-	oplog      *homestore.OpLog
+	oplog      *fleet.Records
 	rows       *events.Store
 	probe      *agentwire.Runtime
 	accounts   *agentaccount.Ledger
@@ -62,7 +61,7 @@ type aiServe struct {
 	poller     *poll.Poller
 	jobs       *poll.Reader
 	logs       *ci.Logs
-	keeper     *lease.Keeper
+	keeper     *fleet.Keeper
 	acts       *action.Book
 	srv        *server.Server
 }
@@ -96,7 +95,7 @@ func (c *cli) serveAI(d aiServe) (*ai.Client, ci.Causer, aijobs.Options) {
 	})
 	d.acts.Add(client.Actions()...)
 	d.srv.Handle(client.Routes()...)
-	out := ai.NewOutputs(homestore.NewCollection[wire.AIOutput](d.oplog, "ai-outputs", d.device), time.Now)
+	out := ai.NewOutputs(fleet.NewCollection[wire.AIOutput](d.oplog, "ai-outputs", d.device), time.Now)
 	return client, ownedCause{aijobs.NewCause(client, out, d.jobs, d.logs, commitFiles{d.poller}), d.keeper},
 		aijobs.Options{AI: client, Out: out, Settings: d.settings, Owns: d.keeper.Owns, Now: time.Now, Log: c.log}
 }
@@ -107,7 +106,7 @@ type jobsServe struct {
 	feed     *docs.Book
 	plan     func() poll.Plan
 	ci       *ci.Book
-	oplog    *homestore.OpLog
+	oplog    *fleet.Records
 	device   func() string
 	explain  func(ctx context.Context, repo string, run wire.CIRun) error
 	findings *finding.Store
@@ -119,7 +118,7 @@ type jobsServe struct {
 
 // serveJobs adds the jobs of the daemon and their actions. The keeper runs both.
 func (c *cli) serveJobs(o aijobs.Options, d jobsServe) (*aijobs.Runner, *aijobs.Status) {
-	lanes := homestore.NewCollection[struct{ Entries []json.RawMessage }](d.oplog, "queue-lanes", d.device)
+	lanes := fleet.NewCollection[struct{ Entries []json.RawMessage }](d.oplog, "queue-lanes", d.device)
 	facts := aijobs.Facts{
 		Runs: func(since time.Time) []ci.HistoryRun {
 			runs, err := d.ci.History(ci.HistoryQuery{Since: since})
@@ -258,7 +257,7 @@ type sessionHost struct {
 	machine  string
 	reg      *runtime.Registry
 	book     *sessions.Book
-	group    *group.Store
+	group    *fleet.Roster
 	settings *settings.Book
 	log      *slog.Logger
 }
@@ -329,7 +328,7 @@ func (h sessionHost) screen(ctx context.Context, s wire.DaemonSession) ([]string
 // ownedCause is the cause job with the owner of the automatic work.
 type ownedCause struct {
 	*aijobs.Cause
-	*lease.Keeper
+	*fleet.Keeper
 }
 
 // commitFiles reads the files of a commit with the code host adapter of the poll.

@@ -13,12 +13,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+
+	"github.com/oversire/cli/internal/fleet"
+
 	goruntime "runtime"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
@@ -179,7 +181,7 @@ func (c *cli) renewClient(d daemonClient, l clientLink) daemonClient {
 	if d.call(ctx, http.MethodGet, "/v1/group?devices=all", nil, &g) == nil {
 		for _, m := range g.Members {
 			if m.Machine == l.Target {
-				l.Bases = clientBases(append([]string{d.base, group.Endpoint(l.Host, l.Port)}, group.MemberBases(m)...))
+				l.Bases = clientBases(append([]string{d.base, fleet.Endpoint(l.Host, l.Port)}, fleet.MemberBases(m)...))
 			}
 		}
 	}
@@ -247,7 +249,7 @@ func (c *cli) clientPair(ctx context.Context, args []string) error {
 			return &exitError{2, errors.New("The code is empty.")}
 		}
 	}
-	base := group.Endpoint(host, *port)
+	base := fleet.Endpoint(host, *port)
 	hc := &http.Client{Timeout: 15 * time.Second}
 	info, err := c.pairTarget(ctx, hc, host, base)
 	if err != nil {
@@ -257,8 +259,8 @@ func (c *cli) clientPair(ctx context.Context, args []string) error {
 	req := wire.JoinRequest{Code: code, Machine: machine, Host: config.ShortHost(), Kind: wire.DeviceCLI, Nonce: wire.RandomHex(8)}
 	var res wire.JoinResult
 	if withCode {
-		if res, err = group.JoinWithCode(ctx, peer.New(hc), base, req); err != nil {
-			if re, ok := errors.AsType[*group.RemoteError](err); ok && re.Code == http.StatusForbidden {
+		if res, err = fleet.JoinWithCode(ctx, peer.New(hc), base, req); err != nil {
+			if re, ok := errors.AsType[*fleet.RemoteError](err); ok && re.Code == http.StatusForbidden {
 				return errors.New("The invite code is not valid or was used.")
 			}
 			return fmt.Errorf("%s did not take this CLI: %w", info.Machine, err)
@@ -271,7 +273,7 @@ func (c *cli) clientPair(ctx context.Context, args []string) error {
 	l.RenewedAt = l.PairedAt
 	for _, m := range res.Group.Members {
 		if m.Machine == info.Machine {
-			l.Bases = clientBases(append(l.Bases, group.MemberBases(m)...))
+			l.Bases = clientBases(append(l.Bases, fleet.MemberBases(m)...))
 		}
 	}
 	for _, d := range res.Group.Devices {
@@ -329,7 +331,7 @@ func (c *cli) pairTarget(ctx context.Context, hc *http.Client, host, base string
 
 // pairByRequest sends a join request and waits for the approval on the target.
 func (c *cli) pairByRequest(ctx context.Context, hc *http.Client, host, base, target string, req wire.JoinRequest) (wire.JoinResult, error) {
-	p, err := group.RequestJoin(ctx, peer.New(hc), base, req)
+	p, err := fleet.RequestJoin(ctx, peer.New(hc), base, req)
 	if err != nil {
 		return wire.JoinResult{}, fmt.Errorf("%s did not take the request: %w", target, err)
 	}
@@ -337,13 +339,13 @@ func (c *cli) pairByRequest(ctx context.Context, hc *http.Client, host, base, ta
 		p.Request, target, p.Confirm, host, p.Request)
 	deadline := time.Now().Add(clientPollMax)
 	for {
-		res, status, err := group.PollJoin(ctx, peer.New(hc), base, p.Request, req.Nonce)
+		res, status, err := fleet.PollJoin(ctx, peer.New(hc), base, p.Request, req.Nonce)
 		switch {
-		case err == nil && status == group.StatusApproved:
+		case err == nil && status == fleet.StatusApproved:
 			return res, nil
-		case err == nil && status == group.StatusDenied:
+		case err == nil && status == fleet.StatusDenied:
 			return res, fmt.Errorf("%s denied the request.", target)
-		case err == nil && status == group.StatusExpired:
+		case err == nil && status == fleet.StatusExpired:
 			return res, errors.New("The request expired. Try again.")
 		}
 		if time.Now().After(deadline) {

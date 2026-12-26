@@ -17,7 +17,7 @@ import (
 
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
-	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/runbook"
@@ -52,7 +52,7 @@ type PilotDeps struct {
 	Runs     *runbook.Runs
 	Books    *runbook.Definitions
 	Bindings *binding.Index
-	Group    *group.Store                                   // for the review routes of the machine of the review
+	Group    *fleet.Roster                                  // for the review routes of the machine of the review
 	Machine  func() string                                  // the sessions machine
 	Sessions func(ctx context.Context) []wire.DaemonSession // of all machines
 	// Start starts the runbook of the step for the item.
@@ -378,7 +378,7 @@ func (p *Pilot) review(ctx context.Context, machine, key string, kind wire.Revie
 	defer cancel()
 	var d wire.ReviewDetail
 	err := p.d.Group.Call(ctx, machine, http.MethodGet, "/v1/reviews/"+url.PathEscape(key)+"?fold=1&kind="+string(kind), nil, &d)
-	var remote *group.RemoteError
+	var remote *fleet.RemoteError
 	switch {
 	case err == nil:
 		return &d.Summary, true
@@ -401,7 +401,7 @@ func (p *Pilot) edit(key string, change func(*wire.QueueAutopilotItem)) error {
 
 // lost tells that the answer of a call did not come: the call can still work.
 func lost(err error) bool {
-	var remote *group.RemoteError
+	var remote *fleet.RemoteError
 	return !errors.As(err, &remote) || remote.Code == http.StatusServiceUnavailable
 }
 
@@ -423,7 +423,7 @@ func (p *Pilot) start(ctx context.Context, pr *project, key string, step queue.S
 	}
 	run, err := p.d.Start(ctx, key, step)
 	switch {
-	case errors.Is(err, group.ErrOffline) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled):
+	case errors.Is(err, fleet.ErrDown) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled):
 		return nil // the next look reads the runs
 	case err != nil:
 		return p.stop(ctx, pr, key, step, stopStartFailed, err.Error())
@@ -499,7 +499,7 @@ func (p *Pilot) merge(ctx context.Context, l *look, pr *project, key string) err
 				files = append(files, r.ConflictFiles...)
 			}
 		}
-		err = &group.RemoteError{Code: http.StatusConflict,
+		err = &fleet.RemoteError{Code: http.StatusConflict,
 			Text: cmp.Or(strings.Join(files, ", "), res.Error, "The merge did not apply.")}
 	}
 	// The review tells what the call did.
@@ -513,7 +513,7 @@ func (p *Pilot) merge(ctx context.Context, l *look, pr *project, key string) err
 		return nil
 	}
 	note := "The code conflicts with the base branch"
-	var remote *group.RemoteError
+	var remote *fleet.RemoteError
 	if errors.As(err, &remote) {
 		note = remote.Text
 	}

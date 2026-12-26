@@ -22,6 +22,7 @@ import (
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/pace"
 	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/sessions"
@@ -474,7 +475,7 @@ func TestPaceBindMapsEachKind(t *testing.T) {
 
 // A bind on the home is in the index, and calls the sender of the bindings page.
 func TestFollowBindings(t *testing.T) {
-	log, err := store.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), time.Now)
+	log, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -485,14 +486,14 @@ func TestFollowBindings(t *testing.T) {
 	device := func() string { return "mbp" }
 	b := wire.WorktreeBinding{Key: "P-1", Machine: "mbp", Root: "/w", Group: ".wt/p-1", Mode: wire.WorktreeOwn, Source: "create",
 		UpdatedAt: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)}
-	if err := store.NewCollection[wire.WorktreeBinding](log, wire.CollectionWorktreeBindings, device).Put("P-1", b); err != nil {
+	if err := fleet.NewCollection[wire.WorktreeBinding](log, wire.CollectionWorktreeBindings, device).Put("P-1", b); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := x.Get("P-1"); !ok || sent != 1 {
 		t.Errorf("index %v, sends %d", ok, sent)
 	}
 	mark := wire.ReadMark{ID: "P-1"}
-	if err := store.NewCollection[wire.ReadMark](log, wire.CollectionReadMarks, device).Put("P-1", mark); err != nil || sent != 1 {
+	if err := fleet.NewCollection[wire.ReadMark](log, wire.CollectionReadMarks, device).Put("P-1", mark); err != nil || sent != 1 {
 		t.Errorf("another collection: sends %d, %v", sent, err)
 	}
 }

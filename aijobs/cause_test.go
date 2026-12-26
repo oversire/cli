@@ -17,6 +17,7 @@ import (
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
@@ -104,12 +105,12 @@ func TestExplainRun(t *testing.T) {
 			if err := client.SetKey(context.Background(), wire.AIKeySet{Key: "test-key-0001"}); err != nil {
 				t.Fatal(err)
 			}
-			oplog, err := store.Open(filepath.Join(dir, "store.db"), store.Shapes(), time.Now)
+			oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), time.Now)
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { oplog.Close() })
-			out := ai.NewOutputs(store.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), time.Now)
+			out := ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), time.Now)
 			cause := owned{aijobs.NewCause(client, out, repo{}, repo{}, repo{})}
 			explainer := ci.NewExplainer(repo{}, oplog, nil, cause, ci.NewLimiter(time.Minute, time.Now), nil)
 			req := wire.CIExplainRequest{Repo: "o/r"}

@@ -10,19 +10,19 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
 // pilot adds the Autopilot switch to the table of the rig. change sets the parts that a test fakes.
 func (r *rig) pilot(change ...func(*queue.AutopilotOptions)) *queue.Autopilot {
 	o := queue.AutopilotOptions{Queue: r.q, Board: r.board, Settings: r.set, Books: r.books, Machine: "mbp",
-		Records: store.NewCollection[wire.QueueAutopilot](r.oplog, "queue-autopilot", device),
-		Items:   store.NewCollection[wire.QueueAutopilotItem](r.oplog, "queue-autopilot-items", device),
-		Global:  store.NewCollection[wire.QueueAutopilotGlobal](r.oplog, "queue-autopilot-global", device),
+		Records: fleet.NewCollection[wire.QueueAutopilot](r.oplog, "queue-autopilot", device),
+		Items:   fleet.NewCollection[wire.QueueAutopilotItem](r.oplog, "queue-autopilot-items", device),
+		Global:  fleet.NewCollection[wire.QueueAutopilotGlobal](r.oplog, "queue-autopilot-global", device),
 		Rows: func(context.Context, string) ([]wire.Event, error) {
 			r.rows.mu.Lock()
 			defer r.rows.mu.Unlock()

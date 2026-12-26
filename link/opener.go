@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -107,7 +108,7 @@ func (o *Opener) receivers(self string) (out []receiver) {
 }
 
 // Open sends the route to a client: one of the machine on, else the best one.
-func (o *Opener) Open(ctx context.Context, p Path, on string, src wire.OpenSource, agent string) (wire.OpenResult, error) {
+func (o *Opener) Open(ctx context.Context, p fleet.LinkPath, on string, src wire.OpenSource, agent string) (wire.OpenResult, error) {
 	g, _ := o.group.Snapshot()
 	self := o.group.Self().Machine
 	if on != "" && !knows(g, self, on) {
@@ -138,7 +139,7 @@ func (o *Opener) Open(ctx context.Context, p Path, on string, src wire.OpenSourc
 	return wire.OpenResult{}, &NotRunningError{on}
 }
 
-func (o *Opener) write(ctx context.Context, id string, p Path, machine string, how wire.OpenHow, src wire.OpenSource, agent string) {
+func (o *Opener) write(ctx context.Context, id string, p fleet.LinkPath, machine string, how wire.OpenHow, src wire.OpenSource, agent string) {
 	if o.events == nil {
 		return
 	}
@@ -176,7 +177,7 @@ func (o *Opener) serveGo(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'")
-	p, err := ParsePath(r.PathValue("path"), r.URL.Query().Get("focus"))
+	p, err := fleet.ParseLinkPath(r.PathValue("path"), r.URL.Query().Get("focus"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -228,7 +229,7 @@ func (o *Opener) serveOpen(w http.ResponseWriter, r *http.Request) {
 	if !server.Decode(w, r, 4<<10, "open: ", &req) {
 		return
 	}
-	p, err := ParsePath(req.Path, req.Focus)
+	p, err := fleet.ParseLinkPath(req.Path, req.Focus)
 	if err != nil {
 		server.WriteError(w, http.StatusBadRequest, err.Error())
 		return

@@ -24,8 +24,9 @@ import (
 	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/binding"
-	machines "github.com/oversire/cli/group"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/fleet"
+
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
@@ -38,7 +39,6 @@ import (
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -182,7 +182,7 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 	index := binding.NewIndex("mbp", nil)
 	clock := func() time.Time { return r.now }
 	home := func() string { return "mbp" }
-	views := machines.NewStore(filepath.Join(r.data, "views.json"), secrets{}, peertest.Remote{}, nil, nil)
+	views := fleet.NewRoster(filepath.Join(r.data, "views.json"), secrets{}, peertest.Remote{}, nil)
 	r.must(views.EnsureCreated(members[0]))
 	for i, member := range members {
 		dir := filepath.Join(r.data, member.Machine)
@@ -235,7 +235,7 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 	}
 	r.on = r.both[len(r.both)-1]
 
-	group := machines.NewStore(filepath.Join(r.data, "group.json"), secrets{}, peertest.Remote{}, nil, nil)
+	group := fleet.NewRoster(filepath.Join(r.data, "group.json"), secrets{}, peertest.Remote{}, nil)
 	r.must(group.EnsureCreated(members[0]))
 	if other {
 		r.must(group.Adopt(wire.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: wire.Group{ID: "g1", Home: "mbp",
@@ -246,10 +246,10 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 	device := func() string { return "mbp" }
 	catalog := agents.NewCatalog(r.oplog, noAccounts{}, r.writer, device, clock)
 	binder := binding.NewBinder(binding.Options{Index: index, Settings: r.settings, Now: clock,
-		Records: store.NewCollection[wire.WorktreeBinding](r.oplog, wire.CollectionWorktreeBindings, device),
+		Records: fleet.NewCollection[wire.WorktreeBinding](r.oplog, wire.CollectionWorktreeBindings, device),
 		Rows:    func(context.Context, server.Who, wire.EventDraft) error { return nil }})
 	desk := launch.NewDesk(launch.Options{Board: r.board, Settings: r.settings, Agents: catalog, Binder: binder, Bindings: index, Group: group,
-		Links: store.NewCollection[wire.AgentLink](r.oplog, wire.CollectionAgentLinks, device), Now: clock})
+		Links: fleet.NewCollection[wire.AgentLink](r.oplog, wire.CollectionAgentLinks, device), Now: clock})
 	sources := webserver.ProjectSources{Projects: func() []settings.Project { return nil }}
 	books := runbook.NewDefinitions(runbook.DefOptions{Settings: r.settings, Projects: webserver.NewProjectActions(r.settings, sources),
 		Tracked: sources.Projects, Machine: "mbp", Rows: noSettingsRows{}, Agents: func() []string { return []string{"claude"} }})
@@ -261,9 +261,9 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 		Books: books, Runs: starter, CIPassed: func(string) bool { return false }, AreaHolds: func() bool { return false },
 		Cloud: func(context.Context) (string, bool) { return "", false }, Now: clock, Log: slog.New(slog.DiscardHandler)})
 	r.ap = queue.NewAutopilot(queue.AutopilotOptions{Queue: r.queue, Board: r.board, Settings: r.settings, Books: books, Machine: "mbp",
-		Records: store.NewCollection[wire.QueueAutopilot](r.oplog, "queue-autopilot", device),
-		Items:   store.NewCollection[wire.QueueAutopilotItem](r.oplog, "queue-autopilot-items", device),
-		Global:  store.NewCollection[wire.QueueAutopilotGlobal](r.oplog, "queue-autopilot-global", device),
+		Records: fleet.NewCollection[wire.QueueAutopilot](r.oplog, "queue-autopilot", device),
+		Items:   fleet.NewCollection[wire.QueueAutopilotItem](r.oplog, "queue-autopilot-items", device),
+		Global:  fleet.NewCollection[wire.QueueAutopilotGlobal](r.oplog, "queue-autopilot-global", device),
 		Rows:    func(context.Context, string) ([]wire.Event, error) { return nil, nil }, Now: clock})
 	r.acts = action.NewBook(action.Options{Machine: "mbp"})
 	r.acts.Add(r.ap.Actions()...)

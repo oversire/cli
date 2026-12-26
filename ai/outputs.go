@@ -7,18 +7,18 @@ import (
 	"slices"
 	"time"
 
-	"github.com/oversire/cli/store"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/wire"
 )
 
 // Outputs writes the AI results that the clients share (the store collection ai-outputs). The id and the form of a
 // record are those of AIOutputBook of the app.
 type Outputs struct {
-	records store.Collection[wire.AIOutput]
+	records fleet.Collection[wire.AIOutput]
 	now     func() time.Time
 }
 
-func NewOutputs(c store.Collection[wire.AIOutput], now func() time.Time) *Outputs {
+func NewOutputs(c fleet.Collection[wire.AIOutput], now func() time.Time) *Outputs {
 	return &Outputs{records: c, now: now}
 }
 

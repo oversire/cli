@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -146,7 +147,7 @@ func TestOpen(t *testing.T) {
 			if tc.screens != nil {
 				r.s.screens = tc.screens(r)
 			}
-			p, _ := ParsePath("item/OVERSIRE-400", "")
+			p, _ := fleet.ParseLinkPath("item/OVERSIRE-400", "")
 			res, err := r.o.Open(context.Background(), p, tc.on, wire.OpenCLI, "")
 			if tc.err != nil {
 				if err == nil || err.Error() != tc.err.Error() || len(r.s.sent) != 0 || len(r.events.rows) != 0 {
@@ -174,7 +175,7 @@ func TestOpen(t *testing.T) {
 func TestOpenWithAnAgentWritesAnAgentRow(t *testing.T) {
 	r := newRig()
 	r.s.screens = r.both()
-	p, _ := ParsePath("item/OVERSIRE-400/changes", "OVERSIRE-402")
+	p, _ := fleet.ParseLinkPath("item/OVERSIRE-400/changes", "OVERSIRE-402")
 	if _, err := r.o.Open(context.Background(), p, "", wire.OpenCLI, "claude s-1"); err != nil {
 		t.Fatal(err)
 	}

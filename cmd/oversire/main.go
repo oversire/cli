@@ -14,13 +14,15 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+
+	"github.com/oversire/cli/internal/fleet"
+
 	goruntime "runtime"
 	"slices"
 	"strings"
 	"syscall"
 	"time"
 
-	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/obs"
@@ -395,7 +397,7 @@ func (c *cli) setup(ctx context.Context) (config.Config, error) {
 	}
 	// A fixed name: the host name of a Mac changes with the network, and a new name starts a new group (OVERSIRE-413).
 	if cfg.Name == "" {
-		cfg.Name = group.SelfName(filepath.Join(c.paths.Dir, "group.json"))
+		cfg.Name = fleet.SelfName(filepath.Join(c.paths.Dir, "group.json"))
 		if cfg.Name == "" {
 			cfg.Name = config.ShortHost()
 		}

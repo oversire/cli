@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
@@ -355,7 +355,7 @@ func (rm *Remote) call(ctx context.Context, limit time.Duration, machine, method
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	err := rm.g.Call(ctx, machine, method, path, body, out)
-	if re, ok := errors.AsType[*group.RemoteError](err); ok {
+	if re, ok := errors.AsType[*fleet.RemoteError](err); ok {
 		return refused(re)
 	}
 	return err
@@ -363,7 +363,7 @@ func (rm *Remote) call(ctx context.Context, limit time.Duration, machine, method
 
 // refused gives the answer of a daemon that is not 2xx as a Refusal of the kind of its status. A status with no kind
 // is a plain error.
-func refused(re *group.RemoteError) error {
+func refused(re *fleet.RemoteError) error {
 	var kind server.RefusalKind
 	switch re.Code {
 	case http.StatusNotFound:

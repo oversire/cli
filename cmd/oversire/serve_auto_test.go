@@ -23,9 +23,10 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/gitwatch"
-	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/fleet"
+
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
@@ -81,7 +82,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), nil)
 	must(err)
 	defer m.Close()
-	oplog, err := store.Open(filepath.Join(dir, "store.db"), store.Shapes(), time.Now)
+	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), time.Now)
 	must(err)
 	defer oplog.Close()
 	table := eventstest.Open(t, time.Now)
@@ -131,7 +132,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	self := wire.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
 	self.Port, err = strconv.Atoi(port)
 	must(err)
-	machines := group.NewStore(filepath.Join(dir, "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil, nil)
+	machines := fleet.NewRoster(filepath.Join(dir, "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil)
 	must(machines.EnsureCreated(self))
 
 	f := providertest.NewFakeTracker() // FAKE-1 is done, FAKE-2 is to do
@@ -160,10 +161,10 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 
 	index := binding.NewIndex("mbp", nil)
 	binder := binding.NewBinder(binding.Options{Index: index, Settings: set, Now: time.Now,
-		Records: store.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, device),
+		Records: fleet.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, device),
 		Rows:    func(context.Context, server.Who, wire.EventDraft) error { return nil }})
 	desk := launch.NewDesk(launch.Options{Board: board, Settings: set, Agents: agents.NewCatalog(oplog, nil, writer, device, time.Now),
-		Binder: binder, Bindings: index, Group: machines, Links: store.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device),
+		Binder: binder, Bindings: index, Group: machines, Links: fleet.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device),
 		Now: time.Now})
 	sources := webserver.ProjectSources{Projects: func() []settings.Project {
 		var out []settings.Project
@@ -192,7 +193,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	runner, _, _, _ := openAutomations(automation.Deps{Board: board, Settings: set, Owns: func() bool { return true }, Log: quiet},
 		filepath.Join(dir, "data"), filepath.Join(dir, "app", "daemon"), automationParts{
 			runs:     func() map[string][]wire.CIRun { return nil },
-			marks:    store.NewCollection[wire.AIOutput](oplog, "ai-outputs", device),
+			marks:    fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", device),
 			watched:  func(string, wire.CIRun) bool { return false },
 			work:     func() map[string]automation.WorkState { return nil },
 			web:      func() string { return "" },

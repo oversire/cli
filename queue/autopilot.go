@@ -14,10 +14,10 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -68,9 +68,9 @@ type AutopilotOptions struct {
 	Queue    *Queue
 	Board    *work.Board
 	Settings *settings.Book
-	Records  store.Collection[wire.QueueAutopilot]
-	Items    store.Collection[wire.QueueAutopilotItem]
-	Global   store.Collection[wire.QueueAutopilotGlobal]
+	Records  fleet.Collection[wire.QueueAutopilot]
+	Items    fleet.Collection[wire.QueueAutopilotItem]
+	Global   fleet.Collection[wire.QueueAutopilotGlobal]
 	Books    *runbook.Definitions
 	Machine  string // the home, where autopilot runs
 	// Rows gives the autopilot.item_started rows of a project, the oldest first.

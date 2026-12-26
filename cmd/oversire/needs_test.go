@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/aijobs"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/needs"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
@@ -21,7 +22,7 @@ func init() {
 
 func TestNeeds(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	log, err := store.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), nil)
+	log, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +42,7 @@ func TestNeeds(t *testing.T) {
 		Ignored:  func() map[string]wire.IgnoredFailure { return nil },
 		User:     func() string { return "" },
 		Mentions: func() []needs.Mention { return nil },
-		Snoozes:  store.NewCollection[wire.Snooze](log, "snoozes", func() string { return "mbp" }),
+		Snoozes:  fleet.NewCollection[wire.Snooze](log, "snoozes", func() string { return "mbp" }),
 	}, func() time.Time { return at })
 	mux := http.NewServeMux()
 	for _, r := range book.Routes(func(h http.HandlerFunc) http.HandlerFunc { return h }) {

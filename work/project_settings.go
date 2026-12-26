@@ -12,10 +12,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
-
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -55,13 +54,13 @@ func (w *ProjectWrites) trackerSettings(ctx context.Context, c action.Call) (act
 	return action.Answer{Summary: "The settings of " + s.Summary.Identifier + " in " + w.b.o.Vendors.Name(t.ID()) + ".", Data: out}, nil
 }
 
-func (w *ProjectWrites) facts() store.Collection[map[string]any] {
-	return store.NewCollection[map[string]any](w.b.o.Store, "memory", w.b.o.Machine)
+func (w *ProjectWrites) facts() fleet.Collection[map[string]any] {
+	return fleet.NewCollection[map[string]any](w.b.o.Store, "memory", w.b.o.Machine)
 }
 
 // factsOf gives the facts of a project, the oldest first.
 func (w *ProjectWrites) factsOf(ref wire.ProjectRef) ([]wire.MemoryEntry, error) {
-	all, err := store.NewCollection[wire.MemoryEntry](w.b.o.Store, "memory", w.b.o.Machine).All()
+	all, err := fleet.NewCollection[wire.MemoryEntry](w.b.o.Store, "memory", w.b.o.Machine).All()
 	out := []wire.MemoryEntry{}
 	for _, e := range all {
 		if e.Scope != "project" || e.Kind != "" && e.Kind != "fact" || e.ScopeRef == nil || e.ScopeRef.Kind != "project" {
@@ -121,7 +120,7 @@ func (w *ProjectWrites) putFact(id string, fields map[string]any) error {
 		}
 		maps.Copy(v, fields)
 		delete(v, "suggestion")
-		if err = entries.Put(id, v); !again || !errors.Is(err, store.ErrStale) {
+		if err = entries.Put(id, v); !again || !errors.Is(err, fleet.ErrStale) {
 			return err
 		}
 	}

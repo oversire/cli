@@ -21,3 +21,18 @@ var ErrDown = app.ErrDown
 
 // ErrBadAnswer is in the error of a 2xx answer that is not valid.
 var ErrBadAnswer = app.ErrBadAnswer
+
+// The methods and the status codes of HTTP that the calls use. Only the edges import net/http.
+const (
+	methodGet  = "GET"
+	methodPost = "POST"
+	methodPut  = "PUT"
+
+	statusOK              = 200
+	statusBadRequest      = 400
+	statusUnauthorized    = 401
+	statusPaymentRequired = 402
+	statusForbidden       = 403
+	statusNotFound        = 404
+	statusGone            = 410
+)

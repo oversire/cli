@@ -13,7 +13,7 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/ai"
-	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/term"
 	"github.com/oversire/cli/wire"
@@ -57,7 +57,7 @@ func (r *summaryRig) Call(_ context.Context, machine, method, path string, body,
 	if w.Code != http.StatusOK {
 		var e struct{ Error string }
 		_ = json.Unmarshal(w.Body.Bytes(), &e)
-		return &group.RemoteError{Code: w.Code, Text: e.Error}
+		return &fleet.RemoteError{Code: w.Code, Text: e.Error}
 	}
 	return json.Unmarshal(w.Body.Bytes(), out)
 }
@@ -77,7 +77,7 @@ func (noChat) Chat(context.Context, wire.DaemonSession) (term.TurnSource, error)
 
 // OVERSIRE-1312: the summary of a session and a question about it, through the actions and the routes.
 func TestSessionSummary(t *testing.T) {
-	ops, err := store.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), time.Now)
+	ops, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestSessionSummary(t *testing.T) {
 	r := &summaryRig{mux: http.NewServeMux(), history: []wire.LastTurn{{Prompt: "fix it", Text: "I fixed it."}}}
 	at := time.Date(2026, 10, 22, 9, 0, 0, 0, time.UTC)
 	s := NewSummaries(SummaryOptions{Book: oneSession{}, Chats: noChat{}, AI: r, Group: r, Now: func() time.Time { return at },
-		Out: ai.NewOutputs(store.NewCollection[wire.AIOutput](ops, "ai-outputs", func() string { return "mbp" }), time.Now),
+		Out: ai.NewOutputs(fleet.NewCollection[wire.AIOutput](ops, "ai-outputs", func() string { return "mbp" }), time.Now),
 		History: func(context.Context, wire.DaemonSession, wire.HistoryBudget) (wire.SessionDigest, error) {
 			if r.history == nil {
 				return wire.SessionDigest{}, errors.New("no history")

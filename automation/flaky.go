@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -27,12 +27,12 @@ const (
 type Flaky struct {
 	d       Deps
 	runs    func() map[string][]wire.CIRun // the runs of each repository of the poll
-	marks   store.Collection[wire.AIOutput]
+	marks   fleet.Collection[wire.AIOutput]
 	watched func(repo string, r wire.CIRun) bool
 	rerun   func(context.Context, server.Who, ci.RunAsk) (wire.CIActionResult, error)
 }
 
-func NewFlaky(d Deps, runs func() map[string][]wire.CIRun, marks store.Collection[wire.AIOutput],
+func NewFlaky(d Deps, runs func() map[string][]wire.CIRun, marks fleet.Collection[wire.AIOutput],
 	watched func(repo string, r wire.CIRun) bool,
 	rerun func(context.Context, server.Who, ci.RunAsk) (wire.CIActionResult, error)) *Flaky {
 	return &Flaky{d: d, runs: runs, marks: marks, watched: watched, rerun: rerun}

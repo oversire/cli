@@ -6,9 +6,6 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 )
 
-// StoreSchemasAccepted are the store schema numbers that a store accepts: this one and the one before.
-var StoreSchemasAccepted = []int{1, 2}
-
 const (
 	CollectionIgnored        = "ignored-failures"
 	CollectionReadMarks      = "read-marks"

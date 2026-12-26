@@ -6,6 +6,9 @@ import (
 	"net/http"
 	"os/exec"
 	"path/filepath"
+
+	"github.com/oversire/cli/internal/fleet"
+
 	goruntime "runtime"
 	"slices"
 	"time"
@@ -13,17 +16,17 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/events"
-	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/hub"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
+
 	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/lease"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/server"
+
 	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/usage"
 	"github.com/oversire/cli/wire"
@@ -44,8 +47,7 @@ func (c *cli) buildFleet(ctx context.Context, p *parts) error {
 	// A machine that sleeps gives ErrOffline soon.
 	dial := http.DefaultTransport.(*http.Transport).Clone()
 	dial.DialContext = (&net.Dialer{Timeout: 5 * time.Second}).DialContext
-	store := group.NewStore(filepath.Join(c.paths.Dir, "group.json"), groupSecrets, peer.New(&http.Client{Transport: dial}), time.Now,
-		func() { pageSignals.Changed(webserver.SignalGroup) })
+	store := fleet.NewRoster(filepath.Join(c.paths.Dir, "group.json"), groupSecrets, peer.New(&http.Client{Transport: dial}), time.Now)
 	store.Log = c.log
 	// A Windows machine cannot be the home (OVERSIRE-1191). Alone, it is the home of its own group and runs nothing.
 	noHome := ""
@@ -72,9 +74,8 @@ func (c *cli) buildFleet(ctx context.Context, p *parts) error {
 	if err := store.EnsureCreated(self); err != nil {
 		return err
 	}
-	joins := group.NewJoins(store, peer.New(http.DefaultClient), func() { pageSignals.Changed(webserver.SignalGroup) }, time.Now)
-	joins.Rows = capt
-	syncer := group.NewSyncer(store, peer.New(http.DefaultClient), tailnet.Peers, c.log)
+	joins := fleet.NewJoins(store, peer.New(http.DefaultClient), capt, func() { pageSignals.Changed(webserver.SignalGroup) }, time.Now)
+	syncer := fleet.NewSyncer(store, peer.New(http.DefaultClient), tailnet.Peers, c.log)
 	syncer.Rows = capt
 	syncer.WithOS(goruntime.GOOS)
 	syncer.WithFollower(updates)
@@ -82,7 +83,7 @@ func (c *cli) buildFleet(ctx context.Context, p *parts) error {
 	if serveCfg.UseTailscale() {
 		syncer.WithSelfAddrs(tailnet.Addrs)
 	}
-	oplog, err := homestore.Open(filepath.Join(data, "store.db"), homestore.Shapes(), time.Now)
+	oplog, err := fleet.Open(filepath.Join(data, "store.db"), homestore.Shapes(), time.Now)
 	if err != nil {
 		return err
 	}
@@ -97,13 +98,13 @@ func (c *cli) buildFleet(ctx context.Context, p *parts) error {
 func (c *cli) buildKeeper(ctx context.Context, p *parts) error {
 	cfg, data, inHome, noHome, oplog, store := p.cfg, p.data, p.inHome, p.noHome, p.oplog, p.store
 	mirrors := p.mirrors
-	leases := lease.NewBook(filepath.Join(data, "leases.json"), time.Now)
+	leases := fleet.NewLeaseBook(filepath.Join(data, "leases.json"), time.Now)
 	// The keeper holds the automations lease while the daemon owns the actions (OVERSIRE-1252).
-	keeper := lease.NewKeeper(lease.KeeperOptions{Book: leases, IsHome: inHome, NoHome: noHome,
+	keeper := fleet.NewKeeper(fleet.KeeperOptions{Book: leases, IsHome: inHome, NoHome: noHome,
 		Home: func() string { _, home := store.Info(); return home },
 		Self: cfg.Machine(), Path: filepath.Join(data, "owner.json"), Remote: peer.New(http.DefaultClient),
 		Fresh: func() bool { _, ok := mirrors.Source(); return !ok }, Log: c.log})
-	storeTaker := homestore.NewTaker(oplog, peer.New(http.DefaultClient), c.log)
+	storeTaker := fleet.NewRecordTaker(oplog, peer.New(http.DefaultClient), c.log)
 	p.leases, p.keeper, p.storeTaker = leases, keeper, storeTaker
 	return nil
 }
@@ -124,7 +125,7 @@ func (c *cli) buildCloud(ctx context.Context, p *parts) error {
 	oplog, store, keeper, prefs, srv, acts := p.oplog, p.store, p.keeper, p.prefs, p.srv, p.acts
 	desk, cloudHints, hookPlan, plan := p.desk, p.cloudHints, p.hookPlan, p.plan
 	var err error
-	var stateSync *homestore.CloudSync
+	var stateSync *fleet.CloudSync
 	stateSync, p.webhooks, err = c.serveCloud(cloudServe{data: data, goos: goos, machine: cfg.Machine(), human: capt.Human(), rows: rows,
 		home: func() (bool, string) {
 			if inHome() {
@@ -160,12 +161,12 @@ type cloudServe struct {
 	hints                      *homeHints
 	acts                       *action.Book
 	srv                        *server.Server
-	store                      *homestore.OpLog
+	store                      *fleet.Records
 }
 
 // serveCloud adds the sign-in, its actions and its routes, and gives it to the hints and to the state sync.
 // It also makes the keeper of the webhooks.
-func (c *cli) serveCloud(d cloudServe) (*homestore.CloudSync, *hub.Hooks, error) {
+func (c *cli) serveCloud(d cloudServe) (*fleet.CloudSync, *hub.Hooks, error) {
 	// A redirect can take a pairing code or a token to another host.
 	client := &http.Client{Timeout: 30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -180,7 +181,7 @@ func (c *cli) serveCloud(d cloudServe) (*homestore.CloudSync, *hub.Hooks, error)
 		}
 		return repos, workspaces
 	}
-	var stateSync *homestore.CloudSync
+	var stateSync *fleet.CloudSync
 	account, err := hub.NewAccount(hub.AccountOptions{
 		Path:  filepath.Join(d.data, "cloud.json"),
 		Vault: secret.NewKeychain(proc.Local{}, d.goos, cloudService, filepath.Join(d.data, "cloud-secrets"), exec.LookPath),
@@ -204,7 +205,7 @@ func (c *cli) serveCloud(d cloudServe) (*homestore.CloudSync, *hub.Hooks, error)
 	if err != nil {
 		return nil, nil, err
 	}
-	stateSync = homestore.NewCloudSync(homestore.CloudOptions{Log: d.store, Path: filepath.Join(d.data, "cloud-sync.json"),
+	stateSync = fleet.NewCloudSync(fleet.CloudOptions{Log: d.store, Path: filepath.Join(d.data, "cloud-sync.json"),
 		Account: account.Client, Remote: peer.New(client), Now: time.Now, Logger: c.log})
 	d.acts.Add(account.Actions()...)
 	d.srv.Handle(account.Routes()...)
@@ -224,7 +225,7 @@ func (c *cli) serveCloud(d cloudServe) (*homestore.CloudSync, *hub.Hooks, error)
 }
 
 // pruneStore drops old tombstones from the home store at the start and then each day.
-func (c *cli) pruneStore(l *homestore.OpLog) func(context.Context) error {
+func (c *cli) pruneStore(l *fleet.Records) func(context.Context) error {
 	return func(ctx context.Context) error {
 		t := time.NewTicker(24 * time.Hour)
 		defer t.Stop()

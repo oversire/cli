@@ -20,9 +20,10 @@ import (
 	"github.com/oversire/cli/enhance"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/groom"
-	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/core/config"
+	"github.com/oversire/cli/internal/fleet"
+
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
@@ -32,6 +33,7 @@ import (
 	"github.com/oversire/cli/questions"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
+
 	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/vendors"
@@ -73,7 +75,7 @@ func (c *cli) buildItemContext(ctx context.Context, p *parts) error {
 	book, places, rows, oplog, store, device := p.book, p.places, p.rows, p.oplog, p.store, p.device
 	bindings, acts, relations, asked, keyOf, starts := p.bindings, p.acts, p.relations, p.asked, p.keyOf, p.starts
 	itemCtx := itemContext(work.ContextOptions{Board: p.board, Relations: relations, Repos: p.poller, Bindings: bindings, Queue: p.works.Place,
-		Orders: homestore.NewCollection[wire.WorkOrder](oplog, "work-orders", device)}, starts, asked, keyOf, places, store)
+		Orders: fleet.NewCollection[wire.WorkOrder](oplog, "work-orders", device)}, starts, asked, keyOf, places, store)
 	parts := work.NewItemParts(p.board, itemCtx)
 	acts.Add(itemCtx.Actions()...)
 	acts.Add(parts.Actions()...)
@@ -119,7 +121,7 @@ func openWork(o work.Options, data string, signals func() work.Signals, bindings
 			it, err := b.Item(key)
 			return it.Subject(), err == nil
 		},
-		Records: homestore.NewCollection[wire.WorktreeBinding](o.Store, wire.CollectionWorktreeBindings, o.Machine),
+		Records: fleet.NewCollection[wire.WorktreeBinding](o.Store, wire.CollectionWorktreeBindings, o.Machine),
 		Rows: func(ctx context.Context, who server.Who, row wire.EventDraft) error {
 			b.Wrote(ctx, who, "worktree", &row, wire.VendorRefresh{})
 			return nil
@@ -147,7 +149,7 @@ func planningRuns(runs *runbook.Runs, books *runbook.Definitions) func(context.C
 
 // itemContext makes work.context. The sessions and the questions of an item come from all machines.
 func itemContext(o work.ContextOptions, starts *launch.Desk, asked *questions.Board, keyOf func(wire.DaemonSession) string,
-	places *events.Resolver, members *group.Store) *work.Context {
+	places *events.Resolver, members *fleet.Roster) *work.Context {
 	o.Sessions = func(key string) (out []work.SessionFact) {
 		ctx, cancel := context.WithTimeout(context.Background(), contextWait)
 		defer cancel()
@@ -243,21 +245,21 @@ func findingFixer(o finding.FixOptions, acts *action.Book, creates *work.Creates
 }
 
 // openEnhance makes the Enhance of the daemon (OVERSIRE-1287). The file of its automatic start is in the folder data.
-func openEnhance(o enhance.Options, oplog *homestore.OpLog, device func() string, data string) *enhance.Enhance {
-	o.Reviews = ai.NewOutputs(homestore.NewCollection[wire.AIOutput](oplog, "ai-outputs", device), time.Now)
+func openEnhance(o enhance.Options, oplog *fleet.Records, device func() string, data string) *enhance.Enhance {
+	o.Reviews = ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", device), time.Now)
 	o.Path, o.Now = filepath.Join(data, "enhance.json"), time.Now
 	return enhance.New(o)
 }
 
 // openGroom makes the Groom writes and runs of the daemon (OVERSIRE-1286). Its journals are in the folder data/groom.
 // It sets the reviews, the writes and the files of o.
-func (c *cli) openGroom(o groom.RunOptions, oplog *homestore.OpLog, device func() string, data string) (*groom.Groom, *groom.Runs) {
+func (c *cli) openGroom(o groom.RunOptions, oplog *fleet.Records, device func() string, data string) (*groom.Groom, *groom.Runs) {
 	app := ""
 	if config.Home() == "" {
 		app = filepath.Dir(c.paths.Dir)
 	}
 	journal := groom.NewJournal(filepath.Join(data, "groom"), homestore.NewAdopter(app, filepath.Join(data, "adopted.json")), time.Now)
-	o.Reviews = ai.NewOutputs(homestore.NewCollection[wire.AIOutput](oplog, "ai-outputs", device), time.Now)
+	o.Reviews = ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", device), time.Now)
 	o.Files, o.Now = filepath.Join(data, "files"), time.Now
 	o.Writes = groom.New(o.Board, journal, o.Reviews)
 	return o.Writes, groom.NewRuns(o)
@@ -270,14 +272,14 @@ type webPrefs struct {
 	cfg      config.Config
 	srv      *server.Server
 	signals  *webserver.Signals
-	store    *group.Store
+	store    *fleet.Roster
 	home     *homeSettings
 	catalog  *catalog.Book
 	accounts *vendors.Accounts
 	desk     *vendors.Desk
 	poller   *poll.Poller
 	cloud    *homeHints
-	sync     *homestore.CloudSync
+	sync     *fleet.CloudSync
 	owns     func() bool // this daemon owns the automatic work
 	alerts   *alerts.Reporter
 	updates  *update.Loop

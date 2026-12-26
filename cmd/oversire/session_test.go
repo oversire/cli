@@ -15,8 +15,8 @@ import (
 	"github.com/coder/websocket"
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/binding"
-	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll/docs"
@@ -675,15 +675,15 @@ func TestSessionStartOfTheDaemon(t *testing.T) {
 // With no app, the daemon lists the sessions of a machine.
 func TestSessionsOfAMachineOfTheDaemon(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	ops, err := store.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), time.Now)
+	ops, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ops.Close() })
-	machines := group.NewStore(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil, nil)
+	machines := fleet.NewRoster(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, peer.New(http.DefaultClient), nil)
 	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
 	acts.Add(launch.NewDesk(launch.Options{Group: machines, Bindings: binding.NewIndex("mbp", nil),
-		Links: store.NewCollection[wire.AgentLink](ops, wire.CollectionAgentLinks, func() string { return "mbp" })}).Actions()...)
+		Links: fleet.NewCollection[wire.AgentLink](ops, wire.CollectionAgentLinks, func() string { return "mbp" })}).Actions()...)
 	app := appDaemon(t, c, acts.Routes()...)
 	cfg, _, err := c.paths.LoadConfig()
 	if err != nil {

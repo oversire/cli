@@ -19,6 +19,8 @@ import (
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/fleet"
+
 	corestore "github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/tracker"
@@ -29,6 +31,7 @@ import (
 	"github.com/oversire/cli/provider/oversire/oversiretest"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/store"
+
 	vendorbook "github.com/oversire/cli/vendors"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -86,7 +89,7 @@ func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), time.Now)
 	must(err)
 	t.Cleanup(func() { m.Close() })
-	oplog, err := store.Open(filepath.Join(dir, "store.db"), store.Shapes(), time.Now)
+	oplog, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), time.Now)
 	must(err)
 	t.Cleanup(func() { oplog.Close() })
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
@@ -676,7 +679,7 @@ func TestOldBuiltinItem(t *testing.T) {
 		NotPushed: func(context.Context) []wire.NotPushed { return nil },
 		Status:    func(string) *wire.CatchStatus { return nil },
 		AI:        &fakeAI{},
-		Outputs:   ai.NewOutputs(store.NewCollection[wire.AIOutput](r.store, "ai-outputs", device), time.Now),
+		Outputs:   ai.NewOutputs(fleet.NewCollection[wire.AIOutput](r.store, "ai-outputs", device), time.Now),
 	})
 	if up, err := ups.CatchUp(t.Context(), "abc-1"); err != nil || len(up.Board) < 2 || !slices.ContainsFunc(up.Board, func(row wire.CatchRow) bool { return row.Title == "Old child" }) {
 		t.Errorf("the catch-up of ABC-1 = %+v %v", up.Board, err)

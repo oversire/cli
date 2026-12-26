@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/aijobs"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/needs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/store"
@@ -36,7 +37,7 @@ type world struct {
 
 func book(t *testing.T, w *world, clock *time.Time) *needs.Book {
 	t.Helper()
-	log, err := store.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), nil)
+	log, err := fleet.Open(filepath.Join(t.TempDir(), "store.db"), store.Shapes(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +56,7 @@ func book(t *testing.T, w *world, clock *time.Time) *needs.Book {
 		Ignored:   func() map[string]wire.IgnoredFailure { return w.ignored },
 		User:      func() string { return "me" },
 		Mentions:  func() []needs.Mention { return w.mentions },
-		Snoozes:   store.NewCollection[wire.Snooze](log, "snoozes", func() string { return "mbp" }),
+		Snoozes:   fleet.NewCollection[wire.Snooze](log, "snoozes", func() string { return "mbp" }),
 	}, func() time.Time { return *clock })
 }
 

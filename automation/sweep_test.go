@@ -20,8 +20,8 @@ import (
 	"github.com/oversire/cli/cleanup"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/gitwatch"
-	machines "github.com/oversire/cli/group"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/peertest"
@@ -29,7 +29,6 @@ import (
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -131,7 +130,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 	self := wire.GroupMember{Machine: "mbp", Host: "mbp", Roles: []string{"serve"}}
 	self.Port, err = strconv.Atoi(port)
 	r.must(err)
-	group := machines.NewStore(filepath.Join(root, "group.json"), secrets{}, peertest.Remote{}, nil, nil)
+	group := fleet.NewRoster(filepath.Join(root, "group.json"), secrets{}, peertest.Remote{}, nil)
 	r.must(group.EnsureCreated(self))
 
 	r.set(settings.Projects, func(v map[string]any) {
@@ -139,7 +138,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 	})
 	index := binding.NewIndex("mbp", nil)
 	desk := launch.NewDesk(launch.Options{Board: r.board, Settings: r.settings, Bindings: index, Group: group,
-		Links: store.NewCollection[wire.AgentLink](r.oplog, wire.CollectionAgentLinks, func() string { return "mbp" }), Now: time.Now})
+		Links: fleet.NewCollection[wire.AgentLink](r.oplog, wire.CollectionAgentLinks, func() string { return "mbp" }), Now: time.Now})
 	r.cleaner = cleanup.NewCleaner(cleanup.Options{Board: r.board, Settings: r.settings, Bindings: index, Desk: desk,
 		Runs:  runbook.NewRuns(group, runbook.NewStarter(runbook.StartOptions{Desk: desk, Board: r.board}), nil),
 		Group: group, Cmds: proc.Local{}, Watch: r.watch,

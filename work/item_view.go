@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -22,8 +22,8 @@ type pin struct {
 	At      time.Time       `json:"at"`
 }
 
-func (b *Board) pins() store.Collection[pin] {
-	return store.NewCollection[pin](b.o.Store, "pins", b.o.Machine)
+func (b *Board) pins() fleet.Collection[pin] {
+	return fleet.NewCollection[pin](b.o.Store, "pins", b.o.Machine)
 }
 
 func pinID(key string) string { return "item:" + strings.ToUpper(key) }
@@ -71,7 +71,7 @@ func (b *Board) unreadKeys(projects []Snap) (map[string]bool, error) {
 	if err != nil {
 		return out, err
 	}
-	marks, err := store.NewCollection[wire.ReadMark](b.o.Store, wire.CollectionReadMarks, b.o.Machine).All()
+	marks, err := fleet.NewCollection[wire.ReadMark](b.o.Store, wire.CollectionReadMarks, b.o.Machine).All()
 	if err != nil {
 		return out, err
 	}

@@ -1,7 +1,5 @@
 package artifact
 
-// An artifact lives on the machine of its agent. The home reads and writes the artifacts of each member.
-
 import (
 	"bytes"
 	"cmp"
@@ -15,10 +13,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
+
+// An artifact lives on the machine of its agent. The home reads and writes the artifacts of each member.
 
 // Group gives the members of the group and calls them (group.Store).
 type Group interface {
@@ -52,7 +52,7 @@ func (s *Service) listAll(ctx context.Context, page wire.ArtifactsPage, query ur
 			err := s.group.Call(ctx, m.Machine, http.MethodGet, path, nil, &theirs)
 			page.Machines[i] = wire.ArtifactsMachine{Machine: m.Machine}
 			switch {
-			case errors.Is(err, group.ErrOffline):
+			case errors.Is(err, fleet.ErrDown):
 				page.Machines[i].Error = m.Machine + " does not answer."
 			case err != nil:
 				page.Machines[i].Error = err.Error()

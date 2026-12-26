@@ -26,6 +26,7 @@ var (
 
 type goFile struct {
 	path    string // from the module root, with slashes
+	client  bool   // a file of an external test package (package x_test)
 	imports []string
 }
 
@@ -88,7 +89,8 @@ func broken(files []goFile) []string {
 			case !ours:
 			case inside && to == "":
 				out = append(out, f.path+" imports "+local+": internal/ imports only internal/")
-			case from != "" && !allows(from, to):
+			// An external test is a client of its package. It can drive the package through the edges.
+			case from != "" && !allows(from, to) && (!f.client || !slices.Contains(edges, to)):
 				out = append(out, f.path+" imports "+local+": "+from+" cannot import "+to)
 			case !inside && to == "adapter" && dir != "cmd/oversire":
 				out = append(out, f.path+" imports "+local+": only cmd/oversire imports an adapter")
@@ -123,7 +125,7 @@ func TestImports(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		file := goFile{path: filepath.ToSlash(rel)}
+		file := goFile{path: filepath.ToSlash(rel), client: strings.HasSuffix(p, "_test.go") && strings.HasSuffix(f.Name.Name, "_test")}
 		for _, spec := range f.Imports {
 			name, err := strconv.Unquote(spec.Path.Value)
 			if err != nil {
@@ -155,6 +157,7 @@ func TestImportRules(t *testing.T) {
 		{"store imports a base package", "internal/core/store/store.go", "internal/core/proc", 1},
 		{"a module imports a later one", "internal/fleet/fleet.go", "internal/vendors", 1},
 		{"a module imports an edge", "internal/notify/notify.go", "internal/server", 1},
+		{"an external test of a module imports a later one", "internal/fleet/sync_test.go", "internal/vendors", 1},
 		{"an edge imports an edge", "internal/server/server.go", "internal/adapter/github", 1},
 		{"the old tree imports an adapter", "server/server.go", "internal/adapter/github", 1},
 		{"a folder with an unknown name", "internal/misc/misc.go", "internal/core/obs", 1},
@@ -164,10 +167,11 @@ func TestImportRules(t *testing.T) {
 		{"a folder below a unit", "internal/adapter/plane/api.go", "internal/adapter/httpx", 0},
 		{"cmd/oversire imports an adapter", "cmd/oversire/serve.go", "internal/adapter/github", 0},
 		{"the old tree imports core", "provider/gate.go", "internal/core/obs", 0},
+		{"an external test of a module imports an edge", "internal/fleet/sync_test.go", "internal/server", 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			got := broken([]goFile{{path: c.file, imports: []string{"context", module + c.imports}}})
+			got := broken([]goFile{{path: c.file, client: strings.HasSuffix(c.file, "_test.go"), imports: []string{"context", module + c.imports}}})
 			if len(got) != c.errors {
 				t.Errorf("%d errors, want %d: %q", len(got), c.errors, got)
 			}

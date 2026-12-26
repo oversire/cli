@@ -1,8 +1,5 @@
 package review
 
-// The reviews of the other machines of the group (OVERSIRE-1199): one request with ?machine=<member> goes to that
-// member, and the list with ?all=1 asks each member.
-
 import (
 	"bytes"
 	"cmp"
@@ -18,10 +15,13 @@ import (
 	"sync"
 	"time"
 
-	peers "github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
+
+// The reviews of the other machines of the group (OVERSIRE-1199): one request with ?machine=<member> goes to that
+// member, and the list with ?all=1 asks each member.
 
 const (
 	listLimit   = 5 * time.Second
@@ -208,10 +208,10 @@ func memberError(machine string, err error) string {
 	if err == nil {
 		return ""
 	}
-	if errors.Is(err, peers.ErrOffline) {
+	if errors.Is(err, fleet.ErrDown) {
 		return machine + " does not answer."
 	}
-	if re, ok := errors.AsType[*peers.RemoteError](err); ok && re.Code == http.StatusNotFound {
+	if re, ok := errors.AsType[*fleet.RemoteError](err); ok && re.Code == http.StatusNotFound {
 		return "Update oversire on " + machine + "."
 	}
 	return err.Error()

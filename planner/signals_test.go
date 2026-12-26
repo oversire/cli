@@ -16,6 +16,7 @@ import (
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/planner"
@@ -69,8 +70,8 @@ func workspace(t *testing.T) (ws, app, tree string) {
 
 type rig struct {
 	signals *planner.Signals
-	paths   store.Collection[wire.ChangedPaths]
-	areas   store.Collection[planner.Candidate]
+	paths   fleet.Collection[wire.ChangedPaths]
+	areas   fleet.Collection[planner.Candidate]
 	project string // the store key
 }
 
@@ -87,7 +88,7 @@ func newRig(t *testing.T, app, cwd, key string, canPlan, owns bool, bound *wire.
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), time.Now)
 	must(err)
 	t.Cleanup(func() { m.Close() })
-	log, err := store.Open(filepath.Join(dir, "store.db"), store.Shapes(), time.Now)
+	log, err := fleet.Open(filepath.Join(dir, "store.db"), store.Shapes(), time.Now)
 	must(err)
 	t.Cleanup(func() { log.Close() })
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
@@ -106,11 +107,11 @@ func newRig(t *testing.T, app, cwd, key string, canPlan, owns bool, bound *wire.
 	book.Apply(sessions.Patch{ID: "s1", Source: sessions.SourceHook, Key: &key, Cwd: &cwd, State: &state})
 	bindings := binding.NewIndex("mbp", quiet)
 	if bound != nil {
-		must(store.NewCollection[wire.WorktreeBinding](log, wire.CollectionWorktreeBindings, device).Put(bound.Key, *bound))
+		must(fleet.NewCollection[wire.WorktreeBinding](log, wire.CollectionWorktreeBindings, device).Put(bound.Key, *bound))
 		must(bindings.Load(log))
 	}
-	r := rig{project: p.StoreKey(), paths: store.NewCollection[wire.ChangedPaths](log, "changed-paths", device),
-		areas: store.NewCollection[planner.Candidate](log, "area-candidates", device)}
+	r := rig{project: p.StoreKey(), paths: fleet.NewCollection[wire.ChangedPaths](log, "changed-paths", device),
+		areas: fleet.NewCollection[planner.Candidate](log, "area-candidates", device)}
 	r.signals = planner.NewSignals(planner.Options{Sessions: book, Settings: set, Bindings: bindings,
 		Board: work.NewBoard(work.Options{Docs: feed, Settings: set, Log: quiet}), Git: proc.NewGit(proc.Local{}),
 		Paths: r.paths, Areas: r.areas, CanPlan: func() bool { return canPlan }, Owns: func() bool { return owns },

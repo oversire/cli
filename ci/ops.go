@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -41,7 +41,7 @@ type OpsOptions struct {
 	Index   *Index
 	Logs    *Logs
 	Read    Reader
-	Ignored store.Collection[wire.IgnoredFailure]
+	Ignored fleet.Collection[wire.IgnoredFailure]
 	Outputs OutputReader
 	Now     func() time.Time
 }
