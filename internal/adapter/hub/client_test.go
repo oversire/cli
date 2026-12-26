@@ -20,6 +20,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/oversire/cli/internal/flow/orders"
+	"github.com/oversire/cli/internal/notify/alerts"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/vendors"
 )
@@ -642,5 +643,31 @@ func TestPathsReportWaitsForWelcomeAndKeepsTheLatest(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("no paths frame")
+	}
+}
+
+func TestReportsPostTheReport(t *testing.T) {
+	status := http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/alerts/report" || r.Header.Get("Authorization") != "Bearer tok" {
+			http.Error(w, "bad", http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(status)
+		w.Write([]byte(`{"settings":{"enabled":true,"requests":["plan"],"includeText":false},"everySec":60,"outcomes":[],"cursor":7}`))
+	}))
+	defer srv.Close()
+	h := NewReports(srv.URL+"/", "tok")
+	ans, err := h.Report(context.Background(), alerts.WaitReport{Machine: "mbp", At: time.Date(2026, 12, 10, 14, 0, 0, 0, time.UTC)})
+	if err != nil || ans.Cursor != 7 || !ans.Settings.Enabled {
+		t.Fatal(ans, err)
+	}
+	status = http.StatusUnauthorized
+	if _, err := h.Report(context.Background(), alerts.WaitReport{}); !errors.Is(err, alerts.ErrUnauthorized) {
+		t.Fatal(err)
+	}
+	status = http.StatusForbidden
+	if _, err := h.Report(context.Background(), alerts.WaitReport{}); !errors.Is(err, alerts.ErrRefused) {
+		t.Fatal(err)
 	}
 }

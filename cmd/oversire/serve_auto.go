@@ -17,10 +17,10 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/alerts"
 	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/cleanup"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/checks/ci"
@@ -29,6 +29,7 @@ import (
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/flow/aijobs"
 	"github.com/oversire/cli/internal/flow/conduct"
+	"github.com/oversire/cli/internal/notify/alerts"
 
 	"github.com/oversire/cli/internal/code/openin"
 	"github.com/oversire/cli/internal/flow/pace"
@@ -66,7 +67,7 @@ func (c *cli) buildAlerts(ctx context.Context, p *parts) error {
 		c.log.Warn("alerts: read the open waits", "err", err)
 	}
 	alertReporter := alerts.NewReporter(alerts.ReporterConfig{Machine: cfg.Machine(), Book: alertBook,
-		Checker: alerts.NewChecker(book, store, nil, time.Now), Group: store, Rows: rows, Web: web.Get,
+		Checker: alerts.NewChecker(book, store, webserver.MemberSessions, time.Now), Group: store, Rows: rows, Web: web.Get,
 		StatePath: filepath.Join(data, "alerts.json"), Log: c.log, Now: time.Now,
 		Runs: func(ctx context.Context) ([]wire.VerifyRun, error) { return openVerifyRuns(ctx, vledger) }})
 	rows.Subscribe(func(e []wire.Event) {
@@ -75,7 +76,7 @@ func (c *cli) buildAlerts(ctx context.Context, p *parts) error {
 		}
 	})
 	if cfg.Paired() && hubToken != "" {
-		alertReporter.SetHub(&alerts.HTTPHub{Base: cfg.Hub, Token: hubToken}, cfg.Device)
+		alertReporter.SetHub(hub.NewReports(cfg.Hub, hubToken), cfg.Device)
 	}
 	p.alertReporter = alertReporter
 	return nil

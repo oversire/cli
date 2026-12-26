@@ -1,23 +1,22 @@
 package alerts
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net/http"
 	"os"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/fleet"
 )
 
 const (
@@ -33,68 +32,25 @@ const (
 
 var (
 	// ErrUnauthorized: the hub does not know the credential (401).
-	ErrUnauthorized = errors.New("The hub refused the credential (401). Link the cloud alerts again in OverSire.")
+	ErrUnauthorized = errors.New("The hub refused the credential (401). Link the cloud alerts again in OverSire.") //nolint:staticcheck // a person reads the text
 	// ErrRefused: the credential may not report (403).
-	ErrRefused = errors.New("The hub refused the report (403). The device is not a reporter or a runner.")
+	ErrRefused = errors.New("The hub refused the report (403). The device is not a reporter or a runner.") //nolint:staticcheck // a person reads the text
 )
 
 // Hub takes the reports.
 type Hub interface {
-	Report(ctx context.Context, r wire.WaitReport) (wire.WaitReportAnswer, error)
-}
-
-// HTTPHub posts the reports to <Base>/v1/alerts/report.
-type HTTPHub struct {
-	Base, Token string
-	HTTP        events.Doer // nil is a client with a 30 s timeout
-}
-
-func (h *HTTPHub) Report(ctx context.Context, r wire.WaitReport) (wire.WaitReportAnswer, error) {
-	var ans wire.WaitReportAnswer
-	body, err := json.Marshal(r)
-	if err != nil {
-		return ans, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(h.Base, "/")+"/v1/alerts/report", bytes.NewReader(body))
-	if err != nil {
-		return ans, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+h.Token)
-	client := h.HTTP
-	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return ans, err
-	}
-	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	switch resp.StatusCode {
-	case http.StatusOK:
-	case http.StatusUnauthorized:
-		return ans, ErrUnauthorized
-	case http.StatusForbidden:
-		return ans, ErrRefused
-	default:
-		return ans, fmt.Errorf("the hub answered %d: %s", resp.StatusCode, bytes.TrimSpace(data))
-	}
-	if err := json.Unmarshal(data, &ans); err != nil {
-		return ans, fmt.Errorf("the hub answer is not valid: %w", err)
-	}
-	return ans, nil
+	Report(ctx context.Context, r WaitReport) (WaitReportAnswer, error)
 }
 
 // Appender writes event rows (events.Store).
 type Appender interface {
-	Append(ctx context.Context, drafts []wire.EventDraft) ([]wire.Event, error)
+	Append(ctx context.Context, drafts []event.Draft) ([]event.Record, error)
 }
 
 // Group tells the home of the group (group.Store). No home means no group: this daemon is home.
 type Group interface {
 	Info() (id, home string)
-	Self() wire.GroupMember
+	Self() fleet.GroupMember
 }
 
 type ReporterConfig struct {
@@ -104,7 +60,7 @@ type ReporterConfig struct {
 	Group   Group
 	Rows    Appender
 	// Runs gives the queued and running Verify runs of the group. nil: no queue check.
-	Runs      func(ctx context.Context) ([]wire.VerifyRun, error)
+	Runs      func(ctx context.Context) ([]checks.VerifyRun, error)
 	Web       func() string // the base of the /go/ links; "" gives no link
 	StatePath string        // <data>/alerts.json
 	Log       *slog.Logger
@@ -113,11 +69,11 @@ type ReporterConfig struct {
 
 // saved is the content of <data>/alerts.json: the last settings, the outcome cursor and the open queue waits.
 type saved struct {
-	Settings     wire.ReporterSettings `json:"settings"`
-	EverySec     int                   `json:"everySec,omitempty"`
-	Cursor       int64                 `json:"cursor"`
-	LastReportAt *time.Time            `json:"lastReportAt,omitempty"`
-	Queues       []wire.ReportedWait   `json:"queues,omitempty"`
+	Settings     ReporterSettings `json:"settings"`
+	EverySec     int              `json:"everySec,omitempty"`
+	Cursor       int64            `json:"cursor"`
+	LastReportAt *time.Time       `json:"lastReportAt,omitempty"`
+	Queues       []ReportedWait   `json:"queues,omitempty"`
 }
 
 // Reporter sends the open waits to the hub on each change and at the interval of the hub.
@@ -250,12 +206,12 @@ func (r *Reporter) Tick(ctx context.Context) time.Duration {
 		r.err = err.Error()
 		if errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrRefused) {
 			r.refused = true
-			r.cfg.Log.Warn("alerts: the hub refused the reporter", "err", err)
+			r.cfg.Log.Warn("alerts: the hub refused the reporter", "err", err) //nolint:sloglint // the line stays as it was
 			return idleWait
 		}
 		r.fails++
-		r.cfg.Log.Debug("alerts: report", "err", err, "fails", r.fails)
-		return min(retryMin<<(r.fails-1), retryMax)
+		r.cfg.Log.Debug("alerts: report", "err", err, "fails", r.fails) //nolint:sloglint // the line stays as it was
+		return min(retryMin<<min(r.fails-1, 4), retryMax)
 	}
 	return r.answered(ctx, st, ans)
 }
@@ -267,7 +223,7 @@ func (r *Reporter) checkQueues(ctx context.Context) {
 	}
 	runs, err := r.cfg.Runs(ctx)
 	if err != nil {
-		r.cfg.Log.Warn("alerts: read the Verify runs", "err", err)
+		r.cfg.Log.Warn("alerts: read the Verify runs", "err", err) //nolint:sloglint // the line stays as it was
 		return
 	}
 	r.cfg.Book.SetQueues(runs, r.cfg.Now())
@@ -292,21 +248,21 @@ func (r *Reporter) save(st saved) {
 }
 
 // build makes the report from the book. It checks the Verify queues and the sessions of the machines with open waits first.
-func (r *Reporter) build(ctx context.Context, st saved) wire.WaitReport {
+func (r *Reporter) build(ctx context.Context, st saved) WaitReport {
 	r.checkQueues(ctx)
 	machines := r.cfg.Book.Machines()
 	if !slices.Contains(machines, r.cfg.Machine) {
 		machines = append(machines, r.cfg.Machine)
 	}
 	checks := r.cfg.Checker.Check(ctx, machines)
-	rep := wire.WaitReport{Machine: r.cfg.Machine, At: r.cfg.Now().UTC(), Waits: []wire.ReportedWait{}, Ended: []wire.EndedWait{},
-		Machines: []wire.ReportedMachine{}, Ack: st.Cursor}
+	rep := WaitReport{Machine: r.cfg.Machine, At: r.cfg.Now().UTC(), Waits: []ReportedWait{}, Ended: []EndedWait{},
+		Machines: []ReportedMachine{}, Ack: st.Cursor}
 	for _, m := range machines {
 		c := checks[m]
 		if c.Reachable {
 			r.cfg.Book.Gone(m, func(s string) bool { return c.Alive[s] })
 		}
-		rep.Machines = append(rep.Machines, wire.ReportedMachine{Machine: m, CheckedAt: c.At.UTC(), Reachable: c.Reachable})
+		rep.Machines = append(rep.Machines, ReportedMachine{Machine: m, CheckedAt: c.At.UTC(), Reachable: c.Reachable})
 	}
 	ended := r.cfg.Book.TakeEnded()
 	if !st.Settings.Enabled {
@@ -321,8 +277,8 @@ func (r *Reporter) build(ctx context.Context, st saved) wire.WaitReport {
 		out := w.Report
 		out.StartedAt = out.StartedAt.UTC()
 		// The text of a queue wait holds no user text.
-		if (st.Settings.IncludeText || out.Request == wire.AlertVerifyQueue) && w.Text != "" {
-			out.Text = wire.ClipWithEllipsis(w.Text, maxText)
+		if (st.Settings.IncludeText || out.Request == AlertVerifyQueue) && w.Text != "" {
+			out.Text = app.ClipWithEllipsis(w.Text, maxText)
 		}
 		if web != "" && out.Item != "" {
 			out.Link = strings.TrimRight(web, "/") + "/go/item/" + out.Item
@@ -336,12 +292,12 @@ func (r *Reporter) build(ctx context.Context, st saved) wire.WaitReport {
 }
 
 // answered keeps the settings, writes the outcome rows and moves the cursor.
-func (r *Reporter) answered(ctx context.Context, before saved, ans wire.WaitReportAnswer) time.Duration {
+func (r *Reporter) answered(ctx context.Context, before saved, ans WaitReportAnswer) time.Duration {
 	at := r.cfg.Now().UTC()
 	next := saved{Settings: ans.Settings, EverySec: ans.EverySec, Cursor: before.Cursor, LastReportAt: &at}
 	if len(ans.Outcomes) > 0 {
 		if _, err := r.cfg.Rows.Append(ctx, OutcomeRows(r.cfg.Machine, ans.Outcomes)); err != nil {
-			r.cfg.Log.Warn("alerts: write the outcome rows", "err", err)
+			r.cfg.Log.Warn("alerts: write the outcome rows", "err", err) //nolint:sloglint // the line stays as it was
 		} else {
 			next.Cursor = ans.Cursor
 		}
@@ -364,93 +320,143 @@ func (r *Reporter) answered(ctx context.Context, before saved, ans wire.WaitRepo
 }
 
 // Status is the alert state for DaemonInfo.Alerts.
-func (r *Reporter) Status() wire.DaemonAlerts {
+func (r *Reporter) Status() DaemonAlerts {
 	home, _ := r.Home()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	d := wire.DaemonAlerts{Device: r.device, LastReportAt: r.st.LastReportAt, Error: r.err}
+	d := DaemonAlerts{Device: r.device, LastReportAt: r.st.LastReportAt, Error: r.err}
 	switch {
 	case r.hub == nil:
-		d.State = wire.AlertsUnpaired
+		d.State = AlertsUnpaired
 	case r.refused:
-		d.State = wire.AlertsRefused
+		d.State = AlertsRefused
 	case !home:
-		d.State = wire.AlertsNotHome
+		d.State = AlertsNotHome
 	case r.fails > 0:
-		d.State = wire.AlertsSilent
+		d.State = AlertsSilent
 	case r.st.EverySec > 0 && !r.st.Settings.Enabled:
-		d.State = wire.AlertsOff
+		d.State = AlertsOff
 	default:
-		d.State = wire.AlertsReporting
+		d.State = AlertsReporting
 	}
 	return d
 }
 
+// Values of AlertOutcome.Kind.
+const (
+	OutcomeSent          = "sent"
+	OutcomeSkipped       = "skipped"
+	OutcomeChannelPaused = "channelPaused"
+)
+
+// AlertOutcome is one result of the hub. The home daemon writes one event row for each.
+type AlertOutcome struct {
+	Seq         int64        `json:"seq"`
+	At          time.Time    `json:"at"`
+	Kind        string       `json:"kind"`
+	Wait        string       `json:"wait,omitempty"`
+	Request     AlertRequest `json:"request,omitempty"`
+	Machine     string       `json:"machine,omitempty"`
+	Session     string       `json:"session,omitempty"`
+	Repo        string       `json:"repo,omitempty"`
+	Item        string       `json:"item,omitempty"`
+	Reason      string       `json:"reason,omitempty"`
+	WaitedSec   int          `json:"waitedSec,omitempty"`
+	DelayMin    int          `json:"delayMin,omitempty"`
+	Channels    int          `json:"channels,omitempty"`
+	Channel     string       `json:"channel,omitempty"`
+	ChannelKind string       `json:"channelKind,omitempty"`
+	ChannelName string       `json:"channelName,omitempty"`
+	Status      int          `json:"status,omitempty"`
+}
+
 // OutcomeRows makes one event row for each outcome. The ids are fixed, so a repeat outcome adds no row.
 // machine is the machine of a row with no wait. No row holds a URL or the request text.
-func OutcomeRows(machine string, outcomes []wire.AlertOutcome) []wire.EventDraft {
-	var out []wire.EventDraft
+func OutcomeRows(machine string, outcomes []AlertOutcome) []event.Draft {
+	var out []event.Draft
 	for _, o := range outcomes {
-		d := wire.EventDraft{At: o.At, Item: o.Item, Repo: o.Repo, Session: o.Session, Corr: o.Wait, Machine: o.Machine,
-			ActorType: wire.ActorSystem, Actor: "cloud-alerts", Via: "cloud"}
-		if d.At.IsZero() {
-			continue
+		if d, ok := o.row(machine); ok {
+			out = append(out, d)
 		}
-		queue := o.Request == wire.AlertVerifyQueue
-		if queue {
-			d.Session = ""
-		}
-		var payload map[string]any
-		switch o.Kind {
-		case wire.OutcomeSent:
-			if o.Wait == "" {
-				continue
-			}
-			delay := o.DelayMin
-			if delay < 1 {
-				delay = max(1, o.WaitedSec/60)
-			}
-			d.ID, d.Kind = "cloud-alert:"+o.Wait+":sent", wire.KindAlertSent
-			d.Summary = fmt.Sprintf("Alert sent: %s, after %d min, to %d %s", o.Request, delay, o.Channels, plural(o.Channels, "channel"))
-			payload = map[string]any{"wait": o.Wait, "request": o.Request, "delayMin": delay, "channels": o.Channels}
-		case wire.OutcomeSkipped:
-			if o.Wait == "" {
-				continue
-			}
-			d.ID, d.Kind = "cloud-alert:"+o.Wait+":skipped", wire.KindAlertSkipped
-			why := skipText(o.Reason)
-			if queue && o.Reason == "sessionGone" {
-				why = "ended: the queue is clear"
-			}
-			d.Summary = "No alert: " + string(o.Request) + " " + why + waited(o.WaitedSec)
-			payload = map[string]any{"wait": o.Wait, "request": o.Request, "reason": o.Reason}
-			if o.WaitedSec > 0 {
-				payload["waitedSec"] = o.WaitedSec
-			}
-		case wire.OutcomeChannelPaused:
-			if o.Channel == "" {
-				continue
-			}
-			d.ID, d.Kind = fmt.Sprintf("cloud-alert:channel:%s:paused:%d", o.Channel, o.At.UnixMilli()), wire.KindAlertChannelPaused
-			if d.Machine == "" {
-				d.Machine = machine
-			}
-			name := o.ChannelName
-			if name == "" {
-				name = o.Channel
-			}
-			d.Summary = fmt.Sprintf("Alert channel %s paused: %s gave %d", name, title(o.ChannelKind), o.Status)
-			payload = map[string]any{"channel": o.Channel, "kind": o.ChannelKind, "status": o.Status}
-			if o.ChannelName != "" {
-				payload["name"] = o.ChannelName
-			}
-		default:
-			continue
-		}
-		d.Payload, _ = json.Marshal(payload)
-		out = append(out, d)
 	}
 	return out
+}
+
+// row gives the event row of the outcome. ok is false when the outcome makes no row.
+func (o AlertOutcome) row(machine string) (event.Draft, bool) {
+	d := event.Draft{At: o.At, Item: o.Item, Repo: o.Repo, Session: o.Session, Corr: o.Wait, Machine: o.Machine,
+		ActorType: event.ActorSystem, Actor: "cloud-alerts", Via: "cloud"}
+	if d.At.IsZero() {
+		return d, false
+	}
+	if o.Request == AlertVerifyQueue {
+		d.Session = ""
+	}
+	var payload map[string]any
+	switch o.Kind {
+	case OutcomeSent:
+		payload = o.sent(&d)
+	case OutcomeSkipped:
+		payload = o.skipped(&d)
+	case OutcomeChannelPaused:
+		payload = o.paused(&d, machine)
+	}
+	if payload == nil {
+		return d, false
+	}
+	d.Payload, _ = json.Marshal(payload)
+	return d, true
+}
+
+// sent, skipped and paused fill the row of their kind and give its payload. nil: no row.
+func (o AlertOutcome) sent(d *event.Draft) map[string]any {
+	if o.Wait == "" {
+		return nil
+	}
+	delay := o.DelayMin
+	if delay < 1 {
+		delay = max(1, o.WaitedSec/60)
+	}
+	d.ID, d.Kind = "cloud-alert:"+o.Wait+":sent", KindAlertSent
+	d.Summary = fmt.Sprintf("Alert sent: %s, after %d min, to %d %s", o.Request, delay, o.Channels, plural(o.Channels, "channel"))
+	return map[string]any{"wait": o.Wait, "request": o.Request, "delayMin": delay, "channels": o.Channels}
+}
+
+func (o AlertOutcome) skipped(d *event.Draft) map[string]any {
+	if o.Wait == "" {
+		return nil
+	}
+	d.ID, d.Kind = "cloud-alert:"+o.Wait+":skipped", KindAlertSkipped
+	why := skipText(o.Reason)
+	if o.Request == AlertVerifyQueue && o.Reason == "sessionGone" {
+		why = "ended: the queue is clear"
+	}
+	d.Summary = "No alert: " + string(o.Request) + " " + why + waited(o.WaitedSec)
+	payload := map[string]any{"wait": o.Wait, "request": o.Request, "reason": o.Reason}
+	if o.WaitedSec > 0 {
+		payload["waitedSec"] = o.WaitedSec
+	}
+	return payload
+}
+
+func (o AlertOutcome) paused(d *event.Draft, machine string) map[string]any {
+	if o.Channel == "" {
+		return nil
+	}
+	d.ID, d.Kind = fmt.Sprintf("cloud-alert:channel:%s:paused:%d", o.Channel, o.At.UnixMilli()), KindAlertChannelPaused
+	if d.Machine == "" {
+		d.Machine = machine
+	}
+	name := o.ChannelName
+	if name == "" {
+		name = o.Channel
+	}
+	d.Summary = fmt.Sprintf("Alert channel %s paused: %s gave %d", name, title(o.ChannelKind), o.Status)
+	payload := map[string]any{"channel": o.Channel, "kind": o.ChannelKind, "status": o.Status}
+	if o.ChannelName != "" {
+		payload["name"] = o.ChannelName
+	}
+	return payload
 }
 
 func plural(n int, word string) string {

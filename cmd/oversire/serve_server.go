@@ -15,10 +15,10 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/alerts"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/agent/accountimport"
+	"github.com/oversire/cli/internal/notify/alerts"
 	"github.com/oversire/cli/internal/session/approve"
 
 	webserver "github.com/oversire/cli/internal/server"
@@ -105,8 +105,8 @@ func (c *cli) buildRoutes(ctx context.Context, p *parts) error {
 	srv.Handle(eventRoutes.Routes()...)
 	srv.Handle(p.usageRoutes.Routes(webserver.NewRowForward(store, &http.Client{Timeout: 30 * time.Second}))...)
 	srv.Handle(webserver.SpanReportRoutes(usageCapture)...)
-	alertPairing := alerts.NewPairing(alertReporter, hubCredentials{c}, hub.Pair)
-	srv.Handle(alerts.NewRoutes(alertPairing).Routes()...)
+	alertPairing := alerts.NewPairing(alertReporter, hubCredentials{c}, hub.Pair, hub.NewReports)
+	srv.Handle(webserver.AlertRoutes(alertPairing)...)
 	leases.OnChange = func(l wire.Lease) {
 		keeper.Changed(l)
 		p.handover.Wake()
