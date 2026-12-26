@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/mirror"
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -43,11 +43,22 @@ type textError struct {
 func (e textError) Error() string        { return e.text }
 func (e textError) Is(target error) bool { return target == e.is }
 
-// Feed is the mirror store (mirror.Store).
+// The kinds of the mirror feed that the index reads. The values are those of wire.MirrorKind.
+const (
+	kindRuns    = "runs"
+	kindPRs     = "prs"
+	kindJobs    = "ciJobs"
+	kindChecks  = "ciChecks"
+	kindState   = "ciState"
+	kindHistory = "ciHistory"
+)
+
+// Feed is the mirror of the daemon.
 type Feed interface {
-	Head() wire.MirrorHead
-	Page(after int64, limit int, epoch string, f mirror.Filter) (wire.MirrorPage, error)
-	Source() (mirror.Source, bool)
+	// Page gives the documents of kinds after the cursor after of epoch.
+	Page(after int64, epoch string, kinds []string) (checks.FeedPage, error)
+	// SourceMachine gives the machine of the source app, or "".
+	SourceMachine() string
 }
 
 // Target is the commit that a ref names.
@@ -143,13 +154,11 @@ func (x *Index) Run(ctx context.Context) error {
 	}
 }
 
-var feedKinds = []wire.MirrorKind{wire.MirrorRuns, wire.MirrorPRs, wire.MirrorCIJobs, wire.MirrorCIChecks, wire.MirrorCIState, wire.MirrorCIHistory}
-
 // sync reads all pages after the last cursor.
 func (x *Index) sync() {
 	resets := 0
 	for {
-		p, err := x.feed.Page(x.after, 0, x.epoch, mirror.Filter{WithCI: true, Kinds: feedKinds})
+		p, err := x.feed.Page(x.after, x.epoch, []string{kindRuns, kindPRs, kindJobs, kindChecks, kindState, kindHistory})
 		if err != nil {
 			x.Log.Error("ci: read the mirror", "err", err)
 			return
@@ -182,7 +191,7 @@ func (x *Index) signal() {
 	x.changed = make(chan struct{})
 }
 
-func (x *Index) apply(p wire.MirrorPage) {
+func (x *Index) apply(p checks.FeedPage) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	x.epoch, x.after = p.Epoch, p.Next
@@ -199,9 +208,9 @@ func (x *Index) apply(p wire.MirrorPage) {
 	}
 }
 
-func (x *Index) applyDoc(d wire.MirrorDoc) error {
+func (x *Index) applyDoc(d checks.FeedDoc) error {
 	switch d.Kind {
-	case wire.MirrorRuns:
+	case kindRuns:
 		if d.Deleted {
 			return nil
 		}
@@ -210,7 +219,7 @@ func (x *Index) applyDoc(d wire.MirrorDoc) error {
 			return err
 		}
 		return x.book.PutRuns(d.ID, b.Runs)
-	case wire.MirrorPRs:
+	case kindPRs:
 		if d.Deleted {
 			delete(x.prs, d.ID)
 			return nil
@@ -220,7 +229,7 @@ func (x *Index) applyDoc(d wire.MirrorDoc) error {
 			return err
 		}
 		x.prs[d.ID] = b.PRs
-	case wire.MirrorCIJobs:
+	case kindJobs:
 		if d.Deleted {
 			delete(x.jobs, d.ID)
 			return nil
@@ -231,7 +240,7 @@ func (x *Index) applyDoc(d wire.MirrorDoc) error {
 		}
 		x.jobs[d.ID] = b
 		return x.book.PutJobs(b.Repo, b.Run, b.Attempt, b.Jobs)
-	case wire.MirrorCIHistory:
+	case kindHistory:
 		if d.Deleted {
 			return nil
 		}
@@ -240,7 +249,7 @@ func (x *Index) applyDoc(d wire.MirrorDoc) error {
 			return err
 		}
 		return x.putHistory(b, d.ID)
-	case wire.MirrorCIChecks:
+	case kindChecks:
 		if d.Deleted {
 			delete(x.checks, d.ID)
 			return nil
@@ -250,7 +259,7 @@ func (x *Index) applyDoc(d wire.MirrorDoc) error {
 			return err
 		}
 		x.checks[d.ID] = b
-	case wire.MirrorCIState:
+	case kindState:
 		if d.Deleted {
 			x.state = nil
 			return nil
@@ -266,8 +275,8 @@ func (x *Index) applyDoc(d wire.MirrorDoc) error {
 
 // SourceMachine gives the machine of the source app, for the texts.
 func (x *Index) SourceMachine() string {
-	if src, ok := x.feed.Source(); ok && src.Machine != "" {
-		return src.Machine
+	if m := x.feed.SourceMachine(); m != "" {
+		return m
 	}
 	return "the source machine"
 }

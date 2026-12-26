@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -74,7 +75,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { e.feed.Close(); e.book.Close() })
-	e.x = NewIndex(e.feed, e.book, e.isOnline, e.clk.now)
+	e.x = NewIndex(testFeed{e.feed}, e.book, e.isOnline, e.clk.now)
 	return e
 }
 
@@ -239,3 +240,24 @@ type homeIs struct {
 func (h homeIs) MirrorHome() (string, string, bool) { return h.base, h.token, h.base == "" }
 func (h homeIs) Info() (string, string)             { return "g", h.home }
 func (h homeIs) Self() wire.GroupMember             { return wire.GroupMember{Machine: h.machine} }
+
+// testFeed is the mirror as the index reads it.
+type testFeed struct{ *mirror.Store }
+
+func (f testFeed) Page(after int64, epoch string, kinds []string) (checks.FeedPage, error) {
+	filter := mirror.Filter{WithCI: true}
+	for _, k := range kinds {
+		filter.Kinds = append(filter.Kinds, wire.MirrorKind(k))
+	}
+	p, err := f.Store.Page(after, 0, epoch, filter)
+	docs := make([]checks.FeedDoc, len(p.Docs))
+	for i, d := range p.Docs {
+		docs[i] = checks.FeedDoc{Kind: string(d.Kind), ID: d.ID, V: d.V, Deleted: d.Deleted, Body: d.Body}
+	}
+	return checks.FeedPage{Epoch: p.Epoch, Next: p.Next, More: p.More, Reset: p.Reset, Docs: docs}, err
+}
+
+func (f testFeed) SourceMachine() string {
+	src, _ := f.Source()
+	return src.Machine
+}

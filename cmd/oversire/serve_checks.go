@@ -14,6 +14,7 @@ import (
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/internal/adapter/peer"
+	"github.com/oversire/cli/internal/checks"
 	checksci "github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
@@ -21,6 +22,7 @@ import (
 
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/testmap"
@@ -45,6 +47,30 @@ func (c ciCalls) Command(ctx context.Context, who event.Actor, id, agent string,
 	return ci.CallResult{OK: res.Status == wire.AppCallOK, NotAllowed: res.Status == wire.AppCallNotAllowed, Summary: res.Summary, Data: res.Data}, nil
 }
 
+// ciFeed gives the CI index the documents of the mirror.
+type ciFeed struct{ *mirror.Store }
+
+func (f ciFeed) Page(after int64, epoch string, kinds []string) (checks.FeedPage, error) {
+	filter := mirror.Filter{WithCI: true}
+	for _, k := range kinds {
+		filter.Kinds = append(filter.Kinds, wire.MirrorKind(k))
+	}
+	p, err := f.Store.Page(after, 0, epoch, filter)
+	if err != nil {
+		return checks.FeedPage{}, err
+	}
+	docs := make([]checks.FeedDoc, len(p.Docs))
+	for i, d := range p.Docs {
+		docs[i] = checks.FeedDoc{Kind: string(d.Kind), ID: d.ID, V: d.V, Deleted: d.Deleted, Body: d.Body}
+	}
+	return checks.FeedPage{Epoch: p.Epoch, Next: p.Next, More: p.More, Reset: p.Reset, Docs: docs}, nil
+}
+
+func (f ciFeed) SourceMachine() string {
+	src, _ := f.Source()
+	return src.Machine
+}
+
 // buildCI builds the CI book and index, and the Verify ledger.
 func (c *cli) buildCI(ctx context.Context, p *parts) error {
 	data, mirrors := p.data, p.mirrors
@@ -52,7 +78,7 @@ func (c *cli) buildCI(ctx context.Context, p *parts) error {
 	if err != nil {
 		return err
 	}
-	ciIndex := ci.NewIndex(mirrors, ciBook, func() bool { return p.ciRead != nil && p.ciRead.Active() }, time.Now)
+	ciIndex := ci.NewIndex(ciFeed{mirrors}, ciBook, func() bool { return p.ciRead != nil && p.ciRead.Active() }, time.Now)
 	ciIndex.Log = c.log
 	vledger, err := verify.OpenLedger(filepath.Join(data, "verify.db"), time.Now)
 	if err != nil {
