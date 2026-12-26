@@ -54,5 +54,4 @@ type (
 const (
 	StoreSchema = fleet.StoreSchema
 	StorePut    = fleet.StorePut
-	StoreDelete = fleet.StoreDelete
 )
