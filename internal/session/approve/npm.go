@@ -3,6 +3,7 @@ package approve
 import (
 	"encoding/json"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -31,6 +32,9 @@ func scriptText(dir, name string, read func(string) ([]byte, error), stop string
 	}
 }
 
+// folderFlag matches a flag that moves the package folder and has its value in the same word.
+var folderFlag = regexp.MustCompile(`^(-[CwF].|--(dir|prefix|workspace|cwd|filter)=)`)
+
 // npmScript gives the script that an npm, pnpm, yarn or bun command runs. other is true when
 // a flag moves the package folder, so the check cannot find the script.
 func npmScript(args []string) (name string, other, ok bool) {
@@ -38,10 +42,10 @@ func npmScript(args []string) (name string, other, ok bool) {
 	for i := 0; i < len(args); i++ {
 		x := args[i]
 		switch {
-		case slices.Contains([]string{"--prefix", "-C", "--cwd", "-w", "--workspace", "--filter", "-F"}, x):
+		case slices.Contains([]string{"--prefix", "-C", "--dir", "--cwd", "-w", "--workspace", "--filter", "-F"}, x):
 			other = true
 			i++
-		case strings.HasPrefix(x, "--prefix=") || strings.HasPrefix(x, "--workspace=") || strings.HasPrefix(x, "--cwd=") || strings.HasPrefix(x, "--filter="):
+		case folderFlag.MatchString(x):
 			other = true
 		case strings.HasPrefix(x, "-"):
 		default:
@@ -67,6 +71,7 @@ func (a *analyzer) npm(c Command, prefix map[string]string) {
 		a.unsure("script " + name)
 		return
 	}
+	defer func(posix bool) { a.posix = posix }(a.posix)
 	found := false
 	for _, n := range []string{"pre" + name, name, "post" + name} {
 		text, dir, ok := scriptText(a.dir, n, a.env.ReadFile, a.env.Root)
@@ -76,6 +81,7 @@ func (a *analyzer) npm(c Command, prefix map[string]string) {
 		if n == name {
 			found = true
 		}
+		a.posix = true // npm runs a script with sh
 		a.nested(text, dir, a.childVars(prefix), "npm run "+n)
 	}
 	if !found && strings.HasPrefix(name, "deploy") {

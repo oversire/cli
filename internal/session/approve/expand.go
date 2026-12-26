@@ -1,6 +1,7 @@
 package approve
 
 import (
+	"cmp"
 	"maps"
 	"regexp"
 	"slices"
@@ -21,6 +22,66 @@ type expansion struct {
 // expand fills in a word that the shell splits, such as an argument. It also reads the commands in $( )
 // of the word.
 func (a *analyzer) expand(w *syntax.Word) expansion { return a.fill(w, expansion{}) }
+
+// words gives the words that the shell makes from ws, such as the arguments of a command.
+func (a *analyzer) words(ws ...*syntax.Word) (out []expansion) {
+	for _, w := range ws {
+		made := a.braces(w)
+		var es []expansion
+		for _, x := range made {
+			if e := a.expand(x); e.text != "" || quoted(x) { // the shell removes an empty word with no quotes
+				es = append(es, e)
+			}
+		}
+		// sh and dash can keep the braces as text, so the words are not sure.
+		if a.posix && len(made) > 1 {
+			if slices.ContainsFunc(es, func(e expansion) bool { return SecretPath(e.text) }) {
+				a.group(session.GroupSecrets)
+			}
+			es = []expansion{{text: splitPart, unknown: []string{"braces"}}}
+		}
+		out = append(out, es...)
+	}
+	return out
+}
+
+// braces gives the words that bash and zsh make from the braces of w.
+func (a *analyzer) braces(w *syntax.Word) []*syntax.Word {
+	split := *w
+	if !syntax.SplitBraces(&split) {
+		return []*syntax.Word{w}
+	}
+	var out []*syntax.Word
+	for x, err := range expand.BracesSeq(nil, &split) {
+		if err != nil || len(out) == maxBraces {
+			a.unsure("braces")
+			break
+		}
+		x.Parts = a.join(x.Parts)
+		out = append(out, x)
+	}
+	return out
+}
+
+// join joins the literals that a brace expansion gives, as the shell reads them.
+func (a *analyzer) join(parts []syntax.WordPart) (out []syntax.WordPart) {
+	for _, p := range parts {
+		if lit, ok := p.(*syntax.Lit); ok && len(out) > 0 {
+			switch prev := out[len(out)-1].(type) {
+			case *syntax.Lit:
+				out[len(out)-1] = &syntax.Lit{Value: prev.Value + lit.Value}
+				continue
+			case *syntax.ParamExp:
+				// bash reads $a{x,y} as $ax and $ay. zsh does not.
+				if prev.Short && syntax.ValidName(prev.Param.Value+lit.Value[:min(1, len(lit.Value))]) {
+					a.unsure("braces")
+				}
+			}
+		}
+		out = append(out, p)
+	}
+	return out
+}
 
 // value fills in a word that the shell does not split, such as the value of an assignment.
 func (a *analyzer) value(w *syntax.Word) expansion { return a.fill(w, expansion{whole: true}) }
@@ -157,6 +218,11 @@ func (a *analyzer) operand(x syntax.TestExpr) {
 		a.unsure("arithmetic")
 		return
 	}
+	a.number(w)
+}
+
+// number checks a word that arithmetic reads. A text that is not a number or a name can set a variable.
+func (a *analyzer) number(w *syntax.Word) {
 	text := a.lineText(w.Parts)
 	for range maxLoops { // a name can give a name
 		if numberText.MatchString(text) {
@@ -171,6 +237,61 @@ func (a *analyzer) operand(x syntax.TestExpr) {
 		}
 	}
 	a.unsure("arithmetic")
+}
+
+// arithmNode checks the arithmetic of a node.
+func (a *analyzer) arithmNode(n syntax.Node) {
+	switch p := n.(type) {
+	case *syntax.ArithmExp:
+		a.arithm(p.X)
+	case *syntax.ArithmCmd:
+		a.arithm(p.X)
+	case *syntax.LetClause:
+		a.arithm(p.Exprs...)
+	case *syntax.CStyleLoop:
+		a.arithm(p.Init, p.Cond, p.Post)
+	case *syntax.ParamExp:
+		if p.Excl && p.Index == nil && p.Names == 0 {
+			a.subscript(a.vars[p.Param.Value]) // ${!x} reads the name in x
+		}
+		a.arithm(p.Index)
+		if p.Slice != nil {
+			a.arithm(p.Slice.Offset, p.Slice.Length)
+		}
+	case *syntax.Assign:
+		a.arithm(p.Index)
+	case *syntax.ArrayElem:
+		a.arithm(p.Index)
+	}
+}
+
+// arithm checks each value that arithmetic reads: bash and zsh run the text of a value as more arithmetic.
+func (a *analyzer) arithm(xs ...syntax.ArithmExpr) {
+	for _, x := range xs {
+		switch p := x.(type) {
+		case *syntax.BinaryArithm:
+			a.arithm(p.X, p.Y)
+		case *syntax.UnaryArithm:
+			a.arithm(p.X)
+		case *syntax.ParenArithm:
+			a.arithm(p.X)
+		case *syntax.Word:
+			if l := p.Lit(); l != "@" && l != "*" { // ${a[@]}
+				a.number(p)
+			}
+		}
+	}
+}
+
+// arrayName matches a name, also with a subscript that runs nothing.
+var arrayName = regexp.MustCompile(`^[A-Za-z_]\w*(\[(@|\*|[0-9]+|[A-Za-z_]\w*)?\])?$`)
+
+// subscript checks a name that a test or a builtin reads: bash and zsh run the text in its [ ].
+func (a *analyzer) subscript(name string) {
+	base, _, ok := strings.Cut(name, "[")
+	if ok && syntax.ValidName(base) && !arrayName.MatchString(name) {
+		a.unsure("arithmetic")
+	}
 }
 
 // lineText gives the text of a word that the line writes. A part that the check cannot read gives no text.
@@ -263,8 +384,9 @@ func (a *analyzer) writes(prog string, args []string) {
 		names = args[:1]
 	}
 	for _, name := range names {
-		name, _, _ = strings.Cut(name, "[")
 		name, _, _ = strings.Cut(name, "?") // zsh: read "name?prompt"
+		a.subscript(name)
+		name, _, _ = strings.Cut(name, "[")
 		switch {
 		case strings.Contains(name, unknownPart):
 			a.unsure(prog)
@@ -288,13 +410,14 @@ func written(prog string, args []string) []string {
 			return []string{name}
 		}
 		return args[1:min(2, len(args))]
-	case "wait": // wait -p name
-		for i := 0; i+1 < len(args); i++ {
-			if strings.HasPrefix(args[i], "-") && strings.HasSuffix(args[i], "p") {
-				return args[i+1 : i+2]
+	case "wait": // wait -p name, also as -pname
+		var names []string
+		for i, x := range args {
+			if flag, name, ok := strings.Cut(x, "p"); ok && strings.HasPrefix(flag, "-") {
+				names = append(names, cmp.Or(name, wordAt(args)(i+1)))
 			}
 		}
-		return nil
+		return names
 	case "getopts": // getopts options name
 		return append(slices.Clone(args[min(1, len(args)):min(2, len(args))]), "OPTARG", "OPTIND")
 	}
