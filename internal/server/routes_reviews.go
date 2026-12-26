@@ -27,7 +27,7 @@ type ReviewRoutes struct {
 
 // ReviewDeps are the parts of the routes that the engine does not have.
 type ReviewDeps struct {
-	Machines ReviewMachines
+	Machines reviewMachines
 	Acts     actionRunner // item.comment and item.setStatus, on the home
 	Settings func() settings.Settings
 	Arbor    func() *arbor.ArborInfo // the Arbor hub of this machine, or nil
