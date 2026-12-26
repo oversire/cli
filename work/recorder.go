@@ -94,7 +94,7 @@ type draftVendors struct {
 // Provider gives no other account: a write of a draft must not go out.
 func (v draftVendors) Provider(_ context.Context, id vendors.AccountID) (vendors.Adapter, error) {
 	if id != v.r.Account() {
-		return nil, errors.New("A batch writes to one tracker account.")
+		return nil, errors.New("A batch writes to one tracker account.") //nolint:staticcheck // a person reads the text
 	}
 	return v.r, nil
 }

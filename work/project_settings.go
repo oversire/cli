@@ -138,7 +138,7 @@ func (w *ProjectWrites) setMemory(ctx context.Context, c app.Call) (app.Answer, 
 	text := strings.TrimSpace(in.Text)
 	switch length := utf8.RuneCountInString(text); {
 	case length > maxMemoryText:
-		return app.Answer{}, fmt.Errorf("A fact has at most %d characters. This one has %d.", maxMemoryText, length)
+		return app.Answer{}, fmt.Errorf("A fact has at most %d characters. This one has %d.", maxMemoryText, length) //nolint:staticcheck // a person reads the text
 	case text == "":
 		return app.Answer{}, app.NotAllowed("Give a text.")
 	}
