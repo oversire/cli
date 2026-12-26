@@ -558,6 +558,41 @@ func TestRetryAddsARound(t *testing.T) {
 	}
 }
 
+// A retry of a review or of its fix step never gives a start key two times, and the round limit counts only reviews.
+func TestRetryInAReviewLoop(t *testing.T) {
+	g := newRig(t, "")
+	r := g.start(t, small(2))
+	retry := func(step string) {
+		t.Helper()
+		if _, err := g.e.Retry(context.Background(), r.ID, step); err != nil {
+			t.Fatal(err)
+		}
+		g.run(t, r.ID)
+	}
+	g.done(t, r.ID, "implement", VerdictDone, "")
+	g.done(t, r.ID, "review", VerdictGaps, "No test.")
+	g.done(t, r.ID, "fixes", VerdictBlocked, "No access.")
+	retry("fixes")
+	r = g.done(t, r.ID, "fixes", VerdictDone, "")
+	expect(t, r, RunRunning, "review", "implement.1:done review.1:gaps fixes.1:blocked fixes.2:done review.2:working")
+	r = g.done(t, r.ID, "review", VerdictGaps, "Still no test.")
+	expect(t, r, RunRunning, "fixes", "implement.1:done review.1:gaps fixes.1:blocked fixes.2:done review.2:gaps fixes.3:working")
+	g.done(t, r.ID, "fixes", VerdictBlocked, "No access.")
+	retry("review")
+	g.done(t, r.ID, "review", VerdictBlocked, "No access.")
+	retry("review")
+	g.done(t, r.ID, "review", VerdictBlocked, "No access.")
+	retry("fixes")
+	g.done(t, r.ID, "fixes", VerdictDone, "")
+	keys := map[string]bool{}
+	for _, q := range g.l.Requests {
+		if keys[q.Key] {
+			t.Fatalf("%s started two times", q.Key)
+		}
+		keys[q.Key] = true
+	}
+}
+
 func TestSkip(t *testing.T) {
 	g := newRig(t, "")
 	b := linear()
