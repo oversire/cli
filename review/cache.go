@@ -116,9 +116,9 @@ func (c *Cache) bounded(f func()) {
 	}
 }
 
-// Groups gives the state of each group. It computes the new and the changed groups live and forgets the gone groups.
+// states gives the state of each group. It computes the new and the changed groups live and forgets the gone groups.
 // A group with no state after readWait is not in the answer.
-func (c *Cache) Groups(ctx context.Context, gs []group) map[string]groupState {
+func (c *Cache) states(ctx context.Context, gs []group) map[string]groupState {
 	c.mu.Lock()
 	keep := map[string]bool{}
 	var todo []group
@@ -150,8 +150,8 @@ func (c *Cache) Groups(ctx context.Context, gs []group) map[string]groupState {
 	return out
 }
 
-// Group computes the state of g live and keeps it.
-func (c *Cache) Group(ctx context.Context, g group) groupState {
+// state computes the state of g live and keeps it.
+func (c *Cache) state(ctx context.Context, g group) groupState {
 	c.computeGroups(ctx, []group{g})
 	c.mu.Lock()
 	defer c.mu.Unlock()

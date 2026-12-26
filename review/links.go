@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -51,7 +52,7 @@ func (rt *Routes) links(w http.ResponseWriter, r *http.Request) {
 	for _, p := range d.Summary.Parts {
 		changes(p.Key)
 		part, err := rt.engine.Get(ctx, p.Key, wire.ReviewCode, Fold{})
-		if server.NotFound.Of(err) {
+		if app.NotFound.Of(err) {
 			continue
 		}
 		if err != nil {
