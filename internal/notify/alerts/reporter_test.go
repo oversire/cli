@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -76,7 +75,7 @@ func newRig(t *testing.T) *rig {
 	b := NewBook(clock)
 	r := NewReporter(ReporterConfig{Machine: "mbp", Book: b, Checker: NewChecker(localBook{{ID: "s1"}}, g, nil, clock), Group: g, Rows: st,
 		Web: func() string { return "http://mbp.tail.ts.net:7690" }, StatePath: filepath.Join(dir, "alerts.json"),
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: clock})
+		Log: slog.New(slog.DiscardHandler), Now: clock})
 	h := &fakeHub{answer: onAnswer(false)}
 	r.SetHub(h, "DEV1")
 	return &rig{r: r, book: b, rows: st, group: g, hub: h}

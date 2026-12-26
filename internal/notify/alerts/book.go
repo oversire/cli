@@ -50,11 +50,10 @@ func NewBook(clock func() time.Time) *Book {
 	return &Book{clock: clock, open: map[string]Wait{}}
 }
 
-var waitKinds = []string{session.KindWaitStarted, session.KindWaitEnded, session.KindSessionEnded}
-
 // Load builds the open set from the rows since since. The ends of these rows do not go to the end list.
 func (b *Book) Load(ctx context.Context, rows Rows, since time.Time) error {
-	got, err := rows.Between(ctx, waitKinds, since, b.clock().Add(time.Minute), 100_000)
+	kinds := []string{session.KindWaitStarted, session.KindWaitEnded, session.KindSessionEnded}
+	got, err := rows.Between(ctx, kinds, since, b.clock().Add(time.Minute), 100_000)
 	if err != nil {
 		return err
 	}

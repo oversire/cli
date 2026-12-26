@@ -29,7 +29,7 @@ const (
 )
 
 // AlertRequests are the kinds that a client can set.
-var AlertRequests = []AlertRequest{AlertPermission, AlertQuestion, AlertPlan, AlertTurnQuestion, AlertVerifyQueue}
+var AlertRequests = []AlertRequest{AlertPermission, AlertQuestion, AlertPlan, AlertTurnQuestion, AlertVerifyQueue} //nolint:gochecknoglobals // the list of the kinds, also for the command
 
 // ReportedWait is one open wait in a report. Text is set only when the settings ask for it.
 type ReportedWait struct {

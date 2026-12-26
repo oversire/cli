@@ -48,7 +48,7 @@ func fakeHubPair(t *testing.T, role string, status int) (*httptest.Server, *int)
 			w.WriteHeader(status)
 			return
 		}
-		json.NewEncoder(w).Encode(vendors.PairResult{Token: "r-token", DeviceID: "4C5D6E7F8091A2B3", Role: role, Account: "acc", HookRoute: "h"})
+		_ = json.NewEncoder(w).Encode(vendors.PairResult{Token: "r-token", DeviceID: "4C5D6E7F8091A2B3", Role: role, Account: "acc", HookRoute: "h"})
 	}))
 	t.Cleanup(srv.Close)
 	return srv, &calls
@@ -131,7 +131,7 @@ func TestMemberSessions(t *testing.T) {
 			http.Error(w, "no", http.StatusUnauthorized)
 			return
 		}
-		json.NewEncoder(w).Encode(session.DaemonSessionsPage{Sessions: []session.DaemonSession{{ID: "x1", Key: "work:OVERSIRE-835"}}})
+		_ = json.NewEncoder(w).Encode(session.DaemonSessionsPage{Sessions: []session.DaemonSession{{ID: "x1", Key: "work:OVERSIRE-835"}}})
 	}))
 	t.Cleanup(srv.Close)
 	got, err := server.MemberSessions(t.Context(), srv.URL, "member-token")

@@ -109,16 +109,16 @@ func cloudError(err error) error {
 	}
 	switch e.Code {
 	case 401:
-		return errors.New("The cloud refused the device token of this Mac. Connect it again in Settings › Accounts and sync.")
+		return errors.New("The cloud refused the device token of this Mac. Connect it again in Settings › Accounts and sync.") //nolint:staticcheck // a person reads the text
 	case 404:
-		return errors.New("This cloud has no alerts. Update the cloud.")
+		return errors.New("This cloud has no alerts. Update the cloud.") //nolint:staticcheck // a person reads the text
 	case 400, 402, 403, 409, 422:
 		var body struct{ Error string }
 		if json.Unmarshal(e.Body, &body) == nil && body.Error != "" {
 			return &refusal{e.Code, body.Error}
 		}
 	}
-	return fmt.Errorf("Cloud answered HTTP %d", e.Code)
+	return fmt.Errorf("Cloud answered HTTP %d", e.Code) //nolint:staticcheck // a person reads the text
 }
 
 // state reads the settings and the channels. It links the daemon when that is necessary.

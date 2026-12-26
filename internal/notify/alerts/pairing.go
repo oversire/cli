@@ -51,10 +51,10 @@ func (p *Pairing) Link(ctx context.Context, l AlertsLink) (DaemonAlerts, error) 
 		return DaemonAlerts{}, &PairError{err}
 	}
 	if res.Token == "" || res.DeviceID == "" {
-		return DaemonAlerts{}, &PairError{errors.New("The hub gave no token or device id.")}
+		return DaemonAlerts{}, &PairError{errors.New("The hub gave no token or device id.")} //nolint:staticcheck // a person reads the text
 	}
 	if res.Role == vendors.DeviceRoleClient {
-		return DaemonAlerts{}, &PairError{errors.New("This code is for a client. Make a reporter code.")}
+		return DaemonAlerts{}, &PairError{errors.New("This code is for a client. Make a reporter code.")} //nolint:staticcheck // a person reads the text
 	}
 	if err := p.creds.Save(ctx, base, res); err != nil {
 		return DaemonAlerts{}, err

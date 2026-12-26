@@ -32,9 +32,9 @@ const (
 
 var (
 	// ErrUnauthorized: the hub does not know the credential (401).
-	ErrUnauthorized = errors.New("The hub refused the credential (401). Link the cloud alerts again in OverSire.")
+	ErrUnauthorized = errors.New("The hub refused the credential (401). Link the cloud alerts again in OverSire.") //nolint:staticcheck // a person reads the text
 	// ErrRefused: the credential may not report (403).
-	ErrRefused = errors.New("The hub refused the report (403). The device is not a reporter or a runner.")
+	ErrRefused = errors.New("The hub refused the report (403). The device is not a reporter or a runner.") //nolint:staticcheck // a person reads the text
 )
 
 // Hub takes the reports.
@@ -206,11 +206,11 @@ func (r *Reporter) Tick(ctx context.Context) time.Duration {
 		r.err = err.Error()
 		if errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrRefused) {
 			r.refused = true
-			r.cfg.Log.Warn("alerts: the hub refused the reporter", "err", err)
+			r.cfg.Log.Warn("alerts: the hub refused the reporter", "err", err) //nolint:sloglint // the line stays as it was
 			return idleWait
 		}
 		r.fails++
-		r.cfg.Log.Debug("alerts: report", "err", err, "fails", r.fails)
+		r.cfg.Log.Debug("alerts: report", "err", err, "fails", r.fails) //nolint:sloglint // the line stays as it was
 		return min(retryMin<<(r.fails-1), retryMax)
 	}
 	return r.answered(ctx, st, ans)
@@ -223,7 +223,7 @@ func (r *Reporter) checkQueues(ctx context.Context) {
 	}
 	runs, err := r.cfg.Runs(ctx)
 	if err != nil {
-		r.cfg.Log.Warn("alerts: read the Verify runs", "err", err)
+		r.cfg.Log.Warn("alerts: read the Verify runs", "err", err) //nolint:sloglint // the line stays as it was
 		return
 	}
 	r.cfg.Book.SetQueues(runs, r.cfg.Now())
@@ -297,7 +297,7 @@ func (r *Reporter) answered(ctx context.Context, before saved, ans WaitReportAns
 	next := saved{Settings: ans.Settings, EverySec: ans.EverySec, Cursor: before.Cursor, LastReportAt: &at}
 	if len(ans.Outcomes) > 0 {
 		if _, err := r.cfg.Rows.Append(ctx, OutcomeRows(r.cfg.Machine, ans.Outcomes)); err != nil {
-			r.cfg.Log.Warn("alerts: write the outcome rows", "err", err)
+			r.cfg.Log.Warn("alerts: write the outcome rows", "err", err) //nolint:sloglint // the line stays as it was
 		} else {
 			next.Cursor = ans.Cursor
 		}
