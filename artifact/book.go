@@ -90,7 +90,7 @@ func (rec *Record) setSession(v *wire.ArtifactSession, by, cause string, now tim
 	rec.Session = nil
 	if v != nil {
 		rec.Session = &SessionLink{Session: v.ID, HarnessSession: v.HarnessSession, Harness: v.Harness, Runtime: v.Runtime,
-			Title: v.Title, Folder: v.Folder, Version: latestVersion(*rec), At: now, By: by, Cause: cause}
+			Title: v.Title, Folder: v.Folder, Version: rec.LatestVersion(), At: now, By: by, Cause: cause}
 	}
 	return old
 }
@@ -327,11 +327,11 @@ func ProjectOf(key string) string {
 	return p
 }
 
-var nameChars = "abcdefghijklmnopqrstuvwxyz0123456789-"
+const nameChars = "abcdefghijklmnopqrstuvwxyz0123456789-"
 
-// reserved names are fixed path parts of the /v1/artifacts routes, so a name lookup on {id}
-// cannot reach them.
-var reservedNames = map[string]bool{"pending": true, "move": true, "pull": true}
+// reserved tells if name is a fixed path part of the /v1/artifacts routes. A name lookup on
+// {id} cannot reach such a name.
+func reserved(name string) bool { return name == "pending" || name == "move" || name == "pull" }
 
 // NormalName gives the name of an artifact: the --name, else the base of dir, in lower case;
 // each character that is not a lower-case letter, a digit or a hyphen becomes a hyphen. The
@@ -341,7 +341,7 @@ func NormalName(raw, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if reservedNames[name] {
+	if reserved(name) {
 		return "", fmt.Errorf("The artifact name %q is reserved.", name)
 	}
 	return name, nil

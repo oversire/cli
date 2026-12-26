@@ -348,7 +348,7 @@ func TestExpiredContentLinkStaysStrict(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
-	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, l.URL+"index.html", nil))
+	NewRoutes(e.svc).Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, l.URL+"index.html", nil))
 	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "link_expired") {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
@@ -691,7 +691,7 @@ func TestTargetsPush(t *testing.T) {
 		t.Fatalf("targets.json %v %s", err, raw)
 	}
 	got := httptest.NewRecorder()
-	e.svc.targetsGet(got, httptest.NewRequest(http.MethodGet, "/v1/artifact-targets", nil))
+	NewRoutes(e.svc).targetsGet(got, httptest.NewRequest(http.MethodGet, "/v1/artifact-targets", nil))
 	if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `"claude:btd"`) {
 		t.Fatalf("get %d %s", got.Code, got.Body)
 	}
@@ -712,7 +712,7 @@ func TestPublishAgain(t *testing.T) {
 // v1Mux routes the /v1 routes of the service through a mux, so the path values are set.
 func v1Mux(e *env) *http.ServeMux {
 	mux := http.NewServeMux()
-	for _, rt := range e.svc.Routes() {
+	for _, rt := range NewRoutes(e.svc).Routes() {
 		mux.Handle(rt.Pattern, rt.Handle)
 	}
 	return mux
@@ -720,7 +720,7 @@ func v1Mux(e *env) *http.ServeMux {
 
 func TestRoutes(t *testing.T) {
 	e := newEnv(t, 0)
-	routes := e.svc.Routes()
+	routes := NewRoutes(e.svc).Routes()
 	want := map[string]server.Access{
 		"POST /v1/artifacts": server.HostOnly, "POST /v1/artifacts/put": server.HostOnly, "GET /v1/artifacts": server.Member, "GET /v1/artifacts/{id}": server.Member,
 		"POST /v1/artifacts/{id}/publish": server.Member, "POST /v1/artifacts/{id}/snapshot": server.Member, "POST /v1/artifacts/{id}/export": server.Member,
@@ -760,7 +760,7 @@ func TestRoutes(t *testing.T) {
 	}
 	// The stable link serves the host page in place; an unknown token is a 404.
 	rec, _ := e.svc.book.ByName("ui-preview")
-	web := e.svc.Web()
+	web := NewRoutes(e.svc).Web()
 	w = httptest.NewRecorder()
 	web.ServeHTTP(w, httptest.NewRequest(http.MethodGet, webBase+"/artifacts/"+rec.LinkToken, nil))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `id="trebi-host"`) {
@@ -792,7 +792,7 @@ func TestRoutes(t *testing.T) {
 		t.Fatalf("%v %s", err, w.Body)
 	}
 	// Both snapshot routes answer. The draft holds the files of v1, so the snapshot has no change.
-	for path, h := range map[string]http.Handler{"/v1/artifacts/" + rec.ID + "/snapshot": mux, "/artifacts/" + rec.LinkToken + "/snapshot": e.svc.Web()} {
+	for path, h := range map[string]http.Handler{"/v1/artifacts/" + rec.ID + "/snapshot": mux, "/artifacts/" + rec.LinkToken + "/snapshot": NewRoutes(e.svc).Web()} {
 		w = httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`)))
 		ans = wire.ArtifactAnswer{}

@@ -134,7 +134,7 @@ func submit(t *testing.T, e *env, id string) artifacts.Batch {
 // linkTo links the artifact ui-preview to the session of the book.
 func linkTo(t *testing.T, e *env, session string) {
 	t.Helper()
-	if _, err := e.svc.setLink(context.Background(), "ui-preview", wire.ArtifactSessionSet{Session: session}, you, "set"); err != nil {
+	if _, err := e.svc.SetLink(context.Background(), "ui-preview", wire.ArtifactSessionSet{Session: session}, you, "set"); err != nil {
 		t.Fatal(err)
 	}
 }

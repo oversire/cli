@@ -171,7 +171,7 @@ func TestPutDraftCanvasNotReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	cap := strings.TrimSuffix(strings.TrimPrefix(l.HostURL, "/h/"), "/")
-	web := e.svc.Web()
+	web := NewRoutes(e.svc).Web()
 	for path, want := range map[string]int{"/a/" + cap + "/canvas.json": 200, "/a/" + cap + "/b.html": 404} {
 		w := httptest.NewRecorder()
 		web.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
@@ -342,7 +342,7 @@ func (s *sseReader) next(t *testing.T) (string, string) {
 // server close at the end of the test.
 func openStream(t *testing.T, e *env, path string) *sseReader {
 	t.Helper()
-	srv := httptest.NewServer(e.svc.Web())
+	srv := httptest.NewServer(NewRoutes(e.svc).Web())
 	t.Cleanup(srv.Close)
 	res, err := http.Get(srv.URL + path)
 	if err != nil {
@@ -390,7 +390,7 @@ func TestWatcherStopsWithoutClients(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newArtifact(t, e, "stop")
 	token := rec(t, e, out).LinkToken
-	srv := httptest.NewServer(e.svc.Web())
+	srv := httptest.NewServer(NewRoutes(e.svc).Web())
 	defer srv.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/artifacts/"+token+"/events", nil)
@@ -428,7 +428,7 @@ func TestDraftFrameThrottle(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newArtifact(t, e, "throttle")
 	token := rec(t, e, out).LinkToken
-	srv := httptest.NewServer(e.svc.Web())
+	srv := httptest.NewServer(NewRoutes(e.svc).Web())
 	defer srv.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -782,7 +782,7 @@ func TestStateRoute(t *testing.T) {
 	token := rec(t, e, out).LinkToken
 	get := func(tok string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+tok+"/state", nil))
+		NewRoutes(e.svc).Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+tok+"/state", nil))
 		return w
 	}
 	if w := get(token); w.Code != 200 || w.Body.String() != `{"waiting":true}` || w.Header().Get("Cache-Control") != "no-store" {

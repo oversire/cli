@@ -47,7 +47,7 @@ func systemFiles(t *testing.T, dir string) []string {
 }
 
 // sortedSystemFiles gives the files of a system in the order of a folder listing.
-func sortedSystemFiles() []string { return slices.Sorted(slices.Values(SystemFiles)) }
+func sortedSystemFiles() []string { return slices.Sorted(slices.Values(SystemFiles())) }
 
 func canvasSystems(t *testing.T, draft string) (map[string]json.RawMessage, []canvasSystem) {
 	t.Helper()
@@ -81,7 +81,7 @@ func TestScaffoldSystemPassesCheckSystem(t *testing.T) {
 		t.Fatalf("report %+v", rep)
 	}
 	// Each missing file is one failure that names the file.
-	for _, name := range SystemFiles {
+	for _, name := range SystemFiles() {
 		if err := os.Remove(filepath.Join(dir, name)); err != nil {
 			t.Fatal(err)
 		}
@@ -90,7 +90,7 @@ func TestScaffoldSystemPassesCheckSystem(t *testing.T) {
 		t.Fatalf("CheckSystem: %v", errs)
 	}
 	for _, e := range CheckSystem(os.DirFS(dir)) {
-		if !slices.Contains(SystemFiles, e.Field) || !strings.Contains(e.Message, "missing") {
+		if !slices.Contains(SystemFiles(), e.Field) || !strings.Contains(e.Message, "missing") {
 			t.Errorf("%+v", e)
 		}
 	}
@@ -129,7 +129,7 @@ func TestPutKeepsSystemKind(t *testing.T) {
 	e := newEnv(t, 0)
 	rec := designSystem(t, e, "acme-ds")
 	// The second put changes a file, so it makes v2.
-	draftWrite(t, e.svc.draftDir(rec.ID), "README.md", "# acme-ds\n\nSecond version.\n")
+	draftWrite(t, e.svc.DraftDir(rec.ID), "README.md", "# acme-ds\n\nSecond version.\n")
 	ans := e.put(wire.ArtifactPut{ID: rec.ID, Agent: "claude"})
 	if ans.Version != 2 || ans.Artifact.Kind != "design-system" {
 		t.Fatalf("second put: %+v", ans.Artifact)
@@ -197,7 +197,7 @@ func TestInstallTwiceReplaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	// v2 of the system changes its README.
-	if err := os.WriteFile(filepath.Join(e.svc.draftDir(sys.ID), "README.md"), []byte("# acme-ds v2\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(e.svc.DraftDir(sys.ID), "README.md"), []byte("# acme-ds v2\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if ans := e.put(wire.ArtifactPut{ID: sys.ID, Agent: "claude"}); ans.Version != 2 {
@@ -365,7 +365,7 @@ func TestListByKind(t *testing.T) {
 	draftWrite(t, pg.Draft, "index.html", plainHTML)
 	e.put(wire.ArtifactPut{ID: pg.Artifact.ID, Agent: "claude"})
 	mux := http.NewServeMux()
-	for _, rt := range e.svc.Routes() {
+	for _, rt := range NewRoutes(e.svc).Routes() {
 		mux.Handle(rt.Pattern, rt.Handle)
 	}
 	var page wire.ArtifactsPage

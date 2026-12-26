@@ -70,7 +70,7 @@ func configOf(t *testing.T, body string) shareCfg {
 func get(t *testing.T, e *env, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	w := httptest.NewRecorder()
-	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+	NewRoutes(e.svc).Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 	return w
 }
 
@@ -80,7 +80,7 @@ func post(t *testing.T, e *env, path, body string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	e.svc.Web().ServeHTTP(w, req)
+	NewRoutes(e.svc).Web().ServeHTTP(w, req)
 	return w
 }
 
@@ -95,7 +95,7 @@ func bridge(t *testing.T, e *env, cap string, call map[string]any) *httptest.Res
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/bridge", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	e.svc.Web().ServeHTTP(w, req)
+	NewRoutes(e.svc).Web().ServeHTTP(w, req)
 	return w
 }
 

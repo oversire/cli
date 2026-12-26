@@ -320,7 +320,7 @@ func TestStableLinkAfterMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
-	svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, webBase+"/artifacts/"+strings.Repeat("d", 32), nil))
+	NewRoutes(svc).Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, webBase+"/artifacts/"+strings.Repeat("d", 32), nil))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `id="trebi-host"`) {
 		t.Fatalf("stable %d %s", w.Code, w.Body)
 	}
@@ -333,7 +333,7 @@ func TestVersionLinkStable(t *testing.T) {
 	// The clock moves one hour: the version link mints a fresh cap.
 	e.svc.now = func() time.Time { return time.Now().Add(time.Hour) }
 	w := httptest.NewRecorder()
-	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, webBase+"/artifacts/"+rec.LinkToken+"/v/1", nil))
+	NewRoutes(e.svc).Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, webBase+"/artifacts/"+rec.LinkToken+"/v/1", nil))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `id="trebi-host"`) {
 		t.Fatalf("version %d %s", w.Code, w.Body)
 	}
@@ -368,7 +368,7 @@ func TestStableLinkServesHostPageInPlace(t *testing.T) {
 	rec, _ := e.svc.book.ByName("ui-preview")
 	before := time.Now()
 	w := httptest.NewRecorder()
-	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, webBase+"/artifacts/"+rec.LinkToken, nil))
+	NewRoutes(e.svc).Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, webBase+"/artifacts/"+rec.LinkToken, nil))
 	page := w.Body.String()
 	if w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") || !strings.Contains(page, `id="trebi-host"`) {
 		t.Fatalf("%d %q %s", w.Code, w.Header().Get("Content-Type"), page)
@@ -396,7 +396,7 @@ func TestVersionLinkServesInPlace(t *testing.T) {
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>v2</p>"}), Name: "ui-preview"})
 	rec, _ := e.svc.book.ByName("ui-preview")
 	w := httptest.NewRecorder()
-	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, webBase+"/artifacts/"+rec.LinkToken+"/v/1", nil))
+	NewRoutes(e.svc).Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, webBase+"/artifacts/"+rec.LinkToken+"/v/1", nil))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `id="trebi-host"`) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
@@ -404,7 +404,7 @@ func TestVersionLinkServesInPlace(t *testing.T) {
 		t.Fatalf("cap %s v%d", a, n)
 	}
 	w = httptest.NewRecorder()
-	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, webBase+"/artifacts/"+rec.LinkToken+"/v/9", nil))
+	NewRoutes(e.svc).Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, webBase+"/artifacts/"+rec.LinkToken+"/v/9", nil))
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("an unknown version gave %d", w.Code)
 	}

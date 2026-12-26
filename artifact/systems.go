@@ -13,7 +13,7 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
-	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/wire"
 )
 
@@ -26,16 +26,14 @@ const MaxSystems = 8
 // maxTokensJSON is the size of tokens.json at most.
 const maxTokensJSON = 256 << 10
 
-// SystemFiles are the files of a design system, at the root of its bundle.
-//
-//nolint:gochecknoglobals // static table, never mutated
-var SystemFiles = []string{"README.md", "tokens.json", "tokens.css"}
+// SystemFiles gives the files of a design system, at the root of its bundle.
+func SystemFiles() []string { return []string{"README.md", "tokens.json", "tokens.css"} }
 
 // CheckSystem checks that fsys holds a design system: README.md, tokens.json (a JSON object of at most 256 KiB) and
 // tokens.css at the root. Each failure is one artifacts.FieldError with the file name as Field.
 func CheckSystem(fsys fs.FS) []artifacts.FieldError {
 	var errs []artifacts.FieldError
-	for _, name := range SystemFiles {
+	for _, name := range SystemFiles() {
 		b, err := fs.ReadFile(fsys, name)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -77,22 +75,22 @@ func latestOf(rec Record) int {
 func (s *Service) Install(ctx context.Context, ref string, in wire.ArtifactInstall, agent string) (wire.ArtifactRow, error) {
 	rec, ok := s.book.Resolve(ref)
 	if !ok {
-		return wire.ArtifactRow{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
+		return wire.ArtifactRow{}, app.Refuse(app.NotFound, "No artifact %s.", ref)
 	}
 	sys, ok := s.book.Resolve(in.System)
 	if !ok {
-		return wire.ArtifactRow{}, server.Refuse(server.NotFound, "No design system %s.", in.System)
+		return wire.ArtifactRow{}, app.Refuse(app.NotFound, "No design system %s.", in.System)
 	}
 	latest := latestOf(sys)
 	switch {
 	case sys.Kind != KindDesignSystem:
-		return wire.ArtifactRow{}, server.Refuse(server.Conflict, "The artifact %s is not a design system.", sys.Name)
+		return wire.ArtifactRow{}, app.Refuse(app.Conflict, "The artifact %s is not a design system.", sys.Name)
 	case latest == 0:
-		return wire.ArtifactRow{}, server.Refuse(server.Conflict, "Save %s one time before you install it.", sys.Name)
+		return wire.ArtifactRow{}, app.Refuse(app.Conflict, "Save %s one time before you install it.", sys.Name)
 	case rec.Kind == KindDesignSystem:
-		return wire.ArtifactRow{}, server.Refuse(server.Invalid, "%s is a design system. Install a system into a page or a canvas.", rec.Name)
+		return wire.ArtifactRow{}, app.Refuse(app.Invalid, "%s is a design system. Install a system into a page or a canvas.", rec.Name)
 	case len(rec.Systems) >= MaxSystems && !slices.Contains(rec.Systems, sys.ID):
-		return wire.ArtifactRow{}, server.Refuse(server.Invalid, "A draft holds at most %d design systems.", MaxSystems)
+		return wire.ArtifactRow{}, app.Refuse(app.Invalid, "A draft holds at most %d design systems.", MaxSystems)
 	}
 	if err := s.copySystem(ctx, rec, sys, latest); err != nil {
 		return wire.ArtifactRow{}, err
@@ -123,8 +121,8 @@ func systemFolder(sys Record) string { return "ds/" + sys.Name }
 // copySystem copies the files of version n of the system into ds/<name> of the draft of the artifact, through a
 // temporary folder and a rename, so an older copy goes away as a whole.
 func (s *Service) copySystem(ctx context.Context, rec, sys Record, n int) error {
-	ds := filepath.Join(s.draftDir(rec.ID), "ds")
-	dir := filepath.Join(s.draftDir(rec.ID), systemFolder(sys))
+	ds := filepath.Join(s.DraftDir(rec.ID), "ds")
+	dir := filepath.Join(s.DraftDir(rec.ID), systemFolder(sys))
 	if err := os.MkdirAll(ds, 0o700); err != nil {
 		return err
 	}
@@ -133,7 +131,7 @@ func (s *Service) copySystem(ctx context.Context, rec, sys Record, n int) error 
 		return err
 	}
 	defer os.RemoveAll(tmp) //nolint:errcheck // the rename removes it
-	for _, name := range SystemFiles {
+	for _, name := range SystemFiles() {
 		f, _, err := s.store.OpenFile(ctx, sys.ID, n, name)
 		if err != nil {
 			return fmt.Errorf("%s of %s v%d: %w", name, sys.Name, n, err)
@@ -178,7 +176,7 @@ type canvasSystem struct {
 // the entry of the same id. Each other key stays. It writes the file through a temporary file and a rename. A draft
 // with no canvas.json stays as it is.
 func (s *Service) mergeCanvasSystems(rec, sys Record, n int) error {
-	path := filepath.Join(s.draftDir(rec.ID), "canvas.json")
+	path := filepath.Join(s.DraftDir(rec.ID), "canvas.json")
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -188,12 +186,12 @@ func (s *Service) mergeCanvasSystems(rec, sys Record, n int) error {
 	}
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return server.Refuse(server.Invalid, "The canvas.json of %s is not valid: %v", rec.Name, err)
+		return app.Refuse(app.Invalid, "The canvas.json of %s is not valid: %v", rec.Name, err)
 	}
 	var systems []canvasSystem
 	if old, ok := doc["designSystems"]; ok && string(old) != "null" {
 		if err := json.Unmarshal(old, &systems); err != nil {
-			return server.Refuse(server.Invalid, "The designSystems of %s are not valid: %v", rec.Name, err)
+			return app.Refuse(app.Invalid, "The designSystems of %s are not valid: %v", rec.Name, err)
 		}
 	}
 	entry := canvasSystem{ID: sys.ID, Name: sys.Name, Version: n, Folder: systemFolder(sys)}
@@ -246,13 +244,13 @@ func (s *Service) SetSettings(ctx context.Context, in wire.ArtifactSettings, age
 	if in.DesignSystem != "" {
 		var ok bool
 		if rec, ok = s.book.Resolve(in.DesignSystem); !ok {
-			return wire.ArtifactSettings{}, server.Refuse(server.NotFound, "No design system %s.", in.DesignSystem)
+			return wire.ArtifactSettings{}, app.Refuse(app.NotFound, "No design system %s.", in.DesignSystem)
 		}
 		switch {
 		case rec.Kind != KindDesignSystem:
-			return wire.ArtifactSettings{}, server.Refuse(server.Conflict, "The artifact %s is not a design system.", rec.Name)
+			return wire.ArtifactSettings{}, app.Refuse(app.Conflict, "The artifact %s is not a design system.", rec.Name)
 		case latestOf(rec) == 0:
-			return wire.ArtifactSettings{}, server.Refuse(server.Conflict, "Save %s one time before you make it the default.", rec.Name)
+			return wire.ArtifactSettings{}, app.Refuse(app.Conflict, "Save %s one time before you make it the default.", rec.Name)
 		}
 	}
 	out, err := json.Marshal(settingsFile{DesignSystem: in.DesignSystem})

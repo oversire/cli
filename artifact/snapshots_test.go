@@ -40,7 +40,7 @@ func (e *env) loader() func(*http.Request) *httptest.ResponseRecorder {
 	return func(r *http.Request) *httptest.ResponseRecorder {
 		r.RemoteAddr = "127.0.0.1:5000"
 		w := httptest.NewRecorder()
-		e.svc.Web().ServeHTTP(w, r)
+		NewRoutes(e.svc).Web().ServeHTTP(w, r)
 		return w
 	}
 }
@@ -103,7 +103,7 @@ func TestSnapshotRoute(t *testing.T) {
 		r := httptest.NewRequest(http.MethodGet, "/artifact-snapshots/"+key, nil)
 		r.RemoteAddr = addr
 		w := httptest.NewRecorder()
-		e.svc.Web().ServeHTTP(w, r)
+		NewRoutes(e.svc).Web().ServeHTTP(w, r)
 		return w
 	}
 	for _, addr := range []string{"100.64.0.2:5000", "[fd7a::1]:5000", ""} {
