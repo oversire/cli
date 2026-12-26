@@ -10,15 +10,10 @@ import (
 	"github.com/oversire/cli/internal/session"
 )
 
-// RowWriter writes the event row of a session (capture.Writer).
-type RowWriter interface {
-	AddFor(ctx context.Context, s session.DaemonSession, d event.Draft)
-}
-
 // ClaimRows writes the session.claimed row when a session gets a start key.
-type ClaimRows struct{ w RowWriter }
+type ClaimRows struct{ w session.RowWriter }
 
-func NewClaimRows(w RowWriter) *ClaimRows { return &ClaimRows{w: w} }
+func NewClaimRows(w session.RowWriter) *ClaimRows { return &ClaimRows{w: w} }
 
 // OnClaim writes one row for a claim that changed the key.
 func (r *ClaimRows) OnClaim(c session.Claim, role string) {
