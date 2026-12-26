@@ -21,7 +21,7 @@ func (c *cli) reportSpan(ctx context.Context, kind usage.SpanKind, sub, name, ho
 	}
 	d, err := c.daemonClient()
 	if err != nil {
-		c.log.Debug("span report", "err", err)
+		c.log.DebugContext(ctx, "span report", "err", err)
 		return
 	}
 	d.http = &http.Client{Timeout: spanReportWait}
@@ -29,6 +29,6 @@ func (c *cli) reportSpan(ctx context.Context, kind usage.SpanKind, sub, name, ho
 	defer cancel()
 	r := usage.AgentSpanReport{Harness: "claude", Session: session, Start: start, End: end, Kind: kind, Sub: sub, Name: name, Host: host}
 	if err := d.call(ctx, http.MethodPost, "/v1/spans", r, nil); err != nil {
-		c.log.Debug("span report", "err", err)
+		c.log.DebugContext(ctx, "span report", "err", err)
 	}
 }
