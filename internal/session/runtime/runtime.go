@@ -170,14 +170,14 @@ func (r *Registry) WithGroups(g GroupMaker) *Registry {
 func checkTab(r session.LaunchRequest) error {
 	switch {
 	case r.Tab != nil && r.InPlace:
-		return errors.New("tab and inPlace do not go together.")
+		return errors.New("tab and inPlace do not go together.") //nolint:staticcheck // a person reads the text
 	case r.Tab == nil && r.WorkDir != "":
-		return errors.New("workDir needs a tab.")
+		return errors.New("workDir needs a tab.") //nolint:staticcheck // a person reads the text
 	case r.Tab != nil && (r.Tab.Key == "" || r.Tab.Title == ""):
-		return errors.New("tab needs a key and a title.")
+		return errors.New("tab needs a key and a title.") //nolint:staticcheck // a person reads the text
 	}
 	if r.WorkDir != "" && !absClean(r.WorkDir) {
-		return fmt.Errorf("workDir %q is not an absolute clean path.", r.WorkDir)
+		return fmt.Errorf("workDir %q is not an absolute clean path.", r.WorkDir) //nolint:staticcheck // a person reads the text
 	}
 	return nil
 }
@@ -194,70 +194,95 @@ func absClean(p string) bool {
 func (r *Registry) Do(ctx context.Context, runtime string, o Order, p session.Payload) (*session.WorkOrderResult, error) {
 	rt, ok := r.byID[runtime]
 	if !ok {
-		return nil, fmt.Errorf("This runner has no runtime %s.", runtime)
+		return nil, fmt.Errorf("This runner has no runtime %s.", runtime) //nolint:staticcheck // a person reads the text
 	}
 	switch p := p.(type) {
 	case session.LaunchRequest:
-		if p.RuntimeAgent != "" {
-			if _, ok := rt.(AgentKinds); !ok {
-				return nil, fmt.Errorf("%w: the runtime %s cannot start the agent kind %s.", ErrUnsupported, runtime, p.RuntimeAgent)
-			}
-		}
-		defer r.cache.Changed(runtime)
-		if p.Tab != nil || p.WorkDir != "" {
-			if err := checkTab(p); err != nil {
-				return nil, err
-			}
-			if p.WorkDir != "" {
-				if r.groups == nil {
-					return nil, fmt.Errorf("%w: make the group %s.", ErrUnsupported, p.WorkDir)
-				}
-				if _, err := r.groups.Ensure(ctx, p.Repo, p.WorkDir, p.Branch, p.BaseBranch); err != nil {
-					return nil, err
-				}
-			}
-		}
-		st, err := rt.Launch(ctx, o, p)
-		if err != nil {
-			return nil, err
-		}
-		return &session.WorkOrderResult{Session: &st.Session, PaneKey: st.PaneKey, TurnStarted: st.TurnStarted, Note: st.Note}, nil
+		return r.launch(ctx, rt, o, p)
 	case session.StopPayload:
 		defer r.cache.Changed(runtime)
 		return &session.WorkOrderResult{}, rt.Stop(ctx, p.Session)
 	case session.ReadPayload:
-		n := min(max(p.Lines, 1), MaxReadLines)
-		var lines []string
-		var err error
-		if sr, ok := rt.(ScrollbackReader); ok && p.Scrollback {
-			lines, err = sr.ReadScrollback(ctx, p.Session, n)
-		} else {
-			lines, err = rt.Read(ctx, p.Session, n)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if lines == nil {
-			lines = []string{}
-		}
-		return &session.WorkOrderResult{Lines: lines}, nil
+		return read(ctx, rt, p)
 	case session.SendPayload:
-		if sub, ok := rt.(Submitter); ok {
-			started, err := sub.Submit(ctx, p)
-			if err != nil {
-				return nil, err
-			}
-			return &session.WorkOrderResult{TurnStarted: started}, nil
-		}
-		return &session.WorkOrderResult{}, rt.Send(ctx, p)
+		return send(ctx, rt, p)
 	case session.HistoryPayload:
-		earlier, full, chars := p.Budget.Values()
-		b := session.NewHistoryBudget(min(max(earlier, 0), MaxHistoryEarlier), min(max(full, 0), MaxHistoryFull), min(max(chars, 1), MaxHistoryChars))
-		d, err := rt.History(ctx, p.Session, b)
-		if err != nil {
-			return nil, err
-		}
-		return &session.WorkOrderResult{Digest: &d}, nil
+		return history(ctx, rt, p)
 	}
-	return nil, fmt.Errorf("This runner does not know the op of order %s.", o.ID)
+	return nil, fmt.Errorf("This runner does not know the op of order %s.", o.ID) //nolint:staticcheck // a person reads the text
+}
+
+func (r *Registry) launch(ctx context.Context, rt Runtime, o Order, p session.LaunchRequest) (*session.WorkOrderResult, error) {
+	if p.RuntimeAgent != "" {
+		if _, ok := rt.(AgentKinds); !ok {
+			return nil, fmt.Errorf("%w: the runtime %s cannot start the agent kind %s.", ErrUnsupported, rt.ID(), p.RuntimeAgent) //nolint:staticcheck // a person reads the text
+		}
+	}
+	defer r.cache.Changed(rt.ID())
+	if err := r.makeGroup(ctx, p); err != nil {
+		return nil, err
+	}
+	st, err := rt.Launch(ctx, o, p)
+	if err != nil {
+		return nil, err
+	}
+	return &session.WorkOrderResult{Session: &st.Session, PaneKey: st.PaneKey, TurnStarted: st.TurnStarted, Note: st.Note}, nil
+}
+
+// makeGroup checks the tab fields and makes the worktree group of a launch with a workDir.
+func (r *Registry) makeGroup(ctx context.Context, p session.LaunchRequest) error {
+	if p.Tab == nil && p.WorkDir == "" {
+		return nil
+	}
+	if err := checkTab(p); err != nil {
+		return err
+	}
+	if p.WorkDir == "" {
+		return nil
+	}
+	if r.groups == nil {
+		return fmt.Errorf("%w: make the group %s.", ErrUnsupported, p.WorkDir) //nolint:staticcheck // a person reads the text
+	}
+	_, err := r.groups.Ensure(ctx, p.Repo, p.WorkDir, p.Branch, p.BaseBranch)
+	return err
+}
+
+func read(ctx context.Context, rt Runtime, p session.ReadPayload) (*session.WorkOrderResult, error) {
+	n := min(max(p.Lines, 1), MaxReadLines)
+	var lines []string
+	var err error
+	if sr, ok := rt.(ScrollbackReader); ok && p.Scrollback {
+		lines, err = sr.ReadScrollback(ctx, p.Session, n)
+	} else {
+		lines, err = rt.Read(ctx, p.Session, n)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if lines == nil {
+		lines = []string{}
+	}
+	return &session.WorkOrderResult{Lines: lines}, nil
+}
+
+func send(ctx context.Context, rt Runtime, p session.SendPayload) (*session.WorkOrderResult, error) {
+	sub, ok := rt.(Submitter)
+	if !ok {
+		return &session.WorkOrderResult{}, rt.Send(ctx, p)
+	}
+	started, err := sub.Submit(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	return &session.WorkOrderResult{TurnStarted: started}, nil
+}
+
+func history(ctx context.Context, rt Runtime, p session.HistoryPayload) (*session.WorkOrderResult, error) {
+	earlier, full, chars := p.Budget.Values()
+	b := session.NewHistoryBudget(min(max(earlier, 0), MaxHistoryEarlier), min(max(full, 0), MaxHistoryFull), min(max(chars, 1), MaxHistoryChars))
+	d, err := rt.History(ctx, p.Session, b)
+	if err != nil {
+		return nil, err
+	}
+	return &session.WorkOrderResult{Digest: &d}, nil
 }

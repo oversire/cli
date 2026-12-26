@@ -86,7 +86,7 @@ func (r *Registry) Pick(ctx context.Context, id string) (string, error) {
 		}
 	}
 	if first == "" {
-		return "", errors.New("No agent runtime runs on this machine.")
+		return "", errors.New("No agent runtime runs on this machine.") //nolint:staticcheck // a person reads the text
 	}
 	return first, nil
 }

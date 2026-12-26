@@ -241,7 +241,7 @@ func TestSharedClearWaits(t *testing.T) {
 	var n atomic.Int64
 	get := func(context.Context) (int, error) { return int(n.Add(1)), nil }
 	ctx := context.Background()
-	s.Get(ctx, "k", get)
+	_, _ = s.Get(ctx, "k", get)
 	clk.add(5 * time.Second)
 	s.Clear("k")
 	if v, _ := s.Get(ctx, "k", get); v != 2 {
