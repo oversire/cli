@@ -53,9 +53,8 @@ type web struct {
 	trusted []string
 }
 
-func (w *web) Trust(hosts []string) { w.trusted = append(w.trusted, hosts...) }
-
-func (w *web) Fetch(_ context.Context, address string) ([]byte, error) {
+func (w *web) Fetch(_ context.Context, address string, trusted []string) ([]byte, error) {
+	w.trusted = append(w.trusted, trusted...)
 	raw, ok := w.images[address]
 	if !ok {
 		return nil, errors.New("the image answered 404 Not Found")
@@ -184,7 +183,7 @@ func TestProjectIcon(t *testing.T) {
 	// The fetcher trusts the hosts of the tracker account.
 	tracker := &web{}
 	newBook(t, icon.Options{Fetcher: tracker, Hosts: func(vendors.ProjectRef) []string { return []string{"tracker.local"} }},
-		source.Project{}, settings.ProjectSettings{}).Sync(t.Context())
+		source.Project{Logo: logo}, settings.ProjectSettings{}).Sync(t.Context())
 	if !slices.Equal(tracker.trusted, []string{"tracker.local"}) {
 		t.Fatal(tracker.trusted)
 	}

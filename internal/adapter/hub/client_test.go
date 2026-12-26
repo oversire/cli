@@ -1,10 +1,10 @@
+//nolint:errcheck // a fake ignores a failed write; the test sees what arrives
 package hub
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +19,9 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/flow/orders"
+	"github.com/oversire/cli/internal/session"
+	"github.com/oversire/cli/internal/vendors"
 )
 
 type fakeRuntimes struct {
@@ -30,7 +32,7 @@ type fakeRuntimes struct {
 
 func (f *fakeRuntimes) IDs() []string      { return []string{"orca"} }
 func (f *fakeRuntimes) Has(id string) bool { return id == "orca" }
-func (f *fakeRuntimes) Do(ctx context.Context, o wire.WorkOrder) (*wire.WorkOrderResult, error) {
+func (f *fakeRuntimes) Do(ctx context.Context, o orders.WorkOrder) (*session.WorkOrderResult, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, o.ID)
 	f.mu.Unlock()
@@ -40,8 +42,8 @@ func (f *fakeRuntimes) Do(ctx context.Context, o wire.WorkOrder) (*wire.WorkOrde
 	if o.ID == "boom" {
 		return nil, errors.New("orca broke")
 	}
-	s := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: "orca", ID: "local"}, ID: "w1"}, ID: "t1"}
-	return &wire.WorkOrderResult{Session: &s}, nil
+	s := session.SessionRef{Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: "orca", ID: "local"}, ID: "w1"}, ID: "t1"}
+	return &session.WorkOrderResult{Session: &s}, nil
 }
 
 func (f *fakeRuntimes) count() int {
@@ -52,14 +54,14 @@ func (f *fakeRuntimes) count() int {
 
 type fakeAllow struct{ refuse string }
 
-func (a fakeAllow) Check(wire.WorkOrder) error {
+func (a fakeAllow) Check(orders.WorkOrder) error {
 	if a.refuse != "" {
 		return errors.New(a.refuse)
 	}
 	return nil
 }
-func (a fakeAllow) Summary() wire.AllowSummary {
-	return wire.AllowSummary{Runtimes: []string{"orca"}, Repos: 2, Agents: []string{"claude"}}
+func (a fakeAllow) Summary() orders.AllowSummary {
+	return orders.AllowSummary{Runtimes: []string{"orca"}, Repos: 2, Agents: []string{"claude"}}
 }
 
 type nopStatus struct{}
@@ -136,7 +138,9 @@ func (h *fakeHub) count() int {
 }
 
 // next reads the next JSON message and skips ping frames.
-func next(t *testing.T, ctx context.Context, c *websocket.Conn) wire.Message {
+//
+//nolint:revive // t comes first in a test helper
+func next(t *testing.T, ctx context.Context, c *websocket.Conn) session.Message {
 	t.Helper()
 	for {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -151,7 +155,7 @@ func next(t *testing.T, ctx context.Context, c *websocket.Conn) wire.Message {
 		if string(data) == "ping" {
 			continue
 		}
-		m, err := wire.DecodeMessage(data)
+		m, err := orders.DecodeMessage(data)
 		if err != nil {
 			t.Errorf("decode %s: %v", data, err)
 		}
@@ -159,22 +163,22 @@ func next(t *testing.T, ctx context.Context, c *websocket.Conn) wire.Message {
 	}
 }
 
-func send(ctx context.Context, c *websocket.Conn, m wire.Message) {
-	b, _ := wire.Encode(m)
+func send(ctx context.Context, c *websocket.Conn, m session.Message) {
+	b, _ := session.Encode(m)
 	c.Write(ctx, websocket.MessageText, b)
 }
 
-func order(id string, expires time.Time) wire.Order {
-	return wire.Order{Order: wire.WorkOrder{
-		ID: id, Runner: "r1", Runtime: "orca", Suggestion: "s1", State: wire.StateSent,
+func order(id string, expires time.Time) orders.Order {
+	return orders.Order{Order: orders.WorkOrder{
+		ID: id, Runner: "r1", Runtime: "orca", Suggestion: "s1", State: orders.StateSent,
 		CreatedAt: time.Now().Add(-time.Minute), ExpiresAt: expires,
-		Payload: wire.LaunchRequest{Repo: "/w", Name: "ENG-4", Agent: "claude", Prompt: "go"},
+		Payload: session.LaunchRequest{Repo: "/w", Name: "ENG-4", Agent: "claude", Prompt: "go"},
 	}}
 }
 
 func client(t *testing.T, h *fakeHub, rt *fakeRuntimes, allow fakeAllow) *Client {
 	c := NewClient(h.srv.URL, "tok", "0.1.0", rt, allow, OpenJournal(filepath.Join(t.TempDir(), "orders.json")), nopStatus{})
-	c.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	c.Log = slog.New(slog.DiscardHandler)
 	c.MinBackoff = 10 * time.Millisecond
 	return c
 }
@@ -195,47 +199,48 @@ func start(t *testing.T, c *Client) (stop func() error) {
 	}
 }
 
-func welcome(t *testing.T, ctx context.Context, c *websocket.Conn) wire.Hello {
+//nolint:revive // t comes first in a test helper
+func welcome(t *testing.T, ctx context.Context, c *websocket.Conn) orders.Hello {
 	m := next(t, ctx, c)
 	if m == nil {
-		return wire.Hello{}
+		return orders.Hello{}
 	}
-	hello, ok := m.(wire.Hello)
+	hello, ok := m.(orders.Hello)
 	if !ok {
 		t.Errorf("first message %#v", m)
-		return wire.Hello{}
+		return orders.Hello{}
 	}
-	send(ctx, c, wire.Welcome{Device: "r1", Contract: 1})
+	send(ctx, c, orders.Welcome{Device: "r1", Contract: 1})
 	return hello
 }
 
 func TestHelloAndOrderFlow(t *testing.T) {
 	rt := &fakeRuntimes{}
-	got := make(chan []wire.Message, 1)
-	var hello wire.Hello
+	got := make(chan []session.Message, 1)
+	var hello orders.Hello
 	h := newFakeHub(t, 0, func(ctx context.Context, c *websocket.Conn, n int) {
 		hello = welcome(t, ctx, c)
 		send(ctx, c, order("o1", time.Now().Add(time.Hour)))
-		got <- []wire.Message{next(t, ctx, c), next(t, ctx, c)}
+		got <- []session.Message{next(t, ctx, c), next(t, ctx, c)}
 		<-ctx.Done()
 	})
 	stop := start(t, client(t, h, rt, fakeAllow{}))
 	msgs := <-got
 	stop()
 
-	want := wire.Hello{Version: "0.1.0", Contract: 1, Runtimes: []string{"orca"}, OS: runtime.GOOS + "/" + runtime.GOARCH,
-		Allow: &wire.AllowSummary{Runtimes: []string{"orca"}, Repos: 2, Agents: []string{"claude"}}}
+	want := orders.Hello{Version: "0.1.0", Contract: 1, Runtimes: []string{"orca"}, OS: runtime.GOOS + "/" + runtime.GOARCH,
+		Allow: &orders.AllowSummary{Runtimes: []string{"orca"}, Repos: 2, Agents: []string{"claude"}}}
 	if hello.Version != want.Version || hello.Contract != 1 || !slices.Equal(hello.Runtimes, want.Runtimes) || hello.OS != want.OS || hello.Allow.Repos != 2 {
 		t.Fatalf("hello %#v", hello)
 	}
 	if h.header != "Bearer tok" {
 		t.Fatalf("header %q", h.header)
 	}
-	if a, ok := msgs[0].(wire.Ack); !ok || a.Order != "o1" {
+	if a, ok := msgs[0].(orders.Ack); !ok || a.Order != "o1" {
 		t.Fatalf("first %#v", msgs[0])
 	}
-	r, ok := msgs[1].(wire.Result)
-	if !ok || r.State != wire.ResultDone || r.Result.Session.ID != "t1" {
+	r, ok := msgs[1].(orders.Result)
+	if !ok || r.State != orders.ResultDone || r.Result.Session.ID != "t1" {
 		t.Fatalf("second %#v", msgs[1])
 	}
 	if rt.count() != 1 {
@@ -245,7 +250,7 @@ func TestHelloAndOrderFlow(t *testing.T) {
 
 func TestRuntimeErrorFails(t *testing.T) {
 	rt := &fakeRuntimes{}
-	got := make(chan wire.Message, 2)
+	got := make(chan session.Message, 2)
 	h := newFakeHub(t, 0, func(ctx context.Context, c *websocket.Conn, n int) {
 		welcome(t, ctx, c)
 		send(ctx, c, order("boom", time.Now().Add(time.Hour)))
@@ -255,16 +260,16 @@ func TestRuntimeErrorFails(t *testing.T) {
 	})
 	stop := start(t, client(t, h, rt, fakeAllow{}))
 	<-got
-	r := (<-got).(wire.Result)
+	r := (<-got).(orders.Result)
 	stop()
-	if r.State != wire.ResultFailed || r.Result.Error != "orca broke" {
+	if r.State != orders.ResultFailed || r.Result.Error != "orca broke" {
 		t.Fatalf("%#v", r)
 	}
 }
 
 func TestExpiredOrderNeverRuns(t *testing.T) {
 	rt := &fakeRuntimes{}
-	got := make(chan wire.Message, 1)
+	got := make(chan session.Message, 1)
 	h := newFakeHub(t, 0, func(ctx context.Context, c *websocket.Conn, n int) {
 		welcome(t, ctx, c)
 		send(ctx, c, order("o3", time.Now().Add(-time.Second)))
@@ -274,7 +279,7 @@ func TestExpiredOrderNeverRuns(t *testing.T) {
 	stop := start(t, client(t, h, rt, fakeAllow{}))
 	m := <-got
 	stop()
-	if r, ok := m.(wire.Result); !ok || r.State != wire.ResultExpired || r.Result != nil {
+	if r, ok := m.(orders.Result); !ok || r.State != orders.ResultExpired || r.Result != nil {
 		t.Fatalf("%#v", m)
 	}
 	if rt.count() != 0 {
@@ -284,11 +289,11 @@ func TestExpiredOrderNeverRuns(t *testing.T) {
 
 func TestHeldOrderNeverRuns(t *testing.T) {
 	rt := &fakeRuntimes{}
-	got := make(chan wire.Message, 1)
+	got := make(chan session.Message, 1)
 	h := newFakeHub(t, 0, func(ctx context.Context, c *websocket.Conn, n int) {
 		welcome(t, ctx, c)
 		held := order("o5", time.Now().Add(time.Hour))
-		held.Order.State = wire.StateHeld
+		held.Order.State = orders.StateHeld
 		send(ctx, c, held)
 		send(ctx, c, order("o6", time.Now().Add(-time.Second)))
 		got <- next(t, ctx, c)
@@ -297,7 +302,7 @@ func TestHeldOrderNeverRuns(t *testing.T) {
 	stop := start(t, client(t, h, rt, fakeAllow{}))
 	m := <-got
 	stop()
-	if r, ok := m.(wire.Result); !ok || r.Order != "o6" {
+	if r, ok := m.(orders.Result); !ok || r.Order != "o6" {
 		t.Fatalf("the held order sent a message: %#v", m)
 	}
 	if rt.count() != 0 {
@@ -307,7 +312,7 @@ func TestHeldOrderNeverRuns(t *testing.T) {
 
 func TestAllowListRefusalStartsNothing(t *testing.T) {
 	rt := &fakeRuntimes{}
-	got := make(chan wire.Message, 2)
+	got := make(chan session.Message, 2)
 	h := newFakeHub(t, 0, func(ctx context.Context, c *websocket.Conn, n int) {
 		welcome(t, ctx, c)
 		send(ctx, c, order("o2", time.Now().Add(time.Hour)))
@@ -319,12 +324,12 @@ func TestAllowListRefusalStartsNothing(t *testing.T) {
 		<-ctx.Done()
 	})
 	stop := start(t, client(t, h, rt, fakeAllow{refuse: "The allow list has no repo /w."}))
-	first, second := (<-got).(wire.Result), (<-got).(wire.Result)
+	first, second := (<-got).(orders.Result), (<-got).(orders.Result)
 	stop()
-	if first.State != wire.ResultFailed || first.Result.Error != "The allow list has no repo /w." {
+	if first.State != orders.ResultFailed || first.Result.Error != "The allow list has no repo /w." {
 		t.Fatalf("%#v", first)
 	}
-	if second.State != wire.ResultFailed || second.Result.Error != "This runner has no runtime oversire." {
+	if second.State != orders.ResultFailed || second.Result.Error != "This runner has no runtime oversire." {
 		t.Fatalf("%#v", second)
 	}
 	if rt.count() != 0 {
@@ -334,7 +339,7 @@ func TestAllowListRefusalStartsNothing(t *testing.T) {
 
 func TestResentFinishedOrderDoesNotRunTwice(t *testing.T) {
 	rt := &fakeRuntimes{}
-	got := make(chan wire.Message, 3)
+	got := make(chan session.Message, 3)
 	h := newFakeHub(t, 0, func(ctx context.Context, c *websocket.Conn, n int) {
 		welcome(t, ctx, c)
 		o := order("o1", time.Now().Add(time.Hour))
@@ -350,7 +355,7 @@ func TestResentFinishedOrderDoesNotRunTwice(t *testing.T) {
 	<-got
 	again := <-got
 	stop()
-	if r, ok := again.(wire.Result); !ok || r.State != wire.ResultDone || r.Result.Session == nil {
+	if r, ok := again.(orders.Result); !ok || r.State != orders.ResultDone || r.Result.Session == nil {
 		t.Fatalf("re-sent order gave %#v", again)
 	}
 	if rt.count() != 1 {
@@ -360,7 +365,7 @@ func TestResentFinishedOrderDoesNotRunTwice(t *testing.T) {
 
 func TestReconnectAfterDropAndFlushResult(t *testing.T) {
 	rt := &fakeRuntimes{gate: make(chan struct{})}
-	got := make(chan wire.Message, 3)
+	got := make(chan session.Message, 3)
 	h := newFakeHub(t, 0, func(ctx context.Context, c *websocket.Conn, n int) {
 		welcome(t, ctx, c)
 		if n == 1 {
@@ -377,10 +382,10 @@ func TestReconnectAfterDropAndFlushResult(t *testing.T) {
 	ack := <-got
 	r := <-got
 	stop()
-	if _, ok := ack.(wire.Ack); !ok {
+	if _, ok := ack.(orders.Ack); !ok {
 		t.Fatalf("%#v", ack)
 	}
-	if res, ok := r.(wire.Result); !ok || res.Order != "o1" || res.State != wire.ResultDone {
+	if res, ok := r.(orders.Result); !ok || res.Order != "o1" || res.State != orders.ResultDone {
 		t.Fatalf("the result after the reconnect: %#v", r)
 	}
 	if h.count() < 2 {
@@ -423,7 +428,7 @@ func TestPingAndIgnoredFrames(t *testing.T) {
 func TestRefusedStops(t *testing.T) {
 	h := newFakeHub(t, 0, func(ctx context.Context, c *websocket.Conn, n int) {
 		next(t, ctx, c)
-		send(ctx, c, wire.Refused{Reason: "This runner knows work-order schema 0.", Contracts: []int{2}})
+		send(ctx, c, orders.Refused{Reason: "This runner knows work-order schema 0.", Contracts: []int{2}})
 		c.Close(websocket.StatusPolicyViolation, "refused")
 	})
 	err := client(t, h, &fakeRuntimes{}, fakeAllow{}).Run(context.Background())
@@ -450,9 +455,12 @@ func TestUnauthorizedStops(t *testing.T) {
 }
 
 func TestBadOrderFails(t *testing.T) {
-	got := make(chan wire.Message, 1)
+	got := make(chan session.Message, 1)
 	h := newFakeHub(t, 0, func(ctx context.Context, c *websocket.Conn, n int) {
 		welcome(t, ctx, c)
+		// An order with no body has no ID for an answer.
+		c.Write(ctx, websocket.MessageText, []byte(`{"type":"order"}`))
+		c.Write(ctx, websocket.MessageText, []byte(`{"type":"order","order":null}`))
 		c.Write(ctx, websocket.MessageText, []byte(`{"type":"order","order":{"id":"o9","op":"shell","payload":{"cmd":"x"}}}`))
 		got <- next(t, ctx, c)
 		<-ctx.Done()
@@ -461,7 +469,7 @@ func TestBadOrderFails(t *testing.T) {
 	stop := start(t, client(t, h, rt, fakeAllow{}))
 	m := <-got
 	stop()
-	if r, ok := m.(wire.Result); !ok || r.Order != "o9" || r.State != wire.ResultFailed {
+	if r, ok := m.(orders.Result); !ok || r.Order != "o9" || r.State != orders.ResultFailed {
 		t.Fatalf("%#v", m)
 	}
 	if rt.count() != 0 {
@@ -482,7 +490,7 @@ func TestJournalKeepsTheLast500(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "orders.json")
 	j := OpenJournal(path)
 	for i := range JournalSize + 5 {
-		j.Put(wire.Result{Order: "o" + string(rune('a'+i%26)) + strings.Repeat("x", i/26), State: wire.ResultDone}, wire.OpSessionStart)
+		j.Put(orders.Result{Order: "o" + string(rune('a'+i%26)) + strings.Repeat("x", i/26), State: orders.ResultDone}, session.OpSessionStart)
 	}
 	j = OpenJournal(path)
 	if len(j.entries) != JournalSize {
@@ -496,9 +504,9 @@ func TestJournalKeepsTheLast500(t *testing.T) {
 func TestJournalKeepsReadsInMemory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "orders.json")
 	j := OpenJournal(path)
-	j.Put(wire.Result{Order: "start", State: wire.ResultDone}, wire.OpSessionStart)
-	j.Put(wire.Result{Order: "read", State: wire.ResultDone}, wire.OpSessionRead)
-	j.Put(wire.Result{Order: "history", State: wire.ResultDone}, wire.OpSessionHistory)
+	j.Put(orders.Result{Order: "start", State: orders.ResultDone}, session.OpSessionStart)
+	j.Put(orders.Result{Order: "read", State: orders.ResultDone}, session.OpSessionRead)
+	j.Put(orders.Result{Order: "history", State: orders.ResultDone}, session.OpSessionHistory)
 	if _, ok := j.Get("read"); !ok {
 		t.Fatal("a read is not in memory")
 	}
@@ -514,7 +522,7 @@ func TestJournalKeepsReadsInMemory(t *testing.T) {
 		t.Fatalf("%s %v", b, err)
 	}
 	for i := range readSize + 5 {
-		j.Put(wire.Result{Order: fmt.Sprint("r", i)}, wire.OpSessionRead)
+		j.Put(orders.Result{Order: fmt.Sprint("r", i)}, session.OpSessionRead)
 	}
 	if _, ok := j.Get("r0"); ok || len(j.reads) != readSize {
 		t.Fatal(len(j.reads))
@@ -539,7 +547,7 @@ func TestJournalParallelWritesKeepTheLastState(t *testing.T) {
 	j := OpenJournal(path)
 	var wg sync.WaitGroup
 	for i := range 40 {
-		wg.Go(func() { j.Put(wire.Result{Order: fmt.Sprint("o", i)}, wire.OpSessionStart) })
+		wg.Go(func() { j.Put(orders.Result{Order: fmt.Sprint("o", i)}, session.OpSessionStart) })
 	}
 	wg.Wait()
 	if n := len(OpenJournal(path).entries); n != 40 {
@@ -547,15 +555,15 @@ func TestJournalParallelWritesKeepTheLastState(t *testing.T) {
 	}
 }
 
-func runnerSession(id string, state wire.RunnerSessionState, at time.Time) wire.RunnerSession {
-	return wire.RunnerSession{
+func runnerSession(id string, state session.RunnerSessionState, at time.Time) session.RunnerSession {
+	return session.RunnerSession{
 		ID: id, Runner: "r1", Order: "o1", Agent: "claude", Repo: "/w", State: state, StartedAt: at, UpdatedAt: at,
-		Session: wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: "oversire", ID: "local"}, ID: "w/ENG-4"}, ID: id},
+		Session: session.SessionRef{Workspace: session.WorkspaceRef{Account: vendors.AccountID{Provider: "oversire", ID: "local"}, ID: "w/ENG-4"}, ID: id},
 	}
 }
 
 func TestSessionReportsAndResendAfterWelcome(t *testing.T) {
-	got := make(chan wire.Message, 8)
+	got := make(chan session.Message, 8)
 	var c *Client
 	at := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
 	h := newFakeHub(t, 0, func(ctx context.Context, conn *websocket.Conn, n int) {
@@ -563,31 +571,31 @@ func TestSessionReportsAndResendAfterWelcome(t *testing.T) {
 		switch n {
 		case 1:
 			got <- next(t, ctx, conn)
-			c.Report(runnerSession("s-1", wire.SessionWorking, at.Add(time.Second)))
+			c.Report(runnerSession("s-1", session.SessionWorking, at.Add(time.Second)))
 			got <- next(t, ctx, conn)
 			conn.Close(websocket.StatusGoingAway, "hibernate")
 		case 2:
 			got <- next(t, ctx, conn)
-			c.Report(runnerSession("s-1", wire.SessionDone, at.Add(2*time.Second)))
+			c.Report(runnerSession("s-1", session.SessionDone, at.Add(2*time.Second)))
 			got <- next(t, ctx, conn)
 			conn.Close(websocket.StatusGoingAway, "hibernate")
 		case 3:
 			ctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 			defer cancel()
 			if _, data, err := conn.Read(ctx); err == nil && string(data) != "ping" {
-				got <- wire.Unknown{Kind: string(data)}
+				got <- session.Unknown{Kind: string(data)}
 			}
 			<-ctx.Done()
 		}
 	})
 	c = client(t, h, &fakeRuntimes{}, fakeAllow{})
-	c.Report(runnerSession("s-1", wire.SessionQueued, at))
+	c.Report(runnerSession("s-1", session.SessionQueued, at))
 	stop := start(t, c)
-	var states []wire.RunnerSessionState
+	var states []session.RunnerSessionState
 	for range 4 {
 		select {
 		case m := <-got:
-			s, ok := m.(wire.Session)
+			s, ok := m.(orders.Session)
 			if !ok || s.Session.ID != "s-1" {
 				t.Fatalf("got %#v", m)
 			}
@@ -601,7 +609,7 @@ func TestSessionReportsAndResendAfterWelcome(t *testing.T) {
 	}
 	time.Sleep(400 * time.Millisecond)
 	stop()
-	want := []wire.RunnerSessionState{wire.SessionQueued, wire.SessionWorking, wire.SessionWorking, wire.SessionDone}
+	want := []session.RunnerSessionState{session.SessionQueued, session.SessionWorking, session.SessionWorking, session.SessionDone}
 	if !slices.Equal(states, want) {
 		t.Fatalf("states %v, want %v", states, want)
 	}
@@ -613,8 +621,8 @@ func TestSessionReportsAndResendAfterWelcome(t *testing.T) {
 }
 
 func TestPathsReportWaitsForWelcomeAndKeepsTheLatest(t *testing.T) {
-	got := make(chan wire.Message, 4)
-	item := wire.ItemRef{Project: wire.ProjectRef{Account: wire.AccountID{Provider: "plane", ID: "ocral"}, ID: "p1"}, ID: "i1", Key: "ENG-1", URL: "u"}
+	got := make(chan session.Message, 4)
+	item := session.ItemRef{Project: session.ProjectRef{Account: vendors.AccountID{Provider: "plane", ID: "ocral"}, ID: "p1"}, ID: "i1", Key: "ENG-1", URL: "u"}
 	at := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
 	h := newFakeHub(t, 0, func(ctx context.Context, conn *websocket.Conn, n int) {
 		welcome(t, ctx, conn)
@@ -622,13 +630,13 @@ func TestPathsReportWaitsForWelcomeAndKeepsTheLatest(t *testing.T) {
 		<-ctx.Done()
 	})
 	c := client(t, h, &fakeRuntimes{}, fakeAllow{})
-	c.ReportPaths("o1", wire.NewItemPaths(item, []string{"a.go"}, at))
-	c.ReportPaths("o1", wire.NewItemPaths(item, []string{"a.go", "b.go"}, at.Add(time.Second)))
+	c.ReportPaths("o1", session.NewItemPaths(item, []string{"a.go"}, at))
+	c.ReportPaths("o1", session.NewItemPaths(item, []string{"a.go", "b.go"}, at.Add(time.Second)))
 	stop := start(t, c)
 	defer stop()
 	select {
 	case m := <-got:
-		p, ok := m.(wire.Paths)
+		p, ok := m.(orders.Paths)
 		if !ok || p.Order != "o1" || !slices.Equal(p.Paths.Paths, []string{"a.go", "b.go"}) {
 			t.Fatalf("got %#v", m)
 		}

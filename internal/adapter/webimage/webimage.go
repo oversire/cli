@@ -10,8 +10,8 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -27,39 +27,27 @@ var errPrivate = errors.New("the image is not at a public address")
 
 // Fetcher gets images. It implements icon.Fetcher.
 type Fetcher struct {
-	transport http.RoundTripper
-
-	mu      sync.Mutex
-	allowed map[string]bool // the trusted hosts
+	transport http.RoundTripper // of a test
 }
 
 var _ icon.Fetcher = (*Fetcher)(nil)
 
-func New() *Fetcher {
-	f := &Fetcher{allowed: map[string]bool{}}
-	f.transport = f.guarded()
-	return f
-}
+func New() *Fetcher { return &Fetcher{} }
 
-// Trust lets the downloads reach the hosts of a tracker, also at a private address.
-func (f *Fetcher) Trust(hosts []string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, h := range hosts {
-		f.allowed[strings.ToLower(h)] = true
-	}
-}
-
-// Fetch gets an HTTPS URL with no credential.
-func (f *Fetcher) Fetch(ctx context.Context, address string) ([]byte, error) {
+// Fetch gets an HTTPS URL with no credential. Only this download can reach the trusted hosts at a private address.
+func (f *Fetcher) Fetch(ctx context.Context, address string, trusted []string) ([]byte, error) {
 	if !strings.HasPrefix(address, "https://") {
 		return nil, errors.New("the image address is not HTTPS")
+	}
+	transport := f.transport
+	if transport == nil {
+		transport = guarded(trusted)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return nil, err
 	}
-	client := &http.Client{Transport: f.transport, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+	client := &http.Client{Transport: transport, CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		if r.URL.Scheme != "https" || len(via) > 5 {
 			return errors.New("the redirect of the image is refused")
 		}
@@ -81,32 +69,47 @@ func (f *Fetcher) Fetch(ctx context.Context, address string) ([]byte, error) {
 }
 
 // guarded checks each address that it dials, so a name that resolves to a private address does not pass. It uses
-// no proxy, because a proxy resolves the name itself.
-func (f *Fetcher) guarded() *http.Transport {
-	// The address range of carrier NAT and of Tailscale.
-	sharedNet := netip.MustParsePrefix("100.64.0.0/10")
-	public := func(_, address string, _ syscall.RawConn) error {
-		ap, err := netip.ParseAddrPort(address)
-		if err != nil {
-			return errPrivate
-		}
-		if a := ap.Addr().Unmap(); !a.IsGlobalUnicast() || a.IsPrivate() || sharedNet.Contains(a) {
+// no proxy, because a proxy resolves the name itself. It keeps no connection for a later download.
+func guarded(trusted []string) *http.Transport {
+	control := func(_, address string, _ syscall.RawConn) error {
+		if ap, err := netip.ParseAddrPort(address); err != nil || !public(ap.Addr()) {
 			return errPrivate
 		}
 		return nil
 	}
-	return &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+	return &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, _, err := net.SplitHostPort(address)
 		if err != nil {
 			return nil, err
 		}
 		d := net.Dialer{Timeout: timeout}
-		f.mu.Lock()
-		trusted := f.allowed[strings.ToLower(host)]
-		f.mu.Unlock()
-		if !trusted {
-			d.Control = public
+		if !slices.ContainsFunc(trusted, func(h string) bool { return strings.EqualFold(h, host) }) {
+			d.Control = control
 		}
 		return d.DialContext(ctx, network, address)
 	}}
+}
+
+// public tells if a is the address of a public host. For an IPv6 form of an IPv4 address, the IPv4 address counts.
+func public(a netip.Addr) bool {
+	in := func(ranges ...string) bool {
+		return slices.ContainsFunc(ranges, func(r string) bool { return netip.MustParsePrefix(r).Contains(a) })
+	}
+	a = a.Unmap()
+	switch b := a.As16(); {
+	case in("64:ff9b::/96"): // NAT64
+		a = netip.AddrFrom4([4]byte(b[12:]))
+	case in("2002::/16"): // 6to4
+		a = netip.AddrFrom4([4]byte(b[2:6]))
+	}
+	if !a.IsGlobalUnicast() || a.IsPrivate() {
+		return false
+	}
+	if a.Is6() {
+		// Not the protocols (also Teredo) and the documentation.
+		return in("2000::/3") && !in("2001::/23", "2001:db8::/32", "3fff::/20")
+	}
+	// Carrier NAT and Tailscale, then the protocols, the documentation, the tests and the reserved range.
+	return !in("0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24",
+		"198.18.0.0/15", "240.0.0.0/4")
 }

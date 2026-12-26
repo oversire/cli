@@ -15,7 +15,7 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/events"
-	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"

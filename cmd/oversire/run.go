@@ -15,7 +15,7 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/internal/adapter/hub"
 	"github.com/oversire/cli/internal/adapter/orca"
 	"github.com/oversire/cli/internal/code/wtgroup"
 	"github.com/oversire/cli/internal/core/config"

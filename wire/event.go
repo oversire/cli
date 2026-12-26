@@ -25,16 +25,8 @@ import (
 type (
 	ProviderEvent = vendors.ProviderEvent
 	EventSummary  = vendors.EventSummary
+	EventsPage    = vendors.EventsPage
 )
-
-// EventsPage is the answer of GET /v1/events?after=<seq>.
-type EventsPage struct {
-	Events    []ProviderEvent `json:"events"`
-	Head      int64           `json:"head"`
-	Next      int64           `json:"next"`
-	More      bool            `json:"more"`
-	Truncated bool            `json:"truncated"`
-}
 
 // ActorType says who did it (event.json).
 type ActorType = event.ActorType

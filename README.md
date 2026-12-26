@@ -2103,7 +2103,6 @@ The layout:
 |---|---|
 | `cmd/oversire` | The commands. |
 | `wire` | The Go types of the wire contract. |
-| `hub` | The WebSocket client and the journal of finished orders. |
 | `ask` | The summary of a session and the questions about it (`/v1/sessions/{id}/summary` and `/about`). |
 | `digest` | The transcript readers that make a `SessionDigest`. |
 | `store` | The home store: the op log in SQLite and the `/v1/store/ops` routes. |
@@ -2146,6 +2145,7 @@ The layout:
 | `internal/adapter/aiapi` | The calls with the API key, in the OpenAI and the Anthropic format. |
 | `internal/adapter/adaptertest` | The replay, the fixed answers and the suites of a code host and a CI. Only tests use it. |
 | `internal/adapter/peer` | The HTTP call to the daemon of a different machine. |
+| `internal/adapter/hub` | The calls to the cloud hub: the WebSocket client of a runner, the journal of finished orders, the hints of the home and the pairing. |
 | `internal/adapter/plane` | The Plane adapter of the tracker layer. Each of its calls goes through the call gate. |
 | `internal/adapter/visor` | The runtime `oversire`: agent sessions with no Orca, on agent-visor. |
 | `internal/adapter/zaiquota` | The plan quota of a z.ai GLM Coding Plan key. |

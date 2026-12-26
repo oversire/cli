@@ -167,8 +167,7 @@ func (b *Book) Sync(ctx context.Context) {
 		if !keyRE.MatchString(key) || ctx.Err() != nil {
 			continue
 		}
-		b.o.Fetcher.Trust(b.o.Hosts(p.Ref))
-		got, tried := b.syncProject(ctx, key, b.sources(key, p, s.Project(key)))
+		got, tried := b.syncProject(ctx, key, b.o.Hosts(p.Ref), b.sources(key, p, s.Project(key)))
 		changed, fetched = changed || got, fetched || tried
 	}
 	if fetched {
@@ -186,7 +185,7 @@ func (b *Book) Sync(ctx context.Context) {
 
 // syncProject gets the remote sources of one project until one has an image. changed tells that it got an image,
 // fetched that it tried to get one.
-func (b *Book) syncProject(ctx context.Context, key string, sources []source) (changed, fetched bool) {
+func (b *Book) syncProject(ctx context.Context, key string, hosts []string, sources []source) (changed, fetched bool) {
 	for _, src := range sources {
 		if src.kind == uploadSource {
 			if _, err := os.Stat(b.uploadPath(key)); err == nil {
@@ -212,7 +211,7 @@ func (b *Book) syncProject(ctx context.Context, key string, sources []source) (c
 			continue
 		}
 		fetched = true
-		if err := b.fetch(ctx, src); err != nil {
+		if err := b.fetch(ctx, src, hosts); err != nil {
 			b.o.Log.DebugContext(ctx, "project icon", "project", key, "kind", string(src.kind), "err", err)
 			if missing == nil {
 				break // the old image stays
@@ -224,15 +223,15 @@ func (b *Book) syncProject(ctx context.Context, key string, sources []source) (c
 	return false, fetched
 }
 
-// fetch gets one remote image and keeps it when it changed.
-func (b *Book) fetch(ctx context.Context, s source) error {
+// fetch gets one remote image and keeps it when it changed. An image of the tracker can be on its hosts.
+func (b *Book) fetch(ctx context.Context, s source, hosts []string) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var raw []byte
 	var err error
 	switch s.kind {
 	case imageSource:
-		raw, err = b.o.Fetcher.Fetch(ctx, s.value)
+		raw, err = b.o.Fetcher.Fetch(ctx, s.value, hosts)
 	case orgSource:
 		var user struct {
 			Avatar string `json:"avatar_url"`
@@ -245,7 +244,7 @@ func (b *Book) fetch(ctx context.Context, s source) error {
 			q := u.Query()
 			q.Set("s", "128")
 			u.RawQuery = q.Encode()
-			raw, err = b.o.Fetcher.Fetch(ctx, u.String())
+			raw, err = b.o.Fetcher.Fetch(ctx, u.String(), nil)
 		}
 	case repoSource:
 		// The logo files of a repo. SVG files can hold script, so they are not read.
