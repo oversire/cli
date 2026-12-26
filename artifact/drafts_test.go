@@ -1,4 +1,4 @@
-package artifact
+package artifact_test
 
 import (
 	"bufio"
@@ -19,6 +19,7 @@ import (
 	"github.com/trebi-ai/trebi-artifacts/dirstore"
 	"github.com/trebi-ai/trebi-artifacts/elements"
 
+	"github.com/oversire/cli/artifact"
 	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/core/event"
 	webserver "github.com/oversire/cli/internal/server"
@@ -171,7 +172,7 @@ func TestPutDraftCanvasNotReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	cap := strings.TrimSuffix(strings.TrimPrefix(l.HostURL, "/h/"), "/")
-	web := NewRoutes(e.svc).Web()
+	web := artifact.NewRoutes(e.svc).Web()
 	for path, want := range map[string]int{"/a/" + cap + "/canvas.json": 200, "/a/" + cap + "/b.html": 404} {
 		w := httptest.NewRecorder()
 		web.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
@@ -269,7 +270,7 @@ func TestStableLinkFollowsDraft(t *testing.T) {
 	}
 }
 
-func rec(t *testing.T, e *env, out art.ArtifactCreated) Record {
+func rec(t *testing.T, e *env, out art.ArtifactCreated) artifact.Record {
 	t.Helper()
 	r, ok := e.svc.Book().Get(out.Artifact.ID)
 	if !ok {
@@ -288,7 +289,7 @@ func TestLiveCapLastsTwelveHours(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ds := NewDraftStore(store, filepath.Join(e.root, "drafts"), nil)
+	ds := artifact.NewDraftStore(store, filepath.Join(e.root, "drafts"), nil)
 	ds.SetStoreDir(filepath.Join(e.root, "store"))
 	key, err := artifacts.LoadLinkKey(filepath.Join(e.root, "link.key"))
 	if err != nil {
@@ -342,7 +343,7 @@ func (s *sseReader) next(t *testing.T) (string, string) {
 // server close at the end of the test.
 func openStream(t *testing.T, e *env, path string) *sseReader {
 	t.Helper()
-	srv := httptest.NewServer(NewRoutes(e.svc).Web())
+	srv := httptest.NewServer(artifact.NewRoutes(e.svc).Web())
 	t.Cleanup(srv.Close)
 	res, err := http.Get(srv.URL + path)
 	if err != nil {
@@ -390,7 +391,7 @@ func TestWatcherStopsWithoutClients(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newArtifact(t, e, "stop")
 	token := rec(t, e, out).LinkToken
-	srv := httptest.NewServer(NewRoutes(e.svc).Web())
+	srv := httptest.NewServer(artifact.NewRoutes(e.svc).Web())
 	defer srv.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/artifacts/"+token+"/events", nil)
@@ -422,7 +423,7 @@ func TestDraftFrameThrottle(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newArtifact(t, e, "throttle")
 	token := rec(t, e, out).LinkToken
-	srv := httptest.NewServer(NewRoutes(e.svc).Web())
+	srv := httptest.NewServer(artifact.NewRoutes(e.svc).Web())
 	defer srv.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -462,7 +463,7 @@ func TestDraftCommentsOff(t *testing.T) {
 func TestRowLiveIsStableLink(t *testing.T) {
 	e := newEnv(t, 0)
 	// A record with no draft folder has no live link.
-	if err := e.svc.Book().Put(Record{ID: "orphan-7k2q", Name: "orphan", Target: "mac", UpdatedAt: time.Now().UTC(), LinkToken: "t"}); err != nil {
+	if err := e.svc.Book().Put(artifact.Record{ID: "orphan-7k2q", Name: "orphan", Target: "mac", UpdatedAt: time.Now().UTC(), LinkToken: "t"}); err != nil {
 		t.Fatal(err)
 	}
 	orphan, err := e.svc.Detail("orphan")
@@ -477,7 +478,7 @@ func TestRowLiveIsStableLink(t *testing.T) {
 	}
 	draftWrite(t, out.Draft, "index.html", plainHTML)
 	e.put(art.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
-	if got := e.svc.List(Filter{}).Artifacts; len(got) != 2 || got[0].ID != out.Artifact.ID || got[0].Live != stable || got[0].Local != stable {
+	if got := e.svc.List(artifact.Filter{}).Artifacts; len(got) != 2 || got[0].ID != out.Artifact.ID || got[0].Live != stable || got[0].Local != stable {
 		t.Fatalf("rows %+v", got)
 	}
 }
@@ -647,7 +648,7 @@ func TestSnapshotRefuses(t *testing.T) {
 	plain := newArtifact(t, e, "snap-plain")
 	draftWrite(t, plain.Draft, "a.txt", "not a bundle")
 	draftWrite(t, plain.Draft, "b.txt", "two files and no entry")
-	if err := e.svc.Book().Put(Record{ID: "nodraft-7k2q", Name: "nodraft", Target: "mac", UpdatedAt: time.Now().UTC(), LinkToken: "nodraft-token"}); err != nil {
+	if err := e.svc.Book().Put(artifact.Record{ID: "nodraft-7k2q", Name: "nodraft", Target: "mac", UpdatedAt: time.Now().UTC(), LinkToken: "nodraft-token"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct{ name, ref, message string }{
@@ -776,7 +777,7 @@ func TestStateRoute(t *testing.T) {
 	token := rec(t, e, out).LinkToken
 	get := func(tok string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		NewRoutes(e.svc).Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+tok+"/state", nil))
+		artifact.NewRoutes(e.svc).Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+tok+"/state", nil))
 		return w
 	}
 	if w := get(token); w.Code != 200 || w.Body.String() != `{"waiting":true}` || w.Header().Get("Cache-Control") != "no-store" {
@@ -888,7 +889,7 @@ func TestDraftStoreAssetFallback(t *testing.T) {
 	if _, err := store.Put(context.Background(), "checklist", os.DirFS(vdir)); err != nil {
 		t.Fatal(err)
 	}
-	ds := NewDraftStore(store, filepath.Join(root, "drafts"), nil)
+	ds := artifact.NewDraftStore(store, filepath.Join(root, "drafts"), nil)
 	ds.SetAssets(filepath.Join(root, "pagedata"))
 	ctx := context.Background()
 	for _, c := range []struct{ id, want string }{{"checklist", "the file of the version"}, {"checklist@draft", string(pngBytes)}} {

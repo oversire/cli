@@ -1,4 +1,4 @@
-package artifact
+package artifact_test
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
+	"github.com/oversire/cli/artifact"
 	agentdef "github.com/oversire/cli/internal/agent"
 	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/core/app"
@@ -21,14 +22,14 @@ import (
 )
 
 func TestClaudeSlug(t *testing.T) {
-	if s, err := ClaudeSlug("https://claude.ai/artifact/S3tD"); err != nil || s != "S3tD" {
+	if s, err := artifact.ClaudeSlug("https://claude.ai/artifact/S3tD"); err != nil || s != "S3tD" {
 		t.Fatalf("%q %v", s, err)
 	}
-	if s, err := ClaudeSlug("https://claude.ai/code/artifact/9f2c1a"); err != nil || s != "9f2c1a" {
+	if s, err := artifact.ClaudeSlug("https://claude.ai/code/artifact/9f2c1a"); err != nil || s != "9f2c1a" {
 		t.Fatalf("%q %v", s, err)
 	}
 	for _, link := range []string{"https://example.com/artifact/x", "https://claude.ai/public/x", "not a link", ""} {
-		if _, err := ClaudeSlug(link); err == nil || !strings.Contains(err.Error(), "is not a claude.ai artifact link.") {
+		if _, err := artifact.ClaudeSlug(link); err == nil || !strings.Contains(err.Error(), "is not a claude.ai artifact link.") {
 			t.Errorf("%q: %v", link, err)
 		}
 	}
@@ -310,7 +311,7 @@ func TestNormalizeDesign(t *testing.T) {
 		t.Fatal(err)
 	}
 	designInbox(t, dir)
-	design, warnings, err := NormalizeDesign(dir)
+	design, warnings, err := artifact.NormalizeDesign(dir)
 	if err != nil || !design {
 		t.Fatalf("%v design=%v warnings=%v", err, design, warnings)
 	}
@@ -352,7 +353,7 @@ func TestNormalizeDesign(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(other, "index.html"), []byte(plainHTML), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if design, _, err := NormalizeDesign(other); err != nil || design {
+	if design, _, err := artifact.NormalizeDesign(other); err != nil || design {
 		t.Fatalf("a plain page: %v %v", design, err)
 	}
 	if entries, _ := os.ReadDir(other); len(entries) != 1 {
@@ -373,7 +374,7 @@ func TestNormalizeDesignRefusesEscape(t *testing.T) {
 	if err := os.Symlink(filepath.Join(dir, "..", ".."), link); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := NormalizeDesign(dir)
+	_, _, err := artifact.NormalizeDesign(dir)
 	if !app.Invalid.Of(err) || !strings.Contains(err.Error(), "link") {
 		t.Fatalf("a link: %v", err)
 	}
@@ -384,7 +385,7 @@ func TestNormalizeDesignRefusesEscape(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "canvas.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = NormalizeDesign(dir)
+	_, _, err = artifact.NormalizeDesign(dir)
 	if !app.Invalid.Of(err) || !strings.Contains(err.Error(), "exists already") {
 		t.Fatalf("a name that exists: %v", err)
 	}

@@ -1,4 +1,4 @@
-package artifact
+package artifact_test
 
 import (
 	"context"
@@ -8,12 +8,13 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
+	"github.com/oversire/cli/artifact"
 	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/core/event"
 )
 
 // agent is an agent that answers a comment from the CLI.
-var agent = Actor{Type: event.ActorAgent, Name: "claude", Via: "cli"}
+var agent = artifact.Actor{Type: event.ActorAgent, Name: "claude", Via: "cli"}
 
 // cta is the anchor of the comment tests: the element with the data-oid cta-start.
 var cta = artifacts.Anchor{Element: &artifacts.ElementAnchor{OID: "cta-start", Tag: "button", Text: "Get started"}}

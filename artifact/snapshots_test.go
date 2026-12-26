@@ -1,4 +1,4 @@
-package artifact
+package artifact_test
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
+	"github.com/oversire/cli/artifact"
 	art "github.com/oversire/cli/internal/artifact"
 )
 
@@ -40,7 +41,7 @@ func (e *env) loader() func(*http.Request) *httptest.ResponseRecorder {
 	return func(r *http.Request) *httptest.ResponseRecorder {
 		r.RemoteAddr = "127.0.0.1:5000"
 		w := httptest.NewRecorder()
-		NewRoutes(e.svc).Web().ServeHTTP(w, r)
+		artifact.NewRoutes(e.svc).Web().ServeHTTP(w, r)
 		return w
 	}
 }
@@ -103,7 +104,7 @@ func TestSnapshotRoute(t *testing.T) {
 		r := httptest.NewRequest(http.MethodGet, "/artifact-snapshots/"+key, nil)
 		r.RemoteAddr = addr
 		w := httptest.NewRecorder()
-		NewRoutes(e.svc).Web().ServeHTTP(w, r)
+		artifact.NewRoutes(e.svc).Web().ServeHTTP(w, r)
 		return w
 	}
 	for _, addr := range []string{"100.64.0.2:5000", "[fd7a::1]:5000", ""} {

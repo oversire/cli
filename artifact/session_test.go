@@ -1,4 +1,4 @@
-package artifact
+package artifact_test
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/artifact"
 	agentdef "github.com/oversire/cli/internal/agent"
 	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/core/app"
@@ -52,7 +53,7 @@ func claudeCaller(hs string) *session.MergeCaller {
 }
 
 // you is a person that calls the daemon through the CLI.
-var you = Actor{Type: event.ActorHuman, Name: "you", Via: "cli"}
+var you = artifact.Actor{Type: event.ActorHuman, Name: "you", Via: "cli"}
 
 // TestLinkStateRules: a table of book entries gives the state of a link and its reason. The
 // state comes from the book, and a link to a session that the book does not see keeps its name.
@@ -91,7 +92,7 @@ func TestLinkStateRules(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, 0)
 			hs := fmt.Sprintf("h%d", i)
-			var link *SessionLink
+			var link *artifact.SessionLink
 			switch {
 			case tc.runtime != "":
 				id := "s:" + hs
@@ -99,9 +100,9 @@ func TestLinkStateRules(t *testing.T) {
 				if tc.edit != nil {
 					tc.edit(e, id)
 				}
-				link = &SessionLink{Session: id, HarnessSession: hs, By: "claude", Cause: "put"}
+				link = &artifact.SessionLink{Session: id, HarnessSession: hs, By: "claude", Cause: "put"}
 			case tc.want == art.ArtifactSessionBroken:
-				link = &SessionLink{HarnessSession: hs, Harness: "claude", Title: "Gone", By: "claude", Cause: "put"}
+				link = &artifact.SessionLink{HarnessSession: hs, Harness: "claude", Title: "Gone", By: "claude", Cause: "put"}
 			}
 			got := e.svc.Links().View("a", link)
 			if got.State != tc.want || got.Reason != tc.wantText {
@@ -178,19 +179,19 @@ func TestAutoLink(t *testing.T) {
 		session string               // the book id of the link after it
 		events  int
 		history int
-		check   func(t *testing.T, e *env, note *art.ArtifactLinkNote, rec Record)
+		check   func(t *testing.T, e *env, note *art.ArtifactLinkNote, rec artifact.Record)
 	}{
 		{"first put links", nil, "", claudeCaller("h1"), art.ArtifactLinkLinked, "pane-1", 1, 0,
-			func(t *testing.T, e *env, note *art.ArtifactLinkNote, rec Record) {
+			func(t *testing.T, e *env, note *art.ArtifactLinkNote, rec artifact.Record) {
 				if note.Link.State != art.ArtifactSessionLive || rec.Session.Cause != "put" || rec.Session.Version != 1 || rec.Session.By != "claude" ||
-					e.svc.List(Filter{}).Artifacts[0].Session.State != art.ArtifactSessionLive {
+					e.svc.List(artifact.Filter{}).Artifacts[0].Session.State != art.ArtifactSessionLive {
 					t.Fatalf("note %+v link %+v", note, rec.Session)
 				}
 			}},
 		{"same session", claudeCaller("h1"), "", claudeCaller("h1"), art.ArtifactLinkSame, "pane-1", 1, 0, nil},
 		{"another running session", claudeCaller("h1"), "", claudeCaller("h3"), art.ArtifactLinkOther, "pane-1", 1, 0, nil},
 		{"broken link", claudeCaller("h1"), "pane-1", claudeCaller("h3"), art.ArtifactLinkLinked, "pane-3", 2, 1,
-			func(t *testing.T, e *env, note *art.ArtifactLinkNote, rec Record) {
+			func(t *testing.T, e *env, note *art.ArtifactLinkNote, rec artifact.Record) {
 				if rec.Links[0].Session != "pane-1" || rec.Links[0].Until == nil || rec.Session.Version != 2 {
 					t.Fatalf("history %+v link %+v", rec.Links, rec.Session)
 				}
@@ -198,14 +199,14 @@ func TestAutoLink(t *testing.T) {
 		{"no caller", nil, "", nil, "", "", 0, 0, nil},
 		{"codex caller", nil, "", &session.MergeCaller{HarnessSession: "cx", Harness: "codex"}, art.ArtifactLinkNone, "", 0, 0, nil},
 		{"session unknown to the book", nil, "", claudeCaller("h9"), art.ArtifactLinkLinked, "", 1, 0,
-			func(t *testing.T, e *env, note *art.ArtifactLinkNote, rec Record) {
+			func(t *testing.T, e *env, note *art.ArtifactLinkNote, rec artifact.Record) {
 				if rec.Session.HarnessSession != "h9" || rec.Session.Harness != "claude" || note.Link.State != art.ArtifactSessionBroken ||
 					note.Link.Session.ID != "h9" {
 					t.Fatalf("note %+v link %+v", note, rec.Session)
 				}
 			}},
 		{"opencode in two entries", nil, "", opencode, art.ArtifactLinkLinked, "pane-oc", 1, 0,
-			func(t *testing.T, e *env, note *art.ArtifactLinkNote, rec Record) {
+			func(t *testing.T, e *env, note *art.ArtifactLinkNote, rec artifact.Record) {
 				if rec.Session.Harness != "opencode2" {
 					t.Fatalf("link %+v", rec.Session)
 				}
@@ -363,7 +364,7 @@ func TestSetSessionClear(t *testing.T) {
 	e.bookSession("cli:h1", agentdef.RuntimeCLI, "claude", "h1", session.PhaseWorking, "", 0)
 	e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Tickets: []string{"ACME-142"}, Caller: claudeCaller("h1")})
 	e.bookSession("cli:h2", agentdef.RuntimeCLI, "claude", "h2", session.PhaseWorking, "", 10)
-	page, err := e.svc.SetLink(context.Background(), "ui-preview", art.ArtifactSessionSet{Clear: true}, Actor{Type: event.ActorHuman, Name: "browser", Via: "web"}, "web")
+	page, err := e.svc.SetLink(context.Background(), "ui-preview", art.ArtifactSessionSet{Clear: true}, artifact.Actor{Type: event.ActorHuman, Name: "browser", Via: "web"}, "web")
 	if err != nil || page.Link.State != art.ArtifactSessionNone || len(page.History) != 1 || page.History[0].Until == nil ||
 		page.History[0].Cause != "put" || page.History[0].Session.HarnessSession != "h1" || len(page.Sessions) != 2 {
 		t.Fatalf("%v page %+v", err, page)
@@ -434,7 +435,7 @@ func TestRowCarriesTheLink(t *testing.T) {
 	e := newEnv(t, 0)
 	e.bookSession("pane-1", agentdef.RuntimeOrca, "claude", "h1", session.PhaseDone, session.ReasonTurnEnd, 0)
 	e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Caller: claudeCaller("h1")})
-	rows := e.svc.List(Filter{}).Artifacts
+	rows := e.svc.List(artifact.Filter{}).Artifacts
 	det, err := e.svc.Detail("ui-preview")
 	if err != nil || len(rows) != 1 || rows[0].Session == nil || rows[0].Session.State != art.ArtifactSessionLive ||
 		rows[0].Session.Session.ID != "pane-1" || det.Artifact.Session == nil || det.Artifact.Session.State != art.ArtifactSessionLive {
@@ -446,7 +447,7 @@ func TestRowCarriesTheLink(t *testing.T) {
 	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	b, err := OpenBook(path)
+	b, err := artifact.OpenBook(path)
 	if err != nil {
 		t.Fatal(err)
 	}

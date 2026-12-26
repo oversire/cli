@@ -1,4 +1,4 @@
-package artifact
+package artifact_test
 
 import (
 	"context"

@@ -1,4 +1,4 @@
-package artifact
+package artifact_test
 
 import (
 	"bytes"
@@ -19,6 +19,7 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
+	"github.com/oversire/cli/artifact"
 	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
@@ -102,7 +103,7 @@ func (e *env) renderer() *fakeRenderer {
 
 // docFiles is a doc bundle, canvasFiles a canvas with one board, pageFiles a plain page.
 // human is a person who exports from the CLI; nobody is an actor with no field, for the tests that read no row.
-var human = Actor{Type: event.ActorHuman, Name: "you", Via: "cli"}
+var human = artifact.Actor{Type: event.ActorHuman, Name: "you", Via: "cli"}
 
 var (
 	docFiles    = map[string]string{"trebi.json": `{"type":"doc"}`, "doc.md": "# Notes\n\nHello *world*.\n"}
@@ -111,7 +112,7 @@ var (
 )
 
 // putPage stores a page version and gives its record.
-func putPage(t *testing.T, e *env, name string) Record {
+func putPage(t *testing.T, e *env, name string) artifact.Record {
 	t.Helper()
 	e.put(art.ArtifactPut{Dir: bundle(t, pageFiles), Name: name, Tickets: []string{"ACME-142"}})
 	rec, _ := e.svc.Book().ByName(name)
@@ -124,7 +125,7 @@ func TestExportPagePDF(t *testing.T) {
 	e := newEnv(t, 0)
 	r := e.renderer()
 	putPage(t, e, "ui-preview")
-	file, err := e.svc.Export(context.Background(), "ui-preview", art.ArtifactExport{Format: art.ArtifactExportPDF}, Actor{Type: event.ActorHuman, Name: "you", Via: "cli"})
+	file, err := e.svc.Export(context.Background(), "ui-preview", art.ArtifactExport{Format: art.ArtifactExportPDF}, artifact.Actor{Type: event.ActorHuman, Name: "you", Via: "cli"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +161,7 @@ func TestExportVersionAndRef(t *testing.T) {
 	e.put(art.ArtifactPut{Dir: bundle(t, pageFiles), Name: "two"})
 	r, _ := e.svc.Book().ByName("two")
 	e.put(art.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>two</p>"}), ID: r.ID})
-	file, err := e.svc.Export(context.Background(), "two", art.ArtifactExport{Format: art.ArtifactExportPNG, Version: 1}, Actor{Type: event.ActorHuman, Name: "you", Via: "cli"})
+	file, err := e.svc.Export(context.Background(), "two", art.ArtifactExport{Format: art.ArtifactExportPNG, Version: 1}, artifact.Actor{Type: event.ActorHuman, Name: "you", Via: "cli"})
 	if err != nil || file.Name != "two-v1.png" || file.MIME != "image/png" {
 		t.Fatalf("%v %+v", err, file)
 	}
@@ -187,7 +188,7 @@ func TestExportDraft(t *testing.T) {
 	out := newArtifact(t, e, "draft-notes")
 	draftWrite(t, out.Draft, "trebi.json", docFiles["trebi.json"])
 	draftWrite(t, out.Draft, "doc.md", docFiles["doc.md"])
-	file, err := e.svc.Export(context.Background(), "draft-notes", art.ArtifactExport{Format: art.ArtifactExportMD, Draft: true}, Actor{Type: event.ActorHuman, Name: "browser", Via: "web"})
+	file, err := e.svc.Export(context.Background(), "draft-notes", art.ArtifactExport{Format: art.ArtifactExportMD, Draft: true}, artifact.Actor{Type: event.ActorHuman, Name: "browser", Via: "web"})
 	if err != nil || file.Name != "draft-notes-draft.md" || string(file.Body) != docFiles["doc.md"] {
 		t.Fatalf("%v %+v %q", err, file, file.Body)
 	}
@@ -346,7 +347,7 @@ func TestWebExportRoute(t *testing.T) {
 	token := r.LinkToken
 	get := func(path string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		NewRoutes(e.svc).Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		artifact.NewRoutes(e.svc).Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 		return w
 	}
 	w := get("/artifacts/" + token + "/export?format=md&v=1")

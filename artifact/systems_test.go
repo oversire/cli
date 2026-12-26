@@ -1,4 +1,4 @@
-package artifact
+package artifact_test
 
 import (
 	"context"
@@ -13,13 +13,14 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
+	"github.com/oversire/cli/artifact"
 	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 )
 
 // designSystem makes a design system with one saved version, from the starter.
-func designSystem(t *testing.T, e *env, name string) Record {
+func designSystem(t *testing.T, e *env, name string) artifact.Record {
 	t.Helper()
 	out, err := e.svc.New(context.Background(), art.ArtifactNew{Name: name, Kind: "design-system", Agent: "claude"})
 	if err != nil {
@@ -48,9 +49,9 @@ func systemFiles(t *testing.T, dir string) []string {
 }
 
 // sortedSystemFiles gives the files of a system in the order of a folder listing.
-func sortedSystemFiles() []string { return slices.Sorted(slices.Values(SystemFiles())) }
+func sortedSystemFiles() []string { return slices.Sorted(slices.Values(artifact.SystemFiles())) }
 
-func canvasSystems(t *testing.T, draft string) (map[string]json.RawMessage, []CanvasSystem) {
+func canvasSystems(t *testing.T, draft string) (map[string]json.RawMessage, []artifact.CanvasSystem) {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(draft, "canvas.json"))
 	if err != nil {
@@ -60,7 +61,7 @@ func canvasSystems(t *testing.T, draft string) (map[string]json.RawMessage, []Ca
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatal(err)
 	}
-	var systems []CanvasSystem
+	var systems []artifact.CanvasSystem
 	if d, ok := doc["designSystems"]; ok {
 		if err := json.Unmarshal(d, &systems); err != nil {
 			t.Fatal(err)
@@ -71,7 +72,7 @@ func canvasSystems(t *testing.T, draft string) (map[string]json.RawMessage, []Ca
 
 func TestScaffoldSystemPassesCheckSystem(t *testing.T) {
 	dir := scaffoldDir(t, "design-system", "ACME")
-	if errs := CheckSystem(os.DirFS(dir)); len(errs) != 0 {
+	if errs := artifact.CheckSystem(os.DirFS(dir)); len(errs) != 0 {
 		t.Fatalf("CheckSystem: %v", errs)
 	}
 	rep, err := artifacts.Check(context.Background(), os.DirFS(dir), artifacts.CheckOptions{})
@@ -82,16 +83,16 @@ func TestScaffoldSystemPassesCheckSystem(t *testing.T) {
 		t.Fatalf("report %+v", rep)
 	}
 	// Each missing file is one failure that names the file.
-	for _, name := range SystemFiles() {
+	for _, name := range artifact.SystemFiles() {
 		if err := os.Remove(filepath.Join(dir, name)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if errs := CheckSystem(os.DirFS(dir)); len(errs) != 3 {
+	if errs := artifact.CheckSystem(os.DirFS(dir)); len(errs) != 3 {
 		t.Fatalf("CheckSystem: %v", errs)
 	}
-	for _, e := range CheckSystem(os.DirFS(dir)) {
-		if !slices.Contains(SystemFiles(), e.Field) || !strings.Contains(e.Message, "missing") {
+	for _, e := range artifact.CheckSystem(os.DirFS(dir)) {
+		if !slices.Contains(artifact.SystemFiles(), e.Field) || !strings.Contains(e.Message, "missing") {
 			t.Errorf("%+v", e)
 		}
 	}
@@ -99,7 +100,7 @@ func TestScaffoldSystemPassesCheckSystem(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "tokens.json"), []byte(`[1]`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if errs := CheckSystem(os.DirFS(dir)); len(errs) != 1 || errs[0].Field != "tokens.json" || !strings.Contains(errs[0].Message, "JSON object") {
+	if errs := artifact.CheckSystem(os.DirFS(dir)); len(errs) != 1 || errs[0].Field != "tokens.json" || !strings.Contains(errs[0].Message, "JSON object") {
 		t.Fatalf("CheckSystem: %v", errs)
 	}
 }
@@ -162,7 +163,7 @@ func TestInstallCopiesAndMergesCanvas(t *testing.T) {
 	if err := json.Unmarshal(doc["pages"], &pages); err != nil || len(pages) != 1 || pages["a.html"] == nil {
 		t.Fatalf("canvas.json lost pages: %s %v", doc["pages"], err)
 	}
-	if len(systems) != 1 || systems[0] != (CanvasSystem{ID: sys.ID, Name: "acme-ds", Version: 1, Folder: "ds/acme-ds"}) {
+	if len(systems) != 1 || systems[0] != (artifact.CanvasSystem{ID: sys.ID, Name: "acme-ds", Version: 1, Folder: "ds/acme-ds"}) {
 		t.Fatalf("designSystems %+v", systems)
 	}
 	if !slices.Equal(row.Systems, []string{sys.ID}) {
@@ -256,7 +257,7 @@ func TestInstallRefusesNonSystem(t *testing.T) {
 func TestInstallRefusesNinth(t *testing.T) {
 	e := newEnv(t, 0)
 	canvas := newArtifact(t, e, "flow")
-	var first Record
+	var first artifact.Record
 	for i := range 8 {
 		sys := designSystem(t, e, "ds-"+string(rune('a'+i)))
 		if i == 0 {
@@ -366,7 +367,7 @@ func TestListByKind(t *testing.T) {
 	draftWrite(t, pg.Draft, "index.html", plainHTML)
 	e.put(art.ArtifactPut{ID: pg.Artifact.ID, Agent: "claude"})
 	mux := http.NewServeMux()
-	for _, rt := range NewRoutes(e.svc).Routes() {
+	for _, rt := range artifact.NewRoutes(e.svc).Routes() {
 		mux.Handle(rt.Pattern, rt.Handle)
 	}
 	var page art.ArtifactsPage

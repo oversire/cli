@@ -1,4 +1,4 @@
-package artifact
+package artifact_test
 
 import (
 	"os"
@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/artifact"
 	art "github.com/oversire/cli/internal/artifact"
 )
 
@@ -53,10 +54,10 @@ func TestTimelineCountsChangedFiles(t *testing.T) {
 // are newest first with their label.
 func TestTimelineWithoutDraft(t *testing.T) {
 	e := newEnv(t, 0)
-	tl := e.svc.Timeline(Record{ID: "pulled-7k2q", Name: "pulled", Versions: []art.ArtifactVersion{
-		{N: 1, By: "claude"}, {N: 2, By: "you", Label: SnapshotLabel},
+	tl := e.svc.Timeline(artifact.Record{ID: "pulled-7k2q", Name: "pulled", Versions: []art.ArtifactVersion{
+		{N: 1, By: "claude"}, {N: 2, By: "you", Label: artifact.SnapshotLabel},
 	}})
-	if tl.Changed != 0 || tl.Progress() || len(tl.Versions) != 2 || tl.Versions[0].N != 2 || tl.Versions[0].Label != SnapshotLabel || tl.Versions[1].N != 1 {
+	if tl.Changed != 0 || tl.Progress() || len(tl.Versions) != 2 || tl.Versions[0].N != 2 || tl.Versions[0].Label != artifact.SnapshotLabel || tl.Versions[1].N != 1 {
 		t.Fatalf("timeline %+v", tl)
 	}
 }
@@ -107,10 +108,10 @@ func TestTreeSumsKeepSavedSums(t *testing.T) {
 func TestDiffSums(t *testing.T) {
 	a := map[string]string{"a": "1", "b": "2", "c": "3"}
 	b := map[string]string{"a": "1", "b": "9", "d": "4"}
-	if got := DiffSums(a, b); strings.Join(got, ",") != "b,c,d" {
+	if got := artifact.DiffSums(a, b); strings.Join(got, ",") != "b,c,d" {
 		t.Fatalf("diff %q", got)
 	}
-	if got := DiffSums(a, a); len(got) != 0 {
+	if got := artifact.DiffSums(a, a); len(got) != 0 {
 		t.Fatalf("equal trees give %q", got)
 	}
 }

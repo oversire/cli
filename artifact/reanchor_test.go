@@ -1,4 +1,4 @@
-package artifact
+package artifact_test
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
+	"github.com/oversire/cli/artifact"
 	art "github.com/oversire/cli/internal/artifact"
 )
 
@@ -69,7 +70,7 @@ func TestReanchorSync(t *testing.T) {
 	ctx := context.Background()
 	files := map[int]string{1: pageV1, 2: pageV2, 3: pageV3}
 	var notified []string
-	r := NewReanchorer(c, func(_ string, n int) fs.FS {
+	r := artifact.NewReanchorer(c, func(_ string, n int) fs.FS {
 		if html, ok := files[n]; ok {
 			return os.DirFS(bundle(t, map[string]string{"index.html": html}))
 		}
@@ -122,7 +123,7 @@ func TestReanchorKickSerial(t *testing.T) {
 	// The first read of a version holds the first run until the kicks came in.
 	gate, reads, runs := make(chan struct{}), &atomic.Int32{}, &atomic.Int32{}
 	page := os.DirFS(bundle(t, map[string]string{"index.html": pageV2}))
-	r := NewReanchorer(c, func(string, int) fs.FS {
+	r := artifact.NewReanchorer(c, func(string, int) fs.FS {
 		if reads.Add(1) == 1 {
 			<-gate
 		}

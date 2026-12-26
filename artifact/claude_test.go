@@ -1,4 +1,4 @@
-package artifact
+package artifact_test
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/artifact"
 	agentdef "github.com/oversire/cli/internal/agent"
 	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/core/app"
@@ -43,18 +44,18 @@ func TestCheckVerdicts(t *testing.T) {
 	lookup := fakeAccounts{"h1": "btd", "h2": "personal"}
 	cases := []struct {
 		name, want, session string
-		lookup              AccountLookup
-		verdict             Verdict
+		lookup              artifact.AccountLookup
+		verdict             artifact.Verdict
 		account             string
 	}{
-		{"match", "btd", "h1", lookup, VerdictMatch, "btd"},
-		{"mismatch", "btd", "h2", lookup, VerdictMismatch, "personal"},
-		{"unknown", "btd", "h9", lookup, VerdictUnknown, ""},
-		{"no lookup", "btd", "h1", nil, VerdictUnknown, ""},
-		{"no session", "btd", "", lookup, VerdictNoSession, ""},
+		{"match", "btd", "h1", lookup, artifact.VerdictMatch, "btd"},
+		{"mismatch", "btd", "h2", lookup, artifact.VerdictMismatch, "personal"},
+		{"unknown", "btd", "h9", lookup, artifact.VerdictUnknown, ""},
+		{"no lookup", "btd", "h1", nil, artifact.VerdictUnknown, ""},
+		{"no session", "btd", "", lookup, artifact.VerdictNoSession, ""},
 	}
 	for _, c := range cases {
-		verdict, account := Check(c.want, c.session, c.lookup)
+		verdict, account := artifact.Check(c.want, c.session, c.lookup)
 		if verdict != c.verdict || account != c.account {
 			t.Errorf("%s: verdict %v account %q", c.name, verdict, account)
 		}
@@ -373,7 +374,7 @@ func TestSharedRefusesAgent(t *testing.T) {
 	e := newEnv(t, 0)
 	e.svc.SetAccounts(fakeAccounts{"h1": "btd"})
 	e.put(art.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude:btd", Session: "h1"})
-	if _, err := e.svc.Shared("ui-preview", "claude s1"); !errors.Is(err, ErrAgentShare) {
+	if _, err := e.svc.Shared("ui-preview", "claude s1"); !errors.Is(err, artifact.ErrAgentShare) {
 		t.Fatalf("an agent shared the page: %v", err)
 	}
 	if _, err := e.svc.Shared("ui-preview", ""); !app.Conflict.Of(err) {
@@ -396,7 +397,7 @@ func TestSharedRefusesAgent(t *testing.T) {
 	}
 	// Through the route: an agent gets 403, before any change.
 	mux := http.NewServeMux()
-	for _, rt := range NewRoutes(e.svc).Routes() {
+	for _, rt := range artifact.NewRoutes(e.svc).Routes() {
 		mux.Handle(rt.Pattern, rt.Handle)
 	}
 	w := httptest.NewRecorder()

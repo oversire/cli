@@ -1,4 +1,4 @@
-package artifact
+package artifact_test
 
 import (
 	"bytes"
@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/artifact"
 	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
@@ -71,7 +72,7 @@ func configOf(t *testing.T, body string) shareCfg {
 func get(t *testing.T, e *env, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	w := httptest.NewRecorder()
-	NewRoutes(e.svc).Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+	artifact.NewRoutes(e.svc).Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 	return w
 }
 
@@ -81,7 +82,7 @@ func post(t *testing.T, e *env, path, body string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	NewRoutes(e.svc).Web().ServeHTTP(w, req)
+	artifact.NewRoutes(e.svc).Web().ServeHTTP(w, req)
 	return w
 }
 
@@ -96,7 +97,7 @@ func bridge(t *testing.T, e *env, cap string, call map[string]any) *httptest.Res
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/bridge", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	NewRoutes(e.svc).Web().ServeHTTP(w, req)
+	artifact.NewRoutes(e.svc).Web().ServeHTTP(w, req)
 	return w
 }
 
@@ -114,7 +115,7 @@ func tokenOfShare(t *testing.T, u string) string {
 // writes nothing, and the book reloads from its file.
 func TestShareBookMakeListRevoke(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "shares.json")
-	b, err := NewShareBook(path, time.Now)
+	b, err := artifact.NewShareBook(path, time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +149,7 @@ func TestShareBookMakeListRevoke(t *testing.T) {
 		t.Fatal("an unknown id gave no error")
 	}
 	// The book reloads from its file, with the end of the share.
-	again, err := NewShareBook(path, time.Now)
+	again, err := artifact.NewShareBook(path, time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}

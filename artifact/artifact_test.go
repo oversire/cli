@@ -1,4 +1,4 @@
-package artifact
+package artifact_test
 
 import (
 	"context"
@@ -19,6 +19,7 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
+	"github.com/oversire/cli/artifact"
 	agentdef "github.com/oversire/cli/internal/agent"
 	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/core/app"
@@ -194,7 +195,7 @@ func (f *fakeChanges) count() int { return int(f.n.Load()) }
 type env struct {
 	t        *testing.T
 	root     string
-	svc      *Service
+	svc      *artifact.Service
 	book     *session.Book
 	app      *fakeApp
 	events   *fakeEvents
@@ -305,7 +306,7 @@ func newEnv(t *testing.T, maxBytes int64) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = e.comments.Close() })
-	shares, err := NewShareBook(filepath.Join(root, "shares.json"), nil)
+	shares, err := artifact.NewShareBook(filepath.Join(root, "shares.json"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,7 +315,7 @@ func newEnv(t *testing.T, maxBytes int64) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = pageData.Close() })
-	host, store, err := NewHost(root, HostParts{Comments: e.comments,
+	host, store, err := artifact.NewHost(root, artifact.HostParts{Comments: e.comments,
 		Handlers: map[artifacts.Capability]artifacts.Handler{artifacts.CapDB: pageData, artifacts.CapAssets: pageData.Assets(), artifacts.CapUser: art.User{Name: "Fritz"}},
 		Allow: func(ctx context.Context, c artifacts.Cap) error {
 			if e.svc == nil {
@@ -325,7 +326,7 @@ func newEnv(t *testing.T, maxBytes int64) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.svc, err = NewService(Deps{Root: root, Machine: "mbp", Store: store, Host: host, Web: func() string { return webBase }, Loopback: webBase,
+	e.svc, err = artifact.NewService(artifact.Deps{Root: root, Machine: "mbp", Store: store, Host: host, Web: func() string { return webBase }, Loopback: webBase,
 		Link: e.app.link, Events: e.events, Changed: e.changes.add, MaxBytes: maxBytes, Shares: shares, Sessions: e.book, Sender: e.sender, Comments: e.comments})
 	if err != nil {
 		t.Fatal(err)
@@ -388,7 +389,7 @@ func TestPutAnswersStableLink(t *testing.T) {
 }
 
 func TestPublishMacWithNoTokenFails(t *testing.T) {
-	rec := Record{ID: "no-token-7k2q", Name: "no-token", Target: "mac", UpdatedAt: time.Now().UTC()}
+	rec := artifact.Record{ID: "no-token-7k2q", Name: "no-token", Target: "mac", UpdatedAt: time.Now().UTC()}
 	copy := newEnv(t, 0).svc.PublishMac(&rec, 1)
 	if copy.State != art.ArtifactFailed || copy.URL != "" || !strings.Contains(copy.Reason, "link token") {
 		t.Fatalf("copy %+v", copy)
@@ -408,7 +409,7 @@ func TestRowGivesStableMacLinkForStoredCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	stable := webBase + "/artifacts/" + rec.LinkToken
-	page := e.svc.List(Filter{})
+	page := e.svc.List(artifact.Filter{})
 	if len(page.Artifacts) != 1 || page.Artifacts[0].Copy == nil || page.Artifacts[0].Copy.URL != stable {
 		t.Fatalf("row %+v", page.Artifacts)
 	}
@@ -443,7 +444,7 @@ func TestExpiredContentLinkStaysStrict(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
-	NewRoutes(e.svc).Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, l.URL+"index.html", nil))
+	artifact.NewRoutes(e.svc).Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, l.URL+"index.html", nil))
 	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "link_expired") {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
@@ -469,7 +470,7 @@ func TestPutStoresVersionsInOrder(t *testing.T) {
 	if det.Artifact.Path != filepath.Join(e.root, "store", det.Artifact.ID, "2") || det.Artifact.Machine != "mbp" {
 		t.Fatalf("row %+v", det.Artifact)
 	}
-	book, err := OpenBook(filepath.Join(e.root, "records.json"))
+	book, err := artifact.OpenBook(filepath.Join(e.root, "records.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -477,7 +478,7 @@ func TestPutStoresVersionsInOrder(t *testing.T) {
 	if !ok || len(rec.Versions) != 2 || rec.LinkToken == "" || len(rec.LinkToken) != 32 {
 		t.Fatalf("book %+v %v", rec, ok)
 	}
-	if page := e.svc.List(Filter{Ticket: "ACME-142"}); len(page.Artifacts) != 1 || page.Artifacts[0].Local != webBase+"/artifacts/"+rec.LinkToken {
+	if page := e.svc.List(artifact.Filter{Ticket: "ACME-142"}); len(page.Artifacts) != 1 || page.Artifacts[0].Local != webBase+"/artifacts/"+rec.LinkToken {
 		t.Fatalf("page %+v", page)
 	}
 }
@@ -807,7 +808,7 @@ func TestPublishAgain(t *testing.T) {
 // v1Mux routes the /v1 routes of the service through a mux, so the path values are set.
 func v1Mux(e *env) *http.ServeMux {
 	mux := http.NewServeMux()
-	for _, rt := range NewRoutes(e.svc).Routes() {
+	for _, rt := range artifact.NewRoutes(e.svc).Routes() {
 		mux.Handle(rt.Pattern, rt.Handle)
 	}
 	return mux
@@ -815,7 +816,7 @@ func v1Mux(e *env) *http.ServeMux {
 
 func TestRoutes(t *testing.T) {
 	e := newEnv(t, 0)
-	routes := NewRoutes(e.svc).Routes()
+	routes := artifact.NewRoutes(e.svc).Routes()
 	want := map[string]webserver.Access{
 		"POST /v1/artifacts": webserver.HostOnly, "POST /v1/artifacts/put": webserver.HostOnly, "GET /v1/artifacts": webserver.Member, "GET /v1/artifacts/{id}": webserver.Member,
 		"POST /v1/artifacts/{id}/publish": webserver.Member, "POST /v1/artifacts/{id}/snapshot": webserver.Member, "POST /v1/artifacts/{id}/export": webserver.Member,
@@ -855,7 +856,7 @@ func TestRoutes(t *testing.T) {
 	}
 	// The stable link serves the host page in place; an unknown token is a 404.
 	rec, _ := e.svc.Book().ByName("ui-preview")
-	web := NewRoutes(e.svc).Web()
+	web := artifact.NewRoutes(e.svc).Web()
 	w = httptest.NewRecorder()
 	web.ServeHTTP(w, httptest.NewRequest(http.MethodGet, webBase+"/artifacts/"+rec.LinkToken, nil))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `id="trebi-host"`) {
@@ -887,7 +888,7 @@ func TestRoutes(t *testing.T) {
 		t.Fatalf("%v %s", err, w.Body)
 	}
 	// Both snapshot routes answer. The draft holds the files of v1, so the snapshot has no change.
-	for path, h := range map[string]http.Handler{"/v1/artifacts/" + rec.ID + "/snapshot": mux, "/artifacts/" + rec.LinkToken + "/snapshot": NewRoutes(e.svc).Web()} {
+	for path, h := range map[string]http.Handler{"/v1/artifacts/" + rec.ID + "/snapshot": mux, "/artifacts/" + rec.LinkToken + "/snapshot": artifact.NewRoutes(e.svc).Web()} {
 		w = httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`)))
 		ans = art.ArtifactAnswer{}

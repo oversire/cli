@@ -1,4 +1,4 @@
-package artifact
+package artifact_test
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
+	"github.com/oversire/cli/artifact"
 	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
@@ -337,7 +338,7 @@ func TestServePageComments(t *testing.T) {
 	if flow, _ := e.svc.Book().ByName("flow"); pageConfig(t, e, "/artifacts/"+flow.LinkToken+"/v/1").Comments == nil {
 		t.Fatal("a canvas has no comment layer")
 	}
-	for _, kind := range []string{"react", KindDesignSystem} {
+	for _, kind := range []string{"react", artifact.KindDesignSystem} {
 		rec.Kind = kind
 		if err := e.svc.Book().Put(rec); err != nil {
 			t.Fatal(err)
@@ -368,7 +369,7 @@ func TestCommentEvents(t *testing.T) {
 	before, frames := len(e.events.rows), e.changes.count()
 	api(t, e, http.MethodPost, path, `{"oid":"cta-start","text":"secret one"}`, "claude s1")
 	api(t, e, http.MethodPost, path, `{"oid":"cta-start","text":"secret two"}`, "")
-	if row := e.svc.List(Filter{}).Artifacts[0]; row.Comments != 1 {
+	if row := e.svc.List(artifact.Filter{}).Artifacts[0]; row.Comments != 1 {
 		t.Fatalf("the row counts a pending comment: %+v", row)
 	}
 	post(t, e, web+"/c2/edit", `{"text":"secret three"}`)
@@ -415,7 +416,7 @@ func TestCommentEvents(t *testing.T) {
 	if rows != 5 || len(e.events.rows) != before+rows || e.changes.count() != frames+rows || len(e.events.of("artifact.commented")) != 0 {
 		t.Fatalf("rows %d of %d, frames %d of %d", rows, len(e.events.rows)-before, e.changes.count()-frames, rows)
 	}
-	if row := e.svc.List(Filter{}).Artifacts[0]; row.Comments != 2 {
+	if row := e.svc.List(artifact.Filter{}).Artifacts[0]; row.Comments != 2 {
 		t.Fatalf("the row does not count the submitted threads: %+v", row)
 	}
 }

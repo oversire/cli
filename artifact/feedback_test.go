@@ -1,4 +1,4 @@
-package artifact
+package artifact_test
 
 import (
 	"context"
@@ -15,6 +15,7 @@ import (
 
 	"github.com/trebi-ai/trebi-artifacts"
 
+	"github.com/oversire/cli/artifact"
 	agentdef "github.com/oversire/cli/internal/agent"
 	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/core/app"
@@ -27,7 +28,7 @@ import (
 // place, and the two commands (testdata/feedback-b7.txt). The version of --addressed is the one after the latest.
 // One comment is singular, and no note gives no note line.
 func TestFeedbackMessageFormat(t *testing.T) {
-	rec := Record{ID: "onboarding-flow-7k2q", Versions: []art.ArtifactVersion{{N: 4}}}
+	rec := artifact.Record{ID: "onboarding-flow-7k2q", Versions: []art.ArtifactVersion{{N: 4}}}
 	list := []artifacts.Comment{
 		{ID: "c1", Anchor: artifacts.Anchor{Board: "phone", Element: &artifacts.ElementAnchor{OID: "cta", Tag: "button", Text: "Get started"}},
 			Text: "Make this full width on the phone board too."},
@@ -40,10 +41,10 @@ func TestFeedbackMessageFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, ids := FeedbackMessage(rec, b, list); got != string(want) || strings.Join(ids, " ") != "c1 c2 c3" {
+	if got, ids := artifact.FeedbackMessage(rec, b, list); got != string(want) || strings.Join(ids, " ") != "c1 c2 c3" {
 		t.Fatalf("got %q:\n%s\nwant:\n%s", ids, got, want)
 	}
-	if got, _ := FeedbackMessage(rec, artifacts.Batch{ID: "b8", Version: 4, Author: "fritz"}, list[:1]); !strings.HasPrefix(got,
+	if got, _ := artifact.FeedbackMessage(rec, artifacts.Batch{ID: "b8", Version: 4, Author: "fritz"}, list[:1]); !strings.HasPrefix(got,
 		"Feedback b8 on artifact onboarding-flow-7k2q, v4 (1 comment, from fritz).\nc1 element board phone button \"Get started\" [data-oid=cta]\n") {
 		t.Fatalf("one comment and no note:\n%s", got)
 	}
@@ -66,7 +67,7 @@ func TestFeedbackMessageFormat(t *testing.T) {
 		"canvas at (1840, 220) near board welcome":                 {Canvas: &artifacts.Point{X: 1840, Y: 220}, Near: "welcome"},
 		"board welcome": {Board: "welcome"},
 	} {
-		if got := AnchorLine(a); got != line {
+		if got := artifact.AnchorLine(a); got != line {
 			t.Errorf("anchor %+v gave %q, want %q", a, got, line)
 		}
 	}
@@ -92,7 +93,7 @@ func TestFeedbackComments(t *testing.T) {
 	for i := range list {
 		list[i] = artifacts.Comment{ID: fmt.Sprintf("c%d", i+1), Anchor: cta, Text: "Short."}
 	}
-	if _, ids := FeedbackMessage(rec, b, list); len(ids) != MaxFeedbackComments || ids[0] != "c1" {
+	if _, ids := artifact.FeedbackMessage(rec, b, list); len(ids) != artifact.MaxFeedbackComments || ids[0] != "c1" {
 		t.Fatalf("ids %q", ids)
 	}
 }
@@ -100,13 +101,13 @@ func TestFeedbackComments(t *testing.T) {
 // TestFeedbackMessageCaps: a message has 20 comments at most, then the count of the rest. A long note and a long
 // comment text are cut at 400 characters. A message of long comments stays under the cap.
 func TestFeedbackMessageCaps(t *testing.T) {
-	rec := Record{ID: "ui-preview-7k2q"}
+	rec := artifact.Record{ID: "ui-preview-7k2q"}
 	b := artifacts.Batch{ID: "b7", Version: 1, Author: "fritz", Note: strings.Repeat("n", 500)}
 	list := make([]artifacts.Comment, 30)
 	for i := range list {
 		list[i] = artifacts.Comment{ID: fmt.Sprintf("c%d", i+1), Anchor: cta, Text: "Short."}
 	}
-	got, _ := FeedbackMessage(rec, b, list)
+	got, _ := artifact.FeedbackMessage(rec, b, list)
 	if n := strings.Count(got, "\nc"); n != 20 || strings.Contains(got, strings.Repeat("n", 401)) || !strings.HasSuffix(got,
 		"… and 10 more: oversire artifact feedback show b7\nCrops: oversire artifact feedback show b7 --crops\nAnswer: oversire artifact comment reply <c> \"<text>\" [--addressed v1]") {
 		t.Fatalf("%d comments:\n%s", n, got)
@@ -117,8 +118,8 @@ func TestFeedbackMessageCaps(t *testing.T) {
 		list[i].Text = strings.Repeat("y", 400)
 		list[i].Anchor = artifacts.Anchor{Board: strings.Repeat("b", 200), Block: strings.Repeat("k", 200)}
 	}
-	if got, _ = FeedbackMessage(rec, b, list); strings.Contains(got, long) || !strings.Contains(got, strings.Repeat("é", 399)+"…") ||
-		len(got) > MaxFeedbackMessage || !strings.Contains(got, "… and ") {
+	if got, _ = artifact.FeedbackMessage(rec, b, list); strings.Contains(got, long) || !strings.Contains(got, strings.Repeat("é", 399)+"…") ||
+		len(got) > artifact.MaxFeedbackMessage || !strings.Contains(got, "… and ") {
 		t.Fatalf("len %d:\n%s", len(got), got)
 	}
 }
@@ -290,7 +291,7 @@ func TestRuntimeFailRetries(t *testing.T) {
 	if len(e.texts(0)) != 1 {
 		t.Fatal("a tick before 30 s sent the batch again")
 	}
-	clock.advance(RetryFor)
+	clock.advance(artifact.RetryFor)
 	e.svc.Feedback().Kick(context.Background())
 	e.texts(2)
 	await(t, delivered(e, "b1"))
@@ -333,7 +334,7 @@ func TestTake(t *testing.T) {
 			sessionhooks.FeedCall{Harness: "claude", Event: "UserPromptSubmit", Session: "cli:h1", HarnessSession: "h1"}, true, art.ArtifactPathPrompt},
 		{"harness session id only", func(t *testing.T, e *env, id string) {
 			rec, _ := e.svc.Book().Get(id)
-			rec.Session = &SessionLink{HarnessSession: "h1", Harness: "claude", By: "claude", Cause: "put"}
+			rec.Session = &artifact.SessionLink{HarnessSession: "h1", Harness: "claude", By: "claude", Cause: "put"}
 			if err := e.svc.Book().Put(rec); err != nil {
 				t.Fatal(err)
 			}
@@ -439,12 +440,12 @@ func wait(e *env, w art.ArtifactFeedbackWait) (context.CancelFunc, <-chan art.Ar
 }
 
 // waiterIsPresent tells if a feedback wait of the artifact of the record is present.
-func waiterIsPresent(e *env, rec Record) func() bool {
+func waiterIsPresent(e *env, rec artifact.Record) func() bool {
 	return func() bool { return e.svc.Feedback().Present(rec.ID) }
 }
 
 // endedWait runs one wait of the session h1 and ends it at once, so the artifact keeps a present waiter for the grace.
-func endedWait(t *testing.T, e *env, rec Record) {
+func endedWait(t *testing.T, e *env, rec artifact.Record) {
 	t.Helper()
 	cancel, page := wait(e, art.ArtifactFeedbackWait{Session: "h1", Harness: "claude"})
 	await(t, waiterIsPresent(e, rec))
@@ -564,7 +565,7 @@ func TestWaitMakesTheChipLive(t *testing.T) {
 	if got := view(); got.State != art.ArtifactSessionLive {
 		t.Fatalf("in the grace: %+v", got)
 	}
-	clock.advance(WaitGrace)
+	clock.advance(artifact.WaitGrace)
 	e.svc.Feedback().Kick(context.Background())
 	if got := view(); got.State != art.ArtifactSessionQueued || got.Reason == "" || frames() != before+2 {
 		t.Fatalf("after the grace: %+v frames %d", got, frames()-before)
@@ -608,7 +609,7 @@ func TestReservationExpires(t *testing.T) {
 	if len(e.texts(0)) != 0 {
 		t.Fatal("a tick before the end of the reservation sent the batch")
 	}
-	clock.advance(ReserveFor)
+	clock.advance(artifact.ReserveFor)
 	e.svc.Feedback().Kick(context.Background())
 	e.texts(1)
 	await(t, delivered(e, "b1"))

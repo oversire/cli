@@ -1,4 +1,4 @@
-package artifact
+package artifact_test
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/artifact"
 	art "github.com/oversire/cli/internal/artifact"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
@@ -45,10 +46,10 @@ func (g fakeGroup) Call(ctx context.Context, machine, method, path string, _, ou
 }
 
 // serveRoutes serves the /v1 routes of a service with no access rules.
-func serveRoutes(t *testing.T, s *Service) string {
+func serveRoutes(t *testing.T, s *artifact.Service) string {
 	t.Helper()
 	mux := http.NewServeMux()
-	for _, r := range NewRoutes(s).Routes() {
+	for _, r := range artifact.NewRoutes(s).Routes() {
 		mux.HandleFunc(r.Pattern, r.Handle)
 	}
 	srv := httptest.NewServer(mux)
