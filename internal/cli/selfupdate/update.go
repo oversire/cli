@@ -190,15 +190,19 @@ func (u *Updater) put(ctx context.Context, bin []byte, exe string) error {
 			return err
 		}
 	}
+	old := exe + ".old"
 	if u.goos == "windows" {
 		// Windows cannot rename over a running binary, but it can rename the running binary.
-		old := exe + ".old"
 		_ = os.Remove(old)
 		if err := os.Rename(exe, old); err != nil {
 			return fmt.Errorf("update: %w", err)
 		}
 	}
-	if err := os.Rename(next, exe); err != nil {
+	err := os.Rename(next, exe)
+	if err != nil && u.goos == "windows" {
+		err = errors.Join(err, os.Rename(old, exe)) // a virus scanner can hold the new file
+	}
+	if err != nil {
 		return fmt.Errorf("update: %w", err)
 	}
 	return nil
