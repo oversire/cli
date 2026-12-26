@@ -1,6 +1,7 @@
 package approve
 
 import (
+	"cmp"
 	"maps"
 	"path"
 	"slices"
@@ -14,6 +15,7 @@ import (
 const (
 	maxScript = 256 << 10
 	maxDepth  = 3
+	maxLoops  = 6 // loops in loops
 	// unknownPart marks the part of a word that the check cannot read.
 	unknownPart = "\x00"
 )
@@ -64,11 +66,12 @@ func Analyze(command string, env Env) Analysis {
 type analyzer struct {
 	env      Env
 	out      *Analysis
-	vars     map[string]string // the known variables
-	exported map[string]bool
+	vars     map[string]string // the variables that the line sets; unknownPart in a value: the check cannot read it
+	exported map[string]bool   // false: the line removed it from the environment
 	dir      string
 	from     string
 	depth    int
+	loops    int
 }
 
 func (a *analyzer) unsure(why string) {
@@ -105,24 +108,45 @@ func (a *analyzer) nested(src, dir string, vars map[string]string, from string) 
 
 // sub runs f in a subshell: its changes of variables and folder end with it.
 func (a *analyzer) sub(f func()) {
-	vars, dir, from := maps.Clone(a.vars), a.dir, a.from
+	vars, exported, dir, from := maps.Clone(a.vars), maps.Clone(a.exported), a.dir, a.from
 	f()
-	a.vars, a.dir, a.from = vars, dir, from
+	a.vars, a.exported, a.dir, a.from = vars, exported, dir, from
 }
 
 // maybe runs f for code that may not run: what f changes is unknown after it.
 func (a *analyzer) maybe(f func()) {
-	old, dir := maps.Clone(a.vars), a.dir
+	vars, exported, dir := maps.Clone(a.vars), maps.Clone(a.exported), a.dir
 	f()
-	kept := map[string]string{}
-	for k, v := range old {
-		if now, ok := a.vars[k]; ok && now == v {
-			kept[k] = v
+	for name, v := range a.vars {
+		if old, ok := vars[name]; !ok || old != v {
+			a.vars[name] = unknownPart
 		}
 	}
-	a.vars = kept
+	// An export in f may not occur.
+	maps.DeleteFunc(a.exported, func(name string, on bool) bool { return on && !exported[name] })
 	if a.dir != dir {
 		a.dir = ""
+	}
+}
+
+// loop reads a loop until a pass changes nothing, so it also sees the values of the later passes.
+func (a *analyzer) loop(cond, do []*syntax.Stmt) {
+	if a.loops == maxLoops {
+		a.unsure("too deep")
+		return
+	}
+	a.loops++
+	defer func() { a.loops-- }()
+	a.stmts(cond)
+	for a.out.Unsure == "" {
+		vars, dir := maps.Clone(a.vars), a.dir
+		a.maybe(func() {
+			a.stmts(do)
+			a.stmts(cond)
+		})
+		if a.dir == dir && maps.Equal(vars, a.vars) {
+			return
+		}
 	}
 }
 
@@ -136,6 +160,14 @@ func (a *analyzer) stmts(list []*syntax.Stmt) {
 }
 
 func (a *analyzer) stmt(s *syntax.Stmt) {
+	if s.Background {
+		a.sub(func() { a.foreground(s) })
+		return
+	}
+	a.foreground(s)
+}
+
+func (a *analyzer) foreground(s *syntax.Stmt) {
 	if call, ok := s.Cmd.(*syntax.CallExpr); ok {
 		a.call(call, s.Redirs)
 		return
@@ -152,8 +184,7 @@ func (a *analyzer) stmt(s *syntax.Stmt) {
 	case *syntax.IfClause:
 		a.ifClause(c)
 	case *syntax.WhileClause:
-		a.stmts(c.Cond)
-		a.maybe(func() { a.stmts(c.Do) })
+		a.loop(c.Cond, c.Do)
 	case *syntax.ForClause:
 		a.forClause(c)
 	case *syntax.CaseClause:
@@ -164,8 +195,10 @@ func (a *analyzer) stmt(s *syntax.Stmt) {
 		}
 	case *syntax.DeclClause:
 		a.decl(c)
-	case *syntax.TestClause, *syntax.ArithmCmd, *syntax.LetClause:
+	case *syntax.TestClause, *syntax.ArithmCmd:
 		a.scan(c)
+	case *syntax.LetClause:
+		a.let(c)
 	default:
 		// FuncDecl, coproc and the other forms.
 		a.unsure("syntax")
@@ -188,12 +221,13 @@ func (a *analyzer) compoundRedirects(rs []*syntax.Redirect) {
 func (a *analyzer) binary(b *syntax.BinaryCmd) {
 	if b.Op == syntax.Pipe || b.Op == syntax.PipeAll {
 		a.sub(func() { a.stmt(b.X) })
-		a.sub(func() { a.stmt(b.Y) })
+		a.maybe(func() { a.stmt(b.Y) }) // zsh runs the last part in the shell itself
 		return
 	}
 	var chain []*syntax.Stmt
+	var ops []syntax.BinCmdOperator
 	for {
-		chain = append(chain, b.Y)
+		chain, ops = append(chain, b.Y), append(ops, b.Op)
 		next, ok := b.X.Cmd.(*syntax.BinaryCmd)
 		if !ok || next.Op == syntax.Pipe || next.Op == syntax.PipeAll || len(b.X.Redirs) > 0 {
 			chain = append(chain, b.X)
@@ -202,14 +236,18 @@ func (a *analyzer) binary(b *syntax.BinaryCmd) {
 		b = next
 	}
 	slices.Reverse(chain)
+	slices.Reverse(ops)
 	a.stmt(chain[0])
-	a.maybe(func() {
-		for _, s := range chain[1:] {
-			if a.out.Unsure == "" {
-				a.stmt(s)
-			}
-		}
-	})
+	// The && parts before the first || run as one group. From that || on, a part can run when the part
+	// before it did not, so each part runs alone.
+	n := slices.Index(ops, syntax.OrStmt)
+	if n < 0 {
+		n = len(ops)
+	}
+	a.maybe(func() { a.stmts(chain[1 : 1+n]) })
+	for _, s := range chain[1+n:] {
+		a.maybe(func() { a.stmts([]*syntax.Stmt{s}) })
+	}
 }
 
 func (a *analyzer) ifClause(c *syntax.IfClause) {
@@ -221,20 +259,19 @@ func (a *analyzer) ifClause(c *syntax.IfClause) {
 }
 
 func (a *analyzer) forClause(c *syntax.ForClause) {
-	var name string
 	switch l := c.Loop.(type) {
 	case *syntax.WordIter:
-		name = l.Name.Value
 		for _, w := range l.Items {
 			a.scan(w)
 		}
+		a.vars[l.Name.Value] = unknownPart
 	case *syntax.CStyleLoop:
 		a.scan(l)
 	}
-	a.maybe(func() {
-		delete(a.vars, name)
-		a.stmts(c.Do)
-	})
+	if c.Select {
+		a.vars["REPLY"] = unknownPart
+	}
+	a.loop(nil, c.Do)
 }
 
 func (a *analyzer) caseClause(c *syntax.CaseClause) {
@@ -247,7 +284,8 @@ func (a *analyzer) caseClause(c *syntax.CaseClause) {
 	}
 }
 
-// scan finds the commands in a node that the check does not follow (tests, arithmetic, patterns).
+// scan finds the commands and the assignments in a node that the check does not follow (tests, arithmetic,
+// patterns).
 func (a *analyzer) scan(n syntax.Node) {
 	if n == nil {
 		return
@@ -261,6 +299,7 @@ func (a *analyzer) scan(n syntax.Node) {
 			a.unsure("process substitution")
 			return false
 		}
+		a.sideEffect(x)
 		return true
 	})
 }
@@ -272,80 +311,139 @@ func (a *analyzer) cmdSubst(p *syntax.CmdSubst) {
 	})
 }
 
-// decl handles export, local, declare and readonly.
+// decl handles export, declare and typeset. The other forms (local, readonly, nameref) can stop a later value,
+// so the check is not sure about them.
 func (a *analyzer) decl(c *syntax.DeclClause) {
-	export := c.Variant != nil && c.Variant.Value == "export"
-	for _, as := range append(slices.Clone(c.Assigns), c.Args...) {
-		a.assign(as, export)
+	variant := c.Variant.Value
+	if variant != "export" && variant != "declare" && variant != "typeset" {
+		a.unsure(variant)
+		return
+	}
+	// A prefix stays in some shells only.
+	a.maybe(func() {
+		for _, as := range c.Assigns {
+			a.assign(as)
+		}
+	})
+	removes := false
+	for _, as := range c.Args {
+		name := ""
+		if as.Name != nil {
+			a.assign(as)
+			name = as.Name.Value
+		} else {
+			// A flag, or a word such as "NAME=value" or $x.
+			word := a.expand(as.Value).text
+			if strings.HasPrefix(word, "-") || strings.HasPrefix(word, "+") {
+				removes = a.declFlag(variant, word) || removes
+				continue
+			}
+			n, value, set := strings.Cut(word, "=")
+			if !syntax.ValidName(n) {
+				a.unsure(variant)
+				return
+			}
+			if set {
+				a.vars[n] = value
+			}
+			name = n
+		}
+		switch {
+		case removes:
+			a.drop(name)
+		case variant == "export":
+			a.exported[name] = true
+		}
 	}
 }
 
+// declFlag reads a flag of decl. It tells if the flag removes the names from the environment.
+func (a *analyzer) declFlag(variant, flag string) (removes bool) {
+	if flag == "--" {
+		return false
+	}
+	if flag[0] == '+' {
+		return strings.Contains(flag, "x")
+	}
+	// The other flags change the value (-i, -l, -u) or make a name of a name (-n).
+	allowed := "xgaApf"
+	if variant == "export" {
+		allowed = "nfp"
+	}
+	if strings.Trim(flag[1:], allowed) != "" {
+		a.unsure(variant + " " + flag)
+	}
+	return variant == "export" && strings.Contains(flag, "n")
+}
+
 // assign sets a variable. A value that the check cannot read makes the variable unknown.
-func (a *analyzer) assign(as *syntax.Assign, export bool) {
-	if as.Array != nil || as.Index != nil {
-		a.scan(as.Array)
-		if as.Name != nil {
-			delete(a.vars, as.Name.Value)
-		}
-		return
+func (a *analyzer) assign(as *syntax.Assign) {
+	if as.Naked {
+		return // export X keeps the value
 	}
-	if as.Name == nil {
-		a.scan(as.Value)
-		return
+	value := ""
+	switch {
+	case as.Array != nil || as.Index != nil || as.Append:
+		a.scan(as)
+		value = unknownPart
+	case as.Value != nil:
+		value = a.expand(as.Value).text
 	}
-	name := as.Name.Value
-	if export {
-		a.exported[name] = true
-	}
-	if as.Value == nil {
-		return
-	}
-	e := a.expand(as.Value)
-	if as.Append || len(e.unknown) > 0 || strings.Contains(e.text, unknownPart) {
-		delete(a.vars, name)
-		return
-	}
-	a.vars[name] = e.text
+	a.vars[as.Name.Value] = value
 }
 
 func (a *analyzer) call(c *syntax.CallExpr, redirs []*syntax.Redirect) {
 	cmd := Command{}
 	a.redirects(redirs, &cmd)
-	prefix := map[string]string{}
-	for _, as := range c.Assigns {
-		if as.Name == nil || as.Value == nil {
-			a.scan(as.Value)
-			continue
-		}
-		e := a.expand(as.Value)
-		if len(e.unknown) == 0 && !strings.Contains(e.text, unknownPart) {
-			prefix[as.Name.Value] = e.text
-		}
-		if len(c.Args) == 0 {
-			a.assign(as, false)
-		}
-	}
-	if len(c.Args) == 0 {
-		if len(cmd.Redirects) > 0 || len(cmd.Unknown) > 0 {
-			a.record(cmd)
-		}
-		return
-	}
-	for i, w := range c.Args {
+	for _, w := range c.Args {
 		e := a.expand(w)
-		if i == 0 && (e.text == "" || strings.Contains(e.text, unknownPart)) {
+		if e.text == "" && !quoted(w) {
+			continue // the shell removes this word
+		}
+		if len(cmd.Argv) == 0 && (e.text == "" || strings.Contains(e.text, unknownPart)) {
 			a.unsure("program")
 			return
 		}
 		cmd.Argv = append(cmd.Argv, e.text)
 		cmd.Unknown = append(cmd.Unknown, e.unknown...)
 	}
+	if len(cmd.Argv) == 0 {
+		// With no program, the assignments stay in the shell.
+		for _, as := range c.Assigns {
+			a.assign(as)
+		}
+		if len(cmd.Redirects) > 0 || len(cmd.Unknown) > 0 {
+			a.record(cmd)
+		}
+		return
+	}
+	// A prefix is only for the command. A later part of it sees an earlier part.
+	prefix := map[string]string{}
+	a.sub(func() {
+		for _, as := range c.Assigns {
+			a.assign(as)
+			prefix[as.Name.Value] = a.vars[as.Name.Value]
+		}
+	})
 	a.run(cmd, prefix)
+}
+
+func quoted(w *syntax.Word) bool {
+	return slices.ContainsFunc(w.Parts, func(p syntax.WordPart) bool {
+		switch p.(type) {
+		case *syntax.SglQuoted, *syntax.DblQuoted:
+			return true
+		}
+		return false
+	})
 }
 
 // redirects reads the targets of redirects and the commands in here-documents.
 func (a *analyzer) redirects(rs []*syntax.Redirect, c *Command) {
 	for _, r := range rs {
+		if r.N != nil && strings.HasPrefix(r.N.Value, "{") {
+			a.vars[strings.Trim(r.N.Value, "{}")] = unknownPart // {name}>file sets name
+		}
 		switch r.Op {
 		case syntax.Hdoc, syntax.DashHdoc:
 			if r.Hdoc != nil {
@@ -363,6 +461,7 @@ func (a *analyzer) redirects(rs []*syntax.Redirect, c *Command) {
 			if hasCmd {
 				a.unsure("here-string")
 			}
+			a.scan(r.Word)
 		default:
 			if r.Word != nil {
 				e := a.expand(r.Word)
@@ -377,24 +476,10 @@ func (a *analyzer) redirects(rs []*syntax.Redirect, c *Command) {
 func (a *analyzer) run(c Command, prefix map[string]string) {
 	for len(c.Argv) > 0 {
 		prog := path.Base(c.Argv[0])
+		if a.builtin(prog, c, prefix) {
+			return
+		}
 		switch prog {
-		case "eval", "source", ".":
-			a.unsure(prog)
-			return
-		case "cd", "pushd":
-			a.record(c)
-			a.chdir(c.Argv[1:])
-			return
-		case "popd":
-			a.record(c)
-			a.dir = ""
-			return
-		case "unset":
-			a.record(c)
-			for _, v := range c.Argv[1:] {
-				delete(a.vars, v)
-			}
-			return
 		case "bash", "sh", "zsh", "dash", "ksh":
 			if script, ok := shellScript(c.Argv[1:]); ok {
 				a.shell(script, prefix)
@@ -402,10 +487,17 @@ func (a *analyzer) run(c Command, prefix map[string]string) {
 			}
 		case "npm", "pnpm", "yarn", "bun":
 			a.record(c)
-			a.npm(c)
+			a.npm(c, prefix)
 			return
-		case "sudo", "doas":
-			a.record(c)
+		case "env", "sudo", "doas":
+			if prog != "env" {
+				a.record(c)
+			}
+			if a.reenv(prog, c.Argv[1:], prefix) {
+				// env -C runs the command in a folder that the check does not follow.
+				defer func(dir string) { a.dir = dir }(a.dir)
+				a.dir = ""
+			}
 		}
 		inner, more, isWrapper := unwrap(prog, c.Argv[1:])
 		if !isWrapper {
@@ -422,20 +514,63 @@ func (a *analyzer) run(c Command, prefix map[string]string) {
 	}
 }
 
-// shell reads the script of a shell -c call. It gets the exported variables and those of the call.
+// builtin handles a command that can change the shell. It tells if prog is one.
+func (a *analyzer) builtin(prog string, c Command, prefix map[string]string) bool {
+	args := c.Argv[1:]
+	switch prog {
+	case "eval", "source", ".", "export", "declare", "typeset", "local", "readonly", "let", "integer", "float":
+		// The check does not read the words of the builtins that declare or calculate here.
+		a.unsure(prog)
+		return true
+	case "cd":
+	case "pushd":
+		// With no folder or with a flag, pushd does not go to its argument.
+		if len(args) != 1 || strings.HasPrefix(args[0], "-") || strings.HasPrefix(args[0], "+") {
+			args = []string{unknownPart}
+		}
+	case "popd":
+		args = []string{unknownPart}
+	case "unset", "read", "mapfile", "readarray", "getopts", "printf", "print", "wait":
+		a.record(c)
+		a.writes(prog, args)
+		return true
+	default:
+		return false
+	}
+	a.record(c)
+	a.chdir(args, prefix)
+	return true
+}
+
+// reenv adds to prefix what env, sudo or doas changes for its command. It tells if the folder changes.
+func (a *analyzer) reenv(prog string, args []string, prefix map[string]string) (moves bool) {
+	inner, _, _ := unwrap(prog, args)
+	own := args[:len(args)-len(inner)]
+	// sudo, doas and a flag of env can remove each variable.
+	if prog != "env" || slices.ContainsFunc(own, func(x string) bool { return strings.HasPrefix(x, "-") }) {
+		for name := range a.vars {
+			prefix[name] = unknownPart
+		}
+		prefix["HOME"], prefix["TMPDIR"] = unknownPart, unknownPart
+	}
+	for _, x := range own {
+		if name, value, ok := strings.Cut(x, "="); ok && !strings.HasPrefix(x, "-") {
+			prefix[name] = value
+		}
+		if prog == "env" && (strings.HasPrefix(x, "-C") || strings.HasPrefix(x, "--chdir")) {
+			moves = true
+		}
+	}
+	return moves
+}
+
+// shell reads the script of a shell -c call.
 func (a *analyzer) shell(script string, prefix map[string]string) {
 	if strings.Contains(script, unknownPart) {
 		a.unsure("shell script")
 		return
 	}
-	vars := map[string]string{}
-	for k, v := range a.vars {
-		if a.exported[k] {
-			vars[k] = v
-		}
-	}
-	maps.Copy(vars, prefix)
-	a.nested(script, a.dir, vars, "bash -c")
+	a.nested(script, a.dir, a.childVars(prefix), "bash -c")
 }
 
 // record adds a command and its groups.
@@ -466,21 +601,29 @@ func (a *analyzer) record(c Command) {
 }
 
 // chdir follows cd. An unknown target makes the folder unknown.
-func (a *analyzer) chdir(args []string) {
+func (a *analyzer) chdir(args []string, prefix map[string]string) {
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") && args[0] != "-" {
 		args = args[1:]
 	}
-	switch {
-	case len(args) == 0:
-		a.dir = a.env.Home
-	case args[0] == "-" || strings.Contains(args[0], unknownPart):
-		a.dir = ""
-	case path.IsAbs(args[0]):
-		a.dir = path.Clean(args[0])
-	case a.dir == "":
-	default:
-		a.dir = path.Join(a.dir, args[0])
+	if len(args) == 0 {
+		home, ok := prefix["HOME"]
+		if !ok {
+			home, _ = a.lookup("HOME")
+		}
+		args = []string{cmp.Or(home, unknownPart)}
 	}
+	cdpath := a.vars["CDPATH"] + prefix["CDPATH"]
+	switch to := args[0]; {
+	case to == "-" || strings.HasPrefix(to, "~") || strings.Contains(to, unknownPart):
+		a.dir = ""
+	case path.IsAbs(to):
+		a.dir = path.Clean(to)
+	case a.dir == "" || cdpath != "":
+		a.dir = ""
+	default:
+		a.dir = path.Join(a.dir, to)
+	}
+	a.vars["PWD"], a.vars["OLDPWD"] = cmp.Or(a.dir, unknownPart), unknownPart
 }
 
 // shellScript gives the script text of `bash -c`. Flags such as -lc count.
@@ -535,7 +678,7 @@ func unwrap(prog string, args []string) (inner []string, more, ok bool) {
 
 // skipFlags gives the arguments after the flags of a wrapper. withArg lists the flags that take an argument.
 func skipFlags(args []string, withArg ...string) []string {
-	for len(args) > 0 && strings.HasPrefix(args[0], "-") && args[0] != "-" {
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		f := args[0]
 		args = args[1:]
 		if f == "--" {

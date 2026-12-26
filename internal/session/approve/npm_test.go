@@ -78,3 +78,15 @@ func TestPackageJSONSearchStopsAtRoot(t *testing.T) {
 		t.Error("found a script outside the root")
 	}
 }
+
+// A script gets the variables of the line, and it can set its own.
+func TestNpmScriptVariables(t *testing.T) {
+	env := npmEnv(map[string]string{"/x/.wt/t1/web/package.json": `{"scripts":{"clean":"D=dist && rm -rf $D $TMPDIR/y"}}`})
+	env.TmpDir = "/var/folders/ab/T"
+	for in, safe := range map[string]bool{"npm run clean": true, "TMPDIR=/ npm run clean": false, "export TMPDIR=; npm run clean": false} {
+		a := Analyze(in, env)
+		if got := a.Unsure == "" && len(a.Groups) == 0; got != safe {
+			t.Errorf("%q: safe %v (%+v), want %v", in, got, a, safe)
+		}
+	}
+}
