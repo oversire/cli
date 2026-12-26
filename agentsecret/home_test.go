@@ -19,27 +19,30 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/secret"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
 type fakeGroup struct {
-	g     wire.Group
+	g     fleet.Group
 	ok    bool
 	me    string
 	base  string
 	token string
 }
 
-func (f *fakeGroup) Snapshot() (wire.Group, bool) { return f.g, f.ok }
-func (f *fakeGroup) Self() wire.GroupMember       { return wire.GroupMember{Machine: f.me} }
+func (f *fakeGroup) Snapshot() (fleet.Group, bool) { return f.g, f.ok }
+func (f *fakeGroup) Self() fleet.GroupMember       { return fleet.GroupMember{Machine: f.me} }
 func (f *fakeGroup) HomeEndpoint() (string, string, bool) {
 	return f.base, f.token, f.g.Home == f.me
 }
 
 func groupOf(me, home string) *fakeGroup {
-	return &fakeGroup{g: wire.Group{ID: "g1", Home: home}, ok: true, me: me}
+	return &fakeGroup{g: fleet.Group{ID: "g1", Home: home}, ok: true, me: me}
 }
 
 type fakeAgents map[string]string
@@ -51,10 +54,10 @@ func (f fakeAgents) Record(collection, id string) (json.RawMessage, bool, error)
 
 type fakeEvents struct {
 	mu   sync.Mutex
-	rows []wire.EventDraft
+	rows []event.Draft
 }
 
-func (f *fakeEvents) AddFor(_ context.Context, _ wire.DaemonSession, d wire.EventDraft) {
+func (f *fakeEvents) Add(_ context.Context, d event.Draft) {
 	f.mu.Lock()
 	f.rows = append(f.rows, d)
 	f.mu.Unlock()
@@ -142,7 +145,7 @@ func TestSetListDelete(t *testing.T) {
 	if w.Code != 200 || strings.Contains(w.Body.String(), token) || strings.Contains(w.Body.String(), "http://p") {
 		t.Fatalf("list = %d %s", w.Code, w.Body)
 	}
-	var l wire.AgentSecretList
+	var l agent.AgentSecretList
 	if err := json.Unmarshal(w.Body.Bytes(), &l); err != nil || len(l.Secrets) != 2 || l.Secrets[0].Agent != "*" || l.Secrets[1].Key != "ANTHROPIC_AUTH_TOKEN" {
 		t.Fatalf("list = %+v, %v", l, err)
 	}
@@ -156,7 +159,7 @@ func TestSetListDelete(t *testing.T) {
 		t.Fatalf("events = %v", got)
 	}
 	ev := f.events.rows[0]
-	if ev.ID != "secret:shared/claude/ANTHROPIC_AUTH_TOKEN:1793613600000" || ev.Via != "app@mbp" || ev.ActorType != wire.ActorHuman {
+	if ev.ID != "secret:shared/claude/ANTHROPIC_AUTH_TOKEN:1793613600000" || ev.Via != "app@mbp" || ev.ActorType != event.ActorHuman {
 		t.Fatalf("event = %+v", ev)
 	}
 	var pl map[string]string
@@ -209,23 +212,23 @@ func (f *homeFixture) set(t *testing.T, scope, agent, key, value string) {
 	}
 }
 
-func resolveBody(machine string, refs map[string]wire.AgentSecretRef) string {
-	b, _ := json.Marshal(wire.AgentSecretResolve{Order: "o1", Machine: machine, Refs: refs})
+func resolveBody(machine string, refs map[string]agent.AgentSecretRef) string {
+	b, _ := json.Marshal(agent.AgentSecretResolve{Order: "o1", Machine: machine, Refs: refs})
 	return string(b)
 }
 
-var claudeRef = map[string]wire.AgentSecretRef{"ANTHROPIC_AUTH_TOKEN": {Agent: "claude", Scope: "shared"}}
+var claudeRef = map[string]agent.AgentSecretRef{"ANTHROPIC_AUTH_TOKEN": {Agent: "claude", Scope: "shared"}}
 
 func TestResolveGivesTheValuesToAMember(t *testing.T) {
 	f := newHome(t, groupOf("mini", "mini"))
 	f.set(t, "shared", "claude", "ANTHROPIC_AUTH_TOKEN", tricky)
 	f.set(t, "shared", "*", "HTTPS_PROXY", "http://p")
-	refs := map[string]wire.AgentSecretRef{"ANTHROPIC_AUTH_TOKEN": claudeRef["ANTHROPIC_AUTH_TOKEN"], "HTTPS_PROXY": {Agent: "*", Scope: "shared"}}
+	refs := map[string]agent.AgentSecretRef{"ANTHROPIC_AUTH_TOKEN": claudeRef["ANTHROPIC_AUTH_TOKEN"], "HTTPS_PROXY": {Agent: "*", Scope: "shared"}}
 	w := f.do(mbaD, "POST", "/v1/agent-secrets/resolve", resolveBody("mba", refs))
 	if w.Code != 200 {
 		t.Fatalf("resolve = %d %s", w.Code, w.Body)
 	}
-	var v wire.AgentSecretValues
+	var v agent.AgentSecretValues
 	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil || v.Env["ANTHROPIC_AUTH_TOKEN"] != tricky || v.Env["HTTPS_PROXY"] != "http://p" {
 		t.Fatalf("values = %+v, %v", v, err)
 	}
@@ -263,9 +266,9 @@ func TestResolveRefusals(t *testing.T) {
 		{"loopback daemon kind", server.Caller{Loopback: true, Kind: string(wire.DeviceDaemon), Machine: "mini"}, resolveBody("mini", claudeRef), 403, "only a daemon"},
 		{"other machine", mbaD, resolveBody("mbp", claudeRef), 403, "its own machine"},
 		{"not on runsOn", boxD, resolveBody("build-box", claudeRef), 403, "claude cannot run on build-box. Its Runs on list is mbp, mba."},
-		{"no value", mbaD, resolveBody("mba", map[string]wire.AgentSecretRef{"OTHER": {Agent: "claude", Scope: "shared"}}), 404,
+		{"no value", mbaD, resolveBody("mba", map[string]agent.AgentSecretRef{"OTHER": {Agent: "claude", Scope: "shared"}}), 404,
 			"mini has no value for OTHER of claude. Type it again in Settings › Agents."},
-		{"reserved key", mbaD, resolveBody("mba", map[string]wire.AgentSecretRef{"OVERSIRE_SESSION": {Agent: "claude", Scope: "shared"}}), 400, "valid env keys"},
+		{"reserved key", mbaD, resolveBody("mba", map[string]agent.AgentSecretRef{"OVERSIRE_SESSION": {Agent: "claude", Scope: "shared"}}), 400, "valid env keys"},
 	}
 	for _, c := range cases {
 		w := f.do(c.caller, "POST", "/v1/agent-secrets/resolve", c.body)
@@ -274,7 +277,7 @@ func TestResolveRefusals(t *testing.T) {
 		}
 	}
 	// A secret of one Mac has no Runs on check.
-	local := map[string]wire.AgentSecretRef{"LOCAL_KEY": {Agent: "claude", Scope: "build-box"}}
+	local := map[string]agent.AgentSecretRef{"LOCAL_KEY": {Agent: "claude", Scope: "build-box"}}
 	if w := f.do(boxD, "POST", "/v1/agent-secrets/resolve", resolveBody("build-box", local)); w.Code != 200 {
 		t.Errorf("device scope = %d %s", w.Code, w.Body)
 	}
@@ -288,7 +291,7 @@ func TestForgetDropsTheSharedSecretsOfAGoneAgent(t *testing.T) {
 	f.set(t, "shared", "claude", "A", "1")
 	f.set(t, "mba", "claude", "A", "2")
 	f.set(t, "shared", "codex", "A", "3")
-	f.home.Forget([]wire.StoreOp{{Collection: "agents", ID: "claude", Op: wire.StoreDelete}, {Collection: "notes", ID: "codex", Op: wire.StoreDelete}})
+	f.home.Forget([]fleet.StoreOp{{Collection: "agents", ID: "claude", Op: fleet.StoreDelete}, {Collection: "notes", ID: "codex", Op: fleet.StoreDelete}})
 	l := f.store.List()
 	if len(l) != 2 || l[0].Scope != "mba" || l[1].Agent != "codex" {
 		t.Fatalf("list = %+v", l)
@@ -326,7 +329,7 @@ func TestSetKeepsTheTokenAccount(t *testing.T) {
 		t.Fatalf("index = %s, %v", data, err)
 	}
 	a := idx.Secrets[0].Account
-	if !strings.HasPrefix(a.ID, "claude-") || a.Harness != "claude" || a.Login != wire.AgentLoginToken {
+	if !strings.HasPrefix(a.ID, "claude-") || a.Harness != "claude" || a.Login != agent.AgentLoginToken {
 		t.Fatalf("account = %+v", a)
 	}
 	if want, _ := agentwire.TokenAccount(agentwire.Claude, map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": oauthToken}); a.ID != want.ID {
@@ -336,7 +339,7 @@ func TestSetKeepsTheTokenAccount(t *testing.T) {
 	if strings.Contains(w.Body.String(), "account") || strings.Contains(w.Body.String(), a.ID) {
 		t.Fatalf("GET shows the account: %s", w.Body)
 	}
-	if got := f.store.Accounts(); len(got) != 1 || got[0].ID != a.ID || got[0].Key.Agent != "reviewer" || got[0].Login != wire.AgentLoginToken {
+	if got := f.store.Accounts(); len(got) != 1 || got[0].ID != a.ID || got[0].Key.Agent != "reviewer" || got[0].Login != agent.AgentLoginToken {
 		t.Fatalf("accounts = %+v", got)
 	}
 	noValue(t, f, oauthToken)
@@ -362,10 +365,10 @@ func TestHomeHarnessesOfAllAgents(t *testing.T) {
 		agent, key string
 		want       []string
 	}{
-		{wire.AllAgents, "ANTHROPIC_API_KEY", []string{"claude"}},
-		{wire.AllAgents, "OPENAI_API_KEY", []string{"codex"}},
-		{wire.AllAgents, "XAI_API_KEY", []string{"grok"}},
-		{wire.AllAgents, "GITHUB_TOKEN", nil},
+		{agent.AllAgents, "ANTHROPIC_API_KEY", []string{"claude"}},
+		{agent.AllAgents, "OPENAI_API_KEY", []string{"codex"}},
+		{agent.AllAgents, "XAI_API_KEY", []string{"grok"}},
+		{agent.AllAgents, "GITHUB_TOKEN", nil},
 		{"reviewer", "CLAUDE_CODE_OAUTH_TOKEN", []string{"claude"}},
 		{"reviewer", "OPENAI_API_KEY", nil},
 		// A record with no cli, and no record, use the fixed order.
@@ -389,12 +392,12 @@ func TestHomeOnChange(t *testing.T) {
 	}
 	// A remove of a key that is not there changes nothing.
 	f.do(app, "DELETE", "/v1/agent-secrets/shared/claude/ANTHROPIC_AUTH_TOKEN", "")
-	f.home.Forget([]wire.StoreOp{{Collection: "agents", ID: "claude", Op: wire.StoreDelete}})
+	f.home.Forget([]fleet.StoreOp{{Collection: "agents", ID: "claude", Op: fleet.StoreDelete}})
 	if n != 2 {
 		t.Fatalf("OnChange with no change = %d", n)
 	}
 	f.set(t, "shared", "claude", "A", "1")
-	f.home.Forget([]wire.StoreOp{{Collection: "agents", ID: "claude", Op: wire.StoreDelete}})
+	f.home.Forget([]fleet.StoreOp{{Collection: "agents", ID: "claude", Op: fleet.StoreDelete}})
 	if n != 3 {
 		t.Fatalf("OnChange after Forget = %d", n)
 	}
@@ -412,7 +415,7 @@ func TestSetAccountSecretWritesAccountSecretSet(t *testing.T) {
 		t.Fatalf("rows = %+v", f.events.rows)
 	}
 	r := f.events.rows[0]
-	if r.Kind != wire.KindAccountSecretSet || r.ActorType != wire.ActorHuman || r.Via != "app@mbp" || strings.Contains(string(r.Payload), token) ||
+	if r.Kind != agent.KindAccountSecretSet || r.ActorType != event.ActorHuman || r.Via != "app@mbp" || strings.Contains(string(r.Payload), token) ||
 		!strings.HasPrefix(r.ID, "secret:account/claude:btd/CLAUDE_CODE_OAUTH_TOKEN:") {
 		t.Fatalf("row = %+v %s", r, r.Payload)
 	}
@@ -510,13 +513,13 @@ func TestForgetAccount(t *testing.T) {
 	f.set(t, "account", "claude:btd", "CLAUDE_CODE_OAUTH_TOKEN", "v")
 	f.set(t, "account", "claude:other", "CLAUDE_CODE_OAUTH_TOKEN", "v")
 	f.set(t, "shared", "claude:btd", "K", "v")
-	f.home.Forget([]wire.StoreOp{{Collection: "agent-accounts", ID: "claude:btd", Op: wire.StoreDelete}})
+	f.home.Forget([]fleet.StoreOp{{Collection: "agent-accounts", ID: "claude:btd", Op: fleet.StoreDelete}})
 	got := f.store.List()
 	if len(got) != 2 || got[0].Agent != "claude:other" || got[1].Scope != "shared" {
 		t.Fatalf("keys = %+v", got)
 	}
 	// A put does not forget.
-	f.home.Forget([]wire.StoreOp{{Collection: "agent-accounts", ID: "claude:other", Op: wire.StorePut}})
+	f.home.Forget([]fleet.StoreOp{{Collection: "agent-accounts", ID: "claude:other", Op: fleet.StorePut}})
 	if len(f.store.List()) != 2 {
 		t.Fatal("a put dropped a secret")
 	}
@@ -552,7 +555,7 @@ func TestResolveAccountEvent(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("resolve = %d %s", w.Code, w.Body)
 	}
-	var v wire.AgentSecretValues
+	var v agent.AgentSecretValues
 	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil {
 		t.Fatal(err)
 	}
@@ -560,7 +563,7 @@ func TestResolveAccountEvent(t *testing.T) {
 	if !maps.Equal(v.Env, want) {
 		t.Fatalf("env keys = %v", slices.Sorted(maps.Keys(v.Env)))
 	}
-	var rows []wire.EventDraft
+	var rows []event.Draft
 	for _, r := range f.events.rows {
 		if r.Kind == "secret.resolved" {
 			rows = append(rows, r)
@@ -580,7 +583,7 @@ func TestResolveAccountEvent(t *testing.T) {
 func TestResolveAccountWithoutSecretWritesNoEvent(t *testing.T) {
 	f := newHome(t, groupOf("mini", "mini"))
 	f.home.agents = fakeAgents{"agent-accounts/claude:mine": `{"id":"claude:mine","harness":"claude","provider":"anthropic","login":"subscription","baseUrl":"https://proxy.example.com","env":[],"updatedAt":"2026-11-02T10:00:00Z"}`}
-	v, err := f.home.Resolve(context.Background(), wire.AgentSecretResolve{Machine: "mba", Account: "claude:mine", Refs: map[string]wire.AgentSecretRef{}})
+	v, err := f.home.Resolve(context.Background(), agent.AgentSecretResolve{Machine: "mba", Account: "claude:mine", Refs: map[string]agent.AgentSecretRef{}})
 	if err != nil || v.Env["ANTHROPIC_BASE_URL"] != "https://proxy.example.com" || len(f.events.rows) != 0 {
 		t.Fatalf("env = %v, err = %v, events = %+v", v.Env, err, f.events.rows)
 	}
@@ -617,8 +620,8 @@ func TestResolveAccountWinsOverARef(t *testing.T) {
 	f.set(t, "account", "claude:zai", "ANTHROPIC_AUTH_TOKEN", zaiKey)
 	f.set(t, "shared", "claude", "ANTHROPIC_AUTH_TOKEN", token)
 	f.set(t, "shared", "claude", "OTHER", "o")
-	refs := map[string]wire.AgentSecretRef{"ANTHROPIC_AUTH_TOKEN": claudeRef["ANTHROPIC_AUTH_TOKEN"], "OTHER": {Agent: "claude", Scope: "shared"}}
-	v, err := f.home.Resolve(context.Background(), wire.AgentSecretResolve{Machine: "mba", Account: "claude:zai", Refs: refs})
+	refs := map[string]agent.AgentSecretRef{"ANTHROPIC_AUTH_TOKEN": claudeRef["ANTHROPIC_AUTH_TOKEN"], "OTHER": {Agent: "claude", Scope: "shared"}}
+	v, err := f.home.Resolve(context.Background(), agent.AgentSecretResolve{Machine: "mba", Account: "claude:zai", Refs: refs})
 	if err != nil || v.Env["ANTHROPIC_AUTH_TOKEN"] != zaiKey || v.Env["OTHER"] != "o" {
 		t.Fatalf("keys = %v, err = %v", slices.Sorted(maps.Keys(v.Env)), err)
 	}

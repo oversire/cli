@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"net/http"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/pace"
@@ -117,9 +119,10 @@ func (c *cli) buildAgents(ctx context.Context, p *parts) error {
 	accLedger.SetDefined(accDefs)
 	accSecrets.WithDefs(accDefs).WithQuotas(zai)
 	agentCatalog := agents.NewCatalog(oplog, accDefs, capt, device, time.Now).WithSessions(book).WithTests(runner, book, store, linker.Kick)
-	secretEnv := agentsecret.NewEnv(store, secretHome, nil)
+	// A launch waits for home for this long.
+	secretEnv := agentsecret.NewEnv(store, secretHome, peer.New(&http.Client{Timeout: 15 * time.Second}))
 	secretEnv.Log = c.log
-	runner.WithEnv(secretEnv)
+	runner.WithEnv(launchEnv{secretEnv})
 	p.secretHome, p.accLedger, p.paceSettings, p.paceBook, p.accSecrets, p.accOutbox = secretHome, accLedger, paceSettings, paceBook, accSecrets, accOutbox
 	p.accRoutes, p.device, p.selfMachine, p.accDefs, p.agentCatalog = accRoutes, device, selfMachine, accDefs, agentCatalog
 	return nil

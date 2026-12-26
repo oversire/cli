@@ -17,15 +17,25 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
+	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 const (
-	collection  = "agents"
-	accountColl = wire.CollectionAgentAccounts
-	maxBody     = 64 << 10
-	maxName     = 200
+	maxBody = 64 << 10
+	maxName = 200
+)
+
+// The status codes of an Error. Only the edges import net/http.
+const (
+	statusBadRequest   = 400
+	statusUnauthorized = 401
+	statusForbidden    = 403
+	statusNotFound     = 404
+	statusBadGateway   = 502
+	statusUnavailable  = 503
 )
 
 // Error is a refusal with the HTTP status of the resolve route. Text names the machine and the key, never a value.
@@ -36,20 +46,20 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Text }
 
-// Group gives the roster of this machine (group.Store).
+// Group gives the roster of this machine (fleet.Roster).
 type Group interface {
-	Snapshot() (wire.Group, bool)
-	Self() wire.GroupMember
+	Snapshot() (fleet.Group, bool)
+	Self() fleet.GroupMember
 }
 
-// Agents reads a record of the home store (store.OpLog).
+// Agents reads a record of the home store (fleet.Records).
 type Agents interface {
 	Record(collection, id string) (json.RawMessage, bool, error)
 }
 
-// Events takes the event rows (capture.Writer).
-type Events interface {
-	AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventDraft)
+// Rows takes the event rows (capture.Writer).
+type Rows interface {
+	Add(ctx context.Context, d event.Draft)
 }
 
 // Wrapper runs a handler on home (ci.Forward).
@@ -66,16 +76,16 @@ type Home struct {
 	store  *Store
 	group  Group
 	agents Agents
-	events Events
+	rows   Rows
 	clock  func() time.Time
 	fwd    Wrapper
 }
 
-func NewHome(store *Store, group Group, agents Agents, events Events, clock func() time.Time) *Home {
+func NewHome(store *Store, group Group, agents Agents, rows Rows, clock func() time.Time) *Home {
 	if clock == nil {
 		clock = time.Now
 	}
-	return &Home{Log: slog.Default(), store: store, group: group, agents: agents, events: events, clock: clock}
+	return &Home{Log: slog.Default(), store: store, group: group, agents: agents, rows: rows, clock: clock}
 }
 
 // WithForward makes a member forward the routes of the keys to home. Without it, a member answers 409 with the home name.
@@ -108,9 +118,9 @@ func (h *Home) Routes() []server.Route {
 
 // notHome is the 409 body, as in the store routes.
 type notHome struct {
-	Error string           `json:"error"`
-	Home  string           `json:"home,omitempty"`
-	Cloud *wire.GroupCloud `json:"cloud,omitempty"`
+	Error string            `json:"error"`
+	Home  string            `json:"home,omitempty"`
+	Cloud *fleet.GroupCloud `json:"cloud,omitempty"`
 }
 
 func (h *Home) home(next http.HandlerFunc) http.HandlerFunc {
@@ -130,19 +140,19 @@ func (h *Home) home(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (h *Home) list(w http.ResponseWriter, _ *http.Request) {
-	server.WriteJSON(w, http.StatusOK, wire.AgentSecretList{Secrets: h.store.List()})
+	server.WriteJSON(w, http.StatusOK, agent.AgentSecretList{Secrets: h.store.List()})
 }
 
 // path reads and checks {scope}, {agent} and {key}.
-func path(r *http.Request) (scope, agent, key string, err error) {
-	scope, agent, key = r.PathValue("scope"), r.PathValue("agent"), r.PathValue("key")
+func path(r *http.Request) (scope, name, key string, err error) {
+	scope, name, key = r.PathValue("scope"), r.PathValue("agent"), r.PathValue("key")
 	if !validName(scope) {
 		return "", "", "", fmt.Errorf("The scope %q is not valid.", scope)
 	}
-	if !validName(agent) {
-		return "", "", "", fmt.Errorf("The agent name %q is not valid.", agent)
+	if !validName(name) {
+		return "", "", "", fmt.Errorf("The agent name %q is not valid.", name)
 	}
-	return scope, agent, key, wire.CheckEnvKey(key)
+	return scope, name, key, agent.CheckEnvKey(key)
 }
 
 // validName is a scope or an agent name: 1 to 200 characters, no slash and no control character.
@@ -151,46 +161,46 @@ func validName(s string) bool {
 }
 
 func (h *Home) set(w http.ResponseWriter, r *http.Request) {
-	scope, agent, key, err := path(r)
+	scope, name, key, err := path(r)
 	if err != nil {
 		server.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	var in wire.AgentSecretSet
+	var in agent.AgentSecretSet
 	err = server.ReadJSON(r, maxBody, &in)
-	if err != nil || in.Value == "" || utf8.RuneCountInString(in.Value) > wire.MaxEnvValue {
-		server.WriteError(w, http.StatusBadRequest, fmt.Sprintf("The body must be {value} with 1 to %d characters.", wire.MaxEnvValue))
+	if err != nil || in.Value == "" || utf8.RuneCountInString(in.Value) > agent.MaxEnvValue {
+		server.WriteError(w, http.StatusBadRequest, fmt.Sprintf("The body must be {value} with 1 to %d characters.", agent.MaxEnvValue))
 		return
 	}
-	if scope == wire.AgentSecretAccount {
-		if err := h.checkAccountKey(agent, key); err != nil {
+	if scope == agent.AgentSecretAccount {
+		if err := h.checkAccountKey(name, key); err != nil {
 			server.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 	}
-	row, err := h.store.Set(r.Context(), scope, agent, key, in.Value, h.harnesses(scope, agent, key))
+	row, err := h.store.Set(r.Context(), scope, name, key, in.Value, h.harnesses(scope, name, key))
 	if err != nil {
 		server.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.changed(r, scope, agent, key, "set")
+	h.changed(r, scope, name, key, "set")
 	h.notify()
 	server.WriteJSON(w, http.StatusOK, row)
 }
 
 func (h *Home) remove(w http.ResponseWriter, r *http.Request) {
-	scope, agent, key, err := path(r)
+	scope, name, key, err := path(r)
 	if err != nil {
 		server.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	ok, err := h.store.Delete(r.Context(), scope, agent, key)
+	ok, err := h.store.Delete(r.Context(), scope, name, key)
 	if err != nil {
 		server.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if ok {
-		h.changed(r, scope, agent, key, "removed")
+		h.changed(r, scope, name, key, "removed")
 		h.notify()
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -198,7 +208,7 @@ func (h *Home) remove(w http.ResponseWriter, r *http.Request) {
 
 // changed writes secret.set, or account.secret_set for a secret of an account.
 // via is the app and its machine, a paired CLI, or the CLI of a member that home got a forward from.
-func (h *Home) changed(r *http.Request, scope, agent, key, action string) {
+func (h *Home) changed(r *http.Request, scope, name, key, action string) {
 	machine := h.group.Self().Machine
 	if c, ok := server.CallerFrom(r.Context()); ok && c.Machine != "" {
 		machine = c.Machine
@@ -213,16 +223,16 @@ func (h *Home) changed(r *http.Request, scope, agent, key, action string) {
 	if action == "removed" {
 		verb = "removed"
 	}
-	d := wire.EventDraft{ID: "secret:" + account(scope, agent, key) + ":" + strconv.FormatInt(now.UnixMilli(), 10),
-		At: now, Kind: "secret.set", ActorType: wire.ActorHuman, Via: via,
-		Summary: "Secret " + key + " of " + agent + " " + verb,
-		Payload: mustJSON(map[string]string{"agent": agent, "scope": scope, "key": key, "action": action})}
-	if scope == wire.AgentSecretAccount {
-		d.Kind = wire.KindAccountSecretSet
-		d.Summary = "Secret " + key + " of account " + agent + " " + verb
-		d.Payload = mustJSON(map[string]string{"account": agent, "key": key, "action": action})
+	d := event.Draft{ID: "secret:" + account(scope, name, key) + ":" + strconv.FormatInt(now.UnixMilli(), 10),
+		At: now, Kind: "secret.set", ActorType: event.ActorHuman, Via: via,
+		Summary: "Secret " + key + " of " + name + " " + verb,
+		Payload: mustJSON(map[string]string{"agent": name, "scope": scope, "key": key, "action": action})}
+	if scope == agent.AgentSecretAccount {
+		d.Kind = agent.KindAccountSecretSet
+		d.Summary = "Secret " + key + " of account " + name + " " + verb
+		d.Payload = mustJSON(map[string]string{"account": name, "key": key, "action": action})
 	}
-	h.add(r.Context(), wire.DaemonSession{}, d)
+	h.add(r.Context(), d)
 }
 
 // resolve answers the values to a daemon of the group over Tailscale, for its own machine. It refuses loopback
@@ -233,12 +243,12 @@ func (h *Home) resolve(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, http.StatusForbidden, "only a daemon of the group reads the secrets")
 		return
 	}
-	var in wire.AgentSecretResolve
+	var in agent.AgentSecretResolve
 	err := server.ReadJSON(r, maxBody, &in)
 	if err == nil {
-		err = wire.LaunchRequest{EnvSecrets: in.Refs}.CheckEnv()
+		err = agent.CheckLaunchEnv(nil, in.Refs)
 	}
-	if err == nil && in.Account != "" && !wire.ValidAccountID(in.Account) {
+	if err == nil && in.Account != "" && !agent.ValidAccountID(in.Account) {
 		err = fmt.Errorf("The account id %q is not <harness>:<name>.", in.Account)
 	}
 	if err != nil || len(in.Refs) == 0 && in.Account == "" || in.Machine == "" {
@@ -265,59 +275,33 @@ func (h *Home) resolve(w http.ResponseWriter, r *http.Request) {
 // secrets. The account wins over a ref of the same key. It checks the machines list of the account and the Runs on list
 // of each shared agent against in.Machine. The env for all agents and a secret of one Mac have no Runs on check.
 // It writes secret.resolved with the keys only.
-func (h *Home) Resolve(ctx context.Context, in wire.AgentSecretResolve) (wire.AgentSecretValues, error) {
+func (h *Home) Resolve(ctx context.Context, in agent.AgentSecretResolve) (agent.AgentSecretValues, error) {
 	home := h.group.Self().Machine
-	out := wire.AgentSecretValues{Env: map[string]string{}}
+	out := agent.AgentSecretValues{Env: map[string]string{}}
 	var accountKeys []string
 	if in.Account != "" {
 		env, keys, err := h.accountEnv(ctx, in.Account, in.Machine)
 		if err != nil {
-			return wire.AgentSecretValues{}, err
+			return agent.AgentSecretValues{}, err
 		}
 		out.Env, accountKeys = env, keys
 	}
-	refs := map[string]wire.AgentSecretRef{}
-	var shadowed []string
-	for k, ref := range in.Refs {
-		if _, ok := out.Env[k]; ok {
-			shadowed = append(shadowed, k)
-			continue
-		}
-		refs[k] = ref
-	}
-	if len(shadowed) > 0 {
-		slices.Sort(shadowed)
-		h.Log.Info("the account env wins over the agent secrets", "account", in.Account, "keys", shadowed)
-	}
+	refs := h.ownRefs(ctx, in, out.Env)
 	keys := slices.Sorted(maps.Keys(refs))
-	agent := wire.AllAgents
-	for _, k := range keys {
-		ref := refs[k]
-		if ref.Agent != wire.AllAgents && agent == wire.AllAgents {
-			agent = ref.Agent
-		}
-		if ref.Scope != wire.AgentSecretShared || ref.Agent == wire.AllAgents {
-			continue
-		}
-		runsOn, err := h.runsOn(ref.Agent)
-		if err != nil {
-			return wire.AgentSecretValues{}, err
-		}
-		if len(runsOn) > 0 && !slices.Contains(runsOn, in.Machine) {
-			return wire.AgentSecretValues{}, &Error{http.StatusForbidden,
-				fmt.Sprintf("%s cannot run on %s. Its Runs on list is %s.", ref.Agent, in.Machine, strings.Join(runsOn, ", "))}
-		}
+	name, err := h.checkRunsOn(refs, keys, in.Machine)
+	if err != nil {
+		return agent.AgentSecretValues{}, err
 	}
 	for _, k := range keys {
 		ref := refs[k]
 		v, ok := h.store.Value(ctx, ref.Scope, ref.Agent, k)
 		if !ok {
-			name := ref.Agent
-			if name == wire.AllAgents {
-				name = "all agents"
+			owner := ref.Agent
+			if owner == agent.AllAgents {
+				owner = "all agents"
 			}
-			return wire.AgentSecretValues{}, &Error{http.StatusNotFound,
-				fmt.Sprintf("%s has no value for %s of %s. Type it again in Settings › Agents.", home, k, name)}
+			return agent.AgentSecretValues{}, &Error{statusNotFound,
+				fmt.Sprintf("%s has no value for %s of %s. Type it again in Settings › Agents.", home, k, owner)}
 		}
 		out.Env[k] = v
 	}
@@ -325,12 +309,53 @@ func (h *Home) Resolve(ctx context.Context, in wire.AgentSecretResolve) (wire.Ag
 	if len(all) == 0 {
 		return out, nil
 	}
-	h.resolved(ctx, in, agent, all, len(keys) > 0)
+	h.resolved(ctx, in, name, all, len(keys) > 0)
 	return out, nil
 }
 
+// ownRefs gives the refs of in that the account env does not set. The log names the other keys.
+func (h *Home) ownRefs(ctx context.Context, in agent.AgentSecretResolve, account map[string]string) map[string]agent.AgentSecretRef {
+	refs := map[string]agent.AgentSecretRef{}
+	var shadowed []string
+	for k, ref := range in.Refs {
+		if _, ok := account[k]; ok {
+			shadowed = append(shadowed, k)
+			continue
+		}
+		refs[k] = ref
+	}
+	if len(shadowed) > 0 {
+		slices.Sort(shadowed)
+		h.Log.InfoContext(ctx, "the account env wins over the agent secrets", "account", in.Account, "keys", shadowed)
+	}
+	return refs
+}
+
+// checkRunsOn checks the Runs on list of each shared agent of the refs against machine. It gives the first agent of
+// the keys, else the agent "*".
+func (h *Home) checkRunsOn(refs map[string]agent.AgentSecretRef, keys []string, machine string) (string, error) {
+	name := agent.AllAgents
+	for _, k := range keys {
+		ref := refs[k]
+		if ref.Agent != agent.AllAgents && name == agent.AllAgents {
+			name = ref.Agent
+		}
+		if ref.Scope != agent.AgentSecretShared || ref.Agent == agent.AllAgents {
+			continue
+		}
+		runsOn, err := h.runsOn(ref.Agent)
+		if err != nil {
+			return "", err
+		}
+		if len(runsOn) > 0 && !slices.Contains(runsOn, machine) {
+			return "", &Error{statusForbidden, fmt.Sprintf("%s cannot run on %s. Its Runs on list is %s.", ref.Agent, machine, strings.Join(runsOn, ", "))}
+		}
+	}
+	return name, nil
+}
+
 // resolved writes secret.resolved. withAgent is false when only the account gave secrets.
-func (h *Home) resolved(ctx context.Context, in wire.AgentSecretResolve, agent string, keys []string, withAgent bool) {
+func (h *Home) resolved(ctx context.Context, in agent.AgentSecretResolve, name string, keys []string, withAgent bool) {
 	now := h.clock()
 	noun := "secrets"
 	if len(keys) == 1 {
@@ -339,8 +364,8 @@ func (h *Home) resolved(ctx context.Context, in wire.AgentSecretResolve, agent s
 	pl := map[string]any{"keys": keys, "machine": in.Machine}
 	var owners []string
 	if withAgent || in.Account == "" {
-		pl["agent"] = agent
-		owners = append(owners, agent)
+		pl["agent"] = name
+		owners = append(owners, name)
 	}
 	if in.Account != "" {
 		pl["account"] = in.Account
@@ -349,26 +374,26 @@ func (h *Home) resolved(ctx context.Context, in wire.AgentSecretResolve, agent s
 	if in.Order != "" {
 		pl["order"] = in.Order
 	}
-	h.add(ctx, wire.DaemonSession{Key: in.Order}, wire.EventDraft{ID: "secret:resolve:" + cmp.Or(in.Order, in.Machine) + ":" + strconv.FormatInt(now.UnixMilli(), 10),
-		At: now, Kind: "secret.resolved", ActorType: wire.ActorSystem, Actor: "agent-secrets", Via: "daemon",
+	h.add(ctx, event.Draft{ID: "secret:resolve:" + cmp.Or(in.Order, in.Machine) + ":" + strconv.FormatInt(now.UnixMilli(), 10),
+		At: now, Kind: "secret.resolved", Session: in.Order, ActorType: event.ActorSystem, Actor: "agent-secrets", Via: "daemon",
 		Summary: fmt.Sprintf("%s got %d %s of %s", in.Machine, len(keys), noun, strings.Join(owners, " and ")), Payload: mustJSON(pl)})
-	h.Log.Info("agent secrets resolved", "machine", in.Machine, "order", in.Order, "account", in.Account, "keys", keys)
+	h.Log.InfoContext(ctx, "agent secrets resolved", "machine", in.Machine, "order", in.Order, "account", in.Account, "keys", keys)
 }
 
 // accountEnv gives the env of a defined account for machine: the plain rows and the values of its secrets, with the secret keys.
 func (h *Home) accountEnv(ctx context.Context, id, machine string) (env map[string]string, secretKeys []string, err error) {
 	def, ok := h.accountDef(id)
 	if !ok {
-		return nil, nil, &Error{http.StatusNotFound, fmt.Sprintf("No account %s.", id)}
+		return nil, nil, &Error{statusNotFound, fmt.Sprintf("No account %s.", id)}
 	}
 	if !def.UsableOn(machine) {
-		return nil, nil, &Error{http.StatusForbidden, fmt.Sprintf("%s cannot run on %s. Its machines are %s.", id, machine, strings.Join(def.Machines, ", "))}
+		return nil, nil, &Error{statusForbidden, fmt.Sprintf("%s cannot run on %s. Its machines are %s.", id, machine, strings.Join(def.Machines, ", "))}
 	}
 	env, keys := def.StartEnv()
 	for _, k := range keys {
-		v, ok := h.store.Value(ctx, wire.AgentSecretAccount, id, k)
+		v, ok := h.store.Value(ctx, agent.AgentSecretAccount, id, k)
 		if !ok {
-			return nil, nil, &Error{http.StatusNotFound, fmt.Sprintf("%s has no value for %s of %s. Set it with: oversire agent secret set %s --account %s",
+			return nil, nil, &Error{statusNotFound, fmt.Sprintf("%s has no value for %s of %s. Set it with: oversire agent secret set %s --account %s",
 				h.group.Self().Machine, k, id, k, id)}
 		}
 		env[k] = v
@@ -377,11 +402,11 @@ func (h *Home) accountEnv(ctx context.Context, id, machine string) (env map[stri
 }
 
 // runsOn reads the Runs on list of a shared agent. A missing agent has none.
-func (h *Home) runsOn(agent string) ([]string, error) {
+func (h *Home) runsOn(name string) ([]string, error) {
 	if h.agents == nil {
 		return nil, nil
 	}
-	rec, ok, err := h.agents.Record(collection, agent)
+	rec, ok, err := h.agents.Record(agent.CollectionAgents, name)
 	if err != nil || !ok {
 		return nil, err
 	}
@@ -389,13 +414,13 @@ func (h *Home) runsOn(agent string) ([]string, error) {
 		RunsOn []string `json:"runsOn"`
 	}
 	if err := json.Unmarshal(rec, &def); err != nil {
-		return nil, fmt.Errorf("The record of the agent %s is not valid.", agent)
+		return nil, fmt.Errorf("The record of the agent %s is not valid.", name) //nolint:staticcheck // a person reads the text
 	}
 	return def.RunsOn, nil
 }
 
 // Forget removes the secrets of each agent and each account that the home store deleted (store.OpLog.OnApply).
-func (h *Home) Forget(accepted []wire.StoreOp) {
+func (h *Home) Forget(accepted []fleet.StoreOp) {
 	changed := false
 	defer func() {
 		if changed {
@@ -403,13 +428,13 @@ func (h *Home) Forget(accepted []wire.StoreOp) {
 		}
 	}()
 	for _, op := range accepted {
-		scope := wire.AgentSecretShared
+		scope := agent.AgentSecretShared
 		switch {
-		case op.Op != wire.StoreDelete:
+		case op.Op != fleet.StoreDelete:
 			continue
-		case op.Collection == accountColl:
-			scope = wire.AgentSecretAccount
-		case op.Collection != collection:
+		case op.Collection == agent.CollectionAgentAccounts:
+			scope = agent.AgentSecretAccount
+		case op.Collection != agent.CollectionAgents:
 			continue
 		}
 		gone, err := h.store.DropAgent(context.Background(), scope, op.ID)
@@ -424,7 +449,7 @@ func (h *Home) Forget(accepted []wire.StoreOp) {
 }
 
 // loginHarnesses is the fixed order of the harnesses for a key of all agents: the first that knows the key wins.
-var loginHarnesses = []agentwire.Harness{agentwire.Claude, agentwire.Codex, agentwire.Gemini, agentwire.Copilot, agentwire.Grok, agentwire.Cursor, agentwire.Pi}
+var loginHarnesses = []agentwire.Harness{agentwire.Claude, agentwire.Codex, agentwire.Gemini, agentwire.Copilot, agentwire.Grok, agentwire.Cursor, agentwire.Pi} //nolint:gochecknoglobals // a list that no one writes
 
 // loginKey tells whether key is a login key of harness h. TokenAccount needs a value but uses it only for the id.
 func loginKey(h agentwire.Harness, key string) bool {
@@ -434,12 +459,12 @@ func loginKey(h agentwire.Harness, key string) bool {
 
 // harnesses gives the harnesses that know key as a login key. For an account it is the harness of the account.
 // For an agent it is the cli of the agent record, else each of the fixed order.
-func (h *Home) harnesses(scope, agent, key string) []string {
+func (h *Home) harnesses(scope, name, key string) []string {
 	order := loginHarnesses
-	switch cli := h.cli(scope, agent); {
+	switch cli := h.cli(scope, name); {
 	case cli != "":
 		order = []agentwire.Harness{agentwire.Harness(cli)}
-	case scope == wire.AgentSecretAccount:
+	case scope == agent.AgentSecretAccount:
 		return nil
 	}
 	var out []string
@@ -453,45 +478,45 @@ func (h *Home) harnesses(scope, agent, key string) []string {
 
 // checkAccountKey refuses a secret of an account that does not exist, or whose env has no such secret.
 func (h *Home) checkAccountKey(id, key string) error {
-	if !wire.ValidAccountID(id) {
-		return fmt.Errorf("The account id %q is not <harness>:<name>.", id)
+	if !agent.ValidAccountID(id) {
+		return fmt.Errorf("The account id %q is not <harness>:<name>.", id) //nolint:staticcheck // a person reads the text
 	}
 	def, ok := h.accountDef(id)
 	if !ok {
-		return fmt.Errorf("No account %s. Make it first.", id)
+		return fmt.Errorf("No account %s. Make it first.", id) //nolint:staticcheck // a person reads the text
 	}
 	if _, keys := def.StartEnv(); !slices.Contains(keys, key) {
-		return fmt.Errorf("The account %s has no secret %s. Its secret keys are: %s.", id, key, strings.Join(keys, ", "))
+		return fmt.Errorf("The account %s has no secret %s. Its secret keys are: %s.", id, key, strings.Join(keys, ", ")) //nolint:staticcheck // a person reads the text
 	}
 	return nil
 }
 
-func (h *Home) accountDef(id string) (wire.AgentAccountDef, bool) {
+func (h *Home) accountDef(id string) (agent.AgentAccountDef, bool) {
 	if h.agents == nil {
-		return wire.AgentAccountDef{}, false
+		return agent.AgentAccountDef{}, false
 	}
-	rec, ok, err := h.agents.Record(accountColl, id)
-	var def wire.AgentAccountDef
+	rec, ok, err := h.agents.Record(agent.CollectionAgentAccounts, id)
+	var def agent.AgentAccountDef
 	if err != nil || !ok || json.Unmarshal(rec, &def) != nil {
-		return wire.AgentAccountDef{}, false
+		return agent.AgentAccountDef{}, false
 	}
 	return def, true
 }
 
 // cli reads the harness of an agent record, or of an account record (its id has it before the colon).
 // The agent * and a record that is missing or not valid have none.
-func (h *Home) cli(scope, agent string) string {
-	if scope == wire.AgentSecretAccount {
-		if def, ok := h.accountDef(agent); ok {
+func (h *Home) cli(scope, name string) string {
+	if scope == agent.AgentSecretAccount {
+		if def, ok := h.accountDef(name); ok {
 			return def.Harness
 		}
-		harness, _, _ := strings.Cut(agent, ":")
+		harness, _, _ := strings.Cut(name, ":")
 		return harness
 	}
-	if agent == wire.AllAgents || h.agents == nil {
+	if name == agent.AllAgents || h.agents == nil {
 		return ""
 	}
-	rec, ok, err := h.agents.Record(collection, agent)
+	rec, ok, err := h.agents.Record(agent.CollectionAgents, name)
 	if err != nil || !ok {
 		return ""
 	}
@@ -519,9 +544,9 @@ func (h *Home) notify() {
 	}
 }
 
-func (h *Home) add(ctx context.Context, s wire.DaemonSession, d wire.EventDraft) {
-	if h.events != nil {
-		h.events.AddFor(ctx, s, d)
+func (h *Home) add(ctx context.Context, d event.Draft) {
+	if h.rows != nil {
+		h.rows.Add(ctx, d)
 	}
 }
 

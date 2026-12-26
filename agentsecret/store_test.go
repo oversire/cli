@@ -14,6 +14,7 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/wire"
 )
@@ -213,7 +214,7 @@ func TestBackfillOldIndex(t *testing.T) {
 	}
 	a := s.Accounts()
 	want, _ := agentwire.TokenAccount(agentwire.Claude, map[string]string{"ANTHROPIC_AUTH_TOKEN": "sk-ant-api-OLD-VALUE"})
-	if len(a) != 1 || a[0].ID != want.ID || a[0].Login != wire.AgentLoginAPIKey || a[0].Key.Key != "ANTHROPIC_AUTH_TOKEN" {
+	if len(a) != 1 || a[0].ID != want.ID || a[0].Login != agent.AgentLoginAPIKey || a[0].Key.Key != "ANTHROPIC_AUTH_TOKEN" {
 		t.Fatalf("accounts = %+v", a)
 	}
 	data, _ := os.ReadFile(filepath.Join(dir, "index.json"))
@@ -257,7 +258,7 @@ func TestGetAnswerUnchanged(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("GET = %d %s", w.Code, w.Body)
 	}
-	var got, want wire.AgentSecretList
+	var got, want agent.AgentSecretList
 	if err := wire.Decode(w.Body.Bytes(), &got); err != nil {
 		t.Fatalf("the GET answer is not an AgentSecretList: %v: %s", err, w.Body)
 	}
@@ -265,7 +266,7 @@ func TestGetAnswerUnchanged(t *testing.T) {
 	if err := wire.Decode(fixture, &want); err != nil {
 		t.Fatal(err)
 	}
-	sortKeys(want.Secrets, func(k wire.AgentSecretKey) wire.AgentSecretKey { return k })
+	sortKeys(want.Secrets, func(k agent.AgentSecretKey) agent.AgentSecretKey { return k })
 	a, _ := json.Marshal(got)
 	b, _ := json.Marshal(want)
 	if string(a) != string(b) {
