@@ -87,6 +87,7 @@ func broken(files []goFile) []string {
 			to := unit(local)
 			switch {
 			case !ours:
+			case from == "ai" && local == "contract": // the prompts: the package holds only embedded data
 			case inside && to == "":
 				out = append(out, f.path+" imports "+local+": internal/ imports only internal/")
 			// An external test is a client of its package. It can drive the package through the edges.
@@ -156,6 +157,8 @@ func TestImportRules(t *testing.T) {
 		{"a base package imports store", "internal/core/proc/proc.go", "internal/core/store", 1},
 		{"store imports a base package", "internal/core/store/store.go", "internal/core/proc", 1},
 		{"a module imports a later one", "internal/fleet/fleet.go", "internal/vendors", 1},
+		{"the ai module imports the contract", "internal/ai/prompt.go", "contract", 0},
+		{"a different module imports the contract", "internal/agent/agent.go", "contract", 1},
 		{"a module imports an edge", "internal/notify/notify.go", "internal/server", 1},
 		{"an external test of a module imports a later one", "internal/fleet/sync_test.go", "internal/vendors", 1},
 		{"an edge imports an edge", "internal/server/server.go", "internal/adapter/github", 1},

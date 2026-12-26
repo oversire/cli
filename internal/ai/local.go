@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -12,9 +13,10 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
+	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/agent/agentaccount"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/settings"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -32,7 +34,7 @@ type Starter interface {
 
 // Limits gives the plan windows of the agent accounts (*agentaccount.Ledger).
 type Limits interface {
-	Page() wire.AgentAccountsPage
+	Page() agent.AgentAccountsPage
 }
 
 // noTools gives the arguments that turn the tools of a CLI off. Only a CLI in this table can run a job.
@@ -47,6 +49,53 @@ func noTools(harness string) (args []string, ok bool) {
 
 func notPermitted(harness string) string {
 	return harness + " cannot run with its tools off. Choose claude, or set an API key."
+}
+
+// CLI is one agent CLI of the machine. Jobs tells if it can do a short job.
+type CLI struct {
+	Harness   string `json:"harness"`
+	Name      string `json:"name"`
+	Version   string `json:"version,omitempty"`
+	Supported bool   `json:"supported"`
+	Ready     bool   `json:"ready"`
+	Login     string `json:"login,omitempty"`
+	Detail    string `json:"detail,omitempty"`
+	Jobs      bool   `json:"jobs"`
+}
+
+// CLIs gives the agent CLIs that agent-wire knows. refresh reads the login of each one again.
+func (c *Client) CLIs(ctx context.Context, refresh bool) []CLI {
+	var harnesses []agentwire.Harness
+	for _, h := range agentwire.Harnesses() {
+		if h != agentwire.Fake && h != agentwire.Native {
+			harnesses = append(harnesses, h)
+		}
+	}
+	list := make([]CLI, len(harnesses))
+	var wg sync.WaitGroup
+	for i, h := range harnesses {
+		wg.Go(func() { list[i] = c.cli(ctx, h, refresh) })
+	}
+	wg.Wait()
+	return list
+}
+
+func (c *Client) cli(ctx context.Context, h agentwire.Harness, refresh bool) CLI {
+	if refresh {
+		c.o.Start.InvalidateDetect(h)
+	}
+	out := CLI{Harness: string(h), Name: agentaccount.Title(string(h))}
+	_, out.Jobs = noTools(out.Harness)
+	d, err := c.o.Start.Detect(ctx, h)
+	if err != nil {
+		out.Detail = err.Error()
+	} else {
+		out.Version, out.Supported, out.Ready, out.Login, out.Detail = d.Version, d.Supported, d.Ready, string(d.Auth), d.Detail
+	}
+	if !out.Jobs {
+		out.Detail = notPermitted(out.Harness)
+	}
+	return out
 }
 
 // childEnv empties each variable that a job does not need. agent-wire gives the child the environment of the
@@ -69,7 +118,7 @@ func childEnv(harness string, environ []string) map[string]string {
 			env[name] = ""
 		}
 	}
-	env["OVERSIRE_SESSION"] = wire.AIJobSession
+	env["OVERSIRE_SESSION"] = AIJobSession
 	return env
 }
 
@@ -91,7 +140,7 @@ func (g *planGuard) refuse(harness string, now time.Time) {
 	g.refused[harness] = now
 }
 
-// pause tells why the jobs of the harness wait now, or "". The windows are those of the own login of this machine.
+// pause tells why the jobs of the harness wait now, or "".
 func (g *planGuard) pause(harness, machine string, above int, now time.Time) string {
 	g.mu.Lock()
 	at, refused := g.refused[harness]
@@ -99,13 +148,23 @@ func (g *planGuard) pause(harness, machine string, above int, now time.Time) str
 	if refused && now.Sub(at) < refusedWait {
 		return "The CLI refused the last call on a plan limit."
 	}
-	if g.limits == nil {
+	full := g.fullWindow(harness, machine, above, now)
+	if full == nil {
 		return ""
 	}
-	var full *wire.AgentLimitWindow
+	return fmt.Sprintf("The %s plan window is at %d%%. Jobs pause above %d%%.", agentaccount.WindowName(*full), int(full.UsedPercent), above)
+}
+
+// fullWindow gives the most used window at or above the limit, or nil. The windows are those of the own login of
+// this machine.
+func (g *planGuard) fullWindow(harness, machine string, above int, now time.Time) *agent.AgentLimitWindow {
+	if g.limits == nil {
+		return nil
+	}
+	var full *agent.AgentLimitWindow
 	for _, a := range g.limits.Page().Accounts {
-		own := slices.ContainsFunc(a.Origins, func(o wire.AgentAccountOrigin) bool {
-			return o.Kind == wire.OriginLogin && o.Home == wire.OriginHomeUser && o.Machine == machine
+		own := slices.ContainsFunc(a.Origins, func(o agent.AgentAccountOrigin) bool {
+			return o.Kind == agent.OriginLogin && o.Home == agent.OriginHomeUser && o.Machine == machine
 		})
 		if a.Harness != harness || !own || a.Limits == nil {
 			continue
@@ -116,10 +175,7 @@ func (g *planGuard) pause(harness, machine string, above int, now time.Time) str
 			}
 		}
 	}
-	if full == nil {
-		return ""
-	}
-	return fmt.Sprintf("The %s plan window is at %d%%. Jobs pause above %d%%.", agentaccount.WindowName(*full), int(full.UsedPercent), above)
+	return full
 }
 
 // localEngine runs one turn of the agent CLI of the user, with its own login. Each failure means that the CLI
@@ -131,15 +187,15 @@ type localEngine struct {
 	now   func() time.Time
 }
 
-func (e localEngine) run(ctx context.Context, p Prompt) (reply, error) {
+func (e localEngine) Run(ctx context.Context, p Prompt) (Reply, error) {
 	h := e.cfg.CLIHarness
 	args, ok := noTools(h)
 	if !ok {
-		return reply{}, UnavailableError{notPermitted(h)}
+		return Reply{}, UnavailableError{notPermitted(h)}
 	}
 	dir, err := os.MkdirTemp("", "oversire-ai-")
 	if err != nil {
-		return reply{}, UnavailableError{err.Error()}
+		return Reply{}, UnavailableError{err.Error()}
 	}
 	defer os.RemoveAll(dir)
 	ctx, cancel := context.WithTimeout(ctx, cliTimeout)
@@ -148,95 +204,99 @@ func (e localEngine) run(ctx context.Context, p Prompt) (reply, error) {
 		Model: e.cfg.CLIModel, Effort: e.cfg.CLIEffort, Instructions: p.System + noToolsRule,
 		Permissions: agentwire.PermissionPolicy{Mode: agentwire.PermissionAsk}, ExtraArgs: args})
 	if err != nil {
-		return reply{}, e.failed(ctx, "", h+" did not start: "+err.Error())
+		return Reply{}, e.failed(ctx, "", h+" did not start: "+err.Error())
 	}
 	defer s.Close(context.WithoutCancel(ctx))
 	return e.turn(ctx, s, p.User)
 }
 
 // turn sends the prompt and reads the events to the end of the turn.
-func (e localEngine) turn(ctx context.Context, s agentwire.Session, prompt string) (reply, error) {
+func (e localEngine) turn(ctx context.Context, s agentwire.Session, prompt string) (Reply, error) {
 	h := e.cfg.CLIHarness
 	if err := s.Prompt(ctx, agentwire.Prompt{Text: prompt, Kind: "job"}); err != nil {
-		return reply{}, e.failed(ctx, "", h+": "+err.Error())
+		return Reply{}, e.failed(ctx, "", h+": "+err.Error())
 	}
-	var out strings.Builder
-	var last agentwire.Event // the last error of the stream
+	read := turnRead{engine: e, session: s}
 	for {
 		var ev agentwire.Event
 		open := true
 		select {
 		case <-ctx.Done():
-			return reply{}, e.failed(ctx, "", ctx.Err().Error())
+			return Reply{}, e.failed(ctx, "", ctx.Err().Error())
 		case ev, open = <-s.Events():
 		}
 		if !open {
-			return reply{}, e.failed(ctx, "", h+" stopped before the end of the turn.")
+			return Reply{}, e.failed(ctx, "", h+" stopped before the end of the turn.")
 		}
-		switch ev.Type {
-		case agentwire.EventAssistant:
-			if !ev.Delta {
-				out.Reset()
-			}
-			out.WriteString(ev.Text)
-		case agentwire.EventPermission:
-			if ev.Permission != nil {
-				// A refused answer changes nothing: the CLI has no tools.
-				_ = s.AnswerPermission(ctx, ev.Permission.ID, agentwire.Decision{Message: "OverSire jobs run with no tools."})
-			}
-		case agentwire.EventLimits:
-			if ev.Limits != nil && ev.Limits.Rejected {
-				e.guard.refuse(h, e.now())
-			}
-		case agentwire.EventError:
-			last = ev
-		case agentwire.EventResult:
-			r := ev.Result
-			if r == nil {
-				continue
-			}
-			if r.IsError {
-				why := r.Text
-				if why == "" {
-					why = r.Subtype
-				}
-				reason := r.EndReason
-				if reason == "" {
-					reason = last.EndReason
-				}
-				return reply{}, e.failed(ctx, reason, h+": "+wire.ClipWithEllipsis(why, 200))
-			}
-			text := strings.TrimSpace(r.Text)
-			if text == "" {
-				text = strings.TrimSpace(out.String())
-			}
-			if text == "" {
-				return reply{}, e.failed(ctx, "", h+" gave an empty reply.")
-			}
-			u := r.Usage
-			usage := wire.AIUsage{Input: u.Input + u.CacheRead + u.CacheCreation, Output: u.Output}
-			if u.CacheRead > 0 {
-				usage.Cached = &u.CacheRead
-			}
-			if u.CostUSD > 0 {
-				usage.CostUSD = &u.CostUSD
-			}
-			model := e.cfg.CLIModel
-			if len(r.Models) > 0 {
-				model = r.Models[0].Model
-			}
-			return reply{text: text, model: model, usage: usage}, nil
-		case agentwire.EventExit:
-			why := ev.Error
-			if why == "" {
-				why = last.Error
-			}
-			if why == "" {
-				why = "the process stopped"
-			}
-			return reply{}, e.failed(ctx, last.EndReason, h+": "+wire.ClipWithEllipsis(why, 200))
+		if r, done, err := read.take(ctx, ev); done {
+			return r, err
 		}
 	}
+}
+
+// turnRead holds what the events of one turn gave before its end.
+type turnRead struct {
+	engine  localEngine
+	session agentwire.Session
+	out     strings.Builder
+	last    agentwire.Event // the last error of the stream
+}
+
+// take reads one event. done tells that the turn has its end.
+func (t *turnRead) take(ctx context.Context, ev agentwire.Event) (r Reply, done bool, err error) {
+	switch ev.Type {
+	case agentwire.EventAssistant:
+		if !ev.Delta {
+			t.out.Reset()
+		}
+		t.out.WriteString(ev.Text)
+	case agentwire.EventPermission:
+		if ev.Permission != nil {
+			// A refused answer changes nothing: the CLI has no tools.
+			_ = t.session.AnswerPermission(ctx, ev.Permission.ID, agentwire.Decision{Message: "OverSire jobs run with no tools."})
+		}
+	case agentwire.EventLimits:
+		if ev.Limits != nil && ev.Limits.Rejected {
+			t.engine.guard.refuse(t.engine.cfg.CLIHarness, t.engine.now())
+		}
+	case agentwire.EventError:
+		t.last = ev
+	case agentwire.EventResult:
+		if ev.Result != nil {
+			r, err = t.result(ctx, ev.Result)
+			return r, true, err
+		}
+	case agentwire.EventExit:
+		why := cmp.Or(ev.Error, t.last.Error, "the process stopped")
+		return Reply{}, true, t.engine.failed(ctx, t.last.EndReason, t.engine.cfg.CLIHarness+": "+app.ClipWithEllipsis(why, 200))
+	}
+	return Reply{}, false, nil
+}
+
+// result gives the reply of the result event.
+func (t *turnRead) result(ctx context.Context, r *agentwire.Result) (Reply, error) {
+	e, h := t.engine, t.engine.cfg.CLIHarness
+	if r.IsError {
+		why := cmp.Or(r.Text, r.Subtype)
+		return Reply{}, e.failed(ctx, cmp.Or(r.EndReason, t.last.EndReason), h+": "+app.ClipWithEllipsis(why, 200))
+	}
+	text := cmp.Or(strings.TrimSpace(r.Text), strings.TrimSpace(t.out.String()))
+	if text == "" {
+		return Reply{}, e.failed(ctx, "", h+" gave an empty reply.")
+	}
+	u := r.Usage
+	usage := AIUsage{Input: u.Input + u.CacheRead + u.CacheCreation, Output: u.Output}
+	if u.CacheRead > 0 {
+		usage.Cached = &u.CacheRead
+	}
+	if u.CostUSD > 0 {
+		usage.CostUSD = &u.CostUSD
+	}
+	model := e.cfg.CLIModel
+	if len(r.Models) > 0 {
+		model = r.Models[0].Model
+	}
+	return Reply{Text: text, Model: model, Usage: usage}, nil
 }
 
 // failed gives the error of a CLI that cannot run the task. reason is the end reason of agent-wire.

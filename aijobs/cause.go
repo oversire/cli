@@ -12,8 +12,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/wire"
 )
 

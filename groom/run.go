@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/agents"
-	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/enhance"
+	"github.com/oversire/cli/internal/agent/agents"
+	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
@@ -249,9 +249,11 @@ func (r *Runs) Start(ctx context.Context, project string, s Scope) (Started, err
 	}
 	prompt := ai.Fill("groom", strings.TrimSpace(set.Agents.GroomPrompt), wire.AIInput{Text: strings.Join(note, " "), Context: values})
 	req := wire.LaunchRequest{Repo: root, Agent: agent, InPlace: true, Title: "Groom " + ident, Key: key, Prompt: strings.TrimSpace(prompt)}
-	if err := r.o.Agents.Apply(&req, agent, ident, req.Title); err != nil {
+	vals, err := r.o.Agents.Prepare(agent, ident, req.Title)
+	if err != nil {
 		return none, err
 	}
+	req.Env, req.EnvSecrets, req.DefinedAccount, req.Mode = vals.Env, vals.Secrets, vals.Account, vals.Mode
 	rt, err := r.o.Runtimes.Pick(ctx, "")
 	if err != nil {
 		return none, err

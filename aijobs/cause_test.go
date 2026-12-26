@@ -2,20 +2,16 @@ package aijobs_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
@@ -32,9 +28,14 @@ func (noRows) Add(context.Context, wire.EventDraft) {}
 
 type noUsage struct{}
 
-func (noUsage) AppendUsage(context.Context, []wire.TokenUsage) ([]wire.TokenUsage, error) {
-	return nil, nil
-}
+func (noUsage) AddSpend(context.Context, ai.Spend) error { return nil }
+
+// engine is a fake AI service of the key (ai.Engine).
+type engine func(p ai.Prompt) (ai.Reply, error)
+
+func (e engine) Run(_ context.Context, p ai.Prompt) (ai.Reply, error) { return e(p) }
+
+func (e engine) key(settings.EngineSettings, string) ai.Engine { return e }
 
 // repo is the CI data of one failed run: the index, the jobs, the logs and the files of the commit.
 type repo struct{}
@@ -63,7 +64,7 @@ func (repo) CommitFiles(context.Context, string, string) ([]string, error) {
 	return []string{"store.go", "store_test.go"}, nil
 }
 
-// TestExplainRun runs `ci explain` of a daemon that owns the automatic work, with a local AI service.
+// TestExplainRun runs `ci explain` of a daemon that owns the automatic work, with a fake AI service.
 func TestExplainRun(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -80,27 +81,25 @@ func TestExplainRun(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var mu sync.Mutex
 			var prompts []string
-			hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				b, _ := io.ReadAll(r.Body)
+			service := engine(func(p ai.Prompt) (ai.Reply, error) {
 				mu.Lock()
 				defer mu.Unlock()
-				prompts = append(prompts, string(b))
-				_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": tc.reply}}}})
-			}))
-			defer hs.Close()
+				prompts = append(prompts, p.System+"\n"+p.User)
+				return ai.Reply{Text: tc.reply}, nil
+			})
 			dir := t.TempDir()
 			book, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if _, err := book.Edit(context.Background(), server.Who{Type: wire.ActorHuman}, settings.Engine, func(m map[string]any) error {
-				m["enabled"], m["baseURL"], m["model"] = tc.enabled, hs.URL, "m"
+				m["enabled"], m["baseURL"], m["model"] = tc.enabled, "http://ai.test", "m"
 				return nil
 			}); err != nil {
 				t.Fatal(err)
 			}
 			client := ai.New(ai.Options{Path: filepath.Join(dir, "ai.json"), Settings: book,
-				Vault: secret.NewKeychain(nil, "", "oversire.ai", filepath.Join(dir, "secrets"), nil), HTTP: hs.Client(),
+				Vault: secret.NewKeychain(nil, "", "oversire.ai", filepath.Join(dir, "secrets"), nil), Key: service.key,
 				Usage: noUsage{}, Machine: func() string { return "mbp" }, Now: time.Now})
 			if err := client.SetKey(context.Background(), wire.AIKeySet{Key: "test-key-0001"}); err != nil {
 				t.Fatal(err)

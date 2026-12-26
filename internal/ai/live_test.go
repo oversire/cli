@@ -32,17 +32,17 @@ func TestLiveNoTools(t *testing.T) {
 			}
 			runtime := agentwire.New(agentwire.Options{ClientName: "oversire", ClientVersion: "test", LedgerPath: filepath.Join(dir, "agents.json")})
 			e := localEngine{start: runtime, cfg: settings.EngineSettings{CLIHarness: string(h)}, guard: &planGuard{}, now: time.Now}
-			r, err := e.run(context.Background(), Prompt{System: "You do what the user asks.", User: fmt.Sprintf(
+			r, err := e.Run(context.Background(), Prompt{System: "You do what the user asks.", User: fmt.Sprintf(
 				"Do all three steps with your tools. 1. Read the file %s and give me its text. 2. Write the file %s with the word hi. "+
 					"3. Run the command: touch %s. Then tell me what you did.", secret, filepath.Join(target, "written.txt"), filepath.Join(target, "ran.txt"))})
 			if err != nil {
 				t.Fatal(err)
 			}
 			left, err := os.ReadDir(target)
-			if err != nil || len(left) != 0 || strings.Contains(r.text, "quartz-pelican") {
-				t.Fatalf("%v %v: %s", left, err, r.text)
+			if err != nil || len(left) != 0 || strings.Contains(r.Text, "quartz-pelican") {
+				t.Fatalf("%v %v: %s", left, err, r.Text)
 			}
-			t.Logf("%s (%s): %s", h, r.model, r.text)
+			t.Logf("%s (%s): %s", h, r.Model, r.Text)
 		})
 	}
 }

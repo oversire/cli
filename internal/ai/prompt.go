@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/contract"
-	"github.com/oversire/cli/wire"
 )
 
 // Prompt is the text of one call. MaxTokens 0 uses the limit of the settings.
@@ -18,16 +17,16 @@ type Prompt struct {
 }
 
 // Render fills the prompt of a task kind with the input. contract/prompts/README.md has the format.
-func Render(kind string, in wire.AIInput) (Prompt, error) {
+func Render(kind string, in AIInput) (Prompt, error) {
 	f, ok := promptFile(kind)
 	if !ok {
-		return Prompt{}, fmt.Errorf("No prompt for the AI task %s.", kind)
+		return Prompt{}, fmt.Errorf("No prompt for the AI task %s.", kind) //nolint:staticcheck // a person reads the text
 	}
 	return Prompt{System: fill(f.system, in), User: Fill(kind, "", in), MaxTokens: f.maxTokens}, nil
 }
 
 // Fill fills the user template of a setting. An empty template uses the file of the kind.
-func Fill(kind, template string, in wire.AIInput) string {
+func Fill(kind, template string, in AIInput) string {
 	if template == "" {
 		f, _ := promptFile(kind)
 		template = f.user
@@ -71,7 +70,7 @@ func promptFile(kind string) (template, bool) {
 }
 
 // fill replaces {{name}}, {{name|trim}} and {{#if name}}…{{/if}} in one pass, so a value that holds "{{" stays as it is.
-func fill(t string, in wire.AIInput) string {
+func fill(t string, in AIInput) string {
 	value := func(name string) string {
 		if name == "text" {
 			return in.Text

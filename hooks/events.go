@@ -158,7 +158,7 @@ func (r *recorder) rows(ev sessionhooks.Event, p sessionhooks.Payload, session s
 	name := ev.Name
 	at := ev.At
 	mk := func(kind string, actor wire.ActorType, summary string, payload map[string]any) wire.EventDraft {
-		d := wire.EventDraft{ID: "hook:" + session + ":" + strings.ToLower(name) + ":" + strconv.FormatInt(at.UnixMilli(), 10) + ":" + kind,
+		d := wire.EventDraft{ID: "hook:" + session + ":" + strings.ToLower(name) + ":" + strconv.FormatInt(at.UnixMicro(), 10) + ":" + kind,
 			At: at, Kind: kind, ActorType: actor, Via: "hook", Summary: summary}
 		if actor == wire.ActorAgent {
 			d.Actor = agentActor(s.harness, s.model)

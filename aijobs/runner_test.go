@@ -3,7 +3,7 @@ package aijobs_test
 import (
 	"context"
 	"encoding/json"
-	"io"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -17,9 +17,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
@@ -35,10 +35,6 @@ const (
 	rankTask   = "rank CI waste findings"
 	noteTask   = "what changed in the CI"
 )
-
-type service func(*http.Request) (*http.Response, error)
-
-func (s service) RoundTrip(r *http.Request) (*http.Response, error) { return s(r) }
 
 // jobsHome is a daemon with real stores and a fake AI service. Make it in a synctest bubble: the clock starts
 // at the time of the test row.
@@ -76,7 +72,7 @@ func newJobsHome(t *testing.T, at time.Time, used int) *jobsHome {
 		}
 	}
 	client := ai.New(ai.Options{Path: state, Settings: book,
-		Vault: secret.NewKeychain(nil, "", "oversire.ai", filepath.Join(dir, "secrets"), nil), HTTP: &http.Client{Transport: service(h.serve)},
+		Vault: secret.NewKeychain(nil, "", "oversire.ai", filepath.Join(dir, "secrets"), nil), Key: engine(h.serve).key,
 		Usage: noUsage{}, Machine: func() string { return "mbp" }, Now: now, Log: slog.New(slog.DiscardHandler)})
 	if err := client.SetKey(context.Background(), wire.AIKeySet{Key: "test-key-0001"}); err != nil {
 		t.Fatal(err)
@@ -108,13 +104,8 @@ func (h *jobsHome) edit(section settings.Section, values map[string]any) {
 	}
 }
 
-func (h *jobsHome) serve(r *http.Request) (*http.Response, error) {
-	b, _ := io.ReadAll(r.Body)
-	body := string(b)
-	answer := func(code int, v any) (*http.Response, error) {
-		out, _ := json.Marshal(v)
-		return &http.Response{StatusCode: code, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(string(out)))}, nil
-	}
+func (h *jobsHome) serve(p ai.Prompt) (ai.Reply, error) {
+	body := p.System + "\n" + p.User
 	text := "OK"
 	if !strings.Contains(body, "Reply with OK.") {
 		h.mu.Lock()
@@ -126,11 +117,11 @@ func (h *jobsHome) serve(r *http.Request) (*http.Response, error) {
 			<-hold
 		}
 		if refuse {
-			return answer(http.StatusBadRequest, map[string]any{"error": map[string]any{"message": "no"}})
+			return ai.Reply{}, errors.New("HTTP 400: no")
 		}
 		text = h.reply(body)
 	}
-	return answer(http.StatusOK, map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": text}}}})
+	return ai.Reply{Text: text}, nil
 }
 
 // count gives the tasks whose body holds part.
