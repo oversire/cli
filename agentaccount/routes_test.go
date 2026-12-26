@@ -29,7 +29,7 @@ func decodePage(t *testing.T, body []byte) agent.AgentAccountsPage {
 
 func TestListOnHome(t *testing.T) {
 	tl := newTestLedger(t)
-	rt := NewRoutes(nil, tl.Ledger, nil, roster("mini", "mini", "mini", "mbp"), nil, nil, samLee)
+	rt := testRoutes(nil, tl.Ledger, nil, roster("mini", "mini", "mini", "mbp"), nil, samLee)
 	w := call(rt, loopback, "GET", "/v1/agent-accounts", nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("%d %s", w.Code, w.Body)
@@ -42,7 +42,7 @@ func TestListOnHome(t *testing.T) {
 
 func TestListOnAMember(t *testing.T) {
 	tl := newTestLedger(t)
-	rt := NewRoutes(nil, tl.Ledger, nil, roster("mini", "mbp", "mini", "mbp"), nil, nil, samLee)
+	rt := testRoutes(nil, tl.Ledger, nil, roster("mini", "mbp", "mini", "mbp"), nil, samLee)
 	for _, path := range []string{"/v1/agent-accounts", "/v1/agent-accounts?refresh=1"} {
 		w := call(rt, appMBP, "GET", path, nil)
 		if w.Code != http.StatusConflict || strings.TrimSpace(w.Body.String()) != `{"error":"mini is home","home":"mini"}` {
@@ -54,7 +54,7 @@ func TestListOnAMember(t *testing.T) {
 func TestListWithoutAGroup(t *testing.T) {
 	tl := newTestLedger(t)
 	tl.merge("mini", loginRow("mini", t0, fiveHour(20, nil)))
-	rt := NewRoutes(nil, tl.Ledger, nil, routesGroup{me: "mini"}, nil, nil, samLee)
+	rt := testRoutes(nil, tl.Ledger, nil, routesGroup{me: "mini"}, nil, samLee)
 	w := call(rt, loopback, "GET", "/v1/agent-accounts", nil)
 	if p := decodePage(t, w.Body.Bytes()); w.Code != http.StatusOK || len(p.Accounts) != 1 {
 		t.Fatalf("%d %s", w.Code, w.Body)
@@ -66,7 +66,7 @@ func TestListWithACloudHome(t *testing.T) {
 	tl.merge("mbp", loginRow("mbp", t0, fiveHour(20, nil)))
 	g := roster("mini", "mbp", "mini", "mbp")
 	g.g.Cloud = &fleet.GroupCloud{}
-	rt := NewRoutes(nil, tl.Ledger, nil, g, nil, nil, samLee)
+	rt := testRoutes(nil, tl.Ledger, nil, g, nil, samLee)
 	w := call(rt, daemonOf("mini"), "GET", "/v1/agent-accounts", nil)
 	if p := decodePage(t, w.Body.Bytes()); w.Code != http.StatusOK || len(p.Accounts) != 1 {
 		t.Fatalf("%d %s", w.Code, w.Body)
@@ -76,7 +76,7 @@ func TestListWithACloudHome(t *testing.T) {
 func TestListRefresh(t *testing.T) {
 	tl := newTestLedger(t)
 	tb := newTestBook(t, oneClaude(account(claudeID, 40, time.Time{})), nil)
-	rt := NewRoutes(tb.Book, tl.Ledger, nil, routesGroup{me: "mbp"}, nil, nil, samLee)
+	rt := testRoutes(tb.Book, tl.Ledger, nil, routesGroup{me: "mbp"}, nil, samLee)
 	if w := call(rt, loopback, "GET", "/v1/agent-accounts", nil); w.Code != http.StatusOK {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
@@ -94,7 +94,7 @@ func TestListRefresh(t *testing.T) {
 
 func TestAckRoute(t *testing.T) {
 	tl, _ := twoWindows(t)
-	rt := NewRoutes(nil, tl.Ledger, nil, roster("mini", "mini", "mini", "mbp"), nil, nil, samLee)
+	rt := testRoutes(nil, tl.Ledger, nil, roster("mini", "mini", "mini", "mbp"), nil, samLee)
 	body := `{"account":"` + acctID + `","window":"five_hour","via":"cli"}`
 	w := call(rt, loopback, "POST", "/v1/agent-accounts/ack", []byte(body))
 	var res agent.AgentAccountAckResult
@@ -125,7 +125,7 @@ func TestAckRoute(t *testing.T) {
 	if w := call(rt, daemonOf("mbp"), "POST", "/v1/agent-accounts/ack", []byte(`{}`)); w.Code != http.StatusForbidden {
 		t.Fatalf("daemon: %d %s", w.Code, w.Body)
 	}
-	member := NewRoutes(nil, tl.Ledger, nil, roster("mini", "mbp", "mini", "mbp"), nil, nil, samLee)
+	member := testRoutes(nil, tl.Ledger, nil, roster("mini", "mbp", "mini", "mbp"), nil, samLee)
 	if w := call(member, loopback, "POST", "/v1/agent-accounts/ack", []byte(`{}`)); w.Code != http.StatusConflict {
 		t.Fatalf("member: %d %s", w.Code, w.Body)
 	}
@@ -133,7 +133,7 @@ func TestAckRoute(t *testing.T) {
 
 func TestAckRouteByAnAgent(t *testing.T) {
 	tl, _ := twoWindows(t)
-	rt := NewRoutes(nil, tl.Ledger, nil, roster("mini", "mini", "mini", "mbp"), nil, nil, samLee)
+	rt := testRoutes(nil, tl.Ledger, nil, roster("mini", "mini", "mini", "mbp"), nil, samLee)
 	w := call(rt, loopback, "POST", "/v1/agent-accounts/ack", []byte(`{"via":"cli","agent":"claude/5b1e2c4d"}`))
 	if w.Code != http.StatusOK {
 		t.Fatalf("%d %s", w.Code, w.Body)
@@ -144,7 +144,7 @@ func TestAckRouteByAnAgent(t *testing.T) {
 }
 
 func TestActor(t *testing.T) {
-	rt := NewRoutes(nil, nil, nil, roster("mini", "mini", "mini", "mbp"), nil, nil, nil)
+	rt := testRoutes(nil, nil, nil, roster("mini", "mini", "mini", "mbp"), nil, nil)
 	withCaller := func(c server.Caller) *http.Request {
 		r := httptest.NewRequest("POST", "/", nil)
 		return r.WithContext(server.WithCaller(r.Context(), c))
@@ -152,7 +152,7 @@ func TestActor(t *testing.T) {
 	if a := rt.actor(withCaller(loopback), "", ""); a.Type != event.ActorHuman || a.Name != "mini" || a.Via != "cli" || a.Machine != "mini" {
 		t.Fatalf("loopback, no name: %+v", a)
 	}
-	rt.human = samLee
+	rt.desk.human = samLee
 	if a := rt.actor(withCaller(appMBP), "", ""); a.Name != "Sam Lee" || a.Via != "app@mbp" || a.Machine != "mbp" {
 		t.Fatalf("app: %+v", a)
 	}
@@ -162,7 +162,7 @@ func TestActor(t *testing.T) {
 }
 
 func TestActorViaOfACLIClient(t *testing.T) {
-	rt := NewRoutes(nil, nil, nil, roster("mini", "mini", "mini", "mbp"), nil, nil, samLee)
+	rt := testRoutes(nil, nil, nil, roster("mini", "mini", "mini", "mbp"), nil, samLee)
 	r := httptest.NewRequest("POST", "/", nil)
 	cli := server.Caller{DeviceID: "D9", Name: "oversire CLI on mba", Kind: string(fleet.DeviceCLI), Machine: "mba"}
 	r = r.WithContext(server.WithCaller(r.Context(), cli))
@@ -176,7 +176,7 @@ func TestActorViaOfACLIClient(t *testing.T) {
 
 func TestLevelsRoute(t *testing.T) {
 	tl := newTestLedger(t)
-	rt := NewRoutes(nil, tl.Ledger, nil, roster("mini", "mini", "mini", "mbp"), nil, nil, samLee)
+	rt := testRoutes(nil, tl.Ledger, nil, roster("mini", "mini", "mini", "mbp"), nil, samLee)
 	w := call(rt, appMBP, "PUT", "/v1/agent-accounts/levels", []byte(`{"warnAt":60,"highAt":85,"via":"app@mbp"}`))
 	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"warnAt":60,"highAt":85}` {
 		t.Fatalf("%d %s", w.Code, w.Body)

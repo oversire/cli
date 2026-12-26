@@ -3,30 +3,16 @@ package agentaccount
 import (
 	"cmp"
 	"context"
-	"errors"
-	"fmt"
 	"slices"
 	"strconv"
 	"time"
+
+	"github.com/oversire/cli/internal/core/app"
 
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/settings"
 )
-
-var (
-	ErrNoAccount = errors.New("no agent account")
-	ErrNoWindow  = errors.New("no window of the agent account")
-)
-
-// notFound is ErrNoAccount or ErrNoWindow with the text of the 404 answer.
-type notFound struct {
-	kind error
-	text string
-}
-
-func (e notFound) Error() string { return e.text }
-func (e notFound) Unwrap() error { return e.kind }
 
 // Actor is who acknowledges or changes the levels. Name has no email: git user.name, else the machine name,
 // or harness/session for an agent.
@@ -69,10 +55,10 @@ func (l *Ledger) targets(req agent.AgentAccountAckRequest) ([]agent.AgentAccount
 	}
 	i := slices.IndexFunc(l.accounts, func(a agent.AgentAccount) bool { return a.ID == req.Account })
 	if i < 0 {
-		return nil, notFound{ErrNoAccount, fmt.Sprintf("No agent account %s.", req.Account)}
+		return nil, app.Refuse(app.NotFound, "No agent account %s.", req.Account)
 	}
 	if req.Window != "" && !slices.ContainsFunc(l.windows(l.accounts[i]), func(w agent.AgentLimitWindow) bool { return w.Ref() == req.Window }) {
-		return nil, notFound{ErrNoWindow, fmt.Sprintf("%s has no window %s.", req.Account, req.Window)}
+		return nil, app.Refuse(app.NotFound, "%s has no window %s.", req.Account, req.Window)
 	}
 	return l.accounts[i : i+1], nil
 }
@@ -186,4 +172,26 @@ func ackRow(a agent.AgentAccount, k agent.AgentAccountAck, action string, by Act
 // sameAck compares the acknowledge key: account, window, level and resetsAt.
 func sameAck(a, b agent.AgentAccountAck) bool {
 	return a.Account == b.Account && a.Window == b.Window && a.Level == b.Level && sameReset(a.ResetsAt, b.ResetsAt)
+}
+
+// OpenLevel gives the worst level of a window at Warn or higher that no acknowledge holds, or "".
+func OpenLevel(a agent.AgentAccount, acks []agent.AgentAccountAck) agent.AgentLimitLevel {
+	var windows []agent.AgentLimitWindow
+	if a.Limits != nil {
+		windows = a.Limits.Windows
+		if a.Limits.Rejected && atWarn(a.Level) && !slices.ContainsFunc(windows, func(w agent.AgentLimitWindow) bool { return atWarn(w.Level) }) {
+			windows = append(slices.Clone(windows), agent.AgentLimitWindow{Key: rejectedRef, Level: a.Level})
+		}
+	}
+	var worst agent.AgentLimitLevel
+	for _, w := range windows {
+		ref := w.Ref()
+		acked := slices.ContainsFunc(acks, func(k agent.AgentAccountAck) bool {
+			return k.Account == a.ID && k.Window == ref && k.Level.Rank() >= w.Level.Rank() && (ref == rejectedRef || sameReset(k.ResetsAt, w.ResetsAt))
+		})
+		if atWarn(w.Level) && !acked && (worst == "" || w.Level.Rank() > worst.Rank()) {
+			worst = w.Level
+		}
+	}
+	return worst
 }

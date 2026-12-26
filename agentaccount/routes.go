@@ -2,9 +2,7 @@ package agentaccount
 
 import (
 	"cmp"
-	"errors"
 	"net/http"
-	"regexp"
 
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/event"
@@ -12,12 +10,7 @@ import (
 	"github.com/oversire/cli/server"
 )
 
-const (
-	maxUserBody = 4 << 10
-	maxActorLen = 200
-)
-
-var windowRefRE = regexp.MustCompile(`^[a-z_]+(/[^/:\s]{1,64})?$`)
+const maxUserBody = 4 << 10
 
 // WithForward makes a member forward the user routes to home. Without it, a member answers 409 with the home name.
 func (r *Routes) WithForward(f Wrapper) *Routes {
@@ -43,8 +36,8 @@ func (r *Routes) userRoutes() []server.Route {
 // list answers the page. With ?refresh=1 it reads each machine of the group first.
 func (r *Routes) list(w http.ResponseWriter, req *http.Request) {
 	if q := req.URL.Query().Get("refresh"); q == "1" || q == "true" {
-		if err := r.Refresh(req.Context()); err != nil {
-			r.Log.Warn("agentaccount: refresh", "err", err)
+		if err := r.desk.Refresh(req.Context()); err != nil {
+			r.desk.Log.WarnContext(req.Context(), "agentaccount: refresh", "err", err)
 		}
 	}
 	server.WriteJSON(w, http.StatusOK, r.ledger.Page())
@@ -55,34 +48,16 @@ func (r *Routes) ack(w http.ResponseWriter, req *http.Request) {
 	if !server.Decode(w, req, maxUserBody, "bad json: ", &in) {
 		return
 	}
-	if msg := checkAck(in); msg != "" {
-		server.WriteError(w, http.StatusBadRequest, msg)
+	if err := CheckAck(in); err != nil {
+		fail(w, err)
 		return
 	}
 	res, err := r.ledger.Ack(req.Context(), in, r.actor(req, in.Via, in.Agent))
-	switch {
-	case errors.Is(err, ErrNoAccount), errors.Is(err, ErrNoWindow):
-		server.WriteError(w, http.StatusNotFound, err.Error())
-	case err != nil:
-		server.WriteError(w, http.StatusInternalServerError, err.Error())
-	default:
-		server.WriteJSON(w, http.StatusOK, res)
+	if err != nil {
+		fail(w, err)
+		return
 	}
-}
-
-// checkAck gives the 400 text of a bad ack body, or "".
-func checkAck(in agent.AgentAccountAckRequest) string {
-	switch {
-	case in.Account != "" && !AccountIDRE.MatchString(in.Account):
-		return "The account id " + in.Account + " is not valid."
-	case in.Window != "" && !windowRefRE.MatchString(in.Window):
-		return "The window " + in.Window + " is not valid. Use a key such as five_hour, or key/scope."
-	case in.Level != "" && in.Level != agent.AgentLevelWarn && in.Level != agent.AgentLevelHigh && in.Level != agent.AgentLevelReached:
-		return "The level must be warn, high or reached."
-	case len(in.Agent) > maxActorLen || len(in.Via) > maxActorLen:
-		return "The agent and the via text have at most 200 characters."
-	}
-	return ""
+	server.WriteJSON(w, http.StatusOK, res)
 }
 
 func (r *Routes) levels(w http.ResponseWriter, req *http.Request) {
@@ -90,19 +65,16 @@ func (r *Routes) levels(w http.ResponseWriter, req *http.Request) {
 	if !server.Decode(w, req, maxUserBody, "bad json: ", &in) {
 		return
 	}
-	if len(in.Via) > maxActorLen {
+	if len(in.Via) > MaxActorLen {
 		server.WriteError(w, http.StatusBadRequest, "The via text has at most 200 characters.")
 		return
 	}
 	out, err := r.ledger.SetLevels(req.Context(), in, r.actor(req, in.Via, server.WhoCalls(req, "").Name))
-	switch {
-	case errors.Is(err, ErrBadLevels):
-		server.WriteError(w, http.StatusBadRequest, err.Error())
-	case err != nil:
-		server.WriteError(w, http.StatusInternalServerError, err.Error())
-	default:
-		server.WriteJSON(w, http.StatusOK, out)
+	if err != nil {
+		fail(w, err)
+		return
 	}
+	server.WriteJSON(w, http.StatusOK, out)
 }
 
 // actor is who calls. With agent (harness/session) the type is agent. Else the type is human, with the name of
@@ -128,14 +100,5 @@ func (r *Routes) actor(req *http.Request, via, agent string) Actor {
 	if agent != "" {
 		a.Type, a.Name = event.ActorAgent, agent
 	}
-	return r.named(a)
-}
-
-// named gives a person with no name the name of the user, else of the machine.
-func (r *Routes) named(a Actor) Actor {
-	if a.Name == "" && r.human != nil {
-		a.Name = r.human()
-	}
-	a.Name = cmp.Or(a.Name, a.Machine)
-	return a
+	return r.desk.Named(a)
 }

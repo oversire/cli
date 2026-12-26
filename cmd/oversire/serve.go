@@ -7,6 +7,8 @@ import (
 
 	"github.com/oversire/cli/internal/fleet"
 
+	agentwire "github.com/trebi-ai/agent-wire"
+
 	"github.com/oversire/cli/accountimport"
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/agentaccount"
@@ -34,7 +36,6 @@ import (
 	"github.com/oversire/cli/internal/agent/agentsecret"
 	"github.com/oversire/cli/internal/backup"
 	"github.com/oversire/cli/internal/core/config"
-	agentwire "github.com/trebi-ai/agent-wire"
 
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/vendors"
@@ -159,6 +160,7 @@ type parts struct {
 	paceBook     *pace.Book
 	accSecrets   *agentaccount.SecretReader
 	accOutbox    *agentaccount.Outbox
+	accDesk      *agentaccount.Desk
 	accRoutes    *agentaccount.Routes
 	device       func() string
 	selfMachine  func() string

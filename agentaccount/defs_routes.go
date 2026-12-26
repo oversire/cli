@@ -39,17 +39,13 @@ func (d *Defs) Routes(fwd Wrapper, self func() string) []server.Route {
 	}
 }
 
-func failDef(w http.ResponseWriter, err error) {
-	switch {
-	case errors.Is(err, ErrInvalid):
-		server.WriteError(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, ErrNotFound):
-		server.WriteError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, ErrInUse), errors.Is(err, ErrStale):
-		server.WriteError(w, http.StatusConflict, err.Error())
-	default:
-		server.WriteError(w, http.StatusInternalServerError, err.Error())
+// fail writes the status of a refusal, else 500.
+func fail(w http.ResponseWriter, err error) {
+	code := http.StatusInternalServerError
+	if r, ok := errors.AsType[*app.Refusal](err); ok {
+		code = map[app.Kind]int{app.Invalid: http.StatusBadRequest, app.NotFound: http.StatusNotFound, app.Conflict: http.StatusConflict}[r.Kind]
 	}
+	server.WriteError(w, code, err.Error())
 }
 
 // pathID gives {id}, or writes 400 for a text that is not an account id.
@@ -69,7 +65,7 @@ func (d *Defs) get(w http.ResponseWriter, r *http.Request) {
 	}
 	v, err := d.Get(id)
 	if err != nil {
-		failDef(w, err)
+		fail(w, err)
 		return
 	}
 	server.WriteJSON(w, http.StatusOK, v)
@@ -94,7 +90,7 @@ func (d *Defs) put(self func() string) http.HandlerFunc {
 		}
 		v, err := d.Put(r.Context(), def, server.WhoCalls(r, self()))
 		if err != nil {
-			failDef(w, err)
+			fail(w, err)
 			return
 		}
 		server.WriteJSON(w, http.StatusOK, v)
@@ -108,7 +104,7 @@ func (d *Defs) remove(self func() string) http.HandlerFunc {
 			return
 		}
 		if err := d.Remove(r.Context(), id, server.WhoCalls(r, self())); err != nil {
-			failDef(w, err)
+			fail(w, err)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -127,7 +123,7 @@ func (d *Defs) checkRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := d.Check(r.Context(), id, in.Machine)
 	if err != nil {
-		failDef(w, err)
+		fail(w, err)
 		return
 	}
 	server.WriteJSON(w, http.StatusOK, res)

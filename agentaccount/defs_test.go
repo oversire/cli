@@ -3,13 +3,14 @@ package agentaccount
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/oversire/cli/internal/core/app"
 
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/event"
@@ -119,7 +120,7 @@ func TestDefsPutValidates(t *testing.T) {
 		}(), "sets CLAUDE_CODE_OAUTH_TOKEN already"},
 	} {
 		_, err := f.defs.Put(context.Background(), c.def, person)
-		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), c.want) {
+		if !app.Invalid.Of(err) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
@@ -136,7 +137,7 @@ func TestDefsPutStale(t *testing.T) {
 	def.Label = "B"
 	_, _ = f.defs.Put(context.Background(), def, person)
 	def.Label, def.UpdatedAt = "C", t0
-	if _, err := f.defs.Put(context.Background(), def, person); !errors.Is(err, ErrStale) {
+	if _, err := f.defs.Put(context.Background(), def, person); !app.Conflict.Of(err) {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -147,13 +148,13 @@ func TestDefsRemoveInUse(t *testing.T) {
 	f.putAgent("claude-btd", "claude:btd")
 	f.putAgent("other", "claude:btd")
 	err := f.defs.Remove(context.Background(), "claude:btd", person)
-	if !errors.Is(err, ErrInUse) || !strings.Contains(err.Error(), "claude-btd, other") {
+	if !app.Conflict.Of(err) || !strings.Contains(err.Error(), "claude-btd, other") {
 		t.Fatalf("err = %v", err)
 	}
 	if _, ok, _ := f.oplog.Record("agent-accounts", "claude:btd"); !ok {
 		t.Fatal("the account is gone")
 	}
-	if err := f.defs.Remove(context.Background(), "claude:none", person); !errors.Is(err, ErrNotFound) {
+	if err := f.defs.Remove(context.Background(), "claude:none", person); !app.NotFound.Of(err) {
 		t.Fatalf("missing: %v", err)
 	}
 }
@@ -279,7 +280,7 @@ func TestDefsListAndGet(t *testing.T) {
 	if v, err := f.defs.Get("claude:personal"); err != nil || v.Def.ID != "claude:personal" || len(v.Agents) != 0 {
 		t.Fatalf("get = %+v %v", v, err)
 	}
-	if _, err := f.defs.Get("claude:none"); !errors.Is(err, ErrNotFound) {
+	if _, err := f.defs.Get("claude:none"); !app.NotFound.Of(err) {
 		t.Fatalf("get missing: %v", err)
 	}
 }

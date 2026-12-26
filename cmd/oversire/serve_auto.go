@@ -154,7 +154,7 @@ func (c *cli) buildNeeds(ctx context.Context, p *parts) error {
 
 // buildAutomations builds clean up and the automations.
 func (c *cli) buildAutomations(ctx context.Context, p *parts) error {
-	data, capt, oplog, store, accRoutes, device := p.data, p.capt, p.oplog, p.store, p.accRoutes, p.device
+	data, capt, oplog, store, accDesk, device := p.data, p.capt, p.oplog, p.store, p.accDesk, p.device
 	bindings, keeper, prefs, web, srv, acts := p.bindings, p.keeper, p.prefs, p.web, p.srv, p.acts
 	feed, binder, starts, itemOf, plan, autopilot := p.feed, p.binder, p.starts, p.itemOf, p.plan, p.autopilot
 	limits, starter, jobOptions, ops, jobsRead, gitRows := p.limits, p.starter, p.jobOptions, p.ops, p.jobsRead, p.gitRows
@@ -199,7 +199,7 @@ func (c *cli) buildAutomations(ctx context.Context, p *parts) error {
 				},
 				Start: autopilotStart(p.board, p.runbookBooks, starter),
 				Refresh: func(ctx context.Context) {
-					if err := accRoutes.Refresh(ctx); err != nil {
+					if err := accDesk.Refresh(ctx); err != nil {
 						c.log.Warn("automations: autopilot: read the limits", "err", err)
 					}
 				}},

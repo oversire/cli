@@ -3,8 +3,9 @@ package agentaccount
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"slices"
+
+	"github.com/oversire/cli/internal/core/app"
 
 	"github.com/oversire/cli/internal/agent"
 )
@@ -17,7 +18,7 @@ func (d *Defs) Check(ctx context.Context, id, machine string) (agent.AgentAccoun
 		return agent.AgentAccountCheck{}, err
 	}
 	if !ok {
-		return agent.AgentAccountCheck{}, refusal{ErrNotFound, fmt.Sprintf("No account %s.", id)}
+		return agent.AgentAccountCheck{}, app.Refuse(app.NotFound, "No account %s.", id)
 	}
 	home := d.self()
 	res := agent.AgentAccountCheck{Account: id, Machine: home, At: d.clock().UTC()}
@@ -41,7 +42,7 @@ func (d *Defs) Check(ctx context.Context, id, machine string) (agent.AgentAccoun
 	machine = cmp.Or(machine, home)
 	res.Machine = machine
 	if !def.UsableOn(machine) {
-		return agent.AgentAccountCheck{}, invalid("The account %s does not run on %s.", id, machine)
+		return agent.AgentAccountCheck{}, app.Refuse(app.Invalid, "The account %s does not run on %s.", id, machine)
 	}
 	if d.machines == nil {
 		return fail(agent.AccountErrFailed, home+" (home) cannot read "+machine+".")

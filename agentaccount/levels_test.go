@@ -1,8 +1,9 @@
 package agentaccount
 
 import (
-	"errors"
 	"testing"
+
+	"github.com/oversire/cli/internal/core/app"
 
 	"github.com/oversire/cli/internal/agent"
 )
@@ -50,7 +51,7 @@ func TestCheckLevels(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, lv := range []agent.AgentLimitLevels{{WarnAt: 90, HighAt: 70}, {WarnAt: 0, HighAt: 50}, {WarnAt: 50, HighAt: 100}} {
-		if err := CheckLevels(lv); !errors.Is(err, ErrBadLevels) {
+		if err := CheckLevels(lv); !app.Invalid.Of(err) {
 			t.Errorf("CheckLevels(%+v) = %v", lv, err)
 		}
 	}

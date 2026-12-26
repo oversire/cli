@@ -3,13 +3,10 @@
 package agentaccount
 
 import (
-	"errors"
+	"github.com/oversire/cli/internal/core/app"
 
 	"github.com/oversire/cli/internal/agent"
 )
-
-// ErrBadLevels is the 400 text of PUT /v1/agent-accounts/levels.
-var ErrBadLevels = errors.New("Warn at must be 1 to 98, High at 2 to 99, and Warn at below High at.") //nolint:staticcheck // a person reads the text
 
 // Level gives the level of one window with the settings lv.
 func Level(w agent.AgentLimitWindow, lv agent.AgentLimitLevels) agent.AgentLimitLevel {
@@ -60,10 +57,10 @@ func AccountLevel(l *agent.AgentLimits, lv agent.AgentLimitLevels) (windows []ag
 	return windows, level
 }
 
-// CheckLevels gives ErrBadLevels when the settings are out of range.
+// CheckLevels refuses settings that are out of range.
 func CheckLevels(in agent.AgentLimitLevels) error {
 	if in.WarnAt < 1 || in.WarnAt > 98 || in.HighAt < 2 || in.HighAt > 99 || in.WarnAt >= in.HighAt {
-		return ErrBadLevels
+		return app.Refuse(app.Invalid, "Warn at must be 1 to 98, High at 2 to 99, and Warn at below High at.")
 	}
 	return nil
 }

@@ -3,11 +3,12 @@ package agentaccount
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/oversire/cli/internal/core/app"
 
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/core/event"
@@ -127,11 +128,11 @@ func TestAckByAnAgent(t *testing.T) {
 func TestAckUnknownAccount(t *testing.T) {
 	tl, _ := twoWindows(t)
 	_, err := tl.Ack(context.Background(), agent.AgentAccountAckRequest{Account: "codex-0000"}, human)
-	if !errors.Is(err, ErrNoAccount) || err.Error() != "No agent account codex-0000." {
+	if !app.NotFound.Of(err) || err.Error() != "No agent account codex-0000." {
 		t.Fatalf("err %v", err)
 	}
 	_, err = tl.Ack(context.Background(), agent.AgentAccountAckRequest{Account: acctID, Window: "monthly"}, human)
-	if !errors.Is(err, ErrNoWindow) || err.Error() != acctID+" has no window monthly." {
+	if !app.NotFound.Of(err) || err.Error() != acctID+" has no window monthly." {
 		t.Fatalf("err %v", err)
 	}
 }
@@ -160,7 +161,7 @@ func TestSetLevelsWritesSettingsChanged(t *testing.T) {
 	if rows := tl.rows(); len(rows) != 0 {
 		t.Fatalf("the same values: rows %v", kinds(rows))
 	}
-	if _, err := tl.SetLevels(context.Background(), agent.AgentLimitLevels{WarnAt: 90, HighAt: 70}, human); !errors.Is(err, ErrBadLevels) {
+	if _, err := tl.SetLevels(context.Background(), agent.AgentLimitLevels{WarnAt: 90, HighAt: 70}, human); !app.Invalid.Of(err) {
 		t.Fatalf("err %v", err)
 	}
 	if tl.Page().Levels != (agent.AgentLimitLevels{WarnAt: 60, HighAt: 90}) {

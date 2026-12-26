@@ -95,7 +95,7 @@ func idRow(id, machine string, used float64) agent.AgentAccount {
 
 func TestReportNeedsADaemonCredential(t *testing.T) {
 	tl := newTestLedger(t)
-	rt := NewRoutes(nil, tl.Ledger, nil, roster("mini", "mini", "mini", "mbp"), nil, nil, nil)
+	rt := testRoutes(nil, tl.Ledger, nil, roster("mini", "mini", "mini", "mbp"), nil, nil)
 	cases := []struct {
 		name   string
 		caller server.Caller
@@ -123,7 +123,7 @@ func TestReportNeedsADaemonCredential(t *testing.T) {
 
 func TestReportOnAMember(t *testing.T) {
 	tl := newTestLedger(t)
-	rt := NewRoutes(nil, tl.Ledger, nil, roster("mini", "mbp", "mini", "mbp"), nil, nil, nil)
+	rt := testRoutes(nil, tl.Ledger, nil, roster("mini", "mbp", "mini", "mbp"), nil, nil)
 	w := call(rt, daemonOf("mba"), "POST", "/v1/agent-accounts/report", reportBody(t, "mba"))
 	if w.Code != http.StatusConflict || strings.TrimSpace(w.Body.String()) != `{"error":"mini is home","home":"mini"}` {
 		t.Fatalf("%d %s", w.Code, w.Body)
@@ -135,7 +135,7 @@ func TestReportWithoutAGroupOrWithACloud(t *testing.T) {
 	cloud.g.Cloud = &fleet.GroupCloud{}
 	for name, g := range map[string]routesGroup{"no group": {me: "mbp"}, "cloud": cloud} {
 		tl := newTestLedger(t)
-		rt := NewRoutes(nil, tl.Ledger, nil, g, nil, nil, nil)
+		rt := testRoutes(nil, tl.Ledger, nil, g, nil, nil)
 		w := call(rt, daemonOf("mbp"), "POST", "/v1/agent-accounts/report", reportBody(t, "mbp", loginRow("mbp", t0)))
 		if w.Code != http.StatusOK {
 			t.Fatalf("%s: %d %s", name, w.Code, w.Body)
@@ -145,7 +145,7 @@ func TestReportWithoutAGroupOrWithACloud(t *testing.T) {
 
 func TestReportLimits(t *testing.T) {
 	tl := newTestLedger(t)
-	rt := NewRoutes(nil, tl.Ledger, nil, roster("mini", "mini", "mini", "mbp"), nil, nil, nil)
+	rt := testRoutes(nil, tl.Ledger, nil, roster("mini", "mini", "mini", "mbp"), nil, nil)
 	many := make([]agent.AgentAccount, maxReport+1)
 	for i := range many {
 		many[i] = idRow(fmt.Sprintf("claude-%03d", i), "mbp", 1)
@@ -174,7 +174,7 @@ func TestReportLimits(t *testing.T) {
 
 func TestReadOnlyForHome(t *testing.T) {
 	tb := newTestBook(t, oneClaude(account(claudeID, 10, time.Time{})), nil)
-	rt := NewRoutes(tb.Book, nil, nil, roster("mini", "mbp", "mini", "mbp", "mba"), nil, nil, nil)
+	rt := testRoutes(tb.Book, nil, nil, roster("mini", "mbp", "mini", "mbp", "mba"), nil, nil)
 	for name, c := range map[string]server.Caller{"mba": daemonOf("mba"), "loopback": loopback, "app": appMBP} {
 		if w := call(rt, c, "POST", "/v1/agent-accounts/read", nil); w.Code != http.StatusForbidden {
 			t.Fatalf("%s: %d %s", name, w.Code, w.Body)
@@ -232,11 +232,11 @@ func TestRefreshAsksEachMember(t *testing.T) {
 		ID: tokenID, Harness: "claude", Login: agent.AgentLoginToken, Machines: []string{}, ReadAt: t0, Source: agent.AgentSourceProbe,
 		Origins: []agent.AgentAccountOrigin{{Kind: agent.OriginSecret, Scope: "global", Agent: "claude", Key: "CLAUDE_CODE_OAUTH_TOKEN"}},
 	}}}
-	rt := NewRoutes(tb.Book, tl.Ledger, secrets, g, httpRemote{http.DefaultClient}, nil, nil)
-	rt.Log = quietLog()
+	rt := testRoutes(tb.Book, tl.Ledger, secrets, g, httpRemote{http.DefaultClient}, nil)
+	rt.desk.Log = quietLog()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := rt.Refresh(ctx); err != nil {
+	if err := rt.desk.Refresh(ctx); err != nil {
 		t.Fatal(err)
 	}
 	page := tl.Page()
@@ -267,11 +267,11 @@ func TestRefreshEndsInTheTimeLimit(t *testing.T) {
 	defer hang.Close()
 	g := roster("mbp", "mbp", "mbp", "mini")
 	g.bases["mini"] = hang.URL
-	rt := NewRoutes(tb.Book, tl.Ledger, nil, g, httpRemote{http.DefaultClient}, nil, nil)
-	rt.Log = quietLog()
+	rt := testRoutes(tb.Book, tl.Ledger, nil, g, httpRemote{http.DefaultClient}, nil)
+	rt.desk.Log = quietLog()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error)
-	go func() { done <- rt.Refresh(ctx) }()
+	go func() { done <- rt.desk.Refresh(ctx) }()
 	<-asked
 	cancel() // the time limit of the caller ends
 	select {
@@ -293,8 +293,8 @@ func TestRefreshWithACloudAsksNoMember(t *testing.T) {
 	g := roster("mini", "mbp", "mbp", "mini")
 	g.g.Cloud = &fleet.GroupCloud{}
 	g.bases["mini"] = "http://127.0.0.1:1"
-	rt := NewRoutes(tb.Book, tl.Ledger, nil, g, failRemote{t}, nil, nil)
-	if err := rt.Refresh(context.Background()); err != nil {
+	rt := testRoutes(tb.Book, tl.Ledger, nil, g, failRemote{t}, nil)
+	if err := rt.desk.Refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 }

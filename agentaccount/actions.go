@@ -3,11 +3,12 @@ package agentaccount
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/oversire/cli/internal/agent"
+	"github.com/oversire/cli/internal/core/app"
 
 	"github.com/oversire/cli/action"
 )
@@ -16,16 +17,22 @@ const accountHelp = "The account id, for example claude:btd."
 
 var accountArg = action.Arg{Name: "id", Type: action.String, Help: accountHelp}
 
-// NewDef gives a new account of the id, with the provider of its harness and a subscription login.
-func NewDef(id string) agent.AgentAccountDef {
-	harness, _, _ := strings.Cut(id, ":")
-	provider := map[string]agent.AgentProvider{"claude": agent.ProviderAnthropic, "codex": agent.ProviderOpenAI}[harness]
-	return agent.AgentAccountDef{ID: id, Harness: harness, Provider: cmp.Or(provider, agent.ProviderCustom), Login: agent.AccountLoginSubscription}
+// refused makes a refusal of the module a refusal of the action. Each other error stays a failure.
+func refused(err error) error {
+	if r, ok := errors.AsType[*app.Refusal](err); ok {
+		return action.NotAllowed("%s", r.Text)
+	}
+	return err
 }
 
-// refused makes a check of an account a refusal of the action. Each other error stays a failure.
-func refused(err error) error {
-	return action.Refuse(err, ErrInvalid, ErrNotFound, ErrInUse, ErrStale, ErrNoAccount, ErrNoWindow, ErrBadLevels)
+// resolve gives the id of the account of the id arg.
+func (d *Defs) resolve(call action.Call) (string, error) {
+	var in struct{ ID string }
+	if err := call.Decode(&in); err != nil {
+		return "", err
+	}
+	id, err := d.Resolve(in.ID)
+	return id, refused(err)
 }
 
 // Actions gives the actions of the defined accounts.
@@ -69,34 +76,6 @@ func plural(n int) string {
 		return ""
 	}
 	return "s"
-}
-
-// resolve gives the id of the account of the id arg: an id, or the name that one account has.
-func (d *Defs) resolve(call action.Call) (string, error) {
-	var in struct{ ID string }
-	if err := call.Decode(&in); err != nil {
-		return "", err
-	}
-	if _, ok, err := d.Account(in.ID); err != nil || ok {
-		return in.ID, err
-	}
-	defs, err := d.accounts()
-	if err != nil {
-		return "", err
-	}
-	var ids []string
-	for _, def := range defs {
-		if _, name, _ := strings.Cut(def.ID, ":"); name == in.ID {
-			ids = append(ids, def.ID)
-		}
-	}
-	switch len(ids) {
-	case 0:
-		return "", action.NotAllowed("No account %s.", in.ID)
-	case 1:
-		return ids[0], nil
-	}
-	return "", action.NotAllowed("%s is not unique. Use one of %s.", in.ID, strings.Join(ids, ", "))
 }
 
 func (d *Defs) getAction(_ context.Context, call action.Call) (action.Answer, error) {
@@ -221,38 +200,12 @@ func (r *Routes) Actions() []action.Spec {
 	}
 }
 
-// limitsData is the page of limits.show.
-type limitsData struct {
-	agent.AgentAccountsPage
-	WorstOpen agent.AgentLimitLevel `json:"worstOpen,omitempty"`
-}
-
 func (r *Routes) showAction(ctx context.Context, call action.Call) (action.Answer, error) {
 	var in struct{ Refresh bool }
 	if err := call.Decode(&in); err != nil {
 		return action.Answer{}, err
 	}
-	if in.Refresh {
-		if err := r.Refresh(ctx); err != nil {
-			r.Log.Warn("agentaccount: refresh", "err", err)
-		}
-	}
-	data := limitsData{AgentAccountsPage: r.ledger.Page()}
-	var alerting, open int
-	for _, a := range data.Accounts {
-		if a.Error != nil && a.Error.Code == agent.AccountErrUnsupported {
-			continue
-		}
-		if atWarn(a.Level) {
-			alerting++
-		}
-		if level := OpenLevel(a, data.Acks); level != "" {
-			open++
-			if level.Rank() > data.WorstOpen.Rank() {
-				data.WorstOpen = level
-			}
-		}
-	}
+	data := r.desk.Limits(ctx, in.Refresh)
 	isAre := func(n int) string {
 		if n == 1 {
 			return "is"
@@ -261,29 +214,7 @@ func (r *Routes) showAction(ctx context.Context, call action.Call) (action.Answe
 	}
 	n := len(data.Accounts)
 	return action.Answer{Data: data, Summary: fmt.Sprintf("%d account%s. %d %s at Warn or higher, %d %s not acknowledged.",
-		n, plural(n), alerting, isAre(alerting), open, isAre(open))}, nil
-}
-
-// OpenLevel gives the worst level of a window at Warn or higher that no acknowledge holds, or "".
-func OpenLevel(a agent.AgentAccount, acks []agent.AgentAccountAck) agent.AgentLimitLevel {
-	var windows []agent.AgentLimitWindow
-	if a.Limits != nil {
-		windows = a.Limits.Windows
-		if a.Limits.Rejected && atWarn(a.Level) && !slices.ContainsFunc(windows, func(w agent.AgentLimitWindow) bool { return atWarn(w.Level) }) {
-			windows = append(slices.Clone(windows), agent.AgentLimitWindow{Key: rejectedRef, Level: a.Level})
-		}
-	}
-	var worst agent.AgentLimitLevel
-	for _, w := range windows {
-		ref := w.Ref()
-		acked := slices.ContainsFunc(acks, func(k agent.AgentAccountAck) bool {
-			return k.Account == a.ID && k.Window == ref && k.Level.Rank() >= w.Level.Rank() && (ref == rejectedRef || sameReset(k.ResetsAt, w.ResetsAt))
-		})
-		if atWarn(w.Level) && !acked && (worst == "" || w.Level.Rank() > worst.Rank()) {
-			worst = w.Level
-		}
-	}
-	return worst
+		n, plural(n), data.Alerting, isAre(data.Alerting), data.Open, isAre(data.Open))}, nil
 }
 
 func (r *Routes) ackAction(ctx context.Context, call action.Call) (action.Answer, error) {
@@ -295,11 +226,11 @@ func (r *Routes) ackAction(ctx context.Context, call action.Call) (action.Answer
 	if req.Undo && req.Account == "" {
 		return action.Answer{}, action.NotAllowed("Give the account to undo.")
 	}
-	if msg := checkAck(req); msg != "" {
-		return action.Answer{}, action.NotAllowed("%s", msg)
+	if err := CheckAck(req); err != nil {
+		return action.Answer{}, refused(err)
 	}
 	who := call.Who
-	if _, err := r.ledger.Ack(ctx, req, r.named(Actor{Type: who.Type, Name: who.Name, Via: who.Via, Machine: who.Machine})); err != nil {
+	if _, err := r.ledger.Ack(ctx, req, r.desk.Named(Actor{Type: who.Type, Name: who.Name, Via: who.Via, Machine: who.Machine})); err != nil {
 		return action.Answer{}, refused(err)
 	}
 	switch {
@@ -323,7 +254,7 @@ func (r *Routes) levelsAction(ctx context.Context, call action.Call) (action.Ans
 		return action.Answer{}, action.NotAllowed("Warn must be below High.")
 	}
 	who := call.Who
-	by := r.named(Actor{Type: who.Type, Name: who.Name, Via: who.Via, Machine: who.Machine})
+	by := r.desk.Named(Actor{Type: who.Type, Name: who.Name, Via: who.Via, Machine: who.Machine})
 	if _, err := r.ledger.SetLevels(ctx, agent.AgentLimitLevels{WarnAt: *in.WarnAt, HighAt: *in.HighAt}, by); err != nil {
 		return action.Answer{}, refused(err)
 	}

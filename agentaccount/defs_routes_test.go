@@ -18,6 +18,11 @@ import (
 )
 
 // serveDefs runs the user routes and the defined account routes for the caller, like the server does.
+// testRoutes gives the routes with their desk.
+func testRoutes(book *Book, ledger *Ledger, secrets secretReads, group Group, remote fleet.Remote, human func() string) *Routes {
+	return NewRoutes(NewDesk(book, ledger, secrets, group, remote, human), ledger, group)
+}
+
 func serveDefs(t *testing.T, f *defsFixture, rt *Routes, fwd Wrapper, caller server.Caller) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -48,7 +53,7 @@ func doReq(t *testing.T, base, method, path, body string, header ...string) (int
 }
 
 func newRoutes(f *defsFixture) *Routes {
-	return NewRoutes(nil, f.ledger.Ledger, nil, routesGroup{me: self}, nil, nil, samLee)
+	return testRoutes(nil, f.ledger.Ledger, nil, routesGroup{me: self}, nil, samLee)
 }
 
 func TestDefsRoutes(t *testing.T) {

@@ -23,24 +23,6 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 )
 
-// The errors of the defined accounts. Each has the HTTP status of its route.
-var (
-	ErrInvalid  = errors.New("invalid")   // 400
-	ErrNotFound = errors.New("not found") // 404
-	ErrInUse    = errors.New("in use")    // 409
-	ErrStale    = errors.New("stale")     // 409
-)
-
-type refusal struct {
-	kind error
-	text string
-}
-
-func (e refusal) Error() string { return e.text }
-func (e refusal) Unwrap() error { return e.kind }
-
-func invalid(format string, a ...any) error { return refusal{ErrInvalid, fmt.Sprintf(format, a...)} }
-
 // providerURLs are the base URLs that a provider gets when the account has none.
 var providerURLs = map[agent.AgentProvider]string{ //nolint:gochecknoglobals // a fixed table
 	agent.ProviderOpenRouter: "https://openrouter.ai/api",
@@ -151,6 +133,37 @@ func (d *Defs) List() ([]agent.AgentAccountView, error) {
 	return d.views(defs, agents), nil
 }
 
+// NewDef gives a new account of the id, with the provider of its harness and a subscription login.
+func NewDef(id string) agent.AgentAccountDef {
+	harness, _, _ := strings.Cut(id, ":")
+	provider := map[string]agent.AgentProvider{"claude": agent.ProviderAnthropic, "codex": agent.ProviderOpenAI}[harness]
+	return agent.AgentAccountDef{ID: id, Harness: harness, Provider: cmp.Or(provider, agent.ProviderCustom), Login: agent.AccountLoginSubscription}
+}
+
+// Resolve gives the id of the account of name: an id, or the name that one account has.
+func (d *Defs) Resolve(name string) (string, error) {
+	if _, ok, err := d.Account(name); err != nil || ok {
+		return name, err
+	}
+	defs, err := d.accounts()
+	if err != nil {
+		return "", err
+	}
+	var ids []string
+	for _, def := range defs {
+		if _, short, _ := strings.Cut(def.ID, ":"); short == name {
+			ids = append(ids, def.ID)
+		}
+	}
+	switch len(ids) {
+	case 0:
+		return "", app.Refuse(app.NotFound, "No account %s.", name)
+	case 1:
+		return ids[0], nil
+	}
+	return "", app.Refuse(app.Conflict, "%s is not unique. Use one of %s.", name, strings.Join(ids, ", "))
+}
+
 // Get gives one defined account.
 func (d *Defs) Get(id string) (agent.AgentAccountView, error) {
 	def, ok, err := d.Account(id)
@@ -158,7 +171,7 @@ func (d *Defs) Get(id string) (agent.AgentAccountView, error) {
 		return agent.AgentAccountView{}, err
 	}
 	if !ok {
-		return agent.AgentAccountView{}, refusal{ErrNotFound, fmt.Sprintf("No account %s.", id)}
+		return agent.AgentAccountView{}, app.Refuse(app.NotFound, "No account %s.", id)
 	}
 	defs, err := d.accounts()
 	if err != nil {
@@ -173,7 +186,7 @@ func (d *Defs) Get(id string) (agent.AgentAccountView, error) {
 			return v, nil
 		}
 	}
-	return agent.AgentAccountView{}, refusal{ErrNotFound, fmt.Sprintf("No account %s.", id)}
+	return agent.AgentAccountView{}, app.Refuse(app.NotFound, "No account %s.", id)
 }
 
 func (d *Defs) views(defs []agent.AgentAccountDef, agents []agent.AgentDef) []agent.AgentAccountView {
@@ -245,7 +258,7 @@ func (d *Defs) Put(ctx context.Context, def agent.AgentAccountDef, by event.Acto
 		return agent.AgentAccountView{}, err
 	}
 	if had && !def.UpdatedAt.IsZero() && def.UpdatedAt.Before(old.UpdatedAt) {
-		return agent.AgentAccountView{}, refusal{ErrStale, fmt.Sprintf("The account %s changed after you read it. Read it again.", def.ID)}
+		return agent.AgentAccountView{}, app.Refuse(app.Conflict, "The account %s changed after you read it. Read it again.", def.ID)
 	}
 	fields := app.ChangedFields(old, def)
 	if !had || len(fields) > 0 {
@@ -278,7 +291,7 @@ func (d *Defs) Remove(ctx context.Context, id string, by event.Actor) error {
 	defer d.mu.Unlock()
 	if _, ok, err := d.Account(id); err != nil || !ok {
 		if err == nil {
-			err = refusal{ErrNotFound, fmt.Sprintf("No account %s.", id)}
+			err = app.Refuse(app.NotFound, "No account %s.", id)
 		}
 		return err
 	}
@@ -293,7 +306,7 @@ func (d *Defs) Remove(ctx context.Context, id string, by event.Actor) error {
 		}
 	}
 	if len(users) > 0 {
-		return refusal{ErrInUse, fmt.Sprintf("The account %s is used by the agents %s. Change or remove them first.", id, strings.Join(users, ", "))}
+		return app.Refuse(app.Conflict, "The account %s is used by the agents %s. Change or remove them first.", id, strings.Join(users, ", "))
 	}
 	if err := d.write(id, nil); err != nil {
 		return err
@@ -306,13 +319,13 @@ func (d *Defs) Remove(ctx context.Context, id string, by event.Actor) error {
 
 func (d *Defs) check(def agent.AgentAccountDef) error {
 	if p := def.Problems(); len(p) > 0 {
-		return invalid("%s", p[0])
+		return app.Refuse(app.Invalid, "%s", p[0])
 	}
 	if h := agentwire.Harness(def.Harness); h == agentwire.Fake || !slices.Contains(agentwire.Harnesses(), h) {
-		return invalid("The harness %s is not known.", def.Harness)
+		return app.Refuse(app.Invalid, "The harness %s is not known.", def.Harness)
 	}
 	if len(def.Machines) > 50 || slices.Contains(def.Machines, "") {
-		return invalid("Machines has at most 50 machine names, none empty.")
+		return app.Refuse(app.Invalid, "Machines has at most 50 machine names, none empty.")
 	}
 	return nil
 }
@@ -328,9 +341,9 @@ func (d *Defs) write(id string, def *agent.AgentAccountDef) error {
 	var bad *fleet.InvalidError
 	switch {
 	case errors.As(err, &bad):
-		return invalid("%s", bad.Text)
+		return app.Refuse(app.Invalid, "%s", bad.Text)
 	case errors.Is(err, fleet.ErrStale):
-		return refusal{ErrStale, fmt.Sprintf("The account %s changed at the same time. Try again.", id)}
+		return app.Refuse(app.Conflict, "The account %s changed at the same time. Try again.", id)
 	case err != nil:
 		return err
 	}

@@ -110,13 +110,14 @@ func (c *cli) buildAgents(ctx context.Context, p *parts) error {
 	// The user name of an ack or a levels change. It has no email.
 	userName, _, _ := c.cmds.Run(ctx, "git", []string{"config", "--global", "user.name"}, nil)
 	human := strings.TrimSpace(string(userName))
-	accRoutes := agentaccount.NewRoutes(accBook, accLedger, accSecrets, store, accPeer, time.Now, func() string { return human })
-	accRoutes.Log = c.log
+	accDesk := agentaccount.NewDesk(accBook, accLedger, accSecrets, store, accPeer, func() string { return human })
+	accDesk.Log = c.log
+	accRoutes := agentaccount.NewRoutes(accDesk, accLedger, store)
 	accRoutes.WithForward(ciFwd)
 	// The writer of the store ops of this daemon is its own device.
 	device := func() string { return cmp.Or(store.SelfDevice(), store.Self().Machine) }
 	selfMachine := func() string { return store.Self().Machine }
-	accDefs := agentaccount.NewDefs(oplog, secretValues, accLedger, capt, device, time.Now).WithChecks(accSecrets, accRoutes, selfMachine)
+	accDefs := agentaccount.NewDefs(oplog, secretValues, accLedger, capt, device, time.Now).WithChecks(accSecrets, accDesk, selfMachine)
 	accLedger.SetDefined(accDefs)
 	accSecrets.WithDefs(accDefs).WithQuotas(zai)
 	agentCatalog := agents.NewCatalog(oplog, accDefs, capt, device, time.Now).WithSessions(book).WithTests(runner, book, store, linker.Kick)
@@ -125,6 +126,6 @@ func (c *cli) buildAgents(ctx context.Context, p *parts) error {
 	secretEnv.Log = c.log
 	runner.WithEnv(launchEnv{secretEnv})
 	p.secretHome, p.accLedger, p.paceSettings, p.paceBook, p.accSecrets, p.accOutbox = secretHome, accLedger, paceSettings, paceBook, accSecrets, accOutbox
-	p.accRoutes, p.device, p.selfMachine, p.accDefs, p.agentCatalog = accRoutes, device, selfMachine, accDefs, agentCatalog
+	p.accDesk, p.accRoutes, p.device, p.selfMachine, p.accDefs, p.agentCatalog = accDesk, accRoutes, device, selfMachine, accDefs, agentCatalog
 	return nil
 }

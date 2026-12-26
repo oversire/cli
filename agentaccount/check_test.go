@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/core/app"
+
 	"github.com/oversire/cli/internal/agent"
 
 	agentwire "github.com/trebi-ai/agent-wire"
@@ -94,7 +96,7 @@ func TestCheckNeedsTheValueAndTheHarness(t *testing.T) {
 	if res.OK || res.Error == nil || !strings.Contains(res.Error.Message, "Install claude") {
 		t.Fatalf("res = %+v", res)
 	}
-	if _, err := f.defs.Check(context.Background(), "claude:none", ""); !errors.Is(err, ErrNotFound) {
+	if _, err := f.defs.Check(context.Background(), "claude:none", ""); !app.NotFound.Of(err) {
 		t.Fatalf("missing: %v", err)
 	}
 }
@@ -149,7 +151,7 @@ func TestCheckSubscriptionAsksMachine(t *testing.T) {
 		t.Fatalf("res = %+v", res)
 	}
 	// An account that does not run on the machine.
-	if _, err := f.defs.Check(context.Background(), "claude:personal", "mba"); !errors.Is(err, ErrInvalid) {
+	if _, err := f.defs.Check(context.Background(), "claude:personal", "mba"); !app.Invalid.Of(err) {
 		t.Fatalf("unusable machine: %v", err)
 	}
 	// The read of the machine failed.
