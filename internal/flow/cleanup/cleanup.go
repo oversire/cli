@@ -565,71 +565,98 @@ func (c *Cleaner) ours(key, name, base string) bool {
 	return branchKey(name) == key || ok && b.Branch == name
 }
 
+// branchList collects the branch lines of one item. An open pull request gets one line.
+type branchList struct {
+	self    string
+	blocked string // why no branch of the item is safe now, or ""
+	flagged map[string]bool
+	lines   []CleanupLine
+}
+
+func (b *branchList) open(repo string, p code.ChangeRequest) {
+	id := fmt.Sprintf("pr|%s#%d", repo, p.Number)
+	if !b.flagged[id] {
+		b.flagged[id] = true
+		b.lines = append(b.lines, CleanupLine{ID: id, Kind: CleanupPR, Title: fmt.Sprintf("PR #%d is still open", p.Number),
+			Detail: repo + " · OverSire does not close a PR.", URL: p.URL})
+	}
+}
+
+// local adds the line of a merged local branch of m.
+func (b *branchList) local(m mainCheckout, name string) {
+	detail := filepath.Base(m.dir) + " · merged into " + m.base + "."
+	if b.blocked != "" {
+		detail += " " + b.blocked
+	}
+	b.lines = append(b.lines, CleanupLine{ID: "branch|" + m.dir + "|" + name, Kind: CleanupLocalBranch,
+		Title: "Local branch " + name, Detail: detail, Safe: b.blocked == "", Removable: true, Machine: b.self, Folder: m.dir})
+}
+
+// remote adds the line of a branch of origin with a merged pull request. It can go only when its tip is the head that
+// was merged.
+func (b *branchList) remote(m mainCheckout, name string, read remoteRead) {
+	line := CleanupLine{ID: "remote|" + m.repo + "|" + name, Kind: CleanupRemoteBranch, Title: "Remote branch " + name,
+		Detail: fmt.Sprintf("%s · PR #%d is merged.", m.repo, read.merged.Number), Machine: b.self, Folder: m.dir}
+	if read.tip != read.merged.HeadSHA {
+		line.Detail = fmt.Sprintf("%s · it has a commit after the merge of PR #%d.", m.repo, read.merged.Number)
+	} else {
+		line.Safe, line.Removable = b.blocked == "", true
+		if b.blocked != "" {
+			line.Detail += " " + b.blocked
+		}
+	}
+	b.lines = append(b.lines, line)
+}
+
 // branchLines gives the local branches, the branches on GitHub and the open pull requests of the item.
 func (c *Cleaner) branchLines(ctx context.Context, s scene, key, run string) []CleanupLine {
-	var out []CleanupLine
-	blocked := run
+	b := branchList{self: s.self, blocked: run, flagged: map[string]bool{}}
 	if c.itemLive(s.machines, key) {
-		blocked = "An agent of the item is live."
-	}
-	flagged := map[string]bool{}
-	open := func(repo string, p code.ChangeRequest) {
-		id := fmt.Sprintf("pr|%s#%d", repo, p.Number)
-		if !flagged[id] {
-			flagged[id] = true
-			out = append(out, CleanupLine{ID: id, Kind: CleanupPR, Title: fmt.Sprintf("PR #%d is still open", p.Number),
-				Detail: repo + " · OverSire does not close a PR.", URL: p.URL})
-		}
+		b.blocked = "An agent of the item is live."
 	}
 	for _, m := range s.mains {
-		for _, b := range m.local {
-			if !b.merged || b.used || !c.ours(key, b.name, m.base) {
-				continue
+		for _, l := range m.local {
+			if l.merged && !l.used && c.ours(key, l.name, m.base) {
+				b.local(m, l.name)
 			}
-			detail := filepath.Base(m.dir) + " · merged into " + m.base + "."
-			if blocked != "" {
-				detail += " " + blocked
-			}
-			out = append(out, CleanupLine{ID: "branch|" + m.dir + "|" + b.name, Kind: CleanupLocalBranch,
-				Title: "Local branch " + b.name, Detail: detail, Safe: blocked == "", Removable: true, Machine: s.self, Folder: m.dir})
 		}
-		if m.repo == "" {
+		c.originLines(ctx, &b, m, key)
+	}
+	c.trackedPulls(&b, key)
+	return b.lines
+}
+
+// originLines adds the lines of the branches of origin of m that are of the item.
+func (c *Cleaner) originLines(ctx context.Context, b *branchList, m mainCheckout, key string) {
+	if m.repo == "" {
+		return
+	}
+	for _, name := range m.remote {
+		if !c.ours(key, name, m.base) {
 			continue
 		}
-		for _, name := range m.remote {
-			if !c.ours(key, name, m.base) {
-				continue
-			}
-			read := c.remoteBranch(ctx, m.dir, m.repo, name, false)
-			switch {
-			case read.err != nil:
-				c.o.Log.Debug("cleanup: no read of a branch", "repo", m.repo, "branch", name, "err", read.err) //nolint:sloglint // the line stays as it was
-			case read.open != nil:
-				open(m.repo, *read.open)
-			case read.merged != nil && read.tip != "":
-				line := CleanupLine{ID: "remote|" + m.repo + "|" + name, Kind: CleanupRemoteBranch, Title: "Remote branch " + name,
-					Detail: fmt.Sprintf("%s · PR #%d is merged.", m.repo, read.merged.Number), Machine: s.self, Folder: m.dir}
-				if read.tip != read.merged.HeadSHA {
-					line.Detail = fmt.Sprintf("%s · it has a commit after the merge of PR #%d.", m.repo, read.merged.Number)
-				} else {
-					line.Safe, line.Removable = blocked == "", true
-					if blocked != "" {
-						line.Detail += " " + blocked
-					}
-				}
-				out = append(out, line)
-			}
+		read := c.remoteBranch(ctx, m.dir, m.repo, name, false)
+		switch {
+		case read.err != nil:
+			c.o.Log.Debug("cleanup: no read of a branch", "repo", m.repo, "branch", name, "err", read.err) //nolint:sloglint // the line stays as it was
+		case read.open != nil:
+			b.open(m.repo, *read.open)
+		case read.merged != nil && read.tip != "":
+			b.remote(m, name, read)
 		}
 	}
+}
+
+// trackedPulls adds the open pull requests of the item in the tracked repos.
+func (c *Cleaner) trackedPulls(b *branchList, key string) {
 	for _, repo := range c.o.Docs.TrackedRepos(c.o.Board.Options().Settings.Now()) {
 		list, _ := c.o.Docs.Changes(repo)
 		for _, p := range list {
 			if p.State == "OPEN" && c.o.ItemOf(repo, p) == key {
-				open(repo, p)
+				b.open(repo, p)
 			}
 		}
 	}
-	return out
 }
 
 // remoteRead is what the code host and origin tell of one branch.

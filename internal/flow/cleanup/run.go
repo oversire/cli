@@ -187,45 +187,66 @@ func (c *Cleaner) closePane(ctx context.Context, key string, l CleanupLine, forc
 
 // removeSpace removes a worktree or closes a card through the runtime of its machine.
 func (c *Cleaner) removeSpace(ctx context.Context, key string, l CleanupLine, force bool) (string, error) {
-	self := c.o.Group.Self().Machine
-	unsafe := !l.Safe
-	if l.Kind == CleanupWorktree {
-		if l.Machine != self {
-			if !force {
-				return "", fmt.Errorf("On %s. OverSire cannot read its changes from here.", l.Machine) //nolint:staticcheck // a person reads the text
-			}
-		} else {
-			git := c.checkout(ctx, l.Folder)
-			if git.main {
-				return "", errors.New("It is a main checkout, or OverSire cannot read its git state.") //nolint:staticcheck // a person reads the text
-			}
-			why := c.keep(key, l.Folder, git, "") // runStops reads the runs
-			if why != "" && !force {
-				return "", errors.New(why)
-			}
-			unsafe = unsafe || why != ""
-		}
+	unsafe, err := c.treeRisk(ctx, key, l, force)
+	if err != nil {
+		return "", err
 	}
 	if err := c.runStops(ctx, key, force); err != nil {
 		return "", err
 	}
+	m, w, err := c.freeSpace(ctx, l)
+	if err != nil {
+		return "", err
+	}
+	return c.deleteSpace(ctx, m.name, w, force && unsafe)
+}
+
+// treeRisk reads the work of the worktree of a line now. unsafe tells that a removal needs force.
+func (c *Cleaner) treeRisk(ctx context.Context, key string, l CleanupLine, force bool) (unsafe bool, err error) {
+	unsafe = !l.Safe
+	if l.Kind != CleanupWorktree {
+		return unsafe, nil
+	}
+	if l.Machine != c.Machine() {
+		if !force {
+			return false, fmt.Errorf("On %s. OverSire cannot read its changes from here.", l.Machine) //nolint:staticcheck // a person reads the text
+		}
+		return unsafe, nil
+	}
+	git := c.checkout(ctx, l.Folder)
+	if git.main {
+		return false, errors.New("It is a main checkout, or OverSire cannot read its git state.") //nolint:staticcheck // a person reads the text
+	}
+	why := c.keep(key, l.Folder, git, "") // runStops reads the runs
+	if why != "" && !force {
+		return false, errors.New(why)
+	}
+	return unsafe || why != "", nil
+}
+
+// freeSpace reads the workspace of a line now, and refuses a main checkout, a new folder and a live agent.
+func (c *Cleaner) freeSpace(ctx context.Context, l CleanupLine) (machine, session.DaemonWorkspace, error) {
 	m, w, err := c.space(ctx, l)
 	switch {
 	case err != nil:
-		return "", err
 	case w.Kind == session.KindMain:
-		return "", errors.New("It is a main checkout.") //nolint:staticcheck // a person reads the text
+		err = errors.New("It is a main checkout.") //nolint:staticcheck // a person reads the text
 	case w.Path != l.Folder:
-		return "", errors.New("Its folder changed.") //nolint:staticcheck // a person reads the text
+		err = errors.New("Its folder changed.") //nolint:staticcheck // a person reads the text
 	case m.liveOn(w):
-		return "", errors.New("An agent is live in it.") //nolint:staticcheck // a person reads the text
+		err = errors.New("An agent is live in it.") //nolint:staticcheck // a person reads the text
 	}
-	body := session.WorkspaceRemove{Runtime: w.Runtime, Force: force && unsafe, RunHooks: c.o.Settings.Now().Agents.Cleanup.RunHooks}
+	return m, w, err
+}
+
+// deleteSpace sends the removal of the workspace w to the daemon of machine.
+func (c *Cleaner) deleteSpace(ctx context.Context, machine string, w session.DaemonWorkspace, force bool) (string, error) {
+	body := session.WorkspaceRemove{Runtime: w.Runtime, Force: force, RunHooks: c.o.Settings.Now().Agents.Cleanup.RunHooks}
 	ctx, cancel := context.WithTimeout(ctx, removeWait)
 	defer cancel()
-	err = c.o.Group.Call(ctx, m.name, methodDelete, "/v1/workspaces/"+url.PathEscape(w.ID), body, nil)
+	err := c.o.Group.Call(ctx, machine, methodDelete, "/v1/workspaces/"+url.PathEscape(w.ID), body, nil)
 	if errors.Is(err, fleet.ErrDown) {
-		return "", fmt.Errorf("%s is offline.", m.name) //nolint:staticcheck // a person reads the text
+		return "", fmt.Errorf("%s is offline.", machine) //nolint:staticcheck // a person reads the text
 	}
 	if err != nil {
 		return "", err
