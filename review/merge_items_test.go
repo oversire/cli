@@ -25,7 +25,7 @@ func itemsOf(res wire.MergeResult) []string {
 func TestMergeItemsOrder(t *testing.T) {
 	t.Parallel()
 	w := reviewtest.FoldWS(t, "oversire-400", "oversire-401", "oversire-402")
-	r := boundRig(t, family(w.Root), w.Root)
+	r := boundRig(t, reviewtest.Family(w.Root), w.Root)
 	res, err := r.Merge(context.Background(), "OVERSIRE-400", wire.MergeRequest{Items: []string{"OVERSIRE-400", "OVERSIRE-402", "OVERSIRE-401"}})
 	if err != nil || !res.Merged || res.Error != "" {
 		t.Fatalf("%v %+v", err, res)
@@ -48,7 +48,7 @@ func TestMergeItemsOrder(t *testing.T) {
 func TestMergeItemsRebaseAfterSibling(t *testing.T) {
 	t.Parallel()
 	w := reviewtest.FoldWS(t, "oversire-400", "oversire-401")
-	r := boundRig(t, family(w.Root), w.Root)
+	r := boundRig(t, reviewtest.Family(w.Root), w.Root)
 	res, err := r.Merge(context.Background(), "OVERSIRE-400", wire.MergeRequest{Items: []string{"OVERSIRE-400", "OVERSIRE-401"}})
 	if err != nil || !res.Merged || res.Repos[1].Result != wire.MergeRebased {
 		t.Fatalf("%v %+v", err, res)
@@ -68,7 +68,7 @@ func TestMergeItemsAllOrNone(t *testing.T) {
 		w.Commit(filepath.Join(g, "app"), "Work on "+k, map[string]string{"lib.go": "package lib\n\n// " + k + "\n"})
 	}
 	old := w.Git(app, "rev-parse", "main")
-	r := boundRig(t, family(w.Root), w.Root)
+	r := boundRig(t, reviewtest.Family(w.Root), w.Root)
 	ctx := context.Background()
 	res, err := r.Merge(ctx, "OVERSIRE-400", wire.MergeRequest{Items: []string{"OVERSIRE-401", "OVERSIRE-402", "OVERSIRE-400"}, RemoveGroup: true})
 	if err != nil {
@@ -99,7 +99,7 @@ func TestMergeItemsCheckFirst(t *testing.T) {
 	w := reviewtest.FoldWS(t, "oversire-400", "oversire-401")
 	app := filepath.Join(w.Root, "app")
 	old := w.Git(app, "rev-parse", "main")
-	r := boundRig(t, family(w.Root), w.Root)
+	r := boundRig(t, reviewtest.Family(w.Root), w.Root)
 	r.Book.Put(reviewtest.Session("s1", wire.PhaseWorking, r.Clock.Now(), filepath.Join(w.Root, ".wt", "oversire-401", "app")))
 	_, err := r.Merge(context.Background(), "OVERSIRE-400", wire.MergeRequest{Items: []string{"OVERSIRE-400", "OVERSIRE-401"}})
 	if !kindIs(err, server.Conflict) || !strings.HasPrefix(err.Error(), "OVERSIRE-401: ") {
@@ -113,7 +113,7 @@ func TestMergeItemsCheckFirst(t *testing.T) {
 func TestMergeItemsBadItem(t *testing.T) {
 	t.Parallel()
 	w := reviewtest.FoldWS(t, "oversire-400", "oversire-401")
-	bs := family(w.Root)
+	bs := reviewtest.Family(w.Root)
 	bs["OVERSIRE-403"] = reviewtest.Child("OVERSIRE-403", "OVERSIRE-400", w.Root, ".wt/oversire-403")
 	r := boundRig(t, bs, w.Root)
 	ctx := context.Background()
@@ -129,7 +129,7 @@ func TestMergeItemsBadItem(t *testing.T) {
 func TestMergeItemsEvents(t *testing.T) {
 	t.Parallel()
 	w := reviewtest.FoldWS(t, "oversire-400", "oversire-401", "oversire-402")
-	r := boundRig(t, family(w.Root), w.Root)
+	r := boundRig(t, reviewtest.Family(w.Root), w.Root)
 	if _, err := r.Merge(context.Background(), "OVERSIRE-400", wire.MergeRequest{Items: []string{"OVERSIRE-400", "OVERSIRE-401", "OVERSIRE-402"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestMergeItemsEvents(t *testing.T) {
 func TestMergeItemsSharedRemove(t *testing.T) {
 	t.Parallel()
 	w := reviewtest.FoldWS(t, "oversire-400")
-	bs := family(w.Root)
+	bs := reviewtest.Family(w.Root)
 	shared := reviewtest.Child("OVERSIRE-401", "OVERSIRE-400", w.Root, ".wt/oversire-400")
 	shared.Mode = wire.WorktreeParent
 	bs["OVERSIRE-401"] = shared
@@ -190,7 +190,7 @@ func TestHeadsRestore(t *testing.T) {
 func TestMergeItemsSkipsCaller(t *testing.T) {
 	t.Parallel()
 	w := reviewtest.FoldWS(t, "oversire-400", "oversire-401")
-	r := boundRig(t, family(w.Root), w.Root)
+	r := boundRig(t, reviewtest.Family(w.Root), w.Root)
 	s := reviewtest.Session("s-land", wire.PhaseWorking, r.Clock.Now(), w.Root)
 	s.Key, s.HarnessSession = "work:OVERSIRE-400", "h1"
 	r.Book.Put(s)

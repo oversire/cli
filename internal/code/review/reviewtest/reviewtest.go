@@ -137,6 +137,22 @@ func CodeWS(t *testing.T) (*WS, string) {
 	return w, g
 }
 
+// TwoCommitWS is a workspace with the repo app and the group app-1 with two commits. The origin is optional.
+// old is main before the work, head is the tip of the branch, and wt is the worktree of the group.
+func TwoCommitWS(t *testing.T, origin bool) (w *WS, app, wt, old, head string) {
+	t.Helper()
+	w = NewWS(t)
+	app = w.Repo("app")
+	if origin {
+		w.Origin("app")
+	}
+	old = w.Git(app, "rev-parse", "main")
+	wt = filepath.Join(w.Group("app-1", "app"), "app")
+	w.Commit(wt, "One", map[string]string{"n.go": "package app\n"})
+	head = w.Commit(wt, "Two", map[string]string{"m.go": "package app\n\nfunc M() {}\n"})
+	return w, app, wt, old, head
+}
+
 // FoldWS gives a root with the repo app and the groups of the keys, each with one commit on its own file.
 func FoldWS(t *testing.T, keys ...string) *WS {
 	t.Helper()
@@ -159,6 +175,15 @@ func Child(key, parent, root, group string) binding.WorktreeBinding {
 	b := Bound(key, root, group)
 	b.Parent = parent
 	return b
+}
+
+// Family binds OVERSIRE-401 and OVERSIRE-402 to the parent OVERSIRE-400.
+func Family(root string) Bindings {
+	return Bindings{
+		"OVERSIRE-400": Bound("OVERSIRE-400", root, ".wt/oversire-400"),
+		"OVERSIRE-401": Child("OVERSIRE-401", "OVERSIRE-400", root, ".wt/oversire-401"),
+		"OVERSIRE-402": Child("OVERSIRE-402", "OVERSIRE-400", root, ".wt/oversire-402"),
+	}
 }
 
 // Session is a session of an agent in cwd, at the end of a turn.

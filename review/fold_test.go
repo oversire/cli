@@ -13,15 +13,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// family binds 401 and 402 to the parent 400.
-func family(root string) reviewtest.Bindings {
-	return reviewtest.Bindings{
-		"OVERSIRE-400": reviewtest.Bound("OVERSIRE-400", root, ".wt/oversire-400"),
-		"OVERSIRE-401": reviewtest.Child("OVERSIRE-401", "OVERSIRE-400", root, ".wt/oversire-401"),
-		"OVERSIRE-402": reviewtest.Child("OVERSIRE-402", "OVERSIRE-400", root, ".wt/oversire-402"),
-	}
-}
-
 func foldList(t *testing.T, r *rig, f Fold) []wire.ReviewSummary {
 	t.Helper()
 	page, err := r.List(context.Background(), wire.ReviewCode, f)
@@ -67,7 +58,7 @@ func TestKeyCompareIsNatural(t *testing.T) {
 func TestListFoldsChildren(t *testing.T) {
 	t.Parallel()
 	w := reviewtest.FoldWS(t, "oversire-400", "oversire-401", "oversire-402")
-	r := boundRig(t, family(w.Root), w.Root)
+	r := boundRig(t, reviewtest.Family(w.Root), w.Root)
 
 	rows := foldList(t, r, Fold{On: true})
 	if len(rows) != 1 || rows[0].Key != "OVERSIRE-400" {
@@ -91,7 +82,7 @@ func TestListFoldsChildren(t *testing.T) {
 func TestListFoldNoParentGroup(t *testing.T) {
 	t.Parallel()
 	w := reviewtest.FoldWS(t, "oversire-401", "oversire-402")
-	r := boundRig(t, family(w.Root), w.Root)
+	r := boundRig(t, reviewtest.Family(w.Root), w.Root)
 	rows := foldList(t, r, Fold{On: true})
 	if len(rows) != 1 || rows[0].Key != "OVERSIRE-400" || rows[0].Group != ".wt/oversire-400" && rows[0].Group != "" {
 		t.Fatalf("%+v", rows)
@@ -104,7 +95,7 @@ func TestListFoldNoParentGroup(t *testing.T) {
 func TestListFoldSharedGroup(t *testing.T) {
 	t.Parallel()
 	w := reviewtest.FoldWS(t, "oversire-400")
-	bs := family(w.Root)
+	bs := reviewtest.Family(w.Root)
 	shared := reviewtest.Child("OVERSIRE-401", "OVERSIRE-400", w.Root, ".wt/oversire-400")
 	shared.Mode = wire.WorktreeParent
 	bs["OVERSIRE-401"] = shared
@@ -119,7 +110,7 @@ func TestListFoldSharedGroup(t *testing.T) {
 func TestListFoldExcept(t *testing.T) {
 	t.Parallel()
 	w := reviewtest.FoldWS(t, "oversire-400", "oversire-401", "oversire-402")
-	r := boundRig(t, family(w.Root), w.Root)
+	r := boundRig(t, reviewtest.Family(w.Root), w.Root)
 	if rows := foldList(t, r, Fold{On: true, Except: []string{"OVERSIRE"}}); len(rows) != 3 {
 		t.Fatalf("%+v", rows)
 	}
@@ -137,7 +128,7 @@ func TestListFoldNilBindings(t *testing.T) {
 func TestListFoldOtherMachine(t *testing.T) {
 	t.Parallel()
 	w := reviewtest.FoldWS(t, "oversire-400", "oversire-401")
-	bs := family(w.Root)
+	bs := reviewtest.Family(w.Root)
 	other := bs["OVERSIRE-401"]
 	other.Machine = "mini"
 	bs["OVERSIRE-401"] = other
@@ -171,7 +162,7 @@ func TestFoldedSummaryState(t *testing.T) {
 func TestGetFolded(t *testing.T) {
 	t.Parallel()
 	w := reviewtest.FoldWS(t, "oversire-400", "oversire-401", "oversire-402")
-	r := boundRig(t, family(w.Root), w.Root)
+	r := boundRig(t, reviewtest.Family(w.Root), w.Root)
 	ctx := context.Background()
 	if _, err := r.AddComment(ctx, "OVERSIRE-401", wire.CommentDraft{Anchor: wire.Anchor{Repo: "app", Path: "oversire-401.go", Line: 1}, Text: "Why?"}); err != nil {
 		t.Fatal(err)
@@ -221,7 +212,7 @@ func TestGetFolded(t *testing.T) {
 func TestEventParentItem(t *testing.T) {
 	t.Parallel()
 	w := reviewtest.FoldWS(t, "oversire-400", "oversire-401")
-	r := boundRig(t, family(w.Root), w.Root)
+	r := boundRig(t, reviewtest.Family(w.Root), w.Root)
 	ctx := context.Background()
 	if _, err := r.Ready(ctx, "OVERSIRE-401", wire.ReviewReady{}); err != nil {
 		t.Fatal(err)
@@ -235,24 +226,5 @@ func TestEventParentItem(t *testing.T) {
 	}
 	if got["OVERSIRE-401"] != "OVERSIRE-400" || got["OVERSIRE-400"] != "" {
 		t.Fatalf("%+v", got)
-	}
-}
-
-func TestRoutesFold(t *testing.T) {
-	t.Parallel()
-	w := reviewtest.FoldWS(t, "oversire-400", "oversire-401", "oversire-402")
-	r := boundRig(t, family(w.Root), w.Root)
-	loop, _ := serve(t, r.Engine)
-	code, body := send(t, "GET", loop+"/v1/reviews?kind=code&fold=1", "")
-	if page := decodeAs[wire.ReviewsPage](t, body); code != 200 || len(page.Reviews) != 1 || len(page.Reviews[0].Parts) != 3 {
-		t.Fatal(code, body)
-	}
-	_, body = send(t, "GET", loop+"/v1/reviews?kind=code", "")
-	if page := decodeAs[wire.ReviewsPage](t, body); len(page.Reviews) != 3 {
-		t.Fatal(body)
-	}
-	code, body = send(t, "GET", loop+"/v1/reviews/OVERSIRE-400?fold=1", "")
-	if d := decodeAs[wire.ReviewDetail](t, body); code != 200 || len(d.Files) != 3 {
-		t.Fatal(code, body)
 	}
 }

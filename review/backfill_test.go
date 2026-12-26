@@ -265,21 +265,6 @@ func TestBackfillKey(t *testing.T) {
 	}
 }
 
-func TestBackfillRoute(t *testing.T) {
-	t.Parallel()
-	c := mergeApp(t, true, false)
-	c.forget("APP-1")
-	loop, tailnet := serve(t, c.r.Engine)
-	code, body := send(t, "POST", loop+"/v1/reviews/backfill", `{"dryRun":true}`)
-	res := decodeAs[wire.BackfillResult](t, body)
-	if code != 200 || len(res.Rows) != 1 || res.Checked != 1 {
-		t.Fatal(code, body)
-	}
-	if code, _ := send(t, "POST", tailnet+"/v1/reviews/backfill", `{}`, "Authorization", "Bearer good"); code != 404 && code != 405 {
-		t.Fatalf("the route is on the tailnet: %d", code)
-	}
-}
-
 func TestParseMergeRow(t *testing.T) {
 	t.Parallel()
 	ev := func(id, summary string, payload map[string]any) wire.Event {

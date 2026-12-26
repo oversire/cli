@@ -24,17 +24,9 @@ type landedCase struct {
 // mergeApp makes the repo app and the group app-1 with two commits, and merges it. The origin is optional.
 func mergeApp(t *testing.T, remove, origin bool) landedCase {
 	t.Helper()
-	w := reviewtest.NewWS(t)
-	c := landedCase{w: w, app: w.Repo("app")}
-	if origin {
-		w.Origin("app")
-	}
-	c.old = w.Git(c.app, "rev-parse", "main")
-	g := w.Group("app-1", "app")
-	c.wt = filepath.Join(g, "app")
-	w.Commit(c.wt, "One", map[string]string{"n.go": "package app\n"})
-	c.new = w.Commit(c.wt, "Two", map[string]string{"m.go": "package app\n\nfunc M() {}\n"})
-	c.r = newRig(t, w.Root)
+	var c landedCase
+	c.w, c.app, c.wt, c.old, c.new = reviewtest.TwoCommitWS(t, origin)
+	c.r = newRig(t, c.w.Root)
 	res, err := c.r.Merge(context.Background(), "APP-1", wire.MergeRequest{RemoveGroup: remove})
 	if err != nil || !res.Merged || res.Error != "" {
 		t.Fatalf("%v %+v", err, res)
@@ -95,7 +87,7 @@ func TestMergeRebaseLandedRange(t *testing.T) {
 func TestMergeManyPartsLandedRanges(t *testing.T) {
 	t.Parallel()
 	w := reviewtest.FoldWS(t, "oversire-400", "oversire-401", "oversire-402")
-	r := boundRig(t, family(w.Root), w.Root)
+	r := boundRig(t, reviewtest.Family(w.Root), w.Root)
 	res, err := r.Merge(context.Background(), "OVERSIRE-400", wire.MergeRequest{Items: []string{"OVERSIRE-400", "OVERSIRE-402", "OVERSIRE-401"}})
 	if err != nil || !res.Merged {
 		t.Fatalf("%v %+v", err, res)
@@ -160,24 +152,6 @@ func TestMergedCommitsGone(t *testing.T) {
 	d, err := c.r.Get(ctx, "APP-1", "", Fold{})
 	if err != nil || len(d.Files) != 0 || d.Summary.Landed[0].Commits != 2 {
 		t.Fatalf("%v %+v", err, d)
-	}
-}
-
-func TestMergedListNeedsParam(t *testing.T) {
-	t.Parallel()
-	c := mergeApp(t, true, false)
-	if got := list(t, c.r); len(got) != 0 {
-		t.Fatalf("%+v", got)
-	}
-	loop, _ := serve(t, c.r.Engine)
-	code, body := send(t, "GET", loop+"/v1/reviews", "")
-	if code != 200 || len(decodeAs[wire.ReviewsPage](t, body).Reviews) != 0 {
-		t.Fatal(code, body)
-	}
-	code, body = send(t, "GET", loop+"/v1/reviews?merged=1", "")
-	page := decodeAs[wire.ReviewsPage](t, body)
-	if code != 200 || len(page.Reviews) != 1 || page.Reviews[0].MergedAt == nil || len(page.Reviews[0].Landed) != 1 || page.Reviews[0].State != wire.ReviewMerged {
-		t.Fatal(code, body)
 	}
 }
 

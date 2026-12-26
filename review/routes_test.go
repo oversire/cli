@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -294,5 +295,82 @@ func TestHomeSubmitsAndMerges(t *testing.T) {
 		if code, body := send(t, "POST", tailnet+c.path, c.body, "Authorization", "Bearer home"); code != 200 {
 			t.Errorf("home: %s %d %s", c.path, code, body)
 		}
+	}
+}
+
+// mergedRig is a rig after the merge of the review APP-1, with the removal of its group.
+func mergedRig(t *testing.T) (*reviewtest.WS, *rig) {
+	t.Helper()
+	w, _, _, _, _ := reviewtest.TwoCommitWS(t, false)
+	r := newRig(t, w.Root)
+	if res, err := r.Merge(context.Background(), "APP-1", wire.MergeRequest{RemoveGroup: true}); err != nil || !res.Merged || res.Error != "" {
+		t.Fatalf("%v %+v", err, res)
+	}
+	return w, r
+}
+
+func TestBackfillRoute(t *testing.T) {
+	t.Parallel()
+	w, r := mergedRig(t)
+	// A record from an older daemon has no landed range.
+	path := filepath.Join(r.Store, "code-APP-1.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := decodeAs[map[string]any](t, string(data))
+	delete(old, "landed")
+	delete(old, "backfilled")
+	if data, err = json.Marshal(old); err == nil {
+		err = os.WriteFile(path, data, 0o600)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	loop, tailnet := serve(t, r.engine(w.Root))
+	code, body := send(t, "POST", loop+"/v1/reviews/backfill", `{"dryRun":true}`)
+	res := decodeAs[wire.BackfillResult](t, body)
+	if code != 200 || len(res.Rows) != 1 || res.Checked != 1 {
+		t.Fatal(code, body)
+	}
+	if code, _ := send(t, "POST", tailnet+"/v1/reviews/backfill", `{}`, "Authorization", "Bearer good"); code != 404 && code != 405 {
+		t.Fatalf("the route is on the tailnet: %d", code)
+	}
+}
+
+func TestMergedListNeedsParam(t *testing.T) {
+	t.Parallel()
+	_, r := mergedRig(t)
+	if got, err := r.List(context.Background(), wire.ReviewCode, Fold{}); err != nil || len(got.Reviews) != 0 {
+		t.Fatalf("%v %+v", err, got)
+	}
+	loop, _ := serve(t, r.Engine)
+	code, body := send(t, "GET", loop+"/v1/reviews", "")
+	if code != 200 || len(decodeAs[wire.ReviewsPage](t, body).Reviews) != 0 {
+		t.Fatal(code, body)
+	}
+	code, body = send(t, "GET", loop+"/v1/reviews?merged=1", "")
+	page := decodeAs[wire.ReviewsPage](t, body)
+	if code != 200 || len(page.Reviews) != 1 || page.Reviews[0].MergedAt == nil || len(page.Reviews[0].Landed) != 1 || page.Reviews[0].State != wire.ReviewMerged {
+		t.Fatal(code, body)
+	}
+}
+
+func TestRoutesFold(t *testing.T) {
+	t.Parallel()
+	w := reviewtest.FoldWS(t, "oversire-400", "oversire-401", "oversire-402")
+	r := boundRig(t, reviewtest.Family(w.Root), w.Root)
+	loop, _ := serve(t, r.Engine)
+	code, body := send(t, "GET", loop+"/v1/reviews?kind=code&fold=1", "")
+	if page := decodeAs[wire.ReviewsPage](t, body); code != 200 || len(page.Reviews) != 1 || len(page.Reviews[0].Parts) != 3 {
+		t.Fatal(code, body)
+	}
+	_, body = send(t, "GET", loop+"/v1/reviews?kind=code", "")
+	if page := decodeAs[wire.ReviewsPage](t, body); len(page.Reviews) != 3 {
+		t.Fatal(body)
+	}
+	code, body = send(t, "GET", loop+"/v1/reviews/OVERSIRE-400?fold=1", "")
+	if d := decodeAs[wire.ReviewDetail](t, body); code != 200 || len(d.Files) != 3 {
+		t.Fatal(code, body)
 	}
 }
