@@ -6,10 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/oversire/cli/internal/core/proc"
 )
 
 // ErrMiseUntrusted means that mise refused a config file of the repo because the file is not trusted.
@@ -40,7 +41,7 @@ type ExecMise struct{ Bin string }
 
 // FindMise finds mise in the PATH, then in the usual install folders.
 func FindMise() (Mise, bool) {
-	if p, err := exec.LookPath("mise"); err == nil {
+	if p, err := proc.LookPath("mise"); err == nil {
 		return ExecMise{Bin: p}, true
 	}
 	dirs := []string{"/opt/homebrew/bin", "/usr/local/bin"}
@@ -85,7 +86,7 @@ func (m ExecMise) BinPaths(ctx context.Context, tool, version string) ([]string,
 }
 
 func (m ExecMise) Install(ctx context.Context, tool, version string) (string, error) {
-	return ExecRunLong(ctx, os.TempDir(), nil, m.Bin, "install", tool+"@"+version)
+	return proc.Output(ctx, os.TempDir(), nil, m.Bin, "install", tool+"@"+version)
 }
 
 func (m ExecMise) Version(ctx context.Context) (string, error) {

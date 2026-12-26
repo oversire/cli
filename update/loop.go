@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -98,7 +99,7 @@ func (l *Loop) Follow(home string) {
 	l.mu.Lock()
 	hint := false
 	switch {
-	case !Newer(home, l.current):
+	case !app.Newer(home, l.current):
 	case home != l.followed:
 		l.followed, l.followIn, hint = home, followGap, true
 	case now.Sub(l.followAt) >= l.followIn:
@@ -116,7 +117,7 @@ func (l *Loop) Follow(home string) {
 // Arrived tells that the daemon starts with a new version: prev ran here before. It writes a daemon.updated row.
 // On the home, it then hints the members.
 func (l *Loop) Arrived(ctx context.Context, prev string) {
-	if !Newer(l.current, prev) {
+	if !app.Newer(l.current, prev) {
 		return
 	}
 	if l.events != nil {

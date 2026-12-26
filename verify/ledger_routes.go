@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/oversire/cli/ci"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -13,13 +13,13 @@ import (
 // LedgerRoutes are the routes of the home ledger. A member daemon forwards a call from its own loopback to home.
 type LedgerRoutes struct {
 	l     *Ledger
-	fwd   *ci.Forward
+	fwd   *webserver.Forward
 	self  func() string
 	clock func() time.Time
 }
 
 // NewLedgerRoutes makes the routes. self gives the name of this machine, for a loopback caller.
-func NewLedgerRoutes(l *Ledger, fwd *ci.Forward, self func() string, clock func() time.Time) *LedgerRoutes {
+func NewLedgerRoutes(l *Ledger, fwd *webserver.Forward, self func() string, clock func() time.Time) *LedgerRoutes {
 	if clock == nil {
 		clock = time.Now
 	}

@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/wire"
 )
 
@@ -48,7 +49,7 @@ type targetRig struct {
 	head string
 }
 
-func newTargetRig(t *testing.T) *targetRig { return newTargetRigWith(t, Exec{}) }
+func newTargetRig(t *testing.T) *targetRig { return newTargetRigWith(t, proc.Tree{}) }
 
 // newTargetRigWith is newTargetRig with another runner. The toolchains of the target are nil: set n.b.keyer.tools to read pins.
 func newTargetRigWith(t *testing.T, runner Runner) *targetRig {
@@ -624,11 +625,11 @@ func TestRemoteSetsPinnedEnv(t *testing.T) {
 	runner.mu.Lock()
 	env := runner.specs[0].Env
 	runner.mu.Unlock()
-	if p := envValue(env, "PATH"); !strings.HasPrefix(p, "/mise/node/22.19.0/bin"+string(os.PathListSeparator)) {
+	if p := proc.EnvValue(env, "PATH"); !strings.HasPrefix(p, "/mise/node/22.19.0/bin"+string(os.PathListSeparator)) {
 		t.Fatalf("PATH %q", p)
 	}
-	if envValue(env, "GOTOOLCHAIN") != "go1.26.5" {
-		t.Fatalf("GOTOOLCHAIN %q", envValue(env, "GOTOOLCHAIN"))
+	if proc.EnvValue(env, "GOTOOLCHAIN") != "go1.26.5" {
+		t.Fatalf("GOTOOLCHAIN %q", proc.EnvValue(env, "GOTOOLCHAIN"))
 	}
 	// The version is listed as installed, but its bin folder is gone and the install fails: the requester runs the command itself.
 	f.mise.mu.Lock()
@@ -687,7 +688,7 @@ func TestRemoteInstallsMissingPin(t *testing.T) {
 	runner.mu.Lock()
 	env := runner.specs[0].Env
 	runner.mu.Unlock()
-	if p := envValue(env, "PATH"); !strings.HasPrefix(p, "/mise/node/22.19.0/bin"+string(os.PathListSeparator)) {
+	if p := proc.EnvValue(env, "PATH"); !strings.HasPrefix(p, "/mise/node/22.19.0/bin"+string(os.PathListSeparator)) {
 		t.Fatalf("PATH %q", p)
 	}
 	r.n.rows.mu.Lock()
@@ -762,7 +763,7 @@ func TestInstallRunsOnceForTwoRuns(t *testing.T) {
 }
 
 func TestRemoteInstallFailureStaysOnRequester(t *testing.T) {
-	home, member := pair(t, Exec{})
+	home, member := pair(t, proc.Tree{})
 	home.take.Store(true)
 	src := repo(t)
 	git(t, src, "remote", "add", "origin", "https://github.com/o/r.git")
@@ -1126,15 +1127,15 @@ type slotRunner struct {
 	local int
 }
 
-func (r *slotRunner) Run(_ context.Context, s Spec) Result {
+func (r *slotRunner) Run(_ context.Context, s proc.Spec) proc.Result {
 	if strings.Contains(filepath.ToSlash(s.Dir), "/slots/") {
 		fmt.Fprintln(s.Out, r.out)
-		return Result{Exit: r.exit, Err: r.err}
+		return proc.Result{Exit: r.exit, Err: r.err}
 	}
 	r.mu.Lock()
 	r.local++
 	r.mu.Unlock()
-	return Result{}
+	return proc.Result{}
 }
 
 func (r *slotRunner) locals() int { r.mu.Lock(); defer r.mu.Unlock(); return r.local }
@@ -1199,7 +1200,7 @@ func TestRemotePrepareFailureHandsBack(t *testing.T) {
 	runner := &slotRunner{}
 	home, member, src := handBackRig(t, runner)
 	home.target.FilesWait = 10 * time.Millisecond
-	member.b.place.client.Transport = dropFiles{http.DefaultTransport}
+	member.b.place.peers = testPeer{client: &http.Client{Transport: dropFiles{http.DefaultTransport}}}
 	write(t, src, "a.txt", "dirty\n")
 	a := member.request(t, src, true, "sh", "-c", "true")
 	r := waitRun(t, member, a.Run.ID)
@@ -1222,7 +1223,7 @@ func (d dropFiles) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func TestRemoteStartErrorHandsBack(t *testing.T) {
-	home, member, src := handBackRig(t, Exec{})
+	home, member, src := handBackRig(t, proc.Tree{})
 	// The file is ignored: the files of the tar do not carry it to the member.
 	write(t, src, ".gitignore", "only-here\n")
 	if err := os.WriteFile(filepath.Join(src, "only-here"), []byte("#!/bin/sh\necho from here\n"), 0o755); err != nil {
@@ -1251,7 +1252,7 @@ func TestRemoteStartErrorHandsBack(t *testing.T) {
 
 // The member does not have the tool: it refuses before it takes the run, and the requester runs the command.
 func TestRemoteRefusesAMissingTool(t *testing.T) {
-	home, member, src := handBackRig(t, Exec{})
+	home, member, src := handBackRig(t, proc.Tree{})
 	bin := t.TempDir()
 	if err := os.WriteFile(bin+"/lint-only-here", []byte("#!/bin/sh\necho from here\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -1285,7 +1286,7 @@ func TestRemoteMapsAnAbsoluteToolByName(t *testing.T) {
 	runner.mu.Lock()
 	argv := runner.specs[0].Argv
 	runner.mu.Unlock()
-	found, err := lookPath("sh", os.Getenv("PATH"))
+	found, err := proc.LookPathIn("sh", os.Getenv("PATH"))
 	if err != nil || !slices.Equal(argv, []string{found, "-c", "true"}) {
 		t.Fatalf("%v %v", argv, err)
 	}
@@ -1391,10 +1392,10 @@ func TestAcceptedRunGetsNoRestart(t *testing.T) {
 	r.finish(t, rn.ID)
 	got := r.runner.specs[0].Env
 	// The NO_RESTART of the caller gives one entry, and its value is 1.
-	if n := envCount(got, "NO_RESTART"); n != 1 || envValue(got, "NO_RESTART") != "1" {
+	if n := envCount(got, "NO_RESTART"); n != 1 || proc.EnvValue(got, "NO_RESTART") != "1" {
 		t.Fatalf("NO_RESTART entries %d in the env of the run %v", n, got)
 	}
-	if n := envCount(got, "OVERSIRE_VERIFY_RUN"); n != 1 || envValue(got, "OVERSIRE_VERIFY_RUN") != rn.ID {
+	if n := envCount(got, "OVERSIRE_VERIFY_RUN"); n != 1 || proc.EnvValue(got, "OVERSIRE_VERIFY_RUN") != rn.ID {
 		t.Fatalf("OVERSIRE_VERIFY_RUN entries %d in the env of the run %v", n, got)
 	}
 	// The caller does not see the two entries.

@@ -3,11 +3,8 @@ package verify
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -15,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/wire"
 )
 
@@ -60,7 +58,7 @@ type cachedNames struct {
 
 // NewToolchains makes a reader. run starts a tool and gives its stdout.
 func NewToolchains(run func(ctx context.Context, exe string, args ...string) (string, error)) *Toolchains {
-	return &Toolchains{run: run, runIn: ExecRunIn, long: ExecRunLong, stat: statExe, mise: FindMise, apps: FindXcodeApps, now: time.Now,
+	return &Toolchains{run: run, runIn: ExecRunIn, long: proc.Output, stat: statExe, mise: FindMise, apps: FindXcodeApps, now: time.Now,
 		cache: map[string]string{}, pins: map[string]cachedTools{}, warned: map[string]bool{}}
 }
 
@@ -73,23 +71,11 @@ func ExecRun(ctx context.Context, exe string, args ...string) (string, error) {
 func ExecRunIn(ctx context.Context, dir string, env []string, exe string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	return ExecRunLong(ctx, dir, env, exe, args...)
-}
-
-// ExecRunLong is ExecRunIn with no limit of its own: ctx sets the limit. An install uses it.
-func ExecRunLong(ctx context.Context, dir string, env []string, exe string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, exe, args...)
-	cmd.Dir, cmd.Env = dir, env
-	out, err := cmd.Output()
-	var ee *exec.ExitError
-	if errors.As(err, &ee) && len(ee.Stderr) > 0 {
-		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(string(ee.Stderr)))
-	}
-	return strings.TrimSpace(string(out)), err
+	return proc.Output(ctx, dir, env, exe, args...)
 }
 
 func statExe(exe string) (string, time.Time, bool) {
-	p, err := exec.LookPath(exe)
+	p, err := proc.LookPath(exe)
 	if err != nil {
 		return "", time.Time{}, false
 	}
@@ -134,20 +120,13 @@ func sorted(ts []wire.VerifyToolchain) []wire.VerifyToolchain {
 	return slices.Compact(ts)
 }
 
-// For gives the toolchains of the markers in dir and root, sorted by name.
-// The daemon GOOS and GOARCH are always in the list. env is the env of the request; nil is the env of the daemon.
-// A pinned version (see Toolchains) takes the place of the version that the PATH gives. settings are the pins of the repo settings.
-// A mise pin of the same tool wins over a settings pin.
-func (t *Toolchains) For(ctx context.Context, root, dir string, env map[string]string, settings ...wire.VerifyToolchain) []wire.VerifyToolchain {
-	var asks []tool
-	have := map[string]bool{}
+// markers gives the tools that the files in dir and root ask for, each one time, and the pins of package.json.
+func markers(root, dir string) (asks []tool, extra []wire.VerifyToolchain) {
 	want := func(x tool) {
-		if !have[x.name] {
-			have[x.name] = true
+		if !slices.ContainsFunc(asks, func(a tool) bool { return a.name == x.name }) {
 			asks = append(asks, x)
 		}
 	}
-	var extra []wire.VerifyToolchain
 	for _, d := range uniq(dir, root) {
 		exists := func(names ...string) bool {
 			return slices.ContainsFunc(names, func(n string) bool { _, err := os.Stat(filepath.Join(d, n)); return err == nil })
@@ -169,11 +148,21 @@ func (t *Toolchains) For(ctx context.Context, root, dir string, env map[string]s
 			want(toolRust)
 		}
 	}
+	return asks, extra
+}
+
+// For gives the toolchains of the markers in dir and root, sorted by name.
+// The daemon GOOS and GOARCH are always in the list. env is the env of the request; nil is the env of the daemon.
+// A pinned version (see Toolchains) takes the place of the version that the PATH gives. settings are the pins of the repo settings.
+// A mise pin of the same tool wins over a settings pin.
+func (t *Toolchains) For(ctx context.Context, root, dir string, env map[string]string, settings ...wire.VerifyToolchain) []wire.VerifyToolchain {
+	asks, extra := markers(root, dir)
+	asked := func(name string) bool { return slices.ContainsFunc(asks, func(a tool) bool { return a.name == name }) }
 	out := append([]wire.VerifyToolchain{{Name: "daemon", Version: runtime.GOOS + "/" + runtime.GOARCH}}, extra...)
 	pinned := t.withSettings(root, t.misePins(ctx, root, dir), settings)
 	out = append(out, pinned...)
 	var xcode *XcodeApp
-	if have["swift"] || have["xcodebuild"] {
+	if asked("swift") || asked("xcodebuild") {
 		xcode = t.xcodePin(root)
 	}
 	for _, a := range asks {

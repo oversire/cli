@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os/exec"
 	"path/filepath"
@@ -35,6 +36,19 @@ func (Local) Run(ctx context.Context, exe string, args []string, stdin []byte) (
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	err := cmd.Run()
 	return out.Bytes(), errOut.Bytes(), err
+}
+
+// Output starts exe in dir and gives its stdout with no space around it. A nil env is the env of the daemon.
+// A failed command gives its stderr in the error. The end of ctx kills the child.
+func Output(ctx context.Context, dir string, env []string, exe string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd.Dir, cmd.Env = dir, env
+	out, err := cmd.Output()
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && len(ee.Stderr) > 0 {
+		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(string(ee.Stderr)))
+	}
+	return strings.TrimSpace(string(out)), err
 }
 
 // Logged runs commands like Local and writes one line for each command: debug when it works, warn when it fails.

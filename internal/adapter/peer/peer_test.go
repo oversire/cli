@@ -2,9 +2,11 @@ package peer_test
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/oversire/cli/internal/adapter/peer"
@@ -70,4 +72,58 @@ func TestDo(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRawAnswerForwardedAndUpload(t *testing.T) {
+	t.Parallel()
+	home := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		switch r.URL.Path {
+		case "/cut":
+			w.Header().Set("Content-Length", "100")
+			_, _ = io.WriteString(w, "<half")
+		case "/no":
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, " no room \n")
+		default:
+			_, _ = fmt.Fprintf(w, "%s %q %q %d %s", r.Method, r.Header.Get(app.ForwardedHeader),
+				r.Header.Get("Content-Type"), r.ContentLength, data)
+		}
+	}))
+	t.Cleanup(home.Close)
+	for _, tc := range []struct {
+		name   string
+		client *peer.Client
+		path   string
+		want   string
+		bad    bool
+	}{
+		{name: "plain", client: peer.New(http.DefaultClient), path: "/x", want: `GET "" "application/json" 0 `},
+		{name: "forwarded", client: peer.NewForwarded(http.DefaultClient), path: "/x", want: `GET "1" "application/json" 0 `},
+		{name: "cut", client: peer.New(http.DefaultClient), path: "/cut", want: "<half", bad: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var raw []byte
+			err := tc.client.Do(t.Context(), http.MethodGet, home.URL+tc.path, "", nil, &raw)
+			if string(raw) != tc.want || errors.Is(err, app.ErrBadAnswer) != tc.bad || (err != nil) != tc.bad {
+				t.Errorf("%q %v", raw, err)
+			}
+		})
+	}
+	t.Run("upload", func(t *testing.T) {
+		t.Parallel()
+		c := peer.NewForwarded(http.DefaultClient)
+		if err := c.Upload(t.Context(), home.URL+"/x", "", strings.NewReader("tar"), 3); err != nil {
+			t.Fatal(err)
+		}
+		err := c.Upload(t.Context(), home.URL+"/no", "", strings.NewReader("tar"), 3)
+		remote, ok := errors.AsType[*app.RemoteError](err)
+		if !ok || remote.Code != http.StatusConflict || string(remote.Body) != " no room \n" {
+			t.Fatalf("%v", err)
+		}
+		if err := c.Upload(t.Context(), "http://127.0.0.1:1", "", strings.NewReader("tar"), 3); !errors.Is(err, app.ErrDown) {
+			t.Fatalf("%v", err)
+		}
+	})
 }

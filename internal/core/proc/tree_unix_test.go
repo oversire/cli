@@ -1,6 +1,6 @@
 //go:build !windows
 
-package verify
+package proc
 
 import (
 	"bytes"
@@ -18,7 +18,7 @@ var unixEnv = []string{"PATH=/usr/bin:/bin", "FOO=bar"}
 
 func TestRunnerExitCode(t *testing.T) {
 	var out bytes.Buffer
-	res := Exec{}.Run(context.Background(), Spec{Dir: t.TempDir(), Argv: []string{"sh", "-c", "echo out $FOO; echo err >&2; exit 3"}, Env: unixEnv, Out: &out})
+	res := Tree{}.Run(context.Background(), Spec{Dir: t.TempDir(), Argv: []string{"sh", "-c", "echo out $FOO; echo err >&2; exit 3"}, Env: unixEnv, Out: &out})
 	if res.Exit != 3 || res.Err != nil || res.TimedOut || res.Cancelled {
 		t.Fatalf("result %+v", res)
 	}
@@ -26,7 +26,7 @@ func TestRunnerExitCode(t *testing.T) {
 		t.Fatalf("output %q", out.String())
 	}
 	for _, bg := range []bool{false, true} {
-		res := Exec{}.Run(context.Background(), Spec{Argv: []string{"sh", "-c", "exit 4"}, Env: unixEnv, Out: &out, Background: bg})
+		res := Tree{}.Run(context.Background(), Spec{Argv: []string{"sh", "-c", "exit 4"}, Env: unixEnv, Out: &out, Background: bg})
 		if res.Exit != 4 || res.Err != nil {
 			t.Fatalf("background %v: %+v", bg, res)
 		}
@@ -39,11 +39,11 @@ func TestRunnerUsesTheRequestPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	res := Exec{}.Run(context.Background(), Spec{Argv: []string{"mytool"}, Env: []string{"PATH=" + bin + ":/usr/bin:/bin"}, Out: &out})
+	res := Tree{}.Run(context.Background(), Spec{Argv: []string{"mytool"}, Env: []string{"PATH=" + bin + ":/usr/bin:/bin"}, Out: &out})
 	if res.Exit != 0 || !strings.Contains(out.String(), "from mytool") {
 		t.Fatalf("%+v %q", res, out.String())
 	}
-	res = Exec{}.Run(context.Background(), Spec{Argv: []string{"no-such-tool-x"}, Env: unixEnv, Out: &out})
+	res = Tree{}.Run(context.Background(), Spec{Argv: []string{"no-such-tool-x"}, Env: unixEnv, Out: &out})
 	if res.Exit != 127 || res.Err == nil {
 		t.Fatalf("%+v", res)
 	}
@@ -51,7 +51,7 @@ func TestRunnerUsesTheRequestPath(t *testing.T) {
 
 func TestExecChecksTheCommandBeforeTaskpolicy(t *testing.T) {
 	for _, bg := range []bool{false, true} {
-		res := Exec{}.Run(context.Background(), Spec{Dir: t.TempDir(), Argv: []string{"no-such-tool-x", "run"}, Env: unixEnv, Out: &bytes.Buffer{}, Background: bg})
+		res := Tree{}.Run(context.Background(), Spec{Dir: t.TempDir(), Argv: []string{"no-such-tool-x", "run"}, Env: unixEnv, Out: &bytes.Buffer{}, Background: bg})
 		if res.Exit != 127 || res.Err == nil {
 			t.Fatalf("background %v: %+v", bg, res)
 		}
@@ -68,7 +68,7 @@ func TestExecChecksAPathCommand(t *testing.T) {
 	}
 	for _, bg := range []bool{false, true} {
 		for argv0, want := range map[string]int{"./nope": 127, "./plain": 126, dir + "/nope": 127, dir + "/plain": 126, "./ok": 0} {
-			res := Exec{}.Run(context.Background(), Spec{Dir: dir, Argv: []string{argv0}, Env: unixEnv, Out: &bytes.Buffer{}, Background: bg})
+			res := Tree{}.Run(context.Background(), Spec{Dir: dir, Argv: []string{argv0}, Env: unixEnv, Out: &bytes.Buffer{}, Background: bg})
 			if res.Exit != want || (want != 0) != (res.Err != nil) {
 				t.Fatalf("%s background %v: %+v", argv0, bg, res)
 			}
@@ -77,7 +77,7 @@ func TestExecChecksAPathCommand(t *testing.T) {
 }
 
 func TestRunnerTimeout(t *testing.T) {
-	res := Exec{}.Run(context.Background(), Spec{Argv: []string{"sleep", "30"}, Env: unixEnv, Out: &bytes.Buffer{}, Timeout: 20 * time.Millisecond})
+	res := Tree{}.Run(context.Background(), Spec{Argv: []string{"sleep", "30"}, Env: unixEnv, Out: &bytes.Buffer{}, Timeout: 20 * time.Millisecond})
 	if !res.TimedOut || res.Cancelled {
 		t.Fatalf("result %+v", res)
 	}
@@ -105,7 +105,7 @@ func TestRunnerKillsTheGroup(t *testing.T) {
 	done := make(chan Result, 1)
 	go func() {
 		// The shell starts a child, prints its pid and waits.
-		done <- Exec{}.Run(ctx, Spec{Argv: []string{"sh", "-c", "sleep 60 & echo $!; wait"}, Env: unixEnv, Out: out})
+		done <- Tree{}.Run(ctx, Spec{Argv: []string{"sh", "-c", "sleep 60 & echo $!; wait"}, Env: unixEnv, Out: out})
 	}()
 	<-out.ready
 	out.mu.Lock()
@@ -148,7 +148,7 @@ func TestStopKillsGrandchildInOwnGroup(t *testing.T) {
 	// dash without a tty writes a job control warning to stderr. The test reads only the pid.
 	script := `exec 2>/dev/null; set -m; sh -c 'set -m; sleep 61 & echo $!; wait' & wait`
 	go func() {
-		done <- Exec{}.Run(ctx, Spec{Argv: []string{"sh", "-c", script}, Env: unixEnv, Out: out})
+		done <- Tree{}.Run(ctx, Spec{Argv: []string{"sh", "-c", script}, Env: unixEnv, Out: out})
 	}()
 	<-out.ready
 	out.mu.Lock()
@@ -170,7 +170,7 @@ func TestStopKillsGrandchildInOwnGroup(t *testing.T) {
 func TestExecReportsThePid(t *testing.T) {
 	var out bytes.Buffer
 	var got int
-	res := Exec{}.Run(context.Background(), Spec{Argv: []string{"sh", "-c", "echo $$"}, Env: unixEnv, Out: &out, Started: func(pid int) { got = pid }})
+	res := Tree{}.Run(context.Background(), Spec{Argv: []string{"sh", "-c", "echo $$"}, Env: unixEnv, Out: &out, Started: func(pid int) { got = pid }})
 	if res.Exit != 0 || got == 0 || strings.TrimSpace(out.String()) != strconv.Itoa(got) {
 		t.Fatalf("%+v pid %d out %q", res, got, out.String())
 	}
