@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	checksci "github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
@@ -42,12 +42,12 @@ type Book struct {
 	c Config
 
 	mu     sync.Mutex
-	polled map[string]checksci.Poll
+	polled map[string]ci.Poll
 }
 
 var (
-	_ poll.Docs     = (*Book)(nil)
-	_ checksci.Docs = (*Book)(nil)
+	_ poll.Docs = (*Book)(nil)
+	_ ci.Docs   = (*Book)(nil)
 )
 
 func New(c Config) *Book {
@@ -60,7 +60,7 @@ func New(c Config) *Book {
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
 	}
-	return &Book{c: c, polled: map[string]checksci.Poll{}}
+	return &Book{c: c, polled: map[string]ci.Poll{}}
 }
 
 // Read decodes the live doc kind/id into out.
@@ -227,7 +227,7 @@ func (b *Book) write(ctx context.Context, w batch) error {
 }
 
 // Write writes the docs of the CI keepers.
-func (b *Book) Write(ctx context.Context, docs []checksci.Doc) error {
+func (b *Book) Write(ctx context.Context, docs []ci.Doc) error {
 	var w batch
 	for _, d := range docs {
 		if d.Body == nil {
@@ -355,11 +355,11 @@ func (b *Book) PutChanges(ctx context.Context, repo string, open, ended []provid
 func (b *Book) Polled(repo string, at time.Time, budget *wire.CIBudget) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.polled[repo] = checksci.Poll{At: at, Budget: budget}
+	b.polled[repo] = ci.Poll{At: at, Budget: budget}
 }
 
 // Polls gives the last poll of each repo.
-func (b *Book) Polls() map[string]checksci.Poll {
+func (b *Book) Polls() map[string]ci.Poll {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return maps.Clone(b.polled)

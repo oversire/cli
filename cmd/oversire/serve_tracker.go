@@ -289,7 +289,7 @@ type webPrefs struct {
 	backup   func() string // the fault of the backup, or ""
 }
 
-// forwarder sends a route of a member to the home (ci.Forward).
+// forwarder sends a route of a member to the home (server.Forward).
 type forwarder interface {
 	Wrap(http.HandlerFunc) http.HandlerFunc
 }

@@ -20,7 +20,6 @@ import (
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/catalog"
-	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/enhance"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/events"
@@ -33,7 +32,7 @@ import (
 	"github.com/oversire/cli/internal/agent/agentsecret"
 	"github.com/oversire/cli/internal/ai"
 	"github.com/oversire/cli/internal/backup"
-	checksci "github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/core/config"
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 
@@ -150,7 +149,7 @@ type parts struct {
 	syncer   *fleet.Syncer
 	oplog    *fleet.Records
 	ciClient *http.Client
-	ciFwd    *ci.Forward
+	ciFwd    *webserver.Forward
 
 	// buildAgents
 	secretHome   *agentsecret.Home
@@ -246,7 +245,7 @@ type parts struct {
 	plan       func() poll.Plan
 	itemOf     func(string, provider.ChangeRequest) string
 	landing    *review.Landing
-	keepers    *checksci.Keepers
+	keepers    *ci.Keepers
 	hookPlan   func() (poll.Plan, bool)
 	poller     *poll.Poller
 
@@ -277,7 +276,7 @@ type parts struct {
 	runs    *runbook.Runs
 
 	// buildReader
-	ciRead *checksci.VendorReader
+	ciRead *ci.VendorReader
 
 	// buildArtifacts
 	artifactsDir string

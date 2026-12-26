@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/ci"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -47,7 +47,7 @@ type routesRig struct {
 
 func newRoutesRig(t *testing.T) *routesRig {
 	r := &routesRig{book: openBook(t), events: &fakeEvents{}}
-	rt := NewRoutes(r.book, nil, noCheckouts{}, execGit{}, ci.NewForward(selfHome{}, nil), r.events,
+	rt := NewRoutes(r.book, nil, noCheckouts{}, execGit{}, webserver.NewForward(selfHome{}, nil), r.events,
 		func() { r.frames++ }, selfHome{}.Self, func() time.Time { return t0 })
 	r.mux = http.NewServeMux()
 	for _, route := range rt.Routes() {

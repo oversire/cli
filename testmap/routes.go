@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/ci"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -30,7 +30,7 @@ type Routes struct {
 	sel      *Selector
 	outs     Checkouts
 	git      Git
-	fwd      *ci.Forward
+	fwd      *webserver.Forward
 	events   Events
 	onChange func()
 	self     func() wire.GroupMember
@@ -44,7 +44,7 @@ type Routes struct {
 }
 
 // NewRoutes makes the routes. events and changed can be nil.
-func NewRoutes(book *Book, sel *Selector, outs Checkouts, git Git, fwd *ci.Forward, events Events, changed func(), self func() wire.GroupMember, clock func() time.Time) *Routes {
+func NewRoutes(book *Book, sel *Selector, outs Checkouts, git Git, fwd *webserver.Forward, events Events, changed func(), self func() wire.GroupMember, clock func() time.Time) *Routes {
 	if clock == nil {
 		clock = time.Now
 	}

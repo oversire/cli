@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/wire"
 )
 
@@ -32,7 +32,7 @@ func TestPullCopiesHome(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		auth, fwd = r.Header.Get("Authorization"), r.Header.Get(ci.ForwardedHeader)
+		auth, fwd = r.Header.Get("Authorization"), r.Header.Get(app.ForwardedHeader)
 		json.NewEncoder(w).Encode(home)
 	}))
 	defer srv.Close()

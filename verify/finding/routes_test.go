@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/ci"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -36,7 +36,7 @@ func serve(t *testing.T, base string) *rig {
 	notify := func(f wire.VerifyFinding) { rg.told = append(rg.told, f) }
 	runner.notify = notify
 	mux := http.NewServeMux()
-	fwd := ci.NewForward(homeIs{base: base}, &http.Client{Timeout: 5 * time.Second})
+	fwd := webserver.NewForward(homeIs{base: base}, &http.Client{Timeout: 5 * time.Second})
 	for _, r := range NewRoutes(st, runner, fwd, ev, notify).Routes() {
 		mux.HandleFunc(r.Pattern, r.Handle)
 	}

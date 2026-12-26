@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	checksci "github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/checks/ci"
 	engine "github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
@@ -355,9 +355,9 @@ func (p *Poller) Host(repo string) (provider.CodeHost, bool) {
 }
 
 // Checker gives the code host of a repo of the plan when it reads the checks of a commit.
-func (p *Poller) Checker(repo string) (checksci.Checker, bool) {
+func (p *Poller) Checker(repo string) (ci.Checker, bool) {
 	h, _ := p.Host(repo)
-	c, ok := h.(checksci.Checker)
+	c, ok := h.(ci.Checker)
 	return c, ok
 }
 

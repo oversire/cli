@@ -12,10 +12,9 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/capture"
-	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/checks"
-	checksci "github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
@@ -99,7 +98,7 @@ func (c *cli) buildCIRoutes(ctx context.Context, p *parts) error {
 	}
 	ciLogs := ci.NewLogs(ciBook, ciIndex, ciCalls{acts}, p.ciRead, ciLimit, store.Self)
 	desk := ci.NewDesk(ciIndex, ciCalls{acts}, p.ciRead, ciLimit, store.Self, findings.ActiveCount)
-	srv.Handle(ci.NewRoutes(ciIndex, desk, ciLogs, ciFwd).Routes()...)
+	srv.Handle(webserver.NewCI(ciIndex, desk, ciLogs).Routes(ciFwd)...)
 	p.findings, p.ciLogs = findings, ciLogs
 	return nil
 }
@@ -112,10 +111,11 @@ func (c *cli) buildCIOps(ctx context.Context, p *parts) error {
 	ops := ciOps(ciServe{index: ciIndex, logs: ciLogs, read: p.ciRead, poller: p.poller, plan: plan, changes: feed.Changes,
 		settings: prefs.book, oplog: oplog, device: device, rows: capt})
 	ciIndex.Mark = ops.Mark
-	acts.Add(ops.Actions()...)
+	acts.Add(webserver.NewCIOps(ops, func(data any) any { return action.Clip(data, action.ReadLimit) }).Actions()...)
 	explainer := ci.NewExplainer(ciIndex, oplog, ciCalls{acts}, cause, ci.NewLimiter(10*time.Minute, time.Now), store.Self)
-	acts.Add(explainer.Actions()...)
-	srv.Handle(explainer.Routes(ciFwd)...)
+	explainRoutes := webserver.NewCIExplain(explainer)
+	acts.Add(explainRoutes.Actions()...)
+	srv.Handle(explainRoutes.Routes(ciFwd)...)
 	p.ops, p.explainer = ops, explainer
 	return nil
 }
@@ -125,13 +125,12 @@ func (c *cli) buildCIWatches(ctx context.Context, p *parts) error {
 	data, serveCfg, book, ciClient, ciFwd, store := p.data, p.serveCfg, p.book, p.ciClient, p.ciFwd, p.store
 	ciIndex, srv, asker := p.ciIndex, p.srv, p.asker
 	ciWatches := ci.NewWatches(ciIndex, time.Now)
-	ciWatches.Self = func() string { return store.Self().Machine }
 	ciWatches.Reader = p.ciRead
-	srv.Handle(ciWatches.Routes(ciFwd)...)
+	srv.Handle(webserver.NewCIWatches(ciWatches, func() string { return store.Self().Machine }).Routes(ciFwd)...)
 	ciHome := ci.NewHomeClient(store, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), peer.New(ciClient), peer.NewForwarded(ciClient))
 	ciNotify := ci.NewNotifier(book, asker, ciHome, ciHome, filepath.Join(data, "ci"), time.Now)
 	ciNotify.Log = c.log
-	srv.Handle(ciNotify.Routes()...)
+	srv.Handle(webserver.NewCINotify(ciNotify).Routes()...)
 	p.ciWatches, p.ciNotify = ciWatches, ciNotify
 	return nil
 }
@@ -247,7 +246,7 @@ func (c *cli) buildFindings(ctx context.Context, p *parts) error {
 type ciServe struct {
 	index    *ci.Index
 	logs     *ci.Logs
-	read     *checksci.VendorReader
+	read     *ci.VendorReader
 	poller   *poll.Poller
 	plan     func() poll.Plan
 	changes  func(repo string) ([]provider.ChangeRequest, bool)

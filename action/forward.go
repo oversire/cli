@@ -27,8 +27,7 @@ const (
 	MaxCallBody = 16 << 20
 )
 
-// HomeFinder is the group (group.Store). It has the shape of ci.HomeFinder: action cannot import ci, because ci
-// imports action.
+// HomeFinder is the group (group.Store).
 type HomeFinder interface {
 	MirrorHome() (base, token string, self bool)
 	Info() (id, home string)

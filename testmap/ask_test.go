@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/ci"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -46,7 +46,7 @@ func TestTestMapAsk(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			book, events := openBook(t), &fakeEvents{}
-			rt := NewRoutes(book, nil, oneCheckout{}, listedGit{}, ci.NewForward(selfHome{}, nil), events, func() {}, selfHome{}.Self, func() time.Time { return t0 })
+			rt := NewRoutes(book, nil, oneCheckout{}, listedGit{}, webserver.NewForward(selfHome{}, nil), events, func() {}, selfHome{}.Self, func() time.Time { return t0 })
 			var task wire.AITask
 			rt.AI = func(_ context.Context, in wire.AITask) (wire.AIResult, error) {
 				task = in

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/ci"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -159,7 +159,7 @@ func TestPricesRouteForwardsOnMember(t *testing.T) {
 	t.Cleanup(spy.Close)
 	mem := &Book{}
 	mux := http.NewServeMux()
-	for _, r := range mem.Routes(ci.NewForward(homeAt{spy.URL}, &http.Client{Timeout: 5 * time.Second}), func() string { return "mba" }) {
+	for _, r := range mem.Routes(webserver.NewForward(homeAt{spy.URL}, &http.Client{Timeout: 5 * time.Second}), func() string { return "mba" }) {
 		mux.HandleFunc(r.Pattern, r.Handle)
 	}
 	m := httptest.NewServer(mux)

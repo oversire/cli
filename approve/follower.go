@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/wire"
 )
 
@@ -79,7 +79,7 @@ func (f *Follower) Pull(ctx context.Context) error {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set(ci.ForwardedHeader, "1")
+	req.Header.Set(app.ForwardedHeader, "1")
 	resp, err := f.client.Do(req)
 	if err != nil {
 		return err

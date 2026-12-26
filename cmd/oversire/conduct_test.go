@@ -19,12 +19,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/verify"
@@ -48,7 +48,7 @@ func init() {
 
 var conductT0 = time.Date(2026, 12, 21, 20, 10, 0, 0, time.UTC)
 
-// homeIs is a ci.HomeFinder: this machine is home.
+// homeIs is a server.Homes: this machine is home.
 type homeIs struct{}
 
 func (homeIs) MirrorHome() (string, string, bool) { return "", "", true }
@@ -86,7 +86,7 @@ func conductRoutes(t *testing.T, runs ...wire.ConductRun) (*events.Store, []serv
 		}
 	}
 	e := conduct.NewEngine(s, nil, nil, nil)
-	routes := conduct.NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", rows.UsageSum).Routes()
+	routes := conduct.NewRoutes(e, webserver.NewForward(homeIs{}, http.DefaultClient), "mbp", rows.UsageSum).Routes()
 	return rows, append(routes,
 		server.Route{Pattern: "GET /v1/agents/{name}", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 			server.WriteJSON(w, http.StatusOK, wire.AgentView{Def: wire.AgentDef{Name: r.PathValue("name"), CLI: "codex", Effort: "high", Account: "codex:glm"}})
