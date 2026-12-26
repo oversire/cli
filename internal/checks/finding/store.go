@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/checks"
 	_ "modernc.org/sqlite"
 )
 
@@ -59,7 +59,7 @@ type RunEnds interface {
 type Query struct {
 	Repos  []string
 	Orgs   []string
-	States []wire.VerifyFindingState
+	States []checks.VerifyFindingState
 	Limit  int
 	// After is the Next of the last page.
 	After string
@@ -109,18 +109,18 @@ func FindingID(detector, repo, subject string) string {
 	return "vf_" + hex.EncodeToString(sum[:8])
 }
 
-func active(st wire.VerifyFindingState) bool {
-	return st == wire.FindingNew || st == wire.FindingOpen || st == wire.FindingInProgress
+func active(st checks.VerifyFindingState) bool {
+	return st == checks.FindingNew || st == checks.FindingOpen || st == checks.FindingInProgress
 }
 
 type row interface{ Scan(dest ...any) error }
 
-func scan(r row) (wire.VerifyFinding, error) {
+func scan(r row) (checks.VerifyFinding, error) {
 	var body string
 	if err := r.Scan(&body); err != nil {
-		return wire.VerifyFinding{}, err
+		return checks.VerifyFinding{}, err
 	}
-	var f wire.VerifyFinding
+	var f checks.VerifyFinding
 	return f, json.Unmarshal([]byte(body), &f)
 }
 
@@ -130,15 +130,15 @@ type querier interface {
 	Exec(query string, args ...any) (sql.Result, error)
 }
 
-func get(q querier, id string) (wire.VerifyFinding, bool, error) {
+func get(q querier, id string) (checks.VerifyFinding, bool, error) {
 	f, err := scan(q.QueryRow("SELECT body FROM findings WHERE id = ?", id))
 	if errors.Is(err, sql.ErrNoRows) {
-		return wire.VerifyFinding{}, false, nil
+		return checks.VerifyFinding{}, false, nil
 	}
 	return f, err == nil, err
 }
 
-func put(q querier, f wire.VerifyFinding) error {
+func put(q querier, f checks.VerifyFinding) error {
 	body, err := json.Marshal(f)
 	if err != nil {
 		return err
@@ -154,18 +154,18 @@ func put(q querier, f wire.VerifyFinding) error {
 }
 
 // Get gives one finding.
-func (s *Store) Get(id string) (wire.VerifyFinding, bool, error) { return get(s.db, id) }
+func (s *Store) Get(id string) (checks.VerifyFinding, bool, error) { return get(s.db, id) }
 
 // Upsert writes the finding of a candidate. A new key makes a `new` finding and opened is true. A `fixed` finding opens again.
 // An `ignored` finding stays ignored until its `until` time. An `inProgress` finding opens again by the rule of back.
 // The evidence of each finding is the newest. The AI fields stay, and the AI fix replaces the fix of the detector.
-func (s *Store) Upsert(c Candidate) (f wire.VerifyFinding, opened bool, err error) {
+func (s *Store) Upsert(c Candidate) (f checks.VerifyFinding, opened bool, err error) {
 	f, opened, _, err = s.upsert(c)
 	return f, opened, err
 }
 
 // upsert is Upsert. reason tells why the finding opened again, or is empty.
-func (s *Store) upsert(c Candidate) (f wire.VerifyFinding, opened bool, reason string, err error) {
+func (s *Store) upsert(c Candidate) (f checks.VerifyFinding, opened bool, reason string, err error) {
 	id, now := FindingID(c.Detector, c.Repo, c.Subject), s.now().UTC()
 	old, ok, err := get(s.db, id)
 	if err != nil {
@@ -173,7 +173,7 @@ func (s *Store) upsert(c Candidate) (f wire.VerifyFinding, opened bool, reason s
 	}
 	f = old
 	if !ok {
-		f = wire.VerifyFinding{ID: id, Repo: c.Repo, Detector: c.Detector, Subject: c.Subject, State: wire.FindingNew, OpenedAt: now, ChangedBy: wire.ByDetector}
+		f = checks.VerifyFinding{ID: id, Repo: c.Repo, Detector: c.Detector, Subject: c.Subject, State: checks.FindingNew, OpenedAt: now, ChangedBy: checks.ByDetector}
 	}
 	f.Severity, f.Title, f.Evidence, f.Minutes30d, f.Rule, f.Workflow = c.Severity, c.Title, c.Evidence, c.Minutes30d, c.Rule, c.Workflow
 	if f.AIAt == nil {
@@ -182,16 +182,16 @@ func (s *Store) upsert(c Candidate) (f wire.VerifyFinding, opened bool, reason s
 	f.LastSeen = &now
 	if ok {
 		switch {
-		case f.State == wire.FindingFixed:
+		case f.State == checks.FindingFixed:
 			reason = "The waste came back."
-		case f.State == wire.FindingIgnored && f.Until != nil && !now.Before(*f.Until):
+		case f.State == checks.FindingIgnored && f.Until != nil && !now.Before(*f.Until):
 			reason = "The time to ignore the finding ended."
-		case f.State == wire.FindingInProgress:
+		case f.State == checks.FindingInProgress:
 			reason = s.back(f, c, now)
 		}
 	}
 	if reason != "" {
-		f.State, f.ChangedAt, f.ChangedBy, f.Reason, f.Until = wire.FindingOpen, &now, wire.ByDetector, "", nil
+		f.State, f.ChangedAt, f.ChangedBy, f.Reason, f.Until = checks.FindingOpen, &now, checks.ByDetector, "", nil
 	}
 	return f, !ok, reason, put(s.db, f)
 }
@@ -199,7 +199,7 @@ func (s *Store) upsert(c Candidate) (f wire.VerifyFinding, opened bool, reason s
 // back tells why a finding in progress opens again, or gives "". With a known end of the fix run, evidence from a run that
 // started more than 24 h after the end opens it. Else it opens 14 days after the change to inProgress.
 // The runbook run lives on the daemon that ran it. When that is not this daemon, the end is not known and the 14 days apply.
-func (s *Store) back(f wire.VerifyFinding, c Candidate, now time.Time) string {
+func (s *Store) back(f checks.VerifyFinding, c Candidate, now time.Time) string {
 	if f.Run != "" && s.RunEnds != nil {
 		if end, ok := s.RunEnds.RunEnd(f.Run); ok {
 			for _, r := range c.Evidence.Runs {
@@ -221,18 +221,18 @@ func (s *Store) back(f wire.VerifyFinding, c Candidate, now time.Time) string {
 }
 
 // Resolve marks the active findings of the detector in the repo as fixed, unless their subject is in seen.
-func (s *Store) Resolve(detector, repo string, seen []string, at time.Time) ([]wire.VerifyFinding, error) {
+func (s *Store) Resolve(detector, repo string, seen []string, at time.Time) ([]checks.VerifyFinding, error) {
 	all, err := s.Active(detector, repo)
 	if err != nil {
 		return nil, err
 	}
-	var out []wire.VerifyFinding
+	var out []checks.VerifyFinding
 	for _, f := range all {
 		if slices.Contains(seen, f.Subject) {
 			continue
 		}
 		at := at.UTC()
-		f.State, f.ChangedAt, f.ChangedBy = wire.FindingFixed, &at, wire.ByDetector
+		f.State, f.ChangedAt, f.ChangedBy = checks.FindingFixed, &at, checks.ByDetector
 		if err := put(s.db, f); err != nil {
 			return nil, err
 		}
@@ -242,7 +242,7 @@ func (s *Store) Resolve(detector, repo string, seen []string, at time.Time) ([]w
 }
 
 // Active gives the new, open and in-progress findings of the detector in the repo.
-func (s *Store) Active(detector, repo string) ([]wire.VerifyFinding, error) {
+func (s *Store) Active(detector, repo string) ([]checks.VerifyFinding, error) {
 	return read(s.db, "SELECT body FROM findings WHERE detector = ? AND repo = ? AND state IN ('new', 'open', 'inProgress') ORDER BY id", detector, repo)
 }
 
@@ -271,13 +271,13 @@ func (s *Store) ActiveRepos(detector string) ([]string, error) {
 	return out, rows.Err()
 }
 
-func read(q querier, query string, args ...any) ([]wire.VerifyFinding, error) {
+func read(q querier, query string, args ...any) ([]checks.VerifyFinding, error) {
 	rows, err := q.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []wire.VerifyFinding
+	var out []checks.VerifyFinding
 	for rows.Next() {
 		f, err := scan(rows)
 		if err != nil {
@@ -288,7 +288,7 @@ func read(q querier, query string, args ...any) ([]wire.VerifyFinding, error) {
 	return out, rows.Err()
 }
 
-func (q Query) matches(f wire.VerifyFinding) bool {
+func (q Query) matches(f checks.VerifyFinding) bool {
 	if len(q.Repos) > 0 && !slices.ContainsFunc(q.Repos, func(r string) bool { return strings.EqualFold(r, f.Repo) }) {
 		return false
 	}
@@ -298,11 +298,11 @@ func (q Query) matches(f wire.VerifyFinding) bool {
 	return true
 }
 
-func rank(s wire.VerifySeverity) int {
+func rank(s checks.VerifySeverity) int {
 	switch s {
-	case wire.SeverityHigh:
+	case checks.SeverityHigh:
 		return 0
-	case wire.SeverityMedium:
+	case checks.SeverityMedium:
 		return 1
 	}
 	return 2
@@ -310,13 +310,13 @@ func rank(s wire.VerifySeverity) int {
 
 // List gives a page of the findings that match q: high severity first, then the most minutes. Counts cover all states of the
 // findings that match the repos and orgs of q.
-func (s *Store) List(q Query) (wire.VerifyFindingsPage, error) {
+func (s *Store) List(q Query) (checks.VerifyFindingsPage, error) {
 	all, err := read(s.db, "SELECT body FROM findings ORDER BY id")
 	if err != nil {
-		return wire.VerifyFindingsPage{}, err
+		return checks.VerifyFindingsPage{}, err
 	}
-	page := wire.VerifyFindingsPage{Findings: []wire.VerifyFinding{}, Counts: map[wire.VerifyFindingState]int{}}
-	var hits []wire.VerifyFinding
+	page := checks.VerifyFindingsPage{Findings: []checks.VerifyFinding{}, Counts: map[checks.VerifyFindingState]int{}}
+	var hits []checks.VerifyFinding
 	for _, f := range all {
 		if !q.matches(f) {
 			continue
@@ -326,7 +326,7 @@ func (s *Store) List(q Query) (wire.VerifyFindingsPage, error) {
 			hits = append(hits, f)
 		}
 	}
-	slices.SortStableFunc(hits, func(a, b wire.VerifyFinding) int {
+	slices.SortStableFunc(hits, func(a, b checks.VerifyFinding) int {
 		return cmp.Or(rank(a.Severity)-rank(b.Severity), cmp.Compare(b.Minutes30d, a.Minutes30d), b.OpenedAt.Compare(a.OpenedAt), strings.Compare(a.ID, b.ID))
 	})
 	limit := q.Limit
@@ -347,7 +347,7 @@ func (s *Store) List(q Query) (wire.VerifyFindingsPage, error) {
 
 // SetState changes the state of a finding. by is "human", "agent" or "detector". Only the detector sets `fixed`.
 // `ignored` needs a reason. It stays until patch.Until, or for ever when Until is nil.
-func (s *Store) SetState(id string, ch wire.VerifyFindingPatch, by string) (wire.VerifyFinding, error) {
+func (s *Store) SetState(id string, ch checks.VerifyFindingPatch, by string) (checks.VerifyFinding, error) {
 	f, ok, err := get(s.db, id)
 	if err != nil {
 		return f, err
@@ -356,16 +356,16 @@ func (s *Store) SetState(id string, ch wire.VerifyFindingPatch, by string) (wire
 		return f, ErrNotFound
 	}
 	switch ch.State {
-	case wire.FindingNew, wire.FindingOpen:
-	case wire.FindingInProgress:
+	case checks.FindingNew, checks.FindingOpen:
+	case checks.FindingInProgress:
 		if ch.Item == "" && ch.Session == "" && f.Item == "" && f.Session == "" {
 			return f, badState("Give an item or a session for a finding in progress.")
 		}
-	case wire.FindingFixed:
-		if by != string(wire.ByDetector) {
+	case checks.FindingFixed:
+		if by != string(checks.ByDetector) {
 			return f, badState("Only the detector sets a finding to fixed.")
 		}
-	case wire.FindingIgnored:
+	case checks.FindingIgnored:
 		if strings.TrimSpace(ch.Reason) == "" {
 			return f, badState("Give a reason to ignore a finding.")
 		}
@@ -373,9 +373,9 @@ func (s *Store) SetState(id string, ch wire.VerifyFindingPatch, by string) (wire
 		return f, badState(fmt.Sprintf("Unknown state %q.", ch.State))
 	}
 	now := s.now().UTC()
-	f.State, f.ChangedAt, f.ChangedBy = ch.State, &now, wire.FindingBy(by)
+	f.State, f.ChangedAt, f.ChangedBy = ch.State, &now, checks.FindingBy(by)
 	f.Reason, f.Until = "", nil
-	if ch.State == wire.FindingIgnored {
+	if ch.State == checks.FindingIgnored {
 		f.Reason, f.Until = strings.TrimSpace(ch.Reason), ch.Until
 	}
 	if ch.Item != "" {
@@ -393,7 +393,7 @@ func (s *Store) SetState(id string, ch wire.VerifyFindingPatch, by string) (wire
 	return f, put(s.db, f)
 }
 
-func validAI(in wire.VerifyFindingsAI) error {
+func validAI(in checks.VerifyFindingsAI) error {
 	if !weekPattern.MatchString(in.Week) {
 		return badAI(fmt.Sprintf("The week %q is not an ISO week such as 2026-W50.", in.Week))
 	}
@@ -419,7 +419,7 @@ func validAI(in wire.VerifyFindingsAI) error {
 // of each finding that in names and keeps the state. It skips an unknown id. A new rank list removes the rank of the other
 // active findings. A missing note keeps the old note. updated counts the named findings. changed holds all findings that
 // changed.
-func (s *Store) PutAI(in wire.VerifyFindingsAI) (updated int, changed []wire.VerifyFinding, err error) {
+func (s *Store) PutAI(in checks.VerifyFindingsAI) (updated int, changed []checks.VerifyFinding, err error) {
 	if err := validAI(in); err != nil {
 		return 0, nil, err
 	}
@@ -478,7 +478,7 @@ func (s *Store) PutAI(in wire.VerifyFindingsAI) (updated int, changed []wire.Ver
 }
 
 // Note gives the newest What changed note. ok is false when there is none.
-func (s *Store) Note() (n wire.VerifyNote, ok bool, err error) {
+func (s *Store) Note() (n checks.VerifyNote, ok bool, err error) {
 	var at int64
 	var since, until sql.NullInt64
 	err = s.db.QueryRow("SELECT week, text, at, model, since, until FROM notes ORDER BY at DESC, week DESC LIMIT 1").

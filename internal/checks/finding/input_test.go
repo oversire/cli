@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
-	"github.com/oversire/cli/wire"
 )
 
 func TestBookInputReadsWindowAndCoverage(t *testing.T) {
@@ -20,7 +20,7 @@ func TestBookInputReadsWindowAndCoverage(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { book.Close() })
-	var runs []wire.CIRun
+	var runs []checks.CIRun
 	for _, h := range history(spec{at: 40 * 24 * 60, minutes: 5}, spec{at: 5 * 24 * 60, minutes: 5}, spec{at: 20 * 24 * 60, minutes: 5}) {
 		runs = append(runs, h.Run)
 	}

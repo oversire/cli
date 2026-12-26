@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
-	"github.com/oversire/cli/wire"
 )
 
 // The numbers are defaults. The tests fix them.
@@ -160,12 +160,12 @@ func (d passedInputs) Detect(in Input) []Candidate {
 			note += fmt.Sprintf(" %d trees passed on a local run.", local)
 		}
 		ev := evidenceOf(hits, ci.HistoryRun.Cost, note)
-		sev := wire.SeverityMedium
+		sev := checks.SeverityMedium
 		if ev.Minutes >= passedInputsHigh {
-			sev = wire.SeverityHigh
+			sev = checks.SeverityHigh
 		}
 		out = append(out, Candidate{Detector: d.id, Repo: g[0].Repo, Subject: workflowID(g[0]), Workflow: workflowName(g[0]),
-			Title: workflowName(g[0]) + " runs again on a tree that passed", Severity: sev, Evidence: ev, Minutes30d: ev.Minutes, Fix: wire.FixWorkOrder})
+			Title: workflowName(g[0]) + " runs again on a tree that passed", Severity: sev, Evidence: ev, Minutes30d: ev.Minutes, Fix: checks.FixWorkOrder})
 	}
 	return sortCandidates(out)
 }
@@ -212,7 +212,7 @@ func (d doubleTrigger) Detect(in Input) []Candidate {
 		}
 		ev := evidenceOf(dup, ci.HistoryRun.Cost, fmt.Sprintf("Commits that started this workflow by push and by pull_request: %d.", shas))
 		out = append(out, Candidate{Detector: d.id, Repo: g[0].Repo, Subject: workflowID(g[0]), Workflow: workflowName(g[0]),
-			Title: workflowName(g[0]) + " runs twice for one commit", Severity: wire.SeverityMedium, Evidence: ev, Minutes30d: ev.Minutes, Fix: wire.FixWorkOrder})
+			Title: workflowName(g[0]) + " runs twice for one commit", Severity: checks.SeverityMedium, Evidence: ev, Minutes30d: ev.Minutes, Fix: checks.FixWorkOrder})
 	}
 	return sortCandidates(out)
 }
@@ -269,7 +269,7 @@ func (d staleRuns) Detect(in Input) []Candidate {
 		}
 		ev := evidenceOf(hits, func(h ci.HistoryRun) float64 { return overlap[h.Run.ID] }, note)
 		out = append(out, Candidate{Detector: d.id, Repo: g[0].Repo, Subject: workflowID(g[0]), Workflow: workflowName(g[0]),
-			Title: workflowName(g[0]) + " has no concurrency group", Severity: wire.SeverityMedium, Evidence: ev, Minutes30d: ev.Minutes, Fix: wire.FixWorkOrder})
+			Title: workflowName(g[0]) + " has no concurrency group", Severity: checks.SeverityMedium, Evidence: ev, Minutes30d: ev.Minutes, Fix: checks.FixWorkOrder})
 	}
 	return sortCandidates(out)
 }
@@ -323,13 +323,13 @@ func (d noTimeout) Detect(in Input) []Candidate {
 		} else if strings.Contains(text, "timeout-minutes") {
 			continue
 		}
-		sev := wire.SeverityMedium
+		sev := checks.SeverityMedium
 		if longest > noTimeoutHigh {
-			sev = wire.SeverityHigh
+			sev = checks.SeverityHigh
 		}
 		ev := evidenceOf(long, ci.HistoryRun.Minutes, note)
 		out = append(out, Candidate{Detector: d.id, Repo: g[0].Repo, Subject: workflowID(g[0]), Workflow: workflowName(g[0]),
-			Title: workflowName(g[0]) + " workflow has no timeout", Severity: sev, Evidence: ev, Minutes30d: ev.Minutes, Fix: wire.FixWorkOrder})
+			Title: workflowName(g[0]) + " workflow has no timeout", Severity: sev, Evidence: ev, Minutes30d: ev.Minutes, Fix: checks.FixWorkOrder})
 	}
 	return sortCandidates(out)
 }
@@ -376,17 +376,17 @@ func (d coldBuild) Detect(in Input) []Candidate {
 			continue
 		}
 		ev := evidenceOf(g.runs, func(h ci.HistoryRun) float64 { return g.cost[h.Run.ID] }, fmt.Sprintf("%d runs of the job took more than 10 min with no cache step.", len(g.runs)))
-		sev := wire.SeverityLow
+		sev := checks.SeverityLow
 		if ev.Minutes >= coldBuildMedium {
-			sev = wire.SeverityMedium
+			sev = checks.SeverityMedium
 		}
 		out = append(out, Candidate{Detector: d.id, Repo: g.repo, Subject: g.wf + "#" + g.job, Workflow: g.name,
-			Title: "Job " + g.job + " in " + g.name + " has no cache step", Severity: sev, Evidence: ev, Minutes30d: ev.Minutes, Fix: wire.FixWorkOrder})
+			Title: "Job " + g.job + " in " + g.name + " has no cache step", Severity: sev, Evidence: ev, Minutes30d: ev.Minutes, Fix: checks.FixWorkOrder})
 	}
 	return sortCandidates(out)
 }
 
-func hasCacheStep(j wire.CIJob) bool {
+func hasCacheStep(j checks.CIJob) bool {
 	for _, s := range j.Steps {
 		if strings.Contains(strings.ToLower(s.Name), "cache") {
 			return true
@@ -408,7 +408,7 @@ func NewReleaseTestsAgain() Detector {
 	return releaseTestsAgain{meta{id: "releaseTestsAgain", rule: "A release, deploy or tag workflow runs test steps on a tree that already passed in another workflow.", traits: Traits{}}}
 }
 
-func stepMinutes(s wire.CIStep) float64 {
+func stepMinutes(s checks.CIStep) float64 {
 	a, b := parse(s.StartedAt), parse(s.CompletedAt)
 	if a.IsZero() || b.IsZero() || b.Before(a) {
 		return 0
@@ -469,7 +469,7 @@ func (d releaseTestsAgain) Detect(in Input) []Candidate {
 		}
 		ev := evidenceOf(hits, func(h ci.HistoryRun) float64 { return cost[h.Run.ID] }, fmt.Sprintf("%d runs repeat the tests on a tree that passed in CI.", len(hits)))
 		out = append(out, Candidate{Detector: d.id, Repo: g[0].Repo, Subject: workflowID(g[0]), Workflow: workflowName(g[0]),
-			Title: workflowName(g[0]) + " runs the tests again", Severity: wire.SeverityMedium, Evidence: ev, Minutes30d: ev.Minutes, Fix: wire.FixWorkOrder})
+			Title: workflowName(g[0]) + " runs the tests again", Severity: checks.SeverityMedium, Evidence: ev, Minutes30d: ev.Minutes, Fix: checks.FixWorkOrder})
 	}
 	return sortCandidates(out)
 }
@@ -540,7 +540,7 @@ func (d fanOut) Detect(in Input) []Candidate {
 		}
 		ev := evidenceOf(runs, ci.HistoryRun.Cost, fmt.Sprintf("%d runs of %s started within 5 min after a run in this repo. This can be correct.", len(runs), p.target))
 		out = append(out, Candidate{Detector: d.id, Repo: p.source, Subject: p.target + " / " + p.wf, Workflow: p.name,
-			Title: "Runs in this repo start " + p.name + " in " + p.target, Severity: wire.SeverityLow, Evidence: ev, Minutes30d: ev.Minutes, Fix: wire.FixItem})
+			Title: "Runs in this repo start " + p.name + " in " + p.target, Severity: checks.SeverityLow, Evidence: ev, Minutes30d: ev.Minutes, Fix: checks.FixItem})
 	}
 	return sortCandidates(out)
 }
@@ -599,7 +599,7 @@ func (d flaky) Detect(in Input) []Candidate {
 		}
 		ev := evidenceOf(hits, func(h ci.HistoryRun) float64 { return cost[h.Run.ID] }, fmt.Sprintf("Commits that failed first and passed later: %d.", shaCount(hits)))
 		out = append(out, Candidate{Detector: d.id, Repo: g[0].Repo, Subject: workflowID(g[0]), Workflow: workflowName(g[0]),
-			Title: workflowName(g[0]) + " is flaky", Severity: wire.SeverityMedium, Evidence: ev, Minutes30d: ev.Minutes, Fix: wire.FixItem})
+			Title: workflowName(g[0]) + " is flaky", Severity: checks.SeverityMedium, Evidence: ev, Minutes30d: ev.Minutes, Fix: checks.FixItem})
 	}
 	return sortCandidates(out)
 }
@@ -640,13 +640,13 @@ func (d reruns) Detect(in Input) []Candidate {
 		if share <= rerunsShare {
 			continue
 		}
-		sev := wire.SeverityLow
+		sev := checks.SeverityLow
 		if share > rerunsMedium {
-			sev = wire.SeverityMedium
+			sev = checks.SeverityMedium
 		}
 		ev := evidenceOf(again, extraMinutes, fmt.Sprintf("%d of %d runs (%.0f%%) ran again.", len(again), len(done), share*100))
 		out = append(out, Candidate{Detector: d.id, Repo: g[0].Repo, Subject: workflowID(g[0]), Workflow: workflowName(g[0]),
-			Title: workflowName(g[0]) + " runs again often", Severity: sev, Evidence: ev, Minutes30d: ev.Minutes, Fix: wire.FixItem})
+			Title: workflowName(g[0]) + " runs again often", Severity: sev, Evidence: ev, Minutes30d: ev.Minutes, Fix: checks.FixItem})
 	}
 	return sortCandidates(out)
 }
@@ -699,7 +699,7 @@ func (d pushBeforePass) Detect(in Input) []Candidate {
 		}
 		ev := evidenceOf(bad, ci.HistoryRun.Cost, fmt.Sprintf("No ledger: %d of %d push runs (%.0f%%) failed.", len(bad), len(pushes), share*100))
 		out = append(out, Candidate{Detector: d.id, Repo: g[0].Repo, Subject: workflowID(g[0]), Workflow: workflowName(g[0]),
-			Title: workflowName(g[0]) + " fails on many pushes", Severity: wire.SeverityMedium, Evidence: ev, Minutes30d: ev.Minutes, Fix: wire.FixItem})
+			Title: workflowName(g[0]) + " fails on many pushes", Severity: checks.SeverityMedium, Evidence: ev, Minutes30d: ev.Minutes, Fix: checks.FixItem})
 	}
 	return sortCandidates(out)
 }
@@ -736,8 +736,8 @@ func (d pushBeforePass) withLedger(in Input, repo string, since time.Time, bySHA
 		return nil, true
 	}
 	ev := evidenceOf(hits, ci.HistoryRun.Cost, fmt.Sprintf("%d pushes had no local pass and the CI run failed.", len(hits)))
-	return []Candidate{{Detector: d.id, Repo: repo, Subject: "pushes", Title: "Pushes fail in CI with no local pass", Severity: wire.SeverityMedium,
-		Evidence: ev, Minutes30d: ev.Minutes, Fix: wire.FixItem}}, true
+	return []Candidate{{Detector: d.id, Repo: repo, Subject: "pushes", Title: "Pushes fail in CI with no local pass", Severity: checks.SeverityMedium,
+		Evidence: ev, Minutes30d: ev.Minutes, Fix: checks.FixItem}}, true
 }
 
 // -- machineSetup
@@ -769,8 +769,8 @@ func (d machineSetup) Detect(in Input) []Candidate {
 						continue
 					}
 					out = append(out, Candidate{Detector: d.id, Repo: MachineRepo(m.Machine), Subject: c.kind + ":" + dir,
-						Title: fmt.Sprintf("Build folder %s is in %s on %s", dir, c.what, m.Machine), Severity: wire.SeverityMedium,
-						Evidence: wire.VerifyEvidence{Count: 1, Note: "The folder " + root + " holds the build folder."}, Fix: wire.FixItem})
+						Title: fmt.Sprintf("Build folder %s is in %s on %s", dir, c.what, m.Machine), Severity: checks.SeverityMedium,
+						Evidence: checks.VerifyEvidence{Count: 1, Note: "The folder " + root + " holds the build folder."}, Fix: checks.FixItem})
 					break
 				}
 			}
@@ -801,9 +801,9 @@ func (d mapError) Detect(in Input) []Candidate {
 	var out []Candidate
 	for _, k := range order {
 		es := by[k]
-		ev := wire.VerifyEvidence{Count: len(es), Note: fmt.Sprintf("The map said not affected %d times and the test failed.", len(es))}
+		ev := checks.VerifyEvidence{Count: len(es), Note: fmt.Sprintf("The map said not affected %d times and the test failed.", len(es))}
 		for _, e := range es[:min(len(es), maxEvidenceRuns)] {
-			r := wire.VerifyEvidenceRun{URL: e.URL, Minutes: round1(e.Minutes)}
+			r := checks.VerifyEvidenceRun{URL: e.URL, Minutes: round1(e.Minutes)}
 			if !e.At.IsZero() {
 				at := e.At
 				r.At = &at
@@ -815,7 +815,7 @@ func (d mapError) Detect(in Input) []Candidate {
 		}
 		ev.Minutes = round1(ev.Minutes)
 		out = append(out, Candidate{Detector: d.id, Repo: k.repo, Subject: k.test, Title: "Test " + k.test + " failed while the map said not affected",
-			Severity: wire.SeverityHigh, Evidence: ev, Minutes30d: ev.Minutes, Fix: wire.FixMapChange})
+			Severity: checks.SeverityHigh, Evidence: ev, Minutes30d: ev.Minutes, Fix: checks.FixMapChange})
 	}
 	return sortCandidates(out)
 }

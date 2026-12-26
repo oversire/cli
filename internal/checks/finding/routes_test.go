@@ -9,21 +9,23 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/wire"
 )
 
 type homeIs struct{ base string }
 
 func (h homeIs) MirrorHome() (string, string, bool) { return h.base, "tok", h.base == "" }
 func (h homeIs) Info() (string, string)             { return "g", "mbp" }
-func (h homeIs) Self() wire.GroupMember             { return wire.GroupMember{Machine: "mba"} }
+func (h homeIs) Self() fleet.GroupMember            { return fleet.GroupMember{Machine: "mba"} }
 
 type rig struct {
 	url   string
 	st    *Store
 	ev    *drafts
-	told  []wire.VerifyFinding
+	told  []checks.VerifyFinding
 	runIn *fixedInput
 }
 
@@ -33,7 +35,7 @@ func serve(t *testing.T, base string) *rig {
 	in := &fixedInput{runs: slowRuns(), covered: map[string]time.Time{"acme/app": t0}}
 	runner, st, _, ev := newRunner(t, in, NewNoTimeout())
 	rg := &rig{st: st, ev: ev, runIn: in}
-	notify := func(f wire.VerifyFinding) { rg.told = append(rg.told, f) }
+	notify := func(f checks.VerifyFinding) { rg.told = append(rg.told, f) }
 	runner.notify = notify
 	mux := http.NewServeMux()
 	fwd := webserver.NewForward(homeIs{base: base}, &http.Client{Timeout: 5 * time.Second})
@@ -71,9 +73,9 @@ func TestFindingsRoutesListGetState(t *testing.T) {
 		t.Fatalf("run: %d %s", code, b)
 	}
 	code, b = rg.do(t, "GET", "/v1/verify/findings?state=new,open&repo=acme/app", "")
-	var page wire.VerifyFindingsPage
+	var page checks.VerifyFindingsPage
 	json.Unmarshal(b, &page)
-	if code != 200 || len(page.Findings) != 1 || page.LastRun == nil || page.Counts[wire.FindingNew] != 1 {
+	if code != 200 || len(page.Findings) != 1 || page.LastRun == nil || page.Counts[checks.FindingNew] != 1 {
 		t.Fatalf("list: %d %s", code, b)
 	}
 	id := page.Findings[0].ID
@@ -87,18 +89,18 @@ func TestFindingsRoutesListGetState(t *testing.T) {
 		t.Fatalf("missing: %d", code)
 	}
 	code, b = rg.do(t, "POST", "/v1/verify/findings/"+id+"/state", `{"state":"ignored","reason":"known"}`)
-	var f wire.VerifyFinding
+	var f checks.VerifyFinding
 	json.Unmarshal(b, &f)
-	if code != 200 || f.State != wire.FindingIgnored || f.ChangedBy != wire.ByHuman || len(rg.told) != 2 {
+	if code != 200 || f.State != checks.FindingIgnored || f.ChangedBy != checks.ByHuman || len(rg.told) != 2 {
 		t.Fatalf("ignore: %d %s", code, b)
 	}
 	last := rg.ev.rows[len(rg.ev.rows)-1]
-	if last.Kind != wire.KindVerifyFindingChanged || last.ActorType != wire.ActorHuman {
+	if last.Kind != checks.KindVerifyFindingChanged || last.ActorType != event.ActorHuman {
 		t.Fatalf("event %+v", last)
 	}
 	code, b = rg.do(t, "POST", "/v1/verify/findings/"+id+"/state?by=agent", `{"state":"inProgress","item":"OVERSIRE-5"}`)
 	json.Unmarshal(b, &f)
-	if code != 200 || f.ChangedBy != wire.ByAgent || f.Item != "OVERSIRE-5" || rg.ev.rows[len(rg.ev.rows)-1].ActorType != wire.ActorAgent {
+	if code != 200 || f.ChangedBy != checks.ByAgent || f.Item != "OVERSIRE-5" || rg.ev.rows[len(rg.ev.rows)-1].ActorType != event.ActorAgent {
 		t.Fatalf("agent: %d %s", code, b)
 	}
 }
@@ -127,7 +129,7 @@ func TestFindingsRoutesForwardToHome(t *testing.T) {
 	home.do(t, "POST", "/v1/verify/findings/run", "")
 	member := serve(t, home.url)
 	code, b := member.do(t, "GET", "/v1/verify/findings", "")
-	var page wire.VerifyFindingsPage
+	var page checks.VerifyFindingsPage
 	json.Unmarshal(b, &page)
 	if code != 200 || len(page.Findings) != 1 {
 		t.Fatalf("list: %d %s", code, b)
@@ -136,7 +138,7 @@ func TestFindingsRoutesForwardToHome(t *testing.T) {
 		t.Fatal("the member read its own store")
 	}
 	code, _ = member.do(t, "POST", "/v1/verify/findings/"+page.Findings[0].ID+"/state", `{"state":"open"}`)
-	if got, _, _ := home.st.Get(page.Findings[0].ID); code != 200 || got.State != wire.FindingOpen {
+	if got, _, _ := home.st.Get(page.Findings[0].ID); code != 200 || got.State != checks.FindingOpen {
 		t.Fatalf("state: %d %s", code, got.State)
 	}
 	if len(member.ev.rows) != 0 {
@@ -165,7 +167,7 @@ func TestFindingsAIRoute(t *testing.T) {
 		}
 	}
 	code, b = rg.do(t, "GET", "/v1/verify/note", "")
-	var n wire.VerifyNote
+	var n checks.VerifyNote
 	json.Unmarshal(b, &n)
 	if code != 200 || n.Week != "2026-W50" || n.Text != "a\nb" || n.Since == nil {
 		t.Fatalf("note: %d %s", code, b)

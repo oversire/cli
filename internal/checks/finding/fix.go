@@ -10,9 +10,10 @@ import (
 	"unicode"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -77,13 +78,13 @@ func (x *Fixer) fix(ctx context.Context, call action.Call) (action.Answer, error
 			return action.Answer{}, action.NotAllowed("There is no Fix runbook. Add it again in Settings › Runbooks › Restore defaults.")
 		}
 	}
-	by := string(wire.ByHuman)
-	if call.Who.Type == wire.ActorAgent {
-		by = string(wire.ByAgent)
+	by := string(checks.ByHuman)
+	if call.Who.Type == event.ActorAgent {
+		by = string(checks.ByAgent)
 	}
 	// An open finding with an item keeps it: the last try made it. A finding that the detector opened again gets a new one.
 	key, made := f.Item, false
-	if f.State != wire.FindingOpen || f.ChangedBy == wire.ByDetector {
+	if f.State != checks.FindingOpen || f.ChangedBy == checks.ByDetector {
 		key = ""
 	}
 	if key == "" {
@@ -96,14 +97,14 @@ func (x *Fixer) fix(ctx context.Context, call action.Call) (action.Answer, error
 	if !made {
 		answer.Summary = key + " is the item of this finding already."
 	}
-	patch := wire.VerifyFindingPatch{State: wire.FindingOpen, Item: key}
+	patch := checks.VerifyFindingPatch{State: checks.FindingOpen, Item: key}
 	var failed error
 	if session {
 		run, err := x.o.Start(ctx, call.Who, key, fixRunbook)
 		if err != nil {
 			failed = action.NotAllowed("%s has the finding. The Fix runbook did not start: %s", key, err)
 		} else {
-			patch.State, patch.Run = wire.FindingInProgress, run
+			patch.State, patch.Run = checks.FindingInProgress, run
 			answer = action.Answer{Summary: key + " · Fix runbook started", Data: map[string]any{"item": key, "run": run}}
 		}
 	}
@@ -114,7 +115,7 @@ func (x *Fixer) fix(ctx context.Context, call action.Call) (action.Answer, error
 }
 
 // copyPrompt is the text of "Copy prompt", with the review line of the only project that links the repo.
-func (x *Fixer) copyPrompt(ctx context.Context, who server.Who, f wire.VerifyFinding) string {
+func (x *Fixer) copyPrompt(ctx context.Context, who server.Who, f checks.VerifyFinding) string {
 	review := ""
 	if linked := x.o.Settings.Now().ProjectsOfRepo(f.Repo); len(linked) == 1 {
 		review = x.o.Review(ctx, who, linked[0])
@@ -123,7 +124,7 @@ func (x *Fixer) copyPrompt(ctx context.Context, who server.Who, f wire.VerifyFin
 }
 
 // create makes the item of the finding in the project arg, else in the only project that links the repo.
-func (x *Fixer) create(ctx context.Context, who server.Who, f wire.VerifyFinding, project string) (string, error) {
+func (x *Fixer) create(ctx context.Context, who server.Who, f checks.VerifyFinding, project string) (string, error) {
 	if project == "" {
 		linked := x.o.Settings.Now().ProjectsOfRepo(f.Repo)
 		if len(linked) != 1 {
@@ -136,7 +137,7 @@ func (x *Fixer) create(ctx context.Context, who server.Who, f wire.VerifyFinding
 }
 
 // itemBody is the description of the item of a finding: summaries only, no log lines.
-func itemBody(f wire.VerifyFinding, review string) string {
+func itemBody(f checks.VerifyFinding, review string) string {
 	var s strings.Builder
 	fmt.Fprintf(&s, "OverSire found CI waste in %s.\n\n", f.Repo)
 	fmt.Fprintf(&s, "- Finding: `%s`\n- Repository: %s\n", f.ID, f.Repo)
@@ -199,7 +200,7 @@ const (
 )
 
 // prompt fills the template of the detector. item is "" when the finding has no item yet.
-func prompt(f wire.VerifyFinding, item, review string) string {
+func prompt(f checks.VerifyFinding, item, review string) string {
 	t, ok := prompts[f.Detector]
 	if !ok {
 		t = defaultPrompt
@@ -231,7 +232,7 @@ func prompt(f wire.VerifyFinding, item, review string) string {
 	return t
 }
 
-func workflow(f wire.VerifyFinding) string {
+func workflow(f checks.VerifyFinding) string {
 	if f.Subject != "" {
 		return f.Subject
 	}
@@ -264,7 +265,7 @@ func minutes(m float64) string {
 }
 
 // cost is "2,552 min in 30 days", or "".
-func cost(f wire.VerifyFinding) string {
+func cost(f checks.VerifyFinding) string {
 	m := f.Minutes30d
 	if m == 0 {
 		m = f.Evidence.Minutes
@@ -276,7 +277,7 @@ func cost(f wire.VerifyFinding) string {
 }
 
 // evidence gives one line for each part of the evidence.
-func evidence(f wire.VerifyFinding) []string {
+func evidence(f checks.VerifyFinding) []string {
 	e := f.Evidence
 	first := fmt.Sprintf("%d cases", e.Count)
 	if e.Count == 1 {

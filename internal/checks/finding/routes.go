@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/oversire/cli/internal/checks"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
 )
 
 const (
@@ -24,14 +24,14 @@ type Routes struct {
 	run    *Runner
 	fwd    *webserver.Forward
 	events Events
-	notify func(wire.VerifyFinding)
+	notify func(checks.VerifyFinding)
 	// prompts gives the "Copy prompt" text of a finding. NewFixer sets it.
-	prompts func(context.Context, server.Who, wire.VerifyFinding) string
+	prompts func(context.Context, server.Who, checks.VerifyFinding) string
 }
 
-func NewRoutes(st *Store, run *Runner, fwd *webserver.Forward, events Events, notify func(wire.VerifyFinding)) *Routes {
+func NewRoutes(st *Store, run *Runner, fwd *webserver.Forward, events Events, notify func(checks.VerifyFinding)) *Routes {
 	if notify == nil {
-		notify = func(wire.VerifyFinding) {}
+		notify = func(checks.VerifyFinding) {}
 	}
 	return &Routes{st: st, run: run, fwd: fwd, events: events, notify: notify}
 }
@@ -56,7 +56,7 @@ func (r *Routes) list(w http.ResponseWriter, req *http.Request) {
 	query := Query{Repos: q["repo"], Orgs: q["org"], After: q.Get("after")}
 	for _, s := range q["state"] {
 		for _, v := range strings.Split(s, ",") {
-			query.States = append(query.States, wire.VerifyFindingState(v))
+			query.States = append(query.States, checks.VerifyFindingState(v))
 		}
 	}
 	if s := q.Get("limit"); s != "" {
@@ -92,13 +92,13 @@ func (r *Routes) get(w http.ResponseWriter, req *http.Request) {
 }
 
 func (r *Routes) setState(w http.ResponseWriter, req *http.Request) {
-	var patch wire.VerifyFindingPatch
+	var patch checks.VerifyFindingPatch
 	if !server.Decode(w, req, maxBody, "state: ", &patch) {
 		return
 	}
-	by := string(wire.ByHuman)
-	if req.URL.Query().Get("by") == string(wire.ByAgent) {
-		by = string(wire.ByAgent)
+	by := string(checks.ByHuman)
+	if req.URL.Query().Get("by") == string(checks.ByAgent) {
+		by = string(checks.ByAgent)
 	}
 	f, err := r.set(req.Context(), req.PathValue("id"), patch, by)
 	switch {
@@ -114,7 +114,7 @@ func (r *Routes) setState(w http.ResponseWriter, req *http.Request) {
 }
 
 // set changes the state of a finding, writes its event and tells the pages.
-func (r *Routes) set(ctx context.Context, id string, patch wire.VerifyFindingPatch, by string) (wire.VerifyFinding, error) {
+func (r *Routes) set(ctx context.Context, id string, patch checks.VerifyFindingPatch, by string) (checks.VerifyFinding, error) {
 	before, ok, err := r.st.Get(id)
 	if err == nil && !ok {
 		err = ErrNotFound
@@ -144,7 +144,7 @@ func (r *Routes) runNow(w http.ResponseWriter, req *http.Request) {
 
 // putAI writes the weekly AI result. The AI changes no state, so it writes no event row.
 func (r *Routes) putAI(w http.ResponseWriter, req *http.Request) {
-	var in wire.VerifyFindingsAI
+	var in checks.VerifyFindingsAI
 	if !server.Decode(w, req, maxAIBody, "findings ai: ", &in) {
 		return
 	}
@@ -160,7 +160,7 @@ func (r *Routes) putAI(w http.ResponseWriter, req *http.Request) {
 	for _, f := range changed {
 		r.notify(f)
 	}
-	server.WriteJSON(w, http.StatusOK, wire.VerifyFindingsAIResult{Updated: n})
+	server.WriteJSON(w, http.StatusOK, checks.VerifyFindingsAIResult{Updated: n})
 }
 
 func (r *Routes) note(w http.ResponseWriter, req *http.Request) {

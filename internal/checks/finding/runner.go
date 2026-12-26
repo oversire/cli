@@ -7,8 +7,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/event"
 )
 
 // ciRun is a run of the CI history.
@@ -51,19 +52,19 @@ type Runner struct {
 	detectors []Detector
 	in        InputSource
 	events    Events
-	notify    func(wire.VerifyFinding)
+	notify    func(checks.VerifyFinding)
 	now       func() time.Time
 	after     func(time.Duration) <-chan time.Time
 	mu        sync.Mutex
 }
 
 // NewRunner makes a runner. events and notify may be nil.
-func NewRunner(st *Store, detectors []Detector, in InputSource, events Events, notify func(wire.VerifyFinding), now func() time.Time) *Runner {
+func NewRunner(st *Store, detectors []Detector, in InputSource, events Events, notify func(checks.VerifyFinding), now func() time.Time) *Runner {
 	if now == nil {
 		now = time.Now
 	}
 	if notify == nil {
-		notify = func(wire.VerifyFinding) {}
+		notify = func(checks.VerifyFinding) {}
 	}
 	return &Runner{Log: slog.Default(), st: st, detectors: detectors, in: in, events: events, notify: notify, now: now, after: time.After}
 }
@@ -84,7 +85,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 }
 
-func (r *Runner) emit(ctx context.Context, d wire.EventDraft) {
+func (r *Runner) emit(ctx context.Context, d event.Draft) {
 	if r.events != nil {
 		r.events.AddSession(ctx, "", d)
 	}
@@ -165,7 +166,7 @@ func (r *Runner) apply(ctx context.Context, d Detector, in Input, long []ciRun, 
 			r.notify(f)
 		case had && before.State != f.State:
 			rep.Changed++
-			r.emit(ctx, changedDraft(f, before.State, string(wire.ByDetector), reason))
+			r.emit(ctx, changedDraft(f, before.State, string(checks.ByDetector), reason))
 			r.notify(f)
 		}
 	}
@@ -210,7 +211,7 @@ func (r *Runner) resolve(ctx context.Context, d Detector, tr Traits, repo string
 			}
 		}
 	}
-	before := map[string]wire.VerifyFindingState{}
+	before := map[string]checks.VerifyFindingState{}
 	for _, f := range active {
 		before[f.ID] = f.State
 	}
@@ -220,7 +221,7 @@ func (r *Runner) resolve(ctx context.Context, d Detector, tr Traits, repo string
 	}
 	for _, f := range fixed {
 		rep.Fixed++
-		r.emit(ctx, changedDraft(f, before[f.ID], string(wire.ByDetector), "The detector found no more evidence."))
+		r.emit(ctx, changedDraft(f, before[f.ID], string(checks.ByDetector), "The detector found no more evidence."))
 		r.notify(f)
 	}
 	return nil
