@@ -13,7 +13,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/oversire/cli/action"
-	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -48,10 +47,16 @@ type CheckProblem struct {
 	Agent, Fallback string // for a problem about an agent
 }
 
+// Projects finds the project that an action names (server.ProjectActions).
+type Projects interface {
+	Named(name string) (settings.Project, error)
+	Match(c action.Call) (settings.Project, error)
+}
+
 // DefOptions holds what the definitions read and write.
 type DefOptions struct {
 	Settings  *settings.Book
-	Projects  *webserver.ProjectActions
+	Projects  Projects
 	Tracked   func() []settings.Project
 	Agents    func() []string // the agents that a step can use
 	MakeAgent func(ctx context.Context, who server.Who, d wire.AgentDef) error
