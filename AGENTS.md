@@ -154,7 +154,7 @@ return fmt.Errorf("save user %s: %w", id, err)
 
 `internal/imports_test.go` holds these rules:
 
-- A file in `internal/` imports from this module only `internal/`.
+- A file in `internal/` imports from this module only `internal/`. One exception: `internal/ai` also imports `contract`, which holds only embedded data.
 - In `core`, the order is `obs`, `store`, `event`, `app`. A package imports only the packages before it. `core` imports no module.
 - `core/config`, `core/secret`, `core/proc`, `core/shellcmd` and `core/gitremote` import only `core/obs` and each other. `store`, `event` and `app` do not import them.
 - The order of the modules is `settings`, `fleet`, `vendors`, `agent`, `session`, `ai`, `tracker`, `code`, `checks`, `usage`, `artifact`, `flow`, `notify`. A module imports only `core` and the modules before it.
