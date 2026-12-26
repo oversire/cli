@@ -2,8 +2,6 @@ package provider
 
 import (
 	"net/http"
-	"strconv"
-	"time"
 
 	"github.com/oversire/cli/internal/vendors"
 )
@@ -41,11 +39,5 @@ type Error = vendors.Error
 
 // StatusError maps an HTTP status. It gives nil for 2xx and 304. Only an ErrVendor keeps message.
 func StatusError(status int, h http.Header, message string) error {
-	return vendors.StatusError(status, retryAfter(h), message)
-}
-
-// retryAfter gives 0 when the header has no number of seconds.
-func retryAfter(h http.Header) time.Duration {
-	seconds, _ := strconv.Atoi(h.Get("Retry-After"))
-	return time.Duration(max(seconds, 0)) * time.Second
+	return vendors.StatusError(status, vendors.RetryAfter(h.Get("Retry-After")), message)
 }

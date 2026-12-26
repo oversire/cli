@@ -98,7 +98,7 @@ func (h gatedHTTP) block(header http.Header) {
 			resetAt = time.Unix(unix, 0)
 		}
 	}
-	h.gate.Block(kind, retryAfter(header), resetAt)
+	h.gate.Block(kind, vendors.RetryAfter(header.Get("Retry-After")), resetAt)
 }
 
 func drop(resp *http.Response) {
