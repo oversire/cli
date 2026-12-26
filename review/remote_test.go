@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/oversire/cli/internal/code/review/reviewtest"
+
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/server"
@@ -36,10 +38,10 @@ func member(t *testing.T, machine string, h http.Handler) wire.GroupMember {
 // daemonMember serves the reviews of a second engine on mini, to the daemon of mbp. Its group has the key APP-2.
 func daemonMember(t *testing.T) (*Engine, wire.GroupMember) {
 	t.Helper()
-	w := newWS(t)
-	w.repo("app")
-	w.commit(filepath.Join(w.group("app-2", "app"), "app"), "Work on the member", map[string]string{"m.go": "package lib\n"})
-	e := newRig(t, w.root).Engine
+	w := reviewtest.NewWS(t)
+	w.Repo("app")
+	w.Commit(filepath.Join(w.Group("app-2", "app"), "app"), "Work on the member", map[string]string{"m.go": "package lib\n"})
+	e := newRig(t, w.Root).Engine
 	e.d.Machine = "mini"
 	mux := http.NewServeMux()
 	for _, r := range NewRoutes(e, RouteDeps{Machines: myMachines(t, "mini")}).Routes() {

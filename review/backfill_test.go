@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/code/review/reviewtest"
+
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -56,14 +58,14 @@ func (c landedCase) refExists() bool {
 }
 
 func (c landedCase) expire() {
-	c.w.git(c.app, "reflog", "expire", "--expire=now", "--all")
+	c.w.Git(c.app, "reflog", "expire", "--expire=now", "--all")
 }
 
 func TestBackfillReflogExact(t *testing.T) {
 	t.Parallel()
 	c := mergeApp(t, true, false)
 	c.forget("APP-1")
-	c.w.git(c.app, "update-ref", "-d", "refs/oversire/landed/app-1/app")
+	c.w.Git(c.app, "update-ref", "-d", "refs/oversire/landed/app-1/app")
 	c.rows(mergeRow("APP-1", c.new, "main", "Merged app-1 into main (app)", "mbp", map[string]any{"commits": 2, "worktree": c.app, "mode": "fastForward"}))
 	res, err := c.r.Backfill(context.Background(), wire.BackfillRequest{})
 	if err != nil || res.Checked != 1 || len(res.Rows) != 1 {
@@ -112,19 +114,19 @@ func TestBackfillCountEstimate(t *testing.T) {
 
 func TestBackfillCountRefusesMergeCommit(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	app := w.repo("app")
-	w.commit(app, "b1", map[string]string{"b.go": "package lib\n"})
-	w.git(app, "checkout", "-q", "-b", "app-1")
-	w.commit(app, "f1", map[string]string{"f1.go": "package lib\n"})
-	w.commit(app, "f2", map[string]string{"f2.go": "package lib\n"})
-	w.git(app, "checkout", "-q", "main")
-	w.git(app, "merge", "-q", "--no-ff", "-m", "Merge app-1", "app-1")
-	merge := w.git(app, "rev-parse", "HEAD")
-	w.git(app, "reflog", "expire", "--expire=now", "--all")
-	r := newRig(t, w.root)
+	w := reviewtest.NewWS(t)
+	app := w.Repo("app")
+	w.Commit(app, "b1", map[string]string{"b.go": "package lib\n"})
+	w.Git(app, "checkout", "-q", "-b", "app-1")
+	w.Commit(app, "f1", map[string]string{"f1.go": "package lib\n"})
+	w.Commit(app, "f2", map[string]string{"f2.go": "package lib\n"})
+	w.Git(app, "checkout", "-q", "main")
+	w.Git(app, "merge", "-q", "--no-ff", "-m", "Merge app-1", "app-1")
+	merge := w.Git(app, "rev-parse", "HEAD")
+	w.Git(app, "reflog", "expire", "--expire=now", "--all")
+	r := newRig(t, w.Root)
 	r.Engine.d.MergeRows = fakeRows{[]wire.Event{mergeRow("APP-1", merge, "main", "Merged app-1 into main (app)", "mbp", map[string]any{"commits": 2, "worktree": app})}}
-	setMerged(r, "APP-1", w.root)
+	setMerged(r, "APP-1", w.Root)
 	res, err := r.Backfill(context.Background(), wire.BackfillRequest{})
 	if err != nil || len(res.Rows) != 1 || res.Rows[0].Source != wire.LandedNone || !strings.Contains(res.Rows[0].Reason, "does not match") {
 		t.Fatalf("%v %+v", err, res)
@@ -144,7 +146,7 @@ func setMerged(r *rig, key, root string) {
 	r.Engine.mu.Lock()
 	defer r.Engine.mu.Unlock()
 	rec := r.Engine.rec(wire.ReviewCode, key)
-	at := r.clock.now()
+	at := r.Clock.Now()
 	rec.MergedAt, rec.Root = &at, root
 }
 
@@ -160,11 +162,11 @@ func TestBackfillNoEventRow(t *testing.T) {
 
 func TestBackfillSkipsOtherRows(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	app := w.repo("app")
-	sha := w.commit(app, "More", map[string]string{"m.go": "package lib\n"})
-	r := newRig(t, w.root)
-	setMerged(r, "APP-1", w.root)
+	w := reviewtest.NewWS(t)
+	app := w.Repo("app")
+	sha := w.Commit(app, "More", map[string]string{"m.go": "package lib\n"})
+	r := newRig(t, w.Root)
+	setMerged(r, "APP-1", w.Root)
 	r.Engine.d.MergeRows = fakeRows{[]wire.Event{
 		mergeRow("APP-1", sha, "feature", "Merged main into feature", "mbp", map[string]any{"branch": "main"}),
 		mergeRow("APP-1", sha, "main", "Merged app-1 into main (app)", "mba", map[string]any{"worktree": app}),
@@ -191,7 +193,7 @@ func TestBackfillRecordForRowWithNoReview(t *testing.T) {
 	c.r.Engine.mu.Lock()
 	delete(c.r.Engine.recs, id(wire.ReviewCode, "APP-1"))
 	c.r.Engine.mu.Unlock()
-	c.w.git(c.app, "update-ref", "-d", "refs/oversire/landed/app-1/app")
+	c.w.Git(c.app, "update-ref", "-d", "refs/oversire/landed/app-1/app")
 	c.rows(mergeRow("APP-1", c.new, "main", "Merged app-1/fix-it into main", "mbp", nil))
 	dry, err := c.r.Backfill(context.Background(), wire.BackfillRequest{DryRun: true})
 	if err != nil || len(dry.Rows) != 1 || dry.Checked != 1 {
@@ -204,22 +206,22 @@ func TestBackfillRecordForRowWithNoReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := c.r.Merged(context.Background())
-	if len(m) != 1 || m[0].Key != "APP-1" || m[0].Root != c.w.root || len(m[0].Landed) != 1 || m[0].Landed[0].Source != wire.LandedReflog ||
+	if len(m) != 1 || m[0].Key != "APP-1" || m[0].Root != c.w.Root || len(m[0].Landed) != 1 || m[0].Landed[0].Source != wire.LandedReflog ||
 		m[0].MergedAt == nil || !m[0].MergedAt.Equal(time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)) {
 		t.Fatalf("%+v", m)
 	}
 	// The record is on disk.
-	if recs, err := NewStore(c.r.store).load(); err != nil || len(recs) != 1 || recs[0].Key != "APP-1" {
+	if recs, err := NewStore(c.r.Store).load(); err != nil || len(recs) != 1 || recs[0].Key != "APP-1" {
 		t.Fatal(err, recs)
 	}
 }
 
 func TestBackfillPRModeMarksDone(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	w.repo("app")
-	r := newRig(t, w.root)
-	setMerged(r, "APP-1", w.root)
+	w := reviewtest.NewWS(t)
+	w.Repo("app")
+	r := newRig(t, w.Root)
+	setMerged(r, "APP-1", w.Root)
 	r.Engine.mu.Lock()
 	r.Engine.recs[id(wire.ReviewCode, "APP-1")].Mode = wire.ReviewModePR
 	r.Engine.mu.Unlock()
@@ -236,7 +238,7 @@ func TestBackfillDryRunWritesNothing(t *testing.T) {
 	t.Parallel()
 	c := mergeApp(t, true, false)
 	c.forget("APP-1")
-	c.w.git(c.app, "update-ref", "-d", "refs/oversire/landed/app-1/app")
+	c.w.Git(c.app, "update-ref", "-d", "refs/oversire/landed/app-1/app")
 	res, err := c.r.Backfill(context.Background(), wire.BackfillRequest{DryRun: true})
 	if err != nil || len(res.Rows) != 1 || res.Rows[0].Source != wire.LandedReflog {
 		t.Fatalf("%v %+v", err, res)
@@ -352,9 +354,9 @@ func TestBackfillOldRecordWithGroupStays(t *testing.T) {
 
 func TestBackfillBusy(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	w.repo("app")
-	r := newRig(t, w.root)
+	w := reviewtest.NewWS(t)
+	w.Repo("app")
+	r := newRig(t, w.Root)
 	r.Engine.back.Lock()
 	defer r.Engine.back.Unlock()
 	_, err := r.Backfill(context.Background(), wire.BackfillRequest{})

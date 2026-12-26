@@ -9,15 +9,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/code/review/reviewtest"
+
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
 // approved is a code rig with s1 waiting since before the approve, and the approve done.
-func approved(t *testing.T) (*ws, *rig, string) {
+func approved(t *testing.T) (*reviewtest.WS, *rig, string) {
 	t.Helper()
 	w, r, g := codeRig(t)
-	r.book.put(session("s1", wire.PhaseWaiting, r.clock.now(), filepath.Join(g, "app")))
+	r.Book.Put(reviewtest.Session("s1", wire.PhaseWaiting, r.Clock.Now(), filepath.Join(g, "app")))
 	if _, err := r.Submit(context.Background(), "APP-1", wire.SubmitReview{Verdict: wire.VerdictApprove}); err != nil {
 		t.Fatal(err)
 	}
@@ -32,16 +34,16 @@ func approvalOfList(t *testing.T, r *rig) *wire.ReviewApproval {
 func TestApproveRecordsHeads(t *testing.T) {
 	t.Parallel()
 	w, r, g := approved(t)
-	tip := w.git(filepath.Join(g, "app"), "rev-parse", "HEAD")
+	tip := w.Git(filepath.Join(g, "app"), "rev-parse", "HEAD")
 	s := list(t, r)[0]
 	a := s.Approval
-	if a == nil || a.Round != 1 || a.Stale || a.StaleBy != "" || !a.At.Equal(r.clock.now()) {
+	if a == nil || a.Round != 1 || a.Stale || a.StaleBy != "" || !a.At.Equal(r.Clock.Now()) {
 		t.Fatalf("%+v", a)
 	}
 	if want := []wire.ReviewHead{{Repo: "app", SHA: s.Repos[0].Commits[0].SHA}}; !slices.Equal(a.Heads, want) || a.Heads[0].SHA == "" || !strings.HasPrefix(tip, a.Heads[0].SHA) {
 		t.Fatalf("%+v %s", a.Heads, tip)
 	}
-	if row, ok := r.row(wire.KindReviewApproved); !ok || row.ID != "review:code:APP-1:1" {
+	if row, ok := r.Row(wire.KindReviewApproved); !ok || row.ID != "review:code:APP-1:1" {
 		t.Fatalf("%+v", row)
 	}
 }
@@ -62,21 +64,21 @@ func TestApproveRefusedWhileWorking(t *testing.T) {
 			t.Fatalf("%+v", d.Rounds)
 		}
 	}
-	r.book.put(session("s1", wire.PhaseWorking, r.clock.now(), cwd))
+	r.Book.Put(reviewtest.Session("s1", wire.PhaseWorking, r.Clock.Now(), cwd))
 	refused(0)
-	q := session("s1", wire.PhaseWaiting, r.clock.now(), cwd)
+	q := reviewtest.Session("s1", wire.PhaseWaiting, r.Clock.Now(), cwd)
 	q.Reason = wire.ReasonQuestion
-	r.book.put(q)
+	r.Book.Put(q)
 	refused(0)
 
 	// A request-changes round counts as working inside sendWait.
-	r.book.put(session("s1", wire.PhaseWaiting, r.clock.now(), cwd))
+	r.Book.Put(reviewtest.Session("s1", wire.PhaseWaiting, r.Clock.Now(), cwd))
 	r.AddComment(ctx, "APP-1", wire.CommentDraft{Anchor: wire.Anchor{Repo: "app", Path: "n.go", Line: 3}, Text: "One."})
 	if _, err := r.Submit(ctx, "APP-1", wire.SubmitReview{Verdict: wire.VerdictRequestChanges}); err != nil {
 		t.Fatal(err)
 	}
 	refused(1)
-	r.clock.add(sendWait)
+	r.Clock.Add(sendWait)
 	if _, err := r.Submit(ctx, "APP-1", wire.SubmitReview{Verdict: wire.VerdictApprove}); err != nil {
 		t.Fatal(err)
 	}
@@ -84,12 +86,12 @@ func TestApproveRefusedWhileWorking(t *testing.T) {
 
 func TestApproveRefusedOnConflict(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	app := w.repo("app")
-	g := w.group("app-1", "app")
-	w.commit(filepath.Join(g, "app"), "Mine", map[string]string{"lib.go": "package lib\n\nfunc Mine() {}\n"})
-	w.commit(app, "Theirs", map[string]string{"lib.go": "package lib\n\nfunc Theirs() {}\n"})
-	r := newRig(t, w.root)
+	w := reviewtest.NewWS(t)
+	app := w.Repo("app")
+	g := w.Group("app-1", "app")
+	w.Commit(filepath.Join(g, "app"), "Mine", map[string]string{"lib.go": "package lib\n\nfunc Mine() {}\n"})
+	w.Commit(app, "Theirs", map[string]string{"lib.go": "package lib\n\nfunc Theirs() {}\n"})
+	r := newRig(t, w.Root)
 	ctx := context.Background()
 	if _, err := r.Ready(ctx, "APP-1", wire.ReviewReady{}); err != nil {
 		t.Fatal(err)
@@ -124,22 +126,20 @@ func TestSessionTurnAfterApprovalIsStale(t *testing.T) {
 	t.Parallel()
 	w, r, g := approved(t)
 	cwd := filepath.Join(g, "app")
-	r.clock.add(time.Minute)
-	r.book.put(session("s1", wire.PhaseWorking, r.clock.now(), cwd))
+	r.Clock.Add(time.Minute)
+	r.Book.Put(reviewtest.Session("s1", wire.PhaseWorking, r.Clock.Now(), cwd))
 	s := list(t, r)[0]
 	if s.State != wire.ReviewWaiting || !s.Approval.Stale || s.Approval.StaleBy != wire.ApprovalStaleWorked {
 		t.Fatalf("%s %+v", s.State, s.Approval)
 	}
-	r.clock.add(time.Minute)
-	r.book.put(session("s1", wire.PhaseWaiting, r.clock.now(), cwd))
+	r.Clock.Add(time.Minute)
+	r.Book.Put(reviewtest.Session("s1", wire.PhaseWaiting, r.Clock.Now(), cwd))
 	if a := approvalOfList(t, r); !a.Stale || a.StaleBy != wire.ApprovalStaleWorked {
 		t.Fatalf("%+v", a)
 	}
 	// The session ends and the daemon restarts: the latch was saved.
-	r.book.mu.Lock()
-	r.book.sessions = nil
-	r.book.mu.Unlock()
-	r.Engine = r.engine(w.root)
+	r.Book.Clear()
+	r.Engine = r.engine(w.Root)
 	if a := approvalOfList(t, r); !a.Stale || a.StaleBy != wire.ApprovalStaleWorked {
 		t.Fatalf("%+v", a)
 	}
@@ -150,11 +150,11 @@ func TestShortTurnIsLatchedByMoved(t *testing.T) {
 	_, r, g := approved(t)
 	cwd := filepath.Join(g, "app")
 	ctx := context.Background()
-	r.clock.add(time.Minute)
-	r.book.put(session("s1", wire.PhaseWorking, r.clock.now(), cwd))
+	r.Clock.Add(time.Minute)
+	r.Book.Put(reviewtest.Session("s1", wire.PhaseWorking, r.Clock.Now(), cwd))
 	r.moved(ctx, "s1")
-	r.clock.add(time.Second)
-	r.book.put(session("s1", wire.PhaseWaiting, r.clock.now(), cwd))
+	r.Clock.Add(time.Second)
+	r.Book.Put(reviewtest.Session("s1", wire.PhaseWaiting, r.Clock.Now(), cwd))
 	if a := approvalOfList(t, r); !a.Stale || a.StaleBy != wire.ApprovalStaleWorked {
 		t.Fatalf("%+v", a)
 	}
@@ -165,18 +165,18 @@ func TestReasonChangeWhileWaitingIsNotStale(t *testing.T) {
 	_, r, g := approved(t)
 	cwd := filepath.Join(g, "app")
 	ctx := context.Background()
-	r.clock.add(time.Minute)
-	other := session("s1", wire.PhaseWaiting, r.clock.now(), cwd)
+	r.Clock.Add(time.Minute)
+	other := reviewtest.Session("s1", wire.PhaseWaiting, r.Clock.Now(), cwd)
 	other.Reason = wire.ReasonInterrupted
-	r.book.put(other)
+	r.Book.Put(other)
 	r.moved(ctx, "s1")
 	if a := approvalOfList(t, r); a.Stale {
 		t.Fatalf("%+v", a)
 	}
-	r.clock.add(time.Minute)
-	q := session("s1", wire.PhaseWaiting, r.clock.now(), cwd)
+	r.Clock.Add(time.Minute)
+	q := reviewtest.Session("s1", wire.PhaseWaiting, r.Clock.Now(), cwd)
 	q.Reason = wire.ReasonQuestion
-	r.book.put(q)
+	r.Book.Put(q)
 	r.moved(ctx, "s1")
 	if a := approvalOfList(t, r); a.Stale {
 		t.Fatalf("%+v", a)
@@ -188,14 +188,14 @@ func TestDaemonRestartIsNotStale(t *testing.T) {
 	w, r, g := approved(t)
 	cwd := filepath.Join(g, "app")
 	ctx := context.Background()
-	r.clock.add(time.Minute)
-	r.Engine = r.engine(w.root)
-	r.book.put(session("s1", wire.PhaseWaiting, r.clock.now(), cwd))
+	r.Clock.Add(time.Minute)
+	r.Engine = r.engine(w.Root)
+	r.Book.Put(reviewtest.Session("s1", wire.PhaseWaiting, r.Clock.Now(), cwd))
 	r.moved(ctx, "s1")
 	if a := approvalOfList(t, r); a.Stale {
 		t.Fatalf("%+v", a)
 	}
-	r.book.put(session("s2", wire.PhaseStarting, r.clock.now(), cwd))
+	r.Book.Put(reviewtest.Session("s2", wire.PhaseStarting, r.Clock.Now(), cwd))
 	r.moved(ctx, "s2")
 	if a := approvalOfList(t, r); a.Stale {
 		t.Fatalf("%+v", a)
@@ -205,13 +205,13 @@ func TestDaemonRestartIsNotStale(t *testing.T) {
 func TestNewCommitAfterApprovalIsStale(t *testing.T) {
 	t.Parallel()
 	w, r, g := approved(t)
-	w.commit(filepath.Join(g, "app"), "More", map[string]string{"more.go": "package lib\n"})
+	w.Commit(filepath.Join(g, "app"), "More", map[string]string{"more.go": "package lib\n"})
 	if a := approvalOfList(t, r); !a.Stale || a.StaleBy != wire.ApprovalStaleHeads {
 		t.Fatalf("%+v", a)
 	}
 
 	w2, r2, g2 := approved(t)
-	w2.write(filepath.Join(g2, "app", "new.txt"), "x\n")
+	w2.Write(filepath.Join(g2, "app", "new.txt"), "x\n")
 	// The list cache does not watch untracked files. A live read of the detail does.
 	d, _ := r2.Get(context.Background(), "APP-1", "", Fold{})
 	if a := d.Summary.Approval; !a.Stale || a.StaleBy != wire.ApprovalStaleHeads {
@@ -222,7 +222,7 @@ func TestNewCommitAfterApprovalIsStale(t *testing.T) {
 func TestHandOffAfterApprovalIsStale(t *testing.T) {
 	t.Parallel()
 	_, r, _ := approved(t)
-	r.clock.add(time.Minute)
+	r.Clock.Add(time.Minute)
 	if _, err := r.Ready(context.Background(), "APP-1", wire.ReviewReady{}); err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ func TestRequestChangesEndsTheApproval(t *testing.T) {
 	_, r, _ := approved(t)
 	ctx := context.Background()
 	r.AddComment(ctx, "APP-1", wire.CommentDraft{Anchor: wire.Anchor{Repo: "app", Path: "n.go", Line: 3}, Text: "One."})
-	r.clock.add(sendWait)
+	r.Clock.Add(sendWait)
 	if _, err := r.Submit(ctx, "APP-1", wire.SubmitReview{Verdict: wire.VerdictRequestChanges}); err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestUnapprove(t *testing.T) {
 	if len(d.Rounds) != 1 || d.Rounds[0].Verdict != wire.VerdictApprove {
 		t.Fatalf("%+v", d.Rounds)
 	}
-	row, ok := r.row(wire.KindReviewUnapproved)
+	row, ok := r.Row(wire.KindReviewUnapproved)
 	if !ok || row.ID != "review:code:APP-1:1:unapprove" || row.ActorType != wire.ActorHuman || string(row.Payload) != `{"kind":"code","round":1}` {
 		t.Fatalf("%+v", row)
 	}
@@ -278,7 +278,7 @@ func TestUnapprove(t *testing.T) {
 func TestUnapproveStaleAndMerged(t *testing.T) {
 	t.Parallel()
 	w, r, g := approved(t)
-	w.commit(filepath.Join(g, "app"), "More", map[string]string{"more.go": "package lib\n"})
+	w.Commit(filepath.Join(g, "app"), "More", map[string]string{"more.go": "package lib\n"})
 	if a := approvalOfList(t, r); !a.Stale {
 		t.Fatalf("%+v", a)
 	}
@@ -307,8 +307,8 @@ func TestSessionMoveNotifies(t *testing.T) {
 		return n
 	}
 	before := changed()
-	r.clock.add(time.Minute)
-	r.book.put(session("s1", wire.PhaseWorking, r.clock.now(), cwd))
+	r.Clock.Add(time.Minute)
+	r.Book.Put(reviewtest.Session("s1", wire.PhaseWorking, r.Clock.Now(), cwd))
 	r.moved(ctx, "s1")
 	if n := changed(); n != before+1 {
 		t.Fatal(n, before)
@@ -317,8 +317,8 @@ func TestSessionMoveNotifies(t *testing.T) {
 	if n := changed(); n != before+1 {
 		t.Fatal("a move with no change notifies", n)
 	}
-	r.clock.add(time.Minute)
-	r.book.put(session("s1", wire.PhaseWaiting, r.clock.now(), cwd))
+	r.Clock.Add(time.Minute)
+	r.Book.Put(reviewtest.Session("s1", wire.PhaseWaiting, r.Clock.Now(), cwd))
 	r.moved(ctx, "s1")
 	if n := changed(); n != before+2 {
 		t.Fatal(n, before)
@@ -329,9 +329,9 @@ func TestMovedFindsSessionByStartKey(t *testing.T) {
 	t.Parallel()
 	_, r, _ := codeRig(t)
 	ctx := context.Background()
-	s := session("k1", wire.PhaseWorking, r.clock.now(), os.TempDir())
+	s := reviewtest.Session("k1", wire.PhaseWorking, r.Clock.Now(), os.TempDir())
 	s.Key = "work:APP-1"
-	r.book.put(s)
+	r.Book.Put(s)
 	r.moved(ctx, "k1")
 	if ev := r.events; len(ev) != 1 || ev[0].Key != "APP-1" || ev[0].Kind != wire.ReviewCode {
 		t.Fatalf("%+v", ev)

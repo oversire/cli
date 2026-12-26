@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/code/review/reviewtest"
+
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -17,12 +19,12 @@ import (
 
 func TestOneRepo(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	w.repo("app")
-	g := w.group("app-1", "app")
-	w.commit(filepath.Join(g, "app"), "Add the store", map[string]string{"store.go": "package lib\n\nfunc Store() {}\n"})
-	w.commit(filepath.Join(g, "app"), "Use the store\n\nItem: APP-2", map[string]string{"lib.go": "package lib\n\nfunc A() { Store() }\n"})
-	r := newRig(t, w.root)
+	w := reviewtest.NewWS(t)
+	w.Repo("app")
+	g := w.Group("app-1", "app")
+	w.Commit(filepath.Join(g, "app"), "Add the store", map[string]string{"store.go": "package lib\n\nfunc Store() {}\n"})
+	w.Commit(filepath.Join(g, "app"), "Use the store\n\nItem: APP-2", map[string]string{"lib.go": "package lib\n\nfunc A() { Store() }\n"})
+	r := newRig(t, w.Root)
 	ctx := context.Background()
 
 	page, err := r.List(ctx, "", Fold{})
@@ -33,7 +35,7 @@ func TestOneRepo(t *testing.T) {
 		t.Fatalf("%+v", page.Reviews)
 	}
 	s := page.Reviews[0]
-	if s.Key != "APP-1" || s.Kind != wire.ReviewCode || s.State != wire.ReviewReadyState || s.Group != ".wt/app-1" || s.Root != w.root || s.Machine != "mbp" {
+	if s.Key != "APP-1" || s.Kind != wire.ReviewCode || s.State != wire.ReviewReadyState || s.Group != ".wt/app-1" || s.Root != w.Root || s.Machine != "mbp" {
 		t.Fatalf("%+v", s)
 	}
 	if s.Title != "Add the store" || !slices.Equal(s.Subitems, []string{"APP-2"}) || s.Session.State != wire.ReviewSessionNone {
@@ -72,20 +74,20 @@ func TestOneRepo(t *testing.T) {
 
 func TestThreeReposWithLink(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
+	w := reviewtest.NewWS(t)
 	for _, n := range []string{"cli", "cloud", "oversire"} {
-		w.repo(n)
+		w.Repo(n)
 	}
-	w.write(filepath.Join(w.root, "CLAUDE.md"), "rules\n")
-	g := w.group("os-5", "cli", "cloud", "oversire")
+	w.Write(filepath.Join(w.Root, "CLAUDE.md"), "rules\n")
+	g := w.Group("os-5", "cli", "cloud", "oversire")
 	if err := os.Symlink("../../CLAUDE.md", filepath.Join(g, "CLAUDE.md")); err != nil {
 		t.Fatal(err)
 	}
-	w.commit(filepath.Join(g, "cli"), "CLI part", map[string]string{"c.go": "package c\n"})
-	w.commit(filepath.Join(g, "oversire"), "App part", map[string]string{"a.swift": "let a = 1\n"})
-	r := newRig(t, w.root)
+	w.Commit(filepath.Join(g, "cli"), "CLI part", map[string]string{"c.go": "package c\n"})
+	w.Commit(filepath.Join(g, "oversire"), "App part", map[string]string{"a.swift": "let a = 1\n"})
+	r := newRig(t, w.Root)
 
-	gr, ok := findGroup([]string{w.root}, "OS-5")
+	gr, ok := findGroup([]string{w.Root}, "OS-5")
 	if !ok || !slices.Equal(gr.Links, []string{"CLAUDE.md"}) || len(gr.Repos) != 3 {
 		t.Fatalf("%+v", gr)
 	}
@@ -112,12 +114,12 @@ func TestThreeReposWithLink(t *testing.T) {
 
 func TestBaseMoved(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	app := w.repo("app")
-	g := w.group("app-1", "app")
-	w.commit(filepath.Join(g, "app"), "Work", map[string]string{"new.go": "package lib\n"})
-	w.commit(app, "Other work", map[string]string{"other.go": "package lib\n"})
-	r := newRig(t, w.root)
+	w := reviewtest.NewWS(t)
+	app := w.Repo("app")
+	g := w.Group("app-1", "app")
+	w.Commit(filepath.Join(g, "app"), "Work", map[string]string{"new.go": "package lib\n"})
+	w.Commit(app, "Other work", map[string]string{"other.go": "package lib\n"})
+	r := newRig(t, w.Root)
 	s := list(t, r)[0]
 	if s.Repos[0].Behind != 1 || s.Repos[0].Ahead != 1 || s.Repos[0].Merge != wire.MergeRebase || s.State != wire.ReviewReadyState {
 		t.Fatalf("%+v", s.Repos[0])
@@ -131,12 +133,12 @@ func TestBaseMoved(t *testing.T) {
 
 func TestConflictState(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	app := w.repo("app")
-	g := w.group("app-1", "app")
-	w.commit(filepath.Join(g, "app"), "Mine", map[string]string{"lib.go": "package lib\n\nfunc Mine() {}\n"})
-	w.commit(app, "Theirs", map[string]string{"lib.go": "package lib\n\nfunc Theirs() {}\n"})
-	r := newRig(t, w.root)
+	w := reviewtest.NewWS(t)
+	app := w.Repo("app")
+	g := w.Group("app-1", "app")
+	w.Commit(filepath.Join(g, "app"), "Mine", map[string]string{"lib.go": "package lib\n\nfunc Mine() {}\n"})
+	w.Commit(app, "Theirs", map[string]string{"lib.go": "package lib\n\nfunc Theirs() {}\n"})
+	r := newRig(t, w.Root)
 	s := list(t, r)[0]
 	if s.Repos[0].Merge != wire.MergeConflict || !slices.Equal(s.Repos[0].ConflictFiles, []string{"lib.go"}) {
 		t.Fatalf("%+v", s.Repos[0])
@@ -145,12 +147,12 @@ func TestConflictState(t *testing.T) {
 
 func TestUntrackedAndDirty(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	w.repo("app")
-	g := w.group("app-1", "app")
-	w.write(filepath.Join(g, "app", "notes.txt"), "one\ntwo\n")
-	w.write(filepath.Join(g, "app", "lib.go"), "package lib\n\nfunc A() { return }\n")
-	r := newRig(t, w.root)
+	w := reviewtest.NewWS(t)
+	w.Repo("app")
+	g := w.Group("app-1", "app")
+	w.Write(filepath.Join(g, "app", "notes.txt"), "one\ntwo\n")
+	w.Write(filepath.Join(g, "app", "lib.go"), "package lib\n\nfunc A() { return }\n")
+	r := newRig(t, w.Root)
 	s := list(t, r)[0]
 	if s.Repos[0].Ahead != 0 || !s.Repos[0].Dirty {
 		t.Fatalf("%+v", s.Repos[0])
@@ -170,13 +172,13 @@ func TestUntrackedAndDirty(t *testing.T) {
 
 func TestRenameAndBinary(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	w.repo("app")
-	g := w.group("app-1", "app")
+	w := reviewtest.NewWS(t)
+	w.Repo("app")
+	g := w.Group("app-1", "app")
 	wt := filepath.Join(g, "app")
-	w.git(wt, "mv", "lib.go", "core.go")
-	w.commit(wt, "Rename and add an image", map[string]string{"i.png": "PNG\x00\x01\x02"})
-	r := newRig(t, w.root)
+	w.Git(wt, "mv", "lib.go", "core.go")
+	w.Commit(wt, "Rename and add an image", map[string]string{"i.png": "PNG\x00\x01\x02"})
+	r := newRig(t, w.Root)
 	d, err := r.Get(context.Background(), "APP-1", "", Fold{})
 	if err != nil {
 		t.Fatal(err)
@@ -208,13 +210,13 @@ func TestRenameAndBinary(t *testing.T) {
 
 func TestEmptyGroupNotListed(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	w.repo("app")
-	w.group("app-1", "app")
-	if err := os.MkdirAll(filepath.Join(w.root, ".wt", "notes"), 0o755); err != nil {
+	w := reviewtest.NewWS(t)
+	w.Repo("app")
+	w.Group("app-1", "app")
+	if err := os.MkdirAll(filepath.Join(w.Root, ".wt", "notes"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	r := newRig(t, w.root)
+	r := newRig(t, w.Root)
 	if got := list(t, r); len(got) != 0 {
 		t.Fatalf("%+v", got)
 	}
@@ -222,7 +224,7 @@ func TestEmptyGroupNotListed(t *testing.T) {
 
 func TestLimitedSessionIsBusy(t *testing.T) {
 	r := newRig(t)
-	rs := r.Engine.reviewSession(wire.DaemonSession{ID: "s1", State: wire.PhaseLimited, StateSince: r.clock.now()}, time.Time{})
+	rs := r.Engine.reviewSession(wire.DaemonSession{ID: "s1", State: wire.PhaseLimited, StateSince: r.Clock.Now()}, time.Time{})
 	if rs.State != wire.ReviewSessionWorking {
 		t.Fatalf("%+v", rs)
 	}
@@ -230,33 +232,31 @@ func TestLimitedSessionIsBusy(t *testing.T) {
 
 func TestSessionLookup(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	w.repo("app")
-	g := w.group("app-1", "app")
-	w.commit(filepath.Join(g, "app"), "Work", map[string]string{"n.go": "package lib\n"})
-	r := newRig(t, w.root)
-	now := r.clock.now()
-	r.book.put(wire.DaemonSession{ID: "other", Runtime: wire.RuntimeOrca, Harness: "claude", Cwd: w.root, State: wire.PhaseWorking, StateSince: now})
-	r.book.put(wire.DaemonSession{ID: "s1", Runtime: wire.RuntimeOrca, Harness: "claude", Terminal: "t1", Cwd: filepath.Join(g, "app"), Model: "opus",
+	w := reviewtest.NewWS(t)
+	w.Repo("app")
+	g := w.Group("app-1", "app")
+	w.Commit(filepath.Join(g, "app"), "Work", map[string]string{"n.go": "package lib\n"})
+	r := newRig(t, w.Root)
+	now := r.Clock.Now()
+	r.Book.Put(wire.DaemonSession{ID: "other", Runtime: wire.RuntimeOrca, Harness: "claude", Cwd: w.Root, State: wire.PhaseWorking, StateSince: now})
+	r.Book.Put(wire.DaemonSession{ID: "s1", Runtime: wire.RuntimeOrca, Harness: "claude", Terminal: "t1", Cwd: filepath.Join(g, "app"), Model: "opus",
 		State: wire.PhaseWorking, StateSince: now})
 	s := list(t, r)[0]
 	if s.State != wire.ReviewWaiting || s.Session.ID != "s1" || s.Session.State != wire.ReviewSessionWorking {
 		t.Fatalf("%+v %+v", s, s.Session)
 	}
-	r.book.put(wire.DaemonSession{ID: "s1", Runtime: wire.RuntimeOrca, Harness: "claude", Cwd: filepath.Join(g, "app"),
+	r.Book.Put(wire.DaemonSession{ID: "s1", Runtime: wire.RuntimeOrca, Harness: "claude", Cwd: filepath.Join(g, "app"),
 		State: wire.PhaseWaiting, Reason: wire.ReasonTurnEnd, StateSince: now})
 	if s := list(t, r)[0]; s.State != wire.ReviewReadyState || s.Session.State != wire.ReviewSessionIdle || !s.Session.CanSend {
 		t.Fatalf("%+v", s.Session)
 	}
-	r.book.put(wire.DaemonSession{ID: "s1", Runtime: wire.RuntimeOrca, Harness: "claude", Cwd: filepath.Join(g, "app"),
+	r.Book.Put(wire.DaemonSession{ID: "s1", Runtime: wire.RuntimeOrca, Harness: "claude", Cwd: filepath.Join(g, "app"),
 		State: wire.PhaseWaiting, Reason: wire.ReasonQuestion, StateSince: now})
 	if s := list(t, r)[0]; s.Session.State != wire.ReviewSessionWorking {
 		t.Fatalf("%+v", s.Session)
 	}
 	// The session goes from the book: the review knows it ended and keeps its agent.
-	r.book.mu.Lock()
-	r.book.sessions = nil
-	r.book.mu.Unlock()
+	r.Book.Clear()
 	if s := list(t, r)[0]; s.Session.State != wire.ReviewSessionEnded || s.Session.ID != "s1" {
 		t.Fatalf("%+v", s.Session)
 	}
@@ -268,11 +268,11 @@ func TestSessionLookup(t *testing.T) {
 	}
 
 	// A plan session by its start key.
-	r.book.put(wire.DaemonSession{ID: "p1", Runtime: wire.RuntimeOversire, Harness: "codex", Key: "plan:APP-1", State: wire.PhaseWorking, StateSince: now})
+	r.Book.Put(wire.DaemonSession{ID: "p1", Runtime: wire.RuntimeOversire, Harness: "codex", Key: "plan:APP-1", State: wire.PhaseWorking, StateSince: now})
 	if _, rs := r.sessionOf(wire.ReviewPlan, "APP-1", ""); rs.ID != "p1" || rs.State != wire.ReviewSessionWorking {
 		t.Fatalf("%+v", rs)
 	}
-	r.book.put(wire.DaemonSession{ID: "p1", Runtime: wire.RuntimeOversire, Harness: "codex", Key: "plan:APP-1", State: wire.PhaseDone, StateSince: now})
+	r.Book.Put(wire.DaemonSession{ID: "p1", Runtime: wire.RuntimeOversire, Harness: "codex", Key: "plan:APP-1", State: wire.PhaseDone, StateSince: now})
 	if _, rs := r.sessionOf(wire.ReviewPlan, "APP-1", ""); rs.State != wire.ReviewSessionEnded || rs.CanSend {
 		t.Fatalf("%+v", rs)
 	}
@@ -287,8 +287,8 @@ func TestPlanReviewFindsASessionOfManyItems(t *testing.T) {
 	for _, key := range []string{"CAR-1", "CAR-2", "CAR-3"} {
 		r.PutPlan(key, wire.PlanDoc{Root: root, Blocks: []wire.PlanBlock{{ID: "goal", Heading: "Goal", Markdown: "x"}}})
 	}
-	r.book.put(wire.DaemonSession{ID: "p1", Runtime: wire.RuntimeOversire, Harness: "claude", Key: "plan:CAR-1+CAR-2", Cwd: root,
-		State: wire.PhaseWaiting, Reason: wire.ReasonTurnEnd, StateSince: r.clock.now()})
+	r.Book.Put(wire.DaemonSession{ID: "p1", Runtime: wire.RuntimeOversire, Harness: "claude", Key: "plan:CAR-1+CAR-2", Cwd: root,
+		State: wire.PhaseWaiting, Reason: wire.ReasonTurnEnd, StateSince: r.Clock.Now()})
 	for _, key := range []string{"CAR-2", "CAR-1"} {
 		r.AddComment(ctx, key, wire.CommentDraft{Anchor: wire.Anchor{Block: "goal"}, Text: "Say why."})
 		round, err := r.Submit(ctx, key, wire.SubmitReview{Kind: wire.ReviewPlan, Verdict: wire.VerdictRequestChanges})
@@ -299,21 +299,21 @@ func TestPlanReviewFindsASessionOfManyItems(t *testing.T) {
 	// A key that the shared session does not hold gets its own session.
 	r.AddComment(ctx, "CAR-3", wire.CommentDraft{Anchor: wire.Anchor{Block: "goal"}, Text: "Say who."})
 	round, _ := r.Submit(ctx, "CAR-3", wire.SubmitReview{Kind: wire.ReviewPlan, Verdict: wire.VerdictRequestChanges, Launch: &wire.AgentLaunch{CLI: "claude"}})
-	if round.Delivery != wire.DeliveryNewSession || round.Error != "" || len(r.launch.reqs) != 1 || r.launch.reqs[0].Key != "plan:CAR-3" {
-		t.Fatalf("%+v %+v", round, r.launch.reqs)
+	if round.Delivery != wire.DeliveryNewSession || round.Error != "" || len(r.Launch.Reqs) != 1 || r.Launch.Reqs[0].Key != "plan:CAR-3" {
+		t.Fatalf("%+v %+v", round, r.Launch.Reqs)
 	}
 }
 
 func TestPlanReviewPrefersTheNewestSession(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
-	now := r.clock.now()
-	r.book.put(wire.DaemonSession{ID: "shared", Runtime: wire.RuntimeOversire, Harness: "claude", Key: "plan:CAR-1+CAR-2", State: wire.PhaseWorking, StateSince: now})
+	now := r.Clock.Now()
+	r.Book.Put(wire.DaemonSession{ID: "shared", Runtime: wire.RuntimeOversire, Harness: "claude", Key: "plan:CAR-1+CAR-2", State: wire.PhaseWorking, StateSince: now})
 	if _, rs := r.sessionOf(wire.ReviewPlan, "CAR-2", ""); rs.ID != "shared" || rs.State != wire.ReviewSessionWorking {
 		t.Fatalf("%+v", rs)
 	}
 	// A one-item plan session that is newer wins.
-	r.book.put(wire.DaemonSession{ID: "p2", Runtime: wire.RuntimeOrca, Harness: "claude", Key: "plan:CAR-2", State: wire.PhaseWaiting, StateSince: now})
+	r.Book.Put(wire.DaemonSession{ID: "p2", Runtime: wire.RuntimeOrca, Harness: "claude", Key: "plan:CAR-2", State: wire.PhaseWaiting, StateSince: now})
 	if _, rs := r.sessionOf(wire.ReviewPlan, "CAR-2", ""); rs.ID != "p2" || rs.State != wire.ReviewSessionIdle {
 		t.Fatalf("%+v", rs)
 	}
@@ -349,11 +349,11 @@ func numbered(n int, change map[int]string) string {
 
 func TestFullDiff(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	w.commit(w.repo("app"), "Add the file", map[string]string{"big.txt": numbered(100, nil)})
-	g := w.group("app-1", "app")
-	w.commit(filepath.Join(g, "app"), "Change two lines", map[string]string{"big.txt": numbered(100, map[int]string{10: "ten", 90: "ninety"})})
-	r := newRig(t, w.root)
+	w := reviewtest.NewWS(t)
+	w.Commit(w.Repo("app"), "Add the file", map[string]string{"big.txt": numbered(100, nil)})
+	g := w.Group("app-1", "app")
+	w.Commit(filepath.Join(g, "app"), "Change two lines", map[string]string{"big.txt": numbered(100, map[int]string{10: "ten", 90: "ninety"})})
+	r := newRig(t, w.Root)
 	ctx := context.Background()
 
 	fd, err := r.Diff(ctx, "APP-1", "app", "big.txt", true)
@@ -374,12 +374,12 @@ func TestFullDiff(t *testing.T) {
 
 func TestFullDiffOfAnUntrackedFile(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	w.repo("app")
-	g := w.group("app-1", "app")
-	w.commit(filepath.Join(g, "app"), "Touch", map[string]string{"lib.go": "package lib\n\nfunc B() {}\n"})
-	w.write(filepath.Join(g, "app", "new.txt"), numbered(50, nil))
-	r := newRig(t, w.root)
+	w := reviewtest.NewWS(t)
+	w.Repo("app")
+	g := w.Group("app-1", "app")
+	w.Commit(filepath.Join(g, "app"), "Touch", map[string]string{"lib.go": "package lib\n\nfunc B() {}\n"})
+	w.Write(filepath.Join(g, "app", "new.txt"), numbered(50, nil))
+	r := newRig(t, w.Root)
 
 	fd, err := r.Diff(context.Background(), "APP-1", "app", "new.txt", true)
 	if err != nil {
@@ -392,12 +392,12 @@ func TestFullDiffOfAnUntrackedFile(t *testing.T) {
 
 func TestFullDiffOfALongFileFallsBack(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
+	w := reviewtest.NewWS(t)
 	n := MaxFullDiffLines + 1
-	w.commit(w.repo("app"), "Add the file", map[string]string{"long.txt": numbered(n, nil)})
-	g := w.group("app-1", "app")
-	w.commit(filepath.Join(g, "app"), "Change two lines", map[string]string{"long.txt": numbered(n, map[int]string{10: "ten", 20000: "end"})})
-	r := newRig(t, w.root)
+	w.Commit(w.Repo("app"), "Add the file", map[string]string{"long.txt": numbered(n, nil)})
+	g := w.Group("app-1", "app")
+	w.Commit(filepath.Join(g, "app"), "Change two lines", map[string]string{"long.txt": numbered(n, map[int]string{10: "ten", 20000: "end"})})
+	r := newRig(t, w.Root)
 
 	fd, err := r.Diff(context.Background(), "APP-1", "app", "long.txt", true)
 	if err != nil {
@@ -410,25 +410,25 @@ func TestFullDiffOfALongFileFallsBack(t *testing.T) {
 
 func TestGroupRepos(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	w.repo("app")
-	g := w.group("app-1", "app")
-	w.commit(filepath.Join(g, "app"), "Add N", map[string]string{"n.go": "package lib\n"})
+	w := reviewtest.NewWS(t)
+	w.Repo("app")
+	g := w.Group("app-1", "app")
+	w.Commit(filepath.Join(g, "app"), "Add N", map[string]string{"n.go": "package lib\n"})
 	gt := NewGit(proc.Local{})
-	repos, ok, err := gt.GroupRepos(context.Background(), w.root, "APP-1")
+	repos, ok, err := gt.GroupRepos(context.Background(), w.Root, "APP-1")
 	if err != nil || !ok || len(repos) != 1 || repos[0].Ahead != 1 {
 		t.Fatalf("%+v %v %v", repos, ok, err)
 	}
-	if _, ok, err := gt.GroupRepos(context.Background(), w.root, "APP-2"); ok || err != nil {
+	if _, ok, err := gt.GroupRepos(context.Background(), w.Root, "APP-2"); ok || err != nil {
 		t.Fatal(ok, err)
 	}
 }
 
 func TestEngineFolders(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	root1 := w.repo("a")
-	root2 := w.repo("b")
+	w := reviewtest.NewWS(t)
+	root1 := w.Repo("a")
+	root2 := w.Repo("b")
 	out := filepath.Join(t.TempDir(), "outside")
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		t.Fatal(err)
@@ -441,12 +441,12 @@ func TestEngineFolders(t *testing.T) {
 	if err := os.MkdirAll(inside, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	parent := bound("P-1", w.root, "elsewhere")
+	parent := reviewtest.Bound("P-1", w.Root, "elsewhere")
 	parent.Mode = wire.WorktreeParent
-	r := boundRig(t, fakeBindings{
-		"X-1": bound("X-1", w.root, ".wt/x-1"),
-		"X-2": bound("X-2", w.root, realOut),
-		"X-3": bound("X-3", root1, "elsewhere"),
+	r := boundRig(t, reviewtest.Bindings{
+		"X-1": reviewtest.Bound("X-1", w.Root, ".wt/x-1"),
+		"X-2": reviewtest.Bound("X-2", w.Root, realOut),
+		"X-3": reviewtest.Bound("X-3", root1, "elsewhere"),
 		"P-1": parent,
 	}, root1, root2)
 	got := r.Folders(context.Background())
@@ -459,11 +459,11 @@ func TestEngineFolders(t *testing.T) {
 
 func TestRepoPath(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	w.repo("app")
-	g := w.group("app-1", "app")
-	w.commit(filepath.Join(g, "app"), "Work", map[string]string{"n.go": "package lib\n"})
-	r := newRig(t, w.root)
+	w := reviewtest.NewWS(t)
+	w.Repo("app")
+	g := w.Group("app-1", "app")
+	w.Commit(filepath.Join(g, "app"), "Work", map[string]string{"n.go": "package lib\n"})
+	r := newRig(t, w.Root)
 	page := list(t, r)
 	if len(page) != 1 || len(page[0].Repos) != 1 {
 		t.Fatalf("%+v", page)
@@ -473,12 +473,12 @@ func TestRepoPath(t *testing.T) {
 	}
 
 	// A single group gives the group folder.
-	w2 := newWS(t)
-	app2 := w2.repo("app")
+	w2 := reviewtest.NewWS(t)
+	app2 := w2.Repo("app")
 	dir := filepath.Join(t.TempDir(), "quick-fix")
-	w2.git(app2, "worktree", "add", "-q", "-b", "quick-fix", dir, "main")
-	w2.commit(dir, "Fix", map[string]string{"n.go": "package lib\n"})
-	r2 := boundRig(t, fakeBindings{"X-2": bound("X-2", w2.root, dir)}, w2.root)
+	w2.Git(app2, "worktree", "add", "-q", "-b", "quick-fix", dir, "main")
+	w2.Commit(dir, "Fix", map[string]string{"n.go": "package lib\n"})
+	r2 := boundRig(t, reviewtest.Bindings{"X-2": reviewtest.Bound("X-2", w2.Root, dir)}, w2.Root)
 	page2 := list(t, r2)
 	if len(page2) != 1 || len(page2[0].Repos) != 1 || page2[0].Repos[0].Path != dir {
 		t.Fatalf("%+v", page2)

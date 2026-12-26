@@ -11,18 +11,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/code/review/reviewtest"
+
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
 // codeRig is a group app-1 with one commit that adds n.go, and a rig on its root.
-func codeRig(t *testing.T) (*ws, *rig, string) {
+func codeRig(t *testing.T) (*reviewtest.WS, *rig, string) {
 	t.Helper()
-	w := newWS(t)
-	w.repo("app")
-	g := w.group("app-1", "app")
-	w.commit(filepath.Join(g, "app"), "Work", map[string]string{"n.go": "package lib\n\nfunc N() {}\n\nfunc M() {}\n", "lib.go": "package lib\n\nfunc A() { N() }\n"})
-	return w, newRig(t, w.root), g
+	w, g := reviewtest.CodeWS(t)
+	return w, newRig(t, w.Root), g
 }
 
 func TestCommentRules(t *testing.T) {
@@ -92,12 +91,12 @@ func TestCommentRules(t *testing.T) {
 
 func TestReadyConflict(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	app := w.repo("app")
-	g := w.group("app-1", "app")
-	w.commit(filepath.Join(g, "app"), "Mine", map[string]string{"lib.go": "package lib\n\nfunc Mine() {}\n"})
-	w.commit(app, "Theirs", map[string]string{"lib.go": "package lib\n\nfunc Theirs() {}\n"})
-	r := newRig(t, w.root)
+	w := reviewtest.NewWS(t)
+	app := w.Repo("app")
+	g := w.Group("app-1", "app")
+	w.Commit(filepath.Join(g, "app"), "Mine", map[string]string{"lib.go": "package lib\n\nfunc Mine() {}\n"})
+	w.Commit(app, "Theirs", map[string]string{"lib.go": "package lib\n\nfunc Theirs() {}\n"})
+	r := newRig(t, w.Root)
 	if s := list(t, r)[0]; s.State != wire.ReviewReadyState {
 		t.Fatal(s.State)
 	}
@@ -153,7 +152,7 @@ func TestPlan(t *testing.T) {
 	if err != nil || s.Kind != wire.ReviewPlan || s.Title != "Plan" || s.Root != root || !slices.Equal(s.Subitems, []string{"APP-2"}) {
 		t.Fatalf("%v %+v", err, s)
 	}
-	if row, ok := r.row(wire.KindReviewReady); !ok || row.Summary != "Plan ready for review: Two blocks." || row.ActorType != wire.ActorAgent || row.Item != "APP-1" {
+	if row, ok := r.Row(wire.KindReviewReady); !ok || row.Summary != "Plan ready for review: Two blocks." || row.ActorType != wire.ActorAgent || row.Item != "APP-1" {
 		t.Fatalf("%+v", row)
 	}
 	// A key with only a plan is a plan review without the kind.
@@ -179,7 +178,7 @@ func TestPlan(t *testing.T) {
 	if page, _ = r.List(ctx, "", Fold{}); len(page.Reviews) != 0 {
 		t.Fatal(page.Reviews)
 	}
-	r.clock.add(time.Minute)
+	r.Clock.Add(time.Minute)
 	r.PutPlan("APP-1", p)
 	if page, _ = r.List(ctx, "", Fold{}); len(page.Reviews) != 1 {
 		t.Fatal(page.Reviews)
@@ -188,15 +187,15 @@ func TestPlan(t *testing.T) {
 
 func TestStoreKeepsReviews(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	w.repo("app")
-	g := w.group("app-1", "app")
-	w.commit(filepath.Join(g, "app"), "Work", map[string]string{"n.go": "package lib\n\nfunc N() {}\n"})
+	w := reviewtest.NewWS(t)
+	w.Repo("app")
+	g := w.Group("app-1", "app")
+	w.Commit(filepath.Join(g, "app"), "Work", map[string]string{"n.go": "package lib\n\nfunc N() {}\n"})
 	other := t.TempDir()
 	r := newRig(t)
 	ctx := context.Background()
 	// The root comes only from the hand-off.
-	if _, err := r.Ready(ctx, "APP-1", wire.ReviewReady{Root: w.root, Note: "One."}); err != nil {
+	if _, err := r.Ready(ctx, "APP-1", wire.ReviewReady{Root: w.Root, Note: "One."}); err != nil {
 		t.Fatal(err)
 	}
 	c, err := r.AddComment(ctx, "APP-1", wire.CommentDraft{Anchor: wire.Anchor{Repo: "app", Path: "n.go", Line: 3}, Text: "Name it."})
@@ -218,18 +217,18 @@ func TestStoreKeepsReviews(t *testing.T) {
 	if len(d.Comments) != 1 || d.Comments[0].ID != c.ID || !d.Files[0].Viewed || d.Summary.Note != "One." {
 		t.Fatalf("%+v", d)
 	}
-	if roots := r2.allRoots(ctx); !slices.Equal(roots, slices.Sorted(slices.Values([]string{other, w.root}))) {
+	if roots := r2.allRoots(ctx); !slices.Equal(roots, slices.Sorted(slices.Values([]string{other, w.Root}))) {
 		t.Fatal(roots)
 	}
 }
 
 func TestAChangeClearsTheViewedMark(t *testing.T) {
 	t.Parallel()
-	w := newWS(t)
-	w.repo("app")
-	g := w.group("app-2", "app")
-	w.commit(filepath.Join(g, "app"), "Work", map[string]string{"n.go": "package lib\n"})
-	r := newRig(t, w.root)
+	w := reviewtest.NewWS(t)
+	w.Repo("app")
+	g := w.Group("app-2", "app")
+	w.Commit(filepath.Join(g, "app"), "Work", map[string]string{"n.go": "package lib\n"})
+	r := newRig(t, w.Root)
 	ctx := context.Background()
 	if err := r.MarkViewed(ctx, "APP-2", wire.ViewedMark{Repo: "app", Path: "n.go", Viewed: true}); err != nil {
 		t.Fatal(err)
@@ -237,16 +236,16 @@ func TestAChangeClearsTheViewedMark(t *testing.T) {
 	if d, err := r.Get(ctx, "APP-2", "", Fold{}); err != nil || !d.Files[0].Viewed || d.Files[0].ViewedStale {
 		t.Fatalf("%+v %v", d.Files, err)
 	}
-	if _, ok := r.row(wire.KindReviewViewed); !ok {
+	if _, ok := r.Row(wire.KindReviewViewed); !ok {
 		t.Fatal("no review.viewed row")
 	}
 
-	w.write(filepath.Join(g, "app", "n.go"), "package lib\n\nfunc M() {}\n")
+	w.Write(filepath.Join(g, "app", "n.go"), "package lib\n\nfunc M() {}\n")
 	d, err := r.Get(ctx, "APP-2", "", Fold{})
 	if err != nil || d.Files[0].Viewed || !d.Files[0].ViewedStale {
 		t.Fatalf("%+v %v", d.Files, err)
 	}
-	if row, ok := r.row(wire.KindReviewUnviewed); !ok || row.ActorType != wire.ActorSystem {
+	if row, ok := r.Row(wire.KindReviewUnviewed); !ok || row.ActorType != wire.ActorSystem {
 		t.Fatalf("%+v", row)
 	}
 
@@ -271,18 +270,18 @@ func TestReadyStoresPRs(t *testing.T) {
 	t.Parallel()
 	w, r, g := codeRig(t)
 	ctx := context.Background()
-	head := w.git(filepath.Join(g, "app"), "rev-parse", "HEAD")
+	head := w.Git(filepath.Join(g, "app"), "rev-parse", "HEAD")
 	pr := prOf("app", "app-1/work", head, 7, wire.PROpen)
 	s, err := r.Ready(ctx, "APP-1", wire.ReviewReady{Note: "PR open.", Mode: wire.ReviewModePR, PRs: []wire.ReviewPR{pr}})
 	if err != nil || s.Mode != wire.ReviewModePR || !reflect.DeepEqual(s.PRs, []wire.ReviewPR{pr}) {
 		t.Fatalf("%v %+v", err, s)
 	}
 	// A new engine on the same store reads them again.
-	d, err := r.engine(w.root).Get(ctx, "APP-1", "", Fold{})
+	d, err := r.engine(w.Root).Get(ctx, "APP-1", "", Fold{})
 	if err != nil || d.Summary.Mode != wire.ReviewModePR || len(d.Summary.PRs) != 1 {
 		t.Fatalf("%v %+v", err, d.Summary)
 	}
-	row, ok := r.row(wire.KindReviewReady)
+	row, ok := r.Row(wire.KindReviewReady)
 	if !ok {
 		t.Fatal("no review.ready row")
 	}

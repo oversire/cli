@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/internal/code/review/reviewtest"
+
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -160,7 +162,7 @@ func TestRoutes(t *testing.T) {
 		}
 	}
 
-	r.book.put(session("s1", wire.PhaseWaiting, r.clock.now(), filepath.Join(g, "app")))
+	r.Book.Put(reviewtest.Session("s1", wire.PhaseWaiting, r.Clock.Now(), filepath.Join(g, "app")))
 	code, body = send(t, "POST", tailnet+"/v1/reviews/APP-1/submit", `{"verdict":"requestChanges","summary":"One thing."}`, app...)
 	if round := decodeAs[wire.ReviewRound](t, body); code != 200 || round.Delivery != wire.DeliverySent || round.Count != 1 {
 		t.Fatal(code, body)
@@ -179,12 +181,12 @@ func TestRoutes(t *testing.T) {
 	}
 
 	// A change in the primary checkout in a file of the branch fails the check: 409.
-	w.write(filepath.Join(w.root, "app", "lib.go"), "changed\n")
+	w.Write(filepath.Join(w.Root, "app", "lib.go"), "changed\n")
 	if code, body = send(t, "POST", tailnet+"/v1/reviews/APP-1/merge", `{"removeGroup":false}`, app...); code != 409 {
 		t.Fatal(code, body)
 	}
-	w.git(filepath.Join(w.root, "app"), "checkout", "-q", "lib.go")
-	r.clock.add(sendWait)
+	w.Git(filepath.Join(w.Root, "app"), "checkout", "-q", "lib.go")
+	r.Clock.Add(sendWait)
 	code, body = send(t, "POST", tailnet+"/v1/reviews/APP-1/merge", `{"removeGroup":true}`, app...)
 	if res := decodeAs[wire.MergeResult](t, body); code != 200 || !res.Merged || !res.Removed {
 		t.Fatal(code, body)
@@ -244,7 +246,7 @@ func TestUpdatePRRoute(t *testing.T) {
 	t.Parallel()
 	w, r, g := codeRig(t)
 	wt := filepath.Join(g, "app")
-	pr := prOf("app", w.git(wt, "branch", "--show-current"), w.git(wt, "rev-parse", "HEAD"), 7, wire.PROpen)
+	pr := prOf("app", w.Git(wt, "branch", "--show-current"), w.Git(wt, "rev-parse", "HEAD"), 7, wire.PROpen)
 	if _, err := r.Ready(context.Background(), "APP-1", wire.ReviewReady{Mode: wire.ReviewModePR, PRs: []wire.ReviewPR{pr}}); err != nil {
 		t.Fatal(err)
 	}
