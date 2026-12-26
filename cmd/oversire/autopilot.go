@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
@@ -68,6 +69,8 @@ const autopilotHelp = `  oversire autopilot [--project P] [--json]              
 `
 
 // autopilotPauseForms are the pause specs that the daemon accepts.
+//
+//nolint:gochecknoglobals // a constant table
 var autopilotPauseForms = []*regexp.Regexp{
 	regexp.MustCompile(`^([1-9]|[1-6][0-9]|7[0-2])h$`),
 	regexp.MustCompile(`^[1-7]d$`),
@@ -83,6 +86,17 @@ var (
 	autopilotAskWait = 10 * time.Minute
 )
 
+// autopilotCall is one `oversire autopilot` call: its word, its flags and its arguments.
+type autopilotCall struct {
+	sub, name                      string
+	f                              *appFlags
+	pos                            []string
+	given                          map[string]bool
+	slots                          int
+	epic, keys, plans, since, spec string
+	dryRun, all                    bool
+}
+
 // autopilot runs `oversire autopilot <on|off|pause|resume|skip|answer|agents|log>`. With no word it shows the state.
 func (c *cli) autopilot(ctx context.Context, args []string) error {
 	sub := ""
@@ -94,115 +108,153 @@ func (c *cli) autopilot(ctx context.Context, args []string) error {
 	default:
 		return &exitError{2, fmt.Errorf("unknown autopilot command %q\n%s", sub, autopilotUsage)}
 	}
-	name := "autopilot"
-	if sub != "" {
-		name += " " + sub
+	a, err := c.autopilotParse(sub, args)
+	if err != nil {
+		return err
 	}
-	f := c.newAppFlags(name)
-	var slots int
-	var epic, keys, plans, since string
-	var dryRun, all bool
-	f.fs.IntVar(&slots, "slots", 0, "the sessions of the project that run at a time, 1 to 4")
-	f.fs.StringVar(&epic, "epic", "", "the epic whose ready items autopilot takes: its id or key")
-	f.fs.StringVar(&keys, "keys", "", "the items that autopilot takes: a comma list of keys")
-	f.fs.StringVar(&plans, "plans", "", "what a plan that passes its review does: auto or review")
-	f.fs.StringVar(&since, "since", "", "today, Nh, Nd or YYYY-MM-DD")
-	f.fs.BoolVar(&dryRun, "dry-run", false, "print what on does, and change nothing")
-	f.fs.BoolVar(&all, "all", false, "all projects")
+	if err = a.checkFlags(); err == nil {
+		err = a.checkWords()
+	}
+	if err != nil {
+		return a.f.usage(autopilotUsage, err)
+	}
+	target := map[string]any{}
+	if sub != "skip" && !a.all {
+		if target, err = c.autopilotTarget(a.f); err != nil {
+			return a.f.usage(autopilotUsage, err)
+		}
+	}
+	return c.autopilotSend(ctx, a, target)
+}
+
+// autopilotParse reads the flags and the arguments of the call.
+func (c *cli) autopilotParse(sub string, args []string) (*autopilotCall, error) {
+	a := &autopilotCall{sub: sub, name: "autopilot", given: map[string]bool{}}
+	if sub != "" {
+		a.name += " " + sub
+	}
+	f := c.newAppFlags(a.name)
+	a.f = f
+	f.fs.IntVar(&a.slots, "slots", 0, "the sessions of the project that run at a time, 1 to 4")
+	f.fs.StringVar(&a.epic, "epic", "", "the epic whose ready items autopilot takes: its id or key")
+	f.fs.StringVar(&a.keys, "keys", "", "the items that autopilot takes: a comma list of keys")
+	f.fs.StringVar(&a.plans, "plans", "", "what a plan that passes its review does: auto or review")
+	f.fs.StringVar(&a.since, "since", "", "today, Nh, Nd or YYYY-MM-DD")
+	f.fs.BoolVar(&a.dryRun, "dry-run", false, "print what on does, and change nothing")
+	f.fs.BoolVar(&a.all, "all", false, "all projects")
 	pos, err := f.parse(args)
 	if err != nil {
-		return f.usage(autopilotUsage, err)
+		return nil, f.usage(autopilotUsage, err)
 	}
-	given := map[string]bool{}
-	f.fs.Visit(func(fl *flag.Flag) { given[fl.Name] = true })
+	a.pos = pos
+	f.fs.Visit(func(fl *flag.Flag) { a.given[fl.Name] = true })
+	return a, nil
+}
+
+// checkFlags refuses a flag that does not go with the word.
+func (a *autopilotCall) checkFlags() error {
 	uses := map[string]string{
 		"": "project all", "on": "project slots epic keys plans dry-run", "off": "project", "pause": "project all",
 		"resume": "project all", "answer": "project", "agents": "project", "log": "project since",
-	}[sub]
-	for fl := range given {
+	}[a.sub]
+	for fl := range a.given {
 		if !strings.Contains(" harness session json "+uses+" ", " "+fl+" ") {
-			return f.usage(autopilotUsage, fmt.Errorf("--%s does not go with %s", fl, name))
+			return fmt.Errorf("--%s does not go with %s", fl, a.name)
 		}
 	}
-	if all && *f.project != "" {
-		return f.usage(autopilotUsage, errors.New("--all does not go with --project"))
+	if a.all && *a.f.project != "" {
+		return errors.New("--all does not go with --project")
 	}
-	var spec string
-	switch sub {
+	return nil
+}
+
+// checkWords refuses an argument that does not go with the word, and reads the spec of pause.
+func (a *autopilotCall) checkWords() error {
+	switch a.sub {
 	case "", "on", "off", "resume", "log":
-		if len(pos) > 0 {
-			return f.usage(autopilotUsage, errors.New(name+" takes no argument"))
+		if len(a.pos) > 0 {
+			return errors.New(a.name + " takes no argument")
 		}
 	case "pause":
-		if spec, err = autopilotPauseSpec(pos); err != nil {
-			return f.usage(autopilotUsage, err)
-		}
+		spec, err := autopilotPauseSpec(a.pos)
+		a.spec = spec
+		return err
 	case "skip":
-		if len(pos) != 1 {
-			return f.usage(autopilotUsage, errors.New("skip takes one item key"))
+		if len(a.pos) != 1 {
+			return errors.New("skip takes one item key")
 		}
 	case "answer":
-		if len(pos) != 1 || !slices.Contains([]string{"yes", "no", "always"}, pos[0]) {
-			return f.usage(autopilotUsage, errors.New("answer takes yes, no or always"))
+		if len(a.pos) != 1 || !slices.Contains([]string{"yes", "no", "always"}, a.pos[0]) {
+			return errors.New("answer takes yes, no or always")
 		}
 	case "agents":
-		if len(pos) != 1 || pos[0] != "on" && pos[0] != "off" {
-			return f.usage(autopilotUsage, errors.New("agents takes on or off"))
+		if len(a.pos) != 1 || a.pos[0] != "on" && a.pos[0] != "off" {
+			return errors.New("agents takes on or off")
 		}
 	}
-	target := map[string]any{}
-	if sub != "skip" && !all {
-		if target, err = c.autopilotTarget(f); err != nil {
-			return f.usage(autopilotUsage, err)
-		}
-	}
-	switch sub {
+	return nil
+}
+
+// autopilotSend does the call of the word of a for target.
+func (c *cli) autopilotSend(ctx context.Context, a *autopilotCall, target map[string]any) error {
+	f := a.f
+	switch a.sub {
 	case "":
-		if all {
-			return c.runAction(ctx, f, "autopilot.list", target, c.printAutopilotOverview)
-		}
-		if *f.project != "" {
-			return c.runAction(ctx, f, "autopilot.get", target, c.printAutopilotStatus)
-		}
-		return c.runAction(ctx, f, "autopilot.list", target, c.printAutopilotHere)
+		return c.autopilotShow(ctx, a, target)
 	case "on":
-		a, err := autopilotOnArgs(target, given, slots, epic, keys, plans)
-		if err != nil {
-			return f.usage(autopilotUsage, err)
-		}
-		if dryRun {
-			return c.runAction(ctx, f, "autopilot.preview", a, c.printAutopilotPreview)
-		}
-		a["on"] = true
-		return c.autopilotOn(ctx, f, target, a)
+		return c.autopilotStart(ctx, a, target)
 	case "off":
 		target["on"] = false
 		return c.runAction(ctx, f, "autopilot.set", target, c.printAutopilotStatus)
 	case "pause":
-		if all {
-			return c.runAction(ctx, f, "autopilot.pauseAll", map[string]any{"for": spec}, c.printAutopilotOverview)
+		if a.all {
+			return c.runAction(ctx, f, "autopilot.pauseAll", map[string]any{"for": a.spec}, c.printAutopilotOverview)
 		}
-		target["for"] = spec
+		target["for"] = a.spec
 		return c.runAction(ctx, f, "autopilot.pause", target, c.printAutopilotStatus)
 	case "resume":
-		if all {
+		if a.all {
 			return c.runAction(ctx, f, "autopilot.resumeAll", target, c.printAutopilotOverview)
 		}
 		return c.runAction(ctx, f, "autopilot.resume", target, c.printAutopilotStatus)
 	case "skip":
-		key, err := session.NormalKey(pos[0])
+		key, err := session.NormalKey(a.pos[0])
 		if err != nil {
 			return f.usage(autopilotUsage, err)
 		}
 		return c.runAction(ctx, f, "autopilot.skip", map[string]any{"key": key}, nil)
 	case "answer":
-		target["answer"] = pos[0]
+		target["answer"] = a.pos[0]
 		return c.runAction(ctx, f, "autopilot.answer", target, c.printAutopilotStatus)
 	case "agents":
-		target["on"] = pos[0] == "on"
+		target["on"] = a.pos[0] == "on"
 		return c.runAction(ctx, f, "autopilot.agents", target, nil)
 	}
-	return c.autopilotLog(ctx, f, since)
+	return c.autopilotLog(ctx, f, a.since)
+}
+
+// autopilotShow shows one project, all projects, or the project of the folders of the call.
+func (c *cli) autopilotShow(ctx context.Context, a *autopilotCall, target map[string]any) error {
+	if a.all {
+		return c.runAction(ctx, a.f, "autopilot.list", target, c.printAutopilotOverview)
+	}
+	if *a.f.project != "" {
+		return c.runAction(ctx, a.f, "autopilot.get", target, c.printAutopilotStatus)
+	}
+	return c.runAction(ctx, a.f, "autopilot.list", target, c.printAutopilotHere)
+}
+
+// autopilotStart turns autopilot on for target, or with --dry-run prints what that does.
+func (c *cli) autopilotStart(ctx context.Context, a *autopilotCall, target map[string]any) error {
+	args, err := a.onArgs(target)
+	if err != nil {
+		return a.f.usage(autopilotUsage, err)
+	}
+	if a.dryRun {
+		return c.runAction(ctx, a.f, "autopilot.preview", args, c.printAutopilotPreview)
+	}
+	args["on"] = true
+	return c.autopilotOn(ctx, a.f, target, args)
 }
 
 // autopilotTarget gives the project of the call: --project, else the working folder and its main checkout.
@@ -222,49 +274,55 @@ func (c *cli) autopilotTarget(f *appFlags) (map[string]any, error) {
 	return map[string]any{"dirs": dirs}, nil
 }
 
-// autopilotOnArgs gives the options of autopilot.set and autopilot.preview after the target. A flag that is not given
+// onArgs gives the options of autopilot.set and autopilot.preview after the target. A flag that is not given
 // is not sent, so the app keeps its value.
-func autopilotOnArgs(target map[string]any, given map[string]bool, slots int, epic, keys, plans string) (map[string]any, error) {
-	a := map[string]any{}
-	for k, v := range target {
-		a[k] = v
-	}
-	if given["slots"] {
-		if slots < 1 || slots > 4 {
+func (a *autopilotCall) onArgs(target map[string]any) (map[string]any, error) {
+	out := map[string]any{}
+	maps.Copy(out, target)
+	if a.given["slots"] {
+		if a.slots < 1 || a.slots > 4 {
 			return nil, errors.New("--slots is 1 to 4")
 		}
-		a["slots"] = slots
+		out["slots"] = a.slots
 	}
+	if err := a.setScope(out); err != nil {
+		return nil, err
+	}
+	if a.given["plans"] {
+		if a.plans != "auto" && a.plans != "review" {
+			return nil, errors.New("--plans is auto or review")
+		}
+		out["plans"] = a.plans
+	}
+	return out, nil
+}
+
+// setScope puts the items that --epic or --keys name into out.
+func (a *autopilotCall) setScope(out map[string]any) error {
 	switch {
-	case given["epic"] && given["keys"]:
-		return nil, errors.New("give --epic or --keys, not both")
-	case given["epic"]:
-		e := strings.TrimSpace(epic)
+	case a.given["epic"] && a.given["keys"]:
+		return errors.New("give --epic or --keys, not both")
+	case a.given["epic"]:
+		e := strings.TrimSpace(a.epic)
 		if e == "" {
-			return nil, errors.New("--epic takes the id or the key of an epic")
+			return errors.New("--epic takes the id or the key of an epic")
 		}
 		if k, err := session.NormalKey(e); err == nil {
 			e = k
 		}
-		a["epic"] = e
-	case given["keys"]:
+		out["epic"] = e
+	case a.given["keys"]:
 		list := []string{}
-		for _, k := range strings.Split(keys, ",") {
+		for k := range strings.SplitSeq(a.keys, ",") {
 			k, err := session.NormalKey(k)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			list = append(list, k)
 		}
-		a["keys"] = list
+		out["keys"] = list
 	}
-	if given["plans"] {
-		if plans != "auto" && plans != "review" {
-			return nil, errors.New("--plans is auto or review")
-		}
-		a["plans"] = plans
-	}
-	return a, nil
+	return nil
 }
 
 // autopilotPauseSpec joins the words after pause and checks them against the forms of the app. It gives the lower-case spec.
@@ -294,6 +352,11 @@ func (c *cli) autopilotOn(ctx context.Context, f *appFlags, target, a map[string
 	}
 	fmt.Fprintln(c.out, res.Summary)
 	fmt.Fprintln(c.out, "Waits for your yes in OverSire…")
+	return c.autopilotWait(ctx, f, target)
+}
+
+// autopilotWait polls autopilot.get until the answer to the question of autopilotOn, or the end of the wait.
+func (c *cli) autopilotWait(ctx context.Context, f *appFlags, target map[string]any) error {
 	deadline := time.Now().Add(autopilotAskWait)
 	for {
 		select {
@@ -304,14 +367,14 @@ func (c *cli) autopilotOn(ctx context.Context, f *appFlags, target, a map[string
 		if time.Now().After(deadline) {
 			return &exitError{1, errors.New("No answer yet. The question stays open in OverSire. Run oversire autopilot to see the state.")}
 		}
-		res, err = c.callAction(ctx, f, "autopilot.get", target)
+		res, err := c.callAction(ctx, f, "autopilot.get", target)
 		if err != nil {
 			return err
 		}
 		if res.Status != app.AppCallOK {
 			return &exitError{1, errors.New(res.Summary)}
 		}
-		st = queue.AutopilotStatus{}
+		var st queue.AutopilotStatus
 		if json.Unmarshal(res.Data, &st) != nil {
 			return c.printData(res.Data)
 		}
@@ -334,50 +397,13 @@ func (c *cli) autopilotLog(ctx context.Context, f *appFlags, since string) error
 	if err != nil {
 		return f.usage(autopilotUsage, err)
 	}
-	project := ""
-	if *f.project != "" {
-		if project, err = groom.NormalProject(*f.project); err != nil {
-			return f.usage(autopilotUsage, err)
-		}
-	} else {
-		target, err := c.autopilotTarget(f)
-		if err != nil {
-			return f.usage(autopilotUsage, err)
-		}
-		res, err := c.callAction(ctx, f, "autopilot.get", target)
-		if err != nil {
-			return err
-		}
-		var st queue.AutopilotStatus
-		if res.Status != app.AppCallOK || json.Unmarshal(res.Data, &st) != nil || st.Project == "" {
-			return &exitError{1, errors.New(res.Summary)}
-		}
-		project = st.Project
-	}
-	d, err := c.daemonClient()
+	project, err := c.autopilotLogProject(ctx, f)
 	if err != nil {
 		return err
 	}
-	rows := []event.Record{}
-	after := int64(0)
-	for {
-		q := url.Values{"kinds": {"autopilot.*"}, "after": {strconv.FormatInt(after, 10)}, "limit": {"1000"}}
-		var page event.EventPage
-		if err := d.call(ctx, "GET", "/v1/events/rows?"+q.Encode(), nil, &page); err != nil {
-			if errors.Is(err, session.ErrNoDaemon) {
-				return &exitError{3, err}
-			}
-			return err
-		}
-		for _, e := range page.Events {
-			if !e.At.Before(from) && autopilotRowOf(e, project) {
-				rows = append(rows, e)
-			}
-		}
-		if !page.More || page.Next <= after {
-			break
-		}
-		after = page.Next
+	rows, err := c.autopilotRows(ctx, project, from)
+	if err != nil {
+		return err
 	}
 	if *f.json {
 		return c.ciJSON(rows)
@@ -391,6 +417,60 @@ func (c *cli) autopilotLog(ctx context.Context, f *appFlags, since string) error
 		fmt.Fprintf(tw, "%s\t%s\t%s\n", e.At.In(loc).Format(time.DateTime), e.Kind, strings.ReplaceAll(e.Summary, "\n", " "))
 	}
 	return tw.Flush()
+}
+
+// autopilotLogProject gives the project of the log: --project, else the project that the daemon finds for the
+// folders of the call.
+func (c *cli) autopilotLogProject(ctx context.Context, f *appFlags) (string, error) {
+	if *f.project != "" {
+		project, err := groom.NormalProject(*f.project)
+		if err != nil {
+			return "", f.usage(autopilotUsage, err)
+		}
+		return project, nil
+	}
+	target, err := c.autopilotTarget(f)
+	if err != nil {
+		return "", f.usage(autopilotUsage, err)
+	}
+	res, err := c.callAction(ctx, f, "autopilot.get", target)
+	if err != nil {
+		return "", err
+	}
+	var st queue.AutopilotStatus
+	if res.Status != app.AppCallOK || json.Unmarshal(res.Data, &st) != nil || st.Project == "" {
+		return "", &exitError{1, errors.New(res.Summary)}
+	}
+	return st.Project, nil
+}
+
+// autopilotRows reads the autopilot event rows of project from the time from.
+func (c *cli) autopilotRows(ctx context.Context, project string, from time.Time) ([]event.Record, error) {
+	d, err := c.daemonClient()
+	if err != nil {
+		return nil, err
+	}
+	rows := []event.Record{}
+	after := int64(0)
+	for {
+		q := url.Values{"kinds": {"autopilot.*"}, "after": {strconv.FormatInt(after, 10)}, "limit": {"1000"}}
+		var page event.EventPage
+		if err := d.call(ctx, "GET", "/v1/events/rows?"+q.Encode(), nil, &page); err != nil {
+			if errors.Is(err, session.ErrNoDaemon) {
+				return nil, &exitError{3, err}
+			}
+			return nil, err
+		}
+		for _, e := range page.Events {
+			if !e.At.Before(from) && autopilotRowOf(e, project) {
+				rows = append(rows, e)
+			}
+		}
+		if !page.More || page.Next <= after {
+			return rows, nil
+		}
+		after = page.Next
+	}
 }
 
 // autopilotRowOf tells if the row belongs to the log of the project: its own rows, and the rows of the global pause.
@@ -493,6 +573,33 @@ func (c *cli) printAutopilotGlobal(until *time.Time, now time.Time, loc *time.Lo
 
 // printAutopilotState prints the status of one project.
 func (c *cli) printAutopilotState(s *queue.AutopilotStatus, now time.Time, loc *time.Location) {
+	fmt.Fprintln(c.out, autopilotHead(s, now, loc))
+	if s.Note != "" {
+		fmt.Fprintln(c.out, s.Note)
+	}
+	if home := c.autopilotElsewhere(s.RunsOn); home != "" {
+		fmt.Fprintf(c.out, "The home %s runs autopilot. This Mac shows the state.\n", home)
+	}
+	c.autopilotSection("RUNNING", "", autopilotRunningRows(s, now))
+	needs := make([]string, 0, len(s.NeedsYou))
+	for _, n := range s.NeedsYou {
+		needs = append(needs, fmt.Sprintf("? %s\t%s\t%s\t%s", n.Key, n.Step, n.Reason, n.Note))
+	}
+	c.autopilotSection("NEEDS YOU", "no slot held", needs)
+	c.autopilotSection("MERGED TODAY", strconv.Itoa(len(s.MergedToday))+" merged", autopilotMergedRows(s, now, loc))
+	c.autopilotSection("NEXT", fmt.Sprintf("%d ready · %d wait", s.Ready, s.Waiting), autopilotNextRows(s))
+	switch s.State {
+	case "paused":
+		fmt.Fprintf(c.out, "resume: oversire autopilot resume · pause: oversire autopilot pause %s · off: oversire autopilot off\n", autopilotPauseSpecs)
+	case "on":
+		fmt.Fprintf(c.out, "pause: oversire autopilot pause %s · off: oversire autopilot off (the running steps finish)\n", autopilotPauseSpecs)
+	default:
+		fmt.Fprintln(c.out, "on: oversire autopilot on --slots N")
+	}
+}
+
+// autopilotHead is the first line of the status: the state, the slots or the pause, and the forecast.
+func autopilotHead(s *queue.AutopilotStatus, now time.Time, loc *time.Location) string {
 	name := cmp.Or(s.Name, s.Project)
 	var head string
 	switch s.State {
@@ -517,13 +624,10 @@ func (c *cli) printAutopilotState(s *queue.AutopilotStatus, now time.Time, loc *
 	if s.State != "off" && s.ForecastEnd != "" {
 		head += " · forecast ends " + autopilotDay(s.ForecastEnd)
 	}
-	fmt.Fprintln(c.out, head)
-	if s.Note != "" {
-		fmt.Fprintln(c.out, s.Note)
-	}
-	if home := c.autopilotElsewhere(s.RunsOn); home != "" {
-		fmt.Fprintf(c.out, "The home %s runs autopilot. This Mac shows the state.\n", home)
-	}
+	return head
+}
+
+func autopilotRunningRows(s *queue.AutopilotStatus, now time.Time) []string {
 	running := make([]string, 0, len(s.Running))
 	for _, r := range s.Running {
 		bar := ""
@@ -536,12 +640,10 @@ func (c *cli) printAutopilotState(s *queue.AutopilotStatus, now time.Time, loc *
 		}
 		running = append(running, strings.Join([]string{r.Key, r.Step, bar, r.StepName, r.Agent, r.Group, since}, "\t"))
 	}
-	c.autopilotSection("RUNNING", "", running)
-	needs := make([]string, 0, len(s.NeedsYou))
-	for _, n := range s.NeedsYou {
-		needs = append(needs, fmt.Sprintf("? %s\t%s\t%s\t%s", n.Key, n.Step, n.Reason, n.Note))
-	}
-	c.autopilotSection("NEEDS YOU", "no slot held", needs)
+	return running
+}
+
+func autopilotMergedRows(s *queue.AutopilotStatus, now time.Time, loc *time.Location) []string {
 	merged := make([]string, 0, len(s.MergedToday))
 	for _, m := range s.MergedToday {
 		at, took := "", ""
@@ -553,7 +655,10 @@ func (c *cli) printAutopilotState(s *queue.AutopilotStatus, now time.Time, loc *
 		}
 		merged = append(merged, strings.Join([]string{"✓ " + m.Key, strings.ReplaceAll(m.What, "+", " + "), at, took}, "\t"))
 	}
-	c.autopilotSection("MERGED TODAY", strconv.Itoa(len(s.MergedToday))+" merged", merged)
+	return merged
+}
+
+func autopilotNextRows(s *queue.AutopilotStatus) []string {
 	next := make([]string, 0, len(s.Next))
 	for _, n := range s.Next {
 		mark, why := " ", n.Why
@@ -565,15 +670,7 @@ func (c *cli) printAutopilotState(s *queue.AutopilotStatus, now time.Time, loc *
 		}
 		next = append(next, fmt.Sprintf("%s %s\t%s\t%s", mark, n.Key, dash(why), autopilotRun(n.Run)))
 	}
-	c.autopilotSection("NEXT", fmt.Sprintf("%d ready · %d wait", s.Ready, s.Waiting), next)
-	switch s.State {
-	case "paused":
-		fmt.Fprintf(c.out, "resume: oversire autopilot resume · pause: oversire autopilot pause %s · off: oversire autopilot off\n", autopilotPauseSpecs)
-	case "on":
-		fmt.Fprintf(c.out, "pause: oversire autopilot pause %s · off: oversire autopilot off (the running steps finish)\n", autopilotPauseSpecs)
-	default:
-		fmt.Fprintln(c.out, "on: oversire autopilot on --slots N")
-	}
+	return next
 }
 
 // autopilotSection prints a titled block of rows, or "none". The rows separate their cells with a tab.
@@ -641,6 +738,30 @@ func (c *cli) printAutopilotPreview(data json.RawMessage) error {
 	fmt.Fprintln(c.out)
 	c.printAutopilotGlobal(p.AllPausedUntil, now, loc)
 	fmt.Fprintln(c.out, "Order now (critical first, then least slack)")
+	c.printAutopilotOrder(&p)
+	books := "this project has no Plan or Ship runbook"
+	if p.Runbooks != nil {
+		books = autopilotRunbook(p.Runbooks.Plan, "Plan") + ", " + autopilotRunbook(p.Runbooks.Ship, "Ship")
+	}
+	fmt.Fprintln(c.out, "Runbooks    "+books)
+	fmt.Fprintln(c.out, "Merge       "+autopilotMergeRule(&p))
+	stops := make([]string, 0, len(p.Stops))
+	for _, s := range p.Stops {
+		if s != "" {
+			stops = append(stops, strings.ToLower(s[:1])+s[1:])
+		}
+	}
+	fmt.Fprintln(c.out, "Stops for you  "+dash(strings.Join(stops, " · ")))
+	other := "The other slots go on."
+	if p.Slots == 1 {
+		other = "The other slot goes on."
+	}
+	fmt.Fprintln(c.out, "               Only that item waits. "+other)
+	return nil
+}
+
+// printAutopilotOrder prints the order of the items, and how many more come after them.
+func (c *cli) printAutopilotOrder(p *queue.AutopilotPreview) {
 	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
 	for i, r := range p.Order {
 		mark, why := " ", ""
@@ -666,36 +787,21 @@ func (c *cli) printAutopilotPreview(data json.RawMessage) error {
 	if len(more) > 0 {
 		fmt.Fprintf(c.out, "… %s\n", strings.Join(more, ", then "))
 	}
-	books := "this project has no Plan or Ship runbook"
-	if p.Runbooks != nil {
-		books = autopilotRunbook(p.Runbooks.Plan, "Plan") + ", " + autopilotRunbook(p.Runbooks.Ship, "Ship")
+}
+
+// autopilotMergeRule says how the preview merges an item.
+func autopilotMergeRule(p *queue.AutopilotPreview) string {
+	if p.Merge == nil {
+		return "no merge rule"
 	}
-	fmt.Fprintln(c.out, "Runbooks    "+books)
-	merge := "no merge rule"
-	if p.Merge != nil {
-		merge = p.Merge.Mode
-		if p.Merge.Method != "" {
-			merge += " · " + p.Merge.Method
-		}
-		if p.Merge.Base != "" {
-			merge += " · into " + p.Merge.Base
-		}
-		merge += " · then the next item rebases"
+	merge := p.Merge.Mode
+	if p.Merge.Method != "" {
+		merge += " · " + p.Merge.Method
 	}
-	fmt.Fprintln(c.out, "Merge       "+merge)
-	stops := make([]string, 0, len(p.Stops))
-	for _, s := range p.Stops {
-		if s != "" {
-			stops = append(stops, strings.ToLower(s[:1])+s[1:])
-		}
+	if p.Merge.Base != "" {
+		merge += " · into " + p.Merge.Base
 	}
-	fmt.Fprintln(c.out, "Stops for you  "+dash(strings.Join(stops, " · ")))
-	other := "The other slots go on."
-	if p.Slots == 1 {
-		other = "The other slot goes on."
-	}
-	fmt.Fprintln(c.out, "               Only that item waits. "+other)
-	return nil
+	return merge + " · then the next item rebases"
 }
 
 // autopilotRunbook names one runbook of the preview.
