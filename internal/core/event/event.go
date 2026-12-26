@@ -282,6 +282,49 @@ func payload(k Kind) (json.RawMessage, error) {
 	return p, nil
 }
 
+// Normalize checks a draft and fits it to the limits: the summary on one line of at most MaxSummary code points,
+// and no payload over MaxPayload bytes. It does not check the kind against the catalog: the set is open.
+func Normalize(d Draft) (Draft, error) {
+	if err := d.check(); err != nil {
+		return d, err
+	}
+	d.Item = UpperKey(d.Item)
+	d.ParentItem = UpperKey(d.ParentItem)
+	if d.Item == d.ParentItem {
+		d.ParentItem = ""
+	}
+	d.Summary = clip(d.Summary)
+	if len(d.Payload) > 0 {
+		var b bytes.Buffer
+		if json.Compact(&b, d.Payload) != nil || b.Len() == 0 || b.Bytes()[0] != '{' {
+			return d, fmt.Errorf("%s: payload is not an object", d.ID)
+		}
+		d.Payload = b.Bytes()
+		if len(d.Payload) > MaxPayload {
+			d.Payload = json.RawMessage(`{}`)
+		}
+	}
+	d.At = d.At.UTC().Truncate(time.Millisecond)
+	return d, nil
+}
+
+// check refuses a draft that lacks a field of a row.
+func (d Draft) check() error {
+	switch {
+	case !ValidID(d.ID):
+		return fmt.Errorf("id %q is not <source>:<native id>", d.ID)
+	case !kindPattern.MatchString(d.Kind):
+		return fmt.Errorf("kind %q is not domain.verb", d.Kind)
+	case d.At.IsZero():
+		return fmt.Errorf("%s: no at", d.ID)
+	case d.ActorType != ActorHuman && d.ActorType != ActorAgent && d.ActorType != ActorSystem && d.ActorType != ActorProvider:
+		return fmt.Errorf("%s: actor type %q", d.ID, d.ActorType)
+	case d.Actor == "" || d.Via == "":
+		return fmt.Errorf("%s: no actor or via", d.ID)
+	}
+	return nil
+}
+
 // clip gives s on one line, with at most MaxSummary code points.
 func clip(s string) string {
 	s = strings.Join(strings.Fields(s), " ")

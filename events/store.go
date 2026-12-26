@@ -4,11 +4,9 @@
 package events
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -32,8 +30,6 @@ const (
 const (
 	hintsSchema = `CREATE TABLE IF NOT EXISTS hints (seq INTEGER PRIMARY KEY, body TEXT NOT NULL);`
 )
-
-var kindPattern = regexp.MustCompile(`^[a-z]+(\.[a-z_]+)+$`)
 
 // Store reads and writes the events.
 type Store struct {
@@ -63,46 +59,6 @@ func New(ctx context.Context, core, telemetry *store.DB, clock func() time.Time)
 
 // Log gives the event log of core.db.
 func (s *Store) Log() *event.Log { return s.log }
-
-// Normalize checks a draft and fits it to the limits: the summary on one line of at most 200 code points,
-// and no payload over 4 KB. It does not check the kind against the catalog: the set is open.
-func Normalize(d wire.EventDraft) (wire.EventDraft, error) {
-	switch {
-	case !event.ValidID(d.ID):
-		return d, fmt.Errorf("id %q is not <source>:<native id>", d.ID)
-	case !kindPattern.MatchString(d.Kind):
-		return d, fmt.Errorf("kind %q is not domain.verb", d.Kind)
-	case d.At.IsZero():
-		return d, fmt.Errorf("%s: no at", d.ID)
-	case d.ActorType != wire.ActorHuman && d.ActorType != wire.ActorAgent && d.ActorType != wire.ActorSystem && d.ActorType != wire.ActorProvider:
-		return d, fmt.Errorf("%s: actor type %q", d.ID, d.ActorType)
-	case d.Actor == "" || d.Via == "":
-		return d, fmt.Errorf("%s: no actor or via", d.ID)
-	}
-	d.Item = event.UpperKey(d.Item)
-	d.ParentItem = event.UpperKey(d.ParentItem)
-	if d.Item == d.ParentItem {
-		d.ParentItem = ""
-	}
-	d.Summary = Clip(d.Summary)
-	if len(d.Payload) > 0 {
-		var b bytes.Buffer
-		if json.Compact(&b, d.Payload) != nil || b.Len() == 0 || b.Bytes()[0] != '{' {
-			return d, fmt.Errorf("%s: payload is not an object", d.ID)
-		}
-		d.Payload = b.Bytes()
-		if len(d.Payload) > wire.MaxEventPayload {
-			d.Payload = json.RawMessage(`{}`)
-		}
-	}
-	d.At = d.At.UTC().Truncate(time.Millisecond)
-	return d, nil
-}
-
-// Clip gives s on one line, with at most MaxEventSummary code points.
-func Clip(s string) string {
-	return wire.ClipWithEllipsis(strings.Join(strings.Fields(s), " "), wire.MaxEventSummary)
-}
 
 // Append writes the new drafts in one transaction and gives the rows that were new. A repeat id is a no-op.
 // A draft with no parent gets it from item_links. A draft with no trace gets the trace of ctx.
@@ -136,7 +92,7 @@ func (s *Store) add(ctx context.Context, drafts []wire.EventDraft, copied bool) 
 	checked := make([]wire.EventDraft, len(drafts))
 	for i, d := range drafts {
 		var err error
-		if checked[i], err = Normalize(d); err != nil {
+		if checked[i], err = event.Normalize(d); err != nil {
 			return nil, err
 		}
 	}

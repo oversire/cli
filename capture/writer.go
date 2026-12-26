@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
@@ -199,7 +200,7 @@ func (w *Writer) flush(ctx context.Context, batch []queued) {
 			if w.tokens != nil {
 				w.tokens.Fill(ctx, &d, q.s)
 			}
-			if _, err := events.Normalize(d); err != nil {
+			if _, err := event.Normalize(d); err != nil {
 				w.log.Warn("capture: a bad row", "kind", d.Kind, "err", err)
 				continue
 			}
