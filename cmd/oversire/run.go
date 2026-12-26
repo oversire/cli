@@ -18,6 +18,7 @@ import (
 	"github.com/oversire/cli/allow"
 	"github.com/oversire/cli/hub"
 	"github.com/oversire/cli/internal/adapter/orca"
+	"github.com/oversire/cli/internal/code/wtgroup"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/proc"
@@ -26,7 +27,6 @@ import (
 	"github.com/oversire/cli/service"
 	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/wtgroup"
 )
 
 const (

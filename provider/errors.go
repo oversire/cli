@@ -41,19 +41,7 @@ type Error = vendors.Error
 
 // StatusError maps an HTTP status. It gives nil for 2xx and 304. Only an ErrVendor keeps message.
 func StatusError(status int, h http.Header, message string) error {
-	switch {
-	case status >= 200 && status < 300, status == http.StatusNotModified:
-		return nil
-	case status == http.StatusUnauthorized:
-		return &Error{Kind: ErrUnauthorized}
-	case status == http.StatusForbidden:
-		return &Error{Kind: ErrForbidden}
-	case status == http.StatusNotFound:
-		return &Error{Kind: ErrNotFound}
-	case status == http.StatusTooManyRequests:
-		return RateLimited(retryAfter(h))
-	}
-	return Vendor(strconv.Itoa(status), message)
+	return vendors.StatusError(status, retryAfter(h), message)
 }
 
 // retryAfter gives 0 when the header has no number of seconds.

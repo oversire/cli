@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/binding"
+	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
 	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/poll"

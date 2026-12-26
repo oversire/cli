@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/binding"
+	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -48,7 +48,7 @@ func (b *Binds) Look(ctx context.Context) error {
 		names = []string{b.group.Self().Machine}
 	}
 	var errs []error
-	var reviews []wire.ReviewSummary
+	var reviews []binding.Review
 	for _, machine := range names {
 		// A machine that does not answer gives no guess and no review.
 		var trees wire.WorktreesPage
@@ -59,7 +59,16 @@ func (b *Binds) Look(ctx context.Context) error {
 		if err := b.call(ctx, machine, "/v1/reviews?kind=code", &page); err != nil {
 			b.d.Log.Debug("automations: binds: no reviews", "machine", machine, "err", err)
 		}
-		reviews = append(reviews, page.Reviews...)
+		for _, r := range page.Reviews {
+			if r.Kind != wire.ReviewCode || r.Parts != nil {
+				continue
+			}
+			review := binding.Review{Key: r.Key, Group: r.Group, Machine: r.Machine, Root: r.Root}
+			if len(r.Repos) > 0 {
+				review.Branch = r.Repos[0].Branch
+			}
+			reviews = append(reviews, review)
+		}
 		for _, w := range trees.Worktrees {
 			// A branch guess alone never links: the name of a branch is not a sure sign.
 			g := w.Guess

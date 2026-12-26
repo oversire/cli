@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/checks"
+	"github.com/oversire/cli/internal/code"
 	engine "github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
@@ -302,7 +303,7 @@ func (r *reading) changes(ctx context.Context) error {
 	var rows []wire.EventDraft
 	if have {
 		links := r.links(repo, open)
-		rows = ChangeRows(r.rowContext(), host.ID(), repo, old, open, ended, func(c provider.ChangeRequest) string { return links.OfChange(repo, c) })
+		rows = code.ChangeRows(r.rowContext(), host.ID(), repo, old, open, ended, func(c provider.ChangeRequest) string { return links.OfChange(repo, c) })
 	}
 	if err := r.write(ctx, rows); err != nil {
 		return err

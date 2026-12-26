@@ -3,6 +3,7 @@ package wire
 import (
 	"time"
 
+	"github.com/oversire/cli/internal/code"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 )
@@ -277,13 +278,13 @@ type ReviewMachine struct {
 }
 
 // FileStatus: A, M, D or R.
-type FileStatus string
+type FileStatus = code.FileStatus
 
 const (
-	FileAdded    FileStatus = "A"
-	FileModified FileStatus = "M"
-	FileDeleted  FileStatus = "D"
-	FileRenamed  FileStatus = "R"
+	FileAdded    = code.FileAdded
+	FileModified = code.FileModified
+	FileDeleted  = code.FileDeleted
+	FileRenamed  = code.FileRenamed
 )
 
 type ReviewFile struct {

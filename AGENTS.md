@@ -160,7 +160,7 @@ return fmt.Errorf("save user %s: %w", id, err)
 - The order of the modules is `settings`, `fleet`, `vendors`, `agent`, `session`, `ai`, `tracker`, `code`, `checks`, `usage`, `artifact`, `flow`, `notify`. A module imports only `core` and the modules before it.
 - `adapter`, `server` and `cli` import `core` and modules, and not each other.
 - An external test package (`package foo_test`) of a module can also import `adapter` and `server`: it drives the module as a client.
-- From outside `internal/`, only `cmd/oversire` imports `internal/adapter/...`.
+- From outside `internal/`, only `cmd/oversire`, `provider/providertest` and test files import `internal/adapter/...`.
 - A new folder needs its name in the list of the test.
 
 ## Lint
