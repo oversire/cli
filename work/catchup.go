@@ -248,6 +248,27 @@ func open(rows []event.Record, start string, ends ...string) (event.Record, bool
 	return rows[i], true
 }
 
+// failedCI gives the last CI row and the note for it, when that run failed.
+func failedCI(rows []event.Record) (event.Record, string, bool) {
+	i := lastOf(rows, "ci.completed")
+	if i < 0 {
+		return event.Record{}, "", false
+	}
+	p := payloadOf(rows[i])
+	if p.Conclusion != "failure" {
+		return event.Record{}, "", false
+	}
+	note := "CI failed"
+	if p.Failed != nil {
+		_, after, ok := strings.Cut(rows[i].Summary, ": ")
+		if !ok {
+			after = rows[i].Summary
+		}
+		note += ": " + after
+	}
+	return rows[i], note, true
+}
+
 // state gives the state of one key from its rows. Merged wins, then your turn, then a failed CI, then a working agent.
 func (t *tree) state(key string, rows []event.Record) keyState {
 	s := keyState{key: key}
@@ -279,18 +300,8 @@ func (t *tree) state(key string, rows []event.Record) keyState {
 		}
 		return set(w, twork.CatchYours, "waits for your "+reason)
 	}
-	if i := lastOf(rows, "ci.completed"); i >= 0 {
-		if p := payloadOf(rows[i]); p.Conclusion == "failure" {
-			note := "CI failed"
-			if p.Failed != nil {
-				_, after, ok := strings.Cut(rows[i].Summary, ": ")
-				if !ok {
-					after = rows[i].Summary
-				}
-				note += ": " + after
-			}
-			return set(rows[i], twork.CatchFailed, note)
-		}
+	if e, note, ok := failedCI(rows); ok {
+		return set(e, twork.CatchFailed, note)
 	}
 	if w, ok := open(rows, "turn.started", "turn.ended", "turn.interrupted", "session.ended"); ok {
 		turn := "a turn"
