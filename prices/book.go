@@ -179,47 +179,35 @@ func (b *Book) Page(ctx context.Context) (wire.PricesPage, error) {
 	if err != nil {
 		return page, err
 	}
+	if err := b.pageAccounts(ctx, e, &page, defs, pricing, now); err != nil {
+		return page, err
+	}
+	return page, b.pageAgents(e, &page, defs, now)
+}
+
+// pageAccounts adds the accounts, the Mac login rows and the models with no price to page.
+func (b *Book) pageAccounts(ctx context.Context, e *Engine, page *wire.PricesPage, defs []wire.AgentAccountView,
+	pricing map[string]wire.AccountPricing, now time.Time) error {
 	rows := make([]wire.AgentAccountDef, 0, len(defs))
-	defByID := map[string]wire.AgentAccountDef{}
 	for _, d := range defs {
-		defByID[d.Def.ID] = d.Def
 		rows = append(rows, d.Def)
 	}
 	logins, err := b.loginRows(ctx, pricing, now)
 	if err != nil {
-		return page, err
+		return err
 	}
-	factors := map[string]float64{}
 	unpriced := map[string]*wire.UnpricedModel{}
 	for _, def := range append(rows, logins...) {
 		v, err := b.accountView(ctx, e, def, pricing)
 		if err != nil {
-			return page, err
+			return err
 		}
 		if v.MacLogin && v.Tokens == 0 && v.Pricing.Kind == wire.PricingNone {
 			continue
 		}
-		if v.Factor != nil {
-			factors[def.ID] = *v.Factor
-		}
 		page.Accounts = append(page.Accounts, v)
-		cells, err := b.usage.AccountHours(ctx, def.ID, b.links, now.AddDate(0, 0, -30), now)
-		if err != nil {
-			return page, err
-		}
-		for _, c := range cells {
-			if e.listed(c.Model, c.Hour) {
-				continue
-			}
-			u := unpriced[c.Model]
-			if u == nil {
-				u = &wire.UnpricedModel{Model: c.Model, Accounts: []string{}}
-				unpriced[c.Model] = u
-			}
-			u.Tokens += c.Tokens.Total()
-			if !slices.Contains(u.Accounts, def.ID) {
-				u.Accounts = append(u.Accounts, def.ID)
-			}
+		if err := b.addUnpriced(ctx, e, def.ID, now, unpriced); err != nil {
+			return err
 		}
 	}
 	for _, u := range unpriced {
@@ -228,9 +216,47 @@ func (b *Book) Page(ctx context.Context) (wire.PricesPage, error) {
 	slices.SortFunc(page.Unpriced, func(x, y wire.UnpricedModel) int {
 		return cmp.Or(cmp.Compare(y.Tokens, x.Tokens), strings.Compare(x.Model, y.Model))
 	})
+	return nil
+}
+
+// addUnpriced adds the usage of the account in the last 30 days that no card lists.
+func (b *Book) addUnpriced(ctx context.Context, e *Engine, account string, now time.Time, unpriced map[string]*wire.UnpricedModel) error {
+	cells, err := b.usage.AccountHours(ctx, account, b.links, now.AddDate(0, 0, -30), now)
+	if err != nil {
+		return err
+	}
+	for _, c := range cells {
+		if e.listed(c.Model, c.Hour) {
+			continue
+		}
+		u := unpriced[c.Model]
+		if u == nil {
+			u = &wire.UnpricedModel{Model: c.Model, Accounts: []string{}}
+			unpriced[c.Model] = u
+		}
+		u.Tokens += c.Tokens.Total()
+		if !slices.Contains(u.Accounts, account) {
+			u.Accounts = append(u.Accounts, account)
+		}
+	}
+	return nil
+}
+
+// pageAgents adds the agents to page. An agent of a subscription gets the factor of its account row.
+func (b *Book) pageAgents(e *Engine, page *wire.PricesPage, defs []wire.AgentAccountView, now time.Time) error {
 	agents, err := b.agents.List()
 	if err != nil {
-		return page, err
+		return err
+	}
+	defByID := map[string]wire.AgentAccountDef{}
+	for _, d := range defs {
+		defByID[d.Def.ID] = d.Def
+	}
+	factors := map[string]float64{}
+	for _, v := range page.Accounts {
+		if v.Factor != nil {
+			factors[v.Account] = *v.Factor
+		}
 	}
 	for _, a := range agents {
 		var def *wire.AgentAccountDef
@@ -243,7 +269,7 @@ func (b *Book) Page(ctx context.Context) (wire.PricesPage, error) {
 		}
 		page.Agents = append(page.Agents, v)
 	}
-	return page, nil
+	return nil
 }
 
 // loginRows gives a def for the Mac login of each harness with usage and no defined account in the last loginDays days,
@@ -295,18 +321,7 @@ func (b *Book) cardView(e *Engine, c wire.RateCard, edited bool, pricing map[str
 		}
 	}
 	if at != nil {
-		if card := e.cards[c.ID]; card != nil {
-			seen := map[string]bool{}
-			for _, r := range c.Rows {
-				if seen[r.Model] {
-					continue
-				}
-				seen[r.Model] = true
-				if row, ok := card.Row(r.Model, at.In(e.zone)); ok {
-					v.InForce = append(v.InForce, row)
-				}
-			}
-		}
+		v.InForce = e.inForce(c, *at)
 	}
 	return v
 }
@@ -325,9 +340,35 @@ func (b *Book) accountView(ctx context.Context, e *Engine, def wire.AgentAccount
 	if err != nil {
 		return v, err
 	}
-	var items []string
 	for _, c := range cells {
 		v.Tokens += c.Tokens.Total()
+	}
+	items := groupByItem(cells)
+	total, groups, err := e.Cost(ctx, cells, len(items))
+	if err != nil {
+		return v, err
+	}
+	v.Cost = total
+	if p.Kind == wire.PricingNone {
+		v.ReferenceUSD, v.ReferenceCard = e.Reference(def.Provider, cells)
+	}
+	v.Example = costExample(items, groups)
+	if p.Kind == wire.PricingSubscription {
+		f, w, _, _, _, err := e.Factor(ctx, def.ID, now)
+		if err != nil {
+			return v, err
+		}
+		f, w = round6(f), round6(w)
+		v.Factor, v.WeighedUSD = &f, &w
+	}
+	return v, nil
+}
+
+// groupByItem gives the items of the cells, sorted, and sets the group of each cell to its item. A cell with no item
+// has the group -1.
+func groupByItem(cells []usage.UsageCell) []string {
+	var items []string
+	for _, c := range cells {
 		if c.Item != "" {
 			items = append(items, c.Item)
 		}
@@ -340,14 +381,11 @@ func (b *Book) accountView(ctx context.Context, e *Engine, def wire.AgentAccount
 			cells[i].Group = j
 		}
 	}
-	total, groups, err := e.Cost(ctx, cells, len(items))
-	if err != nil {
-		return v, err
-	}
-	v.Cost = total
-	if p.Kind == wire.PricingNone {
-		v.ReferenceUSD, v.ReferenceCard = e.Reference(def.Provider, cells)
-	}
+	return items
+}
+
+// costExample gives the item with the largest list value. nil: no item has a cost.
+func costExample(items []string, groups []wire.UsageCost) *wire.CostExample {
 	best := -1
 	for i, g := range groups {
 		if g.ListUSD <= 0 && g.USD <= 0 {
@@ -357,18 +395,10 @@ func (b *Book) accountView(ctx context.Context, e *Engine, def wire.AgentAccount
 			best = i
 		}
 	}
-	if best >= 0 {
-		v.Example = &wire.CostExample{Item: items[best], ListUSD: groups[best].ListUSD, USD: groups[best].USD}
+	if best < 0 {
+		return nil
 	}
-	if p.Kind == wire.PricingSubscription {
-		f, w, _, _, _, err := e.Factor(ctx, def.ID, now)
-		if err != nil {
-			return v, err
-		}
-		f, w = round6(f), round6(w)
-		v.Factor, v.WeighedUSD = &f, &w
-	}
-	return v, nil
+	return &wire.CostExample{Item: items[best], ListUSD: groups[best].ListUSD, USD: groups[best].USD}
 }
 
 // Card gives one card. With at, InForce holds the row of that day for each model.
@@ -423,6 +453,12 @@ func (b *Book) PutCard(ctx context.Context, c wire.RateCard, via string, by serv
 	if err := writeError(c.ID, b.cards.Put(c.ID, c)); err != nil {
 		return wire.RateCardView{}, err
 	}
+	b.add(ctx, by, cardSaved(c.ID, now, via, had, fields, models))
+	return b.Card(ctx, c.ID, nil)
+}
+
+// cardSaved gives the event row of a save. had tells that the card was there before.
+func cardSaved(id string, now time.Time, via string, had bool, fields, models []string) wire.EventDraft {
 	action := "saved"
 	switch {
 	case via == "import":
@@ -430,14 +466,14 @@ func (b *Book) PutCard(ctx context.Context, c wire.RateCard, via string, by serv
 	case !had:
 		action = "created"
 	}
-	pl := map[string]any{"target": "card", "card": c.ID, "action": action}
+	pl := map[string]any{"target": "card", "card": id, "action": action}
 	if len(models) > 0 {
 		pl["models"] = models[:min(len(models), 50)]
 	}
 	if had && len(fields) > 0 {
 		pl["fields"] = fields
 	}
-	summary := "Card " + c.ID + " " + action
+	summary := "Card " + id + " " + action
 	if had && len(models) > 0 {
 		summary += " (" + strings.Join(models[:min(len(models), 5)], ", ")
 		if len(models) > 5 {
@@ -445,8 +481,7 @@ func (b *Book) PutCard(ctx context.Context, c wire.RateCard, via string, by serv
 		}
 		summary += ")"
 	}
-	b.add(ctx, by, wire.EventDraft{ID: eventID("card", c.ID, now), At: now, Kind: wire.KindPriceChanged, Summary: summary, Payload: mustJSON(pl)})
-	return b.Card(ctx, c.ID, nil)
+	return wire.EventDraft{ID: eventID("card", id, now), At: now, Kind: wire.KindPriceChanged, Summary: summary, Payload: mustJSON(pl)}
 }
 
 // changedModels gives the models whose rows differ between a and b, sorted.
@@ -548,20 +583,8 @@ func (b *Book) Pricing(ctx context.Context, account string) (wire.AccountPriceVi
 func (b *Book) PutPricing(ctx context.Context, p wire.AccountPricing, by server.Who) (wire.AccountPriceView, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if err := p.Check(); err != nil {
-		return wire.AccountPriceView{}, invalid("%s", err)
-	}
-	if _, err := b.priceAccount(p.Account); err != nil {
+	if err := b.checkPricing(p); err != nil {
 		return wire.AccountPriceView{}, err
-	}
-	cards, _, err := b.cardRecords(true)
-	if err != nil {
-		return wire.AccountPriceView{}, err
-	}
-	for _, id := range []string{p.Card, p.WeighCard} {
-		if id != "" && !slices.ContainsFunc(cards, func(c wire.RateCard) bool { return c.ID == id }) {
-			return wire.AccountPriceView{}, invalid("The card %s does not exist.", id)
-		}
 	}
 	pricing, err := b.pricing.All()
 	if err != nil {
@@ -581,6 +604,32 @@ func (b *Book) PutPricing(ctx context.Context, p wire.AccountPricing, by server.
 	if err := writeError(p.Account, b.pricing.Put(p.Account, p)); err != nil {
 		return wire.AccountPriceView{}, err
 	}
+	b.add(ctx, by, pricingSaved(p, now, had, fields))
+	return b.Pricing(ctx, p.Account)
+}
+
+// checkPricing checks the pricing, its account and its cards.
+func (b *Book) checkPricing(p wire.AccountPricing) error {
+	if err := p.Check(); err != nil {
+		return invalid("%s", err)
+	}
+	if _, err := b.priceAccount(p.Account); err != nil {
+		return err
+	}
+	cards, _, err := b.cardRecords(true)
+	if err != nil {
+		return err
+	}
+	for _, id := range []string{p.Card, p.WeighCard} {
+		if id != "" && !slices.ContainsFunc(cards, func(c wire.RateCard) bool { return c.ID == id }) {
+			return invalid("The card %s does not exist.", id)
+		}
+	}
+	return nil
+}
+
+// pricingSaved gives the event row of a save. had tells that the account had a pricing before.
+func pricingSaved(p wire.AccountPricing, now time.Time, had bool, fields []string) wire.EventDraft {
 	action, summary := "saved", "Account "+p.Account+" priced as "+string(p.Kind)
 	if !had {
 		action = "created"
@@ -592,8 +641,7 @@ func (b *Book) PutPricing(ctx context.Context, p wire.AccountPricing, by server.
 	if len(fields) > 0 {
 		pl["fields"] = fields
 	}
-	b.add(ctx, by, wire.EventDraft{ID: eventID("account", p.Account, now), At: now, Kind: wire.KindPriceChanged, Summary: summary, Payload: mustJSON(pl)})
-	return b.Pricing(ctx, p.Account)
+	return wire.EventDraft{ID: eventID("account", p.Account, now), At: now, Kind: wire.KindPriceChanged, Summary: summary, Payload: mustJSON(pl)}
 }
 
 // Forget removes the pricing of each account that the home store deleted (store.OpLog.OnApply). Call it on home only.

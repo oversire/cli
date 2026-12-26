@@ -244,9 +244,8 @@ func (e *Engine) factor(ctx context.Context, account string, p wire.AccountPrici
 
 var modelAliases = []string{"opus", "sonnet", "haiku", "fable"}
 
-// AgentPrice gives the price of an agent: the pricing of its account and the row of its model on day. The model of an
-// alias (opus, sonnet, haiku, fable) comes from the models of the account, else from the row of the card with the latest
-// validFrom among the models that start with claude-<alias>-. The factor is not set: it needs the usage.
+// AgentPrice gives the price of an agent: the pricing of its account and the row of its model on day (agentModel).
+// The factor is not set: it needs the usage.
 func (e *Engine) AgentPrice(a wire.AgentDef, def *wire.AgentAccountDef, day time.Time) wire.AgentPriceView {
 	v := wire.AgentPriceView{Agent: a.Name, Account: a.Account, Kind: wire.PricingNone}
 	if v.Account == "" && a.CLI != "" {
@@ -273,23 +272,51 @@ func (e *Engine) AgentPrice(a wire.AgentDef, def *wire.AgentAccountDef, day time
 		return v
 	}
 	day = day.In(e.zone)
-	v.Model = a.Model
-	if alias := wire.NormalModel(a.Model); slices.Contains(modelAliases, alias) {
-		switch {
-		case def != nil && def.Models[alias] != "":
-			v.Model = def.Models[alias]
-		case card != nil:
-			if r, ok := card.latest("claude-"+alias+"-", day); ok {
-				v.Model = r.Model
-			}
-		}
-	}
+	v.Model = agentModel(a.Model, def, card, day)
 	if card != nil {
 		if r, ok := card.Row(v.Model, day); ok {
 			v.Row = &r
 		}
 	}
 	return v
+}
+
+// agentModel gives the model of an agent. The model of an alias (opus, sonnet, haiku, fable) comes from the models of the
+// account, else from the row of the card with the latest validFrom among the models that start with claude-<alias>-.
+func agentModel(model string, def *wire.AgentAccountDef, card *Card, day time.Time) string {
+	alias := wire.NormalModel(model)
+	if !slices.Contains(modelAliases, alias) {
+		return model
+	}
+	if def != nil && def.Models[alias] != "" {
+		return def.Models[alias]
+	}
+	if card != nil {
+		if r, ok := card.latest("claude-"+alias+"-", day); ok {
+			return r.Model
+		}
+	}
+	return model
+}
+
+// inForce gives the row of the day for each model of c. nil: the engine skips the card.
+func (e *Engine) inForce(c wire.RateCard, day time.Time) []wire.RateRow {
+	card := e.cards[c.ID]
+	if card == nil {
+		return nil
+	}
+	var out []wire.RateRow
+	seen := map[string]bool{}
+	for _, r := range c.Rows {
+		if seen[r.Model] {
+			continue
+		}
+		seen[r.Model] = true
+		if row, ok := card.Row(r.Model, day.In(e.zone)); ok {
+			out = append(out, row)
+		}
+	}
+	return out
 }
 
 // Reference gives the value of the cells on the reference card of the provider, and the id of that card: the built-in card
