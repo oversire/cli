@@ -28,17 +28,7 @@ func SignalsOf(list []session.DaemonSession, open []session.DaemonQuestion) Sign
 		if strings.HasPrefix(s.Key, "enhance:") || strings.HasPrefix(s.Key, "refine:") {
 			continue
 		}
-		keys := session.PlanItems(s)
-		if len(keys) == 0 {
-			k, ok := session.ItemOf(s)
-			if !ok {
-				s.Key = "" // a key of another kind: the worktree group tells the item
-				k, ok = session.ItemOf(s)
-			}
-			if ok {
-				keys = []string{k}
-			}
-		}
+		keys := itemsOf(s)
 		items[s.ID] = keys
 		for _, k := range keys {
 			switch {
@@ -58,6 +48,22 @@ func SignalsOf(list []session.DaemonSession, open []session.DaemonQuestion) Sign
 		}
 	}
 	return sig
+}
+
+// itemsOf gives the items that the session works on.
+func itemsOf(s session.DaemonSession) []string {
+	if keys := session.PlanItems(s); len(keys) > 0 {
+		return keys
+	}
+	k, ok := session.ItemOf(s)
+	if !ok {
+		s.Key = "" // a key of another kind: the worktree group tells the item
+		k, ok = session.ItemOf(s)
+	}
+	if !ok {
+		return nil
+	}
+	return []string{k}
 }
 
 // PlanScope is the part of a project that a plan answers for: one epic, the open leaves below one parent item, or,
@@ -86,7 +92,19 @@ const (
 )
 
 // rank is the order of the steps that start on the same day.
-var rank = map[planState]int{stateInput: 0, stateWorking: 1, stateReady: 2, stateWaits: 2, stateNoSpec: 3, stateDone: 4}
+func (s planState) rank() int {
+	switch s {
+	case stateInput:
+		return 0
+	case stateWorking:
+		return 1
+	case stateReady, stateWaits:
+		return 2
+	case stateNoSpec:
+		return 3
+	}
+	return 4 // done
+}
 
 type planNode struct {
 	epic    string // its own, else that of the nearest ancestor with one
@@ -236,120 +254,163 @@ type selection struct {
 // holds sub-items that the project does not load.
 func (s Snap) selection(root string) selection {
 	sel := selection{map[string]source.Item{}, map[string]string{}, map[string]string{}, map[string][]string{}, map[string][]string{}}
-	open := map[string]bool{}
-	for _, e := range s.Epics {
-		open[e.ID] = !e.State.Closed()
-	}
-	kids, byID := map[string][]source.Item{}, map[string]source.Item{}
+	p := s.picker()
+	epic := p.placeItems(root)
+	p.fold(sel)
+	p.collect(sel, epic)
+	return sel
+}
+
+// itemPlace is what an item is in a plan. The zero value is no part of it.
+type itemPlace int
+
+const (
+	placeNode  itemPlace = iota + 1
+	placeFolds           // a parent that folds into its leaves
+)
+
+// picker picks the items of one plan.
+type picker struct {
+	s        Snap
+	kids     map[string][]source.Item // by the id of the parent
+	byID     map[string]source.Item
+	finished map[string]bool // by key
+	place    map[string]itemPlace
+	memo     map[string][]string // leavesUnder, by id
+	visiting map[string]bool
+}
+
+func (s Snap) picker() *picker {
+	p := &picker{s: s, kids: map[string][]source.Item{}, byID: map[string]source.Item{}, finished: s.finishedKeys(),
+		place: map[string]itemPlace{}, memo: map[string][]string{}, visiting: map[string]bool{}}
 	for _, i := range s.Items {
 		if i.ParentID != "" {
-			kids[i.ParentID] = append(kids[i.ParentID], i)
+			p.kids[i.ParentID] = append(p.kids[i.ParentID], i)
 		}
-		byID[i.ID] = i
+		p.byID[i.ID] = i
 	}
-	below, epicOf, finished := s.OpenBelow(), s.epicOf(), s.finishedKeys()
-	done := func(i source.Item) bool { return finished[strings.ToUpper(i.Key)] }
-	under := map[string]bool{} // the root and the items under it
+	return p
+}
+
+func (p *picker) done(i source.Item) bool { return p.finished[strings.ToUpper(i.Key)] }
+
+// under gives the ids of the item with the key root and of the items below it.
+func (p *picker) under(root string) map[string]bool {
+	under := map[string]bool{}
 	var walk func(id string)
 	walk = func(id string) {
 		if !under[id] {
 			under[id] = true
-			for _, k := range kids[id] {
+			for _, k := range p.kids[id] {
 				walk(k.ID)
 			}
 		}
 	}
-	for _, i := range s.Items {
+	for _, i := range p.s.Items {
 		if root != "" && strings.EqualFold(i.Key, root) {
 			walk(i.ID)
 		}
 	}
+	return under
+}
 
-	const node, folds = 1, 2
-	place, epic := map[string]int{}, map[string]string{}
-	for _, i := range s.Items {
+// placeItems places each item of the plan and gives the epics of the placed items by id.
+func (p *picker) placeItems(root string) map[string]string {
+	open := map[string]bool{}
+	for _, e := range p.s.Epics {
+		open[e.ID] = !e.State.Closed()
+	}
+	below, epicOf, under := p.s.OpenBelow(), p.s.epicOf(), p.under(root)
+	epic := map[string]string{}
+	for _, i := range p.s.Items {
 		if root != "" && !under[i.ID] {
 			continue
 		}
 		e := epicOf(i.ID)
-		if _, unplanned := s.Unplanned(i); root == "" && (e != "" && !open[e] || e == "" && unplanned) {
+		if _, unplanned := p.s.Unplanned(i); root == "" && (e != "" && !open[e] || e == "" && unplanned) {
 			continue
 		}
 		switch {
 		case below[i.ID]:
-			place[i.ID] = folds
-		case !done(i) || root == "" && e != "": // the project plan also holds the done items of an open epic
-			place[i.ID] = node
+			p.place[i.ID] = placeFolds
+		case !p.done(i) || root == "" && e != "": // the project plan also holds the done items of an open epic
+			p.place[i.ID] = placeNode
 		default:
 			continue
 		}
 		epic[i.ID] = e
 	}
+	return epic
+}
 
-	// The open leaf nodes under a parent.
-	memo, visiting := map[string][]string{}, map[string]bool{}
-	var leavesUnder func(id string) []string
-	leavesUnder = func(id string) []string {
-		if known, ok := memo[id]; ok || visiting[id] {
-			return known
-		}
-		visiting[id] = true
-		defer delete(visiting, id)
-		var out []string
-		for _, c := range kids[id] {
-			switch place[c.ID] {
-			case node:
-				if !done(c) {
-					out = append(out, strings.ToUpper(c.Key))
-				}
-			case folds:
-				if l := leavesUnder(c.ID); len(l) > 0 {
-					out = append(out, l...)
-				} else {
-					out = append(out, strings.ToUpper(c.Key))
-				}
-			default:
-				out = append(out, leavesUnder(c.ID)...)
-			}
-		}
-		memo[id] = out
-		return out
+// leavesUnder gives the keys of the open leaf nodes under a parent.
+func (p *picker) leavesUnder(id string) []string {
+	if known, ok := p.memo[id]; ok || p.visiting[id] {
+		return known
 	}
-	for _, i := range s.Items {
-		if place[i.ID] != folds {
+	p.visiting[id] = true
+	defer delete(p.visiting, id)
+	var out []string
+	for _, c := range p.kids[id] {
+		switch p.place[c.ID] {
+		case placeNode:
+			if !p.done(c) {
+				out = append(out, strings.ToUpper(c.Key))
+			}
+		case placeFolds:
+			if l := p.leavesUnder(c.ID); len(l) > 0 {
+				out = append(out, l...)
+			} else {
+				out = append(out, strings.ToUpper(c.Key))
+			}
+		default:
+			out = append(out, p.leavesUnder(c.ID)...)
+		}
+	}
+	p.memo[id] = out
+	return out
+}
+
+// fold puts the leaves of each parent that folds into sel. A parent with none becomes a node, and the parents after it
+// see that.
+func (p *picker) fold(sel selection) {
+	for _, i := range p.s.Items {
+		if p.place[i.ID] != placeFolds {
 			continue
 		}
-		if l := slices.Clone(leavesUnder(i.ID)); len(l) > 0 {
+		if l := slices.Clone(p.leavesUnder(i.ID)); len(l) > 0 {
 			slices.SortFunc(l, KeyOrder)
 			sel.leaves[strings.ToUpper(i.Key)] = l
 		} else {
-			place[i.ID] = node
+			p.place[i.ID] = placeNode
 		}
 	}
+}
 
-	for _, i := range s.Items {
-		p := place[i.ID]
-		if p == 0 {
+// collect puts the nodes into sel, with their epics and parents.
+func (p *picker) collect(sel selection, epic map[string]string) {
+	for _, i := range p.s.Items {
+		place := p.place[i.ID]
+		if place == 0 {
 			continue
 		}
 		k := strings.ToUpper(i.Key)
 		if e := epic[i.ID]; e != "" {
 			sel.epic[k] = e
 		}
-		if p != node {
+		if place != placeNode {
 			continue
 		}
 		sel.items[k] = i
-		if parent, ok := byID[i.ParentID]; ok && !done(parent) {
+		if parent, ok := p.byID[i.ParentID]; ok && !p.done(parent) {
 			sel.parent[k] = strings.ToUpper(parent.Key)
 		}
 		seen := map[string]bool{}
-		for id := i.ParentID; !seen[id] && place[id] == folds; id = byID[id].ParentID {
+		for id := i.ParentID; !seen[id] && p.place[id] == placeFolds; id = p.byID[id].ParentID {
 			seen[id] = true
-			sel.folded[k] = append(sel.folded[k], strings.ToUpper(byID[id].Key))
+			sel.folded[k] = append(sel.folded[k], strings.ToUpper(p.byID[id].Key))
 		}
 	}
-	return sel
 }
 
 // planKeys gives the keys whose relations a plan reads: the open nodes and the parents that fold, in epic order, then
@@ -399,9 +460,8 @@ func KeyOrder(a, b string) int {
 	return strings.Compare(a, b)
 }
 
-// build makes the nodes and their open blockers. A blocker that closes a cycle is left out.
-func (p *Plan) build(sel selection, relations map[string][]source.ItemRelation, sig Signals, outside func(string) (bool, bool)) {
-	// blockedBy of the item first, then the blocks relations of the other items.
+// rawBlockers gives the blockers of each key: blockedBy of the item first, then the blocks relations of the others.
+func rawBlockers(relations map[string][]source.ItemRelation) map[string][]string {
 	raw := map[string][]string{}
 	from := slices.SortedFunc(maps.Keys(relations), KeyOrder)
 	for _, k := range from {
@@ -419,88 +479,116 @@ func (p *Plan) build(sel selection, relations map[string][]source.ItemRelation, 
 			}
 		}
 	}
-	// A parent that folds into its leaves takes the place of the leaves in each of its links.
-	unfolded := func(list []string) (out []string) {
+	return raw
+}
+
+// blockersOf gives each blocker of a node one time: its own, then those of the parents that fold above it. A parent
+// that folds into its leaves takes the place of the leaves in each of its links.
+func (sel selection) blockersOf(key string, raw map[string][]string) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(list []string) {
 		for _, k := range list {
-			if l, ok := sel.leaves[k]; ok {
-				out = append(out, l...)
-			} else {
-				out = append(out, k)
+			leaves, folds := sel.leaves[k]
+			if !folds {
+				leaves = []string{k}
+			}
+			for _, b := range leaves {
+				if !seen[b] {
+					seen[b] = true
+					out = append(out, b)
+				}
 			}
 		}
-		return out
 	}
-	blockers := map[string][]string{}
-	reaches := func(a, b string) bool {
-		seen, stack := map[string]bool{}, []string{a}
-		for len(stack) > 0 {
-			n := stack[len(stack)-1]
-			stack = stack[:len(stack)-1]
-			if n == b {
-				return true
-			}
-			if !seen[n] {
-				seen[n] = true
-				stack = append(stack, blockers[n]...)
-			}
+	add(raw[key])
+	for _, parent := range sel.folded[key] {
+		add(raw[parent])
+	}
+	return out
+}
+
+// blockerGraph holds the blockers of each node.
+type blockerGraph map[string][]string
+
+// reaches tells that b is a, or a blocker of a through any number of nodes.
+func (g blockerGraph) reaches(a, b string) bool {
+	seen, stack := map[string]bool{}, []string{a}
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if n == b {
+			return true
 		}
-		return false
+		if !seen[n] {
+			seen[n] = true
+			stack = append(stack, g[n]...)
+		}
 	}
+	return false
+}
+
+// build makes the nodes and their open blockers. A blocker that closes a cycle is left out.
+func (p *Plan) build(sel selection, relations map[string][]source.ItemRelation, sig Signals, outside func(string) (bool, bool)) {
+	raw := rawBlockers(relations)
+	blockers := blockerGraph{}
 	finished := p.snap.finishedKeys()
 	for _, k := range slices.SortedFunc(maps.Keys(sel.items), KeyOrder) {
 		i := sel.items[k]
 		n := planNode{epic: sel.epic[k], parent: sel.parent[k], title: i.Title, days: duration(i)}
 		if !finished[k] {
-			all := unfolded(raw[k])
-			for _, parent := range sel.folded[k] {
-				all = append(all, unfolded(raw[parent])...)
-			}
-			seen := map[string]bool{}
-			for _, b := range all {
-				if seen[b] {
-					continue
-				}
-				seen[b] = true
-				if _, ok := sel.items[b]; ok {
-					if !finished[b] && b != k && !reaches(b, k) {
-						blockers[k] = append(blockers[k], b)
-					}
-				} else if done, ok := finished[b]; ok {
-					if !done {
-						n.external = append(n.external, b)
-					}
-				} else if done, known := outside(b); !done {
-					n.external = append(n.external, b)
-					if !known {
-						n.unknown = append(n.unknown, b)
-					}
+			for _, b := range sel.blockersOf(k, raw) {
+				if _, ok := sel.items[b]; !ok {
+					n = n.withExternal(b, finished, outside)
+				} else if !finished[b] && b != k && !blockers.reaches(b, k) {
+					blockers[k] = append(blockers[k], b)
 				}
 			}
 		}
 		n.blockers = blockers[k]
-		_, unplanned := p.snap.Unplanned(i)
-		switch {
-		case finished[k]:
-			n.state = stateDone
-		case sig.Working[k]:
-			n.state = stateWorking
-		case sig.Input[k]:
-			n.state = stateInput
-		case n.blocked():
-			n.state = stateWaits
-		case unplanned:
-			n.state = stateNoSpec
-		default:
-			n.state = stateReady
-		}
-		group := p.snap.Group(i.StatusOptionID)
-		n.started = n.state != stateDone && (n.state == stateWorking || n.state == stateInput ||
-			group == source.StatusProgress || group == source.StatusReview)
-		if day, ok := fieldDay(i, source.FieldStart); ok && n.started {
-			n.start = day - p.today
-		}
-		p.nodes[k] = n
+		p.nodes[k] = p.settled(n, i, finished[k], sig.Working[k], sig.Input[k])
 	}
+}
+
+// withExternal adds a blocker that is no node, when it is not finished.
+func (n planNode) withExternal(key string, finished map[string]bool, outside func(string) (bool, bool)) planNode {
+	if done, ok := finished[key]; ok {
+		if !done {
+			n.external = append(n.external, key)
+		}
+	} else if done, known := outside(key); !done {
+		n.external = append(n.external, key)
+		if !known {
+			n.unknown = append(n.unknown, key)
+		}
+	}
+	return n
+}
+
+// settled gives the node with its state and, when it is started, its start.
+func (p *Plan) settled(n planNode, i source.Item, done, working, input bool) planNode {
+	_, unplanned := p.snap.Unplanned(i)
+	switch {
+	case done:
+		n.state = stateDone
+	case working:
+		n.state = stateWorking
+	case input:
+		n.state = stateInput
+	case n.blocked():
+		n.state = stateWaits
+	case unplanned:
+		n.state = stateNoSpec
+	default:
+		n.state = stateReady
+	}
+	group := p.snap.Group(i.StatusOptionID)
+	n.started = n.state != stateDone && (n.state == stateWorking || n.state == stateInput ||
+		group == source.StatusProgress || group == source.StatusReview)
+	if day, ok := fieldDay(i, source.FieldStart); ok && n.started {
+		n.start = day - p.today
+	}
+	return n
 }
 
 // PlanNode is one item of a plan, as the queue reads it.
@@ -682,7 +770,7 @@ func (p Plan) members(epic string) []string {
 func (p Plan) steps(epic string) []string {
 	out := slices.DeleteFunc(p.members(epic), func(k string) bool { _, ok := p.slots[k]; return !ok })
 	slices.SortFunc(out, func(a, b string) int {
-		return cmp.Or(cmp.Compare(p.slots[a].start, p.slots[b].start), cmp.Compare(rank[p.nodes[a].state], rank[p.nodes[b].state]), KeyOrder(a, b))
+		return cmp.Or(cmp.Compare(p.slots[a].start, p.slots[b].start), cmp.Compare(p.nodes[a].state.rank(), p.nodes[b].state.rank()), KeyOrder(a, b))
 	})
 	return out
 }
