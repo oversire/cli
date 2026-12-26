@@ -1,4 +1,4 @@
-package capture
+package conduct
 
 import (
 	"cmp"
@@ -11,30 +11,35 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/wire"
 )
 
 // maxConductRepos is the most repos in the payload of conduct.started and conduct.merged (event-kinds.json).
 const maxConductRepos = 20
 
-// ConductRows writes the conduct.* rows from the changes of the conductor runs (conduct.Engine notify).
+// RowWriter writes the rows of the runs (session.Writer).
+type RowWriter interface {
+	Add(ctx context.Context, d event.Draft)
+}
+
+// Rows writes the conduct.* rows from the changes of the conductor runs (conduct.Engine notify).
 // The id has the time of the log line, so a line that a change shows again, or that comes again after a
 // restart, has the same id and the store drops it.
-type ConductRows struct {
-	w    *Writer
+type Rows struct {
+	w    RowWriter
 	mu   sync.Mutex
 	seen map[string]bool
 }
 
-func NewConductRows(w *Writer) *ConductRows {
-	return &ConductRows{w: w, seen: map[string]bool{}}
+func NewRows(w RowWriter) *Rows {
+	return &Rows{w: w, seen: map[string]bool{}}
 }
 
 // OnChange writes one row for each log line with an event kind that it did not see. The item is the ticket
 // of the line, else the scope of the run. The summary is a fixed text and the payload comes from the run
 // and from the ticket of the line. The text of the line stays in the record.
-func (r *ConductRows) OnChange(run wire.ConductRun) {
+func (r *Rows) OnChange(run ConductRun) {
 	for _, l := range run.Log {
 		if l.Kind == "" {
 			continue
@@ -47,12 +52,12 @@ func (r *ConductRows) OnChange(run wire.ConductRun) {
 		if again {
 			continue
 		}
-		t := ticketOf(run.Tickets, l.Key)
+		t := ticket(&run, l.Key)
 		if l.Key != "" && t == nil {
 			continue
 		}
 		summary, p := conductLine(run, l, t)
-		d := wire.EventDraft{ID: id, At: l.At, Kind: l.Kind, Item: cmp.Or(l.Key, run.Scope.Item), Machine: run.Machine,
+		d := event.Draft{ID: id, At: l.At, Kind: l.Kind, Item: cmp.Or(l.Key, run.Scope.Item), Machine: run.Machine,
 			ActorType: l.ActorType, Actor: l.Actor, Via: "cli", Summary: summary, Payload: payload(p)}
 		if t != nil {
 			d.ParentItem = t.Parent
@@ -61,28 +66,20 @@ func (r *ConductRows) OnChange(run wire.ConductRun) {
 	}
 }
 
-// ticketOf gives the ticket with that key, or nil.
-func ticketOf(tickets []wire.ConductWorker, key string) *wire.ConductWorker {
-	if i := slices.IndexFunc(tickets, func(w wire.ConductWorker) bool { return w.Key == key }); i >= 0 {
-		return &tickets[i]
-	}
-	return nil
-}
-
 // conductLine gives the summary and the payload of a line with a kind. t is the ticket of the line, or nil
 // for a line about the run. A report or a merge that is not there gives the kind as the summary.
-func conductLine(run wire.ConductRun, l wire.ConductLogLine, t *wire.ConductWorker) (string, map[string]any) {
+func conductLine(run ConductRun, l ConductLogLine, t *ConductWorker) (string, map[string]any) {
 	p := map[string]any{"run": run.ID}
 	switch l.Kind {
-	case wire.KindConductStarted:
+	case KindConductStarted:
 		p["scope"], p["tickets"], p["slots"], p["workers"] = run.Scope.Kind, len(run.Tickets), run.Slots, run.Workers
 		p["repos"] = run.Repos[:min(len(run.Repos), maxConductRepos)]
 		return fmt.Sprintf("Run started: %d tickets on %s %s", len(run.Tickets), run.Scope.Kind,
 			cmp.Or(run.Scope.ShortID, run.Scope.Epic, run.Scope.Key)), p
-	case wire.KindConductWorkerStarted:
+	case KindConductWorkerStarted:
 		p["kind"], p["harness"], p["model"] = t.Kind, t.Harness, t.Model
 		return fmt.Sprintf("Worker started: %s (%s)", l.Key, t.Kind), p
-	case wire.KindConductWorkerReported:
+	case KindConductWorkerReported:
 		if rep := t.Report; rep != nil {
 			var passed, failed int
 			for _, c := range rep.Tests {
@@ -96,7 +93,7 @@ func conductLine(run wire.ConductRun, l wire.ConductLogLine, t *wire.ConductWork
 			}
 			return s, p
 		}
-	case wire.KindConductMerged:
+	case KindConductMerged:
 		if m := t.Merge; m != nil {
 			repos := slices.Sorted(maps.Keys(m.Commits))[:min(len(m.Commits), maxConductRepos)]
 			gate := "skipped"
@@ -106,15 +103,15 @@ func conductLine(run wire.ConductRun, l wire.ConductLogLine, t *wire.ConductWork
 			p["repos"], p["gate"] = repos, gate
 			return fmt.Sprintf("Ticket merged: %s (%s), gate 2 %s", l.Key, strings.Join(repos, ", "), gate), p
 		}
-	case wire.KindConductPaused:
+	case KindConductPaused:
 		p["reason"] = run.Reason
 		return "Run paused", p
-	case wire.KindConductResumed:
+	case KindConductResumed:
 		return "Run resumed", p
-	case wire.KindConductFinished:
+	case KindConductFinished:
 		outcome, merged := finishOutcome(run), 0
 		for _, w := range run.Tickets {
-			if w.State == wire.WorkerMerged {
+			if w.State == WorkerMerged {
 				merged++
 			}
 		}
@@ -128,7 +125,7 @@ func conductLine(run wire.ConductRun, l wire.ConductLogLine, t *wire.ConductWork
 }
 
 // finishOutcome names how the run ended: merged to main, a wait for the user, a failed gate 3, or a stop.
-func finishOutcome(r wire.ConductRun) string {
+func finishOutcome(r ConductRun) string {
 	if f := r.Finish; f != nil {
 		if f.Gate != nil && f.Gate.State == "failed" {
 			return "failed"
@@ -138,9 +135,9 @@ func finishOutcome(r wire.ConductRun) string {
 		}
 	}
 	switch r.State {
-	case wire.ConductWaiting:
+	case ConductWaiting:
 		return "waiting"
-	case wire.ConductStopped:
+	case ConductStopped:
 		return "stopped"
 	}
 	return "merged"

@@ -20,7 +20,6 @@ import (
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/alerts"
 	"github.com/oversire/cli/automation"
-	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/cleanup"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/agent/agentaccount"
@@ -219,7 +218,7 @@ func (c *cli) buildConductor(ctx context.Context, p *parts) error {
 	rows, ciFwd, store, agentCatalog, paceBook, prefs := p.rows, p.ciFwd, p.store, p.agentCatalog, p.paceBook, p.prefs
 	srv, acts, starts, paceReg, workers := p.srv, p.acts, p.starts, p.paceReg, p.workers
 	// The conductor runs live on home; a member forwards the /v1/runs routes.
-	conductRows := capture.NewConductRows(capt)
+	conductRows := conduct.NewRows(capt)
 	conducts := conduct.NewEngine(conduct.NewStore(filepath.Join(data, "conduct")), paceBook, func(r wire.ConductRun) {
 		conductRows.OnChange(r)
 		pageSignals.Changed(webserver.SignalRuns)
