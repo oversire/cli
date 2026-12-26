@@ -173,9 +173,25 @@ func (c *cli) pricesLs(ctx context.Context, args []string) error {
 	if err := json.Unmarshal(raw, &page); err != nil {
 		return fmt.Errorf("The daemon answer is not valid: %w", err)
 	}
+	if err := c.printPricedAccounts(page.Accounts); err != nil {
+		return err
+	}
+	fmt.Fprintln(c.out)
+	if err := c.printRateCards(page.Cards); err != nil {
+		return err
+	}
+	for _, u := range page.Unpriced {
+		fmt.Fprintf(c.out, "⚠ %s has %s tokens and no price on any card. Add it: oversire agent prices set CARD %s --input N --output N --write-5m N --write-1h N --cache-read N\n",
+			u.Model, tokens(u.Tokens), u.Model)
+	}
+	return nil
+}
+
+// printPricedAccounts prints the accounts and the Mac logins with their cost.
+func (c *cli) printPricedAccounts(accounts []usagestore.AccountPriceView) error {
 	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "ACCOUNT\tPRICING\tPERIOD\tTOKENS\tLIST\tEST. COST\t%")
-	for _, a := range page.Accounts {
+	for _, a := range accounts {
 		list, est := costCells(a.Cost)
 		if a.Pricing.Kind == usagestore.PricingNone && a.Tokens > 0 {
 			list, est = "-", "not priced"
@@ -189,16 +205,17 @@ func (c *cli) pricesLs(ctx context.Context, args []string) error {
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", a.Account, describePricing(a.Pricing), c.periodText(a.Period), tokens(a.Tokens), list, est, pct)
 	}
-	if len(page.Accounts) == 0 {
+	if len(accounts) == 0 {
 		fmt.Fprintln(tw, "No defined accounts and no usage with no account.")
 	}
-	if err := tw.Flush(); err != nil {
-		return err
-	}
-	fmt.Fprintln(c.out)
-	tw = tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+	return tw.Flush()
+}
+
+// printRateCards prints one line for each rate card.
+func (c *cli) printRateCards(cards []usagestore.RateCardView) error {
+	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "CARD\tNAME\tPROVIDER\tMODELS\tDATES\tDISCOUNT\tUSED BY")
-	for _, v := range page.Cards {
+	for _, v := range cards {
 		models := map[string]bool{}
 		for _, r := range v.Card.Rows {
 			models[usagestore.NormalModel(r.Model)] = true
@@ -219,14 +236,7 @@ func (c *cli) pricesLs(ctx context.Context, args []string) error {
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%s\n", v.Card.ID, v.Card.Name, dash(v.Card.Provider), len(models), dates, disc, dash(used))
 	}
-	if err := tw.Flush(); err != nil {
-		return err
-	}
-	for _, u := range page.Unpriced {
-		fmt.Fprintf(c.out, "⚠ %s has %s tokens and no price on any card. Add it: oversire agent prices set CARD %s --input N --output N --write-5m N --write-1h N --cache-read N\n",
-			u.Model, tokens(u.Tokens), u.Model)
-	}
-	return nil
+	return tw.Flush()
 }
 
 func (c *cli) validCard(id, usage string) error {
@@ -288,6 +298,15 @@ func (c *cli) pricesShow(ctx context.Context, args []string) error {
 	if err := json.Unmarshal(raw, &v); err != nil {
 		return fmt.Errorf("The daemon answer is not valid: %w", err)
 	}
+	rows := v.InForce
+	if *at == "" {
+		rows = latestRows(v.Card.Rows)
+	}
+	return c.printRateCard(v, rows)
+}
+
+// printRateCard prints the head of a card and the rows.
+func (c *cli) printRateCard(v usagestore.RateCardView, rows []usagestore.RateRow) error {
 	head := fmt.Sprintf("Card %s (%s)", v.Card.ID, v.Card.Name)
 	if v.Card.Provider != "" {
 		head += ", " + v.Card.Provider
@@ -302,10 +321,6 @@ func (c *cli) pricesShow(ctx context.Context, args []string) error {
 		head += ", built in"
 	}
 	fmt.Fprintln(c.out, head)
-	rows := v.InForce
-	if *at == "" {
-		rows = latestRows(v.Card.Rows)
-	}
 	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "MODEL\tFROM\tINPUT\tOUTPUT\tWRITE 5M\tWRITE 1H\tCACHE READ\tNOTE")
 	for _, r := range rows {
@@ -381,86 +396,19 @@ func (c *cli) editCard(ctx context.Context, d daemonClient, id, via string, crea
 }
 
 func (c *cli) pricesSet(ctx context.Context, args []string) error {
-	usage := pricesSetLine + pricesNote
-	fs := flag.NewFlagSet("agent prices set", flag.ContinueOnError)
-	input := fs.Float64("input", 0, "input price")
-	output := fs.Float64("output", 0, "output price")
-	write5m := fs.Float64("write-5m", 0, "cache write 5m price")
-	write1h := fs.Float64("write-1h", 0, "cache write 1h price")
-	cacheRead := fs.Float64("cache-read", 0, "cache read price")
-	from := fs.String("from", "", "the day the price starts")
-	note := fs.String("note", "", "the note of the row")
-	words, err := parseMixed(fs, args, usage)
+	var edit priceEdit
+	id, err := c.priceEditFlags(&edit, args)
 	if err != nil {
 		return err
-	}
-	if len(words) != 2 {
-		return agentUsageError(usage)
-	}
-	id, model := words[0], words[1]
-	if err := c.validCard(id, usage); err != nil {
-		return err
-	}
-	set := changedFlags(fs)
-	prices := map[string]*float64{"input": input, "output": output, "write-5m": write5m, "write-1h": write1h, "cache-read": cacheRead}
-	if set["from"] {
-		if err := validDate("from", *from); err != nil {
-			return err
-		}
 	}
 	d, err := c.agentClient()
 	if err != nil {
 		return err
 	}
 	msg, err := c.editCard(ctx, d, id, "", false, func(card *usagestore.RateCard, _ bool) (string, error) {
-		idx := -1
-		date := *from
-		if date == "" {
-			latest := ""
-			for _, r := range card.Rows {
-				latest = max(latest, r.ValidFrom)
-			}
-			for i, r := range card.Rows {
-				if sameModel(r.Model, model) && (idx < 0 || r.ValidFrom > card.Rows[idx].ValidFrom) {
-					idx = i
-				}
-			}
-			if date = latest; date == "" {
-				date = c.today()
-			}
-		} else {
-			idx = slices.IndexFunc(card.Rows, func(r usagestore.RateRow) bool { return sameModel(r.Model, model) && r.ValidFrom == date })
-		}
-		var row usagestore.RateRow
-		if idx >= 0 {
-			row = card.Rows[idx]
-			if !(set["input"] || set["output"] || set["write-5m"] || set["write-1h"] || set["cache-read"] || set["note"]) {
-				return "", agentUsageError(usage)
-			}
-		} else {
-			var missing []string
-			for _, k := range []string{"input", "output", "write-5m", "write-1h", "cache-read"} {
-				if !set[k] {
-					missing = append(missing, "--"+k)
-				}
-			}
-			if len(missing) > 0 {
-				return "", &exitError{2, fmt.Errorf("A new row needs all five prices. Missing: %s.", strings.Join(missing, ", "))}
-			}
-			row = usagestore.RateRow{Model: model, ValidFrom: date}
-		}
-		for k, dst := range map[string]*float64{"input": &row.Input, "output": &row.Output, "write-5m": &row.Write5m, "write-1h": &row.Write1h, "cache-read": &row.CacheRead} {
-			if set[k] {
-				*dst = *prices[k]
-			}
-		}
-		if set["note"] {
-			row.Note = *note
-		}
-		if idx >= 0 {
-			card.Rows[idx] = row
-		} else {
-			card.Rows = append(card.Rows, row)
+		row, err := edit.apply(card, c.today())
+		if err != nil {
+			return "", err
 		}
 		return fmt.Sprintf("Card %s: %s from %s saved. USD for each 1M tokens: input %s, output %s, write 5m %s, write 1h %s, cache read %s.",
 			id, row.Model, row.ValidFrom, num(row.Input), num(row.Output), num(row.Write5m), num(row.Write1h), num(row.CacheRead)), nil
@@ -470,6 +418,104 @@ func (c *cli) pricesSet(ctx context.Context, args []string) error {
 	}
 	fmt.Fprintln(c.out, msg)
 	return nil
+}
+
+// priceEdit is the change that `agent prices set` makes to the rows of a card.
+type priceEdit struct {
+	model, from, note string
+	prices            map[string]*float64
+	set               map[string]bool
+}
+
+// priceEditFlags reads the words of `agent prices set` into e and gives the card id.
+func (c *cli) priceEditFlags(e *priceEdit, args []string) (string, error) {
+	usage := pricesSetLine + pricesNote
+	fs := flag.NewFlagSet("agent prices set", flag.ContinueOnError)
+	e.prices = map[string]*float64{
+		"input":      fs.Float64("input", 0, "input price"),
+		"output":     fs.Float64("output", 0, "output price"),
+		"write-5m":   fs.Float64("write-5m", 0, "cache write 5m price"),
+		"write-1h":   fs.Float64("write-1h", 0, "cache write 1h price"),
+		"cache-read": fs.Float64("cache-read", 0, "cache read price"),
+	}
+	fs.StringVar(&e.from, "from", "", "the day the price starts")
+	fs.StringVar(&e.note, "note", "", "the note of the row")
+	words, err := parseMixed(fs, args, usage)
+	if err != nil {
+		return "", err
+	}
+	if len(words) != 2 {
+		return "", agentUsageError(usage)
+	}
+	id := words[0]
+	e.model = words[1]
+	if err := c.validCard(id, usage); err != nil {
+		return "", err
+	}
+	e.set = changedFlags(fs)
+	if e.set["from"] {
+		if err := validDate("from", e.from); err != nil {
+			return "", err
+		}
+	}
+	return id, nil
+}
+
+// target gives the index and the day of the row to change. The index is -1 for a new row.
+func (e priceEdit) target(rows []usagestore.RateRow) (int, string) {
+	if e.from != "" {
+		return slices.IndexFunc(rows, func(r usagestore.RateRow) bool { return sameModel(r.Model, e.model) && r.ValidFrom == e.from }), e.from
+	}
+	idx, latest := -1, ""
+	for _, r := range rows {
+		latest = max(latest, r.ValidFrom)
+	}
+	for i, r := range rows {
+		if sameModel(r.Model, e.model) && (idx < 0 || r.ValidFrom > rows[idx].ValidFrom) {
+			idx = i
+		}
+	}
+	return idx, latest
+}
+
+// apply changes or adds the row of the model and gives it. today is the day of a new row in an empty card.
+func (e priceEdit) apply(card *usagestore.RateCard, today string) (usagestore.RateRow, error) {
+	var row usagestore.RateRow
+	idx, date := e.target(card.Rows)
+	if date == "" {
+		date = today
+	}
+	if idx >= 0 {
+		row = card.Rows[idx]
+		if !(e.set["input"] || e.set["output"] || e.set["write-5m"] || e.set["write-1h"] || e.set["cache-read"] || e.set["note"]) {
+			return row, agentUsageError(pricesSetLine + pricesNote)
+		}
+	} else {
+		var missing []string
+		for _, k := range []string{"input", "output", "write-5m", "write-1h", "cache-read"} {
+			if !e.set[k] {
+				missing = append(missing, "--"+k)
+			}
+		}
+		if len(missing) > 0 {
+			return row, &exitError{2, fmt.Errorf("A new row needs all five prices. Missing: %s.", strings.Join(missing, ", "))}
+		}
+		row = usagestore.RateRow{Model: e.model, ValidFrom: date}
+	}
+	for k, dst := range map[string]*float64{"input": &row.Input, "output": &row.Output, "write-5m": &row.Write5m, "write-1h": &row.Write1h, "cache-read": &row.CacheRead} {
+		if e.set[k] {
+			*dst = *e.prices[k]
+		}
+	}
+	if e.set["note"] {
+		row.Note = e.note
+	}
+	if idx >= 0 {
+		card.Rows[idx] = row
+	} else {
+		card.Rows = append(card.Rows, row)
+	}
+	return row, nil
 }
 
 func (c *cli) pricesRm(ctx context.Context, args []string) error {
@@ -609,72 +655,95 @@ func parseDiscount(v string) (pct *float64, clear bool, err error) {
 }
 
 func (c *cli) cardAdd(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("agent prices card add", flag.ContinueOnError)
-	name := fs.String("name", "", "the name")
-	provider := fs.String("provider", "", "the provider")
-	discount := fs.String("discount", "", "the discount in percent")
-	copyFrom := fs.String("copy", "", "the card to copy")
-	words, err := parseMixed(fs, args, cardAddLine)
-	if err != nil {
+	var add newCard
+	if err := c.cardAddFlags(&add, args); err != nil {
 		return err
-	}
-	id, err := oneName(words, cardAddLine)
-	if err != nil {
-		return err
-	}
-	if err := c.validCard(id, cardAddLine); err != nil {
-		return err
-	}
-	set := changedFlags(fs)
-	if *name == "" {
-		return &exitError{2, errors.New("A card needs a name. Give --name TEXT.")}
-	}
-	if set["copy"] {
-		if err := c.validCard(*copyFrom, cardAddLine); err != nil {
-			return err
-		}
-	}
-	var pct *float64
-	if set["discount"] {
-		if pct, _, err = parseDiscount(*discount); err != nil {
-			return err
-		}
 	}
 	d, err := c.agentClient()
 	if err != nil {
 		return err
 	}
 	var have usagestore.RateCardView
-	switch err := d.call(ctx, http.MethodGet, cardPath(id), nil, &have); {
+	switch err := d.call(ctx, http.MethodGet, cardPath(add.id), nil, &have); {
 	case err == nil:
-		return fmt.Errorf("The card %s exists. Change it: oversire agent prices card set %s", id, id)
+		return fmt.Errorf("The card %s exists. Change it: oversire agent prices card set %s", add.id, add.id)
 	case !isNotFound(err):
 		return pricesErr(err)
 	}
-	card := usagestore.RateCard{ID: id, Rows: []usagestore.RateRow{}}
-	if set["copy"] {
+	card, err := c.buildCard(ctx, d, add)
+	if err != nil {
+		return err
+	}
+	if err := d.call(ctx, http.MethodPut, cardPath(add.id), card, nil); err != nil {
+		return pricesErr(err)
+	}
+	fmt.Fprintf(c.out, "Card %s created with %d rows.\n", add.id, len(card.Rows))
+	return nil
+}
+
+// newCard is the card that `agent prices card add` makes.
+type newCard struct {
+	id, name, provider, copyFrom string
+	discount                     *float64
+	set                          map[string]bool
+}
+
+// cardAddFlags reads the words of `agent prices card add` into n.
+func (c *cli) cardAddFlags(n *newCard, args []string) error {
+	fs := flag.NewFlagSet("agent prices card add", flag.ContinueOnError)
+	fs.StringVar(&n.name, "name", "", "the name")
+	fs.StringVar(&n.provider, "provider", "", "the provider")
+	discount := fs.String("discount", "", "the discount in percent")
+	fs.StringVar(&n.copyFrom, "copy", "", "the card to copy")
+	words, err := parseMixed(fs, args, cardAddLine)
+	if err != nil {
+		return err
+	}
+	if n.id, err = oneName(words, cardAddLine); err != nil {
+		return err
+	}
+	if err := c.validCard(n.id, cardAddLine); err != nil {
+		return err
+	}
+	n.set = changedFlags(fs)
+	if n.name == "" {
+		return &exitError{2, errors.New("A card needs a name. Give --name TEXT.")}
+	}
+	if n.set["copy"] {
+		if err := c.validCard(n.copyFrom, cardAddLine); err != nil {
+			return err
+		}
+	}
+	if n.set["discount"] {
+		if n.discount, _, err = parseDiscount(*discount); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// buildCard makes the new card: empty, or a copy of another card. The flags win over the copy.
+func (c *cli) buildCard(ctx context.Context, d daemonClient, n newCard) (usagestore.RateCard, error) {
+	card := usagestore.RateCard{ID: n.id, Rows: []usagestore.RateRow{}}
+	if n.set["copy"] {
 		var src usagestore.RateCardView
-		if err := d.call(ctx, http.MethodGet, cardPath(*copyFrom), nil, &src); err != nil {
+		if err := d.call(ctx, http.MethodGet, cardPath(n.copyFrom), nil, &src); err != nil {
 			if isNotFound(err) {
-				return fmt.Errorf("No card %s to copy.", *copyFrom)
+				return card, fmt.Errorf("No card %s to copy.", n.copyFrom)
 			}
-			return pricesErr(err)
+			return card, pricesErr(err)
 		}
 		card.Provider, card.DiscountPct, card.BaseModel = src.Card.Provider, src.Card.DiscountPct, src.Card.BaseModel
 		card.Rows = slices.Clone(src.Card.Rows)
 	}
-	card.Name = *name
-	if set["provider"] {
-		card.Provider = *provider
+	card.Name = n.name
+	if n.set["provider"] {
+		card.Provider = n.provider
 	}
-	if set["discount"] {
-		card.DiscountPct = pct
+	if n.set["discount"] {
+		card.DiscountPct = n.discount
 	}
-	if err := d.call(ctx, http.MethodPut, cardPath(id), card, nil); err != nil {
-		return pricesErr(err)
-	}
-	fmt.Fprintf(c.out, "Card %s created with %d rows.\n", id, len(card.Rows))
-	return nil
+	return card, nil
 }
 
 func (c *cli) cardSet(ctx context.Context, args []string) error {
@@ -761,59 +830,24 @@ func (c *cli) cardRm(ctx context.Context, args []string) error {
 func pricePath(id string) string { return accountPath(id) + "/price" }
 
 func (c *cli) accountPrice(ctx context.Context, args []string) error {
-	usage := accountPriceLine + pricesNote
-	fs := flag.NewFlagSet("agent account price", flag.ContinueOnError)
-	subscription := fs.Float64("subscription", 0, "the fee of a subscription")
-	period := fs.String("period", "", "monthly or yearly")
-	renews := fs.String("renews", "", "the renew day, or MM-DD")
-	weigh := fs.String("weigh", "", "the card that weighs the work")
-	card := fs.String("card", "", "the rate card")
-	discount := fs.String("discount", "", "the discount in percent")
-	none := fs.Bool("none", false, "no price")
-	asJSON := fs.Bool("json", false, "print the answer as JSON")
-	words, err := parseMixed(fs, args, usage)
-	if err != nil {
+	var change priceChange
+	if err := change.parse(args); err != nil {
 		return err
-	}
-	q, err := oneName(words, usage)
-	if err != nil {
-		return err
-	}
-	set := changedFlags(fs)
-	kinds := 0
-	for _, k := range []string{"subscription", "card", "none"} {
-		if set[k] {
-			kinds++
-		}
-	}
-	bad := func(format string, a ...any) error { return &exitError{2, fmt.Errorf(format, a...)} }
-	switch {
-	case kinds > 1:
-		return bad("Give only one of --subscription, --card and --none.")
-	case kinds == 0 && (set["period"] || set["renews"] || set["weigh"] || set["discount"]):
-		return bad("--period, --renews and --weigh need --subscription. --discount needs --card.")
-	case set["subscription"] && set["discount"], set["card"] && (set["period"] || set["renews"] || set["weigh"]):
-		return bad("--period, --renews and --weigh are for --subscription. --discount is for --card.")
-	case *none && (set["period"] || set["renews"] || set["weigh"] || set["discount"]):
-		return bad("--none takes no other flag.")
-	}
-	if set["period"] && *period != "monthly" && *period != "yearly" {
-		return bad("Give --period as monthly or yearly, not %q.", *period)
 	}
 	d, err := c.agentClient()
 	if err != nil {
 		return err
 	}
-	id, err := c.resolveAccount(ctx, d, q, false)
+	id, err := c.resolveAccount(ctx, d, change.account, false)
 	if err != nil {
 		return pricesErr(err)
 	}
-	if kinds == 0 {
+	if change.kinds() == 0 {
 		var raw json.RawMessage
 		if err := d.call(ctx, http.MethodGet, pricePath(id), nil, &raw); err != nil {
 			return pricesErr(err)
 		}
-		if *asJSON {
+		if change.asJSON {
 			return c.printRaw(raw)
 		}
 		var v usagestore.AccountPriceView
@@ -822,69 +856,144 @@ func (c *cli) accountPrice(ctx context.Context, args []string) error {
 		}
 		return c.printAccountPrice(v)
 	}
-	var pct *float64
-	if set["discount"] {
-		if pct, _, err = parseDiscount(*discount); err != nil {
+	if change.set["discount"] {
+		if change.pct, _, err = parseDiscount(change.discount); err != nil {
 			return err
 		}
 	}
+	saved, err := c.saveAccountPrice(ctx, d, id, change)
+	if err != nil {
+		return err
+	}
+	if change.asJSON {
+		return json.NewEncoder(c.out).Encode(saved)
+	}
+	fmt.Fprintf(c.out, "Account %s priced: %s.\n", id, describePricing(saved.Pricing))
+	return nil
+}
+
+// priceChange is what `agent account price` asks for.
+type priceChange struct {
+	account, period, renews, weigh, card, discount string
+	subscription                                   float64
+	none, asJSON                                   bool
+	set                                            map[string]bool
+	pct                                            *float64 // the value of --discount
+}
+
+// parse reads the words of `agent account price` and refuses flags that do not go together.
+func (p *priceChange) parse(args []string) error {
+	usage := accountPriceLine + pricesNote
+	fs := flag.NewFlagSet("agent account price", flag.ContinueOnError)
+	fs.Float64Var(&p.subscription, "subscription", 0, "the fee of a subscription")
+	fs.StringVar(&p.period, "period", "", "monthly or yearly")
+	fs.StringVar(&p.renews, "renews", "", "the renew day, or MM-DD")
+	fs.StringVar(&p.weigh, "weigh", "", "the card that weighs the work")
+	fs.StringVar(&p.card, "card", "", "the rate card")
+	fs.StringVar(&p.discount, "discount", "", "the discount in percent")
+	fs.BoolVar(&p.none, "none", false, "no price")
+	fs.BoolVar(&p.asJSON, "json", false, "print the answer as JSON")
+	words, err := parseMixed(fs, args, usage)
+	if err != nil {
+		return err
+	}
+	if p.account, err = oneName(words, usage); err != nil {
+		return err
+	}
+	p.set = changedFlags(fs)
+	return p.check()
+}
+
+// kinds counts the flags that give a kind of price.
+func (p priceChange) kinds() int {
+	n := 0
+	for _, k := range []string{"subscription", "card", "none"} {
+		if p.set[k] {
+			n++
+		}
+	}
+	return n
+}
+
+func (p priceChange) check() error {
+	set, kinds := p.set, p.kinds()
+	bad := func(format string, a ...any) error { return &exitError{2, fmt.Errorf(format, a...)} }
+	switch {
+	case kinds > 1:
+		return bad("Give only one of --subscription, --card and --none.")
+	case kinds == 0 && (set["period"] || set["renews"] || set["weigh"] || set["discount"]):
+		return bad("--period, --renews and --weigh need --subscription. --discount needs --card.")
+	case set["subscription"] && set["discount"], set["card"] && (set["period"] || set["renews"] || set["weigh"]):
+		return bad("--period, --renews and --weigh are for --subscription. --discount is for --card.")
+	case p.none && (set["period"] || set["renews"] || set["weigh"] || set["discount"]):
+		return bad("--none takes no other flag.")
+	}
+	if set["period"] && p.period != "monthly" && p.period != "yearly" {
+		return bad("Give --period as monthly or yearly, not %q.", p.period)
+	}
+	return nil
+}
+
+// saveAccountPrice reads the price of the account and writes the new one. A conflict gives one more try.
+func (c *cli) saveAccountPrice(ctx context.Context, d daemonClient, id string, change priceChange) (usagestore.AccountPriceView, error) {
 	for try := 0; ; try++ {
-		var cur usagestore.AccountPriceView
+		var cur, saved usagestore.AccountPriceView
 		if err := d.call(ctx, http.MethodGet, pricePath(id), nil, &cur); err != nil {
-			return pricesErr(err)
+			return saved, pricesErr(err)
 		}
-		p := usagestore.AccountPricing{Account: id, Kind: usagestore.PricingNone, UpdatedAt: cur.Pricing.UpdatedAt}
-		switch {
-		case set["card"]:
-			p.Kind, p.Card, p.DiscountPct = usagestore.PricingCard, *card, pct
-		case set["subscription"]:
-			p, err = subscriptionPricing(p, cur.Pricing, *subscription, *period, *renews, *weigh, set)
-			if err != nil {
-				return err
-			}
+		p, err := change.pricing(id, cur.Pricing)
+		if err != nil {
+			return saved, err
 		}
-		var saved usagestore.AccountPriceView
-		err := d.call(ctx, http.MethodPut, pricePath(id), p, &saved)
+		err = d.call(ctx, http.MethodPut, pricePath(id), p, &saved)
 		if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusConflict && try == 0 {
 			continue
 		}
 		if err != nil {
-			return pricesErr(err)
+			return saved, pricesErr(err)
 		}
-		if *asJSON {
-			return json.NewEncoder(c.out).Encode(saved)
-		}
-		fmt.Fprintf(c.out, "Account %s priced: %s.\n", id, describePricing(saved.Pricing))
-		return nil
+		return saved, nil
 	}
 }
 
+// pricing gives the new pricing of an account from its old pricing and the flags.
+func (p priceChange) pricing(id string, old usagestore.AccountPricing) (usagestore.AccountPricing, error) {
+	next := usagestore.AccountPricing{Account: id, Kind: usagestore.PricingNone, UpdatedAt: old.UpdatedAt}
+	switch {
+	case p.set["card"]:
+		next.Kind, next.Card, next.DiscountPct = usagestore.PricingCard, p.card, p.pct
+	case p.set["subscription"]:
+		return p.subscriptionPricing(next, old)
+	}
+	return next, nil
+}
+
 // subscriptionPricing makes a subscription pricing. A value that the flags do not give stays as it is on the old pricing.
-func subscriptionPricing(p, old usagestore.AccountPricing, feeUSD float64, period, renews, weigh string, set map[string]bool) (usagestore.AccountPricing, error) {
-	p.Kind, p.Fee = usagestore.PricingSubscription, &feeUSD
+func (p priceChange) subscriptionPricing(next, old usagestore.AccountPricing) (usagestore.AccountPricing, error) {
+	next.Kind, next.Fee = usagestore.PricingSubscription, &p.subscription
 	if old.Kind == usagestore.PricingSubscription {
-		p.Period, p.RenewDay, p.RenewMonth, p.WeighCard = old.Period, old.RenewDay, old.RenewMonth, old.WeighCard
+		next.Period, next.RenewDay, next.RenewMonth, next.WeighCard = old.Period, old.RenewDay, old.RenewMonth, old.WeighCard
 	}
-	if set["period"] {
-		if usagestore.PricePeriod(period) != cmpPeriod(p.Period) {
-			p.RenewDay, p.RenewMonth = nil, nil
+	if p.set["period"] {
+		if usagestore.PricePeriod(p.period) != cmpPeriod(next.Period) {
+			next.RenewDay, next.RenewMonth = nil, nil
 		}
-		p.Period = usagestore.PricePeriod(period)
+		next.Period = usagestore.PricePeriod(p.period)
 	}
-	if set["weigh"] {
-		p.WeighCard = weigh
+	if p.set["weigh"] {
+		next.WeighCard = p.weigh
 	}
-	if set["renews"] {
-		day, month, err := parseRenews(renews, cmpPeriod(p.Period) == usagestore.PeriodYearly)
+	if p.set["renews"] {
+		day, month, err := parseRenews(p.renews, cmpPeriod(next.Period) == usagestore.PeriodYearly)
 		if err != nil {
-			return p, err
+			return next, err
 		}
-		p.RenewDay, p.RenewMonth = &day, nil
+		next.RenewDay, next.RenewMonth = &day, nil
 		if month > 0 {
-			p.RenewMonth = &month
+			next.RenewMonth = &month
 		}
 	}
-	return p, nil
+	return next, nil
 }
 
 func cmpPeriod(p usagestore.PricePeriod) usagestore.PricePeriod {
