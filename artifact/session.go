@@ -10,7 +10,7 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// Sessions is the session book, as the link of an artifact reads it (*sessions.Book).
+// Sessions is the session book, as the link of an artifact reads it (*session.Book).
 type Sessions interface {
 	Get(id string) (wire.DaemonSession, bool)
 	ByHarness(harnessSession string) (wire.DaemonSession, bool)

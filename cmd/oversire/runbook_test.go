@@ -15,12 +15,12 @@ import (
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/runbook"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -231,7 +231,7 @@ func TestRunbookRunsOfTheDaemon(t *testing.T) {
 	t.Cleanup(func() { findings.Close() })
 	acts.Add(finding.NewFixer(finding.FixOptions{Findings: finding.NewRoutes(findings, nil, nil, nil, nil)}).Actions()...)
 
-	events := sessions.NewBook("mbp", "", eventlog.New(10), nil)
+	events := session.NewBook("mbp", "", eventlog.New(10), nil)
 	engine := runbook.NewEngine(runbook.NewStore(t.TempDir()), &bookLauncher{book: events}, onePicker{}, events, "mbp", func(context.Context, wire.RunbookRun) {}, nil)
 	engine.Log = c.log
 	app := appDaemon(t, c, append(acts.Routes(), runbook.NewRoutes(engine, func() string { return "" }).Routes()...)...)

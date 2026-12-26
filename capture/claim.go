@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/oversire/cli/sessions"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -15,7 +15,7 @@ type ClaimRows struct{ w *Writer }
 func NewClaimRows(w *Writer) *ClaimRows { return &ClaimRows{w: w} }
 
 // OnClaim writes one row for a claim that changed the key.
-func (r *ClaimRows) OnClaim(c sessions.Claim, role string) {
+func (r *ClaimRows) OnClaim(c session.Claim, role string) {
 	s, now := c.Session, time.Now()
 	summary := "Session holds " + s.Key
 	if role != "" {
@@ -32,7 +32,7 @@ func (r *ClaimRows) OnClaim(c sessions.Claim, role string) {
 		pl["freed"] = c.Freed
 	}
 	r.w.AddFor(context.Background(), s, wire.EventDraft{
-		ID:   ID("claim", s.ID, s.Key, strconv.FormatInt(now.UnixMilli(), 10)),
+		ID:   session.ID("claim", s.ID, s.Key, strconv.FormatInt(now.UnixMilli(), 10)),
 		Kind: wire.KindSessionClaimed, ActorType: wire.ActorAgent, Via: "cli", At: now,
 		Summary: summary, Payload: payload(pl),
 	})

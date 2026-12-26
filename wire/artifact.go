@@ -483,14 +483,6 @@ type ArtifactFeedbackWait struct {
 	Max     string `json:"max,omitempty"`
 }
 
-// SessionAccount is the Claude account of a Claude session.
-type SessionAccount struct {
-	Session string    `json:"session"`
-	Account string    `json:"account"`
-	Source  string    `json:"source"`
-	At      time.Time `json:"at"`
-}
-
 var (
 	CheckAccountName    = settings.CheckAccountName
 	ParseArtifactTarget = settings.ParseArtifactTarget

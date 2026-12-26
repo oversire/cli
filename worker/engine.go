@@ -37,7 +37,7 @@ const (
 	maxFailed        = 5   // failed tools in a brief
 )
 
-// Sessions is the session book (sessions.Book).
+// Sessions is the session book (session.Book).
 type Sessions interface {
 	Get(id string) (wire.DaemonSession, bool)
 	ByKey(runtime, key string) (wire.DaemonSession, bool)

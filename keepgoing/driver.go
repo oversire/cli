@@ -35,7 +35,7 @@ type Questions interface {
 	Touch(session string)
 }
 
-// Sessions is the session book (sessions.Book).
+// Sessions is the session book (session.Book).
 type Sessions interface {
 	Get(id string) (wire.DaemonSession, bool)
 	UpdateAuto(id string, f func(*wire.SessionAuto)) bool

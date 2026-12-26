@@ -17,9 +17,9 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/internal/ai"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/runtime"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -38,7 +38,7 @@ const (
 
 // World is what the status job reads.
 type World struct {
-	Sessions *sessions.Book
+	Sessions *session.Book
 	// Others gives the sessions of the machine that runs the sessions, when that is another machine.
 	Others  func() []wire.DaemonSession
 	History func(ctx context.Context, s wire.DaemonSession, b wire.HistoryBudget) (wire.SessionDigest, error)

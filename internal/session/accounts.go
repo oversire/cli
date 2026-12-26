@@ -1,20 +1,20 @@
-package sessions
+package session
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/settings"
 )
 
 // AccountTTL is how long an explicit record of a session account stays.
@@ -22,7 +22,7 @@ const AccountTTL = 30 * 24 * time.Hour
 
 // EventAdder takes the event rows (capture.Writer).
 type EventAdder interface {
-	AddSession(ctx context.Context, session string, d wire.EventDraft)
+	AddSession(ctx context.Context, id string, d event.Draft)
 }
 
 // Accounts keeps the Claude account of each harness session. An explicit record of the CLI
@@ -31,7 +31,7 @@ type EventAdder interface {
 type Accounts struct {
 	mu      sync.Mutex
 	path    string
-	records map[string]wire.SessionAccount
+	records map[string]SessionAccount
 	book    *Book
 	clock   func() time.Time
 	events  EventAdder
@@ -43,7 +43,7 @@ func NewAccounts(path string, book *Book, clock func() time.Time) *Accounts {
 	if clock == nil {
 		clock = time.Now
 	}
-	a := &Accounts{path: path, book: book, clock: clock, records: map[string]wire.SessionAccount{}}
+	a := &Accounts{path: path, book: book, clock: clock, records: map[string]SessionAccount{}}
 	a.load()
 	return a
 }
@@ -55,7 +55,7 @@ func (a *Accounts) WithEvents(w EventAdder) *Accounts {
 }
 
 type accountsFile struct {
-	Records []wire.SessionAccount `json:"records"`
+	Records []SessionAccount `json:"records"`
 }
 
 func (a *Accounts) load() {
@@ -81,17 +81,17 @@ func (a *Accounts) load() {
 // Record keeps the explicit account of a session: source cli, at the time of the clock.
 // It writes the file and a session.account_set row. An empty session or a bad account is
 // a refusal.
-func (a *Accounts) Record(ctx context.Context, harnessSession, account string) (wire.SessionAccount, error) {
+func (a *Accounts) Record(ctx context.Context, harnessSession, account string) (SessionAccount, error) {
 	if harnessSession == "" {
-		return wire.SessionAccount{}, server.Refuse(server.Invalid, "The session id is empty.")
+		return SessionAccount{}, app.Refuse(app.Invalid, "The session id is empty.")
 	}
-	if err := wire.CheckAccountName(account); err != nil {
-		return wire.SessionAccount{}, server.Refuse(server.Invalid, "%s", err)
+	if err := settings.CheckAccountName(account); err != nil {
+		return SessionAccount{}, app.Refuse(app.Invalid, "%s", err)
 	}
-	rec := wire.SessionAccount{Session: harnessSession, Account: account, Source: "cli", At: a.clock()}
+	rec := SessionAccount{Session: harnessSession, Account: account, Source: "cli", At: a.clock()}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	next := make(map[string]wire.SessionAccount, len(a.records)+1)
+	next := make(map[string]SessionAccount, len(a.records)+1)
 	cutoff := a.clock().Add(-AccountTTL)
 	for k, r := range a.records {
 		if !r.At.Before(cutoff) {
@@ -100,25 +100,25 @@ func (a *Accounts) Record(ctx context.Context, harnessSession, account string) (
 	}
 	next[harnessSession] = rec
 	if err := a.write(next); err != nil {
-		return wire.SessionAccount{}, err
+		return SessionAccount{}, err
 	}
 	a.records = next
 	if a.events != nil {
 		payload, _ := json.Marshal(map[string]string{"account": account, "source": "cli"})
-		a.events.AddSession(ctx, harnessSession, wire.EventDraft{ID: "session:" + harnessSession + ":account", At: rec.At,
-			Kind: wire.KindSessionAccountSet, ActorType: wire.ActorHuman, Via: "cli",
+		a.events.AddSession(ctx, harnessSession, event.Draft{ID: "session:" + harnessSession + ":account", At: rec.At,
+			Kind: KindSessionAccountSet, ActorType: event.ActorHuman, Via: "cli",
 			Summary: fmt.Sprintf("Session %s now holds the Claude account %s (recorded).", shortSession(harnessSession), account),
 			Payload: payload})
 	}
 	return rec, nil
 }
 
-func (a *Accounts) write(records map[string]wire.SessionAccount) error {
-	list := make([]wire.SessionAccount, 0, len(records))
+func (a *Accounts) write(records map[string]SessionAccount) error {
+	list := make([]SessionAccount, 0, len(records))
 	for _, r := range records {
 		list = append(list, r)
 	}
-	slices.SortFunc(list, func(x, y wire.SessionAccount) int { return strings.Compare(x.Session, y.Session) })
+	slices.SortFunc(list, func(x, y SessionAccount) int { return strings.Compare(x.Session, y.Session) })
 	return config.WriteJSON(a.path, accountsFile{Records: list})
 }
 
@@ -140,7 +140,7 @@ func (a *Accounts) Account(harnessSession string) (account, source string, ok bo
 		return "", "", false
 	}
 	name, isClaude := strings.CutPrefix(s.DefinedAccount, "claude:")
-	if !isClaude || wire.CheckAccountName(name) != nil {
+	if !isClaude || settings.CheckAccountName(name) != nil {
 		return "", "", false
 	}
 	return name, "defined", true
@@ -148,7 +148,7 @@ func (a *Accounts) Account(harnessSession string) (account, source string, ok bo
 
 // Get gives the record of a session: the explicit record, else a record of the defined
 // account of the launch. An unknown session is a NotFound refusal.
-func (a *Accounts) Get(harnessSession string) (wire.SessionAccount, error) {
+func (a *Accounts) Get(harnessSession string) (SessionAccount, error) {
 	if harnessSession != "" {
 		a.mu.Lock()
 		rec, found := a.records[harnessSession]
@@ -157,47 +157,12 @@ func (a *Accounts) Get(harnessSession string) (wire.SessionAccount, error) {
 			return rec, nil
 		}
 		if s, inBook := a.book.ByHarness(harnessSession); inBook {
-			if name, isClaude := strings.CutPrefix(s.DefinedAccount, "claude:"); isClaude && wire.CheckAccountName(name) == nil {
-				return wire.SessionAccount{Session: harnessSession, Account: name, Source: "defined", At: s.UpdatedAt}, nil
+			if name, isClaude := strings.CutPrefix(s.DefinedAccount, "claude:"); isClaude && settings.CheckAccountName(name) == nil {
+				return SessionAccount{Session: harnessSession, Account: name, Source: "defined", At: s.UpdatedAt}, nil
 			}
 		}
 	}
-	return wire.SessionAccount{}, server.Refuse(server.NotFound, "No account is recorded for %s.", harnessSession)
-}
-
-// Routes gives the routes of the session accounts. Both read and write the records of this
-// Mac, so they are loopback only.
-func (a *Accounts) Routes() []server.Route {
-	return []server.Route{
-		{Pattern: "PUT /v1/session-accounts/{session}", Access: server.LoopbackOnly, Handle: a.putRoute},
-		{Pattern: "GET /v1/session-accounts/{session}", Access: server.LoopbackOnly, Handle: a.getRoute},
-	}
-}
-
-const maxAccountBody = 4 << 10
-
-func (a *Accounts) putRoute(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Account string `json:"account"`
-	}
-	if !server.Decode(w, r, maxAccountBody, "session account", &in) {
-		return
-	}
-	rec, err := a.Record(r.Context(), r.PathValue("session"), in.Account)
-	if err != nil {
-		server.Fail(w, err)
-		return
-	}
-	server.WriteJSON(w, http.StatusOK, rec)
-}
-
-func (a *Accounts) getRoute(w http.ResponseWriter, r *http.Request) {
-	rec, err := a.Get(r.PathValue("session"))
-	if err != nil {
-		server.Fail(w, err)
-		return
-	}
-	server.WriteJSON(w, http.StatusOK, rec)
+	return SessionAccount{}, app.Refuse(app.NotFound, "No account is recorded for %s.", harnessSession)
 }
 
 // shortSession names a session by the first 8 characters of its id, as the event summaries do.

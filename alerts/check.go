@@ -15,7 +15,7 @@ import (
 
 const checkTimeout = 10 * time.Second
 
-// Local lists the sessions of this machine (sessions.Book).
+// Local lists the sessions of this machine (session.Book).
 type Local interface {
 	All() []wire.DaemonSession
 }

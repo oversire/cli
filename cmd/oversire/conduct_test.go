@@ -25,8 +25,8 @@ import (
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
 )
@@ -521,8 +521,8 @@ func TestConductStartUsesTheBookIDOfTheSession(t *testing.T) {
 	c.wd = fakeRoot(t, false, "cli")
 	ctx := context.Background()
 	harness, model, defined := "opencode", "glm-5.4", "opencode:glm"
-	appBook.Apply(sessions.Patch{ID: "cli:ses_child", Harness: &harness, Model: &model, DefinedAccount: &defined})
-	appBook.Apply(sessions.Patch{ID: "ses_1", Harness: &harness, Model: &model})
+	appBook.Apply(session.Patch{ID: "cli:ses_child", Harness: &harness, Model: &model, DefinedAccount: &defined})
+	appBook.Apply(session.Patch{ID: "ses_1", Harness: &harness, Model: &model})
 	// A subagent of an OpenCode conductor has the id of its own session: the book id is "cli:" and that id. The
 	// harness, the model and the account of the conductor come from that session in the book.
 	c.getenv = opencodeChild

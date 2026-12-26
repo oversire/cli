@@ -29,6 +29,7 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/poll"
@@ -36,7 +37,6 @@ import (
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
@@ -270,7 +270,7 @@ func (d jobsServe) watched(repo string, run wire.CIRun) bool {
 type sessionHost struct {
 	machine  string
 	reg      *runtime.Registry
-	book     *sessions.Book
+	book     *session.Book
 	group    *fleet.Roster
 	settings *settings.Book
 	log      *slog.Logger

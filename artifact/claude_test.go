@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -201,11 +201,11 @@ func TestPutClaudeTierBUsesBuildPortable(t *testing.T) {
 
 func TestPutClaudeUsesDefinedAccount(t *testing.T) {
 	e := newEnv(t, 0)
-	book := sessions.NewBook("mbp", "", nil, time.Now)
+	book := session.NewBook("mbp", "", nil, time.Now)
 	harnessSession, account, harness := "h1", "claude:btd", "claude"
-	book.Apply(sessions.Patch{ID: "s1", HarnessSession: &harnessSession, DefinedAccount: &account, Harness: &harness})
+	book.Apply(session.Patch{ID: "s1", HarnessSession: &harnessSession, DefinedAccount: &account, Harness: &harness})
 	path := filepath.Join(t.TempDir(), "session-accounts.json")
-	e.svc.accounts = sessions.NewAccounts(path, book, time.Now)
+	e.svc.accounts = session.NewAccounts(path, book, time.Now)
 	ans := e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude", Session: "h1"})
 	if ans.Artifact.Target != "claude:btd" || ans.Next.Next != "publish_with_mcp" || ans.Next.Account != "btd" || ans.Next.Unchecked {
 		t.Fatalf("%+v", ans)

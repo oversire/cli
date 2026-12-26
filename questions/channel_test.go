@@ -16,7 +16,6 @@ import (
 
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/internal/session"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -107,7 +106,7 @@ var t0 = time.Date(2026, 10, 22, 9, 0, 0, 0, time.UTC)
 func ptr[T any](v T) *T { return &v }
 
 type rig struct {
-	book   *sessions.Book
+	book   *session.Book
 	screen *fakeScreen
 	files  *fakeFiles
 	log    *events
@@ -116,7 +115,7 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	r := &rig{book: sessions.NewBook("mbp", "", nil, func() time.Time { return t0 }), screen: &fakeScreen{}, files: &fakeFiles{}, log: &events{}}
+	r := &rig{book: session.NewBook("mbp", "", nil, func() time.Time { return t0 }), screen: &fakeScreen{}, files: &fakeFiles{}, log: &events{}}
 	r.ch = NewChannel(r.book, r.screen, r.files, r.log, func() time.Time { return t0 })
 	r.ch.Wait = 0
 	return r
@@ -124,7 +123,7 @@ func newRig(t *testing.T) *rig {
 
 // session puts an Orca session into the book.
 func (r *rig) session(state wire.SessionPhase, tool, message string) {
-	p := sessions.Patch{ID: pane, Source: sessions.SourceHook, At: t0, Runtime: ptr(wire.RuntimeOrca), Harness: ptr("claude"),
+	p := session.Patch{ID: pane, Source: session.FromHook, At: t0, Runtime: ptr(wire.RuntimeOrca), Harness: ptr("claude"),
 		Terminal: ptr(term), Cwd: ptr("/w"), State: &state, Tool: &tool}
 	if message != "" {
 		p.LastMessage = &message
@@ -322,7 +321,7 @@ const command = "git -C . status --short > status.txt"
 func TestPermissionFromTheScreen(t *testing.T) {
 	r := newRig(t)
 	r.session(wire.PhaseWaiting, "Bash", "")
-	r.book.Apply(sessions.Patch{ID: pane, Source: sessions.SourceHook, At: t0, ToolInput: ptr(command)})
+	r.book.Apply(session.Patch{ID: pane, Source: session.FromHook, At: t0, ToolInput: ptr(command)})
 	r.screen.show(false, screen(t, "permission-bash-2.1.308"))
 	q := r.open(t)
 	if q.Via != wire.ViaPermission || q.Source != wire.SourceScreen || !strings.HasPrefix(q.ID, "form:"+pane+":") {
@@ -613,7 +612,7 @@ func TestWaitingWithAnEmptyScreen(t *testing.T) {
 
 func TestCLISessionIsNotAnswerable(t *testing.T) {
 	r := newRig(t)
-	r.book.Apply(sessions.Patch{ID: pane, Source: sessions.SourceHook, At: t0, Runtime: ptr(wire.RuntimeCLI), Harness: ptr("claude"),
+	r.book.Apply(session.Patch{ID: pane, Source: session.FromHook, At: t0, Runtime: ptr(wire.RuntimeCLI), Harness: ptr("claude"),
 		Cwd: ptr("/w"), State: ptr(wire.PhaseWaiting)})
 	r.ch.OnHook(hookEvent(t, "PreToolUse-AskUserQuestion"))
 	q := r.ch.Open()[0]
@@ -790,7 +789,7 @@ func TestFormFromTheFileOfTheHarnessSession(t *testing.T) {
 	r := newRig(t)
 	r.ch = NewChannel(r.book, r.screen, NewFiles(projects, noHits{}), r.log, func() time.Time { return t0 })
 	r.session(wire.PhaseWaiting, "AskUserQuestion", "")
-	r.book.Apply(sessions.Patch{ID: pane, Source: sessions.SourceHook, At: t0, HarnessSession: ptr("s1")})
+	r.book.Apply(session.Patch{ID: pane, Source: session.FromHook, At: t0, HarnessSession: ptr("s1")})
 	r.screen.show(true, frame(t, 0))
 	q := r.open(t)
 	if q.Source != wire.SourceTranscript || len(q.Items) != 2 {

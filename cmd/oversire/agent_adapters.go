@@ -5,7 +5,7 @@ import (
 
 	"github.com/oversire/cli/internal/agent"
 	"github.com/oversire/cli/internal/agent/agentsecret"
-	"github.com/oversire/cli/sessions"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 )
 
@@ -24,7 +24,7 @@ func (a launchEnv) Fill(ctx context.Context, order string, r wire.LaunchRequest)
 }
 
 // agentSessions gives the session book to the agent modules (agentaccount.SessionBook).
-type agentSessions struct{ book *sessions.Book }
+type agentSessions struct{ book *session.Book }
 
 func (a agentSessions) SetAccount(id, account string) bool { return a.book.SetAccount(id, account) }
 

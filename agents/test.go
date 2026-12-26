@@ -33,7 +33,7 @@ type Starter interface {
 	Stop(ctx context.Context, rt string, o runtime.Order, s wire.SessionRef) error
 }
 
-// Follower follows the sessions of this machine (*sessions.Book).
+// Follower follows the sessions of this machine (*session.Book).
 type Follower interface {
 	Get(id string) (wire.DaemonSession, bool)
 	Watch() (<-chan string, func())

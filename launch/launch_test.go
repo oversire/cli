@@ -25,6 +25,7 @@ import (
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/fleet"
+	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
@@ -36,7 +37,6 @@ import (
 	"github.com/oversire/cli/provider/oversire/oversiretest"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -122,7 +122,7 @@ func (*journal) MarkSent(string) {}
 func serve(t *testing.T, machine string, caller server.Caller) *daemon {
 	t.Helper()
 	d := &daemon{}
-	book := sessions.NewBook(machine, filepath.Join(t.TempDir(), "sessions.json"), eventlog.New(10), clock)
+	book := sessionbook.NewBook(machine, filepath.Join(t.TempDir(), "sessions.json"), eventlog.New(10), clock)
 	direct := orders.NewDirect(orders.NewRunner(d, deny{}, &journal{res: map[string]wire.Result{}}, clock).WithKeys(book).WithEnv(d),
 		clock, func() string { return "mbp" })
 	direct.Log = slog.New(slog.DiscardHandler)

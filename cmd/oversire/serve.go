@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/session/ask"
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
@@ -16,7 +17,6 @@ import (
 	"github.com/oversire/cli/approve"
 	"github.com/oversire/cli/arbor"
 	"github.com/oversire/cli/artifact"
-	"github.com/oversire/cli/ask"
 	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
@@ -37,6 +37,7 @@ import (
 	"github.com/oversire/cli/internal/core/config"
 
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/keepgoing"
 	"github.com/oversire/cli/launch"
@@ -60,7 +61,6 @@ import (
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/snap"
 	"github.com/oversire/cli/testmap"
 	"github.com/oversire/cli/update"
@@ -110,12 +110,12 @@ type parts struct {
 	// buildSessionBook
 	rows        *events.Store
 	hints       *eventlog.Log
-	book        *sessions.Book
+	book        *session.Book
 	places      *events.Resolver
 	capt        *capture.Writer
-	accounts    *sessions.Accounts
+	accounts    *session.Accounts
 	watch       *hooks.Watch
-	sessionRows *capture.SessionRows
+	sessionRows *session.SessionRows
 	userHome    string
 
 	// buildLogins

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
 )
@@ -24,7 +25,7 @@ func NewWorkerRows(w *Writer) *WorkerRows {
 // OnChange writes one row for the change.
 func (r *WorkerRows) OnChange(c worker.Change) {
 	d := wire.EventDraft{
-		ID:   ID("worker", c.Record.Session, c.Kind, fmt.Sprint(c.At.UnixNano())),
+		ID:   session.ID("worker", c.Record.Session, c.Kind, fmt.Sprint(c.At.UnixNano())),
 		Kind: c.Kind, Item: c.Record.Item(), Session: c.Session, At: c.At, Via: "cli",
 		Summary: workerSummary(c), Payload: payload(c.Payload),
 	}
@@ -32,9 +33,9 @@ func (r *WorkerRows) OnChange(c worker.Change) {
 	case worker.ActorSystem:
 		d.ActorType, d.Actor = wire.ActorSystem, "oversire"
 	case worker.ActorWorker:
-		d.ActorType, d.Actor = wire.ActorAgent, AgentActor(c.Record.Harness, c.Record.Model)
+		d.ActorType, d.Actor = wire.ActorAgent, session.AgentActor(c.Record.Harness, c.Record.Model)
 	default:
-		d.ActorType, d.Actor = wire.ActorAgent, AgentActor("claude", "")
+		d.ActorType, d.Actor = wire.ActorAgent, session.AgentActor("claude", "")
 	}
 	r.mu.Lock()
 	again := r.seen[d.ID]

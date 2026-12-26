@@ -28,6 +28,7 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
@@ -39,7 +40,6 @@ import (
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -98,7 +98,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	watch.Scan(ctx)
 
 	// The sessions machine: the real runbook engine on a launcher that keeps the launches, and one worktree.
-	launched := &bookLauncher{book: sessions.NewBook("mbp", "", nil, nil)}
+	launched := &bookLauncher{book: session.NewBook("mbp", "", nil, nil)}
 	engine := runbook.NewEngine(runbook.NewStore(filepath.Join(dir, "runbooks")), launched, onePicker{}, launched.book, "mbp",
 		func(context.Context, wire.RunbookRun) {}, time.Now)
 	mux := http.NewServeMux()

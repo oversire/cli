@@ -51,7 +51,7 @@ type Events interface {
 	AddFor(ctx context.Context, s wire.DaemonSession, d wire.EventDraft)
 }
 
-// Sessions lists the sessions of this machine (*sessions.Book).
+// Sessions lists the sessions of this machine (*session.Book).
 type Sessions interface {
 	All() []wire.DaemonSession
 }

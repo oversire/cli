@@ -126,7 +126,7 @@ func HasItem(s wire.DaemonSession, key string) bool {
 }
 
 // Live is true for a session that works or waits. An ended cli session stays in the list for
-// sessions.CLIEndTTL, so it counts as live for that time. A done orca or oversire session does not.
+// session.CLIEndTTL, so it counts as live for that time. A done orca or oversire session does not.
 func Live(s wire.DaemonSession) bool {
 	switch s.State {
 	case wire.PhaseStarting, wire.PhaseWorking, wire.PhaseWaiting, wire.PhaseLimited:

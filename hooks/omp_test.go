@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/ciredirect"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
 )
@@ -136,7 +136,7 @@ func TestHookOMPAllows(t *testing.T) {
 
 func TestIngestOMPChangesNoSession(t *testing.T) {
 	now := time.Unix(1000, 0)
-	book := sessions.NewBook("mbp", "", nil, func() time.Time { return now })
+	book := session.NewBook("mbp", "", nil, func() time.Time { return now })
 	r := &rows{}
 	w := NewWatch(func() time.Time { return now }, OMP{})
 	g := NewIngest(book, nil).WithEvents(r).WithWatch(w).WithClock(func() time.Time { return now })

@@ -46,7 +46,7 @@ func (w *Watch) Call(harness string, at time.Time) {
 }
 
 // OnSession keeps the turn end of a session that no hook and no agent-wire reports.
-// It runs under the lock of the book (sessions.Book.OnSend), so it must not call the book.
+// It runs under the lock of the book (session.Book.OnSend), so it must not call the book.
 func (w *Watch) OnSession(s wire.DaemonSession, action string, at time.Time) {
 	if w == nil || !w.names[s.Harness] || slices.Contains(s.Sources, wire.SessionSourceHook) || slices.Contains(s.Sources, wire.SessionSourceWire) {
 		return
