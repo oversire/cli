@@ -160,18 +160,18 @@ func (s PaceSettings) Validate() error {
 	}
 	switch {
 	case s.Margin < 0 || s.Margin > 20:
-		return errors.New("margin must be 0 to 20.")
+		return errors.New("margin must be 0 to 20.") //nolint:staticcheck // a person reads the text
 	case s.AtReserve != PaceAtReservePark && s.AtReserve != PaceAtReserveHold:
-		return errors.New("atReserve must be park or hold.")
+		return errors.New("atReserve must be park or hold.") //nolint:staticcheck // a person reads the text
 	case s.Wake != PaceWakePace && s.Wake != PaceWakeReset:
-		return errors.New("wake must be pace or reset.")
+		return errors.New("wake must be pace or reset.") //nolint:staticcheck // a person reads the text
 	case len(s.Accounts) > MaxPaceAccounts:
-		return fmt.Errorf("accounts has at most %d entries.", MaxPaceAccounts)
+		return fmt.Errorf("accounts has at most %d entries.", MaxPaceAccounts) //nolint:staticcheck // a person reads the text
 	}
 	seen := map[string]bool{}
 	for _, a := range s.Accounts {
 		if seen[a.Account] {
-			return fmt.Errorf("the account %s is twice in accounts.", a.Account)
+			return fmt.Errorf("the account %s is twice in accounts.", a.Account) //nolint:staticcheck // a person reads the text
 		}
 		seen[a.Account] = true
 		if a.Reserve != nil {
@@ -189,7 +189,7 @@ func (r PaceReserve) validate(name string) error {
 		n    int
 	}{{"fiveHour", r.FiveHour}, {"week", r.Week}, {"month", r.Month}} {
 		if v.n < 0 || v.n > 90 {
-			return fmt.Errorf("%s.%s must be 0 to 90.", name, v.kind)
+			return fmt.Errorf("%s.%s must be 0 to 90.", name, v.kind) //nolint:staticcheck // a person reads the text
 		}
 	}
 	return nil
