@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -107,6 +108,17 @@ func TestContext(t *testing.T) {
 			r.t.Fatal(err)
 		}
 	}
+	// Each record has one area with the letter of its id.
+	manyRecords := func(r *rig) {
+		areas := fleet.NewCollection[map[string]any](r.store, "item-areas", device)
+		for _, id := range strings.Split("g b k d a l f i c h e j", " ") {
+			item := wire.ItemRef{Project: wire.ProjectRef{Account: wire.AccountID{Provider: "fake-tracker", ID: "fake"}, ID: "p1", Key: "FAKE"}, ID: "i3",
+				Key: "FAKE-3", URL: "https://tracker.fake/FAKE-3"}
+			if err := areas.Put(id, map[string]any{"id": id, "item": item, "areas": []string{id}, "source": "user", "updatedAt": now}); err != nil {
+				r.t.Fatal(err)
+			}
+		}
+	}
 	rows := []struct {
 		name, key string
 		wrap      func(*providertest.FakeTracker) provider.Provider
@@ -128,6 +140,8 @@ func TestContext(t *testing.T) {
 				"runs":[{"id":"9","pr":4,"onBase":false,"failedJobs":[{"name":"test"}]},{"id":"8","onBase":true}],"ci":"failed",
 				"sessions":[{"machine":"mbp"}],"questions":[{"text":"Which door?"}],"queue":{"position":1,"length":2},
 				"orders":[{"id":"wo-1","state":"held","hold":"Held: waits on FAKE-2"}],"notes":[]}`, jobs: 1},
+		{name: "area records in the order of their id", key: "FAKE-3", setup: manyRecords, summary: "FAKE-3 In Progress",
+			want: `{"areas":["a","b","c","d","e","f","g","h","i","j","k","l"]}`},
 		{name: "a parent with no code", key: "FAKE-2", summary: "FAKE-2 Todo",
 			want: `{"subItems":[{"key":"FAKE-3","done":false}],"progress":{"done":0,"total":1},"branch":"fake-2/add-the-fake","branchFrom":"template",
 				"prs":[],"runs":[],"sessions":[]}`},

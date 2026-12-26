@@ -151,7 +151,7 @@ func (s *Store) writeTie(ctx context.Context, actor event.Actor, kind tieEvent, 
 		return err
 	})
 	if err != nil {
-		return fmt.Errorf("events: append: %w", err)
+		return fmt.Errorf("usage: append: %w", err)
 	}
 	if seq == 0 {
 		return fmt.Errorf("the row %s exists; try again", row.ID)

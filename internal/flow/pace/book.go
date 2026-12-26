@@ -35,7 +35,7 @@ type Accounts interface {
 	ReachAt(account, ref string, target float64) *time.Time
 }
 
-// Events takes the pace.* rows (*capture.Writer).
+// Events takes the pace.* rows (*session.Writer).
 type Events interface {
 	AddFor(ctx context.Context, s session.DaemonSession, d event.Draft)
 }

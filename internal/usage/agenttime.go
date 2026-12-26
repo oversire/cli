@@ -10,7 +10,6 @@ import (
 // A span inside another span takes that time from it. The wait on a subagent gives no time.
 
 // Segment is a piece of the time of one agent with one kind. Span is the id of the span that gives the kind.
-// Break marks a segment that Breaks cut.
 type Segment struct {
 	Start, End time.Time
 	Kind       SpanKind
@@ -19,7 +18,6 @@ type Segment struct {
 	Item       string
 	Tie        SpanTie
 	Approx     bool
-	Break      bool
 }
 
 // rank orders the counted kinds for the spans of the same depth: the higher rank wins. 0 is a kind that does not count.
@@ -178,15 +176,4 @@ func Split(segs []Segment, since, until time.Time) AgentTimeSplit {
 		}
 	}
 	return t
-}
-
-// Waits gives the subagent spans: the waits on a subagent, which count as no time.
-func Waits(spans []AgentSpan) []AgentSpan {
-	var out []AgentSpan
-	for _, s := range spans {
-		if s.Kind == SpanSubagent {
-			out = append(out, s)
-		}
-	}
-	return out
 }

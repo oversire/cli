@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/internal/adapter/peer"
 	"github.com/oversire/cli/internal/checks"
 	"github.com/oversire/cli/internal/checks/ci"
@@ -23,6 +22,7 @@ import (
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
 	webserver "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
@@ -255,7 +255,7 @@ type ciServe struct {
 	settings *settings.Book
 	oplog    *fleet.Records
 	device   func() string // the writer of the store ops
-	rows     *capture.Writer
+	rows     *session.Writer
 }
 
 func ciOps(d ciServe) *ci.Ops {

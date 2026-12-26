@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/flow/automation"
+
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/groom"
 	"github.com/oversire/cli/internal/agent/agents"
@@ -82,7 +84,7 @@ func TestGroomCommands(t *testing.T) {
 	statuses, err := f.Statuses(ctx, projects[0].Ref)
 	must(err)
 	must(book.PutProject(ctx, poll.TrackerRead{Summary: projects[0], StatusOptions: statuses, Items: items, Intake: []provider.IntakeItem{}, FetchedAt: now}, nil))
-	journal := groom.NewJournal(filepath.Join(dir, "groom"), store.NewAdopter("", ""), func() time.Time { return now })
+	journal := groom.NewJournal(filepath.Join(dir, "groom"), automation.NewAdopter("", ""), func() time.Time { return now })
 	reviews := ai.NewOutputs(fleet.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), time.Now)
 	grooms := groom.New(board, journal, reviews)
 	held := session.NewBook("mbp", "", nil, nil)

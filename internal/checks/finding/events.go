@@ -12,7 +12,7 @@ import (
 	"github.com/oversire/cli/internal/session"
 )
 
-// Events takes the rows of the events table (capture.Writer).
+// Events takes the rows of the events table (session.Writer).
 type Events interface {
 	AddSession(ctx context.Context, session string, d event.Draft)
 }

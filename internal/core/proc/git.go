@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -71,15 +72,16 @@ func (g Git) Changed(ctx context.Context, repo, dir string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	diff, err := g.Run(ctx, dir, "diff", "--name-only", "--no-renames", base)
+	// With -z, git does not quote a name. A NUL ends each name.
+	diff, err := g.Run(ctx, dir, "diff", "--name-only", "--no-renames", "-z", base)
 	if err != nil {
 		return nil, err
 	}
-	untracked, err := g.Run(ctx, dir, "ls-files", "--others", "--exclude-standard")
+	untracked, err := g.Run(ctx, dir, "ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
 		return nil, err
 	}
-	return Lines(diff + "\n" + untracked), nil
+	return slices.DeleteFunc(strings.Split(diff+untracked, "\x00"), func(name string) bool { return name == "" }), nil
 }
 
 // TermGit runs git with a stop by SIGTERM. Git removes its lock files on SIGTERM.

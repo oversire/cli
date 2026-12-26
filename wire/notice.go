@@ -52,8 +52,6 @@ type HandoffRef struct {
 
 type (
 	NoticeSettings = settings.NoticeSettings
-	CINotices      = settings.CINotices
-	NotifyScope    = settings.NotifyScope
 	ItemNotices    = settings.ItemNotices
 	QuietHours     = settings.QuietHours
 )
@@ -64,22 +62,8 @@ type (
 )
 
 type (
-	PopoverTone    = popover.PopoverTone
-	PopoverBar     = popover.PopoverBar
-	PopoverRow     = popover.PopoverRow
-	PopoverLink    = popover.PopoverLink
-	PopoverSection = popover.PopoverSection
-	PopoverTab     = popover.PopoverTab
-	Popover        = popover.Popover
-)
-
-const (
-	ToneRun  = popover.ToneRun
-	ToneOK   = popover.ToneOK
-	ToneFail = popover.ToneFail
-	ToneWarn = popover.ToneWarn
-	ToneWait = popover.ToneWait
-	ToneIdle = popover.ToneIdle
+	PopoverTab = popover.PopoverTab
+	Popover    = popover.Popover
 )
 
 // OpenInRequest is the body of POST /v1/open-in.

@@ -44,7 +44,7 @@ type Sessions interface {
 	UpdateAuto(id string, f func(*session.SessionAuto)) bool
 }
 
-// EventAdder writes event rows (capture.Writer).
+// EventAdder writes event rows (session.Writer).
 type EventAdder interface {
 	AddSession(ctx context.Context, sid string, d event.Draft)
 }

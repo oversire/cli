@@ -10,7 +10,7 @@ import (
 	"github.com/oversire/cli/internal/session"
 )
 
-// RowWriter writes the rows of the workers (capture.Writer).
+// RowWriter writes the rows of the workers (session.Writer).
 type RowWriter interface {
 	AddSession(ctx context.Context, id string, d event.Draft)
 }

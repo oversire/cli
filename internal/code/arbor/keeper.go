@@ -51,7 +51,7 @@ func newHubClient(arborHome string) (Client, error) {
 	return hub.NewClient(arborHome, os.Getenv)
 }
 
-// Rows writes the event rows of the daemon (capture.Writer).
+// Rows writes the event rows of the daemon (session.Writer).
 type Rows interface {
 	AddFor(ctx context.Context, s session.DaemonSession, d event.Draft)
 }

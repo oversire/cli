@@ -129,7 +129,7 @@ func (s *Store) insertUsage(ctx context.Context, rows []TokenUsage, queue bool) 
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("events: append usage: %w", err)
+		return nil, fmt.Errorf("usage: append usage: %w", err)
 	}
 	if len(out) > 0 {
 		s.Invalidate()

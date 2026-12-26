@@ -10,7 +10,6 @@ type (
 	CIRollupState    = checks.CIRollupState
 	CIRun            = checks.CIRun
 	CIRunsDoc        = checks.CIRunsDoc
-	CIPullRef        = checks.CIPullRef
 	CIPRsDoc         = checks.CIPRsDoc
 	CIStep           = checks.CIStep
 	CIJob            = checks.CIJob
@@ -30,7 +29,6 @@ type (
 	CIRunAnswer      = checks.CIRunAnswer
 	CIFailuresAnswer = checks.CIFailuresAnswer
 	CILogView        = checks.CILogView
-	CIWorkflow       = checks.CIWorkflow
 	CIWorkflows      = checks.CIWorkflows
 	CIActionRequest  = checks.CIActionRequest
 	CIActionResult   = checks.CIActionResult
@@ -50,7 +48,6 @@ type (
 	VerifyToolchain       = checks.VerifyToolchain
 	VerifyAnswers         = checks.VerifyAnswers
 	VerifyRun             = checks.VerifyRun
-	VerifySpan            = checks.VerifySpan
 	VerifyMachines        = checks.VerifyMachines
 	VerifyMachine         = checks.VerifyMachine
 	VerifyAgain           = checks.VerifyAgain
@@ -66,7 +63,6 @@ type (
 	VerifyClaim           = checks.VerifyClaim
 	VerifyClaimAnswer     = checks.VerifyClaimAnswer
 	VerifyRemote          = checks.VerifyRemote
-	VerifyRemoteLink      = checks.VerifyRemoteLink
 	VerifyPushCheck       = checks.VerifyPushCheck
 	VerifyJobCover        = checks.VerifyJobCover
 	VerifyRepoSettings    = checks.VerifyRepoSettings
@@ -124,90 +120,61 @@ type (
 
 // verify-finding.json
 type (
-	VerifyFindingState     = checks.VerifyFindingState
-	VerifySeverity         = checks.VerifySeverity
-	VerifyFixKind          = checks.VerifyFixKind
-	VerifyFixShape         = checks.VerifyFixShape
-	VerifyEvidenceRun      = checks.VerifyEvidenceRun
-	VerifyEvidence         = checks.VerifyEvidence
-	VerifyFinding          = checks.VerifyFinding
-	FindingBy              = checks.FindingBy
-	VerifyFindingPatch     = checks.VerifyFindingPatch
-	VerifyFindingsPage     = checks.VerifyFindingsPage
-	VerifyFindingAI        = checks.VerifyFindingAI
-	VerifyNotePeriod       = checks.VerifyNotePeriod
-	VerifyFindingsNote     = checks.VerifyFindingsNote
-	VerifyFindingsAI       = checks.VerifyFindingsAI
-	VerifyFindingsAIResult = checks.VerifyFindingsAIResult
-	VerifyNote             = checks.VerifyNote
+	VerifyFindingState = checks.VerifyFindingState
+	VerifyFixShape     = checks.VerifyFixShape
+	VerifyEvidenceRun  = checks.VerifyEvidenceRun
+	VerifyEvidence     = checks.VerifyEvidence
+	VerifyFinding      = checks.VerifyFinding
+	VerifyFindingPatch = checks.VerifyFindingPatch
+	VerifyFindingsPage = checks.VerifyFindingsPage
+	VerifyFindingsAI   = checks.VerifyFindingsAI
+	VerifyNote         = checks.VerifyNote
 )
 
 // ci.json
 const (
-	CICheckRun       = checks.CICheckRun
-	CICheckStatus    = checks.CICheckStatus
-	CICheckPending   = checks.CICheckPending
-	CICheckRunning   = checks.CICheckRunning
-	CICheckSuccess   = checks.CICheckSuccess
-	CICheckFailure   = checks.CICheckFailure
-	CICheckCancelled = checks.CICheckCancelled
-	CICheckNeutral   = checks.CICheckNeutral
-	CICheckSkipped   = checks.CICheckSkipped
-	CISourceWebhook  = checks.CISourceWebhook
-	CISourcePoll     = checks.CISourcePoll
-	CIPending        = checks.CIPending
-	CIRunning        = checks.CIRunning
-	CISuccess        = checks.CISuccess
-	CIFailure        = checks.CIFailure
-	CICancelled      = checks.CICancelled
-	CINone           = checks.CINone
-	CIUntilJob       = checks.CIUntilJob
-	CIUntilRun       = checks.CIUntilRun
-	CIUntilAll       = checks.CIUntilAll
+	CICheckRun      = checks.CICheckRun
+	CICheckPending  = checks.CICheckPending
+	CICheckRunning  = checks.CICheckRunning
+	CICheckSuccess  = checks.CICheckSuccess
+	CISourceWebhook = checks.CISourceWebhook
+	CISourcePoll    = checks.CISourcePoll
+	CIRunning       = checks.CIRunning
+	CISuccess       = checks.CISuccess
+	CIFailure       = checks.CIFailure
+	CICancelled     = checks.CICancelled
+	CINone          = checks.CINone
+	CIUntilJob      = checks.CIUntilJob
+	CIUntilRun      = checks.CIUntilRun
+	CIUntilAll      = checks.CIUntilAll
 )
 
 // verify-run.json
 const (
-	VerifyQueued       = checks.VerifyQueued
-	VerifyRunning      = checks.VerifyRunning
-	VerifyPassed       = checks.VerifyPassed
-	VerifyFailed       = checks.VerifyFailed
-	VerifyCancelled    = checks.VerifyCancelled
-	VerifyTimedOut     = checks.VerifyTimedOut
-	VerifyError        = checks.VerifyError
-	VerifyRan          = checks.VerifyRan
-	VerifyShared       = checks.VerifyShared
-	VerifyCached       = checks.VerifyCached
-	PinSourceSettings  = checks.PinSourceSettings
-	SpanRunning        = checks.SpanRunning
-	SpanPassed         = checks.SpanPassed
-	SpanCached         = checks.SpanCached
-	SpanFailed         = checks.SpanFailed
-	SpanSkipped        = checks.SpanSkipped
-	EnvFaultPrepare    = checks.EnvFaultPrepare
-	EnvFaultToolchain  = checks.EnvFaultToolchain
-	EnvFaultDeps       = checks.EnvFaultDeps
-	EnvFaultTool       = checks.EnvFaultTool
-	EnvFaultExit       = checks.EnvFaultExit
-	VerifyPlaceHeavy   = checks.VerifyPlaceHeavy
-	VerifyPlaceAll     = checks.VerifyPlaceAll
-	VerifyPlaceNone    = checks.VerifyPlaceNone
-	VerifyClaimCached  = checks.VerifyClaimCached
-	VerifyClaimRunning = checks.VerifyClaimRunning
-	VerifyClaimClaimed = checks.VerifyClaimClaimed
-	PushCheckWarn      = checks.PushCheckWarn
-	PushCheckBlock     = checks.PushCheckBlock
-	PushCheckOff       = checks.PushCheckOff
-	SelectOff          = checks.SelectOff
-	SelectCached       = checks.SelectCached
-	SelectSome         = checks.SelectSome
-	SelectAll          = checks.SelectAll
-	SelectFull         = checks.SelectFull
-	UnitRun            = checks.UnitRun
-	UnitCached         = checks.UnitCached
-	UnitPassed         = checks.UnitPassed
-	UnitFailed         = checks.UnitFailed
-	UnitSuspect        = checks.UnitSuspect
+	VerifyQueued      = checks.VerifyQueued
+	VerifyRunning     = checks.VerifyRunning
+	VerifyPassed      = checks.VerifyPassed
+	VerifyFailed      = checks.VerifyFailed
+	VerifyCancelled   = checks.VerifyCancelled
+	VerifyTimedOut    = checks.VerifyTimedOut
+	VerifyError       = checks.VerifyError
+	VerifyRan         = checks.VerifyRan
+	VerifyShared      = checks.VerifyShared
+	VerifyCached      = checks.VerifyCached
+	PinSourceSettings = checks.PinSourceSettings
+	EnvFaultDeps      = checks.EnvFaultDeps
+	VerifyPlaceHeavy  = checks.VerifyPlaceHeavy
+	VerifyPlaceAll    = checks.VerifyPlaceAll
+	VerifyPlaceNone   = checks.VerifyPlaceNone
+	PushCheckWarn     = checks.PushCheckWarn
+	PushCheckBlock    = checks.PushCheckBlock
+	PushCheckOff      = checks.PushCheckOff
+	SelectSome        = checks.SelectSome
+	UnitRun           = checks.UnitRun
+	UnitCached        = checks.UnitCached
+	UnitPassed        = checks.UnitPassed
+	UnitFailed        = checks.UnitFailed
+	UnitSuspect       = checks.UnitSuspect
 )
 
 // test-map.json
@@ -221,43 +188,27 @@ const (
 	TestMapManual  = checks.TestMapManual
 	TestMapActive  = checks.TestMapActive
 	TestMapOff     = checks.TestMapOff
-	TargetAll      = checks.TargetAll
 	TargetNone     = checks.TargetNone
 	TargetUnits    = checks.TargetUnits
 	SourceDefault  = checks.SourceDefault
-	SourceUser     = checks.SourceUser
-	SourceAI       = checks.SourceAI
 	MapCreated     = checks.MapCreated
 	MapEdited      = checks.MapEdited
-	MapRefreshed   = checks.MapRefreshed
-	MapProposed    = checks.MapProposed
-	MapApproved    = checks.MapApproved
-	MapRejected    = checks.MapRejected
-	MapRestored    = checks.MapRestored
 )
 
 // verify-finding.json
 const (
 	FindingNew        = checks.FindingNew
-	FindingOpen       = checks.FindingOpen
 	FindingInProgress = checks.FindingInProgress
-	FindingFixed      = checks.FindingFixed
 	FindingIgnored    = checks.FindingIgnored
 	SeverityHigh      = checks.SeverityHigh
-	SeverityMedium    = checks.SeverityMedium
-	SeverityLow       = checks.SeverityLow
 	FixWorkOrder      = checks.FixWorkOrder
-	FixItem           = checks.FixItem
-	FixMapChange      = checks.FixMapChange
 	FixShapeTimeout   = checks.FixShapeTimeout
-	ByDetector        = checks.ByDetector
 	ByHuman           = checks.ByHuman
 	ByAgent           = checks.ByAgent
 )
 
 var ErrBadCIUntil = checks.ErrBadCIUntil
 
-func IsExactVersion(v string) bool                     { return checks.IsExactVersion(v) }
 func ParseCIWaitUntil(s string) (CIWaitUntil, error)   { return checks.ParseCIWaitUntil(s) }
 func CIFailedConclusion(c string) bool                 { return checks.CIFailedConclusion(c) }
 func ParseVerifyPin(s string) (VerifyToolchain, error) { return checks.ParseVerifyPin(s) }

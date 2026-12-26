@@ -16,13 +16,11 @@ type (
 )
 
 const (
-	StepMerge = flow.StepMerge
-	StepPlan  = flow.StepPlan
-	StepShip  = flow.StepShip
+	StepPlan = flow.StepPlan
+	StepShip = flow.StepShip
 )
 
 var (
 	New          = flow.New
 	NewAutopilot = flow.NewAutopilot
-	ScopeKeys    = flow.ScopeKeys
 )

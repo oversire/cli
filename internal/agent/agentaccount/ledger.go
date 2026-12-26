@@ -20,7 +20,7 @@ import (
 // snapshotKeep is how long home keeps the rows of a machine that sends nothing, and an ack of an account that is gone.
 const snapshotKeep = 7 * 24 * time.Hour
 
-// Rows takes the limits.* and account.* rows (*capture.Writer).
+// Rows takes the limits.* and account.* rows (*session.Writer).
 type Rows interface {
 	Add(ctx context.Context, d event.Draft)
 }

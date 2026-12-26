@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/agent/agents"
 	"github.com/oversire/cli/internal/code/binding"
@@ -213,7 +212,7 @@ type rig struct {
 	bindings         fleet.Collection[wire.WorktreeBinding]
 	acts             *action.Book
 	rows             *rows
-	writer           *capture.Writer
+	writer           *sessionbook.Writer
 	noPlan           bool
 	tracker          *providertest.FakeTracker
 	docs             *docs.Book
@@ -300,7 +299,7 @@ func newRig(t *testing.T) *rig {
 	device := func() string { return "mbp" }
 	r.bindings = fleet.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, device)
 	r.links = fleet.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, device)
-	r.writer = capture.NewWriter(r.rows, nil, nil, "mbp", "fritz", nil)
+	r.writer = sessionbook.NewWriter(r.rows, nil, nil, "mbp", "fritz", nil)
 	board := work.NewBoard(work.Options{Docs: d, Vendors: vendors{r.tracker, &r.home}, Settings: r.set, Rows: r.writer, Machine: device, Now: clock,
 		Refresh: func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
 			return wire.VendorRefreshAnswer{}, nil

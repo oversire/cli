@@ -49,7 +49,7 @@ type OpsOptions struct {
 	Now     func() time.Time
 }
 
-// Events takes event rows (capture.Writer).
+// Events takes event rows (session.Writer).
 type Events interface {
 	Add(ctx context.Context, d event.Draft)
 }

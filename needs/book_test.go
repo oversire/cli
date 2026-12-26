@@ -10,7 +10,7 @@ import (
 
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/flow/aijobs"
-	"github.com/oversire/cli/needs"
+	"github.com/oversire/cli/internal/notify/needs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"

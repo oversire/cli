@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/internal/code/binding"
 	"github.com/oversire/cli/internal/fleet"
+	sessionbook "github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
@@ -67,7 +67,7 @@ type rig struct {
 	receipts work.Receipts // of the linked batches
 	board    *work.Board
 	docs     *docs.Book
-	writer   *capture.Writer
+	writer   *sessionbook.Writer
 	rows     *rows
 	at       time.Time // the clock of the board
 	onNow    func()
@@ -162,7 +162,7 @@ func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider
 		adapter = wrap(f)
 	}
 	r.docs = d
-	r.writer = capture.NewWriter(r.rows, nil, nil, "mbp", "fritz@example.com", nil)
+	r.writer = sessionbook.NewWriter(r.rows, nil, nil, "mbp", "fritz@example.com", nil)
 	r.board = work.NewBoard(work.Options{Docs: d, Vendors: vendors{adapter}, Settings: set, Store: oplog, Rows: r.writer, Machine: device,
 		Refresh: r.refresh, Sessions: func() []wire.DaemonSession { return r.sessions }, Now: func() time.Time {
 			if r.onNow != nil {
@@ -456,7 +456,7 @@ func TestBoardWrote(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var got rows
 			var reads []wire.VendorRefresh
-			writer := capture.NewWriter(&got, nil, nil, "mbp", "fritz@example.com", nil)
+			writer := sessionbook.NewWriter(&got, nil, nil, "mbp", "fritz@example.com", nil)
 			board := work.NewBoard(work.Options{Rows: writer, Machine: device, Now: func() time.Time { return now },
 				Refresh: func(_ context.Context, r wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
 					reads = append(reads, r)

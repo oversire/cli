@@ -4,7 +4,6 @@ package launch
 import flow "github.com/oversire/cli/internal/flow/launch"
 
 type (
-	Ask     = flow.Ask
 	Desk    = flow.Desk
 	Options = flow.Options
 	Started = flow.Started
@@ -13,5 +12,4 @@ type (
 var (
 	NewDesk   = flow.NewDesk
 	SavedRoot = flow.SavedRoot
-	TabOf     = flow.TabOf
 )

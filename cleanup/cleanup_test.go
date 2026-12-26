@@ -26,6 +26,8 @@ import (
 	"github.com/oversire/cli/internal/code/gitwatch"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
+	"github.com/oversire/cli/internal/flow/cleanup"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
@@ -273,7 +275,7 @@ func TestWorktreeList(t *testing.T) {
 			r.mbp.trees, r.mbp.bound = []wire.WorktreeInfo{tree}, bound(".wt/fake-1", at)
 			tc.mini(r.mini)
 			book := action.NewBook(action.Options{Machine: "mbp"})
-			book.Add(NewActions(r.cleaner).Actions()...)
+			book.Add(webserver.NewCleanupActions(r.cleaner).Actions()...)
 			res, err := book.Command(t.Context(), server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, "worktree.list", wire.ActionRequest{Args: json.RawMessage(`{}`)})
 			r.must(err)
 			var got wire.GroupWorktrees
@@ -293,7 +295,7 @@ func TestRemove(t *testing.T) {
 	dirty := r.worktree(r.mbp, "dirty", "fake-1/dirty")
 	r.write(dirty, "new.txt")
 	book := action.NewBook(action.Options{Machine: "mbp"})
-	book.Add(NewActions(r.cleaner).Actions()...)
+	book.Add(webserver.NewCleanupActions(r.cleaner).Actions()...)
 	call := func(id, args, agent string) wire.AppCallResult {
 		t.Helper()
 		res, err := book.Command(t.Context(), server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args), Agent: agent})
@@ -514,7 +516,7 @@ type rig struct {
 	host               *codeHost
 	set                *settings.Book
 	index              *binding.Index
-	cleaner            *Cleaner
+	cleaner            *cleanup.Cleaner
 	refreshed          []string
 }
 
@@ -595,7 +597,7 @@ func newRig(t *testing.T) *rig {
 	reviews := review.NewEngine(review.Deps{Store: review.NewStore(filepath.Join(root, "state", "reviews")), Git: review.NewGit(proc.Local{}),
 		Sessions: noSessions{}, Machine: "mbp"})
 	watch := gitwatch.NewWatcher(nil, nil, nil, nil, nil, filepath.Join(root, "state", "gitwatch.json"), nil)
-	r.cleaner = NewCleaner(Options{Board: board, Docs: d, Settings: r.set, Bindings: r.index, Desk: desk, Runs: runs, Group: machines, Cmds: proc.Local{},
+	r.cleaner = cleanup.NewCleaner(cleanup.Options{Board: board, Docs: d, Settings: r.set, Bindings: r.index, Desk: desk, Runs: runs, Group: machines, Cmds: proc.Local{},
 		Reviews: reviews, Watch: watch,
 		Scanner: binding.NewScanner(worktrees{r}, review.NewGit(proc.Local{}), gitwatch.ReadMark, noSessions{}, time.Now),
 		ItemOf:  func(string, provider.ChangeRequest) string { return "" },

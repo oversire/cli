@@ -8,8 +8,6 @@ type (
 	VendorRunOutput      = vendors.VendorRunOutput
 	VendorCLIRow         = vendors.VendorCLIRow
 	VendorCatalog        = vendors.VendorCatalog
-	VendorKind           = vendors.VendorKind
-	VendorField          = vendors.VendorField
 	VendorAccountRow     = vendors.VendorAccountRow
 	VendorAccountAddArgs = vendors.VendorAccountAddArgs
 	VendorActionArgs     = vendors.VendorActionArgs

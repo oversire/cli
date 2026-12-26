@@ -50,7 +50,7 @@ type Sessions interface {
 	All() []session.DaemonSession
 }
 
-// Adder takes the rows (capture.Writer).
+// Adder takes the rows (session.Writer).
 type Adder interface {
 	AddSession(ctx context.Context, id string, d event.Draft)
 }
