@@ -17,12 +17,12 @@ import (
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/fleet"
 
+	"github.com/oversire/cli/internal/checks/verify"
 	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/settings"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"

@@ -33,7 +33,7 @@ func TestSpans(t *testing.T) {
 			part("github.com/oversire/cli/shellcmd", "cached", 0), part("github.com/oversire/cli/ci", "passed", 11862),
 		}},
 		{"go-failed", []wire.VerifySpan{
-			part("github.com/oversire/cli/verify", "failed", 2679), part("github.com/oversire/cli/broken", "failed", 0),
+			part("github.com/oversire/cli/internal/checks/verify", "failed", 2679), part("github.com/oversire/cli/broken", "failed", 0),
 		}},
 		{"vitest", []wire.VerifySpan{
 			at(part("src/ui/strip.test.ts", "passed", 39), 2, 39*ms), at(part("src/shell/keys.test.ts", "passed", 10), 3, 10*ms),

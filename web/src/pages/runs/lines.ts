@@ -1,5 +1,5 @@
 // The lines of a Verify log, from its chunks: the kind of each line and the part that wrote it.
-// The patterns are those of cli/verify/spans.go.
+// The patterns are those of cli/internal/checks/verify/spans.go.
 import type { LogLine } from '../../ui/log'
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: the start of an ANSI code

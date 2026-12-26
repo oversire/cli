@@ -17,9 +17,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/oversire/cli/internal/checks/verify"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
-	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
 )

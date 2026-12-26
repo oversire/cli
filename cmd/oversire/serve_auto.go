@@ -51,8 +51,8 @@ import (
 	"github.com/oversire/cli/snap"
 	"github.com/oversire/cli/statuslight"
 
+	"github.com/oversire/cli/internal/checks/verify"
 	homestore "github.com/oversire/cli/store"
-	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )

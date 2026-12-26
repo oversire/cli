@@ -14,11 +14,11 @@ import (
 
 	"github.com/oversire/cli/approve"
 	"github.com/oversire/cli/ciredirect"
+	"github.com/oversire/cli/internal/checks/verify"
 	"github.com/oversire/cli/internal/cli/hook"
 	"github.com/oversire/cli/internal/core/config"
 	sessionhooks "github.com/oversire/cli/internal/session/hooks"
 	"github.com/oversire/cli/pace"
-	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
 )
 

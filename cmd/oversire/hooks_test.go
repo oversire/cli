@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/checks/verify"
 	"github.com/oversire/cli/internal/core/config"
-	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
 )
 
