@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/ci"
+	webserver "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/internal/vendors"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
@@ -38,7 +38,7 @@ func TestVendorDataRoutes(t *testing.T) {
 			Logins: func() []wire.AccountID { return nil },
 			Desk:   h, Run: w.poller.Run, Now: time.Now, Sleep: sleep,
 		})
-		list := poll.NewRoutes(w.poller, handover, ci.NewForward(homeAt(""), http.DefaultClient)).Routes()
+		list := poll.NewRoutes(w.poller, handover, webserver.NewForward(homeAt(""), http.DefaultClient)).Routes()
 		if list[1].Access != server.HostOnly {
 			t.Fatal("a paired client can refresh")
 		}
@@ -102,7 +102,7 @@ func TestVendorDataRoutes(t *testing.T) {
 			asked = append(asked, req.Method+" "+req.URL.Path)
 		}))
 		defer home.Close()
-		get := poll.NewRoutes(nil, nil, ci.NewForward(homeAt(home.URL), http.DefaultClient)).Routes()[0]
+		get := poll.NewRoutes(nil, nil, webserver.NewForward(homeAt(home.URL), http.DefaultClient)).Routes()[0]
 		rec := httptest.NewRecorder()
 		get.Handle(rec, httptest.NewRequest("GET", "/v1/vendor-data", nil))
 		if rec.Code != 200 || !slices.Equal(asked, []string{"GET /v1/vendor-data"}) {

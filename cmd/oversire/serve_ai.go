@@ -19,12 +19,11 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/automation"
-	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/adapter/aiapi"
 	"github.com/oversire/cli/internal/agent/agentaccount"
 	"github.com/oversire/cli/internal/ai"
-	checksci "github.com/oversire/cli/internal/checks/ci"
+	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
 	agentwire "github.com/trebi-ai/agent-wire"
@@ -61,7 +60,7 @@ type aiServe struct {
 	accounts   *agentaccount.Ledger
 	tokens     *vendors.Accounts
 	poller     *poll.Poller
-	jobs       *checksci.VendorReader
+	jobs       *ci.VendorReader
 	logs       *ci.Logs
 	keeper     *fleet.Keeper
 	acts       *action.Book

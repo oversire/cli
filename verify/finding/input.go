@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/internal/checks/ci"
 )
 
 // BookInput reads the CI history of the book. The other parts of the input are optional.

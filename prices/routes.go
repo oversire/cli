@@ -11,7 +11,7 @@ import (
 
 const maxBody = 1 << 20
 
-// Wrapper runs a handler on home (ci.Forward).
+// Wrapper runs a handler on home (server.Forward).
 type Wrapper interface {
 	Wrap(http.HandlerFunc) http.HandlerFunc
 }

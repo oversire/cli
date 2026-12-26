@@ -107,7 +107,7 @@ func (r *Routes) takeUsage(ctx context.Context, base, token string) (int, error)
 	}
 }
 
-// usageForwardedHeader marks a read that a member sent to home (the header of ci.ForwardedHeader).
+// usageForwardedHeader marks a read that a member sent to home (the header app.ForwardedHeader).
 const usageForwardedHeader = "X-OverSire-Forwarded"
 
 // UsageHome tells where home is (group.Store). self is true on home, with no group, and with a cloud home.

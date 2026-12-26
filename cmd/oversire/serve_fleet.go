@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/hub"
 	"github.com/oversire/cli/internal/adapter/peer"
@@ -89,7 +88,7 @@ func (c *cli) buildFleet(ctx context.Context, p *parts) error {
 		return err
 	}
 	ciClient := &http.Client{Timeout: 330 * time.Second}
-	ciFwd := ci.NewForward(store, ciClient)
+	ciFwd := webserver.NewForward(store, ciClient)
 	p.tailnet, p.goos, p.store, p.noHome, p.inHome, p.isHome = tailnet, goos, store, noHome, inHome, isHome
 	p.joins, p.syncer, p.oplog, p.ciClient, p.ciFwd = joins, syncer, oplog, ciClient, ciFwd
 	return nil

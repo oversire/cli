@@ -10,7 +10,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/internal/checks/ci"
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
