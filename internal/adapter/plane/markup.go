@@ -103,7 +103,7 @@ const hardBreak = "\x03"
 
 type writer struct {
 	move     bool // the text does not go back to Plane
-	span     bool // in inline code
+	span     int  // where the text of the open inline code starts, -1 when that is lost, or 0
 	out      []byte
 	lists    []listLevel
 	links    []string
@@ -198,6 +198,10 @@ func (w *writer) tag(t tag) {
 		}
 		return
 	}
+	// Plane puts no fence and no quote in a code. A tag out of place can, and each moves or adds text.
+	if w.span > 0 && (t.name == "pre" || t.name == "blockquote") {
+		w.span = -1
+	}
 	if !w.inlineTag(t) {
 		w.blockTag(t)
 	}
@@ -208,7 +212,7 @@ func (w *writer) inlineTag(t tag) bool {
 	open := !t.closing
 	switch t.name {
 	case "br":
-		if w.move && !w.pre && !w.span {
+		if w.move && !w.pre && w.span == 0 {
 			w.add(hardBreak)
 		}
 		w.add("\n", w.column(len(w.lists)))
@@ -218,12 +222,14 @@ func (w *writer) inlineTag(t tag) bool {
 		}
 		w.add(marks[t.name])
 	case "code":
-		if !w.pre {
-			if open {
-				w.resume()
-			}
+		switch {
+		case w.pre:
+		case open:
+			w.resume()
 			w.add("`")
-			w.span = open
+			w.span = len(w.out)
+		default:
+			w.closeCode()
 		}
 	case "a":
 		w.link(t)
@@ -237,6 +243,32 @@ func (w *writer) inlineTag(t tag) bool {
 		return false
 	}
 	return true
+}
+
+// closeCode ends an inline code. A code with a backtick in it gets a longer mark, as CommonMark has it.
+func (w *writer) closeCode() {
+	start := w.span
+	w.span = 0
+	if start <= 0 || !bytes.ContainsRune(w.out[start:], '`') {
+		w.add("`")
+		return
+	}
+	code := string(w.out[start:])
+	code = strings.ReplaceAll(code, "\n"+w.column(len(w.lists)), " ") // the reader takes a code of one line
+	mark := "`"
+	for strings.Contains(code, mark) {
+		mark += "`"
+	}
+	if strings.HasPrefix(code, "`") || strings.HasSuffix(code, "`") || padded(code) {
+		code = " " + code + " "
+	}
+	w.out = w.out[:start-1]
+	w.add(mark, code, mark)
+}
+
+// padded tells if the reader takes one space off each end of the text of a code.
+func padded(code string) bool {
+	return len(code) > 1 && code[0] == ' ' && code[len(code)-1] == ' ' && strings.Trim(code, " ") != ""
 }
 
 func (w *writer) link(t tag) {
@@ -467,8 +499,10 @@ func (w *writer) finish() string {
 		var code bool
 		fence, code = codeLine(l, fence)
 		// A break at the end of a block shows nothing. A fence starts a block too.
-		if broken && !code && !blankLine(l) && i+1 < len(lines) && !blankLine(lines[i+1]) && !fenceRE.MatchString(lines[i+1]) {
-			l += "  "
+		if broken && !code && !blankLine(l) && i+1 < len(lines) && !blankLine(lines[i+1]) {
+			if _, opens := codeLine(lines[i+1], -1); !opens {
+				l += "  "
+			}
 		}
 		lines[i] = l
 	}
@@ -492,11 +526,20 @@ func codeLine(l string, fence int) (int, bool) {
 		switch {
 		case fence >= 0 && strings.TrimLeft(m[2], "` ") == "":
 			fence = -1
-		case fence < 0 && !strings.Contains(strings.TrimLeft(m[2], "`"), "`"):
+		case fence < 0 && isInfo(m[2]):
 			fence, code = len(m[1]), true
 		}
 	}
 	return fence, code
+}
+
+// isInfo tells if the text after three backticks starts a fence. With a backtick after them, the line is inline code.
+func isInfo(rest string) bool { return !strings.Contains(strings.TrimLeft(rest, "`"), "`") }
+
+// fenceInfo gives the info of a line that starts a code fence.
+func fenceInfo(line string) (string, bool) {
+	info, ok := strings.CutPrefix(line, "```")
+	return info, ok && isInfo(info)
 }
 
 // html turns Markdown into the editor HTML of Plane.
@@ -524,7 +567,7 @@ func blocks(lines []string) string {
 func writeBlock(out *strings.Builder, lines []string, i int) int {
 	line := lines[i]
 	trimmed := trim(line)
-	if info, ok := strings.CutPrefix(trimmed, "```"); ok {
+	if info, ok := fenceInfo(trimmed); ok {
 		code, end := codeBlock(lines, i, info, 0)
 		out.WriteString(code)
 		return end + 1
@@ -571,7 +614,7 @@ func listLines(lines []string, i int) ([]listLine, int) {
 	var items []listLine
 	for ; i < len(lines); i++ {
 		if item, ok := parseListLine(lines[i]); ok {
-			if info, fenced := strings.CutPrefix(item.text, "```"); fenced {
+			if info, fenced := fenceInfo(item.text); fenced {
 				item.after, i = codeBlock(lines, i, info, len(lines[i])-len(item.text))
 				item.text = ""
 			}
@@ -583,7 +626,7 @@ func listLines(lines []string, i int) ([]listLine, int) {
 			break
 		}
 		last := &items[len(items)-1]
-		if info, fenced := strings.CutPrefix(t, "```"); fenced {
+		if info, fenced := fenceInfo(t); fenced {
 			var code string
 			code, i = codeBlock(lines, i, info, strings.Index(lines[i], "```"))
 			last.after += code
@@ -602,7 +645,8 @@ func writeParagraph(out *strings.Builder, lines []string, i int) int {
 		t := trim(lines[i])
 		_, _, isHeading := heading(t)
 		_, isItem := parseListLine(lines[i])
-		if t == "" || strings.HasPrefix(t, "```") || strings.HasPrefix(t, ">") || isHeading || isItem {
+		_, fenced := fenceInfo(t)
+		if t == "" || fenced || strings.HasPrefix(t, ">") || isHeading || isItem {
 			break
 		}
 		para = append(para, inline(t))
@@ -762,25 +806,54 @@ var escaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "
 
 func escape(s string) string { return escaper.Replace(s) }
 
+// ReplaceCode puts the result of f in the place of each inline code of a line of Markdown. span is the code with its
+// marks, and code is its text. A run of backticks closes only with a run of the same length, else it is text.
+func ReplaceCode(line string, f func(span, code string) string) string {
+	var out strings.Builder
+	for {
+		start := strings.IndexByte(line, '`')
+		if start < 0 {
+			return out.String() + line
+		}
+		mark := ticks(line[start:])
+		end := start + mark
+		for {
+			next := strings.IndexByte(line[end:], '`')
+			if next < 0 { // no partner
+				out.WriteString(line[:start+mark])
+				line = line[start+mark:]
+				break
+			}
+			end += next
+			n := ticks(line[end:])
+			end += n
+			if n != mark {
+				continue
+			}
+			code := line[start+mark : end-mark]
+			// The spaces of "` a `" stay: the writer gives this form for a code with no backtick, as PlaneMarkup.swift does.
+			if padded(code) && (mark > 1 || strings.Contains(code, "`")) {
+				code = code[1 : len(code)-1]
+			}
+			out.WriteString(line[:start] + f(line[start:end], code))
+			line = line[end:]
+			break
+		}
+	}
+}
+
+// ticks counts the backticks at the start of s.
+func ticks(s string) int { return len(s) - len(strings.TrimLeft(s, "`")) }
+
 // inline takes the code spans out first, so their text keeps its * and _.
 func inline(text string) string {
-	parts := strings.Split(text, "`")
-	if n := len(parts); n%2 == 0 { // the last mark is alone, so it is text
-		parts[n-2] += "`" + parts[n-1]
-		parts = parts[:n-1]
-	}
-	var s strings.Builder
 	var codes []string // pairs of a mark and its code span
-	for n, part := range parts {
-		if n%2 == 0 {
-			s.WriteString(escape(part))
-			continue
-		}
-		mark := "\x01" + strconv.Itoa(n) + "\x01"
-		codes = append(codes, mark, "<code>"+escape(part)+"</code>")
-		s.WriteString(mark)
-	}
-	out := s.String()
+	text = ReplaceCode(text, func(_, code string) string {
+		mark := "\x01" + strconv.Itoa(len(codes)) + "\x01"
+		codes = append(codes, mark, "<code>"+escape(code)+"</code>")
+		return mark
+	})
+	out := escape(text)
 	for _, rule := range inlineRules {
 		out = rule.re.ReplaceAllString(out, rule.to)
 	}
