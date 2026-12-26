@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/internal/core/event"
 	"github.com/oversire/cli/internal/core/obs"
 	webserver "github.com/oversire/cli/internal/server"
@@ -22,34 +23,34 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// The types of the table are in internal/server, because the action rows of the new tree use them.
+// The types of the table are in internal/core/app, because the action rows of the new tree use them.
 type (
-	Kind    = webserver.ActionKind
-	Arg     = webserver.ActionArg
-	ArgType = webserver.ActionArgType
-	Spec    = webserver.Action
-	Call    = webserver.Call
-	Answer  = webserver.Answer
+	Kind    = app.ActionKind
+	Arg     = app.ActionArg
+	ArgType = app.ActionArgType
+	Spec    = app.Action
+	Call    = app.Call
+	Answer  = app.Answer
 )
 
 const (
-	Read     = webserver.ActionRead
-	Change   = webserver.ActionChange
-	Outward  = webserver.ActionOutward // other people see the change
-	Settings = webserver.ActionSettings
+	Read     = app.ActionRead
+	Change   = app.ActionChange
+	Outward  = app.ActionOutward // other people see the change
+	Settings = app.ActionSettings
 )
 
 const (
-	String  = webserver.ArgString
-	Int     = webserver.ArgInt
-	Bool    = webserver.ArgBool
-	Strings = webserver.ArgStrings
-	Object  = webserver.ArgObject
-	Objects = webserver.ArgObjects
+	String  = app.ArgString
+	Int     = app.ArgInt
+	Bool    = app.ArgBool
+	Strings = app.ArgStrings
+	Object  = app.ArgObject
+	Objects = app.ArgObjects
 )
 
-// NotAllowed is webserver.NotAllowed. It is a function, so go vet checks the format of each caller.
-func NotAllowed(format string, a ...any) error { return webserver.NotAllowed(format, a...) }
+// NotAllowed is app.NotAllowed. It is a function, so go vet checks the format of each caller.
+func NotAllowed(format string, a ...any) error { return app.NotAllowed(format, a...) }
 
 // ReadLimit and Clip are in internal/server, because the action rows of the new tree use them.
 const ReadLimit = webserver.ReadLimit
@@ -57,7 +58,7 @@ const ReadLimit = webserver.ReadLimit
 var Clip = webserver.Clip
 
 // Refused tells if err is the error of a call that did not run.
-var Refused = webserver.Refused
+var Refused = app.Refused
 
 // Set changes a field of a record when a call gives a value.
 func Set[T any](field, given *T) {

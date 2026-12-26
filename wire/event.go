@@ -8,6 +8,7 @@ import (
 	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/session"
 	"github.com/oversire/cli/internal/settings"
+	"github.com/oversire/cli/internal/tracker/groom"
 	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/internal/usage/prices"
 	"github.com/oversire/cli/internal/vendors"
@@ -55,21 +56,10 @@ type EventCatalog = event.Catalog
 var LoadEventCatalog = event.LoadCatalog
 
 // EventQuery is the URL query of GET /v1/items/{key}/events.
-type EventQuery struct {
-	Item  string
-	Tree  bool
-	After int64
-	Kinds []string
-	Limit int
-}
+type EventQuery = event.EventQuery
 
 // EventPage is the answer of GET /v1/items/{key}/events.
-type EventPage struct {
-	Events []Event `json:"events"`
-	Next   int64   `json:"next"`
-	Head   int64   `json:"head"`
-	More   bool    `json:"more"`
-}
+type EventPage = event.EventPage
 
 // EventAppend is the body of POST /v1/events.
 type EventAppend struct {
@@ -144,11 +134,11 @@ const (
 	KindRunbookStepEnded       = "runbook.step_ended"
 	KindRunbookChanged         = "runbook.changed"
 	KindAutomationRan          = "automation.ran"
-	KindGroomApplied           = "groom.applied"
+	KindGroomApplied           = groom.KindGroomApplied
 	KindGroomUndone            = "groom.undone"
 	KindGroupHomeChanged       = fleet.KindGroupHomeChanged
 	KindGroupHomeRecovered     = fleet.KindGroupHomeRecovered
-	KindSweepApplied           = "sweep.applied"
+	KindSweepApplied           = groom.KindSweepApplied
 	KindWorkerStarted          = "worker.started"
 	KindWorkerAnswered         = "worker.answered"
 	KindWorkerNudged           = "worker.nudged"

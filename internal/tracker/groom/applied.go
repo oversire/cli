@@ -1,4 +1,4 @@
-package ticket
+package groom
 
 import (
 	"encoding/json"
@@ -6,11 +6,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/session"
 )
 
 // The event kinds of the skill writes.
-var appliedKinds = map[string]bool{wire.KindGroomApplied: true, wire.KindSweepApplied: true}
+const (
+	KindGroomApplied = "groom.applied"
+	KindSweepApplied = "sweep.applied"
+)
+
+var appliedKinds = map[string]bool{KindGroomApplied: true, KindSweepApplied: true} //nolint:gochecknoglobals // a fixed table that no code changes
 
 // AppliedLine is one item that the skill changed. The agent writes these lines to a file.
 type AppliedLine struct {
@@ -25,30 +31,30 @@ type Actor struct{ Harness, Session, Machine string }
 
 // AppliedDrafts makes one event row for each line. The id does not depend on the time,
 // so a retry gives the same id and the events store drops the copy.
-func AppliedDrafts(kind, project string, lines []AppliedLine, a Actor, now time.Time) ([]wire.EventDraft, error) {
+func AppliedDrafts(kind, project string, lines []AppliedLine, a Actor, now time.Time) ([]event.Draft, error) {
 	if !appliedKinds[kind] {
 		return nil, fmt.Errorf("%q is not an applied event kind", kind)
 	}
 	verb := strings.TrimSuffix(kind, ".applied")
-	out := make([]wire.EventDraft, 0, len(lines))
+	out := make([]event.Draft, 0, len(lines))
 	for i, l := range lines {
-		item, err := NormalKey(l.Item)
+		item, err := session.NormalKey(l.Item)
 		if err != nil {
 			return nil, fmt.Errorf("line %d: %w", i+1, err)
 		}
 		parent := ""
 		if l.Parent != "" {
-			if parent, err = NormalKey(l.Parent); err != nil {
+			if parent, err = session.NormalKey(l.Parent); err != nil {
 				return nil, fmt.Errorf("line %d: %w", i+1, err)
 			}
 		}
-		if n := len([]rune(l.Summary)); n == 0 || n > wire.MaxEventSummary {
-			return nil, fmt.Errorf("line %d: the summary must have 1 to %d characters", i+1, wire.MaxEventSummary)
+		if n := len([]rune(l.Summary)); n == 0 || n > event.MaxSummary {
+			return nil, fmt.Errorf("line %d: the summary must have 1 to %d characters", i+1, event.MaxSummary)
 		}
-		if len(l.Payload) > wire.MaxEventPayload {
-			return nil, fmt.Errorf("line %d: the payload is above %d bytes", i+1, wire.MaxEventPayload)
+		if len(l.Payload) > event.MaxPayload {
+			return nil, fmt.Errorf("line %d: the payload is above %d bytes", i+1, event.MaxPayload)
 		}
-		out = append(out, wire.EventDraft{
+		out = append(out, event.Draft{
 			ID:         fmt.Sprintf("cli:%s:%s:%s:%s", verb, a.Session, item, payloadAction(l.Payload)),
 			At:         now.UTC(),
 			Kind:       kind,
@@ -57,7 +63,7 @@ func AppliedDrafts(kind, project string, lines []AppliedLine, a Actor, now time.
 			Project:    strings.ToLower(project),
 			Machine:    a.Machine,
 			Session:    a.Session,
-			ActorType:  wire.ActorAgent,
+			ActorType:  event.ActorAgent,
 			Actor:      a.Harness,
 			Via:        "cli",
 			Summary:    l.Summary,

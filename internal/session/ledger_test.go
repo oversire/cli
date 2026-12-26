@@ -1,4 +1,4 @@
-package ticket
+package session
 
 import (
 	"path/filepath"
@@ -19,12 +19,19 @@ func TestNormalKey(t *testing.T) {
 	}
 }
 
+func add(t *testing.T, l *Ledger, s TicketSession) {
+	t.Helper()
+	if err := l.Add(s); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLedgerAddSessionsItems(t *testing.T) {
 	l := NewLedger(t.TempDir())
 	t0 := time.Date(2026, 11, 8, 10, 0, 0, 0, time.UTC)
-	l.Add(SessionRecord{Key: "A-1", Harness: "claude", Session: "s2", Role: "work", At: t0.Add(time.Hour)})
-	l.Add(SessionRecord{Key: "A-1", Harness: "claude", Session: "s1", Role: "new", At: t0})
-	l.Add(SessionRecord{Key: "B-2", Harness: "claude", Session: "s1", Role: "new", At: t0})
+	add(t, l, TicketSession{Key: "A-1", Harness: "claude", Session: "s2", Role: "work", At: t0.Add(time.Hour)})
+	add(t, l, TicketSession{Key: "A-1", Harness: "claude", Session: "s1", Role: "new", At: t0})
+	add(t, l, TicketSession{Key: "B-2", Harness: "claude", Session: "s1", Role: "new", At: t0})
 	got, err := l.Sessions("A-1")
 	if err != nil || len(got) != 2 || got[0].Session != "s1" || got[1].Session != "s2" {
 		t.Fatal(got, err)
@@ -41,8 +48,8 @@ func TestLedgerAddSessionsItems(t *testing.T) {
 func TestLedgerAddSameSessionUpdates(t *testing.T) {
 	l := NewLedger(t.TempDir())
 	t0 := time.Date(2026, 11, 8, 10, 0, 0, 0, time.UTC)
-	l.Add(SessionRecord{Key: "A-1", Harness: "claude", Session: "s1", Role: "work", At: t0})
-	l.Add(SessionRecord{Key: "A-1", Harness: "claude", Session: "s1", Role: "work", At: t0.Add(time.Minute)})
+	add(t, l, TicketSession{Key: "A-1", Harness: "claude", Session: "s1", Role: "work", At: t0})
+	add(t, l, TicketSession{Key: "A-1", Harness: "claude", Session: "s1", Role: "work", At: t0.Add(time.Minute)})
 	got, _ := l.Sessions("A-1")
 	if len(got) != 1 || !got[0].At.Equal(t0.Add(time.Minute)) {
 		t.Fatal(got)
@@ -51,7 +58,7 @@ func TestLedgerAddSameSessionUpdates(t *testing.T) {
 
 func TestLedgerClose(t *testing.T) {
 	l := NewLedger(t.TempDir())
-	l.Add(SessionRecord{Key: "A-1", Harness: "claude", Session: "s1", Role: "new", At: time.Now()})
+	add(t, l, TicketSession{Key: "A-1", Harness: "claude", Session: "s1", Role: "new", At: time.Now()})
 	if err := l.Close("A-1", "s1"); err != nil {
 		t.Fatal(err)
 	}
@@ -69,8 +76,8 @@ func TestLedgerKeys(t *testing.T) {
 	if keys, err := l.Keys(); err != nil || len(keys) != 0 {
 		t.Fatal(keys, err)
 	}
-	l.Add(SessionRecord{Key: "B-2", Session: "s"})
-	l.Add(SessionRecord{Key: "A-1", Session: "s"})
+	add(t, l, TicketSession{Key: "B-2", Session: "s"})
+	add(t, l, TicketSession{Key: "A-1", Session: "s"})
 	if keys, err := l.Keys(); err != nil || !slices.Equal(keys, []string{"A-1", "B-2"}) {
 		t.Fatal(keys, err)
 	}
@@ -82,15 +89,13 @@ func TestLedgerCurrent(t *testing.T) {
 	if k, err := l.Current("s1"); err != nil || k != "" {
 		t.Fatalf("empty: %q %v", k, err)
 	}
-	for _, r := range []SessionRecord{
+	for _, r := range []TicketSession{
 		{Key: "A-1", Session: "s1", Role: "work", At: t0},
 		{Key: "A-2", Session: "s1", Role: "new", At: t0.Add(2 * time.Hour)},
 		{Key: "A-3", Session: "s1", Role: "work", At: t0.Add(time.Hour)},
 		{Key: "A-4", Session: "s2", Role: "work", At: t0.Add(3 * time.Hour)},
 	} {
-		if err := l.Add(r); err != nil {
-			t.Fatal(err)
-		}
+		add(t, l, r)
 	}
 	if k, _ := l.Current("s1"); k != "A-3" {
 		t.Fatalf("work wins: %q", k)
@@ -112,9 +117,9 @@ func TestLedgerCurrent(t *testing.T) {
 func TestLedgerBySession(t *testing.T) {
 	l := NewLedger(t.TempDir())
 	t0 := time.Date(2026, 11, 8, 10, 0, 0, 0, time.UTC)
-	l.Add(SessionRecord{Key: "B-2", Harness: "claude", Session: "s1", Role: "plan", At: t0.Add(time.Hour)})
-	l.Add(SessionRecord{Key: "A-1", Harness: "claude", Session: "s1", Role: "new", At: t0})
-	l.Add(SessionRecord{Key: "A-1", Harness: "claude", Session: "s2", Role: "work", At: t0})
+	add(t, l, TicketSession{Key: "B-2", Harness: "claude", Session: "s1", Role: "plan", At: t0.Add(time.Hour)})
+	add(t, l, TicketSession{Key: "A-1", Harness: "claude", Session: "s1", Role: "new", At: t0})
+	add(t, l, TicketSession{Key: "A-1", Harness: "claude", Session: "s2", Role: "work", At: t0})
 	got, err := l.BySession()
 	if err != nil || len(got) != 2 {
 		t.Fatal(got, err)

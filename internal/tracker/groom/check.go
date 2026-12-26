@@ -1,4 +1,5 @@
-package ticket
+// Package groom holds the check before a Groom and the event rows of the changes that a skill applied.
+package groom
 
 import (
 	"context"
@@ -7,7 +8,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/session"
 )
 
 var projectPattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
@@ -21,23 +22,23 @@ func NormalProject(p string) (string, error) {
 	return n, nil
 }
 
-// GroomKey is the start key of the Groom of a project (StartKey.groom in the app).
-func GroomKey(project string) string { return "groom:" + project }
+// groomKey is the start key of the Groom of a project (StartKey.groom in the app).
+func groomKey(project string) string { return "groom:" + project }
 
 // GroomCheck tells if a Groom of the project runs, and which items have a live session.
 type GroomCheck struct {
 	Project string
 	Key     string
-	Daemon  bool                            // false: no daemon answered, the check did not run
-	Holder  *wire.DaemonSession             // the live session with the key; nil: the key is free
-	Busy    map[string][]wire.DaemonSession // item key -> live sessions, only items of the project
+	Daemon  bool                               // false: no daemon answered, the check did not run
+	Holder  *session.DaemonSession             // the live session with the key; nil: the key is free
+	Busy    map[string][]session.DaemonSession // item key -> live sessions, only items of the project
 }
 
 // CheckGroom reads the sessions of the daemon. The session of the caller does not hold the key.
-func CheckGroom(ctx context.Context, d SessionLister, project, session string) (GroomCheck, error) {
-	g := GroomCheck{Project: project, Key: GroomKey(project), Busy: map[string][]wire.DaemonSession{}}
+func CheckGroom(ctx context.Context, d session.SessionLister, project, self string) (GroomCheck, error) {
+	g := GroomCheck{Project: project, Key: groomKey(project), Busy: map[string][]session.DaemonSession{}}
 	list, err := d.Sessions(ctx)
-	if errors.Is(err, ErrNoDaemon) {
+	if errors.Is(err, session.ErrNoDaemon) {
 		return g, nil
 	}
 	if err != nil {
@@ -45,15 +46,15 @@ func CheckGroom(ctx context.Context, d SessionLister, project, session string) (
 	}
 	g.Daemon = true
 	for i, s := range list {
-		if !Live(s) {
+		if !session.Live(s) {
 			continue
 		}
-		if s.Key == g.Key && g.Holder == nil && (session == "" || s.HarnessSession != session) {
+		if s.Key == g.Key && g.Holder == nil && (self == "" || s.HarnessSession != self) {
 			g.Holder = &list[i]
 			continue
 		}
-		item, ok := ItemOf(s)
-		_, notKey := NormalKey(item)
+		item, ok := session.ItemOf(s)
+		_, notKey := session.NormalKey(item)
 		if ok && (strings.HasPrefix(item, project+"-") || strings.HasPrefix(s.Key, "enhance:") && notKey != nil) {
 			g.Busy[item] = append(g.Busy[item], s)
 		}

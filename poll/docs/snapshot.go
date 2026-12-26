@@ -10,7 +10,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/oversire/cli/poll"
+	"github.com/oversire/cli/internal/tracker/source"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
 )
@@ -18,19 +18,11 @@ import (
 // version is MirrorCodec.version.
 const version = 1
 
-// ProjectSnapshot is the body of a project doc. Items is empty there: each item has its own doc.
-type ProjectSnapshot struct {
-	poll.TrackerRead
-	Fields []Field `json:"fields"`
-	Me     string  `json:"me,omitempty"`
-	MeID   string  `json:"meId,omitempty"`
-}
-
-type Field struct {
-	ID      string                  `json:"id"`
-	Name    string                  `json:"name"`
-	Options []provider.StatusOption `json:"options"`
-}
+// The body of a project doc is in internal/tracker/source.
+type (
+	ProjectSnapshot = source.ProjectSnapshot
+	Field           = source.Field
+)
 
 // PRs is the body of a prs doc. Ended holds the pull requests that merged or closed in the last 24 hours.
 type PRs struct {

@@ -15,11 +15,6 @@ import (
 
 const maxUnpricedModels = 20
 
-// PeriodUsage gives the cells of one defined account in a period (*events.Store).
-type PeriodUsage interface {
-	AccountHours(ctx context.Context, account string, links usage.AccountLinks, since, until time.Time) ([]usage.UsageCell, error)
-}
-
 type factorKey struct {
 	account string
 	since   int64
@@ -33,7 +28,7 @@ type factorVal struct {
 type Engine struct {
 	cards   map[string]*Card
 	pricing map[string]usage.AccountPricing
-	usage   PeriodUsage
+	usage   ItemUsage
 	links   usage.AccountLinks
 	zone    *time.Location
 	now     time.Time
@@ -44,7 +39,7 @@ type Engine struct {
 
 // NewEngine makes an engine. The built-in card is there unless a record has its id. A card or a pricing that fails its check
 // is skipped and logged: old bad data must not stop a route.
-func NewEngine(cards []usage.RateCard, pricing []usage.AccountPricing, rows PeriodUsage, links usage.AccountLinks, zone *time.Location, now time.Time) (*Engine, error) {
+func NewEngine(cards []usage.RateCard, pricing []usage.AccountPricing, rows ItemUsage, links usage.AccountLinks, zone *time.Location, now time.Time) (*Engine, error) {
 	if zone == nil {
 		zone = time.UTC
 	}
@@ -220,26 +215,50 @@ func (e *Engine) factor(ctx context.Context, account string, p usage.AccountPric
 	if f, ok := e.factors[key]; ok {
 		return f, nil
 	}
+	var cells []usage.UsageCell
+	if e.weighCard(p) != nil && e.usage != nil {
+		hours, err := e.usage.ReadHours(ctx, account, since, until)
+		if err != nil {
+			return factorVal{}, err
+		}
+		cells = hours.Cells(account, e.links, since, until, false)
+	}
+	f := e.spread(p, cells)
+	e.factors[key] = f
+	return f, nil
+}
+
+// keepFactor keeps the factor of the subscription period that holds at, from the cells of that period with no item.
+// Then the engine does not read them.
+func (e *Engine) keepFactor(account string, at time.Time, cells []usage.UsageCell) {
+	p, ok := e.pricing[account]
+	if !ok || p.Kind != usage.PricingSubscription {
+		return
+	}
+	since, _ := Period(p, at, e.zone)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.factors[factorKey{account, since.UnixMilli()}] = e.spread(p, cells)
+}
+
+// spread gives the factor of a subscription from the cells of one period.
+func (e *Engine) spread(p usage.AccountPricing, cells []usage.UsageCell) factorVal {
 	var f factorVal
 	card := e.weighCard(p)
-	if card != nil && e.usage != nil {
-		cells, err := e.usage.AccountHours(ctx, account, e.links, since, until)
-		if err != nil {
-			return f, err
-		}
-		for _, c := range cells {
-			w, listed := card.weighParts(c.Model, c.Hour.In(e.zone), c.Tokens)
-			f.weighed += w.Sum()
-			if listed {
-				f.list += w.Sum()
-			}
+	if card == nil {
+		return f
+	}
+	for _, c := range cells {
+		w, listed := card.weighParts(c.Model, c.Hour.In(e.zone), c.Tokens)
+		f.weighed += w.Sum()
+		if listed {
+			f.list += w.Sum()
 		}
 	}
 	if f.weighed > 0 && p.Fee != nil {
 		f.factor = *p.Fee / f.weighed
 	}
-	e.factors[key] = f
-	return f, nil
+	return f
 }
 
 // AgentPrice gives the price of an agent: the pricing of its account and the row of its model on day (agentModel).
